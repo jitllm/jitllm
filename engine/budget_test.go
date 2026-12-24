@@ -140,7 +140,7 @@ func TestDeviceBudgetAccounting(t *testing.T) {
 		baseChunks := map[uint64]bool{}
 		for i := range m.Container.Entries() {
 			e := &m.Container.Entries()[i]
-			if e.Block != 0 || e.Role.Vision() || e.Role.Expanded() {
+			if e.Block != 0 || e.Role.InRun() || e.Role.Expanded() {
 				continue
 			}
 			switch e.Role {
@@ -189,7 +189,7 @@ func TestDeviceBudgetAccounting(t *testing.T) {
 		bankStart = ^uint64(0)
 		for i := range m.Container.Entries() {
 			e := &m.Container.Entries()[i]
-			if e.Block != 0 || e.Role.Vision() || e.Role.Expanded() {
+			if e.Block != 0 || e.Role.InRun() || e.Role.Expanded() {
 				continue
 			}
 			q, d2, s2 := m.Container.SpanLen(e)

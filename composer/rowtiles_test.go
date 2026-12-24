@@ -46,7 +46,8 @@ func ffnBlock(embd, ffn int) *graph.Graph {
 // kernel's op count stays within 1% at capacities the tiles divide (an
 // address constant's form, a tail's guard; at one they do not, its rows
 // keep their clamps),
-// from two rows on every projection is tiled, and no kernel passes
+// from two rows on every projection is tiled (in each band of rows formed
+// beside the capacity's), and no kernel passes
 // 1,000 ops. At one row nothing is tiled. No projection has a second
 // kernel for few rows (a width tier): a call of any rows runs the one form,
 // held to its rows. With the pass off every row loads the weight itself, at
@@ -73,16 +74,21 @@ func TestRowTilesHoldTheOps(t *testing.T) {
 					if err != nil {
 						t.Fatalf("%s at %d rows: %v", name, R, err)
 					}
-					largest, tiled, few := 0, 0, 0
+					largest, few, roles := 0, 0, map[jlm.Role]bool{}
 					for _, c := range codes {
 						largest = max(largest, len(c.GPU.Ops))
 						if strings.Contains(c.Name, ".few") {
 							few++
 						}
 						if slices.Contains(c.Passes, "rowtiles") {
-							tiled++
+							for _, b := range c.Binds {
+								if b.Operand.Kind == composer.OperandWeight && b.Operand.Role != jlm.RoleFFNNorm {
+									roles[b.Operand.Role] = true
+								}
+							}
 						}
 					}
+					tiled := len(roles)
 					switch {
 					case R == 1 && tiled != 0:
 						t.Fatalf("%s: %d kernels tiled at one row", name, tiled)
@@ -117,9 +123,9 @@ func TestRowTilesHoldTheOps(t *testing.T) {
 					reg = reg.WithoutInt8(composer.DeviceGPU)
 				}
 				if off {
-					p := reg.Profiles[composer.DeviceGPU]
+					p := reg.Profile(composer.DeviceGPU)
 					p.Off = map[string]bool{"rowtiles": true, "siblings": true}
-					reg.Profiles[composer.DeviceGPU] = p
+					reg.SetProfile(composer.DeviceGPU, p)
 				}
 				n, err := composer.WeightLoads(reg, composer.Request{Graph: ffnBlock(2048, 8192), Formats: formats(jlm.TypeQ4S),
 					Step: composer.Step{Rows: 32, Page: 64, Keys: 1, ActWindow: 32}, Device: d})
@@ -163,10 +169,10 @@ func TestRowTilesHoldTheOps(t *testing.T) {
 // TestComposedGPUWideRowsAreTheirOwn forms a projection whose rows are wide
 // enough to fill a device unsplit -- 65536 outputs of 64 floats, a head's
 // shape -- at a capacity of 16 rows on every device present, and runs it at
-// calls of 1 to 5 and 16 rows: each call's rows are bit for bit the
-// capacity's call's, where the device's arithmetic is exact through the
-// tiled form, the one kernel a call of any rows runs. The input's rows moved by one must part a call from
-// the capacity's: the comparison sees a row that is not its own.
+// calls of 1 to 5 and 16 rows: each call's rows are bit for bit those of
+// the call of the most rows its band runs (bandTop), and within NMSE 1e-9
+// of the capacity's call's. The input's rows moved by one must part a call
+// from the capacity's: the comparison sees a row that is not its own.
 // FloatTiles is removed: it takes a float32 projection over rows first.
 func TestComposedGPUWideRowsAreTheirOwn(t *testing.T) {
 	testlock.GPU(t)
@@ -217,12 +223,22 @@ func TestComposedGPUWideRowsAreTheirOwn(t *testing.T) {
 				return res[:L*n]
 			}
 			full := run(R, x)
-			for _, L := range []int{1, 2, 3, 4, 5, R} {
+			calls := []int{1, 2, 3, 4, 5, R}
+			for _, L := range calls {
 				got := run(L, x)
+				top, ref := bandTop(formed, calls, L), full
+				if top != R {
+					ref = run(top, x)
+				}
 				for i, v := range got {
-					if math.Float32bits(v) != math.Float32bits(full[i]) {
+					if math.Float32bits(v) != math.Float32bits(ref[i]) {
 						t.Fatalf("a call of %d rows writes row %d's element %d as %08x, a call of %d as %08x",
-							L, i/n, i%n, math.Float32bits(v), R, math.Float32bits(full[i]))
+							L, i/n, i%n, math.Float32bits(v), top, math.Float32bits(ref[i]))
+					}
+				}
+				for row := range L {
+					if e := gpuNMSE(got[row*n:(row+1)*n], full[row*n:(row+1)*n]); math.IsNaN(e) || !(e < 1e-9) {
+						t.Fatalf("a call of %d rows: row %d reads NMSE %.3e against the capacity's call", L, row, e)
 					}
 				}
 			}
@@ -230,18 +246,32 @@ func TestComposedGPUWideRowsAreTheirOwn(t *testing.T) {
 			if got := run(3, rot); slices.Equal(got[:n], full[:n]) {
 				t.Fatal("a call with the input's rows moved by one wrote row 0 as the capacity's call did: the gate cannot see it")
 			}
-			t.Logf("%s: calls of 1 to 5 and 16 rows bit for bit", d.API())
+			t.Logf("%s: calls of 1 to 5 and 16 rows bit for bit within their bands", d.API())
 		})
 	}
 }
 
+// bandTop is the most rows among calls that launch the codes a call of L
+// rows launches. A band of few rows is a form of its own (its sums cut for
+// its rows), so a call is held bit for bit to its band's, and to other
+// bands' calls by its error.
+func bandTop(codes []composer.Code, calls []int, L int) int {
+	top := L
+	for _, M := range calls {
+		if M > top && !slices.ContainsFunc(codes, func(c composer.Code) bool { return c.RunsAtSome(L) != c.RunsAtSome(M) }) {
+			top = M
+		}
+	}
+	return top
+}
+
 func withoutFloatTiles(r *composer.Registry) *composer.Registry {
-	p := r.Profiles[composer.DeviceGPU]
+	p := r.Profile(composer.DeviceGPU)
 	p.Passes = slices.DeleteFunc(slices.Clone(p.Passes), func(x composer.Pass) bool {
 		_, ok := x.(composer.FloatTiles)
 		return ok
 	})
-	r.Profiles[composer.DeviceGPU] = p
+	r.SetProfile(composer.DeviceGPU, p)
 	return r
 }
 
@@ -273,8 +303,7 @@ func tiledWeights(t quant.Type, q layout.Quant, rows, k int, rng *rand.Rand) []b
 // models, with int8 and with float activations, and runs the one form at
 // every count of rows a call may state -- 1, 3, 7, 31, 33, 100, 511 and 512,
 // the rows past them poisoned -- each row held to the oracle and bit for bit
-// to its value in a call of the capacity's rows (a call of few rows runs the
-// one tiled form, held to its rows),
+// to its value in the call of the most rows its band runs (bandTop),
 // and every word past the call's rows, to the capacity and the guard after
 // it, untouched.
 // The decode form runs its one row the same way. Three violations must
@@ -290,8 +319,10 @@ func TestComposedGPURowTiles(t *testing.T) {
 	}
 	const guard, capacity = 64, 512
 	calls := []int{1, 3, 7, 31, 33, 100, 511, 512}
-	// Every format at 2048 rows of 256, and a router's shape: 128 rows of
-	// 2048 floats, a sum long enough that a pass would block it.
+	// Every format at 2048 rows of 256, a router's shape: 128 rows of
+	// 2048 floats, a sum long enough that a pass would block it, and a
+	// hyper-connection's: four rows of 2048 floats, fewer outputs than a
+	// subgroup, each sum cut over a workgroup.
 	type shape struct {
 		typ  quant.Type
 		n, k int
@@ -300,7 +331,7 @@ func TestComposedGPURowTiles(t *testing.T) {
 	for _, typ := range tiledFormats() {
 		shapes = append(shapes, shape{typ, 2048, 256})
 	}
-	shapes = append(shapes, shape{quant.F32, 128, 2048})
+	shapes = append(shapes, shape{quant.F32, 128, 2048}, shape{quant.F32, 4, 2048})
 	for _, d := range devs {
 		defer d.Close()
 		t.Run(d.API(), func(t *testing.T) {
@@ -391,15 +422,17 @@ func TestComposedGPURowTiles(t *testing.T) {
 							return res[:L*n], clean
 						}
 						full, _ := run(R, R, x, planes)
-						for _, L := range calls {
-							if L > R {
-								continue
-							}
+						within := append(slices.DeleteFunc(slices.Clone(calls), func(L int) bool { return L > R }), R)
+						for _, L := range within {
 							got, clean := run(L, L, x, planes)
+							top, ref := bandTop(formed, within, L), full
+							if top != R {
+								ref, _ = run(top, top, x, planes)
+							}
 							for i, v := range got {
-								if math.Float32bits(v) != math.Float32bits(full[i]) {
+								if math.Float32bits(v) != math.Float32bits(ref[i]) {
 									t.Fatalf("%s: a call of %d rows writes row %d's element %d as %08x, a call of %d rows as %08x",
-										name, L, i/n, i%n, math.Float32bits(v), R, math.Float32bits(full[i]))
+										name, L, i/n, i%n, math.Float32bits(v), top, math.Float32bits(ref[i]))
 								}
 							}
 							if !clean {
@@ -444,7 +477,9 @@ func TestComposedGPURowTiles(t *testing.T) {
 // first at the second's address and a constant past it, so its loads are
 // more than two to an index -- a row held to the call's last row with a
 // clamp of its own is an index of its own, and the form clamping every row
-// reads fewer than two to one. TestComposedGPURowTiles holds what the rows past a
+// reads fewer than two to one. A tile running its activation's producer
+// (Prologue) reads that producer's elements one an index beside its rows,
+// so it is not counted here. TestComposedGPURowTiles holds what the rows past a
 // call's write: nothing.
 func TestTiledRowsShareTheirAddresses(t *testing.T) {
 	d := composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32, Units: 80, Regs: 32, Shared: 96 << 10,
@@ -458,7 +493,7 @@ func TestTiledRowsShareTheirAddresses(t *testing.T) {
 		}
 		tiled := 0
 		for _, c := range codes {
-			if c.GPU == nil || !strings.Contains(c.Name, ".tiled.group") {
+			if c.GPU == nil || !strings.Contains(c.Name, ".tiled.group") || slices.Contains(c.Passes, "prologue") {
 				continue
 			}
 			tiled++

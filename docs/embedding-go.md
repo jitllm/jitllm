@@ -4,8 +4,8 @@
 
 ## Embed it in Go
 
-The CLI, server and desktop app use the same engine. The core module's one
-dependency is `goffi`.
+The CLI, server and desktop app use the same engine. The core module's
+dependencies are `github.com/samyfodil/jit` and `goffi`, which it is built on.
 
 ```go
 package main
@@ -133,6 +133,7 @@ func main() {
 |---|---|
 | `model.Open(path, opts...)` | open a container; `With...` options set every tuner and budget |
 | `engine.WithPageBudget`, `Instance.SetPageBudget` | an instance's page quota: the weight pages its devices keep for it |
+| `engine.NewPageCache`, `engine.WithPageCache`, `PageCache.SetSize` | the process's host page cache: one for every model, the pages no instance holds kept by heat |
 | `engine.NewInstance`, `Instance.SetGPULayers`, `Instance.SetDevice` | compose an instance and move its execution between devices, every session's history with it |
 | `engine.NewPool`, `Pool.Serve`, `Pool.NewSession`, `Session.Run`, `Session.Acquire`, `Session.Release` | a conversation's history, leased an instance per phase |
 | `engine.Scheduler`, `engine.Pool`, `engine.WithScheduler` | which instance a session leases for a phase: the default pool, or your own |

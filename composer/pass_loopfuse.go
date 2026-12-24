@@ -14,6 +14,9 @@ func (p LoopFuse) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 		if !k.Work {
 			return nil, false, nil
 		}
+		if _, _, ok := k.fusable(); !ok {
+			return nil, false, nil
+		}
 		m := k.clone()
 		changed := false
 		for {
@@ -35,13 +38,13 @@ func (p LoopFuse) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 // loop whose folds a store reads before the store's own, a barrier -2.
 func (k *Kernel) topOrder() []int {
 	var out []int
-	seen := map[int]bool{}
+	var seen nodeSet
+	w := foldWalk{k: k, stamp: make([]int32, len(k.Nodes))}
 	top := func(l int) {
 		for k.Loops[l].Parent >= 0 {
 			l = k.Loops[l].Parent
 		}
-		if !seen[l] {
-			seen[l] = true
+		if seen.add(l) {
 			out = append(out, l)
 		}
 	}
@@ -50,7 +53,7 @@ func (k *Kernel) topOrder() []int {
 			out = append(out, -2)
 			continue
 		}
-		for _, f := range k.foldsRead(s) {
+		for _, f := range w.foldsRead(s) {
 			top(k.Nodes[f].At)
 		}
 		if s.At >= 0 {
@@ -60,29 +63,40 @@ func (k *Kernel) topOrder() []int {
 	return out
 }
 
-// foldsRead is the folds a store at the element's end reads.
-func (k *Kernel) foldsRead(s Store) []int {
-	var out []int
-	seen := map[int]bool{}
-	var walk func(i int)
-	walk = func(i int) {
-		if seen[i] {
-			return
-		}
-		seen[i] = true
-		nd := k.Nodes[i]
-		if nd.Op == OpFold {
-			out = append(out, i)
-			return
-		}
-		for _, x := range k.Operands(&nd) {
-			walk(*x)
-		}
+// foldWalk finds the folds the stores of one kernel read. It is kept across
+// the stores: each walk marks the nodes it has been to with its own stamp, so
+// none clears or builds a set of the nodes.
+type foldWalk struct {
+	k     *Kernel
+	out   []int
+	stamp []int32
+	cur   int32
+}
+
+// foldsRead is the folds a store at the element's end reads. They are w's
+// until its next call.
+func (w *foldWalk) foldsRead(s Store) []int {
+	w.cur++
+	w.out = w.out[:0]
+	for x := range w.k.storeReads(&s) {
+		w.walk(x)
 	}
-	for _, x := range k.storeArgs(&s) {
-		walk(*x)
+	return w.out
+}
+
+func (w *foldWalk) walk(i int) {
+	if w.stamp[i] == w.cur {
+		return
 	}
-	return out
+	w.stamp[i] = w.cur
+	nd := &w.k.Nodes[i]
+	if nd.Op == OpFold {
+		w.out = append(w.out, i)
+		return
+	}
+	for x := range w.k.Reads(nd) {
+		w.walk(x)
+	}
 }
 
 // fusable finds two loops over the same positions, the second after the
@@ -134,6 +148,7 @@ func (k *Kernel) storesAt(c int) bool {
 // readsOnlyAtTrip reports whether loop b reads loop a's stores, each read
 // at the position of b's own trip where one of them writes.
 func (k *Kernel) readsOnlyAtTrip(a, b int) bool {
+	var w loadWalk
 	ia, ib := k.iterOf(a), k.iterOf(b)
 	if ia < 0 || ib < 0 {
 		return false
@@ -147,7 +162,7 @@ func (k *Kernel) readsOnlyAtTrip(a, b int) bool {
 	any := false
 	for _, f := range k.foldsOf(b) {
 		for o := range written {
-			for _, l := range k.loadsFrom(k.Nodes[f].A, o) {
+			for _, l := range k.loadsFrom(k.Nodes[f].A, o, &w) {
 				if _, ok := k.storeAtTrip(a, l, ib, ia); !ok {
 					return false
 				}
@@ -189,13 +204,14 @@ func (k *Kernel) atTrip(l, ib int, s Store, ia int) bool {
 
 // fuseLoops does loop b's work in loop a's trips.
 func (k *Kernel) fuseLoops(a, b int) {
+	var w loadWalk
 	ia, ib := k.iterOf(a), k.iterOf(b)
 	for _, f := range k.foldsOf(b) {
 		for _, s := range k.Stores {
 			if s.At != a || s.Barrier || s.Run {
 				continue
 			}
-			for _, l := range k.loadsFrom(k.Nodes[f].A, k.Bufs[s.Buf].Operand) {
+			for _, l := range k.loadsFrom(k.Nodes[f].A, k.Bufs[s.Buf].Operand, &w) {
 				if st, ok := k.storeAtTrip(a, l, ib, ia); ok {
 					k.redirect(l, st.Val, st.Val)
 				}

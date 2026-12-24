@@ -2,7 +2,6 @@ package jlm
 
 import (
 	"crypto/sha256"
-	"encoding/binary"
 	"encoding/hex"
 	"fmt"
 	"os"
@@ -20,7 +19,6 @@ import (
 // so a new source format is a new file in convert/, not a change here.
 type Source struct {
 	Config  *Config
-	Vision  *Vision // a tower only
 	Vocab   *Vocab
 	Tensors []Tensor
 	// Origin names the bytes the tensors come from, immutably: a pinned
@@ -42,9 +40,18 @@ type Source struct {
 // hold (or streamed, not on disk at all) hands over a function and the peak
 // is one tensor instead of the model.
 type Tensor struct {
-	Role  Role
-	Block int32 // DenseBlock for a non-block tensor
-	Index int32 // -1 unless the role is stored per expert
+	Role Role
+	// Block is the page this tensor is read from, DenseBlock for a tensor
+	// of no page; Index is -1 but for a tensor a role holds several of, each
+	// named by its place (a tap's rows). An expert is not one of those: a
+	// mixture's experts are one tensor of three dimensions.
+	Block int32
+	Index int32
+	// Owner is which of the model's inventories binds it, which the
+	// statement that produced it knows: a tensor read from the file a
+	// picture's blocks are stated in is that inventory's, whatever its role
+	// is called. The writer puts each inventory's pages in its own array.
+	Owner Owner
 	Type  Type
 	NDim  uint8
 	Dims  [4]uint64
@@ -370,18 +377,7 @@ func RowBytes(e *Entry) (uint64, error) { return verbatimBytes(e.Type, 1, e.Dims
 // model does not fit in host RAM, so the layout is decided from arithmetic
 // (kernels.PackedWords) before any tensor is packed.
 func Write(dst string, src *Source, fp Fingerprint) (*Header, error) {
-	return writeAt(dst, src, fp, Version)
-}
-
-// writeAt is Write as a version v container, for the migration that writes
-// v (migrate.go): the version word and the config record are v's, and every
-// other byte is the current layout, which each migration's step gate holds
-// to v's own writer (TestEachStepIsItsVersionsWriter).
-func writeAt(dst string, src *Source, fp Fingerprint, v uint32) (*Header, error) {
-	if v < 28 && src.Config != nil && src.Config.PredictionBlocks() != 0 {
-		return nil, fmt.Errorf("jlm: a version %d container cannot state %d prediction blocks", v, src.Config.PredictionBlocks())
-	}
-	l, err := layoutOf(src, fp, v)
+	l, err := layoutOf(src, fp)
 	if err != nil {
 		return nil, err
 	}
@@ -393,7 +389,7 @@ func writeAt(dst string, src *Source, fp Fingerprint, v uint32) (*Header, error)
 // It is the same layout Write takes, so a conversion that plans cleanly
 // cannot fail an hour in on anything the shapes decide.
 func Plan(src *Source, fp Fingerprint) (*Header, uint64, error) {
-	l, err := layoutOf(src, fp, Version)
+	l, err := layoutOf(src, fp)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -403,17 +399,22 @@ func Plan(src *Source, fp Fingerprint) (*Header, uint64, error) {
 // fileLayout is pass 1's result: every entry placed, the encoded sections, and
 // the file's size.
 type fileLayout struct {
-	es                    []Entry
-	h                     *Header
-	cfgb, visb, vocb, fpb []byte
-	expPageSize, total    uint64
-	ver                   uint32 // the version word written
+	es                 []Entry
+	h                  *Header
+	cfgb, vocb, fpb    []byte
+	expPageSize, total uint64
 }
 
-func layoutOf(src *Source, fp Fingerprint, ver uint32) (*fileLayout, error) {
+func layoutOf(src *Source, fp Fingerprint) (*fileLayout, error) {
 	if src == nil || src.Config == nil {
 		return nil, fmt.Errorf("jlm: Write needs a Source with a Config")
 	}
+	// Every container written states its runs of blocks, so a reader asks
+	// rather than subtracting one count from another. A caller that states
+	// them itself is left alone; the rest take the runs its record's pieces
+	// make, which is the same derivation a container written before them is
+	// read by, so the two cannot disagree.
+	src.Config.Runs = RunsRestated(src.Config, src.Config.Runs)
 	// --- pass 1: shapes and sizes, no packing ------------------------------
 	es := make([]Entry, 0, len(src.Tensors))
 	// Two page arrays, one file: a vision block gets its own array only
@@ -433,13 +434,21 @@ func layoutOf(src *Source, fp Fingerprint, ver uint32) (*fileLayout, error) {
 		if !t.Type.Valid() {
 			return nil, fmt.Errorf("jlm: %v has type code %d, which this format does not define", t.Role, t.Type)
 		}
-		e := Entry{Role: t.Role, Block: t.Block, Index: t.Index, Type: t.Type, NDim: t.NDim, Name: t.Name}
+		e := Entry{Role: t.Role, Block: t.Block, Index: t.Index, Owner: t.Owner, Type: t.Type, NDim: t.NDim, Name: t.Name}
+		// A tensor whose producer stated no inventory takes the one its role
+		// says, here and nowhere else on this side: a caller that forgets
+		// would otherwise have its pages written into another inventory's
+		// array, which is a container that opens and is wrong. The role says
+		// it until a container states it.
+		if e.Owner == OwnerTokens && t.Role.InRun() {
+			e.Owner = OwnerOther
+		}
 		e.Dims = t.Dims
 		qs, d, sc, err := spans(t.Type, e.Dims, e.NDim)
 		if err != nil {
 			return nil, fmt.Errorf("jlm: %v: %w", t.Role, err)
 		}
-		if e.Role.Vision() {
+		if e.Owner == OwnerOther {
 			if e.Block > maxVis {
 				maxVis = e.Block
 			}
@@ -447,7 +456,7 @@ func layoutOf(src *Source, fp Fingerprint, ver uint32) (*fileLayout, error) {
 			maxBlock = e.Block
 		}
 		if !alwaysResident(&e, t.RowTable) && !expertPaged(&e) && !t.RowTable {
-			if e.Role.Vision() {
+			if e.Owner == OwnerOther {
 				perVis[e.Block] += qs + d + sc
 			} else {
 				perBlock[e.Block] += qs + d + sc
@@ -462,7 +471,7 @@ func layoutOf(src *Source, fp Fingerprint, ver uint32) (*fileLayout, error) {
 	}
 	present := map[roleAt]bool{}
 	for i := range es {
-		if !es[i].Role.Vision() {
+		if es[i].Owner != OwnerOther {
 			present[roleAt{es[i].Role, es[i].Block}] = true
 		}
 	}
@@ -553,8 +562,7 @@ func layoutOf(src *Source, fp Fingerprint, ver uint32) (*fileLayout, error) {
 	expPageSize = alignUp(expPageSize)
 
 	// --- layout -------------------------------------------------------------
-	cfgb := encodeConfigAt(src.Config, ver)
-	visb := encodeVision(src.Vision)
+	cfgb := encodeConfig(src.Config)
 	vocb := encodeVocab(src.Vocab)
 	fpb := encodeFP(fp)
 	// The table's size does not depend on the offsets it holds -- they are
@@ -562,13 +570,16 @@ func layoutOf(src *Source, fp Fingerprint, ver uint32) (*fileLayout, error) {
 	tabLen := uint64(len(encodeTable(es)))
 
 	h := &Header{PageSize: pageSize, NBlocks: nBlocks, NTensors: uint32(len(es)),
-		VisPageSize: visPageSize, NVisBlocks: nVisBlocks, Chunk: chunkFor(es),
+		RunPageSize: visPageSize, NRunBlocks: nVisBlocks, Chunk: chunkFor(es),
 		StreamGroups: streamGroupsFor(es, int(src.Config.NExpertUsed))}
 	h.CfgOff = HeaderBytes
 	h.CfgLen = uint64(len(cfgb))
-	h.VisOff = h.CfgOff + h.CfgLen
-	h.VisLen = uint64(len(visb))
-	h.VocOff = h.VisOff + h.VisLen
+	// No section of its own holds a record of the runs the prompt's inputs go
+	// through: every run carries what it runs. The offsets stay in the header
+	// at this version and name an empty span.
+	h.OldRunsOff = h.CfgOff + h.CfgLen
+	h.OldRunsLen = 0
+	h.VocOff = h.OldRunsOff + h.OldRunsLen
 	h.VocLen = uint64(len(vocb))
 	h.TabOff = h.VocOff + h.VocLen
 	h.TabLen = tabLen
@@ -589,8 +600,8 @@ func layoutOf(src *Source, fp Fingerprint, ver uint32) (*fileLayout, error) {
 	h.DenseLen = dense - h.DenseOff
 	h.DataOff = alignUp(dense)
 
-	h.VisDataOff = alignUp(h.DataOff + uint64(nBlocks)*pageSize)
-	h.ExpDataOff = alignUp(h.VisDataOff + uint64(nVisBlocks)*visPageSize)
+	h.RunDataOff = alignUp(h.DataOff + uint64(nBlocks)*pageSize)
+	h.ExpDataOff = alignUp(h.RunDataOff + uint64(nVisBlocks)*visPageSize)
 	h.NExpPages, h.ExpPageSize = uint32(nExpPages), expPageSize
 	if nExpPages == 0 {
 		h.ExpDataOff, h.ExpPageSize = 0, 0
@@ -615,11 +626,11 @@ func layoutOf(src *Source, fp Fingerprint, ver uint32) (*fileLayout, error) {
 			es[i].QSOff, es[i].DOff, es[i].SCOff = page0+po.qs, page0+po.d, page0+po.sc
 			continue
 		}
-		k := slot{es[i].Role.Vision(), es[i].Block}
+		k := slot{es[i].Owner == OwnerOther, es[i].Block}
 		base, ok := cursor[k]
 		if !ok {
 			if k.vis {
-				base = h.VisDataOff + uint64(k.block)*visPageSize
+				base = h.RunDataOff + uint64(k.block)*visPageSize
 			} else {
 				base = h.DataOff + uint64(k.block)*pageSize
 			}
@@ -631,7 +642,7 @@ func layoutOf(src *Source, fp Fingerprint, ver uint32) (*fileLayout, error) {
 		cursor[k] = base
 	}
 
-	total := h.VisDataOff + uint64(nVisBlocks)*visPageSize
+	total := h.RunDataOff + uint64(nVisBlocks)*visPageSize
 	if nExpPages > 0 {
 		total = h.ExpDataOff + nExpPages*expPageSize
 	}
@@ -651,8 +662,8 @@ func layoutOf(src *Source, fp Fingerprint, ver uint32) (*fileLayout, error) {
 		es[i].DOff, es[i].SCOff = es[i].QSOff+qs, es[i].QSOff+qs
 		total = es[i].QSOff + qs
 	}
-	return &fileLayout{es: es, h: h, cfgb: cfgb, visb: visb, vocb: vocb, fpb: fpb,
-		expPageSize: expPageSize, total: total, ver: ver}, nil
+	return &fileLayout{es: es, h: h, cfgb: cfgb, vocb: vocb, fpb: fpb,
+		expPageSize: expPageSize, total: total}, nil
 }
 
 // write is pass 2: the bytes, one tensor at a time.
@@ -675,10 +686,9 @@ func layoutOf(src *Source, fp Fingerprint, ver uint32) (*fileLayout, error) {
 // at the journal's count. Anything else starts over.
 func (l *fileLayout) write(dst string, src *Source) (*Header, error) {
 	es, h, expPageSize, total := l.es, l.h, l.expPageSize, l.total
-	cfgb, visb, vocb, fpb := l.cfgb, l.visb, l.vocb, l.fpb
+	cfgb, vocb, fpb := l.cfgb, l.vocb, l.fpb
 	hdr := make([]byte, HeaderBytes)
 	h.encode(hdr)
-	binary.LittleEndian.PutUint32(hdr[8:], l.ver)
 	tab := encodeTable(es)
 
 	// The part sits beside dst, so a destination in folders that do not
@@ -689,7 +699,7 @@ func (l *fileLayout) write(dst string, src *Source) (*Header, error) {
 	tmp := PartPath(dst)
 	jn := tmp + journalSuffix
 	journal := src.Origin != ""
-	sum := resumeDigest(src.Origin, hdr, cfgb, visb, vocb, tab, fpb)
+	sum := resumeDigest(src.Origin, hdr, cfgb, vocb, tab, fpb)
 	start := 0
 	if journal {
 		start = resumeAt(tmp, jn, sum, total, len(es))
@@ -723,7 +733,7 @@ func (l *fileLayout) write(dst string, src *Source) (*Header, error) {
 	for _, w := range []struct {
 		off uint64
 		b   []byte
-	}{{0, hdr}, {h.CfgOff, cfgb}, {h.VisOff, visb}, {h.VocOff, vocb},
+	}{{0, hdr}, {h.CfgOff, cfgb}, {h.VocOff, vocb},
 		{h.TabOff, tab}, {h.FPOff, fpb}} {
 		if _, err := out.WriteAt(w.b, int64(w.off)); err != nil {
 			return nil, err

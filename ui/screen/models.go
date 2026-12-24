@@ -558,14 +558,6 @@ func (m *modelsScreen) detailSide() widget.Widget {
 	)
 }
 
-func modelsHeading(p app.Painters, s string) widget.Widget {
-	return p.Role(primitives.Text(s).Color(p.Text()), p.Type.TitleMedium)
-}
-
-func modelsDivider(p app.Painters) widget.Widget {
-	return primitives.Box().Height(1).Background(p.Colors.OutlineVariant)
-}
-
 // --- pure helpers, which is where the logic worth testing lives -------------
 
 // ModelLoadable reports whether the selected entry can be opened as a model.
@@ -713,7 +705,7 @@ func entryVision(e catalog.Entry) string {
 		}
 		return "--"
 	}
-	return fmt.Sprintf("%d block(s) of %s", e.VisionBlocks, app.Bytes(e.VisPageSize))
+	return fmt.Sprintf("%d block(s) of %s", e.VisionBlocks, app.Bytes(e.RunPageSize))
 }
 
 func entryChat(e catalog.Entry) string {

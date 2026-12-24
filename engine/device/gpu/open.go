@@ -44,11 +44,14 @@ type openOpts struct {
 	budget  sched.Mem
 	host    uint64
 	hostSet bool
-	slots   []Slot
-	// keep, keepEvery and keepNoWatch are WithKeepFree's,
-	// WithKeepFreeEvery's and WithoutKeepFreeWatch's.
+	// headroom is WithHeadroom's.
+	headroom uint64
+	slots    []Slot
+	// keep, keepEvery, keepTicks and keepNoWatch are WithKeepFree's,
+	// WithKeepFreeEvery's, WithKeepFreeTicks' and WithoutKeepFreeWatch's.
 	keep        KeepFree
 	keepEvery   time.Duration
+	keepTicks   <-chan time.Time
 	keepNoWatch bool
 	// floors is each opened device's floor and totals its total memory,
 	// read once at open (0 unknown), in planSlots' order.
@@ -90,6 +93,13 @@ func WithDevices(spec string) Option { return func(o *openOpts) { o.spec = spec 
 // see budgetFor.
 func WithBudget(m sched.Mem) Option { return func(o *openOpts) { o.budget = m } }
 
+// WithHeadroom states the memory a device's budget leaves its driver beside
+// the buffers the tier charges: free memory less this is the budget, where
+// none is asked. Zero, the default, takes autoHeadroom's figure. A budget
+// stated in bytes (WithBudget, a spec's =BYTES) is taken as it is and leaves
+// what it leaves.
+func WithHeadroom(bytes uint64) Option { return func(o *openOpts) { o.headroom = bytes } }
+
 // WithHostBudget states the host's weight budget, out of which the devices whose
 // memory is the host's are carved. An integrated GPU reports the host's free
 // memory as its own, so the tier caps the unified devices at a share of this
@@ -112,7 +122,8 @@ func WithSlots(slots ...Slot) Option { return func(o *openOpts) { o.slots = slot
 // error, so `if err != nil` never leaks; the Closes are idempotent, so a caller
 // that also closes defensively is safe.
 //
-// "auto" means one device here and a bare "gpu" every GPU; a host with no GPU
+// "auto" means the device measured best and the other cards of its backend
+// (cardsBeside), and a bare "gpu" every GPU; a host with no GPU
 // is an error from both, and the caller decides whether that means "a CPU
 // machine" (auto) or a refusal (gpu).
 func OpenWith(options ...Option) (*GPU, error) {
@@ -168,8 +179,9 @@ func OpenWith(options ...Option) (*GPU, error) {
 // ParseDevices parses the device spec and reports what is wrong with it. The
 // grammar, one line per form:
 //
-//	auto                 one device, chosen by measuring a real matvec on each
-//	                     backend -- and a machine with none is a CPU machine
+//	auto                 the device measured best among the backends, and every
+//	                     other discrete card of its backend (cardsBeside) --
+//	                     and a machine with none is a CPU machine
 //	all                  every distinct device on the host, fastest first
 //	cpu                  no device; the host runs the whole model
 //	gpu                  every GPU, as all; a machine with none is an error
@@ -531,7 +543,7 @@ func openEntries(es []Entry, o openOpts) ([]backend.Device, []sched.Mem, []strin
 		case "cpu":
 			continue
 		case "auto", "gpu":
-			devs := backend.OpenWith(do)
+			devs := b.openEach(do)
 			if len(devs) == 0 {
 				return fail(fmt.Errorf("tier: no GPU backend on this host"))
 			}
@@ -556,7 +568,8 @@ func openEntries(es []Entry, o openOpts) ([]backend.Device, []sched.Mem, []strin
 				took(e, devs[n])
 				continue
 			}
-			took(e, choose(devs, o.kb))
+			first := choose(devs, o.kb)
+			took(e, order(append([]backend.Device{first}, b.cardsBeside(first, do)...), o.kb)...)
 		case "all":
 			devs, err := b.allDevices(do)
 			if err != nil {
@@ -656,6 +669,8 @@ type hostBackends struct {
 	openMetal     func(backend.Opts) (backend.Device, error)
 	hipCount      func(backend.HIPConfig) int
 	openHIP       func(int, backend.Opts) (backend.Device, error)
+	// openEach is one device of every backend that opens, auto's candidates.
+	openEach func(backend.Opts) []backend.Device
 }
 
 func realBackends() hostBackends {
@@ -667,7 +682,63 @@ func realBackends() hostBackends {
 		openMetal:     backend.OpenMetalWith,
 		hipCount:      backend.HIPCount,
 		openHIP:       backend.OpenHIPWith,
+		openEach:      backend.OpenWith,
 	}
+}
+
+// cardsBeside is every other card of first's backend, which auto offers
+// beside the device it measured best. Offering is not using: the router
+// places a model over the fewest devices that hold it and leaves the rest
+// empty (planShares), so a model that fits first stays on it, and one that
+// does not takes the next card rather than paging through first's link or
+// running on the host. A device whose memory is the host's adds no bandwidth
+// (AGENTS.md, Scope), so none is added, and a unified first takes none beside
+// it. Another backend's cards are not added either: CUDA_VISIBLE_DEVICES
+// narrows CUDA's list and not Vulkan's, and auto must not reach a card the
+// caller hid; all and a bare gpu ask for every backend.
+func (b hostBackends) cardsBeside(first backend.Device, do backend.Opts) []backend.Device {
+	if unified(first) {
+		return nil
+	}
+	do.Enumerating = true
+	at := ordinalOf(first)
+	var out []backend.Device
+	add := func(d backend.Device, err error) {
+		if err != nil {
+			return
+		}
+		if unified(d) || backend.IdentityOf(d).Same(backend.IdentityOf(first)) {
+			d.Close()
+			return
+		}
+		out = append(out, d)
+	}
+	switch first.API() {
+	case "ptx":
+		n, err := b.cudaCount()
+		for i := 0; err == nil && i < n; i++ {
+			if i != at {
+				add(b.openCUDA(i, do))
+			}
+		}
+	case "amdgcn":
+		for i := 0; i < b.hipCount(do.HIP); i++ {
+			if i != at {
+				add(b.openHIP(i, do))
+			}
+		}
+	case "spirv":
+		if do.Vulkan.Device != "" {
+			return nil
+		}
+		infos, err := b.vulkanDevices(do)
+		for _, in := range infos {
+			if err == nil && in.Compute && !in.Software && !in.Unified && in.Index != at {
+				add(b.openVulkan(strconv.Itoa(in.Index), do))
+			}
+		}
+	}
+	return out
 }
 
 // allDevices opens every distinct device on this host. It enumerates rather
@@ -926,7 +997,7 @@ func planSlots(devs []backend.Device, asks []sched.Mem, o openOpts) []Slot {
 		if i < len(o.floors) {
 			floor = o.floors[i]
 		}
-		limit, why := budgetFor(d, ask, src, floor)
+		limit, why := budgetFor(d, ask, src, floor, o.headroom)
 		if unified(d) && limit > share {
 			// The carve-out is the ceiling: the device reports the host's free
 			// memory, and a budget derived from that would hand one device most
@@ -1065,18 +1136,20 @@ func whyShare(o openOpts) string {
 // budgetFor is what one device may spend on resident weights, and why: free
 // memory less headroom, unless the caller asked for a figure.
 //
-// The headroom is an eighth of free, at least 256 MiB, at most half and at most
-// 1 GiB. It covers staging buffers, compiled modules and driver allocations,
-// and it is a fraction because `free` is a snapshot of a machine where others
-// may allocate next; overshooting VRAM fails rather than degrades. "At most
-// half" is for a nearly full card, which then declines blocks per layer. "At
-// most 1 GiB" is because an eighth of a big card is a whole block: on a 16 GiB
-// card it cost a large mixture two blocks to the host, while the peak beyond
-// the charged budget (with the widest batched mixture scratch) was ~0.5 GiB.
+// The headroom is WithHeadroom's where asked. Otherwise it is an eighth of free,
+// at least 256 MiB, at most half, and at most the backend's ceiling
+// (autoHeadroom: 256 MiB on CUDA, where the growth beyond the charged budget
+// was measured, and 1 GiB where it was not). It covers the driver's memory for
+// compiled modules and whatever else is allocated off the tier's ledger, and
+// it is a fraction because `free` is a snapshot of a machine where others may
+// allocate next; overshooting VRAM fails rather than degrades (KeepFree
+// watches for that while a model runs). "At most half" is for a nearly full
+// card, which then declines blocks per layer.
 //
 // A floor (KeepFree) is memory the device does not have: the rule runs on free
 // less the floor, and a maximum asked caps what it gives.
-func budgetFor(d backend.Device, ask uint64, src string, floor uint64) (uint64, string) {
+func budgetFor(d backend.Device, ask uint64, src string, floor, headroom uint64) (uint64, string) {
+	name := DeviceName(d.API())
 	if ask > 0 && floor == 0 {
 		return ask, src
 	}
@@ -1087,13 +1160,13 @@ func budgetFor(d backend.Device, ask uint64, src string, floor uint64) (uint64, 
 		}
 		return defaultBudget, fmt.Sprintf("the default: %v", err)
 	}
-	return budgetFrom(free, total, ask, src, floor)
+	return budgetFrom(name, free, total, ask, src, floor, headroom)
 }
 
 // budgetFrom is budgetFor on a device that reports free of total.
-func budgetFrom(free, total, ask uint64, src string, floor uint64) (uint64, string) {
+func budgetFrom(backendName string, free, total, ask uint64, src string, floor, headroom uint64) (uint64, string) {
 	if floor > 0 {
-		limit, why := budgetFrom(sat(free, floor), total, 0, "", 0)
+		limit, why := budgetFrom(backendName, sat(free, floor), total, 0, "", 0, headroom)
 		why = fmt.Sprintf("%s, keeping %.2f GiB free", why, float64(floor)/(1<<30))
 		if ask > 0 && ask < limit {
 			return ask, fmt.Sprintf("%s (under the %.2f GiB %s leaves)", src, float64(limit)/(1<<30), why)
@@ -1104,9 +1177,9 @@ func budgetFrom(free, total, ask uint64, src string, floor uint64) (uint64, stri
 		return minBudget, fmt.Sprintf("the smallest budget: the device reports 0 of %.2f GiB free",
 			float64(total)/(1<<30))
 	}
-	head := min(free/8, maxHeadroom)
-	if head < 256<<20 {
-		head = 256 << 20
+	head := headroom
+	if head == 0 {
+		head = autoHeadroom(backendName, free)
 	}
 	if head > free/2 {
 		head = free / 2
@@ -1115,12 +1188,53 @@ func budgetFrom(free, total, ask uint64, src string, floor uint64) (uint64, stri
 	if limit < minBudget {
 		limit = minBudget
 	}
-	return limit, fmt.Sprintf("%.2f GiB free less %.2f GiB headroom",
-		float64(free)/(1<<30), float64(head)/(1<<30))
+	what := "headroom"
+	if headroom > 0 {
+		what = "headroom asked"
+	}
+	return limit, fmt.Sprintf("%.2f GiB free less %.2f GiB %s",
+		float64(free)/(1<<30), float64(head)/(1<<30), what)
 }
 
-// maxHeadroom caps budgetFor's headroom; see there.
+// maxHeadroom caps the host's headroom (BudgetLeaving's), and a card's on a
+// backend nobody has measured: Vulkan and Metal keep it because nothing here
+// says how much those drivers take beyond what the tier charges, not because
+// it is right for them. Measure each as measuredHeadroom was, then give it
+// its own.
 const maxHeadroom = 1 << 30
+
+// measuredHeadroom is what a CUDA card's default budget leaves the driver.
+//
+// What was measured: the card's growth beyond what the tier charged (VRAM's
+// Grown, the driver's module memory for the kernels a run compiled) on a V100,
+// with the CUDA driver of the box it was taken on, over a mixture of 40 blocks
+// (354 kernels at depth 0, 733 at depth 8192: 15 and 66-72 MiB; 64.0 MiB at a
+// context of 4096, 69.8 with a second instance of another context beside the
+// first), a 30B-class mixture (102 MiB at depth 8192) and three smaller ones
+// (10 to 32). And a budget 31 MiB under the card's free memory ran the 40-block
+// mixture's 8192-token prompt and its decode in full without a decline, which
+// bounds the peak under 165 MiB.
+//
+// What would invalidate it: growth follows the kernels compiled, so a model of
+// more distinct block forms, a longer context (more key bounds a form is
+// compiled at), more instances of distinct placements, or a driver that holds
+// code differently moves it, and the figure here is only as good as the
+// largest of those measured. TestHeadroomCoversTheCardsGrowth holds a model
+// to it (JITLLM_HEADROOM_MODEL names a real one, JITLLM_HEADROOM_CTX the
+// length), and a run that outgrows its headroom says so (VRAM.Over, printed
+// by jitllm run) instead of failing in an allocation somewhere else.
+const measuredHeadroom = 256 << 20
+
+// autoHeadroom is the memory a device's default budget leaves its driver when
+// none was asked (WithHeadroom): an eighth of free at most the backend's
+// ceiling, at least 256 MiB.
+func autoHeadroom(backendName string, free uint64) uint64 {
+	ceil := uint64(maxHeadroom)
+	if backendName == "cuda" {
+		ceil = measuredHeadroom
+	}
+	return max(min(free/8, ceil), 256<<20)
+}
 
 func unified(d backend.Device) bool {
 	u, ok := d.(backend.Unified)

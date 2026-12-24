@@ -458,8 +458,8 @@ func (cu *cursorer) loaded(n int) bool {
 	if nd.Op == OpLoad {
 		return true
 	}
-	for _, a := range cu.k.Operands(&nd) {
-		if cu.loaded(*a) {
+	for a := range cu.k.Reads(&nd) {
+		if cu.loaded(a) {
 			return true
 		}
 	}

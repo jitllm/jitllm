@@ -133,7 +133,7 @@ func gateComposedCPURowsMatVec(t *testing.T, cpuOn cpuArm) {
 					xs[i] = float32(rng.NormFloat64())
 				}
 				ref := xs
-				if arm.r.Profiles[DeviceCPU].Int8 != nil && typ != quant.F32 {
+				if arm.r.Profile(DeviceCPU).Int8 != nil && typ != quant.F32 {
 					ref = int8Row(xs, 32)
 				}
 				full := make([]float32, rows)

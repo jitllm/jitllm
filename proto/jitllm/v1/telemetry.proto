@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package jitllm.v1;
 
+import "jitllm/v1/common.proto";
 import "jitllm/v1/device.proto";
 import "jitllm/v1/placement.proto";
 
@@ -80,6 +81,55 @@ message ModelStats {
   // of shared decode steps. Absent for a model with no device, whose
   // generates interleave on the host's shared pool a region at a time.
   BatchStats batch = 6;
+  // Where the model's cards took their pages from. Absent for a model with
+  // no device.
+  PageSources page_sources = 7;
+  // The cards' attention history that no longer fits on them. Absent for a
+  // model with no device.
+  StreamedHistory streamed_history = 8;
+}
+
+// StreamedHistory is device KV paging, summed over a model's cards: a history
+// too large for the pool sends its oldest pages to host memory and attention
+// streams them back in passes, through staged kernels instead of the flash
+// form. A client reading a rate needs it to know which attention path the
+// rate measured, and `narrowest_pass_pages` to know what the streaming cost:
+// a pass carries the pool's free ids, so a full card collapses it to one page
+// and the prefix crosses the link a page at a time.
+message StreamedHistory {
+  // Pages sent to host memory and pages brought back, one per layer-page,
+  // and the pages in host memory now.
+  int64 evictions = 1;
+  int64 pages_back = 2;
+  int64 pages_at_home = 3;
+  // Attention passes over the evicted prefix, the narrowest in pages, and the
+  // most passes one call made over one sequence's prefix. `pass_reserve` is
+  // the passes the pool reserves free ids to hold that at.
+  int64 passes = 4;
+  int32 narrowest_pass_pages = 5;
+  int32 deepest_prefix_passes = 6;
+  int32 pass_reserve = 7;
+}
+
+// PageSources counts, summed over a model's cards, the pages they took in
+// and where each came from: the host's frames, or another card holding it
+// resident, copied card to card over a link faster than the host's.
+message PageSources {
+  // A placed block's weight tensors.
+  int64 host_tensors = 1;
+  int64 peer_tensors = 2;
+  ByteSize host_tensor_bytes = 3;
+  ByteSize peer_tensor_bytes = 4;
+  // The expert pages a miss in a card's page space took in, and its hits.
+  int64 expert_hits = 5;
+  int64 expert_misses = 6;
+  int64 host_expert_pages = 7;
+  int64 peer_expert_pages = 8;
+  ByteSize peer_expert_bytes = 9;
+  // A card holding the page passed over because its lock was held, and the
+  // time spent asking holders for their locks.
+  int64 peer_busy = 10;
+  int64 peer_lock_micros = 11;
 }
 
 // BatchStats counts what a model's step loop ran. Counters, not timings: each
@@ -129,6 +179,10 @@ message BatchStats {
   int64 separate_steps = 17;
   // The loop's standing choice for each row count it has stepped.
   repeated JointChoice choices = 18;
+  // Completed prompts offered to the memory cache, and the time that took,
+  // between a prompt's first token and the step after it.
+  int64 seals = 19;
+  int64 seal_millis = 20;
 }
 
 // JointChoice is how the step loop runs a decode step of `rows` rows: as one
@@ -171,6 +225,8 @@ message GetStatsResponse {
   // What the orchestrator has done: its
   // counters, and its most recent moves, oldest first.
   OrchestratorStats orchestrator = 6;
+  // The process's host page cache, shared by every model.
+  HostPageCache host_page_cache = 7;
 }
 
 // OrchestratorStats is the server moving blocks on its own initiative: a
@@ -180,8 +236,9 @@ message OrchestratorStats {
   bool enabled = 1;
   int64 promotions = 2;
   int64 demotions = 3;
-  // The blocks the promotions moved onto the cards, and the demotions onto
-  // the CPU device.
+  // The blocks the moves put on the cards and on the CPU device. It is not
+  // the promotion/demotion split: a demotion onto another card of the
+  // victim's own devices puts blocks on a card.
   int64 blocks_to_cards = 4;
   int64 blocks_to_cpu = 5;
   repeated OrchestratorMove moves = 6;

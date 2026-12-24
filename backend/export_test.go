@@ -69,3 +69,13 @@ func CUDAIdleQueues(d Device) (int, bool) {
 	defer c.qmu.Unlock()
 	return len(c.idle), true
 }
+
+// CUDABatches reports whether a CUDA device's queues send their writes in
+// batches, and false for any other device.
+func CUDABatches(d Device) (batched, cuda bool) {
+	c, ok := d.(*cudaDev)
+	if !ok {
+		return false, false
+	}
+	return c.drv.BatchAvailable(), true
+}

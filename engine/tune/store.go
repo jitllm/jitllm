@@ -34,6 +34,7 @@ type Store struct {
 	log     io.Writer
 	host    func(*cpu.Target) (cost.Device, error)
 	card    func(backend.Device) (cost.Device, error)
+	rate    func(backend.Device) (float64, error)
 	name    func() (string, error)
 	// mu holds one measurement at a time: the host's probe never runs
 	// beside the cards', whose launches it would slow.
@@ -68,6 +69,12 @@ func WithProbes(host func(*cpu.Target) (cost.Device, error), card func(backend.D
 	return func(s *Store) { s.host, s.card = host, card }
 }
 
+// WithReadRate measures the rate a card's memory serves with rate in place
+// of the probe's read: a gate's measurement, counted and fixed.
+func WithReadRate(rate func(backend.Device) (float64, error)) Option {
+	return func(s *Store) { s.rate = rate }
+}
+
 // WithHostName names the host's CPU model with name in place of the
 // operating system's answer: a gate's other machine.
 func WithHostName(name func() (string, error)) Option { return func(s *Store) { s.name = name } }
@@ -83,7 +90,7 @@ func Open(dir string, opts ...Option) (*Store, error) {
 
 // New is the store over entries e.
 func New(e Entries, opts ...Option) *Store {
-	s := &Store{e: e, where: "memory", measure: true, host: probe.HostOn, card: probe.GPU, name: probe.HostName}
+	s := &Store{e: e, where: "memory", measure: true, host: probe.HostOn, card: probe.GPU, rate: readRate, name: probe.HostName}
 	if f, ok := e.(*File); ok {
 		s.where = f.Path()
 	}
@@ -156,8 +163,30 @@ func (s *Store) hostKey(t *cpu.Target, tuner string, rev int, shape string) (Key
 	return Key{Tuner: tuner, Rev: rev, Device: dev, Shape: shape}, name, true
 }
 
+// memoryTuner and memoryRev key the rate a card's memory serves, measured on
+// this machine. It is kept under the card's UUID alone -- no API, no driver
+// -- because one physical device under two backends is one device and the
+// rate its memory serves is the card's, not the API's: a card the CUDA
+// backend measured answers the Vulkan backend's view of the same card, whose
+// runtime states no memory clock and no bus at all.
+const (
+	memoryTuner = "memory"
+	memoryRev   = 1
+)
+
 // cardOf is card d's profile's key.
 func cardOf(d backend.Device) (Key, bool) { return CardKey(d, profileTuner, profileRev, "") }
+
+// memoryOf is the key the rate card d's memory serves is kept under: its
+// UUID, under no API and no driver, so every backend's view of one card
+// reads the one measurement. False where the backend states no identity.
+func memoryOf(d backend.Device) (Key, bool) {
+	id := backend.IdentityOf(d)
+	if !id.Known() {
+		return Key{}, false
+	}
+	return Key{Tuner: memoryTuner, Rev: memoryRev, Device: "card|" + id.Key}, true
+}
 
 // CardKey is tuner's key, at revision rev and shape shape, for an answer
 // measured on card d: its backend and UUID, and its driver; false where the
@@ -198,19 +227,100 @@ func tableHost() (cost.Profile, bool) {
 	return cost.Known(name, runtime.GOARCH)
 }
 
-// Card is the profile card d is priced with: the store's measurement of it,
-// else the table's row of its model; false where neither holds one.
+// Card is the profile card d is priced with, in this order, and never a
+// refusal: this store's own measurement of THIS device, keyed by its
+// identity (CardKey, the device UUID -- never its name, which two identical
+// cards share); else the table's measurement of the hardware d states it is
+// (cost.Row); else the derivation from what its runtime and its
+// architecture's vendor state of it (cost.Derive); and where that derivation
+// had to stand a figure in because nothing states this device's memory rate,
+// the rate measured on this machine for the same card under any backend,
+// measured here once if nothing has (memoryRate).
+//
+// Profile.Source says which, so a caller can tell a measurement from a
+// documented figure from one standing in. It is false only where the profile
+// that came out of all of that is not a sound one of a card (Sound) -- a
+// device that states no subgroup, no residency and no memory rate, on a host
+// the table holds no row of either -- and a caller then measures the device
+// its own way rather than pricing it from nothing.
+//
+// Card itself runs nothing on the device and takes no lock: it reads what
+// Measure left, and Measure is what measures, at device open.
 func (s *Store) Card(d backend.Device) (cost.Profile, bool) {
-	name := probe.GPUName(d)
 	if s != nil {
 		if k, ok := cardOf(d); ok {
 			if p, ok := s.saved(k, composer.DeviceGPU); ok {
-				p.Name, p.API = name, d.API()
+				p.Name, p.API = probe.GPUName(d), d.API()
 				return p, true
 			}
 		}
 	}
-	return cost.Known(name, d.API())
+	st := s.stated(d)
+	p := cost.Of(st)
+	if !p.Derived() || st.MemoryStated() {
+		return p, Sound(p.Device, composer.DeviceGPU)
+	}
+	if r, ok := s.memoryRate(d); ok {
+		p = p.Measured(r, "its memory read on this machine")
+	}
+	return p, Sound(p.Device, composer.DeviceGPU)
+}
+
+// memoryRate is the rate card d's memory serves as this machine measured it,
+// under d's UUID and whichever backend measured it (memoryOf). It is what
+// answers a device whose runtime states no memory clock and no bus; Measure
+// is what puts it there.
+func (s *Store) memoryRate(d backend.Device) (float64, bool) {
+	if s == nil {
+		return 0, false
+	}
+	k, ok := memoryOf(d)
+	if !ok {
+		return 0, false
+	}
+	return s.savedRate(k)
+}
+
+// Unstated names the figures nothing states of card d and only a measurement
+// gives (cost.Stated.Unstated): what a derivation of it stands in for. Empty
+// where its runtime and its architecture state every figure the derivation
+// reads.
+func (s *Store) Unstated(d backend.Device) []string { return s.stated(d).Unstated() }
+
+// savedRate is the memory rate kept under k, where it is a finite positive
+// one.
+func (s *Store) savedRate(k Key) (float64, bool) {
+	b, ok := s.e.Load(k)
+	if !ok {
+		return 0, false
+	}
+	var r float64
+	if json.Unmarshal(b, &r) != nil || !(r > 0) || math.IsInf(r, 0) {
+		return 0, false
+	}
+	return r, true
+}
+
+// keepRate keeps the rate card d's memory serves under its UUID, so another
+// backend's view of the same card reads it rather than measuring again.
+func (s *Store) keepRate(d backend.Device, rate float64) {
+	k, ok := memoryOf(d)
+	if !ok || !(rate > 0) || math.IsInf(rate, 0) {
+		return
+	}
+	if b, err := json.Marshal(rate); err == nil {
+		s.e.Save(k, b)
+	}
+}
+
+// stated is what card d states of itself, with the host's profile for a
+// device whose memory is the host's.
+func (s *Store) stated(d backend.Device) cost.Stated {
+	var host *cost.Device
+	if p, ok := s.Host(nil); ok {
+		host = &p.Device
+	}
+	return probe.Stated(d, host)
 }
 
 // saved is the profile under k, where it is one of a device of kind: an
@@ -341,6 +451,20 @@ func (s *Store) Measure(t *cpu.Target, cards []backend.Device, again bool) error
 				s.probes.Add(1)
 				if err == nil {
 					err = s.save(j.k, cost.Profile{Name: probe.GPUName(j.d), API: j.d.API(), Source: "probe", Device: d}, composer.DeviceGPU)
+					// The rate this card's memory serves is the card's, not
+					// this backend's: it answers another backend's view of
+					// the same card, whose runtime may state no memory
+					// clock and no bus at all (Card).
+					s.keepRate(j.d, d.Bandwidth)
+				} else if r, e := s.rate(j.d); e == nil {
+					// The card's probe did not run, and the rate its memory
+					// serves is the one figure a derivation of a card whose
+					// runtime states no memory clock cannot state at all
+					// (cost.Stated.MemoryStated): measure that much, so the
+					// card is priced from a measurement of itself rather
+					// than from a figure standing in.
+					s.probes.Add(1)
+					s.keepRate(j.d, r)
 				}
 				errs[i] = err
 			}
@@ -368,6 +492,13 @@ func (s *Store) save(k Key, p cost.Profile, kind composer.DeviceKind) error {
 	}
 	return s.e.Save(k, b)
 }
+
+// memorySet is the read the rate a card's memory serves is measured over:
+// past any card's last cache, and short against opening the device.
+const memorySet = 256 << 20
+
+// readRate is the rate card d's memory serves, as the probe reads it.
+func readRate(d backend.Device) (float64, error) { return probe.ReadRate(d, memorySet, 3) }
 
 // say tells the log what is measured.
 func (s *Store) say(what string) {

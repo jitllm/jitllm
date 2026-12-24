@@ -3,6 +3,7 @@ package engine
 import (
 	"encoding/base64"
 	"encoding/json"
+	"github.com/jitllm/jitllm/format/jlm"
 	"math"
 	"os"
 	"path/filepath"
@@ -10,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
-	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
 )
@@ -33,28 +33,29 @@ func TestD1OmniStatesItsAudioTower(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	a := m.Container.Vision().Audio
+	a, gsOf := statedOf(m, jlm.ReadsSamples), tableOf(m, jlm.ReadsSamples)
+	nclip := int(blocksOf(m, jlm.ReadsSamples))
 	switch {
-	case m.Tower == nil:
-		t.Fatal("Open lowered no vision tower")
-	case a == nil || a.Tower == nil:
-		t.Fatal("the container states no audio tower")
-	case a.Tower.Entry.Ops[0].Code != jlm.TOpFrames || len(a.Tower.Chain) != int(a.NLayer) || a.MaxSamples != 30*a.SampleRate:
-		t.Fatalf("an audio entry from op %d, %d chained blocks of %d, clips of %d samples",
-			a.Tower.Entry.Ops[0].Code, len(a.Tower.Chain), a.NLayer, a.MaxSamples)
+	case pixelGraphs(m) == nil:
+		t.Fatal("Open lowered no run reading pixels")
+	case a == nil:
+		t.Fatal("the run reading samples states nothing")
+	case gsOf.Entry() == "" || len(a.Chain) != nclip || a.MostSamples != 30*a.Rate:
+		t.Fatalf("an entry graph of %d bytes, %d chained blocks of %d, clips of %d samples",
+			len(gsOf.Entry()), len(a.Chain), nclip, a.MostSamples)
 	}
-	ag := m.Audio
-	if ag == nil || !ag.Chain || len(ag.Blocks) != int(a.NLayer) || ag.Head == nil {
-		t.Fatalf("Open lowered the audio tower to %+v", ag)
+	ag := pcmGraphs(m)
+	if ag == nil || !ag.Chain || len(ag.Blocks) != nclip || ag.Head == nil {
+		t.Fatalf("Open lowered the run reading samples to %+v", ag)
 	}
 	e := ag.Classes[0].Entry[1]
 	eo, in := e.Values[e.Out[0]], ag.Blocks[0].Values[ag.Blocks[0].In[0]]
 	ho := ag.Head.Values[ag.Head.Out[0]]
-	if ag.Rows != 3001 || eo.Rows != 376 || eo.Width != int(a.NEmbd) || in.Rows != 376 || ho.Rows != 376 || ho.Width != int(a.ProjDim) {
+	if ag.Rows != 3001 || eo.Rows != 376 || eo.Width != int(embdOf(m, jlm.ReadsSamples)) || in.Rows != 376 || ho.Rows != 376 || ho.Width != int(outOf(m, jlm.ReadsSamples)) {
 		t.Fatalf("the entry writes %d rows of %d from %d frames, the blocks read %d, the head writes %d of %d",
 			eo.Rows, eo.Width, ag.Rows, in.Rows, ho.Rows, ho.Width)
 	}
-	if got, want := ag.Blocks[0].Block, m.TowerBase+int(m.Container.Vision().NLayer); got != want {
+	if got, want := ag.Blocks[0].Block, m.RunBase()+int(blocksOf(m, jlm.ReadsPixels)); got != want {
 		t.Fatalf("the audio's first block is block %d of the model, want %d (after the vision tower's)", got, want)
 	}
 }
@@ -125,11 +126,11 @@ func TestD1OmniHearsAsItsReference(t *testing.T) {
 	defer s.Close()
 	clip, want := voiceClip(t)
 	nmse := func(clip model.Clip) (float64, int) {
-		rows, err := s.EncodeClip(clip)
+		rows, err := testEncodeClip(s, clip)
 		if err != nil {
 			t.Fatal(err)
 		}
-		d := int(m.Container.Vision().Audio.ProjDim)
+		d := int(outOf(m, jlm.ReadsSamples))
 		var num, den float64
 		for r, row := range want {
 			for i, w := range row {
@@ -157,7 +158,7 @@ func TestD1OmniHearsAsItsReference(t *testing.T) {
 
 // TestD1OmniHearsOnTheCard places d1-omni's audio blocks on each device,
 // every block and the first half of them, each a part of its own on the card
-// (PlaceAudioChain), and holds the clip's prefix rows to the reference's
+// (PlaceChain), and holds the clip's prefix rows to the reference's
 // within three times the CPU device's distance from it, or 1e-3. No part
 // forms at a clip; the blocks placed back on the CPU device read the CPU
 // device's rows exactly.
@@ -165,7 +166,7 @@ func TestD1OmniHearsOnTheCard(t *testing.T) {
 	m := d1OmniOpen(t)
 	defer m.Close()
 	clip, ref := voiceClip(t)
-	d := int(m.Container.Vision().Audio.ProjDim)
+	d := int(outOf(m, jlm.ReadsSamples))
 	nmse := func(rows []float32) float64 {
 		var num, den float64
 		for r, row := range ref {
@@ -178,14 +179,14 @@ func TestD1OmniHearsOnTheCard(t *testing.T) {
 		return num / den
 	}
 	host := testInstance(t, m, 256)
-	want, err := host.EncodeClip(clip)
+	want, err := testEncodeClip(host, clip)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want = append([]float32(nil), want...)
 	host.Close()
 	bound := max(3*nmse(want), 1e-3)
-	nb := len(m.Audio.Blocks)
+	nb := len(pcmGraphs(m).Blocks)
 	for _, dev := range stepDevices() {
 		t.Run(dev, func(t *testing.T) {
 			gd, err := openGPU(t, gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff))
@@ -195,22 +196,22 @@ func TestD1OmniHearsOnTheCard(t *testing.T) {
 			defer gd.Close()
 			for _, blocks := range []int{nb, nb / 2} {
 				s := testInstance(t, m, 256)
-				if err := s.PlaceAudioChain(gd, blocks); err != nil {
+				if err := s.PlaceChain(jlm.ReadsSamples, gd, blocks); err != nil {
 					s.Close()
 					t.Fatalf("%d of %d blocks on %s: %v (%s)", blocks, nb, dev, err, gd.Err())
 				}
 				formed := gd.Stats().UnformedAtStep
-				got, err := s.EncodeClip(clip)
+				got, err := testEncodeClip(s, clip)
 				if err != nil {
 					s.Close()
 					t.Fatalf("%v (%s)", err, gd.Err())
 				}
 				got = append([]float32(nil), got...)
-				if err := s.PlaceAudioChain(gd, 0); err != nil {
+				if err := s.PlaceChain(jlm.ReadsSamples, gd, 0); err != nil {
 					s.Close()
 					t.Fatal(err)
 				}
-				back, err := s.EncodeClip(clip)
+				back, err := testEncodeClip(s, clip)
 				s.Close()
 				if err != nil {
 					t.Fatal(err)

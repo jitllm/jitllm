@@ -12,7 +12,13 @@ import (
 type Mem struct {
 	Bytes   uint64
 	Percent float64
+	// Auto is the figure the consumer sizes itself: whatever room its
+	// memory has (a page cache's, engine.NewPageCache).
+	Auto bool
 }
+
+// Auto is the figure a consumer sizes itself.
+func Auto() Mem { return Mem{Auto: true} }
 
 // Bytes is the figure n bytes.
 func Bytes(n uint64) Mem { return Mem{Bytes: n} }
@@ -21,7 +27,7 @@ func Bytes(n uint64) Mem { return Mem{Bytes: n} }
 func Percent(p float64) Mem { return Mem{Percent: p} }
 
 // Zero reports that m states no memory at all.
-func (m Mem) Zero() bool { return m.Bytes == 0 && m.Percent <= 0 }
+func (m Mem) Zero() bool { return !m.Auto && m.Bytes == 0 && m.Percent <= 0 }
 
 // Share reports that m is a share of a total, not a byte count.
 func (m Mem) Share() bool { return m.Percent > 0 }
@@ -41,6 +47,9 @@ func (m Mem) Of(total uint64) uint64 {
 
 // String is m as a flag spells it: "10%", or bytes in GiB ("2.00G").
 func (m Mem) String() string {
+	if m.Auto {
+		return "auto"
+	}
 	if m.Share() {
 		return strconv.FormatFloat(m.Percent, 'f', -1, 64) + "%"
 	}

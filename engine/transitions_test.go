@@ -47,20 +47,27 @@ func sameRows(got, want [][]float32) int {
 // (.notes/design/instance-paging.md step 6): two instances of one model on one
 // CPU device decode at once -- their scans overlapping -- each as an instance
 // alone does, bit for bit, and between them read every page once: the
-// file's page-ins are one decode's. Two instances on two CPU devices read
-// every page twice, which the gate sees.
+// file's page-ins are one decode's. Two CPU devices share one copy too (the
+// process's page cache holds the file's frames, at any size): only two
+// caches, two processes' worth, read every page twice, which the gate sees.
 func TestTwoInstancesReadAPageOnce(t *testing.T) {
 	for _, name := range transitionModels() {
 		t.Run(name, func(t *testing.T) {
 			path := jlmOf(t, models()[name])
 			ids := []int32{1, 7, 42, 3, 99, 5, 17, 2}
-			faults := func(shared bool) (int64, [2][][]float32) {
+			faults := func(shared bool, ca, cb sched.Mem, apart bool) (int64, [2][][]float32) {
 				m, err := model.Open(path)
 				if err != nil {
 					t.Fatal(err)
 				}
 				defer m.Close()
-				a, b := []Option{}, []Option{}
+				pa, pb := NewPageCache(ca), NewPageCache(cb)
+				defer pa.Close()
+				defer pb.Close()
+				if !apart {
+					pb = pa
+				}
+				a, b := []Option{WithPageCache(pa)}, []Option{WithPageCache(pb)}
 				if shared {
 					cpu := sharedCPU(t)
 					a, b = append(a, cpu), append(b, cpu)
@@ -91,7 +98,7 @@ func TestTwoInstancesReadAPageOnce(t *testing.T) {
 				t.Fatal("a decode read no page: this gate proved nothing")
 			}
 
-			n, got := faults(true)
+			n, got := faults(true, sched.Auto(), sched.Auto(), false)
 			for i := range got {
 				if at := sameRows(got[i], want); at >= 0 {
 					t.Errorf("instance %d beside the other parts from one alone at position %d", i, at)
@@ -100,8 +107,13 @@ func TestTwoInstancesReadAPageOnce(t *testing.T) {
 			if n != once {
 				t.Errorf("two instances on one CPU device read %d pages, one alone %d: a page both run was read twice", n, once)
 			}
-			if twice, _ := faults(false); twice < 2*once {
-				t.Errorf("two instances on two CPU devices read %d pages against %d once: the gate cannot tell held twice from held once", twice, once)
+			if twice, _ := faults(false, sched.Mem{}, sched.Mem{}, true); twice < 2*once {
+				t.Errorf("two instances on two CPU devices with a page cache each read %d pages against %d once: the gate cannot tell held twice from held once", twice, once)
+			}
+			for _, c := range []sched.Mem{{}, sched.Auto()} {
+				if n, _ := faults(false, c, c, false); n != once {
+					t.Errorf("two instances on two CPU devices, the page cache at %v, read %d pages, one alone %d: the devices hold a page twice", c, n, once)
+				}
 			}
 			t.Logf("one decode reads %d pages; two instances on one CPU device read %d", once, n)
 		})
@@ -112,19 +124,22 @@ func TestTwoInstancesReadAPageOnce(t *testing.T) {
 // vision tower's pages: two instances of a picture model on one CPU device
 // encode a picture at once -- the tower's blocks are pages of the model's
 // file like the text's -- each as one alone does, bit for bit, and between
-// them read the pages one encode reads.
+// them read the pages one encode reads, with the page cache at size 0. At
+// auto the pair reads none: the cache kept what the one alone let go.
 func TestTwoInstancesReadATowersPagesOnce(t *testing.T) {
 	m, img := openSmolVLM(t)
 	defer m.Close()
 	encode := func(in *Instance) []float32 {
-		rows, err := in.EncodePicture(img)
+		rows, err := testEncodePicture(in, img)
 		if err != nil {
 			t.Error(err)
 			return nil
 		}
 		return slices.Clone(rows)
 	}
-	solo := testInstance(t, m, 256)
+	pc := NewPageCache(sched.Mem{})
+	defer pc.Close()
+	solo := testInstance(t, m, 256, WithPageCache(pc))
 	f0 := m.PageFaults()
 	want := encode(solo)
 	once := m.PageFaults() - f0
@@ -133,29 +148,39 @@ func TestTwoInstancesReadATowersPagesOnce(t *testing.T) {
 		t.Fatal("an encode read no page: this gate proved nothing")
 	}
 
-	cpu := sharedCPU(t)
-	x := testInstance(t, m, 256, cpu)
-	defer x.Close()
-	y := testInstance(t, m, 256, cpu)
-	defer y.Close()
-	var got [2][]float32
-	var wg sync.WaitGroup
-	f0 = m.PageFaults()
-	for i, in := range []*Instance{x, y} {
-		wg.Add(1)
-		go func() { defer wg.Done(); got[i] = encode(in) }()
-	}
-	wg.Wait()
-	n := m.PageFaults() - f0
-	for i := range got {
-		if !slices.Equal(got[i], want) {
-			t.Errorf("instance %d beside the other encodes the picture apart from one alone", i)
+	pair := func(pc *PageCache) int64 {
+		cpu := sharedCPU(t)
+		x := testInstance(t, m, 256, cpu, WithPageCache(pc))
+		defer x.Close()
+		y := testInstance(t, m, 256, cpu, WithPageCache(pc))
+		defer y.Close()
+		var got [2][]float32
+		var wg sync.WaitGroup
+		f0 := m.PageFaults()
+		for i, in := range []*Instance{x, y} {
+			wg.Add(1)
+			go func() { defer wg.Done(); got[i] = encode(in) }()
 		}
+		wg.Wait()
+		for i := range got {
+			if !slices.Equal(got[i], want) {
+				t.Errorf("instance %d beside the other encodes the picture apart from one alone", i)
+			}
+		}
+		return m.PageFaults() - f0
 	}
-	if n != once {
+	if n := pair(pc); n != once {
 		t.Errorf("two instances on one CPU device read %d of the tower's pages, one alone %d: a page both run was read twice", n, once)
 	}
-	t.Logf("one encode reads %d pages; two at once on one CPU device read %d", once, n)
+	auto := NewPageCache(sched.Auto())
+	defer auto.Close()
+	warm := testInstance(t, m, 256, WithPageCache(auto))
+	encode(warm)
+	warm.Close()
+	if n := pair(auto); n != 0 {
+		t.Errorf("with the page cache at auto, two instances after one alone read %d of the tower's pages: the cache did not keep them", n)
+	}
+	t.Logf("one encode reads %d pages; at auto, after it, two at once read none", once)
 }
 
 // TestAnInstanceOnTheCPUAndOneOnACardShareTheFrames is instance paging's
@@ -307,8 +332,10 @@ func TestAQuotaShrinksUnderARunningDecode(t *testing.T) {
 					t.Errorf("out of every reader, instance %d's view holds %d bytes against its budget of %d (want %d)", i, h, b, page)
 				}
 			}
-			if r := x.fr.ResidentBytes(); r > 2*page && x.fr.ResidentPages() > 2 {
-				t.Errorf("out of every reader, the frames hold %d bytes against the two quotas' %d", r, 2*page)
+			// The process's page cache keeps what the quotas let go, within
+			// its own size: the instances hold the rest.
+			if r := x.fr.ResidentBytes() - x.fr.CacheHeld(); r > 2*page && x.fr.ResidentPages() > 2 {
+				t.Errorf("out of every reader, the instances' frames hold %d bytes against the two quotas' %d", r, 2*page)
 			}
 			t.Logf("%d quota changes under two decodes of %d tokens", flips, len(ids))
 		})

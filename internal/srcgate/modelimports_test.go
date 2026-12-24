@@ -2,9 +2,7 @@ package srcgate
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -22,26 +20,9 @@ func TestTheModelImportsNothingOfTheEngine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	goTool := filepath.Join(runtime.GOROOT(), "bin", "go")
-	if _, err := os.Stat(goTool); err != nil {
-		if goTool, err = exec.LookPath("go"); err != nil {
-			t.Fatalf("no go tool to list the model's imports with: %v", err)
-		}
-	}
 	deps := func(t *testing.T, overlay string) []string {
 		t.Helper()
-		args := []string{"list", "-deps", "-f", "{{.ImportPath}}"}
-		if overlay != "" {
-			args = append(args, "-overlay", overlay)
-		}
-		cmd := exec.Command(goTool, append(args, "./model")...)
-		cmd.Dir = root
-		cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("go list -deps ./model: %v\n%s", err, out)
-		}
-		return strings.Fields(string(out))
+		return goListDeps(t, root, overlay, "./model")
 	}
 	engine := func(paths []string) []string {
 		var in []string

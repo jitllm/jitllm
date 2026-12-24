@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/convert/safetensors"
-	"github.com/jitllm/jitllm/format/jlm"
 )
 
 // writeAdapter lays out a PEFT LoRA adapter of rank r and alpha over the
@@ -76,7 +75,7 @@ func TestAdaptersMergeIntoTheWeights(t *testing.T) {
 
 	base := newSynth()
 	dir := base.write(t)
-	conv := func(t *testing.T, dir string, opts ...Option) *jlm.Source {
+	conv := func(t *testing.T, dir string, opts ...Option) *source {
 		t.Helper()
 		var o options
 		for _, fn := range opts {
@@ -92,7 +91,7 @@ func TestAdaptersMergeIntoTheWeights(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer f.Close()
-		s, err := hfSourceWith(dirFiles(dir), []*safetensors.File{f}, "", nil, nil, merge)
+		s, err := hfSourceWith(dirFiles(dir), []*safetensors.File{f}, "", false, nil, nil, nil, merge)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -156,7 +155,7 @@ func TestAdaptersMergeIntoTheWeights(t *testing.T) {
 	}
 	merge(2, 0.5)
 	ref := conv(t, want.write(t))
-	same := func(a, b *jlm.Source) (string, bool) {
+	same := func(a, b *source) (string, bool) {
 		if len(a.Tensors) != len(b.Tensors) {
 			return "the tensor count", false
 		}
@@ -197,7 +196,7 @@ func TestAdaptersMergeIntoTheWeights(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	if _, err := hfSourceWith(dirFiles(dir), []*safetensors.File{f}, "", nil, nil, m); err == nil || !strings.Contains(err.Error(), "x_proj") {
+	if _, err := hfSourceWith(dirFiles(dir), []*safetensors.File{f}, "", false, nil, nil, nil, m); err == nil || !strings.Contains(err.Error(), "x_proj") {
 		t.Fatalf("an adapter of a weight the model lacks: %v", err)
 	}
 }

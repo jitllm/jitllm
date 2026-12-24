@@ -21,11 +21,15 @@ import (
 // means a missing name is a conversion-time question, IgnoreMerges and
 // ByteFallback are stored rather than inferred per load, and PreName (what the
 // source claimed) sits beside Pre (what will run).
-func vocabOf(f *meta.File) (*jlm.Vocab, error) { return VocabOf(f) }
 
-// VocabOf is vocabOf, exported so a test that needs a container's tokenizer
-// section without writing a container can build one.
-func VocabOf(f *meta.File) (*jlm.Vocab, error) {
+// VocabOf is vocabOf against the library alone, exported so a test that
+// needs a container's tokenizer section without writing a container can
+// build one.
+func VocabOf(f *meta.File) (*jlm.Vocab, error) { return vocabOf(f) }
+
+// vocabOf reads f's tokenizer, the statements sup consulted for what its
+// architecture states ahead of the library (ggufStatements).
+func vocabOf(f *meta.File, sup ...*modelJSON) (*jlm.Vocab, error) {
 	model, _ := f.KV["tokenizer.ggml.model"].String()
 	if model == "" {
 		return nil, nil // no tokenizer in this file; a tower, say
@@ -100,7 +104,7 @@ func VocabOf(f *meta.File) (*jlm.Vocab, error) {
 		}
 		v.Stop = addStop(v.Stop, v.EOS, int32(n))
 	}
-	if v.Stop, err = statedStops(f.Arch(), v); err != nil {
+	if v.Stop, err = statedStops(f.Arch(), v, sup...); err != nil {
 		return nil, err
 	}
 	for _, s := range []struct {
@@ -148,7 +152,7 @@ func VocabOf(f *meta.File) (*jlm.Vocab, error) {
 	// "default", where its tokenizer.json splits with the o200k pattern,
 	// RULE 7m); a real name is kept.
 	if v.PreName == "default" {
-		st, _, err := ggufStates(f.Arch())
+		st, _, err := ggufStates(f.Arch(), sup...)
 		if err != nil {
 			return nil, err
 		}
@@ -230,6 +234,58 @@ func containerPreOps(ops []pretok.Op) ([]jlm.PreOp, error) {
 		out = append(out, p)
 	}
 	return out, nil
+}
+
+// containerNormOps translates a parsed normalizer into the container's own
+// stage codes, the same shape as containerPreOps for the pre-tokenizer half of
+// the file.
+//
+// The tokenizer is asked first (tok.CheckNorms), so a shape it could state but
+// not run is refused HERE, at the conversion, naming what it would take --
+// rather than written into a container that fails at its first Encode.
+func containerNormOps(ns []pretok.Norm) ([]jlm.NormOp, error) {
+	if len(ns) == 0 {
+		return nil, nil
+	}
+	if err := tok.CheckNorms(ns); err != nil {
+		return nil, err
+	}
+	out := make([]jlm.NormOp, 0, len(ns))
+	for _, n := range ns {
+		op := jlm.NormOp{Left: n.Left, Right: n.Right, Pattern: n.Pattern, Content: n.Content}
+		switch n.Kind {
+		case pretok.NormNFC:
+			op.Kind = jlm.NormNFC
+		case pretok.NormNFD:
+			op.Kind = jlm.NormNFD
+		case pretok.NormLowercase:
+			op.Kind = jlm.NormLowercase
+		case pretok.NormStrip:
+			op.Kind = jlm.NormStrip
+		case pretok.NormStripAccents:
+			op.Kind = jlm.NormStripAccents
+		case pretok.NormReplace:
+			op.Kind = jlm.NormReplace
+		case pretok.NormPrepend:
+			op.Kind = jlm.NormPrepend
+		default:
+			return nil, fmt.Errorf("convert: the container has no code for a %v normalizer", n.Kind)
+		}
+		out = append(out, op)
+	}
+	return out, nil
+}
+
+// normNames names a normalizer pipeline for a refusal.
+func normNames(ns []pretok.Norm) string {
+	if len(ns) == 0 {
+		return "none"
+	}
+	parts := make([]string, len(ns))
+	for i, n := range ns {
+		parts[i] = n.Kind.String()
+	}
+	return strings.Join(parts, " -> ")
 }
 
 // preTokenizersJSON is each pre-tokenizer name's add_bos and ignore_merges

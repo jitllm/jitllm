@@ -5,7 +5,7 @@ import (
 	"math"
 )
 
-// Video is how a tower reads a video (Tower.Video; .notes/design/
+// Video is how a tower reads a video (Statement.Video; .notes/design/
 // video-statement.md): which frames it samples, how many frames one picture
 // of the tower reads, how they are sized, and what the prompt writes around
 // them -- every one stated, none a processor's kind.
@@ -28,15 +28,18 @@ type Video struct {
 	// (operands 0 and 1).
 	Group int32
 	Sized Expr
-	// Pre and Entry are the frames' own resize and entry, a group of two
-	// frames read by the entry as the conv3d's two planes; neither stated,
-	// each frame (a group of one) is read as a picture is, at the picture's
-	// last square.
-	Pre   []PreStep
-	Entry Program
+	// Pre is the frames' own resize, a group of two frames read by the
+	// entry as the conv3d's two planes; not stated, each frame (a group of
+	// one) is read as a picture is, at the picture's last square.
+	Pre []PreStep
+	// Grouped states that the frames are read TOGETHER, by an entry of the
+	// video's own: what the run reads, which is a statement. The entry
+	// itself is a program and lives in the run's one table of graphs
+	// (BlockGraphs.Video), beside the picture's.
+	Grouped bool
 	// Frames is how a frame read as a picture becomes the tower's squares
 	// where its steps are its own, nil where they are the picture's. It is
-	// written after the picture's geometry, in the vision section's tail.
+	// written after the picture's geometry, in the statement's tail.
 	Frames *PictureGeometry
 	// Stride, where stated, makes the groups one grid, group j at j times
 	// its value on the text model's temporal axis, of N and R; where not,
@@ -182,18 +185,17 @@ func (v *Video) Valid() error {
 		v.Pre[1].Kind != PreNormalize && v.Pre[1].Kind != PreNormalizeBF16 || len(v.Pre[1].Floats) != 6 {
 		return fmt.Errorf("jlm: the video's steps are not a resize to the frames' size and a normalisation")
 	}
-	if v.Group != 2 || v.Entry.NIn != 2 || len(v.Entry.Ops) == 0 || v.Entry.Ops[0].Code != TOpPatchify {
-		return fmt.Errorf("jlm: the video's entry reads %d frames of a group of %d and does not start with their patches",
-			v.Entry.NIn, v.Group)
+	if v.Group != 2 {
+		return fmt.Errorf("jlm: the video's entry reads a group of %d frames, want two the conv3d's planes are", v.Group)
 	}
-	return v.Entry.valid("video entry")
+	return nil
 }
 
 // AsPictures reports a video whose frames are each read as a picture is,
 // through the picture's entry and steps: it states neither of its own, its
 // frames' own resize, where they have one, their geometry's (Frames).
 func (v *Video) AsPictures() bool {
-	return v.Entry.NIn == 0 && len(v.Entry.Ops) == 0
+	return !v.Grouped
 }
 
 // scalar refuses an expression of sizes that reads a stored vector, the
@@ -299,6 +301,9 @@ func encodeVideo(w *wbuf, v *Video) {
 	if v.Stride != nil {
 		fl |= 2
 	}
+	if v.Grouped {
+		fl |= 4
+	}
 	w.u8(fl)
 	w.i32(v.MaxFrames)
 	w.i32(v.Group)
@@ -315,7 +320,6 @@ func encodeVideo(w *wbuf, v *Video) {
 			w.f32(x)
 		}
 	}
-	encodeProgram(w, &v.Entry)
 	if v.Stride != nil {
 		encodeExpr(w, v.Stride)
 	}
@@ -361,6 +365,15 @@ func encodePieces(w *wbuf, ps []VideoPiece) {
 	}
 }
 
+// videoFlags is every flag bit a video states: Once, a stride, and the frames
+// read as a group. videoUnreadFlag is the lowest bit past them, which a reader
+// refuses -- named here so a gate's violation arm cannot be pinned to a
+// literal that a later flag turns into a legal value.
+const (
+	videoFlags      = 7
+	videoUnreadFlag = videoFlags + 1
+)
+
 func decodeVideo(r *rbuf) *Video {
 	if m := r.u32(); r.err == nil && m != math.Float32bits(float32(math.NaN())) {
 		r.err = fmt.Errorf("jlm: a video stated as a build before this one stated it: reconvert the model")
@@ -374,7 +387,7 @@ func decodeVideo(r *rbuf) *Video {
 	decodeExpr(r, &v.Count)
 	decodeExpr(r, &v.Index)
 	fl := r.u8()
-	v.Once = fl&1 != 0
+	v.Once, v.Grouped = fl&1 != 0, fl&4 != 0
 	v.MaxFrames, v.Group = r.i32(), r.i32()
 	decodeExpr(r, &v.Sized)
 	for range r.count(10) {
@@ -387,13 +400,12 @@ func decodeVideo(r *rbuf) *Video {
 		}
 		v.Pre = append(v.Pre, s)
 	}
-	decodeProgram(r, &v.Entry)
 	if fl&2 != 0 {
 		v.Stride = &Expr{}
 		decodeExpr(r, v.Stride)
 	}
 	v.Prompt = decodePieces(r, 0)
-	if fl&^3 != 0 && r.err == nil {
+	if fl&^videoFlags != 0 && r.err == nil {
 		r.err = fmt.Errorf("jlm: a video stated with flags %#x this build does not read", fl)
 	}
 	return v

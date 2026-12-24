@@ -22,15 +22,15 @@ func writeStaleContainer(t *testing.T, path string, version uint32) {
 }
 
 // writeHeader writes a container header: the magic, the version and, when
-// tower is set, a non-zero vision section where catalog.HasTower reads it.
+// tower is set, a non-zero vision section where catalog.HasStatedRun reads it.
 func writeHeader(t *testing.T, path string, version uint32, tower bool) {
 	t.Helper()
 	b := make([]byte, 256)
 	copy(b, []byte{'J', 'I', 'T', 'L', 'L', 'M', 0, 0})
 	binary.LittleEndian.PutUint32(b[8:], version)
 	if tower {
-		binary.LittleEndian.PutUint64(b[128:], 7<<20) // VisLen
-		binary.LittleEndian.PutUint32(b[152:], 12)    // NVisBlocks
+		binary.LittleEndian.PutUint64(b[128:], 7<<20) // OldRunsLen
+		binary.LittleEndian.PutUint32(b[152:], 12)    // NRunBlocks
 	}
 	if err := os.WriteFile(path, b, 0o600); err != nil {
 		t.Fatal(err)

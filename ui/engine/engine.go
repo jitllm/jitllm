@@ -5,7 +5,6 @@ package engine
 
 import (
 	core "github.com/jitllm/jitllm/common/engine"
-	"github.com/jitllm/jitllm/common/hardware"
 	"github.com/jitllm/jitllm/common/session"
 	"github.com/jitllm/jitllm/ui/app"
 	"github.com/jitllm/jitllm/ui/screen"
@@ -13,14 +12,6 @@ import (
 
 // Engine is the shared engine, as the window holds it.
 type Engine = core.Engine
-
-// New starts the engine worker for sh. Close stops it. The shared engine and
-// the hardware probe are what the screens drive.
-func New(sh *app.Shell) *Engine {
-	var _ screen.Engine = (*Engine)(nil)
-	var _ screen.Machine = (*hardware.Host)(nil)
-	return core.New(front{sh}, StateOf(sh.Store))
-}
 
 // front is the shell, plus what the engine asks of the screens and the
 // transcript.

@@ -70,7 +70,7 @@ func (s SplitRange) split(ch []*Kernel, d Device) (int, []*Kernel, bool) {
 		return 0, nil, false
 	}
 	run := S > 1 && s.Work.sequential(g, h, d.Slots)
-	rows, slots := h.Rows, S
+	rows, slots, hp := h.Rows, S, h
 	if run {
 		slots = 1
 	}
@@ -84,7 +84,18 @@ func (s SplitRange) split(ch []*Kernel, d Device) (int, []*Kernel, bool) {
 		hs := h
 		hs.Rows = r
 		if b := s.Work.splits(g, hs, C, d); b > 1 && !s.Work.sequential(g, hs, d.Slots) && r*b <= rows*slots {
-			S, run, rows, slots = b, false, r, b
+			S, run, rows, slots, hp = b, false, r, b, hs
+		}
+	}
+	// Partitions side by side are a step's by its own history (Partitions): a
+	// row takes those its live span does, a share each, and the merge
+	// combines those; the launch takes the call's history's. Where the merge
+	// cannot read a row's span the partitions are the form's.
+	var parts Partitions
+	pos := mx.k.Positions
+	if !run && S > 1 && liveSpans(mem, mx.k) {
+		if parts = s.Work.parts(g, hp, C, d); parts.Of(0) != S {
+			return 0, nil, false
 		}
 	}
 	J := g.chunk
@@ -103,7 +114,7 @@ func (s SplitRange) split(ch []*Kernel, d Device) (int, []*Kernel, bool) {
 	if run {
 		running = &RunningSplit{Part: part, Stride: stride, Copies: s.Work.Copies}
 	}
-	sp := splitter{S: S, J: J, split: split, chunked: running != nil}
+	sp := splitter{S: S, J: J, split: split, chunked: running != nil, parts: parts}
 	var ns []*Kernel
 	for i := range mem {
 		m := &mem[i]
@@ -122,10 +133,24 @@ func (s SplitRange) split(ch []*Kernel, d Device) (int, []*Kernel, bool) {
 			st.Ax, st.Ix = nil, k.bin(OpAdd, ir.U32, k.bin(OpMul, ir.U32, slot, k.u32(stride)), coords[2])
 			st.Buf = k.buf(Buf{Kind: BufOut, Elem: ir.F32, Operand: part, Extent: rows * h.Query * slots * stride})
 		}
-		k.Running = running
+		k.Running, k.Parts = running, parts
 		ns = append(ns, k)
 	}
-	cp, mg := s.copies(h, rows, S, slots, stride, part, mx.out, sm.out), s.merge(last, h, rows, slots, stride, part, vl.out, sm.out, mx.out)
+	var live func(*Kernel, []int) int
+	if len(parts.Count) > 0 {
+		live = func(k *Kernel, coords []int) int {
+			leaf := func(i int, nd Node) (int, bool) {
+				if nd.Op == OpCoord {
+					return coords[nd.A], true
+				}
+				return 0, false
+			}
+			_, _, n := sp.live(k, pos.Align, copyInto(k, mx.k, pos.First, leaf), copyInto(k, mx.k, pos.End, leaf))
+			return n
+		}
+	}
+	cp, mg := s.copies(h, rows, S, slots, stride, part, mx.out, sm.out), s.merge(last, h, rows, slots, stride, part, vl.out, sm.out, mx.out, live)
+	cp.Parts = parts
 	cp.Part, cp.Of, mg.Of = last.Part, last.Of, last.Of
 	cp.Capacity, mg.Capacity = last.Capacity, last.Capacity
 	cp.Running = running
@@ -157,6 +182,47 @@ type splitter struct {
 	// chunked is a split whose partitions are a chunk of positions each
 	// rather than a share of the span.
 	chunked bool
+	// parts, where set, is the partitions a row's live span takes.
+	parts Partitions
+}
+
+// liveSpans reports whether a split's rows take partitions by their own
+// spans: its members' positions share one alignment, and the range's
+// bounds read a row's and a head's coordinates and nothing of the range,
+// so the merge can read them too.
+func liveSpans(mem []member, mx *Kernel) bool {
+	pos := mx.Positions
+	for _, m := range mem {
+		if m.k.Positions.Align != pos.Align {
+			return false
+		}
+	}
+	return mx.rowOnly(pos.First) && mx.rowOnly(pos.End)
+}
+
+// rowOnly reports whether node i reads no coordinate past a row's and a
+// head's and no loop's values.
+func (k *Kernel) rowOnly(i int) bool {
+	seen := map[int]bool{}
+	var walk func(i int) bool
+	walk = func(i int) bool {
+		if seen[i] {
+			return true
+		}
+		seen[i] = true
+		nd := k.Nodes[i]
+		switch {
+		case nd.Op == OpCoord && nd.A > 1, nd.Op == OpIter, nd.Op == OpFold, nd.Op == OpThread, nd.Op == OpFlat:
+			return false
+		}
+		for a := range k.Reads(&nd) {
+			if !walk(a) {
+				return false
+			}
+		}
+		return true
+	}
+	return walk(i)
 }
 
 // partition is member m over the partitions: the range's coordinate a
@@ -226,7 +292,7 @@ func (sp splitter) partition(m *member) (*Kernel, bool) {
 		}
 		st.Ax = ax
 	}
-	lo, hi, base := sp.bounds(k, &pos, part)
+	lo, hi, base, live := sp.bounds(k, &pos, part)
 	at := k.bin(OpAdd, U, k.bin(OpSub, U, lo, base), j)
 	for _, x := range key {
 		k.redirect(x, at, at)
@@ -237,6 +303,7 @@ func (sp splitter) partition(m *member) (*Kernel, bool) {
 	pos.Live = []int{hi}
 	pos.Span = k.bin(OpSub, U, hi, lo) + 1
 	pos.Part = part + 1
+	pos.Parts = live + 1
 	return k, true
 }
 
@@ -263,24 +330,50 @@ func (sp splitter) relayout(q *member, ax []int, isKey func(int) bool, part, j i
 	return append(append(append([]int(nil), ax[:a]...), part, j), ax[a+1:]...), true
 }
 
-// bounds is a partition's first position, the first past it, and the
-// range's aligned start: the live span from the aligned start, a
-// partition's share of it rounded up to the alignment, or where the split
-// is chunked a chunk of it.
-func (sp splitter) bounds(k *Kernel, pos *Positions, part int) (lo, hi, base int) {
+// bounds is a partition's first position, the first past it, the range's
+// aligned start and the partitions the row's span takes: the live span from
+// the aligned start, a partition's share of it rounded up to the
+// alignment, or where the split is chunked a chunk of it.
+func (sp splitter) bounds(k *Kernel, pos *Positions, part int) (lo, hi, base, live int) {
 	U, A := ir.U32, pos.Align
-	first, end := pos.First, pos.End
-	base = k.bin(OpMul, U, k.bin(OpDiv, U, first, k.u32(A)), k.u32(A))
-	span := k.add(Node{Op: OpSelect, Type: U, A: k.add(Node{Op: OpLess, Type: ir.Pred, A: first, B: end}),
-		B: k.bin(OpSub, U, end, base), C: k.u32(0)})
+	end := pos.End
+	base, span, live := sp.live(k, A, pos.First, end)
 	share := k.bin(OpDiv, U, k.bin(OpAdd, U, span, k.u32(sp.S-1)), k.u32(sp.S))
+	if len(sp.parts.Count) > 0 {
+		share = k.bin(OpDiv, U, k.bin(OpAdd, U, span, k.bin(OpSub, U, live, k.u32(1))), live)
+	}
 	per := k.bin(OpMul, U, k.bin(OpDiv, U, k.bin(OpAdd, U, share, k.u32(A-1)), k.u32(A)), k.u32(A))
 	if sp.chunked {
 		per = k.u32(sp.J)
 	}
 	lo = k.bin(OpMin, U, end, k.bin(OpAdd, U, base, k.bin(OpMul, U, part, per)))
 	hi = k.bin(OpMin, U, end, k.bin(OpAdd, U, lo, per))
-	return lo, hi, base
+	return lo, hi, base, live
+}
+
+// live is a row's range of positions from first to end at alignment A: its
+// aligned start, its live span from there and the partitions the span
+// takes -- a chunk each where the split is chunked, by the span where it
+// states its parts, else every one.
+func (sp splitter) live(k *Kernel, A, first, end int) (base, span, n int) {
+	U := ir.U32
+	base = k.bin(OpMul, U, k.bin(OpDiv, U, first, k.u32(A)), k.u32(A))
+	span = k.add(Node{Op: OpSelect, Type: U, A: k.add(Node{Op: OpLess, Type: ir.Pred, A: first, B: end}),
+		B: k.bin(OpSub, U, end, base), C: k.u32(0)})
+	switch {
+	case sp.chunked:
+		chunks := k.bin(OpDiv, U, k.bin(OpAdd, U, span, k.u32(sp.J-1)), k.u32(sp.J))
+		n = k.bin(OpMin, U, k.bin(OpMax, U, chunks, k.u32(1)), k.u32(sp.S))
+	case len(sp.parts.Count) > 0:
+		n = k.u32(sp.parts.Count[0])
+		for i := 1; i < len(sp.parts.From); i++ {
+			n = k.add(Node{Op: OpSelect, Type: U, A: k.add(Node{Op: OpLess, Type: ir.Pred, A: span, B: k.u32(sp.parts.From[i])}),
+				B: n, C: k.u32(sp.parts.Count[i])})
+		}
+	default:
+		n = k.u32(sp.S)
+	}
+	return base, span, n
 }
 
 // copies is each partition's maximum and sum into the partial, Copies times
@@ -311,31 +404,74 @@ func (s SplitRange) copies(h Heads, rows, S, slots, stride int, part, maxes, sum
 
 // merge is the normalization last with its reads of the weighted sums and
 // the sums the split's combine, the partitions weighted by exp of their
-// maximum less the greatest, and its reads of the maximum the greatest.
-func (s SplitRange) merge(last *Kernel, h Heads, rows, S, stride int, part, values, sums, maxes Operand) *Kernel {
+// maximum less the greatest, and its reads of the maximum the greatest:
+// every one of the S, or where live is set the row's, live(k, coords) of
+// them at the normalization's coordinates.
+func (s SplitRange) merge(last *Kernel, h Heads, rows, S, stride int, part, values, sums, maxes Operand, live func(*Kernel, []int) int) *Kernel {
 	U, F := ir.U32, ir.F32
-	k := &Kernel{Name: "map", Kind: PrimMap, Space: []int{h.Rows * h.Query * h.Dim}, Heads: &h, Part: last.Part, Apart: last.Apart}
+	// The normalization's own elements a row and head, which a fold into a
+	// running partial (foldPasses) writes two more of than a head is wide.
+	inner, n := last.Space[len(last.Space)-1], 1
+	for _, x := range last.Space {
+		n *= x
+	}
+	k := &Kernel{Name: "map", Kind: PrimMap, Space: []int{n}, Heads: &h, Part: last.Part, Apart: last.Apart}
 	e := k.add(Node{Op: OpCoord, A: 0, Type: U})
-	rh, d := k.bin(OpDiv, U, e, k.u32(h.Dim)), k.bin(OpRem, U, e, k.u32(h.Dim))
+	rh, d := k.bin(OpDiv, U, e, k.u32(inner)), k.bin(OpRem, U, e, k.u32(inner))
 	pb := k.buf(Buf{Kind: BufIn, Elem: F, Operand: part, Extent: rows * h.Query * S * stride})
 	at := func(p, off int) int {
-		return k.bin(OpAdd, U, k.bin(OpMul, U, k.bin(OpAdd, U, k.bin(OpMul, U, rh, k.u32(S)), k.u32(p)), k.u32(stride)), k.u32(off))
+		return k.bin(OpAdd, U, k.bin(OpMul, U, k.bin(OpAdd, U, k.bin(OpMul, U, rh, k.u32(S)), p), k.u32(stride)), k.u32(off))
 	}
-	big := k.f32(math.Float32bits(math.Float32frombits(0xff7fffff)))
-	maxv, sumsv := make([]int, S), make([]int, S)
-	for p := 0; p < S; p++ {
-		maxv[p] = k.load(pb, at(p, stride-2*s.Work.Copies))
-		sumsv[p] = k.load(pb, at(p, stride-s.Work.Copies))
-		big = k.bin(OpMax, F, big, maxv[p])
-	}
-	L, N := k.f32(0), k.f32(0)
-	for p := 0; p < S; p++ {
-		x := k.un(OpExp, F, k.bin(OpSub, F, maxv[p], big))
-		L = k.add(Node{Op: OpFma, Type: F, A: sumsv[p], B: x, C: L})
-		num := k.load(pb, k.bin(OpAdd, U, at(p, 0), d))
-		N = k.add(Node{Op: OpFma, Type: F, A: num, B: x, C: N})
-	}
+	least := k.f32(math.Float32bits(math.Float32frombits(0xff7fffff)))
 	coords := k.decode(e, last.Space)
+	var big, L, N int
+	if live == nil {
+		big = least
+		maxv, sumsv := make([]int, S), make([]int, S)
+		for p := 0; p < S; p++ {
+			maxv[p] = k.load(pb, at(k.u32(p), stride-2*s.Work.Copies))
+			sumsv[p] = k.load(pb, at(k.u32(p), stride-s.Work.Copies))
+			big = k.bin(OpMax, F, big, maxv[p])
+		}
+		L, N = k.f32(0), k.f32(0)
+		for p := 0; p < S; p++ {
+			x := k.un(OpExp, F, k.bin(OpSub, F, maxv[p], big))
+			L = k.add(Node{Op: OpFma, Type: F, A: sumsv[p], B: x, C: L})
+			num := k.load(pb, k.bin(OpAdd, U, at(k.u32(p), 0), d))
+			N = k.add(Node{Op: OpFma, Type: F, A: num, B: x, C: N})
+		}
+	} else {
+		// One pass over the row's partitions, Merge of them a trip, each a
+		// load of its own so their latencies overlap: a trip's greatest
+		// maximum rescales the sums carried so far once, and the last
+		// trip's surplus reads the row's last partition again and weighs
+		// it nothing.
+		n := live(k, coords)
+		u := min(max(s.Work.Merge, 1), S)
+		end := k.bin(OpSub, U, n, k.u32(1))
+		l := k.loop((S+u-1)/u, -1)
+		k.Loops[l].Count, k.Loops[l].Capped = k.bin(OpDiv, U, k.bin(OpAdd, U, n, k.u32(u-1)), k.u32(u))+1, true
+		t := k.bin(OpMul, U, k.add(Node{Op: OpIter, At: l, Type: U}), k.u32(u))
+		big = k.add(Node{Op: OpFold, At: l, Type: F, B: least})
+		L = k.add(Node{Op: OpFold, At: l, Type: F, B: k.f32(0)})
+		N = k.add(Node{Op: OpFold, At: l, Type: F, B: k.f32(0)})
+		ps, ms := make([]int, u), make([]int, u)
+		m := big
+		for j := range u {
+			ps[j] = k.bin(OpMin, U, k.bin(OpAdd, U, t, k.u32(j)), end)
+			ms[j] = k.load(pb, at(ps[j], stride-2*s.Work.Copies))
+			m = k.bin(OpMax, F, m, ms[j])
+		}
+		r := k.un(OpExp, F, k.bin(OpSub, F, big, m))
+		lv, nv := k.bin(OpMul, F, L, r), k.bin(OpMul, F, N, r)
+		for j, p := range ps {
+			in := k.add(Node{Op: OpLess, Type: ir.Pred, A: k.bin(OpAdd, U, t, k.u32(j)), B: n})
+			x := k.add(Node{Op: OpSelect, Type: F, A: in, B: k.un(OpExp, F, k.bin(OpSub, F, ms[j], m)), C: k.f32(0)})
+			lv = k.add(Node{Op: OpFma, Type: F, A: k.load(pb, at(p, stride-s.Work.Copies)), B: x, C: lv})
+			nv = k.add(Node{Op: OpFma, Type: F, A: k.load(pb, k.bin(OpAdd, U, at(p, 0), d)), B: x, C: nv})
+		}
+		k.Nodes[big].A, k.Nodes[L].A, k.Nodes[N].A = m, lv, nv
+	}
 	st := last.Stores[0]
 	leaf := func(i int, nd Node) (int, bool) {
 		switch {

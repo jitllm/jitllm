@@ -12,6 +12,7 @@
 package tok
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"slices"
@@ -57,13 +58,10 @@ type Vocab struct {
 	// it, since no merge can cross such a cut.
 	spaceGlue map[string]bool
 
-	// special is the ids of tokens that must be matched literally before
-	// anything else, longest first so "<|im_start|>" beats "<". SPM and BPE
-	// both partition on them; see indexSpecial.
-	special []int32
-	// specialAt is special bucketed by first byte, each bucket still longest
-	// first, so a byte that starts no special costs one lookup.
-	specialAt [256][]int32
+	// special is the tokens that must be matched literally before anything
+	// else, the longest at a position so "<|im_start|>" beats "<". SPM and
+	// BPE both partition on them; see indexSpecial.
+	special *specials
 
 	// decoded is each token's decoded piece to its first id, built at the
 	// first lookup ID's raw text misses.
@@ -78,9 +76,10 @@ type Vocab struct {
 	// built once at load from the container's stored stages or the caller's
 	// override.
 	pipe *pipeline
-	// nfc composes each run of text to NFC before the pipeline, as the
-	// tokenizer.json's normalizer states (jlm.PreNFC).
-	nfc bool
+	// norm is the composed normalizer: the stages the container states run
+	// over each run of text before the pipeline splits it (normalize.go). nil
+	// is a vocabulary whose file states no normalizer.
+	norm *normStages
 
 	// AddBOS and AddSpacePrefix default to true for SPM where the file does not
 	// say: sentencepiece's add_dummy_prefix and a LlamaTokenizer's
@@ -115,9 +114,10 @@ type loadOpts struct {
 // Option adjusts how a vocabulary is loaded.
 type Option func(*loadOpts)
 
-// WithTokenizer replaces the pre-tokenizer with the pipeline described by a
-// HuggingFace tokenizer.json read from r. The GGUF still supplies the vocabulary
-// and merges; only the pre-tokenizer comes from r.
+// WithTokenizer replaces the pipeline with the one a HuggingFace
+// tokenizer.json read from r describes: its pre-tokenizer stages AND its
+// normalizer, which are the two halves of what runs before the merges. The
+// container still supplies the vocabulary and merges.
 //
 // tokenizer.ggml.pre is a label a converter wrote, not proof of what the
 // weights were trained against; the GGUF stays the default authority and this
@@ -154,13 +154,23 @@ func New(vc *jlm.Vocab, options ...Option) (*Vocab, error) {
 	// A tokenizer.json on a non-BPE vocabulary is an error, not a no-op: SPM
 	// has no pre-tokenizer stage, so the assertion would silently not apply.
 	var override []pretok.Op
+	var overrideNorm []pretok.Norm
 	if lo.tokenizerJSON != nil {
 		if !isBPE {
 			return nil, fmt.Errorf("tok: WithTokenizer: this vocabulary is %v; a "+
 				"tokenizer.json pre-tokenizer applies to byte-level BPE only", vc.Kind)
 		}
-		var err error
-		if override, err = pretok.ParsePreTokenizer(lo.tokenizerJSON); err != nil {
+		// Both halves of the asserted file, out of one copy of it: the caller
+		// pointed at the artefact, and its normalizer is as much of its
+		// pipeline as its stages are.
+		raw, err := io.ReadAll(lo.tokenizerJSON)
+		if err != nil {
+			return nil, fmt.Errorf("tok: WithTokenizer: %w", err)
+		}
+		if override, err = pretok.ParsePreTokenizer(bytes.NewReader(raw)); err != nil {
+			return nil, fmt.Errorf("tok: WithTokenizer: %w", err)
+		}
+		if overrideNorm, err = pretok.ParseNormalizer(bytes.NewReader(raw)); err != nil {
 			return nil, fmt.Errorf("tok: WithTokenizer: %w", err)
 		}
 	}
@@ -213,6 +223,15 @@ func New(vc *jlm.Vocab, options ...Option) (*Vocab, error) {
 		v.eog = namedStops(v, v.eog)
 	}
 	v.harmony = harmonyOf(v)
+	if vc.Kind == jlm.VocabWPM || vc.Kind == jlm.VocabBPESPM {
+		// Both fuse their normalizer into the way they read a word -- the
+		// WordPiece stage (jlm.PreWordPiece) and the sentencepiece escape --
+		// so stated stages beside it would be dropped rather than run.
+		if len(vc.Norm) > 0 {
+			return nil, fmt.Errorf("tok: a %v vocabulary states %d normalizer stages, "+
+				"which this build runs for byte-level BPE and sentencepiece only", vc.Kind, len(vc.Norm))
+		}
+	}
 	if vc.Kind == jlm.VocabWPM {
 		return v, newWPM(vc, v)
 	}
@@ -221,7 +240,7 @@ func New(vc *jlm.Vocab, options ...Option) (*Vocab, error) {
 		// BPE never inserts a leading space: the pre-tokenizer keeps the space
 		// attached to the following word, which is what "Ġthe" is.
 		v.AddSpacePrefix = false
-		if err := newBPE(vc, v, override); err != nil {
+		if err := newBPE(vc, v, override, overrideNorm, lo.tokenizerJSON != nil); err != nil {
 			return nil, err
 		}
 		if v.preSplit("x") == nil {
@@ -244,6 +263,15 @@ func New(vc *jlm.Vocab, options ...Option) (*Vocab, error) {
 	if vc.Kind == jlm.VocabBPESPM {
 		v.indexSpecial()
 		return v, newSPMBPE(vc, v)
+	}
+	// The stages its file states before the escape to the space mark, which
+	// this encoder runs itself (encodeSPMRun).
+	ns, err := normsFromContainer(vc.Norm)
+	if err != nil {
+		return nil, err
+	}
+	if v.norm, err = buildNormalizer(ns); err != nil {
+		return nil, err
 	}
 	// SPM partitions on its special tokens too, as the model's tokenizer matches
 	// its added tokens, before the score merge: Gemma's turn markers are control tokens, and gemma3's
@@ -463,6 +491,11 @@ func (v *Vocab) encode(text string, addSpecial, control bool) []int32 {
 func (v *Vocab) encodeSPMRun(text string, prefix bool, out []int32) []int32 {
 	if text == "" {
 		return out
+	}
+	if v.norm != nil {
+		sc := v.getScratch()
+		text = v.normApply(text, sc)
+		v.putScratch(sc)
 	}
 	// A leading space is prepended before escaping, so the very first word
 	// carries the same "▁" mark as every later one. This is why "Hello" encodes

@@ -186,6 +186,7 @@ func (s *Instance) SeamRuns() int {
 // seamStep runs one token's worth of the tuner. Called once per token, after
 // the token is complete.
 func (s *Instance) seamStep() {
+	s.histStep()
 	t := s.seam
 	if t != nil && t.resumed && !t.placed {
 		// A resumed answer is put in force at the first token, as a settled

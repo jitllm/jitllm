@@ -103,7 +103,9 @@ func (o *modelOn) close() {
 	fr := o.frames
 	o.frames = nil
 	o.framesMu.Unlock()
-	if fr != nil {
+	// The process's cache owns its frames: they go when the cache lets
+	// them (jlm.PageCache), not with the device.
+	if fr != nil && fr.Cache() == nil {
 		fr.Close()
 	}
 }
@@ -178,6 +180,11 @@ func (c *CPU) HeldFrames(model uint64) *jlm.Frames {
 	}
 	o.framesMu.Lock()
 	defer o.framesMu.Unlock()
+	// Under the process's cache, frames is the cache's view: an instance's
+	// is the one its quota budgets.
+	if o.frames != nil && o.frames.Cache() != nil && o.base != nil {
+		return o.base.view
+	}
 	return o.frames
 }
 
@@ -187,6 +194,22 @@ func (c *CPU) HeldFrames(model uint64) *jlm.Frames {
 type Quota struct {
 	o    *modelOn
 	view *jlm.Frames
+	// quiet is Preloads(false): the view reads nothing ahead.
+	quiet bool
+}
+
+// Preloads says whether the quota's view runs the preload asked of the
+// model's frames (model.WithPreload): off for an instance that pages
+// nothing on the host, whose view would hold every page for no reader.
+// It is set before Frames makes the view.
+func (q *Quota) Preloads(on bool) { q.quiet = !on }
+
+// viewOf is q's view of fr at budget n.
+func (q *Quota) viewOf(fr *jlm.Frames, n uint64) (*jlm.Frames, error) {
+	if q.quiet {
+		return fr.QuietView(n)
+	}
+	return fr.View(n)
 }
 
 // Frames is the quota's view of model's frames on c, the frames themselves
@@ -200,6 +223,11 @@ func (q *Quota) Frames(mk func(...jlm.FramesOption) (*jlm.Frames, error)) (*jlm.
 	if q.view != nil {
 		return q.view, nil
 	}
+	// The cache let frames no instance viewed go (jlm.PageCache): made
+	// again.
+	if o.frames != nil && o.frames.Cache() != nil && o.frames.Closed() {
+		o.frames = nil
+	}
 	n := o.quotas[q].net()
 	switch {
 	case o.frames == nil:
@@ -207,12 +235,41 @@ func (q *Quota) Frames(mk func(...jlm.FramesOption) (*jlm.Frames, error)) (*jlm.
 		if err != nil {
 			return nil, err
 		}
-		o.frames, o.base, q.view = fr, q, fr
+		o.frames = fr
+		if fr.Cache() != nil {
+			// The process's cache's frames: every quota pages through a
+			// view of its own, and the cache keeps what none retains.
+			v, err := q.viewOf(fr, n)
+			if err != nil {
+				o.frames = nil
+				return nil, err
+			}
+			o.base, q.view = q, v
+			return v, nil
+		}
+		o.base, q.view = q, fr
+	case o.frames.Cache() != nil:
+		v, err := q.viewOf(o.frames, n)
+		if err != nil && o.frames.Closed() {
+			// Let go between the ask and the view: made again.
+			var fr *jlm.Frames
+			if fr, err = mk(); err == nil {
+				o.frames = fr
+				v, err = q.viewOf(fr, n)
+			}
+		}
+		if err != nil {
+			return nil, err
+		}
+		q.view = v
+		if o.base == nil || o.base.view == nil {
+			o.base = q
+		}
 	case o.base == nil:
 		o.base, q.view = q, o.frames
 		o.frames.SetBudget(n)
 	default:
-		v, err := o.frames.View(n)
+		v, err := q.viewOf(o.frames, n)
 		if err != nil {
 			return nil, err
 		}
@@ -262,6 +319,16 @@ func (q *Quota) Drop() {
 	}
 	if o.base == q {
 		o.base = nil
+		// Under the process's cache every quota has a view of its own: the
+		// next one stands for the model's frames.
+		if o.frames != nil && o.frames.Cache() != nil {
+			for other := range o.quotas {
+				if other.view != nil {
+					o.base = other
+					break
+				}
+			}
+		}
 	}
 	q.view = nil
 }

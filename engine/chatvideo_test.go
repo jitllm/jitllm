@@ -95,14 +95,14 @@ func TestChatVideoFollowsTheProcessor(t *testing.T) {
 		var ids []int32
 		for _, sp := range spans {
 			switch {
-			case sp.Picture == nil:
+			case picOf(sp) == nil:
 				ids = append(ids, sp.Tokens...)
 			case sp.Grid.Frames > 0 || sp.Grid.T > 1:
-				for range sp.PicRows {
+				for range inRows(sp) {
 					ids = append(ids, videoPad)
 				}
 			default:
-				for range sp.PicRows {
+				for range inRows(sp) {
 					ids = append(ids, imagePad)
 				}
 			}

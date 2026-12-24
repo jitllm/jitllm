@@ -27,14 +27,14 @@ func TestWithoutSplitsFormsFlashWhole(t *testing.T) {
 		}
 		return
 	}
-	cut, flash, whole := check(r.WithoutSplits(composer.DeviceGPU).Profiles[composer.DeviceGPU].Passes)
+	cut, flash, whole := check(r.WithoutSplits(composer.DeviceGPU).Profile(composer.DeviceGPU).Passes)
 	if flash == 0 {
 		t.Fatal("the GPU profile has no flash pass: the gate sees nothing")
 	}
 	if cut != 0 || whole != flash {
 		t.Errorf("unsplit: %d passes cut a sum, %d of %d flash passes split none", cut, whole, flash)
 	}
-	cut, _, whole = check(r.Profiles[composer.DeviceGPU].Passes)
+	cut, _, whole = check(r.Profile(composer.DeviceGPU).Passes)
 	if cut == 0 || whole != 0 {
 		t.Errorf("the registry it was taken from: %d passes cut a sum, %d flash passes split none", cut, whole)
 	}

@@ -54,14 +54,10 @@ import (
 // Each is timed on the device's clock where the backend has one.
 func GPU(d backend.Device) (cost.Device, error) {
 	const lanes, width = 32, groupRun
-	out := cost.Device{Device: composer.Device{Kind: composer.DeviceGPU, Slots: d.Slots(), Lanes: lanes, ExactDiv: composer.ExactDivOn(d.API())}}
-	if out.Slots == 0 {
-		out.Slots = defaultSlots
-	}
+	out := cost.Device{Device: composer.Device{Kind: composer.DeviceGPU, Slots: Threads(d), Lanes: lanes, ExactDiv: composer.ExactDivOn(d.API())}}
 	if u, ok := d.(backend.MultiprocessorDevice); ok {
 		out.Units = u.Multiprocessors()
 	}
-	threads := out.Slots
 	p, err := newGPUProbe(d)
 	if err != nil {
 		return out, err
@@ -93,6 +89,16 @@ func GPU(d backend.Device) (cost.Device, error) {
 		return float64(4*words) / secs, err
 	}
 	read := func(set int64, threads int) (float64, error) { return reads(set, threads, false) }
+	// A device whose runtime and whose architecture's documentation state no
+	// resident count is read off the device instead (threadsRead): the probe
+	// is here to measure, and a constant chosen for all of them would decide
+	// the Bandwidth read, the cache rates and every class's throughput.
+	if out.Slots == 0 {
+		if out.Slots, err = p.threadsRead(in, big); err != nil {
+			return out, err
+		}
+	}
+	threads := out.Slots
 	for range 8 {
 		if _, err := read(big, threads); err != nil {
 			return out, err
@@ -242,13 +248,60 @@ func GPU(d backend.Device) (cost.Device, error) {
 	return out, nil
 }
 
-// defaultSlots is the resident threads taken for a device whose runtime
-// will not say (Metal, Vulkan without a core-count extension): a choice no
-// device states. GPU records it as the profile's Slots and launches every
-// probe with that many threads: the Bandwidth read (cost.Known, what device
-// choice ranks by), the L1 and L2 cache-rate reads and each op class's
-// throughput. ReadRate launches its wall with it too.
-const defaultSlots = 16384
+// Threads is the threads device d holds resident as it and its
+// architecture's vendor state them (cost.Stated.Threads): the runtime's own
+// count where it has one (CUDA's multiprocessors over their threads a
+// multiprocessor, a Vulkan vendor extension's), else the bound the
+// architecture's documentation states (Metal states no residency, and
+// archs.json's msl entry states one maximal threadgroup per GPU core, which
+// is the bound backend.GridLimit takes). 0 where neither states it, and the
+// probe then measures it (threadsRead).
+//
+// It is what the probe launches with: the Bandwidth read (what device choice
+// ranks by), the L1 and L2 cache-rate reads and each class's throughput.
+func Threads(d backend.Device) int { return Stated(d, nil).Threads() }
+
+// The doubling sweep threadsRead reads a device's residency over: from the
+// widest workgroup an API guarantees to past the most resident threads any
+// card states (an H100's 270336).
+const (
+	fewestSweep = 1024
+	mostSweep   = 1 << 19
+)
+
+// threadsRead is the threads a read of set bytes reaches its best rate at,
+// for a device whose runtime and architecture state no resident count: the
+// fewest threads of a doubling sweep within a fiftieth of the best rate it
+// found. Measuring it is the alternative to a constant no device states
+// (RULE 11e); it costs one compiled read a step and runs on no device that
+// states its residency.
+func (p *gpuProbe) threadsRead(in backend.Buf, set int64) (int, error) {
+	var rates []float64
+	var counts []int
+	best := 0.0
+	for n := fewestSweep; n <= mostSweep; n *= 2 {
+		f, words, err := p.read(fmt.Sprintf("probe_slots_%d", n), in, set, max(set, 64<<20), n, false)
+		if err != nil {
+			return 0, err
+		}
+		secs, err := p.time(f, 4)
+		if err != nil {
+			return 0, err
+		}
+		r := float64(4*words) / secs
+		rates, counts = append(rates, r), append(counts, n)
+		best = max(best, r)
+	}
+	if best <= 0 {
+		return 0, fmt.Errorf("probe: %s read nothing at any thread count, so its residency cannot be measured", p.d.Name())
+	}
+	for i, r := range rates {
+		if r >= 0.98*best {
+			return counts[i], nil
+		}
+	}
+	return counts[len(counts)-1], nil
+}
 
 // tlbReach is the largest set a chase measures a cache's latency over: past
 // a few megabytes a random walk waits for page walks as much as for the
@@ -292,7 +345,7 @@ func newGPUProbe(d backend.Device) (*gpuProbe, error) {
 	if ok, _ := backend.GuaranteedLanes(d, ir.SubgroupLanes); ok {
 		lanes = ir.SubgroupLanes
 	}
-	dev := composer.Device{Kind: composer.DeviceGPU, Slots: d.Slots(), Lanes: lanes, ExactDiv: composer.ExactDivOn(d.API()),
+	dev := composer.Device{Kind: composer.DeviceGPU, Slots: Threads(d), Lanes: lanes, ExactDiv: composer.ExactDivOn(d.API()),
 		VectorLoads: composer.VectorLoadsOn(d.API()), Buffers: backend.Bindings(d)}
 	if u, ok := d.(backend.MultiprocessorDevice); ok {
 		dev.Units = u.Multiprocessors()
@@ -563,10 +616,7 @@ func (p *gpuProbe) time(f *gpuForm, n int) (float64, error) {
 // Bandwidth, after reads of the whole set have woken it. It is the wall a
 // decode row is a fraction of (RULE 1), measured in the process that runs it.
 func ReadRate(d backend.Device, set int64, rounds int) (float64, error) {
-	threads := d.Slots()
-	if threads == 0 {
-		threads = defaultSlots
-	}
+	threads := Threads(d)
 	p, err := newGPUProbe(d)
 	if err != nil {
 		return 0, err
@@ -575,6 +625,11 @@ func ReadRate(d backend.Device, set int64, rounds int) (float64, error) {
 	in, err := p.alloc(int(set))
 	if err != nil {
 		return 0, err
+	}
+	if threads == 0 {
+		if threads, err = p.threadsRead(in, set); err != nil {
+			return 0, err
+		}
 	}
 	f, words, err := p.read("probe_wall", in, set, set, threads, false)
 	if err != nil {

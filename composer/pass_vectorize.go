@@ -236,6 +236,10 @@ func (k *Kernel) vectorize(c, L int, carry []int, quads bool, quadRegs []int) {
 		tail.Trip = l.Trip % L
 		k.Loops[c].Trip = l.Trip / L
 		done = k.u32(l.Trip / L * L)
+		// A tail of one trip stays a loop (Loop.Kept): dropped for its one
+		// trip its store moves to the loop above, where the vectorized loop's
+		// cursor has already run, and it writes the wrong element.
+		tail.Kept = tail.Trip == 1 && l.Parent >= 0
 	}
 	k.Loops[c].Lanes = L
 	k.broadcastInto(c)
@@ -284,11 +288,12 @@ func (k *Kernel) vectorize(c, L int, carry []int, quads bool, quadRegs []int) {
 			if i == step || i == ft || i == h || i < len(hs) && hs[i] >= 0 && (k.within(hs[i], c) || k.within(hs[i], t)) {
 				continue
 			}
-			for _, a := range k.Operands(&k.Nodes[i]) {
-				if *a == f {
-					*a = h
+			k.mapOperands(&k.Nodes[i], func(x int) int {
+				if x == f {
+					return h
 				}
-			}
+				return x
+			})
 		}
 		for i := range k.Stores {
 			if k.Stores[i].Val == f {
@@ -469,11 +474,12 @@ func (k *Kernel) readAfter(c, t int, sub map[int]int, first int) {
 		if nd := k.Nodes[i]; nd.Op == OpFold && (nd.At == c || nd.At == t) {
 			continue
 		}
-		for _, a := range k.Operands(&k.Nodes[i]) {
-			if r, ok := sub[*a]; ok {
-				*a = r
+		k.mapOperands(&k.Nodes[i], func(x int) int {
+			if r, ok := sub[x]; ok {
+				return r
 			}
-		}
+			return x
+		})
 	}
 	for i := range k.Stores {
 		if r, ok := sub[k.Stores[i].Val]; ok {
@@ -671,9 +677,8 @@ func (k *Kernel) broadcastInto(c int) {
 	made := map[int]int{}
 	for i := range k.Nodes {
 		if hs[i] >= 0 && k.within(hs[i], c) {
-			ops := k.Operands(&k.Nodes[i])
-			for j := range ops {
-				x := *ops[j]
+			for j := range operandLen(&k.Nodes[i]) {
+				x := operand(&k.Nodes[i], j)
 				// A byte dot's words made outside the loop are every lane's.
 				word := k.Nodes[i].Op.byteDot() && j < 2 && k.Nodes[x].Type != ir.F32
 				if x >= len(hs) || hs[x] >= 0 && k.within(hs[x], c) || k.Nodes[x].Type != ir.F32 && !word || k.Nodes[x].Op == OpBroadcast {
@@ -690,11 +695,8 @@ func (k *Kernel) broadcastInto(c int) {
 				if !ok {
 					b = k.add(Node{Op: OpBroadcast, Type: k.Nodes[x].Type, A: x})
 					made[x] = b
-					// The append may have moved the nodes: the operands are
-					// fields of the new copy of this one.
-					ops = k.Operands(&k.Nodes[i])
 				}
-				*ops[j] = b
+				setOperand(&k.Nodes[i], j, b)
 			}
 		}
 	}
@@ -715,8 +717,8 @@ func (k *Kernel) scalarFoldedSeen(i int, seen []bool) bool {
 	if nd.Op == OpFold {
 		return k.Loops[nd.At].Lanes == 0
 	}
-	for _, a := range k.Operands(&nd) {
-		if k.scalarFoldedSeen(*a, seen) {
+	for a := range k.Reads(&nd) {
+		if k.scalarFoldedSeen(a, seen) {
 			return true
 		}
 	}

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"github.com/jitllm/jitllm/format/jlm"
 	"math"
 	"testing"
 
@@ -9,7 +10,7 @@ import (
 
 // TestGemma3nTowerRunsOnTheCard places Gemma 3n's chained MobileNet-V5
 // tower on each device, every block and the first half of them, each
-// placed block a part of its own on the card (PlaceTowerChain), and holds
+// placed block a part of its own on the card (PlaceChain), and holds
 // the soft rows to the reference's at the engine's arithmetic within the
 // CPU device's own distance from it, three times over, or 1e-3. No part
 // forms at a picture. The blocks placed back on the CPU device read the CPU
@@ -18,9 +19,9 @@ func TestGemma3nTowerRunsOnTheCard(t *testing.T) {
 	m := openGemma3nV(t)
 	defer m.Close()
 	g, img := readG3nv(t)
-	D, soft := int(m.Container.Vision().ProjDim), g.Image.Soft
+	D, soft := int(outOf(m, jlm.ReadsPixels)), g.Image.Soft
 	host := testInstance(t, m, 64)
-	want, err := host.EncodePicture(img)
+	want, err := testEncodePicture(host, img)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +30,7 @@ func TestGemma3nTowerRunsOnTheCard(t *testing.T) {
 	cpu, _ := nmseOf(want[:soft*D], g.Image.EmbdA8)
 	bound := max(3*cpu, 1e-3)
 	t.Logf("the CPU device's soft rows: NMSE %.3e from the reference", cpu)
-	nb := len(m.Tower.Blocks)
+	nb := len(pixelGraphs(m).Blocks)
 	for _, dev := range stepDevices() {
 		t.Run(dev, func(t *testing.T) {
 			gd, err := openGPU(t, gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff))
@@ -39,22 +40,22 @@ func TestGemma3nTowerRunsOnTheCard(t *testing.T) {
 			defer gd.Close()
 			for _, blocks := range []int{nb, nb / 2} {
 				s := testInstance(t, m, 64)
-				if err := s.PlaceTowerChain(gd, blocks); err != nil {
+				if err := s.PlaceChain(jlm.ReadsPixels, gd, blocks); err != nil {
 					s.Close()
 					t.Fatalf("%d of %d blocks on %s: %v (%s)", blocks, nb, dev, err, gd.Err())
 				}
 				formed := gd.Stats().UnformedAtStep
-				got, err := s.EncodePicture(img)
+				got, err := testEncodePicture(s, img)
 				if err != nil {
 					s.Close()
 					t.Fatalf("%v (%s)", err, gd.Err())
 				}
 				got = append([]float32(nil), got...)
-				if err := s.PlaceTowerChain(gd, 0); err != nil {
+				if err := s.PlaceChain(jlm.ReadsPixels, gd, 0); err != nil {
 					s.Close()
 					t.Fatal(err)
 				}
-				back, err := s.EncodePicture(img)
+				back, err := testEncodePicture(s, img)
 				s.Close()
 				if err != nil {
 					t.Fatal(err)

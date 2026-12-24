@@ -334,3 +334,42 @@ func TestSpecGateDiscriminates(t *testing.T) {
 		})
 	}
 }
+
+// TestSpecStartReturnsBeforeTheDraft holds Start to the trunk: the first
+// token comes back with the prediction block not yet past position 0, and
+// the first Next runs its prompt rows before drafting. A speculation whose
+// draft read the prompt in Start held the first token behind it.
+func TestSpecStartReturnsBeforeTheDraft(t *testing.T) {
+	for name, path := range specModels(t) {
+		t.Run(name, func(t *testing.T) {
+			m, openOpts := openSpecModel(t, path)
+			defer m.Close()
+			if m.Vocab == nil {
+				t.Fatalf("no tokenizer: %v", m.TokErr)
+			}
+			prompt := m.Vocab.Encode(specPrompts()[0], true)
+			st := testInstance(t, m, len(prompt)+64, openOpts...)
+			defer st.Close()
+			sp, err := st.Speculate(WithSpecDraft(3))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer sp.Close()
+			if sp.d == nil {
+				t.Fatalf("no prediction block: the configuration under test was not selected")
+			}
+			if _, err := sp.Start(prompt, nil); err != nil {
+				t.Fatal(err)
+			}
+			if at := sp.d.bpos[0]; at != 0 {
+				t.Fatalf("Start returned with the prediction block at position %d: the first token waited for its %d prompt rows", at, len(prompt)+1)
+			}
+			if _, err := sp.Next(nil); err != nil {
+				t.Fatal(err)
+			}
+			if sp.d.bpos[0] <= len(prompt) || sp.Stats().Drafted == 0 {
+				t.Fatalf("the first Next left the prediction block at %d of a %d-row prompt, %d drafted", sp.d.bpos[0], len(prompt), sp.Stats().Drafted)
+			}
+		})
+	}
+}

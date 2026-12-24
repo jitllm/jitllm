@@ -102,7 +102,7 @@ func (l *resLedger) note(r KernelResources) {
 	if r.SharedBytes > old.SharedBytes {
 		old.SharedBytes = r.SharedBytes
 	}
-	if r.Occupancy() < old.Occupancy() {
+	if o, oo := r.Occupancy(), old.Occupancy(); o < oo || o == oo && r.Group > old.Group {
 		old.Group, old.Resident, old.ResidentThreads, old.MaxGroup = r.Group, r.Resident, r.ResidentThreads, r.MaxGroup
 	}
 	l.by[r.Name] = old

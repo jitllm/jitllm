@@ -8,7 +8,10 @@ package composer
 import (
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
+	"sync"
+	"sync/atomic"
 )
 
 // Step is the shape of one step the engine runs: rows a step, the history's
@@ -22,10 +25,6 @@ type Step struct {
 	// (Keys positions): one for a prompt's chunk or an encoder's sequence,
 	// 0 for a sequence a row.
 	Seqs int
-	// Picture is the rows a picture's step of the model's vision segment
-	// runs over (its patches and the rows before them), 0 for a plan that
-	// composes no vision segment.
-	Picture int
 	// Marks is the most rotary marks a sequence holds (graph.OpRopePos), 0
 	// for a model whose rows all turn at their cache positions.
 	Marks int
@@ -33,15 +32,6 @@ type Step struct {
 	// is the positions the whole history holds, Keys a pass's: what a
 	// selection ranks over and its keep mask spans.
 	Context int
-}
-
-// stepOf is the step a part of segment seg is composed for: a vision
-// segment's a picture's, one bidirectional sequence of Picture rows.
-func (s Step) stepOf(seg Segment) Step {
-	if seg != SegmentVision {
-		return s
-	}
-	return Step{Rows: s.Picture, Page: s.Page, Keys: s.Picture, ActWindow: s.ActWindow, Seqs: 1, Picture: s.Picture, Marks: s.Marks}
 }
 
 // Histories is how many histories a step's rows read: Seqs, or a row's
@@ -83,6 +73,9 @@ type Code struct {
 	// Keys is the history positions of a call the code is launched at
 	// (Kernel.Keys).
 	Keys Band
+	// Parts is the partitions a launch takes by the call's history
+	// (Kernel.Parts).
+	Parts Partitions
 	// Args is a host call's argument words.
 	Args []CallArg
 	// Calls is a host kernel's calls' space, the outermost first: the
@@ -107,6 +100,13 @@ type Code struct {
 	// Reach is Kernel.Reach: the operands each call reaches only its own
 	// leading rows of.
 	Reach []Reach
+	// CallWork is the work one call of a host kernel does at the request's
+	// step (Registry.CallWork), 0 where nothing counted it; Long is a call
+	// of at least its device's LongCall, which enters its code as a system
+	// call: a stop of the world does not wait for a call no signal can
+	// preempt.
+	CallWork int64
+	Long     bool
 }
 
 // Writes reports whether the kernel writes operand o.
@@ -196,7 +196,7 @@ type Plan struct {
 // Compose forms the model in f at step s on placement p. A part it cannot
 // form is an error, beside the parts it formed.
 func (r *Registry) Compose(f Model, s Step, p Placement) (*Plan, error) {
-	parts, err := Front(f, s.Picture > 0)
+	parts, err := Front(f)
 	if err != nil {
 		return nil, err
 	}
@@ -219,7 +219,7 @@ func (r *Registry) Compose(f Model, s Step, p Placement) (*Plan, error) {
 	// picture's step and a token's are launched apart.
 	for i := 0; i < len(parts); {
 		j := i + 1
-		for j < len(parts) && plan.Parts[j].Device == plan.Parts[i].Device && parts[j].Segment == parts[i].Segment {
+		for j < len(parts) && plan.Parts[j].Device == plan.Parts[i].Device {
 			j++
 		}
 		if err := r.formRun(f, plan.Parts[i:j], i, s); err != nil {
@@ -247,7 +247,7 @@ func (r *Registry) formRun(f Model, run []PartPlan, first int, s Step) error {
 // its part formed as one map is formed a map a term and the run passed again;
 // a part with none left is formed with its kernels joined to none.
 func (r *Registry) Kernels(f Model, run []PartPlan, first int, s Step) ([]*Kernel, error) {
-	prof, ok := r.Profiles[run[0].Device.Kind]
+	prof, ok := r.profiles[run[0].Device.Kind]
 	if !ok {
 		return nil, fmt.Errorf("jit: no profile for %s", run[0].Device.Kind)
 	}
@@ -354,22 +354,61 @@ type PartCode struct {
 	Part int
 }
 
+// lowerAll is each kernel lowered by low, side by side where low lowers each
+// kernel from the kernel alone (concurrentLowering) and the kernels are not
+// Serial: the same lowerings in the kernels' order either way.
+func lowerAll(low Lowering, ks []*Kernel, d Device) ([]Lowered, []error) {
+	out, errs := make([]Lowered, len(ks)), make([]error, len(ks))
+	if _, ok := low.(concurrentLowering); !ok || len(ks) < 2 || ks[0].serial {
+		for i, k := range ks {
+			out[i], errs[i] = low.Lower(k, d)
+		}
+		return out, errs
+	}
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range min(runtime.GOMAXPROCS(0), len(ks)) {
+		wg.Go(func() {
+			for {
+				i := int(next.Add(1)) - 1
+				if i >= len(ks) {
+					return
+				}
+				out[i], errs[i] = low.Lower(ks[i], d)
+			}
+		})
+	}
+	wg.Wait()
+	if ks[0].fanned != nil {
+		ks[0].fanned.Add(1)
+	}
+	return out, errs
+}
+
+// concurrentLowering is a lowering whose Lower reads only its kernel and the
+// device, and writes nothing a lowering of another kernel reads.
+type concurrentLowering interface{ lowersAlone() }
+
 // Lower is a run's final IR on device d as its backend's code.
 func (r *Registry) Lower(ks []*Kernel, d Device) ([]PartCode, error) {
-	low, ok := r.Lowerings[d.Kind]
+	low, ok := r.lowerings[d.Kind]
 	if !ok {
 		return nil, fmt.Errorf("jit: no lowering for %s", d.Kind)
 	}
 	var codes []PartCode
 	var errs []error
-	for _, k := range ks {
-		l, err := low.Lower(k, d)
+	lowered, lerrs := lowerAll(low, ks, d)
+	for i, k := range ks {
+		l, err := lowered[i], lerrs[i]
 		if err != nil {
 			errs = append(errs, fmt.Errorf("jit: lowering %s: %w", k.Name, err))
 			continue
 		}
 		c := Code{Name: k.Name, Passes: k.Passes, Lowered: l, Groups: k.groups(), Work: k.Work, Scan: k.Kind == PrimScan, Matrix: k.Matrix,
 			Sweep: k.Sweep, Cut: k.Cut, Keys: k.Keys}
+		if k.Work {
+			c.Parts = k.Parts
+		}
 		if l.CPU != nil && !k.Work && k.Group <= 0 {
 			c.Calls = append([]int(nil), k.Space...)
 			c.Share, c.ShareUnit = k.Share, k.ShareUnit
@@ -413,12 +452,12 @@ func (r *Registry) Lower(ks []*Kernel, d Device) ([]PartCode, error) {
 				continue
 			}
 			live[i] = true
-			for _, a := range k.Operands(&k.Nodes[i]) {
-				at = append(at, *a)
+			for a := range k.Reads(&k.Nodes[i]) {
+				at = append(at, a)
 			}
 		}
-		for i := range live {
-			if nd := k.Nodes[i]; nd.Op == OpLoad {
+		for i, ok := range live {
+			if nd := &k.Nodes[i]; ok && nd.Op == OpLoad {
 				read[nd.Buf] = true
 			}
 		}

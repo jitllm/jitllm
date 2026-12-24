@@ -27,6 +27,17 @@ type tensorNames struct {
 	// (rolesByName), read once with the vocabulary: building it walks
 	// every code.
 	roles map[string]jlm.Role
+	// tower has blockRole read the container's own name for a role before
+	// the GGUF names a source maps onto, as a tower's programs do: a GGUF
+	// name belongs to one family and a role to every family that stores it,
+	// and mm.model.fc.weight is llava's v_proj and Llama 4's own mm.model.fc.
+	tower bool
+}
+
+// forTower is v reading a tower statement's tensor names.
+func (v tensorNames) forTower() tensorNames {
+	v.tower = true
+	return v
 }
 
 // readTensorNames reads tensornames.json, refusing a role the container does
@@ -115,8 +126,8 @@ func indexedRole(name string) (jlm.Role, bool) {
 // marks it, and applies where stored says the source holds it (nil: no
 // source to ask). Resolving them here keeps the source's ambiguity out of
 // the container.
-func retargets(arch string, stored func(string) bool) (map[jlm.Role]jlm.Role, error) {
-	st, _, err := ggufStates(arch)
+func retargets(arch string, stored func(string) bool, sup ...*modelJSON) (map[jlm.Role]jlm.Role, error) {
+	st, _, err := ggufStates(arch, sup...)
 	if err != nil || st == nil || len(st.Retarget) == 0 {
 		return nil, err
 	}

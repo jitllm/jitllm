@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
-	"strings"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -53,6 +53,13 @@ type cudaDev struct {
 	// replays, and ti counts replays timed; see timeReplay.
 	tev [3][2]*cuda.Event
 	ti  int
+	// evFree holds the events a settled launch pair is done with, so the next
+	// timed launch records into one that exists: creating two events per
+	// launch cost more host time than the launches being timed, which made
+	// the instrument's own cost the thing it measured. evMu guards it,
+	// because a pair is settled on whichever goroutine reads the timeline.
+	evMu   sync.Mutex
+	evFree []*cuda.Event
 	// lastMarks is the last timed replay's marks, settled at the next one.
 	lastMarks []kernMark
 	// run serialises inline calls (see do); in is the thread holding it, so a
@@ -97,6 +104,9 @@ type cudaDev struct {
 	// reqFree is Session's free list; see Session.
 	reqMu   sync.Mutex
 	reqFree []*sessReq
+	// impFree is Import's free list (cudaImport).
+	impMu   sync.Mutex
+	impFree []*cudaImport
 	// peers is, per other device a CopyPeer has read from, whether peer
 	// access is enabled between the two: asked once (peerTo).
 	peerMu sync.Mutex
@@ -390,6 +400,7 @@ func (r *sessReq) call() {
 	r.s = cudaSession{c: r.c}
 	r.f(&r.s)
 	if r.c.hasQueues() {
+		r.c.ctr.syncs.Add(1)
 		r.c.drv.SyncLegacy()
 	}
 }
@@ -433,9 +444,11 @@ func (s *cudaSession) WriteAt(b Buf, off int, p []byte) error {
 	if len(p) == 0 {
 		return nil
 	}
+	s.c.ctr.hostWrites.Add(1)
 	if s.q != nil {
 		return s.q.write(b.(*cudaBuf).b, off, p)
 	}
+	s.c.ctr.hostCopies.Add(1)
 	return b.(*cudaBuf).b.WriteAt(off, unsafe.Pointer(&p[0]), len(p))
 }
 
@@ -445,9 +458,15 @@ func (s *cudaSession) WriteAtPinned(b Buf, off int, p []byte) error {
 	if len(p) == 0 {
 		return nil
 	}
+	s.c.ctr.hostWrites.Add(1)
 	if s.q != nil {
+		if err := s.q.send(); err != nil {
+			return err
+		}
+		s.c.ctr.hostCopies.Add(1)
 		return b.(*cudaBuf).b.WriteAtOn(s.q.st, off, unsafe.Pointer(&p[0]), len(p))
 	}
+	s.c.ctr.hostCopies.Add(1)
 	return b.(*cudaBuf).b.WriteAt(off, unsafe.Pointer(&p[0]), len(p))
 }
 
@@ -476,6 +495,11 @@ func (s *cudaSession) Launch(k Kernel, groups, width int, bufs ...Buf) error {
 	m := ck.m
 	var args []unsafe.Pointer
 	var rec *cuda.LaunchRecord
+	if s.q != nil && !s.qcap {
+		if err := s.q.send(); err != nil {
+			return err
+		}
+	}
 	if s.q != nil {
 		// The module's argument array and launch record are shared by every
 		// caller of the kernel, and two queues launch it at once: a queued
@@ -508,12 +532,15 @@ func (s *cudaSession) Launch(k Kernel, groups, width int, bufs ...Buf) error {
 	// launch itself, read back by CUDAKernelTimes.
 	var t0 *cuda.Event
 	if s.marks == nil && !s.qcap && s.stream == 0 && s.c.ctr.cudaKernTiming.Load() && s.c.drv.EventsAvailable() {
-		if e, err := s.c.drv.NewEvent(); err == nil && e.RecordOn(st) == nil {
+		if e, err := s.c.event(); err == nil && e.RecordOn(st) == nil {
 			t0 = e
 		}
 	}
 	if err := m.LaunchArgs(st, groups, width, args, rec); err != nil {
 		return err
+	}
+	if s.stream == 0 {
+		s.c.ctr.launches.Add(1)
 	}
 	ck.noteRan()
 	name := ck.name
@@ -521,8 +548,8 @@ func (s *cudaSession) Launch(k Kernel, groups, width int, bufs ...Buf) error {
 		name = TrialPrefix + name
 	}
 	if t0 != nil {
-		if e, err := s.c.drv.NewEvent(); err == nil && e.RecordOn(st) == nil {
-			s.c.ctr.directMarks.add(kernPair{t0, e, name})
+		if e, err := s.c.event(); err == nil && e.RecordOn(st) == nil {
+			s.c.ctr.directMarks.add(kernPair{t0, e, name, s.c})
 		}
 	}
 	if s.marks != nil {
@@ -533,6 +560,37 @@ func (s *cudaSession) Launch(k Kernel, groups, width int, bufs ...Buf) error {
 		}
 	}
 	return nil
+}
+
+// event is one of c's free timing events, or a new one.
+func (c *cudaDev) event() (*cuda.Event, error) {
+	c.evMu.Lock()
+	if n := len(c.evFree); n > 0 {
+		e := c.evFree[n-1]
+		c.evFree = c.evFree[:n-1]
+		c.evMu.Unlock()
+		return e, nil
+	}
+	c.evMu.Unlock()
+	return c.drv.NewEvent()
+}
+
+// putEvent gives a settled event back to c's free list. A re-record resets an
+// event, so nothing else is needed between two uses of one.
+func (c *cudaDev) putEvent(e *cuda.Event) {
+	c.evMu.Lock()
+	c.evFree = append(c.evFree, e)
+	c.evMu.Unlock()
+}
+
+// freeEvents destroys the free list, before the context that owns it.
+func (c *cudaDev) freeEvents() {
+	c.evMu.Lock()
+	for _, e := range c.evFree {
+		e.Destroy()
+	}
+	c.evFree = nil
+	c.evMu.Unlock()
 }
 
 // kernMark is one captured launch's end event: kernel i's device time is its
@@ -546,11 +604,21 @@ type kernMark struct {
 type kernPair struct {
 	start, end *cuda.Event
 	name       string
+	dev        *cudaDev
 }
 
 type kernPairs struct {
 	sync.Mutex
 	p []kernPair
+	// prev is the last settled launch's end event, held rather than released
+	// so the device clock reads the GAP to the next launch's start as well as
+	// each kernel's own time. Events on one stream are stamped in the order
+	// the stream reaches them, so a kernel's time and the idle before it are
+	// consecutive intervals that cannot overlap: their sum is the span the
+	// launches covered, which is what a wall may be set against without
+	// assuming anything about what overlapped what. prevDev owns prev.
+	prev    *cuda.Event
+	prevDev *cudaDev
 }
 
 func (k *kernPairs) add(p kernPair) {
@@ -559,7 +627,8 @@ func (k *kernPairs) add(p kernPair) {
 	k.Unlock()
 }
 
-// settle adds every completed pair to t and keeps the rest.
+// settle adds every completed pair to t -- each kernel's device time and the
+// device idle before it -- and keeps the rest.
 func (k *kernPairs) settle(t *kernTotals) {
 	k.Lock()
 	defer k.Unlock()
@@ -572,10 +641,28 @@ func (k *kernPairs) settle(t *kernTotals) {
 		if ms, err := cuda.Elapsed(p.start, p.end); err == nil {
 			t.add(p.name, ms*1e3)
 		}
-		p.start.Destroy()
-		p.end.Destroy()
+		if k.prev != nil {
+			if ms, err := cuda.Elapsed(k.prev, p.start); err == nil {
+				t.addGap(p.name, ms*1e3)
+			}
+			k.prevDev.putEvent(k.prev)
+		}
+		p.dev.putEvent(p.start)
+		k.prev, k.prevDev = p.end, p.dev
 	}
 	k.p = keep
+}
+
+// release drops the held end event: the timeline that follows starts afresh,
+// so the first launch after a read has no gap before it rather than a gap
+// spanning the read.
+func (k *kernPairs) release() {
+	k.Lock()
+	if k.prev != nil {
+		k.prevDev.putEvent(k.prev)
+		k.prev, k.prevDev = nil, nil
+	}
+	k.Unlock()
 }
 
 // settleMarks adds a completed replay's per-kernel times to the kernel
@@ -592,6 +679,12 @@ type kernTotals struct {
 	sync.Mutex
 	us map[string]float64
 	n  map[string]int
+	// gapUS and gapN are the device idle BEFORE each named launch, and neg
+	// counts the gaps that came out of order -- a negative gap means the
+	// launches timed were not one stream's, and the timeline does not hold.
+	gapUS map[string]float64
+	gapN  map[string]int
+	neg   int
 }
 
 func (t *kernTotals) add(name string, us float32) {
@@ -604,7 +697,22 @@ func (t *kernTotals) add(name string, us float32) {
 	t.n[name]++
 }
 
+func (t *kernTotals) addGap(name string, us float32) {
+	t.Lock()
+	defer t.Unlock()
+	if t.gapUS == nil {
+		t.gapUS, t.gapN = map[string]float64{}, map[string]int{}
+	}
+	if us < 0 {
+		t.neg++
+		return
+	}
+	t.gapUS[name] += float64(us)
+	t.gapN[name]++
+}
+
 func (s *cudaSession) Sync() error {
+	s.c.ctr.syncs.Add(1)
 	if s.q != nil {
 		return s.q.sync()
 	}
@@ -622,6 +730,9 @@ func (s *cudaSession) BeginRecord() error {
 	if s.q != nil {
 		// A queue captures on its own stream: it is already not the legacy
 		// stream, and its copies are on it too.
+		if err := s.q.send(); err != nil {
+			return err
+		}
 		s.c.capturing.RLock()
 		if err := s.q.st.BeginCapture(); err != nil {
 			s.c.capturing.RUnlock()
@@ -697,8 +808,12 @@ func (s *cudaSession) Replay(r Recording) error {
 	}
 	st := s.c.cap
 	if s.q != nil {
+		if err := s.q.send(); err != nil {
+			return err
+		}
 		st = s.q.st
 	}
+	s.c.ctr.replays.Add(1)
 	if !s.c.ctr.cudaTiming.Load() || !s.c.drv.EventsAvailable() {
 		return cg.g.Launch(st)
 	}
@@ -995,6 +1110,7 @@ func (c *cudaDev) Close() {
 	done := make(chan struct{})
 	c.reqs <- func() {
 		// The streams go before the context that owns them.
+		c.freeEvents()
 		c.cap.Destroy()
 		c.qmu.Lock()
 		for q := range c.queues {
@@ -1064,13 +1180,72 @@ func (c *cudaDev) hostAlloc(n int) ([]byte, error) {
 func (c *cudaDev) ImportAlign() int { return c.d.ImportAlign() }
 
 func (c *cudaDev) Import(p unsafe.Pointer, n int) (Buf, error) {
-	var b *cuda.Buffer
-	var err error = errCUDAClosed
-	c.do(func() { b, err = c.d.Import(p, n) })
-	if err != nil {
+	r := c.takeImport()
+	r.p, r.n, r.err = p, n, errCUDAClosed
+	c.do(r.reg)
+	if err := r.err; err != nil {
+		c.putImport(r)
 		return nil, err
 	}
-	return &cudaBuf{b: b, dev: c}, nil
+	return &r.buf, nil
+}
+
+// cudaImport is one host registration: the buffer Import answers and the
+// calls that register and unregister it, each built once. A freed
+// registration goes back on the device's free list (impFree), so memory
+// registered over and over, as a pager's frames are, allocates nothing once
+// the list holds as many as are registered at once.
+type cudaImport struct {
+	c          *cudaDev
+	buf        cudaBuf
+	b          cuda.Buffer
+	p          unsafe.Pointer
+	n          int
+	err        error
+	reg, unreg func()
+}
+
+func (r *cudaImport) register() { r.err = r.c.d.ImportInto(&r.b, r.p, r.n) }
+
+func (r *cudaImport) unregister() { r.b.Free() }
+
+func (c *cudaDev) takeImport() *cudaImport {
+	c.impMu.Lock()
+	defer c.impMu.Unlock()
+	if n := len(c.impFree); n > 0 {
+		r := c.impFree[n-1]
+		c.impFree = c.impFree[:n-1]
+		return r
+	}
+	return c.newImport()
+}
+
+func (c *cudaDev) newImport() *cudaImport {
+	r := &cudaImport{c: c}
+	r.buf = cudaBuf{b: &r.b, dev: c, imp: r}
+	r.reg, r.unreg = r.register, r.unregister
+	return r
+}
+
+// Reserve puts n more registrations on the free list, with room on it for
+// every one to come back.
+func (c *cudaDev) Reserve(n int) {
+	if n <= 0 {
+		return
+	}
+	c.impMu.Lock()
+	defer c.impMu.Unlock()
+	c.impFree = slices.Grow(c.impFree, n)
+	for range n {
+		c.impFree = append(c.impFree, c.newImport())
+	}
+}
+
+func (c *cudaDev) putImport(r *cudaImport) {
+	r.p, r.n, r.err, r.b = nil, 0, nil, cuda.Buffer{}
+	c.impMu.Lock()
+	c.impFree = append(c.impFree, r)
+	c.impMu.Unlock()
 }
 
 // UnifiedMemory is CU_DEVICE_ATTRIBUTE_INTEGRATED: a Jetson's memory is the
@@ -1124,14 +1299,23 @@ func (c *cudaDev) lowersTile(s TileShape) error {
 // one call at a time on the context's thread.
 func (c *cudaDev) ConcurrentCompile() bool { return true }
 
+func (c *cudaDev) ptxTarget() string { return c.d.Target }
+
+// Arch is the compute capability the driver named (Architected), which the
+// documented figures of this architecture are keyed on, or the one
+// Opts.CUDATarget set.
+func (c *cudaDev) Arch() string { return c.d.Target }
+
+// ClockHz, MemoryClockHz and MemoryBusBits are the driver's (Clocked).
+func (c *cudaDev) ClockHz() float64       { return c.d.ClockHz() }
+func (c *cudaDev) MemoryClockHz() float64 { return c.d.MemoryClockHz() }
+func (c *cudaDev) MemoryBusBits() int     { return c.d.MemoryBusBits() }
+
 func (c *cudaDev) Compile(k *ir.Kernel) (Kernel, error) {
 	c.ctr.compiled(k.Name)
-	src, err := ptx.Lower(k, c.d.Target, c.lower...)
+	src, err := cudaSource(k, c.d.Target, c.lower, c.maxRegs)
 	if err != nil {
 		return nil, err
-	}
-	if c.maxRegs > 0 {
-		src = strings.Replace(src, "\n{\n", fmt.Sprintf("\n.maxnreg %d\n{\n", c.maxRegs), 1)
 	}
 	var m *cuda.Module
 	var a cuda.Attrs
@@ -1198,6 +1382,8 @@ type cudaBuf struct {
 	// for a buffer of its own.
 	piece *smallPiece[*cuda.Buffer]
 	off   int
+	// imp is the registration an imported buffer is (Import); nil otherwise.
+	imp *cudaImport
 }
 
 // Write and Read are real device copies here, unlike the mapped backends. That
@@ -1308,6 +1494,11 @@ func (b *cudaBuf) Free() {
 		b.piece = nil
 		b.acc.give()
 		b.dev.freeSmall(p, b.off)
+		return
+	}
+	if r := b.imp; r != nil {
+		b.dev.do(r.unreg)
+		b.dev.putImport(r)
 		return
 	}
 	b.dev.do(func() { b.b.Free() })
@@ -1509,6 +1700,11 @@ type cudaQueue struct {
 	// one after another whatever streams they are on.
 	stage []byte
 	used  int
+	// batch is the writes the stream has not been given yet (cuda.Batch),
+	// sent ahead of anything else put on it; sendErr is a send that failed at
+	// a session's end, where nothing could return it.
+	batch   cuda.Batch
+	sendErr error
 }
 
 // stageMin is a queue's first staging arena: a decode token's writes (the
@@ -1524,6 +1720,9 @@ const stageWrites = 8
 // they are not free and growing the arena when n is more than all of it.
 func (q *cudaQueue) room(n int) ([]byte, error) {
 	if q.used+n > len(q.stage) {
+		if err := q.send(); err != nil {
+			return nil, err
+		}
 		if err := q.st.Sync(); err != nil {
 			return nil, err
 		}
@@ -1549,16 +1748,47 @@ func (q *cudaQueue) room(n int) ([]byte, error) {
 	return p, nil
 }
 
+// write stages p and holds the copy in the batch, sent with the others at the
+// stream's next use: a decode token's handful of small writes are then one
+// driver call. A write that partly meets one the batch holds sends the batch
+// first, since the copies within one run in no order. Inside a capture the
+// copy goes on the stream itself, as it would without a batch.
 func (q *cudaQueue) write(b *cuda.Buffer, off int, p []byte) error {
+	batched := q.c.drv.BatchAvailable() && !q.s.qcap
+	if batched && (q.batch.Full() || q.batch.Overlaps(b, off, len(p))) {
+		if err := q.send(); err != nil {
+			return err
+		}
+	}
 	st, err := q.room(len(p))
 	if err != nil {
 		return err
 	}
 	copy(st, p)
+	if batched {
+		return q.batch.Add(b, off, unsafe.Pointer(&st[0]), len(p))
+	}
+	q.c.ctr.hostCopies.Add(1)
 	return b.WriteAtOn(q.st, off, unsafe.Pointer(&st[0]), len(p))
 }
 
+// send gives the stream the writes the batch holds.
+func (q *cudaQueue) send() error {
+	if err := q.sendErr; err != nil {
+		q.sendErr = nil
+		return err
+	}
+	if q.batch.Len() == 0 {
+		return nil
+	}
+	q.c.ctr.hostCopies.Add(1)
+	return q.batch.Send(q.st)
+}
+
 func (q *cudaQueue) read(b *cuda.Buffer, p []byte) error {
+	if err := q.send(); err != nil {
+		return err
+	}
 	st, err := q.room(len(p))
 	if err != nil {
 		return err
@@ -1572,6 +1802,9 @@ func (q *cudaQueue) read(b *cuda.Buffer, p []byte) error {
 }
 
 func (q *cudaQueue) sync() error {
+	if err := q.send(); err != nil {
+		return err
+	}
 	if err := q.st.Sync(); err != nil {
 		return err
 	}
@@ -1668,6 +1901,11 @@ func (c *cudaDev) SessionOn(q Queue, f func(Session)) {
 	defer c.d.Restore(cq.prev)
 	cq.s = cudaSession{c: c, q: cq}
 	f(&cq.s)
+	// Nothing the session wrote waits past it: another thread's syncAll
+	// waits for what is on the stream, not for what is held here.
+	if err := cq.send(); err != nil {
+		cq.sendErr = err
+	}
 }
 
 // qRef is the queue a thread's Session runs on, and how deep.
@@ -1723,7 +1961,13 @@ func (c *cudaDev) curQueue() *cudaQueue {
 // capturing). A thread inside a queue's Session holds the read side already
 // and calls straight through: waiting for itself would never return.
 func (c *cudaDev) syncAll() error {
-	if c.nQueued.Load() == 0 || !c.inQueue(threadID()) {
+	if q := c.curQueue(); q != nil {
+		// The wait covers what is on the streams: the queue's held writes go
+		// on its stream first.
+		if err := q.send(); err != nil {
+			return err
+		}
+	} else {
 		c.capturing.Lock()
 		defer c.capturing.Unlock()
 	}

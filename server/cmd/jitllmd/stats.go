@@ -96,11 +96,14 @@ func printServerInfo(w io.Writer, i *v1.ServerInfo) {
 }
 
 func printStats(w io.Writer, s *v1.GetStatsResponse) {
+	printHostPageCache(w, s.GetHostPageCache())
 	for _, m := range s.GetModels() {
 		fmt.Fprintf(w, "\nmodel %s   %d session(s)   %d tok generated, %d prefilled\n",
 			m.GetModelId(), m.GetSessions(), m.GetTokensGenerated(), m.GetTokensPrefilled())
 		printResidency(w, "  ", m.GetResidency())
 		printBatch(w, "  ", m.GetBatch())
+		printPageSources(w, "  ", m.GetPageSources())
+		printStreamedHistory(w, "  ", m.GetStreamedHistory())
 	}
 	for _, ss := range s.GetSessions() {
 		state := "idle"
@@ -138,6 +141,8 @@ func printBatch(w io.Writer, pad string, b *v1.BatchStats) {
 		pad, b.GetPromptChunks(), b.GetPromptSteps())
 	fmt.Fprintf(w, "%s         %d admitted, %d ms waiting in all\n",
 		pad, b.GetAdmissions(), b.GetAdmissionWaitMillis())
+	fmt.Fprintf(w, "%s         %d prompt(s) sealed into the memory cache, %d ms in all\n",
+		pad, b.GetSeals(), b.GetSealMillis())
 	if n := b.GetJointRefusals(); n > 0 {
 		fmt.Fprintf(w, "%s         %d joint step(s) refused, last: %s\n", pad, n, b.GetLastRefusal())
 	}
@@ -153,6 +158,36 @@ func printBatch(w io.Writer, pad string, b *v1.BatchStats) {
 		fmt.Fprintf(w, "%s         %d row(s): %s (joint %.2f ms, separate %.2f ms a step, %d probe(s))\n",
 			pad, c.GetRows(), how, c.GetJointStepMillis(), c.GetSeparateStepMillis(), c.GetProbes())
 	}
+}
+
+// printPageSources is where the cards' pages came from: a card holding a page
+// another misses is a source only while its lock is free, and the busy line
+// is what was passed over for it.
+func printPageSources(w io.Writer, pad string, p *v1.PageSources) {
+	if p == nil {
+		return
+	}
+	fmt.Fprintf(w, "%spages    tensors %d from the host (%s), %d from a card (%s)\n",
+		pad, p.GetHostTensors(), p.GetHostTensorBytes().GetHuman(), p.GetPeerTensors(), p.GetPeerTensorBytes().GetHuman())
+	fmt.Fprintf(w, "%s         experts %d hit(s), %d miss(es): %d from the host, %d from a card (%s)\n",
+		pad, p.GetExpertHits(), p.GetExpertMisses(), p.GetHostExpertPages(), p.GetPeerExpertPages(), p.GetPeerExpertBytes().GetHuman())
+	fmt.Fprintf(w, "%s         %d holder(s) passed over busy, %d ms asking holders for their locks\n",
+		pad, p.GetPeerBusy(), p.GetPeerLockMicros()/1000)
+}
+
+// printStreamedHistory is the history the cards no longer hold. Nothing is
+// printed where nothing left: a model whose history fits is the normal case,
+// and a zero line would read as a fault.
+func printStreamedHistory(w io.Writer, pad string, h *v1.StreamedHistory) {
+	if h == nil || h.GetEvictions() == 0 && h.GetPasses() == 0 {
+		return
+	}
+	fmt.Fprintf(w, "%shistory  %d page(s) sent home, %d brought back, %d at home now\n",
+		pad, h.GetEvictions(), h.GetPagesBack(), h.GetPagesAtHome())
+	// The width is the cost: a pass a page wide re-uploads the evicted prefix
+	// a page at a time, and attention over it is the staged form, not flash.
+	fmt.Fprintf(w, "%s         %d streamed pass(es), narrowest %d page(s) a pass, deepest prefix %d pass(es) of %d reserved for\n",
+		pad, h.GetPasses(), h.GetNarrowestPassPages(), h.GetDeepestPrefixPasses(), h.GetPassReserve())
 }
 
 func printResidency(w io.Writer, pad string, r *v1.Residency) {
@@ -173,4 +208,25 @@ func printResidency(w io.Writer, pad string, r *v1.Residency) {
 		pad, r.GetPageIns(), r.GetEvictions(), r.GetDropped())
 	fmt.Fprintf(w, "%sread     %s from the file in %d request(s), every device's frames\n",
 		pad, bytesOf(r.GetBytesRead()), r.GetReadRequests())
+}
+
+// printHostPageCache is the process's host page cache: each pool's bytes, what
+// it served and what was read, and the heat ranking its pages.
+func printHostPageCache(w io.Writer, c *v1.HostPageCache) {
+	if c == nil {
+		return
+	}
+	gib := func(n uint64) float64 { return float64(n) / (1 << 30) }
+	fmt.Fprintf(w, "host page cache")
+	for _, p := range c.GetPools() {
+		fmt.Fprintf(w, "   %s %.2f of %.2f GiB", p.GetLocation(), gib(p.GetHeldBytes()), gib(p.GetEffectiveBytes()))
+		if l := p.GetLockedBytes(); l > 0 {
+			fmt.Fprintf(w, " (%.2f locked)", gib(l))
+		}
+	}
+	fmt.Fprintf(w, "\n  %d hit(s) %.2f GiB, %d read(s) %.2f GiB, %.2f GiB read again; %d admitted, %d refused, %d evicted\n",
+		c.GetHits(), gib(c.GetHitBytes()), c.GetReads(), gib(c.GetReadBytes()), gib(c.GetReadAgainBytes()),
+		c.GetAdmitted(), c.GetRefused(), c.GetEvicted())
+	fmt.Fprintf(w, "  heat half-life %d s, coldest held %.2f/s, hottest out %.2f/s\n",
+		c.GetHalfLifeMillis()/1000, c.GetColdestHeldPerSecond(), c.GetHottestOutPerSecond())
 }

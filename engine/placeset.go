@@ -1,7 +1,9 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jitllm/jitllm/nn"
@@ -11,8 +13,11 @@ import (
 // the blocks of [lo, hi) this instance runs on the CPU go to whichever attached
 // device takes them, with their history, wherever they sit in the stack. A
 // block already on a device is left alone; one every device declines stays
-// on the CPU and the others are still placed. It reports how many blocks it
-// placed.
+// on the CPU and the others are still placed. A block relocation moved off
+// for its history's room, where the instance keeps history on the card
+// (WithHistoryRoom), is not offered: it comes back on a room report
+// (reclaim), not by sending the history it gave way to home. It reports how
+// many blocks it placed.
 //
 // Call it between tokens, like every placement call.
 func (s *Instance) PlaceBlocks(lo, hi int) (n int, err error) {
@@ -24,8 +29,89 @@ func (s *Instance) PlaceBlocks(lo, hi int) (n int, err error) {
 	if lo >= hi {
 		return 0, nil
 	}
-	placed, err := s.placeOnto(lo, hi, "", nil)
-	return len(placed), err
+	if s.moved == nil || !s.keepsHistory() {
+		placed, err := s.placeOnto(lo, hi, "", nil)
+		return len(placed), err
+	}
+	owed := slices.Clone(s.moved)
+	defer func() {
+		for li, was := range owed {
+			if was && !s.devAt(li) {
+				s.markMoved(li)
+			}
+		}
+	}()
+	for a := lo; a < hi; {
+		if owed[a] && !s.devAt(a) {
+			a++
+			continue
+		}
+		b := a + 1
+		for b < hi && !(owed[b] && !s.devAt(b)) {
+			b++
+		}
+		placed, e := s.placeOnto(a, b, "", nil)
+		n += len(placed)
+		err = errors.Join(err, e)
+		a = b
+	}
+	return n, err
+}
+
+// placeOntoSet is MoveBlocks onto a SET of devices: the blocks of [lo, hi)
+// that run on the CPU go to the first device of devs that takes each, the
+// devices offered in order, each offered what the ones before it left --
+// which is the contiguous run per device the tier's own router places
+// (gpu.GPU.prepLayer). A block already on a device of the set stays there,
+// and a block every one of them declines stays on the CPU. An EMPTY devs is
+// every device the tier holds, with the router choosing: a tier whose devices
+// a placement cannot name has nothing to offer them by.
+//
+// It offers device by device rather than always letting the tier choose
+// because the set is the devices the caller named: the tier may hold others,
+// and a block on one of those is a block nobody asked it to run.
+//
+// As MoveBlocks does, it brackets the offers: every session that is not the
+// one bound gives its blocks back with their history first (vacate), and each
+// takes them again on the new placement after (settled). Without the pair a
+// session is left holding a block's history where the instance has since
+// moved the block -- a history that is no longer there, which Turns counts as
+// stranded.
+//
+// Call it between tokens, like every placement call. Callers hold s.mu.
+func (s *Instance) placeOntoSet(lo, hi int, devs []string) (placed []int, err error) {
+	defer func() { err = s.settled(err) }()
+	lo, hi = s.groupWhole(lo, hi)
+	if _, _, err := s.vacate(lo, hi); err != nil {
+		return nil, err
+	}
+	// "" is the tier's own choice among every device it holds (placeOnto).
+	names := devs
+	if len(names) == 0 {
+		names = []string{""}
+	}
+	for _, d := range names {
+		off := false
+		for li := lo; li < hi && !off; li++ {
+			off = !s.devAt(li)
+		}
+		if !off {
+			break
+		}
+		p, e := s.placeOnto(lo, hi, d, nil)
+		placed = append(placed, p...)
+		err = errors.Join(err, e)
+	}
+	slices.Sort(placed)
+	return placed, err
+}
+
+// markMoved records block li as one relocation took off the device (reclaim).
+func (s *Instance) markMoved(li int) {
+	if s.moved == nil {
+		s.moved = make([]bool, len(s.m.Layers))
+	}
+	s.moved[li] = true
 }
 
 // placeOnto puts the CPU blocks of [lo, hi) on the device named to ("" the

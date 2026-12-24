@@ -23,12 +23,14 @@ import (
 // width. engine/model/optioniso_test.go is the gate.
 
 // modelOpts is the resolved set of per-model knobs. It is copied onto the Model
-// at Open and onto the Tower beside it, so two models cannot collide.
+// at Open and onto the Statement beside it, so two models cannot collide.
 type modelOpts struct {
 	// tune is the instance's tune store, and seamPeer the store's name of
 	// the CPU device the seam tuner keys its answer by (seamKey).
 	tune     *tune.Store
 	seamPeer string
+	// historyRoom is WithHistoryRoom's.
+	historyRoom HistoryRoom
 	// sched is WithScheduler's.
 	sched Scheduler
 	// pageBudget and pageBudgetSet are WithPageBudget's.
@@ -39,8 +41,9 @@ type modelOpts struct {
 	keepFree  sched.Mem
 	keepEvery time.Duration
 	hostFree  func() (free, total uint64)
-	// pageFloor is WithPageFloor's.
+	// pageFloor is WithPageFloor's, pageCache WithPageCache's.
 	pageFloor *PageFloor
+	pageCache *PageCache
 	// devSample is WithDeviceSample's setting (devsample.go).
 	devSample DeviceSampleMode
 	// profile arms the per-op nanosecond counters OpProfile reports. The
@@ -57,6 +60,8 @@ type modelOpts struct {
 	// prefillChunk pins a prompt chunk's rows on the CPU device; see
 	// WithPrefillChunk.
 	prefillChunk int
+	// longCall is WithLongCalls'.
+	longCall int64
 	// residFold adds the o and down projections into the residual inside
 	// their groups; see WithResidualFold.
 	residFold bool
@@ -72,15 +77,31 @@ type modelOpts struct {
 	// noSplit sends every expert a streamed block's step selects to the
 	// card, the misses uploaded (WithSplitSelection).
 	noSplit bool
+	// missedSplit has the host run a split step's missed picks alone over the
+	// card's selection, in place of rerunning the router and every pick of it
+	// with the hits masked (WithMissedPicks).
+	missedSplit bool
 	// hostMoves sends every move between devices through the session's cache
 	// and stages nothing ahead (WithDirectMoves).
 	hostMoves bool
+	// noDraftPlace leaves a prediction block to be placed at the
+	// instance's first speculation (WithPredictionPlacement).
+	noDraftPlace bool
 	// noKVPrewarm leaves a device's KV pools at their first frame after
 	// placement (WithKVPrewarm).
 	noKVPrewarm bool
+	// expertProfile seeds the expert counts from a saved profile
+	// and saves one at Close (WithExpertProfile).
+	expertProfile bool
 	// noReoffer keeps the blocks a card declined for room at the attach on
 	// the CPU device (WithReoffer).
 	noReoffer bool
+	// roomMaker is WithRoomMaker's.
+	roomMaker func() bool
+	// oneCardAtATime offers a placement's blocks one at a time, every card
+	// after the last, where its device places its cards' runs side by side
+	// (WithRunsSideBySide).
+	oneCardAtATime bool
 	// noTailRows runs a prompt's few-row chunk batched rather than as a
 	// ragged step (tailrows.go).
 	noTailRows bool
@@ -95,10 +116,10 @@ type modelOpts struct {
 	// partsBeside has the text instance NewInstance makes compose its CPU
 	// parts beside a WithAttach placement (Instance.partsWait).
 	partsBeside bool
-	// elemPool runs the vision tower's elementwise passes on the pool.
-	elemPool bool
-	// towerGPULayers caps how many tower blocks are offered; negative is all.
-	towerGPULayers int
+	// cardHistory says the caller has a card take the instance's blocks
+	// (WithAttach, or a card named by WithDevices): its history's default
+	// width is the card's, not the CPU's.
+	cardHistory bool
 	// growDebug traces -gpu-grow's per-token adoption decisions.
 	growDebug bool
 
@@ -140,6 +161,10 @@ type modelOpts struct {
 	// instance as its history. False but in a gate's violation: it is how the
 	// gate shows that rows reading one session's history fail it.
 	stepShareFault bool
+	// rowDrawFault, when set, gives a joint step's last drawn row the
+	// first's draw (nn.Head.RowDraws). False but in a gate's violation: it
+	// is how the gate shows that a row drawn by another's sampler fails it.
+	rowDrawFault bool
 	// stepPosFault, when set, is where a run's row j goes, given the
 	// instance's next position and the run's length. Nil but in a gate's
 	// violation: it is how the gate shows that a chunk laid out at the wrong
@@ -153,6 +178,10 @@ type modelOpts struct {
 	// tracer is WithTrace's callback, nil when the instance traces nothing;
 	// the instances it makes trace with it too.
 	tracer func(layer int, name string, v []float32)
+
+	// route is WithRouteTrace's callback, nil when the instance traces no
+	// routing.
+	route func(*nn.Routed)
 
 	// kvType and kvTypeSet force the cache's format, overriding the default:
 	// the device's (nn.KVDefaulter), f32 where a selection reads the history.
@@ -213,6 +242,15 @@ func WithTrace(fn func(layer int, name string, v []float32)) Option {
 	return func(l *loadOpts) { l.opt.tracer = fn }
 }
 
+// WithRouteTrace has the instance call fn with every mixture block's
+// selection on the CPU device as its experts are paged in: each call's rows'
+// positions, picks and router input rows (nn.Routed). It is the CPU
+// device's; a block a card runs is not traced. nil (the default) traces
+// nothing.
+func WithRouteTrace(fn func(*nn.Routed)) Option {
+	return func(l *loadOpts) { l.opt.route = fn }
+}
+
 // WithCPU runs the instance on CPU device c (cpudev.Open), which the caller
 // keeps and closes: every instance on one set of cores names the same one,
 // so they take turns on its workers and share each model's forms. Without
@@ -232,13 +270,11 @@ func WithTuneStore(s *tune.Store) Option { return func(l *loadOpts) { l.store = 
 // defaultOpts is what the environment variable's absence used to mean.
 func defaultOpts() modelOpts {
 	return modelOpts{
-		headPlace:      true,
-		elemPool:       true,
-		towerGPULayers: -1,
-		seamWarmup:     32,
-		seamRun:        24,
-		seamRounds:     3,
-		attnPair:       attnPairShipped,
+		headPlace:  true,
+		seamWarmup: 32,
+		seamRun:    24,
+		seamRounds: 3,
+		attnPair:   attnPairShipped,
 	}
 }
 
@@ -264,9 +300,19 @@ func WithServingSplit(on bool) Option { return func(l *loadOpts) { l.opt.noServi
 // (nn.MatVecPackedGroup). On by default, the same bits; off is the A/B arm.
 func WithMatVecGroups(on bool) Option { return func(l *loadOpts) { l.opt.noGroups = !on } }
 
-// WithPrefillChunk pins the rows a prompt chunk carries on the CPU device;
-// 0 takes the rows its forms are composed at.
+// WithPrefillChunk pins the rows a prompt chunk carries on the CPU device,
+// above or below the default (nn.MaxHostPrefillChunk); 0 takes the default.
+// The blocks' forms of several rows are composed for the width it names, so
+// a narrower pin holds less scratch and a wider one amortises a chunk's
+// weight pass over more rows.
 func WithPrefillChunk(n int) Option { return func(l *loadOpts) { l.opt.prefillChunk = max(n, 0) } }
+
+// WithLongCalls sets the work of a CPU call (the instructions the composer
+// counts it issues) at and past which it enters its generated code as a
+// system call, so a stop of the world -- a collection's among them -- does
+// not wait for it: 0 the CPU device's (cpudev.LongCall), negative none,
+// every call entered directly.
+func WithLongCalls(work int64) Option { return func(l *loadOpts) { l.opt.longCall = work } }
 
 // WithResidualFold sets whether a fused run's o and down groups add their rows
 // into the residual as each worker makes them, rather than in an add of its
@@ -323,11 +369,30 @@ func WithDirectMoves(on bool) Option { return func(l *loadOpts) { l.opt.hostMove
 // miss is sent to the card. On by default.
 func WithSplitSelection(on bool) Option { return func(l *loadOpts) { l.opt.noSplit = !on } }
 
+// WithMissedPicks sets whether the host half of a split step (WithSplitSelection)
+// runs each missed pick alone over the card's own selection (graph.SplitMissed),
+// the router and the picks the card holds not run again, the card applying the
+// weights. Off, it reruns the block's routed experts over every pick, the hits
+// masked to nothing, and checks its selection is the card's. Off by default:
+// its step is a quarter of the cost, but the default rule that chooses the
+// host is not yet one a measured row defends with it. A block whose experts
+// are not stated so runs the second either way.
+func WithMissedPicks(on bool) Option { return func(l *loadOpts) { l.opt.missedSplit = on } }
+
 // WithKVPrewarm sets whether an instance that places blocks on a device grows the
 // device's KV pools ahead, by one prompt chunk, into the room placement left
 // (nn.KVPrewarmer), so its first prompt does not grow them inside its own
 // time. On by default; off is the A/B arm.
 func WithKVPrewarm(on bool) Option { return func(l *loadOpts) { l.opt.noKVPrewarm = !on } }
+
+// WithPredictionPlacement sets whether an instance over a model with a
+// prediction block places that block in its own placement, where its last
+// block runs, before the history's pool and the expert pages take the card's
+// room (placeDraft). On by default; off places it at the first speculation,
+// in what room is left, and keeps that room for the expert pages until then.
+func WithPredictionPlacement(on bool) Option {
+	return func(l *loadOpts) { l.opt.noDraftPlace = !on }
+}
 
 // WithReoffer sets whether the blocks a card declined for room when the
 // instance attached are offered to it again once it reports room -- a budget
@@ -336,11 +401,24 @@ func WithKVPrewarm(on bool) Option { return func(l *loadOpts) { l.opt.noKVPrewar
 // the CPU device until a placement call moves them.
 func WithReoffer(on bool) Option { return func(l *loadOpts) { l.opt.noReoffer = !on } }
 
+// WithRoomMaker gives the instances the caller's way to make room on their
+// cards: when a card cannot grow a history, fn is asked before any block
+// leaves it, again while it reports room made and the history still does not
+// fit. A server running several models on one card frees the room another
+// model holds there; which model holds a card is its choice. Unset, or once
+// fn reports nothing made, blocks move as they did (SetRelocate).
+func WithRoomMaker(fn func() bool) Option { return func(l *loadOpts) { l.opt.roomMaker = fn } }
+
 // WithTailRows sets whether a prompt chunk of at most four rows, every block
 // and the head on one device that runs ragged rows, runs as one ragged step
 // of its rows (decode's matvec over them) rather than as a batched chunk at
 // the device's grain (tailrows.go). On by default; off is the A/B arm.
 func WithTailRows(on bool) Option { return func(l *loadOpts) { l.opt.noTailRows = !on } }
+
+// WithRunsSideBySide sets whether a placement over several cards places
+// each card's run of its plan from a goroutine of its own (offerRuns). On by
+// default; off offers every block one at a time, the A/B arm.
+func WithRunsSideBySide(on bool) Option { return func(l *loadOpts) { l.opt.oneCardAtATime = !on } }
 
 // WithProfile arms the per-op nanosecond counters OpProfile reports.
 func WithProfile(on bool) Option { return func(l *loadOpts) { l.opt.profile = on } }
@@ -519,20 +597,6 @@ func WithAttnPair(n int) Option {
 		}
 	}
 }
-
-// WithTowerTiling runs the vision tower's elementwise passes on the pool rather
-// than on one core. On is the default.
-//
-// It exists so the A/B is one binary; two builds differ by as much as the
-// effect.
-func WithTowerTiling(on bool) Option { return func(l *loadOpts) { l.opt.elemPool = on } }
-
-// WithTowerGPULayers caps how many tower blocks are offered to the device.
-// Negative means "offer them all", which is the default.
-//
-// It is the bisection knob: placing one block separates "this block is wrong"
-// from "twelve nearly-right blocks compound".
-func WithTowerGPULayers(n int) Option { return func(l *loadOpts) { l.opt.towerGPULayers = n } }
 
 // WithGrowDebug traces -gpu-grow's per-token adoption decisions to stderr.
 func WithGrowDebug(on bool) Option { return func(l *loadOpts) { l.opt.growDebug = on } }

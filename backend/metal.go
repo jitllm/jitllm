@@ -105,13 +105,30 @@ func (m *mtlDev) MostThreadRegisters() int {
 func (m *mtlDev) Multiprocessors() int { return m.c.GPUCores() }
 
 // Bindings is the entries of a kernel function's buffer argument table, 31
-// on every Apple GPU family (Metal feature set tables).
+// on every Apple GPU family (Metal feature set tables, "maximum number of
+// entries in the buffer argument table, per graphics or kernel function").
+// MTLDevice reports no such property, so the number is stated rather than
+// read; the compiler states the same bound ("'buffer' attribute parameter is
+// out of bounds: must be between 0 and 30") and
+// TestAKernelBindsAsManyBuffersAsTheDeviceTakes holds the two together, a
+// kernel of 31 buffers running and one of 32 refused.
 func (m *mtlDev) Bindings() int { return 31 }
 
 // SharedPerMultiprocessor is -maxThreadgroupMemoryLength, the one figure
 // Metal states: what a threadgroup may declare. It stands for what a core
 // holds for its resident threadgroups, so never more than a core holds.
 func (m *mtlDev) SharedPerMultiprocessor() int { return m.c.MaxThreadgroupMemory() }
+
+// Arch is "apple" on a device whose memory is the host's, which on this
+// backend is an Apple Silicon GPU: the family archs.json states Apple's
+// documented figures for (Architected). Metal names no architecture of its
+// own, and a Mac with a discrete GPU states none here.
+func (m *mtlDev) Arch() string {
+	if m.c.UnifiedMemory() {
+		return "apple"
+	}
+	return ""
+}
 func (m *mtlDev) Close() {
 	m.c.Close()
 	m.release(&m.ctr.ownedDevices)
@@ -233,6 +250,10 @@ func (k *mtlKern) IR() *ir.Kernel { return k.src }
 // metal.Ctx.ImportAlign and kernels.HostAlign, which is the same max() from the
 // other side.
 func (m *mtlDev) ImportAlign() int { return m.c.ImportAlign() }
+
+// Reserve does nothing: a Metal device's memory is the host's, so the tier
+// imports its weights once and pages nothing in through Import.
+func (m *mtlDev) Reserve(int) {}
 
 func (m *mtlDev) Import(p unsafe.Pointer, n int) (Buf, error) {
 	b, err := m.c.Import(p, n)

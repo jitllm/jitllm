@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jitllm/jitllm/format/jlm"
@@ -113,7 +114,7 @@ func (m *Model) Thinking() (thinking, effort bool) {
 	if err != nil {
 		return false, false
 	}
-	return readsThinking(t)
+	return readsThinking(t.tpl)
 }
 
 // ChatCapable reports whether this container carries a chat template, which is
@@ -225,18 +226,62 @@ func PickChatTemplate(ts []jlm.ChatTemplate, tools, video bool) (string, error) 
 		"none named default", strings.Join(names, ", "))
 }
 
-// compiledTemplate is src compiled, once per model: a compiled template is
-// read-only while it renders, so every request and session shares it.
-func (m *Model) CompiledTemplate(src string) (*jinja.Template, error) {
+// CompiledTemplate is src compiled, once per model: a compiled template is
+// read-only while it renders, so every request and session shares it, and
+// what its probes find.
+func (m *Model) CompiledTemplate(src string) (*CompiledChat, error) {
 	if t, ok := m.chatTemplates.Load(src); ok {
-		return t.(*jinja.Template), nil
+		return t.(*CompiledChat), nil
 	}
+	c, err := CompileChat(src)
+	if err != nil {
+		return nil, err
+	}
+	t, _ := m.chatTemplates.LoadOrStore(src, c)
+	return t.(*CompiledChat), nil
+}
+
+// CompiledChat is a chat template compiled, with what its probes found. The
+// content-shape probes ask the template alone, and the system-role probe asks
+// it in the plain context (no tools, no variables of the request's), so each
+// is rendered once rather than per request.
+type CompiledChat struct {
+	tpl          *jinja.Template
+	shapeOnce    sync.Once
+	parts, typed bool
+	roleOnce     sync.Once
+	lacksSystem  bool
+}
+
+// CompileChat compiles the chat template src.
+func CompileChat(src string) (*CompiledChat, error) {
 	tpl, err := jinja.Compile(src)
 	if err != nil {
 		return nil, fmt.Errorf("model: chat template (%d bytes): %w", len(src), err)
 	}
-	t, _ := m.chatTemplates.LoadOrStore(src, tpl)
-	return t.(*jinja.Template), nil
+	return &CompiledChat{tpl: tpl}, nil
+}
+
+// shape is the template's content shape: parts where it reads a message as
+// typed parts only (WantsContentParts), typed where it reads them at all.
+func (c *CompiledChat) shape() (parts, typed bool) {
+	c.shapeOnce.Do(func() {
+		c.parts = WantsContentParts(c.tpl)
+		c.typed = c.parts || readsContentParts(c.tpl)
+	})
+	return c.parts, c.typed
+}
+
+// lacksSystemRole is LacksSystemRole in ctx, asked once where ctx is the
+// plain context: the special tokens and the clock, which are the model's, and
+// no tools or variables of a request's.
+func (c *CompiledChat) lacksSystemRole(ctx map[string]any, plain bool) bool {
+	parts, _ := c.shape()
+	if !plain {
+		return LacksSystemRole(c.tpl, ctx, parts)
+	}
+	c.roleOnce.Do(func() { c.lacksSystem = LacksSystemRole(c.tpl, ctx, parts) })
+	return c.lacksSystem
 }
 
 // renderChatTemplate renders msgs through the template src. The context is
@@ -244,11 +289,11 @@ func (m *Model) CompiledTemplate(src string) (*jinja.Template, error) {
 // carries none -- Command-R's tool_use and rag templates read the difference),
 // add_generation_prompt, the special tokens, and strftime_now when clock is set.
 func RenderChatTemplate(src, bos, eos string, clock func() time.Time, msgs []ChatMessage, o ChatOptions) (string, error) {
-	tpl, err := jinja.Compile(src)
+	c, err := CompileChat(src)
 	if err != nil {
-		return "", fmt.Errorf("model: chat template (%d bytes): %w", len(src), err)
+		return "", err
 	}
-	return RenderCompiled(tpl, src, bos, eos, clock, msgs, o, false, "")
+	return RenderCompiled(c, src, bos, eos, clock, msgs, o, false, "")
 }
 
 // renderCompiled is renderChatTemplate over src already compiled, with the
@@ -258,8 +303,8 @@ func RenderChatTemplate(src, bos, eos string, clock func() time.Time, msgs []Cha
 // only ChatSpans asks for: everywhere else a picture is refused, since its
 // placeholder's text is not the picture. A template that reads no typed
 // parts is handed mark before the message's text for each image, where the
-// tower states one (jlm.TowerSpan.Mark).
-func RenderCompiled(tpl *jinja.Template, src, bos, eos string, clock func() time.Time, msgs []ChatMessage,
+// tower states one (jlm.PromptSpan.Mark).
+func RenderCompiled(c *CompiledChat, src, bos, eos string, clock func() time.Time, msgs []ChatMessage,
 	o ChatOptions, pics bool, mark string) (string, error) {
 	tools, choice := o.Tools, o.Choice
 	if !readsTools(src) && (len(tools) > 0 && choice.Mode != ToolChoiceNone || carriesToolTurns(msgs)) {
@@ -269,7 +314,7 @@ func RenderCompiled(tpl *jinja.Template, src, bos, eos string, clock func() time
 		// and a call and its result as the text of their turns. A request
 		// that forbids calls is told nothing of its tools.
 		render := func(ms []ChatMessage, gen bool) (string, error) {
-			return RenderCompiled(tpl, src, bos, eos, clock, ms, ChatOptions{Vars: o.Vars, AddGenerationPrompt: gen}, pics, mark)
+			return RenderCompiled(c, src, bos, eos, clock, ms, ChatOptions{Vars: o.Vars, AddGenerationPrompt: gen}, pics, mark)
 		}
 		var example string
 		if choice.Mode == ToolChoiceNone {
@@ -280,7 +325,7 @@ func RenderCompiled(tpl *jinja.Template, src, bos, eos string, clock func() time
 		// A leading system message takes the form's words either way, and the
 		// render below probes the role for it.
 		role := len(tools) == 0 || len(msgs) > 0 && msgs[0].Role == "system" ||
-			!LacksSystemRole(tpl, chatContext(bos, eos, clock, true), WantsContentParts(tpl))
+			!c.lacksSystemRole(chatContext(bos, eos, clock, true), true)
 		return render(genericMessages(msgs, tools, example, role), o.AddGenerationPrompt)
 	}
 	ctx := chatContext(bos, eos, clock, o.AddGenerationPrompt)
@@ -301,10 +346,9 @@ func RenderCompiled(tpl *jinja.Template, src, bos, eos string, clock func() time
 	if err := bindVars(ctx, o.Vars); err != nil {
 		return "", err
 	}
-	parts := WantsContentParts(tpl)
-	typed := parts || readsContentParts(tpl)
+	parts, typed := c.shape()
 	if i := slices.IndexFunc(msgs, func(x ChatMessage) bool { return x.Role == "system" }); i >= 0 &&
-		LacksSystemRole(tpl, ctx, parts) {
+		c.lacksSystemRole(ctx, len(tools) == 0 && len(o.Vars) == 0) {
 		return "", &SystemRoleError{Message: i}
 	}
 	messages := func(stringArgs bool) ([]any, error) {
@@ -339,7 +383,7 @@ func RenderCompiled(tpl *jinja.Template, src, bos, eos string, clock func() time
 		return "", err
 	}
 	ctx["messages"] = ms
-	out, err := tpl.Render(ctx)
+	out, err := c.tpl.Render(ctx)
 	if err != nil && CarriesToolCalls(msgs) {
 		// A template that concatenates a call's arguments as text --
 		// DeepSeek-V3's and V3.2's write them between ```json fences -- fails
@@ -347,7 +391,7 @@ func RenderCompiled(tpl *jinja.Template, src, bos, eos string, clock func() time
 		// JSON string the OpenAI API carries. Hand it that string.
 		if sm, serr := messages(true); serr == nil {
 			ctx["messages"] = sm
-			if o, rerr := tpl.Render(ctx); rerr == nil {
+			if o, rerr := c.tpl.Render(ctx); rerr == nil {
 				out, err = o, nil
 			}
 		}
@@ -590,9 +634,9 @@ func contentValue(text string, images, videos int, parts bool) any {
 // ChatSpans is a conversation's prompt as spans, for a model with a tower: the
 // chat template's text, and in place of each image of the messages, in order,
 // pics[i] -- a picture the prefill encodes (Model.PictureSpan), or rows
-// already encoded (Instance.EncodePicture), named by their Key where the
+// already encoded (Instance.Encode), named by their Key where the
 // caller knows it -- between the markers the container states the
-// rows are wrapped in (jlm.TowerSpan). The template renders the whole prompt;
+// rows are wrapped in (jlm.PromptSpan). The template renders the whole prompt;
 // only what it writes for an image part is replaced, and that text is read
 // off the template (picturePlaceholder), never named per family. In place
 // of each video of the messages, in order, is videos[i] (Model.VideoParts),
@@ -613,7 +657,8 @@ func (m *Model) ChatSpans(msgs []ChatMessage, pics []Span, videos []VideoParts, 
 		ids, err := m.ChatIDs(msgs, o)
 		return []Span{{Tokens: ids}}, err
 	}
-	if m.Tower == nil {
+	tg := m.pixels()
+	if tg == nil {
 		return nil, fmt.Errorf("model: %d image(s), %d video(s) and this model has no vision tower", n, nv)
 	}
 	if m.Vocab == nil {
@@ -621,15 +666,15 @@ func (m *Model) ChatSpans(msgs []ChatMessage, pics []Span, videos []VideoParts, 
 	}
 	for i, p := range pics {
 		switch {
-		case p.Embd == nil && p.Picture != nil:
-			b := p.Picture.Bounds()
-			want, err := m.Tower.PicRows(b.Dx(), b.Dy())
+		case p.Embd == nil && p.Input != nil:
+			sh := p.Input.Src.Shape()
+			want, err := tg.PicRows(sh.W, sh.H)
 			if err != nil {
 				return nil, fmt.Errorf("model: picture %d: %w", i, err)
 			}
-			if p.PicRows != want {
+			if p.Input.Rows != want {
 				return nil, fmt.Errorf("model: picture %d takes %d rows and the tower writes %d",
-					i, p.PicRows, want)
+					i, p.Input.Rows, want)
 			}
 		case len(p.Embd) == 0 || len(p.Embd)%m.Cfg.NEmbd != 0:
 			return nil, fmt.Errorf("model: picture %d is %d values, not rows of the model's %d",
@@ -645,15 +690,15 @@ func (m *Model) ChatSpans(msgs []ChatMessage, pics []Span, videos []VideoParts, 
 		return nil, err
 	}
 	bos, eos := m.SpecialText()
-	mark := m.Container.Vision().Tower.Span.Mark
+	mark := runStating(m.Container).Span.Mark
 	var ph, vph string
 	if n > 0 {
-		if ph, err = m.Tower.placeholder(tpl, src, bos, eos, mark, false); err != nil {
+		if ph, err = tg.placeholder(tpl, src, bos, eos, mark, false); err != nil {
 			return nil, err
 		}
 	}
 	if nv > 0 {
-		if vph, err = m.Tower.placeholder(tpl, src, bos, eos, mark, true); err != nil {
+		if vph, err = tg.placeholder(tpl, src, bos, eos, mark, true); err != nil {
 			return nil, err
 		}
 	}
@@ -666,7 +711,7 @@ func (m *Model) ChatSpans(msgs []ChatMessage, pics []Span, videos []VideoParts, 
 
 // PromptSpans is a rendered prompt as spans: text, in which ph stands for
 // each of pics in order, the text around each encoded with the markers the
-// container wraps a picture's rows in (jlm.TowerSpan) and each picture the
+// container wraps a picture's rows in (jlm.PromptSpan) and each picture the
 // span pics holds for it.
 func (m *Model) PromptSpans(text, ph string, pics []Span) ([]Span, error) {
 	return m.PromptSpansMedia(text, ph, "", pics, nil)
@@ -678,7 +723,7 @@ func (m *Model) PromptSpans(text, ph string, pics []Span) ([]Span, error) {
 // its lead and tail joined to the text either side, as the processor
 // expands its placeholder into a string before tokenizing it.
 func (m *Model) PromptSpansMedia(text, ph, vph string, pics []Span, videos []VideoParts) ([]Span, error) {
-	if m.Tower == nil {
+	if m.pixels() == nil {
 		return nil, fmt.Errorf("model: %d picture(s), %d video(s) and this model has no vision tower", len(pics), len(videos))
 	}
 	if m.Vocab == nil {
@@ -720,7 +765,7 @@ func (m *Model) PromptSpansMedia(text, ph, vph string, pics []Span, videos []Vid
 		return nil, fmt.Errorf("model: the template wrote %d image placeholder(s) %q and %d video placeholder(s) %q for %d image(s) and %d video(s)",
 			np, ph, len(holds)-np, vph, len(pics), len(videos))
 	}
-	mk := m.Container.Vision().Tower.Span
+	mk := runStating(m.Container).Span
 	var out []Span
 	add := func(ids []int32) {
 		if len(ids) > 0 {
@@ -735,21 +780,21 @@ func (m *Model) PromptSpansMedia(text, ph, vph string, pics []Span, videos []Vid
 		if k < len(holds) {
 			end = holds[k].at
 		}
-		seg := after + text[prev:end]
+		run := after + text[prev:end]
 		after = ""
 		pic := k < len(holds) && !holds[k].video
 		switch {
 		case pic:
 			if mk.IndexBefore != "" || mk.IndexAfter != "" {
-				seg += mk.IndexBefore + strconv.Itoa(pi) + mk.IndexAfter
+				run += mk.IndexBefore + strconv.Itoa(pi) + mk.IndexAfter
 			}
-			seg += mk.BeforeText
+			run += mk.BeforeText
 			after = mk.AfterText
 		case k < len(holds):
-			seg += videos[vi].Lead
+			run += videos[vi].Lead
 			after = videos[vi].Tail
 		}
-		add(m.Vocab.EncodeSpecial(seg, false))
+		add(m.Vocab.EncodeSpecial(run, false))
 		switch {
 		case pic:
 			add(mk.Before)
@@ -773,14 +818,14 @@ func (m *Model) PromptSpansMedia(text, ph, vph string, pics []Span, videos []Vid
 // one video part: a user turn rendered with one before its text and without
 // differ by that text, which is what is left of the first between the two's
 // common prefix and suffix.
-func mediaPlaceholder(tpl *jinja.Template, src, bos, eos, mark string, video bool) (string, error) {
+func mediaPlaceholder(c *CompiledChat, src, bos, eos, mark string, video bool) (string, error) {
 	const probe = "\u2042probe\u2042"
 	turn := func(n int) (string, error) {
 		msg := ChatMessage{Role: "user", Content: probe, Images: n}
 		if video {
 			msg.Images, msg.Videos = 0, n
 		}
-		return RenderCompiled(tpl, src, bos, eos, nil, []ChatMessage{msg}, ChatOptions{}, true, mark)
+		return RenderCompiled(c, src, bos, eos, nil, []ChatMessage{msg}, ChatOptions{}, true, mark)
 	}
 	with, err := turn(1)
 	if err != nil {

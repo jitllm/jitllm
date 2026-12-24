@@ -37,8 +37,12 @@ type retiree struct {
 // projection that followed them. The routes already name the targets, so no
 // step reads them; the frees -- a driver free of every tensor, a graph
 // dropped -- are a few milliseconds a block, and inside the pause they were
-// most of it. Every placement call settles them first.
+// most of it. Every placement call settles them first. The cards' free
+// frames the moves read through go back first (trimFrames).
 func (g *GPU) RetireMoved() {
+	for _, d := range g.devs {
+		d.trimFrames()
+	}
 	g.mu.Lock()
 	list := g.retire
 	g.retire = nil
@@ -217,6 +221,9 @@ func (g *GPU) Unstage(lo, hi int) {
 	}
 	if head != nil {
 		head.dropHead()
+	}
+	for _, d := range g.devs {
+		d.trimFrames()
 	}
 }
 

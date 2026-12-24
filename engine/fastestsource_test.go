@@ -3,7 +3,9 @@ package engine
 import (
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
@@ -33,7 +35,10 @@ import (
 // to b and decodes the first's tokens at the first's positions, so each of
 // its misses is a page a's space holds. Each miss on a, where b held
 // nothing, came from the host; each on b came from a where a's link beats
-// the host's, and from the host where the host is stated faster.
+// the host's, and from the host where the host is stated faster. The split
+// selection is off: a miss a ran on the host (WithSplitSelection) is a page
+// a never held, and a step split by the measured rates runs on the CPU in
+// one arm and not the next.
 //
 // vulkan: a move onto a card of a backend with no card-to-card copy takes
 // every page from the host.
@@ -44,11 +49,18 @@ import (
 // the host arm; an expert miss faulted from the host only reads
 // PeerExpertPages 0 on b.
 func TestPagesComeFromTheFastestSource(t *testing.T) {
-	a, b := moveDevices(t)
 	t.Run("move", func(t *testing.T) {
+		a, b := peerPair(t)
 		blockPagesFromTheFastest(t, jlmOf(t, testmodels.Path("Llama-3.2-1B-Instruct-Q4_K_M.gguf")), a, b)
 	})
-	t.Run("expert", func(t *testing.T) { expertPagesFromTheFastest(t, jlmOf(t, testmodels.Path("synth-hf-ergo")), a, b) })
+	t.Run("expert", func(t *testing.T) {
+		a, b := peerPair(t)
+		expertPagesFromTheFastest(t, jlmOf(t, testmodels.Path("synth-hf-ergo")), a, b)
+	})
+	t.Run("concurrent", func(t *testing.T) {
+		a, b := peerPair(t)
+		expertPagesConcurrently(t, jlmOf(t, testmodels.Path("synth-hf-ergo")), a, b)
+	})
 	t.Run("vulkan", func(t *testing.T) {
 		from, to := vulkanPair(t)
 		blockPagesThroughTheHost(t, jlmOf(t, testmodels.Path("Llama-3.2-1B-Instruct-Q4_K_M.gguf")), from, to)
@@ -90,6 +102,7 @@ func pageDelta(after, before gpu.Stats) gpu.Stats {
 		PeerExpertBytes:   after.PeerExpertBytes - before.PeerExpertBytes,
 		StreamCacheMisses: after.StreamCacheMisses - before.StreamCacheMisses,
 		PeerBusy:          after.PeerBusy - before.PeerBusy,
+		TPeerLock:         after.TPeerLock - before.TPeerLock,
 	}
 }
 
@@ -222,6 +235,28 @@ func blockPagesThroughTheHost(t *testing.T, path, a, b string) {
 	samePages(t, "onto "+b, r, false)
 }
 
+// peerPair is two cards of the one backend that copies card to card, the
+// first two CUDA devices selected: the links the move and expert arms price
+// are measured only between such a pair, and a Vulkan device beside a CUDA
+// card is the vulkan arm's.
+func peerPair(t *testing.T) (string, string) {
+	t.Helper()
+	sel := testdevices.Selection()
+	if sel == nil {
+		sel = []string{"cuda:0", "cuda:1"}
+	}
+	var cu []string
+	for _, s := range sel {
+		if strings.HasPrefix(s, "cuda:") {
+			cu = append(cu, s)
+		}
+	}
+	if len(cu) < 2 {
+		t.Skipf("needs two CUDA cards: %s selects %v", testdevices.Var, sel)
+	}
+	return cu[0], cu[1]
+}
+
 // vulkanPair is a CUDA card and a Vulkan device on another card: the
 // second selected CUDA device and the first Vulkan one, as a lane selects
 // cuda:0,cuda:1,vulkan:N with vulkan:N cuda:0's card; two Vulkan devices
@@ -272,7 +307,7 @@ func expertRun(t *testing.T, path, a, b string, stated gpu.LinkRates) sourceRun 
 	distinctCards(t, g)
 	const ntok = 12
 	prompt := []int32{1, 5, 9, 13, 17, 21}
-	io := []Option{WithKVF16(false), WithPlacement(Placement{Rest: &Place{On: a}, Head: &Place{On: a}})}
+	io := []Option{WithKVF16(false), WithSplitSelection(false), WithPlacement(Placement{Rest: &Place{On: a}, Head: &Place{On: a}})}
 	open := func() *Instance {
 		s := testInstance(t, m, len(prompt)+ntok+1, io...)
 		if err := s.SetDevice(g); err != nil {
@@ -352,4 +387,158 @@ func expertPagesFromTheFastest(t *testing.T, path, a, b string) {
 	host := expertRun(t, path, a, b, statedHost)
 	check("host stated faster", host, false)
 	sameSource(t, "host stated faster", host, measured)
+}
+
+// crossRun is the concurrent arm: the logits each card's second instance
+// decoded, and each card's page counters over the whole arm and over the
+// two decoding at once.
+type crossRun struct {
+	logits    [2][][]float32
+	all, both [2]gpu.Stats
+}
+
+// crossExpertRun: x decodes one prompt on a, then y another on b, each
+// card's space holding every page it takes in. Then x2 on a decodes y's
+// tokens and y2 on b x's, teacher-forced and at once: each card's misses
+// are the pages the other card holds, asked for while that card runs its
+// own step under its lock.
+func crossExpertRun(t *testing.T, path, a, b string, stated gpu.LinkRates) crossRun {
+	t.Helper()
+	m, err := model.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	opts := append([]gpu.Option{gpu.WithDevices(a + "," + b), gpu.WithLinkRates(stated)}, streamedSpace(m.Cfg.NExpert*m.Cfg.NLayer)...)
+	g, err := openGPU(t, opts...)
+	if err != nil || g == nil {
+		noDevice(t, a+","+b, err)
+	}
+	defer g.Close()
+	distinctCards(t, g)
+	const ntok = 16
+	prompts := [2][]int32{{1, 5, 9, 13, 17, 21}, {2, 40, 77, 3, 120, 64}}
+	open := func(on string) *Instance {
+		s := testInstance(t, m, len(prompts[0])+ntok+1, WithKVF16(false), WithSplitSelection(false),
+			WithPlacement(Placement{Rest: &Place{On: on}, Head: &Place{On: on}}))
+		if err := s.SetDevice(g); err != nil {
+			s.Close()
+			t.Fatal(err)
+		}
+		if n := len(s.placedOn(on)); n != m.Cfg.NLayer {
+			s.Close()
+			t.Fatalf("%s took %d of %d blocks: %s", on, n, m.Cfg.NLayer, g.Err())
+		}
+		return s
+	}
+	cards := [2]string{a, b}
+	var ids [2][]int32
+	start := g.DevStats()
+	for c, on := range cards {
+		s := open(on)
+		defer s.Close()
+		lg, err := s.Prefill(prompts[c])
+		for j := 0; err == nil && j < ntok; j++ {
+			ids[c] = append(ids[c], Greedy(lg))
+			lg, err = s.Forward(ids[c][j])
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	var second [2]*Instance
+	for c, on := range cards {
+		second[c] = open(on)
+		defer second[c].Close()
+	}
+	var r crossRun
+	var errs [2]error
+	var wg, ready sync.WaitGroup
+	ready.Add(2)
+	before := g.DevStats()
+	for c := range cards {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s, other := second[c], 1-c
+			ready.Done()
+			ready.Wait()
+			lg, err := s.Prefill(prompts[other])
+			for j := 0; err == nil && j < ntok; j++ {
+				r.logits[c] = append(r.logits[c], slices.Clone(lg))
+				lg, err = s.Forward(ids[other][j])
+			}
+			errs[c] = err
+		}()
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	after := g.DevStats()
+	for c := range cards {
+		r.all[c], r.both[c] = pageDelta(after[c], start[c]), pageDelta(after[c], before[c])
+		if after[c].Streaming == 0 || after[c].SpaceBlocks == 0 {
+			t.Fatalf("%s streams %d blocks, %d of them in a space: the gate needs its misses in a page space", cards[c], after[c].Streaming, after[c].SpaceBlocks)
+		}
+	}
+	return r
+}
+
+// expertPagesConcurrently: two cards missing on each other's pages at once
+// finish without waiting on each other. Each card's misses are accounted
+// for, from the host or the other card; pages came card to card; a holder
+// busy with its own step was passed over (PeerBusy), and asking for its lock
+// cost no wait; and each card decoded the logits it decodes with every page
+// from the host, bit for bit.
+//
+// VIOLATION SIGNATURE. A holder's lock waited for reads TPeerLock of 2 ms and
+// more a holder passed over busy, against a TryLock's nanoseconds.
+func expertPagesConcurrently(t *testing.T, path, a, b string) {
+	peers := crossExpertRun(t, path, a, b, statedPeers)
+	host := crossExpertRun(t, path, a, b, statedHost)
+	var copied, busy, misses int
+	var asking time.Duration
+	for c, d := range peers.both {
+		all := peers.all[c]
+		t.Logf("card %d: of %d misses at once, %d from the host and %d from the other card, %d holder(s) busy, %v asking; "+
+			"over the arm %d misses, %d from the other card",
+			c, d.StreamCacheMisses, d.HostExpertPages, d.PeerExpertPages, d.PeerBusy, d.TPeerLock, all.StreamCacheMisses, all.PeerExpertPages)
+		if d.HostExpertPages+d.PeerExpertPages != d.StreamCacheMisses || all.HostExpertPages+all.PeerExpertPages != all.StreamCacheMisses {
+			t.Fatalf("card %d: misses not accounted for: at once %d host + %d card of %d, over the arm %d + %d of %d",
+				c, d.HostExpertPages, d.PeerExpertPages, d.StreamCacheMisses, all.HostExpertPages, all.PeerExpertPages, all.StreamCacheMisses)
+		}
+		if h := host.all[c]; h.PeerExpertPages != 0 {
+			t.Fatalf("card %d took %d pages from the other card with the host stated faster", c, h.PeerExpertPages)
+		}
+		copied += all.PeerExpertPages
+		busy += d.PeerBusy
+		misses += d.StreamCacheMisses
+		asking += d.TPeerLock
+	}
+	switch {
+	case misses == 0:
+		t.Fatal("no card missed while the two decoded at once")
+	case copied == 0:
+		t.Fatal("no page came from the other card: the arm reads nothing about a peer read")
+	case busy == 0:
+		t.Fatal("no holder was busy while the two decoded at once: the cards never asked each other's locks mid-step")
+	case asking > time.Duration(misses)*20*time.Microsecond:
+		t.Fatalf("%v asking holders for their locks over %d misses, %d of them passed over busy: a holder's lock was waited for", asking, misses, busy)
+	}
+	for c := range peers.logits {
+		if len(peers.logits[c]) != len(host.logits[c]) {
+			t.Fatalf("card %d decoded %d tokens, the host arm %d", c, len(peers.logits[c]), len(host.logits[c]))
+		}
+		for p := range peers.logits[c] {
+			for i := range peers.logits[c][p] {
+				if peers.logits[c][p][i] != host.logits[c][p][i] {
+					t.Fatalf("card %d token %d logit %d is %v with pages from the other card, %v with every page from the host",
+						c, p, i, peers.logits[c][p][i], host.logits[c][p][i])
+				}
+			}
+		}
+	}
 }

@@ -105,6 +105,9 @@ type Sampler struct {
 	// window (graph.SampleTopK's sample.window): the penalty falls once on a
 	// token whose count is above zero.
 	win []float32
+	// wlog logs win's changes (nn.WindowLog), a new log for each history
+	// Prime starts.
+	wlog *nn.WindowLog
 	// drew is the last draw's arguments as its distribution reads them
 	// (Instance.SampledProbs): XTC's cut at its whole weight where the draw
 	// took it, Mirostat at the mu the draw read.
@@ -117,16 +120,16 @@ type Sampler struct {
 // a picture's row, is no token. The history is the sampler's own after it,
 // never one a copy shares.
 func (s *Sampler) Prime(prompt []int32) {
-	s.hist, s.win, s.dhist = nil, nil, nil
+	s.hist, s.win, s.dhist, s.wlog = nil, nil, nil, nil
 	s.observeAll(prompt)
 }
 
 // PrimeSpans is Prime over a prompt of spans: their tokens, a picture's or a
 // clip's rows none.
 func (s *Sampler) PrimeSpans(spans []model.Span) {
-	s.hist, s.win, s.dhist = nil, nil, nil
+	s.hist, s.win, s.dhist, s.wlog = nil, nil, nil, nil
 	for _, sp := range spans {
-		if !sp.Rows() && sp.Clip == nil {
+		if !sp.Rows() {
 			s.observeAll(sp.Tokens)
 		}
 	}
@@ -165,14 +168,14 @@ func (s *Sampler) Observe(t int32) {
 	if len(s.hist) >= n {
 		drop := len(s.hist) - n + 1
 		for _, e := range s.hist[:drop] {
-			s.win[e]--
+			s.count(e, -1)
 		}
 		copy(s.hist, s.hist[drop:])
 		s.hist = s.hist[:n-1]
 	}
 	s.hist = append(s.hist, t)
 	s.reserve(int(t) + 1)
-	s.win[t]++
+	s.count(t, 1)
 }
 
 // reserve holds the window's count row at n tokens at least: the vocabulary,
@@ -181,6 +184,15 @@ func (s *Sampler) reserve(n int) {
 	if len(s.win) < n {
 		s.win = append(s.win, make([]float32, n-len(s.win))...)
 	}
+}
+
+// count moves t's count in the window by d, and logs it.
+func (s *Sampler) count(t int32, d float32) {
+	s.win[t] += d
+	if s.wlog == nil {
+		s.wlog = new(nn.WindowLog)
+	}
+	s.wlog.Note(t)
 }
 
 // window is the count row over a vocabulary of n tokens.

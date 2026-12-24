@@ -193,7 +193,7 @@ func (l *Lanes) Rows(li int, f *Form, t Tensors, c *RowsCall) error {
 		Spans: spans, Pos: c.Pos, Tok: c.Tok, Req: l.req, Seq: c.Seq, Weights: w, Keys: hb.Keys, Values: hb.Values,
 		Hists: hb.Hists}
 	if cb != nil && cb.Cut > 0 {
-		in.Cut, in.CutW, in.Graph = l.cut, cb.Cut, cb.Graph
+		in.Cut, in.CutW, in.Graph, in.CutReads = l.cut, cb.Cut, cb.Graph, cb.CutReads
 	}
 	if f.Rec {
 		in.RecLi = l.recLi(li)
@@ -606,11 +606,6 @@ func (l *Lanes) sessionRows(li int, t Tensors, x []float32, cs nn.RopeTables, po
 // with own, its session's (its sequence that session's 0).
 func (l *Lanes) recRows(li int, cb *Block, t Tensors, x []float32, cs nn.RopeTables, seq, pos []int, own []*SessionLanes, base int) (nn.Decline, error) {
 	n := len(pos)
-	l.order = slices.Grow(l.order[:0], n)[:n]
-	for i := range l.order {
-		l.order[i] = i
-	}
-	slices.SortStableFunc(l.order, func(a, b int) int { return pos[a] - pos[b] })
 	pr := l.prompt
 	if base < 0 {
 		pr = nil
@@ -654,6 +649,11 @@ func (l *Lanes) recRows(li int, cb *Block, t Tensors, x []float32, cs nn.RopeTab
 	if n > 1 {
 		l.e.steps.Stepped++
 	}
+	l.order = slices.Grow(l.order[:0], n)[:n]
+	for i := range l.order {
+		l.order[i] = i
+	}
+	slices.SortStableFunc(l.order, func(a, b int) int { return pos[a] - pos[b] })
 	if _, why := l.b.Bind(cb.F, li, t); why != nn.DeclineServes {
 		return why, nil
 	}
@@ -665,7 +665,7 @@ func (l *Lanes) recRows(li int, cb *Block, t Tensors, x []float32, cs nn.RopeTab
 		if l.toks == nil && cb.F.Toks {
 			return nn.DeclineServes, fmt.Errorf("model: block %d reads its rows' tokens, which the step gives none of", li)
 		}
-		st := Step{X: x[r*d:], Stride: stride, Pos: pos[r], Tensors: t}
+		st := Step{X: x[r*d:], Stride: stride, Pos: pos[r], Tensors: t, Prompt: base >= 0}
 		if own != nil {
 			hr := own[r].of.History()
 			l.Attach(hr, hr.View())
@@ -682,6 +682,9 @@ func (l *Lanes) recRows(li int, cb *Block, t Tensors, x []float32, cs nn.RopeTab
 			st.Side = l.side[r*pw:]
 		}
 		st.CS = cs.From(r, n)
+		if cb.Cut > 0 {
+			st.Cut = l.cut[r*cb.Cut:]
+		}
 		if why, err := l.Row(li, &st); why != nn.DeclineServes || err != nil {
 			return why, err
 		}
@@ -732,13 +735,8 @@ func (l *Lanes) SetPromptRows(slot, base int, bidir bool) {
 // several rows in causal order, each sequence's rows in order of position;
 // nil where not.
 func (l *Lanes) recWhole(li int, t Tensors, cb *Block, seq, pos []int) *Form {
-	if len(pos) < 2 || cb.Rows == nil {
+	if len(pos) < 2 || cb.Rows == nil || !slices.IsSorted(pos) {
 		return nil
-	}
-	for i, r := range l.order {
-		if r != i {
-			return nil
-		}
 	}
 	l.last = slices.Grow(l.last[:0], max(l.seqs, 1))[:max(l.seqs, 1)]
 	for i := range l.last {

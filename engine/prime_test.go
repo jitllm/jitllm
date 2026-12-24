@@ -28,7 +28,7 @@ func TestPrimeSeesThePromptsTail(t *testing.T) {
 		t.Errorf("Prime changed the sampler it was copied from: tokens 9 and 1 count %v and %v", w[9], w[1])
 	}
 	p := Sampler{PresencePen: 0.5, RepeatLastN: 8}
-	p.PrimeSpans([]model.Span{{Tokens: []int32{5, 5}}, {Picture: image.NewGray(image.Rect(0, 0, 1, 1)), Tokens: []int32{8}}, {Tokens: []int32{6}}})
+	p.PrimeSpans([]model.Span{{Tokens: []int32{5, 5}}, {Input: &model.Input{Src: &model.PictureInput{Img: image.NewGray(image.Rect(0, 0, 1, 1))}}, Tokens: []int32{8}}, {Tokens: []int32{6}}})
 	got = p.window(12)
 	for tok, want := range map[int]float32{5: 2, 6: 1, 8: 0} {
 		if got[tok] != want {

@@ -21,7 +21,7 @@ func (FloatTiles) Name() string { return "floattiles" }
 
 func (p FloatTiles) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		f, ok := p.takes(k)
+		f, ok := p.takes(k, d)
 		if !ok {
 			return nil, false, nil
 		}
@@ -29,12 +29,21 @@ func (p FloatTiles) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 	})
 }
 
-func (p FloatTiles) takes(k *Kernel) (bilinear, bool) {
+func (p FloatTiles) takes(k *Kernel, d Device) (bilinear, bool) {
 	var f bilinear
 	if k.Work || k.Group > 0 || k.Clamp != 0 || k.Tile != 0 || k.Positions != nil || k.Heads != nil ||
 		k.Quarter != nil || k.Kind != PrimReduce && k.Kind != PrimContract || len(k.Space) != 2 || len(k.Loops) != 1 ||
-		k.Space[0] < p.Tiles[len(p.Tiles)-1].Rows || k.Space[1] < p.Tiles[len(p.Tiles)-1].Cols {
+		bandRows(k, d) < p.Tiles[len(p.Tiles)-1].Rows || k.Space[1] < p.Tiles[len(p.Tiles)-1].Cols {
 		return f, false
+	}
+	// A band's tiles are its rows'; at its fewest a call must still spread
+	// them over half the device, else the vector form's threads run it
+	// (RowTiles).
+	if r := bandRows(k, d); r < k.Space[0] {
+		t := p.tile(r, k.Space[1], d)
+		if (d.SplitPast+t.Rows)/t.Rows*((k.Space[1]+t.Cols-1)/t.Cols) < d.Units/2 {
+			return f, false
+		}
 	}
 	if l := k.Loops[0]; l.Count != 0 || l.Range || l.Spread || l.Lanes != 0 || l.Trip%p.Depth != 0 {
 		return f, false
@@ -74,7 +83,7 @@ func (p FloatTiles) tile(R, N int, d Device) FloatTile {
 func (p FloatTiles) form(k *Kernel, d Device, f bilinear) *Kernel {
 	U, F := ir.U32, ir.F32
 	R, N := k.Space[0], k.Space[1]
-	t := p.tile(R, N, d)
+	t := p.tile(bandRows(k, d), N, d)
 	TR, TN, KC := t.Rows, t.Cols, p.Depth
 	MR, MN := t.Micro[0], t.Micro[1]
 	TY, TX := TR/MR, TN/MN

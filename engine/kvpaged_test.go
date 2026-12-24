@@ -1020,7 +1020,7 @@ func TestEachSessionNamesItsOwnPages(t *testing.T) {
 // page never stored must never be a candidate.
 func TestSealDoesNotClaimPagesItCouldNotStore(t *testing.T) {
 	store := NewMemStore()
-	kc := &kvCache{id: "s", store: store, bh: map[int][]string{},
+	kc := &kvCache{id: "s", store: store,
 		layers: []kvPages{{p: 4, pp: 8}}}
 	pg := &kc.layers[0]
 
@@ -1054,7 +1054,7 @@ func TestSealDoesNotClaimPagesItCouldNotStore(t *testing.T) {
 	// A page resident but only partly written is not sealed: scatter allocates
 	// up to the page holding pos-1, so the page straddling the end of a run has
 	// a tail of zeros, and sealing it stores zeros under a key claiming them.
-	kc2 := &kvCache{id: "s", store: NewMemStore(), bh: map[int][]string{},
+	kc2 := &kvCache{id: "s", store: NewMemStore(),
 		layers: []kvPages{{p: 4, pp: 8}}}
 	p2 := &kc2.layers[0]
 	p2.mem = heldPages(8, true, true)

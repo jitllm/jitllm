@@ -188,9 +188,9 @@ func TestComposedGPUHeadNormsInOneLaunch(t *testing.T) {
 
 func without(pass string) *composer.Registry {
 	r := composer.Default()
-	p := r.Profiles[composer.DeviceGPU]
+	p := r.Profile(composer.DeviceGPU)
 	p.Off = map[string]bool{pass: true}
-	r.Profiles[composer.DeviceGPU] = p
+	r.SetProfile(composer.DeviceGPU, p)
 	return r
 }
 

@@ -248,11 +248,6 @@ func (c *Context) tab(t Table) Operand {
 // positions: a position each, or an entry each Period and one past them.
 func (h History) Slots(page int) int { return h.slots(page) }
 
-// MoreOf is the layouts of graph g's histories past the block's own, as
-// its appends state them (graph.Graph.KeptHistories, Request.More):
-// history h at [h-1].
-func MoreOf(g *graph.Graph) []History { return MoreOfKept(g.KeptHistories()) }
-
 // MoreOfKept is the layouts of the histories ks past a block's own:
 // history h at [h-1].
 func MoreOfKept(ks []graph.KeptHistory) []History {

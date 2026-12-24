@@ -116,6 +116,7 @@ func OpenHIPWith(ord int, o Opts) (Device, error) {
 
 // openHIP is what backend.Open uses: the first HIP device, if there is one.
 func openHIP(o Opts) (Device, error) {
+	o.counters().hipProbes.Add(1)
 	if HIPCount(o.HIP) == 0 {
 		return nil, fmt.Errorf("backend: hip: %s", HIPMissing(o.HIP))
 	}
@@ -132,6 +133,10 @@ func (h *hipDev) API() string { return "amdgcn" }
 
 // Ordinal is the HIP device index (OrdinalDevice).
 func (h *hipDev) Ordinal() int { return h.d.Ordinal() }
+
+// Arch is gcnArchName as the runtime states it ("gfx90a:sramecc+:xnack-"),
+// which is what its code objects are generated for (Architected).
+func (h *hipDev) Arch() string { return h.d.Arch }
 
 // Slots is compute units times resident threads per unit.
 func (h *hipDev) Slots() int { return h.d.Slots() }

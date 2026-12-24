@@ -263,7 +263,7 @@ func TestPageKeySeparatesAliasingGeometries(t *testing.T) {
 // TestChunkKeysAreTheirDigests holds chunkKey's one-pass keys to the digest
 // each names, across a growing sequence, a rollback and a rewritten tail.
 func TestChunkKeysAreTheirDigests(t *testing.T) {
-	kc := &kvCache{ns: "t", geom: []byte("g"), bh: map[int][]string{}}
+	kc := &kvCache{ns: "t", geom: []byte("g")}
 	check := func() {
 		t.Helper()
 		for e := kvChunk; e <= len(kc.seq); e += kvChunk {
@@ -282,8 +282,8 @@ func TestChunkKeysAreTheirDigests(t *testing.T) {
 	check()
 	kc.note(33, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9) // a rollback rewrites the tail
 	check()
-	if len(kc.ck) != len(kc.seq)/kvChunk {
-		t.Fatalf("%d chunk keys kept for %d positions", len(kc.ck), len(kc.seq))
+	if ck := kc.runs[-kvChunk].keys; len(ck) != len(kc.seq)/kvChunk {
+		t.Fatalf("%d chunk keys kept for %d positions", len(ck), len(kc.seq))
 	}
 }
 
@@ -302,7 +302,7 @@ func (r *resets) Reset() { r.n++; r.Hash.Reset() }
 // hashed for each layer that asks, 32 layers hash it 32 times.
 func TestTailKeysAreTheirDigests(t *testing.T) {
 	h := &resets{Hash: sha256.New()}
-	kc := &kvCache{ns: "t", geom: []byte("g"), bh: map[int][]string{}, hasher: h}
+	kc := &kvCache{ns: "t", geom: []byte("g"), hasher: h}
 	const layers = 32
 	check := func(p int) {
 		t.Helper()
@@ -318,7 +318,7 @@ func TestTailKeysAreTheirDigests(t *testing.T) {
 		if h.n != 1 {
 			t.Fatalf("p %d: %d layers hashed the partial page %d times, want once", p, layers, h.n)
 		}
-		want := kc.digest(p, fill, n*p+fill)
+		want := tailRef(kc, p, n, fill)
 		for li, k := range keys {
 			if k != want {
 				t.Fatalf("p %d, layer %d: the partial page ending at %d of %d is %q, its digest %q", p, li, n*p+fill, len(kc.seq), k, want)
@@ -338,4 +338,81 @@ func TestTailKeysAreTheirDigests(t *testing.T) {
 	kc.note(33, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9) // a rollback rewrites the tail
 	check(16)
 	check(32)
+}
+
+// digest is the key of positions [0, end) as a page of p positions holding
+// fill of them (0: a whole page), hashed from position 0: the definition
+// prefixKey's keys are held to.
+func (kc *kvCache) digest(p, fill, end int) string {
+	x := kc.digestHead(p, fill)
+	kc.writeSeq(x, 0, end)
+	return kc.digestName(x)
+}
+
+// tailRef is tailDigest's key from its definition: the partial page's head,
+// the key of the pages before it hashed from position 0, and its own ids.
+func tailRef(kc *kvCache, p, n, fill int) string {
+	var prev string
+	if n > 0 {
+		prev = kc.digest(p, 0, n*p)
+	}
+	x := kc.digestHead(p, fill)
+	x.Write([]byte(prev))
+	kc.writeSeq(x, n*p, n*p+fill)
+	return kc.digestName(x)
+}
+
+// TestPrefixKeysHashOnlyWhatIsNew: a sequence that grows a token at a time,
+// naming every boundary's key, a chunk's and the partial page's as it goes,
+// hashes each position a bounded number of times, and a turn that goes on
+// from the last (reseed) hashes only what it adds -- every key still the
+// digest from position 0. The violation, a key hashed from 0 at every
+// partial page and every turn, hashes each of 32k positions thousands of
+// times.
+func TestPrefixKeysHashOnlyWhatIsNew(t *testing.T) {
+	const p, T = 16, 32 << 10
+	kc := &kvCache{ns: "t", geom: []byte("g")}
+	ids := make([]int32, T+4096)
+	for i := range ids {
+		ids[i] = int32(i*2654435761) & 0x7fffffff
+	}
+	for i := range T {
+		kc.note(i, ids[i])
+		if (i+1)%p == 0 {
+			kc.pageKeyP(p, i/p)
+		}
+		kc.chunkKey(i + 1)
+		kc.pageKeyFillP(p, (i+1)/p, (i+1)%p)
+	}
+	// Each position is hashed by the page run, the chunk run, a chunk key
+	// past its boundary and a tail: at most p + kvChunk + 2 times.
+	if per := kc.hashed / T; per > p+kvChunk+2 {
+		t.Fatalf("a growing sequence hashed each of its %d positions %d times", T, per)
+	}
+	check := func(at string) {
+		t.Helper()
+		for _, e := range []int{p, 7 * p, len(kc.seq) / p * p} {
+			if got, want := kc.pageKeyP(p, e/p-1), kc.digest(p, 0, e); got != want {
+				t.Fatalf("%s: the page key ending at %d is %q, its digest %q", at, e, got, want)
+			}
+		}
+		e := len(kc.seq)
+		if got, want := kc.chunkKey(e), kc.digest(-kvChunk, 0, e); got != want {
+			t.Fatalf("%s: the chunk key ending at %d is %q, its digest %q", at, e, got, want)
+		}
+	}
+	check("grown")
+	kc.hashed = 0
+	kc.reseed(ids[:T+4096])
+	kc.pageKeyP(p, (T+4096)/p-1)
+	kc.chunkKey(T + 4096)
+	if kc.hashed > 2*4096+p+kvChunk {
+		t.Fatalf("a turn adding 4096 positions to %d hashed %d", T, kc.hashed)
+	}
+	check("went on")
+	// A turn that differs early keeps only the keys before the difference.
+	alt := append([]int32(nil), ids[:T]...)
+	alt[100] ^= 1
+	kc.reseed(alt)
+	check("differed at 100")
 }

@@ -4,6 +4,7 @@ package engine
 
 import (
 	"math"
+	"slices"
 	"testing"
 
 	"github.com/jitllm/jitllm/model"
@@ -311,3 +312,82 @@ func devFlip(t *testing.T, m *model.Model, g *gpu.GPU, prompt, prefix []int32, a
 // runs: three drafts and next, behind the replay of a rejected round's
 // accepted rows (at most three).
 const specMaxRows = 7
+
+// TestSpecDebtInPiecesIsTheDebtWhole pays one debt of owed rows twice, from
+// one state: whole, and cut in the pieces a debt is paid in where the draft
+// verifies ragged rows. Each owed row carries a hidden state as wide as the
+// trunk's (every stream of a hyper-connection model), so a piece read at
+// another width hands the prediction block another row's state, and its
+// proposal moves. The pieces are a card's: a session verifies ragged rows
+// only on a device that runs rows (Instance.rowsVerifiable), which latent
+// attention does not, so a model of it pays every debt whole.
+func TestSpecDebtInPiecesIsTheDebtWhole(t *testing.T) {
+	opened, rowed := 0, 0
+	for name, path := range specModels(t) {
+		t.Run(name, func(t *testing.T) {
+			m, openOpts := openSpecModel(t, path, WithKVF16(false))
+			defer m.Close()
+			opened++
+			if m.Cfg.MLA() {
+				t.Logf("%s: latent attention verifies no ragged rows, so its debts are paid whole", name)
+				return
+			}
+			rowed++
+			g, err := openGPU(t, append([]gpu.Option{gpu.WithDevices("cuda:0"), gpu.WithDeviceTune(gpu.TuneOff)}, testTierOpts(t)...)...)
+			if err != nil || g == nil {
+				noDevice(t, "cuda:0", err)
+			}
+			defer g.Close()
+			if m.Vocab == nil {
+				t.Fatalf("no tokenizer: %v", m.TokErr)
+			}
+			prompt := m.Vocab.Encode(specPrompts()[0], true)
+			const owed = 7
+			pay := func(debt bool) []float32 {
+				st := testInstance(t, m, len(prompt)+64, openOpts...)
+				defer st.Close()
+				if err := st.SetDevice(g); err != nil {
+					t.Fatal(err)
+				}
+				sp, err := st.Speculate(WithSpecDraft(3))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer sp.Close()
+				if sp.d == nil {
+					t.Fatalf("no prediction block: the configuration under test was not selected")
+				}
+				if _, err := sp.Start(prompt, nil); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := sp.Next(nil); err != nil {
+					t.Fatal(err)
+				}
+				if debt && (!sp.d.rowsVerifiable() || max(2, len(sp.vN)-1) >= owed) {
+					t.Fatalf("a debt of %d rows is not cut in pieces (ragged rows %v, %d verification widths): the configuration under test was not selected",
+						owed, sp.d.rowsVerifiable(), len(sp.vN))
+				}
+				w := m.Cfg.SpecHidW()
+				sp.owedTok = append(sp.owedTok[:0], prompt[:owed]...)
+				sp.owedHid = sp.owedHid[:0]
+				for i := range owed * w {
+					sp.owedHid = append(sp.owedHid, float32(math.Sin(float64(i)*0.37)))
+				}
+				defer sp.t.fr.Enter()()
+				if err := sp.catchUp(debt); err != nil {
+					t.Fatal(err)
+				}
+				return slices.Clone(sp.dlog)
+			}
+			whole, pieces := pay(false), pay(true)
+			e := logitNMSE(whole, pieces)
+			t.Logf("%s: a debt of %d rows paid in pieces is %.3e NMSE from it paid whole", name, owed, e)
+			if !(e < 1e-5) {
+				t.Fatalf("a debt paid in pieces proposes %.3e NMSE from it paid whole", e)
+			}
+		})
+	}
+	if opened > 0 && rowed == 0 {
+		t.Fatalf("each of the %d speculation models opened pays its debts whole: the gate covers none", opened)
+	}
+}

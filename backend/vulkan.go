@@ -219,6 +219,11 @@ func (v *vkDev) Compile(k *ir.Kernel) (Kernel, error) {
 			return nil, err
 		}
 	}
+	if ir.UsesDot4(k) {
+		if err := v.dotEnabled(k.Name); err != nil {
+			return nil, err
+		}
+	}
 	mod, err := spirv.Emit(k, v.lower...)
 	if err != nil {
 		return nil, err
@@ -239,6 +244,10 @@ func (v *vkDev) Compile(k *ir.Kernel) (Kernel, error) {
 // unified devices: an imported weight on a discrete card is read over PCIe by
 // every matvec.
 func (v *vkDev) ImportAlign() int { return v.c.ImportAlign() }
+
+// Reserve does nothing: the tier imports on a Vulkan device only for a
+// unified one's weights, once.
+func (v *vkDev) Reserve(int) {}
 
 func (v *vkDev) Import(p unsafe.Pointer, n int) (Buf, error) {
 	b, err := v.c.Import(p, n)
@@ -404,7 +413,7 @@ func (d *vkDev) Session(f func(Session)) {
 	}
 	d.mu.Unlock()
 	if s == nil {
-		s = &vkSession{c: d.c}
+		s = &vkSession{c: d.c, ctr: d.ctr}
 	}
 	f(s)
 	s.Sync()
@@ -420,6 +429,10 @@ type vkSession struct {
 	batch *vulkan.Batch
 	// vb is Launch's buffer list, reused.
 	vb []*vulkan.Buf
+	// rec is the recording BeginRecord opened, which Launch encodes into
+	// until EndRecord.
+	rec *vulkan.Recording
+	ctr *Counters
 }
 
 func (s *vkSession) Write(b Buf, p []byte) error { return s.WriteAt(b, 0, p) }
@@ -452,6 +465,15 @@ func (s *vkSession) Launch(k Kernel, groups, width int, bufs ...Buf) error {
 	if err := checkGrid("spirv", vk.name, vk.grid, groups, vk.resident, vk.residentErr); err != nil {
 		return err
 	}
+	if s.rec != nil {
+		s.vb = s.vb[:0]
+		for _, b := range bufs {
+			s.vb = append(s.vb, b.(*vkBuf).b)
+		}
+		err := s.rec.Encode(vk.k, groups, s.vb...)
+		clear(s.vb)
+		return err
+	}
 	if s.batch == nil {
 		if s.l != nil {
 			s.batch = s.l.NewBatch()
@@ -477,6 +499,68 @@ func (s *vkSession) Sync() error {
 	return err
 }
 
+// BeginRecord starts recording this session's launches into a reusable
+// command buffer instead of running them (vulkan.Recording), after running
+// what it holds already.
+func (s *vkSession) BeginRecord() error {
+	if s.rec != nil {
+		return fmt.Errorf("backend: vulkan: a recording inside a recording")
+	}
+	if err := s.Sync(); err != nil {
+		return err
+	}
+	var err error
+	if s.l != nil {
+		s.rec, err = s.l.BeginRecording()
+	} else {
+		s.rec, err = s.c.BeginRecording()
+	}
+	return err
+}
+
+// EndRecord closes the recording BeginRecord opened and returns it.
+func (s *vkSession) EndRecord() (Recording, error) {
+	x := s.rec
+	s.rec = nil
+	if x == nil {
+		return nil, fmt.Errorf("backend: vulkan: EndRecord without BeginRecord")
+	}
+	if err := x.End(); err != nil {
+		x.Free()
+		return nil, err
+	}
+	s.ctr.ownedRecordings.Add(1)
+	return &vkRecording{x: x, ctr: s.ctr}, nil
+}
+
+// Replay runs a recording after what the session holds, and waits for it.
+func (s *vkSession) Replay(r Recording) error {
+	if err := s.Sync(); err != nil {
+		return err
+	}
+	x := r.(*vkRecording).x
+	s.ctr.replays.Add(1)
+	if s.l != nil {
+		return s.l.Replay(x)
+	}
+	return s.c.Replay(x)
+}
+
+// vkRecording is a Recording.
+type vkRecording struct {
+	once
+	x   *vulkan.Recording
+	ctr *Counters
+}
+
+func (r *vkRecording) Free() {
+	if r.done.Load() {
+		return
+	}
+	r.release(&r.ctr.ownedRecordings)
+	r.x.Free()
+}
+
 // tilesEnabled refuses a tile kernel, named name, on a device that did not
 // enable the features its SPIR-V declares.
 func (v *vkDev) tilesEnabled(name string) error {
@@ -486,6 +570,28 @@ func (v *vkDev) tilesEnabled(name string) error {
 	return fmt.Errorf("spirv: %s uses cooperative-matrix tiles and %s did not enable them "+
 		"(VK_KHR_cooperative_matrix, storageBuffer16BitAccess, storageBuffer8BitAccess, "+
 		"shaderFloat16, shaderInt8)", name, v.c.Name())
+}
+
+// dotEnabled refuses an int8-dot kernel, named name, on a device whose
+// shaderIntegerDotProduct the open read as absent. The SPIR-V declares
+// DotProductKHR and SPV_KHR_integer_dot_product either way, and spirv has one
+// lowering for OpDot4, so the refusal is what keeps a wrong product off the
+// card. A device below Vulkan 1.3 with no VK_KHR_shader_integer_dot_product
+// reaches this; before the feature was read it was lost at vkCreateDevice
+// instead.
+//
+// The kernel still owed is a widened OpDot4 -- the multiply-and-add form
+// composer/a64 emits for an arm64 without FEAT_DotProd -- which would make this
+// a slower kernel rather than a decline. Until spirv has it the refusal names
+// the feature, and Config.APIVersion is how a gate reaches a device without it.
+func (v *vkDev) dotEnabled(name string) error {
+	if v.c.Dot() {
+		return nil
+	}
+	return fmt.Errorf("spirv: %s uses the int8 dot product and %s states no "+
+		"shaderIntegerDotProduct (VK_KHR_shader_integer_dot_product, core in Vulkan 1.3; "+
+		"this device reports %d.%d)", name, v.c.Name(),
+		v.c.APIVersion()>>22, (v.c.APIVersion()>>12)&0x3ff)
 }
 
 // lowersTile is what the device enabled and enumerated
@@ -585,7 +691,7 @@ func (d *vkDev) SessionOn(q Queue, f func(Session)) {
 	vq := q.(*vkQueue)
 	vq.mu.Lock()
 	defer vq.mu.Unlock()
-	vq.s.c, vq.s.l = d.c, vq.l
+	vq.s.c, vq.s.l, vq.s.ctr = d.c, vq.l, d.ctr
 	f(&vq.s)
 	vq.s.Sync()
 }

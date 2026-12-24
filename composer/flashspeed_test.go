@@ -93,7 +93,7 @@ func BenchmarkComposedFlashArms(t *testing.B) {
 		}
 	}
 	var pf composer.Flash
-	for _, ps := range composer.Default().Profiles[composer.DeviceGPU].Passes {
+	for _, ps := range composer.Default().Profile(composer.DeviceGPU).Passes {
 		if fl, ok := ps.(composer.Flash); ok {
 			pf = fl
 		}
@@ -214,7 +214,7 @@ func flashArmCases() []flashArmCase {
 func BenchmarkComposedFlashCrossing(t *testing.B) {
 	testlock.GPU(t)
 	var pf composer.Flash
-	for _, ps := range composer.Default().Profiles[composer.DeviceGPU].Passes {
+	for _, ps := range composer.Default().Profile(composer.DeviceGPU).Passes {
 		if fl, ok := ps.(composer.Flash); ok {
 			pf = fl
 		}
@@ -358,14 +358,14 @@ func abs(x int) int {
 func flashRegistry(fl composer.Flash) *composer.Registry {
 	reg := composer.Default()
 	if fl.Rows != 0 {
-		p := reg.Profiles[composer.DeviceGPU]
+		p := reg.Profile(composer.DeviceGPU)
 		p.Passes = slices.Clone(p.Passes)
 		for i, ps := range p.Passes {
 			if _, ok := ps.(composer.Flash); ok {
 				p.Passes[i] = fl
 			}
 		}
-		reg.Profiles[composer.DeviceGPU] = p
+		reg.SetProfile(composer.DeviceGPU, p)
 	}
 	return reg
 }

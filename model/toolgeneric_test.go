@@ -10,7 +10,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/jitllm/jitllm/grammar"
-	"github.com/jitllm/jitllm/tok/jinja"
 )
 
 const genericTools = `[{"type":"function","function":{"name":"get_weather","description":"Get the weather",` +
@@ -181,7 +180,7 @@ const genericCallText = "{\n  \"tool_calls\": [\n    {\n      \"name\": \"tool_n
 func TestGenericPromptTellsTheModel(t *testing.T) {
 	user := []ChatMessage{{Role: "user", Content: "What is the weather in Paris?"}}
 	render := func(src string, msgs []ChatMessage, tools string, choice ToolChoice) string {
-		tpl, err := jinja.Compile(src)
+		tpl, err := CompileChat(src)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -224,7 +223,7 @@ func TestGenericPromptTellsTheModel(t *testing.T) {
 	if got := render(noSystemTemplate, user, genericTools, ToolChoice{}); got != want {
 		t.Errorf("a template with no system role:\n got %q\nwant %q", got, want)
 	}
-	tpl, err := jinja.Compile(noSystemTemplate)
+	tpl, err := CompileChat(noSystemTemplate)
 	if err != nil {
 		t.Fatal(err)
 	}

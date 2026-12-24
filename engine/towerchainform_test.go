@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"github.com/jitllm/jitllm/format/jlm"
 	"testing"
 	"time"
 
@@ -16,7 +17,7 @@ import (
 func TestTowerChainBlocksFormForACard(t *testing.T) {
 	m := openGemma3nV(t)
 	defer m.Close()
-	tg, rec := m.Tower, m.Container.Vision().Tower
+	tg, rec := pixelGraphs(m), statedOf(m, jlm.ReadsPixels)
 	if tg == nil || !tg.Chain || len(tg.Blocks) != len(rec.Chain) {
 		t.Fatal("synth-gemma3nv holds no chained tower: this gate proved nothing")
 	}
@@ -26,7 +27,7 @@ func TestTowerChainBlocksFormForACard(t *testing.T) {
 	for i, g := range tg.Blocks {
 		rows := int(rec.Chain[i].Rows)
 		start := time.Now()
-		_, codes, err := composer.Default().Form(composer.Request{Graph: g, Formats: m.TowerFormats(g),
+		_, codes, err := composer.Default().Form(composer.Request{Graph: g, Formats: m.RunFormats(g),
 			Step: composer.Step{Rows: rows, Page: 64, Keys: 1}, Device: dev, Apart: true})
 		if err != nil {
 			t.Fatalf("block %d at %d rows: %v", i, rows, err)

@@ -65,7 +65,7 @@ type pagedScratch struct {
 	stream  pagedStream
 	streamD [2][]uint32
 	// streamDesc are the passes' descriptor buffers, full [0] and windowed
-	// [1], grown to the most passes a call has run.
+	// [1], made with the scratch (streamDescs).
 	streamDesc [2][]backend.Buf
 	// run is a composed form's running partial over the passes
 	// (composer.History.Passes): run[0] the empty partial it starts from, run[1]
@@ -145,19 +145,33 @@ func (g *devTier) kvPages() *kvPool {
 }
 
 // initPagedScratch builds bs's paged set: the rows' descriptors, full and
-// windowed. Callers hold g.mu.
+// windowed, and a set of each for the passes over evicted history
+// (streamDescs), there before any page goes home. Callers hold g.mu.
 func (g *devTier) initPagedScratch(bs *blockScratch) error {
 	defer g.scratchWin().close() // the scratch's own buffers (scratch.go)
 	p := &bs.p
 	pg := &pagedScratch{}
 	bs.pkv = pg
+	n := bs.rows * composer.RowWords * 4
 	var err error
-	if pg.pRow, err = g.alloc(bs.rows * composer.RowWords * 4); err != nil {
+	if pg.pRow, err = g.alloc(n); err != nil {
 		return err
 	}
 	if p.SWAWindow > 0 {
-		if pg.pRowW, err = g.alloc(bs.rows * composer.RowWords * 4); err != nil {
+		if pg.pRowW, err = g.alloc(n); err != nil {
 			return err
+		}
+	}
+	for range g.streamDescs(bs, g.kvPage()) {
+		for i, row := range []backend.Buf{pg.pRow, pg.pRowW} {
+			if row == nil {
+				continue
+			}
+			b, err := g.alloc(n)
+			if err != nil {
+				return err
+			}
+			pg.streamDesc[i] = append(pg.streamDesc[i], b)
 		}
 	}
 	return nil
@@ -640,15 +654,8 @@ func selectsBlocks(g *graph.Graph) bool {
 	return false
 }
 
-// contextPages is the pages a block that holds its context needs for seats
-// sequences of the plan's longest context, and the dummy.
-func contextPages(kp *kvPool, maxSeq, seats int) int {
-	return 1 + seats*((maxSeq+kp.p-1)/kp.p)
-}
-
 // pagedSeat raises layer li's floor to its attached sessions' working set --
-// or their contexts, where the layer holds them (contextPages) -- and grows it
-// there. Callers hold g.mu.
+// or their contexts, where the layer holds them -- and grows it there. Callers hold g.mu.
 func (g *devTier) pagedSeat(kp *kvPool, li int, bl *layer) error {
 	l := kp.layers[li]
 	seats := g.typedSeats(li, bl)
@@ -1248,7 +1255,7 @@ func (g *devTier) reserveKVSeqs(sid uint64, bases, ends []int) bool {
 	g = g.bareView(sid)
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.squeezeRefuses() {
+	if g.squeezeRefuses() || g.pagesStarve() {
 		return false
 	}
 	g.asking = true

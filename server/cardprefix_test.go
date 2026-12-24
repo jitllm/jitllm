@@ -117,10 +117,12 @@ func TestACardReusesAConversationsPrefixBesideOtherModels(t *testing.T) {
 				t.Fatal(err)
 			}
 			moves := len(e.OrchMoves())
+			// Room for the model itself: every card it holds is excluded as
+			// a destination (demoteDests), so it goes home.
 			if s, err := e.Session(sid); held && err == nil {
-				e.demote(s, "test")
+				e.demote(s, lm, "test")
 			} else {
-				e.demoteIdle(lm, "test")
+				e.demoteIdle(lm, lm, "test")
 			}
 			if len(e.OrchMoves()) == moves {
 				t.Fatalf("the chat model's demotion moved nothing")
@@ -185,9 +187,9 @@ func unloadDemoted(t *testing.T, e *Engine, sid string, moved bool) {
 	if moved {
 		moves := len(e.OrchMoves())
 		if s, err := e.Session(sid); err == nil {
-			e.demote(s, "test")
+			e.demote(s, lm, "test")
 		} else {
-			e.demoteIdle(lm, "test")
+			e.demoteIdle(lm, lm, "test")
 		}
 		mv := e.OrchMoves()
 		if len(mv) == moves {

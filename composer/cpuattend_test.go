@@ -325,9 +325,9 @@ func composedCPUAttend(t *testing.T, cpuOn cpuArm, heads, kvh, dim int) {
 func TestComposedCPUAttendRows(t *testing.T) { gateComposedCPUAttendRows(t, hostArm()) }
 func gateComposedCPUAttendRows(t *testing.T, cpuOn cpuArm) {
 	unfused := Default()
-	p := unfused.Profiles[DeviceCPU]
+	p := unfused.Profile(DeviceCPU)
 	p.Off = map[string]bool{"fuse": true}
-	unfused.Profiles[DeviceCPU] = p
+	unfused.SetProfile(DeviceCPU, p)
 	for _, sh := range []struct{ heads, kvh, dim int }{{6, 6, 48}, {16, 8, 128}, {12, 2, 128}, {4, 2, 2}, {4, 4, 4}} {
 		for _, mag := range []float32{1, 8, -16} {
 			for _, arm := range []struct {

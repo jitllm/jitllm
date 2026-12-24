@@ -367,10 +367,10 @@ func eachEncoder(t *testing.T, fn func(t *testing.T, path string)) {
 	}
 }
 
-// encoderRun is an encoder's readout on whatever instance runs it: an
+// encoderArm is an encoder's readout on whatever instance runs it: an
 // embedding model's vector of each principle text, or a marker head's scores
 // of each question.
-type encoderRun struct {
+type encoderArm struct {
 	m *model.Model
 	// n is the inputs, run the readout of input i on in.
 	n   int
@@ -389,7 +389,7 @@ const markTol = 2e-4
 
 // encoderOf is m's readout: its embedder's where it pools, its marker head's
 // where it reads out at markers.
-func encoderOf(t *testing.T, m *model.Model) *encoderRun {
+func encoderOf(t *testing.T, m *model.Model) *encoderArm {
 	t.Helper()
 	if len(m.Cfg.Labels) != 0 {
 		return taggerEncoder(t, m)
@@ -400,7 +400,7 @@ func encoderOf(t *testing.T, m *model.Model) *encoderRun {
 			t.Fatal(err)
 		}
 		ids := embedIDs(m)
-		return &encoderRun{m: m, n: len(ids), tol: embedBand(m), emb: true,
+		return &encoderArm{m: m, n: len(ids), tol: embedBand(m), emb: true,
 			run: func(t *testing.T, in *Instance, i int) []float32 {
 				e.Use(in)
 				return embedOne(t, e, ids[i])
@@ -413,7 +413,7 @@ func encoderOf(t *testing.T, m *model.Model) *encoderRun {
 	if !m.Cfg.Marks() {
 		t.Fatal("the container neither pools nor reads out at markers")
 	}
-	return &encoderRun{m: m, n: 3, tol: markTol,
+	return &encoderArm{m: m, n: 3, tol: markTol,
 		run: func(t *testing.T, in *Instance, i int) []float32 { return markerScores(t, in, i) },
 		long: func(t *testing.T, in *Instance, n int) {
 			ids := make([]int32, n)
@@ -428,7 +428,7 @@ func encoderOf(t *testing.T, m *model.Model) *encoderRun {
 }
 
 // instance is an instance of r's model for its inputs, with opts.
-func (r *encoderRun) instance(t *testing.T, opts ...Option) *Instance {
+func (r *encoderArm) instance(t *testing.T, opts ...Option) *Instance {
 	t.Helper()
 	in, err := NewInstance(r.m, min(r.m.Cfg.NCtx, model.EmbedMaxSeq), append([]Option{WithKVF16(false)}, opts...)...)
 	if err != nil {
@@ -438,7 +438,7 @@ func (r *encoderRun) instance(t *testing.T, opts ...Option) *Instance {
 }
 
 // host is every input's readout with every block on the host.
-func (r *encoderRun) host(t *testing.T) [][]float32 {
+func (r *encoderArm) host(t *testing.T) [][]float32 {
 	t.Helper()
 	in := r.instance(t)
 	defer in.Close()
@@ -452,7 +452,7 @@ func (r *encoderRun) host(t *testing.T) [][]float32 {
 // near fails unless got sits within r's bound of want, input by input: the
 // worst cosine of an embedding, the largest difference of a score. It is the
 // worst figure.
-func (r *encoderRun) near(t *testing.T, what string, want, got [][]float32) float64 {
+func (r *encoderArm) near(t *testing.T, what string, want, got [][]float32) float64 {
 	t.Helper()
 	if r.emb {
 		return nearVectors(t, what, want, got, r.tol)
@@ -641,7 +641,7 @@ func embedBlocksComeBack(t *testing.T, path string) {
 		t.Fatalf("placed %d of %d blocks unconstrained: %v %s", pin.GPULayers(), nb, err, probe.Err())
 	}
 	r.run(t, pin, 0)
-	used := probe.Bytes()
+	used := placedBytes(probe)
 	causal := false
 	for li := 0; li < nb; li++ {
 		causal = causal || !pin.planFor(li).NonCausal

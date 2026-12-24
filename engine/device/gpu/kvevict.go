@@ -26,7 +26,10 @@ import (
 // forces it (SetKVStreamPages at run time). Eviction keeps one id free beyond
 // the call's own growth: the fewest a pass can make progress with. Only a pool
 // too small for that -- the dummy and the page being written -- refuses, and
-// relocation answers the refusal as it answers any.
+// relocation answers the refusal as it answers any. One id is the floor and
+// not the aim: a layer left exactly one streams its prefix a page a pass for
+// ever, so the pool reserves ids past it to hold the passes over a deep
+// prefix at StreamPasses (streamReserve).
 //
 // Residency is planned by the host, which evicted the pages and knows which
 // they are, rather than faulted from inside a kernel: every attention layer
@@ -216,7 +219,7 @@ func (g *devTier) evictForRoom(sid uint64, kp *kvPool, l *kvLayerPool, want int)
 
 // evictForBytes sends other layers' spare pages to host memory until layer l
 // can grow by the ids it is short -- count, and one to stream through where
-// it reads what went home -- from the room their pools give back (stateFits'
+// it reads what went home -- from the room their pools give back (stateHold's
 // kvCompact): a layer none of whose own pages can leave, its tail holding its
 // oldest resident one, grows into what the rest of the history leaves. The
 // largest pages go first. All or nothing, as evictForRoom: nothing goes home
@@ -299,14 +302,19 @@ func (kp *kvPool) shrinkRoom(x *kvLayerPool, evict int) uint64 {
 // streamRoom makes sure every layer the session holds keeps a free id once a
 // call's pages are taken, when anything is in host memory: streaming needs one.
 // Growth first -- the room other layers' idle ids give back (kvCompact) --
-// then cold history home, as allocPages makes room.
+// then cold history home, as allocPages makes room. Past that one id it keeps
+// the reserve a pass needs to carry more than a page (reserveStream).
 func (g *devTier) streamRoom(sid uint64) error {
 	kp := g.kvPages()
 	if len(kp.evicted) == 0 {
 		return nil
 	}
 	return g.heldLayers(sid, func(li int, l *kvLayerPool) error {
-		if len(l.free) == 0 && kp.readsHome(l, 0) && g.growFree(kp, l, 1) != nil && !g.evictForRoom(sid, kp, l, 0) &&
+		if !kp.readsHome(l, 0) {
+			return nil
+		}
+		g.reserveStream(sid, kp, l)
+		if len(l.free) == 0 && g.growFree(kp, l, 1) != nil && !g.evictForRoom(sid, kp, l, 0) &&
 			!g.evictForBytes(sid, kp, l, 0) {
 			return fmt.Errorf("%w: block %d has no free page to stream evicted history through", ErrKVCapacity, li)
 		}
@@ -314,8 +322,68 @@ func (g *devTier) streamRoom(sid uint64) error {
 	})
 }
 
+// streamReserve is how many free ids layer l keeps so one pass carries more
+// than a page of the evicted prefix: Config.KVStreamPages where the caller
+// forced a width, else the fewest that hold the passes over the prefix at
+// StreamPasses. 0 asks for nothing.
+//
+// Freeing an id sends a page home, so the prefix a reserve of w leaves is
+// prefix+w-free and the passes over it (prefix+w-free)/w: holding that at
+// StreamPasses solves for w >= (prefix-free)/(StreamPasses-1). A shallow
+// prefix therefore reserves nothing -- a fixed floor would send seven more
+// pages home to stream two in one pass, which is the trade backwards.
+func (g *devTier) streamReserve(kp *kvPool, l *kvLayerPool) int {
+	if g.KVStreamPages > 0 {
+		return g.KVStreamPages
+	}
+	// The pool's prefix, not this layer's: a pass covers the deepest of them
+	// (pagedStreamPrep), so that is the count the passes are made of.
+	deep := 0
+	for s, ids := range l.owned {
+		if len(ids) > 0 {
+			deep = max(deep, kp.evicted[s])
+		}
+	}
+	short := deep - len(l.free)
+	if short <= 0 {
+		return 0
+	}
+	return (short + StreamPasses - 2) / (StreamPasses - 1)
+}
+
+// reserveStream leaves layer l the free ids streamReserve asks for, best
+// effort: only as many as eviction could free there, since evictForRoom sends
+// nothing home where it would fall short and a reserve nobody can meet would
+// be a wait a call. What it cannot reach it leaves: the pass width is a rate,
+// not a contract, and the one id streamRoom insists on is the contract.
+// Callers hold g.mu, between submissions.
+func (g *devTier) reserveStream(sid uint64, kp *kvPool, l *kvLayerPool) {
+	want := g.streamReserve(kp, l)
+	if want <= 1 || len(l.free) >= want {
+		return
+	}
+	// evictForRoom keeps one id past what it is asked for, to stream through.
+	if n := min(want, len(l.free)+g.evictableIn(sid, kp, l)); n > len(l.free) && n > 1 {
+		g.evictForRoom(sid, kp, l, n-1)
+	}
+}
+
+// StreamPasses is how many passes over one sequence's evicted prefix the pool
+// keeps free ids for (Stats.KVStreamDeepest): a pass carries the layer's free
+// ids, so a layer left one streams its prefix a page a pass, each pass a Sync
+// and a staged launch per block. Freeing an id by eviction deepens the prefix
+// by a page, so the reserve is a SHARE of the prefix and not a fixed count:
+// holding the passes here grows the prefix -- the bytes a call re-uploads --
+// by at most 1/(StreamPasses-1) of it, and a shallow prefix evicts nothing
+// more, where a fixed floor would make a two-page prefix an eight-page one.
+// The count is this code's choice, not a device limit (RULE 11e), and
+// Config.KVStreamPages overrides it with a width of the caller's.
+const StreamPasses = 8
+
 // streamWidth is how many evicted pages one pass over layer l uploads, of
 // left still to stream: every free id, or Config.KVStreamPages when forced.
+// The ids are what streamRoom left there, so the floor is the reserve's
+// (streamReserve) and the cap is this.
 func (g *devTier) streamWidth(l *kvLayerPool, left int) int {
 	w := len(l.free)
 	if f := g.KVStreamPages; f > 0 && f < w {
@@ -410,6 +478,120 @@ func (g *devTier) rewind(sid uint64, kp *kvPool, s seqID, pos int) error {
 	kp.evicted[s] = kp.deepest(s)
 	g.roomGen.Add(1) // released pages are room (kvCompact), as trimKV's are
 	return g.flushTabs()
+}
+
+// historyBack brings session sid's pages in host memory back onto the card,
+// each sequence's whole evicted prefix or none of it, and reports whether
+// none of the session's history is left in host memory. The ids are made by
+// growth alone, as a kept ask's are (ReserveKVKept): nothing goes home for
+// them. Afterwards the session's calls read their history on the card again,
+// in one pass.
+func (g *devTier) historyBack(sid uint64) bool {
+	g = g.bareView(sid)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	kp := g.kvPages()
+	if !g.paged || kp == nil {
+		return true
+	}
+	g.quiesce()
+	if err := g.flushTabs(); err != nil {
+		g.fail(err.Error())
+		return false
+	}
+	back := true
+	for s, e := range kp.evicted {
+		if s.sid == sid && e > 0 {
+			back = g.seqBack(kp, s) && back
+		}
+	}
+	return back
+}
+
+// historyAway is the most pages of session sid's history, per block, in host
+// memory here.
+func (g *devTier) historyAway(sid uint64) int {
+	g = g.bareView(sid)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	kp := g.kvPages()
+	if kp == nil {
+		return 0
+	}
+	n := 0
+	for s, e := range kp.evicted {
+		if s.sid == sid {
+			n = max(n, e)
+		}
+	}
+	return n
+}
+
+// seqBack is historyBack for sequence s. Callers hold g.mu, between
+// submissions.
+func (g *devTier) seqBack(kp *kvPool, s seqID) bool {
+	homed := func(l *kvLayerPool) int {
+		n := 0
+		for _, p := range l.home[s] {
+			if p != nil {
+				n++
+			}
+		}
+		return n
+	}
+	for _, l := range kp.layers {
+		n := homed(l)
+		if n == 0 || len(l.free) >= n {
+			continue
+		}
+		l.fence()
+		l.reclaimNamed(n - len(l.free))
+		if len(l.free) >= n {
+			continue
+		}
+		// Each layer grows by its own pages and no more: a doubling would
+		// take the room the next layer's pages need.
+		g.quiesce()
+		if g.growKVLayerBy(kp, l, l.n+n-len(l.free), false, true) != nil {
+			return false
+		}
+	}
+	// One layer's growth may have taken another's free ids back (kvCompact).
+	for _, l := range kp.layers {
+		if len(l.free) < homed(l) {
+			return false
+		}
+	}
+	for _, l := range kp.layers {
+		kw, vw := l.geom.kWords(kp.p), l.geom.vWords(kp.p)
+		for j, page := range l.home[s] {
+			if page == nil {
+				continue
+			}
+			id := l.free[len(l.free)-1]
+			l.free = l.free[:len(l.free)-1]
+			if err := l.k.WriteAt(int(id)*kw*4, f32b(page[:kw])); err != nil {
+				g.fail(err.Error())
+				return false
+			}
+			if vw > 0 {
+				if err := l.v.WriteAt(int(id)*vw*4, f32b(page[kw:])); err != nil {
+					g.fail(err.Error())
+					return false
+				}
+			}
+			l.owned[s][j] = id
+			g.tabPend = append(g.tabPend, tabWrite{l.tab, kp.ranges[s].off + j, l.owned[s][j : j+1]})
+			g.KVPagesBack++
+		}
+		delete(l.home, s)
+	}
+	delete(kp.evicted, s)
+	if err := g.flushTabs(); err != nil {
+		g.fail(err.Error())
+		return false
+	}
+	return true
 }
 
 // forgetFrom drops s's history from page keep on: evicted pages go from host memory

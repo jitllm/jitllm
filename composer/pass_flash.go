@@ -62,9 +62,17 @@ import (
 //
 // Slices, past 0, is the warps a warp's rows are sliced over in place of
 // flashSlices's pick; a form whose head it does not divide is not formed.
+//
+// Folded leaves the normalization out of the kernel: the tile's weighted
+// sums, maximum and sum go to a partial as a split's do, one partition, and
+// the chain's last reads them through the partitions' merge. It is what a
+// history read in passes needs (History.Passes) -- every pass's maximum,
+// sum and weighted values, for the fold into the running partial -- and the
+// merge is the fold itself.
 type Flash struct {
 	Rows, Keys, Shared int
 	Half, Remainders   bool
+	Folded             bool
 	Split, Slices      int
 	Launch, Plane      int
 }
@@ -81,7 +89,11 @@ func (p Flash) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 			if fs, ok := p.form(ch, d); ok {
 				for _, k := range fs {
 					k.Passes = append(append([]string(nil), ch.last.Passes...), p.Name())
+					k.Sweep = ch.last.Sweep
 				}
+				// The last kernel is what writes the chain's own output: a
+				// fused form, or the partitions' merge.
+				fs[len(fs)-1].Folds = ch.last.Folds
 				out = append(out, fs...)
 				i += ch.n - 1
 				continue
@@ -387,16 +399,24 @@ func (p Flash) form(c expChain, d Device) ([]*Kernel, bool) {
 	}
 	b := flashBuild{c: c, dt: dt, sc: sc, g: g, G: G, Dk: Dk, Dv: Dv, R: R, H: H, tm: tm, tn: tn, tk: tk, qx: qx, kx: kx, vx: vx,
 		tq: map[int]int{}, tr: map[int]int{}, scale: d.ScaleRows, scaleAdd: d.ScaleAdd && !d.ScaleRows, rest: p.Remainders, windowed: windowed, keysAdjacent: keysAdjacent, NC: 1}
-	k := b.kernel()
+	var k *Kernel
 	nc, past := p.Split, 0
-	if nc == 0 {
-		nc = flashSplit(k, d)
-		if nc > 1 {
-			past = p.crossing(k, g, nc, R*H*Dv, Dk+Dv, d)
+	if p.Folded {
+		// One partition, whatever the split: the whole tile in the kernel,
+		// its maximum, sum and weighted values left in a partial that the
+		// chain's last reads through the merge.
+		nc, past = 1, 0
+	} else {
+		k = b.kernel()
+		if nc == 0 {
+			nc = flashSplit(k, d)
+			if nc > 1 {
+				past = p.crossing(k, g, nc, R*H*Dv, Dk+Dv, d)
+			}
 		}
-	}
-	if nc <= 1 || windowed || past < 0 {
-		return []*Kernel{k}, true
+		if nc <= 1 || windowed || past < 0 {
+			return []*Kernel{k}, true
+		}
 	}
 	whole := k
 	b.m, b.tq, b.tr, b.sums = nil, map[int]int{}, map[int]int{}, nil
@@ -407,7 +427,7 @@ func (p Flash) form(c expChain, d Device) ([]*Kernel, bool) {
 	k = b.kernel()
 	hm := *h
 	hm.Rows, hm.Query, hm.Dim = R, H, Dv
-	mg := SplitRange{Work: flashParts()}.merge(c.last, hm, R, b.NC, b.stride, b.part, c.vl.out, c.sm.out, c.mx.out)
+	mg := SplitRange{Work: flashParts()}.merge(c.last, hm, R, b.NC, b.stride, b.part, c.vl.out, c.sm.out, c.mx.out, nil)
 	mg.Of, mg.Capacity = c.last.Of, c.last.Capacity
 	if past == 0 {
 		return []*Kernel{k, mg}, true
@@ -1262,7 +1282,7 @@ func (b *flashBuild) rescaled(f, u int) int {
 func (b *flashBuild) output() {
 	U, F, m, g, last := ir.U32, ir.F32, b.m, b.g, b.c.last
 	st := last.Stores[0]
-	if b.NC > 1 {
+	if b.part.Name != "" {
 		b.partials()
 		return
 	}
@@ -1307,8 +1327,13 @@ func (b *flashBuild) output() {
 func (b *flashBuild) partials() {
 	U, F, m, g := ir.U32, ir.F32, b.m, b.g
 	pb := m.buf(Buf{Kind: BufOut, Elem: F, Operand: b.part, Extent: b.R * b.H * b.NC * b.stride})
-	c := m.add(Node{Op: OpCoord, A: 2, Type: U})
-	pick := func(none, v int) int { return m.add(Node{Op: OpSelect, Type: F, A: b.empty, B: none, C: v}) }
+	// One partition has no partition coordinate and no empty share: its
+	// slot is the row and head's, and it ran the tile's every block.
+	c, pick := m.u32(0), func(_, v int) int { return v }
+	if b.NC > 1 {
+		c = m.add(Node{Op: OpCoord, A: 2, Type: U})
+		pick = func(none, v int) int { return m.add(Node{Op: OpSelect, Type: F, A: b.empty, B: none, C: v}) }
+	}
 	zero := m.f32(0)
 	for u, f := range b.sums {
 		rloc, dd := b.split(u, g.TR*b.Dv, b.Dv)

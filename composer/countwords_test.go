@@ -23,7 +23,7 @@ func TestCountsBeyondTheWordsAreTheKernelsConstants(t *testing.T) {
 	}
 	form := func(counts int) ([]composer.Code, error) {
 		reg := composer.Default()
-		p := reg.Profiles[composer.DeviceCPU]
+		p := reg.Profile(composer.DeviceCPU)
 		p.Passes = slices.Clone(p.Passes)
 		for i, ps := range p.Passes {
 			if a, ok := ps.(composer.Args); ok {
@@ -31,7 +31,7 @@ func TestCountsBeyondTheWordsAreTheKernelsConstants(t *testing.T) {
 				p.Passes[i] = a
 			}
 		}
-		reg.Profiles[composer.DeviceCPU] = p
+		reg.SetProfile(composer.DeviceCPU, p)
 		_, codes, err := reg.Form(composer.Request{Graph: llamaBlock(), Formats: formats,
 			Step:   composer.Step{Rows: 1, Page: 64, Keys: 64, ActWindow: 32},
 			Device: composer.Device{Kind: composer.DeviceCPU, Slots: 8, Lanes: 8, ISA: uint64(cpu.Probe().ISA()), ExactDiv: true}})

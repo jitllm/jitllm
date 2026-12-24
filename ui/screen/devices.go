@@ -751,19 +751,8 @@ func line(sh *app.Shell, sig state.ReadonlySignal[string]) *widgets.Paragraph {
 		Font(sh.P.Prose())
 }
 
-func indent(sh *app.Shell, sig state.ReadonlySignal[string]) widget.Widget {
-	return primitives.HBox(
-		primitives.Box().Width(16),
-		primitives.Expanded(line(sh, sig)),
-	)
-}
-
 func kv(sh *app.Shell, label string, sig state.ReadonlySignal[string]) widget.Widget {
 	return widgets.KVSignal(label, sig, sh.P.Muted(), sh.P.Text(), sh.P.Type.BodySmall.FontSize)
-}
-
-func col(_ *app.Shell, w widget.Widget, width float32) widget.Widget {
-	return primitives.Box(w).Width(width)
 }
 
 // note is the explanatory prose under a control: one wrapping paragraph,
@@ -786,9 +775,6 @@ func note(sh *app.Shell, lines ...string) widget.Widget {
 
 // DeviceStat is a device's API, slots and memory; see [hardware.DeviceStat].
 func DeviceStat(g hardware.GPU) string { return hardware.DeviceStat(g) }
-
-// DeviceLine is one opened device; see [hardware.DeviceLine].
-func DeviceLine(g hardware.GPU) string { return hardware.DeviceLine(g) }
 
 // DeviceNote is what else is true of a device; see [hardware.DeviceNote].
 func DeviceNote(g hardware.GPU) string { return hardware.DeviceNote(g) }

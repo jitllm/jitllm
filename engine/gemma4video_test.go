@@ -70,14 +70,14 @@ func TestGemma4VideoMatchesTransformers(t *testing.T) {
 	for i := range frames {
 		frames[i] = rgbPicture(g.Video.RGB[i*sz:(i+1)*sz], g.Video.W, g.Video.H)
 	}
-	plan, err := m.Tower.VideoPlan(g.Video.N, g.Video.W, g.Video.H, g.Video.Fps)
+	plan, err := pixelGraphs(m).VideoPlan(g.Video.N, g.Video.W, g.Video.H, g.Video.Fps)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(plan.Frames, g.Video.Frames) {
 		t.Fatalf("the plan samples frames %v, the processor %v", plan.Frames, g.Video.Frames)
 	}
-	if sq, err := m.Tower.FrameSquare(g.Video.W, g.Video.H); err != nil || [2]int{sq.Gh, sq.Gw} != g.Video.Grid {
+	if sq, err := pixelGraphs(m).FrameSquare(g.Video.W, g.Video.H); err != nil || [2]int{sq.Gh, sq.Gw} != g.Video.Grid {
 		t.Fatalf("a %dx%d frame is %dx%d patches (%v), the processor's %v", g.Video.W, g.Video.H, sq.Gh, sq.Gw, err, g.Video.Grid)
 	}
 	video, err := m.VideoSpans(frames, g.Video.Fps)
@@ -86,10 +86,10 @@ func TestGemma4VideoMatchesTransformers(t *testing.T) {
 	}
 	var pics []int
 	for i, sp := range video {
-		if sp.Picture != nil {
+		if picOf(sp) != nil {
 			pics = append(pics, i)
-			if sp.PicRows != g.Video.Soft || !sp.Bidir {
-				t.Fatalf("frame %d is %d rows, bidirectional %v; the processor's %d soft tokens, seen both ways", len(pics)-1, sp.PicRows, sp.Bidir, g.Video.Soft)
+			if inRows(sp) != g.Video.Soft || !sp.Bidir {
+				t.Fatalf("frame %d is %d rows, bidirectional %v; the processor's %d soft tokens, seen both ways", len(pics)-1, inRows(sp), sp.Bidir, g.Video.Soft)
 			}
 		}
 	}
@@ -99,7 +99,7 @@ func TestGemma4VideoMatchesTransformers(t *testing.T) {
 	ids := func(vid []model.Span) []int32 {
 		out := slices.Clone(g.Pre)
 		for _, sp := range vid {
-			if sp.Picture == nil && sp.Embd == nil {
+			if picOf(sp) == nil && sp.Embd == nil {
 				out = append(out, sp.Tokens...)
 				continue
 			}
@@ -114,7 +114,7 @@ func TestGemma4VideoMatchesTransformers(t *testing.T) {
 	}
 	// The violation: the times written as seconds, the stated prompt's
 	// clock rewritten as a decimal.
-	clock := &videoGroups(t, m.Tower.Video).Body[0].Format
+	clock := &videoGroups(t, pixelGraphs(m).Video).Body[0].Format
 	was := *clock
 	*clock = jlm.ValueFormat{Kind: jlm.FormatDecimal, Digits: 1}
 	seconds, err := m.VideoSpans(frames, g.Video.Fps)
@@ -133,8 +133,8 @@ func TestGemma4VideoMatchesTransformers(t *testing.T) {
 		len(pics), g.Video.Grid[0], g.Video.Grid[1], g.Video.Soft)
 
 	nb := 0
-	if m.Tower != nil {
-		nb = len(m.Tower.Blocks)
+	if pixelGraphs(m) != nil {
+		nb = len(pixelGraphs(m).Blocks)
 	}
 	arm := func(t *testing.T, dev *gpu.GPU) {
 		mk := func(n int) *Instance {
@@ -147,10 +147,10 @@ func TestGemma4VideoMatchesTransformers(t *testing.T) {
 				if s.GPULayers() != m.Cfg.NLayer {
 					t.Fatalf("the card took %d of %d blocks: %s", s.GPULayers(), m.Cfg.NLayer, dev.Err())
 				}
-				if err := s.tower.s.SetDeviceLayers(dev, nb); err != nil {
+				if err := runOf(s, jlm.ReadsPixels).s.SetDeviceLayers(dev, nb); err != nil {
 					t.Fatal(err)
 				}
-				if p := s.tower.s.GPULayers(); p != nb {
+				if p := runOf(s, jlm.ReadsPixels).s.GPULayers(); p != nb {
 					t.Fatalf("the card took %d of the tower's %d blocks: %s", p, nb, dev.Err())
 				}
 			}
@@ -175,7 +175,7 @@ func TestGemma4VideoMatchesTransformers(t *testing.T) {
 			return out
 		}
 		s := mk(64)
-		enc, err := s.encodePictures(slices.Clone(video), 0)
+		enc, err := s.encodeSpans(slices.Clone(video), 0)
 		if err != nil {
 			s.Close()
 			t.Fatal(err)

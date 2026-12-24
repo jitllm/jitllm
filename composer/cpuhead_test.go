@@ -94,18 +94,8 @@ func headWant(t *testing.T, h *headWeights, s graph.Head, x []float32, rows int)
 	return out
 }
 
-// runCPUGraph runs codes in order on the CPU over the rows x of graph g's one
-// input: the weight's planes, the vectors by role, and a buffer of its own for
-// every other value (NaN until a kernel writes it), the scratch and constant
-// blocks each where its call words say. It returns g's one output: the
-// storage the last kernel writes, which the CPU's in-place pass makes the
-// input's or a scratch's where the output goes over a value nothing reads
-// after. The input is cloned, for a kernel may run over it.
-func runCPUGraph(cpuOn cpuArm, codes []Code, g *graph.Graph, rows int, x []float32, h *headWeights) ([]float32, error) {
-	return runCPUGraphWith(cpuOn, codes, g, rows, x, h, nil)
-}
-
-// runCPUGraphWith is runCPUGraph with the words of g's other inputs.
+// runCPUGraphWith runs codes over g on the CPU, with the words of g's other
+// inputs.
 func runCPUGraphWith(cpuOn cpuArm, codes []Code, g *graph.Graph, rows int, x []float32, h *headWeights, inputs map[graph.ValueID][]uint32) ([]float32, error) {
 	x = slices.Clone(x)
 	vals := map[graph.ValueID][]uint32{}

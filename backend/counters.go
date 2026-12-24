@@ -22,7 +22,15 @@ type Counters struct {
 
 	hostReads, hostReadBytes atomic.Uint64
 
+	// launches, replays, hostWrites and syncs are what a session asks of the
+	// driver beside its reads (DriverCalls).
+	launches, replays, hostWrites, syncs atomic.Int64
+	// hostCopies is the driver calls those writes took: a queue's batch of
+	// them is one.
+	hostCopies atomic.Int64
+
 	allocRefused atomic.Int64
+	hipProbes    atomic.Int64
 	postedCalls  atomic.Int64
 	ownerCalls   atomic.Int64
 
@@ -70,6 +78,11 @@ func (o Opts) counters() *Counters {
 	return &Counters{}
 }
 
+// HIPProbes is how many times an enumerating open reached for HIP, which
+// loads ROCm and runs hipInit: what a gate reads to show a host that has a
+// better card never initialised it.
+func (c *Counters) HIPProbes() int64 { return c.hipProbes.Load() }
+
 // Compiles is how many kernels these devices have been asked to compile: what
 // a gate reads across a prompt to show that a placed model's first prompt
 // builds nothing. A compile belongs before the device is ready, not inside a
@@ -95,6 +108,22 @@ func (c *Counters) HostReads() (calls, bytes uint64) {
 func (c *Counters) countRead(n int) {
 	c.hostReads.Add(1)
 	c.hostReadBytes.Add(uint64(n))
+}
+
+// DriverCalls is what sessions ask of a device's driver beside reading back:
+// kernels launched outside a recording, recordings replayed, host-to-device
+// writes and waits for the device. Copies is the driver calls the writes
+// took, fewer where a queue sends them together. CUDA counts them.
+type DriverCalls struct {
+	Launches, Replays, Writes, Copies, Syncs int64
+}
+
+// DriverCalls is what these devices' sessions have asked of their drivers.
+// With HostReads it is a submission's count, which a gate holds a warm
+// decode token to.
+func (c *Counters) DriverCalls() DriverCalls {
+	return DriverCalls{Launches: c.launches.Load(), Replays: c.replays.Load(),
+		Writes: c.hostWrites.Load(), Copies: c.hostCopies.Load(), Syncs: c.syncs.Load()}
 }
 
 // AllocRefused is how many device allocations were refused because the card
@@ -160,6 +189,28 @@ func (c *Counters) CUDAKernelTimes() (us map[string]float64, n map[string]int) {
 	c.kernTimes.us, c.kernTimes.n = nil, nil
 	return us, n
 }
+
+// CUDAKernelGaps returns, and clears, the device idle BEFORE each timed
+// launch, by the name of the launch that ended it, with the number of gaps
+// measured and the number that came out of order. A gap and the kernel time
+// after it are consecutive intervals of one stream, so a timeline's busy and
+// gap do not overlap by construction; a non-zero neg says the launches were
+// not one stream's and the sum means nothing. Only launches outside a capture
+// have gaps: inside a graph every mark-to-mark interval already holds the
+// idle before its kernel.
+func (c *Counters) CUDAKernelGaps() (us map[string]float64, n map[string]int, neg int) {
+	c.directMarks.settle(&c.kernTimes)
+	c.kernTimes.Lock()
+	defer c.kernTimes.Unlock()
+	us, n, neg = c.kernTimes.gapUS, c.kernTimes.gapN, c.kernTimes.neg
+	c.kernTimes.gapUS, c.kernTimes.gapN, c.kernTimes.neg = nil, nil, 0
+	return us, n, neg
+}
+
+// EndCUDAKernelTimeline drops the event held for the next gap, so a timeline
+// read after a pause does not carry the pause as a gap. A reader that times
+// spans apart calls it at the end of each.
+func (c *Counters) EndCUDAKernelTimeline() { c.directMarks.release() }
 
 // CUDAGraphTimes returns, and clears, the device-clock time of every timed
 // replay and the idle gap before it (-1 where there was no previous one), in

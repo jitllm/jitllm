@@ -23,7 +23,9 @@ func turnModels() []string {
 // tokens' deadlines and a lead of longer, so the other model's waiter is
 // always near and always the earlier -- each driven by a Batcher of its own,
 // and each decodes what it decodes alone on the card.
-// The turns are counted: they pass at least once a token. The "fits" arm's
+// The tokens' order is read: while both models decode, neither is more than
+// two tokens ahead of the other (turnLeadBound), and the turns counted are at
+// least the order's switches between the models. The "fits" arm's
 // card holds both models, so no turn moves an instance; the "tight" arm's
 // holds one, so every turn moves the other model's instance off to the CPU
 // with its session's history and the turn's onto the card, and no block is
@@ -71,8 +73,10 @@ func TestTwoModelsTakeTurnsOnACard(t *testing.T) {
 	charge := make([]uint64, len(ms))
 	for i, m := range ms {
 		before := g.Pools()[0].Used()
-		out, _ := turnDecode(t, g, dev, []*model.Model{m}, prompts[i:i+1], gen, nil, func() {
-			charge[i] = g.Pools()[0].Used() - before
+		out, _ := turnDecode(t, g, []string{dev}, []*model.Model{m}, prompts[i:i+1], gen, nil, func(step int, _ []*Instance) {
+			if step == 0 {
+				charge[i] = g.Pools()[0].Used() - before
+			}
 		})
 		alone[i] = out[0]
 	}
@@ -87,17 +91,21 @@ func TestTwoModelsTakeTurnsOnACard(t *testing.T) {
 		t.Run(arm.name, func(t *testing.T) {
 			g := open(arm.budget)
 			defer g.Close()
-			tn := NewTurns(dev, 1, roundRobin...)
-			got, _ := turnDecode(t, g, dev, ms, prompts, gen, tn, nil)
+			tn := NewTurns([]string{dev}, 1, roundRobin...)
+			got, order := turnDecode(t, g, []string{dev}, ms, prompts, gen, tn, nil)
 			st := tn.Stats()
-			t.Logf("%s (budget %d of %d): %+v", arm.name, arm.budget, both, st)
+			lead, switches := turnRuns(order, gen)
+			t.Logf("%s (budget %d of %d): %+v; tokens by model %v: %d ahead at most, %d switch(es)", arm.name, arm.budget, both, st, order, lead, switches)
 			for i := range ms {
 				if !equalIDs(got[i], alone[i]) {
 					t.Errorf("model %d decoded %v taking turns, %v alone", i, got[i], alone[i])
 				}
 			}
-			if st.Turns < gen {
-				t.Errorf("%d turns for %d tokens a model: the models did not interleave per token", st.Turns, gen)
+			if lead > turnLeadBound {
+				t.Errorf("a model ran %d tokens ahead of the other: the models did not interleave per token", lead)
+			}
+			if st.Turns < switches {
+				t.Errorf("%d turns counted for %d switches between the models' tokens", st.Turns, switches)
 			}
 			if st.Declined > 0 {
 				t.Errorf("the card declined %d block(s) with every other instance off it", st.Declined)
@@ -108,33 +116,36 @@ func TestTwoModelsTakeTurnsOnACard(t *testing.T) {
 			switch {
 			case arm.budget == 0 && st.Evicted > 0:
 				t.Errorf("the card holds both models and %d turn(s) moved an instance off it", st.Evicted)
-			case arm.budget > 0 && (st.Evicted < gen || st.KVBytes == 0):
+			case arm.budget > 0 && (st.Evicted < switches || st.KVBytes == 0):
 				t.Errorf("the card holds one model and %d turn(s) moved one off it, %d history bytes: the turns did not move the models", st.Evicted, st.KVBytes)
 			case arm.budget > 0 && st.Prefetched < gen/2:
 				t.Errorf("%d of %d move(s) off the card were prepared ahead of their turn", st.Prefetched, st.Evicted)
 			}
 			// Whole-phase leases: the turn passes once a model holds none.
-			whole := NewTurns(dev, 0, roundRobin...)
-			turnDecode(t, g, dev, ms, prompts, gen, whole, nil)
-			if ws := whole.Stats(); ws.Turns >= gen {
-				t.Errorf("whole-phase leases passed the turn %d times: the count cannot tell them from token leases", ws.Turns)
+			whole := NewTurns([]string{dev}, 0, roundRobin...)
+			_, worder := turnDecode(t, g, []string{dev}, ms, prompts, gen, whole, nil)
+			wlead, _ := turnRuns(worder, gen)
+			t.Logf("whole-phase leases: %+v; tokens by model %v: %d ahead at most", whole.Stats(), worder, wlead)
+			if wlead <= turnLeadBound {
+				t.Errorf("whole-phase leases decoded %v, %d ahead at most: the order cannot tell them from token leases", worder, wlead)
 			}
 			if arm.budget == 0 {
 				return
 			}
-			cold := NewTurns(dev, 1, append(roundRobin, WithTurnPrefetch(false))...)
-			got, _ = turnDecode(t, g, dev, ms, prompts, gen, cold, nil)
+			cold := NewTurns([]string{dev}, 1, append(roundRobin, WithTurnPrefetch(false))...)
+			got, order = turnDecode(t, g, []string{dev}, ms, prompts, gen, cold, nil)
 			cs := cold.Stats()
-			t.Logf("tight, nothing prepared ahead: %+v", cs)
+			_, switches = turnRuns(order, gen)
+			t.Logf("tight, nothing prepared ahead: %+v; tokens by model %v", cs, order)
 			for i := range ms {
 				if !equalIDs(got[i], alone[i]) {
 					t.Errorf("model %d decoded %v taking turns with nothing prepared ahead, %v alone", i, got[i], alone[i])
 				}
 			}
-			if cs.Prefetched > 0 || cs.Evicted < gen {
+			if cs.Prefetched > 0 || cs.Evicted < switches {
 				t.Errorf("with prefetch off %d of %d move(s) off the card were prepared ahead", cs.Prefetched, cs.Evicted)
 			}
-			bad := NewTurns(dev, 1, append(roundRobin, WithTurnPrefetch(false))...)
+			bad := NewTurns([]string{dev}, 1, append(roundRobin, WithTurnPrefetch(false))...)
 			bad.evictFault = func(in *Instance) error {
 				in.Place(func(in *Instance) { in.MoveBlocks(in.lo, in.hi, "cpu") })
 				var hist []*Session
@@ -144,7 +155,7 @@ func TestTwoModelsTakeTurnsOnACard(t *testing.T) {
 				}
 				return nil
 			}
-			lost, _ := turnDecode(t, g, dev, ms, prompts, gen, bad, nil)
+			lost, _ := turnDecode(t, g, []string{dev}, ms, prompts, gen, bad, nil)
 			if equalIDs(lost[0], alone[0]) && equalIDs(lost[1], alone[1]) {
 				t.Errorf("turns that lost the history off the card decoded every model's tokens: the gate cannot see a lost history")
 			}
@@ -153,17 +164,27 @@ func TestTwoModelsTakeTurnsOnACard(t *testing.T) {
 }
 
 // turnDecode runs each of ms's prompt as a Batcher's sequence on an instance
-// of its own placed on dev of g, the batchers stepped in turn until every
-// sequence has gen tokens; the instances take turns on tn when it is set.
-// placed runs once every instance is placed. It returns each sequence's
-// tokens and the steps the loop took.
-func turnDecode(t *testing.T, g *gpu.GPU, dev string, ms []*model.Model, prompts [][]int32, gen int, tn *Turns, placed func()) ([][]int32, int) {
+// of its own on devs of g -- one device names the placement, several leave it
+// to the tier's router -- the batchers stepped in turn until every sequence
+// has gen tokens; the instances take turns on tn when it is set. watch runs
+// once every instance is placed (step 0) and after EVERY batcher's step: an
+// instance holds the devices only while its own turn runs, so a reading taken
+// once a round sees whichever model stepped last and no other.
+// It returns each sequence's tokens and the order they came in, by the index
+// of the model decoding each.
+func turnDecode(t *testing.T, g *gpu.GPU, devs []string, ms []*model.Model, prompts [][]int32, gen int, tn *Turns, watch func(step int, insts []*Instance)) ([][]int32, []int) {
 	t.Helper()
 	bs := make([]*Batcher, len(ms))
 	seqs := make([]*Seq, len(ms))
+	insts := make([]*Instance, len(ms))
 	for i, m := range ms {
 		maxSeq := len(prompts[i]) + gen + 1
-		in := testInstance(t, m, maxSeq, WithPlacement(Placement{Rest: &Place{On: dev}}))
+		io := []Option{}
+		if len(devs) == 1 {
+			io = append(io, WithPlacement(Placement{Rest: &Place{On: devs[0]}}))
+		}
+		in := testInstance(t, m, maxSeq, io...)
+		insts[i] = in
 		if err := in.SetDevice(g); err != nil {
 			t.Fatal(err)
 		}
@@ -180,22 +201,30 @@ func turnDecode(t *testing.T, g *gpu.GPU, dev string, ms []*model.Model, prompts
 		seqs[i] = &Seq{Prompt: prompts[i], MaxTokens: gen}
 		bs[i].Submit(seqs[i])
 	}
-	if placed != nil {
-		placed()
+	if watch != nil {
+		watch(0, insts)
 	}
 	deadline := time.Now().Add(10 * time.Minute)
 	steps := 0
+	var order []int
 	for {
 		left := 0
 		for i, b := range bs {
+			n := len(seqs[i].Out)
 			if _, err := b.Step(); err != nil {
 				t.Fatalf("model %d: %v", i, err)
+			}
+			steps++
+			if watch != nil {
+				watch(steps, insts)
+			}
+			for range len(seqs[i].Out) - n {
+				order = append(order, i)
 			}
 			if !seqs[i].Done {
 				left++
 			}
 		}
-		steps++
 		if left == 0 {
 			break
 		}
@@ -210,7 +239,37 @@ func turnDecode(t *testing.T, g *gpu.GPU, dev string, ms []*model.Model, prompts
 		}
 		out[i] = s.Out
 	}
-	return out, steps
+	return out, order
+}
+
+// turnLeadBound is the most tokens one model is ahead of the other under
+// TestTwoModelsTakeTurnsOnACard's round robin while both decode. A
+// session's deadline is its first ask plus an hour a token it has had, and
+// the hour outweighs any difference of first asks or of move cost: the turn
+// is granted to a model at most level with the waiting one, and its holder
+// is due once a token ahead. So the deadlines hold the two within a token,
+// a tie going either way by those differences; the token a prompt's lease
+// samples comes before its session's deadline counts one, which at the start
+// puts a model one more ahead.
+const turnLeadBound = 2
+
+// turnRuns reads order, the models' tokens as they came, until the first
+// model has its gen: the most tokens one model was ahead of the other, and
+// how many times the decoding model changed. Past the first to finish, the
+// other decodes alone.
+func turnRuns(order []int, gen int) (lead, switches int) {
+	var n [2]int
+	for k, i := range order {
+		if k > 0 && i != order[k-1] {
+			switches++
+		}
+		n[i]++
+		lead = max(lead, n[i]-n[1-i])
+		if n[i] >= gen {
+			break
+		}
+	}
+	return lead, switches
 }
 
 // turnAllocs is TestDecodeDoesNotAllocate's arm for a token under Turns: two
@@ -231,7 +290,7 @@ func turnAllocs(t *testing.T, m *model.Model, g *gpu.GPU, dev string, io ...Opti
 		t.Skipf("CARD TOO SMALL: %d of %d blocks, head %v -- a joint step needs them all, this arm proved nothing",
 			in.GPULayers(), m.Cfg.NLayer, in.HeadOnDevice())
 	}
-	tn := NewTurns(dev, 1)
+	tn := NewTurns([]string{dev}, 1)
 	pool := NewPool()
 	pool.TakeTurns(tn)
 	if err := pool.Serve(in, 0); err != nil {
@@ -320,7 +379,7 @@ func TestATurnStepsItsModelsPromptsTogether(t *testing.T) {
 	const gen, maxSeq = 8, 64
 	grouped := func(width int) int {
 		t.Helper()
-		tn := NewTurns(dev, 1, WithTurnDeadlines(0, time.Hour), WithTurnLead(1000*time.Hour), WithTurnMinimum(0))
+		tn := NewTurns([]string{dev}, 1, WithTurnDeadlines(0, time.Hour), WithTurnLead(1000*time.Hour), WithTurnMinimum(0))
 		bs := make([]*Batcher, len(ms))
 		for i, m := range ms {
 			in := testInstance(t, m, maxSeq, WithPlacement(Placement{Rest: &Place{On: dev}}))

@@ -29,9 +29,13 @@ import (
 //
 // Loads and stores go element by element from the view's address, so a stride
 // of zero (a bias broadcast down a column) and any alignment are just
-// addresses. That is the simple form and its ceiling is the load count; the
-// upgrade is ldmatrix for a shared view whose rows the kernel asserts are
-// 16-byte aligned.
+// addresses. A binary16 tile read from a shared view the kernel asserts is
+// aligned to eight components (ir.TileLoadAligned8) from sm_75 on is loaded
+// by ldmatrix instead: an atom is 8 rows of 16 contiguous bytes, which is the
+// matrix ldmatrix returns, a lane holding row g's word t, so one instruction
+// loads four atoms where the element form issues four loads and their
+// addresses. A view whose contiguous axis is the other one is read with
+// .trans, which hands a lane the two elements of a column.
 //
 // The matrix instructions are sm_75 (m16n8k8) and sm_80 (m16n8k16). Only f16
 // operands with an f32 accumulator are lowered below sm_80: s8 tiles, and f32
@@ -69,6 +73,32 @@ import (
 // accumulator is a quarter of the k-split's and is the tile itself: a store
 // writes it as it is.
 
+// ldmKey names one ldmatrix of a tile: the atoms n .. n+w-1 of a tile nj atoms
+// wide, in a view whose major axis is the columns where col.
+type ldmKey struct {
+	nj, n, w int
+	col      bool
+}
+
+// LdMatrixTiles reports whether target loads an aligned binary16 tile's
+// fragments with ldmatrix: from sm_75, where the instruction starts. sm_70 and
+// sm_72 lay their tiles out in the quad-pair layout and have none.
+//
+// Every requirement the lowering obeys is the instruction's own, stated by the
+// PTX ISA ("Warp-level matrix load instruction: ldmatrix") and not by what this
+// backend happens to do (RULE 11e): the target is sm_75 and up; each matrix is
+// 8 rows of 8 b16 elements, a row being 16 consecutive bytes, so a row address
+// must be 16-byte aligned, which is why the load is offered only over a view
+// the kernel states aligned to eight components; the address is supplied per
+// thread, lane l naming row l%8 of matrix l/8, and the addresses of the lanes a
+// narrower .x2 or .x1 does not use are ignored (clamped here to the run's last
+// matrix, so every lane still names a mapped row); the state space is .shared;
+// and .trans returns each matrix transposed, a thread then holding two elements
+// of a column rather than of a row.
+func LdMatrixTiles(target string) bool { return ldmatrixSM(smOf(target)) }
+
+func ldmatrixSM(sm int) bool { return sm >= 75 }
+
 // tileLower holds the per-kernel state the tile ops share.
 type tileLower struct {
 	b      *Buf
@@ -79,6 +109,13 @@ type tileLower struct {
 	zeroF  Reg // an f32 zero, the missing half of an 8-row accumulator
 	regs   map[ir.Value][]Reg
 	shared []bool
+	// ldm is a target that loads aligned shared tiles with ldmatrix; ldmLoad
+	// the loads of the kernel that do, lane8 lane&7, lane3 lane>>3, and ldmAt
+	// each one's lane part of its row and column, made at entry.
+	ldm                bool
+	ldmLoad            map[ir.Value]bool
+	lane, lane8, lane3 Reg
+	ldmAt              map[ldmKey][2]Reg
 	// volta is sm_70's quad-pair layout: q the lane's pair, p its row (A) or
 	// column (B), q4 4q, dr and dc accumulator 0's row and column, qIs[n]
 	// q == n and q2 q < 2.
@@ -164,6 +201,7 @@ func (tl *tileLower) prologue() {
 	b.Op("mov.u32 %v,%%laneid;", lane)
 	tl.g = b.Reg(B32)
 	b.Op("shr.u32 %v,%v,2;", tl.g, lane)
+	tl.lane = lane
 	tl.t1 = b.Reg(B32)
 	b.Op("and.b32 %v,%v,3;", tl.t1, lane)
 	tl.t2 = b.Reg(B32)

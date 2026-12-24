@@ -325,6 +325,11 @@ type HostImport interface {
 	// ownership of the memory and must outlive the buffer: freeing the buffer
 	// releases the wrapper, never the pages.
 	Import(p unsafe.Pointer, n int) (Buf, error)
+	// Reserve readies n more registrations ahead of the Imports that take
+	// them, so memory registered page by page as it is paged in (the host's
+	// expert frames) allocates nothing on the path that pages it in. A
+	// backend whose Import keeps nothing to reuse does nothing.
+	Reserve(n int)
 }
 
 // ImportAlign asks a device what a host pointer must satisfy to be imported. 0
@@ -381,8 +386,8 @@ type Recording interface{ Free() }
 // BeginRecord and EndRecord instead of running them, and replay that sequence
 // later. Record is the usual way to drive it.
 //
-// It is an optional interface because only CUDA has it (stream capture);
-// Vulkan and Metal build a command buffer per submission anyway. A caller
+// It is an optional interface: CUDA captures a graph, Vulkan records a
+// reusable command buffer, and Metal builds one per submission. A caller
 // type-asserts and keeps its direct path for the rest.
 //
 // A recording does NOT run its launches -- capture builds a graph and executes
@@ -413,7 +418,8 @@ func Record(rec Recorder, f func()) (Recording, error) {
 }
 
 // Open returns every backend that initialises on this host, in the order
-// CUDA, HIP, Vulkan, Metal. Absent hardware is not an error: a machine with no GPU
+// CUDA, HIP, Vulkan, Metal, HIP being left out once a discrete card is open
+// (OpenWith). Absent hardware is not an error: a machine with no GPU
 // returns an empty slice, which is the same shape as a machine with three.
 func Open() []Device { return OpenWith(Opts{}) }
 
@@ -464,12 +470,34 @@ type Opts struct {
 }
 
 // OpenWith is Open with the devices' open choices.
+//
+// HIP is not asked for when a discrete card is already open. hipInit runs
+// libhsakmt, whose double unmap loses a page to any thread mapping memory
+// beside it (see hip.Open), and a host with a CUDA card never auto-picks
+// the AMD part ROCm adds to it: the CUDA card is the faster device and an
+// integrated GPU shares the host's memory. A caller who wants the AMD card
+// names it (hip, hip:N, all).
 func OpenWith(o Opts) []Device {
+	return openBackends(o, []backendStep{{"cuda", openCUDA}, {"hip", openHIP}, {"vulkan", openVulkan}, {"metal", openMetal}})
+}
+
+type backendStep struct {
+	name string
+	open func(Opts) (Device, error)
+}
+
+func openBackends(o Opts, steps []backendStep) []Device {
 	o.Counters = o.counters()
 	var out []Device
-	for _, f := range []func(Opts) (Device, error){openCUDA, openHIP, openVulkan, openMetal} {
+	for _, s := range steps {
+		if s.name == "hip" && hasDiscrete(out) {
+			if o.Verbose {
+				fmt.Fprintf(os.Stderr, "jitllm: open %-6s not initialised: a discrete card is open\n", "amdgcn")
+			}
+			continue
+		}
 		t0 := time.Now()
-		d, err := f(enumerating(o))
+		d, err := s.open(enumerating(o))
 		if o.Verbose {
 			name, api := "-", "-"
 			if d != nil {
@@ -483,4 +511,14 @@ func OpenWith(o Opts) []Device {
 		}
 	}
 	return out
+}
+
+// hasDiscrete is whether any of devs has memory of its own.
+func hasDiscrete(devs []Device) bool {
+	for _, d := range devs {
+		if u, ok := d.(Unified); !ok || !u.UnifiedMemory() {
+			return true
+		}
+	}
+	return false
 }

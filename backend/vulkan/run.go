@@ -380,17 +380,6 @@ func (c *Ctx) Compile(spv []byte, entry string, nbuf, lanes int) (*Kernel, error
 		return nil, err
 	}
 
-	k.ps = poolSize{kind: descStorageBuffer, count: uint32(nbuf)}
-	dp := descPoolCI{sType: stDescPoolCI, maxSets: 1, nSizes: 1, pSizes: uintptr(up(&k.ps))}
-	if err := check(c.l.vkCreateDescriptorPool(c.dev, up(&dp), nil, up(&k.pool)), "vkCreateDescriptorPool"); err != nil {
-		k.Close()
-		return nil, err
-	}
-	da := descSetAI{sType: stDescSetAlloc, pool: uint64(k.pool), n: 1, pSets: uintptr(up(&k.layout))}
-	if err := check(c.l.vkAllocateDescriptorSets(c.dev, up(&da), up(&k.set)), "vkAllocateDescriptorSets"); err != nil {
-		k.Close()
-		return nil, err
-	}
 	c.kerns.Lock()
 	if c.kerns.live == nil {
 		c.kerns.live = map[*Kernel]struct{}{}
@@ -400,10 +389,36 @@ func (c *Ctx) Compile(spv []byte, entry string, nbuf, lanes int) (*Kernel, error
 	return k, nil
 }
 
+// ownSet makes the kernel's own descriptor set, which only a launch outside
+// a batch binds (a batch binds a set of its recorder's), on its first Bind:
+// a kernel a batch runs makes no pool, and a device compiling a block's
+// kernels at every relocation makes and frees a pool fewer per kernel.
+func (k *Kernel) ownSet() error {
+	if k.pool != 0 {
+		return nil
+	}
+	c := k.c
+	k.ps = poolSize{kind: descStorageBuffer, count: uint32(k.nbuf)}
+	dp := descPoolCI{sType: stDescPoolCI, maxSets: 1, nSizes: 1, pSizes: uintptr(up(&k.ps))}
+	if err := check(c.l.vkCreateDescriptorPool(c.dev, up(&dp), nil, up(&k.pool)), "vkCreateDescriptorPool"); err != nil {
+		return err
+	}
+	da := descSetAI{sType: stDescSetAlloc, pool: uint64(k.pool), n: 1, pSets: uintptr(up(&k.layout))}
+	if err := check(c.l.vkAllocateDescriptorSets(c.dev, up(&da), up(&k.set)), "vkAllocateDescriptorSets"); err != nil {
+		c.l.vkDestroyDescriptorPool(c.dev, k.pool, nil)
+		k.pool = 0
+		return err
+	}
+	return nil
+}
+
 // Bind points the descriptor set at these buffers, in binding order.
 func (k *Kernel) Bind(bufs ...*Buf) error {
 	if len(bufs) != k.nbuf {
 		return fmt.Errorf("vulkan: kernel %q wants %d buffers, got %d", kernName(k), k.nbuf, len(bufs))
+	}
+	if err := k.ownSet(); err != nil {
+		return err
 	}
 	infos := make([]descBufInfo, len(bufs))
 	writes := make([]writeDesc, len(bufs))
@@ -547,6 +562,9 @@ type Batch struct {
 	n    int
 	open bool
 	err  error
+	// rc is the recording this batch encodes into, nil for a submission's
+	// own command buffer (Recording).
+	rc *Recording
 }
 
 // NewBatch begins recording. Commit must be called, and Ctx holds one command
@@ -585,7 +603,7 @@ func (b *Batch) Encode(k *Kernel, groups int, bufs ...*Buf) error {
 	if err := b.r.c.launchable(k, groups); err != nil {
 		return err
 	}
-	if b.n >= batchSets {
+	if b.rc == nil && b.n >= batchSets {
 		// Out of descriptor sets: submit what is recorded and start again. The
 		// result is correct either way; only the number of drains changes.
 		if err := b.Commit(); err != nil {
@@ -598,7 +616,15 @@ func (b *Batch) Encode(k *Kernel, groups int, bufs ...*Buf) error {
 	}
 	r := b.r
 	c := r.c
-	set, err := r.allocSet(k.layout)
+	cmd := r.cmd
+	var set DescSet
+	var err error
+	if b.rc != nil {
+		cmd = b.rc.cmd
+		set, err = b.rc.allocSet(k.layout)
+	} else {
+		set, err = r.allocSet(k.layout)
+	}
 	if err != nil {
 		b.err = err
 		return err
@@ -618,10 +644,10 @@ func (b *Batch) Encode(k *Kernel, groups int, bufs ...*Buf) error {
 	runtime.KeepAlive(infos)
 	runtime.KeepAlive(writes)
 
-	b.r.c.l.vkCmdBindPipeline(r.cmd, pipeBindCompute, k.pipe)
+	b.r.c.l.vkCmdBindPipeline(cmd, pipeBindCompute, k.pipe)
 	x.bindSet = set
-	b.r.c.l.vkCmdBindDescriptorSets(r.cmd, pipeBindCompute, k.plyt, 0, 1, up(&x.bindSet), 0, nil)
-	c.dispatch(r.cmd, &r.scr.base, k, groups)
+	b.r.c.l.vkCmdBindDescriptorSets(cmd, pipeBindCompute, k.plyt, 0, 1, up(&x.bindSet), 0, nil)
+	c.dispatch(cmd, &r.scr.base, k, groups)
 	// Both masks cover read and write: write -> read alone leaves write ->
 	// write and read -> write unordered. Most kernels form a chain, but two
 	// shapes are not:
@@ -638,13 +664,16 @@ func (b *Batch) Encode(k *Kernel, groups int, bufs ...*Buf) error {
 	x.mb = memBarrier{sType: stMemBarrier,
 		src: accessShaderRead | accessShaderWrite,
 		dst: accessShaderRead | accessShaderWrite}
-	b.r.c.l.vkCmdPipelineBarrier(r.cmd, stageComputeShader, stageComputeShader, 0, 1, up(&x.mb), 0, nil, 0, nil)
+	b.r.c.l.vkCmdPipelineBarrier(cmd, stageComputeShader, stageComputeShader, 0, 1, up(&x.mb), 0, nil, 0, nil)
 	b.n++
 	return nil
 }
 
 // Commit ends the command buffer, submits it and waits.
 func (b *Batch) Commit() error {
+	if b.rc != nil {
+		return fmt.Errorf("vulkan: a recording's batch is ended by Recording.End, not committed")
+	}
 	if !b.open {
 		return b.err
 	}
@@ -776,9 +805,12 @@ func (c *Ctx) Import(p unsafe.Pointer, n int) (*Buf, error) {
 // serves; the one-shot's are separate because a copy may be issued while a
 // batch is recording.
 type ctxScratch struct {
-	bi, oneBI     cmdBeginI
-	si, oneSI     submitInfo
-	cmd, oneCmd   CmdBuffer
+	bi, oneBI   cmdBeginI
+	si, oneSI   submitInfo
+	cmd, oneCmd CmdBuffer
+	// rsi and rcmd are a replay's (Recording).
+	rsi           submitInfo
+	rcmd          CmdBuffer
 	region        bufCopy
 	lay           DescLayout
 	da            descSetAI

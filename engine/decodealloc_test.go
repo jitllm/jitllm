@@ -140,12 +140,14 @@ func TestDecodeDoesNotAllocateAcrossTheCPU(t *testing.T) {
 // collector are part of the token and no kernel counter sees them.
 func TestDecodeDoesNotAllocate(t *testing.T) {
 	// A dense model, a mixture, and a hybrid -- whose linear blocks keep a
-	// recurrent state per session in the device's pools. JITLLM_ALLOC_MODELS
-	// adds more: a step's arms need every block on the card, so a model only a
-	// large card holds (a latent-attention mixture, gpt-oss's biased banks) is
-	// covered only where one is named.
+	// recurrent state per session in the device's pools -- and the mixture
+	// whose banks are of several formats (mixedSpaceModel), whose narrow
+	// selection makes a split step's group count vary token to token.
+	// JITLLM_ALLOC_MODELS adds more: a step's arms need every block on the
+	// card, so a model only a large card holds (a latent-attention mixture,
+	// gpt-oss's biased banks) is covered only where one is named.
 	names := []string{"Llama-3.2-1B-Instruct-Q4_K_M.gguf", "olmoe-1b-7b-0924-instruct-Q4_K_M.gguf",
-		"qwen35/Qwen3.5-0.8B-Q4_K_M.gguf", "synth-glm4moe.gguf",
+		mixedSpaceModel, "qwen35/Qwen3.5-0.8B-Q4_K_M.gguf", "synth-glm4moe.gguf",
 		"synth-qwen2moe.gguf", "synth-ernie45moe.gguf", "synth-hunyuanmoe.gguf", "synth-minimaxm2.gguf",
 		"hunyuan/tencent_Hunyuan-0.5B-Instruct-Q4_K_M.gguf", "Qwen3-0.6B-IQ4_XS.gguf"}
 	// Every principle fixture (paging_test.go): one graph per architecture
@@ -269,6 +271,21 @@ func TestDecodeDoesNotAllocate(t *testing.T) {
 			// millisecond: the host's through the instance's quota, the
 			// card's through the tier's.
 			if name == "Llama-3.2-1B-Instruct-Q4_K_M.gguf" {
+				// The instance paging under a budget of three pages, every
+				// page-in out of the process's page cache: a warm token takes
+				// its pages back from the cache and reads nothing.
+				t.Run("host-paged-cached", func(t *testing.T) {
+					pc := NewPageCache(sched.Auto())
+					defer pc.Close()
+					// A CPU device of its own: the held instance's frames
+					// on cd retain every page, and this arm must page.
+					o := []Option{WithPageBudget(sched.Bytes(3 * m.PageSize())), WithPageCache(pc)}
+					h0 := pc.Stats().Counts.Hits
+					decodeAllocs(t, m, nil, o...)
+					if h := pc.Stats().Counts.Hits - h0; h < int64(m.Cfg.NLayer) {
+						t.Fatalf("%d page(s) came from the cache: the arm did not page through it", h)
+					}
+				})
 				t.Run("host-keep-free", func(t *testing.T) {
 					w := sched.NewMemWatch()
 					defer w.Close()
@@ -347,6 +364,7 @@ func TestDecodeDoesNotAllocate(t *testing.T) {
 					t.Run("step-one-head", func(t *testing.T) { stepAllocs(t, m, g, stepOneHead, instOpts2...) })
 					t.Run("step-chunk", func(t *testing.T) { stepAllocs(t, m, g, stepChunk, instOpts2...) })
 					t.Run("step-solo", func(t *testing.T) { stepAllocs(t, m, g, stepSolo, instOpts2...) })
+					t.Run("step-draw", func(t *testing.T) { stepAllocs(t, m, g, stepDraw, instOpts2...) })
 					t.Run("turns", func(t *testing.T) { turnAllocs(t, m, g, spec, instOpts2...) })
 				})
 				// The mixture's experts streamed into one page space of the
@@ -551,6 +569,7 @@ const (
 	stepOneHead                 // only the first wants logits: the one-row head
 	stepChunk                   // the third feeds a prompt chunk, no logits, beside two decoding
 	stepSolo                    // one run alone, which StepRuns takes through Forward
+	stepDraw                    // every session decodes and draws its token by its own sampler on the card
 )
 
 // stepAllocs is decodeAllocs for StepRuns: three sessions on g, every block
@@ -590,7 +609,20 @@ func stepAllocs(t *testing.T, m *model.Model, g *gpu.GPU, mode stepMode, io ...O
 			k, logits = chunk, false
 		}
 		toks[i] = make([]int32, k)
-		runs = append(runs, Run{Instance: st, Tokens: toks[i], Logits: logits})
+		r := Run{Instance: st, Tokens: toks[i], Logits: logits}
+		if mode == stepDraw {
+			r.Draw = &Sampler{Temp: 0.8, TopK: 40, TopP: 0.95, RepeatPen: 1.1, Seed: int64(1 + i)}
+			if i == 1 {
+				// No top-k: the whole row's walk (nn.RowDraw). A synthetic
+				// model's row is flat enough that top-p's survivors pass the
+				// candidates and every step hands the row back; a low
+				// temperature under min-p's floor keeps them among the
+				// candidates (synth-hf-inkling2's row still passed them at 0.8).
+				r.Draw.TopK, r.Draw.MinP, r.Draw.Temp = 0, 0.5, 0.05
+			}
+			r.Draw.Prime(ids)
+		}
+		runs = append(runs, r)
 	}
 	if mode == stepSolo {
 		runs = runs[:1]
@@ -625,11 +657,24 @@ func stepAllocs(t *testing.T, m *model.Model, g *gpu.GPU, mode stepMode, io ...O
 	}
 	c0, d0 := g.Stats(), g.DevStats()
 	r0 := m.Container.Reads()
+	var drew, back int64
+	for _, r := range runs {
+		drew -= r.Instance.SampledOnDevice
+		back -= r.Instance.SampledBack
+	}
 	w := countAllocs(func() {
 		for k := range n {
 			step(warm + k)
 		}
 	})
+	for _, r := range runs {
+		drew += r.Instance.SampledOnDevice
+		back += r.Instance.SampledBack
+	}
+	if mode == stepDraw && (drew+back != int64(n*len(runs)) || back >= int64(n)) {
+		t.Fatalf("the card drew %d of the window's %d rows' tokens and handed %d back: the arm did not run the draws it names",
+			drew, n*len(runs), back)
+	}
 	c1 := g.Stats()
 	rows := 0
 	for _, r := range runs {
@@ -1105,7 +1150,11 @@ func TestPagedDecodeDoesNotAllocate(t *testing.T) {
 			}
 			page, nb := probe.PageSize(), uint64(probe.Cfg.NLayer)
 			probe.Close()
-			instOpts := []Option{WithPageBudget(sched.Bytes(page * max(nb/3, 2)))}
+			// No page cache: every warm token re-reads from the file. The
+			// cached arm is TestDecodeDoesNotAllocate's host-paged-cached.
+			pc := NewPageCache(sched.Bytes(0))
+			defer pc.Close()
+			instOpts := []Option{WithPageBudget(sched.Bytes(page * max(nb/3, 2))), WithPageCache(pc)}
 			m, err := model.Open(src)
 			if err != nil {
 				t.Fatal(err)

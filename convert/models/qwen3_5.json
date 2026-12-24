@@ -173,11 +173,45 @@
       "mlp.down_proj.weight":            "ffn_down.weight"
     },
     "gather": [
+      {"role": "v.patch_embd.weight", "model": true, "run": "model.visual.blocks.",
+       "from": [{"from": ["model.visual.patch_embed.proj.weight"], "keep": true,
+                 "do": [{"reshape": ["$.vision_config.hidden_size", "$.vision_config.in_channels", "$.vision_config.temporal_patch_size", "$.vision_config.patch_size * $.vision_config.patch_size"]}, {"slice": [2, 0, 1]}]},
+                {"from": ["model.visual.patch_embed.proj.weight"],
+                 "do": [{"reshape": ["$.vision_config.hidden_size", "$.vision_config.in_channels", "$.vision_config.temporal_patch_size", "$.vision_config.patch_size * $.vision_config.patch_size"]}, {"slice": [2, 1, 1]}]}],
+       "do": [{"map": "x + y"}, {"reshape": ["$.vision_config.hidden_size", -1]}]},
+      {"role": "v.attn_q.weight", "run": "model.visual.blocks.", "every": true, "from": [{"from": ["attn.qkv.weight"], "keep": true}], "do": [{"reshape": ["3 * $.vision_config.hidden_size", "$.vision_config.hidden_size"]}, {"slice": [0, 0, "$.vision_config.hidden_size"]}]},
+      {"role": "v.attn_k.weight", "run": "model.visual.blocks.", "every": true, "from": [{"from": ["attn.qkv.weight"], "keep": true}], "do": [{"reshape": ["3 * $.vision_config.hidden_size", "$.vision_config.hidden_size"]}, {"slice": [0, "$.vision_config.hidden_size", "$.vision_config.hidden_size"]}]},
+      {"role": "v.attn_v.weight", "run": "model.visual.blocks.", "every": true, "from": [{"from": ["attn.qkv.weight"]}], "do": [{"reshape": ["3 * $.vision_config.hidden_size", "$.vision_config.hidden_size"]}, {"slice": [0, "2 * $.vision_config.hidden_size", "$.vision_config.hidden_size"]}]},
+      {"role": "v.attn_q.bias", "run": "model.visual.blocks.", "every": true, "from": [{"from": ["attn.qkv.bias"], "keep": true}], "do": [{"slice": [0, 0, "$.vision_config.hidden_size"]}]},
+      {"role": "v.attn_k.bias", "run": "model.visual.blocks.", "every": true, "from": [{"from": ["attn.qkv.bias"], "keep": true}], "do": [{"slice": [0, "$.vision_config.hidden_size", "$.vision_config.hidden_size"]}]},
+      {"role": "v.attn_v.bias", "run": "model.visual.blocks.", "every": true, "from": [{"from": ["attn.qkv.bias"]}], "do": [{"slice": [0, "2 * $.vision_config.hidden_size", "$.vision_config.hidden_size"]}]},
       {"role": "ssm_ba.weight", "from": ["linear_attn.in_proj_b.weight", "linear_attn.in_proj_a.weight"],
        "do": [{"stack": 0}, {"reshape": [2, "linear_num_key_heads", -1]}, {"transpose": [1, 0, 2]},
               {"reshape": ["2 * linear_num_value_heads", -1]}]}
     ],
-    "ignore_prefix": ["model.visual.", "mtp."]
+    "ignore_prefix": ["mtp."],
+    "blocks": [{"prefix": "model.visual.blocks.", "model": {"model.visual.patch_embed.proj.bias": "v.patch_embd.bias", "model.visual.pos_embed.weight": "v.position_embd.weight", "model.visual.merger.norm.weight": "v.post_ln.weight", "model.visual.merger.norm.bias": "v.post_ln.bias", "model.visual.merger.linear_fc1.weight": "mm.0.weight", "model.visual.merger.linear_fc1.bias": "mm.0.bias", "model.visual.merger.linear_fc2.weight": "mm.2.weight", "model.visual.merger.linear_fc2.bias": "mm.2.bias"}, "map": {
+      "norm1.weight": "v.ln1.weight", "norm1.bias": "v.ln1.bias",
+      "norm2.weight": "v.ln2.weight", "norm2.bias": "v.ln2.bias",
+      "attn.proj.weight": "v.attn_out.weight", "attn.proj.bias": "v.attn_out.bias",
+      "mlp.linear_fc1.weight": "v.ffn_up.weight", "mlp.linear_fc1.bias": "v.ffn_up.bias",
+      "mlp.linear_fc2.weight": "v.ffn_down.weight", "mlp.linear_fc2.bias": "v.ffn_down.bias"
+    }}]
+  },
+  "pictures": {
+    "projector": "qwen3vl_merger",
+    "layers":     "$.vision_config.depth",
+    "embd":       "$.vision_config.hidden_size",
+    "heads":      "$.vision_config.num_heads",
+    "ffn":        "$.vision_config.intermediate_size",
+    "patch_size": "$.vision_config.patch_size",
+    "square":     "$.vision_config.patch_size * $.vision_config.spatial_merge_size",
+    "proj_dim":   "$.vision_config.out_hidden_size",
+    "scale":      "$.vision_config.spatial_merge_size",
+    "eps":        "$.vision_config.layer_norm_eps ?? 1e-6",
+    "gelu":       "1",
+    "mean": ["0.48145466", "0.4578275", "0.40821073"],
+    "std":  ["0.26862954", "0.26130258", "0.27577711"]
   },
   "graph": {
     "block": [

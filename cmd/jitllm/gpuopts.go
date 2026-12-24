@@ -67,6 +67,15 @@ func gpuOptions() []gpu.Option {
 	if n := num("JITLLM_GPU_LANES"); n >= 1 {
 		o = append(o, gpu.WithLanes(n))
 	}
+	if set("JITLLM_GPU_NO_WARM") {
+		o = append(o, gpu.WithoutCodeWarm())
+	}
+	if n := num("JITLLM_GPU_SPLIT_SPREAD"); n >= 1 {
+		o = append(o, gpu.WithSplitSpread(n))
+	}
+	if set("JITLLM_GPU_KERNEL_LABELS") {
+		o = append(o, gpu.WithKernelLabels(true))
+	}
 	if set("JITLLM_GPU_POISON_KV") {
 		o = append(o, gpu.WithPoisonKV(true))
 	}
@@ -114,8 +123,41 @@ func gpuOptions() []gpu.Option {
 	if str("JITLLM_METAL_CONCURRENT") == "1" {
 		o = append(o, gpu.WithMetalConcurrent(true))
 	}
+	if str("JITLLM_GPU_LDMATRIX") == "0" {
+		o = append(o, gpu.WithoutLdMatrix())
+	}
 	if str("JITLLM_CUDA_INLINE") == "0" {
 		o = append(o, gpu.WithCUDAInline(false))
+	}
+	// JITLLM_HEADROOM is the memory a card's default budget leaves its driver
+	// (gpu.WithHeadroom); JITLLM_GPU_PROMPT_ROWS the widest prompt chunk a
+	// card reserves its scratch for (gpu.Config.PromptRows).
+	if v := str("JITLLM_HEADROOM"); v != "" {
+		if n, err := gpu.ParseBytes(v); err == nil {
+			o = append(o, gpu.WithHeadroom(n))
+		}
+	}
+	if n := num("JITLLM_GPU_PROMPT_ROWS"); n > 0 {
+		o = append(o, gpu.WithConfig(func(c *gpu.Config) { c.PromptRows = n }))
+	}
+	// JITLLM_GPU_MISS pins where a step's missed expert pages run: host runs
+	// them on the CPU, upload sends them to the card; unset, the measured
+	// rates decide. admit sends a miss to the host unless its expert has been
+	// selected twice, alternate takes the two by turns to measure both on one
+	// cache state. JITLLM_GPU_MISS_FROM=n runs a decode step missing n pages
+	// or more on the host.
+	if n := num("JITLLM_GPU_MISS_FROM"); n > 0 {
+		o = append(o, gpu.WithMissFrom(n))
+	}
+	switch str("JITLLM_GPU_MISS") {
+	case "host":
+		o = append(o, gpu.WithMissRates(1e3, 1e12))
+	case "upload":
+		o = append(o, gpu.WithMissRates(1e12, 1e3))
+	case "admit":
+		o = append(o, gpu.WithMissAdmit(true))
+	case "alternate":
+		o = append(o, gpu.WithMissAlternate(true))
 	}
 	if v := str("JITLLM_ARENA"); v != "" {
 		if n, err := gpu.ParseBytes(v); err == nil {
@@ -132,6 +174,11 @@ func gpuOptions() []gpu.Option {
 	} else if set("JITLLM_GPU_PERSIST") {
 		o = append(o, gpu.WithPersist(true, int(num("JITLLM_GPU_PERSIST_GRID"))))
 	}
+	// JITLLM_SEED_SPACE=1 fills the expert page space at placement from the
+	// seeded expert counts (gpu.Config.SeedSpace).
+	if str("JITLLM_SEED_SPACE") == "1" {
+		o = append(o, gpu.WithConfig(func(c *gpu.Config) { c.SeedSpace = true }))
+	}
 	if page := int(num("JITLLM_GPU_KV_PAGE")); page > 0 {
 		o = append(o, gpu.WithConfig(func(c *gpu.Config) { c.KVPage = page }))
 	}
@@ -145,12 +192,15 @@ func gpuOptions() []gpu.Option {
 		{"JITLLM_GPU_GRAPH", os.Getenv("JITLLM_GPU_GRAPH") == "0", func(c *gpu.Config) { c.NoGraph = true }},
 		{"JITLLM_NO_GPU_BATCH", set("JITLLM_NO_GPU_BATCH"), func(c *gpu.Config) { c.NoBatch = true }},
 		{"JITLLM_GPU_NO_TAIL", set("JITLLM_GPU_NO_TAIL"), func(c *gpu.Config) { c.NoTail = true }},
+		{"JITLLM_GPU_NO_CHAIN", set("JITLLM_GPU_NO_CHAIN"), func(c *gpu.Config) { c.NoChain = true }},
 		{"JITLLM_NO_GPU_MMA", set("JITLLM_NO_GPU_MMA"), func(c *gpu.Config) { c.NoMMA = true }},
 		{"JITLLM_FLASH_REMAINDERS", os.Getenv("JITLLM_FLASH_REMAINDERS") == "1", func(c *gpu.Config) { c.FlashRemainders = true }},
 		{"JITLLM_GPU_NO_EXACT_PROMPT", set("JITLLM_GPU_NO_EXACT_PROMPT"), func(c *gpu.Config) { c.NoExactPrompt = true }},
 		{"JITLLM_GPU_STREAM", set("JITLLM_GPU_STREAM"), func(c *gpu.Config) { c.StreamExperts = true }},
 		{"JITLLM_GPU_SPACE_PAGES", num("JITLLM_GPU_SPACE_PAGES") != 0,
 			func(c *gpu.Config) { c.SpacePages = num("JITLLM_GPU_SPACE_PAGES") }},
+		{"JITLLM_GPU_CARD_HITS", num("JITLLM_GPU_CARD_HITS") != 0,
+			func(c *gpu.Config) { c.CardHits = num("JITLLM_GPU_CARD_HITS") }},
 		{"JITLLM_GPU_STREAM_NOPIN", set("JITLLM_GPU_STREAM_NOPIN"), func(c *gpu.Config) { c.StreamNoPin = true }},
 		{"JITLLM_GPU_STREAM_PAGEABLE", set("JITLLM_GPU_STREAM_PAGEABLE"), func(c *gpu.Config) { c.StreamPageableFrames = true }},
 		{"JITLLM_GPU_STREAM_GROUPS", num("JITLLM_GPU_STREAM_GROUPS") > 0,

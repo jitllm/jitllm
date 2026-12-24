@@ -168,7 +168,8 @@ func (eg *evictGate) open(t *testing.T, sq *evictSqueeze, cfg func(*gpu.Config),
 		noDevice(t, "device", err)
 	}
 	t.Cleanup(g.Close)
-	st := testInstance(t, eg.m, eg.seq())
+	// The history goes home: what this gate runs is its eviction.
+	st := testInstance(t, eg.m, eg.seq(), WithHistoryRoom(HistoryHome))
 	t.Cleanup(func() { st.Close() })
 	if err := st.SetDevice(g); err != nil {
 		t.Fatal(err)
@@ -382,6 +383,31 @@ func evictionRunsPastTheBudget(t *testing.T, eg *evictGate) {
 	t.Logf("composed passes: %d, against the float reference squeezed %.3e (step %d), %.3e at the 90th percentile", got.st.ComposedStreamPasses, rw, rat, rp)
 	if !evictHeld(eg.m, rp, rw, bound) {
 		t.Fatalf("logit NMSE %.3e against the float reference squeezed at step %d, %.3e at the 90th percentile, past %.3e", rw, rat, rp, bound)
+	}
+}
+
+// TestKVEvictionPassesShareTheirBuffers is the eviction gate at one evicted
+// page a pass (Config.KVStreamPages): more passes than the scratch holds
+// descriptor buffers for, which they take in turn, each written again once
+// the launches reading it are through (pagedStream.point). The logits stay
+// with the unconstrained card's.
+func TestKVEvictionPassesShareTheirBuffers(t *testing.T) {
+	eg := newEvictGate(t)
+	free := eg.run(t, nil, nil)
+	got := eg.run(t, &free.squeeze, func(c *gpu.Config) { c.KVStreamPages = 1 })
+	if got.st.KVStreamDescWrites == 0 {
+		t.Fatalf("no pass's descriptors were written again (%d streamed passes, %d evictions): the passes never outnumbered the buffers",
+			got.st.KVStreamPasses, got.st.KVEvictions)
+	}
+	dev, at := worstStep(got.logits, free.logits)
+	ctl, _ := worstStep(free.logits, append(append([][]float32(nil), eg.host...), eg.hostTurn...))
+	bound := max(evictNMSE, ctl)
+	p90, _, _ := stepSpread(got.logits, free.logits, eg.mid())
+	t.Logf("%d streamed passes, %d written again: worst logit NMSE %.3e (step %d), %.3e at the 90th percentile, against the unconstrained card",
+		got.st.KVStreamPasses, got.st.KVStreamDescWrites, dev, at, p90)
+	if !evictHeld(eg.m, p90, dev, bound) {
+		t.Fatalf("logit NMSE %.3e at the 90th percentile and %.3e at worst (step %d) against the unconstrained card, past %.3e",
+			p90, dev, at, bound)
 	}
 }
 

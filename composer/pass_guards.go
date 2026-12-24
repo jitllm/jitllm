@@ -52,8 +52,8 @@ func (k *Kernel) countReaders(i int) int {
 		if j == i {
 			continue
 		}
-		for _, a := range k.Operands(&nd) {
-			if *a == i {
+		for a := range k.Reads(&nd) {
+			if a == i {
 				n++
 			}
 		}

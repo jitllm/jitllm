@@ -53,9 +53,9 @@ func cpuForm(t *testing.T, g *graph.Graph, roles []jlm.Role) []composer.Code {
 		formats[r] = jlm.TypeF32
 	}
 	reg := composer.Default().WithoutInt8(composer.DeviceCPU)
-	p := reg.Profiles[composer.DeviceCPU]
+	p := reg.Profile(composer.DeviceCPU)
 	p.Off = map[string]bool{"inplace": true}
-	reg.Profiles[composer.DeviceCPU] = p
+	reg.SetProfile(composer.DeviceCPU, p)
 	_, codes, err := reg.Form(composer.Request{Graph: g, Formats: formats,
 		Step:   composer.Step{Rows: 1, Page: 64, Keys: 1, ActWindow: 32},
 		Device: composer.Device{Kind: composer.DeviceCPU, Slots: 1, Lanes: 8, ISA: uint64(cpu.Probe().ISA()), ExactDiv: true}})

@@ -28,20 +28,20 @@ func (p Splats) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 					continue
 				}
 				nd := m.Nodes[i]
-				for s, a := range m.Operands(&nd) {
-					if take(i, *a, vw, cone) {
+				for s := range operandLen(&nd) {
+					if take(i, operand(&nd, s), vw, cone) {
 						uses = append(uses, [2]int{i, s})
 					}
 				}
 			}
 			for _, u := range uses {
-				a := *m.Operands(&m.Nodes[u[0]])[u[1]]
+				a := operand(&m.Nodes[u[0]], u[1])
 				b, ok := splat[a]
 				if !ok {
 					b = m.add(Node{Op: OpBroadcast, Type: m.Nodes[a].Type, A: a})
 					splat[a] = b
 				}
-				*m.Operands(&m.Nodes[u[0]])[u[1]] = b
+				setOperand(&m.Nodes[u[0]], u[1], b)
 			}
 		}
 		// The index's words its vector readers would take first: with them
@@ -95,8 +95,8 @@ func (k *Kernel) firstLaneWords(hs []int) func(i int) bool {
 			h := hs[i]
 			v = k.Bufs[nd.Buf].Operand.Kind != OperandConsts && h >= 0 && k.Loops[h].Lanes == 0 && k.Loops[h].Wide == 0
 		default:
-			for _, a := range k.Operands(&nd) {
-				v = v || lone(*a)
+			for a := range k.Reads(&nd) {
+				v = v || lone(a)
 			}
 		}
 		memo[i] = v
@@ -140,8 +140,8 @@ func (k *Kernel) addressCone() map[int]bool {
 		if nd.Op == OpLoad || nd.Op == OpFold {
 			return
 		}
-		for _, a := range k.Operands(&nd) {
-			walk(*a)
+		for a := range k.Reads(&nd) {
+			walk(a)
 		}
 	}
 	index := func(b, ix int, ax []int) {

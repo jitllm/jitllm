@@ -52,7 +52,9 @@ func (p RowTiles) tile(k *Kernel, d Device) int {
 		return 1
 	}
 	most := p.most(d)
-	if d.RowTile > 0 {
+	// A band's statement is priced over its quantized projections; in a
+	// band of few rows a float projection's tile is its own, at its rows.
+	if d.RowTile > 0 && (d.SplitRows == 0 || !readsFloats(k)) {
 		t := 1
 		for 2*t <= min(d.RowTile, most) && 2*t <= k.Space[0] {
 			t *= 2
@@ -62,9 +64,9 @@ func (p RowTiles) tile(k *Kernel, d Device) int {
 	// More rows a thread share more of the weight's loads but leave fewer
 	// threads: past the first two, a tile doubles only while the threads
 	// left give every unit four warps.
-	inner := k.Elements() / k.Space[0]
+	rows, inner := bandRows(k, d), k.Elements()/k.Space[0]
 	t := 1
-	for 2*t <= most && 2*t <= k.Space[0] && (t < 2 || d.Units == 0 || k.Space[0]/(2*t)*inner >= 4*d.Units*max(d.Lanes, 1)) {
+	for 2*t <= most && 2*t <= rows && (t < 2 || d.Units == 0 || rows/(2*t)*inner >= 4*d.Units*max(d.Lanes, 1)) {
 		t *= 2
 	}
 	return t
@@ -145,8 +147,8 @@ func (k *Kernel) coordDependent(a int) []bool {
 			}
 			nd := k.Nodes[i]
 			d := nd.Op == OpCoord && nd.A == a
-			for _, x := range k.Operands(&nd) {
-				d = d || dep[*x]
+			for x := range k.Reads(&nd) {
+				d = d || dep[x]
 			}
 			if d {
 				dep[i], changed = true, true

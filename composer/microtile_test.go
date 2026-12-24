@@ -215,7 +215,8 @@ func TestALeadingAxisReachesEveryRowsCoordinate(t *testing.T) {
 // V100's statement, over Q4_K and Q6_K with int8 activations, on every
 // device present, and runs each at calls of 1 to 9 rows, the rows past
 // them poisoned: every row held to the oracle, bit for bit to its value in
-// a call of 9 rows, and nothing written past the call's rows. Every tile of
+// the call of the most of those rows its band runs (bandTop), and nothing
+// written past the call's rows. Every tile of
 // two or more outputs formed with each output copy reading the first
 // output's weight (RowTiles.Alias) must fail the oracle.
 func TestComposedGPUMicrotiles(t *testing.T) {
@@ -236,7 +237,7 @@ func TestComposedGPUMicrotiles(t *testing.T) {
 		}
 	}
 	aliased := composer.Default()
-	p := aliased.Profiles[composer.DeviceGPU]
+	p := aliased.Profile(composer.DeviceGPU)
 	p.Passes = slices.Clone(p.Passes)
 	for i, x := range p.Passes {
 		if rt, ok := x.(composer.RowTiles); ok {
@@ -244,7 +245,7 @@ func TestComposedGPUMicrotiles(t *testing.T) {
 			p.Passes[i] = rt
 		}
 	}
-	aliased.Profiles[composer.DeviceGPU] = p
+	aliased.SetProfile(composer.DeviceGPU, p)
 	for _, d := range devs {
 		defer d.Close()
 		t.Run(d.API(), func(t *testing.T) {
@@ -331,16 +332,21 @@ func TestComposedGPUMicrotiles(t *testing.T) {
 							op.close()
 							continue
 						}
-						full, _ := run(calls)
-						for L := 1; L <= calls; L++ {
+						rows := make([]int, calls)
+						for i := range rows {
+							rows[i] = i + 1
+						}
+						for _, L := range rows {
 							got, clean := run(L)
 							if !clean {
 								t.Fatalf("%s: a call of %d rows wrote past them", name, L)
 							}
+							top := bandTop(formed, rows, L)
+							ref, _ := run(top)
 							for i, v := range got {
-								if math.Float32bits(v) != math.Float32bits(full[i]) {
+								if math.Float32bits(v) != math.Float32bits(ref[i]) {
 									t.Fatalf("%s: a call of %d rows writes row %d's output %d as %08x, a call of %d rows as %08x",
-										name, L, i/n, i%n, math.Float32bits(v), calls, math.Float32bits(full[i]))
+										name, L, i/n, i%n, math.Float32bits(v), top, math.Float32bits(ref[i]))
 								}
 							}
 							for row := range L {

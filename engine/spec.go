@@ -33,8 +33,11 @@ type SpecRollback int
 
 const (
 	// SpecRollbackAuto keeps a copy per verified row where every device
-	// running a linear block keeps them as it steps, and replays where one
-	// prepares to (nn.RecKeepPreparer: a card's keep forms and slots).
+	// running a linear block keeps them (nn.RecRowKeeper), a card preparing
+	// its keep forms and slots when the speculation starts, and replays
+	// where one does not or a card has no room for the slots. On a card the
+	// rows rollback measured faster: a replay's rows run again in the next
+	// verification.
 	SpecRollbackAuto SpecRollback = iota
 	// SpecRollbackRows copies every linear block's state after each verified
 	// row and restores the last accepted row's: k copies a round, no extra
@@ -315,6 +318,10 @@ type Speculator struct {
 	// next round that drafts, or for a chunk's worth of rows.
 	owedTok []int32
 	owedHid []float32
+	// promptTok and promptHid are the prediction block's prompt rows Start
+	// leaves to the first Next, so the first token is not held behind them.
+	promptTok []int32
+	promptHid []float32
 	// idle is how many rounds in a row choose has chosen no draft, and
 	// probeAt how many it waits before drafting one anyway: a choice of
 	// none stops the measurements that could overturn it, so it is tested
@@ -426,15 +433,19 @@ func (s *Instance) Speculate(opts ...SpecOption) (*Speculator, error) {
 	}
 	sp.mode = sp.opt.rollback
 	if sp.mode == SpecRollbackAuto {
-		sp.mode = SpecRollbackRows
-		if !s.recRowsKept() || s.recKeepPrepares() {
-			sp.mode = SpecRollbackReplay
+		sp.mode = SpecRollbackReplay
+		if s.recRowsKept() {
+			sp.mode = SpecRollbackRows
 		}
 	}
 	if sp.mode == SpecRollbackRows && s.recurrent() {
 		if err := s.recKeepPrep(specKeptRows(o)); err != nil {
-			sp.Close()
-			return nil, err
+			if sp.opt.rollback != SpecRollbackAuto {
+				sp.Close()
+				return nil, err
+			}
+			// A card with no room for the keep slots rewinds by replay.
+			sp.mode = SpecRollbackReplay
 		}
 	}
 	sp.stats.Rollback = sp.mode
@@ -474,32 +485,110 @@ func (sp *Speculator) Stats() SpecStats {
 func (sp *Speculator) Close() error { return sp.keep() }
 
 // specDraft is the instance's draft session over its prediction block, made
-// at its first speculation and reset for each after, so a speculation
-// composes nothing once the instance has drafted. It runs where the trunk
-// does: one made for another device is made again.
+// at its first speculation -- or at the trunk's placement (placeDraft) -- and
+// reset for each after, so a speculation composes nothing once the instance
+// has drafted. It runs where the trunk's last block does: one made for
+// another device is made again, and one the trunk's last block has since
+// left follows it.
 func (s *Instance) specDraft() (*Instance, error) {
 	if s.draft != nil && s.draftOn == s.device {
 		s.draft.Reset()
+		if err := s.followTrunk(s.draft); err != nil {
+			return nil, err
+		}
 		return s.draft, nil
 	}
 	if s.draft != nil {
 		s.draft.Close()
 		s.draft = nil
 	}
-	m, c := s.m, s.c
-	d, err := newInstanceOver(m, s.eng, s.fr, s.opt, m.Cfg, s.maxSeq+1, c.NLayer, c.NLayer+1, nil)
+	d, err := s.newDraft(false)
 	if err != nil {
 		return nil, err
 	}
-	d.relocate = false
+	s.draft, s.draftOn = d, s.device
+	return d, nil
+}
+
+// newDraft makes a draft session over the prediction block, attached to the
+// trunk's device where it has one (attachDraft); beside says the trunk is
+// placing it inside its own placement.
+func (s *Instance) newDraft(beside bool) (*Instance, error) {
+	m, c := s.m, s.c
+	d, err := newInstanceOver(m, s.eng, s.fr, s.opt, m.Cfg, s.maxSeq+1, c.NLayer, c.NLayer+1, nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	d.relocate, d.beside = false, beside
+	defer func() { d.beside = false }()
 	if s.device != nil {
-		if err := d.SetDevice(s.device); err != nil {
+		if err := s.attachDraft(d); err != nil {
 			d.Close()
 			return nil, err
 		}
 	}
-	s.draft, s.draftOn = d, s.device
 	return d, nil
+}
+
+// attachDraft attaches the trunk's device to draft d and offers it the
+// prediction block where the trunk's last block runs: on the CPU device,
+// the block stays there and the device serves its single matvecs; on a
+// card the device names, that card is offered it (prepOffered), as a move
+// names one.
+func (s *Instance) attachDraft(d *Instance) error {
+	if pl, named := d.placeOf(d.lo); named && pl.On != "" {
+		// The caller's placement names it: that wins (WithPlacement).
+		return d.SetDevice(s.device)
+	}
+	at := s.WhereIs(s.hi - 1)
+	if onCPU(at) {
+		return d.SetDeviceLayers(s.device, 0)
+	}
+	d.offerOn = at
+	defer func() { d.offerOn = "" }()
+	return d.SetDeviceLayers(s.device, -1)
+}
+
+// followTrunk moves draft d's prediction block to where the trunk's last
+// block runs, where a relocation of the trunk left it elsewhere.
+func (s *Instance) followTrunk(d *Instance) error {
+	if pl, named := d.placeOf(d.lo); named && pl.On != "" {
+		return nil
+	}
+	at := s.WhereIs(s.hi - 1)
+	if at == "" || d.WhereIs(d.lo) == at {
+		return nil
+	}
+	_, err := d.MoveBlocks(d.lo, d.hi, at)
+	if err != nil && !onCPU(at) {
+		// A card without room for it leaves it where it runs.
+		d.noteDecline(fmt.Sprintf("prediction block %d stays where it runs: %v", d.lo, err))
+		return nil
+	}
+	return err
+}
+
+// placeDraft places the trunk's prediction block in the trunk's own
+// placement, after its blocks and head: offered later, at a first
+// speculation, it found the card's room spent on the expert pages, the
+// history's pool and the code of the blocks the card does not hold, and ran
+// on the CPU device. A draft that cannot be made now is left to the first
+// speculation, which says why.
+func (s *Instance) placeDraft() {
+	c := s.c
+	if c.NPredict == 0 || s.opt.noDraftPlace || s.lo != 0 || s.hi != c.NLayer || c != s.m.Cfg || s.ld == nil {
+		return
+	}
+	if s.draft != nil {
+		s.draft.Close()
+		s.draft = nil
+	}
+	d, err := s.newDraft(true)
+	if err != nil {
+		s.noteDecline(fmt.Sprintf("prediction block %d is placed at the first speculation: %v", c.NLayer, err))
+		return
+	}
+	s.draft, s.draftOn = d, s.device
 }
 
 // Logits is the row the i-th token of the last Start or Next was drawn from,
@@ -512,8 +601,9 @@ func (sp *Speculator) Logits(i int) []float32 {
 	return sp.lgs[i]
 }
 
-// Start runs the prompt through the trunk and the prediction block and returns
-// the first generated token, chosen by sm (nil is greedy). It observes the
+// Start runs the prompt through the trunk and returns the first generated
+// token, chosen by sm (nil is greedy); the prediction block reads the prompt
+// at the first Next, so the token is not held behind it. It observes the
 // token into sm, as Next does every token it returns.
 func (sp *Speculator) Start(prompt []int32, sm *Sampler) (int32, error) {
 	t, c := sp.t, sp.t.m.Cfg
@@ -555,17 +645,35 @@ func (sp *Speculator) Start(prompt []int32, sm *Sampler) (int32, error) {
 	}
 	// The draft over the prompt and the first token: row q is (x_q, h_{q-1}),
 	// and the last row, (y, h_{n-1}), proposes the first draft.
-	toks := append(append([]int32(nil), prompt...), y)
-	hs := make([]float32, (n+1)*hw)
-	copy(hs[hw:], hid)
-	sp.dout = rowsOut{from: n, logits: sp.dlog, hidden: sp.dhid, prompt: true}
-	if err := sp.draftRows(toks, hs, &sp.dout); err != nil {
-		return 0, err
-	}
+	sp.promptTok = append(append(sp.promptTok[:0], prompt...), y)
+	sp.promptHid = grow32(sp.promptHid, (n+1)*hw)
+	clear(sp.promptHid[:hw])
+	copy(sp.promptHid[hw:], hid)
 	sp.next = y
 	copy(sp.h, hid[(n-1)*hw:])
 	sp.started = true
 	return y, nil
+}
+
+// draftPrompt runs the prediction block over the prompt rows Start left it.
+// The prompt's rows write the draft's history alone, a prompt chunk with no
+// head, and the last row proposes as every draft step does, one row through
+// the head where the block runs: a chunk wanting its last row's hidden state
+// as the residual (wantsResidual) folds no head, and the CPU device's would
+// project it.
+func (sp *Speculator) draftPrompt() error {
+	n := len(sp.promptTok) - 1
+	hw := len(sp.promptHid) / len(sp.promptTok)
+	if n >= 2 {
+		sp.dout = rowsOut{noHead: true, prompt: true}
+	} else {
+		sp.dout = rowsOut{logits: sp.dlog, hidden: sp.dhid}
+	}
+	if err := sp.draftRows(sp.promptTok[:n], sp.promptHid[:n*hw], &sp.dout); err != nil {
+		return err
+	}
+	sp.dout = rowsOut{logits: sp.dlog, hidden: sp.dhid}
+	return sp.draftRows(sp.promptTok[n:], sp.promptHid[n*hw:], &sp.dout)
 }
 
 // trunkPrompt runs the prompt through the trunk and returns the last
@@ -687,6 +795,13 @@ func (sp *Speculator) Next(sm *Sampler) ([]int32, error) {
 		return sp.decode(sm, greedy)
 	}
 	defer t.fr.Enter()()
+	if len(sp.promptTok) > 0 {
+		err := sp.draftPrompt()
+		sp.promptTok = sp.promptTok[:0]
+		if err != nil {
+			return nil, err
+		}
+	}
 	P := t.bpos[0]
 	r := len(sp.replay)
 	// The verification writes P..P+r+k: it must fit the trunk's context, and
@@ -741,16 +856,23 @@ func (sp *Speculator) Next(sm *Sampler) ([]int32, error) {
 		}
 		k = 0 // the loop below is the prediction block's
 	}
+	// A greedy draft step with no cut and no grammar reads back its token
+	// alone, the device's argmax, not the vocabulary's logits.
+	tokOnly := greedy && sp.opt.minP == 0 && sp.opt.con == nil
 	for i := 0; i < k; i++ {
+		taken := false
 		if i > 0 {
-			sp.dout = rowsOut{from: 0, logits: sp.dlog, hidden: sp.dhid}
+			sp.dout = rowsOut{from: 0, logits: sp.dlog, hidden: sp.dhid, argmax: tokOnly}
 			if err := sp.draftRows(drafts[i-1:i], sp.dhid, &sp.dout); err != nil {
 				return nil, err
 			}
+			taken = tokOnly && sp.dout.token >= 0
 		}
 		var x int32
 		var px float64
-		if greedy {
+		if greedy && taken {
+			x = sp.oracleAt(int(sp.stats.Emitted)+i, sp.dout.token)
+		} else if greedy {
 			dm, err := sp.masked(len(drafts), sp.dlog)
 			if err != nil {
 				return nil, err
@@ -1052,7 +1174,7 @@ func (sp *Speculator) decode(sm *Sampler, greedy bool) ([]int32, error) {
 // of rounds that drafted nothing, paid a chunk at a time.
 func (sp *Speculator) catchUp(debt bool) error {
 	t0 := time.Now()
-	n, w := len(sp.owedTok), sp.t.m.Cfg.NEmbd
+	n, w := len(sp.owedTok), sp.t.m.Cfg.SpecHidW()
 	piece := n
 	if debt && sp.d.rowsVerifiable() {
 		piece = max(2, len(sp.vN)-1)

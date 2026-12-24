@@ -19,6 +19,7 @@ import (
 
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/engine/device/gpu"
+	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/offheap"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
@@ -148,8 +149,18 @@ func hostMemNow(t *testing.T) hostMem {
 // cycle over twelve cycles, its buffers, kernels and recordings level, and
 // came back), and the Go heap holds what the runtime and the test's own slices
 // keep. The buffers, kernels and recordings are counted exactly beside it.
+//
+// driverMaps, across rounds only, is the NVIDIA Vulkan driver's own host
+// mappings of /dev/nvidiactl: it maps them in 4 MiB chunks inside
+// vkCreateComputePipelines and keeps them for the pipelines it makes next
+// until the instance goes. Measured on the windowed arm on two cards over six
+// rounds: 4 MiB more in round 1 and in round 2, then level through round 5,
+// each later round making and destroying its 1220 pipelines in them, and
+// every pipeline, layout, shader module and pool the backend made destroyed
+// at each close (counted at libvulkan); two Vulkan cards took 8 MiB in round
+// 1 and none after, and the CUDA cards alone map nothing past round 0.
 type relocSlack struct {
-	driverFree, heap uint64
+	driverFree, driverMaps, heap uint64
 }
 
 // grew is every count of now past base by more than the slack, named by its
@@ -196,7 +207,7 @@ func (now relocMem) grew(base relocMem, sl relocSlack, final bool) []string {
 	host("off-heap mapped", base.host.mapped, now.host.mapped, 0)
 	host("off-heap resident", base.host.resident, now.host.resident, 0)
 	host("generated code mapped", base.host.code, now.host.code, 0)
-	host("driver device mappings", base.host.driver, now.host.driver, 0)
+	host("driver device mappings", base.host.driver, now.host.driver, sl.driverMaps)
 	host("Go live heap", base.host.heap, now.host.heap, sl.heap)
 	if now.host.goroutines > base.host.goroutines {
 		out = append(out, fmt.Sprintf("host: goroutines %d -> %d", base.host.goroutines, now.host.goroutines))
@@ -325,6 +336,9 @@ func relocLeakRun(t *testing.T, arm leakArm, cards int) {
 		gopts = arm.tier(probe)
 		probe.Close()
 	}
+	if os.Getenv("JITLLM_TEST_FREE_IDLE_CODE") == "1" {
+		gopts = append(gopts, gpu.WithIdleCodeFreed(true))
+	}
 	relocLeakRounds(t, cards, gopts, func(g *gpu.GPU, devs []string, sl relocSlack, watch relocWatch) {
 		relocLeakRound(t, g, path, arm, devs, sl, watch)
 	})
@@ -385,7 +399,9 @@ func relocLeakRounds(t *testing.T, cards int, gopts []gpu.Option, round func(g *
 			firstClose = post
 			continue
 		}
-		for _, e := range post.grew(firstClose, sl, true) {
+		rs := sl
+		rs.driverMaps = 8 << 20
+		for _, e := range post.grew(firstClose, rs, true) {
 			t.Errorf("round %d closed, against round 0's close: %s", r, e)
 		}
 	}
@@ -505,7 +521,9 @@ func relocLeakRound(t *testing.T, g *gpu.GPU, path string, arm leakArm, devs []s
 
 	var base relocMem
 	for c := 0; c < relocLeakCycles; c++ {
+		st0, c0, t0 := g.Stats(), g.Counters().Compiles(), time.Now()
 		relocLeakCycle(t, g, m, in, bt, prompts, devs, c)
+		took := time.Since(t0)
 		if px != nil {
 			relocLeakPrefix(t, px, prefix, devs, c, arm.restores)
 		}
@@ -519,6 +537,33 @@ func relocLeakRound(t *testing.T, g *gpu.GPU, path string, arm leakArm, devs []s
 			}
 		}
 		relocLeakCheck(t, g, sl, &base, c)
+		relocCodeCheck(t, g, st0, c0, c, len(devs), took)
+	}
+}
+
+// relocCodeCheck holds cycle c to the code its devices kept: from the second
+// cycle on, every block moved back to a device that held it, and every part
+// formed again, runs a form kept compiled there, and nothing compiles. With
+// two cards the blocks leave each card and come back, so kept forms must
+// have served them.
+//
+// VIOLATION SIGNATURE: JITLLM_TEST_FREE_IDLE_CODE=1 (gpu.WithIdleCodeFreed)
+// fails it ("cycle 2 compiled 51 kernels again") beside the driver's
+// mappings growing.
+func relocCodeCheck(t *testing.T, g *gpu.GPU, st0 gpu.Stats, c0 int64, c, cards int, took time.Duration) {
+	t.Helper()
+	st := g.Stats()
+	n, kept := g.Counters().Compiles()-c0, st.KernelsKept-st0.KernelsKept
+	t.Logf("cycle %d took %v, %v of it forming: %d kernels compiled, %d served from kept forms (%d forms)",
+		c, took.Round(time.Millisecond), (st.FormTook - st0.FormTook).Round(time.Millisecond), n, kept, st.FormsKept-st0.FormsKept)
+	if c < 2 {
+		return
+	}
+	if n > 0 {
+		t.Errorf("cycle %d compiled %d kernels again: a device that held a block's code before compiled it again (last asked: %s)", c, n, st.AskedLast)
+	}
+	if cards == 2 && kept == 0 {
+		t.Errorf("cycle %d served no part from a kept form: the blocks that came back to a card did not run its kept code", c)
 	}
 }
 
@@ -833,11 +878,11 @@ func relocLeakTower(t *testing.T, cards int) {
 		}
 		defer s.Close()
 		s.SetDeviceFallback(false)
-		if err := s.towerReady(); err != nil {
+		if err := readyOf(s, jlm.ReadsPixels); err != nil {
 			t.Fatal(err)
 		}
-		ts := s.tower.s
-		nb := len(m.Tower.Blocks)
+		ts := runOf(s, jlm.ReadsPixels).s
+		nb := len(pixelGraphs(m).Blocks)
 		if err := ts.SetDeviceLayers(g, nb); err != nil {
 			t.Fatal(err)
 		}
@@ -847,7 +892,7 @@ func relocLeakTower(t *testing.T, cards int) {
 		at, _ := ts.DeviceOf(ts.lo)
 		encode := func(c int, where string) {
 			t.Helper()
-			if _, err := s.EncodePicture(img); err != nil {
+			if _, err := testEncodePicture(s, img); err != nil {
 				t.Fatalf("cycle %d, %s: %v", c, where, err)
 			}
 		}

@@ -132,6 +132,12 @@ func batchSeamMovesWith(t *testing.T, p string, bound float64, relocate bool, mo
 	// No KV prewarm: the squeezed arm measures what attaching spends and
 	// needs the rows' growth to outrun it, which pages grown ahead would cover.
 	instOpts := append([]Option{WithKVPrewarm(false)}, mopts...)
+	// The model's page cache keeps its frames, and their readers, past the
+	// instances that read them; each arm empties it before counting what
+	// it left running, and it closes after the model.
+	pc := NewPageCache(sched.Auto())
+	defer pc.Close()
+	instOpts = append(instOpts, WithPageCache(pc))
 	m, err := model.Open(jlmOf(t, p))
 	if err != nil {
 		t.Fatal(err)
@@ -188,6 +194,7 @@ func batchSeamMovesWith(t *testing.T, p string, bound float64, relocate bool, mo
 			continue
 		}
 		t.Run(arm.name, func(t *testing.T) {
+			pc.SetSize(sched.Auto())
 			gr0 := runtime.NumGoroutine()
 			// Retires put the rows at different positions: row 1 restarts at
 			// step 3, row 2 at step 6, so at the first move they sit at 8, 5
@@ -234,7 +241,7 @@ func batchSeamMovesWith(t *testing.T, p string, bound float64, relocate bool, mo
 			// script writes, and no squeeze the attach fits makes a block move.
 			base := []gpu.Option{gpu.WithDevices("gpu:0"), gpu.WithDeviceTune(gpu.TuneOff)}
 			if arm.squeeze {
-				base = relocOpts(gpu.WithDevices("gpu:0"))
+				base = relocOpts()
 			}
 			open := func(opts ...gpu.Option) *gpu.GPU {
 				g, err := openGPU(t, append(base[:len(base):len(base)], opts...)...)
@@ -486,6 +493,7 @@ func batchSeamMovesWith(t *testing.T, p string, bound float64, relocate bool, mo
 					"of recurrent state", ls.KVBytes, ls.RecBytes)
 			}
 			g.Close()
+			pc.SetSize(sched.Mem{})
 			// Nothing the moves started is left running.
 			deadline := time.Now().Add(3 * time.Second)
 			for runtime.NumGoroutine() > gr0 && time.Now().Before(deadline) {

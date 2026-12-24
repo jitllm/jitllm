@@ -793,7 +793,7 @@ func (e *Engine) generate(r session.ChatRequest) {
 		e.report(stagePrompt, e.path, err)
 		return
 	}
-	out := make([]int32, 0, max)
+	rep := newReplyText(preOpened)
 	var t1 time.Time
 	var fin *server.Finished
 	n := 0
@@ -812,20 +812,23 @@ func (e *Engine) generate(r session.ChatRequest) {
 			fin = ev.Finished
 			return nil
 		}
-		if ev.Kind != server.EventToken || ev.Token.ID < 0 {
+		if ev.Kind != server.EventToken || ev.Token.Index < 0 {
+			return nil
+		}
+		// A token's text is the server's incremental decode of the reply
+		// (its chat stream); the event of no token after the last carries
+		// the tail it held.
+		rep.add(ev.Token.Text)
+		if ev.Token.ID < 0 {
 			return nil
 		}
 		if e.cancel.Load() {
 			return errStopped
 		}
-		out = append(out, ev.Token.ID)
 		n++
 		// Every token is published. RequestRedraw is coalesced and the post queue
-		// drops on overflow, so no throttle is needed here. The real cost is one
-		// Decode of the whole id slice per token (quadratic, like cmd/jitllm); the fix
-		// for that would be an incremental detokenizer, not a timer.
-		raw := display(e.m.Vocab.DecodeChat(out))
-		partialThink, partial := splitThinking(holdPartialTag(raw), preOpened)
+		// drops on overflow, so no throttle is needed here.
+		partialThink, partial := rep.think.String(), rep.answer.String()
 		// The live rate is published with each token so the readout is not "--"
 		// during the generation.
 		live := float64(n) / time.Since(t1).Seconds()
@@ -897,8 +900,7 @@ func (e *Engine) generate(r session.ChatRequest) {
 
 	decode := time.Since(t1)
 	dec := ph.Mark("decode")
-	rawText := display(e.m.Vocab.DecodeChat(out))
-	think, text := splitThinking(rawText, preOpened)
+	think, text := splitThinking(display(rep.raw.String()), preOpened)
 	rate := 0.0
 	if decode > 0 {
 		rate = float64(n) / decode.Seconds()
@@ -924,7 +926,7 @@ func (e *Engine) generate(r session.ChatRequest) {
 	e.sh.Post(func() {
 		// The final text goes into Stream as well as the turn, and both halves are
 		// republished from the complete text: the last partial split may differ from
-		// the finished one (holdPartialTag trims up to seven characters). SetTurn
+		// the finished one (a tag's fragment is held back). SetTurn
 		// does not publish a new count, so Touch is what makes the reply visible.
 		e.st.Stream.Set(text)
 		e.st.StreamThink.Set(think)
@@ -1052,31 +1054,71 @@ func display(s string) string {
 // are matched literally as text.
 func SplitThinking(s string) (think, answer string) { return splitThinking(s, false) }
 
-// SplitThinkingOpen is SplitThinking for a template that already opened the
-// block, so the output begins inside it.
-//
-// The engine knows this from the rendered prompt (templateOpensThinking); the
-// parser cannot, since reasoning without a tag is indistinguishable from an
-// answer.
-func SplitThinkingOpen(s string) (think, answer string) { return splitThinking(s, true) }
-
 func splitThinking(s string, inBlock bool) (think, answer string) {
 	return model.SplitReasoning(s, thinkOpen, thinkClose, inBlock)
 }
 
-// holdPartialTag trims a trailing fragment of a tag that has not fully
-// arrived.
-//
-// Otherwise every block flickers "<", "<t", "<th" on its way in.
-func holdPartialTag(s string) string {
-	for _, tag := range []string{thinkClose, thinkOpen} {
-		for n := len(tag) - 1; n > 0; n-- {
-			if strings.HasSuffix(s, tag[:n]) {
-				return s[:len(s)-n]
-			}
+// replyText is a reply's text as it streams in, and its reasoning and
+// answer as splitThinking would split the text so far, each chunk read once:
+// a tag's fragment that has not fully arrived is held, so a block does not
+// flicker "<", "<t", "<th" on its way in.
+type replyText struct {
+	raw           strings.Builder
+	think, answer strings.Builder
+	rs            *model.ReasoningStream
+	// fed is how much of raw the stream has read. marked says a tag has
+	// arrived; until one has, a close before any open means the template
+	// opened the block, as splitThinking reads it, and a close's fragment
+	// is held back.
+	fed    int
+	marked bool
+}
+
+func newReplyText(inside bool) *replyText {
+	return &replyText{rs: model.NewTextReasoningStream(thinkOpen, thinkClose, inside), marked: inside}
+}
+
+func (t *replyText) add(chunk string) {
+	from := max(0, t.raw.Len()-len(thinkClose)+1)
+	t.raw.WriteString(chunk)
+	s := t.raw.String()
+	end := len(s)
+	if !t.marked {
+		c, o := strings.Index(s[from:], thinkClose), strings.Index(s[from:], thinkOpen)
+		t.marked = c >= 0 || o >= 0
+		if c >= 0 && (o < 0 || o > c) {
+			// The block was open from the start: the reply is read again
+			// inside it, once.
+			t.rs = model.NewTextReasoningStream(thinkOpen, thinkClose, true)
+			t.think.Reset()
+			t.answer.Reset()
+			t.fed = 0
+		}
+		if !t.marked {
+			end -= tagFragment(s[t.fed:], thinkClose)
 		}
 	}
-	return s
+	if end > t.fed {
+		t.push(t.rs.PushText(s[t.fed:end]))
+		t.fed = end
+	}
+}
+
+// tagFragment is how many bytes s ends with that begin tag.
+func tagFragment(s, tag string) int {
+	for n := min(len(tag)-1, len(s)); n > 0; n-- {
+		if strings.HasSuffix(s, tag[:n]) {
+			return n
+		}
+	}
+	return 0
+}
+
+func (t *replyText) push(ps []model.ReasonPiece) {
+	for _, p := range ps {
+		t.answer.WriteString(p.Chat)
+	}
+	t.think.WriteString(t.rs.Thought())
 }
 
 const (
@@ -1111,19 +1153,6 @@ func kvCache(path string) (engine.KVStore, string, string) {
 // kvCacheMax bounds the prefix cache on disk. 8 GiB is cmd/jitllm's default
 // and is ~64 prompts of a thousand positions on a 1B model.
 const kvCacheMax = 8 << 30
-
-// kvStatus reports the reuse for one turn.
-func kvStatus(reused, prompted int, fails int64) string {
-	if prompted <= 0 {
-		return ""
-	}
-	msg := fmt.Sprintf("kv cache %d of %d prompt position(s) reused (%.0f%%)",
-		reused, prompted, 100*float64(reused)/float64(prompted))
-	if fails > 0 {
-		msg += fmt.Sprintf("  %d STORE WRITE FAILURE(S)", fails)
-	}
-	return msg
-}
 
 // lastReused and lastFailures expose the prefix cache's own counters for the
 // turn just finished. They read the session directly and so must be called

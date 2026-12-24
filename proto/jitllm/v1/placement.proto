@@ -51,6 +51,11 @@ service PlacementService {
   // blocks. A budget that lands one page short of fitting is a cliff.
   rpc GetResidency(GetResidencyRequest) returns (GetResidencyResponse) {}
   rpc SetPageBudget(SetPageBudgetRequest) returns (SetPageBudgetResponse) {}
+  // Resize the process's host page cache, shared by every loaded model: the
+  // host memory kept for pages no instance holds, so a card or a later
+  // instance takes them back without a read. A smaller size gives memory
+  // back now.
+  rpc SetHostPageCache(SetHostPageCacheRequest) returns (SetHostPageCacheResponse) {}
 
   // A model, whatever its sessions: PlaceModel offers its blocks on the CPU
   // to its cards as a generate's promotion does, demoting less deserving
@@ -279,6 +284,68 @@ message SetPageBudgetResponse {
   // evicted. The step from "one page short" to "fits" is a cliff and not a
   // gradient, so it is reported as a boolean rather than left to arithmetic.
   bool fits = 2;
+}
+
+// HostPageCacheSize is the cache's asked size.
+message HostPageCacheSize {
+  oneof size {
+    // No cache: the pager as it was before the cache.
+    bool off = 1;
+    // The room the host's weight budget leaves past what the loaded models
+    // hold.
+    bool auto = 2;
+    uint64 bytes = 3;
+    // A share of the host's total memory, resolved by the server against
+    // the total it reads (25 for 25%). Above 0 and at most 100.
+    double percent = 4;
+  }
+}
+
+// HostPageCachePool is one pool of the cache: host memory today.
+message HostPageCachePool {
+  // Where its memory is: "host", or a device a pool borrows memory from.
+  string location = 1;
+  // What it may hold now: its size under the room the host's weight budget
+  // leaves past the instances' working sets and the devices' reservations.
+  uint64 effective_bytes = 2;
+  uint64 held_bytes = 3;
+  // Held bytes page-locked for a device's direct copies.
+  uint64 locked_bytes = 4;
+  uint64 ceiling_bytes = 5;
+  uint64 instance_bytes = 6;
+  uint64 reserved_bytes = 7;
+}
+
+// HostPageCache is the process's host page cache: its size, its pools and
+// what it has done.
+message HostPageCache {
+  HostPageCacheSize size = 1;
+  repeated HostPageCachePool pools = 2;
+  // Pages taken from the cache rather than read, and pages read from the
+  // models' files.
+  int64 hits = 3;
+  uint64 hit_bytes = 4;
+  int64 reads = 5;
+  uint64 read_bytes = 6;
+  // File bytes read for a page this process had read before.
+  uint64 read_again_bytes = 7;
+  int64 admitted = 8;
+  int64 refused = 9;
+  int64 evicted = 10;
+  int64 read_ahead = 11;
+  // The heat's half-life, and the coldest page held and the hottest not, in
+  // uses a second.
+  int64 half_life_millis = 12;
+  double coldest_held_per_second = 13;
+  double hottest_out_per_second = 14;
+}
+
+message SetHostPageCacheRequest {
+  HostPageCacheSize size = 1;
+}
+
+message SetHostPageCacheResponse {
+  HostPageCache cache = 1;
 }
 
 message PlaceModelRequest {

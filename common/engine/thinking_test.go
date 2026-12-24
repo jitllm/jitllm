@@ -45,17 +45,27 @@ func TestAnUnclosedBlockIsAllThinkingAndNoAnswer(t *testing.T) {
 	}
 }
 
+// streamed feeds full to a reply a byte at a time, as the generate loop
+// feeds it tokens, and calls at with what the reply shows after each byte.
+func streamed(full string, preOpened bool, at func(i int, think, answer string)) {
+	rep := newReplyText(preOpened)
+	for i := 1; i <= len(full); i++ {
+		rep.add(full[i-1 : i])
+		at(i, rep.think.String(), rep.answer.String())
+	}
+}
+
 // No prefix may leak a half-typed tag into either half.
 func TestNoPrefixLeaksATagFragment(t *testing.T) {
-	const full = "<think>reasoning here</think>the answer"
-	for i := 1; i <= len(full); i++ {
-		think, answer := SplitThinking(holdPartialTag(full[:i]))
-		for _, s := range []string{think, answer} {
-			if strings.ContainsAny(s, "<>") {
-				t.Fatalf("prefix %d (%q) leaked a tag fragment: think=%q answer=%q",
-					i, full[:i], think, answer)
+	for _, full := range []string{"<think>reasoning here</think>the answer", "reasoning here</think>the answer"} {
+		streamed(full, false, func(i int, think, answer string) {
+			for _, s := range []string{think, answer} {
+				if strings.ContainsAny(s, "<>") {
+					t.Fatalf("prefix %d (%q) leaked a tag fragment: think=%q answer=%q",
+						i, full[:i], think, answer)
+				}
 			}
-		}
+		})
 	}
 }
 
@@ -65,11 +75,42 @@ func TestNoPrefixLeaksATagFragment(t *testing.T) {
 // expanded and the reasoning collapsed.
 func TestTheAnswerNeverCarriesTheReasoning(t *testing.T) {
 	const full = "<think>SECRETREASONING</think>the visible answer"
-	for i := 1; i <= len(full); i++ {
-		_, answer := SplitThinking(holdPartialTag(full[:i]))
+	streamed(full, false, func(i int, _, answer string) {
 		if strings.Contains(answer, "SECRET") {
 			t.Fatalf("prefix %d put the reasoning in the answer: %q", i, answer)
 		}
+	})
+}
+
+// The reply as it streams in is, at every prefix, what splitting the whole
+// prefix gives (less a tag's fragment still arriving, and the white space
+// either side holds until text follows it): the stream reads each byte once
+// and shows what re-reading everything showed.
+//
+// VIOLATION SIGNATURE. A stream that kept reading outside a block the
+// template opened, or showed a close's fragment, differs from the split at
+// the prefixes past the close.
+func TestTheStreamIsTheSplitAtEveryPrefix(t *testing.T) {
+	for _, c := range []struct {
+		full      string
+		preOpened bool
+	}{
+		{"<think>weighing it up</think>\nthe answer", false},
+		{"hi <think>hmm</think>there", false},
+		{"<think>a</think>one<think>b</think>two", false},
+		{"weighing it up</think>the answer", false},
+		{"reasoning</think>answer<think>more</think>tail", false},
+		{"weighing it up</think>the answer", true},
+		{"just an answer", false},
+	} {
+		streamed(c.full, c.preOpened, func(i int, think, answer string) {
+			p := c.full[:i]
+			p = p[:len(p)-max(tagFragment(p, thinkClose), tagFragment(p, thinkOpen))]
+			wt, wa := splitThinking(p, c.preOpened)
+			if strings.TrimSpace(think) != strings.TrimSpace(wt) || strings.TrimSpace(answer) != strings.TrimSpace(wa) {
+				t.Fatalf("%q at %d: streamed think=%q answer=%q, the split think=%q answer=%q", c.full, i, think, answer, wt, wa)
+			}
+		})
 	}
 }
 
@@ -104,7 +145,8 @@ func TestATemplateOpenedBlockIsStillReasoning(t *testing.T) {
 // pipeline is the exact pair of lines the generate loop runs on every token
 // and once at the end (see Engine.generate).
 func pipeline(rawDecode string, preOpened bool) (think, answer string) {
-	return splitThinking(holdPartialTag(display(rawDecode)), preOpened)
+	streamed(rawDecode, preOpened, func(_ int, th, an string) { think, answer = th, an })
+	return think, strings.TrimSpace(answer)
 }
 
 // TestThePipelineKeepsTheReasoning is the gate on the whole path from decoded

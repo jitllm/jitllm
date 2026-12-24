@@ -84,29 +84,58 @@ func decomposeTopKSelect(c *Context, in, sel, val Operand, S, K int) []Prim {
 		return Prim{Kind: PrimMap, Shape: []int{R, n}, In: []Operand{from}, Out: to, Expr: x.e}
 	}
 
+	// A block's element j, clamped to the row where its blocks are not whole
+	// (inRow says which are the row's).
+	blockAt := func(x *exprs, b, u int) (j, jc int) {
+		j = x.op(OpAdd, U, x.op(OpShl, U, b, x.u(uint32(sh))), u)
+		if S%B != 0 {
+			return j, x.op(OpMin, U, j, x.u(uint32(S-1)))
+		}
+		return j, j
+	}
+	// An expression's value is its last node: v where the blocks are
+	// whole, else a select made after it.
+	inRow := func(x *exprs, j int, t ir.Type, v int) int {
+		if S%B == 0 {
+			return v
+		}
+		none := x.add(Expr{Op: OpConst, Type: t})
+		return x.sel(t, x.op(OpLess, ir.Pred, j, x.u(uint32(S))), v, none)
+	}
+
 	var prims []Prim
 	var t Operand
 	for round := range 8 {
 		s := uint32(28 - 4*round)
+		part := scratch(fmt.Sprintf("cnt%d.blocks", round), F)
 		cnt, cw := scratch(fmt.Sprintf("cnt%d", round), F), scratch(fmt.Sprintf("cnt%d.w", round), U)
+		// Each block's count at or above each candidate, then the blocks'
+		// counts summed: fifteen sums over the whole row would be fifteen
+		// workgroups' work, a device's few units reading the row while the
+		// rest wait.
 		var cx exprs
-		r, d, i := cx.coord(0), cx.coord(1), cx.coord(2)
+		r, d, b, u := cx.coord(0), cx.coord(1), cx.coord(2), cx.coord(3)
 		base := cx.u(0)
 		if round > 0 {
 			base = cx.at(1, []int{R}, r)
 		}
 		thr := cx.op(OpAdd, U, base, cx.op(OpShl, U, cx.op(OpAdd, U, d, cx.u(1)), cx.u(s)))
-		cx.sel(F, cx.op(OpLess, ir.Pred, keyAt(&cx, r, i), thr), cx.f(0), cx.f(1))
+		j, jc := blockAt(&cx, b, u)
+		inRow(&cx, j, F, cx.sel(F, cx.op(OpLess, ir.Pred, keyLoad(&cx, r, jc), thr), cx.f(0), cx.f(1)))
 		cin := []Operand{in}
 		if round > 0 {
 			cin = append(cin, t)
 		}
-		prims = append(prims, Prim{Kind: PrimReduce, Shape: []int{R, 15, S}, In: cin, Out: cnt, Combine: OpAdd, Type: F, Expr: cx.e},
+		var sx exprs
+		sx.at(0, []int{R, 15, nb}, sx.coord(0), sx.coord(1), sx.coord(2))
+		prims = append(prims, Prim{Kind: PrimReduce, Shape: []int{R, 15, nb, B}, In: cin, Out: part, Combine: OpAdd, Type: F, Expr: cx.e,
+			Facts: Facts{Extents: ext}},
+			Prim{Kind: PrimReduce, Shape: []int{R, 15, nb}, In: []Operand{part}, Out: cnt, Combine: OpAdd, Type: F, Expr: sx.e},
 			words(cnt, cw, 15))
 
 		next := scratch(fmt.Sprintf("t%d", round+1), U)
 		var ux exprs
-		r, j := ux.coord(0), ux.coord(1)
+		r, j = ux.coord(0), ux.coord(1)
 		prev := ux.u(0)
 		if round > 0 {
 			prev = ux.at(1, []int{R}, r)
@@ -122,22 +151,20 @@ func decomposeTopKSelect(c *Context, in, sel, val Operand, S, K int) []Prim {
 		t = next
 	}
 
-	// The keys above the threshold.
-	above := scratch("above", U)
-	var ax exprs
-	r, i := ax.coord(0), ax.coord(1)
-	ax.sel(U, ax.op(OpLess, ir.Pred, ax.at(1, []int{R}, r), keyAt(&ax, r, i)), ax.u(1), ax.u(0))
-	prims = append(prims, Prim{Kind: PrimReduce, Shape: []int{R, S}, In: []Operand{in, t}, Out: above, Combine: OpAdd, Type: U, Expr: ax.e})
-
 	// Each block's counts above and at the threshold, packed.
 	blk := scratch("blocks", U)
 	var bx exprs
 	r, b, u := bx.coord(0), bx.coord(1), bx.coord(2)
-	j := bx.op(OpAdd, U, bx.op(OpShl, U, b, bx.u(uint32(sh))), u)
-	jc := bx.op(OpMin, U, j, bx.u(uint32(S-1)))
-	bx.sel(U, bx.op(OpLess, ir.Pred, j, bx.u(uint32(S))), bx.countsAt(keyLoad(&bx, r, jc), bx.at(1, []int{R}, r)), bx.u(0))
+	j, jc := blockAt(&bx, b, u)
+	inRow(&bx, j, U, bx.countsAt(keyLoad(&bx, r, jc), bx.at(1, []int{R}, r)))
 	prims = append(prims, Prim{Kind: PrimReduce, Shape: []int{R, nb, B}, In: []Operand{in, t}, Out: blk, Combine: OpAdd, Type: U,
 		Expr: bx.e, Facts: Facts{Extents: ext}})
+
+	// The keys above the threshold: the blocks' counts above it summed.
+	above := scratch("above", U)
+	var ax exprs
+	ax.op(OpAnd, U, ax.at(0, []int{R, nb}, ax.coord(0), ax.coord(1)), ax.u(0xffff))
+	prims = append(prims, Prim{Kind: PrimReduce, Shape: []int{R, nb}, In: []Operand{blk}, Out: above, Combine: OpAdd, Type: U, Expr: ax.e})
 
 	// The counts before each block, above and at the threshold.
 	pre := [2]Operand{scratch("above.before", U), scratch("at.before", U)}
@@ -159,7 +186,7 @@ func decomposeTopKSelect(c *Context, in, sel, val Operand, S, K int) []Prim {
 	// words. A row whose blocks are whole reads no element past it.
 	wf, within := scratch("within.f", F), scratch("within", U)
 	var wx exprs
-	r, i, u = wx.coord(0), wx.coord(1), wx.coord(2)
+	r, i, u := wx.coord(0), wx.coord(1), wx.coord(2)
 	j = wx.op(OpAdd, U, wx.op(OpShl, U, wx.op(OpShr, U, i, wx.u(uint32(sh))), wx.u(uint32(sh))), u)
 	jc = j
 	if S%B != 0 {

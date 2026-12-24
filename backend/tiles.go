@@ -62,9 +62,21 @@ func LowersTile(d Device, s TileShape) (bool, string) {
 // each on its own 4 of k, so a tile multiplies at the unit's full rate only
 // where its k is a multiple of 16, and a k of 8 runs half the pairs on zeros.
 func TileQuadPairs(d Device) bool {
-	c, ok := d.(*cudaDev)
-	return ok && ptx.QuadPairTiles(c.d.Target)
+	c, ok := d.(ptxTargeted)
+	return ok && ptx.QuadPairTiles(c.ptxTarget())
 }
+
+// TileLdMatrix reports whether d loads the collective tiles' fragments from
+// staged views aligned to eight components with ldmatrix, which sm_75 and up
+// have (ptx.LdMatrixTiles).
+func TileLdMatrix(d Device) bool {
+	c, ok := d.(ptxTargeted)
+	return ok && ptx.LdMatrixTiles(c.ptxTarget())
+}
+
+// ptxTargeted is a device whose kernels ptx lowers, for the compute
+// capability it names.
+type ptxTargeted interface{ ptxTarget() string }
 
 // Fragment is the matrix instruction d runs alone, its lanes' fragments
 // laid as ir states them (ir.MMAVolta() where TileQuadPairs), else none.

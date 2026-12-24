@@ -572,7 +572,7 @@ func (g *devTier) freePages(sid uint64, kp *kvPool, l *kvLayerPool, count int) e
 		if err != nil {
 			g.fail("KV growth: " + err.Error())
 		}
-		if err != nil && !g.evictForRoom(sid, kp, l, count) && !(errors.Is(err, ErrKVCapacity) && g.evictForBytes(sid, kp, l, count)) {
+		if err != nil && (g.noHome || !g.evictForRoom(sid, kp, l, count) && !(errors.Is(err, ErrKVCapacity) && g.evictForBytes(sid, kp, l, count))) {
 			if !errors.Is(err, ErrKVCapacity) || g.asking || !g.streamForRoom(kp.pageBytes(l)*uint64(count-min(count, len(l.free)))) {
 				return err
 			}
@@ -659,6 +659,12 @@ func (g *devTier) growKVLayer(kp *kvPool, l *kvLayerPool, want int) error {
 // (growHold): compacting the other layers for it would give back the pages
 // growAhead just grew them.
 func (g *devTier) growKVLayerIn(kp *kvPool, l *kvLayerPool, want int, ahead bool) error {
+	return g.growKVLayerBy(kp, l, want, ahead, false)
+}
+
+// growKVLayerBy is growKVLayerIn; exact grows to want and no further, for a
+// growth that must leave the room past it to other layers (seqBack).
+func (g *devTier) growKVLayerBy(kp *kvPool, l *kvLayerPool, want int, ahead, exact bool) error {
 	limit := kp.maxPages(l)
 	if want > limit {
 		return fmt.Errorf("%w: %d page(s) wanted, the backend's buffer limit allows %d", ErrKVCapacity, want, limit)
@@ -676,9 +682,17 @@ func (g *devTier) growKVLayerIn(kp *kvPool, l *kvLayerPool, want int, ahead bool
 	// use and the promise's, with one spare. The budget past it is left to
 	// the batched scratches the admitted rows' steps run in, which a pool
 	// doubled into the whole card refused, padding every step to the widest.
+	// It still grows by a quarter of what the layer holds: a row generating
+	// past its promise beside a smaller one would otherwise grow the layer a
+	// page or two at a time, each growth a copy of the whole history, where a
+	// quarter copies each position four times over the generation and holds
+	// a quarter spare at most.
 	grow := l.n * 2
-	if g.kvPromise > 0 {
-		grow = min(grow, l.n-len(l.free)+(g.kvPromise+kp.p-1)/kp.p+1)
+	if exact {
+		grow = want
+	}
+	if g.kvPromise > 0 && !exact {
+		grow = min(grow, max(l.n-len(l.free)+(g.kvPromise+kp.p-1)/kp.p+1, l.n+(l.n+3)/4))
 	}
 	for _, n := range []int{g.shareOf(kp, l, want, min(max(grow, want, 2), limit)), want} {
 		if n < want {
@@ -739,7 +753,12 @@ func (g *devTier) growKVLayerIn(kp *kvPool, l *kvLayerPool, want int, ahead bool
 		}
 		return nil
 	}
-	return fmt.Errorf("%w: a layer's %d more page(s) need %d bytes: %v", ErrKVCapacity, want-l.n, pb*uint64(want-l.n), last)
+	held := "no page space"
+	if sp := g.space; sp != nil {
+		held = fmt.Sprintf("a page space of %d slot(s), %d bytes, still held (%d shrink(s), %d drop(s) so far)",
+			sp.slots(), sp.bytes(), g.SpaceShrinks, g.CachesDropped)
+	}
+	return fmt.Errorf("%w: a layer's %d more page(s) need %d bytes, %s: %v", ErrKVCapacity, want-l.n, pb*uint64(want-l.n), held, last)
 }
 
 // shareOf is the most pages up to grow that layer l takes where it needs

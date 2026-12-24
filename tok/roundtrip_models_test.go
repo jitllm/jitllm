@@ -65,11 +65,11 @@ func TestEveryVocabularyGivesTheBytesBack(t *testing.T) {
 		checked++
 		for _, in := range inputs {
 			got := v.Decode(v.Encode(in, false))
-			// A tokenizer whose normalizer is NFC gives the composed text
-			// back, as the reference does.
-			if v.nfc {
+			// A tokenizer whose normalizer rewrites the text gives the
+			// rewritten text back, as the reference does.
+			if v.norm != nil {
 				var n normText
-				n.normalize(in, 0, true)
+				n.run(in, 0, v.norm.ops)
 				in = string(n.out)
 			}
 			// SentencePiece's AddSpacePrefix puts a real space in front.

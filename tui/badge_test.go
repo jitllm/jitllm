@@ -2,14 +2,14 @@ package main
 
 import (
 	"context"
-	"github.com/jitllm/jitllm/internal/testbin"
 	"net"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jitllm/jitllm/internal/testbin"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/jitllm/jitllm/common/api"
@@ -130,13 +130,4 @@ func TestTheStatusBarFollowsAConnectedService(t *testing.T) {
 	if _, ok := r.env.e.(*engine.Remote); !ok {
 		t.Error("the app left the service")
 	}
-}
-
-// exeSuffix is the platform's executable suffix: go build -o names the file
-// as given, and Windows runs only one ending in .exe.
-func exeSuffix() string {
-	if runtime.GOOS == "windows" {
-		return ".exe"
-	}
-	return ""
 }

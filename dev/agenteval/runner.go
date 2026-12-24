@@ -312,18 +312,26 @@ func (e *env) start(args ...string) error {
 		return err
 	}
 	e.pid = cmd.Process.Pid
-	go cmd.Wait()
-	return e.waitHealthy()
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	return e.waitHealthy(exited)
 }
 
-func (e *env) waitHealthy() error {
-	for range 120 {
+// waitHealthy waits for the server to answer or exit. A loaded runner can take
+// minutes to start one, so the limit only catches a server that hangs.
+func (e *env) waitHealthy(exited <-chan error) error {
+	deadline := time.Now().Add(5 * time.Minute)
+	for time.Now().Before(deadline) {
 		if _, err := httpGet(e.url("/healthz")); err == nil {
 			return nil
 		}
-		time.Sleep(250 * time.Millisecond)
+		select {
+		case err := <-exited:
+			return fmt.Errorf("the server exited before it answered on 127.0.0.1:%s: %v (see .agenteval/server.log)", e.port, err)
+		case <-time.After(250 * time.Millisecond):
+		}
 	}
-	return fmt.Errorf("no server answered on 127.0.0.1:%s", e.port)
+	return fmt.Errorf("no server answered on 127.0.0.1:%s in 5 minutes", e.port)
 }
 
 func (e *env) url(path string) string { return "http://127.0.0.1:" + e.port + path }

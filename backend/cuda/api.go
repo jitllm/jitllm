@@ -55,6 +55,10 @@ type Device struct {
 	// l2 is CU_DEVICE_ATTRIBUTE_L2_CACHE_SIZE, bytes, 0 where the driver
 	// would not say.
 	l2 int
+	// clockKHz, memClockKHz and memBusBits are the clocks and the memory bus
+	// the driver states (ClockHz, MemoryClockHz, MemoryBusBits), 0 where it
+	// states none.
+	clockKHz, memClockKHz, memBusBits int
 	// mapHost is whether the device can address registered host memory
 	// (CU_DEVICE_ATTRIBUTE_CAN_MAP_HOST_MEMORY and HOST_REGISTER_SUPPORTED),
 	// and integrated whether its memory is the host's
@@ -76,6 +80,10 @@ const (
 	attrL2      = 38 // CU_DEVICE_ATTRIBUTE_L2_CACHE_SIZE
 	attrRegsSM  = 82 // CU_DEVICE_ATTRIBUTE_MAX_REGISTERS_PER_MULTIPROCESSOR
 	attrShmSM   = 81 // CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_MULTIPROCESSOR
+
+	attrClock    = 13 // CU_DEVICE_ATTRIBUTE_CLOCK_RATE, kHz
+	attrMemClock = 36 // CU_DEVICE_ATTRIBUTE_MEMORY_CLOCK_RATE, kHz
+	attrMemBus   = 37 // CU_DEVICE_ATTRIBUTE_GLOBAL_MEMORY_BUS_WIDTH, bits
 
 	attrIntegrated   = 18 // CU_DEVICE_ATTRIBUTE_INTEGRATED
 	attrCanMapHost   = 19 // CU_DEVICE_ATTRIBUTE_CAN_MAP_HOST_MEMORY
@@ -150,13 +158,14 @@ func (drv *Driver) openDevice(ord int) (*Device, error) {
 	}
 	d.name = drv.deviceName(d.dev, ord)
 	d.uuid, d.uuidOK = drv.deviceUUID(d.dev)
-	d.Target = "sm_86"
-	if drv.cuDeviceGetAttribute != nil {
-		var maj, min int32
-		if drv.cuDeviceGetAttribute(&maj, attrCCMajor, d.dev) == 0 &&
-			drv.cuDeviceGetAttribute(&min, attrCCMinor, d.dev) == 0 && maj > 0 {
-			d.Target = fmt.Sprintf("sm_%d%d", maj, min)
+	if err := drv.readTarget(d); err != nil {
+		// The context is already created, and Close cannot be used here: it
+		// unlocks the OS thread that OpenDevice's error path unlocks too.
+		if drv.cuCtxDestroy != nil {
+			drv.cuCtxDestroy(d.ctx)
 		}
+		d.ctx = 0
+		return nil, err
 	}
 	// Threads the card can hold resident, asked rather than guessed: the
 	// attention split (tier.accSplitFor) needs a target thread count, and it
@@ -187,12 +196,66 @@ func (drv *Driver) openDevice(ord int) (*Device, error) {
 		if drv.cuDeviceGetAttribute(&l2, attrL2, d.dev) == 0 && l2 > 0 {
 			d.l2 = int(l2)
 		}
+		// The clocks and the memory bus, which the memory's peak rate and
+		// the units' issue rate are documented as (Clock, MemoryClock,
+		// MemoryBusBits): read once, like everything else here.
+		var clk, mclk, bus int32
+		if drv.cuDeviceGetAttribute(&clk, attrClock, d.dev) == 0 && clk > 0 {
+			d.clockKHz = int(clk)
+		}
+		if drv.cuDeviceGetAttribute(&mclk, attrMemClock, d.dev) == 0 && mclk > 0 {
+			d.memClockKHz = int(mclk)
+		}
+		if drv.cuDeviceGetAttribute(&bus, attrMemBus, d.dev) == 0 && bus > 0 {
+			d.memBusBits = int(bus)
+		}
 		var mapHost, reg, integ int32
 		d.mapHost = drv.cuDeviceGetAttribute(&mapHost, attrCanMapHost, d.dev) == 0 && mapHost != 0 &&
 			drv.cuDeviceGetAttribute(&reg, attrHostRegister, d.dev) == 0 && reg != 0
 		d.integrated = drv.cuDeviceGetAttribute(&integ, attrIntegrated, d.dev) == 0 && integ != 0
 	}
 	return d, nil
+}
+
+// readTarget reads this device's compute capability
+// (CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR and _MINOR, cuDeviceGetAttribute
+// in the CUDA Driver API) into Target.
+//
+// It is the one attribute here with no default. Target is the PTX .target of
+// every kernel this card compiles, the input to the matrix-instruction choice
+// (ptx.QuadPairTiles) and the device's Arch(): a substituted architecture hands
+// a Volta card Ampere matrix forms and PTX its driver refuses, and hides a newer
+// card's own forms behind a target ptxas silently accepts. So an unreadable
+// capability is a refusal naming the attribute, never a guess -- and never the
+// card's NAME, which is not a capability and which two different cards share.
+func (drv *Driver) readTarget(d *Device) error {
+	if drv.cuDeviceGetAttribute == nil {
+		return fmt.Errorf("cuda: device %d (%s): this driver has no cuDeviceGetAttribute, so its "+
+			"compute capability cannot be read and there is no architecture to emit PTX for",
+			d.ord, d.name)
+	}
+	var maj, min int32
+	for _, a := range [2]struct {
+		name string
+		attr int32
+		out  *int32
+	}{
+		{"CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR", attrCCMajor, &maj},
+		{"CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR", attrCCMinor, &min},
+	} {
+		if r := drv.cuDeviceGetAttribute(a.out, a.attr, d.dev); r != 0 {
+			return fmt.Errorf("cuda: device %d (%s): cuDeviceGetAttribute(%s): %s; that is the PTX "+
+				"target every kernel on this card is emitted for, and nothing may stand in for it",
+				d.ord, d.name, a.name, drv.errStr(r))
+		}
+	}
+	if maj <= 0 {
+		return fmt.Errorf("cuda: device %d (%s): cuDeviceGetAttribute states "+
+			"CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR = %d, which names no architecture to "+
+			"emit PTX for", d.ord, d.name, maj)
+	}
+	d.Target = fmt.Sprintf("sm_%d%d", maj, min)
+	return nil
 }
 
 // NUMANode is the host memory node the card's link hangs off, from its PCI
@@ -246,6 +309,20 @@ func (d *Device) ThreadRegisters() int { return d.threadRegs }
 // 255 on every compute capability from 3.5, as the CUDA C++ Programming
 // Guide's technical specifications state it.
 func (d *Device) MostThreadRegisters() int { return 255 }
+
+// ClockHz is the clock its multiprocessors issue at
+// (CU_DEVICE_ATTRIBUTE_CLOCK_RATE, which the driver reports in kHz as the
+// boost clock), 0 where the driver would not say.
+func (d *Device) ClockHz() float64 { return float64(d.clockKHz) * 1e3 }
+
+// MemoryClockHz is its memory's clock (CU_DEVICE_ATTRIBUTE_MEMORY_CLOCK_RATE,
+// in kHz), and MemoryBusBits the bits its memory bus carries at once
+// (CU_DEVICE_ATTRIBUTE_GLOBAL_MEMORY_BUS_WIDTH); both 0 where the driver
+// would not say. The peak rate documented of the two is the clock over the
+// bus twice, the two transfers a clock DDR and HBM both make -- what the
+// toolkit's deviceQuery sample prints as the memory bandwidth.
+func (d *Device) MemoryClockHz() float64 { return float64(d.memClockKHz) * 1e3 }
+func (d *Device) MemoryBusBits() int     { return d.memBusBits }
 
 // L2Bytes is the bytes its L2 cache holds, 0 where the driver would not say.
 func (d *Device) L2Bytes() int { return d.l2 }
@@ -460,22 +537,33 @@ func (d *Device) ImportAlign() int {
 // bytes: across the link on a discrete card, in place on an integrated one.
 // The caller owns the memory and must keep it alive past Free.
 func (d *Device) Import(p unsafe.Pointer, n int) (*Buffer, error) {
-	a := d.ImportAlign()
-	if a == 0 {
-		return nil, fmt.Errorf("cuda: device #%d cannot map host memory", d.ord)
-	}
-	if n <= 0 || uintptr(p)%uintptr(a) != 0 || n%a != 0 {
-		return nil, fmt.Errorf("cuda: importing %d bytes at %p: both must be %d-aligned", n, p, a)
-	}
-	if err := d.drv.call(d.drv.cuMemHostRegister(p, uint64(n), 1|2), "cuMemHostRegister"); err != nil {
-		return nil, err
-	}
-	b := &Buffer{drv: d.drv, n: uint64(n), host: p}
-	if err := d.drv.call(d.drv.cuMemHostGetDevicePointer(&b.p, p, 0), "cuMemHostGetDevicePointer"); err != nil {
-		d.drv.cuMemHostUnregister(p)
+	b := &Buffer{}
+	if err := d.ImportInto(b, p, n); err != nil {
 		return nil, err
 	}
 	return b, nil
+}
+
+// ImportInto is Import into a buffer the caller keeps, so a caller that
+// registers host memory over and over reuses its buffers.
+func (d *Device) ImportInto(b *Buffer, p unsafe.Pointer, n int) error {
+	a := d.ImportAlign()
+	if a == 0 {
+		return fmt.Errorf("cuda: device #%d cannot map host memory", d.ord)
+	}
+	if n <= 0 || uintptr(p)%uintptr(a) != 0 || n%a != 0 {
+		return fmt.Errorf("cuda: importing %d bytes at %p: both must be %d-aligned", n, p, a)
+	}
+	if err := d.drv.call(d.drv.cuMemHostRegister(p, uint64(n), 1|2), "cuMemHostRegister"); err != nil {
+		return err
+	}
+	*b = Buffer{drv: d.drv, n: uint64(n), host: p}
+	if err := d.drv.call(d.drv.cuMemHostGetDevicePointer(&b.p, p, 0), "cuMemHostGetDevicePointer"); err != nil {
+		d.drv.cuMemHostUnregister(p)
+		*b = Buffer{}
+		return err
+	}
+	return nil
 }
 
 func (d *Device) Alloc(n int) (*Buffer, error) {

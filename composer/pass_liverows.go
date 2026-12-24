@@ -18,7 +18,7 @@ func (p LiveRows) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 		if k.Rows == 0 || k.Clamp != 0 || k.Work || len(k.Space) == 0 || k.Space[0] == 0 {
 			return nil, false, nil
 		}
-		m := k.clone()
+		m := k
 		E := m.Elements()
 		inner := E / m.Space[0]
 		live := m.bin(OpMin, ir.U32, m.bin(OpMul, ir.U32, m.Rows-1, m.u32(inner)), m.u32(E))
@@ -52,13 +52,18 @@ func (p CallRows) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 		if k.Capacity == 0 || k.RowsHeld || len(k.Space) == 0 || k.Space[0] == 0 {
 			return nil, false, nil
 		}
-		m := k.clone()
+		m := k
 		m.RowsHeld = true
 		if m.Work && len(m.Space) > 1 || !m.Work && combines(m) {
 			if m.boundsSurplusHistory() {
 				o, _ := m.history()
 				return nil, false, fmt.Errorf("jit: %s is refused: it combines across threads and binds %s, which a row past the call's would address",
 					m.Name, o.Name)
+			}
+			// A split's partitions number slowest: each partition's
+			// workgroups are the call's rows'.
+			if last := len(m.Space) - 1; m.Work && len(m.Parts.Count) > 0 && last > 0 {
+				m.Clamp = m.liveElements(m.Space[:last], m.Capacity, m.RowsPer) + 1
 			}
 			return []*Kernel{m}, true, nil
 		}

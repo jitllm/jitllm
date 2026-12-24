@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
 )
@@ -123,13 +124,12 @@ func miniCPMVPicture(t *testing.T, m *model.Model, name, path string, vitBound, 
 	if b := img.Bounds(); b.Dx() != g.W || b.Dy() != g.H {
 		t.Fatalf("a %dx%d picture, the golden's %dx%d", b.Dx(), b.Dy(), g.W, g.H)
 	}
-	tg := m.Tower
+	tg := pixelGraphs(m)
 	_, n := squareOf(t, tg, g.W, g.H, 0)
 	if n != len(g.Pieces) {
 		t.Fatalf("%d pieces, the processor cut %d", n, len(g.Pieces))
 	}
-	v := m.Container.Vision()
-	E, D := int(v.NEmbd), int(v.ProjDim)
+	E, D := int(embdOf(m, jlm.ReadsPixels)), int(outOf(m, jlm.ReadsPixels))
 	s := testInstance(t, m, 64, WithKVF16(false))
 	defer s.Close()
 	for i, gp := range g.Pieces {
@@ -155,20 +155,34 @@ func miniCPMVPicture(t *testing.T, m *model.Model, name, path string, vitBound, 
 		}
 	}
 
-	// The tower alone: the head its post-LayerNorm.
-	rec := v.Tower
-	full := rec.Head
-	rec.Head = jlm.Program{NIn: 1, Out: 1, Ops: []jlm.TowerOp{full.Ops[0]}}
-	vt, err := m.BuildTowerGraphs()
-	rec.Head = full
+	// The tower alone: the head its post-LayerNorm. The head the engine runs
+	// is the STORED graph where the container carries one, so a head cut back
+	// to one op has to put the program back in its place -- a container
+	// carrying a seventeen-op graph beside a one-op program states two
+	// different heads, which the engine refuses rather than picks between.
+	// What a picture's rows are is STATED beside the head, so a head cut back
+	// to one op states the rows of THAT head: a shape describing the markers
+	// and the fixed count of a resampler the run no longer reaches shifts
+	// every piece after the first.
+	rec, gsOf := statedOf(m, jlm.ReadsPixels), tableOf(m, jlm.ReadsPixels)
+	stored, shape := gsOf.Head(), rec.Shape
+	gsOf.SetHead(cutHead(t, stored, 1))
+	// What a picture's rows are is STATED beside the head, so a head cut back
+	// to one op states the rows of THAT head: a shape describing the markers
+	// and the fixed count of a resampler the run no longer reaches shifts
+	// every piece after the first.
+	rec.Shape = &jlm.RowShape{Patch: shape.Patch, Merge: shape.Merge, Window: shape.Window}
+	vt, err := m.BuildRun(jlm.ReadsPixels, 0)
+	gsOf.SetHead(stored)
+	rec.Shape = shape
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.Tower = vt
+	pixelSeg(m).Graphs = vt
 	vs := testInstance(t, m, 64, WithKVF16(false))
-	vrows, err := vs.EncodePicture(img)
+	vrows, err := testEncodePicture(vs, img)
 	vs.Close()
-	m.Tower = tg
+	pixelSeg(m).Graphs = tg
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +204,7 @@ func miniCPMVPicture(t *testing.T, m *model.Model, name, path string, vitBound, 
 	encode := func() (pieces [][]float32, worstMark float64) {
 		ps := testInstance(t, m, 64, WithKVF16(false))
 		defer ps.Close()
-		rows, err := ps.EncodePicture(img)
+		rows, err := testEncodePicture(ps, img)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -247,9 +261,10 @@ func miniCPMVPicture(t *testing.T, m *model.Model, name, path string, vitBound, 
 	// barely show (the keys' 2-D position moves them from 6.2e-3 to 7.1e-3)
 	// stands five times past it. A violation is held past three times the
 	// clean reading.
-	last := len(rec.Head.Ops) - 1
-	if rec.Head.Ops[last].Code != jlm.TOpMarkRow {
-		t.Fatalf("the head ends in op %d, not its marker rows", rec.Head.Ops[last].Code)
+	kinds := storedHeadKinds(t, gsOf.Head())
+	last := len(kinds) - 1
+	if kinds[last] != "gather_rows" {
+		t.Fatalf("the head ends in %s, not its marker rows", kinds[last])
 	}
 	resample := func() float64 {
 		worst := 0.0
@@ -274,26 +289,61 @@ func miniCPMVPicture(t *testing.T, m *model.Model, name, path string, vitBound, 
 	// through the whole tower, the resampler's through the resampler alone.
 	for _, f := range []struct {
 		name  string
-		edit  func(r *jlm.Tower) func()
+		edit  func(g2 *jlm.BlockGraphs) func()
 		alone bool
 	}{
-		{"positions unbucketed", func(r *jlm.Tower) func() {
-			op := r.Entry.Ops[2]
-			r.Entry.Ops[2] = jlm.TowerOp{Code: jlm.TOpPosTable, Bind: op.Bind}
-			return func() { r.Entry.Ops[2] = op }
+		{"positions unbucketed", func(g2 *jlm.BlockGraphs) func() {
+			return storedEdit(t, g2.Entry, g2.SetEntry, func(g *graph.Graph) int {
+				n := 0
+				for i := range g.Ops {
+					// The bucketing is the entry's one step that reads no
+					// value: it gathers the table at its own cell.
+					if o := &g.Ops[i]; o.Kind == graph.OpGatherRows && len(o.In) == 0 {
+						o.Kind, o.Attr = graph.OpEmbed, graph.Attrs{Positional: true}
+						n++
+					}
+				}
+				return n
+			})
 		}, false},
-		{"keys without their position", func(r *jlm.Tower) func() {
-			in := r.Head.Ops[5].In
-			r.Head.Ops[5].In = []uint16{3}
-			return func() { r.Head.Ops[5].In = in }
+		{"keys without their position", func(g2 *jlm.BlockGraphs) func() {
+			// The keys read the rows the positions were added to; without it
+			// they read the rows before that add.
+			return storedEdit(t, g2.Head, g2.SetHead, func(g *graph.Graph) int {
+				for i := range g.Ops {
+					if o := &g.Ops[i]; o.Kind == graph.OpAdd && len(o.In) == 2 {
+						for j := range g.Ops {
+							if p := &g.Ops[j]; p.Kind == graph.OpMatVec && len(p.In) == 1 && p.In[0] == o.Out[0] {
+								p.In[0] = o.In[0]
+								return 1
+							}
+						}
+					}
+				}
+				return 0
+			})
 		}, true},
-		{"queries without their LayerNorm", func(r *jlm.Tower) func() {
-			in := r.Head.Ops[9].In
-			r.Head.Ops[9].In = []uint16{8}
-			return func() { r.Head.Ops[9].In = in }
+		{"queries without their LayerNorm", func(g2 *jlm.BlockGraphs) func() {
+			// The query matrix reads the normed table rows; without the norm
+			// it reads the table itself.
+			return storedEdit(t, g2.Head, g2.SetHead, func(g *graph.Graph) int {
+				for i := len(g.Ops) - 1; i >= 0; i-- {
+					o := &g.Ops[i]
+					if o.Kind != graph.OpLayerNorm {
+						continue
+					}
+					for j := range g.Ops {
+						if p := &g.Ops[j]; p.Kind == graph.OpMatVec && len(p.In) == 1 && p.In[0] == o.Out[0] {
+							p.In[0] = o.In[0]
+							return 1
+						}
+					}
+				}
+				return 0
+			})
 		}, true},
 	} {
-		undo := f.edit(rec)
+		undo := f.edit(gsOf)
 		if f.alone {
 			nb := resample()
 			undo()
@@ -303,14 +353,14 @@ func miniCPMVPicture(t *testing.T, m *model.Model, name, path string, vitBound, 
 			}
 			continue
 		}
-		bad, err := m.BuildTowerGraphs()
+		bad, err := m.BuildRun(jlm.ReadsPixels, 0)
 		undo()
 		if err != nil {
 			t.Fatalf("%s: %v", f.name, err)
 		}
-		m.Tower = bad
+		pixelSeg(m).Graphs = bad
 		bp, _ := encode()
-		m.Tower = tg
+		pixelSeg(m).Graphs = tg
 		nb := reading(bp)
 		t.Logf("violation (%s): NMSE %.3e", f.name, nb)
 		if !(nb > 10*embBound) {
@@ -357,7 +407,7 @@ func TestMiniCPMVPicturesAreNumbered(t *testing.T) {
 		}
 	}
 	t.Logf("two pictures, each after its number's ids")
-	span := &m.Container.Vision().Tower.Span
+	span := &statedOf(m, jlm.ReadsPixels).Span
 	ib, ia := span.IndexBefore, span.IndexAfter
 	span.IndexBefore, span.IndexAfter = "", ""
 	bad := before()
@@ -368,4 +418,37 @@ func TestMiniCPMVPicturesAreNumbered(t *testing.T) {
 			t.Fatal("VIOLATION: a span stating no index text still numbers its pictures")
 		}
 	}
+}
+
+// cutHead is a stored head cut to its first n ops, as a gate that runs the
+// tower without its projector needs it.
+func cutHead(t *testing.T, stored string, n int) string {
+	t.Helper()
+	g, err := graph.DecodeUnverified([]byte(stored), -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cut, _, err := graph.Cut(g, graph.Region{Lo: 0, Hi: n})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := graph.Encode(cut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+// storedHeadKinds is the ops a stored head holds, by name.
+func storedHeadKinds(t *testing.T, stored string) []string {
+	t.Helper()
+	g, err := graph.DecodeUnverified([]byte(stored), -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := make([]string, len(g.Ops))
+	for i := range g.Ops {
+		out[i] = g.Ops[i].Kind.String()
+	}
+	return out
 }

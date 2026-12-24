@@ -122,12 +122,8 @@ func gridRowsRun(cpuOn cpuArm, codes []Code, g *graph.Graph, stepRows int, x []f
 func Misrowed(r *Registry, kind graph.OpKind, rows int) *Registry {
 	v := *r
 	v.cache = newFormCache()
-	v.Decompositions = map[graph.OpKind]Decomposition{}
-	for k, d := range r.Decompositions {
-		v.Decompositions[k] = d
-	}
-	d := r.Decompositions[kind]
-	v.Decompositions[kind] = func(o graph.Op, c *Context) ([]Prim, error) {
+	d := r.Decomposition(kind)
+	v.SetDecomposition(kind, func(o graph.Op, c *Context) ([]Prim, error) {
 		cc := *c
 		cc.Step.Rows = rows
 		g := *c.Graph
@@ -137,7 +133,7 @@ func Misrowed(r *Registry, kind graph.OpKind, rows int) *Registry {
 		}
 		cc.Graph = &g
 		return d(o, &cc)
-	}
+	})
 	return &v
 }
 

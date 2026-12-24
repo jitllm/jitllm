@@ -248,7 +248,7 @@ func TestAKeptModelIsNeverAVictim(t *testing.T) {
 		if instBlocks(dec) == 0 {
 			t.Fatalf("the decision model placed no block on the card")
 		}
-		if v := e.idleVictim(b); v != dec {
+		if v := e.idleVictim(b, false, nil); v != dec {
 			t.Fatalf("the unkept decision model is not b's idle victim (%v): the gate sees nothing", v)
 		}
 		if err := e.SetKeep("dec", true); err != nil {
@@ -257,15 +257,17 @@ func TestAKeptModelIsNeverAVictim(t *testing.T) {
 		if !dec.Keep() {
 			t.Fatalf("Keep does not report the decision model kept")
 		}
-		if v := e.idleVictim(b); v != nil {
+		if v := e.idleVictim(b, false, nil); v != nil {
 			t.Fatalf("the kept decision model is still a victim: %s", v.id)
 		}
 	})
 }
 
 // TestDevicesCarryTheirCostProfile: the CPU's entry names the CPU's model
-// and every device carries the profile the hardware table prices it with,
-// the card's among them, over the wire and from a model running on them.
+// and every device carries the profile it is priced with -- the table's
+// measurement of the hardware it states, or the derivation from what it
+// states (tune.Store.Card) -- the card's among them, over the wire and from
+// a model running on them.
 //
 // VIOLATION SIGNATURE. A CPU entry named for the platform ("linux/amd64
 // host, ...") is not the name the table keys on, and its profile is missing.

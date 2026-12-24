@@ -73,9 +73,9 @@ func decomposeAttend(o graph.Op, c *Context) ([]Prim, error) {
 	}
 	g.biasBy(c, bias, a.Extent)
 	if sel >= 0 {
-		// A block selection: the positions each kv group's mask keeps, over
+		// A block selection: the blocks each kv group's verdict keeps, over
 		// the whole history where it is read in passes.
-		m, p := maskOf(c, sel), c.producer(sel)
+		m, p := keptOf(c, sel), c.producer(sel)
 		if p == nil || p.Kind != graph.OpSelect || a.NHead%p.Attr.NKVHead != 0 || a.Window != 0 || a.Bidir {
 			return nil, fmt.Errorf("an attention of %d heads, window %d, over a selection that is not its own history's", a.NHead, a.Window)
 		}
@@ -83,7 +83,7 @@ func decomposeAttend(o graph.Op, c *Context) ([]Prim, error) {
 		if err != nil {
 			return nil, err
 		}
-		g.Mask, g.MaskGroups, g.MaskKeys = &m, p.Attr.NKVHead, w
+		g.Mask, g.MaskGroups, g.MaskKeys, g.MaskSpan = &m, p.Attr.NKVHead, w, p.Attr.Span
 	}
 	return attend(o, c, c.value(o.In[0]), c.value(o.Out[0]), g), nil
 }
@@ -149,8 +149,8 @@ func attendBoth(o graph.Op, c *Context, kw int, selIn, bias graph.ValueID) ([]Pr
 		if err != nil {
 			return nil, err
 		}
-		m := maskOf(c, selIn)
-		ents.Mask, ents.MaskGroups, ents.MaskKeys = &m, sel.Attr.NKVHead, w
+		m := keptOf(c, selIn)
+		ents.Mask, ents.MaskGroups, ents.MaskKeys, ents.MaskSpan = &m, sel.Attr.NKVHead, w, sel.Attr.Span
 	}
 	q, out := c.value(o.In[0]), c.value(o.Out[0])
 	ea := a
@@ -193,14 +193,16 @@ func attendBoth(o graph.Op, c *Context, kw int, selIn, bias graph.ValueID) ([]Pr
 type attendGeom struct {
 	D, KW        int
 	Keys, Values Operand
-	// Mask, where set, is a selection's keep mask, the attention's second
-	// input, MaskGroups groups of the query heads each a row of it: a
-	// position it does not keep scores as the least float.
+	// Mask, where set, is a selection's keep verdict, the attention's
+	// second input, MaskGroups groups of the query heads each a row of it:
+	// a position whose block it does not keep scores as the least float.
 	Mask       *Operand
 	MaskGroups int
-	// MaskKeys is the positions a row of the mask spans: the whole history,
-	// which a form over passes reads at each key's own position.
-	MaskKeys int
+	// MaskKeys is the positions a row of the verdict spans (the whole
+	// history, read at each key's own position) and MaskSpan the positions
+	// one of its elements stands for, so a row of it is MaskKeys/MaskSpan
+	// elements and not one an attended position.
+	MaskKeys, MaskSpan int
 	// ValuePool is how the values' pool lays out a page, KeyPool the keys',
 	// Slots a page's slots in either (History.slots) and Pages the page
 	// table they are read through.
@@ -311,16 +313,20 @@ func attendPartial(o graph.Op, a graph.Attrs, c *Context, q, out Operand, g atte
 		score = sx.op(OpMul, F, sx.f(c), sx.op(OpSub, F, sx.f(1), sx.op(OpDiv, F, sx.f(2), sx.op(OpAdd, F, e, sx.f(1)))))
 	}
 	if g.Mask != nil {
-		G := max(1, g.MaskGroups)
+		G, S := max(1, g.MaskGroups), max(1, g.MaskSpan)
+		NB := (g.MaskKeys + S - 1) / S
 		grp := sx.op(OpDiv, U, sx.coord(1), sx.u(uint32(H/G)))
-		// The mask's first read shapes its buffer: one read, the form's.
-		var keep int
-		if c.History.Passes {
-			keep = sx.at(3, []int{R, G, g.MaskKeys}, sx.coord(0), grp, sx.op(OpMin, U, spos, sx.u(uint32(g.MaskKeys-1))))
-		} else {
-			keep = sx.at(3, []int{R, G, C}, sx.coord(0), grp, sx.coord(2))
+		// The verdict's first read shapes its buffer: one read, the form's.
+		// It is read at the key's own position, as the selection writes it,
+		// so a pass and a whole history read the same element. A block past
+		// the row's end is never written, and the valid select below
+		// discards every score read there.
+		blk := spos
+		if S > 1 {
+			blk = sx.op(OpDiv, U, spos, sx.u(uint32(S)))
 		}
-		score = sx.sel(F, sx.op(OpLess, ir.Pred, sx.f(0.5), keep), score, sx.f(minus))
+		keep := sx.at(3, []int{R, G, NB}, sx.coord(0), grp, sx.op(OpMin, U, blk, sx.u(uint32(NB-1))))
+		score = sx.sel(F, sx.op(OpLess, ir.Pred, sx.u(0), keep), score, sx.f(minus))
 	}
 	sx.sel(F, valid, score, sx.f(minus))
 
@@ -481,14 +487,6 @@ type history struct {
 	call, rows int
 }
 
-// shared is hs as the history every row of a step of one sequence reads,
-// its descriptor the call's last row's, the call's rows input call of a step
-// of rows rows (0 for none: the first row's).
-func (hs history) shared(call, rows int) history {
-	hs.one, hs.call, hs.rows = true, call, rows
-	return hs
-}
-
 // row is word w of the row's descriptor.
 func (hs history) row(x *exprs, w int) int {
 	U := ir.U32
@@ -602,8 +600,11 @@ func (c *Context) producer(v graph.ValueID) *graph.Op {
 	return nil
 }
 
-// maskOf is the keep mask value sel names, which an attention reads: one a
-// row and attended position, 1 kept and 0 not.
-func maskOf(c *Context, sel graph.ValueID) Operand {
-	return Operand{Kind: OperandScratch, Name: c.value(sel).Name + ".mask"}
+// keptOf is the keep verdict the value sel names, which an attention
+// reads: one a row, kv group and block of the selection's span, 1 kept and
+// 0 not. No buffer of one element an attended position is formed from it;
+// at a 1,048,576 context a 512-row prompt bound 2 GiB for one
+// (TestPromptScratchFollowsTheLiveHistory).
+func keptOf(c *Context, sel graph.ValueID) Operand {
+	return Operand{Kind: OperandScratch, Name: c.value(sel).Name + ".kept", Elem: ir.U32}
 }

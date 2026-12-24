@@ -25,7 +25,17 @@ import (
 //
 // Uploads into ids a pass is still reading would race it, so a pass that
 // uploads waits for the one before (Session.Sync). The pass width is every id
-// the layers have free, so a pool with room streams in few passes.
+// the layers have free, so a pool with room streams in few passes, and a pool
+// with none reserves a few against a deep prefix rather than streaming it a
+// page a pass (streamReserve). The resident history takes no id, and goes in
+// passes of the form's width.
+//
+// Every pass reads its descriptors from a buffer of the scratch's, made with
+// the scratch (initPagedScratch) and never at a call: a card full when its
+// history went home has no room for them then. A call with more passes than
+// buffers points them through the buffers in turn (pagedStream.point): a
+// host write into a buffer a launch in flight reads races it, so a pass
+// whose buffer holds another's waits first, as an upload does.
 //
 // A streamed call re-uploads its whole evicted prefix every call (a decode
 // token, a prompt chunk). That is the ceiling of streaming from the host; a
@@ -43,10 +53,14 @@ type pagedStream struct {
 	// passes is how many: first a pass a run of at most w of one sequence's
 	// evicted pages (up), then the resident history w pages at a time.
 	passes, w int
-	up        []streamUp
-	desc      [2][]backend.Buf
+	// evPasses is how many of the passes upload, the first ones.
+	evPasses int
+	up       []streamUp
+	desc     [2][]backend.Buf
 	// words is each set's descriptors, pass after pass, for desc.
 	words [2][]uint32
+	// holds is the pass whose descriptors each buffer of desc holds.
+	holds []int
 	ids   []uint32
 }
 
@@ -63,17 +77,64 @@ type streamSeq struct {
 // for k < 0 none -- a pass over the resident history from position p0.
 type streamUp struct{ k, p0, p1 int }
 
-// writes stages every pass's descriptors with the call's other writes.
+// writes stages each buffer's first pass's descriptors with the call's
+// other writes.
 func (st *pagedStream) writes(w func(backend.Buf, []byte)) {
 	for i, bufs := range st.desc {
 		if len(bufs) == 0 {
 			continue
 		}
-		n := len(st.words[i]) / len(bufs)
-		for j, b := range bufs {
-			w(b, u32view(st.words[i][j*n:(j+1)*n]))
+		n := len(st.words[i]) / st.passes
+		for b, j := range st.holds {
+			w(bufs[b], u32view(st.words[i][j*n:(j+1)*n]))
 		}
 	}
+}
+
+// slot is the buffer of desc pass j reads its descriptors from: its own
+// where there are buffers enough; else the resident passes keep their own,
+// which leave at least one to the passes that upload and wait anyway, and
+// those take the rest in turn; else every pass takes them in turn.
+func (st *pagedStream) slot(j int) int {
+	n := len(st.holds)
+	if st.passes <= n {
+		return j
+	}
+	if ev := n - (st.passes - st.evPasses); ev >= 1 {
+		if j < st.evPasses {
+			return j % ev
+		}
+		return ev + j - st.evPasses
+	}
+	return j % n
+}
+
+// point readies pass j's descriptors in its buffer: one holding another
+// pass's is written again, after the launches in flight that read it
+// (synced: the pass waited already). Callers hold g.mu, inside the
+// submission's session.
+func (st *pagedStream) point(s backend.Session, j int, synced bool) error {
+	b := st.slot(j)
+	if st.holds[b] == j {
+		return nil
+	}
+	if !synced {
+		if err := s.Sync(); err != nil {
+			return err
+		}
+	}
+	for i, bufs := range st.desc {
+		if len(bufs) == 0 {
+			continue
+		}
+		n := len(st.words[i]) / st.passes
+		if err := s.WriteAt(bufs[b], 0, u32view(st.words[i][j*n:(j+1)*n])); err != nil {
+			return err
+		}
+	}
+	st.holds[b] = j
+	st.g.KVStreamDescWrites++
+	return nil
 }
 
 // pagedStreamPrep readies the call's streaming, or leaves pg.st nil when no
@@ -82,9 +143,9 @@ func (st *pagedStream) writes(w func(backend.Buf, []byte)) {
 // other row attending nothing in it -- through the same free ids, one pass
 // after another; then the resident history goes in passes reaching the
 // furthest live row, each row's keys clipped past its sequence's evicted
-// prefix. Callers hold g.mu, outside any submission; it allocates.
+// prefix. It allocates nothing: the passes' descriptor buffers are the
+// scratch's (initPagedScratch). Callers hold g.mu, outside any submission.
 func (g *devTier) pagedStreamPrep(sid uint64, bs *blockScratch, rows []pagedRow) error {
-	defer g.scratchWin().close() // the scratch's own buffers (scratch.go)
 	pg := bs.pkv
 	pg.st = nil
 	kp := g.kvPages()
@@ -143,13 +204,22 @@ func (g *devTier) pagedStreamPrep(sid uint64, bs *blockScratch, rows []pagedRow)
 	if w < 1 {
 		return fmt.Errorf("%w: no free page to stream %d evicted page(s) through", ErrKVCapacity, e)
 	}
-	keys := w * kp.p
+	// What this call's streaming cost, for a run to read (deviceStats): the
+	// width it got and the passes the deepest prefix took at it.
+	if g.KVStreamWidth == 0 || w < g.KVStreamWidth {
+		g.KVStreamWidth = w
+	}
+	g.KVStreamDeepest = max(g.KVStreamDeepest, (e+w-1)/w)
+	// The resident passes go at the form's width: they upload nothing, so
+	// the free ids bound only the passes that do.
+	keys := max(g.stagedPassKeys(bs), w*kp.p)
 	up := st.up[:0]
 	for k, q := range seqs {
 		for p0 := 0; p0 < q.evicted; p0 += w {
 			up = append(up, streamUp{k: k, p0: p0, p1: min(p0+w, q.evicted)})
 		}
 	}
+	st.evPasses = len(up)
 	// The resident passes start at the lowest position a row reads past its
 	// sequence's evicted prefix.
 	lo0 := far + 1
@@ -165,17 +235,26 @@ func (g *devTier) pagedStreamPrep(sid uint64, bs *blockScratch, rows []pagedRow)
 	if len(seqs) > 1 {
 		g.KVStreamJoint++
 	}
+	held := st.passes
+	for i, src := range [2][]uint32{pg.desc, pg.descW} {
+		if len(src) > 0 {
+			held = min(held, len(pg.streamDesc[i]))
+		}
+	}
+	if held == 0 {
+		return fmt.Errorf("the scratch of %d rows holds no buffer for a pass's descriptors", bs.rows)
+	}
+	st.holds = st.holds[:0]
+	for range held {
+		st.holds = append(st.holds, -1)
+	}
+	for j := st.passes - 1; j >= 0; j-- {
+		st.holds[st.slot(j)] = j
+	}
 	for i, src := range [2][]uint32{pg.desc, pg.descW} {
 		st.desc[i], st.words[i] = nil, nil
 		if len(src) == 0 {
 			continue
-		}
-		for len(pg.streamDesc[i]) < st.passes {
-			b, err := g.alloc(len(src) * 4)
-			if err != nil {
-				return err
-			}
-			pg.streamDesc[i] = append(pg.streamDesc[i], b)
 		}
 		all := slices.Grow(pg.streamD[i][:0], st.passes*len(src))[:st.passes*len(src)]
 		pg.streamD[i] = all
@@ -207,10 +286,19 @@ func (g *devTier) pagedStreamPrep(sid uint64, bs *blockScratch, rows []pagedRow)
 				d[o+composer.RowStart], d[o+composer.RowEnd] = s, e
 			}
 		}
-		st.desc[i], st.words[i] = pg.streamDesc[i][:st.passes], all
+		st.desc[i], st.words[i] = pg.streamDesc[i][:held], all
 	}
 	pg.st = st
 	return nil
+}
+
+// streamDescs is how many descriptor buffers bs's paged set holds for its
+// passes over evicted history: as many as a call over its whole context
+// makes at the form's width -- its resident passes, one more where the first
+// is not aligned to them, and one over the pages at home. p is the pool's
+// page.
+func (g *devTier) streamDescs(bs *blockScratch, p int) int {
+	return (max(bs.p.MaxSeq, 1)-1)/g.passWidth(bs, p) + 2
 }
 
 // devStagedPlane is the plane Config.StagedPassKeys' default is sized to:
@@ -231,11 +319,16 @@ func (g *devTier) stagedPassKeys(bs *blockScratch) int {
 	if kp == nil || kp.p <= 0 {
 		return 0
 	}
+	return g.passWidth(bs, kp.p)
+}
+
+// passWidth is stagedPassKeys at a page of p positions.
+func (g *devTier) passWidth(bs *blockScratch, p int) int {
 	n := g.StagedPassKeys
 	if n <= 0 {
 		n = devStagedPlane / 4 / max(bs.rows*bs.p.NHead, 1)
 	}
-	return max(n/kp.p, 1) * kp.p
+	return max(n/p, 1) * p
 }
 
 // passKeys is the key bound of bs's form over passes, as of a history of
@@ -257,7 +350,10 @@ func (bs *blockScratch) inPasses(l *layer) bool {
 
 // runBufs is bs's running partial's buffers for block li's form over
 // passes, grown to its rows' heads: the zeros the first pass folds into,
-// then the folds' two sides. Callers hold g.mu, outside any submission.
+// then the folds' two sides. The placement makes them (streamServed), so a
+// block the budget has no room for them beside is declined for room, a
+// partRoomError, rather than meeting the refusal at a call over evicted
+// history. Callers hold g.mu, outside any submission.
 func (g *devTier) runBufs(bs *blockScratch, l *layer, li int) ([]backend.Buf, error) {
 	pg, n := bs.pkv, 0
 	if l.graph == nil {
@@ -288,7 +384,7 @@ func (g *devTier) runBufs(bs *blockScratch, l *layer, li int) ([]backend.Buf, er
 	for i := range pg.run {
 		b, err := g.alloc(n * 4)
 		if err != nil {
-			return nil, err
+			return nil, partRoomError{uint64(len(pg.run)) * g.footprint(n*4)}
 		}
 		pg.run[i] = b
 	}
@@ -320,7 +416,7 @@ func (g *devTier) selBufs(bs *blockScratch, l *layer) error {
 	for i := 1; i < len(pg.sel); i++ {
 		b, err := g.alloc(n * 4)
 		if err != nil {
-			return err
+			return partRoomError{uint64(len(pg.sel)-1) * g.footprint(n*4)}
 		}
 		pg.sel[i] = b
 	}
@@ -419,6 +515,7 @@ func (sv *servedPart) streamRun(g *devTier, lc *launcher, s backend.Session, ins
 			side, inKey, outKey = pg.sel, tableKey(composer.TableSelIn), tableKey(composer.TableSelOut)
 		}
 		for j := 0; j < st.passes; j++ {
+			synced := false
 			if u := st.up[j]; u.k >= 0 {
 				q := st.seqs[u.k]
 				// The ids the pass before read -- this sweep's, or the sweep
@@ -427,6 +524,7 @@ func (sv *servedPart) streamRun(g *devTier, lc *launcher, s backend.Session, ins
 					if err := s.Sync(); err != nil {
 						return err
 					}
+					synced = true
 				}
 				for h := range kp.blockHists(src) {
 					l := kp.layers[histKey(g.viewKey(src), h)]
@@ -446,10 +544,14 @@ func (sv *servedPart) streamRun(g *devTier, lc *launcher, s backend.Session, ins
 				}
 				g.KVStreamPasses++
 			}
-			t[tableKey(composer.TableRows)] = st.desc[0][j]
+			if err := st.point(s, j, synced); err != nil {
+				return err
+			}
+			b := st.slot(j)
+			t[tableKey(composer.TableRows)] = st.desc[0][b]
 			t[tableKey(composer.TableWindows)] = t[tableKey(composer.TableRows)]
 			if rowsW == pg.pRowW && len(st.desc[1]) > 0 {
-				t[tableKey(composer.TableWindows)] = st.desc[1][j]
+				t[tableKey(composer.TableWindows)] = st.desc[1][b]
 			}
 			t[inKey], t[outKey] = side[0], side[1+j%2]
 			if j > 0 && !g.pagedFaulted("passfold") && !(sw.folds == composer.TableSelOut && g.pagedFaulted("selfold")) {
@@ -477,5 +579,6 @@ func (sv *servedPart) streamRun(g *devTier, lc *launcher, s backend.Session, ins
 	g.AttendLaunches[kind] += m0.attend + m.attend
 	g.SplitAttends += m0.split + m.split
 	g.WholeAttends += m0.whole + m.whole
+	g.SplitGroups += m0.parts + m.parts
 	return nil
 }

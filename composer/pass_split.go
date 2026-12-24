@@ -11,8 +11,9 @@ import (
 // Split cuts a sum over a loop into contiguous segments, each element's
 // segments threads of their own writing partial planes, and a combine that
 // sums the planes. The segments double while they stay under Max, the
-// threads under twice Slots (the device's where Slots is 0), and the trips
-// divide into Block-wide blocks a segment. Where Parts is set the segments
+// threads under four times the device's resident threads (groupThreads, or
+// Fill of them where it is set), and the trips divide into Block-wide
+// blocks a segment. Where Parts is set the segments
 // are instead the most, at most Parts and a power of two, that divide the
 // trips and keep the elements' threads within the device's slots: elements
 // that fill the device alone -- a vocabulary's rows -- are not split. Where
@@ -25,9 +26,16 @@ import (
 // capacity whose threads each sum a tile of rows is always cut within a
 // workgroup, by the segments one unit of its rows takes (groupSplitRows).
 type Split struct {
-	Slots, Max, Block int
-	Parts             int
-	Group, Matrix     bool
+	Max, Block int
+	Parts      int
+	// SegmentThreads, where set, is the resident threads this split sizes
+	// its segments against in place of the device's own: one figure on every
+	// device. No shipped profile states one; only a harness forcing a
+	// segment count does (BenchmarkComposedDecode's sweep). It sizes
+	// segments and is never a launch's geometry, which is Spread's, from
+	// Device.Units.
+	SegmentThreads int
+	Group, Matrix  bool
 	// Fill is the share of the device's resident threads a workgroup split's threads stay under.
 	Fill float64
 	// Width, where set, forces a workgroup split's threads.
@@ -37,25 +45,41 @@ type Split struct {
 	// words leave the device idle at Max.
 	Floats int
 	Kinds  []PrimKind
+	// Spread, where set, narrows a workgroup split's workgroups, each
+	// holding fewer rows of the same segments, until the launch holds a
+	// workgroup for a quarter of the device's units (Device.Units) or the
+	// workgroup is Spread threads: a few rows' sum then reads its weights
+	// from every multiprocessor and not from the few whose workgroups it
+	// made. The sums are the segments' as before.
+	Spread int
 	// Drop adds every float sum's segments but the last: a gate's violation.
 	Drop bool
 }
 
 func (Split) Name() string { return "split" }
 
-// unstatedSlots is the resident threads a split takes on a device that
-// states none (Device.Slots 0: Metal, Vulkan without a core-count
-// extension). It is 20 SMs x 1536 threads (sm_86's per-SM thread limit), the
-// profile's target: a choice no device it applies to states.
-const unstatedSlots = 30720
+// noProfileSlots is the resident threads a split sizes against where its
+// device states none: a composer formed with no card behind it (a library, a
+// test), which carries no profile for the tier to read one from. It is 20 SMs
+// x 1536 threads (sm_86's per-SM thread limit, CUDA programming guide), a
+// default and no hardware figure. A tier always resolves one
+// (devTier.residentThreads; TestEveryCardStatesItsResidency), so no served
+// form reaches it.
+const noProfileSlots = 30720
 
 // slots is the resident threads the split sizes its segments against: its
-// own, else the device's, else unstatedSlots.
-func (s Split) slots(d Device) int { return cmp.Or(s.Slots, d.Slots, unstatedSlots) }
+// own where a harness forced one, else the device's, else noProfileSlots.
+func (s Split) slots(d Device) int { return cmp.Or(s.SegmentThreads, d.Slots, noProfileSlots) }
 
 func (s Split) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 	widths := s.siblingWidths(ks, d)
-	return eachKernel(s.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) { return s.apply(k, d, widths[k]) })
+	out, err := eachKernel(s.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) { return s.apply(k, d, widths[k]) })
+	for _, k := range out {
+		if k.spread {
+			k.Passes, k.spread = append(slices.Clone(k.Passes), "spread"), false
+		}
+	}
+	return out, err
 }
 
 func (s Split) groupThreads(d Device) int {
@@ -73,10 +97,15 @@ func (s Split) groupSegments(n *Kernel, d Device) (S, G int, ok bool) {
 	if !ok {
 		return 0, 0, false
 	}
-	T, E, limit := n.Loops[c].Trip, n.cutElements(), s.groupThreads(d)
+	T, E, limit := n.Loops[c].Trip, n.bandElements(d), s.groupThreads(d)
 	most := s.Max
 	if s.Floats > most && readsFloats(n) {
 		most = s.Floats
+		if d.SplitRows > 0 {
+			// A band's few rows of float words fill the device only cut as
+			// finely as a workgroup holds.
+			most = max(most, d.groupMost())
+		}
 	}
 	for g := most; g > 1; g-- {
 		if G := groupWidth(g, d); T%g == 0 && E*g < limit && groupFits(n.Elements(), T, g, G) {
@@ -84,6 +113,57 @@ func (s Split) groupSegments(n *Kernel, d Device) (S, G int, ok bool) {
 		}
 	}
 	return 0, 0, false
+}
+
+// spread is G narrowed (Split.Spread) for a launch of n that runs alone and
+// would run fewer workgroups than a quarter of d's units: a launch of more
+// already reads from most of them. A launch that joins siblings is spread as
+// the run (spreadRun), whose launch Siblings reads as one width.
+func (s Split) spread(n *Kernel, T, S, G int, d Device) (int, bool) {
+	if s.Spread <= 0 || d.Units <= 0 {
+		return G, false
+	}
+	E, G0 := n.Elements(), G
+	for G/2 >= max(s.Spread, S) && 4*(E/(G/S)) < d.Units && groupFits(E, T, S, G/2) {
+		G /= 2
+	}
+	return G, G != G0
+}
+
+// markSpread flags a kernel whose workgroups the spread narrowed, for Apply to
+// name in its passes: a gate counts the launches it reached.
+func markSpread(k *Kernel, spread bool) *Kernel {
+	k.spread = spread
+	return k
+}
+
+// spreadRun is the width G of a run of siblings narrowed (Split.Spread)
+// while the run's workgroups together are under a quarter of d's units and
+// every sibling still takes its own segments at it (segmentsAt): a narrower
+// width than a sibling's segments allow would cut its segments, and the
+// sums with them.
+func (s Split) spreadRun(run []*Kernel, ss []int, G int, d Device) int {
+	if s.Spread <= 0 || d.Units <= 0 {
+		return G
+	}
+	wide := func(G int) int {
+		w := 0
+		for x, k := range run {
+			w += k.Elements() * ss[x] / G
+		}
+		return w
+	}
+	for G/2 >= s.Spread && 4*wide(G) < d.Units {
+		whole := true
+		for x, k := range run {
+			whole = whole && segmentsAt(k, ss[x], G/2) == ss[x]
+		}
+		if !whole {
+			break
+		}
+		G /= 2
+	}
+	return G
 }
 
 // groupWidth is the threads of a workgroup split in S segments on d: 32 a
@@ -153,6 +233,7 @@ func (s Split) siblingWidths(ks []*Kernel, d Device) map[*Kernel]int {
 			fits = fits && at(run[x], S, G) > 0
 		}
 		if fits {
+			G = s.spreadRun(run, ss, G, d)
 			if out == nil {
 				out = map[*Kernel]int{}
 			}
@@ -191,9 +272,10 @@ func (s Split) apply(n *Kernel, d Device, width int) ([]*Kernel, bool, error) {
 			return nil, false, nil
 		}
 		S, G, ok := s.groupSegments(n, d)
+		spread := false
 		switch {
 		case !ok:
-			T, E, slots := n.Loops[c].Trip, n.cutElements(), s.slots(d)
+			T, E, slots := n.Loops[c].Trip, n.bandElements(d), s.slots(d)
 			for S = 1; S < s.Max && E*S < 2*slots && T%(s.Block*S*2) == 0; S *= 2 {
 			}
 			G = groupWidth(S, d)
@@ -202,19 +284,21 @@ func (s Split) apply(n *Kernel, d Device, width int) ([]*Kernel, bool, error) {
 		case width > 0:
 			G = min(width, d.groupMost())
 			S = segmentsAt(n, S, G)
+		default:
+			G, spread = s.spread(n, n.Loops[c].Trip, S, G, d)
 		}
 		if S < 2 {
 			return nil, false, nil
 		}
 		if k, ok := groupSplitOf(n, c, folds, -1, 0, S, G, s.Drop); ok {
-			return []*Kernel{k}, true, nil
+			return []*Kernel{markSpread(k, spread)}, true, nil
 		}
 		return nil, false, nil
 	}
 	if n.Work || !covers(s.Kinds, n.Kind) || s.Matrix && !readsMatrix(n) {
 		return nil, false, nil
 	}
-	T, E := n.Loops[c].Trip, n.cutElements()
+	T, E := n.Loops[c].Trip, n.bandElements(d)
 	slots := s.slots(d)
 	S := 1
 	if s.Parts > 0 {
@@ -224,15 +308,18 @@ func (s Split) apply(n *Kernel, d Device, width int) ([]*Kernel, bool, error) {
 		}
 	}
 	if g, G, ok := s.groupSegments(n, d); ok {
+		spread := false
 		switch {
 		case s.Width > 0:
 			G = min(s.Width, d.groupMost())
 		case width > 0:
 			G = min(width, d.groupMost())
 			g = segmentsAt(n, g, G)
+		default:
+			G, spread = s.spread(n, T, g, G, d)
 		}
 		if k, ok := groupSplit(n, c, f, term, st, g, G, s.Drop); ok {
-			return []*Kernel{k}, true, nil
+			return []*Kernel{markSpread(k, spread)}, true, nil
 		}
 	}
 	for s.Parts == 0 && S < s.Max && E*S < 2*slots && T%(s.Block*S*2) == 0 {
@@ -340,6 +427,30 @@ func (n *Kernel) cutElements() int {
 		return e / p.Rows * p.Of
 	}
 	return e
+}
+
+// bandElements is cutElements at the most rows a call of d's band takes
+// (Device.SplitRows): a form of a capacity run at a few of its rows has
+// their elements to fill the device with, not the capacity's.
+func (n *Kernel) bandElements(d Device) int {
+	e := n.cutElements()
+	if r := d.SplitRows; r > 0 && r < n.Capacity && len(n.Space) > 0 && n.Space[0] > 0 {
+		return max(1, e/n.Space[0]*liveUnits(r, n.Space[0], n.Capacity, n.RowsPer))
+	}
+	return e
+}
+
+// bandRows is the rows of k's leading axis a call of d's band reaches: the
+// band's (Device.SplitRows) where k is a form of a capacity above them,
+// else the axis's.
+func bandRows(k *Kernel, d Device) int {
+	if r := d.SplitRows; r > 0 && k.Capacity > r && len(k.Space) > 0 {
+		return min(k.Space[0], r)
+	}
+	if len(k.Space) == 0 {
+		return 0
+	}
+	return k.Space[0]
 }
 
 // groupSplit is n's sum over loop c in S segments within one workgroup:
@@ -481,8 +592,8 @@ func sums(n *Kernel) (c int, folds []int, ok bool) {
 			ok = false
 			return
 		}
-		for _, a := range n.Operands(&nd) {
-			walk(*a)
+		for a := range n.Reads(&nd) {
+			walk(a)
 		}
 	}
 	walk(n.Stores[0].Val)
@@ -521,8 +632,10 @@ const splitShared = 8 << 10
 // sum a tile of rows (RowTiles, Kernel.Tile): its stores each a sum over one
 // loop. The segments are those one unit of the leading axis alone would
 // take -- the unit's elements by S -- so a call of one row runs as many
-// threads as a form of one row, and a row's sum is cut alike whatever the
-// capacity or the call's rows. A workgroup is S segments of rpg elements of
+// threads as a form of one row. A row's sum is cut alike within one BAND and
+// not across bands: a band states its rows (Device.SplitRows) and cuts its
+// sums for the elements those rows have, so the cut of a band of few rows is
+// not the capacity's. A workgroup is S segments of rpg elements of
 // one unit: each thread's partials of every row of its tile to workgroup
 // memory, a barrier, and then thread (s, e) sums the segments of element e's
 // rows s, s+S, ... in order and stores them -- a row past the call's the
@@ -569,14 +682,20 @@ func (s Split) rowSegments(n *Kernel, d Device) (S, G int, ok bool) {
 	}
 	K, U := n.Loops[c].Trip, n.Space[0]
 	E := n.Elements() / U
-	S = s.tileSegments(E, K, T*O, O, d)
+	S = s.tileSegments(E, K, T*O, O, readsFloats(n), d)
 	if S == 1 {
 		return 0, 0, false // rows wide enough to fill the device whole
 	}
 	// A workgroup's segments hold whole elements of one unit: fewer
-	// elements than a 128-thread workgroup's share take a narrower one.
-	G = groupWidth(S, d)
-	for G > 32*S && E%(G/S) != 0 {
+	// elements than a workgroup's share take a narrower one, in a band of
+	// few rows, or a float unit of fewer elements than a subgroup (a few
+	// outputs over a long row), down to a thread a segment of one element.
+	// Codes read as packed words keep a subgroup's segments.
+	G, least := groupWidth(S, d), 32*S
+	if d.SplitRows > 0 || E < 32 && readsFloats(n) {
+		least = S
+	}
+	for G > least && E%(G/S) != 0 {
 		G /= 2
 	}
 	return S, G, true
@@ -606,10 +725,16 @@ func rowSegmentsAt(n *Kernel, S, G int) int {
 // outs outputs sums a segment outs times shorter, its work and live
 // values a trip what one output's are), the trips divide into Block-wide
 // blocks a segment, and every thread's partials fit the workgroup memory a
-// split holds.
-func (s Split) tileSegments(E, K, cells, outs int, d Device) int {
+// split holds. In a band of few rows (Device.SplitRows) a sum over float
+// words (floats) is cut as groupSegments cuts one: up to Floats segments, a
+// word a trip, its threads under the workgroup split's.
+func (s Split) tileSegments(E, K, cells, outs int, floats bool, d Device) int {
+	most, block, limit := s.Max, s.Block, 2*outs*s.slots(d)
+	if floats && d.SplitRows > 0 && s.Floats > most {
+		most, block, limit = s.Floats, 1, max(limit, s.groupThreads(d))
+	}
 	S := 1
-	for S < s.Max && E*S < 2*outs*s.slots(d) && K%(s.Block*S*2) == 0 && groupWidth(S*2, d)*cells <= splitShared {
+	for S < most && E*S < limit && K%(block*S*2) == 0 && groupWidth(S*2, d)*cells <= splitShared {
 		S *= 2
 	}
 	return S
@@ -648,8 +773,8 @@ func splitTile(n *Kernel, S, G int, drop bool) (*Kernel, bool) {
 				continue
 			}
 			d := i == first
-			for _, a := range n.Operands(&n.Nodes[i]) {
-				d = d || dep[*a]
+			for a := range n.Reads(&n.Nodes[i]) {
+				d = d || dep[a]
 			}
 			if d {
 				dep[i], changed = true, true
@@ -791,9 +916,9 @@ func (k *Kernel) loadsIndexedByLoads(rows map[int]int) bool {
 		for i := range k.Nodes {
 			_, d := rows[i]
 			l := false
-			for _, a := range k.Operands(&k.Nodes[i]) {
-				d = d || dep[*a]
-				l = l || loaded[*a]
+			for a := range k.Reads(&k.Nodes[i]) {
+				d = d || dep[a]
+				l = l || loaded[a]
 			}
 			l = l || d && k.Nodes[i].Op == OpLoad
 			if d != dep[i] || l != loaded[i] {
@@ -805,8 +930,8 @@ func (k *Kernel) loadsIndexedByLoads(rows map[int]int) bool {
 		if k.Nodes[i].Op != OpLoad || !dep[i] {
 			continue
 		}
-		for _, a := range k.Operands(&k.Nodes[i]) {
-			if loaded[*a] {
+		for a := range k.Reads(&k.Nodes[i]) {
+			if loaded[a] {
 				return true
 			}
 		}

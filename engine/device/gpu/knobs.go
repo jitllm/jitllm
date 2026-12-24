@@ -25,15 +25,24 @@ type knobs struct {
 	lanes         int         // pin the subgroup width: 0 ask, 1, or 32
 	poisonKV      bool        // fill a fresh KV cache with NaN (RULE 13)
 	poisonScratch bool        // and the block scratch, its twin
+	keepJoins     bool        // concatenations a head norm alone reads are made, as before they were elided
+	splitSpread   int         // workgroup splits narrowed to this many threads to reach every unit
+	labelKernels  bool        // composed kernels named for the values they read and write
 	dropSegments  bool        // every composed split sums all but its last segment
+	freeIdleCode  bool        // close a form's kernels once no part launches them
+	noWarm        bool        // compose a block's code only when the block is offered, not ahead of the offers
 	ropeFault     [2]int      // the rotary tables read each row at k times its position plus d
 	batch         BatchShape  // the batched prefill's tile shape
+	noLdMatrix    bool        // read the matrix unit's fragments a word at a time where the card has ldmatrix
 	mmaMT         int         // warp-matrix tile, rows
 	mmaNT         int         // warp-matrix tile, columns
 	arena         uint64      // packed-arena retention budget
 	scaleFault    ScaleFault  // drop one of Granite's scales on purpose
 	pageFault     PageFault   // read a routed expert's wrong page on purpose
 	missRates     [2]float64  // a miss's upload and host rates, bytes a second, in place of the measured
+	missAlternate bool        // a full space's missing steps run on the host and upload by turns
+	missAdmit     bool        // a miss runs on the host unless its expert is worth a page
+	missFrom      int         // a decode step missing this many pages or more runs them on the host
 	store         *tune.Store // the machine's measurements and the tuners' answers; nil keeps none
 }
 
@@ -178,11 +187,38 @@ func WithLanes(n int) Option { return func(o *openOpts) { o.kb.lanes = n } }
 // allocator, so a kernel reading memory nothing wrote fails a gate (RULE 13).
 func WithPoisonKV(on bool) Option { return func(o *openOpts) { o.kb.poisonKV = on } }
 
+// WithIdleCodeFreed closes a composed form's kernels once no part launches
+// them, in place of keeping them compiled until the model closes: a block
+// coming back to a device compiles its code again. The violation the
+// relocation gates fail on.
+func WithIdleCodeFreed(on bool) Option { return func(o *openOpts) { o.kb.freeIdleCode = on } }
+
+// WithoutCodeWarm has the blocks of a placement compose one offer at a time, in
+// place of every block's forms composed side by side once the first is placed
+// (nn.CodeWarmer): the control arm of a measurement, and the violation the gate
+// on the warm placement fails on.
+func WithoutCodeWarm() Option { return func(o *openOpts) { o.kb.noWarm = true } }
+
 // WithPoisonScratch fills every block scratch buffer with NaN at allocation,
 // WithPoisonKV's twin. The scratch is per device and outlives a session, so a
 // kernel reading a region it did not write is right while the buffer is fresh
 // zeros and wrong for the next session.
 func WithPoisonScratch(on bool) Option { return func(o *openOpts) { o.kb.poisonScratch = on } }
+
+// WithKernelLabels names each composed kernel for the graph values it reads
+// and writes, so a per-kernel timing reads as operations. A profiling
+// instrument: the kernels' code is unchanged and the names differ.
+func WithKernelLabels(on bool) Option { return func(o *openOpts) { o.kb.labelKernels = on } }
+
+// WithKeptJoins has the composer make every concatenation a head norm alone
+// reads (composer.Registry.KeepJoins): a gate's control.
+func WithKeptJoins(on bool) Option { return func(o *openOpts) { o.kb.keepJoins = on } }
+
+// WithSplitSpread narrows the composer's workgroup splits to workgroups of at
+// least n threads where that gives a launch a workgroup for each of the
+// card's multiprocessors; the segments, so the sums, are unchanged. 0 leaves
+// them whole.
+func WithSplitSpread(n int) Option { return func(o *openOpts) { o.kb.splitSpread = n } }
 
 // WithSplitFault has every split the composer forms sum its segments but the
 // last (composer.Registry.DropSegments): the violation a serving gate must fail on.
@@ -237,11 +273,36 @@ func WithMissRates(upload, host float64) Option {
 	return func(o *openOpts) { o.kb.missRates = [2]float64{upload, host} }
 }
 
+// WithMissFrom has a decode step missing n pages or more of a full space run
+// them on the host, the steps missing fewer uploading theirs; 0 leaves the
+// choice to the measured rates.
+// A step's wall is a fixed cost and a cost a page for each, the host's fixed
+// cost the larger and its cost a page the smaller, so it is the steps with
+// many pages that it wins; a page it runs is not held for the steps after.
+func WithMissFrom(n int) Option { return func(o *openOpts) { o.kb.missFrom = n } }
+
+// WithMissAdmit has a step's missed pages uploaded only where their expert
+// has been selected twice in the block's count (streamBank.admits) or a slot
+// is free, the host running the rest where they are.
+func WithMissAdmit(on bool) Option { return func(o *openOpts) { o.kb.missAdmit = on } }
+
+// WithMissAlternate has a step missing a full space's pages run them on the
+// host and upload them by turns, so both costs are measured on one cache
+// state.
+func WithMissAlternate(on bool) Option { return func(o *openOpts) { o.kb.missAlternate = on } }
+
 // WithBatchShape sets the batched prefill's tile geometry; see BatchShape.
 func WithBatchShape(b BatchShape) Option { return func(o *openOpts) { o.kb.batch = b } }
 
-// WithMMATile pins the warp-matrix tile as rows x columns; 0,0 takes the fitted
-// default. mvbench -mma has the per-shape isolated numbers.
+// WithoutLdMatrix forms the matrix unit's staged fragments as word loads on a
+// card that has the collective load (ldmatrix), the arm of an A/B.
+func WithoutLdMatrix() Option { return func(o *openOpts) { o.kb.noLdMatrix = true } }
+
+// WithMMATile forces the composer's matrix tile on every prompt projection to
+// the first form of the device's profile that holds mt rows by nt outputs a
+// workgroup (composer.Matrix.Forms); a shape it has no form of fails the
+// placement naming the shapes it has. 0,0 leaves the choice to the composer's
+// model. Config.MatrixTile, where set, names a form by its index instead.
 func WithMMATile(mt, nt int) Option {
 	return func(o *openOpts) { o.kb.mmaMT, o.kb.mmaNT = mt, nt }
 }
@@ -253,7 +314,7 @@ func WithMMATile(mt, nt int) Option {
 func WithArena(n uint64) Option { return func(o *openOpts) { o.kb.arena = n } }
 
 // WithConfig applies f to the Config the tier is built with, which is where the
-// A/B arms live: NoGraph, NoBatch, NoTail, NoMMA, PerLayerSubmit and
+// A/B arms live: NoGraph, NoChain, NoBatch, NoTail, NoMMA, PerLayerSubmit and
 // StageLimit. One option
 // rather than a wrapper per field keeps each field's documentation in one
 // place.

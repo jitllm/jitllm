@@ -3,6 +3,8 @@ package engine
 import (
 	"slices"
 	"testing"
+
+	"github.com/jitllm/jitllm/format/jlm"
 )
 
 // TestTowerHoldsOneBlocksHistory encodes a picture through stated towers on
@@ -21,12 +23,12 @@ func TestTowerHoldsOneBlocksHistory(t *testing.T) {
 			encode := func(spent bool) ([]float32, *kvCache) {
 				s := testInstance(t, m, 64, opts...)
 				t.Cleanup(func() { s.Close() })
-				if s.tower == nil || s.tower.s.kv == nil {
-					t.Fatalf("the instance holds no tower run: %v", s.towerErr)
+				if runOf(s, jlm.ReadsPixels) == nil || runOf(s, jlm.ReadsPixels).s.kv == nil {
+					t.Fatalf("the instance holds no tower run: %v", readyOf(s, jlm.ReadsPixels))
 				}
-				kv := s.tower.s.kv
-				kv.spent = spent
-				rows, err := s.EncodePicture(img)
+				kv := runOf(s, jlm.ReadsPixels).s.kv
+				kv.spent, kv.measure = spent, true
+				rows, err := testEncodePicture(s, img)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -34,7 +36,7 @@ func TestTowerHoldsOneBlocksHistory(t *testing.T) {
 			}
 			rows, kv := encode(true)
 			ctl, ckv := encode(false)
-			nb := len(m.Tower.Blocks)
+			nb := len(pixelGraphs(m).Blocks)
 			held := ckv.peak
 			if held == 0 || nb < 2 {
 				t.Fatalf("the control's %d tower blocks hold %d bytes of history: the gate sees nothing", nb, held)

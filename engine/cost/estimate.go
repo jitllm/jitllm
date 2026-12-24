@@ -68,10 +68,22 @@ func Issued(k *composer.Kernel, s composer.Step, d Device) [NumClasses]int64 {
 	return m.cost(k).Issued
 }
 
+// CallIssued is the instructions one call of host kernel k issues at step
+// s on device d, as Issued counts a launch's: the launch's over its calls.
+func CallIssued(k *composer.Kernel, s composer.Step, d composer.Device) int64 {
+	m := costModel{d: Device{Device: d}, s: s}
+	kc := m.count(k)
+	var n int64
+	for _, x := range kc.issued {
+		n += x
+	}
+	return n / int64(max(1, kc.e.elements()))
+}
+
 // placed is model f's parts on placement p: each part's plan for the
 // composer, and the device it is priced on.
 func placed(f composer.Model, p Placement) ([]composer.Part, []composer.PartPlan, []Device, error) {
-	parts, err := composer.Front(f, false)
+	parts, err := composer.Front(f)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -213,7 +225,7 @@ func Suggest(r Former, f composer.Model, s composer.Step, devices []Device) (Pla
 	if len(devices) == 0 {
 		return nil, Cost{}, fmt.Errorf("cost: no device to place on")
 	}
-	parts, err := composer.Front(f, false)
+	parts, err := composer.Front(f)
 	if err != nil {
 		return nil, Cost{}, err
 	}

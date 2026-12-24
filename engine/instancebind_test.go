@@ -7,6 +7,7 @@ import (
 
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // TestAnInstancesBlocksAreItsOwn holds two instances of one model to their
@@ -45,8 +46,14 @@ func instancesBlocksAreTheirOwn(t *testing.T, path string) {
 		}
 		return out
 	}
+	// A cache of no size keeps no page past its instance: a page given back
+	// under a running instance is read from the file again, and the count
+	// below sees it. The process's cache would hold the control's pages and
+	// serve every later read.
+	pc := NewPageCache(sched.Mem{})
+	defer pc.Close()
 	f0 := m.PageFaults()
-	ref := testInstance(t, m, 64)
+	ref := testInstance(t, m, 64, WithPageCache(pc))
 	want := run(ref, prompt)
 	ref.Close()
 	alone := m.PageFaults() - f0
@@ -54,14 +61,14 @@ func instancesBlocksAreTheirOwn(t *testing.T, path string) {
 	// One CPU device under both instances: the card's must leave the page
 	// the CPU's runs from where it is, in the frames they share.
 	shared := sharedCPU(t)
-	cpu := testInstance(t, m, 64, shared)
+	cpu := testInstance(t, m, 64, shared, WithPageCache(pc))
 	defer cpu.Close()
 	f0 = m.PageFaults()
 	got := run(cpu, prompt[:4])
 	read := m.PageFaults() - f0
 	g := swaTier(t)
 	defer g.Close()
-	card := testInstance(t, m, 64, shared)
+	card := testInstance(t, m, 64, shared, WithPageCache(pc))
 	defer card.Close()
 	card.SetDevice(g)
 	if card.GPULayers() != m.Cfg.NLayer {

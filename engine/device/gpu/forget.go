@@ -27,6 +27,14 @@ func (g *devTier) forget(lo, hi uintptr) {
 	}
 	g.forgetMu.Lock()
 	defer g.forgetMu.Unlock()
+	// A stream's staging hands the same few frames out every miss: a range
+	// queued already is not queued again, so the queue stays as long as the
+	// frames are many.
+	for _, r := range g.forgets {
+		if r[0] <= lo && hi <= r[1] {
+			return
+		}
+	}
 	g.forgets = append(g.forgets, [2]uintptr{lo, hi})
 	g.forgetPend.Store(true)
 }
@@ -39,12 +47,17 @@ func (g *devTier) applyForgets() {
 	}
 	g.forgetMu.Lock()
 	rs := g.forgets
-	g.forgets = nil
+	g.forgets, g.forgetSpare = g.forgetSpare[:0], nil
 	g.forgetPend.Store(false)
 	g.forgetMu.Unlock()
 	for _, r := range rs {
 		g.applyForget(r[0], r[1])
 	}
+	g.forgetMu.Lock()
+	if g.forgetSpare == nil {
+		g.forgetSpare = rs[:0]
+	}
+	g.forgetMu.Unlock()
 }
 
 // applyForget drops the copies keyed in [lo, hi): uploaded weights, with their

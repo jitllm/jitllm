@@ -196,25 +196,6 @@ func peerRate(pc backend.PeerCopier, to, from backend.Device) float64 {
 	return linkProbe / best.Seconds()
 }
 
-// peerTries and peerWait bound the wait for a holder's lock: a holder busy
-// past it is passed over (Stats.PeerBusy), and the page comes from the next
-// source. A bounded wait cannot deadlock against a holder waiting for this
-// device's lock, in whichever order the two were taken.
-const (
-	peerTries = 40
-	peerWait  = 50 * time.Microsecond
-)
-
-func lockSoon(mu *sync.Mutex) bool {
-	for range peerTries {
-		if mu.TryLock() {
-			return true
-		}
-		time.Sleep(peerWait)
-	}
-	return mu.TryLock()
-}
-
 // fastestHolder is the device of the tier whose link to this one is the
 // fastest of those beating the host's, joined to it card to card (a pair the
 // backend copies between only through the host is never faster than the
@@ -222,6 +203,14 @@ func lockSoon(mu *sync.Mutex) bool {
 // asked under that device's lock). It comes back with that lock held, for
 // the copy; nil is the host. A holder's page is read, never pinned or
 // charged: its budget and its eviction order are its own. Callers hold g.mu.
+//
+// The holder's lock is what keeps its page in place for the copy: its slots
+// change hands (expSpace.take, drop) and its blocks go only under it, and
+// the copy waits for the holder's queued work first (backend.PeerCopier).
+// So a holder whose lock is taken is passed over at once (Stats.PeerBusy),
+// never waited for: the lock is held for as long as the work on that card
+// takes, a step across its blocks, and its holder may be asking for this
+// card's lock for its own misses. The page comes from the next source.
 func (g *devTier) fastestHolder(holds func(*devShared) bool) *devShared {
 	if g.links == nil || g.cards == nil {
 		return nil
@@ -240,7 +229,10 @@ func (g *devTier) fastestHolder(holds func(*devShared) bool) *devShared {
 		if r <= rate || !pc.PeerAccess(p.dev) {
 			continue
 		}
-		if !lockSoon(&p.mu) {
+		tl := time.Now()
+		got := p.mu.TryLock()
+		g.TPeerLock += time.Since(tl)
+		if !got {
 			g.PeerBusy++
 			continue
 		}

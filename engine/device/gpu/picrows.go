@@ -2,12 +2,14 @@ package gpu
 
 import (
 	"fmt"
+	"slices"
 	"unsafe"
 
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/composer"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/format/quant"
+	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/nn"
 )
 
@@ -25,10 +27,18 @@ import (
 type rowsState struct {
 	w map[resKey]*resident
 	v map[rowsVec]backend.Buf
+	// users counts the placements holding each graph's part (PrepRows,
+	// ReleaseRows); held is what each formed part holds of w and v.
+	users map[*graph.Graph]int
+	held  map[*graph.Graph]rowsHeld
 	// in, out, req, pos and tok are a call's rows, its request, its
-	// positions and its rows' tokens, each of size bytes.
+	// positions and its rows' tokens, each of size bytes; more holds the
+	// values a call reads past its first, moreN their sizes (a chained
+	// block's skip and its grouping bounds).
 	in, out, req, pos, tok      backend.Buf
 	inN, outN, reqN, posN, tokN int
+	more                        []backend.Buf
+	moreN                       []int
 	// call is the call's live rows, its one word written from callW at every
 	// call (composer.TableCall).
 	call                        backend.Buf
@@ -36,6 +46,7 @@ type rowsState struct {
 	callW                       [1]uint32
 	sv                          *servedPart
 	inB, outB, reqB, posB, tokB []byte
+	moreB                       [][]byte
 	// kind is what the call is counted as (nn.RowsPart.Kind).
 	kind nn.Part
 	err  error
@@ -43,21 +54,22 @@ type rowsState struct {
 	lc   launcher
 	fn   func(backend.Session)
 	// at is the view the call is the session of (see embRead.at).
-	at        *devTier
-	ins, outs [1]backend.Buf
+	at   *devTier
+	ins  []backend.Buf
+	outs [1]backend.Buf
 }
 
 // RunRows runs p over live rows on the card holding the highest block, in
-// (at most p.Rows rows of the graph's input) from the host and out read
-// back, req the request's words, pos the positions' and toks the rows'
-// tokens (nil for none); false where the card does not, its reason counted
-// (Stats.Steps).
-func (g *GPU) RunRows(p *nn.RowsPart, live int, req, pos, toks []uint32, in, out []float32) bool {
-	return g.runRows(0, p, live, req, pos, toks, in, out)
+// (a value of the graph's inputs in order, the first at most p.Rows rows)
+// from the host and out read back, req the request's words, pos the
+// positions' and toks the rows' tokens (nil for none); false where the card
+// does not, its reason counted (Stats.Steps).
+func (g *GPU) RunRows(p *nn.RowsPart, live int, req, pos, toks []uint32, out []float32, in ...[]float32) bool {
+	return g.runRows(0, p, live, req, pos, toks, out, in...)
 }
 
 // runRows is RunRows in session sid's view of the card.
-func (g *GPU) runRows(sid uint64, p *nn.RowsPart, live int, req, pos, toks []uint32, in, out []float32) bool {
+func (g *GPU) runRows(sid uint64, p *nn.RowsPart, live int, req, pos, toks []uint32, out []float32, in ...[]float32) bool {
 	g.mu.Lock()
 	d := g.rowsTier()
 	g.mu.Unlock()
@@ -69,13 +81,13 @@ func (g *GPU) runRows(sid uint64, p *nn.RowsPart, live int, req, pos, toks []uin
 		return false
 	}
 	defer v.done()
-	return v.RunRows(p, live, req, pos, toks, in, out)
+	return v.RunRows(p, live, req, pos, toks, out, in...)
 }
 
-// RunRows is nn.PictureRowsDevice under this session's device locks.
-func (s *gpuSession) RunRows(p *nn.RowsPart, live int, req, pos, toks []uint32, in, out []float32) bool {
+// RunRows is nn.RowsRunner under this session's device locks.
+func (s *gpuSession) RunRows(p *nn.RowsPart, live int, req, pos, toks []uint32, out []float32, in ...[]float32) bool {
 	defer s.leave(s.enter())
-	return s.g.runRows(s.sid, p, live, req, pos, toks, in, out)
+	return s.g.runRows(s.sid, p, live, req, pos, toks, out, in...)
 }
 
 // PrepRows forms p on the card holding the highest block, its tensors and
@@ -98,6 +110,22 @@ func (g *GPU) prepRows(sid uint64, p *nn.RowsPart) bool {
 	}
 	defer v.done()
 	return v.PrepRows(p)
+}
+
+// ReleaseRows lets one PrepRows of p go on every card holding it.
+func (g *GPU) ReleaseRows(p *nn.RowsPart) {
+	g.mu.Lock()
+	devs := slices.Clone(g.devs)
+	g.mu.Unlock()
+	for _, d := range devs {
+		d.ReleaseRows(p)
+	}
+}
+
+// ReleaseRows is GPU.ReleaseRows under this session's device locks.
+func (s *gpuSession) ReleaseRows(p *nn.RowsPart) {
+	defer s.leave(s.enter())
+	s.g.ReleaseRows(p)
 }
 
 // PrepRows is GPU.PrepRows under this session's device locks.
@@ -124,7 +152,80 @@ func (g *devTier) PrepRows(p *nn.RowsPart) bool {
 		g.fail("the composed picture rows: " + err.Error())
 		return false
 	}
+	rs := &g.rows
+	if rs.users == nil {
+		rs.users = map[*graph.Graph]int{}
+	}
+	rs.users[gr]++
 	return true
+}
+
+// rowsHeld is what a formed rows part holds on the card: its tensors'
+// residents and its vectors' keys.
+type rowsHeld struct {
+	res []*resident
+	vec []rowsVec
+}
+
+// ReleaseRows lets one PrepRows of p go on this card: the last, its form,
+// and each tensor and vector no other part holds, are given back, and the
+// calls' buffers with the last part's. A part no placement formed here is
+// left alone.
+func (g *devTier) ReleaseRows(p *nn.RowsPart) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	rs := &g.rows
+	gr := p.Graph
+	if rs.users[gr] == 0 {
+		return
+	}
+	if rs.users[gr]--; rs.users[gr] > 0 {
+		return
+	}
+	delete(rs.users, gr)
+	defer g.scratchWin().close()
+	g.dropServed(gr)
+	h := rs.held[gr]
+	delete(rs.held, gr)
+	other := func(f func(rowsHeld) bool) bool {
+		for _, o := range rs.held {
+			if f(o) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, r := range h.res {
+		if other(func(o rowsHeld) bool { return slices.Contains(o.res, r) }) {
+			continue
+		}
+		for k, v := range rs.w {
+			if v == r {
+				delete(rs.w, k)
+			}
+		}
+		for k, v := range g.res {
+			if v == r {
+				delete(g.res, k)
+			}
+		}
+		if r.ok {
+			g.refund(r.bytes())
+			g.freeResident(r)
+		}
+	}
+	for _, k := range h.vec {
+		if other(func(o rowsHeld) bool { return slices.Contains(o.vec, k) }) {
+			continue
+		}
+		if b, ok := rs.v[k]; ok {
+			b.Free()
+			delete(rs.v, k)
+		}
+	}
+	if len(rs.users) == 0 && len(rs.held) == 0 {
+		g.closeRows()
+	}
 }
 
 // outRows is the rows p writes over live rows: its output's own where the
@@ -137,7 +238,7 @@ func outRows(p *nn.RowsPart, live int) int {
 }
 
 // RunRows is GPU.RunRows on this card.
-func (g *devTier) RunRows(p *nn.RowsPart, live int, req, pos, toks []uint32, in, out []float32) bool {
+func (g *devTier) RunRows(p *nn.RowsPart, live int, req, pos, toks []uint32, out []float32, in ...[]float32) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	defer g.scratchWin().close()
@@ -150,8 +251,10 @@ func (g *devTier) RunRows(p *nn.RowsPart, live int, req, pos, toks []uint32, in,
 	}
 	gr := p.Graph
 	on := outRows(p, live)
-	if live > p.Rows || len(in) > p.Rows*gr.Values[gr.In[0]].Width || len(out) < on*gr.Values[gr.Out[0]].Width || len(toks) > p.Rows {
-		g.fail(fmt.Sprintf("the composed picture rows: %d live rows past the %d the form holds", live, p.Rows))
+	if live > p.Rows || len(in) != len(gr.In) || len(in[0]) > p.Rows*gr.Values[gr.In[0]].Width ||
+		len(out) < on*gr.Values[gr.Out[0]].Width || len(toks) > p.Rows {
+		g.fail(fmt.Sprintf("the composed picture rows: %d live rows of the %d the form holds, in %d values of its %d",
+			live, p.Rows, len(in), len(gr.In)))
 		g.Steps.Decline(kind, partCaller)
 		return false
 	}
@@ -164,9 +267,17 @@ func (g *devTier) RunRows(p *nn.RowsPart, live int, req, pos, toks []uint32, in,
 		g.Steps.Decline(kind, partNoRoom)
 		return false
 	}
+	if err := g.moreBufs(p, in); err != nil {
+		g.fail("the composed picture rows: " + err.Error())
+		g.Steps.Decline(kind, partNoRoom)
+		return false
+	}
 	rs.bindTables(sv)
 	rs.sv, rs.kind = sv, kind
-	rs.inB, rs.outB = f32b(in), f32b(out[:on*outW])
+	rs.inB, rs.outB = f32b(in[0]), f32b(out[:on*outW])
+	for j, x := range in[1:] {
+		rs.moreB[j] = f32b(x)
+	}
 	rs.reqB, rs.posB, rs.tokB = u32b(req), u32b(pos), u32b(toks)
 	rs.callW[0] = uint32(live)
 	rs.err = nil
@@ -178,6 +289,7 @@ func (g *devTier) RunRows(p *nn.RowsPart, live int, req, pos, toks []uint32, in,
 	g.dev.Session(rs.fn)
 	err = rs.err
 	rs.sv, rs.inB, rs.outB, rs.reqB, rs.posB, rs.tokB, rs.err, rs.at = nil, nil, nil, nil, nil, nil, nil, nil
+	clear(rs.moreB)
 	if err != nil {
 		g.fail("the composed picture rows: " + err.Error())
 		return false
@@ -213,14 +325,73 @@ func (g *devTier) rowsSession(s backend.Session) {
 	if rs.err = s.Write(rs.call, u32b(rs.callW[:])); rs.err != nil {
 		return
 	}
+	for j, b := range rs.moreB {
+		if len(b) == 0 {
+			continue
+		}
+		if rs.err = s.Write(rs.more[j], b); rs.err != nil {
+			return
+		}
+	}
 	rs.to.s = s
 	defer rs.to.leave()
 	rs.ins[0], rs.outs[0] = rs.in, rs.out
-	if err := rs.sv.runAs(g, &rs.lc, rs.sv.inst, rs.kind, rs.ins[:], rs.outs[:]); err != nil {
+	for j := range rs.moreB {
+		rs.ins[1+j] = rs.more[j]
+	}
+	if err := rs.sv.runAs(g, &rs.lc, rs.sv.inst, rs.kind, rs.ins[:1+len(rs.moreB)], rs.outs[:]); err != nil {
 		rs.err = err
 		return
 	}
 	rs.err = s.Read(rs.out, rs.outB)
+}
+
+// moreBufs holds a call's buffers for the values past its first at the
+// bytes in holds of each, grown where one is short, and sizes the call's
+// slices to the values it reads. The slices grow only where a wider call
+// arrives, so a warm call of the same shape allocates nothing.
+func (g *devTier) moreBufs(p *nn.RowsPart, in [][]float32) error {
+	rs := &g.rows
+	n := len(in) - 1
+	// Each slice is grown against its own length: moreB is sized to the
+	// call's values every call, so a shorter call leaves it shorter than the
+	// buffers beside it.
+	for len(rs.more) < n {
+		rs.more = append(rs.more, nil)
+	}
+	for len(rs.moreN) < n {
+		rs.moreN = append(rs.moreN, 0)
+	}
+	for len(rs.moreB) < n {
+		rs.moreB = append(rs.moreB, nil)
+	}
+	rs.moreB = rs.moreB[:n]
+	for len(rs.ins) < n+1 {
+		rs.ins = append(rs.ins, nil)
+	}
+	gr := p.Graph
+	for j, x := range in[1:] {
+		want := 4 * len(x)
+		if v := gr.Values[gr.In[1+j]]; v.Rows > 0 {
+			want = 4 * v.Rows * v.Width
+		}
+		if want < 4 {
+			want = 4
+		}
+		if rs.more[j] != nil && rs.moreN[j] >= want {
+			continue
+		}
+		if rs.more[j] != nil {
+			rs.more[j].Free()
+			rs.more[j] = nil
+		}
+		b, err := g.alloc(want)
+		if err != nil {
+			return err
+		}
+		rs.more[j], rs.moreN[j] = b, want
+	}
+	return nil
 }
 
 // rowsBufs holds the call's buffers at the sizes given, each grown where
@@ -307,6 +478,17 @@ func (g *devTier) servedRows(p *nn.RowsPart) (*servedPart, error) {
 	if err != nil {
 		return nil, err
 	}
+	var h rowsHeld
+	for _, r := range weights {
+		h.res = append(h.res, r)
+	}
+	for role := range vectors {
+		h.vec = append(h.vec, rowsVec{p.Graph.Block, role})
+	}
+	if rs.held == nil {
+		rs.held = map[*graph.Graph]rowsHeld{}
+	}
+	rs.held[p.Graph] = h
 	rs.bindTables(sv)
 	return sv, nil
 }
@@ -400,7 +582,6 @@ func (g *devTier) releaseRows() {
 		for k, v := range g.res {
 			if v == r {
 				delete(g.res, k)
-				break
 			}
 		}
 		if r != nil && r.ok {
@@ -421,11 +602,20 @@ func (g *devTier) closeRows() {
 			*b = nil
 		}
 	}
+	for j := range rs.more {
+		if rs.more[j] != nil {
+			rs.more[j].Free()
+			rs.more[j] = nil
+		}
+		rs.moreN[j] = 0
+	}
 	for k, b := range rs.v {
 		b.Free()
 		delete(rs.v, k)
 	}
 	clear(rs.w)
+	clear(rs.users)
+	clear(rs.held)
 }
 
 // rowsTier is the card a rows part runs on: the one holding the highest

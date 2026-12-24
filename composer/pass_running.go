@@ -62,6 +62,10 @@ func (p Running) form(k *Kernel) (*Kernel, error) {
 	}
 	P := m.loop(S, -1)
 	m.Loops[P].Uniform = true
+	if k.LiveParts > 0 {
+		m.Loops[P].Count, m.Loops[P].Capped = k.LiveParts, true
+	}
+	m.LiveParts = 0
 	part := m.add(Node{Op: OpIter, At: P, Type: U})
 	same := map[int]int{}
 	for i, nd := range m.Nodes {
@@ -152,6 +156,9 @@ func (p Running) form(k *Kernel) (*Kernel, error) {
 	// After the last partition the running values are the partial: the
 	// weighted sums, the maximum and the sum.
 	last := m.u32(S % 2 * G * W)
+	if c := m.Loops[P].Count; c > 0 {
+		last = m.bin(OpMul, U, m.bin(OpAnd, U, c-1, m.u32(1)), m.u32(G*W))
+	}
 	fl, f := spread(G*(D+2), -1)
 	q := m.bin(OpRem, U, f, m.u32(D+2))
 	off := m.add(Node{Op: OpSelect, Type: U, A: m.add(Node{Op: OpLess, Type: ir.Pred, A: q, B: m.u32(D)}), B: q,

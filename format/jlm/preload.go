@@ -18,6 +18,11 @@ import (
 // first token finds its early blocks resident and the JIT runs beside the
 // reads rather than between them.
 //
+// depth is a floor: it is raised to the pages that hold the reader's queue
+// full (File.queueDepth). Four of a mixture's 1.9 MiB expert pages are
+// four requests in flight, and read a cold 80B at half the rate its drive
+// serves sixteen.
+//
 // Preload only runs when the budget holds every page: below that the forward
 // pass's own order decides residency (MRU over a cyclic scan, see EnsurePage),
 // and reading ahead would evict pages the pass is about to use. It is a
@@ -32,6 +37,7 @@ func (f *Frames) Preload(depth int, stop <-chan struct{}) error {
 	f.preloadStart()
 	defer f.preloadEnd()
 	n := f.file.NPages()
+	depth = max(depth, f.file.queueDepth())
 	var (
 		next  atomic.Int64
 		wg    sync.WaitGroup
@@ -137,6 +143,21 @@ func (f *Frames) fitBudget() {
 	}
 }
 
+// queueDepth is the pages a preload keeps in flight to hold the reader's
+// queue full: queuePages of the smallest page.
+func (f *File) queueDepth() int {
+	small := uint64(0)
+	for p := range f.NPages() {
+		if _, n := f.pageAt(p); n > 0 && (small == 0 || n < small) {
+			small = n
+		}
+	}
+	if small == 0 {
+		return 1
+	}
+	return queuePages(small)
+}
+
 // ReadConcurrency is the most read requests that were ever outstanding at
 // once on this File, and ReadBytes the bytes every request asked for: the
 // queue depth a load reached and what it moved, deterministic beside a
@@ -161,7 +182,18 @@ func (f *File) ioEnd() { f.inIO.Add(-1) }
 // StartPreload runs Preload behind the caller, depth pages in flight.
 // WaitPreload returns its error once it has finished; Close stops it and
 // waits for it first, so no read lands in a frame Close has given back.
+// Frames the page cache makes its own view (PageCache.Frames) keep only
+// what its size admits, so their preload runs on the first view made of
+// them (View), an instance's, and that view's Release stops it.
 func (f *Frames) StartPreload(depth int) {
+	f.mu.Lock()
+	if f.forCache && f.views[0] == f {
+		f.preAsk = depth
+		f.mu.Unlock()
+		return
+	}
+	f.preView = f
+	f.mu.Unlock()
 	f.preStop, f.preDone = make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(f.preDone)

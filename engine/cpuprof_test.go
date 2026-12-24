@@ -120,21 +120,31 @@ func TestComposedCPUProfile(t *testing.T) {
 			nanos, runs, n          int64
 			bytes                   int
 			pc, pcall, pstart, pmax int64
+			cmax, work              int64
+			long                    bool
 		}
 		var rows []row
 		for _, f := range cpuOf(st).Forms(m.Id).All() {
 			for i := range f.Codes {
 				c := f.Codes[i].Profile()
 				if c.Runs > 0 {
-					rows = append(rows, row{c.Name, c.Calls, c.Serial, c.Nanos, c.Runs, int64(c.N), c.Bytes, c.CallCount, c.CallNs, c.StartNs, c.MaxNs})
+					rows = append(rows, row{c.Name, c.Calls, c.Serial, c.Nanos, c.Runs, int64(c.N), c.Bytes, c.CallCount, c.CallNs, c.StartNs, c.MaxNs, c.CallMaxNs, c.Work, c.Long})
 				}
 			}
 		}
 		slices.SortFunc(rows, func(a, b row) int { return int(b.nanos - a.nanos) })
-		var tot int64
+		var tot, calls, longest, long int64
 		for _, r := range rows {
 			tot += r.nanos
+			calls += r.pc
+			longest = max(longest, r.cmax)
+			if r.long {
+				long += r.pc
+			}
 		}
+		fmt.Fprintf(&b, "  calls a token %.1f (%.1f entered as system calls), the longest call %.1f us\n", float64(calls)/ft, float64(long)/ft, float64(longest)/1e3)
+		fs := cpuOf(st).Forms(m.Id)
+		fmt.Fprintf(&b, "  forming took %v, counting calls' work %v\n", fs.Took(), fs.PassTimes()["callwork"])
 		if len(rows) > 0 {
 			fmt.Fprintf(&b, "  composed kernels %.1f us a token (%.0f%% of the token)\n", float64(tot)/1e3/ft, 100*float64(tot)/float64(d.Nanoseconds()))
 		}
@@ -142,8 +152,8 @@ func TestComposedCPUProfile(t *testing.T) {
 			fmt.Fprintf(&b, "  %-70.70s %8.1f us/tok %5.1f%% launches/tok %5.1f calls %v serial %v  %.2f us/launch  %d B\n",
 				r.name, float64(r.nanos)/1e3/ft, 100*float64(r.nanos)/float64(tot), float64(r.runs)/ft, r.calls, r.serial, float64(r.nanos)/1e3/float64(r.runs), r.bytes)
 			if r.pc > 0 {
-				fmt.Fprintf(&b, "      calls/launch %.1f, a call %.2f us, starts %.2f us after the launch, the last %.2f us\n",
-					float64(r.pc)/float64(r.runs), float64(r.pcall)/1e3/float64(r.pc), float64(r.pstart)/1e3/float64(r.pc), float64(r.pmax)/1e3/float64(r.runs))
+				fmt.Fprintf(&b, "      calls/launch %.1f, a call %.2f us (the longest %.2f us, work %d, long %v), starts %.2f us after the launch, the last %.2f us\n",
+					float64(r.pc)/float64(r.runs), float64(r.pcall)/1e3/float64(r.pc), float64(r.cmax)/1e3, r.work, r.long, float64(r.pstart)/1e3/float64(r.pc), float64(r.pmax)/1e3/float64(r.runs))
 			}
 		}
 		if composed {

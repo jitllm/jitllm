@@ -131,7 +131,7 @@ func Sources() []catalog.Entry {
 			Kind: catalog.KindGGUF, Size: 807694464, Quant: "Q4_K_M",
 			Target: "/mock/Llama-3.2-1B-Instruct-Q4_K_M.jlm", TargetVersion: catalog.CurrentVersion},
 		{Path: "/mock/mmproj-SmolVLM-256M-Instruct-Q8_0.gguf", Name: "mmproj-SmolVLM-256M-Instruct-Q8_0.gguf",
-			Kind: catalog.KindGGUF, Size: 103741440, Quant: "Q8_0", Tower: true},
+			Kind: catalog.KindGGUF, Size: 103741440, Quant: "Q8_0", Statement: true},
 	}
 }
 

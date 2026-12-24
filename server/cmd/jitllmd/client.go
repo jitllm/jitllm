@@ -344,10 +344,3 @@ func commas(n uint64) string {
 	}
 	return b.String()
 }
-
-func plural(n int, one, many string) string {
-	if n == 1 {
-		return one
-	}
-	return many
-}

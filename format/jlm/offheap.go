@@ -93,6 +93,8 @@ func (f *Frames) retire(b []byte) {
 // f.mu: the callback reaches a device's own lock, and the device reaches this
 // File's (a page-in from inside an upload).
 func (f *Frames) flushRecycled() {
+	f.flushMu.Lock()
+	defer f.flushMu.Unlock()
 	f.mu.Lock()
 	fn, bs := f.recycle, f.recycled
 	f.recycled, f.recycledSpare = f.recycledSpare, nil
@@ -137,7 +139,14 @@ func (f *Frames) release(b []byte) {
 
 // putFree keeps a frame of size bytes for the next page-in. Callers hold f.mu.
 func (f *Frames) putFree(size uint64, b []byte) {
-	f.free[size] = append(f.free[size], b)
+	l := f.free[size]
+	if l == nil {
+		// As long as it can ever get, once: frames staging a stream free and
+		// take a selection's frames every token, pinned past their budget
+		// while a fill sends them, so the budget does not bound the list.
+		l = make([][]byte, 0, len(f.pages))
+	}
+	f.free[size] = append(l, b)
 	f.freeBytes += size
 }
 
@@ -147,14 +156,13 @@ func (f *Frames) trimFree(keep uint64) {
 	for size, l := range f.free {
 		for len(l) > 0 && f.freeBytes > keep {
 			f.release(l[len(l)-1])
+			l[len(l)-1] = nil
 			l = l[:len(l)-1]
 			f.freeBytes -= size
 		}
-		if len(l) == 0 {
-			delete(f.free, size)
-		} else {
-			f.free[size] = l
-		}
+		// Kept when emptied: frames staging a stream empty and refill it
+		// every token, and a fresh list each time was an allocation each.
+		f.free[size] = l
 	}
 }
 

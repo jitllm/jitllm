@@ -121,9 +121,9 @@ func TestCapacityFormsHoldTheCallsRows(t *testing.T) {
 		}
 	}
 	reg := composer.Default()
-	p := reg.Profiles[composer.DeviceGPU]
+	p := reg.Profile(composer.DeviceGPU)
 	p.Off = map[string]bool{"callrows": true}
-	reg.Profiles[composer.DeviceGPU] = p
+	reg.SetProfile(composer.DeviceGPU, p)
 	if err := check(reg, cuda); err == nil {
 		t.Fatal("with the call's rows unheld the gate passes: it cannot see it")
 	} else {
@@ -161,9 +161,9 @@ func TestCPURowsFormsHoldTheCallsRows(t *testing.T) {
 	for _, fused := range []bool{true, false} {
 		reg := composer.Default()
 		if !fused {
-			p := reg.Profiles[composer.DeviceCPU]
+			p := reg.Profile(composer.DeviceCPU)
 			p.Off = map[string]bool{"fuse": true}
-			reg.Profiles[composer.DeviceCPU] = p
+			reg.SetProfile(composer.DeviceCPU, p)
 		}
 		for _, typ := range []jlm.Type{jlm.TypeQ8, jlm.TypeQ4} {
 			for _, R := range []int{2, 64} {
@@ -177,9 +177,9 @@ func TestCPURowsFormsHoldTheCallsRows(t *testing.T) {
 		}
 	}
 	reg := composer.Default()
-	p := reg.Profiles[composer.DeviceCPU]
+	p := reg.Profile(composer.DeviceCPU)
 	p.Off = map[string]bool{"rowcalls": true}
-	reg.Profiles[composer.DeviceCPU] = p
+	reg.SetProfile(composer.DeviceCPU, p)
 	if _, err := check(reg, jlm.TypeQ8, 64); err == nil {
 		t.Fatal("with the call's rows unheld the gate passes: it cannot see it")
 	} else {

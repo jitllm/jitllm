@@ -12,8 +12,10 @@ const noSysSeen = ^uint64(0)
 // watchSystem makes d the device this instance counts against the system memory's budgets,
 // letting the one it had go, and re-divides the page budget for the change.
 func (s *Instance) watchSystem(d nn.LayerDevice) {
-	s.sysRes = nil
-	if hr, ok := d.(nn.HostReserver); ok {
+	hr, _ := d.(nn.HostReserver)
+	if s.pc != nil {
+		s.pc.setReserver(s, hr)
+	} else {
 		s.sysRes = hr
 	}
 	// Whatever was last seen belonged to the old device.
@@ -53,7 +55,7 @@ func (s *Instance) SetPageBudget(bytes uint64) int {
 		fb.SetFrameBudget(s.m.Container, bytes)
 	}
 	s.applyQuota()
-	return s.fr.ResidentPages()
+	return s.fr.RetainedPages()
 }
 
 // PageBudget is this instance's page quota (SetPageBudget).

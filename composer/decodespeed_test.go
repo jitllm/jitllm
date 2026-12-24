@@ -66,9 +66,9 @@ func decodeRegistry(t testing.TB, spec string) *composer.Registry {
 		return reg
 	}
 	if spec == "x" {
-		p := reg.Profiles[composer.DeviceGPU]
+		p := reg.Profile(composer.DeviceGPU)
 		p.Off = map[string]bool{"prologue": true}
-		reg.Profiles[composer.DeviceGPU] = p
+		reg.SetProfile(composer.DeviceGPU, p)
 		return reg
 	}
 	num, width, _ := strings.Cut(spec[1:], "w")
@@ -82,19 +82,19 @@ func decodeRegistry(t testing.TB, spec string) *composer.Registry {
 			t.Fatalf("split %q: %v", spec, err)
 		}
 	}
-	p := reg.Profiles[composer.DeviceGPU]
+	p := reg.Profile(composer.DeviceGPU)
 	ps := append([]composer.Pass(nil), p.Passes...)
 	for i, q := range ps {
 		if s, ok := q.(composer.Split); ok && s.Matrix && s.Parts == 0 && s.Block == 1 {
 			s.Width = W
 			if S > 0 {
-				s.Slots, s.Max, s.Group = 1<<30, S, spec[0] == 'g'
+				s.SegmentThreads, s.Max, s.Group = 1<<30, S, spec[0] == 'g'
 			}
 			ps[i] = s
 		}
 	}
 	p.Passes = ps
-	reg.Profiles[composer.DeviceGPU] = p
+	reg.SetProfile(composer.DeviceGPU, p)
 	return reg
 }
 

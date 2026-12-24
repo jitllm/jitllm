@@ -65,6 +65,9 @@ type sheetHold struct {
 	l, lb   jlm.Lease
 	live    bool // handed out and not yet put back: a second release is a no-op
 	release func()
+	// rs is the sheet's ranges, kept with the hold so asking for them
+	// allocates nothing (jlm.File.SheetRanges appends).
+	rs [3]jlm.Range
 }
 
 func (h *sheetHold) put() {
@@ -117,8 +120,17 @@ func (m *Model) sheetOf(fr *jlm.Frames, e *jlm.Entry, x, nrow int) (nn.Packed, f
 			h.lb = l
 		}
 	}
-	off, size := c.PageBounds(p)
-	l, err := cf.Hold(p, []jlm.Range{{Off: off, N: size}})
+	// Only this bank's sheet of the page, not the page: an expert page holds
+	// every bank's sheet for the expert, and a bank-by-bank walk over a
+	// staging too small to keep the page read each page once per bank
+	// (jlm.File.SheetRanges).
+	rs := c.SheetRanges(e, x, h.rs[:0])
+	if len(rs) == 0 {
+		off, size := c.PageBounds(p)
+		h.rs[0] = jlm.Range{Off: off, N: size}
+		rs = h.rs[:1]
+	}
+	l, err := cf.Hold(p, rs)
 	if err != nil {
 		h.put()
 		return nn.Packed{}, noRelease, err

@@ -306,3 +306,18 @@ func (m machine) meminfoAvailable() uint64 {
 	}
 	return 0
 }
+
+// BudgetPlus is Budget with extra bytes the process holds counted as
+// available: the figure the weights' memory would have were they not
+// resident, which a cache of them sizes itself under. A cgroup's ceiling
+// already counts them and is not raised.
+func (g GCPlan) BudgetPlus(extra uint64) uint64 {
+	h := host().mem()
+	if h.Available > 0 {
+		h.Available += extra
+	}
+	if h.NodeAvailable > 0 {
+		h.NodeAvailable += extra
+	}
+	return h.Budget(g)
+}

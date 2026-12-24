@@ -20,10 +20,10 @@ func TestTailedKernelsKeepTheFormThatSpillsLess(t *testing.T) {
 	dev := cpuDevice(hostArm())
 	dev.Slots = 12
 	r := Default()
-	if r.Profiles[DeviceCPU].Int8 == nil {
+	if r.Profile(DeviceCPU).Int8 == nil {
 		r = withCPUInt8()
 	}
-	prof := r.Profiles[DeviceCPU].on(dev)
+	prof := r.Profile(DeviceCPU).on(dev)
 	tookBase, keptTails := 0, 0
 	for _, sh := range []struct {
 		name    string

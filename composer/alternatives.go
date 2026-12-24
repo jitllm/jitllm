@@ -21,6 +21,43 @@ func (b Band) Runs(rows int) bool {
 	return b.Past == 0 || rows <= 0 || rows > b.Past
 }
 
+// Partitions is a split's partitions a launch takes by the positions of the
+// call's history: Count[i] from From[i] positions on, ascending, the last
+// the form's. A workgroup of the split's takes its partition coordinate
+// slowest, so a launch's first Of(keys) partitions are whole.
+type Partitions struct {
+	From, Count []int
+}
+
+// Of is the partitions a call reading keys positions of history takes: the
+// form's where keys is 0 (unstated).
+func (p Partitions) Of(keys int) int {
+	n := len(p.Count)
+	if n == 0 {
+		return 1
+	}
+	if keys <= 0 {
+		return p.Count[n-1]
+	}
+	s := p.Count[0]
+	for i, f := range p.From {
+		if keys >= f {
+			s = p.Count[i]
+		}
+	}
+	return s
+}
+
+// Launch is the workgroups a launch of groups at the form's partitions
+// takes at a call reading keys positions of history.
+func (p Partitions) Launch(groups, keys int) int {
+	n := len(p.Count)
+	if n == 0 || p.Count[n-1] < 2 {
+		return groups
+	}
+	return groups / p.Count[n-1] * p.Of(keys)
+}
+
 // Cut is a matrix form's k cut at launch by the call's rows: at most Most
 // segments over Units row tiles of Tile rows at a capacity of Live rows.
 // Sums marks the combine, which a call cut in one segment does not run.
@@ -102,7 +139,7 @@ func (r *Registry) bands(ks []*Kernel, req Request) ([]band, error) {
 	most := 0
 	var tiles []MatrixTile
 	var splits []Split
-	for _, p := range r.Profiles[d.Kind].Passes {
+	for _, p := range r.profiles[d.Kind].Passes {
 		switch p := p.(type) {
 		case RowTiles:
 			most = p.most(d)
@@ -185,7 +222,7 @@ func (r *Registry) bands(ks []*Kernel, req Request) ([]band, error) {
 			}
 			for _, s := range splits {
 				if s.tiles(v.kind) {
-					x.segments = s.tileSegments(x.elements(), v.trips, o.vec*o.out, max(o.out, 1), d)
+					x.segments = s.tileSegments(x.elements(), v.trips, o.vec*o.out, max(o.out, 1), x.bits >= 256, d)
 					break
 				}
 			}
@@ -354,7 +391,7 @@ func countVector(k *Kernel) (vectorOps, bool) {
 // and bands prices it as a projection RowTiles does not tile.
 func (r *Registry) vectorCounts(req Request) (map[jlm.Role]vectorOps, error) {
 	req.Device.Matrix, req.Device.Tile, req.Device.RowTile, req.Device.OutTile = [3]int{}, MatrixTile{}, 0, 0
-	prof := r.Profiles[req.Device.Kind].on(req.Device)
+	prof := r.profiles[req.Device.Kind].on(req.Device)
 	var affine []Pass
 	for _, p := range prof.Passes {
 		if a, ok := p.(Affine); ok {
@@ -425,6 +462,15 @@ func weightBits(k *Kernel) int {
 	return 512
 }
 
+// appendRunning is out and c, where some call runs c: a code a narrower
+// band holds at fewer rows than its other band starts at runs at none.
+func appendRunning(out []PartCode, c PartCode) []PartCode {
+	if c.Band.Upto > 0 && c.Band.Upto <= c.Band.Past {
+		return out
+	}
+	return append(out, c)
+}
+
 // alternatives is one form of a request formed two ways at one capacity:
 // vec (the vector form, or a narrower band's tile) and mat. The codes the
 // two share, in order, run at every call; between them, vec's run at calls
@@ -452,12 +498,14 @@ func alternatives(vec, mat []PartCode, r int) []PartCode {
 	var gv, gm []PartCode
 	flush := func() {
 		for _, c := range gv {
-			c.Band = Band{Upto: r}
-			out = append(out, c)
+			if c.Band.Upto == 0 || c.Band.Upto > r {
+				c.Band.Upto = r
+			}
+			out = appendRunning(out, c)
 		}
 		for _, c := range gm {
 			c.Band.Past = max(c.Band.Past, r)
-			out = append(out, c)
+			out = appendRunning(out, c)
 		}
 		gv, gm = gv[:0], gm[:0]
 	}

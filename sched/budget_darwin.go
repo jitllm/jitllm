@@ -56,3 +56,17 @@ func darwinMemsize() uint64 {
 	copy(b[:], s)
 	return binary.LittleEndian.Uint64(b[:])
 }
+
+// BudgetPlus is Budget with extra bytes the process holds counted as
+// available (see the Linux one).
+func (g GCPlan) BudgetPlus(extra uint64) uint64 {
+	avail := darwinAvailable()
+	if avail == 0 {
+		return 0
+	}
+	b := (avail + extra) / 10 * 8
+	if cap := g.Cap(); cap > 0 && cap < b {
+		b = cap
+	}
+	return b
+}

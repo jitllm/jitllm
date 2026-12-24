@@ -20,19 +20,43 @@ import (
 // megabytes and going a row at a time when it is refused.
 //
 // The charge is MEASURED: a window around everything that builds or frees a
-// scratch reads the device's allocation count (backend.AllocCounter) before
-// and after, and the difference -- less whatever charge and refund moved
+// scratch reads the device's allocation count (backend.AllocCounter), this
+// tier's own where the device keeps one (backend.CountedAlloc), before and
+// after, and the difference -- less whatever charge and refund moved
 // inside the window, which is a weight or a page already priced -- is the
 // scratch's. Pricing each buffer by hand is the walk that fell behind every
 // field added since (see freeScratch).
 
-// allocated is the bytes the device's buffers hold, or 0 on a device that
-// does not count them, where scratch is then not charged.
+// allocated is the bytes this tier's buffers hold, by its own count where
+// the device keeps one, else the device's, or 0 on a device that does not
+// count them, where scratch is then not charged.
 func (g *devTier) allocated() int64 {
-	if g.cnt != nil {
+	switch {
+	case g.ownCnt != nil:
+		return int64(g.ownCnt.Allocated())
+	case g.cnt != nil:
 		return int64(g.cnt.Allocated())
 	}
 	return 0
+}
+
+// ownCount is the device's count of what one tier allocates on it, where
+// the device keeps one (backend.CountedAlloc) beside its own count.
+func ownCount(d backend.Device, cnt backend.AllocCounter) (backend.CountedAlloc, *backend.Count) {
+	owned, ok := d.(backend.CountedAlloc)
+	if !ok || cnt == nil {
+		return nil, nil
+	}
+	return owned, &backend.Count{}
+}
+
+// newCount is a count of its own for a tier spending the device whose count
+// is c, nil where it keeps none.
+func newCount(c *backend.Count) *backend.Count {
+	if c == nil {
+		return nil
+	}
+	return &backend.Count{}
 }
 
 // footprint is what one n-byte buffer costs the card: n rounded up to the
@@ -82,13 +106,13 @@ func (g *devTier) planeFootprint(words int) uint64 {
 // the card spends more. It runs after every charge, refund and scratch
 // window, so it follows the allocations those account for. Callers hold g.mu.
 func (g *devTier) settleRounding() {
-	c := g.cnt
-	if c == nil {
+	if g.cnt == nil {
 		return
 	}
 	// A piece's free slots are idle room the next small buffer takes, not
 	// rounding: a block paged out gives its slots back to the card's room.
-	d := int64(c.Footprint()) - int64(c.Idle()) - int64(c.Allocated()) - int64(g.rounding)
+	// The tier's own count holds its buffers at their slots.
+	d := g.footIdle() - g.allocated() - int64(g.rounding)
 	switch {
 	case d > 0:
 		g.rounding += uint64(d)
@@ -166,13 +190,19 @@ func (g *devTier) dropScratch(bs *blockScratch) {
 		for f := range bs.prompt {
 			g.dropPromptInst(bs, f)
 		}
-		n := bs.arena.free()
-		bs.arena = nil
-		g.refund(n)
-		g.instBytes -= n
-		g.arenaBytes -= n
+		g.freeArena(bs)
 	}
 	freeScratch(bs)
+}
+
+// freeArena frees bs's arena and gives its bytes back. Callers hold g.mu,
+// with no prompt instance of bs laid on it.
+func (g *devTier) freeArena(bs *blockScratch) {
+	n := bs.arena.free()
+	bs.arena = nil
+	g.refund(n)
+	g.instBytes -= n
+	g.arenaBytes -= n
 }
 
 // dropBatch frees the batched scratch of one width.
@@ -312,14 +342,22 @@ func dropHeadInputs(bs *blockScratch) {
 func (g *devTier) dropHeadParts() {
 	g.eachLane(func(l *lane) {
 		for sk, sv := range l.served {
-			switch sk.kind {
-			case nn.PartHead, nn.PartSample, nn.PartEmbed, nn.PartEmbedRows, nn.PartMTP, nn.PartPool:
+			if headPart(sk.kind) {
 				delete(l.served, sk)
 				delete(l.formErr, sk)
 				g.dropPart(sv)
 			}
 		}
 	})
+}
+
+// headPart says a part of kind k is the head's (dropHeadParts).
+func headPart(k nn.Part) bool {
+	switch k {
+	case nn.PartHead, nn.PartSample, nn.PartEmbed, nn.PartEmbedRows, nn.PartMTP, nn.PartPool:
+		return true
+	}
+	return false
 }
 
 // dropStaging frees the staging buffers; the next call that needs them grows
@@ -526,13 +564,14 @@ func (g *devTier) ragOutBytes(bs *blockScratch, vocab, nembd int) uint64 {
 // freeRagOut frees a ragged step's per-row logits and tokens.
 func freeRagOut(bs *blockScratch) {
 	bs.headInPlanes = nil
-	for _, b := range []*backend.Buf{&bs.ragLogits, &bs.ragTok, &bs.headIn, &bs.headReq} {
+	for _, b := range []*backend.Buf{&bs.ragLogits, &bs.ragTok, &bs.headIn, &bs.headReq, &bs.rowWindow, &bs.rowPenalty, &bs.rowWalk, &bs.rowNone, &bs.rowCalls} {
 		if *b != nil {
 			(*b).Free()
 			*b = nil
 		}
 	}
 	bs.ragVocab, bs.ragRows = 0, 0
+	bs.rowWinLog, bs.rowWinSeq = nil, nil
 }
 
 // batchFor is the batched scratch a chunk or step of width w runs in: its own
@@ -623,25 +662,49 @@ func (g *devTier) headReserved() bool {
 // rangeComposed reports whether the composer serves, as part, every block of
 // [lo, hi) in the reserved width (composedBlock).
 func (g *devTier) rangeComposed(lo, hi int, part nn.Parts) bool {
-	gen := g.placeGen.Load()
-	if c := g.rangeAt; c.set && c.gen == gen && c.lo == lo && c.hi == hi && c.part == part && c.as == g.formAs {
-		return true
-	}
 	bb := g.reservedFor(part)
 	if bb == nil || lo >= hi {
 		return false
 	}
-	served := false
+	gen, room := g.placeGen.Load(), g.roomGen.Load()
 	for li := lo; li < hi; li++ {
-		if !g.composedBlock(li, bb) {
+		if !g.composedHeld(li, bb, part, gen, room) {
 			return false
 		}
-		served = true
 	}
-	if served {
-		g.rangeAt = composedAt{set: true, gen: gen, lo: lo, hi: hi, part: part, as: g.formAs}
+	return true
+}
+
+// composedHeld is composedBlock's answer for block li, held on the block
+// (layer.composed) until placeGen moves, and a no also until the device may
+// have gained room (roomGen), where an instance that did not fit may now: a
+// step asks it every call, for every block, and only a placement changes it.
+func (g *devTier) composedHeld(li int, bb *blockScratch, part nn.Parts, gen, room uint64) bool {
+	l := g.layers[li]
+	if l != nil {
+		for _, c := range l.composed {
+			if c.set && c.gen == gen && c.part == part && c.as == g.formAs && c.n == bb.rows && (c.why == "" || c.room == room) {
+				if c.why != "" {
+					g.fail(c.why)
+				}
+				return c.why == ""
+			}
+		}
 	}
-	return served
+	g.RangeWalks++
+	ok := g.composedBlock(li, bb)
+	if l == nil {
+		return ok
+	}
+	at := composedAt{set: true, gen: gen, room: room, n: bb.rows, part: part, as: g.formAs}
+	if !ok {
+		if at.why = g.LastErr; at.why == "" {
+			at.why = fmt.Sprintf("block %d is not composed in the reserved width", li)
+		}
+	}
+	l.composed[l.composedNext%len(l.composed)] = at
+	l.composedNext++
+	return ok
 }
 
 // composedBlock reports whether block li's prompt is the composer's at bb's
@@ -769,6 +832,12 @@ func (g *devTier) narrowSets(w int) {
 // uncomposed is a prompt that runs at its own widths, not a refusal, so it
 // leaves LastErr as it was. Callers hold g.mu.
 func (g *devTier) rowsHeld() bool {
+	// A caller that states no ragged step (Config.StepRows 0) has none to
+	// compose for: the per-row head and the sample over its rows are not
+	// formed at placement, and a step that arrives is declined.
+	if g.StepRows <= 0 {
+		return false
+	}
 	m := g.markErr()
 	ok := g.rowsReserved() || g.rowsReservedAtStep()
 	g.restoreErr(m)
@@ -851,16 +920,19 @@ func (g *devTier) reservedBlocks() (int, bool) {
 	return n, true
 }
 
-// composedAt is a true answer of the reserved width's checks at placement
-// generation gen: rangeComposed's over [lo, hi) for part, or reservedBlocks'
-// n blocks.
+// composedAt is an answer of the reserved width's checks at placement
+// generation gen: composedHeld's for a block asked as part at n rows, or
+// reservedBlocks' n blocks.
 type composedAt struct {
 	set       bool
-	gen       uint64
-	lo, hi, n int
+	gen, room uint64
+	n         int
 	part      nn.Parts
 	// as is the history type the answer was asked at (devTier.formAs).
 	as int
+	// why is composedHeld's reason for a no, "" for a yes; room the roomGen
+	// a no was found at.
+	why string
 }
 
 // composedInSet is composedBlock asked in block li's own set, at that set's
@@ -897,7 +969,7 @@ func (g *devTier) prewarmPromptWidths() {
 	}
 	g.prewarmHeadKernels()
 	g.prewarmComposed()
-	g.prewarmTowerWidths()
+	g.prewarmRunWidths()
 	grain := g.promptGrain()
 	if g.NoExactPrompt || g.promptW <= grain || g.promptsReserved() {
 		return
@@ -947,6 +1019,9 @@ func (g *devTier) prewarmHeadKernels() {
 	}
 	for w := range g.bbs {
 		widths = append(widths, w)
+	}
+	for i, w := range widths {
+		widths[i] = g.takeRows(w)
 	}
 	slices.Sort(widths)
 	for i, w := range widths {

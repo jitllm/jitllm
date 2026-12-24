@@ -2,7 +2,9 @@ package composer
 
 import (
 	"fmt"
+	"slices"
 	"strings"
+	"sync/atomic"
 
 	"github.com/jitllm/jitllm/composer/ir"
 )
@@ -30,6 +32,9 @@ type Kernel struct {
 	// changed it.
 	Kind   PrimKind
 	Passes []string
+	// spread is set by a workgroup split that narrowed the kernel's workgroups
+	// (Split.Spread) until Split.Apply names it in Passes.
+	spread bool
 	// Positions and Heads are facts the primitive carried, Part the kind of
 	// the model's part the kernel belongs to.
 	// Least is the primitive's Facts.Least.
@@ -97,7 +102,8 @@ type Kernel struct {
 	Unrolls int
 	// Rows is 1 + the node of how many of the leading axis's rows are live;
 	// Clamp, where a pass set it, 1 + the node of the elements a launch
-	// holds its threads to.
+	// holds its threads to -- on a workgroup kernel of a split's partitions
+	// (Parts), the workgroups of one partition.
 	Rows, Clamp int
 	// Spans, where set, is the elements of the last axis's runs the kernel
 	// sums over (OpSpanSum): a thread past the last element takes its place
@@ -135,6 +141,12 @@ type Kernel struct {
 	// Keys is the history positions of a call the kernel is launched at,
 	// where its form runs another way past them (Flash's split).
 	Keys Band
+	// Parts, where SplitRange set it, is the partitions a launch of the
+	// split's workgroups takes by the call's history; LiveParts, on a split
+	// whose partitions one workgroup runs in order, 1 + the node of those
+	// its row's live span takes.
+	Parts     Partitions
+	LiveParts int
 	// price is a matrix kernel's model (crossing): its form, depth and
 	// segments.
 	price matrixPrice
@@ -164,6 +176,11 @@ type Kernel struct {
 	Lines []AheadLine
 	// vwords, while a register binding runs, keeps its VectorWords.
 	vwords *vectorMemo
+	// serial and fanned are set at the start of each pass (Profile.counted):
+	// whether the pass walks its kernels one at a time, and the count the
+	// passes that walked them side by side add to (eachKernelPar).
+	serial bool
+	fanned *atomic.Int64
 }
 
 // Arg is the call's argument word at byte offset Field: the address of
@@ -207,8 +224,9 @@ type Positions struct {
 	// Blocks is the range's (Range.Blocks).
 	Blocks bool
 	// Span and Part, where a split set them, are 1 + the nodes of the live
-	// positions in the partition and of the partition's coordinate.
-	Span, Part int
+	// positions in the partition and of the partition's coordinate, Parts
+	// of the partitions the row's live positions take.
+	Span, Part, Parts int
 }
 
 // Loop runs Trip times, or where Count is set node Count-1's value times;
@@ -465,7 +483,9 @@ const (
 	// OpTileLoad is the collective tile Tile of workgroup buffer Buf at
 	// element offset A, row stride B, column-major where Imm's bit 0 is set
 	// and over a view stated aligned (ir.TileLoadAligned) where bit 1 is, to
-	// eight components (ir.TileLoadAligned8) where bit 2 is as well; At
+	// eight components (ir.TileLoadAligned8) where bit 2 is as well, and where
+	// bit 3 is, one a lowering may read with a collective matrix load
+	// (ir.TileLoadCollective); At
 	// is 1 + the loop whose trip it reads in. OpTileSplat is a tile every element
 	// of which is A; OpTileMMA is A times B plus C, over tiles. A tile is
 	// read only by a tile op, a tile store or a tile fold.
@@ -592,6 +612,9 @@ type Store struct {
 }
 
 func (n *Kernel) add(nd Node) int {
+	if len(n.Nodes) == cap(n.Nodes) {
+		n.Nodes = slices.Grow(n.Nodes, max(len(n.Nodes), 16))
+	}
 	n.Nodes = append(n.Nodes, nd)
 	return len(n.Nodes) - 1
 }

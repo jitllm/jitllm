@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jitllm/jitllm/composer"
+	"github.com/jitllm/jitllm/engine/cost"
 	"github.com/jitllm/jitllm/engine/device/cpu"
 	"github.com/jitllm/jitllm/graph"
 )
@@ -21,6 +22,9 @@ type Forms struct {
 	reg    *composer.Registry
 	// reg32 is reg with histories kept at f32 (composer.Registry.WithoutHalves).
 	reg32 *composer.Registry
+	// float is reg and reg32 forming no int8 or split kernels, made once so
+	// their Keys' registry words are walked once.
+	float [2]*composer.Registry
 	m     map[composer.Key]*built
 	// asks counts Of's calls, a cached form's among them, and took their
 	// time in nanoseconds, summed over calls made side by side.
@@ -66,19 +70,24 @@ func (c *Forms) Of(req composer.Request, gr *graph.Graph, rows int, apart, whole
 	c.mu.Lock()
 	if c.reg == nil {
 		c.reg = composer.Default()
+		c.reg.CallWork = cost.CallIssued
 		c.reg32 = c.reg.WithoutHalves(composer.DeviceCPU)
+		for i, r := range []*composer.Registry{c.reg, c.reg32} {
+			c.float[i] = r.WithoutInt8(composer.DeviceCPU).WithoutSplits(composer.DeviceCPU)
+		}
 	}
 	if c.m == nil {
 		c.m = map[composer.Key]*built{}
 	}
 	reg := c.reg
-	c.mu.Unlock()
+	i := 0
 	if f32 {
-		reg = c.reg32
+		reg, i = c.reg32, 1
 	}
 	if float {
-		reg = reg.WithoutInt8(composer.DeviceCPU).WithoutSplits(composer.DeviceCPU)
+		reg = c.float[i]
 	}
+	c.mu.Unlock()
 	key, codes, err := reg.Form(req)
 	if err != nil {
 		return nil, err
@@ -97,6 +106,18 @@ func (c *Forms) Of(req composer.Request, gr *graph.Graph, rows int, apart, whole
 		b.f.Keys = req.Step.Keys
 	}
 	return b.f, b.err
+}
+
+// EnterLong sets whether the calls the composer marked long enter their
+// code as system calls (on, as composed) or directly, in every form c
+// holds: the arm a measurement of the entry compares against. No step may
+// run while it changes.
+func (c *Forms) EnterLong(on bool) {
+	for _, f := range c.All() {
+		for i := range f.Codes {
+			f.Codes[i].long = f.Codes[i].marked && on
+		}
+	}
 }
 
 // All is every form c holds.

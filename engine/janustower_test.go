@@ -35,7 +35,7 @@ func TestJanusTowerMatchesTransformers(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	tg := m.Tower
+	tg := pixelGraphs(m)
 	if tg == nil {
 		t.Fatal("the model has no tower")
 	}
@@ -73,7 +73,8 @@ func TestJanusTowerMatchesTransformers(t *testing.T) {
 		}
 		return img
 	}
-	v := m.Container.Vision()
+	v := statedOf(m, jlm.ReadsPixels)
+	D := int(outOf(m, jlm.ReadsPixels))
 	for _, pic := range []struct{ name, path string }{
 		{"photo896x448", testmodels.Path("minicpmv/photo896x448.png")},
 		{"quad-and-disc", filepath.Join("testdata", "quad-and-disc.png")},
@@ -95,11 +96,11 @@ func TestJanusTowerMatchesTransformers(t *testing.T) {
 			if worst > 1.01/127.5 || off*10000 > len(want) {
 				t.Fatalf("the letterbox is not the processor's: %d values off, worst by %.5f", off, worst)
 			}
-			rows, err := s.EncodePicture(img)
+			rows, err := testEncodePicture(s, img)
 			if err != nil {
 				t.Fatal(err)
 			}
-			emb := readF32(base+".emb", 576*int(v.ProjDim))
+			emb := readF32(base+".emb", 576*D)
 			ne, nw := nmseOf(rows, emb)
 			t.Logf("the aligner's rows: NMSE %.3e, max|d| %.3g", ne, nw)
 			if math.IsNaN(ne) || ne > 5e-2 {
@@ -108,7 +109,7 @@ func TestJanusTowerMatchesTransformers(t *testing.T) {
 		})
 	}
 	// The violation: a black box.
-	rec := v.Tower
+	rec := v
 	ci := slices.IndexFunc(rec.Pre, func(s jlm.PreStep) bool { return s.Kind == jlm.PreCanvas })
 	if ci < 0 {
 		t.Fatalf("the tower's steps %+v lay the picture on no canvas", rec.Pre)
@@ -116,16 +117,16 @@ func TestJanusTowerMatchesTransformers(t *testing.T) {
 	fill := rec.Pre[ci].Ints[:3]
 	keep := [3]int32{fill[0], fill[1], fill[2]}
 	fill[0], fill[1], fill[2] = 0, 0, 0
-	black, err := m.BuildTowerGraphs()
+	black, err := m.BuildRun(jlm.ReadsPixels, 0)
 	fill[0], fill[1], fill[2] = keep[0], keep[1], keep[2]
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.Tower = black
+	pixelSeg(m).Graphs = black
 	bs := testInstance(t, m, 64, WithKVF16(false))
 	bad, _ := towerPixels(t, bs, readPNG(testmodels.Path("minicpmv/photo896x448.png")))
 	bs.Close()
-	m.Tower = tg
+	pixelSeg(m).Graphs = tg
 	want := readF32(filepath.Join(gold, "photo896x448.px"), 384*384*3)
 	off := 0
 	for i, w := range want {

@@ -39,7 +39,7 @@ func TestSiblingsCarryTheMatrixTiles(t *testing.T) {
 		formats[r] = jt
 	}
 	r := Default()
-	prof := r.Profiles[DeviceGPU]
+	prof := r.Profile(DeviceGPU)
 	at := slices.IndexFunc(prof.Passes, func(p Pass) bool { return p.Name() == Siblings{}.Name() })
 	if at < 0 {
 		t.Fatal("the card's profile runs no siblings pass")
@@ -47,7 +47,7 @@ func TestSiblingsCarryTheMatrixTiles(t *testing.T) {
 	after := prof
 	after.Passes = prof.Passes[at+1:]
 	prof.Passes = prof.Passes[:at]
-	r.Profiles[DeviceGPU] = prof
+	r.SetProfile(DeviceGPU, prof)
 	ks, err := r.formKernels(Request{Graph: b.G, Formats: formats, Step: Step{Rows: 64, Page: 64, Keys: 1, ActWindow: 32}, Device: dev})
 	if err != nil {
 		t.Fatal(err)

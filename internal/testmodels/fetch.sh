@@ -78,6 +78,11 @@
 #     and scripts/k3gold.py's fixture directory as hf/synth-kimik3 (a link to
 #     where CV_HF put them is enough).
 #
+#   synth-gemma4-hf -- a link to scripts/gemma4gold.py's hf/synth-gemma4, so the
+#     safetensors gates (engine.TestSafetensorsMatchTransformers and the census)
+#     read the same weights the GGUF arm runs:
+#         ln -sfn hf/synth-gemma4 "$JITLLM_MODELS/synth-gemma4-hf"
+#
 #   gemma3n/mmproj-gemma-3n-E2B-it-f16.gguf -- llama.cpp's converter on a
 #     directory holding unsloth/gemma-3n-E2B-it's config, processor and
 #     tokenizer beside its vision tensors only.
@@ -119,6 +124,7 @@ tinyllama-1.1b-q3_K_M.gguf                         ollama:library/tinyllama     
 gemma-2b.gguf                                      ollama:library/gemma                                   sha256:c1864a5eb19305c40519da12cc543519e48a0697ecd30e15d5ac228644957d12         1678447520   default
 # --- language models the gates name ---
 Llama-3.2-1B-Instruct-Q4_K_M.gguf                  bartowski/Llama-3.2-1B-Instruct-GGUF                   Llama-3.2-1B-Instruct-Q4_K_M.gguf                                               807694464    default
+Llama-3.2-3B-Instruct-Q4_K_M.gguf                  bartowski/Llama-3.2-3B-Instruct-GGUF                   Llama-3.2-3B-Instruct-Q4_K_M.gguf                                               2019377696   default
 SmolLM2-360M-Instruct-Q8_0.gguf                    bartowski/SmolLM2-360M-Instruct-GGUF                   SmolLM2-360M-Instruct-Q8_0.gguf                                                 386405280    default
 Qwen2-1.5B-Instruct-Q4_K_M.gguf                    Qwen/Qwen2-1.5B-Instruct-GGUF                          qwen2-1_5b-instruct-q4_k_m.gguf                                                 986045824    default
 qwen2.5-1.5b-instruct-q4_k_m.gguf                  Qwen/Qwen2.5-1.5B-Instruct-GGUF                        qwen2.5-1.5b-instruct-q4_k_m.gguf                                               1117320736   default
@@ -126,6 +132,7 @@ Qwen3-0.6B-Q8_0.gguf                               Qwen/Qwen3-0.6B-GGUF         
 Qwen3-0.6B-Q4_K_M.gguf                             unsloth/Qwen3-0.6B-GGUF                                Qwen3-0.6B-Q4_K_M.gguf                                                          396705472    default
 Qwen3-0.6B-IQ4_XS.gguf                             unsloth/Qwen3-0.6B-GGUF                                Qwen3-0.6B-IQ4_XS.gguf                                                          367804096    default
 Qwen3-1.7B-Q4_K_M.gguf                             unsloth/Qwen3-1.7B-GGUF                                Qwen3-1.7B-Q4_K_M.gguf                                                          1107409472   default
+Qwen3-4B-Q4_K_M.gguf                               Qwen/Qwen3-4B-GGUF                                     Qwen3-4B-Q4_K_M.gguf                                                            2497280256   default
 Qwen3-MOE-4x0.6B-Q4_K_M.gguf                       mradermacher/Qwen3-MOE-4x0.6B-2.4B-Writing-Thunder-GGUF Qwen3-MOE-4x0.6B-2.4B-Writing-Thunder.Q4_K_M.gguf                              964652864    default
 gemma-2-2b-it-Q4_K_M.gguf                          bartowski/gemma-2-2b-it-GGUF                           gemma-2-2b-it-Q4_K_M.gguf                                                       1708582752   default
 gemma-3-1b-it-Q4_K_M.gguf                          unsloth/gemma-3-1b-it-GGUF                             gemma-3-1b-it-Q4_K_M.gguf                                                       806058272    default

@@ -8,6 +8,7 @@ import (
 
 	"github.com/jitllm/jitllm/composer"
 	"github.com/jitllm/jitllm/engine/device/cpudev"
+	"github.com/jitllm/jitllm/format/jlm"
 )
 
 // TestATallPictureRunsInBands encodes pictures taller, wider, and both, than a band of the
@@ -38,14 +39,14 @@ func TestBandScratchFollowsTheClassThatRan(t *testing.T) {
 	defer m.Close()
 	s := testInstance(t, m, 64, opts...)
 	defer s.Close()
-	tw, ok := s.tower.parts.(*cpudev.Tower)
+	tw, ok := runOf(s, jlm.ReadsPixels).parts.(*cpudev.Statement)
 	if !ok {
-		t.Fatalf("the tower's parts are %T, not the CPU device's", s.tower.parts)
+		t.Fatalf("the tower's parts are %T, not the CPU device's", runOf(s, jlm.ReadsPixels).parts)
 	}
 	if n := tw.ScratchWords(); n != 0 {
 		t.Fatalf("the instance holds %d words of band scratch before a picture runs", n)
 	}
-	tg := s.m.Tower
+	tg := pixelGraphs(s.m)
 	words := func(cl int) int {
 		c := append(slices.Clone(tg.Classes), tg.Videos...)[cl]
 		b := bandScratch(c.Pic, c.Rows, len(c.Band) > 0)
@@ -62,7 +63,7 @@ func TestBandScratchFollowsTheClassThatRan(t *testing.T) {
 		for i := range img.Pix {
 			img.Pix[i] = uint8(i * 7)
 		}
-		if _, err := s.EncodePicture(img); err != nil {
+		if _, err := testEncodePicture(s, img); err != nil {
 			t.Fatalf("a %dx%d picture: %v", sz[0], sz[1], err)
 		}
 		held = max(held, words(sq.Class))
@@ -82,7 +83,7 @@ func TestBandScratchFollowsTheClassThatRan(t *testing.T) {
 // its rows finite and a black picture's other.
 func tallPicture(t *testing.T, s *Instance, w, h int) {
 	t.Helper()
-	tg := s.m.Tower
+	tg := pixelGraphs(s.m)
 	sq, _ := squareOf(t, tg, w, h, 0)
 	a := tg.Classes[sq.Class].Pic
 	if !a.Holds(sq.Pw, sq.Ph) {
@@ -96,19 +97,19 @@ func tallPicture(t *testing.T, s *Instance, w, h int) {
 		}
 	}
 	var ran int
-	if s.tower != nil {
-		if tw, ok := s.tower.parts.(*cpudev.Tower); ok {
+	if runOf(s, jlm.ReadsPixels) != nil {
+		if tw, ok := runOf(s, jlm.ReadsPixels).parts.(*cpudev.Statement); ok {
 			ran = tw.Bands
 		}
 	}
-	got, err := s.EncodePicture(img)
+	got, err := testEncodePicture(s, img)
 	if err != nil {
 		t.Fatalf("a %dx%d picture: %v", w, h, err)
 	}
 	got = slices.Clone(got)
-	tw, ok := s.tower.parts.(*cpudev.Tower)
+	tw, ok := runOf(s, jlm.ReadsPixels).parts.(*cpudev.Statement)
 	if !ok {
-		t.Fatalf("the tower's parts are %T, not the CPU device's", s.tower.parts)
+		t.Fatalf("the tower's parts are %T, not the CPU device's", runOf(s, jlm.ReadsPixels).parts)
 	}
 	B := composer.PicBandRows(a, sq.Pw)
 	if want := (h + B - 1) / B; tw.Bands-ran != want {
@@ -119,7 +120,7 @@ func tallPicture(t *testing.T, s *Instance, w, h int) {
 			t.Fatalf("row value %d is %v", i, v)
 		}
 	}
-	black, err := s.EncodePicture(image.NewNRGBA(image.Rect(0, 0, w, h)))
+	black, err := testEncodePicture(s, image.NewNRGBA(image.Rect(0, 0, w, h)))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -66,7 +66,7 @@ func TestInternVLVideoMatchesTransformers(t *testing.T) {
 	for i := range frames {
 		frames[i], every[i] = rgbPicture(g.RGB[i*sz:(i+1)*sz], g.W, g.H), i
 	}
-	plan, err := m.Tower.VideoPlan(g.N, g.W, g.H, 0)
+	plan, err := pixelGraphs(m).VideoPlan(g.N, g.W, g.H, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,7 @@ func TestInternVLVideoMatchesTransformers(t *testing.T) {
 	}
 	var pics []int
 	for i, sp := range video {
-		if sp.Picture != nil {
+		if picOf(sp) != nil {
 			pics = append(pics, i)
 		}
 	}
@@ -89,11 +89,11 @@ func TestInternVLVideoMatchesTransformers(t *testing.T) {
 	ids := func(vid []model.Span) []int32 {
 		out := slices.Clone(g.Pre)
 		for _, sp := range vid {
-			if sp.Picture == nil {
+			if picOf(sp) == nil {
 				out = append(out, sp.Tokens...)
 				continue
 			}
-			for range sp.PicRows {
+			for range inRows(sp) {
 				out = append(out, g.ImageToken)
 			}
 		}
@@ -102,7 +102,7 @@ func TestInternVLVideoMatchesTransformers(t *testing.T) {
 	if got := ids(video); !slices.Equal(got, g.IDs) {
 		t.Fatalf("the prompt\n  got  %v\n  want %v", got, g.IDs)
 	}
-	grp := videoGroups(t, m.Tower.Video)
+	grp := videoGroups(t, pixelGraphs(m).Video)
 	between := grp.Between
 	grp.Between = nil
 	bare, err := m.VideoSpans(frames, 0)
@@ -114,15 +114,15 @@ func TestInternVLVideoMatchesTransformers(t *testing.T) {
 		t.Fatal("VIOLATION: no line between the frames writes the processor's prompt")
 	}
 
-	D := int(m.Container.Vision().ProjDim)
-	frame, err := m.Tower.LastSquare(g.W, g.H)
+	D := int(outOf(m, jlm.ReadsPixels))
+	frame, err := pixelGraphs(m).LastSquare(g.W, g.H)
 	if err != nil {
 		t.Fatal(err)
 	}
-	n := m.Tower.SquareOut(frame) * D
+	n := pixelGraphs(m).SquareOut(frame) * D
 	encode := func(s *Instance) []float32 {
 		t.Helper()
-		enc, err := s.encodePictures(slices.Clone(video), 0)
+		enc, err := s.encodeSpans(slices.Clone(video), 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -145,7 +145,7 @@ func TestInternVLVideoMatchesTransformers(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		enc, err := host.encodePictures([]model.Span{sp}, 0)
+		enc, err := host.encodeSpans([]model.Span{sp}, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -175,7 +175,7 @@ func TestInternVLVideoMatchesTransformers(t *testing.T) {
 	} else {
 		t.Logf("violation (each frame's first square): NMSE %.3e", bad)
 	}
-	nb := len(m.Tower.Blocks)
+	nb := len(pixelGraphs(m).Blocks)
 	for _, dev := range stepDevices() {
 		t.Run(dev, func(t *testing.T) {
 			gd, err := openGPU(t, gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff))
@@ -186,10 +186,10 @@ func TestInternVLVideoMatchesTransformers(t *testing.T) {
 			s := testInstance(t, m, 64)
 			defer s.Close()
 			s.SetDeviceFallback(false)
-			if err := s.tower.s.SetDeviceLayers(gd, nb); err != nil {
+			if err := runOf(s, jlm.ReadsPixels).s.SetDeviceLayers(gd, nb); err != nil {
 				t.Fatal(err)
 			}
-			if p := s.tower.s.GPULayers(); p != nb {
+			if p := runOf(s, jlm.ReadsPixels).s.GPULayers(); p != nb {
 				t.Fatalf("%d of the tower's %d blocks placed on %s: %s", p, nb, dev, gd.Err())
 			}
 			rows := encode(s)

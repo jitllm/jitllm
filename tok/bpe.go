@@ -58,7 +58,7 @@ func byteDecode(s string, out *strings.Builder) {
 // override is the pipeline the caller asserted with WithTokenizer, or nil. It
 // wins over everything else: the model's own tokenizer.json knows something
 // tokenizer.ggml.pre cannot say.
-func newBPE(vc *jlm.Vocab, v *Vocab, override []pretok.Op) error {
+func newBPE(vc *jlm.Vocab, v *Vocab, override []pretok.Op, overrideNorm []pretok.Norm, asserted bool) error {
 	if len(vc.Merges) == 0 {
 		return fmt.Errorf("tok: a byte-level BPE tokenizer with no merges")
 	}
@@ -67,8 +67,29 @@ func newBPE(vc *jlm.Vocab, v *Vocab, override []pretok.Op) error {
 	// The stages come from the container, resolved at conversion. A container
 	// that stored none is refused: no table of names stands in for them.
 	pre := vc.Pre
+	norm, err := normsFromContainer(vc.Norm)
+	if err != nil {
+		return err
+	}
 	if len(pre) > 0 && pre[0].Kind == jlm.PreNFC {
-		pre, v.nfc = pre[1:], true
+		// The one normalizer a container could state before Vocab.Norm
+		// existed, and still how a plain NFC is written. A container that
+		// states both says its normalizer twice, and which one runs would be
+		// this function's choice rather than the file's.
+		if len(norm) > 0 {
+			return fmt.Errorf("tok: the vocabulary states a leading NFC pre-tokenizer stage and "+
+				"%d normalizer stages: a normalizer is said once", len(norm))
+		}
+		pre, norm = pre[1:], nfcStages()
+	}
+	// An asserted tokenizer.json states both halves of its pipeline, so its
+	// normalizer replaces the container's -- including with none, which is
+	// what most byte-level artefacts state.
+	if asserted {
+		norm = overrideNorm
+	}
+	if v.norm, err = buildNormalizer(norm); err != nil {
+		return err
 	}
 	ops, ok, err := opsFromContainer(pre)
 	if err != nil {
@@ -135,9 +156,7 @@ func (v *Vocab) encodeBPE(text string, addSpecial, control bool) []int32 {
 			out = append(out, run.id)
 			continue
 		}
-		if v.nfc {
-			run.text = v.nfcText(run.text, sc)
-		}
+		run.text = v.normApply(run.text, sc)
 		v.preSplitEach(run.text, sc, word)
 	}
 	return out
@@ -154,21 +173,10 @@ type specialRun struct {
 // control and user-defined token, as the tokenizers library matches its added
 // tokens in the text before the model's split.
 func (v *Vocab) indexSpecial() {
-	v.special = v.special[:0]
+	v.special = newSpecials()
 	for id, k := range v.kind {
 		if k == typeControl || k == typeUserDefined {
-			v.special = append(v.special, int32(id))
-		}
-	}
-	// Longest first, so a special token that is a prefix of another cannot win.
-	for i := 1; i < len(v.special); i++ {
-		for j := i; j > 0 && len(v.text[v.special[j]]) > len(v.text[v.special[j-1]]); j-- {
-			v.special[j], v.special[j-1] = v.special[j-1], v.special[j]
-		}
-	}
-	for _, id := range v.special {
-		if s := v.text[id]; s != "" {
-			v.specialAt[s[0]] = append(v.specialAt[s[0]], id)
+			v.special.add(v.text[id], int32(id), k == typeUserDefined)
 		}
 	}
 }
@@ -177,23 +185,13 @@ func (v *Vocab) indexSpecial() {
 // control says whether control tokens count (the tokenizers library's
 // split_special_tokens, inverted); user-defined ones always do.
 func (v *Vocab) partitionSpecial(text string, control bool) []specialRun {
-	if len(v.special) == 0 {
+	if v.special == nil || v.special.empty() {
 		return []specialRun{{text: text, id: -1}}
 	}
 	var out []specialRun
 	last := 0
 	for i := 0; i < len(text); {
-		hit := int32(-1)
-		hlen := 0
-		for _, id := range v.specialAt[text[i]] {
-			if !control && v.kind[id] == typeControl {
-				continue
-			}
-			if s := v.text[id]; strings.HasPrefix(text[i:], s) {
-				hit, hlen = id, len(s)
-				break // special is sorted longest first
-			}
-		}
+		hit, hlen := v.special.match(text[i:], control)
 		if hit < 0 {
 			i++
 			continue
@@ -527,4 +525,39 @@ func opsFromContainer(ps []jlm.PreOp) ([]pretok.Op, bool, error) {
 		ops = append(ops, o)
 	}
 	return ops, true, nil
+}
+
+// normsFromContainer translates the container's normalizer codes into the
+// stages this package runs, as opsFromContainer does for the pre-tokenizer's.
+// A code it does not know is a refusal naming it, never a stage skipped: a
+// normalizer that is read and dropped tokenizes a different string while
+// looking ordinary.
+func normsFromContainer(ns []jlm.NormOp) ([]pretok.Norm, error) {
+	if len(ns) == 0 {
+		return nil, nil
+	}
+	out := make([]pretok.Norm, 0, len(ns))
+	for i, n := range ns {
+		o := pretok.Norm{Left: n.Left, Right: n.Right, Pattern: n.Pattern, Content: n.Content}
+		switch n.Kind {
+		case jlm.NormNFC:
+			o.Kind = pretok.NormNFC
+		case jlm.NormNFD:
+			o.Kind = pretok.NormNFD
+		case jlm.NormLowercase:
+			o.Kind = pretok.NormLowercase
+		case jlm.NormStrip:
+			o.Kind = pretok.NormStrip
+		case jlm.NormStripAccents:
+			o.Kind = pretok.NormStripAccents
+		case jlm.NormReplace:
+			o.Kind = pretok.NormReplace
+		case jlm.NormPrepend:
+			o.Kind = pretok.NormPrepend
+		default:
+			return nil, fmt.Errorf("tok: normalizer stage %d is kind %d, which this build does not read", i, n.Kind)
+		}
+		out = append(out, o)
+	}
+	return out, nil
 }

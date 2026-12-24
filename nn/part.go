@@ -1,6 +1,9 @@
 package nn
 
-import "time"
+import (
+	"math"
+	"time"
+)
 
 // A part of a model a device serves an instance from its composed forms: a
 // whole block, the head, a step's rotary table, a picture's rows... Every
@@ -30,7 +33,7 @@ const (
 	// reads x in the kernel writing it, copied over x (graph.Copy).
 	PartCopy
 	// PartTower is a non-causal call's block whole: a picture's rows, one
-	// run (the card's towerserve.go).
+	// run (the card's runserve.go).
 	PartTower
 	// PartRows is a picture's rows apart from its blocks: a tower's entry
 	// or projector (the card's picrows.go).
@@ -113,7 +116,7 @@ const (
 	// for one where it needs it.
 	CopiedOut Parts = 1 << PartCopy
 	// ComposedTower serves a non-causal call's blocks whole from their
-	// graphs: a vision tower's, over a picture's rows (the card's towerserve.go).
+	// graphs: a vision tower's, over a picture's rows (the card's runserve.go).
 	ComposedTower Parts = 1 << PartTower
 	// ComposedRows serves a picture's rows apart from its blocks from their
 	// graphs: a tower's entry and projector (RowsPart, picrows.go).
@@ -202,6 +205,17 @@ type Account struct {
 	Passes map[string]time.Duration
 	// FormErr is the first part the device did not form, nil for none.
 	FormErr error
+	// RowsDeclined is each block whose form of several rows the device did
+	// not form, so its prompt runs a row at a time (Steps.Stepped), with
+	// what declined it; empty where every block formed.
+	RowsDeclined []RowsDecline
+}
+
+// RowsDecline is block Block's refused form of several rows.
+type RowsDecline struct {
+	Block int
+	Why   Decline
+	Err   error
 }
 
 // Ledger is a device that keeps an Account, by the name of each device it
@@ -252,6 +266,87 @@ type DrawArgs struct {
 	Infill bool
 }
 
+// DrawForm is the composed draw a sampled draw over a row of n logits runs
+// (HeadDevice.Draw): the walk over the SampleMaxK best (graph.SampleWalk),
+// the row's (graph.SampleRow), or the cut's (graph.SampleCut) with its
+// typical and top-k variants. Mirostat and infill draws are none of these.
+type DrawForm uint8
+
+const (
+	DrawWalk DrawForm = iota
+	DrawRow
+	DrawCut
+	DrawCutTyp
+	DrawCutK
+	DrawCutKTyp
+	// DrawForms is how many forms there are.
+	DrawForms
+)
+
+// DrawWords is the most words a draw's form reads past its row (CutWords).
+const DrawWords = 12
+
+// Ext is a's typical-p and XTC's threshold as the forms read them, +Inf
+// where off, and whether the draw takes a cut's typical form: either is on,
+// or top-n-sigma or a dynamic temperature is.
+func (a *DrawArgs) Ext() (typ, xtc float32, on bool) {
+	typ, xtc = float32(math.Inf(1)), float32(math.Inf(1))
+	if a.Typical > 0 && a.Typical < 1 {
+		typ, on = a.Typical, true
+	}
+	if a.XTC > 0 {
+		xtc, on = a.XTC, true
+	}
+	return typ, xtc, on || a.Sigma > 0 || a.DynRange > 0
+}
+
+// Form is the form a's sampled draw over n logits runs, false for a
+// Mirostat or an infill draw.
+func (a *DrawArgs) Form(n int) (DrawForm, bool) {
+	if a.Mirostat != 0 || a.Infill {
+		return 0, false
+	}
+	topK := a.TopK > 0 && a.TopK < n
+	if topK && a.TopK <= SampleMaxK && a.Sigma <= 0 {
+		return DrawWalk, true
+	}
+	_, _, typOn := a.Ext()
+	switch {
+	case topK && typOn:
+		return DrawCutKTyp, true
+	case topK:
+		return DrawCutK, true
+	case typOn:
+		return DrawCutTyp, true
+	case a.MinP > 0 || a.TopP < 1:
+		return DrawCut, true
+	}
+	return DrawRow, true
+}
+
+// CutWords is a's words for its form f at the uniform u, mix the
+// probability XTC's cut mixes in at (graph.SampleRow's sample.row,
+// SampleCut's sample.cut): the row's 1/T and u, or the cut's 1/T, top-p,
+// min-p and u, then k for a top-k form, top-n-sigma's n, typical-p, XTC's
+// threshold, mix and the dynamic temperature for a typical one, and the
+// cuts' 1/T last. The walk's are not these.
+func (a *DrawArgs) CutWords(f DrawForm, u, mix float32) (w [DrawWords]float32) {
+	typ, xtc, _ := a.Ext()
+	switch f {
+	case DrawRow:
+		w[0], w[1] = a.InvTemp, u
+	case DrawCutKTyp:
+		w = [DrawWords]float32{a.InvTemp, a.TopP, a.MinP, u, float32(a.TopK), a.Sigma, typ, xtc, mix, a.DynRange, a.DynExp, a.CutInvTemp}
+	case DrawCutK:
+		w = [DrawWords]float32{a.InvTemp, a.TopP, a.MinP, u, float32(a.TopK), a.CutInvTemp}
+	case DrawCutTyp:
+		w = [DrawWords]float32{a.InvTemp, a.TopP, a.MinP, u, a.Sigma, typ, xtc, mix, a.DynRange, a.DynExp, a.CutInvTemp}
+	case DrawCut:
+		w = [DrawWords]float32{a.InvTemp, a.TopP, a.MinP, u, a.CutInvTemp}
+	}
+	return w
+}
+
 // Penalties are a draw's penalties over the tokens its window holds: the
 // repeat penalty once a token (1 is none), then presence once a token and
 // frequency once a count subtracted (0 is none).
@@ -259,6 +354,31 @@ type Penalties [3]float32
 
 // NoPenalties leaves every logit as it is.
 func NoPenalties() Penalties { return Penalties{1, 0, 0} }
+
+// WindowLogLen is the changes a WindowLog keeps.
+const WindowLogLen = 256
+
+// WindowLog is the ids whose counts in a draw's window changed, in order:
+// Seq of them since the window was empty, the last WindowLogLen kept, change
+// n's at IDs[n%WindowLogLen]. A device holding the window as it stood at
+// change m of the same log writes only the counts at the ids since, where
+// the log still keeps them.
+type WindowLog struct {
+	Seq uint64
+	IDs [WindowLogLen]int32
+}
+
+// Note logs a change of id's count.
+func (l *WindowLog) Note(id int32) {
+	l.IDs[l.Seq%WindowLogLen] = id
+	l.Seq++
+}
+
+// Keeps is whether the log holds every change after change m.
+func (l *WindowLog) Keeps(m uint64) bool { return m <= l.Seq && l.Seq-m <= WindowLogLen }
+
+// At is change n's id, n one the log keeps.
+func (l *WindowLog) At(n uint64) int32 { return l.IDs[n%WindowLogLen] }
 
 // Off reports whether p leaves every logit as it is, whatever the window
 // holds.

@@ -1,6 +1,6 @@
 module github.com/jitllm/jitllm/ui
 
-go 1.26.0
+go 1.27.0
 
 require (
 	github.com/gogpu/gg v0.52.3
@@ -16,18 +16,16 @@ require (
 
 require (
 	connectrpc.com/connect v1.21.0 // indirect
-	golang.org/x/net v0.59.0 // indirect
-	google.golang.org/protobuf v1.36.12 // indirect
-)
-
-require (
 	github.com/coregx/signals v0.1.1 // indirect
-	github.com/go-webgpu/goffi v0.6.8 // indirect
+	github.com/go-webgpu/goffi v0.6.10-0.20261215003138-42ff639e7af8 // indirect
 	github.com/go-webgpu/webgpu v0.5.5 // indirect
 	github.com/gogpu/gpucontext v0.28.0 // indirect
 	github.com/gogpu/gputypes v0.5.2 // indirect
 	github.com/gogpu/naga v0.18.0 // indirect
 	github.com/gogpu/wgpu v0.31.4 // indirect
+	github.com/samyfodil/jit v0.1.0 // indirect
+	golang.org/x/net v0.59.0 // indirect
+	google.golang.org/protobuf v1.36.12 // indirect
 )
 
 replace github.com/jitllm/jitllm => ../
@@ -35,5 +33,3 @@ replace github.com/jitllm/jitllm => ../
 replace github.com/jitllm/jitllm/common => ../common
 
 replace github.com/jitllm/jitllm/server => ../server
-
-replace github.com/go-webgpu/goffi => github.com/samyfodil/goffi v0.6.9-0.20261213024625-6149f03b6b5f

@@ -131,7 +131,7 @@ func (e *Engine) pbDevice(d DeviceInfo) *v1.Device {
 			_, total = sched.HostFree()
 		}
 		floor := f.Of(total)
-		b, why := gpu.BudgetFrom(d.FreeMemory, d.TotalMemory, floor)
+		b, why := gpu.BudgetFrom(d.Backend, d.FreeMemory, d.TotalMemory, floor)
 		if d.ID == CPUGateID {
 			b, why = e.cfg.GC.BudgetLeaving(sched.Bytes(floor)), "eight tenths of the host's free memory less the floor"
 		}
@@ -265,7 +265,7 @@ func (e *Engine) pbModelInfo(lm *LoadedModel) *v1.ModelInfo {
 		Aliases:           e.aliasesOf(lm.path),
 		DefaultMaxSeq:     int32(e.defaultMaxSeq(lm)),
 		StatedSampling:    pbStatedSampling(lm, e.defaultMaxSeq(lm)),
-		Capabilities: modelCapabilities(lm.m.ChatCapable(), lm.m.Tower != nil,
+		Capabilities: modelCapabilities(lm.m.ChatCapable(), lm.m.SeesPictures(),
 			lm.m.IsEmbedding(), c.NonCausal, thinking, effort),
 		Keep:        lm.Keep(),
 		DeviceCosts: pbDeviceCosts(lm),
@@ -405,6 +405,46 @@ func isCapacityDecline(why string) bool {
 		}
 	}
 	return false
+}
+
+// pbPageSources is where g's cards took their pages from, nil for a model
+// with no device.
+func pbPageSources(g *gpu.GPU) *v1.PageSources {
+	if g == nil {
+		return nil
+	}
+	st := g.Stats()
+	return &v1.PageSources{
+		HostTensors:     int64(st.HostPages),
+		PeerTensors:     int64(st.PeerPages),
+		HostTensorBytes: pbBytes(st.HostPageBytes),
+		PeerTensorBytes: pbBytes(st.PeerPageBytes),
+		ExpertHits:      int64(st.StreamCacheHits),
+		ExpertMisses:    int64(st.StreamCacheMisses),
+		HostExpertPages: int64(st.HostExpertPages),
+		PeerExpertPages: int64(st.PeerExpertPages),
+		PeerExpertBytes: pbBytes(st.PeerExpertBytes),
+		PeerBusy:        int64(st.PeerBusy),
+		PeerLockMicros:  st.TPeerLock.Microseconds(),
+	}
+}
+
+// pbStreamedHistory is the history g's cards no longer hold, and what
+// attention over it cost, nil for a model with no device.
+func pbStreamedHistory(g *gpu.GPU) *v1.StreamedHistory {
+	if g == nil {
+		return nil
+	}
+	st := g.Stats()
+	return &v1.StreamedHistory{
+		Evictions:           int64(st.KVEvictions),
+		PagesBack:           int64(st.KVPagesBack),
+		PagesAtHome:         int64(st.KVHomePages),
+		Passes:              int64(st.KVStreamPasses),
+		NarrowestPassPages:  int32(st.KVStreamWidth),
+		DeepestPrefixPasses: int32(st.KVStreamDeepest),
+		PassReserve:         gpu.StreamPasses,
+	}
 }
 
 func pbResidency(lm *LoadedModel) *v1.Residency {

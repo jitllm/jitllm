@@ -2,7 +2,6 @@ package composer
 
 import (
 	"errors"
-	"maps"
 	"slices"
 
 	"github.com/jitllm/jitllm/format/jlm"
@@ -157,6 +156,19 @@ func PartitionsInOrder(rows, heads, kvh, dim int, d Device) bool {
 	return false
 }
 
+// SplitWave is the workgroups of the default profile's split of an
+// attention of rows rows, heads heads over kvh key heads, dim wide, that d
+// holds at once (Workgroups.wave).
+func SplitWave(rows, heads, kvh, dim int, d Device) int {
+	for _, p := range gpuProfile().Passes {
+		if s, ok := p.(SplitRange); ok {
+			h := Heads{Rows: rows, Query: heads, Key: kvh, Dim: dim}
+			return s.Work.wave(s.Work.geometry(h, d), h, d)
+		}
+	}
+	return 0
+}
+
 // VectorCounted reports whether the model holds vector counts for role in
 // req (vectorCounts).
 func VectorCounted(r *Registry, req Request, role jlm.Role) bool {
@@ -183,13 +195,12 @@ func (unformedWithoutMatrix) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 // device with no matrix unit.
 func WithUnformedVectorCounts(r *Registry, kind DeviceKind) *Registry {
 	fr := *r
-	fr.Profiles = maps.Clone(r.Profiles)
-	p := fr.Profiles[kind]
+	p := fr.Profile(kind)
 	i := slices.IndexFunc(p.Passes, func(x Pass) bool {
 		_, ok := x.(RowTiles)
 		return ok
 	})
 	p.Passes = slices.Insert(slices.Clone(p.Passes), i, Pass(unformedWithoutMatrix{}))
-	fr.Profiles[kind] = p
+	fr.SetProfile(kind, p)
 	return &fr
 }

@@ -15,7 +15,12 @@ import (
 // terms (a row's largest magnitude) runs the same way: a largest is the same
 // whichever thread took a term and however often, so its value is the
 // loop's, bit for bit, and a kernel of a form's capacity takes it too, a
-// workgroup a row held to the call's rows as any workgroup a row.
+// workgroup a row held to the call's rows as any workgroup a row. An
+// argmax's part of a form's capacity cut at launch by the call's rows
+// (SplitExtreme.callCut) runs a workgroup a segment, G from the terms a
+// segment takes at a call of one row: a call of a few rows reads each row's
+// terms across workgroups, as one row's decode does, not one thread a
+// segment.
 type GroupExtreme struct {
 	Trips int
 	Kinds []PrimKind
@@ -31,21 +36,29 @@ func (s GroupExtreme) apply(n *Kernel, d Device) ([]*Kernel, bool, error) {
 	if d.Kind != DeviceGPU || n.Work || !covers(s.Kinds, n.Kind) {
 		return nil, false, nil
 	}
-	if n.Capacity > 0 {
+	cut := n.Capacity > 0 && n.Cut.Most > 1
+	if n.Capacity > 0 && !cut {
 		return s.largest(n, d)
 	}
-	c, ext, car, vs, cs, ok := extremeSplittable(n)
+	c, ext, car, vs, cs, ok := extremeIn(n, cut)
 	if !ok || n.Nodes[ext].Type != ir.F32 || n.Nodes[n.Nodes[ext].A].Op != OpMax {
 		return nil, false, nil
 	}
 	T, E := n.Loops[c].Trip, n.Elements()
+	// A part cut at launch (SplitExtreme.callCut) takes its fewest terms a
+	// segment at a call of the fewest rows, which cuts each the most ways,
+	// and its workgroup is sized for those: a subgroup at the least.
+	least := T
+	if cut {
+		if n.Spans != 0 || n.Tile != 0 {
+			return nil, false, nil
+		}
+		least = (T + n.Cut.Most - 1) / n.Cut.Most
+	}
 	if T <= s.Trips || T >= 1<<24 || d.Slots > 0 && E >= d.Slots {
 		return nil, false, nil
 	}
-	G := ir.SubgroupLanes
-	for G < d.groupMost() && G*s.Trips < T {
-		G *= 2
-	}
+	G := s.groupOf(least, d)
 	term := n.extremeTerm(ext)
 	won := n.Nodes[n.Nodes[car].A].A
 	it := n.iterOf(c)
@@ -60,9 +73,17 @@ func (s GroupExtreme) apply(n *Kernel, d Device) ([]*Kernel, bool, error) {
 	tid := g.add(Node{Op: OpThread, Type: U})
 	step := g.bin(OpMul, U, it, g.u32(G))
 	k := g.bin(OpAdd, U, tid, step)
-	at := g.bin(OpMin, U, k, g.u32(T-1))
-	g.redirect(it, at, step)
-	if T%G != 0 {
+	if cut {
+		// The call's terms a segment are the loop's count: a thread past
+		// them reads the last again, which wins nothing a thread before it
+		// took.
+		terms := g.Loops[c].Count - 1
+		g.redirect(it, g.bin(OpMin, U, k, g.bin(OpSub, U, terms, g.u32(1))), step)
+		g.Loops[c].Count = g.bin(OpDiv, U, g.bin(OpAdd, U, terms, g.u32(G-1)), g.u32(G)) + 1
+	} else {
+		g.redirect(it, g.bin(OpMin, U, k, g.u32(T-1)), step)
+	}
+	if !cut && T%G != 0 {
 		ninf := g.f32(math.Float32bits(float32(math.Inf(-1))))
 		guarded := g.add(Node{Op: OpSelect, Type: ir.F32, A: g.bin(OpLess, ir.Pred, k, g.u32(T)), B: term, C: ninf})
 		g.redirect(term, guarded, guarded)
@@ -144,10 +165,11 @@ func (s GroupExtreme) largest(n *Kernel, d Device) ([]*Kernel, bool, error) {
 	g.redirect(it, g.bin(OpMin, U, g.bin(OpAdd, U, tid, at), g.u32(T-1)), at)
 	best := g.un(OpGroupMax, ir.F32, f)
 	g.redirect(f, best, best)
-	for _, p := range g.Operands(&g.Nodes[step]) {
-		if *p == best {
-			*p = f
+	g.mapOperands(&g.Nodes[step], func(x int) int {
+		if x == best {
+			return f
 		}
-	}
+		return x
+	})
 	return []*Kernel{g}, true, nil
 }

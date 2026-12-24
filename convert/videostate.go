@@ -14,8 +14,6 @@ func (e *sizes) add(a, b jlm.Arg) jlm.Arg       { return e.Fn(jlm.FnAdd, a, b) }
 func (e *sizes) sub(a, b jlm.Arg) jlm.Arg       { return e.Fn(jlm.FnSub, a, b) }
 func (e *sizes) mul(a, b jlm.Arg) jlm.Arg       { return e.Fn(jlm.FnMul, a, b) }
 func (e *sizes) div(a, b jlm.Arg) jlm.Arg       { return e.Fn(jlm.FnDiv, a, b) }
-func (e *sizes) min(a, b jlm.Arg) jlm.Arg       { return e.Fn(jlm.FnMin, a, b) }
-func (e *sizes) max(a, b jlm.Arg) jlm.Arg       { return e.Fn(jlm.FnMax, a, b) }
 func (e *sizes) less(a, b jlm.Arg) jlm.Arg      { return e.Fn(jlm.FnLess, a, b) }
 func (e *sizes) where(c, a, b jlm.Arg) jlm.Arg  { return e.Fn(jlm.FnWhere, c, a, b) }
 func (e *sizes) fn(f jlm.Fn, a jlm.Arg) jlm.Arg { return e.Fn(f, a) }
@@ -29,7 +27,7 @@ func valuePiece(e jlm.Expr, f jlm.ValueFormat) jlm.VideoPiece {
 
 // pictureSpan is a group's rows between the picture's markers, as the tower
 // span states them.
-func pictureSpan(t *jlm.TowerSpan) []jlm.VideoPiece {
+func pictureSpan(t *jlm.PromptSpan) []jlm.VideoPiece {
 	var ps []jlm.VideoPiece
 	if len(t.Before) > 0 {
 		ps = append(ps, idsPiece(t.Before))

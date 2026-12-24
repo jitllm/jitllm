@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"unsafe"
 
-	"github.com/jitllm/jitllm/backend/ffi"
+	"github.com/samyfodil/jit/cfunc"
 )
 
 // hipError is hipError_t. Zero is hipSuccess.
@@ -14,8 +14,6 @@ type hipError int32
 // by a compiled probe rather than by counting enum lines (WarpSize is 87, not
 // the 89 a count gives).
 const (
-	errNoDevice = 100 // hipErrorNoDevice
-
 	attrIntegrated       = 16 // hipDeviceAttributeIntegrated
 	attrMaxGridDimX      = 29 // hipDeviceAttributeMaxGridDimX
 	attrMaxThreadsPerCU  = 57 // hipDeviceAttributeMaxThreadsPerMultiProcessor
@@ -78,37 +76,37 @@ func bindHIP(names []string) (*hipAPI, error) {
 	}
 	a := &hipAPI{}
 	err = bindSafely("libamdhip64", func() {
-		a.init = ffi.Fn1[hipError, uint32](l, "hipInit")
-		a.driverVersion = ffi.Fn1[hipError, *int32](l, "hipDriverGetVersion")
-		a.runtimeVersion = ffi.Fn1[hipError, *int32](l, "hipRuntimeGetVersion")
-		a.errorString = ffi.Fn1[unsafe.Pointer, hipError](l, "hipGetErrorString")
-		a.deviceCount = ffi.Fn1[hipError, *int32](l, "hipGetDeviceCount")
-		a.setDevice = ffi.Fn1[hipError, int32](l, "hipSetDevice")
-		a.deviceName = ffi.Fn3[hipError, *byte, int32, int32](l, "hipDeviceGetName")
-		a.attribute = ffi.Fn3[hipError, *int32, int32, int32](l, "hipDeviceGetAttribute")
+		a.init = cfunc.Fn1[hipError, uint32](l, "hipInit")
+		a.driverVersion = cfunc.Fn1[hipError, *int32](l, "hipDriverGetVersion")
+		a.runtimeVersion = cfunc.Fn1[hipError, *int32](l, "hipRuntimeGetVersion")
+		a.errorString = cfunc.Fn1[unsafe.Pointer, hipError](l, "hipGetErrorString")
+		a.deviceCount = cfunc.Fn1[hipError, *int32](l, "hipGetDeviceCount")
+		a.setDevice = cfunc.Fn1[hipError, int32](l, "hipSetDevice")
+		a.deviceName = cfunc.Fn3[hipError, *byte, int32, int32](l, "hipDeviceGetName")
+		a.attribute = cfunc.Fn3[hipError, *int32, int32, int32](l, "hipDeviceGetAttribute")
 		// The R0600 entry point is the one whose layout propsArchOffset
 		// describes. A runtime without it is older than ROCm 6 and is refused
 		// below rather than read at the wrong offset.
 		if l.Has("hipGetDevicePropertiesR0600") {
-			a.properties = ffi.Fn2[hipError, *byte, int32](l, "hipGetDevicePropertiesR0600")
+			a.properties = cfunc.Fn2[hipError, *byte, int32](l, "hipGetDevicePropertiesR0600")
 		}
-		a.uuid = ffi.Fn2[hipError, *byte, int32](l, "hipDeviceGetUuid")
-		a.memInfo = ffi.Fn2[hipError, *uint64, *uint64](l, "hipMemGetInfo")
-		a.malloc = ffi.Fn2[hipError, *uintptr, uint64](l, "hipMalloc")
-		a.free = ffi.Fn1[hipError, uintptr](l, "hipFree")
-		a.htod = ffi.Fn3[hipError, uintptr, unsafe.Pointer, uint64](l, "hipMemcpyHtoD")
-		a.dtoh = ffi.Fn3[hipError, unsafe.Pointer, uintptr, uint64](l, "hipMemcpyDtoH")
-		a.dtod = ffi.Fn3[hipError, uintptr, uintptr, uint64](l, "hipMemcpyDtoD")
-		a.htodStream = ffi.Fn5[hipError, uintptr, unsafe.Pointer, uint64, int32, uintptr](l, "hipMemcpyWithStream")
-		a.dtohStream = ffi.Fn5[hipError, unsafe.Pointer, uintptr, uint64, int32, uintptr](l, "hipMemcpyWithStream")
-		a.sync = ffi.Fn0[hipError](l, "hipDeviceSynchronize")
-		a.streamCreate = ffi.Fn2[hipError, *uintptr, uint32](l, "hipStreamCreateWithFlags")
-		a.streamDestroy = ffi.Fn1[hipError, uintptr](l, "hipStreamDestroy")
-		a.streamSync = ffi.Fn1[hipError, uintptr](l, "hipStreamSynchronize")
-		a.moduleLoad = ffi.Fn2[hipError, *uintptr, unsafe.Pointer](l, "hipModuleLoadData")
-		a.moduleUnload = ffi.Fn1[hipError, uintptr](l, "hipModuleUnload")
-		a.moduleFunction = ffi.Fn3[hipError, *uintptr, uintptr, *byte](l, "hipModuleGetFunction")
-		a.launch = ffi.Fn11[hipError, uintptr, uint32, uint32, uint32, uint32, uint32, uint32, uint32, uintptr, unsafe.Pointer, unsafe.Pointer](l, "hipModuleLaunchKernel")
+		a.uuid = cfunc.Fn2[hipError, *byte, int32](l, "hipDeviceGetUuid")
+		a.memInfo = cfunc.Fn2[hipError, *uint64, *uint64](l, "hipMemGetInfo")
+		a.malloc = cfunc.Fn2[hipError, *uintptr, uint64](l, "hipMalloc")
+		a.free = cfunc.Fn1[hipError, uintptr](l, "hipFree")
+		a.htod = cfunc.Fn3[hipError, uintptr, unsafe.Pointer, uint64](l, "hipMemcpyHtoD")
+		a.dtoh = cfunc.Fn3[hipError, unsafe.Pointer, uintptr, uint64](l, "hipMemcpyDtoH")
+		a.dtod = cfunc.Fn3[hipError, uintptr, uintptr, uint64](l, "hipMemcpyDtoD")
+		a.htodStream = cfunc.Fn5[hipError, uintptr, unsafe.Pointer, uint64, int32, uintptr](l, "hipMemcpyWithStream")
+		a.dtohStream = cfunc.Fn5[hipError, unsafe.Pointer, uintptr, uint64, int32, uintptr](l, "hipMemcpyWithStream")
+		a.sync = cfunc.Fn0[hipError](l, "hipDeviceSynchronize")
+		a.streamCreate = cfunc.Fn2[hipError, *uintptr, uint32](l, "hipStreamCreateWithFlags")
+		a.streamDestroy = cfunc.Fn1[hipError, uintptr](l, "hipStreamDestroy")
+		a.streamSync = cfunc.Fn1[hipError, uintptr](l, "hipStreamSynchronize")
+		a.moduleLoad = cfunc.Fn2[hipError, *uintptr, unsafe.Pointer](l, "hipModuleLoadData")
+		a.moduleUnload = cfunc.Fn1[hipError, uintptr](l, "hipModuleUnload")
+		a.moduleFunction = cfunc.Fn3[hipError, *uintptr, uintptr, *byte](l, "hipModuleGetFunction")
+		a.launch = cfunc.Fn11[hipError, uintptr, uint32, uint32, uint32, uint32, uint32, uint32, uint32, uintptr, unsafe.Pointer, unsafe.Pointer](l, "hipModuleLaunchKernel")
 	})
 	if err != nil {
 		return nil, err

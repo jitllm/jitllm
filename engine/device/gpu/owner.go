@@ -62,7 +62,7 @@ func (g *GPU) sibling() *GPU {
 	cfg.arena = NewArena(g.Config.arena.Limit())
 	cfg.cards = &cardList{}
 	s := &GPU{Config: &cfg, own: map[int]*devTier{}, geo: map[int]geoKey{}, counters: g.counters,
-		parent: g, pools: g.pools, hostPool: g.hostPool, keepEvery: g.keepEvery, keepOff: g.keepOff}
+		parent: g, pools: g.pools, hostPool: g.hostPool, keepEvery: g.keepEvery, keepTicks: g.keepTicks, keepOff: g.keepOff}
 	for i, d := range g.devs {
 		s.devs = append(s.devs, s.borrow(d, i))
 		cfg.cards.devs = append(cfg.cards.devs, s.devs[i].devShared)
@@ -77,17 +77,20 @@ func (g *GPU) sibling() *GPU {
 // card in turns.
 func (s *GPU) borrow(d *devTier, ord int) *devTier {
 	sh := &devShared{
-		Config:   s.Config,
-		tot:      Stats{Device: d.tot.Device},
-		dev:      d.dev,
-		cnt:      d.cnt,
-		pool:     d.pool,
-		why:      d.why,
-		ord:      ord,
-		name:     d.name,
-		res:      map[resKey]*resident{},
-		limit:    d.limit,
-		borrowed: true,
+		Config:     s.Config,
+		tot:        Stats{Device: d.tot.Device},
+		dev:        d.dev,
+		cnt:        d.cnt,
+		ownAlloc:   d.ownAlloc,
+		ownCnt:     newCount(d.ownCnt),
+		pool:       d.pool,
+		why:        d.why,
+		ord:        ord,
+		name:       d.name,
+		res:        map[resKey]*resident{},
+		limit:      d.limit,
+		unitShared: d.unitShared,
+		borrowed:   true,
 	}
 	if !s.Config.floorFaulted("sibling") {
 		sh.floor, sh.keepCap, sh.keepPool = d.floor, d.keepCap, d.keepPool
@@ -342,8 +345,10 @@ func (g *devTier) releaseModel(home nn.Homer) {
 		g.argmaxOut = nil
 		w.close()
 	}
-	// The sampler's buffers were charged as scratch, like the argmax's.
+	// The sampler's buffers were charged as scratch, like the argmax's, and
+	// the card's expert tables too.
 	sw := g.scratchWin()
+	g.freeCardHits()
 	g.lane0.freeSample()
 	g.lane0.freePick()
 	sw.close()

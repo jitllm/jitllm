@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 
+	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
 
@@ -14,24 +15,40 @@ import (
 // planes it reads are its rotary's (cpuTablePlanes), no block's.
 const cpuTablesBlock = -3
 
-// towered says the instance's blocks are the model's tower's.
-func (s *Instance) towered() bool { return s.towerBlock(s.lo) }
+// inRun says the instance's blocks are one of the model's runs', not the
+// trunk's.
+func (s *Instance) inRun() bool { return s.runBlock(s.lo) }
 
-// towerBlock says block li is a tower's: a vision, audio or motion
-// tower's, after the text's block space.
-func (s *Instance) towerBlock(li int) bool {
-	return li >= s.m.TowerBase && s.m.TowerBase < len(s.m.Layers)
+// runBlock says block li is a run's: past the trunk's block space, whatever
+// that run reads.
+func (s *Instance) runBlock(li int) bool {
+	b := s.m.RunBase()
+	return li >= b && b < len(s.m.Layers)
+}
+
+func (s *Instance) runGraphs() *model.RunGraphs {
+	if s.run == nil {
+		return nil
+	}
+	return s.run.Graphs
+}
+
+func (s *Instance) runStated() *jlm.Statement {
+	if s.run == nil {
+		return nil
+	}
+	return s.run.Stated
 }
 
 // tableGraphs is the rotary tables' graphs the instance's blocks read: its
-// tower's own (towerRotary), none for a tower that turns nothing, the
+// tower's own (runRotary), none for a tower that turns nothing, the
 // model's for any other instance.
 func (s *Instance) tableGraphs() []*graph.Graph {
-	if !s.towered() {
+	if !s.inRun() {
 		return s.m.FrontGraphs().Tables
 	}
-	if t := s.m.Tower; t != nil && t.Table != nil {
-		return []*graph.Graph{t.Table}
+	if st := s.runGraphs(); st != nil && st.Table != nil {
+		return []*graph.Graph{st.Table}
 	}
 	return nil
 }
@@ -41,7 +58,7 @@ func (s *Instance) tableGraphs() []*graph.Graph {
 // tower's, whose rotary is a grid table (gridPlanes), nor on a rotary of
 // one position.
 func (s *Instance) axesPlanes() []float32 {
-	if s.towered() {
+	if s.inRun() {
 		return nil
 	}
 	return model.RopeAxesPlanes(&s.m.Rope)
@@ -51,21 +68,23 @@ func (s *Instance) axesPlanes() []float32 {
 // (nn.LayerPlan.GridPlanes), each pair's axis after them; nil on any other
 // instance and on a tower that turns nothing.
 func (s *Instance) gridPlanes() []float32 {
-	if !s.towered() || s.m.Tower == nil {
-		return nil
+	if st := s.runGraphs(); s.inRun() && st != nil {
+		return st.Planes
 	}
-	return s.m.Tower.Planes
+	return nil
 }
 
 // rotaries is every rotary the instance's blocks turn by: its tower's own,
 // none for a tower that turns nothing, the model's for any other instance
 // (composing.Rotaries).
 func (s *Instance) rotaries() []graph.Rotary {
-	if !s.towered() {
+	if !s.inRun() {
 		return s.m.Composing().Rotaries()
 	}
-	if t := s.m.Container.Vision().Tower; t != nil && len(t.Block.Rope.Runs) > 0 {
-		return []graph.Rotary{model.TowerRotaryOf(t)}
+	// The run's own rotary, read off the run: its blocks state it as the
+	// trunk's state theirs.
+	if s.run != nil && len(s.run.Rope.Runs) > 0 {
+		return []graph.Rotary{model.RunRotaryOf(s.run.BlockRun)}
 	}
 	return nil
 }
@@ -73,20 +92,20 @@ func (s *Instance) rotaries() []graph.Rotary {
 // tablePlanes is rotary table i's planes as the instance's composed tables
 // read them: its tower's, or the model's (cpuTablePlanes).
 func (s *Instance) tablePlanes(i int) []float32 {
-	if !s.towered() {
+	if !s.inRun() {
 		return s.m.CpuTablePlanes(i, s.maxSeq)
 	}
-	if i == 0 && s.m.Tower != nil {
-		return s.m.Tower.Planes
+	if st := s.runGraphs(); i == 0 && st != nil {
+		return st.Planes
 	}
 	return nil
 }
 
 // marksCap is the most rotary marks a sequence of the instance holds: none
-// on a tower's, whose table reads its rows' cells (towerRotary), the model's
+// on a tower's, whose table reads its rows' cells (runRotary), the model's
 // on any other (ropeMarksCap).
 func (s *Instance) marksCap() int {
-	if s.towered() {
+	if s.inRun() {
 		return 0
 	}
 	return s.m.RopeMarksCap(s.maxSeq)
@@ -162,9 +181,9 @@ func (s *Instance) rowTables(seq, pos []int) error {
 			slots[j] = sj
 		}
 		var at nn.RopeTables
-		for t, b := range s.bcs {
+		for st, b := range s.bcs {
 			if b != nil {
-				at[t] = b[i*s.tabW[t]:]
+				at[st] = b[i*s.tabW[st]:]
 			}
 		}
 		if err := s.ropeTables(&o.rmarks, slots[i:j], pos[i:j], at); err != nil {

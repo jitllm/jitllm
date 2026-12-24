@@ -94,7 +94,7 @@ func (k LayerKind) String() string {
 	case LayerShortConv:
 		return "shortconv"
 	case LayerScan:
-		return "mamba1"
+		return "scan"
 	}
 	return "layer(" + itoa(uint64(k)) + ")"
 }
@@ -102,11 +102,6 @@ func (k LayerKind) String() string {
 // Config is the model description. Every field is written by the converter and
 // read by the engine; nothing is derived at load from a string.
 type Config struct {
-	// legacy is the architecture code a record written before v31 named: an
-	// opaque number the migrations carry from one old version to the next
-	// and hand the converter's check (Stating). From v31 a record names none.
-	legacy uint16
-
 	NLayer  uint32
 	NEmbd   uint32
 	NHead   uint32
@@ -256,12 +251,6 @@ type Config struct {
 	// ungrouped one.
 	NExpertGroup     uint32
 	NExpertGroupUsed uint32
-
-	// legacyPredict is the count of prediction blocks a record written before
-	// v33 carried, which the migration to v33 holds to the blocks the graph
-	// statement states past the trunk (PredictionBlocks). A v33 record
-	// carries no count.
-	legacyPredict uint32
 
 	// MoEStep interleaves dense and mixture blocks: block il has a mixture
 	// feed-forward when (il+1) % MoEStep == 0. Zero or one means every block
@@ -446,6 +435,14 @@ type Config struct {
 	// removed, between EmbedWrap[0] and EmbedWrap[1]. The thirty-sixth
 	// optional tail.
 	EmbedWrap [2]string
+	// Runs is every run of the model's blocks: what each is run for, which
+	// inventory holds its weights, where its blocks begin in that
+	// inventory's block space and how many it covers. It is what makes
+	// membership a statement rather than a subtraction, and it is the
+	// thirty-seventh optional tail of the record. Empty in a container
+	// written before it, whose runs are derived from the pieces it states
+	// (File.BlockRuns).
+	Runs []BlockRun
 
 	// Acts are the FFN activations the blocks apply, each stated in the op
 	// language (Expr), and ActLayers each layer's index into them (none:
@@ -659,6 +656,9 @@ func (c *Config) NFFNAt(b int) uint32 { return c.GeomAt(b).NFFN }
 // HeadBlocks is how many blocks after the trunk are the model's blocks
 // (Flag2HeadBlocks's DecisionBlocks), before any prediction block.
 func (c *Config) HeadBlocks() uint32 {
+	if n, ok := c.runBlocks(UseHead); ok {
+		return n
+	}
 	if c.Flags2.Has(Flag2HeadBlocks) {
 		return c.DecisionBlocks
 	}
@@ -872,85 +872,6 @@ type SSMConfig struct {
 	Inner      uint32 // the convolved channel count: q + k + v
 	StateSize  uint32 // the recurrent state's width per head
 	NHeadV     uint32 // value heads, which is also how many decay rates there are
-}
-
-// Vision is the tower's description. Present only in a tower's source.
-type Vision struct {
-	NLayer    uint32
-	NEmbd     uint32
-	NHead     uint32
-	NFFN      uint32
-	ImageSize uint32
-	PatchSize uint32
-	ProjDim   uint32
-	Scale     uint32 // pixel-shuffle factor: Scale*Scale patches become one token
-	Eps       float32
-	Projector Projector
-	Mean, Std [3]float32
-	Flags     Flags // FlagGELU applies here too
-	// MinTiles and MaxTiles bound a tiling preprocessor's crop count: InternVL
-	// cuts an image into between MinTiles and MaxTiles ImageSize squares on
-	// the grid closest to its aspect ratio, plus a thumbnail. Zero for a tower
-	// that takes one square.
-	MinTiles, MaxTiles uint32
-
-	// MinPixels and MaxPixels bound a picture a tower reads at its own size
-	// when the file states the bounds (Phi-4-reasoning-vision:
-	// clip.vision.image_min_pixels and image_max_pixels). Zero otherwise. An
-	// optional tail after the windows', written only when set.
-	MinPixels, MaxPixels uint32
-
-	// WinPattern and WinSize are Qwen2.5-VL's window attention: every block
-	// attends inside windows of WinSize x WinSize pixels except each
-	// WinPattern'th, which attends to the whole image (a GGUF's clip.vision.n_wa_pattern;
-	// transformers' fullatt_block_indexes are its multiples, less one). Zero
-	// for a tower whose every block sees every patch. An optional tail of the
-	// record, written only when set, so every other tower's section is the
-	// bytes it was.
-	WinPattern, WinSize uint32
-
-	// TileSize and Tolerance are LFM2-VL's tiling (Lfm2VlImageProcessor's
-	// tile_size and max_pixels_tolerance): a picture whose rounded size holds
-	// more than Tolerance times MaxPixels is cut into TileSize squares. Zero
-	// for every other tower; an optional tail after the pixel bounds, written
-	// only when set.
-	TileSize  uint32
-	Tolerance float32
-
-	// Audio is the container's audio tower, nil for none: its blocks follow
-	// the vision blocks in the tower's page array (see Audio). An optional
-	// tail of the record; a stated tower after it with no audio writes it
-	// as zeros, which reads back as none.
-	Audio *Audio
-
-	// Motion is the container's motion denoiser, nil for none: its blocks
-	// follow the audio blocks in the tower's page array (see Motion).
-	Motion *Motion
-
-	// Tower is the tower as the converter states it (Tower), nil for a
-	// container converted before towers were stated, which must be
-	// converted again. The last optional tail of the record.
-	Tower *Tower
-}
-
-// Projector names how a tower's rows become the language model's: Name is
-// the converter's label for it, written by the converter (its key in
-// convert/projectors.json), and Code the number a container written before
-// the label carried in its place, which the converter's library names. It
-// is a label: nothing past the converter reads it but a message.
-type Projector struct {
-	Name string
-	Code uint16
-}
-
-func (p Projector) String() string {
-	switch {
-	case p.Name != "":
-		return p.Name
-	case p.Code != 0:
-		return "projector code " + itoa(uint64(p.Code))
-	}
-	return "no projector"
 }
 
 // GLU is the bounded gated unit an FFN's activation is, as the container

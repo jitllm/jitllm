@@ -347,6 +347,9 @@ func (g *devTier) rowsInGroups(lo, hi, grp int, rs *ragStep, x []float32, cs nn.
 			q.head = *head
 			q.tok = slices.Grow(q.tok[:0], m)[:m]
 			q.head.Tokens, q.head.LogitRows, q.head.Logits, q.head.Hidden = q.tok, k, nil, nil
+			// A group's wanted rows are not the step's: its rows' logits come
+			// back and the step draws them (nn.Head.RowDraws).
+			q.head.RowDraws, q.head.HostRows = nil, 0
 			if head.RowLogits && vocab > 0 {
 				q.lg = slices.Grow(q.lg[:0], k*vocab)[:k*vocab]
 				q.head.Logits = q.lg
@@ -434,20 +437,38 @@ func (g *devTier) prepRagged(bs *blockScratch, rowsHead *nn.Head, n int) bool {
 // A ragged step needs it, and so does a chunk whose head wants every row
 // (nn.Head.RowLogits on Layers). Callers hold g.mu.
 func (g *devTier) prepRowsHead(bs *blockScratch, rowsHead *nn.Head, n int) bool {
+	for {
+		ok, narrowed := g.prepRowsHeadAt(bs, rowsHead, n)
+		if !narrowed {
+			return ok
+		}
+	}
+}
+
+// prepRowsHeadAt is one try of prepRowsHead, in a window of its own: where
+// the per-row logits gave way (narrowHeadRows) it reports narrowed, their
+// buffers given back as its window closes, and the next try holds fewer.
+func (g *devTier) prepRowsHeadAt(bs *blockScratch, rowsHead *nn.Head, n int) (ok, narrowed bool) {
 	defer g.scratchWin().close()
 	R := bs.rows
-	fail := func(err error) bool { g.fail("rows: " + err.Error()); return false }
+	fail := func(err error) (bool, bool) { g.fail("rows: " + err.Error()); return false, false }
 	// A batch's rows read their history through the scratch's paged set
 	// (pagedDecode); what is left to build is the head.
 	if rowsHead == nil {
-		return true
+		return true, false
 	}
 	head := g.bs.head
 	// On a card its paged blocks fill a streamed block goes home for them,
 	// as for the projection itself: the step that needs them forms nothing.
+	// Where none can, placement narrows them as PrepHead does
+	// (narrowHeadRows): the step's rows past them are headed a chunk at a
+	// time (headChunk).
 	// The room found is held for the window's buffers (winAhead): on a shared
 	// pool the other device would spend it before they are made.
 	if need := g.rowsHeadNeed(bs, head.nrows); need > 0 && !g.roomOrReclaim(need) {
+		if g.prewarming && g.narrowHeadRows(head.nrows) {
+			return false, true
+		}
 		return fail(fmt.Errorf("the logits of %d rows need %d bytes, %d of %d used", g.headRows(bs, head.nrows), need, g.used, g.limit))
 	} else if err := g.winAhead(need); err != nil {
 		return fail(fmt.Errorf("the logits of %d rows: %w", g.headRows(bs, head.nrows), err))
@@ -462,7 +483,23 @@ func (g *devTier) prepRowsHead(bs *blockScratch, rowsHead *nn.Head, n int) bool 
 	var err error
 	for _, f := range g.bs.heads {
 		if _, err = g.servedHead(g.bs, f, g.bs.hVecs, H); err != nil {
-			return fail(fmt.Errorf("the composed head over %d rows: %w", H, err))
+			// A card the blocks filled makes the form's room as it makes the
+			// logits', and where it cannot, the per-row logits give way.
+			var room partRoomError
+			if !errors.As(err, &room) {
+				return fail(fmt.Errorf("the composed head over %d rows: %w", H, err))
+			}
+			if g.roomOrReclaim(room.need) {
+				_, err = g.servedHead(g.bs, f, g.bs.hVecs, H)
+			}
+			if err != nil {
+				if !g.narrowHeadRows(head.nrows) {
+					return fail(fmt.Errorf("the composed head over %d rows: %w", H, err))
+				}
+				freeRagOut(bs)
+				bs.ragBuilt = false
+				return false, true
+			}
 		}
 	}
 
@@ -499,7 +536,10 @@ func (g *devTier) prepRowsHead(bs *blockScratch, rowsHead *nn.Head, n int) bool 
 	if err != nil {
 		return fail(fmt.Errorf("the composed sample over %d rows: %w", bs.ragRows, err))
 	}
-	return true
+	if g.argmaxOut != nil {
+		g.prepRowWalk(bs.ragRows)
+	}
+	return true, false
 }
 
 // rowsHeadNeed is what prepRowsHead allocates for bs's per-row logits at a
@@ -669,6 +709,9 @@ func (g *GPU) layersRows(c *rowsCall, self uint64, lo, hi int, pos, slot []int, 
 		g.startRest(self, rs, 0)
 		return false
 	}
+	if ok, taken := g.rowsChain(c, self, rs, pos, slot, sid, seqLen, x, cs, head); taken {
+		return ok
+	}
 	for i, r := range rs {
 		var h *nn.Head
 		if i == len(rs)-1 {
@@ -725,6 +768,49 @@ func (g *GPU) layersRows(c *rowsCall, self uint64, lo, hi int, pos, slot []int, 
 		}
 	}
 	return true
+}
+
+// rowsChain runs a step's runs rs, every one on one device, as one chained
+// submission there (chain.go). taken is false where the step is not one to
+// chain, or the device declined it before running anything: the runs then
+// go one by one.
+func (g *GPU) rowsChain(c *rowsCall, self uint64, rs []run, pos, slot []int, sid []uint64, seqLen int, x []float32, cs nn.RopeTables, head *nn.Head) (ok, taken bool) {
+	if len(rs) < 2 || slices.ContainsFunc(rs, func(o run) bool { return o.dev != rs[0].dev }) {
+		return false, false
+	}
+	d := rs[0].dev
+	refused := func() (bool, bool) {
+		why := fmt.Sprintf("%s, blocks [%d,%d): %s", label(d.dev, d.ord), rs[0].lo, rs[len(rs)-1].hi, d.reasonOf(self))
+		g.mu.Lock()
+		c.err = why
+		g.mu.Unlock()
+		return false, true
+	}
+	for _, r := range rs {
+		if !g.appendRows(self, d, r.lo, r.hi, pos, slot, sid) {
+			return refused()
+		}
+	}
+	g.stageBegin(d)
+	defer g.stageEnd(d)
+	d.startCall(self)
+	if c.in != nil {
+		c.in.inputsOn(d)
+	}
+	v := d.as(self)
+	if v == nil {
+		return false, false
+	}
+	st := &v.stepRS
+	st.pos, st.slot, st.sid, st.self, st.seqLen, st.again = pos, slot, sid, self, seqLen, false
+	ok, taken = v.rowsChain(rs, st, x, cs, head)
+	v.done()
+	st.pos, st.slot, st.sid = nil, nil, nil
+	st.runs, st.runSid, st.runSeat, st.sess = st.runs[:0], st.runSid[:0], st.runSeat[:0], st.sess[:0]
+	if taken && !ok {
+		return refused()
+	}
+	return ok, taken
 }
 
 // startRows starts a rows call of session self over rs on the devices it

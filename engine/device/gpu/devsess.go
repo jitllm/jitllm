@@ -31,7 +31,7 @@ import (
 // not kept in step with it: laneGen moves when lane0 changes shape, and a
 // clone built at an older generation is dropped rather than run.
 //
-// A vision tower's set is not cloned: it is one per device (visrows.go), as
+// A vision tower's set is not cloned: it is one per device (noncausalrows.go), as
 // the tower's k/v pair is (transientkv.go), and a call whose lane is a clone
 // runs a tower's range in lane0 (lane0View).
 
@@ -65,6 +65,10 @@ type devSess struct {
 	// history sent home, so a caller that relocates can; only a call's own
 	// pages stream blocks (streamForRoom).
 	asking bool
+	// noHome is set beside asking by an ask that sends no history home
+	// (ReserveKVKept): it is answered by growth alone, and the caller
+	// moves blocks for the rest.
+	noHome bool
 	// kept is the session's kept rows of a call (reckeep.go), and keeping
 	// is set while a step that keeps them forms and binds a linear block.
 	kept    *recKeep
@@ -167,10 +171,21 @@ type devSess struct {
 	// flips is the linear blocks the running submission steps: a replay's, or
 	// the last emit's, flipped once the submission is through (commitFlips).
 	flips []*layer
-	// sub is the submission layersOnce hands layersSession, and subBytes its
-	// staging bytes; see submitArgs and stagingBytes.
-	sub      submitArgs
-	subBytes stagingBytes
+	// subs is the submissions layersOnce, or a chain's segments, hand
+	// layersSession, and subBytes their staging bytes; see submitArgs and
+	// stagingBytes. subErr and subDirect are what the session hands back: its
+	// error, and that it read the answer straight into the caller's slice.
+	subs      []submitArgs
+	subBytes  stagingBytes
+	subErr    error
+	subDirect bool
+	// segBytes is each chained segment's staging bytes, which its prologue
+	// writes and the session stages after every segment's prologue
+	// (chain.go); chainBS is the chain's scratch sets, chainIn and chainOut
+	// a copy's buffers.
+	segBytes          []stagingBytes
+	chainBS           []*blockScratch
+	chainIn, chainOut [1]backend.Buf
 	// headX is the head's one input, the residual of one plane (headIns),
 	// and takeIn and takeOut a row take's (servedRowTake): bound by a
 	// submission that runs beside other sessions', so the session's own.
@@ -200,6 +215,12 @@ type devSess struct {
 	// token allocates nothing.
 	pgSeqs []seqEnd
 	pgRows []pagedRow
+	// cardForce decides whether the call's streamed blocks run on the card
+	// (cardMode) for its runs: 1 on, -1 off, 0 the device's own choice.
+	// cardRuns and cardBSs are a lone submission's run, for cardResume.
+	cardForce int8
+	cardRuns  [1]run
+	cardBSs   [1]*blockScratch
 	// graphOff is the tier deciding, not the caller: this backend has no
 	// capture, or a capture failed once. Either way, do not keep asking.
 	graphOff bool
@@ -240,7 +261,7 @@ type lane struct {
 	// budget, by geometry set, with the budget as it stood (noRoomFor).
 	noRoom map[noRoomKey]budgetAt
 	// planeCap narrows the vision score planes below planeBudget's when a
-	// picture's set does not fit the budget at the default (resizeTower);
+	// picture's set does not fit the budget at the default (resizeRun);
 	// 0 is no cap.
 	planeCap        int
 	partBuf, f16Buf backend.Buf
@@ -252,6 +273,13 @@ type lane struct {
 	// vocabulary (sampleN tokens), the penalty word and a draw's walk words.
 	sampleWindow, samplePenalty, sampleWalk backend.Buf
 	sampleN                                 int
+	// winLog and winSeq are the log and change the card's window stands at
+	// (nn.WindowLog), nil where it stands at none: a write that may not
+	// have landed, or a new buffer.
+	winLog *nn.WindowLog
+	winSeq uint64
+	// rowHost stages a ragged step's rows' draw words (stageRowDraws).
+	rowHost []byte
 	// The label pick's ids and the logits it gathers (pick.go), made the
 	// first time a call in this lane picks, and the ids' host staging.
 	pickIDs, pickOut backend.Buf
@@ -270,6 +298,17 @@ type lane struct {
 	// recParts is the composer's parts each recording holds, by part, which
 	// a replay of it runs again (Stats.PartsReplayed).
 	recParts map[graphKey][nn.NumParts]int
+	// chains is the recordings of chained submissions (chain.go), each
+	// keyed by its segments' keys, bounded per session as recs is.
+	chains []chainRec
+	// pieceRecs is the recordings of the stretches of a cut form between its
+	// cuts (pieces.go), pieceSig the binding of the one being launched,
+	// pieceTick the clock their use is read by, and pieceOff says a session
+	// refused one.
+	pieceRecs map[pieceKey][]pieceRec
+	pieceSig  pieceSig
+	pieceTick uint64
+	pieceOff  bool
 	// stale holds recordings that were retired from inside a Session and so
 	// could not be destroyed there; see dropGraph.
 	stale []backend.Recording
@@ -295,6 +334,8 @@ type devTier struct {
 	// on this view (formingAs), 0 outside one: the view's session's
 	// otherwise (viewKey).
 	formAs int
+	// missTurn counts the steps WithMissAlternate has taken turns over.
+	missTurn int
 }
 
 // newDevice builds the device's view over sh: lane0, the zero session, and
@@ -458,7 +499,7 @@ func (g *devTier) recoverSub() {
 		return
 	}
 	g.launchTo.psess = persistSession{}
-	g.sub.err = fmt.Errorf("tier: the submission panicked: %v", r)
+	g.subErr = fmt.Errorf("tier: the submission panicked: %v", r)
 }
 
 // sessQueue makes the session's queue if the device has them and it has not
@@ -868,7 +909,7 @@ func (g *devTier) cloneLane() (*lane, bool) {
 // Callers hold g.mu inside a scratch window.
 func (g *devTier) shareHead(dst, src *blockScratch) bool {
 	dst.head, dst.mvHead, dst.heads, dst.sampleGraph = src.head, src.mvHead, slices.Clone(src.heads), src.sampleGraph
-	dst.sampleWalk, dst.pickGraph, dst.pickHead = src.sampleWalk, src.pickGraph, src.pickHead
+	dst.sampleWalk, dst.pickGraph, dst.pickHead, dst.wholeWalk = src.sampleWalk, src.pickGraph, src.pickHead, src.wholeWalk
 	dst.hVecs, dst.hVecBytes = src.hVecs, src.hVecBytes
 	dst.embedGraph = src.embedGraph
 	dst.embSW, dst.embSV = src.embSW, src.embSV
@@ -897,7 +938,7 @@ func unshareHead(dst *blockScratch) {
 		return
 	}
 	dst.head, dst.mvHead, dst.heads, dst.sampleGraph, dst.sampleWalk = nil, mv{}, nil, nil, nil
-	dst.pickGraph, dst.pickHead = nil, nil
+	dst.pickGraph, dst.pickHead, dst.wholeWalk = nil, nil, nil
 	dst.hVecs, dst.hVecBytes = nil, 0
 	dst.headShared = false
 }
@@ -952,6 +993,8 @@ func (g *devTier) forgetSess(sid uint64) {
 				delete(l.recUsed, k)
 			}
 		}
+		l.dropChains(sid, false)
+		l.dropPieces(sid, false)
 		freeStaleOf(l)
 	})
 	if ds := g.sess[sid]; ds != nil {
@@ -1003,6 +1046,8 @@ func (g *devTier) dropLaneGraph() {
 		g.stale = append(g.stale, r)
 		delete(g.recs, k)
 	}
+	g.lane.dropChains(0, true)
+	g.lane.dropPieces(0, true)
 	if !g.inSub {
 		freeStaleOf(g.lane)
 	}

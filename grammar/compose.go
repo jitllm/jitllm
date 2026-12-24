@@ -102,14 +102,7 @@ func (b *Builder) Properties(schema []byte, name string) ([]Prop, error) {
 	return out, nil
 }
 
-// Value is the rule for any JSON value; Object for any JSON object.
-func (b *Builder) Value() string  { return b.c.prim("value") }
 func (b *Builder) Object() string { return b.c.prim("object") }
-
-// String is the rule for a JSON string literal; Space RFC 8259's ws, which
-// the JSON rules hold between their tokens and never after their last.
-func (b *Builder) String() string { return b.c.prim("string") }
-func (b *Builder) Space() string  { return b.c.prim("space") }
 
 // Rule adds body under name (numbered when taken) and returns the name.
 func (b *Builder) Rule(name, body string) string { return b.c.add(name, body) }

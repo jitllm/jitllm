@@ -58,6 +58,8 @@ func (s *TelemetryService) snapshot(modelID, sessionID string) *v1.GetStatsRespo
 			TokensGenerated: lm.tokensGenerated.Load(),
 			TokensPrefilled: lm.tokensPrefilled.Load(),
 			Batch:           lm.loop.pb(),
+			PageSources:     pbPageSources(lm.gpuTier()),
+			StreamedHistory: pbStreamedHistory(lm.gpuTier()),
 		})
 	}
 	for _, sess := range s.E.Sessions() {
@@ -103,6 +105,7 @@ func (s *TelemetryService) snapshot(modelID, sessionID string) *v1.GetStatsRespo
 	host := s.E.Host()
 	out.Host = pbHost(host)
 	out.Orchestrator = s.E.pbOrchestrator()
+	out.HostPageCache = pbHostPageCache(s.E.HostPageCache().Stats())
 	return out
 }
 

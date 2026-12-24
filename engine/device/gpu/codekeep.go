@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"sync"
 
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/format/jlm"
@@ -16,27 +17,69 @@ import (
 // holds compose at their placement, the others from their plan alone when
 // the instance is made (ComposeCode), and a block leaving keeps its composed
 // parts (releaseBlock), as does a card left with no block (dropIfEmpty),
-// until the model is released. A block arriving binds its weights to the
-// parts already here and asks the composer for nothing, unless its bindings
-// ask for another form than its plan did (boundAsFormed).
+// until the model is released. A part holds buffers -- its instance, its
+// scratches' prompt instances and the arena they lie on -- only while the
+// card holds a block or the head it serves: one formed from a plan holds
+// none, and one whose blocks leave lets them go (bareServed). A block
+// arriving binds its weights to the parts already here, makes their buffers
+// again (refill) and asks the composer for nothing, unless its bindings ask
+// for another form than its plan did (boundAsFormed).
 
-// ComposeCode is nn.CodeComposer: every card composes block li from plan p
-// where it holds neither the block nor its code.
-func (s *gpuSession) ComposeCode(li int, p *nn.LayerPlan) {
+// ComposeCode is nn.CodeComposer: every card composes each block of lis
+// from its plan in ps where it holds neither the block nor its code.
+func (s *gpuSession) ComposeCode(lis []int, ps []*nn.LayerPlan) {
 	defer s.leave(s.enter())
-	s.g.composeCode(li, p)
+	s.g.composeCode(lis, ps)
+}
+
+// WarmCode is nn.CodeWarmer: every card composes each block of lis from its
+// plan, side by side.
+func (s *gpuSession) WarmCode(lis []int, ps []*nn.LayerPlan) {
+	defer s.leave(s.enter())
+	s.g.warmCode(lis, ps)
 }
 
 // Keeps is nn.CodeKeeper: every card holds block li's code from plan p.
 func (s *gpuSession) Keeps(li int, p *nn.LayerPlan) bool { return s.g.keeps(li, p) }
 
-func (g *GPU) composeCode(li int, p *nn.LayerPlan) {
-	if p == nil || g.foreign(p.Model) {
+// composeCode has the cards compose side by side: each forms its own
+// blocks' code, under its own lock, and none reads another's.
+func (g *GPU) composeCode(lis []int, ps []*nn.LayerPlan) {
+	var own []int
+	var plans []*nn.LayerPlan
+	for i, p := range ps {
+		if p != nil && !g.foreign(p.Model) {
+			own, plans = append(own, lis[i]), append(plans, p)
+		}
+	}
+	if len(own) == 0 {
 		return
 	}
+	var wg sync.WaitGroup
 	for _, d := range g.devices() {
-		d.composeCode(li, p)
+		wg.Go(func() { d.composeCodes(own, plans) })
 	}
+	wg.Wait()
+}
+
+// warmCode is composeCode without the walk after: each card forms its own
+// blocks' code, the cards side by side.
+func (g *GPU) warmCode(lis []int, ps []*nn.LayerPlan) {
+	var own []int
+	var plans []*nn.LayerPlan
+	for i, p := range ps {
+		if p != nil && !g.foreign(p.Model) {
+			own, plans = append(own, lis[i]), append(plans, p)
+		}
+	}
+	if len(own) == 0 {
+		return
+	}
+	var wg sync.WaitGroup
+	for _, d := range g.devices() {
+		wg.Go(func() { d.warmCodes(own, plans) })
+	}
+	wg.Wait()
 }
 
 func (g *GPU) keeps(li int, p *nn.LayerPlan) bool {
@@ -110,16 +153,27 @@ func (g *devTier) keptCode(li int, p *nn.LayerPlan) bool {
 	return g.lane0.served[sk] != nil
 }
 
+// composeCodes is composeCode for each block of lis from its plan in ps,
+// their forms asked of the composer side by side first (formAhead): forming
+// them one at a time was most of a second card's start.
+func (g *devTier) composeCodes(lis []int, ps []*nn.LayerPlan) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.formAhead(func() {
+		for i, li := range lis {
+			g.composeCode(li, ps[i])
+		}
+	})
+}
+
 // composeCode forms block li's parts from plan p on this device, holding no
 // weights of it: on a block laid out from p alone (codeLayer) and, where the
 // device holds none, its pools at p's geometry (codePools), since a part's
 // form is its graph's, formats' and geometry's and never its buffers'. Its
 // weights bind when the block is placed here. A form that fails or does not
 // fit is the reason CodeWhy gives, and leaves the device's errors and its
-// reserved width as they were.
+// reserved width as they were. Callers hold g.mu.
 func (g *devTier) composeCode(li int, p *nn.LayerPlan) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
 	if g.closed || g.PlacedCode || g.layers[li] != nil || p.Graph == nil {
 		return
 	}
@@ -134,6 +188,13 @@ func (g *devTier) composeCode(li int, p *nn.LayerPlan) {
 	formErr, last, own, cause, sessCause := g.FormErr, g.LastErr, fs.ownErr(), g.cause.Load(), g.devSess.sessCause.Load()
 	used := g.used
 	why := g.composePlan(li, p)
+	if g.ahead != nil {
+		g.FormErr, g.LastErr = formErr, last
+		fs.setOwn(own)
+		g.cause.Store(cause)
+		g.devSess.sessCause.Store(sessCause)
+		return
+	}
 	if why == "" && !g.keptCode(li, p) {
 		why = "no block part formed"
 	}
@@ -454,4 +515,97 @@ func planQuant(p *nn.LayerPlan, r jlm.Role) (layout.Quant, bool) {
 		return 0, false
 	}
 	return q, true
+}
+
+// ownInst says a part of key sk holds an instance of its own: a prompt
+// part's is its scratch's (promptInst), and a form over passes is laid on
+// its scratch's arena (streamPart).
+func ownInst(sk servedKey) bool { return sk.kind != nn.PartPrompt && !sk.stream }
+
+// refill makes bare part sv of key sk its buffers again: its instance here,
+// and its scratches' prompt instances where its placement asks for them
+// (promptInst). Callers hold g.mu.
+func (g *devTier) refill(sk servedKey, sv *servedPart) error {
+	if g.capturing {
+		return errServedCold
+	}
+	if ownInst(sk) {
+		in, err := g.instance(sv.f)
+		if err != nil {
+			err = fmt.Errorf("the composed %s: %w", sk.kind, err)
+			g.fail(err.Error())
+			return err
+		}
+		sv.inst = in
+	}
+	sv.bare = false
+	if g.prewarming {
+		g.PartsRefilled++
+	} else {
+		g.RefilledAtStep++
+	}
+	return nil
+}
+
+// bareServed lets go of the buffers of every lane's parts whose key in
+// says the device holds no block or head they serve, each part's form and
+// bindings kept: a part's instance, and each scratch's prompt instance of a
+// form no part left holding buffers launches, with an arena no prompt
+// instance is laid on any more. Callers hold g.mu and drop the graph.
+func (g *devTier) bareServed(in func(servedKey) bool) {
+	bared := map[*partForm]bool{}
+	g.eachLane(func(l *lane) {
+		for sk, sv := range l.served {
+			if sv == nil || !in(sk) {
+				continue
+			}
+			if i := sv.inst; i != nil {
+				i.free()
+				g.refund(i.bytes)
+				g.instBytes -= i.bytes
+				sv.inst = nil
+			}
+			sv.bare = true
+			bared[sv.f] = true
+		}
+	})
+	if len(bared) == 0 {
+		return
+	}
+	// A form is shared by the parts of every key the composer forms alike.
+	g.eachLane(func(l *lane) {
+		for _, sv := range l.served {
+			if sv != nil && !sv.bare {
+				delete(bared, sv.f)
+			}
+		}
+	})
+	drop := func(bs *blockScratch) {
+		if bs == nil {
+			return
+		}
+		dropped := false
+		for f := range bs.prompt {
+			if bared[f] {
+				g.dropPromptInst(bs, f)
+				dropped = true
+			}
+		}
+		if dropped && len(bs.prompt) == 0 {
+			g.freeArena(bs)
+		}
+	}
+	g.eachLane(func(l *lane) {
+		drop(l.bs)
+		for _, b := range l.bbs {
+			drop(b)
+		}
+		for _, s := range l.geoSets {
+			drop(s.bs)
+			for _, b := range s.bbs {
+				drop(b)
+			}
+		}
+	})
+	g.placeGen.Add(1)
 }

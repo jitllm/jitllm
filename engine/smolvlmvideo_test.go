@@ -80,7 +80,7 @@ func TestSmolVLMVideoMatchesTransformers(t *testing.T) {
 	for i := range frames {
 		frames[i] = rgbPicture(g.Video.RGB[i*sz:(i+1)*sz], g.Video.W, g.Video.H)
 	}
-	plan, err := m.Tower.VideoPlan(g.Video.N, g.Video.W, g.Video.H, g.Video.Fps)
+	plan, err := pixelGraphs(m).VideoPlan(g.Video.N, g.Video.W, g.Video.H, g.Video.Fps)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,10 +94,10 @@ func TestSmolVLMVideoMatchesTransformers(t *testing.T) {
 	last := every.Fn(jlm.FnSub, jlm.Operand(jlm.VideoN), jlm.Num(1))
 	every.Fn(jlm.FnWhere, every.Fn(jlm.FnLess, jlm.Operand(jlm.VideoAt), k1),
 		every.Fn(jlm.FnMul, jlm.Operand(jlm.VideoAt), every.Fn(jlm.FnDiv, last, k1)), last)
-	v := m.Tower.Video
+	v := pixelGraphs(m).Video
 	index := v.Index
 	v.Index = jlm.Expr{Terms: every.T}
-	plain, err := m.Tower.VideoPlan(g.Video.N, g.Video.W, g.Video.H, g.Video.Fps)
+	plain, err := pixelGraphs(m).VideoPlan(g.Video.N, g.Video.W, g.Video.H, g.Video.Fps)
 	v.Index = index
 	if err != nil {
 		t.Fatal(err)
@@ -106,7 +106,7 @@ func TestSmolVLMVideoMatchesTransformers(t *testing.T) {
 		t.Fatal("VIOLATION: a sampler that skips no second takes the processor's frames")
 	}
 	enc := func(s string) []int32 { return m.Vocab.EncodeSpecial(s, false) }
-	sq, err := m.Tower.FrameSquare(g.Video.W, g.Video.H)
+	sq, err := pixelGraphs(m).FrameSquare(g.Video.W, g.Video.H)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func TestSmolVLMVideoMatchesTransformers(t *testing.T) {
 	ids := func(sp []model.Span) []int32 {
 		var out []int32
 		for _, s := range sp {
-			if s.Picture == nil && s.Embd == nil {
+			if picOf(s) == nil && s.Embd == nil {
 				out = append(out, s.Tokens...)
 				continue
 			}
@@ -148,11 +148,11 @@ func TestSmolVLMVideoMatchesTransformers(t *testing.T) {
 	full := prompt()
 	var pics []int
 	for i, sp := range full {
-		if sp.Picture != nil {
+		if picOf(sp) != nil {
 			pics = append(pics, i)
-			if sp.PicRows != g.Video.Soft+3 || sp.Bidir {
+			if inRows(sp) != g.Video.Soft+3 || sp.Bidir {
 				t.Fatalf("frame %d is %d rows, bidirectional %v; the processor's %d and three markers, causal", len(pics)-1,
-					sp.PicRows, sp.Bidir, g.Video.Soft)
+					inRows(sp), sp.Bidir, g.Video.Soft)
 			}
 		}
 	}
@@ -166,7 +166,7 @@ func TestSmolVLMVideoMatchesTransformers(t *testing.T) {
 	// markers open with the newline after the tiles.
 	own := v.Frames
 	v.Frames = nil
-	gsq, err := m.Tower.FrameSquare(g.Video.W, g.Video.H)
+	gsq, err := pixelGraphs(m).FrameSquare(g.Video.W, g.Video.H)
 	v.Frames = own
 	if err != nil {
 		t.Fatal(err)
@@ -203,7 +203,7 @@ func TestSmolVLMVideoMatchesTransformers(t *testing.T) {
 	t.Logf("%d ids, the processor's; frames %v; %d frames, %d rows each; the processor's own resize parts the rows by NMSE %.3e",
 		len(g.IDs), plan.Frames, len(pics), g.Video.Soft, g.Video.Divergence)
 
-	nb := len(m.Tower.Blocks)
+	nb := len(pixelGraphs(m).Blocks)
 	arm := func(t *testing.T, dev *gpu.GPU) {
 		mk := func(n int) *Instance {
 			s := testInstance(t, m, n, WithKVF16(false))
@@ -215,10 +215,10 @@ func TestSmolVLMVideoMatchesTransformers(t *testing.T) {
 				if s.GPULayers() != m.Cfg.NLayer {
 					t.Fatalf("the card took %d of %d blocks: %s", s.GPULayers(), m.Cfg.NLayer, dev.Err())
 				}
-				if err := s.tower.s.SetDeviceLayers(dev, nb); err != nil {
+				if err := runOf(s, jlm.ReadsPixels).s.SetDeviceLayers(dev, nb); err != nil {
 					t.Fatal(err)
 				}
-				if p := s.tower.s.GPULayers(); p != nb {
+				if p := runOf(s, jlm.ReadsPixels).s.GPULayers(); p != nb {
 					t.Fatalf("the card took %d of the tower's %d blocks: %s", p, nb, dev.Err())
 				}
 			}
@@ -243,7 +243,7 @@ func TestSmolVLMVideoMatchesTransformers(t *testing.T) {
 			return out
 		}
 		s := mk(64)
-		encd, err := s.encodePictures(slices.Clone(full), 0)
+		encd, err := s.encodeSpans(slices.Clone(full), 0)
 		if err != nil {
 			s.Close()
 			t.Fatal(err)

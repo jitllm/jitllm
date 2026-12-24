@@ -131,7 +131,9 @@ the top-k/top-p/min-p cuts -- which is what vLLM returns by default
 (`logprobs_mode=raw_logprobs`); they do not move with the request's
 temperature. The log-softmax and the top-N selection are generated kernels on
 the host, where the logits of every sampled token are. `logprobs` with `echo`
-(the prompt's own log-probabilities) is refused.
+sends the prompt's own log-probabilities after the echoed text, one per prompt
+token and the first null, each from the row before it; the prompt then runs
+as chunks of at most 64 rows that write every row's logits.
 
 `n` (1..128) asks for several continuations of one prompt. The prompt is
 prefilled once: the first choice seals its pages and final logits into a
@@ -165,8 +167,11 @@ where the grammar does. A schema keyword the compiler does not build
 overlap, ...) is a 400 naming it;
 the supported subset is in
 [model-correctness.md](../.notes/engineering-history/model-correctness.md),
-"grammar". A constrained generate decodes alone and without
-speculation, and refuses `ignore_eos`.
+"grammar". A constrained generate is a row of the step loop like any
+other: its mask and its place in the grammar are its own, taken on the logits
+its step reads back, beside rows that carry none. It decodes without
+speculation, and under `ignore_eos` the reply does not end while the grammar
+lets it go on.
 
 Speculative decoding is off by default and asked for per request
 (`speculation` on `GenerateRequest`, `jitllm_speculate` on the OpenAI
@@ -237,7 +242,9 @@ renders the tool list, and a forced `tool_choice` runs under the tool
 grammar), with `n` (the prompt, picture included, is prefilled once and the
 other choices restore it), and with `continue_session` (the session's history
 already holds its earlier pictures; the new turn's follow). A request with
-pictures prefills alone rather than as a row of the step loop.
+pictures is a row of the step loop like any other: its prefix is restored by the
+rows' names (a picture's by its `ImageKey`), and the rest is fed a chunk at a
+time, a picture's rows never cut across two chunks.
 
 With each other: `logprobs` on a constrained reply are the raw distribution's,
 before the grammar's mask, as vLLM's default does; `n` with a grammar
@@ -248,7 +255,7 @@ prompt store a Speculator does not use).
 
 | `jitllmd` verb | What it does |
 |---|---|
-| `serve` | run the daemon (`-addr`, `-api-key`, `-allow-origin`, `-tls-cert`, `-tls-key`, `-tls-self-signed`, `-models`, `-load`, `-id`, `-devices`, `-maxmem`, `-host-mem`, `-keep-free`, `-max-batch`, `-max-queue`, `-kv-cache`; `jitllmd serve -h` lists every flag) |
+| `serve` | run the daemon (`-addr`, `-api-key`, `-allow-origin`, `-tls-cert`, `-tls-key`, `-tls-self-signed`, `-models`, `-load`, `-id`, `-devices`, `-maxmem`, `-host-mem`, `-keep-free`, `-host-page-cache`, `-max-batch`, `-max-queue`, `-kv-cache`; `jitllmd serve -h` lists every flag) |
 | `run` | stream a generation from a running daemon |
 | `models` | list, describe, load and unload models (`-unload ID -force` closes sessions holding it instead of refusing) |
 | `devices` | the hardware and the memory that is actually spendable |
@@ -443,7 +450,7 @@ the same text, finish reason, usage, log-probabilities and tool calls.
 | reply `tool_calls` | `GenerateToolCalls` events; `CompleteChoice.tool_calls` | each call is sent when its markup closes; the text carries none of it |
 | `finish_reason` `stop`, `length`, `tool_calls` | `FinishReason` `STOP` or `EOS`, `MAX_TOKENS`, `TOOL_CALLS` | |
 | `response_format` `text`, `json_object`, `json_schema` | `ResponseFormat.type`, `json_schema`, `name`, `strict` | `strict` is accepted and always so: the grammar always holds the reply; with `json_schema` or a forced tool call it is refused as one constraint each |
-| `logprobs`, `top_logprobs` | `logprobs`, `top_logprobs` (0 to 20) | `GenerateToken.logprob`, `CompleteChoice.logprobs`; the raw distribution; refused with `echo_prompt` |
+| `logprobs`, `top_logprobs` | `logprobs`, `top_logprobs` (0 to 20) | `GenerateToken.logprob`, `CompleteChoice.logprobs`; the raw distribution; with `echo_prompt`, also one per prompt token, the first null |
 | `/v1/completions` `logprobs: N` | `logprobs: true`, `top_logprobs: N` | |
 | `n` (1 to 128) | `n` | `GenerateResponse.choice`, `CompleteResponse.choices`; choice `i` samples with seed + `i` |
 | `stop` | `stop` | |
@@ -513,10 +520,32 @@ The same is `ModelService.SetModelOptions` on the Connect API, and
 
 The orchestrator gives the cards to the models that are generating: a
 generate offers its model's blocks on the CPU to the model's cards, and when
-they decline it demotes the least deserving idle models (their blocks, head
-and scratch to the CPU) and offers again. `jitllmd serve -orchestrate=false`
-turns it off. A caller reaches the same moves by model, in Go on
-`server.Engine` and on `PlacementService`:
+they decline it demotes the least deserving idle models and offers again.
+`jitllmd serve -orchestrate=false` turns it off.
+
+A demoted model's blocks go to another device **its own load named**: first
+a card of its own that the model being promoted does not hold -- with their
+history, so the conversation carries on there -- and only then the CPU,
+where its devices list it (its head and scratch go back to the card's pool
+with them). No device is a default: a model loaded on cards alone
+(`-devices cuda:0,cuda:1`, no `cpu`) is a victim like any other and gives up
+the contended card for another of its own. Each victim is asked once per
+promotion, because one demotion already takes its blocks off every card it
+may leave. The move log names the device each move went to.
+
+A history is a reason too. When a card cannot grow the history of a model
+it holds, the orchestrator demotes the least deserving idle model on that
+card, one at a time, before any of the talking model's own blocks leaves it.
+This happens mid-answer as well as at a generate's start. A model demoted
+this way stays where that move put it while the model it gave way to is
+generating, so two models do not swap one card token by token. It comes back at its first
+generate after that, or on `PlaceModel`. `Config.NoHistoryRoom`
+(`jitllmd serve -history-room=false`) turns this off, and the talking
+model's blocks then go to the CPU instead. A keep or a pin holds a model or
+a session on its card against it.
+
+A caller reaches the same moves by model, in Go on `server.Engine` and on
+`PlacementService`:
 
 | Go | Connect | `jitllmd` | What it does |
 |---|---|---|---|

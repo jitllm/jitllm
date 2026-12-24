@@ -73,7 +73,7 @@ func formBlocks(t *testing.T, m *model.Model, blocks []int) {
 			}
 			if d.Kind == composer.DeviceGPU {
 				for _, k := range ks {
-					if _, err := reg.Lowerings[d.Kind].Lower(k, d); err != nil {
+					if _, err := reg.Lowering(d.Kind).Lower(k, d); err != nil {
 						t.Fatalf("lowering %s of block %d: %v", k.Name, li, err)
 					}
 				}

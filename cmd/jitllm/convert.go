@@ -40,8 +40,14 @@ func convertCmd(args []string) error {
 		"(moondream2's)")
 	head := fs.String("head", "", "a GGUF of the model's multi-token-prediction head, published "+
 		"apart from it (unsloth's MTP/mtp-*.gguf): converted as the model's prediction block")
-	modelJSON := fs.String("model-json", "", "safetensors only: convert by this model.json, ahead of "+
-		"the model's own and the built-in library's")
+	modelJSON := fs.String("model-json", "", "convert by this model.json, ahead of the model's own "+
+		"(its directory's for a safetensors model, <file>.model.json for a GGUF) and the built-in library's")
+	textOnly := fs.Bool("text-only", false, "safetensors only: convert the text model of a release "+
+		"published with a tower no statement covers, leaving the tower behind; without it such a "+
+		"model is refused, naming the subtree and the statement it lacks")
+	projectors := fs.String("projectors", "", "convert by this projectors.json, its entries merged over "+
+		"the built-in library's: a projector this build does not state is supplied as a file, beside a "+
+		"safetensors model or here")
 	plan := fs.Bool("plan", false, "safetensors only: read the shards' headers (by range, for a "+
 		"repository) and print the container the conversion would write -- its size, tensor count "+
 		"and anything it would refuse -- without converting")
@@ -143,12 +149,18 @@ func convertCmd(args []string) error {
 	if *modelCfg != "" {
 		opts = append(opts, convert.WithModelConfig(*modelCfg))
 	}
+	if *modelJSON != "" {
+		opts = append(opts, convert.WithModelJSON(*modelJSON))
+	}
+	if *projectors != "" {
+		opts = append(opts, convert.WithProjectors(*projectors))
+	}
 	if st {
 		if *q8 {
 			opts = append(opts, convert.WithQ8())
 		}
-		if *modelJSON != "" {
-			opts = append(opts, convert.WithModelJSON(*modelJSON))
+		if *textOnly {
+			opts = append(opts, convert.WithTextOnly())
 		}
 		if *weights != "" {
 			opts = append(opts, convert.WithWeights(*weights))
@@ -181,9 +193,6 @@ func convertCmd(args []string) error {
 			return fmt.Errorf("jitllm convert: -q8 quantizes a safetensors model; %s is a "+
 				"GGUF, whose weights are already quantized", src)
 		}
-		if *modelJSON != "" {
-			return fmt.Errorf("jitllm convert: -model-json reads a safetensors model; %s is a GGUF", src)
-		}
 		stop := watchWrite(dst)
 		h, err = convert.FromGGUFs(src, mmproj, dst, fp, opts...)
 		stop()
@@ -211,9 +220,9 @@ func convertCmd(args []string) error {
 		fmt.Fprintf(os.Stderr, "         %d expert pages of %.2f MiB; expert page i is at %d + i*%d\n",
 			h.NExpPages, float64(h.ExpPageSize)/(1<<20), h.ExpDataOff, h.ExpPageSize)
 	}
-	if h.NVisBlocks > 0 {
+	if h.NRunBlocks > 0 {
 		fmt.Fprintf(os.Stderr, "         %d vision blocks of %.2f MiB; vision page i is at %d + i*%d\n",
-			h.NVisBlocks, float64(h.VisPageSize)/(1<<20), h.VisDataOff, h.VisPageSize)
+			h.NRunBlocks, float64(h.RunPageSize)/(1<<20), h.RunDataOff, h.RunPageSize)
 	}
 	// Which build wrote it: a stale converter's container has a current
 	// format version, so only this identifies it.
@@ -242,7 +251,7 @@ func convertCmd(args []string) error {
 	// block-size variance, not an error. A page-in reads its page's extent,
 	// so the padding is in the file alone, and a hole where the filesystem
 	// keeps one.
-	if h.NBlocks > 0 || h.NVisBlocks > 0 {
+	if h.NBlocks > 0 || h.NRunBlocks > 0 {
 		// SpanLen, not Span: Open reads no page, and Span answers nil for a
 		// block that is out -- which made this report 100% on every model.
 		var used uint64
@@ -258,7 +267,7 @@ func convertCmd(args []string) error {
 		}
 		// Expert pages are pages too: a bank's bytes are counted in `used` and
 		// live in the third array.
-		allPages := uint64(h.NBlocks)*h.PageSize + uint64(h.NVisBlocks)*h.VisPageSize +
+		allPages := uint64(h.NBlocks)*h.PageSize + uint64(h.NRunBlocks)*h.RunPageSize +
 			uint64(h.NExpPages)*h.ExpPageSize
 		pad := allPages - min(used, allPages)
 		fmt.Fprintf(os.Stderr, "         padding %.2f MiB of %.2f GiB in pages (%.1f%%), the block-size variance, never read\n",

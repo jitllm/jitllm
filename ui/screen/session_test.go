@@ -84,10 +84,6 @@ func TestChatMessagesOmitsAnEmptySystemPrompt(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// LiveText
-// ---------------------------------------------------------------------------
-
 func mockCtx() *uitest.MockContext {
 	ctx := uitest.NewMockContext()
 	ctx.SchedulerVal = state.NewScheduler(func([]widget.Widget) {})

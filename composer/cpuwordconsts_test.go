@@ -55,7 +55,7 @@ func gateComposedCPUWordConstantsReload(t *testing.T, cpuOn cpuArm) {
 			k.Apart = true
 			dev := cpuDevice(cpuOn)
 			reg := Default()
-			ks, err := reg.Profiles[DeviceCPU].on(dev).run([]*Kernel{k}, dev)
+			ks, err := reg.Profile(DeviceCPU).on(dev).run([]*Kernel{k}, dev)
 			if err != nil {
 				t.Fatal(err)
 			}

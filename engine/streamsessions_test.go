@@ -78,7 +78,9 @@ func manySessionsStream(t *testing.T, m *model.Model, spec string, io ...Option)
 			done = append(done, l.req)
 		}
 		if l.st == nil {
-			l.st = testInstance(t, m, seq, io...)
+			// The history goes home before a block moves: this gate is its
+			// streaming.
+			l.st = testInstance(t, m, seq, append(io, WithHistoryRoom(HistoryHome))...)
 			if err := l.st.SetDevice(g); err != nil {
 				t.Fatal(err)
 			}

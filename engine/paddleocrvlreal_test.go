@@ -45,7 +45,7 @@ func TestPaddleOCRVLRealMatchesThePublisher(t *testing.T) {
 	}
 	defer m.Close()
 	opts := []Option{WithKVF16(false)}
-	tg := m.Tower
+	tg := pixelGraphs(m)
 
 	if len(g.Preps) != 3 {
 		t.Fatalf("the golden carries %d pieces, want 3", len(g.Preps))
@@ -84,7 +84,7 @@ func TestPaddleOCRVLRealMatchesThePublisher(t *testing.T) {
 		t.Helper()
 		s := testInstance(t, m, 64, opts...)
 		defer s.Close()
-		rows, err := s.EncodePicture(img)
+		rows, err := testEncodePicture(s, img)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -99,19 +99,19 @@ func TestPaddleOCRVLRealMatchesThePublisher(t *testing.T) {
 	if math.IsNaN(tower) || tower > 1e-2 {
 		t.Fatalf("the real tower reads %.3e against the publisher's (bound 1e-2)", tower)
 	}
-	rec := m.Container.Vision().Tower
-	runs := slices.Clone(rec.Block.Rope.Runs)
-	for i := range rec.Block.Rope.Runs {
-		rec.Block.Rope.Runs[i].Axis = 1 - rec.Block.Rope.Runs[i].Axis
+	rec := segOf(m, jlm.ReadsPixels)
+	runs := slices.Clone(rec.Rope.Runs)
+	for i := range rec.Rope.Runs {
+		rec.Rope.Runs[i].Axis = 1 - rec.Rope.Runs[i].Axis
 	}
-	swapped, err := m.BuildTowerGraphs()
-	copy(rec.Block.Rope.Runs, runs)
+	swapped, err := m.BuildRun(jlm.ReadsPixels, 0)
+	copy(rec.Rope.Runs, runs)
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.Tower = swapped
+	pixelSeg(m).Graphs = swapped
 	bad := encode()
-	m.Tower = tg
+	pixelSeg(m).Graphs = tg
 	if nb, _ := nmseOf(bad, g.Image.Embd); !(nb > 10*tower) {
 		t.Fatalf("VIOLATION: the rotary's axes swapped read NMSE %.3e against a clean %.3e", nb, tower)
 	} else {

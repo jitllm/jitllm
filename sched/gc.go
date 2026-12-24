@@ -67,6 +67,17 @@ func MemBudget() uint64 { return GCPlan{}.Budget() }
 // The derived reserve is a quarter of the usable heap, capped: a quarter
 // lands a 12 GiB cgroup in the quiet zone, and the cap prevents a small margin
 // from being wrongly applied to a large server, where the non-heap overhead is the same.
+// BudgetOf is the weight budget avail bytes of available memory give:
+// eight tenths, under the plan's Cap, as Budget takes it. A caller that reads
+// the host's free memory itself (MemWatch) sizes itself with it.
+func (g GCPlan) BudgetOf(avail uint64) uint64 {
+	b := avail / 10 * 8
+	if cap := g.Cap(); cap > 0 && cap < b {
+		b = cap
+	}
+	return b
+}
+
 func (g GCPlan) Cap() uint64 {
 	if !g.onHeap() {
 		return 0

@@ -139,9 +139,10 @@ type Code struct {
 	size        int
 	desc        string
 	nanos, runs int64
-	// pcalls, pcallNs, pstartNs and pmaxNs are its calls under WithProfile:
-	// their count, time, start after the launch's and each launch's last start.
-	pcalls, pcallNs, pstartNs, pmaxNs int64
+	// pcalls, pcallNs, pstartNs, pmaxNs and pcallMax are its calls under
+	// WithProfile: their count, time, start after the launch's, each
+	// launch's last start and the longest call.
+	pcalls, pcallNs, pstartNs, pmaxNs, pcallMax int64
 	// rd and wr are the buffers the kernel's calls read and write, as the
 	// call site binds them; join is how many kernels after it run in its
 	// pool phase, none reading or writing what another of the phase writes,
@@ -156,6 +157,12 @@ type Code struct {
 	// share is the code's hold on a weight's rows sized at the launch
 	// (composer.Code.Share).
 	share composer.Code
+	// work is a call's work as the composer counted it, marked that the
+	// composer marked it long (composer.Code.Long), and long that its calls
+	// enter its code as system calls: marked, unless Forms.EnterLong turned
+	// that off.
+	work         int64
+	marked, long bool
 }
 
 type bufSlice struct {
@@ -214,6 +221,14 @@ type Form struct {
 	// read by the codes WReads.
 	Split, Sel, SelN, WSel int
 	WReads                 []int
+	// RouteAt is the first code past the phase of the code making the
+	// router's product, at or before Split, where its input rows (own
+	// buffer RouteIn, RouteW floats a row) and its product (RouteOut,
+	// RouteE a row) are as that phase left them; -1 where there is none,
+	// and RouteIn or RouteOut -1 where the code reads or writes no own
+	// buffer of it. A routing trace reads them there (Runner.Route).
+	RouteAt, RouteIn, RouteW, RouteOut, RouteE int
+	routeCode                                  int
 	// Picks says a call's selection may be given in place of the form's
 	// own once its codes before Split ran (Runner.Picks): no code from Split
 	// on writes it.
@@ -285,8 +300,9 @@ func reachesRows(c composer.Code, rows int) bool {
 // block's, over its grid), so its kernels need not be held to a call's rows.
 func BuildForm(h *cpu.Target, gr *graph.Graph, tables []jlm.Role, codes []composer.Code, rows int, apart, whole bool) (*Form, error) {
 	f := &Form{Consts: map[int][]uint32{}, Rows: rows, Sel: -1, WSel: -1, Rec: stepsState(gr),
-		Places: len(gr.In) + len(gr.Out)}
+		Places: len(gr.In) + len(gr.Out), RouteAt: -1, RouteIn: -1, RouteOut: -1, routeCode: -1}
 	selV, wsV, rowVs := graph.ExpertSelection(gr), graph.ExpertWeights(gr), gr.TableRows(tables)
+	logitsV := graph.RouterLogits(gr)
 	for _, t := range rowVs {
 		f.RowSels = append(f.RowSels, RowSel{Role: t.Role, Own: -1, N: gr.Values[t.Rows].Width})
 	}
@@ -321,7 +337,7 @@ func BuildForm(h *cpu.Target, gr *graph.Graph, tables []jlm.Role, codes []compos
 			f.Close()
 			return nil, fmt.Errorf("%s has no CPU code", c.Name)
 		}
-		cc := Code{calls: c.Calls, n: 1, name: c.Name, regs: c.Regs, size: len(c.CPU), share: composer.Code{Share: c.Share, ShareUnit: c.ShareUnit}}
+		cc := Code{work: c.CallWork, marked: c.Long, long: c.Long, calls: c.Calls, n: 1, name: c.Name, regs: c.Regs, size: len(c.CPU), share: composer.Code{Share: c.Share, ShareUnit: c.ShareUnit}}
 		if c.Share > 0 && len(c.Calls) != 1 {
 			f.Close()
 			return nil, fmt.Errorf("%s: a share of rows over calls %v", c.Name, c.Calls)
@@ -366,6 +382,9 @@ func BuildForm(h *cpu.Target, gr *graph.Graph, tables []jlm.Role, codes []compos
 				f.KeysEnd = ci + 1
 			}
 			if o := bd.Operand; o.Kind == composer.OperandValue {
+				if o.Value == logitsV && bd.Writes && f.routeCode < 0 {
+					f.routeCode = ci
+				}
 				if k := streamIn(gr, o.Value); k >= 0 && bd.Read {
 					cc.reads |= 1 << k
 				}
@@ -441,6 +460,14 @@ func BuildForm(h *cpu.Target, gr *graph.Graph, tables []jlm.Role, codes []compos
 				ar.src = SrcSide
 			case o.Kind == composer.OperandValue:
 				ar.src, ar.i = SrcOwn, ownOf(o, ci, max(gr.Values[o.Value].Width, int(bytes[o]/4))+a.Offset, nil)
+				if ci == f.routeCode {
+					switch w := gr.Values[o.Value].Width; {
+					case o.Value == logitsV:
+						f.RouteOut, f.RouteE = ar.i, w
+					case rw[o]&2 == 0 && w > f.RouteW:
+						f.RouteIn, f.RouteW = ar.i, w
+					}
+				}
 				switch o.Value {
 				case selV:
 					f.Sel = ar.i
@@ -647,6 +674,18 @@ func (f *Form) shareOwn(wrote, read []ownUse) {
 			phase[ci] = p
 		}
 	}
+	if c := f.routeCode; c >= 0 && f.Split > c {
+		at := c + 1
+		for at < len(f.Codes) && phase[at] == phase[c] {
+			at++
+		}
+		if at <= f.Split {
+			f.RouteAt = at
+		}
+	}
+	if f.RouteAt < 0 {
+		f.RouteIn, f.RouteOut = -1, -1
+	}
 	first, last := make([]int, n), make([]int, n)
 	for i := range first {
 		first[i] = -1
@@ -754,6 +793,12 @@ func (f *Form) shareOwn(wrote, read []ownUse) {
 	}
 	if f.WSel >= 0 {
 		f.WSel = slot[f.WSel]
+	}
+	if f.RouteIn >= 0 {
+		f.RouteIn = slot[f.RouteIn]
+	}
+	if f.RouteOut >= 0 {
+		f.RouteOut = slot[f.RouteOut]
 	}
 }
 

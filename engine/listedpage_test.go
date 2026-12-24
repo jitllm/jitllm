@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/jitllm/jitllm/model"
@@ -36,10 +37,10 @@ import (
 // It runs a dense model and a mixture read from safetensors whose projection
 // and input rows' tables are nearly all of it.
 //
-// VIOLATION SIGNATURE. The same card with the CPU listed, under a budget cut
-// until it does, spills the blocks the card does not hold to the CPU, and the
-// WhereIs check, run on it, must name them; a gate whose check never saw a
-// block on the CPU proves nothing.
+// VIOLATION SIGNATURE. The same card and budget with the CPU listed, cut
+// further until it does, spills the blocks the card does not hold to the
+// CPU, and the WhereIs check, run on it, must name them; a gate whose check
+// never saw a block on the CPU proves nothing.
 func TestBlocksPageOnTheListedCard(t *testing.T) {
 	for _, name := range []string{"Llama-3.2-1B-Instruct-Q4_K_M.gguf", "synth-hf-ergo"} {
 		t.Run(name, func(t *testing.T) {
@@ -69,6 +70,11 @@ func blocksPageOnTheListedCard(t *testing.T, path, spec string) {
 	card := nn.DeviceName(spec)
 	const ntok = 8
 
+	// closers gives a card back as soon as an arm is done with it: a search
+	// that opens one a try leaves the card of every earlier try held, and a
+	// model whose search is long ran it out of memory.
+	closers := map[*Instance]func(){}
+
 	// attach opens the card under budget (0: none) and an instance of a model
 	// with the CPU listed or not.
 	attach := func(t *testing.T, budget uint64, cpu bool) (*model.Model, *Instance, *gpu.GPU, error) {
@@ -93,7 +99,8 @@ func blocksPageOnTheListedCard(t *testing.T, path, spec string) {
 		}
 		st := testInstance(t, m, 64, instOpts...)
 		err = st.SetDevice(g)
-		t.Cleanup(func() { st.Close(); g.Close(); m.Close() })
+		closers[st] = sync.OnceFunc(func() { st.Close(); g.Close(); m.Close() })
+		t.Cleanup(closers[st])
 		return m, st, g, err
 	}
 	// offCard is every block not on the card.
@@ -146,7 +153,9 @@ func blocksPageOnTheListedCard(t *testing.T, path, spec string) {
 	// its to read.
 	cpuReadNone := func(t *testing.T, st *Instance) {
 		t.Helper()
-		if n, held := st.fr.ChunksIn(), st.fr.ResidentPages(); n != 0 || held != 0 {
+		// Reads are counted per view: the process's page cache may hold
+		// pages within its size, and its reads are not the CPU's.
+		if n, held := st.fr.ChunksIn(), st.fr.RetainedPages(); n != 0 || held != 0 {
 			t.Errorf("the CPU is not listed, and its frames read %d chunk(s) of block pages and hold %d "+
 				"page(s): a card read its blocks through the CPU's memory", n, held)
 		}
@@ -162,32 +171,6 @@ func blocksPageOnTheListedCard(t *testing.T, path, spec string) {
 	}
 	want, wantLg := run(t, m, ctl, nil)
 	cpuReadNone(t, ctl)
-	// Two fifths of the blocks below what the card charges for the model,
-	// whatever share of it the blocks are. A budget gives up what the card
-	// holds only while it has room (the prompt width's scratch and per-row
-	// logits) before a block, so the cut is taken again from what the card
-	// charged under the last budget until the arm's condition holds.
-	calibrate := func(cpu bool, holds func(*Instance, *gpu.GPU) bool) uint64 {
-		used := cg.Budgets()[0].Used
-		for range 10 {
-			if used <= blocks*2/5 {
-				break
-			}
-			b := used - blocks*2/5
-			_, st, g, err := attach(t, b, cpu)
-			if err != nil {
-				t.Fatalf("at %d bytes, the CPU listed %v: %v", b, cpu, err)
-			}
-			t.Logf("at %d bytes, the CPU listed %v: %d of %d blocks on %s, %d slot(s), %d bytes charged",
-				b, cpu, st.devCount(), nl, card, g.Stats().Slots, g.Budgets()[0].Used)
-			if holds(st, g) {
-				return b
-			}
-			used = g.Budgets()[0].Used
-		}
-		t.Fatalf("no budget below %d bytes, the CPU listed %v, found the arm's condition", cg.Budgets()[0].Used, cpu)
-		return 0
-	}
 	// The paged arm: the output projection on the card and the blocks
 	// turning over, fewer slots than blocks or blocks paged out for the
 	// projection. A projection that is most of the model leaves a narrow
@@ -195,6 +178,7 @@ func blocksPageOnTheListedCard(t *testing.T, path, spec string) {
 	// projection, so the cut is bisected once it overshoots.
 	try := func(b uint64) (paged, refused bool, used uint64) {
 		m, st, g, err := attach(t, b, false)
+		defer closers[st]()
 		if err != nil || !st.HeadOnDevice() {
 			cs := g.Stats()
 			t.Logf("at %d bytes, the CPU unlisted: refused (%v; %s; %d bytes charged: head %d, per-row logits %d, scratch %d, composed %d, prompt %d rows)",
@@ -240,8 +224,29 @@ func blocksPageOnTheListedCard(t *testing.T, path, spec string) {
 	if budget == 0 {
 		t.Fatalf("no budget between %d (the projection refused) and %d (every block resident) pages the blocks", lo, hi)
 	}
-	// The violation: blocks the card does not hold on the CPU.
-	spill := calibrate(true, func(st *Instance, _ *gpu.GPU) bool { return len(offCard(st)) > 0 })
+	// The violation: blocks the card does not hold on the CPU. It starts at
+	// the paged arm's budget, which holds no placement with every block
+	// resident -- where the blocks are a sliver of what the card charges,
+	// the CPU listed takes the projection home there and keeps every block
+	// -- and cuts two fifths of the blocks from what the card charged under
+	// the last budget until a block spills.
+	spill := budget
+	for {
+		_, st, g, err := attach(t, spill, true)
+		if err != nil {
+			t.Fatalf("at %d bytes, the CPU listed: %v", spill, err)
+		}
+		used := g.Budgets()[0].Used
+		t.Logf("at %d bytes, the CPU listed: %d of %d blocks on %s, %d slot(s), %d bytes charged",
+			spill, st.devCount(), nl, card, g.Stats().Slots, used)
+		if len(offCard(st)) > 0 {
+			break
+		}
+		if min(used, spill) <= blocks*2/5 {
+			t.Fatalf("no budget from %d bytes down, the CPU listed, spills a block to the CPU", budget)
+		}
+		spill = min(used, spill) - blocks*2/5
+	}
 	t.Run("pages", func(t *testing.T) {
 		m, st, g, err := attach(t, budget, false)
 		if err != nil {

@@ -1,6 +1,9 @@
 package engine
 
-import "github.com/jitllm/jitllm/nn"
+import (
+	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/nn"
+)
 
 // Hotness is how often each expert is actually selected, measured while the
 // model runs.
@@ -21,6 +24,41 @@ type Hotness struct {
 	tokens   int
 	nExpert  int
 	overflow bool
+	// seeded is how many experts a saved profile gave a count to at the
+	// instance's creation (seedHotness).
+	seeded int
+	// saveErr is what the save at Close met, nil for none.
+	saveErr error
+	// fr is the frames whose page cache the counts feed as heat, first
+	// each block's first expert page (-1 for none), seen the counts as
+	// last fed and since the tokens since (feedHeat).
+	fr    *jlm.Frames
+	first []int
+	seen  []uint32
+	since int
+}
+
+// heatEvery is how many tokens the counts go between feeding the page
+// cache's heat: a pass over every count, priced over that many tokens.
+const heatEvery = 16
+
+// feedHeat adds the selections counted since the last feed to the page
+// cache's expert heat (jlm.Frames.UseExpert), one use a selection.
+func (h *Hotness) feedHeat() {
+	h.since = 0
+	if h.fr == nil || h.fr.Cache() == nil {
+		return
+	}
+	for i, c := range h.count {
+		d := c - min(c, h.seen[i])
+		h.seen[i] = c
+		if d == 0 {
+			continue
+		}
+		if p := h.first[i/h.nExpert]; p >= 0 {
+			h.fr.UseExpertN(p+i%h.nExpert, d)
+		}
+	}
 }
 
 func (s *Instance) initHotness() {
@@ -31,8 +69,18 @@ func (s *Instance) initHotness() {
 	s.hot = &Hotness{
 		count:   make([]uint32, c.NExpert*len(s.m.Layers)),
 		nExpert: c.NExpert,
+		fr:      s.fr,
+		first:   make([]int, len(s.m.Layers)),
+		seen:    make([]uint32, c.NExpert*len(s.m.Layers)),
+	}
+	for li := range s.hot.first {
+		s.hot.first[li] = -1
+		if f := s.m.Container; f != nil && li < c.NLayer {
+			s.hot.first[li] = f.FirstExpertPage(li)
+		}
 	}
 	s.lease.hot = s.hot
+	s.seedHotness()
 }
 
 // count records one layer's selection. sel holds global expert ids.
@@ -62,9 +110,15 @@ func (h *Hotness) endToken() {
 		return
 	}
 	h.tokens++
-	if h.tokens >= 2*nn.ExpertUseHalf {
+	h.since++
+	halve := h.tokens >= 2*nn.ExpertUseHalf
+	if h.since >= heatEvery || halve {
+		h.feedHeat()
+	}
+	if halve {
 		for i := range h.count {
 			h.count[i] >>= 1
+			h.seen[i] = h.count[i]
 		}
 		h.tokens >>= 1
 	}

@@ -19,6 +19,7 @@ import (
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/sched"
 )
 
 func verifyCmd(args []string) error {
@@ -37,9 +38,9 @@ func verifyCmd(args []string) error {
 	// 0 asks the device, like run's.
 	vram := memoryFlag(fs, "vram", "device weight budget, bytes or 3G/512M, or a percent of the device's total; 0 asks the device")
 	maxmem := memoryFlag(fs, "maxmem", "host weight residency budget, bytes or 3G/512M, or a percent of the host's total; 0 works it out")
-	ab := fs.String("ab", "", "instead of verifying, run a paired A/B: split, submit, head, graph, softmax, fuse, actfuse, ropetab, persist, persistdeps, persistdeps-grid, persist-aa, gateup, gateup-aa, gateup2, gateup2-aa, addnorm, addnorm-aa, qkvgemm, qkvgemm-aa, attnchunk, attnpair or regs")
+	ab := fs.String("ab", "", "instead of verifying, run a paired A/B: split, submit, head, graph, softmax, fuse, actfuse, ropetab, persist, persistdeps, persistdeps-grid, persist-aa, gateup, gateup-aa, gateup2, gateup2-aa, addnorm, addnorm-aa, qkvgemm, qkvgemm-aa, attnchunk, attnpair, cardhits, cardhits-force, cardhits-aa, chain, chain-aa, pieces, pieces-aa, ldmatrix, ldmatrix-aa or regs")
 	rounds := fs.Int("rounds", 21, "A/B rounds")
-	prefill := fs.Int("prefill", 0, "gate the BATCHED device prefill: prefill this many tokens on both tiers and diff")
+	prefill := fs.Int("prefill", 0, "gate the BATCHED device prefill: prefill this many tokens on both tiers and diff; with -ab ldmatrix, the prompt each arm is timed on (default 512)")
 	depth := fs.Int("depth", 0, "context depth to run an -ab arm at; attention is 1% of a token at 0 and 30% at 1536")
 	registers := fs.Bool("registers", false, "instead of verifying, run decode and the batched prefill on the "+
 		"device and report every compiled kernel's registers, spill, shared memory and occupancy")
@@ -73,6 +74,11 @@ func verifyCmd(args []string) error {
 	}
 	defer cd.Close()
 	io = append(io, engine.WithCPU(cd))
+	// A composition knob's arms are each a tier of their own, so this one
+	// opens no shared tier: a third would hold a third copy of the weights.
+	if *ab == "ldmatrix" || *ab == "ldmatrix-aa" {
+		return abPrefill(m, io, *dev, *vram, *ab, *prefill, *rounds)
+	}
 	// The split tuner is pinned: a k-split is the f32 reduction order, so two
 	// instances that tuned separately differ in the last bits, and on a deep
 	// hybrid that difference is amplified past any useful diff. It goes before
@@ -184,6 +190,106 @@ func verifyCmd(args []string) error {
 		return fmt.Errorf("device declined everything and reported no error")
 	}
 	return forcedDiff(m, io, g, *n, *migrate, *band)
+}
+
+// abPrefill is the paired A/B of a COMPOSITION knob, which no instance can
+// alternate inside itself: each arm is a tier and an instance of its own on the
+// same device, as -ab regs does, and the step is a PROMPT rather than a token
+// because the matrix unit's staged operand loads are a prefill lever.
+//
+// "ldmatrix-aa" opens both arms alike -- two tiers, two instances, the same
+// kernels -- which is the self-control the row above it is worth nothing
+// without, on this harness and not another's (RULE 2).
+//
+// Each arm holds the weights, so the card needs room for two copies; an arm
+// that could not place every block says which it placed rather than measuring
+// a different model.
+//
+// Stats.CollectiveTiles says which arm ran. Both arms place every block, run
+// the same prompt and return the same answer at nearly the same speed, so
+// without the counter a knob that reached nothing would read exactly like one
+// that did (RULE 10): the run refuses rather than prints a ratio if arm A
+// formed no collective load, or arm B formed one.
+func abPrefill(m *model.Model, io []engine.Option, dev string, vram sched.Mem, which string, p, rounds int) error {
+	if p <= 0 {
+		p = 512
+	}
+	aa := strings.HasSuffix(which, "-aa")
+	ids := make([]int32, p)
+	for i := range ids {
+		ids[i] = int32(1 + i%(m.Cfg.NVocab-1))
+	}
+	type side struct {
+		g    *gpu.GPU
+		s    *engine.Instance
+		tile int
+	}
+	open := func(off bool) (*side, error) {
+		opts := []gpu.Option{gpu.WithDevices(dev), gpu.WithBudget(vram), gpu.WithDeviceTune(gpu.TuneOff)}
+		opts = append(opts, gpuOptions()...)
+		if off {
+			opts = append(opts, gpu.WithoutLdMatrix())
+		}
+		g, err := gpu.OpenWith(opts...)
+		if err != nil {
+			return nil, err
+		}
+		s, err := engine.NewInstance(m, p+4, io...)
+		if err != nil {
+			g.Close()
+			return nil, err
+		}
+		if err := s.SetDevice(g); err != nil {
+			s.Close()
+			g.Close()
+			return nil, err
+		}
+		if s.GPULayers() != m.Cfg.NLayer {
+			err := fmt.Errorf("the arm placed %d of %d blocks: %s", s.GPULayers(), m.Cfg.NLayer, g.Err())
+			s.Close()
+			g.Close()
+			return nil, err
+		}
+		return &side{g: g, s: s, tile: g.Stats().CollectiveTiles}, nil
+	}
+	a, err := open(false)
+	if err != nil {
+		return err
+	}
+	defer func() { a.s.Close(); a.g.Close() }()
+	b, err := open(!aa)
+	if err != nil {
+		return err
+	}
+	defer func() { b.s.Close(); b.g.Close() }()
+	if a.tile == 0 {
+		return fmt.Errorf("the shipping arm formed no collective operand load on %s: either the device has none "+
+			"(then there is nothing to measure) or JITLLM_GPU_LDMATRIX turned it off", a.g.Name())
+	}
+	if !aa && b.tile != 0 {
+		return fmt.Errorf("the arm asked to form word loads formed %d collective loads", b.tile)
+	}
+	run := func(s *engine.Instance) func(int) {
+		return func(iters int) {
+			for i := 0; i < iters; i++ {
+				s.Reset()
+				if _, err := s.Prefill(ids); err != nil {
+					panic(err)
+				}
+			}
+		}
+	}
+	names := [2]string{"collective operand loads", "word operand loads"}
+	if aa {
+		names[1] = "collective operand loads (again)"
+	}
+	r := bench.AB(bench.Case{Name: names[0], Fn: run(a.s)}, bench.Case{Name: names[1], Fn: run(b.s)}, rounds, 1)
+	fmt.Printf("\n%d blocks on device, prompt of %d tokens\n", a.s.GPULayers(), p)
+	fmt.Printf("A: %d collective operand loads formed, B: %d\n", a.tile, b.tile)
+	fmt.Printf("A %.1f tok/s, B %.1f tok/s\n",
+		float64(p)/r.AMedian.Seconds(), float64(p)/r.BMedian.Seconds())
+	fmt.Printf("%s\n", r)
+	return nil
 }
 
 // prefillDiff is the gate on the batched device prefill.
@@ -784,6 +890,28 @@ func abRun(m *model.Model, io []engine.Option, g *gpu.GPU, which string, n, roun
 		// pays for a capture that the other round caused.
 		a = bench.Case{Name: "launch by launch", Fn: func(it int) { g.NoGraph = true; step(it) }}
 		b = bench.Case{Name: "one replayed graph", Fn: func(it int) { g.NoGraph = false; step(it) }}
+	case "chain":
+		// Both arms share the recordings -- a chain's is keyed by every
+		// segment's key in order (chainRec), a run's by its own -- so no round
+		// pays for a capture the other round caused. The knob decides only
+		// whether a card's consecutive runs go as one submission or one each.
+		a = bench.Case{Name: "one submission a run", Fn: func(it int) { g.NoChain = true; step(it) }}
+		b = bench.Case{Name: "one submission a card", Fn: func(it int) { g.NoChain = false; step(it) }}
+	case "chain-aa":
+		// The self-control for -ab chain, on the same harness: both arms chain.
+		// A row from the arm above is worth nothing until this one reads flat
+		// (RULE 2), and it does not transfer between harnesses.
+		a = bench.Case{Name: "one submission a card", Fn: func(it int) { g.NoChain = false; step(it) }}
+		b = bench.Case{Name: "one submission a card (again)", Fn: func(it int) { g.NoChain = false; step(it) }}
+	case "pieces", "pieces-aa":
+		// The stretches of a streamed block's cut form replayed against issued
+		// launch by launch (gpu.Config.NoPieces), every selection read back
+		// mid-block on both arms. Both arms share the recordings, which the
+		// flag decides only whether a token replays; -aa runs the replay in both.
+		g.CardHits = -1
+		off := which == "pieces"
+		a = bench.Case{Name: map[bool]string{true: "stretches issued launch by launch", false: "stretches replayed"}[off], Fn: func(it int) { g.NoPieces = off; step(it) }}
+		b = bench.Case{Name: map[bool]string{true: "stretches replayed", false: "stretches replayed (again)"}[off], Fn: func(it int) { g.NoPieces = false; step(it) }}
 	case "persist":
 		// Both arms keep their recording (the graph key carries the arm), so
 		// no round pays for the other's capture or composition.
@@ -797,13 +925,36 @@ func abRun(m *model.Model, io []engine.Option, g *gpu.GPU, which string, n, roun
 		// Dependency counters against grid barriers, both composed.
 		a = bench.Case{Name: "grid-barrier block kernels", Fn: func(it int) { g.Persist, g.PersistDeps = true, false; step(it) }}
 		b = bench.Case{Name: "dependency-counter block kernels", Fn: func(it int) { g.Persist, g.PersistDeps = true, true; step(it) }}
+	case "cardhits", "cardhits-force", "cardhits-aa":
+		// A streamed block's step on the card alone, its selection read once
+		// the token is through, against the selection read back mid-block
+		// (gpu.Config.CardHits): as shipped, or -force on every token; -aa
+		// runs the old way in both arms. Each arm's counters are its own,
+		// summed over its rounds.
+		bOn := map[string]int{"cardhits": 0, "cardhits-force": 1, "cardhits-aa": -1}[which]
+		var acc [2]cardCounts
+		arm := func(i, on int) func(int) {
+			return func(it int) {
+				g.CardHits = on
+				s0 := g.Stats()
+				step(it)
+				acc[i].add(s0, g.Stats(), it)
+			}
+		}
+		a = bench.Case{Name: "selections read back mid-block", Fn: arm(0, -1)}
+		b = bench.Case{Name: map[bool]string{true: "selections read back mid-block (again)", false: "hits run on the card"}[bOn < 0], Fn: arm(1, bOn)}
+		defer func() {
+			for i, name := range [2]string{a.Name, b.Name} {
+				fmt.Printf("%s: %s\n", name, acc[i])
+			}
+		}()
 	case "persist-aa":
 		// The A/A self-control for "persist": the same arm twice through the
 		// same harness (RULE 2).
 		a = bench.Case{Name: "per-op launches", Fn: func(it int) { g.Persist = false; step(it) }}
 		b = bench.Case{Name: "per-op launches (again)", Fn: func(it int) { g.Persist = false; step(it) }}
 	default:
-		panic(fmt.Errorf("jitllm: -ab takes regs, attnchunk, kvlayout, attnpair, head, submit, graph, persist, persistdeps, persistdeps-grid or persist-aa, not %q", which))
+		panic(fmt.Errorf("jitllm: -ab takes regs, attnchunk, kvlayout, attnpair, head, submit, graph, persist, persistdeps, persistdeps-grid, persist-aa, cardhits, cardhits-force or cardhits-aa, not %q", which))
 	}
 	r := bench.AB(a, b, rounds, n)
 	fmt.Printf("\n%d blocks on device\n%s\n", s.GPULayers(), r)
@@ -812,6 +963,11 @@ func abRun(m *model.Model, io []engine.Option, g *gpu.GPU, which string, n, roun
 		fmt.Printf("persistent: %d launches (%d with dependency counters, %d tile edges) ran %d per-op launches in %d phases; %d built, %d fell back%s\n",
 			st.PersistLaunches, st.PersistDepLaunches, st.PersistDepTiles, st.PersistParts, st.PersistPhases, st.PersistCompiles, st.PersistFallbacks,
 			map[bool]string{true: "; declined: " + st.PersistWhy, false: ""}[st.PersistWhy != ""])
+	}
+	if which == "chain" || which == "chain-aa" {
+		st := g.Stats()
+		fmt.Printf("%d chain(s) over %d run(s) of several scratch sets, %d submission(s) over the whole A/B\n",
+			st.Chains, st.ChainRuns, st.Submits)
 	}
 	if which == "graph" {
 		fmt.Printf("%d captures over the whole A/B\n", g.Stats().Captures)
@@ -831,4 +987,33 @@ func abRun(m *model.Model, io []engine.Option, g *gpu.GPU, which string, n, roun
 	default:
 		fmt.Println("no difference worth the code")
 	}
+}
+
+// cardCounts is an arm's device counters over its tokens: what a decode
+// token costs the host on a model whose experts page.
+type cardCounts struct {
+	tokens                                                          int
+	submits, mid, reads, replays, captures, blocks, resumes, redone int
+	bytes                                                           int64
+}
+
+func (c *cardCounts) add(a, b gpu.Stats, tokens int) {
+	c.tokens += tokens
+	c.submits += b.Submits - a.Submits
+	c.mid += b.MidReads - a.MidReads
+	c.reads += b.CardReads - a.CardReads
+	c.replays += b.Replays - a.Replays
+	c.captures += b.Captures - a.Captures
+	c.blocks += b.CardBlocks - a.CardBlocks
+	c.resumes += b.CardResumes - a.CardResumes
+	c.redone += b.CardRedone - a.CardRedone
+	c.bytes += b.StreamBytes - a.StreamBytes
+}
+
+func (c cardCounts) String() string {
+	n := float64(max(c.tokens, 1))
+	return fmt.Sprintf("per token: %.2f submissions, %.2f selections read mid-block, %.2f logs read, %.2f replays, %.2f captures; "+
+		"%.2f blocks on the card, %.3f resumes (%.2f blocks run again); %.0f bytes of experts uploaded (%d tokens)",
+		float64(c.submits)/n, float64(c.mid)/n, float64(c.reads)/n, float64(c.replays)/n, float64(c.captures)/n,
+		float64(c.blocks)/n, float64(c.resumes)/n, float64(c.redone)/n, float64(c.bytes)/n, c.tokens)
 }

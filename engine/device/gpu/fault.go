@@ -137,6 +137,12 @@ type Faults struct {
 		on      bool
 		dropped atomic.Int64
 	}
+	// failReplay fails every replay of a recorded launch sequence while it is
+	// on (SetFailReplay), and failed counts them.
+	failReplay struct {
+		on     atomic.Bool
+		failed atomic.Int64
+	}
 	// paged, rec, rows, room and floor name one violation each
 	// (SetPagedFault, SetRecFault, SetRowsFault, SetRoomFault,
 	// SetFloorFault); "" is none.
@@ -213,19 +219,23 @@ func (f *Faults) MoEFaultSeen() (rewired, unsourced, oneRow int64) {
 	return f.moeSeen[0].Load(), f.moeSeen[1].Load(), f.moeSeen[2].Load()
 }
 
+// rewritesComposer reports that a fault rewrites the card's composer
+// (rewriteComposer): its forms are its own.
+func (g *devTier) rewritesComposer() bool { return g.fault != nil }
+
 func (g *devTier) rewriteComposer(r *composer.Registry) {
 	if g.fault == nil {
 		return
 	}
 	ff, seen := g.fault.form, &g.fault.moeSeen
 	if ff.on {
-		r.Decompositions[ff.kind] = func(graph.Op, *composer.Context) ([]composer.Prim, error) {
+		r.SetDecomposition(ff.kind, func(graph.Op, *composer.Context) ([]composer.Prim, error) {
 			return nil, errInjectedForm
-		}
+		})
 	}
 	if g.fault.moe {
-		d := r.Decompositions[graph.OpExpertMatVec]
-		r.Decompositions[graph.OpExpertMatVec] = func(o graph.Op, c *composer.Context) ([]composer.Prim, error) {
+		d := r.Decomposition(graph.OpExpertMatVec)
+		r.SetDecomposition(graph.OpExpertMatVec, func(o graph.Op, c *composer.Context) ([]composer.Prim, error) {
 			if len(o.Weight) > 0 && o.Weight[0].Role == jlm.RoleExpDownBank {
 				switch src := expertsSource(c.Graph, o.In[0]); {
 				case c.Step.Rows <= 1 || c.Step.Seqs == 1:
@@ -239,7 +249,7 @@ func (g *devTier) rewriteComposer(r *composer.Registry) {
 				}
 			}
 			return d(o, c)
-		}
+		})
 	}
 	// A joint step's form: several sequences' rows (composer.Step.Seqs 0),
 	// as the mixture fault's.
@@ -250,10 +260,10 @@ func (g *devTier) rewriteComposer(r *composer.Registry) {
 		}
 		return stem(c.Graph.Values[o.Out[0]].Name)
 	}
-	m := r.Decompositions[graph.OpMap]
+	m := r.Decomposition(graph.OpMap)
 	switch v := g.fault.rows; v {
 	case "nocap", "notemp":
-		r.Decompositions[graph.OpMap] = func(o graph.Op, c *composer.Context) ([]composer.Prim, error) {
+		r.SetDecomposition(graph.OpMap, func(o graph.Op, c *composer.Context) ([]composer.Prim, error) {
 			if !joint(c) {
 				return m(o, c)
 			}
@@ -267,23 +277,23 @@ func (g *devTier) rewriteComposer(r *composer.Registry) {
 				o.In, o.Attr.Fn, o.Attr.Const = o.In[:1], graph.MapMul, 1
 			}
 			return m(o, c)
-		}
+		})
 	case "nowin":
-		d := r.Decompositions[graph.OpAttend]
-		r.Decompositions[graph.OpAttend] = func(o graph.Op, c *composer.Context) ([]composer.Prim, error) {
+		d := r.Decomposition(graph.OpAttend)
+		r.SetDecomposition(graph.OpAttend, func(o graph.Op, c *composer.Context) ([]composer.Prim, error) {
 			if joint(c) {
 				o.Attr.Window, o.Attr.Chunked = 0, false
 			}
 			return d(o, c)
-		}
+		})
 	case "nope":
-		d := r.Decompositions[graph.OpRope]
-		r.Decompositions[graph.OpRope] = func(o graph.Op, c *composer.Context) ([]composer.Prim, error) {
+		d := r.Decomposition(graph.OpRope)
+		r.SetDecomposition(graph.OpRope, func(o graph.Op, c *composer.Context) ([]composer.Prim, error) {
 			if !joint(c) {
 				return d(o, c)
 			}
 			return m(graph.Op{Kind: graph.OpMap, In: o.In[:1], Out: o.Out, Attr: graph.Attrs{Fn: graph.MapMul, Const: 1}}, c)
-		}
+		})
 	}
 }
 
@@ -540,6 +550,26 @@ func (f *Faults) SetDropCaptures(on bool) { f.drop.on = on }
 
 // CapturesDropped is how many captures SetDropCaptures dropped.
 func (f *Faults) CapturesDropped() int64 { return f.drop.dropped.Load() }
+
+// SetFailReplay makes every replay of a recorded launch sequence fail, as the
+// driver refusing one does: the tier must say it gave up its graphs
+// (Stats.GraphsOff), not carry on issuing every launch one by one unremarked.
+// false disarms.
+func (f *Faults) SetFailReplay(on bool) { f.failReplay.on.Store(on) }
+
+// ReplaysFailed is how many replays SetFailReplay failed.
+func (f *Faults) ReplaysFailed() int64 { return f.failReplay.failed.Load() }
+
+// replayFault is the error a replay SetFailReplay fails with, nil where none.
+func (g *devTier) replayFault() error {
+	if g.fault == nil || !g.fault.failReplay.on.Load() {
+		return nil
+	}
+	g.fault.failReplay.failed.Add(1)
+	return errInjectedReplay
+}
+
+const errInjectedReplay tierError = "injected replay failure (SetFailReplay)"
 
 // captureDropped reports a capture SetDropCaptures drops, and counts it.
 func (g *devTier) captureDropped() bool {

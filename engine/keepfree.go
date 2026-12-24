@@ -57,10 +57,14 @@ type pageWatch struct {
 	// plan's answer for it from the frames' held bytes, the quota and the
 	// asked quota it read, held, quota and most (PageFloor.divide). Under
 	// set.mu.
-	set               *PageFloor
-	seen, gen, to     uint64
-	op                floorOp
-	held, quota, most uint64
+	set           *PageFloor
+	seen, gen, to uint64
+	op            floorOp
+	// held, quota and most are PAGE bytes: a quota covers the
+	// always-resident dense region too, and no squeeze can give those bytes
+	// back, so the division works in the bytes it can move and dense is
+	// added again when a quota is written (divide).
+	held, quota, most, dense uint64
 }
 
 // floorOp is what a floor's plan asks of one instance's quota.
@@ -93,6 +97,17 @@ func NewPageFloor() *PageFloor { return &PageFloor{} }
 // period, its shortfall given back once between them.
 func WithPageFloor(f *PageFloor) Option {
 	return func(l *loadOpts) { l.opt.pageFloor = f }
+}
+
+// caches is the members' page caches, each once. Under mu.
+func (f *PageFloor) caches() []*PageCache {
+	var cs []*PageCache
+	for _, m := range f.members {
+		if c := m.in.pc; c != nil && !slices.Contains(cs, c) {
+			cs = append(cs, c)
+		}
+	}
+	return cs
 }
 
 func (f *PageFloor) join(k *pageWatch) {
@@ -152,7 +167,8 @@ func (f *PageFloor) divide(free uint64) {
 	ms := f.members
 	var floor uint64
 	for _, m := range ms {
-		m.held, m.quota, m.most = m.in.fr.Held(), m.in.pageQuota.Load(), m.asked.Load()
+		m.dense = m.in.fr.DenseHeld()
+		m.held, m.quota, m.most = m.in.fr.Held(), m.pages(m.in.pageQuota.Load()), m.pages(m.asked.Load())
 		m.gen, m.op, m.to = f.gen, floorNone, 0
 		floor = max(floor, m.floor)
 	}
@@ -165,6 +181,11 @@ func (f *PageFloor) divide(free uint64) {
 			base += b
 		}
 		need := sat(sat(floor+keepBand, free), pending)
+		// The page cache gives way first: its pages are no instance's
+		// working set.
+		for _, c := range f.caches() {
+			need -= c.squeeze(need)
+		}
 		left := need
 		for i, m := range ms {
 			if need == 0 {
@@ -177,7 +198,7 @@ func (f *PageFloor) divide(free uint64) {
 			}
 			left -= share
 			if to := max(sat(b, share), m.in.m.PageSize()); m.quota == 0 || to < m.quota {
-				m.op, m.to = floorSqueeze, to
+				m.op, m.to = floorSqueeze, m.total(to)
 			}
 		}
 	case free > floor+2*keepBand:
@@ -192,6 +213,12 @@ func (f *PageFloor) divide(free uint64) {
 		for _, m := range ms {
 			if m.short() {
 				lack += m.lack(avail)
+			}
+		}
+		// The page cache grows back last: once no quota lacks anything.
+		if lack == 0 && claim == 0 && avail > 0 {
+			for _, c := range f.caches() {
+				c.relax(avail)
 			}
 		}
 		left, grant, capped := avail, uint64(0), false
@@ -210,7 +237,7 @@ func (f *PageFloor) divide(free uint64) {
 				to = min(to, m.most)
 			}
 			if to > m.quota {
-				m.op, m.to = floorRaise, to
+				m.op, m.to = floorRaise, m.total(to)
 				grant += to - m.quota
 				capped = capped || to == m.most
 			}
@@ -220,12 +247,33 @@ func (f *PageFloor) divide(free uint64) {
 		// grow and shrink on every read.
 		if grant <= keepBand && !capped {
 			for _, m := range ms {
-				if m.op == floorRaise && m.to != m.most {
+				if m.op == floorRaise && m.to != m.total(m.most) {
 					m.op = floorNone
 				}
 			}
 		}
 	}
+}
+
+// pages is the page bytes a quota of q leaves the member: the
+// always-resident dense region comes off the top (jlm.Frames.SetBudget), and
+// a quota the region takes whole still leaves the one-frame floor. 0 --
+// unlimited, or no cap asked -- stays 0.
+func (k *pageWatch) pages(q uint64) uint64 {
+	if q == 0 {
+		return 0
+	}
+	return max(sat(q, k.dense), 1)
+}
+
+// total is the quota that leaves the member to of page bytes: to and the
+// always-resident dense region, never past what the caller asked.
+func (k *pageWatch) total(to uint64) uint64 {
+	q := to + k.dense
+	if a := k.asked.Load(); a != 0 && q > a {
+		return a
+	}
+	return q
 }
 
 // under is what the member's frames hold within its quota, as divide read
@@ -273,13 +321,13 @@ func (s *Instance) KeepFreeStats() KeepFreeStats {
 // host reports; a share of a host that reports none is refused. A floor at
 // or above the host's whole memory is refused: it is not keeping memory free
 // but not running.
-func keepQuota(opt modelOpts, g sched.GCPlan) (quota, floor uint64, err error) {
+func keepQuota(opt modelOpts, g sched.GCPlan, cached uint64) (quota, floor uint64, err error) {
 	asked, set := opt.pageBudget, opt.pageBudgetSet
 	if opt.keepFree.Zero() && !asked.Share() {
 		if set {
 			return asked.Bytes, 0, nil
 		}
-		return g.Budget(), 0, nil
+		return g.BudgetPlus(cached), 0, nil
 	}
 	read := opt.hostFree
 	if read == nil {
@@ -291,7 +339,7 @@ func keepQuota(opt modelOpts, g sched.GCPlan) (quota, floor uint64, err error) {
 			return 0, 0, fmt.Errorf("engine: the host reports no total memory, so %s of it is no figure; give it in bytes", m)
 		}
 	}
-	quota = g.Budget()
+	quota = g.BudgetPlus(cached)
 	if set {
 		quota = asked.Of(total)
 	}
@@ -303,11 +351,11 @@ func keepQuota(opt modelOpts, g sched.GCPlan) (quota, floor uint64, err error) {
 		return 0, 0, fmt.Errorf("engine: keeping %.2f GiB of the host's memory free leaves it nothing: it has %.2f GiB",
 			float64(floor)/(1<<30), float64(total)/(1<<30))
 	}
-	q := max(sat(free, floor)/10*8, 1)
+	q := max(sat(free+cached, floor)/10*8, 1)
 	if cap := g.Cap(); cap > 0 && cap < q {
 		q = cap
 	}
-	if b := g.Budget(); b > 0 && b < q {
+	if b := g.BudgetPlus(cached); b > 0 && b < q {
 		q = b
 	}
 	if set && quota > 0 && quota < q {

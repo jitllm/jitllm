@@ -46,8 +46,8 @@ func (e *lowerer) vectorGroups() {
 		if nd.Op == OpFold || nd.Ax != nil || nd.Tile != nil {
 			key[5] = int64(i)
 		} else {
-			for j, a := range n.Operands(&nd) {
-				key[5+j] = int64(id(*a))
+			for j := range operandLen(&nd) {
+				key[5+j] = int64(id(operand(&nd, j)))
 			}
 		}
 		v, ok := ids[key]

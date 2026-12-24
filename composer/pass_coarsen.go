@@ -34,7 +34,7 @@ func (c Coarsen) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 			continue
 		}
 		var host *Kernel
-		if i > 0 && out[i-1].Work && out[i-1].Kind != PrimMatrix && out[i-1].Part == out[i].Part {
+		if i > 0 && out[i-1].Work && out[i-1].Kind != PrimMatrix && out[i-1].Part == out[i].Part && storesWholeRows(out[i-1], out[i:i+n]) {
 			host = out[i-1]
 		}
 		m, ok := Coarsen{Unit: unit}.form(out[i:i+n], host, d, true, readOutside(out, i, n))
@@ -59,6 +59,32 @@ func (c Coarsen) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 		out = append(append(out[:i:i], m), out[i+n:]...)
 	}
 	return out, nil
+}
+
+// storesWholeRows reports whether each value host stores that a member
+// reads is stored whole, every column at the row's element: a member reads
+// the host's value at any column of the row (coarse.read), so a store of
+// part of the row -- a concatenation's slice, at an offset -- would hand it
+// the host's elements where another kernel stored the value.
+func storesWholeRows(host *Kernel, members []*Kernel) bool {
+	read := map[Operand]bool{}
+	for _, m := range members {
+		for _, nd := range m.Nodes {
+			if nd.Op == OpLoad {
+				read[m.Bufs[nd.Buf].Operand] = true
+			}
+		}
+	}
+	for _, s := range host.Stores {
+		if s.At < 0 || s.Barrier || s.Run || host.Loops[s.At].Elem == 0 || s.Ax == nil || !read[host.Bufs[s.Buf].Operand] {
+			continue
+		}
+		l, sh := host.Loops[s.At], host.Bufs[s.Buf].Shape
+		if len(sh) != len(s.Ax) || s.Ax[len(s.Ax)-1] != l.Elem-1 || sh[len(sh)-1] != l.Trip {
+			return false
+		}
+	}
+	return true
 }
 
 // readOutside is what the kernels around ks[i:i+n] read: a member's
@@ -552,12 +578,11 @@ func alike(a *Kernel, x int, b *Kernel, y int) bool {
 	if p.Op == OpCoord {
 		return p.A == q.A
 	}
-	pa, qa := a.Operands(&p), b.Operands(&q)
-	if len(pa) != len(qa) {
+	if operandLen(&p) != operandLen(&q) {
 		return false
 	}
-	for j := range pa {
-		if !alike(a, *pa[j], b, *qa[j]) {
+	for j := range operandLen(&p) {
+		if !alike(a, operand(&p, j), b, operand(&q, j)) {
 			return false
 		}
 	}

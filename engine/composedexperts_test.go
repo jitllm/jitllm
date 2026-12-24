@@ -16,6 +16,7 @@ import (
 	"github.com/jitllm/jitllm/sched"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
+	"github.com/jitllm/jitllm/engine/tune"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/nn"
 )
@@ -32,20 +33,20 @@ func pagedExpertModels() []string {
 		"synth-deepseek-lite" + q8Suffix, "synth-gptoss.gguf", "synth-llama4-q8.gguf"}
 }
 
-// TestComposedExpertPagesServe serves each mixture's blocks composed with
-// its routed banks in pages on the card (gpu.Config.StreamExperts): every
-// token's selection read back, its experts sent to the block's pages from
-// the host's pager, and the composed form reading each through the step's
-// page table. A compact bank of the selection, re-read every token, and an
-// expert cache holding a quarter of the experts, evicting the least
-// recently used, under the host pager's budget of one page too (every
-// expert faulted in from the file and evicted again): each must give the
-// whole banks' composed logits, every block served and none declined, the
-// fills, the cache's misses and the host's page-ins counted. With a page
-// read from the wrong expert, or an eviction not re-read, it must not.
-// Those arms send every miss; the cache once more with the split on and the
-// measured cost choosing (the default) runs some on the host, each step
-// filled or split, in the card's band.
+// TestComposedExpertPagesServe serves each mixture's blocks composed with its
+// routed banks in pages on the card (gpu.Config.StreamExperts): every token's
+// selection read back, its experts sent to the block's pages from the host's
+// pager, and the composed form reading each through the step's page table. A
+// compact bank of the selection, re-read every token, and an expert cache
+// holding a quarter of the experts, evicting the least recently used, under
+// the host pager's budget of one page too (every expert evicted and brought
+// back, out of the process's page cache and, with none, from the file,
+// pageArms): each must give the whole banks' composed logits, every block
+// served and none declined, the fills, the cache's misses, the page cache's
+// hits and the bytes read from the file counted. With a page read from the wrong expert, or
+// an eviction not re-read, it must not. Those arms send every miss; the cache
+// once more with the split on and the measured cost choosing (the default)
+// runs some on the host, each step filled or split, in the card's band.
 func TestComposedExpertPagesServe(t *testing.T) {
 	models := pagedExpertModels()
 	// JITLLM_PAGED_EXPERTS adds checkpoints past one card of 16 GiB,
@@ -93,9 +94,11 @@ func TestComposedExpertPagesServe(t *testing.T) {
 				t.Run(dev, func(t *testing.T) {
 					// The arms are the upload's own: a step that misses sends
 					// its pages, none runs them on the host, unless byCost.
-					decode := func(t *testing.T, budget, byCost bool, opts ...gpu.Option) ([][]float32, gpu.Stats, int64) {
+					decode := func(t *testing.T, budget, byCost bool, arm pageArm, opts ...gpu.Option) ([][]float32, gpu.Stats, [2]int64) {
 						t.Helper()
-						instOpts := []Option{WithSplitSelection(byCost)}
+						pc := NewPageCache(arm.cache)
+						defer pc.Close()
+						instOpts := []Option{WithSplitSelection(byCost), WithPageCache(pc)}
 						if budget {
 							instOpts = append(instOpts, WithPageBudget(sched.Bytes(1)))
 						}
@@ -105,9 +108,12 @@ func TestComposedExpertPagesServe(t *testing.T) {
 						}
 						defer m.Close()
 						got, st, _ := composedDecode(t, m, instOpts, dev, ids, toks, nn.ComposedBlock, false, false, opts...)
-						in := m.PageFaults()
-						return got, st, in
+						// Bytes read from the file, not frames claimed: the card's
+						// staging claims a frame for every page it sends, copied
+						// from the host's frames where they hold it.
+						return got, st, [2]int64{pc.Stats().Counts.Hits, int64(m.Container.PagedBytes())}
 					}
+					arms := pageArms()
 					// The arms read each page on demand, no warm read beside
 					// them, so a page-in past the resident arm's is a page read
 					// again.
@@ -119,21 +125,23 @@ func TestComposedExpertPagesServe(t *testing.T) {
 					// A card that does not hold every bank whole streams the
 					// rest by default: the reference is then those blocks' banks
 					// in pages, served like the whole ones.
-					want, whole, _ := decode(t, false, false)
+					want, whole, _ := decode(t, false, false, arms[0])
 					if n, d := whole.ServedPart(nn.ComposedBlock); n == 0 || d != 0 {
 						t.Fatalf("the default placement served %d block steps and declined %d (%s)", n, d, declinesOf(whole))
 					}
 					if whole.StreamBlocks > 0 {
 						t.Logf("the card holds %d blocks streamed by default, %d fills", whole.StreamBlocks, whole.StreamFills)
 					}
-					resident := map[int]int64{}
+					resident := map[int][2]int64{}
 					for _, arm := range []struct {
 						name   string
 						slots  int
 						budget bool
-					}{{"compact", -1, false}, {"compact under one page", -1, true}, {"cache", slots, false}, {"cache under one page", slots, true}} {
+						page   pageArm
+					}{{"compact", -1, false, arms[0]}, {"compact under one page", -1, true, arms[0]}, {"compact under one page " + arms[1].name, -1, true, arms[1]},
+						{"cache", slots, false, arms[0]}, {"cache under one page", slots, true, arms[0]}, {"cache under one page " + arms[1].name, slots, true, arms[1]}} {
 						t.Run(arm.name, func(t *testing.T) {
-							got, st, pageIns := decode(t, arm.budget, false, stream(arm.slots))
+							got, st, read := decode(t, arm.budget, false, arm.page, stream(arm.slots))
 							served, declined := st.ServedPart(nn.ComposedBlock)
 							switch {
 							case st.StreamBlocks < moe:
@@ -158,18 +166,24 @@ func TestComposedExpertPagesServe(t *testing.T) {
 							if worst > 1e-10 {
 								t.Fatalf("the banks in pages are %.3e from the whole banks' logits", worst)
 							}
-							t.Logf("%d block steps served from pages, %d fills, cache %d hits %d misses, %d host page-ins: worst NMSE %.3e against the whole banks",
-								served, st.StreamFills, st.StreamCacheHits, st.StreamCacheMisses, pageIns, worst)
+							t.Logf("%d block steps served from pages, %d fills, cache %d hits %d misses, page cache %d hits, %d bytes read from the file: worst NMSE %.3e against the whole banks",
+								served, st.StreamFills, st.StreamCacheHits, st.StreamCacheMisses, read[0], read[1], worst)
+							// The page cache's hits where there is one, the file's
+							// bytes where there is none.
+							k := 0
+							if !arm.page.cache.Auto {
+								k = 1
+							}
 							if !arm.budget {
-								resident[arm.slots] = pageIns
-							} else if pageIns <= resident[arm.slots] {
-								t.Fatalf("a one-page budget took %d page-ins against %d resident: the host evicted nothing", pageIns, resident[arm.slots])
+								resident[arm.slots] = read
+							} else if read[k] <= resident[arm.slots][k] {
+								t.Fatalf("%s: a one-page budget read %d back against %d resident: the host evicted nothing", arm.page.name, read[k], resident[arm.slots][k])
 							}
 							if arm.budget {
 								return
 							}
 							for _, f := range []gpu.PageFault{gpu.PageFaultSwap, gpu.PageFaultStale} {
-								bad, _, _ := decode(t, false, false, stream(arm.slots), gpu.WithPageFault(f))
+								bad, _, _ := decode(t, false, false, arm.page, stream(arm.slots), gpu.WithPageFault(f))
 								far := 0.0
 								for i := range want {
 									far = max(far, logitNMSE(want[i], bad[i]))
@@ -186,7 +200,7 @@ func TestComposedExpertPagesServe(t *testing.T) {
 					// least one does the second (a rate nothing measured is
 					// tried), and the logits stay in the card's band.
 					t.Run("cache by cost", func(t *testing.T) {
-						got, st, _ := decode(t, false, true, stream(slots))
+						got, st, _ := decode(t, false, true, arms[0], stream(slots))
 						served, declined := st.ServedPart(nn.ComposedBlock)
 						hosted := st.MissHosted[0] + st.MissHosted[1]
 						switch {
@@ -268,11 +282,12 @@ func cpuExpertModels() []string {
 // composed, its banks read in the host's expert pages at a page's stride,
 // teacher-forced, against the CPU's float reference within the GGUF oracle's
 // spread from it (TestComposedCPUBlocksServe's band): every block step served,
-// none declined. Under a one-page budget every expert page is evicted and read
-// again from the file between the steps that use it, and the composed logits
-// are the resident run's bit for bit, the page-ins counted. With the pager made
-// to hold another expert's page than the one a kernel reads, the logits leave
-// the resident run's.
+// none declined. Under a one-page budget every expert page is evicted and
+// comes back between the steps that use it, out of the process's page cache
+// and, with none, from the file (pageArms), and the composed logits are the
+// resident run's bit for bit, the cache's hits and the file's page-ins
+// counted. With the pager made to hold another expert's page than the one a
+// kernel reads, the logits leave the resident run's.
 func TestComposedCPUExpertPagesServe(t *testing.T) {
 	const steps, page = 40, 32
 	names := cpuExpertModels()
@@ -292,17 +307,19 @@ func TestComposedCPUExpertPagesServe(t *testing.T) {
 			}
 			fm.Close()
 			want, band := cpuReference(t, path, src, page, toks)
-			run := func(f cpuFault, io ...Option) ([][]float32, int64) {
+			arms := pageArms()
+			run := func(f cpuFault, arm pageArm, io ...Option) ([][]float32, int64) {
+				pc := NewPageCache(arm.cache)
+				defer pc.Close()
 				m, err := model.Open(path)
 				if err != nil {
 					t.Fatal(err)
 				}
 				defer m.Close()
-				got := cpuLogits(t, m, toks, f, true, append(io, withKVPage(page))...)
-				in := m.PageFaults()
-				return got, in
+				got := cpuLogits(t, m, toks, f, true, append(io, withKVPage(page), WithPageCache(pc))...)
+				return got, arm.reads(m, pc)
 			}
-			got, residentIn := run(cpuFaultNone)
+			got, gotIn := run(cpuFaultNone, arms[0])
 			if q := q8Golden(t, file, src); q != "" {
 				seq := lcppSeq{toks[:1], toks[1:], nil}
 				d := hfBand(t, q, 0, got, seq)
@@ -327,24 +344,32 @@ func TestComposedCPUExpertPagesServe(t *testing.T) {
 						med, bandRatio, worst, bandWorst, widest)
 				}
 			}
-			paged, pagedIn := run(cpuFaultNone, WithPageBudget(sched.Bytes(1)))
-			if pagedIn <= residentIn {
-				t.Fatalf("a one-page budget took %d page-ins against %d resident: nothing paged", pagedIn, residentIn)
-			}
-			for i := range got {
-				if !slices.Equal(paged[i], got[i]) {
-					t.Fatalf("step %d: under a one-page budget the composed logits differ from the resident run's (NMSE %.3e)", i, nmseF32(got[i], paged[i]))
+			for ai, arm := range arms {
+				resident, residentIn := got, gotIn
+				if ai > 0 {
+					resident, residentIn = run(cpuFaultNone, arm)
 				}
+				paged, pagedIn := run(cpuFaultNone, arm, WithPageBudget(sched.Bytes(1)))
+				if pagedIn <= residentIn {
+					t.Fatalf("%s: a one-page budget read %d pages back against %d resident: nothing paged", arm.name, pagedIn, residentIn)
+				}
+				for i := range got {
+					if !slices.Equal(resident[i], got[i]) || !slices.Equal(paged[i], got[i]) {
+						t.Fatalf("%s: step %d: the composed logits differ from the resident run's with the cache (NMSE %.3e resident, %.3e paged)",
+							arm.name, i, nmseF32(got[i], resident[i]), nmseF32(got[i], paged[i]))
+					}
+				}
+				bad, _ := run(cpuFaultExpert, arm, WithPageBudget(sched.Bytes(1)))
+				far := 0.0
+				for i := range got {
+					far = max(far, logitNMSE(got[i], bad[i]))
+				}
+				if !(far > 1e-6) && !math.IsNaN(far) {
+					t.Fatalf("%s: with another expert's page held the logits are %.3e from the resident run's: the gate cannot see it", arm.name, far)
+				}
+				t.Logf("%s: %d pages read back under one page against %d resident, every logit identical; the wrong page held moves them %.3e",
+					arm.name, pagedIn, residentIn, far)
 			}
-			bad, _ := run(cpuFaultExpert, WithPageBudget(sched.Bytes(1)))
-			far := 0.0
-			for i := range got {
-				far = max(far, logitNMSE(got[i], bad[i]))
-			}
-			if !(far > 1e-6) && !math.IsNaN(far) {
-				t.Fatalf("with another expert's page held the logits are %.3e from the resident run's: the gate cannot see it", far)
-			}
-			t.Logf("%d page-ins under one page against %d resident, every logit identical; the wrong page held moves them %.3e", pagedIn, residentIn, far)
 		})
 	}
 }
@@ -438,7 +463,8 @@ func cpuMixtureRowsModels() []string {
 // experts its rows pick, each once (cpuExperts), every block step served
 // and none declined, the logits within main's own spread (or, for a float
 // mixture, within f32's reduction order); under a one-page budget the
-// experts are evicted and read again mid-prompt and every logit is the
+// experts are evicted and come back mid-prompt, out of the process's page
+// cache and, with none, from the file (pageArms), and every logit is the
 // resident run's bit for bit. Each violation -- another expert's page held
 // than one a row reads, a row given another row's picks, each row's first
 // pick's weight dropped -- moves the prompt's logits.
@@ -493,15 +519,17 @@ func TestComposedCPUExpertPromptsServe(t *testing.T) {
 				seqs = append(seqs, lcppSeq{p, steps, nil})
 			}
 			band := lcppBand(t, fixtureSource(testmodels.Path(file)), fm.Cfg.NLayer, want, seqs...)
-			run := func(f cpuFault, io ...Option) ([][]float32, int64) {
+			arms := pageArms()
+			run := func(f cpuFault, arm pageArm, io ...Option) ([][]float32, int64) {
 				t.Helper()
-				m, openOpts2 := open(io...)
+				pc := NewPageCache(arm.cache)
+				defer pc.Close()
+				m, openOpts2 := open(append(io, WithPageCache(pc))...)
 				defer m.Close()
 				got := prompt(m, f, true, openOpts2...)
-				in := m.PageFaults()
-				return got, in
+				return got, arm.reads(m, pc)
 			}
-			got, residentIn := run(cpuFaultNone)
+			got, gotIn := run(cpuFaultNone, arms[0])
 			med, worst, widest := cpuBandTo(t, want, got, band)
 			t.Logf("prompts of %d rows and a batch: %.3f of the band at the median, worst NMSE %.3g where the band's widest is %.3g",
 				pn, med, worst, widest)
@@ -533,26 +561,35 @@ func TestComposedCPUExpertPromptsServe(t *testing.T) {
 				t.Fatalf("the composed CPU's mixture prompts leave the band: median ratio %.3f (bound %.1f), worst %.3g (bound %.1f x %.3g)",
 					med, bandRatio, worst, bandWorst, widest)
 			}
-			paged, pagedIn := run(cpuFaultNone, WithPageBudget(sched.Bytes(1)))
-			if pagedIn <= residentIn {
-				t.Fatalf("a one-page budget took %d page-ins against %d resident: nothing paged", pagedIn, residentIn)
-			}
-			for i := range got {
-				if !slices.Equal(paged[i], got[i]) {
-					t.Fatalf("row %d: under a one-page budget the composed logits differ from the resident run's (NMSE %.3e)", i, nmseF32(got[i], paged[i]))
+			for ai, arm := range arms {
+				resident, residentIn := got, gotIn
+				if ai > 0 {
+					resident, residentIn = run(cpuFaultNone, arm)
 				}
+				paged, pagedIn := run(cpuFaultNone, arm, WithPageBudget(sched.Bytes(1)))
+				if pagedIn <= residentIn {
+					t.Fatalf("%s: a one-page budget read %d pages back against %d resident: nothing paged", arm.name, pagedIn, residentIn)
+				}
+				for i := range got {
+					if !slices.Equal(resident[i], got[i]) || !slices.Equal(paged[i], got[i]) {
+						t.Fatalf("%s: row %d: the composed logits differ from the resident run's with the cache (NMSE %.3e resident, %.3e paged)",
+							arm.name, i, nmseF32(got[i], resident[i]), nmseF32(got[i], paged[i]))
+					}
+				}
+				t.Logf("%s: %d pages read back under one page against %d resident, every logit identical", arm.name, pagedIn, residentIn)
 			}
-			t.Logf("%d page-ins under one page against %d resident, every logit identical", pagedIn, residentIn)
 			for _, v := range []struct {
 				name string
 				f    cpuFault
+				arm  pageArm
 				opts []Option
 			}{
-				{"another expert's page held", cpuFaultExpert, []Option{WithPageBudget(sched.Bytes(1))}},
-				{"a row given another row's picks", cpuFaultPicks, nil},
-				{"each row's first pick's weight dropped", cpuFaultWeight, nil},
+				{"another expert's page held", cpuFaultExpert, arms[0], []Option{WithPageBudget(sched.Bytes(1))}},
+				{"another expert's page held, no cache", cpuFaultExpert, arms[1], []Option{WithPageBudget(sched.Bytes(1))}},
+				{"a row given another row's picks", cpuFaultPicks, arms[0], nil},
+				{"each row's first pick's weight dropped", cpuFaultWeight, arms[0], nil},
 			} {
-				bad, _ := run(v.f, v.opts...)
+				bad, _ := run(v.f, v.arm, v.opts...)
 				far := 0.0
 				for _, i := range promptRows {
 					far = max(far, logitNMSE(got[i], bad[i]))
@@ -758,7 +795,15 @@ const (
 // fixture's banks are kilobytes, where the card's allocation pieces can make
 // a streamed block cost what a resident one does, which no budget then tells
 // apart.
-func streamOpts(t *testing.T, m *model.Model, dev string, a streamArm, parts nn.Parts, noGraph bool, near *uint64, ids, toks []int32, io ...Option) []gpu.Option {
+//
+// Both arms send every missed page to the card (uploadMisses): left to the
+// rates a run measures, a step's misses run on the card or on the host as
+// the timing falls, so two runs of one arm take different arithmetic and no
+// comparison between them holds bit for bit, a hosted miss reads no page
+// table for the arm's page violations to move, and a decode whose misses all
+// run on the host fills no page. The host's side of a miss is
+// TestMissesFollowTheMeasuredCost's.
+func streamOpts(t *testing.T, store *tune.Store, m *model.Model, dev string, a streamArm, parts nn.Parts, noGraph bool, near *uint64, ids, toks []int32, io ...Option) []gpu.Option {
 	t.Helper()
 	switch a {
 	case streamBudget:
@@ -769,16 +814,16 @@ func streamOpts(t *testing.T, m *model.Model, dev string, a streamArm, parts nn.
 		// with no expert cache or as placement decides, and runs the prompt as
 		// the arm does: the stats once its history is in, how many blocks
 		// placement put on the card, how many were streamed once the run
-		// ended, and whether every block stayed there and the composer ran
-		// every step's.
-		try := func(b uint64, stream bool) (st gpu.Stats, placed, streamed int, kept bool) {
-			opts := []gpu.Option{gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff),
+		// ended, how many pages its decoded steps filled, and whether every
+		// block stayed there and the composer ran every step's.
+		try := func(b uint64, stream bool) (st gpu.Stats, placed, streamed, decoded int, kept bool) {
+			opts := []gpu.Option{gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff), gpu.WithTuneStore(store),
 				gpu.WithConfig(func(c *gpu.Config) {
 					c.NoGraph = noGraph
 					if stream {
 						c.StreamExperts, c.SpacePages = true, -1
 					}
-				}), width}
+				}), width, uploadMisses()}
 			if b > 0 {
 				opts = append(opts, gpu.WithBudget(sched.Bytes(b)))
 			}
@@ -798,11 +843,13 @@ func streamOpts(t *testing.T, m *model.Model, dev string, a streamArm, parts nn.
 				if _, err := s.Prefill(ids); err != nil {
 					t.Fatal(err)
 				}
+				decoded = -g.Stats().StreamFills
 				for _, tok := range toks {
 					if _, err := s.Forward(tok); err != nil {
 						t.Fatal(err)
 					}
 				}
+				decoded += g.Stats().StreamFills
 			}
 			for li := range m.Cfg.NLayer {
 				if s.streamedAt(li) {
@@ -814,12 +861,12 @@ func streamOpts(t *testing.T, m *model.Model, dev string, a streamArm, parts nn.
 				t.Fatalf("%s reserved a prompt of %d rows, not the %d asked", dev, st.ReservedPrompt, rows)
 			}
 			blocks, _ := st.ServedPart(nn.ComposedBlock)
-			kept = s.GPULayers() == m.Cfg.NLayer && st.KVEvictions == 0 && blocks+st.ReplayedPart(nn.ComposedBlock) == len(toks)*m.Cfg.NLayer
-			return st, placed, streamed, kept
+			kept = s.GPULayers() == m.Cfg.NLayer && st.KVEvictions == 0 && blocks+st.ReplayedPart(nn.ComposedBlock)-st.CardRedone == len(toks)*m.Cfg.NLayer
+			return st, placed, streamed, decoded, kept
 		}
 		mixed := mixtureBlocks(m)
-		rs, rn, _, _ := try(0, false)
-		ss, sn, _, _ := try(0, true)
+		rs, rn, _, _, _ := try(0, false)
+		ss, sn, _, _, _ := try(0, true)
 		if rn != m.Cfg.NLayer || sn != m.Cfg.NLayer || ss.StreamBlocks == 0 {
 			t.Fatalf("%s holds %d of %d blocks resident and %d streamed (%d of them streamed)", dev, rn, m.Cfg.NLayer, sn, ss.StreamBlocks)
 		}
@@ -853,15 +900,19 @@ func streamOpts(t *testing.T, m *model.Model, dev string, a streamArm, parts nn.
 		// against 3.9 MB resident).
 		grain := max(saving/16, 1)
 		// probe narrows [lo, hi) by a try at b, and reports whether b
-		// streamed nothing: above the highest such budget.
+		// streamed nothing a decoded step reads through a page it filled:
+		// above the highest such budget. A budget whose pages hold every
+		// expert the prompt touched streams a block and fills pages only at
+		// the prompt, and its decode reads no page table the arm's swap
+		// could move.
 		probe := func(b uint64) bool {
-			st, n, k, kept := try(b, false)
-			tries = append(tries, fmt.Sprintf("%d bytes place %d of %d blocks, %d streamed, and the run keeps them and its history %v",
-				b, n, m.Cfg.NLayer, k, kept))
+			st, n, k, dec, kept := try(b, false)
+			tries = append(tries, fmt.Sprintf("%d bytes place %d of %d blocks, %d streamed, %d pages filled decoding, and the run keeps them and its history %v",
+				b, n, m.Cfg.NLayer, k, dec, kept))
 			switch {
 			case n != m.Cfg.NLayer || !kept:
 				lo = b
-			case k == 0:
+			case k == 0 || dec == 0:
 				hi = b
 				return true
 			default:
@@ -885,18 +936,18 @@ func streamOpts(t *testing.T, m *model.Model, dev string, a streamArm, parts nn.
 			probe(lo + (hi-lo)/2)
 		}
 		if budget == 0 {
-			t.Fatalf("no budget under %d bytes streams a block with every block on the card and the run's history beside it: %s",
+			t.Fatalf("no budget under %d bytes streams a block whose decoded steps fill pages, with every block on the card and the run's history beside it: %s",
 				hi, strings.Join(tries, "; "))
 		}
 		t.Logf("experts under a budget: %d bytes resident (scratch %d, composed %d, KV pool %d), %d streamed over %d mixture blocks, %d of slack; "+
 			"the budget %d streams %d block(s) and %d fills (%d tries)", resident, rs.ScratchBytes, rs.ComposedBytes, rs.KVPoolBytes, streamed, mixed, rs.Slack, budget, streams, at.StreamFills, len(tries))
 		*near = budget
-		return []gpu.Option{gpu.WithBudget(sched.Bytes(budget)), width}
+		return []gpu.Option{gpu.WithBudget(sched.Bytes(budget)), width, uploadMisses()}
 	case streamCache:
 		e, k := int(m.Cfg.NExpert), int(m.Cfg.NExpertUsed)
 		return []gpu.Option{gpu.WithConfig(func(c *gpu.Config) {
 			c.StreamExperts, c.SpacePages = true, min(e, max(2*k, e/2))*mixtureBlocks(m)
-		})}
+		}), uploadMisses()}
 	}
 	return nil
 }

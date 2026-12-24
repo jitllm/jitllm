@@ -201,6 +201,8 @@ func (g *devTier) dropHead() {
 		return
 	}
 	g.dropRowsHead()
+	// The blocks left here run none of the head's parts.
+	g.bareServed(func(sk servedKey) bool { return headPart(sk.kind) })
 	g.dropIfEmpty()
 }
 

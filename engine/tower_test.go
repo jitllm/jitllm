@@ -26,7 +26,7 @@ import (
 )
 
 // TestStatedTowerComposesOnTheCPU opens SmolVLM-256M's container, whose
-// tower its converter states (jlm.Tower), and holds what Open lowered it to:
+// tower its converter states (jlm.Statement), and holds what Open lowered it to:
 // an entry for each picture format that reads the picture through
 // graph.OpPicture and writes the tower's patch rows, one graph a block of
 // the tower, and a head writing the picture's span of rows -- every one
@@ -45,17 +45,20 @@ func TestStatedTowerComposesOnTheCPU(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	tg := m.Tower
-	v := m.Container.Vision()
+	tg := pixelGraphs(m)
+	v, gsOf := statedOf(m, jlm.ReadsPixels), tableOf(m, jlm.ReadsPixels)
+	blocks := int(blocksOf(m, jlm.ReadsPixels))
+	side := int(v.Side)
+	merge := int(v.Shape.Merge)
 	switch {
 	case tg == nil:
 		t.Fatal("Open lowered no tower")
-	case len(tg.Blocks) != int(v.NLayer):
-		t.Fatalf("%d block graphs for a tower of %d", len(tg.Blocks), v.NLayer)
-	case len(tg.Classes) != 1 || tg.Rows != int(v.ImageSize/v.PatchSize)*int(v.ImageSize/v.PatchSize):
-		t.Fatalf("the entry writes %d rows in %d classes for %d patches of %d", tg.Rows, len(tg.Classes), v.ImageSize, v.PatchSize)
-	case tg.Out-tg.Marks != tg.Rows/int(v.Scale*v.Scale):
-		t.Fatalf("the head writes %d rows beside %d marker rows, want %d shuffled by %d", tg.Out-tg.Marks, tg.Marks, tg.Rows, v.Scale)
+	case len(tg.Blocks) != blocks:
+		t.Fatalf("%d block graphs for a run of %d blocks", len(tg.Blocks), blocks)
+	case len(tg.Classes) != 1 || tg.Rows != side*side:
+		t.Fatalf("the entry writes %d rows in %d classes for a %d-patch side", tg.Rows, len(tg.Classes), side)
+	case tg.Out-tg.Marks != tg.Rows/(merge*merge):
+		t.Fatalf("the head writes %d rows beside %d marker rows, want %d merged by %d", tg.Out-tg.Marks, tg.Marks, tg.Rows, merge)
 	case tg.Marks == 0:
 		t.Fatal("the head writes no marker rows: Idefics3's fake image and tile markers are the tower's rows")
 	}
@@ -65,7 +68,7 @@ func TestStatedTowerComposesOnTheCPU(t *testing.T) {
 	reg := composer.Default()
 	form := func(name string, g *graph.Graph, rows int) {
 		t.Helper()
-		_, _, err := reg.Form(composer.Request{Graph: g, Formats: m.TowerFormats(g),
+		_, _, err := reg.Form(composer.Request{Graph: g, Formats: m.RunFormats(g),
 			Step: composer.Step{Rows: rows, Page: 64, Keys: rows, ActWindow: m.ActWindow}, Device: dev, Apart: true})
 		if err != nil {
 			t.Fatalf("%s does not compose for the CPU: %v", name, err)
@@ -84,11 +87,18 @@ func TestStatedTowerComposesOnTheCPU(t *testing.T) {
 	t.Logf("%d entries, %d blocks over %d rows, a head of %d rows: verified and composed", len(tg.Classes[0].Entry), len(tg.Blocks), tg.Rows, tg.Out)
 
 	// The violation: the head's matrix a tensor the container does not hold.
-	saved := v.Tower.Head.Ops[2].Bind[0]
-	v.Tower.Head.Ops[2].Bind[0] = jlm.RoleVProj2
-	_, err = m.BuildTowerGraphs()
-	v.Tower.Head.Ops[2].Bind[0] = saved
-	if err == nil || !strings.Contains(err.Error(), "does not hold") {
+	undo := storedEdit(t, gsOf.Head, gsOf.SetHead, func(g *graph.Graph) int {
+		for i := range g.Ops {
+			if o := &g.Ops[i]; o.Kind == graph.OpMatVec && len(o.Weight) > 0 {
+				o.Weight[0].Role = jlm.RoleVProj2
+				return 1
+			}
+		}
+		return 0
+	})
+	_, err = m.BuildRun(jlm.ReadsPixels, 0)
+	undo()
+	if err == nil || !strings.Contains(err.Error(), "does not store") {
 		t.Fatalf("a head binding a tensor the container lacks lowered: %v", err)
 	}
 }
@@ -110,16 +120,16 @@ func TestStatedTowerBlocksArePagedBlocks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	page := probe.Container.PageBytes(probe.TowerBase)
+	page := probe.Container.PageBytes(probe.RunBase())
 	probe.Close()
 	m, err := model.Open(src)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	v := m.Container.Vision()
-	if m.TowerBase != m.Cfg.NLayer+m.Cfg.NPredict || m.Blocks() != m.TowerBase+int(v.NLayer) {
-		t.Fatalf("the tower's %d blocks start at %d of %d, want after the %d text blocks", v.NLayer, m.TowerBase, m.Blocks(), m.Cfg.NLayer)
+	npix := int(blocksOf(m, jlm.ReadsPixels))
+	if m.RunBase() != m.Cfg.NLayer+m.Cfg.NPredict || m.Blocks() != m.RunBase()+npix {
+		t.Fatalf("the run's %d blocks start at %d of %d, want after the %d token blocks", npix, m.RunBase(), m.Blocks(), m.Cfg.NLayer)
 	}
 	fr := testFrames(t, m, jlm.Budget(page))
 	bound := func(li int) error {
@@ -135,7 +145,7 @@ func TestStatedTowerBlocksArePagedBlocks(t *testing.T) {
 		}
 		return nil
 	}
-	a, b := m.TowerBase, m.TowerBase+1
+	a, b := m.RunBase(), m.RunBase()+1
 	for _, li := range []int{a, b, a} {
 		if err := m.PageIn(fr, li, &m.Layers[li]); err != nil {
 			t.Fatal(err)
@@ -144,7 +154,7 @@ func TestStatedTowerBlocksArePagedBlocks(t *testing.T) {
 			t.Fatal(err)
 		}
 		other := a + b - li
-		if fr.Resident(other) {
+		if fr.Retains(other) {
 			t.Fatalf("under a budget of one block, block %d stayed resident after block %d paged in", other, li)
 		}
 	}
@@ -177,7 +187,7 @@ func TestStatedTowerBlocksArePagedBlocks(t *testing.T) {
 			t.Fatalf("logit %d is %v beside the tower and %v alone", i, got[i], want[i])
 		}
 	}
-	t.Logf("%d tower blocks from %d, paged and rebound under one page; %d logits as the text model's", v.NLayer, m.TowerBase, len(want))
+	t.Logf("%d run blocks from %d, paged and rebound under one page; %d logits as the token model's", npix, m.RunBase(), len(want))
 }
 
 // openSmolVLM is SmolVLM-256M's container and the picture the gates show it.
@@ -217,20 +227,20 @@ func TestStatedTowerEncodesAPicture(t *testing.T) {
 	defer m.Close()
 	s := testInstance(t, m, 256)
 	defer s.Close()
-	rows, err := s.EncodePicture(img)
+	rows, err := testEncodePicture(s, img)
 	if err != nil {
 		t.Fatal(err)
 	}
-	v := m.Container.Vision()
+	D := int(outOf(m, jlm.ReadsPixels))
 	b := img.Bounds()
-	n, err := m.Tower.PicRows(b.Dx(), b.Dy())
+	n, err := pixelGraphs(m).PicRows(b.Dx(), b.Dy())
 	// 16 tiles of a marker pair and 64 rows, a newline after three rows'
 	// last, the global view's three markers, 64 rows and one.
 	const want = 16*(2+64) + 3 + 3 + 64 + 1
-	if err != nil || n != want || len(rows) != n*int(v.ProjDim) {
-		t.Fatalf("%d floats, %d rows (%v), want %d rows of %d", len(rows), n, err, want, v.ProjDim)
+	if err != nil || n != want || len(rows) != n*D {
+		t.Fatalf("%d floats, %d rows (%v), want %d rows of %d", len(rows), n, err, want, D)
 	}
-	d := int(v.ProjDim)
+	d := D
 	same := true
 	for i, x := range rows {
 		if math.IsNaN(float64(x)) || math.IsInf(float64(x), 0) {
@@ -242,7 +252,7 @@ func TestStatedTowerEncodesAPicture(t *testing.T) {
 		t.Fatal("every row is the first: the picture's rows do not differ")
 	}
 	first := slices.Clone(rows)
-	again, err := s.EncodePicture(img)
+	again, err := testEncodePicture(s, img)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +265,7 @@ func TestStatedTowerEncodesAPicture(t *testing.T) {
 	for i := range grey.Pix {
 		grey.Pix[i] = 128
 	}
-	other, err := s.EncodePicture(grey)
+	other, err := testEncodePicture(s, grey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -266,8 +276,12 @@ func TestStatedTowerEncodesAPicture(t *testing.T) {
 	if diff < 1e-2 {
 		t.Fatalf("a grey picture encodes to within %g of the coloured one", diff)
 	}
+	e := &inputEncoder{s: s}
+	if _, _, err := e.picture(img); err != nil {
+		t.Fatal(err)
+	}
 	if w := countAllocs(func() {
-		if _, err := s.EncodePicture(img); err != nil {
+		if _, _, err := e.picture(img); err != nil {
 			t.Fatal(err)
 		}
 	}); w.engine != 0 {
@@ -281,7 +295,7 @@ func TestStatedTowerEncodesAPicture(t *testing.T) {
 // are described with one of their colours, and a blank grey picture with
 // none of them -- a tower wired to nothing still answers fluently, so the
 // blank is the violation. The prompt is SmolVLM's own template's, its
-// picture's markers the container's (jlm.TowerSpan), laid out by ChatSpans.
+// picture's markers the container's (jlm.PromptSpan), laid out by ChatSpans.
 func TestStatedTowerSeesThePicture(t *testing.T) {
 	m, img := openSmolVLM(t)
 	defer m.Close()
@@ -370,8 +384,8 @@ func TestGemma3TowerSeesThePicture(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	if !m.SeesPictures() || m.Tower.Out != 256 || len(m.Tower.Blocks) != 27 {
-		t.Fatalf("the tower writes %d rows over %d blocks, want 256 over 27", m.Tower.Out, len(m.Tower.Blocks))
+	if !m.SeesPictures() || pixelGraphs(m).Out != 256 || len(pixelGraphs(m).Blocks) != 27 {
+		t.Fatalf("the tower writes %d rows over %d blocks, want 256 over 27", pixelGraphs(m).Out, len(pixelGraphs(m).Blocks))
 	}
 	f, err := os.Open(filepath.Join("testdata", "quad-and-disc.png"))
 	if err != nil {
@@ -403,11 +417,11 @@ func flatSpans(spans []model.Span) []int32 {
 // numerical gate sees: SmolVLM's own template writes "User:" before an
 // image-led turn and the picture where its placeholder ("<image>", read off
 // the template) stands. The picture's markers are its own rows, the head's
-// (TOpMarkRow), so its span is one run between the text's tokens.
+// (a marker gather), so its span is one run between the text's tokens.
 func TestChatSpansFollowTheTemplate(t *testing.T) {
 	m, _ := openSmolVLM(t)
 	defer m.Close()
-	rows := make([]float32, m.Tower.Out*m.Cfg.NEmbd)
+	rows := make([]float32, pixelGraphs(m).Out*m.Cfg.NEmbd)
 	one := []model.ChatMessage{{Role: "user", Content: "Describe the image.", Images: 1}}
 	spans, err := m.ChatSpans(one, []model.Span{{Embd: rows}}, nil, model.ChatOptions{AddGenerationPrompt: true})
 	if err != nil {
@@ -425,7 +439,7 @@ func TestChatSpansFollowTheTemplate(t *testing.T) {
 			t.Error("the picture's span copied its rows instead of referring to them")
 		}
 	}
-	if got, want := model.SpanPositions(spans, m.Cfg.NEmbd), len(want)-1+m.Tower.Out; got != want {
+	if got, want := model.SpanPositions(spans, m.Cfg.NEmbd), len(want)-1+pixelGraphs(m).Out; got != want {
 		t.Errorf("SpanPositions %d, want %d", got, want)
 	}
 	// The refusals, each of which would otherwise put a picture on the wrong
@@ -549,12 +563,12 @@ func TestPictureFormatsEncodeAsTheirPixels(t *testing.T) {
 		{"rgba 16-bit", rgba64}, {"nrgba 16-bit", nrgba64}, {"gray 16-bit", gray16}, {"cmyk", cmyk},
 		{"alpha", alpha}, {"alpha 16-bit", alpha16},
 		{"premultiplied rgba with alpha", rgbaA}, {"premultiplied rgba 16-bit with alpha", rgba64A}, {"nrgba with alpha", nrgbaA}} {
-		got, err := s.EncodePicture(c.img)
+		got, err := testEncodePicture(s, c.img)
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
 		got = slices.Clone(got)
-		want, err := s.EncodePicture(nrgbaOf(c.img))
+		want, err := testEncodePicture(s, nrgbaOf(c.img))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -563,8 +577,12 @@ func TestPictureFormatsEncodeAsTheirPixels(t *testing.T) {
 				t.Fatalf("%s: value %d is %v, and %v from its pixels as NRGBA", c.name, i, got[i], want[i])
 			}
 		}
+		e := &inputEncoder{s: s}
+		if _, _, err := e.picture(c.img); err != nil {
+			t.Fatal(err)
+		}
 		if w := countAllocs(func() {
-			if _, err := s.EncodePicture(c.img); err != nil {
+			if _, _, err := e.picture(c.img); err != nil {
 				t.Fatal(err)
 			}
 		}); w.engine != 0 {
@@ -600,8 +618,8 @@ func TestANarrowTowerRunsOnTheCard(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	if m.Tower.Rows >= 64 {
-		t.Fatalf("the tower's largest grid is %d rows: no narrower than a page, this gate proves nothing", m.Tower.Rows)
+	if pixelGraphs(m).Rows >= 64 {
+		t.Fatalf("the tower's largest grid is %d rows: no narrower than a page, this gate proves nothing", pixelGraphs(m).Rows)
 	}
 	rgb := make([]byte, 3*64*64)
 	for i := range rgb {
@@ -609,7 +627,7 @@ func TestANarrowTowerRunsOnTheCard(t *testing.T) {
 	}
 	pic := rgbPicture(rgb, 64, 64)
 	host := testInstance(t, m, 128)
-	want, err := host.EncodePicture(pic)
+	want, err := testEncodePicture(host, pic)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -628,18 +646,18 @@ func TestANarrowTowerRunsOnTheCard(t *testing.T) {
 			if err := s.SetDevice(g); err != nil {
 				t.Fatal(err)
 			}
-			if n := s.tower.s.GPULayers(); n != len(m.Tower.Blocks) {
-				t.Fatalf("%d of the tower's %d blocks placed on %s: %s", n, len(m.Tower.Blocks), dev, g.Err())
+			if n := runOf(s, jlm.ReadsPixels).s.GPULayers(); n != len(pixelGraphs(m).Blocks) {
+				t.Fatalf("%d of the tower's %d blocks placed on %s: %s", n, len(pixelGraphs(m).Blocks), dev, g.Err())
 			}
 			for range 3 {
-				got, err := s.EncodePicture(pic)
+				got, err := testEncodePicture(s, pic)
 				if err != nil {
 					t.Fatal(err)
 				}
 				if n, w := nmseOf(got, want); math.IsNaN(n) || n > 1e-3 {
 					t.Fatalf("the picture's rows on %s sit at NMSE %.3e from the CPU device's (max|d| %.3g)", dev, n, w)
 				} else {
-					t.Logf("%s: the %d-row tower's rows at NMSE %.3e from the CPU device's", dev, m.Tower.Rows, n)
+					t.Logf("%s: the %d-row tower's rows at NMSE %.3e from the CPU device's", dev, pixelGraphs(m).Rows, n)
 				}
 			}
 		})
@@ -657,7 +675,7 @@ func TestStatedTowerRunsOnTheCard(t *testing.T) {
 	m, img := openSmolVLM(t)
 	defer m.Close()
 	host := testInstance(t, m, 256)
-	want, err := host.EncodePicture(img)
+	want, err := testEncodePicture(host, img)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -676,20 +694,20 @@ func TestStatedTowerRunsOnTheCard(t *testing.T) {
 			if err := s.SetDevice(g); err != nil {
 				t.Fatal(err)
 			}
-			ts := s.tower.s
-			if n := ts.GPULayers(); n != len(m.Tower.Blocks) {
-				t.Fatalf("%d of the tower's %d blocks placed on %s: %s", n, len(m.Tower.Blocks), dev, g.Err())
+			ts := runOf(s, jlm.ReadsPixels).s
+			if n := ts.GPULayers(); n != len(pixelGraphs(m).Blocks) {
+				t.Fatalf("%d of the tower's %d blocks placed on %s: %s", n, len(pixelGraphs(m).Blocks), dev, g.Err())
 			}
 			half := testInstance(t, m, 256)
 			defer half.Close()
 			half.SetDeviceFallback(false)
-			if err := half.tower.s.SetDeviceLayers(g, len(m.Tower.Blocks)/2); err != nil {
+			if err := runOf(half, jlm.ReadsPixels).s.SetDeviceLayers(g, len(pixelGraphs(m).Blocks)/2); err != nil {
 				t.Fatal(err)
 			}
-			if n := half.tower.s.GPULayers(); n != len(m.Tower.Blocks)/2 {
-				t.Fatalf("%d of the tower's %d blocks placed on %s for a half seam", n, len(m.Tower.Blocks), dev)
+			if n := runOf(half, jlm.ReadsPixels).s.GPULayers(); n != len(pixelGraphs(m).Blocks)/2 {
+				t.Fatalf("%d of the tower's %d blocks placed on %s for a half seam", n, len(pixelGraphs(m).Blocks), dev)
 			}
-			hgot, err := half.EncodePicture(img)
+			hgot, err := testEncodePicture(half, img)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -701,8 +719,8 @@ func TestStatedTowerRunsOnTheCard(t *testing.T) {
 			if e := hn / hd; math.IsNaN(e) || e > 1e-3 {
 				t.Fatalf("the picture's rows over a half seam on %s sit at NMSE %.3e from the CPU device's", dev, e)
 			}
-			t.Logf("%s: a half seam (%d tower blocks on the card) at NMSE %.3e", dev, len(m.Tower.Blocks)/2, hn/hd)
-			got, err := s.EncodePicture(img)
+			t.Logf("%s: a half seam (%d tower blocks on the card) at NMSE %.3e", dev, len(pixelGraphs(m).Blocks)/2, hn/hd)
+			got, err := testEncodePicture(s, img)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -722,7 +740,7 @@ func TestStatedTowerRunsOnTheCard(t *testing.T) {
 			}
 			ask := func(pic image.Image) string {
 				t.Helper()
-				rows, err := s.EncodePicture(pic)
+				rows, err := testEncodePicture(s, pic)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -783,11 +801,11 @@ func TestLlavaTowerSeesThePicture(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	if !m.SeesPictures() || m.Tower.Out != 576 || m.Tower.Rows != 577 || len(m.Tower.Blocks) != 23 {
+	if !m.SeesPictures() || pixelGraphs(m).Out != 576 || pixelGraphs(m).Rows != 577 || len(pixelGraphs(m).Blocks) != 23 {
 		t.Fatalf("the tower writes %d rows from %d over %d blocks; want 576 from 577 over 23",
-			m.Tower.Out, m.Tower.Rows, len(m.Tower.Blocks))
+			pixelGraphs(m).Out, pixelGraphs(m).Rows, len(pixelGraphs(m).Blocks))
 	}
-	if sq, _ := squareOf(t, m.Tower, 1000, 500, 0); sq.Oh != 336 || sq.Pw != 336 || sq.Ph != 336 {
+	if sq, _ := squareOf(t, pixelGraphs(m), 1000, 500, 0); sq.Oh != 336 || sq.Pw != 336 || sq.Ph != 336 {
 		t.Fatalf("a 1000x500 picture is resized to %dx%d and cropped to %dx%d; want its shorter side 336 and a 336 crop",
 			sq.Ow, sq.Oh, sq.Pw, sq.Ph)
 	}
@@ -820,11 +838,11 @@ func TestInternVLTowerSeesThePicture(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	if !m.SeesPictures() || m.Tower.Out != 256 || m.Tower.Rows != 1025 || len(m.Tower.Blocks) != 24 {
+	if !m.SeesPictures() || pixelGraphs(m).Out != 256 || pixelGraphs(m).Rows != 1025 || len(pixelGraphs(m).Blocks) != 24 {
 		t.Fatalf("the tower writes %d rows from %d over %d blocks; want 256 from 1025 over 24",
-			m.Tower.Out, m.Tower.Rows, len(m.Tower.Blocks))
+			pixelGraphs(m).Out, pixelGraphs(m).Rows, len(pixelGraphs(m).Blocks))
 	}
-	if _, n := squareOf(t, m.Tower, 13*448, 448, 0); n != 13 {
+	if _, n := squareOf(t, pixelGraphs(m), 13*448, 448, 0); n != 13 {
 		t.Fatalf("a picture 13 tiles wide is %d squares; want 12 tiles at most and the thumbnail", n)
 	}
 	f, err := os.Open(filepath.Join("testdata", "quad-and-disc.png"))
@@ -845,8 +863,8 @@ func TestInternVLTowerSeesThePicture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sp.PicRows != 3*256 {
-		t.Fatalf("a %dx%d picture takes %d rows, want two tiles and a thumbnail's 768", wide.Bounds().Dx(), b.Dy(), sp.PicRows)
+	if inRows(sp) != 3*256 {
+		t.Fatalf("a %dx%d picture takes %d rows, want two tiles and a thumbnail's 768", wide.Bounds().Dx(), b.Dy(), inRows(sp))
 	}
 	got := describePicture(t, m, wide, 32)
 	t.Logf("wide    %q", got)
@@ -872,18 +890,18 @@ func TestTinyOpenJevTowerRunsOnTheCard(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	if w := m.Container.Vision().NEmbd; w%32 == 0 {
+	if w := embdOf(m, jlm.ReadsPixels); w%32 == 0 {
 		t.Fatalf("the tower is %d wide, a whole number of blocks: this gate places no padded row", w)
 	}
 	img := auditPicture(t)
 	host := testInstance(t, m, 2048)
-	want, err := host.EncodePicture(img)
+	want, err := testEncodePicture(host, img)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want = slices.Clone(want)
 	host.Close()
-	n := len(m.Tower.Blocks)
+	n := len(pixelGraphs(m).Blocks)
 	for _, dev := range stepDevices() {
 		t.Run(dev, func(t *testing.T) {
 			g, err := openGPU(t, gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff))
@@ -894,13 +912,13 @@ func TestTinyOpenJevTowerRunsOnTheCard(t *testing.T) {
 			for _, on := range []int{n, n / 2} {
 				s := testInstance(t, m, 2048)
 				s.SetDeviceFallback(false)
-				if err := s.tower.s.SetDeviceLayers(g, on); err != nil {
+				if err := runOf(s, jlm.ReadsPixels).s.SetDeviceLayers(g, on); err != nil {
 					t.Fatal(err)
 				}
-				if got := s.tower.s.GPULayers(); got != on {
+				if got := runOf(s, jlm.ReadsPixels).s.GPULayers(); got != on {
 					t.Fatalf("%d of the tower's %d blocks placed on %s, want %d: %s", got, n, dev, on, g.Err())
 				}
-				got, err := s.EncodePicture(img)
+				got, err := testEncodePicture(s, img)
 				if err != nil {
 					t.Fatal(err)
 				}

@@ -158,9 +158,9 @@ func Summary(h *jlm.Header, dst string, srcBytes, dstBytes int64, el time.Durati
 	if h != nil {
 		line += fmt.Sprintf("; %d block(s) of %s, %d tensors",
 			h.NBlocks, session.Bytes(h.PageSize), h.NTensors)
-		if h.NVisBlocks > 0 {
+		if h.NRunBlocks > 0 {
 			line += fmt.Sprintf("; %d vision block(s) of %s",
-				h.NVisBlocks, session.Bytes(h.VisPageSize))
+				h.NRunBlocks, session.Bytes(h.RunPageSize))
 		}
 	}
 	return line + "; written by " + jlm.WriterID()
@@ -335,7 +335,7 @@ func PlanReconvert(path string, busy bool) Reconvert {
 
 	if _, err := os.Stat(guess); err != nil {
 		r.Note = filepath.Base(guess) + " is not beside this model. Pick the GGUF it was made from, then press Convert."
-		if tower, _, _ := catalog.HasTower(path); tower {
+		if tower, _, _ := catalog.HasStatedRun(path); tower {
 			r.Note += " Add its mmproj file as the vision tower too."
 		}
 		r.Status = "pick the source for " + base
@@ -357,7 +357,7 @@ func PlanReconvert(path string, busy bool) Reconvert {
 	}
 	// Nor a vision model rebuilt without its tower: nothing records which
 	// mmproj a container came from, so a one-step rebuild would be text-only.
-	switch tower, known, _ := catalog.HasTower(path); {
+	switch tower, known, _ := catalog.HasStatedRun(path); {
 	case !known:
 		r.Note = "If " + base + " could see pictures, add its mmproj file as the vision tower. Then press Convert."
 		return r
@@ -381,7 +381,7 @@ func SourceFacts(e catalog.Entry) string {
 		parts = append(parts, e.Quant)
 	}
 	parts = append(parts, session.Bytes(uint64(max(e.Size, 0))))
-	if e.Tower {
+	if e.Statement {
 		parts = append(parts, "a vision tower")
 	}
 	return strings.Join(parts, " · ")
@@ -407,7 +407,7 @@ func SourceState(e catalog.Entry) string {
 // for a tower, "none", "converted", "newer" or "outdated".
 func SourceContainer(e catalog.Entry) string {
 	switch {
-	case e.Tower:
+	case e.Statement:
 		return "--" // a tower goes inside its model's container
 	case e.TargetVersion == 0:
 		return "none"

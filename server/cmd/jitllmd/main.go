@@ -187,17 +187,27 @@ func serve(args []string) {
 		"memory every load leaves free, kept while models run: one figure for every device and the host (2G, or 10% "+
 			"of each one's total), or per device (cuda:0=2G,cpu=5%); -devices cuda:0=12G/2G (or =80%/10%) gives one "+
 			"card a maximum and a floor")
+	hostCache := fs.String("host-page-cache", "auto",
+		"host memory kept for pages no loaded model's instance holds, shared by every model, so a card or a later "+
+			"instance takes them back without a read: auto (the room the host's budget leaves), off, bytes (64G) "+
+			"or a share of the host's memory (25%); resized at run time by SetHostPageCache")
 	gpuLayers := fs.Int("gpu-layers", -1, "blocks to place on a device for -load; -1 is as many as fit")
 	sessions := fs.Int("sessions", 1, "concurrent sessions each linear device block reserves a recurrent state for, for -load (attention history is paged)")
 	maxSeq := fs.Int("max-seq", 0, "default KV capacity per session, in positions (default: the model's context length)")
 	orchestrate := fs.Bool("orchestrate", true,
 		"move blocks between the host and the devices on the server's own initiative: a session that "+
 			"generates is promoted onto a card, idle ones demoted to make room (.notes/design/orchestrator.md)")
+	historyRoom := fs.Bool("history-room", true,
+		"when a card cannot grow the history of a model it holds, demote another model idle on that card "+
+			"before any of the talking model's blocks leaves it; off sends the talking model's blocks to the CPU")
+	outgrow := fs.String("outgrow", "measured",
+		"what makes room for a history that outgrows its card once no other model gives way: cpu moves "+
+			"blocks to the CPU, home sends the oldest history to host memory, measured times both once and keeps the faster")
 	reoffer := fs.Bool("reoffer", true,
 		"offer a card the blocks it declined for room at a load again once it has room: a budget raised, "+
 			"another model or session on it closed")
 	turnLeases := fs.Int("turn-leases", 0,
-		"share a card among the models loaded on it alone a turn at a time: n leases n tokens, handed "+
+		"share a load's cards among the models loaded on the same cards a turn at a time: n leases n tokens, handed "+
 			"back between tokens when another model's request nears its deadline; -1 a whole phase; 0 no turns")
 	turnTTFT := fs.Duration("turn-ttft", 10*time.Second, "the first-token deadline -turn-leases measures a waiting request by")
 	turnTBT := fs.Duration("turn-tbt", 100*time.Millisecond, "the deadline between tokens -turn-leases measures a waiting request by")
@@ -292,6 +302,10 @@ func serve(args []string) {
 	if err != nil {
 		fatal("-keep-free: %v", err)
 	}
+	cacheSize, err := engine.ParsePageCache(*hostCache)
+	if err != nil {
+		fatal("-host-page-cache: %v", err)
+	}
 
 	var storeBytes uint64
 	if *storeMax != "" {
@@ -354,6 +368,10 @@ func serve(args []string) {
 	if wasSet(fs, "kv-f16") {
 		kvWidth = kvF16
 	}
+	outgrowAs, err := engine.ParseHistoryRoom(*outgrow)
+	if err != nil {
+		fatal("-outgrow: %v", err)
+	}
 	var store engine.KVStore
 	if *kvCache != "" {
 		max, err := gpu.ParseBytes(*kvCacheMax)
@@ -377,12 +395,15 @@ func serve(args []string) {
 		KVF16:            kvWidth,
 		NoReoffer:        !*reoffer,
 		KeepFree:         keep,
+		HostPageCache:    &cacheSize,
 		OffHeap:          goheap.OffHeap,
 		GC:               sched.GCPlan{Reserve: goheap.Reserve()},
 		PromptStore:      store,
 		ModelDir:         *models,
 		MaxBatchRows:     *maxBatch,
 		NoOrchestrate:    !*orchestrate,
+		NoHistoryRoom:    !*historyRoom,
+		Outgrow:          outgrowAs,
 		TurnLeases:       *turnLeases,
 		TurnTTFT:         *turnTTFT,
 		TurnTBT:          *turnTBT,

@@ -111,6 +111,18 @@ func TestDecisionDoesNotAllocate(t *testing.T) {
 			if causal {
 				t.Run("cpu-cached", func(t *testing.T) { decisionAllocs(t, m, nil, true) })
 			}
+			// Paging under a budget of three pages, each page-in out of the
+			// process's page cache: a warm question reads nothing and
+			// allocates nothing.
+			t.Run("cpu-paged-cached", func(t *testing.T) {
+				pc := NewPageCache(sched.Auto())
+				defer pc.Close()
+				r0, h0 := m.Container.Reads(), pc.Stats().Counts.Hits
+				decisionAllocs(t, m, nil, false, WithPageBudget(sched.Bytes(3*m.PageSize())), WithPageCache(pc))
+				if h := pc.Stats().Counts.Hits - h0; h < int64(m.Cfg.NLayer) {
+					t.Fatalf("%d page(s) came from the cache (%d file reads): the arm did not page through it", h, m.Container.Reads()-r0)
+				}
+			})
 			for _, spec := range stepDevices() {
 				t.Run(spec, func(t *testing.T) {
 					g, err := openGPU(t, gpu.WithDevices(spec), gpu.WithDeviceTune(gpu.TuneOff))
@@ -128,8 +140,8 @@ func TestDecisionDoesNotAllocate(t *testing.T) {
 	}
 }
 
-func decisionAllocs(t *testing.T, m *model.Model, g *gpu.GPU, cached bool) {
-	in, err := NewInstance(m, 4096, WithKVF16(false))
+func decisionAllocs(t *testing.T, m *model.Model, g *gpu.GPU, cached bool, opts ...Option) {
+	in, err := NewInstance(m, 4096, append([]Option{WithKVF16(false)}, opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,8 +182,12 @@ func decisionAllocs(t *testing.T, m *model.Model, g *gpu.GPU, cached bool) {
 	one()
 	one()
 	d.restored = 0
+	r0 := m.Container.Reads()
 	if w := countAllocs(one); w.engine != 0 {
 		t.Errorf("%d engine allocations over %d warm prompts:\n%s", w.engine, len(prompts), w.where)
+	}
+	if r := m.Container.Reads() - r0; r != 0 && len(opts) > 0 {
+		t.Fatalf("%d warm prompts read %d page(s) from the file: the pages did not come back from the cache", len(prompts), r)
 	}
 	if cached && d.restored == 0 {
 		t.Fatalf("%d warm prompts restored nothing from the store: the cached path was not run", len(prompts))

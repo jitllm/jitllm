@@ -1,0 +1,159 @@
+package probe
+
+import (
+	"math"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/jitllm/jitllm/backend"
+	"github.com/jitllm/jitllm/engine/cost"
+	"github.com/jitllm/jitllm/internal/testdevices"
+)
+
+// The band the derivation is held to against the probe, as the table's cards
+// and a V100's live probe read: a documented peak is a ceiling, and a
+// measurement reaches 0.62 to 0.97 of the memory's; a class's documented
+// ceiling and the documented dependent-issue delay are measured within a few
+// percent either way, and a thermally clamped part reads under its boost
+// clock across every class at once.
+//
+// The index class is held to being a FLOOR, which is all the derivation
+// claims of it (archs.json): an estimate counts address arithmetic a
+// compiler folds into addressing modes, and a V100 measures twice the
+// documented integer row for it.
+const (
+	bandwidthLeast, bandwidthMost = 0.5, 1.05
+	rateLeast, rateMost           = 0.70, 1.05
+	delayLeast, delayMost         = 0.75, 1.50
+	floorMost                     = math.MaxFloat64
+)
+
+// TestTheDerivationTracksTheProbe holds what a device states of itself
+// (cost.Derive over Stated) to what the probe measures on that same device:
+// its resident threads, its units and its subgroup exactly, its memory rate
+// and each documented class ceiling and delay inside the band above. A
+// device whose API states too little to be derived at all must say which
+// figure it lacks, not answer with one.
+//
+// It is the gate that catches a derivation drifting from the hardware: the
+// figures come from a vendor's documentation and the probe from the device,
+// and nothing else compares the two.
+func TestTheDerivationTracksTheProbe(t *testing.T) {
+	quiet(t)
+	devs := backend.OpenWith(backend.Opts{Admit: testdevices.Admit()})
+	defer func() {
+		for _, d := range devs {
+			d.Close()
+		}
+	}()
+	if len(devs) == 0 {
+		t.Skip("no device")
+	}
+	host := hostProfile(t)
+	for _, dev := range devs {
+		t.Run(dev.API(), func(t *testing.T) {
+			s := Stated(dev, host)
+			t.Logf("%s states: %s, %d units, %d resident threads, %d lanes, %.0f MHz, memory %.0f MHz over %d bits, L2 %d KiB",
+				dev.Name(), s.Arch, s.Units, s.Threads(), s.Lanes, s.ClockHz/1e6, s.MemClockHz/1e6, s.MemBusBits, s.L2Bytes>>10)
+			// The threads the probe launches with are read a second way
+			// here -- the runtime's own figure, or the architecture's
+			// documented bound over the device's own unit count -- so a
+			// constant standing in for either fails this.
+			want := dev.Slots()
+			if want == 0 {
+				a, err := backend.ArchOf(dev.API(), s.Arch)
+				if err != nil {
+					t.Fatalf("%s states no residency and no described architecture: %v", dev.API(), err)
+				}
+				u, ok := dev.(backend.MultiprocessorDevice)
+				if !ok || u.Multiprocessors() == 0 {
+					t.Fatalf("%s states neither residency nor a unit count", dev.API())
+				}
+				want = a.UnitThreads * u.Multiprocessors()
+			}
+			if got := Threads(dev); got != want {
+				t.Errorf("the probe launches %d threads; this device and its architecture state %d", got, want)
+			}
+			// Nothing is refused: a device that states a figure not at
+			// all is still priced, with that figure standing in and
+			// Unstated naming it, and the figures it DOES state are still
+			// held to the probe below.
+			p := cost.Derive(s)
+			if un := s.Unstated(); len(un) > 0 {
+				t.Logf("its runtime states no %s; the derivation stands in (%s)", strings.Join(un, ", and no "), p.Source)
+			}
+			if p.Device.Slots < 1 || p.Device.Lanes < 1 || !(p.Device.Bandwidth > 0) {
+				t.Fatalf("%s is priced with %d slots, %d lanes and %g B/s: a device must be priced, not refused",
+					dev.API(), p.Device.Slots, p.Device.Lanes, p.Device.Bandwidth)
+			}
+			m, err := GPU(dev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := p.Device
+			if d.Slots != m.Slots || d.Units != m.Units || d.Lanes != m.Lanes {
+				t.Errorf("derived %d slots, %d units, %d lanes; measured %d, %d, %d",
+					d.Slots, d.Units, d.Lanes, m.Slots, m.Units, m.Lanes)
+			}
+			ratio := func(what string, derived, measured, least, most float64) {
+				if derived <= 0 {
+					return
+				}
+				r := measured / derived
+				t.Logf("%-22s derived %12.4g  measured %12.4g  measured/derived %.3f", what, derived, measured, r)
+				if !(r >= least && r <= most) {
+					t.Errorf("%s: measured/derived %.3f is outside [%.2f, %.2f]", what, r, least, most)
+				}
+			}
+			// A device sharing the host's memory is priced from the host's
+			// measured rate, which is a floor rather than an estimate: the
+			// GPU reads more of the same DRAM than the host's cores do.
+			switch {
+			case s.Unified:
+				ratio("memory (shared with the host)", d.Bandwidth, m.Bandwidth, 1.0, floorMost)
+			case s.MemoryStated():
+				ratio("memory", d.Bandwidth, m.Bandwidth, bandwidthLeast, bandwidthMost)
+			default:
+				// Nothing states this device's memory rate, so the figure
+				// standing in is the host's and is not a claim about the
+				// device: it is reported, not banded, and the store
+				// replaces it with a measurement of this card
+				// (tune.Store.Card).
+				t.Logf("%-22s standing in %12.4g  measured %12.4g", "memory (unstated)", d.Bandwidth, m.Bandwidth)
+			}
+			names := [cost.NumClasses]string{"float", "special", "int", "index", "lanes", "group", "mem"}
+			for cl := range d.Rates {
+				most, delayLow := rateMost, delayLeast
+				if cost.Class(cl) == cost.ClassIndex {
+					most, delayLow = floorMost, 0
+				}
+				ratio(names[cl]+" a second", d.Rates[cl].Total, m.Rates[cl].Total, rateLeast, most)
+				ratio(names[cl]+" a thread", d.Rates[cl].Thread, m.Rates[cl].Thread, rateLeast, most)
+				ratio(names[cl]+" delay", d.Delay[cl], m.Delay[cl], delayLow, delayMost)
+			}
+			for l := range d.Caches {
+				if d.Caches[l].Bytes > 0 && m.Caches[l].Bytes > 0 {
+					ratio("cache "+string(rune('0'+l))+" bytes", float64(d.Caches[l].Bytes), float64(m.Caches[l].Bytes), 0.4, 1.0)
+				}
+			}
+		})
+	}
+}
+
+// hostProfile is this host's measured profile, for a device whose memory is
+// the host's; nil where the table holds no row of this CPU and so nothing
+// states the shared memory's rate.
+func hostProfile(t *testing.T) *cost.Device {
+	t.Helper()
+	name, err := HostName()
+	if err != nil {
+		return nil
+	}
+	p, ok := cost.Known(name, runtime.GOARCH)
+	if !ok {
+		t.Logf("no row of this host (%s): a unified device states no memory rate", name)
+		return nil
+	}
+	return &p.Device
+}

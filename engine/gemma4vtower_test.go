@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
 )
@@ -61,7 +62,7 @@ func openGemma4V(t *testing.T) (*model.Model, *gemma4vGolden) {
 func TestGemma4VisionTowerMatchesTransformers(t *testing.T) {
 	m, g := openGemma4V(t)
 	defer m.Close()
-	tg := m.Tower
+	tg := pixelGraphs(m)
 	s := testInstance(t, m, 64, WithKVF16(false))
 	defer s.Close()
 	img := rgbPicture(g.Image.RGB, g.Image.W, g.Image.H)
@@ -96,7 +97,7 @@ func TestGemma4VisionTowerMatchesTransformers(t *testing.T) {
 	}
 	t.Logf("a %dx%d picture resized to %v patches: every one of %d samples the processor's", g.Image.W, g.Image.H,
 		g.Image.Grid, len(px))
-	rows, err := s.EncodePicture(img)
+	rows, err := testEncodePicture(s, img)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,23 +115,23 @@ func TestGemma4VisionTowerMatchesTransformers(t *testing.T) {
 	}
 
 	// The violation: the row's quarter turned first.
-	runs := m.Container.Vision().Tower.Block.Rope.Runs
+	runs := segOf(m, jlm.ReadsPixels).Rope.Runs
 	swap := func() {
 		for i := range runs {
 			runs[i].Axis = 1 - runs[i].Axis
 		}
 	}
 	swap()
-	bad, err := m.BuildTowerGraphs()
+	bad, err := m.BuildRun(jlm.ReadsPixels, 0)
 	swap()
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.Tower = bad
+	pixelSeg(m).Graphs = bad
 	bs := testInstance(t, m, 64, WithKVF16(false))
-	brows, err := bs.EncodePicture(img)
+	brows, err := testEncodePicture(bs, img)
 	bs.Close()
-	m.Tower = tg
+	pixelSeg(m).Graphs = tg
 	if err != nil {
 		t.Fatal(err)
 	}

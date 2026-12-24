@@ -2,6 +2,7 @@ package composer
 
 import (
 	"fmt"
+	"iter"
 	"slices"
 	"testing"
 
@@ -18,9 +19,9 @@ func zerosReadAcrossLoops(k *Kernel) []string {
 	var open []int
 	madeIn := map[int]int{}
 	var bad []string
-	check := func(where string, args []*int) {
-		for _, a := range args {
-			if ml, made := madeIn[*a]; made && k.isZero(*a) && ml >= 0 && !slices.Contains(open, ml) {
+	check := func(where string, args iter.Seq[int]) {
+		for a := range args {
+			if ml, made := madeIn[a]; made && k.isZero(a) && ml >= 0 && !slices.Contains(open, ml) {
 				bad = append(bad, fmt.Sprintf("%s reads the zero made in loop %d, which is not open", where, ml))
 			}
 		}
@@ -33,7 +34,7 @@ func zerosReadAcrossLoops(k *Kernel) []string {
 			open = open[:len(open)-1]
 		case EntryNode:
 			nd := k.Nodes[e.I]
-			check(fmt.Sprintf("entry %d (node %d, %v)", p, e.I, nd.Op), k.Operands(&nd))
+			check(fmt.Sprintf("entry %d (node %d, %v)", p, e.I, nd.Op), k.Reads(&nd))
 			if k.isZero(e.I) {
 				ml := -1
 				if len(open) > 0 {
@@ -43,7 +44,7 @@ func zerosReadAcrossLoops(k *Kernel) []string {
 			}
 		case EntryStore:
 			s := k.Stores[e.I]
-			check(fmt.Sprintf("entry %d (store %d)", p, e.I), k.storeArgs(&s))
+			check(fmt.Sprintf("entry %d (store %d)", p, e.I), k.storeReads(&s))
 		}
 	}
 	return bad
@@ -65,18 +66,20 @@ func withOneZero(k *Kernel) (m *Kernel, ok bool) {
 	}
 	for _, z := range zeros[1:] {
 		for i := range m.Nodes {
-			for _, a := range m.Operands(&m.Nodes[i]) {
-				if *a == z {
-					*a = zeros[0]
+			m.mapOperands(&m.Nodes[i], func(x int) int {
+				if x == z {
+					return zeros[0]
 				}
-			}
+				return x
+			})
 		}
 		for i := range m.Stores {
-			for _, a := range m.storeArgs(&m.Stores[i]) {
-				if *a == z {
-					*a = zeros[0]
+			m.mapStore(&m.Stores[i], func(x int) int {
+				if x == z {
+					return zeros[0]
 				}
-			}
+				return x
+			})
 		}
 		m.Seq = slices.DeleteFunc(m.Seq, func(e Entry) bool { return e.Kind == EntryNode && e.I == z })
 	}
@@ -94,7 +97,7 @@ func TestAZeroIsMadeInEveryLoopThatReadsIt(t *testing.T) {
 func gateAZeroIsMadeInEveryLoopThatReadsIt(t *testing.T, cpuOn cpuArm) {
 	dev := Device{Kind: DeviceCPU, Slots: 1, Lanes: 8, ISA: uint64(cpuOn.tg.Features().ISA()), ExactDiv: true}
 	r := Default().WithoutInt8(DeviceCPU)
-	prof := r.Profiles[DeviceCPU]
+	prof := r.Profile(DeviceCPU)
 	prof.Off = map[string]bool{"inplace": true}
 	graphs := map[string]func(n int) *graph.Graph{
 		"where": func(n int) *graph.Graph {

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/model"
 )
 
@@ -54,10 +55,10 @@ func TestD1OmniDecidesOverItsVoice(t *testing.T) {
 		t.Fatalf("%d questions, the reference's %d", len(qs), len(gold.Questions))
 	}
 	for i, g := range gold.Questions {
-		if sp.ClipRows != g.Prefix {
-			t.Fatalf("%s: the clip takes %d rows, the reference's %d", g.ID, sp.ClipRows, g.Prefix)
+		if inRows(sp) != g.Prefix {
+			t.Fatalf("%s: the clip takes %d rows, the reference's %d", g.ID, inRows(sp), g.Prefix)
 		}
-		ids, marks, err := markedPrompt(d.mp, d.encodePlain, state, &qs[i], in.MaxSeq()-sp.ClipRows, 0, 1)
+		ids, marks, err := markedPrompt(d.mp, d.encodePlain, state, &qs[i], in.MaxSeq()-inRows(sp), inputCounts{jlm.ReadsSamples: 1})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -79,7 +80,7 @@ func TestD1OmniDecidesOverItsVoice(t *testing.T) {
 		lc.Answers[id] = a
 	}
 	worstL := checkDecisions(t, qs, ans, lc, 0.03)
-	t.Logf("a clip of %d rows: worst %.5f from the reference, %.5f from the GGUF oracle, %d prompt rows", sp.ClipRows, worst, worstL, d.InputTokens())
+	t.Logf("a clip of %d rows: worst %.5f from the reference, %.5f from the GGUF oracle, %d prompt rows", inRows(sp), worst, worstL, d.InputTokens())
 	deaf, err := d.Decide(state, qs, []model.Span{}...)
 	if err != nil {
 		t.Fatal(err)

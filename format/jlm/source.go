@@ -1,0 +1,278 @@
+package jlm
+
+import (
+	"fmt"
+	"sync/atomic"
+)
+
+// A card's frames over a model are its staging: the pages it reads before it
+// uploads them. Where the host's frames over the same file hold a page, the
+// card's frames copy it from them (SetSource) rather than read the file, so
+// a placement reads nothing the host has read. Its expert pages are read
+// every token a selection misses the card, so an expert page they read from
+// the file is handed to the host's frames while the host's budget has room
+// for it: the host then holds each expert page once, for every card
+// streaming it and for the host's own experts, under the one page budget,
+// and the card keeps only its staging. A block page the card holds whole is
+// not handed over: the card is where it lives. Nor is an expert page of
+// frames that keep their expert pages (KeepExperts): those frames are where
+// it lives, and a copy in the source would be a second one nothing reads.
+
+// sourceCore is what frames read an expert page through: the frames they
+// copy it from (SetSource), and what that has served and taken.
+type sourceCore struct {
+	source atomic.Pointer[Frames]
+	// sourced is the bytes copied out of the source rather than read from
+	// the file; adopted the bytes these frames took in from frames that read
+	// them (adopt).
+	sourced, adopted atomic.Int64
+	// pageSourced is the part of sourced that came through a page, the rest
+	// being the dense region (denseSpan). They answer different questions: a
+	// page belongs to one block and so to one card, while a dense entry is
+	// read by whoever binds it and dropped again (DropDense), so a model
+	// with a prediction head reads its head's dense entries once per reader.
+	pageSourced atomic.Int64
+	// keeps says these frames keep the expert pages they read (KeepExperts).
+	keeps atomic.Bool
+}
+
+// SetSource makes src the frames these copy a page from: frames over the
+// same file, of memory of their own. A page src holds is copied out of it
+// and never read from the file; an expert page these frames read from the
+// file is handed to src while src's budget has room for it without
+// evicting anything. nil reads the file alone.
+func (f *Frames) SetSource(src *Frames) error {
+	if src != nil && (src.file != f.file || src.frameCore == f.frameCore) {
+		return fmt.Errorf("jlm: a source of %s's frames must be other frames over the same file", f.file.Path)
+	}
+	f.source.Store(src)
+	return nil
+}
+
+// Source is the frames SetSource set, nil for none.
+func (f *Frames) Source() *Frames { return f.source.Load() }
+
+// Sourced is the bytes these frames copied from their source rather than
+// read from the file, and Adopted the bytes they took in from frames whose
+// source they are.
+func (f *Frames) Sourced() int64 { return f.sourced.Load() }
+func (f *Frames) Adopted() int64 { return f.adopted.Load() }
+
+// SourcedPages is the part of Sourced that came through a page rather than
+// the dense region.
+func (f *Frames) SourcedPages() int64 { return f.pageSourced.Load() }
+
+// Admit reads page b in when this view holds it already or has room for it
+// without evicting anything, and reports whether the page is here: a read
+// that fills spare room behind the caller, which may run beside readers
+// holding spans, since it takes no page from anyone.
+func (f *Frames) Admit(b int) (bool, error) {
+	if f == nil || b < 0 || b >= len(f.pages) {
+		return false, fmt.Errorf("jlm: block %d", b)
+	}
+	off, size := f.file.pageAt(b)
+	var rs [1]Range
+	rs[0] = Range{Off: off, N: size}
+	switch err := f.ensureRanges(b, rs[:], claimAdmit); {
+	case err == errNoRoom:
+		return false, nil
+	case err != nil:
+		return false, err
+	}
+	return true, nil
+}
+
+// runRanges is runs of page b as byte ranges of the file, in pl's scratch.
+func (f *Frames) runRanges(pl *ioPlan, base, psize uint64, runs []run) []Range {
+	cs := f.chunkSize()
+	pl.ranges = pl.ranges[:0]
+	for _, r := range runs {
+		lo, hi := uint64(r.lo)*cs, min(uint64(r.hi)*cs, psize)
+		pl.ranges = append(pl.ranges, Range{Off: base + lo, N: hi - lo})
+	}
+	return pl.ranges
+}
+
+// fromSource fills runs of page b, at base in the file, from src where src
+// holds every byte of them, and reports whether it did. The source's page
+// is pinned while it is copied, so its own budget cannot take it away
+// underneath.
+func (f *Frames) fromSource(src *Frames, b int, page []byte, base uint64, rs []Range) bool {
+	from := src.lend(b, rs)
+	if from == nil {
+		return false
+	}
+	defer src.unpin(b)
+	var n int64
+	for _, r := range rs {
+		lo, hi := r.Off-base, r.Off-base+r.N
+		copy(page[lo:hi], from[lo:hi])
+		n += int64(r.N)
+	}
+	f.sourced.Add(n)
+	f.pageSourced.Add(n)
+	return true
+}
+
+// live reports whether f is still one of its frames' views. Callers hold
+// f.mu.
+func (f *Frames) live() bool {
+	for _, v := range f.views {
+		if v == f {
+			return !f.closed
+		}
+	}
+	return false
+}
+
+// lend pins page b and returns it when every chunk of rs is filled, waiting
+// for any of them another caller is reading; nil, and nothing pinned, when
+// the page or a chunk of it is not here. The page counts as used now in
+// this view's order. Release with unpin.
+func (f *Frames) lend(b int, rs []Range) []byte {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.landed.L == nil {
+		f.landed.L = &f.mu
+	}
+	for {
+		if !f.live() || f.pages[b] == nil || f.filled == nil || f.filled[b] == nil {
+			return nil
+		}
+		have := f.filled[b]
+		base, _ := f.file.pageAt(b)
+		var busy []bool
+		if f.busy != nil && len(f.busy[b]) == len(have) {
+			busy = f.busy[b]
+		}
+		waits := false
+		for _, r := range rs {
+			lo, hi := f.chunkSpan(r, base, len(have))
+			for c := lo; c < hi; c++ {
+				switch {
+				case have[c]:
+				case busy != nil && busy[c]:
+					waits = true
+				default:
+					return nil
+				}
+			}
+		}
+		if !waits {
+			f.stamp(b)
+			f.hold(b)
+			if f.cache != nil {
+				var n uint64
+				for _, r := range rs {
+					n += r.N
+				}
+				f.cache.used(f.frameCore, b, n)
+			}
+			return f.pages[b]
+		}
+		gen := f.landedGen
+		for f.landedGen == gen && !f.closed {
+			f.landed.Wait()
+		}
+	}
+}
+
+// adopt takes in rs of page b, which other frames read into from (the
+// page, from its first byte): where this view has no frame for the page and
+// room for one without evicting anything, it gets one, and the chunks rs
+// covers whole are copied into it. Anything else leaves the view as it was.
+// pl is the caller's scratch.
+func (f *Frames) adopt(pl *ioPlan, b int, from []byte, rs []Range) {
+	dst, runs := f.placeAdopted(pl, b, rs)
+	if dst == nil {
+		return
+	}
+	_, psize := f.file.pageAt(b)
+	cs := f.chunkSize()
+	var n int64
+	for _, r := range runs {
+		lo, hi := uint64(r.lo)*cs, min(uint64(r.hi)*cs, psize)
+		copy(dst[lo:hi], from[lo:hi])
+		n += int64(hi - lo)
+	}
+	f.landAdopted(b, runs)
+	f.adopted.Add(n)
+}
+
+// placeAdopted is adopt's claim: page b's frame, placed and pinned, and the
+// runs of its chunks rs covers whole, marked as being read; a nil frame
+// where the view takes nothing. Like Admit's claim it evicts nothing.
+func (f *Frames) placeAdopted(pl *ioPlan, b int, rs []Range) ([]byte, []run) {
+	defer f.flushRecycled()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.live() || f.pages[b] != nil {
+		return nil, nil
+	}
+	base, psize := f.file.pageAt(b)
+	if f.isCache() {
+		if !f.cache.admits(f.frameCore, b, psize) {
+			return nil, nil
+		}
+	} else if !f.roomFor(psize) {
+		return nil, nil
+	}
+	nc := f.chunksFor(b)
+	cs := f.chunkSize()
+	runs := pl.adopt[:0]
+	for _, r := range rs {
+		if r.Off < base || r.Off+r.N > base+psize || r.N == 0 {
+			continue
+		}
+		lo := int((r.Off - base + cs - 1) / cs)
+		hi := int((r.Off + r.N - base) / cs)
+		if r.Off+r.N == base+psize {
+			hi = nc
+		}
+		if lo < hi {
+			runs = append(runs, run{lo, hi})
+		}
+	}
+	pl.adopt = runs
+	if len(runs) == 0 {
+		return nil, nil
+	}
+	if f.place(b, psize) != nil {
+		return nil, nil
+	}
+	busy := f.busyOf(b, nc)
+	for _, r := range runs {
+		for c := r.lo; c < r.hi; c++ {
+			busy[c] = true
+		}
+	}
+	f.hold(b)
+	return f.pages[b], runs
+}
+
+// landAdopted marks adopt's runs filled, wakes the callers that joined
+// them and unpins the page.
+func (f *Frames) landAdopted(b int, runs []run) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.clearBusy(b, runs)
+	if f.filled != nil && f.filled[b] != nil {
+		for _, r := range runs {
+			for c := r.lo; c < r.hi && c < len(f.filled[b]); c++ {
+				f.filled[b][c] = true
+			}
+		}
+	}
+	if f.landed.L == nil {
+		f.landed.L = &f.mu
+	}
+	f.landedGen++
+	f.landed.Broadcast()
+	f.drop(b)
+}
+
+// KeepExperts says whether these frames keep the expert pages they read --
+// a card's frames sized to hold every bank it streams out of them: an
+// expert page they read from the file stays theirs alone, not handed to
+// their source.
+func (f *Frames) KeepExperts(on bool) { f.keeps.Store(on) }

@@ -12,9 +12,14 @@ import (
 // TestASpeculatingRunVerifiesAtTheReservedStepWidth: a verification is a
 // ragged step of a few rows. With gpu.Config.StepRows at SpecRows the
 // device reserved that step's scratch at placement, so on a card the
-// placement filled every verification runs at the reserved width. The
-// violation is the same budget without the reservation: the narrow scratch is
-// refused after placement, and the rows run padded to the prompt width.
+// placement filled every verification runs at the reserved width. Without
+// the reservation, on a card its own placement filled, the verifications
+// still run on the device: the per-row logits give way at placement rather
+// than a step finding no room for them. Where the step runs a width of its
+// own, the violation is that budget without the reservation: the narrow
+// scratch is refused after placement, and the rows run padded to the prompt
+// width. Where the composer runs the step in the reserved prompt width, both
+// arms run there and there is no narrow scratch to refuse.
 func TestASpeculatingRunVerifiesAtTheReservedStepWidth(t *testing.T) {
 	m, openOpts := fitModel(t)
 	for _, spec := range stepDevices() {
@@ -81,6 +86,10 @@ func specStepFits(t *testing.T, m *model.Model, spec string, io ...Option) {
 	t.Logf("unreserved: %d ragged steps, %d rows of padding: %s", su.RowsSteps, su.RowsPadded, su.LastErr)
 	if su.RowsSteps == 0 {
 		t.Fatalf("without the reservation no verification ran on the device: %s", su.LastErr)
+	}
+	if sr.ReservedStep == sr.ReservedPrompt {
+		t.Logf("the step runs in the reserved prompt width of %d rows with or without the reservation", sr.ReservedPrompt)
+		return
 	}
 	if su.RowsPadded <= su.RowsSteps*(sr.ReservedStep-1) {
 		// A device whose step grain is narrower than the matrix

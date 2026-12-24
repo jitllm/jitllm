@@ -1,7 +1,6 @@
 package tok
 
 import (
-	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -28,10 +27,11 @@ const maxWordChars = 100
 type wpmState struct {
 	lower, strip bool
 	maxLen       int // the longest token, in BYTES: the match window
-	// special is every control token, longest first, so a literal "[SEP]" in
-	// the text is that token and not five characters where the caller parses
-	// specials, as the tokenizers library matches an added token in the text.
-	special []int32
+	// special is every control token, the longest at a position matched, so
+	// a literal "[SEP]" in the text is that token and not five characters where
+	// the caller parses specials, as the tokenizers library matches an added
+	// token in the text.
+	special *specials
 }
 
 func newWPM(vc *jlm.Vocab, v *Vocab) error {
@@ -41,15 +41,15 @@ func newWPM(vc *jlm.Vocab, v *Vocab) error {
 			w.lower, w.strip = op.CaseFold, !op.LetterMarks
 		}
 	}
+	w.special = newSpecials()
 	for i, t := range v.text {
 		if len(t) > w.maxLen {
 			w.maxLen = len(t)
 		}
-		if v.kind[i] == typeControl && t != "" {
-			w.special = append(w.special, int32(i))
+		if v.kind[i] == typeControl {
+			w.special.add(t, int32(i), false)
 		}
 	}
-	sort.SliceStable(w.special, func(a, b int) bool { return len(v.text[w.special[a]]) > len(v.text[w.special[b]]) })
 	v.wpm = w
 	return nil
 }
@@ -58,21 +58,14 @@ func newWPM(vc *jlm.Vocab, v *Vocab) error {
 // tokenizer.json states (BertProcessing).
 func (v *Vocab) encodeWPM(text string, addSpecial, control bool) []int32 {
 	out := make([]int32, 0, len(text)/4+2)
-	special := v.wpm.special
-	if !control {
-		special = nil
-	}
 	if addSpecial && v.AddBOS && v.BOS >= 0 {
 		out = append(out, v.BOS)
 	}
 	last := 0
 	for i := 0; i < len(text); {
-		hit := int32(-1)
-		for _, id := range special {
-			if strings.HasPrefix(text[i:], v.text[id]) {
-				hit = id
-				break
-			}
+		hit, n := int32(-1), 0
+		if control {
+			hit, n = v.wpm.special.match(text[i:], true)
 		}
 		if hit < 0 {
 			i++
@@ -80,7 +73,7 @@ func (v *Vocab) encodeWPM(text string, addSpecial, control bool) []int32 {
 		}
 		out = v.wordPieces(text[last:i], out)
 		out = append(out, hit)
-		i += len(v.text[hit])
+		i += n
 		last = i
 	}
 	out = v.wordPieces(text[last:], out)

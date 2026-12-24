@@ -39,7 +39,7 @@ func StateSelection(c *jlm.Config, predict uint32, stores func(r jlm.Role, li in
 	id := int32(c.IdxHeadDim)
 	s := &jlm.Selection{Blocks: make([]bool, n), Heads: c.IdxHeads, HeadDim: c.IdxHeadDim, KeyWidth: c.IdxHeadDim,
 		Groups: 1, Rank: jlm.RankBest, Block: 1, Keep: c.IdxTopK}
-	prog := func(nin uint16, ops ...jlm.TowerOp) *jlm.Program {
+	prog := func(nin uint16, ops ...jlm.StatedOp) *jlm.Program {
 		for i := range ops {
 			if ops[i].In == nil {
 				ops[i].In = []uint16{nin + uint16(i) - 1}
@@ -48,16 +48,16 @@ func StateSelection(c *jlm.Config, predict uint32, stores func(r jlm.Role, li in
 		return &jlm.Program{NIn: nin, Ops: ops, Out: nin + uint16(len(ops)) - 1}
 	}
 	on := func(v uint16) []uint16 { return []uint16{v} }
-	linear := func(r jlm.Role) jlm.TowerOp { return jlm.TowerOp{Code: jlm.TOpLinear, Bind: []jlm.Role{r}} }
-	rope := func(layout uint8) jlm.TowerOp { return jlm.TowerOp{Code: jlm.TOpRope, Span: id, Chain: layout} }
-	headNorm := func(r jlm.Role) jlm.TowerOp {
-		return jlm.TowerOp{Code: jlm.TOpRMSNorm, Bind: []jlm.Role{r}, Span: id, Eps: c.RMSEps}
+	linear := func(r jlm.Role) jlm.StatedOp { return jlm.StatedOp{Code: jlm.TOpLinear, Bind: []jlm.Role{r}} }
+	rope := func(layout uint8) jlm.StatedOp { return jlm.StatedOp{Code: jlm.TOpRope, Span: id, Chain: layout} }
+	headNorm := func(r jlm.Role) jlm.StatedOp {
+		return jlm.StatedOp{Code: jlm.TOpRMSNorm, Bind: []jlm.Role{r}, Span: id, Eps: c.RMSEps}
 	}
 	at := func(li uint32) bool { return stores(jlm.RoleIdxK, int32(li)) }
 	weight := func() *jlm.Program {
 		var e jlm.ExprBuilder
 		e.Fn(jlm.FnMul, jlm.Operand(0), jlm.Num(float32(1/math.Sqrt(float64(c.IdxHeadDim*c.IdxHeads)))))
-		return prog(1, linear(jlm.RoleIdxProj), jlm.TowerOp{Code: jlm.TOpStated, Width: int32(c.IdxHeads), Expr: &jlm.Expr{Terms: e.T}})
+		return prog(1, linear(jlm.RoleIdxProj), jlm.StatedOp{Code: jlm.TOpStated, Width: int32(c.IdxHeads), Expr: &jlm.Expr{Terms: e.T}})
 	}
 	switch {
 	case len(c.CompKinds) != 0:
@@ -69,24 +69,24 @@ func StateSelection(c *jlm.Config, predict uint32, stores func(r jlm.Role, li in
 		for li := range n {
 			s.Blocks[li] = int(li) < len(c.CompKinds) && c.CompKinds[li] == jlm.CompCSA
 		}
-		s.Query = prog(2, jlm.TowerOp{Code: jlm.TOpLinear, In: on(1), Bind: []jlm.Role{jlm.RoleIdxQB}}, rope(jlm.RopeAsBlock))
+		s.Query = prog(2, jlm.StatedOp{Code: jlm.TOpLinear, In: on(1), Bind: []jlm.Role{jlm.RoleIdxQB}}, rope(jlm.RopeAsBlock))
 		s.Weight, s.Relu = weight(), true
 	case c.SparseRatio != 0:
 		for li := range n {
 			s.Blocks[li] = at(li) && !(int(li) < len(c.LayerKinds) && c.LayerKinds[li].Recurrent())
 		}
-		s.Key = prog(1, jlm.TowerOp{Code: jlm.TOpLinear, In: on(0), Bind: []jlm.Role{jlm.RoleIdxK}})
+		s.Key = prog(1, jlm.StatedOp{Code: jlm.TOpLinear, In: on(0), Bind: []jlm.Role{jlm.RoleIdxK}})
 		s.KeyWidth = c.HeadDim
-		s.Query = prog(2, jlm.TowerOp{Code: jlm.TOpLinear, In: on(0), Bind: []jlm.Role{jlm.RoleIdxQ}},
+		s.Query = prog(2, jlm.StatedOp{Code: jlm.TOpLinear, In: on(0), Bind: []jlm.Role{jlm.RoleIdxQ}},
 			headNorm(jlm.RoleIdxQNorm), rope(jlm.RopeAsBlock))
 		s.Rank, s.Block, s.Keep = jlm.RankPooled, c.SparseRatio, c.IdxTopK/c.SparseRatio
 	case c.IdxBlock != 0:
 		for li := range n {
 			s.Blocks[li] = at(li) && li >= c.NDenseLead
 		}
-		s.Key = prog(1, jlm.TowerOp{Code: jlm.TOpLinear, In: on(0), Bind: []jlm.Role{jlm.RoleIdxK}},
-			jlm.TowerOp{Code: jlm.TOpRMSNorm, Bind: []jlm.Role{jlm.RoleIdxKNorm}, Eps: c.RMSEps}, rope(jlm.RopeAsBlock))
-		s.Query = prog(2, jlm.TowerOp{Code: jlm.TOpLinear, In: on(0), Bind: []jlm.Role{jlm.RoleIdxQ}},
+		s.Key = prog(1, jlm.StatedOp{Code: jlm.TOpLinear, In: on(0), Bind: []jlm.Role{jlm.RoleIdxK}},
+			jlm.StatedOp{Code: jlm.TOpRMSNorm, Bind: []jlm.Role{jlm.RoleIdxKNorm}, Eps: c.RMSEps}, rope(jlm.RopeAsBlock))
+		s.Query = prog(2, jlm.StatedOp{Code: jlm.TOpLinear, In: on(0), Bind: []jlm.Role{jlm.RoleIdxQ}},
 			headNorm(jlm.RoleIdxQNorm), rope(jlm.RopeAsBlock))
 		s.Groups, s.Block, s.Local = c.IdxHeads, c.IdxBlock, c.IdxLocal
 	case c.KVLoraRank != 0:
@@ -94,10 +94,10 @@ func StateSelection(c *jlm.Config, predict uint32, stores func(r jlm.Role, li in
 			s.Blocks[li] = at(li)
 		}
 		// The key's LayerNorm is nn.LayerNorm's default epsilon.
-		s.Key = prog(1, jlm.TowerOp{Code: jlm.TOpLinear, In: on(0), Bind: []jlm.Role{jlm.RoleIdxK}},
-			jlm.TowerOp{Code: jlm.TOpLayerNorm, Bind: []jlm.Role{jlm.RoleIdxKNorm, jlm.RoleIdxKNormB}, Eps: 1e-6},
+		s.Key = prog(1, jlm.StatedOp{Code: jlm.TOpLinear, In: on(0), Bind: []jlm.Role{jlm.RoleIdxK}},
+			jlm.StatedOp{Code: jlm.TOpLayerNorm, Bind: []jlm.Role{jlm.RoleIdxKNorm, jlm.RoleIdxKNormB}, Eps: 1e-6},
 			rope(jlm.RopeNeox))
-		s.Query = prog(2, jlm.TowerOp{Code: jlm.TOpLinear, In: on(1), Bind: []jlm.Role{jlm.RoleIdxQB}}, rope(jlm.RopeNeox))
+		s.Query = prog(2, jlm.StatedOp{Code: jlm.TOpLinear, In: on(1), Bind: []jlm.Role{jlm.RoleIdxQB}}, rope(jlm.RopeNeox))
 		s.Weight, s.Relu = weight(), true
 	default:
 		return nil

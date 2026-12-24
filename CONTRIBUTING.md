@@ -9,7 +9,7 @@ names it): many ideas there were already tried, with the measurement.
 
 ## Build
 
-Go 1.26 or newer, no C toolchain: there is no cgo anywhere, and CUDA, Vulkan
+Go 1.27 or newer, no C toolchain: there is no cgo anywhere, and CUDA, Vulkan
 and Metal are opened at run time. The repository holds five modules: the
 engine at the root, the daemon in `server/`, the desktop app in `ui/`, the
 terminal app in `tui/`, and `common/`, the logic the two front ends share:

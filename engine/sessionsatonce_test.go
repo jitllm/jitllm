@@ -609,10 +609,13 @@ func evictAtOnce(t *testing.T, m *model.Model, prompts [2][]int32, spec string, 
 	g := atOnceTier(t, spec, func(c *gpu.Config) {
 		c.KVPage = kvPage // the smallest page
 	}, extra...)
+	// The history goes home before a block moves: this gate is its
+	// eviction.
+	home := WithHistoryRoom(HistoryHome)
 	var alone [2]atOnceRun
 	var first [2]int32
 	for k := range prompts {
-		st, next := atOnceState(t, m, g, seq, prompts[k])
+		st, next := atOnceState(t, m, g, seq, prompts[k], home)
 		first[k] = next
 		if err := alone[k].decode(st, next, gen); err != nil {
 			t.Fatal(err)
@@ -643,7 +646,7 @@ func evictAtOnce(t *testing.T, m *model.Model, prompts [2][]int32, spec string, 
 	open := func() []*Instance {
 		sts := make([]*Instance, len(prompts))
 		for k := range prompts {
-			sts[k], _ = atOnceState(t, m, g, seq, prompts[k])
+			sts[k], _ = atOnceState(t, m, g, seq, prompts[k], home)
 		}
 		return sts
 	}

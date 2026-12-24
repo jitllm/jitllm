@@ -24,9 +24,12 @@ type Composer struct {
 	workers int
 	float   bool
 	launch  int
-	probed  bool
-	mu      sync.Mutex
-	err     error
+	// longCall is the work of a call that enters as a system call
+	// (composer.Device.LongCall).
+	longCall int64
+	probed   bool
+	mu       sync.Mutex
+	err      error
 	// placing counts the placement calls open (Place): a form is made
 	// inside one and nowhere else.
 	placing atomic.Int32
@@ -42,7 +45,31 @@ func (c *Composer) Place() func() {
 // workers workers, priced from its profile in store (tune.Store.Host);
 // float forms the float reference.
 func NewComposer(forms *Forms, t *cpu.Target, workers int, float bool, store *tune.Store) *Composer {
-	return &Composer{forms: forms, isa: t.ISA(), target: t, store: store, workers: workers, float: float}
+	return &Composer{forms: forms, isa: t.ISA(), target: t, store: store, workers: workers, float: float, longCall: LongCall}
+}
+
+// LongCall is the instructions a call issues (cost.CallIssued) at and past
+// which it enters its code as a system call (cpu.Code.CallLong): about 1.7
+// ms on a Xeon E5-2680 v4 core and 0.8 ms on an M4's. The entry itself is
+// 30 ns, but the runtime hands the P of a call past one sysmon tick (20 us)
+// to another thread when no P is idle, as in a pool as wide as GOMAXPROCS,
+// and that costs a 1B decode about 3 us a call: 6% when its 160 us
+// projections entered this way. Past this, a model's head calls enter as
+// system calls at no measured cost, and the projections' calls, hundreds
+// of microseconds, stay direct.
+const LongCall = 1 << 22
+
+// SetLongCall sets the work of a call that enters as a system call: 0 the
+// device's (LongCall), negative none, every call entered directly.
+func (c *Composer) SetLongCall(work int64) {
+	switch {
+	case work == 0:
+		c.longCall = LongCall
+	case work < 0:
+		c.longCall = 0
+	default:
+		c.longCall = work
+	}
 }
 
 // Target is the composer's description of a CPU of ISA isa and workers
@@ -70,6 +97,7 @@ func (c *Composer) Device() composer.Device {
 		c.probed = true
 	}
 	d.Launch = c.launch
+	d.LongCall = c.longCall
 	return d
 }
 
@@ -124,6 +152,9 @@ type Block struct {
 	// second half of a block cut in two (nn.BlockSpec.Cut), formed with its
 	// input and output buffers apart (Call.IO).
 	Cut int
+	// CutReads is the streams of a cut block's graph that it reads past the
+	// first (cutReads).
+	CutReads uint64
 	// SideOff is where the block's slice of the rows' per-layer inputs
 	// starts in each row: the call binds the side input there, so blocks
 	// that differ by their slice alone share a form.
@@ -132,8 +163,10 @@ type Block struct {
 	// Err is what broke the block's statement, where that is why
 	// (nn.BlockSpec.Err).
 	Err error
-	// RowsWhy is why the rows' form is not served, where it is not.
+	// RowsWhy is why the rows' form is not served, where it is not, and
+	// RowsErr the composer's error behind it.
 	RowsWhy nn.Decline
+	RowsErr error
 	// Bidir says the block attends bidirectionally inside a prompt's runs,
 	// Windowed that its rows read the windows the call was handed
 	// (nn.BlockSpec.Windowed).

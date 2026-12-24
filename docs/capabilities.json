@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "container": {
-    "version": 34,
+    "version": 39,
     "note": "the engine reads only .jlm containers of exactly this version; anything else is converted with `jitllm convert`"
   },
   "input_formats": [
@@ -167,6 +167,10 @@
     {
       "name": "gpt-oss",
       "graph": "mixtral"
+    },
+    {
+      "name": "gptneox",
+      "graph": "gptneox"
     },
     {
       "name": "granite",
@@ -407,6 +411,10 @@
       "graph": "gptneox"
     },
     {
+      "name": "Gemma4ForCausalLM",
+      "graph": "prepost_qkvnorm"
+    },
+    {
       "name": "GemmaForCausalLM",
       "graph": "gemma"
     },
@@ -480,7 +488,7 @@
     },
     {
       "name": "Olmo3ForCausalLM",
-      "graph": "olmo3"
+      "graph": "olmo2"
     },
     {
       "name": "OlmoForCausalLM",
@@ -846,7 +854,7 @@
           {
             "name": "logit_bias",
             "type": "object",
-            "note": "token id to a bias in [-100, 100], added before the penalties; the generate decodes alone"
+            "note": "token id to a bias in [-100, 100], added before the penalties; the generate is a row of the step loop like any other"
           },
           {
             "name": "tools",
@@ -1011,7 +1019,7 @@
           {
             "name": "logit_bias",
             "type": "object",
-            "note": "token id to a bias in [-100, 100], added before the penalties; the generate decodes alone"
+            "note": "token id to a bias in [-100, 100], added before the penalties; the generate is a row of the step loop like any other"
           },
           {
             "name": "jitllm_session",
@@ -2069,6 +2077,7 @@
           "TuneSeam",
           "GetResidency",
           "SetPageBudget",
+          "SetHostPageCache",
           "PlaceModel",
           "DetachModel",
           "SetModelKeep",

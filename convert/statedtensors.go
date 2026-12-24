@@ -107,7 +107,7 @@ func keyValue(f *meta.File, k string, block, blocks int) (float32, error) {
 // tensors, named past prefix and N, and the keys it names, every block's
 // result after s's tensors; a gathered tensor is not stored, and a tensor of
 // no role (gatherReads) no gather read is refused.
-func statedGathers(c *Config, s *jlm.Source, f *meta.File, prefix string) error {
+func statedGathers(c *Config, s *source, f *meta.File, prefix string) error {
 	if c == nil || c.Stated == nil || len(c.Stated.gathers) == 0 {
 		return nil
 	}
@@ -191,7 +191,7 @@ func statedGathers(c *Config, s *jlm.Source, f *meta.File, prefix string) error 
 // block's joins are laid out after every other tensor, by block and role. A
 // tensor stated whole to a joined role and none of its sources is that join
 // already stacked, laid out as the join would be.
-func statedTensors(c *Config, s *jlm.Source, env exprEnv) error {
+func statedTensors(c *Config, s *source, env exprEnv) error {
 	if c == nil || c.Stated == nil {
 		return nil
 	}

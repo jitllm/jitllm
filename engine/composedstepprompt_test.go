@@ -95,7 +95,7 @@ func composedPrompt(t *testing.T, m *model.Model, ids []int32, parts nn.Parts, i
 
 // matrixTileCount is the GPU profile's matrix tiles, its own among them.
 func matrixTileCount() int {
-	for _, p := range composer.Default().Profiles[composer.DeviceGPU].Passes {
+	for _, p := range composer.Default().Profile(composer.DeviceGPU).Passes {
 		if mx, ok := p.(composer.Matrix); ok {
 			return 1 + len(mx.Tiles)
 		}

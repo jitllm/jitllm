@@ -764,7 +764,7 @@ func (r *Remote) generate(req session.ChatRequest) {
 	}
 	defer stream.Close()
 
-	var text strings.Builder
+	rep := newReplyText(preOpened)
 	var fin *v1.GenerateFinished
 	var openedOnce, foldedOnce bool
 	n := 0
@@ -781,9 +781,9 @@ func (r *Remote) generate(req session.ChatRequest) {
 		case *v1.GenerateResponse_Finished:
 			fin = ev.Finished
 		case *v1.GenerateResponse_Token:
-			text.WriteString(ev.Token.GetText())
+			rep.add(ev.Token.GetText())
 			n++
-			partialThink, partial := splitThinking(holdPartialTag(display(text.String())), preOpened)
+			partialThink, partial := rep.think.String(), rep.answer.String()
 			live := float64(n) / time.Since(t1).Seconds()
 			openNow := !openedOnce && partialThink != "" && partial == ""
 			foldNow := !foldedOnce && partial != ""
@@ -823,7 +823,7 @@ func (r *Remote) generate(req session.ChatRequest) {
 	rate := fin.GetDecodeTokensPerSecond()
 	perTok := float64(fin.GetBytesPerToken())
 	gbs := rate * perTok / (1 << 30)
-	think, answer := splitThinking(display(text.String()), preOpened)
+	think, answer := splitThinking(display(rep.raw.String()), preOpened)
 	name, colour := short(r.active), 0
 	for i, m := range r.st.Models.Get() {
 		if m.Path == r.active {

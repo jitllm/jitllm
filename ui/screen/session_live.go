@@ -1,97 +1,14 @@
 package screen
 
 import (
-	"github.com/gogpu/ui/a11y"
 	"github.com/gogpu/ui/event"
 	"github.com/gogpu/ui/geometry"
-	"github.com/gogpu/ui/primitives"
 	"github.com/gogpu/ui/state"
 	"github.com/gogpu/ui/widget"
 )
 
 // Widgets a streaming view needs that gogpu/ui does not ship. They live here
 // rather than in widgets/ until a second consumer exists.
-
-// ---------------------------------------------------------------------------
-
-// LiveText is a text widget bound to a string signal that re-measures when
-// the string changes. primitives.Text.ContentSignal binds with the paint-only
-// state.BindToScheduler, and widget.LayoutChild caches the measured size, so a
-// bound Text repaints inside the bounds it had when empty and clips every
-// token after the first. LiveText binds with state.BindToSchedulerLayout on a
-// widget that has a cached layout, so the invalidation reaches the root and a
-// real layout pass runs.
-type LiveText struct {
-	widget.WidgetBase
-
-	sig   state.ReadonlySignal[string]
-	child *primitives.TextWidget
-}
-
-// NewLiveText wraps a text widget already bound to sig. Build the child with
-// primitives.Text("").ContentSignal(sig); the signal is passed twice because
-// the wrapper invalidates layout on it and the child reads it.
-func NewLiveText(sig state.ReadonlySignal[string], child *primitives.TextWidget) *LiveText {
-	var _ widget.Lifecycle = (*LiveText)(nil)
-	w := &LiveText{sig: sig, child: child}
-	w.SetVisible(true)
-	w.SetEnabled(true)
-	if child != nil {
-		child.SetParent(w)
-	}
-	return w
-}
-
-// Layout measures the child through the layout cache and adopts its size.
-func (w *LiveText) Layout(ctx widget.Context, c geometry.Constraints) geometry.Size {
-	if w.child == nil {
-		return geometry.Size{}
-	}
-	size := widget.LayoutChild(w.child, ctx, c)
-	w.child.SetBounds(geometry.FromPointSize(geometry.Point{}, size))
-	w.SetBounds(geometry.FromPointSize(w.Position(), size))
-	return size
-}
-
-// Draw delegates to the child at this widget's origin.
-func (w *LiveText) Draw(ctx widget.Context, canvas widget.Canvas) {
-	if !w.IsVisible() || w.child == nil {
-		return
-	}
-	b := w.Bounds()
-	canvas.PushTransform(b.Min)
-	widget.StampScreenOrigin(w.child, canvas)
-	w.child.Draw(ctx, canvas)
-	canvas.PopTransform()
-}
-
-// Event ignores input; a readout takes none.
-func (w *LiveText) Event(_ widget.Context, _ event.Event) bool { return false }
-
-// Children returns the wrapped text.
-func (w *LiveText) Children() []widget.Widget {
-	if w.child == nil {
-		return nil
-	}
-	return []widget.Widget{w.child}
-}
-
-// Mount binds the signal so a change invalidates the layout and not only the
-// paint; see the type comment.
-func (w *LiveText) Mount(ctx widget.Context) {
-	if sched := ctx.Scheduler(); sched != nil {
-		w.AddBinding(state.BindToSchedulerLayout(w.sig, w, sched))
-	}
-}
-
-// Unmount must exist: widget.MountTree calls Mount only on a full Lifecycle.
-func (w *LiveText) Unmount() {}
-
-// AccessibilityRole reports the wrapper as plain text.
-func (w *LiveText) AccessibilityRole() a11y.Role { return a11y.RoleStaticText }
-
-// AccessibilityLabel returns the live string.
-func (w *LiveText) AccessibilityLabel() string { return w.sig.Get() }
 
 // ---------------------------------------------------------------------------
 // TailBox

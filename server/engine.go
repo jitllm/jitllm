@@ -62,13 +62,15 @@ type Config struct {
 	// the engine's own relocation leave it.
 	NoOrchestrate bool
 
-	// TurnLeases shares a card among the models loaded on it alone a turn at
-	// a time (engine.Turns): n > 0 leases n tokens and hands a lease back
-	// between tokens when another model's request nears its deadline, -1
-	// leases a whole phase (request-level sharing). The turn moves the
-	// models' instances onto the card and off it to the CPU where it does
-	// not hold them all; the orchestrator leaves such a model to its turns.
-	// 0, the default, takes no turns.
+	// TurnLeases shares a load's cards among the models loaded on the same
+	// cards a turn at a time (engine.Turns): n > 0 leases n tokens and hands
+	// a lease back between tokens when another model's request nears its
+	// deadline, -1 leases a whole phase (request-level sharing). The turn
+	// moves the models' instances onto those cards and off them to the CPU
+	// where they do not hold them all; the orchestrator leaves such a model
+	// to its turns. 0, the default, takes no turns. A load naming several
+	// cards takes turns across all of them, and one naming none takes them
+	// on whatever the tier opened.
 	TurnLeases int
 	// TurnTTFT and TurnTBT are the deadlines a waiting request's urgency is
 	// measured by: its first token and each next one. Zero takes 10 s and
@@ -144,9 +146,20 @@ type Config struct {
 	// false f32, nil the engine's own per-host choice (engine.WithKVF16).
 	KVF16 *bool
 
+	// NoHistoryRoom keeps every model's blocks on its card when another
+	// model's history there cannot grow: that history's own blocks go to the
+	// CPU instead (engine.SetRelocate). By default the orchestrator moves an
+	// idle model off the card first (historyRoom).
+	NoHistoryRoom bool
+
 	// NoReoffer keeps the blocks a card declined for room at a load on the
 	// CPU once room comes back, on every load (engine.WithReoffer).
 	NoReoffer bool
+
+	// Outgrow is what makes room for a history that outgrows its card once
+	// no other model gives way: blocks to the CPU, history to host memory,
+	// or the faster of the two, measured (engine.WithHistoryRoom).
+	Outgrow engine.HistoryRoom
 
 	// KeepFree is the memory every load leaves free on each device and on
 	// the host (gpu.WithKeepFree, engine.WithKeepFree): budgets are planned
@@ -154,6 +167,12 @@ type Config struct {
 	// floor moves blocks off that device and pages the host's frames out,
 	// back when the memory returns. jitllmd's -keep-free.
 	KeepFree gpu.KeepFree
+
+	// HostPageCache is the size of the process's host page cache, shared by
+	// every model the engine loads (engine.NewPageCache): nil is auto, the
+	// room the host's budget leaves. jitllmd's -host-page-cache; resized at
+	// run time by SetHostPageCache.
+	HostPageCache *sched.Mem
 
 	// PromptStore is where a session created with PromptCache keeps its
 	// prompt prefixes; nil refuses such a session. jitllmd's -kv-cache is a
@@ -279,7 +298,8 @@ type Engine struct {
 
 	mu     sync.RWMutex
 	models map[string]*LoadedModel
-	// turns is each card's turns (Config.TurnLeases), by device name.
+	// turns is each device SET's turns (Config.TurnLeases), by the devices'
+	// identities (turnKey), so two loads over the same cards share one set.
 	turns    map[string]*engine.Turns
 	sessions map[string]*Session
 
@@ -315,6 +335,9 @@ type Engine struct {
 	// floor the host's floor every model's instance keeps with the others.
 	pools *gpu.PoolRegistry
 	floor *engine.PageFloor
+	// cache is the process's host page cache, every model's instances
+	// paging through it.
+	cache *engine.PageCache
 
 	// devices is the hardware probe, taken once. See devices.go for why it is
 	// not re-taken on every list.
@@ -351,10 +374,15 @@ func New(cfg Config) *Engine {
 		_, total := sched.HostFree()
 		hostBudget = cfg.HostBudget.Of(total)
 	}
+	cacheSize := sched.Auto()
+	if cfg.HostPageCache != nil {
+		cacheSize = *cfg.HostPageCache
+	}
 	return &Engine{
 		hostBudget: hostBudget,
 		pools:      gpu.NewPoolRegistry(),
 		floor:      engine.NewPageFloor(),
+		cache:      engine.NewPageCache(cacheSize),
 		crews:      sched.NewCrews(),
 		vk:         vk,
 		cfg:        cfg,
@@ -424,8 +452,8 @@ type LoadedModel struct {
 	// placement the load states, served to every session by pool.
 	inst *engine.Instance
 	pool *engine.Pool
-	// turns is the card the model takes turns on with the other models
-	// loaded on it alone (Config.TurnLeases), nil when it takes none.
+	// turns is the cards the model takes turns on with the other models
+	// loaded on the same cards (Config.TurnLeases), nil when it takes none.
 	turns *engine.Turns
 	// decode is the instances the model's decode groups step on beside inst
 	// (makeDecodeInstances), guarded by decodeMu: of inst's placement, so
@@ -462,11 +490,15 @@ type LoadedModel struct {
 	// callerPlaced is a model whose placement the load named (orchestrate.go).
 	callerPlaced bool
 	// cpuListed is a load whose devices list the CPU (engine.WithCPU): the
-	// orchestrator moves its blocks there to make room only then.
+	// orchestrator moves its blocks there to make room only then, and to
+	// another of its cards before that (demoteDests).
 	cpuListed bool
 	// keep is a model the orchestrator never demotes to make room for
 	// another (Engine.SetKeep), its sessions and its idle instance alike.
 	keep atomic.Bool
+	// gaveWay is the model whose history this one's blocks left a card for
+	// (historyRoom), until this one generates with that one not generating.
+	gaveWay atomic.Pointer[LoadedModel]
 	// noDevice is why a load that let the server choose its devices opened
 	// none, every block running on the CPU device; empty when it opened one.
 	noDevice string
@@ -581,6 +613,21 @@ func (lm *LoadedModel) devIDs() []string {
 	lm.devMu.RLock()
 	defer lm.devMu.RUnlock()
 	return lm.deviceIDs
+}
+
+// cards is the devices this model's tier opened, by the ids a move may name
+// (tierNames) -- what a block of its may be relocated to. The CPU device is
+// not one of them: cpuListed says whether the load named it.
+func (lm *LoadedModel) cards() []string {
+	lm.devMu.RLock()
+	defer lm.devMu.RUnlock()
+	out := make([]string, 0, len(lm.hwIDs))
+	for _, id := range lm.hwIDs {
+		if id != CPUGateID {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // holds is true when the tier has the device id named: by the id it opened
@@ -845,7 +892,7 @@ func (e *Engine) LoadModel(o LoadOptions) (*LoadedModel, error) {
 	}
 	mo := []model.Option{model.WithPreload(preloadDepth), model.WithGCPlan(e.cfg.GC)}
 	opts := []engine.Option{engine.WithPageBudget(sched.Bytes(hostBudget)), engine.WithDevices(devs...), engine.WithPool(cpu.WithSched(sched.WithCrews(e.crews))),
-		engine.WithTuneStore(e.cfg.TuneStore)}
+		engine.WithTuneStore(e.cfg.TuneStore), engine.WithPageCache(e.cache), engine.WithHistoryRoom(e.cfg.Outgrow)}
 	kv := cmp.Or(o.KVF16, e.cfg.KVF16)
 	if kv != nil {
 		opts = append(opts, engine.WithKVF16(*kv))
@@ -918,6 +965,7 @@ func (e *Engine) LoadModel(o LoadOptions) (*LoadedModel, error) {
 		callerPlaced: o.MaxDeviceBlocks >= 0 || len(o.DeviceIDs) == 1 && o.DeviceIDs[0] == "cpu",
 	}
 	lm.keep.Store(o.Keep)
+	lm.io = append(lm.io, engine.WithRoomMaker(func() bool { return e.historyRoom(lm) }))
 	{
 		if err := e.makeInstance(lm); err != nil {
 			lm.closeModel()
@@ -925,8 +973,12 @@ func (e *Engine) LoadModel(o LoadOptions) (*LoadedModel, error) {
 			return nil, err
 		}
 	}
-	if card := turnCard(devIDs); e.cfg.TurnLeases != 0 && card != "" {
-		lm.turns = e.turnsOn(card)
+	// Token-level sharing covers every card the load named, not one
+	// (server/turns.go): a model that does not fit one card takes its turn
+	// across the cards it needs. A load that opened no device takes no
+	// turns -- there is nothing to share.
+	if e.cfg.TurnLeases != 0 && g != nil && len(g.Hardware()) > 0 {
+		lm.turns = e.turnsOn(g.Hardware())
 		lm.pool.TakeTurns(lm.turns)
 	}
 	if e.cfg.MaxBatchRows != 1 {
@@ -1161,8 +1213,9 @@ func (e *Engine) openTier(ids []string, sessions int, tierConfig func(*gpu.Confi
 }
 
 // DefaultDevices is the placement a load takes when the caller names none:
-// auto, the one device the tier measures fastest (gpu.ParseDevices) with the
-// CPU beside it, as many blocks as fit, and the host alone when the machine
+// auto, the device the tier measures fastest and the other cards of its
+// backend (gpu.ParseDevices) with the CPU beside them, a model on the fewest
+// cards that hold it, and the host alone when the machine
 // has no device, saying why (LoadPlacement.NoDevice). Every device is "all".
 // The host alone is asked for by name, as ["cpu"].
 func DefaultDevices(ids []string) []string {
@@ -1318,8 +1371,12 @@ func (e *Engine) Close() {
 		lm.closeModel()
 		lm.closeTiers()
 	}
+	e.cache.Close()
 	e.vk.Close()
 }
+
+// HostPageCache is the process's host page cache.
+func (e *Engine) HostPageCache() *engine.PageCache { return e.cache }
 
 func (lm *LoadedModel) closeLoop() {
 	if lm.loop != nil {
@@ -1359,7 +1416,8 @@ type Session struct {
 	// that asks for none (sessionSampler), nil where it has one.
 	undrawn error
 	created time.Time
-	// cached is a session with a prompt store: it prefills through it, alone.
+	// cached is a session with a prompt store of its own: a generate that
+	// starts its sequence restores from it and seals into it.
 	cached bool
 	// storeOn says the instance is attached to the model's memory cache for the
 	// generate in hand (attachStore). Guarded by mu.
@@ -1448,8 +1506,7 @@ type SessionOptions struct {
 	Sampling *engine.Sampler
 	// KVStore keeps the session's prompt prefixes, so a prompt that starts as
 	// an earlier one did resumes from its cached keys and values; CacheKey
-	// names what may be shared (engine.Instance.SetCacheKey). A session with a
-	// store prefills alone rather than as a row of the step loop.
+	// names what may be shared (engine.Instance.SetCacheKey).
 	KVStore  engine.KVStore
 	CacheKey string
 
@@ -1927,8 +1984,9 @@ type GenerateOptions struct {
 	// Grammar constrains the output to a grammar's text (grammar.Parse, the
 	// compiled JSON Schema or a compatibility endpoint's grammar): every
 	// sampled token keeps it inside the grammar, and the reply ends where the
-	// grammar does. A constrained generate decodes alone, plainly: not as a
-	// row of the step loop, and not speculatively.
+	// grammar does. A constrained generate is a row of the step loop like any
+	// other, its mask taken on the logits its step reads back, and does not
+	// decode speculatively.
 	Grammar string
 	// maskSkip, set by a gate, leaves the grammar's mask off at that step
 	// (counting from 1) and the output free after it: the break the
@@ -2502,9 +2560,10 @@ func (e *Engine) Generate(ctx context.Context, o GenerateOptions, emit func(Even
 		}
 	}
 
-	if lp := e.joins(s); lp != nil && !spans && !s.cached && !speculate && con == nil && !(o.Echo && o.Logprobs) &&
-		o.from == 0 {
-		return e.generateBatched(ctx, lp, s, o, ids, held, ephemeral, store, emit)
+	if lp := e.joins(s); lp != nil && !speculate {
+		// A session with a prompt store of its own restores from it as the
+		// model's memory cache does, and seals into it the same way.
+		return e.generateBatched(ctx, lp, s, o, ids, tail, held, ephemeral, store || (s.cached && !o.Continue && !(o.Echo && o.Logprobs)), con, emit)
 	}
 
 	// ---- recorded as running on its devices; nothing waits here.

@@ -18,7 +18,7 @@ import (
 func TestKimiVLTowerMatchesTransformers(t *testing.T) {
 	m, g, openOpts := openQVLTower(t, "synth-kimivl")
 	defer m.Close()
-	tg := m.Tower
+	tg := pixelGraphs(m)
 	if tg == nil || tg.GridDiv != 0 || tg.Geometry.Bounds.Unit != int32(2*tg.Patch) || len(tg.Classes) < 2 {
 		t.Fatalf("the tower is %+v: want rows that advance as text and a picture under a patch limit, padded to 2x2 windows", tg)
 	}
@@ -55,7 +55,7 @@ func TestKimiVLTowerMatchesTransformers(t *testing.T) {
 	tg.Geometry = stated
 
 	img := rgbPicture(g.Image.RGB, g.Image.W, g.Image.H)
-	rows, err := s.EncodePicture(img)
+	rows, err := testEncodePicture(s, img)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,28 +65,28 @@ func TestKimiVLTowerMatchesTransformers(t *testing.T) {
 	nmse, worst := nmseOf(rows, g.Image.EmbdA8)
 	f32, _ := nmseOf(rows, g.Image.Embd)
 	t.Logf("the tower's %d rows: NMSE %.3e, max|d| %.3g at the engine's arithmetic (%.3e against the f32 tower)",
-		len(rows)/int(m.Container.Vision().ProjDim), nmse, worst, f32)
+		len(rows)/int(outOf(m, jlm.ReadsPixels)), nmse, worst, f32)
 	if !(nmse < 2e-3) {
 		t.Fatalf("the tower's rows are NMSE %.3e from the reference's (bound 2e-3)", nmse)
 	}
 	clean := append([]float32(nil), rows...)
 	// The violation: each column pair turned by the row and each row pair by
 	// the column.
-	rec := m.Container.Vision().Tower
-	runs := append(rec.Block.Rope.Runs[:0:0], rec.Block.Rope.Runs...)
-	for i := range rec.Block.Rope.Runs {
-		rec.Block.Rope.Runs[i].Axis = 1 - rec.Block.Rope.Runs[i].Axis
+	rec := segOf(m, jlm.ReadsPixels)
+	runs := append(rec.Rope.Runs[:0:0], rec.Rope.Runs...)
+	for i := range rec.Rope.Runs {
+		rec.Rope.Runs[i].Axis = 1 - rec.Rope.Runs[i].Axis
 	}
-	swapped, err := m.BuildTowerGraphs()
-	copy(rec.Block.Rope.Runs, runs)
+	swapped, err := m.BuildRun(jlm.ReadsPixels, 0)
+	copy(rec.Rope.Runs, runs)
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.Tower = swapped
+	pixelSeg(m).Graphs = swapped
 	rs := testInstance(t, m, 64, openOpts...)
-	bad, err := rs.EncodePicture(img)
+	bad, err := testEncodePicture(rs, img)
 	rs.Close()
-	m.Tower = tg
+	pixelSeg(m).Graphs = tg
 	if err != nil {
 		t.Fatal(err)
 	}

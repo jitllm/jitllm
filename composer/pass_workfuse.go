@@ -52,7 +52,7 @@ func (w WorkFuse) fuse(ms []*Kernel, d Device) *Kernel {
 	g := w.Work.geometry(h, d)
 	pa := partAxis(ms[0])
 	k := &Kernel{Name: "stage", Kind: PrimReduce, Work: true, Group: g.warps * d.Lanes, Heads: &h, Part: ms[0].Part, Of: ms[0].Of,
-		Space: []int{ms[0].Space[0], ms[0].Space[1], ms[0].Space[pa]}, Capacity: ms[0].Capacity, Running: ms[0].Running}
+		Space: []int{ms[0].Space[0], ms[0].Space[1], ms[0].Space[pa]}, Capacity: ms[0].Capacity, Running: ms[0].Running, Parts: ms[0].Parts}
 	outer := []int{k.add(Node{Op: OpCoord, A: 0, Type: ir.U32}), k.add(Node{Op: OpCoord, A: 1, Type: ir.U32}),
 		k.add(Node{Op: OpCoord, A: 2, Type: ir.U32})}
 	written := map[Operand]bool{}
@@ -124,9 +124,7 @@ func (w WorkFuse) phase(k, m *Kernel, outer []int) {
 			nd.Buf = k.bufLike(m.Bufs[nd.Buf])
 		}
 		nodeOf[i] = k.add(Node{})
-		for _, a := range k.Operands(&nd) {
-			*a = walk(*a)
-		}
+		k.mapOperands(&nd, walk)
 		k.Nodes[nodeOf[i]] = nd
 		return nodeOf[i]
 	}
@@ -165,6 +163,9 @@ func (w WorkFuse) phase(k, m *Kernel, outer []int) {
 			}
 		}
 		k.Stores = append(k.Stores, ns)
+	}
+	if p := m.Positions; p != nil && p.Parts > 0 && k.Running != nil && k.LiveParts == 0 {
+		k.LiveParts = walk(p.Parts-1) + 1
 	}
 	if p := m.Positions; p != nil && p.Span > 0 {
 		l := -1

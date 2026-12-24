@@ -30,20 +30,21 @@ func kimodoDir(t *testing.T) string {
 // template.
 func TestKimodoStatesItsMotion(t *testing.T) {
 	dir := kimodoDir(t)
-	s := &jlm.Source{Vision: &jlm.Vision{NLayer: 3}, Vocab: &jlm.Vocab{Templates: []jlm.ChatTemplate{{Body: "chat"}}}}
-	if err := attachMotion(s, dir, nil); err != nil {
+	s := newSource(&jlm.Source{Vocab: &jlm.Vocab{Templates: []jlm.ChatTemplate{{Body: "chat"}}}})
+	s.front = &vision{NLayer: 3}
+	if err := attachMotion(s, dir, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if b, ok := s.Vocab.Template(jlm.MotionTemplate); !ok || b == "" || len(s.Vocab.Templates) != 2 || s.Vocab.Templates[0].Name != "default" {
+	if b, ok := s.Vocab.Template(jlm.StepPromptTemplate); !ok || b == "" || len(s.Vocab.Templates) != 2 || s.Vocab.Templates[0].Name != "default" {
 		t.Fatalf("the prompt template is not stated beside the chat template: %+v", s.Vocab.Templates)
 	}
-	m := s.Vision.Motion
-	if m == nil || m.NLayer != 16 || m.NEmbd != 1024 || m.Dim != 369 || m.Joints != 30 || m.MaxFrames != 300 ||
+	m := s.front.Motion
+	if m == nil || m.NLayer != 16 || m.NEmbd != 1024 || m.Dim != 369 || m.RowParts != 30 || m.MaxFrames != 300 ||
 		m.Steps != 1000 || m.DefaultSteps != 100 || m.TextWidth != 4096 || m.TextRows != 50 || m.CFG != [2]float32{2, 2} ||
 		m.Windows != 3 || m.FreeWindows != 2 {
 		t.Fatalf("the motion record is %+v", m)
 	}
-	ch := m.Tower.Chain
+	ch := m.Statement.Chain
 	rows := int32(3 * (50 + 2 + 300))
 	for i, cb := range ch {
 		w := int32(2 * 1024)
@@ -54,9 +55,8 @@ func TestKimodoStatesItsMotion(t *testing.T) {
 			t.Fatalf("block %d reads %d rows of %d, want %d of %d", i, cb.Rows, cb.Width, rows, w)
 		}
 	}
-	if m.Tower.Entry.NIn != 0 || m.Readout.NIn != 0 || len(m.Readout.Ops) == 0 || m.Tower.Head.NIn != 1 {
-		t.Fatalf("entry of %d inputs, readout of %d inputs and %d ops, head of %d",
-			m.Tower.Entry.NIn, m.Readout.NIn, len(m.Readout.Ops), m.Tower.Head.NIn)
+	if m.Graphs.Entry() == "" || m.Graphs.Readout() == "" || m.Graphs.Head() == "" {
+		t.Fatal("the denoiser states no graph for its entry, its readout or its head")
 	}
 	at := map[jlm.Role]map[int32][]uint64{}
 	for _, e := range s.Tensors {
@@ -113,14 +113,14 @@ func TestKimodoRefusesWhatItDoesNotState(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(tmp, "config.yaml"), []byte(bad), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	err = attachMotion(&jlm.Source{Vocab: &jlm.Vocab{}}, tmp, nil)
+	err = attachMotion(newSource(&jlm.Source{Vocab: &jlm.Vocab{}}), tmp, nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "separated") {
 		t.Fatalf("a config of regular guidance: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(tmp, "config.yaml"), cfg, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := attachMotion(&jlm.Source{Vocab: &jlm.Vocab{}}, tmp, nil); err != nil {
+	if err := attachMotion(newSource(&jlm.Source{Vocab: &jlm.Vocab{}}), tmp, nil, nil); err != nil {
 		t.Fatalf("the restored config: %v", err)
 	}
 }

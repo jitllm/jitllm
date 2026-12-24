@@ -107,9 +107,10 @@ func (g *devTier) ownErr(sid uint64) string {
 	return ds.ownErr()
 }
 
-// noteRoom records a call refused for room (ErrKVCapacity) as one.
+// noteRoom records a call refused for room (ErrKVCapacity, or buffers the
+// budget does not hold) as one.
 func (g *devTier) noteRoom(err error) {
-	if errors.Is(err, ErrKVCapacity) {
+	if errors.Is(err, ErrKVCapacity) || errors.As(err, new(partRoomError)) {
 		g.noteCause(nn.FailRoom)
 	}
 }

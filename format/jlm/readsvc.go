@@ -187,10 +187,7 @@ func (f *Frames) demandWarm(p int) bool {
 	if !f.warmLocked(p) {
 		return false
 	}
-	f.tick++
-	if f.used != nil {
-		f.used[p] = f.tick
-	}
+	f.stamp(p)
 	f.unspec(p)
 	return true
 }
@@ -215,7 +212,7 @@ func (f *Frames) specWorker() {
 		q.mu.Unlock()
 		off, size := f.file.pageAt(p)
 		rs[0] = Range{Off: off, N: size}
-		switch err := v.ensureRanges(p, rs, true); {
+		switch err := v.ensureRanges(p, rs, claimSpec); {
 		case err == nil:
 		case errors.Is(err, errSpecFull):
 			q.skipped.Add(1)
@@ -261,39 +258,182 @@ func (f *Frames) EnsureExperts(e *Entry, sel []uint32) error {
 	if !cold {
 		return nil
 	}
-	var (
-		wg    sync.WaitGroup
-		errMu sync.Mutex
-		first error
-	)
-	note := func(err error) {
-		if err != nil {
-			errMu.Lock()
-			if first == nil {
-				first = err
-			}
-			errMu.Unlock()
-		}
-	}
-	inline := -1
+	// A page the source holds is a copy, not a read: copied in turn, here,
+	// with nothing to overlap and nothing allocated. The file's pages are
+	// read concurrently.
+	src := f.source.Load()
+	reads := false
 	for _, x := range sel {
 		p := f.file.ExpertPage(e, int(x))
-		if f.demandWarm(p) {
-			continue
+		switch {
+		case f.demandWarm(p):
+		case src != nil && src.Filled(p):
+			if err := f.EnsurePage(p); err != nil {
+				return err
+			}
+		default:
+			reads = true
 		}
-		if inline < 0 {
-			inline = p
-			continue
+	}
+	if !reads {
+		return nil
+	}
+	return f.readExperts(e, sel)
+}
+
+// readExperts reads the pages of sel's experts not in memory, one on the
+// caller and the rest beside it (ReadPages).
+func (f *Frames) readExperts(e *Entry, sel []uint32) error {
+	var buf [32]int
+	ps := buf[:0]
+	for _, x := range sel {
+		if p := f.file.ExpertPage(e, int(x)); !f.demandWarm(p) {
+			ps = append(ps, p)
 		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			note(f.EnsurePage(p))
-		}()
 	}
-	if inline >= 0 {
-		note(f.EnsurePage(inline))
+	return f.ReadPages(ps)
+}
+
+// demandWorkers is how many demanded pages are read beside the caller's
+// own, and demandRing how many can wait for one.
+const (
+	demandWorkers = 8
+	demandRing    = 64
+)
+
+// demandSvc reads a demanded selection's pages beside the caller: a fixed
+// set of workers and a ring of reads, so a cold selection starts no
+// goroutine and allocates nothing once the service has started. mu is taken
+// before f.mu, never after.
+type demandSvc struct {
+	mu      sync.Mutex
+	cond    sync.Cond
+	ring    []demandRead
+	head, n int
+	started bool
+	closed  bool
+	wg      sync.WaitGroup
+	free    []*demandBatch
+}
+
+type demandRead struct {
+	v *Frames
+	p int
+	b *demandBatch
+}
+
+// demandBatch is one ReadPages call's reads: its caller waits for them and
+// takes the first error.
+type demandBatch struct {
+	wg    sync.WaitGroup
+	mu    sync.Mutex
+	first error
+}
+
+func (b *demandBatch) note(err error) {
+	if err == nil {
+		return
 	}
-	wg.Wait()
-	return first
+	b.mu.Lock()
+	if b.first == nil {
+		b.first = err
+	}
+	b.mu.Unlock()
+}
+
+// ReadPages reads pages ps whole, one on the caller and the others on the
+// demand workers at once, and returns the first error. A page another read
+// is filling is joined, never read twice (EnsurePage).
+func (f *Frames) ReadPages(ps []int) error {
+	switch len(ps) {
+	case 0:
+		return nil
+	case 1:
+		return f.EnsurePage(ps[0])
+	}
+	q := &f.demand
+	q.mu.Lock()
+	if q.closed {
+		q.mu.Unlock()
+		for _, p := range ps {
+			if err := f.EnsurePage(p); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if q.ring == nil {
+		q.ring = make([]demandRead, demandRing)
+		q.cond.L = &q.mu
+	}
+	if !q.started {
+		q.started = true
+		for range demandWorkers {
+			q.wg.Add(1)
+			go f.demandWorker()
+		}
+	}
+	var b *demandBatch
+	if n := len(q.free); n > 0 {
+		b, q.free = q.free[n-1], q.free[:n-1]
+	} else {
+		b = &demandBatch{}
+	}
+	// What the ring has no room for is read on the caller after its own.
+	rest := ps[1:]
+	for len(rest) > 0 && q.n < len(q.ring) {
+		b.wg.Add(1)
+		q.ring[(q.head+q.n)%len(q.ring)] = demandRead{v: f, p: rest[0], b: b}
+		q.n++
+		rest = rest[1:]
+	}
+	q.cond.Broadcast()
+	q.mu.Unlock()
+	b.note(f.EnsurePage(ps[0]))
+	for _, p := range rest {
+		b.note(f.EnsurePage(p))
+	}
+	b.wg.Wait()
+	err := b.first
+	b.first = nil
+	q.mu.Lock()
+	q.free = append(q.free, b)
+	q.mu.Unlock()
+	return err
+}
+
+func (f *Frames) demandWorker() {
+	q := &f.demand
+	defer q.wg.Done()
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for {
+		for q.n == 0 && !q.closed {
+			q.cond.Wait()
+		}
+		// A closed service still reads what is queued: a caller waits for it.
+		if q.n == 0 {
+			return
+		}
+		r := q.ring[q.head]
+		q.ring[q.head] = demandRead{}
+		q.head = (q.head + 1) % len(q.ring)
+		q.n--
+		q.mu.Unlock()
+		r.b.note(r.v.EnsurePage(r.p))
+		r.b.wg.Done()
+		q.mu.Lock()
+	}
+}
+
+// stopDemand ends the demand workers once the reads queued have run.
+func (f *Frames) stopDemand() {
+	q := &f.demand
+	q.mu.Lock()
+	q.closed = true
+	if q.ring != nil {
+		q.cond.Broadcast()
+	}
+	q.mu.Unlock()
+	q.wg.Wait()
 }

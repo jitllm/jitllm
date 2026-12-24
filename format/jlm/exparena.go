@@ -42,11 +42,12 @@ func (f *Frames) expFrame(li int, size uint64) ([]byte, error) {
 			return nil, nil
 		}
 		f.exp, f.expCom = b, offheap.NewCommitter()
+		f.placeExp()
 	}
 	if f.exp == nil {
 		return nil, nil
 	}
-	at := uint64(li-int(f.file.H.NBlocks)-int(f.file.H.NVisBlocks)) * f.file.H.ExpPageSize
+	at := uint64(li-int(f.file.H.NBlocks)-int(f.file.H.NRunBlocks)) * f.file.H.ExpPageSize
 	if size > f.file.H.ExpPageSize || at+size > uint64(len(f.exp)) {
 		return nil, nil
 	}
@@ -56,9 +57,27 @@ func (f *Frames) expFrame(li int, size uint64) ([]byte, error) {
 	if err := f.expCom.Commit(b); err != nil {
 		return nil, fmt.Errorf("jlm: expert page %d: %w", li, err)
 	}
-	placeMemory(b, f.noHuge, f.nodeMask)
 	f.expHeld += size
 	return b, nil
+}
+
+// placeExp gives every expert page's frame its placement once, before any
+// is read: huge-page advice on its interior and, where the memory is spread
+// over nodes, the page bound whole to its node (place). Advice and policy
+// belong to the address range, so a page dropped and read again lands as it
+// did. Set at each page-in, they took the process's mmap lock for writing
+// three times a page, beside every in-flight read faulting its destination
+// in under the same lock: a cold 45 GiB read ran at a fifth of the drive's
+// rate. Callers hold f.mu.
+func (f *Frames) placeExp() {
+	ps := f.file.H.ExpPageSize
+	for x := range uint64(f.file.H.NExpPages) {
+		b := f.exp[x*ps : (x+1)*ps]
+		placeMemory(b, f.noHuge, nil)
+		if len(f.nodes) > 1 {
+			bindNode(b, f.nodes[x%uint64(len(f.nodes))])
+		}
+	}
 }
 
 // inExp reports whether b is a frame of the expert reservation.
@@ -74,7 +93,9 @@ func (f *Frames) inExp(b []byte) bool {
 // hold f.mu.
 func (f *Frames) dropExp(b []byte) {
 	f.retire(b)
-	f.expCom.Drop(b[:cap(b)])
+	if !f.lockDropped(b) {
+		f.expCom.Drop(b[:cap(b)])
+	}
 	f.expHeld -= uint64(cap(b))
 }
 

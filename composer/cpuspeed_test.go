@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -182,26 +181,30 @@ func speedRegistry(ahead, jam int) *Registry {
 	if s := os.Getenv("JITLLM_CPU_WORDS_LEAST"); s != "" {
 		least, _ = strconv.Atoi(s)
 	}
-	p := reg.Profiles[DeviceCPU]
-	p.Passes = slices.Clone(p.Passes)
-	for i, ps := range p.Passes {
-		if j, ok := ps.(RowJam); ok && jam >= 0 {
-			j.N = jam
-			p.Passes[i] = j
-		}
-		if a, ok := ps.(Ahead); ok && ahead >= 0 {
-			a.Trips = ahead
-			p.Passes[i] = a
-		}
-		if a, ok := ps.(Ahead); ok && os.Getenv("JITLLM_CPU_AHEAD_LINES") != "" {
-			a.Lines, _ = strconv.Atoi(os.Getenv("JITLLM_CPU_AHEAD_LINES"))
-			p.Passes[i] = a
-		}
-		if q, ok := ps.(HalfSplit); ok && os.Getenv("JITLLM_CPU_NOSPLIT") != "" {
-			q.Tier = ^uint64(0)
-			p.Passes[i] = q
-		}
-		if q, ok := ps.(Streams); ok {
+	// Both lists, wide and narrow: a narrow host forms by the narrow passes
+	// and never sees a row count set in the wide list alone
+	// (Profile.eachPass).
+	reg.SetProfile(DeviceCPU, reg.Profile(DeviceCPU).eachPass(func(x Pass) Pass {
+		switch q := x.(type) {
+		case RowJam:
+			if jam >= 0 {
+				q.N = jam
+			}
+			return q
+		case Ahead:
+			if ahead >= 0 {
+				q.Trips = ahead
+			}
+			if s := os.Getenv("JITLLM_CPU_AHEAD_LINES"); s != "" {
+				q.Lines, _ = strconv.Atoi(s)
+			}
+			return q
+		case HalfSplit:
+			if os.Getenv("JITLLM_CPU_NOSPLIT") != "" {
+				q.Tier = ^uint64(0)
+			}
+			return q
+		case Streams:
 			if most >= 0 {
 				q.Most = most
 			}
@@ -211,18 +214,20 @@ func speedRegistry(ahead, jam int) *Registry {
 			if s := os.Getenv("JITLLM_CPU_APART_LINES"); s != "" {
 				q.Fill, _ = strconv.Atoi(s)
 			}
-			p.Passes[i] = q
+			return q
+		case StreamWords:
+			if least >= 0 {
+				q.Least = least
+			}
+			return q
+		case Jam:
+			if strip >= 0 {
+				q.Strip = strip
+			}
+			return q
 		}
-		if q, ok := ps.(StreamWords); ok && least >= 0 {
-			q.Least = least
-			p.Passes[i] = q
-		}
-		if j, ok := ps.(Jam); ok && strip >= 0 {
-			j.Strip = strip
-			p.Passes[i] = j
-		}
-	}
-	reg.Profiles[DeviceCPU] = p
+		return x
+	}))
 	return reg
 }
 
