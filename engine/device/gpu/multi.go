@@ -1193,6 +1193,7 @@ func (g *devTier) newSpace(n, stride int) *expSpace {
 		return nil
 	}
 	g.charge(need)
+	g.SpaceBound, g.SpaceBytes = g.maxBuffer(), max(g.SpaceBytes, need)
 	sp := newExpSpace(n, stride)
 	sp.buf, sp.formed, g.space = b, g.formedFor(stride), sp
 	g.StreamCacheSize = max(g.StreamCacheSize, n)
@@ -1585,7 +1586,16 @@ func (g *devTier) fitSpace(ls []*layer, stride int, owe uint64, most int) *expSp
 		return nil
 	}
 	// A space past every expert of its blocks holds nothing more.
-	n := min(int((g.limit-held)/uint64(stride)), experts, g.formedFor(stride))
+	n := min(int((g.limit-held)/uint64(stride)), experts)
+	if sheets := g.formedFor(stride); sheets < n {
+		// A seed is k+1 slots, a call's selection and one more, and a page
+		// is a few MB, so it is far under any device's limit: only a space
+		// sized from the card's budget reaches it.
+		if mb := g.maxBuffer(); mb > 0 && uint64(sheets) == mb/uint64(stride) {
+			g.SpaceBounded++
+		}
+		n = sheets
+	}
 	if most > 0 {
 		n = min(n, most)
 	}

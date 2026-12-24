@@ -52,6 +52,14 @@ func TestASpaceHoldsNoMoreSlotsThanTheDeviceBinds(t *testing.T) {
 				t.Fatalf("space holds %d slots formed at %d, want %d (device binds %d bytes of a %d-byte slot)",
 					sp.slots(), sp.formed, c.want, d.max, stride)
 			}
+			bounded := 0
+			if c.limit {
+				bounded = 1
+			}
+			if g.SpaceBounded != bounded || g.SpaceBound != d.max {
+				t.Fatalf("the bound cut %d space(s) at %d bytes, want %d at %d: the configuration under test was not selected",
+					g.SpaceBounded, g.SpaceBound, bounded, d.max)
+			}
 			if c.limit && sp.bytes() > d.max {
 				t.Fatalf("space is %d bytes, past the %d the device binds", sp.bytes(), d.max)
 			}

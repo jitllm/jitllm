@@ -837,6 +837,13 @@ type Stats struct {
 	// StreamCacheSize is the largest expert cache a block was given, in
 	// sheets: the check that an auto-sized cache is the size intended.
 	StreamCacheSize int
+	// SpaceBounded counts the page spaces cut to the slots the device binds
+	// in one buffer (backend.BufferLimited): a space asked past it is the
+	// configuration the bound is for. SpaceBound is that size in bytes, 0
+	// for a device that states none, and SpaceBytes the widest space made.
+	SpaceBounded int
+	SpaceBound   uint64
+	SpaceBytes   uint64
 	// StreamCacheBytes is the bytes the device's expert caches hold now,
 	// beside their blocks' plain banks: copies of host pages, given back
 	// first when history or a block needs the card (dropCaches).
@@ -1372,6 +1379,9 @@ func (s *Stats) add(o Stats) {
 	s.SpaceShrinks += o.SpaceShrinks
 	s.CacheBytes += o.CacheBytes
 	s.StreamCacheSize = max(s.StreamCacheSize, o.StreamCacheSize)
+	s.SpaceBounded += o.SpaceBounded
+	s.SpaceBound = max(s.SpaceBound, o.SpaceBound)
+	s.SpaceBytes = max(s.SpaceBytes, o.SpaceBytes)
 	s.StreamCacheBytes += o.StreamCacheBytes
 	s.StreamGroupsTuned = max(s.StreamGroupsTuned, o.StreamGroupsTuned)
 	s.StreamPinHalfTuned = max(s.StreamPinHalfTuned, o.StreamPinHalfTuned)
