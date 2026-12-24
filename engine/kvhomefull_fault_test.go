@@ -123,7 +123,7 @@ func homeFromACard(t *testing.T, path, fault string) homeRun {
 	onCard := func(s *Session) (n int) {
 		in.With(func(*Instance) {
 			for _, r := range s.held {
-				if r == routeView {
+				if r.route == routeView {
 					n++
 				}
 			}
