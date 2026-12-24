@@ -1139,8 +1139,8 @@ func whyShare(o openOpts) string {
 // The headroom is WithHeadroom's where asked. Otherwise it is an eighth of free,
 // at least 256 MiB, at most half, and at most the backend's ceiling
 // (autoHeadroom: 256 MiB on CUDA and on Vulkan, where the growth beyond the
-// charged budget was measured, and 1 GiB where it was not). It covers the driver's memory for
-// compiled modules and whatever else is allocated off the tier's ledger, and
+// charged budget was measured, and 1 GiB where it was not). It covers the
+// driver's memory for compiled modules and whatever else is allocated off the tier's ledger, and
 // it is a fraction because `free` is a snapshot of a machine where others may
 // allocate next; overshooting VRAM fails rather than degrades (KeepFree
 // watches for that while a model runs). "At most half" is for a nearly full
