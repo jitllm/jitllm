@@ -60,9 +60,9 @@ func TestBatchStepsItsSessionsTogetherOnTheCard(t *testing.T) {
 // `jitllm speed -sessions` decodes its sessions together (engine.Step, a
 // ragged step across them) while every other arm of the command steps one
 // session, so the width is stated for -sessions and withheld otherwise. The
-// count that says the rows stepped together is TestBatchStepsItsSessions-
-// TogetherOnTheCard's; what this holds is that the joint arm RAN -- on a card
-// told no width it cannot, and the command dies.
+// count that says the rows stepped together is
+// TestBatchStepsItsSessionsTogetherOnTheCard's; what this holds is that the
+// joint arm RAN -- on a card told no width it cannot, and the command dies.
 //
 // VIOLATION SIGNATURE. Pass 0 for openDevices' step rows in speedCmd, as it
 // did, and this fails with "the composed sample at N rows was not formed at
