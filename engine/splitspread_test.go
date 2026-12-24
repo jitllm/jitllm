@@ -89,6 +89,8 @@ func TestSplitSpreadDoesNotChangeTheAnswer(t *testing.T) {
 	switch {
 	case ran == 0:
 		nothingRan(t, "no model decoded on any device, so no arm was compared")
+	case !anyStatesItsUnits():
+		testmodels.Missing(t, "every arm ran on a device stating no multiprocessors, which a spread narrows nothing on")
 	case narrowed == 0:
 		t.Fatal("no model narrowed a launch under spread: every arm compared the shipped tier with itself")
 	}

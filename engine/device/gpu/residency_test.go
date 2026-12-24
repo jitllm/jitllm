@@ -81,24 +81,42 @@ func TestTheTierResolvesAResidencyNoRuntimeReports(t *testing.T) {
 
 // TestEveryCardStatesItsResidency holds the claim that lets the composer keep
 // a default for forming without a profile (composer's noProfileSlots): every
-// card the tier opens states a resident-thread count, through the profile
-// source a served tier is given (the tune store's Card), so no served form is
-// sized against the default. The violation is a card whose runtime, profile
-// and architecture state none, and it must resolve to 0.
+// card the tier opens that states its cores states a resident-thread count
+// too, through the profile source a served tier is given (the tune store's
+// Card), so no served form is sized against the default. The violation is a
+// card whose runtime, profile and architecture state none, and it must
+// resolve to 0.
+//
+// A card stating no cores at all is the claim's one exception, and the gate
+// names it rather than passing over it: a paravirtual device, or a Vulkan
+// driver carrying no core-count extension, has nothing for the architecture's
+// threads a core to multiply, and the composer's default is what it gets
+// (RULE 11e names that default's source). A host whose every device is one of
+// those proves the claim on nothing, which is a missing card and not a pass.
 func TestEveryCardStatesItsResidency(t *testing.T) {
 	devs := backend.OpenWith(backend.Opts{Admit: testdevices.Admit()})
 	if len(devs) == 0 {
 		testmodels.Missing(t, "no GPU backend on this host: the gate runs on one")
 	}
+	stated := 0
 	for _, d := range devs {
 		defer d.Close()
 		tier := &devTier{devShared: &devShared{Config: &Config{Profile: (*tune.Store)(nil).Card}, dev: d}}
-		if got := tier.residentThreads(); got <= 0 {
-			t.Errorf("%s (%s) is told it holds %d resident threads: the composer would size its splits against its default", d.Name(), d.API(), got)
+		switch got := tier.residentThreads(); {
+		case got > 0:
+			stated++
+		case units(d) == 0:
+			t.Logf("%s (%s) states no cores, so the composer sizes its splits against its default", d.Name(), d.API())
+		default:
+			t.Errorf("%s (%s) states %d cores and is told it holds %d resident threads: the composer would size its splits against its default", d.Name(), d.API(), units(d), got)
 		}
 	}
 	bare := &devTier{devShared: &devShared{Config: &Config{}, dev: &coreDev{fakeDev: fakeDev{api: "msl"}}}}
 	if got := bare.residentThreads(); got != 0 {
 		t.Fatalf("a card stating nothing resolved %d resident threads: the gate cannot see a card that states none", got)
+	}
+	// Last, so the violation above runs on a host of paravirtual cards too.
+	if stated == 0 {
+		testmodels.Missing(t, "no device here states its cores, so none of them can state its residency")
 	}
 }
