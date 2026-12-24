@@ -201,6 +201,10 @@ func verifyCmd(args []string) error {
 // kernels -- which is the self-control the row above it is worth nothing
 // without, on this harness and not another's (RULE 2).
 //
+// Each arm holds the weights, so the card needs room for two copies; an arm
+// that could not place every block says which it placed rather than measuring
+// a different model.
+//
 // Stats.CollectiveTiles says which arm ran. Both arms place every block, run
 // the same prompt and return the same answer at nearly the same speed, so
 // without the counter a knob that reached nothing would read exactly like one
