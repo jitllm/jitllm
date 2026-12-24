@@ -55,6 +55,29 @@ func anyListedOpens() bool {
 	return len(ds) > 0
 }
 
+// anyStatesItsUnits reports whether a device the run's selection lists states
+// its multiprocessors. A workgroup split's spread narrows a launch until it
+// holds a workgroup for a quarter of the device's units (composer's
+// Split.Spread), so a device stating none -- a paravirtual card, a Vulkan
+// driver carrying no core-count extension -- narrows nothing, and a gate
+// asserting that a spread was SELECTED has no device to assert it on. It
+// separates that from the effect: "the device could not select it" and "the
+// spread made no difference" are the same count without this (RULE 10).
+func anyStatesItsUnits() bool {
+	ds := backend.OpenWith(backend.Opts{Admit: testdevices.Admit()})
+	defer func() {
+		for _, d := range ds {
+			d.Close()
+		}
+	}()
+	for _, d := range ds {
+		if m, ok := d.(backend.MultiprocessorDevice); ok && m.Multiprocessors() > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // TestMain holds a Vulkan driver for the binary's life, which keeps the ICDs
 // loaded while the gates open and close their own (vulkan.Driver), and fails
 // the binary when the devices it first enumerated have shrunk by the end,
