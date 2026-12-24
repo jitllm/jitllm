@@ -5,9 +5,8 @@ import (
 	"slices"
 	"unsafe"
 
-	"github.com/jitllm/jitllm/graph"
-
 	"github.com/jitllm/jitllm/composer"
+	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/nn"
 )
 
