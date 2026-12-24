@@ -51,6 +51,10 @@ func speedCmd(procStart time.Time, args []string) error {
 	depth := fs.Int("depth", 0, "prefill this many tokens into the decoding session first, so decode is timed at that context length")
 	text := fs.String("depth-text", "", "with -depth, the file whose first -depth tokens are the history instead of the seed sentence repeated: a mixture's routing over real text, which a repeated sentence does not have")
 	traceTokens := fs.Int("trace-tokens", 0, "print, for each of the first N decoded tokens, its time and what it cost the card: experts missed, submissions, replays, history growths, page spaces made, drain")
+	kernBlock := fs.Int("kernel-clock", 0, "arm CUDA's kernel clock for N decoded tokens, then leave it off for N, alternating: "+
+		"the armed tokens give the device's own timeline (each kernel's time and the device idle before it, which do not overlap) "+
+		"and the two halves' walls give the instrument's own cost, measured in this same pass")
+	kernAA := fs.Bool("kernel-clock-aa", false, "with -kernel-clock, never arm the clock: both halves are the same arm, the self-control for this harness")
 	temp := fs.Float64("temp", 0, "decode with this sampling temperature, the device drawing each token as run's does; 0 decodes greedily")
 	topK := fs.Int("top-k", 0, "with -temp, keep only the k most likely tokens; 0 = off")
 	topP := fs.Float64("top-p", 0, "with -temp, nucleus sampling; 0 or 1 = off")
@@ -357,18 +361,26 @@ func speedCmd(procStart time.Time, args []string) error {
 			}
 		} else {
 			var trace []tokenStep
+			var kc *kernelClock
+			if measuring {
+				kc = newKernelClock(ctr, *kernBlock, *kernAA)
+			}
 			for i := 0; i < *n; i++ {
+				kc.at(i)
 				ts := time.Now()
 				if next, err = st2.ForwardGreedy(next); err != nil {
 					return 0, 0, err
 				}
+				kc.token(time.Since(ts))
 				if *traceTokens > 0 && measuring && haveGPU && i < *traceTokens {
 					st := gp.Stats()
 					trace = append(trace, tokenStep{took: time.Since(ts), misses: st.StreamCacheMisses, subs: st.Submits,
 						replays: st.Replays, grows: st.KVGrows, spaces: st.SpacesMade, drain: st.TStreamWait})
 				}
 			}
+			kc.finish()
 			printTokenTrace(os.Stdout, acct0.StreamCacheMisses, acct0.Submits, acct0.Replays, acct0.KVGrows, acct0.SpacesMade, acct0.TStreamWait, trace)
+			kc.print(os.Stdout, *n)
 		}
 		tg = time.Since(t0)
 		if measuring && haveGPU {
