@@ -169,12 +169,15 @@ func TestSplitSpreadHoldsTheSum(t *testing.T) {
 		{"a pair", []int{128, 128}, 4096},
 		{"q k v", []int{4096, 1024, 1024}, 4096},
 	}
-	spreadSel := 0
+	spreadSel, stated := 0, 0
 	for _, d := range devs {
 		defer d.Close()
 		units := 0
 		if m, ok := d.(backend.MultiprocessorDevice); ok {
 			units = m.Multiprocessors()
+		}
+		if units > 0 {
+			stated++
 		}
 		for _, sh := range shapes {
 			t.Run(fmt.Sprintf("%s/%s", d.API(), sh.name), func(t *testing.T) {
@@ -231,7 +234,15 @@ func TestSplitSpreadHoldsTheSum(t *testing.T) {
 			})
 		}
 	}
-	if spreadSel == 0 {
+	switch {
+	case stated == 0:
+		// A spread narrows a launch until it holds a workgroup for a quarter
+		// of the device's units, so no device here can select one: the arms
+		// above still hold every spread launch to the float64 dot and to the
+		// shipped launch bit for bit, and the geometry each is for is the
+		// claim that went unasserted (RULE 11: the device is the task).
+		testmodels.Missing(t, "no device here states its units, so a spread has nothing to narrow")
+	case spreadSel == 0:
 		t.Fatal("no launch changed under spread on any device: the gate compared the shipped launch with itself")
 	}
 }

@@ -709,6 +709,13 @@ type Stats struct {
 	// MatrixTiled counts the composed parts formed at a forced matrix tile
 	// (Config.MatrixTile).
 	MatrixTiled int
+	// CollectiveTiles counts, once per part asked for, the operand tile loads
+	// the composer formed as a warp's collective read of workgroup memory
+	// (ldmatrix on a PTX card, Device.LdMatrix): what WithoutLdMatrix takes to
+	// zero, so an A/B of the two can say which arm it ran rather than that the
+	// call succeeded. A part asked for twice is counted twice, so the figure
+	// is a selection check and not a count of distinct kernels.
+	CollectiveTiles int
 	// KVPrewarmPages counts pages a pool grew ahead of its history
 	// (PrewarmKV): the growth a instance's first prompt no longer pays.
 	KVPrewarmPages int
@@ -1009,6 +1016,11 @@ type Stats struct {
 	// own and read back (materializeLocked): a head on another card than
 	// block 0's hands its rows over this way.
 	EmbedReadBacks int
+	// SideInputReads counts the submissions whose gather's side inputs --
+	// the row's per-layer embedding inputs -- were read back into the
+	// session's own, for the blocks after the submission that are not its
+	// own (readSideInputs).
+	SideInputReads int
 	// Heads counts the calls whose output projection the device ran,
 	// riding the blocks' submission or one of its own (GPU.layersFor).
 	Heads int
@@ -1292,6 +1304,7 @@ func (s *Stats) add(o Stats) {
 	s.PickReads += o.PickReads
 	s.RecShared += o.RecShared
 	s.MatrixTiled += o.MatrixTiled
+	s.CollectiveTiles += o.CollectiveTiles
 	s.KVPrewarmPages += o.KVPrewarmPages
 	s.StreamFills += o.StreamFills
 	s.StreamWarmed += o.StreamWarmed
@@ -1423,6 +1436,7 @@ func (s *Stats) add(o Stats) {
 	s.KVZeroCopies += o.KVZeroCopies
 	s.EmbedLaunches += o.EmbedLaunches
 	s.EmbedReadBacks += o.EmbedReadBacks
+	s.SideInputReads += o.SideInputReads
 	s.Heads += o.Heads
 	s.HeadFolds += o.HeadFolds
 	s.ChunkedSets += o.ChunkedSets

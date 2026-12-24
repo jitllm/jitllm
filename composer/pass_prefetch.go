@@ -23,7 +23,7 @@ type Prefetch struct {
 func (Prefetch) Name() string { return "prefetch" }
 
 func (p Prefetch) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(p.Name(), ks, func(n *Kernel) ([]*Kernel, bool, error) {
+	return eachKernelPar(p.Name(), ks, func(n *Kernel) ([]*Kernel, bool, error) {
 		plain := len(p.Staged) == 0 && !slices.Contains(p.Except, n.Kind) && !cuttable(n)
 		if !plain && !slices.Contains(p.Staged, n.Kind) || !n.prefetches(!plain) {
 			return nil, false, nil

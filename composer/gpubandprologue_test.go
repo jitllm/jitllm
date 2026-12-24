@@ -23,16 +23,20 @@ import (
 // (a Llama-3.1-8B shape, calls of 1 to 9 rows) and of 64 (Qwen2-1.5B's,
 // every call from 1 to 64): each projection's workgroups quantize the rows
 // of their own tile inside the launch (Prologue over a form of a capacity)
-// where the tile's rows fit the workgroup's memory -- both at a call of one
-// or two rows of the capacity of 512, the attention output's at every call
-// of the capacity of 64 -- the input's rows past the call's poisoned; every
-// output row the oracle's, nothing past the call's rows written. The
-// violation: every workgroup quantizing the first tile's rows, which a
-// call of several tiles reads wrong.
-// refShared is the workgroup memory the fusion bounds below were measured
-// at: a V100's 96 KiB. It is a reference, not a requirement.
-const refShared = 96 << 10
-
+// where the tile's rows fit the workgroup's memory, the input's rows past
+// the call's poisoned; every output row the oracle's, nothing past the
+// call's rows written. The violation: every workgroup quantizing the first
+// tile's rows, which a call of several tiles reads wrong.
+//
+// WHICH calls fuse is a form of its device (RULE 8). The rows a workgroup
+// holds follow the device's units and workgroup memory, and the producer
+// runs in the consumer's workgroups only where that tile's rows fit, so a
+// row count measured on one card states nothing another owes: a card of 80
+// units and 96 KiB fuses every call of the capacity of 64, one of 46 units
+// and 100 KiB the first two. So the gate measures the split on the device
+// in front of it and holds it to what the pass claims -- the tile decides
+// it, so every tile that fused is smaller than every tile that ran apart --
+// and to the pass having run here at all (RULE 10).
 func TestComposedGPUBandQuantizesInItsTiles(t *testing.T) {
 	testlock.GPU(t)
 	devs := openDevices()
@@ -47,23 +51,12 @@ func TestComposedGPUBandQuantizesInItsTiles(t *testing.T) {
 	sweeps := []struct {
 		capacity, embd, ffn int
 		calls               []int
-		// outAt and downAt are the most rows of a call whose attention
-		// output's and down projection's quantize run in their launch,
-		// as a device holding refShared bytes of workgroup memory reaches
-		// them; tiles, whether a call of the most rows runs several tiles
-		// of rows.
-		outAt, downAt int
-		tiles         bool
-	}{{512, 4096, 14336, []int{1, 2, 3, 4, 5, 8, 9}, 2, 2, false}, {64, 1536, 8960, every, 64, 0, true}}
+	}{{512, 4096, 14336, []int{1, 2, 3, 4, 5, 8, 9}}, {64, 1536, 8960, every}}
 	for _, d := range devs {
 		defer d.Close()
 		t.Run(d.API(), func(t *testing.T) {
 			dev := gpuDevice(d)
-			short := map[jlm.Role]int{}
-			defer func() {
-				t.Logf("%s: %d bytes of workgroup memory against the %d the bounds were measured at; calls not fused: %v",
-					d.API(), dev.Shared, refShared, short)
-			}()
+			t.Logf("%s: %d bytes of workgroup memory, %d units", d.API(), dev.Shared, dev.Units)
 			for _, sw := range sweeps {
 				name := fmt.Sprintf("capacity %d, %d/%d", sw.capacity, sw.embd, sw.ffn)
 				rng := rand.New(rand.NewSource(int64(sw.embd + sw.ffn)))
@@ -111,13 +104,13 @@ func TestComposedGPUBandQuantizesInItsTiles(t *testing.T) {
 					}
 					want[out], want8[out] = w, int8Projection(t, quant.Q4_K, raw[roles[i]], in, sw.embd, ks[i], 32, false)
 				}
-				form := func(firstRows bool) *loneOp {
+				form := func(firstRows, skew bool) *loneOp {
 					r := composer.Default()
 					p := r.Profile(composer.DeviceGPU)
 					p.Passes = slices.Clone(p.Passes)
 					for i, ps := range p.Passes {
 						if pr, ok := ps.(composer.Prologue); ok {
-							pr.FirstRows = firstRows
+							pr.FirstRows, pr.Skew = firstRows, skew
 							p.Passes[i] = pr
 						}
 					}
@@ -162,7 +155,19 @@ func TestComposedGPUBandQuantizesInItsTiles(t *testing.T) {
 					out, n := outs[i], L*sw.embd
 					return min(gpuNMSE(got[out], want[out][:n]), gpuNMSE(got[out], want8[out][:n]))
 				}
-				op := form(false)
+				op := form(false, false)
+				// A census entry is one launch reading one role's weight:
+				// tile is the rows of the capacity each of its workgroups
+				// holds (Code.Live over Code.LiveUnits, 0 where the code
+				// states no rows), and fused whether the quantize of what
+				// it reads ran in it rather than in a launch of its own.
+				type launch struct {
+					role  jlm.Role
+					call  int
+					tile  int
+					fused bool
+				}
+				var census []launch
 				for _, L := range sw.calls {
 					got, past := run(op, L)
 					if past {
@@ -174,22 +179,15 @@ func TestComposedGPUBandQuantizesInItsTiles(t *testing.T) {
 							continue
 						}
 						launches++
-						for i, r := range roles {
-							if !bindsRole(c, r) || slices.Contains(c.Passes, "prologue") || L > []int{sw.outAt, sw.downAt}[i] {
+						for _, r := range roles {
+							if !bindsRole(c, r) {
 								continue
 							}
-							// A producer runs in its consumer's workgroups only
-							// where the tile's rows fit the workgroup's memory,
-							// so the bound above is the memory it was measured
-							// at. A device holding less fuses fewer rows, which
-							// is a form differing per device and not a defect
-							// (RULE 8); there the shortfall is reported, and the
-							// oracle comparison below still runs.
-							if dev.Shared < refShared {
-								short[r]++
-								continue
+							tile := 0
+							if c.LiveUnits > 0 {
+								tile = c.Live / c.LiveUnits
 							}
-							t.Errorf("%s: a call of %d rows quantizes %v's input in a launch of its own", name, L, r)
+							census = append(census, launch{r, L, tile, slices.Contains(c.Passes, "prologue")})
 						}
 					}
 					for i, r := range roles {
@@ -199,21 +197,76 @@ func TestComposedGPUBandQuantizesInItsTiles(t *testing.T) {
 					}
 					t.Logf("%s: %s: a call of %d rows: %d launches", d.API(), name, L, launches)
 				}
+				// The tile decides the fusion, so no tile that fused is as
+				// wide as one that ran apart. A device whose every call
+				// fuses, or whose none does, states only one side of that
+				// and the check passes; the pass having run at all is the
+				// next one.
+				for _, r := range roles {
+					wide, narrow, most, apart := 0, 0, 0, 0
+					for _, e := range census {
+						switch {
+						case e.role != r:
+						case e.fused:
+							most = max(most, e.call)
+							if e.tile > 0 {
+								wide = max(wide, e.tile)
+							}
+						default:
+							apart++
+							if e.tile > 0 && (narrow == 0 || e.tile < narrow) {
+								narrow = e.tile
+							}
+						}
+					}
+					t.Logf("%s: %s: %v fuses calls of up to %d rows, tiles of up to %d; %d launches of its own, the narrowest tile %d",
+						d.API(), name, r, most, wide, apart, narrow)
+					if wide > 0 && narrow > 0 && wide >= narrow {
+						t.Errorf("%s: %v's quantize runs in its projection's workgroups at a tile of %d rows and in a launch of its own at one of %d: the tile does not decide it", name, r, wide, narrow)
+					}
+				}
+				// fusedAt is the widest call whose attention output fused,
+				// and tiled the widest that also reads past its workgroup's
+				// own tile of rows.
+				fusedAt, tiled := 0, 0
+				for _, e := range census {
+					if e.role != jlm.RoleAttnOut || !e.fused {
+						continue
+					}
+					fusedAt = max(fusedAt, e.call)
+					if e.tile > 0 && e.tile < e.call {
+						tiled = max(tiled, e.call)
+					}
+				}
+				if fusedAt == 0 {
+					t.Errorf("%s: no call quantizes the attention output's input in its projection's launch: the prologue formed nothing of this shape here", name)
+				}
 				op.close()
-				// The violation corrupts WHICH rows a fused producer makes,
-				// so it is invisible where the producer ran in no consumer's
-				// workgroups: the census above says which device fused none
-				// of these calls, and on one holding less workgroup memory
-				// than the bounds were measured at the answer is unchanged
-				// rather than wrong.
-				if !sw.tiles || dev.Shared < refShared {
+				// Both violations corrupt WHICH rows a fused producer makes,
+				// so neither is visible where the producer ran in no
+				// consumer's workgroups at all -- the census above says so,
+				// and the check on it has already failed. Which of the two
+				// the device can see is the census's too: where a fused call
+				// reads several tiles, dropping every workgroup to the FIRST
+				// tile's rows is a finite wrong answer (FirstRows); where the
+				// fused band holds the whole call in one tile there is no
+				// other live tile to confuse it with, and the violation is
+				// the NEXT tile's rows (Skew), which the call poisoned, so
+				// what comes back need not be finite.
+				if fusedAt == 0 {
 					continue
 				}
-				bad := form(true)
-				got, _ := run(bad, most)
-				if e := nmse(got, 0, most); !(e > 1e-4) {
-					t.Fatalf("%s: every workgroup quantizing the first tile's rows reads NMSE %.3e at %d rows: the gate cannot see a tile's rows", name, e, most)
+				rows, what := tiled, "every workgroup quantizing the first tile's rows"
+				if tiled == 0 {
+					rows, what = fusedAt, "every workgroup quantizing the next tile's rows"
 				}
+				bad := form(tiled > 0, tiled == 0)
+				got, _ := run(bad, rows)
+				e := nmse(got, 0, rows)
+				if !math.IsNaN(e) && !(e > 1e-4) {
+					t.Fatalf("%s: %s reads NMSE %.3e at %d rows: the gate cannot see a tile's rows", name, what, e, rows)
+				}
+				t.Logf("%s: %s: %s reads NMSE %.3e at %d rows", d.API(), name, what, e, rows)
 				bad.close()
 			}
 		})

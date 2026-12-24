@@ -10,7 +10,13 @@ import (
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/composer/ir"
 	"github.com/jitllm/jitllm/composer/ptx"
+	"github.com/jitllm/jitllm/format/quant"
+	"github.com/jitllm/jitllm/internal/oracle"
 )
+
+// stagedGuard is the words past the product the kernel must not write: the
+// output buffer holds them, poisoned, and they are read back with the result.
+const stagedGuard = 16
 
 // stagedTile is one product of binary16 tiles read from a shared array: A is
 // m x k and B k x n, each laid out row-major or column-major at an offset of
@@ -103,10 +109,11 @@ func (s stagedTile) ldmatrixLoads() (total, trans int) {
 // TestStagedTileLoadsMatchReference reads A and B from a shared array in each
 // of the four layouts, at an offset and a stride that are eights, through the
 // collective load (ldmatrix where the card has it) and through word loads,
-// and holds both to a float64 product of the same matrices. Every component
-// outside the matrices is NaN, the output starts as NaN, and the PTX is
-// counted for the instruction the arm asks for, so a layout read wrong, a
-// padding read, or the wrong path taken is a failure and not a pass.
+// and holds both to the oracle's product of the same matrices. Every component
+// outside the matrices is NaN, the output starts as NaN with a poisoned guard
+// past the tile, and the PTX is counted for the instruction the arm asks for,
+// so a layout read wrong, a padding read, a store past the tile, or the wrong
+// path taken is a failure and not a pass.
 func TestStagedTileLoadsMatchReference(t *testing.T) {
 	gpuLock(t)
 	devs := backend.OpenForTest()
@@ -200,9 +207,12 @@ func (s stagedTile) run(t *testing.T, d backend.Device, kern backend.Kernel) {
 	for i, x := range h {
 		binary.LittleEndian.PutUint16(inBytes[2*i:], x)
 	}
-	outBytes := make([]byte, 4*s.m*s.n)
+	outBytes := make([]byte, 4*(s.m*s.n+stagedGuard))
 	for i := 0; i < s.m*s.n; i++ {
 		binary.LittleEndian.PutUint32(outBytes[4*i:], 0x7FC00000)
+	}
+	for i := s.m * s.n; i < s.m*s.n+stagedGuard; i++ {
+		binary.LittleEndian.PutUint32(outBytes[4*i:], 0xDEADBEEF)
 	}
 	var bufs []backend.Buf
 	for _, p := range [][]byte{inBytes, outBytes} {
@@ -222,16 +232,42 @@ func (s stagedTile) run(t *testing.T, d backend.Device, kern backend.Kernel) {
 	if err := bufs[1].Read(outBytes); err != nil {
 		t.Fatal(err)
 	}
+	// The reference is the oracle's compensated f32 dot of the same matrices,
+	// A's rows as the activation rows and B's columns as the weight rows, so
+	// the kernel is held to an independent METHOD and not to this test's own
+	// arithmetic (RULE 8b).
+	x := make([]float32, s.m*s.k)
+	for r := 0; r < s.m; r++ {
+		for i := 0; i < s.k; i++ {
+			x[r*s.k+i] = float32(val(r*s.k + i))
+		}
+	}
+	w := make([]byte, 2*s.n*s.k)
+	for c := 0; c < s.n; c++ {
+		for i := 0; i < s.k; i++ {
+			binary.LittleEndian.PutUint16(w[2*(c*s.k+i):], f16bits(float32(val(i*s.n+c+3))))
+		}
+	}
+	want := make([]float32, s.m*s.n)
+	if err := oracle.MatMul(want, quant.F16, w, x, s.m, s.n, s.k); err != nil {
+		t.Fatal(err)
+	}
 	for r := 0; r < s.m; r++ {
 		for c := 0; c < s.n; c++ {
-			var want float64
-			for i := 0; i < s.k; i++ {
-				want += val(r*s.k+i) * val(i*s.n+c+3)
+			ref := float64(want[r*s.n+c])
+			if math.IsNaN(ref) {
+				t.Fatalf("element (%d,%d): the reference is NaN", r, c)
 			}
 			got := float64(math.Float32frombits(binary.LittleEndian.Uint32(outBytes[4*(r*s.n+c):])))
-			if math.IsNaN(got) || math.Abs(got-want) > 1e-3 {
-				t.Fatalf("element (%d,%d) is %v, want %v", r, c, got, want)
+			if math.IsNaN(got) || math.Abs(got-ref) > 1e-3 {
+				t.Fatalf("element (%d,%d) is %v, want %v", r, c, got, ref)
 			}
+		}
+	}
+	for i := s.m * s.n; i < s.m*s.n+stagedGuard; i++ {
+		if g := binary.LittleEndian.Uint32(outBytes[4*i:]); g != 0xDEADBEEF {
+			t.Fatalf("word %d past the %dx%d product is %#x: the store wrote past its tile",
+				i-s.m*s.n, s.m, s.n, g)
 		}
 	}
 }

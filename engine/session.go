@@ -651,11 +651,15 @@ func (s *Instance) Place(f func(*Instance)) error {
 
 // vacate brings every other session's history of blocks [lo, hi) to the
 // CPU, the own session's view among them, and lets their views of the blocks
-// go: the tier moves a block between devices with one view holding it, and
-// settleHist brings the others after the blocks once they have landed.
-func (s *Instance) vacate(lo, hi int) error {
+// go, and settleHist brings them after the blocks once they have landed. It
+// is what a move the tier will not make card to card costs: such a move
+// takes a block with one view holding it. A move the tier makes takes every
+// session's history to the target instead (carryHist), and vacates none of
+// them. It reports the histories it brought home and their bytes.
+func (s *Instance) vacate(lo, hi int) (int, uint64, error) {
 	cur := s.Session
 	defer func() { s.Session = cur }()
+	homed, bytes := 0, uint64(0)
 	release := func(o *Session) error {
 		if o == cur || o.ld == nil || o.parked {
 			return nil
@@ -665,11 +669,11 @@ func (s *Instance) vacate(lo, hi int) error {
 			if o.held[li].route != routeView {
 				continue
 			}
-			if !s.migrateKV(li, s.pos, false) || !s.migrateRec(li, false) {
-				return fmt.Errorf("model: block %d's history would not leave its device%s: %w", li, s.devWhy(), ErrNotHome)
+			n, err := s.homeHist(o, li)
+			if err != nil {
+				return err
 			}
-			o.ld.ReleaseLayers(li, li+1)
-			o.held[li] = heldBlock{route: routeLanes}
+			homed, bytes = homed+1, bytes+n
 		}
 		o.away = true
 		return nil
@@ -679,13 +683,27 @@ func (s *Instance) vacate(lo, hi int) error {
 	}
 	for _, o := range s.hist {
 		if err := release(o); err != nil {
-			return err
+			return homed, bytes, err
 		}
 	}
 	if s.own != nil {
-		return release(s.own)
+		err := release(s.own)
+		return homed, bytes, err
 	}
-	return nil
+	return homed, bytes, nil
+}
+
+// homeHist brings the bound session's history of block li to the CPU and
+// lets its view of the block go: o is the bound session, whose held says
+// where its history now is. It reports the bytes that came home.
+func (s *Instance) homeHist(o *Session, li int) (uint64, error) {
+	n := s.blockHistoryAt(li, s.pos) + s.recBytesOf(li)
+	if !s.migrateKV(li, s.pos, false) || !s.migrateRec(li, false) {
+		return 0, fmt.Errorf("model: block %d's history would not leave its device%s: %w", li, s.devWhy(), ErrNotHome)
+	}
+	o.ld.ReleaseLayers(li, li+1)
+	o.held[li] = heldBlock{route: routeLanes}
+	return n, nil
 }
 
 // With calls f with the instance locked: a read of its placement while

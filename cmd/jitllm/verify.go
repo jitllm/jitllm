@@ -19,6 +19,7 @@ import (
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/sched"
 )
 
 func verifyCmd(args []string) error {
@@ -37,9 +38,9 @@ func verifyCmd(args []string) error {
 	// 0 asks the device, like run's.
 	vram := memoryFlag(fs, "vram", "device weight budget, bytes or 3G/512M, or a percent of the device's total; 0 asks the device")
 	maxmem := memoryFlag(fs, "maxmem", "host weight residency budget, bytes or 3G/512M, or a percent of the host's total; 0 works it out")
-	ab := fs.String("ab", "", "instead of verifying, run a paired A/B: split, submit, head, graph, softmax, fuse, actfuse, ropetab, persist, persistdeps, persistdeps-grid, persist-aa, gateup, gateup-aa, gateup2, gateup2-aa, addnorm, addnorm-aa, qkvgemm, qkvgemm-aa, attnchunk, attnpair, cardhits, cardhits-force, cardhits-aa, chain, chain-aa, pieces, pieces-aa or regs")
+	ab := fs.String("ab", "", "instead of verifying, run a paired A/B: split, submit, head, graph, softmax, fuse, actfuse, ropetab, persist, persistdeps, persistdeps-grid, persist-aa, gateup, gateup-aa, gateup2, gateup2-aa, addnorm, addnorm-aa, qkvgemm, qkvgemm-aa, attnchunk, attnpair, cardhits, cardhits-force, cardhits-aa, chain, chain-aa, pieces, pieces-aa, ldmatrix, ldmatrix-aa or regs")
 	rounds := fs.Int("rounds", 21, "A/B rounds")
-	prefill := fs.Int("prefill", 0, "gate the BATCHED device prefill: prefill this many tokens on both tiers and diff")
+	prefill := fs.Int("prefill", 0, "gate the BATCHED device prefill: prefill this many tokens on both tiers and diff; with -ab ldmatrix, the prompt each arm is timed on (default 512)")
 	depth := fs.Int("depth", 0, "context depth to run an -ab arm at; attention is 1% of a token at 0 and 30% at 1536")
 	registers := fs.Bool("registers", false, "instead of verifying, run decode and the batched prefill on the "+
 		"device and report every compiled kernel's registers, spill, shared memory and occupancy")
@@ -73,6 +74,11 @@ func verifyCmd(args []string) error {
 	}
 	defer cd.Close()
 	io = append(io, engine.WithCPU(cd))
+	// A composition knob's arms are each a tier of their own, so this one
+	// opens no shared tier: a third would hold a third copy of the weights.
+	if *ab == "ldmatrix" || *ab == "ldmatrix-aa" {
+		return abPrefill(m, io, *dev, *vram, *ab, *prefill, *rounds)
+	}
 	// The split tuner is pinned: a k-split is the f32 reduction order, so two
 	// instances that tuned separately differ in the last bits, and on a deep
 	// hybrid that difference is amplified past any useful diff. It goes before
@@ -184,6 +190,106 @@ func verifyCmd(args []string) error {
 		return fmt.Errorf("device declined everything and reported no error")
 	}
 	return forcedDiff(m, io, g, *n, *migrate, *band)
+}
+
+// abPrefill is the paired A/B of a COMPOSITION knob, which no instance can
+// alternate inside itself: each arm is a tier and an instance of its own on the
+// same device, as -ab regs does, and the step is a PROMPT rather than a token
+// because the matrix unit's staged operand loads are a prefill lever.
+//
+// "ldmatrix-aa" opens both arms alike -- two tiers, two instances, the same
+// kernels -- which is the self-control the row above it is worth nothing
+// without, on this harness and not another's (RULE 2).
+//
+// Each arm holds the weights, so the card needs room for two copies; an arm
+// that could not place every block says which it placed rather than measuring
+// a different model.
+//
+// Stats.CollectiveTiles says which arm ran. Both arms place every block, run
+// the same prompt and return the same answer at nearly the same speed, so
+// without the counter a knob that reached nothing would read exactly like one
+// that did (RULE 10): the run refuses rather than prints a ratio if arm A
+// formed no collective load, or arm B formed one.
+func abPrefill(m *model.Model, io []engine.Option, dev string, vram sched.Mem, which string, p, rounds int) error {
+	if p <= 0 {
+		p = 512
+	}
+	aa := strings.HasSuffix(which, "-aa")
+	ids := make([]int32, p)
+	for i := range ids {
+		ids[i] = int32(1 + i%(m.Cfg.NVocab-1))
+	}
+	type side struct {
+		g    *gpu.GPU
+		s    *engine.Instance
+		tile int
+	}
+	open := func(off bool) (*side, error) {
+		opts := []gpu.Option{gpu.WithDevices(dev), gpu.WithBudget(vram), gpu.WithDeviceTune(gpu.TuneOff)}
+		opts = append(opts, gpuOptions()...)
+		if off {
+			opts = append(opts, gpu.WithoutLdMatrix())
+		}
+		g, err := gpu.OpenWith(opts...)
+		if err != nil {
+			return nil, err
+		}
+		s, err := engine.NewInstance(m, p+4, io...)
+		if err != nil {
+			g.Close()
+			return nil, err
+		}
+		if err := s.SetDevice(g); err != nil {
+			s.Close()
+			g.Close()
+			return nil, err
+		}
+		if s.GPULayers() != m.Cfg.NLayer {
+			err := fmt.Errorf("the arm placed %d of %d blocks: %s", s.GPULayers(), m.Cfg.NLayer, g.Err())
+			s.Close()
+			g.Close()
+			return nil, err
+		}
+		return &side{g: g, s: s, tile: g.Stats().CollectiveTiles}, nil
+	}
+	a, err := open(false)
+	if err != nil {
+		return err
+	}
+	defer func() { a.s.Close(); a.g.Close() }()
+	b, err := open(!aa)
+	if err != nil {
+		return err
+	}
+	defer func() { b.s.Close(); b.g.Close() }()
+	if a.tile == 0 {
+		return fmt.Errorf("the shipping arm formed no collective operand load on %s: either the device has none "+
+			"(then there is nothing to measure) or JITLLM_GPU_LDMATRIX turned it off", a.g.Name())
+	}
+	if !aa && b.tile != 0 {
+		return fmt.Errorf("the arm asked to form word loads formed %d collective loads", b.tile)
+	}
+	run := func(s *engine.Instance) func(int) {
+		return func(iters int) {
+			for i := 0; i < iters; i++ {
+				s.Reset()
+				if _, err := s.Prefill(ids); err != nil {
+					panic(err)
+				}
+			}
+		}
+	}
+	names := [2]string{"collective operand loads", "word operand loads"}
+	if aa {
+		names[1] = "collective operand loads (again)"
+	}
+	r := bench.AB(bench.Case{Name: names[0], Fn: run(a.s)}, bench.Case{Name: names[1], Fn: run(b.s)}, rounds, 1)
+	fmt.Printf("\n%d blocks on device, prompt of %d tokens\n", a.s.GPULayers(), p)
+	fmt.Printf("A: %d collective operand loads formed, B: %d\n", a.tile, b.tile)
+	fmt.Printf("A %.1f tok/s, B %.1f tok/s\n",
+		float64(p)/r.AMedian.Seconds(), float64(p)/r.BMedian.Seconds())
+	fmt.Printf("%s\n", r)
+	return nil
 }
 
 // prefillDiff is the gate on the batched device prefill.

@@ -82,7 +82,7 @@ func (s *Instance) PlaceBlocks(lo, hi int) (n int, err error) {
 func (s *Instance) placeOntoSet(lo, hi int, devs []string) (placed []int, err error) {
 	defer func() { err = s.settled(err) }()
 	lo, hi = s.groupWhole(lo, hi)
-	if err := s.vacate(lo, hi); err != nil {
+	if _, _, err := s.vacate(lo, hi); err != nil {
 		return nil, err
 	}
 	// "" is the tier's own choice among every device it holds (placeOnto).

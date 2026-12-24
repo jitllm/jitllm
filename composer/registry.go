@@ -331,6 +331,17 @@ func (r *Registry) WithoutInt8(kind DeviceKind) *Registry {
 	return &fr
 }
 
+// WithSerialKernels is r with device kind's passes walking their kernels one
+// at a time, as the passes that read nothing across kernels otherwise walk
+// them side by side. It shares r's cache; the profile is in the Key.
+func (r *Registry) WithSerialKernels(kind DeviceKind) *Registry {
+	fr := *r
+	p := fr.profiles[kind]
+	p.Serial = true
+	fr.SetProfile(kind, p)
+	return &fr
+}
+
 // WithoutHalves is r with device kind's histories kept at f32, as a State
 // holding an f32 cache reads them: its profile without the Halves pass. It
 // shares r's cache; the profile is in the Key.
@@ -345,15 +356,19 @@ func (r *Registry) WithoutHalves(kind DeviceKind) *Registry {
 }
 
 // ForPasses is r for forms over a history read in passes (History.Passes) on
-// device kind: no split, whose merge normalizes the whole history, and no
-// Flash, whose fused normalization leaves no pass maximum, sum or weighted
-// values for the fold. It shares r's cache.
+// device kind: no split, whose merge normalizes the whole history, and the
+// flash form folded (Flash.Folded) -- its pass's maximum, sum and weighted
+// values left in a partial for the fold, which a fused normalization would
+// not leave. It shares r's cache.
 func (r *Registry) ForPasses(kind DeviceKind) *Registry {
 	fr := r.WithoutSplits(kind)
 	p := fr.Profile(kind)
-	fr.SetProfile(kind, p.withoutPasses(func(x Pass) bool {
-		_, ok := x.(Flash)
-		return ok
+	fr.SetProfile(kind, p.eachPass(func(x Pass) Pass {
+		if f, ok := x.(Flash); ok {
+			f.Folded = true
+			return f
+		}
+		return x
 	}))
 	return fr
 }

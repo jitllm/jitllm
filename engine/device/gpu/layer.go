@@ -5085,7 +5085,7 @@ func (g *devTier) layersSession(s backend.Session) {
 	a := &segs[len(segs)-1]
 	bs, hb, head, p, rag, R, nrow, x, key := a.bs, a.hb, a.head, a.p, a.rag, a.R, a.nrow, a.x, a.key
 	fold, argmax, sampleK, pick, ragHead, allRows, hVecs := a.fold, a.argmax, a.sampleK, a.pick, a.ragHead, a.allRows, a.hVecs
-	sampleSrv, embedSrv := a.sampleSrv, a.embedSrv
+	sampleSrv := a.sampleSrv
 	// A call whose last block is a first half reads the cut back, not x.
 	cutW := 0
 	if l := g.layers[a.hi-1]; a.hi > a.lo && l != nil {
@@ -5170,12 +5170,36 @@ func (g *devTier) layersSession(s backend.Session) {
 	default:
 		err = s.Read(bs.x, bs.hraw[:nrow*p.NEmbd*4])
 	}
-	// Input rows gathered here wrote the per-layer inputs on this device
-	// alone; blocks after the call's, on another device, upload them from
-	// the session's own (pleRows), as from a gather of its own (readPLE).
-	if w := nrow * p.SideW; err == nil && embedSrv && head == nil && a.gbs.embWritesSide() && w > 0 && len(g.pleHost) >= w {
-		err = s.Read(bs.pleIn, f32b(g.pleHost[:w]))
+	// A submission that takes the head is the last of its token; any other
+	// may be followed by blocks elsewhere, which read the side inputs it
+	// gathered from the host.
+	if err == nil && head == nil {
+		err = g.readSideInputs(s, segs)
 	}
+}
+
+// readSideInputs reads the per-layer inputs this submission's gather wrote
+// on the device back into the session's own, from where blocks after it on
+// another device -- another card, or the CPU device -- upload them
+// (pleRows), as from a gather of their own (readPLE). The gather is
+// whichever segment took the promise, which on a chained submission is not
+// the last one: a set other than the first run's gathers them in a segment
+// of its own, which leads (chain.go). Reading the call's own segment left
+// the host holding whatever it held before, and every block past the chain
+// ran on that.
+func (g *devTier) readSideInputs(s backend.Session, segs []submitArgs) error {
+	for i := range segs {
+		a := &segs[i]
+		if !a.embedSrv || a.bs.pleIn == nil || !a.gbs.embWritesSide() {
+			continue
+		}
+		if w := a.nrow * a.p.SideW; w > 0 && len(g.pleHost) >= w {
+			g.SideInputReads++
+			return s.Read(a.bs.pleIn, f32b(g.pleHost[:w]))
+		}
+		return nil
+	}
+	return nil
 }
 
 // recorderOf is s as a backend.Recorder, asserted once per session object:
