@@ -34,7 +34,7 @@ type Simplify struct {
 func (Simplify) Name() string { return "simplify" }
 
 func (p Simplify) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
+	return eachKernelPar(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
 		m := k.clone()
 		changed := false
 		for {

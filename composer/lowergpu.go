@@ -21,6 +21,8 @@ type gpuLowering struct {
 	Label  bool
 }
 
+func (gpuLowering) lowersAlone() {}
+
 func (g gpuLowering) Lower(n *Kernel, d Device) (Lowered, error) {
 	if n.Group <= 0 {
 		return Lowered{}, fmt.Errorf("no workgroup: the profile binds none")

@@ -25,9 +25,23 @@ import (
 // inference from gctrace. It is a benchmark, not a floor: RULE 4 keeps perf
 // assertions out of correctness tests, and a floor here would pin today's
 // pass list.
+//
+// Each arm runs under both walks (Profile.Serial): the passes that read
+// nothing across kernels walk them side by side, and a goroutine a kernel is
+// itself an allocation, so the walk belongs in the same measurement as the
+// clones it parallelises. The side by side arm reads a wall and the serial
+// one the work; bytes and allocations are the comparable pair, since a walk
+// that spends more of them has moved cost rather than saved it.
 func BenchmarkComposeAllocates(b *testing.B) {
 	v100 := composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32, Units: 80, ExactDiv: true, Regs: 32,
 		Matrix: [3]int{16, 16, 16}, Fragment: ir.MMAVolta(), HalfPairs: true, VectorLoads: true, Shared: 96 << 10, Buffers: 32}
+	walks := []struct {
+		name string
+		reg  func() *composer.Registry
+	}{
+		{"side-by-side", composer.Default},
+		{"serial", func() *composer.Registry { return composer.Default().WithSerialKernels(composer.DeviceGPU) }},
+	}
 	for _, arm := range []struct {
 		name string
 		keys int
@@ -37,26 +51,28 @@ func BenchmarkComposeAllocates(b *testing.B) {
 		{"attention", 262144, attentionOnly, nil},
 		{"pooled-selection", 262144, pooledSelection, []composer.History{{ValuesInKeys: true, Period: 4}}},
 	} {
-		b.Run(arm.name, func(b *testing.B) {
-			req := composer.Request{
-				Graph:   arm.g(),
-				History: composer.History{Keys: composer.Pool{ByDim: true}, Values: composer.Pool{Half: true}},
-				More:    arm.more,
-				Step:    composer.Step{Rows: 512, Page: 64, Keys: arm.keys, Seqs: 1},
-				Device:  v100,
-			}
-			// One form outside the timer, so a request that cannot form
-			// fails the benchmark rather than timing an error path.
-			if _, _, err := composer.Default().Form(req); err != nil {
-				b.Fatal(err)
-			}
-			b.ReportAllocs()
-			b.ResetTimer()
-			for b.Loop() {
-				if _, _, err := composer.Default().Form(req); err != nil {
+		req := composer.Request{
+			Graph:   arm.g(),
+			History: composer.History{Keys: composer.Pool{ByDim: true}, Values: composer.Pool{Half: true}},
+			More:    arm.more,
+			Step:    composer.Step{Rows: 512, Page: 64, Keys: arm.keys, Seqs: 1},
+			Device:  v100,
+		}
+		for _, w := range walks {
+			b.Run(arm.name+"/"+w.name, func(b *testing.B) {
+				// One form outside the timer, so a request that cannot form
+				// fails the benchmark rather than timing an error path.
+				if _, _, err := w.reg().Form(req); err != nil {
 					b.Fatal(err)
 				}
-			}
-		})
+				b.ReportAllocs()
+				b.ResetTimer()
+				for b.Loop() {
+					if _, _, err := w.reg().Form(req); err != nil {
+						b.Fatal(err)
+					}
+				}
+			})
+		}
 	}
 }
