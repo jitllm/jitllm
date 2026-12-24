@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/jitllm/jitllm/model"
@@ -69,6 +70,11 @@ func blocksPageOnTheListedCard(t *testing.T, path, spec string) {
 	card := nn.DeviceName(spec)
 	const ntok = 8
 
+	// closers gives a card back as soon as an arm is done with it: a search
+	// that opens one a try leaves the card of every earlier try held, and a
+	// model whose search is long ran it out of memory.
+	closers := map[*Instance]func(){}
+
 	// attach opens the card under budget (0: none) and an instance of a model
 	// with the CPU listed or not.
 	attach := func(t *testing.T, budget uint64, cpu bool) (*model.Model, *Instance, *gpu.GPU, error) {
@@ -93,7 +99,8 @@ func blocksPageOnTheListedCard(t *testing.T, path, spec string) {
 		}
 		st := testInstance(t, m, 64, instOpts...)
 		err = st.SetDevice(g)
-		t.Cleanup(func() { st.Close(); g.Close(); m.Close() })
+		closers[st] = sync.OnceFunc(func() { st.Close(); g.Close(); m.Close() })
+		t.Cleanup(closers[st])
 		return m, st, g, err
 	}
 	// offCard is every block not on the card.
@@ -171,6 +178,7 @@ func blocksPageOnTheListedCard(t *testing.T, path, spec string) {
 	// projection, so the cut is bisected once it overshoots.
 	try := func(b uint64) (paged, refused bool, used uint64) {
 		m, st, g, err := attach(t, b, false)
+		defer closers[st]()
 		if err != nil || !st.HeadOnDevice() {
 			cs := g.Stats()
 			t.Logf("at %d bytes, the CPU unlisted: refused (%v; %s; %d bytes charged: head %d, per-row logits %d, scratch %d, composed %d, prompt %d rows)",

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"iter"
 	"maps"
 	"runtime"
 	"slices"
@@ -497,9 +498,9 @@ func (sc *stepScratch) readers(k *Kernel, pos []int, stores bool) (off, rd []int
 		}
 		if stores {
 			for i := range k.Stores {
-				for _, a := range k.storeArgs(&k.Stores[i]) {
-					if *a >= 0 && *a < n {
-						f(*a, -1)
+				for a := range k.storeReads(&k.Stores[i]) {
+					if a >= 0 && a < n {
+						f(a, -1)
 					}
 				}
 			}
@@ -761,8 +762,8 @@ func (b *binder86) lives() {
 			}
 		case EntryStore:
 			s := k.Stores[e.I]
-			for _, a := range k.storeArgs(&s) {
-				use(*a, pos, s.At)
+			for a := range k.storeReads(&s) {
+				use(a, pos, s.At)
 			}
 		case EntryLoop:
 			l := k.Loops[e.I]
@@ -1448,9 +1449,9 @@ func (b *binder86) uses(i int) int {
 			}
 		}
 		for x := range k.Stores {
-			for _, a := range k.storeArgs(&k.Stores[x]) {
-				if *a >= 0 && *a < len(b.useN) {
-					b.useN[*a]++
+			for a := range k.storeReads(&k.Stores[x]) {
+				if a >= 0 && a < len(b.useN) {
+					b.useN[a]++
 				}
 			}
 		}
@@ -1905,9 +1906,9 @@ func (b *binder86) vectors() error {
 	}
 	for x := range k.Stores {
 		st := &k.Stores[x]
-		for _, a := range k.storeArgs(st) {
-			if within(st.At, *a) {
-				reads[*a] += 2
+		for a := range k.storeReads(st) {
+			if within(st.At, a) {
+				reads[a] += 2
 			}
 		}
 	}
@@ -1918,8 +1919,8 @@ func (b *binder86) vectors() error {
 		}
 	}
 	for x := range k.Stores {
-		for _, a := range k.storeArgs(&k.Stores[x]) {
-			uses[*a]++
+		for a := range k.storeReads(&k.Stores[x]) {
+			uses[a]++
 		}
 	}
 	held := make([]int, b.p.Vectors)
@@ -2220,8 +2221,8 @@ func (b *binder86) vectors() error {
 			// Two registers besides its own and its operands': the
 			// signed operand and the pairs' sums, then the ones.
 			var held []int
-			for _, a := range k.Operands(&nd) {
-				if r := k.Nodes[*a].Reg - 1; r >= 0 && k.needsVector(*a) && !busy[r] {
+			for a := range k.Reads(&nd) {
+				if r := k.Nodes[a].Reg - 1; r >= 0 && k.needsVector(a) && !busy[r] {
 					busy[r] = true
 					held = append(held, r)
 				}
@@ -2255,8 +2256,8 @@ func (b *binder86) vectors() error {
 		}
 		if nd.Op == OpSelect || nd.Op == OpZip || nd.Op == OpBytes || k.unsignedLanes(i) {
 			var held []int
-			for _, a := range k.Operands(&nd) {
-				if r := k.Nodes[*a].Reg - 1; r >= 0 && k.needsVector(*a) && !busy[r] {
+			for a := range k.Reads(&nd) {
+				if r := k.Nodes[a].Reg - 1; r >= 0 && k.needsVector(a) && !busy[r] {
 					busy[r] = true
 					held = append(held, r)
 				}
@@ -2327,10 +2328,8 @@ func (k *Kernel) zerosPerLoop() {
 			if e.Kind != EntryNode || e.I >= len(hs) || hs[e.I] < 0 {
 				continue
 			}
-			// An operand is fetched again after a zero is added: the append
-			// can move the nodes, and a pointer taken before it writes the old ones.
-			for j := range len(k.Operands(&k.Nodes[e.I])) {
-				if *k.Operands(&k.Nodes[e.I])[j] != z {
+			for j := range operandLen(&k.Nodes[e.I]) {
+				if operand(&k.Nodes[e.I], j) != z {
 					continue
 				}
 				c := hs[e.I]
@@ -2344,7 +2343,7 @@ func (k *Kernel) zerosPerLoop() {
 					k.Seq = append(k.Seq[:p], append([]Entry{{Kind: EntryNode, I: n}}, k.Seq[p:]...)...)
 					p++
 				}
-				*k.Operands(&k.Nodes[e.I])[j] = n
+				setOperand(&k.Nodes[e.I], j, n)
 			}
 		}
 	}
@@ -2375,11 +2374,12 @@ func (k *Kernel) copiesAside() {
 			}
 			c := k.add(Node{Op: OpCopy, Type: k.Nodes[t].Type, A: t})
 			for q := p + 1; q < len(k.Seq); q++ {
-				for _, a := range k.entryArgs(k.Seq[q]) {
-					if *a == t {
-						*a = c
+				k.mapEntry(k.Seq[q], func(x int) int {
+					if x == t {
+						return c
 					}
-				}
+					return x
+				})
 			}
 			k.forgetUses()
 			at := pos[t]
@@ -2416,11 +2416,12 @@ func (k *Kernel) foldsAside() {
 		}
 		c := k.add(Node{Op: OpCopy, Type: nd.Type, A: f})
 		for q := pos + 1; q < end; q++ {
-			for _, a := range k.entryArgs(k.Seq[q]) {
-				if *a == f {
-					*a = c
+			k.mapEntry(k.Seq[q], func(x int) int {
+				if x == f {
+					return c
 				}
-			}
+				return x
+			})
 		}
 		k.forgetUses()
 		k.Seq = slices.Insert(k.Seq, pos, Entry{Kind: EntryNode, I: c})
@@ -2431,8 +2432,8 @@ func (k *Kernel) foldsAside() {
 // end excluded, reads node t.
 func (k *Kernel) readBetween(t, from, end int) bool {
 	for p := from; p < end; p++ {
-		for _, a := range k.entryArgs(k.Seq[p]) {
-			if *a == t {
+		for a := range k.entryReads(k.Seq[p]) {
+			if a == t {
 				return true
 			}
 		}
@@ -2440,23 +2441,33 @@ func (k *Kernel) readBetween(t, from, end int) bool {
 	return false
 }
 
-// entryArgs is what sequence entry e reads.
-func (k *Kernel) entryArgs(e Entry) []*int {
+// entryReads is what sequence entry e reads.
+func (k *Kernel) entryReads(e Entry) iter.Seq[int] {
 	switch e.Kind {
 	case EntryNode:
-		return k.Operands(&k.Nodes[e.I])
+		return k.Reads(&k.Nodes[e.I])
 	case EntryStore:
-		return k.storeArgs(&k.Stores[e.I])
+		return k.storeReads(&k.Stores[e.I])
 	}
-	return nil
+	return func(func(int) bool) {}
+}
+
+// mapEntry replaces each node sequence entry e reads by f of it.
+func (k *Kernel) mapEntry(e Entry, f func(int) int) {
+	switch e.Kind {
+	case EntryNode:
+		k.mapOperands(&k.Nodes[e.I], f)
+	case EntryStore:
+		k.mapStore(&k.Stores[e.I], f)
+	}
 }
 
 // readFrom reports whether an entry from sequence position p on reads
 // node t.
 func (k *Kernel) readFrom(t, p int) bool {
 	for ; p < len(k.Seq); p++ {
-		for _, a := range k.entryArgs(k.Seq[p]) {
-			if *a == t {
+		for a := range k.entryReads(k.Seq[p]) {
+			if a == t {
 				return true
 			}
 		}
@@ -2495,8 +2506,8 @@ func (b *binder86) scalar(i int, hs []int, next *int) int {
 		return -1
 	}
 	for j, r := range k.Nodes {
-		for _, a := range k.Operands(&r) {
-			if *a == i && (r.Op == OpFold || j < len(hs) && hs[j] >= 0) {
+		for a := range k.Reads(&r) {
+			if a == i && (r.Op == OpFold || j < len(hs) && hs[j] >= 0) {
 				return -1
 			}
 		}
@@ -2596,10 +2607,10 @@ func (k *Kernel) copyRegs(cp []int, splats int) error {
 // t's operand holds t's own register, if that operand is hinted; 0 where
 // there is none.
 func (k *Kernel) operandReg(t, i int) int {
-	ta, ia := k.Operands(&k.Nodes[t]), k.Operands(&k.Nodes[i])
-	for x := range ta {
-		if x < len(ia) && k.Nodes[*ta[x]].Reg == k.Nodes[t].Reg && k.Nodes[*ia[x]].Hint > 0 {
-			return k.Nodes[*ia[x]].Hint
+	ta, ia := &k.Nodes[t], &k.Nodes[i]
+	for x := range operandLen(ta) {
+		if x < operandLen(ia) && k.Nodes[operand(ta, x)].Reg == k.Nodes[t].Reg && k.Nodes[operand(ia, x)].Hint > 0 {
+			return k.Nodes[operand(ia, x)].Hint
 		}
 	}
 	return 0
@@ -2623,8 +2634,8 @@ func (k *Kernel) chains() map[int]int {
 					return
 				}
 				out[i] = j + 1
-				for _, a := range k.Operands(&nd) {
-					walk(*a)
+				for a := range k.Reads(&nd) {
+					walk(a)
 				}
 			}
 			walk(k.Nodes[f].A)
@@ -2775,8 +2786,8 @@ func (k *Kernel) sinkGroup(best, to int, pos, off, rd []int) map[int]bool {
 	for grew := true; grew; {
 		grew = false
 		for i := range group {
-			for _, a := range k.Operands(&k.Nodes[i]) {
-				x := *a
+			for a := range k.Reads(&k.Nodes[i]) {
+				x := a
 				if x < 0 || x >= len(pos) || group[x] || !k.sinkMovable(x) || pos[x] >= to {
 					continue
 				}
@@ -2833,8 +2844,8 @@ func (k *Kernel) reload(best int, moved map[int]bool) {
 		if _, in := pos[j]; !in {
 			continue
 		}
-		for _, a := range k.Operands(&x) {
-			if *a == best {
+		for a := range k.Reads(&x) {
+			if a == best {
 				rs = append(rs, j)
 				break
 			}
@@ -2846,11 +2857,12 @@ func (k *Kernel) reload(best int, moved map[int]bool) {
 	for _, r := range rs {
 		c := k.add(k.Nodes[best])
 		moved[c] = true
-		for _, a := range k.Operands(&k.Nodes[r]) {
-			if *a == best {
-				*a = c
+		k.mapOperands(&k.Nodes[r], func(x int) int {
+			if x == best {
+				return c
 			}
-		}
+			return x
+		})
 		k.forgetUses()
 		if x := k.Nodes[r]; (x.Op == OpAnd || x.Op == OpAdd) && x.B == c && words[r] && k.wholeVector(c) {
 			k.Nodes[c].Mem = true
@@ -2878,8 +2890,8 @@ func (k *Kernel) readInLoop(i int) bool {
 		if j >= len(hs) || hs[j] < 0 {
 			continue
 		}
-		for _, a := range k.Operands(&k.Nodes[j]) {
-			if *a == i {
+		for a := range k.Reads(&k.Nodes[j]) {
+			if a == i {
 				return true
 			}
 		}
@@ -2924,8 +2936,8 @@ func (k *Kernel) lateWords() {
 				if nd.Op == OpLoad && base(nd.Buf) {
 					return p
 				}
-				for _, a := range k.Operands(&nd) {
-					if *a == i {
+				for a := range k.Reads(&nd) {
+					if a == i {
 						return p
 					}
 				}
@@ -3027,8 +3039,8 @@ func (k *Kernel) residents(res map[int]int, moved map[int]bool) {
 	for _, l := range loads {
 		var outside []int
 		for j, x := range k.Nodes {
-			for _, a := range k.Operands(&x) {
-				if *a == l && j < len(hs) && hs[j] < 0 && x.Op != OpFold {
+			for a := range k.Reads(&x) {
+				if a == l && j < len(hs) && hs[j] < 0 && x.Op != OpFold {
 					outside = append(outside, j)
 					break
 				}
@@ -3046,11 +3058,12 @@ func (k *Kernel) residents(res map[int]int, moved map[int]bool) {
 			}
 		}
 		for _, j := range outside {
-			for _, a := range k.Operands(&k.Nodes[j]) {
-				if *a == l {
-					*a = c
+			k.mapOperands(&k.Nodes[j], func(x int) int {
+				if x == l {
+					return c
 				}
-			}
+				return x
+			})
 		}
 		k.forgetUses()
 		k.Seq = append(k.Seq[:first], append([]Entry{{Kind: EntryNode, I: c}}, k.Seq[first:]...)...)

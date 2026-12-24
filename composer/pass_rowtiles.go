@@ -147,8 +147,8 @@ func (k *Kernel) coordDependent(a int) []bool {
 			}
 			nd := k.Nodes[i]
 			d := nd.Op == OpCoord && nd.A == a
-			for _, x := range k.Operands(&nd) {
-				d = d || dep[*x]
+			for x := range k.Reads(&nd) {
+				d = d || dep[x]
 			}
 			if d {
 				dep[i], changed = true, true

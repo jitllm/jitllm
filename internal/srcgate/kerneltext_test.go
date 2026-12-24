@@ -95,34 +95,268 @@ func TestNoKernelTextOutsideTheComposer(t *testing.T) {
 	}
 }
 
+// deviceTextEntry is one holder of fixed device text inside composer/: the
+// declaration or function the text sits in, and how many literals it holds.
+type deviceTextEntry struct {
+	holder string
+	blocks int
+}
+
+// TestTheComposerHoldsOnlyTheListedDeviceText closes the one door
+// TestNoKernelTextOutsideTheComposer leaves open: it skips composer/, which is
+// the one place a hand-written kernel could hide, while the two assemblers are
+// held to exactly two named routines (TestTheAssemblersHoldOnlyTheHostReads).
+// Inside composer/, device text written as one fixed piece -- a literal
+// holding a target's entry syntax, or one written as more than one line -- is
+// listed here with its reason, so it is a reviewed artefact rather than an
+// unwatched exemption. Text the emitters form at the point of emission is the
+// JIT doing its job and is not held; a block is. An unlisted holder fails, a
+// listed holder the tree no longer holds fails, and so does a listed holder
+// whose count has moved.
+func TestTheComposerHoldsOnlyTheListedDeviceText(t *testing.T) {
+	testmodels.SourceTree(t)
+	// Each entry is text with no op to form it from, in the shape the
+	// assembler gate's boundary takes:
+	//
+	//   msl.header            MSL's standard library, every Metal kernel's
+	//                         first line; there is no op for an include.
+	//   msl.dot4*             the four packed int8 dots MSL has no instruction
+	//                         for, written under the ops that call them
+	//                         (TestAKernelCarriesOnlyTheDotsItCalls).
+	//   msl.gridPreamble      ir.OpGridBarrier's body, under k.GridSync().
+	//   msl.Emit              Metal's entry syntax and the grid barrier's wait
+	//                         loop, formed per kernel.
+	//   ptx.Buf.Text          PTX's module header, .entry and .maxntid, formed
+	//                         for the target the kernel is emitted for.
+	//   amdgpu.lowerer.lower  the amdgpu_kernel entry's syntax.
+	//   spirv.lowerer.serialize  SPIR-V's magic word, the format's first word.
+	boundary := []deviceTextEntry{
+		{"composer/msl.header", 1},
+		{"composer/msl.dot4", 1},
+		{"composer/msl.dot4Bounded", 1},
+		{"composer/msl.dot4BoundedFloat", 1},
+		{"composer/msl.dot4Float", 1},
+		{"composer/msl.gridPreamble", 1},
+		{"composer/msl.Emit", 2},
+		{"composer/ptx.Buf.Text", 3},
+		{"composer/amdgpu.lowerer.lower", 1},
+		{"composer/spirv.lowerer.serialize", 1},
+	}
+
+	for _, c := range []struct {
+		name  string
+		found map[string]int
+		add   int
+		gone  int
+	}{
+		{"the listed holders", map[string]int{"p.one": 1, "p.two": 1}, 0, 0},
+		{"a block in an unlisted holder", map[string]int{"p.one": 1, "p.two": 1, "p.three": 1}, 1, 0},
+		{"a block added to a listed holder", map[string]int{"p.one": 2, "p.two": 1}, 1, 0},
+		{"a listed holder that is gone", map[string]int{"p.one": 1}, 0, 1},
+	} {
+		listed := []deviceTextEntry{{"p.one", 1}, {"p.two", 1}}
+		add, gone := deviceTextMismatch(c.found, listed)
+		if len(add) != c.add || len(gone) != c.gone {
+			t.Fatalf("planted %s: %d unlisted and %d gone, want %d and %d: the gate cannot tell",
+				c.name, len(add), len(gone), c.add, c.gone)
+		}
+	}
+	for _, c := range []struct {
+		name, src string
+		holds     map[string]int
+	}{
+		{"a Metal block in a constant", "package msl\nconst preamble = `#include <metal_stdlib>\nusing namespace metal;\n`\n", map[string]int{"preamble": 1}},
+		{"a helper block with no marker in it", "package msl\nconst h = `inline int f(int a) {\n    return a;\n}\n`\n", map[string]int{"h": 1}},
+		{"a kernel in a function's own constant", "package msl\nfunc Emit() string {\n\tconst k = \"kernel void f() {}\"\n\treturn k\n}\n", map[string]int{"k": 1}},
+		{"two blocks in one function", "package ptx\nfunc Text() {\n\tp(\".version 7.8\\n.target sm_70\\n\")\n\tp(\".visible .entry f(\\n\")\n}\n", map[string]int{"Text": 2}},
+		{"a method's holder names its receiver", "package ptx\nfunc (b *Buf) Text() { p(\".entry f(\") }\n", map[string]int{"Buf.Text": 1}},
+		{"a SPIR-V module's first word", "package spirv\nfunc (l *lowerer) serialize() []uint32 { return []uint32{0x07230203} }\n", map[string]int{"lowerer.serialize": 1}},
+		{"a line the emitter forms", "package msl\nfunc Emit() { p(\"\\nkernel void %s(\", n) }\n", map[string]int{"Emit": 1}},
+		{"a message naming no device", "package msl\nfunc Emit() error { return fmt.Errorf(\"msl: op %d: no lowering\\n\", i) }\n", map[string]int{}},
+	} {
+		af, err := parser.ParseFile(token.NewFileSet(), "planted.go", c.src, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		got := deviceTextBlocks(af)
+		if len(got) != len(c.holds) {
+			t.Fatalf("planted %s: held %v, want %v: the gate cannot tell", c.name, got, c.holds)
+		}
+		for h, n := range c.holds {
+			if got[h] != n {
+				t.Fatalf("planted %s: held %v, want %v: the gate cannot tell", c.name, got, c.holds)
+			}
+		}
+	}
+
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fset := token.NewFileSet()
+	parsed := 0
+	found := map[string]int{}
+	for _, f := range trackedFiles(t, root) {
+		parts := strings.Split(f, "/")
+		if !strings.HasSuffix(f, ".go") || strings.HasSuffix(f, "_test.go") || parts[0] != "composer" ||
+			slices.Contains(parts, "gen") || slices.Contains(parts, "testdata") {
+			continue
+		}
+		af, err := parser.ParseFile(fset, filepath.Join(root, f), nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Errorf("%s: %v", f, err)
+			continue
+		}
+		parsed++
+		for holder, n := range deviceTextBlocks(af) {
+			found[path.Dir(f)+"."+holder] += n
+		}
+	}
+	if parsed < 100 {
+		t.Fatalf("parsed %d Go files under %s/composer: the tree was not found, so this gate proved nothing", parsed, root)
+	}
+	add, gone := deviceTextMismatch(found, boundary)
+	for _, a := range add {
+		t.Errorf("%s holds device text the list does not state: emit it under the ops that need it, or list it with its reason", a)
+	}
+	for _, g := range gone {
+		t.Errorf("%s is listed as holding device text and no longer does: take it off the list", g)
+	}
+	t.Logf("%d files read; held: %v", parsed, found)
+}
+
+// deviceTextMismatch is the holders found that boundary does not state, with
+// the count each holds, and the listed holders the tree no longer holds.
+func deviceTextMismatch(found map[string]int, boundary []deviceTextEntry) (add, gone []string) {
+	listed := map[string]int{}
+	for _, e := range boundary {
+		listed[e.holder] = e.blocks
+		if found[e.holder] == 0 {
+			gone = append(gone, e.holder)
+		}
+	}
+	for holder, n := range found {
+		if l, ok := listed[holder]; !ok {
+			add = append(add, holder+" ("+strconv.Itoa(n)+")")
+		} else if l != n {
+			add = append(add, holder+" ("+strconv.Itoa(n)+", listed "+strconv.Itoa(l)+")")
+		}
+	}
+	sort.Strings(add)
+	sort.Strings(gone)
+	return add, gone
+}
+
+// deviceTextBlocks is af's fixed device text by the declaration or function
+// that holds it: a literal holding a target's entry syntax (kernelText, the
+// SPIR-V magic word) or one whose content spans more than one line. A
+// constant or variable is named by itself, anything else by the function
+// around it, so a block moved into a function is a holder that changed.
+func deviceTextBlocks(af *ast.File) map[string]int {
+	out := map[string]int{}
+	var walk func(n ast.Node, holder string)
+	walk = func(n ast.Node, holder string) {
+		if n == nil {
+			return
+		}
+		if l, ok := n.(*ast.BasicLit); ok {
+			if fixedDeviceText(l) {
+				out[holder]++
+			}
+			return
+		}
+		ast.Inspect(n, func(x ast.Node) bool {
+			if x == n {
+				return true
+			}
+			switch d := x.(type) {
+			case *ast.FuncDecl:
+				name := d.Name.Name
+				if d.Recv != nil && len(d.Recv.List) > 0 {
+					name = recvName(d.Recv.List[0].Type) + "." + name
+				}
+				walk(d.Body, name)
+				return false
+			case *ast.ValueSpec:
+				if len(d.Names) > 0 && len(d.Values) > 0 {
+					for _, v := range d.Values {
+						walk(v, d.Names[0].Name)
+					}
+					return false
+				}
+			case *ast.BasicLit:
+				if fixedDeviceText(d) {
+					out[holder]++
+				}
+				return false
+			}
+			return true
+		})
+	}
+	walk(af, "(file)")
+	return out
+}
+
+// recvName is a method receiver's type name, pointer or not.
+func recvName(e ast.Expr) string {
+	if s, ok := e.(*ast.StarExpr); ok {
+		e = s.X
+	}
+	if ix, ok := e.(*ast.IndexExpr); ok { // a generic receiver
+		e = ix.X
+	}
+	if id, ok := e.(*ast.Ident); ok {
+		return id.Name
+	}
+	return "?"
+}
+
+// fixedDeviceText reports a literal that is device text written as one piece:
+// kernelText's markers or the SPIR-V magic word, or content spanning more than
+// one line (leading and trailing newlines are separators, not lines).
+func fixedDeviceText(l *ast.BasicLit) bool {
+	if kernelTextLiteral(l) {
+		return true
+	}
+	if l.Kind != token.STRING {
+		return false
+	}
+	s, err := strconv.Unquote(l.Value)
+	return err == nil && strings.Contains(strings.Trim(s, "\n"), "\n")
+}
+
 // kernelLiterals is af's literals holding device code.
 func kernelLiterals(af *ast.File) []*ast.BasicLit {
 	var out []*ast.BasicLit
 	ast.Inspect(af, func(n ast.Node) bool {
-		l, ok := n.(*ast.BasicLit)
-		if !ok {
-			return true
-		}
-		switch l.Kind {
-		case token.STRING:
-			s, err := strconv.Unquote(l.Value)
-			if err != nil {
-				return true
-			}
-			for _, m := range kernelText() {
-				if strings.Contains(s, m) {
-					out = append(out, l)
-					break
-				}
-			}
-		case token.INT:
-			if v, err := strconv.ParseUint(l.Value, 0, 64); err == nil && v == spirvMagic {
-				out = append(out, l)
-			}
+		if l, ok := n.(*ast.BasicLit); ok && kernelTextLiteral(l) {
+			out = append(out, l)
 		}
 		return true
 	})
 	return out
+}
+
+// kernelTextLiteral reports a literal holding device code: one of kernelText's
+// markers in a string, or a SPIR-V module's first word in a number.
+func kernelTextLiteral(l *ast.BasicLit) bool {
+	switch l.Kind {
+	case token.STRING:
+		s, err := strconv.Unquote(l.Value)
+		if err != nil {
+			return false
+		}
+		for _, m := range kernelText() {
+			if strings.Contains(s, m) {
+				return true
+			}
+		}
+	case token.INT:
+		if v, err := strconv.ParseUint(l.Value, 0, 64); err == nil && v == spirvMagic {
+			return true
+		}
+	}
+	return false
 }
 
 // rawLoaders is each backend's entry point that takes device code as text or

@@ -195,7 +195,10 @@ func eachKernelPar(name string, ks []*Kernel, f func(k *Kernel) ([]*Kernel, bool
 }
 
 // eachKernel applies f to every kernel, recording the pass on those f
-// changes.
+// changes. The kernels are the form's own, generated for this run of the
+// passes and handed from one to the next, so a pass that changes every kernel
+// it takes may change it where it stands and return it; one that may change
+// nothing returns nil, false and leaves the kernel as it found it.
 func eachKernel(name string, ks []*Kernel, f func(k *Kernel) ([]*Kernel, bool, error)) ([]*Kernel, error) {
 	out := make([]*Kernel, 0, len(ks))
 	for _, k := range ks {

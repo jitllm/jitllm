@@ -66,6 +66,18 @@ func TestPageCacheRow(t *testing.T) {
 
 	pc := engine.NewPageCache(sched.Auto())
 	defer pc.Close()
+	// A read ahead with no residency hook reads the hottest pages held
+	// nowhere in HOST memory, which includes every page the cards hold --
+	// the hottest pages there are. Pricing read ahead that way prices a
+	// different lever, and a wrong guard and a missing one are the same
+	// number (RULE 10, RULE 11d).
+	readsAhead := false
+	for _, a := range arms {
+		readsAhead = readsAhead || strings.Contains(a, "+ra")
+	}
+	if readsAhead && !pc.Cache().HasElsewhere() {
+		t.Fatal("the page cache has no residency hook (jlm.PageCache.SetElsewhere): a read-ahead arm would read the pages the cards hold, so this row would price a read ahead this engine does not have")
+	}
 	reg := gpu.NewPoolRegistry()
 	var gopts []gpu.Option
 	spec := strings.Join(devs, ",")
@@ -93,6 +105,7 @@ func TestPageCacheRow(t *testing.T) {
 		prompt []int32
 	}
 	var runs []*run
+	onCard := 0
 	for i, p := range paths {
 		m, err := model.Open(p)
 		if err != nil {
@@ -122,6 +135,7 @@ func TestPageCacheRow(t *testing.T) {
 		}
 		prompt := m.Vocab.Encode("The history of the printing press began", true)
 		t.Logf("%s: %d of %d blocks on the devices", p, in.GPULayers(), m.Cfg.NLayer)
+		onCard += in.GPULayers()
 		runs = append(runs, &run{m: m, in: in, prompt: prompt})
 	}
 	apply := func(arm string) {
@@ -222,6 +236,18 @@ func TestPageCacheRow(t *testing.T) {
 		arms[1], arms[0], med, q1, q3, (q3-q1)/med, rounds, ntok, len(runs), gate)
 	st := pc.Stats()
 	t.Logf("%s", st)
+	// The guard is asserted by its count, not by the hook being installed:
+	// "it made no difference" and "it never ran" are the same number
+	// without one (RULE 10).
+	if readsAhead {
+		switch c := st.Counts; {
+		case c.ReadAhead == 0 && c.ReadAheadElsewhere == 0:
+			t.Errorf("a read-ahead arm read no page ahead and passed none over: this row measured no read ahead at all (JITLLM_PC_COLD=1 gives a round's cache the room to read into)")
+		case onCard > 0 && c.ReadAheadElsewhere == 0:
+			t.Errorf("%d page(s) read ahead with %d block(s) on the cards and not one passed over as a device's: the residency guard never fired, so this row priced a read ahead that spends host memory on the pages the cards hold",
+				c.ReadAhead, onCard)
+		}
+	}
 	gs := g.Stats()
 	t.Logf("card: %d page-in(s), %d page-out(s), %d slot(s)", gs.PageIns, gs.PageOuts, gs.Slots)
 }

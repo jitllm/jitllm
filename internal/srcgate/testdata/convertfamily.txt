@@ -1,4 +1,16 @@
-# TestConverterFamilyCodeOnlyShrinks: each convert/ function's references to a
-# family's name (architecture constants, class/architecture/projector literals),
-# read at 514456eea and lowered as the work landed. A count may only fall; lower a
-# line when the work that removes it lands.
+# TestConverterFamilyCodeOnlyShrinks: each convert/ key's references to a
+# family's name (architecture constants, class/architecture/projector literals,
+# and a declaration or file named for one), read at 514456eea and lowered as the
+# work landed. A count may only fall; lower a line when the work that removes it
+# lands.
+#
+# A key is a file, for a file named for a family, or file:function, file:Type or
+# file:Type.field for a declaration. The literal half stood at zero when the
+# name half was added, so every line below is a name: QSA is the converter's
+# reading of qwen3_5.json's qsa_ratios statement, and the engine knows the
+# mechanism by what it does (SparseRatio).
+1 convert/mjstates.go:Statement.qsa
+1 convert/mjstates.go:Statement.qsaRatios
+1 convert/mjstates.go:mjStates.QSARatios
+1 convert/qsa.go
+1 convert/qsa.go:stateQSA

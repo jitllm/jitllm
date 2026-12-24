@@ -329,11 +329,9 @@ func (p *Pool) keepPlan(d *devTier) (op keepOp, to, free, floor uint64, ok bool)
 	p.keepMu.Lock()
 	defer p.keepMu.Unlock()
 	if d.keepSeen == p.keepGen {
-		f, err := freeOf(d.dev)
-		if err != nil {
+		if !p.planKeep(d.dev, d.devShared) {
 			return keepNone, 0, 0, 0, false
 		}
-		p.planKeep(f, d.devShared)
 		d.mu.Lock()
 		d.KeepFreeReads++
 		d.mu.Unlock()
@@ -362,7 +360,13 @@ func (p *Pool) keepPlan(d *devTier) (op keepOp, to, free, floor uint64, ok bool)
 // the floor and keepBand is divided in proportion to what each lacks of its
 // opening budget. With one member this is the device's own watch: the
 // budget it holds and the free memory past the floor and keepBand.
-func (p *Pool) planKeep(free uint64, by *devShared) {
+//
+// The members' holdings are read before the card's free memory, dev's
+// reading: a member's lock is held for the whole of its squeeze, and free
+// memory read before the plan waited for it would not show the bytes the
+// squeeze gave back while the holdings do, so the plan would ask for them
+// a second time. It reports false where the read failed.
+func (p *Pool) planKeep(dev backend.Device, by *devShared) bool {
 	p.mu.Lock()
 	ms := p.keepMs[:0]
 	for _, m := range p.members {
@@ -371,15 +375,21 @@ func (p *Pool) planKeep(free uint64, by *devShared) {
 		}
 	}
 	p.mu.Unlock()
-	p.keepGen++
 	var floor uint64
 	for _, m := range ms {
 		floor = max(floor, m.floor)
-	}
-	for _, m := range ms {
 		m.mu.Lock()
 		m.keepUsed, m.keepLimit = m.used, m.limit
 		m.mu.Unlock()
+	}
+	free, err := freeOf(dev)
+	if err != nil {
+		clear(ms)
+		p.keepMs = ms
+		return false
+	}
+	p.keepGen++
+	for _, m := range ms {
 		m.keepGen, m.keepOp, m.keepTo = p.keepGen, keepNone, 0
 		if free >= floor || m.keepLimit <= m.keepPlanned {
 			m.keepPlanned = 0
@@ -457,6 +467,7 @@ func (p *Pool) planKeep(free uint64, by *devShared) {
 	}
 	clear(ms)
 	p.keepMs = ms
+	return true
 }
 
 // keepFloor moves d's budget as its card's floor plan asks (Pool.keepPlan):
@@ -519,10 +530,10 @@ func (g *GPU) exclusive(d *devTier, f func()) {
 }
 
 // squeeze lowers d's budget to target without paging: its history pools give
-// back their free pages, and while it holds more than target it refuses the
-// history a step reserves, so the engine moves its blocks off (relocation,
-// naming the CPU or a later card) or, with nowhere to move them, pages them
-// (SettleSqueeze).
+// back their free pages, its optional parts their room, and while it holds
+// more than target it refuses the history a step reserves, so the engine
+// moves its blocks off (relocation, naming the CPU or a later card) or, with
+// nowhere to move them, pages them (SettleSqueeze).
 func (g *GPU) squeeze(d *devTier, target, free, floor uint64) {
 	g.exclusive(d, func() {
 		if p := d.pool; p != nil && !p.Host() {
@@ -531,6 +542,9 @@ func (g *GPU) squeeze(d *devTier, target, free, floor uint64) {
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		d.setBudget(target, false)
+		// The optional parts are the first room a squeeze takes, on every
+		// tier alike, before any block is asked to move.
+		d.giveOptional(d.squeezeMet)
 		d.squeezed.Store(d.over())
 		d.KeepFreeShrinks++
 	})
@@ -604,18 +618,57 @@ func (g *GPU) SettleSqueeze() {
 // block; once under, the squeeze is over. A device of a pool other devices
 // spend answers for its own budget, its part of the card's shortfall
 // (planKeep): the pool is over until every member has moved, and the first
-// to step would give the others' parts too.
+// to step would give the others' parts too. The optional parts give their
+// room first (giveOptional), as they do at the squeeze: no block moves while
+// they hold any.
 func (g *devTier) squeezeRefuses() bool {
 	if !g.squeezed.Load() {
 		return false
 	}
-	if over := g.over(); (g.shared() || g.pool.spentBeside()) && g.used <= g.limit || !over {
+	if g.squeezeMet() || g.giveOptional(g.squeezeMet) {
 		g.squeezed.Store(false)
 		return false
 	}
 	g.failRoom(fmt.Sprintf("%.2f GiB held over a %.2f GiB budget its free-memory floor left",
 		float64(g.used)/(1<<30), float64(g.limit)/(1<<30)))
 	return true
+}
+
+// pagesStarve reports, under g.mu, that a block placed on the card is paged
+// out and its page-in finds no room even with every other page out, the
+// history pools' free pages and the optional parts given back: the budget
+// holds no slot to swap through (a floor's squeeze settled in place, a budget
+// lowered below one). A step would fail at that block, so the reservation
+// refuses for room and the caller moves blocks off the card; a caller with
+// nowhere to move them meets the same refusal at the step.
+func (g *devTier) pagesStarve() bool {
+	var widest uint64
+	for _, l := range g.layers {
+		if l != nil && l.ok && l.pg != nil && !l.pg.in {
+			widest = max(widest, l.pg.bytes+l.pg.round)
+		}
+	}
+	if widest == 0 {
+		return false
+	}
+	fits := func() bool { return sat(g.used, g.pageBytes)+widest+g.reserved()+g.slack() <= g.limit }
+	if fits() {
+		return false
+	}
+	g.kvCompact(widest, nil)
+	if g.giveOptional(fits) {
+		return false
+	}
+	g.failRoom(fmt.Sprintf("a paged-out block needs %d bytes and the budget holds no slot for it beside the %d that stay (%d of %d used)",
+		widest, sat(g.used, g.pageBytes), g.used, g.limit))
+	return true
+}
+
+// squeezeMet says the device holds no more than a squeeze left it: its own
+// budget where other devices spend its pool, the pool's too where none does
+// (squeezeRefuses). Callers hold g.mu.
+func (g *devTier) squeezeMet() bool {
+	return (g.shared() || g.pool.spentBeside()) && g.used <= g.limit || !g.over()
 }
 
 // DeviceRef is the name a floor finds a device by when -devices did not name
@@ -632,12 +685,13 @@ func PlannedBudget(d backend.Device, most, floor sched.Mem) (uint64, string) {
 			total = t
 		}
 	}
-	return budgetFor(d, most.Of(total), "the maximum asked", floor.Of(total))
+	return budgetFor(d, most.Of(total), "the maximum asked", floor.Of(total), 0)
 }
 
-// BudgetFrom is PlannedBudget on a device that reported free of total.
-func BudgetFrom(free, total, floor uint64) (uint64, string) {
-	return budgetFrom(free, total, 0, "", floor)
+// BudgetFrom is PlannedBudget on a device of the named backend ("cuda",
+// "vulkan", "metal") that reported free of total.
+func BudgetFrom(backendName string, free, total, floor uint64) (uint64, string) {
+	return budgetFrom(backendName, free, total, 0, "", floor, 0)
 }
 
 // HostFloor is the host memory jitllm keeps free under a -devices spec and

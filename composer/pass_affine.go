@@ -370,31 +370,34 @@ func (k *Kernel) addConst(i int) (x int, c uint32, ok bool) {
 }
 
 // globalIndex is every u32 add and multiply a load's flat index is made of.
-func (k *Kernel) globalIndex() map[int]bool {
-	out := map[int]bool{}
-	var walk func(i int)
-	walk = func(i int) {
-		nd := k.Nodes[i]
-		shr := nd.Op == OpShr && k.Nodes[nd.B].Op == OpConst
-		if out[i] || nd.Type != ir.U32 || nd.Op != OpAdd && nd.Op != OpMul && nd.Op != OpDiv && nd.Op != OpRem && !shr {
-			return
-		}
-		out[i] = true
-		walk(nd.A)
-		walk(nd.B)
-	}
-	for _, nd := range k.Nodes {
+func (k *Kernel) globalIndex() []bool {
+	out := make([]bool, len(k.Nodes))
+	for i := range k.Nodes {
+		nd := &k.Nodes[i]
 		if nd.Op != OpLoad {
 			continue
 		}
 		if nd.Ax == nil {
-			walk(nd.A)
+			k.indexWalk(nd.A, out)
 		}
 		for _, a := range nd.Ax {
-			walk(a)
+			k.indexWalk(a, out)
 		}
 	}
 	return out
+}
+
+// indexWalk marks node i and the u32 adds, multiplies, divisions and shifts
+// it is made of.
+func (k *Kernel) indexWalk(i int, out []bool) {
+	nd := &k.Nodes[i]
+	shr := nd.Op == OpShr && k.Nodes[nd.B].Op == OpConst
+	if out[i] || nd.Type != ir.U32 || nd.Op != OpAdd && nd.Op != OpMul && nd.Op != OpDiv && nd.Op != OpRem && !shr {
+		return
+	}
+	out[i] = true
+	k.indexWalk(nd.A, out)
+	k.indexWalk(nd.B, out)
 }
 
 // constantsOutward carries u32 constants outward in a load's index and
@@ -415,7 +418,7 @@ func (k *Kernel) constantsOutward() bool {
 	}
 	for i := 0; i < len(k.Nodes); i++ {
 		nd := k.Nodes[i]
-		if !index[i] {
+		if i >= len(index) || !index[i] {
 			continue
 		}
 		a, b := nd.A, nd.B

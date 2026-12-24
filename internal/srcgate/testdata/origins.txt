@@ -69,6 +69,9 @@ bug	backend/cuda/api.go	"cuda: launch with no arguments"
 bug	backend/cuda/api.go	"cuda: page-locking %d bytes"
 bug	backend/cuda/api.go	"cuda: writing %d bytes at offset %d of a %d-byte buffer"
 limit	backend/cuda/api.go	"device out of memory"
+limit	backend/cuda/api.go	"cuda: device %d (%s): cuDeviceGetAttribute states CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR = %d, which names no architecture to emit PTX for"	the driver's own compute capability: a major of 0 names no sm_ target to emit for
+fault	backend/cuda/api.go	"cuda: device %d (%s): cuDeviceGetAttribute(%s): %s; that is the PTX target every kernel on this card is emitted for, and nothing may stand in for it"
+limit	backend/cuda/api.go	"cuda: device %d (%s): this driver has no cuDeviceGetAttribute, so its compute capability cannot be read and there is no architecture to emit PTX for"	the driver exports no attribute read, so the card cannot state the target its kernels are emitted for
 context	backend/cuda/batch.go	"cuMemcpyBatchAsync"
 context	backend/cuda/batch.go	"cuMemcpyHtoDAsync"
 bug	backend/cuda/batch.go	"cuda: writing %d bytes at offset %d of a %d-byte buffer"
@@ -243,6 +246,7 @@ limit	backend/vulkan.go	"spirv: %s uses cooperative-matrix tiles and %s did not 
 limit	backend/vulkan.go	"spirv: %s wants %dx%dx%d %s*%s+%s->%s at subgroup scope and %s enumerates %d combination(s), none of them that one"
 bug	backend/vulkan.go	"spirv: %s: tile.mma operands are not tiles"
 bug	backend/vulkan.go	"vulkan: the device is closed"
+limit	backend/vulkan.go	"spirv: %s uses the int8 dot product and %s states no shaderIntegerDotProduct (VK_KHR_shader_integer_dot_product, core in Vulkan 1.3; this device reports %d.%d)"	a device's limit: no integer dot product, and the kernel asked has a widening twin
 fault	backend/vulkan/coopmat.go	"vulkan: cooperative matrix count: %v"
 fault	backend/vulkan/coopmat.go	"vulkan: cooperative matrix properties: %v"
 bug	backend/vulkan/device.go	"%s does not support %s, so free memory is unknown (heap %d is %.2f GiB)"	a driver without VK_EXT_memory_budget: free memory unknown and reported, nothing refused
@@ -916,19 +920,14 @@ limit	engine/device/cpu/baseline_amd64.go	"%w: missing %s"	the host's instructio
 limit	engine/device/cpu/baseline_amd64.go	"jit: this CPU cannot run the engine (the amd64 floor is the SSE tier: sse2, sse3, ssse3 and sse4.1, with every op generated for it)"	the host's instructions (RULE 8, nn.HostRefusal)
 limit	engine/device/cpu/baseline_arm64.go	"jit: this CPU is below the arm64 baseline (ARMv8-A NEON)"	the host's instructions (RULE 8, nn.HostRefusal)
 limit	engine/device/cpu/baseline_other.go	"jit: no host emitter for this architecture"	the host's instructions (RULE 8, nn.HostRefusal)
-bug	engine/device/cpu/exec_darwin.go	"jit: Call on closed code"
-context	engine/device/cpu/exec_darwin.go	"jit: mmap %d bytes: %w"
-context	engine/device/cpu/exec_darwin.go	"jit: mprotect: %w"
-bug	engine/device/cpu/exec_darwin.go	"jit: refusing to map empty code"
-bug	engine/device/cpu/exec_linux.go	"jit: Call on closed code"
-context	engine/device/cpu/exec_linux.go	"jit: mmap %d bytes: %w"
-context	engine/device/cpu/exec_linux.go	"jit: mprotect: %w"
-bug	engine/device/cpu/exec_linux.go	"jit: refusing to map empty code"
-bug	engine/device/cpu/exec_windows.go	"jit: Call on closed code"
-context	engine/device/cpu/exec_windows.go	"jit: VirtualAlloc %d bytes: %w"
-context	engine/device/cpu/exec_windows.go	"jit: VirtualFree: %w"
-context	engine/device/cpu/exec_windows.go	"jit: VirtualProtect: %w"
-bug	engine/device/cpu/exec_windows.go	"jit: refusing to map empty code"
+bug	engine/device/cpu/call.go	"jit: Call on closed code"
+context	engine/device/cpu/exec.go	"jit: mapping %d bytes: %w"
+bug	engine/device/cpu/exec.go	"jit: refusing to map empty code"
+context	engine/device/cpu/exec.go	"jit: sealing %d bytes: %w"
+context	engine/device/cpu/exec_windows_arm64.go	"jit: VirtualAlloc %d bytes: %w"
+context	engine/device/cpu/exec_windows_arm64.go	"jit: VirtualFree: %w"
+context	engine/device/cpu/exec_windows_arm64.go	"jit: VirtualProtect: %w"
+bug	engine/device/cpu/exec_windows_arm64.go	"jit: refusing to map empty code"
 input	engine/device/cpu/spec.go	"cpu:%s: %q is no variant of the CPU device; want sse, novnni, nodotprod or perfmap, joined by +"
 bug	engine/device/cpudev/bind.go	"block %d: its form binds the bank %v, which has no view in the expert pages"
 bug	engine/device/cpudev/bind.go	"block %d: its form binds the matrix %v, which the block does not hold"
@@ -985,11 +984,21 @@ context	engine/device/gpu/cardhits.go	"the copy of a streamed block's input rows
 context	engine/device/gpu/cardhits.go	"the missed block's input rows: %v"
 bug	engine/device/gpu/cardhits.go	"tier: block %d's form over banks in pages does not run on the card alone"	a cached streamed block's form reads its pages through its own table (cardBlock admits no other): an invariant
 bug	engine/device/gpu/cardhits.go	"tier: block %d's selection of %d bytes and table of %d outgrow the card's logs (%d, %d)"	the logs are sized at placement from every streamed block (cardBufs) and cardBlock checks them: an invariant
+context	engine/device/gpu/codekeep.go	"the composed %s: %w"
 context	engine/device/gpu/codekeep.go	"%s"
 bug	engine/device/gpu/codekeep.go	"the composed %s of a block formed from its plan binds otherwise than the block placed: a step composes nothing"
 bug	engine/device/gpu/chain.go	"a chained block was paged out before its submission"	the chain holds every block it names (holdPages) before its prologue: an invariant
 context	engine/device/gpu/chain.go	"a chain's copy: %v"
 context	engine/device/gpu/chain.go	"rows: %v"
+skip	engine/device/gpu/chain.go	"a block a chain cannot carry whole"	a block the chain does not carry pays a submission a run and runs the same token
+skip	engine/device/gpu/chain.go	"a block gathering from row tables"	a block the chain does not carry pays a submission a run and runs the same token
+skip	engine/device/gpu/chain.go	"a ragged step's rows did not fit the sets"	a block the chain does not carry pays a submission a run and runs the same token
+skip	engine/device/gpu/chain.go	"a scratch set of another shape"	a block the chain does not carry pays a submission a run and runs the same token
+skip	engine/device/gpu/chain.go	"a streamed block not running on the card alone"	a block the chain does not carry pays a submission a run and runs the same token
+skip	engine/device/gpu/chain.go	"asked off"	a block the chain does not carry pays a submission a run and runs the same token
+skip	engine/device/gpu/chain.go	"not a decode token"	a block the chain does not carry pays a submission a run and runs the same token
+skip	engine/device/gpu/chain.go	"the call runs in phases"	a block the chain does not carry pays a submission a run and runs the same token
+skip	engine/device/gpu/chain.go	"the segments' copy was not formed"	a block the chain does not carry pays a submission a run and runs the same token
 context	engine/device/gpu/devsess.go	"a lane's argmax word: %v"
 context	engine/device/gpu/devsess.go	"a lane's composed parts: %v"
 context	engine/device/gpu/devsess.go	"a lane's logits: %v"
@@ -1035,6 +1044,7 @@ fault	engine/device/gpu/fault.go	"injected form failure (SetFormFault)"	fault in
 fault	engine/device/gpu/fault.go	"injected full card (SetRoomFault \"full\")"	fault injection, under the jitllmfault tag
 fault	engine/device/gpu/fault.go	"injected panic in submission %d (JITLLM_DEVICE_PANIC_AT)"	fault injection, under the jitllmfault tag
 fault	engine/device/gpu/fault.go	"injected read-back failure (SetPagedFault \"nohome\")"	fault injection, under the jitllmfault tag
+fault	engine/device/gpu/fault.go	"injected replay failure (SetFailReplay)"	fault injection, under the jitllmfault tag
 context	engine/device/gpu/frames.go	"gpu: %s: frames over %s: %w"
 fault	engine/device/gpu/frames.go	"reading the entry into the card's frames failed"
 context	engine/device/gpu/headplanes.go	"the head's mix: %v: %w"
@@ -1052,6 +1062,7 @@ input	engine/device/gpu/keepfree.go	"%q names no device; want cpu or one device 
 input	engine/device/gpu/keepfree.go	"%q names no one device; give the figure alone for every device"
 input	engine/device/gpu/keepfree.go	"a floor needs a figure; want a number with an optional K/M/G/T, or a percent"
 input	engine/device/gpu/keepfree.go	"keeping %q of a device free leaves it nothing; a floor is a share below 100%%"
+limit	engine/device/gpu/keepfree.go	"a paged-out block needs %d bytes and the budget holds no slot for it beside the %d that stay (%d of %d used)"	the budget the caller or a free-memory floor set holds no slot to swap a block through, and the blocks move off
 limit	engine/device/gpu/keepfree.go	"%.2f GiB held over a %.2f GiB budget its free-memory floor left"	the device's free memory below the floor the caller set: another process took it, and the blocks move off
 input	engine/device/gpu/keepfree.go	"tier: -keep-free %q names %s twice"
 input	engine/device/gpu/keepfree.go	"tier: -keep-free %q: two figures for every device; name the device each is for (cuda:0=2G)"
@@ -1063,7 +1074,7 @@ context	engine/device/gpu/kvevict.go	"evicting block %d's page %d: %w"
 bug	engine/device/gpu/kvhalves.go	"a history page's conversion of %d rows of %d floats into %+v was not formed at placement"
 context	engine/device/gpu/kvpool.go	"%w: %d page(s) wanted, %d free once the room was made"
 context	engine/device/gpu/kvpool.go	"%w: %d page(s) wanted, the backend's buffer limit allows %d"
-context	engine/device/gpu/kvpool.go	"%w: a layer's %d more page(s) need %d bytes: %v"
+context	engine/device/gpu/kvpool.go	"%w: a layer's %d more page(s) need %d bytes, %s: %v"
 context	engine/device/gpu/kvpool.go	"%w: a layer's %d page(s) and table need %d bytes: %v"
 context	engine/device/gpu/kvpool.go	"%w: the page tables need %d more bytes a layer: %v"
 context	engine/device/gpu/kvpool.go	"KV growth: %v"
@@ -1165,6 +1176,8 @@ context	engine/device/gpu/layer.go	"tier: the composer does not serve block %d a
 bug	engine/device/gpu/layer.go	"tier: the router selected expert %d of %d"
 bug	engine/device/gpu/layer.go	"rotary table %d has %d floats against the first one's %d"
 bug	engine/device/gpu/layer.go	"the scratch stages %d rotary floats for %d rows of %d (its plan's %d rows of %d, rotary %d of a table of %d; this plan's rotary %d of %d)"
+fault	engine/device/gpu/layer.go	"a replay failed: %v"	the driver refused a captured graph's replay: capture goes off and the token runs as plain submissions
+limit	engine/device/gpu/layer.go	"block %d needs %d bytes and the card reports %d free of %d: the budget (%d, %d of it used) is above what the card has; it is placed resident and does not fit, so it runs on the host (a placement that streams it -- model.Place.Stream, -placement N=DEV~ -- swaps it through the device instead)"	the card's own free memory under a budget above it: the block does not fit, which is a device's one allowed decline (RULE 8)
 context	engine/device/gpu/move.go	"block %d"
 context	engine/device/gpu/move.go	"output projection"
 context	engine/device/gpu/multi.go	"a placement's runs"
@@ -1179,6 +1192,7 @@ limit	engine/device/gpu/multi.go	"the block is above every device's whole budget
 limit	engine/device/gpu/multi.go	"the block with its routed experts is above every device's whole budget (the largest %.2f GiB), so it runs on the host unread by the device (a placement that streams it -- JITLLM_GPU_STREAM, -placement N=DEV~ -- puts it on a card)"
 input	engine/device/gpu/multi.go	"tier: %s holds %.2f GiB of pinned blocks, and a %.2f GiB budget would evict them; unpin them or ask for more"
 input	engine/device/gpu/multi.go	"tier: no device named %q is attached (named devices: %v); a placement names the devices -devices named"
+limit	engine/device/gpu/multi.go	"the card has no room for a block this size beside the blocks placed (budget %.2f GiB; a refusal for room stands and nothing has been given back since), so its weights were not read, and it runs on the host (a placement that streams it -- model.Place.Stream, -placement N=DEV~ -- swaps it through the device instead)"	the card's room past the blocks already placed: the block does not fit, which is a device's one allowed decline (RULE 8)
 limit	engine/device/gpu/page.go	"block %d needs %d bytes and its pool %s has %d of %d used by its devices"	a card's memory under two backends: one pool both devices spend, sized at the larger of their caps (planSlots), and what the other device holds stays its own
 context	engine/device/gpu/rowtable.go	"%d rows of the row table: %w"
 bug	engine/device/gpu/rowtable.go	"a form gathering the row table %v's rows on a block that holds no table of its columns"
@@ -1190,7 +1204,7 @@ bug	engine/device/gpu/rowtable.go	"the row table %v stated in no format"
 bug	engine/device/gpu/rowtable.go	"column %d of the table %v's gathered row gathered from rows %d and %d"
 bug	engine/device/gpu/rowtable.go	"column %d of the table %v's gathered row is gathered by none"
 bug	engine/device/gpu/rowtable.go	"the rows the row table %v is gathered by are not one of the form's own values"
-bug	engine/device/gpu/rowtable.go	"the rows the row table %v is gathered by are written by no code before the gathers"
+bug	engine/device/gpu/rowtable.go	"the rows the row table %v is gathered by are written by no code a call of %d rows launches before the gathers"
 input	engine/device/gpu/open.go	"%q is not a byte count; want a number with an optional K/M/G/T"
 input	engine/device/gpu/open.go	"%q rounds to zero bytes, which is not a budget"
 input	engine/device/gpu/open.go	"%q is all of the device's memory or more, which leaves it no headroom; a maximum is a share below 100%%, and none at all takes what the device has free"
@@ -1215,6 +1229,7 @@ input	engine/device/gpu/open.go	"tier: -devices %q: entry %d is empty; want %s"
 input	engine/device/gpu/open.go	"tier: -devices %q: metal opens the system default device and takes no selector, got %q; want %s"
 input	engine/device/gpu/open.go	"tier: WithSlots and WithDevices(%q) both name the devices; pass one of them"
 input	engine/device/gpu/open.go	"tier: no GPU backend on this host"
+input	engine/device/gpu/matrixtile.go	"gpu: no matrix tile of %dx%d: the forms of %s are %v"	a shape the caller pinned with WithMMATile that the profile has no form of
 bug	engine/device/gpu/owner.go	"this tier holds model %d's blocks, and a tier serves one model: model %d's %s stays on the CPU until model %d releases them (its Close)"	every model is placed on a tier of its own over the devices (ForModel, which SetDevice resolves; TestTwoModelsShareACardThroughTheRegistry)
 limit	engine/device/gpu/page.go	"%d of %d bytes used"	a device's memory: its own budget
 bug	engine/device/gpu/page.go	"%s (%s %dx%d): %v"
@@ -1390,7 +1405,7 @@ limit	engine/device/gpu/served.go	"the input rows' tables have no room on the ca
 bug	engine/device/gpu/served.go	"the input rows: the head was offered with no graph of them"
 bug	engine/device/gpu/served.go	"the plan states no graph for rotary table %d"	the plan states a graph for each rotary the model states (nn.PartsPlan)
 bug	engine/device/gpu/served.go	"the selection of a bank in pages is not one of the form's own values"
-bug	engine/device/gpu/served.go	"the selection of a bank in pages is written by no code before the codes that read the bank"
+bug	engine/device/gpu/served.go	"the selection of a bank in pages is written by no code a call of %d rows launches before the codes that read the bank"
 bug	engine/device/gpu/served.go	"tier: a block output of %d rows apart from x, where the scratch holds %d"
 bug	engine/device/gpu/served.go	"tier: a served part forms outside a capture"
 bug	engine/device/gpu/served.go	"tier: a split of %d picks a row over a selection of %d"
@@ -1502,6 +1517,8 @@ bug	engine/kvpage.go	"model: block %d's history page %d is not in its arena afte
 bug	engine/kvpage.go	"model: block %d reads block %d's history %d, which keeps no pages"
 bug	engine/kvpage.go	"model: block %d's pages are not its session's view's"
 input	engine/kvpage.go	"model: no such kv page"	a page the store does not hold: the caller's lookup
+input	engine/kvpage.go	"model: RestoreSpans wants a fresh sequence, this one is at position %d"
+input	engine/kvpage.go	"model: a restore of %d rows ended inside a span of rows"
 bug	engine/kvshare.go	"model: %d block(s) of this session are on a device that does not name its kv pages (nn.KVShareDevice)"	every card names its pages (nn.KVShareDevice)
 input	engine/kvshare.go	"model: ShareKV wants a fresh sequence, this one is at position %d"
 input	engine/kvshare.go	"model: ShareKV wants a namespace (SetCacheKey): a page is named by its tokens only inside one"
@@ -1671,6 +1688,7 @@ skip	engine/step.go	"model: the instance's device does not step rows of differen
 skip	engine/step.go	"model: the instance's device runs no ragged rows (no nn.RowsDevice)"	the instance runs alone: the same answer, a pass over the weights per session
 context	engine/step.go	"run %d: %w"
 context	engine/step.go	"the draw"
+input	engine/step.go	"model: run %d wants every row's logits into %d floats for %d tokens of a %d vocabulary"
 input	engine/tagger.go	"model: %d tokens and %d spans"
 bug	engine/tagger.go	"model: %d tokens into %d tags"	the caller sizes out to the ids
 input	engine/tagger.go	"model: %d tokens, and this tagger reads at most %d"	a sequence past the positions the model reaches (its context): the input's check, as an embedding's
@@ -1905,6 +1923,9 @@ input	format/jlm/sections.go	"jlm: vocab tail has %d patterns for %d ops"
 input	format/jlm/sections.go	"jlm: a pattern stage with no pattern"
 input	format/jlm/sections.go	"jlm: the run of %d blocks at %d states a chain of %d"
 context	format/jlm/sections.go	"the run of %d blocks at %d: %w"
+input	format/jlm/sections.go	"jlm: a Prepend normalizer with nothing to prepend"
+input	format/jlm/sections.go	"jlm: a Replace normalizer with no pattern"
+input	format/jlm/sections.go	"jlm: normalizer stage kind %d, which this build does not read"
 input	format/jlm/selection.go	"jlm: a selection keeping %d blocks of %d, %d local"
 input	format/jlm/selection.go	"jlm: a selection of %d heads of %d over %d keys %d wide"
 input	format/jlm/selection.go	"jlm: a selection of %d programs"
@@ -2108,6 +2129,18 @@ skip	graph/split.go	"the routed experts' op %d (%v) touches a state"	a block who
 skip	graph/split.go	"the routed experts' pick weights are read by no op"	a block whose experts cannot run apart runs whole on its card, every miss filled
 skip	graph/split.go	"the routed experts' pick weights are made outside them"	a block whose experts cannot run apart runs whole on its card, every miss filled
 skip	graph/split.go	"the routed experts' sum is a %v row of %d rows"	a block whose experts cannot run apart runs whole on its card, every miss filled
+skip	graph/split.go	"the routed experts add %d slices of a row of %d into %d picks of %d"	a block whose experts cannot run apart runs whole on its card, every miss filled
+skip	graph/split.go	"the routed experts make %s, %d wide, for %d picks"	a block whose experts cannot run apart runs whole on its card, every miss filled
+skip	graph/split.go	"the routed experts select %d picks, weigh %d"	a block whose experts cannot run apart runs whole on its card, every miss filled
+skip	graph/split.go	"the routed experts tile a row into %d, not %d picks of it"	a block whose experts cannot run apart runs whole on its card, every miss filled
+skip	graph/split.go	"the routed experts weight or select no pick"	a block whose experts cannot run apart runs whole on its card, every miss filled
+skip	graph/split.go	"the routed experts' %v is not one pick's"	a block whose experts cannot run apart runs whole on its card, every miss filled
+skip	graph/split.go	"the routed experts' picks are %d wide, not %d of %d"	a block whose experts cannot run apart runs whole on its card, every miss filled
+skip	graph/split.go	"the routed experts' picks read their weights"	a block whose experts cannot run apart runs whole on its card, every miss filled
+skip	graph/split.go	"the routed experts' slices are not one pick's each of one value"	a block whose experts cannot run apart runs whole on its card, every miss filled
+skip	graph/split.go	"the routed experts' sum is made by a %v, not adds of slices"	a block whose experts cannot run apart runs whole on its card, every miss filled
+skip	graph/split.go	"the routed experts' sum is not made by them"	a block whose experts cannot run apart runs whole on its card, every miss filled
+skip	graph/split.go	"the routed experts' weighted outputs are made by a %v, not the picks' weights multiplying their outputs"	a block whose experts cannot run apart runs whole on its card, every miss filled
 input	graph/stated.go	"an expression of %d operands over %d"
 input	graph/stated.go	"no expression stated for %s"
 input	graph/stated.go	"the expression holds an exact constant, which only the host evaluates"
@@ -2466,3 +2499,8 @@ input	format/jlm/blockruns.go	"jlm: the run of %d blocks at %d chains %d block(s
 input	format/jlm/statement.go	"jlm: a statement of a picture's geometry and a grid of 0 patches a side"
 input	format/jlm/statement.go	"jlm: a statement chains %d blocks and states taps beside them"
 input	model/runs.go	"model: the run of %d blocks at %d chains %d block(s) over the rows its input brings and states no geometry and no framing, so the input becomes no rows: convert the model again"
+
+limit	engine/device/gpu/vram.go	"%s grew %.1f MiB beyond what the tier charged, past the %.1f MiB of headroom its budget left the driver; raise the headroom (WithHeadroom) or lower the budget"	the driver's own allocations beside the tier's ledger: the headroom a budget leaves it is the bound, and it is named here rather than found as a failure elsewhere
+skip	engine/expertprofile.go	"engine: no container"	an instance with no container saves and loads no expert profile, and runs with the uses it measures
+skip	engine/expertprofile.go	"engine: no routing to name: %v"	a model whose routing cannot be named saves and loads no expert profile, and runs with the uses it measures
+context	format/jlm/routerdigest.go	"jlm: %s: router %d: %w"

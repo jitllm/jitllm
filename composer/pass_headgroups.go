@@ -86,9 +86,7 @@ func (r *replica) copy(i int) int {
 	nd := r.k.Nodes[i]
 	v := r.k.add(Node{})
 	r.memo[i] = v
-	for _, a := range r.k.Operands(&nd) {
-		*a = r.copy(*a)
-	}
+	r.k.mapOperands(&nd, r.copy)
 	r.k.Nodes[v] = nd
 	return v
 }
@@ -103,8 +101,8 @@ func (r *replica) reaches(i int, seen map[int]bool) bool {
 	}
 	seen[i] = true
 	nd := r.k.Nodes[i]
-	for _, a := range r.k.Operands(&nd) {
-		if r.reaches(*a, seen) {
+	for a := range r.k.Reads(&nd) {
+		if r.reaches(a, seen) {
 			return true
 		}
 	}

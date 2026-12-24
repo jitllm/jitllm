@@ -82,8 +82,8 @@ func (k *Kernel) bodyOf(c int) []int {
 		if nd.Op == OpFold && nd.At != c {
 			return
 		}
-		for _, a := range k.Operands(&nd) {
-			walk(*a)
+		for a := range k.Reads(&nd) {
+			walk(a)
 		}
 		out = append(out, i)
 	}
@@ -92,8 +92,8 @@ func (k *Kernel) bodyOf(c int) []int {
 	}
 	for _, s := range k.Stores {
 		if s.At == c && !s.Barrier && !s.Run {
-			for _, a := range k.storeArgs(&s) {
-				walk(*a)
+			for a := range k.storeReads(&s) {
+				walk(a)
 			}
 		}
 	}

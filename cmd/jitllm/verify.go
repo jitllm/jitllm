@@ -37,7 +37,7 @@ func verifyCmd(args []string) error {
 	// 0 asks the device, like run's.
 	vram := memoryFlag(fs, "vram", "device weight budget, bytes or 3G/512M, or a percent of the device's total; 0 asks the device")
 	maxmem := memoryFlag(fs, "maxmem", "host weight residency budget, bytes or 3G/512M, or a percent of the host's total; 0 works it out")
-	ab := fs.String("ab", "", "instead of verifying, run a paired A/B: split, submit, head, graph, softmax, fuse, actfuse, ropetab, persist, persistdeps, persistdeps-grid, persist-aa, gateup, gateup-aa, gateup2, gateup2-aa, addnorm, addnorm-aa, qkvgemm, qkvgemm-aa, attnchunk, attnpair, cardhits, cardhits-force, cardhits-aa, chain, chain-aa or regs")
+	ab := fs.String("ab", "", "instead of verifying, run a paired A/B: split, submit, head, graph, softmax, fuse, actfuse, ropetab, persist, persistdeps, persistdeps-grid, persist-aa, gateup, gateup-aa, gateup2, gateup2-aa, addnorm, addnorm-aa, qkvgemm, qkvgemm-aa, attnchunk, attnpair, cardhits, cardhits-force, cardhits-aa, chain, chain-aa, pieces, pieces-aa or regs")
 	rounds := fs.Int("rounds", 21, "A/B rounds")
 	prefill := fs.Int("prefill", 0, "gate the BATCHED device prefill: prefill this many tokens on both tiers and diff")
 	depth := fs.Int("depth", 0, "context depth to run an -ab arm at; attention is 1% of a token at 0 and 30% at 1536")
@@ -797,6 +797,15 @@ func abRun(m *model.Model, io []engine.Option, g *gpu.GPU, which string, n, roun
 		// (RULE 2), and it does not transfer between harnesses.
 		a = bench.Case{Name: "one submission a card", Fn: func(it int) { g.NoChain = false; step(it) }}
 		b = bench.Case{Name: "one submission a card (again)", Fn: func(it int) { g.NoChain = false; step(it) }}
+	case "pieces", "pieces-aa":
+		// The stretches of a streamed block's cut form replayed against issued
+		// launch by launch (gpu.Config.NoPieces), every selection read back
+		// mid-block on both arms. Both arms share the recordings, which the
+		// flag decides only whether a token replays; -aa runs the replay in both.
+		g.CardHits = -1
+		off := which == "pieces"
+		a = bench.Case{Name: map[bool]string{true: "stretches issued launch by launch", false: "stretches replayed"}[off], Fn: func(it int) { g.NoPieces = off; step(it) }}
+		b = bench.Case{Name: map[bool]string{true: "stretches replayed", false: "stretches replayed (again)"}[off], Fn: func(it int) { g.NoPieces = false; step(it) }}
 	case "persist":
 		// Both arms keep their recording (the graph key carries the arm), so
 		// no round pays for the other's capture or composition.

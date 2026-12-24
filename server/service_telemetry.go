@@ -59,6 +59,7 @@ func (s *TelemetryService) snapshot(modelID, sessionID string) *v1.GetStatsRespo
 			TokensPrefilled: lm.tokensPrefilled.Load(),
 			Batch:           lm.loop.pb(),
 			PageSources:     pbPageSources(lm.gpuTier()),
+			StreamedHistory: pbStreamedHistory(lm.gpuTier()),
 		})
 	}
 	for _, sess := range s.E.Sessions() {

@@ -81,6 +81,11 @@ type Device struct {
 	// Fragment, where set, is the device's own matrix instruction, which
 	// Matrix issues on fragments it lays out (OpMMA).
 	Fragment ir.MMAShape
+	// LdMatrix is a device whose lowering loads a binary16 tile's fragments
+	// from a staged view stated aligned to eight components
+	// (ir.TileLoadAligned8) with ldmatrix, which reads 16-byte rows: the
+	// stage pads B's rows to eight elements, as A's.
+	LdMatrix bool
 	// ScaleRows is a device whose lowering scales an accumulator tile's
 	// rows by words of workgroup memory (OpTileScale) and whose matrix unit
 	// carries a running sum in its accumulator.
@@ -416,10 +421,40 @@ func (r *Registry) DropSegments(kind DeviceKind) {
 	}))
 }
 
+// SpreadSplits has every workgroup split on device kind narrow its
+// workgroups to at least n threads so the launch holds a workgroup a unit
+// (Split.Spread); 0 leaves them as they are.
+func (r *Registry) SpreadSplits(kind DeviceKind, n int) {
+	r.SetProfile(kind, r.Profile(kind).eachPass(func(x Pass) Pass {
+		if s, ok := x.(Split); ok && s.Group {
+			s.Spread = n
+			return s
+		}
+		return x
+	}))
+}
+
+// KeepJoins has every concatenation made where a head norm alone reads it
+// (concatPieces): a gate's control, the form before the join was elided.
+func (r *Registry) KeepJoins() {
+	r.SetDecomposition(graph.OpConcat, decomposeConcatMade)
+	r.SetDecomposition(graph.OpHeadNorm, decomposeHeadNormMade)
+}
+
 // PoisonWorkgroupMemory has the GPU lowering poison every workgroup array
 // at kernel start: a gate's choice, never a shipping one.
 func (r *Registry) PoisonWorkgroupMemory() {
-	r.SetLowering(DeviceGPU, gpuLowering{Poison: true})
+	l, _ := r.lowerings[DeviceGPU].(gpuLowering)
+	l.Poison = true
+	r.SetLowering(DeviceGPU, l)
+}
+
+// LabelKernels has the GPU lowering name each kernel for the graph values it
+// reads and writes, a profile's instrument: its kernels' code is unchanged.
+func (r *Registry) LabelKernels() {
+	l, _ := r.lowerings[DeviceGPU].(gpuLowering)
+	l.Label = true
+	r.SetLowering(DeviceGPU, l)
 }
 
 // Default is the registry whose profiles are set to main's choices.

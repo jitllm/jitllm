@@ -675,9 +675,7 @@ func (p Prologue) copyInto(k, pr *Kernel, d Device, coord, bufOf, heldOf []int, 
 			nd.Buf = bufOf[nd.Buf]
 		}
 		nodeOf[i] = k.add(Node{})
-		for _, a := range k.Operands(&nd) {
-			*a = walk(*a)
-		}
+		k.mapOperands(&nd, walk)
 		k.Nodes[nodeOf[i]] = nd
 		return nodeOf[i]
 	}
@@ -778,8 +776,8 @@ func (k *Kernel) lead(n int) []Store {
 				ok = false
 				return
 			}
-			for _, a := range k.Operands(&x) {
-				walk(*a)
+			for a := range k.Reads(&x) {
+				walk(a)
 			}
 		}
 		walk(nd.A)
@@ -826,9 +824,7 @@ func (k *Kernel) lead(n int) []Store {
 				case x.Op == OpIter:
 					r = k.u32(t)
 				case x.Op != OpConst && x.Op != OpCoord && x.Op != OpThread && s.loop >= 0 && k.Varies(v, s.loop):
-					for _, a := range k.Operands(&x) {
-						*a = at(*a)
-					}
+					k.mapOperands(&x, at)
 					r = k.add(x)
 				}
 				memo[v] = r

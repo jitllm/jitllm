@@ -232,13 +232,16 @@ func (f *partForm) rowHalves(gr *graph.Graph, tables []jlm.Role, vals map[graph.
 	if err != nil || len(gs) == 0 {
 		return err
 	}
-	f.rowSplit = -1
+	f.rowSplit, f.rowSplitAt = -1, f.rowSplitAt[:0]
 	for ci, args := range f.args {
-		for _, a := range args {
-			if a.kind == partWeight && f.rowSplit < 0 && slices.ContainsFunc(gs, func(tg tableGather) bool { return tg.role == a.role }) {
-				f.rowSplit = ci
-			}
+		if slices.ContainsFunc(args, func(a partArg) bool {
+			return a.kind == partWeight && slices.ContainsFunc(gs, func(tg tableGather) bool { return tg.role == a.role })
+		}) {
+			f.rowSplitAt = append(f.rowSplitAt, ci)
 		}
+	}
+	if len(f.rowSplitAt) > 0 {
+		f.rowSplit = f.rowSplitAt[0]
 	}
 	if f.rowSplit <= 0 {
 		return fmt.Errorf("a form gathering row table rows with no code before its gathers (%d)", f.rowSplit)
@@ -248,14 +251,22 @@ func (f *partForm) rowHalves(gr *graph.Graph, tables []jlm.Role, vals map[graph.
 		if !ok {
 			return fmt.Errorf("the rows the row table %v is gathered by are not one of the form's own values", tg.role)
 		}
-		written := false
-		for _, args := range f.args[:f.rowSplit] {
-			for _, a := range args {
-				written = written || a.kind == partOwn && a.i == i && a.writes
+		// At every call's rows, a code it launches writes them before the
+		// first gather it launches (partForm.cutAt).
+		for at := 0; at <= max(rows, 1); at++ {
+			cut := f.cutAt(f.rowSplitAt, at)
+			if cut < 0 {
+				continue
 			}
-		}
-		if !written {
-			return fmt.Errorf("the rows the row table %v is gathered by are written by no code before the gathers", tg.role)
+			written := false
+			for ci, args := range f.args[:cut] {
+				written = written || f.codes[ci].geom.RunsAtSome(at) && slices.ContainsFunc(args, func(a partArg) bool {
+					return a.kind == partOwn && a.i == i && a.writes
+				})
+			}
+			if !written {
+				return fmt.Errorf("the rows the row table %v is gathered by are written by no code a call of %d rows launches before the gathers", tg.role, at)
+			}
 		}
 		w := gr.Values[tg.rows].Width
 		f.rowSels = append(f.rowSels, partRowSel{role: tg.role, sel: i, n: w, ids: rows * w})

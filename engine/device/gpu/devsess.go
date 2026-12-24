@@ -301,6 +301,14 @@ type lane struct {
 	// chains is the recordings of chained submissions (chain.go), each
 	// keyed by its segments' keys, bounded per session as recs is.
 	chains []chainRec
+	// pieceRecs is the recordings of the stretches of a cut form between its
+	// cuts (pieces.go), pieceSig the binding of the one being launched,
+	// pieceTick the clock their use is read by, and pieceOff says a session
+	// refused one.
+	pieceRecs map[pieceKey][]pieceRec
+	pieceSig  pieceSig
+	pieceTick uint64
+	pieceOff  bool
 	// stale holds recordings that were retired from inside a Session and so
 	// could not be destroyed there; see dropGraph.
 	stale []backend.Recording
@@ -326,6 +334,8 @@ type devTier struct {
 	// on this view (formingAs), 0 outside one: the view's session's
 	// otherwise (viewKey).
 	formAs int
+	// missTurn counts the steps WithMissAlternate has taken turns over.
+	missTurn int
 }
 
 // newDevice builds the device's view over sh: lane0, the zero session, and
@@ -984,6 +994,7 @@ func (g *devTier) forgetSess(sid uint64) {
 			}
 		}
 		l.dropChains(sid, false)
+		l.dropPieces(sid, false)
 		freeStaleOf(l)
 	})
 	if ds := g.sess[sid]; ds != nil {
@@ -1036,6 +1047,7 @@ func (g *devTier) dropLaneGraph() {
 		delete(g.recs, k)
 	}
 	g.lane.dropChains(0, true)
+	g.lane.dropPieces(0, true)
 	if !g.inSub {
 		freeStaleOf(g.lane)
 	}

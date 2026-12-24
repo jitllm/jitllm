@@ -66,6 +66,14 @@ func TileQuadPairs(d Device) bool {
 	return ok && ptx.QuadPairTiles(c.ptxTarget())
 }
 
+// TileLdMatrix reports whether d loads the collective tiles' fragments from
+// staged views aligned to eight components with ldmatrix, which sm_75 and up
+// have (ptx.LdMatrixTiles).
+func TileLdMatrix(d Device) bool {
+	c, ok := d.(ptxTargeted)
+	return ok && ptx.LdMatrixTiles(c.ptxTarget())
+}
+
 // ptxTargeted is a device whose kernels ptx lowers, for the compute
 // capability it names.
 type ptxTargeted interface{ ptxTarget() string }

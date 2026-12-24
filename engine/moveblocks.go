@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -77,6 +78,10 @@ type PendingMove struct {
 	cpu   []int
 	toCPU bool
 	kept  []int
+	// uses is the instance's counts of each kept block's experts at
+	// PrepareMove (Hotness), nil without a mixture: what the read-ahead
+	// under a budget picks a block's experts by.
+	uses [][]uint32
 	// hist says the history of kept[i] reached the CPU's pages ahead of the
 	// commit as far as at, the session's position at PrepareMove, copied a
 	// block a token from next (copyAhead); up says the same of cpu[i] and
@@ -254,6 +259,12 @@ func (s *Instance) PrepareMove(lo, hi int, to string) (*PendingMove, error) {
 		s.keep(li, li+1, 1)
 	}
 	p.staged, p.hist = make([]bool, len(p.kept)), make([]bool, len(p.kept))
+	if s.hot != nil {
+		p.uses = make([][]uint32, len(p.kept))
+		for i, li := range p.kept {
+			p.uses[i] = slices.Clone(s.hot.layer(li))
+		}
+	}
 	p.at, p.sess = s.pos, s.Session
 	if len(p.kept) == 0 {
 		close(p.done)
@@ -263,7 +274,11 @@ func (s *Instance) PrepareMove(lo, hi int, to string) (*PendingMove, error) {
 		defer close(p.done)
 		t0 := time.Now()
 		for i, li := range p.kept {
-			if !s.readAhead(li) {
+			var uses []uint32
+			if p.uses != nil {
+				uses = p.uses[i]
+			}
+			if !s.readAhead(li, uses) {
 				break
 			}
 			p.staged[i] = true
@@ -277,19 +292,60 @@ func (s *Instance) PrepareMove(lo, hi int, to string) (*PendingMove, error) {
 // into the CPU's frames for a move there. Frames that evict read it only
 // where it fits beside what they hold: a page read over the budget would
 // evict one a token runs, and the cyclic scan would evict it again before
-// the block's first run there. They also let one reader in at a time, so a
-// read holds the instance's next token for one block's read, never for the
-// range's.
-func (s *Instance) readAhead(li int) bool {
+// the block's first run there. Of a mixture's bank they read what one run
+// of the block holds, its routing width of experts, those the history
+// routed to most (aheadExperts): every block read ahead holds the experts
+// its first token's misses evict, so a miss takes none of a later block's.
+// They also let one reader in at a time, so a read holds the instance's
+// next token for one block's read, never for the range's.
+func (s *Instance) readAhead(li int, uses []uint32) bool {
 	leave := s.fr.Enter()
 	defer leave()
-	if b := s.fr.Budget(); s.fr.CanEvict() && b > 0 {
-		if s.fr.Held()+s.m.Container.PageBytes(s.m.Container.PageOf(li)) > b {
+	w := s.m.PagedExperts(li)
+	if b := s.fr.PageBudget(); s.fr.CanEvict() && b > 0 {
+		c := s.m.Container
+		sel := s.aheadExperts(li, w, uses)
+		if s.fr.Held()+c.PageBytes(c.PageOf(li))+uint64(len(sel))*c.ExpertPageBytes(li) > b {
 			return false
 		}
-		return s.m.EnsureBlock(s.fr, li, false) == nil
+		return s.m.EnsureBlock(s.fr, li, sel) == nil
 	}
-	return s.m.EnsureBlock(s.fr, li, true) == nil
+	var all []int
+	for x := range w {
+		all = append(all, x)
+	}
+	return s.m.EnsureBlock(s.fr, li, all) == nil
+}
+
+// aheadExperts is the routing width of block li's w experts the history
+// routed to most: by the instance's counts uses, then the page cache's heat
+// of their pages, then the lower expert.
+func (s *Instance) aheadExperts(li, w int, uses []uint32) []int {
+	k := min(s.c.NExpertUsed, w)
+	if k <= 0 {
+		return nil
+	}
+	first := s.m.Container.FirstExpertPage(li)
+	count := func(x int) uint32 {
+		if x < len(uses) {
+			return uses[x]
+		}
+		return 0
+	}
+	xs := make([]int, w)
+	for x := range xs {
+		xs[x] = x
+	}
+	slices.SortFunc(xs, func(a, b int) int {
+		if ca, cb := count(a), count(b); ca != cb {
+			return cmp.Compare(cb, ca)
+		}
+		if ha, hb := s.fr.Heat(first+a), s.fr.Heat(first+b); ha != hb {
+			return cmp.Compare(hb, ha)
+		}
+		return cmp.Compare(a, b)
+	})
+	return xs[:k]
 }
 
 // unkeep lets go of the pages a move to the CPU kept for its commit, and
@@ -718,6 +774,23 @@ func (s *Instance) headBack(to string) (bool, error) {
 		s.head, s.headReady, s.headHome = h, h, false
 	}
 	return took, err
+}
+
+// headBackAny is headBack with no device named: the projection a move to the
+// CPU took home (headHome) goes back wherever the tier has room for it, as
+// the attach places it. It is what a move over a SET of devices can do --
+// there is no one name to bring the projection to -- and a tier that refuses
+// it leaves it on the CPU, where the instance projects.
+func (s *Instance) headBackAny() bool {
+	if !s.headHome || s.head != nil || s.ld == nil {
+		return false
+	}
+	h := s.newHead()
+	if !s.ld.PrepHead(h) {
+		return false
+	}
+	s.head, s.headReady, s.headHome = h, h, false
+	return true
 }
 
 // MoveHead moves the output projection to the device named to, the CPU

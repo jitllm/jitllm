@@ -248,7 +248,7 @@ func TestAKeptModelIsNeverAVictim(t *testing.T) {
 		if instBlocks(dec) == 0 {
 			t.Fatalf("the decision model placed no block on the card")
 		}
-		if v := e.idleVictim(b, false); v != dec {
+		if v := e.idleVictim(b, false, nil); v != dec {
 			t.Fatalf("the unkept decision model is not b's idle victim (%v): the gate sees nothing", v)
 		}
 		if err := e.SetKeep("dec", true); err != nil {
@@ -257,7 +257,7 @@ func TestAKeptModelIsNeverAVictim(t *testing.T) {
 		if !dec.Keep() {
 			t.Fatalf("Keep does not report the decision model kept")
 		}
-		if v := e.idleVictim(b, false); v != nil {
+		if v := e.idleVictim(b, false, nil); v != nil {
 			t.Fatalf("the kept decision model is still a victim: %s", v.id)
 		}
 	})

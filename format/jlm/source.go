@@ -14,7 +14,9 @@ import (
 // for it: the host then holds each expert page once, for every card
 // streaming it and for the host's own experts, under the one page budget,
 // and the card keeps only its staging. A block page the card holds whole is
-// not handed over: the card is where it lives.
+// not handed over: the card is where it lives. Nor is an expert page of
+// frames that keep their expert pages (KeepExperts): those frames are where
+// it lives, and a copy in the source would be a second one nothing reads.
 
 // sourceCore is what frames read an expert page through: the frames they
 // copy it from (SetSource), and what that has served and taken.
@@ -30,6 +32,8 @@ type sourceCore struct {
 	// read by whoever binds it and dropped again (DropDense), so a model
 	// with a prediction head reads its head's dense entries once per reader.
 	pageSourced atomic.Int64
+	// keeps says these frames keep the expert pages they read (KeepExperts).
+	keeps atomic.Bool
 }
 
 // SetSource makes src the frames these copy a page from: frames over the
@@ -266,3 +270,9 @@ func (f *Frames) landAdopted(b int, runs []run) {
 	f.landed.Broadcast()
 	f.drop(b)
 }
+
+// KeepExperts says whether these frames keep the expert pages they read --
+// a card's frames sized to hold every bank it streams out of them: an
+// expert page they read from the file stays theirs alone, not handed to
+// their source.
+func (f *Frames) KeepExperts(on bool) { f.keeps.Store(on) }

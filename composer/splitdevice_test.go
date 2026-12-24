@@ -21,6 +21,10 @@ func TestDecodeSplitFollowsTheDevice(t *testing.T) {
 	formats[jlm.RoleFFNDown] = jlm.TypeQ6S
 	formats[jlm.RoleAttnNorm], formats[jlm.RoleFFNNorm] = jlm.TypeF32, jlm.TypeF32
 	type launch struct{ groups, group int }
+	// pair is the gate/up pair's launch: two sums of one activation formed
+	// as one kernel (ContractPairs), one a block, and the launch the third
+	// arm below is read on.
+	var pair launch
 	form := func(d composer.Device) []launch {
 		t.Helper()
 		_, codes, err := composer.Default().Form(composer.Request{Graph: blockOf(4096, 32, 8, 128, 14336), Formats: formats,
@@ -30,9 +34,14 @@ func TestDecodeSplitFollowsTheDevice(t *testing.T) {
 			t.Fatal(err)
 		}
 		var out []launch
+		pair = launch{}
 		for _, c := range codes {
-			if slices.Contains(c.Passes, "split") {
-				out = append(out, launch{c.Groups, c.GPU.Group[0]})
+			if !slices.Contains(c.Passes, "split") {
+				continue
+			}
+			out = append(out, launch{c.Groups, c.GPU.Group[0]})
+			if slices.Contains(c.Passes, "contractpairs") {
+				pair = launch{c.Groups, c.GPU.Group[0]}
 			}
 		}
 		return out
@@ -59,4 +68,40 @@ func TestDecodeSplitFollowsTheDevice(t *testing.T) {
 		t.Fatalf("both cards launch %v: the split does not follow the device", big)
 	}
 	t.Logf("V100 %v, small card %v", big, little)
+
+	// The third arm is the Metal shape: an M4's 10 GPU cores. Metal states
+	// no resident threads at all (mtlDev.Slots is 0 -- it states the cores
+	// and not their threads), so the tier resolves the count from the
+	// card's own profile, else its multiprocessors times the threads
+	// archs.json states one holds, 10 x 1024 for the apple family
+	// (devTier.residentThreads). Neither arm above reads that path: the
+	// "small card" arm's Slots is literally 20*1536, which is exactly
+	// noProfileSlots, the constant a device stating none falls back to -- so
+	// the two are numerically one arm and the fallback has never been
+	// compared against anything.
+	//
+	// The launch read here is the gate/up pair's, a split of the contract
+	// kinds with no Fill: the arms above leave it at one launch for every
+	// device, 16x apart in resident threads, because that split's segments
+	// were sized from a constant rather than from the card in front of it.
+	const appleUnitThreads = 1024
+	apple := v100
+	apple.Slots, apple.Units = 10*appleUnitThreads, 10
+	core10 := form(apple)
+	applePair := pair
+	form(v100)
+	bigPair := pair
+	t.Logf("gate/up pair: %v on 10 cores' %d threads, %v on the V100's %d; the 10-core card's split launches %v",
+		applePair, apple.Slots, bigPair, v100.Slots, core10)
+	if applePair == (launch{}) || bigPair == (launch{}) {
+		t.Fatalf("no gate/up pair was split: 10 cores %v, V100 %v", applePair, bigPair)
+	}
+	if applePair == bigPair {
+		t.Fatalf("the gate/up pair launches %v on a card of %d resident threads and on one of %d: its segments are sized from a constant, not from the device",
+			applePair, apple.Slots, v100.Slots)
+	}
+	if applePair.groups*applePair.group > bigPair.groups*bigPair.group {
+		t.Fatalf("the gate/up pair runs %v on 10 cores' %d threads and %v on %d: not the device's",
+			applePair, apple.Slots, bigPair, v100.Slots)
+	}
 }

@@ -55,6 +55,10 @@ DIRS = [
     "synth-olmo3-af-hf", "synth-mistral3-af-hf", "synth-deepseek-yarn-hf", "synth-deepseek-yarn-af-hf",
     # A class with a tower, read by a model.json (convert/models).
     "synth-hf-qwen35",
+    # Gemma 4, as scripts/gemma4gold.py saves it (a link to its $CV_HF/<name>):
+    # the same weights the GGUF arm runs, so the two formats are gated on one
+    # checkpoint and the safetensors arm against the class itself.
+    "synth-gemma4-hf",
 ]
 NPOS, NLOGIT = 8, 256
 # Texts for the tokenizer half: a leading space, a double space (sentencepiece
@@ -524,9 +528,11 @@ def main(dirs):
         # added so gemma's mislabelled "gelu" (trained as the tanh approximation)
         # could be corrected. A converter that honours it is right and this
         # version of the reference is not, so the reference is told.
+        # A class with hidden_activation alone (Gemma 4) reads it itself.
         ha = getattr(cfg, "hidden_activation", None)
-        if ha and ha != cfg.hidden_act:
-            note = "hidden_act %s -> %s (hidden_activation)" % (cfg.hidden_act, ha)
+        act = getattr(cfg, "hidden_act", None)
+        if ha and act and ha != act:
+            note = "hidden_act %s -> %s (hidden_activation)" % (act, ha)
             cfg.hidden_act = ha
         m = cls.from_pretrained(path, config=cfg, dtype=torch.float32)
         m.eval()
