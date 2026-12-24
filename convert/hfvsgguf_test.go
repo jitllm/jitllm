@@ -103,7 +103,7 @@ func ggufConverted(t testing.TB, path string, built bool) *source {
 	if built {
 		s, err = buildGGUF(f, nil, path, "", options{})
 	} else {
-		s, err = sourceOf(f, nil)
+		s, err = sourceOf(f, nil, nil)
 	}
 	if err != nil {
 		t.Fatal(err)

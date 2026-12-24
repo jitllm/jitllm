@@ -77,7 +77,11 @@ func PlanShards(meta fs.FS, name string, shards []*safetensors.File, opts ...Opt
 		fn(&o)
 	}
 	dir := hfDir{meta, name}
-	s, err := hfSourceWith(dir, hs, o.modelJSON, o.textOnly, o.taken, o.statedSource, nil)
+	lib, err := projectorsIn(dir, o.projectors)
+	if err != nil {
+		return nil, err
+	}
+	s, err := hfSourceWith(dir, hs, o.modelJSON, o.textOnly, lib, o.taken, o.statedSource, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -118,7 +122,7 @@ func PlanShards(meta fs.FS, name string, shards []*safetensors.File, opts ...Opt
 	if err != nil {
 		return nil, err
 	}
-	ha, err := hfArchFor(dir, hc, o.modelJSON)
+	ha, err := hfArchFor(dir, hc, o.modelJSON, lib)
 	if err != nil {
 		return nil, err
 	}

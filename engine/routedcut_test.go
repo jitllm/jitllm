@@ -129,7 +129,9 @@ func TestSplitMissedStatesOnePick(t *testing.T) {
 		})
 	}
 	if took == 0 {
-		t.Fatal("no mixture block states one pick")
+		// No card is read here, only the composed graph, so a mixture
+		// fixture is the whole prerequisite (as "no block was cut" above).
+		testmodels.Missing(t, "no mixture block states one pick")
 	}
 	t.Logf("%d blocks state one pick", took)
 }

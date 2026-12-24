@@ -10,6 +10,7 @@ import (
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/backend/vulkan"
 	"github.com/jitllm/jitllm/internal/testdevices"
+	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // noDevice is what a device arm does when its device would not open: skip,
@@ -28,6 +29,21 @@ func noDevice(t *testing.T, what string, err error) {
 			what, err, testdevices.Var, strings.Join(testdevices.Selection(), ","))
 	}
 	t.Skipf("no %s here: %v", what, err)
+}
+
+// nothingRan ends a gate whose per-model, per-device arms every one bailed
+// before they could run, separating the prerequisite from the effect: a host
+// with no card skips naming that, and a host that has one but no model is
+// testmodels.Missing, which fails unless the run declared itself model-free
+// (RULE 11: the model is a task). It is never the answer to an arm that RAN
+// and measured nothing -- that is the gate's own failure to report, and
+// routing it here would turn a regression into a skip.
+func nothingRan(t *testing.T, what string) {
+	t.Helper()
+	if !anyListedOpens() {
+		t.Skipf("%s: no device here", what)
+	}
+	testmodels.Missing(t, "%s", what)
 }
 
 // anyListedOpens reports whether a device the run's selection lists opens.

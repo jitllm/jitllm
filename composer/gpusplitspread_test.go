@@ -25,7 +25,7 @@ type spreadRun struct {
 }
 
 // spreadRoles are the matvecs a case holds, one role each.
-var spreadRoles = []jlm.Role{jlm.RoleAttnQ, jlm.RoleAttnK, jlm.RoleAttnV}
+func spreadRoles() []jlm.Role { return []jlm.Role{jlm.RoleAttnQ, jlm.RoleAttnK, jlm.RoleAttnV} }
 
 // runMatVecs forms one launch of len(rows) float matvecs over one input of K
 // words on d under r, runs it with every output poisoned, and reads each row
@@ -36,9 +36,10 @@ func runMatVecs(t *testing.T, d backend.Device, r *composer.Registry, rows []int
 	in := b.In("x", K)
 	formats := map[jlm.Role]jlm.Type{}
 	outs := make([]graph.ValueID, len(rows))
+	roles := spreadRoles()
 	for i, n := range rows {
-		outs[i] = b.MatVec(in, spreadRoles[i], n)
-		formats[spreadRoles[i]] = jlm.TypeF32
+		outs[i] = b.MatVec(in, roles[i], n)
+		formats[roles[i]] = jlm.TypeF32
 	}
 	b.Out(outs[0])
 	b.G.Out = append(b.G.Out, outs[1:]...)
@@ -95,7 +96,7 @@ func runMatVecs(t *testing.T, d backend.Device, r *composer.Registry, rows []int
 			bf = up(words(poisoned(int(max(bd.Bytes/4, 1)))))
 			outBuf[o.Value] = bf
 		case o.Kind == composer.OperandWeight:
-			i := slices.Index(spreadRoles, o.Role)
+			i := slices.Index(spreadRoles(), o.Role)
 			qs, dw, sc, err := layout.PackWeights(layout.Float32, w[i], rows[i], K)
 			if err != nil {
 				t.Fatal(err)

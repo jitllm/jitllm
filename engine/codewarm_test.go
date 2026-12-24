@@ -26,7 +26,7 @@ func TestWarmedCodeComposesWhatThePlacementWould(t *testing.T) {
 		stats  gpu.Stats
 		logits []float32
 	}
-	warmed := 0
+	warmed, ran := 0, 0
 	for _, name := range []string{"Llama-3.2-1B-Instruct-Q4_K_M.gguf", "Qwen3-MOE-4x0.6B-Q4_K_M.gguf", "Mistral-7B-Instruct-v0.3-Q4_K_M.gguf"} {
 		src := testmodels.Path(name)
 		t.Run(filepath.Base(src), func(t *testing.T) {
@@ -55,6 +55,7 @@ func TestWarmedCodeComposesWhatThePlacementWould(t *testing.T) {
 				return arm{g.Stats(), append([]float32(nil), lg...)}
 			}
 			warm, cold := place(), place(gpu.WithoutCodeWarm())
+			ran++
 			if cold.stats.FormedWarm != 0 {
 				t.Fatalf("the placement told not to warm composed %d forms ahead of its offers", cold.stats.FormedWarm)
 			}
@@ -77,7 +78,10 @@ func TestWarmedCodeComposesWhatThePlacementWould(t *testing.T) {
 			}
 		})
 	}
-	if warmed == 0 {
+	switch {
+	case ran == 0:
+		nothingRan(t, "no model was placed on a card, so neither arm composed anything")
+	case warmed == 0:
 		t.Fatal("warmed nothing: no model's placement composed a form ahead of its offers, so the count sees no warming")
 	}
 }

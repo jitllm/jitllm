@@ -980,7 +980,8 @@ func encodeVocab(v *Vocab) []byte {
 	// later one follows), so every vocabulary without one writes the bytes it
 	// wrote before. First one flag per op, then the stop ids.
 	tools := len(v.Tools.Calls) > 0
-	patterns := false
+	norms := len(v.Norm) > 0
+	patterns := norms // a later tail forces the ones before it
 	for _, op := range v.Pre {
 		patterns = patterns || op.Kind == PrePattern
 	}
@@ -1017,6 +1018,18 @@ func encodeVocab(v *Vocab) []byte {
 		for _, op := range v.Pre {
 			w.str(op.Pattern)
 			w.bool(op.Invert)
+		}
+	}
+	// Then the normalizer's stages, written only when the vocabulary states
+	// any: one kind, its two sides and its two strings apiece.
+	if norms {
+		w.u32(uint32(len(v.Norm)))
+		for _, op := range v.Norm {
+			w.u8(uint8(op.Kind))
+			w.bool(op.Left)
+			w.bool(op.Right)
+			w.str(op.Pattern)
+			w.str(op.Content)
 		}
 	}
 	return w.b
@@ -1131,9 +1144,38 @@ func decodeVocab(b []byte) (*Vocab, error) {
 			}
 		}
 	}
+	if r.err == nil && len(r.b) > 0 {
+		if n := r.count(11); n > 0 {
+			v.Norm = make([]NormOp, n)
+			for i := range v.Norm {
+				op := &v.Norm[i]
+				op.Kind = NormOpKind(r.u8())
+				op.Left, op.Right = r.bool(), r.bool()
+				op.Pattern, op.Content = r.str(), r.str()
+			}
+		}
+	}
 	for _, op := range v.Pre {
 		if op.Kind == PrePattern && op.Pattern == "" && r.err == nil {
 			return nil, fmt.Errorf("jlm: a pattern stage with no pattern")
+		}
+	}
+	for _, op := range v.Norm {
+		if r.err != nil {
+			break
+		}
+		switch op.Kind {
+		case NormReplace:
+			if op.Pattern == "" {
+				return nil, fmt.Errorf("jlm: a Replace normalizer with no pattern")
+			}
+		case NormPrepend:
+			if op.Content == "" {
+				return nil, fmt.Errorf("jlm: a Prepend normalizer with nothing to prepend")
+			}
+		case NormNFC, NormNFD, NormLowercase, NormStrip, NormStripAccents:
+		default:
+			return nil, fmt.Errorf("jlm: normalizer stage kind %d, which this build does not read", op.Kind)
 		}
 	}
 	if r.err != nil {

@@ -262,7 +262,7 @@ func TestAMisspelledProjectorIsRefusedByName(t *testing.T) {
 	}
 
 	const bad = "qwen3vl_mergr"
-	_, err := projectorFor(Projector{Name: bad})
+	_, err := projectorFor(Projector{Name: bad}, nil)
 	stated(err, "the library lookup", bad)
 
 	// The statement's own picture side, as a file states it: the refusal

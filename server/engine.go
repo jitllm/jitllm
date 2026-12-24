@@ -1416,7 +1416,8 @@ type Session struct {
 	// that asks for none (sessionSampler), nil where it has one.
 	undrawn error
 	created time.Time
-	// cached is a session with a prompt store: it prefills through it, alone.
+	// cached is a session with a prompt store of its own: a generate that
+	// starts its sequence restores from it and seals into it.
 	cached bool
 	// storeOn says the instance is attached to the model's memory cache for the
 	// generate in hand (attachStore). Guarded by mu.
@@ -1505,8 +1506,7 @@ type SessionOptions struct {
 	Sampling *engine.Sampler
 	// KVStore keeps the session's prompt prefixes, so a prompt that starts as
 	// an earlier one did resumes from its cached keys and values; CacheKey
-	// names what may be shared (engine.Instance.SetCacheKey). A session with a
-	// store prefills alone rather than as a row of the step loop.
+	// names what may be shared (engine.Instance.SetCacheKey).
 	KVStore  engine.KVStore
 	CacheKey string
 
@@ -1984,8 +1984,9 @@ type GenerateOptions struct {
 	// Grammar constrains the output to a grammar's text (grammar.Parse, the
 	// compiled JSON Schema or a compatibility endpoint's grammar): every
 	// sampled token keeps it inside the grammar, and the reply ends where the
-	// grammar does. A constrained generate decodes alone, plainly: not as a
-	// row of the step loop, and not speculatively.
+	// grammar does. A constrained generate is a row of the step loop like any
+	// other, its mask taken on the logits its step reads back, and does not
+	// decode speculatively.
 	Grammar string
 	// maskSkip, set by a gate, leaves the grammar's mask off at that step
 	// (counting from 1) and the output free after it: the break the
@@ -2559,9 +2560,10 @@ func (e *Engine) Generate(ctx context.Context, o GenerateOptions, emit func(Even
 		}
 	}
 
-	if lp := e.joins(s); lp != nil && !spans && !s.cached && !speculate && con == nil && !(o.Echo && o.Logprobs) &&
-		o.from == 0 {
-		return e.generateBatched(ctx, lp, s, o, ids, held, ephemeral, store, emit)
+	if lp := e.joins(s); lp != nil && !speculate {
+		// A session with a prompt store of its own restores from it as the
+		// model's memory cache does, and seals into it the same way.
+		return e.generateBatched(ctx, lp, s, o, ids, tail, held, ephemeral, store || (s.cached && !o.Continue && !(o.Echo && o.Logprobs)), con, emit)
 	}
 
 	// ---- recorded as running on its devices; nothing waits here.

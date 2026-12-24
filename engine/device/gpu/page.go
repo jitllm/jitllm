@@ -384,6 +384,9 @@ func (g *devTier) pageOut(li int) uint64 {
 // cur is a block that is not (one trim demoted, coming back), which may take
 // any unpinned one as it always could. Callers hold g.mu.
 func (g *devTier) reclaim(n uint64, cur, lo, hi int) bool {
+	if g.dropOptional(n) {
+		return true
+	}
 	streamed := cur < 0 || g.stream[cur]
 	for !g.room(n) {
 		v := g.victim(cur, lo, hi, streamed)
@@ -463,8 +466,15 @@ func (g *devTier) roomOrReclaim(n uint64) bool {
 // highest resident ones no one pinned or is reading, until n leaves them a
 // slot to swap through (swapRoom), then the pager takes it (reclaim). One
 // streamed block frees nothing -- it needs its slot back to run. Nothing stays
-// marked when they cannot cover n. Callers hold g.mu, outside any submission.
+// marked when they cannot cover n. The optional parts go first
+// (giveOptional) where n held for good does not fit beside them with a slot
+// left: room alone is not what its callers ask (keepsSlot), and where it was
+// there, streaming is what makes the room. Callers hold g.mu, outside any
+// submission.
 func (g *devTier) streamForRoom(n uint64) bool {
+	if fits := func() bool { return g.room(n) && g.keepsSlot(n) }; !fits() && g.giveOptional(fits) {
+		return true
+	}
 	if g.stream == nil {
 		g.stream = map[int]bool{}
 	}
@@ -677,6 +687,9 @@ func (g *devTier) fromPeer(p *devShared, after bool, n uint64, pool, streamed bo
 	}
 	if len(pd.tickets) != 0 || pd.inSub || pd.prologueHeld {
 		g.PeerPassed++
+		return
+	}
+	if pd.giveOptional(func() bool { return g.fitsFor(n, pool) }) {
 		return
 	}
 	for !g.fitsFor(n, pool) {
@@ -1131,8 +1144,8 @@ func (g *devTier) pageToBudget() {
 	// back in on the next token if there is a slot.
 	g.trim()
 	// Below the slot floor the pages go all the way out, since there is
-	// nothing to swap through: the next call returns false and model/'s
-	// demotion path moves the KV history to the CPU.
+	// nothing to swap through: the next reservation refuses for room
+	// (pagesStarve) and the caller moves blocks off the card.
 	for g.slots() < minSlots && g.pagesIn > 0 {
 		v := g.victim(-1, 0, 0, false)
 		if v < 0 {

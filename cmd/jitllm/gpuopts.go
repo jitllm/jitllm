@@ -129,6 +129,17 @@ func gpuOptions() []gpu.Option {
 	if str("JITLLM_CUDA_INLINE") == "0" {
 		o = append(o, gpu.WithCUDAInline(false))
 	}
+	// JITLLM_HEADROOM is the memory a card's default budget leaves its driver
+	// (gpu.WithHeadroom); JITLLM_GPU_PROMPT_ROWS the widest prompt chunk a
+	// card reserves its scratch for (gpu.Config.PromptRows).
+	if v := str("JITLLM_HEADROOM"); v != "" {
+		if n, err := gpu.ParseBytes(v); err == nil {
+			o = append(o, gpu.WithHeadroom(n))
+		}
+	}
+	if n := num("JITLLM_GPU_PROMPT_ROWS"); n > 0 {
+		o = append(o, gpu.WithConfig(func(c *gpu.Config) { c.PromptRows = n }))
+	}
 	// JITLLM_GPU_MISS pins where a step's missed expert pages run: host runs
 	// them on the CPU, upload sends them to the card; unset, the measured
 	// rates decide. admit sends a miss to the host unless its expert has been
@@ -162,6 +173,11 @@ func gpuOptions() []gpu.Option {
 		o = append(o, gpu.WithPersistDeps(true, int(num("JITLLM_GPU_PERSIST_GRID"))))
 	} else if set("JITLLM_GPU_PERSIST") {
 		o = append(o, gpu.WithPersist(true, int(num("JITLLM_GPU_PERSIST_GRID"))))
+	}
+	// JITLLM_SEED_SPACE=1 fills the expert page space at placement from the
+	// seeded expert counts (gpu.Config.SeedSpace).
+	if str("JITLLM_SEED_SPACE") == "1" {
+		o = append(o, gpu.WithConfig(func(c *gpu.Config) { c.SeedSpace = true }))
 	}
 	if page := int(num("JITLLM_GPU_KV_PAGE")); page > 0 {
 		o = append(o, gpu.WithConfig(func(c *gpu.Config) { c.KVPage = page }))

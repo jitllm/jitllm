@@ -402,6 +402,7 @@ type Instance struct {
 	roomSeen     uint64
 	devReclaimed int
 	devReoffered int
+	offersRead   int
 
 	// hist is the sessions whose history lives under this instance's
 	// placement: each that ran on it and has not left (use, forget). A move
@@ -560,6 +561,9 @@ type Instance struct {
 	// a tail of its rows has the head write every row (stepRowsDevice), the
 	// tail then copied out; rowsTok is where a greedy one's tokens land.
 	rowsLog, rowsHid []float32
+	// runHid is the normed rows a run that wants every row's logits
+	// (Run.RowLogits) has its prefill write beside them.
+	runHid []float32
 	// rowsHeads counts the verifications whose head ran on the device, in
 	// the blocks' call or after them (rowsHead); devHeads a decode token's
 	// projections a device served, folded into its blocks' call or after
@@ -682,6 +686,7 @@ func NewInstance(m *model.Model, maxSeq int, opts ...Option) (*Instance, error) 
 	}
 	lo.opt.noCPU = !listed
 	lo.opt.partsBeside = lo.attach != nil && !listed
+	lo.opt.cardHistory = lo.attach != nil || namesACard(lo.devices)
 	g := &engineState{fuse: lo.opt.fuse}
 	if g.fuse == nil {
 		g.fuse = &fuseCount{}
@@ -720,6 +725,9 @@ func NewInstance(m *model.Model, maxSeq int, opts ...Option) (*Instance, error) 
 	}
 	q := g.dev.NewQuota(m.Id, pq)
 	pc.opening(m)
+	// A caller that did not list the CPU pages nothing on the host: its view
+	// reads nothing ahead, and the cards read their own (SetDeviceLayers).
+	q.Preloads(!lo.opt.noCPU)
 	fr, err := g.dev.Frames(q, m.Id, pc.framesOf(m))
 	if err == nil {
 		var s *Instance
@@ -867,6 +875,11 @@ func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOp
 	want := kvFmtOf(opt.kvType)
 	if d, ok := s.places[routeLanes].(nn.KVDefaulter); ok && !opt.kvTypeSet {
 		want = d.DefaultKV()
+		// A history a card holds is binary16, K and V; what the host CPU
+		// narrows in hardware says nothing of the card's.
+		if opt.cardHistory && want == nn.KVF32 {
+			want = nn.KVF16
+		}
 	}
 	// A history a selection reads (graph.OpSelect) is ranked discretely: a
 	// key rounded to binary16 moves a block's best score by ~1e-3, which
@@ -988,6 +1001,9 @@ func (s *Instance) Close() error {
 	s.encoders = nil
 	s.stopPageFloor()
 	if s.root {
+		if s.hot != nil {
+			s.hot.saveErr = s.saveHotness()
+		}
 		defer func() {
 			s.letGo(routeLanes)
 			if s.pc != nil {
@@ -2258,6 +2274,7 @@ func (s *Instance) offerRange(lo, hi int) {
 				continue
 			}
 		}
+		s.offersRead++
 		plan, w, err := s.blockOffer(li)
 		if err != nil {
 			return
@@ -2965,6 +2982,11 @@ func (s *Instance) Spills() int { return s.devSpilled }
 // Reclaims is how many of those the device has since taken back.
 func (s *Instance) Reclaims() int { return s.devReclaimed }
 
+// OffersRead is how many blocks placement read from the container to offer
+// them to the device: a block a card has no room for is declined before it
+// is read once an earlier refusal for room stands (nn.SizeDecliner).
+func (s *Instance) OffersRead() int { return s.offersRead }
+
 // Reoffers is how many blocks the device declined for room at the attach and
 // has since taken (WithReoffer).
 func (s *Instance) Reoffers() int { return s.devReoffered }
@@ -3006,9 +3028,7 @@ func (s *Instance) relocateUntil(pos int, fits func() bool) {
 	// What the device owes the CPU comes back first, wherever the CPU is
 	// listed: a block declined at the attach is owed with or without
 	// SetRelocate.
-	if s.listed(routeLanes) {
-		s.reclaim(pos, fits)
-	}
+	s.reclaim(pos, fits)
 	if s.devCount() > 0 && s.askRoom(fits) {
 		return
 	}
@@ -3150,10 +3170,15 @@ func (s *Instance) relocateOff(li int) {
 // detaches, a budget is raised, or a shorter fresh prompt shrinks the history
 // (relocateFresh), not when this session's own relocation frees room. A block
 // that fits but leaves no room for pos is given straight back. For the same
-// read, a block that did not come back stops every offer of a block at least
-// its size until the next report; a smaller one is still offered, since
-// blocks differ in size (a mixture's beside a dense one, a recurrent block's
-// beside an attention block's) and partial room may hold it.
+// read, a block that did not come back stops every offer of a block that
+// takes at least its room until the next report; one that takes less is
+// still offered, since blocks differ in what they take (a mixture's beside a
+// dense one, an attention block's history pages beside a recurrent block's
+// pair) and partial room may hold it. What a block takes is what its last
+// offer asked of the card (nn.RoomAsker), its weights where it was never
+// offered one: an attention block lighter than a linear one can ask more.
+// The optional parts the card gave back for room form again after the
+// blocks, in what they leave (nn.OptionalFormer).
 //
 // A block comes back only where the card has room for it and for a step's
 // history ahead (roomAhead) with nothing sent home (reserveKept), and the
@@ -3161,9 +3186,21 @@ func (s *Instance) relocateOff(li int) {
 // gave way to off the card, or the step's room, would be sent back by the
 // same step, nor the room of the step's rows (rowsFit).
 func (s *Instance) reclaim(pos int, fits func() bool) {
-	if s.moved == nil || s.roomGen() == s.roomSeen {
+	if s.roomGen() == s.roomSeen {
 		return
 	}
+	if s.moved != nil && s.listed(routeLanes) {
+		s.reclaimBlocks(pos, fits)
+		s.headReclaim()
+	}
+	if f, ok := s.ld.(nn.OptionalFormer); ok {
+		f.FormOptional()
+	}
+	s.roomSeen = s.roomGen()
+}
+
+// reclaimBlocks is reclaim's offers of the blocks the device owes.
+func (s *Instance) reclaimBlocks(pos int, fits func() bool) {
 	ahead := s.roomAhead(pos)
 	refused := uint64(math.MaxUint64)
 	for li, was := range s.moved {
@@ -3186,8 +3223,7 @@ func (s *Instance) reclaim(pos int, fits func() bool) {
 		if s.crossable(li) {
 			lo, hi = li, li+1
 		}
-		size := s.offerBytes(lo, hi)
-		if size >= refused {
+		if s.offerRoom(lo, hi) >= refused {
 			continue
 		}
 		was := make([]bool, hi-lo)
@@ -3196,7 +3232,7 @@ func (s *Instance) reclaim(pos int, fits func() bool) {
 		}
 		s.offerRange(lo, hi)
 		if !s.devAt(li) {
-			refused = size
+			refused = s.offerRoom(lo, hi)
 			continue
 		}
 		ok := true
@@ -3214,7 +3250,7 @@ func (s *Instance) reclaim(pos int, fits func() bool) {
 					s.unmarkOnDev(b)
 				}
 			}
-			refused = size
+			refused = s.offerRoom(lo, hi)
 			continue
 		}
 		// A span counts as its block left: relocated, or declined at the
@@ -3234,8 +3270,6 @@ func (s *Instance) reclaim(pos int, fits func() bool) {
 			}
 		}
 	}
-	s.headReclaim()
-	s.roomSeen = s.roomGen()
 }
 
 // headReclaim places the projection a squeeze took home (squeezeHeadHome) on
@@ -3254,6 +3288,23 @@ func (s *Instance) headReclaim() {
 		}
 		return
 	}
+}
+
+// offerRoom is what the blocks [lo, hi) take on a card: what each one's last
+// offer asked of it (nn.RoomAsker), its weights (offerBytes) where none did.
+func (s *Instance) offerRoom(lo, hi int) uint64 {
+	ra, ok := s.ld.(nn.RoomAsker)
+	var n uint64
+	for b := lo; b < hi; b++ {
+		if ok {
+			if asked, was := ra.RoomAsked(b); was {
+				n += asked
+				continue
+			}
+		}
+		n += s.offerBytes(b, b+1)
+	}
+	return n
 }
 
 // offerBytes is what the blocks [lo, hi) keep resident on a card: each

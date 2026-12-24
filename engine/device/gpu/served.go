@@ -111,8 +111,12 @@ type partForm struct {
 	// (cutRun): its codes before split, up to the selection, then the
 	// rest, which read the bank. sel is the own buffer holding the
 	// selection, of selN words, and table the own buffer the step's table
-	// "experts" is written to.
+	// "experts" is written to. A form whose codes alternate by a call's
+	// rows (composer.Band) holds the codes that read the bank or the table
+	// in splitAt: a call is cut before the first of them it launches
+	// (cutAt), split the first of all.
 	split, sel, selN, table int
+	splitAt                 []int
 	// A form over banks in pages whose step may be split by where its
 	// pages are (splits, nn.SplitOut) holds what its routed experts read,
 	// written before split (hin, each hinW floats a row, in
@@ -122,9 +126,11 @@ type partForm struct {
 	hin, hinW []int
 	// A form gathering row tables' rows runs in two halves too
 	// (cutRun): its codes before rowSplit, up to the hash, then the
-	// gathers, each table's rows those of rowSels.
-	rowSplit int
-	rowSels  []partRowSel
+	// gathers, each table's rows those of rowSels; at the first of
+	// rowSplitAt the call launches, as for splitAt.
+	rowSplit   int
+	rowSplitAt []int
+	rowSels    []partRowSel
 	// A form over a history read in passes (composer.History.Passes) runs
 	// each sweep's codes once a pass (streamRun): a selection's, then its
 	// attention's.
@@ -938,29 +944,52 @@ func (f *partForm) pagedHalves(gr *graph.Graph, vals map[graph.ValueID]int, own 
 			f.table = i
 		}
 	}
+	f.splitAt = f.splitAt[:0]
 	for ci, args := range f.args {
-		for _, a := range args {
-			if a.kind == partWeight && jlm.ExpertBank(a.role) || a.kind == partOwn && a.i == f.table {
-				if f.split < 0 {
-					f.split = ci
-				}
-			}
+		if slices.ContainsFunc(args, func(a partArg) bool {
+			return a.kind == partWeight && jlm.ExpertBank(a.role) || a.kind == partOwn && a.i == f.table
+		}) {
+			f.splitAt = append(f.splitAt, ci)
 		}
+	}
+	if len(f.splitAt) > 0 {
+		f.split = f.splitAt[0]
 	}
 	if f.sel < 0 || f.table < 0 || f.split <= 0 {
 		return fmt.Errorf("a form over banks in pages with no selection, table or code before its banks (%d, %d, %d)", f.sel, f.table, f.split)
 	}
-	written := false
-	for _, args := range f.args[:f.split] {
-		for _, a := range args {
-			written = written || a.kind == partOwn && a.i == f.sel && a.writes
+	// At every call's rows, the codes it launches write the selection
+	// before the first of them that reads the bank.
+	for at := 0; at <= max(rows, 1); at++ {
+		cut := f.cutAt(f.splitAt, at)
+		if cut < 0 {
+			continue
 		}
-	}
-	if !written {
-		return fmt.Errorf("the selection of a bank in pages is written by no code before the codes that read the bank")
+		written := false
+		for ci, args := range f.args[:cut] {
+			written = written || f.codes[ci].geom.RunsAtSome(at) && slices.ContainsFunc(args, func(a partArg) bool {
+				return a.kind == partOwn && a.i == f.sel && a.writes
+			})
+		}
+		if !written {
+			return fmt.Errorf("the selection of a bank in pages is written by no code a call of %d rows launches before the codes that read the bank", at)
+		}
 	}
 	f.splitOuts(gr, vals, rows)
 	return nil
+}
+
+// cutAt is the first of the codes cuts a call of at rows launches, -1 for
+// none: a form's codes may alternate by rows (composer.Band), and a cut
+// before a code the call does not launch is taken before the codes it does
+// launch have written what the cut reads back.
+func (f *partForm) cutAt(cuts []int, at int) int {
+	for _, ci := range cuts {
+		if f.codes[ci].geom.RunsAtSome(at) {
+			return ci
+		}
+	}
+	return -1
 }
 
 // splitOuts finds what a form over banks in pages reads back to split a
@@ -1050,12 +1079,17 @@ func (g *devTier) instanceOn(f *partForm, bs *blockScratch) (*partInst, error) {
 	// Room alone counts a paged-in block as space; a streaming device keeps
 	// the slots its streamed blocks page through (keepsSlot).
 	if need := foot + grow; need > 0 {
+		// An optional form takes the room the blocks leave, and leaves what
+		// their histories grow into (spaceRoom): it makes none.
+		if g.optional && !g.room(need+g.spaceRoom()) {
+			return nil, partRoomError{need}
+		}
 		before, held := g.roomHold(need)
 		if held && !g.keepsSlot(need) {
 			g.unclaim(before)
 			held = false
 		}
-		if !held && !g.inSub && !g.prologueHeld {
+		if !held && !g.inSub && !g.prologueHeld && !g.optional {
 			var why error
 			before, why = g.stateHold(need, nil)
 			held = why == nil
@@ -1505,11 +1539,19 @@ func (g *devTier) cloneParts(nl *lane) error { return g.spreadParts(g.lane0, nl,
 // part's instance is its scratch's (promptInst). Callers hold g.mu.
 func (g *devTier) spreadParts(src, nl *lane, gr *graph.Graph) error {
 	for sk, sv := range src.served {
-		if sv == nil || gr != nil && sk.graph != gr || nl.served[sk] != nil {
+		if sv == nil || gr != nil && sk.graph != gr {
+			continue
+		}
+		if o := nl.served[sk]; o != nil {
+			if o.bare && !sv.bare {
+				if err := g.refill(sk, o); err != nil {
+					return err
+				}
+			}
 			continue
 		}
 		var in *partInst
-		if sk.kind != nn.PartPrompt {
+		if ownInst(sk) && !sv.bare {
 			var err error
 			if in, err = g.instance(sv.f); err != nil {
 				return fmt.Errorf("the composed %s: %w", sk.kind, err)
@@ -1520,7 +1562,7 @@ func (g *devTier) spreadParts(src, nl *lane, gr *graph.Graph) error {
 			nl.served = map[servedKey]*servedPart{}
 		}
 		nl.served[sk] = &servedPart{sl: sv.formed.clone(), formed: sv.formed, f: sv.f, inst: in, args: sv.f.launchArgs(),
-			in: make([]backend.Buf, sv.n), out: make([]backend.Buf, sv.m), n: sv.n, m: sv.m, plan: sv.plan}
+			in: make([]backend.Buf, sv.n), out: make([]backend.Buf, sv.m), n: sv.n, m: sv.m, plan: sv.plan, bare: sv.bare, optional: sv.optional}
 	}
 	return nil
 }
@@ -1677,6 +1719,13 @@ type servedPart struct {
 	// placed here (composeCode), and its bindings not yet the block's own
 	// (boundAsFormed).
 	plan bool
+	// bare says the device holds no block or head the part serves: its form
+	// is kept and its buffers, its instance and its scratches' prompt
+	// instances, are not (bareServed). A placement makes them again (refill).
+	bare bool
+	// optional says the part is a lever no block needs, formed in the room
+	// the blocks leave and the first to give it back (dropOptional).
+	optional bool
 }
 
 // errServedCold is a served part asked for inside a capture before it
@@ -1777,6 +1826,11 @@ func (g *devTier) servedFor(sk servedKey, build func() (composedPart, error)) (*
 			// Asked again every step: the error stated once, at the failure.
 			g.noteFormCause()
 			return nil, g.formErr[sk]
+		}
+		if sv.bare && !g.codeOnly {
+			if err := g.refill(sk, sv); err != nil {
+				return nil, err
+			}
 		}
 		return sv, nil
 	}
@@ -1908,9 +1962,9 @@ func (g *devTier) servedFor(sk servedKey, build func() (composedPart, error)) (*
 	}
 	g.FormTook += time.Since(t0)
 	var in *partInst
-	// A form over a history read in passes is laid on its scratch's arena
-	// (streamPart).
-	if sk.kind != nn.PartPrompt && !sk.stream {
+	// A block's part formed from its plan holds no buffers: the block is not
+	// here (composeCode).
+	if ownInst(sk) && !g.codeOnly {
 		if in, err = g.instance(f); err != nil {
 			if f.refs == 0 && g.kb.freeIdleCode {
 				delete(g.servedForms, key)
@@ -1929,7 +1983,8 @@ func (g *devTier) servedFor(sk servedKey, build func() (composedPart, error)) (*
 	}
 	f.refs++
 	n, m := len(sl.graph.In), len(sl.graph.Out)
-	sv := &servedPart{sl: sl, formed: sl.clone(), f: f, inst: in, args: f.launchArgs(), in: make([]backend.Buf, n), out: make([]backend.Buf, m), n: n, m: m, plan: g.codeOnly}
+	sv := &servedPart{sl: sl, formed: sl.clone(), f: f, inst: in, args: f.launchArgs(), in: make([]backend.Buf, n), out: make([]backend.Buf, m), n: n, m: m,
+		plan: g.codeOnly, bare: g.codeOnly, optional: g.optional}
 	g.served[sk] = sv
 	switch {
 	case sk.kind == nn.PartBlock && !sk.stream && sk.graph.Block >= 0:
@@ -2024,8 +2079,9 @@ func (sv *servedPart) cutRun(g *devTier, lc *launcher, s backend.Session, bs *bl
 	}
 	copy(sv.in[:sv.n], in)
 	copy(sv.out[:sv.m], out)
+	at := max(sv.rows, sv.form)
 	c := formCuts{l: l, uses: uses}
-	c.of(f)
+	c.of(f.cutAt(f.rowSplitAt, at), f.cutAt(f.splitAt, at))
 	if len(f.sweeps) > 0 {
 		return sv.streamRun(g, lc, s, inst, kind, bs, l.kvSrc, l.kvMore, in, out, &c)
 	}
@@ -2045,16 +2101,20 @@ func (sv *servedPart) cutRun(g *devTier, lc *launcher, s backend.Session, bs *bl
 // formCuts is where the host acts in a form's codes (cutRun): its cuts in
 // code order, rowSplit's and split's, those from next on not yet taken,
 // and the block they act on with its session's counts of its experts.
+// rows and split are the cuts the call takes (partForm.cutAt).
 type formCuts struct {
-	at      [2]int
-	n, next int
-	l       *layer
-	uses    []uint32
+	at          [2]int
+	n, next     int
+	rows, split int
+	l           *layer
+	uses        []uint32
 }
 
-// of reads f's cuts.
-func (c *formCuts) of(f *partForm) {
-	first, second := f.rowSplit, f.split
+// of reads a form's cuts the call takes: its gathers' at rows and its
+// banks' in pages at split.
+func (c *formCuts) of(rows, split int) {
+	c.rows, c.split = rows, split
+	first, second := rows, split
 	if first <= 0 || second > 0 && second < first {
 		first, second = second, first
 	}
@@ -2088,13 +2148,13 @@ func (sv *servedPart) launchCut(g *devTier, lc *launcher, s backend.Session, bs 
 		}
 		ran.add(m)
 		lo = cut
-		if cut == sv.f.rowSplit {
+		if cut == c.rows {
 			if err := sv.rowsIn(g, s, inst, c.l); err != nil {
 				return ran, err
 			}
 		}
-		if cut == sv.f.split {
-			if err := sv.pagesIn(g, s, bs, inst, c.l, c.uses); err != nil {
+		if cut == c.split {
+			if err := sv.pagesIn(g, s, bs, inst, c.l, c.uses, cut == sv.f.split); err != nil {
 				return ran, err
 			}
 		}
@@ -2107,8 +2167,9 @@ func (sv *servedPart) launchCut(g *devTier, lc *launcher, s backend.Session, bs 
 // pagesIn is cutRun's cut over banks in pages: the selection read back,
 // its experts filled into block l's pages and the page table written -- or,
 // where the step's misses cost less run on the host than uploaded
-// (missUploads), the step split by where its pages are (splitIn).
-func (sv *servedPart) pagesIn(g *devTier, s backend.Session, bs *blockScratch, inst *partInst, l *layer, uses []uint32) error {
+// (missUploads), the step split by where its pages are (splitIn); only at
+// the cut the split was found at (first, partForm.split).
+func (sv *servedPart) pagesIn(g *devTier, s backend.Session, bs *blockScratch, inst *partInst, l *layer, uses []uint32, first bool) error {
 	f, st := sv.f, l.stream
 	nExpert, k := st.nExpert, len(st.sel)
 	// The read waits for the codes before it, so it is the drain too.
@@ -2121,7 +2182,11 @@ func (sv *servedPart) pagesIn(g *devTier, s backend.Session, bs *blockScratch, i
 	st.count(uses)
 	arm, pages, tm := 0, 0, time.Now()
 	if st.cached() {
-		if union, _ := st.missed(); union > 0 {
+		union, _ := st.missed()
+		if sv.rows <= 1 {
+			st.noteMiss(union > 0)
+		}
+		if union > 0 {
 			g.hits.tokMiss = true
 			pages = union
 		}
@@ -2138,7 +2203,7 @@ func (sv *servedPart) pagesIn(g *devTier, s backend.Session, bs *blockScratch, i
 		}()
 	}
 	if st.cached() {
-		split, err := sv.byCost(g, s, bs, inst, l)
+		split, err := sv.byCost(g, s, bs, inst, l, first)
 		if split || err != nil {
 			arm = 1
 			return err
@@ -2204,9 +2269,9 @@ func (sv *servedPart) pagesIn(g *devTier, s backend.Session, bs *blockScratch, i
 // the host (MissUnoffered). A one-row step missing nothing splits where it
 // may, as one the card runs whole. true where the step split: the rest of
 // pagesIn is done.
-func (sv *servedPart) byCost(g *devTier, s backend.Session, bs *blockScratch, inst *partInst, l *layer) (bool, error) {
+func (sv *servedPart) byCost(g *devTier, s backend.Session, bs *blockScratch, inst *partInst, l *layer, first bool) (bool, error) {
 	out := g.split
-	offered := out != nil && sv.f.splits && l.share >= 0
+	offered := first && out != nil && sv.f.splits && l.share >= 0
 	union, rows := l.stream.missed()
 	if union == 0 {
 		if offered && sv.rows <= 1 {
@@ -3182,6 +3247,16 @@ func (l *layer) ins() int {
 	return len(l.graph.In)
 }
 
+// writes is the outputs block l's graph writes at a step of n residual
+// streams: one each, or the crossing row alone where l is the first half of a
+// block cut in two, which still reads every stream.
+func (l *layer) writes(n int) int {
+	if l.cut > 0 {
+		return 1
+	}
+	return n
+}
+
 // pagedRows is the most rows of a call whose selections a streamed block's
 // pages hold whatever its rows choose: any number where the space holds
 // every expert of the block (a call fills each expert once, however many
@@ -3353,9 +3428,10 @@ func (g *devTier) blockServes(l *layer, li int, p *nn.LayerPlan, bs *blockScratc
 		return fmt.Errorf("its graph binds %v, which the block does not hold", r)
 	case l.linear && !g.recHeld(l, bs):
 		return errors.New("its recurrent state is not where the form steps it")
-	case len(l.graph.Out) != p.Streams() || l.ins() > len(l.graph.Out) && (l.ins() != len(l.graph.Out)+1 || bs.pleIn == nil):
+	case l.writes(p.Streams()) != len(l.graph.Out) || l.ins() > p.Streams() && (l.ins() != p.Streams()+1 || bs.pleIn == nil):
 		// A block reads each residual stream and, past them, the rows'
-		// per-layer inputs, then a split's input (blockIO).
+		// per-layer inputs, then a split's input (blockIO); it writes each
+		// stream, or the crossing row alone where it is a first half.
 		return fmt.Errorf("its graph reads %d inputs and writes %d streams, where the step holds %d streams and per-layer inputs %v",
 			l.ins(), len(l.graph.Out), p.Streams(), bs.pleIn != nil)
 	case l.linear && !l.withAttn:
@@ -3517,15 +3593,22 @@ func (g *devTier) blockIO(s backend.Session, bs *blockScratch, l *layer, sv *ser
 		out[0] = bs.cut
 	}
 	ins, outs := in[:], out[:]
-	if len(l.graph.Out) > 1 {
+	streams := len(l.graph.Out)
+	if l.cut > 0 {
+		streams = bs.p.Streams()
+	}
+	if streams > 1 {
 		var err error
 		if apart {
-			ins, outs, err = bs.servedStreamsApart(R, len(l.graph.Out))
+			ins, outs, err = bs.servedStreamsApart(R, streams)
 		} else {
-			ins, outs, err = bs.servedStreams(R, len(l.graph.Out))
+			ins, outs, err = bs.servedStreams(R, streams)
 		}
 		if err != nil {
 			return nil, nil, err
+		}
+		if l.cut > 0 {
+			outs = out[:]
 		}
 	}
 	if sv != nil && sv.sl.sideAt > 0 {
@@ -3534,7 +3617,7 @@ func (g *devTier) blockIO(s backend.Session, bs *blockScratch, l *layer, sv *ser
 			return nil, nil, err
 		}
 		bs.sideIns = append(bs.sideIns[:0], ins...)
-		bs.sideIns[len(l.graph.Out)] = v
+		bs.sideIns[streams] = v
 		ins = bs.sideIns
 	}
 	if l.share < 0 {
@@ -3911,7 +3994,8 @@ func (g *devTier) promptServed(l *layer, li int, bb *blockScratch) bool {
 				return false
 			}
 		}
-		if g.promptInst(bb, sv.f) == nil {
+		// A block's part formed from its plan holds no buffers (composeCode).
+		if !g.codeOnly && g.promptInst(bb, sv.f) == nil {
 			return false
 		}
 	}
@@ -3961,7 +4045,8 @@ func (g *devTier) streamServed(l *layer, li int, bb *blockScratch) bool {
 				return false
 			}
 		}
-		if g.promptInst(bb, sv.f) == nil {
+		// A block's part formed from its plan holds no buffers (composeCode).
+		if !g.codeOnly && g.promptInst(bb, sv.f) == nil {
 			return false
 		}
 	}
@@ -4038,20 +4123,24 @@ func keyBound(maxSeq int) int { return (maxSeq + scoreGrain - 1) / scoreGrain * 
 // blocks: a head met first at a token formed inside it. Callers hold g.mu.
 func (g *devTier) prewarmComposedHead(narrow bool) (roomless string) {
 	bs := g.bs
-	if !g.NoPromptPrewarm && bs != nil && bs.sampleGraph != nil && g.argmaxOut != nil {
+	// The sampler's parts are the head's: a scratch the head left keeps its
+	// graphs, and a block placed there forms none of them.
+	sampled := bs != nil && bs.head != nil
+	if !g.NoPromptPrewarm && sampled && bs.sampleGraph != nil && g.argmaxOut != nil {
 		g.prewarming = true
 		if _, err := g.servedSample(bs.sampleGraph); err != nil {
 			g.fail("the composed sample: " + err.Error())
 		}
 		g.prewarming = false
 	}
-	// A ragged step's tokens at each width the lane holds a scratch for.
-	if !g.NoPromptPrewarm && bs != nil && bs.sampleGraph != nil {
+	// A ragged step's tokens at each width the lane holds a scratch for,
+	// where the caller states ragged steps (Config.StepRows).
+	if !g.NoPromptPrewarm && g.StepRows > 0 && sampled && bs.sampleGraph != nil {
 		g.prewarming = true
 		for w, bb := range g.bbs {
 			// Over the rows the per-row logits hold (headRows), as the step
 			// samples them (bs.ragRows).
-			if bb != nil && bs.head != nil {
+			if bb != nil {
 				w = g.headRows(bb, bs.head.nrows)
 			}
 			if _, err := g.servedSampleAt(bs.sampleGraph, w); err != nil {
@@ -4065,7 +4154,7 @@ func (g *devTier) prewarmComposedHead(narrow bool) (roomless string) {
 	}
 	// The sampler's walk and the label pick, one form each whatever k, the
 	// cuts, the history and the labels.
-	if !g.NoPromptPrewarm && bs != nil && g.argmaxOut != nil {
+	if !g.NoPromptPrewarm && sampled && g.argmaxOut != nil {
 		g.prewarming = true
 		for _, gr := range [...]*graph.Graph{bs.sampleWalk, bs.pickGraph} {
 			if gr == nil {

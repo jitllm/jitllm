@@ -406,8 +406,10 @@ func placementReadsOnce(t *testing.T, path, spec string) {
 }
 
 // TestAWarmPromptReadsNoExpertPage: a card streaming a mixture's experts,
-// the CPU unlisted (its staging's source is the page cache's view), runs a
-// prompt twice; with the cache's room for every page, the second run reads
+// the CPU unlisted (its staging's source is the page cache's view), its
+// frames capped below the banks it streams (the instance's page budget, one
+// expert page) so they keep their staging and not the banks, runs a prompt
+// twice; with the cache's room for every page, the second run reads
 // nothing from the file: each expert page the first run's misses read is
 // in host memory, and the misses the second run takes copy it from there.
 // synth-hf-ergo and the mixed-format Qwen3 mixture, every block on the
@@ -480,7 +482,15 @@ func warmPromptArm(t *testing.T, path, spec string, size sched.Mem, prompt []int
 	defer g.Close()
 	pc := NewPageCache(size)
 	defer pc.Close()
-	s := testInstance(t, m, len(prompt)+8, WithKVF16(false), WithDevices(spec), WithPageCache(pc))
+	// Frames that hold the banks read nothing a second time, cache or none
+	// (TestACardKeepsTheBanksItStreams): one expert page is below them.
+	var page uint64
+	for li := range m.Cfg.NLayer {
+		if page = m.Container.ExpertPageBytes(li); page > 0 {
+			break
+		}
+	}
+	s := testInstance(t, m, len(prompt)+8, WithKVF16(false), WithDevices(spec), WithPageCache(pc), WithPageBudget(sched.Bytes(page)))
 	defer s.Close()
 	if err := s.SetDevice(g); err != nil {
 		t.Fatal(err)
@@ -491,6 +501,9 @@ func warmPromptArm(t *testing.T, path, spec string, size sched.Mem, prompt []int
 			s.GPULayers(), m.Cfg.NLayer, spec, st.Streaming, mix, st.SpaceBlocks, declinesOf(st))
 	}
 	settleWarm(g)
+	if w := g.Stats().StreamWarmed; w != 0 {
+		t.Fatalf("the warm read read %d experts into the card's frames: they hold the banks, and the configuration under test was not selected", w)
+	}
 	run := func() []float32 {
 		l, err := s.Prefill(prompt)
 		if err != nil {

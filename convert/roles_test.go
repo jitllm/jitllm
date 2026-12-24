@@ -57,7 +57,7 @@ func TestEveryTensorHasARole(t *testing.T) {
 			// A bare mmproj has no text config: visionOf is where the projector
 			// list lives and where an unimplemented one is refused.
 			var visErr error
-			vis, proj, visErr = visionOf(f)
+			vis, proj, visErr = visionOf(f, nil)
 			supported = !errors.Is(visErr, ErrNotImplemented)
 		}
 		var names *towerVocab

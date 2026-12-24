@@ -192,8 +192,12 @@ type streamBank struct {
 	// reads is the card's readers a group other than the first is read on
 	// (streamReaders), nil without pre.
 	reads chan streamJob
-	// rd and grp are fill's reads in flight and its groups, kept so a token
-	// allocates neither; items and want are its work list and the experts
+	// rd and grp are fill's reads in flight and its groups, sized at placement
+	// for the widest run count (streamRuns) so a token allocates neither: how
+	// many groups a fill runs in is the stream tuner's rung bounded by the
+	// token's miss count, and the tuner climbs its ladder while it measures,
+	// so sizing them to the count in hand regrows them inside the token the
+	// tuner first widens. items and want are its work list and the experts
 	// it reads.
 	rd    []streamRead
 	grp   [][2]int
@@ -233,6 +237,9 @@ type streamBank struct {
 	// filled is the pages the step's fill brought in, for its counts.
 	admit  bool
 	filled int
+	// missEst is the fraction of this block's recent decode steps whose
+	// selection missed the space (noteMiss), 0 for a block not yet stepped.
+	missEst float32
 	// dmap is the block's table on the card (cardhits.go) as cardStage
 	// last wrote it, and dsync says it is the space's map still.
 	dmap  []uint32
@@ -341,7 +348,7 @@ func (st *streamBank) fill(g *devTier, s backend.Session, l *layer, nExpert int)
 	}()
 	if st.pre != nil {
 		if cap(st.rd) < len(grp) {
-			st.rd = make([]streamRead, len(grp))
+			st.rd = make([]streamRead, max(g.streamRuns(), len(grp)))
 		}
 		st.rd = st.rd[:len(grp)]
 		for gi := 1; gi < len(grp); gi++ {
@@ -513,6 +520,35 @@ func (st *streamBank) lookup(g *devTier) {
 	}
 }
 
+// cardBlockMissMost is what noteMiss's estimate may reach before the card is
+// not trusted to run a block alone (streamBank.calm). A step on the card that
+// misses runs again from the block that missed to the model's end, 0.65 ms a
+// block on a V100 over Qwen4-35B-A3B and tens of blocks for a miss in the
+// first, where what a step that hits saves is the read a streamed block waits
+// on, about a quarter of that a block. The estimate settles at 2% for a block
+// missing one step in seven, which is where the gates put it: a space
+// holding every expert (TestStreamedHitsRunOnTheCard) runs whole on the card,
+// and Qwen4-35B-A3B at one in three misses runs none, where it re-ran 227
+// blocks over 21 resumes in 64 tokens.
+const cardBlockMissMost = 0.02
+
+// noteMiss counts one decode step of the block: whether its selection missed
+// the space. A prompt's chunks do not count: they sweep the experts, and say
+// nothing of what a token will find.
+// A miss weighs a sixteenth and a hit a half, so a block that missed while
+// the space was filling is trusted again after two steps that hit, and one
+// that misses a step in seven or more steadily never is.
+func (st *streamBank) noteMiss(missed bool) {
+	if missed {
+		st.missEst += (1 - st.missEst) / 16
+	} else {
+		st.missEst /= 2
+	}
+}
+
+// calm says the block's steps have rarely missed: the card may run it alone.
+func (st *streamBank) calm() bool { return st.missEst < cardBlockMissMost }
+
 // admits says expert e of st is worth the page in slot v: the slot is free,
 // or e has been selected twice in the block's count, this step's among them,
 // so a page one step selects is run where it is and not paid for twice.
@@ -621,12 +657,19 @@ type streamJob struct {
 func (g *devTier) streamReaders() chan streamJob {
 	g.readsOnce.Do(func() {
 		g.reads, g.readsQuit = make(chan streamJob), make(chan struct{})
-		for range max(streamGroupsTop, g.StreamGroups) - 1 {
+		for range g.streamRuns() - 1 {
 			go streamReader(g.reads, g.readsQuit)
 		}
 	})
 	return g.reads
 }
+
+// streamRuns is the most groups a fill can run in: the group ladder's widest
+// rung, or Config.StreamGroups where it is stated. groups never returns more
+// than this, since it takes no more than the tuner's count and each group
+// holds at least one item, so it is what a bank's group and read slices are
+// sized to once (streamBank.rd, grp) and how many readers the card starts.
+func (g *devTier) streamRuns() int { return max(streamGroupsTop, g.StreamGroups) }
 
 func streamReader(reads chan streamJob, quit chan struct{}) {
 	for {
@@ -1593,6 +1636,16 @@ func (g *devTier) prepLayerFor(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerW
 // card with room still gets the block and only when no device has room does
 // anybody swap.
 func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeights, mayPage bool) (placed bool) {
+	// Last to run: what a refusal for room leaves behind is counted once the
+	// attempt's own releases have given back what it built.
+	noRoom := false
+	defer func() {
+		if noRoom {
+			g.mu.Lock()
+			g.rememberNoRoom()
+			g.mu.Unlock()
+		}
+	}()
 	g.knowLinks()
 	fr, pin, ferr := g.offerFrames(li, p, w)
 	if ferr != nil {
@@ -1918,6 +1971,10 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 		cslots = slots
 		need += g.compactNeed(l.bankWeights(ws), slots, cslots)
 	}
+	if g.asked == nil {
+		g.asked = map[int]uint64{}
+	}
+	g.asked[li] = need
 	// Before the block's weights: the prompt's and the step's scratch are
 	// budgeted first, with room left for this block, so a card that cannot
 	// hold both takes a block fewer -- or a narrower chunk -- rather than
@@ -1949,6 +2006,12 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 	}
 	if !g.room(need) && mayPage && !g.stream[li] {
 		g.fromPeers(need, false, false)
+	}
+	// The card's own optional parts give a block their room before it is
+	// declined or anything of its own pages out, on the pass that may page:
+	// the first asks the other devices for room without touching them.
+	if !g.room(need) && mayPage {
+		g.dropOptional(need)
 	}
 	if !g.room(need) {
 		// A block that does not fit pages another one out rather than falling to
@@ -1989,6 +2052,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 				if g.DeclineWhy == "" {
 					g.DeclineWhy = why
 				}
+				noRoom = !g.stream[li]
 			}
 			return false
 		}
@@ -2020,6 +2084,24 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 		return false
 	}
 	defer g.unclaim(before)
+	// A budget is a number: the card may have less than it, because another
+	// tenant holds the rest or the budget was asked above what the card is.
+	// A block the driver says has no room is declined here, before a byte of
+	// it is copied, and not by the allocation that runs out half way through.
+	if !g.stream[li] {
+		if free, total, err := g.dev.Mem(); err == nil && total > 0 && !unified(g.dev) && free < need {
+			g.fail(fmt.Sprintf("block %d needs %d bytes and the card reports %d free of %d: the budget "+
+				"(%d, %d of it used) is above what the card has; it is placed resident and does not fit, "+
+				"so it runs on the host (a placement that streams it -- model.Place.Stream, "+
+				"-placement N=DEV~ -- swaps it through the device instead)", li, need, free, total, g.limit, g.used))
+			if mayPage {
+				g.Declined++
+				g.noteCause(nn.FailRoom)
+			}
+			noRoom = mayPage
+			return false
+		}
+	}
 	// The staging is sized after the block is admitted, from what is left
 	// (need is what the block still has to spend). If that is not enough it is
 	// not allocated and the covered tensors are packed on the host. It is
@@ -2096,9 +2178,11 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 				}
 				l.stream = &streamBank{sel: make([]uint32, slots), fr: sfr, host: sfr != fr,
 					ensure: w.Ensure, sel2: w.EnsureExperts,
-					pre: w.PrefetchExperts, spec: w.SpeculateExperts, w: *w, li: li}
+					pre: w.PrefetchExperts, spec: w.SpeculateExperts, w: *w, li: li,
+					grp: make([][2]int, 0, g.streamRuns())}
 				if w.PrefetchExperts != nil {
 					l.stream.reads = g.streamReaders()
+					l.stream.rd = make([]streamRead, g.streamRuns())
 				}
 				l.stream.nExpert = bank
 				g.StreamBlocks++
@@ -4726,7 +4810,7 @@ func (g *devTier) layersSession(s backend.Session) {
 		defer func() { g.TSubLaunch += time.Since(tl) }()
 		rec, ok := g.recorderOf(s)
 		if !ok {
-			g.graphOff = true
+			g.graphOff = true // the backend's capability, not a failure: devSess.graphOff
 		}
 		// No recording when the key would not hold still or a replay cannot be
 		// right:
@@ -4782,10 +4866,14 @@ func (g *devTier) layersSession(s backend.Session) {
 				// once will fail again. A recording that came back around a
 				// failed launch is complete as far as the driver knows and
 				// wrong as far as jitllm does, so it is retired unused.
-				g.graphOff, err, g.Steps.Served = true, nil, parts
+				why := "a capture's launch failed"
 				if e != nil {
-					g.fail("graphs disabled: " + e.Error())
+					why = "a capture failed: " + e.Error()
+				} else if err != nil {
+					why = "a capture's launch failed: " + err.Error()
 				}
+				g.disableGraphs(why)
+				err, g.Steps.Served = nil, parts
 				if r != nil {
 					g.stale = append(g.stale, r)
 				}
@@ -4799,9 +4887,12 @@ func (g *devTier) layersSession(s backend.Session) {
 			cur = r
 			g.Captures++
 		}
-		if e := rec.Replay(cur); e != nil {
-			g.graphOff = true
-			g.fail("graphs disabled: " + e.Error())
+		e := g.replayFault()
+		if e == nil {
+			e = rec.Replay(cur)
+		}
+		if e != nil {
+			g.disableGraphs("a replay failed: " + e.Error())
 			g.stale = append(g.stale, cur)
 			g.forgetRecording(segs)
 			emit()
@@ -5244,9 +5335,13 @@ func (g *devTier) releaseBlock(li int, keep bool) {
 	}
 	// Its parts go with it, unless another block placed here runs the same
 	// graph (a part is keyed by its graph, not by its block) or the device
-	// keeps them.
-	if l.graph != nil && !keep && !g.graphBeside(l) {
-		g.dropServed(l.graph)
+	// keeps them, their buffers let go.
+	if l.graph != nil && !g.graphBeside(l) {
+		if keep {
+			g.bareServed(func(sk servedKey) bool { return sk.graph == l.graph })
+		} else {
+			g.dropServed(l.graph)
+		}
 	}
 	g.codeHeld = g.codeHeld || keep && l.graph != nil
 	// The same free path as a page-out (layer.tensors()); a release also
@@ -5311,8 +5406,8 @@ func (g *devTier) releaseBlock(li int, keep bool) {
 // a session's marks are in it. The next placement builds and reserves them
 // again, on the forms the device keeps compiled. A device keeping the
 // model's code (codeHeld, which the model's release gives back) keeps its
-// parts and the scratches they are formed on, and lets go of the rest.
-// Callers hold g.mu.
+// parts, their buffers let go (bareServed), and the scratches they are
+// formed on, and lets go of the rest. Callers hold g.mu.
 func (g *devTier) dropIfEmpty() {
 	if len(g.layers) != 0 || g.bs != nil && g.bs.head != nil {
 		return
@@ -5322,6 +5417,7 @@ func (g *devTier) dropIfEmpty() {
 		// The marks arena stays: the kept rotary tables read it.
 		g.dropServing()
 		g.dropHeadParts()
+		g.bareServed(func(servedKey) bool { return true })
 	} else {
 		g.partsDrop()
 		g.dropAllScratch()
@@ -5408,7 +5504,7 @@ func (g *devTier) reserveKV(sid uint64, pos int, keep bool) bool {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.squeezeRefuses() {
+	if g.squeezeRefuses() || g.pagesStarve() {
 		return false
 	}
 	g.asking, g.noHome = true, keep
@@ -6414,4 +6510,21 @@ func (g *devTier) cutScratch(bs *blockScratch, n int) error {
 	}
 	bs.cut, bs.cutBytes = b, n
 	return nil
+}
+
+// disableGraphs has the tier give up recording and replaying a submission's
+// launches for the rest of its life, which costs every token its launches
+// issued one by one. It is never silent: Stats.GraphsOff counts it and
+// Stats.GraphsOffWhy keeps the first reason, which the last error would
+// overwrite. Callers hold g.mu.
+func (g *devTier) disableGraphs(why string) {
+	if g.graphOff {
+		return
+	}
+	g.graphOff = true
+	g.GraphsOff++
+	if g.GraphsOffWhy == "" {
+		g.GraphsOffWhy = why
+	}
+	g.fail("graphs disabled: " + why)
 }
