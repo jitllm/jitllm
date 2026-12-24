@@ -105,6 +105,21 @@ func TestEveryCardStatesItsResidency(t *testing.T) {
 		switch got := tier.residentThreads(); {
 		case got > 0:
 			stated++
+			// A positive count is not the claim. Where the architecture is
+			// unnamed the profile still derives one, from the lane width
+			// rather than the threads a core holds: an M4 reads 320 that
+			// way against the 10240 its family documents, a 32-fold
+			// difference in what the composer is told and one a
+			// greater-than-zero test cannot see. So a card that states
+			// cores must name an architecture archs.json describes.
+			a, ok := d.(backend.Architected)
+			if !ok || units(d) == 0 {
+				break
+			}
+			if _, err := backend.ArchOf(d.API(), a.Arch()); err != nil {
+				t.Errorf("%s (%s) states %d cores and is told it holds %d resident threads, but names no architecture: %v -- the count is a fallback, not the card's",
+					d.Name(), d.API(), units(d), got, err)
+			}
 		case units(d) == 0:
 			t.Logf("%s (%s) states no cores, so the composer sizes its splits against its default", d.Name(), d.API())
 		default:
