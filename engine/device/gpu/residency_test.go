@@ -102,6 +102,13 @@ func TestEveryCardStatesItsResidency(t *testing.T) {
 	for _, d := range devs {
 		defer d.Close()
 		tier := &devTier{devShared: &devShared{Config: &Config{Profile: (*tune.Store)(nil).Card}, dev: d}}
+		// What each card stated, on every run and whether it passes or not.
+		// Reading this back from a red lane took a bisect of the gate's own
+		// history and a run on a second machine, because a count alone does
+		// not say which of the three sources answered.
+		l := backend.LimitsOf(d)
+		t.Logf("%s (%s) arch=%q units=%d slots=%d lanes=%d groupThreads=%d unitThreads=%d -> %d resident threads",
+			d.Name(), d.API(), l.Arch, l.Units, d.Slots(), l.Lanes, l.GroupThreads, l.UnitThreads, tier.residentThreads())
 		switch got := tier.residentThreads(); {
 		case got > 0:
 			stated++
