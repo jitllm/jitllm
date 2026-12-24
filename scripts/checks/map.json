@@ -93,7 +93,7 @@
       "note": "the composer: the graph, its lowering and passes, the one keyed cache, the estimator and the hardware probes"
     },
     "composed": {
-      "module": ".", "packages": ["./engine"], "run": "TestFrontStatesTheModelAsOps|TestComposedBlocksServe|TestComposedHead|TestC6ServesComposed|TestPrefillFoldsALayerNormHead|TestPlacedPromptsCompileNothing|TestDeviceMemoryHoldsSteadyAcrossMoves|TestSessionsStepAtOnce|TestSessionsRelocateAtOnce|TestABatchLeavesAnotherSessionAlone|TestLayerRelocatesToAnotherDevice|TestBlocksMoveBetweenDevices", "cap": "16G",
+      "module": ".", "packages": ["./engine"], "run": "TestFrontStatesTheModelAsOps|TestComposedBlocksServe|TestComposedHead|TestC6ServesComposed|TestPrefillFoldsALayerNormHead|TestPlacedPromptsCompileNothing|TestStepRowsStatesTheRaggedHead|TestDeviceMemoryHoldsSteadyAcrossMoves|TestSessionsStepAtOnce|TestSessionsRelocateAtOnce|TestABatchLeavesAnotherSessionAlone|TestLayerRelocatesToAnotherDevice|TestBlocksMoveBetweenDevices", "cap": "16G",
       "needs": {"models": true, "device": true},
       "note": "the composer serving the tier's blocks and heads: every block served, none formed at a step, forms charged and freed, sessions side by side, moves; every device gate runs composed (docs/testing.md)"
     },
