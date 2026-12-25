@@ -1468,14 +1468,19 @@ func (g *devTier) promptInst(bs *blockScratch, f *partForm) *partInst {
 	return in
 }
 
-// dropPromptInst frees bs's instance of form f and gives its bytes back.
-// Callers hold g.mu, with no submission running.
+// dropPromptInst frees bs's instance of form f and gives its bytes back,
+// and bs's arena with the last of them: an arena no instance is laid on
+// holds its buffers for nothing, and the next instance formed lays one
+// again. Callers hold g.mu, with no submission running.
 func (g *devTier) dropPromptInst(bs *blockScratch, f *partForm) {
 	if in := bs.prompt[f]; in != nil {
 		in.free()
 		g.refund(in.bytes)
 		g.instBytes -= in.bytes
 		delete(bs.prompt, f)
+		if len(bs.prompt) == 0 {
+			g.freeArena(bs)
+		}
 		g.placeGen.Add(1)
 	}
 }

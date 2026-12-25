@@ -78,9 +78,18 @@ func (h *holding) free() uint64 {
 }
 
 // eagerLedger is what a cycle of moves could leave behind: the card's
-// ledger, what its backend allocated, its pool's charge, the model's frames
-// off the heap and the Go heap live after a collection.
-type eagerLedger struct{ used, alloc, pool, mapped, heap uint64 }
+// counts (gpu.Stats, each part of its ledger), what the card's pool holds,
+// the model's frames off the heap and the Go heap live after a collection.
+type eagerLedger struct {
+	card                 []eagerCount
+	pool, kvFree, mapped uint64
+	heap                 uint64
+}
+
+type eagerCount struct {
+	name string
+	v    uint64
+}
 
 func eagerLedgerOf(lm *LoadedModel) eagerLedger {
 	runtime.GC()
@@ -89,22 +98,44 @@ func eagerLedgerOf(lm *LoadedModel) eagerLedger {
 	runtime.ReadMemStats(&ms)
 	l := eagerLedger{mapped: lm.m.MappedBytes(lm.frames()), heap: ms.HeapAlloc}
 	if g := lm.gpuTier(); g != nil {
-		b := g.Budgets()[0]
-		l.used, l.alloc, l.pool = b.Used, g.Stats().Allocated, b.PoolUsed
+		s := g.DevStats()[0]
+		l.card = []eagerCount{{"backend allocated", s.Allocated}, {"card ledger", s.BudgetUsed - min(s.RoundingBytes, s.BudgetUsed)},
+			{"history", s.KVBytes}, {"history pool", s.KVPoolBytes}, {"recurrent state", s.RecBytes}, {"projection", s.HeadBytes},
+			{"scratch", s.ScratchBytes}, {"composed instances", s.ComposedBytes}, {"shared banks", s.SharedBankBytes}}
+		l.pool, l.kvFree = g.Budgets()[0].PoolUsed, s.KVFreeBytes
 	}
 	return l
 }
 
-func (l eagerLedger) differs(base eagerLedger) string {
+func (l eagerLedger) String() string {
 	var out []string
-	for _, f := range []struct {
-		name    string
-		got, at uint64
-	}{{"card ledger", l.used, base.used}, {"backend allocated", l.alloc, base.alloc},
-		{"pool used", l.pool, base.pool}, {"frames mapped", l.mapped, base.mapped}} {
-		if f.got != f.at {
-			out = append(out, fmt.Sprintf("%s %d, was %d", f.name, f.got, f.at))
+	for _, c := range l.card {
+		out = append(out, fmt.Sprintf("%s %d", c.name, c.v))
+	}
+	return fmt.Sprintf("%s; pool %d, free history pages %d, frames %d, heap %d", strings.Join(out, ", "), l.pool, l.kvFree, l.mapped, l.heap)
+}
+
+// grew is every count past base's, as the relocation gate reads them
+// (engine.TestRelocationLeavesNothingBehind): the history pool keeps the
+// pages a closed session gave back as free room for the next, so what the
+// card allocated and charged may grow by its free pages and by nothing else.
+func (l eagerLedger) grew(base eagerLedger) string {
+	var out []string
+	pool := sat(l.kvFree, base.kvFree)
+	for i, c := range l.card {
+		slack := uint64(0)
+		if c.name != "history" {
+			slack = pool
 		}
+		if b := base.card[i].v; c.v > b+slack {
+			out = append(out, fmt.Sprintf("%s %d, was %d", c.name, c.v, b))
+		}
+	}
+	if l.pool > base.pool+pool {
+		out = append(out, fmt.Sprintf("pool used %d, was %d", l.pool, base.pool))
+	}
+	if l.mapped > base.mapped {
+		out = append(out, fmt.Sprintf("frames mapped %d, was %d", l.mapped, base.mapped))
 	}
 	if l.heap > base.heap+4<<20 {
 		out = append(out, fmt.Sprintf("Go live heap %d, was %d", l.heap, base.heap))
@@ -124,9 +155,9 @@ const eagerFreed = 2560 << 20
 // program allocates it again, a buffer at a time, each refusal a read of the
 // watch: the growth is given back and the blocks come home, until every
 // buffer is held. A generate runs all the while, every one of them greedy and
-// the same tokens. Two cycles; the second leaves the card's ledger, its
-// backend's allocations, the pool, the frames and the live heap where the
-// first did.
+// the same tokens. Two cycles; the second leaves no part of the card's
+// ledger, its backend's allocations, the pool, the frames or the live heap
+// past where the first did, read between generates.
 //
 // VIOLATION SIGNATURE. NoMemoryWatch ("violation-no-watch") leaves the blocks
 // on the CPU with the card free: the embedder's report.
@@ -216,7 +247,7 @@ func followFreedCard(t *testing.T, spec string, watched bool) {
 	card := ""
 	refs := map[string][]int32{home: ref}
 	held := map[string]int{}
-	var mu sync.Mutex
+	var mu, genMu sync.Mutex
 	var bad []string
 	done, phase, moving := 0, 0, 0
 	perPhase := map[int]int{}
@@ -231,9 +262,11 @@ func followFreedCard(t *testing.T, spec string, watched bool) {
 				return
 			default:
 			}
+			genMu.Lock()
 			at, m0 := placement()
 			got, err := gen()
 			to, m1 := placement()
+			genMu.Unlock()
 			mu.Lock()
 			still := at == to && m0 == m1
 			switch {
@@ -353,13 +386,16 @@ func followFreedCard(t *testing.T, spec string, watched bool) {
 		if n > n0 {
 			t.Fatalf("cycle %d: the other program holds its memory again and %d blocks are on the card, %d at the load", cycle, n, n0)
 		}
+		// Read between generates: a prompt in flight holds its scratch.
+		genMu.Lock()
 		l := eagerLedgerOf(lm)
-		t.Logf("cycle %d: card ledger %d, backend %d, pool %d, frames %d, heap %d", cycle, l.used, l.alloc, l.pool, l.mapped, l.heap)
+		genMu.Unlock()
+		t.Logf("cycle %d: %v", cycle, l)
 		if cycle == 0 {
 			base = l
 			continue
 		}
-		if d := l.differs(base); d != "" {
+		if d := l.grew(base); d != "" {
 			t.Errorf("cycle %d left memory behind: %s", cycle, d)
 		}
 	}
