@@ -153,6 +153,8 @@ func (s *Instance) cutFor(r *route, li, n int) {
 // card's first half left in the cut, writing the residual x; the caller has
 // opened the CPU device's run.
 func (s *Instance) cutRest(li, pos, n int, x []float32, cs nn.RopeTables) error {
+	s.hostCall()
+	defer s.hostReturned()
 	r := &s.routes[routeLanes]
 	s.cutFor(r, li, n)
 	if r.run.Layers(li, li+1, pos, n, x, cs, nil) {
