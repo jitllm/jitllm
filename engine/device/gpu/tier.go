@@ -149,6 +149,9 @@ func adhocKey(e *jlm.Entry, w []byte, q layout.Quant, nrows, k int) resKey {
 // Config is the tier's shared settings. Every field is written by the caller
 // (or once at Open) and read by every device under that device's lock.
 type Config struct {
+	// roomNote is told whenever a device or a pool may have gained room
+	// (WithRoomNotify).
+	roomNote chan<- struct{}
 	// NoBatch has the caller send one prompt row a call (ChunkRows): the
 	// way to tell a batching bug from an f32 tie, and the A/B control.
 	NoBatch bool
@@ -1536,6 +1539,9 @@ type Pool struct {
 	// gen moves whenever the pool may have gained room: bytes given back or
 	// the limit raised, by any tier spending it (GPU.RoomGen).
 	gen atomic.Uint64
+	// note is told whenever gen moves (WithRoomNotify), the first tier's to
+	// join that was given one. Under mu.
+	note chan<- struct{}
 	// keepMu guards the card's floor plan (planKeep): keepGen counts the
 	// plans, keepFree is the last one's reading of the card's free memory
 	// and keepFloor the strictest floor of the members it divided, keepMs
@@ -1581,6 +1587,7 @@ func (p *Pool) SetLimit(n uint64) {
 func (p *Pool) setLimit(n uint64) {
 	if n > p.limit || n == 0 {
 		p.gen.Add(1)
+		note(p.note)
 	}
 	p.limit = n
 }
@@ -1634,6 +1641,9 @@ func (p *Pool) give(n uint64) {
 		p.gen.Add(1)
 	}
 	p.mu.Lock()
+	if n > 0 {
+		note(p.note)
+	}
 	if p.used >= n {
 		p.used -= n
 	} else {
@@ -1888,7 +1898,7 @@ func (g *devTier) refund(n uint64) { g.refundTo(n, false) }
 // other device of a shared pool would spend between the free and the claim.
 func (g *devTier) refundTo(n uint64, held bool) {
 	if n > 0 {
-		g.roomGen.Add(1)
+		g.roomMoved()
 	}
 	// A refund past zero is a bookkeeping bug; clamping it keeps the two
 	// accounts consistent rather than inventing budget out of one of them.
@@ -2694,6 +2704,7 @@ func New(slots []Slot, options ...Option) (*GPU, error) {
 	for _, f := range o.cfg {
 		f(cfg)
 	}
+	cfg.roomNote = o.roomNote
 	if o.kb.tune != TuneOff {
 		devs := make([]backend.Device, 0, len(slots))
 		for _, s := range slots {
@@ -2808,6 +2819,11 @@ func (g *GPU) addSlot(i int, s Slot) {
 	}
 	pool.join(d.devShared)
 	d.keepPool = pool.Limit()
+	pool.mu.Lock()
+	if pool.note == nil {
+		pool.note = cfg.roomNote
+	}
+	pool.mu.Unlock()
 }
 
 // label names a device the way a report should: its ordinal in the tier, the

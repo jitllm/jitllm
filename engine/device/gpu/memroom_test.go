@@ -1,0 +1,102 @@
+package gpu
+
+import (
+	"testing"
+	"time"
+)
+
+// TestATierTellsItsRoomAndGrowsPastItsOpening: a tier given a notice
+// (WithRoomNotify) says so at each free -- a device's refund, its pool's --
+// and at a raise, a burst of frees one notice in the channel's slot. Grow
+// raises a device and its pool past the budget it opened with; a floor's
+// squeeze takes its shortfall from the grown budget, and the floor watch,
+// with the memory back, raises no budget past the opening one: what grows it
+// again is the server's windowed reading. Shrink lowers it as a squeeze does.
+//
+// VIOLATION SIGNATURE. A tier without the notice ("violation-unnoticed")
+// moves its room report and tells nothing.
+func TestATierTellsItsRoomAndGrowsPastItsOpening(t *testing.T) {
+	const opened, floor, grow = 4 << 30, 2 << 30, 3 << 30
+	for _, mode := range []string{"noticed", "violation-unnoticed"} {
+		t.Run(mode, func(t *testing.T) {
+			fd := &fakeDev{free: 10 << 30, total: 16 << 30}
+			ch := make(chan struct{}, 1)
+			o := []Option{WithDeviceTune(TuneOff), WithoutKeepFreeWatch()}
+			if mode == "noticed" {
+				o = append(o, WithRoomNotify(ch))
+			}
+			g, err := New([]Slot{{Dev: fd, Bytes: opened, Floor: floor, Pool: NewPool("card", opened)}}, o...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer g.Close()
+			heard := func() bool {
+				select {
+				case <-ch:
+					return true
+				default:
+					return false
+				}
+			}
+			heard()
+			d := g.devs[0]
+			d.mu.Lock()
+			d.used = 1 << 30
+			d.pool.take(1 << 30)
+			gen := g.RoomGen()
+			for range 10 {
+				d.refund(64 << 20)
+			}
+			d.mu.Unlock()
+			got := heard()
+			if g.RoomGen() == gen {
+				t.Fatalf("ten refunds and the room report did not move")
+			}
+			if mode != "noticed" {
+				if got {
+					t.Fatalf("a tier given no notice told one")
+				}
+				t.Logf("unnoticed: the room report moved %d and nothing was told", g.RoomGen()-gen)
+				return
+			}
+			if !got || heard() {
+				t.Fatalf("ten refunds: told %v, then again %v; want one notice in the slot", got, heard())
+			}
+
+			if lim := g.Grow(0, grow); lim != opened+grow {
+				t.Fatalf("grown by %d from %d: budget %d", uint64(grow), uint64(opened), lim)
+			}
+			r := g.Rooms()[0]
+			if !heard() || r.Limit != opened+grow || r.PoolLimit != opened+grow || r.Opened != opened || !r.OK || r.Free != fd.free {
+				t.Fatalf("after the growth: %+v, a notice %v", r, heard())
+			}
+			setWatched(g.devs, true)
+			var since time.Time
+			d.mu.Lock()
+			d.used = opened + grow
+			d.mu.Unlock()
+			fd.free = floor - 1<<30
+			g.keepFloor(d, &since, time.Now())
+			squeezed := g.Budgets()[0].Limit
+			if squeezed >= opened+grow || g.Stats().KeepFreeShrinks != 1 {
+				t.Fatalf("under the floor the grown budget is %d (%d shrink(s))", squeezed, g.Stats().KeepFreeShrinks)
+			}
+			d.mu.Lock()
+			d.used = d.limit
+			d.mu.Unlock()
+			fd.free = 12 << 30
+			g.keepFloor(d, &since, time.Now())
+			if b := g.Budgets()[0]; b.Limit != squeezed || g.Stats().KeepFreeGrows != 0 {
+				t.Fatalf("the memory back: budget %d after %d raise(s), want the %d the squeeze left: the floor watch raises no budget past the %d it opened with",
+					b.Limit, g.Stats().KeepFreeGrows, squeezed, uint64(opened))
+			}
+			d.mu.Lock()
+			d.used = opened
+			d.mu.Unlock()
+			g.Shrink(0, 1<<30, fd.free, floor)
+			if b := g.Budgets()[0]; b.Limit != 1<<30 || !g.Squeezed() {
+				t.Fatalf("shrunk to 1 GiB holding %d: budget %d, squeezed %v", uint64(opened), b.Limit, g.Squeezed())
+			}
+		})
+	}
+}

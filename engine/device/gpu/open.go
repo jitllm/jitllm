@@ -53,6 +53,8 @@ type openOpts struct {
 	keepEvery   time.Duration
 	keepTicks   <-chan time.Time
 	keepNoWatch bool
+	// roomNote is WithRoomNotify's.
+	roomNote chan<- struct{}
 	// floors is each opened device's floor and totals its total memory,
 	// read once at open (0 unknown), in planSlots' order.
 	floors, totals []uint64

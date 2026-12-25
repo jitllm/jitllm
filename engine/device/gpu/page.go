@@ -1104,7 +1104,7 @@ func (g *devTier) SetBudget(bytes uint64) int {
 // over it are the caller's to move (squeeze), or settleSqueeze's to page.
 func (g *devTier) setBudget(bytes uint64, pageOut bool) int {
 	if bytes > g.limit {
-		g.roomGen.Add(1)
+		g.roomMoved()
 		g.forgetRefusals()
 	}
 	lowered := bytes < g.limit

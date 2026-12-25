@@ -476,7 +476,7 @@ func (g *devTier) rewind(sid uint64, kp *kvPool, s seqID, pos int) error {
 		}
 	}
 	kp.evicted[s] = kp.deepest(s)
-	g.roomGen.Add(1) // released pages are room (kvCompact), as trimKV's are
+	g.roomMoved() // released pages are room (kvCompact), as trimKV's are
 	return g.flushTabs()
 }
 
