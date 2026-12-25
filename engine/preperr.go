@@ -42,17 +42,17 @@ func (s *Instance) setSpinning(on bool) {
 	}
 }
 
-// hostCall is a call a card makes to the CPU device inside a step starting:
-// the time since the last one returned (hostReturned) is the card's, and the
+// crossCall is a call a card makes to the CPU device inside a step starting:
+// the time since the last one returned (crossReturned) is the card's, and the
 // longest of a token's is the wait its workers spin across (spinAcross).
-func (s *Instance) hostCall() {
-	if !s.hostEnd.IsZero() {
-		s.hostGap = max(s.hostGap, time.Since(s.hostEnd))
+func (s *Instance) crossCall() {
+	if !s.crossEnd.IsZero() {
+		s.crossGap = max(s.crossGap, time.Since(s.crossEnd))
 	}
 }
 
-// hostReturned is the call hostCall noted returning.
-func (s *Instance) hostReturned() { s.hostEnd = time.Now() }
+// crossReturned is the call crossCall noted returning.
+func (s *Instance) crossReturned() { s.crossEnd = time.Now() }
 
 // spinAcross has each device's idle workers spin across the longest wait
 // this token measured between its card's calls to the CPU device, a quarter
@@ -60,10 +60,10 @@ func (s *Instance) hostReturned() { s.hostEnd = time.Now() }
 // every call, and the wait uses no core. A token with no such calls leaves
 // the pool's own budget.
 func (s *Instance) spinAcross() {
-	if s.hostGap <= 0 {
+	if s.crossGap <= 0 {
 		return
 	}
-	d := s.hostGap + s.hostGap/4
+	d := s.crossGap + s.crossGap/4
 	for _, p := range s.places {
 		if sp, ok := p.(nn.Spinner); ok {
 			sp.SpinFor(d)

@@ -157,8 +157,8 @@ func (h *splitRest) SplitRest(li int, out *nn.SplitOut) (bool, error) {
 		return false, fmt.Errorf("engine: block %d's split of %d rows reads %d floats a row into a sum of %d, handed %d and %d floats and %d picks",
 			li, n, b.in, b.sum, len(out.Row), len(out.Sum), len(out.Picks))
 	}
-	s.hostCall()
-	defer s.hostReturned()
+	s.crossCall()
+	defer s.crossReturned()
 	r := &s.routes[routeLanes]
 	sr, ok := r.run.(nn.SplitRunner)
 	if !ok {

@@ -515,12 +515,12 @@ type Instance struct {
 	splitRow []float32
 	// missedRuns counts the missed picks the host ran one at a time.
 	missedRuns int
-	// hostGap is the longest wait in this token between two calls a card
+	// crossGap is the longest wait in this token between two calls a card
 	// made to the CPU device (a cut block's second half, a split step's
-	// misses), hostEnd when the last one returned: the card's work, which
+	// misses), crossEnd when the last one returned: the card's work, which
 	// the CPU device's workers wait across (spinAcross).
-	hostGap time.Duration
-	hostEnd time.Time
+	crossGap time.Duration
+	crossEnd time.Time
 	// places are the devices of routes, each one's side of a placement, and
 	// fromFrames says which run a block from the instance's frames.
 	places     [2]nn.BlockPlacer
@@ -4003,7 +4003,7 @@ func (s *Instance) forward(fill func() error) ([]float32, error) {
 	// were woken one by one at every call (spinAcross).
 	if pc := s.fr; pc != nil {
 		in0, _ := pc.Faults()
-		s.hostGap, s.hostEnd = 0, time.Time{}
+		s.crossGap, s.crossEnd = 0, time.Time{}
 		defer func() {
 			in1, _ := pc.Faults()
 			s.setSpinning(in1 == in0)

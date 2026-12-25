@@ -25,20 +25,20 @@ func TestSpinAcrossCoversTheCardsWait(t *testing.T) {
 	s := &Instance{}
 	s.places[routeLanes] = sp
 	const wait = 3 * time.Millisecond
-	s.hostCall()
-	s.hostReturned()
+	s.crossCall()
+	s.crossReturned()
 	time.Sleep(wait)
-	s.hostCall()
-	s.hostReturned()
+	s.crossCall()
+	s.crossReturned()
 	s.spinAcross()
 	if sp.d < wait {
 		t.Fatalf("spun %v across a %v wait between two host calls", sp.d, wait)
 	}
 
 	sp.d = 0
-	s.hostGap, s.hostEnd = 0, time.Time{}
-	s.hostCall()
-	s.hostReturned()
+	s.crossGap, s.crossEnd = 0, time.Time{}
+	s.crossCall()
+	s.crossReturned()
 	s.spinAcross()
 	if sp.d != 0 {
 		t.Fatalf("spun %v for a token of one host call", sp.d)
