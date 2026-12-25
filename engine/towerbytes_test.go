@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
+	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
 )
@@ -26,14 +27,16 @@ func TestTowerBlocksGiveTheCardItsBytesBack(t *testing.T) {
 		defer m.Close()
 		_, img := readG3nv(t)
 		chainGivesItsBytesBack(t, m, len(pixelGraphs(m).Blocks), 64,
-			(*Instance).PlaceTowerChain, func(s *Instance) ([]float32, error) { return testEncodePicture(s, img) })
+			func(s *Instance, d nn.RowsRunner, n int) error { return s.PlaceChain(jlm.ReadsPixels, d, n) },
+			func(s *Instance) ([]float32, error) { return testEncodePicture(s, img) })
 	})
 	t.Run("d1-omni-audio", func(t *testing.T) {
 		m := d1OmniOpen(t)
 		defer m.Close()
 		clip, _ := voiceClip(t)
 		chainGivesItsBytesBack(t, m, len(pcmGraphs(m).Blocks), 256,
-			(*Instance).PlaceAudioChain, func(s *Instance) ([]float32, error) { return testEncodeClip(s, clip) })
+			func(s *Instance, d nn.RowsRunner, n int) error { return s.PlaceChain(jlm.ReadsSamples, d, n) },
+			func(s *Instance) ([]float32, error) { return testEncodeClip(s, clip) })
 	})
 }
 
@@ -41,7 +44,7 @@ func TestTowerBlocksGiveTheCardItsBytesBack(t *testing.T) {
 // puts on a card, encode running one of its inputs through an instance of
 // seq rows.
 func chainGivesItsBytesBack(t *testing.T, m *model.Model, nb, seq int,
-	place func(*Instance, nn.PictureRowsDevice, int) error, encode func(*Instance) ([]float32, error)) {
+	place func(*Instance, nn.RowsRunner, int) error, encode func(*Instance) ([]float32, error)) {
 	t.Helper()
 	if nb == 0 {
 		t.Fatal("the segment states no chained blocks: the gate has nothing to place")

@@ -71,7 +71,7 @@ func (c *Config) NGramImage() (int32, bool) {
 
 // ngramOp is the blocks' stated n-gram op (jlm.TOpNGramRows), nil where they
 // state none.
-func (c *Config) ngramOp() *jlm.TowerOp {
+func (c *Config) ngramOp() *jlm.StatedOp {
 	if c.stated == nil {
 		return nil
 	}

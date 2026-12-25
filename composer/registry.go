@@ -81,6 +81,11 @@ type Device struct {
 	// Fragment, where set, is the device's own matrix instruction, which
 	// Matrix issues on fragments it lays out (OpMMA).
 	Fragment ir.MMAShape
+	// LdMatrix is a device whose lowering loads a binary16 tile's fragments
+	// from a staged view stated aligned to eight components
+	// (ir.TileLoadAligned8) with ldmatrix, which reads 16-byte rows: the
+	// stage pads B's rows to eight elements, as A's.
+	LdMatrix bool
 	// ScaleRows is a device whose lowering scales an accumulator tile's
 	// rows by words of workgroup memory (OpTileScale) and whose matrix unit
 	// carries a running sum in its accumulator.
@@ -326,40 +331,45 @@ func (r *Registry) WithoutInt8(kind DeviceKind) *Registry {
 	return &fr
 }
 
+// WithSerialKernels is r with device kind's passes walking their kernels one
+// at a time, as the passes that read nothing across kernels otherwise walk
+// them side by side. It shares r's cache; the profile is in the Key.
+func (r *Registry) WithSerialKernels(kind DeviceKind) *Registry {
+	fr := *r
+	p := fr.profiles[kind]
+	p.Serial = true
+	fr.SetProfile(kind, p)
+	return &fr
+}
+
 // WithoutHalves is r with device kind's histories kept at f32, as a State
 // holding an f32 cache reads them: its profile without the Halves pass. It
 // shares r's cache; the profile is in the Key.
 func (r *Registry) WithoutHalves(kind DeviceKind) *Registry {
 	fr := *r
 	p := fr.profiles[kind]
-	halves := func(x Pass) bool {
+	fr.SetProfile(kind, p.withoutPasses(func(x Pass) bool {
 		_, ok := x.(Halves)
 		return ok
-	}
-	p.Passes = slices.DeleteFunc(slices.Clone(p.Passes), halves)
-	if p.Narrow != nil {
-		p.Narrow = slices.DeleteFunc(slices.Clone(p.Narrow), halves)
-	}
-	fr.SetProfile(kind, p)
+	}))
 	return &fr
 }
 
 // ForPasses is r for forms over a history read in passes (History.Passes) on
-// device kind: no split, whose merge normalizes the whole history, and no
-// Flash, whose fused normalization leaves no pass maximum, sum or weighted
-// values for the fold. It shares r's cache.
+// device kind: no split, whose merge normalizes the whole history, and the
+// flash form folded (Flash.Folded) -- its pass's maximum, sum and weighted
+// values left in a partial for the fold, which a fused normalization would
+// not leave. It shares r's cache.
 func (r *Registry) ForPasses(kind DeviceKind) *Registry {
 	fr := r.WithoutSplits(kind)
 	p := fr.Profile(kind)
-	flash := func(x Pass) bool {
-		_, ok := x.(Flash)
-		return ok
-	}
-	p.Passes = slices.DeleteFunc(p.Passes, flash)
-	if p.Narrow != nil {
-		p.Narrow = slices.DeleteFunc(p.Narrow, flash)
-	}
-	fr.SetProfile(kind, p)
+	fr.SetProfile(kind, p.eachPass(func(x Pass) Pass {
+		if f, ok := x.(Flash); ok {
+			f.Folded = true
+			return f
+		}
+		return x
+	}))
 	return fr
 }
 
@@ -376,21 +386,13 @@ func (r *Registry) WithoutSplits(kind DeviceKind) *Registry {
 		}
 		return false
 	}
-	whole := func(ps []Pass) []Pass {
-		ps = slices.DeleteFunc(slices.Clone(ps), cut)
-		for i, x := range ps {
-			if f, ok := x.(Flash); ok {
-				f.Split = 1
-				ps[i] = f
-			}
+	fr.SetProfile(kind, p.withoutPasses(cut).eachPass(func(x Pass) Pass {
+		if f, ok := x.(Flash); ok {
+			f.Split = 1
+			return f
 		}
-		return ps
-	}
-	p.Passes = whole(p.Passes)
-	if p.Narrow != nil {
-		p.Narrow = whole(p.Narrow)
-	}
-	fr.SetProfile(kind, p)
+		return x
+	}))
 	return &fr
 }
 
@@ -401,41 +403,62 @@ func (r *Registry) WithoutSplits(kind DeviceKind) *Registry {
 func (r *Registry) WithRemainders(kind DeviceKind) *Registry {
 	fr := *r
 	p := fr.profiles[kind]
-	rest := func(ps []Pass) []Pass {
-		ps = slices.Clone(ps)
-		for i, x := range ps {
-			if f, ok := x.(Flash); ok {
-				f.Remainders = true
-				ps[i] = f
-			}
+	fr.SetProfile(kind, p.eachPass(func(x Pass) Pass {
+		if f, ok := x.(Flash); ok {
+			f.Remainders = true
+			return f
 		}
-		return ps
-	}
-	p.Passes = rest(p.Passes)
-	if p.Narrow != nil {
-		p.Narrow = rest(p.Narrow)
-	}
-	fr.SetProfile(kind, p)
+		return x
+	}))
 	return &fr
 }
 
 // DropSegments has every split on device kind sum its segments but the
 // last (Split.Drop): a gate's violation, never a shipping one.
 func (r *Registry) DropSegments(kind DeviceKind) {
-	p := r.Profile(kind)
-	for i, x := range p.Passes {
+	r.SetProfile(kind, r.Profile(kind).eachPass(func(x Pass) Pass {
 		if s, ok := x.(Split); ok {
 			s.Drop = true
-			p.Passes[i] = s
+			return s
 		}
-	}
-	r.SetProfile(kind, p)
+		return x
+	}))
+}
+
+// SpreadSplits has every workgroup split on device kind narrow its
+// workgroups to at least n threads so the launch holds a workgroup a unit
+// (Split.Spread); 0 leaves them as they are.
+func (r *Registry) SpreadSplits(kind DeviceKind, n int) {
+	r.SetProfile(kind, r.Profile(kind).eachPass(func(x Pass) Pass {
+		if s, ok := x.(Split); ok && s.Group {
+			s.Spread = n
+			return s
+		}
+		return x
+	}))
+}
+
+// KeepJoins has every concatenation made where a head norm alone reads it
+// (concatPieces): a gate's control, the form before the join was elided.
+func (r *Registry) KeepJoins() {
+	r.SetDecomposition(graph.OpConcat, decomposeConcatMade)
+	r.SetDecomposition(graph.OpHeadNorm, decomposeHeadNormMade)
 }
 
 // PoisonWorkgroupMemory has the GPU lowering poison every workgroup array
 // at kernel start: a gate's choice, never a shipping one.
 func (r *Registry) PoisonWorkgroupMemory() {
-	r.SetLowering(DeviceGPU, gpuLowering{Poison: true})
+	l, _ := r.lowerings[DeviceGPU].(gpuLowering)
+	l.Poison = true
+	r.SetLowering(DeviceGPU, l)
+}
+
+// LabelKernels has the GPU lowering name each kernel for the graph values it
+// reads and writes, a profile's instrument: its kernels' code is unchanged.
+func (r *Registry) LabelKernels() {
+	l, _ := r.lowerings[DeviceGPU].(gpuLowering)
+	l.Label = true
+	r.SetLowering(DeviceGPU, l)
 }
 
 // Default is the registry whose profiles are set to main's choices.
@@ -451,11 +474,6 @@ func Default() *Registry {
 
 func (r *Registry) decompose(f Model, part Part, of int, s Step, d Device, sp *exprSplit) ([]Prim, error) {
 	view, rots, base := f, f.Rotaries(), 0
-	if part.Segment == SegmentVision {
-		view, base = f.Segment(), len(textRotaries(f))
-		rots = view.Rotaries()
-	}
-	s = s.stepOf(part.Segment)
 	c := r.context(part.Graph, part.Kind, formats(view, part), rots, s, d)
 	c.RotaryBase, c.Of, c.split = base, of, sp
 	return r.decomposeOps(c, of)

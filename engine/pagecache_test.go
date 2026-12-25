@@ -569,7 +569,7 @@ func TestCacheLocksItsMemory(t *testing.T) {
 	}
 	defer m.Close()
 	f := m.Container
-	nb := int(f.H.NBlocks) + int(f.H.NVisBlocks)
+	nb := int(f.H.NBlocks) + int(f.H.NRunBlocks)
 	var experts uint64
 	for p := nb; p < f.NPages(); p++ {
 		_, n := f.PageBounds(p)
@@ -614,5 +614,48 @@ func TestCacheLocksItsMemory(t *testing.T) {
 	g.Close()
 	if l := pc.Stats().Pools[0].Locked; l != 0 {
 		t.Fatalf("the tier closed and %d bytes of the cache are still page-locked", l)
+	}
+}
+
+// TestAPreloadedPageIsReadOnce: an instance opened through a new auto cache
+// over a model that preloads (the server's open) reads every page from the
+// file once, and the cache evicts nothing while it has room.
+//
+// VIOLATION SIGNATURE. A cache that learns its ceiling only once the
+// instance has joined it holds nothing while the open reads: every page the
+// preload read is evicted, and the instance's first token reads it again
+// (on a card's upload, every page the card does not keep is read again each
+// time a token needs it).
+func TestAPreloadedPageIsReadOnce(t *testing.T) {
+	path := cacheModel(t)
+	m, err := model.Open(path, model.WithPreload(4))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	pc := NewPageCache(sched.Auto())
+	defer pc.Close()
+	st := testInstance(t, m, 64, WithPageCache(pc))
+	if err := st.fr.WaitPreload(); err != nil {
+		t.Fatal(err)
+	}
+	lg, err := st.Prefill(m.Vocab.Encode("The capital of France is", true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if lg, err = st.Forward(Greedy(lg)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := pc.Stats().Counts
+	again := m.Container.ReadAgainBytes()
+	t.Logf("%d page read(s) of %d bytes, %d bytes read again; cache admitted %d, evicted %d",
+		m.Container.PageReads(), m.Container.PagedBytes(), again, c.Admitted, c.Evicted)
+	if m.Container.PageReads() < int64(m.Cfg.NLayer) {
+		t.Fatalf("%d page read(s) for %d blocks: the model was not read through the frames", m.Container.PageReads(), m.Cfg.NLayer)
+	}
+	if again != 0 || c.Evicted != 0 {
+		t.Fatalf("with room in the cache, %d bytes were read a second time and %d page(s) evicted", again, c.Evicted)
 	}
 }

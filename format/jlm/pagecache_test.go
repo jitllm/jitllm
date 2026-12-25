@@ -447,3 +447,83 @@ func TestAPreloadFillsTheInstanceView(t *testing.T) {
 		t.Fatalf("the preload read the file for %d bytes, its pages are %d", c.PagedBytes(), pages)
 	}
 }
+
+// TestASelectionHoldsItsOwnPagesFirst: of a selection of expert pages, those
+// the view holds are pinned first (HoldHeld), which claims nothing from
+// another view and evicts nothing; the claim of the cache's page after them
+// evicts a page outside the selection. A view of two pages holds x and y, y
+// the least recently used, and the selection is the cache's z, then y.
+//
+// VIOLATION SIGNATURE. Pinning in the selection's order with HoldFilled
+// alone: claiming z evicts y, the selection's own page, which is then
+// claimed back.
+func TestASelectionHoldsItsOwnPagesFirst(t *testing.T) {
+	for _, viol := range []bool{false, true} {
+		fx := newCacheFixture(t, jlm.AutoSize, 0)
+		x, y, z := fx.e0, fx.e0+1, fx.e0+2
+		if err := fx.inst.EnsurePage(z); err != nil {
+			t.Fatal(err)
+		}
+		fx.inst.DropPage(z)
+		// The budget covers the always-resident dense region too, so room for
+		// x and y is that region and the two of them (Frames.pageShare); a
+		// budget of the two pages alone leaves the one-frame floor, and x
+		// pages in over y.
+		fx.inst.SetBudget(fx.c.H.DenseLen + fx.c.PageBytes(x) + fx.c.PageBytes(y))
+		for _, p := range []int{y, x} {
+			if err := fx.inst.EnsurePage(p); err != nil {
+				t.Fatal(err)
+			}
+		}
+		switch {
+		case !fx.cv.Retains(z):
+			t.Fatal("the cache does not hold z, which the view dropped")
+		case fx.inst.Retains(z):
+			t.Fatal("the view still holds z after DropPage")
+		case !fx.inst.Retains(x):
+			t.Fatal("the view does not hold x")
+		case !fx.inst.Retains(y):
+			t.Fatal("the view does not hold y")
+		}
+		in0, out0 := fx.inst.Faults()
+		var held []jlm.Lease
+		if viol {
+			for _, p := range []int{z, y} {
+				if l, ok := fx.inst.HoldFilled(p); ok {
+					held = append(held, l)
+				}
+			}
+		} else {
+			if _, ok := fx.inst.HoldHeld(z); ok {
+				t.Fatal("HoldHeld took the cache's page")
+			}
+			if in, out := fx.inst.Faults(); in != in0 || out != out0 {
+				t.Fatalf("HoldHeld of the cache's page faulted %d and evicted %d", in-in0, out-out0)
+			}
+			l, ok := fx.inst.HoldHeld(y)
+			if !ok {
+				t.Fatal("HoldHeld did not pin the view's own page")
+			}
+			held = append(held, l)
+			if l, ok = fx.inst.HoldFilled(z); !ok {
+				t.Fatal("the cache's page is not resident")
+			}
+			held = append(held, l)
+		}
+		in, _ := fx.inst.Faults()
+		lost := !fx.inst.Retains(y) || in-in0 != 1
+		for i := range held {
+			held[i].Release()
+		}
+		switch {
+		case viol && !lost:
+			t.Fatal("VIOLATION: pinning in the selection's order kept y: the gate cannot tell the orders apart")
+		case viol:
+			t.Logf("violation (selection order): claiming z took y, %d faults for one page not held", in-in0)
+		case lost:
+			t.Fatalf("the selection's own page was evicted, or it faulted %d pages for one not held", in-in0)
+		case fx.inst.Retains(x):
+			t.Fatal("claiming z over a full budget evicted nothing")
+		}
+	}
+}

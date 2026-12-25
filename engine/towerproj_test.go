@@ -2,6 +2,7 @@ package engine
 
 import (
 	"encoding/binary"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -51,39 +52,39 @@ func readF32(t *testing.T, path string) []float32 {
 // CPU device over rows, the head's input grid gw x gh.
 func projectorFrom(t *testing.T, s *Instance, from, to int, rows []float32, gw, gh int) []float32 {
 	t.Helper()
-	if err := readyOf(s, model.InputPixels); err != nil {
+	if err := readyOf(s, jlm.ReadsPixels); err != nil {
 		t.Fatal(err)
 	}
-	m, tr := s.m, runOf(s, model.InputPixels)
+	m, tr := s.m, runOf(s, jlm.ReadsPixels)
 	ts := tr.s
-	h := m.Container.Vision().Tower.Head
-	if to == 0 {
-		to = len(h.Ops)
-	}
-	p := jlm.Program{NIn: 1, Out: uint16(to - from)}
-	for _, op := range h.Ops[from:to] {
-		op.In = append([]uint16(nil), op.In...)
-		for i := range op.In {
-			op.In[i] -= uint16(from)
-		}
-		p.Ops = append(p.Ops, op)
-	}
-	E := int(m.Container.Vision().NEmbd)
+	E := int(embdOf(m, jlm.ReadsPixels))
 	n := len(rows) / E
-	b := graph.NewBlock(-1)
-	out, err := graph.LowerProgram(b, m.Container.Vision().Tower, &p, []graph.ValueID{b.In("rows", E)}, n, m.TowerFacts(jlm.DenseBlock))
+	// The head the container STORES, bound to this grid and sliced to the ops
+	// asked for: the graph is the artefact, so a gate that runs part of the
+	// head runs part of that.
+	full, err := graph.DecodeUnverified([]byte(tableOf(m, jlm.ReadsPixels).Head()), -1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b.Out(out)
-	if err := graph.Verify(b.G, m.TowerFacts(jlm.DenseBlock)); err != nil {
+	if err := full.Bind(gw, gh); err != nil {
+		t.Fatal(err)
+	}
+	if to == 0 {
+		to = len(full.Ops)
+	}
+	g, out, err := headSlice(full, from, to, n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &graph.Builder{G: g}
+	if err := graph.Verify(b.G, m.StatementFacts(jlm.DenseBlock)); err != nil {
 		t.Fatal(err)
 	}
 	f, err := ts.towerForm(b.G, n, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := execOf(ts).Bindings().Check(f, -1, &ts.dense.TowerDense); err != nil {
+	if err := execOf(ts).Bindings().Check(f, -1, &ts.dense.RunsDense); err != nil {
 		t.Fatalf("the projector's weights: %v", err)
 	}
 	outRows := b.G.Values[out].Rows
@@ -97,7 +98,7 @@ func projectorFrom(t *testing.T, s *Instance, from, to int, rows []float32, gw, 
 	bd := new(cpudev.Bound)
 	*bd = cpudev.Bound{Li: -1, Own: execOf(ts).Device().Own(f), N: n, Req: tr.req, Pos: tr.posTab,
 		IO: make([]unsafe.Pointer, f.Places)}
-	bd.Weights, _ = execOf(ts).Bindings().Bind(f, -1, &ts.dense.TowerDense)
+	bd.Weights, _ = execOf(ts).Bindings().Bind(f, -1, &ts.dense.RunsDense)
 	bd.IO[0], bd.IO[1] = unsafe.Pointer(&tr.blk[0]), unsafe.Pointer(&got[0])
 	execOf(ts).Runner().Run(bd, f)
 	return got
@@ -134,7 +135,7 @@ func TestProjectorMatchesTransformers(t *testing.T) {
 			defer m.Close()
 			s := testInstance(t, m, 64)
 			defer s.Close()
-			side, E := pixelGraphs(m).Side, int(m.Container.Vision().NEmbd)
+			side, E := pixelGraphs(m).Side, int(embdOf(m, jlm.ReadsPixels))
 			x := projectorRows(side*side, E)
 			run := func(x []float32) []float32 {
 				return projectorFrom(t, s, fam.from, 0, append(make([]float32, fam.lead*E), x...), side, side)
@@ -161,4 +162,62 @@ func TestProjectorMatchesTransformers(t *testing.T) {
 			}
 		})
 	}
+}
+
+// headSlice is ops [from, to) of a bound head as a graph of its own, over one
+// input of rows rows -- the value the first of them reads -- and the value the
+// last of them writes.
+//
+// A slice is not a cut: graph.Cut splits a graph for two DEVICES, by what each
+// side reads, and a gate running the projector alone wants the ops themselves,
+// in their order, with whatever they read from before them handed in.
+func headSlice(g *graph.Graph, from, to, rows int) (*graph.Graph, graph.ValueID, error) {
+	if from < 0 || to > len(g.Ops) || from >= to {
+		return nil, 0, fmt.Errorf("ops [%d, %d) of a head of %d", from, to, len(g.Ops))
+	}
+	// The two sets are kept apart: a value made BEFORE the slice is one it
+	// reads from outside, and one made INSIDE it is its own. Counting both as
+	// made would call every intermediate value an input.
+	before := map[graph.ValueID]bool{}
+	for i := range from {
+		for _, v := range g.Ops[i].Out {
+			before[v] = true
+		}
+	}
+	inside := map[graph.ValueID]bool{}
+	for i := from; i < to; i++ {
+		for _, v := range g.Ops[i].Out {
+			inside[v] = true
+		}
+	}
+	// Everything but the ops is the head's own -- its block index among the
+	// rest, which is what its tensors' formats are looked up under.
+	cp := *g
+	out := &cp
+	out.Values = append([]graph.Value(nil), g.Values...)
+	out.Ops = append([]graph.Op(nil), g.Ops[from:to]...)
+	out.Routed = graph.Region{}
+	// Whatever the slice reads from before it is its one input: the rows the
+	// call hands in. More than one and the slice is not a run of its own.
+	var in graph.ValueID
+	for i := range out.Ops {
+		for _, v := range out.Ops[i].In {
+			if inside[v] || !(before[v] || v == g.In[0]) {
+				continue
+			}
+			if in != 0 && v != in {
+				return nil, 0, fmt.Errorf("ops [%d, %d) read %s and %s from before them",
+					from, to, out.Values[in].Name, out.Values[v].Name)
+			}
+			in = v
+		}
+	}
+	if in == 0 {
+		in = g.In[0]
+	}
+	out.Values[in].Rows = rows
+	out.In = []graph.ValueID{in}
+	last := out.Ops[len(out.Ops)-1].Out[0]
+	out.Out = []graph.ValueID{last}
+	return out, last, nil
 }

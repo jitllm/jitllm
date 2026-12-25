@@ -13,7 +13,7 @@ import (
 // (jlm.Config.WeightsOf), so a pass stores nothing. Every statement of one
 // entry per layer follows its block's layer. A source layer no block runs is
 // refused: its weights would be a page nothing reads.
-func unrollBlocks(cfg *Config, s *jlm.Source) error {
+func unrollBlocks(cfg *Config, s *source) error {
 	order := cfg.Unroll
 	if order == nil {
 		return nil
@@ -22,7 +22,7 @@ func unrollBlocks(cfg *Config, s *jlm.Source) error {
 		return fmt.Errorf("convert: unroll: SwiGLU limits has %d entries for %d layers", n, cfg.NLayer)
 	}
 	limits := cfg.SwiGLULimits
-	if err := UnrollSource(s, order); err != nil {
+	if err := UnrollSource(s.Source, order); err != nil {
 		return err
 	}
 	if len(limits) != 0 {
@@ -33,7 +33,8 @@ func unrollBlocks(cfg *Config, s *jlm.Source) error {
 
 // UnrollSource is unrollBlocks over a source's config and tensors: block i
 // runs source layer order[i].
-func UnrollSource(s *jlm.Source, order []int) error {
+func UnrollSource(from *jlm.Source, order []int) error {
+	s := newSource(from)
 	c := s.Config
 	n := int(c.NLayer)
 	page := make([]int, n)
@@ -92,7 +93,7 @@ func UnrollSource(s *jlm.Source, order []int) error {
 	for i := range s.Tensors {
 		t := &s.Tensors[i]
 		switch {
-		case t.Block < 0 || t.Role.Vision():
+		case t.Block < 0 || t.Owner == jlm.OwnerOther:
 		case int(t.Block) < n:
 			t.Block = int32(page[t.Block])
 		default:

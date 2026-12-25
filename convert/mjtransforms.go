@@ -1112,8 +1112,11 @@ type hfGatherStep struct {
 	do           mjPipe
 	cond, count  *exprNode
 	every, model bool
-	name         string
-	f64          bool
+	// run is the prefix of the run of blocks the sources sit under, empty
+	// for the model's own blocks.
+	run  string
+	name string
+	f64  bool
 }
 
 // mjOperand is one of a gather's inputs: a source by its block-relative name,
@@ -1351,6 +1354,11 @@ func gatherBlocks(env exprEnv, prefix string, steps []hfGatherStep, names []stri
 				name = strings.ReplaceAll(g.name, "{block}", bp)
 			}
 			e := jlm.Tensor{Role: g.role, Block: block, Index: -1, Name: name, Data: v.data}
+			// A gather that names a run builds that run's tensor, whether it
+			// builds one per block or one for the whole run.
+			if g.run != "" {
+				e.Owner = jlm.OwnerOther
+			}
 			if err := mjSetShape(&e, v); err != nil {
 				return err
 			}

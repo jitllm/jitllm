@@ -13,10 +13,10 @@ import (
 // shapes and entries, no bytes.
 type Dense struct {
 	Embd, PosEmbd, Output Tensor
-	TowerDense            Layer
+	RunsDense             Layer
 	// Mats is the model's other dense matrices, by role (Model.DenseMats).
-	Mats      []roleTensor
-	TowerTaps []Layer
+	Mats       []roleTensor
+	TapTensors []Layer
 }
 
 // BindDense makes d an instance's own copy of the model's dense tensors,
@@ -38,14 +38,14 @@ func (m *Model) BindDense(fr *jlm.Frames, d *Dense) error {
 		}
 		bindOne(fr, t)
 	}
-	m.TowerDense.CloneTo(&d.TowerDense)
-	if err := bindPacked(fr, m.Cfg, &d.TowerDense); err != nil {
+	m.RunsDense.CloneTo(&d.RunsDense)
+	if err := bindPacked(fr, m.Cfg, &d.RunsDense); err != nil {
 		return err
 	}
-	d.TowerTaps = make([]Layer, len(m.TowerTaps))
-	for j := range m.TowerTaps {
-		m.TowerTaps[j].CloneTo(&d.TowerTaps[j])
-		if err := bindPacked(fr, m.Cfg, &d.TowerTaps[j]); err != nil {
+	d.TapTensors = make([]Layer, len(m.TapTensors))
+	for j := range m.TapTensors {
+		m.TapTensors[j].CloneTo(&d.TapTensors[j])
+		if err := bindPacked(fr, m.Cfg, &d.TapTensors[j]); err != nil {
 			return err
 		}
 	}

@@ -187,21 +187,21 @@ func GeometrySquare(g *jlm.PictureGeometry, w, h, i int) (Square, int, error) {
 // squares. Its scratch is reused from one picture to the next, so a warm
 // encode allocates nothing; one goroutine uses it at a time.
 type PictureSquares struct {
-	tg *TowerGraphs
+	tg *RunGraphs
 	e  geometry
 	n  int
 }
 
 // Of binds a w x h picture under tg's geometry and is how many squares it
 // becomes.
-func (ps *PictureSquares) Of(tg *TowerGraphs, w, h int) (int, error) {
+func (ps *PictureSquares) Of(tg *RunGraphs, w, h int) (int, error) {
 	return ps.of(tg, tg.Geometry, w, h)
 }
 
 // FrameOf binds a video's w x h frame read as a picture
 // (jlm.Video.AsPictures): under the frames' own geometry where the video
 // states one, the picture's where not.
-func (ps *PictureSquares) FrameOf(tg *TowerGraphs, w, h int) (int, error) {
+func (ps *PictureSquares) FrameOf(tg *RunGraphs, w, h int) (int, error) {
 	g := tg.Geometry
 	if tg.Video != nil && tg.Video.Frames != nil {
 		g = tg.Video.Frames
@@ -209,7 +209,7 @@ func (ps *PictureSquares) FrameOf(tg *TowerGraphs, w, h int) (int, error) {
 	return ps.of(tg, g, w, h)
 }
 
-func (ps *PictureSquares) of(tg *TowerGraphs, g *jlm.PictureGeometry, w, h int) (int, error) {
+func (ps *PictureSquares) of(tg *RunGraphs, g *jlm.PictureGeometry, w, h int) (int, error) {
 	ps.tg, ps.e.g, ps.n = tg, g, 0
 	if g == nil {
 		return 0, fmt.Errorf("model: the tower states no picture geometry")

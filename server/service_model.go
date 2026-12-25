@@ -83,7 +83,7 @@ func probeContainer(path string) details {
 			}
 		}
 		d.ctx = int32(c.NCtx)
-		d.caps = modelCapabilities(chat, h.VisionBlocks() > 0, c.Flags.Pooling() != jlm.PoolNone, c.Flags.Has(jlm.FlagNonCausal), thinking, effort)
+		d.caps = modelCapabilities(chat, h.RunBlocks() > 0, c.Flags.Pooling() != jlm.PoolNone, c.Flags.Has(jlm.FlagNonCausal), thinking, effort)
 		d.embd, d.blocks, d.vocab, d.generation = int(c.NEmbd), int(c.NLayer), int(c.NVocab), c.Generation
 	}
 	if v := h.Vocab(); v != nil {

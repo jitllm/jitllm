@@ -185,7 +185,7 @@ func (h *cardHits) ran(missed, onCard bool) {
 func (g *devTier) cardBlock(l *layer, li int, bs *blockScratch) bool {
 	st := l.stream
 	h := &g.hits
-	return st != nil && st.cached() && len(l.rowTabs) == 0 && l.cut == 0 && bs != nil && bs.rows == 1 && g.rag == nil &&
+	return st != nil && st.cached() && (st.calm() || g.CardHits > 0 || g.cardForce > 0) && len(l.rowTabs) == 0 && l.cut == 0 && bs != nil && bs.rows == 1 && g.rag == nil &&
 		!bs.inPasses(l) && g.kb.pageFault != PageFaultStale && li < len(h.tabV) &&
 		4*st.nExpert <= h.tabN && 4*len(st.sel) <= h.selN && 4*bs.p.ResidW() <= h.xN && g.rowCopyFormed(bs.p.ResidW(), 1)
 }
@@ -362,6 +362,7 @@ func (g *devTier) cardCheck(s backend.Session, segs []submitArgs, sid uint64) er
 					break
 				}
 			}
+			st.noteMiss(h.miss >= 0)
 			if h.miss >= 0 {
 				break
 			}

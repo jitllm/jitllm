@@ -1,6 +1,8 @@
 {
-  "describe": {"ErgoForCausalLM": "Ergo, its experts MXFP4 as published (safetensors only)"},
+  "describe": {"ErgoForCausalLM": "Ergo, its experts MXFP4 as published"},
   "classes": ["ErgoForCausalLM"],
+  "symmetry": {"gguf": {"owed": {"names": ["ergo"],
+    "needs": "the architecture's keys read from a GGUF header rather than mapped from config.json, and a cross-format comparison of one checkpoint converted both ways"}}},
   "container": {
     "ergo": {
       "flags": {"qk_norm": "true", "no_pe_global": "true"},

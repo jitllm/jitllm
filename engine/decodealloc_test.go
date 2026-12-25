@@ -140,12 +140,14 @@ func TestDecodeDoesNotAllocateAcrossTheCPU(t *testing.T) {
 // collector are part of the token and no kernel counter sees them.
 func TestDecodeDoesNotAllocate(t *testing.T) {
 	// A dense model, a mixture, and a hybrid -- whose linear blocks keep a
-	// recurrent state per session in the device's pools. JITLLM_ALLOC_MODELS
-	// adds more: a step's arms need every block on the card, so a model only a
-	// large card holds (a latent-attention mixture, gpt-oss's biased banks) is
-	// covered only where one is named.
+	// recurrent state per session in the device's pools -- and the mixture
+	// whose banks are of several formats (mixedSpaceModel), whose narrow
+	// selection makes a split step's group count vary token to token.
+	// JITLLM_ALLOC_MODELS adds more: a step's arms need every block on the
+	// card, so a model only a large card holds (a latent-attention mixture,
+	// gpt-oss's biased banks) is covered only where one is named.
 	names := []string{"Llama-3.2-1B-Instruct-Q4_K_M.gguf", "olmoe-1b-7b-0924-instruct-Q4_K_M.gguf",
-		"qwen35/Qwen3.5-0.8B-Q4_K_M.gguf", "synth-glm4moe.gguf",
+		mixedSpaceModel, "qwen35/Qwen3.5-0.8B-Q4_K_M.gguf", "synth-glm4moe.gguf",
 		"synth-qwen2moe.gguf", "synth-ernie45moe.gguf", "synth-hunyuanmoe.gguf", "synth-minimaxm2.gguf",
 		"hunyuan/tencent_Hunyuan-0.5B-Instruct-Q4_K_M.gguf", "Qwen3-0.6B-IQ4_XS.gguf"}
 	// Every principle fixture (paging_test.go): one graph per architecture

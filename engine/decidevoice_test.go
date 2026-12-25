@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/model"
 )
 
@@ -57,7 +58,7 @@ func TestD1OmniDecidesOverItsVoice(t *testing.T) {
 		if inRows(sp) != g.Prefix {
 			t.Fatalf("%s: the clip takes %d rows, the reference's %d", g.ID, inRows(sp), g.Prefix)
 		}
-		ids, marks, err := markedPrompt(d.mp, d.encodePlain, state, &qs[i], in.MaxSeq()-inRows(sp), inputCounts{model.InputPCM: 1})
+		ids, marks, err := markedPrompt(d.mp, d.encodePlain, state, &qs[i], in.MaxSeq()-inRows(sp), inputCounts{jlm.ReadsSamples: 1})
 		if err != nil {
 			t.Fatal(err)
 		}

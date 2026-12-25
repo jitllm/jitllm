@@ -107,20 +107,14 @@ func (r *rbuf) count(minPer int) int {
 
 // --- Config -------------------------------------------------------------
 
-func encodeConfig(c *Config) []byte { return encodeConfigAt(c, Version) }
-
 // encodeConfigAt encodes c as a version v container's record: a migration
 // writes the version after the one it read (migrate.go). Write refuses a
 // config that version cannot state (writeAt).
-func encodeConfigAt(c *Config, v uint32) []byte {
+func encodeConfig(c *Config) []byte {
 	w := &wbuf{}
-	// From v31 the record names no architecture; the slot stays, zero, so
-	// nothing after it moves.
-	if v >= 31 {
-		w.u16(0)
-	} else {
-		w.u16(c.legacy)
-	}
+	// The record names no architecture; the slot stays, zero, so nothing
+	// after it moves.
+	w.u16(0)
 	for _, v := range []uint32{c.NLayer, c.NEmbd, c.NHead, c.NKVHead, c.HeadDim, c.NRot,
 		c.NFFN, c.NVocab, c.NCtx, c.NExpert, c.NExpertUsed, c.NFFNExp, c.SWAWindow, c.SWAPeriod} {
 		w.u32(v)
@@ -158,15 +152,6 @@ func encodeConfigAt(c *Config, v uint32) []byte {
 	w.f32(c.ExpertScale)
 	w.u32(c.NExpertGroup)
 	w.u32(c.NExpertGroupUsed)
-	// v28 to v32: the count of prediction blocks after the trunk, which v33
-	// reads from the graph statement instead.
-	if v >= 28 && v < 33 {
-		n := c.legacyPredict
-		if n == 0 {
-			n = c.PredictionBlocks()
-		}
-		w.u32(n)
-	}
 	// The optional tails, each written when a field of it or of a later one
 	// is set, costing no version bump: the record is length-delimited
 	// (CfgLen), so an older reader stops before a tail it does not know, and
@@ -244,7 +229,8 @@ func encodeConfigAt(c *Config, v uint32) []byte {
 	// The thirty-sixth, the instruction a text is embedded in, implies the
 	// first thirty-five, a pool of every row standing for none; an older
 	// reader drops it and embeds the bare text.
-	wrap := c.EmbedWrap != [2]string{}
+	runs := len(c.Runs) != 0
+	wrap := runs || c.EmbedWrap != [2]string{}
 	poolFrom := wrap || c.PoolFrom != 0
 	tokenLabels := poolFrom || len(c.TokenLabels) != 0
 	windows := tokenLabels || len(c.Windows) != 0
@@ -489,19 +475,19 @@ func encodeConfigAt(c *Config, v uint32) []byte {
 		w.str(c.EmbedWrap[0])
 		w.str(c.EmbedWrap[1])
 	}
+	if runs {
+		encodeBlockRuns(w, c.Runs)
+	}
 	return w.b
 }
 
-func decodeConfig(b []byte) (*Config, error) { return decodeConfigAt(b, Version) }
-
-// decodeConfigAt decodes the config record of a version v container: a
-// migration reads an older one (migrate.go).
-func decodeConfigAt(b []byte, v uint32) (*Config, error) {
+// decodeConfig decodes a container's config record. There is one shape it
+// can be: nothing below Version is read (migrate.go).
+func decodeConfig(b []byte) (*Config, error) {
 	r := &rbuf{b: b}
 	c := &Config{}
-	if a := r.u16(); v < 31 {
-		c.legacy = a
-	}
+	// The architecture slot, zero since v31 and read by nothing.
+	r.u16()
 	for _, p := range []*uint32{&c.NLayer, &c.NEmbd, &c.NHead, &c.NKVHead, &c.HeadDim, &c.NRot,
 		&c.NFFN, &c.NVocab, &c.NCtx, &c.NExpert, &c.NExpertUsed, &c.NFFNExp, &c.SWAWindow, &c.SWAPeriod} {
 		*p = r.u32()
@@ -538,11 +524,6 @@ func decodeConfigAt(b []byte, v uint32) (*Config, error) {
 	c.ExpertScale = r.f32()
 	c.NExpertGroup = r.u32()
 	c.NExpertGroupUsed = r.u32()
-	// v28 to v32 carried the prediction blocks' count, which v33 reads from
-	// the graph statement.
-	if v >= 28 && v < 33 {
-		c.legacyPredict = r.u32()
-	}
 	// The optional tails; see encodeConfig. Absent means all zero.
 	if r.err == nil && len(r.b) > 0 {
 		c.MoEStep = r.u32()
@@ -745,6 +726,9 @@ func decodeConfigAt(b []byte, v uint32) (*Config, error) {
 	if r.err == nil && len(r.b) > 0 {
 		c.EmbedWrap = [2]string{r.str(), r.str()}
 	}
+	if r.err == nil && len(r.b) > 0 {
+		c.Runs = decodeBlockRuns(r)
+	}
 	if r.err != nil {
 		return nil, r.err
 	}
@@ -882,7 +866,43 @@ func decodeConfigAt(b []byte, v uint32) (*Config, error) {
 	if c.Flags.Has(FlagSWAChunked) && c.SWAWindow == 0 {
 		return nil, fmt.Errorf("jlm: chunked attention with no chunk size")
 	}
+	if err := runsValid(c.Runs); err != nil {
+		return nil, err
+	}
 	return c, nil
+}
+
+// runsValid refuses a run whose statement does not describe the blocks the
+// container holds for it. A run states its extent and its statement states
+// what runs over it, and the two are written by different stages of a
+// conversion: a statement chaining a number of blocks other than the run's
+// would run a block the container has no page for, or leave one unrun.
+//
+// Only a chaining statement is held to this. A run whose blocks are selected
+// per block (BlockRun.Graphs) chains nothing and states no chain.
+func runsValid(rs []BlockRun) error {
+	for i := range rs {
+		// What its blocks are built from is the run's own, so it is held
+		// whether or not the run carries a statement.
+		if err := rs[i].blocksValid(); err != nil {
+			return err
+		}
+		t := rs[i].Stated
+		if t == nil {
+			continue
+		}
+		// The statement is checked where it is read, so a container stating
+		// something this build cannot run is refused at Open rather than at
+		// the block that trips over it.
+		if err := t.Valid(); err != nil {
+			return fmt.Errorf("the run of %d blocks at %d: %w", rs[i].Blocks, rs[i].First, err)
+		}
+		if len(t.Chain) != 0 && uint32(len(t.Chain)) != rs[i].Blocks {
+			return fmt.Errorf("jlm: the run of %d blocks at %d states a chain of %d",
+				rs[i].Blocks, rs[i].First, len(t.Chain))
+		}
+	}
+	return nil
 }
 
 func bitsSet(f Flags) int {
@@ -891,188 +911,6 @@ func bitsSet(f Flags) int {
 		n++
 	}
 	return n
-}
-
-// --- Vision -------------------------------------------------------------
-
-func encodeVision(v *Vision) []byte {
-	if v == nil {
-		return nil
-	}
-	w := &wbuf{}
-	for _, x := range []uint32{v.NLayer, v.NEmbd, v.NHead, v.NFFN, v.ImageSize, v.PatchSize,
-		v.ProjDim, v.Scale} {
-		w.u32(x)
-	}
-	w.f32(v.Eps)
-	w.u16(v.Projector.Code)
-	for i := 0; i < 3; i++ {
-		w.f32(v.Mean[i])
-	}
-	for i := 0; i < 3; i++ {
-		w.f32(v.Std[i])
-	}
-	w.u32(uint32(v.Flags))
-	// The optional tail: a tiling preprocessor's crop count bounds, then the
-	// window attention, each written only when it or a field after it is set,
-	// so every earlier tower's section is byte-identical. The pixel bounds of
-	// a tower read at its own size come third, and a tiler's tile size and
-	// tolerance fourth.
-	label := v.Projector.Name != "" || v.Audio != nil && v.Audio.Projector.Name != ""
-	tile := v.TileSize != 0 || v.Tolerance != 0 || v.Audio != nil || v.Tower != nil || v.Motion != nil || label
-	pix := v.MinPixels != 0 || v.MaxPixels != 0 || tile
-	if v.MinTiles != 0 || v.MaxTiles != 0 || v.WinPattern != 0 || v.WinSize != 0 || pix {
-		w.u32(v.MinTiles)
-		w.u32(v.MaxTiles)
-	}
-	if v.WinPattern != 0 || v.WinSize != 0 || pix {
-		w.u32(v.WinPattern)
-		w.u32(v.WinSize)
-	}
-	if pix {
-		w.u32(v.MinPixels)
-		w.u32(v.MaxPixels)
-	}
-	if tile {
-		w.u32(v.TileSize)
-		w.f32(v.Tolerance)
-	}
-	switch {
-	case v.Audio != nil:
-		encodeAudio(w, v.Audio)
-	case v.Tower != nil || v.Motion != nil || label:
-		encodeAudio(w, &Audio{})
-	}
-	// The motion denoiser before the vision tower's record, opened by its
-	// tag: a container with no motion is the bytes it was.
-	if v.Motion != nil {
-		encodeMotion(w, v.Motion)
-	}
-	if v.Tower != nil {
-		encodeTower(w, v.Tower)
-	}
-	// The audio tower after the vision tower's record, which a reader takes
-	// whole: a container with no audio tower is the bytes it was.
-	if a := v.Audio; a != nil && a.Tower != nil && v.Tower != nil {
-		w.u32(a.MaxSamples)
-		encodeTower(w, a.Tower)
-	}
-	// The video record last, after the audio tower's where there is one: a
-	// container with no video is the bytes it was.
-	if v.Tower != nil && v.Tower.Video != nil {
-		encodeVideo(w, v.Tower.Video)
-	}
-	// The picture's geometry after it, each record opened by its own tag.
-	if v.Tower != nil && v.Tower.Geometry != nil {
-		encodeGeometry(w, v.Tower.Geometry)
-		if v.Tower.Video != nil && v.Tower.Video.Frames != nil {
-			encodeGeometry(w, v.Tower.Video.Frames)
-		}
-	}
-	// The projectors' labels last, opened by their tag: a container written
-	// before them carries only the codes.
-	if label {
-		w.u32(labelTag)
-		w.str(v.Projector.Name)
-		name := ""
-		if v.Audio != nil {
-			name = v.Audio.Projector.Name
-		}
-		w.str(name)
-	}
-	return w.b
-}
-
-// labelTag opens the projectors' labels in the vision section's tail.
-const labelTag = 0x7fc00004
-
-func decodeVision(b []byte) (*Vision, error) {
-	if len(b) == 0 {
-		return nil, nil
-	}
-	r := &rbuf{b: b}
-	v := &Vision{}
-	for _, p := range []*uint32{&v.NLayer, &v.NEmbd, &v.NHead, &v.NFFN, &v.ImageSize, &v.PatchSize,
-		&v.ProjDim, &v.Scale} {
-		*p = r.u32()
-	}
-	v.Eps = r.f32()
-	v.Projector = Projector{Code: r.u16()}
-	for i := 0; i < 3; i++ {
-		v.Mean[i] = r.f32()
-	}
-	for i := 0; i < 3; i++ {
-		v.Std[i] = r.f32()
-	}
-	v.Flags = Flags(r.u32())
-	// The optional tail; absent is a tower that takes one square and has no
-	// windows.
-	if r.err == nil && len(r.b) > 0 {
-		v.MinTiles, v.MaxTiles = r.u32(), r.u32()
-	}
-	if r.err == nil && len(r.b) > 0 {
-		v.WinPattern, v.WinSize = r.u32(), r.u32()
-	}
-	if r.err == nil && len(r.b) > 0 {
-		v.MinPixels, v.MaxPixels = r.u32(), r.u32()
-	}
-	if r.err == nil && len(r.b) > 0 {
-		v.TileSize, v.Tolerance = r.u32(), r.f32()
-	}
-	if r.err == nil && len(r.b) > 0 {
-		if v.Audio = decodeAudio(r); v.Audio.NLayer == 0 {
-			v.Audio = nil
-		}
-	}
-	if r.err == nil && len(r.b) > 0 && tailTag(r) == motionTag {
-		v.Motion = decodeMotion(r)
-	}
-	more := func() bool { return r.err == nil && len(r.b) > 0 && tailTag(r) != labelTag }
-	if more() {
-		v.Tower = decodeTower(r)
-	}
-	if more() && v.Audio != nil {
-		v.Audio.MaxSamples = r.u32()
-		v.Audio.Tower = decodeTower(r)
-	}
-	if more() && v.Tower != nil && tailTag(r) != geometryTag {
-		v.Tower.Video = decodeVideo(r)
-	}
-	if more() && v.Tower != nil {
-		v.Tower.Geometry = decodeGeometry(r)
-	}
-	if more() && v.Tower != nil && v.Tower.Video != nil {
-		v.Tower.Video.Frames = decodeGeometry(r)
-	}
-	if r.err == nil && len(r.b) > 0 && tailTag(r) == labelTag {
-		r.u32()
-		v.Projector.Name = r.str()
-		if name := r.str(); v.Audio != nil {
-			v.Audio.Projector.Name = name
-		}
-	}
-	if r.err == nil && len(r.b) > 0 {
-		r.err = fmt.Errorf("jlm: %d bytes after the vision section's last record", len(r.b))
-	}
-	if r.err != nil {
-		return nil, r.err
-	}
-	if v.Tower != nil {
-		if err := v.Tower.Valid(); err != nil {
-			return nil, err
-		}
-	}
-	if v.Audio != nil && v.Audio.Tower != nil {
-		if err := v.Audio.Tower.Valid(); err != nil {
-			return nil, fmt.Errorf("jlm: the audio tower: %w", err)
-		}
-	}
-	if v.Motion != nil {
-		if err := v.Motion.Valid(); err != nil {
-			return nil, err
-		}
-	}
-	return v, nil
 }
 
 // --- Vocab --------------------------------------------------------------
@@ -1142,7 +980,8 @@ func encodeVocab(v *Vocab) []byte {
 	// later one follows), so every vocabulary without one writes the bytes it
 	// wrote before. First one flag per op, then the stop ids.
 	tools := len(v.Tools.Calls) > 0
-	patterns := false
+	norms := len(v.Norm) > 0
+	patterns := norms // a later tail forces the ones before it
 	for _, op := range v.Pre {
 		patterns = patterns || op.Kind == PrePattern
 	}
@@ -1179,6 +1018,18 @@ func encodeVocab(v *Vocab) []byte {
 		for _, op := range v.Pre {
 			w.str(op.Pattern)
 			w.bool(op.Invert)
+		}
+	}
+	// Then the normalizer's stages, written only when the vocabulary states
+	// any: one kind, its two sides and its two strings apiece.
+	if norms {
+		w.u32(uint32(len(v.Norm)))
+		for _, op := range v.Norm {
+			w.u8(uint8(op.Kind))
+			w.bool(op.Left)
+			w.bool(op.Right)
+			w.str(op.Pattern)
+			w.str(op.Content)
 		}
 	}
 	return w.b
@@ -1293,9 +1144,38 @@ func decodeVocab(b []byte) (*Vocab, error) {
 			}
 		}
 	}
+	if r.err == nil && len(r.b) > 0 {
+		if n := r.count(11); n > 0 {
+			v.Norm = make([]NormOp, n)
+			for i := range v.Norm {
+				op := &v.Norm[i]
+				op.Kind = NormOpKind(r.u8())
+				op.Left, op.Right = r.bool(), r.bool()
+				op.Pattern, op.Content = r.str(), r.str()
+			}
+		}
+	}
 	for _, op := range v.Pre {
 		if op.Kind == PrePattern && op.Pattern == "" && r.err == nil {
 			return nil, fmt.Errorf("jlm: a pattern stage with no pattern")
+		}
+	}
+	for _, op := range v.Norm {
+		if r.err != nil {
+			break
+		}
+		switch op.Kind {
+		case NormReplace:
+			if op.Pattern == "" {
+				return nil, fmt.Errorf("jlm: a Replace normalizer with no pattern")
+			}
+		case NormPrepend:
+			if op.Content == "" {
+				return nil, fmt.Errorf("jlm: a Prepend normalizer with nothing to prepend")
+			}
+		case NormNFC, NormNFD, NormLowercase, NormStrip, NormStripAccents:
+		default:
+			return nil, fmt.Errorf("jlm: normalizer stage kind %d, which this build does not read", op.Kind)
 		}
 	}
 	if r.err != nil {

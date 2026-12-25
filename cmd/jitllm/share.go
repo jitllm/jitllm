@@ -75,7 +75,10 @@ func shareCmd(args []string) error {
 	if err != nil {
 		return err
 	}
-	d, closeDev, name, err := openDevices(*dev, sched.Mem{}, 0, 0, 0)
+	// Each model's sessions decode as one ragged step across them
+	// (engine.NewBatcher below), so the device is told the width of step to
+	// expect, as batchCmd and the server's step loop tell it.
+	d, closeDev, name, err := openDevices(*dev, sched.Mem{}, 0, 0, engine.MaxStepRows)
 	if err != nil {
 		return err
 	}
@@ -128,7 +131,7 @@ func shareCmd(args []string) error {
 		for _, a := range order {
 			var tn *engine.Turns
 			if arms[a] >= 0 {
-				tn = engine.NewTurns(card, arms[a], engine.WithTurnDeadlines(*ttft, *tbt), engine.WithTurnLead(*lead),
+				tn = engine.NewTurns([]string{card}, arms[a], engine.WithTurnDeadlines(*ttft, *tbt), engine.WithTurnLead(*lead),
 					engine.WithTurnPrefetch(!cold[a]))
 			}
 			got, err := shareRun(served, card, tn, trace, *width, maxSeq, *ttft, *tbt)

@@ -29,15 +29,25 @@ func wideArgs(t testing.TB, n, width int) *ir.Kernel {
 	return mustBuild(t, b)
 }
 
-// TestAKernelBindsAsManyBuffersAsTheDeviceTakes launches a kernel of 201
-// buffers on every device, on the legacy stream, in a session and on a queue:
+// TestAKernelBindsAsManyBuffersAsTheDeviceTakes launches a kernel of as many
+// buffers as the device states (backend.Bindings, 201 where it states no
+// limit) on every device, on the legacy stream, in a session and on a queue:
 // a kernel's parameter list is bound by the device's toolchain (CUDA's 4 KB of
 // parameters, 512 pointers), not by an array of this code's. Every input j is
-// j+1 everywhere, so every output word is 200*201/2 exactly, and the output
+// j+1 everywhere, so every output word is n*(n+1)/2 exactly, and the output
 // starts poisoned. On a tree whose argument arrays held 64 the launch was
 // refused ("kernel arguments is too many").
+//
+// A device that states a limit is held to it in both directions: the kernel
+// at the limit runs, and one buffer past it is refused by the toolchain. A
+// stated limit no compiler enforces would let the composer fuse past what the
+// device takes; one smaller than the compiler's would cut a fusion for
+// nothing. Metal's 31 is the whole buffer argument table (Metal feature set
+// tables, "maximum number of entries in the buffer argument table, per
+// graphics or kernel function"), and its compiler says the same:
+// "'buffer' attribute parameter is out of bounds: must be between 0 and 30".
 func TestAKernelBindsAsManyBuffersAsTheDeviceTakes(t *testing.T) {
-	const n, width = 200, 32
+	const width = 32
 	gpuLock(t)
 	devs := backend.OpenForTest()
 	if len(devs) == 0 {
@@ -47,11 +57,25 @@ func TestAKernelBindsAsManyBuffersAsTheDeviceTakes(t *testing.T) {
 	for _, d := range devs {
 		defer d.Close()
 		t.Run(d.API(), func(t *testing.T) {
+			// The buffers the device takes, the output among them.
+			n := 200
+			stated := backend.Bindings(d)
+			if stated > 0 {
+				n = stated - 1
+			}
 			k, err := d.Compile(wideArgs(t, n, width))
 			if err != nil {
-				t.Fatalf("compile: %v", err)
+				t.Fatalf("compile of %d buffers (the device states %d): %v", n+1, stated, err)
 			}
 			defer k.Close()
+			if stated > 0 {
+				if over, err := d.Compile(wideArgs(t, n+1, width)); err == nil {
+					over.Close()
+					t.Errorf("%d buffers compiled where the device states %d: the stated limit is below what the toolchain takes", n+2, stated)
+				} else {
+					t.Logf("%d buffers, and %d refused: %v", n+1, n+2, err)
+				}
+			}
 			bufs := make([]backend.Buf, n+1)
 			raw := make([]byte, 4*width)
 			for j := range bufs {
@@ -72,14 +96,15 @@ func TestAKernelBindsAsManyBuffersAsTheDeviceTakes(t *testing.T) {
 				}
 				bufs[j] = b
 			}
+			sum := float32(n * (n + 1) / 2)
 			check := func(how string) {
 				t.Helper()
 				if err := bufs[n].Read(raw); err != nil {
 					t.Fatal(err)
 				}
 				for i := 0; i < width; i++ {
-					if got := math.Float32frombits(binary.LittleEndian.Uint32(raw[4*i:])); got != n*(n+1)/2 {
-						t.Fatalf("%s: word %d is %v, want %d", how, i, got, n*(n+1)/2)
+					if got := math.Float32frombits(binary.LittleEndian.Uint32(raw[4*i:])); got != sum {
+						t.Fatalf("%s: word %d is %v, want %v", how, i, got, sum)
 					}
 				}
 				poison := make([]byte, len(raw))

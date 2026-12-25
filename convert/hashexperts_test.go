@@ -36,17 +36,17 @@ func TestAnI32TensorIsItsValuesAsF32(t *testing.T) {
 // refused.
 func TestHashExpertsFitTheirBanks(t *testing.T) {
 	c := &Config{Config: &jlm.Config{NExpertUsed: 2, NVocab: 3, NExpert: 4}}
-	table := func(ids []float32, k, n uint64) *jlm.Source {
+	table := func(ids []float32, k, n uint64) *source {
 		e := jlm.Tensor{Role: jlm.RoleHashExperts, Block: 0, Index: -1, Name: "blk.0.ffn_gate_tid2eid.weight"}
 		setF32Dims(&e, ids, k, n)
-		return &jlm.Source{Tensors: []jlm.Tensor{e}}
+		return newSource(&jlm.Source{Tensors: []jlm.Tensor{e}})
 	}
 	if err := hashExpertsFit(c, table([]float32{0, 1, 2, 3, 3, 0}, 2, 3)); err != nil {
 		t.Fatalf("a table that fits was refused: %v", err)
 	}
 	for _, bad := range []struct {
 		what string
-		s    *jlm.Source
+		s    *source
 	}{
 		{"an id past the experts", table([]float32{0, 1, 2, 4, 3, 0}, 2, 3)},
 		{"an id twice for a token", table([]float32{0, 1, 2, 2, 3, 0}, 2, 3)},

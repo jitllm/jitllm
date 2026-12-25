@@ -753,7 +753,12 @@ func (g *devTier) growKVLayerBy(kp *kvPool, l *kvLayerPool, want int, ahead, exa
 		}
 		return nil
 	}
-	return fmt.Errorf("%w: a layer's %d more page(s) need %d bytes: %v", ErrKVCapacity, want-l.n, pb*uint64(want-l.n), last)
+	held := "no page space"
+	if sp := g.space; sp != nil {
+		held = fmt.Sprintf("a page space of %d slot(s), %d bytes, still held (%d shrink(s), %d drop(s) so far)",
+			sp.slots(), sp.bytes(), g.SpaceShrinks, g.CachesDropped)
+	}
+	return fmt.Errorf("%w: a layer's %d more page(s) need %d bytes, %s: %v", ErrKVCapacity, want-l.n, pb*uint64(want-l.n), held, last)
 }
 
 // shareOf is the most pages up to grow that layer l takes where it needs

@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jitllm/jitllm/composer/ir"
@@ -34,6 +35,27 @@ type formCache struct {
 	// passes side by side.
 	tmu  sync.Mutex
 	took map[string]time.Duration
+	// fanned is the passes that walked their kernels side by side
+	// (eachKernelPar).
+	fanned atomic.Int64
+}
+
+// ranCount is the count a pass walking its kernels side by side adds to; nil
+// for a registry with no cache.
+func (c *formCache) fannedCount() *atomic.Int64 {
+	if c == nil {
+		return nil
+	}
+	return &c.fanned
+}
+
+// ParallelPasses is how many times a pass walked its kernels side by side
+// over every form r and its copies made: none where r is Serial.
+func (r *Registry) ParallelPasses() int64 {
+	if r.cache == nil {
+		return 0
+	}
+	return r.cache.fanned.Load()
 }
 
 // clock adds d to what the step named took; a registry with no cache

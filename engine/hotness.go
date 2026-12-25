@@ -24,6 +24,11 @@ type Hotness struct {
 	tokens   int
 	nExpert  int
 	overflow bool
+	// seeded is how many experts a saved profile gave a count to at the
+	// instance's creation (seedHotness).
+	seeded int
+	// saveErr is what the save at Close met, nil for none.
+	saveErr error
 	// fr is the frames whose page cache the counts feed as heat, first
 	// each block's first expert page (-1 for none), seen the counts as
 	// last fed and since the tokens since (feedHeat).
@@ -75,6 +80,7 @@ func (s *Instance) initHotness() {
 		}
 	}
 	s.lease.hot = s.hot
+	s.seedHotness()
 }
 
 // count records one layer's selection. sel holds global expert ids.

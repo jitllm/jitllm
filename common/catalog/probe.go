@@ -32,10 +32,11 @@ func ReadVersion(path string) (uint32, error) {
 	return binary.LittleEndian.Uint32(b[8:12]), nil
 }
 
-// HasTower reports whether the container at path carries a vision tower,
-// for a stale container too, which jlm.Open refuses: it is jlm.HasTower.
-// One-click reconvert uses it so a vision model does not come back text-only.
-func HasTower(path string) (tower, known bool, err error) { return jlm.HasTower(path) }
+// HasStatedRun reports whether the container at path carries a run beside the
+// trunk, for a stale container too, which jlm.Open refuses: it is
+// jlm.HasStatedRun. One-click reconvert uses it so a model that reads more
+// than tokens does not come back text-only.
+func HasStatedRun(path string) (runs, known bool, err error) { return jlm.HasStatedRun(path) }
 
 // Probe fills a container entry's description.
 //
@@ -72,7 +73,7 @@ func Probe(e *Entry) {
 
 	h := f.H
 	e.PageSize, e.NBlocks = h.PageSize, h.NBlocks
-	e.VisPageSize, e.VisionBlocks = h.VisPageSize, h.NVisBlocks
+	e.RunPageSize, e.VisionBlocks = h.RunPageSize, h.NRunBlocks
 	e.DenseBytes = h.DenseLen
 	e.ChunkBytes = f.ChunkBytes()
 	e.StreamGroups = uint32(f.StreamGroups())
@@ -82,7 +83,7 @@ func Probe(e *Entry) {
 		e.NLayer, e.NEmbd, e.NCtx, e.NVocab = c.NLayer, c.NEmbd, c.NCtx, c.NVocab
 		e.NExpert, e.NExpertUsed = c.NExpert, c.NExpertUsed
 	}
-	e.HasVision = f.Vision() != nil
+	e.HasVision = f.StatesAPicture()
 	if e.Quant == "" {
 		e.Quant = QuantFromTensors(f.Entries())
 	}

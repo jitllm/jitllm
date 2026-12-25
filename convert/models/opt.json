@@ -1,6 +1,7 @@
 {
   "describe": {"OPTForCausalLM": "OPT 125M to 66B with pre-norm blocks (safetensors only)"},
   "classes": ["OPTForCausalLM"],
+  "symmetry": {"gguf": {"unpublished": "no converter writes the OPT architecture: it is in no GGUF writer's architecture list, and the format's readers have no OPT graph, so every OPT release is safetensors or the original Metaseq checkpoints"}},
   "container": {
     "opt": {"flags": {"layer_norm": "true", "no_pos_enc": "true"},
             "norm_eps": "src['attention.layer_norm_epsilon'] | default(1e-5)",

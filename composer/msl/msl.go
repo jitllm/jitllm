@@ -15,13 +15,22 @@ import (
 	"github.com/jitllm/jitllm/composer/ir"
 )
 
-// preamble is prepended to every kernel.
+// header is prepended to every kernel: the standard library every form reads
+// its types and functions from.
+const header = `#include <metal_stdlib>
+using namespace metal;
+`
+
+// The packed int8 dots, one per shape ir.OpDot4 lowers to (dotName). Each is
+// emitted only where a kernel's ops call it, as the matrix header is: four
+// definitions on every kernel is an extra header the device compiles for a
+// form with no byte dot in it.
 //
-// Its int8 dots are done in float. Apple's ALU is fp32-centric: a 32-bit
-// integer multiply is several instructions there while a float FMA is one.
-// Each product is int8 x int8, at most 16129 in magnitude, and four of them
-// sum to at most 64516, all exact in a float32 mantissa, so the integer
-// accumulation stays bit-identical.
+// The dots are done in float. Apple's ALU is fp32-centric: a 32-bit integer
+// multiply is several instructions there while a float FMA is one. Each
+// product is int8 x int8, at most 16129 in magnitude, and four of them sum to
+// at most 64516, all exact in a float32 mantissa, so the integer accumulation
+// stays bit-identical.
 //
 // unpack_snorm4x8_to_float widens four bytes in one instruction, where
 // float4(as_type<char4>(w)) is four byte extracts and four converts per
@@ -33,16 +42,16 @@ import (
 // format masks its quants to a small unsigned range before the dot.
 // TestPackNeverEmitsInt8Min holds the packers to it. The measurements behind
 // both choices are in .notes/engineering-history/gpu-kernels.md.
-const preamble = `#include <metal_stdlib>
-using namespace metal;
-
+const (
+	dot4 = `
 // Four-way packed signed int8 dot product with accumulate, done in float:
 // every product and partial sum is exact in a float32 mantissa.
 inline int jitllm_dot4(uint a, uint b, int c) {
     float4 x = float4(as_type<char4>(a)), y = float4(as_type<char4>(b));
     return c + int(dot(x, y));
 }
-
+`
+	dot4Bounded = `
 // The same dots for operands within [-127,127] (ir.Dot4Bounded):
 // unpack_snorm4x8_to_float widens in one instruction, and rint recovers the
 // exact integer from the 1/127^2 scale.
@@ -50,12 +59,15 @@ inline int jitllm_dot4b(uint a, uint b, int c) {
     float4 x = unpack_snorm4x8_to_float(a), y = unpack_snorm4x8_to_float(b);
     return c + int(rint(dot(x, y) * 16129.0f));
 }
-
+`
+	dot4BoundedFloat = `
+// The bounded dot with the accumulator left in float (floatCarried).
 inline float jitllm_dot4bf(uint a, uint b, float c) {
     float4 x = unpack_snorm4x8_to_float(a), y = unpack_snorm4x8_to_float(b);
     return c + rint(dot(x, y) * 16129.0f);
 }
-
+`
+	dot4Float = `
 // The same dot with the accumulator left in float, for a chain whose only
 // exit is a conversion to float anyway (floatCarried).
 inline float jitllm_dot4f(uint a, uint b, float c) {
@@ -63,6 +75,49 @@ inline float jitllm_dot4f(uint a, uint b, float c) {
     return c + dot(x, y);
 }
 `
+)
+
+// dotHelper is one packed int8 dot's definition, under the name the lowering
+// of ir.OpDot4 calls.
+type dotHelper struct {
+	name string
+	src  string
+}
+
+// dotHelpers is the four, in the order Emit writes the ones a kernel calls.
+func dotHelpers() []dotHelper {
+	return []dotHelper{
+		{"jitllm_dot4", dot4},
+		{"jitllm_dot4b", dot4Bounded},
+		{"jitllm_dot4bf", dot4BoundedFloat},
+		{"jitllm_dot4f", dot4Float},
+	}
+}
+
+// dotName is the helper one ir.OpDot4 lowers to: "b" where ir.Dot4Bounded
+// states both operands lie in [-127,127], "f" where floatCarried leaves the
+// accumulator in a float register. The call site and Emit's definitions are
+// the same name, so a kernel carries what it calls and nothing else.
+func dotName(o ir.Op, float bool) string {
+	n := "jitllm_dot4"
+	if o.Imm == 1 {
+		n += "b"
+	}
+	if float {
+		n += "f"
+	}
+	return n
+}
+
+// callsDot reports an op of k that lowers to the named helper.
+func callsDot(k *ir.Kernel, fc []bool, name string) bool {
+	for i, o := range k.Ops {
+		if o.Kind == ir.OpDot4 && dotName(o, fc[i+1]) == name {
+			return true
+		}
+	}
+	return false
+}
 
 func tname(t ir.Type) string {
 	switch t {
@@ -172,7 +227,12 @@ func Emit(k *ir.Kernel, opts ...Option) (string, error) {
 	for _, o := range opts {
 		o(l)
 	}
-	l.b.WriteString(preamble)
+	l.b.WriteString(header)
+	for _, h := range dotHelpers() {
+		if callsDot(k, l.fc, h.name) {
+			l.b.WriteString(h.src)
+		}
+	}
 	grid := k.GridSync()
 	if grid {
 		wait := "while (atomic_load_explicit(s + 1, memory_order_relaxed) == g) {\n            }"
@@ -182,8 +242,9 @@ func Emit(k *ir.Kernel, opts ...Option) (string, error) {
 		l.b.WriteString(strings.Replace(gridPreamble, "JITLLM_GRID_WAIT", wait, 1))
 	}
 	if ir.UsesTiles(k) {
-		// Not in the preamble unconditionally: it is an extra header on every
-		// kernel the device compiles, and every other one has no matrix in it.
+		// Under the kernel's own ops, like the dots above: it is an extra
+		// header on every kernel the device compiles, and every other one has
+		// no matrix in it.
 		l.b.WriteString("#include <metal_simdgroup_matrix>\n")
 		s, err := tileStructs(k)
 		if err != nil {
@@ -496,16 +557,7 @@ func (l *lowerer) arith(i int, o ir.Op) error {
 		l.line("*((%s %s*)(%s + %s + %d)) = %s(%s);", l.space(o.Args[0]), vt, a, b, off, vt,
 			strings.Join(parts, ", "))
 	case ir.OpDot4:
-		// Imm == 1 is ir.Dot4Bounded: both operands within [-127,127].
-		bnd := ""
-		if o.Imm == 1 {
-			bnd = "b"
-		}
-		if l.fc[i+1] {
-			l.def(i, ir.I32, "jitllm_dot4%sf(%s, %s, %s)", bnd, a, b, c)
-		} else {
-			l.def(i, ir.I32, "jitllm_dot4%s(%s, %s, %s)", bnd, a, b, c)
-		}
+		l.def(i, ir.I32, "%s(%s, %s, %s)", dotName(o, l.fc[i+1]), a, b, c)
 	case ir.OpShuffleXor:
 		// simd_shuffle_xor is the direct equivalent of PTX's shfl.sync.bfly;
 		// an Apple simdgroup is 32 lanes, the width ir's mask bound assumes.

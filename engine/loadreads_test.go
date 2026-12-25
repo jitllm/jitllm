@@ -99,8 +99,34 @@ func loadReadsOnce(t *testing.T, path, a, b string) {
 	if where == "" {
 		where = "cpu"
 	}
-	t.Logf("%s: the weights are %d bytes (%d dense); the load read %d (%.4fx), with the tokens %d; Open read %d for itself",
-		where, weights, f.H.DenseLen, loaded, float64(loaded)/float64(weights), read, opened)
+	// What the cards copied out of the host's frames, which is the other way
+	// a byte reaches a card and one the file's counters cannot see. It is
+	// printed, not asserted: these models' banks fit the card's staging, so
+	// a reader that took a whole expert page for one bank's sheet still read
+	// each page once here, and the gates that hold the sheet to its own
+	// ranges give the page less room than the bank
+	// (jlm.TestHoldingASheetReadsThatBankAlone, TestASheetReadsItsBankAlone).
+	// The page part is what a block owns; a dense entry is read by whoever
+	// binds it and dropped again, so a model with a prediction head reads its
+	// head's dense entries once per reader.
+	var copied, copiedPages int64
+	// The pager fills in chunks and a bank's sheet is a part of its page, so
+	// a sheet-wide hold rounds each of its planes out to a chunk: the page
+	// total is counted the way TestPlacementReadsEachPageOnce counts it.
+	var pages uint64
+	cs := f.H.Chunk
+	for p := range f.NPages() {
+		_, n := f.PageBounds(p)
+		pages += (n + cs - 1) / cs * cs
+	}
+	if g != nil {
+		copied, _ = g.HostSourced()
+		copiedPages = g.HostSourcedPages()
+	}
+	t.Logf("%s: the weights are %d bytes (%d dense); the load read %d (%.4fx), with the tokens %d; "+
+		"the cards copied %d from the host's frames, %d of it through a page (%.4fx of the pages' %d); Open read %d for itself",
+		where, weights, f.H.DenseLen, loaded, float64(loaded)/float64(weights), read,
+		copied, copiedPages, float64(copiedPages)/float64(max(pages, 1)), pages, opened)
 	switch {
 	case loaded < int64(weights)*9/10:
 		t.Fatalf("the load read %d of the weights' %d bytes: the preload did not read the model", loaded, weights)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand"
+	"slices"
 	"strings"
 	"testing"
 
@@ -93,6 +94,40 @@ type passCase struct {
 	rowSinks bool
 }
 
+// flashed holds a history read in passes to the flash form the whole
+// history takes (Flash.Folded): a pass's own codes must carry it, since a
+// pass that leaves it finishes in the staged scores, whose plane is a row
+// and head's every key of the pass -- what a long prompt ran on a card
+// whose pool had evicted a page. It names which arm ran rather than
+// skipping, so a device that forms no flash attention at all is read as
+// that and not as a pass keeping it.
+func flashed(t *testing.T, whole, inPasses []composer.Code) {
+	t.Helper()
+	count := func(codes []composer.Code) (all, sweep int) {
+		for _, k := range codes {
+			if !slices.Contains(k.Passes, "flash") {
+				continue
+			}
+			all++
+			if k.Sweep {
+				sweep++
+			}
+		}
+		return all, sweep
+	}
+	w, _ := count(whole)
+	p, ps := count(inPasses)
+	switch {
+	case w == 0:
+		t.Logf("the device forms no flash attention over the whole history; the form over passes is held to the staged one")
+		if p != 0 {
+			t.Fatalf("no flash code over the whole history and %d over passes", p)
+		}
+	case ps == 0:
+		t.Fatalf("the whole history takes %d flash code(s) and a history read in passes %d, none of them a pass's: the pass left the flash form", w, p)
+	}
+}
+
 func attendInPasses(t *testing.T, d backend.Device, c passCase) {
 	pos, seqs := c.pos, c.seqs
 	const page = 16
@@ -153,6 +188,9 @@ func attendInPasses(t *testing.T, d backend.Device, c passCase) {
 		return codes
 	}
 	whole, inPasses := form(false), form(true)
+	if c.matrix {
+		flashed(t, whole, inPasses)
+	}
 
 	rng := rand.New(rand.NewSource(5))
 	w, qw := kvh*dim, heads*dim

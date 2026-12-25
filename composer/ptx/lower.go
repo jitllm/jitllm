@@ -82,9 +82,10 @@ func Lower(k *ir.Kernel, target string, opts ...Option) (string, error) {
 	var tl *tileLower
 	for _, o := range k.Ops {
 		if o.Tile != nil {
-			tl = &tileLower{b: &b, sm: sm, regs: map[ir.Value][]Reg{}, shared: shared, volta: voltaSM(sm)}
+			tl = &tileLower{b: &b, sm: sm, regs: map[ir.Value][]Reg{}, shared: shared, volta: voltaSM(sm), ldm: ldmatrixSM(sm)}
 			tl.pairs = tl.volta && pairsFit(k)
 			tl.prologue()
+			tl.ldmPrologue(k)
 			break
 		}
 	}
@@ -565,6 +566,10 @@ func Lower(k *ir.Kernel, target string, opts ...Option) (string, error) {
 			}
 
 		case ir.OpTileLoad:
+			if tl.ldmLoad[v] {
+				tl.regs[v] = tl.ldmatrix(o, reg[a0], reg[a1], reg[a2])
+				break
+			}
 			tl.regs[v] = tl.access(o, reg[a0], reg[a1], reg[a2], nil)
 
 		case ir.OpTileStore:

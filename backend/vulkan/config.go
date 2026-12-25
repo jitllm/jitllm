@@ -20,6 +20,17 @@ type Config struct {
 	// Never set it outside a gate.
 	Subgroup string
 
+	// APIVersion caps the apiVersion the picked PHYSICAL DEVICE is taken to
+	// report; 0, or anything at or above the device's own, is the device's own.
+	//
+	// Every "is this query core yet" decision at open reads that version
+	// (readDotProduct, readSubgroups, readCores, readDeviceUUID), and the
+	// branches below 1.3 and below 1.1 are unreachable on a host whose drivers
+	// all report 1.3 or more -- which is every driver on the boxes here. This
+	// exists so a gate runs them. It never changes a result on a device that
+	// reaches the version it would otherwise read.
+	APIVersion uint32
+
 	// MaxGroups lowers the workgroups one dispatch may carry below the
 	// device's maxComputeWorkGroupCount[0]; 0, or anything above the device's
 	// own, is the device's own. A launch past the limit is split into several

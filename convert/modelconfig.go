@@ -20,7 +20,7 @@ import (
 // past and the magnitude. A GGUF that carries its factors keeps them. One
 // that names LongRoPE and carries none is refused without the option: what
 // it would run is not the model's rotary.
-func (o *options) applyModelConfig(f *meta.File, s *jlm.Source, src string) error {
+func (o *options) applyModelConfig(f *meta.File, s *source, src string) error {
 	lib, err := readRotary()
 	if err != nil {
 		return err
@@ -150,7 +150,7 @@ func modelConfigOf(path string) (*hfConfig, error) {
 // directory's is (hfGeneration), in place of what the GGUF's keys and its
 // family's statement give. The GGUF's writer copied its keys from that file,
 // when it copied any; the file is the authority (RULE 7m).
-func (o *options) applyGenerationConfig(s *jlm.Source) error {
+func (o *options) applyGenerationConfig(s *source) error {
 	if o.modelConfig == "" || s.Config == nil || s.Config.Generation == nil {
 		return nil
 	}
@@ -181,7 +181,7 @@ func (o *options) applyGenerationConfig(s *jlm.Source) error {
 // picture to before it cuts it (Idefics3's), the statement's v.longest_edge
 // in place of the mmproj's (visionGeom); its max_image_size.longest_edge,
 // the tile, is the tower's square or the config is refused.
-func (o *options) applyProcessorConfig(v *jlm.Vision) error {
+func (o *options) applyProcessorConfig(v *vision) error {
 	if o.modelConfig == "" || v == nil {
 		return nil
 	}
@@ -232,7 +232,7 @@ func (o *options) applyProcessorConfig(v *jlm.Vision) error {
 // class maps the config onto the keys (its keys and its sliding window):
 // what the converter that wrote f did not state. A key the config does not
 // state either stays absent.
-func (o *options) stateAbsentKeys(f *meta.File) error {
+func (o *options) stateAbsentKeys(f *meta.File, sup ...*modelJSON) error {
 	if o.modelConfig == "" {
 		return nil
 	}
@@ -246,6 +246,10 @@ func (o *options) stateAbsentKeys(f *meta.File) error {
 	}
 	var mj *modelJSON
 	for _, n := range c.Architectures {
+		if i := slices.IndexFunc(sup, func(s *modelJSON) bool { return slices.Contains(s.Classes, n) }); i >= 0 {
+			mj = sup[i]
+			break
+		}
 		if mj = lib[n]; mj != nil {
 			break
 		}
@@ -273,7 +277,14 @@ func (o *options) stateAbsentKeys(f *meta.File) error {
 		if _, ok := f.KV[ns+k]; ok {
 			continue
 		}
-		v, err := mj.keyValue(c.path, k, eval)
+		spec, states, err := mj.keySpec(c.path, k, eval)
+		if err != nil {
+			return err
+		}
+		if !states {
+			continue
+		}
+		v, err := mj.keyValue(c.path, k, spec, eval)
 		if errors.As(err, new(absentKeyError)) {
 			continue
 		}

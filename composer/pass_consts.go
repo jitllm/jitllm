@@ -44,8 +44,9 @@ func (p Consts) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 				at = append(at, i)
 				return
 			}
-			for _, a := range k.evalArgs(&nd, memo, nil, uc) {
-				walk(*a)
+			var slots [4]int
+			for _, j := range k.evalOrder(&nd, memo, nil, uc, slots[:0]) {
+				walk(operand(&nd, j))
 			}
 		}
 		for _, s := range k.Stores {
@@ -114,11 +115,12 @@ func (p Consts) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 				if !k.readsConstLoad(r, vw) {
 					continue
 				}
-				for _, a := range m.Operands(&m.Nodes[r]) {
-					if *a == i {
-						*a = l
+				m.mapOperands(&m.Nodes[r], func(x int) int {
+					if x == i {
+						return l
 					}
-				}
+					return x
+				})
 			}
 		}
 		return []*Kernel{m}, true, nil
@@ -167,11 +169,12 @@ func (k *Kernel) fromTables(at []int) (*Kernel, []int) {
 			if !k.readsConstLoad(r, vw) {
 				continue
 			}
-			for _, a := range m.Operands(&m.Nodes[r]) {
-				if *a == i {
-					*a = l
+			m.mapOperands(&m.Nodes[r], func(x int) int {
+				if x == i {
+					return l
 				}
-			}
+				return x
+			})
 		}
 	}
 	return m, left

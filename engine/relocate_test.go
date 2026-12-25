@@ -47,7 +47,15 @@ func relocationModel(t *testing.T) (*model.Model, []int32, uint64) {
 	if _, err := st.Forward(ids[0]); err != nil {
 		t.Fatal(err)
 	}
-	return m, ids, probe.Bytes()
+	return m, ids, placedBytes(probe)
+}
+
+// placedBytes is what g's budget spends on what it placed, less the rows'
+// walks: a card short of room forms them in the room its blocks leave and
+// gives it back before a block moves (Stats.OptionalBytes), so a budget
+// squeezed to the placement measures the blocks and their history.
+func placedBytes(g *gpu.GPU) uint64 {
+	return g.Bytes() - g.Stats().OptionalBytes
 }
 
 // relocPage is the card's page in the relocation gates (gpu.Config.KVPage),
@@ -60,10 +68,12 @@ func relocationModel(t *testing.T) (*model.Model, []int32, uint64) {
 // after the second gate hands the device back, in instances of relocMaxSeq.
 const relocPage, relocN, relocTail, relocMaxSeq = 1024, 1024 + 80, 16, 2048
 
-// relocOpts is the card the relocation gates run on: the split tuner pinned,
-// at relocPage.
+// relocOpts is the card the relocation gates run on: one card, the first
+// listed -- the default would take every card of its backend, and a history
+// short of room on one would take the next card's -- the split tuner pinned,
+// at relocPage. An option in o naming the devices takes its place.
 func relocOpts(o ...gpu.Option) []gpu.Option {
-	return append([]gpu.Option{gpu.WithDeviceTune(gpu.TuneOff),
+	return append([]gpu.Option{gpu.WithDevices("gpu:0"), gpu.WithDeviceTune(gpu.TuneOff),
 		gpu.WithConfig(func(c *gpu.Config) { c.KVPage = relocPage })}, o...)
 }
 

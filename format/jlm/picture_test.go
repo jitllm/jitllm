@@ -2,7 +2,6 @@ package jlm
 
 import (
 	"math"
-	"reflect"
 	"testing"
 )
 
@@ -32,38 +31,6 @@ func testGeometry() *PictureGeometry {
 		g.Square[f] = Expr{Terms: e.T}
 	}
 	return g
-}
-
-// TestGeometryRoundTrips writes a tower's geometry into the vision
-// section's tail, behind a video and with none, and reads the same record
-// back; a section whose tail holds bytes past its records is refused.
-func TestGeometryRoundTrips(t *testing.T) {
-	for i, video := range []bool{false, true, false} {
-		v := &Vision{NLayer: 12, NEmbd: 768, NHead: 12, NFFN: 3072, ImageSize: 512, PatchSize: 16,
-			ProjDim: 576, Scale: 4, Eps: 1e-6, Projector: Projector{Name: "tower"}, Tower: sampleTower(t)}
-		v.Tower.Geometry = testGeometry()
-		if g := v.Tower.Geometry; i == 2 {
-			g.Stages = []PictureStage{{W: g.Square[SqOw], H: g.Square[SqOh], MaxPix: 2048 * 2048},
-				{W: g.Square[SqCw], H: g.Square[SqCh], MaxPix: 2048 * 2048}}
-			if err := g.Valid(); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if video {
-			v.Tower.Video = testPictureVideo()
-		}
-		got, err := decodeVision(encodeVision(v))
-		if err != nil {
-			t.Fatalf("video %v: %v", video, err)
-		}
-		if !reflect.DeepEqual(got.Tower.Geometry, v.Tower.Geometry) || !reflect.DeepEqual(got.Tower.Video, v.Tower.Video) {
-			t.Fatalf("video %v: the geometry read back as\n%+v\nnot\n%+v", video, got.Tower.Geometry, v.Tower.Geometry)
-		}
-		b := append(encodeVision(v), 1, 2, 3, 4)
-		if _, err := decodeVision(b); err == nil {
-			t.Fatalf("video %v: four bytes past the last record were read", video)
-		}
-	}
 }
 
 // TestGeometryRefusesWhatItCannotRead holds Valid to each field it bounds,

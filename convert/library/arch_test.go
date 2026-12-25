@@ -52,6 +52,11 @@ func obtainableExempt() map[string]string {
 		"kimi-linear": "Kimi-Linear 48B-A3B is the one published size; built and gated on a synthetic " +
 			"fixture from Moonshot's own KimiLinearForCausalLM (synth-kimilinear), and no published quant " +
 			"has been converted and verified here, which is what a catalogue entry promises",
+		"gptneox": "Pythia and GPT-NeoX-20B are base research checkpoints their publisher ships as " +
+			"safetensors and no publisher ships as a GGUF (the hub's are community re-conversions of " +
+			"third-party fine-tunes, none verified here), and the 20B is over 40 GB; built and gated on a " +
+			"synthetic fixture from transformers' own GPTNeoXForCausalLM (synth-gptneox, F32 both ways) " +
+			"and on Pythia-160M from safetensors",
 		"olmo": "the first OLMo, superseded by OLMo 2, which is listed; the GGUF converter states " +
 			"add_eos_token from tokenizer.json's template where OlmoForCausalLM's tokenizer appends " +
 			"nothing, so its GGUF ends every prompt with <|endoftext|> (.notes/divergences.md); built " +
