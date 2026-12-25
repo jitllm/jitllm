@@ -445,8 +445,8 @@ type pinnedSet struct {
 // park keeps what the frames give back while on is set.
 func (s *pinnedSet) park(on bool) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.parking = on
-	s.mu.Unlock()
 }
 
 // keep holds b spare while parking, and reports whether it did.

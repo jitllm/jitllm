@@ -1634,12 +1634,12 @@ func (p *Pool) give(n uint64) {
 		p.gen.Add(1)
 	}
 	p.mu.Lock()
+	defer p.mu.Unlock()
 	if p.used >= n {
 		p.used -= n
 	} else {
 		p.used = 0
 	}
-	p.mu.Unlock()
 }
 
 // room reports whether n more bytes of weights would fit: in this device's own
@@ -2847,8 +2847,8 @@ func (g *GPU) Stats() Stats {
 		s.add(d.stats())
 	}
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	s.RowsComposedWalks = g.rowsWalks
-	g.mu.Unlock()
 	return s
 }
 
@@ -3017,6 +3017,13 @@ func (g *GPU) Pools() []*Pool { return g.pools }
 // so its host-side quantize matches the CPU tier's byte for byte.
 func (g *devTier) SetActWindow(w int) { g.actWin.Store(int32(w)) }
 
+// usedNow is what the device's budget has spent, as the last charge left it.
+func (g *devTier) usedNow() uint64 {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.used
+}
+
 // Bytes is what the device's budget has spent, the driver's rounding of every
 // buffer included. The rounding is settled first: a buffer allocated or freed
 // outside a charge moves it, and the last settlement is not the card.
@@ -3134,18 +3141,18 @@ func (g *devTier) startCall(sid uint64) {
 // setRecSteps sets session sid's count; see GPU.resetRecSteps.
 func (g *devTier) setRecSteps(sid uint64, n int) {
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	g.sessOf(sid).recSteps = n
-	g.mu.Unlock()
 }
 
 // setInputs hands session sid's per-layer inputs to this device for its
 // next call (gpuSession.inputsTo).
 func (g *devTier) setInputs(sid uint64, ple []float32, prompt bool, toks []int32, req []uint32, cut []float32, split *nn.SplitOut, form int) {
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	ds := g.sessOf(sid)
 	ds.pleHost, ds.prompt, ds.reqHost, ds.cutHost, ds.split, ds.formRows = ple, prompt, req, cut, split, form
 	ds.stepToks = append(ds.stepToks[:0], toks...)
-	g.mu.Unlock()
 }
 
 func (g *devTier) Close() {

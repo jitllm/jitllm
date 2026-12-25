@@ -153,9 +153,7 @@ func (g *GPU) holds() bool {
 // refuse records why on every device, which is where Err and Stats read it.
 func (g *GPU) refuse(why string) {
 	for _, d := range g.devs {
-		d.mu.Lock()
-		d.fail(why)
-		d.mu.Unlock()
+		d.refuse(why)
 	}
 }
 

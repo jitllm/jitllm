@@ -233,10 +233,14 @@ func (g *GPU) PrewarmLayer(li int, p *nn.LayerPlan, w *nn.LayerWeights) bool {
 	if g.foreign(p.Model) || len(g.devs) == 0 {
 		return false
 	}
+	return g.firstFor(li).PrewarmLayer(li, p, w)
+}
+
+// firstFor is the device block li is offered to first.
+func (g *GPU) firstFor(li int) *devTier {
 	g.mu.Lock()
-	d := g.devs[g.from(0, li)]
-	g.mu.Unlock()
-	return d.PrewarmLayer(li, p, w)
+	defer g.mu.Unlock()
+	return g.devs[g.from(0, li)]
 }
 
 // from is the first device block li is offered to for session sid: the one
@@ -257,39 +261,25 @@ func (g *GPU) PrepLayer(li int, p *nn.LayerPlan, w *nn.LayerWeights) bool {
 	return g.prepLayer(0, li, p, w)
 }
 
-// prepLayer offers block li to each device in turn and takes the first that
-// accepts.
-//
-// A device's blocks form one contiguous run. The residual never returns to the
-// host inside a submission, but two devices cannot pass it between them, so
-// every change of device costs a readback and an upload. Contiguous
-// runs cost at most (devices - 1) crossings for the whole model; scattering
-// blocks would cost more than a second card gives back.
-//
-// The offer starts at the device holding the block below (from): a device
-// that declined is past the run and not asked again, and a release that
-// frees a device's blocks starts the next offer there again.
-//
-// Two passes: the first asks every device whether the block fits, the second,
-// only when none has room, lets one of them page. The other order would have
-// the fastest card page the whole model through two slots while the next card
-// sat empty: the same tokens at a much worse rate.
-func (g *GPU) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeights) bool {
-	g.settle()
-	// A refusal for room says so (nn.FailRoom): the caller may offer the
-	// block again once room comes back.
-	g.resetCause(sid, true)
-	done, ok := g.admit(p.Model, fmt.Sprintf("block %d", li))
-	if !ok {
-		return false
-	}
-	defer done()
+// placeAt is where prepLayer offers a block: devices [start, end), o the
+// one already holding it, old the one a spill leaves (shared when another
+// session keeps it there), first when the block prices the plan, paged when
+// its experts page.
+type placeAt struct {
+	start, end           int
+	o, old               *devTier
+	shared, first, paged bool
+}
+
+// placeFrom is prepLayer's devices for block li of session sid.
+func (g *GPU) placeFrom(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeights) placeAt {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.lockFault("place")
 	// A block already on a device is offered there first. The weights are the
 	// tier's, not the instance's, so a second instance re-offers blocks the first
 	// placed; starting past them would upload duplicates onto the tail card
 	// until it filled.
-	g.mu.Lock()
-	g.lockFault("place")
 	start, end := g.from(sid, li), len(g.devs)
 	o := g.at(sid, li)
 	if o != nil {
@@ -327,12 +317,7 @@ func (g *GPU) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeights)
 			start = i
 		}
 	}
-	shared := false
-	if old != nil {
-		old.mu.Lock()
-		shared = old.sharedBeyond(li, sid)
-		old.mu.Unlock()
-	}
+	shared := old != nil && old.sharesBeyond(li, sid)
 	// Priced on the second block, not the first: the first block admitted to a
 	// device also pays one-time charges (the unpack staging buffer), which
 	// overstates the per-block cost and spreads the plan over a device too
@@ -352,69 +337,69 @@ func (g *GPU) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeights)
 			g.share, g.streamPlanned = nil, true
 		}
 	}
-	g.mu.Unlock()
+	return placeAt{start: start, end: end, o: o, old: old, shared: shared, first: first, paged: paged}
+}
+
+// prepLayer offers block li to each device in turn and takes the first that
+// accepts.
+//
+// A device's blocks form one contiguous run. The residual never returns to the
+// host inside a submission, but two devices cannot pass it between them, so
+// every change of device costs a readback and an upload. Contiguous
+// runs cost at most (devices - 1) crossings for the whole model; scattering
+// blocks would cost more than a second card gives back.
+//
+// The offer starts at the device holding the block below (from): a device
+// that declined is past the run and not asked again, and a release that
+// frees a device's blocks starts the next offer there again.
+//
+// Two passes: the first asks every device whether the block fits, the second,
+// only when none has room, lets one of them page. The other order would have
+// the fastest card page the whole model through two slots while the next card
+// sat empty: the same tokens at a much worse rate.
+func (g *GPU) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeights) bool {
+	g.settle()
+	// A refusal for room says so (nn.FailRoom): the caller may offer the
+	// block again once room comes back.
+	g.resetCause(sid, true)
+	done, ok := g.admit(p.Model, fmt.Sprintf("block %d", li))
+	if !ok {
+		return false
+	}
+	defer done()
+	at := g.placeFrom(sid, li, p, w)
 	for _, mayPage := range [2]bool{false, true} {
 		// A mixture block's pages are its base and its experts': no card
 		// pages it whole, which reads every expert again where its pages
 		// read only the selected ones. Its placement pages its experts
 		// (LayerPlan.PageExperts) or marks it streamed whole (Stream).
-		if mayPage && !paged && g.mixturePages(li, p) {
+		if mayPage && !at.paged && g.mixturePages(li, p) {
 			return false
 		}
-		for i := start; i < end; i++ {
+		for i := at.start; i < at.end; i++ {
 			d := g.devs[i]
-			d.mu.Lock()
-			before := d.used
-			d.mu.Unlock()
+			before := d.usedNow()
 			made, err := g.copiesFor(sid, d, li, p)
 			if err != nil {
-				d.mu.Lock()
-				d.fail(err.Error())
-				d.mu.Unlock()
+				d.refuse(err.Error())
 				continue
 			}
 			if !d.prepLayer(sid, li, p, w, mayPage) {
 				g.dropCopies(sid, d, made)
 				continue
 			}
-			g.mu.Lock()
-			g.routeTo(sid, li, o, d, old != nil && !shared)
-			g.geo[li] = geoOf(p)
-			g.split = g.split || p.MixedGeom
-			if old != nil {
-				g.spillFrom = nil
-			}
-			if first {
-				d.mu.Lock()
-				per := d.used - before
-				// The first block also paid the device's fixed costs (the
-				// scratch, the session's seat); every device a plan uses
-				// pays them once.
-				var fixed uint64
-				if base := g.planBase[i]; before > base+per && !g.streamPlanned {
-					fixed = before - base - per
-				}
-				g.planShares(per, fixed)
-				d.mu.Unlock()
-			}
-			g.mu.Unlock()
+			g.placed(sid, li, i, d, p, at, before)
 			g.noteCopies(sid)
 			switch {
-			case shared:
-				g.leaveCopy(sid, li, old)
-			case old != nil:
-				old.ReleaseLayers(li, li+1)
+			case at.shared:
+				g.leaveCopy(sid, li, at.old)
+			case at.old != nil:
+				at.old.ReleaseLayers(li, li+1)
 			}
 			// The block that priced the plan was placed before the plan
 			// existed; it moves to the device the plan gives it.
-			if first {
-				g.mu.Lock()
-				to := -1
-				if li < len(g.share) && g.share[li] != i {
-					to = g.share[li]
-				}
-				g.mu.Unlock()
-				if to >= 0 {
+			if at.first {
+				if to := g.plannedFor(li, i); to >= 0 {
 					g.moveLayer(sid, g.devs[to], li, p, w)
 				}
 			}
@@ -422,6 +407,49 @@ func (g *GPU) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeights)
 		}
 	}
 	return false
+}
+
+// placed routes block li of session sid to d, the tier's i-th device, which
+// took it; a block that prices the plan (at.first) prices it from what d
+// used before it (before).
+func (g *GPU) placed(sid uint64, li, i int, d *devTier, p *nn.LayerPlan, at placeAt, before uint64) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.routeTo(sid, li, at.o, d, at.old != nil && !at.shared)
+	g.geo[li] = geoOf(p)
+	g.split = g.split || p.MixedGeom
+	if at.old != nil {
+		g.spillFrom = nil
+	}
+	if at.first {
+		g.priceFrom(d, i, before)
+	}
+}
+
+// priceFrom prices the plan on the block d, the tier's i-th device, took
+// past the bytes it used before. Callers hold g.mu.
+func (g *GPU) priceFrom(d *devTier, i int, before uint64) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	per := d.used - before
+	// The first block also paid the device's fixed costs (the scratch, the
+	// session's seat); every device a plan uses pays them once.
+	var fixed uint64
+	if base := g.planBase[i]; before > base+per && !g.streamPlanned {
+		fixed = before - base - per
+	}
+	g.planShares(per, fixed)
+}
+
+// plannedFor is the device the plan gives block li, which the tier's i-th
+// device took before the plan existed; -1 when it stays.
+func (g *GPU) plannedFor(li, i int) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if li < len(g.share) && g.share[li] != i {
+		return g.share[li]
+	}
+	return -1
 }
 
 // plannedRuns is nn.RunPlacer's PlannedRuns for session sid: blocks [lo, hi)
@@ -519,6 +547,20 @@ func (g *GPU) prepPlanned(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeight
 // the block can place it from.
 func carriesWeights(w *nn.LayerWeights) bool {
 	return w != nil && (w.Bind != nil || len(w.Mats) > 0)
+}
+
+// deviceAt is at for a caller not holding g.mu.
+func (g *GPU) deviceAt(sid uint64, li int) *devTier {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.at(sid, li)
+}
+
+// headFor is headOf for a caller not holding g.mu.
+func (g *GPU) headFor(sid uint64) *devTier {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.headOf(sid)
 }
 
 // at is the device session sid runs block li on: its own route's, where it
@@ -657,8 +699,8 @@ func (g *GPU) leaveCopy(sid uint64, li int, d *devTier) {
 		return
 	}
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	g.dropCopy(li, d)
-	g.mu.Unlock()
 }
 
 // dropRoutes forgets session sid's routes once Detach has taken its history:
@@ -737,9 +779,7 @@ func (g *GPU) HoldsBlock(li int) bool { return g.holdsBlock(0, li) }
 
 // holdsBlock is HoldsBlock on the device session sid runs block li on.
 func (g *GPU) holdsBlock(sid uint64, li int) bool {
-	g.mu.Lock()
-	d := g.at(sid, li)
-	g.mu.Unlock()
+	d := g.deviceAt(sid, li)
 	if d == nil {
 		return false
 	}
@@ -1756,9 +1796,7 @@ func (g *GPU) prepLayerOn(sid uint64, name string, li int, p *nn.LayerPlan, w *n
 // moveLayer places block li on d for session sid, moving it from where it
 // is. Callers hold the tier's admission (admit).
 func (g *GPU) moveLayer(sid uint64, d *devTier, li int, p *nn.LayerPlan, w *nn.LayerWeights) bool {
-	g.mu.Lock()
-	old := g.at(sid, li)
-	g.mu.Unlock()
+	old := g.deviceAt(sid, li)
 	// Moving the block frees the old copy with every session's history on it.
 	// A copy another session is using stays theirs: this session's route goes
 	// to the named device, a copy of the block there, and its own history on
@@ -1766,16 +1804,12 @@ func (g *GPU) moveLayer(sid uint64, d *devTier, li int, p *nn.LayerPlan, w *nn.L
 	// this session's history.)
 	shared := false
 	if old != nil && old != d {
-		old.mu.Lock()
-		shared = old.sharedBeyond(li, sid)
-		old.mu.Unlock()
+		shared = old.sharesBeyond(li, sid)
 	}
 	for _, mayPage := range [2]bool{false, true} {
 		made, err := g.copiesFor(sid, d, li, p)
 		if err != nil {
-			d.mu.Lock()
-			d.fail(err.Error())
-			d.mu.Unlock()
+			d.refuse(err.Error())
 			return false
 		}
 		if !g.adoptStaged(sid, li, d) && !d.prepLayer(sid, li, p, w, mayPage) {
@@ -1913,9 +1947,7 @@ func (g *GPU) Pin(li int, on bool) bool { return g.pin(0, li, on) }
 
 // pin is Pin on the device session sid runs block li on.
 func (g *GPU) pin(sid uint64, li int, on bool) bool {
-	g.mu.Lock()
-	d := g.at(sid, li)
-	g.mu.Unlock()
+	d := g.deviceAt(sid, li)
 	if d == nil {
 		return false
 	}
@@ -2010,9 +2042,7 @@ func (g *GPU) layersFor(sid uint64, lo, hi, pos, n int, x []float32, cs nn.RopeT
 	ok := g.layersCall(sid, lo, hi, pos, n, x, cs, head)
 	// A refusal before any device ran leaves the head device's promise
 	// unconsumed; it lives for one call (devTier.layersCall).
-	g.mu.Lock()
-	hd := g.headOf(sid)
-	g.mu.Unlock()
+	hd := g.headFor(sid)
 	if hd != nil {
 		hd.dropEmbedOf(sid)
 		if ok && head != nil {
@@ -2518,8 +2548,8 @@ func (d *devTier) setRunPhase(sid uint64, ph int) {
 // haloRan counts a piece run with its halo (Stats.HaloPieces).
 func (d *devTier) haloRan() {
 	d.mu.Lock()
+	defer d.mu.Unlock()
 	d.Stats.HaloPieces++
-	d.mu.Unlock()
 }
 
 // phased runs rows wider than one submission whose pieces would cut a
@@ -2911,8 +2941,8 @@ func (g *GPU) carriesRows(sid uint64, rs []run) bool {
 // putRuns hands layersCall's runs slice back for the next call.
 func (g *GPU) putRuns(rs []run) {
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	g.runBuf = rs
-	g.mu.Unlock()
 }
 
 // PrepHead uploads the output norm and the vocabulary projection onto the
@@ -2938,9 +2968,7 @@ func (g *GPU) prepHead(sid uint64, h *nn.Head) bool {
 	defer done()
 	// Placed already, by another instance of this model: one head serves them all,
 	// and placing a second on another card would orphan the first.
-	g.mu.Lock()
-	hd := g.headOf(sid)
-	g.mu.Unlock()
+	hd := g.headFor(sid)
 	if hd != nil && hd.HeadResident() {
 		if !hd.joinHead(h) {
 			return false
@@ -3192,9 +3220,7 @@ func (g *GPU) MigrateRec(li int, conv, state []float32, toDevice bool) bool {
 
 // migrateRec routes block li's recurrent summary to the device that holds it.
 func (g *GPU) migrateRec(sid uint64, li int, conv, state []float32, toDevice bool) bool {
-	g.mu.Lock()
-	d := g.at(sid, li)
-	g.mu.Unlock()
+	d := g.deviceAt(sid, li)
 	if d == nil {
 		return false // the block is on the CPU; there is nothing to move
 	}
@@ -3270,16 +3296,12 @@ func (g *GPU) publishKVsBatch(sid uint64, lis, pages []int32, keys []string) boo
 }
 
 func (g *GPU) recShare(sid uint64, li, n int, key string, op int) bool {
-	g.mu.Lock()
-	d := g.at(sid, li)
-	g.mu.Unlock()
+	d := g.deviceAt(sid, li)
 	return d != nil && d.recShareCall(sid, li, n, key, op)
 }
 
 func (g *GPU) publishKV(sid uint64, li, page int, key string) bool {
-	g.mu.Lock()
-	d := g.at(sid, keyBlock(li))
-	g.mu.Unlock()
+	d := g.deviceAt(sid, keyBlock(li))
 	if d == nil {
 		return g.shareHostCopy(sid, li, page, key, -1)
 	}
@@ -3295,9 +3317,7 @@ func (g *GPU) publishKV(sid uint64, li, page int, key string) bool {
 func (g *GPU) SharePage(li int) int { return g.kvPageOf(0, li) }
 
 func (g *GPU) kvPageOf(sid uint64, li int) int {
-	g.mu.Lock()
-	d := g.at(sid, keyBlock(li))
-	g.mu.Unlock()
+	d := g.deviceAt(sid, keyBlock(li))
 	if d == nil {
 		return g.hostCopyPage(sid, li)
 	}
@@ -3305,9 +3325,7 @@ func (g *GPU) kvPageOf(sid uint64, li int) int {
 }
 
 func (g *GPU) mapKV(sid uint64, li, page int, key string, end int) bool {
-	g.mu.Lock()
-	d := g.at(sid, keyBlock(li))
-	g.mu.Unlock()
+	d := g.deviceAt(sid, keyBlock(li))
 	if d == nil {
 		return g.shareHostCopy(sid, li, page, key, end)
 	}
@@ -3362,9 +3380,7 @@ func (g *GPU) migrateKVFrom(sid uint64, li, from int, k, v []float32, pos int, t
 // refreshTo brings session sid's copies of block li's history to the pos
 // positions of sequence base a migration wrote on the block's device.
 func (g *GPU) refreshTo(sid uint64, li, base, pos int) bool {
-	g.mu.Lock()
-	d := g.at(sid, li)
-	g.mu.Unlock()
+	d := g.deviceAt(sid, li)
 	d.mu.Lock()
 	P := 0
 	if d.kvp != nil {
@@ -3385,9 +3401,7 @@ func (g *GPU) MigrateHistory(li, h int, e []float32, pos int, toDevice bool) boo
 // migrateHistory moves block li's history h past its rows between host and
 // device, on the device holding the block.
 func (g *GPU) migrateHistory(sid uint64, li, h int, e []float32, pos int, toDevice bool) bool {
-	g.mu.Lock()
-	d := g.at(sid, li)
-	g.mu.Unlock()
+	d := g.deviceAt(sid, li)
 	if d == nil || !d.migrateHistory(sid, li, h, e, pos, toDevice) {
 		return false
 	}
@@ -3417,9 +3431,7 @@ func (g *GPU) MigrateKVSeq(li, base int, k, v []float32, pos int, toDevice bool)
 
 // migrateKVSeq routes to the device holding block li; see devTier.MigrateKVSeq.
 func (g *GPU) migrateKVSeq(sid uint64, li, base int, k, v []float32, pos int, toDevice bool) bool {
-	g.mu.Lock()
-	d := g.at(sid, li)
-	g.mu.Unlock()
+	d := g.deviceAt(sid, li)
 	if d == nil || !d.migrateKVSeq(sid, li, base, k, v, pos, toDevice) {
 		return false
 	}
@@ -3586,11 +3598,11 @@ func (g *GPU) reserveKV(sid uint64, pos int, keep bool) bool {
 		}
 	}
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	if g.refused == nil {
 		g.refused = map[uint64]*devTier{}
 	}
 	g.refused[sid] = refused
-	g.mu.Unlock()
 	return refused == nil
 }
 
@@ -3706,9 +3718,7 @@ func (g *GPU) UploadKV(li, page int, key string, k, v []float32, end int) bool {
 }
 
 func (g *GPU) uploadKV(sid uint64, li, page int, key string, k, v []float32, end int) bool {
-	g.mu.Lock()
-	d := g.at(sid, keyBlock(li))
-	g.mu.Unlock()
+	d := g.deviceAt(sid, keyBlock(li))
 	return d != nil && d.uploadKV(sid, li, page, key, k, v, end)
 }
 
@@ -3862,9 +3872,7 @@ func (g *GPU) ReleasesHostPage(li int) bool { return g.releasesHostPage(0, li) }
 // releasesHostPage is ReleasesHostPage of the device session sid runs block
 // li on.
 func (g *GPU) releasesHostPage(sid uint64, li int) bool {
-	g.mu.Lock()
-	d := g.at(sid, li)
-	g.mu.Unlock()
+	d := g.deviceAt(sid, li)
 	if d == nil {
 		return false
 	}
@@ -3878,9 +3886,7 @@ func (g *GPU) HoldsExperts(li int) bool { return g.holdsExperts(0, li) }
 
 // holdsExperts is HoldsExperts of the device session sid runs block li on.
 func (g *GPU) holdsExperts(sid uint64, li int) bool {
-	g.mu.Lock()
-	d := g.at(sid, li)
-	g.mu.Unlock()
+	d := g.deviceAt(sid, li)
 	if d == nil {
 		return false
 	}

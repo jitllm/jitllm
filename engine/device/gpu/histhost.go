@@ -687,14 +687,13 @@ func (g *devTier) writeEntries(s seqID, key, from, start, to int, e []float32) (
 // reserve, a page at home from host memory, one released behind a window as
 // zeros.
 func (g *GPU) readHostRows(sid uint64, src, h, base, from, to int, k, v []float32) bool {
-	g.mu.Lock()
-	o := g.at(sid, src)
-	g.mu.Unlock()
+	o := g.deviceAt(sid, src)
 	if o == nil {
 		return false
 	}
 	ov := o.bareView(sid)
 	ov.mu.Lock()
+	defer ov.mu.Unlock()
 	var err error
 	if h == 0 {
 		err = ov.readRows(seqID{sid, base}, src, from, to, k, v)
@@ -704,7 +703,6 @@ func (g *GPU) readHostRows(sid uint64, src, h, base, from, to int, k, v []float3
 	if err != nil {
 		ov.fail(fmt.Sprintf("block %d's history read for the CPU device on %s: %v", src, label(o.dev, o.ord), err))
 	}
-	ov.mu.Unlock()
 	return err == nil
 }
 

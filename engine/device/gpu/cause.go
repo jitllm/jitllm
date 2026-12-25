@@ -33,6 +33,13 @@ func (g *devTier) fail(why string) {
 	g.failSess().setOwn(why)
 }
 
+// refuse is fail for a caller not holding g.mu.
+func (g *devTier) refuse(why string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.fail(why)
+}
+
 // failRoom is fail for a call the budget cannot hold, recorded as room
 // (nn.FailRoom): the caller moves blocks off the device, or names room. The
 // placement's own tries (prewarming) record no cause: it answers them itself.
@@ -57,8 +64,8 @@ func (g *devTier) failSess() *devSess {
 
 func (ds *devSess) setOwn(why string) {
 	ds.ownMu.Lock()
+	defer ds.ownMu.Unlock()
 	ds.own = why
-	ds.ownMu.Unlock()
 }
 
 func (ds *devSess) ownErr() string {

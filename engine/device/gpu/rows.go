@@ -90,9 +90,7 @@ type rowGroups struct {
 // rs.sid is set and of rs.self's otherwise.
 func (g *devTier) layersRows(lo, hi int, rs *ragStep, x []float32, cs nn.RopeTables, head *nn.Head) bool {
 	fail := func(f string, a ...any) bool {
-		g.mu.Lock()
-		g.fail(fmt.Sprintf("rows: "+f, a...))
-		g.mu.Unlock()
+		g.refuse(fmt.Sprintf("rows: "+f, a...))
 		return false
 	}
 	pos, slot, sid := rs.pos, rs.slot, rs.self
@@ -782,8 +780,8 @@ func (g *GPU) rowsChain(c *rowsCall, self uint64, rs []run, pos, slot []int, sid
 	refused := func() (bool, bool) {
 		why := fmt.Sprintf("%s, blocks [%d,%d): %s", label(d.dev, d.ord), rs[0].lo, rs[len(rs)-1].hi, d.reasonOf(self))
 		g.mu.Lock()
+		defer g.mu.Unlock()
 		c.err = why
-		g.mu.Unlock()
 		return false, true
 	}
 	for _, r := range rs {
@@ -847,8 +845,8 @@ func (g *GPU) startRest(self uint64, rs []run, from int) {
 // keepRuns hands a rows call's runs slice back to c for its next call.
 func (g *GPU) keepRuns(c *rowsCall, rs []run) {
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	c.runs = rs
-	g.mu.Unlock()
 }
 
 // stageBegin waits for d to finish any other call's rows stage and marks one
@@ -939,9 +937,7 @@ func (g *GPU) rowsRoom(sid uint64, rows, seqs int, head *nn.Head) (bool, error) 
 	if g.roomFaulted("noroom") {
 		return false, nil
 	}
-	g.mu.Lock()
-	hd := g.headOf(sid)
-	g.mu.Unlock()
+	hd := g.headFor(sid)
 	for _, d := range g.devs {
 		v := d.as(sid)
 		if v == nil {

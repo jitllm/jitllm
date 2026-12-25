@@ -438,6 +438,13 @@ func (g *devTier) returnLane0(v *devTier) {
 	g.idle.Broadcast()
 }
 
+// endLane0 is returnLane0 for a caller not holding g.mu.
+func (g *devTier) endLane0(v *devTier) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.returnLane0(v)
+}
+
 // subLock takes g.mu for a build reached from inside this session's
 // submission -- a kernel compiled on first use, a staging buffer grown --
 // and reports whether it did; subUnlock gives it back. Outside a submission
@@ -541,8 +548,8 @@ func (g *devTier) sessOf(sid uint64) *devSess {
 	}
 	ds := &devSess{sid: sid}
 	g.sessMu.Lock()
+	defer g.sessMu.Unlock()
 	g.sess[sid] = ds
-	g.sessMu.Unlock()
 	return ds
 }
 

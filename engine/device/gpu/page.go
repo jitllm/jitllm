@@ -850,8 +850,8 @@ func (g *devTier) pageIn(li, lo, hi int) bool {
 		return false
 	}
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	g.dropPages(li, li+1)
-	g.mu.Unlock()
 	return true
 }
 

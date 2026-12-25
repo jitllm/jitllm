@@ -411,18 +411,18 @@ func (g *devTier) embedRowsAt(bs *blockScratch, n int) int {
 // dropEmbed forgets an unconsumed promise; see layersCall.
 func (g *devTier) dropEmbed() {
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	g.embPend = nil
-	g.mu.Unlock()
 }
 
 // dropEmbedOf is dropEmbed for session sid, from the router, which holds the
 // device's view rather than the session's.
 func (g *devTier) dropEmbedOf(sid uint64) {
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	if ds := g.sess[sid]; ds != nil {
 		ds.embPend = nil
 	}
-	g.mu.Unlock()
 }
 
 // takeEmbed settles the promise against a submission of x: it returns it when
@@ -586,8 +586,8 @@ func (g *devTier) composedSession(s backend.Session) {
 // them.
 func (g *devTier) SetTokens(ids []int32) {
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	g.stepToks = append(g.stepToks[:0], ids...)
-	g.mu.Unlock()
 }
 
 // tokWords is the rows' tokens ids as R words, the last row's past them.

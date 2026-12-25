@@ -117,8 +117,8 @@ func (a *Arena) SetLimit(n uint64) {
 		return
 	}
 	a.mu.Lock()
+	defer a.mu.Unlock()
 	a.limit = n
-	a.mu.Unlock()
 }
 
 // Headroom is how many more bytes this arena will accept before it starts

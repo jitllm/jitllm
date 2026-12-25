@@ -176,8 +176,8 @@ func (g *devTier) graphBound() int {
 // restoreGeom puts back the set a caller had in use.
 func (g *devTier) restoreGeom(k geoKey) {
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	g.useGeom(k)
-	g.mu.Unlock()
 }
 
 // geomFor is the set blocks [lo, hi) run in: the range's first block's, the
@@ -243,8 +243,8 @@ func (g *devTier) dropOtherGeom() {
 // call (nn.LayerInputDevice).
 func (g *devTier) SetLayerInputs(in []float32) {
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	g.pleHost = in
-	g.mu.Unlock()
 }
 
 // SetLayerInputs keeps the rows' per-layer inputs for this session's next
@@ -269,8 +269,8 @@ func (s *gpuSession) SetSplit(out *nn.SplitOut) { s.split = out }
 // SetCut is the cut rows the next call's first half writes (nn.CutDevice).
 func (g *devTier) SetCut(cut []float32) {
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	g.cutHost = cut
-	g.mu.Unlock()
 }
 
 // SetRequest keeps the request words this session's next calls' blocks

@@ -472,9 +472,7 @@ func (g *GPU) copiesFor(sid uint64, d *devTier, li int, p *nn.LayerPlan) (made [
 		if src >= li {
 			continue
 		}
-		g.mu.Lock()
-		o := g.at(sid, src)
-		g.mu.Unlock()
+		o := g.deviceAt(sid, src)
 		if o == d {
 			continue
 		}
@@ -611,9 +609,7 @@ func (g *GPU) settleCopies(sid uint64) error {
 		}
 		if err != nil {
 			err = fmt.Errorf("tier: a copy of block %d's history on %s: %w", c.src, label(c.d.dev, c.d.ord), err)
-			c.d.mu.Lock()
-			c.d.fail(err.Error())
-			c.d.mu.Unlock()
+			c.d.refuse(err.Error())
 			return err
 		}
 	}
@@ -786,9 +782,7 @@ func (g *GPU) appendSeq(s seqID, d *devTier, lo, hi, start, end int) bool {
 	srcs := d.copiesRead(s.sid, lo, hi, buf[:0])
 	d.mu.Unlock()
 	for _, src := range srcs {
-		g.mu.Lock()
-		o := g.at(s.sid, src)
-		g.mu.Unlock()
+		o := g.deviceAt(s.sid, src)
 		if o == nil || o == d {
 			continue
 		}

@@ -287,9 +287,7 @@ func (g *GPU) moveBlock(sid uint64, li int, to string, p *nn.LayerPlan, w *nn.La
 	}
 	// A copy another session is using stays theirs: the target takes a copy
 	// of its own, and this session's route and history go there.
-	src.mu.Lock()
-	shared := src.sharedBeyond(li, sid)
-	src.mu.Unlock()
+	shared := src.sharesBeyond(li, sid)
 	if !staged {
 		done, ok := g.admit(p.Model, fmt.Sprintf("block %d", li))
 		if !ok {
