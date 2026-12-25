@@ -58,6 +58,18 @@ func (c *Forms) PassTimes() map[string]time.Duration {
 	return reg.PassTimes()
 }
 
+// Digests is every form asked of c by its composer Key, as a hash of its
+// codes (composer.Registry.Digests).
+func (c *Forms) Digests() (map[composer.Key]uint64, error) {
+	c.mu.Lock()
+	reg := c.reg
+	c.mu.Unlock()
+	if reg == nil {
+		return nil, nil
+	}
+	return reg.Digests()
+}
+
 // Of is request req's form, its graph gr at rows rows (BuildForm's apart
 // and whole): asked of the registry keeping histories at f32 where f32 is
 // set, and forming no int8 or split kernels where float is. Calls for
