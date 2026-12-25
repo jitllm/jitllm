@@ -1,6 +1,8 @@
 package composer
 
 import (
+	"cmp"
+	"errors"
 	"fmt"
 	"maps"
 	"runtime"
@@ -136,13 +138,34 @@ func (p Profile) counted(ks []*Kernel, d Device, c *formCache) ([]*Kernel, error
 	for _, k := range ks {
 		k.BitsGPR = k.Unvector && d.ISA&uint64(x86.ISASSE2) != 0
 	}
-	for _, ps := range p.Passes {
+	for i := 0; i < len(p.Passes); {
+		ps := p.Passes[i]
 		if p.Off[ps.Name()] {
+			i++
 			continue
 		}
 		for _, k := range ks {
 			k.serial, k.fanned = p.Serial, c.fannedCount()
 		}
+		if _, ok := ps.(KernelPass); ok {
+			var run []KernelPass
+			for ; i < len(p.Passes); i++ {
+				kp, ok := p.Passes[i].(KernelPass)
+				if !ok {
+					break
+				}
+				if !p.Off[kp.Name()] {
+					run = append(run, kp)
+				}
+			}
+			out, err := walkKernels(run, ks, d, c)
+			if err != nil {
+				return nil, err
+			}
+			ks = out
+			continue
+		}
+		i++
 		t0 := time.Now()
 		out, err := ps.Apply(ks, d)
 		c.clock(ps.Name(), time.Since(t0))
@@ -152,6 +175,159 @@ func (p Profile) counted(ks []*Kernel, d Device, c *formCache) ([]*Kernel, error
 		ks = out
 	}
 	return ks, nil
+}
+
+// KernelPass is a pass whose rewrite of each kernel reads that kernel and
+// the device alone: the kernels k becomes and whether the pass is recorded
+// on them, as eachKernel takes them, or nil and false where it leaves k
+// standing, changed in place or not. A run of such passes in a profile walks
+// each kernel through every one of them before the next kernel
+// (walkKernels).
+type KernelPass interface {
+	Pass
+	Kernel(k *Kernel, d Device) ([]*Kernel, bool, error)
+}
+
+// applyKernels is p over ks: a run of one pass.
+func applyKernels(p KernelPass, ks []*Kernel, d Device) ([]*Kernel, error) {
+	out, _, err := walkKernelRun([]KernelPass{p}, ks, d, nil)
+	return out, err
+}
+
+// walkKernels is run over ks, an error named by the pass it came from.
+func walkKernels(run []KernelPass, ks []*Kernel, d Device, c *formCache) ([]*Kernel, error) {
+	out, at, err := walkKernelRun(run, ks, d, c)
+	if err != nil {
+		return nil, fmt.Errorf("jit: pass %s: %w", run[at].Name(), err)
+	}
+	return out, nil
+}
+
+// walked is one kernel's walk through a run: the kernels it became, or the
+// first pass that refused any of them and its errors in their order.
+type walked struct {
+	out  []*Kernel
+	at   int
+	errs []error
+	took []time.Duration
+}
+
+// walkKernelRun is run over ks: each kernel walked through every pass of the
+// run in turn, the kernels it becomes taken by the next, the walks side by
+// side unless the profile is Serial and their kernels kept in order. The
+// kernels are the same as each pass over every kernel in turn gives (each
+// pass reads its kernel alone), and so is the error: the earliest pass any
+// kernel was refused at (at), its first error in the kernels' order, or
+// where every one is register pressure (Regs), one refusal of all of them.
+func walkKernelRun(run []KernelPass, ks []*Kernel, d Device, c *formCache) (out []*Kernel, at int, err error) {
+	if len(run) == 0 {
+		return ks, 0, nil
+	}
+	rs := make([]walked, len(ks))
+	walk := func(i int) { rs[i] = walkKernel(run, ks[i], d) }
+	if len(ks) < 2 || ks[0].serial {
+		for i := range ks {
+			walk(i)
+		}
+	} else {
+		var next atomic.Int64
+		var wg sync.WaitGroup
+		for range min(runtime.GOMAXPROCS(0), len(ks)) {
+			wg.Go(func() {
+				for {
+					i := int(next.Add(1)) - 1
+					if i >= len(ks) {
+						return
+					}
+					walk(i)
+				}
+			})
+		}
+		wg.Wait()
+		if ks[0].fanned != nil {
+			ks[0].fanned.Add(1)
+		}
+	}
+	at = len(run)
+	took := make([]time.Duration, len(run))
+	for _, r := range rs {
+		at = min(at, r.at)
+		for j, t := range r.took {
+			took[j] += t
+		}
+	}
+	for j, t := range took {
+		c.clock(run[j].Name(), t)
+	}
+	if at < len(run) {
+		var first error
+		var pressure *PressureError
+		for _, r := range rs {
+			if r.at != at {
+				continue
+			}
+			for _, err := range r.errs {
+				var pe *PressureError
+				if !errors.As(err, &pe) || pe != err {
+					first = cmp.Or(first, err)
+					continue
+				}
+				if pressure == nil {
+					pressure = pe
+				} else {
+					pressure = pressure.join(pe)
+				}
+			}
+		}
+		if first == nil {
+			first = pressure
+		}
+		return nil, at, first
+	}
+	n := 0
+	for _, r := range rs {
+		n += len(r.out)
+	}
+	out = make([]*Kernel, 0, n)
+	for _, r := range rs {
+		out = append(out, r.out...)
+	}
+	return out, 0, nil
+}
+
+// walkKernel is k walked through run: at each pass every kernel k has become
+// so far in turn, a pass that changes one recorded on what it becomes.
+func walkKernel(run []KernelPass, k *Kernel, d Device) walked {
+	w := walked{at: len(run), took: make([]time.Duration, len(run))}
+	cur := []*Kernel{k}
+	for j, p := range run {
+		t0 := time.Now()
+		next := make([]*Kernel, 0, len(cur))
+		for _, x := range cur {
+			ns, changed, err := p.Kernel(x, d)
+			if err != nil {
+				w.errs = append(w.errs, err)
+				continue
+			}
+			if !changed {
+				next = append(next, x)
+				continue
+			}
+			for _, n := range ns {
+				n.Passes = append(append([]string(nil), x.Passes...), p.Name())
+				n.compact()
+			}
+			next = append(next, ns...)
+		}
+		w.took[j] = time.Since(t0)
+		if len(w.errs) > 0 {
+			w.at = j
+			return w
+		}
+		cur = next
+	}
+	w.out = cur
+	return w
 }
 
 // eachKernelPar is eachKernel for a pass whose f reads nothing across kernels

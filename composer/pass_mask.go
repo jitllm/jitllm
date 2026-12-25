@@ -11,52 +11,52 @@ type Mask struct{}
 
 func (Mask) Name() string { return "mask" }
 
-func (p Mask) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		if !k.Work {
-			return nil, false, nil
+func (p Mask) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p Mask) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	if !k.Work {
+		return nil, false, nil
+	}
+	m := k.clone()
+	changed := false
+	var lw loadWalk
+	// A load several folds read (one position's weight, read for each
+	// element a lane holds) is masked once.
+	masked := map[int]bool{}
+	for c, l := range m.Loops {
+		if !l.Range || l.Span == 0 {
+			continue
 		}
-		m := k.clone()
-		changed := false
-		var lw loadWalk
-		// A load several folds read (one position's weight, read for each
-		// element a lane holds) is masked once.
-		masked := map[int]bool{}
-		for c, l := range m.Loops {
-			if !l.Range || l.Span == 0 {
+		for b := range m.Bufs {
+			w, ok := m.writer(b, c)
+			if !ok || sameThreads(m.Loops[w].Bound, l.Bound) {
 				continue
 			}
-			for b := range m.Bufs {
-				w, ok := m.writer(b, c)
-				if !ok || sameThreads(m.Loops[w].Bound, l.Bound) {
-					continue
-				}
-				for _, f := range m.foldsOf(c) {
-					for _, ld := range m.loadsFrom(m.Nodes[f].A, m.Bufs[b].Operand, &lw) {
-						nd := m.Nodes[ld]
-						if masked[ld] || !m.holds(nd.Buf, b) || len(nd.Ax) < 2 {
-							continue
-						}
-						// The position is the last axis, under the clamp a
-						// staging put on it.
-						j := nd.Ax[len(nd.Ax)-1]
-						if m.Nodes[j].Op == OpMin {
-							j = m.Nodes[j].A
-						}
-						live := m.add(Node{Op: OpLess, Type: ir.Pred, A: j, B: l.Span - 1})
-						v := m.add(nd)
-						masked[v] = true
-						m.Nodes[ld] = Node{Op: OpSelect, Type: nd.Type, A: live, B: v, C: m.f32(0)}
-						changed = true
+			for _, f := range m.foldsOf(c) {
+				for _, ld := range m.loadsFrom(m.Nodes[f].A, m.Bufs[b].Operand, &lw) {
+					nd := m.Nodes[ld]
+					if masked[ld] || !m.holds(nd.Buf, b) || len(nd.Ax) < 2 {
+						continue
 					}
+					// The position is the last axis, under the clamp a
+					// staging put on it.
+					j := nd.Ax[len(nd.Ax)-1]
+					if m.Nodes[j].Op == OpMin {
+						j = m.Nodes[j].A
+					}
+					live := m.add(Node{Op: OpLess, Type: ir.Pred, A: j, B: l.Span - 1})
+					v := m.add(nd)
+					masked[v] = true
+					m.Nodes[ld] = Node{Op: OpSelect, Type: nd.Type, A: live, B: v, C: m.f32(0)}
+					changed = true
 				}
 			}
 		}
-		if !changed {
-			return nil, false, nil
-		}
-		return []*Kernel{m}, true, nil
-	})
+	}
+	if !changed {
+		return nil, false, nil
+	}
+	return []*Kernel{m}, true, nil
 }
 
 // writer is the last loop before loop c that stores into buffer b,
