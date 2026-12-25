@@ -48,9 +48,9 @@ func TestASpaceHoldsNoMoreSlotsThanTheDeviceBinds(t *testing.T) {
 			if sp == nil {
 				t.Fatal("placement made no space")
 			}
-			if sp.slots() != c.want || sp.formed != c.want {
+			if sp.slots() != c.want || sp.cls[0].formed != c.want {
 				t.Fatalf("space holds %d slots formed at %d, want %d (device binds %d bytes of a %d-byte slot)",
-					sp.slots(), sp.formed, c.want, d.max, stride)
+					sp.slots(), sp.cls[0].formed, c.want, d.max, stride)
 			}
 			bounded := 0
 			if c.limit {

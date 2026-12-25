@@ -400,10 +400,10 @@ func (st *streamBank) peerPage(g *devTier, pc backend.PeerCopier, l *layer, it s
 	dsp := st.sp
 	if hs != nil {
 		_, size := spaceLayout(st.sh)
-		if size > dsp.stride || size > hs.sp.stride {
+		if size > st.class().stride || size > hs.class().stride {
 			return 0, false
 		}
-		if _, err := pc.CopyPeer(dsp.buf, it.slot*dsp.stride, p.dev, hs.sp.buf, int(hs.slotOf[it.e])*hs.sp.stride, size); err != nil {
+		if _, err := pc.CopyPeer(dsp.buf, dsp.off(int32(it.slot)), p.dev, hs.sp.buf, hs.sp.off(hs.slotOf[it.e]), size); err != nil {
 			return 0, false
 		}
 		return size, true
@@ -420,7 +420,7 @@ func (st *streamBank) peerPage(g *devTier, pc backend.PeerCopier, l *layer, it s
 			if w == 0 {
 				continue
 			}
-			if _, err := pc.CopyPeer(dst[pl], it.slot*dsp.stride, p.dev, from[pl], int(it.e)*w, w); err != nil {
+			if _, err := pc.CopyPeer(dst[pl], it.slot*st.class().stride, p.dev, from[pl], int(it.e)*w, w); err != nil {
 				// The slot is half written: the fill sends it again from
 				// the host, whole.
 				return 0, false

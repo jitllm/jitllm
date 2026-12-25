@@ -90,7 +90,7 @@ func (d *devTier) vram() VRAM {
 	}
 	if d.space != nil {
 		space = d.space.bytes()
-		v.ExpertSlots, v.ExpertSlotBytes = d.space.slots(), d.space.stride
+		v.ExpertSlots, v.ExpertSlotBytes = d.space.slots(), int(d.space.bytes())/d.space.slots()
 	}
 	var kv, rec uint64
 	if d.kvp != nil {

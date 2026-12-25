@@ -2081,10 +2081,10 @@ func (sv *servedPart) cutRun(g *devTier, lc *launcher, s backend.Session, bs *bl
 			live = min(f.selN, max(sv.rows, 1)*k)
 		}
 		if live > k {
-			if !st.cached() || min(live, st.nExpert) > st.sp.slots() {
+			if !st.cached() || min(live, st.nExpert) > st.class().n {
 				n := k
 				if st.cached() {
-					n = max(st.sp.slots(), k)
+					n = max(st.class().n, k)
 				}
 				return fmt.Errorf("%d rows select %d experts, more than the block's %d pages hold", live/k, live, n)
 			}
@@ -2307,7 +2307,7 @@ func (sv *servedPart) byCost(g *devTier, s backend.Session, bs *blockScratch, in
 	if g.kb.missAdmit && offered && sv.rows <= 1 && g.kb.missRates == [2]float64{} && !g.kb.missAlternate {
 		return sv.admitSplit(g, s, bs, inst, l, out, ph)
 	}
-	if g.missUploads(l.stream.sp, union, rows, sv.rows <= 1) {
+	if g.missUploads(l.stream, union, rows, sv.rows <= 1) {
 		g.MissUploads[ph]++
 		return false, nil
 	}
@@ -3288,10 +3288,10 @@ func (l *layer) pagedRows() int {
 		return 0
 	}
 	if st.cached() {
-		if st.sp.slots() >= st.nExpert {
+		if st.class().n >= st.nExpert {
 			return math.MaxInt32
 		}
-		return st.sp.slots() / len(st.sel)
+		return st.class().n / len(st.sel)
 	}
 	return 1
 }
@@ -3314,22 +3314,23 @@ func (l *layer) paged() map[jlm.Role]int {
 }
 
 // sheets is the sheets block l's forms read its bank r of rows rows a sheet
-// in: the sheets its page space was formed at where it is in one
-// (expSpace.formed), else the bank's.
+// in: the sheets its class of a page space was formed at where it is in
+// one (spaceClass.formed), else the bank's.
 func (l *layer) sheets(r *resident, rows int) int {
 	if st := l.stream; st != nil && st.cached() {
-		return st.sp.formed
+		return st.class().formed
 	}
 	return r.nrows / rows
 }
 
 // spaceStride is the words from one sheet of block l's banks to the next
-// where they lie in the card's page space, a slot apart; 0 on its own bank.
+// where they lie in the card's page space, a slot of its class apart; 0 on
+// its own bank.
 func (l *layer) spaceStride() int {
 	if l.stream == nil || !l.stream.cached() {
 		return 0
 	}
-	return l.stream.sp.stride / 4
+	return l.stream.class().stride / 4
 }
 
 // strides is each bank block l holds in pages at spaceStride, nil on its

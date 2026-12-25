@@ -39,7 +39,7 @@ func verifyCmd(args []string) error {
 	// 0 asks the device, like run's.
 	vram := memoryFlag(fs, "vram", "device weight budget, bytes or 3G/512M, or a percent of the device's total; 0 asks the device")
 	maxmem := memoryFlag(fs, "maxmem", "host weight residency budget, bytes or 3G/512M, or a percent of the host's total; 0 works it out")
-	ab := fs.String("ab", "", "instead of verifying, run a paired A/B: split, submit, head, graph, softmax, fuse, actfuse, ropetab, persist, persistdeps, persistdeps-grid, persist-aa, gateup, gateup-aa, gateup2, gateup2-aa, addnorm, addnorm-aa, qkvgemm, qkvgemm-aa, attnchunk, attnpair, cardhits, cardhits-force, cardhits-aa, chain, chain-aa, pieces, pieces-aa, ldmatrix, ldmatrix-aa, sync-spin, sync-block, sync-yield, sync-aa, gate, gate-hits, gate-aa or regs")
+	ab := fs.String("ab", "", "instead of verifying, run a paired A/B: split, submit, head, graph, softmax, fuse, actfuse, ropetab, persist, persistdeps, persistdeps-grid, persist-aa, gateup, gateup-aa, gateup2, gateup2-aa, addnorm, addnorm-aa, qkvgemm, qkvgemm-aa, attnchunk, attnpair, cardhits, cardhits-force, cardhits-aa, spaceclasses, spaceclasses-aa, chain, chain-aa, pieces, pieces-aa, ldmatrix, ldmatrix-aa, sync-spin, sync-block, sync-yield, sync-aa, gate, gate-hits, gate-aa or regs")
 	rounds := fs.Int("rounds", 21, "A/B rounds")
 	prefill := fs.Int("prefill", 0, "gate the BATCHED device prefill: prefill this many tokens on both tiers and diff; with -ab ldmatrix, the prompt each arm is timed on (default 512)")
 	depth := fs.Int("depth", 0, "context depth to run an -ab arm at; attention is 1% of a token at 0 and 30% at 1536")
@@ -949,6 +949,64 @@ func abRun(m *model.Model, io []engine.Option, g *gpu.GPU, which string, n, roun
 				fmt.Printf("%s: %s\n", name, acc[i])
 			}
 		}()
+	case "spaceclasses", "spaceclasses-aa":
+		// The expert page space in a class of slots a page size, against one
+		// class of the widest page (gpu.Config.UniformSpace): B is a second
+		// tier with an instance of its own on JITLLM_AB_DEVICES (the -devices
+		// grammar, a budget included), each arm its own space. -aa lays B
+		// out as A, the self-control of the two tiers. Each arm's counters
+		// are its own, summed over its rounds.
+		spec := os.Getenv("JITLLM_AB_DEVICES")
+		if spec == "" {
+			panic(fmt.Errorf("-ab %s needs JITLLM_AB_DEVICES, the second tier's devices", which))
+		}
+		uniform := which == "spaceclasses"
+		g2, err := gpu.OpenWith(append([]gpu.Option{gpu.WithDevices(spec), gpu.WithDeviceTune(gpu.TuneOff)},
+			append(gpuOptions(), gpu.WithConfig(func(c *gpu.Config) { c.UniformSpace = uniform }))...)...)
+		if err != nil {
+			panic(err)
+		}
+		defer g2.Close()
+		s2, err := engine.NewInstance(m, depth+rounds*n*2+16, io...)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return
+		}
+		defer s2.Close()
+		if err := s2.SetDevice(g2); err != nil {
+			panic(err)
+		}
+		if s2.GPULayers() != s.GPULayers() {
+			panic(fmt.Errorf("the second tier took %d blocks and the first %d: not one comparison", s2.GPULayers(), s.GPULayers()))
+		}
+		if depth > 0 {
+			ids := make([]int32, depth)
+			for i := range ids {
+				ids[i] = int32(1 + i%(m.Cfg.NVocab-1))
+			}
+			if _, err := s2.Prefill(ids); err != nil {
+				panic(err)
+			}
+		}
+		var acc [2]cardCounts
+		arm := func(i int, gg *gpu.GPU, si *engine.Instance) func(int) {
+			return func(it int) {
+				s0 := gg.Stats()
+				runOn(si, it)
+				acc[i].add(s0, gg.Stats(), it)
+			}
+		}
+		a = bench.Case{Name: "a class of slots a page size", Fn: arm(0, g, s)}
+		b = bench.Case{Name: map[bool]string{true: "one class of the widest page", false: "a class of slots a page size (again)"}[uniform], Fn: arm(1, g2, s2)}
+		defer func() {
+			for i, x := range [2]struct {
+				name string
+				g    *gpu.GPU
+			}{{a.Name, g}, {b.Name, g2}} {
+				st := x.g.Stats()
+				fmt.Printf("%s: %s; a space of %d slots in %d classes, %d bytes, %d pages held\n", x.name, acc[i], st.SpaceSlots, st.SpaceClasses, st.StreamCacheBytes, st.SpaceHeld)
+			}
+		}()
 	case "gate", "gate-hits", "gate-aa":
 		// A streamed block's misses filled behind its page gate
 		// (gpu.Config.NoCardGate false) against the old way (CardHits -1),
@@ -1023,7 +1081,7 @@ func abRun(m *model.Model, io []engine.Option, g *gpu.GPU, which string, n, roun
 		a = bench.Case{Name: "per-op launches", Fn: func(it int) { g.Persist = false; step(it) }}
 		b = bench.Case{Name: "per-op launches (again)", Fn: func(it int) { g.Persist = false; step(it) }}
 	default:
-		panic(fmt.Errorf("jitllm: -ab takes regs, attnchunk, kvlayout, attnpair, head, submit, graph, persist, persistdeps, persistdeps-grid, persist-aa, cardhits, cardhits-force, cardhits-aa, sync-spin, sync-block, sync-yield, sync-aa, gate, gate-hits or gate-aa, not %q", which))
+		panic(fmt.Errorf("jitllm: -ab takes regs, attnchunk, kvlayout, attnpair, head, submit, graph, persist, persistdeps, persistdeps-grid, persist-aa, cardhits, cardhits-force, cardhits-aa, spaceclasses, spaceclasses-aa, sync-spin, sync-block, sync-yield, sync-aa, gate, gate-hits or gate-aa, not %q", which))
 	}
 	r := bench.AB(a, b, rounds, n)
 	fmt.Printf("\n%d blocks on device\n%s\n", s.GPULayers(), r)
@@ -1063,6 +1121,7 @@ func abRun(m *model.Model, io []engine.Option, g *gpu.GPU, which string, n, roun
 type cardCounts struct {
 	tokens                                                          int
 	submits, mid, reads, replays, captures, blocks, resumes, redone int
+	steps, clean, hits, misses                                      int
 	hostReads, syncs, gates, missBlocks                             int
 	// gateSecs and missSecs are what the card waited on a missing block,
 	// filled behind its gate or after a mid-block read.
@@ -1081,6 +1140,10 @@ func (c *cardCounts) add(a, b gpu.Stats, tokens int) {
 	c.resumes += b.CardResumes - a.CardResumes
 	c.redone += b.CardRedone - a.CardRedone
 	c.bytes += b.StreamBytes - a.StreamBytes
+	c.steps += b.StreamSteps - a.StreamSteps
+	c.clean += b.CleanSteps - a.CleanSteps
+	c.hits += b.StreamCacheHits - a.StreamCacheHits
+	c.misses += b.StreamCacheMisses - a.StreamCacheMisses
 }
 
 func (c cardCounts) String() string {
@@ -1088,9 +1151,11 @@ func (c cardCounts) String() string {
 	per := func(secs float64, k int) float64 { return 1e3 * secs / float64(max(k, 1)) }
 	return fmt.Sprintf("per token: %.2f submissions, %.2f selections read mid-block, %.2f logs read, %.2f replays, %.2f captures; "+
 		"%.2f blocks on the card, %.3f resumes (%.2f blocks run again); %.0f bytes of experts uploaded; "+
+		"%.2f streamed submissions, %.3f every selection held; selections %.4f held; "+
 		"%.2f reads back, %.2f syncs, %.2f gates filled (%.3f ms each), %.2f blocks missed after a mid-block read (%.3f ms each) (%d tokens)",
 		float64(c.submits)/n, float64(c.mid)/n, float64(c.reads)/n, float64(c.replays)/n, float64(c.captures)/n,
 		float64(c.blocks)/n, float64(c.resumes)/n, float64(c.redone)/n, float64(c.bytes)/n,
+		float64(c.steps)/n, float64(c.clean)/n, float64(c.hits)/float64(max(c.hits+c.misses, 1)),
 		float64(c.hostReads)/n, float64(c.syncs)/n, float64(c.gates)/n, per(c.gateSecs, c.gates),
 		float64(c.missBlocks)/n, per(c.missSecs, c.missBlocks), c.tokens)
 }

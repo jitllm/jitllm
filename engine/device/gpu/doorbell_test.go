@@ -22,7 +22,7 @@ func TestAGateTakesNoPageTheTokenStillReads(t *testing.T) {
 		{4, 8, 2, 5}, {6, 16, 4, 9}, {3, 64, 8, 17}, {8, 4, 1, 3},
 	} {
 		r := rand.New(rand.NewPCG(uint64(c.blocks), uint64(c.experts)))
-		sp := newExpSpace(c.slots, spaceAlign)
+		sp := newExpSpace([]spaceClass{{stride: spaceAlign, n: c.slots}})
 		g := &devTier{devShared: &devShared{Config: &Config{}}, Stats: &Stats{}}
 		d := &doorbell{bellN: cardRound(4 * (c.k + 2)), done: make([]bool, c.blocks)}
 		d.host = make([]byte, c.blocks*d.bellN)

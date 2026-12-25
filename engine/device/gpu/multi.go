@@ -1091,7 +1091,7 @@ func (g *devTier) spaceDue() bool {
 // its walk makes (prewarmPromptWidths) -- and the page space takes what
 // they leave beside the room spaceRoom keeps (makeSpace). Its blocks'
 // forms were composed over the space at their offers and do not depend on
-// its slots (expSpace.formed): a block that joins here, never formed over
+// its slots (spaceClass.formed): a block that joins here, never formed over
 // a space, forms over it after. Callers hold g.mu.
 func (g *devTier) sizeSpace() {
 	g.prewarmPromptWidths()
@@ -1179,11 +1179,11 @@ func (g *devTier) uncachedStreams() []*layer {
 	return ls
 }
 
-// newSpace is the model's page space on the card: n slots stride bytes
-// apart in one buffer, or nil and nothing held when the card cannot
-// allocate it. Callers hold g.mu.
-func (g *devTier) newSpace(n, stride int) *expSpace {
-	need := uint64(n) * uint64(stride)
+// newSpace is the model's page space on the card: classes cls in one
+// buffer, or nil and nothing held when the card cannot allocate it.
+// Callers hold g.mu.
+func (g *devTier) newSpace(cls []spaceClass) *expSpace {
+	need := classBytes(cls)
 	if !g.room(g.footprint(int(need))) {
 		return nil
 	}
@@ -1194,10 +1194,96 @@ func (g *devTier) newSpace(n, stride int) *expSpace {
 	}
 	g.charge(need)
 	g.SpaceBound, g.SpaceBytes = g.maxBuffer(), max(g.SpaceBytes, need)
-	sp := newExpSpace(n, stride)
-	sp.buf, sp.formed, g.space = b, g.formedFor(stride), sp
-	g.StreamCacheSize = max(g.StreamCacheSize, n)
+	sp := newExpSpace(cls)
+	sp.buf, g.space = b, sp
+	g.StreamCacheSize = max(g.StreamCacheSize, sp.slots())
 	return sp
+}
+
+// classBytes is the bytes classes cls take.
+func classBytes(cls []spaceClass) uint64 {
+	var n uint64
+	for _, c := range cls {
+		n += uint64(c.n) * uint64(c.stride)
+	}
+	return n
+}
+
+// spaceClasses is the classes a page space for blocks ls is made of: one
+// a stride (strideOf), each with every page of its blocks and the sheets
+// its forms are made at (formedFor), widest first. Callers hold g.mu.
+func (g *devTier) spaceClasses(ls []*layer) []spaceClass {
+	var cls []spaceClass
+	for _, l := range ls {
+		w := g.strideOf(l)
+		i := slices.IndexFunc(cls, func(c spaceClass) bool { return c.stride == w })
+		if i < 0 {
+			i = len(cls)
+			cls = append(cls, spaceClass{stride: w, formed: g.formedFor(w)})
+		}
+		cls[i].n += l.stream.nExpert
+	}
+	slices.SortStableFunc(cls, func(a, b spaceClass) int { return b.stride - a.stride })
+	return cls
+}
+
+// seedClasses is classes cls at a slot past a call's selection of k each,
+// the fewest a class holds.
+func seedClasses(cls []spaceClass, k int) []spaceClass {
+	cls = slices.Clone(cls)
+	for i := range cls {
+		cls[i].n = k + 1
+	}
+	return cls
+}
+
+// splitSpace is how many slots each class of want (its n every page of its
+// blocks) takes in room bytes, and at most pages slots where pages is above
+// 0: each a slot past a call's selection of k, and of the rest the same
+// share of its pages for every class -- each block of the space keeps the
+// same share of its experts, its pages taking their own bytes -- the
+// slots the shares round down leave given a class at a time. nil where a
+// class would hold no more than a call's selection.
+func splitSpace(want []spaceClass, room uint64, pages, k int) []spaceClass {
+	var base, rest uint64
+	nb, nr := 0, 0
+	for _, c := range want {
+		if c.n <= k {
+			return nil
+		}
+		base += uint64(k+1) * uint64(c.stride)
+		rest += uint64(c.n-k-1) * uint64(c.stride)
+		nb, nr = nb+k+1, nr+c.n-k-1
+	}
+	if base > room || pages > 0 && nb > pages {
+		return nil
+	}
+	num, den := room-base, rest
+	if num >= den {
+		num, den = 1, 1
+	}
+	if pages > 0 && pages-nb < nr && uint64(pages-nb)*den < num*uint64(nr) {
+		num, den = uint64(pages-nb), uint64(nr)
+	}
+	out := slices.Clone(want)
+	used, n := uint64(0), 0
+	for i := range out {
+		out[i].n = k + 1 + int(uint64(want[i].n-k-1)*num/den)
+		used += uint64(out[i].n) * uint64(out[i].stride)
+		n += out[i].n
+	}
+	for more := true; more; {
+		more = false
+		for i := range out {
+			if c := &out[i]; c.n < want[i].n && used+uint64(c.stride) <= room && (pages <= 0 || n < pages) {
+				c.n++
+				used += uint64(c.stride)
+				n++
+				more = true
+			}
+		}
+	}
+	return out
 }
 
 // joinSpace puts block l's experts in space sp: its banks become views of
@@ -1207,7 +1293,12 @@ func (g *devTier) newSpace(n, stride int) *expSpace {
 // hold g.mu.
 func (g *devTier) joinSpace(l *layer, sp *expSpace) bool {
 	st := l.stream
-	k, n := len(st.sel), sp.slots()
+	ci := sp.classOf(g.strideOf(l))
+	if ci < 0 {
+		return false
+	}
+	c := sp.cls[ci]
+	k, n := len(st.sel), c.first+c.n
 	off, _ := spaceLayout(st.sh)
 	var vs [3]*resident
 	undo := func() {
@@ -1228,7 +1319,7 @@ func (g *devTier) joinSpace(l *layer, sp *expSpace) bool {
 			// A format with no such plane still binds a word (residentCompact).
 			at, size := 0, 4
 			if w > 0 {
-				at, size = off[m][p], (n-1)*sp.stride+w
+				at, size = sp.spaceBase(ci)+off[m][p], (n-1)*c.stride+w
 			}
 			b, err := backend.View(sp.buf, at, size)
 			if err != nil {
@@ -1252,6 +1343,7 @@ func (g *devTier) joinSpace(l *layer, sp *expSpace) bool {
 		}
 	}
 	st.join(sp, st.nExpert)
+	st.cls = ci
 	g.spaceGen++
 	return true
 }
@@ -1318,12 +1410,12 @@ func (g *devTier) dropCaches(n uint64) bool {
 // leaves (spaceRoom) take go back, and its blocks stay in it. The pages it
 // held go with its buffer -- copies of host pages, read again as the
 // blocks miss them. The blocks' forms are those made over the space,
-// bounded at the sheets it was formed at (expSpace.formed): every page
-// table names a slot the smaller space holds, so a step composes nothing.
-// It never goes below a slot past a call's selection, the least a form
-// over it runs in; only where even that cannot be made do the blocks go
-// back to their plain banks, which no form reads. It reports whether n
-// fits. Callers hold g.mu, outside a submission.
+// bounded at the sheets each class was formed at (spaceClass.formed):
+// every page table names a slot the smaller space holds, so a step
+// composes nothing. It never goes below a slot past a call's selection a
+// class, the least a form over it runs in; only where even that cannot be
+// made do the blocks go back to their plain banks, which no form reads. It
+// reports whether n fits. Callers hold g.mu, outside a submission.
 func (g *devTier) shrinkSpace(n uint64) bool {
 	sp := g.space
 	ls := g.spaceLayers()
@@ -1331,19 +1423,14 @@ func (g *devTier) shrinkSpace(n uint64) bool {
 		g.unjoin(l)
 	}
 	g.dropGraph()
-	most := min(sp.formed, sp.slots())
-	next := g.fitSpace(ls, sp.stride, n+g.spaceRoom(), most)
+	next := g.fitSpace(ls, n+g.spaceRoom(), sp)
 	if next == nil {
-		next = g.fitSpace(ls, sp.stride, n, most)
+		next = g.fitSpace(ls, n, sp)
 	}
 	if next == nil {
 		// The blocks' forms read a space: one of a slot past a call's
-		// selection stays, and n is left to what else makes room.
-		k := 0
-		for _, l := range ls {
-			k = max(k, len(l.stream.sel))
-		}
-		next = g.newSpace(k+1, sp.stride)
+		// selection a class stays, and n is left to what else makes room.
+		next = g.newSpace(seedClasses(g.spaceClasses(ls), selectionOf(ls)))
 	}
 	if next == nil {
 		g.CachesDropped += len(ls)
@@ -1357,36 +1444,33 @@ func (g *devTier) shrinkSpace(n uint64) bool {
 
 // makeSpace sizes the card's one page space for the model: the budget
 // less what the card holds now and owe, room it keeps out of the space for
-// what outranks it, every streamed block joining it, its slots as wide as
-// the widest page of the model's mixtures (spaceStrideOf) so blocks of any
-// formats share them. Config.SpacePages states its pages instead
-// (negative: none). Measured rather than estimated -- the scratch, the
-// head and the shared bank are whatever they came to -- and per card, so a
-// card that took the head makes a smaller space than one that did not.
-// The seed its blocks joined at their offers (spaceAtOffer) is made again
-// at that size, and a sized space takes a block placed after it where its
-// page fits a slot; where it does not, the space is made again, wider,
-// for every block. Callers hold g.mu.
+// what outranks it, every streamed block joining it, a class of slots for
+// each page size of its blocks (spaceClasses, strideOf) so a page takes its
+// own bytes and blocks of one size share their class's slots, each class
+// the same share of its pages where the room does not hold them all
+// (splitSpace). Config.SpacePages states its pages instead (negative:
+// none). Measured rather than estimated -- the scratch, the head and the
+// shared bank are whatever they came to -- and per card, so a card that
+// took the head makes a smaller space than one that did not. The seed its
+// blocks joined at their offers (spaceAtOffer) is made again at that size,
+// and a sized space takes a block placed after it where it has the
+// block's class; where it does not, the space is made again for every
+// block. Callers hold g.mu.
 func (g *devTier) makeSpace(owe uint64) {
 	ls := g.uncachedStreams()
 	sp := g.space
 	if len(ls) == 0 && (sp == nil || !sp.seed) {
 		return
 	}
-	stride := 0
-	for _, l := range ls {
-		stride = max(stride, spaceStrideOf(l))
-	}
 	if sp != nil {
-		if stride <= sp.stride && !sp.seed {
+		if !sp.seed && g.spaceHolds(sp, ls) {
 			g.joinAll(ls, sp)
 			return
 		}
-		stride = max(stride, sp.stride)
 		in := g.spaceLayers()
 		// The seed is what its blocks' forms read: a card with no room for
 		// a wider space keeps it, never freed for one that does not fit.
-		if sp.seed && !g.seedOutgrown(sp, append(slices.Clip(ls), in...), stride, owe) {
+		if sp.seed && !g.seedOutgrown(sp, owe) {
 			return
 		}
 		for _, l := range in {
@@ -1394,7 +1478,7 @@ func (g *devTier) makeSpace(owe uint64) {
 		}
 		ls = append(ls, in...)
 	}
-	if next := g.fitSpace(ls, stride, owe, 0); next != nil {
+	if next := g.fitSpace(ls, owe, nil); next != nil {
 		g.SpacesMade++
 		g.joinAll(ls, next)
 		return
@@ -1402,7 +1486,7 @@ func (g *devTier) makeSpace(owe uint64) {
 	// The seed is what the blocks' forms read: a card with no room for more
 	// keeps it rather than leave them on banks no form reads.
 	if sp != nil && sp.seed {
-		g.seedSpace(ls, stride)
+		g.seedSpace(ls)
 	}
 	// A block no space took back runs on its plain bank, formed over it
 	// here, at the placement, as unseed forms it.
@@ -1413,27 +1497,44 @@ func (g *devTier) makeSpace(owe uint64) {
 	}
 }
 
-// seedOutgrown says a space past seed sp, of stride-byte slots for blocks
-// ls, holds more than a call's selection beside owe once the seed's bytes
-// come back. Callers hold g.mu.
-func (g *devTier) seedOutgrown(sp *expSpace, ls []*layer, stride int, owe uint64) bool {
+// spaceHolds says space sp has a class for every block of ls. Callers hold
+// g.mu.
+func (g *devTier) spaceHolds(sp *expSpace, ls []*layer) bool {
+	for _, l := range ls {
+		if sp.classOf(g.strideOf(l)) < 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// selectionOf is the widest selection of blocks ls.
+func selectionOf(ls []*layer) int {
 	k := 0
 	for _, l := range ls {
 		k = max(k, len(l.stream.sel))
 	}
+	return k
+}
+
+// seedOutgrown says a space past seed sp fits beside owe once the seed's
+// bytes come back: room for the seed again at least, more than a call's
+// selection in each of its classes. Callers hold g.mu.
+func (g *devTier) seedOutgrown(sp *expSpace, owe uint64) bool {
 	g.settleRounding()
 	free := g.limit + sp.bytes()
 	held := g.used + g.slack() + g.reserved() + owe
-	return stride > 0 && held < free && int((free-held)/uint64(stride)) > k
+	return held < free && free-held >= sp.bytes()
 }
 
 // spaceAtOffer puts streamed block l in the card's page space as it is
 // placed, before its forms are composed: they are composed once, over the
-// space, at the sheets every space of its stride is formed at (formedFor),
+// space, at the sheets every class of its stride is formed at (formedFor),
 // so the space sized later (sizeSpace), shrunk or made again composes
 // nothing. A card with no space yet makes a seed: one selection and a
-// slot, the fewest a space holds. A card that keeps no space, a space of
-// a narrower slot, or no room for a seed leaves l on its plain bank.
+// slot a class, the fewest a space holds; a seed with no class for l's
+// pages is made again with one. A card that keeps no space, a sized space
+// with no class for l, or no room for a seed leaves l on its plain bank.
 // Callers hold g.mu.
 func (g *devTier) spaceAtOffer(l *layer) {
 	if l == nil || l.stream == nil || l.stream.cached() || l.bank(2) == nil || g.SpacePages < 0 || g.unseeded {
@@ -1443,25 +1544,33 @@ func (g *devTier) spaceAtOffer(l *layer) {
 	if g.SpacePages > 0 && g.SpacePages <= k {
 		return
 	}
-	stride := spaceStrideOf(l)
-	if sp := g.space; sp != nil {
-		if stride <= sp.stride {
-			g.joinAll([]*layer{l}, sp)
+	sp := g.space
+	switch {
+	case sp == nil:
+		g.seedSpace([]*layer{l})
+	case g.spaceHolds(sp, []*layer{l}):
+		g.joinAll([]*layer{l}, sp)
+	case sp.seed:
+		in := g.spaceLayers()
+		ls := append(slices.Clone(in), l)
+		next := g.newSpace(seedClasses(g.spaceClasses(ls), selectionOf(ls)))
+		if next == nil {
+			g.StreamCacheShort++
+			return
 		}
-		return
+		for _, x := range in {
+			g.unjoin(x)
+		}
+		next.seed = true
+		g.joinAll(ls, next)
 	}
-	g.seedSpace([]*layer{l}, stride)
 }
 
 // seedSpace makes a seed for blocks ls (spaceAtOffer) and joins them to
 // it, or leaves them on their plain banks where it does not fit. Callers
 // hold g.mu.
-func (g *devTier) seedSpace(ls []*layer, stride int) {
-	k := 0
-	for _, l := range ls {
-		k = max(k, len(l.stream.sel))
-	}
-	sp := g.newSpace(k+1, stride)
+func (g *devTier) seedSpace(ls []*layer) {
+	sp := g.newSpace(seedClasses(g.spaceClasses(ls), selectionOf(ls)))
 	if sp == nil {
 		g.StreamCacheShort++
 		return
@@ -1496,33 +1605,40 @@ func (g *devTier) unseed(n uint64) {
 	}
 }
 
-// formedFor is the sheets the forms over a page space of stride-byte
-// slots are made at: the card's budget in such slots, which no space of
-// that stride passes, fixed at the first space made at the stride. A form
-// reads a slot its page table names, bounded at these sheets, so one form
-// serves the space at every size. The space is one buffer and each plane
-// a view across its slots, so on a device that binds no buffer past some
-// size (backend.BufferLimited) it holds no more slots than that size: a
-// wider view binds short. Callers hold g.mu.
+// formedFor is the sheets the forms over a class of stride-byte slots are
+// made at: the card's budget in such slots, which no space passes in that
+// class's slots and those before it (spaceBase), fixed at the first space
+// made with the stride. A form reads a slot its page table names, bounded
+// at these sheets, so one form serves the space at every size. The space is
+// one buffer and each plane a view across its slots, so on a device that
+// binds no buffer past some size (backend.BufferLimited) no class holds more
+// slots than that size, and the space, bounded by every class's sheets, no
+// more bytes: a wider view binds short and reads pages that are not there.
+// Callers hold g.mu.
 func (g *devTier) formedFor(stride int) int {
-	if g.formStride != stride || g.formSheets == 0 {
-		n := g.limit / uint64(stride)
-		if mb := g.maxBuffer(); mb > 0 {
-			n = min(n, mb/uint64(stride))
+	for _, f := range g.formed {
+		if f[0] == stride {
+			return f[1]
 		}
-		g.formStride, g.formSheets = stride, max(int(n), 1)
 	}
-	return g.formSheets
+	n := g.limit / uint64(stride)
+	if mb := g.maxBuffer(); mb > 0 {
+		n = min(n, mb/uint64(stride))
+	}
+	f := max(int(n), 1)
+	g.formed = append(g.formed, [2]int{stride, f})
+	return f
 }
 
-// spaceStrideOf is the slot a page space holding streamed block l is made
-// at: the widest expert page of any mixture block of l's container in the
-// card's layout, or l's own where it is wider or the container is not at
-// hand. A block placed after another joins its space without making it
-// again wider, which would form every block over it again.
-func spaceStrideOf(l *layer) int {
+// strideOf is the slot streamed block l takes in a page space: its own
+// page in the card's layout, so blocks of one page size share a class of
+// slots and a page takes its own bytes. Config.UniformSpace makes it the
+// widest expert page of any mixture block of l's container, or l's own
+// where it is wider or the container is not at hand: one class every
+// block shares, each page in a slot of the widest.
+func (g *devTier) strideOf(l *layer) int {
 	_, own := spaceLayout(l.stream.sh)
-	if fr := l.stream.fr; fr != nil {
+	if fr := l.stream.fr; fr != nil && g.UniformSpace {
 		return max(own, containerStride(fr.File()))
 	}
 	return own
@@ -1567,58 +1683,77 @@ func containerStride(f *jlm.File) int {
 	return stride
 }
 
-// fitSpace is the widest page space of stride-byte slots for blocks ls that
-// leaves owe beside it, at most most slots where most is above 0 and never
-// past the sheets its forms are made at (formedFor); nil, and nothing held,
-// where it would hold no more than a call's selection. The space is the
-// card's (newSpace); the blocks are not joined to it. Callers hold g.mu.
-func (g *devTier) fitSpace(ls []*layer, stride int, owe uint64, most int) *expSpace {
-	k, experts := 0, 0
-	for _, l := range ls {
-		k = max(k, len(l.stream.sel))
-		experts += l.stream.nExpert
+// fitSpace is the widest page space for blocks ls that leaves owe beside
+// it (spaceClasses, splitSpace), each class at most the slots most's class
+// of its stride holds where most is not nil and never past the sheets its
+// forms are made at (formedFor); nil, and nothing held, where a class would
+// hold no more than a call's selection. The space is the card's
+// (newSpace); the blocks are not joined to it. Callers hold g.mu.
+func (g *devTier) fitSpace(ls []*layer, owe uint64, most *expSpace) *expSpace {
+	k, want := selectionOf(ls), g.spaceClasses(ls)
+	if len(want) == 0 {
+		return nil
 	}
 	// The room as room() counts it. The budget already leaves the driver its
 	// headroom.
 	g.settleRounding()
 	held := g.used + g.slack() + g.reserved() + owe
-	if stride == 0 || held >= g.limit {
+	if held >= g.limit {
 		return nil
 	}
-	// A space past every expert of its blocks holds nothing more.
-	n := min(int((g.limit-held)/uint64(stride)), experts)
-	if sheets := g.formedFor(stride); sheets < n {
-		// A seed is k+1 slots, a call's selection and one more, and a page
-		// is a few MB, so it is far under any device's limit: only a space
-		// sized from the card's budget reaches it.
-		if mb := g.maxBuffer(); mb > 0 && uint64(sheets) == mb/uint64(stride) {
-			g.SpaceBounded++
+	room, step := g.limit-held, uint64(want[len(want)-1].stride)
+	budget := room
+	for i := range want {
+		c := &want[i]
+		// A class's slots and those before it lie within its forms' sheets.
+		room = min(room, uint64(c.formed)*uint64(c.stride))
+		if most != nil {
+			if j := most.classOf(c.stride); j >= 0 {
+				c.n = min(c.n, most.cls[j].n)
+			}
 		}
-		n = sheets
 	}
-	if most > 0 {
-		n = min(n, most)
+	// A space only the device's one-buffer limit held below the card's budget
+	// counts as bounded.
+	if mb := g.maxBuffer(); mb > 0 && room < budget {
+		for _, c := range want {
+			if uint64(c.formed) == mb/uint64(c.stride) && uint64(c.formed)*uint64(c.stride) == room {
+				g.SpaceBounded++
+				break
+			}
+		}
 	}
+	cls := splitSpace(want, room, 0, k)
 	if g.SpacePages > 0 {
-		if n < g.SpacePages {
+		if classSlots(cls) < g.SpacePages {
 			g.StreamCacheShort++
 		}
-		n = min(n, g.SpacePages)
+		cls = splitSpace(want, room, g.SpacePages, k)
 	}
 	// On a card that streams blocks the space is held for good: it leaves
 	// the slot the streamed blocks swap through (keepsSlot).
-	for ; n > k && !g.keepsSlot(uint64(n)*uint64(stride)); n-- {
+	for cls != nil && !g.keepsSlot(classBytes(cls)) {
+		cls = splitSpace(want, classBytes(cls)-step, g.SpacePages, k)
 	}
-	// The space must hold more than a call's selection to keep anything.
 	var sp *expSpace
-	for ; n > k && sp == nil; n-- {
+	for cls != nil && sp == nil {
 		// A card's allocations round, so the space can be a slot too many:
 		// it steps down rather than go without.
-		if sp = g.newSpace(n, stride); sp == nil {
+		if sp = g.newSpace(cls); sp == nil {
 			g.StreamCacheShort++
+			cls = splitSpace(want, classBytes(cls)-step, g.SpacePages, k)
 		}
 	}
 	return sp
+}
+
+// classSlots is the slots classes cls hold; 0 for nil.
+func classSlots(cls []spaceClass) int {
+	n := 0
+	for _, c := range cls {
+		n += c.n
+	}
+	return n
 }
 
 // joinAll joins blocks ls to space sp, the recordings over their plain
@@ -2963,7 +3098,7 @@ func (g *GPU) prepHead(sid uint64, h *nn.Head) bool {
 // expert page space: the head is read every token, an expert page at its
 // selection rate, so the space gives its room back and is made again from
 // what the head leaves (respace), its blocks' forms those placement made
-// (expSpace.formed).
+// (spaceClass.formed).
 func (d *devTier) headFromSpace(h *nn.Head) bool {
 	d.mu.Lock()
 	sp := d.space
@@ -3827,7 +3962,8 @@ func (g *GPU) CacheCoverage() (at, twice []float64) {
 			h := append([]uint32(nil), l.stream.heat...)
 			slices.SortFunc(h, func(a, b uint32) int { return int(b) - int(a) })
 			var tot, c1, c2 float64
-			n := l.stream.sp.slots() / max(len(l.stream.sp.members), 1)
+			st := l.stream
+			n := st.class().n / max(st.sp.classMembers(st.cls), 1)
 			for i, v := range h {
 				tot += float64(v)
 				if i < n {

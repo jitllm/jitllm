@@ -208,8 +208,10 @@ type streamBank struct {
 	// slotOf maps an expert to the space's slot holding it or -1 and pages
 	// is the slots the block holds, oldest use first; bank is the buffer the
 	// map was built over; calls counts the block's lookups, the clock its
-	// pages' recency is read in (expSpace.victim).
+	// pages' recency is read in (expSpace.victim); cls is the class of the
+	// space its pages take slots of (spaceClass).
 	sp     *expSpace
+	cls    int
 	slotOf []int32
 	pages  slotList
 	calls  uint64
@@ -446,6 +448,9 @@ func (st *streamBank) uncache() {
 
 // cached reports whether this block's experts are cached in a page space.
 func (st *streamBank) cached() bool { return st.sp != nil }
+
+// class is the class of the space the block's pages take slots of.
+func (st *streamBank) class() *spaceClass { return &st.sp.cls[st.cls] }
 
 // lookup maps this token's selection onto the space's slots: a hit keeps its
 // slot, a miss takes the slot the space's order gives up first among those
@@ -782,10 +787,11 @@ func (st *streamBank) put(g *devTier, s backend.Session, l *layer, nExpert int, 
 				stride = rawStride(pair.r.t, n, pair.r.k)
 			}
 			dst := [3]backend.Buf{pair.r.qs, pair.r.d, pair.r.sc}[pl]
-			// A space's slots are a page apart, in every plane.
+			// A space's slots are a page of the block's class apart, in
+			// every plane.
 			slot := n
 			if st.cached() {
-				slot = st.sp.stride
+				slot = st.class().stride
 			}
 			direct := (n >= g.directBytes() || !contiguous || fromFrames && n >= framePlane) && stride == n
 			var buf []byte

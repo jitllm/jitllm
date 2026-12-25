@@ -314,6 +314,11 @@ type Config struct {
 	// stated pages makes the space as large as the room holds
 	// (Stats.StreamCacheShort).
 	SpacePages int
+	// UniformSpace lays the page space out in one class of slots, each as
+	// wide as the widest expert page of the model's mixtures, where it
+	// would otherwise take a class a page size (devTier.strideOf): the
+	// control arm of the classes' measurement.
+	UniformSpace bool
 	// NoStreamWarm leaves a streamed block's experts to their first
 	// selection, where the warm read behind placement would read every
 	// expert into frames that hold them all (devTier.warmStreams).
@@ -853,6 +858,9 @@ type Stats struct {
 	// beside their blocks' plain banks: copies of host pages, given back
 	// first when history or a block needs the card (dropCaches).
 	StreamCacheBytes uint64
+	// SpaceSlots is the slots the device's page space has now, SpaceHeld
+	// those holding a page and SpaceClasses its classes of slots.
+	SpaceSlots, SpaceHeld, SpaceClasses int
 	// StreamGroupsTuned is the group count the fill tuner holds (0: not
 	// tuning, a stated Config.StreamGroups).
 	StreamGroupsTuned int
@@ -1161,6 +1169,10 @@ type Stats struct {
 	// paths' cost of a missing block.
 	CardGates, MissUpBlocks int
 	GateSecs, GateBytes     float64
+	// StreamSteps counts the submissions through streamed blocks and
+	// CleanSteps those of them every selection of which the page space
+	// held, on the card or the old way.
+	StreamSteps, CleanSteps int
 	// Chains is the submissions that ran several scratch sets' runs as one
 	// (chain.go), and ChainRuns the runs they carried.
 	Chains, ChainRuns int
@@ -1397,6 +1409,9 @@ func (s *Stats) add(o Stats) {
 	s.SpaceBound = max(s.SpaceBound, o.SpaceBound)
 	s.SpaceBytes = max(s.SpaceBytes, o.SpaceBytes)
 	s.StreamCacheBytes += o.StreamCacheBytes
+	s.SpaceSlots += o.SpaceSlots
+	s.SpaceHeld += o.SpaceHeld
+	s.SpaceClasses = max(s.SpaceClasses, o.SpaceClasses)
 	s.StreamGroupsTuned = max(s.StreamGroupsTuned, o.StreamGroupsTuned)
 	s.StreamPinHalfTuned = max(s.StreamPinHalfTuned, o.StreamPinHalfTuned)
 	s.StreamDirectTuned = max(s.StreamDirectTuned, o.StreamDirectTuned)
@@ -1495,6 +1510,8 @@ func (s *Stats) add(o Stats) {
 	s.CardRedone += o.CardRedone
 	s.CardHeads += o.CardHeads
 	s.CardReads += o.CardReads
+	s.StreamSteps += o.StreamSteps
+	s.CleanSteps += o.CleanSteps
 	s.CardGates += o.CardGates
 	s.MissUpBlocks += o.MissUpBlocks
 	s.GateSecs += o.GateSecs
@@ -2429,13 +2446,13 @@ type devShared struct {
 	// while the report stands without being read (DeclineSize).
 	refusedRoom roomMemo
 	// space is the model's expert page space on this card, nil for none
-	// (makeSpace); formStride and formSheets are the slot and the sheets
-	// the forms over a space are made at (formedFor); unseeded says a block
+	// (makeSpace); formed is each stride of slots and the sheets the forms
+	// over a class of it are made at (formedFor); unseeded says a block
 	// of this placement took the seed's room (unseed), so no later offer
 	// seeds again. Guarded by mu.
-	space                  *expSpace
-	formStride, formSheets int
-	unseeded               bool
+	space    *expSpace
+	formed   [][2]int
+	unseeded bool
 	// spaceGen counts the changes to which blocks read the space and through
 	// which views: a recording of blocks run on the card (cardhits.go) is
 	// keyed by it. hits is those blocks' tables and logs. Guarded by mu.
@@ -2973,6 +2990,7 @@ func (d *devTier) stats() Stats {
 	s.SpaceFormats = len(formats)
 	if d.space != nil {
 		s.StreamCacheBytes += d.space.bytes()
+		s.SpaceSlots, s.SpaceHeld, s.SpaceClasses = d.space.slots(), d.space.held(), len(d.space.cls)
 	}
 	if d.composer != nil {
 		s.ComposerRuns = int(d.composer.FormedHere())

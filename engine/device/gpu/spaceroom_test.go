@@ -34,17 +34,30 @@ func (b *fakeBuf) View(off, n int) (backend.Buf, error) {
 // bank freed when the test ends, before the tier closes.
 func spaceStreams(t *testing.T, g *devTier, d *fakeDev, blocks, k, experts, plane int) int {
 	t.Helper()
-	var sh [3][3]int
-	for m := range sh {
-		sh[m][0] = plane
+	planes := make([]int, blocks)
+	for i := range planes {
+		planes[i] = plane
 	}
-	_, stride := spaceLayout(sh)
+	return spaceStreamsOf(t, g, d, planes, k, experts)[0]
+}
+
+// spaceStreamsOf is spaceStreams with block i's planes planes[i] bytes an
+// expert, and each block's stride.
+func spaceStreamsOf(t *testing.T, g *devTier, d *fakeDev, planes []int, k, experts int) []int {
+	t.Helper()
+	blocks := len(planes)
+	strides := make([]int, blocks)
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.layers == nil {
 		g.layers = map[int]*layer{}
 	}
-	for li := range blocks {
+	for li, plane := range planes {
+		var sh [3][3]int
+		for m := range sh {
+			sh[m][0] = plane
+		}
+		_, strides[li] = spaceLayout(sh)
 		l := &layer{stream: &streamBank{sh: sh, sel: make([]uint32, k), nExpert: experts, li: li}}
 		for _, role := range []jlm.Role{jlm.RoleExpGateBank, jlm.RoleExpUpBank, jlm.RoleExpDownBank} {
 			var bufs [3]backend.Buf
@@ -77,7 +90,7 @@ func spaceStreams(t *testing.T, g *devTier, d *fakeDev, blocks, k, experts, plan
 			delete(g.layers, li)
 		}
 	})
-	return stride
+	return strides
 }
 
 // spaceTier is a card of one fake device whose budget leaves room for slots
@@ -116,7 +129,7 @@ func sheetsRead(g *devTier) (sheets, rows []int) {
 // not fit beside the card's expert page space takes back the slots it needs
 // (shrinkSpace), and no more: the blocks stay in a space of the slots what
 // is left holds, their buffers that space's and their forms' sheets those
-// the space was formed at (expSpace.formed), so a step composes nothing;
+// the space was formed at (spaceClass.formed), so a step composes nothing;
 // the old space's memory comes back. A charge that would leave no more
 // than a call's selection keeps a space of a slot past it, the least its
 // blocks' forms run in, and is refused: the blocks stay in it.
@@ -343,5 +356,5 @@ func formedOf(sp *expSpace) int {
 	if sp == nil {
 		return 0
 	}
-	return sp.formed
+	return sp.cls[0].formed
 }

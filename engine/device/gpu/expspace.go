@@ -1,6 +1,8 @@
 package gpu
 
 import (
+	"slices"
+
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/sched"
@@ -11,22 +13,26 @@ import (
 // every plane binds as a view.
 const spaceAlign = 256
 
-// expSpace is a card's page space for a model's expert pages: one buffer of
-// slots stride bytes apart, every slot holding one expert page -- the
-// container's unit, one per (mixture block, expert) -- of whichever block
-// last missed it, laid out by that block's formats (spaceLayout). A block
-// short of a slot takes the one the pages' order gives up first
-// (jlm.EvictsBefore, the host's frames' order), whichever block's page that
-// is: the space is the model's on the card, not a block's.
+// expSpace is a card's page space for a model's expert pages: one buffer
+// in classes of slots (spaceClass), every slot holding one expert page --
+// the container's unit, one per (mixture block, expert) -- of whichever
+// block of its class last missed it, laid out by that block's formats
+// (spaceLayout). A class's slots are its blocks' page apart, so a page
+// takes its own bytes, not the widest page's. A block short of a slot takes
+// the one of its class the pages' order gives up first (jlm.EvictsBefore,
+// the host's frames' order), whichever block's page that is: the space is
+// the model's on the card, not a block's.
 //
 // Each block reads it through views of its own planes (joinSpace), each
-// sheet stride bytes from the last, and its page table (servedPart.pagesIn).
+// sheet its class's stride from the last, and its page table
+// (servedPart.pagesIn), which names slots by their index in the space.
 // The slots each block holds are a list in the order they were last used
 // (pages), so a miss weighs one page a block, not every slot.
 type expSpace struct {
-	buf    backend.Buf
-	stride int
-	owner  []expertPage
+	buf backend.Buf
+	// cls is the space's classes, widest stride first (spaceBase).
+	cls   []spaceClass
+	owner []expertPage
 	// used is each slot's last use, in its block's own calls
 	// (streamBank.calls).
 	used []uint64
@@ -34,19 +40,26 @@ type expSpace struct {
 	// slot, so a miss in that call does not take it (streamBank.scan).
 	hold   []uint64
 	serial uint64
-	// prev and next link each slot into its block's list or the free one.
+	// prev and next link each slot into its block's list or its class's
+	// free one.
 	prev, next []int32
-	free       slotList
 	// members is the blocks that joined it (streamBank.join), by block.
 	members []*streamBank
-	// formed is the sheets its blocks' forms are bounded at: the card's
-	// budget in slots of its stride (devTier.formedFor), so a space made
-	// again at any size of that stride composes nothing.
-	formed int
 	// seed says the space was made at a block's offer, a selection and a
-	// slot, for its blocks' forms to be composed over: the placement's
-	// close sizes it (sizeSpace).
+	// slot a class, for its blocks' forms to be composed over: the
+	// placement's close sizes it (sizeSpace).
 	seed bool
+}
+
+// spaceClass is a run of a space's slots stride bytes apart: slots first
+// to first+n-1, slot first at byte at of the buffer, free those no page
+// holds. formed is the sheets the forms of its blocks are bounded at: the
+// card's budget in slots of its stride (devTier.formedFor), so a space made
+// again at any size composes nothing.
+type spaceClass struct {
+	stride, first, n, at int
+	formed               int
+	free                 slotList
 }
 
 // expertPage is the page a slot holds: expert e of the block st streams;
@@ -59,11 +72,24 @@ type expertPage struct {
 // slotList is a list of a space's slots, oldest use first; -1 ends it.
 type slotList struct{ head, tail int32 }
 
-func newExpSpace(n, stride int) *expSpace {
-	sp := &expSpace{stride: stride, owner: make([]expertPage, n), used: make([]uint64, n), hold: make([]uint64, n),
-		prev: make([]int32, n), next: make([]int32, n), free: slotList{-1, -1}, formed: n, serial: 1}
-	for s := range n {
-		sp.push(&sp.free, int32(s))
+// newExpSpace lays out classes cls, each its stride, its slots and its
+// sheets formed, widest stride first.
+func newExpSpace(cls []spaceClass) *expSpace {
+	cls = slices.Clone(cls)
+	slices.SortStableFunc(cls, func(a, b spaceClass) int { return b.stride - a.stride })
+	n, at := 0, 0
+	for i := range cls {
+		cls[i].first, cls[i].at, cls[i].free = n, at, slotList{-1, -1}
+		n += cls[i].n
+		at += cls[i].n * cls[i].stride
+	}
+	sp := &expSpace{cls: cls, owner: make([]expertPage, n), used: make([]uint64, n), hold: make([]uint64, n),
+		prev: make([]int32, n), next: make([]int32, n), serial: 1}
+	for i := range cls {
+		c := &sp.cls[i]
+		for s := c.first; s < c.first+c.n; s++ {
+			sp.push(&c.free, int32(s))
+		}
 	}
 	return sp
 }
@@ -73,7 +99,64 @@ func (sp *expSpace) slots() int { return len(sp.owner) }
 
 // bytes is what the space holds on the card, charged once whatever number
 // of blocks read it.
-func (sp *expSpace) bytes() uint64 { return uint64(len(sp.owner)) * uint64(sp.stride) }
+func (sp *expSpace) bytes() uint64 {
+	var n uint64
+	for _, c := range sp.cls {
+		n += uint64(c.n) * uint64(c.stride)
+	}
+	return n
+}
+
+// classOf is the class of stride-byte slots, -1 for none.
+func (sp *expSpace) classOf(stride int) int {
+	return slices.IndexFunc(sp.cls, func(c spaceClass) bool { return c.stride == stride })
+}
+
+// slotClass is the class slot s is in.
+func (sp *expSpace) slotClass(s int32) int {
+	for i, c := range sp.cls {
+		if int(s) < c.first+c.n {
+			return i
+		}
+	}
+	return len(sp.cls) - 1
+}
+
+// spaceBase is where class c's views start: slot s of the class lies s of
+// its strides past it, s counted from the space's first slot. The classes
+// lie widest first, so the slots before c's take at least c's stride each
+// and the base is never before the buffer.
+func (sp *expSpace) spaceBase(c int) int {
+	return sp.cls[c].at - sp.cls[c].first*sp.cls[c].stride
+}
+
+// off is the byte of the buffer slot s starts at.
+func (sp *expSpace) off(s int32) int {
+	c := sp.slotClass(s)
+	return sp.spaceBase(c) + int(s)*sp.cls[c].stride
+}
+
+// classMembers is how many of its blocks take slots of class c.
+func (sp *expSpace) classMembers(c int) int {
+	n := 0
+	for _, b := range sp.members {
+		if b.cls == c {
+			n++
+		}
+	}
+	return n
+}
+
+// held is how many slots hold a page.
+func (sp *expSpace) held() int {
+	n := 0
+	for _, o := range sp.owner {
+		if o.st != nil {
+			n++
+		}
+	}
+	return n
+}
 
 func (sp *expSpace) push(l *slotList, s int32) {
 	sp.prev[s], sp.next[s] = l.tail, -1
@@ -114,7 +197,7 @@ func (sp *expSpace) listOf(s int32) *slotList {
 	if o := sp.owner[s].st; o != nil {
 		return &o.pages
 	}
-	return &sp.free
+	return &sp.cls[sp.slotClass(s)].free
 }
 
 // touch marks slot s, one of st's, used by st's call in progress.
@@ -139,23 +222,23 @@ func (sp *expSpace) scanShare(s int32) uint64 {
 // calls count, so a miss takes it before a page decode used.
 const scanStamp = 0
 
-// victim is the slot block st's miss takes: a free slot, else among the
-// least recently used page of each block -- of st's own, one this call has
-// not touched -- the first in the pages' order. A page's recency is counted
+// victim is the slot block st's miss takes: a free slot of its class, else
+// among the least recently used page of each block of its class -- of st's
+// own, one this call has not touched -- the first in the pages' order. A page's recency is counted
 // in its block's own calls, so the block the scan ran longest ago is not the
 // oldest for that alone (global LRU takes the next block's pages, which is
 // pessimal on the scan); a tie goes to the block the scan reaches furthest
 // ahead, counted from the block after st. -1 when every slot is in use.
 func (sp *expSpace) victim(st *streamBank) int32 {
-	if sp.free.head >= 0 {
-		return sp.free.head
+	if f := sp.cls[st.cls].free.head; f >= 0 {
+		return f
 	}
 	lo, hi := sp.members[0].li, sp.members[len(sp.members)-1].li+1
 	v := int32(-1)
 	var best jlm.Evictable
 	for _, b := range sp.members {
 		s := b.pages.head
-		if s < 0 || b == st && (sp.used[s] == st.calls || sp.hold[s] == sp.serial) {
+		if s < 0 || b.cls != st.cls || b == st && (sp.used[s] == st.calls || sp.hold[s] == sp.serial) {
 			continue
 		}
 		used := ^uint64(0) - (b.calls - sp.used[s])
@@ -205,7 +288,7 @@ func (sp *expSpace) drop(st *streamBank) {
 	for s := st.pages.head; s >= 0; s = st.pages.head {
 		sp.unlink(&st.pages, s)
 		sp.owner[s], sp.used[s] = expertPage{}, 0
-		sp.push(&sp.free, s)
+		sp.push(&sp.cls[st.cls].free, s)
 	}
 	for i := range st.slotOf {
 		st.slotOf[i] = -1
@@ -242,9 +325,9 @@ func (s Stats) MissRates() (upload, host float64) {
 	return upload, host
 }
 
-// freeFor says the space has n slots no page holds.
-func (sp *expSpace) freeFor(n int) bool {
-	s := sp.free.head
+// freeFor says class c of the space has n slots no page holds.
+func (sp *expSpace) freeFor(c, n int) bool {
+	s := sp.cls[c].free.head
 	for ; n > 0 && s >= 0; n-- {
 		s = sp.next[s]
 	}
@@ -260,18 +343,19 @@ func (sp *expSpace) freeFor(n int) bool {
 // the host's. WithMissFrom replaces them for a decode step: it runs on the
 // host from that many pages missed, and uploads fewer.
 //
-// With the rates measured rather than stated, a miss the space has free
-// slots for uploads: it evicts nothing, and the page serves every later
+// With the rates measured rather than stated, a miss the block's class has
+// free slots for uploads: it evicts nothing, and the page serves every later
 // step that selects it, which running it on the host does not -- a space
 // whose misses all ran on the host would never fill. The same holds of the
 // rates over a host half whose step is cheap: they price what one step
 // costs and not what its page is worth to the steps after it, and sent most
 // misses to the host, the space stopped filling and decode ran slower.
-func (g *devTier) missUploads(sp *expSpace, union, rows int, oneRow bool) bool {
+func (g *devTier) missUploads(st *streamBank, union, rows int, oneRow bool) bool {
+	free := st != nil && st.cached() && st.sp.freeFor(st.cls, union)
 	if from := g.kb.missFrom; from > 0 && oneRow && g.kb.missRates == [2]float64{} && !g.kb.missAlternate {
-		return union < from || sp != nil && sp.freeFor(union)
+		return union < from || free
 	}
-	if (g.kb.missRates == [2]float64{} || g.kb.missAlternate) && sp != nil && sp.freeFor(union) {
+	if (g.kb.missRates == [2]float64{} || g.kb.missAlternate) && free {
 		return true
 	}
 	if g.kb.missAlternate {
