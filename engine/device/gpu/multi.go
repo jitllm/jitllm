@@ -1092,8 +1092,15 @@ func (g *devTier) spaceDue() bool {
 // they leave beside the room spaceRoom keeps (makeSpace). Its blocks'
 // forms were composed over the space at their offers and do not depend on
 // its slots (expSpace.formed): a block that joins here, never formed over
-// a space, forms over it after. Callers hold g.mu.
+// a space, forms over it after. A placement that leaves the card no block
+// or head has nothing to warm or size, and leaves the card as a release
+// does (dropIfEmpty): its warm laid the step's tables' instances again, on
+// a card that runs none. Callers hold g.mu.
 func (g *devTier) sizeSpace() {
+	if len(g.layers) == 0 && (g.bs == nil || g.bs.head == nil) {
+		g.dropIfEmpty()
+		return
+	}
 	g.prewarmPromptWidths()
 	if !g.spaceDue() {
 		return

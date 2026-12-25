@@ -499,7 +499,7 @@ type Stats struct {
 	// ComposedArena is the part of ComposedBytes the prompt arenas hold: a
 	// scratch's buffers every prompt form at its rows shares, the widest
 	// each, which a block's move leaves to the blocks still laid on it and
-	// frees with the last of them (bareServed).
+	// frees with the last instance laid on it (dropPromptInst).
 	ComposedArena uint64
 	// OptionalBytes is the part of ComposedBytes the optional parts' (the
 	// rows' walks') instances hold: the room they give back to a block, its
