@@ -80,6 +80,51 @@ func TestAStepIsPricedByItsOwnPhase(t *testing.T) {
 	}
 }
 
+// A side the measured rates refuse is sent a step now and then to be
+// measured again: a decode whose first host run read 4.66 GiB/s, cold,
+// against an upload at 7.34 runs its misses on the host once the host is
+// measured warm at 20, and a host that stays slower is sent no more than
+// the doubling's steps. Rates the caller states are never probed.
+//
+// VIOLATION SIGNATURE. No probe (missUploads returning the cost alone):
+// "the host ran 0 of 2000 one-row steps".
+func TestARefusedSideIsMeasuredAgain(t *testing.T) {
+	const gib, page, steps = 1 << 30, 4 << 20, 2000
+	run := func(warm float64, stated [2]float64) (hosted int) {
+		st := Stats{
+			MissUpBytes: [2]float64{7.34 * gib}, MissUpSecs: [2]float64{1},
+			MissHostBytes: [2]float64{page}, MissHostSecs: [2]float64{page / (4.66 * gib)},
+		}
+		cfg := &Config{}
+		cfg.kb.missRates = stated
+		g := &devTier{devShared: &devShared{Config: cfg}, Stats: &st}
+		sp := newExpSpace(1, spaceAlign)
+		var bank streamBank
+		bank.slotOf, bank.pages = []int32{-1, -1}, slotList{-1, -1}
+		sp.take(0, &bank, 0)
+		for range steps {
+			if g.missUploads(sp, 6, 6, true) {
+				st.MissUpBytes[0] += 6 * page
+				st.MissUpSecs[0] += 6 * page / (7.34 * gib)
+				continue
+			}
+			hosted++
+			st.MissHostBytes[0] += 6 * page
+			st.MissHostSecs[0] += 6 * page / (warm * gib)
+		}
+		return hosted
+	}
+	if n := run(20, [2]float64{}); n < steps/2 {
+		t.Fatalf("the host ran %d of %d one-row steps after one cold run, warm at 20 GiB/s against an upload at 7.34", n, steps)
+	}
+	if n := run(4, [2]float64{}); n == 0 || n > 7 {
+		t.Fatalf("a host slower than the upload ran %d of %d one-row steps: want the doubling's 1 to 7", n, steps)
+	}
+	if n := run(20, [2]float64{7.34 * gib, 4.66 * gib}); n != 0 {
+		t.Fatalf("rates the caller stated sent %d of %d steps to the host they price higher", n, steps)
+	}
+}
+
 // A missed expert is taken a page only where a slot is free or it has been
 // selected before: the host runs the rest where they are.
 func TestAMissIsAdmittedOnceSelectedTwice(t *testing.T) {
