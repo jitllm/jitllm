@@ -281,7 +281,8 @@ func itoa(v uint64) string {
 // A gate that sweeps this cannot miss a newly added format, where hand-written
 // lists in each test once did.
 func PackedTypes() []Type {
-	return []Type{Q4_0, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, MXFP4, TQ2_0, TQ2_F32, IQ4_XS}
+	return []Type{Q4_0, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, MXFP4, TQ2_0, TQ2_F32, IQ4_XS,
+		IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ3_S, IQ1_S, IQ1_M}
 }
 
 // PlantScales overwrites every block's scale fields in src -- a buffer of whole

@@ -108,6 +108,20 @@ func MatVecPackedRows(out []float32, t layout.Quant, qs, d, sc []byte, x []float
 		return fmt.Errorf("oracle: MatVecPacked: spans qs=%d d=%d sc=%d, want %d/%d/%d bytes",
 			len(qs), len(d), len(sc), nq*4, nd*4, nsc*4)
 	}
+	if _, _, ok := layout.GridBlock(t); ok {
+		row := make([]float32, k)
+		for r := lo; r < hi; r++ {
+			if err := gridRow(row, t, qs, d, r, nrows, k); err != nil {
+				return err
+			}
+			var acc float32
+			for e, v := range row {
+				acc += v * x[e]
+			}
+			out[r] = acc
+		}
+		return nil
+	}
 	nsub := k / qi.sub
 	// The payload is a primary plane of qi.bits and, for a format whose quants
 	// do not fit it, a secondary plane of qi.hi appended after it. See packSub.
@@ -212,6 +226,9 @@ func RowPacked(dst []float32, t layout.Quant, qs, d, sc []byte, r, nrows, k int)
 		return fmt.Errorf("oracle: RowPacked: spans qs=%d d=%d sc=%d, want %d/%d/%d bytes",
 			len(qs), len(d), len(sc), nq*4, nd*4, nsc*4)
 	}
+	if _, _, ok := layout.GridBlock(t); ok {
+		return gridRow(dst, t, qs, d, r, nrows, k)
+	}
 	nsub := k / qi.sub
 	// The payload layout is as in MatVecPackedRows.
 	pw, hw := qi.sub*qi.bits/32, qi.sub*qi.hi/32
@@ -283,4 +300,46 @@ func scStream(sc []byte, si, nrows, r int) (scale, min uint8) {
 		ws[w] = binary.LittleEndian.Uint32(sc[((sup*layout.ScStreamWords+w)*nrows+r)*4:])
 	}
 	return layout.ScValue(ws, si%8, false), layout.ScValue(ws, si%8, true)
+}
+
+// gridRow is row r of a grid format: each super-block's source block
+// rebuilt from its payload words and its d, and decoded by quant's decoder
+// of the type, which is held to the reference's own.
+func gridRow(dst []float32, t layout.Quant, qs, d []byte, r, nrows, k int) error {
+	words, dAt, _ := layout.GridBlock(t)
+	var src quant.Type
+	for _, g := range quant.PackedTypes() {
+		if q, ok := layout.QuantOf(g); ok && q == t {
+			src = g
+		}
+	}
+	bb := int(src.BlockBytes())
+	if bb == 0 {
+		return fmt.Errorf("oracle: %s has no source type", t)
+	}
+	blk := make([]byte, bb)
+	for sb := 0; sb < k/t.Elems(); sb++ {
+		di, slot := layout.DIndex(t, sb, nrows, r)
+		h := uint16(binary.LittleEndian.Uint32(d[4*di:]) >> (16 * uint(slot)))
+		body := blk
+		if dAt >= 0 {
+			binary.LittleEndian.PutUint16(blk[dAt:], h)
+			body = blk[dAt+2:]
+		}
+		for j := 0; j < words; j++ {
+			copy(body[4*j:4*j+4], qs[4*((sb*words+j)*nrows+r):])
+		}
+		if dAt < 0 {
+			// IQ1_M: the d is the top nibbles of the block's last four
+			// half-words, the first lowest.
+			for i := range 4 {
+				o := bb - 8 + 2*i + 1
+				blk[o] = blk[o]&0x0F | byte(h>>(4*uint(i))&0xF)<<4
+			}
+		}
+		if err := quant.Dequant32(src, blk, dst[t.Elems()*sb:t.Elems()*(sb+1)]); err != nil {
+			return err
+		}
+	}
+	return nil
 }

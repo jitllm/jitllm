@@ -107,8 +107,18 @@ const (
 	// sharing a byte of the sc plane, four sub-blocks a word: the weight is
 	// d*sc*q - dmin*m.
 	TypeQ2S Type = 19
+	// The grid types, GGUF's IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ3_S, IQ1_S
+	// and IQ1_M: each super-block's source words but its d in the payload
+	// plane, the d two rows a word, read by the type's Grid (TypeLayout.Grid).
+	TypeIQ2XXS Type = 20
+	TypeIQ2XS  Type = 21
+	TypeIQ2S   Type = 22
+	TypeIQ3XXS Type = 23
+	TypeIQ3S   Type = 24
+	TypeIQ1S   Type = 25
+	TypeIQ1M   Type = 26
 
-	typeMax = TypeQ2S
+	typeMax = TypeIQ1M
 )
 
 // Valid reports whether t is a code this format defines. A file carrying
@@ -155,6 +165,20 @@ func (t Type) String() string {
 		return "iq4s"
 	case TypeQ2S:
 		return "q2s"
+	case TypeIQ2XXS:
+		return "iq2xxs"
+	case TypeIQ2XS:
+		return "iq2xs"
+	case TypeIQ2S:
+		return "iq2s"
+	case TypeIQ3XXS:
+		return "iq3xxs"
+	case TypeIQ3S:
+		return "iq3s"
+	case TypeIQ1S:
+		return "iq1s"
+	case TypeIQ1M:
+		return "iq1m"
 	}
 	return "type(" + itoa(uint64(t)) + ")"
 }
@@ -184,6 +208,10 @@ type TypeLayout struct {
 	// ScaleBits, where it is set, is a per-sub-block scale's width, and its
 	// minimum's above it, in place of a byte each (TypeQ2S's four).
 	ScaleBits int
+	// Grid, where it is set, is the reading rule of a type whose codes are
+	// a constant table's values; Sub is then the elements a scale, and the
+	// planes and scale fields above say nothing.
+	Grid *Grid
 }
 
 // Layout returns the on-disk description of a packed type, and ok=false for a
@@ -222,6 +250,8 @@ func Layout(t Type) (TypeLayout, bool) {
 		return TypeLayout{Sub: 32, Planes: [2]int{4, 0}, SuperSub: 8, ScaleOff: -32, Codes: &codes}, true
 	case TypeQ2S:
 		return TypeLayout{Sub: 16, Planes: [2]int{2, 0}, SuperSub: 16, HasMin: true, ScaleBits: 4}, true
+	case TypeIQ2XXS, TypeIQ2XS, TypeIQ2S, TypeIQ3XXS, TypeIQ3S, TypeIQ1S, TypeIQ1M:
+		return TypeLayout{Sub: gridSub(t), SuperSub: QK / gridSub(t), Grid: gridOf(t)}, true
 	}
 	return TypeLayout{}, false
 }
@@ -936,6 +966,20 @@ func SourceType(t Type) (quant.Type, bool) {
 		return quant.IQ4_XS, true
 	case TypeQ2S:
 		return quant.Q2_K, true
+	case TypeIQ2XXS:
+		return quant.IQ2_XXS, true
+	case TypeIQ2XS:
+		return quant.IQ2_XS, true
+	case TypeIQ2S:
+		return quant.IQ2_S, true
+	case TypeIQ3XXS:
+		return quant.IQ3_XXS, true
+	case TypeIQ3S:
+		return quant.IQ3_S, true
+	case TypeIQ1S:
+		return quant.IQ1_S, true
+	case TypeIQ1M:
+		return quant.IQ1_M, true
 	}
 	return 0, false
 }
@@ -981,6 +1025,20 @@ func TypeOf(t quant.Type) (Type, bool) {
 		return TypeIQ4S, true
 	case quant.Q2_K:
 		return TypeQ2S, true
+	case quant.IQ2_XXS:
+		return TypeIQ2XXS, true
+	case quant.IQ2_XS:
+		return TypeIQ2XS, true
+	case quant.IQ2_S:
+		return TypeIQ2S, true
+	case quant.IQ3_XXS:
+		return TypeIQ3XXS, true
+	case quant.IQ3_S:
+		return TypeIQ3S, true
+	case quant.IQ1_S:
+		return TypeIQ1S, true
+	case quant.IQ1_M:
+		return TypeIQ1M, true
 	}
 	return 0, false
 }

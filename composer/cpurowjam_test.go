@@ -76,7 +76,7 @@ func TestCPURowJamReadsTheWeightOnce(t *testing.T) {
 		isas["without vnni"] = host &^ vnni
 	}
 	checked := 0
-	for _, typ := range []quant.Type{quant.Q4_K, quant.Q5_K, quant.Q6_K, quant.Q8_0, quant.Q3_K, quant.Q4_0, quant.Q5_0, quant.Q5_1, quant.TQ2_0, quant.TQ2_F32, quant.MXFP4, quant.IQ4_XS, quant.Q2_K} {
+	for _, typ := range []quant.Type{quant.Q4_K, quant.Q5_K, quant.Q6_K, quant.Q8_0, quant.Q3_K, quant.Q4_0, quant.Q5_0, quant.Q5_1, quant.TQ2_0, quant.TQ2_F32, quant.MXFP4, quant.IQ4_XS, quant.Q2_K, quant.IQ2_XXS, quant.IQ2_XS, quant.IQ2_S, quant.IQ3_XXS, quant.IQ3_S, quant.IQ1_S, quant.IQ1_M} {
 		for name, isa := range isas {
 			name := fmt.Sprintf("%v/%s", typ, name)
 			k, jam := rowsForm(t, rowJamRegistry(2), typ, isa, 8)
@@ -123,10 +123,13 @@ func TestCPURowJamReadsTheWeightOnce(t *testing.T) {
 func fourRowsRefused() map[string]bool { return map[string]bool{} }
 
 // tableCodes is the packed types whose codes the CPU reads through a table
-// load a lane at a time, so their prompt matvec keeps no Jam lanes: a
-// byte-table lookup the lanes take (a byte shuffle on x86 and arm64) is the
-// owed kernel. A list that only shrinks.
-func tableCodes() map[quant.Type]bool { return map[quant.Type]bool{} }
+// load a lane at a time, so their prompt matvec keeps no Jam lanes: the
+// grid types, whose entry a lane reads is its own (a gather the lanes take
+// is the owed kernel). A list that only shrinks.
+func tableCodes() map[quant.Type]bool {
+	return map[quant.Type]bool{quant.IQ2_XXS: true, quant.IQ2_XS: true, quant.IQ2_S: true,
+		quant.IQ3_XXS: true, quant.IQ3_S: true, quant.IQ1_S: true, quant.IQ1_M: true}
+}
 
 // TestCPUPromptRunsFourRowsACall holds the shipping profile's prompt matvec
 // on the CPU to four rows a call where the registers hold them, Jam's lanes
@@ -142,7 +145,7 @@ func TestCPUPromptRunsFourRowsACall(t *testing.T) {
 		isas = append(isas, host&^vnni)
 	}
 	four := 0
-	for _, typ := range []quant.Type{quant.Q4_K, quant.Q5_K, quant.Q6_K, quant.Q8_0, quant.Q3_K, quant.Q4_0, quant.Q5_0, quant.Q5_1, quant.TQ2_0, quant.TQ2_F32, quant.MXFP4, quant.IQ4_XS, quant.Q2_K} {
+	for _, typ := range []quant.Type{quant.Q4_K, quant.Q5_K, quant.Q6_K, quant.Q8_0, quant.Q3_K, quant.Q4_0, quant.Q5_0, quant.Q5_1, quant.TQ2_0, quant.TQ2_F32, quant.MXFP4, quant.IQ4_XS, quant.Q2_K, quant.IQ2_XXS, quant.IQ2_XS, quant.IQ2_S, quant.IQ3_XXS, quant.IQ3_S, quant.IQ1_S, quant.IQ1_M} {
 		for _, isa := range isas {
 			key := fmt.Sprintf("%v/novnni", typ)
 			if isa&vnni != 0 {

@@ -61,11 +61,23 @@ const (
 	// to an f16 d and dmin, each with a four-bit scale and a four-bit
 	// minimum, the two one byte of the sc plane as the file stores them.
 	Q2K
+	// The grid types, quant's IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ3_S,
+	// IQ1_S and IQ1_M: a code is a value of an entry of a constant table
+	// (jlm.Grid). The payload is each super-block's source words but its
+	// f16 d, the d two rows a word.
+	IQ2XXS
+	IQ2XS
+	IQ2S
+	IQ3XXS
+	IQ3S
+	IQ1S
+	IQ1M
 )
 
 func (q Quant) String() string {
 	return [...]string{"Q4_0", "Q8_0", "Q4_K", "Q3_K", "Q5_K", "Q6_K", "Q5_0", "MXFP4",
-		"F32", "F16", "BF16", "Q5_1", "TQ2", "TQ2F", "IQ4_NL", "NVFP4", "MXFP8", "IQ4_XS", "Q2_K"}[q]
+		"F32", "F16", "BF16", "Q5_1", "TQ2", "TQ2F", "IQ4_NL", "NVFP4", "MXFP8", "IQ4_XS", "Q2_K",
+		"IQ2_XXS", "IQ2_XS", "IQ2_S", "IQ3_XXS", "IQ3_S", "IQ1_S", "IQ1_M"}[q]
 }
 
 // FloatOf maps an unquantized weight type to its device format.
@@ -179,6 +191,11 @@ type qinfo struct {
 	// scBits is a per-sub-block scale's bits, and its minimum's, where they
 	// are not a byte each: Q2_K's four, a scale and its minimum one byte.
 	scBits int
+	// grid says the format's codes are a constant table's values, its
+	// payload the source block's words; dAt is where the block's f16 d
+	// sits, or -1 where the d is assembled from other fields (IQ1_M).
+	grid bool
+	dAt  int
 }
 
 // Scales are stored unfolded: one f16 d per super-block plus one integer byte
@@ -228,6 +245,20 @@ func qtab(q Quant) qinfo {
 		return qinfo{bits: 4, sub: 32, blockB: 136, blockE: 256, perSuper: 8, scOff: -32, codes: true}
 	case Q2K:
 		return qinfo{bits: 2, sub: 16, biasArray: true, blockB: 84, blockE: 256, perSuper: 16, scBits: 4}
+	case IQ2XXS:
+		return qinfo{sub: 32, blockB: 66, blockE: 256, perSuper: 8, grid: true}
+	case IQ2XS:
+		return qinfo{sub: 16, blockB: 74, blockE: 256, perSuper: 16, grid: true}
+	case IQ2S:
+		return qinfo{sub: 16, blockB: 82, blockE: 256, perSuper: 16, grid: true}
+	case IQ3XXS:
+		return qinfo{sub: 32, blockB: 98, blockE: 256, perSuper: 8, grid: true}
+	case IQ3S:
+		return qinfo{sub: 32, blockB: 110, blockE: 256, perSuper: 8, grid: true}
+	case IQ1S:
+		return qinfo{sub: 32, blockB: 50, blockE: 256, perSuper: 8, grid: true}
+	case IQ1M:
+		return qinfo{sub: 16, blockB: 56, blockE: 256, perSuper: 16, grid: true, dAt: -1}
 	// A "block" of a float format is one 32-element activation block.
 	case Float32:
 		return qinfo{sub: 32, blockB: 128, blockE: 32, perSuper: 1, float: 4}
@@ -314,6 +345,19 @@ func ScaleFields(q Quant) (perWord, bits int) {
 		return 32 / (2 * bits), bits
 	}
 	return 32 / bits, bits
+}
+
+// GridBlock reports a grid format (jlm.Grid): its payload words a source
+// block, and where the block's f16 d sits in it, -1 where it is assembled.
+func GridBlock(q Quant) (words, dAt int, ok bool) {
+	i := q.info()
+	if !i.grid {
+		return 0, 0, false
+	}
+	if i.dAt < 0 {
+		return i.blockB / 4, -1, true
+	}
+	return (i.blockB - 2) / 4, i.dAt, true
 }
 
 // SignedPayload reports whether the payload bytes are signed. Only Q8_0 is;

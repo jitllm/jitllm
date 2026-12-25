@@ -1,6 +1,7 @@
 package layout_test
 
 import (
+	"encoding/binary"
 	"math"
 	"testing"
 
@@ -72,6 +73,10 @@ func checkPack(t *testing.T, q layout.Quant, g quant.Type, name string, w []byte
 	qs, dw, scw, err := layout.PackWeights(q, w, nrows, k)
 	if err != nil {
 		t.Fatalf("%s: %v", name, err)
+	}
+	if words, dAt, ok := layout.GridBlock(q); ok {
+		checkGridPack(t, q, g, name, w, qs, dw, nrows, k, words, dAt)
+		return
 	}
 	sub, bits, biasK, biasArr := layout.Layout(q)
 	perSuper, scOff := layout.ScaleLayout(q)
@@ -217,6 +222,36 @@ func checkPack(t *testing.T, q layout.Quant, g quant.Type, name string, w []byte
 					t.Fatalf("%s %s row %d sub %d elem %d: packed %g, gguf %g",
 						q, name, r, si, l, got, exp)
 				}
+			}
+		}
+	}
+}
+
+// checkGridPack holds a grid format's planes to the source's bytes: each
+// super-block's words but its d, and the d in its slot of the d plane
+// (IQ1_M's the top nibbles of its scale words, the first lowest).
+func checkGridPack(t *testing.T, q layout.Quant, g quant.Type, name string, w []byte, qs, dw []uint32, nrows, k, words, dAt int) {
+	t.Helper()
+	bb, nsuper := int(g.BlockBytes()), k/q.Elems()
+	for r := 0; r < nrows; r++ {
+		for sb := 0; sb < nsuper; sb++ {
+			blk := w[(r*nsuper+sb)*bb:][:bb]
+			body, h := blk, uint16(0)
+			if dAt >= 0 {
+				body, h = blk[dAt+2:], binary.LittleEndian.Uint16(blk[dAt:])
+			} else {
+				for i := range 4 {
+					h |= binary.LittleEndian.Uint16(blk[bb-8+2*i:]) >> 12 << (4 * i)
+				}
+			}
+			for j := 0; j < words; j++ {
+				if got, want := qs[(sb*words+j)*nrows+r], binary.LittleEndian.Uint32(body[4*j:]); got != want {
+					t.Fatalf("%s row %d super-block %d word %d: %#08x, the source %#08x", name, r, sb, j, got, want)
+				}
+			}
+			di, slot := layout.DIndex(q, sb, nrows, r)
+			if got := uint16(dw[di] >> (16 * uint(slot))); got != h {
+				t.Fatalf("%s row %d super-block %d: d %#04x, the source %#04x", name, r, sb, got, h)
 			}
 		}
 	}
