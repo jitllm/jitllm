@@ -82,12 +82,33 @@ type doorbell struct {
 }
 
 // gateOn says the next decode step's streamed blocks on the card pass their
-// page gates (Config.NoCardGate the other arm): where the device has them
-// and, where the host could run a miss (a session that splits), the rates
-// price one uploaded no dearer than run there (missUploads), since a gate's
-// miss is always uploaded.
+// page gates (Config.NoCardGate the other arm): where the device has them.
+// Where the host could run a miss (a session that splits) the rates price one
+// uploaded no dearer than run there (missUploads), since a gate's miss is
+// always uploaded; where it could not, the gate competes with the mid-block
+// read, the other way to bring the page (gateBeatsRead).
 func (g *devTier) gateOn() bool {
-	return g.door != nil && !g.NoCardGate && (g.split == nil || g.missUploads(nil, 1, 1, false))
+	if g.door == nil || g.NoCardGate {
+		return false
+	}
+	if g.split == nil {
+		return g.gateBeatsRead()
+	}
+	return g.missUploads(nil, 1, 1, false)
+}
+
+// gateBeatsRead says the card waits no longer a byte for its gates' fills than
+// for the mid-block reads' uploads. Each path is tried until it has a
+// measure, the gates first.
+func (g *devTier) gateBeatsRead() bool {
+	s := g.Stats
+	switch {
+	case s.GateSecs <= 0 || s.GateBytes <= 0:
+		return true
+	case s.MissUpSecs <= 0 || s.MissUpBytes <= 0:
+		return false
+	}
+	return s.GateBytes/s.GateSecs >= s.MissUpBytes/s.MissUpSecs
 }
 
 // makeDoor readies the bell, the gate words, the staging, the lane and the

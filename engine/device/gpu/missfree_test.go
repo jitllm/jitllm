@@ -70,3 +70,33 @@ func TestAMissIsAdmittedOnceSelectedTwice(t *testing.T) {
 		t.Fatal("an expert selected once took a page")
 	}
 }
+
+// A session with no host to run a miss on gates its misses only while the
+// card waits no longer a byte on a gate's fill than on a mid-block read, and
+// tries each path before choosing.
+func TestAGateIsKeptWhereItBeatsTheRead(t *testing.T) {
+	gate := func(st Stats) bool {
+		g := &devTier{devShared: &devShared{Config: &Config{}}, devSess: &devSess{}, Stats: &st}
+		g.door = &doorbell{}
+		return g.gateOn()
+	}
+	for _, c := range []struct {
+		name string
+		st   Stats
+		on   bool
+	}{
+		{"nothing measured", Stats{}, true},
+		{"gates measured, reads not", Stats{GateBytes: 1e9, GateSecs: 1}, false},
+		{"gates faster", Stats{GateBytes: 2e9, GateSecs: 1, MissUpBytes: 1e9, MissUpSecs: 1}, true},
+		{"gates slower", Stats{GateBytes: 1e9, GateSecs: 1.1, MissUpBytes: 1e9, MissUpSecs: 1}, false},
+	} {
+		if got := gate(c.st); got != c.on {
+			t.Fatalf("%s: gates %v, want %v", c.name, got, c.on)
+		}
+	}
+	g := &devTier{devShared: &devShared{Config: &Config{NoCardGate: true}}, devSess: &devSess{}, Stats: &Stats{}}
+	g.door = &doorbell{}
+	if g.gateOn() {
+		t.Fatal("gates on with NoCardGate")
+	}
+}
