@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/jitllm/jitllm/engine/tune"
 	"github.com/jitllm/jitllm/nn"
 )
 
@@ -80,6 +81,8 @@ type specOpts struct {
 	logits bool
 	// con is WithSpecConstraint's.
 	con SpecConstraint
+	// untuned is WithSpecTuned(false).
+	untuned bool
 }
 
 // SpecConstraint holds a speculation to what a constraint allows -- a
@@ -201,8 +204,14 @@ type SpecStats struct {
 	// The wall time in each phase.
 	Draft, Verify, CatchUp time.Duration
 	// Retired is a session the adaptive draft count stopped speculating in:
-	// no count could beat decode with every draft accepted (choose).
-	Retired bool
+	// no count could beat decode with every draft accepted (choose), or
+	// that started so from the tune store's answer (Resumed); or, Stopped,
+	// no count beat plain decode while keeping the prediction block in step
+	// cost decode more than specAliveCost of its price.
+	Retired, Stopped bool
+	// Resumed is a session that started from the tune store's answer for
+	// its placement (WithSpecTuned).
+	Resumed bool
 	// Rollback is the mode the session runs, Auto resolved.
 	Rollback SpecRollback
 	// Drafter is who drafts, Auto resolved.
@@ -266,6 +275,17 @@ type Speculator struct {
 	offered, accepted []int64
 	tDraft, tCatch    time.Duration
 	nDraft, nCatch    int64
+	// achieved is each count's latest whole rounds -- from the end of a
+	// debt's catch-up to the round's tokens, rollback and replays included
+	// -- 0 decode's: what each count achieved, where choose's prices are
+	// what it should. A decode round carrying a rejection's replayed rows is
+	// counted as the count that drafted them (lastDraft). As a price, a
+	// round is counted only after specSettle in a row of its count (roundK,
+	// kRun), since a switch costs the rounds after it: counted, that cost
+	// would hold whichever count runs least, a re-test's or a check's,
+	// below what it achieves once it runs.
+	achieved                [specMaxDraft + 1]roundRates
+	roundK, kRun, lastDraft int
 	// vRecent and vN are the latest verification times (up to specWindow)
 	// and the count of them, by rows verified (choose). A round is counted
 	// only after specSettle rounds in a row verified as many rows (lastRows,
@@ -313,6 +333,15 @@ type Speculator struct {
 	// every draft accepted, on the costs measured (choose): the prediction
 	// block stops running, its catch-up with it, and rounds are decode.
 	retired bool
+	// store and key are where the answer for this placement is kept
+	// (spectune.go), store nil where it is not; prior the count the store
+	// held, which the first rounds draft; chosen how many rounds choose gave
+	// each count; kept that Close saved the answer.
+	store  tune.Entries
+	key    tune.Key
+	prior  int
+	chosen [specMaxDraft + 1]int64
+	kept   bool
 
 	// limit caps the tokens a round returns (Limit); zero is no cap.
 	limit int
@@ -355,6 +384,12 @@ const (
 	// faultAllocRound hands back a round's tokens in a slice of their own,
 	// as every round once did (TestDecodeDoesNotAllocate's spec/ arms).
 	faultAllocRound
+	// faultBlindCount drafts the deepest count whatever the costs and the
+	// acceptance (TestSpecCountFollowsCostsAndAcceptance).
+	faultBlindCount
+	// faultBlindRounds drafts on the prices alone, what the rounds achieved
+	// unread.
+	faultBlindRounds
 )
 
 // Speculate makes a Speculator over this session. The session must be a
@@ -420,6 +455,7 @@ func (s *Instance) Speculate(opts ...SpecOption) (*Speculator, error) {
 	if !mtp {
 		sp.lookupInit()
 	}
+	sp.resume()
 	return sp, nil
 }
 
@@ -442,10 +478,11 @@ func (sp *Speculator) Stats() SpecStats {
 	return st
 }
 
-// Close ends the Speculator. Its draft session is the trunk's, kept for the
-// trunk's next speculation (Instance.specDraft), and the trunk is the
+// Close ends the Speculator and keeps its adaptive draft count's answer in
+// the tune store (WithSpecTuned). Its draft session is the trunk's, kept for
+// the trunk's next speculation (Instance.specDraft), and the trunk is the
 // caller's.
-func (sp *Speculator) Close() error { return nil }
+func (sp *Speculator) Close() error { return sp.keep() }
 
 // specDraft is the instance's draft session over its prediction block, made
 // at its first speculation -- or at the trunk's placement (placeDraft) -- and
@@ -597,8 +634,10 @@ func (sp *Speculator) Start(prompt []int32, sm *Sampler) (int32, error) {
 	sm.Observe(y)
 	sp.stats.Emitted++
 	hw := c.SpecHidW()
-	if sp.d == nil {
-		sp.hist = append(append(sp.hist[:0], prompt...), y)
+	if sp.d == nil || sp.retired {
+		if sp.d == nil {
+			sp.hist = append(append(sp.hist[:0], prompt...), y)
+		}
 		sp.next = y
 		copy(sp.h, hid[(n-1)*hw:])
 		sp.started = true
@@ -773,6 +812,7 @@ func (sp *Speculator) Next(sm *Sampler) ([]int32, error) {
 		k = min(sp.lookupCount(greedy), t.maxSeq-1-(P+r))
 	case !sp.retired:
 		k = min(sp.choose(), t.maxSeq-1-(P+r))
+		sp.chosen[min(max(k, 0), specMaxDraft)]++
 	}
 	if sp.limit > 0 {
 		k = min(k, sp.limit-1)
@@ -790,6 +830,7 @@ func (sp *Speculator) Next(sm *Sampler) ([]int32, error) {
 			return nil, err
 		}
 	}
+	tr0 := time.Now()
 
 	// Draft. The first proposal is the catch-up's last row; each later one
 	// runs the block on the previous draft and the block's own hidden state.
@@ -1043,19 +1084,7 @@ func (sp *Speculator) Next(sm *Sampler) ([]int32, error) {
 	}
 	// What this round's verification of nr rows cost, the commit pass
 	// included: what choose prices a round of that many rows at.
-	for len(sp.vN) <= nr {
-		sp.vRecent, sp.vN = append(sp.vRecent, nil), append(sp.vN, 0)
-	}
-	if nr != sp.lastRows {
-		sp.lastRows, sp.streak = nr, 0
-	} else if sp.streak++; sp.streak >= specSettle {
-		d := time.Since(t1)
-		if len(sp.vRecent[nr]) == specWindow {
-			sp.vRecent[nr] = append(sp.vRecent[nr][:0], sp.vRecent[nr][1:]...)
-		}
-		sp.vRecent[nr] = append(sp.vRecent[nr], d)
-		sp.vN[nr]++
-	}
+	sp.price(nr, time.Since(t1))
 
 	// Catch-up: the draft rewinds to next's row + 1 (behind any rows still
 	// owed) and runs the accepted drafts and y against the trunk's own hidden
@@ -1092,6 +1121,7 @@ func (sp *Speculator) Next(sm *Sampler) ([]int32, error) {
 		sm.Observe(x)
 	}
 	sp.stats.Emitted += int64(len(out))
+	sp.countRound(k, r, len(out), time.Since(tr0))
 	return out, nil
 }
 
@@ -1213,12 +1243,88 @@ func (sp *Speculator) oracleAt(g int, x int32) int32 {
 	return sp.oracle[g]
 }
 
+// price records a verification of nr rows that took d (vRecent).
+func (sp *Speculator) price(nr int, d time.Duration) {
+	for len(sp.vN) <= nr {
+		sp.vRecent, sp.vN = append(sp.vRecent, nil), append(sp.vN, 0)
+	}
+	if nr != sp.lastRows {
+		sp.lastRows, sp.streak = nr, 0
+	} else if sp.streak++; sp.streak >= specSettle {
+		if len(sp.vRecent[nr]) == specWindow {
+			sp.vRecent[nr] = append(sp.vRecent[nr][:0], sp.vRecent[nr][1:]...)
+		}
+		sp.vRecent[nr] = append(sp.vRecent[nr], d)
+		sp.vN[nr]++
+	}
+}
+
+// specAliveCost is the share of decode's price keeping the prediction
+// block in step may cost before a session that drafts no count past plain
+// decode stops: on four V100s, Qwen3-Next-80B-A3B decoded at 57-70 tokens
+// a second so against 84 plain.
+const specAliveCost = 0.1
+
+// countRound records a whole round of k drafts, r rows replayed, that
+// decided tok tokens in d (Speculator.achieved).
+func (sp *Speculator) countRound(k, r, tok int, d time.Duration) {
+	if k > specMaxDraft {
+		return
+	}
+	if k > 0 {
+		sp.lastDraft = k
+	} else if r > 0 {
+		k = sp.lastDraft
+	}
+	if k != sp.roundK {
+		sp.roundK, sp.kRun = k, 0
+	}
+	if sp.kRun++; sp.kRun > specSettle {
+		sp.achieved[k].add(tok, d)
+	}
+}
+
+// roundRates is a count's latest whole rounds, up to specRoundWindow: few,
+// so a re-test's rounds replace what the count achieved before it soon.
+type roundRates struct {
+	d     [specRoundWindow]time.Duration
+	tok   [specRoundWindow]int
+	n, at int
+}
+
+const specRoundWindow = 4
+
+func (w *roundRates) add(tok int, d time.Duration) {
+	w.d[w.at], w.tok[w.at] = d, tok
+	w.at = (w.at + 1) % specRoundWindow
+	w.n = min(w.n+1, specRoundWindow)
+}
+
+// rate is the rounds' tokens a nanosecond, false under specRetireOn
+// rounds: a sum rather than a median, since a replay's commit pass costs a
+// whole pass every few rounds that a median would not see.
+func (w *roundRates) rate() (float64, bool) {
+	if w.n < specRetireOn {
+		return 0, false
+	}
+	var d time.Duration
+	tok := 0
+	for i := range w.n {
+		d += w.d[i]
+		tok += w.tok[i]
+	}
+	return float64(tok) / float64(d), true
+}
+
 // offer records a round's drafts: kd offered, the first a accepted.
 func (sp *Speculator) offer(kd, a int) {
 	for len(sp.offered) < kd {
 		sp.offered, sp.accepted = append(sp.offered, 0), append(sp.accepted, 0)
 	}
 	for i := 0; i < kd; i++ {
+		if sp.offered[i] >= specAlphaWindow {
+			sp.offered[i], sp.accepted[i] = sp.offered[i]/2, sp.accepted[i]/2
+		}
 		sp.offered[i]++
 		if i < a {
 			sp.accepted[i]++
@@ -1235,8 +1341,9 @@ func (sp *Speculator) offer(kd, a int) {
 //
 // A round of k drafts yields 1 + sum_{i<=k} prod_{j<=i} alpha_j tokens, alpha_j
 // the acceptance at draft position j given position j-1 was accepted (counted
-// in offer, with Laplace's rule so an untried position is neither certain nor
-// hopeless), and costs a verification of r+1+k rows (r the replayed ones), k-1
+// in offer, with half a draft accepted and half rejected beside them so an
+// untried position is neither certain nor hopeless, and a well-tried one is
+// not held down from what it measured), and costs a verification of r+1+k rows (r the replayed ones), k-1
 // draft steps (the first draft is the previous round's catch-up) and a
 // catch-up -- except at k = 0, whose catch-up waits (owedTok) and runs a chunk
 // at a time, so a session where speculation does not pay decodes at nearly
@@ -1264,6 +1371,9 @@ func (sp *Speculator) choose() int {
 	if sp.opt.draft > 0 {
 		return sp.opt.draft
 	}
+	if sp.fault == faultBlindCount {
+		return specMaxDraft
+	}
 	if sp.againLeft > 0 {
 		sp.againLeft--
 		return sp.again
@@ -1276,7 +1386,12 @@ func (sp *Speculator) choose() int {
 	base := len(sp.replay) + 1
 	switch {
 	case !measured(1) || base > 1 && !measured(2):
-		return 0 // a round with replayed rows drafts nothing until rows of one are priced
+		// The store's count is drafted until it is priced; a round with
+		// replayed rows drafts nothing until rows of one are.
+		if sp.prior > 0 && base == 1 && !measured(1+sp.prior) {
+			return settled(sp.prior)
+		}
+		return 0
 	case !measured(2):
 		return 1
 	}
@@ -1322,14 +1437,46 @@ func (sp *Speculator) choose() int {
 		if j < 0 {
 			return 0.5
 		}
-		return float64(sp.accepted[j]+1) / float64(sp.offered[j]+2)
+		return (float64(sp.accepted[j]) + 0.5) / (float64(sp.offered[j]) + 1)
 	}
-	best, bestK := 1/tv(base), 0
+	// What the prices leave out -- a switch between widths, replayed rows
+	// wider than any measured, the host's part of a round, an acceptance
+	// counted over few drafts -- the rounds show: where decode's latest
+	// whole rounds and a count's are measured, what the count achieved is
+	// its rate, not its price, until its next rounds achieve otherwise. A
+	// count not measured keeps its price, which leaves the rest out and so
+	// gets it tried.
+	_, rounds := sp.achieved[0].rate()
+	rounds = rounds && base == 1 && sp.fault != faultBlindRounds
+	rate := func(k int, priced float64) float64 {
+		if a, ok := sp.achieved[k].rate(); ok && rounds {
+			return a
+		}
+		return priced
+	}
+	best, bestK := rate(0, 1/tv(base)), 0
+	// Decode kept in step runs its prediction block's rows between its own
+	// (catchUp). Where that costs decode more than specAliveCost of its
+	// price, a session that drafts nothing stops and decodes plainly: a
+	// count is drafted only where it beats plain decode's price, which
+	// stopping gets.
+	de, _ := sp.achieved[0].rate()
+	ready := !rounds || de >= (1-specAliveCost)/tv(1)
+	if !ready {
+		best = 1 / tv(1)
+	}
+	// try is the count its price puts nearest to winning: what a re-test
+	// drafts, which a rise in acceptance turns into the winner.
+	try, tryRate := 1, 0.0
 	yield, run := 1.0, 1.0
 	for k := 1; k <= deepest; k++ {
 		run *= alpha(k - 1)
 		yield += run
-		if r := yield / (tv(base+k) + float64(k-1)*td + tc); r > best {
+		p := yield / (tv(base+k) + float64(k-1)*td + tc)
+		if p > tryRate {
+			try, tryRate = k, p
+		}
+		if r := rate(k, p); r > best {
 			best, bestK = r, k
 		}
 	}
@@ -1345,29 +1492,80 @@ func (sp *Speculator) choose() int {
 	// Acceptance is the one thing a later round can change; the costs are
 	// the device's. kOpt is the count that would win with every draft
 	// accepted, if any does, searched to specMaxDraft rather than one past the
-	// deepest tried: what a re-test drafts, so a re-test measures the count
-	// most likely to win rather than only the cheapest. If none does
-	// after retireAfter re-tests -- each a counted round, so a price is a
-	// median of several -- none ever will here, and keeping the
-	// block in step costs a draft row a token.
-	kOpt, opt := 0, best
+	// deepest tried. If none does after retireAfter re-tests -- each a
+	// counted round, so a price is a median of several -- none ever will
+	// here, and keeping the block in step costs a draft row a token. A
+	// re-test drafts the count nearest to winning at the acceptance
+	// measured, which a rise in acceptance turns into the winner, and not
+	// kOpt: where rejections cost a pass, a deep re-test that most likely
+	// rejects costs more than its measurement is worth.
+	kOpt, opt := 0, 1/tv(base)
 	for k := 1; k <= specMaxDraft; k++ {
 		if r := float64(k+1) / (tv(base+k) + float64(k-1)*td + tc); r > opt {
 			kOpt, opt = k, r
 		}
 	}
-	if base == 1 && kOpt == 0 && sp.retests >= retireAfter {
+	// A count priced on fewer than specRetireOn verifications is measured
+	// again before a session retires on it: one slow round prices a count
+	// out of reach, and a retirement is kept (spectune.go).
+	thin := 0
+	for k := specMaxDraft; k >= 1; k-- {
+		if r := base + k; r < len(sp.vN) && sp.vN[r] > 0 && sp.vN[r] < specRetireOn {
+			thin = k
+		}
+	}
+	if base == 1 && kOpt == 0 && thin == 0 && sp.retests >= retireAfter {
 		sp.retired, sp.stats.Retired = true, true
 		sp.owedTok, sp.owedHid = nil, nil
 		return 0
 	}
+	// Being ready to draft costs more than drafting is worth: the session
+	// stops, and keeps nothing, since its acceptance was its own.
+	if !ready {
+		sp.retired, sp.stats.Retired, sp.stats.Stopped = true, true, true
+		sp.owedTok, sp.owedHid = nil, nil
+		return 0
+	}
 	if sp.idle++; sp.idle > sp.probeAt {
-		sp.idle, sp.probeAt = 0, 2*sp.probeAt+1
+		sp.idle, sp.probeAt = 0, min(2*sp.probeAt+1, specProbeMost)
 		sp.retests++
-		return settled(max(kOpt, 1))
+		// What was measured before the drafts stopped weighs half against
+		// what the re-test measures.
+		for i := range sp.offered {
+			sp.offered[i], sp.accepted[i] = sp.offered[i]/2, sp.accepted[i]/2
+		}
+		// kOpt is drafted until it is priced, so a session can retire.
+		if r := base + kOpt; kOpt > 0 && (r >= len(sp.vN) || sp.vN[r] < specRetireOn) {
+			return settled(kOpt)
+		}
+		k := max(try, thin)
+		// A count whose rounds are not measured is re-tested until they
+		// are, so one re-test prices it.
+		if _, ok := sp.achieved[k].rate(); !ok {
+			sp.again, sp.againLeft = k, specSettle+specRetireOn-1
+			return k
+		}
+		return settled(k)
 	}
 	return 0
 }
+
+// specRetireOn is how many verifications of each measured count a session
+// retires on: the median of three, so one slow round does not decide it.
+const specRetireOn = 3
+
+// specProbeMost is the most rounds of no draft between two re-tests: past
+// it the doubling stops, so a session whose acceptance rises -- prose turning
+// to code -- finds its way back within that many rounds, at the cost of a
+// re-test's few rounds in every specProbeMost.
+const specProbeMost = 63
+
+// specAlphaWindow is how many drafts at a position its acceptance is
+// counted over before the counts halve (offer): the acceptance follows
+// what the session drafts now, not its whole history. Each re-test halves
+// them too (choose), so a count turned off by a stretch of rejections comes
+// back within a few re-tests once drafts are accepted again.
+const specAlphaWindow = 32
 
 // retireAfter is how many re-tests (Speculator.probeAt) a session that no
 // count can win in takes before it stops speculating: three counted rounds
