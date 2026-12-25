@@ -1193,6 +1193,7 @@ func (g *devTier) newSpace(n, stride int) *expSpace {
 		return nil
 	}
 	g.charge(need)
+	g.SpaceBound, g.SpaceBytes = g.maxBuffer(), max(g.SpaceBytes, need)
 	sp := newExpSpace(n, stride)
 	sp.buf, sp.formed, g.space = b, g.formedFor(stride), sp
 	g.StreamCacheSize = max(g.StreamCacheSize, n)
@@ -1499,10 +1500,17 @@ func (g *devTier) unseed(n uint64) {
 // slots are made at: the card's budget in such slots, which no space of
 // that stride passes, fixed at the first space made at the stride. A form
 // reads a slot its page table names, bounded at these sheets, so one form
-// serves the space at every size. Callers hold g.mu.
+// serves the space at every size. The space is one buffer and each plane
+// a view across its slots, so on a device that binds no buffer past some
+// size (backend.BufferLimited) it holds no more slots than that size: a
+// wider view binds short. Callers hold g.mu.
 func (g *devTier) formedFor(stride int) int {
 	if g.formStride != stride || g.formSheets == 0 {
-		g.formStride, g.formSheets = stride, max(int(g.limit/uint64(stride)), 1)
+		n := g.limit / uint64(stride)
+		if mb := g.maxBuffer(); mb > 0 {
+			n = min(n, mb/uint64(stride))
+		}
+		g.formStride, g.formSheets = stride, max(int(n), 1)
 	}
 	return g.formSheets
 }
@@ -1578,7 +1586,16 @@ func (g *devTier) fitSpace(ls []*layer, stride int, owe uint64, most int) *expSp
 		return nil
 	}
 	// A space past every expert of its blocks holds nothing more.
-	n := min(int((g.limit-held)/uint64(stride)), experts, g.formedFor(stride))
+	n := min(int((g.limit-held)/uint64(stride)), experts)
+	if sheets := g.formedFor(stride); sheets < n {
+		// A seed is k+1 slots, a call's selection and one more, and a page
+		// is a few MB, so it is far under any device's limit: only a space
+		// sized from the card's budget reaches it.
+		if mb := g.maxBuffer(); mb > 0 && uint64(sheets) == mb/uint64(stride) {
+			g.SpaceBounded++
+		}
+		n = sheets
+	}
 	if most > 0 {
 		n = min(n, most)
 	}
