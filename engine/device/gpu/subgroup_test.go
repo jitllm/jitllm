@@ -166,6 +166,10 @@ func TestSelectionFollowsTheGuaranteeWhenPinningIsOff(t *testing.T) {
 		if !in.Compute || !testdevices.Has(t, "vulkan", in.Index) {
 			continue
 		}
+		if in.Software {
+			t.Logf("vulkan:%d is %s, a software rasteriser and not a card: left out", in.Index, in.Name)
+			continue
+		}
 		d, err := backend.OpenVulkanWith(strconv.Itoa(in.Index), unpinned())
 		if err != nil {
 			t.Logf("vulkan:%d would not open: %v", in.Index, err)
