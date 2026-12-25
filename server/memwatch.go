@@ -147,11 +147,6 @@ type memWatch struct {
 	settled, internal, pressure, againN atomic.Int64
 }
 
-// noMemoryPolicy does nothing with a change.
-type noMemoryPolicy struct{}
-
-func (noMemoryPolicy) Settle(*Engine, MemoryChange) time.Duration { return 0 }
-
 // memSeries is one device's available readings over the window.
 type memSeries struct {
 	at []time.Time
@@ -193,7 +188,7 @@ func (e *Engine) startMemWatch() {
 			stop: make(chan struct{}), done: make(chan struct{}),
 			cards: map[string]*memSeries{}, room: map[string]uint64{}, pressed: map[string]uint64{}}
 		if w.policy == nil {
-			w.policy = noMemoryPolicy{}
+			w.policy = &DefaultMemoryPolicy{}
 		}
 		if w.every <= 0 {
 			w.every = DefaultMemoryEvery

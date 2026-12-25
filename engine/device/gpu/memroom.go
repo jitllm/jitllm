@@ -75,7 +75,9 @@ func (g *GPU) Rooms() []Room {
 }
 
 // Grow raises device i's budget, and its pool's limit, by n bytes, past the
-// budget it opened with: memory another program gave back and kept free. The
+// budget it opened with: memory another program gave back and kept free. A
+// pool a floor's squeeze lowered below its limit at the device's opening
+// grows from that limit: the caller's reading is newer than the squeeze's. The
 // room it reports brings the blocks the device owes back at the next step
 // (the engine's reclaim), or at a placement. The floor watch never raises a
 // device past its opening budget: a squeeze takes its shortfall from a grown
@@ -88,7 +90,7 @@ func (g *GPU) Grow(i int, n uint64) uint64 {
 		if p := d.pool; p != nil && !p.Host() {
 			p.mu.Lock()
 			if p.limit != 0 {
-				p.setLimit(p.limit + n)
+				p.setLimit(max(p.limit, d.keepPool) + n)
 			}
 			p.mu.Unlock()
 		}
@@ -101,18 +103,37 @@ func (g *GPU) Grow(i int, n uint64) uint64 {
 	return limit
 }
 
-// Shrink lowers device i's budget to to as a floor's squeeze does: the
-// optional parts give their room first, the history pools their free pages,
-// and while the device holds more it refuses the history a step reserves,
-// so the engine moves its blocks off, or SettleSqueeze pages them where
-// nothing will run. free and floor are the card's reading and the floor the
-// caller keeps, which lower the card's pool with it.
-func (g *GPU) Shrink(i int, to, free, floor uint64) {
+// Shrink lowers device i's budget to to, giving back what Grow gave: the
+// optional parts give their room first, as at a floor's squeeze, and while
+// the device holds more it refuses the history a step reserves, so the
+// engine moves its blocks off, or SettleSqueeze pages them where nothing
+// will run. The card's pool comes down by as much and not below its limit
+// at the device's opening: what another program takes past the growth is
+// the floor watch's to answer (WithKeepFree), and a pool lowered under what
+// the device holds leaves a step no room to move its history home in.
+func (g *GPU) Shrink(i int, to uint64) {
 	d := g.devs[i]
-	if to >= d.budget() {
-		return
-	}
-	g.squeeze(d, max(to, 1), free, floor)
+	to = max(to, 1)
+	g.exclusive(d, func() {
+		d.mu.Lock()
+		was := d.limit
+		d.mu.Unlock()
+		if to >= was {
+			return
+		}
+		if p := d.pool; p != nil && !p.Host() {
+			p.mu.Lock()
+			if pt := max(sat(p.limit, was-to), d.keepPool, 1); p.limit != 0 && pt < p.limit {
+				p.setLimit(pt)
+			}
+			p.mu.Unlock()
+		}
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		d.setBudget(to, false)
+		d.giveOptional(d.squeezeMet)
+		d.squeezed.Store(d.over())
+	})
 }
 
 // budget is the device's limit, read under its lock.

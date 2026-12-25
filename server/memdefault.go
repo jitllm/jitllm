@@ -1,0 +1,520 @@
+package server
+
+import (
+	"fmt"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/jitllm/jitllm/engine"
+	"github.com/jitllm/jitllm/engine/device/gpu"
+	"github.com/jitllm/jitllm/nn"
+)
+
+// DefaultMemoryPolicy spends memory on what drives tok/s and TTFT
+// (.notes/design/memory-watch-policy.md):
+//
+//   - room a discrete card holds stably goes to the models that list it,
+//     the hottest first: each one's budget there grows by what its blocks
+//     off the card and their history take, and the blocks are placed, the
+//     lowest first, so a mixture's dense blocks, attention and the head go
+//     before its routed bank;
+//   - pressure gives back what this policy grew, the coldest model first,
+//     an idle model's blocks moving to the CPU at once and a running one's
+//     at its next step;
+//   - the host's stable room re-divides the host between the models, so
+//     their page budgets grow until decode reads no container pages;
+//   - a promotion is measured: decode slower by more than revertMargin over
+//     trialTokens moves its blocks back and gives its growth up, and that
+//     model is not promoted onto that card again while it is loaded.
+//
+// A unified device is never grown: its memory is the host's and adds no
+// bandwidth.
+type DefaultMemoryPolicy struct {
+	mu      sync.Mutex
+	grown   map[growKey]uint64
+	slower  map[growKey]bool
+	marks   map[*LoadedModel]rateMark
+	trials  map[*LoadedModel]*memTrial
+	pending map[*LoadedModel]*pendingGrow
+
+	// Promotions, Demotions, Reverts and HostGrows count what the policy
+	// did: blocks placed onto room, blocks moved off for pressure,
+	// promotions measured slower and undone, and re-divisions of the host.
+	Promotions, Demotions, Reverts, HostGrows atomic.Int64
+}
+
+// growKey is one model's budget on one card.
+type growKey struct {
+	lm   *LoadedModel
+	card string
+}
+
+// rateMark is a model's decode counters at a moment.
+type rateMark struct{ tokens, nanos int64 }
+
+func markOf(lm *LoadedModel) rateMark {
+	return rateMark{lm.tokensGenerated.Load(), lm.decodeNanos.Load()}
+}
+
+// perToken is decode nanoseconds per token since m, and whether enough
+// tokens ran to say.
+func (m rateMark) perToken(now rateMark) (float64, bool) {
+	n := now.tokens - m.tokens
+	if n < trialTokens {
+		return 0, false
+	}
+	return float64(now.nanos-m.nanos) / float64(n), true
+}
+
+// memTrial is a promotion being measured. Its window opens at the call
+// after the one that placed it (started): a generate in flight while the
+// placement held the instance counts its wait as decode time.
+type memTrial struct {
+	card    string
+	blocks  []int
+	grant   uint64
+	at      rateMark
+	started bool
+	before  float64
+}
+
+// trialTokens is how many decode tokens a rate is read over, revertMargin
+// how much slower a promotion may measure before it is undone, and trialEvery
+// how often the policy asks to be called while one is measured.
+// histPositions is the history a promotion budgets beside its blocks.
+const (
+	trialTokens   = 256
+	revertMargin  = 0.10
+	trialEvery    = 2 * time.Second
+	histPositions = 4096
+)
+
+func (p *DefaultMemoryPolicy) Settle(e *Engine, c MemoryChange) time.Duration {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.grown == nil {
+		p.grown, p.slower = map[growKey]uint64{}, map[growKey]bool{}
+		p.marks, p.trials = map[*LoadedModel]rateMark{}, map[*LoadedModel]*memTrial{}
+		p.pending = map[*LoadedModel]*pendingGrow{}
+	}
+	models := e.Models()
+	short := false
+	p.forget(models)
+	p.settlePending(e)
+	p.judge(e)
+	for _, d := range c.Cards {
+		switch {
+		case d.Unified:
+		case d.Pressure:
+			short = p.relieve(e, models, d) || short
+		default:
+			p.promote(e, models, d)
+		}
+	}
+	if c.Host.Granted > 0 && (c.Host.Pressure || c.Host.Room() >= hostBand) {
+		e.RereadHost(c.Host.Stable)
+		p.HostGrows.Add(1)
+	}
+	for _, lm := range models {
+		if p.trials[lm] == nil && p.pending[lm] == nil {
+			p.marks[lm] = markOf(lm)
+		}
+	}
+	if short || len(p.trials) > 0 || len(p.pending) > 0 {
+		return trialEvery
+	}
+	return 0
+}
+
+// forget drops what the policy knew of models no longer loaded.
+func (p *DefaultMemoryPolicy) forget(models []*LoadedModel) {
+	for k := range p.grown {
+		if !slices.Contains(models, k.lm) {
+			delete(p.grown, k)
+			delete(p.slower, k)
+		}
+	}
+	for lm := range p.marks {
+		if !slices.Contains(models, lm) {
+			delete(p.marks, lm)
+			delete(p.trials, lm)
+			delete(p.pending, lm)
+		}
+	}
+}
+
+// cardOf is the index of card key in lm's tier, and the tier.
+func cardOf(lm *LoadedModel, key string) (*gpu.GPU, int) {
+	g := lm.gpuTier()
+	if g == nil {
+		return nil, -1
+	}
+	for i, h := range g.Hardware() {
+		if h.Key == key {
+			return g, i
+		}
+	}
+	return nil, -1
+}
+
+// movable says the policy may place lm's blocks: a model whose load named
+// its placement, or that takes turns on its card, is the caller's.
+func movable(lm *LoadedModel) bool {
+	return lm.m != nil && lm.inst != nil && !lm.callerPlaced && lm.turns == nil
+}
+
+// hotness orders models hottest first: the most recent session use, then
+// the most tokens generated.
+func (e *Engine) hotness(models []*LoadedModel) []*LoadedModel {
+	used := make(map[*LoadedModel]int64, len(models))
+	e.mu.RLock()
+	for _, lm := range models {
+		for _, s := range lm.sessions {
+			used[lm] = max(used[lm], s.lastUsed.Load())
+		}
+	}
+	e.mu.RUnlock()
+	out := slices.Clone(models)
+	slices.SortStableFunc(out, func(a, b *LoadedModel) int {
+		if used[a] != used[b] {
+			if used[a] > used[b] {
+				return -1
+			}
+			return 1
+		}
+		ta, tb := a.tokensGenerated.Load(), b.tokensGenerated.Load()
+		switch {
+		case ta > tb:
+			return -1
+		case ta < tb:
+			return 1
+		}
+		return 0
+	})
+	return out
+}
+
+// want is what lm's blocks off a device take on card i, with their history
+// at histPositions and an eighth for the scratch and rounding a placement
+// adds, and which blocks they are.
+func want(lm *LoadedModel, g *gpu.GPU) (uint64, []int) {
+	var n uint64
+	var off []int
+	var perTok int
+	lm.inst.With(func(in *engine.Instance) {
+		perTok = in.KVBytesPerToken()
+		for li, at := range in.Locations() {
+			if at == nn.CPU {
+				off = append(off, li)
+			}
+		}
+	})
+	if lm.maxBlocks >= 0 {
+		off = off[:max(0, min(len(off), lm.maxBlocks-instBlocks(lm)))]
+	}
+	for _, li := range off {
+		total, _ := lm.m.BlockBytes(li)
+		n += total
+	}
+	if nl := lm.m.Cfg.NLayer; nl > 0 {
+		n += uint64(perTok) * histPositions * uint64(len(off)) / uint64(nl)
+	}
+	return n + n/8, off
+}
+
+// promote gives card d's stable room to the models that list it, hottest
+// first (offer). A model whose blocks did not land at once -- a step of its
+// own ran first and holds the room a placement outside a step cannot make,
+// or takes them at its next pre-flight (Instance.reclaim) -- keeps its
+// growth until the next call (settlePending).
+func (p *DefaultMemoryPolicy) promote(e *Engine, models []*LoadedModel, d MemoryDevice) {
+	room := d.Room()
+	for _, lm := range e.hotness(models) {
+		if room < memBand {
+			return
+		}
+		k := growKey{lm, d.Key}
+		g, i := cardOf(lm, d.Key)
+		if g == nil || !movable(lm) || p.slower[k] || p.trials[lm] != nil || p.pending[lm] != nil {
+			continue
+		}
+		if _, off := want(lm, g); len(off) == 0 {
+			continue
+		}
+		pg := &pendingGrow{card: d, was: instBlocks(lm), at: markOf(lm), start: time.Now()}
+		lm.inst.With(func(in *engine.Instance) {
+			for li, at := range in.Locations() {
+				if at == nn.CPU {
+					pg.off = append(pg.off, li)
+				}
+			}
+		})
+		room -= p.offer(e, lm, g, i, pg, room)
+		if !p.landed(e, lm, pg) {
+			p.pending[lm] = pg
+		}
+	}
+}
+
+// offerTries is how many growths one promotion makes of a model's budget.
+const offerTries = 3
+
+// offer grows lm's budget on card i to what its device holds now and what
+// its blocks off the card take (want), and places them (placeOwed). What a
+// step reserved past the budget while the card was full (a prompt's
+// scratch) stays held, so the growth starts from it. Where blocks are left
+// off -- the estimate does not count the composer's buffers for the widest
+// step, which a placement takes beside the blocks -- it grows by a quarter
+// of what is left more and offers again, within room. It reports what it
+// grew.
+func (p *DefaultMemoryPolicy) offer(e *Engine, lm *LoadedModel, g *gpu.GPU, i int, pg *pendingGrow, room uint64) uint64 {
+	k := growKey{lm, pg.card.Key}
+	limit := lm.m.Cfg.NLayer
+	if lm.maxBlocks >= 0 {
+		limit = min(limit, lm.maxBlocks)
+	}
+	var spent uint64
+	for try := range offerTries {
+		need, off := want(lm, g)
+		if len(off) == 0 {
+			break
+		}
+		r := g.Rooms()[i]
+		grant := sat(r.Used+need, r.Limit)
+		if try > 0 {
+			grant = max(grant, need/4+memBand)
+		}
+		grant = min(grant, room-spent)
+		if try > 0 && grant == 0 {
+			break
+		}
+		if grant > 0 {
+			g.Grow(i, grant)
+			p.grown[k] += grant
+			pg.grant += grant
+			spent += grant
+		}
+		e.placeOwed(lm, limit)
+	}
+	return spent
+}
+
+// pendingGrow is a promotion whose blocks had not landed when it was made.
+type pendingGrow struct {
+	card  MemoryDevice
+	grant uint64
+	was   int
+	at    rateMark
+	start time.Time
+	off   []int
+}
+
+// landed accounts a promotion whose blocks are on the card: it is logged,
+// counted and, where the model decoded enough before it to say, measured
+// (judge). It reports false when none landed yet.
+func (p *DefaultMemoryPolicy) landed(e *Engine, lm *LoadedModel, pg *pendingGrow) bool {
+	got := instBlocks(lm) - pg.was
+	if got <= 0 {
+		return false
+	}
+	e.settle(lm, nil)
+	p.Promotions.Add(int64(got))
+	e.orch.note(OrchMove{At: pg.start, Model: lm.id, Blocks: got, To: pg.card.Name, Why: whyMemory,
+		Millis: float64(time.Since(pg.start).Microseconds()) / 1000})
+	var placed []int
+	lm.inst.With(func(in *engine.Instance) {
+		at := in.Locations()
+		for _, li := range pg.off {
+			if li < len(at) && at[li] != nn.CPU {
+				placed = append(placed, li)
+			}
+		}
+	})
+	if r, ok := p.marks[lm].perToken(pg.at); ok {
+		p.trials[lm] = &memTrial{card: pg.card.Key, blocks: placed, grant: pg.grant, before: r}
+	}
+	return true
+}
+
+// settlePending resolves the promotions whose blocks had not landed: landed
+// since, they are accounted; still not, after the model ran tokens, their
+// growth is given back; a model that ran nothing since keeps it for its
+// next step.
+func (p *DefaultMemoryPolicy) settlePending(e *Engine) {
+	for lm, pg := range p.pending {
+		switch {
+		case p.landed(e, lm, pg):
+		case markOf(lm).tokens > pg.at.tokens:
+			if g, i := cardOf(lm, pg.card.Key); g != nil {
+				p.give(lm, g, i, pg.grant, pg.card.Key)
+			}
+		default:
+			continue
+		}
+		delete(p.pending, lm)
+	}
+}
+
+// placeOwed offers lm's cards its blocks below limit that run on the CPU,
+// and the ones the cards owe it (engine.Instance.Reclaim: declined at the
+// load, or relocated off), in every instance of the model, between steps.
+// A step that ran first may have reclaimed them already, on the room the
+// growth reported.
+func (e *Engine) placeOwed(lm *LoadedModel, limit int) {
+	lm.placeAll(lm.inst, func(in *engine.Instance, mirror bool) {
+		in.PlaceBlocks(0, limit)
+		in.Reclaim()
+	})
+}
+
+// give lowers lm's budget on card i by n of what this policy grew there.
+func (p *DefaultMemoryPolicy) give(lm *LoadedModel, g *gpu.GPU, i int, n uint64, card string) {
+	k := growKey{lm, card}
+	n = min(n, p.grown[k])
+	if n == 0 {
+		return
+	}
+	g.Shrink(i, sat(g.Rooms()[i].Limit, n))
+	p.grown[k] -= n
+	if p.grown[k] == 0 {
+		delete(p.grown, k)
+	}
+}
+
+// relieve gives back what this policy grew on card d, the coldest model
+// first, until the card's free memory is a band past its floor: each model's
+// budget comes down past what its device holds by the shortfall, so its
+// blocks leave rather than its unspent budget. It reports whether growth is
+// left on a card still short, which the next call takes.
+func (p *DefaultMemoryPolicy) relieve(e *Engine, models []*LoadedModel, d MemoryDevice) bool {
+	need := sat(d.Floor+memBand, d.Free)
+	hot := e.hotness(models)
+	slices.Reverse(hot)
+	for _, lm := range hot {
+		if need == 0 {
+			return false
+		}
+		k := growKey{lm, d.Key}
+		g, i := cardOf(lm, d.Key)
+		if g == nil || p.grown[k] == 0 {
+			continue
+		}
+		r := g.Rooms()[i]
+		n := min(p.grown[k], need+sat(r.Limit, r.Used))
+		p.give(lm, g, i, n, d.Key)
+		need = sat(need, sat(n, sat(r.Limit, r.Used)))
+		delete(p.trials, lm)
+		delete(p.pending, lm)
+		start := time.Now()
+		moved := e.moveOver(lm, g, i)
+		p.Demotions.Add(int64(moved))
+		if moved > 0 {
+			e.orch.note(OrchMove{At: start, Model: lm.id, Blocks: moved, To: nn.CPU, Why: whyPressure,
+				Millis: float64(time.Since(start).Microseconds()) / 1000})
+		}
+	}
+	if need == 0 {
+		return false
+	}
+	for k, n := range p.grown {
+		if k.card == d.Key && n > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// moveOver moves lm's blocks on card i to the CPU, the highest first, as
+// many as the card's budget is over by, between steps: an idle model's next
+// request then finds them placed, where the squeeze alone would leave them
+// to its first step. Every instance of the model moves the same blocks;
+// none is paged in place, which leaves the card streaming and the blocks
+// that come back after it short of the composer's room. A model whose load
+// did not list the CPU keeps them, and the squeeze pages them. It is how
+// many blocks moved.
+func (e *Engine) moveOver(lm *LoadedModel, g *gpu.GPU, i int) int {
+	if !lm.cpuListed {
+		g.SettleSqueeze()
+		return 0
+	}
+	r := g.Rooms()[i]
+	over := sat(r.Used, r.Limit)
+	var blocks []int
+	for li := lm.m.Cfg.NLayer - 1; li >= 0 && over > 0; li-- {
+		if at, ok := g.DeviceIndexOf(li); ok && at == i {
+			total, _ := lm.m.BlockBytes(li)
+			blocks = append(blocks, li)
+			over = sat(over, total)
+		}
+	}
+	return e.moveHome(lm, g, i, blocks)
+}
+
+// moveHome moves the blocks of lm on card i to the CPU in every instance
+// of the model, with their history, and reports how many moved.
+func (e *Engine) moveHome(lm *LoadedModel, g *gpu.GPU, i int, blocks []int) int {
+	moved := 0
+	lm.placeAll(lm.inst, func(in *engine.Instance, mirror bool) {
+		for _, li := range blocks {
+			if at, ok := g.DeviceIndexOf(li); mirror || ok && at == i {
+				if _, err := in.MoveBlocks(li, li+1, nn.CPU); err == nil && !mirror {
+					moved++
+				}
+			}
+		}
+	})
+	e.settle(lm, nil)
+	return moved
+}
+
+// judge reads each promotion being measured once it has run trialTokens,
+// and undoes the ones that decode slower than before by more than
+// revertMargin.
+func (p *DefaultMemoryPolicy) judge(e *Engine) {
+	for lm, t := range p.trials {
+		if !t.started {
+			t.at, t.started = markOf(lm), true
+			continue
+		}
+		after, ok := t.at.perToken(markOf(lm))
+		if !ok {
+			continue
+		}
+		delete(p.trials, lm)
+		if after <= t.before*(1+revertMargin) {
+			continue
+		}
+		g, i := cardOf(lm, t.card)
+		if g == nil {
+			continue
+		}
+		start := time.Now()
+		back := slices.Clone(t.blocks)
+		slices.Reverse(back)
+		moved := e.moveHome(lm, g, i, back)
+		p.give(lm, g, i, t.grant, t.card)
+		p.slower[growKey{lm, t.card}] = true
+		p.Reverts.Add(1)
+		e.orch.note(OrchMove{At: start, Model: lm.id, Blocks: moved, To: nn.CPU, Why: whyMeasured,
+			For:    fmt.Sprintf("decode %.0f us/token after, %.0f before", after/1e3, t.before/1e3),
+			Millis: float64(time.Since(start).Microseconds()) / 1000})
+	}
+}
+
+// RereadHost re-divides the host between the loaded models from avail, the
+// host memory the models may share now (MemoryDevice.Stable on the host),
+// and applies each one's page budget: their frames grow into memory the
+// host gave back, or give back what it took. A host budget the caller set
+// (Config.HostBudget) is kept as it was.
+func (e *Engine) RereadHost(avail uint64) {
+	e.mu.Lock()
+	if e.hostBudget > 0 || avail == 0 {
+		e.mu.Unlock()
+		return
+	}
+	e.total = avail
+	e.mu.Unlock()
+	e.rebudget()
+}

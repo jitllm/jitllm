@@ -181,7 +181,8 @@ func TestTheMemoryWatchActsOnStableChange(t *testing.T) {
 }
 
 // TestACustomMemoryPolicyIsTheOneCalled: Config.MemoryPolicy replaces the
-// default, and the call it asks for again comes with nothing changed.
+// default, and the call it asks for again comes with nothing changed; with
+// none the watch runs DefaultMemoryPolicy.
 //
 // VIOLATION SIGNATURE. NoMemoryWatch starts no watch: the policy is never
 // called and Memory reads zero.
@@ -226,5 +227,14 @@ func TestACustomMemoryPolicyIsTheOneCalled(t *testing.T) {
 				t.Fatalf("five seconds after a call that asked again in five: %v, want a second, again", w)
 			}
 		})
+	}
+	e := New(Config{Version: "test", NoMemCache: true, MemoryTicks: make(chan time.Time)})
+	e.memReader = (&fakeCard{}).read
+	e.startMemWatch()
+	defer e.Close()
+	if w := e.mem.Load(); w == nil {
+		t.Fatal("no watch with the defaults")
+	} else if _, ok := w.policy.(*DefaultMemoryPolicy); !ok {
+		t.Fatalf("with no policy named the watch runs %T", w.policy)
 	}
 }

@@ -1,0 +1,189 @@
+package server
+
+import (
+	"context"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jitllm/jitllm/engine"
+	"github.com/jitllm/jitllm/internal/testdevices"
+	"github.com/jitllm/jitllm/nn"
+)
+
+// TestMemoryWatchRow takes the memory watch's rows (AGENTS.md RULE 1, RULE 2),
+// on the card JITLLM_TEST_DEVICES selects (default cuda:0), one model in each
+// of three engines in one process:
+//
+//   - JITLLM_MEMROW=freed: the engines load while another program holds all
+//     but 400 MiB of the card, so every block runs on the CPU; the program
+//     then frees 2.5 GiB and keeps it free. The watched engine (the default
+//     policy, the default 30 s window, the real clock) is the B arm, an
+//     unwatched one (NoMemoryWatch) the A arm.
+//   - JITLLM_MEMROW=idle: the engines load on a card with room, every block
+//     on it, and nothing moves: the watch reads the card every second in B
+//     and not at all in A.
+//
+// The A/A control runs first: A against the third engine, unwatched too and
+// placed as A is. Each round runs one generate on each arm of a pair, the
+// order alternating, greedy, a fresh prefill each (NoMemCache); the row is
+// the median of the per-round B/A ratios of TTFT and of decode tok/s, with
+// their IQR, refused above 0.10 (RULE 2). JITLLM_MEMROW_ROUNDS (default 20),
+// JITLLM_MEMROW_PROMPT (prompt tokens, 512) and JITLLM_MEMROW_GEN (generated
+// tokens, 128) set the lengths, which the row names.
+func TestMemoryWatchRow(t *testing.T) {
+	kind := os.Getenv("JITLLM_MEMROW")
+	if kind != "freed" && kind != "idle" {
+		t.Skip("JITLLM_MEMROW is neither freed nor idle: this row measured nothing")
+	}
+	rounds := envInt("JITLLM_MEMROW_ROUNDS", 20)
+	promptLen := envInt("JITLLM_MEMROW_PROMPT", 512)
+	genLen := envInt("JITLLM_MEMROW_GEN", 128)
+	spec := testdevices.Like(t, "cuda:0")
+	other := otherProgram(t, spec)
+	defer other.Close()
+	h := &holding{d: other}
+	defer h.release(1 << 62)
+	const leave = 400 << 20
+	if kind == "freed" {
+		for h.free() > leave+256<<20 && h.take(256<<20) {
+		}
+		if f := h.free(); f > leave {
+			h.take(f - leave)
+		}
+	}
+	devs := []string{spec, nn.CPU}
+	if testdevices.Selected() {
+		devs = []string{"auto"}
+	}
+	open := func(name string, watched bool) (*Engine, *LoadedModel) {
+		e := New(admitConfig(Config{Version: "test", NoMemCache: true, NoMemoryWatch: !watched}))
+		t.Cleanup(e.Close)
+		lm, err := e.LoadModel(LoadOptions{Path: modelPath(t, "Qwen3-0.6B-Q8_0.jlm"), ModelID: "m", DeviceIDs: devs})
+		if err != nil {
+			t.Fatalf("%s: loading onto %v: %v", name, devs, err)
+		}
+		return e, lm
+	}
+	ea, la := open("A", false)
+	ec, lc := open("A'", false)
+	eb, lb := open("B", true)
+	nl := la.m.Cfg.NLayer
+	t.Logf("%s, %s: loaded with %d MiB of the card free; blocks on the card A %d, A' %d, B %d of %d",
+		kind, spec, h.free()>>20, instBlocks(la), instBlocks(lc), instBlocks(lb), nl)
+
+	words := strings.Repeat("The history of the printing press began in the workshops of the fifteenth century. ", promptLen)
+	ids := la.m.Vocab.Encode(words, true)[:promptLen]
+	type sample struct{ ttft, tps float64 }
+	gen := func(e *Engine, r int) sample {
+		p := slices.Clone(ids)
+		p[1] = int32(1000 + r)
+		var first, last time.Time
+		n := 0
+		start := time.Now()
+		err := e.Generate(context.Background(), GenerateOptions{ModelID: "m", Prompt: Prompt{Kind: PromptIDs, IDs: p},
+			MaxTokens: genLen, IgnoreEOS: true, Sampling: &engine.Sampler{}}, func(ev Event) error {
+			if ev.Kind == EventToken && ev.Token.ID >= 0 {
+				if n == 0 {
+					first = time.Now()
+				}
+				last = time.Now()
+				n++
+			}
+			return nil
+		})
+		if err != nil || n != genLen {
+			t.Fatalf("a generate: %v, %d of %d tokens", err, n, genLen)
+		}
+		return sample{first.Sub(start).Seconds(), float64(n-1) / last.Sub(first).Seconds()}
+	}
+
+	if kind == "freed" {
+		h.release(eagerFreed)
+		start := time.Now()
+		for instBlocks(lb) != nl {
+			if time.Since(start) > 3*DefaultMemoryWindow {
+				_, cnt := eb.Memory()
+				t.Fatalf("B: %d of %d blocks on the card %v after the program freed %d MiB; watch %+v",
+					instBlocks(lb), nl, time.Since(start).Round(time.Second), eagerFreed>>20, cnt)
+			}
+			gen(eb, -1)
+		}
+		t.Logf("B: every block on the card %v after the program freed %d MiB; A %d, A' %d",
+			time.Since(start).Round(time.Second), eagerFreed>>20, instBlocks(la), instBlocks(lc))
+	}
+
+	pair := func(label string, a, b *Engine, la, lb *LoadedModel) {
+		at, bt := instBlocks(la), instBlocks(lb)
+		gen(a, -2)
+		gen(b, -2)
+		var ttft, tps []float64
+		var sa, sb []sample
+		for r := range rounds {
+			var x, y sample
+			if r%2 == 0 {
+				x = gen(a, r)
+				y = gen(b, r)
+			} else {
+				y = gen(b, r)
+				x = gen(a, r)
+			}
+			sa, sb = append(sa, x), append(sb, y)
+			ttft = append(ttft, y.ttft/x.ttft)
+			tps = append(tps, y.tps/x.tps)
+		}
+		if instBlocks(la) != at || instBlocks(lb) != bt {
+			t.Fatalf("%s: the placements moved during the row: A %d -> %d, B %d -> %d", label, at, instBlocks(la), bt, instBlocks(lb))
+		}
+		row := func(what string, r []float64, a, b func(sample) float64, unit string) bool {
+			med, q1, q3 := ratioMedian(r)
+			ma, mb := medianOf(sa, a), medianOf(sb, b)
+			ok := med != 0 && (q3-q1)/med <= 0.10
+			t.Logf("%s %s B/A %.4f IQR %.4f (IQR/median %.4f%s); A %.4g %s, B %.4g %s; %d rounds, %d prompt tokens, %d generated; blocks on the card A %d, B %d of %d",
+				label, what, med, q3-q1, (q3-q1)/med, map[bool]string{true: "", false: ", REFUSED"}[ok], ma, unit, mb, unit, rounds, promptLen, genLen, at, bt, nl)
+			return ok
+		}
+		ok := row("TTFT", ttft, func(s sample) float64 { return s.ttft * 1000 }, func(s sample) float64 { return s.ttft * 1000 }, "ms")
+		ok = row("decode", tps, func(s sample) float64 { return s.tps }, func(s sample) float64 { return s.tps }, "tok/s") && ok
+		if !ok {
+			t.Errorf("%s: a ratio's IQR/median is over 0.10: the row is refused", label)
+		}
+	}
+	pair("A/A", ea, ec, la, lc)
+	pair("A/B", ea, eb, la, lb)
+	_, cnt := eb.Memory()
+	t.Logf("B's watch: %+v", cnt)
+}
+
+// ratioMedian is the median of the per-round ratios r and their quartiles.
+func ratioMedian(r []float64) (med, q1, q3 float64) {
+	s := slices.Clone(r)
+	slices.Sort(s)
+	if len(s) == 0 {
+		return 0, 0, 0
+	}
+	at := func(q float64) float64 { return s[int(q*float64(len(s)-1)+0.5)] }
+	return at(0.5), at(0.25), at(0.75)
+}
+
+func envInt(name string, def int) int {
+	if v, err := strconv.Atoi(os.Getenv(name)); err == nil && v > 0 {
+		return v
+	}
+	return def
+}
+
+func medianOf[S any](s []S, f func(S) float64) float64 {
+	v := make([]float64, len(s))
+	for i, x := range s {
+		v[i] = f(x)
+	}
+	slices.Sort(v)
+	if len(v) == 0 {
+		return 0
+	}
+	return v[len(v)/2]
+}

@@ -11,7 +11,9 @@ import (
 // raises a device and its pool past the budget it opened with; a floor's
 // squeeze takes its shortfall from the grown budget, and the floor watch,
 // with the memory back, raises no budget past the opening one: what grows it
-// again is the server's windowed reading. Shrink lowers it as a squeeze does.
+// again is the server's windowed reading, and a growth after a squeeze
+// raises the pool from its opening limit. Shrink lowers the budget, and the
+// pool no lower than its opening limit.
 //
 // VIOLATION SIGNATURE. A tier without the notice ("violation-unnoticed")
 // moves its room report and tells nothing.
@@ -90,12 +92,21 @@ func TestATierTellsItsRoomAndGrowsPastItsOpening(t *testing.T) {
 				t.Fatalf("the memory back: budget %d after %d raise(s), want the %d the squeeze left: the floor watch raises no budget past the %d it opened with",
 					b.Limit, g.Stats().KeepFreeGrows, squeezed, uint64(opened))
 			}
+			if b := g.Budgets()[0]; b.PoolLimit >= opened {
+				t.Fatalf("the squeeze left the pool at %d: the gate cannot see a growth from a squeezed pool", b.PoolLimit)
+			}
+			g.Grow(0, 1<<30)
+			if b := g.Budgets()[0]; b.Limit != squeezed+1<<30 || b.PoolLimit != opened+1<<30 {
+				t.Fatalf("grown by 1 GiB after the squeeze: budget %d, pool %d; want %d and the pool from its %d opening",
+					b.Limit, b.PoolLimit, squeezed+1<<30, uint64(opened))
+			}
 			d.mu.Lock()
 			d.used = opened
 			d.mu.Unlock()
-			g.Shrink(0, 1<<30, fd.free, floor)
-			if b := g.Budgets()[0]; b.Limit != 1<<30 || !g.Squeezed() {
-				t.Fatalf("shrunk to 1 GiB holding %d: budget %d, squeezed %v", uint64(opened), b.Limit, g.Squeezed())
+			g.Shrink(0, 1<<30)
+			if b := g.Budgets()[0]; b.Limit != 1<<30 || !g.Squeezed() || b.PoolLimit != opened {
+				t.Fatalf("shrunk to 1 GiB holding %d: budget %d, pool %d, squeezed %v; want the pool at its %d opening",
+					uint64(opened), b.Limit, b.PoolLimit, g.Squeezed(), uint64(opened))
 			}
 		})
 	}
