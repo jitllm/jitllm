@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bufio"
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -39,7 +40,7 @@ func TestComposedCodesDigest(t *testing.T) {
 	if g != nil {
 		defer g.Close()
 	}
-	got := map[string][]uint64{}
+	got, keys := map[string][]uint64{}, map[string][]string{}
 	ran := 0
 	for _, src := range auditModels(t) {
 		if picks != nil && !slices.ContainsFunc(picks, func(p string) bool { return strings.Contains(src.path, p) }) {
@@ -62,9 +63,9 @@ func TestComposedCodesDigest(t *testing.T) {
 				}
 				path = p
 			}
-			got[src.name+"\tcpu"] = digestOn(t, path, nil)
+			got[src.name+"\tcpu"], keys[src.name+"\tcpu"] = digestOn(t, path, nil)
 			if g != nil {
-				got[src.name+"\tcard"] = digestOn(t, path, g)
+				got[src.name+"\tcard"], keys[src.name+"\tcard"] = digestOn(t, path, g)
 			}
 			ran++
 		})
@@ -85,8 +86,8 @@ func TestComposedCodesDigest(t *testing.T) {
 				}
 			}
 		}) {
-			for _, d := range got[k] {
-				fmt.Fprintf(w, "%s\t%016x\n", k, d)
+			for i, d := range got[k] {
+				fmt.Fprintf(w, "%s\t%016x\t%s\n", k, d, keys[k][i])
 			}
 		}
 		if err := w.Flush(); err != nil {
@@ -115,8 +116,8 @@ func TestComposedCodesDigest(t *testing.T) {
 }
 
 // digestOn is the sorted hashes of every form the composer made for the model
-// at path: on the CPU where g is nil, else on g's card.
-func digestOn(t *testing.T, path string, g *gpu.GPU) []uint64 {
+// at path, on the CPU where g is nil, else on g's card, and each one's Key.
+func digestOn(t *testing.T, path string, g *gpu.GPU) ([]uint64, []string) {
 	m, err := model.Open(path)
 	if err != nil {
 		t.Fatal(err)
@@ -150,12 +151,21 @@ func digestOn(t *testing.T, path string, g *gpu.GPU) []uint64 {
 	if len(ds) == 0 {
 		t.Fatal("the composer formed nothing for the model")
 	}
-	out := make([]uint64, 0, len(ds))
-	for _, d := range ds {
-		out = append(out, d)
+	byDigest := make([][2]uint64, 0, len(ds))
+	for k, d := range ds {
+		byDigest = append(byDigest, [2]uint64{d, uint64(k)})
 	}
-	slices.Sort(out)
-	return out
+	slices.SortFunc(byDigest, func(a, b [2]uint64) int {
+		if a[0] != b[0] {
+			return cmp.Compare(a[0], b[0])
+		}
+		return cmp.Compare(a[1], b[1])
+	})
+	out, ks := make([]uint64, len(byDigest)), make([]string, len(byDigest))
+	for i, d := range byDigest {
+		out[i], ks[i] = d[0], fmt.Sprintf("%016x", d[1])
+	}
+	return out, ks
 }
 
 // digestInstance is the instance a model runs through on the CPU: its
@@ -186,7 +196,7 @@ func readDigests(path string) (map[string][]uint64, error) {
 	out := map[string][]uint64{}
 	for line := range strings.Lines(string(b)) {
 		f := strings.Split(strings.TrimSpace(line), "\t")
-		if len(f) != 3 {
+		if len(f) < 3 {
 			continue
 		}
 		var d uint64
