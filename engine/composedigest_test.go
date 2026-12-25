@@ -146,15 +146,13 @@ func digestOn(t *testing.T, path string, g *gpu.GPU) ([]uint64, []string) {
 	} else {
 		s := cardInstance(t, m, g)
 		defer s.Close()
-		for _, dev := range []string{"cuda:0", "vulkan:0", "metal:0"} {
-			m, ok, err := g.DigestsOn(dev)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if ok {
-				ds = m
-				break
-			}
+		dev := s.WhereIs(s.lo)
+		var ok bool
+		if ds, ok, err = g.DigestsOn(dev); err != nil {
+			t.Fatal(err)
+		}
+		if !ok {
+			t.Fatalf("the blocks are on %s, which the tier does not name", dev)
 		}
 	}
 	if len(ds) == 0 {
