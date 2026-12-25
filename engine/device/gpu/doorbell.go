@@ -86,7 +86,7 @@ type doorbell struct {
 // and the rates price a miss uploaded no dearer than run on the host
 // (missUploads), since a gate's miss is always uploaded.
 func (g *devTier) gateOn() bool {
-	return g.door != nil && !g.NoCardGate && g.missUploads(nil, 1, 1)
+	return g.door != nil && !g.NoCardGate && g.missUploads(nil, 1, 1, false)
 }
 
 // makeDoor readies the bell, the gate words, the staging, the lane and the
