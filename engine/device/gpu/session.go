@@ -112,11 +112,11 @@ func (s *gpuSession) SizeSpaces() { s.g.SizeSpaces() }
 // because which device takes a block is the decision being serialised.
 func (s *gpuSession) BeginPlacement() { s.g.place.Lock() }
 func (s *gpuSession) EndPlacement() {
+	defer s.g.place.Unlock()
 	// The blocks paging their experts get the card's page space from the
 	// room placement left (GPU.endPlacement), before another session can
 	// place.
 	s.g.endPlacement()
-	s.g.place.Unlock()
 }
 
 // enter takes the tier's call lock and every device's exclusively, for a
