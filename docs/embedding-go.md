@@ -146,6 +146,40 @@ func main() {
 
 See the [model](../model/), the [engine](../engine/) and the [card tier](../engine/device/gpu/).
 
+### What a model holds on each card
+
+A model's card tier (`*gpu.GPU`: what you passed to `Instance.SetDevice`,
+or `server.LoadedModel.GPU()` for a model the server loaded) reports each
+card it opened with `VRAM()`, fastest first, in the order of `Hardware()`,
+`Budgets()` and `DeviceFree()`:
+
+```go
+g := lm.GPU()
+hw := g.Hardware()
+for i, v := range g.VRAM() {
+    fmt.Printf("%s: blocks %v (%d paged), head %v, %d of %d bytes charged, %d free\n",
+        hw[i].Ref, v.Blocks, v.Paged, v.Head, v.Used, v.Limit, v.Free)
+    for _, l := range v.Charged {
+        fmt.Printf("    %-40s %d\n", l.Name, l.Bytes)
+    }
+}
+```
+
+- `Blocks` are the blocks the card runs now, for every instance and session
+  of the model, and `Head` says it runs the output head.
+  `Placement().DeviceBlocks` and a session's `device_blocks` count one
+  instance's blocks; this counts the card's.
+- `Used` is everything the tier charged on the card, the same figure as
+  `Budgets()[i].Used`. `Charged` splits it: the "block weights", "expert
+  page space" and "output head" lines are weights; the history, recurrent
+  state, scratch, parts' buffers, per-row logits and rounding lines are the
+  buffers those run with.
+- A card that runs no block and no head holds none of those buffers: it
+  keeps the code composed for blocks that may be moved onto it, and a few
+  kilobytes beside it. The buffers are built again when a block lands.
+- `Free` and `Total` are the driver's; `Outside` is what the card holds that
+  the tier did not charge (other processes, the driver's own).
+
 The desktop app (model downloads, conversion, text and image chat, memory and
 device views) is a separate module in [ui/](../ui/). Install it from a release
 with `scripts/install.sh desktop` ([README](../README.md#install)), or build it:

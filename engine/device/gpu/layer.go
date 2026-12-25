@@ -5430,18 +5430,24 @@ func (g *devTier) releaseBlock(li int, keep bool) {
 // a session's marks are in it. The next placement builds and reserves them
 // again, on the forms the device keeps compiled. A device keeping the
 // model's code (codeHeld, which the model's release gives back) keeps its
-// parts, their buffers let go (bareServed), and the scratches they are
-// formed on, and lets go of the rest. Callers hold g.mu.
+// parts' forms and the marks arena the kept rotary tables read, and lets go
+// of every buffer beside them: the parts' own (bareServed), the scratches
+// they were formed on, the staging and the history conversions' staging
+// (unstageConvs). A form binds no buffer of a scratch (partArg), so the
+// next placement builds the scratches again under the forms kept; held
+// here, they were a card's memory for blocks it does not run, on a card
+// that may have no room for one. Callers hold g.mu.
 func (g *devTier) dropIfEmpty() {
 	if len(g.layers) != 0 || g.bs != nil && g.bs.head != nil {
 		return
 	}
 	g.dropGraph()
 	if g.codeHeld {
-		// The marks arena stays: the kept rotary tables read it.
-		g.dropServing()
 		g.dropHeadParts()
 		g.bareServed(func(servedKey) bool { return true })
+		g.dropAllScratch()
+		g.unstageConvs()
+		g.codeBytes = 0
 	} else {
 		g.partsDrop()
 		g.dropAllScratch()
