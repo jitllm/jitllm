@@ -57,9 +57,8 @@ func (s *Instance) hostReturned() { s.hostEnd = time.Now() }
 // spinAcross has each device's idle workers spin across the longest wait
 // this token measured between its card's calls to the CPU device, a quarter
 // over for the next token's tail: a worker that parks there is woken at
-// every call, and the wait uses no core (on Qwen3.8-Flash-Next over a V100,
-// 48 such calls a token). A token with no such calls leaves the pool's own
-// budget.
+// every call, and the wait uses no core. A token with no such calls leaves
+// the pool's own budget.
 func (s *Instance) spinAcross() {
 	if s.hostGap <= 0 {
 		return
