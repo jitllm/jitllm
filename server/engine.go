@@ -168,6 +168,26 @@ type Config struct {
 	// back when the memory returns. jitllmd's -keep-free.
 	KeepFree gpu.KeepFree
 
+	// MemoryPolicy is what the memory watch calls once a change in memory
+	// is stable (memwatch.go): nil is DefaultMemoryPolicy, which moves the
+	// hottest models' blocks onto a card's room and grows the host's page
+	// budgets. NoMemoryWatch starts no watch.
+	MemoryPolicy  MemoryPolicy
+	NoMemoryWatch bool
+	// MemoryWindow is how long another program's change must hold before
+	// it is stable (DefaultMemoryWindow), MemoryEvery how often the watch
+	// reads (DefaultMemoryEvery) and MemoryCoalesce how long jitllm's own
+	// events gather into one call (DefaultMemoryCoalesce). MemoryTicks,
+	// where set, is a caller's clock: the watch reads at each time it
+	// delivers, taken as the time.
+	MemoryWindow, MemoryEvery, MemoryCoalesce time.Duration
+	MemoryTicks                               <-chan time.Time
+	// MemoryFloor is what the watch keeps free on a card KeepFree gives no
+	// floor: the default policy grows only into room past it, and gives
+	// what it grew back when free memory falls under it. It changes no
+	// budget a load makes. Zero is DefaultMemoryFloor.
+	MemoryFloor uint64
+
 	// HostPageCache is the size of the process's host page cache, shared by
 	// every model the engine loads (engine.NewPageCache): nil is auto, the
 	// room the host's budget leaves. jitllmd's -host-page-cache; resized at
@@ -324,6 +344,15 @@ type Engine struct {
 	// by a test, replaces sched.MemBudget as the host's answer.
 	total     uint64
 	hostAvail func() uint64
+	// The memory watch (memwatch.go): mem is it once the first load started
+	// it, memNotes jitllm's own events for it, and memMu what keeps a
+	// policy's moves and an unload apart. memReader, set by a test,
+	// replaces the reading of the cards and the host.
+	memOnce   sync.Once
+	mem       atomic.Pointer[memWatch]
+	memNotes  chan struct{}
+	memMu     sync.Mutex
+	memReader func() MemoryChange
 	order     []string
 	priority  bool
 	favored   string
@@ -391,6 +420,7 @@ func New(cfg Config) *Engine {
 		sessions:   map[string]*Session{},
 		gates:      map[string]*gate{},
 		aliases:    map[string]string{},
+		memNotes:   make(chan struct{}, 1),
 	}
 }
 
@@ -830,6 +860,7 @@ func (e *Engine) ResolvePath(p string) string {
 // model.Open with a NotConvertedError, which errors.go turns into a
 // FailedPrecondition carrying the convert command.
 func (e *Engine) LoadModel(o LoadOptions) (*LoadedModel, error) {
+	defer e.startMemWatch()
 	if o.MaxDeviceBlocks == 0 {
 		o.MaxDeviceBlocks = -1
 	}
@@ -1165,6 +1196,7 @@ func (e *Engine) tierOptions(sessions int, tierConfig func(*gpu.Config), hostBud
 		// Every model's tier spends one card's memory once, so the room one
 		// model gives back is the next one's (orchestrate.go).
 		gpu.WithPoolRegistry(e.pools),
+		gpu.WithRoomNotify(e.memNotes),
 		gpu.WithConfig(func(c *gpu.Config) {
 			c.Sessions = sessions
 			// The step loop (newStepLoop) runs steps of up to MaxStepRows
@@ -1286,6 +1318,8 @@ func (e *Engine) Models() []*LoadedModel {
 // force closes the sessions first rather than letting the ordering contract be
 // violated by a caller who did not know about it.
 func (e *Engine) UnloadModel(id string, force bool) (closed int, err error) {
+	e.memMu.Lock()
+	defer e.memMu.Unlock()
 	e.mu.Lock()
 	lm, ok := e.models[id]
 	if !ok {
@@ -1330,6 +1364,7 @@ func (e *Engine) UnloadModel(id string, force bool) (closed int, err error) {
 	lm.closeTiers()
 	// The remaining models grow into what this one held.
 	e.rebudget()
+	e.memNote()
 	return closed, err
 }
 
@@ -1345,6 +1380,7 @@ func without(ids []string, id string) []string {
 
 // Close tears the whole engine down in the order the engine requires.
 func (e *Engine) Close() {
+	e.stopMemWatch()
 	e.mu.Lock()
 	models := make([]*LoadedModel, 0, len(e.models))
 	for _, lm := range e.models {
