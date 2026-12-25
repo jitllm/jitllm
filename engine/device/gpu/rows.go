@@ -947,9 +947,7 @@ func (g *GPU) rowsRoom(sid uint64, rows, seqs int, head *nn.Head) (bool, error) 
 		if d != hd {
 			h = nil
 		}
-		v.mu.Lock()
-		ok, err := v.setsRoom(sid, rows, seqs, h)
-		v.mu.Unlock()
+		ok, err := v.roomForSets(sid, rows, seqs, h)
 		v.done()
 		if err != nil {
 			return false, fmt.Errorf("%s: %w", label(d.dev, d.ord), err)
@@ -959,6 +957,13 @@ func (g *GPU) rowsRoom(sid uint64, rows, seqs int, head *nn.Head) (bool, error) 
 		}
 	}
 	return true, nil
+}
+
+// roomForSets is setsRoom for a caller not holding g.mu.
+func (g *devTier) roomForSets(sid uint64, rows, seqs int, h *nn.Head) (bool, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.setsRoom(sid, rows, seqs, h)
 }
 
 // setsRoom is rowsRoom for one device: stepRoom in each geometry set its

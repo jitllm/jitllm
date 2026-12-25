@@ -18,9 +18,7 @@ import "github.com/jitllm/jitllm/nn"
 func (g *GPU) KVRoom() (positions, page int) {
 	positions = -1
 	for _, d := range g.devs {
-		d.mu.Lock()
-		n, p := d.kvRoom()
-		d.mu.Unlock()
+		n, p := d.roomForKV()
 		if p == 0 {
 			continue
 		}
@@ -30,6 +28,13 @@ func (g *GPU) KVRoom() (positions, page int) {
 		}
 	}
 	return max(positions, 0), page
+}
+
+// roomForKV is kvRoom for a caller not holding g.mu.
+func (g *devTier) roomForKV() (positions, page int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.kvRoom()
 }
 
 // kvRoom is KVRoom for one device. Callers hold g.mu.

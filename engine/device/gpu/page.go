@@ -1097,6 +1097,13 @@ func (g *devTier) submit(sid uint64, bs *blockScratch, lo, hi, pos int, x []floa
 	return true
 }
 
+// pinnedBytes is pinBytes for a caller not holding g.mu.
+func (g *devTier) pinnedBytes() uint64 {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.pinBytes()
+}
+
 // pinBytes is what this device's pinned blocks charge. Callers hold g.mu.
 func (g *devTier) pinBytes() uint64 {
 	var n uint64

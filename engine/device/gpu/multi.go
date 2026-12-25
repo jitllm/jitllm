@@ -605,6 +605,13 @@ func (g *GPU) headRouted(d *devTier) bool {
 	return false
 }
 
+// takeHead is useHead for a caller not holding g.mu.
+func (g *GPU) takeHead(sid uint64) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.useHead(sid)
+}
+
 // useHead records session sid as one the projection serves. Callers hold
 // g.mu.
 func (g *GPU) useHead(sid uint64) {
@@ -1709,9 +1716,7 @@ func (g *devTier) joinAll(ls []*layer, sp *expSpace) {
 // anything changes: a pin says the block stays where it is (GPU.Pin).
 func (g *GPU) SetBudget(bytes uint64) (int, error) {
 	for _, d := range g.devs {
-		d.mu.Lock()
-		pb := d.pinBytes()
-		d.mu.Unlock()
+		pb := d.pinnedBytes()
 		if pb > bytes {
 			return 0, fmt.Errorf("tier: %s holds %.2f GiB of pinned blocks, and a %.2f GiB budget "+
 				"would evict them; unpin them or ask for more", label(d.dev, d.ord), float64(pb)/(1<<30), float64(bytes)/(1<<30))
@@ -2064,9 +2069,7 @@ func (g *GPU) ChunkRows() int {
 		return 1
 	}
 	var buf [8]*devTier
-	g.mu.Lock()
-	held := g.holders(buf[:0])
-	g.mu.Unlock()
+	held := g.holding(buf[:0])
 	for _, d := range held {
 		if d.promptOneRow() {
 			return 1
@@ -2215,9 +2218,7 @@ func (g *GPU) rowsComposedWalk() bool {
 		return false
 	}
 	for _, hd := range hds {
-		hd.mu.Lock()
-		ok := hd.headReserved()
-		hd.mu.Unlock()
+		ok := hd.reservesHead()
 		if !ok {
 			return false
 		}
@@ -2956,6 +2957,13 @@ func (g *GPU) putRuns(rs []run) {
 // after the last block.
 func (g *GPU) PrepHead(h *nn.Head) bool { return g.prepHead(0, h) }
 
+// giveHeadBack gives back the head d's decode scratch holds.
+func (g *devTier) giveHeadBack() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.giveBackHead(g.bs)
+}
+
 // prepHead is PrepHead for session sid.
 func (g *GPU) prepHead(sid uint64, h *nn.Head) bool {
 	if h == nil {
@@ -2973,9 +2981,7 @@ func (g *GPU) prepHead(sid uint64, h *nn.Head) bool {
 		if !hd.joinHead(h) {
 			return false
 		}
-		g.mu.Lock()
-		g.useHead(sid)
-		g.mu.Unlock()
+		g.takeHead(sid)
 		return true
 	}
 	g.mu.Lock()
@@ -3057,9 +3063,7 @@ func (d *devTier) keepHead(h *nn.Head, placed bool) bool {
 		if why = d.respace(); why == "" {
 			return true
 		}
-		d.mu.Lock()
-		d.giveBackHead(d.bs)
-		d.mu.Unlock()
+		d.giveHeadBack()
 	}
 	if h.NoCPU {
 		d.mu.Lock()
@@ -3499,6 +3503,13 @@ func (g *GPU) stepDevs(sid uint64, sids []uint64, copies bool, buf []*devTier) [
 		}
 	}
 	return buf
+}
+
+// holding is holders for a caller not holding g.mu.
+func (g *GPU) holding(buf []*devTier) []*devTier {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.holders(buf)
 }
 
 // holders appends to buf every distinct device holding a copy of a block:

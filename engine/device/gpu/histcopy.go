@@ -204,6 +204,13 @@ func (g *GPU) makeHistCopy(sid uint64, src int, o, d *devTier, p *nn.LayerPlan) 
 	return nil
 }
 
+// forgetCopyOf is forgetCopy for a caller not holding g.mu.
+func (g *devTier) forgetCopyOf(sid uint64, src int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.forgetCopy(sid, src)
+}
+
 // forgetCopy lets session sid's copy of block src's history here go: its
 // pages, unless they are the block's own now (it runs here for the session),
 // and the pool layers no one holds pages in once the block is not placed
@@ -596,9 +603,7 @@ func (g *GPU) settleCopies(sid uint64) error {
 		d.mu.Unlock()
 	}
 	for _, c := range drop {
-		c.d.mu.Lock()
-		c.d.forgetCopy(sid, c.src)
-		c.d.mu.Unlock()
+		c.d.forgetCopyOf(sid, c.src)
 	}
 	for _, c := range add {
 		var err error
@@ -730,6 +735,13 @@ func shareCopy(sv, dv *devTier, s seqID, li, page int, key string, end int) erro
 	return dv.flushTabs()
 }
 
+// readsCopies is copiesRead for a caller not holding g.mu.
+func (g *devTier) readsCopies(sid uint64, lo, hi int, dst []int) []int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.copiesRead(sid, lo, hi, dst)
+}
+
 // copiesRead appends to dst the blocks whose histories blocks [lo, hi) read
 // here from session sid's copies. Callers hold g.mu.
 func (g *devTier) copiesRead(sid uint64, lo, hi int, dst []int) []int {
@@ -778,9 +790,7 @@ func (g *GPU) appendCopies(sid uint64, d *devTier, lo, hi, pos, n int) bool {
 // appendSeq is appendCopies for sequence s's rows [start, end).
 func (g *GPU) appendSeq(s seqID, d *devTier, lo, hi, start, end int) bool {
 	var buf [copiesStack]int
-	d.mu.Lock()
-	srcs := d.copiesRead(s.sid, lo, hi, buf[:0])
-	d.mu.Unlock()
+	srcs := d.readsCopies(s.sid, lo, hi, buf[:0])
 	for _, src := range srcs {
 		o := g.deviceAt(s.sid, src)
 		if o == nil || o == d {
