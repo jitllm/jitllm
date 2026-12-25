@@ -920,6 +920,7 @@ func (s *Instance) moveBlockDirect(mover nn.BlockMover, li int, to string, plan 
 			"it runs on the host", li, to)
 	}
 	s.releasePlacedPage(s.ld, li)
+	s.heldFollows(li)
 	return res.Path, res.Bytes, true, nil
 }
 
@@ -1030,6 +1031,7 @@ func (s *Instance) moveThroughMemory(nd nn.NamedDevice, li int, to string) (bool
 			"it runs on the host", li, to)
 	}
 	s.releasePlacedPage(s.ld, li)
+	s.heldFollows(li)
 	return true, nil
 }
 

@@ -3098,6 +3098,7 @@ func (s *Instance) relocateUntil(pos int, fits func() bool) {
 			}
 			s.spilling = 0
 			if spilled && s.migrateKV(li, s.pos, true) && s.migrateRec(li, true) {
+				s.heldFollows(li)
 				s.devSpilled++
 				continue
 			}
@@ -3153,11 +3154,7 @@ func (s *Instance) squeezeHeadHome() {
 func (s *Instance) relocateOff(li int) {
 	s.ld.ReleaseLayers(li, li+1)
 	s.unmarkOnDev(li)
-	// A session bound away keeps where its history is in held, not in the
-	// instance's routes: its history of li came home above.
-	if sess := s.Session; sess != nil && sess.away && li < len(sess.held) {
-		sess.held[li] = heldBlock{route: routeLanes}
-	}
+	s.heldFollows(li)
 	// -gpu-grow would adopt the block straight back next token.
 	s.gpuTarget = min(s.gpuTarget, s.gpuLayers)
 	s.markMoved(li)
@@ -3265,6 +3262,7 @@ func (s *Instance) reclaimBlocks(pos int, fits func() bool) {
 		for b := lo; b < hi; b++ {
 			if !was[b-lo] && s.devAt(b) {
 				s.moved[b] = false
+				s.heldFollows(b)
 				if s.declinedAt != nil {
 					s.declinedAt[b] = false
 				}

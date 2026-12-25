@@ -167,6 +167,7 @@ func (s *Instance) placeOnto(lo, hi int, to string, ahead *PendingMove) ([]int, 
 			return placed, fmt.Errorf("model: block %d's history would not move to the device", li)
 		}
 		s.dropUnread(li)
+		s.heldFollows(li)
 		placed = append(placed, li)
 	}
 	return placed, err
@@ -231,6 +232,7 @@ func (s *Instance) moveOffCards(lo, hi int, ahead *PendingMove) (mv BlockMove, e
 		}
 		s.ld.ReleaseLayers(li, li+1)
 		s.unmarkOnDev(li)
+		s.heldFollows(li)
 		mv.Moved = append(mv.Moved, li)
 		mv.KVBytes += s.blockHistoryAt(li, s.pos)
 		mv.RecBytes += s.recBytesOf(li)
