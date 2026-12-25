@@ -718,27 +718,34 @@ func evictAtOnce(t *testing.T, m *model.Model, prompts [2][]int32, spec string, 
 		st.Close()
 	}
 	// One step before the budget is cut, so a lane the second session runs
-	// in at once is built and charged first. Then two pages a block less
-	// than the two held at the end with no budget, and four pages more:
-	// every block sends history home, and what is left holds what the run
-	// still writes and the page each block streams its history back
-	// through. The pools' free pages hold nothing, and the cut gives them
-	// back, as it gives back the rows' walks (Stats.OptionalBytes) before a
-	// page goes home.
+	// in at once is built and charged first. The rows' walks
+	// (Stats.OptionalBytes) go back first, as a squeezed card gives them
+	// back before a page goes home, and with them the driver's rounding
+	// their buffers took. Then what the card holds without them and its
+	// pools' free pages, with the history the run still writes, less two
+	// pages a block and four pages more: every block sends history home,
+	// and what is left holds what the run still writes and the page each
+	// block streams its history back through.
 	run()
 	forced(0, 1)
 	page := uint64(2 * 4 * sts[0].kvl.slots(kvPage*sts[0].kvl.kvDim()))
-	budget := peak.BudgetUsed - peak.OptionalBytes - peak.KVFreeBytes - 2*page*uint64(m.Cfg.NLayer) + 4*page + peak.Slack
+	walks := g.Stats()
+	if _, err := g.SetBudget(walks.BudgetUsed - walks.OptionalBytes); err != nil {
+		t.Fatal(err)
+	}
+	held := g.Stats()
+	budget := held.BudgetUsed - held.KVFreeBytes + (peak.KVBytes - min(peak.KVBytes, held.KVBytes)) -
+		2*page*uint64(m.Cfg.NLayer) + 4*page + held.Slack
 	if _, err := g.SetBudget(budget); err != nil {
 		t.Fatal(err)
 	}
 	before := g.Stats()
 	forced(1, gen)
 	after := g.Stats()
-	t.Logf("together %v, in one call %v: with no budget %d B held, %d of walks, %d of free pages, slack %d; cut to %d (pages of %d B); "+
-		"after the run %d B held, %d of history in a pool of %d, %d of walks",
-		together, joint, peak.BudgetUsed, peak.OptionalBytes, peak.KVFreeBytes, peak.Slack, budget, page,
-		after.BudgetUsed, after.KVBytes, after.KVPoolBytes, after.OptionalBytes)
+	t.Logf("together %v, in one call %v: with no budget %d B of history; after a step %d B held, %d of walks, and with them gone %d, "+
+		"%d of history, %d of free pages, slack %d; cut to %d (pages of %d B); after the run %d B held, %d of history in a pool of %d, %d of walks",
+		together, joint, peak.KVBytes, walks.BudgetUsed, walks.OptionalBytes, held.BudgetUsed, held.KVBytes, held.KVFreeBytes, held.Slack,
+		budget, page, after.BudgetUsed, after.KVBytes, after.KVPoolBytes, after.OptionalBytes)
 	for k, st := range sts {
 		if st.devCount() != m.Cfg.NLayer {
 			t.Fatalf("session %d holds %d of %d blocks on the device after the run: eviction must not "+
