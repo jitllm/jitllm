@@ -245,8 +245,9 @@ func walkKernelRun(run []KernelPass, ks []*Kernel, d Device, c *formCache) (out 
 		case e == nil:
 			rs[i] = walkKernel(run, ks[i], d)
 		case mine:
+			held := len(ks[i].Passes)
 			rs[i] = walkKernel(run, ks[i], d)
-			e.keep(ks[i], rs[i])
+			e.keep(held, rs[i])
 			c.walks.Add(1)
 		default:
 			rs[i] = e.replay(ks[i], len(run))

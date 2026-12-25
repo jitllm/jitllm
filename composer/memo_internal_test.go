@@ -5,12 +5,65 @@ import (
 	"slices"
 	"testing"
 	"unsafe"
+
+	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/graph"
 )
 
+// TestAWalkHeldForAnotherRequestIsTheWalk forms each request while the walks
+// of another are held (formCache.memo), and requires its codes, the passes
+// each recorded among them, to be those it forms alone: a kernel that walks
+// a run another request's kernel walked becomes what walking it makes.
+func TestAWalkHeldForAnotherRequestIsTheWalk(t *testing.T) {
+	var reqs []Request
+	for _, w := range []int{64, 128, 192} {
+		for _, rows := range []int{1, 4} {
+			req := keyRequest()
+			req.Graph = graph.MatVec(jlm.RoleOutput, w, 256)
+			req.Step.Rows = rows
+			reqs = append(reqs, req)
+		}
+	}
+	want := make([][]Code, len(reqs))
+	for i, req := range reqs {
+		_, codes, err := Default().Form(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want[i] = codes
+	}
+	replayed := int64(0)
+	for i := range reqs {
+		for j := range reqs {
+			if i == j {
+				continue
+			}
+			r := Default()
+			r.cache.enter()
+			if _, _, err := r.Form(reqs[j]); err != nil {
+				t.Fatal(err)
+			}
+			_, codes, err := r.Form(reqs[i])
+			if err != nil {
+				t.Fatal(err)
+			}
+			rp, _ := r.Replays()
+			replayed += rp
+			r.cache.leave()
+			if !reflect.DeepEqual(codes, want[i]) {
+				t.Errorf("request %d formed after request %d differs from it formed alone", i, j)
+			}
+		}
+	}
+	if replayed == 0 {
+		t.Fatal("no walk was replayed: the gate saw no held walk")
+	}
+}
+
 // TestEveryKernelFieldIsInItsWords changes each field a kernel holds, at
-// every depth, one at a time, and requires the kernel's words to change: a
-// field the plan missed would hand a kernel another kernel's walk. The
-// fields the plan skips change nothing.
+// every depth, one at a time, its passes' record among them, and requires
+// the kernel's words to change: a field the plan missed would hand a kernel
+// another kernel's walk.
 func TestEveryKernelFieldIsInItsWords(t *testing.T) {
 	m, err := newWalkMemo()
 	if err != nil {
@@ -29,15 +82,7 @@ func TestEveryKernelFieldIsInItsWords(t *testing.T) {
 			for i := range v.NumField() {
 				f := v.Type().Field(i)
 				fv := settable(v.Field(i))
-				if top && (f.Name == "Passes" || f.Name == "vwords" || f.Name == "serial" || f.Name == "fanned") {
-					if f.Name == "Passes" {
-						old := k.Passes
-						k.Passes = append(slices.Clone(old), "another")
-						if !slices.Equal(words(), base) {
-							t.Errorf("%s.%s is in the words", path, f.Name)
-						}
-						k.Passes = old
-					}
+				if top && (f.Name == "vwords" || f.Name == "serial" || f.Name == "fanned") {
 					continue
 				}
 				visit(fv, path+"."+f.Name, false)

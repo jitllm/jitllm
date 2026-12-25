@@ -12,10 +12,11 @@ import (
 
 // walkMemo is what each run of kernel passes made of a kernel, held while
 // formations are in flight (formCache.memo): a kernel that enters a run as
-// another one entered it, field for field, on the same device, becomes what
-// that one became, without the passes walking it again. A registry's forms
-// meet the same kernels where a refused split forms its request again and
-// where two requests share a part (the sampler's heads).
+// another one entered it, field for field and with the same passes on its
+// record (a pass reads the record: Kernel.streamed), on the same device,
+// becomes what that one became, without the passes walking it again. A
+// registry's forms meet the same kernels where a refused split forms its
+// request again and where two requests share a part (the sampler's heads).
 type walkMemo struct {
 	plan  *wordPlan
 	seeds [2]maphash.Seed
@@ -35,7 +36,7 @@ type memoWalk struct {
 }
 
 func newWalkMemo() (*walkMemo, error) {
-	plan, err := planWords(reflect.TypeFor[Kernel](), map[reflect.Type]*wordPlan{}, map[string]bool{"Passes": true, "vwords": true, "serial": true, "fanned": true})
+	plan, err := planWords(reflect.TypeFor[Kernel](), map[reflect.Type]*wordPlan{}, map[string]bool{"vwords": true, "serial": true, "fanned": true})
 	if err != nil {
 		return nil, err
 	}
@@ -59,14 +60,16 @@ func (m *walkMemo) claim(w []uint64) (e *memoWalk, mine bool) {
 	return e, true
 }
 
-// keep holds r, the walk of k, for every later kernel that enters the run
-// as k did.
-func (e *memoWalk) keep(k *Kernel, r walked) {
+// keep holds r, the walk of a kernel that held passes on its record as it
+// entered the run, for every later kernel that enters the run as it did. The
+// count is taken before the walk: a pass that rewrites its kernel in place
+// (Threads) records itself on the kernel that entered.
+func (e *memoWalk) keep(held int, r walked) {
 	defer close(e.done)
 	e.at, e.errs = r.at, r.errs
 	for _, o := range r.out {
 		e.out = append(e.out, o.clone())
-		e.added = append(e.added, slices.Clone(o.Passes[len(k.Passes):]))
+		e.added = append(e.added, slices.Clone(o.Passes[held:]))
 	}
 }
 
