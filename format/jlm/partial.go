@@ -444,6 +444,9 @@ func (f *Frames) claimFor(b int, kind claimKind) error {
 			// page-in all the same, out of host memory rather than the file.
 			if cv := f.cacheView; cv != nil && cv != f && f.holders[b]&cv.bit != 0 {
 				f.faults++
+				if f.file.expertPage(b) {
+					f.expFaults++
+				}
 			}
 			f.makeRoom(b, uint64(cap(f.pages[b])))
 			f.retain(b)
@@ -457,6 +460,9 @@ func (f *Frames) claimFor(b int, kind claimKind) error {
 		f.markSpec(b)
 	}
 	f.faults++
+	if f.file.expertPage(b) {
+		f.expFaults++
+	}
 	f.file.pageFaults.Add(1)
 	_, size := f.file.pageAt(b)
 	f.makeRoom(b, size)
