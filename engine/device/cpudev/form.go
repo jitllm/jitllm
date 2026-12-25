@@ -645,8 +645,8 @@ func BuildForm(h *cpu.Target, gr *graph.Graph, tables []jlm.Role, codes []compos
 	}
 	if rows == 1 {
 		f.chainPhases()
-		f.joinPhases()
 	}
+	f.joinPhases()
 	f.labelPhases()
 	f.shareOwn(wrote, read)
 	return f, nil
@@ -852,7 +852,8 @@ func callsOwnScratch(c composer.Code, o composer.Operand, bytes int64) bool {
 
 // joinPhases runs each run of consecutive kernels that share no buffer one
 // of them writes in one pool phase: their calls one space, claimed as one
-// kernel's. A run does not cross the selection's split.
+// kernel's, each kernel's as many as a call's rows reach. A run does not
+// cross the selection's split.
 func (f *Form) joinPhases() {
 	for g := 0; g < len(f.Codes); {
 		if f.Codes[g].chain > 0 {
@@ -927,7 +928,7 @@ func oneAxis(calls []int) int {
 func (f *Form) chainPhases() {
 	for g := 0; g < len(f.Codes); {
 		j := g + 1
-		for j < len(f.Codes) && j != f.Split && j != f.RowSplit && f.Codes[j].joinable() && chained(f.Codes[g:j+1]) {
+		for j < len(f.Codes) && j != f.Split && j != f.RowSplit && f.Codes[j].chainable() && chained(f.Codes[g:j+1]) {
 			j++
 		}
 		dep := false
@@ -951,7 +952,7 @@ func chainUnits(cs []Code) int {
 	}
 	ax := oneAxis(cs[0].calls)
 	for i := range cs {
-		if !cs[i].joinable() || cs[i].share.Share > 0 || ax < 0 || oneAxis(cs[i].calls) != ax || len(cs[i].calls) != len(cs[0].calls) || cs[i].n%u != 0 {
+		if !cs[i].chainable() || cs[i].share.Share > 0 || ax < 0 || oneAxis(cs[i].calls) != ax || len(cs[i].calls) != len(cs[0].calls) || cs[i].n%u != 0 {
 			return 0
 		}
 	}
@@ -990,10 +991,16 @@ func chained(cs []Code) bool {
 }
 
 // joinable says a kernel's calls may share a phase with another's: calls
-// on the pool, each free of the others and of the step's rows. A kernel of
-// one call runs on the caller, in no phase.
+// on the pool, each free of the others, as many as the step's rows reach
+// (Code.count). A kernel of one call runs on the caller, in no phase.
 func (c *Code) joinable() bool {
-	return c.live.Live == 0 && !c.tiles && c.n > 1 && !c.serial
+	return c.n > 1 && !c.serial
+}
+
+// chainable says a kernel's calls may run unit by unit with another's in
+// one phase (chainPhases): joinable, and free of the step's rows.
+func (c *Code) chainable() bool {
+	return c.joinable() && c.live.Live == 0 && !c.tiles
 }
 
 // apart says kernel c reads nothing the kernels gs write and writes nothing
