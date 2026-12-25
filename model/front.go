@@ -233,7 +233,7 @@ type Composing struct {
 func (m *Model) Composing() composer.Model { return Composing{m.Container, m} }
 
 func (c Composing) BlockGraph(li int) *graph.Graph {
-	if sg := c.m.segmentAt(li); sg != nil {
+	if sg := c.m.runAt(li); sg != nil {
 		return sg.Graphs.Blocks[li-sg.Base]
 	}
 	f := c.m.FrontGraphs()
@@ -340,8 +340,6 @@ func (m *Model) rotaryOf(r nn.Rope) graph.Rotary {
 	return graph.Rotary{NRot: 2 * r.TablePairs(), Base: r.Base, Freqs: len(r.Freqs) > 0, Axes: r.TableAxes()}
 }
 
-func (c Composing) Segment() composer.Model { return nil }
-
 // Uncovered is why block li has no graph, Covered for a block that has one;
 // li of -1 is the head's, -2 the input rows'.
 func (m *Model) Uncovered(li int) Uncovered {
@@ -386,7 +384,7 @@ func (m *Model) Unstated() error {
 }
 
 func (m *Model) UncoveredAt(li int) (Uncovered, error) {
-	if sg := m.segmentAt(li); sg != nil && sg.Graphs.Blocks[li-sg.Base] != nil {
+	if sg := m.runAt(li); sg != nil && sg.Graphs.Blocks[li-sg.Base] != nil {
 		return Covered, nil
 	}
 	f := m.FrontGraphs()
@@ -536,7 +534,7 @@ func (m *Model) Inventory(block int32) (graph.Facts, bool) {
 	pg := int32(m.Container.PageOf(int(block)))
 	for i := range m.Container.Entries() {
 		e := &m.Container.Entries()[i]
-		if e.Block != pg || e.Role.Vision() || predictRole(e.Role) {
+		if e.Block != pg || e.Owner != jlm.OwnerTokens || predictRole(e.Role) {
 			continue
 		}
 		if e.Index >= 0 {

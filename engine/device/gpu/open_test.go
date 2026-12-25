@@ -129,7 +129,7 @@ func TestBudgetComesFromTheDevice(t *testing.T) {
 		{"full", 0, 4 << 30, minBudget, minBudget, []string{"reports 0 of"}},
 	} {
 		d := &fakeDev{name: tc.name, free: tc.free, total: tc.total}
-		got, why := budgetFor(d, 0, "-vram", 0)
+		got, why := budgetFor(d, 0, "-vram", 0, 0)
 		t.Logf("%-12s free %5.2f GiB -> budget %5.2f GiB (%s)",
 			tc.name, float64(tc.free)/(1<<30), float64(got)/(1<<30), why)
 		if got < tc.lo || got > tc.hi {
@@ -145,13 +145,13 @@ func TestBudgetComesFromTheDevice(t *testing.T) {
 		}
 	}
 	// A backend that cannot say falls back to the constant and says so.
-	got, why := budgetFor(&fakeDev{name: "silent"}, 0, "-vram", 0)
+	got, why := budgetFor(&fakeDev{name: "silent"}, 0, "-vram", 0, 0)
 	if got != defaultBudget || !strings.Contains(why, "does not report") {
 		t.Errorf("a device with no memory report got %d (%s), want the %d default with a reason",
 			got, why, uint64(defaultBudget))
 	}
 	// An explicit ask wins over both, and says which flag set it.
-	if got, why := budgetFor(&fakeDev{free: 24 << 30, total: 24 << 30}, 1<<30, "the spec", 0); got != 1<<30 || why != "the spec" {
+	if got, why := budgetFor(&fakeDev{free: 24 << 30, total: 24 << 30}, 1<<30, "the spec", 0, 0); got != 1<<30 || why != "the spec" {
 		t.Errorf("an explicit budget gave %d (%s), want 1 GiB from the spec", got, why)
 	}
 }
@@ -219,7 +219,7 @@ func TestHostAndIntegratedDeviceDoNotDoubleSpendTheMachine(t *testing.T) {
 		if !unified(d) {
 			continue
 		}
-		b, _ := budgetFor(d, 0, "-vram", 0)
+		b, _ := budgetFor(d, 0, "-vram", 0, 0)
 		naive += b
 	}
 	t.Logf("the same plan with a budget PER DEVICE: %.2f GiB on a %.2f GiB machine", gib(naive), gib(boxRAM))
@@ -617,7 +617,7 @@ func TestUnifiedDeviceGetsTheSharedPool(t *testing.T) {
 			slots[1].Pool.Name(), gib(slots[1].Pool.Limit()), gib(got))
 	}
 	// Discrete: unchanged by construction, budgetFor's figure on its own pool.
-	want, _ := budgetFor(card, 0, "-vram", 0)
+	want, _ := budgetFor(card, 0, "-vram", 0, 0)
 	if slots[0].Bytes != want || slots[0].Pool.Host() {
 		t.Fatalf("the discrete card got %d on pool %q, want budgetFor's %d on its own",
 			slots[0].Bytes, slots[0].Pool.Name(), want)
@@ -626,5 +626,57 @@ func TestUnifiedDeviceGetsTheSharedPool(t *testing.T) {
 	slots = planSlots([]backend.Device{card, m4}, nil, openOpts{host: host, hostSet: true, budget: sched.Bytes(1 << 30)})
 	if slots[0].Bytes != 1<<30 || slots[1].Bytes != 1<<30 {
 		t.Fatalf("-vram 1G gave %d and %d", slots[0].Bytes, slots[1].Bytes)
+	}
+}
+
+// TestHeadroomIsStatedOrMeasured: a budget leaves the driver the headroom
+// asked (WithHeadroom) or the backend's measured one. The ask moves the budget
+// by exactly the difference, so a gate cannot pass on an option that reached
+// nothing; the backends nobody measured keep the larger ceiling.
+func TestHeadroomIsStatedOrMeasured(t *testing.T) {
+	const free, total = 15<<30 + 1<<29, 16 << 30
+	card := func(api string) *fakeDev { return &fakeDev{name: "card", api: api, free: free, total: total} }
+	// Each measured backend by name, so a ceiling moved onto the wrong one
+	// fails here: the figure is per driver, and giving one driver another's
+	// measurement is the guess this replaced.
+	for api, head := range map[string]uint64{"ptx": measuredHeadroom, "spirv": measuredSPIRVHeadroom} {
+		got, _ := budgetFor(card(api), 0, "-vram", 0, 0)
+		if want := free - head; got != want {
+			t.Errorf("%s's default budget is %d, want free less its measured headroom (%d): %d",
+				api, got, head, want)
+		}
+	}
+	// Metal is measured by nobody, so it keeps the larger ceiling. When it is
+	// measured, this arm moves with it -- it is not here to pin 1 GiB, it is
+	// here so that "unmeasured" stays a state the code distinguishes.
+	other, _ := budgetFor(card("msl"), 0, "-vram", 0, 0)
+	if want := uint64(free - maxHeadroom); other != want {
+		t.Errorf("an unmeasured backend's default budget is %d, want free less 1 GiB: %d", other, want)
+	}
+	// A measured backend spends strictly more of the card than an unmeasured
+	// one, so a change that quietly puts Vulkan back on the 1 GiB ceiling
+	// fails here with the bytes in it rather than costing a gigabyte in
+	// silence.
+	if vk, _ := budgetFor(card("spirv"), 0, "-vram", 0, 0); vk <= other {
+		t.Errorf("a Vulkan card's budget is %d and an unmeasured backend's %d; the measurement bought nothing", vk, other)
+	}
+	for _, api := range []string{"ptx", "spirv"} {
+		asked, why := budgetFor(card(api), 0, "-vram", 0, 64<<20)
+		if want := uint64(free - 64<<20); asked != want || !strings.Contains(why, "headroom asked") {
+			t.Errorf("%s: asking 64 MiB gave a budget of %d (%s), want %d", api, asked, why, want)
+		}
+	}
+	// A headroom past half of free is half of it, as the rule has always been.
+	if got, _ := budgetFor(card("ptx"), 0, "-vram", 0, free); got != free/2 {
+		t.Errorf("a headroom past free gave %d, want half of free: %d", got, uint64(free/2))
+	}
+	// A figure stated in bytes is taken as it is, whatever headroom is asked.
+	if got, _ := budgetFor(card("ptx"), 3<<30, "-vram", 0, 64<<20); got != 3<<30 {
+		t.Errorf("a stated budget of 3 GiB became %d", got)
+	}
+	// Under a floor the headroom is asked of what the floor leaves.
+	floored, _ := budgetFor(card("ptx"), 0, "-vram", 2<<30, 64<<20)
+	if want := uint64(free - 2<<30 - 64<<20); floored != want {
+		t.Errorf("a 2 GiB floor with a 64 MiB headroom gave %d, want %d", floored, want)
 	}
 }

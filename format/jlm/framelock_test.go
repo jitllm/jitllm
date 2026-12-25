@@ -101,7 +101,9 @@ func TestFramesLockTheirExpertPages(t *testing.T) {
 		}
 		l.want[p] = bytes.Clone(ref.Page(p))
 	}
-	fr, err := jlm.NewFrames(c, jlm.Budget(2*h.ExpPageSize))
+	// The budget covers the always-resident dense region too, so room for
+	// two expert pages is that region and two of them (Frames.pageShare).
+	fr, err := jlm.NewFrames(c, jlm.Budget(h.DenseLen+2*h.ExpPageSize))
 	if err != nil {
 		t.Fatal(err)
 	}

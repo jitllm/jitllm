@@ -253,6 +253,6 @@ func TestStreamedHitsRunOnTheCard(t *testing.T) {
 		})
 	}
 	if ran == 0 {
-		t.Fatalf("no model of %v ran on any device of %v", cardHitModels(), stepDevices())
+		testmodels.Missing(t, "no model of %v ran on any device of %v -- this gate proved nothing", cardHitModels(), stepDevices())
 	}
 }

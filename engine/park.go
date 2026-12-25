@@ -68,16 +68,16 @@ func (s *Instance) park() (ParkStats, error) {
 	if s.devCount() > 0 {
 		sess := s.Session
 		if !sess.away {
-			sess.held = append(sess.held[:0], s.blockRoutes...)
+			s.hold(sess)
 		}
 		for li := s.lo; li < s.hi; li++ {
-			if li >= len(sess.held) || sess.held[li] != routeView {
+			if li >= len(sess.held) || sess.held[li].route != routeView {
 				continue
 			}
 			if err := s.moveHistory(li, false); err != nil {
 				return st, fmt.Errorf("model: park: %w", err)
 			}
-			sess.held[li] = routeLanes
+			sess.held[li] = heldBlock{route: routeLanes}
 			st.Blocks++
 		}
 		sess.away = true

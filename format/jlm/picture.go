@@ -1,7 +1,6 @@
 package jlm
 
 import (
-	"encoding/binary"
 	"fmt"
 	"math"
 )
@@ -209,7 +208,7 @@ func hostExprValid(e *Expr, in int) error {
 	return scalar(e)
 }
 
-// geometryTag opens a picture's geometry in the vision section's tail: a
+// geometryTag opens a picture's geometry in the statement's tail: a
 // quiet NaN of a payload the video record's is not, so a build that reads
 // no geometry refuses the tail rather than read it as a video.
 const geometryTag = 0x7fc00002
@@ -328,13 +327,4 @@ func decodeGeometry(r *rbuf) *PictureGeometry {
 		g.Stages[i].MaxPix = r.i32()
 	}
 	return g
-}
-
-// tailTag is the word that opens the next record of the vision section's
-// tail, 0 where fewer than four bytes are left.
-func tailTag(r *rbuf) uint32 {
-	if len(r.b) < 4 {
-		return 0
-	}
-	return binary.LittleEndian.Uint32(r.b)
 }

@@ -17,13 +17,13 @@ func TestAMissWithAFreeSlotUploads(t *testing.T) {
 	}
 	sp := newExpSpace(4, spaceAlign)
 	g := tier([2]float64{})
-	if !g.missUploads(sp, 4, 4) {
+	if !g.missUploads(sp, 4, 4, false) {
 		t.Fatal("four misses into four free slots ran on the host")
 	}
-	if g.missUploads(sp, 5, 5) {
+	if g.missUploads(sp, 5, 5, false) {
 		t.Fatal("five misses into four free slots were all uploaded though the host measured cheaper")
 	}
-	if g.missUploads(nil, 1, 1) {
+	if g.missUploads(nil, 1, 1, false) {
 		t.Fatal("a miss with no space was uploaded though the host measured cheaper")
 	}
 	var st streamBank
@@ -31,10 +31,41 @@ func TestAMissWithAFreeSlotUploads(t *testing.T) {
 	for s := range int32(4) {
 		sp.take(s, &st, uint32(s))
 	}
-	if g.missUploads(sp, 1, 1) {
+	if g.missUploads(sp, 1, 1, false) {
 		t.Fatal("a miss into a full space was uploaded though the host measured cheaper")
 	}
-	if tier([2]float64{1, 1e9}).missUploads(newExpSpace(4, spaceAlign), 1, 1) {
+	if tier([2]float64{1, 1e9}).missUploads(newExpSpace(4, spaceAlign), 1, 1, false) {
 		t.Fatal("a miss was uploaded against the rates the caller stated")
+	}
+	from := tier([2]float64{})
+	from.kb.missFrom = 4
+	for _, c := range []struct {
+		union  int
+		oneRow bool
+		up     bool
+	}{{3, true, true}, {4, true, false}, {8, true, false}, {8, false, false}} {
+		if got := from.missUploads(newExpSpace(2, spaceAlign), c.union, c.union, c.oneRow); got != c.up {
+			t.Fatalf("%d pages of a one-row step %v: uploaded %v, want %v", c.union, c.oneRow, got, c.up)
+		}
+	}
+}
+
+// A missed expert is taken a page only where a slot is free or it has been
+// selected before: the host runs the rest where they are.
+func TestAMissIsAdmittedOnceSelectedTwice(t *testing.T) {
+	sp := newExpSpace(2, spaceAlign)
+	st := &streamBank{nExpert: 4, sp: sp}
+	st.slotOf, st.pages = []int32{-1, -1, -1, -1}, slotList{-1, -1}
+	st.heat = []uint32{5, 1, 3, 0}
+	if !st.admits(sp.free.head, 3) {
+		t.Fatal("a free slot was refused")
+	}
+	sp.take(0, st, 0)
+	sp.take(1, st, 1)
+	if !st.admits(0, 2) {
+		t.Fatal("an expert selected 3 times was refused")
+	}
+	if st.admits(1, 1) {
+		t.Fatal("an expert selected once took a page")
 	}
 }

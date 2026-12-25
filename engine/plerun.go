@@ -33,7 +33,7 @@ func (s *Instance) inputSideW() int {
 }
 
 // givenSide says given rows carry the head of each row's side inputs: the
-// rows the tower's taps write (jlm.TowerTap), over the input rows' zeros
+// rows the tower's taps write (jlm.StatedTap), over the input rows' zeros
 // (fillGivenSide).
 func (s *Instance) givenSide() bool { return s.c.TapsWidth() != 0 }
 
@@ -110,7 +110,7 @@ type blockWindow struct {
 func attendWindows(m *model.Model, lo, hi int) []blockWindow {
 	out := make([]blockWindow, max(hi, 0))
 	for li := max(lo, 0); li < len(out); li++ {
-		if li >= m.SegmentBase() {
+		if li >= m.RunBase() {
 			continue
 		}
 		out[li].w, out[li].chunked = m.Composing().BlockGraph(li).AttendWindow()

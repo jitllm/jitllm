@@ -393,7 +393,17 @@ func matrixStage(TR, TN, KC, WR int, d Device) int {
 	if fragmentForm(d) {
 		return max(TR*KC+TN*KC, WR*16*(TN+sumsPad(TN)))
 	}
-	return max(2*(TR*(KC+8)/2+TN*(KC+4)/2), WR*d.Matrix[0]*TN)
+	return max(2*(TR*(KC+8)/2+TN*(KC+stagePadB(d))/2), WR*d.Matrix[0]*TN)
+}
+
+// stagePadB is the elements a staged row of B is padded by: eight where the
+// device reads it with ldmatrix, four otherwise, which keeps the rows n and
+// n+8 a 32-bit fragment load reads together in different banks.
+func stagePadB(d Device) int {
+	if d.LdMatrix {
+		return 8
+	}
+	return 4
 }
 
 // fragmentForm reports whether Matrix lays out d's own instruction's lanes.
@@ -530,8 +540,8 @@ func (k *Kernel) reaches(i int) []bool {
 		}
 		r[i] = true
 		nd := k.Nodes[i]
-		for _, a := range k.Operands(&nd) {
-			walk(*a)
+		for a := range k.Reads(&nd) {
+			walk(a)
 		}
 	}
 	walk(i)
@@ -553,8 +563,8 @@ func (k *Kernel) dependsOnCut(pred func(Node) bool, cut func(int) bool) []bool {
 			}
 			nd := k.Nodes[i]
 			d := pred(nd)
-			for _, a := range k.Operands(&nd) {
-				d = d || dep[*a]
+			for a := range k.Reads(&nd) {
+				d = d || dep[a]
 			}
 			if d {
 				dep[i], changed = true, true
@@ -751,9 +761,10 @@ func (p Matrix) form(k *Kernel, d Device, f bilinear, made map[string]Buf) []*Ke
 	// apart, so a lane's run of eight is one access, and the rows one
 	// access of its fragment reads fall in different banks; B's start four
 	// apart, which keeps the rows n and n+8 a fragment load reads together
-	// in different banks.
+	// in different banks, or eight where the device reads B's fragments with
+	// ldmatrix too (stagePadB).
 	const G = 8
-	SKA, SKB := KC+8, KC+4
+	SKA, SKB := KC+8, KC+stagePadB(d)
 	frag := fragmentForm(d)
 	if frag {
 		SKA, SKB = KC, KC
@@ -1036,6 +1047,12 @@ func (p Matrix) form(k *Kernel, d Device, f bilinear, made map[string]Buf) []*Ke
 		imm, sk := int64(2|4), SKA
 		if col {
 			imm, sk = 2|1, SKB
+			if d.LdMatrix {
+				imm |= 4
+			}
+		}
+		if d.LdMatrix {
+			imm |= 8
 		}
 		return m.add(Node{Op: OpTileLoad, Type: ir.Void, Buf: st, A: off, B: m.u32(sk), Imm: imm, At: P + 1, Tile: &t})
 	}

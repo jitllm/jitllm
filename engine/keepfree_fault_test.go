@@ -26,7 +26,7 @@ func TestTwoTiersOnACardShareItsFloorSeesALeak(t *testing.T) {
 
 // TestASiblingTierKeepsItsParentsFloorViolation runs the sibling's gate on
 // a sibling that inherits no floor (gpu.Faults' "sibling"): the gate must
-// see its blocks stay on the card.
+// see it keep its room, its walks and its blocks, on the card.
 func TestASiblingTierKeepsItsParentsFloorViolation(t *testing.T) {
 	f := &gpu.Faults{}
 	f.SetFloorFault("sibling")
@@ -35,9 +35,9 @@ func TestASiblingTierKeepsItsParentsFloorViolation(t *testing.T) {
 		t.Log(l)
 	}
 	for _, l := range fails {
-		if strings.Contains(l, "stayed on the card") {
+		if strings.Contains(l, "kept its room under the floor") {
 			return
 		}
 	}
-	t.Fatal("VIOLATION NOT SEEN: a sibling with no floor and the gate found its blocks leaving the card")
+	t.Fatal("VIOLATION NOT SEEN: a sibling with no floor and the gate found it giving its room back")
 }

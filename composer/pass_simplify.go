@@ -2,8 +2,8 @@ package composer
 
 import (
 	"math"
+	"math/bits"
 	"slices"
-	"strconv"
 
 	"github.com/jitllm/jitllm/composer/ir"
 )
@@ -34,7 +34,7 @@ type Simplify struct {
 func (Simplify) Name() string { return "simplify" }
 
 func (p Simplify) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
+	return eachKernelPar(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
 		m := k.clone()
 		changed := false
 		for {
@@ -78,81 +78,133 @@ func (k *Kernel) constLast() bool {
 // operands and immediate, a load only of a buffer the kernel does not
 // store, and of a weight only where weights is set: a streamed weight's
 // load held across a body is a register a jam needs.
+//
+// The first of each kind is found in a table of node indices, open-addressed
+// and compared by the nodes themselves, so a kernel of two hundred thousand
+// nodes holds two words each rather than a key of a hundred bytes.
 func (k *Kernel) cse(weights bool) bool {
-	stored := map[Operand]bool{}
+	var stores [16]Operand
+	stored := stores[:0]
 	for _, s := range k.Stores {
 		if !s.Barrier && !s.Run {
-			stored[k.Bufs[s.Buf].Operand] = true
+			if o := k.Bufs[s.Buf].Operand; !slices.Contains(stored, o) {
+				stored = append(stored, o)
+			}
 		}
 	}
-	seen := make(map[cseKey]int, len(k.Nodes))
-	same := map[int]int{}
-	var buf [3]int
-	var axes []byte
+	bufStored := make([]bool, len(k.Bufs))
+	for i := range k.Bufs {
+		bufStored[i] = slices.Contains(stored, k.Bufs[i].Operand)
+	}
+	same := make([]int32, len(k.Nodes))
+	for i := range same {
+		same[i] = -1
+	}
+	table := make([]int32, 1<<bits.Len(uint(2*len(k.Nodes))))
+	mask := uint64(len(table) - 1)
+	var bi, bj [3]int
+	merged := false
 	for i := range k.Nodes {
 		nd := &k.Nodes[i]
 		switch nd.Op {
 		case OpFold, OpExchange, OpShuffle, OpGroupSum, OpGroupMax:
 			continue
 		case OpLoad:
-			if stored[k.Bufs[nd.Buf].Operand] || !weights && k.Bufs[nd.Buf].Operand.Kind == OperandWeight {
+			if bufStored[nd.Buf] || !weights && k.Bufs[nd.Buf].Operand.Kind == OperandWeight {
 				continue
 			}
 		}
-		key := cseKey{op: nd.Op}
-		switch nd.Op {
-		case OpConst, OpCoord, OpParam, OpLength, OpSpan:
-			key.typ, key.ops[0], key.imm = nd.Type, nd.A, nd.Imm
-		case OpIter:
-			key.at = nd.At
-		default:
-			key.typ, key.at, key.buf, key.imm = nd.Type, nd.At, nd.Buf, nd.Imm
-			if nd.Tile != nil {
-				key.tile, key.tiled = *nd.Tile, true
-			}
-			// The operands as the merges so far leave them, which are swept
-			// into the kernel once, at the end.
-			ops := k.args(i, &buf)
-			key.n = len(ops)
-			axes = axes[:0]
-			for j, o := range ops {
-				if m, ok := same[o]; ok {
-					o = m
-				}
-				if j < len(key.ops) {
-					key.ops[j] = o
-				}
-				if len(ops) > len(key.ops) {
-					axes = append(strconv.AppendInt(axes, int64(o), 10), ',')
-				}
-			}
-			if len(ops) > len(key.ops) {
-				key.ops, key.axes = [3]int{}, string(axes)
+		h := k.cseHash(i, same, &bi)
+		found := false
+		for p := h & mask; table[p] != 0; p = (p + 1) & mask {
+			if j := int(table[p] - 1); k.cseEqual(i, j, same, &bi, &bj) {
+				same[i] = int32(j)
+				merged, found = true, true
+				break
 			}
 		}
-		if j, ok := seen[key]; ok {
-			same[i] = j
+		if found {
 			continue
 		}
-		seen[key] = i
+		p := h & mask
+		for table[p] != 0 {
+			p = (p + 1) & mask
+		}
+		table[p] = int32(i + 1)
 	}
-	k.redirectMany(same)
-	return len(same) > 0
+	if merged {
+		k.redirectWith(func(x int) (int, bool) {
+			if x < 0 || x >= len(same) || same[x] < 0 {
+				return 0, false
+			}
+			return int(same[x]), true
+		})
+	}
+	return merged
 }
 
-// cseKey is a node as cse compares it: its op, type, operands as the merges
-// so far leave them, loop, buffer, immediate and tile; a node of more than
-// three operands (a load's axes, a matrix op's) carries them encoded in axes.
-type cseKey struct {
-	op      Op
-	typ     ir.Type
-	n       int
-	ops     [3]int
-	axes    string
-	at, buf int
-	imm     int64
-	tile    ir.TileType
-	tiled   bool
+// cseOperand is node operand o as the merges so far leave it.
+func cseOperand(same []int32, o int) int {
+	if o >= 0 && o < len(same) && same[o] >= 0 {
+		return int(same[o])
+	}
+	return o
+}
+
+// cseHash is a hash of what cseEqual compares of node i.
+func (k *Kernel) cseHash(i int, same []int32, buf *[3]int) uint64 {
+	nd := &k.Nodes[i]
+	h := uint64(nd.Op)*0x9e3779b97f4a7c15 + 1
+	mix := func(v uint64) { h = (h ^ v) * 0xff51afd7ed558ccd; h ^= h >> 32 }
+	switch nd.Op {
+	case OpConst, OpCoord, OpParam, OpLength, OpSpan:
+		mix(uint64(nd.Type))
+		mix(uint64(nd.A))
+		mix(uint64(nd.Imm))
+	case OpIter:
+		mix(uint64(nd.At))
+	default:
+		mix(uint64(nd.Type))
+		mix(uint64(nd.At))
+		mix(uint64(nd.Buf))
+		mix(uint64(nd.Imm))
+		if nd.Tile != nil {
+			mix(uint64(nd.Tile.Rows)<<32 | uint64(nd.Tile.Cols))
+			mix(uint64(nd.Tile.Elem)<<8 | uint64(nd.Tile.Use))
+		}
+		for _, o := range k.args(i, buf) {
+			mix(uint64(cseOperand(same, o)))
+		}
+	}
+	return h
+}
+
+// cseEqual reports whether nodes i and j are the same value: cse's key, field
+// by field.
+func (k *Kernel) cseEqual(i, j int, same []int32, bi, bj *[3]int) bool {
+	a, b := &k.Nodes[i], &k.Nodes[j]
+	if a.Op != b.Op {
+		return false
+	}
+	switch a.Op {
+	case OpConst, OpCoord, OpParam, OpLength, OpSpan:
+		return a.Type == b.Type && a.A == b.A && a.Imm == b.Imm
+	case OpIter:
+		return a.At == b.At
+	}
+	if a.Type != b.Type || a.At != b.At || a.Buf != b.Buf || a.Imm != b.Imm || (a.Tile == nil) != (b.Tile == nil) || a.Tile != nil && *a.Tile != *b.Tile {
+		return false
+	}
+	x, y := k.args(i, bi), k.args(j, bj)
+	if len(x) != len(y) {
+		return false
+	}
+	for n := range x {
+		if cseOperand(same, x[n]) != cseOperand(same, y[n]) {
+			return false
+		}
+	}
+	return true
 }
 
 // redirectMany is redirectAll for each node of same, to the node it maps to,
@@ -162,36 +214,46 @@ func (k *Kernel) redirectMany(same map[int]int) {
 	if len(same) == 0 {
 		return
 	}
+	k.redirectWith(func(x int) (int, bool) {
+		j, ok := same[x]
+		return j, ok
+	})
+}
+
+// redirectWith is redirectMany for the nodes to says where to.
+func (k *Kernel) redirectWith(to func(x int) (int, bool)) {
 	node := func(x *int) {
-		if j, ok := same[*x]; ok {
+		if j, ok := to(*x); ok {
 			*x = j
 		}
 	}
 	// A reference that is one past its node, zero for none.
 	next := func(x *int) {
-		if j, ok := same[*x-1]; ok && *x > 0 {
+		if j, ok := to(*x - 1); ok && *x > 0 {
 			*x = j + 1
 		}
+	}
+	remap := func(x int) int {
+		if j, ok := to(x); ok {
+			return j
+		}
+		return x
 	}
 	var buf [3]int
 	for i := range k.Nodes {
 		if !slices.ContainsFunc(k.args(i, &buf), func(x int) bool {
-			_, ok := same[x]
+			_, ok := to(x)
 			return ok
 		}) {
 			continue
 		}
-		for _, p := range k.Operands(&k.Nodes[i]) {
-			node(p)
-		}
+		k.mapOperands(&k.Nodes[i], remap)
 	}
 	for i := range k.Stores {
 		if k.Stores[i].Barrier || k.Stores[i].Run {
 			continue
 		}
-		for _, p := range k.storeArgs(&k.Stores[i]) {
-			node(p)
-		}
+		k.mapStore(&k.Stores[i], remap)
 	}
 	for i := range k.Loops {
 		l := &k.Loops[i]

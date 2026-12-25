@@ -84,21 +84,23 @@ func (k *Kernel) replaceUses(x, v int) {
 		if i == v {
 			continue
 		}
-		for _, a := range k.Operands(&k.Nodes[i]) {
-			if *a == x {
-				*a = v
+		k.mapOperands(&k.Nodes[i], func(a int) int {
+			if a == x {
+				return v
 			}
-		}
+			return a
+		})
 	}
 	for i := range k.Stores {
 		s := &k.Stores[i]
 		if s.Barrier || s.Run {
 			continue
 		}
-		for _, a := range k.storeArgs(s) {
-			if *a == x {
-				*a = v
+		k.mapStore(s, func(a int) int {
+			if a == x {
+				return v
 			}
-		}
+			return a
+		})
 	}
 }

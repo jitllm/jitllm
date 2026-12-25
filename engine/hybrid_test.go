@@ -983,7 +983,7 @@ func TestHybridSecondSessionOnAFullCard(t *testing.T) {
 	warm := testInstance(t, m, 16, openOpts...)
 	warm.SetDeviceLayers(probe, 8)
 	placed := warm.GPULayers()
-	used := probe.Bytes()
+	used := placedBytes(probe)
 	warm.Close()
 	probe.Close()
 	if placed == 0 || used == 0 {

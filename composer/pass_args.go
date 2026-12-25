@@ -212,8 +212,8 @@ func (k *Kernel) lengthIn(i int) int {
 	if nd.Op == OpFold {
 		return -1
 	}
-	for _, a := range k.Operands(&nd) {
-		if l := k.lengthIn(*a); l >= 0 {
+	for a := range k.Reads(&nd) {
+		if l := k.lengthIn(a); l >= 0 {
 			return l
 		}
 	}
@@ -689,8 +689,8 @@ func (k *Kernel) computedFromSeen(i int, op Op, seen []bool) bool {
 	if nd.Op == OpFold {
 		return false
 	}
-	for _, a := range k.Operands(&nd) {
-		if k.computedFromSeen(*a, op, seen) {
+	for a := range k.Reads(&nd) {
+		if k.computedFromSeen(a, op, seen) {
 			return true
 		}
 	}
@@ -722,8 +722,8 @@ func (k *Kernel) queries(o Operand) bool {
 			if x.Op == OpFold {
 				return
 			}
-			for _, a := range k.Operands(&x) {
-				walk(*a)
+			for a := range k.Reads(&x) {
+				walk(a)
 			}
 		}
 		walk(nd.A)
@@ -761,8 +761,8 @@ func (k *Kernel) loadedFrom(i int) bool {
 	if nd.Op == OpFold {
 		return false
 	}
-	for _, a := range k.Operands(&nd) {
-		if k.loadedFrom(*a) {
+	for a := range k.Reads(&nd) {
+		if k.loadedFrom(a) {
 			return true
 		}
 	}
@@ -797,8 +797,8 @@ func (k *Kernel) indirect(o Operand, off int) bool {
 		if nd.Op == OpFold {
 			return false
 		}
-		for _, a := range k.Operands(&nd) {
-			if fromLoad(*a) {
+		for a := range k.Reads(&nd) {
+			if fromLoad(a) {
 				return true
 			}
 		}
@@ -808,8 +808,8 @@ func (k *Kernel) indirect(o Operand, off int) bool {
 		if nd.Op != OpLoad || k.Bufs[nd.Buf].Operand != o {
 			continue
 		}
-		for _, a := range k.Operands(&nd) {
-			if fromLoad(*a) {
+		for a := range k.Reads(&nd) {
+			if fromLoad(a) {
 				return true
 			}
 		}

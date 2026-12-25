@@ -105,7 +105,13 @@ func (m *mtlDev) MostThreadRegisters() int {
 func (m *mtlDev) Multiprocessors() int { return m.c.GPUCores() }
 
 // Bindings is the entries of a kernel function's buffer argument table, 31
-// on every Apple GPU family (Metal feature set tables).
+// on every Apple GPU family (Metal feature set tables, "maximum number of
+// entries in the buffer argument table, per graphics or kernel function").
+// MTLDevice reports no such property, so the number is stated rather than
+// read; the compiler states the same bound ("'buffer' attribute parameter is
+// out of bounds: must be between 0 and 30") and
+// TestAKernelBindsAsManyBuffersAsTheDeviceTakes holds the two together, a
+// kernel of 31 buffers running and one of 32 refused.
 func (m *mtlDev) Bindings() int { return 31 }
 
 // SharedPerMultiprocessor is -maxThreadgroupMemoryLength, the one figure
@@ -113,12 +119,19 @@ func (m *mtlDev) Bindings() int { return 31 }
 // holds for its resident threadgroups, so never more than a core holds.
 func (m *mtlDev) SharedPerMultiprocessor() int { return m.c.MaxThreadgroupMemory() }
 
-// Arch is "apple" on a device whose memory is the host's, which on this
-// backend is an Apple Silicon GPU: the family archs.json states Apple's
-// documented figures for (Architected). Metal names no architecture of its
-// own, and a Mac with a discrete GPU states none here.
+// Arch is "apple" on an Apple Silicon GPU, the family archs.json states
+// Apple's documented figures for (Architected). Metal names no architecture
+// of its own, so the question is put to the GPU family (AppleFamily): a Mac
+// with a discrete GPU answers to no Apple family and states none here.
+//
+// It was -hasUnifiedMemory, which answers whether the bytes are the host's
+// and not what the architecture is. The two agree on every physical Mac and
+// part on a paravirtual Apple GPU, which states its cores and answers false:
+// its architecture went unnamed, residentThreads fell to 0, and the composer
+// sized every split against its default while three gates reported they had
+// compared the shipped launch with itself.
 func (m *mtlDev) Arch() string {
-	if m.c.UnifiedMemory() {
+	if m.c.AppleFamily() {
 		return "apple"
 	}
 	return ""

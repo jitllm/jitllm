@@ -20,19 +20,43 @@ import (
 // megabytes and going a row at a time when it is refused.
 //
 // The charge is MEASURED: a window around everything that builds or frees a
-// scratch reads the device's allocation count (backend.AllocCounter) before
-// and after, and the difference -- less whatever charge and refund moved
+// scratch reads the device's allocation count (backend.AllocCounter), this
+// tier's own where the device keeps one (backend.CountedAlloc), before and
+// after, and the difference -- less whatever charge and refund moved
 // inside the window, which is a weight or a page already priced -- is the
 // scratch's. Pricing each buffer by hand is the walk that fell behind every
 // field added since (see freeScratch).
 
-// allocated is the bytes the device's buffers hold, or 0 on a device that
-// does not count them, where scratch is then not charged.
+// allocated is the bytes this tier's buffers hold, by its own count where
+// the device keeps one, else the device's, or 0 on a device that does not
+// count them, where scratch is then not charged.
 func (g *devTier) allocated() int64 {
-	if g.cnt != nil {
+	switch {
+	case g.ownCnt != nil:
+		return int64(g.ownCnt.Allocated())
+	case g.cnt != nil:
 		return int64(g.cnt.Allocated())
 	}
 	return 0
+}
+
+// ownCount is the device's count of what one tier allocates on it, where
+// the device keeps one (backend.CountedAlloc) beside its own count.
+func ownCount(d backend.Device, cnt backend.AllocCounter) (backend.CountedAlloc, *backend.Count) {
+	owned, ok := d.(backend.CountedAlloc)
+	if !ok || cnt == nil {
+		return nil, nil
+	}
+	return owned, &backend.Count{}
+}
+
+// newCount is a count of its own for a tier spending the device whose count
+// is c, nil where it keeps none.
+func newCount(c *backend.Count) *backend.Count {
+	if c == nil {
+		return nil
+	}
+	return &backend.Count{}
 }
 
 // footprint is what one n-byte buffer costs the card: n rounded up to the
@@ -82,13 +106,13 @@ func (g *devTier) planeFootprint(words int) uint64 {
 // the card spends more. It runs after every charge, refund and scratch
 // window, so it follows the allocations those account for. Callers hold g.mu.
 func (g *devTier) settleRounding() {
-	c := g.cnt
-	if c == nil {
+	if g.cnt == nil {
 		return
 	}
 	// A piece's free slots are idle room the next small buffer takes, not
 	// rounding: a block paged out gives its slots back to the card's room.
-	d := int64(c.Footprint()) - int64(c.Idle()) - int64(c.Allocated()) - int64(g.rounding)
+	// The tier's own count holds its buffers at their slots.
+	d := g.footIdle() - g.allocated() - int64(g.rounding)
 	switch {
 	case d > 0:
 		g.rounding += uint64(d)
@@ -166,13 +190,19 @@ func (g *devTier) dropScratch(bs *blockScratch) {
 		for f := range bs.prompt {
 			g.dropPromptInst(bs, f)
 		}
-		n := bs.arena.free()
-		bs.arena = nil
-		g.refund(n)
-		g.instBytes -= n
-		g.arenaBytes -= n
+		g.freeArena(bs)
 	}
 	freeScratch(bs)
+}
+
+// freeArena frees bs's arena and gives its bytes back. Callers hold g.mu,
+// with no prompt instance of bs laid on it.
+func (g *devTier) freeArena(bs *blockScratch) {
+	n := bs.arena.free()
+	bs.arena = nil
+	g.refund(n)
+	g.instBytes -= n
+	g.arenaBytes -= n
 }
 
 // dropBatch frees the batched scratch of one width.
@@ -312,14 +342,22 @@ func dropHeadInputs(bs *blockScratch) {
 func (g *devTier) dropHeadParts() {
 	g.eachLane(func(l *lane) {
 		for sk, sv := range l.served {
-			switch sk.kind {
-			case nn.PartHead, nn.PartSample, nn.PartEmbed, nn.PartEmbedRows, nn.PartMTP, nn.PartPool:
+			if headPart(sk.kind) {
 				delete(l.served, sk)
 				delete(l.formErr, sk)
 				g.dropPart(sv)
 			}
 		}
 	})
+}
+
+// headPart says a part of kind k is the head's (dropHeadParts).
+func headPart(k nn.Part) bool {
+	switch k {
+	case nn.PartHead, nn.PartSample, nn.PartEmbed, nn.PartEmbedRows, nn.PartMTP, nn.PartPool:
+		return true
+	}
+	return false
 }
 
 // dropStaging frees the staging buffers; the next call that needs them grows
@@ -794,6 +832,12 @@ func (g *devTier) narrowSets(w int) {
 // uncomposed is a prompt that runs at its own widths, not a refusal, so it
 // leaves LastErr as it was. Callers hold g.mu.
 func (g *devTier) rowsHeld() bool {
+	// A caller that states no ragged step (Config.StepRows 0) has none to
+	// compose for: the per-row head and the sample over its rows are not
+	// formed at placement, and a step that arrives is declined.
+	if g.StepRows <= 0 {
+		return false
+	}
 	m := g.markErr()
 	ok := g.rowsReserved() || g.rowsReservedAtStep()
 	g.restoreErr(m)
@@ -925,7 +969,7 @@ func (g *devTier) prewarmPromptWidths() {
 	}
 	g.prewarmHeadKernels()
 	g.prewarmComposed()
-	g.prewarmTowerWidths()
+	g.prewarmRunWidths()
 	grain := g.promptGrain()
 	if g.NoExactPrompt || g.promptW <= grain || g.promptsReserved() {
 		return

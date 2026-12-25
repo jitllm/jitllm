@@ -30,6 +30,7 @@ type Counters struct {
 	hostCopies atomic.Int64
 
 	allocRefused atomic.Int64
+	hipProbes    atomic.Int64
 	postedCalls  atomic.Int64
 	ownerCalls   atomic.Int64
 
@@ -76,6 +77,11 @@ func (o Opts) counters() *Counters {
 	}
 	return &Counters{}
 }
+
+// HIPProbes is how many times an enumerating open reached for HIP, which
+// loads ROCm and runs hipInit: what a gate reads to show a host that has a
+// better card never initialised it.
+func (c *Counters) HIPProbes() int64 { return c.hipProbes.Load() }
 
 // Compiles is how many kernels these devices have been asked to compile: what
 // a gate reads across a prompt to show that a placed model's first prompt
@@ -183,6 +189,28 @@ func (c *Counters) CUDAKernelTimes() (us map[string]float64, n map[string]int) {
 	c.kernTimes.us, c.kernTimes.n = nil, nil
 	return us, n
 }
+
+// CUDAKernelGaps returns, and clears, the device idle BEFORE each timed
+// launch, by the name of the launch that ended it, with the number of gaps
+// measured and the number that came out of order. A gap and the kernel time
+// after it are consecutive intervals of one stream, so a timeline's busy and
+// gap do not overlap by construction; a non-zero neg says the launches were
+// not one stream's and the sum means nothing. Only launches outside a capture
+// have gaps: inside a graph every mark-to-mark interval already holds the
+// idle before its kernel.
+func (c *Counters) CUDAKernelGaps() (us map[string]float64, n map[string]int, neg int) {
+	c.directMarks.settle(&c.kernTimes)
+	c.kernTimes.Lock()
+	defer c.kernTimes.Unlock()
+	us, n, neg = c.kernTimes.gapUS, c.kernTimes.gapN, c.kernTimes.neg
+	c.kernTimes.gapUS, c.kernTimes.gapN, c.kernTimes.neg = nil, nil, 0
+	return us, n, neg
+}
+
+// EndCUDAKernelTimeline drops the event held for the next gap, so a timeline
+// read after a pause does not carry the pause as a gap. A reader that times
+// spans apart calls it at the end of each.
+func (c *Counters) EndCUDAKernelTimeline() { c.directMarks.release() }
 
 // CUDAGraphTimes returns, and clears, the device-clock time of every timed
 // replay and the idle gap before it (-1 where there was no previous one), in

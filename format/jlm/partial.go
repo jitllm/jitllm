@@ -151,11 +151,14 @@ func (f *Frames) readPlanned(b int, pl *ioPlan, page []byte, base uint64, runs [
 	err := f.markFilled(b, runs, errs)
 	if src != nil && err == nil {
 		// An expert page goes to the source's view, within its budget, as
-		// the host's working set of the experts the card streams; any other
-		// page goes to the cache, which keeps it by its heat.
+		// the host's working set of the experts the card streams, unless
+		// these frames keep it; any other page goes to the cache, which
+		// keeps it by its heat.
 		rs := f.runRanges(pl, base, psize, runs)
 		if f.file.expertPage(b) {
-			src.adopt(pl, b, page, rs)
+			if !f.keeps.Load() {
+				src.adopt(pl, b, page, rs)
+			}
 		} else if cv := src.cacheView; cv != nil {
 			cv.adopt(pl, b, page, rs)
 		}
@@ -501,7 +504,7 @@ func (f *Frames) place(b int, size uint64) error {
 	// local memory (nn's node-affine mixture regions). A frame of the
 	// reservation was bound when it was made (placeExp).
 	if len(f.nodes) > 1 && f.file.expertPage(b) && !f.inExp(f.pages[b]) {
-		x := b - int(f.file.H.NBlocks) - int(f.file.H.NVisBlocks)
+		x := b - int(f.file.H.NBlocks) - int(f.file.H.NRunBlocks)
 		bindNode(f.pages[b], f.nodes[x%len(f.nodes)])
 	}
 	// Whatever the frame held, it is about to hold block b; see OnRecycle.

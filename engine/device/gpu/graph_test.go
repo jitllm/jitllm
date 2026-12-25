@@ -97,8 +97,9 @@ type fakeDev struct {
 	writeBytes        int
 	copies, copyBytes int
 	// onAlloc and onFree run at every Alloc and Free: another device of a
-	// shared pool spending it at that moment (pooldevs_test.go).
-	onAlloc, onFree func()
+	// shared pool spending it at that moment (pooldevs_test.go). onMem runs
+	// once Mem has read free.
+	onAlloc, onFree, onMem func()
 }
 
 // Identity satisfies backend.Identified. An empty uuid reports unknown rather
@@ -116,7 +117,11 @@ func (d *fakeDev) Mem() (free, total uint64, err error) {
 	if d.total == 0 {
 		return 0, 0, fmt.Errorf("fake: this device does not report its memory")
 	}
-	return d.free, d.total, nil
+	free = d.free
+	if d.onMem != nil {
+		d.onMem()
+	}
+	return free, d.total, nil
 }
 
 // fakeBuf counts its own free, in count and bytes (a free of the wrong buffer

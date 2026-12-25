@@ -39,7 +39,7 @@ func TestKnobsArePerTier(t *testing.T) {
 		if l := q.pickLanes(); l != 1 {
 			t.Errorf("pinned first=%v: default tier lanes %d, want the fake's 1", pinnedFirst, l)
 		}
-		want := tiles{rowt: 2, mmaMT: 2, mmaNT: 1, qtile: 2, ktile: defAttnKTile, atile: defAttnATile,
+		want := tiles{rowt: 2, qtile: 2, ktile: defAttnKTile, atile: defAttnATile,
 			attnNT: 1, parts: 32}
 		if p.tiles != want {
 			t.Errorf("pinned first=%v: pinned tier tiles %+v, want %+v", pinnedFirst, p.tiles, want)

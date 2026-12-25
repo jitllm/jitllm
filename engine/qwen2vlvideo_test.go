@@ -2,6 +2,7 @@ package engine
 
 import (
 	"encoding/json"
+	"github.com/jitllm/jitllm/format/jlm"
 	"image"
 	"math"
 	"math/rand/v2"
@@ -211,7 +212,7 @@ func qwen2VLVideoMatchesTransformers(t *testing.T, name string) {
 		nmse, wd := nmseOf(rows, g.Video.EmbdA8)
 		e, _ := nmseOf(rows, g.Video.Embd)
 		t.Logf("the pairs' %d rows: NMSE %.3e, max|d| %.3g at the engine's arithmetic (%.3e against the f32 tower)",
-			len(rows)/int(m.Container.Vision().ProjDim), nmse, wd, e)
+			len(rows)/int(outOf(m, jlm.ReadsPixels)), nmse, wd, e)
 		if !(nmse < 2e-3) {
 			t.Fatalf("the pairs' rows are NMSE %.3e from transformers' (bound 2e-3)", nmse)
 		}

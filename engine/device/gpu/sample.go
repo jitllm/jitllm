@@ -2,6 +2,7 @@ package gpu
 
 import (
 	"encoding/binary"
+	"errors"
 	"math"
 	"slices"
 
@@ -113,7 +114,7 @@ func (g *devTier) prepRowDraws(head *nn.Head, bs, hb *blockScratch, n int) uint8
 			return false
 		}
 		sv, ok := g.served[servedKey{kind: nn.PartSample, graph: gr, rows: bs.ragRows}]
-		return ok && sv != nil
+		return ok && sv != nil && !sv.bare
 	}
 	if forms&drawWalks != 0 && !formed(head.SampleWalk, hb.sampleWalk) ||
 		forms&drawWholes != 0 && !formed(head.Draws[nn.DrawRow], hb.wholeWalk) || !g.rowDrawBufs(bs) {
@@ -258,17 +259,110 @@ func (g *devTier) ragDraws(lc *launcher, bs, hb *blockScratch, forms uint8, n in
 
 // prepRowWalk forms the walk and the whole row's walk at rows rows
 // (ragDraws), at placement: a step forms nothing, and one whose walk did not
-// form reads its rows' logits back (prepRowDraws). Callers hold g.mu.
+// form reads its rows' logits back (prepRowDraws). The walks are a lever
+// over the rows' logits, not what runs a block: their buffers take only the
+// room the blocks leave (optional), after the card's page space is sized
+// (formRowWalks), and a card short of it forms none (RowWalksWithheld).
+// Callers hold g.mu.
 func (g *devTier) prepRowWalk(rows int) {
-	if g.bs == nil || !g.prewarming {
+	if g.bs == nil || !g.prewarming || g.spaceDue() {
 		return
 	}
+	was := g.optional
+	g.optional = true
+	defer func() { g.optional = was }()
 	for _, gr := range [...]*graph.Graph{g.bs.sampleWalk, g.bs.wholeWalk} {
 		if gr == nil {
 			continue
 		}
 		if _, err := g.servedSampleAt(gr, rows); err != nil {
+			if errors.As(err, new(partRoomError)) {
+				g.RowWalksWithheld++
+				g.walksOwed = true
+				continue
+			}
 			g.fail("the composed rows walk: " + err.Error())
 		}
 	}
+}
+
+// formRowWalks forms the rows' walks at every width the head runs rows at
+// (prepRowWalk), once the card's page space has taken its room, where the
+// caller states ragged steps (Config.StepRows) and so the per-row logits the
+// walks read are held. Callers hold g.mu.
+func (g *devTier) formRowWalks() {
+	bs := g.bs
+	if bs == nil || bs.head == nil || g.argmaxOut == nil || g.NoPromptPrewarm || g.StepRows <= 0 {
+		return
+	}
+	was := g.prewarming
+	g.prewarming = true
+	defer func() { g.prewarming = was }()
+	for w, bb := range g.bbs {
+		if bb != nil {
+			w = g.headRows(bb, bs.head.nrows)
+			if bb.ragRows > 0 && bb.ragRows != w {
+				g.prepRowWalk(bb.ragRows)
+			}
+		}
+		g.prepRowWalk(w)
+	}
+}
+
+// dropOptional lets the optional parts go (the rows' walks, prepRowWalk)
+// where n bytes do not fit beside them, and reports whether n fits: a block's
+// weights, its history or the page space take that room back before any
+// block is paged out, streamed or given fewer slots. The whole row's walk
+// goes before the sampling walk and the widest before the narrower, each
+// only while n does not fit; their rows then draw on the host. Callers hold
+// g.mu.
+func (g *devTier) dropOptional(n uint64) bool {
+	return g.giveOptional(func() bool { return g.room(n) })
+}
+
+// giveOptional is dropOptional until fits holds: a peer's optional parts
+// give their room to another model's block before any of its blocks page
+// out (fromPeer). Callers hold g.mu.
+func (g *devTier) giveOptional(fits func() bool) bool {
+	if fits() {
+		return true
+	}
+	if g.inSub {
+		return false
+	}
+	var keys []servedKey
+	g.eachLane(func(l *lane) {
+		for sk, sv := range l.served {
+			if sv != nil && sv.optional && !slices.Contains(keys, sk) {
+				keys = append(keys, sk)
+			}
+		}
+	})
+	whole := func(sk servedKey) bool { return g.bs != nil && sk.graph == g.bs.wholeWalk }
+	slices.SortFunc(keys, func(a, b servedKey) int {
+		if wa, wb := whole(a), whole(b); wa != wb {
+			if wa {
+				return -1
+			}
+			return 1
+		}
+		return b.rows - a.rows
+	})
+	for i, sk := range keys {
+		if i == 0 {
+			g.dropGraph()
+		}
+		g.eachLane(func(l *lane) {
+			if sv := l.served[sk]; sv != nil {
+				delete(l.served, sk)
+				g.dropPart(sv)
+			}
+		})
+		g.RowWalksWithheld++
+		g.walksOwed = true
+		if fits() {
+			return true
+		}
+	}
+	return false
 }

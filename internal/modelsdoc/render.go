@@ -71,6 +71,29 @@ func covered(what string, names []string, have map[string]string) error {
 
 func code(s string) string { return "`" + s + "`" }
 
+// pictureSides names the projectors the safetensors classes reach, each with
+// the class naming it, so the gap between the two paths is readable rather
+// than counted by hand.
+func pictureSides(by map[string]string) string {
+	if len(by) == 0 {
+		return "none of them"
+	}
+	out := make([]string, 0, len(by))
+	for _, c := range sorted(by) {
+		out = append(out, code(by[c])+" ("+code(c)+")")
+	}
+	return strings.Join(out, ", ")
+}
+
+func sorted(by map[string]string) []string {
+	out := make([]string, 0, len(by))
+	for k := range by {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
 func codes(ss []string) string {
 	out := make([]string, len(ss))
 	for i, s := range ss {
@@ -244,6 +267,11 @@ func render(d lines) ([]byte, error) {
 	p("A vision model is one container: the text model's GGUF and its tower's (%s, the mmproj)\n", codes(towers))
 	p("convert together, the text model one of the architectures above. The projector is the tower's\n")
 	p("`clip.projector_type`.\n\n")
+	p("A safetensors checkpoint reaches a projector only through the picture side of the library file\n")
+	p("that states its class, which today is %s.\n", pictureSides(l.Pictures))
+	p("Every other projector below converts from a GGUF mmproj. A projector none of them states is\n")
+	p("supplied as a file rather than as code: `jitllm convert -projectors <file>`, or a\n")
+	p("`projectors.json` beside a safetensors model, whose entries merge over the ones here.\n\n")
 	p("| Projector | Models |\n|---|---|\n")
 	for _, n := range projectors {
 		p("| %s | %s |\n", code(n), d.projector[n])

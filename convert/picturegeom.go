@@ -297,28 +297,25 @@ func pictureOperands() map[string]jlm.Arg {
 // or a video's frames read as pictures), and steps lowered: read in the
 // entry's patches, a fixed square's grid side x side, with the markers
 // where the head writes them.
-func towerPicture(l *mjPictures, t *jlm.Tower, v *jlm.Vision, steps []jlm.PreStep) (*jlm.PictureGeometry, []jlm.PreStep, error) {
-	ops := t.Entry.Ops
-	if len(ops) == 0 || ops[0].Code != jlm.TOpPatchify || ops[0].Span < 1 || v.PatchSize == 0 {
-		return nil, nil, fmt.Errorf("convert: a picture's geometry of an entry that does not begin with its patches")
+func towerPicture(l *mjPictures, t *jlm.Statement, v *vision, steps []jlm.PreStep) (*jlm.PictureGeometry, []jlm.PreStep, error) {
+	sh := t.Shape
+	if sh == nil || sh.Patch < 1 || v.PatchSize == 0 {
+		return nil, nil, fmt.Errorf("convert: a picture's geometry of a tower that states nothing about its rows")
 	}
-	c := picContext{patch: int(ops[0].Span), side: int(v.ImageSize / v.PatchSize)}
+	c := picContext{patch: int(sh.Patch), side: int(v.ImageSize / v.PatchSize), marks: sh.Marks > 0}
 	if len(t.Chain) > 0 {
 		c.side = int(v.ImageSize) / c.patch
-	}
-	for _, op := range t.Head.Ops {
-		c.marks = c.marks || op.Code == jlm.TOpMarkRow
 	}
 	return l.picture(steps, c)
 }
 
 // videoFrames is the geometry of video v's frames where it reads them
 // through an entry of its own, read in its patches, and its steps lowered.
-func videoFrames(l *mjPictures, v *jlm.Video) (*jlm.PictureGeometry, []jlm.PreStep, error) {
-	if len(v.Entry.Ops) == 0 || v.Entry.Ops[0].Code != jlm.TOpPatchify || v.Entry.Ops[0].Span < 1 {
-		return nil, nil, fmt.Errorf("convert: a video's frames' geometry of an entry that does not begin with their patches")
+func videoFrames(l *mjPictures, v *jlm.Video, patch int) (*jlm.PictureGeometry, []jlm.PreStep, error) {
+	if patch < 1 {
+		return nil, nil, fmt.Errorf("convert: a video's frames' geometry of rows cut from %d patches", patch)
 	}
-	g, pre, err := l.picture(v.Pre, picContext{patch: int(v.Entry.Ops[0].Span)})
+	g, pre, err := l.picture(v.Pre, picContext{patch: patch})
 	if err != nil {
 		return nil, nil, fmt.Errorf("convert: the video's frames: %w", err)
 	}

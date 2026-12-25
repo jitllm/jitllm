@@ -51,7 +51,7 @@ func stateTable(t *testing.T, arch string, in []jlm.Tensor, keys map[string]any,
 		t.Fatal(err)
 	}
 	c := &Config{Config: &jlm.Config{LayerKinds: kinds}, Stated: stated}
-	s := &jlm.Source{Tensors: slices.Clone(in)}
+	s := newSource(&jlm.Source{Tensors: slices.Clone(in)})
 	err = statedTensors(c, s, func(p string) any { return keys[p] })
 	return s.Tensors, err
 }

@@ -3,7 +3,6 @@ package composer_test
 import (
 	"testing"
 
-	"github.com/jitllm/jitllm/composer"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
 )
@@ -89,7 +88,6 @@ func (s *synth) SeamGraph(int) *graph.Graph     { return nil }
 func (s *synth) HeadGraph() *graph.Graph        { return s.head }
 func (s *synth) EmbedGraph() *graph.Graph       { return s.embed }
 func (s *synth) Rotaries() []graph.Rotary       { return nil }
-func (s *synth) Segment() composer.Model        { return nil }
 
 func (s *synth) Find(role jlm.Role, block, index int32) (*jlm.Entry, bool) {
 	for i := range s.entries {

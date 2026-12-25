@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"github.com/jitllm/jitllm/format/jlm"
 	"image"
 	"image/color"
 	"image/png"
@@ -116,8 +117,8 @@ func oaVideoBody(frames [][]byte, fps float64, stream bool) string {
 // its order with it. A video part with no frames is refused with a 400.
 func TestVideoRequestsMatchTheEngine(t *testing.T) {
 	e, lm, c := loadedEngine(t, videoModel, "vid", LoadOptions{})
-	if v := lm.m.Container.Vision(); v == nil || v.Tower == nil || v.Tower.Video == nil {
-		t.Fatalf("%s states no video for its tower", videoModel)
+	if i := lm.m.RunOf(jlm.ReadsPixels); i < 0 || lm.m.Runs[i].Stated == nil || lm.m.Runs[i].Stated.Video == nil {
+		t.Fatalf("%s states no video for the run that reads its pictures", videoModel)
 	}
 	frames := discFrames(t, 4, 112, 84)
 	rev := slices.Clone(frames)

@@ -3,6 +3,7 @@ package convert
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -80,11 +81,23 @@ type mjBlockOp struct {
 	Outs []mjResult        `json:"outs"`
 	Attr map[string]string `json:"attr"`
 	Bind []mjBinding       `json:"bind"`
+	// Gather is the row map a gather reads its input by, the attributes it
+	// states underneath Attr's.
+	Gather *mjRowMap `json:"gather"`
+	// Extent is what a step makes of a class's rows where it reshapes them
+	// and states no result of its own to carry it: a pool's one row per
+	// block of the grid.
+	Extent *mjExtent `json:"extent"`
 	// Words are the op's word attributes (graph.Attrs.Words), each an
 	// expression, where it states them.
 	Words []string `json:"words"`
 	// Of is the statement a stated op runs (statements).
 	Of string `json:"of"`
+	// Fn is a named op's function by name (towerFns), with Const its
+	// constant where the function reads one: what an entry's or a head's
+	// statement names where a block takes the model's own activation.
+	Fn    string `json:"fn"`
+	Const string `json:"const"`
 	// Advances are the block states an emit reads at their version in force
 	// and writes the next of (states).
 	Advances []string `json:"advances"`
@@ -92,6 +105,12 @@ type mjBlockOp struct {
 	// the operands, constants, the bound vectors' elements and earlier
 	// terms (graph.Term).
 	Terms []mjTerm `json:"terms"`
+	// Expr, in place of Terms, is an expr's function written as an
+	// expression in x, y and z -- its operands -- and With's values, read by
+	// the same compiler a program's stated op is, so one function is written
+	// one way.
+	Expr string      `json:"expr"`
+	With [][2]string `json:"with"`
 	// Axes are a scan's operands' axes, one an operand, each an
 	// expression naming them ("head", "group", "cycle", "row", "col", space
 	// separated; graph.ScanAxis).
@@ -170,6 +189,142 @@ type mjResult struct {
 	Width string `json:"width"`
 	Elem  string `json:"elem"`
 	As    string `json:"as"`
+	// Rows, where stated, is the result's rows as a NUMBER: what a step
+	// writes where the count is known when the graph is built, as a chained
+	// tower's blocks are. Extent is the same thing where it is not.
+	Rows string `json:"rows"`
+	// Extent, where stated, is the result's rows as an expression in the grid
+	// the class carries, for a graph stored once and bound per class.
+	Extent *mjExtent `json:"extent"`
+}
+
+// mjExtent is a count of rows as an expression in the class's grid, W patches
+// across and H down (graph.RowExpr):
+//
+//	(ceil(W/wdiv) * ceil(H/hdiv) * mul) / div + add
+//
+// each an expression, an absent divisor and an absent multiplier one, an
+// absent addend none. It states what a step makes of a class's rows, which is
+// not a number until a class is bound: the rows themselves, a merge's W/S by
+// H/S, a convolution's ceilings, an appended row's R+1, a dropped class row's
+// R-1, or a count of its own (mul 0, the count in add).
+type mjExtent struct {
+	WDiv string `json:"wdiv"`
+	HDiv string `json:"hdiv"`
+	Mul  string `json:"mul"`
+	Div  string `json:"div"`
+	Add  string `json:"add"`
+}
+
+// mjRowMap is a gather's row map: one of the graph language's forms by name
+// and its parameters as expressions. A gather's index is an expression tree
+// over the row names (graph.Index), which no attribute can spell, so the
+// statement names the form the tree comes from rather than writing one.
+type mjRowMap struct {
+	Form string   `json:"form"`
+	Args []string `json:"args"`
+	// Expr, in place of Form, is the source row as an expression in the
+	// gather's own operands (row, pos, step, col and the rest; none for a row
+	// no source holds), read by the same compiler a program's gather is
+	// (statedIndex), so one index is written one way.
+	Expr string `json:"expr"`
+}
+
+// gatherForm is one of the maps a gather's rows may take: how many parameters
+// it reads, and the attributes it makes of them.
+type gatherForm struct {
+	args int
+	of   func([]int) graph.Attrs
+}
+
+// gatherForms are every row map a statement may name, each the graph
+// language's own (graph/gatherrows.go). A form absent here is one no
+// statement can ask for, and adding one adds a row map, never a family.
+func gatherForms() map[string]gatherForm {
+	return map[string]gatherForm{
+		"lead_rows":      {1, func(a []int) graph.Attrs { return graph.LeadRows(a[0]) }},
+		"tail_row":       {0, func([]int) graph.Attrs { return graph.TailRow() }},
+		"drop_rows":      {1, func(a []int) graph.Attrs { return graph.DropRows(a[0]) }},
+		"upsample_rows":  {2, func(a []int) graph.Attrs { return graph.UpsampleRows(a[0], a[1]) }},
+		"append_row":     {1, func(a []int) graph.Attrs { return graph.AppendRow(a[0]) }},
+		"table_rows":     {0, func([]int) graph.Attrs { return graph.TableRows() }},
+		"row_break_rows": {2, func(a []int) graph.Attrs { return graph.RowBreakRows(a[0], a[1]) }},
+		"wrap_rows":      {2, func(a []int) graph.Attrs { return graph.WrapRows(a[0], a[1]) }},
+		"mark_rows":      {4, func(a []int) graph.Attrs { return graph.MarkRows(a[0], a[1], a[2], a[3]) }},
+		"pos_buckets":    {2, func(a []int) graph.Attrs { return graph.PosBuckets(a[0], a[1]) }},
+		"pos_axis":       {3, func(a []int) graph.Attrs { return graph.PosAxis(a[0], a[1], a[2]) }},
+		"live_rows":      {1, func(a []int) graph.Attrs { return graph.LiveRows(a[0]) }},
+		"keep_live_rows": {1, func(a []int) graph.Attrs { return graph.KeepLiveRows(a[0]) }},
+		"first_row":      {0, func([]int) graph.Attrs { return graph.FirstRow() }},
+		"frame_samples":  {3, func(a []int) graph.Attrs { return graph.FrameSamples(a[0], a[1], a[2]) }},
+		"rel_rows":       {1, func(a []int) graph.Attrs { return graph.RelRows(a[0]) }},
+		"untile":         {2, func(a []int) graph.Attrs { return graph.UntileRows(a[0], a[1]) }},
+		"clip_mask":      {3, func(a []int) graph.Attrs { return graph.ClipMaskRows(a[0], a[1], a[2]) }},
+	}
+}
+
+// rowExpr is e's five numbers over the statement's facts.
+func rowExpr(e *mjExtent, num func(string) (float64, error)) (graph.RowExpr, error) {
+	one := func(x string, missing int32) (int32, error) {
+		if x == "" {
+			return missing, nil
+		}
+		v, err := num(x)
+		if err != nil {
+			return 0, err
+		}
+		return int32(v), nil
+	}
+	var out graph.RowExpr
+	var err error
+	if out.WDiv, err = one(e.WDiv, 1); err != nil {
+		return out, err
+	}
+	if out.HDiv, err = one(e.HDiv, 1); err != nil {
+		return out, err
+	}
+	if out.Mul, err = one(e.Mul, 1); err != nil {
+		return out, err
+	}
+	if out.Div, err = one(e.Div, 1); err != nil {
+		return out, err
+	}
+	if out.Add, err = one(e.Add, 0); err != nil {
+		return out, err
+	}
+	if !out.Set() {
+		return out, errors.New("states an extent of no rows at all")
+	}
+	return out, nil
+}
+
+// gathered is the attributes form states over args, the base a gather's
+// statement builds its index from.
+func gathered(gt *mjRowMap, num func(string) (float64, error), list func(string) ([]float64, error)) (graph.Attrs, error) {
+	if gt.Expr != "" {
+		e, err := statedIndex(gt.Expr, num, list)
+		if err != nil {
+			return graph.Attrs{}, fmt.Errorf("gathers rows by %q: %w", gt.Expr, err)
+		}
+		return graph.StatedGather(&e, 0), nil
+	}
+	f, ok := gatherForms()[gt.Form]
+	if !ok {
+		return graph.Attrs{}, fmt.Errorf("gathers rows by %q, which is no row map of the graph language", gt.Form)
+	}
+	if len(gt.Args) != f.args {
+		return graph.Attrs{}, fmt.Errorf("gathers rows by %q over %d parameters, which reads %d",
+			gt.Form, len(gt.Args), f.args)
+	}
+	args := make([]int, len(gt.Args))
+	for i, x := range gt.Args {
+		v, err := num(x)
+		if err != nil {
+			return graph.Attrs{}, fmt.Errorf("gathers rows by %q: %w", gt.Form, err)
+		}
+		args[i] = int(v)
+	}
+	return f.of(args), nil
 }
 
 // mjBinding is one of an emit's weights: a tensor name (a trailing ? binds
@@ -208,23 +363,34 @@ func (n *mjNames) UnmarshalJSON(b []byte) error {
 // most (-1 for any).
 func graphSteps() map[string][4]int {
 	return map[string][4]int{
-		"in":             {0, 0, 0, 0},
-		"norm":           {1, 1, 1, 1},
-		"layer_norm":     {1, 1, 1, -1},
-		"head_norm":      {1, 1, 1, 1},
-		"matvec":         {1, 1, 1, -1},
-		"add":            {2, 2, 0, 0},
-		"rope":           {1, 2, 0, 0},
-		"rope_table":     {0, 0, 0, 0},
-		"history_pool":   {0, 0, 0, 0},
-		"kv_append":      {2, 2, 0, 0},
-		"kv_from":        {0, 0, 0, 0},
-		"attend":         {1, 4, 0, -1},
-		"indexer":        {2, 2, 0, 0},
-		"select":         {1, 2, 0, 0},
-		"act":            {1, -1, 0, 0},
-		"stated":         {1, -1, 0, 0},
-		"emit":           {0, -1, 0, 0},
+		"in":           {0, 0, 0, 0},
+		"norm":         {1, 1, 1, 1},
+		"layer_norm":   {1, 1, 1, -1},
+		"head_norm":    {1, 1, 1, 1},
+		"matvec":       {1, 1, 1, -1},
+		"add":          {2, 2, 0, 0},
+		"rope":         {1, 2, 0, 0},
+		"rope_table":   {0, 0, 0, 0},
+		"history_pool": {0, 0, 0, 0},
+		"kv_append":    {2, 2, 0, 0},
+		"kv_from":      {0, 0, 0, 0},
+		"attend":       {1, 4, 0, -1},
+		"indexer":      {2, 2, 0, 0},
+		"select":       {1, 2, 0, 0},
+		"act":          {1, -1, 0, 0},
+		"fn":           {1, -1, 0, 0},
+		"stated":       {1, -1, 0, 0},
+		// emit binds what its op binds: a position table is read by an op
+		// that takes no value at all, so a weight here does not imply an operand.
+		"emit": {0, -1, 0, -1},
+		// pool writes one row per block of a grid's rows, which is more ops
+		// than a statement spells out one by one: a regroup, a slice per
+		// slot, their sum and a scale. frames and feature_norm are the same
+		// shape -- a clip's frames are two gathers and a preemphasis, and a
+		// feature norm is ten ops over the live rows' mean and deviation.
+		"pool":           {1, 1, 0, 0},
+		"frames":         {1, 1, 0, 0},
+		"feature_norm":   {1, 1, 0, 0},
 		"split_sum":      {1, 1, 0, 0},
 		"mark":           {0, 0, 0, 0},
 		"routed":         {0, 0, 0, 0},
@@ -268,7 +434,9 @@ func states() map[string]graph.State {
 // check refuses a graph naming a step this converter does not take, an op
 // of the wrong arity, a value read before an op names it, an expression
 // that does not parse or an op with no output it needs.
-func (g *mjGraph) check(names tensorNames) error {
+// extra are fact names the statement may read beside a block's, for a graph
+// stated over a tower's own facts (its geometry, its tensors' shapes).
+func (g *mjGraph) check(names tensorNames, extra ...string) error {
 	if len(g.Block) == 0 {
 		return fmt.Errorf("a graph states no block")
 	}
@@ -278,7 +446,7 @@ func (g *mjGraph) check(names tensorNames) error {
 		if f[0] == "" || fact || slices.ContainsFunc(g.Facts[:i], func(e [2]string) bool { return e[0] == f[0] }) {
 			return fmt.Errorf("fact %d names %q, which is a block's fact already or no name", i, f[0])
 		}
-		if err := g.compile(f[1]); err != nil {
+		if err := g.compile(f[1], extra...); err != nil {
 			return fmt.Errorf("fact %s: %w", f[0], err)
 		}
 		if x := g.exprs[f[1]]; x != nil {
@@ -293,11 +461,11 @@ func (g *mjGraph) check(names tensorNames) error {
 		if u.If == "" || u.Graph == "" {
 			return fmt.Errorf("use %d names no condition or no graph", i)
 		}
-		if err := g.compile(u.If); err != nil {
+		if err := g.compile(u.If, extra...); err != nil {
 			return fmt.Errorf("use %d: %w", i, err)
 		}
 	}
-	if err := g.checkOps(g.Block, map[string]bool{}, nil, names); err != nil {
+	if err := g.checkOps(g.Block, map[string]bool{}, extra, names); err != nil {
 		return err
 	}
 	if last := g.Block[len(g.Block)-1].Op; last != "out" && last != "out_streams" {
@@ -361,11 +529,69 @@ func (g *mjGraph) checkOps(ops []mjBlockOp, named map[string]bool, runs []string
 			}
 		}
 		xs = append(xs, o.Axes...)
-		if o.Op == "expr" && (len(o.Terms) == 0 || o.Width == "") {
-			return fmt.Errorf("op %d's expr states no terms or no width", i)
+		if o.Op == "expr" && (len(o.Terms) == 0 && o.Expr == "" || o.Width == "") {
+			return fmt.Errorf("op %d's expr states no terms, no expression or no width", i)
+		}
+		if o.Expr != "" {
+			if len(o.Terms) != 0 {
+				return fmt.Errorf("op %d states its function as terms AND as %q", i, o.Expr)
+			}
+			bound := []string{"x", "y", "z"}
+			for _, w := range append(slices.Clone(o.With), [2]string{"", o.Expr}) {
+				x, err := parseExpr(w[1])
+				if err != nil {
+					return fmt.Errorf("op %d: %q: %w", i, w[1], err)
+				}
+				xs = append(xs, exprPaths(x, bound...)...)
+				bound = append(bound, w[0])
+			}
 		}
 		for _, r := range o.Outs {
-			xs = append(xs, r.Width)
+			xs = append(xs, r.Width, r.Rows)
+			if e := r.Extent; e != nil {
+				xs = append(xs, e.WDiv, e.HDiv, e.Mul, e.Div, e.Add)
+			}
+		}
+		if e := o.Extent; e != nil {
+			xs = append(xs, e.WDiv, e.HDiv, e.Mul, e.Div, e.Add)
+		}
+		if o.Op == "fn" {
+			if _, ok := towerFns()[o.Fn]; !ok {
+				return fmt.Errorf("op %d runs %q, which is no function a stated op runs", i, o.Fn)
+			}
+			if o.Width == "" {
+				return fmt.Errorf("op %d (%s) states no width", i, o.Fn)
+			}
+			xs = append(xs, o.Width, o.Const)
+		}
+		if gt := o.Gather; gt != nil && gt.Expr != "" {
+			if o.Op != "emit" {
+				return fmt.Errorf("op %d (%s) gathers rows, which only an emit does", i, o.Op)
+			}
+			if gt.Form != "" || len(gt.Args) != 0 {
+				return fmt.Errorf("op %d gathers rows by an expression AND by %q over %d parameters", i, gt.Form, len(gt.Args))
+			}
+			x, err := parseExpr(gt.Expr)
+			if err != nil {
+				return fmt.Errorf("op %d gathers rows by %q: %w", i, gt.Expr, err)
+			}
+			// What the index reads of the model is compiled like any other
+			// expression; what it reads of the gather itself (row, pos, step
+			// and the rest) is bound when it runs.
+			bound := append(slices.Collect(maps.Keys(gatherOperandNames())), "none")
+			xs = append(xs, exprPaths(x, bound...)...)
+		} else if gt := o.Gather; gt != nil {
+			f, ok := gatherForms()[gt.Form]
+			switch {
+			case o.Op != "emit":
+				return fmt.Errorf("op %d (%s) gathers rows, which only an emit does", i, o.Op)
+			case !ok:
+				return fmt.Errorf("op %d gathers rows by %q, which is no row map of the graph language", i, gt.Form)
+			case len(gt.Args) != f.args:
+				return fmt.Errorf("op %d gathers rows by %q over %d parameters, which reads %d",
+					i, gt.Form, len(gt.Args), f.args)
+			}
+			xs = append(xs, gt.Args...)
 		}
 		for _, b := range o.Bind {
 			xs = append(xs, b.K, b.Rows, b.Sheets)
@@ -471,6 +697,12 @@ func (g *mjGraph) checkOps(ops []mjBlockOp, named map[string]bool, runs []string
 			return fmt.Errorf("op %d's split_sum states no parts or no name", i)
 		case o.Op == "concat" && o.Name == "":
 			return fmt.Errorf("op %d's concat states no name", i)
+		case o.Op == "frames" && (o.Width == "" || o.Attr["Stride"] == "" || o.Rows == ""):
+			return fmt.Errorf("op %d's frames states no width, no stride or no count of frames", i)
+		case o.Op == "feature_norm" && o.Width == "":
+			return fmt.Errorf("op %d's feature norm states no count of live rows to read", i)
+		case o.Op == "pool" && (o.Attr["Span"] == "" || o.Extent == nil && o.Rows == ""):
+			return fmt.Errorf("op %d's pool states no Span over the grid, and no extent or count for the rows it writes", i)
 		}
 		named[o.Out] = true
 	}
@@ -705,6 +937,11 @@ func (g *mjGraph) flag(src string, vars map[string]jinja.Value) (bool, error) {
 // model.json's tensors map onto: attn_q for attn_q.weight, attn_q.bias for
 // itself.
 func (v tensorNames) blockRole(name string) (jlm.Role, bool) {
+	if v.tower {
+		if r, ok := v.roles[name]; ok {
+			return r, true
+		}
+	}
 	if r, ok := v.roleOf(name + ".weight"); ok {
 		return r, true
 	}
@@ -720,12 +957,16 @@ func (v tensorNames) blockRole(name string) (jlm.Role, bool) {
 			}
 		}
 	}
-	// A tensor the converter makes, by splitting or folding, has the
-	// container's name alone (ssm_x.dt of ssm_x); the block roles are the
-	// low codes.
-	for r := jlm.Role(1); r < 2048; r++ {
-		if r.Valid() && r.String() == name {
-			return r, true
+	// A tensor the converter makes, by splitting, folding or gathering, has
+	// the container's name alone (ssm_x.dt of ssm_x, v.clamp of a block's
+	// clipped linears' bounds). The token blocks' roles are the low codes and
+	// a picture's blocks' the high ones, and a role no source names is
+	// reachable only here.
+	for _, rng := range [2][2]jlm.Role{{1, 2048}, {65024, 65535}} {
+		for r := rng[0]; r <= rng[1]; r++ {
+			if r.Valid() && r.String() == name {
+				return r, true
+			}
 		}
 	}
 	return 0, false
@@ -735,13 +976,20 @@ func (v tensorNames) blockRole(name string) (jlm.Role, bool) {
 // tensors s stores for it: the trunk's, the head blocks' and the
 // prediction blocks'. Each feature a block takes is added to taken where it
 // is not nil (FeaturesOf).
-func StateBlockGraphs(c *Config, s *jlm.Source, g *mjGraph, src jinja.Value, taken map[string]bool) error {
+func StateBlockGraphs(c *Config, from *jlm.Source, g *mjGraph, src jinja.Value, taken map[string]bool) error {
+	return stateBlockGraphs(c, newSource(from), g, src, taken)
+}
+
+// stateBlockGraphs is StateBlockGraphs for a conversion in progress, which
+// holds what it has staged about the prompt's runs beside the container's
+// source.
+func stateBlockGraphs(c *Config, s *source, g *mjGraph, src jinja.Value, taken map[string]bool) error {
 	np := predictionBlocks(c.Config, s.Tensors)
 	if c.HeadBlocks() != 0 && np != 0 {
 		return fmt.Errorf("convert: %d head blocks beside %d prediction blocks, which both follow the trunk", c.HeadBlocks(), np)
 	}
 	// The rotary ops turn by the factors stated per pair.
-	if err := StateRotary(c.Config, s); err != nil {
+	if err := StateRotary(c.Config, s.Source); err != nil {
 		return err
 	}
 	names, err := readTensorNames()
@@ -759,7 +1007,7 @@ func StateBlockGraphs(c *Config, s *jlm.Source, g *mjGraph, src jinja.Value, tak
 	// layer's later passes may read what its first does not.
 	unbound := map[int][]jlm.Role{}
 	for li := range n {
-		bg, u, err := blockGraphOf(c.Config, s, li, g, used, src, names, taken)
+		bg, u, err := blockGraphOf(c.Config, s, li, li, jlm.OwnerTokens, g, used, src, names, taken)
 		if err != nil {
 			return fmt.Errorf("convert: block %d's stated graph: %w", li, err)
 		}
@@ -797,7 +1045,8 @@ func StateBlockGraphs(c *Config, s *jlm.Source, g *mjGraph, src jinja.Value, tak
 // GGUF architecture arch whose keys past the architecture's prefix are keys:
 // by arch's library graph, over each block's config and tensors. An
 // architecture whose library file states no graph states none.
-func StateBlocksAs(s *jlm.Source, arch string, keys map[string]int64) error {
+func StateBlocksAs(from *jlm.Source, arch string, keys map[string]int64) error {
+	s := newSource(from)
 	g, err := ggufGraph(arch)
 	if err != nil || g == nil {
 		return err
@@ -806,10 +1055,10 @@ func StateBlocksAs(s *jlm.Source, arch string, keys map[string]int64) error {
 	for k, v := range keys {
 		d.AsDict().Set(k, jinja.NewInt(v))
 	}
-	if err := StateBlockGraphs(&Config{Config: s.Config}, s, g, d, nil); err != nil {
+	if err := stateBlockGraphs(&Config{Config: s.Config}, s, g, d, nil); err != nil {
 		return err
 	}
-	return StateFront(s.Config, s, nil)
+	return StateFront(s.Config, s.Source, nil)
 }
 
 // usedGraphs are the library's graphs g's uses name, in their order.
@@ -835,9 +1084,15 @@ func usedGraphs(g *mjGraph) ([]*mjGraph, error) {
 // blockGraphOf is block li's graph as g states it, or as the first of used
 // (g.Use's graphs) whose condition holds for it, each feature it takes added
 // to taken where that is not nil.
-func blockGraphOf(c *jlm.Config, s *jlm.Source, li int, g *mjGraph, used []*mjGraph, src jinja.Value, names tensorNames,
-	taken map[string]bool) (*graph.Graph, []jlm.Role, error) {
-	bf := blockFactsOf(c, s, li, names)
+// Two coordinates name the block and they are not the same number: local is
+// its place in its own inventory, which indexes its configuration, names the
+// recipe's layer and finds its weights; global is its place in the model's one
+// block space, which is the graph's identity and the number a reference to
+// another block's history is read by. They differ for every inventory but the
+// token blocks', whose base is zero.
+func blockGraphOf(c *jlm.Config, s *source, local, global int, own jlm.Owner, g *mjGraph, used []*mjGraph,
+	src jinja.Value, names tensorNames, taken map[string]bool) (*graph.Graph, []jlm.Role, error) {
+	bf := blockFactsOf(c, s, local, own, names)
 	bf.src = src
 	uses, err := g.withFacts(bf.vars())
 	if err != nil {
@@ -856,8 +1111,8 @@ func blockGraphOf(c *jlm.Config, s *jlm.Source, li int, g *mjGraph, used []*mjGr
 	if taken != nil && g.Streams != nil {
 		taken[streamsFeature] = true
 	}
-	b := graph.NewBlock(li)
-	if err := g.run(b, g.Block, bf, li, taken); err != nil {
+	b := graph.NewBlock(global)
+	if err := g.run(b, g.Block, bf, local, global-local, taken); err != nil {
 		return nil, nil, err
 	}
 	if err := graph.Verify(b.G, bf.facts); err != nil {
@@ -868,7 +1123,12 @@ func blockGraphOf(c *jlm.Config, s *jlm.Source, li int, g *mjGraph, used []*mjGr
 
 // run emits steps into b over bf's facts as block li's, each feature a step
 // takes added to taken where that is not nil.
-func (g *mjGraph) run(b *graph.Builder, steps []mjBlockOp, bf *blockFacts, li int, taken map[string]bool) error {
+// base is where li's inventory begins in the model's one block space, which a
+// reference to another block's history is read by: the statement names such a
+// block by its place in its own inventory, and the reference carries its place
+// in the model's. The token blocks begin at zero and the two are the same
+// number there.
+func (g *mjGraph) run(b *graph.Builder, steps []mjBlockOp, bf *blockFacts, li, base int, taken map[string]bool) error {
 	vals := map[string]graph.ValueID{}
 	hists := map[string]graph.StateRef{}
 	marks := map[string]int{}
@@ -915,6 +1175,53 @@ func (g *mjGraph) run(b *graph.Builder, steps []mjBlockOp, bf *blockFacts, li in
 			}
 			in[k] = id
 		}
+		// An op whose OWN weight the model does not hold is not a step the
+		// model takes: what would have been its output is its input. A norm
+		// the model holds no weight for is no norm, and running it over no
+		// weight at all would be a step the reference never takes. A later
+		// weight left out is an op that runs without it -- a matvec with no
+		// bias is still that matvec.
+		own := ""
+		if st, ok := graphSteps()[o.Op]; ok && st[2] >= 1 {
+			// Only an op the language says NEEDS a weight is defined by it.
+			// Attention takes sinks it may not hold and is still attention;
+			// a norm with no weight is not a norm.
+			switch {
+			case len(o.W) != 0:
+				own = o.W[0]
+			case len(o.Bind) != 0:
+				own = o.Bind[0].W
+			}
+		}
+		// An emitted op states no weight count -- it is the generic emitter,
+		// and what it binds is the statement's -- so the count cannot say
+		// which weight defines it. One binding can: an emit over a single
+		// weight IS that weight's op, and a statement that marks it with ?
+		// has said so itself. This is the elementwise scale a family applies
+		// where a reference folds it into the weight beside it, and whether
+		// it is a step depends on which of the two a source carries.
+		// An emitted op states no weight count -- it is the generic emitter,
+		// and what it binds is the statement's -- so the count cannot say
+		// which weight defines it. One binding can: an emit over a single
+		// weight IS that weight's op, and a statement that marks it with ?
+		// has said so itself. This is the elementwise scale a family applies
+		// where a reference folds it into the weight beside it, and whether
+		// it is a step depends on which of the two a source carries.
+		if own == "" && o.Op == "emit" && len(o.Bind) == 1 {
+			own = o.Bind[0].W
+		}
+		if strings.HasSuffix(own, "?") {
+			r, _ := bf.names.blockRole(strings.TrimSuffix(own, "?"))
+			if _, held := bf.facts.Inventory[r]; !held {
+				if len(in) != 1 || o.Out == "" {
+					return fmt.Errorf("op %d (%s) states its own weight %q as one the model may not hold, "+
+						"and takes %d values and writes %q: an op that may be left out reads one value and writes one",
+						i, o.Op, own, len(in), o.Out)
+				}
+				vals[o.Out] = in[0]
+				continue
+			}
+		}
 		var w []jlm.Role
 		for _, name := range o.W {
 			r, _ := bf.names.blockRole(strings.TrimSuffix(name, "?"))
@@ -939,6 +1246,16 @@ func (g *mjGraph) run(b *graph.Builder, steps []mjBlockOp, bf *blockFacts, li in
 				return err
 			}
 			y = b.In(o.Out, int(width))
+			// An input whose rows are known when the graph is built states
+			// them: a chained tower's block reads the rows the block before
+			// it left, and that is a number, not the call's live count.
+			if o.Rows != "" {
+				n, err := num(o.Rows)
+				if err != nil {
+					return err
+				}
+				b.G.Values[y].Rows = int(n)
+			}
 		case "norm":
 			eps := bf.eps
 			if o.Eps != "" {
@@ -979,7 +1296,7 @@ func (g *mjGraph) run(b *graph.Builder, steps []mjBlockOp, bf *blockFacts, li in
 				}
 			}
 			if !q8 {
-				y = b.MatVec(in[0], w[0], int(rows), w[1:]...)
+				y = b.MatVec(widened(b, in[0], w[0], bf.facts), w[0], int(rows), w[1:]...)
 				break
 			}
 			q, ok := codes[in[0]]
@@ -1053,7 +1370,10 @@ func (g *mjGraph) run(b *graph.Builder, steps []mjBlockOp, bf *blockFacts, li in
 			if at != math.Trunc(at) || at < 0 || int(at) >= li {
 				return fmt.Errorf("op %d reads block %v's history, which is not an earlier block's", i, at)
 			}
-			hists[o.Out] = graph.SharedHistory(int(at))
+			// Stated in its own inventory, carried in the model's: a run
+			// based past the token blocks would otherwise name a token
+			// block's history, which is a history of the same shape.
+			hists[o.Out] = graph.SharedHistory(base + int(at))
 			continue
 		case "attend":
 			a, err := overridden(bf.attend(), g, o, vars)
@@ -1092,6 +1412,26 @@ func (g *mjGraph) run(b *graph.Builder, steps []mjBlockOp, bf *blockFacts, li in
 			if y, err = b.Stated(name, bf.c.ActAt(li), in, int(width), bf.facts); err != nil {
 				return fmt.Errorf("op %d's stated activation: %w", i, err)
 			}
+		case "fn":
+			width, err := num(o.Width)
+			if err != nil {
+				return err
+			}
+			c := 0.0
+			if o.Const != "" {
+				if c, err = num(o.Const); err != nil {
+					return err
+				}
+			}
+			var e jlm.ExprBuilder
+			towerFns()[o.Fn](&e, float32(c))
+			name := o.Name
+			if name == "" {
+				name = o.Fn
+			}
+			if y, err = b.Stated(name, &jlm.Expr{Terms: e.T}, in, int(width), bf.facts); err != nil {
+				return fmt.Errorf("op %d's %s: %w", i, o.Fn, err)
+			}
 		case "stated":
 			var err error
 			if y, err = stated(b, bf.c, o, in, bf, num); err != nil {
@@ -1128,6 +1468,59 @@ func (g *mjGraph) run(b *graph.Builder, steps []mjBlockOp, bf *blockFacts, li in
 			if y, err = historyPool(b, reads[0], a, bias, int(width)); err != nil {
 				return fmt.Errorf("op %d (history_pool): %w", i, err)
 			}
+		case "pool":
+			a, err := overridden(graph.Attrs{}, g, o, vars)
+			if err != nil {
+				return fmt.Errorf("op %d (pool): %w", i, err)
+			}
+			var ex graph.RowExpr
+			rows := 0
+			if o.Extent != nil {
+				if ex, err = rowExpr(o.Extent, num); err != nil {
+					return fmt.Errorf("op %d (pool): %w", i, err)
+				}
+			} else {
+				n, err := num(o.Rows)
+				if err != nil {
+					return fmt.Errorf("op %d (pool): %w", i, err)
+				}
+				rows = int(n)
+			}
+			if y, err = b.Pool(in[0], a.Span, a.GridW, rows, ex, bf.facts); err != nil {
+				return fmt.Errorf("op %d (pool): %w", i, err)
+			}
+		case "frames":
+			a, err := overridden(graph.Attrs{}, g, o, vars)
+			if err != nil {
+				return fmt.Errorf("op %d (frames): %w", i, err)
+			}
+			width, err := num(o.Width)
+			if err != nil {
+				return err
+			}
+			n, err := num(o.Rows)
+			if err != nil {
+				return err
+			}
+			eps := 0.0
+			if o.Eps != "" {
+				if eps, err = num(o.Eps); err != nil {
+					return err
+				}
+			}
+			y = graph.Frames(b, in[0], int(width), a.Stride, int(n), eps)
+		case "feature_norm":
+			drop, err := num(o.Width)
+			if err != nil {
+				return err
+			}
+			eps := bf.eps
+			if o.Eps != "" {
+				if eps, err = num(o.Eps); err != nil {
+					return err
+				}
+			}
+			y = graph.FeatureNorm(b, o.Name, in[0], int(drop), eps)
 		case "split_sum":
 			parts, err := num(o.Parts)
 			if err != nil {
@@ -1159,6 +1552,22 @@ func (g *mjGraph) run(b *graph.Builder, steps []mjBlockOp, bf *blockFacts, li in
 			}
 		case "expr":
 			var err error
+			if o.Expr != "" {
+				// The same function the program's stated op states, compiled
+				// by the same compiler and lowered the same way.
+				e, err := statedExpr(o.Expr, o.With, map[string]uint32{"x": 0, "y": 1, "z": 2}, num)
+				if err != nil {
+					return fmt.Errorf("op %d (expr) %q: %w", i, o.Expr, err)
+				}
+				width, err := num(o.Width)
+				if err != nil {
+					return err
+				}
+				if y, err = b.Stated(o.Name, &e, in, int(width), bf.facts); err != nil {
+					return fmt.Errorf("op %d (expr) %q: %w", i, o.Expr, err)
+				}
+				break
+			}
 			if y, err = exprOp(b, g, o, in, bf, vars); err != nil {
 				return fmt.Errorf("op %d (expr): %w", i, err)
 			}
@@ -1341,13 +1750,32 @@ func emitted(b *graph.Builder, g *mjGraph, o mjBlockOp, in []graph.ValueID, hist
 		if err != nil {
 			return nil, err
 		}
-		outs = append(outs, graph.Result{Name: r.Name, Width: int(w), Elem: elems()[r.Elem]})
+		res := graph.Result{Name: r.Name, Width: int(w), Elem: elems()[r.Elem]}
+		if r.Rows != "" {
+			n, err := num(r.Rows)
+			if err != nil {
+				return nil, fmt.Errorf("result %q: %w", r.Name, err)
+			}
+			res.Rows = int(n)
+		}
+		if r.Extent != nil {
+			if res.Extent, err = rowExpr(r.Extent, num); err != nil {
+				return nil, fmt.Errorf("result %q: %w", r.Name, err)
+			}
+		}
+		outs = append(outs, res)
 	}
 	ws, err := bindings(o, bf, num)
 	if err != nil {
 		return nil, err
 	}
-	a, err := overridden(graph.Attrs{}, g, o, vars)
+	base := graph.Attrs{}
+	if o.Gather != nil {
+		if base, err = gathered(o.Gather, num, func(x string) ([]float64, error) { return g.list(x, vars) }); err != nil {
+			return nil, err
+		}
+	}
+	a, err := overridden(base, g, o, vars)
 	if err != nil {
 		return nil, err
 	}
@@ -1389,7 +1817,7 @@ func (bf *blockFacts) indexer(b *graph.Builder, g *mjGraph, o mjBlockOp, vars ma
 	turn := bf.ops(b, g, o, vars)
 	ix := map[string]graph.ValueID{}
 	if s.Key != nil {
-		key, err := graph.LowerValues(b, nil, s.Key, []graph.ValueID{n}, 1, bf.facts, turn)
+		key, err := graph.LowerValues(b, s.Key, []graph.ValueID{n}, 1, bf.facts, turn)
 		if err != nil {
 			return nil, fmt.Errorf("the indexer's key: %w", err)
 		}
@@ -1402,13 +1830,13 @@ func (bf *blockFacts) indexer(b *graph.Builder, g *mjGraph, o mjBlockOp, vars ma
 		}
 		ix["key"] = k
 	}
-	q, err := graph.LowerValues(b, nil, s.Query, []graph.ValueID{n, qIn}, 1, bf.facts, turn)
+	q, err := graph.LowerValues(b, s.Query, []graph.ValueID{n, qIn}, 1, bf.facts, turn)
 	if err != nil {
 		return nil, fmt.Errorf("the indexer's query: %w", err)
 	}
 	ix["query"] = q[s.Query.Out]
 	if s.Weight != nil {
-		w, err := graph.LowerValues(b, nil, s.Weight, []graph.ValueID{n}, 1, bf.facts, turn)
+		w, err := graph.LowerValues(b, s.Weight, []graph.ValueID{n}, 1, bf.facts, turn)
 		if err != nil {
 			return nil, fmt.Errorf("the indexer's weight: %w", err)
 		}
@@ -1449,9 +1877,9 @@ func (bf *blockFacts) selected(b *graph.Builder, g *mjGraph, o mjBlockOp, vars m
 // attributes the recipe's op o overrides, nothing on a block that turns
 // none; and the ops over its recurrent state's tail, each at its place past
 // the rule's state in the order they come.
-func (bf *blockFacts) ops(b *graph.Builder, g *mjGraph, o mjBlockOp, vars map[string]jinja.Value) func([]graph.ValueID, *jlm.TowerOp) (graph.ValueID, error) {
+func (bf *blockFacts) ops(b *graph.Builder, g *mjGraph, o mjBlockOp, vars map[string]jinja.Value) func([]graph.ValueID, *jlm.StatedOp) (graph.ValueID, error) {
 	cursor := 0
-	return func(ins []graph.ValueID, op *jlm.TowerOp) (graph.ValueID, error) {
+	return func(ins []graph.ValueID, op *jlm.StatedOp) (graph.ValueID, error) {
 		switch op.Code {
 		case jlm.TOpRope:
 		case jlm.TOpNGramRows, jlm.TOpTailConv:
@@ -1773,7 +2201,7 @@ func stated(b *graph.Builder, c *jlm.Config, o mjBlockOp, in []graph.ValueID, bf
 		}
 		return in[p.Out], nil
 	}
-	return graph.LowerProgram(b, nil, p, in, 1, bf.facts)
+	return graph.LowerProgram(b, p, in, 1, bf.facts)
 }
 
 // attrSettable says a stated op may set an attribute of type t: a number, a
@@ -1782,6 +2210,11 @@ func attrSettable(t reflect.Type) bool {
 	switch t.Kind() {
 	case reflect.Int, reflect.Float64, reflect.Bool, reflect.Uint8:
 		return true
+	case reflect.Slice:
+		// A list of small whole numbers: a rotary's pair map (Attrs.Axes),
+		// which says the axis each pair turns by. The op that reads it is
+		// lowered already; what was missing was a statement's way to say it.
+		return t.Elem().Kind() == reflect.Uint8
 	}
 	return false
 }
@@ -1792,6 +2225,22 @@ func setAttr(a *graph.Attrs, f string, v jinja.Value) error {
 	fv := reflect.ValueOf(a).Elem().FieldByName(f)
 	if !fv.IsValid() || !attrSettable(fv.Type()) {
 		return fmt.Errorf("%q is not an attribute a stated op sets", f)
+	}
+	if fv.Kind() == reflect.Slice {
+		if !v.IsList() {
+			return fmt.Errorf("attribute %s is %v, not a list", f, v)
+		}
+		l := v.AsList()
+		out := reflect.MakeSlice(fv.Type(), l.Len(), l.Len())
+		for i := range l.Len() {
+			x := l.Get(i)
+			if !x.IsInt() || x.AsInt() < 0 || x.AsInt() > 255 {
+				return fmt.Errorf("attribute %s element %d is %v, not a number of one byte", f, i, x)
+			}
+			out.Index(i).SetUint(uint64(x.AsInt()))
+		}
+		fv.Set(out)
+		return nil
 	}
 	if fv.Type() == reflect.TypeOf(jlm.Fn(0)) {
 		var fn jlm.Fn
@@ -1886,24 +2335,42 @@ type blockFacts struct {
 	// part is a part outside the blocks the facts state (frontFacts), nil
 	// for a block's.
 	part *frontPart
+	// tower is the tower's own facts, for a picture's entry and head: its
+	// geometry, its tensors' shapes and the markers its statement reads. A
+	// block's is empty.
+	tower map[string]jinja.Value
+	// own is the inventory these facts are of: a window over rows that each
+	// read every other means one thing to the blocks something other than a
+	// token runs and another to a token's.
+	own jlm.Owner
 }
 
-func blockFactsOf(c *jlm.Config, s *jlm.Source, li int, names tensorNames) *blockFacts {
+// blockFactsOf is what the container stores for block li of the inventory
+// own, as a graph of that block binds it. Which inventory is the caller's to
+// say: two inventories hold a block li, and a graph built from the other
+// one's tensors binds the same roles at the same shapes.
+func blockFactsOf(c *jlm.Config, s *source, li int, own jlm.Owner, names tensorNames) *blockFacts {
 	bf := &blockFacts{c: c, li: li, facts: graph.Facts{Inventory: map[jlm.Role]graph.Shape{}}, dense: map[jlm.Role]bool{},
-		headDim: int(c.HeadDimAt(li)), eps: float64(c.RMSEps), names: names}
-	if s.Vision != nil && s.Vision.Tower != nil {
-		bf.taps = len(s.Vision.Tower.Taps)
+		headDim: int(c.HeadDimAt(li)), eps: float64(c.RMSEps), names: names, own: own}
+	if s.front != nil && s.front.Statement != nil {
+		bf.taps = len(s.front.Statement.Taps)
 	}
 	tables := map[jlm.Role]graph.Shape{}
 	for _, t := range s.Tensors {
 		if t.Block == jlm.DenseBlock {
-			bf.dense[t.Role] = true
-			if t.RowTable && t.NDim >= 2 {
-				tables[t.Role] = graph.Shape{K: int(t.Dims[0]), Rows: int(t.Dims[1])}
+			// A run reads the tensors of its OWN inventory, the ones beside
+			// its blocks among them. A picture's blocks that saw the token
+			// model's would turn by its rope frequencies -- a table of the
+			// wrong model, read because both are dense.
+			if t.Owner == own {
+				bf.dense[t.Role] = true
+				if t.RowTable && t.NDim >= 2 {
+					tables[t.Role] = graph.Shape{K: int(t.Dims[0]), Rows: int(t.Dims[1])}
+				}
 			}
 			continue
 		}
-		if int(t.Block) != c.PageOf(li) || t.Role.Vision() || predictRole(t.Role) || t.Index >= 0 {
+		if int(t.Block) != pageIn(c, li, own) || t.Owner != own || predictRole(t.Role) || t.Index >= 0 {
 			continue
 		}
 		sh := graph.Shape{K: int(t.Dims[0])}
@@ -1964,7 +2431,7 @@ func (bf *blockFacts) vars() map[string]jinja.Value {
 		sh, held := bf.facts.Inventory[r]
 		return r, sh, held, nil
 	}
-	return map[string]jinja.Value{
+	out := map[string]jinja.Value{
 		"layer":                  jinja.NewInt(int64(li)),
 		"page":                   jinja.NewInt(int64(c.PageOf(li))),
 		"trunk":                  i(c.NLayer),
@@ -2099,6 +2566,29 @@ func (bf *blockFacts) vars() map[string]jinja.Value {
 			return jinja.NewInt(int64(sh.Rows)), err
 		}),
 	}
+	// The graph language's own enumerations, for a statement that builds an
+	// op taking one: a resample names what it resamples by rather than a
+	// number nobody can read.
+	ir := jinja.NewDict()
+	for n, m := range map[string]map[string]uint8{"chain": graph.Chains(), "filter": graph.Filters()} {
+		d := jinja.NewDict()
+		for k, v := range m {
+			d.AsDict().Set(k, jinja.NewInt(int64(v)))
+		}
+		ir.AsDict().Set(n, d)
+	}
+	out["ir"] = ir
+	// A picture's entry and head are stated over the tower's own facts beside
+	// the run's -- its patches, its grid, its merge -- which a block never had
+	// to name because a block reads rows that are already rows. A fact the
+	// tower states does not displace one of the run's: a statement reading
+	// "embd" reads the run's width either way.
+	for k, v := range bf.tower {
+		if _, taken := out[k]; !taken {
+			out[k] = v
+		}
+	}
+	return out
 }
 
 // kind is the block's kind as the container states it (jlm.LayerKind's
@@ -2183,7 +2673,17 @@ func (bf *blockFacts) attend() graph.Attrs {
 		Softcap: float64(c.AttnSoftcap), Bidir: bidir, RowWindows: bidir && c.Flags2.Has(jlm.Flag2MediaPrefix),
 		NoRuns: bf.li < len(c.BidirLayers) && !c.BidirLayers[bf.li]}
 	if w := bf.c.WindowAt(bf.li); w != 0 {
-		a.Window, a.Chunked = int(w), c.Flags.Has(jlm.FlagSWAChunked)
+		if bidir && bf.own == jlm.OwnerOther {
+			// Over a PICTURE's rows, which each read every other, a window is
+			// the ROW's own -- the rows it attends within, read from the
+			// step's window table -- and not a count of positions behind it.
+			// An encoder's rows read every other too and its window is still
+			// a count of rows either side: nothing fills a table for it, and
+			// reading one would leave every block attending over everything.
+			a.RowWindows = true
+		} else {
+			a.Window, a.Chunked = int(w), c.Flags.Has(jlm.FlagSWAChunked)
+		}
 	}
 	return a
 }
@@ -2250,4 +2750,40 @@ func (bf *blockFacts) rope(global bool) (graph.Attrs, error) {
 		}
 	}
 	return a, nil
+}
+
+// widened is x read as wide as the matrix r is stored. A matrix whose k was
+// padded to whole blocks at conversion is wider than the row it reads, and
+// the padding is zeros, so the row is widened with zeros to meet it. A
+// matrix stored at the row's width is read as it is.
+func widened(b *graph.Builder, x graph.ValueID, r jlm.Role, f graph.Facts) graph.ValueID {
+	k := int(f.Inventory[r].K)
+	if k <= b.G.Values[x].Width {
+		return x
+	}
+	return b.Pad(x, k)
+}
+
+// list is expression src's value as a list of numbers, which a gather's
+// index reads through pick.
+func (g *mjGraph) list(src string, vars map[string]jinja.Value) ([]float64, error) {
+	v, err := g.value(src, vars)
+	if err != nil {
+		return nil, err
+	}
+	if !v.IsList() {
+		return nil, fmt.Errorf("expression %q is %v, not a list", src, v)
+	}
+	var out []float64
+	for _, x := range v.AsList().Items {
+		switch {
+		case x.IsInt():
+			out = append(out, float64(x.AsInt()))
+		case x.IsFloat():
+			out = append(out, x.AsFloat())
+		default:
+			return nil, fmt.Errorf("expression %q holds %v, which is not a number", src, x)
+		}
+	}
+	return out, nil
 }

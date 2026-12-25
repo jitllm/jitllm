@@ -187,8 +187,8 @@ func (k *Kernel) readsAsValue(i, it int) bool {
 		if nd.Op == OpLoad {
 			return false
 		}
-		for _, a := range k.Operands(&nd) {
-			if walk(*a) {
+		for a := range k.Reads(&nd) {
+			if walk(a) {
 				return true
 			}
 		}
@@ -244,12 +244,13 @@ func (k *Kernel) jamCopier(it int, sub map[int]int, row int) func(int) int {
 		case nd.Op == OpFold:
 		default:
 			changed := false
-			ops := k.Operands(&nd)
-			for _, p := range ops {
-				if w := walk(*p, addr || nd.Op == OpLoad); w != *p {
-					*p, changed = w, true
+			k.mapOperands(&nd, func(x int) int {
+				if w := walk(x, addr || nd.Op == OpLoad); w != x {
+					changed = true
+					return w
 				}
-			}
+				return x
+			})
 			if changed {
 				v = k.add(nd)
 			}

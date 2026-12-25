@@ -23,6 +23,15 @@ type Pool struct {
 	onE   bool
 	// qos lowers a served prefill's thread to the E-cores (LowerToE).
 	qos sched.QoS
+	// eCores and splitsE are the host's efficiency cores and whether a
+	// served prefill may be given them, asked once here. They are the
+	// machine's, so they cannot change while the process runs, and a
+	// prefill asks per prompt chunk: on the M4 each ask read the perflevel
+	// sysctls again (sched.ECores behind QoS.CanSplitE), five heap
+	// allocations a call and fifteen over a phase, where a warm step makes
+	// none (AGENTS.md RULE 2f).
+	eCores  []int
+	splitsE bool
 }
 
 type poolConfig struct {
@@ -81,10 +90,11 @@ func NewPool(opts ...PoolOption) *Pool {
 	}
 	p.procs = crews.Hold()
 	p.qos = sched.QoSOf(c.sched...)
+	p.eCores, p.splitsE = sched.ECores(), p.qos.CanSplitE()
 	p.decode = sched.Shared(sched.DecodeCores(c.sched...), c.sched...)
 	cs := c.prefill
 	if cs == nil && runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
-		cs = append(sched.PCores(), sched.ECores()...)
+		cs = append(sched.PCores(), p.eCores...)
 	}
 	// Not when the caller narrowed the decode pool below the P cores: a
 	// prefill pool wider than what was asked for would quietly ignore the
@@ -110,8 +120,8 @@ func (p *Pool) Max() int {
 	if p.prefill != nil {
 		n = max(n, p.prefill.Max())
 	}
-	if p.cfg.split && p.qos.CanSplitE() {
-		n = max(n, len(sched.ECores()))
+	if p.cfg.split && p.splitsE {
+		n = max(n, len(p.eCores))
 	}
 	return n
 }
@@ -188,11 +198,11 @@ func (p *Pool) EndPrefill() {
 // prefill on a thread at the E-core class (sched.LowerToE): it is
 // participant 0 of every region.
 func (p *Pool) BeginPrefillE() bool {
-	if p.onE || !p.cfg.split || !p.qos.CanSplitE() {
+	if p.onE || !p.cfg.split || !p.splitsE {
 		return false
 	}
 	if p.e == nil {
-		p.e = sched.Shared(sched.ECores(), p.cfg.sched...)
+		p.e = sched.Shared(p.eCores, p.cfg.sched...)
 		p.e.SetRegionLabels(p.decode.RegionLabels())
 	}
 	p.decode.Park()

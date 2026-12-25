@@ -21,6 +21,7 @@ __pycache__/
 /mvbench
 /jit/gpu/mvbench
 /tui/tui
+/tui/tui.exe
 
 # Containers are derived from their GGUF by `jitllm convert` (and by the test
 # helper), so they are build products, not sources.

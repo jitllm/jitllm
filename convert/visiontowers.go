@@ -11,8 +11,8 @@ import (
 // list of tapped blocks (clip.vision.is_deepstack_layers): a merger the list
 // does not name, or a named block with no merger, is a file that disagrees
 // with itself, and either way a text block would add the wrong rows.
-func checkDeepstack(f *meta.File, s *jlm.Source, p *projStates) error {
-	v := s.Vision
+func checkDeepstack(f *meta.File, s *source, p *projStates) error {
+	v := s.front
 	if v == nil {
 		return nil
 	}

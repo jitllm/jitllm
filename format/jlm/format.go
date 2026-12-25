@@ -46,6 +46,14 @@ const Magic = "JITLLM\x00\x00"
 //
 // Revisions, newest first, each of which a previous reader would misread:
 //
+//	v38  a run of blocks states what its blocks ARE -- heads, head width,
+//	     norm, epsilon, score scale, activation, rotary, windows -- in its own
+//	     record, as the trunk states the same facts, rather than in a block
+//	     record hanging off its statement
+//	v37  a run of blocks carries no label for what it reads: its statement
+//	     says it (BlockRun.Decodes), so the record is one byte a run shorter
+//	v36  a run of blocks carries the statement it runs, and the container
+//	     holds no record named for a kind of input
 //	v34  the config record may state the parts outside the blocks (Front):
 //	     the head, the input rows, the readout, the prediction blocks' entry
 //	     and head, each a graph the engine decodes
@@ -81,7 +89,7 @@ const Magic = "JITLLM\x00\x00"
 //	     block, index) identity, a typed config and pre-tokenizer stages
 //	v5   Q6_K's payload is a 4-bit plus a 2-bit plane
 //	v3   no tensor is in GGUF layout
-const Version = 34
+const Version = 39
 
 // HeaderBytes is the fixed header. Everything after it is located by offset.
 // It is 192 because every offset in this header is u64; squeezing offsets
@@ -104,24 +112,25 @@ const DenseBlock = -1
 
 // Header is the fixed prefix. All offsets are absolute file offsets.
 type Header struct {
-	PageSize uint64 // bytes per block page; block i is at DataOff + i*PageSize
-	NBlocks  uint32
-	NTensors uint32
-	CfgOff   uint64 // jlm.Config, the typed model description
-	CfgLen   uint64
-	VisOff   uint64 // jlm.Vision, present only for a tower
-	VisLen   uint64
-	VocOff   uint64 // jlm.Vocab, the tokenizer
-	VocLen   uint64
-	TabOff   uint64 // the tensor table
-	TabLen   uint64
-	DataOff  uint64 // start of the TEXT page array, Align-aligned
-	// The vision tower is a second page array in the same file: vision block i
-	// is at VisDataOff + i*VisPageSize. A second array rather than a second
-	// size because one page size is wrong in both directions; see Role.Vision.
-	VisDataOff  uint64
-	VisPageSize uint64
-	NVisBlocks  uint32
+	PageSize   uint64 // bytes per block page; block i is at DataOff + i*PageSize
+	NBlocks    uint32
+	NTensors   uint32
+	CfgOff     uint64 // jlm.Config, the typed model description
+	CfgLen     uint64
+	OldRunsOff uint64 // the pre-36 record of the prompt's runs; empty from 36 on
+	OldRunsLen uint64
+	VocOff     uint64 // jlm.Vocab, the tokenizer
+	VocLen     uint64
+	TabOff     uint64 // the tensor table
+	TabLen     uint64
+	DataOff    uint64 // start of the TEXT page array, Align-aligned
+	// A run's blocks are a second page array in the same file: run block i is
+	// at RunDataOff + i*RunPageSize, whatever that run reads. A second array
+	// rather than a second size because one page size is wrong in both
+	// directions; see Role.InRun.
+	RunDataOff  uint64
+	RunPageSize uint64
+	NRunBlocks  uint32
 	DenseOff    uint64 // non-block weights
 	DenseLen    uint64
 	FPOff       uint64 // what this file was tuned against; see Fingerprint
@@ -197,9 +206,17 @@ func WriterID() string {
 // a verbatim one's from its dims and type. Unquantised tensors (norms, biases)
 // are carried verbatim, since the container must be self-sufficient.
 type Entry struct {
-	Role  Role
-	Block int32 // DenseBlock for a non-block tensor
-	Index int32 // -1 unless the role is stored per expert
+	Role Role
+	// Block is the PAGE this tensor is read from, not the block that runs
+	// it: several blocks may read one page (Config.WeightsOf), and the page
+	// is counted within its own array, the array being whichever the role
+	// belongs to. DenseBlock for a tensor of no page.
+	Block int32
+	// Index is -1 but for a tensor a role holds several of, each named by
+	// its place: a tap's rows (Model.RunTapFormats). An expert is NOT one
+	// of these -- a mixture's experts are one tensor of three dimensions,
+	// the bank, with the count in Dims[2] and Index -1.
+	Index int32
 	Type  Type
 	NDim  uint8
 	Dims  [4]uint64 // fastest-varying first: k = Dims[0], rows = Dims[1]
@@ -207,6 +224,34 @@ type Entry struct {
 	DOff  uint64
 	SCOff uint64
 	Name  string // diagnostics only
+	// Owner is which of the model's inventories binds this tensor: the
+	// blocks a token runs, or the blocks something else does. It answers
+	// what the role's number answered before, and it answers it for a
+	// tensor of no page too, which a page cannot -- a projector's matrix
+	// and the vocabulary's rows are both of no page and of different
+	// inventories. Open derives it; a reader asks it rather than asking
+	// what kind of thing the role is.
+	Owner Owner
+}
+
+// Owner is one of a model's inventories of weights.
+type Owner uint8
+
+const (
+	// OwnerTokens is the blocks a token runs, their pages the first array's.
+	OwnerTokens Owner = iota
+	// OwnerOther is the blocks something other than a token runs -- a
+	// picture's, a clip's, a denoiser's -- their pages the second array's.
+	// They share one array and are told apart by what runs them, not by
+	// what their weights are called.
+	OwnerOther
+)
+
+func (o Owner) String() string {
+	if o == OwnerTokens {
+		return "the token blocks'"
+	}
+	return "the other blocks'"
 }
 
 // Rows and K are ne1 and ne0, matching model.tensor.
@@ -243,11 +288,11 @@ func (h *Header) encode(b []byte) {
 	le.PutUint64(b[96:], h.FPLen)
 	le.PutUint64(b[104:], h.VocOff)
 	le.PutUint64(b[112:], h.VocLen)
-	le.PutUint64(b[120:], h.VisOff)
-	le.PutUint64(b[128:], h.VisLen)
-	le.PutUint64(b[136:], h.VisDataOff)
-	le.PutUint64(b[144:], h.VisPageSize)
-	le.PutUint32(b[152:], h.NVisBlocks)
+	le.PutUint64(b[120:], h.OldRunsOff)
+	le.PutUint64(b[128:], h.OldRunsLen)
+	le.PutUint64(b[136:], h.RunDataOff)
+	le.PutUint64(b[144:], h.RunPageSize)
+	le.PutUint32(b[152:], h.NRunBlocks)
 	le.PutUint64(b[160:], h.Chunk)
 	le.PutUint32(b[168:], h.StreamGroups)
 	le.PutUint32(b[172:], h.NExpPages)
@@ -288,26 +333,26 @@ func decodeHeader(b []byte, size uint64, want uint32) (*Header, error) {
 	}
 	le := binary.LittleEndian
 	h := &Header{
-		PageSize: le.Uint64(b[16:]),
-		NBlocks:  le.Uint32(b[24:]),
-		NTensors: le.Uint32(b[28:]),
-		CfgOff:   le.Uint64(b[32:]),
-		CfgLen:   le.Uint64(b[40:]),
-		TabOff:   le.Uint64(b[48:]),
-		TabLen:   le.Uint64(b[56:]),
-		DataOff:  le.Uint64(b[64:]),
-		DenseOff: le.Uint64(b[72:]),
-		DenseLen: le.Uint64(b[80:]),
-		FPOff:    le.Uint64(b[88:]),
-		FPLen:    le.Uint64(b[96:]),
-		VocOff:   le.Uint64(b[104:]),
-		VocLen:   le.Uint64(b[112:]),
-		VisOff:   le.Uint64(b[120:]),
-		VisLen:   le.Uint64(b[128:]),
+		PageSize:   le.Uint64(b[16:]),
+		NBlocks:    le.Uint32(b[24:]),
+		NTensors:   le.Uint32(b[28:]),
+		CfgOff:     le.Uint64(b[32:]),
+		CfgLen:     le.Uint64(b[40:]),
+		TabOff:     le.Uint64(b[48:]),
+		TabLen:     le.Uint64(b[56:]),
+		DataOff:    le.Uint64(b[64:]),
+		DenseOff:   le.Uint64(b[72:]),
+		DenseLen:   le.Uint64(b[80:]),
+		FPOff:      le.Uint64(b[88:]),
+		FPLen:      le.Uint64(b[96:]),
+		VocOff:     le.Uint64(b[104:]),
+		VocLen:     le.Uint64(b[112:]),
+		OldRunsOff: le.Uint64(b[120:]),
+		OldRunsLen: le.Uint64(b[128:]),
 
-		VisDataOff:   le.Uint64(b[136:]),
-		VisPageSize:  le.Uint64(b[144:]),
-		NVisBlocks:   le.Uint32(b[152:]),
+		RunDataOff:   le.Uint64(b[136:]),
+		RunPageSize:  le.Uint64(b[144:]),
+		NRunBlocks:   le.Uint32(b[152:]),
 		Chunk:        le.Uint64(b[160:]),
 		StreamGroups: le.Uint32(b[168:]),
 		NExpPages:    le.Uint32(b[172:]),
@@ -322,7 +367,7 @@ func decodeHeader(b []byte, size uint64, want uint32) (*Header, error) {
 	// ceiling is the largest page array, not PageSize: a tower-only container has
 	// a degenerate PageSize of Align and megabyte vision pages.
 	page := h.PageSize
-	page = max(page, h.VisPageSize, h.ExpPageSize)
+	page = max(page, h.RunPageSize, h.ExpPageSize)
 	if h.Chunk < Align || h.Chunk&(h.Chunk-1) != 0 || (page > 0 && h.Chunk > page) {
 		return nil, fmt.Errorf("jlm: chunk %d is not a power of two in [%d, %d]",
 			h.Chunk, Align, page)
@@ -336,7 +381,7 @@ func decodeHeader(b []byte, size uint64, want uint32) (*Header, error) {
 	}{
 		{"config", h.CfgOff, h.CfgLen},
 		{"vocab", h.VocOff, h.VocLen},
-		{"vision", h.VisOff, h.VisLen},
+		{"old runs", h.OldRunsOff, h.OldRunsLen},
 		{"table", h.TabOff, h.TabLen},
 		{"dense", h.DenseOff, h.DenseLen},
 		{"fingerprint", h.FPOff, h.FPLen},
@@ -353,7 +398,7 @@ func decodeHeader(b []byte, size uint64, want uint32) (*Header, error) {
 		off, psize uint64
 	}{
 		{"block", uint64(h.NBlocks), h.DataOff, h.PageSize},
-		{"vision", uint64(h.NVisBlocks), h.VisDataOff, h.VisPageSize},
+		{"run", uint64(h.NRunBlocks), h.RunDataOff, h.RunPageSize},
 		{"expert", uint64(h.NExpPages), h.ExpDataOff, h.ExpPageSize},
 	} {
 		if a.n == 0 {

@@ -227,9 +227,7 @@ func (Siblings) share(k, m *Kernel, g, local, lead int) {
 		}
 		moveNode(&nd, bufOf, loopOf)
 		nodeOf[i] = k.add(Node{})
-		for _, a := range k.Operands(&nd) {
-			*a = walk(*a)
-		}
+		k.mapOperands(&nd, walk)
 		k.Nodes[nodeOf[i]] = nd
 		return nodeOf[i]
 	}

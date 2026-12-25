@@ -15,7 +15,6 @@ import (
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testmodels"
-	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
 )
 
@@ -64,10 +63,10 @@ func g3nvTap(t *testing.T, name string, n int) []float32 {
 // its 768x768 pixels, [y][x][channel].
 func chainPixels(t *testing.T, s *Instance, img image.Image) []float32 {
 	t.Helper()
-	if err := readyOf(s, model.InputPixels); err != nil {
+	if err := readyOf(s, jlm.ReadsPixels); err != nil {
 		t.Fatal(err)
 	}
-	tr, tg := runOf(s, model.InputPixels), pixelGraphs(s.m)
+	tr, tg := runOf(s, jlm.ReadsPixels), pixelGraphs(s.m)
 	ts := tr.s
 	words, pl, err := decodePicture(tr, img)
 	if err != nil {
@@ -90,7 +89,7 @@ func chainPixels(t *testing.T, s *Instance, img image.Image) []float32 {
 	bd := new(cpudev.Bound)
 	*bd = cpudev.Bound{Li: -1, Own: execOf(ts).Device().Own(f), N: cl.Rows, Req: tr.req, Pos: tr.posTab, Pic: words,
 		IO: make([]unsafe.Pointer, f.Places)}
-	bd.Weights, _ = execOf(ts).Bindings().Bind(f, -1, &ts.dense.TowerDense)
+	bd.Weights, _ = execOf(ts).Bindings().Bind(f, -1, &ts.dense.RunsDense)
 	bd.IO[0] = unsafe.Pointer(&out[0])
 	execOf(ts).Runner().Run(bd, f)
 	return out
@@ -113,8 +112,8 @@ func TestGemma3nTowerMatchesTransformers(t *testing.T) {
 	defer m.Close()
 	g, img := readG3nv(t)
 	shapes := gemma3nvShapes(t)
-	tg, v := pixelGraphs(m), m.Container.Vision()
-	D := int(v.ProjDim)
+	tg := pixelGraphs(m)
+	D := int(outOf(m, jlm.ReadsPixels))
 	s := testInstance(t, m, 64, WithKVF16(false))
 	defer s.Close()
 
@@ -133,8 +132,8 @@ func TestGemma3nTowerMatchesTransformers(t *testing.T) {
 		t.Fatal("the preprocessing is not the processor's")
 	}
 
-	tr := runOf(s, model.InputPixels)
-	ch := tr.parts.(nn.TowerChain)
+	tr := runOf(s, jlm.ReadsPixels)
+	ch := tr.parts.(nn.ChainedParts)
 	words, pl, err := decodePicture(tr, img)
 	if err != nil {
 		t.Fatal(err)
@@ -161,11 +160,11 @@ func TestGemma3nTowerMatchesTransformers(t *testing.T) {
 	for i := range tg.Blocks {
 		name := fmt.Sprintf("blk%d", i)
 		out := make([]float32, size(name))
-		w, err := tr.lease.Ensure(m.SegmentBase() + i)
+		w, err := tr.lease.Ensure(m.RunBase() + i)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := ch.ChainBlock(i, m.SegmentBase()+i, w, tr.req, tr.posTab, prev, out); err != nil {
+		if err := ch.ChainBlock(i, m.RunBase()+i, w, tr.req, tr.posTab, [][]float32{prev}, out); err != nil {
 			t.Fatal(err)
 		}
 		ref := g3nvTap(t, name+".a8", len(out))
@@ -202,15 +201,18 @@ func TestGemma3nTowerMatchesTransformers(t *testing.T) {
 	if math.IsNaN(clean) || clean > 1e-3 {
 		t.Fatalf("the soft rows are NMSE %.3e from the reference (bound 1e-3)", clean)
 	}
-	rec := v.Tower
-	last := rec.Head.Ops[len(rec.Head.Ops)-1]
+	rec, gsOf := statedOf(m, jlm.ReadsPixels), tableOf(m, jlm.ReadsPixels)
+	// The row the head appends is the hard table's, at the offset its gather
+	// states (graph.AppendRow): the stated graph is the artefact, so the row
+	// the gate reads comes from it.
+	row := appendedRow(t, gsOf.Head())
 	var hard []float32
-	for _, x := range m.TowerDense.Vecs {
+	for _, x := range m.RunsDense.Vecs {
 		if x.Role == jlm.RoleVMarkerEmbd {
 			hard = x.V
 		}
 	}
-	mark := hard[int(last.Offset)*D : (int(last.Offset)+1)*D]
+	mark := hard[row*D : (row+1)*D]
 	for j, x := range rows[soft*D:] {
 		if x != mark[j] {
 			t.Fatalf("the marker's row's element %d is %v, the hard table's %v", j, x, mark[j])
@@ -219,14 +221,18 @@ func TestGemma3nTowerMatchesTransformers(t *testing.T) {
 
 	// The violations, each a rewrite of the stated graph.
 	uir := -1
-	for i, cb := range rec.Chain {
-		ops := cb.Prog.Ops
-		o := ops[len(ops)-1]
-		plain := true
-		for _, op := range ops {
-			plain = plain && op.Code != jlm.TOpUnfold && op.Code != jlm.TOpRowsAttend
+	for i := range rec.Chain {
+		cg, err := graph.DecodeUnverified([]byte(gsOf.Graph(i)), -1)
+		if err != nil {
+			t.Fatal(err)
 		}
-		if plain && o.Code == jlm.TOpAdd && o.In[0] == 0 && uir < 0 {
+		o := &cg.Ops[len(cg.Ops)-1]
+		plain := true
+		for j := range cg.Ops {
+			k := cg.Ops[j].Kind
+			plain = plain && k != graph.OpUnfold && k != graph.OpRowsAttend
+		}
+		if plain && o.Kind == graph.OpAdd && len(o.In) == 2 && o.In[0] == cg.In[0] && uir < 0 {
 			uir = i
 		}
 	}
@@ -237,20 +243,37 @@ func TestGemma3nTowerMatchesTransformers(t *testing.T) {
 		name string
 		edit func() func()
 	}{
+		// A violation goes into the artefact the engine RUNS, which is the
+		// stored graph: perturbing the opcode program beside it changes
+		// nothing, and a violation applied to an artefact nobody reads reads
+		// exactly as clean.
 		{"the fusion's inputs swapped", func() func() {
-			in := rec.Head.Ops[1].In
-			rec.Head.Ops[1].In = []uint16{in[1], in[0]}
-			return func() { rec.Head.Ops[1].In = in }
+			return storedEdit(t, gsOf.Head, gsOf.SetHead, func(g *graph.Graph) int {
+				n := 0
+				for i := range g.Ops {
+					if o := &g.Ops[i]; o.Kind == graph.OpConcat && len(o.In) == 2 {
+						o.In[0], o.In[1] = o.In[1], o.In[0]
+						n++
+					}
+				}
+				return n
+			})
 		}},
 		{fmt.Sprintf("block %d's skip dropped", uir), func() func() {
-			op := &rec.Chain[uir].Prog.Ops[len(rec.Chain[uir].Prog.Ops)-1]
-			in := op.In
-			op.In = []uint16{in[1], in[1]}
-			return func() { op.In = in }
+			return storedEdit(t, func() string { return gsOf.Graph(uir) },
+				func(v string) { gsOf.SetBlock(uir, v) }, func(g *graph.Graph) int {
+					for i := len(g.Ops) - 1; i >= 0; i-- {
+						if o := &g.Ops[i]; o.Kind == graph.OpAdd && len(o.In) == 2 {
+							o.In[0] = o.In[1]
+							return 1
+						}
+					}
+					return 0
+				})
 		}},
 	} {
 		undo := f.edit()
-		bad, err := m.BuildSegment(model.InputPixels, 0)
+		bad, err := m.BuildRun(jlm.ReadsPixels, 0)
 		undo()
 		if err != nil {
 			t.Fatalf("%s: %v", f.name, err)
@@ -264,4 +287,78 @@ func TestGemma3nTowerMatchesTransformers(t *testing.T) {
 			t.Fatalf("VIOLATION: %s reads %.3e against a clean %.3e", f.name, nb, clean)
 		}
 	}
+}
+
+// storedEdit applies edit to the graph stored at dst and hands back what
+// restores it. edit reports how many ops it changed, and none is a failure:
+// a violation that lands nowhere reads exactly as a clean run, which is the
+// shape every dead gate in this tree has had.
+func storedEdit(t *testing.T, get func() string, set func(string), edit func(*graph.Graph) int) func() {
+	t.Helper()
+	was := get()
+	if was == "" {
+		t.Fatal("VIOLATION: the container stores no graph here, so this violation would land nowhere")
+	}
+	g, err := graph.DecodeUnverified([]byte(was), -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := edit(g); n != 1 {
+		t.Fatalf("VIOLATION: the violation changed %d ops of the stored graph, wants the one it names", n)
+	}
+	raw, err := graph.Encode(g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	set(string(raw))
+	return func() { set(was) }
+}
+
+// appendedRow is the table row a stored head's gather appends after the
+// picture's rows: the constant graph.AppendRow adds to the input's row count,
+// which may be 0 -- the table's first row is a row like any other.
+func appendedRow(t *testing.T, stored string) int {
+	t.Helper()
+	at, n := appendedRowsOf(t, stored)
+	if n == 0 {
+		t.Fatal("VIOLATION: the stored head appends no table row, so this gate proved nothing")
+	}
+	return at
+}
+
+// appendedRows is how many rows a stored head appends past the grid's.
+func appendedRows(t *testing.T, stored string) int {
+	t.Helper()
+	_, n := appendedRowsOf(t, stored)
+	return n
+}
+
+// appendedRowsOf is the last appended table row and how many a stored head
+// appends: the gathers whose index is graph.AppendRow's, one row each.
+func appendedRowsOf(t *testing.T, stored string) (at, rows int) {
+	t.Helper()
+	if stored == "" {
+		return 0, 0
+	}
+	g, err := graph.DecodeUnverified([]byte(stored), -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range g.Ops {
+		o := &g.Ops[i]
+		if o.Kind != graph.OpGatherRows {
+			continue
+		}
+		for _, term := range o.Attr.Expr {
+			if term.Fn != graph.MapAdd {
+				continue
+			}
+			if a, b := term.Args[0], term.Args[1]; a.Kind == graph.ArgIn &&
+				a.Index == graph.GatherInRows && b.Kind == graph.ArgConst {
+				at, rows = int(b.Const), rows+1
+				break
+			}
+		}
+	}
+	return at, rows
 }

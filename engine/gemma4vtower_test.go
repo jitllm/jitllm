@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
 )
@@ -114,14 +115,14 @@ func TestGemma4VisionTowerMatchesTransformers(t *testing.T) {
 	}
 
 	// The violation: the row's quarter turned first.
-	runs := m.Container.Vision().Tower.Block.Rope.Runs
+	runs := segOf(m, jlm.ReadsPixels).Rope.Runs
 	swap := func() {
 		for i := range runs {
 			runs[i].Axis = 1 - runs[i].Axis
 		}
 	}
 	swap()
-	bad, err := m.BuildSegment(model.InputPixels, 0)
+	bad, err := m.BuildRun(jlm.ReadsPixels, 0)
 	swap()
 	if err != nil {
 		t.Fatal(err)

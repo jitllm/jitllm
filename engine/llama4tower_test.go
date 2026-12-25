@@ -123,12 +123,12 @@ func TestLlama4TowerMatchesTransformers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	D := int(m.Container.Vision().ProjDim)
+	D := int(outOf(m, jlm.ReadsPixels))
 	marks := markerTable(t, m, D)
 	per := len(g.Image.EmbdA8) / D / n
 	// The processor's run between <|image_start|> and <|image_end|>: each
 	// marker as its row of the table plus one, a tile's rows as 0.
-	span := m.Container.Vision().Tower.Span
+	span := statedOf(m, jlm.ReadsPixels).Span
 	if len(g.Rows) < 2 || !slices.Equal(span.Before, g.Rows[:1]) || !slices.Equal(span.After, g.Rows[len(g.Rows)-1:]) {
 		t.Fatalf("the span is %v ... %v, the processor's %v ... %v", span.Before, span.After, g.Rows[:1], g.Rows[len(g.Rows)-1:])
 	}
@@ -190,9 +190,9 @@ func TestLlama4TowerMatchesTransformers(t *testing.T) {
 	}
 
 	// The violation: a cell's positions counted from zero.
-	rope := &m.Container.Vision().Tower.Block.Rope
+	rope := &segOf(m, jlm.ReadsPixels).Rope
 	rope.Origin = 0
-	bad, err := m.BuildSegment(model.InputPixels, 0)
+	bad, err := m.BuildRun(jlm.ReadsPixels, 0)
 	rope.Origin = 1
 	if err != nil {
 		t.Fatal(err)

@@ -27,7 +27,7 @@ func upgradeCmd(args []string) error {
 
 // upgrade is upgradeCmd for one container, saying what it did on w.
 func upgrade(path string, w io.Writer) error {
-	from, err := jlm.Upgrade(path, convert.LegacyStated)
+	from, err := jlm.Upgrade(path)
 	if err != nil {
 		return err
 	}

@@ -1,37 +1,103 @@
 package jlm
 
 import (
-	"bytes"
 	"encoding/binary"
+	"errors"
 	"math"
-	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
-// TestEveryVersionHasItsMigration fails the build that bumps Version without
-// the migration from the version before it: a container its source no
-// longer exists for would otherwise have no way forward.
+// TestEveryVersionHasItsMigration holds the floor and the chain to each
+// other. There is no chain today: OldestMigrated is Version, every container
+// below it is refused and reconverted, and the steps are gone -- a step
+// reaching below 36 is what kept a per-modality record alive in a format that
+// states none, and the sources every container was made from sit beside it.
+//
+// The gate is what bites when that changes. A floor below Version with no
+// steps to reach it fails, a hole inside a chain fails, and a step from below
+// the floor fails as dead weight for a version nothing carries. Moving the
+// floor is a decision, so it is a number here.
 func TestEveryVersionHasItsMigration(t *testing.T) {
-	if migrationFor(Version-1, nil) == nil {
-		t.Fatalf("Version is %d and there is no migration from %d (migrate.go): every bump adds one",
-			Version, Version-1)
+	if OldestMigrated > Version {
+		t.Fatalf("the floor is version %d and this build writes %d", OldestMigrated, Version)
 	}
-	if !Upgradable(26) {
-		t.Fatalf("version 26 no longer upgrades to %d: a migration in the chain is missing", Version)
+	// Either there is no chain and the floor says so, or the chain is whole
+	// from the floor up. Anything else is a floor that lies.
+	if OldestMigrated == Version {
+		for v := uint32(0); v < Version; v++ {
+			if migrationFor(v) != nil {
+				t.Errorf("the floor is Version (%d), so nothing migrates, and there is a step from %d",
+					Version, v)
+			}
+			if Upgradable(v) {
+				t.Errorf("the floor is Version (%d) and version %d upgrades", Version, v)
+			}
+		}
+	} else {
+		if migrationFor(Version-1) == nil {
+			t.Fatalf("Version is %d, the floor is %d and there is no migration from %d: "+
+				"every bump inside the chain adds one", Version, OldestMigrated, Version-1)
+		}
+		if !Upgradable(OldestMigrated) {
+			t.Fatalf("version %d no longer upgrades to %d: a migration in the chain is missing",
+				OldestMigrated, Version)
+		}
+		if migrationFor(OldestMigrated-1) != nil {
+			t.Fatalf("a migration from version %d, below the floor of %d: a version no container carries "+
+				"is refused and reconverted, never migrated", OldestMigrated-1, OldestMigrated)
+		}
+		for v := uint32(0); v < OldestMigrated; v++ {
+			if Upgradable(v) {
+				t.Errorf("version %d upgrades and the floor is %d", v, OldestMigrated)
+			}
+		}
 	}
 	for v := uint32(0); v < 1000; v++ {
-		if migrationFor(v, nil) != nil && v >= Version {
+		if migrationFor(v) != nil && v >= Version {
 			t.Errorf("a migration from version %d, which is not older than %d", v, Version)
 		}
 	}
 }
 
-// migrateSource is a small model as a converter hands it over, with or
-// without an audio tower; unfolded is a version 29 converter's audio (the
-// depthwise bias beside the BatchNorm shift), folded a version 30 one's.
-func migrateSource(audio, unfolded bool) *Source {
+// TestAContainerBelowTheFloorIsRefusedAndNamed: a container this build does
+// not read is refused with the convert command, not opened and run. With no
+// chain that is every older version, so this is the only way an old artefact
+// is handled and it must say what to do about it.
+func TestAContainerBelowTheFloorIsRefusedAndNamed(t *testing.T) {
+	if Version == 0 {
+		t.Fatal("Version is 0, so there is no older version to refuse")
+	}
+	dir := t.TempDir()
+	p := filepath.Join(dir, "old"+Ext)
+	if _, err := Write(p, smallSource(), Fingerprint{Host: "test", Writer: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	// Stamped back a version: there is one shape a container can be, so an
+	// older one is made by changing the word that says what this is rather
+	// than by writing older bytes -- and the word is what a reader refuses on.
+	if err := setVersion(p, Version-1); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Open(p)
+	if err == nil {
+		t.Fatalf("a version %d container opened in a build that reads %d", Version-1, Version)
+	}
+	var ve *VersionError
+	if !errors.As(err, &ve) {
+		t.Fatalf("a version %d container is refused as %v, not as a version error", Version-1, err)
+	}
+	if ve.Upgradable {
+		t.Errorf("version %d reports it can be upgraded and there is no step from it", Version-1)
+	}
+	if from, uerr := Upgrade(p); uerr == nil {
+		t.Errorf("upgrading a version %d container reported it came from %d", Version-1, from)
+	}
+}
+
+// smallSource is a small model as a converter hands it over: one block, a
+// tied embedding and a vocabulary of eight.
+func smallSource() *Source {
 	const k, rows = 64, 8
 	q4 := func(seed byte) []byte {
 		b := make([]byte, rows*k/32*18)
@@ -67,104 +133,8 @@ func migrateSource(audio, unfolded bool) *Source {
 			Scores: make([]float32, rows), Kinds: make([]TokenKind, rows),
 			BOS: 0, EOS: -1, Unk: 0, Pad: -1, Sep: -1, Mask: -1},
 	}
-	if audio {
-		src.Vision = &Vision{NEmbd: k, ProjDim: k, Eps: 1e-5, Projector: Projector{Code: 7},
-			Audio: &Audio{NLayer: 1, NEmbd: k, NHead: 1, NFFN: k, ConvKernel: 3, MelBins: 8,
-				SubChannels: 4, ProjDim: k, ResWidth: 4, Eps: 1e-5, Projector: Projector{Name: "audio"},
-				SampleRate: 16000, NFFT: 512, Window: 400, Hop: 160}}
-		dwb := func(i int) float32 { return 0.1 * float32(i%7) }
-		scale := func(i int) float32 { return 1 + 0.01*float32(i) }
-		shift := func(i int) float32 { return -0.2 + 0.03*float32(i%5) }
-		add(RoleAQ, 0, TypeQ4, q4(3), k, rows)
-		add(RoleADW, 0, TypeF32, vec(3*k, func(i int) float32 { return float32(i%3) - 1 }), k, 3)
-		add(RoleABNScale, 0, TypeF32, vec(k, scale), k)
-		if unfolded {
-			add(RoleADWB, 0, TypeF32, vec(k, dwb), k)
-			add(RoleABNShift, 0, TypeF32, vec(k, shift), k)
-		} else {
-			add(RoleABNShift, 0, TypeF32, vec(k, func(i int) float32 { return dwb(i)*scale(i) + shift(i) }), k)
-		}
-	}
 	src.Tensors = ts
 	return src
-}
-
-// TestUpgradeIsAFreshConversion: a version 29 container upgraded is, byte for
-// byte, what writing the same model at the current version gives -- with an
-// audio tower (rewritten, its shift folded) and without one (in place). A
-// chain that skips the step's work is refused by the comparison.
-func TestUpgradeIsAFreshConversion(t *testing.T) {
-	fp := Fingerprint{Host: "test"}
-	for _, audio := range []bool{false, true} {
-		name := map[bool]string{false: "text", true: "audio"}[audio]
-		t.Run(name, func(t *testing.T) {
-			dir := t.TempDir()
-			fresh := filepath.Join(dir, "fresh"+Ext)
-			if _, err := Write(fresh, migrateSource(audio, false), fp); err != nil {
-				t.Fatal(err)
-			}
-			want, err := os.ReadFile(fresh)
-			if err != nil {
-				t.Fatal(err)
-			}
-			old := func() string {
-				p := filepath.Join(t.TempDir(), "old"+Ext)
-				// v29's config record, which carries the prediction blocks'
-				// count v33's does not.
-				if _, err := writeAt(p, migrateSource(audio, true), fp, 29); err != nil {
-					t.Fatal(err)
-				}
-				return p
-			}
-			p := old()
-			if f, err := Open(p); err == nil {
-				f.Close()
-				t.Fatal("a version 29 container opened: the reader is not version-strict")
-			} else if !strings.Contains(err.Error(), "jitllm upgrade") {
-				t.Fatalf("the refusal %q does not name jitllm upgrade", err)
-			}
-			from, err := Upgrade(p, nil)
-			if err != nil || from != 29 {
-				t.Fatalf("Upgrade: from %d, %v", from, err)
-			}
-			got, err := os.ReadFile(p)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !bytes.Equal(got, want) {
-				t.Fatalf("the upgraded container (%d bytes) is not the fresh one (%d bytes)%s", len(got), len(want), firstDiff(got, want))
-			}
-			f, err := Open(p)
-			if err != nil {
-				t.Fatal(err)
-			}
-			f.Close()
-			if from, err := Upgrade(p, nil); err != nil || from != Version {
-				t.Fatalf("upgrading a current container: from %d, %v", from, err)
-			}
-			if !audio {
-				return
-			}
-			// The violation: the step that only stamps the version.
-			stamp := func(v uint32) func(string) error {
-				if v == 29 {
-					return func(path string) error { return setVersion(path, 30) }
-				}
-				return migrationFor(v, nil)
-			}
-			q := old()
-			if _, err := upgradeWith(stamp, q); err != nil {
-				t.Fatal(err)
-			}
-			bad, err := os.ReadFile(q)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if bytes.Equal(bad, want) {
-				t.Fatal("a chain that skipped the fold gave the fresh container: the gate does not see the step")
-			}
-		})
-	}
 }
 
 func firstDiff(a, b []byte) string {

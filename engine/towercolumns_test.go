@@ -8,6 +8,7 @@ import (
 
 	"github.com/jitllm/jitllm/composer"
 	"github.com/jitllm/jitllm/engine/device/cpudev"
+	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
 )
@@ -51,9 +52,9 @@ func TestAPictureWiderThanItsTapsRunsInColumns(t *testing.T) {
 		t.Fatalf("a %dx%d picture: %v", w, h, err)
 	}
 	got = slices.Clone(got)
-	tw, ok := runOf(s, model.InputPixels).parts.(*cpudev.Tower)
+	tw, ok := runOf(s, jlm.ReadsPixels).parts.(*cpudev.Statement)
 	if !ok {
-		t.Fatalf("the tower's parts are %T, not the CPU device's", runOf(s, model.InputPixels).parts)
+		t.Fatalf("the tower's parts are %T, not the CPU device's", runOf(s, jlm.ReadsPixels).parts)
 	}
 	side := min(composer.PicBandRows(model.ColumnPic(a), sq.Pw), a.Taps)
 	rows, cols := (h+side-1)/side, (w+a.Taps-1)/a.Taps

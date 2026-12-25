@@ -27,7 +27,7 @@ func valuePiece(e jlm.Expr, f jlm.ValueFormat) jlm.VideoPiece {
 
 // pictureSpan is a group's rows between the picture's markers, as the tower
 // span states them.
-func pictureSpan(t *jlm.TowerSpan) []jlm.VideoPiece {
+func pictureSpan(t *jlm.PromptSpan) []jlm.VideoPiece {
 	var ps []jlm.VideoPiece
 	if len(t.Before) > 0 {
 		ps = append(ps, idsPiece(t.Before))

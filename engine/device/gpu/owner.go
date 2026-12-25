@@ -81,6 +81,8 @@ func (s *GPU) borrow(d *devTier, ord int) *devTier {
 		tot:        Stats{Device: d.tot.Device},
 		dev:        d.dev,
 		cnt:        d.cnt,
+		ownAlloc:   d.ownAlloc,
+		ownCnt:     newCount(d.ownCnt),
 		pool:       d.pool,
 		why:        d.why,
 		ord:        ord,

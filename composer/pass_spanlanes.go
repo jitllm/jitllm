@@ -185,8 +185,8 @@ func (k *Kernel) spanSteps(o, i int) ([]int, bool) {
 		if nd.Op == OpLoad || nd.Op == OpFold {
 			return false
 		}
-		for _, p := range k.Operands(&nd) {
-			if asValue(*p) {
+		for p := range k.Reads(&nd) {
+			if asValue(p) {
 				return true
 			}
 		}
@@ -294,11 +294,13 @@ func (k *Kernel) spanJam(o, i, L, n, base, trips, S int) error {
 			return v
 		}
 		changed := false
-		for _, p := range k.Operands(&nd) {
-			if w := walk(j, *p); w != *p {
-				*p, changed = w, true
+		k.mapOperands(&nd, func(x int) int {
+			if w := walk(j, x); w != x {
+				changed = true
+				return w
 			}
-		}
+			return x
+		})
 		v := x
 		if changed {
 			v = k.add(nd)

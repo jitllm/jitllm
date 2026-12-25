@@ -24,34 +24,34 @@ const modelPath = "github.com/jitllm/jitllm/model"
 
 // modality is what names a field after one kind of input rather than the
 // segment it is: the inputs the model's segments read are a list
-// (Model.Segments), never a field each.
+// (Model.Runs), never a field each.
 func modality() *regexp.Regexp {
 	return regexp.MustCompile(`(?i)tower|audio|motion|vision|picture|video|clip|voice|image`)
 }
 
 // TestNoPackageNamesAPerModalityModelField: outside model/, no package reads
 // a field of model.Model named for a kind of input. A segment is found in
-// Model.Segments by the input kind its statement gives it, so a picture, a
+// Model.Runs by the input kind its statement gives it, so a picture, a
 // clip and a motion take one path, and a new kind of input is a statement,
 // not a field and a function beside each.
 func TestNoPackageNamesAPerModalityModelField(t *testing.T) {
 	fset := token.NewFileSet()
 	plantedModel := plantedPackage(t, fset, modelPath, nil,
-		"package model\ntype Model struct{ Tower *int; Segments []int }\n")
+		"package model\ntype Model struct{ Vision *int; Runs []int }\n")
 	plantedStatement := plantedPackage(t, fset, "github.com/jitllm/jitllm/format/jlm", nil,
-		"package jlm\ntype Vision struct{ Tower *int }\n")
+		"package jlm\ntype Statement struct{ Video *int }\n")
 	planted := map[string]*types.Package{modelPath: plantedModel, plantedStatement.Path(): plantedStatement}
 	files := []*ast.File{parseSrc(t, fset, "package p\n"+
 		"import (\n\"github.com/jitllm/jitllm/model\"\n\"github.com/jitllm/jitllm/format/jlm\"\n)\n"+
-		"func f(m *model.Model, v *jlm.Vision) (*int, *int, int) { return m.Tower, v.Tower, len(m.Segments) }\n")}
+		"func f(m *model.Model, t *jlm.Statement) (*int, *int, int) { return m.Vision, t.Video, len(m.Runs) }\n")}
 	info := &types.Info{Selections: map[*ast.SelectorExpr]*types.Selection{}}
 	conf := types.Config{Importer: importerOf(planted)}
 	if _, err := conf.Check("planted", fset, files, info); err != nil {
 		t.Fatal(err)
 	}
 	got := modalityFieldUses(fset, info, plantedModel)
-	if len(got) != 1 || !strings.HasSuffix(got[0], ": model.Model.Tower") {
-		t.Fatalf("a planted read of model.Model.Tower beside jlm.Vision.Tower and model.Model.Segments reads as %v: the gate cannot tell", got)
+	if len(got) != 1 || !strings.HasSuffix(got[0], ": model.Model.Vision") {
+		t.Fatalf("a planted read of model.Model.Vision beside a run statement's own modality-named field and model.Model.Runs reads as %v: the gate cannot tell", got)
 	}
 	t.Logf("the planted violation: %s", got[0])
 
@@ -122,7 +122,7 @@ func TestNoPackageNamesAPerModalityModelField(t *testing.T) {
 	}
 	sort.Strings(found)
 	if len(found) > 0 {
-		t.Errorf("%d read(s) of a model.Model field named for a kind of input; find the segment in Model.Segments by its input kind:\n%s",
+		t.Errorf("%d read(s) of a model.Model field named for a kind of input; find the segment in Model.Runs by its input kind:\n%s",
 			len(found), strings.Join(found, "\n"))
 	}
 	t.Logf("%d packages importing the model type-checked", checked)

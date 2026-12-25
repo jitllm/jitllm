@@ -126,8 +126,8 @@ func twinWeights(a, b *Kernel) []bool {
 				continue
 			}
 			nd := b.Nodes[i]
-			for _, o := range b.Operands(&nd) {
-				if w[*o] {
+			for o := range b.Reads(&nd) {
+				if w[o] {
 					w[i], changed = true, true
 					break
 				}

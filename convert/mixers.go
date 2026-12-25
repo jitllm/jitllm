@@ -28,12 +28,12 @@ type mixerPlan struct {
 // carrying the tensors of a kind the statement's layers entries name is a
 // mixer of that kind, one with a query projection attends, one with an up
 // projection or a router is an MLP -- and merges them.
-func mixerPlanOf(f *meta.File) (*mixerPlan, error) {
+func mixerPlanOf(f *meta.File, sup ...*modelJSON) (*mixerPlan, error) {
 	n := int(f.UintKey("block_count", 0))
 	if n == 0 {
 		return nil, fmt.Errorf("no block_count")
 	}
-	st, _, err := ggufStates(f.Arch())
+	st, _, err := ggufStates(f.Arch(), sup...)
 	if err != nil {
 		return nil, err
 	}
@@ -101,8 +101,8 @@ func (p *mixerPlan) remap(role jlm.Role, block int32) (jlm.Role, int32, error) {
 // Refused: a latent mixture (moe_latent_size, Nemotron 3 Super's: the experts
 // at a narrower width between two more matrices) and a prediction block,
 // neither built for such a source.
-func mergeMixers(f *meta.File, c *Config) error {
-	p, err := mixerPlanOf(f)
+func mergeMixers(f *meta.File, c *Config, sup ...*modelJSON) error {
+	p, err := mixerPlanOf(f, sup...)
 	if err != nil {
 		return err
 	}

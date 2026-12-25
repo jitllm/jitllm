@@ -76,7 +76,7 @@ type towerE2E struct {
 // transformers from the pixels:
 // the reference's prompt around the picture, the picture encoded by the
 // prefill through the stated tower, its rows attending as the container
-// states (jlm.TowerSpan.Bidir, jlm.Config.BidirLayers), then the
+// states (jlm.PromptSpan.Bidir, jlm.Config.BidirLayers), then the
 // continuation decoded -- on the CPU device and on each card with every text
 // and tower block placed. The bound is the Qwen2-VL gate's: twice the worst
 // of the reference's int8 rows and eight draws of the tower's own error
@@ -167,7 +167,7 @@ func statedTowerEndToEnd(t *testing.T, c towerE2E) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mk := m.Container.Vision().Tower.Span
+	mk := statedOf(m, jlm.ReadsPixels).Span
 	picture.Bidir = mk.Bidir
 	pre, post := c.around(g)
 	// The ids that open and close the picture's run are the ones the
@@ -260,11 +260,11 @@ func (x *e2eArm) run(m *model.Model, sp model.Span) [][]float32 {
 // picture rows (placeChain).
 func towerOnCard(s *Instance) int {
 	if !pixelGraphs(s.m).Chain {
-		return runOf(s, model.InputPixels).s.GPULayers()
+		return runOf(s, jlm.ReadsPixels).s.GPULayers()
 	}
 	n := 0
 	for i := range pixelGraphs(s.m).Blocks {
-		if runOf(s, model.InputPixels).chainDev(i) != nil {
+		if runOf(s, jlm.ReadsPixels).chainDev(i) != nil {
 			n++
 		}
 	}
@@ -561,10 +561,10 @@ func llama4Violations(x *e2eArm) {
 func gemma3nLay(t *testing.T, m *model.Model, _ *towerE2EGolden, rows []float32, _ []int) []float32 {
 	t.Helper()
 	D := m.Cfg.NEmbd
-	last := m.Container.Vision().Tower.Head.Ops[len(m.Container.Vision().Tower.Head.Ops)-1]
-	for _, x := range m.TowerDense.Vecs {
+	at := appendedRow(t, tableOf(m, jlm.ReadsPixels).Head())
+	for _, x := range m.RunsDense.Vecs {
 		if x.Role == jlm.RoleVMarkerEmbd {
-			return append(slices.Clone(rows), x.V[int(last.Offset)*D:(int(last.Offset)+1)*D]...)
+			return append(slices.Clone(rows), x.V[at*D:(at+1)*D]...)
 		}
 	}
 	t.Fatal("the tower states no table of hard tokens")

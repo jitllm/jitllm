@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/convert/safetensors"
-	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
@@ -71,7 +70,7 @@ func TestYarnAgreesAcrossInputs(t *testing.T) {
 
 // hfSourceLazy is hfSource with every tensor left unread: the config is the
 // subject, and DeepSeek-V2-Lite's 31 GB need not be read to answer it.
-func hfSourceLazy(t testing.TB, dir string) *jlm.Source {
+func hfSourceLazy(t testing.TB, dir string) *source {
 	t.Helper()
 	_, shards, err := hfShards(dir)
 	if err != nil {

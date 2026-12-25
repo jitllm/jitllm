@@ -31,10 +31,15 @@ import (
 //     logits of the instances placed so.
 //   - A plan the card's code was not formed at (another history type of an
 //     attending block off the card) is not one the card keeps.
-//   - On a card whose budget holds half of that code beside the blocks, or
-//     all of it but one byte, the code takes no room the head and the
-//     reserved width had: both are what the card composing no code from
-//     plans has.
+//   - The code holds no buffers on a card that holds none of its blocks
+//     (codekeep.go): the card's composed bytes are what the card composing
+//     no code from plans holds. What composing it charged (Stats.CodeBytes)
+//     is the scratch it built, a set of another geometry's.
+//
+// Both arms are opened at the budget the first device's card gave it: a
+// default budget is a share of the card's free memory when the device opens,
+// which drifts between two opens in a long run, and an optional part (the
+// rows' walks) fits in the arm with the larger share and not in the other.
 func TestEveryListedDeviceComposesEveryBlock(t *testing.T) {
 	ran := 0
 	for _, name := range append([]string{"Llama-3.2-1B-Instruct-Q4_K_M.gguf"}, relocModels()...) {
@@ -64,6 +69,7 @@ func TestEveryListedDeviceComposesEveryBlock(t *testing.T) {
 					}
 					g := open()
 					defer g.Close()
+					room := gpu.WithBudget(sched.Bytes(g.Budgets()[0].Limit))
 					ran++
 					lower := make([]int, n/2)
 					for i := range lower {
@@ -142,13 +148,18 @@ func TestEveryListedDeviceComposesEveryBlock(t *testing.T) {
 						}
 					}
 					card := func(g *gpu.GPU) gpu.Stats { return g.DevStats()[0] }
+					where := func(s gpu.Stats) string {
+						return fmt.Sprintf("used %d: scratch %d, composed %d (arena %d, optional %d), head %d, row logits %d, KV pool %d, rounding %d; %d allocated, %d parts refilled at the placement and %d at a step, %d formed, %d kept, %d walks withheld",
+							s.BudgetUsed, s.ScratchBytes, s.ComposedBytes, s.ComposedArena, s.OptionalBytes, s.HeadBytes, s.RowLogitsBytes,
+							s.KVPoolBytes, s.RoundingBytes, s.Allocated, s.PartsRefilled, s.RefilledAtStep, s.PartsFormed, s.FormsKept, s.RowWalksWithheld)
+					}
 
 					// The lower half on the card, against the card composing no
 					// code from plans. Where block 0 is all of it, the moves
 					// empty the card and the head, which follows the blocks
 					// (MoveBlocks) and is no block, stays on the CPU.
 					headCPU := len(lower) == 1
-					g0 := open(gpu.WithConfig(func(c *gpu.Config) { c.PlacedCode = true }))
+					g0 := open(room, gpu.WithConfig(func(c *gpu.Config) { c.PlacedCode = true }))
 					st := place(g0, headCPU, lower...)
 					bare := card(g0)
 					wantRows, wantHead := bare.ReservedRows, st.HeadOnDevice()
@@ -247,35 +258,11 @@ func TestEveryListedDeviceComposesEveryBlock(t *testing.T) {
 					}
 					st.Close()
 
-					// Half the code's bytes beside the blocks, and all of them but
-					// one, where the last part formed (a prompt part) does not
-					// fit: the head and the reserved width are the card's
-					// without the code, which narrows nothing to fit.
-					if code == 0 {
-						t.Fatalf("%s composed no code from plans", spec)
-					}
-					for _, budget := range []uint64{bare.BudgetUsed + code/2, bare.BudgetUsed + code - 1} {
-						g0 = open(gpu.WithBudget(sched.Bytes(budget)), gpu.WithConfig(func(c *gpu.Config) { c.PlacedCode = true }))
-						st = place(g0, headCPU, lower...)
-						wantRows, wantHead = card(g0).ReservedRows, st.HeadOnDevice()
-						st.Close()
-						g0.Close()
-						g0 = open(gpu.WithBudget(sched.Bytes(budget)))
-						st = place(g0, headCPU, lower...)
-						tight := card(g0)
-						if tight.ReservedRows != wantRows || st.HeadOnDevice() != wantHead {
-							t.Errorf("with %d bytes of budget the card's reserved width is %d and its head %v, where it composing no code from plans has %d and %v",
-								budget, tight.ReservedRows, st.HeadOnDevice(), wantRows, wantHead)
-						}
-						why := ""
-						for li := n - 1; li >= len(lower) && why == ""; li-- {
-							if w := g0.CodeWhy(li); w != "" {
-								why = fmt.Sprintf("; block %d holds none: %s", li, w)
-							}
-						}
-						t.Logf("with %d bytes of budget: %d bytes of code, reserved width %d, head %v%s", budget, tight.CodeBytes, tight.ReservedRows, st.HeadOnDevice(), why)
-						st.Close()
-						g0.Close()
+					// The code formed from plans holds no buffers: the card's
+					// composed bytes are the card's composing none.
+					if made.ComposedBytes != bare.ComposedBytes {
+						t.Errorf("%s holds %d composed bytes with code formed from plans, %d composing none (code charged %d)\n\tfrom plans:  %s\n\tcomposing none: %s",
+							spec, made.ComposedBytes, bare.ComposedBytes, code, where(made), where(bare))
 					}
 				})
 			}

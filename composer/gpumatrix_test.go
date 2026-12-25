@@ -6,6 +6,7 @@ import (
 	"math"
 	"math/rand"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/jitllm/jitllm/backend"
@@ -108,10 +109,24 @@ func TestComposedGPUMatrix(t *testing.T) {
 			}
 		}
 	})
+	type arm struct {
+		name string
+		off  bool
+	}
+	var arms []arm
 	for _, name := range names {
-		d := devs[name]
+		arms = append(arms, arm{name, false})
+		if backend.TileLdMatrix(devs[name]) {
+			arms = append(arms, arm{name + "/without-ldmatrix", true})
+		}
+	}
+	for _, a := range arms {
+		name := a.name
+		d := devs[strings.TrimSuffix(name, "/without-ldmatrix")]
 		t.Run(name, func(t *testing.T) {
 			dev := gpuDevice(d)
+			dev.LdMatrix = dev.LdMatrix && !a.off
+			collective := 0
 			dev.Matrix = [3]int{matrixTile().M, matrixTile().N, matrixTile().K}
 			rng := rand.New(rand.NewSource(53))
 			ran, cuts, banded, vecRan, matRan, parted := 0, 0, 0, 0, 0, 0
@@ -210,6 +225,9 @@ func TestComposedGPUMatrix(t *testing.T) {
 								for _, o := range c.GPU.Ops {
 									if o.Kind == ir.OpTileMMA || o.Kind == ir.OpMMA {
 										tiles++
+									}
+									if o.Kind == ir.OpTileLoad && ir.Collective(o) {
+										collective++
 									}
 								}
 							}
@@ -334,6 +352,9 @@ func TestComposedGPUMatrix(t *testing.T) {
 			}
 			if dev.Units > 0 && parted == 0 {
 				t.Fatalf("%s: no call of fewer rows in its own form summed otherwise than the capacity's: the form's gate cannot see one", name)
+			}
+			if (collective > 0) != dev.LdMatrix {
+				t.Fatalf("%s: %d tile loads state the collective matrix load with the device's LdMatrix %v", name, collective, dev.LdMatrix)
 			}
 			t.Logf("%s: %d projections formed on the matrix unit, %d cut at launch, held to the oracle at calls of 1 to their capacity's rows; %d calls in their own form summed otherwise than the capacity's, every one in its form alike", name, ran, cuts, parted)
 		})

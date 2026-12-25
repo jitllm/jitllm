@@ -143,7 +143,8 @@ func TestExpertPagesHoldEachExpertsSheets(t *testing.T) {
 
 	// LRU over experts: room for exactly two expert pages, touch A, B, C.
 	cf.ReleasePages()
-	cf.SetBudget(2 * h.ExpPageSize)
+	// The budget covers the always-resident dense region too (pageShare).
+	cf.SetBudget(h.DenseLen + 2*h.ExpPageSize)
 	e, _ := c.Find(jlm.RoleExpGateBank, 0, -1)
 	for x := 0; x < 3; x++ {
 		if err := cf.EnsurePage(c.ExpertPage(e, x)); err != nil {

@@ -70,6 +70,12 @@ type Run struct {
 	// want them, and a draw it does not serve is drawn on the host over the
 	// row's logits. Draw takes the call's uniform only where it draws.
 	Draw *Sampler
+	// RowLogits, on a run of tokens, is where every row's logits go, row-major
+	// (len(Tokens)*NVocab floats): a prompt's own distribution, the run's last
+	// row's being the logits the run returns where Logits. Such a run prefills
+	// as its own (Instance.PrefillLogits) before the step's token rows run, as
+	// a run of spans does, and no Argmax or Draw applies to it.
+	RowLogits []float32
 }
 
 // StepArgmax is the token the session's last step left in place of its
@@ -342,11 +348,15 @@ func stepRunsOn(runs []Run, lone bool) ([][]float32, error) {
 		if r.Spans != nil && len(r.Tokens) > 0 {
 			return nil, fmt.Errorf("model: run %d carries tokens and spans; a chunk is one or the other", i)
 		}
+		if r.RowLogits != nil && (r.Spans != nil || len(r.RowLogits) < len(r.Tokens)*r.Instance.c.NVocab) {
+			return nil, fmt.Errorf("model: run %d wants every row's logits into %d floats for %d tokens of a %d vocabulary",
+				i, len(r.RowLogits), len(r.Tokens), r.Instance.c.NVocab)
+		}
 		if err := r.sess().needsLogits(); err != nil {
 			return nil, fmt.Errorf("run %d: %w", i, err)
 		}
 		rows += len(r.Tokens)
-		pictures = pictures || r.Spans != nil
+		pictures = pictures || r.Spans != nil || r.RowLogits != nil
 	}
 	// A block coming back through the step leaves its rows their room too
 	// (reclaim).
@@ -429,6 +439,15 @@ func stepPictures(runs []Run) ([][]float32, error) {
 			}
 		}
 		switch {
+		case r.RowLogits != nil:
+			in, nv := r.Instance, r.Instance.c.NVocab
+			in.runHid = grow32(in.runHid, len(r.Tokens)*in.c.NEmbd)
+			if err := in.PrefillLogits(r.Tokens, r.RowLogits, in.runHid); err != nil {
+				return nil, err
+			}
+			if r.Logits {
+				out[i] = r.RowLogits[(len(r.Tokens)-1)*nv : len(r.Tokens)*nv]
+			}
 		case r.Spans != nil:
 			lg, err := r.Instance.PrefillMixed(r.Spans...)
 			if err != nil {

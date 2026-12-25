@@ -153,12 +153,16 @@ func sixtyFour(t *testing.T, waves int, admitAll bool, level ...int) []waveCount
 	// The card holds at most half the wave's histories at their full length,
 	// priced at what a position of history costs on it: room the budget's
 	// step makes, over the positions KVRoom then counts, which include the
-	// pool's free pages.
+	// pool's free pages. What placement spent leaves out the rows' walks,
+	// which a history short of room takes back before any page goes home
+	// (Stats.OptionalBytes): counted in, the budget would not bind and the
+	// violation arm would thrash no more than the admitted one.
 	need := 0
 	for i := range n {
 		need += len(lm.m.Vocab.Encode(prompt(waves-1, i), true)) + 128
 	}
-	used := lm.gpu.Stats().BudgetUsed
+	placed := lm.gpu.Stats()
+	used := placed.BudgetUsed - placed.OptionalBytes
 	const probe = 1 << 30
 	if _, err := lm.gpu.SetBudget(used + probe); err != nil {
 		t.Fatal(err)
