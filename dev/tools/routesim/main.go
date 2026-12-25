@@ -396,7 +396,7 @@ func replay(w *workload, m *model, c cache, size func(int32) int64, nextUse [][]
 		ev := &w.events[i]
 		measured := i >= w.measure
 		call++
-		if ph, ok := c.(interface{ setPhase(bool) }); ok {
+		if ph, ok := c.(phaser); ok {
 			ph.setPhase(ev.decode)
 		}
 		c.begin(ev.li, call)
@@ -692,6 +692,11 @@ func checkScale(files string, m *model, rt *routers) {
 		n, pct(cs, 0), pct(cs, 0.999), worst)
 }
 
+type sizeMode struct {
+	name string
+	size func(int32) int64
+}
+
 func report(w *workload, m *model, budget stepBudget, sizes []float64, nPages int, bytesOf, slotOf func(int32) int64, pf bool) {
 	measured := w.events[w.measure:]
 	nDecode := 0
@@ -718,10 +723,7 @@ func report(w *workload, m *model, budget stepBudget, sizes []float64, nPages in
 			nPrompts++
 		}
 	}
-	for _, mode := range []struct {
-		name string
-		size func(int32) int64
-	}{{"slots", slotOf}, {"bytes", bytesOf}} {
+	for _, mode := range []sizeMode{{"slots", slotOf}, {"bytes", bytesOf}} {
 		for _, gb := range sizes {
 			capB := int64(gb * (1 << 30))
 			train := w.events[:w.measure]

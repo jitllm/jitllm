@@ -88,6 +88,12 @@ type mjPictureSide struct {
 	Std  []string `json:"std"`
 }
 
+type imageChannel struct {
+	what string
+	from []float32
+	to   *[3]float32
+}
+
 // processorNormalisation reads the publisher's processor config beside the
 // source and takes the channels it states over the ones the statement named.
 // A statement names the class's own default, which is what its reference
@@ -108,11 +114,7 @@ func processorNormalisation(dir hfDir, v *vision) error {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return fmt.Errorf("convert: %s: %w", dir.path("preprocessor_config.json"), err)
 	}
-	for _, c := range []struct {
-		what string
-		from []float32
-		to   *[3]float32
-	}{{"image_mean", p.Mean, &v.Mean}, {"image_std", p.Std, &v.Std}} {
+	for _, c := range []imageChannel{{"image_mean", p.Mean, &v.Mean}, {"image_std", p.Std, &v.Std}} {
 		if len(c.from) == 0 {
 			continue
 		}

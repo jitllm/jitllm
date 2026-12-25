@@ -1073,6 +1073,23 @@ func (mj *modelJSON) forConfig(c *hfConfig) (*modelJSON, error) {
 	return &out, nil
 }
 
+type roleMapping struct {
+	from map[string]string
+	to   map[string]jlm.Role
+}
+
+type towerCount struct {
+	what string
+	src  string
+	to   *uint32
+}
+
+type towerChannel struct {
+	what string
+	srcs []string
+	to   *[3]float32
+}
+
 // hfArch lowers a model.json onto the entry the safetensors path reads.
 func (mj *modelJSON) hfArch() (*hfArch, error) {
 	template := ""
@@ -1089,10 +1106,7 @@ func (mj *modelJSON) hfArch() (*hfArch, error) {
 			return nil, fmt.Errorf("convert: %s states a run of blocks with no prefix", mj.name)
 		}
 		rs, ms := map[string]jlm.Role{}, map[string]jlm.Role{}
-		for _, m := range []struct {
-			from map[string]string
-			to   map[string]jlm.Role
-		}{{r.Map, rs}, {r.Model, ms}} {
+		for _, m := range []roleMapping{{r.Map, rs}, {r.Model, ms}} {
 			for n, role := range m.from {
 				rr, ok := mj.names.roleOf(role)
 				if !ok {
@@ -1411,11 +1425,7 @@ func (mj *modelJSON) hfArch() (*hfArch, error) {
 				return uint32(n), nil
 			}
 			v := &vision{Projector: Projector{Name: proj}}
-			for _, f := range []struct {
-				what string
-				src  string
-				to   *uint32
-			}{{"layers", ps.Layers, &v.NLayer}, {"embd", ps.Embd, &v.NEmbd}, {"heads", ps.Heads, &v.NHead},
+			for _, f := range []towerCount{{"layers", ps.Layers, &v.NLayer}, {"embd", ps.Embd, &v.NEmbd}, {"heads", ps.Heads, &v.NHead},
 				{"ffn", ps.FFN, &v.NFFN}, {"patch_size", ps.PatchSize, &v.PatchSize}, {"square", ps.Square, &v.ImageSize},
 				{"proj_dim", ps.ProjDim, &v.ProjDim}, {"scale", ps.Scale, &v.Scale}} {
 				n, err := whole(f.what, f.src)
@@ -1435,11 +1445,7 @@ func (mj *modelJSON) hfArch() (*hfArch, error) {
 				}
 				v.Eps = float32(e)
 			}
-			for _, ch := range []struct {
-				what string
-				srcs []string
-				to   *[3]float32
-			}{{"mean", ps.Mean, &v.Mean}, {"std", ps.Std, &v.Std}} {
+			for _, ch := range []towerChannel{{"mean", ps.Mean, &v.Mean}, {"std", ps.Std, &v.Std}} {
 				if len(ch.srcs) == 0 {
 					continue
 				}
