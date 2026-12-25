@@ -44,7 +44,7 @@ type subClock struct {
 // the prologue read change under the submission. Callers hold g.mu.
 func (g *devTier) beginSub() uint64 {
 	if g.quiet > 0 {
-		panic("tier: a submission began while a quiesce waited")
+		g.LastErr = "tier: a submission began while a quiesce waited"
 	}
 	t := g.clk.seq
 	g.clk.seq++
@@ -165,10 +165,12 @@ func (g *devTier) drain() {
 
 func (g *devTier) quiesce() {
 	if g.inSub {
-		panic("tier: quiesce from inside a submission")
+		g.LastErr = "tier: quiesce from inside a submission"
+		return
 	}
 	if g.prologueHeld {
-		panic("tier: quiesce inside a submission's prologue")
+		g.LastErr = "tier: quiesce inside a submission's prologue"
+		return
 	}
 	if len(g.tickets) == 0 {
 		return

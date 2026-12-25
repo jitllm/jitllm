@@ -96,9 +96,15 @@ func TestLongCallsAB(t *testing.T) {
 		return fmt.Sprintf("direct %.2f tok/s, system-call %.2f tok/s", n/r.AMedian.Seconds(), n/r.BMedian.Seconds())
 	}
 	aa := bench.AB(arm("syscall-A", true), arm("syscall-B", true), rounds, run)
+	if aa.Err != nil {
+		t.Fatal(aa.Err)
+	}
 	t.Logf("A/A, %s, %d codes long: %s", what, long, aa)
 	for pass := 1; pass <= 2; pass++ {
 		r := bench.AB(arm("direct", false), arm("syscall", true), rounds, run)
+		if r.Err != nil {
+			t.Fatal(r.Err)
+		}
 		t.Logf("pass %d, %s: %s -- %s", pass, what, r, per(r))
 	}
 }

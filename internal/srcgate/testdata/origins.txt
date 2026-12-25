@@ -29,6 +29,7 @@ bug	backend/cuda.go	"backend: cuda: a peer copy needs this device's buffer and o
 bug	backend/cuda.go	"backend: cuda: kernel argument %d of %d is nil"
 bug	backend/cuda.go	"backend: cuda: no capture stream"
 bug	backend/cuda.go	"backend: cuda: the device is closed"
+bug	backend/cuda.go	"backend: cuda: a posted request panicked: %v"
 limit	backend/cuda.go	"backend: cuda: this driver has no cuMemcpyPeer"
 limit	backend/cuda.go	"backend: cuda: this driver has no non-blocking streams"
 limit	backend/cuda.go	"backend: cuda: this driver has no stream capture"
@@ -801,7 +802,6 @@ bug	composer/pass_spanlanes.go	"jit: %s's elements are no vector's lanes"
 bug	composer/pass_spanthreads.go	"jit: %s sums runs of %d beside runs of %d"
 limit	composer/pass_spanthreads.go	"jit: %s sums runs of %d, past the %d threads a workgroup holds"	a run is one workgroup's threads, and 1024 is the most a workgroup of CUDA, Vulkan or Metal holds
 bug	composer/pass_spanthreads.go	"jit: %s sums runs over a workgroup a pass bound before"
-bug	composer/ptx/buf.go	"ptx: use of a zero Reg -- registers come from Buf.Reg"
 context	composer/ptx/lower.go	"op %d (%s): %w"
 bug	composer/ptx/lower.go	"ptx: no lowering for %s"	an op past the lowering's switch: every op the composer forms for CUDA is lowered (the census on CUDA)
 bug	composer/ptx/lower.go	"ptx: op %d: a %v splat of a %s; the f16 and f32 tiles take an f32"
@@ -2471,7 +2471,6 @@ input	model/weights.go	"model: %v expert %d has no expert page"
 bug	nn/device.go	"the block was not staged on the target, and no weights came with the move"
 skip	nn/device.go	"the block's history cannot move between the devices directly"	the caller carries the history through the host
 fault	nn/failcause.go	"block %d: a kernel did not build on the device: %v"
-bug	sched/fuse.go	"sched: Unfuse without a matching Fuse"
 
 bug	engine/chainedrun.go	"an input of %d rows and the run writes %d"
 context	engine/chainedrun.go	"model: the chained run: %w"

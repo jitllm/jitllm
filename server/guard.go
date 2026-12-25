@@ -60,9 +60,7 @@ func (g Guard) Wrap(h http.Handler) http.Handler {
 	// length whatever the key's, so the comparison leaks neither. This is not
 	// password storage; nothing is kept but the one configured key.
 	macKey := make([]byte, 32)
-	if _, err := rand.Read(macKey); err != nil {
-		panic(err)
-	}
+	rand.Read(macKey) // never fails: the runtime ends the process when it cannot read
 	mac := func(s string) []byte {
 		h := hmac.New(sha256.New, macKey)
 		h.Write([]byte(s))

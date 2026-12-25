@@ -141,11 +141,12 @@ func (p *Pool) FuseWith(l Lookahead) bool {
 }
 
 // Unfuse closes the region Fuse opened: the joined workers leave the phase
-// loop and the caller waits for them, as the end of any region does.
-func (p *Pool) Unfuse() {
+// loop and the caller waits for them, as the end of any region does. It
+// reports false, and closes nothing, when p holds no fused region.
+func (p *Pool) Unfuse() bool {
 	c := p.w()
 	if c.fz.owner.Load() != p {
-		panic("sched: Unfuse without a matching Fuse")
+		return false
 	}
 	c.fz.end.Store(true)
 	c.fz.tag++
@@ -157,6 +158,7 @@ func (p *Pool) Unfuse() {
 	if p.crew != nil {
 		c.unlockAll()
 	}
+	return true
 }
 
 // Fused reports whether p is inside a fused region it opened.

@@ -36,6 +36,9 @@ type Result struct {
 	IQR     float64
 	AMedian time.Duration
 	BMedian time.Duration
+	// Err is the physics guard refusing the measurement: every other field
+	// is then zero.
+	Err error
 }
 
 // Stable reports whether the spread is tight enough to believe: IQR/median at
@@ -43,6 +46,9 @@ type Result struct {
 func (r Result) Stable() bool { return r.Median != 0 && r.IQR/r.Median <= 0.10 }
 
 func (r Result) String() string {
+	if r.Err != nil {
+		return "REFUSED: " + r.Err.Error()
+	}
 	verdict := "  UNSTABLE — do not quote this"
 	if r.Stable() {
 		verdict = ""
@@ -85,8 +91,12 @@ func AB(a, b Case, rounds, iters int) Result {
 		ratios = append(ratios, float64(ta)/float64(tb)) // >1 means B is faster
 	}
 
-	check(a, ta_(as), iters)
-	check(b, ta_(bs), iters)
+	if err := check(a, ta_(as), iters); err != nil {
+		return Result{Err: err}
+	}
+	if err := check(b, ta_(bs), iters); err != nil {
+		return Result{Err: err}
+	}
 
 	sort.Float64s(ratios)
 	return Result{
@@ -105,29 +115,29 @@ func time_(fn func(int), iters int) time.Duration {
 // check is the physics guard. A benchmark that implies more DRAM bandwidth than
 // the host can deliver has measured something else (a working set that fits in
 // cache, or a loop the compiler deleted). Panicking is correct: an impossible
-// number that is silently returned gets quoted.
-func check(c Case, fastest time.Duration, iters int) {
+// number that is silently returned gets quoted, so the refusal is the result.
+func check(c Case, fastest time.Duration, iters int) error {
 	if c.BytesPerIter == 0 || fastest <= 0 {
-		return
+		return nil
 	}
 	threads := max(c.Threads, 1)
 	implied := float64(c.BytesPerIter) * float64(iters) / fastest.Seconds()
 	if raceEnabled {
 		// See guard_race.go: the ceiling is instrumented and the kernel is not.
-		return
+		return nil
 	}
 	wall := MemWall(threads)
 	if implied <= wall*guardFactor {
-		return
+		return nil
 	}
 	// The wall may have been measured while the machine was busy, so
 	// re-measure before accusing and keep the higher reading.
 	wall = remeasure(threads, wall)
 	if implied <= wall*guardFactor {
-		return
+		return nil
 	}
-	panic(fmt.Sprintf("bench: %q implies %.1f GB/s, which exceeds the %d-thread ceiling of %.1f GB/s — the benchmark is wrong, not fast",
-		c.Name, implied/1e9, threads, wall*guardFactor/1e9))
+	return fmt.Errorf("bench: %q implies %.1f GB/s, which exceeds the %d-thread ceiling of %.1f GB/s — the benchmark is wrong, not fast",
+		c.Name, implied/1e9, threads, wall*guardFactor/1e9)
 }
 
 // MemWall measures sustained DRAM read bandwidth with the given number of

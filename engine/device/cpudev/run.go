@@ -29,6 +29,7 @@ type Device struct {
 	// each other, so they share them; mapped is those held off the heap.
 	own    map[*Form][][]uint32
 	mapped [][]byte
+	fault  atomic.Pointer[error]
 }
 
 // NewDevice is the CPU device launching on workers.
@@ -126,7 +127,7 @@ func (d *Device) launch(b *Call, c *Code) {
 				d.profCall(c, a)
 				continue
 			}
-			c.call(a)
+			d.call(c, a)
 		}
 		return
 	}
@@ -136,13 +137,32 @@ func (d *Device) launch(b *Call, c *Code) {
 }
 
 // call enters the kernel for one call with words a: as a system call
-// where its calls are long (Code.long), else directly.
-func (c *Code) call(a *cpu.Args) {
+// where its calls are long (Code.long), else directly. A call on closed
+// code is skipped and the device holds the error (Fault).
+func (d *Device) call(c *Code, a *cpu.Args) {
+	var err error
 	if c.long {
-		c.code.CallLong(a)
-		return
+		err = c.code.CallLong(a)
+	} else {
+		err = c.code.Call(a)
 	}
-	c.code.Call(a)
+	if err != nil {
+		d.fail(err)
+	}
+}
+
+// fail is out of line so the call that did not fail allocates nothing.
+//
+//go:noinline
+func (d *Device) fail(err error) { d.fault.CompareAndSwap(nil, &err) }
+
+// Fault is the first error a call returned, nil while every call entered
+// its kernel.
+func (d *Device) Fault() error {
+	if e := d.fault.Load(); e != nil {
+		return *e
+	}
+	return nil
 }
 
 // callAt is the call the i-th of a kernel's calls runs: in order, or for a
@@ -196,13 +216,13 @@ func (r *phase) region(w, lo, hi int) {
 			r.d.profCall(r.c, a)
 			continue
 		}
-		r.c.call(a)
+		r.d.call(r.c, a)
 	}
 }
 
 func (d *Device) profCall(c *Code, a *cpu.Args) {
 	t := time.Now()
-	c.call(a)
+	d.call(c, a)
 	off := int64(t.Sub(d.t0))
 	dt := int64(time.Since(t))
 	atomic.AddInt64(&c.pcalls, 1)
@@ -322,7 +342,7 @@ func (d *Device) chainRun(a *cpu.Args, b *Call, g []Code, units, lo, hi int) {
 					d.profCall(&g[k], a)
 					continue
 				}
-				g[k].call(a)
+				d.call(&g[k], a)
 			}
 		}
 	}
@@ -351,7 +371,7 @@ func (d *Device) groupRun(a *cpu.Args, b *Call, g []Code, lo, hi int) {
 			d.profCall(&g[k], a)
 			continue
 		}
-		g[k].call(a)
+		d.call(&g[k], a)
 	}
 }
 
