@@ -145,6 +145,70 @@ func TestEveryKernelFieldIsInItsWords(t *testing.T) {
 	}
 }
 
+// TestAKernelComesBackFromItsBytes holds a kernel as the memo does, every
+// field at every depth set, negative, wide, nil and empty among them, and
+// requires the kernel read back to be the kernel: its words, and every field
+// the bytes hold.
+func TestAKernelComesBackFromItsBytes(t *testing.T) {
+	m, err := newWalkMemo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.drop()
+	for _, shape := range []string{"filled", "negative", "empty"} {
+		k := &Kernel{}
+		kv := reflect.ValueOf(k).Elem()
+		fill(kv, true)
+		switch shape {
+		case "negative":
+			bend(kv)
+		case "empty":
+			k.Space, k.Loops = []int{}, nil
+			k.Nodes[0].Ax, k.Pick = []int{}, nil
+		}
+		k.Passes = nil
+		b := m.bytes.write(nil, unsafe.Pointer(k), &m.strs)
+		c := new(Kernel)
+		if rest := m.bytes.read(m.held.put(b), unsafe.Pointer(c), &m.strs); len(rest) != 0 {
+			t.Fatalf("%s: %d bytes left over", shape, len(rest))
+		}
+		if !slices.Equal(m.plan.put(nil, unsafe.Pointer(c)), m.plan.put(nil, unsafe.Pointer(k))) {
+			t.Errorf("%s: the kernel read back has other words", shape)
+		}
+		if !reflect.DeepEqual(c, k) {
+			t.Errorf("%s: the kernel read back differs", shape)
+		}
+		if shape == "empty" && (c.Space == nil || c.Loops != nil || c.Nodes[0].Ax == nil) {
+			t.Errorf("an empty slice read back nil, or a nil one empty")
+		}
+	}
+}
+
+// bend makes every integer v reaches negative where it can be, the widest
+// unsigned ones their top bit, and every float negative.
+func bend(v reflect.Value) {
+	switch v.Kind() {
+	case reflect.Struct:
+		for i := range v.NumField() {
+			bend(settable(v.Field(i)))
+		}
+	case reflect.Array, reflect.Slice:
+		for i := range v.Len() {
+			bend(v.Index(i))
+		}
+	case reflect.Pointer:
+		if !v.IsNil() {
+			bend(v.Elem())
+		}
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		v.SetInt(-v.Int() - 1<<(v.Type().Bits()-2))
+	case reflect.Uint64, reflect.Uint, reflect.Uintptr:
+		v.SetUint(v.Uint() | 1<<63)
+	case reflect.Float32, reflect.Float64:
+		v.SetFloat(-v.Float() - 0.5)
+	}
+}
+
 // fill gives every slice v reaches one element and every pointer a value,
 // each scalar a value of its own, the kernel's skipped fields aside.
 func fill(v reflect.Value, top bool) {

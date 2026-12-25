@@ -66,7 +66,9 @@ func (c *formCache) leave() {
 	defer c.mu.Unlock()
 	c.flight--
 	if c.flight == 0 {
-		c.memo.Store(nil)
+		if m := c.memo.Swap(nil); m != nil {
+			m.drop()
+		}
 	}
 }
 

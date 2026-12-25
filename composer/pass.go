@@ -234,10 +234,12 @@ func walkKernelRun(run []KernelPass, ks []*Kernel, d Device, c *formCache) (out 
 	if memo != nil && (runWords.walk(reflect.ValueOf(&run).Elem()) != nil || runWords.walk(reflect.ValueOf(d)) != nil) {
 		memo = nil
 	}
-	walk := func(i int, w []uint64) []uint64 {
+	// walk is kernel i's walk, w and b a walker's scratch for its words and
+	// its bytes.
+	walk := func(i int, w []uint64, b []byte) ([]uint64, []byte) {
 		if memo == nil {
 			rs[i] = walkKernel(run, ks[i], d)
-			return w
+			return w, b
 		}
 		w = memo.plan.put(append(w[:0], runWords...), unsafe.Pointer(ks[i]))
 		e, mine := memo.claim(w)
@@ -247,18 +249,19 @@ func walkKernelRun(run []KernelPass, ks []*Kernel, d Device, c *formCache) (out 
 		case mine:
 			held := len(ks[i].Passes)
 			rs[i] = walkKernel(run, ks[i], d)
-			e.keep(held, rs[i])
+			b = memo.keep(e, held, rs[i], b)
 			c.walks.Add(1)
 		default:
-			rs[i] = e.replay(ks[i], len(run))
+			rs[i] = memo.replay(e, ks[i], len(run))
 			c.replays.Add(1)
 		}
-		return w
+		return w, b
 	}
 	if len(ks) < 2 || ks[0].serial {
 		var w []uint64
+		var b []byte
 		for i := range ks {
-			w = walk(i, w)
+			w, b = walk(i, w, b)
 		}
 	} else {
 		var next atomic.Int64
@@ -266,12 +269,13 @@ func walkKernelRun(run []KernelPass, ks []*Kernel, d Device, c *formCache) (out 
 		for range min(runtime.GOMAXPROCS(0), len(ks)) {
 			wg.Go(func() {
 				var w []uint64
+				var b []byte
 				for {
 					i := int(next.Add(1)) - 1
 					if i >= len(ks) {
 						return
 					}
-					w = walk(i, w)
+					w, b = walk(i, w, b)
 				}
 			})
 		}
