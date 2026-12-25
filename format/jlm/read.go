@@ -310,6 +310,8 @@ type frameCore struct {
 	// those given up while it had room: a block a device copied (DropPage),
 	// a view let go (Release).
 	evicted, dropped int64
+	// expFaults and expEvicted are faults and evictions of expert pages alone.
+	expFaults, expEvicted int64
 }
 
 // Open reads and validates a container's metadata. No page is read.
@@ -944,6 +946,9 @@ func (f *Frames) evictOne() bool {
 	}
 	if gone, cached := f.unretainKept(victim); gone || cached {
 		f.evicted++
+		if f.file.expertPage(victim) {
+			f.expEvicted++
+		}
 	}
 	if f.recent == victim {
 		f.recent = -1
@@ -1215,6 +1220,13 @@ func (f *Frames) RetainedPages() int {
 		}
 	}
 	return n
+}
+
+// ExpertFaults is Faults for expert pages alone.
+func (f *Frames) ExpertFaults() (in, out int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.expFaults, f.expEvicted
 }
 
 // Faults is what the budget has cost: pages read in, pages evicted to make

@@ -66,30 +66,43 @@ func TestLongPrefillFlushesDecodeExperts(t *testing.T) {
 		t.Fatalf("routes %d expert(s) per token", m.Cfg.NExpertUsed)
 	}
 
-	run := func(budget uint64, prompt []int32, twoPhase bool) (decIn, decOut int64, bud uint64) {
+	type counts struct{ in, out, expIn, expOut int64 }
+	run := func(budget uint64, prompt []int32, mode int) (first, second counts, bud uint64) {
 		opts := []Option{}
 		if budget > 0 {
 			opts = append(opts, WithPageBudget(sched.Bytes(budget)))
 		}
-		st := testInstance(t, m, long+short+4*k+8, opts...)
+		st := testInstance(t, m, long+short+long+3*k+8, opts...)
 		defer st.Close()
 		if _, err := st.Prefill(prompt); err != nil {
 			t.Fatal(err)
 		}
-		decode := func() {
+		snap := func() counts {
+			in, out := st.fr.Faults()
+			ei, eo := st.fr.ExpertFaults()
+			return counts{in, out, ei, eo}
+		}
+		decode := func() counts {
+			c0 := snap()
 			for _, id := range cont {
 				if _, err := st.Forward(id); err != nil {
 					t.Fatal(err)
 				}
 			}
+			c1 := snap()
+			return counts{c1.in - c0.in, c1.out - c0.out, c1.expIn - c0.expIn, c1.expOut - c0.expOut}
 		}
-		if twoPhase {
-			decode()
+		first = decode()
+		switch mode {
+		case 1: // a long prefill between the two decodes
+			if _, err := st.Prefill(longP); err != nil {
+				t.Fatal(err)
+			}
+			second = decode()
+		case 2: // the control: nothing between them
+			second = decode()
 		}
-		in0, out0 := st.fr.Faults()
-		decode()
-		in1, out1 := st.fr.Faults()
-		return in1 - in0, out1 - out0, st.fr.Budget()
+		return first, second, st.fr.Budget()
 	}
 
 	for _, frac := range fracs {
@@ -97,9 +110,19 @@ func TestLongPrefillFlushesDecodeExperts(t *testing.T) {
 		if frac > 0 {
 			budget = uint64(frac * float64(pageBytes))
 		}
-		sIn, sOut, bud := run(budget, shortP, false)
-		lIn, lOut, _ := run(budget, longP, false)
-		t.Logf("A frac=%.2f budget=%d MiB (frames %d MiB): decode page-ins short=%d (evicted %d) long=%d (evicted %d)",
-			frac, budget>>20, bud>>20, sIn, sOut, lIn, lOut)
+		sA, _, bud := run(budget, shortP, 0)
+		lA, _, _ := run(budget, longP, 0)
+		t.Logf("A frac=%.2f budget=%d MiB: prompt then K decode, all/expert page-ins (expert evictions): short %d/%d (%d)  long %d/%d (%d)",
+			frac, bud>>20, sA.in, sA.expIn, sA.expOut, lA.in, lA.expIn, lA.expOut)
+		f1, s1, _ := run(budget, shortP, 1)
+		f2, s2, _ := run(budget, shortP, 2)
+		t.Logf("B frac=%.2f: first K expert page-ins %d (all %d); second K after a %d-token prefill %d (all %d, expert evictions %d); second K with no prefill %d (all %d, expert evictions %d); first K again %d",
+			frac, f1.expIn, f1.in, long, s1.expIn, s1.in, s1.expOut, s2.expIn, s2.in, s2.expOut, f2.expIn)
+		if frac > 0 && f1.expOut+s1.expOut == 0 {
+			t.Errorf("frac %.2f: no expert page was evicted in the prefill arm; the budget did not bind and the row proves nothing", frac)
+		}
+		if frac > 0 && s1.expIn <= s2.expIn {
+			t.Errorf("frac %.2f: the second K after a prefill paged in %d expert pages, no more than the %d of the same K with nothing between", frac, s1.expIn, s2.expIn)
+		}
 	}
 }

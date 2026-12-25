@@ -185,6 +185,8 @@ sweep by name and are never resolved.
 | `JITLLM_BENCH_MODEL` | `model` gates that call `benchModel` (e.g. `TestPrefillMatchesForward`) | one model file | the smallest quantized language model in the directory |
 | | `engine.BenchmarkGemmaDecode` | one model file | `gemma-2b.gguf` |
 | `JITLLM_ROUTE_MODEL` | `engine.TestRoutingLocality`, `TestHotnessIsAProbability` | a mixture-of-experts model file | test skips |
+| `JITLLM_FLUSH_MODEL` | `engine.TestLongPrefillFlushesDecodeExperts` | a `.jlm` mixture-of-experts container with many experts (a 4-expert model cannot discriminate) | test skips |
+| `JITLLM_FLUSH_FRACS` | the same | page budgets as fractions of the container's pages, comma separated (0 is unlimited); take bands where the budget binds | 0, 0.2, 0.35, 0.5, 0.7 |
 | `JITLLM_PAGES_MODEL` | `engine.TestPagesPlacedByUseRate`'s `real` arm, over every CUDA card in `JITLLM_TEST_DEVICES` | a container path: Ergo's first eight blocks in BF16 | `Ergo-cut8-bf16.jlm` in the model directory |
 | `JITLLM_MLA_MODEL` | `engine.TestMLAPrefillMatchesDecode`, `TestMLABatchMatchesDecode` | a real MLA model (name or path) | the synth-deepseek fixtures |
 | `JITLLM_REPLAY_MODEL` | `composer.TestComposedGPUFormsHoldRealRows` | a GGUF name or path; its captured rows sit beside it as `<name>.rows`, written from its container by `go run ./scripts/replayrows -model M.jlm -out <name>.rows` | `Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf` |
