@@ -289,6 +289,7 @@ func (g *GPU) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeights)
 	// placed; starting past them would upload duplicates onto the tail card
 	// until it filled.
 	g.mu.Lock()
+	g.lockFault("place")
 	start, end := g.from(sid, li), len(g.devs)
 	o := g.at(sid, li)
 	if o != nil {
@@ -2648,17 +2649,25 @@ func haloPut(x, buf []float32, ns, e, off, lo, cnt, m, n int) {
 	}
 }
 
-func (g *GPU) layersCall(sid uint64, lo, hi, pos, n int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
-	// The runs slice is g.runBuf, taken for the call so a decode token
-	// allocates none; a concurrent call finds it taken and makes its own.
+// callRoutes is layersCall's routes: the runs of [lo,hi) for session sid
+// and its head, which a call bringing one uses. The runs slice is g.runBuf,
+// taken for the call so a decode token allocates none; a concurrent call
+// finds it taken and makes its own.
+func (g *GPU) callRoutes(sid uint64, lo, hi int, head *nn.Head) ([]run, bool, *devTier) {
 	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.lockFault("route")
 	rs, ok := g.runsInto(sid, g.runBuf, lo, hi)
 	g.runBuf = nil
 	hd := g.headOf(sid)
 	if head != nil && hd != nil && !g.headUsers[sid] {
 		g.useHead(sid)
 	}
-	g.mu.Unlock()
+	return rs, ok, hd
+}
+
+func (g *GPU) layersCall(sid uint64, lo, hi, pos, n int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
+	rs, ok, hd := g.callRoutes(sid, lo, hi, head)
 	// A closure: a chain grows rs by the head's run, which the pool keeps.
 	defer func() { g.putRuns(rs) }()
 	if !ok {

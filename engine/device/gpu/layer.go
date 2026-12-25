@@ -3138,6 +3138,7 @@ func (g *devTier) layersCall(sid uint64, lo, hi, pos, n int, x []float32, cs nn.
 	// A tower's range runs in lane0, whose tower set is the device's own
 	// (noncausalrows.go): a call holding a clone borrows lane0 for it.
 	g.mu.Lock()
+	g.lockFault("call")
 	if l := g.layers[lo]; lo < hi && l != nil && l.nonCausal && g.lane != g.lane0 {
 		v0 := g.borrowLane0()
 		g.mu.Unlock()
@@ -3630,6 +3631,7 @@ const scoreGrain = 128
 func (g *devTier) layersOnce(sid uint64, bs *blockScratch, lo, hi, pos int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.lockFault("prologue")
 	excl := g.waitTurn(sid, g.rag, lo, hi, bs)
 	g.prologueHeld = true
 	defer func() { g.prologueHeld = false }()

@@ -140,21 +140,37 @@ func (s *gpuSession) step() []*devTier { return s.stepFor(nil, false) }
 func (s *gpuSession) stepFor(sids []uint64, copies bool) []*devTier {
 	g := s.g
 	g.calls.RLock()
-	var buf [ownersStack]*devTier
-	want := g.stepDevs(s.sid, sids, copies, buf[:0])
-	g.mu.Lock()
-	ds := s.held[:0]
-	s.held = nil
-	for _, d := range g.devs {
-		if slices.Contains(want, d) {
-			ds = append(ds, d)
+	// The call lock is leave's to let go once this returns; a panic before
+	// that lets it go here.
+	took := false
+	defer func() {
+		if !took {
+			g.calls.RUnlock()
 		}
-	}
-	g.mu.Unlock()
+	}()
+	g.lockFault("step")
+	var buf [ownersStack]*devTier
+	ds := s.heldOf(g.stepDevs(s.sid, sids, copies, buf[:0]))
 	for _, d := range ds {
 		d.busy.RLock()
 	}
 	s.excl = false
+	took = true
+	return ds
+}
+
+// heldOf is the devices of want in the tier's order, in the slice leave
+// kept (held).
+func (s *gpuSession) heldOf(want []*devTier) []*devTier {
+	s.g.mu.Lock()
+	defer s.g.mu.Unlock()
+	ds := s.held[:0]
+	s.held = nil
+	for _, d := range s.g.devs {
+		if slices.Contains(want, d) {
+			ds = append(ds, d)
+		}
+	}
 	return ds
 }
 
