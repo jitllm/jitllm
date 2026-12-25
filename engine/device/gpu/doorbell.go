@@ -83,10 +83,11 @@ type doorbell struct {
 
 // gateOn says the next decode step's streamed blocks on the card pass their
 // page gates (Config.NoCardGate the other arm): where the device has them
-// and the rates price a miss uploaded no dearer than run on the host
-// (missUploads), since a gate's miss is always uploaded.
+// and, where the host could run a miss (a session that splits), the rates
+// price one uploaded no dearer than run there (missUploads), since a gate's
+// miss is always uploaded.
 func (g *devTier) gateOn() bool {
-	return g.door != nil && !g.NoCardGate && g.missUploads(nil, 1, 1, false)
+	return g.door != nil && !g.NoCardGate && (g.split == nil || g.missUploads(nil, 1, 1, false))
 }
 
 // makeDoor readies the bell, the gate words, the staging, the lane and the
@@ -266,6 +267,7 @@ func (g *devTier) ring(d *doorbell, li int) error {
 	g.gating = true
 	err := st.fill(g, &d.sess, l, st.nExpert)
 	g.gating = false
+	sent := len(st.items) * st.pageBytes()
 	if err != nil {
 		st.forget()
 		return err
@@ -291,6 +293,7 @@ func (g *devTier) ring(d *doorbell, li int) error {
 	// does: waiting here costs it nothing and times its stall.
 	err = d.lane.Wait(gateBound)
 	g.GateSecs += time.Since(t0).Seconds()
+	g.GateBytes += float64(sent)
 	return err
 }
 
