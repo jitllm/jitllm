@@ -2,6 +2,7 @@ package composer_test
 
 import (
 	"fmt"
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"math"
 	"math/rand"
 	"testing"
@@ -27,7 +28,7 @@ func TestComposedGPUCrossAttend(t *testing.T) {
 		}
 	}()
 	if len(devs) == 0 {
-		t.Skip("no GPU backend on this host: the gate proved nothing")
+		testdevices.NoCard(t, "no GPU backend on this host: the gate proved nothing")
 	}
 	const page = 32
 	ran := 0

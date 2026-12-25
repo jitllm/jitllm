@@ -2,6 +2,7 @@ package composer_test
 
 import (
 	"fmt"
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"math"
 	"math/rand"
 	"slices"
@@ -222,7 +223,7 @@ func TestComposedGPUMicrotiles(t *testing.T) {
 	testlock.GPU(t)
 	devs := openDevices()
 	if len(devs) == 0 {
-		t.Skip("no GPU backend on this host: the gate runs on one")
+		testdevices.NoCard(t, "no GPU backend on this host: the gate runs on one")
 	}
 	const n, k, guard, calls = 4136, 2048, 64, 9
 	tiles := [][2]int{{2, 1}, {2, 2}, {2, 4}, {2, 8}, {4, 2}, {4, 4}, {8, 1}, {8, 2}, {16, 1}}

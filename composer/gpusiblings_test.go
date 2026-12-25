@@ -2,6 +2,7 @@ package composer_test
 
 import (
 	"encoding/binary"
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"math"
 	"math/rand"
 	"testing"
@@ -21,7 +22,7 @@ import (
 func TestComposedGPUSiblingWidths(t *testing.T) {
 	devs := openDevices()
 	if len(devs) == 0 {
-		t.Skip("no GPU backend on this host: the gate runs on one")
+		testdevices.NoCard(t, "no GPU backend on this host: the gate runs on one")
 	}
 	const K = 4096
 	rows := map[jlm.Role]int{jlm.RoleAttnQ: 4096, jlm.RoleAttnK: 1024, jlm.RoleAttnV: 1024}

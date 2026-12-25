@@ -2,6 +2,7 @@ package composer_test
 
 import (
 	"fmt"
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"math"
 	"math/rand"
 	"testing"
@@ -21,7 +22,7 @@ func TestComposedGPULineConv(t *testing.T) {
 	testlock.GPU(t)
 	devs := openDevices()
 	if len(devs) == 0 {
-		t.Skip("no GPU backend on this host: the gate proved nothing")
+		testdevices.NoCard(t, "no GPU backend on this host: the gate proved nothing")
 	}
 	const guard = 64
 	cases := [][4]int{{1, 1, 3, 1}, {2, 3, 5, 1}, {7, 5, 3, 1}, {9, 33, 5, 1}, {16, 64, 3, 1}, {31, 17, 7, 1},

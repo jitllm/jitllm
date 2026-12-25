@@ -1,6 +1,7 @@
 package composer_test
 
 import (
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"math/rand"
 	"slices"
 	"testing"
@@ -82,7 +83,7 @@ func TestComposedGPUNormPrologueRuns(t *testing.T) {
 	testlock.GPU(t)
 	devs := openDevices()
 	if len(devs) == 0 {
-		t.Skip("no GPU backend on this host: the gate runs on one")
+		testdevices.NoCard(t, "no GPU backend on this host: the gate runs on one")
 	}
 	const K, Q, KV = 2048, 1024, 0
 	rng := rand.New(rand.NewSource(5))

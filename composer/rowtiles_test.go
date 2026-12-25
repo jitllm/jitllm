@@ -3,6 +3,7 @@ package composer_test
 import (
 	"encoding/binary"
 	"fmt"
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"math"
 	"math/rand"
 	"slices"
@@ -177,7 +178,7 @@ func TestComposedGPUWideRowsAreTheirOwn(t *testing.T) {
 	testlock.GPU(t)
 	devs := openDevices()
 	if len(devs) == 0 {
-		t.Skip("no GPU backend on this host: the gate runs on one")
+		testdevices.NoCard(t, "no GPU backend on this host: the gate runs on one")
 	}
 	const guard, n, k, R = 64, 65536, 64, 16
 	for _, d := range devs {
@@ -314,7 +315,7 @@ func TestComposedGPURowTiles(t *testing.T) {
 	testlock.GPU(t)
 	devs := openDevices()
 	if len(devs) == 0 {
-		t.Skip("no GPU backend on this host: the gate runs on one")
+		testdevices.NoCard(t, "no GPU backend on this host: the gate runs on one")
 	}
 	const guard, capacity = 64, 512
 	calls := []int{1, 3, 7, 31, 33, 100, 511, 512}

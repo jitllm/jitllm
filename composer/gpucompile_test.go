@@ -1,6 +1,7 @@
 package composer_test
 
 import (
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"os"
 	"runtime"
 	"runtime/debug"
@@ -106,6 +107,6 @@ func TestComposedGPUCompilesSideBySide(t *testing.T) {
 			d.Name(), rounds, len(codes), failed, (residentKB()-base)>>10, base>>10)
 	}
 	if ran == 0 {
-		t.Skip("no GPU device opened: the gate runs on one")
+		testdevices.NoCard(t, "no GPU device opened: the gate runs on one")
 	}
 }

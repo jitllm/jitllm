@@ -2,6 +2,7 @@ package backend_test
 
 import (
 	"encoding/binary"
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"math"
 	"math/rand"
 	"testing"
@@ -26,7 +27,7 @@ func TestSubgroupCollectivesMatchTheReference(t *testing.T) {
 	gpuLock(t)
 	devs := backend.OpenForTest()
 	if len(devs) == 0 {
-		t.Skip("no GPU backend on this host")
+		testdevices.NoCard(t, "no GPU backend on this host")
 	}
 	const groups = 3
 	const width = 2 * ir.SubgroupLanes

@@ -103,7 +103,7 @@ func qkWeights(p *nn.LayerPlan) *nn.LayerWeights {
 func TestSubgroupSelectionIsByGuarantee(t *testing.T) {
 	devs := realDevices(t)
 	if len(devs) == 0 {
-		t.Skip("no GPU on this host")
+		testdevices.NoCard(t, "no GPU on this host")
 	}
 	for _, d := range devs {
 		d := d

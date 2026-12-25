@@ -1,6 +1,7 @@
 package gpu
 
 import (
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"testing"
 
 	"github.com/jitllm/jitllm/backend"
@@ -17,7 +18,7 @@ import (
 func TestASiblingsScratchIsItsOwn(t *testing.T) {
 	devs := realDevices(t)
 	if len(devs) == 0 {
-		t.Skip("no GPU backend on this host: the card arm proved nothing")
+		testdevices.NoCard(t, "no GPU backend on this host: the card arm proved nothing")
 	}
 	const n = 64 << 20
 	for _, dv := range devs {

@@ -3,6 +3,7 @@ package composer_test
 import (
 	"encoding/binary"
 	"fmt"
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"math"
 	"math/rand"
 	"testing"
@@ -171,7 +172,7 @@ func TestComposedGPUHead(t *testing.T) {
 		defer d.Close()
 	}
 	if len(devs) == 0 {
-		t.Skip("no GPU backend on this host")
+		testdevices.NoCard(t, "no GPU backend on this host")
 	}
 	const eps, guard = 1e-5, 64
 	for name, d := range devs {

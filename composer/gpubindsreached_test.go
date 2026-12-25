@@ -3,6 +3,7 @@ package composer_test
 import (
 	"encoding/binary"
 	"fmt"
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"math/rand"
 	"testing"
 
@@ -59,7 +60,7 @@ func TestComposedGPUBindsWhatItReaches(t *testing.T) {
 	testlock.GPU(t)
 	devs := openDevices()
 	if len(devs) == 0 {
-		t.Skip("no GPU backend on this host: the card arm proved nothing")
+		testdevices.NoCard(t, "no GPU backend on this host: the card arm proved nothing")
 	}
 	const lines = 4096
 	rng := rand.New(rand.NewSource(7))

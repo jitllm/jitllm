@@ -3,6 +3,7 @@ package composer_test
 import (
 	"encoding/binary"
 	"fmt"
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"maps"
 	"math"
 	"math/rand"
@@ -141,7 +142,7 @@ func TestComposedGPUCapacitySiblings(t *testing.T) {
 	testlock.GPU(t)
 	devs := openDevices()
 	if len(devs) == 0 {
-		t.Skip("no GPU backend on this host: the gate runs on one")
+		testdevices.NoCard(t, "no GPU backend on this host: the gate runs on one")
 	}
 	const guard = 64
 	few, every := []int{1, 2, 3, 4, 5, 8, 9}, make([]int, 64)
