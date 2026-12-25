@@ -1164,8 +1164,9 @@ func (b *binder86) gprs() error {
 				}
 			}
 		case EntryEnd:
-			for ptr, c := range lastLoop {
-				if c != e.I {
+			// In the pointers' order: the slots are taken last first.
+			for _, ptr := range slices.Sorted(maps.Keys(lastLoop)) {
+				if lastLoop[ptr] != e.I {
 					continue
 				}
 				if sl := k.Ptrs[ptr-1].Spill; sl > 0 {
