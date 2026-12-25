@@ -273,6 +273,20 @@ func dequant[T destination](t Type, src []byte, dst []T) error {
 
 	case Q2_K:
 		dequantQ2K(src, dst, blocks)
+	case IQ2_XXS:
+		dequantIQ2XXS(src, dst, blocks)
+	case IQ2_XS:
+		dequantIQ2XS(src, dst, blocks)
+	case IQ2_S:
+		dequantIQ2S(src, dst, blocks)
+	case IQ3_XXS:
+		dequantIQ3XXS(src, dst, blocks)
+	case IQ3_S:
+		dequantIQ3S(src, dst, blocks)
+	case IQ1_S:
+		dequantIQ1S(src, dst, blocks)
+	case IQ1_M:
+		dequantIQ1M(src, dst, blocks)
 	case Q3_K:
 		dequantQ3K(src, dst, blocks)
 	case Q4_K:
@@ -317,7 +331,8 @@ func codeTable(s string) (t [16]int8) {
 // Dequantable reports whether Dequant handles type t.
 func Dequantable(t Type) bool {
 	switch t {
-	case F32, F16, BF16, Q4_0, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, MXFP4, IQ4_NL, IQ4_XS, TQ1_0, TQ2_0, TQ2_F32:
+	case F32, F16, BF16, Q4_0, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, MXFP4, IQ4_NL, IQ4_XS, TQ1_0, TQ2_0, TQ2_F32,
+		IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ3_S, IQ1_S, IQ1_M:
 		return true
 	}
 	return false
