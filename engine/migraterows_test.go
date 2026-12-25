@@ -286,10 +286,13 @@ func batchSeamMovesWith(t *testing.T, p string, bound float64, relocate bool, mo
 					// their slot where the probe carved them from pieces it
 					// held (synth-kimik3's per-row head missed the floor by
 					// two such slots and the slack, formed nothing, and the
-					// rows grew into the room it would hold).
+					// rows grew into the room it would hold). Both leave out the
+					// rows' walks (Stats.OptionalBytes): a squeezed card gives
+					// them back before it moves a block, and the rows grew into
+					// the room they held with every block still placed.
 					st := pg.Stats()
-					squeezed = pg.Bytes() - (st.KVPoolBytes - min(st.KVBytes, st.KVPoolBytes))
-					floorKept, paged = pg.Bytes()-st.KVFreeBytes+st.Slack+64<<10, true
+					squeezed = pg.Bytes() - st.OptionalBytes - (st.KVPoolBytes - min(st.KVBytes, st.KVPoolBytes))
+					floorKept, paged = pg.Bytes()-st.OptionalBytes-st.KVFreeBytes+st.Slack+64<<10, true
 				}
 				ps.Close()
 				pg.Close()
@@ -308,8 +311,21 @@ func batchSeamMovesWith(t *testing.T, p string, bound float64, relocate bool, mo
 				}
 			}
 			if paged {
-				// The steps before the first move, under the strict squeeze.
+				// The steps before the first move, under the strict squeeze:
+				// what the attach under the probe's bytes less the walks
+				// holds, at its floor. The probe's bytes count the walks'
+				// driver rounding too, which a card that forms no walk leaves
+				// free: AltUp's attach held 5 MiB under that squeeze, and the
+				// rows' first page fit in it.
 				attach(squeezed)
+				if s := g.Stats(); st.devCount() == c.NLayer {
+					if held := g.Bytes() - s.KVFreeBytes + s.Slack + 64<<10; held < squeezed {
+						st.Close()
+						g.Close()
+						squeezed = held
+						attach(squeezed)
+					}
+				}
 				placed := st.devCount()
 				for step := range first {
 					switch step {
