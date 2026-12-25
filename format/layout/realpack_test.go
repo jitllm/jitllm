@@ -135,6 +135,12 @@ func checkPack(t *testing.T, q layout.Quant, g quant.Type, name string, w []byte
 				}
 				sc = d * float64(field(2*(si%8))+scOff)
 				bias = dmin * float64(field(2*(si%8)+1))
+			} else if g == quant.Q2_K {
+				// Q2_K's scale bytes as the file stores them, four a word:
+				// the scale the low nibble, the minimum the high.
+				by := scw[(si/4)*nrows+r] >> uint(8*(si%4))
+				sc = d * float64(by&0xF)
+				bias = dmin * float64(by>>4&0xF)
 			} else if perSuper > 1 {
 				per, stride := 4, 8
 				if biasArr {
@@ -158,6 +164,11 @@ func checkPack(t *testing.T, q layout.Quant, g quant.Type, name string, w []byte
 			for l := 0; l < sub; l++ {
 				var qv int32
 				byteIdx, hiNib := l, false
+				if bits == 2 {
+					// Four 2-bit fields a byte, a quarter sub-block apart.
+					word := qs[(si*words+l%(sub/4)/4)*nrows+r]
+					qv = int32(word >> uint(8*(l%(sub/4)%4)+2*(l/(sub/4))) & 3)
+				}
 				if bits == 4 {
 					if l >= sub/2 {
 						byteIdx, hiNib = l-sub/2, true
@@ -165,7 +176,9 @@ func checkPack(t *testing.T, q layout.Quant, g quant.Type, name string, w []byte
 				}
 				word := qs[(si*words+byteIdx/4)*nrows+r]
 				bv := byte(word >> uint(8*(byteIdx%4)))
-				if bits == 4 {
+				switch bits {
+				case 2:
+				case 4:
 					if hiNib {
 						qv = int32(bv >> 4)
 					} else {
@@ -187,7 +200,7 @@ func checkPack(t *testing.T, q layout.Quant, g quant.Type, name string, w []byte
 						// type's definition.
 						qv = [16]int32{-127, -104, -83, -65, -49, -35, -22, -10, 1, 13, 25, 38, 53, 69, 89, 113}[qv]
 					}
-				} else {
+				default:
 					qv = int32(int8(bv))
 				}
 				if hw > 0 {
