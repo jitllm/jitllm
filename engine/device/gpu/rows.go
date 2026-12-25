@@ -96,13 +96,7 @@ func (g *devTier) layersRows(lo, hi int, rs *ragStep, x []float32, cs nn.RopeTab
 	pos, slot, sid := rs.pos, rs.slot, rs.self
 	n := len(pos)
 	// Gemma 4: the range's geometry's scratch set (geomsets.go), as layersCall.
-	g.mu.Lock()
-	prev := g.geoCur
-	if g.geoUsed {
-		g.useGeom(g.geomFor(lo, hi))
-	}
-	g.mu.Unlock()
-	defer g.restoreGeom(prev)
+	defer g.restoreGeom(g.geomBegin(lo, hi))
 	switch {
 	case g.rowsFaulted("noswa"):
 		cs = nn.RopeTables{cs[0]}
@@ -110,13 +104,7 @@ func (g *devTier) layersRows(lo, hi int, rs *ragStep, x []float32, cs nn.RopeTab
 	if n < 1 || len(slot) != n || lo < 0 || lo > hi || (lo == hi && head == nil) {
 		return fail("%d positions, %d slots, blocks [%d,%d)", n, len(slot), lo, hi)
 	}
-	g.mu.Lock()
-	grp := g.pagedCall(lo, hi, n)
-	if g.rowsComposed(lo, hi) || lo == hi && g.headReserved() {
-		grp = min(grp, max(g.promptW, 1))
-	}
-	g.mu.Unlock()
-	if grp < n {
+	if grp := g.rowsGroup(lo, hi, n); grp < n {
 		if k := g.kept; k != nil && k.armed > 0 {
 			// Each group's rows are its own entries: no row of the call is
 			// kept at its slot.
@@ -131,13 +119,7 @@ func (g *devTier) layersRows(lo, hi int, rs *ragStep, x []float32, cs nn.RopeTab
 	// its next positions in order, which a linear block's run chains through
 	// and which a step across sessions checks for its attention too: a repeat
 	// would write one position twice.
-	g.mu.Lock()
-	linear := g.linearIn(lo, hi)
-	var err error
-	if linear || rs.sid != nil {
-		err = g.groupRuns(sid, rs)
-	}
-	g.mu.Unlock()
+	linear, err := g.rowsRuns(sid, lo, hi, rs)
 	if err != nil {
 		return fail("%v", err)
 	}
@@ -146,7 +128,68 @@ func (g *devTier) layersRows(lo, hi int, rs *ragStep, x []float32, cs nn.RopeTab
 	if !g.pagedAppendRows(sid, g.pgRows) {
 		return false
 	}
+	bs, ok, why := g.rowsScratch(sid, lo, hi, n, rs, head, linear)
+	if why != "" {
+		return fail("%s", why)
+	}
+	defer func() {
+		g.mu.Lock()
+		g.rag = nil
+		g.mu.Unlock()
+	}()
+	if !ok {
+		return false
+	}
+	if head != nil && len(head.Tokens) < n {
+		head.Tokens = make([]int32, n)
+	}
+	if !g.submit(sid, bs, lo, hi, 0, x, cs, head) {
+		return false
+	}
+	g.countRows(lo, hi, n, rs, linear)
+	return true
+}
+
+// geomBegin makes blocks [lo, hi)'s geometry's scratch set current and is
+// the caller's, for restoreGeom.
+func (g *devTier) geomBegin(lo, hi int) geoKey {
 	g.mu.Lock()
+	defer g.mu.Unlock()
+	prev := g.geoCur
+	if g.geoUsed {
+		g.useGeom(g.geomFor(lo, hi))
+	}
+	return prev
+}
+
+// rowsGroup is the rows a step of n rows over blocks [lo, hi) runs at once.
+func (g *devTier) rowsGroup(lo, hi, n int) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	grp := g.pagedCall(lo, hi, n)
+	if g.rowsComposed(lo, hi) || lo == hi && g.headReserved() {
+		grp = min(grp, max(g.promptW, 1))
+	}
+	return grp
+}
+
+// rowsRuns groups rs's rows into their sequences' runs where blocks
+// [lo, hi) chain them (linear) or the rows are several sessions'.
+func (g *devTier) rowsRuns(sid uint64, lo, hi int, rs *ragStep) (linear bool, err error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	linear = g.linearIn(lo, hi)
+	if linear || rs.sid != nil {
+		err = g.groupRuns(sid, rs)
+	}
+	return linear, err
+}
+
+// rowsScratch is the scratch rs's n rows over blocks [lo, hi) run in, made
+// the device's step (g.rag); why says what refuses the step before that.
+func (g *devTier) rowsScratch(sid uint64, lo, hi, n int, rs *ragStep, head *nn.Head, linear bool) (*blockScratch, bool, string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	// A step the composer serves whole runs in the reserved width, its rows
 	// the call's, as a prompt does (rowsComposed): no width is built,
 	// formed or compiled for its count of rows, and a wider step ran as
@@ -158,18 +201,15 @@ func (g *devTier) layersRows(lo, hi int, rs *ragStep, x []float32, cs nn.RopeTab
 		w = g.rowsWidth(lo, n)
 	}
 	if w > batchWidth {
-		g.mu.Unlock()
-		return fail("%d rows, more than the batch width %d", n, batchWidth)
+		return nil, false, fmt.Sprintf("%d rows, more than the batch width %d", n, batchWidth)
 	}
 	for li := lo; li < hi; li++ {
 		l := g.layers[li]
 		switch {
 		case l == nil || !l.ok:
-			g.mu.Unlock()
-			return fail("block %d is not on this device", li)
+			return nil, false, fmt.Sprintf("block %d is not on this device", li)
 		case l.nonCausal:
-			g.mu.Unlock()
-			return fail("block %d is non-causal", li)
+			return nil, false, fmt.Sprintf("block %d is non-causal", li)
 		}
 	}
 	// The step's own width, or the reserved one when that does not fit.
@@ -189,22 +229,13 @@ func (g *devTier) layersRows(lo, hi int, rs *ragStep, x []float32, cs nn.RopeTab
 		ok = g.prepRecRows(sid, lo, hi, rs)
 	}
 	g.rag = rs
-	g.mu.Unlock()
-	defer func() {
-		g.mu.Lock()
-		g.rag = nil
-		g.mu.Unlock()
-	}()
-	if !ok {
-		return false
-	}
-	if head != nil && len(head.Tokens) < n {
-		head.Tokens = make([]int32, n)
-	}
-	if !g.submit(sid, bs, lo, hi, 0, x, cs, head) {
-		return false
-	}
+	return bs, ok, ""
+}
+
+// countRows counts a step of rs's n rows over blocks [lo, hi) that ran.
+func (g *devTier) countRows(lo, hi, n int, rs *ragStep, linear bool) {
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	if rs.sid != nil && !rs.again {
 		g.SessionRows += n
 	}
@@ -225,8 +256,6 @@ func (g *devTier) layersRows(lo, hi int, rs *ragStep, x []float32, cs nn.RopeTab
 			g.RowsLatent++
 		}
 	}
-	g.mu.Unlock()
-	return true
 }
 
 // rowsInGroups runs rs's rows as steps of grp rows each. A step's rows are
