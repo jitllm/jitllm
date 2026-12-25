@@ -723,16 +723,22 @@ func evictAtOnce(t *testing.T, m *model.Model, prompts [2][]int32, spec string, 
 	// every block sends history home, and what is left holds what the run
 	// still writes and the page each block streams its history back
 	// through. The pools' free pages hold nothing, and the cut gives them
-	// back.
+	// back, as it gives back the rows' walks (Stats.OptionalBytes) before a
+	// page goes home.
 	run()
 	forced(0, 1)
 	page := uint64(2 * 4 * sts[0].kvl.slots(kvPage*sts[0].kvl.kvDim()))
-	if _, err := g.SetBudget(peak.BudgetUsed - peak.KVFreeBytes - 2*page*uint64(m.Cfg.NLayer) + 4*page + peak.Slack); err != nil {
+	budget := peak.BudgetUsed - peak.OptionalBytes - peak.KVFreeBytes - 2*page*uint64(m.Cfg.NLayer) + 4*page + peak.Slack
+	if _, err := g.SetBudget(budget); err != nil {
 		t.Fatal(err)
 	}
 	before := g.Stats()
 	forced(1, gen)
 	after := g.Stats()
+	t.Logf("together %v, in one call %v: with no budget %d B held, %d of walks, %d of free pages, slack %d; cut to %d (pages of %d B); "+
+		"after the run %d B held, %d of history in a pool of %d, %d of walks",
+		together, joint, peak.BudgetUsed, peak.OptionalBytes, peak.KVFreeBytes, peak.Slack, budget, page,
+		after.BudgetUsed, after.KVBytes, after.KVPoolBytes, after.OptionalBytes)
 	for k, st := range sts {
 		if st.devCount() != m.Cfg.NLayer {
 			t.Fatalf("session %d holds %d of %d blocks on the device after the run: eviction must not "+
