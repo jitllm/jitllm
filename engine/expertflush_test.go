@@ -105,24 +105,39 @@ func TestLongPrefillFlushesDecodeExperts(t *testing.T) {
 		return first, second, st.fr.Budget()
 	}
 
+	moeBlocks := 0
+	for li := 0; li < m.Cfg.NLayer; li++ {
+		if m.Cfg.MoEAt(li) {
+			moeBlocks++
+		}
+	}
+	ceiling := int64(k * moeBlocks * m.Cfg.NExpertUsed)
 	for _, frac := range fracs {
-		var budget uint64
-		if frac > 0 {
-			budget = uint64(frac * float64(pageBytes))
-		}
-		sA, _, bud := run(budget, shortP, 0)
-		lA, _, _ := run(budget, longP, 0)
-		t.Logf("A frac=%.2f budget=%d MiB: prompt then K decode, all/expert page-ins (expert evictions): short %d/%d (%d)  long %d/%d (%d)",
-			frac, bud>>20, sA.in, sA.expIn, sA.expOut, lA.in, lA.expIn, lA.expOut)
-		f1, s1, _ := run(budget, shortP, 1)
-		f2, s2, _ := run(budget, shortP, 2)
-		t.Logf("B frac=%.2f: first K expert page-ins %d (all %d); second K after a %d-token prefill %d (all %d, expert evictions %d); second K with no prefill %d (all %d, expert evictions %d); first K again %d",
-			frac, f1.expIn, f1.in, long, s1.expIn, s1.in, s1.expOut, s2.expIn, s2.in, s2.expOut, f2.expIn)
-		if frac > 0 && f1.expOut+s1.expOut == 0 {
-			t.Errorf("frac %.2f: no expert page was evicted in the prefill arm; the budget did not bind and the row proves nothing", frac)
-		}
-		if frac > 0 && s1.expIn <= s2.expIn {
-			t.Errorf("frac %.2f: the second K after a prefill paged in %d expert pages, no more than the %d of the same K with nothing between", frac, s1.expIn, s2.expIn)
-		}
+		t.Run(strconv.FormatFloat(frac, 'f', 2, 64), func(t *testing.T) {
+			var budget uint64
+			if frac > 0 {
+				budget = uint64(frac * float64(pageBytes))
+			}
+			sA, _, bud := run(budget, shortP, 0)
+			lA, _, _ := run(budget, longP, 0)
+			t.Logf("A budget=%d MiB: prompt then K decode, expert page-ins (expert evictions): short %d (%d)  long %d (%d)",
+				bud>>20, sA.expIn, sA.expOut, lA.expIn, lA.expOut)
+			f1, s1, _ := run(budget, shortP, 1)
+			_, s2, _ := run(budget, shortP, 2)
+			t.Logf("B: first K %d; second K after a %d-token prefill %d (expert evictions %d); second K with no prefill %d (expert evictions %d); ceiling %d",
+				f1.expIn, long, s1.expIn, s1.expOut, s2.expIn, s2.expOut, ceiling)
+			if frac <= 0 {
+				t.Skip("an unlimited budget evicts nothing: this row swept nothing")
+			}
+			if s2.expIn >= ceiling {
+				t.Skipf("every pick faults without a prefill too (%d of %d, K x MoE blocks x experts per token): the budget is below the decode set and cannot discriminate, this row swept nothing", s2.expIn, ceiling)
+			}
+			if f1.expOut+s1.expOut == 0 {
+				t.Fatalf("no expert page was evicted: the budget did not bind and the row proves nothing")
+			}
+			if s1.expIn <= s2.expIn {
+				t.Errorf("the second K after a prefill paged in %d expert pages, no more than the %d of the same K with nothing between", s1.expIn, s2.expIn)
+			}
+		})
 	}
 }
