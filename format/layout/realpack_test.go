@@ -163,13 +163,12 @@ func checkPack(t *testing.T, q layout.Quant, g quant.Type, name string, w []byte
 			}
 			for l := 0; l < sub; l++ {
 				var qv int32
-				byteIdx, hiNib := l, false
-				if bits == 2 {
+				byteIdx, hiNib, field := l, false, uint(0)
+				switch bits {
+				case 2:
 					// Four 2-bit fields a byte, a quarter sub-block apart.
-					word := qs[(si*words+l%(sub/4)/4)*nrows+r]
-					qv = int32(word >> uint(8*(l%(sub/4)%4)+2*(l/(sub/4))) & 3)
-				}
-				if bits == 4 {
+					byteIdx, field = l%(sub/4), uint(2*(l/(sub/4)))
+				case 4:
 					if l >= sub/2 {
 						byteIdx, hiNib = l-sub/2, true
 					}
@@ -178,6 +177,7 @@ func checkPack(t *testing.T, q layout.Quant, g quant.Type, name string, w []byte
 				bv := byte(word >> uint(8*(byteIdx%4)))
 				switch bits {
 				case 2:
+					qv = int32(bv >> field & 3)
 				case 4:
 					if hiNib {
 						qv = int32(bv >> 4)
