@@ -164,29 +164,40 @@ func digestOn(t *testing.T, path string, g *gpu.GPU) ([]uint64, []string) {
 }
 
 // describedDigests is digestOn for a card the hardware table describes,
-// every part of the model composed for it at a decode step and a prompt's.
-// A composition the card refuses is a hash of why.
+// every part of the model composed for it at a decode step and a prompt's:
+// a hash of each code's name, passes and lowered kernel, and of why a
+// composition was refused.
 func describedDigests(t *testing.T, path string, d composer.Device) ([]uint64, []string) {
 	m, err := model.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	r := composer.Default()
-	var refused []string
+	ds := map[composer.Key]uint64{}
 	for _, s := range []composer.Step{{Rows: 1, Page: 64, Keys: 9}, {Rows: 16, Page: 64, Keys: 16}} {
-		if _, err := r.Compose(m.Composing(), s, func(composer.Part) composer.Device { return d }); err != nil {
-			refused = append(refused, err.Error())
-		}
-	}
-	ds, err := r.Digests()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i, why := range refused {
+		plan, err := composer.Default().Compose(m.Composing(), s, func(composer.Part) composer.Device { return d })
 		h := fnv.New64a()
-		h.Write([]byte(why))
-		ds[composer.Key(i)] = h.Sum64()
+		if err != nil {
+			fmt.Fprintf(h, "refused: %v", err)
+			ds[composer.Key(len(ds))] = h.Sum64()
+		}
+		if plan == nil {
+			continue
+		}
+		for _, pp := range plan.Parts {
+			for _, c := range pp.Codes {
+				h := fnv.New64a()
+				fmt.Fprintf(h, "%d %s %q %d %d", s.Rows, c.Name, c.Passes, c.Groups, len(c.CPU))
+				if c.GPU != nil {
+					k, err := composer.KernelKey(c.GPU)
+					if err != nil {
+						t.Fatal(err)
+					}
+					fmt.Fprintf(h, " %x", k)
+				}
+				ds[composer.Key(len(ds))] = h.Sum64()
+			}
+		}
 	}
 	if len(ds) == 0 {
 		t.Fatal("the composer formed nothing for the model")
