@@ -123,10 +123,12 @@ type partForm struct {
 	// graph.RoutedInputs' order), and reads the split's input after it
 	// alone (graph.SplitAdd), first at the first of shareAt a call
 	// launches: the codes between split and it read neither, and a split
-	// step launches them before the host runs its share (splitIn).
+	// step launches them before the host runs its share (splitIn), up to
+	// aheadTo at a call's rows (aheadEnd).
 	splits    bool
 	hin, hinW []int
 	shareAt   []int
+	aheadTo   []int
 	// A form gathering row tables' rows runs in two halves too
 	// (cutRun): its codes before rowSplit, up to the hash, then the
 	// gathers, each table's rows those of rowSels; at the first of
@@ -653,7 +655,7 @@ func (g *devTier) compilePart(sl *composedPart, codes []composer.Code, rows int)
 			return nil, err
 		}
 	}
-	f.share(sl.paged != nil)
+	f.share(sl.paged != nil, rows)
 	return f, nil
 }
 
@@ -720,8 +722,10 @@ func (f *partForm) passSweeps() error {
 // selection and page table, which the host reads and writes between its
 // halves, keep buffers of their own. A binding that neither reads nor
 // writes a buffer, a parameter its code never touches, is no use of it.
-// Callers form f outside any step.
-func (f *partForm) share(paged bool) {
+// A buffer a split's codes launched ahead of the host read from before
+// its cut is live across them (aheadEnd): a step the host hands back runs
+// them again over it. Callers form f outside any step.
+func (f *partForm) share(paged bool, rows int) {
 	n := len(f.own)
 	first, last := make([]int, n), make([]int, n)
 	fresh := make([]bool, n)
@@ -747,6 +751,17 @@ func (f *partForm) share(paged bool) {
 		for _, sw := range f.sweeps {
 			if first[i] >= 0 && first[i] < sw.lo && last[i] >= sw.lo {
 				last[i] = max(last[i], sw.hi-1)
+			}
+		}
+	}
+	f.aheadTo = f.aheadTo[:0]
+	for at := 0; f.splits && at <= max(rows, 1); at++ {
+		cut := f.cutAt(f.splitAt, at)
+		end := f.aheadEnd(cut, at, first, fresh)
+		f.aheadTo = append(f.aheadTo, end)
+		for i := range last {
+			if cut >= 0 && first[i] >= 0 && first[i] < cut && last[i] >= cut {
+				last[i] = max(last[i], end-1)
 			}
 		}
 	}
@@ -1010,6 +1025,33 @@ func (f *partForm) cutAt(cuts []int, at int) int {
 	for _, ci := range cuts {
 		if f.codes[ci].geom.RunsAtSome(at) {
 			return ci
+		}
+	}
+	return -1
+}
+
+// aheadEnd is one past the last code a call of at rows launches past its
+// split's cut before the host runs its share, -1 for none: those before
+// the first that reads the share, and short of one writing an input, an
+// output or an own buffer a code before the cut bound or that its first
+// binding reads. A step whose host made another selection runs its codes
+// from the cut again, the ones launched ahead among them, so what those
+// write must be what they write again, over what the cut's codes read.
+func (f *partForm) aheadEnd(cut, at int, first []int, fresh []bool) int {
+	if cut < 0 {
+		return -1
+	}
+	for ci := cut; ci < len(f.codes); ci++ {
+		if !f.codes[ci].geom.RunsAtSome(at) {
+			continue
+		}
+		if slices.Contains(f.shareAt, ci) {
+			return ci
+		}
+		for _, a := range f.args[ci] {
+			if a.writes && (a.kind != partOwn || first[a.i] < cut || !fresh[a.i]) {
+				return ci
+			}
 		}
 	}
 	return -1
@@ -1760,7 +1802,7 @@ type servedPart struct {
 }
 
 // aheadRun is a call's codes [lo, hi) past a split's cut that read neither
-// the host's share nor its sum (partForm.shareAt), launched while the host
+// the host's share nor its sum (partForm.aheadTo), launched while the host
 // runs the misses; ran is where the call goes on from once they were, and m
 // what they launched. It holds no pointer: the launcher and the buffers
 // reach splitIn as arguments of their own, kept off the heap.
@@ -2121,7 +2163,10 @@ func (sv *servedPart) cutRun(g *devTier, lc *launcher, s backend.Session, bs *bl
 	copy(sv.in[:sv.n], in)
 	copy(sv.out[:sv.m], out)
 	at := max(sv.rows, sv.form)
-	c := formCuts{l: l, uses: uses, share: f.cutAt(f.shareAt, at)}
+	c := formCuts{l: l, uses: uses, ahead: -1}
+	if at < len(f.aheadTo) {
+		c.ahead = f.aheadTo[at]
+	}
 	c.of(f.cutAt(f.rowSplitAt, at), f.cutAt(f.splitAt, at))
 	if len(f.sweeps) > 0 {
 		return sv.streamRun(g, lc, s, inst, kind, bs, l.kvSrc, l.kvMore, in, out, &c)
@@ -2147,9 +2192,9 @@ type formCuts struct {
 	at          [2]int
 	n, next     int
 	rows, split int
-	// share is the first code the call launches reading the split's input,
-	// -1 for none.
-	share int
+	// ahead is one past the last code the call launches past the split's
+	// cut before the host runs its share (partForm.aheadTo), -1 for none.
+	ahead int
 	l     *layer
 	uses  []uint32
 }
@@ -2199,8 +2244,8 @@ func (sv *servedPart) launchCut(g *devTier, lc *launcher, s backend.Session, bs 
 		}
 		if cut == c.split {
 			sv.ahead = aheadRun{lo: cut, hi: cut, ran: cut}
-			if c.share > cut {
-				sv.ahead.hi = min(c.share, hi)
+			if c.ahead > cut {
+				sv.ahead.hi = min(c.ahead, hi)
 				if p := c.pending(); p >= 0 && p < sv.ahead.hi {
 					sv.ahead.hi = p
 				}
