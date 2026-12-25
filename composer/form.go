@@ -86,6 +86,8 @@ func (r *Registry) Form(req Request) (Key, []Code, error) {
 		r.here.Add(1)
 	}
 	defer close(f.done)
+	c.enter()
+	defer c.leave()
 	f.codes, f.err = r.form(req)
 	return key, f.codes, f.err
 }

@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unsafe"
 
 	"github.com/jitllm/jitllm/composer/x86"
 )
@@ -224,22 +226,51 @@ func walkKernelRun(run []KernelPass, ks []*Kernel, d Device, c *formCache) (out 
 		return ks, 0, nil
 	}
 	rs := make([]walked, len(ks))
-	walk := func(i int) { rs[i] = walkKernel(run, ks[i], d) }
+	var memo *walkMemo
+	var runWords keyWords
+	if c != nil {
+		memo = c.memo.Load()
+	}
+	if memo != nil && (runWords.walk(reflect.ValueOf(&run).Elem()) != nil || runWords.walk(reflect.ValueOf(d)) != nil) {
+		memo = nil
+	}
+	walk := func(i int, w []uint64) []uint64 {
+		if memo == nil {
+			rs[i] = walkKernel(run, ks[i], d)
+			return w
+		}
+		w = memo.plan.put(append(w[:0], runWords...), unsafe.Pointer(ks[i]))
+		e, mine := memo.claim(w)
+		switch {
+		case e == nil:
+			rs[i] = walkKernel(run, ks[i], d)
+		case mine:
+			rs[i] = walkKernel(run, ks[i], d)
+			e.keep(ks[i], rs[i])
+			c.walks.Add(1)
+		default:
+			rs[i] = e.replay(ks[i], len(run))
+			c.replays.Add(1)
+		}
+		return w
+	}
 	if len(ks) < 2 || ks[0].serial {
+		var w []uint64
 		for i := range ks {
-			walk(i)
+			w = walk(i, w)
 		}
 	} else {
 		var next atomic.Int64
 		var wg sync.WaitGroup
 		for range min(runtime.GOMAXPROCS(0), len(ks)) {
 			wg.Go(func() {
+				var w []uint64
 				for {
 					i := int(next.Add(1)) - 1
 					if i >= len(ks) {
 						return
 					}
-					walk(i)
+					w = walk(i, w)
 				}
 			})
 		}

@@ -58,6 +58,18 @@ func (c *Forms) PassTimes() map[string]time.Duration {
 	return reg.PassTimes()
 }
 
+// Replays is the kernels c's runs of passes took from another walk, and
+// those they walked (composer.Registry.Replays).
+func (c *Forms) Replays() (replays, walks int64) {
+	c.mu.Lock()
+	reg := c.reg
+	c.mu.Unlock()
+	if reg == nil {
+		return 0, 0
+	}
+	return reg.Replays()
+}
+
 // Digests is every form asked of c by its composer Key, as a hash of its
 // codes (composer.Registry.Digests).
 func (c *Forms) Digests() (map[composer.Key]uint64, error) {

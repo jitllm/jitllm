@@ -38,6 +38,45 @@ type formCache struct {
 	// fanned is the passes that walked their kernels side by side
 	// (eachKernelPar).
 	fanned atomic.Int64
+	// flight is the formations under way, under mu, and memo the walks
+	// they share while any is (walkMemo): made by the first, dropped with
+	// the last, so the memo holds one burst's kernels and no more.
+	flight int
+	memo   atomic.Pointer[walkMemo]
+	// replays is the kernels a run of passes took from the memo, walks
+	// those it walked.
+	replays, walks atomic.Int64
+}
+
+// enter is a formation starting: the burst's memo made if it is the first.
+func (c *formCache) enter() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.flight++
+	if c.flight == 1 {
+		if m, err := newWalkMemo(); err == nil {
+			c.memo.Store(m)
+		}
+	}
+}
+
+// leave is a formation done: the memo dropped if it was the last.
+func (c *formCache) leave() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.flight--
+	if c.flight == 0 {
+		c.memo.Store(nil)
+	}
+}
+
+// Replays is the kernels the registry's runs of passes took from the
+// kernels another walk made, and walks those they walked.
+func (r *Registry) Replays() (replays, walks int64) {
+	if r.cache == nil {
+		return 0, 0
+	}
+	return r.cache.replays.Load(), r.cache.walks.Load()
 }
 
 // ranCount is the count a pass walking its kernels side by side adds to; nil
