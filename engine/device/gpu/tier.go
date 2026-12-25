@@ -814,9 +814,9 @@ type Stats struct {
 	MissUploads, MissHosted, MissUnoffered [2]int
 	// MissUpBytes and MissUpSecs are the missed expert pages the fills
 	// brought to the card and the time they took, MissHostBytes and
-	// MissHostSecs those the host ran of split steps: the rates the cost
-	// is measured at (missUploads).
-	MissUpBytes, MissUpSecs, MissHostBytes, MissHostSecs float64
+	// MissHostSecs those the host ran of split steps, by phase as
+	// MissUploads: the rates the cost is measured at (missUploads).
+	MissUpBytes, MissUpSecs, MissHostBytes, MissHostSecs [2]float64
 	// MissArmSecs, MissArmPages and MissArmSteps are, for uploads (0) and
 	// the host (1), the wall a one-row step took from its selection read to
 	// its page table written, the pages it missed and the steps.
@@ -1356,10 +1356,12 @@ func (s *Stats) add(o Stats) {
 	s.SplitMisses += o.SplitMisses
 	s.SplitFills += o.SplitFills
 	s.SplitAhead += o.SplitAhead
-	s.MissUpBytes += o.MissUpBytes
-	s.MissUpSecs += o.MissUpSecs
-	s.MissHostBytes += o.MissHostBytes
-	s.MissHostSecs += o.MissHostSecs
+	for ph := range s.MissUpBytes {
+		s.MissUpBytes[ph] += o.MissUpBytes[ph]
+		s.MissUpSecs[ph] += o.MissUpSecs[ph]
+		s.MissHostBytes[ph] += o.MissHostBytes[ph]
+		s.MissHostSecs[ph] += o.MissHostSecs[ph]
+	}
 	for a := range s.MissArmSecs {
 		s.MissArmSecs[a] += o.MissArmSecs[a]
 		s.MissArmPages[a] += o.MissArmPages[a]

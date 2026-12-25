@@ -229,15 +229,16 @@ func spaceLayout(sh [3][3]int) (off [3][3]int, size int) {
 	return off, size
 }
 
-// MissRates is the rates the steps measured their missed expert pages at,
-// in bytes a second: brought to the card by its fills, and run by the
-// host of split steps; 0 for one nothing measured.
-func (s Stats) MissRates() (upload, host float64) {
-	if s.MissUpSecs > 0 {
-		upload = s.MissUpBytes / s.MissUpSecs
+// MissRates is the rates the steps of phase ph (0 one-row, 1 several
+// rows) measured their missed expert pages at, in bytes a second: brought
+// to the card by its fills, and run by the host of split steps; 0 for one
+// nothing measured.
+func (s Stats) MissRates(ph int) (upload, host float64) {
+	if s.MissUpSecs[ph] > 0 {
+		upload = s.MissUpBytes[ph] / s.MissUpSecs[ph]
 	}
-	if s.MissHostSecs > 0 {
-		host = s.MissHostBytes / s.MissHostSecs
+	if s.MissHostSecs[ph] > 0 {
+		host = s.MissHostBytes[ph] / s.MissHostSecs[ph]
 	}
 	return upload, host
 }
@@ -256,8 +257,11 @@ func (sp *expSpace) freeFor(n int) bool {
 // the host: union pages at the upload rate cost no more than rows pages at
 // the host's. A prompt chunk's upload serves every row and a decode token's
 // serves one. The rates are WithMissRates' where set, else what the steps
-// measured; a rate nothing measured yet is tried first, the upload's before
-// the host's. WithMissFrom replaces them for a decode step: it runs on the
+// of its phase measured, a decode token's apart from a prompt chunk's: a
+// prompt's host share runs over its rows at a rate of its own, and priced
+// by it a decode token whose host ran faster uploads, never to run on the
+// host again and be measured there. A rate nothing measured yet is tried
+// first, the upload's before the host's. WithMissFrom replaces them for a decode step: it runs on the
 // host from that many pages missed, and uploads fewer.
 //
 // With the rates measured rather than stated, a miss the space has free
@@ -278,7 +282,11 @@ func (g *devTier) missUploads(sp *expSpace, union, rows int, oneRow bool) bool {
 		g.missTurn++
 		return g.missTurn%2 == 0
 	}
-	up, host := g.Stats.MissRates()
+	ph := 0
+	if !oneRow {
+		ph = 1
+	}
+	up, host := g.Stats.MissRates(ph)
 	if r := g.kb.missRates[0]; r > 0 {
 		up = r
 	}

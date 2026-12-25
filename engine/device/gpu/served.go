@@ -2317,8 +2317,9 @@ func (sv *servedPart) pagesIn(g *devTier, s backend.Session, bs *blockScratch, i
 	case g.kb.pageFault != PageFaultStale:
 		err = st.fill(g, s, l, nExpert)
 		if n := len(st.items); err == nil && n > 0 {
-			g.MissUpBytes += float64(n * st.pageBytes())
-			g.MissUpSecs += time.Since(tf).Seconds()
+			ph := sv.phase()
+			g.MissUpBytes[ph] += float64(n * st.pageBytes())
+			g.MissUpSecs[ph] += time.Since(tf).Seconds()
 		}
 	case st.cached():
 		st.items = st.items[:0]
@@ -2376,10 +2377,7 @@ func (sv *servedPart) byCost(g *devTier, s backend.Session, bs *blockScratch, in
 		}
 		return false, nil
 	}
-	ph := 0
-	if sv.rows > 1 {
-		ph = 1
-	}
+	ph := sv.phase()
 	if g.kb.missAdmit && offered && sv.rows <= 1 && g.kb.missRates == [2]float64{} && !g.kb.missAlternate {
 		return sv.admitSplit(g, s, bs, inst, l, out, ph, lc, cin, cout)
 	}
@@ -2403,6 +2401,15 @@ func (sv *servedPart) byCost(g *devTier, s backend.Session, bs *blockScratch, in
 	return split, err
 }
 
+// phase is the call's phase as the miss counters and rates keep it: 0 a
+// one-row call, 1 one of several rows.
+func (sv *servedPart) phase() int {
+	if sv.rows > 1 {
+		return 1
+	}
+	return 0
+}
+
 // admitSplit is byCost's step where nothing pins the choice: the missed
 // pages worth a slot (streamBank.admits) are uploaded, and the host runs the
 // rest where they are, so the space keeps the experts that serve many steps
@@ -2422,8 +2429,8 @@ func (sv *servedPart) admitSplit(g *devTier, s backend.Session, bs *blockScratch
 	st.filled = len(st.items)
 	if st.filled > 0 {
 		g.MissUploads[ph]++
-		g.MissUpBytes += float64(st.filled * st.pageBytes())
-		g.MissUpSecs += time.Since(tf).Seconds()
+		g.MissUpBytes[ph] += float64(st.filled * st.pageBytes())
+		g.MissUpSecs[ph] += time.Since(tf).Seconds()
 		g.StreamFills++
 	}
 	left, _ := st.missed()
@@ -2563,8 +2570,9 @@ func (sv *servedPart) splitIn(g *devTier, s backend.Session, bs *blockScratch, i
 			ah.ran = ah.hi
 			g.SplitAhead++
 		}
-		g.MissHostBytes += float64((rows*k - hits) * st.pageBytes())
-		g.MissHostSecs += time.Since(th).Seconds()
+		ph := sv.phase()
+		g.MissHostBytes[ph] += float64((rows*k - hits) * st.pageBytes())
+		g.MissHostSecs[ph] += time.Since(th).Seconds()
 		sk := w - k
 		for r := range rows {
 			if out.Ran[r] {

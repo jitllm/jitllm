@@ -221,7 +221,7 @@ func TestComposedExpertPagesServe(t *testing.T) {
 							}
 							worst = max(worst, e)
 						}
-						up, host := st.MissRates()
+						up, host := st.MissRates(0)
 						t.Logf("%d fills, %d steps split (%d experts on the host), measured upload %.3g B/s, host %.3g B/s: worst NMSE %.3e against the whole banks",
 							st.StreamFills, st.SplitSteps, st.SplitMisses, up, host, worst)
 						if worst > cardBand {
