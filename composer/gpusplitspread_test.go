@@ -162,7 +162,12 @@ func TestSplitSpreadHoldsTheSum(t *testing.T) {
 		rows []int
 		K    int
 	}
+	// "one workgroup" ships a single workgroup, under a quarter of any card
+	// stating units: an Apple M4's 10 hold every other shape's launch wide,
+	// so without it the gate selected no spread on a card that states its
+	// units and compared the shipped launch with itself.
 	shapes := []shape{
+		{"one workgroup", []int{8}, 4096},
 		{"hc down", []int{256}, 8192},
 		{"few rows", []int{64}, 4096},
 		{"ragged rows", []int{40}, 4096},
