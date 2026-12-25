@@ -78,12 +78,13 @@ correctness gates -- a gate that never runs a model does not cover it
 - **Every row reports TTFT AND tok/s, both, always** (stated by the user). Time
   to first token is prefill's number and tok/s is decode's; each alone hides the
   other, and a change that buys decode by spending prefill reads as a win on a
-  row carrying only tok/s. **A count is evidence about a mechanism, not a cost**:
-  page-ins, bytes moved, evictions, hit rates and NMSE say what happened, never
-  what it cost, so a finding stated in them is unfinished until it is converted
-  to TTFT and tok/s or says in those words that the time is unmeasured and still
-  owed. A change that alters no behaviour has no row to give and answers
-  "unchanged by construction" (RULE 6) rather than inventing one.
+  row carrying only tok/s. **A count is evidence about a mechanism, not a
+  cost**: page-ins, bytes moved, evictions, hit rates and NMSE say what
+  happened, never what it cost, so a finding stated in them is unfinished
+  until it is converted to TTFT and tok/s, or says in those words that the
+  time is unmeasured and still owed. A change that alters no behaviour has no
+  row to give and answers "unchanged by construction" (RULE 6) rather than
+  inventing one.
 - **Report bytes/token and effective GB/s as a fraction of a wall measured in
   the same process** beside them. "85 tok/s = 45.3 GB/s = 81% of the 55.7 GB/s
   wall" is checkable with a calculator; "85 tok/s" is not. Above the roofline is
