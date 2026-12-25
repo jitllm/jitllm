@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/jitllm/jitllm/internal/testdevices"
@@ -47,9 +48,14 @@ func TestEnumerationDoesNotInitialiseHIPBesideADiscreteCard(t *testing.T) {
 // TestNamedHIPOpenIsNeverSkipped is the other half: a caller who names HIP
 // gets it, or the reason it is absent, whatever else is open.
 func TestNamedHIPOpenIsNeverSkipped(t *testing.T) {
+	testdevices.SkipSelected(t, "it names hip:0, which the selection does not hold")
 	ctr := &Counters{}
-	_, err := OpenHIPWith(0, Opts{HIP: HIPConfig{Path: t.TempDir()}, Counters: ctr, Admit: testdevices.Admit()})
+	path := t.TempDir()
+	_, err := OpenHIPWith(0, Opts{HIP: HIPConfig{Path: path}, Counters: ctr, Admit: testdevices.Admit()})
 	if err == nil {
 		t.Fatal("a ROCm that is not there opened a device")
+	}
+	if !strings.Contains(err.Error(), "hip:0 requested but ROCm was not found (searched "+path) {
+		t.Fatalf("err = %v, want the reason HIP is absent", err)
 	}
 }
