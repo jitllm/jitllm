@@ -1676,6 +1676,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 		}
 		g.mu.Lock()
 		defer g.mu.Unlock()
+		g.lockFault("form")
 		promptW, stepW := g.promptW, g.stepW
 		g.prewarmComposedTables()
 		// A block whose composed part, or prompt part at the narrowest
@@ -6226,6 +6227,7 @@ func (g *devTier) capped(p *nn.LayerPlan) nn.LayerPlan {
 func (g *devTier) ensureKVCap(sid uint64, pos int) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.lockFault("kv")
 	// A session attached to blocks it did not place asked nothing here.
 	want, ok := g.askedBy[sid]
 	if !ok {

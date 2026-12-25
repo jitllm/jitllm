@@ -180,22 +180,35 @@ func (g *devTier) sizeFrames(f *jlm.File) {
 	if f == nil {
 		return
 	}
-	g.mu.Lock()
-	need := g.streamedBanks(f)
-	g.mu.Unlock()
-	g.framesMu.Lock()
-	fr := g.frames.by[f]
+	fr, keep, b := g.frameBudget(f, g.banksStreamed(f))
 	if fr == nil {
-		g.framesMu.Unlock()
 		return
+	}
+	fr.KeepExperts(keep)
+	fr.SetBudget(b)
+}
+
+// banksStreamed is streamedBanks for a caller not holding g.mu.
+func (g *devTier) banksStreamed(f *jlm.File) uint64 {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.streamedBanks(f)
+}
+
+// frameBudget is sizeFrames' budget b for f's frames fr, nil when the card
+// has none, with need bytes of banks streamed: keep says the frames keep
+// their experts.
+func (g *devTier) frameBudget(f *jlm.File, need uint64) (fr *jlm.Frames, keep bool, b uint64) {
+	g.framesMu.Lock()
+	defer g.framesMu.Unlock()
+	g.lockFault("frames")
+	fr = g.frames.by[f]
+	if fr == nil {
+		return nil, false, 0
 	}
 	if src := fr.Source(); src != nil && src.CacheView() != src && need == 0 {
 		g.frames.held[f], g.frames.whole[f] = 0, false
-		b := g.frames.stage[f]
-		g.framesMu.Unlock()
-		fr.KeepExperts(false)
-		fr.SetBudget(b)
-		return
+		return fr, false, g.frames.stage[f]
 	}
 	// A bank no block streams now keeps its frames while the cap allows: the
 	// next instance to stream it would read it from the disk again.
@@ -206,10 +219,7 @@ func (g *devTier) sizeFrames(f *jlm.File) {
 	g.frames.held[f] = held
 	whole := held >= need
 	g.frames.whole[f] = whole
-	b := g.frames.stage[f] + held
-	g.framesMu.Unlock()
-	fr.KeepExperts(whole && need > 0)
-	fr.SetBudget(b)
+	return fr, whole && need > 0, g.frames.stage[f] + held
 }
 
 // warmStreams reads every expert of every block this card streams into its

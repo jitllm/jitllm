@@ -839,6 +839,8 @@ func (s *gpuSession) RowsChunk() int {
 }
 
 func (s *gpuSession) LayersPhase(lo, hi, pos, n, keys, phase int, x []float32, cs nn.RopeTables) bool {
-	defer s.leave(s.inputsTo(s.step()))
+	ds := s.step()
+	defer s.leave(ds)
+	s.inputsTo(ds)
 	return s.g.layersPhase(s.sid, lo, hi, pos, n, keys, phase, x, cs)
 }

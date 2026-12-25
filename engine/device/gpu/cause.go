@@ -33,6 +33,14 @@ func (g *devTier) fail(why string) {
 	g.failSess().setOwn(why)
 }
 
+// exclFor records session sid's call as the one holding the device
+// exclusively.
+func (g *devTier) exclFor(sid uint64) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.exclSess.Store(g.sessOf(sid))
+}
+
 // refuse is fail for a caller not holding g.mu.
 func (g *devTier) refuse(why string) {
 	g.mu.Lock()

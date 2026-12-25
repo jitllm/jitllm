@@ -106,7 +106,25 @@ func (s *GPU) borrow(d *devTier, ord int) *devTier {
 // offer. On success the caller holds g.ownMu until it calls the returned func,
 // so a second model cannot find the tier free while this offer is placing.
 func (g *GPU) admit(model uint64, what string) (func(), bool) {
+	if other, ok := g.takeTier(model); !ok {
+		g.refuse(fmt.Sprintf("this tier holds model %d's blocks, and a tier serves one model: "+
+			"model %d's %s stays on the CPU until model %d releases them (its Close)",
+			other, model, what, other))
+		return nil, false
+	}
+	return g.ownMu.Unlock, true
+}
+
+// takeTier takes g.ownMu for model and keeps it when the tier is model's to
+// place on; otherwise it lets it go and names the model holding the tier.
+func (g *GPU) takeTier(model uint64) (other uint64, ok bool) {
 	g.ownMu.Lock()
+	defer func() {
+		if !ok {
+			g.ownMu.Unlock()
+		}
+	}()
+	g.lockFault("admit")
 	if g.held && g.model != model && g.holdsOf[g.model] == 0 {
 		g.releaseHeld(nil)
 		for _, d := range g.devs {
@@ -114,15 +132,10 @@ func (g *GPU) admit(model uint64, what string) (func(), bool) {
 		}
 	}
 	if g.held && g.model != model && g.holds() {
-		other := g.model
-		g.ownMu.Unlock()
-		g.refuse(fmt.Sprintf("this tier holds model %d's blocks, and a tier serves one model: "+
-			"model %d's %s stays on the CPU until model %d releases them (its Close)",
-			other, model, what, other))
-		return nil, false
+		return g.model, false
 	}
 	g.model, g.held = model, true
-	return g.ownMu.Unlock, true
+	return 0, true
 }
 
 // foreign reports that another model holds the tier, without taking it: for a
