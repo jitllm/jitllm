@@ -311,45 +311,80 @@ func batchSeamMovesWith(t *testing.T, p string, bound float64, relocate bool, mo
 				}
 			}
 			if paged {
-				// The steps before the first move, under the strict squeeze:
-				// what the attach under the probe's bytes less the walks
-				// holds, at its floor. The probe's bytes count the walks'
+				// The squeeze is the first of the strict squeeze, the floor and
+				// what the floor's attach holds at its floor under which the
+				// attach places every block and the rows relocate one by the
+				// first move. An attach that places them all is attached again
+				// at what it holds at its floor, where that is less and still
+				// places them all (tighten): the probe's bytes count the walks'
 				// driver rounding too, which a card that forms no walk leaves
-				// free: AltUp's attach held 5 MiB under that squeeze, and the
-				// rows' first page fit in it.
+				// free (AltUp's attach held 5 MiB under the strict squeeze, and
+				// the rows' first page fit in it). On Vulkan, synth-hunyuan's
+				// strict squeeze placed 2 of its 3 blocks, and the floor left
+				// room the rows did not outgrow by the first move.
+				tighten := func() bool {
+					s := g.Stats()
+					held := g.Bytes() - s.KVFreeBytes + s.Slack + 64<<10
+					if st.devCount() != c.NLayer || held >= squeezed {
+						return false
+					}
+					st.Close()
+					g.Close()
+					loose := squeezed
+					squeezed = held
+					attach(squeezed)
+					if st.devCount() == c.NLayer {
+						return true
+					}
+					st.Close()
+					g.Close()
+					squeezed = loose
+					attach(squeezed)
+					return false
+				}
+				// The steps before the first move, under the attach made.
+				relocates := func() bool {
+					placed := st.devCount()
+					for step := range first {
+						switch step {
+						case 3:
+							st.Retire(1)
+						case 6:
+							st.Retire(2)
+						}
+						toks := make([]int32, rows)
+						for r := range toks {
+							toks[r] = stream[r][st.SeqPos(r)]
+						}
+						if _, err := st.ForwardBatch(toks); err != nil {
+							t.Fatalf("step %d under a squeeze of %d bytes: %v", step, squeezed, err)
+						}
+					}
+					relocated, kept := st.Relocations(), st.devCount()
+					st.Close()
+					g.Close()
+					if relocated == 0 || kept == 0 || placed < c.NLayer {
+						t.Logf("%d of %d placed at attach, %d block(s) relocated and %d placed by the first move under a "+
+							"squeeze of %d bytes (%q): the seats' floor stays, %d",
+							placed, c.NLayer, relocated, kept, squeezed, g.Err(), floorKept)
+						return false
+					}
+					return true
+				}
 				attach(squeezed)
-				if s := g.Stats(); st.devCount() == c.NLayer {
-					if held := g.Bytes() - s.KVFreeBytes + s.Slack + 64<<10; held < squeezed {
-						st.Close()
-						g.Close()
-						squeezed = held
-						attach(squeezed)
-					}
-				}
-				placed := st.devCount()
-				for step := range first {
-					switch step {
-					case 3:
-						st.Retire(1)
-					case 6:
-						st.Retire(2)
-					}
-					toks := make([]int32, rows)
-					for r := range toks {
-						toks[r] = stream[r][st.SeqPos(r)]
-					}
-					if _, err := st.ForwardBatch(toks); err != nil {
-						t.Fatalf("step %d under a squeeze of %d bytes: %v", step, squeezed, err)
-					}
-				}
-				relocated, kept := st.Relocations(), st.devCount()
-				st.Close()
-				g.Close()
-				if relocated == 0 || kept == 0 || placed < c.NLayer {
-					t.Logf("%d of %d placed at attach, %d block(s) relocated and %d placed by the first move under a "+
-						"squeeze of %d bytes (%q): the seats' floor stays, %d",
-						placed, c.NLayer, relocated, kept, squeezed, g.Err(), floorKept)
+				tighten()
+				if !relocates() {
 					squeezed = floorKept
+					attach(squeezed)
+					if !relocates() {
+						attach(squeezed)
+						if !tighten() {
+							st.Close()
+							g.Close()
+						} else if !relocates() {
+							squeezed = floorKept
+						}
+					}
 				}
 			}
 			attach(squeezed)
