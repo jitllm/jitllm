@@ -112,6 +112,9 @@ func (s *Instance) composeSplits(lo, hi int) {
 		}
 		spec := s.specOf(li, part)
 		spec.Cut = cut
+		if missed {
+			spec.Rows = k
+		}
 		if spec.Why != nn.DeclineServes || !sp.PrepSplit(li, &nn.LayerPlan{Spec: &spec}) {
 			continue
 		}
@@ -121,7 +124,7 @@ func (s *Instance) composeSplits(lo, hi int) {
 		n := part.Values[part.Out[0]].Width
 		if missed {
 			n = k * unit
-			s.splitRow = grow32(s.splitRow, cut)
+			s.splitRow = grow32(s.splitRow, k*cut)
 		}
 		s.splits[li] = splitBlock{in: w + k, sum: n, k: k, plan: s.m.RolesPlan(li, boundRoles(part)), missed: missed, w: w, cut: cut, unit: unit}
 		if len(s.split.Picks) < k {
@@ -204,22 +207,49 @@ func (h *splitRest) SplitRest(li int, out *nn.SplitOut) (bool, error) {
 	return true, nil
 }
 
-// runMissed runs the picks of row i the card left to the host, one form a
-// pick, each writing its output to the pick's place in the row's sum; it
-// reports whether they all ran.
+// runMissed runs the picks of row i the card left to the host: in one call
+// of their form of several rows, a row a pick, each output then moved to
+// its pick's place in the row's sum; else one form a pick, each writing
+// there. It reports whether they all ran.
 func (s *Instance) runMissed(sr nn.SplitRunner, li int, b splitBlock, out *nn.SplitOut, i int) bool {
 	card := out.Row[i*b.in : (i+1)*b.in]
-	row := s.splitRow[:b.cut]
-	copy(row, card[:b.w])
 	sum := out.Sum[i*b.sum : (i+1)*b.sum]
+	m := 0
 	for j := range b.k {
 		if card[b.w+j] == 0 {
 			continue
 		}
+		row := s.splitRow[m*b.cut : (m+1)*b.cut]
+		copy(row, card[:b.w])
 		row[b.w] = math.Float32frombits(out.Sel[i*b.k+j])
-		if _, ran := sr.RunSplit(li, s.pos, sum[j*b.unit:(j+1)*b.unit], row, nil, nil); !ran {
+		m++
+	}
+	if m == 0 {
+		return true
+	}
+	if sr.RunSplitRows(li, s.pos, m, sum[:m*b.unit], s.splitRow[:m*b.cut]) {
+		s.missedCalls++
+		r := m - 1
+		for j := b.k - 1; j >= 0 && r >= 0; j-- {
+			if card[b.w+j] == 0 {
+				continue
+			}
+			if j != r {
+				copy(sum[j*b.unit:(j+1)*b.unit], sum[r*b.unit:(r+1)*b.unit])
+			}
+			r--
+		}
+		s.missedRuns += m
+		return true
+	}
+	for j, r := 0, 0; j < b.k; j++ {
+		if card[b.w+j] == 0 {
+			continue
+		}
+		if _, ran := sr.RunSplit(li, s.pos, sum[j*b.unit:(j+1)*b.unit], s.splitRow[r*b.cut:(r+1)*b.cut], nil, nil); !ran {
 			return false
 		}
+		r++
 		s.missedRuns++
 	}
 	return true

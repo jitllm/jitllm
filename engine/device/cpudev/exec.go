@@ -202,6 +202,9 @@ func (e *Exec) keep(li int, p nn.BlockSpec, cb *Block, errs [2]error) {
 // rowsOf is the rows block p's form of several rows is composed for: the
 // chunk the execution carries, so a form is composed for the width it runs.
 func (e *Exec) rowsOf(p nn.BlockSpec) int {
+	if p.Rows > 0 {
+		return p.Rows
+	}
 	r := e.ChunkRows()
 	if p.Rec && p.Bidir {
 		// A recurrent block attending both ways reads its neighbours across
@@ -417,6 +420,22 @@ func (e *Exec) RunSplit(li int, st *Step, b *Bindings, want, picks []uint32) err
 	err := e.rows.Row(li, cb, &r)
 	e.run.Picks, e.run.Want = nil, nil
 	return err
+}
+
+// RunSplitRows runs block li's routed experts apart (PrepSplit) over in's
+// rows in its form of several rows: in.Cut what each row reads, in.X what
+// it writes. False where that form was not composed.
+func (e *Exec) RunSplitRows(li int, in *Rows, t Tensors, b *Bindings) (bool, error) {
+	if li < 0 || li >= len(e.splits) || e.splits[li] == nil || e.splits[li].Rows == nil {
+		return false, nil
+	}
+	cb := e.splits[li]
+	wt, why := b.Bind(cb.Rows, li, t)
+	if why != nn.DeclineServes {
+		return false, fmt.Errorf("cpudev: block %d's routed experts are not bound: %v", li, why)
+	}
+	in.Weights, in.Graph, in.CutReads = wt, cb.Graph, cb.CutReads
+	return true, e.rows.Rows(li, cb.Rows, in, false)
 }
 
 // ReleaseLayers lets the compositions of blocks [lo, hi) go. A whole

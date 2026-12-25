@@ -101,7 +101,7 @@ func splitRunsWhereItsPagesAre(t *testing.T, path, spec string, missed bool) {
 		t.Fatalf("%d of %d mixture blocks streaming, %d in a space of %d sheets (want %d): the configuration under test was not selected",
 			st.Streaming, mix, st.SpaceBlocks, st.StreamCacheSize, splitSlots(m))
 	}
-	var hits, misses int
+	var hits, misses, hostedSteps int
 	for p, id := range ids {
 		b, made := g.Stats(), s.lease.made
 		l, err := s.Forward(id)
@@ -129,7 +129,7 @@ func splitRunsWhereItsPagesAre(t *testing.T, path, spec string, missed bool) {
 		if ahead := a.SplitAhead - b.SplitAhead; ahead != hosted {
 			t.Fatalf("pos %d: %d of %d steps that left experts to the host ran the card's banks ahead of it", p, ahead, hosted)
 		}
-		hits, misses = hits+dh, misses+dm
+		hits, misses, hostedSteps = hits+dh, misses+dm, hostedSteps+hosted
 		if gid, cid := Greedy(l), Greedy(cpu[p]); gid != cid {
 			t.Fatalf("pos %d: the card's greedy id %d, the CPU's %d", p, gid, cid)
 		}
@@ -140,7 +140,7 @@ func splitRunsWhereItsPagesAre(t *testing.T, path, spec string, missed bool) {
 	if hits == 0 || misses == 0 {
 		t.Fatalf("%d experts ran on the card and %d on the host: the selection never split both ways", hits, misses)
 	}
-	// Each miss of the cold tokens ran as a form of its own, or none did.
+	// Each miss of the cold tokens ran on the host, or none did.
 	if ran := s.missedRuns; missed && ran != misses || !missed && ran != 0 {
 		for li := range m.Cfg.NLayer {
 			if m.Cfg.MoEAt(li) {
@@ -148,7 +148,11 @@ func splitRunsWhereItsPagesAre(t *testing.T, path, spec string, missed bool) {
 				t.Logf("block %d states one pick: %v", li, err)
 			}
 		}
-		t.Fatalf("%d missed picks ran one at a time of the %d left to the host, with missed picks %v", ran, misses, missed)
+		t.Fatalf("%d missed picks ran of the %d left to the host, with missed picks %v", ran, misses, missed)
+	}
+	// A block's missed picks of a step run in one call of several rows.
+	if calls := s.missedCalls; missed && calls != hostedSteps || !missed && calls != 0 {
+		t.Fatalf("%d calls ran the missed picks of %d steps that left experts to the host", calls, hostedSteps)
 	}
 	// Warm: the host reads an expert page the first time a split leaves
 	// it there, a read a later token of the same selections does not make.

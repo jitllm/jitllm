@@ -30,6 +30,10 @@ type Lanes struct {
 	toks []int32
 	// req is the request words the next calls' blocks read (SetRequest).
 	req []uint32
+	// splitPos and splitSpans are a call of missed picks' rows
+	// (RunSplitRows).
+	splitPos   []int
+	splitSpans []uint32
 	// seqBuf, zeros, order, last and oruns are a rows call's scratch: the
 	// rows' sequences, a session's rows' (every one its session's 0), a
 	// linear block's rows in causal order, each sequence's last position,
@@ -341,6 +345,40 @@ func (l *Lanes) RunSplit(li, pos int, sum, row []float32, want, picks []uint32) 
 	return true, true
 }
 
+// RunSplitRows runs n rows of block li's missed picks in one call of their
+// form of several rows (nn.SplitRunner): rows what each reads, sum what
+// each writes.
+func (l *Lanes) RunSplitRows(li, pos, n int, sum, rows []float32) bool {
+	l.why, l.at, l.err = nn.DeclineServes, -1, nil
+	t, err := l.src.Ensure(li)
+	if err != nil {
+		l.err = err
+		return false
+	}
+	if n < 1 || len(sum)%n != 0 || len(rows)%n != 0 {
+		l.err = fmt.Errorf("cpudev: block %d's %d missed rows over %d and %d floats", li, n, len(rows), len(sum))
+		return false
+	}
+	if len(l.splitPos) < n {
+		l.splitPos, l.splitSpans = make([]int, n), make([]uint32, 4*n)
+	}
+	for i := range n {
+		l.splitPos[i] = pos
+		l.splitSpans[4*i], l.splitSpans[4*i+1], l.splitSpans[4*i+2], l.splitSpans[4*i+3] = 0, 0, uint32(pos+1), uint32(pos)
+	}
+	in := Rows{X: sum, Stride: len(sum), Width: len(sum) / n, Streams: 1, Spans: l.splitSpans[:4*n], Pos: l.splitPos[:n],
+		Req: l.req, Cut: rows, CutW: len(rows) / n}
+	ran, err := l.e.RunSplitRows(li, &in, t, l.b)
+	if err != nil {
+		l.err = err
+		return false
+	}
+	if ran {
+		l.e.steps.Serve(nn.PartBlock)
+	}
+	return ran
+}
+
 // Row runs block li's form of one row over st on the session the lanes are
 // attached to: its history and recurrent state the session's.
 func (l *Lanes) Row(li int, st *Step) (nn.Decline, error) {
@@ -444,6 +482,11 @@ func (s *SessionLanes) SetCut(cut []float32) { s.l.SetCut(cut) }
 // RunSplit is Lanes.RunSplit on the session's lanes (nn.SplitRunner).
 func (s *SessionLanes) RunSplit(li, pos int, sum, row []float32, want, picks []uint32) (agreed, ok bool) {
 	return s.l.RunSplit(li, pos, sum, row, want, picks)
+}
+
+// RunSplitRows is Lanes.RunSplitRows on the session's lanes (nn.SplitRunner).
+func (s *SessionLanes) RunSplitRows(li, pos, n int, sum, rows []float32) bool {
+	return s.l.RunSplitRows(li, pos, n, sum, rows)
 }
 
 // SetRequest is the request words the next calls' blocks read

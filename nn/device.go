@@ -620,6 +620,10 @@ type BlockSpec struct {
 	Bidir, Windowed bool
 	Rec             bool
 	Run             int
+	// Rows, past 0, is the rows the block's form of several rows is
+	// composed for where its source states them: a split's missed picks, as
+	// many as a selection holds. 0 is the device's chunk.
+	Rows int
 }
 
 type LayerPlan struct {
@@ -1542,8 +1546,13 @@ type SplitPlacer interface {
 // they read, sum what it writes their weighted sum to, picks the experts
 // it runs in place of the selection the block makes, which must be want:
 // agreed is false, having written nothing, where it is not.
+//
+// RunSplitRows runs n rows of a block's missed picks (graph.SplitMissed) in
+// one call of its form of several rows: rows n of what a pick reads, sum
+// each one's output; false where that form was not composed or did not run.
 type SplitRunner interface {
 	RunSplit(li, pos int, sum, row []float32, want, picks []uint32) (agreed, ok bool)
+	RunSplitRows(li, pos, n int, sum, rows []float32) bool
 }
 
 // TokenReader takes the tokens of the rows the next call runs, for the
