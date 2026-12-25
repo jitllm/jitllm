@@ -908,6 +908,11 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 	ph.Mark("prefill")
 	// So the profile below describes DECODE, not the prompt that preceded it.
 	st.ResetProfile()
+	pool := cpudev.PoolOf(st.Devices())
+	var par0, ser0 int64
+	if pool != nil {
+		par0, ser0 = pool.Regions()
+	}
 
 	ignoreEOS := os.Getenv("JITLLM_IGNORE_EOS") == "1"
 	var forced []int32
@@ -1289,6 +1294,11 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 	fmt.Fprintf(os.Stderr, "\nprompt %d tok in %v (%s)   decode %d tok in %v (%s)\n",
 		ptok, prefill.Round(time.Millisecond), rateOf(ptok, prefill),
 		len(out), decode.Round(time.Millisecond), rateOf(len(out), decode))
+	if pool != nil && len(out) > 0 {
+		par, ser := pool.Regions()
+		fmt.Fprintf(os.Stderr, "cpu pool %.1f parallel and %.1f serial region(s) a decoded token\n",
+			float64(par-par0)/float64(len(out)), float64(ser-ser0)/float64(len(out)))
+	}
 	if nodes, aff := cpudev.PoolOf(st.Devices()).NUMA(); nodes > 1 {
 		fmt.Fprintf(os.Stderr, "numa     %d nodes, %d region(s) read node-affine\n", nodes, aff)
 	}
