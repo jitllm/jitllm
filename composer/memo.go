@@ -25,11 +25,9 @@ type walkMemo struct {
 
 // memoWalk is one kernel's walk through a run, ready once done is closed: a
 // copy of each kernel it became and the passes recorded on it in the run,
-// or the pass the run refused it at and why. words is the kernel and the run
-// as they entered, held to on every replay.
+// or the pass the run refused it at and why.
 type memoWalk struct {
 	done  chan struct{}
-	words []uint64
 	out   []*Kernel
 	added [][]string
 	at    int
@@ -47,19 +45,16 @@ func newWalkMemo() (*walkMemo, error) {
 // claim is the walk of the kernel whose words (the run's, then the
 // kernel's) are w: one another caller is making or made, or a new one this
 // caller makes (mine), every other caller of the same words waiting for it.
-// A walk whose words differ under the same hash is not shared (nil).
+// The words are held by their hash, 128 bits.
 func (m *walkMemo) claim(w []uint64) (e *memoWalk, mine bool) {
 	b := unsafe.Slice((*byte)(unsafe.Pointer(unsafe.SliceData(w))), len(w)*8)
 	key := [2]uint64{maphash.Bytes(m.seeds[0], b), maphash.Bytes(m.seeds[1], b)}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if e, ok := m.m[key]; ok {
-		if !slices.Equal(e.words, w) {
-			return nil, false
-		}
 		return e, false
 	}
-	e = &memoWalk{done: make(chan struct{}), words: slices.Clone(w), at: -1}
+	e = &memoWalk{done: make(chan struct{}), at: -1}
 	m.m[key] = e
 	return e, true
 }
