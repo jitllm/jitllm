@@ -1161,13 +1161,14 @@ type Stats struct {
 	// submission was through.
 	CardBlocks, CardResumes, CardRedone, CardHeads, CardReads int
 	// CardGates counts the page gates the host filled behind a token on the
-	// card (doorbell.go), and GateSecs the time the card waited on them, from
-	// the host seeing the flag to the gate word landing. MissUpBlocks counts
-	// the blocks a mid-block read found missing whose pages were uploaded,
-	// the card idle for MissUpSecs between: the two paths' cost of a missing
-	// block.
+	// card (doorbell.go), GateSecs the time the card waited on them, from
+	// the host seeing the flag to the gate word landing, and GateBytes the
+	// pages they sent: an upload rate the cost reads (MissRates).
+	// MissUpBlocks counts the blocks a mid-block read found missing whose
+	// pages were uploaded, the card idle for MissUpSecs between: the two
+	// paths' cost of a missing block.
 	CardGates, MissUpBlocks int
-	GateSecs                float64
+	GateSecs, GateBytes     float64
 	// StreamSteps counts the submissions through streamed blocks and
 	// CleanSteps those of them every selection of which the page space
 	// held, on the card or the old way.
@@ -1514,6 +1515,7 @@ func (s *Stats) add(o Stats) {
 	s.CardGates += o.CardGates
 	s.MissUpBlocks += o.MissUpBlocks
 	s.GateSecs += o.GateSecs
+	s.GateBytes += o.GateBytes
 	s.Chains += o.Chains
 	s.ChainRuns += o.ChainRuns
 	for i := range s.ChainDeclines {
@@ -1977,6 +1979,11 @@ type devShared struct {
 	// tells the card what it gave back (forget), which takes mu.
 	frames   cardFrames
 	framesMu sync.Mutex
+	// cardWaits is held while the card waits for its host -- a token behind
+	// page gates, from arm to settle (doorbell.go) -- and by the host
+	// locker's queues (hostLocker.run), whose unregistrations wait for the
+	// card and hold up the lane's calls meanwhile.
+	cardWaits sync.Mutex
 	// warmWG and warmStop are the warm read behind placement (warmStreams).
 	warmWG   sync.WaitGroup
 	warmStop atomic.Bool

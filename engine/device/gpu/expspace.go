@@ -316,8 +316,8 @@ func spaceLayout(sh [3][3]int) (off [3][3]int, size int) {
 // in bytes a second: brought to the card by its fills, and run by the
 // host of split steps; 0 for one nothing measured.
 func (s Stats) MissRates() (upload, host float64) {
-	if s.MissUpSecs > 0 {
-		upload = s.MissUpBytes / s.MissUpSecs
+	if secs := s.MissUpSecs + s.GateSecs; secs > 0 {
+		upload = (s.MissUpBytes + s.GateBytes) / secs
 	}
 	if s.MissHostSecs > 0 {
 		host = s.MissHostBytes / s.MissHostSecs

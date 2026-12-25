@@ -16,6 +16,7 @@ import (
 	"github.com/jitllm/jitllm/composer"
 	"github.com/jitllm/jitllm/composer/ir"
 	"github.com/jitllm/jitllm/internal/offheap"
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testlock"
 	"github.com/jitllm/jitllm/internal/testmodels"
 )
@@ -169,6 +170,9 @@ func TestPageGateWaitsForTheHost(t *testing.T) {
 		})
 	}
 	if gated == 0 {
+		// Only ptx lowers the gate's wait; a selection without a CUDA device
+		// held every other device to its refusal above and has nothing more.
+		testdevices.Ordinal(t, "cuda", 0)
 		testmodels.Missing(t, "no device lowers a page gate: the gate proved nothing")
 	}
 	t.Logf("%d gates opened by the host", gated)
