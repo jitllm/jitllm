@@ -13,7 +13,6 @@ import (
 	"github.com/jitllm/jitllm/format/quant"
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testlock"
-	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // TestComposedGPURowSlicedPrologue forms an MLP -- a row's norm, gate and
@@ -29,7 +28,7 @@ func TestComposedGPURowSlicedPrologue(t *testing.T) {
 	testlock.GPU(t)
 	devs := openDevices()
 	if len(devs) == 0 {
-		testmodels.Missing(t, "no GPU backend on this host: the gate runs on one")
+		t.Skip("no GPU backend on this host: the gate runs on one")
 	}
 	const capacity, guard, embd, ffn = 512, 64, 512, 1536
 	b := graph.New()

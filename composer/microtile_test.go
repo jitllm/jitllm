@@ -14,7 +14,6 @@ import (
 	"github.com/jitllm/jitllm/format/quant"
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testlock"
-	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // v100 is a V100's statement as the engine makes it: its units, threads,
@@ -223,7 +222,7 @@ func TestComposedGPUMicrotiles(t *testing.T) {
 	testlock.GPU(t)
 	devs := openDevices()
 	if len(devs) == 0 {
-		testmodels.Missing(t, "no GPU backend on this host: the gate runs on one")
+		t.Skip("no GPU backend on this host: the gate runs on one")
 	}
 	const n, k, guard, calls = 4136, 2048, 64, 9
 	tiles := [][2]int{{2, 1}, {2, 2}, {2, 4}, {2, 8}, {4, 2}, {4, 4}, {8, 1}, {8, 2}, {16, 1}}
