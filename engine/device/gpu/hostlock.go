@@ -17,11 +17,13 @@ import (
 // memory (backend.HostImport; on CUDA cuMemHostRegister with
 // CU_MEMHOSTREGISTER_PORTABLE, which the CUDA driver API documents as
 // pinned for every context, so one registration serves every card of the
-// host). Registering and unregistering wait for the card, so the queues
-// run on a goroutine of their own (hostLocker.run) that no reader and no
-// fill waits for, and a fill about to send a page still queued registers it
-// itself (jlm.Frames.Locked), on its session, where the call into the card
-// waits for nothing.
+// host). Unregistering waits for the card, so the queues run on a goroutine
+// of their own (hostLocker.run) that no reader and no fill waits for, and
+// never while a token waits behind a page gate (cardWaits): the card would
+// wait for a fill whose calls into it wait behind the unregistration, until
+// the gate's bound faults the token. A fill about to send a page still
+// queued registers it itself (jlm.Frames.Locked), on its session, where the
+// call into the card waits for nothing.
 
 // hostLocker registers one host frames' expert pages with one card
 // (jlm.FrameLocker).
@@ -38,6 +40,8 @@ type hostLocker struct {
 	done sync.WaitGroup
 	// bytes is what is registered now.
 	bytes atomic.Int64
+	// quiet is the card's cardWaits, held while the queues run.
+	quiet *sync.Mutex
 }
 
 // lockHost has the host's frames fr page-locked for this card over expert
@@ -65,7 +69,7 @@ func (g *devTier) lockHost(fr *jlm.Frames, lo, hi int) {
 	}
 	n := fr.File().NPages()
 	h := &hostLocker{imp: imp, align: imp.ImportAlign(), fr: fr, regs: make([]backend.Buf, n), size: make([]int, n),
-		due: make(chan struct{}, 1), quit: make(chan struct{})}
+		due: make(chan struct{}, 1), quit: make(chan struct{}), quiet: &g.cardWaits}
 	h.done.Add(1)
 	go h.run()
 	// Frames another card locks already are page-locked for this one too.
@@ -100,7 +104,9 @@ func (h *hostLocker) run() {
 		case <-h.quit:
 			return
 		case <-h.due:
+			h.quiet.Lock()
 			h.fr.RunLocks()
+			h.quiet.Unlock()
 		}
 	}
 }

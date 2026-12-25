@@ -1960,6 +1960,11 @@ type devShared struct {
 	// tells the card what it gave back (forget), which takes mu.
 	frames   cardFrames
 	framesMu sync.Mutex
+	// cardWaits is held while the card waits for its host -- a token behind
+	// page gates, from arm to settle (doorbell.go) -- and by the host
+	// locker's queues (hostLocker.run), whose unregistrations wait for the
+	// card and hold up the lane's calls meanwhile.
+	cardWaits sync.Mutex
 	// warmWG and warmStop are the warm read behind placement (warmStreams).
 	warmWG   sync.WaitGroup
 	warmStop atomic.Bool

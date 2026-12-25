@@ -397,6 +397,7 @@ func (g *devTier) arm(segs []submitArgs) {
 	if len(d.watch) == 0 {
 		return
 	}
+	g.cardWaits.Lock()
 	d.armed = true
 	d.start <- struct{}{}
 }
@@ -415,6 +416,7 @@ func (g *devTier) settle(sid uint64, failed bool) error {
 	d.stop.Store(true)
 	err := <-d.ack
 	d.stop.Store(false)
+	g.cardWaits.Unlock()
 	for _, li := range d.watch {
 		st := g.layers[li].stream
 		k := len(st.sel)
