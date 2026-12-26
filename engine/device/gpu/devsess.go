@@ -60,6 +60,14 @@ type devSess struct {
 	// the row's run, which the first phases of every piece wrote. 0 is a
 	// whole call, whose rows hold their runs whole.
 	runPhase int
+	// winFrom is the first position a call in flight comes back to, for as
+	// long as winHeld is set: a call that runs its blocks one at a time over
+	// every piece (GPU.blocks), or a phase over every piece before the next
+	// (GPU.phased), starts each block again at the call's first row, so a
+	// windowed layer keeps that row's window until the call ends
+	// (windowPages).
+	winFrom int
+	winHeld bool
 	// asking is set while a reservation of the session's asks for history
 	// room (reserveKV, reserveKVSeqs): an ask is answered by growth and
 	// history sent home, so a caller that relocates can; only a call's own
