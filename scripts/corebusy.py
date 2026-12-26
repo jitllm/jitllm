@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Print the busy percentage of a comma-separated CPU list, sampled over 1s.
+"""Print the busy percentage of a CPU list, sampled over 1s: comma-separated
+CPUs and ranges, as a node's cpulist states them (0,2,4 or 0-13,28-41).
 
 ★ IT EXISTS BECAUSE PSI IS BLIND TO THE TENANT THAT ACTUALLY RUINS A ROW.
 `/proc/pressure/cpu` "some" measures time tasks spend STALLED waiting for a CPU,
@@ -43,9 +44,15 @@ def snapshot(want):
 
 def main():
     if len(sys.argv) != 2:
-        print("usage: corebusy.py <cpu list, e.g. 0,2,4>", file=sys.stderr)
+        print("usage: corebusy.py <cpu list, e.g. 0,2,4 or 0-13,28-41>", file=sys.stderr)
         return 2
-    want = {"cpu" + c.strip() for c in sys.argv[1].split(",") if c.strip() != ""}
+    want = set()
+    for c in sys.argv[1].split(","):
+        lo, _, hi = c.strip().partition("-")
+        if lo.isdigit() and (hi == "" or hi.isdigit()):
+            want.update("cpu%d" % i for i in range(int(lo), int(hi or lo) + 1))
+        elif lo or hi:
+            return 2
     if not want:
         return 2
     a = snapshot(want)
