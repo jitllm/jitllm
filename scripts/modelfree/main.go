@@ -412,10 +412,7 @@ func summarize(results []result, skip map[string]string) error {
 	slices.Sort(left)
 	fmt.Fprintf(w, "\nNot run at all: %s. The only model here is the committed stories260K; a test that needs "+
 		"any other skips with MODEL MISSING. No GPU backend is exercised on these runners.\n\n", strings.Join(left, ", "))
-	for _, s := range []struct {
-		title string
-		rows  []row
-	}{{"Failed", failed}, {"Skipped -- these proved nothing on this run", skips}} {
+	for _, s := range []summarizeRow{{"Failed", failed}, {"Skipped -- these proved nothing on this run", skips}} {
 		if len(s.rows) == 0 {
 			continue
 		}
@@ -435,6 +432,11 @@ func summarize(results []result, skip map[string]string) error {
 		fmt.Fprint(w, "\n</details>\n\n")
 	}
 	return nil
+}
+
+type summarizeRow struct {
+	title string
+	rows  []row
 }
 
 // trimPkg is pkg's path inside the module, "/" for its root.
