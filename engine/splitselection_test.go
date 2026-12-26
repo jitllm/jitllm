@@ -33,11 +33,15 @@ func splitSlots(m *model.Model) int { return m.Cfg.NExpertUsed * mixtureBlocks(m
 // host's pager made them resident (blockLease.made), no miss uploaded
 // (StreamCacheMisses only at the fills); both are above zero. The logits
 // are within the card's band of the CPU's and the greedy ids equal,
-// teacher-forced, and a warm split token allocates nothing.
+// teacher-forced, and a warm split token allocates nothing. Every step that
+// left experts to the host launched the card's codes past its banks before
+// the host ran them (Stats.SplitAhead against MissHosted), the card running
+// its picks while the host runs the misses.
 //
 // VIOLATION SIGNATURE. Every expert forced to the card
 // (JITLLM_SPLIT_VIOLATION=1, WithSplitSelection(false)): the misses upload,
-// nothing runs on the host, and the counts fail.
+// nothing runs on the host, and the counts fail. The card's codes held back
+// until the host returns (an empty aheadRun in launchCut): "0 of N steps".
 func TestSplitSelectionRunsWhereItsPagesAre(t *testing.T) {
 	name := "synth-hf-ergo"
 	path := jlmOf(t, testmodels.Path(name))
@@ -120,6 +124,10 @@ func splitRunsWhereItsPagesAre(t *testing.T, path, spec string, missed bool) {
 			t.Fatalf("pos %d: %d experts left to the host and %d made resident there", p, dm, host)
 		case a.StreamCacheMisses-b.StreamCacheMisses != k*fills:
 			t.Fatalf("pos %d: %d experts uploaded over %d fills of %d: a split step's miss went to the card", p, a.StreamCacheMisses-b.StreamCacheMisses, fills, k)
+		}
+		hosted := a.MissHosted[0] + a.MissHosted[1] - b.MissHosted[0] - b.MissHosted[1]
+		if ahead := a.SplitAhead - b.SplitAhead; ahead != hosted {
+			t.Fatalf("pos %d: %d of %d steps that left experts to the host ran the card's banks ahead of it", p, ahead, hosted)
 		}
 		hits, misses = hits+dh, misses+dm
 		if gid, cid := Greedy(l), Greedy(cpu[p]); gid != cid {
