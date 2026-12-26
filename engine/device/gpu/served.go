@@ -665,7 +665,8 @@ func (g *devTier) compilePart(sl *composedPart, codes []composer.Code, rows int)
 
 // bindsApart refuses a form a code of which binds one buffer, as share lays
 // them out, to two parameters a phase writes one of and reads or writes the
-// other (ir.Kernel.ValidateBinding).
+// other (ir.Kernel.ValidateBinding). A code of one workgroup (the phases
+// pass's) is ordered by its workgroup barriers.
 func (f *partForm) bindsApart() error {
 	for ci, fc := range f.codes {
 		src, ok := fc.k.(backend.IRSource)
@@ -674,7 +675,11 @@ func (f *partForm) bindsApart() error {
 		}
 		args := f.args[ci]
 		same := func(a, b int) bool { return a < len(args) && b < len(args) && f.sameBuf(args[a], args[b]) }
-		if err := src.IR().ValidateBinding(same); err != nil {
+		one := fc.groups == 1 && len(fc.geom.Parts.Count) == 0
+		if err := src.IR().ValidateBinding(same, one); err != nil {
+			if be, ok := errors.AsType[*ir.BindingError](err); ok && be.Write < len(args) && be.Other < len(args) {
+				return fmt.Errorf("the composer's kernel %d binds %s to two parameters: %w", ci, args[be.Write].what(), err)
+			}
 			return fmt.Errorf("the composer's kernel %d: %w", ci, err)
 		}
 	}

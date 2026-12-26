@@ -44,6 +44,27 @@ func TestAFormBindsAPhasesBuffersApart(t *testing.T) {
 	if err := f.bindsApart(); err == nil || !strings.Contains(err.Error(), "bound to one buffer") {
 		t.Fatalf("input and output on one buffer: %v", err)
 	}
+	// One workgroup, the write and the read a workgroup barrier apart (the
+	// phases pass's kernels): ordered, and bound to one buffer it passes.
+	pb := ir.New("phases", [3]int{64, 1, 1})
+	y, yr := pb.Param("y", ir.F32), pb.Param("yr", ir.F32)
+	z := pb.Param("z", ir.F32)
+	pb.Store(y, pb.TID(), pb.ConstF32(1), 0)
+	pb.Barrier()
+	pb.Store(z, pb.TID(), pb.Load(ir.F32, yr, pb.TID(), 0), 0)
+	pk, err := pb.Done()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ph := &partForm{codes: []partCode{{k: irKern{pk}, groups: 1}}, slot: []int{0, 1},
+		args: [][]partArg{{{kind: partOwn, i: 0, writes: true}, {kind: partOwn, i: 0, read: true}, {kind: partOwn, i: 1, writes: true}}}}
+	if err := ph.bindsApart(); err != nil {
+		t.Fatalf("one workgroup, a workgroup barrier between the write and the read: %v", err)
+	}
+	ph.codes[0].groups = 2
+	if err := ph.bindsApart(); err == nil || !strings.Contains(err.Error(), "own buffer 0") {
+		t.Fatalf("two workgroups, a workgroup barrier between the write and the read: %v", err)
+	}
 	f.args[0][0] = partArg{kind: partTable, read: true}
 	f.args[0][1] = partArg{kind: partTable, writes: true}
 	if err := f.bindsApart(); err == nil {

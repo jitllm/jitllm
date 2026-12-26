@@ -896,7 +896,7 @@ func (k *Kernel) Validate() error {
 				k.Name, i+1, k.Params[p].Elem, k.Params[p].Name, t)
 		}
 	}
-	if err := k.phaseHazard(nil); err != nil {
+	if err := k.phaseHazard(nil, false); err != nil {
 		return err
 	}
 
@@ -929,21 +929,37 @@ func (k *Kernel) Validate() error {
 	return nil
 }
 
+// BindingError is a phase of a kernel writing one buffer through parameter
+// Write and reading or writing it through parameter Other
+// (Kernel.ValidateBinding).
+type BindingError struct {
+	Kernel       string
+	Write, Other int
+}
+
+func (e *BindingError) Error() string {
+	return fmt.Sprintf("ir: %s: params %d and %d are bound to one buffer, which a phase writes "+
+		"through %d and reads or writes through %d; its workgroups race -- bind them apart", e.Kernel, e.Write, e.Other, e.Write, e.Other)
+}
+
 // ValidateBinding is Validate's rule that no phase reads a buffer it writes,
 // over the buffers a launch binds rather than over parameters: same reports
 // whether parameters a and b are bound to one buffer. Two parameters on one
 // buffer, a phase writing one and reading or writing the other, race between
-// workgroups, which Validate cannot see by parameter.
-func (k *Kernel) ValidateBinding(same func(a, b int) bool) error {
-	return k.phaseHazard(same)
+// workgroups, which Validate cannot see by parameter. Where one, the kernel
+// is launched as a single workgroup, and a workgroup barrier outside any
+// loop orders every thread of the launch: it ends a phase too.
+func (k *Kernel) ValidateBinding(same func(a, b int) bool, one bool) error {
+	return k.phaseHazard(same, one)
 }
 
 // phaseHazard is a parameter a phase both reads and writes, or with same a
 // buffer it writes through one parameter and reads or writes through
 // another. Per phase: a grid barrier orders a write before every later read,
 // so the sets start again after one (gridsync.go); per task, likewise, where
-// validateDeps has already required the wait that orders them (depsync.go).
-func (k *Kernel) phaseHazard(same func(a, b int) bool) error {
+// validateDeps has already required the wait that orders them (depsync.go);
+// and where one, a workgroup barrier outside any loop.
+func (k *Kernel) phaseHazard(same func(a, b int) bool, one bool) error {
 	var loaded, stored [maxParams]bool
 	end := func() error {
 		for w := range stored {
@@ -958,15 +974,25 @@ func (k *Kernel) phaseHazard(same func(a, b int) bool) error {
 				if r == w || !loaded[r] && !stored[r] || same == nil || !same(w, r) {
 					continue
 				}
-				return fmt.Errorf("ir: %s: params %d and %d are bound to one buffer, which a phase writes "+
-					"through %d and reads or writes through %d; its workgroups race -- bind them apart", k.Name, w, r, w, r)
+				return &BindingError{Kernel: k.Name, Write: w, Other: r}
 			}
 		}
 		loaded, stored = [maxParams]bool{}, [maxParams]bool{}
 		return nil
 	}
+	depth := 0
 	for _, o := range k.Ops {
 		switch o.Kind {
+		case OpLoop:
+			depth++
+		case OpEndLoop:
+			depth--
+		case OpBarrier:
+			if one && depth == 0 {
+				if err := end(); err != nil {
+					return err
+				}
+			}
 		case OpGridBarrier, OpDepTask:
 			if err := end(); err != nil {
 				return err

@@ -41,7 +41,7 @@ func TestASplitCombineSplitsIntoPlanesOfItsOwn(t *testing.T) {
 						t.Fatalf("%s: %s has no GPU kernel", name, c.Name)
 					}
 					same := func(a, b int) bool { return c.Binds[a].Operand == c.Binds[b].Operand }
-					if err := c.GPU.ValidateBinding(same); err != nil {
+					if err := c.GPU.ValidateBinding(same, c.Groups == 1 && len(c.Parts.Count) == 0); err != nil {
 						t.Errorf("%s: %s: %v", name, c.Name, err)
 					}
 				}
