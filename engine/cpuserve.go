@@ -201,6 +201,42 @@ func (s *Instance) prepOn(r int, lis []int) {
 	if len(lis) == 0 {
 		return
 	}
+	// A run's blocks are prepared in its call: their plans read its frame
+	// and its history's layout.
+	own := lis
+	for i := range s.encoders {
+		tr := s.encoders[i].run
+		if tr == nil || tr.frame == s.callFrame {
+			continue
+		}
+		var in []int
+		own, in = splitIn(own, tr.frame.lo, tr.frame.hi)
+		if len(in) > 0 {
+			s.enterCall(tr)
+			s.prepHere(r, in)
+			s.leaveCall(tr)
+		}
+	}
+	s.prepHere(r, own)
+}
+
+// splitIn is lis outside [lo, hi), then those inside it.
+func splitIn(lis []int, lo, hi int) (out, in []int) {
+	for _, li := range lis {
+		if li >= lo && li < hi {
+			in = append(in, li)
+		} else {
+			out = append(out, li)
+		}
+	}
+	return out, in
+}
+
+// prepHere is prepOn in the call the instance runs.
+func (s *Instance) prepHere(r int, lis []int) {
+	if len(lis) == 0 {
+		return
+	}
 	d, ok := s.places[r].(nn.BlockSetPlacer)
 	if !ok {
 		for _, li := range lis {
