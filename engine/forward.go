@@ -707,7 +707,7 @@ func NewInstance(m *model.Model, maxSeq int, opts ...Option) (*Instance, error) 
 		g.ownCPU = true
 	}
 	if n := cmp.Or(lo.opt.composeCores, DefaultComposeCores()); n > 0 {
-		if cr := cpu.CrewsOf(c.PoolOptions()...); cr.Running() {
+		if cr := cpu.CrewsOf(c.PoolOptions()...); cr.RanRecently() {
 			defer cr.Lend(n)()
 		}
 	}

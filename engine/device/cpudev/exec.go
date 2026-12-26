@@ -487,8 +487,14 @@ func (e *Exec) leave() {
 	}
 }
 
-// Decoding records that the instance is decoding now (nn.DecodeSharer).
-func (e *Exec) Decoding() { e.seat.Touch() }
+// Decoding records that the instance is decoding now (nn.DecodeSharer), on
+// its seat and on the crews every model's instances share (sched.Crews.Ran).
+func (e *Exec) Decoding() {
+	e.seat.Touch()
+	if e.cpu != nil {
+		e.cpu.crews.Ran()
+	}
+}
 
 // OthersDecoding reports whether another instance on the CPU device is
 // decoding (nn.DecodeSharer).

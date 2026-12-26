@@ -1,6 +1,9 @@
 package sched
 
-import "sync/atomic"
+import (
+	"sync/atomic"
+	"time"
+)
 
 // lending is the cores the crews leave to work beside them (Crews.Lend) and
 // the goroutines that work fans out on (Crews.Fan).
@@ -11,6 +14,8 @@ type lending struct {
 	// fanned is the goroutines Fan granted past their callers' own, until
 	// released.
 	fanned atomic.Int64
+	// ranAt is when a caller last ran a token on the crews (Ran).
+	ranAt atomic.Int64
 }
 
 // Lend keeps n of every crew's cores for work beside the crews until release
@@ -48,17 +53,18 @@ func (c *Crews) Lent() int {
 // Fan is how many goroutines work beside the crews may run on, of the want
 // it could use, and the release that gives them back once they are done. The
 // caller's goroutine is one of them (it waits while they run), so the answer
-// is at least 1. While cores are lent and a crew runs, the answer is what the
-// lent cores leave past the holders' goroutines and those already fanned out:
-// work fanned inside fanned work shares the same cores rather than
-// multiplying past them. Otherwise it is want: nothing runs to take a core
-// from.
+// is at least 1. While cores are lent, the answer is what the lent cores
+// leave past the holders' goroutines and those already fanned out: work
+// fanned inside fanned work shares the same cores rather than multiplying
+// past them. It does not ask whether a crew runs: between two tokens a
+// decoder's workers park, and a fan granted wide in that gap holds the
+// cores through the next token. With nothing lent the answer is want.
 func (c *Crews) Fan(want int) (n int, release func()) {
 	n = max(want, 1)
 	if c == nil {
 		return n, func() {}
 	}
-	if l := c.lend.cores.Load(); l > 0 && c.Running() {
+	if l := c.lend.cores.Load(); l > 0 {
 		free := l - c.lend.holders.Load() - c.lend.fanned.Load()
 		n = 1 + int(max(min(int64(n-1), free), 0))
 	}
@@ -67,26 +73,29 @@ func (c *Crews) Fan(want int) (n int, release func()) {
 	return n, func() { c.lend.fanned.Add(-extra) }
 }
 
-// Running reports whether a crew runs a region or has a worker awake for the
-// next one: an idle crew's workers have all parked.
-func (c *Crews) Running() bool {
+// Ran records that a caller ran a token on the crews now: a decoding
+// session's step (RanRecently). One clock read and a store, so a warm token
+// still allocates nothing.
+func (c *Crews) Ran() {
+	if c != nil {
+		c.lend.ranAt.Store(time.Now().UnixNano())
+	}
+}
+
+// RanRecently reports whether a caller ran a token on the crews within
+// ranGrace: a session decoding on them, which work beside them would stall.
+func (c *Crews) RanRecently() bool {
 	if c == nil {
 		return false
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	for _, p := range c.m {
-		if p.mu.state.Load() != turnFree {
-			return true
-		}
-		for i := range p.parked {
-			if !p.parked[i].Load() {
-				return true
-			}
-		}
-	}
-	return false
+	t := c.lend.ranAt.Load()
+	return t != 0 && time.Duration(time.Now().UnixNano()-t) < ranGrace
 }
+
+// ranGrace is how long after its last token a session still counts as
+// decoding: a streaming client's gaps between tokens are short against it.
+// It is a choice, as cpudev's decodeGrace is; no measurement places it.
+const ranGrace = 250 * time.Millisecond
 
 // keeps is the participants a crew of n cores runs a region on while cores
 // are lent: n less the lent cores, one at least.
