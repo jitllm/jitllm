@@ -101,8 +101,10 @@ type MemoryChange struct {
 // DefaultMemoryCoalesce how long jitllm's own events gather into one call.
 // DefaultMemoryFloor is what the watch leaves free on a card with no
 // KeepFree floor, and memBand the move a reading must make to be news.
-// The window and the floor are proposals (.notes/design/memory-watch-policy.md,
-// "Open defaults").
+// The watch on by default, its 30 s window and its 512 MiB floor are the
+// user's decision (.notes/design/memory-watch-policy.md, "Defaults"); a
+// caller overrides each through Config (NoMemoryWatch, MemoryWindow,
+// MemoryFloor).
 const (
 	DefaultMemoryWindow   = 30 * time.Second
 	DefaultMemoryEvery    = time.Second
