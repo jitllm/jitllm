@@ -2,7 +2,8 @@
 # Compare jitllm against a baseline engine, or one jitllm against another, on
 # one card and one prompt, PAIRED and INTERLEAVED, and report the median of
 # per-pair ratios with its IQR, for prefill and for decode (AGENTS.md RULE 1,
-# 2). It is the one script a row against another engine comes from.
+# 2). A row against any baseline but the one scripts/vs-llamacpp.sh runs comes
+# from this script.
 #
 #   JITLLM_BIN=./jitllm JITLLM_PATH=model.jlm JITLLM_VS_BASELINE=./baseline-run \
 #     JITLLM_VS_PROMPTS=prompts JITLLM_VS_GPU=0 scripts/vs-baseline.sh d32k 10
@@ -47,9 +48,13 @@
 # and the row is refused when more than a quarter of its rounds drop.
 set -euo pipefail
 
+# Under scripts/cap fd 9 already holds this lock EXCLUSIVE: a second open of
+# the file would wait on its own parent, so the lock is re-taken on fd 9.
 if [ "${JITLLM_NO_LOCK:-0}" != "1" ] && command -v flock >/dev/null 2>&1; then
   lock="${TMPDIR:-/tmp}/jitllm-cap.lock"
-  exec 9>>"$lock"
+  if [ "$(readlink -f /proc/$$/fd/9 2>/dev/null)" != "$(readlink -f "$lock" 2>/dev/null)" ]; then
+    exec 9>>"$lock"
+  fi
   flock -w "${JITLLM_LOCK_WAIT:-1800}" -x 9 || { echo ">> REFUSING: the box stayed busy" >&2; exit 75; }
 fi
 
@@ -90,7 +95,9 @@ else
 fi
 
 psi() { awk '/^some/{for(i=1;i<=NF;i++) if($i ~ /^avg10=/){sub("avg10=","",$i); print $i}}' /proc/pressure/cpu 2>/dev/null || echo 0; }
-busy_now() { "$HERE/corebusy.py" "$CPUS" 2>/dev/null || echo 0; }
+# A probe that cannot read the CPUs reads as fully busy, never as idle.
+busy_now() { "$HERE/corebusy.py" "$CPUS" 2>/dev/null || echo 100; }
+"$HERE/corebusy.py" "$CPUS" >/dev/null 2>&1 || { echo "corebusy.py cannot read the CPUs $CPUS" >&2; exit 1; }
 gpu_idle() {
   local used
   used=$(nvidia-smi -i "$GPU" --query-gpu=memory.used --format=csv,noheader,nounits 2>/dev/null | sort -n | tail -1 | tr -d ' ' || echo 0)
