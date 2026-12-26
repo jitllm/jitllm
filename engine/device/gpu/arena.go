@@ -139,6 +139,16 @@ func (a *Arena) Headroom() uint64 {
 	return a.limit - a.used
 }
 
+// Used is the bytes the arena retains now, its loose entries included.
+func (a *Arena) Used() uint64 {
+	if a == nil {
+		return 0
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.used
+}
+
 func (a *Arena) Limit() uint64 {
 	if a == nil {
 		return 0

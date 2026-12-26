@@ -180,8 +180,15 @@ func (f *Frames) lend(b int, rs []Range) []byte {
 // adopt takes in rs of page b, which other frames read into from (the
 // page, from its first byte): where this view has no frame for the page and
 // room for one without evicting anything, it gets one, and the chunks rs
-// covers whole are copied into it. Anything else leaves the view as it was.
-// pl is the caller's scratch.
+// covers whole are copied into it; where it holds the page already, the
+// chunks of rs it lacks and nobody is reading are copied into that frame.
+// Anything else leaves the view as it was. pl is the caller's scratch.
+//
+// A reader fills a page in several reads (its runs, a stream group each),
+// and each hands over what it read: the first places the frame, the rest
+// complete it. Refusing every read after the first left the page partial
+// here for good, so every later reader found a chunk missing and read the
+// file again.
 func (f *Frames) adopt(pl *ioPlan, b int, from []byte, rs []Range) {
 	dst, runs := f.placeAdopted(pl, b, rs)
 	if dst == nil {
@@ -199,26 +206,37 @@ func (f *Frames) adopt(pl *ioPlan, b int, from []byte, rs []Range) {
 	f.adopted.Add(n)
 }
 
-// placeAdopted is adopt's claim: page b's frame, placed and pinned, and the
-// runs of its chunks rs covers whole, marked as being read; a nil frame
-// where the view takes nothing. Like Admit's claim it evicts nothing.
+// placeAdopted is adopt's claim: page b's frame, placed where the view has
+// none and pinned, and the runs of its chunks rs covers whole that are not
+// filled or being read, marked as being read; a nil frame where the view
+// takes nothing. Like Admit's claim it evicts nothing.
 func (f *Frames) placeAdopted(pl *ioPlan, b int, rs []Range) ([]byte, []run) {
 	defer f.flushRecycled()
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if !f.live() || f.pages[b] != nil {
+	if !f.live() {
 		return nil, nil
 	}
 	base, psize := f.file.pageAt(b)
-	if f.isCache() {
-		if !f.cache.admits(f.frameCore, b, psize) {
+	held := f.pages[b] != nil
+	if !held {
+		if f.isCache() {
+			if !f.cache.admits(f.frameCore, b, psize) {
+				return nil, nil
+			}
+		} else if !f.roomFor(psize) {
 			return nil, nil
 		}
-	} else if !f.roomFor(psize) {
-		return nil, nil
 	}
 	nc := f.chunksFor(b)
 	cs := f.chunkSize()
+	var have, busy []bool
+	if held {
+		if f.filled == nil || len(f.filled[b]) != nc {
+			return nil, nil
+		}
+		have, busy = f.filled[b], f.busyOf(b, nc)
+	}
 	runs := pl.adopt[:0]
 	for _, r := range rs {
 		if r.Off < base || r.Off+r.N > base+psize || r.N == 0 {
@@ -229,18 +247,29 @@ func (f *Frames) placeAdopted(pl *ioPlan, b int, rs []Range) ([]byte, []run) {
 		if r.Off+r.N == base+psize {
 			hi = nc
 		}
-		if lo < hi {
-			runs = append(runs, run{lo, hi})
+		// Of a held page, only the stretches of chunks it lacks and no
+		// reader is filling.
+		for c := lo; c < hi; {
+			if held && (have[c] || busy[c]) {
+				c++
+				continue
+			}
+			e := c + 1
+			for e < hi && !(held && (have[e] || busy[e])) {
+				e++
+			}
+			runs = append(runs, run{c, e})
+			c = e
 		}
 	}
 	pl.adopt = runs
 	if len(runs) == 0 {
 		return nil, nil
 	}
-	if f.place(b, psize) != nil {
+	if !held && f.place(b, psize) != nil {
 		return nil, nil
 	}
-	busy := f.busyOf(b, nc)
+	busy = f.busyOf(b, nc)
 	for _, r := range runs {
 		for c := r.lo; c < r.hi; c++ {
 			busy[c] = true
