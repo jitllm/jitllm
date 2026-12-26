@@ -38,6 +38,13 @@ func TestVEXEncodingMatchesObjdump(t *testing.T) {
 		// so a transposition is a valid instruction with the wrong shift kind.
 		{"vpsrad", func(a *Buf) { a.VPSRAD(Y15, Y12, 31) }, "vpsrad ymm15,ymm12,0x1f"},
 		{"vpsrad lo", func(a *Buf) { a.VPSRAD(Y2, Y3, 1) }, "vpsrad ymm2,ymm3,0x1"},
+		// VPGATHERDD's index is a vector register in the SIB byte: index 4
+		// is ymm4 there, not "no index", and a base whose low bits name
+		// rbp's form takes a displacement.
+		{"vpgatherdd", func(a *Buf) { a.VPGATHERDD(Y1, RAX, Y2, 4, Y3) }, "vpgatherdd ymm1,DWORD PTR [rax+ymm2*4],ymm3"},
+		{"vpgatherdd hi", func(a *Buf) { a.VPGATHERDD(Y9, R13, Y12, 4, Y14) }, "vpgatherdd ymm9,DWORD PTR [r13+ymm12*4+0x0],ymm14"},
+		{"vpgatherdd ymm4", func(a *Buf) { a.VPGATHERDD(Y0, R12, Y4, 4, Y5) }, "vpgatherdd ymm0,DWORD PTR [r12+ymm4*4],ymm5"},
+		{"vpgatherdd r15", func(a *Buf) { a.VPGATHERDD(Y7, R15, Y8, 4, Y6) }, "vpgatherdd ymm7,DWORD PTR [r15+ymm8*4],ymm6"},
 		{"vpsrld beside it", func(a *Buf) { a.VPSRLD(Y2, Y3, 1) }, "vpsrld ymm2,ymm3,0x1"},
 		{"vpslld beside it", func(a *Buf) { a.VPSLLD(Y2, Y3, 1) }, "vpslld ymm2,ymm3,0x1"},
 		// The image path's stores and its legacy additions (imgproc_sse.go),

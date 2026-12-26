@@ -46,6 +46,15 @@ func TestLayoutMatchesThePacker(t *testing.T) {
 		if _, b := layout.ScaleFields(q); b != 8 {
 			want.ScaleBits = b
 		}
+		if words, _, ok := layout.GridBlock(q); ok {
+			// The rule's fields are held by TestDecodeMatchesThePacker.
+			if l.Grid == nil || l.Grid.Words != words {
+				t.Errorf("%s: a grid of %d words in the packer, %+v on disk", c, words, l.Grid)
+			}
+			want.Grid = l.Grid
+		} else if l.Grid != nil {
+			t.Errorf("%s: a grid on disk and none in the packer", c)
+		}
 		if (l.Codes == nil) != (want.Codes == nil) || (l.Codes != nil && *l.Codes != *want.Codes) {
 			t.Errorf("%s: code table %v on disk, %v in the packer", c, l.Codes, want.Codes)
 		}

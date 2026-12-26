@@ -188,6 +188,11 @@ func TestPackedPayloadIsNativeWidth(t *testing.T) {
 		quant.TQ2_F32: 2,
 		quant.IQ4_XS:  4,
 		quant.Q2_K:    2,
+		// A grid type's payload is its source block but the d, whole bits
+		// here: IQ2_XS is 2.25 and IQ1_M 1.75.
+		quant.IQ2_XXS: 2, quant.IQ2_XS: 2, quant.IQ2_S: 2,
+		quant.IQ3_XXS: 3, quant.IQ3_S: 3,
+		quant.IQ1_S: 1, quant.IQ1_M: 1,
 	}
 	for _, f := range packedRefFormats() {
 		bits, ok := native[f.g]

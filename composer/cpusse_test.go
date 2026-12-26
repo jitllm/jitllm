@@ -62,6 +62,7 @@ func TestComposedCPUGatesOnSSE(t *testing.T) {
 		{"AZeroInEveryLoop", gateAZeroIsMadeInEveryLoopThatReadsIt},
 		{"JamStoresAtAFlatIndex", gateCPUJamStoresAtAFlatIndex},
 		{"JamLooksUpByAWeightWord", gateCPUJamLooksUpByAWeightWord},
+		{"JamGathersATable", gateCPUJamGathersATable},
 		{"BytesLooksUpEachByte", gateCPUBytesLooksUpEachByte},
 		{"Trig", gateComposedCPUTrig},
 		{"Diffusion", gateComposedCPUDiffusion},

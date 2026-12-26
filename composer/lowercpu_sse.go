@@ -542,6 +542,30 @@ func (e *x86Lowerer) nodeSSE(i int) {
 		a.MOVDQULoad(t, tableSlot(0))
 		a.PSHUFB(t, t, e.reg(nd.A))
 		a.MOVAPS(e.reg(i), t)
+	case OpGather:
+		// A lane at a time: its index taken out, its word loaded into its
+		// lane. Each lane's index is read before its word is written, so
+		// the value may take its index's register.
+		b := k.Bufs[nd.Buf]
+		if e.gpr(i) || ElemBytes(b) != 4 {
+			e.fail("node %d: a gather outside vector lanes", i)
+			return
+		}
+		dst, idx := e.reg(i), e.reg(nd.A)
+		for l := range byte(4) {
+			var m x86.Mem
+			switch {
+			case nd.Ptr == 0 && b.Reg > 0 && l == 0:
+				a.MOVDFromX(reloadReg, idx)
+				m = x86.Idx(x86.Reg(b.Reg-1), reloadReg, 4, 0)
+			case nd.Ptr == 0 && b.Reg > 0:
+				a.PEXTRD(reloadReg, idx, l)
+				m = x86.Idx(x86.Reg(b.Reg-1), reloadReg, 4, 0)
+			default:
+				m = e.laneAddrAt(nd.Buf, nd.A, nd.Ptr, l)
+			}
+			a.PINSRDLoad(dst, dst, m, l)
+		}
 	default:
 		e.fail("node %d: no SSE form of %s.%s", i, nd.Op, nd.Type)
 	}

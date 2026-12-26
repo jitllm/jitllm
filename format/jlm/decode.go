@@ -44,6 +44,8 @@ type Arith[V any] interface {
 	// bytes, every one below 16, replaced by its entry.
 	Code(t *[16]uint8, q V) V
 	Bytes(t *[16]uint8, q V) V
+	// Grid is word i of a grid type's table, four of its values.
+	Grid(g *Grid, i V) V
 	// Half is the low binary16 half of a u32 as a float, F32 its bits as a
 	// float, Int it as a signed int32 converted to a float, Float it as an
 	// unsigned one converted.
@@ -66,6 +68,8 @@ const scStreamWords = 3
 // takes it.
 func (l TypeLayout) dSlots() int {
 	switch {
+	case l.Grid != nil:
+		return 2
 	case l.E8M0:
 		return 4
 	case l.HasMin || l.D32:
@@ -85,7 +89,7 @@ func (l TypeLayout) scStream() bool { return l.HasMin && l.SuperSub == 8 }
 func DecodeElement[V any](a Arith[V], l TypeLayout, rows int, r, c V) V {
 	code, scale, bias := DecodeParts(a, l, rows, r, c)
 	q := a.Float(code)
-	if l.Signed || l.negativeCodes() {
+	if l.Signed || l.negativeCodes() || l.Grid != nil {
 		q = a.Int(code)
 	}
 	return a.FSub(a.FMul(scale, q), bias)
@@ -97,6 +101,9 @@ func DecodeElement[V any](a Arith[V], l TypeLayout, rows int, r, c V) V {
 // matvec over int8 activations dots the codes and applies the scale and
 // the bias once a sub-block.
 func DecodeParts[V any](a Arith[V], l TypeLayout, rows int, r, c V) (code, scale, bias V) {
+	if l.Grid != nil {
+		return gridParts(a, l, rows, r, c)
+	}
 	u := a.U
 	R := u(uint32(rows))
 	sub, bits, hi := l.Sub, l.Planes[0], l.Planes[1]
@@ -210,6 +217,9 @@ func DecodeWord[V any](a Arith[V], l TypeLayout, rows int, r, c V) (codes V, ok 
 	if !l.WordCodes() {
 		return codes, false
 	}
+	if l.Grid != nil {
+		return gridWord(a, l, rows, r, c), true
+	}
 	bits, hi := l.Planes[0], l.Planes[1]
 	u := a.U
 	R := u(uint32(rows))
@@ -275,7 +285,13 @@ func (l TypeLayout) negativeCodes() bool {
 // of a byte or less, through a code table only from one plane, four of them
 // in one word.
 func (l TypeLayout) WordCodes() bool {
+	if g := l.Grid; g != nil {
+		return l.Sub%4 == 0 && g.Width%4 == 0
+	}
 	bits := l.Planes[0]
+	if bits == 0 {
+		return false
+	}
 	if l.Codes != nil && (l.Planes[1] != 0 || l.Signed) || l.Sub%4 != 0 || bits > 8 || 8%bits != 0 {
 		return false
 	}
@@ -285,6 +301,10 @@ func (l TypeLayout) WordCodes() bool {
 // Words is how many words each plane of a packed tensor of rows rows of k
 // holds: the payload, the super-scales, the per-sub-block scales.
 func (l TypeLayout) Words(rows, k int) (qs, d, sc int) {
+	if l.Grid != nil {
+		n := k / QK
+		return rows * n * l.Grid.Words, n * ((rows + 1) / 2), 0
+	}
 	nsub := k / l.Sub
 	qs = rows * nsub * (l.Sub * (l.Planes[0] + l.Planes[1]) / 32)
 	nsuper := nsub / l.SuperSub

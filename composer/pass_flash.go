@@ -523,8 +523,8 @@ func flashParts() Workgroups { return Workgroups{Pad: 1, Copies: 1} }
 func (p Flash) geom(R, H, Hk, Dk, Dv int, vik bool, d Device) (flashGeom, int) {
 	tm, tn, tk := d.Matrix[0], d.Matrix[1], d.Matrix[2]
 	limit := p.Shared
-	if d.Shared > 0 {
-		limit = min(limit, d.Shared)
+	if gs := d.groupShared(); gs > 0 {
+		limit = min(limit, gs)
 	}
 	S := flashSlices(Dk/tk, Dv/tn)
 	if p.Slices > 0 {

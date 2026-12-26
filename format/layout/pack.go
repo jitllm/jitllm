@@ -162,6 +162,10 @@ func packPer(t Quant, nrows, n int) int {
 // packRows packs rows [lo, hi) of one tensor. Its q scratch is per call, which
 // is what makes the fan-out above safe.
 func packRows(t Quant, qi qinfo, src []byte, qs, d, sc []uint32, nrows, nsuper, lo, hi int) {
+	if qi.grid {
+		packGridRows(t, qi, src, qs, d, nrows, nsuper, lo, hi)
+		return
+	}
 	q := make([]int32, qi.sub)
 	for r := lo; r < hi; r++ {
 		for sb := 0; sb < nsuper; sb++ {
@@ -205,6 +209,39 @@ func packRows(t Quant, qi qinfo, src []byte, qs, d, sc []uint32, nrows, nsuper, 
 			}
 		}
 	}
+}
+
+// packGridRows packs rows [lo, hi) of a grid format: each super-block's
+// source words but its d, word j of super-block b of row r at
+// (b*words+j)*nrows + r, and the d into its slot of the d plane.
+func packGridRows(t Quant, qi qinfo, src []byte, qs, d []uint32, nrows, nsuper, lo, hi int) {
+	words, dAt, _ := GridBlock(t)
+	for r := lo; r < hi; r++ {
+		for sb := 0; sb < nsuper; sb++ {
+			blk := src[(r*nsuper+sb)*qi.blockB:][:qi.blockB]
+			body, dBits := blk, uint16(0)
+			if dAt >= 0 {
+				body, dBits = blk[dAt+2:], binary.LittleEndian.Uint16(blk[dAt:])
+			} else {
+				dBits = iq1mScale(blk)
+			}
+			for j := 0; j < words; j++ {
+				qs[(sb*words+j)*nrows+r] = binary.LittleEndian.Uint32(body[4*j:])
+			}
+			di, slot := DIndex(t, sb, nrows, r)
+			d[di] |= uint32(dBits) << (16 * uint(slot))
+		}
+	}
+}
+
+// iq1mScale is an IQ1_M block's f16 d: the top nibbles of its four scale
+// words, the first lowest.
+func iq1mScale(blk []byte) uint16 {
+	var h uint16
+	for i := range 4 {
+		h |= binary.LittleEndian.Uint16(blk[48+2*i:]) >> 12 << (4 * uint(i))
+	}
+	return h
 }
 
 // packSub writes one sub-block's integers in the device layout: for 4-bit, the
@@ -493,6 +530,9 @@ func DSlots(q Quant) int {
 	switch {
 	case qtab(q).e8m0:
 		return 4
+	case qtab(q).grid:
+		// A grid format's d is alone in its word, two rows to it.
+		return 2
 	case qtab(q).biasArray, qtab(q).d32:
 		// A minimum beside the scale needs the whole word, whatever perSuper
 		// is (Q5_1's d and m, a k-quant's d and dmin), and so does an f32
@@ -551,6 +591,9 @@ func PackedWords(t Quant, nrows, k int) (qs, d, sc int, err error) {
 	}
 	nsub := k / qi.sub
 	qs = nrows * nsub * (qi.sub * (qi.bits + qi.hi) / 32)
+	if words, _, ok := GridBlock(t); ok {
+		qs = nrows * (k / qi.blockE) * words
+	}
 	// One d word per super-block per row, except that DSlots rows share a
 	// word on the formats with one scale per 32 weights (see DIndex); the row
 	// count rounds up so a ragged last group cannot start super-block s+1
@@ -562,6 +605,8 @@ func PackedWords(t Quant, nrows, k int) (qs, d, sc int, err error) {
 		d = nsuper * nrows
 	}
 	switch {
+	case qi.grid:
+		// The scales are fields of the payload words.
 	case ScStream(t):
 		sc = nrows * nsuper * ScStreamWords
 	case qi.perSuper > 1:

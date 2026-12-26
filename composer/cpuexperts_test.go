@@ -56,7 +56,7 @@ func gateComposedCPUExpertPages(
 		if !sh.vnni {
 			dev.ISA &^= uint64(x86.ISAVNNI)
 		}
-		for _, typ := range []quant.Type{quant.F32, quant.Q8_0, quant.Q4_K, quant.Q6_K, quant.MXFP4, quant.IQ4_XS, quant.Q2_K} {
+		for _, typ := range []quant.Type{quant.F32, quant.Q8_0, quant.Q4_K, quant.Q6_K, quant.MXFP4, quant.IQ4_XS, quant.Q2_K, quant.IQ2_XXS, quant.IQ2_XS, quant.IQ2_S, quant.IQ3_XXS, quant.IQ3_S, quant.IQ1_S, quant.IQ1_M} {
 			if K%int(typ.BlockElems()) != 0 {
 				continue
 			}

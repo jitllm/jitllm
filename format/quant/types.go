@@ -32,6 +32,17 @@ const (
 	// non-linear table (IQ4NLValues). Qwen3.8-Flash-Next's n-gram table ships
 	// in it, read only by a row gather.
 	IQ4_NL Type = 20
+	// The grid types: a code is a value of an entry of a constant table of
+	// eight (four for IQ3) values, indexed by a field of the block, signed
+	// by another (IQ2, IQ3) or shifted by an eighth (IQ1), in 256-element
+	// super-blocks of one f16 d and small per-sub-block scales.
+	IQ2_XXS Type = 16
+	IQ2_XS  Type = 17
+	IQ3_XXS Type = 18
+	IQ1_S   Type = 19
+	IQ3_S   Type = 21
+	IQ2_S   Type = 22
+	IQ1_M   Type = 29
 	// IQ4_XS is IQ4_NL's codes in 256-element super-blocks: one f16 d and a
 	// six-bit scale per 32, the weight d*(scale-32)*IQ4NLValues()[code].
 	IQ4_XS Type = 23
@@ -103,19 +114,19 @@ func blockInfoOf(t Type) ([2]uint64, bool) {
 		return [2]uint64{256, 210}, true
 	case Q8_K:
 		return [2]uint64{256, 292}, true
-	case 16:
+	case IQ2_XXS:
 		return [2]uint64{256, 66}, true
-	case 17:
+	case IQ2_XS:
 		return [2]uint64{256, 74}, true
-	case 18:
+	case IQ3_XXS:
 		return [2]uint64{256, 98}, true
-	case 19:
+	case IQ1_S:
 		return [2]uint64{256, 50}, true
 	case 20:
 		return [2]uint64{32, 18}, true
-	case 21:
+	case IQ3_S:
 		return [2]uint64{256, 110}, true
-	case 22:
+	case IQ2_S:
 		return [2]uint64{256, 82}, true
 	case IQ4_XS:
 		return [2]uint64{256, 136}, true
@@ -129,7 +140,7 @@ func blockInfoOf(t Type) ([2]uint64, bool) {
 		return [2]uint64{1, 8}, true
 	case 28:
 		return [2]uint64{1, 8}, true
-	case 29:
+	case IQ1_M:
 		return [2]uint64{256, 56}, true
 	case TQ1_0:
 		return [2]uint64{256, 54}, true
@@ -173,19 +184,19 @@ func typeName(t Type) (string, bool) {
 		return "Q6_K", true
 	case Q8_K:
 		return "Q8_K", true
-	case 16:
+	case IQ2_XXS:
 		return "IQ2_XXS", true
-	case 17:
+	case IQ2_XS:
 		return "IQ2_XS", true
-	case 18:
+	case IQ3_XXS:
 		return "IQ3_XXS", true
-	case 19:
+	case IQ1_S:
 		return "IQ1_S", true
 	case 20:
 		return "IQ4_NL", true
-	case 21:
+	case IQ3_S:
 		return "IQ3_S", true
-	case 22:
+	case IQ2_S:
 		return "IQ2_S", true
 	case IQ4_XS:
 		return "IQ4_XS", true
@@ -199,7 +210,7 @@ func typeName(t Type) (string, bool) {
 		return "I64", true
 	case 28:
 		return "F64", true
-	case 29:
+	case IQ1_M:
 		return "IQ1_M", true
 	case BF16:
 		return "BF16", true
@@ -270,7 +281,8 @@ func itoa(v uint64) string {
 // A gate that sweeps this cannot miss a newly added format, where hand-written
 // lists in each test once did.
 func PackedTypes() []Type {
-	return []Type{Q4_0, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, MXFP4, TQ2_0, TQ2_F32, IQ4_XS}
+	return []Type{Q4_0, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, MXFP4, TQ2_0, TQ2_F32, IQ4_XS,
+		IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ3_S, IQ1_S, IQ1_M}
 }
 
 // PlantScales overwrites every block's scale fields in src -- a buffer of whole
@@ -291,6 +303,17 @@ func PlantScales(t Type, src []byte, seed int) bool {
 		e8m0 := []byte{127, 128, 126, 129, 104, 108, 113, 114, 120, 135, 143, 131}
 		for b := 0; b+17 <= len(src); b += 17 {
 			src[b] = e8m0[(b/17+seed)%len(e8m0)]
+		}
+		return true
+	}
+	if t == IQ1_M {
+		// IQ1_M's d is the top nibbles of its four scale words, low first.
+		for b := 0; b+56 <= len(src); b += 56 {
+			h := []uint16{0x3C00, 0x3800, 0x0001, 0x03FF, 0x0400, 0x1000, 0x2E00, 0x7BFF, 0x5000, 0x0801}[(b/56+seed)%10]
+			for i := range 4 {
+				o := b + 48 + 2*i
+				src[o+1] = src[o+1]&0x0F | byte(h>>(4*i)&0xF)<<4
+			}
 		}
 		return true
 	}
@@ -356,6 +379,8 @@ func scaleOffsets(t Type) ([]int, bool) {
 		return []int{0, 2}, true // d, dmin
 	case Q2_K:
 		return []int{80, 82}, true // d, dmin, after the scales and the codes
+	case IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ3_S, IQ1_S:
+		return []int{0}, true
 	case Q5_1:
 		return []int{0, 2}, true // d, m
 	case Q6_K:

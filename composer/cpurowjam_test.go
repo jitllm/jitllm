@@ -76,7 +76,7 @@ func TestCPURowJamReadsTheWeightOnce(t *testing.T) {
 		isas["without vnni"] = host &^ vnni
 	}
 	checked := 0
-	for _, typ := range []quant.Type{quant.Q4_K, quant.Q5_K, quant.Q6_K, quant.Q8_0, quant.Q3_K, quant.Q4_0, quant.Q5_0, quant.Q5_1, quant.TQ2_0, quant.TQ2_F32, quant.MXFP4, quant.IQ4_XS, quant.Q2_K} {
+	for _, typ := range []quant.Type{quant.Q4_K, quant.Q5_K, quant.Q6_K, quant.Q8_0, quant.Q3_K, quant.Q4_0, quant.Q5_0, quant.Q5_1, quant.TQ2_0, quant.TQ2_F32, quant.MXFP4, quant.IQ4_XS, quant.Q2_K, quant.IQ2_XXS, quant.IQ2_XS, quant.IQ2_S, quant.IQ3_XXS, quant.IQ3_S, quant.IQ1_S, quant.IQ1_M} {
 		for name, isa := range isas {
 			name := fmt.Sprintf("%v/%s", typ, name)
 			k, jam := rowsForm(t, rowJamRegistry(2), typ, isa, 8)
@@ -119,14 +119,36 @@ func TestCPURowJamReadsTheWeightOnce(t *testing.T) {
 
 // fourRowsRefused is the packed types whose shipping prompt matvec the
 // registers refuse at four rows a call, by whether the host has VNNI: each
-// halves to two. A list that only shrinks.
-func fourRowsRefused() map[string]bool { return map[string]bool{} }
+// halves to two. A list that only shrinks. IQ3_S gathers four grid entries
+// a row a step into Jam's lanes, and at four rows its floats outnumber the
+// vector registers: two rows with the lanes, where four rows a call ran
+// them scalar before the gather.
+func fourRowsRefused() map[string]bool {
+	return map[string]bool{"IQ3_S/novnni": true, "IQ3_S/vnni": true}
+}
 
 // tableCodes is the packed types whose codes the CPU reads through a table
-// load a lane at a time, so their prompt matvec keeps no Jam lanes: a
-// byte-table lookup the lanes take (a byte shuffle on x86 and arm64) is the
-// owed kernel. A list that only shrinks.
+// load a lane at a time, so their prompt matvec keeps no Jam lanes. A list
+// that only shrinks: the grid types left it when the lanes took their
+// entries as a gather (OpGather).
 func tableCodes() map[quant.Type]bool { return map[quant.Type]bool{} }
+
+// gridCodes is the packed types whose codes are entries of a grid, each
+// lane's its own: their prompt matvec keeps Jam's lanes by a gather.
+func gridCodes() map[quant.Type]bool {
+	return map[quant.Type]bool{quant.IQ2_XXS: true, quant.IQ2_XS: true, quant.IQ2_S: true,
+		quant.IQ3_XXS: true, quant.IQ3_S: true, quant.IQ1_S: true, quant.IQ1_M: true}
+}
+
+func gatherCount(k *Kernel) int {
+	n := 0
+	for _, nd := range k.Nodes {
+		if nd.Op == OpGather {
+			n++
+		}
+	}
+	return n
+}
 
 // TestCPUPromptRunsFourRowsACall holds the shipping profile's prompt matvec
 // on the CPU to four rows a call where the registers hold them, Jam's lanes
@@ -142,7 +164,7 @@ func TestCPUPromptRunsFourRowsACall(t *testing.T) {
 		isas = append(isas, host&^vnni)
 	}
 	four := 0
-	for _, typ := range []quant.Type{quant.Q4_K, quant.Q5_K, quant.Q6_K, quant.Q8_0, quant.Q3_K, quant.Q4_0, quant.Q5_0, quant.Q5_1, quant.TQ2_0, quant.TQ2_F32, quant.MXFP4, quant.IQ4_XS, quant.Q2_K} {
+	for _, typ := range []quant.Type{quant.Q4_K, quant.Q5_K, quant.Q6_K, quant.Q8_0, quant.Q3_K, quant.Q4_0, quant.Q5_0, quant.Q5_1, quant.TQ2_0, quant.TQ2_F32, quant.MXFP4, quant.IQ4_XS, quant.Q2_K, quant.IQ2_XXS, quant.IQ2_XS, quant.IQ2_S, quant.IQ3_XXS, quant.IQ3_S, quant.IQ1_S, quant.IQ1_M} {
 		for _, isa := range isas {
 			key := fmt.Sprintf("%v/novnni", typ)
 			if isa&vnni != 0 {
@@ -159,6 +181,8 @@ func TestCPUPromptRunsFourRowsACall(t *testing.T) {
 				t.Errorf("%s: the prompt's matvec does not run %d rows a call", key, want)
 			case typ != quant.MXFP4 && !tableCodes()[typ] && !k.wide():
 				t.Errorf("%s: %d rows a call lost Jam's lanes", key, k.Jam)
+			case gridCodes()[typ] && gatherCount(k) == 0:
+				t.Errorf("%s: a grid's entries read with no gather", key)
 			case jam == 0 || want*jam > off:
 				t.Errorf("%s: %d rows a call load %d weight words a launch, against %d a row a call", key, want, jam, off)
 			default:

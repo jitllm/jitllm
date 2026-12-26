@@ -137,12 +137,23 @@ func (p *packed) Bytes(t *[16]uint8, q int) int {
 	return w
 }
 
+// Grid is word i of a grid type's table, its entries words of constants.
+func (p *packed) Grid(g *jlm.Grid, i int) int {
+	return p.x.load(p.constants(g.Entries), i)
+}
+
 // table is the input holding the format's code table, appended at its
 // first read.
 func (p *packed) table(t *[16]uint8) int {
+	return p.constants(string(t[:]))
+}
+
+// constants is the input holding a format's table of bytes, words of
+// constants, appended at its first read; a format has one.
+func (p *packed) constants(t string) int {
 	if p.codes < 0 {
-		var w []uint32
-		for i := 0; i < 16; i += 4 {
+		w := make([]uint32, 0, len(t)/4)
+		for i := 0; i+4 <= len(t); i += 4 {
 			w = append(w, uint32(t[i])|uint32(t[i+1])<<8|uint32(t[i+2])<<16|uint32(t[i+3])<<24)
 		}
 		p.codes = len(*p.in)

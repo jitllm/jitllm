@@ -10,8 +10,10 @@ import (
 // sums as vectors inside that loop: each vector of the outer trips its copy
 // of the inner loop's body and sums, the inner loop's loads that the outer
 // trips move consecutive and the rest broadcast, and the sums stored a
-// vector each. At most Sums sums are made, less the registers an op of the
-// inner loop needs besides its own (Temps); an outer loop counted at run
+// vector each; a load of a table of constants at an address the lanes make
+// apart each lane's own (OpGather). At most Sums sums are made, less the
+// registers an op of the inner loop needs besides its own (Temps, a load
+// the lanes gather counted as OpGather); an outer loop counted at run
 // time, or whose vectors' sums would be more, runs a vector a trip, the
 // trips that do not fill one after it in a copy of the loops as they were.
 // With Walk set the
@@ -46,7 +48,7 @@ func (p Jam) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 			}
 			i := in[0]
 			folds := k.foldsOf(i)
-			budget := p.Sums - k.temps(i, p.Temps)
+			budget := p.Sums - k.temps(i, k.iterOf(o), p.Temps)
 			if len(folds) == 0 {
 				continue
 			}
@@ -76,26 +78,27 @@ func (p Jam) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 // inner loop i and o's stores only as their last coordinate, by one, and
 // o stores only the sums i makes.
 func (k *Kernel) jammable(o, i int) bool {
-	_, ok := k.jamSteps(o, i)
+	_, _, ok := k.jamSteps(o, i)
 	return ok
 }
 
 // jamSteps is jammable, with the elements o's iteration moves each store
-// by: one, or for a float stored at a flat index, any constant. Inner
-// loop i's bounds are one for every lane, so none reads o's iteration.
-func (k *Kernel) jamSteps(o, i int) ([]int, bool) {
+// by: one, or for a float stored at a flat index, any constant, and the
+// loads its lanes gather (Kernel.gathers). Inner loop i's bounds are one
+// for every lane, so none reads o's iteration.
+func (k *Kernel) jamSteps(o, i int) ([]int, map[int]bool, bool) {
 	it := k.iterOf(o)
 	if it < 0 || k.readsAsValue(i, it) {
-		return nil, false
+		return nil, nil, false
 	}
 	li := k.Loops[i]
 	for _, b := range []int{li.Count, li.Span, li.End} {
 		if b > 0 && k.readsNode(b-1, it) {
-			return nil, false
+			return nil, nil, false
 		}
 	}
 	if pos := k.Positions; pos != nil && pos.Loop == i && (k.readsNode(pos.First, it) || k.readsNode(pos.End, it)) {
-		return nil, false
+		return nil, nil, false
 	}
 	hs := k.Homes()
 	g := newAlg(k)
@@ -133,17 +136,24 @@ func (k *Kernel) jamSteps(o, i int) ([]int, bool) {
 		return ok && c == 1
 	}
 	folds := k.foldsOf(i)
+	var gather map[int]bool
 	for x, nd := range k.Nodes {
 		if nd.Op != OpLoad || x >= len(hs) || hs[x] != i {
 			continue
 		}
 		if k.readsNode(x, it) && !consecutive(nd.Ax, nd.A) {
-			return nil, false
+			if !k.gathers(x, it) {
+				return nil, nil, false
+			}
+			if gather == nil {
+				gather = map[int]bool{}
+			}
+			gather[x] = true
 		}
 		// An address a carried value makes is each lane's own data.
 		for _, f := range folds {
 			if k.readsNode(x, f) {
-				return nil, false
+				return nil, nil, false
 			}
 		}
 	}
@@ -153,7 +163,7 @@ func (k *Kernel) jamSteps(o, i int) ([]int, bool) {
 			continue
 		}
 		if s.At != o || k.Nodes[s.Val].Op != OpFold || k.Nodes[s.Val].At != i {
-			return nil, false
+			return nil, nil, false
 		}
 		steps[j] = 1
 		if consecutive(s.Ax, s.Ix) {
@@ -161,11 +171,46 @@ func (k *Kernel) jamSteps(o, i int) ([]int, bool) {
 		}
 		c, ok := step(s.Ix)
 		if s.Ax != nil || !ok || k.Nodes[s.Val].Type != ir.F32 || k.Bufs[s.Buf].Half {
-			return nil, false
+			return nil, nil, false
 		}
 		steps[j] = c
 	}
-	return steps, true
+	return steps, gather, true
+}
+
+// gathers reports whether load x is one a jam's lanes each take at their
+// own index (OpGather): a word of a table of constants nothing in k writes,
+// at a flat index that reads iteration it only through other loads.
+func (k *Kernel) gathers(x, it int) bool {
+	nd := k.Nodes[x]
+	b := k.Bufs[nd.Buf]
+	if nd.Ax != nil || nd.Ptr != 0 || nd.Mem || b.Words == nil || b.Half || b.Word > 0 || ElemBytes(b) != 4 {
+		return false
+	}
+	for _, s := range k.Stores {
+		if !s.Barrier && !s.Run && k.Bufs[s.Buf].Operand == b.Operand {
+			return false
+		}
+	}
+	seen := map[int]bool{}
+	var walk func(y int) bool
+	walk = func(y int) bool {
+		if y == it {
+			return true
+		}
+		if seen[y] || k.Nodes[y].Op == OpLoad || k.Nodes[y].Op == OpFold {
+			return false
+		}
+		seen[y] = true
+		nd := k.Nodes[y]
+		for a := range k.Reads(&nd) {
+			if walk(a) {
+				return true
+			}
+		}
+		return false
+	}
+	return !walk(nd.A)
 }
 
 // readsAsValue reports whether loop i's sums or its stores' values read
@@ -208,12 +253,16 @@ func (k *Kernel) readsAsValue(i, it int) bool {
 }
 
 // temps is the most registers besides its own an op of loop i needs.
-func (k *Kernel) temps(i int, need map[Op]int) int {
+func (k *Kernel) temps(i, it int, need map[Op]int) int {
 	hs := k.Homes()
 	t := 0
 	for x, nd := range k.Nodes {
 		if x < len(hs) && hs[x] >= 0 && k.within(hs[x], i) {
-			t = max(t, need[nd.Op])
+			op := nd.Op
+			if op == OpLoad && it >= 0 && k.readsNode(x, it) && k.gathers(x, it) {
+				op = OpGather
+			}
+			t = max(t, need[op])
 		}
 	}
 	return t
@@ -324,12 +373,19 @@ func (k *Kernel) jam(o, i int, p Jam, runtime bool, n int) *Kernel {
 	if runtime {
 		m.stripTail(o, i, n*L)
 	}
-	steps, _ := k.jamSteps(o, i)
+	steps, gather, _ := k.jamSteps(o, i)
 	hs := m.Homes()
 	var lanes []int
 	for x, nd := range m.Nodes {
-		if nd.Op == OpLoad && x < len(hs) && hs[x] == i && !m.readsNode(x, it) {
+		if nd.Op != OpLoad || x >= len(hs) || hs[x] != i {
+			continue
+		}
+		switch {
+		case !m.readsNode(x, it):
 			lanes = append(lanes, x)
+		case gather[x]:
+			// Copied as a value: its index each lane's own.
+			m.Nodes[x].Op = OpGather
 		}
 	}
 	bcast := map[int]int{}

@@ -577,8 +577,15 @@
       "Q4_K",
       "Q5_K",
       "Q6_K",
+      "IQ2_XXS",
+      "IQ2_XS",
+      "IQ3_XXS",
+      "IQ1_S",
       "IQ4_NL",
+      "IQ3_S",
+      "IQ2_S",
       "IQ4_XS",
+      "IQ1_M",
       "BF16",
       "TQ1_0",
       "TQ2_0",
@@ -598,7 +605,14 @@
       "MXFP4",
       "TQ2_0",
       "TQ2_F32",
-      "IQ4_XS"
+      "IQ4_XS",
+      "IQ2_XXS",
+      "IQ2_XS",
+      "IQ2_S",
+      "IQ3_XXS",
+      "IQ3_S",
+      "IQ1_S",
+      "IQ1_M"
     ]
   },
   "backends": [

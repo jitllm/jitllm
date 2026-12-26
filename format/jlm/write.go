@@ -109,6 +109,20 @@ func packerOf(t Type) (layout.Quant, bool) {
 		return layout.IQ4XS, true
 	case TypeQ2S:
 		return layout.Q2K, true
+	case TypeIQ2XXS:
+		return layout.IQ2XXS, true
+	case TypeIQ2XS:
+		return layout.IQ2XS, true
+	case TypeIQ2S:
+		return layout.IQ2S, true
+	case TypeIQ3XXS:
+		return layout.IQ3XXS, true
+	case TypeIQ3S:
+		return layout.IQ3S, true
+	case TypeIQ1S:
+		return layout.IQ1S, true
+	case TypeIQ1M:
+		return layout.IQ1M, true
 	}
 	return 0, false
 }
