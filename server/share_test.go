@@ -2,9 +2,11 @@ package server
 
 import (
 	"context"
+	"runtime"
 	"testing"
 
 	"github.com/jitllm/jitllm/engine"
+	"github.com/jitllm/jitllm/internal/cmd/goheap"
 )
 
 // Two models loaded into one engine divide its host budget: neither may
@@ -152,12 +154,17 @@ func TestEveryLoadRederivesTheOffHeapBudget(t *testing.T) {
 // and loads overlap, so Config.Loading is called as the first load in flight
 // starts and what it returns as the last ends, once each however the loads
 // interleave, and a load through LoadModel is one of them. jitllmd hands
-// goheap.Loading here.
+// goheap.Loading here, whose last end also collects the load's garbage and
+// returns the memory.
 //
 // VIOLATION SIGNATURE. Without the count in loading, the first load's end
 // puts the growth back under the second:
 //
 //	the growth was put back with a load still in flight
+//
+// Without debug.FreeOSMemory in goheap.Loading's restore:
+//
+//	the last load's end forced 0 collections
 func TestLoadsRaiseTheCollectorOnce(t *testing.T) {
 	e, a, _ := loadedEngine(t, smallModel, "a", LoadOptions{})
 	raised, restored := 0, 0
@@ -182,5 +189,31 @@ func TestLoadsRaiseTheCollectorOnce(t *testing.T) {
 	}
 	if raised != 2 || restored != 2 {
 		t.Fatalf("a load through LoadModel raised the growth %d times and put it back %d", raised-1, restored-1)
+	}
+
+	t.Setenv("GOGC", "")
+	t.Setenv("JITLLM_GOGC", "")
+	e.cfg.Loading = goheap.Loading
+	first, second = e.loading(), e.loading()
+	garbage := make([]byte, 64<<20)
+	for i := 0; i < len(garbage); i += 4096 {
+		garbage[i] = 1
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	first()
+	runtime.ReadMemStats(&after)
+	if n := after.NumForcedGC - before.NumForcedGC; n != 0 {
+		t.Fatalf("an end with a load still in flight forced %d collections", n)
+	}
+	runtime.KeepAlive(garbage)
+	garbage = nil
+	second()
+	runtime.ReadMemStats(&after)
+	if n := after.NumForcedGC - before.NumForcedGC; n == 0 {
+		t.Fatalf("the last load's end forced %d collections", n)
+	}
+	if got := int64(after.HeapReleased) - int64(before.HeapReleased); got < 32<<20 {
+		t.Fatalf("the last load's end returned %d bytes of the load's garbage", got)
 	}
 }
