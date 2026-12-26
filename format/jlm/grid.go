@@ -136,5 +136,47 @@ func gridParts[V any](a Arith[V], l TypeLayout, rows int, r, c V) (code, scale, 
 	return code, scale, a.FConst(0)
 }
 
+// gridWord is DecodeWord for a grid type: the four codes from element c,
+// one a byte, a word of the table read once for the four. The signs are a
+// byte mask, each code negated as its bits flipped and one added, and IQ1's
+// code is Mul times the entry plus one less twice the delta, byte by byte.
+func gridWord[V any](a Arith[V], l TypeLayout, rows int, r, c V) V {
+	g := l.Grid
+	u := a.U
+	ones, lows := u(0x01010101), u(0x7f7f7f7f)
+	add := func(x, y V) V {
+		return a.Xor(a.Add(a.And(x, lows), a.And(y, lows)), a.And(a.Xor(x, y), u(0x80808080)))
+	}
+	super, e := a.Div(c, u(QK)), a.Rem(c, u(QK))
+	grp := a.Div(e, u(uint32(g.Width)))
+	idx := gridField(a, g.Index, g, rows, super, r, grp)
+	if g.IndexHi.Bits > 0 {
+		idx = a.Add(idx, a.Shl(gridField(a, g.IndexHi, g, rows, super, r, grp), u(uint32(g.Index.Bits))))
+	}
+	j := a.Rem(e, u(uint32(g.Width)))
+	w := a.Grid(g, a.Add(a.Mul(idx, u(uint32(g.Width/4))), a.Div(j, u(4))))
+	if g.Signs.Bits > 0 {
+		s := gridField(a, g.Signs, g, rows, super, r, a.Div(e, u(8)))
+		if g.Parity {
+			p := a.Xor(s, a.Shr(s, u(4)))
+			p = a.Xor(p, a.Shr(p, u(2)))
+			p = a.Xor(p, a.Shr(p, u(1)))
+			s = a.Add(s, a.Shl(a.And(p, u(1)), u(7)))
+		}
+		s4 := a.And(a.Shr(s, a.Rem(e, u(8))), u(0xf))
+		m := a.Mul(a.And(a.Mul(s4, u(0x00204081)), ones), u(0xff))
+		w = add(a.Xor(w, m), a.And(m, ones))
+	}
+	if g.Delta.Bits > 0 {
+		even := u(0x00ff00ff)
+		M := u(uint32(g.Mul))
+		w = a.Add(a.And(a.Mul(a.And(w, even), M), even), a.And(a.Shl(a.Mul(a.And(a.Shr(w, u(8)), even), M), u(8)), u(0xff00ff00)))
+		dl := gridField(a, g.Delta, g, rows, super, r, a.Div(e, u(uint32(g.DeltaPer))))
+		k := a.And(a.Sub(u(1), a.Shl(dl, u(1))), u(0xff))
+		w = add(w, a.Mul(k, ones))
+	}
+	return w
+}
+
 // QK is a grid type's super-block: the elements one d covers.
 const QK = 256

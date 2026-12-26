@@ -217,6 +217,9 @@ func DecodeWord[V any](a Arith[V], l TypeLayout, rows int, r, c V) (codes V, ok 
 	if !l.WordCodes() {
 		return codes, false
 	}
+	if l.Grid != nil {
+		return gridWord(a, l, rows, r, c), true
+	}
 	bits, hi := l.Planes[0], l.Planes[1]
 	u := a.U
 	R := u(uint32(rows))
@@ -282,8 +285,11 @@ func (l TypeLayout) negativeCodes() bool {
 // of a byte or less, through a code table only from one plane, four of them
 // in one word.
 func (l TypeLayout) WordCodes() bool {
+	if g := l.Grid; g != nil {
+		return l.Sub%4 == 0 && g.Width%4 == 0
+	}
 	bits := l.Planes[0]
-	if l.Grid != nil || bits == 0 {
+	if bits == 0 {
 		return false
 	}
 	if l.Codes != nil && (l.Planes[1] != 0 || l.Signed) || l.Sub%4 != 0 || bits > 8 || 8%bits != 0 {
