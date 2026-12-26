@@ -141,6 +141,8 @@ func digestOn(t *testing.T, path string, g *gpu.GPU) ([]uint64, []string) {
 				if ds, err = e.Composer().Digests(); err != nil {
 					t.Fatal(err)
 				}
+				rp, wk := e.Composer().Replays()
+				t.Logf("%d kernels replayed, %d walked", rp, wk)
 			}
 		}
 	} else {
