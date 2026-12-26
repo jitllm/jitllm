@@ -39,10 +39,11 @@ type DefaultMemoryPolicy struct {
 	trials  map[*LoadedModel]*memTrial
 	pending map[*LoadedModel]*pendingGrow
 
-	// Promotions, Demotions, Reverts and HostGrows count what the policy
-	// did: blocks placed onto room, blocks moved off for pressure,
-	// promotions measured slower and undone, and re-divisions of the host.
-	Promotions, Demotions, Reverts, HostGrows atomic.Int64
+	// Promotions, Demotions, Judged, Reverts and HostGrows count what the
+	// policy did: blocks placed onto room, blocks moved off for pressure,
+	// promotions measured, those measured slower and undone, and
+	// re-divisions of the host.
+	Promotions, Demotions, Judged, Reverts, HostGrows atomic.Int64
 }
 
 // growKey is one model's budget on one card.
@@ -51,11 +52,12 @@ type growKey struct {
 	card string
 }
 
-// rateMark is a model's decode counters at a moment.
+// rateMark is a model's steady decode counters at a moment: the generates
+// that ran start to finish on one placement (LoadedModel.finished).
 type rateMark struct{ tokens, nanos int64 }
 
 func markOf(lm *LoadedModel) rateMark {
-	return rateMark{lm.tokensGenerated.Load(), lm.decodeNanos.Load()}
+	return rateMark{lm.steadyTokens.Load(), lm.steadyNanos.Load()}
 }
 
 // perToken is decode nanoseconds per token since m, and whether enough
@@ -69,8 +71,10 @@ func (m rateMark) perToken(now rateMark) (float64, bool) {
 }
 
 // memTrial is a promotion being measured. Its window opens at the call
-// after the one that placed it (started): a generate in flight while the
-// placement held the instance counts its wait as decode time.
+// after the one that placed it (started), past the placement's first steps,
+// and counts the generates that ran start to finish on it: one in flight
+// across the placement ran its first tokens where the blocks were and
+// waited on the move, which reads as the promotion's.
 type memTrial struct {
 	card    string
 	blocks  []int
@@ -469,6 +473,14 @@ func (e *Engine) moveHome(lm *LoadedModel, g *gpu.GPU, i int, blocks []int) int 
 	return moved
 }
 
+// verdict is the trial's decode time a token since its window opened, at
+// now, and whether that is slower than before by more than revertMargin; ok
+// is false until trialTokens ran.
+func (t *memTrial) verdict(now rateMark) (after float64, slower, ok bool) {
+	after, ok = t.at.perToken(now)
+	return after, ok && after > t.before*(1+revertMargin), ok
+}
+
 // judge reads each promotion being measured once it has run trialTokens,
 // and undoes the ones that decode slower than before by more than
 // revertMargin.
@@ -478,12 +490,13 @@ func (p *DefaultMemoryPolicy) judge(e *Engine) {
 			t.at, t.started = markOf(lm), true
 			continue
 		}
-		after, ok := t.at.perToken(markOf(lm))
+		after, slower, ok := t.verdict(markOf(lm))
 		if !ok {
 			continue
 		}
 		delete(p.trials, lm)
-		if after <= t.before*(1+revertMargin) {
+		p.Judged.Add(1)
+		if !slower {
 			continue
 		}
 		g, i := cardOf(lm, t.card)

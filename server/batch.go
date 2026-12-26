@@ -1675,6 +1675,7 @@ func (e *Engine) generateBatched(ctx context.Context, lp *stepLoop, s *Session, 
 		promptLP[0] = &TokenLogprob{Text: lm.m.Vocab.Decode(ids[:1]), Null: true}
 	}
 	now := time.Now()
+	epoch := lm.placed.Load()
 	r := &row{
 		tools:       tools,
 		promptLP:    promptLP,
@@ -1795,7 +1796,7 @@ func (e *Engine) generateBatched(ctx context.Context, lp *stepLoop, s *Session, 
 		s.unfed = append(s.unfed[:0], r.out[len(r.out)-1])
 	}
 	s.generated.Add(int64(res.n))
-	lm.finished(res.n, r.prefill, res.decode)
+	lm.finished(res.n, r.prefill, res.decode, epoch)
 	if !r.shared && res.err == nil {
 		lm.observe(res.n, s.ms.Pos(), res.decode)
 	}

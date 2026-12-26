@@ -604,16 +604,31 @@ type LoadedModel struct {
 	generates    atomic.Int64
 	prefillNanos atomic.Int64
 	decodeNanos  atomic.Int64
+	// placed counts the server's placement calls on the model (moving), and
+	// steadyTokens and steadyNanos are the decode of the generates that ran
+	// start to finish on one placement: the rate a placement is judged by
+	// (DefaultMemoryPolicy), which a generate a move ran through -- its
+	// tokens on the old placement and its wait on the move -- would blur.
+	placed                    atomic.Int64
+	steadyTokens, steadyNanos atomic.Int64
 }
 
 // finished records one generate: n tokens decoded, after a prefill of prefill,
-// in decode.
-func (lm *LoadedModel) finished(n int, prefill, decode time.Duration) {
+// in decode, its decode begun at placement epoch (placed).
+func (lm *LoadedModel) finished(n int, prefill, decode time.Duration, epoch int64) {
 	lm.tokensGenerated.Add(int64(n))
 	lm.generates.Add(1)
 	lm.prefillNanos.Add(int64(prefill))
 	lm.decodeNanos.Add(int64(decode))
+	if lm.placed.Load() == epoch {
+		lm.steadyTokens.Add(int64(n))
+		lm.steadyNanos.Add(int64(decode))
+	}
 }
+
+// moving marks a placement call on the model: a generate in flight across it
+// is left out of the steady rate.
+func (lm *LoadedModel) moving() { lm.placed.Add(1) }
 
 // gateIDs is what a session of this model must hold to run: one gate per
 // physical device its tier opened, keyed on the device and not on the spec
@@ -1170,6 +1185,7 @@ func (lm *LoadedModel) instances() []*engine.Instance {
 // session may lease hold one, and a session leasing one or another moves
 // nothing. A caller reads what f found only where mirror is false.
 func (lm *LoadedModel) placeAll(in *engine.Instance, f func(in *engine.Instance, mirror bool)) error {
+	lm.moving()
 	if err := in.Place(func(in *engine.Instance) { f(in, false) }); err != nil {
 		return err
 	}
@@ -2772,6 +2788,7 @@ func (e *Engine) Generate(ctx context.Context, o GenerateOptions, emit func(Even
 	stopMatched := ""
 	out := make([]int32, 0, min(maxTokens, 4096))
 	decodeStart := time.Now()
+	epoch := lm.placed.Load()
 	ind := indentRule{min: o.MinIndent}
 	n := 0
 	// pend is what a speculative round decided and the reply has not taken
@@ -2925,7 +2942,7 @@ func (e *Engine) Generate(ctx context.Context, o GenerateOptions, emit func(Even
 	}
 	decode := time.Since(decodeStart)
 	s.generated.Add(int64(n))
-	lm.finished(n, prefill, decode)
+	lm.finished(n, prefill, decode, epoch)
 	if sp == nil {
 		lm.observe(n, s.ms.Pos(), decode)
 	}

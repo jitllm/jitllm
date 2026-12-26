@@ -154,13 +154,19 @@ const eagerFreed = 2560 << 20
 // free; within the window (a test clock) every block is on the card. The
 // program allocates it again, a buffer at a time, each refusal a read of the
 // watch: the growth is given back and the blocks come home, until every
-// buffer is held. A generate runs all the while, every one of them greedy and
+// buffer is held. The first promotion is measured on the generates that ran
+// on it, and kept. A generate runs all the while, every one of them greedy and
 // the same tokens. Two cycles; the second leaves no part of the card's
 // ledger, its backend's allocations, the pool, the frames or the live heap
 // past where the first did, read between generates.
 //
 // VIOLATION SIGNATURE. NoMemoryWatch ("violation-no-watch") leaves the blocks
-// on the CPU with the card free: the embedder's report.
+// on the CPU with the card free: the embedder's report. Moving the blocks
+// home under pressure and then paging the rest in place (SettleSqueeze in
+// moveOver) leaves the second cycle's blocks off with the card's room to
+// spare (the tier: "the composer's buffers do not fit beside it"), and so
+// does a single growth per promotion (offerTries 1), which does not count
+// the composer's buffers for the widest step.
 func TestTheMemoryWatchFollowsAFreedCard(t *testing.T) {
 	for _, def := range []string{"cuda:0", "vulkan:0"} {
 		api, _, _ := strings.Cut(def, ":")
@@ -326,7 +332,9 @@ func followFreedCard(t *testing.T, spec string, watched bool) {
 	for range 3 {
 		tick()
 	}
-	waitGens(2)
+	// Enough tokens on the CPU that the first promotion has a rate to be
+	// measured against.
+	waitGens(trialTokens/len(ref) + 2)
 
 	var base eagerLedger
 	for cycle := 0; cycle < 2; cycle++ {
@@ -360,6 +368,27 @@ func followFreedCard(t *testing.T, spec string, watched bool) {
 		}
 		card, _ = placement()
 		waitGens(3)
+		if cycle == 0 {
+			up.mu.Lock()
+			measured := up.trials[lm] != nil
+			up.mu.Unlock()
+			if !measured {
+				t.Fatalf("cycle 0: the promotion is not being measured; %d judged: the gate needs a trial", up.Judged.Load())
+			}
+			for end := time.Now().Add(90 * time.Second); up.Judged.Load() == 0; {
+				if time.Now().After(end) {
+					t.Fatalf("cycle 0: the promotion was not judged in 90 s; %d tokens decoded", lm.tokensGenerated.Load())
+				}
+				tick()
+				tick()
+				waitGens(1)
+			}
+			if r := up.Reverts.Load(); r != 0 || instBlocks(lm) != nl {
+				t.Fatalf("cycle 0: every block on the card and the promotion was undone as slower (%d reverts, %d of %d blocks on the card): %+v",
+					r, instBlocks(lm), nl, e.OrchMoves())
+			}
+			t.Logf("cycle 0: the promotion measured and kept")
+		}
 		t.Logf("cycle %d: room held for the window, %d of %d blocks on the card (%d promotions); %s",
 			cycle, instBlocks(lm), nl, up.Promotions.Load(), eagerBudget(lm))
 

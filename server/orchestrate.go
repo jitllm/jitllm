@@ -652,6 +652,7 @@ func (lm *LoadedModel) sharesCard(o *LoadedModel) bool {
 // device the instance left (engine.ErrNotHome); one with no room on the
 // card comes there at its session's next run.
 func (e *Engine) settle(lm *LoadedModel, held *Session) error {
+	lm.moving()
 	e.mu.RLock()
 	ss := make([]*Session, 0, len(lm.sessions))
 	for _, s := range lm.sessions {
