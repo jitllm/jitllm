@@ -1149,6 +1149,7 @@ func (g *GPU) endPlacement() {
 func (d *devTier) endSizing(due bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.lockFault("space")
 	d.unseeded = false
 	if !due || !d.spaceDue() {
 		d.sizeSpace()
@@ -1925,6 +1926,7 @@ func (g *GPU) tailThenAll() []*devTier {
 func (g *GPU) headMovedTo(sid uint64, d *devTier) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.lockFault("head")
 	prev := g.headOf(sid)
 	g.routeHead(sid, prev, d)
 	if g.stagedHead == d {
@@ -3091,6 +3093,7 @@ func (g *GPU) fromTail() []*devTier {
 func (g *GPU) headOn(sid uint64, d *devTier) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.lockFault("head")
 	g.head = d
 	delete(g.headRoute, sid)
 	g.useHead(sid)

@@ -227,6 +227,7 @@ func (g *devTier) frameBudget(f *jlm.File, need uint64) (fr *jlm.Frames, keep bo
 func (g *devTier) warmBanks() []warmBank {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.lockFault("warm")
 	var ws []warmBank
 	for _, l := range g.layers {
 		if l == nil || l.stream == nil {

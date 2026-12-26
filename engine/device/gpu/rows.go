@@ -715,6 +715,7 @@ func (g *GPU) LayersRows(lo, hi int, pos, slot []int, seqLen int, x []float32, c
 func (g *GPU) rowsRoute(c *rowsCall, self uint64, lo, hi int, head *nn.Head) (rs []run, why string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.lockFault("rows")
 	rs, ok := g.runsInto(self, c.runs, lo, hi)
 	c.runs = nil
 	hd := g.headOf(self)
@@ -821,6 +822,7 @@ func (g *GPU) rowsStage(c *rowsCall, self uint64, rs []run, i int, pos, slot []i
 		return false, false
 	}
 	defer v.done()
+	g.lockFault("stage")
 	st := &v.stepRS
 	st.pos, st.slot, st.sid, st.self, st.seqLen = pos, slot, sid, self, seqLen
 	st.again = slices.ContainsFunc(rs[:i], func(o run) bool { return o.dev == r.dev })

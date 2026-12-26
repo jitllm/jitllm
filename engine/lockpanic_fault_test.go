@@ -17,11 +17,14 @@ import (
 // TestAPanicUnderATierLockFails panics inside a section of the tier held
 // under one of its locks (gpu.Faults.SetLockPanic). At placement: the
 // tier's admission, the exclusive call lock, a block's route, its forms
-// (a callback) and its frames' budget. At a step: the shared call lock, the
-// routes, the device's call, the KV's growth (an allocation), the
-// submission's span and its prologue (the launches). The panic reaches the
-// caller; another instance then places and steps on the tier, and the
-// Instances' Close and the tier's return. A lock the panic unwound past
+// (a callback), its frames' budget, the projection's route, the page
+// space's sizing and the streamed banks' warm. At a step: the shared call
+// lock, the routes, the device's call, the KV's growth (an allocation), the
+// submission's span and its prologue (the launches); in a step of two
+// sessions' rows, the rows' routes and a device's stage of them (its stage
+// lock and the session's lane). The panic reaches the caller; another
+// instance then places and steps on the tier, and the Instances' Close and
+// the tier's return. A lock the panic unwound past
 // without letting go was taken again by a deferred release on the way out,
 // and the step hung there with the panic never printed.
 func TestAPanicUnderATierLockFails(t *testing.T) {
@@ -36,8 +39,11 @@ func TestAPanicUnderATierLockFails(t *testing.T) {
 	defer m.Close()
 	ids := m.Vocab.Encode("Once upon a time", true)
 	ran := 0
-	atPlacement := map[string]bool{"admit": true, "take": true, "place": true, "form": true, "frames": true}
-	for _, site := range []string{"admit", "take", "place", "form", "frames", "step", "route", "call", "kv", "submit", "prologue"} {
+	atPlacement := map[string]bool{"admit": true, "take": true, "place": true, "form": true, "frames": true,
+		"head": true, "space": true, "warm": true}
+	inRows := map[string]bool{"rows": true, "stage": true}
+	for _, site := range []string{"admit", "take", "place", "form", "frames", "head", "space", "warm",
+		"step", "route", "call", "kv", "submit", "prologue", "rows", "stage"} {
 		for _, dev := range stepDevices() {
 			t.Run(site+"/"+dev, func(t *testing.T) {
 				var f gpu.Faults
@@ -45,13 +51,29 @@ func TestAPanicUnderATierLockFails(t *testing.T) {
 				if err != nil || g == nil {
 					noDevice(t, dev, err)
 				}
-				s := testInstance(t, m, len(ids)+8)
+				s := testInstance(t, m, len(ids)+16)
 				if !atPlacement[site] {
 					if err := s.SetDevice(g); err != nil {
 						t.Fatal(err)
 					}
 					if s.GPULayers() != m.Cfg.NLayer {
 						t.Fatalf("the device took %d of %d blocks", s.GPULayers(), m.Cfg.NLayer)
+					}
+				}
+				// A step of rows needs a second session beside s, every block
+				// and the head on the device.
+				var sb *Instance
+				if inRows[site] {
+					sb = testInstance(t, m, len(ids)+16)
+					if err := sb.SetDevice(g); err != nil {
+						t.Fatal(err)
+					}
+					if sb.GPULayers() != m.Cfg.NLayer || !sb.HeadOnDevice() || !s.HeadOnDevice() {
+						t.Fatalf("a step of rows needs every block and the head on the device: %d of %d, head %v",
+							sb.GPULayers(), m.Cfg.NLayer, sb.HeadOnDevice())
+					}
+					if _, err := sb.Prefill(ids); err != nil {
+						t.Fatal(err)
 					}
 				}
 				f.SetLockPanic(site)
@@ -71,6 +93,10 @@ func TestAPanicUnderATierLockFails(t *testing.T) {
 					_, err := s.Prefill(ids)
 					for i := 0; err == nil && i < 4; i++ {
 						_, err = s.Forward(ids[i])
+					}
+					for i := 0; err == nil && sb != nil && i < 4; i++ {
+						_, err = StepRuns([]Run{{Instance: s, Tokens: ids[i : i+1], Logits: true},
+							{Instance: sb, Tokens: ids[i : i+1], Logits: true}})
 					}
 					done <- fmt.Sprintf("the steps ended with %v", err)
 				}()
@@ -110,10 +136,16 @@ func TestAPanicUnderATierLockFails(t *testing.T) {
 				case <-time.After(2 * time.Minute):
 					t.Fatalf("another instance did not place and step on the tier after a panic under the lock at %s", site)
 				}
-				for _, c := range []struct {
+				type closer struct {
 					what  string
 					close func()
-				}{{"the other Instance's Close", func() { s2.Close() }}, {"Instance.Close", func() { s.Close() }}, {"the tier's Close", func() { g.Close() }}} {
+				}
+				closes := []closer{{"the other Instance's Close", func() { s2.Close() }}}
+				if sb != nil {
+					closes = append(closes, closer{"the second session's Instance.Close", func() { sb.Close() }})
+				}
+				closes = append(closes, closer{"Instance.Close", func() { s.Close() }}, closer{"the tier's Close", func() { g.Close() }})
+				for _, c := range closes {
 					closed := make(chan string, 1)
 					go func() {
 						defer func() {
