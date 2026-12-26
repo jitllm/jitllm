@@ -817,6 +817,10 @@ type Stats struct {
 	// MissHostSecs those the host ran of split steps: the rates the cost
 	// is measured at (missUploads).
 	MissUpBytes, MissUpSecs, MissHostBytes, MissHostSecs float64
+	// MissHostExperts is the distinct experts behind MissHostBytes, a step at
+	// a time: the host runs a split's rows one at a time, so it reads an
+	// expert once for every row that picked it, and the bytes count picks.
+	MissHostExperts int
 	// MissArmSecs, MissArmPages and MissArmSteps are, for uploads (0) and
 	// the host (1), the wall a one-row step took from its selection read to
 	// its page table written, the pages it missed and the steps.
@@ -1360,6 +1364,7 @@ func (s *Stats) add(o Stats) {
 	s.MissUpSecs += o.MissUpSecs
 	s.MissHostBytes += o.MissHostBytes
 	s.MissHostSecs += o.MissHostSecs
+	s.MissHostExperts += o.MissHostExperts
 	for a := range s.MissArmSecs {
 		s.MissArmSecs[a] += o.MissArmSecs[a]
 		s.MissArmPages[a] += o.MissArmPages[a]
