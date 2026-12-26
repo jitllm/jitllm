@@ -34,7 +34,7 @@ func TestRecurrentPoolReturnsEveryByte(t *testing.T) {
 	slot := uint64(2 * (p.Recurrent.StateLen + p.Recurrent.ConvState) * 4)
 	l0, l1 := &layer{linear: true, ok: true}, &layer{linear: true, ok: true}
 	dt.layers = map[int]*layer{0: l0, 1: l1}
-	used0, live0 := dt.used, len(d.liveBufs)
+	used0, live0, up0, src0 := dt.used, len(d.liveBufs), d.writeBytes, dt.RecZeroSource
 	// carried asks for the device copies so far to have carried exactly
 	// seats slots' worth of state, in both pools, and the host to have read
 	// nothing.
@@ -103,6 +103,10 @@ func TestRecurrentPoolReturnsEveryByte(t *testing.T) {
 	check("three sessions", 3, map[uint64]int{1: 0, 2: 1, 3: 2})
 	// The second arrival carried one seat across, the third two (one run).
 	carried("three sessions", 1+2)
+	if up := d.writeBytes - up0 - int(dt.RecZeroSource-src0); up != 0 {
+		t.Fatalf("three arrivals, a new pool and two resizes, uploaded %d bytes beside the kept zeros: "+
+			"a pool's new slots are zeroed on the card", up)
+	}
 	if d.copies-int(dt.RecZeroCopies) != 2*4*2 {
 		t.Fatalf("%d device copies beside %d zeroings, want 16: two resizes of two pools, four buffers each, "+
 			"each seat run one copy", d.copies, dt.RecZeroCopies)
@@ -137,14 +141,13 @@ func TestRecurrentPoolReturnsEveryByte(t *testing.T) {
 	// while it holds a live state), so three seats' worth moves. The host
 	// zeroes the four slots the carry does not fill, and the new seat once
 	// more as it is taken: seven slots in each pool, not the whole of either.
-	// A seat's zeroing copies from zeros uploaded once a call
-	// (recZeroLayers) where the resize writes its slots from the host: the
-	// two together are the seven slots.
+	// Both copy from the kept zeros (zeroQueued); the host uploads only
+	// those, once, where the widest zeroing outgrows them.
 	carried("a batch grown", 5+1+2)
 	host := d.writeBytes - w0 - int(dt.RecZeroSource-s0)
-	if zb, want := host+int(dt.RecZeroBytes-z0), 2*7*int(slot); zb != want {
+	if zb, want := host+int(dt.RecZeroBytes-z0), 2*7*int(slot); zb != want || host != 0 {
 		t.Fatalf("growing a seat to a batch of three zeroed %d bytes (%d from the host, %d on the "+
-			"device), want %d -- the slots no carry fills and the new seat, not the pools",
+			"device), want %d on the device -- the slots no carry fills and the new seat, not the pools",
 			zb, host, dt.RecZeroBytes-z0, want)
 	}
 	dt.dropSession(4)

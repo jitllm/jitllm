@@ -2171,8 +2171,10 @@ type devShared struct {
 	// the points they keep: kept, so a snapshot allocates nothing.
 	snapList  []backend.CopyRange
 	snapCount int
-	// zeroList is recZeroLayers' copies, run as one list.
-	zeroList []backend.CopyRange
+	// zeroSpans is what zeroQueued zeroes next, zeroList its copies, run as
+	// one list.
+	zeroSpans []zeroSpan
+	zeroList  []backend.CopyRange
 	// zeroHost is the host zeros zeroBuf writes, made at its first call.
 	zeroHost []byte
 	// recZeros is the zeros a seat's zeroing copies from (recZeroLayers),
