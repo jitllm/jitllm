@@ -117,9 +117,6 @@ type devSess struct {
 	// the set is the device's, and another session's picture may have been
 	// staged in it since.
 	winRuns []device.KeyRun
-	// seqRuns is the packed sequences SetSeqRuns gave this session, staged
-	// with the windows at each of its non-causal calls.
-	seqRuns []device.KeyRun
 	// gridCells and gridReq are the cells and the grid's width SetGridCells
 	// gave this session, staged into the tower's set at each of its calls
 	// over a tower whose set holds a grid table (gridtable.go).

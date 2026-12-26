@@ -133,29 +133,3 @@ func bidirCheck(runs []device.KeyRun, pos, nrow int) string {
 	}
 	return ""
 }
-
-// SetSeqRuns records the packed sequences for the non-causal calls that
-// follow on every device (nn.SeqRunsDevice).
-func (g *GPU) SetSeqRuns(runs []device.KeyRun) bool {
-	return g.setSeqRuns(0, runs)
-}
-
-// SetSeqRuns forwards under the session's call locks.
-func (s *gpuSession) SetSeqRuns(runs []device.KeyRun) bool {
-	defer s.leave(s.step())
-	return s.g.setSeqRuns(s.sid, runs)
-}
-
-// setSeqRuns is SetSeqRuns for session sid, kept with the session's windows.
-func (g *GPU) setSeqRuns(sid uint64, runs []device.KeyRun) bool {
-	g.mu.Lock()
-	ds := g.devs
-	g.mu.Unlock()
-	for _, d := range ds {
-		d.mu.Lock()
-		ss := d.sessOf(sid)
-		ss.seqRuns = append(ss.seqRuns[:0], runs...)
-		d.mu.Unlock()
-	}
-	return true
-}
