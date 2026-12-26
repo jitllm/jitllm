@@ -859,6 +859,11 @@ func (c *compat) loadOnly(w http.ResponseWriter, t *apiTurn) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+type samplerKnob struct {
+	k string
+	v float64
+}
+
 // apiParams is the parameter text of a stated draw, one "name value" a line.
 func apiParams(g *jlm.Generation) string {
 	if g == nil {
@@ -869,10 +874,7 @@ func apiParams(g *jlm.Generation) string {
 		temp = g.Temperature
 	}
 	var b strings.Builder
-	for _, p := range []struct {
-		k string
-		v float64
-	}{{"temperature", temp}, {"top_k", float64(g.TopK)}, {"top_p", g.TopP}, {"min_p", g.MinP},
+	for _, p := range []samplerKnob{{"temperature", temp}, {"top_k", float64(g.TopK)}, {"top_p", g.TopP}, {"min_p", g.MinP},
 		{"typical_p", g.TypicalP}, {"repeat_penalty", g.RepetitionPenalty}} {
 		fmt.Fprintf(&b, "%-15s%s\n", p.k, strconv.FormatFloat(p.v, 'g', -1, 64))
 	}

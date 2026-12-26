@@ -17,61 +17,61 @@ type RowJam struct {
 
 func (RowJam) Name() string { return "rowjam" }
 
-func (p RowJam) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		n := p.N >> k.Unjam
-		if n < 2 || !k.TileMajor || k.Calls != 2 || len(k.Space) < 3 || k.Capacity != k.Space[0] || k.Space[0]%n != 0 || k.writesWhatItReads() {
-			return nil, false, nil
-		}
-		m := k.clone()
-		coord := -1
-		for i, nd := range m.Nodes {
-			if nd.Op != OpCoord || nd.A != 0 {
-				continue
-			}
-			if coord < 0 {
-				coord = i
-				continue
-			}
-			m.redirect(i, coord, -1)
+func (p RowJam) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p RowJam) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	n := p.N >> k.Unjam
+	if n < 2 || !k.TileMajor || k.Calls != 2 || len(k.Space) < 3 || k.Capacity != k.Space[0] || k.Space[0]%n != 0 || k.writesWhatItReads() {
+		return nil, false, nil
+	}
+	m := k.clone()
+	coord := -1
+	for i, nd := range m.Nodes {
+		if nd.Op != OpCoord || nd.A != 0 {
+			continue
 		}
 		if coord < 0 {
-			return nil, false, nil
+			coord = i
+			continue
 		}
-		U := ir.U32
-		base := m.bin(OpMul, U, coord, m.u32(n))
-		m.redirect(coord, base, base)
-		m.Space[0] /= n
-		m.Jam = n
-		stores := append([]Store(nil), m.Stores...)
-		for j := 1; j < n; j++ {
-			r := replica{k: m, sub: map[int]int{base: m.bin(OpAdd, U, base, m.u32(j))}, memo: map[int]int{}}
-			for _, s := range stores {
-				if s.Barrier || s.Run || !m.storeReaches(&r, s) {
-					continue
-				}
-				n := s
-				n.Val = r.copy(s.Val)
-				n.Ix = r.copy(s.Ix)
-				if s.Ax != nil {
-					n.Ax = make([]int, len(s.Ax))
-					for x, a := range s.Ax {
-						n.Ax[x] = r.copy(a)
-					}
-				}
-				m.Stores = append(m.Stores, n)
+		m.redirect(i, coord, -1)
+	}
+	if coord < 0 {
+		return nil, false, nil
+	}
+	U := ir.U32
+	base := m.bin(OpMul, U, coord, m.u32(n))
+	m.redirect(coord, base, base)
+	m.Space[0] /= n
+	m.Jam = n
+	stores := append([]Store(nil), m.Stores...)
+	for j := 1; j < n; j++ {
+		r := replica{k: m, sub: map[int]int{base: m.bin(OpAdd, U, base, m.u32(j))}, memo: map[int]int{}}
+		for _, s := range stores {
+			if s.Barrier || s.Run || !m.storeReaches(&r, s) {
+				continue
 			}
-		}
-		for {
-			step := m.cse(false)
-			step = m.foldDecided() || step
-			if !step {
-				break
+			n := s
+			n.Val = r.copy(s.Val)
+			n.Ix = r.copy(s.Ix)
+			if s.Ax != nil {
+				n.Ax = make([]int, len(s.Ax))
+				for x, a := range s.Ax {
+					n.Ax[x] = r.copy(a)
+				}
 			}
-			m.compact()
+			m.Stores = append(m.Stores, n)
 		}
-		return []*Kernel{m}, true, nil
-	})
+	}
+	for {
+		step := m.cse(false)
+		step = m.foldDecided() || step
+		if !step {
+			break
+		}
+		m.compact()
+	}
+	return []*Kernel{m}, true, nil
 }
 
 // writesWhatItReads reports whether k stores to an operand it loads: a

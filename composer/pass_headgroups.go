@@ -12,56 +12,56 @@ type HeadGroups struct {
 
 func (HeadGroups) Name() string { return "headgroups" }
 
-func (p HeadGroups) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		if !k.Work || k.Heads == nil || len(k.Space) != 3 {
-			return nil, false, nil
+func (p HeadGroups) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p HeadGroups) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	if !k.Work || k.Heads == nil || len(k.Space) != 3 {
+		return nil, false, nil
+	}
+	G := p.Work.geometry(*k.Heads, d).group
+	if G < 2 || k.Space[1]%G != 0 {
+		return nil, false, nil
+	}
+	m := k.clone()
+	m.Space[1] /= G
+	head := -1
+	for i, nd := range m.Nodes {
+		if nd.Op == OpCoord && nd.A == 1 {
+			head = i
 		}
-		G := p.Work.geometry(*k.Heads, d).group
-		if G < 2 || k.Space[1]%G != 0 {
-			return nil, false, nil
+	}
+	if head < 0 {
+		return nil, false, nil
+	}
+	group := m.add(Node{Op: OpCoord, A: 1, Type: ir.U32})
+	base := m.bin(OpMul, ir.U32, group, m.u32(G))
+	stores := m.Stores
+	m.Stores = nil
+	reps := make([]*replica, G)
+	for hl := range reps {
+		reps[hl] = &replica{k: m, sub: map[int]int{head: m.bin(OpAdd, ir.U32, base, m.u32(hl))}, memo: map[int]int{}}
+	}
+	for _, s := range stores {
+		if s.Barrier || s.Run {
+			m.Stores = append(m.Stores, s)
+			continue
 		}
-		m := k.clone()
-		m.Space[1] /= G
-		head := -1
-		for i, nd := range m.Nodes {
-			if nd.Op == OpCoord && nd.A == 1 {
-				head = i
-			}
-		}
-		if head < 0 {
-			return nil, false, nil
-		}
-		group := m.add(Node{Op: OpCoord, A: 1, Type: ir.U32})
-		base := m.bin(OpMul, ir.U32, group, m.u32(G))
-		stores := m.Stores
-		m.Stores = nil
-		reps := make([]*replica, G)
-		for hl := range reps {
-			reps[hl] = &replica{k: m, sub: map[int]int{head: m.bin(OpAdd, ir.U32, base, m.u32(hl))}, memo: map[int]int{}}
-		}
-		for _, s := range stores {
-			if s.Barrier || s.Run {
-				m.Stores = append(m.Stores, s)
-				continue
-			}
-			for _, r := range reps {
-				ns := s
-				ns.Val = r.copy(s.Val)
-				if s.Ax != nil {
-					ns.Ax = nil
-					for _, a := range s.Ax {
-						ns.Ax = append(ns.Ax, r.copy(a))
-					}
-				} else {
-					ns.Ix = r.copy(s.Ix)
+		for _, r := range reps {
+			ns := s
+			ns.Val = r.copy(s.Val)
+			if s.Ax != nil {
+				ns.Ax = nil
+				for _, a := range s.Ax {
+					ns.Ax = append(ns.Ax, r.copy(a))
 				}
-				m.Stores = append(m.Stores, ns)
+			} else {
+				ns.Ix = r.copy(s.Ix)
 			}
+			m.Stores = append(m.Stores, ns)
 		}
-		m.Heads = k.Heads
-		return []*Kernel{m}, true, nil
-	})
+	}
+	m.Heads = k.Heads
+	return []*Kernel{m}, true, nil
 }
 
 // replica copies nodes with sub's replaced, a fold that reads a replaced

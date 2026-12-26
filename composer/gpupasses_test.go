@@ -3,6 +3,7 @@ package composer_test
 import (
 	"encoding/binary"
 	"fmt"
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"math"
 	"math/rand"
 	"slices"
@@ -38,7 +39,7 @@ func TestComposedGPUAttendInPasses(t *testing.T) {
 		}
 	}()
 	if len(devs) == 0 {
-		t.Skip("no GPU")
+		testdevices.NoCard(t, "no GPU")
 	}
 	wide := make([]int, 128)
 	for i := range wide {
@@ -399,7 +400,7 @@ func TestComposedGPUSelectInPasses(t *testing.T) {
 		}
 	}()
 	if len(devs) == 0 {
-		t.Skip("no GPU")
+		testdevices.NoCard(t, "no GPU")
 	}
 	for _, d := range devs {
 		for _, c := range []passCase{

@@ -28,8 +28,10 @@ type GroupExtreme struct {
 
 func (GroupExtreme) Name() string { return "groupextreme" }
 
-func (s GroupExtreme) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(s.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) { return s.apply(k, d) })
+func (s GroupExtreme) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(s, ks, d) }
+
+func (s GroupExtreme) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	return s.apply(k, d)
 }
 
 func (s GroupExtreme) apply(n *Kernel, d Device) ([]*Kernel, bool, error) {

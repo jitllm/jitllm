@@ -287,6 +287,10 @@ const (
 	scanSLRUDecode
 )
 
+// phaser is a cache that is told whether the events that follow are a decode
+// step's.
+type phaser interface{ setPhase(bool) }
+
 // setPhase says whether the events that follow are a decode step's.
 func (c *scored) setPhase(decode bool) { c.decode = decode }
 

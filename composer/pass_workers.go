@@ -29,75 +29,75 @@ type Workers struct {
 
 func (Workers) Name() string { return "workers" }
 
-func (p Workers) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		rows := k.RowsHeld && k.Calls == 1 && k.Heads == nil && len(k.Space) >= 2
-		free := p.free(k, d)
-		if k.Work || k.Group > 0 || k.Heads != nil || k.Calls > 0 && !rows || len(k.Space) == 0 || !free && (len(k.Loops) == 0 || !k.readsWeight() && k.Kind != PrimScan) {
-			return nil, false, nil
+func (p Workers) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p Workers) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	rows := k.RowsHeld && k.Calls == 1 && k.Heads == nil && len(k.Space) >= 2
+	free := p.free(k, d)
+	if k.Work || k.Group > 0 || k.Heads != nil || k.Calls > 0 && !rows || len(k.Space) == 0 || !free && (len(k.Loops) == 0 || !k.readsWeight() && k.Kind != PrimScan) {
+		return nil, false, nil
+	}
+	a := len(k.Space) - 1
+	var parts int
+	switch {
+	case free:
+		a, parts = p.freeCut(k, d.Slots)
+	case rows:
+		parts = tileParts(k.Space[a], max(p.Rows, 1), p.Tile)
+	case k.Kind == PrimScan:
+		// A scan's state row a call: its rows' steps are the call's
+		// loops, with no loop over state rows around them.
+		parts = k.Space[a]
+	case d.Slots > 1:
+		parts = workerParts(k.Space[a], d.Slots, max(p.Rows, 1))
+	}
+	chunk, share := 0, 0
+	if d.Slots > 1 && !rows && !free && k.Kind != PrimScan {
+		if c, n := shareParts(k.Space[a], d.Slots, max(p.Rows, 1)); n > 1 && c <= workerCost(k.Space[a], parts, d.Slots) {
+			chunk, parts, share = c, n, k.Space[a]
 		}
-		a := len(k.Space) - 1
-		var parts int
-		switch {
-		case free:
-			a, parts = p.freeCut(k, d.Slots)
-		case rows:
-			parts = tileParts(k.Space[a], max(p.Rows, 1), p.Tile)
-		case k.Kind == PrimScan:
-			// A scan's state row a call: its rows' steps are the call's
-			// loops, with no loop over state rows around them.
-			parts = k.Space[a]
-		case d.Slots > 1:
-			parts = workerParts(k.Space[a], d.Slots, max(p.Rows, 1))
-		}
-		chunk, share := 0, 0
-		if d.Slots > 1 && !rows && !free && k.Kind != PrimScan {
-			if c, n := shareParts(k.Space[a], d.Slots, max(p.Rows, 1)); n > 1 && c <= workerCost(k.Space[a], parts, d.Slots) {
-				chunk, parts, share = c, n, k.Space[a]
+	}
+	if parts <= 1 {
+		return nil, false, nil
+	}
+	at := k.Calls
+	m := k.clone()
+	if chunk == 0 {
+		chunk = m.Space[a] / parts
+	}
+	m.Share, m.ShareUnit = share, max(p.Rows, 1)
+	var cut []int
+	for i := range m.Nodes {
+		if nd := &m.Nodes[i]; nd.Op == OpCoord && nd.A >= at {
+			if nd.A == a {
+				cut = append(cut, i)
 			}
+			nd.A++
 		}
-		if parts <= 1 {
-			return nil, false, nil
-		}
-		at := k.Calls
-		m := k.clone()
-		if chunk == 0 {
-			chunk = m.Space[a] / parts
-		}
-		m.Share, m.ShareUnit = share, max(p.Rows, 1)
-		var cut []int
-		for i := range m.Nodes {
-			if nd := &m.Nodes[i]; nd.Op == OpCoord && nd.A >= at {
-				if nd.A == a {
-					cut = append(cut, i)
-				}
-				nd.A++
-			}
-		}
-		step := chunk
-		if share > 0 {
-			step = m.ShareUnit
-		}
-		base := m.bin(OpMul, ir.U32, m.add(Node{Op: OpCoord, A: at, Type: ir.U32}), m.u32(step))
-		for _, i := range cut {
-			inner := m.add(Node{Op: OpCoord, A: a + 1, Type: ir.U32})
-			m.Nodes[i] = Node{Op: OpAdd, Type: ir.U32, A: inner, B: base}
-		}
-		if pos := m.Positions; pos != nil && pos.Axis >= at {
-			q := *pos
-			q.Axis++
-			m.Positions = &q
-		}
-		calls := parts
-		if share > 0 {
-			calls = share / m.ShareUnit
-		}
-		m.Space = append(append(append([]int(nil), m.Space[:at]...), calls), m.Space[at:]...)
-		m.Space[a+1] = chunk
-		m.Calls = at + 1
-		m.TileMajor = rows
-		return []*Kernel{m}, true, nil
-	})
+	}
+	step := chunk
+	if share > 0 {
+		step = m.ShareUnit
+	}
+	base := m.bin(OpMul, ir.U32, m.add(Node{Op: OpCoord, A: at, Type: ir.U32}), m.u32(step))
+	for _, i := range cut {
+		inner := m.add(Node{Op: OpCoord, A: a + 1, Type: ir.U32})
+		m.Nodes[i] = Node{Op: OpAdd, Type: ir.U32, A: inner, B: base}
+	}
+	if pos := m.Positions; pos != nil && pos.Axis >= at {
+		q := *pos
+		q.Axis++
+		m.Positions = &q
+	}
+	calls := parts
+	if share > 0 {
+		calls = share / m.ShareUnit
+	}
+	m.Space = append(append(append([]int(nil), m.Space[:at]...), calls), m.Space[at:]...)
+	m.Space[a+1] = chunk
+	m.Calls = at + 1
+	m.TileMajor = rows
+	return []*Kernel{m}, true, nil
 }
 
 // free reports whether k is a map or reduction reading no weight whose

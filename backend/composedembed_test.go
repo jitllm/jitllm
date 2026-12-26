@@ -3,6 +3,7 @@ package backend_test
 import (
 	"encoding/binary"
 	"fmt"
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"math"
 	"testing"
 
@@ -25,7 +26,7 @@ func TestComposedEmbedReadsRowZeroPastTheTable(t *testing.T) {
 	gpuLock(t)
 	devs := backend.OpenForTest()
 	if len(devs) == 0 {
-		t.Skip("no GPU backend on this host")
+		testdevices.NoCard(t, "no GPU backend on this host")
 	}
 	for _, d := range devs {
 		defer d.Close()

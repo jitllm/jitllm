@@ -15,7 +15,9 @@ import (
 
 // TestSplitSpreadDoesNotChangeTheAnswer decodes teacher-forced with every
 // block and the head the composer's on one device, with the workgroup split as
-// it ships and spread at 128 and 256 threads (gpu.WithSplitSpread). A spread
+// it ships and spread at 32, 64, 128 and 256 threads (gpu.WithSplitSpread);
+// 32 is one Apple SIMD group or CUDA warp, narrow enough that stories260K's
+// launches narrow on any card stating its units. A spread
 // narrows the workgroups and keeps the segments, so the logits are the shipped
 // tier's bit for bit at every step; Stats.ComposedSpread is the selection
 // check, the shipped arm reaching none and a spread arm some. The violation,
@@ -59,7 +61,7 @@ func TestSplitSpreadDoesNotChangeTheAnswer(t *testing.T) {
 					if st0.ComposedSpread != 0 {
 						t.Fatalf("the shipped arm narrowed %d launches", st0.ComposedSpread)
 					}
-					for _, n := range []int{128, 256} {
+					for _, n := range []int{32, 64, 128, 256} {
 						got, st, _ := composedDecode(t, m, nil, dev, ids, toks, parts, true, false, gpu.WithSplitSpread(n))
 						if nb, d := st.ServedPart(nn.ComposedBlock); nb < len(toks)*m.Cfg.NLayer || d != 0 {
 							t.Fatalf("spread %d: the composer served %d block steps and declined %d, want %d or more", n, nb, d, len(toks)*m.Cfg.NLayer)
@@ -72,7 +74,7 @@ func TestSplitSpreadDoesNotChangeTheAnswer(t *testing.T) {
 						}
 						t.Logf("spread %d: %d launches narrowed, %d steps bit for bit", n, st.ComposedSpread, len(want))
 					}
-					cut, _, _ := composedDecode(t, m, nil, dev, ids, toks, parts, true, false, gpu.WithSplitSpread(128), gpu.WithSplitFault(true))
+					cut, _, _ := composedDecode(t, m, nil, dev, ids, toks, parts, true, false, gpu.WithSplitSpread(32), gpu.WithSplitFault(true))
 					moved := 0
 					for i := range want {
 						if !slices.Equal(cut[i], want[i]) {

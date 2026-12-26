@@ -702,6 +702,23 @@ func TestACardStatingNoMemoryRateIsMeasured(t *testing.T) {
 	if q, ok := s.Card(other); !ok || q.Device.Bandwidth != 4.2e11 || reads != 1 {
 		t.Fatalf("another backend's view is priced at %g B/s after %d reads, want the one measurement", q.Device.Bandwidth, reads)
 	}
+	// The next start over the same store reads the rate it kept: a rate read
+	// at every start prices the card differently run to run.
+	if err := s.Measure(nil, []backend.Device{bare}, false); err == nil {
+		t.Fatal("the failing card probe was not reported")
+	}
+	if reads != 1 {
+		t.Fatalf("a second start read the rate again (%d reads); the store keeps it", reads)
+	}
+	if q, _ := s.Card(bare); q.Device != p.Device {
+		t.Fatalf("the second start prices the card at %+v, the first at %+v", q.Device, p.Device)
+	}
+	if err := s.Measure(nil, []backend.Device{bare}, true); err == nil {
+		t.Fatal("the failing card probe was not reported")
+	}
+	if reads != 2 {
+		t.Fatalf("measuring again read the rate %d times in all, want twice", reads)
+	}
 	// And a card whose own probe DOES run leaves the rate its profile
 	// measured under the same key, for the other backend's view of it.
 	w := tune.NewMemory()
