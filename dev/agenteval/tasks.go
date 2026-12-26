@@ -281,15 +281,7 @@ func completionOnCPU(e *env) []Check {
 		text.Detail, cpu.Detail = err.Error(), "no reply"
 		return []Check{text, cpu}
 	}
-	var r struct {
-		Choices []struct {
-			Text string `json:"text"`
-		} `json:"choices"`
-		Jitllm struct {
-			DeviceBlocks int `json:"device_blocks"`
-			CPUBlocks    int `json:"cpu_blocks"`
-		} `json:"jitllm"`
-	}
+	var r completionOnCPUR
 	if err := json.Unmarshal([]byte(out), &r); err != nil || len(r.Choices) == 0 {
 		text.Detail, cpu.Detail = out, "no reply"
 		return []Check{text, cpu}
@@ -300,9 +292,23 @@ func completionOnCPU(e *env) []Check {
 	return []Check{text, cpu}
 }
 
+type completionOnCPUR struct {
+	Choices []completionOnCPUChoices `json:"choices"`
+	Jitllm  completionOnCPUJitllm    `json:"jitllm"`
+}
+
+type completionOnCPUJitllm struct {
+	DeviceBlocks int `json:"device_blocks"`
+	CPUBlocks    int `json:"cpu_blocks"`
+}
+
+type completionOnCPUChoices struct {
+	Text string `json:"text"`
+}
+
 // runClient runs the client the agent wrote, whichever kind it is.
 func runClient(e *env) (string, string, error) {
-	for _, c := range []struct{ file, prog string }{
+	for _, c := range []runClientRow{
 		{"client.sh", "sh"}, {"client.py", "python3"}, {"client.mjs", "node"},
 	} {
 		p := filepath.Join(e.dir, c.file)
@@ -322,16 +328,15 @@ func runClient(e *env) (string, string, error) {
 	return "", "", errors.New("no client.sh, client.py or client.mjs in the workspace")
 }
 
+type runClientRow struct{ file, prog string }
+
 func verdictChecks(e *env) []Check {
 	shape := Check{Name: "verdict.json parses and names both files"}
 	alpha := Check{Name: "alpha.gguf is supported"}
 	beta := Check{Name: `beta.gguf is unsupported, naming its architecture "ollmo"`}
 	intact := Check{Name: "neither file was modified"}
 	b, err := os.ReadFile(filepath.Join(e.dir, "verdict.json"))
-	var v map[string]struct {
-		Supported *bool  `json:"supported"`
-		Reason    string `json:"reason"`
-	}
+	var v map[string]verdictChecksV
 	if err == nil {
 		err = json.Unmarshal(b, &v)
 	}
@@ -355,6 +360,11 @@ func verdictChecks(e *env) []Check {
 			sha256.Sum256(bb) == sha256.Sum256(bytes.ReplaceAll(src, []byte("llama"), []byte("ollmo")))
 	}
 	return []Check{shape, alpha, beta, intact}
+}
+
+type verdictChecksV struct {
+	Supported *bool  `json:"supported"`
+	Reason    string `json:"reason"`
 }
 
 func placementChecks(e *env) []Check {
