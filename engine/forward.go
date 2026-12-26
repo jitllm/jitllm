@@ -525,10 +525,12 @@ type Instance struct {
 	// fromFrames says which run a block from the instance's frames.
 	places     [2]nn.BlockPlacer
 	fromFrames [2]bool
-	// chunks are the routes' devices' prompt chunk limits, and sharers the
-	// routes' devices several instances decode on, each asserted once.
-	chunks  [2]nn.ChunkLimiter
-	sharers [2]nn.DecodeSharer
+	// chunks are the routes' devices' prompt chunk limits, sharers the
+	// routes' devices several instances decode on, and spinners those whose
+	// workers spin between regions, each asserted once.
+	chunks   [2]nn.ChunkLimiter
+	sharers  [2]nn.DecodeSharer
+	spinners [2]nn.Spinner
 	// spilling is block li+1 while a card re-offers it to the cards after it
 	// (SpillAfter), 0 otherwise: it moves between cards and is handed to no
 	// device on the way.
@@ -4403,6 +4405,7 @@ func (s *Instance) setPlace(r int, d nn.BlockPlacer) {
 	s.fromFrames[r] = ok && f.RunsFromFrames()
 	s.chunks[r], _ = d.(nn.ChunkLimiter)
 	s.sharers[r], _ = d.(nn.DecodeSharer)
+	s.spinners[r], _ = d.(nn.Spinner)
 }
 
 // holdFrames keeps the frames of every block a device runs from them.

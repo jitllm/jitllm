@@ -987,8 +987,9 @@ func countAllocs(f func()) windowAllocs {
 				fr.Function == "runtime.acquireSudog",
 				fr.Function == "runtime.(*timers).addHeap",
 				fr.Function == "runtime.allocm",
-				// A type assertion's per-site cache, grown the first time a
-				// concrete type reaches the site.
+				// A type assertion's per-site cache, which the runtime
+				// grows on about one in a thousand of the site's misses, at
+				// random: a window cannot count it the same way twice.
 				fr.Function == "runtime.buildTypeAssertCache":
 				cache = true
 			case strings.HasSuffix(fr.Function, ".memRecords"):
