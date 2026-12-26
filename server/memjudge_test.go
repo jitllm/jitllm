@@ -62,14 +62,19 @@ func TestAPromotionIsJudgedOnGeneratesThatRanOnIt(t *testing.T) {
 }
 
 // TestTheRateBeforeAPromotionOutlastsThePolicysCalls is the case the card
-// gate found: generates running free history and send the watch an event
-// each, so the policy is called between every two of them, and a rate begun
-// again at each call never spans trialTokens: no promotion is measured. The
-// window spans them, at the rate the model decodes; a placement call starts
-// it again, and it reads once trialTokens ran on the new placement.
+// gate found, both ways. Generates running free history and send the watch
+// an event each, so the policy may be called between every two of them, and
+// a rate begun again at each call never spans trialTokens; or the policy is
+// not called at all between a placement and the promotion, and a rate begun
+// at its next call spans nothing. Either way no promotion is measured. The
+// window spans the calls, at the rate the model decodes; a placement call
+// begins it again where it left the counters, and it reads once trialTokens
+// ran on the new placement, called or not in between.
 //
 // VIOLATION SIGNATURE. note starting the window at every call: "no rate
-// before the promotion over 960 tokens in 40 calls".
+// before the promotion over 960 tokens in 40 calls"; note starting it at the
+// call after a placement call: "the new placement's rate over 264 tokens and
+// one call".
 func TestTheRateBeforeAPromotionOutlastsThePolicysCalls(t *testing.T) {
 	lm := &LoadedModel{}
 	gen := func(n int, perTok time.Duration) {
@@ -91,11 +96,11 @@ func TestTheRateBeforeAPromotionOutlastsThePolicysCalls(t *testing.T) {
 	if r, ok := w.rate(markOf(lm)); ok {
 		t.Fatalf("a rate read across a placement call: %v", time.Duration(r))
 	}
-	for range trialTokens/24 + 1 {
+	for range trialTokens / 24 {
 		gen(24, 5*time.Millisecond)
-		w.note(lm)
 	}
+	w.note(lm)
 	if r, ok := w.rate(markOf(lm)); !ok || r != float64(5*time.Millisecond) {
-		t.Fatalf("the new placement's rate over %d tokens: %v (read %v), want 5ms", (trialTokens/24+1)*24, time.Duration(r), ok)
+		t.Fatalf("the new placement's rate over %d tokens and one call: %v (read %v), want 5ms", (trialTokens/24+1)*24, time.Duration(r), ok)
 	}
 }

@@ -611,6 +611,9 @@ type LoadedModel struct {
 	// tokens on the old placement and its wait on the move -- would blur.
 	placed                    atomic.Int64
 	steadyTokens, steadyNanos atomic.Int64
+	// placedTokens and placedNanos are the steady counters at the last
+	// placement call: where the rate on the placement it made begins.
+	placedTokens, placedNanos atomic.Int64
 }
 
 // finished records one generate: n tokens decoded, after a prefill of prefill,
@@ -627,8 +630,12 @@ func (lm *LoadedModel) finished(n int, prefill, decode time.Duration, epoch int6
 }
 
 // moving marks a placement call on the model: a generate in flight across it
-// is left out of the steady rate.
-func (lm *LoadedModel) moving() { lm.placed.Add(1) }
+// is left out of the steady rate, and the rate on the placement begins.
+func (lm *LoadedModel) moving() {
+	lm.placed.Add(1)
+	lm.placedTokens.Store(lm.steadyTokens.Load())
+	lm.placedNanos.Store(lm.steadyNanos.Load())
+}
 
 // gateIDs is what a session of this model must hold to run: one gate per
 // physical device its tier opened, keyed on the device and not on the spec
