@@ -20,10 +20,13 @@ import (
 // until the model is released. A part holds buffers -- its instance, its
 // scratches' prompt instances and the arena they lie on -- only while the
 // card holds a block or the head it serves: one formed from a plan holds
-// none, and one whose blocks leave lets them go (bareServed). A block
-// arriving binds its weights to the parts already here, makes their buffers
-// again (refill) and asks the composer for nothing, unless its bindings ask
-// for another form than its plan did (boundAsFormed).
+// none, and one whose blocks leave lets them go (bareServed). A card holding
+// neither holds no scratch either: the code is its forms, and the scratches
+// they were formed on go with the last block (dropIfEmpty). A block
+// arriving builds the scratches again, binds its weights to the parts
+// already here, makes their buffers again (refill) and asks the composer for
+// nothing, unless its bindings ask for another form than its plan did
+// (boundAsFormed) or the room it lands in reserves another width.
 
 // ComposeCode is nn.CodeComposer: every card composes each block of lis
 // from its plan in ps where it holds neither the block nor its code.
@@ -128,28 +131,36 @@ func (g *devTier) keeps(li int, p *nn.LayerPlan) bool {
 
 // keptCode says lane0 holds the part block li of plan p is served under
 // here at a step: at the key its geometry's scratch, its history's type
-// and geometry give it, formed. Callers hold g.mu.
+// and geometry give it, formed. A card holding no block keeps the forms
+// and none of the scratches (dropIfEmpty): the key is the one a scratch
+// built again gives, at the capacity it was formed for (capped). Callers
+// hold g.mu.
 func (g *devTier) keptCode(li int, p *nn.LayerPlan) bool {
 	l, _ := g.codeLayer(li, p, nil)
 	if l == nil || g.lane0 == nil || g.kvp == nil {
 		return false
 	}
-	if k := geoOf(p); k != g.geoCur {
-		if _, ok := g.geoSets[k]; !ok {
+	maxSeq := g.kvCap
+	if g.bs != nil {
+		if k := geoOf(p); k != g.geoCur {
+			if _, ok := g.geoSets[k]; !ok {
+				return false
+			}
+			defer g.useGeom(g.geoCur)
+			g.useGeom(k)
+		}
+		if g.bs == nil {
 			return false
 		}
-		defer g.useGeom(g.geoCur)
-		g.useGeom(k)
-	}
-	bs := g.bs
-	if bs == nil {
+		maxSeq = g.bs.p.MaxSeq
+	} else if !g.codeHeld || maxSeq == 0 {
 		return false
 	}
 	geom := g.kvGeomOf(p)
 	if pl := g.kvp.layers[typedKey(l.kvSrc, poolCode(geom.pool))]; pl != nil {
 		geom = pl.geom
 	}
-	sk := g.blockKey(l, &kvLayerPool{geom: geom}, bs.p.MaxSeq, g.kvp.p, 1, 0, false, bs)
+	sk := g.blockKey(l, &kvLayerPool{geom: geom}, maxSeq, g.kvp.p, 1, 0, false, g.bs)
 	return g.lane0.served[sk] != nil
 }
 
@@ -164,6 +175,9 @@ func (g *devTier) composeCodes(lis []int, ps []*nn.LayerPlan) {
 			g.composeCode(li, ps[i])
 		}
 	})
+	// A card that took no block keeps the forms and not the scratches they
+	// were formed on.
+	g.dropIfEmpty()
 }
 
 // composeCode forms block li's parts from plan p on this device, holding no

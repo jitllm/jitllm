@@ -1072,6 +1072,7 @@ context	engine/device/gpu/kvevict.go	"%w: block %d has no free page to stream ev
 context	engine/device/gpu/kvevict.go	"block %d: bringing page %d's home copy back for a rewind to %d: %w"
 context	engine/device/gpu/kvevict.go	"evicting block %d's page %d: %w"
 bug	engine/device/gpu/kvhalves.go	"a history page's conversion of %d rows of %d floats into %+v was not formed at placement"
+bug	engine/device/gpu/kvhalves.go	"a history page's conversion of %d rows of %d floats into %+v is not staged: the card holds no block"
 context	engine/device/gpu/kvpool.go	"%w: %d page(s) wanted, %d free once the room was made"
 context	engine/device/gpu/kvpool.go	"%w: %d page(s) wanted, the backend's buffer limit allows %d"
 context	engine/device/gpu/kvpool.go	"%w: a layer's %d more page(s) need %d bytes, %s: %v"

@@ -128,8 +128,15 @@ func (c *pageConv) close() {
 // buffers (scratchWin). A move off a full card reads through that staging:
 // it needs no room of its own. Callers hold g.mu.
 func (g *devTier) formConv(c convPage) error {
-	if g.convs[c] != nil {
-		return nil
+	if pc := g.convs[c]; pc != nil {
+		if pc.f != nil {
+			return nil
+		}
+		// Kept from a placement past, its staging let go with the last
+		// block (unstageConvs).
+		win := g.scratchWin()
+		defer win.close()
+		return pc.stage()
 	}
 	v := &devTier{devShared: g.devShared, devSess: g.dv.devSess, lane: &lane{}, Stats: g.dv.Stats}
 	pc := newConvSizes(c)
@@ -170,8 +177,11 @@ func (g *devTier) formGeomConv(k kvGeom, p int) error {
 // g.mu.
 func (g *devTier) keptConv(c convPage) (*pageConv, error) {
 	pc := g.convs[c]
-	if pc == nil {
+	switch {
+	case pc == nil:
 		return nil, fmt.Errorf("a history page's conversion of %d rows of %d floats into %+v was not formed at placement", c.rows, c.w, c.pool)
+	case pc.f == nil:
+		return nil, fmt.Errorf("a history page's conversion of %d rows of %d floats into %+v is not staged: the card holds no block", c.rows, c.w, c.pool)
 	}
 	return pc, nil
 }
@@ -184,6 +194,16 @@ func (g *devTier) freeConvs() {
 		c.close()
 		c.g.dropLaneParts(c.g.lane)
 		delete(g.convs, key)
+	}
+}
+
+// unstageConvs frees every conversion's staging and keeps its forms: a
+// card holding no block moves no history through it, and the next block
+// placed stages it again (formConv). Callers hold g.mu.
+func (g *devTier) unstageConvs() {
+	defer g.scratchWin().close()
+	for _, c := range g.convs {
+		c.close()
 	}
 }
 

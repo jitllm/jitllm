@@ -17,8 +17,22 @@ type VRAMLine struct {
 // Charged is part of Used, and the lines add up to it, with Other the
 // remainder no category names (norms and small vectors, the driver's
 // rounding of them).
+//
+// It is the read for "what does this model hold on this card": Blocks are
+// the blocks the card runs now and Head whether it runs the output head;
+// Charged's "block weights", "expert page space" and "output head" lines are
+// weights, and the others are the buffers those run with. A card that runs
+// no block and no head holds none of them (dropIfEmpty): its Used is the
+// rotary marks arena and a word, whatever code it keeps for blocks that may
+// be moved onto it.
 type VRAM struct {
 	Device string
+	// Blocks are the blocks the device holds, lowest first, and Paged how
+	// many of them page their weights through the device's slots rather
+	// than staying resident. Head says it holds the output head.
+	Blocks []int
+	Paged  int
+	Head   bool
 	// Total and Free are the driver's. Outside is what the card holds that
 	// the tier did not charge (Total - Free - Used): the driver's context,
 	// and anything allocated off the ledger.
@@ -106,8 +120,18 @@ func (d *devTier) vram() VRAM {
 			rec += l.recBytes
 		}
 	}
+	for li, l := range d.layers {
+		if l != nil && l.ok {
+			v.Blocks = append(v.Blocks, li)
+			if l.pg != nil {
+				v.Paged++
+			}
+		}
+	}
+	slices.Sort(v.Blocks)
 	var head uint64
 	if bs := d.bs; d.headPlaced(bs) {
+		v.Head = true
 		head = bs.head.bytes() + bs.hVecBytes + uint64(bs.mvHead.rows*4)
 	}
 	v.KVHeld, v.KVSpare = st.KVBytes, st.KVFreeBytes
