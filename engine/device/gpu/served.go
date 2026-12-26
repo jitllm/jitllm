@@ -2479,7 +2479,6 @@ func (sv *servedPart) admitSplit(g *devTier, s backend.Session, bs *blockScratch
 		g.MissUploads[ph]++
 		g.MissUpBytes[ph] += float64(st.filled * st.pageBytes())
 		g.MissUpSecs[ph] += time.Since(tf).Seconds()
-		g.StreamFills++
 	}
 	left, _ := st.missed()
 	split, err := sv.splitIn(g, s, bs, inst, l, out, lc, cin, cout)
