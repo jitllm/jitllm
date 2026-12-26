@@ -118,8 +118,8 @@ func TestAShrunkSpaceKeepsItsBlocksFormed(t *testing.T) {
 							if ferr != nil {
 								caught++
 							}
-							t.Logf("rows %d rep %d: %d streamed, %d shrinks, %d forms asked at a step; under shrinkplain %d shrinks, %d dropped, step %v",
-								rows, rep, st.StreamBlocks, st.SpaceShrinks, st.UnformedAtStep, fst.SpaceShrinks, fst.CachesDropped, ferr)
+							t.Logf("rows %d rep %d: %d streamed, %d shrinks, %d kept, %d forms asked at a step; under shrinkplain %d shrinks, %d dropped, step %v",
+								rows, rep, st.StreamBlocks, st.SpaceShrinks, st.SpacesKept, st.UnformedAtStep, fst.SpaceShrinks, fst.CachesDropped, ferr)
 						}
 					}
 				})

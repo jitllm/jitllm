@@ -1337,14 +1337,16 @@ func (g *devTier) shrinkSpace(n uint64) bool {
 	for _, l := range ls {
 		k = max(k, len(l.stream.sel))
 	}
+	// The recordings go first: what they hold is room the check counts.
+	g.dropGraph()
 	least := uint64(k+1) * uint64(sp.stride)
 	if !g.roomFaulted("shrinkplain") && !g.roomGiving(g.footprint(int(least)), sp.bytes()) {
+		g.SpacesKept++
 		return g.room(n)
 	}
 	for _, l := range ls {
 		g.unjoin(l)
 	}
-	g.dropGraph()
 	most := min(sp.formed, sp.slots())
 	next := g.fitSpace(ls, sp.stride, n+g.spaceRoom(), most)
 	if next == nil {
