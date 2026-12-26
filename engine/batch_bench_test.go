@@ -2,7 +2,7 @@
 
 // A measurement, not a gate: opt-in by build tag, because a measurement on a
 // busy box is worse than none and an env-var skip puts a green line in every
-// default run. Like jitllmtest (nn/disable.go) and jitllmfault (engine/device/gpu/fault.go):
+// default run. Like jitllmtest and jitllmfault (engine/device/gpu/fault.go):
 //
 //	go test -tags jitllmbench -run <Name> ./<pkg>
 //

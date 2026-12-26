@@ -852,7 +852,7 @@ bug	composer/x86/sse_ops.go	"x86: BLENDVPS into XMM0 would overwrite its implici
 bug	composer/x86/sse_ops.go	"x86: PBLENDVB into XMM0 would overwrite its implicit mask"
 bug	composer/x86/sse_ops.go	"x86: legacy CMPPS has predicates 0..7 only; 8..31 are VEX"
 context	engine/altuprun.go	"model: the device refused a %d-row step: %s"	the device's reason, recorded where it declines
-bug	engine/batch.go	"model: a batch runs on a device only with every block and the head on one device that runs ragged rows; this placement splits the model, and a split device holds one sequence's KV cache"	every device runs rows (nn.RowsDevice)
+bug	engine/batch.go	"model: a batch runs on a device only with every block and the head on one device that runs ragged rows; this placement splits the model, and a split device holds one sequence's KV cache"	every device runs rows (engine.RowsDevice)
 input	engine/blocklease.go	"engine: block %d is not one of this instance's [%d, %d)"
 input	engine/cost/estimate.go	"cost: no device to place on"
 input	engine/cost/hardware.go	"cost: two profiles of %s on %s"
@@ -913,13 +913,13 @@ fault	engine/deltarun.go	"model: the recurrent state on the device could not be 
 fault	engine/devfail.go	"model: a session's history would not leave its device"
 context	engine/devfail.go	"model: the device declined block %d: %s"	the device's reason
 limit	engine/devfail.go	"model: the device has no room for the call's history now"	a device's memory: a call's history past the card's free pages after the instance moved blocks to the CPU until it fit (reserveMoving), so only where nothing can move; the server parks the row while other rows hold pages (parkForRoom)
-limit	engine/device/cpu/baseline.go	"cpu: %s cannot run here: this host lacks %s"	the host's instructions (RULE 8, nn.HostRefusal)
-limit	engine/device/cpu/baseline.go	"cpu: this kernel contains VPDPBUSD and this host has no AVX-VNNI"	the host's instructions (RULE 8, nn.HostRefusal)
-limit	engine/device/cpu/baseline.go	"cpu: this kernel needs instructions this host does not have"	the host's instructions (RULE 8, nn.HostRefusal)
-limit	engine/device/cpu/baseline_amd64.go	"%w: missing %s"	the host's instructions (RULE 8, nn.HostRefusal)
-limit	engine/device/cpu/baseline_amd64.go	"jit: this CPU cannot run the engine (the amd64 floor is the SSE tier: sse2, sse3, ssse3 and sse4.1, with every op generated for it)"	the host's instructions (RULE 8, nn.HostRefusal)
-limit	engine/device/cpu/baseline_arm64.go	"jit: this CPU is below the arm64 baseline (ARMv8-A NEON)"	the host's instructions (RULE 8, nn.HostRefusal)
-limit	engine/device/cpu/baseline_other.go	"jit: no host emitter for this architecture"	the host's instructions (RULE 8, nn.HostRefusal)
+limit	engine/device/cpu/baseline.go	"cpu: %s cannot run here: this host lacks %s"	the host's instructions (RULE 8, cpu.Target.Baseline)
+limit	engine/device/cpu/baseline.go	"cpu: this kernel contains VPDPBUSD and this host has no AVX-VNNI"	the host's instructions (RULE 8, cpu.Target.Baseline)
+limit	engine/device/cpu/baseline.go	"cpu: this kernel needs instructions this host does not have"	the host's instructions (RULE 8, cpu.Target.Baseline)
+limit	engine/device/cpu/baseline_amd64.go	"%w: missing %s"	the host's instructions (RULE 8, cpu.Target.Baseline)
+limit	engine/device/cpu/baseline_amd64.go	"jit: this CPU cannot run the engine (the amd64 floor is the SSE tier: sse2, sse3, ssse3 and sse4.1, with every op generated for it)"	the host's instructions (RULE 8, cpu.Target.Baseline)
+limit	engine/device/cpu/baseline_arm64.go	"jit: this CPU is below the arm64 baseline (ARMv8-A NEON)"	the host's instructions (RULE 8, cpu.Target.Baseline)
+limit	engine/device/cpu/baseline_other.go	"jit: no host emitter for this architecture"	the host's instructions (RULE 8, cpu.Target.Baseline)
 bug	engine/device/cpu/call.go	"jit: Call on closed code"
 context	engine/device/cpu/exec.go	"jit: mapping %d bytes: %w"
 bug	engine/device/cpu/exec.go	"jit: refusing to map empty code"
@@ -1404,7 +1404,7 @@ bug	engine/device/gpu/served.go	"the input rows' graph names %v, a table the car
 bug	engine/device/gpu/served.go	"the input rows' graph names %v, a vector the head did not carry"
 limit	engine/device/gpu/served.go	"the input rows' tables have no room on the card"	a device's memory at placement: the head's input-row tables stay on the host with the head, the one decline a placement makes (RULE 8)
 bug	engine/device/gpu/served.go	"the input rows: the head was offered with no graph of them"
-bug	engine/device/gpu/served.go	"the plan states no graph for rotary table %d"	the plan states a graph for each rotary the model states (nn.PartsPlan)
+bug	engine/device/gpu/served.go	"the plan states no graph for rotary table %d"	the plan states a graph for each rotary the model states (cpudev.PartsPlan)
 bug	engine/device/gpu/served.go	"the selection of a bank in pages is not one of the form's own values"
 bug	engine/device/gpu/served.go	"the selection of a bank in pages is written by no code a call of %d rows launches before the codes that read the bank"
 bug	engine/device/gpu/served.go	"tier: a block output of %d rows apart from x, where the scratch holds %d"
@@ -1475,7 +1475,7 @@ input	engine/forward.go	"model: the placement names %q for the head, and this de
 input	engine/forward.go	"model: the placement names block %d of %d"
 context	engine/forward.go	"the draw"
 context	engine/forward.go	"the greedy token"
-bug	engine/forward.go	"model: %d rotary tables, past the %d a call carries"	the front end states at most nn.MaxRopeTables rotaries; one more is a front end the call's array was not grown for
+bug	engine/forward.go	"model: %d rotary tables, past the %d a call carries"	the front end states at most graph.MaxRopeTables rotaries; one more is a front end the call's array was not grown for
 context	engine/forward.go	"model: the blocks of the run reading %v: %w"
 context	engine/forward.go	"model: the chained blocks of the run reading %v: %w"
 bug	engine/histcross.go	"model: block %d's history is read across the CPU and a card, and the device keeps no copy of a history"
@@ -1520,7 +1520,7 @@ bug	engine/kvpage.go	"model: block %d's pages are not its session's view's"
 input	engine/kvpage.go	"model: no such kv page"	a page the store does not hold: the caller's lookup
 input	engine/kvpage.go	"model: RestoreSpans wants a fresh sequence, this one is at position %d"
 input	engine/kvpage.go	"model: a restore of %d rows ended inside a span of rows"
-bug	engine/kvshare.go	"model: %d block(s) of this session are on a device that does not name its kv pages (nn.KVShareDevice)"	every card names its pages (nn.KVShareDevice)
+bug	engine/kvshare.go	"model: %d block(s) of this session are on a device that does not name its kv pages (engine.KVShareDevice)"	every card names its pages (engine.KVShareDevice)
 input	engine/kvshare.go	"model: ShareKV wants a fresh sequence, this one is at position %d"
 input	engine/kvshare.go	"model: ShareKV wants a namespace (SetCacheKey): a page is named by its tokens only inside one"
 input	engine/kvshare.go	"model: ShareKV wants a store"
@@ -1652,7 +1652,7 @@ limit	engine/session.go	"model: the device holding block %d has no room for this
 input	engine/session.go	"model: the history names %d of its %d positions; the rest are rows nothing named"
 input	engine/spec.go	"model: Next before Start"
 input	engine/spec.go	"model: a Speculator starts once"
-bug	engine/spec.go	"model: a device kept no recurrent state after row %d of the verification"	every card keeps a call's rows (nn.RecRowKeeper)
+bug	engine/spec.go	"model: a device kept no recurrent state after row %d of the verification"	every card keeps a call's rows (engine.RecRowKeeper)
 input	engine/spec.go	"model: speculation drives a trunk session"
 input	engine/spec.go	"model: speculation starts on an empty session"
 context	engine/spec.go	"model: the composer does not serve prediction block %d's entry on the CPU: %s (the first: %w)"
@@ -1686,8 +1686,8 @@ skip	engine/step.go	"model: run %d's session leases another instance: a step run
 skip	engine/step.go	"model: the device refused a step of %d rows across %d sessions: %s"	the instance runs alone: the same answer, a pass over the weights per session
 skip	engine/step.go	"model: the head is not on a device"	the instance runs alone: the same answer, a pass over the weights per session
 skip	engine/step.go	"model: the instance runs part of the model (a prediction block)"	the instance runs alone: the same answer, a pass over the weights per session
-skip	engine/step.go	"model: the instance's device does not step rows of different sessions (no nn.SessionStepper)"	the instance runs alone: the same answer, a pass over the weights per session
-skip	engine/step.go	"model: the instance's device runs no ragged rows (no nn.RowsDevice)"	the instance runs alone: the same answer, a pass over the weights per session
+skip	engine/step.go	"model: the instance's device does not step rows of different sessions (no engine.SessionStepper)"	the instance runs alone: the same answer, a pass over the weights per session
+skip	engine/step.go	"model: the instance's device runs no ragged rows (no engine.RowsDevice)"	the instance runs alone: the same answer, a pass over the weights per session
 context	engine/step.go	"run %d: %w"
 context	engine/step.go	"the draw"
 input	engine/step.go	"model: run %d wants every row's logits into %d floats for %d tokens of a %d vocabulary"
@@ -2467,9 +2467,9 @@ context	model/video.go	"model: the video's stride: %w"
 input	model/video.go	"the container states no shape for its tower's picture rows: convert it again"
 input	model/video.go	"the container stores no graph for the video's entry: convert it again"
 input	model/weights.go	"model: %v expert %d has no expert page"
-bug	nn/device.go	"the block was not staged on the target, and no weights came with the move"
-skip	nn/device.go	"the block's history cannot move between the devices directly"	the caller carries the history through the host
-fault	nn/failcause.go	"block %d: a kernel did not build on the device: %v"
+bug	engine/device/gpu/contract.go	"the block was not staged on the target, and no weights came with the move"
+skip	engine/device/gpu/contract.go	"the block's history cannot move between the devices directly"	the caller carries the history through the host
+fault	engine/device/gpu/builderror.go	"block %d: a kernel did not build on the device: %v"
 bug	sched/fuse.go	"sched: Unfuse without a matching Fuse"
 
 bug	engine/chainedrun.go	"an input of %d rows and the run writes %d"
