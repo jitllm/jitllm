@@ -13,6 +13,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
@@ -158,7 +159,8 @@ func TestEveryModelRunsOnACard(t *testing.T) {
 				return
 			}
 			st := cardInstance(t, m, g)
-			defer st.Close()
+			closeSt := sync.OnceFunc(func() { st.Close() })
+			defer closeSt()
 			if m.Cfg.Head != nil {
 				formed, before := g.Stats().UnformedAtStep, cardDeclines(g)
 				for i := range 3 {
@@ -199,7 +201,7 @@ func TestEveryModelRunsOnACard(t *testing.T) {
 				}
 				finite(t, "Forward on the card", lg)
 			}
-			cardAgrees(t, m, g)
+			shipped := cardShipped(t, m, g)
 			if img != nil {
 				rows, err := testEncodePicture(st, img)
 				if err != nil {
@@ -221,6 +223,8 @@ func TestEveryModelRunsOnACard(t *testing.T) {
 			if !seen {
 				seen = composedOnTheCPU(st)
 			}
+			closeSt()
+			cardFloatAgrees(t, m, shipped)
 		})
 	}
 	if ran == 0 {
@@ -330,10 +334,10 @@ const cardFloatBand = 1e-4
 // model's every point to cardFloatBand.
 const cardWorst = 1.0
 
-// cardAgrees holds model m's logits on card g -- a prompt of text through
-// Prefill, then two decode steps of the text -- to the composed CPU's: the
-// forms as shipped to the CPU's as shipped within cardBand over a binary16
-// history, and the card's float forms to the CPU's float reference within
+// cardShipped and cardFloatAgrees hold model m's logits on card g -- a
+// prompt of text through Prefill, then two decode steps of the text -- to
+// the composed CPU's: the forms as shipped to the CPU's as shipped within
+// cardBand over a binary16 history, and the card's float forms to the CPU's float reference within
 // cardFloatBand over a float32 one. Where the shipped forms read past
 // cardFloatBand the float forms must read below them: the card ran float
 // activations. A model whose graph quantizes its rows (bitnet-b1.58's
@@ -341,24 +345,31 @@ const cardWorst = 1.0
 // both arms (2.2e-03 on bitnet-b1.58-2B-4T, the CPU's two arms 8.8e-04
 // apart; 2.8e-12 with the rounding taken out), and its float arm is held to
 // cardBand.
-func cardAgrees(t *testing.T, m *model.Model, g *gpu.GPU) {
+//
+// cardShipped is the shipped half, run while the caller's instance holds
+// g; it returns the series cardFloatAgrees reads. cardFloatAgrees opens a
+// tier of its own over the card for the float forms, so the caller runs it
+// once nothing of its own holds g: a model the card cannot hold whole has
+// filled it, and the second tier would open on what is left (a 138 MiB
+// budget on a 16 GiB card) or not open at all.
+func cardShipped(t *testing.T, m *model.Model, g *gpu.GPU) []float64 {
 	t.Helper()
-	toks := m.Vocab.Encode("The capital of France is Paris, and the river that runs through it is", true)
-	if len(toks) > 14 {
-		toks = toks[:14]
-	}
-	if len(toks) < 4 {
-		t.Fatalf("the text is %d tokens", len(toks))
-	}
-	shipped := cardSeries(t, m, g, toks, []Option{WithKVF16(true)})
+	shipped := cardSeries(t, m, g, cardText(t, m), []Option{WithKVF16(true)})
+	cardWithin(t, m, "as shipped", shipped, cardBand, false)
+	return shipped
+}
+
+// cardFloatAgrees is the float half, shipped the series cardShipped
+// returned.
+func cardFloatAgrees(t *testing.T, m *model.Model, shipped []float64) {
+	t.Helper()
 	fg, err := openGPU(t, gpu.WithConfig(func(c *gpu.Config) { c.ComposedFloat = true }))
 	if err != nil || fg == nil {
 		t.Fatalf("the card with float forms: %v", err)
 	}
 	defer fg.Close()
-	float := cardSeries(t, m, fg, toks, []Option{WithKVF16(false)}, withCPUFloat())
+	float := cardSeries(t, m, fg, cardText(t, m), []Option{WithKVF16(false)}, withCPUFloat())
 	t.Logf("the card against the CPU at each point: %.3e as shipped, %.3e float", shipped, float)
-	cardWithin(t, m, "as shipped", shipped, cardBand, false)
 	if quantizesRows(m) {
 		cardWithin(t, m, "float", float, cardBand, false)
 		return
@@ -367,6 +378,20 @@ func cardAgrees(t *testing.T, m *model.Model, g *gpu.GPU) {
 	if slices.Max(shipped) > cardFloatBand && !(slices.Max(float) < slices.Max(shipped)) {
 		t.Errorf("the float forms read %.3e, the shipped ones %.3e: the card did not run float activations", slices.Max(float), slices.Max(shipped))
 	}
+}
+
+// cardText is the prompt and steps cardShipped and cardFloatAgrees run: at most 14 tokens of
+// one sentence.
+func cardText(t *testing.T, m *model.Model) []int32 {
+	t.Helper()
+	toks := m.Vocab.Encode("The capital of France is Paris, and the river that runs through it is", true)
+	if len(toks) > 14 {
+		toks = toks[:14]
+	}
+	if len(toks) < 4 {
+		t.Fatalf("the text is %d tokens", len(toks))
+	}
+	return toks
 }
 
 // cardSeries is the NMSE at each point of toks's prompt and steps between
