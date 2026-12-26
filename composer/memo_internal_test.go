@@ -3,6 +3,7 @@ package composer
 import (
 	"reflect"
 	"slices"
+	"strconv"
 	"testing"
 	"unsafe"
 
@@ -111,6 +112,66 @@ func TestAKernelAlikeButInItsNamesTakesItsWalk(t *testing.T) {
 	t.Logf("%d walks taken across names or values", stood)
 }
 
+// TestEveryOperandOfAKernelStandsIn fills a kernel with an operand, each of
+// its own name, wherever its type holds one, and requires eachOperand to
+// visit every one: the memo's key stands in each operand the kernel holds
+// (wordOperand), and a stand-in reads in place only those eachOperand
+// visits, so an operand it misses would key two kernels alike that walk
+// apart.
+func TestEveryOperandOfAKernelStandsIn(t *testing.T) {
+	var k Kernel
+	n := 0
+	var fill func(v reflect.Value, depth int)
+	fill = func(v reflect.Value, depth int) {
+		if depth > 6 {
+			return
+		}
+		if v.Type() == reflect.TypeFor[Operand]() {
+			v.Addr().Interface().(*Operand).Name = "operand" + strconv.Itoa(n)
+			n++
+			return
+		}
+		switch v.Kind() {
+		case reflect.Pointer:
+			if v.IsNil() {
+				v.Set(reflect.New(v.Type().Elem()))
+			}
+			fill(v.Elem(), depth+1)
+		case reflect.Slice:
+			if v.Len() == 0 {
+				v.Set(reflect.MakeSlice(v.Type(), 1, 1))
+			}
+			for i := range v.Len() {
+				fill(v.Index(i), depth+1)
+			}
+		case reflect.Array:
+			for i := range v.Len() {
+				fill(v.Index(i), depth+1)
+			}
+		case reflect.Struct:
+			for i := range v.NumField() {
+				if f := v.Field(i); f.CanSet() {
+					fill(f, depth+1)
+				} else {
+					fill(reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Elem(), depth+1)
+				}
+			}
+		}
+	}
+	fill(reflect.ValueOf(&k).Elem(), 0)
+	if n == 0 {
+		t.Fatal("no operand was filled: the gate saw no field")
+	}
+	seen := map[string]bool{}
+	k.eachOperand(func(o *Operand) { seen[o.Name] = true })
+	for i := range n {
+		if !seen["operand"+strconv.Itoa(i)] {
+			t.Errorf("a kernel holds %d operands and eachOperand misses operand%d", n, i)
+		}
+	}
+	t.Logf("%d operands, each visited", n)
+}
+
 // TestEveryKernelFieldIsInItsWords changes each field a kernel holds, at
 // every depth, one at a time, its passes' record among them, and requires
 // the kernel's words to change: a field the plan missed would hand a kernel
@@ -123,7 +184,7 @@ func TestEveryKernelFieldIsInItsWords(t *testing.T) {
 	k := &Kernel{}
 	kv := reflect.ValueOf(k).Elem()
 	fill(kv, true)
-	words := func() []uint64 { return m.plan.put(nil, unsafe.Pointer(k)) }
+	words := func() []uint64 { return m.plan.put(nil, unsafe.Pointer(k), nil) }
 	base := words()
 	leaves := 0
 	var visit func(v reflect.Value, path string, top bool)
@@ -223,7 +284,7 @@ func TestAKernelComesBackFromItsBytes(t *testing.T) {
 		if rest := m.bytes.read(m.held.put(b), unsafe.Pointer(c), &m.strs); len(rest) != 0 {
 			t.Fatalf("%s: %d bytes left over", shape, len(rest))
 		}
-		if !slices.Equal(m.plan.put(nil, unsafe.Pointer(c)), m.plan.put(nil, unsafe.Pointer(k))) {
+		if !slices.Equal(m.plan.put(nil, unsafe.Pointer(c), nil), m.plan.put(nil, unsafe.Pointer(k), nil)) {
 			t.Errorf("%s: the kernel read back has other words", shape)
 		}
 		if !reflect.DeepEqual(c, k) {

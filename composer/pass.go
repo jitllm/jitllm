@@ -241,11 +241,15 @@ func walkKernelRun(run []KernelPass, ks []*Kernel, d Device, c *formCache) (out 
 			rs[i] = walkKernel(run, ks[i], d)
 			return w, b
 		}
-		k, s, b := memo.standIn(ks[i], b)
-		w = memo.plan.put(append(w[:0], runWords...), unsafe.Pointer(k))
+		s := memo.standIns(ks[i])
+		w = memo.plan.put(append(w[:0], runWords...), unsafe.Pointer(ks[i]), s)
 		e, mine := memo.claim(w)
 		switch {
 		case mine:
+			k := ks[i]
+			if s != nil {
+				k, b = memo.standIn(ks[i], s, b)
+			}
 			held := len(k.Passes)
 			r := walkKernel(run, k, d)
 			b = memo.keep(e, held, r, s, b)
