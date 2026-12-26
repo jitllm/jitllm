@@ -2499,7 +2499,7 @@ input	format/jlm/blockruns.go	"jlm: the run of %d blocks at %d names whole-input
 input	format/jlm/blockruns.go	"jlm: the run of %d blocks at %d chains %d block(s), each a program of its own, and states a repeated block beside them"
 input	format/jlm/statement.go	"jlm: a statement of a picture's geometry and a grid of 0 patches a side"
 input	format/jlm/statement.go	"jlm: a statement chains %d blocks and states taps beside them"
-input	model/runs.go	"model: the run of %d blocks at %d chains %d block(s) over the rows its input brings and states no geometry and no framing, so the input becomes no rows: convert the model again"
+input	model/runs.go	"model: the run of %d blocks at %d chains %d block(s) over the rows its input brings and states no geometry, no framing and no request, so the input becomes no rows: convert the model again"
 
 limit	engine/device/gpu/vram.go	"%s grew %.1f MiB beyond what the tier charged, past the %.1f MiB of headroom its budget left the driver; raise the headroom (WithHeadroom) or lower the budget"	the driver's own allocations beside the tier's ledger: the headroom a budget leaves it is the bound, and it is named here rather than found as a failure elsewhere
 skip	engine/expertprofile.go	"engine: no container"	an instance with no container saves and loads no expert profile, and runs with the uses it measures
