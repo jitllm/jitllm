@@ -161,12 +161,13 @@ const eagerFreed = 2560 << 20
 // past where the first did, read between generates.
 //
 // VIOLATION SIGNATURE. NoMemoryWatch ("violation-no-watch") leaves the blocks
-// on the CPU with the card free: the embedder's report. Moving the blocks
-// home under pressure and then paging the rest in place (SettleSqueeze in
-// moveOver) leaves the second cycle's blocks off with the card's room to
-// spare (the tier: "the composer's buffers do not fit beside it"), and so
-// does a single growth per promotion (offerTries 1), which does not count
-// the composer's buffers for the widest step.
+// on the CPU with the card free: the embedder's report. Judging a promotion
+// on every generate from its landing, over 64 tokens, undoes it on CUDA:
+// "the promotion was undone as slower". On Vulkan, a scratch's prompt arena
+// kept past its last instance, and the rotary tables refilled on a card
+// emptied by a declined placement, each leave the second cycle's ledger past
+// the first: "composed instances 26953088, was 0" and "composed instances
+// 304, was 0".
 func TestTheMemoryWatchFollowsAFreedCard(t *testing.T) {
 	for _, def := range []string{"cuda:0", "vulkan:0"} {
 		api, _, _ := strings.Cut(def, ":")
