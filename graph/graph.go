@@ -1409,6 +1409,20 @@ func (g *Graph) AttendNoRuns() bool {
 	return false
 }
 
+// AttendsCausally reports that g's attention reads only the keys at or
+// before each row's own position: an OpAttend without Bidir. False for a nil
+// graph or one that does not attend.
+func (g *Graph) AttendsCausally() bool {
+	if g != nil {
+		for _, o := range g.Ops {
+			if o.Kind == OpAttend {
+				return !o.Attr.Bidir
+			}
+		}
+	}
+	return false
+}
+
 // ReadsRowWindows reports that an op of g reads each row's window from the
 // step's window table (Attrs.RowWindows): its attention or its centred
 // convolution. A block that states none reads its rows' runs, whatever

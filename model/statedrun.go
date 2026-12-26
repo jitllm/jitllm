@@ -1172,7 +1172,7 @@ func rowsOrLive(g *graph.Graph, v graph.ValueID, rows int) int {
 type RunDims struct{ NLayer, NEmbd, NFFN, Out int }
 
 // RunConfig is a run's blocks as a Config: the facts the RUN states them
-// from, read straight, attending both ways, with its own rotary where it
+// from, read straight, attending as its graphs state, with its own rotary where it
 // turns q and k and no vocabulary. Its block indices are the model's (base
 // on), so a block is asked by the index it runs at.
 //
@@ -1183,7 +1183,7 @@ func RunConfig(base, rows int, d RunDims, in jlm.BlockRun) *Config {
 	r := RunRotaryOf(in)
 	return &Config{NLayer: base + d.NLayer, NEmbd: d.NEmbd, NHead: int(in.NHead),
 		NKVHead: int(in.NKVHead), HeadDim: int(in.HeadDim), NFFN: d.NFFN, NCtx: rows,
-		RMSEps: float64(in.Eps), EmbdScale: 1, AttnFactor: 1, NonCausal: true, NoPosEnc: r.NRot == 0,
+		RMSEps: float64(in.Eps), EmbdScale: 1, AttnFactor: 1, NoPosEnc: r.NRot == 0,
 		NRot: r.NRot, RopeBase: r.Base, RopeNeox: in.Rope.Neox, LayerNorm: in.Norm == jlm.NormLayer}
 }
 

@@ -843,6 +843,14 @@ func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOp
 	}
 	s.kvl = kvLayout{maxSeq: maxSeq, nKV: c.NKVHead,
 		headDim: c.HeadDim}
+	for li := s.lo; li < s.hi; li++ {
+		if s.callOnly(li) {
+			if s.kvl.callOnly == nil {
+				s.kvl.callOnly = make([]bool, s.hi)
+			}
+			s.kvl.callOnly[li] = true
+		}
+	}
 	// MLA caches one row per position for the whole layer: the compressed
 	// latent plus the shared rotary key (KVLoraRank + NRot), which every head
 	// attends to. So nKV is genuinely 1.
@@ -2716,13 +2724,23 @@ func (s *Instance) planFor(li int) *nn.LayerPlan {
 }
 
 // runsWhole says block li runs as a non-causal block (nn.LayerPlan.NonCausal):
-// an encoder's, a token classifier's, a bidirectional decoder's read out by a
-// head of its own and a tower's, each sequence one call. Another non-causal model's blocks keep
-// a history and read their run as a key run.
+// its rows read the rows after them, and no later call reads its keys, so
+// its call is one whole run and it keeps no history. A block whose rows are
+// a span's is one where its graph does not attend causally; an encoder's, a
+// token classifier's and a bidirectional decoder's read out by a head of its
+// own are, each sequence one call. Another non-causal model's blocks keep a
+// history and read their run as a key run.
 func (s *Instance) runsWhole(li int) bool {
+	if s.callOnly(li) {
+		return !s.m.Composing().BlockGraph(li).AttendsCausally()
+	}
 	c := s.c
-	return c.NonCausal && (s.m.IsEmbedding() || c.Head != nil || len(c.Labels) != 0 || s.runBlock(li))
+	return c.NonCausal && (s.m.IsEmbedding() || c.Head != nil || len(c.Labels) != 0)
 }
+
+// callOnly says no later call reads block li's keys: its rows are a span's,
+// written by the call that encodes the span and read by that call alone.
+func (s *Instance) callOnly(li int) bool { return s.runBlock(li) }
 
 // place puts block li on route to, handing it over from the route it was on,
 // and recomputes gpuLayers as the contiguous prefix on the card's route (with
@@ -3715,7 +3733,7 @@ func (s *Instance) setKVFmt(f nn.KVFmt) {
 	old := s.kv
 	s.kv = newKVCacheRange(s.c, old.id, 1, s.kvl, old.store, s.opt.kvPage, s.lo, s.hi, old.view, s.storage().PagePool(), s.histOf, s.histMore, s.histPlanes(), s.winOf)
 	s.kv.reserve(s.maxSeq)
-	s.kv.ns, s.kv.budget, s.kv.spent, s.kv.measure = old.ns, old.budget, old.spent, old.measure
+	s.kv.ns, s.kv.budget, s.kv.measure = old.ns, old.budget, old.measure
 	// The CPU's blocks read the new cache: its arenas, and forms for f32.
 	if err := s.kv.useArenas(s.maxSeq, s.kvArenaFor); err != nil {
 		s.notePrep(err)

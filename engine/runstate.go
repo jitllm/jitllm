@@ -169,9 +169,6 @@ func (in *Instance) newRunState(run *model.Run) (*runState, error) {
 		ts.Close()
 		return nil, err
 	}
-	// A tower block's keys are read by its own call alone: the run holds
-	// one block's history at a time.
-	ts.kv.spent = true
 	// A video class's entry is class len(tg.Classes)+i of the parts', and a
 	// picture stage's past them.
 	classes := append(append(tg.Classes[:len(tg.Classes):len(tg.Classes)], tg.Videos...), tg.Stages...)
