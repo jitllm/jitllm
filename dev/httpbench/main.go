@@ -153,10 +153,7 @@ func main() {
 	}
 	rep := hb.Reduce(res)
 	rep.Print(os.Stdout, res.Config)
-	b, jerr := json.MarshalIndent(struct {
-		*hb.Result
-		Report hb.Report `json:"report"`
-	}{res, rep}, "", " ")
+	b, jerr := json.MarshalIndent(mainRow{res, rep}, "", " ")
 	if jerr != nil {
 		fail(jerr)
 	}
@@ -167,6 +164,11 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
+}
+
+type mainRow struct {
+	*hb.Result
+	Report hb.Report `json:"report"`
 }
 
 func fail(err error) {
