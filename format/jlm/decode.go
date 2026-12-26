@@ -144,16 +144,17 @@ func DecodeParts[V any](a Arith[V], l TypeLayout, rows int, r, c V) (code, scale
 		scale = a.FMul(scale, a.Float(a.And(pair, u(63))))
 		bias = a.FMul(dmin, a.Float(a.And(a.Shr(pair, u(6)), u(63))))
 	case l.SuperSub > 1:
-		perWord, stride := 4, 8
-		if l.HasMin {
-			perWord, stride = 2, 16
-		}
+		perWord, fb := l.scaleFields()
+		mask := u(uint32(1)<<fb - 1)
 		sw := a.Word(PlaneSC, a.Add(a.Mul(a.Div(si, u(uint32(perWord))), R), r))
-		sh := a.Mul(a.Rem(si, u(uint32(perWord))), u(uint32(stride)))
-		sv := a.FAdd(a.Float(a.And(a.Shr(sw, sh), u(0xff))), a.FConst(float32(l.ScaleOff)))
+		sh := a.Mul(a.Rem(si, u(uint32(perWord))), u(uint32(32/perWord)))
+		sv := a.Float(a.And(a.Shr(sw, sh), mask))
+		if l.ScaleOff != 0 {
+			sv = a.FAdd(sv, a.FConst(float32(l.ScaleOff)))
+		}
 		scale = a.FMul(scale, sv)
 		if l.HasMin {
-			bias = a.FMul(dmin, a.Float(a.And(a.Shr(sw, a.Add(sh, u(8))), u(0xff))))
+			bias = a.FMul(dmin, a.Float(a.And(a.Shr(sw, a.Add(sh, u(fb))), mask)))
 		}
 	case l.HasMin:
 		bias = dmin
@@ -296,13 +297,24 @@ func (l TypeLayout) Words(rows, k int) (qs, d, sc int) {
 	case l.scStream():
 		sc = rows * nsuper * scStreamWords
 	case l.SuperSub > 1:
-		per := 4
-		if l.HasMin {
-			per = 2
-		}
+		per, _ := l.scaleFields()
 		sc = rows * ((nsub + per - 1) / per)
 	}
 	return qs, d, sc
+}
+
+// scaleFields is how an sc plane outside the stream holds the scales:
+// perWord sub-blocks a word, each bits wide, and its minimum the next bits
+// above it where the format has one.
+func (l TypeLayout) scaleFields() (perWord int, bits uint32) {
+	bits = 8
+	if l.ScaleBits > 0 {
+		bits = uint32(l.ScaleBits)
+	}
+	if l.HasMin {
+		return 32 / int(2*bits), bits
+	}
+	return 32 / int(bits), bits
 }
 
 // DecodeVerbatim is element c of row r of a verbatim tensor of k columns:

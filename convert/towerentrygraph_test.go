@@ -74,7 +74,7 @@ func TestEveryFamilyStatesItsEntryAndHead(t *testing.T) {
 		})
 	}
 	if ran == 0 {
-		t.Skip("no family's fixtures are on this box")
+		testmodels.Missing(t, "no family's fixtures are on this box")
 	}
 	t.Logf("%d of %d families state their entry and head as graphs", stated, ran)
 }

@@ -21,49 +21,49 @@ type SpanLanes struct{ Lanes int }
 
 func (SpanLanes) Name() string { return "spanlanes" }
 
-func (p SpanLanes) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		S, err := k.spanOf()
-		if S == 0 || err != nil {
+func (p SpanLanes) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p SpanLanes) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	S, err := k.spanOf()
+	if S == 0 || err != nil {
+		return nil, false, err
+	}
+	i := -1
+	for c, l := range k.Loops {
+		if l.Serial {
+			i = c
+		}
+	}
+	o := -1
+	if i >= 0 {
+		o = k.Loops[i].Parent
+	}
+	if o < 0 || len(k.innerLoops(o)) != 1 || len(k.innerLoops(i)) != 0 || k.iterOf(o) < 0 {
+		return nil, false, fmt.Errorf("jit: %s sums runs of %d outside an iteration's trips", k.Name, S)
+	}
+	if l := k.Loops[o]; l.Count > 0 || l.Lanes > 0 || l.Wide > 0 || l.Trip%S != 0 {
+		return nil, false, fmt.Errorf("jit: %s sums runs of %d over a loop of %d trips", k.Name, S, l.Trip)
+	}
+	m := k.clone()
+	m.Spans = S
+	m.flattenStrided(o)
+	W := m.Loops[o].Trip
+	L := p.Lanes
+	n := max(1, S/L)
+	_, ok := m.spanSteps(o, i)
+	if L < 2 || W < n*L || k.Unvector || k.Unwide || !ok {
+		L, n = 1, S
+	}
+	if W%(n*L) != 0 {
+		o2, i2 := m.spanTail(o, i)
+		if err := m.spanJam(o2, i2, L, n, W-n*L, 1, S); err != nil {
 			return nil, false, err
 		}
-		i := -1
-		for c, l := range k.Loops {
-			if l.Serial {
-				i = c
-			}
-		}
-		o := -1
-		if i >= 0 {
-			o = k.Loops[i].Parent
-		}
-		if o < 0 || len(k.innerLoops(o)) != 1 || len(k.innerLoops(i)) != 0 || k.iterOf(o) < 0 {
-			return nil, false, fmt.Errorf("jit: %s sums runs of %d outside an iteration's trips", k.Name, S)
-		}
-		if l := k.Loops[o]; l.Count > 0 || l.Lanes > 0 || l.Wide > 0 || l.Trip%S != 0 {
-			return nil, false, fmt.Errorf("jit: %s sums runs of %d over a loop of %d trips", k.Name, S, l.Trip)
-		}
-		m := k.clone()
-		m.Spans = S
-		m.flattenStrided(o)
-		W := m.Loops[o].Trip
-		L := p.Lanes
-		n := max(1, S/L)
-		_, ok := m.spanSteps(o, i)
-		if L < 2 || W < n*L || k.Unvector || k.Unwide || !ok {
-			L, n = 1, S
-		}
-		if W%(n*L) != 0 {
-			o2, i2 := m.spanTail(o, i)
-			if err := m.spanJam(o2, i2, L, n, W-n*L, 1, S); err != nil {
-				return nil, false, err
-			}
-		}
-		if err := m.spanJam(o, i, L, n, 0, W/(n*L), S); err != nil {
-			return nil, false, err
-		}
-		return []*Kernel{m}, true, nil
-	})
+	}
+	if err := m.spanJam(o, i, L, n, 0, W/(n*L), S); err != nil {
+		return nil, false, err
+	}
+	return []*Kernel{m}, true, nil
 }
 
 // flattenStrided makes each store of loop o whose last coordinate moves
