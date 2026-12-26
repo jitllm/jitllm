@@ -136,3 +136,44 @@ func TestComposedCPUPicturePILLiveSums(t *testing.T) {
 		}
 	}
 }
+
+// TestComposedCPUPicturePILFixedClassForms forms a picture of a fixed size's
+// band pass (its output sides known, so its vertical sums' live rows are a
+// constant) on a device of a worker count that is not a power of two: the
+// share each call takes is a quotient of two known words, folded before the
+// lowering (a form that does not compose is the violation).
+func TestComposedCPUPicturePILFixedClassForms(t *testing.T) {
+	r := Default().WithoutInt8(DeviceCPU)
+	formed := 0
+	for _, f := range []uint8{graph.FilterBilinear, graph.FilterCubic, graph.FilterLanczos} {
+		for _, side := range []int{896, 384, 512} {
+			a := graph.Attrs{Pixels: graph.PixRGBA8, PicW: side, PicH: side, PicSide: PictureSide, Chain: graph.ChainPIL, Filter: f,
+				Std: [3]float64{1, 1, 1}, PicPass: graph.PicBand}
+			a.Taps = max(PILTapCount(f, PictureMaxSide, a.PicW), PILTapCount(f, PictureMaxSide, a.PicH))
+			for _, slots := range []int{1, 8, 12, 14} {
+				b := graph.NewBlock(-1)
+				b.Out(b.Emit(graph.OpPicture, nil, []graph.Result{{Name: "pixels.band", Width: 3}}, nil, a, nil, nil)[0])
+				dev := Device{Kind: DeviceCPU, Slots: slots, Lanes: 8, ISA: uint64(cpu.Probe().ISA()), ExactDiv: true}
+				req := Request{Graph: b.G, Step: Step{Rows: 1, Page: 64, Keys: 1, ActWindow: 32}, Device: dev, Apart: true}
+				ks, err := r.formKernels(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				held := 0
+				for _, k := range ks {
+					if k.Rows != 0 {
+						held++
+					}
+				}
+				if held != 5 {
+					t.Fatalf("filter %d, a %d square, %d slots: %d of the band pass's kernels hold live rows, want 5", f, side, slots, held)
+				}
+				if _, _, err := r.Form(req); err != nil {
+					t.Fatalf("filter %d, a %d square, %d slots: %v", f, side, slots, err)
+				}
+				formed++
+			}
+		}
+	}
+	t.Logf("%d band passes of a fixed size formed, each with its 5 sums held to their live rows", formed)
+}
