@@ -446,11 +446,14 @@ func weightBits(k *Kernel) int {
 			continue
 		}
 		if l, ok := jlm.Layout(o.Format); ok {
-			scales := 1
+			scales, bits := 1, 8
 			if l.HasMin {
 				scales = 2
 			}
-			return 16*(l.Planes[0]+l.Planes[1]) + 16*8*scales/l.Sub
+			if l.ScaleBits > 0 {
+				bits = l.ScaleBits
+			}
+			return 16*(l.Planes[0]+l.Planes[1]) + 16*bits*scales/l.Sub
 		}
 		switch o.Format {
 		case jlm.TypeF16, jlm.TypeBF16:
