@@ -1,6 +1,7 @@
 package composer_test
 
 import (
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"math"
 	"testing"
 
@@ -9,7 +10,6 @@ import (
 	"github.com/jitllm/jitllm/format/quant"
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testlock"
-	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // TestComposedGPUHalves executes OpHalves and OpWidenHalves on each GPU
@@ -24,7 +24,7 @@ func TestComposedGPUHalves(t *testing.T) {
 	testlock.GPU(t)
 	devs := openDevices()
 	if len(devs) == 0 {
-		testmodels.Missing(t, "no GPU backend on this host: the gate proved nothing")
+		testdevices.NoCard(t, "no GPU backend on this host: the gate proved nothing")
 	}
 	for _, d := range devs {
 		defer d.Close()

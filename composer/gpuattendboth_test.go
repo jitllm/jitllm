@@ -2,6 +2,7 @@ package composer_test
 
 import (
 	"fmt"
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"math"
 	"math/rand"
 	"slices"
@@ -65,7 +66,7 @@ func TestComposedGPUAttendBoth(t *testing.T) {
 		}
 	}()
 	if len(devs) == 0 {
-		t.Skip("no GPU")
+		testdevices.NoCard(t, "no GPU")
 	}
 	for _, d := range devs {
 		for _, sh := range []struct {
@@ -328,7 +329,7 @@ func TestComposedGPUPeriodicAppend(t *testing.T) {
 		}
 	}()
 	if len(devs) == 0 {
-		t.Skip("no GPU")
+		testdevices.NoCard(t, "no GPU")
 	}
 	for _, d := range devs {
 		for _, P := range []int{1, 2, 3, 4, 16} {

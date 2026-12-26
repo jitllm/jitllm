@@ -1,6 +1,7 @@
 package backend_test
 
 import (
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"math"
 	"testing"
 
@@ -22,7 +23,7 @@ import (
 func TestPackF16RoundTrip(t *testing.T) {
 	devs := backend.OpenForTest()
 	if len(devs) == 0 {
-		t.Skip("no GPU backend on this host")
+		testdevices.NoCard(t, "no GPU backend on this host")
 	}
 	// index 3 is deliberately not representable in binary16.
 	in := []float32{0, 1, -1, 3.14159, -0.5, 2048.5, -2.71828, 1024, 0.25, 1234.5}
