@@ -919,12 +919,38 @@ func (s *Instance) MoveHead(to string) (mv BlockMove, err error) {
 }
 
 // releaseHead gives the projection's copy back to the device holding it,
-// and the instance projects on the CPU.
+// and the instance projects on the CPU. Every session under s lets the
+// copy go with the bound one: each projects through s, and a view that ran
+// the projection keeps the card's copy for itself otherwise.
 func (s *Instance) releaseHead() {
 	if nd, ok := s.ld.(nn.NamedDevice); ok && (s.head != nil || s.headReady != nil) {
+		at, on := nd.HeadDeviceName()
 		nd.ReleaseHead()
+		if on {
+			s.releaseHeadViews(at)
+		}
 	}
 	s.head, s.headReady = nil, nil
+}
+
+// releaseHeadViews lets the views of s's sessions other than the bound one,
+// its own session's among them, give back the projection they ran on the
+// device named at. A view whose projection runs elsewhere keeps it.
+func (s *Instance) releaseHeadViews(at string) {
+	release := func(o *Session) {
+		if o == nil || o == s.Session || o.ld == nil {
+			return
+		}
+		if v, ok := o.ld.(nn.NamedDevice); ok {
+			if name, on := v.HeadDeviceName(); on && name == at {
+				v.ReleaseHead()
+			}
+		}
+	}
+	for _, o := range s.hist {
+		release(o)
+	}
+	release(s.own)
 }
 
 // slowerPath is the slower of two history paths, "" being none.
