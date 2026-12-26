@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/jitllm/jitllm/backend/vulkan"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/sched"
@@ -13,6 +14,79 @@ import (
 // One binary: importing engine/device/gpu costs only libc and libdl, since the CUDA,
 // Vulkan and Metal drivers are dlopen'd. The no-cgo property is untouched:
 // goffi reaches the drivers through dlopen.
+
+// deviceDefault is the -devices a subcommand runs on when none is given.
+func deviceDefault(cmd string) string {
+	switch cmd {
+	case "batch":
+		return "gpu:0"
+	case "share":
+		return "cuda:0"
+	}
+	return "auto"
+}
+
+// reachesVulkan reports whether the command args name can open a Vulkan
+// device: one that lists every backend's devices, or one whose -devices (its
+// default when the flag is absent) holds auto, all, gpu or a vulkan entry.
+func reachesVulkan(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	switch args[0] {
+	case "hardware", "doctor", "probe":
+		return true
+	case "run", "speed", "batch", "share", "embed", "tag", "redact", "decide", "verify":
+	default:
+		return false
+	}
+	spec := deviceDefault(args[0])
+	for i := 1; i < len(args); i++ {
+		if args[i] == "--" {
+			break
+		}
+		name, val, hasVal := strings.Cut(strings.TrimLeft(args[i], "-"), "=")
+		if !strings.HasPrefix(args[i], "-") || name != "devices" {
+			continue
+		}
+		switch {
+		case hasVal:
+			spec = val
+		case i+1 < len(args):
+			i++
+			spec = args[i]
+		}
+	}
+	es, err := gpu.ParseDevices(spec)
+	if err != nil {
+		return true // the subcommand refuses the spec; until then nothing changes
+	}
+	for _, e := range es {
+		switch e.API {
+		case "auto", "all", "gpu", "spirv":
+			return true
+		}
+	}
+	return false
+}
+
+// vulkanDriver loads the Vulkan driver beside the start, to be held for the
+// process's life (vulkan.Driver), when the command can open a Vulkan device.
+// Loading it brings up every card the driver sees, 0.3 to 5 s on a V100 box of
+// eight, and on NVIDIA an instance holds a context on the box's first card for
+// as long as it lives, so a command that cannot open a Vulkan device makes
+// none. A nil channel is a driver never loaded.
+func vulkanDriver(args []string) chan *vulkan.Driver {
+	if !reachesVulkan(args) {
+		return nil
+	}
+	keep := make(chan *vulkan.Driver, 1)
+	go func() {
+		d, _ := vulkan.NewDriver()
+		keep <- d
+	}()
+	return keep
+}
 
 // openedDevices is what openDevices returned, handed across a goroutine.
 type openedDevices struct {

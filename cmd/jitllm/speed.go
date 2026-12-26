@@ -33,7 +33,7 @@ import (
 // excludes.
 func speedCmd(procStart time.Time, args []string) error {
 	fs := flag.NewFlagSet("speed", flag.ExitOnError)
-	dev := fs.String("devices", "auto", "where to run the blocks, as run's -devices")
+	dev := fs.String("devices", deviceDefault("speed"), "where to run the blocks, as run's -devices")
 	p := fs.Int("p", 512, "prompt tokens")
 	n := fs.Int("n", 128, "generated tokens")
 	reps := fs.Int("r", 3, "timed repetitions")
@@ -449,7 +449,7 @@ func speedCmd(procStart time.Time, args []string) error {
 			// wall, measured here (RULE 1). The bytes are the resident
 			// weights, each read once a token by a dense decode.
 			if g, ok := d.(*gpu.GPU); ok && os.Getenv("JITLLM_SPEED_WALL") == "1" {
-				if wall, wname, werr := deviceReadWall("ptx", 2048, 21); werr != nil {
+				if wall, wname, werr := deviceReadWall(2048, 21); werr != nil {
 					fmt.Printf("read wall: %v\n", werr)
 				} else {
 					rate := float64(*n) / tg.Seconds()

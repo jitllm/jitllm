@@ -35,7 +35,6 @@ import (
 
 	"github.com/jitllm/jitllm/engine/device/cpudev"
 
-	"github.com/jitllm/jitllm/backend/vulkan"
 	"github.com/jitllm/jitllm/internal/cmd/goheap"
 	"github.com/jitllm/jitllm/internal/localserver"
 	"github.com/jitllm/jitllm/sched"
@@ -103,14 +102,12 @@ func main() {
 	procStart := time.Now()
 	// A Vulkan driver held for the process's life keeps the ICDs loaded while
 	// devices open and close (vulkan.Driver); nil where there is no loader.
-	// Loading the ICDs brings up every card the driver sees, 0.3 to 5 s on a
-	// V100 box of eight, so it loads beside the start rather than before it.
-	keep := make(chan *vulkan.Driver, 1)
-	go func() {
-		d, _ := vulkan.NewDriver()
-		keep <- d
+	keep := vulkanDriver(os.Args[1:])
+	defer func() {
+		if keep != nil {
+			(<-keep).Close()
+		}
 	}()
-	defer func() { (<-keep).Close() }()
 	alignGOMAXPROCS()
 	// Page frames and the dense region live off the Go heap; JITLLM_OFFHEAP=0
 	// puts them back on it (gcPlan).
@@ -1606,7 +1603,7 @@ func commas(v uint64) string {
 // than in a second binary; see the package comment.
 func runCmd(args []string) error {
 	fs := flag.NewFlagSet("run", flag.ExitOnError)
-	dev := fs.String("devices", "auto", "auto|all|cpu|gpu[:N]|(cuda|vulkan|metal)[:DEVICE][=BYTES], comma-separated")
+	dev := fs.String("devices", deviceDefault("run"), "auto|all|cpu|gpu[:N]|(cuda|vulkan|metal)[:DEVICE][=BYTES], comma-separated")
 	layers := fs.Int("gpu-layers", -1, "cap the blocks offered to the device; -1 fits as many as the card holds")
 	grow := fs.Bool("gpu-grow", false, "start on the CPU and migrate blocks to the device while serving")
 	tuneSeam := fs.Bool("tune-seam", false, "measure whether fewer device blocks are faster, and relocate")
