@@ -324,8 +324,10 @@ func walkKernel(run []KernelPass, k *Kernel, d Device) walked {
 				continue
 			}
 			for _, n := range ns {
-				n.Passes = make([]string, len(x.Passes)+1)
-				n.Passes[copy(n.Passes, x.Passes)] = p.Name()
+				// n may be x itself.
+				ps := make([]string, len(x.Passes)+1)
+				ps[copy(ps, x.Passes)] = p.Name()
+				n.Passes = ps
 				n.compact()
 			}
 			next = append(next, ns...)
