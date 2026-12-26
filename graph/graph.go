@@ -763,15 +763,17 @@ func ScanWidth(m ScanAxis, heads, groups, rows, cols int) (int, bool) {
 		return 0, false
 	}
 	n := 1
-	for _, d := range []struct {
-		ax ScanAxis
-		n  int
-	}{{ScanHead, heads}, {ScanGroup, groups}, {ScanCycle, groups}, {ScanRow, rows}, {ScanCol, cols}} {
+	for _, d := range []scanWidthRow{{ScanHead, heads}, {ScanGroup, groups}, {ScanCycle, groups}, {ScanRow, rows}, {ScanCol, cols}} {
 		if m&d.ax != 0 {
 			n *= d.n
 		}
 	}
 	return n, true
+}
+
+type scanWidthRow struct {
+	ax ScanAxis
+	n  int
 }
 
 // ValueID names a value in a Graph's Values.
