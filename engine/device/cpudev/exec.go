@@ -565,6 +565,15 @@ func (e *Exec) Block(li int) (*Block, nn.Decline) {
 // Composed is how many times each block was composed.
 func (e *Exec) Composed() []int { return e.composed }
 
+// Joined is how many phases the execution has run with several kernels
+// in one (Form.joinPhases).
+func (e *Exec) Joined() int64 {
+	if e.dev == nil {
+		return 0
+	}
+	return e.dev.joined
+}
+
 // Steps is what the device served the instance, part by part.
 func (e *Exec) Steps() *nn.Steps { return &e.steps }
 

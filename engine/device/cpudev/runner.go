@@ -228,9 +228,10 @@ func (r *Runner) Form(b *Bound, f *Form, li int) error {
 	return nil
 }
 
-// Codes runs form f's codes [lo, hi) of block li over b's k rows, one at a
-// time, the row table's rows and the selection's experts paged in where the
-// form reaches them and handed back after.
+// Codes runs form f's codes [lo, hi) of block li over b's k rows, a phase's
+// kernels together where [lo, hi) holds the whole phase (Form.joinPhases),
+// the row table's rows and the selection's experts paged in where the form
+// reaches them and handed back after.
 func (r *Runner) Codes(b *Bound, f *Form, li, lo, hi, k int) error {
 	c := r.CallOf(b, f)
 	for i := lo; i < hi; i++ {
@@ -250,7 +251,11 @@ func (r *Runner) Codes(b *Bound, f *Form, li, lo, hi, k int) error {
 				return err
 			}
 		}
-		if r.FaultWeight && containsInt(f.WReads, i) {
+		j := i + 1 + max(f.Codes[i].join, f.Codes[i].chain)
+		if j > hi {
+			j = i + 1
+		}
+		if r.FaultWeight && slices.ContainsFunc(f.WReads, func(w int) bool { return w >= i && w < j }) {
 			// Each row's first pick weighted by zero where a kernel reads
 			// the weights.
 			w := f.SelN / f.Rows
@@ -258,7 +263,12 @@ func (r *Runner) Codes(b *Bound, f *Form, li, lo, hi, k int) error {
 				b.Own[f.WSel][row*w] = 0
 			}
 		}
-		r.dev.Call(c, &f.Codes[i])
+		if j == i+1 {
+			r.dev.Call(c, &f.Codes[i])
+			continue
+		}
+		r.dev.Calls(c, f.Codes[i:j])
+		i = j - 1
 	}
 	r.res.ReleaseExperts()
 	r.dropRows(f)
