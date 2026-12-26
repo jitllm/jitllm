@@ -22,36 +22,36 @@ type Affine struct {
 
 func (Affine) Name() string { return "affine" }
 
-func (p Affine) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernelPar(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		m := k.clone()
-		changed := false
-		weights := slices.Contains(p.Weights, k.Kind)
-		for {
-			step := m.cse(weights)
-			step = m.foldConstants() || step
-			step = m.identities() || step
-			step = m.powersOfTwo() || step
-			step = m.headroom() || step
-			if weights {
-				step = m.bounded() || step
-			}
-			step = m.constantsOutward() || step
-			if !step {
-				break
-			}
-			changed = true
-			m.compact()
+func (p Affine) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p Affine) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	m := k.clone()
+	changed := false
+	weights := slices.Contains(p.Weights, k.Kind)
+	for {
+		step := m.cse(weights)
+		step = m.foldConstants() || step
+		step = m.identities() || step
+		step = m.powersOfTwo() || step
+		step = m.headroom() || step
+		if weights {
+			step = m.bounded() || step
 		}
-		if m.immediates() {
-			changed = true
-			m.compact()
+		step = m.constantsOutward() || step
+		if !step {
+			break
 		}
-		if !changed {
-			return nil, false, nil
-		}
-		return []*Kernel{m}, true, nil
-	})
+		changed = true
+		m.compact()
+	}
+	if m.immediates() {
+		changed = true
+		m.compact()
+	}
+	if !changed {
+		return nil, false, nil
+	}
+	return []*Kernel{m}, true, nil
 }
 
 // foldConstants does the u32 arithmetic of two constants.

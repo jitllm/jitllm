@@ -49,7 +49,7 @@ func TestStatedTowerComposesOnTheCPU(t *testing.T) {
 	v, gsOf := statedOf(m, jlm.ReadsPixels), tableOf(m, jlm.ReadsPixels)
 	blocks := int(blocksOf(m, jlm.ReadsPixels))
 	side := int(v.Side)
-	merge := 0
+	merge := 1
 	if tg != nil && tg.Head != nil {
 		for _, o := range tg.Head.Ops {
 			if o.Kind == graph.OpRegroup {
@@ -69,6 +69,8 @@ func TestStatedTowerComposesOnTheCPU(t *testing.T) {
 		t.Fatalf("the entry writes %d rows in %d classes for a %d-patch side", tg.Rows, len(tg.Classes), side)
 	case tg.Out-tg.Marks != tg.Rows/(merge*merge):
 		t.Fatalf("the head writes %d rows beside %d marker rows, want %d merged by %d", tg.Out-tg.Marks, tg.Marks, tg.Rows, merge)
+	case v.Shape.Merge != 1:
+		t.Fatalf("the rows are stated in merge windows of %d: the entry gathers them in raster order, and the head regroups them by %d", v.Shape.Merge, merge)
 	case tg.Marks == 0:
 		t.Fatal("the head writes no marker rows: Idefics3's fake image and tile markers are the tower's rows")
 	}

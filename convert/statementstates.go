@@ -1439,10 +1439,13 @@ func precisionNames() map[string]jlm.Precision {
 // towerShapeOf is sh's numbers over the statement's facts, with the window a
 // block attends over in merged rows read off the block's own window.
 //
-// Merge is the order the patch gather lays the rows in, which the blocks'
-// grid rotary and windows read: merge windows of Merge patches a side, or
-// raster order at 1. A statement that names no merge gathers in raster
-// order, whatever its head groups the rows by afterwards.
+// The merge is the windows the entry's patch gather lays the rows out in
+// (OpPatchify's Width), which the grid rotary turns each row by and the
+// windows are cut from. A statement that names none lays them out in the
+// grid's raster order, a merge of 1, whatever its merger takes: the head's
+// ops state that grouping, over rows in the order the entry wrote them.
+// Read as the merger's, a raster entry's rows turned by the cells of
+// windows they are not in.
 func towerShapeOf(sh *mjRowShape, window int, num func(string) (float64, error),
 	value func(string) (jinja.Value, error)) (*jlm.RowShape, error) {
 	out := jlm.RowShape{Merge: 1}

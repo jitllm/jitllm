@@ -21,37 +21,37 @@ func (SpanThreads) Name() string { return "spanthreads" }
 // workgroup of every backend here holds.
 const spanMost = 1024
 
-func (p SpanThreads) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		S, err := k.spanOf()
-		if S == 0 || err != nil {
-			return nil, false, err
+func (p SpanThreads) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p SpanThreads) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	S, err := k.spanOf()
+	if S == 0 || err != nil {
+		return nil, false, err
+	}
+	if k.Work || k.Group > 0 {
+		return nil, false, fmt.Errorf("jit: %s sums runs over a workgroup a pass bound before", k.Name)
+	}
+	if most := min(spanMost, d.groupMost()); S > most {
+		return nil, false, fmt.Errorf("jit: %s sums runs of %d, past the %d threads a workgroup holds", k.Name, S, most)
+	}
+	m := k.clone()
+	m.Spans = S
+	butterfly := S <= ir.SubgroupLanes && d.Lanes >= ir.SubgroupLanes
+	if !butterfly {
+		m.Group = S
+	}
+	for x := range m.Nodes {
+		nd := m.Nodes[x]
+		if nd.Op != OpSpanSum {
+			continue
 		}
-		if k.Work || k.Group > 0 {
-			return nil, false, fmt.Errorf("jit: %s sums runs over a workgroup a pass bound before", k.Name)
-		}
-		if most := min(spanMost, d.groupMost()); S > most {
-			return nil, false, fmt.Errorf("jit: %s sums runs of %d, past the %d threads a workgroup holds", k.Name, S, most)
-		}
-		m := k.clone()
-		m.Spans = S
-		butterfly := S <= ir.SubgroupLanes && d.Lanes >= ir.SubgroupLanes
 		if !butterfly {
-			m.Group = S
+			m.Nodes[x] = Node{Op: OpGroupSum, Type: ir.F32, A: nd.A}
+			continue
 		}
-		for x := range m.Nodes {
-			nd := m.Nodes[x]
-			if nd.Op != OpSpanSum {
-				continue
-			}
-			if !butterfly {
-				m.Nodes[x] = Node{Op: OpGroupSum, Type: ir.F32, A: nd.A}
-				continue
-			}
-			m.replaceUses(x, m.laneSum(nd.A, S))
-		}
-		return []*Kernel{m}, true, nil
-	})
+		m.replaceUses(x, m.laneSum(nd.A, S))
+	}
+	return []*Kernel{m}, true, nil
 }
 
 // spanOf is the run k's sums over runs take, 0 for a kernel with none.

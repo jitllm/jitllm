@@ -11,16 +11,16 @@ type RowCalls struct{}
 
 func (RowCalls) Name() string { return "rowcalls" }
 
-func (p RowCalls) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		if k.Capacity == 0 || k.RowsHeld || k.Work || k.Group > 0 || len(k.Space) == 0 || k.Space[0] == 0 {
-			return nil, false, nil
-		}
-		m := k.clone()
-		m.RowsHeld, m.Calls = true, 1
-		if h := m.Heads; h != nil && len(m.Space) >= 2 && m.Space[0] == h.Rows && m.Space[1] == h.Query {
-			m.Calls = 2
-		}
-		return []*Kernel{m}, true, nil
-	})
+func (p RowCalls) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p RowCalls) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	if k.Capacity == 0 || k.RowsHeld || k.Work || k.Group > 0 || len(k.Space) == 0 || k.Space[0] == 0 {
+		return nil, false, nil
+	}
+	m := k.clone()
+	m.RowsHeld, m.Calls = true, 1
+	if h := m.Heads; h != nil && len(m.Space) >= 2 && m.Space[0] == h.Rows && m.Space[1] == h.Query {
+		m.Calls = 2
+	}
+	return []*Kernel{m}, true, nil
 }

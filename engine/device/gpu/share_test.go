@@ -25,7 +25,7 @@ func TestAFormSharesBuffersByTheirLives(t *testing.T) {
 			{r(c), w(d)},
 		},
 	}
-	f.share(false)
+	f.share(false, 1)
 	live := [][2]int{a: {0, 1}, b: {1, 2}, c: {2, 4}, d: {4, 4}}
 	for i := range live {
 		for j := range live {
@@ -70,7 +70,7 @@ func TestAFormSharesBuffersByTheirLives(t *testing.T) {
 		args:  [][]partArg{{w(0)}, {r(0), w(1)}, {w(2)}},
 		sel:   0, table: 2,
 	}
-	p.share(true)
+	p.share(true, 1)
 	if p.slot[2] == p.slot[0] || p.slot[2] == p.slot[1] || p.slot[0] == p.slot[1] {
 		t.Fatalf("a paged form's selection or table shares a device buffer: slots %v", p.slot)
 	}
@@ -84,8 +84,67 @@ func TestAFormSharesBuffersByTheirLives(t *testing.T) {
 		own:   []partBuf{{n: 64}, {n: 1 << 20}},
 		args:  [][]partArg{{w(0), u(1)}, {r(0), w(1)}, {r(1)}},
 	}
-	q.share(false)
+	q.share(false, 1)
 	if q.arenaAt[q.slot[1]] < 0 {
 		t.Fatalf("a buffer bound unused before its first write is held as carried state (arena %v, slots %v)", q.arenaAt, q.slot)
+	}
+}
+
+// A split's codes launched ahead of the host (partForm.aheadTo) run again
+// from the cut where the host hands the step back, so what the cut's codes
+// read from before it stays theirs across them: no buffer those codes
+// write takes its device buffer. The codes run ahead stop short of one
+// writing what a code before the cut bound.
+//
+// VIOLATION SIGNATURE. The lives not stretched across the codes run
+// ahead: "buffer 5, written ahead, shares device buffer 2 with buffer 1,
+// which the cut's codes read from before it".
+func TestCodesRunAheadLeaveTheCutsReadsAlone(t *testing.T) {
+	w := func(i int) partArg { return partArg{kind: partOwn, i: i, writes: true} }
+	r := func(i int) partArg { return partArg{kind: partOwn, i: i, read: true} }
+	share := partArg{kind: partIn, i: 0, read: true}
+	out := partArg{kind: partOut, i: 0, writes: true}
+	// Codes: 0 writes the selection, x and u; 1, the cut, reads them and
+	// the table, writes h; 2 reads h, writes a and b; 3 reads a, b and the
+	// table, writes y; 4 reads y and the share, writes the output.
+	const sel, x, u, table, h, a, b, y = 0, 1, 2, 3, 4, 5, 6, 7
+	form := func(two []partArg) *partForm {
+		own := make([]partBuf, 8)
+		for i := range own {
+			own[i] = partBuf{n: 256}
+		}
+		return &partForm{
+			codes: make([]partCode, 5),
+			own:   own,
+			args: [][]partArg{
+				{w(sel), w(x), w(u)},
+				{r(sel), r(table), r(x), r(u), w(h)},
+				two,
+				{r(sel), r(table), r(a), r(b), w(y)},
+				{r(y), share, out},
+			},
+			sel: sel, table: table, split: 1, splitAt: []int{1}, splits: true, shareAt: []int{4},
+		}
+	}
+	f := form([]partArg{r(h), w(a), w(b)})
+	f.share(true, 1)
+	for at, end := range f.aheadTo {
+		if end != 4 {
+			t.Fatalf("a call of %d rows launches codes [1, %d) ahead: want [1, 4)", at, end)
+		}
+	}
+	for _, i := range []int{h, a, b, y} {
+		for _, j := range []int{x, u} {
+			if f.slot[i] == f.slot[j] {
+				t.Fatalf("buffer %d, written ahead, shares device buffer %d with buffer %d, which the cut's codes read from before it (slots %v)", i, f.slot[i], j, f.slot)
+			}
+		}
+	}
+	g := form([]partArg{r(h), w(a), w(b), w(x)})
+	g.share(true, 1)
+	for at, end := range g.aheadTo {
+		if end != 2 {
+			t.Fatalf("a call of %d rows launches codes [1, %d) ahead over code 2's write of what code 0 wrote: want [1, 2)", at, end)
+		}
 	}
 }

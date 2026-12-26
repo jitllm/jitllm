@@ -35,76 +35,76 @@ type AheadLine struct {
 
 func (Ahead) Name() string { return "ahead" }
 
-func (p Ahead) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		if p.Trips <= 0 || d.ISA&p.ISA != p.ISA || k.Seq == nil || !k.readsWeight() {
-			return nil, false, nil
+func (p Ahead) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p Ahead) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	if p.Trips <= 0 || d.ISA&p.ISA != p.ISA || k.Seq == nil || !k.readsWeight() {
+		return nil, false, nil
+	}
+	hs := k.Homes()
+	// A stream is a pointer's loads in one loop; its lines are the
+	// distinct lines a trip reads through it.
+	type stream struct{ buf, ptr, at int }
+	lines := map[stream][]int{}
+	ahead := map[int]int{}
+	for _, e := range k.Seq {
+		if e.Kind != EntryNode {
+			continue
 		}
-		hs := k.Homes()
-		// A stream is a pointer's loads in one loop; its lines are the
-		// distinct lines a trip reads through it.
-		type stream struct{ buf, ptr, at int }
-		lines := map[stream][]int{}
-		ahead := map[int]int{}
-		for _, e := range k.Seq {
-			if e.Kind != EntryNode {
-				continue
+		if b, ok := p.ahead(k, e.I, hs); ok {
+			nd := k.Nodes[e.I]
+			s := stream{nd.Buf, nd.Ptr, hs[e.I]}
+			if l := k.offsetOf(e.I) >> 6; !slices.Contains(lines[s], l) {
+				lines[s] = append(lines[s], l)
 			}
-			if b, ok := p.ahead(k, e.I, hs); ok {
-				nd := k.Nodes[e.I]
-				s := stream{nd.Buf, nd.Ptr, hs[e.I]}
-				if l := k.offsetOf(e.I) >> 6; !slices.Contains(lines[s], l) {
-					lines[s] = append(lines[s], l)
+			ahead[e.I] = b
+		}
+	}
+	// A trip whose lines through a pointer run on from one another is a
+	// sequential stream the prefetchers follow.
+	strided := map[stream]bool{}
+	for s, ls := range lines {
+		slices.Sort(ls)
+		strided[s] = true
+		for i := 1; i < len(ls); i++ {
+			if ls[i]-ls[i-1] <= 1 {
+				strided[s] = false
+			}
+		}
+	}
+	gap := map[stream]int{}
+	for s, ls := range lines {
+		if len(ls) > 1 {
+			gap[s] = (ls[len(ls)-1] - ls[0]) / (len(ls) - 1) * 64
+		}
+	}
+	seen := map[stream]map[int]bool{}
+	var seq []Entry
+	var pf []AheadLine
+	for _, e := range k.Seq {
+		if b, ok := ahead[e.I]; ok && e.Kind == EntryNode {
+			nd := k.Nodes[e.I]
+			s := stream{nd.Buf, nd.Ptr, hs[e.I]}
+			if seen[s] == nil {
+				seen[s] = map[int]bool{}
+			}
+			if l := k.offsetOf(e.I) >> 6; strided[s] && !seen[s][l] {
+				seen[s][l] = true
+				if g := gap[s]; p.Lines > 0 && g > 0 {
+					b = min(b, p.Lines*g)
 				}
-				ahead[e.I] = b
+				pf = append(pf, AheadLine{Load: e.I, Bytes: int32(b)})
+				seq = append(seq, Entry{Kind: EntryAhead, I: len(pf) - 1})
 			}
 		}
-		// A trip whose lines through a pointer run on from one another is a
-		// sequential stream the prefetchers follow.
-		strided := map[stream]bool{}
-		for s, ls := range lines {
-			slices.Sort(ls)
-			strided[s] = true
-			for i := 1; i < len(ls); i++ {
-				if ls[i]-ls[i-1] <= 1 {
-					strided[s] = false
-				}
-			}
-		}
-		gap := map[stream]int{}
-		for s, ls := range lines {
-			if len(ls) > 1 {
-				gap[s] = (ls[len(ls)-1] - ls[0]) / (len(ls) - 1) * 64
-			}
-		}
-		seen := map[stream]map[int]bool{}
-		var seq []Entry
-		var pf []AheadLine
-		for _, e := range k.Seq {
-			if b, ok := ahead[e.I]; ok && e.Kind == EntryNode {
-				nd := k.Nodes[e.I]
-				s := stream{nd.Buf, nd.Ptr, hs[e.I]}
-				if seen[s] == nil {
-					seen[s] = map[int]bool{}
-				}
-				if l := k.offsetOf(e.I) >> 6; strided[s] && !seen[s][l] {
-					seen[s][l] = true
-					if g := gap[s]; p.Lines > 0 && g > 0 {
-						b = min(b, p.Lines*g)
-					}
-					pf = append(pf, AheadLine{Load: e.I, Bytes: int32(b)})
-					seq = append(seq, Entry{Kind: EntryAhead, I: len(pf) - 1})
-				}
-			}
-			seq = append(seq, e)
-		}
-		if len(pf) == 0 {
-			return nil, false, nil
-		}
-		m := k.clone()
-		m.Seq, m.Lines = seq, pf
-		return []*Kernel{m}, true, nil
-	})
+		seq = append(seq, e)
+	}
+	if len(pf) == 0 {
+		return nil, false, nil
+	}
+	m := k.clone()
+	m.Seq, m.Lines = seq, pf
+	return []*Kernel{m}, true, nil
 }
 
 // offsetOf is load i's constant offset from its pointer, in bytes.

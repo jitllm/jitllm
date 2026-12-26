@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jitllm/jitllm/convert/gguf"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testmodels"
@@ -63,8 +64,8 @@ func TestEveryFixtureGathersInItsShapesOrder(t *testing.T) {
 			switch {
 			case raster[name] && st.Shape.Merge != 1:
 				t.Errorf("the rows are gathered in merge windows of %d, want raster order: the head merges them after the blocks", st.Shape.Merge)
-			case merged[name] && int(st.Shape.Merge) != fileScale(t, mm):
-				t.Errorf("the rows are gathered in merge windows of %d, want the file's merge of %d", st.Shape.Merge, fileScale(t, mm))
+			case merged[name] && int(st.Shape.Merge) != fileMerge(t, mm):
+				t.Errorf("the rows are gathered in merge windows of %d, want the file's merge of %d", st.Shape.Merge, fileMerge(t, mm))
 			}
 			t.Logf("gathered in merge windows of %d", st.Shape.Merge)
 		})
@@ -124,4 +125,20 @@ func TestEveryFixtureGathersInItsShapesOrder(t *testing.T) {
 		}
 		t.Logf("refused: %v", err)
 	})
+}
+
+// fileMerge is the merge the mmproj at path states for its projector, as
+// the converter reads its vision front.
+func fileMerge(t *testing.T, path string) int {
+	t.Helper()
+	f, err := gguf.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	v, _, err := visionOf(f, nil)
+	if err != nil || v == nil {
+		t.Fatalf("%s: no vision front (%v)", path, err)
+	}
+	return int(v.Scale)
 }

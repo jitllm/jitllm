@@ -13,19 +13,19 @@ type LiveRows struct{}
 
 func (LiveRows) Name() string { return "liverows" }
 
-func (p LiveRows) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		if k.Rows == 0 || k.Clamp != 0 || k.Work || len(k.Space) == 0 || k.Space[0] == 0 {
-			return nil, false, nil
-		}
-		m := k
-		E := m.Elements()
-		inner := E / m.Space[0]
-		live := m.bin(OpMin, ir.U32, m.bin(OpMul, ir.U32, m.Rows-1, m.u32(inner)), m.u32(E))
-		m.Clamp = m.bin(OpMax, ir.U32, m.u32(inner), live) + 1
-		m.RowsHeld = m.Capacity > 0
-		return []*Kernel{m}, true, nil
-	})
+func (p LiveRows) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p LiveRows) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	if k.Rows == 0 || k.Clamp != 0 || k.Work || len(k.Space) == 0 || k.Space[0] == 0 {
+		return nil, false, nil
+	}
+	m := k
+	E := m.Elements()
+	inner := E / m.Space[0]
+	live := m.bin(OpMin, ir.U32, m.bin(OpMul, ir.U32, m.Rows-1, m.u32(inner)), m.u32(E))
+	m.Clamp = m.bin(OpMax, ir.U32, m.u32(inner), live) + 1
+	m.RowsHeld = m.Capacity > 0
+	return []*Kernel{m}, true, nil
 }
 
 // CallRows holds a kernel of a form's capacity (Kernel.Capacity) to the
@@ -47,33 +47,33 @@ type CallRows struct{}
 
 func (CallRows) Name() string { return "callrows" }
 
-func (p CallRows) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		if k.Capacity == 0 || k.RowsHeld || len(k.Space) == 0 || k.Space[0] == 0 {
-			return nil, false, nil
+func (p CallRows) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p CallRows) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	if k.Capacity == 0 || k.RowsHeld || len(k.Space) == 0 || k.Space[0] == 0 {
+		return nil, false, nil
+	}
+	m := k
+	m.RowsHeld = true
+	if m.Work && len(m.Space) > 1 || !m.Work && combines(m) {
+		if m.boundsSurplusHistory() {
+			o, _ := m.history()
+			return nil, false, fmt.Errorf("jit: %s is refused: it combines across threads and binds %s, which a row past the call's would address",
+				m.Name, o.Name)
 		}
-		m := k
-		m.RowsHeld = true
-		if m.Work && len(m.Space) > 1 || !m.Work && combines(m) {
-			if m.boundsSurplusHistory() {
-				o, _ := m.history()
-				return nil, false, fmt.Errorf("jit: %s is refused: it combines across threads and binds %s, which a row past the call's would address",
-					m.Name, o.Name)
-			}
-			// A split's partitions number slowest: each partition's
-			// workgroups are the call's rows'.
-			if last := len(m.Space) - 1; m.Work && len(m.Parts.Count) > 0 && last > 0 {
-				m.Clamp = m.liveElements(m.Space[:last], m.Capacity, m.RowsPer) + 1
-			}
-			return []*Kernel{m}, true, nil
+		// A split's partitions number slowest: each partition's
+		// workgroups are the call's rows'.
+		if last := len(m.Space) - 1; m.Work && len(m.Parts.Count) > 0 && last > 0 {
+			m.Clamp = m.liveElements(m.Space[:last], m.Capacity, m.RowsPer) + 1
 		}
-		lim := m.liveElements(m.Space, m.Capacity, m.RowsPer)
-		if m.Clamp != 0 {
-			lim = m.bin(OpMin, ir.U32, m.Clamp-1, lim)
-		}
-		m.Clamp = lim + 1
 		return []*Kernel{m}, true, nil
-	})
+	}
+	lim := m.liveElements(m.Space, m.Capacity, m.RowsPer)
+	if m.Clamp != 0 {
+		lim = m.bin(OpMin, ir.U32, m.Clamp-1, lim)
+	}
+	m.Clamp = lim + 1
+	return []*Kernel{m}, true, nil
 }
 
 // boundsSurplusHistory reports whether k, held to a call's rows by its

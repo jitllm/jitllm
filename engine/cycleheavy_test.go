@@ -88,13 +88,23 @@ func TestInstancesOnATierKeepTheirGraphsAndTheirBytes(t *testing.T) {
 				if cycle == 1 {
 					first = v
 				} else {
+					// The page space is sized to the room the card leaves
+					// it, so a charge a close did not give back shows as
+					// fewer slots, held below; more slots is room cycle 1's
+					// placement did not have. Placement moves it by a few
+					// slots either way (4798 to 4810 on Qwen4-35B-A3B over
+					// twelve cycles), where a leak of 26.6 MiB an instance
+					// took 12 or 13 a cycle.
 					const slop = 4 << 20
 					for i, l := range v.Charged {
+						if l.Name == "expert page space" {
+							continue
+						}
 						if l.Bytes > first.Charged[i].Bytes+slop {
 							t.Errorf("cycle %d: %q holds %d bytes, cycle 1 held %d: a charge a close did not give back", cycle, l.Name, l.Bytes, first.Charged[i].Bytes)
 						}
 					}
-					if v.ExpertSlots+2 < first.ExpertSlots {
+					if v.ExpertSlots+8 < first.ExpertSlots {
 						t.Errorf("cycle %d: the page space holds %d slots, cycle 1 had %d", cycle, v.ExpertSlots, first.ExpertSlots)
 					}
 				}

@@ -2,13 +2,13 @@ name: ci
 
 # Prose does not run the jobs, except docs/recipes: its command blocks are
 # tests (internal/srcgate.TestRecipesRun), run by the model-free job. The last
-# matching pattern wins.
+# matching pattern wins. A pull request runs whatever branch it targets, so an
+# integration branch's merges meet the same gates as main's.
 on:
   push:
     branches: [main]
     paths: ["**", "!docs/**", "!website/**", "!**.md", "docs/recipes/**"]
   pull_request:
-    branches: [main]
     paths: ["**", "!docs/**", "!website/**", "!**.md", "docs/recipes/**"]
   workflow_dispatch:
 
@@ -94,7 +94,7 @@ jobs:
   # a hunk another PR added after this one was written, unless the PR
   # description says `Removes: <path> (reason)`.
   rewind:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
