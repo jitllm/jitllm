@@ -92,7 +92,9 @@ func cpuid(leaf, sub int32) (eax, ebx, ecx, edx uint32, ok bool) {
 	defer code.Close()
 	var out [8]uint64
 	args := Args{Out: (*float32)(unsafe.Pointer(&out[0]))}
-	code.Call(&args)
+	if code.Call(&args) != nil {
+		return 0, 0, 0, 0, false
+	}
 	return uint32(out[0]), uint32(out[1]), uint32(out[2]), uint32(out[3]), true
 }
 
@@ -133,11 +135,11 @@ func probeFeatures() Features {
 		if code, err := mapProbe(x86.XCR0Read()); err == nil {
 			var out [2]uint64
 			args := Args{Out: (*float32)(unsafe.Pointer(&out[0]))}
-			code.Call(&args)
+			callErr := code.Call(&args)
 			code.Close()
 			x := uint32(out[0])
 			// XCR0 bit 1 SSE, 2 YMM_Hi128; 5 opmask, 6 ZMM_Hi256, 7 Hi16_ZMM.
-			features.OSAVX = avx && x&0x6 == 0x6
+			features.OSAVX = callErr == nil && avx && x&0x6 == 0x6
 			features.OSAVX512 = features.OSAVX && x&0xE0 == 0xE0
 		}
 	}

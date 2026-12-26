@@ -33,7 +33,7 @@ func TestALongCallDoesNotHoldTheWorld(t *testing.T) {
 	}
 	// held times runtime.GC() started while call runs, and how long the
 	// call still ran from that start: a held world makes the two equal.
-	held := func(call func(*Args)) (gc, left, whole time.Duration) {
+	held := func(call func(*Args) error) (gc, left, whole time.Duration) {
 		var in atomic.Bool
 		done := make(chan time.Time, 1)
 		var start time.Time
@@ -57,7 +57,7 @@ func TestALongCallDoesNotHoldTheWorld(t *testing.T) {
 	// A call calibrated on a busy host can run short: one stall while it was
 	// timed sizes it a tenth of a second. Lengthen it by what it fell short,
 	// at least twice, until the collection starts well before it ends.
-	measure := func(call func(*Args)) (gc, left time.Duration) {
+	measure := func(call func(*Args) error) (gc, left time.Duration) {
 		for range 5 {
 			var whole time.Duration
 			if gc, left, whole = held(call); left >= want/4 {

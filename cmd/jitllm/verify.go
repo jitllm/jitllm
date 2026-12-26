@@ -98,8 +98,12 @@ func verifyCmd(args []string) error {
 		// The kernels a model runs are the ones it compiles: decode, then the
 		// batched prefill (diffed against per-token decode, so a report is never
 		// read off a path that computes something else).
-		benchRun(m, io, nil, *n)
-		benchRun(m, io, g, *n)
+		if _, err := benchRun(m, io, nil, *n); err != nil {
+			return err
+		}
+		if _, err := benchRun(m, io, g, *n); err != nil {
+			return err
+		}
 		if err := prefillDiff(m, io, g, max(*prefill, 40), 4); err != nil {
 			// The diff is printed above it; the report still describes the
 			// kernels that ran, which is what was asked for here.
@@ -108,16 +112,21 @@ func verifyCmd(args []string) error {
 		return registerReport(os.Stdout, cd.Kernels(m.Id), g.KernelResources(), *asJSON)
 	}
 	if *ab != "" {
-		abRun(m, io, g, *ab, *n, *rounds, *depth)
-		return nil
+		return abRun(m, io, g, *ab, *n, *rounds, *depth)
 	}
 	if *prefill > 0 {
 		return prefillDiff(m, io, g, *prefill, *n)
 	}
-	cpuRate := benchRun(m, io, nil, *n)
+	cpuRate, err := benchRun(m, io, nil, *n)
+	if err != nil {
+		return err
+	}
 	fmt.Printf("\ncpu        %7.2f tok/s\n", cpuRate)
 
-	gpuRate := benchRun(m, io, g, *n)
+	gpuRate, err := benchRun(m, io, g, *n)
+	if err != nil {
+		return err
+	}
 	// Stats() sums the per-device counters; DevStats() below keeps them apart.
 	st := g.Stats()
 	fmt.Printf("gpu        %7.2f tok/s   %.2fx\n", gpuRate, gpuRate/cpuRate)
@@ -269,12 +278,13 @@ func abPrefill(m *model.Model, io []engine.Option, dev string, vram sched.Mem, w
 	if !aa && b.tile != 0 {
 		return fmt.Errorf("the arm asked to form word loads formed %d collective loads", b.tile)
 	}
+	var runErr error
 	run := func(s *engine.Instance) func(int) {
 		return func(iters int) {
-			for i := 0; i < iters; i++ {
+			for i := 0; i < iters && runErr == nil; i++ {
 				s.Reset()
 				if _, err := s.Prefill(ids); err != nil {
-					panic(err)
+					runErr = err
 				}
 			}
 		}
@@ -284,6 +294,12 @@ func abPrefill(m *model.Model, io []engine.Option, dev string, vram sched.Mem, w
 		names[1] = "collective operand loads (again)"
 	}
 	r := bench.AB(bench.Case{Name: names[0], Fn: run(a.s)}, bench.Case{Name: names[1], Fn: run(b.s)}, rounds, 1)
+	if r.Err != nil {
+		return r.Err
+	}
+	if runErr != nil {
+		return runErr
+	}
 	fmt.Printf("\n%d blocks on device, prompt of %d tokens\n", a.s.GPULayers(), p)
 	fmt.Printf("A: %d collective operand loads formed, B: %d\n", a.tile, b.tile)
 	fmt.Printf("A %.1f tok/s, B %.1f tok/s\n",
@@ -669,16 +685,15 @@ func forcedDiff(m *model.Model, io []engine.Option, g *gpu.GPU, n int, doMigrate
 // faults are not per-token costs. Correctness is forcedDiff's job, not this
 // one's -- a free-running chain is the right thing to TIME and the wrong thing
 // to DIFF.
-func benchRun(m *model.Model, io []engine.Option, dev *gpu.GPU, n int) float64 {
+func benchRun(m *model.Model, io []engine.Option, dev *gpu.GPU, n int) (float64, error) {
 	s, err := engine.NewInstance(m, n+16, io...)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 0
+		return 0, err
 	}
 	defer s.Close()
 	if dev != nil {
 		if err := s.SetDevice(dev); err != nil {
-			panic(err)
+			return 0, err
 		}
 	}
 	tok := int32(1)
@@ -691,7 +706,7 @@ func benchRun(m *model.Model, io []engine.Option, dev *gpu.GPU, n int) float64 {
 		}
 		logits, err := s.Forward(tok)
 		if err != nil {
-			panic(err)
+			return 0, err
 		}
 		// v > best is false for NaN, so a NaN row would leave the argmax at 0
 		// and report an ordinary rate. Say so.
@@ -708,7 +723,7 @@ func benchRun(m *model.Model, io []engine.Option, dev *gpu.GPU, n int) float64 {
 		}
 		tok = bi
 	}
-	return float64(n) / time.Since(start).Seconds()
+	return float64(n) / time.Since(start).Seconds(), nil
 }
 
 // abRun runs a paired A/B of `which`, interleaved in one process on one instance,
@@ -717,11 +732,10 @@ func benchRun(m *model.Model, io []engine.Option, dev *gpu.GPU, n int) float64 {
 //
 // The state is sized for the whole run rather than reset back to depth,
 // because re-prefilling to depth would be timed as part of an arm.
-func abRun(m *model.Model, io []engine.Option, g *gpu.GPU, which string, n, rounds, depth int) {
+func abRun(m *model.Model, io []engine.Option, g *gpu.GPU, which string, n, rounds, depth int) error {
 	s, err := engine.NewInstance(m, depth+rounds*n*2+16, io...)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return
+		return err
 	}
 	defer s.Close()
 	// attnchunk and attnpair compare host attention layouts, which do not run
@@ -729,10 +743,10 @@ func abRun(m *model.Model, io []engine.Option, g *gpu.GPU, which string, n, roun
 	hostArm := which == "attnchunk" || which == "attnpair"
 	if !hostArm {
 		if err := s.SetDevice(g); err != nil {
-			panic(err)
+			return err
 		}
 		if s.GPULayers() == 0 {
-			panic(fmt.Errorf("the device took no blocks; there is nothing to compare"))
+			return fmt.Errorf("the device took no blocks; there is nothing to compare")
 		}
 	}
 	if depth > 0 {
@@ -741,7 +755,7 @@ func abRun(m *model.Model, io []engine.Option, g *gpu.GPU, which string, n, roun
 			ids[i] = int32(1 + i%(m.Cfg.NVocab-1))
 		}
 		if _, err := s.Prefill(ids); err != nil {
-			panic(err)
+			return err
 		}
 	}
 	lim := s.MaxSeq() - 2
@@ -749,12 +763,14 @@ func abRun(m *model.Model, io []engine.Option, g *gpu.GPU, which string, n, roun
 	// measurement at a depth, keep rounds*n*2 small against depth.
 	fmt.Printf("  context runs %d..%d over the whole A/B (-depth is the START)\n",
 		depth, min(depth+rounds*n*2, lim))
+	var runErr error
 	runOn := func(s *engine.Instance, iters int) {
 		tok := int32(1)
-		for i := 0; i < iters; i++ {
+		for i := 0; i < iters && runErr == nil; i++ {
 			logits, err := s.Forward(tok)
 			if err != nil {
-				panic(err)
+				runErr = err
+				return
 			}
 			best, bi := logits[0], int32(0)
 			for j, v := range logits {
@@ -773,7 +789,8 @@ func abRun(m *model.Model, io []engine.Option, g *gpu.GPU, which string, n, roun
 						ids[j] = int32(1 + j%(m.Cfg.NVocab-1))
 					}
 					if _, err := s.Prefill(ids); err != nil {
-						panic(err)
+						runErr = err
+						return
 					}
 				}
 			}
@@ -791,21 +808,20 @@ func abRun(m *model.Model, io []engine.Option, g *gpu.GPU, which string, n, roun
 		g2, err := gpu.OpenWith(append([]gpu.Option{gpu.WithDevices("cuda:0"),
 			gpu.WithDeviceTune(gpu.TuneOff)}, append(gpuOptions(), gpu.WithCUDAMaxRegs(maxRegs))...)...)
 		if err != nil {
-			panic(err)
+			return err
 		}
 		defer g2.Close()
 		s2, err := engine.NewInstance(m, depth+rounds*n*2+16, io...)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return
+			return err
 		}
 		defer s2.Close()
 		if err := s2.SetDevice(g2); err != nil {
-			panic(err)
+			return err
 		}
 		if s2.GPULayers() != s.GPULayers() {
-			panic(fmt.Errorf("the capped tier took %d blocks and the shipped one %d: not one comparison",
-				s2.GPULayers(), s.GPULayers()))
+			return fmt.Errorf("the capped tier took %d blocks and the shipped one %d: not one comparison",
+				s2.GPULayers(), s.GPULayers())
 		}
 		if depth > 0 {
 			ids := make([]int32, depth)
@@ -813,7 +829,7 @@ func abRun(m *model.Model, io []engine.Option, g *gpu.GPU, which string, n, roun
 				ids[i] = int32(1 + i%(m.Cfg.NVocab-1))
 			}
 			if _, err := s2.Prefill(ids); err != nil {
-				panic(err)
+				return err
 			}
 		}
 		a = bench.Case{Name: "shipped registers", Fn: step}
@@ -834,8 +850,8 @@ func abRun(m *model.Model, io []engine.Option, g *gpu.GPU, which string, n, roun
 	case "kvlayout":
 		// The KV layout is baked at NewInstance, so it cannot be alternated
 		// inside one Instance. This case exists only to say so.
-		panic(fmt.Errorf("use -kvlayout, not -ab kvlayout: the layout is fixed " +
-			"when a State is created, so it cannot be alternated inside one"))
+		return fmt.Errorf("use -kvlayout, not -ab kvlayout: the layout is fixed " +
+			"when a State is created, so it cannot be alternated inside one")
 	case "attnpair":
 		// Both arms at a chunk of 2, which pairing requires, so the only
 		// difference is whether one K (and V) load serves two heads.
@@ -873,7 +889,7 @@ func abRun(m *model.Model, io []engine.Option, g *gpu.GPU, which string, n, roun
 		b = bench.Case{Name: fmt.Sprintf("paired(%d), 2 heads/task", bp), Fn: func(it int) { s.SetAttnChunk(2); s.SetAttnPair(bp); step(it) }}
 	case "head":
 		if !s.HeadOnDevice() {
-			panic(fmt.Errorf("the device did not take the head; there is nothing to compare"))
+			return fmt.Errorf("the device did not take the head; there is nothing to compare")
 		}
 		a = bench.Case{Name: "head on cpu", Fn: func(it int) { s.SetHeadOnDevice(false); step(it) }}
 		b = bench.Case{Name: "head in the block submission", Fn: func(it int) { s.SetHeadOnDevice(true); step(it) }}
@@ -954,9 +970,15 @@ func abRun(m *model.Model, io []engine.Option, g *gpu.GPU, which string, n, roun
 		a = bench.Case{Name: "per-op launches", Fn: func(it int) { g.Persist = false; step(it) }}
 		b = bench.Case{Name: "per-op launches (again)", Fn: func(it int) { g.Persist = false; step(it) }}
 	default:
-		panic(fmt.Errorf("jitllm: -ab takes regs, attnchunk, kvlayout, attnpair, head, submit, graph, persist, persistdeps, persistdeps-grid, persist-aa, cardhits, cardhits-force or cardhits-aa, not %q", which))
+		return fmt.Errorf("jitllm: -ab takes regs, attnchunk, kvlayout, attnpair, head, submit, graph, persist, persistdeps, persistdeps-grid, persist-aa, cardhits, cardhits-force or cardhits-aa, not %q", which)
 	}
 	r := bench.AB(a, b, rounds, n)
+	if r.Err != nil {
+		return r.Err
+	}
+	if runErr != nil {
+		return runErr
+	}
 	fmt.Printf("\n%d blocks on device\n%s\n", s.GPULayers(), r)
 	if strings.HasPrefix(which, "persist") {
 		st := g.Stats()
@@ -977,7 +999,7 @@ func abRun(m *model.Model, io []engine.Option, g *gpu.GPU, which string, n, roun
 	}
 	if !r.Stable() {
 		fmt.Println("rejected: the spread is too wide to decide")
-		return
+		return nil
 	}
 	switch {
 	case r.Median > 1.02:
@@ -987,6 +1009,7 @@ func abRun(m *model.Model, io []engine.Option, g *gpu.GPU, which string, n, roun
 	default:
 		fmt.Println("no difference worth the code")
 	}
+	return nil
 }
 
 // cardCounts is an arm's device counters over its tokens: what a decode

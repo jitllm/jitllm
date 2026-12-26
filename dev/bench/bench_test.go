@@ -40,19 +40,6 @@ func TestPhysicsGuard(t *testing.T) {
 		// The guard is deliberately off under -race; see guard_race.go.
 		t.Skip("physics guard is disabled under -race")
 	}
-	defer func() {
-		r := recover()
-		if r == nil {
-			t.Fatal("an impossible bandwidth claim did not panic")
-		}
-		msg, _ := r.(string)
-		for _, want := range []string{"implies", "GB/s", "exceeds", "ceiling"} {
-			if !strings.Contains(msg, want) {
-				t.Errorf("panic message %q is missing %q", msg, want)
-			}
-		}
-		t.Log(msg)
-	}()
 	// One terabyte per iteration, on a function that does nothing.
 	impossible := Case{
 		Name:         "impossible",
@@ -60,7 +47,16 @@ func TestPhysicsGuard(t *testing.T) {
 		Threads:      1,
 		Fn:           func(int) {},
 	}
-	AB(impossible, impossible, 2, 1)
+	err := AB(impossible, impossible, 2, 1).Err
+	if err == nil {
+		t.Fatal("an impossible bandwidth claim was not refused")
+	}
+	for _, want := range []string{"implies", "GB/s", "exceeds", "ceiling"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q is missing %q", err, want)
+		}
+	}
+	t.Log(err)
 }
 
 // TestPhysicsGuardAllowsReal: a claim that fits under the ceiling must pass, or
@@ -82,7 +78,10 @@ func TestPhysicsGuardAllowsReal(t *testing.T) {
 			runtime.KeepAlive(s)
 		},
 	}
-	r := AB(c, c, 4, 2) // must not panic
+	r := AB(c, c, 4, 2)
+	if r.Err != nil {
+		t.Fatal(r.Err)
+	}
 	t.Log(r)
 }
 

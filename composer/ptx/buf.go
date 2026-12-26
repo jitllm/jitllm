@@ -72,7 +72,7 @@ type Reg struct {
 
 func (r Reg) String() string {
 	if !r.ok {
-		panic("ptx: use of a zero Reg -- registers come from Buf.Reg")
+		return "%zeroReg" // not a register name: the ptxas that sees it refuses the kernel
 	}
 	return fmt.Sprintf("%%%s%d", className(r.class), r.n)
 }

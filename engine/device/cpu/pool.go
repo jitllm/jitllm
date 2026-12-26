@@ -148,8 +148,9 @@ func (p *Pool) DoLabeled(label string, n, chunk int, fn func(worker, lo, hi int)
 // shares, a NUMA pool and a one-core pool do not fuse.
 func (p *Pool) Fuse() bool { return p.run.Fuse() }
 
-// Unfuse closes the region a true Fuse opened.
-func (p *Pool) Unfuse() { p.run.Unfuse() }
+// Unfuse closes the region a true Fuse opened, and reports false when p
+// holds none.
+func (p *Pool) Unfuse() bool { return p.run.Unfuse() }
 
 // SetSpinning switches the workers between spinning for the next region and
 // parking at once (sched.Pool.SetSpinning).

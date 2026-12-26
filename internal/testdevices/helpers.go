@@ -28,6 +28,7 @@ func apiOf(t testing.TB, backend string) string {
 // every ordinal a backend has skips the ones that are false.
 func Has(t testing.TB, backend string, ord int) bool {
 	t.Helper()
+	requireReadable(t)
 	api := apiOf(t, backend)
 	return !isSelected() || allowed(device{api, ord})
 }
@@ -37,6 +38,7 @@ func Has(t testing.TB, backend string, ord int) bool {
 // backend, and a skip when the selection holds none of it.
 func Ordinal(t testing.TB, backend string, def int) int {
 	t.Helper()
+	requireReadable(t)
 	if !isSelected() {
 		return def
 	}
@@ -53,6 +55,7 @@ func Ordinal(t testing.TB, backend string, def int) int {
 // one backend's behaviour and takes any card of it.
 func Like(t testing.TB, spec string) string {
 	t.Helper()
+	requireReadable(t)
 	if !isSelected() {
 		return spec
 	}
@@ -70,6 +73,7 @@ func Like(t testing.TB, spec string) string {
 // be exactly the open the selection forbids.
 func SkipSelected(t testing.TB, why string) {
 	t.Helper()
+	requireReadable(t)
 	if isSelected() {
 		t.Skipf("%s=%s is set and %s", Var, strings.Join(Selection(), ","), why)
 	}

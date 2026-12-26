@@ -4,6 +4,7 @@ package cpu
 
 import (
 	"encoding/binary"
+	"errors"
 	"testing"
 	"unsafe"
 
@@ -187,10 +188,10 @@ func TestMapRejects(t *testing.T) {
 	if err := c.Close(); err != nil {
 		t.Error("double Close should be a no-op")
 	}
-	defer func() {
-		if recover() == nil {
-			t.Error("Call on closed code should panic, not segfault")
-		}
-	}()
-	c.Call(&Args{})
+	if err := c.Call(&Args{}); !errors.Is(err, ErrClosedCode) {
+		t.Errorf("Call on closed code = %v, want ErrClosedCode", err)
+	}
+	if err := c.CallLong(&Args{}); !errors.Is(err, ErrClosedCode) {
+		t.Errorf("CallLong on closed code = %v, want ErrClosedCode", err)
+	}
 }

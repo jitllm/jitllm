@@ -138,7 +138,13 @@ func TestPagedKVAB(t *testing.T) {
 	// paged one -- so the order bias lands on each side once.
 	a1, a2 := open("paged-A", false), open("paged-B", false)
 	aa := bench.AB(decode(a1), decode(a2), rounds, run)
+	if aa.Err != nil {
+		t.Fatal(aa.Err)
+	}
 	aaP := bench.AB(prefill(a1), prefill(a2), max(4, rounds/2), 1)
+	if aaP.Err != nil {
+		t.Fatal(aaP.Err)
+	}
 	t.Logf("decode A/A, two paged tiers, depth %d: %s", depth, aa)
 	t.Logf("prefill A/A, two paged tiers, %d tokens: %s", depth, aaP)
 	closeArm(a1)
@@ -154,8 +160,14 @@ func TestPagedKVAB(t *testing.T) {
 		}
 		first := map[int]string{1: "the other arm", 2: "paged"}[pass]
 		r := bench.AB(decode(other), decode(paged), rounds, run)
+		if r.Err != nil {
+			t.Fatal(r.Err)
+		}
 		t.Logf("decode pass %d (%s opened first), depth %d+: %s -- %s", pass, first, depth, r, gbs(r, run, depth))
 		rp := bench.AB(prefill(other), prefill(paged), max(4, rounds/2), 1)
+		if rp.Err != nil {
+			t.Fatal(rp.Err)
+		}
 		t.Logf("prefill pass %d (%s opened first), %d tokens: %s -- paged %.1f tok/s", pass, first, depth, rp,
 			float64(depth)/rp.BMedian.Seconds())
 		closeArm(other)

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"sync"
@@ -60,6 +61,8 @@ type SharedStore struct {
 	// The counters Stats reports, and the bound the last Trim held it to.
 	hits, misses, sets, evicted int64
 	limit                       uint64
+	// misuse is the first release or unpin the accounting did not allow.
+	misuse error
 }
 
 // sharedPage is one page's single copy: refs sessions alias it. key is the
@@ -247,13 +250,31 @@ func (m *SharedStore) release(b []float32) {
 	defer m.mu.Unlock()
 	e := m.held[&b[0]]
 	if e == nil {
-		panic("model: a shared kv page released that the store does not hold")
+		m.misused("model: a shared kv page released that the store does not hold")
+		return
+	}
+	if e.refs == 0 {
+		m.misused("model: a shared kv page released more often than it was taken")
+		return
 	}
 	e.refs--
-	if e.refs < 0 {
-		panic("model: a shared kv page released more often than it was taken")
-	}
 	m.let(e)
+}
+
+// misused records the first release or unpin the accounting refused, which
+// Misuse reports. Callers hold m.mu.
+func (m *SharedStore) misused(what string) {
+	if m.misuse == nil {
+		m.misuse = errors.New(what)
+	}
+}
+
+// Misuse is the first release or unpin the store refused, nil while every
+// one matched a hold.
+func (m *SharedStore) Misuse() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.misuse
 }
 
 // let forgets or retires e once nothing holds it: Drop or Prune took it out
@@ -294,9 +315,11 @@ func (m *SharedStore) pin(b []float32) *sharedPage {
 func (m *SharedStore) unpin(e *sharedPage) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if e.pins--; e.pins < 0 {
-		panic("model: a shared kv page unpinned more often than it was pinned")
+	if e.pins == 0 {
+		m.misused("model: a shared kv page unpinned more often than it was pinned")
+		return
 	}
+	e.pins--
 	m.let(e)
 }
 

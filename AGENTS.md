@@ -536,7 +536,8 @@ of the device, *"the naive fallback is still jitted on the chosen device"*.
   gate. The oracle is what kernels are gated against; llama.cpp and
   transformers goldens are what the ARCHITECTURE is gated against (RULE 7m).
 - **No bool from a kernel entry point means "I declined".** The `nn` entry
-  points panic on a contract violation and otherwise run; a host with no
+  points return an error on a contract violation and otherwise run, and no
+  production code panics (a violation is an error or a poisoned value); a host with no
   packed kernel for a format makes `model` return an error naming the tensor,
   an x86 below the SSE tier (SSE4.1+SSSE3) refuses to open a model naming the
   missing extensions (`nn.HostRefusal`), and a host with no code generator at

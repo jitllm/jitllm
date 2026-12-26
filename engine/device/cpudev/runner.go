@@ -200,7 +200,7 @@ func (r *Runner) Form(b *Bound, f *Form, li int) error {
 	}
 	if f.Split <= 0 {
 		r.dev.Calls(c, f.Codes[lo:])
-		return nil
+		return r.dev.Fault()
 	}
 	if at := f.RouteAt; r.Route != nil && at >= lo && at <= f.Split {
 		r.dev.Calls(c, f.Codes[lo:at])
@@ -225,7 +225,7 @@ func (r *Runner) Form(b *Bound, f *Form, li int) error {
 		return err
 	}
 	r.dev.Calls(c, f.Codes[f.Split:])
-	return nil
+	return r.dev.Fault()
 }
 
 // Codes runs form f's codes [lo, hi) of block li over b's k rows, one at a

@@ -113,6 +113,9 @@ func TestABBatchThroughput(t *testing.T) {
 			bench.Case{Name: "single", BytesPerIter: bpt, Threads: single.Workers(), Fn: aFn},
 			bench.Case{Name: "batch" + model.Itoa(nseq), BytesPerIter: bpt, Threads: b.Workers(), Fn: bFn},
 			rounds, iters)
+		if r.Err != nil {
+			t.Fatal(r.Err)
+		}
 		one := float64(iters) / r.AMedian.Seconds()
 		agg := float64(iters*nseq) / r.BMedian.Seconds()
 		t.Logf("N=%-3d depth=%-5d single %6.2f tok/s   batch %7.2f tok/s aggregate (%.2fx)   per-step %.4fx  IQR/median %.1f%%%s",
