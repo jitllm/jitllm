@@ -243,13 +243,30 @@ type Config struct {
 	// none. Every per-block accessor answers a head block from Head.
 	Trunk int
 	Head  *Config
+
+	// Runs is each of the model's runs' blocks as a Config (RunConfig), in
+	// the order of Model.Runs; Base is the first block a run's config
+	// covers, its blocks [Base, NLayer), and 0 on the model's own.
+	Runs []*Config
+	Base int
 }
 
-// at is the config block li runs at: Head for a marker head's block, c
-// otherwise.
+// at is the config block li runs at: Head for a marker head's block, its
+// run's for a run's block, c otherwise.
 func (c *Config) at(li int) *Config {
 	if c.Head != nil && li >= c.Trunk && li < c.NLayer {
 		return c.Head
+	}
+	return c.Call(li)
+}
+
+// Call is the config of the call block li runs in: its run's for a run's
+// block, c for any other, a marker head's block among them.
+func (c *Config) Call(li int) *Config {
+	for _, r := range c.Runs {
+		if li >= r.Base && li < r.NLayer {
+			return r
+		}
 	}
 	return c
 }

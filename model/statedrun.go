@@ -1181,7 +1181,7 @@ type RunDims struct{ NLayer, NEmbd, NFFN, Out int }
 // block is read through.
 func RunConfig(base, rows int, d RunDims, in jlm.BlockRun) *Config {
 	r := RunRotaryOf(in)
-	return &Config{NLayer: base + d.NLayer, NEmbd: d.NEmbd, NHead: int(in.NHead),
+	return &Config{Base: base, NLayer: base + d.NLayer, NEmbd: d.NEmbd, NHead: int(in.NHead),
 		NKVHead: int(in.NKVHead), HeadDim: int(in.HeadDim), NFFN: d.NFFN, NCtx: rows,
 		RMSEps: float64(in.Eps), EmbdScale: 1, AttnFactor: 1, NoPosEnc: r.NRot == 0,
 		NRot: r.NRot, RopeBase: r.Base, RopeNeox: in.Rope.Neox, LayerNorm: in.Norm == jlm.NormLayer}

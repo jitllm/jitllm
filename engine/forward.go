@@ -813,6 +813,17 @@ func (s *Instance) deviceSeq() int {
 	return s.maxSeq
 }
 
+// residuals is each of m's blocks' residual: the width and streams of the
+// call it runs in (model.Config.Call).
+func residuals(m *model.Model) []nn.Residual {
+	res := make([]nn.Residual, len(m.Layers))
+	for li := range res {
+		c := m.Cfg.Call(li)
+		res[li] = nn.Residual{Width: c.NEmbd, Streams: c.Streams()}
+	}
+	return res
+}
+
 // newInstanceOver is an instance over blocks [lo, hi) of a segment whose
 // geometry is c's (the text's, or the tower's: towerConfig), sharing g,
 // paging what it runs on the CPU into fr and running with knobs opt.
@@ -897,7 +908,7 @@ func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOp
 
 	s.setPlace(routeLanes, g.dev.AttachExecution(nn.ExecutionSetup{Model: m.Id, Frames: fr,
 		NoFuse: opt.noFuse, Chunk: opt.prefillChunk, LongCall: opt.longCall, Tries: &g.fuse.tries, Runs: &g.fuse.runs, Quota: q,
-		Width: c.NEmbd, Seqs: 1, Streams: c.Streams(), ConvLens: s.recConv,
+		Seqs: 1, Residuals: residuals(m), ConvLens: s.recConv,
 		Trace: func(li int) { s.trace(li, "ffn_resid", s.x) }, Route: opt.route}))
 	s.placeRange(routeLanes)
 	s.holdFrames()

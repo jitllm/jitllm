@@ -16,14 +16,13 @@ import (
 // The token and the per-layer inputs are handed before the call (SetToken,
 // SetLayerInputs), as a card's per-layer inputs are.
 type Lanes struct {
-	e      *Exec
-	b      *Bindings
-	src    Source
-	h      History
-	v      *View
-	seqs   int
-	stride int
-	side   []float32
+	e    *Exec
+	b    *Bindings
+	src  Source
+	h    History
+	v    *View
+	seqs int
+	side []float32
 	// cut is the cut rows the next call's block cut in two reads (SetCut).
 	cut  []float32
 	tok  int32
@@ -51,10 +50,10 @@ type Lanes struct {
 	// ChunkFault starts each prompt chunk after the first from a cleared
 	// summary.
 	ChunkFault bool
-	// width and streams are a row's width and its residual streams,
-	// convLens each block's recurrent window a sequence.
-	width, streams int
-	convLens       []int
+	// res is each block's residual, convLens each block's recurrent window
+	// a sequence.
+	res      []nn.Residual
+	convLens []int
 	// runs is the prompt's bidirectional runs, windowed that a row reads
 	// inside its run only, wins each position's own window (KeyRuns).
 	runs     []nn.KeyRun
@@ -74,12 +73,14 @@ type Lanes struct {
 }
 
 // NewLanes runs e's blocks for a session, their weights bound by b and read
-// in through src, a row's residual streams stride apart, their history seqs
-// sequences wide; trace, where set, is told each block a run finishes.
-func NewLanes(e *Exec, b *Bindings, src Source, stride, seqs, streams int, convLens []int, trace func(li int)) *Lanes {
-	return &Lanes{e: e, b: b, src: src, stride: stride, seqs: seqs, width: stride, streams: streams, convLens: convLens,
-		trace: trace}
+// in through src, each block's rows res's, their history seqs sequences
+// wide; trace, where set, is told each block a run finishes.
+func NewLanes(e *Exec, b *Bindings, src Source, seqs int, res []nn.Residual, convLens []int, trace func(li int)) *Lanes {
+	return &Lanes{e: e, b: b, src: src, seqs: seqs, res: res, convLens: convLens, trace: trace}
 }
+
+// resid is block li's residual.
+func (l *Lanes) resid(li int) nn.Residual { return l.res[li] }
 
 // convLen is block li's recurrent window a sequence.
 func (l *Lanes) convLen(li int) int {
@@ -188,7 +189,8 @@ func (l *Lanes) Rows(li int, f *Form, t Tensors, c *RowsCall) error {
 	}
 	w, _ := l.b.Bind(f, li, t)
 	in := &l.in
-	*in = Rows{X: c.X, Stride: c.Stride, Width: l.width, Streams: l.streams, Side: c.Side, SideW: c.SideW,
+	r := l.resid(li)
+	*in = Rows{X: c.X, Stride: c.Stride, Width: r.Width, Streams: r.Streams, Side: c.Side, SideW: c.SideW,
 		SideOff: sideOff, CS: c.CS, CSW: c.CSW, Pages: hb.Pages, PagePos: hb.PagePos,
 		Spans: spans, Pos: c.Pos, Tok: c.Tok, Req: l.req, Seq: c.Seq, Weights: w, Keys: hb.Keys, Values: hb.Values,
 		Hists: hb.Hists}
@@ -295,7 +297,7 @@ func (l *Lanes) Layers(lo, hi, pos, n int, x []float32, cs nn.RopeTables, head *
 			return false
 		}
 		l.e.Fuse()
-		st := Step{X: x, Stride: l.stride, CS: cs, Side: l.side, Pos: pos, Tok: l.tok, Toks: true,
+		st := Step{X: x, Stride: l.resid(li).Width, CS: cs, Side: l.side, Pos: pos, Tok: l.tok, Toks: true,
 			Faults: true, Req: l.req, Tensors: t, Cut: l.cut}
 		why, err := l.Row(li, &st)
 		if err != nil {
@@ -328,7 +330,7 @@ func (l *Lanes) RunSplit(li, pos int, sum, row []float32, want, picks []uint32) 
 		l.err = err
 		return false, false
 	}
-	st := Step{X: sum, Stride: l.stride, Pos: pos, Faults: true, Req: l.req, Tensors: t, Cut: row}
+	st := Step{X: sum, Stride: l.resid(li).Width, Pos: pos, Faults: true, Req: l.req, Tensors: t, Cut: row}
 	err = l.e.RunSplit(li, &st, l.b, want, picks)
 	if errors.Is(err, ErrPicksDiffer) {
 		return false, true
@@ -527,9 +529,9 @@ func (l *Lanes) blocks(lo, hi int, x []float32, cs nn.RopeTables, seq, pos []int
 	return true
 }
 
-// call is a rows call over rows [a, b) of a step of n rows.
-func (l *Lanes) call(x []float32, cs nn.RopeTables, seq, pos []int, a, b, n int) RowsCall {
-	d := l.width
+// call is block li's rows call over rows [a, b) of a step of n rows.
+func (l *Lanes) call(li int, x []float32, cs nn.RopeTables, seq, pos []int, a, b, n int) RowsCall {
+	d := l.resid(li).Width
 	pw := len(l.side) / n
 	c := RowsCall{X: x[a*d:], Stride: n * d, SideW: pw, CS: cs.From(a, n), CSW: cs.Widths(n), Seq: seq[a:b], Pos: pos[a:b]}
 	if pw != 0 {
@@ -551,7 +553,7 @@ func (l *Lanes) rows(li int, t Tensors, x []float32, cs nn.RopeTables, seq, pos 
 	if why, err := l.ReadyRows(li, f, pos); err != nil || why != nn.DeclineServes {
 		return why, err
 	}
-	c := l.call(x, cs, seq, pos, 0, len(pos), len(pos))
+	c := l.call(li, x, cs, seq, pos, 0, len(pos), len(pos))
 	return nn.DeclineServes, l.Rows(li, f, t, &c)
 }
 
@@ -592,7 +594,7 @@ func (l *Lanes) sessionRows(li int, t Tensors, x []float32, cs nn.RopeTables, po
 		o := own[r.a]
 		f, _ := o.l.RowsForm(li, t)
 		o.attach()
-		c := l.call(x, cs, l.zeros, pos, r.a, r.b, n)
+		c := l.call(li, x, cs, l.zeros, pos, r.a, r.b, n)
 		if err := o.l.Rows(li, f, t, &c); err != nil {
 			return nn.DeclineServes, err
 		}
@@ -627,7 +629,7 @@ func (l *Lanes) recRows(li int, cb *Block, t Tensors, x []float32, cs nn.RopeTab
 						break
 					}
 				}
-				c := l.call(x, cs, seq, pos, a, b, n)
+				c := l.call(li, x, cs, seq, pos, a, b, n)
 				if err := l.Rows(li, f, t, &c); err != nil {
 					return nn.DeclineServes, err
 				}
@@ -657,7 +659,7 @@ func (l *Lanes) recRows(li int, cb *Block, t Tensors, x []float32, cs nn.RopeTab
 	if _, why := l.b.Bind(cb.F, li, t); why != nn.DeclineServes {
 		return why, nil
 	}
-	d, stride := l.width, len(x)/l.streams
+	d, stride := l.resid(li).Width, len(x)/l.resid(li).Streams
 	pw := len(l.side) / n
 	h, v := l.h, l.v
 	defer l.Attach(h, v)

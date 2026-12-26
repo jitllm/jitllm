@@ -882,18 +882,19 @@ type FrameKeeper interface {
 // ExecutionSetup is what an instance hands a device it runs blocks on when
 // it attaches its execution: the model, its frames there and its quota of
 // them (nil for an instance sharing its parent's), the fusion and prompt
-// policy, the counters of fused runs, the geometry its lanes are sized for,
-// and a trace of each block's output.
+// policy, the counters of fused runs, each block's residual, and a trace of
+// each block's output.
 type ExecutionSetup struct {
-	Model                uint64
-	Frames               *jlm.Frames
-	Quota                Quota
-	NoFuse               bool
-	Chunk                int
-	Tries, Runs          *atomic.Int64
-	Width, Seqs, Streams int
-	ConvLens             []int
-	Trace                func(li int)
+	Model       uint64
+	Frames      *jlm.Frames
+	Quota       Quota
+	NoFuse      bool
+	Chunk       int
+	Tries, Runs *atomic.Int64
+	Seqs        int
+	Residuals   []Residual
+	ConvLens    []int
+	Trace       func(li int)
 	// Route, where set, is called with every routed call's selection
 	// (Routed); nil traces nothing.
 	Route func(*Routed)
@@ -901,6 +902,9 @@ type ExecutionSetup struct {
 	// call: 0 the device's, negative none.
 	LongCall int64
 }
+
+// Residual is a block's residual: a row's width and its streams.
+type Residual struct{ Width, Streams int }
 
 // Routed is one call of mixture block Li over N rows, as its experts are
 // paged in: each row's position (Pos) and its K picks (Picks, row after
