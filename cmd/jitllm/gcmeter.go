@@ -12,7 +12,7 @@ import (
 // gcSummary is JITLLM_GCSTATS=1's whole-process line: what the collector cost
 // against the process's CPU, its pauses, and where memory peaked.
 func gcSummary() {
-	g := readGC()
+	g := newGCMeter().read()
 	s := []metrics.Sample{
 		{Name: "/cpu/classes/total:cpu-seconds"},
 		{Name: "/gc/heap/live:bytes"},
@@ -44,35 +44,41 @@ type gcSample struct {
 	heapGoal                 uint64
 }
 
-// gcMeterNames are the runtime/metrics a gcSample reads, in field order.
-func gcMeterNames() []string {
-	return []string{
-		"/gc/heap/allocs:bytes",
-		"/gc/heap/allocs:objects",
-		"/gc/cycles/total:gc-cycles",
-		"/cpu/classes/gc/total:cpu-seconds",
-		"/cpu/classes/gc/mark/assist:cpu-seconds",
-		"/sched/pauses/total/gc:seconds",
-		"/gc/heap/goal:bytes",
-	}
+// gcMeter samples the collector and allocates nothing to do it once it has
+// read once: its samples and its MemStats are held between reads. The
+// allocation counts are runtime.ReadMemStats', which flushes every P's cache
+// first. runtime/metrics counts a small allocation only when its span
+// leaves its P's cache, so a phase read there takes whatever spans were
+// retired in it: allocations made phases earlier, or none of its own.
+type gcMeter struct {
+	s  []metrics.Sample
+	ms runtime.MemStats
 }
 
-// readGC samples the collector. The pause histogram is reduced to a count and
+func newGCMeter() *gcMeter {
+	m := &gcMeter{s: []metrics.Sample{
+		{Name: "/gc/cycles/total:gc-cycles"},
+		{Name: "/cpu/classes/gc/total:cpu-seconds"},
+		{Name: "/cpu/classes/gc/mark/assist:cpu-seconds"},
+		{Name: "/sched/pauses/total/gc:seconds"},
+		{Name: "/gc/heap/goal:bytes"},
+	}}
+	m.read()
+	return m
+}
+
+// read samples the collector. The pause histogram is reduced to a count and
 // a sum of bucket midpoints, which is as close as the histogram allows.
-func readGC() gcSample {
-	names := gcMeterNames()
-	s := make([]metrics.Sample, len(names))
-	for i, n := range names {
-		s[i].Name = n
-	}
-	metrics.Read(s)
+func (m *gcMeter) read() gcSample {
+	metrics.Read(m.s)
+	runtime.ReadMemStats(&m.ms)
 	var g gcSample
-	g.allocBytes = s[0].Value.Uint64()
-	g.allocObjects = s[1].Value.Uint64()
-	g.cycles = s[2].Value.Uint64()
-	g.gcCPU = s[3].Value.Float64()
-	g.assistCPU = s[4].Value.Float64()
-	h := s[5].Value.Float64Histogram()
+	g.allocBytes = m.ms.TotalAlloc
+	g.allocObjects = m.ms.Mallocs
+	g.cycles = m.s[0].Value.Uint64()
+	g.gcCPU = m.s[1].Value.Float64()
+	g.assistCPU = m.s[2].Value.Float64()
+	h := m.s[3].Value.Float64Histogram()
 	for i, c := range h.Counts {
 		if c == 0 {
 			continue
@@ -87,15 +93,15 @@ func readGC() gcSample {
 		g.pauses += c
 		g.pause += float64(c) * (lo + hi) / 2
 	}
-	g.heapGoal = s[6].Value.Uint64()
+	g.heapGoal = m.s[4].Value.Uint64()
 	return g
 }
 
 // gcDelta prints what the collector did between two samples, per unit of work.
 func gcDelta(phase string, a, b gcSample, units int) {
 	u := float64(units)
-	fmt.Printf("gc %s: %.1f allocs/tok %.0f B/tok, %d cycle(s), %d pause(s) %.3f ms, gc cpu %.3f s (assist %.3f s), goal %.2f GiB\n",
-		phase, float64(b.allocObjects-a.allocObjects)/u, float64(b.allocBytes-a.allocBytes)/u,
+	fmt.Printf("gc %s: %.1f allocs/tok %.0f B/tok (%d object(s), %d B), %d cycle(s), %d pause(s) %.3f ms, gc cpu %.3f s (assist %.3f s), goal %.2f GiB\n",
+		phase, float64(b.allocObjects-a.allocObjects)/u, float64(b.allocBytes-a.allocBytes)/u, b.allocObjects-a.allocObjects, b.allocBytes-a.allocBytes,
 		b.cycles-a.cycles, b.pauses-a.pauses, (b.pause-a.pause)*1e3,
 		b.gcCPU-a.gcCPU, b.assistCPU-a.assistCPU, float64(b.heapGoal)/(1<<30))
 }

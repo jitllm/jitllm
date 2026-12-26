@@ -20,8 +20,8 @@ import (
 // touch records that s is decoding now on each device its routes place
 // blocks on that several instances share (nn.DecodeSharer).
 func (s *Instance) touch() {
-	for _, p := range s.places {
-		if d, ok := p.(nn.DecodeSharer); ok {
+	for _, d := range s.sharers {
+		if d != nil {
 			d.Decoding()
 		}
 	}
@@ -30,8 +30,8 @@ func (s *Instance) touch() {
 // othersDecoding reports whether an instance other than s is decoding on a
 // device s places blocks on.
 func (s *Instance) othersDecoding() bool {
-	for _, p := range s.places {
-		if d, ok := p.(nn.DecodeSharer); ok && d.OthersDecoding() {
+	for _, d := range s.sharers {
+		if d != nil && d.OthersDecoding() {
 			return true
 		}
 	}

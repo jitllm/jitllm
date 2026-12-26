@@ -35,8 +35,8 @@ func (s *Instance) storage() nn.HistoryStorage {
 
 // setSpinning tells each device whether the step read from storage.
 func (s *Instance) setSpinning(on bool) {
-	for _, p := range s.places {
-		if sp, ok := p.(nn.Spinner); ok {
+	for _, sp := range s.spinners {
+		if sp != nil {
 			sp.SetSpinning(on)
 		}
 	}
@@ -64,8 +64,8 @@ func (s *Instance) spinAcross() {
 		return
 	}
 	d := s.crossGap + s.crossGap/4
-	for _, p := range s.places {
-		if sp, ok := p.(nn.Spinner); ok {
+	for _, sp := range s.spinners {
+		if sp != nil {
 			sp.SpinFor(d)
 		}
 	}

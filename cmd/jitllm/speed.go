@@ -200,6 +200,10 @@ func speedCmd(procStart time.Time, args []string) error {
 		return st, nil
 	}
 	measuring := false
+	var gm *gcMeter
+	if *gcStats {
+		gm = newGCMeter()
+	}
 	one := func(timed bool) (pp, tg time.Duration, err error) {
 		// The prompt's instance is closed before the decode's is opened: two
 		// live sessions each hold a KV cache on every card, and the tier does
@@ -228,7 +232,10 @@ func speedCmd(procStart time.Time, args []string) error {
 			}
 		}
 		ctr.CUDAKernelTimes() // clear: only the timed prompt is reported
-		g0 := readGC()
+		var g0 gcSample
+		if *gcStats {
+			g0 = gm.read()
+		}
 		var ps0 gpu.Stats
 		if g, ok := d.(*gpu.GPU); ok {
 			ps0 = g.Stats()
@@ -250,7 +257,8 @@ func speedCmd(procStart time.Time, args []string) error {
 			stepLine(st)
 		}
 		if *gcStats {
-			gcDelta(fmt.Sprintf("pp%d", *p), g0, readGC(), *p)
+			g1 := gm.read()
+			gcDelta(fmt.Sprintf("pp%d", *p), g0, g1, *p)
 		}
 		if timed && *memProf != "" {
 			if perr := writeAllocProfile(*memProf + ".pp"); perr != nil {
@@ -343,7 +351,9 @@ func speedCmd(procStart time.Time, args []string) error {
 				return 0, 0, perr
 			}
 		}
-		g0 = readGC()
+		if *gcStats {
+			g0 = gm.read()
+		}
 		var acct0 gpu.Stats
 		dc0 := ctr.DriverCalls()
 		gp, haveGPU := d.(*gpu.GPU)
@@ -402,7 +412,8 @@ func speedCmd(procStart time.Time, args []string) error {
 			printSpec(os.Stdout, sp)
 		}
 		if *gcStats {
-			gcDelta(fmt.Sprintf("tg%d", *n), g0, readGC(), *n)
+			g1 := gm.read()
+			gcDelta(fmt.Sprintf("tg%d", *n), g0, g1, *n)
 		}
 		if timed && *memProf != "" {
 			if perr := writeAllocProfile(*memProf + ".tg"); perr != nil {
