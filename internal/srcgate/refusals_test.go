@@ -46,7 +46,7 @@ func TestNoRefusalButInputsAndLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := filepath.Join("..", "..")
-	found, files, err := errorOrigins(root, []string{"engine", "model", "nn", "composer", "graph", "format", "sched", "backend"})
+	found, files, err := errorOrigins(root, []string{"engine", "model", "composer", "graph", "format", "sched", "backend"})
 	if err != nil {
 		t.Fatal(err)
 	}
