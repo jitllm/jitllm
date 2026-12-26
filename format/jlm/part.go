@@ -21,19 +21,19 @@ func Written(dst string) (written, size int64, ok bool) {
 	return allocated(fi), fi.Size(), true
 }
 
-// towerSince is the first container version whose header carries the vision
-// fields where this build reads them: VisLen at 128 and NVisBlocks at 152,
-// since the tower moved into the container (v12).
-const towerSince = 12
+// runFieldsSince is the first container version whose header carries the
+// run fields where this build reads them: OldRunsLen at 128 and NRunBlocks
+// at 152, since a run's blocks moved into the container (v12).
+const runFieldsSince = 12
 
-// HasTower reports whether the container at path carries a vision tower,
-// reading two header fields rather than opening it, so it answers for a
-// container of another version too, which Open refuses. known is false for a
-// file from before towerSince. A rebuild from the source reads it so a vision
-// model does not come back text-only.
-func HasTower(path string) (tower, known bool, err error) {
+// HasStatedRun reports whether the container at path carries a run beside
+// the trunk, reading two header fields rather than opening it, so it answers
+// for a container of another version too, which Open refuses. known is false
+// for a file from before runFieldsSince. A rebuild from the source reads it
+// so a model that reads more than tokens does not come back text-only.
+func HasStatedRun(path string) (runs, known bool, err error) {
 	v, err := ReadVersion(path)
-	if err != nil || v < towerSince {
+	if err != nil || v < runFieldsSince {
 		return false, false, err
 	}
 	f, err := os.Open(path)

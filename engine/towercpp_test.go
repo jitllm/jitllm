@@ -74,7 +74,7 @@ func TestSmolVLMTowerMatchesLlamaCpp(t *testing.T) {
 		// it is, the picture the GGUF oracle encodes. At the tower's own side
 		// the picture would be resized up and down again before its global view
 		// is cut.
-		side := 4 * int(m.Container.Vision().ImageSize)
+		side := 4 * int(pixelSquare(m))
 		cb := image.NewNRGBA(image.Rect(0, 0, side, side))
 		for y := range side {
 			for x := range side {
@@ -197,7 +197,7 @@ func TestTinyOpenJevTowerMatchesLlamaCpp(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer m.Close()
-		if w := m.Container.Vision().NEmbd; w%32 == 0 {
+		if w := embdOf(m, jlm.ReadsPixels); w%32 == 0 {
 			t.Fatalf("the tower is %d wide, a whole number of blocks: this gate reads no padded row", w)
 		}
 		const side = 512
@@ -318,10 +318,10 @@ func TestMoondreamTowerMatchesLlamaCpp(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer m.Close()
-		if n := m.Container.Vision().NLayer; n != 27 {
+		if n := blocksOf(m, jlm.ReadsPixels); n != 27 {
 			t.Fatalf("the tower runs %d blocks; moondream2's has 27 and a padding block", n)
 		}
-		side := int(m.Container.Vision().ImageSize)
+		side := int(pixelSquare(m))
 		cb := image.NewNRGBA(image.Rect(0, 0, side, side))
 		for y := range side {
 			for x := range side {

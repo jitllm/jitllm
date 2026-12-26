@@ -67,7 +67,7 @@ func groupDevices(t *testing.T, forced uint32) []groupDevice {
 		}
 	}
 	if len(out) == 0 {
-		t.Skip("no GPU backend on this host")
+		testdevices.NoCard(t, "no GPU backend on this host")
 	}
 	t.Cleanup(func() {
 		for _, g := range out {

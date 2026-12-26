@@ -3,7 +3,6 @@ package convert
 import (
 	"bufio"
 	"encoding/binary"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"math"
@@ -43,7 +42,7 @@ func IsMotion(dir string) bool {
 // for them (Skeleton), its tensors, the tables the converter computes, and
 // its tower. Prompt is the template the caller's text is rendered through,
 // as text, before the text model encodes it: the publisher's preprocessing
-// of a prompt, kept as the container's template named MotionTemplate.
+// of a prompt, kept as the container's template named StepPromptTemplate.
 type motionStates struct {
 	Describe  string                    `json:"describe"`
 	Target    string                    `json:"target"`
@@ -54,7 +53,7 @@ type motionStates struct {
 	Geometry  map[string]string         `json:"geometry"`
 	Tensors   []motionTensor            `json:"tensors"`
 	Tables    []motionTable             `json:"tables"`
-	Tower     *mjTower                  `json:"tower"`
+	Statement *mjTower                  `json:"tower"`
 }
 
 // motionSkeleton is a skeleton's joints: each one's parent (-1 for the
@@ -102,7 +101,7 @@ type motionTable struct {
 }
 
 // motionFields is where each geometry field of a motion statement lands.
-func motionFields(m *jlm.Motion) map[string]*uint32 {
+func motionFields(m *denoiser) map[string]*uint32 {
 	return map[string]*uint32{"layers": &m.NLayer, "embd": &m.NEmbd, "heads": &m.NHead, "ffn": &m.NFFN,
 		"text_width": &m.TextWidth, "text_rows": &m.TextRows, "dim": &m.Dim, "root_dim": &m.RootDim, "local_dim": &m.LocalDim,
 		"fps": &m.FPS, "max_frames": &m.MaxFrames, "steps": &m.Steps, "default_steps": &m.DefaultSteps,
@@ -111,24 +110,24 @@ func motionFields(m *jlm.Motion) map[string]*uint32 {
 
 // libraryMotion is the motion statement whose target is target, and its
 // name.
-func libraryMotion(target string) (*motionStates, string, error) {
-	var lib projectorFile
-	if err := json.Unmarshal(projectorsJSON, &lib); err != nil {
-		return nil, "", fmt.Errorf("convert: projectors.json: %w", err)
+func libraryMotion(target string, supplied []byte) (*motionStates, string, error) {
+	lib, err := projectorFileIn(supplied)
+	if err != nil {
+		return nil, "", err
 	}
 	for _, name := range slices.Sorted(maps.Keys(lib.Motion)) {
 		st := lib.Motion[name]
 		if st.Target != target {
 			continue
 		}
-		if st.Tower == nil {
+		if st.Statement == nil {
 			return nil, "", fmt.Errorf("convert: projectors.json: motion %s states no tower", name)
 		}
 		kinds, err := towerSteps()
 		if err != nil {
 			return nil, "", err
 		}
-		if err := st.Tower.check(kinds); err != nil {
+		if err := st.Statement.check(kinds); err != nil {
 			return nil, "", fmt.Errorf("convert: projectors.json: motion %s: %w", name, err)
 		}
 		return st, name, nil
@@ -138,7 +137,7 @@ func libraryMotion(target string) (*motionStates, string, error) {
 
 // attachMotion states the motion denoiser in dir as a tower of s: its
 // blocks after s's tower's and audio's in the tower's page array.
-func attachMotion(s *jlm.Source, dir string, taken map[string]bool) error {
+func attachMotion(s *source, dir string, taken map[string]bool, supplied []byte) error {
 	src, err := readYAML(filepath.Join(dir, "config.yaml"))
 	if err != nil {
 		return err
@@ -147,7 +146,7 @@ func attachMotion(s *jlm.Source, dir string, taken map[string]bool) error {
 	if !target.IsString() {
 		return fmt.Errorf("convert: %s: config.yaml names no _target_", dir)
 	}
-	st, name, err := libraryMotion(target.AsString())
+	st, name, err := libraryMotion(target.AsString(), supplied)
 	if err != nil {
 		return err
 	}
@@ -173,7 +172,7 @@ func attachMotion(s *jlm.Source, dir string, taken map[string]bool) error {
 	if !ok || len(sk.Parents) == 0 || len(sk.Neutral) != len(sk.Parents) || sk.Root < 0 || sk.Root >= len(sk.Parents) {
 		return fmt.Errorf("convert: %s: the skeleton %s, which %s states none of: %w", dir, skelName.AsString(), by, ErrUnstated)
 	}
-	m := &jlm.Motion{Joints: uint32(len(sk.Parents))}
+	m := &denoiser{RowParts: uint32(len(sk.Parents))}
 	vars["joints"] = jinja.NewInt(int64(len(sk.Parents)))
 	if err := motionGeometry(by, st, m, vars); err != nil {
 		return err
@@ -222,7 +221,7 @@ func attachMotion(s *jlm.Source, dir string, taken map[string]bool) error {
 	roles := rolesByName()
 	roleOf := func(n string) (jlm.Role, error) {
 		r, ok := roles[n]
-		if !ok || !r.Vision() {
+		if !ok || !r.InRun() {
 			return 0, fmt.Errorf("convert: %s names %q, which is no motion role", by, n)
 		}
 		return r, nil
@@ -236,20 +235,35 @@ func attachMotion(s *jlm.Source, dir string, taken map[string]bool) error {
 		return err
 	}
 	ts = append(ts, tabs...)
-	if m.Tower, err = st.Tower.stateOf("convert/projectors.json", &jlm.Source{Tensors: ts}, jlm.Projector{Name: name}, geom, towerTook(taken, name), &m.Readout); err != nil {
+	// A denoiser's blocks are the other blocks' inventory, like a picture's
+	// and a clip's: which inventory binds a tensor is what runs it.
+	for i := range ts {
+		ts[i].Owner = jlm.OwnerOther
+	}
+	took, tookDone := towerTakes(taken, name)
+	m.Graphs = &jlm.BlockGraphs{}
+	if m.Statement, err = st.Statement.stateOf("convert/projectors.json", newSource(&jlm.Source{Tensors: ts}), m.Graphs, Projector{Name: name}, geom, src, took, true, motionRunConfig(m), 0); err != nil {
 		return fmt.Errorf("convert: the motion denoiser: %w", err)
 	}
-	if s.Vision == nil {
-		s.Vision = &jlm.Vision{}
+	tookDone()
+	if s.front == nil {
+		s.front = &vision{}
 	}
-	base := int32(s.Vision.NLayer)
-	if a := s.Vision.Audio; a != nil {
+	base := int32(s.front.NLayer)
+	if a := s.front.Audio; a != nil {
 		base += int32(a.NLayer)
 	}
 	for i := range ts {
 		if ts[i].Block != jlm.DenseBlock {
 			ts[i].Block += base
 		}
+	}
+	// What a request may name and what its buffers are sized by go on the
+	// run's own statement, so a reader asks the run (jlm.Statement.Asks).
+	if m.Statement != nil {
+		m.Statement.CondWidth, m.Statement.CondRows, m.Statement.RowParts = m.TextWidth, m.TextRows, m.RowParts
+		m.Statement.Asks = &jlm.Asks{Steps: m.Steps, DefaultSteps: m.DefaultSteps,
+			Guidance: m.CFG, Windows: m.Windows, FreeWindows: m.FreeWindows}
 	}
 	if err := m.Valid(); err != nil {
 		return fmt.Errorf("convert: the motion denoiser: %w", err)
@@ -263,14 +277,14 @@ func attachMotion(s *jlm.Source, dir string, taken map[string]bool) error {
 	if s.Vocab == nil {
 		return fmt.Errorf("convert: %s: the text model carries no tokenizer to read the motion's prompts", dir)
 	}
-	withTemplate(s.Vocab, jlm.MotionTemplate, st.Prompt)
-	s.Vision.Motion = m
+	withTemplate(s.Vocab, jlm.StepPromptTemplate, st.Prompt)
+	s.front.Motion = m
 	s.Tensors = append(s.Tensors, ts...)
 	return nil
 }
 
 // motionGeometry is st's geometry for the config vars hold, into m.
-func motionGeometry(by string, st *motionStates, m *jlm.Motion, vars map[string]jinja.Value) error {
+func motionGeometry(by string, st *motionStates, m *denoiser, vars map[string]jinja.Value) error {
 	fields := motionFields(m)
 	for _, k := range slices.Sorted(maps.Keys(st.Geometry)) {
 		v, err := libraryEval(by, k, st.Geometry[k], vars)
@@ -318,12 +332,12 @@ func motionGeometry(by string, st *motionStates, m *jlm.Motion, vars map[string]
 
 // motionGeom is what a motion statement's expressions read as v: the
 // record's geometry, the joints' parents, the skeleton's depth and its root.
-func motionGeom(m *jlm.Motion, depth, root int) jinja.Value {
+func motionGeom(m *denoiser, depth, root int) jinja.Value {
 	geom := jinja.NewDict()
 	for k, x := range motionFields(m) {
 		geom.AsDict().Set(k, jinja.NewInt(int64(*x)))
 	}
-	geom.AsDict().Set("joints", jinja.NewInt(int64(m.Joints)))
+	geom.AsDict().Set("joints", jinja.NewInt(int64(m.RowParts)))
 	geom.AsDict().Set("depth", jinja.NewInt(int64(depth)))
 	geom.AsDict().Set("root", jinja.NewInt(int64(root)))
 	geom.AsDict().Set("eps", jinja.NewFloat(float64(m.Eps)))
@@ -512,7 +526,7 @@ func eachPieces(ps [][]string, i int) [][]string {
 }
 
 // motionTables is the tables st computes.
-func motionTables(dir, by string, st *motionStates, m *jlm.Motion, sk motionSkeleton, roleOf func(string) (jlm.Role, error),
+func motionTables(dir, by string, st *motionStates, m *denoiser, sk motionSkeleton, roleOf func(string) (jlm.Role, error),
 	blockOf func(string) (int32, error), num func(string, string) (int, error)) ([]jlm.Tensor, error) {
 	var out []jlm.Tensor
 	put := func(t motionTable, role string, vals []float32, k, rows int) error {
@@ -821,4 +835,16 @@ func yamlScalar(s string) jinja.Value {
 		return jinja.NewFloat(f)
 	}
 	return jinja.NewString(s)
+}
+
+// motionRunConfig is the block facts a denoiser's graphs are built over: its
+// blocks' width, heads and epsilon, as runConfig is a picture tower's. Every
+// row of a step reads every other, so its blocks are no token's.
+func motionRunConfig(m *denoiser) *jlm.Config {
+	heads := m.NHead
+	if heads == 0 {
+		heads = 1
+	}
+	return &jlm.Config{NLayer: m.NLayer, NEmbd: m.NEmbd, NHead: m.NHead, NKVHead: m.NHead,
+		HeadDim: m.NEmbd / heads, NFFN: m.NFFN, RMSEps: m.Eps, Flags: jlm.FlagNonCausal}
 }

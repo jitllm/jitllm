@@ -373,7 +373,7 @@ func restatedTensors(s *jlm.Source, restate func(block int32, inv map[jlm.Role]g
 	if restate == nil {
 		return
 	}
-	text := func(t jlm.Tensor) bool { return t.Index < 0 && !t.Role.Vision() }
+	text := func(t jlm.Tensor) bool { return t.Index < 0 && !t.Role.InRun() }
 	invs := map[int32]map[jlm.Role]graph.Shape{}
 	for _, t := range s.Tensors {
 		if !text(t) {

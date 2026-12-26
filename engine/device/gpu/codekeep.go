@@ -32,6 +32,13 @@ func (s *gpuSession) ComposeCode(lis []int, ps []*nn.LayerPlan) {
 	s.g.composeCode(lis, ps)
 }
 
+// WarmCode is nn.CodeWarmer: every card composes each block of lis from its
+// plan, side by side.
+func (s *gpuSession) WarmCode(lis []int, ps []*nn.LayerPlan) {
+	defer s.leave(s.enter())
+	s.g.warmCode(lis, ps)
+}
+
 // Keeps is nn.CodeKeeper: every card holds block li's code from plan p.
 func (s *gpuSession) Keeps(li int, p *nn.LayerPlan) bool { return s.g.keeps(li, p) }
 
@@ -51,6 +58,26 @@ func (g *GPU) composeCode(lis []int, ps []*nn.LayerPlan) {
 	var wg sync.WaitGroup
 	for _, d := range g.devices() {
 		wg.Go(func() { d.composeCodes(own, plans) })
+	}
+	wg.Wait()
+}
+
+// warmCode is composeCode without the walk after: each card forms its own
+// blocks' code, the cards side by side.
+func (g *GPU) warmCode(lis []int, ps []*nn.LayerPlan) {
+	var own []int
+	var plans []*nn.LayerPlan
+	for i, p := range ps {
+		if p != nil && !g.foreign(p.Model) {
+			own, plans = append(own, lis[i]), append(plans, p)
+		}
+	}
+	if len(own) == 0 {
+		return
+	}
+	var wg sync.WaitGroup
+	for _, d := range g.devices() {
+		wg.Go(func() { d.warmCodes(own, plans) })
 	}
 	wg.Wait()
 }

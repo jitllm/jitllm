@@ -1,6 +1,7 @@
 package composer_test
 
 import (
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"math"
 	"slices"
 	"testing"
@@ -32,7 +33,7 @@ func TestTheStatedTileIsTheOneThatCompiles(t *testing.T) {
 		}
 	}()
 	if len(devs) == 0 {
-		t.Skip("no GPU device here")
+		testdevices.NoCard(t, "no GPU device here")
 	}
 	arms := []struct {
 		name  string

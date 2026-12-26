@@ -705,7 +705,7 @@ func entryVision(e catalog.Entry) string {
 		}
 		return "--"
 	}
-	return fmt.Sprintf("%d block(s) of %s", e.VisionBlocks, app.Bytes(e.VisPageSize))
+	return fmt.Sprintf("%d block(s) of %s", e.VisionBlocks, app.Bytes(e.RunPageSize))
 }
 
 func entryChat(e catalog.Entry) string {

@@ -3,7 +3,10 @@ package composer
 import (
 	"fmt"
 	"maps"
+	"runtime"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jitllm/jitllm/composer/x86"
@@ -34,6 +37,10 @@ type Profile struct {
 	// arm64 states neither.
 	Narrow      []Pass
 	Wide, Floor uint64
+	// Serial has every pass walk its kernels one at a time, where those
+	// that read nothing across kernels walk them side by side
+	// (eachKernelPar): the same kernels either way.
+	Serial bool
 }
 
 // on is the profile p forms by on device d.
@@ -133,6 +140,9 @@ func (p Profile) counted(ks []*Kernel, d Device, c *formCache) ([]*Kernel, error
 		if p.Off[ps.Name()] {
 			continue
 		}
+		for _, k := range ks {
+			k.serial, k.fanned = p.Serial, c.fannedCount()
+		}
 		t0 := time.Now()
 		out, err := ps.Apply(ks, d)
 		c.clock(ps.Name(), time.Since(t0))
@@ -144,8 +154,51 @@ func (p Profile) counted(ks []*Kernel, d Device, c *formCache) ([]*Kernel, error
 	return ks, nil
 }
 
+// eachKernelPar is eachKernel for a pass whose f reads nothing across kernels
+// and writes only the kernel it forms: the kernels run side by side on as
+// many goroutines as the process runs threads, their results taken in the
+// kernels' order, so the same kernels and the first error come out as one
+// at a time gives. A profile that is Serial runs them one at a time.
+func eachKernelPar(name string, ks []*Kernel, f func(k *Kernel) ([]*Kernel, bool, error)) ([]*Kernel, error) {
+	if len(ks) < 2 || ks[0].serial {
+		return eachKernel(name, ks, f)
+	}
+	type result struct {
+		ns      []*Kernel
+		changed bool
+		err     error
+	}
+	rs := make([]result, len(ks))
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range min(runtime.GOMAXPROCS(0), len(ks)) {
+		wg.Go(func() {
+			for {
+				i := int(next.Add(1)) - 1
+				if i >= len(ks) {
+					return
+				}
+				rs[i].ns, rs[i].changed, rs[i].err = f(ks[i])
+			}
+		})
+	}
+	wg.Wait()
+	if ks[0].fanned != nil {
+		ks[0].fanned.Add(1)
+	}
+	at := 0
+	return eachKernel(name, ks, func(k *Kernel) ([]*Kernel, bool, error) {
+		r := rs[at]
+		at++
+		return r.ns, r.changed, r.err
+	})
+}
+
 // eachKernel applies f to every kernel, recording the pass on those f
-// changes.
+// changes. The kernels are the form's own, generated for this run of the
+// passes and handed from one to the next, so a pass that changes every kernel
+// it takes may change it where it stands and return it; one that may change
+// nothing returns nil, false and leaves the kernel as it found it.
 func eachKernel(name string, ks []*Kernel, f func(k *Kernel) ([]*Kernel, bool, error)) ([]*Kernel, error) {
 	out := make([]*Kernel, 0, len(ks))
 	for _, k := range ks {

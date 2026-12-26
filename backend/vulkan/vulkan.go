@@ -222,6 +222,9 @@ type Ctx struct {
 	// maxComputeWorkGroupCount[0], or Config.MaxGroups where that is lower.
 	// See dispatch.
 	maxGroups uint32
+	// maxShared is the picked device's maxComputeSharedMemorySize; see
+	// MaxShared.
+	maxShared uint32
 	// storageAlign is the device's minStorageBufferOffsetAlignment (Buf.View).
 	storageAlign uint64
 	// dispatches counts vkCmdDispatch recorded; see Dispatches.
@@ -240,6 +243,13 @@ type Ctx struct {
 	// because a driver may run the kernel either way and only compute the right
 	// answer with the features on.
 	tiles bool
+	// dot reports that shaderIntegerDotProduct was read from this physical
+	// device and enabled on the logical one; see dot.go.
+	dot bool
+	// apiVer is the PICKED DEVICE's VkPhysicalDeviceProperties.apiVersion under
+	// any Config.APIVersion cap, which is what decides whether a query is core
+	// yet. The instance's version says nothing about it.
+	apiVer uint32
 	// shapes is what the driver enumerated, read once at open. A device that
 	// cannot do tiles leaves it nil, which refuses every shape.
 	shapes []CoopMatShape
@@ -320,7 +330,12 @@ func OpenDeviceWith(sel string, cfg Config) (*Ctx, error) {
 	c.driverVer = pick.driverVer
 	c.maxStorage = pick.maxStorage
 	c.maxGroups = pick.maxGroups
+	c.maxShared = pick.maxShared
 	c.storageAlign = pick.storageAlign
+	c.apiVer = pick.apiVer
+	if cfg.APIVersion > 0 && cfg.APIVersion < c.apiVer {
+		c.apiVer = cfg.APIVersion
+	}
 	if cfg.MaxGroups > 0 && cfg.MaxGroups < c.maxGroups {
 		c.maxGroups = cfg.MaxGroups
 	}
@@ -349,7 +364,7 @@ func OpenDeviceWith(sel string, cfg Config) (*Ctx, error) {
 		return nil, err
 	}
 	hostAlign := uint64(0)
-	if hasHostMem && pick.apiVer >= apiVersion11 {
+	if hasHostMem && c.apiVer >= apiVersion11 {
 		hp := onHeap[extMemHostProps]()
 		hp.sType = stExtMemHostProps
 		p2 := physProps2{sType: stPhysDevProps2, pNext: uintptr(up(hp))}
@@ -367,13 +382,22 @@ func OpenDeviceWith(sel string, cfg Config) (*Ctx, error) {
 		c.Close()
 		return nil, err
 	}
-	c.sg = l.readSubgroups(c.phys, pick.apiVer, hasSizeCtl)
-	c.cores, c.coresFrom, c.threadRegs, c.mostRegs, c.slots = l.readCores(c.phys, pick.apiVer)
+	c.sg = l.readSubgroups(c.phys, c.apiVer, hasSizeCtl)
+	c.cores, c.coresFrom, c.threadRegs, c.mostRegs, c.slots = l.readCores(c.phys, c.apiVer)
 	c.sg.Off, c.sg.Forced = subgroupEnv(cfg)
+
+	// shaderIntegerDotProduct, read on the physical device and asked for below
+	// only where it was read. Core in 1.3, the extension before it. See dot.go.
+	hasDot, err := l.hasExtension(c.phys, extShaderIntegerDotProduct)
+	if err != nil {
+		c.Close()
+		return nil, err
+	}
+	c.dot = l.readDotProduct(c.phys, c.apiVer, hasDot)
 
 	// The tile features are likewise read before the device is made and
 	// enabled on it. See readTileFeats.
-	tf := l.readTileFeats(c.phys, pick.apiVer)
+	tf := l.readTileFeats(c.phys, c.apiVer)
 	hasCoopMat, err := l.hasExtension(c.phys, extCooperativeMatrix)
 	if err != nil {
 		c.Close()
@@ -394,11 +418,22 @@ func OpenDeviceWith(sel string, cfg Config) (*Ctx, error) {
 	c.pins = append(c.pins, prios)
 	qci, df, sc := onHeap[queueCI](), onHeap[dotFeat](), onHeap[sizeCtlFeat]()
 	*qci = queueCI{sType: stDeviceQueueCI, family: c.family, count: uint32(nq), prio: uintptr(up(&prios[0]))}
-	*df = dotFeat{sType: stDotProdFeat, on: 1}
 	*sc = sizeCtlFeat{sType: stSizeCtlFeat, control: 1, full: 1}
-	dci := deviceCI{sType: stDeviceCI, pNext: uintptr(up(df)),
-		nQueues: 1, pQueues: uintptr(up(qci))}
+	dci := deviceCI{sType: stDeviceCI, nQueues: 1, pQueues: uintptr(up(qci))}
+	tail := &dci.pNext
 	var exts []uintptr
+	if c.dot {
+		*df = dotFeat{sType: stDotProdFeat, on: 1}
+		*tail = uintptr(up(df))
+		tail = &df.pNext
+		// Below 1.3 the feature comes from the extension, which is enabled on
+		// the logical device as well as read on the physical one.
+		if c.apiVer < apiVersion13 {
+			extPtr, extBuf := cstr(extShaderIntegerDotProduct)
+			c.pins = append(c.pins, extBuf)
+			exts = append(exts, extPtr)
+		}
+	}
 	if c.tiles {
 		extPtr, extBuf := cstr(extCooperativeMatrix)
 		c.pins = append(c.pins, extBuf)
@@ -414,12 +449,11 @@ func OpenDeviceWith(sel string, cfg Config) (*Ctx, error) {
 		c.pins = append(c.pins, extBuf)
 		exts = append(exts, extPtr)
 	}
-	tail := &df.pNext
 	if c.sg.Control && !c.sg.Off && !c.sg.Forced {
 		extPtr, extBuf := cstr(extSubgroupSizeControl)
 		c.pins = append(c.pins, extBuf)
 		exts = append(exts, extPtr)
-		df.pNext = uintptr(up(sc))
+		*tail = uintptr(up(sc))
 		tail = &sc.pNext
 		c.sg.Enabled = true
 	}
@@ -501,7 +535,11 @@ func NewDriver() (*Driver, error) {
 	namePtr, nameBuf := cstr("jitllm")
 	ai := onHeap[appInfo]()
 	*ai = appInfo{sType: stAppInfo, pName: namePtr, pEngine: namePtr,
-		apiVer: 1<<22 | 3<<12} // 1.3: shaderIntegerDotProduct is core
+		// The INSTANCE's version, which is the highest the loader is asked to
+		// speak and says nothing about what a physical device answers: a device
+		// enumerated by a 1.3 loader may itself report 1.1. Every per-device
+		// decision reads Ctx.apiVer instead.
+		apiVer: apiVersion13}
 	ici := instanceCI{sType: stInstanceCI, pApp: uintptr(up(ai))}
 	d := &Driver{l: l}
 	err = check(l.vkCreateInstance(up(&ici), nil, up(&d.inst)), "vkCreateInstance")
@@ -654,6 +692,14 @@ func (c *Ctx) MaxBuffer() uint64 { return uint64(c.maxStorage) }
 // 2^31-1 on an NVIDIA card), or Config.MaxGroups where that is lower. A launch of more is
 // not refused; dispatch splits it.
 func (c *Ctx) MaxGroups() uint32 { return c.maxGroups }
+
+// MaxShared is the most bytes one workgroup may declare in the Workgroup
+// storage class: the device's maxComputeSharedMemorySize, which the
+// specification floors at 16384 and an NVIDIA card reports as 49152. It
+// bounds ONE workgroup, not what a compute unit holds for the workgroups
+// resident on it -- Vulkan states that nowhere in core (backend.vkDev
+// states none, and engine/probe measures it).
+func (c *Ctx) MaxShared() uint32 { return c.maxShared }
 
 func (c *Ctx) Close() {
 	if c.dev != 0 {

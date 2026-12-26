@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/tok"
@@ -39,11 +40,11 @@ func TestQwen3VLStatesItsVideo(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	v := f.Vision()
-	if v == nil || v.Tower == nil || v.Tower.Video == nil {
+	v, gs := statedFor(f, jlm.ReadsPixels), tableFor(f, jlm.ReadsPixels)
+	if v == nil || v.Video == nil {
 		t.Fatal("the container states no video")
 	}
-	vid := v.Tower.Video
+	vid := v.Video
 	if err := vid.Valid(); err != nil {
 		t.Fatal(err)
 	}
@@ -79,10 +80,7 @@ func TestQwen3VLStatesItsVideo(t *testing.T) {
 			t.Error("a video of one frame was sized as a pair")
 		}
 	}
-	var binds []jlm.Role
-	for _, op := range vid.Entry.Ops {
-		binds = append(binds, op.Bind...)
-	}
+	binds := graphRoles(t, gs.Video())
 	if !slices.Contains(binds, jlm.RoleVPatchEmbd2) || !slices.Contains(binds, jlm.RoleVPatchEmbd) {
 		t.Fatalf("the video's entry binds %v", binds)
 	}
@@ -152,11 +150,11 @@ func TestQwen2VLStatesItsVideo(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer f.Close()
-			v := f.Vision()
-			if v == nil || v.Tower == nil || v.Tower.Video == nil {
+			v, gs := statedFor(f, jlm.ReadsPixels), tableFor(f, jlm.ReadsPixels)
+			if v == nil || v.Video == nil {
 				t.Fatal("the container states no video")
 			}
-			vid := v.Tower.Video
+			vid := v.Video
 			if got := videoResize(t, stated, vid); len(got) != 7 || got[1] != 100352 || got[2] != 602112 || got[6] != 1 ||
 				jlm.Precision(got[4]) != jlm.PrecTorch {
 				t.Fatalf("the video resizes with %v", got)
@@ -167,10 +165,7 @@ func TestQwen2VLStatesItsVideo(t *testing.T) {
 				}
 				holdVideo(t, vid, []videoCase{vc}, wholeSeconds)
 			}
-			var binds []jlm.Role
-			for _, op := range vid.Entry.Ops {
-				binds = append(binds, op.Bind...)
-			}
+			binds := graphRoles(t, gs.Video())
 			if !slices.Contains(binds, jlm.RoleVPatchEmbd2) || !slices.Contains(binds, jlm.RoleVPatchEmbd) {
 				t.Fatalf("the video's entry binds %v", binds)
 			}
@@ -208,11 +203,11 @@ func TestGLM4VStatesItsVideo(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer f.Close()
-			v := f.Vision()
-			if v == nil || v.Tower == nil || v.Tower.Video == nil {
+			v, gs := statedFor(f, jlm.ReadsPixels), tableFor(f, jlm.ReadsPixels)
+			if v == nil || v.Video == nil {
 				t.Fatal("the container states no video")
 			}
-			vid := v.Tower.Video
+			vid := v.Video
 			if got := videoResize(t, stated, vid); len(got) != 6 || got[1] != 12544 || got[2] != 47040000 || got[5] != 2 {
 				t.Fatalf("the video resizes with %v", got)
 			}
@@ -252,12 +247,8 @@ func TestGLM4VStatesItsVideo(t *testing.T) {
 						f[max(len(f)-3, 0):], got)
 				}
 			}
-			var binds []jlm.Role
-			resampled := false
-			for _, op := range vid.Entry.Ops {
-				binds = append(binds, op.Bind...)
-				resampled = resampled || op.Code == jlm.TOpPosResample
-			}
+			binds := graphRoles(t, gs.Video())
+			resampled := slices.Contains(storedKinds(t, gs.Video()), "pos_resample")
 			if !slices.Contains(binds, jlm.RoleVPatchEmbd2) || !slices.Contains(binds, jlm.RoleVEmbdNorm) || !resampled {
 				t.Fatalf("the video's entry binds %v, its table resampled %v", binds, resampled)
 			}
@@ -310,18 +301,18 @@ func TestGemma4StatesItsVideo(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	v := f.Vision()
-	if v == nil || v.Tower == nil || v.Tower.Video == nil {
+	v := statedFor(f, jlm.ReadsPixels)
+	if v == nil || v.Video == nil {
 		t.Fatal("the container states no video")
 	}
-	vid := v.Tower.Video
+	vid := v.Video
 	// The stater writes the picture's steps, then the frames' own.
 	half := len(stated) / 2
 	if !vid.AsPictures() || len(vid.Pre) != 0 || vid.Frames == nil || len(stated) != 2*half ||
 		stated[half].Kind != kindOf(t, "aspect_budget") || stated[half].Ints[0] != 630 {
 		t.Fatalf("the video reads %+v, its frames' processor steps %+v", vid, stated[half:])
 	}
-	if !v.Tower.Span.Bidir {
+	if !v.Span.Bidir {
 		t.Fatal("the frames' rows are causal where the text model sees vision bidirectionally")
 	}
 	// torch.arange(0, 40, 40 / 32), truncated; at 24 frames a second the
@@ -332,7 +323,7 @@ func TestGemma4StatesItsVideo(t *testing.T) {
 	if !slices.Equal(s.Frames, want) {
 		t.Errorf("40 frames sample %v, want %v", s.Frames, want)
 	}
-	b, a := v.Tower.Span.Before[0], v.Tower.Span.After[0]
+	b, a := v.Span.Before[0], v.Span.After[0]
 	got := layoutOf(t, vid, s)
 	head := fmt.Sprintf("00:00 [%d]{0}[%d] 00:00 [%d]{1}[%d] ", b, a, b, a)
 	tail := fmt.Sprintf(" 00:01 [%d]{31}[%d]", b, a)
@@ -370,17 +361,17 @@ func TestSmolVLMStatesItsVideo(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	v := f.Vision()
-	if v == nil || v.Tower == nil || v.Tower.Video == nil {
+	v := statedFor(f, jlm.ReadsPixels)
+	if v == nil || v.Video == nil {
 		t.Fatal("the container states no video")
 	}
-	vid := v.Tower.Video
+	vid := v.Video
 	if !vid.AsPictures() || len(vid.Pre) != 0 {
 		t.Fatalf("the video reads %+v, want each frame the picture's square", vid)
 	}
 	// SmolVLMProcessor renders a conversation carrying a video by its own
 	// template, the published one writing no video part.
-	lt, _, err := libraryTower(jlm.Projector{Name: "idefics3"})
+	lt, _, err := libraryTower(Projector{Name: "idefics3"}, nil)
 	if err != nil || lt == nil || lt.Video == nil || lt.Video.Template == "" {
 		t.Fatalf("the library states no SmolVLM video template: %v", err)
 	}
@@ -428,7 +419,7 @@ func TestSmolVLMStatesItsVideo(t *testing.T) {
 	// rows of the global image's run without the line the picture's opens
 	// with: <fake_token_around_image><global-img>, then
 	// <fake_token_around_image>.
-	side := int(v.ImageSize)
+	side := int((v.Side * uint32(v.Shape.Patch)))
 	sq, n, err := model.GeometrySquare(vid.Frames, 40, 24, 0)
 	if err != nil || n != 1 || sq.Ow != side || sq.Oh != side || sq.Mark != 3 || sq.MarkN != 2 || sq.Trail != 3 || sq.TrailN != 1 {
 		t.Errorf("a 40x24 frame is %d squares, the first %+v (%v): want one %d square, markers 3 and 4 before it and 3 after",
@@ -466,7 +457,7 @@ func TestEveryVideoProcessorIsStated(t *testing.T) {
 	}
 	gaps := map[string]bool{"paddleocr": true}
 	for _, name := range Projectors() {
-		p := jlm.Projector{Name: name}
+		p := Projector{Name: name}
 		if !StatesTower(p) {
 			continue
 		}
@@ -622,4 +613,20 @@ func videoResize(t *testing.T, stated []jlm.PreStep, vid *jlm.Video) []int32 {
 	}
 	t.Fatalf("the processor's steps %+v resize no video", stated)
 	return nil
+}
+
+// graphRoles is every role a stored graph's ops bind, in order.
+func graphRoles(t *testing.T, stored string) []jlm.Role {
+	t.Helper()
+	g, err := graph.DecodeUnverified([]byte(stored), -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []jlm.Role
+	for i := range g.Ops {
+		for _, w := range g.Ops[i].Weight {
+			out = append(out, w.Role)
+		}
+	}
+	return out
 }

@@ -303,7 +303,7 @@ func RenderChatTemplate(src, bos, eos string, clock func() time.Time, msgs []Cha
 // only ChatSpans asks for: everywhere else a picture is refused, since its
 // placeholder's text is not the picture. A template that reads no typed
 // parts is handed mark before the message's text for each image, where the
-// tower states one (jlm.TowerSpan.Mark).
+// tower states one (jlm.PromptSpan.Mark).
 func RenderCompiled(c *CompiledChat, src, bos, eos string, clock func() time.Time, msgs []ChatMessage,
 	o ChatOptions, pics bool, mark string) (string, error) {
 	tools, choice := o.Tools, o.Choice
@@ -636,7 +636,7 @@ func contentValue(text string, images, videos int, parts bool) any {
 // pics[i] -- a picture the prefill encodes (Model.PictureSpan), or rows
 // already encoded (Instance.Encode), named by their Key where the
 // caller knows it -- between the markers the container states the
-// rows are wrapped in (jlm.TowerSpan). The template renders the whole prompt;
+// rows are wrapped in (jlm.PromptSpan). The template renders the whole prompt;
 // only what it writes for an image part is replaced, and that text is read
 // off the template (picturePlaceholder), never named per family. In place
 // of each video of the messages, in order, is videos[i] (Model.VideoParts),
@@ -667,9 +667,6 @@ func (m *Model) ChatSpans(msgs []ChatMessage, pics []Span, videos []VideoParts, 
 	for i, p := range pics {
 		switch {
 		case p.Embd == nil && p.Input != nil:
-			if k := p.Input.Src.Kind(); k != InputPixels {
-				return nil, fmt.Errorf("model: picture %d is an input of %v", i, k)
-			}
 			sh := p.Input.Src.Shape()
 			want, err := tg.PicRows(sh.W, sh.H)
 			if err != nil {
@@ -693,7 +690,7 @@ func (m *Model) ChatSpans(msgs []ChatMessage, pics []Span, videos []VideoParts, 
 		return nil, err
 	}
 	bos, eos := m.SpecialText()
-	mark := m.Container.Vision().Tower.Span.Mark
+	mark := runStating(m.Container).Span.Mark
 	var ph, vph string
 	if n > 0 {
 		if ph, err = tg.placeholder(tpl, src, bos, eos, mark, false); err != nil {
@@ -714,7 +711,7 @@ func (m *Model) ChatSpans(msgs []ChatMessage, pics []Span, videos []VideoParts, 
 
 // PromptSpans is a rendered prompt as spans: text, in which ph stands for
 // each of pics in order, the text around each encoded with the markers the
-// container wraps a picture's rows in (jlm.TowerSpan) and each picture the
+// container wraps a picture's rows in (jlm.PromptSpan) and each picture the
 // span pics holds for it.
 func (m *Model) PromptSpans(text, ph string, pics []Span) ([]Span, error) {
 	return m.PromptSpansMedia(text, ph, "", pics, nil)
@@ -768,7 +765,7 @@ func (m *Model) PromptSpansMedia(text, ph, vph string, pics []Span, videos []Vid
 		return nil, fmt.Errorf("model: the template wrote %d image placeholder(s) %q and %d video placeholder(s) %q for %d image(s) and %d video(s)",
 			np, ph, len(holds)-np, vph, len(pics), len(videos))
 	}
-	mk := m.Container.Vision().Tower.Span
+	mk := runStating(m.Container).Span
 	var out []Span
 	add := func(ids []int32) {
 		if len(ids) > 0 {
@@ -783,21 +780,21 @@ func (m *Model) PromptSpansMedia(text, ph, vph string, pics []Span, videos []Vid
 		if k < len(holds) {
 			end = holds[k].at
 		}
-		seg := after + text[prev:end]
+		run := after + text[prev:end]
 		after = ""
 		pic := k < len(holds) && !holds[k].video
 		switch {
 		case pic:
 			if mk.IndexBefore != "" || mk.IndexAfter != "" {
-				seg += mk.IndexBefore + strconv.Itoa(pi) + mk.IndexAfter
+				run += mk.IndexBefore + strconv.Itoa(pi) + mk.IndexAfter
 			}
-			seg += mk.BeforeText
+			run += mk.BeforeText
 			after = mk.AfterText
 		case k < len(holds):
-			seg += videos[vi].Lead
+			run += videos[vi].Lead
 			after = videos[vi].Tail
 		}
-		add(m.Vocab.EncodeSpecial(seg, false))
+		add(m.Vocab.EncodeSpecial(run, false))
 		switch {
 		case pic:
 			add(mk.Before)

@@ -150,6 +150,42 @@ func (f Features) ISA() ISA {
 	return s
 }
 
+// Unused names what this host can execute and no kernel here is emitted for,
+// for the hardware report to state. An ISA set has no bit for any of it --
+// the set is carried in a kernel's bytes, and no kernel declares what no
+// emitter produces -- so without this the owner of such a part is told
+// nothing about the width this build runs on it (RULE 11d: a probe wired to
+// nothing is worse than no probe).
+//
+// AVX-512 is the whole of it. composer/x86 is VEX-encoded throughout, so a
+// part with the core subsets runs this build's 256-bit code, and one with
+// the EVEX VPDPBUSD runs the VEX one or the SSE tier's PMADDUBSW instead.
+// Each subset is named on its own because a part can have one and not the
+// others (Skylake-SP has AVX-512 and neither VNNI), and "no os state" says
+// XCR0 does not save ZMM, which faults the first EVEX instruction whatever
+// the silicon holds.
+func (f Features) Unused() []string {
+	var out []string
+	for _, x := range [...]struct {
+		on   bool
+		name string
+	}{
+		{f.AVX512F, "avx512f"},
+		{f.AVX512DQ, "avx512dq"},
+		{f.AVX512BW, "avx512bw"},
+		{f.AVX512VL, "avx512vl"},
+		{f.AVX512VNNI, "avx512-vnni"},
+	} {
+		if x.on {
+			out = append(out, x.name)
+		}
+	}
+	if len(out) > 0 && !f.OSAVX512 {
+		out = append(out, "no os state")
+	}
+	return out
+}
+
 // missingNames names what need requires and f lacks, spelling out the case a
 // bare feature name would hide: AVX2 present in the silicon with the OS not
 // saving its state.

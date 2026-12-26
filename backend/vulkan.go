@@ -219,6 +219,11 @@ func (v *vkDev) Compile(k *ir.Kernel) (Kernel, error) {
 			return nil, err
 		}
 	}
+	if ir.UsesDot4(k) {
+		if err := v.dotEnabled(k.Name); err != nil {
+			return nil, err
+		}
+	}
 	mod, err := spirv.Emit(k, v.lower...)
 	if err != nil {
 		return nil, err
@@ -325,6 +330,14 @@ func (v *vkDev) Multiprocessors() int {
 	n, _ := v.c.Cores()
 	return n
 }
+
+// SharedPerWorkgroup is maxComputeSharedMemorySize, the core limit on the
+// bytes one workgroup declares in the Workgroup storage class. The pool a
+// compute unit holds for the workgroups resident on it is stated nowhere in
+// core Vulkan, so this device implements GroupMemoryDevice and not
+// SharedMemoryDevice: a form is held to the one figure the device states, and
+// occupancy to what engine/probe measures.
+func (v *vkDev) SharedPerWorkgroup() int { return int(v.c.MaxShared()) }
 
 // ConcurrentCompile: Compile's Vulkan calls (vkCreateShaderModule,
 // vkCreateDescriptorSetLayout, vkCreatePipelineLayout, vkCreateComputePipelines
@@ -565,6 +578,28 @@ func (v *vkDev) tilesEnabled(name string) error {
 	return fmt.Errorf("spirv: %s uses cooperative-matrix tiles and %s did not enable them "+
 		"(VK_KHR_cooperative_matrix, storageBuffer16BitAccess, storageBuffer8BitAccess, "+
 		"shaderFloat16, shaderInt8)", name, v.c.Name())
+}
+
+// dotEnabled refuses an int8-dot kernel, named name, on a device whose
+// shaderIntegerDotProduct the open read as absent. The SPIR-V declares
+// DotProductKHR and SPV_KHR_integer_dot_product either way, and spirv has one
+// lowering for OpDot4, so the refusal is what keeps a wrong product off the
+// card. A device below Vulkan 1.3 with no VK_KHR_shader_integer_dot_product
+// reaches this; before the feature was read it was lost at vkCreateDevice
+// instead.
+//
+// The kernel still owed is a widened OpDot4 -- the multiply-and-add form
+// composer/a64 emits for an arm64 without FEAT_DotProd -- which would make this
+// a slower kernel rather than a decline. Until spirv has it the refusal names
+// the feature, and Config.APIVersion is how a gate reaches a device without it.
+func (v *vkDev) dotEnabled(name string) error {
+	if v.c.Dot() {
+		return nil
+	}
+	return fmt.Errorf("spirv: %s uses the int8 dot product and %s states no "+
+		"shaderIntegerDotProduct (VK_KHR_shader_integer_dot_product, core in Vulkan 1.3; "+
+		"this device reports %d.%d)", name, v.c.Name(),
+		v.c.APIVersion()>>22, (v.c.APIVersion()>>12)&0x3ff)
 }
 
 // lowersTile is what the device enabled and enumerated

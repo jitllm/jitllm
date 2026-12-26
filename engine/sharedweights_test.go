@@ -47,7 +47,7 @@ func unrolled(pages func(n int) []uint32) func(*jlm.Source) {
 			return
 		}
 		for _, tn := range s.Tensors {
-			if tn.Block >= 0 && int(tn.Block) < n && !tn.Role.Vision() {
+			if tn.Block >= 0 && int(tn.Block) < n && !tn.Role.InRun() {
 				tn.Block += int32(n)
 				s.Tensors = append(s.Tensors, tn)
 			}

@@ -20,6 +20,8 @@ func (g *devTier) awaitBeside() {}
 
 func (g *devTier) captureDropped() bool { return false }
 
+func (g *devTier) replayFault() error { return nil }
+
 func faultPanicAt() []int { return nil }
 
 func (g *devTier) injectedPanic() {}

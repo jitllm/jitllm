@@ -19,6 +19,14 @@ type Runtime struct {
 	c *Comgr
 }
 
+// hipInit, with a live /dev/kfd, runs libhsakmt's hsaKmtReleaseSystemProperties
+// (libhsakmt 1.0.6, ROCm 7.1), which calls munmap twice on the same one-page
+// address a few microseconds apart. A mapping another thread makes of 12 KiB or
+// less in between lands in the freed hole and loses a page to the second
+// unmap: the Go collector's first 8 KiB span-queue ring has been the victim,
+// faulting in its mark worker. The fault is neither Go's nor this tree's. The
+// fix is upstream's; here HIP is only initialised where it is wanted (see
+// backend.OpenWith), which keeps the exposure off hosts that never use it.
 // Open loads ROCm under a config and initialises HIP. It answers (nil, nil)
 // when ROCm is absent, unloadable, or present with no AMD device: that is the
 // normal state of most hosts, and AMD hardware then runs through Vulkan. An

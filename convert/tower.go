@@ -2,23 +2,40 @@ package convert
 
 import (
 	"fmt"
+	"maps"
 	"math"
+	"slices"
+	"strings"
 
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/tok"
+	"github.com/jitllm/jitllm/tok/jinja"
 )
 
 // statedTower is the tower s carries written down as its reference runs it
-// (jlm.Tower), as the projector library states it (libraryTower), so the
-// engine knows no family. A projector the library states no tower for gets
-// none, and the engine refuses its container by name.
-func statedTower(s *jlm.Source, o options) (*jlm.Tower, error) {
-	if s.Vision == nil {
+// (jlm.Statement), as the projector library states it (libraryTower), so the
+// engine knows no family.
+//
+// A projector no entry states is REFUSED here, naming what it lacks: a
+// statement may name a projector (mjPictureSide.Projector) that neither this
+// build nor a file beside the model states, and converting it wrote a
+// container whose picture blocks state nothing -- a model that fails to open,
+// hours later, on the absence rather than on the name.
+func statedTower(s *source, src jinja.Value, o options) (*jlm.Statement, error) {
+	if s.front == nil {
 		return nil, nil
 	}
-	lt, by, err := libraryTower(s.Vision.Projector)
-	if err != nil || lt == nil {
+	lt, by, err := libraryTower(s.front.Projector, o.projectorLib)
+	if err != nil {
 		return nil, err
+	}
+	if lt == nil {
+		lib, err := projectorLibrary(o.projectorLib)
+		if err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("convert: the projector %v: no statement covers its tower (stated: %s): %w",
+			s.front.Projector, strings.Join(slices.Sorted(maps.Keys(lib)), ", "), ErrUnstated)
 	}
 	pics, err := pictureLibrary()
 	if err != nil {
@@ -28,9 +45,21 @@ func statedTower(s *jlm.Source, o options) (*jlm.Tower, error) {
 	if lt, err = o.processorTower(lt); err != nil {
 		return nil, err
 	}
-	t, err := lt.state(by, s, o.longestEdge, towerTook(o.taken, s.Vision.Projector.String()))
+	took, tookDone := towerTakes(o.taken, s.front.Projector.String())
+	t, err := lt.state(by, s, src, o.longestEdge, took)
 	if err != nil {
 		return nil, err
+	}
+	// What its entry and its head run, as graphs: one for every picture
+	// class, which a reader binds a class and runs.
+	//
+	// Stated here, before the geometry and before the container is held
+	// valid: whether a video takes a group of frames together is whether it
+	// states an entry of its own (jlm.Video.AsPictures), which is a question
+	// about the graph this writes.
+	if err := stateTowerGraphs(t, lt, s, src, visionGeom(s.front, 0), jlm.OwnerOther, int(s.front.NEmbd),
+		took); err != nil {
+		return nil, fmt.Errorf("convert: %v's tower: %w", s.front.Projector, err)
 	}
 	if o.pictureStep != nil {
 		edit := func(steps []jlm.PreStep) {
@@ -48,38 +77,91 @@ func statedTower(s *jlm.Source, o options) (*jlm.Tower, error) {
 	// video's frames read as pictures under steps of their own take a
 	// geometry of their own and the picture's steps.
 	var pre []jlm.PreStep
-	if t.Geometry, pre, err = towerPicture(pics, t, s.Vision, t.Pre); err != nil {
+	if t.Geometry, pre, err = towerPicture(pics, t, s.front, t.Pre); err != nil {
 		return nil, err
 	}
 	switch v := t.Video; {
 	case v != nil && v.AsPictures() && len(v.Pre) > 0:
-		if v.Frames, _, err = towerPicture(pics, t, s.Vision, v.Pre); err != nil {
+		if v.Frames, _, err = towerPicture(pics, t, s.front, v.Pre); err != nil {
 			return nil, fmt.Errorf("convert: the video's frames: %w", err)
 		}
 		v.Pre = nil
 	case v != nil && !v.AsPictures():
-		if v.Frames, v.Pre, err = videoFrames(pics, v); err != nil {
+		patch := 0
+		if t.Shape != nil {
+			patch = int(t.Shape.Patch)
+		}
+		if v.Frames, v.Pre, err = videoFrames(pics, v, patch); err != nil {
 			return nil, err
 		}
 	}
 	t.Pre = pre
-	if err := t.Valid(); err != nil {
-		return nil, fmt.Errorf("convert: the stated tower (%v): %w", s.Vision.Projector, err)
+	// The patch grid a fixed square is read as: a chained run reads the
+	// picture's every patch of the shape's own patch, every other the
+	// container's. Every run that reads a picture states it, which is why it
+	// is not inside the block statement below -- whether a run's blocks are
+	// one repeating graph or a staged set of their own says nothing about the
+	// grid its entry reads, and stating it there left the one staged tower
+	// (Gemma 3n's MobileNet, which states its blocks under `block` and no
+	// `graph`) with no side at all, so its entry was asked for a grid of 0.
+	// It is stated before Valid, which refuses a geometry with no side.
+	if p := s.front.PatchSize; true {
+		if len(t.Chain) > 0 && t.Shape != nil && t.Shape.Patch > 0 {
+			p = uint32(t.Shape.Patch)
+		}
+		if p > 0 {
+			t.Side = s.front.ImageSize / p
+		}
 	}
+	if err := t.Valid(); err != nil {
+		return nil, fmt.Errorf("convert: the stated tower (%v): %w", s.front.Projector, err)
+	}
+	// What its blocks RUN, stated into the run of blocks that reads a picture:
+	// one graph per block, each built at its place in its own inventory and at
+	// its place in the model's one block space. One statement per family,
+	// whatever the source was, so a GGUF and a safetensors checkpoint of one
+	// family run the same blocks.
+	if lt.Graph != nil {
+		s.front.Statement = t
+		if err := statePictureRun(lt.Graph, s, src, o); err != nil {
+			return nil, err
+		}
+	}
+	tookDone()
 	return t, nil
 }
 
+// statePictureRun states the graphs of the blocks that read a picture into the
+// container's run for them.
+func statePictureRun(g *mjGraph, s *source, src jinja.Value, o options) error {
+	names, err := readTensorNames()
+	if err != nil {
+		return err
+	}
+	if err := g.check(names); err != nil {
+		return fmt.Errorf("convert: the picture's blocks: %w", err)
+	}
+	gs, err := stateRunGraphs(hfBlockRun{graph: g, prefix: "the picture's blocks"},
+		runConfig(s.front), s, int(s.front.NLayer), int(s.Config.NLayer), src, names, o.taken)
+	if err != nil {
+		return err
+	}
+	s.Config.Runs = jlm.WithRunGraphs(runsOf(s.Config, s.front), jlm.ReadsPixels, gs)
+	return nil
+}
+
 // StatesTower reports whether the converter states projector p's tower, so a
-// container of p written without one is a stale conversion.
-func StatesTower(p jlm.Projector) bool {
-	t, _, err := libraryTower(p)
+// container of p written without one is a stale conversion. It reads what this
+// build SHIPS, as Projectors does.
+func StatesTower(p Projector) bool {
+	t, _, err := libraryTower(p, nil)
 	return err == nil && t != nil
 }
 
 // StatesVideo reports whether the converter states how a projector's tower
 // reads a video (jlm.Video).
-func StatesVideo(p jlm.Projector) bool {
-	if t, _, err := libraryTower(p); err == nil && t != nil {
+func StatesVideo(p Projector) bool {
+	if t, _, err := libraryTower(p, nil); err == nil && t != nil {
 		return t.Video != nil
 	}
 	return false
@@ -108,7 +190,7 @@ func cardinal(n int) string {
 // (ACT2FN's GELUActivation, the erf form): the file says only that the tower
 // runs GELU. The tower runs exact GELU; the GGUF oracle runs the tanh form, a
 // divergence.
-func erfGELU(v *jlm.Vision, family string) (jlm.Expr, error) {
+func erfGELU(v *vision, family string) (jlm.Expr, error) {
 	if !v.Flags.Has(jlm.FlagGELU) || v.Flags.Has(jlm.FlagQuickGELU) {
 		return jlm.Expr{}, fmt.Errorf("convert: %s: the tower's activation is not GELU", family)
 	}
@@ -124,13 +206,13 @@ func erfGELU(v *jlm.Vision, family string) (jlm.Expr, error) {
 // with them. SmolVLM's mmproj names them the other way round. A block whose MLP is as wide as
 // the tower cannot be told by shape and keeps the file's names; one whose
 // matrices fit neither arrangement is refused.
-func towerFFNByShape(s *jlm.Source) error {
-	d := uint64(s.Vision.NEmbd)
+func towerFFNByShape(s *source) error {
+	d := uint64(s.front.NEmbd)
 	type pair struct{ up, down, upB, downB *jlm.Tensor }
 	blocks := map[int32]*pair{}
 	for i := range s.Tensors {
 		t := &s.Tensors[i]
-		if t.Block == jlm.DenseBlock || !t.Role.Vision() {
+		if t.Block == jlm.DenseBlock || t.Owner != jlm.OwnerOther {
 			continue
 		}
 		p := blocks[t.Block]
@@ -179,7 +261,7 @@ func towerFFNByShape(s *jlm.Source) error {
 }
 
 // markerIDs is each marker's id in s's vocabulary, found by its decoded piece.
-func markerIDs(s *jlm.Source, pieces ...string) ([]int32, error) {
+func markerIDs(s *source, pieces ...string) ([]int32, error) {
 	v, err := tok.New(s.Vocab)
 	if err != nil {
 		return nil, fmt.Errorf("convert: the tower's markers: %w", err)
@@ -205,7 +287,7 @@ const widestPicture = 4096
 // the second, w_i = 10000^(-i/(d/4)) for i < d/4 -- resampler.py's
 // get_2d_sincos_pos_embed, whose first half is the column's (it meshgrids
 // (w, h)), in float32 as numpy computes it.
-func sincosAxes(s *jlm.Source, d, length int) error {
+func sincosAxes(s *source, d, length int) error {
 	q := d / 4
 	omega := make([]float32, q)
 	for i := range omega {
@@ -221,7 +303,8 @@ func sincosAxes(s *jlm.Source, d, length int) error {
 			y[2*q+i], y[3*q+i] = sn, cs
 		}
 	}
-	e := jlm.Tensor{Role: jlm.RoleVRsPosAxes, Block: jlm.DenseBlock, Index: -1, Name: "resampler.pos_axes"}
+	e := jlm.Tensor{Role: jlm.RoleVRsPosAxes, Block: jlm.DenseBlock, Index: -1,
+		Owner: jlm.OwnerOther, Name: "resampler.pos_axes"}
 	setF32Dims(&e, table, uint64(d), uint64(2*length))
 	s.Tensors = append(s.Tensors, e)
 	return nil

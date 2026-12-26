@@ -2,6 +2,7 @@ package composer
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/jitllm/jitllm/composer/ir"
@@ -11,18 +12,31 @@ import (
 // workgroup array before the kernel's first use of it (RULE 13): workgroup
 // memory holds whatever earlier work left there, so a read of a slot no
 // thread wrote is reproducible only poisoned.
+//
+// Label names each entry point for the graph values it reads and writes
+// (kernelLabel), so a profile by kernel name reads as operations; the name
+// then differs between kernels whose code is the same.
 type gpuLowering struct {
 	Poison bool
+	Label  bool
 }
+
+func (gpuLowering) lowersAlone() {}
 
 func (g gpuLowering) Lower(n *Kernel, d Device) (Lowered, error) {
 	if n.Group <= 0 {
 		return Lowered{}, fmt.Errorf("no workgroup: the profile binds none")
 	}
-	if s := sharedBytes(n); d.Shared > 0 && s > d.Shared {
-		return Lowered{}, fmt.Errorf("%s holds %d bytes of workgroup memory, past the device's %d (%s; passes %v)", n.Name, s, d.Shared, sharedParts(n), n.Passes)
+	if g := d.groupShared(); g > 0 {
+		if s := sharedBytes(n); s > g {
+			return Lowered{}, fmt.Errorf("%s holds %d bytes of workgroup memory, past the device's %d (%s; passes %v)", n.Name, s, g, sharedParts(n), n.Passes)
+		}
 	}
-	e := &lowerer{n: n, b: ir.New(entryName(n.Name), [3]int{n.Group, 1, 1}), poison: g.Poison, lanes: d.Lanes, fragment: d.Fragment}
+	name := n.Name
+	if g.Label {
+		name = kernelLabel(n)
+	}
+	e := &lowerer{n: n, b: ir.New(entryName(name), [3]int{n.Group, 1, 1}), poison: g.Poison, lanes: d.Lanes, fragment: d.Fragment}
 	if d.VectorLoads {
 		e.vectorGroups()
 	}
@@ -97,6 +111,31 @@ func sharedBytes(n *Kernel) int {
 	return b
 }
 
+// kernelLabel is n's name followed by the weights it reads and the values it
+// stores, each by its graph name, a block's index dropped so every block's
+// kernels of one operation share a label, then its workgroups, their width
+// and the passes that formed it.
+func kernelLabel(n *Kernel) string {
+	var in, out []string
+	seen := map[string]bool{}
+	blockIndex := regexp.MustCompile(`(blk|layers?|blocks?)[._]\d+[._]?`)
+	for _, b := range n.Bufs {
+		o := b.Operand
+		if o.Name == "" || seen[o.Name+fmt.Sprint(b.Kind)] {
+			continue
+		}
+		seen[o.Name+fmt.Sprint(b.Kind)] = true
+		nm := blockIndex.ReplaceAllString(o.Name, "")
+		switch {
+		case b.Kind == BufOut:
+			out = append(out, nm)
+		case o.Kind == OperandWeight || o.Kind == OperandVector:
+			in = append(in, nm)
+		}
+	}
+	return fmt.Sprintf("%s@%s>%s#%dx%d:%s", n.Name, strings.Join(in, ","), strings.Join(out, ","), n.groups(), n.Group, strings.Join(n.Passes, "."))
+}
+
 // entryName is a kernel's name as a backend's entry point can carry it:
 // letters, digits and underscores, every other character an underscore,
 // and not led by a digit.
@@ -136,6 +175,10 @@ type lowerer struct {
 	iter     map[int]ir.Value
 	phi      map[int]ir.Value
 	done     []bool
+	// stamp marks the nodes the walk numbered cur has been to (body), kept
+	// across the lowering's walks so none builds a set.
+	stamp []int32
+	cur   int32
 	// stored marks each store emitted: one no loop reached is a kernel
 	// the lowering cannot place, never a store left out.
 	stored []bool
@@ -438,7 +481,9 @@ func (e *lowerer) get(i int) ir.Value {
 		x, y := e.get(nd.A), e.get(nd.B)
 		v = binary(b, nd.Op, nd.Type, x, y)
 	case OpTileLoad:
-		if nd.Imm&4 != 0 {
+		if nd.Imm&8 != 0 {
+			v = b.TileLoadCollective(*nd.Tile, e.params[nd.Buf], e.get(nd.A), e.get(nd.B), nd.Imm&1 != 0)
+		} else if nd.Imm&4 != 0 {
 			v = b.TileLoadAligned8(*nd.Tile, e.params[nd.Buf], e.get(nd.A), e.get(nd.B), nd.Imm&1 != 0)
 		} else if nd.Imm&2 != 0 {
 			v = b.TileLoadAligned(*nd.Tile, e.params[nd.Buf], e.get(nd.A), e.get(nd.B), nd.Imm&1 != 0)
@@ -859,41 +904,48 @@ func (e *lowerer) inside(h, c int) bool { return e.n.within(h, c) }
 // stores read, through inner loops' starts and steps.
 func (e *lowerer) body(c int) []int {
 	n := e.n
-	seen := map[int]bool{}
+	if len(e.stamp) < len(n.Nodes) {
+		e.stamp = make([]int32, len(n.Nodes))
+		e.cur = 0
+	}
+	e.cur++
 	var out []int
-	var walk func(i int)
-	walk = func(i int) {
-		if seen[i] {
-			return
-		}
-		seen[i] = true
-		nd := n.Nodes[i]
-		if nd.Op == OpFold {
-			if nd.At != c && n.within(nd.At, c) {
-				walk(nd.A)
-				walk(nd.B)
-			}
-		} else {
-			for _, a := range n.Operands(&nd) {
-				walk(*a)
-			}
-		}
-		out = append(out, i)
-	}
 	for _, f := range n.foldsOf(c) {
-		walk(n.Nodes[f].A)
+		out = e.bodyWalk(n.Nodes[f].A, c, out)
 	}
-	for _, st := range n.Stores {
-		if !st.Barrier && !st.Run && n.within(st.At, c) {
-			for _, p := range n.storeArgs(&st) {
-				walk(*p)
+	for i := range n.Stores {
+		if st := &n.Stores[i]; !st.Barrier && !st.Run && n.within(st.At, c) {
+			for p := range n.storeReads(st) {
+				out = e.bodyWalk(p, c, out)
 			}
 		}
 	}
 	if l := n.Loops[c]; l.Count > 0 {
-		walk(l.Count - 1)
+		out = e.bodyWalk(l.Count-1, c, out)
 	}
 	return out
+}
+
+// bodyWalk appends to out node i and what it reads that body has not been
+// to, the reads first.
+func (e *lowerer) bodyWalk(i, c int, out []int) []int {
+	if e.stamp[i] == e.cur {
+		return out
+	}
+	e.stamp[i] = e.cur
+	n := e.n
+	nd := &n.Nodes[i]
+	if nd.Op == OpFold {
+		if nd.At != c && n.within(nd.At, c) {
+			out = e.bodyWalk(nd.A, c, out)
+			out = e.bodyWalk(nd.B, c, out)
+		}
+	} else {
+		for a := range n.Reads(nd) {
+			out = e.bodyWalk(a, c, out)
+		}
+	}
+	return append(out, i)
 }
 
 // bytes is lookup i (OpBytes) by two byte selections (ir.OpPerm): each

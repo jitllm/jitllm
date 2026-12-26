@@ -15,18 +15,22 @@ import (
 // window after each of the step's rows to the session's keep slots, a slot
 // a row. Returning to a row copies its slots over the session's seat, both
 // halves, on the card. The plain forms and every other step are as they
-// were; a keeping step is its session's own, issued unrecorded.
+// were; a keeping step is recorded like any other, keyed by its session and
+// its slots' allocation (graphKey.keep).
 
 // recKeep is a session's kept rows on one device: each linear block's keep
 // graph and its state (s) and window (c) after each row of a step that kept
 // them, slots of each; the rows its steps keep (armed), those the last one
 // kept (ran), and whether that one ran as groups (split), whose rows are not
 // its slots. Only its session writes it, and its steps read it outside g.mu.
+// gen counts the slots' allocations: a recording of a keeping step binds
+// them by address and is keyed by it (graphKey.keep).
 type recKeep struct {
 	graphs            map[*layer]*graph.Graph
 	s, c              map[*layer]backend.Buf
 	slots, armed, ran int
 	split             bool
+	gen               uint32
 	bytes             uint64
 	// list is a restore's copies, kept for the next.
 	list []backend.CopyRange
@@ -60,6 +64,15 @@ func (g *devTier) keepGraph(l *layer) *graph.Graph {
 func (g *devTier) keepArmed(rag *ragStep) bool {
 	k := g.kept
 	return k != nil && k.armed > 0 && rag != nil && rag.oneSequence() && len(rag.pos) <= k.slots
+}
+
+// keepKey is the slots' allocation a step of rag keeping its rows binds,
+// 0 for a step that keeps none: a recording names the slots by address.
+func (g *devTier) keepKey(rag *ragStep) uint32 {
+	if !g.keepArmed(rag) {
+		return 0
+	}
+	return g.kept.gen
 }
 
 // keepStep is keepArmed for block l, prepared to keep, recording the
@@ -180,6 +193,7 @@ func (g *devTier) growKept(rows int) error {
 		k.s[l], k.c[l] = s, c
 	}
 	k.slots, k.bytes = rows, need
+	k.gen++
 	g.charge(need)
 	return nil
 }

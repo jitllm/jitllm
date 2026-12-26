@@ -51,13 +51,13 @@ func TestEveryTensorHasARole(t *testing.T) {
 		// override must not swallow a real refusal: an unimplemented projector
 		// is a scope decision (ErrNotImplemented), not a missing role.
 		supported := cfgErr == nil
-		var vis *jlm.Vision
+		var vis *vision
 		var proj *projStates
 		if f.Arch() == "clip" {
 			// A bare mmproj has no text config: visionOf is where the projector
 			// list lives and where an unimplemented one is refused.
 			var visErr error
-			vis, proj, visErr = visionOf(f)
+			vis, proj, visErr = visionOf(f, nil)
 			supported = !errors.Is(visErr, ErrNotImplemented)
 		}
 		var names *towerVocab
@@ -167,7 +167,7 @@ func TestGLM4VMergerHasNoBiases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	names, err := towerVocabOf(&jlm.Vision{Projector: jlm.Projector{Name: "glm4v"}, NLayer: 2}, vocab)
+	names, err := towerVocabOf(&vision{Projector: Projector{Name: "glm4v"}, NLayer: 2}, vocab)
 	if err != nil {
 		t.Fatal(err)
 	}

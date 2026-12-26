@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -27,6 +28,16 @@ type BlockMove struct {
 	// Copied is the bytes the tier copied between the devices (the history
 	// in the devices' own page layout).
 	Copied uint64
+	// A move of an instance several sessions lease moves every session's
+	// history with the blocks. Carried counts the histories of the sessions
+	// the move was not made for that went to the target through the tier,
+	// card to card, and Homed the ones that came back to host memory
+	// instead and go up to the target at the settle; HostBytes is what
+	// those carried. One count is one block of one session. Homed above
+	// zero on a move between two cards is a host round trip those sessions
+	// paid for.
+	Carried, Homed int
+	HostBytes      uint64
 	// Head is set when the output projection moved: one the engine placed
 	// following the blocks, or a move naming it (MoveHead).
 	Head bool
@@ -77,6 +88,10 @@ type PendingMove struct {
 	cpu   []int
 	toCPU bool
 	kept  []int
+	// uses is the instance's counts of each kept block's experts at
+	// PrepareMove (Hotness), nil without a mixture: what the read-ahead
+	// under a budget picks a block's experts by.
+	uses [][]uint32
 	// hist says the history of kept[i] reached the CPU's pages ahead of the
 	// commit as far as at, the session's position at PrepareMove, copied a
 	// block a token from next (copyAhead); up says the same of cpu[i] and
@@ -119,6 +134,11 @@ type PendingMove struct {
 // reading a history across the CPU and a card reads a copy on its own side
 // (histcross.go). A group whose copies cannot be kept so (crossable) comes
 // to a card whole (groupWhole) and home whole (fixKVGroups).
+//
+// Every session leasing the instance moves its history with the blocks, and
+// between two cards every one of them goes card to card: mv.Carried counts
+// them and mv.Homed the ones the tier would not carry, which come to host
+// memory and go up to the target at the settle.
 func (s *Instance) MoveBlocks(lo, hi int, to string) (mv BlockMove, err error) {
 	defer func() { err = s.settled(err) }()
 	if lo < s.lo || hi > s.hi || lo >= hi {
@@ -132,9 +152,6 @@ func (s *Instance) MoveBlocks(lo, hi int, to string) (mv BlockMove, err error) {
 		return s.moveOffCards(lo, hi, nil)
 	}
 	lo, hi = s.groupWhole(lo, hi)
-	if err := s.vacate(lo, hi); err != nil {
-		return BlockMove{}, err
-	}
 	var cpu []int
 	for li := lo; li < hi; li++ {
 		if !s.devAt(li) {
@@ -175,6 +192,7 @@ func (s *Instance) MoveBlocks(lo, hi int, to string) (mv BlockMove, err error) {
 	mv.KVBytes += dm.KVBytes
 	mv.RecBytes += dm.RecBytes
 	mv.Path, mv.Copied, mv.Head = dm.Path, dm.Copied, dm.Head
+	mv.Carried, mv.Homed, mv.HostBytes = dm.Carried, dm.Homed, dm.HostBytes
 	if err == nil && len(mv.Moved) > 0 {
 		back, berr := s.headBack(to)
 		mv.Head = mv.Head || back
@@ -224,6 +242,10 @@ func (s *Instance) movable(li int) error {
 // which keeps every block's code (nn.CodeKeeper), reads the blocks' pages into
 // its frames meanwhile and is made at the commit. Call it, Commit and Cancel
 // between tokens; an instance holds one pending move at a time.
+//
+// It vacates no session: every session leasing the instance keeps stepping
+// on the source until the commit, which takes each one's history to the
+// target card to card (carryHist).
 func (s *Instance) PrepareMove(lo, hi int, to string) (*PendingMove, error) {
 	if !onCPU(to) {
 		return s.prepareMove(lo, hi, to, true)
@@ -254,6 +276,12 @@ func (s *Instance) PrepareMove(lo, hi int, to string) (*PendingMove, error) {
 		s.keep(li, li+1, 1)
 	}
 	p.staged, p.hist = make([]bool, len(p.kept)), make([]bool, len(p.kept))
+	if s.hot != nil {
+		p.uses = make([][]uint32, len(p.kept))
+		for i, li := range p.kept {
+			p.uses[i] = slices.Clone(s.hot.layer(li))
+		}
+	}
 	p.at, p.sess = s.pos, s.Session
 	if len(p.kept) == 0 {
 		close(p.done)
@@ -263,7 +291,11 @@ func (s *Instance) PrepareMove(lo, hi int, to string) (*PendingMove, error) {
 		defer close(p.done)
 		t0 := time.Now()
 		for i, li := range p.kept {
-			if !s.readAhead(li) {
+			var uses []uint32
+			if p.uses != nil {
+				uses = p.uses[i]
+			}
+			if !s.readAhead(li, uses) {
 				break
 			}
 			p.staged[i] = true
@@ -277,19 +309,60 @@ func (s *Instance) PrepareMove(lo, hi int, to string) (*PendingMove, error) {
 // into the CPU's frames for a move there. Frames that evict read it only
 // where it fits beside what they hold: a page read over the budget would
 // evict one a token runs, and the cyclic scan would evict it again before
-// the block's first run there. They also let one reader in at a time, so a
-// read holds the instance's next token for one block's read, never for the
-// range's.
-func (s *Instance) readAhead(li int) bool {
+// the block's first run there. Of a mixture's bank they read what one run
+// of the block holds, its routing width of experts, those the history
+// routed to most (aheadExperts): every block read ahead holds the experts
+// its first token's misses evict, so a miss takes none of a later block's.
+// They also let one reader in at a time, so a read holds the instance's
+// next token for one block's read, never for the range's.
+func (s *Instance) readAhead(li int, uses []uint32) bool {
 	leave := s.fr.Enter()
 	defer leave()
-	if b := s.fr.Budget(); s.fr.CanEvict() && b > 0 {
-		if s.fr.Held()+s.m.Container.PageBytes(s.m.Container.PageOf(li)) > b {
+	w := s.m.PagedExperts(li)
+	if b := s.fr.PageBudget(); s.fr.CanEvict() && b > 0 {
+		c := s.m.Container
+		sel := s.aheadExperts(li, w, uses)
+		if s.fr.Held()+c.PageBytes(c.PageOf(li))+uint64(len(sel))*c.ExpertPageBytes(li) > b {
 			return false
 		}
-		return s.m.EnsureBlock(s.fr, li, false) == nil
+		return s.m.EnsureBlock(s.fr, li, sel) == nil
 	}
-	return s.m.EnsureBlock(s.fr, li, true) == nil
+	var all []int
+	for x := range w {
+		all = append(all, x)
+	}
+	return s.m.EnsureBlock(s.fr, li, all) == nil
+}
+
+// aheadExperts is the routing width of block li's w experts the history
+// routed to most: by the instance's counts uses, then the page cache's heat
+// of their pages, then the lower expert.
+func (s *Instance) aheadExperts(li, w int, uses []uint32) []int {
+	k := min(s.c.NExpertUsed, w)
+	if k <= 0 {
+		return nil
+	}
+	first := s.m.Container.FirstExpertPage(li)
+	count := func(x int) uint32 {
+		if x < len(uses) {
+			return uses[x]
+		}
+		return 0
+	}
+	xs := make([]int, w)
+	for x := range xs {
+		xs[x] = x
+	}
+	slices.SortFunc(xs, func(a, b int) int {
+		if ca, cb := count(a), count(b); ca != cb {
+			return cmp.Compare(cb, ca)
+		}
+		if ha, hb := s.fr.Heat(first+a), s.fr.Heat(first+b); ha != hb {
+			return cmp.Compare(hb, ha)
+		}
+		return cmp.Compare(a, b)
+	})
+	return xs[:k]
 }
 
 // unkeep lets go of the pages a move to the CPU kept for its commit, and
@@ -470,9 +543,6 @@ func (s *Instance) prepareMove(lo, hi int, to string, place bool) (*PendingMove,
 			return nil, err
 		}
 	}
-	if err := s.vacate(lo, hi); err != nil {
-		return nil, err
-	}
 	p := &PendingMove{s: s, lo: lo, hi: hi, to: to, cpu: cpu, done: make(chan struct{})}
 	for li := lo; li < hi; li++ {
 		if !s.devAt(li) {
@@ -650,6 +720,18 @@ func (p *PendingMove) Commit() (mv BlockMove, err error) {
 	headOn = headOn && s.head != nil && !s.headNamed
 	mover, direct := s.ld.(nn.BlockMover)
 	direct = direct && !s.opt.hostMoves
+	// A move the tier does not make takes each block with one view holding
+	// it: every other session's history comes home first and goes up to the
+	// target at the settle. A move it makes carries them card to card with
+	// the block instead (carryHist), so nothing of theirs reaches host
+	// memory.
+	if !direct {
+		n, bytes, verr := s.vacate(p.lo, p.hi)
+		mv.Homed, mv.HostBytes = mv.Homed+n, mv.HostBytes+bytes
+		if verr != nil {
+			return mv, verr
+		}
+	}
 	for i, li := range p.blocks {
 		if at, _ := nd.DeviceOf(li); at == nn.DeviceName(p.to) {
 			continue
@@ -660,6 +742,11 @@ func (p *PendingMove) Commit() (mv BlockMove, err error) {
 			path, copied, moved, err = s.moveBlockDirect(mover, li, p.to, &p.plans[i])
 		}
 		if errors.Is(err, nn.ErrNotDirect) {
+			n, bytes, verr := s.vacate(li, li+1)
+			mv.Homed, mv.HostBytes = mv.Homed+n, mv.HostBytes+bytes
+			if verr != nil {
+				return mv, verr
+			}
 			path = nn.CPU
 			moved, err = s.moveThroughMemory(nd, li, p.to)
 		}
@@ -672,6 +759,14 @@ func (p *PendingMove) Commit() (mv BlockMove, err error) {
 		if !moved {
 			mv.Declined = append(mv.Declined, li)
 			continue
+		}
+		if direct {
+			if err := s.carryHist(&mv, li, p.to, &p.plans[i]); err != nil {
+				if mover != nil {
+					mover.Unstage(p.lo, p.hi)
+				}
+				return mv, err
+			}
 		}
 		mv.Moved = append(mv.Moved, li)
 		mv.KVBytes += s.blockHistoryAt(li, s.pos)
@@ -718,6 +813,23 @@ func (s *Instance) headBack(to string) (bool, error) {
 		s.head, s.headReady, s.headHome = h, h, false
 	}
 	return took, err
+}
+
+// headBackAny is headBack with no device named: the projection a move to the
+// CPU took home (headHome) goes back wherever the tier has room for it, as
+// the attach places it. It is what a move over a SET of devices can do --
+// there is no one name to bring the projection to -- and a tier that refuses
+// it leaves it on the CPU, where the instance projects.
+func (s *Instance) headBackAny() bool {
+	if !s.headHome || s.head != nil || s.ld == nil {
+		return false
+	}
+	h := s.newHead()
+	if !s.ld.PrepHead(h) {
+		return false
+	}
+	s.head, s.headReady, s.headHome = h, h, false
+	return true
 }
 
 // MoveHead moves the output projection to the device named to, the CPU
@@ -808,6 +920,87 @@ func (s *Instance) moveBlockDirect(mover nn.BlockMover, li int, to string, plan 
 			"it runs on the host", li, to)
 	}
 	s.releasePlacedPage(s.ld, li)
+	return res.Path, res.Bytes, true, nil
+}
+
+// carryHist takes the history of every session the move was not made for to
+// the device block li now runs on, each through that session's own view of
+// the tier: the pages go card to card exactly as the moving session's did
+// (moveBlockDirect), the block's copy on the source staying until the last
+// of them has left it. The instance's placement is the move's, so a carried
+// session's history is where the instance places the block and it comes
+// back to nothing at the settle. A session the tier will not carry -- a
+// batch's rows, a device keeping the contiguous cache -- comes home instead
+// (homeHist) and goes up to the target at the settle, counted in mv.Homed.
+func (s *Instance) carryHist(mv *BlockMove, li int, to string, plan *nn.LayerPlan) error {
+	cur := s.Session
+	defer func() { s.Session = cur }()
+	if !cur.away {
+		s.hold(cur)
+	}
+	carry := func(o *Session) error {
+		if o == cur || o.ld == nil || o.parked || li >= len(o.held) || o.held[li].route != routeView {
+			return nil
+		}
+		s.Session = o
+		if mover, ok := o.ld.(nn.BlockMover); ok {
+			path, copied, moved, err := s.moveHistDirect(mover, li, to, plan)
+			switch {
+			case err != nil && !errors.Is(err, nn.ErrNotDirect):
+				return err
+			case err == nil && moved:
+				mv.Carried++
+				mv.Copied += copied
+				mv.Path = slowerPath(mv.Path, path)
+				return nil
+			}
+		}
+		n, err := s.homeHist(o, li)
+		if err != nil {
+			return err
+		}
+		o.away = true
+		mv.Homed++
+		mv.HostBytes += n
+		mv.Path = slowerPath(mv.Path, nn.CPU)
+		return nil
+	}
+	for _, o := range s.hist {
+		if err := carry(o); err != nil {
+			return err
+		}
+	}
+	if s.own != nil {
+		return carry(s.own)
+	}
+	return nil
+}
+
+// moveHistDirect is moveBlockDirect for a session the move was not made for:
+// the tier routes this session's copy of block li to the target and copies
+// its history there, and the instance's placement and its host pages are
+// left to the move itself. False with no error is the target refusing this
+// session's history, nn.ErrNotDirect a copy the tier will not make; both
+// leave the history where it was.
+func (s *Instance) moveHistDirect(mover nn.BlockMover, li int, to string, plan *nn.LayerPlan) (string, uint64, bool, error) {
+	if !s.migrateRec(li, false) {
+		return "", 0, false, fmt.Errorf("model: block %d's recurrent summary would not come home", li)
+	}
+	res, err := mover.MoveBlock(li, to, plan, nil, s.pos)
+	if errors.Is(err, nn.ErrNotStaged) {
+		var w nn.LayerWeights
+		if w, err = s.blockWeights(li); err != nil {
+			return "", 0, false, err
+		}
+		res, err = mover.MoveBlock(li, to, plan, &w, s.pos)
+	}
+	if err != nil || !res.Moved {
+		return "", 0, false, err
+	}
+	if !s.migrateRec(li, true) {
+		return "", 0, false, fmt.Errorf("model: block %d reached %s for a session sharing it, "+
+			"but that session's recurrent summary did not", li, to)
+	}
 	return res.Path, res.Bytes, true, nil
 }
 

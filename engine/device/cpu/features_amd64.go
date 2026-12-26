@@ -55,19 +55,12 @@ type Features struct {
 	// OSAVX and OSAVX512 are the operating system's half of the answer, read
 	// from XCR0: the OS saves the state across a context switch. Without it
 	// (noxsave, an old hypervisor) the CPUID bit is set and the first
-	// instruction raises #UD. Every accessor below requires both.
+	// instruction raises #UD. UsableAVX2 requires OSAVX, and OSAVX512 is
+	// what Unused states about a part no emitter here reaches.
 	OSAVX    bool
 	OSAVX512 bool
 	// DotProd is arm64's FEAT_DotProd: never set on an x86.
 	DotProd bool
-}
-
-// UsableAVX512 reports whether 512-bit vectors and the 32 ZMM registers can
-// actually be used here: the core four subsets and the OS saving their state.
-// BW is required because it carries the byte and word ops (VPMADDUBSW,
-// VPMADDWD) the quantized kernels need at ZMM width.
-func (f Features) UsableAVX512() bool {
-	return f.OSAVX512 && f.AVX512F && f.AVX512BW && f.AVX512VL && f.AVX512DQ
 }
 
 // UsableAVX2 is AVX2 plus the OS saving YMM state.

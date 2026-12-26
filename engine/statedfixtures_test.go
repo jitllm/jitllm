@@ -11,7 +11,7 @@ import (
 	"github.com/jitllm/jitllm/format/jlm"
 )
 
-// sideInputsSuffix names a towered fixture restated with per-layer inputs and
+// sideInputsSuffix names a inRun fixture restated with per-layer inputs and
 // an embedding norm (withSideInputs): Qwen3-VL's deepstack taps and Gemma 3n's
 // per-layer inputs in one side input, which front.json states as the taps'
 // zero rows joined to the per-layer rows, and an RMS norm over the token

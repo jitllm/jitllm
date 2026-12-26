@@ -221,8 +221,8 @@ func TestStateRotaryStatesThePairs(t *testing.T) {
 	} {
 		t.Run(r.name, func(t *testing.T) {
 			cfg := r.cfg
-			s := &jlm.Source{Config: &cfg, Tensors: slices.Clone(r.have)}
-			if err := StateRotary(&cfg, s); err != nil {
+			s := newSource(&jlm.Source{Config: &cfg, Tensors: slices.Clone(r.have)})
+			if err := StateRotary(&cfg, s.Source); err != nil {
 				t.Fatal(err)
 			}
 			if cfg.RopeLinear != 0 || cfg.YarnBetaFast != 0 || cfg.YarnBetaSlow != 0 || cfg.YarnFactor != 0 {
@@ -244,7 +244,7 @@ func TestStateRotaryStatesThePairs(t *testing.T) {
 				}
 			}
 			before := slices.Clone(s.Tensors[0].Data)
-			if err := StateRotary(&cfg, s); err != nil || string(before) != string(s.Tensors[0].Data) {
+			if err := StateRotary(&cfg, s.Source); err != nil || string(before) != string(s.Tensors[0].Data) {
 				t.Fatalf("stating again: %v, or the factors moved", err)
 			}
 		})
@@ -301,7 +301,7 @@ func TestRotaryCallsAreTheStatements(t *testing.T) {
 }
 
 // statedRopeFreqs is the per-pair rotary factors s states, rope_freqs.weight.
-func statedRopeFreqs(t testing.TB, s *jlm.Source) []float32 {
+func statedRopeFreqs(t testing.TB, s *source) []float32 {
 	t.Helper()
 	i := slices.IndexFunc(s.Tensors, func(tn jlm.Tensor) bool { return tn.Role == jlm.RoleRopeFreqs && tn.Block == jlm.DenseBlock })
 	if i < 0 {

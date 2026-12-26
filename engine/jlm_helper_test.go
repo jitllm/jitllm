@@ -214,6 +214,13 @@ func convertPair(path, mmproj string) (string, error) {
 		path, tag = src, "-"+strings.TrimPrefix(sf, "@")
 		opts = append(opts, convert.WithStatedSource(statedSuffixes()[sf]))
 	}
+	// A GGUF that states a LongRoPE its own file holds no factors of converts
+	// only with its publisher's config beside it (modelConfigs); without it
+	// the conversion is refused, which is a gate reading a refusal rather
+	// than the thing it means to hold.
+	if cfg, ok := modelConfigs()[filepath.Base(path)]; ok {
+		opts = append(opts, convert.WithModelConfig(testmodels.Path(cfg)))
+	}
 	dst := strings.TrimSuffix(path, filepath.Ext(path)) + tag + jlm.Ext
 	if mmproj != "" {
 		// A distinct destination: the merged container is not the text-only one
@@ -358,12 +365,16 @@ func ggufOptions(path string) []convert.Option {
 }
 
 // dirOptions are what a HuggingFace fixture converts with: its matrices in
-// Q8_0 when it is named with q8Suffix.
+// Q8_0 when it is named with q8Suffix, and the text half of a release
+// published with a tower no library file states a picture side for -- which
+// convert refuses by name otherwise, rather than writing a text-only
+// container and calling it the model.
 func dirOptions(q8 bool) []convert.Option {
+	opts := []convert.Option{convert.WithTextOnly()}
 	if q8 {
-		return []convert.Option{convert.WithQ8()}
+		opts = append(opts, convert.WithQ8())
 	}
-	return nil
+	return opts
 }
 
 // convertedFrom is the fixture m's container was converted from, read back

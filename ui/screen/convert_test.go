@@ -15,7 +15,7 @@ func convertRows(dir string) (fresh, done, old, tower catalog.Entry) {
 	mk := func(name string, v uint32, tw bool) catalog.Entry {
 		p := filepath.Join(dir, name)
 		return catalog.Entry{Path: p, Name: name, Kind: catalog.KindGGUF,
-			Target: strings.TrimSuffix(p, ".gguf") + ".jlm", TargetVersion: v, Tower: tw}
+			Target: strings.TrimSuffix(p, ".gguf") + ".jlm", TargetVersion: v, Statement: tw}
 	}
 	return mk("fresh.gguf", 0, false), mk("done.gguf", catalog.CurrentVersion, false),
 		mk("old.gguf", 17, false), mk("mmproj-x.gguf", 0, true)

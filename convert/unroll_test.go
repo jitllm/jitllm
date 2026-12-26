@@ -13,16 +13,16 @@ import (
 // page, and refuses a statement that leaves a layer unrun, names a layer the
 // source lacks or a per-layer list of the wrong length.
 func TestUnrollStatesALoop(t *testing.T) {
-	src := func() *jlm.Source {
+	src := func() *source {
 		c := &jlm.Config{NLayer: 4, LayerKinds: []jlm.LayerKind{0, 1, 0, 1}, ActLayers: []uint8{0, 1, 2, 3}}
-		s := &jlm.Source{Config: c}
+		s := newSource(&jlm.Source{Config: c})
 		for b := int32(-1); b < 4; b++ {
 			s.Tensors = append(s.Tensors, jlm.Tensor{Block: b})
 		}
 		return s
 	}
 	s := src()
-	if err := UnrollSource(s, []int{0, 1, 2, 1, 2, 3}); err != nil {
+	if err := UnrollSource(s.Source, []int{0, 1, 2, 1, 2, 3}); err != nil {
 		t.Fatal(err)
 	}
 	c := s.Config
@@ -41,7 +41,7 @@ func TestUnrollStatesALoop(t *testing.T) {
 	// A loop whose first pass runs its layers out of order: the pages follow
 	// the blocks' first reads, and the tensors follow their pages.
 	s = src()
-	if err := UnrollSource(s, []int{0, 2, 1, 2, 1, 3}); err != nil {
+	if err := UnrollSource(s.Source, []int{0, 2, 1, 2, 1, 3}); err != nil {
 		t.Fatal(err)
 	}
 	blocks = blocks[:0]
@@ -77,7 +77,7 @@ func TestUnrollStatesALoop(t *testing.T) {
 		if bad.edit != nil {
 			bad.edit(s.Config)
 		}
-		err := UnrollSource(s, bad.order)
+		err := UnrollSource(s.Source, bad.order)
 		if err == nil || !strings.Contains(err.Error(), bad.why) {
 			t.Errorf("%v: %v, want a refusal naming %q", bad.order, err, bad.why)
 		}
@@ -86,7 +86,7 @@ func TestUnrollStatesALoop(t *testing.T) {
 	// sliding as they do, and a leading dense block stays the only dense one.
 	s = src()
 	s.Config.SWAWindow, s.Config.SWAPeriod, s.Config.NExpert, s.Config.NDenseLead = 8, 2, 4, 1
-	if err := UnrollSource(s, []int{0, 1, 2, 3, 2, 3}); err != nil {
+	if err := UnrollSource(s.Source, []int{0, 1, 2, 3, 2, 3}); err != nil {
 		t.Errorf("a loop keeping the period's answer: %v", err)
 	}
 	if v, err := exprInts("unroll", nil); v != nil || err != nil {

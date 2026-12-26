@@ -2,7 +2,7 @@
 
 package engine
 
-// faultsInjected says the build injects device faults (tier/fault.go), so a
+// faultsInjected says the build injects device faults (engine/device/gpu/fault.go), so a
 // test instance may be demoted to the CPU device on purpose.
 const faultsInjected = true
 

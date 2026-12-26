@@ -2,7 +2,9 @@ package composer
 
 import (
 	"fmt"
+	"slices"
 	"strings"
+	"sync/atomic"
 
 	"github.com/jitllm/jitllm/composer/ir"
 )
@@ -30,6 +32,9 @@ type Kernel struct {
 	// changed it.
 	Kind   PrimKind
 	Passes []string
+	// spread is set by a workgroup split that narrowed the kernel's workgroups
+	// (Split.Spread) until Split.Apply names it in Passes.
+	spread bool
 	// Positions and Heads are facts the primitive carried, Part the kind of
 	// the model's part the kernel belongs to.
 	// Least is the primitive's Facts.Least.
@@ -171,6 +176,11 @@ type Kernel struct {
 	Lines []AheadLine
 	// vwords, while a register binding runs, keeps its VectorWords.
 	vwords *vectorMemo
+	// serial and fanned are set at the start of each pass (Profile.counted):
+	// whether the pass walks its kernels one at a time, and the count the
+	// passes that walked them side by side add to (eachKernelPar).
+	serial bool
+	fanned *atomic.Int64
 }
 
 // Arg is the call's argument word at byte offset Field: the address of
@@ -473,7 +483,9 @@ const (
 	// OpTileLoad is the collective tile Tile of workgroup buffer Buf at
 	// element offset A, row stride B, column-major where Imm's bit 0 is set
 	// and over a view stated aligned (ir.TileLoadAligned) where bit 1 is, to
-	// eight components (ir.TileLoadAligned8) where bit 2 is as well; At
+	// eight components (ir.TileLoadAligned8) where bit 2 is as well, and where
+	// bit 3 is, one a lowering may read with a collective matrix load
+	// (ir.TileLoadCollective); At
 	// is 1 + the loop whose trip it reads in. OpTileSplat is a tile every element
 	// of which is A; OpTileMMA is A times B plus C, over tiles. A tile is
 	// read only by a tile op, a tile store or a tile fold.
@@ -600,6 +612,9 @@ type Store struct {
 }
 
 func (n *Kernel) add(nd Node) int {
+	if len(n.Nodes) == cap(n.Nodes) {
+		n.Nodes = slices.Grow(n.Nodes, max(len(n.Nodes), 16))
+	}
 	n.Nodes = append(n.Nodes, nd)
 	return len(n.Nodes) - 1
 }

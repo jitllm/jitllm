@@ -23,7 +23,7 @@ import (
 // and a cache row carrying an index key are the others. A non-causal set is
 // keyed by its blocks' attention geometry whatever the model's: its rows'
 // offsets, its transient pair and its rotary table are built for one
-// (initScratch, towerStep).
+// (initScratch, runStep).
 //
 // The set in use is swapped in place (useGeom): every path below reads g.bs and
 // g.bbs as it always did. The home set is the blocks' at the model's own
@@ -35,7 +35,7 @@ import (
 // zero for a block at the model's; nffn is a feed-forward width of its own.
 // A non-causal block's key carries its geometry always: nh and embd its query
 // heads and residual width, nrot its rotary table's width. segment is the
-// stated segment whose call the block runs in (nn.LayerPlan.Segment), 0 for
+// stated segment whose call the block runs in (nn.LayerPlan.Run), 0 for
 // a block of the model's own block space: two calls size their sets
 // independently, so each holds one whatever geometry the other attends at.
 type geoKey struct {
@@ -63,7 +63,7 @@ const (
 	geoIndexKey
 	// geoNCHead is, beside geoNonCausal, a decision head's own non-causal
 	// set (nn.LayerPlan.HeadSet): it resizes with the trunk it reads out
-	// (visrows.go), which is the non-causal set of the same call.
+	// (noncausalrows.go), which is the non-causal set of the same call.
 	geoNCHead
 	// geoNCTrunk is, beside geoNonCausal, the trunk a decision head reads out
 	// (nn.LayerPlan.HeadSet after nn.LayerPlan.Trunk): one call runs the two,
@@ -77,7 +77,7 @@ const (
 // text model's, a call over them is one whole run, and the two never share a
 // submission -- so where the hybrid rule takes a union of two block kinds over
 // one residual, such a call takes a set of its own. A stated segment's blocks
-// take one per segment (nn.LayerPlan.Segment), since two calls size
+// take one per segment (nn.LayerPlan.Run), since two calls size
 // independently.
 func geoOf(p *nn.LayerPlan) geoKey {
 	if p.HomeGeom() {
@@ -85,7 +85,7 @@ func geoOf(p *nn.LayerPlan) geoKey {
 	}
 	if p.NonCausal {
 		k := geoKey{flags: geoNonCausal, nh: int32(p.NHead), nkv: int32(p.NKVHead), hd: int32(p.HeadDim),
-			nrot: int32(p.RopeW()), embd: int32(p.NEmbd), segment: p.Segment}
+			nrot: int32(p.RopeW()), embd: int32(p.NEmbd), segment: p.Run}
 		switch {
 		case p.HeadSet:
 			k.flags |= geoNCHead

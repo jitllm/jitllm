@@ -303,7 +303,8 @@ type CreateSessionRequest struct {
 	// Keep this session's prompt prefixes in the server's prompt store
 	// (`jitllmd serve -kv-cache DIR`), so a prompt that starts as an earlier one
 	// resumes from its cached keys and values. Refused when the server has no
-	// store. Such a session prefills alone, not as a row of a batched step.
+	// store. Such a session restores its stored prefix and runs the rest of the
+	// prompt as a row of a batched step, as one with no store does.
 	PromptCache bool `protobuf:"varint,9,opt,name=prompt_cache,json=promptCache,proto3" json:"prompt_cache,omitempty"`
 	// Names what the prompt store may share between sessions. Needs
 	// prompt_cache.

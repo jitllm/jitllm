@@ -125,7 +125,7 @@ type layer struct {
 	// plan is its first block's, and Qwen2.5-VL's blocks alternate.
 	windowed bool
 	// picPool is the device's transient pair as the pool a composed
-	// non-causal block reads it through (towerStep).
+	// non-causal block reads it through (runStep).
 	picPool kvLayerPool
 	// swa says the block attends at the sliding layers' geometry, so it runs
 	// in that geometry's scratch set (geomsets.go).
@@ -162,6 +162,14 @@ type layer struct {
 // ExpertRank and resumes after the upload, and such a block cannot be captured
 // into a graph (a recording has nowhere to put a readback).
 type streamBank struct {
+	// scan says the call in progress is a prompt chunk sweeping the block's
+	// experts: the pages it brings in are first to go and the ones it finds
+	// are not made recent, so a prompt does not push out what decode uses.
+	scan bool
+	// heatSum is the sum of the block's counts of its experts (heat) as its
+	// last sweep read them, and sweepOrder the experts that sweep missed.
+	heatSum    uint64
+	sweepOrder []uint32
 	// sh is the per-expert sheet size of each plane, in bytes, for gate, up and
 	// down in that order: [matrix][qs, d, sc].
 	sh [3][3]int
@@ -184,8 +192,12 @@ type streamBank struct {
 	// reads is the card's readers a group other than the first is read on
 	// (streamReaders), nil without pre.
 	reads chan streamJob
-	// rd and grp are fill's reads in flight and its groups, kept so a token
-	// allocates neither; items and want are its work list and the experts
+	// rd and grp are fill's reads in flight and its groups, sized at placement
+	// for the widest run count (streamRuns) so a token allocates neither: how
+	// many groups a fill runs in is the stream tuner's rung bounded by the
+	// token's miss count, and the tuner climbs its ladder while it measures,
+	// so sizing them to the count in hand regrows them inside the token the
+	// tuner first widens. items and want are its work list and the experts
 	// it reads.
 	rd    []streamRead
 	grp   [][2]int
@@ -219,6 +231,15 @@ type streamBank struct {
 	// owned counts the tokens st.own has counted, for its halving.
 	owned uint64
 	hit   []bool
+	// admit has lookup take a page for a missed expert only where a slot is
+	// free or the expert has been selected before (heat); the rest of the
+	// step's misses are left for the host (admits).
+	// filled is the pages the step's fill brought in, for its counts.
+	admit  bool
+	filled int
+	// missEst is the fraction of this block's recent decode steps whose
+	// selection missed the space (noteMiss), 0 for a block not yet stepped.
+	missEst float32
 	// dmap is the block's table on the card (cardhits.go) as cardStage
 	// last wrote it, and dsync says it is the space's map still.
 	dmap  []uint32
@@ -327,7 +348,7 @@ func (st *streamBank) fill(g *devTier, s backend.Session, l *layer, nExpert int)
 	}()
 	if st.pre != nil {
 		if cap(st.rd) < len(grp) {
-			st.rd = make([]streamRead, len(grp))
+			st.rd = make([]streamRead, max(g.streamRuns(), len(grp)))
 		}
 		st.rd = st.rd[:len(grp)]
 		for gi := 1; gi < len(grp); gi++ {
@@ -399,6 +420,14 @@ func (st *streamBank) join(sp *expSpace, nExpert int) {
 	st.sp, st.pages, st.dsync = sp, slotList{-1, -1}, false
 	at, _ := slices.BinarySearchFunc(sp.members, st.li, func(b *streamBank, li int) int { return b.li - li })
 	sp.members = slices.Insert(sp.members, at, st)
+	// The fill's groups at the most the tuner tries, so a fill with more
+	// items than any before it does not allocate in a warm token.
+	if cap(st.grp) < streamGroupsTop {
+		st.grp = make([][2]int, 0, streamGroupsTop)
+	}
+	if len(st.rd) < streamGroupsTop {
+		st.rd = make([]streamRead, streamGroupsTop)
+	}
 	st.slotOf = make([]int32, nExpert)
 	for i := range st.slotOf {
 		st.slotOf[i] = -1
@@ -425,25 +454,110 @@ func (st *streamBank) cached() bool { return st.sp != nil }
 func (st *streamBank) lookup(g *devTier) {
 	sp := st.sp
 	st.calls++
-	for _, e := range st.sel {
-		if s := st.slotOf[e]; s >= 0 {
-			sp.touch(st, s)
-		}
+	sp.serial++
+	if st.scan {
+		g.ScanLookups++
+		g.ScanPages += len(st.sel)
 	}
 	for _, e := range st.sel {
+		if s := st.slotOf[e]; s >= 0 {
+			if st.scan {
+				sp.hold[s] = sp.serial
+			} else {
+				sp.touch(st, s)
+			}
+		}
+	}
+	sel := st.sel
+	if st.scan {
+		// The hottest of the prompt's experts first: the ones a later miss
+		// takes first are the last this sweep brought in.
+		st.heatSum = 0
+		if len(st.heat) == st.nExpert {
+			for _, h := range st.heat {
+				st.heatSum += uint64(h)
+			}
+		}
+		st.seen = growU32(st.seen, st.nExpert)
+		st.mark++
+		if st.mark == 0 {
+			clear(st.seen)
+			st.mark = 1
+		}
+		st.sweepOrder = st.sweepOrder[:0]
+		for _, e := range st.sel {
+			switch {
+			case st.slotOf[e] >= 0:
+				g.StreamCacheHits++
+			case st.seen[e] != st.mark:
+				st.seen[e] = st.mark
+				st.sweepOrder = append(st.sweepOrder, e)
+			}
+		}
+		if st.heatSum > 0 {
+			slices.SortStableFunc(st.sweepOrder, func(a, b uint32) int { return cmp.Compare(st.heat[b], st.heat[a]) })
+		}
+		sel = st.sweepOrder
+	}
+	for _, e := range sel {
 		if st.slotOf[e] >= 0 {
-			g.StreamCacheHits++
+			if !st.scan {
+				g.StreamCacheHits++
+			}
 			continue
 		}
 		// There always is a victim: the space holds more slots than a call
 		// selects distinct experts (pagedRows).
 		v := sp.victim(st)
+		if st.admit && !st.scan && !st.admits(v, e) {
+			continue
+		}
 		if o := sp.take(v, st, e); o != nil && o != st {
 			g.CrossBlockEvictions++
 		}
 		st.items = append(st.items, streamItem{e: e, slot: int(v)})
 		g.StreamCacheMisses++
 	}
+}
+
+// cardBlockMissMost is what noteMiss's estimate may reach before the card is
+// not trusted to run a block alone (streamBank.calm). A step on the card that
+// misses runs again from the block that missed to the model's end, 0.65 ms a
+// block on a V100 over Qwen4-35B-A3B and tens of blocks for a miss in the
+// first, where what a step that hits saves is the read a streamed block waits
+// on, about a quarter of that a block. The estimate settles at 2% for a block
+// missing one step in seven, which is where the gates put it: a space
+// holding every expert (TestStreamedHitsRunOnTheCard) runs whole on the card,
+// and Qwen4-35B-A3B at one in three misses runs none, where it re-ran 227
+// blocks over 21 resumes in 64 tokens.
+const cardBlockMissMost = 0.02
+
+// noteMiss counts one decode step of the block: whether its selection missed
+// the space. A prompt's chunks do not count: they sweep the experts, and say
+// nothing of what a token will find.
+// A miss weighs a sixteenth and a hit a half, so a block that missed while
+// the space was filling is trusted again after two steps that hit, and one
+// that misses a step in seven or more steadily never is.
+func (st *streamBank) noteMiss(missed bool) {
+	if missed {
+		st.missEst += (1 - st.missEst) / 16
+	} else {
+		st.missEst /= 2
+	}
+}
+
+// calm says the block's steps have rarely missed: the card may run it alone.
+func (st *streamBank) calm() bool { return st.missEst < cardBlockMissMost }
+
+// admits says expert e of st is worth the page in slot v: the slot is free,
+// or e has been selected twice in the block's count, this step's among them,
+// so a page one step selects is run where it is and not paid for twice.
+func (st *streamBank) admits(v int32, e uint32) bool {
+	o := st.sp.owner[v]
+	if o.st == nil || len(st.heat) != st.nExpert || int(o.e) >= len(o.st.heat) {
+		return true
+	}
+	return st.heat[e] >= 2
 }
 
 // count adds this token's selection, which the card routed, to uses -- the
@@ -543,12 +657,19 @@ type streamJob struct {
 func (g *devTier) streamReaders() chan streamJob {
 	g.readsOnce.Do(func() {
 		g.reads, g.readsQuit = make(chan streamJob), make(chan struct{})
-		for range max(streamGroupsTop, g.StreamGroups) - 1 {
+		for range g.streamRuns() - 1 {
 			go streamReader(g.reads, g.readsQuit)
 		}
 	})
 	return g.reads
 }
+
+// streamRuns is the most groups a fill can run in: the group ladder's widest
+// rung, or Config.StreamGroups where it is stated. groups never returns more
+// than this, since it takes no more than the tuner's count and each group
+// holds at least one item, so it is what a bank's group and read slices are
+// sized to once (streamBank.rd, grp) and how many readers the card starts.
+func (g *devTier) streamRuns() int { return max(streamGroupsTop, g.StreamGroups) }
 
 func streamReader(reads chan streamJob, quit chan struct{}) {
 	for {
@@ -1044,7 +1165,7 @@ func (g *devTier) permBytes(p *nn.LayerPlan, w *nn.LayerWeights) uint64 {
 	if p.NonCausal {
 		// One pair for every non-causal block of a set, charged once
 		// (transientkv.go).
-		if v := g.visOf(geoOf(p)); v.tkv != nil && v.tkv.bytes >= uint64(cache+vcache) {
+		if v := g.rowSetOf(geoOf(p)); v.tkv != nil && v.tkv.bytes >= uint64(cache+vcache) {
 			return n
 		}
 		return n + uint64(cache+vcache)
@@ -1384,7 +1505,7 @@ type blockScratch struct {
 	sstride      int // the score row stride; padded at rows > 1
 	// arows is how many query rows one pass of the attention kernels takes:
 	// rows, except for a vision block whose score planes would be too large,
-	// which runs its attention in query chunks (visionattn.go). qc and xc are a
+	// which runs its attention in query chunks (noncausalattn.go). qc and xc are a
 	// chunk's queries and output, gathered from and scattered to q and xb at
 	// qoffs[c], by qGather and xScatter.
 	arows  int
@@ -1434,7 +1555,7 @@ type blockScratch struct {
 	// codes a call runs (nn.FormDevice).
 	calls, headCalls, formCalls backend.Buf
 	// pics is a non-causal scratch's rows' descriptors (composer.RowWords
-	// each) where the composer serves its blocks (towerStep), and picsW
+	// each) where the composer serves its blocks (runStep), and picsW
 	// the same rows each attending its window of the call; picStage and
 	// picStageW are their bytes as a call stages them.
 	pics, picsW         backend.Buf
@@ -1515,6 +1636,16 @@ func (g *devTier) prepLayerFor(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerW
 // card with room still gets the block and only when no device has room does
 // anybody swap.
 func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeights, mayPage bool) (placed bool) {
+	// Last to run: what a refusal for room leaves behind is counted once the
+	// attempt's own releases have given back what it built.
+	noRoom := false
+	defer func() {
+		if noRoom {
+			g.mu.Lock()
+			g.rememberNoRoom()
+			g.mu.Unlock()
+		}
+	}()
 	g.knowLinks()
 	fr, pin, ferr := g.offerFrames(li, p, w)
 	if ferr != nil {
@@ -1695,20 +1826,20 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 	// from its MaxSeq, so building first would size them for the whole context.
 	g.initKVCap(p)
 	// A non-causal set is built for the rows of the pictures it runs, not for
-	// the tower's largest grid (visrows.go): the first block sets where it
+	// the tower's largest grid (noncausalrows.go): the first block sets where it
 	// starts, ReserveRows moves it.
 	if p.NonCausal {
 		g.vs().max = max(g.vs().max, p.MaxSeq)
 		if g.vs().cap == 0 {
-			g.vs().cap = visRowsFor(min(p.MaxSeq, visStart), p.MaxSeq)
+			g.vs().cap = setRowsFor(min(p.MaxSeq, setStartRows), p.MaxSeq)
 			g.vs().first = g.vs().cap
 		}
 	}
 	if g.bs == nil && p.NonCausal {
 		// A non-causal call is one whole run, so its set's scratch is built
-		// for the run's rows -- the rows the set is built for (visCap), which
+		// for the run's rows -- the rows the set is built for (runRowCap), which
 		// capped hands the plan as its MaxSeq: there is no decode width.
-		if !g.buildTowerScratch(sp) {
+		if !g.buildRunScratch(sp) {
 			return false
 		}
 	} else if g.bs == nil {
@@ -1721,7 +1852,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 		// it carries the convolution's descriptors, whichever came first, and
 		// every block runs its own composed part inside it.
 		want.MaxSeq, want.Recurrent = g.vs().max, sp.Recurrent
-		if !g.towerAt(&want, g.vs().cap) {
+		if !g.runAt(&want, g.vs().cap) {
 			return false
 		}
 	} else if want := g.bs.p; !p.NonCausal && planUnion(&want, sp) {
@@ -1921,6 +2052,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 				if g.DeclineWhy == "" {
 					g.DeclineWhy = why
 				}
+				noRoom = !g.stream[li]
 			}
 			return false
 		}
@@ -1952,6 +2084,24 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 		return false
 	}
 	defer g.unclaim(before)
+	// A budget is a number: the card may have less than it, because another
+	// tenant holds the rest or the budget was asked above what the card is.
+	// A block the driver says has no room is declined here, before a byte of
+	// it is copied, and not by the allocation that runs out half way through.
+	if !g.stream[li] {
+		if free, total, err := g.dev.Mem(); err == nil && total > 0 && !unified(g.dev) && free < need {
+			g.fail(fmt.Sprintf("block %d needs %d bytes and the card reports %d free of %d: the budget "+
+				"(%d, %d of it used) is above what the card has; it is placed resident and does not fit, "+
+				"so it runs on the host (a placement that streams it -- model.Place.Stream, "+
+				"-placement N=DEV~ -- swaps it through the device instead)", li, need, free, total, g.limit, g.used))
+			if mayPage {
+				g.Declined++
+				g.noteCause(nn.FailRoom)
+			}
+			noRoom = mayPage
+			return false
+		}
+	}
 	// The staging is sized after the block is admitted, from what is left
 	// (need is what the block still has to spend). If that is not enough it is
 	// not allocated and the covered tensors are packed on the host. It is
@@ -2028,9 +2178,11 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 				}
 				l.stream = &streamBank{sel: make([]uint32, slots), fr: sfr, host: sfr != fr,
 					ensure: w.Ensure, sel2: w.EnsureExperts,
-					pre: w.PrefetchExperts, spec: w.SpeculateExperts, w: *w, li: li}
+					pre: w.PrefetchExperts, spec: w.SpeculateExperts, w: *w, li: li,
+					grp: make([][2]int, 0, g.streamRuns())}
 				if w.PrefetchExperts != nil {
 					l.stream.reads = g.streamReaders()
+					l.stream.rd = make([]streamRead, g.streamRuns())
 				}
 				l.stream.nExpert = bank
 				g.StreamBlocks++
@@ -2371,9 +2523,9 @@ func (g *devTier) initScratch(p *nn.LayerPlan, rows int) (out *blockScratch) {
 	cp := g.capped(p)
 	p = &cp
 	// A picture's rows go in query chunks where its blocks' planes do not fit
-	// one (visionChunk), so the scratch is rounded up to whole chunks.
+	// one (planeChunk), so the scratch is rounded up to whole chunks.
 	if p.NonCausal && rows > 1 {
-		_, rows = visionChunk(rows, p.NHead, scoreStride(p, rows), g.tiles.qtile, g.tiles.atile, g.planeBudget())
+		_, rows = planeChunk(rows, p.NHead, scoreStride(p, rows), g.tiles.qtile, g.tiles.atile, g.planeBudget())
 	}
 	bs := &blockScratch{p: cp, rows: rows, qtile: 1, ktile: 1, atile: 1}
 	// A build that fails part-way frees what it allocated: on a full card --
@@ -2384,7 +2536,7 @@ func (g *devTier) initScratch(p *nn.LayerPlan, rows int) (out *blockScratch) {
 		}
 	}()
 	// What the build allocated, by the device's own count: a tower's set is
-	// resized from it (visrows.go).
+	// resized from it (noncausalrows.go).
 	defer func(a0 int64) {
 		if out != nil {
 			out.bytes = g.allocated() - a0
@@ -2421,11 +2573,11 @@ func (g *devTier) initScratch(p *nn.LayerPlan, rows int) (out *blockScratch) {
 	// Every stream, stream-major (altup.go); one stream elsewhere.
 	al(&bs.x, rows*p.ResidW()*4)
 	al(&bs.h, rows*p.ResidW()*4)
-	// The score row a picture's chunks are sized by (visionChunk).
+	// The score row a picture's chunks are sized by (planeChunk).
 	bs.sstride = scoreStride(p, rows)
 	bs.arows = rows
 	if p.NonCausal {
-		bs.arows, _ = visionChunk(rows, p.NHead, bs.sstride, bs.qtile, bs.atile, g.planeBudget())
+		bs.arows, _ = planeChunk(rows, p.NHead, bs.sstride, bs.qtile, bs.atile, g.planeBudget())
 	}
 	al(&bs.cs, rows*p.RopeW()*4)
 	for i := 1; i < min(len(p.RopeTabs), nn.MaxRopeTables); i++ {
@@ -2486,7 +2638,7 @@ func (g *devTier) initScratch(p *nn.LayerPlan, rows int) (out *blockScratch) {
 		return nil
 	}
 	// Each row's offset into a picture's query rows, which the tower's
-	// forms read (towerserve.go).
+	// forms read (runserve.go).
 	qdim := p.NHead * p.HeadDim
 	roff := make([]byte, 0, rows*4)
 	for r := range rows {
@@ -2978,13 +3130,13 @@ func (g *devTier) layersFor(sid uint64, lo, hi, pos, n int, x []float32, cs nn.R
 // caller to fill x, and a surviving promise would be gathered into a later
 // token's x.
 func (g *devTier) layersCall(sid uint64, lo, hi, pos, n int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
-	// Fault injection, present only in a `jitllmfault` build; see tier/fault.go.
+	// Fault injection, present only in a `jitllmfault` build; see engine/device/gpu/fault.go.
 	// In a release build injectedFail is `return false` and inlines away.
 	if g.injectedFail() {
 		return false
 	}
 	// A tower's range runs in lane0, whose tower set is the device's own
-	// (visrows.go): a call holding a clone borrows lane0 for it.
+	// (noncausalrows.go): a call holding a clone borrows lane0 for it.
 	g.mu.Lock()
 	if l := g.layers[lo]; lo < hi && l != nil && l.nonCausal && g.lane != g.lane0 {
 		v0 := g.borrowLane0()
@@ -3429,6 +3581,10 @@ type graphKey struct {
 	// (Config.Persist); persistDeps that they are ordered by dependency
 	// counters (Config.PersistDeps) rather than grid barriers.
 	persist, persistDeps bool
+	// keep is the session's keep slots' allocation a step keeping its rows
+	// binds (recKeep.gen), 0 for a step that keeps none: its linear blocks
+	// run their keep forms, which store to those slots.
+	keep uint32
 	// sid is the session the recording was made for: it bakes that session's
 	// page descriptors and recurrent seats, so another session never replays
 	// it. Keying on it, rather than dropping every recording when the current
@@ -4018,7 +4174,7 @@ func (g *devTier) prologue(a *submitArgs, sid uint64, bs *blockScratch, lo, hi, 
 	}
 	key := graphKey{lo: lo, hi: hi, scoreN: nCap, rows: R, head: head != nil, argmax: argmax, sampleK: sampleK, rowDraw: rowDraw, rowForms: rowForms, pick: pick,
 		rag: ragN, ragRuns: ragRuns, recParity: par, keys: keys, ragHead: ragHead, hnorm: hVecsID,
-		persist: persistOn, persistDeps: persistOn && g.PersistDeps, sid: sid,
+		persist: persistOn, persistDeps: persistOn && g.PersistDeps, sid: sid, keep: g.keepKey(rag),
 		headSrv: headSrv, tableSrv: tableSrv, gridSrv: gridSrv, sampleSrv: sampleSrv, embedSrv: embedSrv, pickHeadSrv: pickHeadSrv, pickSrv: pickSrv}
 	onCard := rag == nil && R == 1 && g.cardRange(lo, hi, bs)
 	if onCard {
@@ -4038,6 +4194,10 @@ func (g *devTier) prologue(a *submitArgs, sid uint64, bs *blockScratch, lo, hi, 
 			older.scoreN, older.keys = key.scoreN, key.keys
 			if k.space != 0 && key.space != 0 {
 				older.space = key.space
+			}
+			if older.keep != 0 && key.keep != 0 {
+				// The slots grew: the older recording binds freed ones.
+				older.keep = key.keep
 			}
 			if older != key {
 				continue // a different placement, still live
@@ -4650,7 +4810,7 @@ func (g *devTier) layersSession(s backend.Session) {
 		defer func() { g.TSubLaunch += time.Since(tl) }()
 		rec, ok := g.recorderOf(s)
 		if !ok {
-			g.graphOff = true
+			g.graphOff = true // the backend's capability, not a failure: devSess.graphOff
 		}
 		// No recording when the key would not hold still or a replay cannot be
 		// right:
@@ -4668,7 +4828,6 @@ func (g *devTier) layersSession(s backend.Session) {
 		// - History streamed from host memory: its uploads and waits are per call.
 		// - A failure injected at a block (jitllmfault): it lands between
 		//   blocks only when they are issued one by one.
-		// - A step keeping its rows: its keep slots are its session's.
 		// A chain is recorded where each of its segments would be.
 		if !g.recordable(segs, streamed) {
 			te := time.Now()
@@ -4707,10 +4866,14 @@ func (g *devTier) layersSession(s backend.Session) {
 				// once will fail again. A recording that came back around a
 				// failed launch is complete as far as the driver knows and
 				// wrong as far as jitllm does, so it is retired unused.
-				g.graphOff, err, g.Steps.Served = true, nil, parts
+				why := "a capture's launch failed"
 				if e != nil {
-					g.fail("graphs disabled: " + e.Error())
+					why = "a capture failed: " + e.Error()
+				} else if err != nil {
+					why = "a capture's launch failed: " + err.Error()
 				}
+				g.disableGraphs(why)
+				err, g.Steps.Served = nil, parts
 				if r != nil {
 					g.stale = append(g.stale, r)
 				}
@@ -4724,15 +4887,25 @@ func (g *devTier) layersSession(s backend.Session) {
 			cur = r
 			g.Captures++
 		}
-		if e := rec.Replay(cur); e != nil {
-			g.graphOff = true
-			g.fail("graphs disabled: " + e.Error())
+		e := g.replayFault()
+		if e == nil {
+			e = rec.Replay(cur)
+		}
+		if e != nil {
+			g.disableGraphs("a replay failed: " + e.Error())
 			g.stale = append(g.stale, cur)
 			g.forgetRecording(segs)
 			emit()
 		} else {
 			g.Replays++
 			parts := g.replayed(segs)
+			for i := range segs {
+				if segs[i].key.keep != 0 {
+					// emit records the rows kept; a replay skips it.
+					g.kept.ran = len(segs[i].rag.pos)
+					g.KeptReplays++
+				}
+			}
 			if have {
 				for i := range segs {
 					g.replayRecurrent(sid, segs[i].lo, segs[i].hi)
@@ -4912,7 +5085,7 @@ func (g *devTier) layersSession(s backend.Session) {
 	a := &segs[len(segs)-1]
 	bs, hb, head, p, rag, R, nrow, x, key := a.bs, a.hb, a.head, a.p, a.rag, a.R, a.nrow, a.x, a.key
 	fold, argmax, sampleK, pick, ragHead, allRows, hVecs := a.fold, a.argmax, a.sampleK, a.pick, a.ragHead, a.allRows, a.hVecs
-	sampleSrv, embedSrv := a.sampleSrv, a.embedSrv
+	sampleSrv := a.sampleSrv
 	// A call whose last block is a first half reads the cut back, not x.
 	cutW := 0
 	if l := g.layers[a.hi-1]; a.hi > a.lo && l != nil {
@@ -4997,12 +5170,36 @@ func (g *devTier) layersSession(s backend.Session) {
 	default:
 		err = s.Read(bs.x, bs.hraw[:nrow*p.NEmbd*4])
 	}
-	// Input rows gathered here wrote the per-layer inputs on this device
-	// alone; blocks after the call's, on another device, upload them from
-	// the session's own (pleRows), as from a gather of its own (readPLE).
-	if w := nrow * p.SideW; err == nil && embedSrv && head == nil && a.gbs.embWritesSide() && w > 0 && len(g.pleHost) >= w {
-		err = s.Read(bs.pleIn, f32b(g.pleHost[:w]))
+	// A submission that takes the head is the last of its token; any other
+	// may be followed by blocks elsewhere, which read the side inputs it
+	// gathered from the host.
+	if err == nil && head == nil {
+		err = g.readSideInputs(s, segs)
 	}
+}
+
+// readSideInputs reads the per-layer inputs this submission's gather wrote
+// on the device back into the session's own, from where blocks after it on
+// another device -- another card, or the CPU device -- upload them
+// (pleRows), as from a gather of their own (readPLE). The gather is
+// whichever segment took the promise, which on a chained submission is not
+// the last one: a set other than the first run's gathers them in a segment
+// of its own, which leads (chain.go). Reading the call's own segment left
+// the host holding whatever it held before, and every block past the chain
+// ran on that.
+func (g *devTier) readSideInputs(s backend.Session, segs []submitArgs) error {
+	for i := range segs {
+		a := &segs[i]
+		if !a.embedSrv || a.bs.pleIn == nil || !a.gbs.embWritesSide() {
+			continue
+		}
+		if w := a.nrow * a.p.SideW; w > 0 && len(g.pleHost) >= w {
+			g.SideInputReads++
+			return s.Read(a.bs.pleIn, f32b(g.pleHost[:w]))
+		}
+		return nil
+	}
+	return nil
 }
 
 // recorderOf is s as a backend.Recorder, asserted once per session object:
@@ -5218,6 +5415,11 @@ func (g *devTier) releaseBlock(li int, keep bool) {
 	}
 	g.closeRowTable(l)
 	delete(g.layers, li)
+	// A pin is a statement about the block (Pin): never a victim. The block
+	// it named has gone, and a placement only ever SETS one
+	// (Instance.finishPlacement), so a pin left here pins whatever block the
+	// next placement puts at this index, whether or not its plan asked.
+	delete(g.pinned, li)
 	g.layerGen++
 	g.placeGen.Add(1)
 }
@@ -5278,6 +5480,19 @@ func (g *devTier) afterRelease() {
 	g.dropIfEmpty()
 	g.forgetRefusals()
 	g.freeStale()
+	// A block's width goes with the block: the slot width is the widest the
+	// device HOLDS (widestHeld), and the reported count follows it, as trim()
+	// refreshes it after a page-out.
+	g.widest = g.widestHeld()
+	g.Slots = g.slots()
+	// The pool bytes a page-out kept back for the next page-in of a streamed
+	// block (swapHeld) are kept for a page-in that cannot come once the last
+	// streamed block has left: they go to the pool, for the other device of a
+	// shared one to spend, rather than staying charged until the model is
+	// forgotten.
+	if !g.streaming() {
+		g.dropSwap()
+	}
 }
 
 // forgetRefusals drops the failed entries resident() keeps so a tensor is
@@ -5745,16 +5960,12 @@ func (l *layer) bankWeights(ws []nn.Weight) [3]nn.Weight {
 }
 
 // The batched prefill's tile geometry. Each is the fitted default; a tier's
-// WithBatchShape and WithMMATile pins replace it for that tier (tilesFor).
+// WithBatchShape pin replaces it for that tier (tilesFor).
 //
 // defBatchRowt is how many rows one thread carries. See MatVecShape.Rowt: Tok
 // alone plateaus because the kernel issues one activation load per dot4, and a
 // tile of rows shares those loads. 4 won by a wide margin in mvbench -ntok 128;
 // 8 does not fit its accumulators.
-//
-// defMMAMT and defMMANT are the warp tile of the matrix-instruction matvec: MT
-// blocks of 16 weight rows by NT blocks of 8 token columns. 4x4 beat narrower
-// tiles and the dp4a tile in mvbench -mma -ntok 128 (see mmaTile).
 //
 // defAttnQTile and defAttnKTile are the query rows and key positions one thread
 // of the batched scores kernel carries. maxKeyTile bounds the score-row
@@ -5773,7 +5984,6 @@ func (l *layer) bankWeights(ws []nn.Weight) [3]nn.Weight {
 // initScratch.
 const (
 	defBatchRowt               = 4
-	defMMAMT, defMMANT         = 4, 4
 	defAttnQTile, defAttnKTile = 4, 2
 	defAttnATile               = 8
 	defAttnNT                  = 2
@@ -5782,12 +5992,12 @@ const (
 
 // tiles is one tier's resolved batched geometry.
 type tiles struct {
-	rowt, mmaMT, mmaNT, qtile, ktile, atile, attnNT, parts int
+	rowt, qtile, ktile, atile, attnNT, parts int
 }
 
 // tilesFor applies a tier's pins to the defaults.
 func tilesFor(kb knobs) tiles {
-	t := tiles{rowt: defBatchRowt, mmaMT: defMMAMT, mmaNT: defMMANT, qtile: defAttnQTile,
+	t := tiles{rowt: defBatchRowt, qtile: defAttnQTile,
 		ktile: defAttnKTile, atile: defAttnATile, attnNT: defAttnNT, parts: defBatchParts}
 	b := kb.batch
 	if b.RowT >= 1 {
@@ -5801,9 +6011,6 @@ func tilesFor(kb knobs) tiles {
 		if e.v >= 1 && e.v <= 128 {
 			*e.dst = e.v
 		}
-	}
-	if kb.mmaMT > 0 && kb.mmaNT > 0 {
-		t.mmaMT, t.mmaNT = kb.mmaMT, kb.mmaNT
 	}
 	return t
 }
@@ -5969,10 +6176,10 @@ func (g *devTier) capped(p *nn.LayerPlan) nn.LayerPlan {
 	// A vision plan's MaxSeq is the largest grid its tower takes, which a
 	// dynamic-resolution tower puts far past any picture (65536 patches on
 	// HunyuanOCR): the set is built for the rows ReserveRows last sized it to
-	// (visrows.go), and a call is one submission of at most that many.
+	// (noncausalrows.go), and a call is one submission of at most that many.
 	if q.NonCausal {
 		// The plan's own set's rows, whichever set is in use.
-		if v := g.visOf(geoOf(p)); v.cap > 0 {
+		if v := g.rowSetOf(geoOf(p)); v.cap > 0 {
 			q.MaxSeq = min(q.MaxSeq, max(v.cap, v.keys))
 		}
 		return q
@@ -6327,4 +6534,21 @@ func (g *devTier) cutScratch(bs *blockScratch, n int) error {
 	}
 	bs.cut, bs.cutBytes = b, n
 	return nil
+}
+
+// disableGraphs has the tier give up recording and replaying a submission's
+// launches for the rest of its life, which costs every token its launches
+// issued one by one. It is never silent: Stats.GraphsOff counts it and
+// Stats.GraphsOffWhy keeps the first reason, which the last error would
+// overwrite. Callers hold g.mu.
+func (g *devTier) disableGraphs(why string) {
+	if g.graphOff {
+		return
+	}
+	g.graphOff = true
+	g.GraphsOff++
+	if g.GraphsOffWhy == "" {
+		g.GraphsOffWhy = why
+	}
+	g.fail("graphs disabled: " + why)
 }

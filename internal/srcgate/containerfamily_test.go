@@ -36,6 +36,8 @@ import (
 // The names come from the converter's own lists at run time, never a copy
 // here: convert.Architectures (with their stems), convert.HFClasses,
 // convert.Projectors, convert.AudioProjectors and convert.MotionDenoisers.
+// familyNames reads all of them, so this gate and TestNoFamilyCode reach
+// exactly as far as each other.
 //
 // COMMENTS ARE OUT OF SCOPE, deliberately and by the user's decision of
 // 2026-12-16 ("don't care about comments"): a field's comment names the
@@ -62,17 +64,6 @@ func TestTheContainerNamesNoFamily(t *testing.T) {
 		t.Fatal(err)
 	}
 	fam := familyNames(t)
-	if len(fam.full) < 40 {
-		t.Fatalf("read %d architecture names: the gate read nothing", len(fam.full))
-	}
-	labels := projectorLabels()
-	if len(labels) < 15 {
-		t.Fatalf("read %d projector labels: the gate read nothing", len(labels))
-	}
-	classes := convert.HFClasses()
-	if len(classes) < 40 {
-		t.Fatalf("read %d safetensors classes: the gate read nothing", len(classes))
-	}
 	read := 0
 	err = filepath.Walk(filepath.Join(root, "format", "jlm"), func(p string, fi os.FileInfo, err error) error {
 		if err != nil {
@@ -94,7 +85,7 @@ func TestTheContainerNamesNoFamily(t *testing.T) {
 		for _, b := range declaresArch(rel, src) {
 			t.Errorf("%s", b)
 		}
-		for _, b := range fam.inContainer(rel, src, labels, classes) {
+		for _, b := range fam.inContainer(rel, src) {
 			t.Errorf("%s", b)
 		}
 		return nil
@@ -135,7 +126,7 @@ func projName(p uint16) string {
 	return "qwen3vl_merger"
 }
 `
-	if bad := fam.inContainer("format/jlm/viol.go", []byte(pviol), labels, classes); len(bad) != 5 {
+	if bad := fam.inContainer("format/jlm/viol.go", []byte(pviol)); len(bad) != 5 {
 		t.Errorf("a projector table in format/jlm gave %v, want 5 findings (two constants, a field, two labels)", bad)
 	}
 	// The violation this gate was written for: a family's name as the label
@@ -158,7 +149,7 @@ func classOf(s string) int {
 	return 0
 }
 `
-	if bad := fam.inContainer("format/jlm/viol.go", []byte(nviol), labels, classes); len(bad) != 2 {
+	if bad := fam.inContainer("format/jlm/viol.go", []byte(nviol)); len(bad) != 2 {
 		t.Errorf("a family's name as a label and a class in a switch case gave %v, want 2 findings", bad)
 	}
 }
@@ -227,23 +218,16 @@ func alnum(s string) string {
 
 // inContainer is every declaration in format/jlm source named for a family,
 // a projector or a class, and every string literal that is one of those
-// names: the container carries each as data (jlm.Projector, the graph it
+// names: the container carries each as data (convert.Projector, the graph it
 // states), never as a constant, a table or a label.
-func (f families) inContainer(rel string, src []byte, labels, classes []string) []string {
+func (f families) inContainer(rel string, src []byte) []string {
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, rel, src, 0)
 	if err != nil {
 		return []string{rel + ": " + err.Error()}
 	}
-	holds := func(n string, names []string) bool {
-		for _, l := range names {
-			if k := alnum(l); len(k) >= 5 && strings.Contains(alnum(n), k) {
-				return true
-			}
-		}
-		return false
-	}
-	named := func(n string) bool { return f.identNamed(n) || holds(n, labels) || holds(n, classes) }
+	labels, classes := f.labels, f.classes
+	named := f.identNamed
 	var out []string
 	at := func(p token.Pos, what, n string) {
 		out = append(out, fset.Position(p).String()+": "+what+" "+n+": the container holds no family")

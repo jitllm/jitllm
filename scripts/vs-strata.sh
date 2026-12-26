@@ -35,7 +35,11 @@ JITLLM="${JITLLM:-./jitllm}"
 GPU="${GPU:-0}"
 NODE="${NODE:-0}"
 N="${STRATA_VS_N:-128}"
-PROMPT="${STRATA_VS_PROMPT:-The capital of France is}"
+# A prompt whose greedy text repeats one fact routes to experts the warmed cache
+# does not hold (85% expert-cache hits against 94% on running prose, 48 misses a
+# token against 20), so a short repetitive prompt measures cache misses and not
+# the engine.
+PROMPT="${STRATA_VS_PROMPT:-Once upon a time in a distant land there}"
 JITLLM_ENV="${JITLLM_ENV:-JITLLM_EXPERTS=host}"
 STRATA_ARGS="${STRATA_ARGS:---resident-budget-gib 100 --expert-cache auto --max-context 8192 --prefill auto}"
 STRATA_PROFILE="${STRATA_PROFILE:-$(dirname "$STRATA")/../data/expert-profile.bin}"
@@ -82,8 +86,7 @@ quiet() {
 gpuclk() { nvidia-smi -i "${GPU%%,*}" --query-gpu=clocks.sm,temperature.gpu --format=csv,noheader,nounits 2>/dev/null | tr -d ' '; }
 # Several cards (GPU=0,1): jitllm places over every visible card and Strata
 # splits its layers over the same ones; the rows are X cards against X.
-JDEV=cuda:0
-case "$GPU" in *,*) JDEV=cuda ;; esac
+JDEV="${JITLLM_DEVICES:-auto}"
 # STRATA_MTP=<dir> runs Strata at its best: its MTP drafter, window
 # STRATA_SPEC (4), accepted drafts allowed. jitllm runs no speculation.
 STRATA_SPECARGS="--spec 2 --suffix-draft 0"
@@ -92,7 +95,7 @@ if [ -n "${STRATA_MTP:-}" ]; then
 fi
 
 jitllm_run() {
-  env CUDA_VISIBLE_DEVICES="$GPU" $JITLLM_ENV "${PIN[@]}" "$JITLLM" run -devices "$JDEV" -n "$N" "$JITLLM_PATH" "$PROMPT" \
+  env CUDA_VISIBLE_DEVICES="$GPU" $JITLLM_ENV "${PIN[@]}" "$JITLLM" run -devices "$JDEV" ${JITLLM_RUN_FLAGS:-} -n "$N" "$JITLLM_PATH" "$PROMPT" \
     2>>"$LOG" >/dev/null || return 1
   tail -n 40 "$LOG" | sed -n 's|.*decode [0-9]* tok in [^(]*(\([0-9.]*\) tok/s).*|\1|p' | tail -1
 }
@@ -120,9 +123,16 @@ jitllm_run_b() {
   PIN=("${pin[@]}")
   return $rc
 }
+# VS_OTHER_CMD runs another engine as the B arm: a command that prints one
+# decode rate in tok/s on stdout for each call (VS_OTHER_NAME names it).
+other_run() { $VS_OTHER_CMD 2>>"$LOG"; }
 A=jitllm_run
 B=strata_run
 NAME_B=strata
+if [ -n "${VS_OTHER_CMD:-}" ]; then
+  B=other_run
+  NAME_B="${VS_OTHER_NAME:-other}"
+fi
 if [ -n "${STRATA_VS_AA:-}" ]; then
   B=jitllm_run_b
   NAME_B="jitllm${JITLLM_B:+ $(basename "$JITLLM_B")}${JITLLM_ENV_B:+ ($JITLLM_ENV_B)}"

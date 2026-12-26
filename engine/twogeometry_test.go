@@ -12,6 +12,7 @@ import (
 	"github.com/jitllm/jitllm/convert"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/sched"
@@ -22,7 +23,7 @@ import (
 // fine ones, and a skip from before the pool added after the spread. The
 // skip's rows live longer than a block and shorter than a request -- the
 // forward lifetime the run already holds for the blocks the head reads
-// (towerRun.kept) -- and the grouping's bounds are the index row the pool
+// (runState.kept) -- and the grouping's bounds are the index row the pool
 // and the spread read (jlm.ChainBounds).
 //
 // The gate restates a chained fixture's tower: the family's own blocks are
@@ -81,11 +82,10 @@ func twoGeoVecs(width int) [3][]float32 {
 // last block left, so the head and every earlier block are untouched.
 func twoGeoRestate(sh twoGeoShape) func(*jlm.Source) {
 	return func(s *jlm.Source) {
-		v := s.Vision
-		if v == nil || v.Tower == nil || len(v.Tower.Chain) == 0 {
+		t := statedRun(s, jlm.ReadsPixels)
+		if t == nil || len(t.Chain) == 0 {
 			return
 		}
-		t := v.Tower
 		n := len(t.Chain)
 		last := t.Chain[n-1]
 		// The rows and width the family's last block leaves: the next block's
@@ -94,37 +94,61 @@ func twoGeoRestate(sh twoGeoShape) func(*jlm.Source) {
 		// spreading back onto it.
 		rows, width := int(last.Rows), int(last.Width)
 		vs := twoGeoVecs(width)
-		add := func(cb jlm.ChainBlock) { t.Chain = append(t.Chain, cb) }
+		add := func(cb jlm.ChainBlock, enc string) {
+			runBlockGraphSet(s, jlm.ReadsPixels, len(t.Chain), enc)
+			t.Chain = append(t.Chain, cb)
+		}
+		// The blocks are graphs, as every chained block is: the gate builds
+		// the ops a grouping runs rather than a statement of them.
+		gain := func(b *graph.Builder, x graph.ValueID) graph.ValueID {
+			return b.Map("gain", graph.Attrs{Fn: graph.MapMul},
+				[]graph.Binding{{Role: jlm.RoleVFFNNorm, K: width}}, width, x)
+		}
 		switch {
 		case sh.Flat:
 			// One block over the fine rows: the trunk with no geometry
 			// change, so an arm that groups nothing runs the same weights.
-			add(jlm.ChainBlock{Rows: int32(rows), Width: int32(width), Prog: jlm.Program{NIn: 1, Out: 1,
-				Ops: []jlm.TowerOp{{Code: jlm.TOpScale, In: []uint16{0}, Bind: []jlm.Role{jlm.RoleVFFNNorm}}}}})
+			b := graph.NewBlock(-1)
+			x := b.In("x", width)
+			b.G.Values[x].Rows = rows
+			b.Out(gain(b, x))
+			add(jlm.ChainBlock{Rows: int32(rows), Width: int32(width)}, mustEncode(b.G))
 			t.ChainGroup = 0
 		default:
 			groups := (rows + int(sh.Group) - 1) / int(sh.Group)
 			t.ChainGroup = sh.Group
 			// The pool: the fine rows into one row a group, then the pool's
 			// own gain.
-			add(jlm.ChainBlock{Rows: int32(rows), Width: int32(width), From: []int32{jlm.ChainBounds},
-				Prog: jlm.Program{NIn: 2, Out: 3, Ops: []jlm.TowerOp{
-					{Code: jlm.TOpRowGroupMean, In: []uint16{0, 1}},
-					{Code: jlm.TOpScale, In: []uint16{2}, Bind: []jlm.Role{jlm.RoleVFFNNorm}}}}})
+			pb := graph.NewBlock(-1)
+			px := pb.In("x", width)
+			pb.G.Values[px].Rows = rows
+			pbounds := pb.In("bounds", groups+1)
+			pb.G.Values[pbounds].Rows, pb.G.Values[pbounds].Elem = 1, graph.ElemU32
+			pb.Out(gain(pb, pb.RowGroupPool(px, pbounds, groups, int(sh.Group), true)))
+			add(jlm.ChainBlock{Rows: int32(rows), Width: int32(width), From: []int32{jlm.ChainBounds}},
+				mustEncode(pb.G))
 			// The trunk over the coarse rows.
-			add(jlm.ChainBlock{Rows: int32(groups), Width: int32(width), Prog: jlm.Program{NIn: 1, Out: 1,
-				Ops: []jlm.TowerOp{{Code: jlm.TOpScale, In: []uint16{0}, Bind: []jlm.Role{jlm.RoleVFFNNorm}}}}})
+			tb := graph.NewBlock(-1)
+			tx := tb.In("x", width)
+			tb.G.Values[tx].Rows = groups
+			tb.Out(gain(tb, tx))
+			add(jlm.ChainBlock{Rows: int32(groups), Width: int32(width)}, mustEncode(tb.G))
 			// The spread back onto the fine rows, the skip added after it.
-			sp := jlm.ChainBlock{Rows: int32(groups), Width: int32(width), From: []int32{jlm.ChainBounds},
-				Prog: jlm.Program{NIn: 2, Out: 2, Ops: []jlm.TowerOp{
-					{Code: jlm.TOpRowGroupSpread, In: []uint16{0, 1}, Width: int32(rows)}}}}
+			sb := graph.NewBlock(-1)
+			sx := sb.In("x", width)
+			sb.G.Values[sx].Rows = groups
+			sbounds := sb.In("bounds", groups+1)
+			sb.G.Values[sbounds].Rows, sb.G.Values[sbounds].Elem = 1, graph.ElemU32
+			out := sb.RowGroupSpread(sx, sbounds, rows)
+			sp := jlm.ChainBlock{Rows: int32(groups), Width: int32(width), From: []int32{jlm.ChainBounds}}
 			if sh.Skip {
 				sp.From = append(sp.From, int32(n-1))
-				sp.Prog = jlm.Program{NIn: 3, Out: 4, Ops: []jlm.TowerOp{
-					{Code: jlm.TOpRowGroupSpread, In: []uint16{0, 1}, Width: int32(rows)},
-					{Code: jlm.TOpAdd, In: []uint16{3, 2}}}}
+				skip := sb.In("skip", width)
+				sb.G.Values[skip].Rows = rows
+				out = sb.Add(out, skip)
 			}
-			add(sp)
+			sb.Out(out)
+			add(sp, mustEncode(sb.G))
 		}
 		// Every appended block is a page of its own: its vector, so the
 		// block is a weighted op rather than a shape, and so the writer
@@ -138,7 +162,7 @@ func twoGeoRestate(sh twoGeoShape) func(*jlm.Source) {
 			}
 			s.Tensors = append(s.Tensors, tn)
 		}
-		v.NLayer = uint32(len(t.Chain))
+		runBlocksSet(s, jlm.ReadsPixels, uint32(len(t.Chain)))
 	}
 }
 
@@ -173,7 +197,7 @@ func twoGeoModel(t *testing.T, name string, sh twoGeoShape) *model.Model {
 // every pixel its own value, so no channel is constant and no row of the
 // tower's is another's.
 func twoGeoPicture(m *model.Model) image.Image {
-	n := int(m.Container.Vision().ImageSize)
+	n := int(pixelSquare(m))
 	if n == 0 {
 		n = 64
 	}
@@ -196,11 +220,11 @@ func twoGeoRun(t *testing.T, s *Instance, img image.Image) (head, fine, skip []f
 	if err != nil {
 		t.Fatal(err)
 	}
-	tr := runOf(s, model.InputPixels)
+	tr := runOf(s, jlm.ReadsPixels)
 	if tr == nil {
 		t.Fatal("the instance runs no segment over pixels")
 	}
-	tg := tr.seg.Graphs
+	tg := tr.run.Graphs
 	nb := len(tg.Blocks)
 	g := tg.Blocks[nb-1]
 	o := g.Values[g.Out[0]]
@@ -253,7 +277,7 @@ func TestTwoGeometryForwardMatchesTheHost(t *testing.T) {
 
 // twoGeoCheck holds the chain's fine rows to the host reference over the
 // skip's rows and the bounds, and to three violations.
-func twoGeoCheck(t *testing.T, tg *model.TowerGraphs, got, skip []float32, bounds []uint32, W int) {
+func twoGeoCheck(t *testing.T, tg *model.RunGraphs, got, skip []float32, bounds []uint32, W int) {
 	t.Helper()
 	if len(skip) == 0 {
 		t.Fatal("no block's rows were kept: the skip is not the forward-lived value this gate reads")
@@ -299,7 +323,7 @@ func twoGeoCheck(t *testing.T, tg *model.TowerGraphs, got, skip []float32, bound
 // of the fine rows bounds holds, the pool's gain and the trunk's over it,
 // spread back onto the fine rows -- zero for a row no group holds -- and the
 // fine rows added where skip is kept.
-func twoGeoReference(tg *model.TowerGraphs, fine []float32, bounds []uint32, vs [3][]float32, W int, skip bool) []float32 {
+func twoGeoReference(tg *model.RunGraphs, fine []float32, bounds []uint32, vs [3][]float32, W int, skip bool) []float32 {
 	rows := len(fine) / W
 	coarse := make([]float32, tg.Groups*W)
 	for g := range tg.Groups {
@@ -425,11 +449,11 @@ func TestTwoGeometryForwardRunsOnTheCard(t *testing.T) {
 			for _, blocks := range []int{nb, nb - 1, nb - 2, nb - twoGeoBlocks} {
 				s := testInstance(t, m, 64)
 				s.SetDeviceFallback(false)
-				if err := s.PlaceTowerChain(g, blocks); err != nil {
+				if err := s.PlaceChain(jlm.ReadsPixels, g, blocks); err != nil {
 					s.Close()
 					t.Fatalf("%d of the chain's %d blocks on %s: %v (%s)", blocks, nb, dev, err, g.Err())
 				}
-				if n := placedBlocks(runOf(s, model.InputPixels)); n != blocks {
+				if n := placedBlocks(runOf(s, jlm.ReadsPixels)); n != blocks {
 					s.Close()
 					t.Fatalf("%d of the chain's %d blocks placed on %s, want %d: %s", n, nb, dev, blocks, g.Err())
 				}
@@ -479,10 +503,10 @@ func TestTwoGeometryBlocksMoveBetweenDevices(t *testing.T) {
 			defer s.Close()
 			s.SetDeviceFallback(false)
 			for _, blocks := range []int{nb, 0, nb - twoGeoBlocks, nb, 0} {
-				if err := s.PlaceTowerChain(g, blocks); err != nil {
+				if err := s.PlaceChain(jlm.ReadsPixels, g, blocks); err != nil {
 					t.Fatalf("moving %d of the chain's %d blocks to %s: %v (%s)", blocks, nb, dev, err, g.Err())
 				}
-				if n := placedBlocks(runOf(s, model.InputPixels)); n != blocks {
+				if n := placedBlocks(runOf(s, jlm.ReadsPixels)); n != blocks {
 					t.Fatalf("%d of the chain's %d blocks on %s after the move, want %d", n, nb, dev, blocks)
 				}
 				got, err := testEncodePicture(s, img)
@@ -516,7 +540,7 @@ func TestTwoGeometryPagesWithTheSameAnswer(t *testing.T) {
 	want = slices.Clone(want)
 	s.Close()
 	nb := len(pixelGraphs(m).Blocks)
-	page := m.Container.PageBytes(m.SegmentBase())
+	page := m.Container.PageBytes(m.RunBase())
 	if page == 0 {
 		t.Fatal("the tower's pages are 0 bytes: the budget below cannot bite")
 	}
@@ -562,4 +586,14 @@ func TestTwoGeometryWarmForwardDoesNotAllocate(t *testing.T) {
 		t.Fatalf("a warm two-geometry forward made %d engine allocations:\n%s", warm.engine, warm.where)
 	}
 	t.Logf("cold %d engine allocations, warm %d (%d in the runtime's caches)", cold.engine, warm.engine, warm.caches)
+}
+
+// mustEncode is g as the container stores it; a graph this gate built itself
+// cannot fail to encode, and an empty string would be refused at load.
+func mustEncode(g *graph.Graph) string {
+	raw, err := graph.Encode(g)
+	if err != nil {
+		return ""
+	}
+	return string(raw)
 }

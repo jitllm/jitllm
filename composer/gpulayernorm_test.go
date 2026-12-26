@@ -3,6 +3,7 @@ package composer_test
 import (
 	"encoding/binary"
 	"fmt"
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"math"
 	"math/rand"
 	"testing"
@@ -41,7 +42,7 @@ func gpuDevice(d backend.Device) composer.Device {
 	scale, _ := backend.LowersTile(d, backend.TileShape{M: 16, N: 16, K: 16, Elem: ir.TileF16, Acc: ir.TileF32, Scale: true})
 	return composer.Device{Kind: composer.DeviceGPU, Slots: d.Slots(), Lanes: lanes, Units: units, Shared: shared, ThreadRegs: most, ExactDiv: composer.ExactDivOn(d.API()),
 		HalfPairs: composer.HalfPairsOn(d.API()), BytePerm: composer.BytePermOn(d.API()), VectorLoads: composer.VectorLoadsOn(d.API()),
-		Fragment: backend.Fragment(d), ScaleRows: scale && !backend.TileQuadPairs(d), ScaleAdd: scale, Buffers: backend.Bindings(d)}
+		Fragment: backend.Fragment(d), LdMatrix: backend.TileLdMatrix(d), ScaleRows: scale && !backend.TileQuadPairs(d), ScaleAdd: scale, Buffers: backend.Bindings(d)}
 }
 
 // writesInput reports whether the formed kernels write the graph's input
@@ -234,7 +235,7 @@ func TestComposedGPULayerNorm(t *testing.T) {
 	testlock.GPU(t)
 	devs := openDevices()
 	if len(devs) == 0 {
-		t.Skip("no GPU backend on this host")
+		testdevices.NoCard(t, "no GPU backend on this host")
 	}
 	const eps, guard = 1e-5, 64
 	// The bias adds one elementwise term after the scale, so the widths that

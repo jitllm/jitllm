@@ -107,7 +107,7 @@ func TestPictureRulesAreTheTowers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	projs, err := projectorLibrary()
+	projs, err := projectorLibrary(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,14 +135,14 @@ func TestPictureRulesAreTheTowers(t *testing.T) {
 		t.Errorf("%s's steps %v are no rule's", name, kinds)
 	}
 	for name, p := range projs {
-		if p.Tower == nil {
+		if p.Statement == nil {
 			continue
 		}
-		take(name, p.Tower.Pre)
-		for class, pre := range p.Tower.Processors {
+		take(name, p.Statement.Pre)
+		for class, pre := range p.Statement.Processors {
 			take(name+"'s "+class, pre)
 		}
-		if v := p.Tower.Video; v != nil && len(v.Pre) > 0 {
+		if v := p.Statement.Video; v != nil && len(v.Pre) > 0 {
 			take(name+"'s video", v.Pre)
 		}
 	}

@@ -3,6 +3,7 @@ package composer_test
 import (
 	"encoding/binary"
 	"fmt"
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"math"
 	"math/rand"
 	"slices"
@@ -17,7 +18,6 @@ import (
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/oracle"
 	"github.com/jitllm/jitllm/internal/testlock"
-	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // tiledFormats are the weight formats the row-tile gates form a projection
@@ -178,7 +178,7 @@ func TestComposedGPUWideRowsAreTheirOwn(t *testing.T) {
 	testlock.GPU(t)
 	devs := openDevices()
 	if len(devs) == 0 {
-		testmodels.Missing(t, "no GPU backend on this host: the gate runs on one")
+		testdevices.NoCard(t, "no GPU backend on this host: the gate runs on one")
 	}
 	const guard, n, k, R = 64, 65536, 64, 16
 	for _, d := range devs {
@@ -315,7 +315,7 @@ func TestComposedGPURowTiles(t *testing.T) {
 	testlock.GPU(t)
 	devs := openDevices()
 	if len(devs) == 0 {
-		testmodels.Missing(t, "no GPU backend on this host: the gate runs on one")
+		testdevices.NoCard(t, "no GPU backend on this host: the gate runs on one")
 	}
 	const guard, capacity = 64, 512
 	calls := []int{1, 3, 7, 31, 33, 100, 511, 512}
@@ -477,7 +477,9 @@ func TestComposedGPURowTiles(t *testing.T) {
 // first at the second's address and a constant past it, so its loads are
 // more than two to an index -- a row held to the call's last row with a
 // clamp of its own is an index of its own, and the form clamping every row
-// reads fewer than two to one. TestComposedGPURowTiles holds what the rows past a
+// reads fewer than two to one. A tile running its activation's producer
+// (Prologue) reads that producer's elements one an index beside its rows,
+// so it is not counted here. TestComposedGPURowTiles holds what the rows past a
 // call's write: nothing.
 func TestTiledRowsShareTheirAddresses(t *testing.T) {
 	d := composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32, Units: 80, Regs: 32, Shared: 96 << 10,
@@ -491,7 +493,7 @@ func TestTiledRowsShareTheirAddresses(t *testing.T) {
 		}
 		tiled := 0
 		for _, c := range codes {
-			if c.GPU == nil || !strings.Contains(c.Name, ".tiled.group") {
+			if c.GPU == nil || !strings.Contains(c.Name, ".tiled.group") || slices.Contains(c.Passes, "prologue") {
 				continue
 			}
 			tiled++

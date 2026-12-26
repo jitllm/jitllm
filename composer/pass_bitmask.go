@@ -47,8 +47,8 @@ func (p BitMask) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 func (k *Kernel) onlyMasks(i int) bool {
 	n := 0
 	for _, nd := range k.Nodes {
-		for x, a := range k.Operands(&nd) {
-			if *a != i {
+		for x := range operandLen(&nd) {
+			if operand(&nd, x) != i {
 				continue
 			}
 			n++
@@ -58,8 +58,8 @@ func (k *Kernel) onlyMasks(i int) bool {
 		}
 	}
 	for _, s := range k.Stores {
-		for _, a := range k.storeArgs(&s) {
-			if *a == i {
+		for a := range k.storeReads(&s) {
+			if a == i {
 				return false
 			}
 		}

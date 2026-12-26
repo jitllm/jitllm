@@ -119,7 +119,8 @@
        "do": [{"map": "x * y"}], "if": "(attn_res_block_size ?? 0) != 0", "model": true, "name": "language_model.model.output_attn_res_norm*proj",
        "count": "hidden_size"}
     ],
-    "ignore_prefix": ["vision_tower.", "mm_projector."]
+    "unstated_prefix": [{"prefix": "vision_tower.", "lacks": "picture side"},
+                        {"prefix": "mm_projector.", "lacks": "picture side"}]
   },
   "gguf": ["kimi-k3", "kimi-linear"],
   "container": {

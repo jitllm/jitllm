@@ -46,9 +46,15 @@ type Device struct {
 	// the workgroups resident on it.
 	Shared int
 	// UnitShared, where Shared is not stated, is the same measured on the
-	// device (probe.UnitShared). It counts a split's wave alone: Shared
-	// also bounds one workgroup's memory, which a unit's does not state.
+	// device (probe.UnitShared). It counts a split's wave alone: it is the
+	// unit's pool, and bounds no single workgroup.
 	UnitShared int
+	// GroupShared, where known, is the bytes of workgroup memory ONE
+	// workgroup may declare (backend.GroupShared). A device states it
+	// (Vulkan's maxComputeSharedMemorySize) or the unit's pool (CUDA, Metal)
+	// or neither; where it states both, a form is held to the smaller.
+	// groupShared is that figure, and a form past it is refused.
+	GroupShared int
 	// ISA, on a CPU, is the instruction sets it executes, as engine/device/cpu names
 	// them (cpu.ISA's bits): an x86's, or on arm64 FEAT_DotProd.
 	ISA uint64
@@ -81,6 +87,11 @@ type Device struct {
 	// Fragment, where set, is the device's own matrix instruction, which
 	// Matrix issues on fragments it lays out (OpMMA).
 	Fragment ir.MMAShape
+	// LdMatrix is a device whose lowering loads a binary16 tile's fragments
+	// from a staged view stated aligned to eight components
+	// (ir.TileLoadAligned8) with ldmatrix, which reads 16-byte rows: the
+	// stage pads B's rows to eight elements, as A's.
+	LdMatrix bool
 	// ScaleRows is a device whose lowering scales an accumulator tile's
 	// rows by words of workgroup memory (OpTileScale) and whose matrix unit
 	// carries a running sum in its accumulator.
@@ -119,6 +130,20 @@ type Device struct {
 	// past which the call enters its code as a system call (Code.Long);
 	// 0 enters every call directly.
 	LongCall int64
+}
+
+// groupShared is the bytes of workgroup memory one workgroup formed for d may
+// declare: the cap d states for a workgroup, the pool a unit holds where it
+// states that instead, the smaller where it states both, and 0 where it
+// states neither -- there the profile's own figure is all a form is sized by.
+func (d Device) groupShared() int {
+	switch {
+	case d.GroupShared > 0 && d.Shared > 0:
+		return min(d.GroupShared, d.Shared)
+	case d.GroupShared > 0:
+		return d.GroupShared
+	}
+	return d.Shared
 }
 
 // groupMost is the most threads a workgroup formed for d takes: 1024, every
@@ -326,6 +351,17 @@ func (r *Registry) WithoutInt8(kind DeviceKind) *Registry {
 	return &fr
 }
 
+// WithSerialKernels is r with device kind's passes walking their kernels one
+// at a time, as the passes that read nothing across kernels otherwise walk
+// them side by side. It shares r's cache; the profile is in the Key.
+func (r *Registry) WithSerialKernels(kind DeviceKind) *Registry {
+	fr := *r
+	p := fr.profiles[kind]
+	p.Serial = true
+	fr.SetProfile(kind, p)
+	return &fr
+}
+
 // WithoutHalves is r with device kind's histories kept at f32, as a State
 // holding an f32 cache reads them: its profile without the Halves pass. It
 // shares r's cache; the profile is in the Key.
@@ -340,15 +376,19 @@ func (r *Registry) WithoutHalves(kind DeviceKind) *Registry {
 }
 
 // ForPasses is r for forms over a history read in passes (History.Passes) on
-// device kind: no split, whose merge normalizes the whole history, and no
-// Flash, whose fused normalization leaves no pass maximum, sum or weighted
-// values for the fold. It shares r's cache.
+// device kind: no split, whose merge normalizes the whole history, and the
+// flash form folded (Flash.Folded) -- its pass's maximum, sum and weighted
+// values left in a partial for the fold, which a fused normalization would
+// not leave. It shares r's cache.
 func (r *Registry) ForPasses(kind DeviceKind) *Registry {
 	fr := r.WithoutSplits(kind)
 	p := fr.Profile(kind)
-	fr.SetProfile(kind, p.withoutPasses(func(x Pass) bool {
-		_, ok := x.(Flash)
-		return ok
+	fr.SetProfile(kind, p.eachPass(func(x Pass) Pass {
+		if f, ok := x.(Flash); ok {
+			f.Folded = true
+			return f
+		}
+		return x
 	}))
 	return fr
 }
@@ -405,10 +445,40 @@ func (r *Registry) DropSegments(kind DeviceKind) {
 	}))
 }
 
+// SpreadSplits has every workgroup split on device kind narrow its
+// workgroups to at least n threads so the launch holds a workgroup a unit
+// (Split.Spread); 0 leaves them as they are.
+func (r *Registry) SpreadSplits(kind DeviceKind, n int) {
+	r.SetProfile(kind, r.Profile(kind).eachPass(func(x Pass) Pass {
+		if s, ok := x.(Split); ok && s.Group {
+			s.Spread = n
+			return s
+		}
+		return x
+	}))
+}
+
+// KeepJoins has every concatenation made where a head norm alone reads it
+// (concatPieces): a gate's control, the form before the join was elided.
+func (r *Registry) KeepJoins() {
+	r.SetDecomposition(graph.OpConcat, decomposeConcatMade)
+	r.SetDecomposition(graph.OpHeadNorm, decomposeHeadNormMade)
+}
+
 // PoisonWorkgroupMemory has the GPU lowering poison every workgroup array
 // at kernel start: a gate's choice, never a shipping one.
 func (r *Registry) PoisonWorkgroupMemory() {
-	r.SetLowering(DeviceGPU, gpuLowering{Poison: true})
+	l, _ := r.lowerings[DeviceGPU].(gpuLowering)
+	l.Poison = true
+	r.SetLowering(DeviceGPU, l)
+}
+
+// LabelKernels has the GPU lowering name each kernel for the graph values it
+// reads and writes, a profile's instrument: its kernels' code is unchanged.
+func (r *Registry) LabelKernels() {
+	l, _ := r.lowerings[DeviceGPU].(gpuLowering)
+	l.Label = true
+	r.SetLowering(DeviceGPU, l)
 }
 
 // Default is the registry whose profiles are set to main's choices.
@@ -424,11 +494,6 @@ func Default() *Registry {
 
 func (r *Registry) decompose(f Model, part Part, of int, s Step, d Device, sp *exprSplit) ([]Prim, error) {
 	view, rots, base := f, f.Rotaries(), 0
-	if part.Segment == SegmentVision {
-		view, base = f.Segment(), len(textRotaries(f))
-		rots = view.Rotaries()
-	}
-	s = s.stepOf(part.Segment)
 	c := r.context(part.Graph, part.Kind, formats(view, part), rots, s, d)
 	c.RotaryBase, c.Of, c.split = base, of, sp
 	return r.decomposeOps(c, of)

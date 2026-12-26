@@ -45,8 +45,8 @@ func (p FirstTerm) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 // that run its loop's count.
 func (k *Kernel) readAlongside(f int, hs []int) bool {
 	for _, s := range k.Stores {
-		for _, a := range k.storeArgs(&s) {
-			if *a == f {
+		for a := range k.storeReads(&s) {
+			if a == f {
 				return false
 			}
 		}
@@ -56,8 +56,8 @@ func (k *Kernel) readAlongside(f int, hs []int) bool {
 		if i == k.Nodes[f].A {
 			continue
 		}
-		for _, a := range k.Operands(&nd) {
-			if *a != f {
+		for a := range k.Reads(&nd) {
+			if a != f {
 				continue
 			}
 			if hs[i] < 0 {

@@ -338,9 +338,12 @@ type ModelStats struct {
 	Batch *BatchStats `protobuf:"bytes,6,opt,name=batch,proto3" json:"batch,omitempty"`
 	// Where the model's cards took their pages from. Absent for a model with
 	// no device.
-	PageSources   *PageSources `protobuf:"bytes,7,opt,name=page_sources,json=pageSources,proto3" json:"page_sources,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	PageSources *PageSources `protobuf:"bytes,7,opt,name=page_sources,json=pageSources,proto3" json:"page_sources,omitempty"`
+	// The cards' attention history that no longer fits on them. Absent for a
+	// model with no device.
+	StreamedHistory *StreamedHistory `protobuf:"bytes,8,opt,name=streamed_history,json=streamedHistory,proto3" json:"streamed_history,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *ModelStats) Reset() {
@@ -422,6 +425,117 @@ func (x *ModelStats) GetPageSources() *PageSources {
 	return nil
 }
 
+func (x *ModelStats) GetStreamedHistory() *StreamedHistory {
+	if x != nil {
+		return x.StreamedHistory
+	}
+	return nil
+}
+
+// StreamedHistory is device KV paging, summed over a model's cards: a history
+// too large for the pool sends its oldest pages to host memory and attention
+// streams them back in passes, through staged kernels instead of the flash
+// form. A client reading a rate needs it to know which attention path the
+// rate measured, and `narrowest_pass_pages` to know what the streaming cost:
+// a pass carries the pool's free ids, so a full card collapses it to one page
+// and the prefix crosses the link a page at a time.
+type StreamedHistory struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Pages sent to host memory and pages brought back, one per layer-page,
+	// and the pages in host memory now.
+	Evictions   int64 `protobuf:"varint,1,opt,name=evictions,proto3" json:"evictions,omitempty"`
+	PagesBack   int64 `protobuf:"varint,2,opt,name=pages_back,json=pagesBack,proto3" json:"pages_back,omitempty"`
+	PagesAtHome int64 `protobuf:"varint,3,opt,name=pages_at_home,json=pagesAtHome,proto3" json:"pages_at_home,omitempty"`
+	// Attention passes over the evicted prefix, the narrowest in pages, and the
+	// most passes one call made over one sequence's prefix. `pass_reserve` is
+	// the passes the pool reserves free ids to hold that at.
+	Passes              int64 `protobuf:"varint,4,opt,name=passes,proto3" json:"passes,omitempty"`
+	NarrowestPassPages  int32 `protobuf:"varint,5,opt,name=narrowest_pass_pages,json=narrowestPassPages,proto3" json:"narrowest_pass_pages,omitempty"`
+	DeepestPrefixPasses int32 `protobuf:"varint,6,opt,name=deepest_prefix_passes,json=deepestPrefixPasses,proto3" json:"deepest_prefix_passes,omitempty"`
+	PassReserve         int32 `protobuf:"varint,7,opt,name=pass_reserve,json=passReserve,proto3" json:"pass_reserve,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
+}
+
+func (x *StreamedHistory) Reset() {
+	*x = StreamedHistory{}
+	mi := &file_jitllm_v1_telemetry_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StreamedHistory) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StreamedHistory) ProtoMessage() {}
+
+func (x *StreamedHistory) ProtoReflect() protoreflect.Message {
+	mi := &file_jitllm_v1_telemetry_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StreamedHistory.ProtoReflect.Descriptor instead.
+func (*StreamedHistory) Descriptor() ([]byte, []int) {
+	return file_jitllm_v1_telemetry_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *StreamedHistory) GetEvictions() int64 {
+	if x != nil {
+		return x.Evictions
+	}
+	return 0
+}
+
+func (x *StreamedHistory) GetPagesBack() int64 {
+	if x != nil {
+		return x.PagesBack
+	}
+	return 0
+}
+
+func (x *StreamedHistory) GetPagesAtHome() int64 {
+	if x != nil {
+		return x.PagesAtHome
+	}
+	return 0
+}
+
+func (x *StreamedHistory) GetPasses() int64 {
+	if x != nil {
+		return x.Passes
+	}
+	return 0
+}
+
+func (x *StreamedHistory) GetNarrowestPassPages() int32 {
+	if x != nil {
+		return x.NarrowestPassPages
+	}
+	return 0
+}
+
+func (x *StreamedHistory) GetDeepestPrefixPasses() int32 {
+	if x != nil {
+		return x.DeepestPrefixPasses
+	}
+	return 0
+}
+
+func (x *StreamedHistory) GetPassReserve() int32 {
+	if x != nil {
+		return x.PassReserve
+	}
+	return 0
+}
+
 // PageSources counts, summed over a model's cards, the pages they took in
 // and where each came from: the host's frames, or another card holding it
 // resident, copied card to card over a link faster than the host's.
@@ -448,7 +562,7 @@ type PageSources struct {
 
 func (x *PageSources) Reset() {
 	*x = PageSources{}
-	mi := &file_jitllm_v1_telemetry_proto_msgTypes[4]
+	mi := &file_jitllm_v1_telemetry_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -460,7 +574,7 @@ func (x *PageSources) String() string {
 func (*PageSources) ProtoMessage() {}
 
 func (x *PageSources) ProtoReflect() protoreflect.Message {
-	mi := &file_jitllm_v1_telemetry_proto_msgTypes[4]
+	mi := &file_jitllm_v1_telemetry_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -473,7 +587,7 @@ func (x *PageSources) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PageSources.ProtoReflect.Descriptor instead.
 func (*PageSources) Descriptor() ([]byte, []int) {
-	return file_jitllm_v1_telemetry_proto_rawDescGZIP(), []int{4}
+	return file_jitllm_v1_telemetry_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *PageSources) GetHostTensors() int64 {
@@ -606,7 +720,7 @@ type BatchStats struct {
 
 func (x *BatchStats) Reset() {
 	*x = BatchStats{}
-	mi := &file_jitllm_v1_telemetry_proto_msgTypes[5]
+	mi := &file_jitllm_v1_telemetry_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -618,7 +732,7 @@ func (x *BatchStats) String() string {
 func (*BatchStats) ProtoMessage() {}
 
 func (x *BatchStats) ProtoReflect() protoreflect.Message {
-	mi := &file_jitllm_v1_telemetry_proto_msgTypes[5]
+	mi := &file_jitllm_v1_telemetry_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -631,7 +745,7 @@ func (x *BatchStats) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BatchStats.ProtoReflect.Descriptor instead.
 func (*BatchStats) Descriptor() ([]byte, []int) {
-	return file_jitllm_v1_telemetry_proto_rawDescGZIP(), []int{5}
+	return file_jitllm_v1_telemetry_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *BatchStats) GetWidth() int32 {
@@ -792,7 +906,7 @@ type JointChoice struct {
 
 func (x *JointChoice) Reset() {
 	*x = JointChoice{}
-	mi := &file_jitllm_v1_telemetry_proto_msgTypes[6]
+	mi := &file_jitllm_v1_telemetry_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -804,7 +918,7 @@ func (x *JointChoice) String() string {
 func (*JointChoice) ProtoMessage() {}
 
 func (x *JointChoice) ProtoReflect() protoreflect.Message {
-	mi := &file_jitllm_v1_telemetry_proto_msgTypes[6]
+	mi := &file_jitllm_v1_telemetry_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -817,7 +931,7 @@ func (x *JointChoice) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JointChoice.ProtoReflect.Descriptor instead.
 func (*JointChoice) Descriptor() ([]byte, []int) {
-	return file_jitllm_v1_telemetry_proto_rawDescGZIP(), []int{6}
+	return file_jitllm_v1_telemetry_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *JointChoice) GetRows() int32 {
@@ -879,7 +993,7 @@ type SessionStats struct {
 
 func (x *SessionStats) Reset() {
 	*x = SessionStats{}
-	mi := &file_jitllm_v1_telemetry_proto_msgTypes[7]
+	mi := &file_jitllm_v1_telemetry_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -891,7 +1005,7 @@ func (x *SessionStats) String() string {
 func (*SessionStats) ProtoMessage() {}
 
 func (x *SessionStats) ProtoReflect() protoreflect.Message {
-	mi := &file_jitllm_v1_telemetry_proto_msgTypes[7]
+	mi := &file_jitllm_v1_telemetry_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -904,7 +1018,7 @@ func (x *SessionStats) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionStats.ProtoReflect.Descriptor instead.
 func (*SessionStats) Descriptor() ([]byte, []int) {
-	return file_jitllm_v1_telemetry_proto_rawDescGZIP(), []int{7}
+	return file_jitllm_v1_telemetry_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *SessionStats) GetSessionId() string {
@@ -981,7 +1095,7 @@ type GetStatsRequest struct {
 
 func (x *GetStatsRequest) Reset() {
 	*x = GetStatsRequest{}
-	mi := &file_jitllm_v1_telemetry_proto_msgTypes[8]
+	mi := &file_jitllm_v1_telemetry_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -993,7 +1107,7 @@ func (x *GetStatsRequest) String() string {
 func (*GetStatsRequest) ProtoMessage() {}
 
 func (x *GetStatsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_jitllm_v1_telemetry_proto_msgTypes[8]
+	mi := &file_jitllm_v1_telemetry_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1006,7 +1120,7 @@ func (x *GetStatsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetStatsRequest.ProtoReflect.Descriptor instead.
 func (*GetStatsRequest) Descriptor() ([]byte, []int) {
-	return file_jitllm_v1_telemetry_proto_rawDescGZIP(), []int{8}
+	return file_jitllm_v1_telemetry_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *GetStatsRequest) GetModelId() string {
@@ -1041,7 +1155,7 @@ type GetStatsResponse struct {
 
 func (x *GetStatsResponse) Reset() {
 	*x = GetStatsResponse{}
-	mi := &file_jitllm_v1_telemetry_proto_msgTypes[9]
+	mi := &file_jitllm_v1_telemetry_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1053,7 +1167,7 @@ func (x *GetStatsResponse) String() string {
 func (*GetStatsResponse) ProtoMessage() {}
 
 func (x *GetStatsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_jitllm_v1_telemetry_proto_msgTypes[9]
+	mi := &file_jitllm_v1_telemetry_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1066,7 +1180,7 @@ func (x *GetStatsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetStatsResponse.ProtoReflect.Descriptor instead.
 func (*GetStatsResponse) Descriptor() ([]byte, []int) {
-	return file_jitllm_v1_telemetry_proto_rawDescGZIP(), []int{9}
+	return file_jitllm_v1_telemetry_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *GetStatsResponse) GetUnixMillis() int64 {
@@ -1126,8 +1240,9 @@ type OrchestratorStats struct {
 	Enabled    bool                   `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
 	Promotions int64                  `protobuf:"varint,2,opt,name=promotions,proto3" json:"promotions,omitempty"`
 	Demotions  int64                  `protobuf:"varint,3,opt,name=demotions,proto3" json:"demotions,omitempty"`
-	// The blocks the promotions moved onto the cards, and the demotions onto
-	// the CPU device.
+	// The blocks the moves put on the cards and on the CPU device. It is not
+	// the promotion/demotion split: a demotion onto another card of the
+	// victim's own devices puts blocks on a card.
 	BlocksToCards int64               `protobuf:"varint,4,opt,name=blocks_to_cards,json=blocksToCards,proto3" json:"blocks_to_cards,omitempty"`
 	BlocksToCpu   int64               `protobuf:"varint,5,opt,name=blocks_to_cpu,json=blocksToCpu,proto3" json:"blocks_to_cpu,omitempty"`
 	Moves         []*OrchestratorMove `protobuf:"bytes,6,rep,name=moves,proto3" json:"moves,omitempty"`
@@ -1137,7 +1252,7 @@ type OrchestratorStats struct {
 
 func (x *OrchestratorStats) Reset() {
 	*x = OrchestratorStats{}
-	mi := &file_jitllm_v1_telemetry_proto_msgTypes[10]
+	mi := &file_jitllm_v1_telemetry_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1149,7 +1264,7 @@ func (x *OrchestratorStats) String() string {
 func (*OrchestratorStats) ProtoMessage() {}
 
 func (x *OrchestratorStats) ProtoReflect() protoreflect.Message {
-	mi := &file_jitllm_v1_telemetry_proto_msgTypes[10]
+	mi := &file_jitllm_v1_telemetry_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1162,7 +1277,7 @@ func (x *OrchestratorStats) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OrchestratorStats.ProtoReflect.Descriptor instead.
 func (*OrchestratorStats) Descriptor() ([]byte, []int) {
-	return file_jitllm_v1_telemetry_proto_rawDescGZIP(), []int{10}
+	return file_jitllm_v1_telemetry_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *OrchestratorStats) GetEnabled() bool {
@@ -1226,7 +1341,7 @@ type OrchestratorMove struct {
 
 func (x *OrchestratorMove) Reset() {
 	*x = OrchestratorMove{}
-	mi := &file_jitllm_v1_telemetry_proto_msgTypes[11]
+	mi := &file_jitllm_v1_telemetry_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1238,7 +1353,7 @@ func (x *OrchestratorMove) String() string {
 func (*OrchestratorMove) ProtoMessage() {}
 
 func (x *OrchestratorMove) ProtoReflect() protoreflect.Message {
-	mi := &file_jitllm_v1_telemetry_proto_msgTypes[11]
+	mi := &file_jitllm_v1_telemetry_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1251,7 +1366,7 @@ func (x *OrchestratorMove) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OrchestratorMove.ProtoReflect.Descriptor instead.
 func (*OrchestratorMove) Descriptor() ([]byte, []int) {
-	return file_jitllm_v1_telemetry_proto_rawDescGZIP(), []int{11}
+	return file_jitllm_v1_telemetry_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *OrchestratorMove) GetUnixMillis() int64 {
@@ -1315,7 +1430,7 @@ type WatchStatsRequest struct {
 
 func (x *WatchStatsRequest) Reset() {
 	*x = WatchStatsRequest{}
-	mi := &file_jitllm_v1_telemetry_proto_msgTypes[12]
+	mi := &file_jitllm_v1_telemetry_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1327,7 +1442,7 @@ func (x *WatchStatsRequest) String() string {
 func (*WatchStatsRequest) ProtoMessage() {}
 
 func (x *WatchStatsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_jitllm_v1_telemetry_proto_msgTypes[12]
+	mi := &file_jitllm_v1_telemetry_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1340,7 +1455,7 @@ func (x *WatchStatsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchStatsRequest.ProtoReflect.Descriptor instead.
 func (*WatchStatsRequest) Descriptor() ([]byte, []int) {
-	return file_jitllm_v1_telemetry_proto_rawDescGZIP(), []int{12}
+	return file_jitllm_v1_telemetry_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *WatchStatsRequest) GetModelId() string {
@@ -1372,7 +1487,7 @@ type GetServerInfoRequest struct {
 
 func (x *GetServerInfoRequest) Reset() {
 	*x = GetServerInfoRequest{}
-	mi := &file_jitllm_v1_telemetry_proto_msgTypes[13]
+	mi := &file_jitllm_v1_telemetry_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1384,7 +1499,7 @@ func (x *GetServerInfoRequest) String() string {
 func (*GetServerInfoRequest) ProtoMessage() {}
 
 func (x *GetServerInfoRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_jitllm_v1_telemetry_proto_msgTypes[13]
+	mi := &file_jitllm_v1_telemetry_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1397,7 +1512,7 @@ func (x *GetServerInfoRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetServerInfoRequest.ProtoReflect.Descriptor instead.
 func (*GetServerInfoRequest) Descriptor() ([]byte, []int) {
-	return file_jitllm_v1_telemetry_proto_rawDescGZIP(), []int{13}
+	return file_jitllm_v1_telemetry_proto_rawDescGZIP(), []int{14}
 }
 
 type GetServerInfoResponse struct {
@@ -1409,7 +1524,7 @@ type GetServerInfoResponse struct {
 
 func (x *GetServerInfoResponse) Reset() {
 	*x = GetServerInfoResponse{}
-	mi := &file_jitllm_v1_telemetry_proto_msgTypes[14]
+	mi := &file_jitllm_v1_telemetry_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1421,7 +1536,7 @@ func (x *GetServerInfoResponse) String() string {
 func (*GetServerInfoResponse) ProtoMessage() {}
 
 func (x *GetServerInfoResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_jitllm_v1_telemetry_proto_msgTypes[14]
+	mi := &file_jitllm_v1_telemetry_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1434,7 +1549,7 @@ func (x *GetServerInfoResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetServerInfoResponse.ProtoReflect.Descriptor instead.
 func (*GetServerInfoResponse) Descriptor() ([]byte, []int) {
-	return file_jitllm_v1_telemetry_proto_rawDescGZIP(), []int{14}
+	return file_jitllm_v1_telemetry_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *GetServerInfoResponse) GetInfo() *ServerInfo {
@@ -1476,7 +1591,7 @@ const file_jitllm_v1_telemetry_proto_rawDesc = "" +
 	"\x10batched_dispatch\x18\x01 \x01(\x03R\x0fbatchedDispatch\x12'\n" +
 	"\x0flooped_dispatch\x18\x02 \x01(\x03R\x0eloopedDispatch\x122\n" +
 	"\x15batched_down_dispatch\x18\x03 \x01(\x03R\x13batchedDownDispatch\x120\n" +
-	"\x14looped_down_dispatch\x18\x04 \x01(\x03R\x12loopedDownDispatch\"\xb5\x02\n" +
+	"\x14looped_down_dispatch\x18\x04 \x01(\x03R\x12loopedDownDispatch\"\xfc\x02\n" +
 	"\n" +
 	"ModelStats\x12\x19\n" +
 	"\bmodel_id\x18\x01 \x01(\tR\amodelId\x122\n" +
@@ -1485,7 +1600,17 @@ const file_jitllm_v1_telemetry_proto_rawDesc = "" +
 	"\x10tokens_generated\x18\x04 \x01(\x03R\x0ftokensGenerated\x12)\n" +
 	"\x10tokens_prefilled\x18\x05 \x01(\x03R\x0ftokensPrefilled\x12+\n" +
 	"\x05batch\x18\x06 \x01(\v2\x15.jitllm.v1.BatchStatsR\x05batch\x129\n" +
-	"\fpage_sources\x18\a \x01(\v2\x16.jitllm.v1.PageSourcesR\vpageSources\"\xfb\x03\n" +
+	"\fpage_sources\x18\a \x01(\v2\x16.jitllm.v1.PageSourcesR\vpageSources\x12E\n" +
+	"\x10streamed_history\x18\b \x01(\v2\x1a.jitllm.v1.StreamedHistoryR\x0fstreamedHistory\"\x93\x02\n" +
+	"\x0fStreamedHistory\x12\x1c\n" +
+	"\tevictions\x18\x01 \x01(\x03R\tevictions\x12\x1d\n" +
+	"\n" +
+	"pages_back\x18\x02 \x01(\x03R\tpagesBack\x12\"\n" +
+	"\rpages_at_home\x18\x03 \x01(\x03R\vpagesAtHome\x12\x16\n" +
+	"\x06passes\x18\x04 \x01(\x03R\x06passes\x120\n" +
+	"\x14narrowest_pass_pages\x18\x05 \x01(\x05R\x12narrowestPassPages\x122\n" +
+	"\x15deepest_prefix_passes\x18\x06 \x01(\x05R\x13deepestPrefixPasses\x12!\n" +
+	"\fpass_reserve\x18\a \x01(\x05R\vpassReserve\"\xfb\x03\n" +
 	"\vPageSources\x12!\n" +
 	"\fhost_tensors\x18\x01 \x01(\x03R\vhostTensors\x12!\n" +
 	"\fpeer_tensors\x18\x02 \x01(\x03R\vpeerTensors\x12?\n" +
@@ -1608,59 +1733,61 @@ func file_jitllm_v1_telemetry_proto_rawDescGZIP() []byte {
 	return file_jitllm_v1_telemetry_proto_rawDescData
 }
 
-var file_jitllm_v1_telemetry_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
+var file_jitllm_v1_telemetry_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
 var file_jitllm_v1_telemetry_proto_goTypes = []any{
 	(*ServerInfo)(nil),            // 0: jitllm.v1.ServerInfo
 	(*PoolStats)(nil),             // 1: jitllm.v1.PoolStats
 	(*MixtureStats)(nil),          // 2: jitllm.v1.MixtureStats
 	(*ModelStats)(nil),            // 3: jitllm.v1.ModelStats
-	(*PageSources)(nil),           // 4: jitllm.v1.PageSources
-	(*BatchStats)(nil),            // 5: jitllm.v1.BatchStats
-	(*JointChoice)(nil),           // 6: jitllm.v1.JointChoice
-	(*SessionStats)(nil),          // 7: jitllm.v1.SessionStats
-	(*GetStatsRequest)(nil),       // 8: jitllm.v1.GetStatsRequest
-	(*GetStatsResponse)(nil),      // 9: jitllm.v1.GetStatsResponse
-	(*OrchestratorStats)(nil),     // 10: jitllm.v1.OrchestratorStats
-	(*OrchestratorMove)(nil),      // 11: jitllm.v1.OrchestratorMove
-	(*WatchStatsRequest)(nil),     // 12: jitllm.v1.WatchStatsRequest
-	(*GetServerInfoRequest)(nil),  // 13: jitllm.v1.GetServerInfoRequest
-	(*GetServerInfoResponse)(nil), // 14: jitllm.v1.GetServerInfoResponse
-	(*Device)(nil),                // 15: jitllm.v1.Device
-	(*Residency)(nil),             // 16: jitllm.v1.Residency
-	(*ByteSize)(nil),              // 17: jitllm.v1.ByteSize
-	(*HostMemory)(nil),            // 18: jitllm.v1.HostMemory
-	(*HostPageCache)(nil),         // 19: jitllm.v1.HostPageCache
+	(*StreamedHistory)(nil),       // 4: jitllm.v1.StreamedHistory
+	(*PageSources)(nil),           // 5: jitllm.v1.PageSources
+	(*BatchStats)(nil),            // 6: jitllm.v1.BatchStats
+	(*JointChoice)(nil),           // 7: jitllm.v1.JointChoice
+	(*SessionStats)(nil),          // 8: jitllm.v1.SessionStats
+	(*GetStatsRequest)(nil),       // 9: jitllm.v1.GetStatsRequest
+	(*GetStatsResponse)(nil),      // 10: jitllm.v1.GetStatsResponse
+	(*OrchestratorStats)(nil),     // 11: jitllm.v1.OrchestratorStats
+	(*OrchestratorMove)(nil),      // 12: jitllm.v1.OrchestratorMove
+	(*WatchStatsRequest)(nil),     // 13: jitllm.v1.WatchStatsRequest
+	(*GetServerInfoRequest)(nil),  // 14: jitllm.v1.GetServerInfoRequest
+	(*GetServerInfoResponse)(nil), // 15: jitllm.v1.GetServerInfoResponse
+	(*Device)(nil),                // 16: jitllm.v1.Device
+	(*Residency)(nil),             // 17: jitllm.v1.Residency
+	(*ByteSize)(nil),              // 18: jitllm.v1.ByteSize
+	(*HostMemory)(nil),            // 19: jitllm.v1.HostMemory
+	(*HostPageCache)(nil),         // 20: jitllm.v1.HostPageCache
 }
 var file_jitllm_v1_telemetry_proto_depIdxs = []int32{
-	15, // 0: jitllm.v1.ServerInfo.devices:type_name -> jitllm.v1.Device
-	16, // 1: jitllm.v1.ModelStats.residency:type_name -> jitllm.v1.Residency
-	5,  // 2: jitllm.v1.ModelStats.batch:type_name -> jitllm.v1.BatchStats
-	4,  // 3: jitllm.v1.ModelStats.page_sources:type_name -> jitllm.v1.PageSources
-	17, // 4: jitllm.v1.PageSources.host_tensor_bytes:type_name -> jitllm.v1.ByteSize
-	17, // 5: jitllm.v1.PageSources.peer_tensor_bytes:type_name -> jitllm.v1.ByteSize
-	17, // 6: jitllm.v1.PageSources.peer_expert_bytes:type_name -> jitllm.v1.ByteSize
-	6,  // 7: jitllm.v1.BatchStats.choices:type_name -> jitllm.v1.JointChoice
-	1,  // 8: jitllm.v1.SessionStats.pool:type_name -> jitllm.v1.PoolStats
-	2,  // 9: jitllm.v1.SessionStats.mixture:type_name -> jitllm.v1.MixtureStats
-	3,  // 10: jitllm.v1.GetStatsResponse.models:type_name -> jitllm.v1.ModelStats
-	7,  // 11: jitllm.v1.GetStatsResponse.sessions:type_name -> jitllm.v1.SessionStats
-	15, // 12: jitllm.v1.GetStatsResponse.devices:type_name -> jitllm.v1.Device
-	18, // 13: jitllm.v1.GetStatsResponse.host:type_name -> jitllm.v1.HostMemory
-	10, // 14: jitllm.v1.GetStatsResponse.orchestrator:type_name -> jitllm.v1.OrchestratorStats
-	19, // 15: jitllm.v1.GetStatsResponse.host_page_cache:type_name -> jitllm.v1.HostPageCache
-	11, // 16: jitllm.v1.OrchestratorStats.moves:type_name -> jitllm.v1.OrchestratorMove
-	0,  // 17: jitllm.v1.GetServerInfoResponse.info:type_name -> jitllm.v1.ServerInfo
-	8,  // 18: jitllm.v1.TelemetryService.GetStats:input_type -> jitllm.v1.GetStatsRequest
-	12, // 19: jitllm.v1.TelemetryService.WatchStats:input_type -> jitllm.v1.WatchStatsRequest
-	13, // 20: jitllm.v1.TelemetryService.GetServerInfo:input_type -> jitllm.v1.GetServerInfoRequest
-	9,  // 21: jitllm.v1.TelemetryService.GetStats:output_type -> jitllm.v1.GetStatsResponse
-	9,  // 22: jitllm.v1.TelemetryService.WatchStats:output_type -> jitllm.v1.GetStatsResponse
-	14, // 23: jitllm.v1.TelemetryService.GetServerInfo:output_type -> jitllm.v1.GetServerInfoResponse
-	21, // [21:24] is the sub-list for method output_type
-	18, // [18:21] is the sub-list for method input_type
-	18, // [18:18] is the sub-list for extension type_name
-	18, // [18:18] is the sub-list for extension extendee
-	0,  // [0:18] is the sub-list for field type_name
+	16, // 0: jitllm.v1.ServerInfo.devices:type_name -> jitllm.v1.Device
+	17, // 1: jitllm.v1.ModelStats.residency:type_name -> jitllm.v1.Residency
+	6,  // 2: jitllm.v1.ModelStats.batch:type_name -> jitllm.v1.BatchStats
+	5,  // 3: jitllm.v1.ModelStats.page_sources:type_name -> jitllm.v1.PageSources
+	4,  // 4: jitllm.v1.ModelStats.streamed_history:type_name -> jitllm.v1.StreamedHistory
+	18, // 5: jitllm.v1.PageSources.host_tensor_bytes:type_name -> jitllm.v1.ByteSize
+	18, // 6: jitllm.v1.PageSources.peer_tensor_bytes:type_name -> jitllm.v1.ByteSize
+	18, // 7: jitllm.v1.PageSources.peer_expert_bytes:type_name -> jitllm.v1.ByteSize
+	7,  // 8: jitllm.v1.BatchStats.choices:type_name -> jitllm.v1.JointChoice
+	1,  // 9: jitllm.v1.SessionStats.pool:type_name -> jitllm.v1.PoolStats
+	2,  // 10: jitllm.v1.SessionStats.mixture:type_name -> jitllm.v1.MixtureStats
+	3,  // 11: jitllm.v1.GetStatsResponse.models:type_name -> jitllm.v1.ModelStats
+	8,  // 12: jitllm.v1.GetStatsResponse.sessions:type_name -> jitllm.v1.SessionStats
+	16, // 13: jitllm.v1.GetStatsResponse.devices:type_name -> jitllm.v1.Device
+	19, // 14: jitllm.v1.GetStatsResponse.host:type_name -> jitllm.v1.HostMemory
+	11, // 15: jitllm.v1.GetStatsResponse.orchestrator:type_name -> jitllm.v1.OrchestratorStats
+	20, // 16: jitllm.v1.GetStatsResponse.host_page_cache:type_name -> jitllm.v1.HostPageCache
+	12, // 17: jitllm.v1.OrchestratorStats.moves:type_name -> jitllm.v1.OrchestratorMove
+	0,  // 18: jitllm.v1.GetServerInfoResponse.info:type_name -> jitllm.v1.ServerInfo
+	9,  // 19: jitllm.v1.TelemetryService.GetStats:input_type -> jitllm.v1.GetStatsRequest
+	13, // 20: jitllm.v1.TelemetryService.WatchStats:input_type -> jitllm.v1.WatchStatsRequest
+	14, // 21: jitllm.v1.TelemetryService.GetServerInfo:input_type -> jitllm.v1.GetServerInfoRequest
+	10, // 22: jitllm.v1.TelemetryService.GetStats:output_type -> jitllm.v1.GetStatsResponse
+	10, // 23: jitllm.v1.TelemetryService.WatchStats:output_type -> jitllm.v1.GetStatsResponse
+	15, // 24: jitllm.v1.TelemetryService.GetServerInfo:output_type -> jitllm.v1.GetServerInfoResponse
+	22, // [22:25] is the sub-list for method output_type
+	19, // [19:22] is the sub-list for method input_type
+	19, // [19:19] is the sub-list for extension type_name
+	19, // [19:19] is the sub-list for extension extendee
+	0,  // [0:19] is the sub-list for field type_name
 }
 
 func init() { file_jitllm_v1_telemetry_proto_init() }
@@ -1677,7 +1804,7 @@ func file_jitllm_v1_telemetry_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_jitllm_v1_telemetry_proto_rawDesc), len(file_jitllm_v1_telemetry_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   15,
+			NumMessages:   16,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

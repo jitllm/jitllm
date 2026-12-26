@@ -353,6 +353,7 @@ func newGPUProbe(d backend.Device) (*gpuProbe, error) {
 	if s, ok := d.(backend.SharedMemoryDevice); ok {
 		dev.Shared = s.SharedPerMultiprocessor()
 	}
+	dev.GroupShared = backend.GroupShared(d)
 	return &gpuProbe{d: d, reg: composer.Default(), dev: dev, clk: clk}, nil
 }
 

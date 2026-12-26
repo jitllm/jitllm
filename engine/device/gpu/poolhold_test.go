@@ -230,3 +230,56 @@ func TestAPageInPagesOutTheOtherDevicesBlock(t *testing.T) {
 	poolHeld(t, g, pool)
 	t.Logf("%d block(s) of the other device paged out for the page-ins", da.stats().PeerPageOuts-outs)
 }
+
+// TestTheLastStreamedBlockOutGivesBackItsSwapSlot: the bytes a page-out keeps
+// in the pool rather than giving back (devShared.swapHeld, keepOf) are kept
+// for the NEXT page-in of a streamed block of this device. Once the last
+// streamed block is released there is no next page-in, so the hold goes back
+// to the pool for the other device to spend -- not at the model's teardown,
+// which is the only place that returned it.
+func TestTheLastStreamedBlockOutGivesBackItsSwapSlot(t *testing.T) {
+	const n = 4
+	p := pagePlan()
+	card := cardFor(t, p, 3, noPromptReserve())
+	g, pool, _, _ := pooledPair(t, card, card, 1<<40, noPromptReserve())
+	da := g.devs[0]
+	before := pool.Used()
+	streamedOn(t, g, n)
+	if !token(t, g, p, n, 0) {
+		t.Fatalf("token 0: %s", g.Err())
+	}
+	// The slot is kept once no streamed page is left to give it back
+	// (slotKeep), which is where a history's growth on the other device
+	// leaves this one; TestAPageInPagesOutTheOtherDevicesBlock pages its
+	// blocks out the same way.
+	da.mu.Lock()
+	for li := range da.stream {
+		if l := da.layers[li]; l != nil && l.pg != nil && l.pg.in {
+			da.pageOut(li)
+		}
+	}
+	held := da.swapHeld
+	da.mu.Unlock()
+	if held == 0 || inBlocks(da) != 0 {
+		t.Fatalf("no page-out kept a slot in the pool (%d block(s) in, %d page-out(s)): the gate proves nothing",
+			inBlocks(da), da.stats().PageOuts)
+	}
+	g.ReleaseForms(0, n)
+	da.mu.Lock()
+	after, blocks := da.swapHeld, len(da.layers)
+	da.mu.Unlock()
+	if blocks != 0 {
+		t.Fatalf("%d block(s) still placed after the release: the gate proves nothing", blocks)
+	}
+	if after != 0 {
+		t.Errorf("the last streamed block left and %d of the %d bytes it kept for its next page-in "+
+			"are still charged to this device's share of the pool", after, held)
+	}
+	if got := pool.Used(); got != before {
+		t.Fatalf("the pool holds %d bytes with no block on either device, %d before the placement: "+
+			"%d of them are the swap slot of a device that streams nothing", got, before, after)
+	}
+	poolHeld(t, g, pool)
+	t.Logf("the slot held %d bytes while four blocks streamed, %d after the last left; pool %d of %d",
+		held, after, pool.Used(), pool.Limit())
+}

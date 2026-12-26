@@ -141,7 +141,7 @@ func LibraryStreams(f *jlm.File, c *jlm.Config, arch string) error {
 	if err != nil {
 		return err
 	}
-	s := &jlm.Source{}
+	s := newSource(&jlm.Source{})
 	for _, e := range f.Entries() {
 		s.Tensors = append(s.Tensors, jlm.Tensor{Role: e.Role, Block: e.Block, Index: e.Index, Type: e.Type, NDim: e.NDim,
 			Dims: e.Dims, Name: e.Name})
@@ -153,7 +153,7 @@ func LibraryStreams(f *jlm.File, c *jlm.Config, arch string) error {
 // keys. Stated streams are the container's, and the count the converter
 // laid the tensors out by (PredStreams) is not. A config of several streams,
 // or of an n-gram block, that no statement states is refused.
-func stateGraphStreams(c *jlm.Config, s *jlm.Source, g *mjGraph, src jinja.Value) error {
+func stateGraphStreams(c *jlm.Config, s *source, g *mjGraph, src jinja.Value) error {
 	if c.NLayer == 0 {
 		return nil
 	}
@@ -172,7 +172,7 @@ func stateGraphStreams(c *jlm.Config, s *jlm.Source, g *mjGraph, src jinja.Value
 	}
 	var ferr error
 	facts := func(li int) (*blockFacts, map[string]jinja.Value) {
-		bf := blockFactsOf(c, s, li, names)
+		bf := blockFactsOf(c, s, li, jlm.OwnerTokens, names)
 		bf.src = src
 		vars, err := g.withFacts(bf.vars())
 		if err != nil && ferr == nil {

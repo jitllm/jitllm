@@ -452,8 +452,8 @@ func (k *Kernel) redirectOutside(f, to, c, from int) {
 		if nd.Op == OpFold && nd.At != c {
 			return
 		}
-		for _, a := range k.Operands(&nd) {
-			walk(*a)
+		for a := range k.Reads(&nd) {
+			walk(a)
 		}
 	}
 	for _, g := range k.foldsOf(c) {
@@ -461,8 +461,8 @@ func (k *Kernel) redirectOutside(f, to, c, from int) {
 	}
 	for _, s := range k.Stores {
 		if s.At == c && !s.Barrier && !s.Run {
-			for _, a := range k.storeArgs(&s) {
-				walk(*a)
+			for a := range k.storeReads(&s) {
+				walk(a)
 			}
 		}
 	}
@@ -470,21 +470,23 @@ func (k *Kernel) redirectOutside(f, to, c, from int) {
 		if inside[i] || i >= from {
 			continue
 		}
-		for _, a := range k.Operands(&k.Nodes[i]) {
-			if *a == f {
-				*a = to
+		k.mapOperands(&k.Nodes[i], func(x int) int {
+			if x == f {
+				return to
 			}
-		}
+			return x
+		})
 	}
 	for i := range k.Stores {
 		s := &k.Stores[i]
 		if s.Barrier || s.Run || s.At == c {
 			continue
 		}
-		for _, a := range k.storeArgs(s) {
-			if *a == f {
-				*a = to
+		k.mapStore(s, func(x int) int {
+			if x == f {
+				return to
 			}
-		}
+			return x
+		})
 	}
 }

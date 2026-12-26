@@ -54,52 +54,19 @@ func ParsePreTokenizer(r io.Reader) ([]Op, error) {
 // for a field: on a model with no Split a scan runs into model.vocab and
 // returns a vocabulary token as a pattern. It is exported for scripts/gentok.
 func PreTokenizerObject(b []byte) ([]byte, error) {
-	s := string(b)
-	i := strings.Index(s, `"pre_tokenizer"`)
-	if i < 0 {
-		return nil, fmt.Errorf(`tok: no "pre_tokenizer" in the first %d bytes`, len(b))
-	}
 	// A null pre_tokenizer is a value (sentencepiece-derived files carry it);
 	// scanning for the next "{" would parse some other object. The value is
 	// inspected and an explicit null reported as itself.
-	v := strings.TrimLeft(s[i+len(`"pre_tokenizer"`):], " \t\r\n")
-	v = strings.TrimPrefix(v, ":")
-	v = strings.TrimLeft(v, " \t\r\n")
-	if strings.HasPrefix(v, "null") {
+	obj, null, err := jsonMemberObject(string(b), "pre_tokenizer")
+	if err != nil {
+		return nil, err
+	}
+	if null {
 		return nil, fmt.Errorf("tok: pre_tokenizer is null -- this tokenizer.json " +
 			"pre-tokenizes nothing, which is what a sentencepiece-derived BPE " +
 			"looks like; it needs the SPM path, not a pre-tokenizer pipeline")
 	}
-	if !strings.HasPrefix(v, "{") {
-		return nil, fmt.Errorf("tok: pre_tokenizer is not an object")
-	}
-	start := i + len(s[i:]) - len(v)
-	depth, inStr, esc := 0, false, false
-	for k := start; k < len(s); k++ {
-		c := s[k]
-		if inStr {
-			switch {
-			case esc:
-				esc = false
-			case c == '\\':
-				esc = true
-			case c == '"':
-				inStr = false
-			}
-			continue
-		}
-		switch c {
-		case '"':
-			inStr = true
-		case '{':
-			depth++
-		case '}':
-			if depth--; depth == 0 {
-				return []byte(s[start : k+1]), nil
-			}
-		}
-	}
-	return nil, fmt.Errorf("tok: pre_tokenizer object truncated at %d bytes", len(b))
+	return []byte(obj), nil
 }
 
 // flattenPreTokenizer walks a Sequence into an ordered Op list. Order is
