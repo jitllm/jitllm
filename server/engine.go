@@ -19,6 +19,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -155,6 +156,14 @@ type Config struct {
 	// NoReoffer keeps the blocks a card declined for room at a load on the
 	// CPU once room comes back, on every load (engine.WithReoffer).
 	NoReoffer bool
+
+	// LoadCores is how many of the CPU's cores a model loading beside
+	// another composes on: for the load's length every crew runs its
+	// regions on the rest (sched.Crews.Lend), so a session decoding there
+	// keeps its cores rather than waiting behind the load's goroutines. Zero
+	// takes DefaultLoadCores; negative lends none, and the load then
+	// composes on every core.
+	LoadCores int
 
 	// Outgrow is what makes room for a history that outgrows its card once
 	// no other model gives way: blocks to the CPU, history to host memory,
@@ -392,6 +401,24 @@ func New(cfg Config) *Engine {
 		gates:      map[string]*gate{},
 		aliases:    map[string]string{},
 	}
+}
+
+// DefaultLoadCores is the cores a load beside a loaded model composes on:
+// a sixth of the process's, one at least. On a Xeon E5-2680 v4's twelve, a
+// 1B decoding while a 7B mixture loads kept its worst gap at <MEASURED>.
+func DefaultLoadCores() int { return max(runtime.GOMAXPROCS(0)/6, 1) }
+
+// lendForLoad lends the crews' cores a load composes on while another model
+// is loaded (Config.LoadCores), until the release it returns runs.
+func (e *Engine) lendForLoad() (release func()) {
+	n := cmp.Or(e.cfg.LoadCores, DefaultLoadCores())
+	e.mu.Lock()
+	beside := len(e.models) > 0
+	e.mu.Unlock()
+	if n < 0 || !beside {
+		return func() {}
+	}
+	return e.crews.Lend(n)
 }
 
 // ModelDir is where ListModels scans and a bare name resolves.
@@ -833,6 +860,7 @@ func (e *Engine) LoadModel(o LoadOptions) (*LoadedModel, error) {
 	if o.MaxDeviceBlocks == 0 {
 		o.MaxDeviceBlocks = -1
 	}
+	defer e.lendForLoad()()
 	o.DeviceIDs = DefaultDevices(o.DeviceIDs)
 	path := e.ResolvePath(o.Path)
 	id := o.ModelID

@@ -140,7 +140,7 @@ func (c *CPU) of(model uint64) *modelOn {
 	}
 	o := c.models[model]
 	if o == nil {
-		o = &modelOn{forms: Forms{Target: c.Target}}
+		o = &modelOn{forms: Forms{Target: c.Target, fan: cpu.CrewsOf(c.pool...).Fan}}
 		o.arenas.HoldWith(func() { c.HoldModel(model) }, func() { c.ReleaseModel(model) })
 		c.models[model] = o
 	}

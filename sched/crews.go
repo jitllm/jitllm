@@ -15,6 +15,8 @@ import (
 type Crews struct {
 	mu sync.Mutex
 	m  map[string]*Pool
+	// lend is the cores kept for work beside the crews (Lend).
+	lend lending
 
 	// GOMAXPROCS is process state: a save-and-restore per model breaks as soon
 	// as two raised phases overlap, the first to end restoring a width the
