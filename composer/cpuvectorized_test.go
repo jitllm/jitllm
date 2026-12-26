@@ -55,8 +55,8 @@ func TestComposedCPUWeightReadsVectorize(t *testing.T) {
 							continue
 						}
 						n++
-						if !slices.Contains(c.Passes, "vectorize") && !slices.Contains(c.Passes, "jam") {
-							scalar = append(scalar, fmt.Sprintf("%s: %s is scalar (%s)", name, c.Name, strings.Join(c.Passes, ",")))
+						if why := weightReadCriterion(typ)(c, at); why != "" {
+							scalar = append(scalar, fmt.Sprintf("%s: %s %s (%s)", name, c.Name, why, strings.Join(c.Passes, ",")))
 						}
 					}
 					if n == 0 {
@@ -70,10 +70,29 @@ func TestComposedCPUWeightReadsVectorize(t *testing.T) {
 	for _, s := range scalar {
 		t.Error(s)
 	}
-	t.Logf("%d weight-reading kernels, %d scalar", checked, len(scalar))
+	t.Logf("%d weight-reading kernels, %d short of their type's criterion", checked, len(scalar))
 	if checked == 0 {
 		t.Fatal("no kernel read a weight: this gate proved nothing")
 	}
+}
+
+// weightReadCriterion is what a weight-reading kernel of typ at step rows
+// must have taken, as the reason it fails ("" where it passes): a type
+// whose form needs more than lanes states its own.
+func weightReadCriterion(typ quant.Type) func(c Code, rows int) string {
+	switch typ {
+	default:
+		return runsAcrossLanes
+	}
+}
+
+// runsAcrossLanes fails a kernel neither Vectorize nor Jam ran across
+// lanes: RowJam's rows alone are scalar code.
+func runsAcrossLanes(c Code, rows int) string {
+	if slices.Contains(c.Passes, "vectorize") || slices.Contains(c.Passes, "jam") {
+		return ""
+	}
+	return "is scalar"
 }
 
 // nn512 is a prompt chunk's rows on the CPU (nn.MaxHostPrefillChunk).
