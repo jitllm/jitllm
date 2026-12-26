@@ -42,11 +42,12 @@ type DefaultMemoryPolicy struct {
 	// hostAt is the host's stable memory at the last re-division.
 	hostAt uint64
 
-	// Promotions, Demotions, Judged, Reverts and HostGrows count what the
-	// policy did: blocks placed onto room, blocks moved off for pressure,
-	// promotions measured, those measured slower and undone, and
-	// re-divisions of the host.
-	Promotions, Demotions, Judged, Reverts, HostGrows atomic.Int64
+	// Promotions, Demotions, Judged, Reverts, Regrows and HostGrows count
+	// what the policy did: blocks placed onto room, blocks moved off for
+	// pressure, promotions measured, those measured slower and undone,
+	// growths an offer made past its first where the estimate fell short,
+	// and re-divisions of the host.
+	Promotions, Demotions, Judged, Reverts, Regrows, HostGrows atomic.Int64
 }
 
 // growKey is one model's budget on one card.
@@ -342,6 +343,9 @@ func (p *DefaultMemoryPolicy) offer(e *Engine, lm *LoadedModel, g *gpu.GPU, i in
 			p.grown[k] += grant
 			pg.grant += grant
 			spent += grant
+			if try > 0 {
+				p.Regrows.Add(1)
+			}
 		}
 		e.placeOwed(lm, limit)
 	}
