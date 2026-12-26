@@ -78,11 +78,13 @@ type polyCalls struct {
 }
 
 type polyResult struct {
-	Result struct {
-		Content string `json:"content"`
-		Name    string `json:"name,omitempty"`
-		ID      string `json:"tool_call_id,omitempty"`
-	} `json:"tool_response"`
+	Result polyResultResult `json:"tool_response"`
+}
+
+type polyResultResult struct {
+	Content string `json:"content"`
+	Name    string `json:"name,omitempty"`
+	ID      string `json:"tool_call_id,omitempty"`
 }
 
 // dump2 is v as JSON written with a two-space indent.
@@ -185,13 +187,9 @@ func genericExample(render func([]ChatMessage, bool) (string, error), eos string
 // whose parameter schema the converter does not build takes any JSON object
 // for its arguments, as a forced call in any other form does.
 func genericGrammar(tools ToolSet, choice ToolChoice, names []string) (string, error) {
-	type str struct {
-		Type  string `json:"type"`
-		Const string `json:"const,omitempty"`
-	}
 	type callProps struct {
-		Name      str             `json:"name"`
-		Arguments json.RawMessage `json:"arguments"`
+		Name      genericGrammarStr `json:"name"`
+		Arguments json.RawMessage   `json:"arguments"`
 	}
 	type object[P any] struct {
 		Type       string   `json:"type"`
@@ -209,24 +207,16 @@ func genericGrammar(tools ToolSet, choice ToolChoice, names []string) (string, e
 			if plain || len(params) == 0 || string(params) == "null" {
 				params = []byte(`{"type":"object"}`)
 			}
-			calls[i] = object[callProps]{Type: "object", Properties: callProps{str{"string", n}, params},
+			calls[i] = object[callProps]{Type: "object", Properties: callProps{genericGrammarStr{"string", n}, params},
 				Required: []string{"name", "arguments"}}
 		}
 		call := calls[0]
 		if len(calls) > 1 {
 			call = anyOf{calls}
 		}
-		var schema any = object[struct {
-			ToolCall any `json:"tool_call"`
-		}]{Type: "object", Properties: struct {
-			ToolCall any `json:"tool_call"`
-		}{call}, Required: []string{"tool_call"}}
+		var schema any = object[genericGrammarSchema]{Type: "object", Properties: genericGrammarSchema{call}, Required: []string{"tool_call"}}
 		if !choice.Forces() {
-			schema = anyOf{[]any{schema, object[struct {
-				Response str `json:"response"`
-			}]{Type: "object", Properties: struct {
-				Response str `json:"response"`
-			}{str{Type: "string"}}, Required: []string{"response"}}}}
+			schema = anyOf{[]any{schema, object[genericGrammarRow]{Type: "object", Properties: genericGrammarRow{genericGrammarStr{Type: "string"}}, Required: []string{"response"}}}}
 		}
 		b, err := json.Marshal(schema)
 		if err != nil {
@@ -240,6 +230,14 @@ func genericGrammar(tools ToolSet, choice ToolChoice, names []string) (string, e
 		return build(true)
 	}
 	return g, err
+}
+
+type genericGrammarRow struct {
+	Response genericGrammarStr `json:"response"`
+}
+
+type genericGrammarSchema struct {
+	ToolCall any `json:"tool_call"`
 }
 
 // genericReply is what a generic reply holds so far, read from its text.
@@ -351,11 +349,7 @@ func readGeneric(s string, tools ToolSet, final bool) genericReply {
 
 // call adds the call one object writes, when it names a declared tool.
 func (r *genericReply) call(obj string, tools ToolSet) {
-	var c struct {
-		Name      string          `json:"name"`
-		Arguments json.RawMessage `json:"arguments"`
-		ID        string          `json:"id"`
-	}
+	var c callC
 	if json.Unmarshal([]byte(obj), &c) != nil || !tools.known(c.Name) {
 		return
 	}
@@ -370,6 +364,12 @@ func (r *genericReply) call(obj string, tools ToolSet) {
 		b.WriteString("{}")
 	}
 	r.calls = append(r.calls, ToolCall{ID: c.ID, Name: c.Name, Arguments: b.String()})
+}
+
+type callC struct {
+	Name      string          `json:"name"`
+	Arguments json.RawMessage `json:"arguments"`
+	ID        string          `json:"id"`
 }
 
 // text is the reply's content: the response's text, a response that is not
@@ -592,4 +592,9 @@ func (g *genericRead) finish(text string, tools ToolSet) (string, []ToolCall, st
 	}
 	calls := r.calls[min(g.sent, len(r.calls)):]
 	return tail, calls, content
+}
+
+type genericGrammarStr struct {
+	Type  string `json:"type"`
+	Const string `json:"const,omitempty"`
 }

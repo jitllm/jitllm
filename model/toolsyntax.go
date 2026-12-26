@@ -75,12 +75,7 @@ func ToolSetOf(names []string) ToolSet { return ToolSet{names: names, any: names
 // ParseToolSet reads an OpenAI-shaped tool list ([{"type": "function",
 // "function": {name, parameters}}]).
 func ParseToolSet(tools []byte) ToolSet {
-	var ts []struct {
-		Function struct {
-			Name       string          `json:"name"`
-			Parameters json.RawMessage `json:"parameters"`
-		} `json:"function"`
-	}
+	var ts []parseToolSetTs
 	t := ToolSet{schemas: map[string]json.RawMessage{}}
 	if json.Unmarshal(tools, &ts) != nil {
 		return t
@@ -92,6 +87,15 @@ func ParseToolSet(tools []byte) ToolSet {
 	return t
 }
 
+type parseToolSetTs struct {
+	Function parseToolSetFunction `json:"function"`
+}
+
+type parseToolSetFunction struct {
+	Name       string          `json:"name"`
+	Parameters json.RawMessage `json:"parameters"`
+}
+
 // Names are the declared tools' names.
 func (t ToolSet) Names() []string { return t.names }
 
@@ -100,11 +104,7 @@ func (t ToolSet) known(n string) bool { return n != "" && (t.any || slices.Conta
 // propType is the declared type of tool's argument key: "" when the schema
 // names none.
 func (t ToolSet) propType(tool, key string) string {
-	var s struct {
-		Properties map[string]struct {
-			Type json.RawMessage `json:"type"`
-		} `json:"properties"`
-	}
+	var s propTypeS
 	if json.Unmarshal(t.schemas[tool], &s) != nil {
 		return ""
 	}
@@ -125,6 +125,14 @@ func (t ToolSet) propType(tool, key string) string {
 		}
 	}
 	return ""
+}
+
+type propTypeS struct {
+	Properties map[string]propTypeProperties `json:"properties"`
+}
+
+type propTypeProperties struct {
+	Type json.RawMessage `json:"type"`
 }
 
 // toolSpan is one region of a reply that is tool-call markup: [start, end) of

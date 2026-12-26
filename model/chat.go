@@ -738,10 +738,7 @@ func (m *Model) PromptSpansMedia(text, ph, vph string, pics []Span, videos []Vid
 		video   bool
 	}
 	var holds []hold
-	for _, k := range []struct {
-		ph    string
-		video bool
-	}{{ph, false}, {vph, true}} {
+	for _, k := range []promptSpansMediaRow{{ph, false}, {vph, true}} {
 		for i := 0; k.ph != ""; {
 			j := strings.Index(text[i:], k.ph)
 			if j < 0 {
@@ -812,6 +809,11 @@ func (m *Model) PromptSpansMedia(text, ph, vph string, pics []Span, videos []Vid
 		}
 	}
 	return out, nil
+}
+
+type promptSpansMediaRow struct {
+	ph    string
+	video bool
 }
 
 // mediaPlaceholder is what the template writes for one image part, or for
