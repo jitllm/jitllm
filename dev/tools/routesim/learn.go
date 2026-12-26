@@ -308,7 +308,7 @@ type reseedCache struct {
 func (c *reseedCache) name() string { return c.label }
 
 func (c *reseedCache) setPhase(decode bool) {
-	if ph, ok := c.cache.(interface{ setPhase(bool) }); ok {
+	if ph, ok := c.cache.(setPhaser); ok {
 		ph.setPhase(decode)
 	}
 	if !decode || c.done {
@@ -325,6 +325,8 @@ func (c *reseedCache) setPhase(decode bool) {
 		}
 	}
 }
+
+type setPhaser interface{ setPhase(bool) }
 
 // reseeded is c refilled with seed's hottest pages at the first decode step.
 func reseeded(c cache, label string, seed []event, nPages int, capB int64, size func(int32) int64) cache {
