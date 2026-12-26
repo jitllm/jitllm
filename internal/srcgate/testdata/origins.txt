@@ -956,6 +956,7 @@ bug	engine/device/cpudev/form.go	"the block reads its residual after writing its
 bug	engine/device/cpudev/forms.go	"the form's building did not finish"
 bug	engine/device/cpudev/lanes.go	"block %d: a bidirectional chunk of %d rows runs whole on its rows' form, one sequence in order with no rewind mark, and these rows are not one"
 bug	engine/device/cpudev/lanes.go	"cpudev: a run of %d rows with a head is the rows' call"
+bug	engine/device/cpudev/lanes.go	"cpudev: block %d's %d missed rows over %d and %d floats"
 bug	engine/device/cpudev/lanes.go	"cpudev: row %d's session has no calls on the CPU device"
 bug	engine/device/cpudev/lanes.go	"cpudev: rows with a head are the head's call"
 bug	engine/device/cpudev/lanes.go	"model: block %d reads its rows' tokens, which the step gives none of"
