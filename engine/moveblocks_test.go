@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 
@@ -70,6 +71,27 @@ func TestBlocksMoveBetweenDevices(t *testing.T) {
 	eachEncoder(t, embedBlocksMoveBetweenDevices)
 }
 
+// TestTheCPUMoveBandRefusesAWrongMove runs TestBlocksMoveBetweenDevices'
+// CPU arm with each wrong move and demands its band refuses it: a band the
+// model's own CPU distance sets must still see a move that loses history.
+func TestTheCPUMoveBandRefusesAWrongMove(t *testing.T) {
+	wrong := []string{moveDropsHistory: "drops-history", moveShortPosition: "short-position", moveStaleUpload: "stale-upload"}
+	for _, name := range append([]string{"Llama-3.2-1B-Instruct-Q4_K_M.gguf"}, weightTypeModels()...) {
+		src := testmodels.Path(name)
+		for viol := moveDropsHistory; viol < len(wrong); viol++ {
+			t.Run(name+"/"+wrong[viol], func(t *testing.T) {
+				path := jlmOf(t, src)
+				open := func() (*model.Model, error) { return model.Open(path) }
+				err := movedLogitsBand(t, open, moveCPU, composedParts, nil, viol)
+				if err == nil {
+					t.Fatalf("the band took a move that %s", wrong[viol])
+				}
+				t.Logf("refused: %v", err)
+			})
+		}
+	}
+}
+
 // The arms of TestBlocksMoveBetweenDevices.
 const (
 	moveWhole = iota
@@ -97,6 +119,49 @@ func blocksMoveBetweenDevicesWith(t *testing.T, path string, arm int, parts nn.P
 // blocksMoveBetweenDevicesOf is blocksMoveBetweenDevicesWith on the model
 // open opens.
 func blocksMoveBetweenDevicesOf(t *testing.T, open func() (*model.Model, error), arm int, parts nn.Parts, check func(gpu.Stats), opts ...Option) {
+	if err := movedLogitsBand(t, open, arm, parts, check, moveRight, opts...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The moves the CPU arm's band must refuse (RULE 10), each a test-side
+// mutation of one move's history:
+const (
+	moveRight = iota
+	// moveDropsHistory: the move to the CPU leaves one moved block's
+	// history behind, its pages read as zero.
+	moveDropsHistory
+	// moveShortPosition: the move to the CPU carries every moved block's
+	// history one position short, the last row unwritten.
+	moveShortPosition
+	// moveStaleUpload: the move back leaves one block on the card with its
+	// history as it stood at the move to the CPU, none of the rows the CPU
+	// wrote.
+	moveStaleUpload
+)
+
+// zeroRows zeroes block li's history at positions [from, pos) on the side
+// route r reaches.
+func zeroRows(t *testing.T, st *Instance, r *route, li, from, pos int) {
+	t.Helper()
+	if st.readsOther(li) {
+		return
+	}
+	_, _, k, v := kvMigBufs(st.kvlAt(li), pos)
+	w := st.kvlAt(li).kvDim()
+	if r.kvmig == nil || !r.kvmig.MigrateKV(li, k, v, pos, false) {
+		t.Fatalf("block %d's history would not read for the violation", li)
+	}
+	clear(k[from*w:])
+	clear(v[from*w:])
+	if !r.kvmig.MigrateKV(li, k, v, pos, true) {
+		t.Fatalf("block %d's history would not write for the violation", li)
+	}
+}
+
+// movedLogitsBand is blocksMoveBetweenDevicesOf with the move viol names,
+// returning what the logit band found.
+func movedLogitsBand(t *testing.T, open func() (*model.Model, error), arm int, parts nn.Parts, check func(gpu.Stats), viol int, opts ...Option) error {
 	a, b := moveDevices(t)
 	g, err := openGPU(t, gpu.WithDevices(a+","+b), gpu.WithDeviceTune(gpu.TuneOff))
 	if err != nil || g == nil {
@@ -104,7 +169,7 @@ func blocksMoveBetweenDevicesOf(t *testing.T, open func() (*model.Model, error),
 	}
 	defer g.Close()
 	distinctCards(t, g)
-	instOpts := append(opts, WithPlacement(Placement{Rest: &Place{On: a}, Head: &Place{On: a}}))
+	instOpts := append(slices.Clone(opts), WithPlacement(Placement{Rest: &Place{On: a}, Head: &Place{On: a}}))
 	m, err := open()
 	if err != nil {
 		t.Fatal(err)
@@ -114,7 +179,7 @@ func blocksMoveBetweenDevicesOf(t *testing.T, open func() (*model.Model, error),
 		t.Skip("no KV-sharing group: the split arm is the upper arm")
 	}
 
-	const ntok, moveAt, backAt = 12, 4, 8
+	const ntok, moveAt, backAt = 12, moveAtToken, 8
 	prompt := m.Vocab.Encode("The capital of France is a city that", true)
 	maxSeq := len(prompt) + ntok + 1
 
@@ -161,6 +226,7 @@ func blocksMoveBetweenDevicesOf(t *testing.T, open func() (*model.Model, error),
 		var moves []BlockMove
 		var pm *PendingMove
 		to, from := b, a
+		atCPU := 0
 		for i := 0; i < ntok; i++ {
 			lg = append(lg, append([]float32(nil), logits...))
 			next := Greedy(logits)
@@ -190,6 +256,22 @@ func blocksMoveBetweenDevicesOf(t *testing.T, open func() (*model.Model, error),
 					t.Fatalf("%s -> %s, blocks %d..%d: %v", from, to, lo, hi-1, err)
 				}
 				pm = nil
+				if viol != moveRight && len(mv.Moved) > 0 {
+					mid := mv.Moved[len(mv.Moved)/2]
+					switch {
+					case to == nn.CPU && viol == moveDropsHistory:
+						zeroRows(t, st, &st.routes[routeLanes], mid, 0, st.pos)
+					case to == nn.CPU && viol == moveShortPosition:
+						for _, li := range mv.Moved {
+							zeroRows(t, st, &st.routes[routeLanes], li, st.pos-1, st.pos)
+						}
+					case to != nn.CPU && from == nn.CPU && viol == moveStaleUpload:
+						zeroRows(t, st, &st.routes[routeView], mid, atCPU, st.pos)
+					}
+				}
+				if to == nn.CPU {
+					atCPU = st.pos
+				}
 				if got := st.PrefillRows() - rows; got != 0 {
 					t.Fatalf("the move %s -> %s computed %d prompt rows again", from, to, got)
 				}
@@ -238,25 +320,40 @@ func blocksMoveBetweenDevicesOf(t *testing.T, open func() (*model.Model, error),
 		t.Fatalf("%d of %d blocks were prepared ahead of the move", moves[0].Staged, len(moves[0].Moved))
 	}
 	same := arm != moveCPU && strings.SplitN(a, ":", 2)[0] == strings.SplitN(b, ":", 2)[0]
+	// The CPU arm's band is the model's own: how far the CPU's run lies from
+	// the card's with nothing moved, over the same tokens. A low-bit model
+	// amplifies the CPU's activation rounding as far as any move could.
+	limit, spread := 2.5, []float64(nil)
+	if arm == moveCPU {
+		spread = cpuSpread(t, m, g, a, b, prompt, ctl, ctlLogits, maxSeq, opts)
+		limit = cpuBandOf(spread)
+	}
 	var band float64
-	defer func() { t.Logf("largest logit difference after a move: %g", band) }()
+	defer func() { t.Logf("largest logit difference after a move: %g, the band %g", band, limit) }()
+	var out error
 	for i := range ctlLogits {
 		var worst float64
 		for j, v := range ctlLogits[i] {
 			worst = max(worst, math.Abs(float64(v-movedLogits[i][j])))
 		}
 		if math.IsNaN(worst) {
-			t.Fatalf("token %d: a non-finite logit", i)
+			return fmt.Errorf("token %d: a non-finite logit", i)
 		}
 		band = max(band, worst)
+		if spread != nil {
+			t.Logf("token %d: moved %.4f, the CPU's run %.4f from the control", i, worst, spread[i])
+		}
 		switch {
 		case i <= moveAt && worst != 0:
 			t.Fatalf("token %d is before any move and its logits differ by %g", i, worst)
 		case same && worst != 0:
 			t.Fatalf("token %d: two devices running the same kernels differ by %g after a move", i, worst)
-		case worst > 2.5:
-			t.Fatalf("token %d: the moved logits are %g from the control's, outside the band", i, worst)
+		case worst > limit && out == nil:
+			out = fmt.Errorf("token %d: the moved logits are %g from the control's, outside the band %g", i, worst, limit)
 		}
+	}
+	if out != nil {
+		return out
 	}
 	composedRan(t, parts, nil, g)
 	if check != nil {
@@ -271,6 +368,52 @@ func blocksMoveBetweenDevicesOf(t *testing.T, open func() (*model.Model, error),
 		}
 		t.Logf("the composer gathered %d steps' rows and %d prompts', the head moved %v", n, np, moves[0].Head)
 	}
+	return nil
+}
+
+// cpuBandK is the multiple of the CPU's own distance from the card the CPU
+// arm's moved logits may reach.
+const cpuBandK = 1.0
+
+// cpuBandOf is the CPU arm's band: cpuBandK times the largest distance of
+// the CPU's unmoved run from the card's, over the tokens past the move.
+func cpuBandOf(spread []float64) float64 {
+	return cpuBandK * slices.Max(spread[moveAtToken+1:])
+}
+
+// moveAtToken is the token the CPU arm moves its blocks at.
+const moveAtToken = 4
+
+// cpuSpread runs every block and the projection on the CPU from the prompt
+// on, teacher-forced on ids, and gives each token's largest logit difference
+// from ctl, the card's run.
+func cpuSpread(t *testing.T, m *model.Model, g *gpu.GPU, a, b string, prompt, ids []int32, ctl [][]float32, maxSeq int, opts []Option) []float64 {
+	t.Helper()
+	st := testInstance(t, m, maxSeq, append(slices.Clone(opts), WithPlacement(Placement{Rest: &Place{On: nn.CPU}, Head: &Place{On: nn.CPU}}))...)
+	defer st.Close()
+	if err := st.SetDevice(g); err != nil {
+		t.Fatal(err)
+	}
+	if on := len(st.placedOn(a)) + len(st.placedOn(b)); on > 0 {
+		t.Fatalf("the CPU's run left %d block(s) on the cards", on)
+	}
+	logits, err := st.Prefill(prompt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spread := make([]float64, len(ids))
+	for i := range ids {
+		for j, v := range ctl[i] {
+			spread[i] = max(spread[i], math.Abs(float64(v-logits[j])))
+		}
+		if math.IsNaN(spread[i]) {
+			t.Fatalf("token %d: a non-finite logit on the CPU", i)
+		}
+		if logits, err = st.Forward(ids[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return spread
 }
 
 // placedOn lists the blocks the named device holds for this Instance.
