@@ -74,7 +74,7 @@ func TestImportedWeightsAreTheHostsOwnBytes(t *testing.T) {
 	gpuLock(t)
 	devs := importDevices(t)
 	if len(devs) == 0 {
-		t.Skip("no GPU backend")
+		testdevices.NoCard(t, "no GPU backend")
 	}
 	var ran, importers []importCase
 	for _, d := range devs {

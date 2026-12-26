@@ -215,14 +215,16 @@ func (g *devTier) chainBegin(rs []run, head *nn.Head) bool {
 
 // chainCall is layersChain in session sid's view.
 func (g *devTier) chainCall(sid uint64, rs []run, pos int, x []float32, cs nn.RopeTables, head *nn.Head) (ok, taken bool) {
+	// Grown first: a set the growth rebuilds is freed, and a chain that took
+	// its sets before would run in the freed ones.
+	if !g.ensureKVCap(sid, pos+1) {
+		return false, true
+	}
 	if !g.chainBegin(rs, head) {
 		return false, false
 	}
 	defer g.unforceCard()
 	if g.injectedFail() {
-		return false, true
-	}
-	if !g.ensureKVCap(sid, pos+1) {
 		return false, true
 	}
 	g.pgRows = g.pagedRows(sid, g.pgRows, 1, 1, pos, nil)

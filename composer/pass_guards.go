@@ -8,26 +8,26 @@ type Guards struct{}
 
 func (Guards) Name() string { return "guards" }
 
-func (p Guards) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		var m *Kernel
-		for c, l := range k.Loops {
-			if l.Nonempty || l.Lanes > 0 || l.Count == 0 || k.Nodes[l.Count-1].Op != OpParam || k.countReaders(l.Count-1) != 1 || !k.lengthWord(l.Count-1) {
-				continue
-			}
-			if !k.reduces(c) {
-				continue
-			}
-			if m == nil {
-				m = k.clone()
-			}
-			m.Loops[c].Nonempty = true
+func (p Guards) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p Guards) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	var m *Kernel
+	for c, l := range k.Loops {
+		if l.Nonempty || l.Lanes > 0 || l.Count == 0 || k.Nodes[l.Count-1].Op != OpParam || k.countReaders(l.Count-1) != 1 || !k.lengthWord(l.Count-1) {
+			continue
+		}
+		if !k.reduces(c) {
+			continue
 		}
 		if m == nil {
-			return nil, false, nil
+			m = k.clone()
 		}
-		return []*Kernel{m}, true, nil
-	})
+		m.Loops[c].Nonempty = true
+	}
+	if m == nil {
+		return nil, false, nil
+	}
+	return []*Kernel{m}, true, nil
 }
 
 // lengthWord reports whether argument word p is a length the call states,

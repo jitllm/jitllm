@@ -2,6 +2,7 @@ package composer_test
 
 import (
 	"fmt"
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"math"
 	"math/rand"
 	"slices"
@@ -39,7 +40,7 @@ func TestComposedGPUAttendBidirRows(t *testing.T) {
 		}
 	}()
 	if len(devs) == 0 {
-		t.Skip("no GPU")
+		testdevices.NoCard(t, "no GPU")
 	}
 	ran := 0
 	for _, d := range devs {

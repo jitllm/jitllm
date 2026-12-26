@@ -283,7 +283,7 @@ func TestArenaOffRepacksEveryPageIn(t *testing.T) {
 func TestArenaPagesInOnRealHardware(t *testing.T) {
 	devs := backend.OpenWith(backend.Opts{Admit: testdevices.Admit()})
 	if len(devs) == 0 {
-		t.Skip("no GPU backend on this host")
+		testdevices.NoCard(t, "no GPU backend on this host")
 	}
 	for _, dev := range devs[1:] {
 		dev.Close()
