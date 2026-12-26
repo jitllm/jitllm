@@ -1,0 +1,86 @@
+package bench
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/jitllm/jitllm/engine"
+	"github.com/jitllm/jitllm/engine/device/gpu"
+	"github.com/jitllm/jitllm/internal/testdevices"
+	"github.com/jitllm/jitllm/internal/testmodels"
+	"github.com/jitllm/jitllm/model"
+)
+
+// TestFirstPictureRow is one sample of the first-picture row, a process
+// each: the model opened untimed, then the instance made and placed on a
+// card (make), the first prompt with a picture prefilled on a fresh
+// session to its logits (first), and a second, another picture, on
+// another session (warm). It prints one ROW line; a script alternates two
+// binaries' processes ABBA and takes the per-pair ratios (RULE 2).
+//
+// JITLLM_ROW_FIRSTPICTURE=1 runs it; JITLLM_ROW_MODEL, JITLLM_ROW_W and
+// JITLLM_ROW_H as TestTwoSessionRow's.
+func TestFirstPictureRow(t *testing.T) {
+	if os.Getenv("JITLLM_ROW_FIRSTPICTURE") != "1" {
+		t.Skip("a row: JITLLM_ROW_FIRSTPICTURE=1 runs it")
+	}
+	name := envOr("JITLLM_ROW_MODEL", "Qwen2.5-VL-3B-Instruct-Q4_K_M-vlm.jlm")
+	w, h := envInt("JITLLM_ROW_W", 640), envInt("JITLLM_ROW_H", 480)
+	path := testmodels.Path(name)
+	if _, err := os.Stat(path); err != nil {
+		testmodels.Missing(t, "MODEL MISSING: %v (set JITLLM_MODELS) -- this row proved nothing", err)
+	}
+	m, err := model.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	spec := testdevices.Like(t, "cuda:0")
+	g, err := gpu.OpenWith(gpu.WithAdmit(testdevices.Admit()), gpu.WithDevices(spec), gpu.WithDeviceTune(gpu.TuneOff),
+		gpu.WithConfig(func(c *gpu.Config) { c.Sessions, c.StepRows = 2, engine.MaxStepRows }))
+	if err != nil || g == nil {
+		t.Fatalf("NO CARD (%v): this row proved nothing", err)
+	}
+	defer g.Close()
+	const maxSeq = 2048
+	t0 := time.Now()
+	in := testInstance(t, m, maxSeq, engine.WithDevices(spec))
+	defer in.Close()
+	if err := in.SetDevice(g); err != nil {
+		t.Fatal(err)
+	}
+	mk := ms(time.Since(t0))
+	if in.GPULayers() != m.Cfg.NLayer || !in.HeadOnDevice() {
+		t.Fatalf("%d of %d blocks on the card, head there %v: %s", in.GPULayers(), m.Cfg.NLayer, in.HeadOnDevice(), g.Err())
+	}
+	pool := engine.NewPool()
+	if err := pool.Serve(in, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := pool.Unserve(in); err != nil {
+			t.Error(err)
+		}
+	}()
+	r := &twoSessionRig{t: t, m: m, pool: pool, maxSeq: maxSeq, w: w, h: h}
+	prefill := func(round int) float64 {
+		spans := r.pictureSpans(round)
+		s := r.session()
+		defer s.Close()
+		t0 := time.Now()
+		if err := s.Run(context.Background(), engine.PhasePrefill, func(in *engine.Instance) error {
+			_, err := in.PrefillMixed(spans...)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return ms(time.Since(t0))
+	}
+	first := prefill(0)
+	warm := prefill(1)
+	fmt.Printf("ROW make %.1f first %.1f warm %.1f positions %d blocks %v of %d\n",
+		mk, first, warm, r.picturePositions(0), g.Placed(), len(m.Layers))
+}
