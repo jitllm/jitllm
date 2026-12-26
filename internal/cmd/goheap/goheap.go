@@ -96,14 +96,23 @@ func OffHeap(budgets, mapped uint64) {
 const loadGOGC = 400
 
 // Loading raises the collector's growth to loadGOGC for a load, and returns
-// what puts back the growth it found. A memory limit Cap set still bounds the
-// heap. A GOGC or JITLLM_GOGC the caller set is left as it is.
-func Loading() (restore func()) {
+// what puts back the growth it found once the process is idle. The growth
+// stays raised past the load: lowered there, the goal falls below the heap
+// the load left, and the background scavenger returns that heap a few pages
+// at a time under the prompt and the first tokens, every return a TLB
+// shootdown on each worker's core. idle returns it in one go instead, where
+// nothing waits on it; a run that is never idle keeps it. A memory limit Cap
+// set still bounds the heap. A GOGC or JITLLM_GOGC the caller set is left as
+// it is.
+func Loading() (idle func()) {
 	if os.Getenv("GOGC") != "" || os.Getenv("JITLLM_GOGC") != "" {
 		return func() {}
 	}
 	prev := sched.SetGCPercent(loadGOGC)
-	return func() { sched.SetGCPercent(prev) }
+	return func() {
+		sched.SetGCPercent(prev)
+		debug.FreeOSMemory()
+	}
 }
 
 // gogc applies JITLLM_GOGC, the ordinary GOGC.

@@ -79,8 +79,14 @@ func TestComposesOnlyWithAnInstance(t *testing.T) {
 			for _, n := range names {
 				spent += a0.Passes[n]
 			}
-			if spent <= 0 || spent > a0.Composing {
-				t.Fatalf("the passes and lowerings took %v of %v composing: the time is not counted where it goes", spent, a0.Composing)
+			// The passes and lowerings are most of what forming took, and
+			// no more than it: time counted twice, or summed over walks run
+			// side by side, passes the formations' time, and time left
+			// uncounted falls under half of it.
+			t.Logf("the passes and lowerings took %v of %v forming", spent, a0.Forming)
+			if a0.Forming <= 0 || a0.Forming > a0.Composing || spent > a0.Forming || 2*spent < a0.Forming {
+				t.Fatalf("the passes and lowerings took %v of %v forming, %v composing: the time is not counted where it goes",
+					spent, a0.Forming, a0.Composing)
 			}
 			slices.SortFunc(names, func(x, y string) int { return cmp.Compare(a0.Passes[y], a0.Passes[x]) })
 			for _, n := range names[:min(8, len(names))] {

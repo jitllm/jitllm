@@ -46,12 +46,20 @@ func pagedExpertModels() []string {
 // hits and the bytes read from the file counted. With a page read from the wrong expert, or
 // an eviction not re-read, it must not. Those arms send every miss; the cache
 // once more with the split on and the measured cost choosing (the default)
-// runs some on the host, each step filled or split, in the card's band. A
+// runs some on the host, each step filled or split, in the card's band; and
+// with the host priced the cheaper, the steps that miss split, their
+// card's banks launched ahead of the host's share, in the band too. A
 // block the cache holds every pick of runs on the card alone (cardhits.go),
 // reading no selection back and filling nothing (Stats.CardBlocks), its
 // step's blocks replayed in a recording where one holds them; a step there
 // that missed runs its blocks from the missed one again (Stats.CardRedone),
 // that one's pages filled.
+//
+// VIOLATION SIGNATURE. The codes launched ahead allowed to write over what
+// the cut's codes read (partForm.share's lives not stretched across them):
+// a step the host hands back runs them again over it, and "cache on the
+// host" reads "the split steps' logits are 1.296e+00 from the whole banks'"
+// on Qwen3-MOE-4x0.6B's cuda:0.
 func TestComposedExpertPagesServe(t *testing.T) {
 	models := pagedExpertModels()
 	// JITLLM_PAGED_EXPERTS adds checkpoints past one card of 16 GiB,
@@ -210,8 +218,8 @@ func TestComposedExpertPagesServe(t *testing.T) {
 					// fills its pages or runs its misses on the host, at
 					// least one does the second (a rate nothing measured is
 					// tried), and the logits stay in the card's band.
-					t.Run("cache by cost", func(t *testing.T) {
-						got, st, _ := decode(t, false, true, arms[0], stream(slots))
+					byCost := func(t *testing.T, opts ...gpu.Option) {
+						got, st, _ := decode(t, false, true, arms[0], append([]gpu.Option{stream(slots)}, opts...)...)
 						served, declined := blockSteps(st)
 						hosted := st.MissHosted[0] + st.MissHosted[1]
 						switch {
@@ -238,7 +246,9 @@ func TestComposedExpertPagesServe(t *testing.T) {
 						if worst > cardBand {
 							t.Fatalf("the split steps' logits are %.3e from the whole banks' (bound %.0e)", worst, cardBand)
 						}
-					})
+					}
+					t.Run("cache by cost", func(t *testing.T) { byCost(t) })
+					t.Run("cache on the host", func(t *testing.T) { byCost(t, hostMisses()) })
 					ran++
 				})
 			}
