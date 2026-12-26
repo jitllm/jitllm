@@ -841,7 +841,9 @@ Evidence: `.notes/engineering-history/placement.md` ("RULE 12's tower case").
   last work item; that is benign only when the result is a pure function of
   read-only inputs. A grid barrier (`ir.OpGridBarrier`) ends a phase: every
   write before it is visible to every read after it. `ir.Validate` refuses a
-  buffer read and written in one phase.
+  buffer read and written in one phase. Two parameters bound to one buffer
+  count as one: `ir.Kernel.ValidateBinding` applies the same rule to buffers,
+  and `partForm.bindsApart` runs it on every served form.
 - **A grid barrier runs only on a grid the device holds resident at once.** A
   workgroup waiting for one that cannot start until it finishes never returns.
   `backend.GridLimit` states the limit from a documented source (the CUDA
