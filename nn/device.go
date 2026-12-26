@@ -6,6 +6,7 @@ import (
 	"math"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/jitllm/jitllm/nn/history"
 
@@ -842,8 +843,13 @@ type PrepNoter interface{ NotePrep(error) }
 
 // Spinner is a device whose idle threads may spin between calls: told after
 // each step whether the step read anything from storage, it spins only when
-// it did not.
-type Spinner interface{ SetSpinning(bool) }
+// it did not. SpinFor has them spin for d before parking, until the next
+// SetSpinning: across a wait longer than their own budget that uses none of
+// them, another device's work between two of this one's calls in a step.
+type Spinner interface {
+	SetSpinning(bool)
+	SpinFor(d time.Duration)
+}
 
 // Threaded is a device that runs its blocks on threads of its own.
 type Threaded interface{ Workers() int }

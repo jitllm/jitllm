@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unsafe"
 
 	"github.com/jitllm/jitllm/sched"
@@ -353,6 +354,10 @@ func (e *Exec) NotePrep(err error) { e.comp.Note(err) }
 // SetSpinning sets whether the execution's idle workers spin (nn.Spinner).
 func (e *Exec) SetSpinning(on bool) { e.workers.SetSpinning(on) }
 
+// SpinFor has the execution's idle workers spin for d before parking
+// (nn.Spinner).
+func (e *Exec) SpinFor(d time.Duration) { e.workers.SetSpinFor(d) }
+
 // Workers is the execution's worker count (nn.Threaded).
 func (e *Exec) Workers() int { return e.workers.Workers() }
 
@@ -556,7 +561,7 @@ func (e *Exec) AccountOn(dev string) (nn.Account, bool) {
 	if dev != nn.CPU {
 		return nn.Account{}, false
 	}
-	return nn.Account{Steps: e.steps, Forms: e.Composed(), Asks: e.comp.forms.Asks(), Composing: e.comp.forms.Took(), Passes: e.comp.forms.PassTimes(), FormErr: e.comp.Err(),
+	return nn.Account{Steps: e.steps, Forms: e.Composed(), Asks: e.comp.forms.Asks(), Composing: e.comp.forms.Took(), Forming: e.comp.forms.Forming(), Passes: e.comp.forms.PassTimes(), FormErr: e.comp.Err(),
 		RowsDeclined: e.rowsDeclined()}, true
 }
 

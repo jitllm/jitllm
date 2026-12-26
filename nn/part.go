@@ -199,6 +199,10 @@ type Account struct {
 	// lowering, compiling and mapping its code, a cached form's lookup among
 	// them.
 	Composing time.Duration
+	// Forming is the part of Composing the composer spent forming requests
+	// afresh, the passes and lowerings among it: a form found, or waited on
+	// while another ask formed it, takes none.
+	Forming time.Duration
 	// Passes is where composing went: the time each composer pass took
 	// over every form the device made, by the pass's name, and the
 	// lowerings' as "lower".

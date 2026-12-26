@@ -185,6 +185,8 @@ sweep by name and are never resolved.
 | `JITLLM_BENCH_MODEL` | `model` gates that call `benchModel` (e.g. `TestPrefillMatchesForward`) | one model file | the smallest quantized language model in the directory |
 | | `engine.BenchmarkGemmaDecode` | one model file | `gemma-2b.gguf` |
 | `JITLLM_ROUTE_MODEL` | `engine.TestRoutingLocality`, `TestHotnessIsAProbability` | a mixture-of-experts model file | test skips |
+| `JITLLM_FLUSH_MODEL` | `engine.TestLongPrefillFlushesDecodeExperts` | a `.jlm` mixture-of-experts container with many experts (a 4-expert model cannot discriminate) | test skips |
+| `JITLLM_FLUSH_FRACS` | the same | page budgets as fractions of the container's pages, comma separated (0 is unlimited); take bands where the budget binds | 0, 0.2, 0.35, 0.5, 0.7 |
 | `JITLLM_PAGES_MODEL` | `engine.TestPagesPlacedByUseRate`'s `real` arm, over every CUDA card in `JITLLM_TEST_DEVICES` | a container path: Ergo's first eight blocks in BF16 | `Ergo-cut8-bf16.jlm` in the model directory |
 | `JITLLM_MLA_MODEL` | `engine.TestMLAPrefillMatchesDecode`, `TestMLABatchMatchesDecode` | a real MLA model (name or path) | the synth-deepseek fixtures |
 | `JITLLM_REPLAY_MODEL` | `composer.TestComposedGPUFormsHoldRealRows` | a GGUF name or path; its captured rows sit beside it as `<name>.rows`, written from its container by `go run ./scripts/replayrows -model M.jlm -out <name>.rows` | `Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf` |
@@ -204,6 +206,7 @@ sweep by name and are never resolved.
 | `JITLLM_KVSWEEP_MODEL` | `engine.TestPagedKVIsTokenIdenticalOnEveryModel` | substring | every model under 2 GiB |
 | `JITLLM_AUDIT_MODEL` | `engine.TestEveryModelRunsGenerated` | substring, any size | every model under 2 GiB (`JITLLM_SLOW=1`: all) in the directory, one level down, and the safetensors fixtures with an `hf` golden |
 | `JITLLM_AUDIT_SHARD` | `engine.TestEveryModelRunsGenerated`, `engine.TestEveryModelRunsOnACard` | `i/n`: the models whose place in the sweep's list is i modulo n, so n runs (one a card) cover it once | the whole list |
+| `JITLLM_DIGEST_MODELS`, `JITLLM_DIGEST_OUT`, `JITLLM_DIGEST_BASE` | `engine.TestComposedCodesDigest` | substrings, comma-separated; the file the build's form hashes are written to; such a file from another build on the same box, held to | every model under 2 GiB (`JITLLM_SLOW=1`: all); the test does not run without `_OUT` or `_BASE` |
 | `JITLLM_TOKMODEL` | `engine.TestTokenizerCost` | substring | its fixed list |
 | `JITLLM_ROLE_MODEL` | `convert.TestEveryTensorHasARole` | substring | every GGUF |
 | `JITLLM_ST_MODEL` | `convert.TestSafetensorsArchCoverage` | substring | every HuggingFace directory |

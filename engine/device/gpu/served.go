@@ -121,9 +121,14 @@ type partForm struct {
 	// pages are (splits, nn.SplitOut) holds what its routed experts read,
 	// written before split (hin, each hinW floats a row, in
 	// graph.RoutedInputs' order), and reads the split's input after it
-	// alone (graph.SplitAdd).
+	// alone (graph.SplitAdd), first at the first of shareAt a call
+	// launches: the codes between split and it read neither, and a split
+	// step launches them before the host runs its share (splitIn), up to
+	// aheadTo at a call's rows (aheadEnd).
 	splits    bool
 	hin, hinW []int
+	shareAt   []int
+	aheadTo   []int
 	// A form gathering row tables' rows runs in two halves too
 	// (cutRun): its codes before rowSplit, up to the hash, then the
 	// gathers, each table's rows those of rowSels; at the first of
@@ -417,7 +422,7 @@ func (g *devTier) statedDevice(lanes int) composer.Device {
 		Regs: threadRegs(g.dev), ThreadRegs: mostThreadRegs(g.dev), ExactDiv: composer.ExactDivOn(g.dev.API()),
 		Matrix: g.composedMatrix(), HalfPairs: composer.HalfPairsOn(g.dev.API()), BytePerm: composer.BytePermOn(g.dev.API()),
 		VectorLoads: composer.VectorLoadsOn(g.dev.API()), RangeRegs: composer.RangeRegsOn(g.dev.API()), Shared: sharedPerUnit(g.dev),
-		UnitShared: g.unitShared, Buffers: backend.Bindings(g.dev)}
+		GroupShared: backend.GroupShared(g.dev), UnitShared: g.unitShared, Buffers: backend.Bindings(g.dev)}
 	if dev.Matrix[0] > 0 {
 		dev.Fragment = backend.Fragment(g.dev)
 		dev.LdMatrix = backend.TileLdMatrix(g.dev) && !g.kb.noLdMatrix
@@ -650,7 +655,7 @@ func (g *devTier) compilePart(sl *composedPart, codes []composer.Code, rows int)
 			return nil, err
 		}
 	}
-	f.share(sl.paged != nil)
+	f.share(sl.paged != nil, rows)
 	return f, nil
 }
 
@@ -717,8 +722,10 @@ func (f *partForm) passSweeps() error {
 // selection and page table, which the host reads and writes between its
 // halves, keep buffers of their own. A binding that neither reads nor
 // writes a buffer, a parameter its code never touches, is no use of it.
-// Callers form f outside any step.
-func (f *partForm) share(paged bool) {
+// A buffer a split's codes launched ahead of the host read from before
+// its cut is live across them (aheadEnd): a step the host hands back runs
+// them again over it. Callers form f outside any step.
+func (f *partForm) share(paged bool, rows int) {
 	n := len(f.own)
 	first, last := make([]int, n), make([]int, n)
 	fresh := make([]bool, n)
@@ -744,6 +751,17 @@ func (f *partForm) share(paged bool) {
 		for _, sw := range f.sweeps {
 			if first[i] >= 0 && first[i] < sw.lo && last[i] >= sw.lo {
 				last[i] = max(last[i], sw.hi-1)
+			}
+		}
+	}
+	f.aheadTo = f.aheadTo[:0]
+	for at := 0; f.splits && at <= max(rows, 1); at++ {
+		cut := f.cutAt(f.splitAt, at)
+		end := f.aheadEnd(cut, at, first, fresh)
+		f.aheadTo = append(f.aheadTo, end)
+		for i := range last {
+			if cut >= 0 && first[i] >= 0 && first[i] < cut && last[i] >= cut {
+				last[i] = max(last[i], end-1)
 			}
 		}
 	}
@@ -1012,6 +1030,33 @@ func (f *partForm) cutAt(cuts []int, at int) int {
 	return -1
 }
 
+// aheadEnd is one past the last code a call of at rows launches past its
+// split's cut before the host runs its share, -1 for none: those before
+// the first that reads the share, and short of one writing an input, an
+// output or an own buffer a code before the cut bound or that its first
+// binding reads. A step whose host made another selection runs its codes
+// from the cut again, the ones launched ahead among them, so what those
+// write must be what they write again, over what the cut's codes read.
+func (f *partForm) aheadEnd(cut, at int, first []int, fresh []bool) int {
+	if cut < 0 {
+		return -1
+	}
+	for ci := cut; ci < len(f.codes); ci++ {
+		if !f.codes[ci].geom.RunsAtSome(at) {
+			continue
+		}
+		if slices.Contains(f.shareAt, ci) {
+			return ci
+		}
+		for _, a := range f.args[ci] {
+			if a.writes && (a.kind != partOwn || first[a.i] < cut || !fresh[a.i]) {
+				return ci
+			}
+		}
+	}
+	return -1
+}
+
 // splitOuts finds what a form over banks in pages reads back to split a
 // step by where its pages are (partForm.splits): what the routed experts
 // read, each its own buffer written before split and holding every row,
@@ -1020,7 +1065,7 @@ func (f *partForm) cutAt(cuts []int, at int) int {
 // its own rows of it for the codes after. A form without them fills every
 // miss.
 func (f *partForm) splitOuts(gr *graph.Graph, vals map[graph.ValueID]int, rows int) {
-	f.splits, f.hin, f.hinW = false, nil, nil
+	f.splits, f.hin, f.hinW, f.shareAt = false, nil, nil, f.shareAt[:0]
 	at, _, _ := splitShareOf(gr)
 	in, _, err := graph.RoutedInputs(gr)
 	if err != nil || at < 0 {
@@ -1055,6 +1100,11 @@ func (f *partForm) splitOuts(gr *graph.Graph, vals map[graph.ValueID]int, rows i
 			return
 		}
 		hin, hinW = append(hin, i), append(hinW, n)
+	}
+	for ci, as := range post {
+		if slices.ContainsFunc(as, func(a partArg) bool { return a.kind == partIn && a.i == at }) {
+			f.shareAt = append(f.shareAt, f.split+ci)
+		}
 	}
 	f.splits, f.hin, f.hinW = true, hin, hinW
 }
@@ -1746,6 +1796,19 @@ type servedPart struct {
 	// optional says the part is a lever no block needs, formed in the room
 	// the blocks leave and the first to give it back (dropOptional).
 	optional bool
+	// ahead is the codes a split step launches before the host runs its
+	// share (splitIn), set by the call taking the split's cut (launchCut).
+	ahead aheadRun
+}
+
+// aheadRun is a call's codes [lo, hi) past a split's cut that read neither
+// the host's share nor its sum (partForm.aheadTo), launched while the host
+// runs the misses; ran is where the call goes on from once they were, and m
+// what they launched. It holds no pointer: the launcher and the buffers
+// reach splitIn as arguments of their own, kept off the heap.
+type aheadRun struct {
+	lo, hi, ran int
+	m           unitLaunches
 }
 
 // errServedCold is a served part asked for inside a capture before it
@@ -2100,7 +2163,10 @@ func (sv *servedPart) cutRun(g *devTier, lc *launcher, s backend.Session, bs *bl
 	copy(sv.in[:sv.n], in)
 	copy(sv.out[:sv.m], out)
 	at := max(sv.rows, sv.form)
-	c := formCuts{l: l, uses: uses}
+	c := formCuts{l: l, uses: uses, ahead: -1}
+	if at < len(f.aheadTo) {
+		c.ahead = f.aheadTo[at]
+	}
 	c.of(f.cutAt(f.rowSplitAt, at), f.cutAt(f.splitAt, at))
 	if len(f.sweeps) > 0 {
 		return sv.streamRun(g, lc, s, inst, kind, bs, l.kvSrc, l.kvMore, in, out, &c)
@@ -2126,8 +2192,11 @@ type formCuts struct {
 	at          [2]int
 	n, next     int
 	rows, split int
-	l           *layer
-	uses        []uint32
+	// ahead is one past the last code the call launches past the split's
+	// cut before the host runs its share (partForm.aheadTo), -1 for none.
+	ahead int
+	l     *layer
+	uses  []uint32
 }
 
 // of reads a form's cuts the call takes: its gathers' at rows and its
@@ -2174,7 +2243,18 @@ func (sv *servedPart) launchCut(g *devTier, lc *launcher, s backend.Session, bs 
 			}
 		}
 		if cut == c.split {
-			if err := sv.pagesIn(g, s, bs, inst, c.l, c.uses, cut == sv.f.split); err != nil {
+			sv.ahead = aheadRun{lo: cut, hi: cut, ran: cut}
+			if c.ahead > cut {
+				sv.ahead.hi = min(c.ahead, hi)
+				if p := c.pending(); p >= 0 && p < sv.ahead.hi {
+					sv.ahead.hi = p
+				}
+			}
+			err := sv.pagesIn(g, s, bs, inst, c.l, c.uses, cut == sv.f.split, lc, in, out)
+			ran.add(sv.ahead.m)
+			lo = sv.ahead.ran
+			sv.ahead = aheadRun{}
+			if err != nil {
 				return ran, err
 			}
 		}
@@ -2189,7 +2269,7 @@ func (sv *servedPart) launchCut(g *devTier, lc *launcher, s backend.Session, bs 
 // where the step's misses cost less run on the host than uploaded
 // (missUploads), the step split by where its pages are (splitIn); only at
 // the cut the split was found at (first, partForm.split).
-func (sv *servedPart) pagesIn(g *devTier, s backend.Session, bs *blockScratch, inst *partInst, l *layer, uses []uint32, first bool) error {
+func (sv *servedPart) pagesIn(g *devTier, s backend.Session, bs *blockScratch, inst *partInst, l *layer, uses []uint32, first bool, lc *launcher, cin, cout []backend.Buf) error {
 	f, st := sv.f, l.stream
 	nExpert, k := st.nExpert, len(st.sel)
 	// The read waits for the codes before it, so it is the drain too.
@@ -2223,7 +2303,7 @@ func (sv *servedPart) pagesIn(g *devTier, s backend.Session, bs *blockScratch, i
 		}()
 	}
 	if st.cached() {
-		split, err := sv.byCost(g, s, bs, inst, l, first)
+		split, err := sv.byCost(g, s, bs, inst, l, first, lc, cin, cout)
 		if split || err != nil {
 			arm = 1
 			return err
@@ -2289,13 +2369,13 @@ func (sv *servedPart) pagesIn(g *devTier, s backend.Session, bs *blockScratch, i
 // the host (MissUnoffered). A one-row step missing nothing splits where it
 // may, as one the card runs whole. true where the step split: the rest of
 // pagesIn is done.
-func (sv *servedPart) byCost(g *devTier, s backend.Session, bs *blockScratch, inst *partInst, l *layer, first bool) (bool, error) {
+func (sv *servedPart) byCost(g *devTier, s backend.Session, bs *blockScratch, inst *partInst, l *layer, first bool, lc *launcher, cin, cout []backend.Buf) (bool, error) {
 	out := g.split
 	offered := first && out != nil && sv.f.splits && l.share >= 0
 	union, rows := l.stream.missed()
 	if union == 0 {
 		if offered && sv.rows <= 1 {
-			return sv.splitIn(g, s, bs, inst, l, out)
+			return sv.splitIn(g, s, bs, inst, l, out, lc, cin, cout)
 		}
 		return false, nil
 	}
@@ -2304,7 +2384,7 @@ func (sv *servedPart) byCost(g *devTier, s backend.Session, bs *blockScratch, in
 		ph = 1
 	}
 	if g.kb.missAdmit && offered && sv.rows <= 1 && g.kb.missRates == [2]float64{} && !g.kb.missAlternate {
-		return sv.admitSplit(g, s, bs, inst, l, out, ph)
+		return sv.admitSplit(g, s, bs, inst, l, out, ph, lc, cin, cout)
 	}
 	if g.missUploads(l.stream.sp, union, rows, sv.rows <= 1) {
 		g.MissUploads[ph]++
@@ -2313,7 +2393,7 @@ func (sv *servedPart) byCost(g *devTier, s backend.Session, bs *blockScratch, in
 	split := false
 	var err error
 	if offered {
-		split, err = sv.splitIn(g, s, bs, inst, l, out)
+		split, err = sv.splitIn(g, s, bs, inst, l, out, lc, cin, cout)
 	}
 	switch {
 	case err != nil:
@@ -2331,7 +2411,7 @@ func (sv *servedPart) byCost(g *devTier, s backend.Session, bs *blockScratch, in
 // rest where they are, so the space keeps the experts that serve many steps
 // and a page one step selects costs a host run and no upload. true where the
 // step split.
-func (sv *servedPart) admitSplit(g *devTier, s backend.Session, bs *blockScratch, inst *partInst, l *layer, out *nn.SplitOut, ph int) (bool, error) {
+func (sv *servedPart) admitSplit(g *devTier, s backend.Session, bs *blockScratch, inst *partInst, l *layer, out *nn.SplitOut, ph int, lc *launcher, cin, cout []backend.Buf) (bool, error) {
 	st := l.stream
 	tf := time.Now()
 	st.admit = true
@@ -2350,7 +2430,7 @@ func (sv *servedPart) admitSplit(g *devTier, s backend.Session, bs *blockScratch
 		g.StreamFills++
 	}
 	left, _ := st.missed()
-	split, err := sv.splitIn(g, s, bs, inst, l, out)
+	split, err := sv.splitIn(g, s, bs, inst, l, out, lc, cin, cout)
 	st.filled = 0
 	if split && left > 0 {
 		g.MissHosted[ph]++
@@ -2370,7 +2450,7 @@ func (sv *servedPart) admitSplit(g *devTier, s backend.Session, bs *blockScratch
 // need not be finite. false, having done nothing, where the space holds
 // none of the block's pages or the host made another selection: the step
 // fills as an unsplit one.
-func (sv *servedPart) splitIn(g *devTier, s backend.Session, bs *blockScratch, inst *partInst, l *layer, out *nn.SplitOut) (bool, error) {
+func (sv *servedPart) splitIn(g *devTier, s backend.Session, bs *blockScratch, inst *partInst, l *layer, out *nn.SplitOut, lc *launcher, cin, cout []backend.Buf) (bool, error) {
 	f, st := sv.f, l.stream
 	sp, k, w := st.sp, l.shareK, l.shareW
 	if k <= 0 || len(st.sel)%k != 0 {
@@ -2452,14 +2532,39 @@ func (sv *servedPart) splitIn(g *devTier, s backend.Session, bs *blockScratch, i
 			}
 		}
 		out.Hits, out.Misses = hits, rows*k-hits
+		// The table first: the codes past the cut that read neither the
+		// share nor its sum run on the card while the host runs its share.
+		if err := sv.writeTable(s, inst, st, stand); err != nil {
+			return false, err
+		}
+		ah := &sv.ahead
+		ahead := lc != nil && ah.hi > ah.lo
+		if ahead {
+			m, err := sv.launchPiece(g, lc, inst, cin, cout, ah.lo, ah.hi)
+			if err != nil {
+				return false, err
+			}
+			ah.m = m
+		}
 		th := time.Now()
 		agreed, err := out.Rest.SplitRest(st.li, out)
 		if err != nil {
 			return false, err
 		}
 		if !agreed {
+			// The step fills as an unsplit one and runs its codes from the
+			// cut again: the ones launched ahead finish first.
+			if ahead {
+				if err := s.Sync(); err != nil {
+					return false, err
+				}
+			}
 			g.SplitFills++
 			return false, nil
+		}
+		if ahead {
+			ah.ran = ah.hi
+			g.SplitAhead++
 		}
 		g.MissHostBytes += float64((rows*k - hits) * st.pageBytes())
 		g.MissHostSecs += time.Since(th).Seconds()
@@ -2490,6 +2595,15 @@ func (sv *servedPart) splitIn(g *devTier, s backend.Session, bs *blockScratch, i
 	g.StreamCacheHits += hits
 	g.SplitHits += hits
 	g.SplitMisses += rows*k - hits - st.filled
+	if misses {
+		return true, nil
+	}
+	return true, sv.writeTable(s, inst, st, stand)
+}
+
+// writeTable writes a split step's page table: each expert the space holds
+// its slot, every other the stand-in's.
+func (sv *servedPart) writeTable(s backend.Session, inst *partInst, st *streamBank, stand int32) error {
 	st.tab = growU32(st.tab, st.nExpert)
 	for e, slot := range st.slotOf {
 		if slot < 0 {
@@ -2497,7 +2611,7 @@ func (sv *servedPart) splitIn(g *devTier, s backend.Session, bs *blockScratch, i
 		}
 		st.tab[e] = uint32(slot)
 	}
-	return true, s.WriteAt(inst.bufs[f.table], 0, u32b(st.tab))
+	return s.WriteAt(inst.bufs[sv.f.table], 0, u32b(st.tab))
 }
 
 // headSpec is what a head graph binds, whatever its ops compute: its one

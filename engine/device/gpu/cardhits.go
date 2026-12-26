@@ -69,12 +69,12 @@ func (g *devTier) cardBufs(resid int) {
 	if h.tab != nil && len(h.tabV) >= n && tabN == h.tabN && selN == h.selN && xN == h.xN {
 		return
 	}
+	w := g.scratchWin()
+	defer w.close()
 	if h.tab != nil {
 		g.dropGraph()
 		g.freeCardHits()
 	}
-	w := g.scratchWin()
-	defer w.close()
 	var bufs [3]backend.Buf
 	for i, sz := range [3]int{tabN, selN, xN} {
 		b, err := g.alloc(n * sz)

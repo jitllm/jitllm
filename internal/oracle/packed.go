@@ -113,13 +113,9 @@ func MatVecPackedRows(out []float32, t layout.Quant, qs, d, sc []byte, x []float
 	// do not fit it, a secondary plane of qi.hi appended after it. See packSub.
 	pw, hw := qi.sub*qi.bits/32, qi.sub*qi.hi/32
 	words := pw + hw
-	// Two scale bytes per word when the format carries its own minimum, four
-	// when it does not -- the same split packRows writes and the device kernel
-	// reads. stride is the bit offset between lanes within the word.
-	perWord, stride := 4, 8
-	if qi.biasArray {
-		perWord, stride = 2, 16
-	}
+	// The sub-blocks one sc word holds and each field's bits -- the same
+	// split packRows writes and the device kernel reads.
+	perWord, bits := layout.ScaleFields(t)
 	u32 := func(b []byte, i int) uint32 { return binary.LittleEndian.Uint32(b[i*4:]) }
 
 	for r := lo; r < hi; r++ {
@@ -141,10 +137,10 @@ func MatVecPackedRows(out []float32, t layout.Quant, qs, d, sc []byte, x []float
 				bias = dmin * float32(mv)
 			} else if qi.perSuper > 1 {
 				sw := u32(sc, (si/perWord)*nrows+r)
-				sh := uint(si%perWord) * uint(stride)
-				scale *= float32(int32((sw>>sh)&0xFF) + int32(qi.scOff))
+				sh, mask := uint(si%perWord*32/perWord), uint32(1)<<uint(bits)-1
+				scale *= float32(int32((sw>>sh)&mask) + int32(qi.scOff))
 				if qi.biasArray {
-					bias = dmin * float32((sw>>(sh+8))&0xFF)
+					bias = dmin * float32((sw>>(sh+uint(bits)))&mask)
 				}
 			} else if qi.biasArray {
 				bias = dmin // Q5_1: no sc plane, so m is one
@@ -220,10 +216,7 @@ func RowPacked(dst []float32, t layout.Quant, qs, d, sc []byte, r, nrows, k int)
 	// The payload layout is as in MatVecPackedRows.
 	pw, hw := qi.sub*qi.bits/32, qi.sub*qi.hi/32
 	words := pw + hw
-	perWord, stride := 4, 8
-	if qi.biasArray {
-		perWord, stride = 2, 16
-	}
+	perWord, bits := layout.ScaleFields(t)
 	u32 := func(b []byte, i int) uint32 { return binary.LittleEndian.Uint32(b[i*4:]) }
 
 	for si := 0; si < nsub; si++ {
@@ -236,10 +229,10 @@ func RowPacked(dst []float32, t layout.Quant, qs, d, sc []byte, r, nrows, k int)
 			bias = dmin * float32(mv)
 		} else if qi.perSuper > 1 {
 			sw := u32(sc, (si/perWord)*nrows+r)
-			sh := uint(si%perWord) * uint(stride)
-			scale *= float32(int32((sw>>sh)&0xFF) + int32(qi.scOff))
+			sh, mask := uint(si%perWord*32/perWord), uint32(1)<<uint(bits)-1
+			scale *= float32(int32((sw>>sh)&mask) + int32(qi.scOff))
 			if qi.biasArray {
-				bias = dmin * float32((sw>>(sh+8))&0xFF)
+				bias = dmin * float32((sw>>(sh+uint(bits)))&mask)
 			}
 		} else if qi.biasArray {
 			bias = dmin // Q5_1: no sc plane, so m is one

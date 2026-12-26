@@ -271,6 +271,8 @@ func dequant[T destination](t Type, src []byte, dst []T) error {
 			}
 		}
 
+	case Q2_K:
+		dequantQ2K(src, dst, blocks)
 	case Q3_K:
 		dequantQ3K(src, dst, blocks)
 	case Q4_K:
@@ -315,7 +317,7 @@ func codeTable(s string) (t [16]int8) {
 // Dequantable reports whether Dequant handles type t.
 func Dequantable(t Type) bool {
 	switch t {
-	case F32, F16, BF16, Q4_0, Q5_0, Q5_1, Q8_0, Q3_K, Q4_K, Q5_K, Q6_K, MXFP4, IQ4_NL, IQ4_XS, TQ1_0, TQ2_0, TQ2_F32:
+	case F32, F16, BF16, Q4_0, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, MXFP4, IQ4_NL, IQ4_XS, TQ1_0, TQ2_0, TQ2_F32:
 		return true
 	}
 	return false
@@ -401,6 +403,26 @@ func scaleMinK4(j int, q []byte) (sc, m uint8) {
 		return q[j] & 63, q[j+4] & 63
 	}
 	return (q[j+4] & 0xF) | ((q[j-4] >> 6) << 4), (q[j+4] >> 4) | ((q[j] >> 6) << 4)
+}
+
+func dequantQ2K[T destination](src []byte, dst []T, blocks uint64) {
+	// block_q2_K { uint8 scales[16]; uint8 qs[64]; f16 d; f16 dmin; }.
+	// Sub-block s is elements 16s..16s+15: its scale the low nibble of
+	// scales[s] and its minimum the high, its codes bits 2((s%8)/2) of
+	// qs[32(s/8) + 16(s%2) + l].
+	for b := uint64(0); b < blocks; b++ {
+		blk := src[b*84:]
+		d := float32(f16(binary.LittleEndian.Uint16(blk[80:])))
+		dmin := float32(f16(binary.LittleEndian.Uint16(blk[82:])))
+		out := dst[b*qkK:]
+		for s := 0; s < 16; s++ {
+			dl, ml := d*float32(blk[s]&0xF), dmin*float32(blk[s]>>4)
+			q, sh := blk[16+32*(s/8)+16*(s%2):], uint(2*((s%8)/2))
+			for l := 0; l < 16; l++ {
+				out[16*s+l] = T(float64(dl*float32(q[l]>>sh&3) - ml))
+			}
+		}
+	}
 }
 
 func dequantQ4K[T destination](src []byte, dst []T, blocks uint64) {

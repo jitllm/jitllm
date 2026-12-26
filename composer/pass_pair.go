@@ -12,63 +12,63 @@ type HeadPairs struct {
 
 func (HeadPairs) Name() string { return "pairs" }
 
-func (p HeadPairs) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		h := k.Heads
-		if p.N < 2 || k.Unpaired || h == nil || len(k.Space) < 2 || k.Space[1] != h.Query || h.Key <= 0 || (h.Query/h.Key)%p.N != 0 || !k.readsHistory() {
-			return nil, false, nil
+func (p HeadPairs) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p HeadPairs) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	h := k.Heads
+	if p.N < 2 || k.Unpaired || h == nil || len(k.Space) < 2 || k.Space[1] != h.Query || h.Key <= 0 || (h.Query/h.Key)%p.N != 0 || !k.readsHistory() {
+		return nil, false, nil
+	}
+	m := k.clone()
+	U := ir.U32
+	coord := -1
+	for i, nd := range m.Nodes {
+		if nd.Op == OpCoord && nd.A == 1 {
+			coord = i
 		}
-		m := k.clone()
-		U := ir.U32
-		coord := -1
-		for i, nd := range m.Nodes {
-			if nd.Op == OpCoord && nd.A == 1 {
-				coord = i
+	}
+	if coord < 0 {
+		return nil, false, nil
+	}
+	base := m.bin(OpMul, U, coord, m.u32(p.N))
+	m.redirect(coord, base, base)
+	m.Space[1] = h.Query / p.N
+	stores := append([]Store(nil), m.Stores...)
+	for j := 1; j < p.N; j++ {
+		hj := m.bin(OpAdd, U, base, m.u32(j))
+		r := replica{k: m, sub: map[int]int{base: hj}, memo: map[int]int{}}
+		for _, s := range stores {
+			if s.Barrier || s.Run || !r.reaches(s.Val, map[int]bool{}) && !m.storeReaches(&r, s) {
+				continue
 			}
-		}
-		if coord < 0 {
-			return nil, false, nil
-		}
-		base := m.bin(OpMul, U, coord, m.u32(p.N))
-		m.redirect(coord, base, base)
-		m.Space[1] = h.Query / p.N
-		stores := append([]Store(nil), m.Stores...)
-		for j := 1; j < p.N; j++ {
-			hj := m.bin(OpAdd, U, base, m.u32(j))
-			r := replica{k: m, sub: map[int]int{base: hj}, memo: map[int]int{}}
-			for _, s := range stores {
-				if s.Barrier || s.Run || !r.reaches(s.Val, map[int]bool{}) && !m.storeReaches(&r, s) {
-					continue
-				}
-				n := s
-				n.Val = r.copy(s.Val)
-				n.Ix = r.copy(s.Ix)
-				if s.Ax != nil {
-					n.Ax = make([]int, len(s.Ax))
-					for x, a := range s.Ax {
-						n.Ax[x] = r.copy(a)
-					}
-				}
-				n.Copy = j
-				m.Stores = append(m.Stores, n)
-			}
-			for orig, c := range r.memo {
-				if c != orig {
-					m.Nodes[c].Copy = j
+			n := s
+			n.Val = r.copy(s.Val)
+			n.Ix = r.copy(s.Ix)
+			if s.Ax != nil {
+				n.Ax = make([]int, len(s.Ax))
+				for x, a := range s.Ax {
+					n.Ax[x] = r.copy(a)
 				}
 			}
+			n.Copy = j
+			m.Stores = append(m.Stores, n)
 		}
-		for {
-			step := m.cse(false)
-			step = m.foldDecided() || step
-			if !step {
-				break
+		for orig, c := range r.memo {
+			if c != orig {
+				m.Nodes[c].Copy = j
 			}
-			m.compact()
 		}
-		m.ownRows()
-		return []*Kernel{m}, true, nil
-	})
+	}
+	for {
+		step := m.cse(false)
+		step = m.foldDecided() || step
+		if !step {
+			break
+		}
+		m.compact()
+	}
+	m.ownRows()
+	return []*Kernel{m}, true, nil
 }
 
 func (k *Kernel) storeReaches(r *replica, s Store) bool {
