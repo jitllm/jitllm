@@ -122,7 +122,7 @@ func TestEveryChainTheProbeTimesIsRun(t *testing.T) {
 					rows := max(groupRun, threads/groupRun*groupRun)
 					shapes = append(shapes, chain{"every thread's", func(n int) (*graph.Graph, bool) { return iterateGraph(cl, rows, chains, 1, n) }})
 				} else {
-					shapes = append(shapes, chain{"every thread's straight", func(n int) (*graph.Graph, bool) { return rateGraph(cl, 16*threads, chains, n>>9) }})
+					shapes = append(shapes, chain{"every thread's straight", func(n int) (*graph.Graph, bool) { return rateGraph(cl, 16*threads, chains, n>>7) }})
 				}
 				for _, c := range shapes {
 					g0, ok := c.at(1 << 13)
