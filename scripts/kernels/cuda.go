@@ -40,6 +40,11 @@ func exists(p string) bool {
 	return err == nil
 }
 
+type resourceLine struct {
+	re *regexp.Regexp
+	to *int
+}
+
 // ptxasUsage is ptxas's registers, static shared memory and stack frame for
 // entry in src at arch.
 func ptxasUsage(ptxas, arch, src, entry string) (backend.Usage, error) {
@@ -57,10 +62,7 @@ func ptxasUsage(ptxas, arch, src, entry string) (backend.Usage, error) {
 	if err != nil {
 		return u, fmt.Errorf("ptxas: %v: %s", err, out)
 	}
-	for _, f := range []struct {
-		re *regexp.Regexp
-		to *int
-	}{
+	for _, f := range []resourceLine{
 		{regexp.MustCompile(`Used (\d+) registers`), &u.Regs},
 		{regexp.MustCompile(`(\d+) bytes smem`), &u.Shared},
 		{regexp.MustCompile(`(\d+) bytes stack frame`), &u.Local},

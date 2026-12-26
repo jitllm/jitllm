@@ -308,7 +308,7 @@ type reseedCache struct {
 func (c *reseedCache) name() string { return c.label }
 
 func (c *reseedCache) setPhase(decode bool) {
-	if ph, ok := c.cache.(interface{ setPhase(bool) }); ok {
+	if ph, ok := c.cache.(phaser); ok {
 		ph.setPhase(decode)
 	}
 	if !decode || c.done {
