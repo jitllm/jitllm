@@ -66,6 +66,7 @@ func HostOn(h *cpu.Target) (cost.Device, error) {
 	largest := sizes[len(sizes)-1].bytes
 	evict := make([]byte, 2*largest)
 	nearer := int64(0)
+	var sets []int64
 	for l, c := range sizes {
 		if l >= len(d.Caches) {
 			break
@@ -78,10 +79,7 @@ func HostOn(h *cpu.Target) (cost.Device, error) {
 		if c.shared {
 			all = max(min(set, c.bytes/2/int64(workers)), min(set, 2*nearer))
 		}
-		lat, err := chaseLatency(walk, set)
-		if err != nil {
-			return d, err
-		}
+		sets = append(sets, set)
 		rate, err := readRate(read, set, 1)
 		if err != nil {
 			return d, err
@@ -90,7 +88,7 @@ func HostOn(h *cpu.Target) (cost.Device, error) {
 		if err != nil {
 			return d, err
 		}
-		d.Caches[l] = cost.Cache{Bytes: c.bytes, Rate: cost.Rate{Thread: rate, Total: total}, Latency: lat}
+		d.Caches[l] = cost.Cache{Bytes: c.bytes, Rate: cost.Rate{Thread: rate, Total: total}}
 		if nearer > 0 {
 			if d.Caches[l].Start, err = streamStart(read, rate, evict[:2*nearer]); err != nil {
 				return d, err
@@ -120,9 +118,14 @@ func HostOn(h *cpu.Target) (cost.Device, error) {
 			return d, err
 		}
 	}
-	if d.Latency, err = chaseLatency(walk, dram); err != nil {
+	lats, err := chaseLatencies(walk, append(sets, dram))
+	if err != nil {
 		return d, err
 	}
+	for l := range sets {
+		d.Caches[l].Latency = lats[l]
+	}
+	d.Latency = lats[len(sets)]
 	for cl := cost.Class(0); cl < cost.NumClasses; cl++ {
 		if cl == cost.ClassLanes {
 			if d.Rates[cl], d.Delay[cl], err = lanesRate(fm, e.formLanes(), workers); err != nil {
@@ -183,31 +186,28 @@ func (w *walk) close() {
 	}
 }
 
-// chaseTurns is the calls each walk length is timed over.
-const chaseTurns = 16 * rounds
+// chaseTurns is the calls each walk length is timed over in one of the
+// rounds windows.
+const chaseTurns = 16
 
-// chaseLatency is the seconds one read waits walking a random cycle
-// through the cache lines of set bytes, so the prefetchers cannot run
-// ahead, between the walk's two lengths so a call's own cost cancels. Each
-// call starts where the one before stopped, so neither length re-reads a
-// prefix. A cache's set is twice the level before it, past that level and
-// within the TLB's reach, and the set is on huge pages where the kernel
-// grants them, as the engine's frames ask, so the walk waits for the cache
-// and not for page walks. The two lengths are called in turn on one
-// thread, each call timed alone and each length keeping its least: another
-// tenant, and the wait for a thread to wake, only add to a time. A walk
-// the clock cannot tell from the shorter one is not measured: 0.
-func chaseLatency(w *walk, set int64) (float64, error) {
+// cycle is one set's random cycle of cache lines, and its two walks bound.
+type cycle struct {
+	runs [2]*bound
+	free func()
+}
+
+// cycle lays set bytes out as one cycle through their lines.
+func (w *walk) cycle(set int64) (cycle, error) {
 	const line = 64
 	lines := int(max(2, set/line))
 	if lines*line/4 > w.words {
-		return 0, fmt.Errorf("probe: a chase of %d bytes past the walk's %d words", set, w.words)
+		return cycle{}, fmt.Errorf("probe: a chase of %d bytes past the walk's %d words", set, w.words)
 	}
 	raw, free, err := hugeBuffer(lines * line)
 	if err != nil {
-		return 0, err
+		return cycle{}, err
 	}
-	defer free()
+	c := cycle{free: free}
 	words := unsafe.Slice((*uint32)(unsafe.Pointer(&raw[0])), len(raw)/4)
 	order := rand.Perm(lines)
 	for i, at := range order {
@@ -216,28 +216,68 @@ func chaseLatency(w *walk, set int64) (float64, error) {
 	// A line of its own: the word a walk starts at and stops on.
 	at := make([]uint32, 16)
 	at[0] = uint32(order[0] * line / 4)
-	var runs [2]*bound
 	for i, f := range w.forms {
-		if runs[i], err = f.bind(map[graph.ValueID]unsafe.Pointer{w.at: unsafe.Pointer(&at[0]), w.tab: unsafe.Pointer(&raw[0]), w.next: unsafe.Pointer(&at[0])}); err != nil {
-			return 0, err
+		if c.runs[i], err = f.bind(map[graph.ValueID]unsafe.Pointer{w.at: unsafe.Pointer(&at[0]), w.tab: unsafe.Pointer(&raw[0]), w.next: unsafe.Pointer(&at[0])}); err != nil {
+			free()
+			return cycle{}, err
+		}
+		c.runs[i].keep = append(c.runs[i].keep, at)
+	}
+	return c, nil
+}
+
+// chaseLatencies is, for each of sets, the seconds one read waits walking a
+// random cycle through the cache lines of that many bytes, so the
+// prefetchers cannot run ahead, between the walk's two lengths so a call's
+// own cost cancels. Each call starts where the one before stopped, so
+// neither length re-reads a prefix. A cache's set is past the level before
+// it and within the TLB's reach, and every set is on huge pages where the
+// kernel grants them, as the engine's frames ask, so the walk waits for the
+// cache and not for page walks. The two lengths are called in turn on one
+// thread, each call timed alone and each length keeping its least: another
+// tenant, and the wait for a thread to wake, only add to a time. The sets
+// take turns, rounds times round, so that no set's figure comes from a
+// busier stretch of the host than another's: the figures are compared. A
+// walk the clock cannot tell from the shorter one is not measured: 0.
+func chaseLatencies(w *walk, sets []int64) ([]float64, error) {
+	var cycles []cycle
+	defer func() {
+		for _, c := range cycles {
+			c.free()
+		}
+	}()
+	for _, set := range sets {
+		c, err := w.cycle(set)
+		if err != nil {
+			return nil, err
+		}
+		cycles = append(cycles, c)
+	}
+	least := make([][2]float64, len(sets))
+	for i := range least {
+		least[i] = [2]float64{math.Inf(1), math.Inf(1)}
+	}
+	for range rounds {
+		runtime.LockOSThread()
+		for s, c := range cycles {
+			for range chaseTurns {
+				for i, b := range c.runs {
+					t0 := w.clk.mark()
+					b.run()
+					least[s][i] = min(least[s][i], w.clk.since(t0))
+				}
+			}
+		}
+		runtime.UnlockOSThread()
+	}
+	runtime.KeepAlive(cycles)
+	out := make([]float64, len(sets))
+	for s, t := range least {
+		if t[1] > t[0] {
+			out[s] = (t[1] - t[0]) / (chaseLong - chaseShort)
 		}
 	}
-	least := [2]float64{math.Inf(1), math.Inf(1)}
-	runtime.LockOSThread()
-	for range chaseTurns {
-		for i, b := range runs {
-			t0 := w.clk.mark()
-			b.run()
-			least[i] = min(least[i], w.clk.since(t0))
-		}
-	}
-	runtime.UnlockOSThread()
-	runtime.KeepAlive(runs)
-	runtime.KeepAlive(at)
-	if !(least[1] > least[0]) {
-		return 0, nil
-	}
-	return (least[1] - least[0]) / (chaseLong - chaseShort), nil
+	return out, nil
 }
 
 // retention is the fraction of a buffer an eighth of cache c's size that
