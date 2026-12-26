@@ -21,10 +21,9 @@ type runAccount struct {
 	dc0    backend.DriverCalls
 }
 
-// newRunAccount starts the account before the timed prompt, and the kernel
-// clock with it under JITLLM_CUDA_KERNEL_TIMING=1, so the warm-up's launches
-// are not timed; it is nil, and every method a no-op, without JITLLM_ACCOUNT=1
-// or a card.
+// newRunAccount arms the kernel clock under JITLLM_CUDA_KERNEL_TIMING=1
+// before the warm-ups, so the decode graphs they capture carry its events; it
+// is nil, and every method a no-op, without JITLLM_ACCOUNT=1 or a card.
 func newRunAccount(dev nn.LayerDevice) *runAccount {
 	g, ok := dev.(*gpu.GPU)
 	if !ok || os.Getenv("JITLLM_ACCOUNT") != "1" {
@@ -32,7 +31,17 @@ func newRunAccount(dev nn.LayerDevice) *runAccount {
 	}
 	ctr := g.Counters()
 	ctr.SetCUDAKernelTiming(os.Getenv("JITLLM_CUDA_KERNEL_TIMING") == "1")
-	return &runAccount{g: g, ctr: ctr, p0: g.Stats()}
+	return &runAccount{g: g, ctr: ctr}
+}
+
+// promptStarts starts the account at the timed prompt, dropping what the
+// warm-ups' kernels recorded.
+func (a *runAccount) promptStarts() {
+	if a == nil {
+		return
+	}
+	a.p0 = a.g.Stats()
+	a.ctr.CUDAKernelTimes()
 }
 
 // decodeStarts marks the end of the prompt and the start of the decode, and

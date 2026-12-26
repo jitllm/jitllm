@@ -833,6 +833,9 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		defer sp.Close()
 	}
 
+	// JITLLM_ACCOUNT=1 prints where the timed prompt's and decode's time
+	// went, from the card's counters around each (runaccount.go).
+	acct := newRunAccount(dev)
 	// JITLLM_WARMUP=k runs the prompt and -n greedy tokens k times on this
 	// Instance, untimed, and resets it before the run that is measured: the
 	// expert caches fill and the tuners settle as a server's would. The
@@ -863,9 +866,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		fmt.Fprintf(os.Stderr, "warm-up  %d untimed run(s) of the prompt and %d tokens in %.1fs, then reset\n",
 			k, n, time.Since(t0).Seconds())
 	}
-	// JITLLM_ACCOUNT=1 prints where the timed prompt's and decode's time
-	// went, from the card's counters around each (runaccount.go).
-	acct := newRunAccount(dev)
+	acct.promptStarts()
 	start := time.Now()
 	// Batched: the prompt is processed PrefillChunk tokens at a time, so the
 	// weights are read once per chunk instead of once per token. Prefill falls
