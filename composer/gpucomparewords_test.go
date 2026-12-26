@@ -2,12 +2,12 @@ package composer_test
 
 import (
 	"fmt"
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"math"
 	"testing"
 
 	"github.com/jitllm/jitllm/composer"
 	"github.com/jitllm/jitllm/internal/testlock"
-	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // TestComposedGPUCompareWords forms composer.CompareWordsGraph on every
@@ -20,7 +20,7 @@ func TestComposedGPUCompareWords(t *testing.T) {
 	testlock.GPU(t)
 	devs := openDevices()
 	if len(devs) == 0 {
-		testmodels.Missing(t, "no GPU backend on this host: the gate proved nothing")
+		testdevices.NoCard(t, "no GPU backend on this host: the gate proved nothing")
 	}
 	const guard = 64
 	for _, d := range devs {

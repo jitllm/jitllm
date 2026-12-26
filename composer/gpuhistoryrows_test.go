@@ -2,6 +2,7 @@ package composer_test
 
 import (
 	"fmt"
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"math"
 	"math/rand"
 	"testing"
@@ -27,7 +28,7 @@ func TestComposedGPUHistoryRows(t *testing.T) {
 		}
 	}()
 	if len(devs) == 0 {
-		t.Skip("no GPU")
+		testdevices.NoCard(t, "no GPU")
 	}
 	for _, d := range devs {
 		for _, c := range composer.HistoryRowsCases() {
@@ -109,7 +110,7 @@ func TestComposedGPUColumnReduce(t *testing.T) {
 		}
 	}()
 	if len(devs) == 0 {
-		t.Skip("no GPU")
+		testdevices.NoCard(t, "no GPU")
 	}
 	for _, d := range devs {
 		for _, fn := range []graph.MapFn{graph.MapAdd, graph.MapMax, graph.MapMin} {
