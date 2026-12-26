@@ -60,3 +60,42 @@ func TestAPromotionIsJudgedOnGeneratesThatRanOnIt(t *testing.T) {
 		t.Fatalf("a card at 30 ms a token against the CPU's %v reads %v, slower %v (read %v)", cpu, time.Duration(after), slower, ok)
 	}
 }
+
+// TestTheRateBeforeAPromotionOutlastsThePolicysCalls is the case the card
+// gate found: generates running free history and send the watch an event
+// each, so the policy is called between every two of them, and a rate begun
+// again at each call never spans trialTokens: no promotion is measured. The
+// window spans them, at the rate the model decodes; a placement call starts
+// it again, and it reads once trialTokens ran on the new placement.
+//
+// VIOLATION SIGNATURE. note starting the window at every call: "no rate
+// before the promotion over 960 tokens in 40 calls".
+func TestTheRateBeforeAPromotionOutlastsThePolicysCalls(t *testing.T) {
+	lm := &LoadedModel{}
+	gen := func(n int, perTok time.Duration) {
+		epoch := lm.placed.Load()
+		lm.finished(n, 0, time.Duration(n)*perTok, epoch)
+	}
+	var w rateWindow
+	w.note(lm)
+	for range 40 {
+		gen(24, 25*time.Millisecond)
+		w.note(lm)
+	}
+	if r, ok := w.rate(markOf(lm)); !ok || r != float64(25*time.Millisecond) {
+		t.Fatalf("no rate before the promotion over %d tokens in 40 calls: %v (read %v), want 25ms", 40*24, time.Duration(r), ok)
+	}
+	lm.moving()
+	gen(24, 5*time.Millisecond)
+	w.note(lm)
+	if r, ok := w.rate(markOf(lm)); ok {
+		t.Fatalf("a rate read across a placement call: %v", time.Duration(r))
+	}
+	for range trialTokens/24 + 1 {
+		gen(24, 5*time.Millisecond)
+		w.note(lm)
+	}
+	if r, ok := w.rate(markOf(lm)); !ok || r != float64(5*time.Millisecond) {
+		t.Fatalf("the new placement's rate over %d tokens: %v (read %v), want 5ms", (trialTokens/24+1)*24, time.Duration(r), ok)
+	}
+}

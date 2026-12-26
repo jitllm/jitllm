@@ -35,7 +35,7 @@ type DefaultMemoryPolicy struct {
 	mu      sync.Mutex
 	grown   map[growKey]uint64
 	slower  map[growKey]bool
-	marks   map[*LoadedModel]rateMark
+	marks   map[*LoadedModel]rateWindow
 	trials  map[*LoadedModel]*memTrial
 	pending map[*LoadedModel]*pendingGrow
 
@@ -58,6 +58,37 @@ type rateMark struct{ tokens, nanos int64 }
 
 func markOf(lm *LoadedModel) rateMark {
 	return rateMark{lm.steadyTokens.Load(), lm.steadyNanos.Load()}
+}
+
+// rateWindow is a model's trailing steady rate on its current placement,
+// the rate a promotion is measured against: it starts again at a placement
+// call (LoadedModel.placed), and otherwise spans at least trialTokens once
+// they ran, however often the policy is called.
+type rateWindow struct {
+	epoch    int64
+	old, cur rateMark
+	set      bool
+}
+
+// note advances w to lm's counters now: a placement call since starts it
+// again, and trialTokens since its newer end moves its older one up.
+func (w *rateWindow) note(lm *LoadedModel) {
+	now, epoch := markOf(lm), lm.placed.Load()
+	switch {
+	case !w.set || epoch != w.epoch:
+		*w = rateWindow{epoch: epoch, old: now, cur: now, set: true}
+	case now.tokens-w.cur.tokens >= trialTokens:
+		w.old, w.cur = w.cur, now
+	}
+}
+
+// rate is the decode time a token over w up to now, and whether
+// trialTokens ran to say.
+func (w rateWindow) rate(now rateMark) (float64, bool) {
+	if !w.set {
+		return 0, false
+	}
+	return w.old.perToken(now)
 }
 
 // perToken is decode nanoseconds per token since m, and whether enough
@@ -100,7 +131,7 @@ func (p *DefaultMemoryPolicy) Settle(e *Engine, c MemoryChange) time.Duration {
 	defer p.mu.Unlock()
 	if p.grown == nil {
 		p.grown, p.slower = map[growKey]uint64{}, map[growKey]bool{}
-		p.marks, p.trials = map[*LoadedModel]rateMark{}, map[*LoadedModel]*memTrial{}
+		p.marks, p.trials = map[*LoadedModel]rateWindow{}, map[*LoadedModel]*memTrial{}
 		p.pending = map[*LoadedModel]*pendingGrow{}
 	}
 	models := e.Models()
@@ -108,6 +139,13 @@ func (p *DefaultMemoryPolicy) Settle(e *Engine, c MemoryChange) time.Duration {
 	p.forget(models)
 	p.settlePending(e)
 	p.judge(e)
+	for _, lm := range models {
+		if p.trials[lm] == nil && p.pending[lm] == nil {
+			w := p.marks[lm]
+			w.note(lm)
+			p.marks[lm] = w
+		}
+	}
 	for _, d := range c.Cards {
 		switch {
 		case d.Unified:
@@ -120,11 +158,6 @@ func (p *DefaultMemoryPolicy) Settle(e *Engine, c MemoryChange) time.Duration {
 	if c.Host.Granted > 0 && (c.Host.Pressure || c.Host.Room() >= hostBand) {
 		e.RereadHost(c.Host.Stable)
 		p.HostGrows.Add(1)
-	}
-	for _, lm := range models {
-		if p.trials[lm] == nil && p.pending[lm] == nil {
-			p.marks[lm] = markOf(lm)
-		}
 	}
 	if short || len(p.trials) > 0 || len(p.pending) > 0 {
 		return trialEvery
@@ -336,7 +369,7 @@ func (p *DefaultMemoryPolicy) landed(e *Engine, lm *LoadedModel, pg *pendingGrow
 			}
 		}
 	})
-	if r, ok := p.marks[lm].perToken(pg.at); ok {
+	if r, ok := p.marks[lm].rate(pg.at); ok {
 		p.trials[lm] = &memTrial{card: pg.card.Key, blocks: placed, grant: pg.grant, before: r}
 	}
 	return true
