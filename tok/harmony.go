@@ -18,10 +18,7 @@ type harmony struct {
 
 func harmonyOf(v *Vocab) harmony {
 	var h harmony
-	for _, x := range []struct {
-		name string
-		dst  *int32
-	}{{"<|start|>", &h.start}, {"<|channel|>", &h.channel}, {"<|message|>", &h.message},
+	for _, x := range []harmonyOfRow{{"<|start|>", &h.start}, {"<|channel|>", &h.channel}, {"<|message|>", &h.message},
 		{"<|end|>", &h.end}, {"<|return|>", &h.ret}, {"<|call|>", &h.call}} {
 		id, ok := v.ids[x.name]
 		if !ok {
@@ -35,6 +32,11 @@ func harmonyOf(v *Vocab) harmony {
 	}
 	h.ok = true
 	return h
+}
+
+type harmonyOfRow struct {
+	name string
+	dst  *int32
 }
 
 // DecodeChat is Decode for text a person reads. On a harmony vocabulary it
