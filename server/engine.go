@@ -168,6 +168,26 @@ type Config struct {
 	// back when the memory returns. jitllmd's -keep-free.
 	KeepFree gpu.KeepFree
 
+	// MemoryPolicy is what the memory watch calls once a change in memory
+	// is stable (memwatch.go): nil is DefaultMemoryPolicy, which moves the
+	// hottest models' blocks onto a card's room and grows the host's page
+	// budgets. NoMemoryWatch starts no watch.
+	MemoryPolicy  MemoryPolicy
+	NoMemoryWatch bool
+	// MemoryWindow is how long another program's change must hold before
+	// it is stable (DefaultMemoryWindow), MemoryEvery how often the watch
+	// reads (DefaultMemoryEvery) and MemoryCoalesce how long jitllm's own
+	// events gather into one call (DefaultMemoryCoalesce). MemoryTicks,
+	// where set, is a caller's clock: the watch reads at each time it
+	// delivers, taken as the time.
+	MemoryWindow, MemoryEvery, MemoryCoalesce time.Duration
+	MemoryTicks                               <-chan time.Time
+	// MemoryFloor is what the watch keeps free on a card KeepFree gives no
+	// floor: the default policy grows only into room past it, and gives
+	// what it grew back when free memory falls under it. It changes no
+	// budget a load makes. Zero is DefaultMemoryFloor.
+	MemoryFloor uint64
+
 	// HostPageCache is the size of the process's host page cache, shared by
 	// every model the engine loads (engine.NewPageCache): nil is auto, the
 	// room the host's budget leaves. jitllmd's -host-page-cache; resized at
@@ -324,6 +344,17 @@ type Engine struct {
 	// by a test, replaces sched.MemBudget as the host's answer.
 	total     uint64
 	hostAvail func() uint64
+	// The memory watch (memwatch.go): mem is it once the first load started
+	// it, memNotes jitllm's own events for it, memLoaded that a load ended
+	// since its last reading, and memMu what keeps a policy's moves and an
+	// unload apart. memReader, set by a test, replaces the reading of the
+	// cards and the host.
+	memOnce   sync.Once
+	mem       atomic.Pointer[memWatch]
+	memNotes  chan struct{}
+	memLoaded atomic.Bool
+	memMu     sync.Mutex
+	memReader func() MemoryChange
 	order     []string
 	priority  bool
 	favored   string
@@ -391,6 +422,7 @@ func New(cfg Config) *Engine {
 		sessions:   map[string]*Session{},
 		gates:      map[string]*gate{},
 		aliases:    map[string]string{},
+		memNotes:   make(chan struct{}, 1),
 	}
 }
 
@@ -500,8 +532,12 @@ type LoadedModel struct {
 	// (historyRoom), until this one generates with that one not generating.
 	gaveWay atomic.Pointer[LoadedModel]
 	// noDevice is why a load that let the server choose its devices opened
-	// none, every block running on the CPU device; empty when it opened one.
+	// none, every block running on the CPU device; empty when it opened one
+	// or one was opened since. noRoom says it found a card with no room for
+	// a context (gpu.ErrNoRoom), which the memory policy opens again once
+	// the card has room. Both are under devMu.
 	noDevice string
+	noRoom   bool
 	// hwIDs are the devices the tier opened, by their own ids, whatever the
 	// load called them (auto, gpu:0): what a new device is listed beside.
 	hwIDs []string
@@ -574,15 +610,55 @@ type LoadedModel struct {
 	generates    atomic.Int64
 	prefillNanos atomic.Int64
 	decodeNanos  atomic.Int64
+	// placedKey is where the model's blocks ran at the last generate's end
+	// (placementKey), placed counts its changes, and placedTokens and
+	// placedNanos are the steady counters at the last one: where the rate on
+	// a placement begins. steadyTokens and steadyNanos are the decode of the
+	// generates that began and ended on one placement: the rate a placement
+	// is judged by (DefaultMemoryPolicy), which a generate a move ran
+	// through -- its tokens on the old placement and its wait on the move --
+	// would blur.
+	placedKey                 atomic.Uint64
+	placed                    atomic.Int64
+	steadyTokens, steadyNanos atomic.Int64
+	placedTokens, placedNanos atomic.Int64
 }
 
 // finished records one generate: n tokens decoded, after a prefill of prefill,
-// in decode.
-func (lm *LoadedModel) finished(n int, prefill, decode time.Duration) {
+// in decode, its decode begun where the blocks were at from and ended where
+// they were at to (placementKey).
+func (lm *LoadedModel) finished(n int, prefill, decode time.Duration, from, to uint64) {
 	lm.tokensGenerated.Add(int64(n))
 	lm.generates.Add(1)
 	lm.prefillNanos.Add(int64(prefill))
 	lm.decodeNanos.Add(int64(decode))
+	if lm.placedKey.Swap(to) != to {
+		lm.placedTokens.Store(lm.steadyTokens.Load())
+		lm.placedNanos.Store(lm.steadyNanos.Load())
+		lm.placed.Add(1)
+	}
+	if from == to {
+		lm.steadyTokens.Add(int64(n))
+		lm.steadyNanos.Add(int64(decode))
+	}
+}
+
+// placementKey is a hash of where each of the model's blocks runs.
+func (lm *LoadedModel) placementKey() uint64 {
+	k := uint64(14695981039346656037)
+	in := lm.inst
+	if in == nil || lm.m == nil {
+		return k
+	}
+	in.With(func(in *engine.Instance) {
+		for li := range lm.m.Cfg.NLayer {
+			for _, c := range []byte(in.WhereIs(li)) {
+				k = (k ^ uint64(c)) * 1099511628211
+			}
+			k = (k ^ 0xff) * 1099511628211
+		}
+	})
+	return k
 }
 
 // gateIDs is what a session of this model must hold to run: one gate per
@@ -830,6 +906,7 @@ func (e *Engine) ResolvePath(p string) string {
 // model.Open with a NotConvertedError, which errors.go turns into a
 // FailedPrecondition carrying the convert command.
 func (e *Engine) LoadModel(o LoadOptions) (*LoadedModel, error) {
+	defer e.startMemWatch()
 	if o.MaxDeviceBlocks == 0 {
 		o.MaxDeviceBlocks = -1
 	}
@@ -871,7 +948,7 @@ func (e *Engine) LoadModel(o LoadOptions) (*LoadedModel, error) {
 		hwIDs    []string
 		gateKeys []string
 	)
-	g, noDevice, err := e.openTier(o.DeviceIDs, o.Sessions, o.tierConfig, hostBudget)
+	g, why, err := e.openTier(o.DeviceIDs, o.Sessions, o.tierConfig, hostBudget)
 	if err != nil {
 		return nil, err
 	}
@@ -957,7 +1034,8 @@ func (e *Engine) LoadModel(o LoadOptions) (*LoadedModel, error) {
 		open:      o,
 		maxBlocks: o.MaxDeviceBlocks,
 		cpuListed: cpuListed,
-		noDevice:  noDevice,
+		noDevice:  whyText(why),
+		noRoom:    errors.Is(why, gpu.ErrNoRoom),
 		sessions:  map[string]*Session{},
 		// A load that names the host alone, or caps the device blocks, is a
 		// placement the caller chose: the orchestrator leaves it (and its
@@ -1007,6 +1085,8 @@ func (e *Engine) LoadModel(o LoadOptions) (*LoadedModel, error) {
 			return nil, err
 		}
 	}
+	e.memLoaded.Store(true)
+	e.memNote()
 	return lm, nil
 }
 
@@ -1165,6 +1245,7 @@ func (e *Engine) tierOptions(sessions int, tierConfig func(*gpu.Config), hostBud
 		// Every model's tier spends one card's memory once, so the room one
 		// model gives back is the next one's (orchestrate.go).
 		gpu.WithPoolRegistry(e.pools),
+		gpu.WithRoomNotify(e.memNotes),
 		gpu.WithConfig(func(c *gpu.Config) {
 			c.Sessions = sessions
 			// The step loop (newStepLoop) runs steps of up to MaxStepRows
@@ -1184,32 +1265,48 @@ func (e *Engine) tierOptions(sessions int, tierConfig func(*gpu.Config), hostBud
 // only the host. Only "auto" degrades to the host when it cannot open,
 // and noDevice says why: a spec that names a device asked for that device, and
 // silently answering on the CPU would be a wrong answer with a right shape.
-// LoadModel opens the model's tier with it, and attachDevice opens one for a
+// LoadModel opens the model's tier with it, and attachTier opens one for a
 // model that had none.
-func (e *Engine) openTier(ids []string, sessions int, tierConfig func(*gpu.Config), hostBudget uint64) (g *gpu.GPU, noDevice string, err error) {
+func (e *Engine) openTier(ids []string, sessions int, tierConfig func(*gpu.Config), hostBudget uint64) (g *gpu.GPU, noDevice error, err error) {
 	spec := strings.Join(ids, ",")
 	if spec == CPUGateID {
-		return nil, "", nil
+		return nil, nil, nil
 	}
 	es, err := gpu.ParseDevices(spec)
 	if err != nil {
-		return nil, "", &DeviceError{err}
+		return nil, nil, &DeviceError{err}
 	}
 	wantsDevice := false
 	for _, x := range es {
 		wantsDevice = wantsDevice || x.Device()
 	}
 	if !wantsDevice {
-		return nil, "", nil
+		return nil, nil, nil
 	}
 	g, err = gpu.OpenWith(append(e.tierOptions(sessions, tierConfig, hostBudget), gpu.WithDevices(spec))...)
 	if err != nil {
 		if len(es) != 1 || es[0].API != "auto" {
-			return nil, "", &DeviceError{err}
+			return nil, nil, &DeviceError{err}
 		}
-		return nil, err.Error(), nil
+		return nil, err, nil
 	}
-	return g, "", nil
+	return g, nil, nil
+}
+
+// whyText is an error's text, empty for none.
+func whyText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+// whyNoDevice is why the model runs with no device (noDevice), and whether
+// its load found a card with no room for a context (noRoom).
+func (lm *LoadedModel) whyNoDevice() (string, bool) {
+	lm.devMu.RLock()
+	defer lm.devMu.RUnlock()
+	return lm.noDevice, lm.noRoom
 }
 
 // DefaultDevices is the placement a load takes when the caller names none:
@@ -1286,6 +1383,8 @@ func (e *Engine) Models() []*LoadedModel {
 // force closes the sessions first rather than letting the ordering contract be
 // violated by a caller who did not know about it.
 func (e *Engine) UnloadModel(id string, force bool) (closed int, err error) {
+	e.memMu.Lock()
+	defer e.memMu.Unlock()
 	e.mu.Lock()
 	lm, ok := e.models[id]
 	if !ok {
@@ -1330,6 +1429,7 @@ func (e *Engine) UnloadModel(id string, force bool) (closed int, err error) {
 	lm.closeTiers()
 	// The remaining models grow into what this one held.
 	e.rebudget()
+	e.memNote()
 	return closed, err
 }
 
@@ -1345,6 +1445,7 @@ func without(ids []string, id string) []string {
 
 // Close tears the whole engine down in the order the engine requires.
 func (e *Engine) Close() {
+	e.stopMemWatch()
 	e.mu.Lock()
 	models := make([]*LoadedModel, 0, len(e.models))
 	for _, lm := range e.models {
@@ -2736,6 +2837,7 @@ func (e *Engine) Generate(ctx context.Context, o GenerateOptions, emit func(Even
 	stopMatched := ""
 	out := make([]int32, 0, min(maxTokens, 4096))
 	decodeStart := time.Now()
+	from := lm.placementKey()
 	ind := indentRule{min: o.MinIndent}
 	n := 0
 	// pend is what a speculative round decided and the reply has not taken
@@ -2889,7 +2991,7 @@ func (e *Engine) Generate(ctx context.Context, o GenerateOptions, emit func(Even
 	}
 	decode := time.Since(decodeStart)
 	s.generated.Add(int64(n))
-	lm.finished(n, prefill, decode)
+	lm.finished(n, prefill, decode, from, lm.placementKey())
 	if sp == nil {
 		lm.observe(n, s.ms.Pos(), decode)
 	}
@@ -3586,17 +3688,81 @@ func (e *Engine) attachDevice(lm *LoadedModel, to string) error {
 	if lm.holds(to) {
 		return nil
 	}
+	if err := e.attachTier(lm, []string{to}); err != nil {
+		return err
+	}
+	if !lm.holds(to) {
+		return fmt.Errorf("%w: %q is not a device of this server (the tier holds %v)", ErrPlacement, to, lm.devIDs())
+	}
+	return nil
+}
+
+// reopenTier opens the tier a load could not (LoadedModel.noRoom): the
+// devices its load named, auto among them, whose card had no room for a
+// context then. The open holds nothing of the model's, so a card still full
+// costs its sessions nothing; one that opens holds them off only while the
+// tier is set in place. It reports whether the model has a tier now, and
+// places the model's instances on it with no block there; the blocks follow
+// as a promotion's.
+func (e *Engine) reopenTier(lm *LoadedModel) (bool, error) {
+	lm.mu.Lock()
+	hostBudget := lm.budget
+	lm.mu.Unlock()
+	g, _, err := e.openTier(lm.open.DeviceIDs, lm.open.Sessions, lm.open.tierConfig, hostBudget)
+	if err != nil || g == nil {
+		return false, err
+	}
+	lm.attachMu.Lock()
+	if lm.gpuTier() != nil {
+		lm.attachMu.Unlock()
+		g.Close()
+		return true, nil
+	}
+	held := e.sessionsOf(lm)
+	for _, s := range held {
+		s.mu.Lock()
+	}
+	e.setTier(lm, g)
+	for _, s := range held {
+		s.mu.Unlock()
+	}
+	lm.attachMu.Unlock()
+	dev := lm.device()
+	if dev == nil {
+		return false, nil
+	}
+	if err := lm.attachInst(dev); err != nil {
+		return true, err
+	}
+	for _, s := range e.sessionsOf(lm) {
+		if err := e.bindSession(s); err != nil {
+			return true, err
+		}
+	}
+	return true, nil
+}
+
+// sessionsOf is lm's sessions, by id.
+func (e *Engine) sessionsOf(lm *LoadedModel) []*Session {
+	e.mu.RLock()
+	out := make([]*Session, 0, len(lm.sessions))
+	for _, s := range lm.sessions {
+		out = append(out, s)
+	}
+	e.mu.RUnlock()
+	sort.Slice(out, func(i, j int) bool { return out[i].id < out[j].id })
+	return out
+}
+
+// attachTier makes the devices ids name part of the model's tier, opening one
+// for a model that has none (openTier, as LoadModel does). The caller holds
+// lm.attachMu.
+func (e *Engine) attachTier(lm *LoadedModel, ids []string) error {
 	lm.mu.Lock()
 	hostBudget := lm.budget
 	lm.mu.Unlock()
 
-	e.mu.RLock()
-	held := make([]*Session, 0, len(lm.sessions))
-	for _, s := range lm.sessions {
-		held = append(held, s)
-	}
-	e.mu.RUnlock()
-	sort.Slice(held, func(i, j int) bool { return held[i].id < held[j].id })
+	held := e.sessionsOf(lm)
 	for _, s := range held {
 		s.mu.Lock()
 	}
@@ -3607,7 +3773,7 @@ func (e *Engine) attachDevice(lm *LoadedModel, to string) error {
 	}()
 
 	if g := lm.gpuTier(); g != nil {
-		if _, err := g.AddDevices(to, e.tierOptions(lm.open.Sessions, lm.open.tierConfig, hostBudget)...); err != nil {
+		if _, err := g.AddDevices(strings.Join(ids, ","), e.tierOptions(lm.open.Sessions, lm.open.tierConfig, hostBudget)...); err != nil {
 			return &DeviceError{err}
 		}
 		ids := tierNames(g)
@@ -3616,24 +3782,28 @@ func (e *Engine) attachDevice(lm *LoadedModel, to string) error {
 		lm.deviceIDs, lm.hwIDs, lm.gateKeys = ids, ids, keys
 		lm.devMu.Unlock()
 	} else {
-		g, _, err := e.openTier([]string{to}, lm.open.Sessions, lm.open.tierConfig, hostBudget)
+		g, why, err := e.openTier(ids, lm.open.Sessions, lm.open.tierConfig, hostBudget)
 		if err != nil {
 			return err
 		}
 		if g == nil {
-			return fmt.Errorf("%w: %q names no device this server can open", ErrPlacement, to)
+			return fmt.Errorf("%w: %q names no device this server can open (%v)", ErrPlacement, strings.Join(ids, ","), why)
 		}
-		ids := tierNames(g)
-		keys := e.deviceGateKeys(g)
-		lm.devMu.Lock()
-		lm.dev, lm.gpu, lm.closeDev = g, g, g.Close
-		lm.deviceIDs, lm.hwIDs, lm.gateKeys = ids, ids, keys
-		lm.devMu.Unlock()
-	}
-	if !lm.holds(to) {
-		return fmt.Errorf("%w: %q is not a device of this server (the tier holds %v)", ErrPlacement, to, lm.devIDs())
+		e.setTier(lm, g)
 	}
 	return nil
+}
+
+// setTier makes g the tier of lm, which had none. The caller holds
+// lm.attachMu and every session of lm.
+func (e *Engine) setTier(lm *LoadedModel, g *gpu.GPU) {
+	ids := tierNames(g)
+	keys := e.deviceGateKeys(g)
+	lm.devMu.Lock()
+	lm.dev, lm.gpu, lm.closeDev = g, g, g.Close
+	lm.deviceIDs, lm.hwIDs, lm.gateKeys = ids, ids, keys
+	lm.noDevice, lm.noRoom = "", false
+	lm.devMu.Unlock()
 }
 
 // tierNames is the devices a tier holds, by their own ids.
@@ -3811,19 +3981,13 @@ func pagerBudget(share uint64) uint64 { return max(share, 1) }
 // It is an Engine method because lm.sessions is written under e.mu, not
 // lm.mu.
 func (e *Engine) applyPageBudget(lm *LoadedModel, newest *engine.Instance) {
-	lm.mu.Lock()
-	defer lm.mu.Unlock()
-	if lm.m.PageSize() == 0 || lm.budget == 0 {
-		return // not a container, or no budget to divide
-	}
-	avail := lm.hostWeightShare(lm.budget)
-
 	// The newest session is not in the map yet, so it is counted separately;
 	// a rebudget has none. A history is what it has committed (KVBytes), not
 	// its context: pages are committed as it grows, and charging the whole
 	// context up front left a long-context model's pager one byte. The share
 	// is re-divided as histories grow (after every generate) and when one is
-	// given back (CloseSession).
+	// given back (CloseSession). The sessions are read under e.mu before
+	// lm.mu is taken: a rebudget takes each model's lm.mu under e.mu.
 	var kv uint64
 	minDev := lm.m.Cfg.NLayer
 	if newest != nil {
@@ -3841,6 +4005,12 @@ func (e *Engine) applyPageBudget(lm *LoadedModel, newest *engine.Instance) {
 		minDev = 0 // no session has placed anything yet
 	}
 	e.mu.RUnlock()
+	lm.mu.Lock()
+	defer lm.mu.Unlock()
+	if lm.m.PageSize() == 0 || lm.budget == 0 {
+		return // not a container, or no budget to divide
+	}
+	avail := lm.hostWeightShare(lm.budget)
 	// The instance's routed step scratch: one step's rows across sessions, held
 	// between steps for the next.
 	kv += lm.stepScratchBytes()

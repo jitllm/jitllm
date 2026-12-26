@@ -832,6 +832,48 @@ func (s *Instance) headBackAny() bool {
 	return true
 }
 
+// HeadOwed says the projection the engine places, not one the caller named,
+// runs on the CPU while a device could run it: an attach that placed no
+// block -- a load that found no room on its card -- never offered it, and
+// placing blocks later does not (PlaceBlocks).
+func (s *Instance) HeadOwed() bool {
+	if s.head != nil || s.headNamed || s.ld == nil || s.outW.Data == nil || !s.opt.headPlace || s.c != s.m.Cfg {
+		return false
+	}
+	p := s.opt.place
+	return p == nil || p.Head == nil
+}
+
+// OfferHead places the owed projection (HeadOwed) on whichever device has
+// room for it, once a device runs a block of this instance, as the attach
+// offers it (placeHead): it is read in full every token. It reports whether
+// a device took it. Call it between tokens, like every placement call.
+func (s *Instance) OfferHead() bool {
+	if !s.HeadOwed() || s.devCount() == 0 {
+		return false
+	}
+	h := s.newHead()
+	if !s.ld.PrepHead(h) {
+		return false
+	}
+	s.head, s.headReady, s.headHome = h, h, false
+	return true
+}
+
+// HeadHome gives the projection the engine placed back to its device, and
+// the instance projects on the CPU until OfferHead or a placement places it
+// again; a move of blocks does not bring it back. A projection the caller
+// named stays (MoveHead). It reports whether one moved. Call it between
+// tokens.
+func (s *Instance) HeadHome() bool {
+	if s.head == nil || s.headNamed {
+		return false
+	}
+	s.releaseHead()
+	s.headHome = false
+	return true
+}
+
 // MoveHead moves the output projection to the device named to, the CPU
 // (nn.CPU) as any other: a card places it there, beside the blocks or on its
 // own, and the CPU projects with the card's copy given back (ReleaseHead). The
@@ -877,12 +919,38 @@ func (s *Instance) MoveHead(to string) (mv BlockMove, err error) {
 }
 
 // releaseHead gives the projection's copy back to the device holding it,
-// and the instance projects on the CPU.
+// and the instance projects on the CPU. Every session under s lets the
+// copy go with the bound one: each projects through s, and a view that ran
+// the projection keeps the card's copy for itself otherwise.
 func (s *Instance) releaseHead() {
 	if nd, ok := s.ld.(nn.NamedDevice); ok && (s.head != nil || s.headReady != nil) {
+		at, on := nd.HeadDeviceName()
 		nd.ReleaseHead()
+		if on {
+			s.releaseHeadViews(at)
+		}
 	}
 	s.head, s.headReady = nil, nil
+}
+
+// releaseHeadViews lets the views of s's sessions other than the bound one,
+// its own session's among them, give back the projection they ran on the
+// device named at. A view whose projection runs elsewhere keeps it.
+func (s *Instance) releaseHeadViews(at string) {
+	release := func(o *Session) {
+		if o == nil || o == s.Session || o.ld == nil {
+			return
+		}
+		if v, ok := o.ld.(nn.NamedDevice); ok {
+			if name, on := v.HeadDeviceName(); on && name == at {
+				v.ReleaseHead()
+			}
+		}
+	}
+	for _, o := range s.hist {
+		release(o)
+	}
+	release(s.own)
 }
 
 // slowerPath is the slower of two history paths, "" being none.
@@ -920,6 +988,7 @@ func (s *Instance) moveBlockDirect(mover nn.BlockMover, li int, to string, plan 
 			"it runs on the host", li, to)
 	}
 	s.releasePlacedPage(s.ld, li)
+	s.heldFollows(li)
 	return res.Path, res.Bytes, true, nil
 }
 
@@ -1030,6 +1099,7 @@ func (s *Instance) moveThroughMemory(nd nn.NamedDevice, li int, to string) (bool
 			"it runs on the host", li, to)
 	}
 	s.releasePlacedPage(s.ld, li)
+	s.heldFollows(li)
 	return true, nil
 }
 

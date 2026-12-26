@@ -5561,7 +5561,7 @@ func (g *devTier) trimKV(sid uint64, pos int) bool {
 	if g.kvp == nil || !g.kvp.trimSeq(seqID{sid, 0}, pos) {
 		return false
 	}
-	g.roomGen.Add(1)
+	g.roomMoved()
 	return true
 }
 

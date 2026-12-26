@@ -1230,6 +1230,9 @@ input	engine/device/gpu/open.go	"tier: -devices %q: entry %d is empty; want %s"
 input	engine/device/gpu/open.go	"tier: -devices %q: metal opens the system default device and takes no selector, got %q; want %s"
 input	engine/device/gpu/open.go	"tier: WithSlots and WithDevices(%q) both name the devices; pass one of them"
 input	engine/device/gpu/open.go	"tier: no GPU backend on this host"
+limit	engine/device/gpu/open.go	"tier: a card is there with no room for a context"	the driver refused the card a context for memory: the card's own bound, which another program's frees lift
+context	engine/device/gpu/open.go	"%w: %v"
+context	engine/device/gpu/open.go	"%w: it opened at a second try"
 input	engine/device/gpu/matrixtile.go	"gpu: no matrix tile of %dx%d: the forms of %s are %v"	a shape the caller pinned with WithMMATile that the profile has no form of
 bug	engine/device/gpu/owner.go	"this tier holds model %d's blocks, and a tier serves one model: model %d's %s stays on the CPU until model %d releases them (its Close)"	every model is placed on a tier of its own over the devices (ForModel, which SetDevice resolves; TestTwoModelsShareACardThroughTheRegistry)
 limit	engine/device/gpu/page.go	"%d of %d bytes used"	a device's memory: its own budget

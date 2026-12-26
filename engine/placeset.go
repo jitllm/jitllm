@@ -167,6 +167,7 @@ func (s *Instance) placeOnto(lo, hi int, to string, ahead *PendingMove) ([]int, 
 			return placed, fmt.Errorf("model: block %d's history would not move to the device", li)
 		}
 		s.dropUnread(li)
+		s.heldFollows(li)
 		placed = append(placed, li)
 	}
 	return placed, err
@@ -231,9 +232,29 @@ func (s *Instance) moveOffCards(lo, hi int, ahead *PendingMove) (mv BlockMove, e
 		}
 		s.ld.ReleaseLayers(li, li+1)
 		s.unmarkOnDev(li)
+		s.heldFollows(li)
 		mv.Moved = append(mv.Moved, li)
 		mv.KVBytes += s.blockHistoryAt(li, s.pos)
 		mv.RecBytes += s.recBytesOf(li)
 	}
 	return mv, nil
+}
+
+// Reclaim offers the device, now, the blocks it owes -- the ones it declined
+// for room at the attach and the ones relocation took off -- as the next
+// step's pre-flight does once the device reports room (reclaim), each with
+// every session's history: a caller that raised a budget (gpu.GPU.Grow)
+// brings them back between steps rather than in its next request's first.
+// It reports how many blocks the device holds after it that it did not
+// before.
+//
+// Call it between tokens, like every placement call.
+func (s *Instance) Reclaim() int {
+	if s.ld == nil || s.moved == nil {
+		return 0
+	}
+	before := s.devCount()
+	s.relocateUntil(s.pos, func() bool { return s.settleHist() == nil })
+	s.settleHist()
+	return max(0, s.devCount()-before)
 }

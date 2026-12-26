@@ -278,6 +278,17 @@ func (s *Instance) heldAt(sess *Session, li int, r int8) {
 	sess.held[li] = h
 }
 
+// heldFollows records that the bound session's history of block li went
+// where s now places the block, which a move of the block takes it: a
+// session bound away (bindOwn) keeps where its history is in held, not in
+// s's routes, and its next run (comeBack) moves what held places elsewhere
+// -- from a device that let its copy go, where held was not updated.
+func (s *Instance) heldFollows(li int) {
+	if sess := s.Session; sess != nil && sess.away {
+		s.heldAt(sess, li, s.blockRoutes[li])
+	}
+}
+
 // hold records where sess's history of every block is, as s places each and
 // its view of the tier names the device holding it: the session is about to
 // stop being the one s runs, and its next run brings the history back under

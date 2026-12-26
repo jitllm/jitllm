@@ -5,16 +5,15 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/sched"
 )
 
 // TestARequestReadsTheHostOnce: a model_id request on a model with its memory
 // cache re-divides the host's share once, at its release, and reads the host
-// once for it -- through the step loop (a prompt of ids) and alone (a prompt
-// of spans). Against a re-division at the generate's end and again at the
-// release, each reading the host for every bound it computes, a request
-// reads it four times.
+// once for it -- through the step loop and alone (a speculative generate,
+// which runs apart from the loop; a prompt of spans is a row too). Against a
+// re-division at the generate's end and again at the release, each reading
+// the host for every bound it computes, a request reads it four times.
 func TestARequestReadsTheHostOnce(t *testing.T) {
 	path := modelPath(t, deviceModel)
 	e := New(admitConfig(Config{ModelDir: filepath.Dir(path), Version: "test", HostBudget: sched.Bytes(8 << 30)}))
@@ -31,16 +30,17 @@ func TestARequestReadsTheHostOnce(t *testing.T) {
 	ids := lm.m.Vocab.EncodeSpecial("Once upon a time", true)
 	for _, arm := range []struct {
 		name string
-		p    Prompt
+		spec *Speculation
 	}{
-		{"loop", idsPrompt(ids)},
-		{"alone", Prompt{Kind: PromptSpans, Spans: []model.Span{{Tokens: ids}}}},
+		{"loop", nil},
+		{"alone", &Speculation{Enabled: true}},
 	} {
 		t.Run(arm.name, func(t *testing.T) {
-			generate(t, e, GenerateOptions{ModelID: "m", Prompt: arm.p, MaxTokens: 4, IgnoreEOS: true})
+			o := GenerateOptions{ModelID: "m", Prompt: idsPrompt(ids), MaxTokens: 4, IgnoreEOS: true, Speculation: arm.spec}
+			generate(t, e, o)
 			reads.Store(0)
 			s0 := lm.loop.stats.steps.Load()
-			generate(t, e, GenerateOptions{ModelID: "m", Prompt: arm.p, MaxTokens: 4, IgnoreEOS: true})
+			generate(t, e, o)
 			if stepped := lm.loop.stats.steps.Load() != s0; stepped != (arm.name == "loop") {
 				t.Fatalf("the request stepped the loop %v", stepped)
 			}

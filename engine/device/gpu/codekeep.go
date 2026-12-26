@@ -584,15 +584,10 @@ func (g *devTier) bareServed(in func(servedKey) bool) {
 		if bs == nil {
 			return
 		}
-		dropped := false
 		for f := range bs.prompt {
 			if bared[f] {
 				g.dropPromptInst(bs, f)
-				dropped = true
 			}
-		}
-		if dropped && len(bs.prompt) == 0 {
-			g.freeArena(bs)
 		}
 	}
 	g.eachLane(func(l *lane) {

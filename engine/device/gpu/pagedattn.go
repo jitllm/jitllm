@@ -768,7 +768,7 @@ func (g *devTier) pagedLeave(li int, sid uint64, bl *layer) {
 		if s.sid == sid {
 			l.releasePages(s)
 			g.kvp.dropRange(s)
-			g.roomGen.Add(1) // free pages are room (kvCompact)
+			g.roomMoved() // free pages are room (kvCompact)
 		}
 	}
 	l.fence()

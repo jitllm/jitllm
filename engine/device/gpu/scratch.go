@@ -123,7 +123,7 @@ func (g *devTier) settleRounding() {
 		g.rounding -= n
 		g.used -= n
 		g.pool.give(n - g.keepFreed(n))
-		g.roomGen.Add(1)
+		g.roomMoved()
 	}
 }
 
@@ -179,7 +179,7 @@ func (g *devTier) settleScratch(d int64) {
 		g.scratch -= n
 		g.used -= n
 		g.pool.give(n)
-		g.roomGen.Add(1)
+		g.roomMoved()
 	}
 }
 
