@@ -2517,13 +2517,13 @@ func (d *devTier) setRunPhase(sid uint64, ph int) {
 }
 
 // holdWindows has session sid's windowed layers keep position pos's window
-// until a call coming back to it ends (devSess.winFrom); a negative pos lets
+// until a call coming back to it ends (devSess.returnsTo); a negative pos lets
 // them release behind their windows again.
 func (d *devTier) holdWindows(sid uint64, pos int) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	ds := d.sessOf(sid)
-	ds.winFrom, ds.winHeld = pos, pos >= 0
+	ds.returnsTo, ds.returning = pos, pos >= 0
 }
 
 // haloRan counts a piece run with its halo (Stats.HaloPieces).

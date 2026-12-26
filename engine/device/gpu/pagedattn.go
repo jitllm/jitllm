@@ -317,7 +317,7 @@ func (g *devTier) pagedAppend(sid uint64, seqs []seqEnd) error {
 // position) gets a fresh id, a page it reads that was released is refused --
 // its history is gone -- and every page behind the window of
 // se.start-nn.KVWindowSlack is released, so the layer holds the window and
-// not the context. A call coming back to an earlier row (devSess.winFrom)
+// not the context. A call coming back to an earlier row (devSess.returnsTo)
 // releases behind that row's window instead: every held layer is released
 // here, not only the call's, and a block the call has yet to run reads its
 // window there. Callers hold g.mu, between submissions.
@@ -340,8 +340,8 @@ func (g *devTier) windowPages(sid uint64, kp *kvPool, li int, l *kvLayerPool, se
 		}
 	}
 	from := se.start
-	if ds := g.sess[sid]; ds != nil && ds.winHeld {
-		from = min(from, ds.winFrom)
+	if ds := g.sess[sid]; ds != nil && ds.returning {
+		from = min(from, ds.returnsTo)
 	}
 	first := min(l.keyStart(max(0, from-nn.KVWindowSlack))/P, len(l.owned[s]))
 	if fault {
