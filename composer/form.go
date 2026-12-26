@@ -88,7 +88,9 @@ func (r *Registry) Form(req Request) (Key, []Code, error) {
 	defer close(f.done)
 	c.enter()
 	defer c.leave()
+	t0 := time.Now()
 	f.codes, f.err = r.form(req)
+	c.forming.Add(int64(time.Since(t0)))
 	return key, f.codes, f.err
 }
 
