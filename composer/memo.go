@@ -59,7 +59,8 @@ type memoWalk struct {
 	added [][]string
 	at    int
 	errs  []error
-	// own is a refusal of stand-ins: each kernel that enters as they did
+	// own is a refusal of stand-ins, held as the walker's own walk: a
+	// kernel that enters as they did standing for other names or values
 	// walks itself, for its refusal to name it. by is what the walker's
 	// stand-ins stood for.
 	own bool
@@ -105,16 +106,13 @@ func (m *walkMemo) claim(w []uint64) (e *memoWalk, mine bool) {
 
 // keep holds r in e, the walk of a kernel that held passes on its record as
 // it entered the run, for every later kernel that enters the run as it did;
-// b is scratch for the bytes, returned for the next. The count is taken
-// before the walk: a pass that rewrites its kernel in place (Threads)
-// records itself on the kernel that entered.
-func (m *walkMemo) keep(e *memoWalk, held int, r walked, s *standIns, b []byte) []byte {
+// own where r is a refusal of stand-ins walked again as the kernel itself
+// (memoWalk.own). b is scratch for the bytes, returned for the next. The
+// count is taken before the walk: a pass that rewrites its kernel in place
+// (Threads) records itself on the kernel that entered.
+func (m *walkMemo) keep(e *memoWalk, held int, r walked, s *standIns, own bool, b []byte) []byte {
 	defer close(e.done)
-	if s != nil && r.at < len(r.took) {
-		e.own = true
-		return b
-	}
-	e.by = s
+	e.by, e.own = s, own
 	e.at, e.errs = r.at, r.errs
 	for _, o := range r.out {
 		b = m.bytes.write(b[:0], unsafe.Pointer(o), &m.strs)
@@ -125,12 +123,12 @@ func (m *walkMemo) keep(e *memoWalk, held int, r walked, s *standIns, b []byte) 
 }
 
 // replay is the walk e holds, of a kernel k is a copy of up to its names
-// and values: each kernel it became, read back from its bytes, recorded as
-// k's history and the run's passes; own where k is to walk itself
+// and values, s: each kernel it became, read back from its bytes, recorded
+// as k's history and the run's passes; own where k is to walk itself
 // (memoWalk.own).
-func (m *walkMemo) replay(e *memoWalk, k *Kernel, n int) (walked, bool) {
+func (m *walkMemo) replay(e *memoWalk, k *Kernel, s *standIns, n int) (walked, bool) {
 	<-e.done
-	if e.own {
+	if e.own && !s.same(e.by) {
 		return walked{}, true
 	}
 	r := walked{at: e.at, errs: e.errs, took: make([]time.Duration, n)}

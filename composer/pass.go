@@ -255,16 +255,17 @@ func walkKernelRun(run []KernelPass, ks []*Kernel, d Device, c *formCache) (out 
 			}
 			held := len(k.Passes)
 			r := walkKernel(run, k, d)
-			b = memo.keep(e, held, r, s, b)
-			c.walks.Add(1)
-			if r.at < len(run) && s != nil {
+			own := r.at < len(run) && s != nil
+			if own {
 				// The refusal names the stand-ins: the kernel's own walk
 				// names the kernel.
 				r = walkKernel(run, ks[i], d)
 			}
+			b = memo.keep(e, held, r, s, own, b)
+			c.walks.Add(1)
 			rs[i] = s.restore(r)
 		default:
-			r, own := memo.replay(e, ks[i], len(run))
+			r, own := memo.replay(e, ks[i], s, len(run))
 			if own {
 				rs[i] = walkKernel(run, ks[i], d)
 				break
