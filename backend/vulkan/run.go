@@ -102,10 +102,7 @@ func (c *Ctx) alloc(n int, usage, prefer uint32) (*Buf, error) {
 // times slower.
 func (c *Ctx) memType(bits, prefer uint32) (idx uint32, mappable bool, err error) {
 	const hostRW = memHostVisible | memHostCoherent
-	for _, want := range []struct {
-		flags    uint32
-		mappable bool
-	}{
+	for _, want := range []memTypeRow{
 		{prefer | hostRW, true},
 		{prefer, false},
 		{hostRW, true},
@@ -117,6 +114,11 @@ func (c *Ctx) memType(bits, prefer uint32) (idx uint32, mappable bool, err error
 		}
 	}
 	return 0, false, fmt.Errorf("vulkan: no usable memory type in mask %#x", bits)
+}
+
+type memTypeRow struct {
+	flags    uint32
+	mappable bool
 }
 
 // Write copies host bytes in, staging when the device memory is not mappable.

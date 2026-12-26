@@ -200,13 +200,9 @@ type Ctx struct {
 	// queues, queues is the count handed out and every queue not closed.
 	rec
 	hw     []*hwQueue
-	queues struct {
-		sync.Mutex
-		n    int
-		live map[*Queue]bool
-	}
-	mem  memProps
-	name string
+	queues CtxQueues
+	mem    memProps
+	name   string
 	// driverVer is VkPhysicalDeviceProperties.driverVersion, vendor-encoded:
 	// compared for equality only (DriverVersion).
 	driverVer uint32
@@ -233,11 +229,7 @@ type Ctx struct {
 	// memq is Mem's budget struct and the properties it chains from, which
 	// the driver fills through a pNext uintptr: on the heap with the Ctx, one
 	// caller at a time, so a read allocates nothing.
-	memq struct {
-		sync.Mutex
-		b  memBudgetEXT
-		p2 memProps2
-	}
+	memq CtxMemq
 	// tiles reports that VK_KHR_cooperative_matrix is present and every feature
 	// the tile kernels' SPIR-V declares was enabled at vkCreateDevice. Both,
 	// because a driver may run the kernel either way and only compute the right
@@ -267,12 +259,26 @@ type Ctx struct {
 	pins            []any // keeps Go-allocated C structs reachable for the device's life
 	// kerns is every Kernel compiled on this context and not yet closed; see
 	// Close.
-	kerns struct {
-		sync.Mutex
-		live map[*Kernel]struct{}
-	}
+	kerns CtxKerns
 	// orphans is every kernel Close found still open, by entry point.
 	orphans []string
+}
+
+type CtxKerns struct {
+	sync.Mutex
+	live map[*Kernel]struct{}
+}
+
+type CtxMemq struct {
+	sync.Mutex
+	b  memBudgetEXT
+	p2 memProps2
+}
+
+type CtxQueues struct {
+	sync.Mutex
+	n    int
+	live map[*Queue]bool
 }
 
 // Orphans is the entry point of every kernel Close found its owner had not
@@ -520,10 +526,12 @@ func OpenDeviceWith(sel string, cfg Config) (*Ctx, error) {
 type Driver struct {
 	l    *Loader
 	inst Instance
-	seen struct {
-		sync.Mutex
-		first, shrunk int
-	}
+	seen DriverSeen
+}
+
+type DriverSeen struct {
+	sync.Mutex
+	first, shrunk int
 }
 
 // NewDriver loads the loader and creates an instance on it.
