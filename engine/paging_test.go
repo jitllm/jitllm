@@ -25,6 +25,8 @@ func principleFixtures() []string {
 		"synth-hunyuan.gguf", "synth-kimik3.gguf", "synth-lfm2.gguf", "synth-mamba2.gguf", "synth-minimaxm3.gguf",
 		"synth-nemotronh.gguf", "synth-nemotronhmoe.gguf", "synth-qwen4exp.gguf", "qwen35/Qwen3.5-0.8B-Q4_K_M.gguf", readsTwoFixture,
 		"synth-hf-gptj", "synth-olmo2.gguf" + loopSuffix}
+	// A real model of each weight type no fixture packs.
+	names = append(names, "Qwen3-0.6B-IQ4_XS.gguf", "Qwen3-0.6B-Q2_K.gguf")
 	for _, fx := range denseFixtures() {
 		names = append(names, fx.name+".gguf")
 	}

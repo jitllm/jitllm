@@ -164,49 +164,53 @@ func (e *PressureError) Unwrap() error { return e.Err }
 
 func (Regs) Name() string { return "regs" }
 
-func (p Regs) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	var refused *PressureError
-	out, err := eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		ns, changed, err := p.bind(k, d)
-		if errors.Is(err, ErrRegisterPressure) {
-			if refused == nil {
-				refused = &PressureError{Err: err}
-			}
-			refused.Parts = append(refused.Parts, k.Of)
-			if k.Jam > 1 {
-				refused.Jammed = append(refused.Jammed, k.Of)
-			}
-			if k.paired() {
-				refused.Paired = append(refused.Paired, k.Of)
-			}
-			if k.wide() {
-				refused.Wide = append(refused.Wide, k.at())
-			}
-			if k.streamed() && !k.Aparted && !k.Crowded {
-				refused.Crowded = append(refused.Crowded, k.at())
-			} else if k.streamed() {
-				refused.Streamed = append(refused.Streamed, k.at())
-			}
-			if k.cursored() {
-				refused.Cursored = append(refused.Cursored, k.Of)
-			}
-			if k.Split {
-				refused.Split = append(refused.Split, k.Of)
-			}
-			if k.inited() {
-				refused.Inited = append(refused.Inited, k.at())
-			}
-			if k.unrolled() {
-				refused.Unrolled = append(refused.Unrolled, k.at())
-			}
-			return nil, false, nil
-		}
+func (p Regs) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+// Kernel is k bound, or a PressureError naming it where its values do not
+// fit the registers: the walk joins those of a run's kernels into one.
+func (p Regs) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	ns, changed, err := p.bind(k, d)
+	if !errors.Is(err, ErrRegisterPressure) {
 		return ns, changed, err
-	})
-	if err == nil && refused != nil {
-		return nil, refused
 	}
-	return out, err
+	refused := &PressureError{Err: err, Parts: []int{k.Of}}
+	if k.Jam > 1 {
+		refused.Jammed = append(refused.Jammed, k.Of)
+	}
+	if k.paired() {
+		refused.Paired = append(refused.Paired, k.Of)
+	}
+	if k.wide() {
+		refused.Wide = append(refused.Wide, k.at())
+	}
+	if k.streamed() && !k.Aparted && !k.Crowded {
+		refused.Crowded = append(refused.Crowded, k.at())
+	} else if k.streamed() {
+		refused.Streamed = append(refused.Streamed, k.at())
+	}
+	if k.cursored() {
+		refused.Cursored = append(refused.Cursored, k.Of)
+	}
+	if k.Split {
+		refused.Split = append(refused.Split, k.Of)
+	}
+	if k.inited() {
+		refused.Inited = append(refused.Inited, k.at())
+	}
+	if k.unrolled() {
+		refused.Unrolled = append(refused.Unrolled, k.at())
+	}
+	return nil, false, refused
+}
+
+// join is e with o's kernels after its own: one refusal of both.
+func (e *PressureError) join(o *PressureError) *PressureError {
+	return &PressureError{Err: e.Err, Parts: append(slices.Clone(e.Parts), o.Parts...),
+		Jammed: append(slices.Clone(e.Jammed), o.Jammed...), Paired: append(slices.Clone(e.Paired), o.Paired...),
+		Cursored: append(slices.Clone(e.Cursored), o.Cursored...), Wide: append(slices.Clone(e.Wide), o.Wide...),
+		Split: append(slices.Clone(e.Split), o.Split...), Inited: append(slices.Clone(e.Inited), o.Inited...),
+		Streamed: append(slices.Clone(e.Streamed), o.Streamed...), Crowded: append(slices.Clone(e.Crowded), o.Crowded...),
+		Unrolled: append(slices.Clone(e.Unrolled), o.Unrolled...)}
 }
 
 // bind is k bound to the registers, or the reason it cannot be.
@@ -1164,8 +1168,9 @@ func (b *binder86) gprs() error {
 				}
 			}
 		case EntryEnd:
-			for ptr, c := range lastLoop {
-				if c != e.I {
+			// In the pointers' order: the slots are taken last first.
+			for _, ptr := range slices.Sorted(maps.Keys(lastLoop)) {
+				if lastLoop[ptr] != e.I {
 					continue
 				}
 				if sl := k.Ptrs[ptr-1].Spill; sl > 0 {

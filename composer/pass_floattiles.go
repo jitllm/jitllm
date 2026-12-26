@@ -19,14 +19,14 @@ type FloatTile struct {
 
 func (FloatTiles) Name() string { return "floattiles" }
 
-func (p FloatTiles) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		f, ok := p.takes(k, d)
-		if !ok {
-			return nil, false, nil
-		}
-		return []*Kernel{p.form(k, d, f)}, true, nil
-	})
+func (p FloatTiles) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p FloatTiles) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	f, ok := p.takes(k, d)
+	if !ok {
+		return nil, false, nil
+	}
+	return []*Kernel{p.form(k, d, f)}, true, nil
 }
 
 func (p FloatTiles) takes(k *Kernel, d Device) (bilinear, bool) {
