@@ -457,7 +457,8 @@ func heldAfter(t *testing.T, g *gpu.GPU, name string, held *[2]uint64) {
 	s := g.Stats()
 	now := [2]uint64{uint64(s.BudgetUsed), uint64(s.Allocated)}
 	if name != "" && (now[0] > held[0] || now[1] > held[1]) {
-		t.Errorf("after %s the card holds %d bytes charged and %d allocated, %d and %d before it", name, now[0], now[1], held[0], held[1])
+		t.Errorf("after %s the card holds %d bytes charged and %d allocated, %d and %d before it (KV %d, KV pool %d, recurrent %d, head %d, scratch %d, composed %d, banks %d, rounding %d)",
+			name, now[0], now[1], held[0], held[1], s.KVBytes, s.KVPoolBytes, s.RecBytes, s.HeadBytes, s.ScratchBytes, s.ComposedBytes, s.SharedBankBytes, s.RoundingBytes)
 	}
 	*held = now
 }

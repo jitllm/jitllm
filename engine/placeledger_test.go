@@ -22,7 +22,7 @@ import (
 // the next finds. Each arm counts what it placed, so an arm that placed
 // nothing cannot pass for one that gave it back.
 func TestAFailedPlacementLeavesTheLedgerFlat(t *testing.T) {
-	for _, name := range []string{"Llama-3.2-1B-Instruct-Q4_K_M.gguf", "synth-deepseek32.gguf"} {
+	for _, name := range []string{"Llama-3.2-1B-Instruct-Q4_K_M.gguf", "DeepSeek-V2-Lite.Q4_K_M.gguf"} {
 		t.Run(name, func(t *testing.T) {
 			src, ok := existingModel(testmodels.Path(name))
 			if !ok {
