@@ -149,6 +149,9 @@ func (s *Instance) heldRange(lo, hi int) error {
 }
 
 func (s *Instance) MoveBlocks(lo, hi int, to string) (mv BlockMove, err error) {
+	if tr := s.runOver(lo, hi); tr != nil {
+		return s.moveRunBlocks(tr, lo, hi, to)
+	}
 	defer func() { err = s.settled(err) }()
 	if err := s.heldRange(lo, hi); err != nil {
 		return BlockMove{}, err
@@ -1136,4 +1139,41 @@ func (s *Instance) BlockHistory(li int) (perPos uint64, window int, state uint64
 		window = pg.win + pg.p
 	}
 	return perPos, window, state
+}
+
+// runOver is the run whose call blocks [lo, hi) lie in, nil when the
+// instance runs it in its own call or they lie in none.
+func (s *Instance) runOver(lo, hi int) *runState {
+	for i := range s.encoders {
+		tr := s.encoders[i].run
+		if tr == nil || tr.frame == nil || tr.frame == s.callFrame {
+			continue
+		}
+		if lo >= tr.frame.lo && hi <= tr.frame.hi {
+			return tr
+		}
+	}
+	return nil
+}
+
+// moveRunBlocks is MoveBlocks for blocks of run tr, made in its call through
+// the call's own view of the device, which it attaches on a first move to
+// a card.
+func (s *Instance) moveRunBlocks(tr *runState, lo, hi int, to string) (BlockMove, error) {
+	d := s.ldCand
+	defer s.seamFrom()
+	s.enterCall(tr)
+	defer s.leaveCall(tr)
+	if s.ld == nil {
+		if onCPU(to) {
+			return BlockMove{}, nil
+		}
+		if d == nil {
+			return BlockMove{}, fmt.Errorf("model: no device attached (SetDevice first)")
+		}
+		if err := s.offerCall(d, 0); err != nil {
+			return BlockMove{}, err
+		}
+	}
+	return s.MoveBlocks(lo, hi, to)
 }
