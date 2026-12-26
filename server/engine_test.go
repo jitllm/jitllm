@@ -93,11 +93,18 @@ func serveEngine(t *testing.T, e *Engine) clients {
 // last-registered first).
 func loadedEngine(t *testing.T, name, id string, o LoadOptions) (*Engine, *LoadedModel, clients) {
 	t.Helper()
+	return loadedEngineWith(t, name, id, o, Config{})
+}
+
+// loadedEngineWith is loadedEngine on an engine configured from cfg.
+func loadedEngineWith(t *testing.T, name, id string, o LoadOptions, cfg Config) (*Engine, *LoadedModel, clients) {
+	t.Helper()
 	path := modelPath(t, name)
 	// The model directory is the whole test model disk: with on-demand loads
 	// on, a request naming any of its files would load it. These gates are
 	// about the one model they load; library_test.go gates the folder.
-	e := New(admitConfig(Config{ModelDir: filepath.Dir(path), Probe: oneCardProbe, Version: "test", NoOnDemand: true}))
+	cfg.ModelDir, cfg.Probe, cfg.Version, cfg.NoOnDemand = filepath.Dir(path), oneCardProbe, "test", true
+	e := New(admitConfig(cfg))
 	t.Cleanup(e.Close)
 	o.Path, o.ModelID = path, id
 	if len(o.DeviceIDs) == 0 {
