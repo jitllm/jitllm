@@ -294,6 +294,16 @@ func (g *devTier) rewriteComposer(r *composer.Registry) {
 			}
 			return m(graph.Op{Kind: graph.OpMap, In: o.In[:1], Out: o.Out, Attr: graph.Attrs{Fn: graph.MapMul, Const: 1}}, c)
 		})
+	case "slicefirst":
+		p := r.Profile(composer.DeviceGPU)
+		p.Passes = slices.Clone(p.Passes)
+		for i, ps := range p.Passes {
+			if pr, ok := ps.(composer.Prologue); ok {
+				pr.FirstRows = true
+				p.Passes[i] = pr
+			}
+		}
+		r.SetProfile(composer.DeviceGPU, p)
 	}
 }
 
@@ -424,6 +434,11 @@ func (c *Config) recFaulted(f string) bool { return c.fault != nil && c.fault.re
 //	           second phase, only the keys of the call's own rows (runEnd)
 //	"nohalo"   a centred convolution's pieces read no rows past their
 //	           edges (GPU.phased): each piece's convolution cut at them
+//	"slicefirst" every workgroup of a producer run in its consumer's for
+//	           the rows that workgroup reads makes the first such rows
+//	           (composer.Prologue.FirstRows): a prompt's later tiles read
+//	           another tile's rows; it rewrites the composer (rewriteComposer),
+//	           so it is armed before the tier opens
 //
 // SetRowsFault arms one violation for the calls after it; "" disarms.
 func (f *Faults) SetRowsFault(v string) { f.rows = v }
