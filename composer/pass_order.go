@@ -25,17 +25,17 @@ type Order struct{}
 
 func (Order) Name() string { return "order" }
 
-func (p Order) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		if k.Args == nil || k.Seq != nil {
-			return nil, false, nil
-		}
-		m := k.clone()
-		o := orderer{k: m, done: map[int]bool{}, loopDone: map[int]bool{}, home: map[int]int{}, depths: map[int]int{}, words: m.VectorWords()}
-		o.run()
-		m.Seq = m.interleave(o.seq)
-		return []*Kernel{m}, true, nil
-	})
+func (p Order) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p Order) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	if k.Args == nil || k.Seq != nil {
+		return nil, false, nil
+	}
+	m := k.clone()
+	o := orderer{k: m, done: map[int]bool{}, loopDone: map[int]bool{}, home: map[int]int{}, depths: map[int]int{}, words: m.VectorWords()}
+	o.run()
+	m.Seq = m.interleave(o.seq)
+	return []*Kernel{m}, true, nil
 }
 
 type orderer struct {

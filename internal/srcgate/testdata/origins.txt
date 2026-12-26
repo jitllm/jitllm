@@ -525,7 +525,7 @@ bug	composer/decompose_scan.go	"a scan's term %d summed before its reduction"
 bug	composer/decompose_selectkeys.go	"a selection of %d heads in %d groups, keys of %d at %d of %d, blocks of %d, window %d"
 bug	composer/decompose_selectkeys.go	"a selection over a history read in passes of %d positions, %d a pass"	the call site states the whole history a form over passes reads (Step.Context)
 bug	composer/decompose_selectkeys.go	"a selection over block %d's history outside a block"
-limit	composer/decompose_selectkeys.go	"a selection over %d blocks, past the %d its tie order counts"	the tie order packs a block's index into 24 bits of its key beside the score: 16,777,216 blocks, past any context a container states
+refusal	composer/decompose_selectkeys.go	"a selection over %d blocks, past the %d its tie order counts"	the tie order packs a block's index into 24 bits of its key beside the score: this code's own packing, not a hardware limit, so a wider key or a split order lifts it
 bug	composer/decompose_selectkeys.go	"a selection's score through %v"
 bug	composer/decompose_selectpool.go	"a pooled selection of blocks of %d over keys kept one each %d positions"
 bug	composer/decompose_selectpool.go	"a selection over block %d's keys outside a block"
@@ -1629,7 +1629,7 @@ bug	engine/probe/gpu.go	"probe: %s has no GPU code"
 fault	engine/probe/gpu.go	"probe: %s was not timed"	the host states no figure; the probe measures without it
 fault	engine/probe/gpu.go	"probe: %v chains of %d and %d count %v and took %v seconds"	the host states no figure; the probe measures without it
 bug	engine/probe/gpu.go	"probe: no chain of the %v class"
-fault	engine/probe/gpu.go	"probe: sums over lanes took %v seconds, their adds alone %v"	the host states no figure; the probe measures without it
+fault	engine/probe/gpu.go	"probe: sums over lanes took %v seconds, their %v adds at %v seconds each"	the host states no figure; the probe measures without it
 bug	engine/probe/host.go	"probe: a chase of %d bytes past the walk's %d words"
 limit	engine/probe/host_amd64.go	"probe: the host's measuring kernels need SSE4.1 and SSSE3 at least; this host is %v"
 fault	engine/probe/host_other.go	"probe: no host probe for %s"	the host states no figure; the probe measures without it

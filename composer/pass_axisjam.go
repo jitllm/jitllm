@@ -15,42 +15,42 @@ type AxisJam struct {
 
 func (AxisJam) Name() string { return "axisjam" }
 
-func (p AxisJam) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
+func (p AxisJam) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p AxisJam) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 	if p.Run < 2 || d.Lanes < 2 {
-		return ks, nil
+		return nil, false, nil
 	}
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		if !k.Work || k.Running != nil {
-			return nil, false, nil
+	if !k.Work || k.Running != nil {
+		return nil, false, nil
+	}
+	m := k.clone()
+	changed := false
+	for c := range m.Loops {
+		l := m.Loops[c]
+		if l.Parent >= 0 || l.Range || l.Bound != Unbound || l.Count != 0 || l.Trip <= d.Lanes {
+			continue
 		}
-		m := k.clone()
-		changed := false
-		for c := range m.Loops {
-			l := m.Loops[c]
-			if l.Parent >= 0 || l.Range || l.Bound != Unbound || l.Count != 0 || l.Trip <= d.Lanes {
-				continue
-			}
-			inner := m.innerLoops(c)
-			if len(inner) != 1 || !m.Loops[inner[0]].Range || m.hasInner(inner[0]) || m.storesAt(inner[0]) || len(m.foldsOf(inner[0])) == 0 {
-				continue
-			}
-			E := 1
-			for E*2 <= p.Run && l.Trip%(E*2*d.Lanes) == 0 {
-				E *= 2
-			}
-			if E < 2 {
-				continue
-			}
-			if m.jamAxis(c, inner[0], E) {
-				changed = true
-			}
+		inner := m.innerLoops(c)
+		if len(inner) != 1 || !m.Loops[inner[0]].Range || m.hasInner(inner[0]) || m.storesAt(inner[0]) || len(m.foldsOf(inner[0])) == 0 {
+			continue
 		}
-		if !changed {
-			return nil, false, nil
+		E := 1
+		for E*2 <= p.Run && l.Trip%(E*2*d.Lanes) == 0 {
+			E *= 2
 		}
-		m.compact()
-		return []*Kernel{m}, true, nil
-	})
+		if E < 2 {
+			continue
+		}
+		if m.jamAxis(c, inner[0], E) {
+			changed = true
+		}
+	}
+	if !changed {
+		return nil, false, nil
+	}
+	m.compact()
+	return []*Kernel{m}, true, nil
 }
 
 // jamAxis runs loop c E elements a trip, inner loop in's folds and c's

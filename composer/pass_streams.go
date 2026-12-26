@@ -33,26 +33,26 @@ type Streams struct {
 
 func (Streams) Name() string { return "streams" }
 
-func (p Streams) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		if k.Unstreamed {
-			return nil, false, nil
-		}
-		for r, l := range k.Loops {
-			in := k.innerLoops(r)
-			if l.Lanes > 0 || l.Wide > 0 || l.Range || l.Spread || l.Walk || len(in) != 1 || len(k.innerLoops(in[0])) > 0 {
-				continue
-			}
-			apart := p.Apart
-			if l.Trip*4 < p.Fill*p.Line && !k.Crowded {
-				apart = 0
-			}
-			if m, ok := k.streams(r, in[0], p.Dots, p.Most, apart); ok {
-				return []*Kernel{m}, true, nil
-			}
-		}
+func (p Streams) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p Streams) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	if k.Unstreamed {
 		return nil, false, nil
-	})
+	}
+	for r, l := range k.Loops {
+		in := k.innerLoops(r)
+		if l.Lanes > 0 || l.Wide > 0 || l.Range || l.Spread || l.Walk || len(in) != 1 || len(k.innerLoops(in[0])) > 0 {
+			continue
+		}
+		apart := p.Apart
+		if l.Trip*4 < p.Fill*p.Line && !k.Crowded {
+			apart = 0
+		}
+		if m, ok := k.streams(r, in[0], p.Dots, p.Most, apart); ok {
+			return []*Kernel{m}, true, nil
+		}
+	}
+	return nil, false, nil
 }
 
 // streams is k with row loop r turned around sub-block loop s, where it
@@ -359,23 +359,23 @@ type StreamWords struct {
 
 func (StreamWords) Name() string { return "streamwords" }
 
-func (p StreamWords) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		m := k.clone()
-		moved := false
-		for c, l := range k.Loops {
-			o := l.Parent
-			if o < 0 || k.hasInner(c) || len(k.foldsOf(o)) > 0 || !k.storesAt(c) {
-				continue
-			}
-			moved = m.streamWords(c, o, p.Least) || moved
+func (p StreamWords) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p StreamWords) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	m := k.clone()
+	moved := false
+	for c, l := range k.Loops {
+		o := l.Parent
+		if o < 0 || k.hasInner(c) || len(k.foldsOf(o)) > 0 || !k.storesAt(c) {
+			continue
 		}
-		if !moved {
-			return nil, false, nil
-		}
-		m.compact()
-		return []*Kernel{m}, true, nil
-	})
+		moved = m.streamWords(c, o, p.Least) || moved
+	}
+	if !moved {
+		return nil, false, nil
+	}
+	m.compact()
+	return []*Kernel{m}, true, nil
 }
 
 // streamWords makes in loop c the values loop o makes from the words it
