@@ -91,9 +91,11 @@ func TestSmolVLMStatesItsTower(t *testing.T) {
 	if got := int32(tw.Shape.Patch); got != int32(uint32(v.Shape.Patch)) {
 		t.Errorf("patches of %d, want the tower's %d", got, uint32(v.Shape.Patch))
 	}
-	if got := storedAttrs(t, gs.Head(), "regroup"); got.Span != int(uint32(v.Shape.Merge)) {
-		t.Errorf("the head regroups by %d, want the file's shuffle of %d", got.Span, uint32(v.Shape.Merge))
+	shuffle := fileScale(t, mm, 0)
+	if got := storedAttrs(t, gs.Head(), "regroup"); shuffle < 2 || got.Span != shuffle {
+		t.Errorf("the head regroups by %d, want the file's shuffle of %d", got.Span, shuffle)
 	}
+	rasterRows(t, tw)
 	if got := tw.Shape.Marks; got != 4 {
 		t.Errorf("the head writes %d marker rows, want the markers' runs of at most 3 before and 1 after", got)
 	}
@@ -200,12 +202,14 @@ func TestGemma3StatesItsTower(t *testing.T) {
 	codes := storedKinds(t, gs.Head())
 	// A pool is a regroup of the grid's rows, a slice per slot, their sum
 	// and a scale: the head's ops are those, not a step called "pool".
-	if want := 4 + 2*uint32(v.Shape.Merge)*uint32(v.Shape.Merge); len(codes) != int(want) || codes[0] != "layer_norm" || codes[1] != "regroup" {
-		t.Errorf("the head is %v, want a norm, a pool of %d and a norm and a projection", codes, uint32(v.Shape.Merge))
+	pool := fileScale(t, mm, 4)
+	if want := 4 + 2*pool*pool; len(codes) != want || codes[0] != "layer_norm" || codes[1] != "regroup" {
+		t.Errorf("the head is %v, want a norm, a pool of %d and a norm and a projection", codes, pool)
 	}
-	if got := storedAttrs(t, gs.Head(), "regroup"); got.Span != int(uint32(v.Shape.Merge)) || uint32(v.Shape.Merge) != 4 {
-		t.Errorf("a pool of %d over the file's %d, want 4", got.Span, uint32(v.Shape.Merge))
+	if got := storedAttrs(t, gs.Head(), "regroup"); got.Span != pool || pool != 4 {
+		t.Errorf("a pool of %d over the file's %d, want 4", got.Span, pool)
 	}
+	rasterRows(t, tw)
 	if s := tw.Span; s.BeforeText != "\n\n<start_of_image>" || s.AfterText != "<end_of_image>\n\n" || !s.Bidir ||
 		len(s.Before) != 0 || len(s.After) != 0 {
 		t.Errorf("the picture's span is %+v, want Gemma3Processor's text and rows attending both ways", s)
@@ -823,4 +827,26 @@ func sameGELU(got []graph.Term, want []jlm.Term) bool {
 		}
 	}
 	return true
+}
+
+// fileScale is the projector's scale factor as the mmproj at path states it,
+// def where it states none: how many patches a side its head groups.
+func fileScale(t *testing.T, path string, def int) int {
+	t.Helper()
+	f, err := gguf.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return int(f.UintKey("vision.projector.scale_factor", uint64(def)))
+}
+
+// rasterRows holds that a picture whose entry gathers its patches in the
+// grid's raster order states its rows unmerged: the merge is the windows the
+// entry lays the rows out in, which the grid rotary turns each row by, and
+// the head groups them by its own ops.
+func rasterRows(t *testing.T, st *jlm.Statement) {
+	t.Helper()
+	if st.Shape == nil || st.Shape.Merge != 1 {
+		t.Errorf("the rows are stated in merge windows (%+v): the entry gathers them in raster order", st.Shape)
+	}
 }

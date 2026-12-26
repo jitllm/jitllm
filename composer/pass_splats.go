@@ -16,64 +16,64 @@ type Splats struct{}
 
 func (Splats) Name() string { return "splats" }
 
-func (p Splats) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		m := k.clone()
-		splat := map[int]int{}
-		splats := func(take func(i, a int, vw, cone map[int]bool) bool) {
-			vw, cone := m.VectorWords(), m.addressCone()
-			var uses [][2]int
-			for i := range m.Nodes {
-				if m.Nodes[i].Op == OpLoad || m.Nodes[i].Op == OpBroadcast {
-					continue
-				}
-				nd := m.Nodes[i]
-				for s := range operandLen(&nd) {
-					if take(i, operand(&nd, s), vw, cone) {
-						uses = append(uses, [2]int{i, s})
-					}
-				}
+func (p Splats) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p Splats) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	m := k.clone()
+	splat := map[int]int{}
+	splats := func(take func(i, a int, vw, cone map[int]bool) bool) {
+		vw, cone := m.VectorWords(), m.addressCone()
+		var uses [][2]int
+		for i := range m.Nodes {
+			if m.Nodes[i].Op == OpLoad || m.Nodes[i].Op == OpBroadcast {
+				continue
 			}
-			for _, u := range uses {
-				a := operand(&m.Nodes[u[0]], u[1])
-				b, ok := splat[a]
-				if !ok {
-					b = m.add(Node{Op: OpBroadcast, Type: m.Nodes[a].Type, A: a})
-					splat[a] = b
+			nd := m.Nodes[i]
+			for s := range operandLen(&nd) {
+				if take(i, operand(&nd, s), vw, cone) {
+					uses = append(uses, [2]int{i, s})
 				}
-				setOperand(&m.Nodes[u[0]], u[1], b)
 			}
 		}
-		// The index's words its vector readers would take first: with them
-		// cut, the vector words are the ones the code computes in lanes.
-		splats(func(i, a int, vw, cone map[int]bool) bool { return !cone[i] && cone[a] && vw[a] })
-		// Then the words those read from general registers: an index's node
-		// among them where a vector mask picks it.
-		splats(func(i, a int, vw, cone map[int]bool) bool {
-			if cone[i] && !vw[i] {
-				return false
+		for _, u := range uses {
+			a := operand(&m.Nodes[u[0]], u[1])
+			b, ok := splat[a]
+			if !ok {
+				b = m.add(Node{Op: OpBroadcast, Type: m.Nodes[a].Type, A: a})
+				splat[a] = b
 			}
-			t := m.Nodes[a].Type
-			return vw[i] && t != ir.F32 && t != ir.Pred && m.counter(a) || (m.Nodes[i].Type == ir.F32 || vw[i]) && m.gprMask(a, vw)
-		})
-		hs := m.Homes()
-		firstLane := m.firstLaneWords(hs)
-		splats(func(i, a int, vw, cone map[int]bool) bool {
-			nd, x, hi, ha := m.Nodes[i], m.Nodes[a], hs[i], hs[a]
-			if x.Type == ir.F32 || !vw[a] || cone[i] || nd.Op == OpFold || x.Op == OpBroadcast || hi < 0 || ha < 0 {
-				return false
-			}
-			// A fold of a loop the reader is in is the loop's own, each lane's.
-			if x.Op == OpFold && m.within(hi, x.At) {
-				return false
-			}
-			return hi != ha && m.Loops[hi].Lanes > 0 && m.Loops[ha].Lanes == 0 && m.Loops[ha].Wide == 0 && m.within(hi, ha) && firstLane(a)
-		})
-		if len(splat) == 0 {
-			return nil, false, nil
+			setOperand(&m.Nodes[u[0]], u[1], b)
 		}
-		return []*Kernel{m}, true, nil
+	}
+	// The index's words its vector readers would take first: with them
+	// cut, the vector words are the ones the code computes in lanes.
+	splats(func(i, a int, vw, cone map[int]bool) bool { return !cone[i] && cone[a] && vw[a] })
+	// Then the words those read from general registers: an index's node
+	// among them where a vector mask picks it.
+	splats(func(i, a int, vw, cone map[int]bool) bool {
+		if cone[i] && !vw[i] {
+			return false
+		}
+		t := m.Nodes[a].Type
+		return vw[i] && t != ir.F32 && t != ir.Pred && m.counter(a) || (m.Nodes[i].Type == ir.F32 || vw[i]) && m.gprMask(a, vw)
 	})
+	hs := m.Homes()
+	firstLane := m.firstLaneWords(hs)
+	splats(func(i, a int, vw, cone map[int]bool) bool {
+		nd, x, hi, ha := m.Nodes[i], m.Nodes[a], hs[i], hs[a]
+		if x.Type == ir.F32 || !vw[a] || cone[i] || nd.Op == OpFold || x.Op == OpBroadcast || hi < 0 || ha < 0 {
+			return false
+		}
+		// A fold of a loop the reader is in is the loop's own, each lane's.
+		if x.Op == OpFold && m.within(hi, x.At) {
+			return false
+		}
+		return hi != ha && m.Loops[hi].Lanes > 0 && m.Loops[ha].Lanes == 0 && m.Loops[ha].Wide == 0 && m.within(hi, ha) && firstLane(a)
+	})
+	if len(splat) == 0 {
+		return nil, false, nil
+	}
+	return []*Kernel{m}, true, nil
 }
 
 // firstLaneWords reports, for a node, whether it is made from a load of one

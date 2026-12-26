@@ -22,23 +22,23 @@ type Exp struct {
 
 func (Exp) Name() string { return "exp" }
 
-func (p Exp) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		var m *Kernel
-		for i, nd := range k.Nodes {
-			if nd.Op != OpExp || nd.Type != ir.F32 {
-				continue
-			}
-			if m == nil {
-				m = k.clone()
-			}
-			m.expand(i, p.Scratch)
+func (p Exp) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p Exp) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	var m *Kernel
+	for i, nd := range k.Nodes {
+		if nd.Op != OpExp || nd.Type != ir.F32 {
+			continue
 		}
 		if m == nil {
-			return nil, false, nil
+			m = k.clone()
 		}
-		return []*Kernel{m}, true, nil
-	})
+		m.expand(i, p.Scratch)
+	}
+	if m == nil {
+		return nil, false, nil
+	}
+	return []*Kernel{m}, true, nil
 }
 
 func (k *Kernel) expand(i int, scratch [3]int) {

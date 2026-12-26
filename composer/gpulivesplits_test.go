@@ -3,6 +3,7 @@ package composer_test
 import (
 	"encoding/binary"
 	"fmt"
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"math"
 	"slices"
 	"strings"
@@ -41,7 +42,7 @@ func TestDecodeSplitFollowsTheHistory(t *testing.T) {
 		}
 	}()
 	if len(devs) == 0 {
-		t.Skip("no GPU")
+		testdevices.NoCard(t, "no GPU")
 	}
 	ran, apart := 0, map[string]int{}
 	for _, d := range devs {

@@ -138,7 +138,7 @@ func TestAnEmittedScaleIsLeftOutWhereItsWeightIs(t *testing.T) {
 		if holdsGain {
 			r, ok := names.blockRole("attn_out_gain")
 			if !ok {
-				t.Skip("no role is named attn_out_gain: this gate names the wrong weight")
+				t.Fatal("no role is named attn_out_gain: this gate names the wrong weight")
 			}
 			s.Tensors = append(s.Tensors, jlm.Tensor{Role: r, Block: 0, Index: -1,
 				Type: jlm.TypeF32, NDim: 1, Dims: [4]uint64{8}})

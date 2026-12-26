@@ -456,15 +456,19 @@ func (s *Store) Measure(t *cpu.Target, cards []backend.Device, again bool) error
 					// the same card, whose runtime may state no memory
 					// clock and no bus at all (Card).
 					s.keepRate(j.d, d.Bandwidth)
-				} else if r, e := s.rate(j.d); e == nil {
+				} else if _, kept := s.memoryRate(j.d); again || !kept {
 					// The card's probe did not run, and the rate its memory
 					// serves is the one figure a derivation of a card whose
 					// runtime states no memory clock cannot state at all
 					// (cost.Stated.MemoryStated): measure that much, so the
 					// card is priced from a measurement of itself rather
-					// than from a figure standing in.
-					s.probes.Add(1)
-					s.keepRate(j.d, r)
+					// than from a figure standing in. A rate already kept
+					// is read once: read at every start, it prices the card,
+					// and every key made of its profile, differently each run.
+					if r, e := s.rate(j.d); e == nil {
+						s.probes.Add(1)
+						s.keepRate(j.d, r)
+					}
 				}
 				errs[i] = err
 			}

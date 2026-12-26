@@ -16,73 +16,73 @@ type FoldLoads struct{}
 
 func (FoldLoads) Name() string { return "foldloads" }
 
-func (p FoldLoads) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		var m *Kernel
-		hs := k.Homes()
-		uc := k.useCounts()
-		// A loop's count and a cursor's base read a node too, from a
-		// register: a load one of them reads stays one.
-		for _, l := range k.Loops {
-			if l.Count > 0 {
-				uc[l.Count-1]++
-			}
-			for _, cu := range l.Cursors {
-				if cu.Init > 0 {
-					uc[cu.Init-1]++
-				}
+func (p FoldLoads) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p FoldLoads) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	var m *Kernel
+	hs := k.Homes()
+	uc := k.useCounts()
+	// A loop's count and a cursor's base read a node too, from a
+	// register: a load one of them reads stays one.
+	for _, l := range k.Loops {
+		if l.Count > 0 {
+			uc[l.Count-1]++
+		}
+		for _, cu := range l.Cursors {
+			if cu.Init > 0 {
+				uc[cu.Init-1]++
 			}
 		}
-		for i, nd := range k.Nodes {
-			var b int
-			if nd.Op == OpBroadcast {
-				if ld := k.Nodes[nd.A]; ld.Op == OpLoad && !ld.Mem && !k.Bufs[ld.Buf].Half && k.Bufs[ld.Buf].Operand.Copy == 0 && uc[nd.A] == 1 {
-					if m == nil {
-						m = k.clone()
-					}
-					m.Nodes[nd.A].Mem = true
+	}
+	for i, nd := range k.Nodes {
+		var b int
+		if nd.Op == OpBroadcast {
+			if ld := k.Nodes[nd.A]; ld.Op == OpLoad && !ld.Mem && !k.Bufs[ld.Buf].Half && k.Bufs[ld.Buf].Operand.Copy == 0 && uc[nd.A] == 1 {
+				if m == nil {
+					m = k.clone()
 				}
+				m.Nodes[nd.A].Mem = true
+			}
+			continue
+		}
+		switch nd.Op {
+		case OpFma, OpMul, OpAdd:
+			b = nd.B
+		case OpAnd:
+			if nd.Type == ir.F32 {
 				continue
 			}
-			switch nd.Op {
-			case OpFma, OpMul, OpAdd:
-				b = nd.B
-			case OpAnd:
-				if nd.Type == ir.F32 {
-					continue
-				}
-				b = nd.B
-			default:
+			b = nd.B
+		default:
+			continue
+		}
+		foldable := func(x int) bool {
+			ld := k.Nodes[x]
+			return ld.Op == OpLoad && !ld.Mem && !k.Bufs[ld.Buf].Half && k.Bufs[ld.Buf].Operand.Copy == 0 && uc[x] == 1
+		}
+		if !foldable(b) {
+			if nd.Op != OpFma || !foldable(nd.A) || k.Nodes[nd.B].Op != OpLoad {
 				continue
 			}
-			foldable := func(x int) bool {
-				ld := k.Nodes[x]
-				return ld.Op == OpLoad && !ld.Mem && !k.Bufs[ld.Buf].Half && k.Bufs[ld.Buf].Operand.Copy == 0 && uc[x] == 1
-			}
-			if !foldable(b) {
-				if nd.Op != OpFma || !foldable(nd.A) || k.Nodes[nd.B].Op != OpLoad {
-					continue
-				}
-				b = nd.A
-			}
-			c := hs[i]
-			if c < 0 || k.Loops[c].Lanes == 0 || !k.Varies(b, c) {
-				continue
-			}
-			sum := nd.Op == OpFma && k.Nodes[nd.C].Op == OpFold
-			if !sum && (nd.Op == OpFma || k.hasTail(c)) {
-				continue
-			}
-			if m == nil {
-				m = k.clone()
-			}
-			m.Nodes[b].Mem = true
+			b = nd.A
+		}
+		c := hs[i]
+		if c < 0 || k.Loops[c].Lanes == 0 || !k.Varies(b, c) {
+			continue
+		}
+		sum := nd.Op == OpFma && k.Nodes[nd.C].Op == OpFold
+		if !sum && (nd.Op == OpFma || k.hasTail(c)) {
+			continue
 		}
 		if m == nil {
-			return nil, false, nil
+			m = k.clone()
 		}
-		return []*Kernel{m}, true, nil
-	})
+		m.Nodes[b].Mem = true
+	}
+	if m == nil {
+		return nil, false, nil
+	}
+	return []*Kernel{m}, true, nil
 }
 
 // useCounts is how many nodes and stores read each node: uses, for every

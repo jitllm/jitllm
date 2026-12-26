@@ -2,6 +2,7 @@ package backend_test
 
 import (
 	"encoding/binary"
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"math"
 	"testing"
 
@@ -20,7 +21,7 @@ func TestTileMatchesReference(t *testing.T) {
 	gpuLock(t)
 	devs := backend.OpenForTest()
 	if len(devs) == 0 {
-		t.Skip("no GPU backend on this host")
+		testdevices.NoCard(t, "no GPU backend on this host")
 	}
 	const chain = 3
 	// NVIDIA's cooperative matrices have M=16; Metal's simdgroup_matrix is

@@ -331,6 +331,14 @@ func (v *vkDev) Multiprocessors() int {
 	return n
 }
 
+// SharedPerWorkgroup is maxComputeSharedMemorySize, the core limit on the
+// bytes one workgroup declares in the Workgroup storage class. The pool a
+// compute unit holds for the workgroups resident on it is stated nowhere in
+// core Vulkan, so this device implements GroupMemoryDevice and not
+// SharedMemoryDevice: a form is held to the one figure the device states, and
+// occupancy to what engine/probe measures.
+func (v *vkDev) SharedPerWorkgroup() int { return int(v.c.MaxShared()) }
+
 // ConcurrentCompile: Compile's Vulkan calls (vkCreateShaderModule,
 // vkCreateDescriptorSetLayout, vkCreatePipelineLayout, vkCreateComputePipelines
 // with no pipeline cache, vkCreateDescriptorPool, and vkAllocateDescriptorSets

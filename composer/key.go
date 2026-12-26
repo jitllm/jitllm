@@ -38,6 +38,10 @@ type formCache struct {
 	// fanned is the passes that walked their kernels side by side
 	// (eachKernelPar).
 	fanned atomic.Int64
+	// forming is the time the formations took, in nanoseconds, summed over
+	// formations made side by side: what took's passes and lowerings are
+	// part of.
+	forming atomic.Int64
 }
 
 // ranCount is the count a pass walking its kernels side by side adds to; nil
@@ -82,6 +86,17 @@ func newFormCache() *formCache {
 	return &formCache{m: map[Key]*formed{}, took: map[string]time.Duration{}}
 }
 
+// Forming is the time r and the registries sharing its cache took forming
+// requests afresh, summed over formations made side by side: a request
+// found formed, or waited on while another formed it, takes none of it.
+// Zero where r keeps no cache.
+func (r *Registry) Forming() time.Duration {
+	if r.cache == nil {
+		return 0
+	}
+	return time.Duration(r.cache.forming.Load())
+}
+
 // PassTimes is the time each pass took over every form r and its copies
 // made, by the pass's name, and the lowerings' as "lower": where composing
 // went. Nil where r keeps no cache.
@@ -92,6 +107,31 @@ func (r *Registry) PassTimes() map[string]time.Duration {
 	r.cache.tmu.Lock()
 	defer r.cache.tmu.Unlock()
 	return maps.Clone(r.cache.took)
+}
+
+// Digests is each request r and the registries sharing its cache formed, by
+// Key, as a hash of its codes in launch order (KernelKey's walk) or of the
+// error it was refused with: what two builds' forms are compared by. Nil
+// where r keeps no cache.
+func (r *Registry) Digests() (map[Key]uint64, error) {
+	if r.cache == nil {
+		return nil, nil
+	}
+	r.cache.mu.Lock()
+	fs := maps.Clone(r.cache.m)
+	r.cache.mu.Unlock()
+	out := make(map[Key]uint64, len(fs))
+	for key, f := range fs {
+		<-f.done
+		var w keyWords
+		if f.err != nil {
+			w.str(f.err.Error())
+		} else if err := w.walk(reflect.ValueOf(f.codes)); err != nil {
+			return nil, err
+		}
+		out[key] = fnvWords(fnvOffset, w)
+	}
+	return out, nil
 }
 
 // keyOf is req's Key and the words it hashes: the suffix of its device's

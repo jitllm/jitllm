@@ -1,10 +1,10 @@
 package gpu
 
 import (
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"testing"
 
 	"github.com/jitllm/jitllm/backend"
-	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // TestASiblingsScratchIsItsOwn: a sibling tier (ForModel) spends its
@@ -18,7 +18,7 @@ import (
 func TestASiblingsScratchIsItsOwn(t *testing.T) {
 	devs := realDevices(t)
 	if len(devs) == 0 {
-		testmodels.Missing(t, "no GPU backend on this host: the card arm proved nothing")
+		testdevices.NoCard(t, "no GPU backend on this host: the card arm proved nothing")
 	}
 	const n = 64 << 20
 	for _, dv := range devs {

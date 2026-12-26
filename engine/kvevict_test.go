@@ -202,21 +202,26 @@ func (eg *evictGate) open(t *testing.T, sq *evictSqueeze, cfg func(*gpu.Config),
 		// the pages did. A budget of what the card holds gives the pool's
 		// free pages back first (SetBudget), so the room is counted from what
 		// is left, past the slack the card keeps free beside every
-		// allocation (Stats.Slack).
+		// allocation (Stats.Slack). The rows' walks (Stats.OptionalBytes) are
+		// left out: a squeezed card gives them back before it sends a page
+		// home, and the history grew into the room they held.
 		s := g.Stats()
-		if _, err := g.SetBudget(s.BudgetUsed); err != nil {
+		if _, err := g.SetBudget(s.BudgetUsed - s.OptionalBytes); err != nil {
 			t.Fatal(err)
 		}
 		s = g.Stats()
-		if _, err := g.SetBudget(s.BudgetUsed + s.Slack + sq.rest); err != nil {
+		if _, err := g.SetBudget(s.BudgetUsed - s.OptionalBytes + s.Slack + sq.rest); err != nil {
 			t.Fatal(err)
 		}
 	}
 	return g, st, resident, logits
 }
 
-// evictRest is what the card's budget holds besides the history's pool.
-func evictRest(s gpu.Stats) uint64 { return s.BudgetUsed - min(s.BudgetUsed, s.KVPoolBytes) }
+// evictRest is what the card's budget holds besides the history's pool and
+// the rows' walks.
+func evictRest(s gpu.Stats) uint64 {
+	return s.BudgetUsed - min(s.BudgetUsed, s.KVPoolBytes+s.OptionalBytes)
+}
 
 // run is one arm through the decode and the second prompt: squeezed by sq, or
 // unconstrained where sq is nil, measuring the squeeze for its configuration.
