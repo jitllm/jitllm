@@ -58,7 +58,7 @@ func (c *Crews) Fan(want int) (n int, release func()) {
 	if c == nil {
 		return n, func() {}
 	}
-	if l := c.lend.cores.Load(); l > 0 && c.running() {
+	if l := c.lend.cores.Load(); l > 0 && c.Running() {
 		free := l - c.lend.holders.Load() - c.lend.fanned.Load()
 		n = 1 + int(max(min(int64(n-1), free), 0))
 	}
@@ -67,9 +67,12 @@ func (c *Crews) Fan(want int) (n int, release func()) {
 	return n, func() { c.lend.fanned.Add(-extra) }
 }
 
-// running reports whether a crew runs a region or has a worker awake for the
+// Running reports whether a crew runs a region or has a worker awake for the
 // next one: an idle crew's workers have all parked.
-func (c *Crews) running() bool {
+func (c *Crews) Running() bool {
+	if c == nil {
+		return false
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, p := range c.m {

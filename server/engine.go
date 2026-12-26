@@ -19,7 +19,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -157,12 +156,10 @@ type Config struct {
 	// CPU once room comes back, on every load (engine.WithReoffer).
 	NoReoffer bool
 
-	// LoadCores is how many of the CPU's cores a model loading beside
-	// another composes on: for the load's length every crew runs its
-	// regions on the rest (sched.Crews.Lend), so a session decoding there
-	// keeps its cores rather than waiting behind the load's goroutines. Zero
-	// takes DefaultLoadCores; negative lends none, and the load then
-	// composes on every core.
+	// LoadCores is how many of the CPU's cores a model loading while
+	// another runs composes on, every model's regions running on the rest
+	// for the composition's length (engine.WithComposeCores): zero the
+	// engine's default, negative none lent.
 	LoadCores int
 
 	// Outgrow is what makes room for a history that outgrows its card once
@@ -401,24 +398,6 @@ func New(cfg Config) *Engine {
 		gates:      map[string]*gate{},
 		aliases:    map[string]string{},
 	}
-}
-
-// DefaultLoadCores is the cores a load beside a loaded model composes on:
-// a sixth of the process's, one at least. On a Xeon E5-2680 v4's twelve, a
-// 1B decoding while a 7B mixture loads kept its worst gap at <MEASURED>.
-func DefaultLoadCores() int { return max(runtime.GOMAXPROCS(0)/6, 1) }
-
-// lendForLoad lends the crews' cores a load composes on while another model
-// is loaded (Config.LoadCores), until the release it returns runs.
-func (e *Engine) lendForLoad() (release func()) {
-	n := cmp.Or(e.cfg.LoadCores, DefaultLoadCores())
-	e.mu.Lock()
-	beside := len(e.models) > 0
-	e.mu.Unlock()
-	if n < 0 || !beside {
-		return func() {}
-	}
-	return e.crews.Lend(n)
 }
 
 // ModelDir is where ListModels scans and a bare name resolves.
@@ -860,7 +839,6 @@ func (e *Engine) LoadModel(o LoadOptions) (*LoadedModel, error) {
 	if o.MaxDeviceBlocks == 0 {
 		o.MaxDeviceBlocks = -1
 	}
-	defer e.lendForLoad()()
 	o.DeviceIDs = DefaultDevices(o.DeviceIDs)
 	path := e.ResolvePath(o.Path)
 	id := o.ModelID
@@ -920,7 +898,8 @@ func (e *Engine) LoadModel(o LoadOptions) (*LoadedModel, error) {
 	}
 	mo := []model.Option{model.WithPreload(preloadDepth), model.WithGCPlan(e.cfg.GC)}
 	opts := []engine.Option{engine.WithPageBudget(sched.Bytes(hostBudget)), engine.WithDevices(devs...), engine.WithPool(cpu.WithSched(sched.WithCrews(e.crews))),
-		engine.WithTuneStore(e.cfg.TuneStore), engine.WithPageCache(e.cache), engine.WithHistoryRoom(e.cfg.Outgrow)}
+		engine.WithTuneStore(e.cfg.TuneStore), engine.WithPageCache(e.cache), engine.WithHistoryRoom(e.cfg.Outgrow),
+		engine.WithComposeCores(e.cfg.LoadCores)}
 	kv := cmp.Or(o.KVF16, e.cfg.KVF16)
 	if kv != nil {
 		opts = append(opts, engine.WithKVF16(*kv))

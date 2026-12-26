@@ -208,7 +208,7 @@ func serve(args []string) {
 			"another model or session on it closed")
 	loadCores := fs.Int("load-cores", 0,
 		"the CPU cores a model loading beside another composes on, every other model's CPU work running on the rest "+
-			"for the load's length: 0 a sixth of them, -1 none lent (the load composes on every core)")
+			"for the composition's length: 0 the engine's default, -1 none lent (the load composes on every core)")
 	turnLeases := fs.Int("turn-leases", 0,
 		"share a load's cards among the models loaded on the same cards a turn at a time: n leases n tokens, handed "+
 			"back between tokens when another model's request nears its deadline; -1 a whole phase; 0 no turns")
