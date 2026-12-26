@@ -4,6 +4,9 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"reflect"
+	"runtime/pprof"
+	"sort"
 	"testing"
 	"time"
 
@@ -22,7 +25,9 @@ import (
 // binaries' processes ABBA and takes the per-pair ratios (RULE 2).
 //
 // JITLLM_ROW_FIRSTPICTURE=1 runs it; JITLLM_ROW_MODEL, JITLLM_ROW_W and
-// JITLLM_ROW_H as TestTwoSessionRow's.
+// JITLLM_ROW_H as TestTwoSessionRow's. JITLLM_ROW_ACCOUNT=1 accounts the
+// warm prefill: the card's counters moved over it, its kernels by form, and
+// a CPU profile written to JITLLM_ROW_PROFILE.
 func TestFirstPictureRow(t *testing.T) {
 	if os.Getenv("JITLLM_ROW_FIRSTPICTURE") != "1" {
 		t.Skip("a row: JITLLM_ROW_FIRSTPICTURE=1 runs it")
@@ -80,7 +85,67 @@ func TestFirstPictureRow(t *testing.T) {
 		return ms(time.Since(t0))
 	}
 	first := prefill(0)
+	stop := warmAccount(t, g)
 	warm := prefill(1)
+	stop()
 	fmt.Printf("ROW make %.1f first %.1f warm %.1f positions %d blocks %v of %d\n",
 		mk, first, warm, r.picturePositions(0), g.Placed(), len(m.Layers))
+}
+
+// warmAccount starts the warm prefill's account under JITLLM_ROW_ACCOUNT=1
+// and returns what ends and prints it.
+func warmAccount(t *testing.T, g *gpu.GPU) func() {
+	if os.Getenv("JITLLM_ROW_ACCOUNT") != "1" {
+		return func() {}
+	}
+	ctr := g.Counters()
+	ctr.SetCUDAKernelTiming(true)
+	ctr.CUDAKernelTimes()
+	var prof *os.File
+	if p := os.Getenv("JITLLM_ROW_PROFILE"); p != "" {
+		f, err := os.Create(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := pprof.StartCPUProfile(f); err != nil {
+			t.Fatal(err)
+		}
+		prof = f
+	}
+	s0 := g.Stats()
+	return func() {
+		s1 := g.Stats()
+		if prof != nil {
+			pprof.StopCPUProfile()
+			if err := prof.Close(); err != nil {
+				t.Error(err)
+			}
+		}
+		a, b := reflect.ValueOf(s0), reflect.ValueOf(s1)
+		for i := range a.NumField() {
+			f := a.Type().Field(i)
+			switch x, y := a.Field(i), b.Field(i); x.Kind() {
+			case reflect.Int, reflect.Int64:
+				if d := y.Int() - x.Int(); d != 0 {
+					if f.Type == reflect.TypeOf(time.Duration(0)) {
+						fmt.Printf("ACCT stat %s %.1f ms\n", f.Name, ms(time.Duration(d)))
+					} else {
+						fmt.Printf("ACCT stat %s %d\n", f.Name, d)
+					}
+				}
+			}
+		}
+		us, n := ctr.CUDAKernelTimes()
+		names := make([]string, 0, len(us))
+		total := 0.0
+		for k, v := range us {
+			names = append(names, k)
+			total += v
+		}
+		sort.Slice(names, func(i, j int) bool { return us[names[i]] > us[names[j]] })
+		fmt.Printf("ACCT kernels %.1f ms\n", total/1000)
+		for _, k := range names {
+			fmt.Printf("ACCT kernel %-40s %9.1f us %5d\n", k, us[k], n[k])
+		}
+	}
 }
