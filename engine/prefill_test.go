@@ -209,7 +209,7 @@ func prefillVsForwardOpts(t *testing.T, path string, exact bool, extra ...Option
 // prefillVsForwardModel compares m's Prefill against a Forward loop, each
 // session given to attach first where it is not nil, over a prompt of at
 // least minTok tokens where minTok is not 0.
-func prefillVsForwardModel(t *testing.T, m *model.Model, exact bool, minTok int, attach func(*Instance), io ...Option) float64 {
+func prefillVsForwardModel(t *testing.T, m *model.Model, exact bool, minTok int, attach func(*Instance), io ...Option) {
 	var err error
 	newState := func(n int) *Instance {
 		s := testInstance(t, m, n, io...)
@@ -321,7 +321,6 @@ func prefillVsForwardModel(t *testing.T, m *model.Model, exact bool, minTok int,
 		}
 	}
 	t.Logf("%d decode steps after prefill agree token for token", steps)
-	return nmse
 }
 
 // margin is how far the argmax won by: the gap to the runner-up.
