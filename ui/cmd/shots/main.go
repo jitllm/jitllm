@@ -29,10 +29,7 @@ func main() {
 	}
 	problems := 0
 	for _, sc := range mock.Scenarios() {
-		for _, size := range []struct {
-			suffix string
-			w, h   int
-		}{{"", 1440, 900}, {"-narrow", 1000, 700}} {
+		for _, size := range []mainRow{{"", 1440, 900}, {"-narrow", 1000, 700}} {
 			for _, dark := range []bool{false, true} {
 				cfg := app.DefaultConfig(app.Env{})
 				cfg.Light = !dark
@@ -60,6 +57,11 @@ func main() {
 	if problems > 0 {
 		os.Exit(1)
 	}
+}
+
+type mainRow struct {
+	suffix string
+	w, h   int
 }
 
 func write(path string, f stage.Frame) {
