@@ -6,10 +6,13 @@ import (
 	"hash/maphash"
 	"reflect"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 	"unsafe"
 
+	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/offheap"
 )
 
@@ -20,6 +23,14 @@ import (
 // becomes what that one became, without the passes walking it again. A
 // registry's forms meet the same kernels where a refused split forms its
 // request again and where two requests share a part (the sampler's heads).
+//
+// Field for field but its names and its graph values: a kernel walks a run
+// as its stand-in (standIn), each name and each value numbered in its order
+// among the kernel's own, and what the walk makes of it is its kernels with
+// the names and values put back (standIns.restore). A pass reads a name or
+// a value only to tell it from another, and to name what it makes after it,
+// so kernels alike but in what they read and write -- one sampler's softmax
+// and another's, a block's and the next block's -- take one walk.
 //
 // The kernels it holds are their bytes (wordPlan.write) in memory off the Go
 // heap (heldBytes): on the heap they were live for the whole burst, the load's
@@ -35,6 +46,8 @@ type walkMemo struct {
 	m     map[[2]uint64]*memoWalk
 	held  heldBytes
 	strs  stringTable
+	// tokens are the first stand-in names (standInName).
+	tokens [256]string
 }
 
 // memoWalk is one kernel's walk through a run, ready once done is closed: the
@@ -46,22 +59,28 @@ type memoWalk struct {
 	added [][]string
 	at    int
 	errs  []error
+	// by is what the walker's stand-ins stood for.
+	by *standIns
 }
 
 func newWalkMemo() (*walkMemo, error) {
 	skip := map[string]bool{"vwords": true, "serial": true, "fanned": true}
-	plan, err := planWords(reflect.TypeFor[Kernel](), map[reflect.Type]*wordPlan{}, skip)
+	plan, err := planWords(reflect.TypeFor[Kernel](), map[reflect.Type]*wordPlan{}, skip, true)
 	if err != nil {
 		return nil, err
 	}
 	// A replay's record is the kernel's own and the run's (replay), so the
 	// bytes leave the record out.
 	skip["Passes"] = true
-	bytes, err := planWords(reflect.TypeFor[Kernel](), map[reflect.Type]*wordPlan{}, skip)
+	bytes, err := planWords(reflect.TypeFor[Kernel](), map[reflect.Type]*wordPlan{}, skip, false)
 	if err != nil {
 		return nil, err
 	}
-	return &walkMemo{plan: plan, bytes: bytes, seeds: [2]maphash.Seed{maphash.MakeSeed(), maphash.MakeSeed()}, m: map[[2]uint64]*memoWalk{}}, nil
+	m := &walkMemo{plan: plan, bytes: bytes, seeds: [2]maphash.Seed{maphash.MakeSeed(), maphash.MakeSeed()}, m: map[[2]uint64]*memoWalk{}}
+	for i := range m.tokens {
+		m.tokens[i] = standInName(i)
+	}
+	return m, nil
 }
 
 // claim is the walk of the kernel whose words (the run's, then the
@@ -82,12 +101,14 @@ func (m *walkMemo) claim(w []uint64) (e *memoWalk, mine bool) {
 }
 
 // keep holds r in e, the walk of a kernel that held passes on its record as
-// it entered the run, for every later kernel that enters the run as it did;
-// b is scratch for the bytes, returned for the next. The count is taken
-// before the walk: a pass that rewrites its kernel in place (Threads)
-// records itself on the kernel that entered.
-func (m *walkMemo) keep(e *memoWalk, held int, r walked, b []byte) []byte {
+// it entered the run, for every later kernel that enters the run as it did,
+// a refusal as any other walk. b is scratch for the bytes, returned for the
+// next. The
+// count is taken before the walk: a pass that rewrites its kernel in place
+// (Threads) records itself on the kernel that entered.
+func (m *walkMemo) keep(e *memoWalk, held int, r walked, s *standIns, b []byte) []byte {
 	defer close(e.done)
+	e.by = s
 	e.at, e.errs = r.at, r.errs
 	for _, o := range r.out {
 		b = m.bytes.write(b[:0], unsafe.Pointer(o), &m.strs)
@@ -97,9 +118,9 @@ func (m *walkMemo) keep(e *memoWalk, held int, r walked, b []byte) []byte {
 	return b
 }
 
-// replay is the walk e holds, of a kernel k is a copy of: each kernel it
-// became, read back from its bytes, recorded as k's history and the run's
-// passes.
+// replay is the walk e holds, of a kernel k is a copy of up to its names
+// and values: each kernel it became, read back from its bytes, recorded as
+// k's history and the run's passes.
 func (m *walkMemo) replay(e *memoWalk, k *Kernel, n int) walked {
 	<-e.done
 	r := walked{at: e.at, errs: e.errs, took: make([]time.Duration, n)}
@@ -111,6 +132,204 @@ func (m *walkMemo) replay(e *memoWalk, k *Kernel, n int) walked {
 		r.out = append(r.out, c)
 	}
 	return r
+}
+
+// standIns is what a kernel's stand-in stood for: its graph values and its
+// names, each in its order, stand-in i the i-th.
+type standIns struct {
+	values []graph.ValueID
+	names  []string
+	tokens *[256]string
+	// op is the operand put stands in, one at a time.
+	op Operand
+}
+
+// same reports whether s and o stand for the same names and values.
+func (s *standIns) same(o *standIns) bool {
+	if s == nil || o == nil {
+		return s == o
+	}
+	return slices.Equal(s.values, o.values) && slices.Equal(s.names, o.names)
+}
+
+// standInValue is the first value a stand-in reads, past every graph's.
+const standInValue = graph.ValueID(1 << 28)
+
+// standIns is what k's stand-in stands for (standIn), or nil where k has no
+// name and reads no value: its values and its names, each sorted. A table's
+// operand is none of them: a pass finds it as the table's own (Table.op),
+// its label and all, and it is the same in every kernel that binds it.
+func (m *walkMemo) standIns(k *Kernel) *standIns {
+	s := &standIns{tokens: &m.tokens}
+	add := func(o *Operand) {
+		if o.Kind == OperandTable {
+			return
+		}
+		if o.Kind == OperandValue {
+			s.values = append(s.values, o.Value)
+		}
+		if o.Name != "" {
+			s.names = append(s.names, o.Name)
+		}
+	}
+	if k.Name != "" {
+		s.names = append(s.names, k.Name)
+	}
+	k.eachOperand(add)
+	if len(s.values) == 0 && len(s.names) == 0 || len(s.names) > 1<<16 {
+		return nil
+	}
+	slices.Sort(s.values)
+	s.values = slices.Compact(s.values)
+	slices.Sort(s.names)
+	s.names = slices.Compact(s.names)
+	return s
+}
+
+// token is the name x's stand-in reads: a token of its place among the
+// names (standInName), or x where it is none of them (no name).
+func (s *standIns) token(x string) string {
+	i, ok := slices.BinarySearch(s.names, x)
+	if !ok {
+		return x
+	}
+	if i < len(s.tokens) {
+		return s.tokens[i]
+	}
+	return standInName(i)
+}
+
+// stand is o as its stand-in reads it: a value operand's value standInValue
+// plus its place among the values, and its name a token.
+func (s *standIns) stand(o *Operand) {
+	if o.Kind == OperandTable {
+		return
+	}
+	if o.Kind == OperandValue {
+		if i, ok := slices.BinarySearch(s.values, o.Value); ok {
+			o.Value = standInValue + graph.ValueID(i)
+		}
+	}
+	o.Name = s.token(o.Name)
+}
+
+// standIn is k's stand-in, a copy of k reading what s stands for in its
+// place, so two kernels whose names and values fall in the same order have
+// the same stand-in; b is scratch, returned for the next. The memo's key of
+// k (wordPlan.put through s) is its stand-in's, so the copy is made only
+// for a walk.
+func (m *walkMemo) standIn(k *Kernel, s *standIns, b []byte) (*Kernel, []byte) {
+	b = m.bytes.write(b[:0], unsafe.Pointer(k), nil)
+	c := new(Kernel)
+	m.bytes.read(b, unsafe.Pointer(c), nil)
+	c.Passes = slices.Clone(k.Passes)
+	c.serial, c.fanned = k.serial, k.fanned
+	c.Name = s.token(c.Name)
+	c.eachOperand(s.stand)
+	return c, b
+}
+
+// standInName is the token name i stands for: a byte no name holds, its
+// place in four hexadecimal digits, and the byte again.
+func standInName(i int) string {
+	const hex = "0123456789abcdef"
+	return string([]byte{0, hex[i>>12&15], hex[i>>8&15], hex[i>>4&15], hex[i&15], 0})
+}
+
+// restore puts back in each kernel r made of a stand-in what s stood for:
+// the values, and every token in a name, whole or within one a pass made
+// from it, and in the message of each refusal. Nothing where s is nil.
+func (s *standIns) restore(r walked) walked {
+	if s == nil {
+		return r
+	}
+	if len(r.errs) > 0 {
+		errs := make([]error, len(r.errs))
+		for i, err := range r.errs {
+			errs[i] = s.renamed(err)
+		}
+		r.errs = errs
+	}
+	for _, k := range r.out {
+		k.Name = s.name(k.Name)
+		k.eachOperand(func(o *Operand) {
+			if o.Kind == OperandValue && o.Value >= standInValue && int(o.Value-standInValue) < len(s.values) {
+				o.Value = s.values[o.Value-standInValue]
+			}
+			o.Name = s.name(o.Name)
+		})
+	}
+	return r
+}
+
+// renamed is err naming what s stood for: a refusal of register pressure
+// keeps its kernels, which name parts and roles, not names, and its
+// message is given back.
+func (s *standIns) renamed(err error) error {
+	if pe, ok := err.(*PressureError); ok {
+		c := *pe
+		c.Err = s.renamed(pe.Err)
+		return &c
+	}
+	msg := err.Error()
+	if strings.IndexByte(msg, 0) < 0 {
+		return err
+	}
+	return &standInError{msg: s.name(msg), err: err}
+}
+
+// standInError is an error of a stand-in's walk, its message naming what
+// the stand-ins stood for; it unwraps to the error itself.
+type standInError struct {
+	msg string
+	err error
+}
+
+func (e *standInError) Error() string { return e.msg }
+
+func (e *standInError) Unwrap() error { return e.err }
+
+func (s *standIns) name(x string) string {
+	i := strings.IndexByte(x, 0)
+	if i < 0 {
+		return x
+	}
+	if i == 0 && len(x) == 6 && x[5] == 0 {
+		if n, err := strconv.ParseUint(x[1:5], 16, 16); err == nil && int(n) < len(s.names) {
+			return s.names[n]
+		}
+	}
+	var b strings.Builder
+	for i >= 0 && i+6 <= len(x) && x[i+5] == 0 {
+		n, err := strconv.ParseUint(x[i+1:i+5], 16, 16)
+		if err != nil || int(n) >= len(s.names) {
+			break
+		}
+		b.WriteString(x[:i])
+		b.WriteString(s.names[n])
+		x = x[i+6:]
+		i = strings.IndexByte(x, 0)
+	}
+	b.WriteString(x)
+	return b.String()
+}
+
+// eachOperand calls f on every operand k holds: its buffers', what it
+// writes at its points' own places and reaches of, and its running split's
+// partition.
+func (k *Kernel) eachOperand(f func(o *Operand)) {
+	for i := range k.Bufs {
+		f(&k.Bufs[i].Operand)
+	}
+	for i := range k.Own {
+		f(&k.Own[i])
+	}
+	for i := range k.Reach {
+		f(&k.Reach[i].Operand)
+	}
+	if k.Running != nil {
+		f(&k.Running.Part)
+	}
 }
 
 // drop returns the bytes m holds, once no formation can replay a walk.
@@ -230,23 +449,37 @@ const (
 	wordString
 	wordSlice
 	wordPointer
+	// wordOperand is an operand and wordName a kernel's name, each as a
+	// stand-in reads it where put is given what it stands for.
+	wordOperand
+	wordName
 )
 
 // planWords is t's plan, skipping the fields of t named in skip; plans holds
-// the plans made so far, so a type that holds itself is planned once.
-func planWords(t reflect.Type, plans map[reflect.Type]*wordPlan, skip map[string]bool) (*wordPlan, error) {
+// the plans made so far, so a type that holds itself is planned once. A plan
+// that stands is a key's: each operand and a kernel's name are put as a
+// stand-in reads them (wordOperand, wordName).
+func planWords(t reflect.Type, plans map[reflect.Type]*wordPlan, skip map[string]bool, stands bool) (*wordPlan, error) {
 	if p, ok := plans[t]; ok {
 		return p, nil
 	}
 	p := &wordPlan{}
 	plans[t] = p
-	if err := p.add(t, 0, plans, skip); err != nil {
+	if err := p.add(t, 0, plans, skip, stands); err != nil {
 		return nil, err
 	}
 	return p, nil
 }
 
-func (p *wordPlan) add(t reflect.Type, off uintptr, plans map[reflect.Type]*wordPlan, skip map[string]bool) error {
+func (p *wordPlan) add(t reflect.Type, off uintptr, plans map[reflect.Type]*wordPlan, skip map[string]bool, stands bool) error {
+	if stands && t == reflect.TypeFor[Operand]() {
+		plain, err := planWords(t, map[reflect.Type]*wordPlan{}, nil, false)
+		if err != nil {
+			return err
+		}
+		p.ops = append(p.ops, wordOp{kind: wordOperand, off: off, elem: plain})
+		return nil
+	}
 	switch t.Kind() {
 	case reflect.Bool, reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
 		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
@@ -269,7 +502,7 @@ func (p *wordPlan) add(t reflect.Type, off uintptr, plans map[reflect.Type]*word
 	case reflect.String:
 		p.ops = append(p.ops, wordOp{kind: wordString, off: off})
 	case reflect.Slice, reflect.Pointer:
-		e, err := planWords(t.Elem(), plans, nil)
+		e, err := planWords(t.Elem(), plans, nil, stands)
 		if err != nil {
 			return err
 		}
@@ -280,7 +513,7 @@ func (p *wordPlan) add(t reflect.Type, off uintptr, plans map[reflect.Type]*word
 		p.ops = append(p.ops, wordOp{kind: kind, off: off, size: t.Elem().Size(), elem: e, typ: typ})
 	case reflect.Array:
 		for i := range t.Len() {
-			if err := p.add(t.Elem(), off+uintptr(i)*t.Elem().Size(), plans, nil); err != nil {
+			if err := p.add(t.Elem(), off+uintptr(i)*t.Elem().Size(), plans, nil, stands); err != nil {
 				return err
 			}
 		}
@@ -290,7 +523,11 @@ func (p *wordPlan) add(t reflect.Type, off uintptr, plans map[reflect.Type]*word
 			if skip[f.Name] {
 				continue
 			}
-			if err := p.add(f.Type, off+f.Offset, plans, nil); err != nil {
+			if stands && t == reflect.TypeFor[Kernel]() && f.Name == "Name" {
+				p.ops = append(p.ops, wordOp{kind: wordName, off: off + f.Offset})
+				continue
+			}
+			if err := p.add(f.Type, off+f.Offset, plans, nil, stands); err != nil {
 				return err
 			}
 		}
@@ -302,8 +539,9 @@ func (p *wordPlan) add(t reflect.Type, off uintptr, plans map[reflect.Type]*word
 
 // put appends the words of the value at v to w: a scalar its bits, a string
 // its length and bytes, a slice its length, whether it is nil and its
-// elements, a pointer whether it is nil and what it points at.
-func (p *wordPlan) put(w []uint64, v unsafe.Pointer) []uint64 {
+// elements, a pointer whether it is nil and what it points at; an operand
+// and a kernel's name as s's stand-in reads them, where s is given.
+func (p *wordPlan) put(w []uint64, v unsafe.Pointer, s *standIns) []uint64 {
 	for i := range p.ops {
 		o := &p.ops[i]
 		at := unsafe.Add(v, o.off)
@@ -317,38 +555,56 @@ func (p *wordPlan) put(w []uint64, v unsafe.Pointer) []uint64 {
 		case word64:
 			w = append(w, *(*uint64)(at))
 		case wordString:
-			s := *(*string)(at)
-			w = append(w, uint64(len(s)))
-			var x uint64
-			for j := range len(s) {
-				x |= uint64(s[j]) << (8 * (j % 8))
-				if j%8 == 7 {
-					w, x = append(w, x), 0
-				}
+			w = putString(w, *(*string)(at))
+		case wordName:
+			x := *(*string)(at)
+			if s != nil {
+				x = s.token(x)
 			}
-			if len(s)%8 != 0 {
-				w = append(w, x)
+			w = putString(w, x)
+		case wordOperand:
+			if s != nil {
+				s.op = *(*Operand)(at)
+				s.stand(&s.op)
+				at = unsafe.Pointer(&s.op)
 			}
+			w = o.elem.put(w, at, nil)
 		case wordSlice:
-			s := (*sliceWords)(at)
-			w = append(w, uint64(s.n)<<1|b2u(s.data == nil))
-			for j := range s.n {
-				w = o.elem.put(w, unsafe.Add(s.data, uintptr(j)*o.size))
+			sw := (*sliceWords)(at)
+			w = append(w, uint64(sw.n)<<1|b2u(sw.data == nil))
+			for j := range sw.n {
+				w = o.elem.put(w, unsafe.Add(sw.data, uintptr(j)*o.size), s)
 			}
 		case wordPointer:
 			e := *(*unsafe.Pointer)(at)
 			w = append(w, b2u(e != nil))
 			if e != nil {
-				w = o.elem.put(w, e)
+				w = o.elem.put(w, e, s)
 			}
 		}
 	}
 	return w
 }
 
+// putString appends x's words: its length and its bytes.
+func putString(w []uint64, x string) []uint64 {
+	w = append(w, uint64(len(x)))
+	var u uint64
+	for j := range len(x) {
+		u |= uint64(x[j]) << (8 * (j % 8))
+		if j%8 == 7 {
+			w, u = append(w, u), 0
+		}
+	}
+	if len(x)%8 != 0 {
+		w = append(w, u)
+	}
+	return w
+}
+
 // write appends the bytes of the value at v to b: put's words, each
 // integer a varint (zigzag where it is signed), a string its number in
-// strs, or 0 and its bytes where strs numbers no more.
+// strs, or 0 and its bytes where strs is nil or numbers no more.
 func (p *wordPlan) write(b []byte, v unsafe.Pointer, strs *stringTable) []byte {
 	for i := range p.ops {
 		o := &p.ops[i]
@@ -364,9 +620,11 @@ func (p *wordPlan) write(b []byte, v unsafe.Pointer, strs *stringTable) []byte {
 			b = appendInt(b, o.signed, *(*uint64)(at), *(*int64)(at))
 		case wordString:
 			s := *(*string)(at)
-			if n := strs.id(s); n != ^uint32(0) {
-				b = varint.AppendUvarint(b, uint64(n)+1)
-				continue
+			if strs != nil {
+				if n := strs.id(s); n != ^uint32(0) {
+					b = varint.AppendUvarint(b, uint64(n)+1)
+					continue
+				}
 			}
 			b = varint.AppendUvarint(b, 0)
 			b = varint.AppendUvarint(b, uint64(len(s)))

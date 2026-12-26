@@ -1,8 +1,12 @@
 package composer
 
 import (
+	"errors"
+	"fmt"
 	"reflect"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"unsafe"
 
@@ -60,6 +64,126 @@ func TestAWalkHeldForAnotherRequestIsTheWalk(t *testing.T) {
 	}
 }
 
+// TestAKernelAlikeButInItsNamesTakesItsWalk forms sampler draws whose
+// kernels are alike but in the values they read and write, each while the
+// walks of another are held, and requires its codes to be those a registry
+// holding no walks forms, every kernel walking itself, with walks taken
+// across names and values among them (formCache.stood): a stand-in's walk
+// with its names and values put back is the kernel's own walk.
+func TestAKernelAlikeButInItsNamesTakesItsWalk(t *testing.T) {
+	var reqs []Request
+	for _, c := range []graph.SampleCut{{}, {Prob: true}, {TopK: true}, {Typical: true}} {
+		c.NVocab = 300
+		reqs = append(reqs, Request{Graph: c.Build(), Formats: map[jlm.Role]jlm.Type{}, Step: Step{Rows: 1, Page: 64, Keys: 1},
+			Device: cpuDevice(hostArm())})
+	}
+	// Matrix products of a step of rows on a card, whose split reductions
+	// read the call's table: a pass finds it as the table's own operand
+	// (Table.op), which no stand-in may rename.
+	for _, role := range []jlm.Role{jlm.RoleOutput, jlm.RoleFFNUp} {
+		req := keyRequest()
+		req.Graph, req.Step.Rows = graph.MatVec(role, 64, 4096), 4
+		req.Formats = map[jlm.Role]jlm.Type{role: jlm.TypeQ4}
+		reqs = append(reqs, req)
+	}
+	want := make([][]Code, len(reqs))
+	for i, req := range reqs {
+		r := Default()
+		r.cache = nil
+		_, codes, err := r.Form(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want[i] = codes
+	}
+	stood := int64(0)
+	for i := range reqs {
+		for j := range reqs {
+			if i == j {
+				continue
+			}
+			r := Default()
+			r.cache.enter()
+			if _, _, err := r.Form(reqs[j]); err != nil {
+				t.Fatal(err)
+			}
+			_, codes, err := r.Form(reqs[i])
+			if err != nil {
+				t.Fatal(err)
+			}
+			stood += r.cache.stood.Load()
+			r.cache.leave()
+			if !reflect.DeepEqual(codes, want[i]) {
+				t.Errorf("request %d formed after request %d differs from it formed with no walks held", i, j)
+			}
+		}
+	}
+	if stood == 0 {
+		t.Fatal("no walk was taken across names or values: the gate saw no stand-in")
+	}
+	t.Logf("%d walks taken across names or values", stood)
+}
+
+// TestEveryOperandOfAKernelStandsIn fills a kernel with an operand, each of
+// its own name, wherever its type holds one, and requires eachOperand to
+// visit every one: the memo's key stands in each operand the kernel holds
+// (wordOperand), and a stand-in reads in place only those eachOperand
+// visits, so an operand it misses would key two kernels alike that walk
+// apart.
+func TestEveryOperandOfAKernelStandsIn(t *testing.T) {
+	var k Kernel
+	n := 0
+	var fill func(v reflect.Value, depth int)
+	fill = func(v reflect.Value, depth int) {
+		if depth > 6 {
+			return
+		}
+		if v.Type() == reflect.TypeFor[Operand]() {
+			v.Addr().Interface().(*Operand).Name = "operand" + strconv.Itoa(n)
+			n++
+			return
+		}
+		switch v.Kind() {
+		case reflect.Pointer:
+			if v.IsNil() {
+				v.Set(reflect.New(v.Type().Elem()))
+			}
+			fill(v.Elem(), depth+1)
+		case reflect.Slice:
+			if v.Len() == 0 {
+				v.Set(reflect.MakeSlice(v.Type(), 1, 1))
+			}
+			for i := range v.Len() {
+				fill(v.Index(i), depth+1)
+			}
+		case reflect.Array:
+			for i := range v.Len() {
+				fill(v.Index(i), depth+1)
+			}
+		case reflect.Struct:
+			for i := range v.NumField() {
+				if f := v.Field(i); f.CanSet() {
+					fill(f, depth+1)
+				} else {
+					fill(reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Elem(), depth+1)
+				}
+			}
+		}
+	}
+	fill(reflect.ValueOf(&k).Elem(), 0)
+	if n == 0 {
+		t.Fatal("no operand was filled: the gate saw no field")
+	}
+	seen := map[string]bool{}
+	k.eachOperand(func(o *Operand) { seen[o.Name] = true })
+	for i := range n {
+		if !seen["operand"+strconv.Itoa(i)] {
+			t.Errorf("a kernel holds %d operands and eachOperand misses operand%d", n, i)
+		}
+	}
+	t.Logf("%d operands, each visited", n)
+}
+
 // TestEveryKernelFieldIsInItsWords changes each field a kernel holds, at
 // every depth, one at a time, its passes' record among them, and requires
 // the kernel's words to change: a field the plan missed would hand a kernel
@@ -72,7 +196,7 @@ func TestEveryKernelFieldIsInItsWords(t *testing.T) {
 	k := &Kernel{}
 	kv := reflect.ValueOf(k).Elem()
 	fill(kv, true)
-	words := func() []uint64 { return m.plan.put(nil, unsafe.Pointer(k)) }
+	words := func() []uint64 { return m.plan.put(nil, unsafe.Pointer(k), nil) }
 	base := words()
 	leaves := 0
 	var visit func(v reflect.Value, path string, top bool)
@@ -172,7 +296,7 @@ func TestAKernelComesBackFromItsBytes(t *testing.T) {
 		if rest := m.bytes.read(m.held.put(b), unsafe.Pointer(c), &m.strs); len(rest) != 0 {
 			t.Fatalf("%s: %d bytes left over", shape, len(rest))
 		}
-		if !slices.Equal(m.plan.put(nil, unsafe.Pointer(c)), m.plan.put(nil, unsafe.Pointer(k))) {
+		if !slices.Equal(m.plan.put(nil, unsafe.Pointer(c), nil), m.plan.put(nil, unsafe.Pointer(k), nil)) {
 			t.Errorf("%s: the kernel read back has other words", shape)
 		}
 		if !reflect.DeepEqual(c, k) {
@@ -256,4 +380,34 @@ func settable(v reflect.Value) reflect.Value {
 		return v
 	}
 	return reflect.NewAt(v.Type(), unsafe.Pointer(v.UnsafeAddr())).Elem()
+}
+
+// TestARefusalOfAStandInNamesItsKernel holds a refusal the memo replays for
+// a kernel alike but in its names to name that kernel: a run's refusal of a
+// stand-in is held as any walk is (walkMemo.keep), so its message is given
+// back the names the stand-ins stood for, while it stays the refusal it was
+// (a PressureError of the same parts, of register pressure).
+func TestARefusalOfAStandInNamesItsKernel(t *testing.T) {
+	m, err := newWalkMemo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := &Kernel{Name: "blk.7.ffn_up", Bufs: []Buf{{Operand: Operand{Kind: OperandWeight, Name: "blk.7.ffn_up.weight"}}}}
+	s := m.standIns(k)
+	c, _ := m.standIn(k, s, nil)
+	refused := &PressureError{Parts: []int{3}, Err: fmt.Errorf("%s: the floats do not fit the vector registers: %w", c.Name, ErrRegisterPressure)}
+	other := fmt.Errorf("%s reads %s past its end", c.Name, c.Bufs[0].Operand.Name)
+	r := s.restore(walked{at: 2, errs: []error{refused, other}})
+	var pe *PressureError
+	if !errors.As(r.errs[0], &pe) || pe != r.errs[0] || !slices.Equal(pe.Parts, refused.Parts) || !errors.Is(pe, ErrRegisterPressure) {
+		t.Fatalf("the refusal replayed is no longer the refusal of parts %v: %v", refused.Parts, r.errs[0])
+	}
+	for i, want := range []string{"blk.7.ffn_up: the floats", "blk.7.ffn_up reads blk.7.ffn_up.weight past"} {
+		if got := r.errs[i].Error(); !strings.HasPrefix(got, want) || strings.IndexByte(got, 0) >= 0 {
+			t.Errorf("refusal %d reads %q, want it to name the kernel (%q...)", i, got, want)
+		}
+	}
+	if strings.IndexByte(refused.Error(), 0) < 0 {
+		t.Fatal("the stand-in's refusal named no stand-in: the gate renamed nothing")
+	}
 }
