@@ -429,11 +429,7 @@ type mjTernary struct {
 // form evaluates the statements over the config that env reads.
 func (t *mjTernary) form(file string, env exprEnv) (ternaryForm, error) {
 	var f ternaryForm
-	for _, s := range []struct {
-		what string
-		n    *exprNode
-		into *bool
-	}{{"latent", t.latent, &f.latent}, {"reciprocal", t.reciprocal, &f.reciprocal}} {
+	for _, s := range []formRow{{"latent", t.latent, &f.latent}, {"reciprocal", t.reciprocal, &f.reciprocal}} {
 		v, err := evalMJ(s.n, env)
 		if err != nil {
 			return f, fmt.Errorf("convert: %s: ternary %s: %w", file, s.what, err)
@@ -445,6 +441,12 @@ func (t *mjTernary) form(file string, env exprEnv) (ternaryForm, error) {
 		*s.into = b
 	}
 	return f, nil
+}
+
+type formRow struct {
+	what string
+	n    *exprNode
+	into *bool
 }
 
 // mjExperts names a mixture's per-expert matrices: the block-relative prefix
@@ -1089,10 +1091,7 @@ func (mj *modelJSON) hfArch() (*hfArch, error) {
 			return nil, fmt.Errorf("convert: %s states a run of blocks with no prefix", mj.name)
 		}
 		rs, ms := map[string]jlm.Role{}, map[string]jlm.Role{}
-		for _, m := range []struct {
-			from map[string]string
-			to   map[string]jlm.Role
-		}{{r.Map, rs}, {r.Model, ms}} {
+		for _, m := range []hfArchRow{{r.Map, rs}, {r.Model, ms}} {
 			for n, role := range m.from {
 				rr, ok := mj.names.roleOf(role)
 				if !ok {
@@ -1339,10 +1338,7 @@ func (mj *modelJSON) hfArch() (*hfArch, error) {
 			if step.f64, err = g.wide(); err != nil {
 				return nil, fmt.Errorf("convert: %s: %w", mj.name, err)
 			}
-			for _, x := range []struct {
-				src string
-				to  **exprNode
-			}{{g.If, &step.cond}, {g.Count, &step.count}} {
+			for _, x := range []hfArchRow2{{g.If, &step.cond}, {g.Count, &step.count}} {
 				if x.src == "" {
 					continue
 				}
@@ -1411,11 +1407,7 @@ func (mj *modelJSON) hfArch() (*hfArch, error) {
 				return uint32(n), nil
 			}
 			v := &vision{Projector: Projector{Name: proj}}
-			for _, f := range []struct {
-				what string
-				src  string
-				to   *uint32
-			}{{"layers", ps.Layers, &v.NLayer}, {"embd", ps.Embd, &v.NEmbd}, {"heads", ps.Heads, &v.NHead},
+			for _, f := range []hfArchRow3{{"layers", ps.Layers, &v.NLayer}, {"embd", ps.Embd, &v.NEmbd}, {"heads", ps.Heads, &v.NHead},
 				{"ffn", ps.FFN, &v.NFFN}, {"patch_size", ps.PatchSize, &v.PatchSize}, {"square", ps.Square, &v.ImageSize},
 				{"proj_dim", ps.ProjDim, &v.ProjDim}, {"scale", ps.Scale, &v.Scale}} {
 				n, err := whole(f.what, f.src)
@@ -1435,11 +1427,7 @@ func (mj *modelJSON) hfArch() (*hfArch, error) {
 				}
 				v.Eps = float32(e)
 			}
-			for _, ch := range []struct {
-				what string
-				srcs []string
-				to   *[3]float32
-			}{{"mean", ps.Mean, &v.Mean}, {"std", ps.Std, &v.Std}} {
+			for _, ch := range []hfArchRow4{{"mean", ps.Mean, &v.Mean}, {"std", ps.Std, &v.Std}} {
 				if len(ch.srcs) == 0 {
 					continue
 				}
@@ -1554,6 +1542,28 @@ func (mj *modelJSON) hfArch() (*hfArch, error) {
 		return cfg, nil
 	}
 	return a, nil
+}
+
+type hfArchRow4 struct {
+	what string
+	srcs []string
+	to   *[3]float32
+}
+
+type hfArchRow3 struct {
+	what string
+	src  string
+	to   *uint32
+}
+
+type hfArchRow2 struct {
+	src string
+	to  **exprNode
+}
+
+type hfArchRow struct {
+	from map[string]string
+	to   map[string]jlm.Role
 }
 
 // config reads config.json through the model.json into the GGUF keys and

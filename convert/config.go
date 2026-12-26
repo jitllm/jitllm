@@ -589,10 +589,7 @@ func configOfFile(f *meta.File, class bool, sup ...*modelJSON) (*Config, error) 
 	// Olmo2Attention). A tensor of another width is refused here, by name, rather
 	// than read past or left short at run time.
 	if c.Flags.Has(jlm.FlagQKNormWide) {
-		for _, nw := range [2]struct {
-			n string
-			w uint64
-		}{{"attn_q_norm", uint64(c.NHead) * uint64(c.HeadDim)}, {"attn_k_norm", uint64(c.NKVHead) * uint64(c.HeadDim)}} {
+		for _, nw := range [2]configOfFileRow{{"attn_q_norm", uint64(c.NHead) * uint64(c.HeadDim)}, {"attn_k_norm", uint64(c.NKVHead) * uint64(c.HeadDim)}} {
 			n, w := nw.n, nw.w
 			if t, ok := f.Get("blk.0." + n + ".weight"); ok && (len(t.Dims) != 1 || t.Dims[0] != w) {
 				return nil, fmt.Errorf("convert: %s: blk.0.%s.weight is %v, a whole-projection norm "+
@@ -740,6 +737,11 @@ func configOfFile(f *meta.File, class bool, sup ...*modelJSON) (*Config, error) 
 		return nil, fmt.Errorf("convert: %s: %w", name, err)
 	}
 	return c, nil
+}
+
+type configOfFileRow struct {
+	n string
+	w uint64
 }
 
 // ropeScalingOf reads the rotary scaling keys into c: the context the

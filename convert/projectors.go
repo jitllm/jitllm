@@ -58,17 +58,11 @@ type projStates struct {
 	Scale     string `json:"scale"`
 	// MergeOf is the matrix that takes Scale*Scale patches at once, so its
 	// k over the tower's width states the merge.
-	MergeOf string           `json:"merge_of"`
-	Tiles   *projStatesRange `json:"tiles"`
-	Pixels  *projStatesRange `json:"pixels"`
-	Tile    *struct {
-		Size      string `json:"size"`
-		Tolerance string `json:"tolerance"`
-	} `json:"tile"`
-	Window *struct {
-		Size    string `json:"size"`
-		Pattern string `json:"pattern"`
-	} `json:"window"`
+	MergeOf string            `json:"merge_of"`
+	Tiles   *projStatesRange  `json:"tiles"`
+	Pixels  *projStatesRange  `json:"pixels"`
+	Tile    *projStatesTile   `json:"tile"`
+	Window  *projStatesWindow `json:"window"`
 	// Resize is the resampling filter by name (projResizes).
 	Resize string `json:"resize"`
 	// Mean and Std replace the file's normalisation, and Activation its
@@ -87,6 +81,16 @@ type projStates struct {
 	// past v.blk.N.), or the model's.
 	Tensors *mjTensors `json:"tensors"`
 	exprs   map[string]*jinja.Expr
+}
+
+type projStatesWindow struct {
+	Size    string `json:"size"`
+	Pattern string `json:"pattern"`
+}
+
+type projStatesTile struct {
+	Size      string `json:"size"`
+	Tolerance string `json:"tolerance"`
 }
 
 // projTextRow is a tower tensor that is a text token's embedding: Token's
@@ -147,10 +151,7 @@ func (p *projStates) statement() (*Statement, error) {
 		return nil, err
 	}
 	st.modelTensors, st.blockTensors = map[string][]statedCut{}, map[string][]statedCut{}
-	for _, x := range []struct {
-		table map[string]mjTargets
-		to    map[string][]statedCut
-	}{{t.Model, st.modelTensors}, {t.Block, st.blockTensors}} {
+	for _, x := range []statementRow{{t.Model, st.modelTensors}, {t.Block, st.blockTensors}} {
 		for _, n := range slices.Sorted(maps.Keys(x.table)) {
 			if x.to[n], err = statedCuts(names, n, x.table[n]); err != nil {
 				return nil, fmt.Errorf("tensors: %w", err)
@@ -193,6 +194,11 @@ func (p *projStates) statement() (*Statement, error) {
 		st.gathers = append(st.gathers, step)
 	}
 	return st, nil
+}
+
+type statementRow struct {
+	table map[string]mjTargets
+	to    map[string][]statedCut
 }
 
 // projectorFor is what the library states for a container's projector: the
@@ -729,10 +735,7 @@ type audioRoles struct {
 func (st *audioStates) roles(name string) (audioRoles, error) {
 	named := rolesByName()
 	out := audioRoles{Block: map[string]jlm.Role{}, Indexed: map[string]jlm.Role{}, Dense: map[string]jlm.Role{}}
-	for _, t := range []struct {
-		from map[string]string
-		to   map[string]jlm.Role
-	}{{st.Names.Block, out.Block}, {st.Names.Indexed, out.Indexed}, {st.Names.Dense, out.Dense}} {
+	for _, t := range []rolesRow{{st.Names.Block, out.Block}, {st.Names.Indexed, out.Indexed}, {st.Names.Dense, out.Dense}} {
 		for n, r := range t.from {
 			role, ok := named[r]
 			if !ok {
@@ -742,6 +745,11 @@ func (st *audioStates) roles(name string) (audioRoles, error) {
 		}
 	}
 	return out, nil
+}
+
+type rolesRow struct {
+	from map[string]string
+	to   map[string]jlm.Role
 }
 
 // audioFields is where each geometry field of an audio statement lands.

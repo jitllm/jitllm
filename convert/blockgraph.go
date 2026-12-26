@@ -2146,10 +2146,7 @@ func bindings(o mjBlockOp, bf *blockFacts, num func(string) (float64, error)) ([
 			continue
 		}
 		bn := graph.Binding{Role: r}
-		for _, f := range []struct {
-			x  string
-			to *int
-		}{{bd.K, &bn.K}, {bd.Rows, &bn.Rows}, {bd.Sheets, &bn.Sheets}} {
+		for _, f := range []bindingsRow{{bd.K, &bn.K}, {bd.Rows, &bn.Rows}, {bd.Sheets, &bn.Sheets}} {
 			if f.x == "" {
 				continue
 			}
@@ -2162,6 +2159,11 @@ func bindings(o mjBlockOp, bf *blockFacts, num func(string) (float64, error)) ([
 		ws = append(ws, bn)
 	}
 	return ws, nil
+}
+
+type bindingsRow struct {
+	x  string
+	to *int
 }
 
 // stated is a stated op's value: the router's score, an expression over

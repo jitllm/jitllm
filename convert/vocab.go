@@ -73,10 +73,7 @@ func vocabOf(f *meta.File, sup ...*modelJSON) (*jlm.Vocab, error) {
 			}
 		}
 	}
-	for _, s := range []struct {
-		key string
-		dst *int32
-	}{
+	for _, s := range []vocabOfRow{
 		{"tokenizer.ggml.bos_token_id", &v.BOS},
 		{"tokenizer.ggml.eos_token_id", &v.EOS},
 		{"tokenizer.ggml.unknown_token_id", &v.Unk},
@@ -107,10 +104,7 @@ func vocabOf(f *meta.File, sup ...*modelJSON) (*jlm.Vocab, error) {
 	if v.Stop, err = statedStops(f.Arch(), v, sup...); err != nil {
 		return nil, err
 	}
-	for _, s := range []struct {
-		key string
-		dst *bool
-	}{
+	for _, s := range []vocabOfRow2{
 		{"tokenizer.ggml.add_bos_token", &v.AddBOS},
 		{"tokenizer.ggml.add_eos_token", &v.AddEOS},
 		{"tokenizer.ggml.add_space_prefix", &v.AddSpacePrefix},
@@ -186,6 +180,16 @@ func vocabOf(f *meta.File, sup ...*modelJSON) (*jlm.Vocab, error) {
 		v.AddBOS = n != 0
 	}
 	return v, nil
+}
+
+type vocabOfRow2 struct {
+	key string
+	dst *bool
+}
+
+type vocabOfRow struct {
+	key string
+	dst *int32
 }
 
 // containerPreOps translates a parsed pipeline into the container's own stage

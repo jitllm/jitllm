@@ -120,10 +120,7 @@ func byIndexFollows(c *jlm.Config, order []int) error {
 	case c.AttnResBlock != 0:
 		return fmt.Errorf("convert: unroll: a residual checkpoint every %d blocks is named by the block index: %w", c.AttnResBlock, ErrNotImplemented)
 	}
-	for _, p := range []struct {
-		what string
-		at   func(int) bool
-	}{
+	for _, p := range []byIndexFollowsRow{
 		{"the sliding window's period", func(li int) bool { return len(c.Windows) == 0 && c.Sliding(li) }},
 		{"the leading dense blocks and the mixture's step", func(li int) bool {
 			return c.NExpert != 0 && li >= int(c.NDenseLead) && (c.MoEStep <= 1 || (li+1)%int(c.MoEStep) == 0)
@@ -137,6 +134,11 @@ func byIndexFollows(c *jlm.Config, order []int) error {
 		}
 	}
 	return nil
+}
+
+type byIndexFollowsRow struct {
+	what string
+	at   func(int) bool
 }
 
 // byLayer is each block's entry of a list of one a layer: the entry of the

@@ -35,17 +35,21 @@ var toolFormsFS embed.FS
 // toolForms is toolforms.json: each tool-call form, when it applies, and the
 // form a template that matches none is read in.
 type toolForms struct {
-	Default string `json:"default"`
-	Forms   []struct {
-		Name string `json:"name"`
-		// When is the form's tests, any one of which picks it: every one of
-		// All in the template and none of None, or every one of Vocab among
-		// the vocabulary's tokens.
-		When []struct {
-			All, None, Vocab []string
-		} `json:"when"`
-		Form jlm.ToolForm `json:"form"`
-	} `json:"forms"`
+	Default string           `json:"default"`
+	Forms   []toolFormsForms `json:"forms"`
+}
+
+type toolFormsForms struct {
+	Name string `json:"name"`
+	// When is the form's tests, any one of which picks it: every one of
+	// All in the template and none of None, or every one of Vocab among
+	// the vocabulary's tokens.
+	When []toolFormsWhen `json:"when"`
+	Form jlm.ToolForm    `json:"form"`
+}
+
+type toolFormsWhen struct {
+	All, None, Vocab []string
 }
 
 func readToolForms() (*toolForms, error) {

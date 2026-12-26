@@ -45,18 +45,16 @@ func promptInputKinds() map[string]jlm.Reads {
 
 // promptOperands are the prompt operations over values, by name, with how
 // many operands each takes (-1 for any).
-func promptOperands() map[string]struct {
-	op jlm.PromptOp
-	n  int
-} {
-	type o = struct {
-		op jlm.PromptOp
-		n  int
-	}
-	return map[string]o{"concat": {jlm.PromptConcat, -1}, "cat": {jlm.PromptCat, -1}, "max": {jlm.PromptMax, 2},
+func promptOperands() map[string]promptOperandsShape {
+	return map[string]promptOperandsShape{"concat": {jlm.PromptConcat, -1}, "cat": {jlm.PromptCat, -1}, "max": {jlm.PromptMax, 2},
 		"min": {jlm.PromptMin, 2}, "pick": {jlm.PromptPick, -1}, "cut": {jlm.PromptCut, 2}, "encode": {jlm.PromptEncode, 1},
 		"flatten": {jlm.PromptFlatten, 1}, "len": {jlm.PromptLen, 1}, "sum": {jlm.PromptSum, 1},
 		"format": {jlm.PromptFormat, 1}, "replace": {jlm.PromptReplace, 3}}
+}
+
+type promptOperandsShape struct {
+	op jlm.PromptOp
+	n  int
 }
 
 // promptRendered are the operations that render a request value, by name,

@@ -101,18 +101,11 @@ func processorNormalisation(dir hfDir, v *vision) error {
 	if err != nil {
 		return fmt.Errorf("convert: %w", err)
 	}
-	var p struct {
-		Mean []float32 `json:"image_mean"`
-		Std  []float32 `json:"image_std"`
-	}
+	var p processorNormalisationP
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return fmt.Errorf("convert: %s: %w", dir.path("preprocessor_config.json"), err)
 	}
-	for _, c := range []struct {
-		what string
-		from []float32
-		to   *[3]float32
-	}{{"image_mean", p.Mean, &v.Mean}, {"image_std", p.Std, &v.Std}} {
+	for _, c := range []processorNormalisationRow{{"image_mean", p.Mean, &v.Mean}, {"image_std", p.Std, &v.Std}} {
 		if len(c.from) == 0 {
 			continue
 		}
@@ -128,6 +121,17 @@ func processorNormalisation(dir hfDir, v *vision) error {
 		}
 	}
 	return nil
+}
+
+type processorNormalisationRow struct {
+	what string
+	from []float32
+	to   *[3]float32
+}
+
+type processorNormalisationP struct {
+	Mean []float32 `json:"image_mean"`
+	Std  []float32 `json:"image_std"`
 }
 
 // ownerOf is the inventory the statement that names tensor name binds it to:

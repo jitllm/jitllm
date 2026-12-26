@@ -84,9 +84,7 @@ func quantizationConfig(c *hfConfig) (json.RawMessage, error) {
 	if !ok {
 		return raw, nil
 	}
-	var t struct {
-		Q json.RawMessage `json:"quantization_config"`
-	}
+	var t quantizationConfigT
 	if err := json.Unmarshal(tc, &t); err != nil {
 		return nil, fmt.Errorf("convert: %s: text_config: %w", c.path, err)
 	}
@@ -102,6 +100,10 @@ func quantizationConfig(c *hfConfig) (json.RawMessage, error) {
 		}
 	}
 	return raw, nil
+}
+
+type quantizationConfigT struct {
+	Q json.RawMessage `json:"quantization_config"`
 }
 
 // compressedTensorsOf answers whether the checkpoint's weights are
@@ -131,10 +133,7 @@ func compressedTensorsOf(c *hfConfig) (bool, error) {
 	if q.Status != "compressed" {
 		return bad("quantization_status %q: only a compressed checkpoint has packed weights to read", q.Status)
 	}
-	for _, x := range []struct {
-		name string
-		v    json.RawMessage
-	}{{"kv_cache_scheme", q.KVCacheScheme}, {"sparsity_config", q.SparsityConfig},
+	for _, x := range []compressedTensorsOfRow{{"kv_cache_scheme", q.KVCacheScheme}, {"sparsity_config", q.SparsityConfig},
 		{"transform_config", q.TransformConfig}} {
 		if !empty(x.v) {
 			return bad("%s %s is not implemented", x.name, x.v)
@@ -164,6 +163,11 @@ func compressedTensorsOf(c *hfConfig) (bool, error) {
 		}
 	}
 	return true, nil
+}
+
+type compressedTensorsOfRow struct {
+	name string
+	v    json.RawMessage
 }
 
 // mxfp4WeightArgs is the one weight scheme mxfp4-pack-quantized means.
