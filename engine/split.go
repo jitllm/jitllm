@@ -114,9 +114,6 @@ func (s *Instance) composeSplits(lo, hi int) {
 		}
 		spec := s.specOf(li, part)
 		spec.Cut = cut
-		if missed {
-			spec.Rows = k
-		}
 		if spec.Why != nn.DeclineServes || !sp.PrepSplit(li, &nn.LayerPlan{Spec: &spec}) {
 			continue
 		}
