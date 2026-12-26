@@ -193,6 +193,9 @@ func stateTowerGraphs(st *jlm.Statement, lt *mjTower, s *source, src jinja.Value
 		if err != nil {
 			return fmt.Errorf("the %s's stated graph: %w", part.what, err)
 		}
+		if err := gathersByTheShape(g, st.Shape); err != nil {
+			return fmt.Errorf("the %s's stated graph: %w", part.what, err)
+		}
 		raw, err := graph.Encode(g)
 		if err != nil {
 			return err
@@ -204,6 +207,23 @@ func stateTowerGraphs(st *jlm.Statement, lt *mjTower, s *source, src jinja.Value
 		// what the run reads is stated here, where the entry is written.
 		if part.into == "video" {
 			st.Video.Grouped = true
+		}
+	}
+	return nil
+}
+
+// gathersByTheShape refuses a graph whose patch gather lays a picture's rows
+// in other merge windows than the rows' shape states: the blocks' grid
+// rotary and windows read the rows in the shape's order.
+func gathersByTheShape(g *graph.Graph, sh *jlm.RowShape) error {
+	want := max(int(sh.Merge), 1)
+	for _, o := range g.Ops {
+		if o.Kind != graph.OpPatchify && o.Kind != graph.OpPosResample {
+			continue
+		}
+		if got := max(o.Attr.Width, 1); got != want {
+			return fmt.Errorf("its %v lays the rows in merge windows of %d patches a side, and the rows' shape states %d",
+				o.Kind, got, want)
 		}
 	}
 	return nil
