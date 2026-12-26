@@ -540,7 +540,6 @@ func configFrom(c *jlm.Config, stores func(jlm.Role) bool) (*Config, error) {
 	if c == nil {
 		return nil, fmt.Errorf("model: the container has no config section")
 	}
-	// A container with no vocabulary is a tower alone.
 	if c.NVocab == 0 {
 		return nil, fmt.Errorf("model: the container holds no vocabulary: it is not a language model")
 	}

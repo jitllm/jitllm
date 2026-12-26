@@ -115,6 +115,12 @@ func TestAVisionTowerOnItsOwnIsFlaggedAndNotLoadable(t *testing.T) {
 	if entryHint(tower) == "" {
 		t.Error("a lone vision tower gets no sentence saying why Load is off")
 	}
+	plain := tower
+	plain.HasVision = false // the refusal is the missing vocabulary, whatever else the container states
+	if ModelLoadable(plain, true) || ModelReconvertible(plain, true) || entryHint(plain) == "" {
+		t.Errorf("a container with no vocabulary: loadable=%v reconvertible=%v hint=%q",
+			ModelLoadable(plain, true), ModelReconvertible(plain, true), entryHint(plain))
+	}
 
 	model := tower
 	model.NLayer, model.NVocab = 16, 32000 // a model WITH a tower is the normal case, and it loads
