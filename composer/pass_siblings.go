@@ -14,7 +14,8 @@ import "github.com/jitllm/jitllm/composer/ir"
 // A kernel joins when its element is a workgroup of the first's size, it
 // is of the first's kind, it carries no positions, heads or live rows, it
 // reads no index of the whole launch, and every store it makes is its
-// workgroup's own. Forms of a capacity (Kernel.Capacity) join forms of its
+// workgroup's own, and the launch holds no more workgroup memory than the
+// device states a workgroup may declare (fits). Forms of a capacity (Kernel.Capacity) join forms of its
 // capacity and row tiling (Space[0]) and cut (Kernel.Cut) alone, their
 // launch laid out row tile by row tile (merge) so CallRows holds it to a
 // call's rows as it held each. A guard is a scope to the lowering:
@@ -28,7 +29,7 @@ func (s Siblings) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 	var out []*Kernel
 	for i := 0; i < len(ks); {
 		j := i + 1
-		for j < len(ks) && sibling(ks[i:j], ks[j], d) {
+		for j < len(ks) && sibling(ks[i:j], ks[j], d) && s.fits(ks[i:j+1], d) {
 			j++
 		}
 		if j-i < 2 {
@@ -61,6 +62,28 @@ func sibling(run []*Kernel, k *Kernel, d Device) bool {
 		shares, n = shares || sharesActivation(m, k), n+m.Elements()
 	}
 	return shares || d.Units > 0 && d.Slots > 0 && n <= d.Units*max(d.Slots/d.Units/k.Group, 1)
+}
+
+// fits says ms joined hold no more workgroup memory than one workgroup
+// formed for d may declare (groupShared): shares whose arrays differ in
+// kind each keep their own, so a join can pass a figure each share is
+// within, and the lowering refuses a form past it. Joined, they declare at
+// most their sum, so only a sum past the figure is joined to be counted.
+func (s Siblings) fits(ms []*Kernel, d Device) bool {
+	g := d.groupShared()
+	if g <= 0 {
+		return true
+	}
+	sum := 0
+	for _, m := range ms {
+		sum += sharedBytes(m)
+	}
+	if sum <= g {
+		return true
+	}
+	k := s.merge(ms)
+	k.compact()
+	return sharedBytes(k) <= g
 }
 
 // joinable says k can be one share of a launch: a workgroup an element,
