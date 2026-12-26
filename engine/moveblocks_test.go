@@ -323,9 +323,13 @@ func movedLogitsBand(t *testing.T, open func() (*model.Model, error), arm int, p
 	// The CPU arm's band is the model's own: how far the CPU's run lies from
 	// the card's with nothing moved, over the same tokens. A low-bit model
 	// amplifies the CPU's activation rounding as far as any move could.
-	limit, spread := 2.5, []float64(nil)
+	limit, spread, refLogits := 2.5, []float64(nil), [][]float32(nil)
 	if arm == moveCPU {
-		spread = cpuSpread(t, m, g, a, b, prompt, ctl, ctlLogits, maxSeq, opts)
+		refLogits = cpuRun(t, m, g, a, b, prompt, ctl, maxSeq, opts)
+		spread = make([]float64, len(refLogits))
+		for i := range refLogits {
+			spread[i] = maxDiff(refLogits[i], ctlLogits[i])
+		}
 		limit = cpuBandOf(spread)
 	}
 	var band float64
@@ -341,7 +345,8 @@ func movedLogitsBand(t *testing.T, open func() (*model.Model, error), arm int, p
 		}
 		band = max(band, worst)
 		if spread != nil {
-			t.Logf("token %d: moved %.4f, the CPU's run %.4f from the control", i, worst, spread[i])
+			t.Logf("token %d: moved %.4f (NMSE %.3e), the CPU's run %.4f (NMSE %.3e) from the control", i, worst,
+				swaNMSE(movedLogits[i], ctlLogits[i]), spread[i], swaNMSE(refLogits[i], ctlLogits[i]))
 		}
 		switch {
 		case i <= moveAt && worst != 0:
@@ -384,10 +389,18 @@ func cpuBandOf(spread []float64) float64 {
 // moveAtToken is the token the CPU arm moves its blocks at.
 const moveAtToken = 4
 
-// cpuSpread runs every block and the projection on the CPU from the prompt
-// on, teacher-forced on ids, and gives each token's largest logit difference
-// from ctl, the card's run.
-func cpuSpread(t *testing.T, m *model.Model, g *gpu.GPU, a, b string, prompt, ids []int32, ctl [][]float32, maxSeq int, opts []Option) []float64 {
+// maxDiff is the largest difference between two logit rows.
+func maxDiff(a, b []float32) float64 {
+	var d float64
+	for j, v := range a {
+		d = max(d, math.Abs(float64(v-b[j])))
+	}
+	return d
+}
+
+// cpuRun runs every block and the projection on the CPU from the prompt on,
+// teacher-forced on ids, and gives each token's logits.
+func cpuRun(t *testing.T, m *model.Model, g *gpu.GPU, a, b string, prompt, ids []int32, maxSeq int, opts []Option) [][]float32 {
 	t.Helper()
 	st := testInstance(t, m, maxSeq, append(slices.Clone(opts), WithPlacement(Placement{Rest: &Place{On: nn.CPU}, Head: &Place{On: nn.CPU}}))...)
 	defer st.Close()
@@ -401,19 +414,17 @@ func cpuSpread(t *testing.T, m *model.Model, g *gpu.GPU, a, b string, prompt, id
 	if err != nil {
 		t.Fatal(err)
 	}
-	spread := make([]float64, len(ids))
+	var lg [][]float32
 	for i := range ids {
-		for j, v := range ctl[i] {
-			spread[i] = max(spread[i], math.Abs(float64(v-logits[j])))
-		}
-		if math.IsNaN(spread[i]) {
+		lg = append(lg, append([]float32(nil), logits...))
+		if math.IsNaN(maxDiff(logits, logits)) {
 			t.Fatalf("token %d: a non-finite logit on the CPU", i)
 		}
 		if logits, err = st.Forward(ids[i]); err != nil {
 			t.Fatal(err)
 		}
 	}
-	return spread
+	return lg
 }
 
 // placedOn lists the blocks the named device holds for this Instance.
