@@ -450,6 +450,9 @@ func (c *Config) rowsFaulted(f string) bool { return c.fault != nil && c.fault.r
 //	                  blocks move to the CPU and the step runs on the host
 //	"full"            the card has no byte left: every allocation on it is
 //	                  refused (AllocsRefused counts them)
+//	"shrinkplain"     the page space shrinks where not even a call's
+//	                  selection and a slot fits with it given back: its
+//	                  blocks go to their plain banks, which no form reads
 //
 // SetRoomFault arms one shortage for the calls after it; "" disarms.
 func (f *Faults) SetRoomFault(v string) { f.room = v }
