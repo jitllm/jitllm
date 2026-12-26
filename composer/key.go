@@ -47,6 +47,10 @@ type formCache struct {
 	// those of them whose names or values were not the walker's, walks
 	// those it walked.
 	replays, stood, walks atomic.Int64
+	// forming is the time the formations took, in nanoseconds, summed over
+	// formations made side by side: what took's passes and lowerings are
+	// part of.
+	forming atomic.Int64
 }
 
 // enter is a formation starting: the burst's memo made if it is the first.
@@ -122,6 +126,17 @@ type formed struct {
 
 func newFormCache() *formCache {
 	return &formCache{m: map[Key]*formed{}, took: map[string]time.Duration{}}
+}
+
+// Forming is the time r and the registries sharing its cache took forming
+// requests afresh, summed over formations made side by side: a request
+// found formed, or waited on while another formed it, takes none of it.
+// Zero where r keeps no cache.
+func (r *Registry) Forming() time.Duration {
+	if r.cache == nil {
+		return 0
+	}
+	return time.Duration(r.cache.forming.Load())
 }
 
 // PassTimes is the time each pass took over every form r and its copies
