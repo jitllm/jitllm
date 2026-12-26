@@ -36,10 +36,7 @@ type Counters struct {
 
 	ownedDevices, ownedQueues, ownedKernels, ownedRecordings atomic.Int64
 
-	orphans struct {
-		sync.Mutex
-		names []string
-	}
+	orphans CountersOrphans
 
 	// cudaTiming arms device-clock timing of every replayed graph on CUDA;
 	// see CUDAGraphTimes. cudaKernTiming arms an event pair around every
@@ -56,6 +53,11 @@ type Counters struct {
 	// Metal is what the Metal contexts opened with these counters count,
 	// unless their Opts.Metal names other Stats.
 	Metal metal.Stats
+}
+
+type CountersOrphans struct {
+	sync.Mutex
+	names []string
 }
 
 // counter is a device that knows the Counters it counts into.
