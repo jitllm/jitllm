@@ -15,8 +15,8 @@ import (
 // and a V100's live probe read: a documented peak is a ceiling, and a
 // measurement reaches 0.62 to 0.97 of the memory's; a class's documented
 // ceiling and the documented dependent-issue delay are measured within a few
-// percent either way, and a thermally clamped part reads under its boost
-// clock across every class at once.
+// percent either way, and a part running under the highest clock it states
+// (power, temperature) reads under it across every class at once.
 //
 // The index class is held to being a FLOOR, which is all the derivation
 // claims of it (archs.json): an estimate counts address arithmetic a
@@ -141,19 +141,24 @@ func TestTheDerivationTracksTheProbe(t *testing.T) {
 	}
 }
 
-// hostProfile is this host's measured profile, for a device whose memory is
-// the host's; nil where the table holds no row of this CPU and so nothing
-// states the shared memory's rate.
+// hostProfile is this host's profile, which a device whose memory is the
+// host's is priced from and a device that states no memory rate takes the
+// rate of: the table's row of this CPU, else this CPU measured (Host), as
+// the tune store keeps it; nil only where neither answers.
 func hostProfile(t *testing.T) *cost.Device {
 	t.Helper()
 	name, err := HostName()
 	if err != nil {
 		return nil
 	}
-	p, ok := cost.Known(name, runtime.GOARCH)
-	if !ok {
-		t.Logf("no row of this host (%s): a unified device states no memory rate", name)
+	if p, ok := cost.Known(name, runtime.GOARCH); ok {
+		return &p.Device
+	}
+	d, err := Host()
+	if err != nil {
+		t.Logf("no row of this host (%s), and it was not measured: %v", name, err)
 		return nil
 	}
-	return &p.Device
+	t.Logf("no row of this host (%s): measured, memory %.4g B/s", name, d.Bandwidth)
+	return &d
 }
