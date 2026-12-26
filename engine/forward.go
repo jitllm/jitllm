@@ -76,8 +76,82 @@ func (s *Instance) ResetProfile() {
 
 // Instance is one generation session: the KV cache plus the scratch buffers the
 // forward pass reuses. One Instance is one conversation; it is not safe to share.
+// callFrame is a call's geometry and working state: the blocks it runs and
+// the configuration they run at, the rows' buffers, rotary tables and
+// inputs, and the call's rows and positions. Everything an instance places,
+// pages, binds and accounts is the instance's own, never a frame's.
+type callFrame struct {
+	// c is the configuration of the segment this instance runs: the text model's
+	// (m.Cfg) for every session a caller makes, the vision tower's for the
+	// Instance an image is encoded in (vision.go). The blocks are the model's
+	// either way; only their geometry differs.
+	c *model.Config
+	// tables is the device writing a call's rotary tables, tabDesc the
+	// call's rows as the caller describes them.
+	tables  nn.TablesDevice
+	tabDesc []uint32
+	// inputs is the device writing a call's input rows, inScr the caller's
+	// side of them.
+	inputs nn.InputsDevice
+	inScr  inputScratch
+	// lo and hi are the blocks this instance runs, [lo, hi): the trunk, [0,
+	// NLayer), for every session a caller makes, and a multi-token-prediction
+	// block for the draft instance speculation drives (newDraftState). Block
+	// indices stay the model's -- the KV cache, the device's placement and the
+	// pager all address block li as li -- so a draft instance and its trunk share
+	// one device without colliding.
+	lo, hi int
+	x, h   []float32 // residual stream and two same-width scratch vectors
+	q      []float32 // n_head * head_dim
+	// attStride is a row of scores' stride over the context: maxSeq rounded
+	// up to a vector.
+	attStride int
+	maxSeq    int
+	reqSeq    int // what the caller asked for; > maxSeq when the model is shorter
+	// ple is this token's side inputs (Config.SideWidth) and bple a batched
+	// chunk's, one row each (plerun.go).
+	ple, bple []float32
+	// xa is the one-row residual's streams (x is its stream 0), on a model of
+	// several (the container's Streams).
+	xa []float32
+	// rowsFresh and rowSlots say a step's rows' rotary tables are made for
+	// this step, and each row's slot (rowTables); promptSeq and promptPos
+	// are a prompt chunk's rows' sequences and positions (chunkRows).
+	rowsFresh            bool
+	rowSlots             []int
+	promptSeq, promptPos []int
+	// oneFresh and onePos say the decode row's rotary tables are made for
+	// this token, at onePos.
+	oneFresh bool
+	onePos   [1]int
+	// Batched prefill scratch, allocated on first use and sized by
+	// PrefillChunk rather than by the sequence length.
+	bx []float32
+	// phaseX is a row chunk's rows a phase-1 call reads (layersPhased).
+	phaseX []float32
+	// cs is each rotary table's row for the current position (the model's
+	// rotaries in order, nn.RopeTables), filled once per token and read by
+	// every head and by the device blocks; tabW is a row's floats of each.
+	cs   nn.RopeTables
+	tabW [nn.MaxRopeTables]int
+	// bcs is cs for a whole prefill chunk: each table's rows, which is what
+	// the device's batched RoPE reads.
+	bcs nn.RopeTables
+	// emb is set for the length of one Embedder.Embed on a decoder embedding
+	// model: prefill then pools the final residual instead of projecting it
+	// onto the vocabulary. nil for every generation session.
+	emb *embedMode
+	// bidir is set for the length of one PrefillMixed whose spans carry a
+	// bidirectional run (a Gemma 3 image): the positions whose rows see each
+	// other in both directions. nil in every other call.
+	bidir []nn.KeyRun
+}
+
 type Instance struct {
 	*Session
+	// callFrame is the geometry and working state of the call the instance
+	// runs: one per instance, its own for the instance's life.
+	*callFrame
 	// own is the session the instance was made with, which its Close
 	// closes; Session is the one its calls run for (use).
 	own *Session
@@ -155,11 +229,6 @@ type Instance struct {
 	// pending is the move between devices PrepareMove started and no Commit
 	// or Cancel has ended (moveblocks.go).
 	pending *PendingMove
-	// c is the configuration of the segment this instance runs: the text model's
-	// (m.Cfg) for every session a caller makes, the vision tower's for the
-	// Instance an image is encoded in (vision.go). The blocks are the model's
-	// either way; only their geometry differs.
-	c *model.Config
 	// SampledOnDevice counts the tokens drawn on the device, whose token
 	// came home in place of the logits.
 	SampledOnDevice int64
@@ -207,21 +276,6 @@ type Instance struct {
 	// building it at the call site is a heap allocation a warm entry row
 	// (the fifth principle, TestDecodeDoesNotAllocate).
 	entryIn [][]float32
-	// tables is the device writing a call's rotary tables, tabDesc the
-	// call's rows as the caller describes them.
-	tables  nn.TablesDevice
-	tabDesc []uint32
-	// inputs is the device writing a call's input rows, inScr the caller's
-	// side of them.
-	inputs nn.InputsDevice
-	inScr  inputScratch
-	// lo and hi are the blocks this instance runs, [lo, hi): the trunk, [0,
-	// NLayer), for every session a caller makes, and a multi-token-prediction
-	// block for the draft instance speculation drives (newDraftState). Block
-	// indices stay the model's -- the KV cache, the device's placement and the
-	// pager all address block li as li -- so a draft instance and its trunk share
-	// one device without colliding.
-	lo, hi int
 	// layers is this instance's own copy of the blocks it holds, block
 	// heldLo+i at i (layer): the spans its page-ins bind and the views cut
 	// from them, so no other instance's page-in moves them. bind serialises
@@ -265,14 +319,7 @@ type Instance struct {
 	residFold bool
 	Grouped   int64
 
-	x, h []float32 // residual stream and two same-width scratch vectors
-	q    []float32 // n_head * head_dim
-	// attStride is a row of scores' stride over the context: maxSeq rounded
-	// up to a vector.
-	attStride int
-	maxSeq    int
-	reqSeq    int      // what the caller asked for; > maxSeq when the model is shorter
-	kvFmt     nn.KVFmt // the KV cache's element format
+	kvFmt nn.KVFmt // the KV cache's element format
 
 	// streamedOn marks the blocks the last placement offered with their
 	// experts paged (nn.LayerPlan.PageExperts) by use rate, with those paged
@@ -282,28 +329,12 @@ type Instance struct {
 	// routed read: the selection check for WithSharedOverlap.
 	// sideIn says the input rows write each row's side inputs (readSide).
 	sideIn bool
-	// ple is this token's side inputs (Config.SideWidth) and bple a batched
-	// chunk's, one row each (plerun.go).
-	ple, bple []float32
-	// xa is the one-row residual's streams (x is its stream 0), on a model of
-	// several (the container's Streams).
-	xa  []float32
-	tok int32
+	tok    int32
 	// tok1 hands a decode step's token to the device (tokenIDs) without an
 	// allocation, and rowx one row's streams in a prefill's row-by-row
 	// device retry (rowStreams).
 	tok1    [1]int32
 	tokFill bool
-	// rowsFresh and rowSlots say a step's rows' rotary tables are made for
-	// this step, and each row's slot (rowTables); promptSeq and promptPos
-	// are a prompt chunk's rows' sequences and positions (chunkRows).
-	rowsFresh            bool
-	rowSlots             []int
-	promptSeq, promptPos []int
-	// oneFresh and onePos say the decode row's rotary tables are made for
-	// this token, at onePos.
-	oneFresh bool
-	onePos   [1]int
 	// expHold pins a layer's routed expert pages while its FFN reads them;
 	// one per instance, reused every layer of every token.
 	expHold model.ExpertHold
@@ -451,11 +482,6 @@ type Instance struct {
 	// offerOn is the device MoveBlocks is placing CPU blocks on: offerRange
 	// offers each to it alone ("" lets the tier choose).
 	offerOn string
-	// Batched prefill scratch, allocated on first use and sized by
-	// PrefillChunk rather than by the sequence length.
-	bx []float32
-	// phaseX is a row chunk's rows a phase-1 call reads (layersPhased).
-	phaseX []float32
 
 	// device is the device SetDeviceLayers was handed, before Attach made ld a
 	// session of it: what a draft instance attaches to (Speculate).
@@ -563,14 +589,6 @@ type Instance struct {
 	PickIDs  []int32
 	PickVals []float32
 	Picked   bool
-	// cs is each rotary table's row for the current position (the model's
-	// rotaries in order, nn.RopeTables), filled once per token and read by
-	// every head and by the device blocks; tabW is a row's floats of each.
-	cs   nn.RopeTables
-	tabW [nn.MaxRopeTables]int
-	// bcs is cs for a whole prefill chunk: each table's rows, which is what
-	// the device's batched RoPE reads.
-	bcs nn.RopeTables
 	// rowsLog and rowsHid are where a speculation step on the device that wants
 	// a tail of its rows has the head write every row (stepRowsDevice), the
 	// tail then copied out; rowsTok is where a greedy one's tokens land.
@@ -604,10 +622,6 @@ type Instance struct {
 	// (layDraft); nil on every other Instance.
 	draftIn []float32
 
-	// emb is set for the length of one Embedder.Embed on a decoder embedding
-	// model: prefill then pools the final residual instead of projecting it
-	// onto the vocabulary. nil for every generation session.
-	emb *embedMode
 	// embStep is set for the length of one routed step of
 	// Embedder.EmbedSteps: the step pools each run's rows (embedRows.pool).
 	// embRuns is that step's runs, reused.
@@ -617,10 +631,6 @@ type Instance struct {
 	// (EmbedSteps), which decides between them.
 	embCost embedCost
 
-	// bidir is set for the length of one PrefillMixed whose spans carry a
-	// bidirectional run (a Gemma 3 image): the positions whose rows see each
-	// other in both directions. nil in every other call.
-	bidir []nn.KeyRun
 	// bidirCutFault lets a prefill chunk end inside a run: the violation
 	// TestBidirRunIsNeverCut runs. false in every real use.
 	bidirCutFault bool
@@ -813,7 +823,7 @@ func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOp
 	if maxSeq > c.NCtx {
 		maxSeq = c.NCtx
 	}
-	s := &Instance{Session: &Session{model: m}, m: m, c: c, lo: lo, hi: hi, maxSeq: maxSeq, reqSeq: req,
+	s := &Instance{Session: &Session{model: m}, callFrame: &callFrame{c: c, lo: lo, hi: hi, maxSeq: maxSeq, reqSeq: req}, m: m,
 		devFallback: true, relocate: true, prof: opt.profile, outNorm: m.OutNorm, fr: fr,
 		groupOff:  opt.noGroups,
 		residFold: opt.residFold, opt: opt, eng: g, run: run}

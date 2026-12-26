@@ -149,7 +149,7 @@ func TestARunTurnsByItsOwnRotary(t *testing.T) {
 	if len(vis.rotaries()) == 0 || len(vis.tableGraphs()) == 0 || len(vis.gridPlanes()) == 0 || len(vis.tablePlanes(0)) == 0 {
 		t.Fatal("the vision tower states no rotary or table: the arm cannot tell the segments apart")
 	}
-	bare := &Instance{m: m, lo: m.RunBase(), run: &model.Run{Graphs: &model.RunGraphs{}, Stated: &jlm.Statement{}}}
+	bare := &Instance{callFrame: &callFrame{lo: m.RunBase()}, m: m, run: &model.Run{Graphs: &model.RunGraphs{}, Stated: &jlm.Statement{}}}
 	if got := bare.rotaries(); len(got) != 0 {
 		t.Fatalf("a segment that states no rotary turns by %d of the vision tower's", len(got))
 	}
