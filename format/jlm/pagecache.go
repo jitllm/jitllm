@@ -978,6 +978,9 @@ func (c *PageCache) HeatRange() (coldestHeld, hottestOut uint64) {
 	return coldestHeld, hottestOut
 }
 
+// closer is a value that ends with the file it is kept with.
+type closer interface{ Close() }
+
 // Private is the value mk makes the first time it is asked for, kept with
 // the file until it closes: a caller's per-file default (a page cache for
 // an instance given none). A value with a Close method is closed with the
@@ -993,8 +996,6 @@ func (f *File) Private(mk func() any) any {
 	}
 	return f.private
 }
-
-type closer interface{ Close() }
 
 // Cores is how many files the cache serves now.
 func (c *PageCache) Cores() int {

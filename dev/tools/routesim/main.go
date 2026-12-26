@@ -396,7 +396,7 @@ func replay(w *workload, m *model, c cache, size func(int32) int64, nextUse [][]
 		ev := &w.events[i]
 		measured := i >= w.measure
 		call++
-		if ph, ok := c.(setPhaser2); ok {
+		if ph, ok := c.(setPhaser); ok {
 			ph.setPhase(ev.decode)
 		}
 		c.begin(ev.li, call)
@@ -469,8 +469,6 @@ func replay(w *workload, m *model, c cache, size func(int32) int64, nextUse [][]
 	}
 	return r
 }
-
-type setPhaser2 interface{ setPhase(bool) }
 
 // nextUses is each event's pages' next demand use, as an event index.
 func nextUses(evs []event, nPages int) [][]int64 {
