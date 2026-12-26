@@ -145,12 +145,14 @@ func (r *residentProbe) most(threads, bytes int) (int, error) {
 }
 
 // holds reports whether a unit holds per workgroups of the shape at once: a
-// launch of them takes no longer than residentStep walks, or does not twice
-// over, so a launch another tenant of the card slowed is not read as two
-// walks.
+// launch of them takes no longer than residentStep walks, a walk the faster
+// of one before it and one after, so a card whose clock rose under the
+// probe does not stretch the walk it is held to. One that takes longer is
+// measured again, so a launch another tenant of the card slowed is not
+// read as two walks.
 func (r *residentProbe) holds(threads, bytes, per int) (bool, error) {
 	for range 2 {
-		one, err := r.time(threads, bytes, 1)
+		before, err := r.time(threads, bytes, 1)
 		if err != nil {
 			return false, err
 		}
@@ -158,7 +160,11 @@ func (r *residentProbe) holds(threads, bytes, per int) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		if all <= residentStep*one {
+		after, err := r.time(threads, bytes, 1)
+		if err != nil {
+			return false, err
+		}
+		if all <= residentStep*min(before, after) {
 			return true, nil
 		}
 	}
