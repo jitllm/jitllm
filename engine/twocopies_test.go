@@ -31,8 +31,8 @@ import (
 // moved the first instance's head with the second's.
 func TestTwoInstancesRunABlockOnTwoCards(t *testing.T) {
 	for _, name := range append([]string{"Llama-3.2-1B-Instruct-Q4_K_M.gguf"}, relocModels()...) {
-		path := jlmOf(t, testmodels.Path(name))
-		t.Run(name, func(t *testing.T) { twoInstancesRunABlockOnTwoCards(t, path) })
+		src := testmodels.Path(name)
+		t.Run(name, func(t *testing.T) { twoInstancesRunABlockOnTwoCards(t, jlmOf(t, src)) })
 	}
 }
 

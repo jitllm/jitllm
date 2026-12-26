@@ -42,25 +42,27 @@ func moveDevices(t *testing.T) (string, string) {
 // (PrepareMove at both ends), each made at its commit.
 func TestBlocksMoveBetweenDevices(t *testing.T) {
 	names := append([]string{"Llama-3.2-1B-Instruct-Q4_K_M.gguf"}, relocModels()...)
+	// Each subtest converts its own model, so a model missing from the box
+	// skips its subtests and not every model after it.
 	for _, name := range names {
-		path := jlmOf(t, testmodels.Path(name))
+		src := testmodels.Path(name)
 		// A decode row's and a prompt's input rows gathered by the composer
 		// on the head's card, wherever block 0 has moved.
-		t.Run(name, func(t *testing.T) { blocksMoveBetweenDevices(t, path, moveWhole, composedParts) })
+		t.Run(name, func(t *testing.T) { blocksMoveBetweenDevices(t, jlmOf(t, src), moveWhole, composedParts) })
 		t.Run(name+"/host", func(t *testing.T) {
-			blocksMoveBetweenDevices(t, path, moveHost, composedParts, WithDirectMoves(false))
+			blocksMoveBetweenDevices(t, jlmOf(t, src), moveHost, composedParts, WithDirectMoves(false))
 		})
-		t.Run(name+"/upper", func(t *testing.T) { blocksMoveBetweenDevices(t, path, moveUpper, composedParts) })
-		t.Run(name+"/split", func(t *testing.T) { blocksMoveBetweenDevices(t, path, moveSplit, composedParts) })
-		t.Run(name+"/cpu", func(t *testing.T) { blocksMoveBetweenDevices(t, path, moveCPU, composedParts) })
+		t.Run(name+"/upper", func(t *testing.T) { blocksMoveBetweenDevices(t, jlmOf(t, src), moveUpper, composedParts) })
+		t.Run(name+"/split", func(t *testing.T) { blocksMoveBetweenDevices(t, jlmOf(t, src), moveSplit, composedParts) })
+		t.Run(name+"/cpu", func(t *testing.T) { blocksMoveBetweenDevices(t, jlmOf(t, src), moveCPU, composedParts) })
 	}
 	// With the composed CPU on: a block the instance composed for the CPU at
 	// its placement there releases its composition as it goes to a card,
 	// and the moves between the cards are the same moves.
 	for _, name := range cpuServedModels() {
-		path := jlmOf(t, testmodels.Path(name))
+		src := testmodels.Path(name)
 		t.Run(name+"/composed-cpu", func(t *testing.T) {
-			blocksMoveBetweenDevices(t, path, moveWhole, composedParts)
+			blocksMoveBetweenDevices(t, jlmOf(t, src), moveWhole, composedParts)
 		})
 	}
 	// Every encoder's readouts: the embedding models and Laya's fixture

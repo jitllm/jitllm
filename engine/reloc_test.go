@@ -279,8 +279,8 @@ func TestLayerRelocatesToAnotherDevice(t *testing.T) {
 	w := fusedRunsCheck(t, false)
 	defer w.done()
 	for _, name := range relocModels() {
-		path := jlmOf(t, testmodels.Path(name))
-		t.Run(name, func(t *testing.T) { layerRelocatesToAnotherDevice(t, path, composedParts, w) })
+		src := testmodels.Path(name)
+		t.Run(name, func(t *testing.T) { layerRelocatesToAnotherDevice(t, jlmOf(t, src), composedParts, w) })
 	}
 	// Every encoder's readouts: the embedding models and Laya's fixture
 	// (embedprinciples_test.go).
