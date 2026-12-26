@@ -1,8 +1,10 @@
 package engine
 
 import (
+	"cmp"
 	"fmt"
 	"math"
+	"slices"
 
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
@@ -175,6 +177,10 @@ func (h *splitRest) SplitRest(li int, out *nn.SplitOut) (bool, error) {
 	}
 	was := s.cutPlans[li-s.lo]
 	s.cutPlans[li-s.lo] = b.plan
+	if b.missed && n > 1 && !s.missedByRow && s.runMissedStep(sr, li, b, out) {
+		s.cutPlans[li-s.lo] = was
+		return true, nil
+	}
 	for i := range n {
 		if !out.Ran[i] {
 			continue
@@ -252,5 +258,58 @@ func (s *Instance) runMissed(sr nn.SplitRunner, li int, b splitBlock, out *nn.Sp
 		r++
 		s.missedRuns++
 	}
+	return true
+}
+
+// missedPair is a missed pick of a split step: the row that picked it, its
+// place among the row's picks, and its expert.
+type missedPair struct {
+	row, pick int
+	expert    uint32
+}
+
+// runMissedStep runs every pick the card left to the host of a split step
+// of several rows in one call of their form of several rows, a row a pick,
+// the picks in expert order: the rows that picked one expert run one after
+// another, so its weights are read from memory once for them rather than
+// once a row. Each output then lands at its pick's place in its row's sum.
+// It reports whether they ran; where not, nothing was written.
+func (s *Instance) runMissedStep(sr nn.SplitRunner, li int, b splitBlock, out *nn.SplitOut) bool {
+	p := s.missedPairs[:0]
+	for i := range out.Rows {
+		if !out.Ran[i] {
+			continue
+		}
+		card := out.Row[i*b.in : (i+1)*b.in]
+		for j := range b.k {
+			if card[b.w+j] != 0 {
+				p = append(p, missedPair{row: i, pick: j, expert: out.Sel[i*b.k+j]})
+			}
+		}
+	}
+	s.missedPairs = p
+	if len(p) == 0 {
+		return true
+	}
+	slices.SortFunc(p, func(x, y missedPair) int { return cmp.Compare(x.expert, y.expert) })
+	s.splitRow = grow32(s.splitRow, len(p)*b.cut)
+	s.missedOut = grow32(s.missedOut, len(p)*b.unit)
+	for q, x := range p {
+		row := s.splitRow[q*b.cut : (q+1)*b.cut]
+		copy(row, out.Row[x.row*b.in:x.row*b.in+b.w])
+		row[b.w] = math.Float32frombits(x.expert)
+	}
+	if !sr.RunSplitRows(li, s.pos, len(p), s.missedOut, s.splitRow[:len(p)*b.cut]) {
+		return false
+	}
+	for q, x := range p {
+		at := x.row*b.sum + x.pick*b.unit
+		copy(out.Sum[at:at+b.unit], s.missedOut[q*b.unit:(q+1)*b.unit])
+		if q == 0 || x.expert != p[q-1].expert {
+			s.missedExperts++
+		}
+	}
+	s.missedCalls++
+	s.missedRuns += len(p)
 	return true
 }

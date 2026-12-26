@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"testing"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/sched"
 )
 
@@ -154,6 +156,9 @@ func splitRunsWhereItsPagesAre(t *testing.T, path, spec string, missed bool) {
 	if calls := s.missedCalls; missed && calls != hostedSteps || !missed && calls != 0 {
 		t.Fatalf("%d calls ran the missed picks of %d steps that left experts to the host", calls, hostedSteps)
 	}
+	if missed {
+		missedStepMatchesByRow(t, s)
+	}
 	// Warm: the host reads an expert page the first time a split leaves
 	// it there, a read a later token of the same selections does not make.
 	for range 8 {
@@ -276,6 +281,82 @@ func splitAtAnyBudget(t *testing.T, path, spec string, missed bool) {
 			for i := range got[p] {
 				if got[p][i] != want[p][i] {
 					t.Fatalf("budget %d bytes, pos %d logit %d: %v, %v unbudgeted", budget, p, i, got[p][i], want[p][i])
+				}
+			}
+		}
+	}
+}
+
+// missedStepMatchesByRow: a split step's missed picks over several rows run
+// as one call, the picks in expert order (runMissedStep), write what they
+// write run a call a row (runMissed), at every count of rows from two to
+// five and of picks left to the host from one to every pick, rows picking
+// the same experts and others: each pick's output at its place in its row's
+// sum, the hits' places and the floats past the sum untouched, and one call
+// a step against one a row.
+//
+// VIOLATION SIGNATURE. A pick's output landing at the place of the pick
+// before it, or the picks not put back after the sort: "row r pick j".
+func missedStepMatchesByRow(t *testing.T, s *Instance) {
+	li := -1
+	for i, b := range s.splits {
+		if b.missed {
+			li = i
+			break
+		}
+	}
+	if li < 0 {
+		t.Fatal("no block runs its missed picks apart")
+	}
+	b, ne := s.splits[li], s.m.Cfg.NExpert
+	const guard = 16
+	run := func(out *nn.SplitOut, byRow bool) ([]float32, int) {
+		for i := range out.Sum {
+			out.Sum[i] = float32(math.NaN())
+		}
+		for i := range out.Rows * b.sum {
+			out.Sum[i] = 7
+		}
+		calls := s.missedCalls
+		s.missedByRow = byRow
+		defer func() { s.missedByRow = false }()
+		agreed, err := s.splitRest.SplitRest(li, out)
+		if err != nil || !agreed {
+			t.Fatalf("block %d: the split's misses ran %v: %v", li, agreed, err)
+		}
+		return append([]float32(nil), out.Sum...), s.missedCalls - calls
+	}
+	for rows := 2; rows <= 5; rows++ {
+		for live := 1; live <= b.k; live++ {
+			out := &nn.SplitOut{Rows: rows, Sel: make([]uint32, rows*b.k), Picks: make([]uint32, rows*b.k),
+				Row: make([]float32, rows*b.in), Sum: make([]float32, rows*b.sum+guard), Ran: make([]bool, rows)}
+			for r := range rows {
+				out.Ran[r] = true
+				for i := range b.w {
+					out.Row[r*b.in+i] = float32(math.Sin(float64(1+r*b.w+i+live))) * 0.5
+				}
+				for j := range b.k {
+					// Rows two apart pick the same experts, in another order.
+					out.Sel[r*b.k+j] = uint32(((r%2)*7 + (j*5+r/2)%b.k*3 + live) % ne)
+					if (j+r)%b.k < live {
+						out.Row[r*b.in+b.w+j] = 1
+					}
+				}
+			}
+			want, wc := run(out, true)
+			got, gc := run(out, false)
+			if gc != 1 || wc != rows {
+				t.Fatalf("%d rows, %d picks each: %d call(s) a step, %d a row by row: the arms did not run as stated", rows, live, gc, wc)
+			}
+			for i := range want {
+				if i >= rows*b.sum {
+					if !math.IsNaN(float64(got[i])) {
+						t.Fatalf("%d rows, %d picks each: the float %d past the sum was written", rows, live, i-rows*b.sum)
+					}
+					continue
+				}
+				if d := math.Abs(float64(got[i] - want[i])); !(d <= 1e-5*(1+math.Abs(float64(want[i])))) {
+					t.Fatalf("%d rows, %d picks each: row %d pick %d float %d: %v, %v a call a row", rows, live, i/b.sum, i%b.sum/b.unit, i%b.unit, got[i], want[i])
 				}
 			}
 		}
