@@ -206,9 +206,7 @@ func LoadPrompts(path string) ([]string, error) {
 			continue
 		}
 		if jsonl {
-			var p struct {
-				Prompt string `json:"prompt"`
-			}
+			var p loadPromptsP
 			if err := json.Unmarshal([]byte(line), &p); err != nil {
 				return nil, fmt.Errorf("%s: %v", path, err)
 			}
@@ -223,6 +221,10 @@ func LoadPrompts(path string) ([]string, error) {
 		return nil, fmt.Errorf("%s: no prompts", path)
 	}
 	return out, nil
+}
+
+type loadPromptsP struct {
+	Prompt string `json:"prompt"`
 }
 
 // jobs is a level's requests for one round, from a seed fixed by the level and
