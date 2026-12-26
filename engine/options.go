@@ -443,8 +443,8 @@ func WithHeadPlacement(on bool) Option { return func(l *loadOpts) { l.opt.headPl
 // Place is where one block, or the output projection, runs.
 type Place struct {
 	// On is "cpu" (nn.CPU), or a device as the -devices entry that opened it names it:
-	// "cuda:0", "vulkan:1", "metal", "gpu:0". A device opened by all or auto
-	// has no name a placement can use.
+	// "cuda:0", "vulkan:1", "metal", "gpu:0". A device opened by all, auto or a
+	// bare backend is named by its backend and ordinal ("cuda:1", "vulkan:0").
 	On string
 	// Pin keeps it there. Seam moves, relocation, the seam tuner and
 	// -gpu-grow leave a pinned block where it is, the device pager never
