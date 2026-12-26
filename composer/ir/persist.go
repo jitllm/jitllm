@@ -182,15 +182,7 @@ func Persist(name string, parts []Part, w, grid int) (*Persisted, error) {
 
 	// Workgroup arrays: declared before every loop, and reused by a later
 	// phase (the grid barrier orders a workgroup's own accesses too).
-	type skey struct {
-		t Type
-		n int64
-	}
-	var arrays []struct {
-		k    skey
-		v    Value
-		last int // the last phase using it
-	}
+	var arrays []persistArrays
 	shared := make([]map[Value]Value, len(parts)) // per part: its OpShared -> the array
 	for i, p := range parts {
 		shared[i] = map[Value]Value{}
@@ -209,11 +201,7 @@ func Persist(name string, parts []Part, w, grid int) (*Persisted, error) {
 			}
 			if got == 0 {
 				got = b.Shared(fmt.Sprintf("sh%d", len(arrays)), o.Type, int(o.Imm))
-				arrays = append(arrays, struct {
-					k    skey
-					v    Value
-					last int
-				}{key, got, phase[i]})
+				arrays = append(arrays, persistArrays{key, got, phase[i]})
 			}
 			shared[i][Value(j+1)] = got
 		}
@@ -261,6 +249,12 @@ func Persist(name string, parts []Part, w, grid int) (*Persisted, error) {
 		return nil, fmt.Errorf("ir: Persist %s: %w", name, err)
 	}
 	return &Persisted{K: k, Bufs: bufs, Phases: phase[len(phase)-1] + 1, Grid: grid}, nil
+}
+
+type persistArrays struct {
+	k    skey
+	v    Value
+	last int // the last phase using it
 }
 
 // inline copies part p's body into b: its parameters become param(buf, ...),
@@ -314,4 +308,9 @@ func (b *Builder) inline(p Part, param func(int, Param) Value, shared map[Value]
 		b.k.Ops[ph-1].Args[1] = m[olds[i]]
 	}
 	return nil
+}
+
+type skey struct {
+	t Type
+	n int64
 }
