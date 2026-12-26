@@ -56,8 +56,8 @@ type Device struct {
 	// would not say.
 	l2 int
 	// clockKHz, memClockKHz and memBusBits are the clocks and the memory bus
-	// the driver states (ClockHz, MemoryClockHz, MemoryBusBits), 0 where it
-	// states none.
+	// the driver and NVML state (ClockHz, MemoryClockHz, MemoryBusBits), 0
+	// where they state none.
 	clockKHz, memClockKHz, memBusBits int
 	// mapHost is whether the device can address registered host memory
 	// (CU_DEVICE_ATTRIBUTE_CAN_MAP_HOST_MEMORY and HOST_REGISTER_SUPPORTED),
@@ -203,6 +203,9 @@ func (drv *Driver) openDevice(ord int) (*Device, error) {
 		if drv.cuDeviceGetAttribute(&clk, attrClock, d.dev) == 0 && clk > 0 {
 			d.clockKHz = int(clk)
 		}
+		if k := drv.nvml.maxClockKHz(d.uuid, d.uuidOK); k > 0 {
+			d.clockKHz = k
+		}
 		if drv.cuDeviceGetAttribute(&mclk, attrMemClock, d.dev) == 0 && mclk > 0 {
 			d.memClockKHz = int(mclk)
 		}
@@ -310,9 +313,9 @@ func (d *Device) ThreadRegisters() int { return d.threadRegs }
 // Guide's technical specifications state it.
 func (d *Device) MostThreadRegisters() int { return 255 }
 
-// ClockHz is the clock its multiprocessors issue at
-// (CU_DEVICE_ATTRIBUTE_CLOCK_RATE, which the driver reports in kHz as the
-// boost clock), 0 where the driver would not say.
+// ClockHz is the most its multiprocessors issue at: NVML's (nvml), else
+// CU_DEVICE_ATTRIBUTE_CLOCK_RATE, the rated boost clock a GeForce card runs
+// past; 0 where neither would say.
 func (d *Device) ClockHz() float64 { return float64(d.clockKHz) * 1e3 }
 
 // MemoryClockHz is its memory's clock (CU_DEVICE_ATTRIBUTE_MEMORY_CLOCK_RATE,

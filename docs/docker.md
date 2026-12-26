@@ -117,7 +117,9 @@ then restart Docker). Then add `--gpus all`:
 - `compute`: `libcuda.so.1`, which jitllm opens, and the driver's PTX
   compiler, which turns the PTX jitllm generates into machine code. No CUDA
   toolkit, runtime or NVRTC is needed.
-- `utility`: `nvidia-smi`.
+- `utility`: `nvidia-smi`, and NVML (`libnvidia-ml.so.1`), which states the
+  clock a card's units reach; without it a card is priced at its rated
+  boost clock.
 - `graphics`: NVIDIA's Vulkan driver and its ICD file, so `-devices vulkan`
   reaches the same card through the loader the image ships. The card is one
   device under two backends (matched by UUID), and the default picks CUDA.
