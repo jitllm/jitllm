@@ -183,20 +183,19 @@ func (s *Shell) Build() widget.Widget {
 // navOrder() is the sidebar's order, which is the order of the work -- talk to a
 // model, find one, manage them, convert, look at the machine -- not the
 // registration order the tab constants fix.
-func navOrder() []struct {
-	tab  int
-	icon widgets.Icon
-} {
-	return []struct {
-		tab  int
-		icon widgets.Icon
-	}{
+func navOrder() []navOrderShape {
+	return []navOrderShape{
 		{TabSession, widgets.IconChat()},
 		{TabDownload, widgets.IconDiscover()},
 		{TabModels, widgets.IconModels()},
 		{TabConvert, widgets.IconConvert()},
 		{TabMachine, widgets.IconMachine()},
 	}
+}
+
+type navOrderShape struct {
+	tab  int
+	icon widgets.Icon
 }
 
 func (s *Shell) sidebar() widget.Widget {

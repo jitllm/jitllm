@@ -20,7 +20,7 @@ func newPageStack(sel state.Signal[int], pages []widget.Widget) *pageStack {
 	var _ widget.Lifecycle = (*pageStack)(nil)
 	p := &pageStack{sel: sel, pages: pages}
 	for _, pg := range pages {
-		if s, ok := pg.(interface{ SetParent(widget.Widget) }); ok {
+		if s, ok := pg.(setParenter); ok {
 			s.SetParent(p)
 		}
 	}
@@ -28,6 +28,8 @@ func newPageStack(sel state.Signal[int], pages []widget.Widget) *pageStack {
 	p.SetEnabled(true)
 	return p
 }
+
+type setParenter interface{ SetParent(widget.Widget) }
 
 func (p *pageStack) cur() widget.Widget {
 	if i := p.sel.Get(); i >= 0 && i < len(p.pages) {
@@ -50,12 +52,14 @@ func (p *pageStack) Draw(ctx widget.Context, canvas widget.Canvas) {
 	if pg == nil {
 		return
 	}
-	if s, ok := pg.(interface{ SetBounds(geometry.Rect) }); ok {
+	if s, ok := pg.(setBoundser); ok {
 		s.SetBounds(p.Bounds())
 	}
 	widget.StampScreenOrigin(pg, canvas)
 	pg.Draw(ctx, canvas)
 }
+
+type setBoundser interface{ SetBounds(geometry.Rect) }
 
 func (p *pageStack) Event(ctx widget.Context, e event.Event) bool {
 	if pg := p.cur(); pg != nil {
