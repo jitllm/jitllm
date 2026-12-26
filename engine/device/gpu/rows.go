@@ -1129,6 +1129,7 @@ func (s *gpuSession) RowsRoom(rows, seqs int, head *nn.Head) (bool, error) {
 func (s *gpuSession) RowsWidth(want int) int { return s.g.RowsWidth(want) }
 
 func (s *gpuSession) LayersRows(lo, hi int, pos, slot []int, seqLen int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
+	s.claim()
 	defer s.leave(s.inputsTo(s.step()))
 	s.rows.in = s
 	return s.g.layersRows(&s.rows, s.sid, lo, hi, pos, slot, nil, seqLen, x, cs, head)
@@ -1157,6 +1158,7 @@ func (s *gpuSession) LayersSessions(lo, hi int, sess []nn.LayerRunner, pos []int
 			return false
 		}
 		sid[i], slot[i] = o.sid, pos[i]
+		o.claim()
 	}
 	defer s.leave(s.inputsTo(s.stepFor(sid, false)))
 	s.rows.in = s
@@ -1246,6 +1248,7 @@ func (g *GPU) recRewind(sid uint64) bool {
 }
 
 func (s *gpuSession) RecMark() {
+	s.claim()
 	defer s.leave(s.enter())
 	s.g.recMark(s.sid)
 }
@@ -1256,11 +1259,13 @@ func (s *gpuSession) RecRewind() bool {
 }
 
 func (s *gpuSession) RecKeepPrep(rows int) error {
+	s.claim()
 	defer s.leave(s.enter())
 	return s.g.recKeepPrep(s.sid, rows)
 }
 
 func (s *gpuSession) RecKeepRows(rows int) {
+	s.claim()
 	defer s.leave(s.enter())
 	s.g.recKeepRows(s.sid, rows)
 }

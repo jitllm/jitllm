@@ -1651,6 +1651,11 @@ type HostReserver interface{ HostReserved() uint64 }
 // Attacher hands out a view carrying one session's own history (a session).
 type Attacher interface{ Attach() LayerDevice }
 
+// RecOnUser is a session view that can take its recurrent state when it first
+// runs rather than when its blocks are offered: an instance's own, which
+// places the blocks and may never run them, holds no state until it does.
+type RecOnUser interface{ RecOnUse() }
+
 // Placer brackets a instance's whole offer sequence, so two placing at once do
 // not interleave against one budget.
 type Placer interface {

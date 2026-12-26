@@ -1042,6 +1042,7 @@ func (s *Instance) Close() error {
 	// The history the device gave back was host memory on an integrated GPU,
 	// and the model's pages get it back once no instance holds the device.
 	s.watchSystem(nil)
+	s.kv.view.ReleaseRec()
 	s.kv.giveBack()
 	s.unmapOwn()
 	// The blocks a device ran from the frames no longer need their pages for
@@ -1254,6 +1255,9 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) (err error) {
 	// .notes/design/device-sessions.md); two instances must not share one cache.
 	if a, ok := ld.(nn.Attacher); ok {
 		ld = a.Attach()
+		if r, ok := ld.(nn.RecOnUser); ok && s.Session == s.own {
+			r.RecOnUse()
+		}
 		// The single matvecs are the session's too: the tier's crossing
 		// verdict is sampled per session, and offered through the tier itself
 		// they land on its zero session, which outlives every instance, so a

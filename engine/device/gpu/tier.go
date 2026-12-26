@@ -2155,6 +2155,9 @@ type devShared struct {
 	// of the delta state and of the convolution's window, in floats: what a
 	// buffer every block's state passes through is sized for.
 	recSeats map[uint64]recSeat
+	// recWaits is the sessions whose views take their recurrent state when
+	// they first run (RecOnUse), not when their blocks are offered.
+	recWaits map[uint64]bool
 	// recSnaps are the prefix cache's restore points of the linear blocks,
 	// by block, oldest first (recshare.go).
 	recSnaps map[int][]*recSnap
