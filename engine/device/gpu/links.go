@@ -211,6 +211,9 @@ func peerRate(pc backend.PeerCopier, to, from backend.Device) float64 {
 // never waited for: the lock is held for as long as the work on that card
 // takes, a step across its blocks, and its holder may be asking for this
 // card's lock for its own misses. The page comes from the next source.
+//
+// The holder handed back is held; one asked, and the best so far, are let
+// go however the look ends.
 func (g *devTier) fastestHolder(holds func(*devShared) bool) *devShared {
 	if g.links == nil || g.cards == nil {
 		return nil
@@ -219,7 +222,19 @@ func (g *devTier) fastestHolder(holds func(*devShared) bool) *devShared {
 	if !ok {
 		return nil
 	}
-	var best *devShared
+	var best, asked *devShared
+	found := false
+	defer func() {
+		if found {
+			return
+		}
+		if asked != nil {
+			asked.mu.Unlock()
+		}
+		if best != nil {
+			best.mu.Unlock()
+		}
+	}()
 	rate := g.links.of(FromHost, g.ord)
 	for _, p := range g.cards.devs {
 		if !g.peerOf(p) {
@@ -236,15 +251,19 @@ func (g *devTier) fastestHolder(holds func(*devShared) bool) *devShared {
 			g.PeerBusy++
 			continue
 		}
+		asked = p
 		if !holds(p) {
+			asked = nil
 			p.mu.Unlock()
 			continue
 		}
+		asked = nil
 		if best != nil {
 			best.mu.Unlock()
 		}
 		best, rate = p, r
 	}
+	found = true
 	return best
 }
 

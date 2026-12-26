@@ -818,18 +818,24 @@ func (g *GPU) layersPhase(sid uint64, lo, hi, pos, n, keys, phase int, x []float
 	g.mu.Unlock()
 	set := func(ph, k int) {
 		for _, d := range ds {
-			d.mu.Lock()
-			ss := d.sessOf(sid)
-			ss.ncPhase, ss.ncKeys = ph, k
-			if ph != 0 {
-				d.ChunkedPhases++
-			}
-			d.mu.Unlock()
+			d.ncPhaseOf(sid, ph, k)
 		}
 	}
 	set(phase, keys)
 	defer set(0, 0)
 	return g.layersFor(sid, lo, hi, pos, n, x, cs, nil)
+}
+
+// ncPhaseOf sets session sid's phase and key count on d, for a caller not
+// holding d.mu.
+func (d *devTier) ncPhaseOf(sid uint64, ph, k int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	ss := d.sessOf(sid)
+	ss.ncPhase, ss.ncKeys = ph, k
+	if ph != 0 {
+		d.ChunkedPhases++
+	}
 }
 
 // RowsChunk and LayersPhase forward under the session's locks.

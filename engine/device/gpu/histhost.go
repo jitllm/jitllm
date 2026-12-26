@@ -243,20 +243,41 @@ func (g *GPU) hostCopyFrom(sid uint64, src, h, base, start int) (int, bool) {
 	from := max(start, 0)
 	s := seqID{sid, base}
 	for _, d := range ds {
-		d.mu.Lock()
-		key := histKey(d.sessKey(sid, src), h)
-		if d.kvp == nil || d.kvp.layers[key] == nil {
-			d.mu.Unlock()
+		f, ok := d.hostFrom(sid, src, h, s, from)
+		if !ok {
 			return 0, false
 		}
-		f := min(from, d.hostRows[key][s])
-		if d.kvp != nil && d.kvp.p > 0 {
-			f = f / d.kvp.p * d.kvp.p
-		}
-		d.mu.Unlock()
 		from = min(from, f)
 	}
 	return from, true
+}
+
+// hostFrom is hostCopyFrom's position on d, at most from, for a caller not
+// holding d.mu: false where d holds no pool for the history.
+func (d *devTier) hostFrom(sid uint64, src, h int, s seqID, from int) (int, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	key := histKey(d.sessKey(sid, src), h)
+	if d.kvp == nil || d.kvp.layers[key] == nil {
+		return 0, false
+	}
+	f := min(from, d.hostRows[key][s])
+	if d.kvp.p > 0 {
+		f = f / d.kvp.p * d.kvp.p
+	}
+	return f, true
+}
+
+// hostRowsHere is writeHostRows on dv, d's view, for a caller not holding
+// dv.mu, dv failed when it errs.
+func (dv *devTier) hostRowsHere(d *devTier, s seqID, src, h, from, start, to int, k, v []float32) error {
+	dv.mu.Lock()
+	defer dv.mu.Unlock()
+	err := dv.writeHostRows(s, src, h, from, start, to, k, v)
+	if err != nil {
+		dv.fail(fmt.Sprintf("block %d's history copy on %s: %v", src, label(d.dev, d.ord), err))
+	}
+	return err
 }
 
 // copyHostRows writes positions [from, to) of session sid's sequence at base
@@ -266,14 +287,7 @@ func (g *GPU) hostCopyFrom(sid uint64, src, h, base, start int) (int, bool) {
 func (g *GPU) copyHostRows(sid uint64, src, h, base, from, start, to int, k, v []float32) bool {
 	var buf [ownersStack]*devTier
 	for _, d := range g.hostCopies(sid, src, buf[:0]) {
-		dv := d.bareView(sid)
-		dv.mu.Lock()
-		err := dv.writeHostRows(seqID{sid, base}, src, h, from, start, to, k, v)
-		if err != nil {
-			dv.fail(fmt.Sprintf("block %d's history copy on %s: %v", src, label(d.dev, d.ord), err))
-		}
-		dv.mu.Unlock()
-		if err != nil {
+		if d.bareView(sid).hostRowsHere(d, seqID{sid, base}, src, h, from, start, to, k, v) != nil {
 			return false
 		}
 	}
@@ -827,18 +841,23 @@ func (g *GPU) shareHostCopy(sid uint64, li, page int, key string, end int) bool 
 	}
 	s := seqID{sid, 0}
 	for _, d := range ds {
-		dv := d.bareView(sid)
-		dv.mu.Lock()
-		ok, err := dv.shareHostPage(s, li, page, key, end)
-		if err != nil {
-			dv.fail(fmt.Sprintf("block %d's history copy on %s: %v", keyBlock(li), label(d.dev, d.ord), err))
-		}
-		dv.mu.Unlock()
-		if !ok {
+		if !d.bareView(sid).hostPageHere(d, s, li, page, key, end) {
 			return false
 		}
 	}
 	return true
+}
+
+// hostPageHere is shareHostPage on dv, d's view, for a caller not holding
+// dv.mu, dv failed when it errs.
+func (dv *devTier) hostPageHere(d *devTier, s seqID, li, page int, key string, end int) bool {
+	dv.mu.Lock()
+	defer dv.mu.Unlock()
+	ok, err := dv.shareHostPage(s, li, page, key, end)
+	if err != nil {
+		dv.fail(fmt.Sprintf("block %d's history copy on %s: %v", keyBlock(li), label(d.dev, d.ord), err))
+	}
+	return ok
 }
 
 // shareHostPage is shareHostCopy on one device. Callers hold g.mu.

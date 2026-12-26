@@ -2860,21 +2860,25 @@ func (g *GPU) Stats() Stats {
 func (g *GPU) LaneParts() [][]int {
 	var out [][]int
 	for _, d := range g.devs {
-		d.mu.Lock()
-		var n []int
-		d.eachLane(func(l *lane) {
-			seen := map[*graph.Graph]bool{}
-			for sk, sv := range l.served {
-				if sv != nil && (sk.kind == nn.PartBlock || sk.kind == nn.PartHead) {
-					seen[sk.graph] = true
-				}
-			}
-			n = append(n, len(seen))
-		})
-		d.mu.Unlock()
-		out = append(out, n)
+		out = append(out, d.laneParts())
 	}
 	return out
+}
+
+// laneParts is LaneParts on d, for a caller not holding d.mu.
+func (d *devTier) laneParts() (n []int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.eachLane(func(l *lane) {
+		seen := map[*graph.Graph]bool{}
+		for sk, sv := range l.served {
+			if sv != nil && (sk.kind == nn.PartBlock || sk.kind == nn.PartHead) {
+				seen[sk.graph] = true
+			}
+		}
+		n = append(n, len(seen))
+	})
+	return n
 }
 
 // DeviceKernels is one device's compiled kernels and what each cost it.
@@ -3130,12 +3134,18 @@ func (g *devTier) recStepsOf(sid uint64) int {
 // startCall zeroes session sid's count, cause and reason here at the head of
 // its call (GPU.startRows).
 func (g *devTier) startCall(sid uint64) {
+	g.callSess(sid).setOwn("")
+}
+
+// callSess is session sid's state here, its count and cause zeroed, for a
+// caller not holding g.mu.
+func (g *devTier) callSess(sid uint64) *devSess {
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	ds := g.sessOf(sid)
 	ds.recSteps = 0
 	ds.sessCause.Store(0)
-	g.mu.Unlock()
-	ds.setOwn("")
+	return ds
 }
 
 // setRecSteps sets session sid's count; see GPU.resetRecSteps.
@@ -3918,6 +3928,33 @@ func (g *devTier) takeStage(key resKey) (qs, d, sc []uint32) {
 
 func (s *staged) bytes() uint64 { return uint64(len(s.qs)+len(s.d)+len(s.sc)) * 4 }
 
+// heldOrStaged says the weights key names are resident here already, or
+// staged, the forgets queued applied first, for a caller not holding g.mu.
+func (g *devTier) heldOrStaged(key resKey) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.applyForgets()
+	return g.res[key] != nil || (g.stage != nil && g.stage[key] != nil)
+}
+
+// stageRoom says the weights key names may be staged: neither resident nor
+// staged, and the tier's stage under its limit, for a caller not holding
+// g.mu. The limit is the tier's total, not this device's: the stage is host
+// memory (see Config.stage).
+func (g *devTier) stageRoom(key resKey) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.applyForgets()
+	if g.res[key] != nil || (g.stage != nil && g.stage[key] != nil) {
+		return false
+	}
+	limit := g.StageLimit
+	if limit == 0 {
+		limit = defaultStageLimit
+	}
+	return g.Config.stage.Used() < limit
+}
+
 // prewarm packs one weight tensor off the main loop, so that a later PrepLayer
 // only has to upload it, tagged with the block the arena groups entries by.
 // The pack runs outside g.mu (layersOnce holds it for a whole token), so it can
@@ -3929,13 +3966,9 @@ func (g *devTier) prewarm(block int, q layout.Quant, w []byte, nrows, k int) boo
 		return false
 	}
 	key := resKey{p: &w[0], nrows: nrows, k: k, t: q}
-	g.mu.Lock()
-	g.applyForgets()
-	if g.res[key] != nil || (g.stage != nil && g.stage[key] != nil) {
-		g.mu.Unlock()
-		return false // already resident, or already staged
+	if g.heldOrStaged(key) {
+		return false
 	}
-	g.mu.Unlock()
 
 	// Into the arena when it has budget: a stage is consumed by the upload,
 	// while an arena entry survives it, so the block never packs again.
@@ -3949,23 +3982,9 @@ func (g *devTier) prewarm(block int, q layout.Quant, w []byte, nrows, k int) boo
 		g.mu.Unlock()
 		return true
 	}
-	g.mu.Lock()
-	g.applyForgets()
-	if g.res[key] != nil || (g.stage != nil && g.stage[key] != nil) {
-		g.mu.Unlock()
+	if !g.stageRoom(key) {
 		return false
 	}
-	limit := g.StageLimit
-	if limit == 0 {
-		limit = defaultStageLimit
-	}
-	// The tier's total, not this device's: the stage is host memory (see
-	// Config.stage).
-	if g.Config.stage.Used() >= limit {
-		g.mu.Unlock()
-		return false
-	}
-	g.mu.Unlock()
 
 	g.mu.Lock()
 	pk := &packing{at: uintptr(unsafe.Pointer(&w[0]))}
@@ -4148,15 +4167,22 @@ type FormKernels struct {
 func (g *GPU) FormKernels() []FormKernels {
 	var out []FormKernels
 	for _, d := range g.devs {
-		d.mu.Lock()
-		for _, f := range d.servedForms {
-			fk := FormKernels{Device: label(d.dev, d.ord), Asks: slices.Clone(f.asks)}
-			for _, c := range f.codes {
-				fk.Kernels = append(fk.Kernels, c.k)
-			}
-			out = append(out, fk)
+		out = d.formKernels(out)
+	}
+	return out
+}
+
+// formKernels appends every form d holds now, for a caller not holding
+// d.mu.
+func (d *devTier) formKernels(out []FormKernels) []FormKernels {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, f := range d.servedForms {
+		fk := FormKernels{Device: label(d.dev, d.ord), Asks: slices.Clone(f.asks)}
+		for _, c := range f.codes {
+			fk.Kernels = append(fk.Kernels, c.k)
 		}
-		d.mu.Unlock()
+		out = append(out, fk)
 	}
 	return out
 }

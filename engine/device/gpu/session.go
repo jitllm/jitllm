@@ -293,9 +293,9 @@ func (s *gpuSession) EndRuns() {
 		return
 	}
 	s.runs = nil
+	defer s.leave(r.ds)
+	defer r.done()
 	s.g.noteCopies(s.sid)
-	r.done()
-	s.leave(r.ds)
 }
 
 func (s *gpuSession) PrewarmLayer(li int, p *nn.LayerPlan, w *nn.LayerWeights) bool {

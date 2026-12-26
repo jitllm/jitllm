@@ -86,11 +86,8 @@ func (g *GPU) stageBlock(sid uint64, li int, to string, p *nn.LayerPlan, w *nn.L
 	if err != nil {
 		return false
 	}
-	g.mu.Lock()
-	src := g.at(sid, li)
-	refused := src == d || g.staged[li] == d
-	g.mu.Unlock()
-	if refused {
+	src, staged := g.stagedAt(sid, li, d)
+	if src == d || staged {
 		return false
 	}
 	done, release, ok := g.holdBetweenSteps(d, p.Model, fmt.Sprintf("block %d", li))
@@ -98,24 +95,9 @@ func (g *GPU) stageBlock(sid uint64, li int, to string, p *nn.LayerPlan, w *nn.L
 		return false
 	}
 	defer done()
-	d.mu.Lock()
-	if d.stagedFor == nil {
-		d.stagedFor = map[int]uint64{}
-	}
-	d.stagedFor[li] = sid
-	d.mu.Unlock()
-	if !d.prepLayer(sid, li, p, w, false) {
-		release()
-		d.mu.Lock()
-		delete(d.stagedFor, li)
-		d.mu.Unlock()
+	if !g.stagePrep(release, sid, li, src, d, p, w) {
 		return false
 	}
-	// The cards' peer access, enabled ahead: the commit is left the copy.
-	if pc, ok := d.dev.(backend.PeerCopier); ok && src != nil && d.dev.API() == src.dev.API() {
-		pc.PeerAccess(src.dev)
-	}
-	release()
 	// The history's pages, grown ahead beside the steps there: the pool's
 	// growth copies and drops graphs, a few milliseconds a block at the
 	// commit.
@@ -129,6 +111,46 @@ func (g *GPU) stageBlock(sid uint64, li int, to string, p *nn.LayerPlan, w *nn.L
 	return true
 }
 
+// stagePrep prepares block li on d for session sid under the hold
+// holdBetweenSteps took, and lets the hold go (release) whatever the
+// preparation does.
+func (g *GPU) stagePrep(release func(), sid uint64, li int, src, d *devTier, p *nn.LayerPlan, w *nn.LayerWeights) bool {
+	defer release()
+	d.mu.Lock()
+	if d.stagedFor == nil {
+		d.stagedFor = map[int]uint64{}
+	}
+	d.stagedFor[li] = sid
+	d.mu.Unlock()
+	if !d.prepLayer(sid, li, p, w, false) {
+		d.mu.Lock()
+		delete(d.stagedFor, li)
+		d.mu.Unlock()
+		return false
+	}
+	// The cards' peer access, enabled ahead: the commit is left the copy.
+	if pc, ok := d.dev.(backend.PeerCopier); ok && src != nil && d.dev.API() == src.dev.API() {
+		pc.PeerAccess(src.dev)
+	}
+	return true
+}
+
+// stagedAt is the device running session sid's block li and whether a
+// move staged the block on d, for a caller not holding g.mu.
+func (g *GPU) stagedAt(sid uint64, li int, d *devTier) (src *devTier, staged bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.at(sid, li), g.staged[li] == d
+}
+
+// headStagedOn says d runs a projection already, for a caller not holding
+// g.mu.
+func (g *GPU) headStagedOn(d *devTier) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.head == d || g.headRouted(d)
+}
+
 // stageHead prepares the output projection on the named device as
 // stageBlock prepares a block: uploaded beside the session's steps, on a
 // device that runs no projection, held between its steps where it runs
@@ -140,10 +162,7 @@ func (g *GPU) stageHead(to string, h *nn.Head) bool {
 	if err != nil {
 		return false
 	}
-	g.mu.Lock()
-	refused := g.head == d || g.headRouted(d)
-	g.mu.Unlock()
-	if refused {
+	if g.headStagedOn(d) {
 		return false
 	}
 	done, release, ok := g.holdBetweenSteps(d, h.Model, "output projection")
@@ -199,23 +218,7 @@ func (g *GPU) StageHead(to string, h *nn.Head) bool { return g.stageHead(to, h) 
 // before its token boundary, or a block its target then refused.
 func (g *GPU) Unstage(lo, hi int) {
 	g.settle()
-	g.mu.Lock()
-	head := g.stagedHead
-	g.stagedHead = nil
-	if head == g.head || g.headRouted(head) {
-		head = nil
-	}
-	var drop []*devTier
-	var at []int
-	for li := lo; li < hi; li++ {
-		if d := g.staged[li]; d != nil {
-			delete(g.staged, li)
-			if g.own[li] != d && !g.routed(li, d) {
-				drop, at = append(drop, d), append(at, li)
-			}
-		}
-	}
-	g.mu.Unlock()
+	drop, at, head := g.unstaged(lo, hi)
 	for i, d := range drop {
 		d.ReleaseLayers(at[i], at[i]+1)
 	}
@@ -225,6 +228,28 @@ func (g *GPU) Unstage(lo, hi int) {
 	for _, d := range g.devs {
 		d.trimFrames()
 	}
+}
+
+// unstaged forgets the stagings of blocks [lo, hi) and the projection's,
+// for a caller not holding g.mu, and returns the copies (drop, block at)
+// and the projection no route runs, to free.
+func (g *GPU) unstaged(lo, hi int) (drop []*devTier, at []int, head *devTier) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	head = g.stagedHead
+	g.stagedHead = nil
+	if head == g.head || g.headRouted(head) {
+		head = nil
+	}
+	for li := lo; li < hi; li++ {
+		if d := g.staged[li]; d != nil {
+			delete(g.staged, li)
+			if g.own[li] != d && !g.routed(li, d) {
+				drop, at = append(drop, d), append(at, li)
+			}
+		}
+	}
+	return drop, at, head
 }
 
 // TakenStaged is takenStaged for the zero session.
@@ -253,6 +278,33 @@ func (g *GPU) MoveBlock(li int, to string, p *nn.LayerPlan, w *nn.LayerWeights, 
 	return g.moveBlock(0, li, to, p, w, pos)
 }
 
+// commitStaged takes block li's staging on d for the move committing it,
+// for a caller not holding d.mu: whether d still holds the staged copy.
+func (d *devTier) commitStaged(li int) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	delete(d.stagedFor, li)
+	return d.layers[li] != nil
+}
+
+// routeMoved routes session sid's block li from src to d once its history
+// is there, for a caller not holding g.mu. The source's copy is freed once
+// the caller has moved what it is moving (RetireMoved), outside the pause.
+func (g *GPU) routeMoved(sid uint64, li int, src, d *devTier, shared, staged bool, p *nn.LayerPlan) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.routeTo(sid, li, src, d, !shared)
+	g.geo[li] = geoOf(p)
+	g.split = g.split || p.MixedGeom
+	delete(g.staged, li)
+	if staged {
+		g.tookStaged(sid)
+	}
+	if !shared {
+		g.retire = append(g.retire, retiree{src, li})
+	}
+}
+
 // moveBlock moves block li of session sid to the named device, its history
 // copied device to device; pos is the session's position. Moved false with
 // no error is the target refusing the block, which stays where it was;
@@ -264,16 +316,11 @@ func (g *GPU) moveBlock(sid uint64, li int, to string, p *nn.LayerPlan, w *nn.La
 	if err != nil {
 		return out, err
 	}
-	g.mu.Lock()
-	src, staged := g.at(sid, li), g.staged[li] == d
-	g.mu.Unlock()
+	src, staged := g.stagedAt(sid, li, d)
 	// The commit runs between the session's tokens: the staged block is the
 	// session's from here, whatever the move then does with it.
 	if staged {
-		d.mu.Lock()
-		staged = d.layers[li] != nil
-		delete(d.stagedFor, li)
-		d.mu.Unlock()
+		staged = d.commitStaged(li)
 	}
 	if !staged && w == nil {
 		return out, nn.ErrNotStaged
@@ -335,20 +382,7 @@ func (g *GPU) moveBlock(sid uint64, li int, to string, p *nn.LayerPlan, w *nn.La
 		g.noteCopies(sid)
 		return out, err
 	}
-	g.mu.Lock()
-	g.routeTo(sid, li, src, d, !shared)
-	g.geo[li] = geoOf(p)
-	g.split = g.split || p.MixedGeom
-	delete(g.staged, li)
-	if staged {
-		g.tookStaged(sid)
-	}
-	// The source's copy is freed once the caller has moved what it is
-	// moving (RetireMoved), outside the pause.
-	if !shared {
-		g.retire = append(g.retire, retiree{src, li})
-	}
-	g.mu.Unlock()
+	g.routeMoved(sid, li, src, d, shared, staged, p)
 	// Before the source's pages go: a block there reading this one's history
 	// keeps them as its copy, and a copy the target held is its own now.
 	if err := g.settleCopies(sid); err != nil {

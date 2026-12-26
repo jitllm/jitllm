@@ -651,6 +651,14 @@ func (g *devTier) fromPeers(n uint64, pool, paging bool) bool {
 	return g.fitsFor(n, pool)
 }
 
+// drainBeside drains pd with g.mu let go, and takes g.mu back however the
+// drain ends: the caller holds g.mu.
+func (g *devTier) drainBeside(pd *devTier) {
+	g.mu.Unlock()
+	defer g.mu.Lock()
+	pd.drain()
+}
+
 // fromPeer is fromPeers' page-outs on one peer p, waited for holding g.mu
 // when after is set; streamed limits its victims to its streamed blocks.
 // Callers hold g.mu.
@@ -680,9 +688,7 @@ func (g *devTier) fromPeer(p *devShared, after bool, n uint64, pool, streamed bo
 			pd.drain()
 		case let:
 			g.PeerLetGo++
-			g.mu.Unlock()
-			pd.drain()
-			g.mu.Lock()
+			g.drainBeside(pd)
 		}
 	}
 	if len(pd.tickets) != 0 || pd.inSub || pd.prologueHeld {
