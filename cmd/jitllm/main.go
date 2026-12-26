@@ -797,7 +797,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 			float64(st.SystemBudget())/(1<<30), float64(hostReserved(dev))/(1<<30))
 	}
 
-	phRead(ph, dev, m, cfr)
+	phRead(ph, m)
 	// Where a cold load went: the container's open, and the instance --
 	// its composition, the devices' placement and their uploads.
 	fmt.Fprintf(os.Stderr, "load     open %.1f s, instance %.1f s, then %.1f s to here",
@@ -900,7 +900,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		return withDeviceErr(err, dev)
 	}
 	prefill := time.Since(start)
-	phRead(ph, dev, m, cfr)
+	phRead(ph, m)
 	ph.Mark("prefill")
 	// So the profile below describes DECODE, not the prompt that preceded it.
 	st.ResetProfile()
@@ -1060,7 +1060,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		<-printing
 	}
 	decode := time.Since(start)
-	phRead(ph, dev, m, cfr)
+	phRead(ph, m)
 	ph.Mark("decode")
 	fmt.Println()
 	if sp != nil {
