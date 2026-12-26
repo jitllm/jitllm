@@ -21,18 +21,17 @@ func iconPNG(size int) ([]byte, error) {
 
 // icnsTypes() are the .icns element types for PNG images, with their pixel
 // size: the 1x and 2x pairs of the 16, 32, 128, 256 and 512 point icons.
-func icnsTypes() []struct {
-	tag  string
-	size int
-} {
-	return []struct {
-		tag  string
-		size int
-	}{
+func icnsTypes() []icnsTypesShape {
+	return []icnsTypesShape{
 		{"icp4", 16}, {"ic11", 32}, {"icp5", 32}, {"ic12", 64},
 		{"ic07", 128}, {"ic13", 256}, {"ic08", 256}, {"ic14", 512},
 		{"ic09", 512}, {"ic10", 1024},
 	}
+}
+
+type icnsTypesShape struct {
+	tag  string
+	size int
 }
 
 // ico is the Windows icon file the installer shows: ICONDIR, one ICONDIRENTRY
@@ -50,14 +49,16 @@ func ico() ([]byte, error) {
 		}
 		dim := uint8(s) // 256 is written as 0
 		head.Write([]byte{dim, dim, 0, 0})
-		binary.Write(&head, binary.LittleEndian, struct {
-			Planes, BitCount uint16
-			Bytes, Offset    uint32
-		}{1, 32, uint32(len(p)), uint32(off + body.Len())})
+		binary.Write(&head, binary.LittleEndian, icoRow{1, 32, uint32(len(p)), uint32(off + body.Len())})
 		body.Write(p)
 	}
 	head.Write(body.Bytes())
 	return head.Bytes(), nil
+}
+
+type icoRow struct {
+	Planes, BitCount uint16
+	Bytes, Offset    uint32
 }
 
 // icns is the macOS icon file: "icns", the file's length, then one element
