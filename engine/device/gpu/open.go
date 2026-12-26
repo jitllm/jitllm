@@ -1203,52 +1203,18 @@ func budgetFrom(backendName string, free, total, ask uint64, src string, floor, 
 // give it its own.
 const maxHeadroom = 1 << 30
 
-// measuredHeadroom is what a CUDA card's default budget leaves the driver.
-//
-// What was measured: the card's growth beyond what the tier charged (VRAM's
-// Grown, the driver's module memory for the kernels a run compiled) on a V100,
-// with the CUDA driver of the box it was taken on, over a mixture of 40 blocks
-// (354 kernels at depth 0, 733 at depth 8192: 15 and 66-72 MiB; 64.0 MiB at a
-// context of 4096, 69.8 with a second instance of another context beside the
-// first), a 30B-class mixture (102 MiB at depth 8192) and three smaller ones
-// (10 to 32). And a budget 31 MiB under the card's free memory ran the 40-block
-// mixture's 8192-token prompt and its decode in full without a decline, which
-// bounds the peak under 165 MiB.
-//
-// What would invalidate it: growth follows the kernels compiled, so a model of
-// more distinct block forms, a longer context (more key bounds a form is
-// compiled at), more instances of distinct placements, or a driver that holds
-// code differently moves it, and the figure here is only as good as the
-// largest of those measured. TestHeadroomCoversTheCardsGrowth holds a model
-// to it (JITLLM_HEADROOM_MODEL names a real one, JITLLM_HEADROOM_CTX the
-// length), and a run that outgrows its headroom says so (VRAM.Over, printed
-// by jitllm run) instead of failing in an allocation somewhere else.
+// measuredHeadroom is what a CUDA card's default budget leaves the driver: its
+// module memory for the kernels a run compiles, which grows with the distinct
+// block forms, the context and the instances. TestHeadroomCoversTheCardsGrowth
+// holds a model to it (JITLLM_HEADROOM_MODEL, JITLLM_HEADROOM_CTX), and a run
+// that outgrows it says so (VRAM.Over).
 const measuredHeadroom = 256 << 20
 
 // measuredSPIRVHeadroom is what a Vulkan card's default budget leaves its
-// driver. It is minHeadroom, the least the rule gives any backend, because
-// what was measured is far below it.
-//
-// What was measured, as measuredHeadroom was (VRAM's Grown, read by jitllm
-// run): on a V100-SXM2-16GB (sm_70), Phi-3.5-mini Q4_K_M at a context of 4096
-// and of 16384 grew 4 MiB each and a hybrid mixture at 2048 grew 1 MiB; on an
-// RTX 4070 (sm_89), Llama-3.2-3B Q4_K_M grew 8 MiB at 4096 and 34 MiB at 8192,
-// Qwen3-1.7B 31 MiB at 8192, and a 4x0.6B mixture 0 at 4096. The largest over
-// two architectures and five models is 34 MiB, against the 1 GiB this backend
-// held back.
-//
-// What would invalidate it: the same as measuredHeadroom -- a model of more
-// distinct block forms, a longer context, more instances, or a driver that
-// holds pipelines differently. The figure is the rule's floor rather than the
-// measurement, so it keeps 7x of margin over the largest growth read here, and
-// a run that outgrows it says so (VRAM.Over).
-//
-// Why it is not left at 1 GiB: on a 16 GiB card the 768 MiB difference is
-// eight pages of every layer of a 32-block model, and a 32670-token prompt
-// whose history passed the budget sent its oldest pages to host memory and
-// streamed them back every call -- with the card holding free memory the
-// budget's guess said it did not have. The headroom is a reserve against the
-// driver, so what is reserved has to be what the driver takes.
+// driver: minHeadroom, the rule's floor, since the growth read on Vulkan cards
+// is far below it. Leaving the 1 GiB the backend held back sent a long
+// prompt's oldest history pages to the host on a 16 GiB card. A run that
+// outgrows it says so (VRAM.Over).
 const measuredSPIRVHeadroom = minHeadroom
 
 // minHeadroom is the least headroom the rule leaves any backend.

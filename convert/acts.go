@@ -209,7 +209,7 @@ func stateStoredActs(f *jlm.File, jc *jlm.Config) (bool, error) {
 			"of them, and v31 records no architecture to state them by: convert the model again")
 	}
 	// What a revision states it states from the architecture, which a v31
-	// container records none of: the v30 migration stated it (LegacyStated).
+	// container records none of.
 	if !rev {
 		return false, fmt.Errorf("a container below revision %d states what only its architecture said, "+
 			"and v31 records no architecture: convert the model again", jlm.SourceRevision)
@@ -237,8 +237,7 @@ func stateStoredActs(f *jlm.File, jc *jlm.Config) (bool, error) {
 		return true, nil
 	}
 	// A container that states no activations, or no router, predates the
-	// statements, and the migration refuses one whose architecture's
-	// statement names them (LegacyStated): the library states it nothing.
+	// statements: the library states it nothing.
 	c.Stated = &Statement{}
 	xielu := make([]bool, n)
 	for li := range xielu {

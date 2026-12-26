@@ -8,34 +8,14 @@ import (
 	"github.com/jitllm/jitllm/nn"
 )
 
-// A non-causal run's set is sized to the call it runs, not to the largest
-// call the model states.
-//
-// A non-causal set (geoNonCausal) runs one call per submission -- a picture's
-// patches, a clip's frames, a motion's -- and every kernel it builds bakes its
-// row count, so the set is built for a number of rows, runRowCap, which capped
-// hands every block plan in the run as its MaxSeq: the scratch, the score rows,
-// the shared k/v pair (transientkv.go) and the batched twins all follow it. A
-// run's own MaxSeq is the largest input it takes, which a dynamic-resolution
-// run puts far past any call a session makes -- 65536 patches on HunyuanOCR. The set used to be built for that at
-// placement: 5,669,846,908 bytes of scratch on HunyuanOCR, allocated before
-// the budget (2.3 GB on an integrated GPU, host RAM there) was asked, and every
-// call ran all 65536 rows for a picture of a thousand.
-//
-// Placement builds the set for setStartRows rows, or the tower's MaxSeq when that
-// is smaller (a fixed-grid tower's picture). ReserveRows -- before a
-// picture's blocks run, outside any submission, as ReserveKV is for a
-// history -- moves it to the picture's rows rounded up to an eighth of the
-// power of two above them (setRowsFor): up when the picture has more rows than the set, after asking the
-// budget for the build's bytes, extrapolated from the set it replaces; down
-// when setShrinkCalls calls in a row have needed half the set or less, so a
-// large picture once does not make every later one run its rows, and calls
-// whose sizes alternate (an encoder's questions, short and long) do not
-// rebuild the set -- and compile its kernels -- at every call. A picture the budget cannot hold is
-// refused with nothing allocated, and the instance takes tower blocks to the CPU until
-// it fits (engine.Instance.reserveRows): the picture encodes on the host,
-// never out of memory. The last tower block to leave takes the set with it
-// (dropIdleTower), and so does a first block the budget refused.
+// A non-causal run's set (geoNonCausal) is sized to the call it runs, not to
+// the largest the model states: every kernel bakes its row count, and a
+// dynamic-resolution tower's largest call is far past any a session makes.
+// Placement builds it for setStartRows rows; ReserveRows, before a picture's
+// blocks run and outside any submission, grows it after asking the budget, or
+// shrinks it after setShrinkCalls small calls in a row. A picture the budget
+// cannot hold is refused with nothing allocated, and its tower blocks take to
+// the CPU until it fits (engine.Instance.reserveRows).
 
 // setStartRows is the rows a tower's set is built for at placement, before a
 // picture's size is known, and the narrowest width widthFor doubles from. It
