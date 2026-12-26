@@ -26,10 +26,7 @@ func (e *Engine) serveMetrics(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(&b, "jitllm_models_loaded %d\n", len(models))
 	// Preemption (preempt.go) counts across the engine.
 	parks, resumes, out, in := e.PreemptCounts()
-	for _, m := range []struct {
-		name, help string
-		v          int64
-	}{
+	for _, m := range []serveMetricsRow{
 		{"jitllm_preempt_parks_total", "Sessions parked to fit a model's KV budget.", parks},
 		{"jitllm_preempt_resumes_total", "Parked sessions resumed.", resumes},
 		{"jitllm_preempt_pages_out_total", "KV pages a park sent to a store.", out},
@@ -99,10 +96,7 @@ func (e *Engine) serveMetrics(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprintf(&b, "%s{model=%s} %g\n", m.name, quote(lm.id), m.val(lm))
 		}
 	}
-	for _, s := range []struct {
-		name, help string
-		nanos      func(lm *LoadedModel) int64
-	}{
+	for _, s := range []serveMetricsRow2{
 		{"jitllm_prefill_seconds", "Each generate's prefill: its time to first token, queueing aside.",
 			func(lm *LoadedModel) int64 { return lm.prefillNanos.Load() }},
 		{"jitllm_decode_seconds", "Each generate's decode.",
@@ -119,6 +113,16 @@ func (e *Engine) serveMetrics(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(&b, "jitllm_session_kv_bytes{model=%s,session=%s} %d\n", quote(s.modelID), quote(s.id), s.snapKV.Load())
 	}
 	io.WriteString(w, b.String())
+}
+
+type serveMetricsRow2 struct {
+	name, help string
+	nanos      func(lm *LoadedModel) int64
+}
+
+type serveMetricsRow struct {
+	name, help string
+	v          int64
 }
 
 // family writes a metric family's HELP and TYPE lines.

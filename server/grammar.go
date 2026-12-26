@@ -182,14 +182,7 @@ func oaResponseFormat(raw json.RawMessage) (string, error) {
 	if len(raw) == 0 || string(raw) == "null" {
 		return "", nil
 	}
-	var rf struct {
-		Type       string `json:"type"`
-		JSONSchema *struct {
-			Name   string          `json:"name"`
-			Schema json.RawMessage `json:"schema"`
-			Strict *bool           `json:"strict"`
-		} `json:"json_schema"`
-	}
+	var rf oaResponseFormatRf
 	if err := json.Unmarshal(raw, &rf); err != nil {
 		return "", fmt.Errorf("%w: response_format: %v", ErrInvalid, err)
 	}
@@ -214,6 +207,17 @@ func oaResponseFormat(raw json.RawMessage) (string, error) {
 		return src, nil
 	}
 	return "", fmt.Errorf("%w: response_format type %q: text, json_object or json_schema", ErrInvalid, rf.Type)
+}
+
+type oaResponseFormatRf struct {
+	Type       string                      `json:"type"`
+	JSONSchema *oaResponseFormatJSONSchema `json:"json_schema"`
+}
+
+type oaResponseFormatJSONSchema struct {
+	Name   string          `json:"name"`
+	Schema json.RawMessage `json:"schema"`
+	Strict *bool           `json:"strict"`
 }
 
 // strictSchema refuses what OpenAI's strict mode refuses of a schema, so the

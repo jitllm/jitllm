@@ -128,15 +128,7 @@ func pbToolChoiceJSON(c *v1.ToolChoice) (json.RawMessage, *bool) {
 // pbResponseFormatJSON is a request's response_format as the OpenAI route
 // reads it; nil for none.
 func pbResponseFormatJSON(r *v1.ResponseFormat) (json.RawMessage, error) {
-	type schema struct {
-		Name   string          `json:"name,omitempty"`
-		Schema json.RawMessage `json:"schema,omitempty"`
-		Strict *bool           `json:"strict,omitempty"`
-	}
-	rf := struct {
-		Type       string  `json:"type"`
-		JSONSchema *schema `json:"json_schema,omitempty"`
-	}{}
+	rf := pbResponseFormatJSONRow{}
 	switch r.GetType() {
 	case v1.ResponseFormat_TYPE_TEXT:
 		rf.Type = "text"
@@ -144,7 +136,7 @@ func pbResponseFormatJSON(r *v1.ResponseFormat) (json.RawMessage, error) {
 		rf.Type = "json_object"
 	case v1.ResponseFormat_TYPE_JSON_SCHEMA:
 		rf.Type = "json_schema"
-		rf.JSONSchema = &schema{Name: r.GetName(), Strict: r.Strict}
+		rf.JSONSchema = &responseFormatSchema{Name: r.GetName(), Strict: r.Strict}
 		if s := r.GetJsonSchema(); s != "" {
 			if !json.Valid([]byte(s)) {
 				return nil, errors.New("response_format: json_schema is not JSON")
@@ -155,6 +147,11 @@ func pbResponseFormatJSON(r *v1.ResponseFormat) (json.RawMessage, error) {
 		return nil, nil
 	}
 	return json.Marshal(rf)
+}
+
+type pbResponseFormatJSONRow struct {
+	Type       string                `json:"type"`
+	JSONSchema *responseFormatSchema `json:"json_schema,omitempty"`
 }
 
 // generateOptionsWith turns the wire request into the engine's one request
@@ -477,4 +474,10 @@ func pbLogprob(id int32, l *TokenLogprob) *v1.TokenLogprob {
 		out.Top = append(out.Top, &v1.TopLogprob{TokenId: a.ID, Token: a.Text, Logprob: a.Logprob})
 	}
 	return out
+}
+
+type responseFormatSchema struct {
+	Name   string          `json:"name,omitempty"`
+	Schema json.RawMessage `json:"schema,omitempty"`
+	Strict *bool           `json:"strict,omitempty"`
 }

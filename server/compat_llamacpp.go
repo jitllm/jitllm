@@ -472,10 +472,7 @@ func (c *compat) llamaApplyTemplate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	var msgs []struct {
-		Role    string          `json:"role"`
-		Content json.RawMessage `json:"content"`
-	}
+	var msgs []llamaApplyTemplateMsgs
 	if raw, has := body["messages"]; !has || json.Unmarshal(raw, &msgs) != nil || len(msgs) == 0 {
 		llFail(w, http.StatusBadRequest, "messages (an array of {role, content}) is required", "invalid_request_error")
 		return
@@ -511,6 +508,11 @@ func (c *compat) llamaApplyTemplate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"prompt": prompt})
+}
+
+type llamaApplyTemplateMsgs struct {
+	Role    string          `json:"role"`
+	Content json.RawMessage `json:"content"`
 }
 
 // ---- /embedding
@@ -743,10 +745,7 @@ func llamaPrompt(lb LlamaBackend, modelID string, raw json.RawMessage, pics *pic
 	}
 	var parts []json.RawMessage
 	if json.Unmarshal(raw, &parts) != nil {
-		var obj struct {
-			PromptString string   `json:"prompt_string"`
-			Multimodal   []string `json:"multimodal_data"`
-		}
+		var obj llamaPromptObj
 		if json.Unmarshal(raw, &obj) != nil || obj.PromptString == "" {
 			return llamaInput{}, fmt.Errorf("%w: prompt must be a string, token ids, strings and ids mixed, or {\"prompt_string\": ..., \"multimodal_data\": [...]}", ErrInvalid)
 		}
@@ -782,6 +781,11 @@ func llamaPrompt(lb LlamaBackend, modelID string, raw json.RawMessage, pics *pic
 		return llamaInput{}, fmt.Errorf("%w: prompt is empty", ErrInvalid)
 	}
 	return llamaInput{ids: ids, text: text}, nil
+}
+
+type llamaPromptObj struct {
+	PromptString string   `json:"prompt_string"`
+	Multimodal   []string `json:"multimodal_data"`
 }
 
 // llamaPictures is a prompt of text whose llamaMarker each stand for one of
@@ -1251,10 +1255,7 @@ func llamaInfillIDs(lb LlamaBackend, info LlamaModelInfo, body map[string]json.R
 		return nil, "", fmt.Errorf("%w: model %q has no fill-in-the-middle tokens, so /infill cannot run", ErrInvalid, info.Name)
 	}
 	var pre, suf, prompt string
-	var extra []struct {
-		Filename string `json:"filename"`
-		Text     string `json:"text"`
-	}
+	var extra []llamaInfillIDsExtra
 	for name, dst := range map[string]*string{"input_prefix": &pre, "input_suffix": &suf, "prompt": &prompt} {
 		if err := decodeField(body, name, dst); err != nil {
 			return nil, "", err
@@ -1318,6 +1319,11 @@ func llamaInfillIDs(lb LlamaBackend, info LlamaModelInfo, body map[string]json.R
 	}
 	text.WriteString(pre + suf + prompt)
 	return ids, text.String(), nil
+}
+
+type llamaInfillIDsExtra struct {
+	Filename string `json:"filename"`
+	Text     string `json:"text"`
 }
 
 // llamaRun is one /completion or /infill response being built: a result for

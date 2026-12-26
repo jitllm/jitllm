@@ -11,8 +11,8 @@ import (
 
 // fimNames are the spellings of each fill-in-the-middle token the vocabularies
 // here carry.
-func fimNames() struct{ pre, suf, mid, repo, sep []string } {
-	return struct{ pre, suf, mid, repo, sep []string }{
+func fimNames() fimNamesShape {
+	return fimNamesShape{
 		pre:  []string{"<|fim_prefix|>", "<fim-prefix>", "<fim_prefix>", "<PRE>", "▁<PRE>", "<｜fim▁begin｜>"},
 		suf:  []string{"<|fim_suffix|>", "<fim-suffix>", "<fim_suffix>", "<SUF>", "▁<SUF>", "<｜fim▁hole｜>"},
 		mid:  []string{"<|fim_middle|>", "<fim-middle>", "<fim_middle>", "<MID>", "▁<MID>", "<｜fim▁end｜>"},
@@ -20,6 +20,8 @@ func fimNames() struct{ pre, suf, mid, repo, sep []string } {
 		sep:  []string{"<|file_sep|>", "<fim-sep>", "<SEP>"},
 	}
 }
+
+type fimNamesShape struct{ pre, suf, mid, repo, sep []string }
 
 func vocabID(v *tok.Vocab, names []string) int32 {
 	for _, n := range names {
