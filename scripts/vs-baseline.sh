@@ -134,12 +134,13 @@ quiet() {
 }
 
 # sample prints "<prefill tok/s> <decode tok/s> <busy%> <sm clock,temp>", or
-# nothing when the arm gave no rate twice.
+# nothing when the arm gave no rate twice. It fails, which stops the row, when
+# the card stayed busy.
 sample() {
   local arm="$1" b rates seq try
   for try in 1 2; do
     seq=$(date +%s%N)
-    b=$(quiet)
+    b=$(quiet) || return 75
     rates=$("${arm}_arm" "$LOGDIR/$seq-$arm.log") || true
     if [ -n "$rates" ]; then
       echo "$rates $b $(gpu_clock)"
