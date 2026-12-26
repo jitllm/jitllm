@@ -272,6 +272,12 @@ type Config struct {
 	// NoScratchReserve builds the batched scratch at the first prompt, as the
 	// device did before the reservation: the other arm of its gates.
 	NoScratchReserve bool
+	// PromptBesideStepLogits reserves a prompt width only beside a ragged
+	// step's per-row logits where the caller states a step (StepRows), as
+	// the device did before a prompt kept a width they do not fit beside
+	// (reserveScratch): the violation arm of the gate that it keeps one, and
+	// the other arm of its measurement.
+	PromptBesideStepLogits bool
 	// StreamExperts places a mixture's blocks without their routed bank: gate,
 	// up and down hold NExpertUsed sheets each and are refilled every token
 	// from the host, out of the selection the router produced. See streamBank.
