@@ -195,10 +195,7 @@ func tokenizerBlob(repo string) (string, error) {
 	if resp.StatusCode != 200 {
 		return "", fmt.Errorf("http %d listing the tree", resp.StatusCode)
 	}
-	var tree []struct {
-		Path string `json:"path"`
-		OID  string `json:"oid"`
-	}
+	var tree []tokenizerBlobTree
 	if err := json.NewDecoder(resp.Body).Decode(&tree); err != nil {
 		return "", err
 	}
@@ -208,6 +205,11 @@ func tokenizerBlob(repo string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("no tokenizer.json in the tree")
+}
+
+type tokenizerBlobTree struct {
+	Path string `json:"path"`
+	OID  string `json:"oid"`
 }
 
 // doWithBackoff retries a rate-limited or transiently failed fetch.

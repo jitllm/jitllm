@@ -81,9 +81,7 @@ func resolveHead() (string, error) {
 	if resp.StatusCode != 200 {
 		return "", fmt.Errorf("http %d resolving llama.cpp master", resp.StatusCode)
 	}
-	var out struct {
-		SHA string `json:"sha"`
-	}
+	var out resolveHeadOut
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
 		return "", err
 	}
@@ -91,6 +89,10 @@ func resolveHead() (string, error) {
 		return "", fmt.Errorf("bad sha %q", out.SHA)
 	}
 	return out.SHA, nil
+}
+
+type resolveHeadOut struct {
+	SHA string `json:"sha"`
 }
 
 // hfRepos maps pre name -> HF repos, from llama.cpp's update script. A name
