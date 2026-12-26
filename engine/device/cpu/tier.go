@@ -166,10 +166,7 @@ func (f Features) ISA() ISA {
 // the silicon holds.
 func (f Features) Unused() []string {
 	var out []string
-	for _, x := range [...]struct {
-		on   bool
-		name string
-	}{
+	for _, x := range [...]unusedRow{
 		{f.AVX512F, "avx512f"},
 		{f.AVX512DQ, "avx512dq"},
 		{f.AVX512BW, "avx512bw"},
@@ -184,6 +181,11 @@ func (f Features) Unused() []string {
 		out = append(out, "no os state")
 	}
 	return out
+}
+
+type unusedRow struct {
+	on   bool
+	name string
 }
 
 // missingNames names what need requires and f lacks, spelling out the case a
