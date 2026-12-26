@@ -335,6 +335,7 @@ func followFreedCard(t *testing.T, spec string, watched bool) {
 	// Enough tokens on the CPU that the first promotion has a rate to be
 	// measured against.
 	waitGens(trialTokens/len(ref) + 2)
+	t.Logf("before the release: placement epoch %d, steady %+v of %d tokens decoded", lm.placed.Load(), markOf(lm), lm.tokensGenerated.Load())
 
 	var base eagerLedger
 	for cycle := 0; cycle < 2; cycle++ {
@@ -373,7 +374,11 @@ func followFreedCard(t *testing.T, spec string, watched bool) {
 			measured := up.trials[lm] != nil
 			up.mu.Unlock()
 			if !measured {
-				t.Fatalf("cycle 0: the promotion is not being measured; %d judged: the gate needs a trial", up.Judged.Load())
+				up.mu.Lock()
+				w := up.marks[lm]
+				up.mu.Unlock()
+				t.Fatalf("cycle 0: the promotion is not being measured; %d judged: the gate needs a trial; the rate window %+v, placement epoch %d, steady %+v of %d tokens decoded",
+					up.Judged.Load(), w, lm.placed.Load(), markOf(lm), lm.tokensGenerated.Load())
 			}
 			for end := time.Now().Add(90 * time.Second); up.Judged.Load() == 0; {
 				if time.Now().After(end) {
