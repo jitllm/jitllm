@@ -72,7 +72,7 @@ func projectorFrom(t *testing.T, s *Instance, from, to int, rows []float32, gw, 
 	if to == 0 {
 		to = len(full.Ops)
 	}
-	g, out, err := headSlice(full, from, to, n)
+	g, out, err := headSlice(full, from, to)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,13 +165,13 @@ func TestProjectorMatchesTransformers(t *testing.T) {
 }
 
 // headSlice is ops [from, to) of a bound head as a graph of its own, over one
-// input of rows rows -- the value the first of them reads -- and the value the
+// input -- the value the first of them reads -- and the value the
 // last of them writes.
 //
 // A slice is not a cut: graph.Cut splits a graph for two DEVICES, by what each
 // side reads, and a gate running the projector alone wants the ops themselves,
 // in their order, with whatever they read from before them handed in.
-func headSlice(g *graph.Graph, from, to, rows int) (*graph.Graph, graph.ValueID, error) {
+func headSlice(g *graph.Graph, from, to int) (*graph.Graph, graph.ValueID, error) {
 	if from < 0 || to > len(g.Ops) || from >= to {
 		return nil, 0, fmt.Errorf("ops [%d, %d) of a head of %d", from, to, len(g.Ops))
 	}
@@ -215,7 +215,9 @@ func headSlice(g *graph.Graph, from, to, rows int) (*graph.Graph, graph.ValueID,
 	if in == 0 {
 		in = g.In[0]
 	}
-	out.Values[in].Rows = rows
+	// Its rows are as the head states them: live where the head's input is
+	// (the call's), so a row-wise op after it agrees with it; the form is
+	// made over the call's rows.
 	out.In = []graph.ValueID{in}
 	last := out.Ops[len(out.Ops)-1].Out[0]
 	out.Out = []graph.ValueID{last}
