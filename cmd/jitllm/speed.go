@@ -46,6 +46,8 @@ func speedCmd(procStart time.Time, args []string) error {
 		"first prompt's first token) and warm (a fresh session tokenizing a -p token prompt, prefilling it and "+
 		"sampling, -r times)")
 	textFile := fs.String("text", "", "-ttft's prompt from this file (all of it; -p only sizes the default prose)")
+	image := fs.String("image", "", "-ttft's request carries this picture beside its prompt, through the chat template: "+
+		"each request reads and decodes the file, encodes the picture and prefills the prompt around it")
 	sessions := fs.Int("sessions", 0, "decode N sessions -n tokens, one after another and together "+
 		"(model.Step), interleaved over -r rounds")
 	depth := fs.Int("depth", 0, "prefill this many tokens into the decoding session first, so decode is timed at that context length")
@@ -72,6 +74,9 @@ func speedCmd(procStart time.Time, args []string) error {
 	}
 	if fs.NArg() != 1 {
 		return fmt.Errorf("usage: jitllm speed [-devices SPEC] [-p N] [-n N] [-r N] [-vram B] <model.jlm>")
+	}
+	if *image != "" && !*ttft {
+		return fmt.Errorf("speed: -image times a request's first token, so it needs -ttft")
 	}
 	if *memProf != "" {
 		runtime.MemProfileRate = 1
@@ -472,7 +477,7 @@ func speedCmd(procStart time.Time, args []string) error {
 		return pp, tg, nil
 	}
 	if *ttft {
-		return ttftRun(m, attach, *p, *n, *textFile, *reps, procStart, t00, tOpen, tDev, func() *backend.Counters { return ctr }, func() nn.LayerDevice { return d })
+		return ttftRun(m, attach, *p, *n, *textFile, *image, *reps, procStart, t00, tOpen, tDev, func() *backend.Counters { return ctr }, func() nn.LayerDevice { return d })
 	}
 	if *sessions > 0 {
 		return sessionsRun(attach, prompt, *sessions, *n, *reps, ctr)
@@ -768,11 +773,12 @@ func ttftText(m *model.Model, p int) string {
 	return t
 }
 
-// ttftRun is speed -ttft: a request is text in and one token out. The first is
-// the process's -- the container opened, the blocks placed and uploaded, the
-// kernels compiled -- and each after it is a fresh session on the loaded
-// model: tokenize, take pages, prefill, sample.
-func ttftRun(m *model.Model, attach func(int) (*engine.Instance, error), p, decode int, textFile string, reps int, procStart, t00 time.Time,
+// ttftRun is speed -ttft: a request is text in, a picture beside it when
+// image names one, and one token out. The first is the process's -- the
+// container opened, the blocks placed and uploaded, the kernels compiled --
+// and each after it is a fresh session on the loaded model: tokenize (and
+// read, decode and encode the picture), take pages, prefill, sample.
+func ttftRun(m *model.Model, attach func(int) (*engine.Instance, error), p, decode int, textFile, image string, reps int, procStart, t00 time.Time,
 	tOpen, tDev time.Duration, counters func() *backend.Counters, card func() nn.LayerDevice) error {
 	text := ttftText(m, p)
 	if textFile != "" {
@@ -785,10 +791,29 @@ func ttftRun(m *model.Model, attach func(int) (*engine.Instance, error), p, deco
 	var tAttach time.Duration
 	var compiled int64
 	decoded := false
+	pictureRows := 0
 	first := func() (time.Duration, int, error) {
 		t0 := time.Now()
-		ids := m.Vocab.Encode(text, true)
-		st, err := attach(len(ids) + 1 + decode)
+		var ids []int32
+		var spans []model.Span
+		rows := 0
+		if image != "" {
+			sp, err := mediaSpans(m, mediaSpec{image: image}, text, nil)
+			if err != nil {
+				return 0, 0, err
+			}
+			spans, rows = sp, model.SpanPositions(sp, m.Cfg.NEmbd)
+			pictureRows = 0
+			for _, s := range sp {
+				if s.Input != nil || s.Embd != nil {
+					pictureRows += s.N(m.Cfg.NEmbd)
+				}
+			}
+		} else {
+			ids = m.Vocab.Encode(text, true)
+			rows = len(ids)
+		}
+		st, err := attach(rows + 1 + decode)
 		if err != nil {
 			return 0, 0, err
 		}
@@ -798,7 +823,12 @@ func ttftRun(m *model.Model, attach func(int) (*engine.Instance, error), p, deco
 		// Ready: the blocks are placed, every kernel compiled and the tuners
 		// done. What follows, to the first token, must do none of either.
 		c0 := counters().Compiles()
-		lg, err := st.Prefill(ids)
+		var lg []float32
+		if spans != nil {
+			lg, err = st.PrefillMixed(spans...)
+		} else {
+			lg, err = st.Prefill(ids)
+		}
 		if err != nil {
 			return 0, 0, err
 		}
@@ -812,7 +842,7 @@ func ttftRun(m *model.Model, attach func(int) (*engine.Instance, error), p, deco
 				return 0, 0, err
 			}
 		}
-		return time.Since(t0), len(ids), nil
+		return time.Since(t0), rows, nil
 	}
 	el, _, err := first()
 	if err != nil {
@@ -849,6 +879,9 @@ func ttftRun(m *model.Model, attach func(int) (*engine.Instance, error), p, deco
 	fmt.Printf("ttft %d tok   cold %.1f ms (open to the first prompt's token)   warm %s ms (median %.2f, a fresh session)\n",
 		ntok, float64(cold.Microseconds())/1e3, rates(warm), warm[len(warm)/2])
 	fmt.Printf("ttft warm file reads %s MiB a request\n", rates(read))
+	if image != "" {
+		fmt.Printf("ttft picture %s: %d of the %d positions are its rows\n", image, pictureRows, ntok)
+	}
 	return nil
 }
 
