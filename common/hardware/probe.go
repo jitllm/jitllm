@@ -171,9 +171,7 @@ func Probe() (r Report) {
 func describe(d backend.Device) GPU {
 	g := GPU{API: d.API(), Name: d.Name(), Slots: d.Slots(), ImportAlign: backend.ImportAlign(d)}
 
-	m, ok := d.(interface {
-		Mem() (free, total uint64, err error)
-	})
+	m, ok := d.(memer)
 	if !ok {
 		g.MemNote = "not reported by this backend"
 	} else if free, total, err := m.Mem(); err != nil {
@@ -186,6 +184,10 @@ func describe(d backend.Device) GPU {
 		g.Unified = u.UnifiedMemory()
 	}
 	return g
+}
+
+type memer interface {
+	Mem() (free, total uint64, err error)
 }
 
 // Machine is the shell's view of this report.
