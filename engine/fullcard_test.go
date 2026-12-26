@@ -17,9 +17,11 @@ import (
 // prefix cache (PrefillCached, its pages named and shared), each token after
 // it stepped alone (Forward), through StepRuns or through StepJoint. The card
 // is squeezed before the prompt: every block placed with room, then the budget
-// lowered to what the card holds once its pools give their free pages back, as
-// memory another program takes after the load. Nothing pages out for it. The answer is the CPU's token for token, past
-// a near tie (RULE 11c), and every arm asserts the path that made the room.
+// lowered to what the card holds once its pools give their free pages back and
+// its rows' walks their room (Stats.OptionalBytes), which goes before any block
+// moves, as memory another program takes after the load. Nothing pages out for
+// it. The answer is the CPU's token for token, past a near tie (RULE 11c), and
+// every arm asserts the path that made the room.
 //
 // squeezed: a short prompt. The pages placement left for a first prompt chunk
 // are the pools' floor and stay: the prompt and the copy of its last page,
@@ -75,23 +77,23 @@ func TestAFullCardStillAnswers(t *testing.T) {
 				}
 				var before gpu.Stats
 				room := 0
-				// Lowered to a byte under what the card holds and the slack a
-				// buffer rounds into, the pools give back their free pages;
-				// lowered again to what it then holds, nothing pages out and
-				// nothing grows.
+				// Lowered to a byte under what the card holds, less its rows'
+				// walks, and the slack a buffer rounds into, the walks and the
+				// pools' free pages go; lowered again to what it then holds,
+				// nothing pages out and nothing grows.
 				squeeze := func() {
 					st := g.Stats()
-					if _, err := g.SetBudget(st.BudgetUsed + st.Slack - 1); err != nil {
+					if _, err := g.SetBudget(st.BudgetUsed - st.OptionalBytes + st.Slack - 1); err != nil {
 						t.Fatal(err)
 					}
 					shrunk := g.Stats()
-					if _, err := g.SetBudget(shrunk.BudgetUsed + shrunk.Slack); err != nil {
+					if _, err := g.SetBudget(shrunk.BudgetUsed - shrunk.OptionalBytes + shrunk.Slack); err != nil {
 						t.Fatal(err)
 					}
 					before = g.Stats()
 					room, _ = g.KVRoom()
-					t.Logf("%d of %d blocks on the card, %d page-out(s), room for %d positions once the budget went from %d to %d bytes",
-						in.devCount(), m.Cfg.NLayer, before.PageOuts-st.PageOuts, room, st.BudgetUsed, shrunk.BudgetUsed+shrunk.Slack)
+					t.Logf("%d of %d blocks on the card, %d page-out(s), room for %d positions once the budget went from %d bytes (%d the rows' walks) to %d",
+						in.devCount(), m.Cfg.NLayer, before.PageOuts-st.PageOuts, room, st.BudgetUsed, st.OptionalBytes, shrunk.BudgetUsed-shrunk.OptionalBytes+shrunk.Slack)
 				}
 				prompt, want, margins := short, wantShort, marginShort
 				if arm == "taken" {
@@ -103,6 +105,8 @@ func TestAFullCardStillAnswers(t *testing.T) {
 				switch {
 				case before.PageOuts != 0:
 					t.Fatalf("the squeeze paged %d block(s) out: the arm is not the card it states", before.PageOuts)
+				case before.OptionalBytes != 0:
+					t.Fatalf("the squeeze left the rows' walks %d bytes, room the card gives before a block moves", before.OptionalBytes)
 				case arm == "squeezed" && room < nn.MaxDevicePrefillChunk:
 					t.Fatalf("the squeezed card kept room for %d positions, under a prompt chunk's %d", room, nn.MaxDevicePrefillChunk)
 				case arm == "taken" && in.Relocations()+in.Spills() == 0 && after.PageOuts == before.PageOuts && after.KVEvictions == before.KVEvictions:
@@ -153,11 +157,11 @@ func TestAFullCardSeatsASession(t *testing.T) {
 			var before gpu.Stats
 			squeeze := func() {
 				st := g.Stats()
-				if _, err := g.SetBudget(st.BudgetUsed + st.Slack - 1); err != nil {
+				if _, err := g.SetBudget(st.BudgetUsed - st.OptionalBytes + st.Slack - 1); err != nil {
 					t.Fatal(err)
 				}
 				shrunk := g.Stats()
-				if _, err := g.SetBudget(shrunk.BudgetUsed + shrunk.Slack); err != nil {
+				if _, err := g.SetBudget(shrunk.BudgetUsed - shrunk.OptionalBytes + shrunk.Slack); err != nil {
 					t.Fatal(err)
 				}
 				before = g.Stats()
@@ -167,6 +171,8 @@ func TestAFullCardSeatsASession(t *testing.T) {
 			switch {
 			case before.PageOuts != 0:
 				t.Fatalf("the squeeze paged %d block(s) out: the arm is not the card it states", before.PageOuts)
+			case before.OptionalBytes != 0:
+				t.Fatalf("the squeeze left the rows' walks %d bytes, room the card gives before a block moves", before.OptionalBytes)
 			case in.Relocations()+in.Spills() == 0:
 				t.Fatal("the session was seated without a block moving off the card: the squeeze left it room")
 			}
