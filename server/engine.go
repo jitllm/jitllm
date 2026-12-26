@@ -345,12 +345,14 @@ type Engine struct {
 	total     uint64
 	hostAvail func() uint64
 	// The memory watch (memwatch.go): mem is it once the first load started
-	// it, memNotes jitllm's own events for it, and memMu what keeps a
-	// policy's moves and an unload apart. memReader, set by a test,
-	// replaces the reading of the cards and the host.
+	// it, memNotes jitllm's own events for it, memLoaded that a load ended
+	// since its last reading, and memMu what keeps a policy's moves and an
+	// unload apart. memReader, set by a test, replaces the reading of the
+	// cards and the host.
 	memOnce   sync.Once
 	mem       atomic.Pointer[memWatch]
 	memNotes  chan struct{}
+	memLoaded atomic.Bool
 	memMu     sync.Mutex
 	memReader func() MemoryChange
 	order     []string
@@ -530,8 +532,12 @@ type LoadedModel struct {
 	// (historyRoom), until this one generates with that one not generating.
 	gaveWay atomic.Pointer[LoadedModel]
 	// noDevice is why a load that let the server choose its devices opened
-	// none, every block running on the CPU device; empty when it opened one.
+	// none, every block running on the CPU device; empty when it opened one
+	// or one was opened since. noRoom says it found a card with no room for
+	// a context (gpu.ErrNoRoom), which the memory policy opens again once
+	// the card has room. Both are under devMu.
 	noDevice string
+	noRoom   bool
 	// hwIDs are the devices the tier opened, by their own ids, whatever the
 	// load called them (auto, gpu:0): what a new device is listed beside.
 	hwIDs []string
@@ -942,7 +948,7 @@ func (e *Engine) LoadModel(o LoadOptions) (*LoadedModel, error) {
 		hwIDs    []string
 		gateKeys []string
 	)
-	g, noDevice, err := e.openTier(o.DeviceIDs, o.Sessions, o.tierConfig, hostBudget)
+	g, why, err := e.openTier(o.DeviceIDs, o.Sessions, o.tierConfig, hostBudget)
 	if err != nil {
 		return nil, err
 	}
@@ -1028,7 +1034,8 @@ func (e *Engine) LoadModel(o LoadOptions) (*LoadedModel, error) {
 		open:      o,
 		maxBlocks: o.MaxDeviceBlocks,
 		cpuListed: cpuListed,
-		noDevice:  noDevice,
+		noDevice:  whyText(why),
+		noRoom:    errors.Is(why, gpu.ErrNoRoom),
 		sessions:  map[string]*Session{},
 		// A load that names the host alone, or caps the device blocks, is a
 		// placement the caller chose: the orchestrator leaves it (and its
@@ -1078,6 +1085,8 @@ func (e *Engine) LoadModel(o LoadOptions) (*LoadedModel, error) {
 			return nil, err
 		}
 	}
+	e.memLoaded.Store(true)
+	e.memNote()
 	return lm, nil
 }
 
@@ -1256,32 +1265,48 @@ func (e *Engine) tierOptions(sessions int, tierConfig func(*gpu.Config), hostBud
 // only the host. Only "auto" degrades to the host when it cannot open,
 // and noDevice says why: a spec that names a device asked for that device, and
 // silently answering on the CPU would be a wrong answer with a right shape.
-// LoadModel opens the model's tier with it, and attachDevice opens one for a
+// LoadModel opens the model's tier with it, and attachTier opens one for a
 // model that had none.
-func (e *Engine) openTier(ids []string, sessions int, tierConfig func(*gpu.Config), hostBudget uint64) (g *gpu.GPU, noDevice string, err error) {
+func (e *Engine) openTier(ids []string, sessions int, tierConfig func(*gpu.Config), hostBudget uint64) (g *gpu.GPU, noDevice error, err error) {
 	spec := strings.Join(ids, ",")
 	if spec == CPUGateID {
-		return nil, "", nil
+		return nil, nil, nil
 	}
 	es, err := gpu.ParseDevices(spec)
 	if err != nil {
-		return nil, "", &DeviceError{err}
+		return nil, nil, &DeviceError{err}
 	}
 	wantsDevice := false
 	for _, x := range es {
 		wantsDevice = wantsDevice || x.Device()
 	}
 	if !wantsDevice {
-		return nil, "", nil
+		return nil, nil, nil
 	}
 	g, err = gpu.OpenWith(append(e.tierOptions(sessions, tierConfig, hostBudget), gpu.WithDevices(spec))...)
 	if err != nil {
 		if len(es) != 1 || es[0].API != "auto" {
-			return nil, "", &DeviceError{err}
+			return nil, nil, &DeviceError{err}
 		}
-		return nil, err.Error(), nil
+		return nil, err, nil
 	}
-	return g, "", nil
+	return g, nil, nil
+}
+
+// whyText is an error's text, empty for none.
+func whyText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+// whyNoDevice is why the model runs with no device (noDevice), and whether
+// its load found a card with no room for a context (noRoom).
+func (lm *LoadedModel) whyNoDevice() (string, bool) {
+	lm.devMu.RLock()
+	defer lm.devMu.RUnlock()
+	return lm.noDevice, lm.noRoom
 }
 
 // DefaultDevices is the placement a load takes when the caller names none:
@@ -3663,17 +3688,81 @@ func (e *Engine) attachDevice(lm *LoadedModel, to string) error {
 	if lm.holds(to) {
 		return nil
 	}
+	if err := e.attachTier(lm, []string{to}); err != nil {
+		return err
+	}
+	if !lm.holds(to) {
+		return fmt.Errorf("%w: %q is not a device of this server (the tier holds %v)", ErrPlacement, to, lm.devIDs())
+	}
+	return nil
+}
+
+// reopenTier opens the tier a load could not (LoadedModel.noRoom): the
+// devices its load named, auto among them, whose card had no room for a
+// context then. The open holds nothing of the model's, so a card still full
+// costs its sessions nothing; one that opens holds them off only while the
+// tier is set in place. It reports whether the model has a tier now, and
+// places the model's instances on it with no block there; the blocks follow
+// as a promotion's.
+func (e *Engine) reopenTier(lm *LoadedModel) (bool, error) {
+	lm.mu.Lock()
+	hostBudget := lm.budget
+	lm.mu.Unlock()
+	g, _, err := e.openTier(lm.open.DeviceIDs, lm.open.Sessions, lm.open.tierConfig, hostBudget)
+	if err != nil || g == nil {
+		return false, err
+	}
+	lm.attachMu.Lock()
+	if lm.gpuTier() != nil {
+		lm.attachMu.Unlock()
+		g.Close()
+		return true, nil
+	}
+	held := e.sessionsOf(lm)
+	for _, s := range held {
+		s.mu.Lock()
+	}
+	e.setTier(lm, g)
+	for _, s := range held {
+		s.mu.Unlock()
+	}
+	lm.attachMu.Unlock()
+	dev := lm.device()
+	if dev == nil {
+		return false, nil
+	}
+	if err := lm.attachInst(dev); err != nil {
+		return true, err
+	}
+	for _, s := range e.sessionsOf(lm) {
+		if err := e.bindSession(s); err != nil {
+			return true, err
+		}
+	}
+	return true, nil
+}
+
+// sessionsOf is lm's sessions, by id.
+func (e *Engine) sessionsOf(lm *LoadedModel) []*Session {
+	e.mu.RLock()
+	out := make([]*Session, 0, len(lm.sessions))
+	for _, s := range lm.sessions {
+		out = append(out, s)
+	}
+	e.mu.RUnlock()
+	sort.Slice(out, func(i, j int) bool { return out[i].id < out[j].id })
+	return out
+}
+
+// attachTier makes the devices ids name part of the model's tier, opening one
+// for a model that has none (openTier, as LoadModel does). The caller holds
+// lm.attachMu.
+func (e *Engine) attachTier(lm *LoadedModel, ids []string) error {
 	lm.mu.Lock()
 	hostBudget := lm.budget
 	lm.mu.Unlock()
 
-	e.mu.RLock()
-	held := make([]*Session, 0, len(lm.sessions))
-	for _, s := range lm.sessions {
-		held = append(held, s)
-	}
-	e.mu.RUnlock()
-	sort.Slice(held, func(i, j int) bool { return held[i].id < held[j].id })
+	held := e.sessionsOf(lm)
 	for _, s := range held {
 		s.mu.Lock()
 	}
@@ -3684,7 +3773,7 @@ func (e *Engine) attachDevice(lm *LoadedModel, to string) error {
 	}()
 
 	if g := lm.gpuTier(); g != nil {
-		if _, err := g.AddDevices(to, e.tierOptions(lm.open.Sessions, lm.open.tierConfig, hostBudget)...); err != nil {
+		if _, err := g.AddDevices(strings.Join(ids, ","), e.tierOptions(lm.open.Sessions, lm.open.tierConfig, hostBudget)...); err != nil {
 			return &DeviceError{err}
 		}
 		ids := tierNames(g)
@@ -3693,24 +3782,28 @@ func (e *Engine) attachDevice(lm *LoadedModel, to string) error {
 		lm.deviceIDs, lm.hwIDs, lm.gateKeys = ids, ids, keys
 		lm.devMu.Unlock()
 	} else {
-		g, _, err := e.openTier([]string{to}, lm.open.Sessions, lm.open.tierConfig, hostBudget)
+		g, why, err := e.openTier(ids, lm.open.Sessions, lm.open.tierConfig, hostBudget)
 		if err != nil {
 			return err
 		}
 		if g == nil {
-			return fmt.Errorf("%w: %q names no device this server can open", ErrPlacement, to)
+			return fmt.Errorf("%w: %q names no device this server can open (%v)", ErrPlacement, strings.Join(ids, ","), why)
 		}
-		ids := tierNames(g)
-		keys := e.deviceGateKeys(g)
-		lm.devMu.Lock()
-		lm.dev, lm.gpu, lm.closeDev = g, g, g.Close
-		lm.deviceIDs, lm.hwIDs, lm.gateKeys = ids, ids, keys
-		lm.devMu.Unlock()
-	}
-	if !lm.holds(to) {
-		return fmt.Errorf("%w: %q is not a device of this server (the tier holds %v)", ErrPlacement, to, lm.devIDs())
+		e.setTier(lm, g)
 	}
 	return nil
+}
+
+// setTier makes g the tier of lm, which had none. The caller holds
+// lm.attachMu and every session of lm.
+func (e *Engine) setTier(lm *LoadedModel, g *gpu.GPU) {
+	ids := tierNames(g)
+	keys := e.deviceGateKeys(g)
+	lm.devMu.Lock()
+	lm.dev, lm.gpu, lm.closeDev = g, g, g.Close
+	lm.deviceIDs, lm.hwIDs, lm.gateKeys = ids, ids, keys
+	lm.noDevice, lm.noRoom = "", false
+	lm.devMu.Unlock()
 }
 
 // tierNames is the devices a tier holds, by their own ids.

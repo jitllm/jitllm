@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/nn"
@@ -57,7 +58,7 @@ func promoteOnce(t *testing.T, spec, name string, short bool) {
 	}
 	nl := lm.m.Cfg.NLayer
 	if lm.gpuTier() == nil || instBlocks(lm) > nl/4 {
-		t.Fatalf("%d of %d blocks on a card with %d MiB free at the load (%s): the gate needs them on the CPU", instBlocks(lm), nl, leave>>20, lm.noDevice)
+		t.Fatalf("%d of %d blocks on a card with %d MiB free at the load (%s): the gate needs them on the CPU", instBlocks(lm), nl, leave>>20, why(lm))
 	}
 	was := instBlocks(lm)
 	h.release(eagerFreed)
@@ -132,4 +133,81 @@ func TestAStatedCardBudgetIsNotGrown(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestAModelLoadedOnAFullCardTakesItWhenFreed: a load that finds no room for
+// a context on its card -- another program holds all but a few MiB of it --
+// runs on the CPU with no card the watch can read, and says the card was
+// full (LoadedModel.noRoom, gpu.ErrNoRoom). A call of the policy while the
+// card is still full opens nothing; once the program frees 2.5 GiB, a call
+// opens the card the load could not and places every block there, and a
+// generate runs on it. auto opens every card of its backend, so the gate
+// needs JITLLM_TEST_DEVICES to name the one it fills.
+//
+// VIOLATION SIGNATURE. Without reopen a call with the card full asks for no
+// call after it, and the model stays on the CPU with no card.
+func TestAModelLoadedOnAFullCardTakesItWhenFreed(t *testing.T) {
+	for _, def := range []string{"cuda:0", "vulkan:0"} {
+		api, _, _ := strings.Cut(def, ":")
+		t.Run(api, func(t *testing.T) { reopenOnce(t, testdevices.Like(t, def)) })
+	}
+}
+
+func reopenOnce(t *testing.T, spec string) {
+	if !testdevices.Selected() {
+		t.Skip("auto opens every card of its backend: JITLLM_TEST_DEVICES names the one this gate fills")
+	}
+	other := otherProgram(t, spec)
+	defer other.Close()
+	h := &holding{d: other}
+	defer h.release(1 << 62)
+	const leave = 32 << 20
+	for h.free() > leave+256<<20 && h.take(256<<20) {
+	}
+	if f := h.free(); f > leave {
+		h.take(f - leave)
+	}
+	e := New(admitConfig(Config{Version: "test", NoMemCache: true, NoMemoryWatch: true}))
+	defer e.Close()
+	lm, err := e.LoadModel(LoadOptions{Path: modelPath(t, "Qwen3-0.6B-Q8_0.jlm"), ModelID: "m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g := lm.gpuTier(); g != nil {
+		t.Skipf("%s opened with %d MiB free and %d of %d blocks on it: its driver needs no room for a context, and the case is the promotion's (TestAPromotionGrowsUntilItsBlocksLand)",
+			spec, h.free()>>20, instBlocks(lm), lm.m.Cfg.NLayer)
+	}
+	if text, full := lm.whyNoDevice(); !full {
+		t.Fatalf("the load found no device on %s with %d MiB free and does not say the card was full: %q", spec, h.free()>>20, text)
+	}
+	ids := lm.m.Vocab.EncodeSpecial("Once upon a time", true)
+	o := GenerateOptions{ModelID: "m", Prompt: idsPrompt(ids), MaxTokens: 4, IgnoreEOS: true}
+	generate(t, e, o)
+	full := &DefaultMemoryPolicy{}
+	start := time.Now()
+	if again := full.Settle(e, MemoryChange{}); again != reopenEvery {
+		t.Fatalf("a call with the card full asked again in %v, want %v", again, reopenEvery)
+	}
+	tried := time.Since(start)
+	if lm.gpuTier() != nil || full.Reopens.Load() != 0 {
+		t.Fatalf("the policy opened a card with %d MiB free", h.free()>>20)
+	}
+	h.release(eagerFreed)
+	p := &DefaultMemoryPolicy{}
+	start = time.Now()
+	p.Settle(e, MemoryChange{})
+	nl, n := lm.m.Cfg.NLayer, instBlocks(lm)
+	text, _ := lm.whyNoDevice()
+	t.Logf("%s: the load found the card full; a call then took %v and opened nothing; after %d MiB freed, a call took %v, opened it (%d) and placed %d of %d blocks; %s",
+		spec, tried.Round(time.Millisecond), eagerFreed>>20, time.Since(start).Round(time.Millisecond), p.Reopens.Load(), n, nl, eagerBudget(lm))
+	if lm.gpuTier() == nil || p.Reopens.Load() != 1 || n != nl || text != "" {
+		t.Fatalf("after %d MiB freed: tier %v, %d reopen(s), %d of %d blocks on the card, no device %q", eagerFreed>>20, lm.gpuTier() != nil, p.Reopens.Load(), n, nl, text)
+	}
+	generate(t, e, o)
+}
+
+// why is the text of why lm runs with no device.
+func why(lm *LoadedModel) string {
+	text, _ := lm.whyNoDevice()
+	return text
 }

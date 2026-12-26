@@ -547,7 +547,7 @@ func openEntries(es []Entry, o openOpts) ([]backend.Device, []sched.Mem, []strin
 		case "auto", "gpu":
 			devs := b.openEach(do)
 			if len(devs) == 0 {
-				return fail(fmt.Errorf("tier: no GPU backend on this host"))
+				return fail(b.noneOpened(do))
 			}
 			if e.HasSel {
 				n, _ := strconv.Atoi(e.Sel) // ParseDevices checked it
@@ -741,6 +741,27 @@ func (b hostBackends) cardsBeside(first backend.Device, do backend.Opts) []backe
 		}
 	}
 	return out
+}
+
+// ErrNoRoom is auto finding a card whose driver refused it a context for
+// memory: the card is there and full, so the same open may succeed once
+// another program frees some.
+const ErrNoRoom tierError = "tier: a card is there with no room for a context"
+
+// noneOpened is why auto opened no device: ErrNoRoom when CUDA counts a card
+// whose open is refused for memory, else no backend at all.
+func (b hostBackends) noneOpened(do backend.Opts) error {
+	if n, err := b.cudaCount(); err == nil && n > 0 {
+		d, err := b.openCUDA(-1, enumerating(do))
+		if err == nil {
+			d.Close()
+			return fmt.Errorf("%w: it opened at a second try", ErrNoRoom)
+		}
+		if backend.OutOfMemory(err) {
+			return fmt.Errorf("%w: %v", ErrNoRoom, err)
+		}
+	}
+	return fmt.Errorf("tier: no GPU backend on this host")
 }
 
 // allDevices opens every distinct device on this host. It enumerates rather

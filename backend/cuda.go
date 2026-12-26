@@ -285,6 +285,10 @@ func CUDACount() (int, error) {
 	return drv.Count()
 }
 
+// OutOfMemory says err is a CUDA card refusing memory, a context's among it:
+// the card is there and full.
+func OutOfMemory(err error) bool { return errors.Is(err, cuda.ErrOutOfMemory) }
+
 // OpenCUDA opens one CUDA device by ordinal, with its own context and its own
 // owner goroutine. One owner per device keeps each context current on its own
 // thread without pushing or popping per call.

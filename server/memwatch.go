@@ -20,6 +20,8 @@ import (
 // free shows only once every reading in the window holds it; jitllm's own
 // leaves available memory where it was, so the room it makes shows at once.
 // Free memory under the floor is pressure, acted on at the read that sees it.
+// A load that ended is news too: a model whose load found no room for a card
+// has no card the readings show, and only the policy can open it one.
 
 // MemoryPolicy decides what the server does with memory once a change in it
 // is stable (Config.MemoryPolicy). The watch calls Settle from its own
@@ -36,7 +38,7 @@ type MemoryWhy uint8
 const (
 	// MemorySettled: another program's change held for the whole window.
 	MemorySettled MemoryWhy = iota
-	// MemoryInternal: jitllm moved or freed memory.
+	// MemoryInternal: jitllm moved or freed memory, or loaded a model.
 	MemoryInternal
 	// MemoryPressure: a card's free memory fell under its floor.
 	MemoryPressure
@@ -320,6 +322,9 @@ func (w *memWatch) read(now time.Time) {
 	}
 	if call && why == MemorySettled && w.noted {
 		why = MemoryInternal
+	}
+	if w.e.memLoaded.Swap(false) && !call {
+		why, call = MemoryInternal, true
 	}
 	if !call && !w.againAt.IsZero() && !now.Before(w.againAt) {
 		why, call = MemoryAgain, true

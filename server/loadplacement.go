@@ -26,7 +26,8 @@ type LoadPlacement struct {
 
 // Placement is lm's placement as its instance holds it now.
 func (lm *LoadedModel) Placement() LoadPlacement {
-	p := LoadPlacement{Blocks: lm.m.Cfg.NLayer, NoDevice: lm.noDevice}
+	why, _ := lm.whyNoDevice()
+	p := LoadPlacement{Blocks: lm.m.Cfg.NLayer, NoDevice: why}
 	lm.devMu.RLock()
 	p.Devices = append([]string(nil), lm.hwIDs...)
 	lm.devMu.RUnlock()

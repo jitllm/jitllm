@@ -238,3 +238,35 @@ func TestACustomMemoryPolicyIsTheOneCalled(t *testing.T) {
 		t.Fatalf("with no policy named the watch runs %T", w.policy)
 	}
 }
+
+// TestALoadCallsThePolicy: a load is news. A model whose load found no room
+// for a context on its card has no card the readings show, so nothing the
+// watch reads changes; the load itself calls the policy, once, as jitllm's
+// own, and the policy can open the card it could not (DefaultMemoryPolicy's
+// reopen).
+//
+// VIOLATION SIGNATURE. Without the load's mark (Engine.memLoaded) a load on
+// a steady card calls the policy never.
+func TestALoadCallsThePolicy(t *testing.T) {
+	card := &fakeCard{total: 4 * gib, floor: 512 << 20}
+	card.set(600<<20, 600<<20, 700<<20)
+	rec := &recPolicy{}
+	e, tick := watchOn(t, card, rec, 30*time.Second)
+	for range 5 {
+		tick(time.Second)
+	}
+	if n := len(rec.whys()); n != 0 {
+		t.Fatalf("a steady card called the policy %d times: %v", n, rec.whys())
+	}
+	path := modelPath(t, smallModel)
+	if _, err := e.LoadModel(LoadOptions{Path: path, ModelID: "m", DeviceIDs: []string{CPUGateID}}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the load's call", func() bool { return len(rec.whys()) == 1 })
+	for range 5 {
+		tick(time.Second)
+	}
+	if w := rec.whys(); len(w) != 1 || w[0] != MemoryInternal {
+		t.Fatalf("a load on a steady card: %v, want one internal call", w)
+	}
+}

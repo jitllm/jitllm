@@ -205,7 +205,7 @@ func followFreedCard(t *testing.T, spec string, watched bool) {
 	nl := lm.m.Cfg.NLayer
 	n0 := instBlocks(lm)
 	if lm.gpuTier() == nil {
-		t.Fatalf("%d MiB of the card free at the load and no tier opened (%s): the gate needs the embedder's case, a tier with its blocks declined", leave>>20, lm.noDevice)
+		t.Fatalf("%d MiB of the card free at the load and no tier opened (%s): the gate needs the embedder's case, a tier with its blocks declined", leave>>20, why(lm))
 	}
 	if n0 > nl/4 {
 		t.Fatalf("%d of %d blocks on a card with %d MiB free at the load: the gate needs them on the CPU", n0, nl, leave>>20)
