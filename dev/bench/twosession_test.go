@@ -19,9 +19,9 @@ import (
 	"github.com/jitllm/jitllm/model"
 )
 
-// TestTwoSessionRow is a row, not a floor: one session decodes on a card
-// while a second session leasing the same instance prefills a prompt with a
-// picture in one step, against a control whose second session prefills a
+// TestTwoSessionRow is a row, not a floor: one session decodes on a card, a
+// step a token, while a second session leasing the same instance prefills a
+// prompt with a picture in one call (Session.Run, PrefillMixed), against a control whose second session prefills a
 // text prompt of as many positions. Per arm it logs the second session's
 // TTFT, the decoder's worst gap between tokens across that prefill and its
 // rate over it. The arms alternate ABBA round by round (RULE 2); A/A runs
@@ -48,13 +48,17 @@ func TestTwoSessionRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	g, err := gpu.OpenWith(gpu.WithAdmit(testdevices.Admit()), gpu.WithDevices(testdevices.Like(t, "cuda:0")), gpu.WithDeviceTune(gpu.TuneOff))
+	spec := testdevices.Like(t, "cuda:0")
+	g, err := gpu.OpenWith(gpu.WithAdmit(testdevices.Admit()), gpu.WithDevices(spec), gpu.WithDeviceTune(gpu.TuneOff),
+		// As the server opens a card: two sessions, and steps' scratch
+		// reserved at placement.
+		gpu.WithConfig(func(c *gpu.Config) { c.Sessions, c.StepRows = 2, engine.MaxStepRows }))
 	if err != nil || g == nil {
 		t.Fatalf("NO CARD (%v): this row proved nothing", err)
 	}
 	defer g.Close()
 	const maxSeq = 2048
-	in := testInstance(t, m, maxSeq)
+	in := testInstance(t, m, maxSeq, engine.WithDevices(spec))
 	defer in.Close()
 	if err := in.SetDevice(g); err != nil {
 		t.Fatal(err)
@@ -81,6 +85,7 @@ func TestTwoSessionRow(t *testing.T) {
 		r.round(true, -1-i)
 		r.round(false, -1-i)
 	}
+	t.Logf("after the warm rounds the card holds %v of the model's %d blocks (%d of them the text's)", g.Placed(), len(m.Layers), m.Cfg.NLayer)
 	arms := [2]bool{true, false}
 	label := [2]string{"P", "T"}
 	if aa {
@@ -194,14 +199,17 @@ func (r *twoSessionRig) round(pic bool, k int) twoSessionSample {
 	ctx := context.Background()
 	d := r.session()
 	defer d.Close()
-	out, err := engine.StepRuns([]engine.Run{{Session: d, Tokens: r.m.Vocab.Encode("Once upon a time, in a small village by the sea,", true), Logits: true}})
-	if err != nil {
+	var tok int32
+	if err := d.Run(ctx, engine.PhasePrefill, func(in *engine.Instance) error {
+		lg, err := in.Prefill(r.m.Vocab.Encode("Once upon a time, in a small village by the sea,", true))
+		tok = argmaxOf(lg)
+		return err
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.Acquire(ctx, engine.PhaseGenerate); err != nil {
 		t.Fatal(err)
 	}
-	tok := argmaxOf(out[0])
 	var spans []model.Span
 	if pic {
 		spans = r.pictureSpans(k + 1000)
@@ -247,7 +255,10 @@ func (r *twoSessionRig) round(pic bool, k int) twoSessionSample {
 	}()
 	<-warm
 	t0 := time.Now()
-	if _, err := engine.StepRuns([]engine.Run{{Session: p, Spans: spans, Logits: true}}); err != nil {
+	if err := p.Run(ctx, engine.PhasePrefill, func(in *engine.Instance) error {
+		_, err := in.PrefillMixed(spans...)
+		return err
+	}); err != nil {
 		t.Fatal(err)
 	}
 	t1 := time.Now()
