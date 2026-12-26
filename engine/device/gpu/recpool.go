@@ -103,27 +103,21 @@ func (g *devTier) recEnd() int {
 // holds a defined value before anything can read it -- a summary of garbage is
 // a history the model never saw (RULE 13) -- but the runs in filled are about
 // to be carried in from the old pool by a device copy, so only the slots
-// between them are zeroed from the host: a resize uploads zeros for the slots
-// that changed hands, not for the whole pool.
+// between them are zeroed, on the card from the kept zeros as a seat is
+// (zeroQueued): zeros made on the host and uploaded for every pool were three
+// quarters of a resize's time.
 func (g *devTier) newRecPool(l *layer, slots int, shared bool, filled []recSeat) (*recPool, error) {
 	p := &recPool{slots: slots}
 	sB, cB := slots*l.recS*4, slots*l.recC*4
-	zs := make([]byte, max(sB, cB))
-	// zero writes zeros to every slot of b outside filled.
-	zero := func(b backend.Buf, w int) error {
-		if w == 0 {
-			return nil // a short convolution's state, which it does not have
-		}
+	// zero queues every slot of b outside filled.
+	zero := func(b backend.Buf, w int) {
 		at := 0
 		for _, r := range append(filled, recSeat{base: slots}) {
 			if r.base > at {
-				if err := b.WriteAt(at*w*4, zs[:(r.base-at)*w*4]); err != nil {
-					return err
-				}
+				g.queueZero(b, w, at, r.base-at)
 			}
 			at = max(at, r.base+r.rows)
 		}
-		return nil
 	}
 	var err error
 	for i := 0; i < 2 && err == nil; i++ {
@@ -135,16 +129,18 @@ func (g *devTier) newRecPool(l *layer, slots int, shared bool, filled []recSeat)
 			if p.s[i], err = g.alloc(max(sB, 4)); err != nil {
 				break
 			}
-			if err = zero(p.s[i], l.recS); err != nil {
-				break
-			}
+			zero(p.s[i], l.recS)
 		}
 		if p.c[i], err = g.alloc(max(cB, 4)); err != nil {
 			break
 		}
-		err = zero(p.c[i], l.recC)
+		zero(p.c[i], l.recC)
+	}
+	if err == nil {
+		err = g.zeroQueued(false)
 	}
 	if err != nil {
+		g.dropQueued()
 		p.free()
 		return nil, err
 	}
@@ -264,75 +260,87 @@ func (g *devTier) recZero(l *layer, base, rows int) error {
 	return g.recZeroLayers(ls, base, rows)
 }
 
-// recZeroLayers is recZero over the pools of ls. The zeros are uploaded once,
-// into a device buffer each half is copied from (Device.Copy) and kept with
-// the pools for the next zeroing (recZeros): a write from
-// the host per buffer put one upload of the whole slot -- 2 MiB a delta-rule
-// state on a 4B qwen35 -- on the bus for every half of every block, about 30
-// ms of a reset on a V100, where a copy on the card is microseconds. Callers
-// hold g.mu, outside a session.
+// recZeroLayers is recZero over the pools of ls (zeroQueued). Callers hold
+// g.mu, outside a session.
 func (g *devTier) recZeroLayers(ls []*layer, base, rows int) error {
-	n := rows * max(g.recS, g.recC) * 4
-	if n == 0 {
-		return nil
-	}
-	var zb backend.Buf
-	var zeros []byte
-	hostZeros := false
-	if uint64(n) <= g.recZerosBytes {
-		zb = g.recZeros
-	}
 	for _, l := range ls {
 		if l == nil || l.pool == nil {
 			continue
 		}
 		for i := 0; i < 2; i++ {
-			for _, b := range []struct {
-				buf backend.Buf
-				w   int
-			}{{l.pool.s[i], l.recS}, {l.pool.c[i], l.recC}} {
-				if b.buf == nil || b.w == 0 {
-					continue
-				}
-				if zb == nil && !hostZeros {
-					var err error
-					if g.roomFaulted("nozeros") || g.roomFaulted("nozeros-nohost") {
-						err = fmt.Errorf("no room for the kept zeros (roomFault)")
-					} else {
-						zb, err = g.allocBytes(make([]byte, n))
-					}
-					if err != nil && g.roomFaulted("nozeros-nohost") {
-						return err
-					}
-					if err != nil {
-						// A card with no room for the kept zeros still has its
-						// pools: their slots take zeros written from the host,
-						// as a new pool's do (newRecPool).
-						hostZeros = true
-					} else {
-						g.RecZeroSource += uint64(n)
-						g.dropRecZeros()
-						g.recZeros, g.recZerosBytes = zb, uint64(n)
-					}
-				}
-				if hostZeros {
-					if len(zeros) < rows*b.w*4 {
-						zeros = make([]byte, rows*b.w*4)
-					}
-					if err := b.buf.WriteAt(base*b.w*4, zeros[:rows*b.w*4]); err != nil {
-						return err
-					}
-					g.RecZeroBytes += uint64(rows * b.w * 4)
-					g.RecZeroHost++
-					continue
-				}
-				// Run with every other block's as one list, below.
-				g.zeroList = append(g.zeroList, backend.CopyRange{Dst: b.buf, DstOff: base * b.w * 4, Src: zb, N: rows * b.w * 4})
-			}
+			g.queueZero(l.pool.s[i], l.recS, base, rows)
+			g.queueZero(l.pool.c[i], l.recC, base, rows)
 		}
 	}
-	if len(g.zeroList) == 0 {
+	return g.zeroQueued(true)
+}
+
+// zeroSpan is a run of a pool buffer's slots that must read zero.
+type zeroSpan struct {
+	buf    backend.Buf
+	off, n int
+}
+
+// queueZero queues slots [base, base+rows) of b, w floats a slot, for
+// zeroQueued. A buffer with no state (w 0, or none) has nothing to zero.
+func (g *devTier) queueZero(b backend.Buf, w, base, rows int) {
+	if b == nil || w == 0 || rows == 0 {
+		return
+	}
+	g.zeroSpans = append(g.zeroSpans, zeroSpan{b, base * w * 4, rows * w * 4})
+}
+
+func (g *devTier) dropQueued() {
+	clear(g.zeroSpans)
+	g.zeroSpans = g.zeroSpans[:0]
+}
+
+// zeroQueued zeroes every span queueZero queued. The zeros are uploaded once,
+// into a device buffer each span is copied from (Device.Copy) and kept with
+// the pools for the next zeroing (recZeros): a write from the host per buffer
+// put one upload of the whole slot -- 2 MiB a delta-rule state on a 4B qwen35
+// -- on the bus for every half of every block, about 30 ms of a reset on a
+// V100, where a copy on the card is microseconds. A card with no room for the
+// kept zeros still zeroes, from the host, unless reset is set and the room
+// fault forbids that too (SetRoomFault "nozeros-nohost"). Callers hold g.mu,
+// outside a session.
+func (g *devTier) zeroQueued(reset bool) error {
+	defer g.dropQueued()
+	n := 0
+	for _, s := range g.zeroSpans {
+		n = max(n, s.n)
+	}
+	if n == 0 {
 		return nil
+	}
+	zb := g.recZeros
+	if uint64(n) > g.recZerosBytes {
+		var err error
+		if g.roomFaulted("nozeros") || g.roomFaulted("nozeros-nohost") {
+			err = fmt.Errorf("no room for the kept zeros (roomFault)")
+		} else {
+			zb, err = g.allocBytes(make([]byte, n))
+		}
+		if err != nil && reset && g.roomFaulted("nozeros-nohost") {
+			return err
+		}
+		if err != nil {
+			zeros := make([]byte, n)
+			for _, s := range g.zeroSpans {
+				if err := s.buf.WriteAt(s.off, zeros[:s.n]); err != nil {
+					return err
+				}
+				g.RecZeroBytes += uint64(s.n)
+				g.RecZeroHost++
+			}
+			return nil
+		}
+		g.RecZeroSource += uint64(n)
+		g.dropRecZeros()
+		g.recZeros, g.recZerosBytes = zb, uint64(n)
+	}
+	for _, s := range g.zeroSpans {
+		g.zeroList = append(g.zeroList, backend.CopyRange{Dst: s.buf, DstOff: s.off, Src: zb, N: s.n})
 	}
 	err := backend.CopyAll(g.dev, g.zeroList)
 	if err == nil {

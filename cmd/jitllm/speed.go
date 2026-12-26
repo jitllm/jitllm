@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"flag"
 	"fmt"
 	"maps"
@@ -770,7 +771,8 @@ func ttftText(m *model.Model, p int) string {
 // ttftRun is speed -ttft: a request is text in and one token out. The first is
 // the process's -- the container opened, the blocks placed and uploaded, the
 // kernels compiled -- and each after it is a fresh session on the loaded
-// model: tokenize, take pages, prefill, sample.
+// model's instance, as a server's request is: tokenize, take pages, prefill,
+// sample.
 func ttftRun(m *model.Model, attach func(int) (*engine.Instance, error), p, decode int, textFile string, reps int, procStart, t00 time.Time,
 	tOpen, tDev time.Duration, counters func() *backend.Counters, card func() nn.LayerDevice) error {
 	text := ttftText(m, p)
@@ -781,39 +783,77 @@ func ttftRun(m *model.Model, attach func(int) (*engine.Instance, error), p, deco
 		}
 		text = string(b)
 	}
+	ctx := context.Background()
+	pool := engine.NewPool()
+	var in *engine.Instance
+	defer func() {
+		if in != nil {
+			pool.Unserve(in)
+			in.Close()
+		}
+	}()
 	var tAttach time.Duration
-	var compiled int64
-	decoded := false
-	first := func() (time.Duration, int, error) {
+	var compiled, asked int64
+	request := func() (time.Duration, int, error) {
 		t0 := time.Now()
 		ids := m.Vocab.Encode(text, true)
-		st, err := attach(len(ids) + 1 + decode)
-		if err != nil {
-			return 0, 0, err
+		cold := in == nil
+		var a0 int64
+		if !cold {
+			a0 = composerAsks(in)
+		} else {
+			st, err := attach(len(ids) + 1 + decode)
+			if err != nil {
+				return 0, 0, err
+			}
+			if err := pool.Serve(st, 0); err != nil {
+				st.Close()
+				return 0, 0, err
+			}
+			in = st
+			tAttach = time.Since(t0)
 		}
-		tAttach = time.Since(t0)
-		defer st.Close()
-		composeLine(st)
 		// Ready: the blocks are placed, every kernel compiled and the tuners
 		// done. What follows, to the first token, must do none of either.
 		c0 := counters().Compiles()
-		lg, err := st.Prefill(ids)
+		sess, err := pool.NewSession(len(ids) + 1 + decode)
 		if err != nil {
 			return 0, 0, err
 		}
-		st.Sample(nil, lg)
-		stepLine(st)
+		defer sess.Close()
+		var lg []float32
+		if err := sess.Run(ctx, engine.PhasePrefill, func(in *engine.Instance) error {
+			if lg, err = in.Prefill(ids); err != nil {
+				return err
+			}
+			_, err = in.Sample(nil, lg)
+			return err
+		}); err != nil {
+			return 0, 0, err
+		}
+		el := time.Since(t0)
+		if err := firstTokenHonest(sess, len(ids)); err != nil {
+			return 0, 0, err
+		}
+		if !cold {
+			asked = composerAsks(in) - a0
+		}
+		composeLine(in)
+		stepLine(in)
 		cardLine(card())
-		compiled = counters().Compiles() - c0
-		if decode > 0 && !decoded {
-			decoded = true
-			if err := decodeWindows(st, lg, decode, card()); err != nil {
-				return 0, 0, err
+		if cold {
+			compiled = counters().Compiles() - c0
+			if decode > 0 {
+				if err := sess.Run(ctx, engine.PhaseGenerate, func(in *engine.Instance) error {
+					return decodeWindows(in, lg, decode, card())
+				}); err != nil {
+					return 0, 0, err
+				}
 			}
 		}
-		return time.Since(t0), len(ids), nil
+		return el, len(ids), nil
 	}
-	el, _, err := first()
+	el, _, err := request()
 	if err != nil {
 		return err
 	}
@@ -833,22 +873,50 @@ func ttftRun(m *model.Model, attach func(int) (*engine.Instance, error), p, deco
 	tStart := t00.Sub(procStart)
 	fmt.Printf("load %.1f ms (start %.0f + open %.0f + devices %.0f + attach %.0f)   ttft-loaded %.1f ms (ready to the first token; %d compiles after ready)\n",
 		ms(tStart+tOpen+tDev+tAttach), ms(tStart), ms(tOpen), ms(tDev), ms(tAttach), ms(el-tAttach), compiled)
-	var warm, read []float64
+	var warm, read, asks []float64
 	ntok := 0
 	for r := 0; r < reps; r++ {
 		b0 := m.Container.PagedBytes()
-		el, n, err := first()
+		el, n, err := request()
 		if err != nil {
 			return err
 		}
+		if asked != 0 {
+			return fmt.Errorf("speed: a warm request asked the composer %d time(s): it made an instance, not a session", asked)
+		}
 		warm, ntok = append(warm, float64(el.Microseconds())/1e3), n
 		read = append(read, float64(m.Container.PagedBytes()-b0)/(1<<20))
+		asks = append(asks, float64(asked))
 	}
 	slices.Sort(warm)
 	fmt.Printf("ttft %d tok   cold %.1f ms (open to the first prompt's token)   warm %s ms (median %.2f, a fresh session)\n",
 		ntok, float64(cold.Microseconds())/1e3, rates(warm), warm[len(warm)/2])
 	fmt.Printf("ttft warm file reads %s MiB a request\n", rates(read))
+	fmt.Printf("ttft warm composer asks %s a request\n", rates(asks))
 	return nil
+}
+
+// firstTokenHonest refuses a request whose clock did not stop at its first
+// token: the session has run the prompt's n rows and nothing after them.
+func firstTokenHonest(sess *engine.Session, n int) error {
+	if sess.Pos() != n || sess.PrefillRows() != n {
+		return fmt.Errorf("speed: the request's clock stopped at position %d after %d prompt rows, not at the first token of %d", sess.Pos(), sess.PrefillRows(), n)
+	}
+	return nil
+}
+
+// composerAsks is the forms the CPU and every device running a block of the
+// instance have been asked so far.
+func composerAsks(in *engine.Instance) int64 {
+	devs := append([]string{nn.CPU}, in.Locations()...)
+	slices.Sort(devs)
+	var n int64
+	for _, dev := range slices.Compact(devs) {
+		if dev != "" {
+			n += in.Account(dev).Asks
+		}
+	}
+	return n
 }
 
 // warmHonest refuses a timed prompt that was not the whole prompt computed

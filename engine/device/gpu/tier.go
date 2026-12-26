@@ -1012,8 +1012,8 @@ type Stats struct {
 	// RecZeroSource counts the bytes of zeros those copies read, uploaded
 	// once a zeroing.
 	RecZeroSource uint64
-	// RecZeroHost counts seat zeroings written from the host because the
-	// kept zeros could not be had on the device (recZeroLayers).
+	// RecZeroHost counts the pool spans zeroed from the host because the
+	// kept zeros could not be had on the device (zeroQueued).
 	RecZeroHost int
 	// KVZeroCopies counts the copies on the device that zeroed a KV layer's
 	// new buffers (zeroBuf).
@@ -2175,8 +2175,10 @@ type devShared struct {
 	// the points they keep: kept, so a snapshot allocates nothing.
 	snapList  []backend.CopyRange
 	snapCount int
-	// zeroList is recZeroLayers' copies, run as one list.
-	zeroList []backend.CopyRange
+	// zeroSpans is what zeroQueued zeroes next, zeroList its copies, run as
+	// one list.
+	zeroSpans []zeroSpan
+	zeroList  []backend.CopyRange
 	// zeroHost is the host zeros zeroBuf writes, made at its first call.
 	zeroHost []byte
 	// recZeros is the zeros a seat's zeroing copies from (recZeroLayers),
