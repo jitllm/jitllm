@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jitllm/jitllm/engine"
+	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/engine/probe"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/nn"
@@ -23,7 +24,9 @@ import (
 //     but 400 MiB of the card, so every block runs on the CPU; the program
 //     then frees 2.5 GiB and keeps it free. The watched engine (the default
 //     policy, the default 30 s window, the real clock) is the B arm, an
-//     unwatched one (NoMemoryWatch) the A arm.
+//     unwatched one (NoMemoryWatch) the A arm. On CUDA three engines leave
+//     the card too little for a third context, and an auto load opens none
+//     (gpu.ErrNoRoom): B's card is the policy's reopen.
 //   - JITLLM_MEMROW=idle: the engines load on a card with room, every block
 //     on it, and nothing moves: the watch reads the card every second in B
 //     and not at all in A.
@@ -46,7 +49,7 @@ func TestMemoryWatchRow(t *testing.T) {
 	rounds := envInt("JITLLM_MEMROW_ROUNDS", 20)
 	promptLen := envInt("JITLLM_MEMROW_PROMPT", 512)
 	genLen := envInt("JITLLM_MEMROW_GEN", 128)
-	spec := testdevices.Like(t, "cuda:0")
+	spec := testdevices.Take(t, 1, "cuda:0")[0]
 	other := otherProgram(t, spec)
 	defer other.Close()
 	h := &holding{d: other}
@@ -110,9 +113,13 @@ func TestMemoryWatchRow(t *testing.T) {
 		start := time.Now()
 		for instBlocks(lb) != nl {
 			if time.Since(start) > 3*DefaultMemoryWindow {
-				_, cnt := eb.Memory()
-				t.Fatalf("B: %d of %d blocks on the card %v after the program freed %d MiB; watch %+v",
-					instBlocks(lb), nl, time.Since(start).Round(time.Second), eagerFreed>>20, cnt)
+				last, cnt := eb.Memory()
+				var rooms []gpu.Room
+				if g := lb.gpuTier(); g != nil {
+					rooms = g.Rooms()
+				}
+				t.Fatalf("B: %d of %d blocks on the card %v after the program freed %d MiB; watch %+v; its last reading %+v, room %d MiB; its tier's rooms %+v (no device: %q)",
+					instBlocks(lb), nl, time.Since(start).Round(time.Second), eagerFreed>>20, cnt, last.Cards, roomOf(last)>>20, rooms, why(lb))
 			}
 			gen(eb, -1)
 		}
@@ -213,4 +220,12 @@ func medianOf[S any](s []S, f func(S) float64) float64 {
 		return 0
 	}
 	return v[len(v)/2]
+}
+
+// roomOf is the room of the first card a reading holds, 0 for none.
+func roomOf(c MemoryChange) uint64 {
+	if len(c.Cards) == 0 {
+		return 0
+	}
+	return c.Cards[0].Room()
 }
