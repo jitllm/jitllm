@@ -146,7 +146,7 @@ func (k *Kernel) evalU32(i int, env *sliceEnv, memo map[int]uint32) (uint32, boo
 }
 
 // sliceSamples is how many points of each kernel slicedRows reads.
-const sliceSamples = 64
+const sliceSamples = 1024
 
 // slicedRows reports whether, at every point sampled, each store of pr to
 // an output c reads lands in its element's own row, and each load of c of
@@ -178,8 +178,14 @@ func slicedRows(pr, c *Kernel, t int) bool {
 		if group > 0 {
 			env.thread = uint32(rng.Intn(group))
 		}
+		// Half the points take each loop at an end of its trip, where a
+		// read reaching another row (a window's taps) lands.
+		ends := rng.Intn(2) == 0
 		for li, l := range k.Loops {
-			if l.Trip > 0 {
+			switch {
+			case l.Trip > 0 && ends:
+				env.iter[li] = uint32(rng.Intn(2) * (l.Trip - 1))
+			case l.Trip > 0:
 				env.iter[li] = uint32(rng.Intn(l.Trip))
 			}
 		}
