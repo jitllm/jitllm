@@ -1149,7 +1149,7 @@ func whyShare(o openOpts) string {
 // A floor (KeepFree) is memory the device does not have: the rule runs on free
 // less the floor, and a maximum asked caps what it gives.
 func budgetFor(d backend.Device, ask uint64, src string, floor, headroom uint64) (uint64, string) {
-	name := DeviceName(d.API())
+	name := nn.BackendName(d.API())
 	if ask > 0 && floor == 0 {
 		return ask, src
 	}
@@ -1338,7 +1338,7 @@ type Hardware struct {
 func (g *GPU) Hardware() []Hardware {
 	out := make([]Hardware, 0, len(g.devs))
 	for _, d := range g.devs {
-		h := Hardware{Ref: DeviceName(d.dev.API()) + ":" + d.dev.Name(), Name: d.name}
+		h := Hardware{Ref: nn.BackendName(d.dev.API()) + ":" + d.dev.Name(), Name: d.name}
 		if o := ordinalOf(d.dev); o >= 0 {
 			h.Ref = DeviceName(d.dev.API() + ":" + strconv.Itoa(o))
 		}
