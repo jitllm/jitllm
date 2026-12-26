@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -307,8 +308,12 @@ func WithServingSplit(on bool) Option { return func(l *loadOpts) { l.opt.noServi
 // and the instance composes on every core as it does with nothing running.
 func WithComposeCores(n int) Option { return func(l *loadOpts) { l.opt.composeCores = n } }
 
-// DefaultComposeCores is WithComposeCores' default: <DEFAULT>.
-func DefaultComposeCores() int { return 1 }
+// DefaultComposeCores is WithComposeCores' default: a sixth of the process's
+// cores, one at least. On a Xeon E5-2680 v4's twelve, a 1B decoding beside a
+// 7B mixture composing kept its worst gap at about three of its steps with
+// two lent, where one left it the same and took the composition a fifth
+// longer, and three let it grow to four or five.
+func DefaultComposeCores() int { return max(runtime.GOMAXPROCS(0)/6, 1) }
 
 // WithMatVecGroups sets whether a fused run's matvecs that read one activation
 // run as one region with the activation's quantization folded in
