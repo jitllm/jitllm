@@ -527,8 +527,11 @@ func printPromptStreams(now, was gpu.Stats, rows int, wall time.Duration) {
 		now.StreamCacheHits-was.StreamCacheHits, now.SplitSteps-was.SplitSteps)
 }
 
-// printHostPerToken prints a timed decode's streamed-expert, upload and driver
+// phases is a per-phase counter's growth from was to now, both phases
+// together.
+func phases(now, was [2]float64) float64 { return now[0] + now[1] - was[0] - was[1] }
 
+// printHostPerToken prints a timed decode's streamed-expert, upload and driver
 // counters per token over the decode's n. Where the host thread's wall went --
 // staging, the submit closure with the waits inside it, the read -- is
 // printTokenAccount's.
@@ -540,8 +543,8 @@ func printHostPerToken(now, was gpu.Stats, dnow, dwas backend.DriverCalls, n int
 		float64(now.StreamCacheHits-was.StreamCacheHits)/fn, float64(now.StreamCacheMisses-was.StreamCacheMisses)/fn,
 		float64(now.StreamFills-was.StreamFills)/fn, float64(now.MidReads-was.MidReads)/fn,
 		float64(now.SplitHits-was.SplitHits)/fn, float64(now.SplitMisses-was.SplitMisses)/fn,
-		(now.MissUpBytes-was.MissUpBytes)/fn/(1<<20), (now.MissUpSecs-was.MissUpSecs)*1e6/fn,
-		(now.MissHostBytes-was.MissHostBytes)/fn/(1<<20), (now.MissHostSecs-was.MissHostSecs)*1e6/fn,
+		phases(now.MissUpBytes, was.MissUpBytes)/fn/(1<<20), phases(now.MissUpSecs, was.MissUpSecs)*1e6/fn,
+		phases(now.MissHostBytes, was.MissHostBytes)/fn/(1<<20), phases(now.MissHostSecs, was.MissHostSecs)*1e6/fn,
 		us(now.TStreamWait, was.TStreamWait), us(now.TStreamRead, was.TStreamRead), us(now.TStreamPut, was.TStreamPut),
 		float64(now.CardBlocks-was.CardBlocks)/fn, float64(now.CardRedone-was.CardRedone)/fn)
 	for a, name := range [2]string{"uploaded", "run on the host"} {
