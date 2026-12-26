@@ -42,7 +42,6 @@ func TestAFailedPlacementLeavesTheLedgerFlat(t *testing.T) {
 				}
 			}
 			spec := testdevices.One("cuda:0")
-			card := nn.DeviceName(spec)
 			open := func(budget uint64) *gpu.GPU {
 				g, err := openGPU(t, gpu.WithBudget(sched.Bytes(budget)))
 				if err != nil || g == nil {
@@ -58,49 +57,83 @@ func TestAFailedPlacementLeavesTheLedgerFlat(t *testing.T) {
 				}
 			}
 
-			g := open(blocks / 2)
-			defer g.Close()
-			flat(g, "the card opened")
+			// full is what the card charges holding every block, the CPU
+			// listed beside it; the budgets below are cut from it.
+			wide := open(0)
+			defer wide.Close()
 			st := testInstance(t, m, 16, WithKVF16(false))
-			if err := st.SetDeviceLayers(g, -1); err != nil {
-				t.Fatalf("with the CPU: placement: %v (%s)", err, g.Err())
+			if err := st.SetDeviceLayers(wide, -1); err != nil {
+				t.Fatalf("placement: %v (%s)", err, wide.Err())
 			}
-			if n := st.GPULayers(); n == 0 || n == m.Cfg.NLayer {
-				t.Fatalf("with the CPU under half the model's bytes the card took %d of %d blocks: the arm is not a partial placement", n, m.Cfg.NLayer)
+			if n := st.GPULayers(); n != m.Cfg.NLayer {
+				t.Fatalf("the card took %d of %d blocks with its whole budget", n, m.Cfg.NLayer)
 			}
+			full := wide.Stats().BudgetUsed
 			st.Close()
-			flat(g, "with the CPU, some blocks placed")
+			flat(wide, "with the CPU, every block placed")
+			wide.Close()
 
-			st = testInstance(t, m, 16, WithKVF16(false), WithDevices(spec))
-			if err := st.SetDevice(g); err != nil {
-				t.Fatalf("the card listed alone: %v (%s)", err, g.Err())
+			// place makes an instance, the CPU listed or the card alone, on a
+			// card budgeted at budget, runs two steps where it placed, and
+			// closes it. It returns the blocks on the card and the placement's
+			// error.
+			place := func(budget uint64, cpu bool) (int, error) {
+				g := open(budget)
+				defer g.Close()
+				opts := []Option{WithKVF16(false)}
+				if !cpu {
+					opts = append(opts, WithDevices(spec))
+				}
+				st := testInstance(t, m, 16, opts...)
+				var err error
+				if cpu {
+					err = st.SetDeviceLayers(g, -1)
+				} else {
+					err = st.SetDevice(g)
+				}
+				n := st.GPULayers()
+				for li := range m.Cfg.NLayer {
+					if err == nil && !cpu && st.WhereIs(li) == nn.CPU {
+						t.Errorf("the card listed alone under %d bytes: block %d runs on the CPU", budget, li)
+					}
+				}
+				if err == nil {
+					for i := range 2 {
+						if _, err := st.Forward(int32(1 + i)); err != nil {
+							t.Errorf("Forward under %d bytes: %v (%s)", budget, err, g.Err())
+							break
+						}
+					}
+				}
+				st.Close()
+				what := fmt.Sprintf("the card listed alone under %d bytes", budget)
+				if cpu {
+					what = fmt.Sprintf("with the CPU under %d bytes", budget)
+				}
+				if err != nil {
+					what += ", placement failed"
+				}
+				flat(g, what)
+				return n, err
 			}
-			for li := range m.Cfg.NLayer {
-				if at := st.WhereIs(li); at == nn.CPU {
-					t.Fatalf("the card %s listed alone: block %d runs on the CPU", card, li)
+			// The charge beside the blocks shrinks with the budget, so the
+			// budget that leaves some blocks off is searched down from half
+			// the blocks short of full, a quarter less a try.
+			partial := uint64(0)
+			for b, try := full-blocks/2, 0; partial == 0 && try < 16; b, try = b*3/4, try+1 {
+				if n, err := place(b, true); err == nil && n > 0 && n < m.Cfg.NLayer {
+					partial = b
 				}
 			}
-			for i := range 2 {
-				if _, err := st.Forward(int32(1 + i)); err != nil {
-					t.Fatalf("Forward on the card listed alone: %v (%s)", err, g.Err())
-				}
+			if partial == 0 {
+				t.Fatalf("with the CPU no budget from %d down took some of the %d blocks and not all: no arm was a partial placement", full-blocks/2, m.Cfg.NLayer)
 			}
-			if s := g.Stats(); s.BudgetUsed == 0 {
-				t.Fatal("the card listed alone charged nothing: the arm proved nothing")
+			if _, err := place(partial, false); err != nil {
+				t.Errorf("the card listed alone under %d bytes did not page the model: %s", partial, firstLine(err))
 			}
-			st.Close()
-			flat(g, "the card listed alone, paged")
-
-			tight := open(smallest / 2)
-			defer tight.Close()
-			st = testInstance(t, m, 16, WithKVF16(false), WithDevices(spec))
-			err = st.SetDevice(tight)
-			st.Close()
-			if err == nil {
-				t.Fatalf("the card listed alone under %d bytes, below the smallest block's %d, placed the model", smallest/2, smallest)
+			if _, err := place(smallest/2, false); err == nil {
+				t.Errorf("the card listed alone under %d bytes, below the smallest block's %d, placed the model", smallest/2, smallest)
 			}
-			t.Logf("under %d bytes the placement failed: %s", smallest/2, firstLine(err))
-			flat(tight, "the card listed alone, placement failed")
 		})
 	}
 }
