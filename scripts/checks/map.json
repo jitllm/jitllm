@@ -38,8 +38,8 @@
       "module": ".", "packages": ["./engine/device/cpu/...", "./engine/device/cpudev/..."], "cap": "8G",
       "note": "every host emitter against the oracle at ragged widths (RULE 8), the CPU device's runtime, and no pregenerated kernel but the trampolines"
     },
-    "nn": {
-      "module": ".", "packages": ["./nn/...", "./grammar/..."], "cap": "8G"
+    "grammar": {
+      "module": ".", "packages": ["./grammar/..."], "cap": "8G"
     },
     "sched": {
       "module": ".", "packages": ["./sched/..."], "cap": "8G",
@@ -132,10 +132,9 @@
   "entries": [
     {"prefix": "model/", "evidence": ".notes/engineering-history/model-correctness.md", "checks": ["model-correctness", "five-principles", "relocation", "device-model", "composed", "vet"]},
     {"prefix": "engine/*", "evidence": ".notes/engineering-history/model-correctness.md", "checks": ["model-correctness", "five-principles", "relocation", "device-model", "composed", "vet"]},
-    {"prefix": "nn/", "evidence": ".notes/engineering-history/cpu-kernels.md", "checks": ["nn", "jit-cpu", "model-correctness", "five-principles", "vet"]},
-    {"prefix": "grammar/", "evidence": ".notes/engineering-history/model-correctness.md", "checks": ["nn", "server", "vet"]},
+    {"prefix": "grammar/", "evidence": ".notes/engineering-history/model-correctness.md", "checks": ["grammar", "server", "vet"]},
     {"prefix": "sched/", "evidence": ".notes/engineering-history/scheduling-and-measurement.md", "checks": ["sched", "five-principles", "vet"]},
-    {"prefix": "engine/device/cpu/", "evidence": ".notes/engineering-history/cpu-kernels.md", "checks": ["jit-cpu", "nn", "model-correctness", "five-principles", "vet"]},
+    {"prefix": "engine/device/cpu/", "evidence": ".notes/engineering-history/cpu-kernels.md", "checks": ["jit-cpu", "model-correctness", "five-principles", "vet"]},
     {"prefix": "composer/ir/", "evidence": ".notes/engineering-history/gpu-kernels.md", "checks": ["gpu-lowering", "gpu-backend", "device-model", "vet"]},
     {"prefix": "composer/ptx/", "evidence": ".notes/engineering-history/gpu-kernels.md", "checks": ["gpu-lowering", "gpu-backend", "device-model", "vet"]},
     {"prefix": "composer/spirv/", "evidence": ".notes/engineering-history/gpu-kernels.md", "checks": ["gpu-lowering", "gpu-backend", "device-model", "vet"]},
@@ -146,6 +145,7 @@
     {"prefix": "backend/vulkan/", "evidence": ".notes/engineering-history/gpu-kernels.md", "checks": ["gpu-backend", "device-model", "vet"]},
     {"prefix": "backend/metal/", "evidence": ".notes/engineering-history/gpu-kernels.md", "checks": ["gpu-backend", "device-model", "vet"]},
     {"prefix": "backend/hip/", "evidence": ".notes/design/amd-hip.md", "checks": ["gpu-backend", "vet"]},
+    {"prefix": "engine/device/*", "evidence": ".notes/engineering-history/placement.md", "checks": ["model-correctness", "five-principles", "relocation", "device-model", "gpu-tier", "jit-cpu", "composed", "vet"]},
     {"prefix": "engine/device/gpu/", "evidence": ".notes/engineering-history/placement.md", "checks": ["gpu-tier", "relocation", "device-model", "five-principles", "composed", "vet"]},
     {"prefix": "engine/device/cpudev/", "evidence": ".notes/engineering-history/cpu-kernels.md", "checks": ["jit-cpu", "model-correctness", "five-principles", "relocation", "composed", "vet"]},
     {"prefix": "engine/testdata/", "evidence": "docs/testing.md", "checks": ["model-correctness", "five-principles", "composed", "vet"]},
@@ -162,7 +162,7 @@
     {"prefix": "tok/", "evidence": ".notes/engineering-history/model-correctness.md", "checks": ["tok", "model-correctness", "vet"]},
     {"prefix": "internal/capabilities/", "evidence": "docs/capabilities.md", "checks": ["capabilities", "capabilities-api", "vet"]},
     {"prefix": "internal/modelsdoc/", "evidence": "docs/models.md", "checks": ["srcgate", "vet"]},
-    {"prefix": "internal/oracle/", "evidence": ".notes/engineering-history/cpu-kernels.md", "checks": ["srcgate", "jit-cpu", "nn", "vet"]},
+    {"prefix": "internal/oracle/", "evidence": ".notes/engineering-history/cpu-kernels.md", "checks": ["srcgate", "jit-cpu", "vet"]},
     {"prefix": "internal/testmodels/", "evidence": "docs/testing.md", "checks": ["srcgate", "vet"]},
     {"prefix": "internal/", "evidence": "docs/testing.md", "checks": ["srcgate", "vet"]},
     {"prefix": "cmd/", "evidence": "README.md", "checks": ["cmd", "vet"]},
