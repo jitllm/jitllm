@@ -32,6 +32,9 @@ type vkDev struct {
 // MaxBuffer is the device's maxStorageBufferRange (BufferLimited).
 func (d *vkDev) MaxBuffer() uint64 { return d.c.MaxBuffer() }
 
+// GroupShared is the device's maxComputeSharedMemorySize (GroupSharedDevice).
+func (d *vkDev) GroupShared() int { return d.c.MaxShared() }
+
 // openVulkan opens the Vulkan backend, and drops a software rasteriser.
 //
 // vulkan.Open will take a CPU device (lavapipe, swiftshader) when the host has

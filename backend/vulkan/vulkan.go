@@ -222,6 +222,9 @@ type Ctx struct {
 	// maxComputeWorkGroupCount[0], or Config.MaxGroups where that is lower.
 	// See dispatch.
 	maxGroups uint32
+	// maxShared is the picked device's maxComputeSharedMemorySize; see
+	// MaxShared.
+	maxShared uint32
 	// storageAlign is the device's minStorageBufferOffsetAlignment (Buf.View).
 	storageAlign uint64
 	// dispatches counts vkCmdDispatch recorded; see Dispatches.
@@ -327,6 +330,7 @@ func OpenDeviceWith(sel string, cfg Config) (*Ctx, error) {
 	c.driverVer = pick.driverVer
 	c.maxStorage = pick.maxStorage
 	c.maxGroups = pick.maxGroups
+	c.maxShared = pick.maxShared
 	c.storageAlign = pick.storageAlign
 	c.apiVer = pick.apiVer
 	if cfg.APIVersion > 0 && cfg.APIVersion < c.apiVer {
@@ -688,6 +692,11 @@ func (c *Ctx) MaxBuffer() uint64 { return uint64(c.maxStorage) }
 // 2^31-1 on an NVIDIA card), or Config.MaxGroups where that is lower. A launch of more is
 // not refused; dispatch splits it.
 func (c *Ctx) MaxGroups() uint32 { return c.maxGroups }
+
+// MaxShared is the most bytes of workgroup memory one compute shader may
+// declare (maxComputeSharedMemorySize): a pipeline declaring more is outside
+// the specification, and a card running one may lose the device.
+func (c *Ctx) MaxShared() int { return int(c.maxShared) }
 
 func (c *Ctx) Close() {
 	if c.dev != 0 {

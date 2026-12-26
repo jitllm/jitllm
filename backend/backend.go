@@ -121,6 +121,10 @@ type MultiprocessorDevice interface{ Multiprocessors() int }
 // memory one multiprocessor holds for the workgroups resident on it.
 type SharedMemoryDevice interface{ SharedPerMultiprocessor() int }
 
+// GroupSharedDevice is a Device that states, apart from a multiprocessor's,
+// the most bytes of workgroup memory one workgroup declares.
+type GroupSharedDevice interface{ GroupShared() int }
+
 // BindingDevice is a Device that can say how many buffers one launch binds
 // at most.
 type BindingDevice interface{ Bindings() int }

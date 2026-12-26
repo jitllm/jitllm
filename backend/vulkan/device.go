@@ -40,6 +40,9 @@ type candidate struct {
 	// maxGroups is VkPhysicalDeviceLimits.maxComputeWorkGroupCount[0]: the
 	// most workgroups one dispatch may ask for along x. See Ctx.MaxGroups.
 	maxGroups uint32
+	// maxShared is VkPhysicalDeviceLimits.maxComputeSharedMemorySize: the
+	// most bytes of workgroup memory one compute shader declares.
+	maxShared uint32
 	// storageAlign is VkPhysicalDeviceLimits.minStorageBufferOffsetAlignment:
 	// a storage binding's offset is a multiple of it. See Buf.View.
 	storageAlign uint64
@@ -168,6 +171,7 @@ func (d *Driver) enumerate() ([]candidate, error) {
 		c.uuid, c.uuidOK = l.readDeviceUUID(p, props.apiVer)
 		c.maxStorage = props.maxStorageBufferRange()
 		c.maxGroups = props.maxComputeWorkGroupCount()
+		c.maxShared = props.maxComputeSharedMemorySize()
 		c.storageAlign = props.minStorageBufferOffsetAlignment()
 
 		var nq uint32

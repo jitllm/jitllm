@@ -49,6 +49,10 @@ type Device struct {
 	// device (probe.UnitShared). It counts a split's wave alone: Shared
 	// also bounds one workgroup's memory, which a unit's does not state.
 	UnitShared int
+	// GroupShared, where the device states it apart from Shared, is the
+	// most bytes of workgroup memory one workgroup declares (Vulkan's
+	// maxComputeSharedMemorySize).
+	GroupShared int
 	// ISA, on a CPU, is the instruction sets it executes, as engine/device/cpu names
 	// them (cpu.ISA's bits): an x86's, or on arm64 FEAT_DotProd.
 	ISA uint64
@@ -124,6 +128,17 @@ type Device struct {
 	// past which the call enters its code as a system call (Code.Long);
 	// 0 enters every call directly.
 	LongCall int64
+}
+
+// groupShared is the most bytes of workgroup memory one workgroup of d
+// declares: Shared where it is stated, GroupShared where that is less or
+// alone; 0 where neither is.
+func (d Device) groupShared() int {
+	s := d.Shared
+	if g := d.GroupShared; g > 0 && (s <= 0 || g < s) {
+		s = g
+	}
+	return s
 }
 
 // groupMost is the most threads a workgroup formed for d takes: 1024, every
