@@ -19,9 +19,17 @@ const (
 	// so its workgroup memory, not its threads, bounds what a unit holds.
 	residentThreads = 32
 	// residentTrips is a walk's steps: about a millisecond at the latency
-	// of a read of workgroup memory, so the launch's own cost is small
-	// beside it.
-	residentTrips = 1 << 15
+	// of a read of device memory, so the launch's own cost is small beside
+	// it.
+	residentTrips = 1 << 12
+	// residentLines is the chain's lines, residentLine words each: 4 MiB,
+	// past any unit's cache and inside a card's, so a step waits on the
+	// card's cache however many workgroups walk.
+	residentLines = 1 << 15
+	residentLine  = 32
+	// residentJump is the lines a step moves on, odd so the chain's steps
+	// visit every line, and far so no prefetch follows them.
+	residentJump = 20251
 	// residentMost is the most workgroups a unit is asked to hold.
 	residentMost = 64
 	// residentStep is how much longer than one walk a launch takes before
@@ -41,6 +49,7 @@ const (
 type residentProbe struct {
 	p     *gpuProbe
 	units int
+	chain backend.Buf
 	ks    map[[2]int]residentKernel
 }
 
@@ -59,7 +68,16 @@ func newResident(d backend.Device) (*residentProbe, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &residentProbe{p: p, units: m.Multiprocessors(), ks: map[[2]int]residentKernel{}}, nil
+	links := make([]uint32, residentLines*residentLine)
+	for j := range residentLines {
+		links[j*residentLine] = uint32((j + residentJump) % residentLines * residentLine)
+	}
+	chain, err := p.words(links)
+	if err != nil {
+		p.close()
+		return nil, err
+	}
+	return &residentProbe{p: p, units: m.Multiprocessors(), chain: chain, ks: map[[2]int]residentKernel{}}, nil
 }
 
 // Resident is how many workgroups of threads threads, each holding bytes of
@@ -114,30 +132,37 @@ func UnitShared(d backend.Device) (int, error) {
 // most is the most workgroups of the shape a unit holds before a launch
 // takes a second walk, up to residentMost.
 func (r *residentProbe) most(threads, bytes int) (int, error) {
-	one, err := r.time(threads, bytes, 1)
-	if err != nil {
-		return 0, err
-	}
 	for per := 2; per <= residentMost; per++ {
-		t, err := r.time(threads, bytes, per)
+		ok, err := r.holds(threads, bytes, per)
 		if err != nil {
 			return 0, err
 		}
-		if t > residentStep*one {
+		if !ok {
 			return per - 1, nil
 		}
 	}
 	return residentMost, nil
 }
 
-// holds reports whether a unit holds per workgroups of the shape at once.
+// holds reports whether a unit holds per workgroups of the shape at once: a
+// launch of them takes no longer than residentStep walks, or does not twice
+// over, so a launch another tenant of the card slowed is not read as two
+// walks.
 func (r *residentProbe) holds(threads, bytes, per int) (bool, error) {
-	one, err := r.time(threads, bytes, 1)
-	if err != nil {
-		return false, err
+	for range 2 {
+		one, err := r.time(threads, bytes, 1)
+		if err != nil {
+			return false, err
+		}
+		all, err := r.time(threads, bytes, per)
+		if err != nil {
+			return false, err
+		}
+		if all <= residentStep*one {
+			return true, nil
+		}
 	}
-	all, err := r.time(threads, bytes, per)
-	return all <= residentStep*one, err
+	return false, nil
 }
 
 // time is the seconds a launch of per workgroups a unit of the shape takes.
@@ -147,7 +172,7 @@ func (r *residentProbe) time(threads, bytes, per int) (float64, error) {
 		return 0, err
 	}
 	f := &gpuForm{ks: []backend.Kernel{k.k}, names: []string{k.name}, groups: []int{r.units * per},
-		widths: []int{threads}, args: [][]backend.Buf{{k.in, k.out}}}
+		widths: []int{threads}, args: [][]backend.Buf{{k.in, r.chain, k.out}}}
 	return r.p.time(f, residentRounds)
 }
 
@@ -160,7 +185,7 @@ func (r *residentProbe) kernel(threads, bytes int) (residentKernel, error) {
 	}
 	words := (bytes/4 + threads - 1) / threads * threads
 	elements := threads * r.units * residentMost
-	kern, err := composer.ResidentWalk(r.p.dev, threads, words, residentTrips, elements)
+	kern, err := composer.ResidentWalk(r.p.dev, threads, words, residentLines*residentLine, residentTrips, elements)
 	if err != nil {
 		return residentKernel{}, err
 	}

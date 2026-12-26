@@ -810,7 +810,7 @@ limit	composer/ptx/tile.go	"ptx: no collective tile below sm_70 (this is sm_%d):
 bug	composer/registry.go	"op %d (%s) has no decomposition"
 bug	composer/registry.go	"op %d (%s) over a grid of rows of its own"
 context	composer/registry.go	"op %d (%s): %w"
-bug	composer/resident.go	"composer: a resident walk of %d threads over %d words, %d trips and %d elements"
+bug	composer/resident.go	"composer: a resident walk of %d threads over %d words, a chain of %d, %d trips and %d elements"
 bug	composer/spirv/lower.go	"no lowering for %s"	an op past the lowering's switch: every op the composer forms for Vulkan is lowered (the census on Vulkan)
 limit	composer/spirv/lower.go	"spirv: no integer matrix instruction: %s needs VK_KHR_cooperative_matrix and a fragment-opaque kernel"
 bug	composer/spirv/lower.go	"spirv: op %d: %s: dependency counters are not lowered for SPIR-V"
