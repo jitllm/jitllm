@@ -287,10 +287,7 @@ func (g *devTier) recZeroLayers(ls []*layer, base, rows int) error {
 			continue
 		}
 		for i := 0; i < 2; i++ {
-			for _, b := range []struct {
-				buf backend.Buf
-				w   int
-			}{{l.pool.s[i], l.recS}, {l.pool.c[i], l.recC}} {
+			for _, b := range []recZeroLayersRow{{l.pool.s[i], l.recS}, {l.pool.c[i], l.recC}} {
 				if b.buf == nil || b.w == 0 {
 					continue
 				}
@@ -344,6 +341,11 @@ func (g *devTier) recZeroLayers(ls []*layer, base, rows int) error {
 	clear(g.zeroList)
 	g.zeroList = g.zeroList[:0]
 	return err
+}
+
+type recZeroLayersRow struct {
+	buf backend.Buf
+	w   int
 }
 
 // growSeat gives session sid a seat of at least rows slots: a batch
@@ -455,10 +457,7 @@ func (g *devTier) readSeat(st recSeat) (seatStates, error) {
 	out := seatStates{}
 	for _, l := range g.recPools() {
 		var v [2][2]backend.Buf
-		for k, b := range [2]struct {
-			buf [2]backend.Buf
-			w   int
-		}{{l.pool.s, l.recS}, {l.pool.c, l.recC}} {
+		for k, b := range [2]readSeatRow{{l.pool.s, l.recS}, {l.pool.c, l.recC}} {
 			for h := 0; h < 2; h++ {
 				// A short convolution's state slot is empty (recS 0).
 				if b.buf[h] == nil || b.w == 0 {
@@ -484,6 +483,11 @@ func (g *devTier) readSeat(st recSeat) (seatStates, error) {
 		out[l] = v
 	}
 	return out, nil
+}
+
+type readSeatRow struct {
+	buf [2]backend.Buf
+	w   int
 }
 
 // free gives back the buffers readSeat took.
@@ -512,10 +516,7 @@ func (g *devTier) writeSeat(sid uint64, kept seatStates, base, rows int, wasShar
 		if rp := l.recOf(sid); rp != nil {
 			cur = rp.cur
 		}
-		for k, b := range [2]struct {
-			buf [2]backend.Buf
-			w   int
-		}{{l.pool.s, l.recS}, {l.pool.c, l.recC}} {
+		for k, b := range [2]readSeatRow{{l.pool.s, l.recS}, {l.pool.c, l.recC}} {
 			for h := 0; h < 2; h++ {
 				src := v[k][h]
 				if k == 0 && g.recShared && !wasShared {
@@ -1127,10 +1128,7 @@ func (g *devTier) alignRec(lo, hi int, sid []uint64) bool {
 // on the device: the window always, the delta state where it has two halves.
 // Callers hold g.mu, outside a session.
 func (g *devTier) moveHalf(l *layer, st recSeat, from, to int) bool {
-	for _, b := range []struct {
-		src, dst backend.Buf
-		w        int
-	}{{l.pool.c[from], l.pool.c[to], l.recC}, {l.pool.s[from], l.pool.s[to], l.recS}} {
+	for _, b := range []moveHalfRow{{l.pool.c[from], l.pool.c[to], l.recC}, {l.pool.s[from], l.pool.s[to], l.recS}} {
 		if b.src == nil || b.dst == nil || b.w == 0 {
 			continue // the shared form's one state has no other half, a short convolution none
 		}
@@ -1141,6 +1139,11 @@ func (g *devTier) moveHalf(l *layer, st recSeat, from, to int) bool {
 		}
 	}
 	return true
+}
+
+type moveHalfRow struct {
+	src, dst backend.Buf
+	w        int
 }
 
 // seatRuns merges seats that sit back to back into one run, in slot order, so

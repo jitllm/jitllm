@@ -398,11 +398,7 @@ func (g *devTier) moreBufs(p *nn.RowsPart, in [][]float32) error {
 // it is short.
 func (g *devTier) rowsBufs(in, out, req, pos, tok int) error {
 	rs := &g.rows
-	for _, b := range [...]struct {
-		buf  *backend.Buf
-		n    *int
-		want int
-	}{{&rs.in, &rs.inN, in}, {&rs.out, &rs.outN, out}, {&rs.req, &rs.reqN, req}, {&rs.pos, &rs.posN, pos}, {&rs.tok, &rs.tokN, max(tok, 4)},
+	for _, b := range [...]rowsBufsRow{{&rs.in, &rs.inN, in}, {&rs.out, &rs.outN, out}, {&rs.req, &rs.reqN, req}, {&rs.pos, &rs.posN, pos}, {&rs.tok, &rs.tokN, max(tok, 4)},
 		{&rs.call, &rs.callN, 4}} {
 		if *b.buf != nil && *b.n >= b.want {
 			continue
@@ -418,6 +414,12 @@ func (g *devTier) rowsBufs(in, out, req, pos, tok int) error {
 		*b.buf, *b.n = nb, b.want
 	}
 	return nil
+}
+
+type rowsBufsRow struct {
+	buf  *backend.Buf
+	n    *int
+	want int
 }
 
 // bindTables points sv's tables at the call's buffers, which a buffer

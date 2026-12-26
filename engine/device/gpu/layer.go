@@ -756,10 +756,7 @@ func (st *streamBank) put(g *devTier, s backend.Session, l *layer, nExpert int, 
 		}
 		g.pieces = g.pieces[:0]
 	}()
-	for m, pair := range [3]struct {
-		r *resident
-		w nn.Weight
-	}{{l.bank(0), st.w.Mat(jlm.RoleExpGateBank)}, {l.bank(1), st.w.Mat(jlm.RoleExpUpBank)}, {l.bank(2), st.w.Mat(jlm.RoleExpDownBank)}} {
+	for m, pair := range [3]putRow{{l.bank(0), st.w.Mat(jlm.RoleExpGateBank)}, {l.bank(1), st.w.Mat(jlm.RoleExpUpBank)}, {l.bank(2), st.w.Mat(jlm.RoleExpDownBank)}} {
 		// Ungated experts (Nemotron 3) have no gate bank to send.
 		if m == 0 && pair.r == nil && pair.w.Packed == nil && pair.w.Data == nil {
 			continue
@@ -865,6 +862,11 @@ func (st *streamBank) put(g *devTier, s backend.Session, l *layer, nExpert int, 
 		}
 	}
 	return nil
+}
+
+type putRow struct {
+	r *resident
+	w nn.Weight
 }
 
 // sheetPiece is one direct sheet plane: where it goes on the card, its bytes
@@ -6003,16 +6005,18 @@ func tilesFor(kb knobs) tiles {
 	if b.RowT >= 1 {
 		t.rowt = b.RowT
 	}
-	for _, e := range []struct {
-		v   int
-		dst *int
-	}{{b.QTile, &t.qtile}, {b.KTile, &t.ktile}, {b.ATile, &t.atile}, {b.Parts, &t.parts},
+	for _, e := range []tilesForRow{{b.QTile, &t.qtile}, {b.KTile, &t.ktile}, {b.ATile, &t.atile}, {b.Parts, &t.parts},
 		{b.AttnNT, &t.attnNT}} {
 		if e.v >= 1 && e.v <= 128 {
 			*e.dst = e.v
 		}
 	}
 	return t
+}
+
+type tilesForRow struct {
+	v   int
+	dst *int
 }
 
 // maxKeyTile bounds how far past a row's causal width a kernel may write, so

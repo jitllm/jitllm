@@ -313,10 +313,7 @@ func (g *devTier) embedBufs(bs *blockScratch) bool {
 		return true
 	}
 	defer g.scratchWin().close() // the scratch's own buffers (scratch.go)
-	for _, b := range [...]struct {
-		buf   *backend.Buf
-		words int
-	}{{&bs.embTok, batchWidth}, {&bs.embPos, 1 + batchWidth}} {
+	for _, b := range [...]embedBufsRow{{&bs.embTok, batchWidth}, {&bs.embPos, 1 + batchWidth}} {
 		if *b.buf != nil {
 			continue
 		}
@@ -330,16 +327,18 @@ func (g *devTier) embedBufs(bs *blockScratch) bool {
 	return true
 }
 
+type embedBufsRow struct {
+	buf   *backend.Buf
+	words int
+}
+
 // castBufs allocates the composer's input rows (embCast) and the per-layer
 // inputs beside them, making room as every other buffer does: the head's
 // placement takes them for lane0 (PrepHead), a lane when it is built
 // (shareHead). Callers hold mu.
 func (g *devTier) castBufs(bs *blockScratch) bool {
 	defer g.scratchWin().close() // the scratch's own buffers (scratch.go)
-	for _, b := range [...]struct {
-		buf   *backend.Buf
-		words int
-	}{{&bs.embCast, batchWidth * bs.embW.k * max(bs.embStreams(), 1)}, {&bs.embPLE, bs.embSideWords()}} {
+	for _, b := range [...]embedBufsRow{{&bs.embCast, batchWidth * bs.embW.k * max(bs.embStreams(), 1)}, {&bs.embPLE, bs.embSideWords()}} {
 		if *b.buf != nil || b.words == 0 {
 			continue
 		}
