@@ -453,8 +453,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		open = append(open[:len(open):len(open)], engine.WithKeepFree(sched.Bytes(hostFloor)), engine.WithPageFloor(engine.NewPageFloor()))
 	}
 	goheap.Cap()
-	loaded := goheap.Loading()
-	defer func() { loaded() }()
+	idle := goheap.Loading()
 	mo, opts := loadOpts(topts, maxmem)
 	if place != nil {
 		opts = append(opts, engine.WithPlacement(*place))
@@ -811,9 +810,9 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 	}
 	fmt.Fprintln(os.Stderr)
 	ph.Mark("load")
-	loaded()
-	loaded = func() {}
 	if replying {
+		// The conversation waits on its first turn.
+		idle()
 		if err := repl(m, st, sm, chat.system, replyCap, kvCacheDir != "", os.Stdin, os.Stdout); err != nil {
 			return withDeviceErr(err, dev)
 		}

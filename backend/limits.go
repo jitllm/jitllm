@@ -44,6 +44,10 @@ type Limits struct {
 	// registers where a unit holds the most threads it can, and ThreadRegs
 	// the registers one thread addresses at most.
 	Shared, Regs, ThreadRegs int
+	// GroupShared is the workgroup memory ONE workgroup may declare, 0 where
+	// the device states no such limit. A device may state it and not the
+	// unit's pool (Vulkan does) or the pool and not it (CUDA, Metal).
+	GroupShared int
 	// L1Bytes is the data cache one unit reads through, as its architecture
 	// documents one (never the workgroup memory a unit holds, which is a
 	// different array on every vendor but NVIDIA), and L2Bytes the device's
@@ -87,6 +91,7 @@ func LimitsOf(d Device) Limits {
 	if s, ok := d.(SharedMemoryDevice); ok && s.SharedPerMultiprocessor() > 0 {
 		l.Shared = s.SharedPerMultiprocessor()
 	}
+	l.GroupShared = GroupShared(d)
 	if r, ok := d.(RegisterDevice); ok {
 		if n := r.ThreadRegisters(); n > 0 {
 			l.Regs = n

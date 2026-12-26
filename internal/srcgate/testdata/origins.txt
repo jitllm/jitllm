@@ -1193,6 +1193,7 @@ limit	engine/device/gpu/multi.go	"the block with its routed experts is above eve
 input	engine/device/gpu/multi.go	"tier: %s holds %.2f GiB of pinned blocks, and a %.2f GiB budget would evict them; unpin them or ask for more"
 input	engine/device/gpu/multi.go	"tier: no device named %q is attached (named devices: %v); a placement names the devices -devices named"
 limit	engine/device/gpu/multi.go	"the card has no room for a block this size beside the blocks placed (budget %.2f GiB; a refusal for room stands and nothing has been given back since), so its weights were not read, and it runs on the host (a placement that streams it -- model.Place.Stream, -placement N=DEV~ -- swaps it through the device instead)"	the card's room past the blocks already placed: the block does not fit, which is a device's one allowed decline (RULE 8)
+limit	engine/device/gpu/multi.go	"the output projection leaves a block no room for its forms: %v"
 limit	engine/device/gpu/page.go	"block %d needs %d bytes and its pool %s has %d of %d used by its devices"	a card's memory under two backends: one pool both devices spend, sized at the larger of their caps (planSlots), and what the other device holds stays its own
 context	engine/device/gpu/rowtable.go	"%d rows of the row table: %w"
 bug	engine/device/gpu/rowtable.go	"a form gathering the row table %v's rows on a block that holds no table of its columns"
@@ -1903,7 +1904,6 @@ input	format/jlm/sections.go	"jlm: attention temperature %g with no floor"
 input	format/jlm/sections.go	"jlm: chunked attention with no chunk size"
 input	format/jlm/sections.go	"jlm: decision temperature %v for %v is not a positive temperature of a question type"
 input	format/jlm/sections.go	"jlm: kv_lora_rank %d with no rotary head width"
-input	format/jlm/sections.go	"jlm: kv_lora_rank %d with no value head width"
 input	format/jlm/sections.go	"jlm: layer %d has compression kind %d, which this format does not define"
 input	format/jlm/sections.go	"jlm: layer %d has kind %d, which this format does not define"
 input	format/jlm/sections.go	"jlm: n-gram %d-grams, %d heads each, rows of %d, %d taps"
