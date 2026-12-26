@@ -2635,8 +2635,8 @@ func (s *Instance) planHead() uint64 {
 }
 
 // planFor is the block's plan with no weights in it: s.plan adjusted for what
-// this block is. Nothing here reads the block's page, so nn.PlanDecliner can
-// answer before the page-in.
+// this block is. Nothing here reads the block's page, so a device can
+// decline the block before the page-in.
 func (s *Instance) planFor(li int) *device.LayerPlan {
 	c := s.c
 	plan := s.plan

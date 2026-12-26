@@ -29,7 +29,7 @@ import (
 // gives one page whose bytes are the flat cache, so there is no second
 // implementation to drift. It asserts token identity rather than an NMSE bound
 // (a page-boundary bug hides inside the cross-tier logit band); equality is
-// reachable because nn.AttnAccInto reproduces the contiguous FMA order exactly.
+// reachable because the paged accumulation reproduces the contiguous FMA order exactly.
 func TestPagedKVIsTokenIdenticalToOnePage(t *testing.T) {
 	path := jlmOf(t, testmodels.Path("tinyllama-1.1b-q3_K_M.gguf"))
 	m, err := model.Open(path)

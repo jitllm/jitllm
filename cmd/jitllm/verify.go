@@ -54,7 +54,7 @@ func verifyCmd(args []string) error {
 	if fs.NArg() != 1 {
 		return fmt.Errorf("usage: jitllm verify [flags] <model.jlm>")
 	}
-	// The same option set every other command gets: the model and nn packages
+	// The same option set every other command gets: the model and engine packages
 	// read no environment, so JITLLM_* reaches them only through here.
 	hostMax, err := hostBytes("-maxmem", *maxmem)
 	if err != nil {

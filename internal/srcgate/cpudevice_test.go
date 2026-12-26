@@ -14,14 +14,14 @@ import (
 )
 
 // deviceKinds are the packages that implement a device: the instance reaches
-// each through nn's faces, never their concrete types.
+// each through the device contract's interfaces, never their concrete types.
 func deviceKinds() []string { return []string{"cpudev", "gpu", "cpu"} }
 
 // TestTheCPUIsADevice holds the instance to reaching the CPU as it reaches a
 // card: no field or method of engine.Instance is named for the CPU or the
 // host, and no field holds a device package's concrete type -- in its own
 // declaration or in a struct of the engine's it is declared as -- where a
-// card is held through nn's faces. What it embeds of the engine's (a
+// card is held through the device contract's interfaces. What it embeds of the engine's (a
 // Session) is its own: those fields and methods are promoted onto it. The
 // violations -- a CPU-named method, a host-named field, a field of the CPU
 // device's executor, and an embedded struct's CPU-named field and

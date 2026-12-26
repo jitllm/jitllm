@@ -11,7 +11,7 @@ package engine
 // the E-cores' own pool and lock, its threads at the E-core class (sched.
 // LowerToE) so the OS keeps them there. A prefill with no other session
 // decoding is not split: it keeps the P and E cores, exactly as before, and so
-// does a session alone. See nn.JIT.BeginPrefillE.
+// does a session alone. See cpu.Pool.BeginPrefillE.
 
 // touch records that s is decoding now on each device its routes place
 // blocks on that several instances share (DecodeSharer).

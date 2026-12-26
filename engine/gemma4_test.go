@@ -79,7 +79,7 @@ func gemma4Fixtures() []struct {
 		}},
 		// The E-model block at a per-layer input 40 wide: not a whole number of
 		// the activation quantizer's blocks, so every tier's quantizer takes its
-		// ragged tail (nn's on the host, kernels.QuantizePadded on a device).
+		// ragged tail.
 		{"synth-gemma4-e-ragged", func(m *model.Model) bool {
 			c := m.Cfg
 			ok := c.PLEDim == 40 && c.NKVShared == 2 && m.DenseMatrix(jlm.RolePLEModelProj).Rows == 6*40

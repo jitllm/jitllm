@@ -154,7 +154,7 @@ type kvPages struct {
 	// is: a cached row is the latent followed by the shared rotary key, and
 	// the value is the latent prefix. It is an alias, not a copy: a value's
 	// span is its key's base, and the accumulate kernel is emitted for
-	// KVLoraRank while scores use the whole row (nn.AddAttnKV).
+	// KVLoraRank while scores use the whole row.
 	latent bool
 	// lastSealed is how many pages have been offered to the store. A page is
 	// offered once, when it stops being the one the token writes into.
@@ -382,7 +382,7 @@ type kvSpan struct {
 // increasing position order.
 //
 // The order is load-bearing: the accumulate kernel seeds from Out for every
-// span after the first (nn.AttnAccInto), so increasing position order
+// span after the first, so increasing position order
 // reproduces the FMA sequence of one contiguous call and paged equals unpaged
 // bit for bit.
 //

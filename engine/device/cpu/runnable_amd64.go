@@ -4,7 +4,7 @@ package cpu
 
 // runnable is Baseline's question one level finer: not "can this host run any
 // code we emit" but "can it run this code". It sits at the choke point (Map)
-// rather than at the emitters, because a VNNI question asked at nn's entry
+// rather than at the emitters, because a VNNI question asked at the old kernel entry
 // points let VPDPBUSD reach an AVX2 host with no VNNI through paths that
 // skipped them.
 //

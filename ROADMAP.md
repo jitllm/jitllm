@@ -9,8 +9,8 @@ file says only where each item stands and what is left.
 **Largely done.**
 
 - **Host dispatch is batched.** The k experts' gate/up share one activation and
-  run in one pool region (`nn.MatVecPackedMulti`), and the down projections in
-  one more (`MatVecPackedGather`): olmoe went from 906 to 234 regions a token,
+  run in one pool region, and the down projections in
+  one more: olmoe went from 906 to 234 regions a token,
   a dense model's density, and 10% less kernel CPU.
 - **Routing is generated code.** The softmax/sigmoid, the top-k, the ascending
   sort and the renormalising divide run as kernels on the host and every device
@@ -138,8 +138,8 @@ comes before any code.
 
 Distributed inference across machines. The interface belongs in core with no
 dependency on libp2p or any transport; an implementation lives outside, the
-dependency pointing inward -- the shape `nn.Device` already has (declared in
-`nn`, implemented in `engine/device/gpu`).
+dependency pointing inward -- the shape `device.Layer` already has (declared in
+`engine/device`, implemented in `engine/device/gpu`).
 
 What that protects: `go.mod` has two requires (jit and the goffi it is built
 on) and libp2p is about 150 modules; and there is no cgo, since goffi reaches
@@ -159,7 +159,7 @@ like `io.ReaderAt` instead.
 
 The common thread in 5, 6 and 7 is one architectural move: an interface in
 core, implementations outside, the dependency pointing inward so `cmd/jitllm`
-links none of them. `nn.Device` is the precedent.
+links none of them. `device.Layer` is the precedent.
 
 ## 8. MLX 4-bit checkpoints
 

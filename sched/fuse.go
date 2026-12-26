@@ -59,7 +59,7 @@ type fused struct {
 // worker that found nothing left to claim calls Ahead once per phase, and Ahead
 // returns as soon as Moved reports the region has gone past that phase. It
 // must not write anything a phase reads -- it exists to warm the caches with
-// the next phase's operands (nn's weight prefetch), so a phase runs the same
+// the next phase's operands, a weight prefetch, so a phase runs the same
 // work whether or not it ran.
 type Lookahead interface {
 	Ahead(p *Pool, worker, workers int, tag uint64)

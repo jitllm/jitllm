@@ -722,8 +722,7 @@ type Tensor struct {
 	// kp is the width the weight was packed at when its k is not a whole
 	// number of quantization blocks (a tower 144 wide): the converter pads
 	// it with zero columns to kp, and every product quantizes its k-wide
-	// activation as kp with a zero tail (nn's ragged quantizer on the host,
-	// kernels.QuantizePadded on a device). Zero where k is the packed width.
+	// activation as kp with a zero tail. Zero where k is the packed width.
 	kp int
 	// packed is this weight in the device layout, set for a packed container
 	// type; nil for a verbatim one.
@@ -1097,7 +1096,7 @@ func (e *NotConvertedError) Error() string {
 // openContainer loads a converted model.
 //
 // Every tier reads these bytes: accelerators upload a page untouched and the
-// host reads it in place through nn.MatVecPacked, so a block can live on either
+// host reads it in place, so a block can live on either
 // side of the seam with no repack. Pages are faulted in on demand; a budget
 // that holds every block simply never evicts.
 func openContainer(path string, options ...Option) (*Model, error) {

@@ -731,7 +731,7 @@ func mRopeKeepsTheFivePrinciples(t *testing.T, name string) {
 // front end states, held to transformers as the tier is. A
 // decode row after the picture turns at its own position, off its cache
 // position: the served table turns it by the positions on its axes the instance
-// states for it (nn.RopeAxesDevice), and told one past them it must part from
+// states for it, and told one past them it must part from
 // transformers. Each step serves the table and every stated block once and
 // declines every other block by name, every step run without a recording so
 // that each counts; the reasons are logged. XD-RoPE's table, a pair an element

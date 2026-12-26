@@ -298,7 +298,7 @@ func WithServingSplit(on bool) Option { return func(l *loadOpts) { l.opt.noServi
 
 // WithMatVecGroups sets whether a fused run's matvecs that read one activation
 // run as one region with the activation's quantization folded in
-// (nn.MatVecPackedGroup). On by default, the same bits; off is the A/B arm.
+// On by default, the same bits; off is the A/B arm.
 func WithMatVecGroups(on bool) Option { return func(l *loadOpts) { l.opt.noGroups = !on } }
 
 // WithPrefillChunk pins the rows a prompt chunk carries on the CPU device,

@@ -26,7 +26,7 @@ func RopeTabPlanes(r *graph.Rope, nrot int) []float32 {
 
 // RopeAxesPlanes is the folded planes of a rotary over several position
 // axes, nil for any other: the composer's table reads them with each row's
-// positions on the axes (nn.RopeAxesDevice), each of the table's pairs at the
+// positions on the axes, each of the table's pairs at the
 // frequency its run states.
 func RopeAxesPlanes(r *graph.Rope) []float32 {
 	if r == nil || r.NRot <= 0 || len(r.Runs) == 0 {
