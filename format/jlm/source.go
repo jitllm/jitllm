@@ -177,6 +177,45 @@ func (f *Frames) lend(b int, rs []Range) []byte {
 	}
 }
 
+// splitHeld splits runs of page b, in chunks of cs bytes, into the stretches
+// this view holds or is reading (held) and the rest (miss), in pl's scratch;
+// nothing where it holds no part of the page or counts it in chunks of
+// another size.
+func (f *Frames) splitHeld(pl *ioPlan, b int, runs []run, cs uint64) (held, miss []run) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	held, miss = pl.held[:0], pl.miss[:0]
+	if !f.live() || f.chunkSize() != cs || f.pages[b] == nil || f.filled == nil {
+		return nil, nil
+	}
+	nc := f.chunksFor(b)
+	have := f.filled[b]
+	if len(have) != nc {
+		return nil, nil
+	}
+	var busy []bool
+	if f.busy != nil && len(f.busy[b]) == nc {
+		busy = f.busy[b]
+	}
+	in := func(c int) bool { return c < nc && (have[c] || busy != nil && busy[c]) }
+	for _, r := range runs {
+		for c := r.lo; c < r.hi; {
+			e, h := c+1, in(c)
+			for e < r.hi && in(e) == h {
+				e++
+			}
+			if h {
+				held = append(held, run{c, e})
+			} else {
+				miss = append(miss, run{c, e})
+			}
+			c = e
+		}
+	}
+	pl.held, pl.miss = held, miss
+	return held, miss
+}
+
 // adopt takes in rs of page b, which other frames read into from (the
 // page, from its first byte): where this view has no frame for the page and
 // room for one without evicting anything, it gets one, and the chunks rs

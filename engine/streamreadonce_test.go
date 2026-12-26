@@ -17,9 +17,10 @@ import (
 // CPU not listed, under a host budget twice the model, with the packed arena
 // given what that budget has left after the weights, as cmd/jitllm gives it.
 // The host page cache keeps the pages the card streams, so across a prompt of
-// several chunks and the tokens after it the container is read once: the
-// bytes the pager's syscalls asked for (jlm.File.ReadBytes) are at most the
-// file, and the decoded tokens read nothing.
+// several chunks and the tokens after it the container is read once: no
+// chunk of a page is read twice (jlm.File.ReadAgainBytes), the bytes the
+// pager's syscalls asked for (jlm.File.ReadBytes) are the file's, and the
+// decoded tokens read nothing.
 //
 // It runs a dense model on a card of half its weights, and gpt-oss-20b, the
 // mixture the report was taken on, on a card of a sixth: a card reads an
@@ -103,22 +104,28 @@ func streamedPagesReadOnce(t *testing.T, path, spec string, part uint64, fits bo
 		}
 	}
 	read := uint64(m.Container.ReadBytes())
+	again := m.Container.ReadAgainBytes()
 	ps := g.Stats()
-	t.Logf("%s under a %d-byte host ceiling, a %d-byte arena: %d-byte file, %d read by the prompt (%d tokens, %d-row chunks), %d by %d tokens; %d page-ins; reserved %d; cache %s",
-		spec, host, arena, size, prompt, len(ids), chunk, read-prompt, ntok, ps.PageIns, g.HostReserved(), pc.Stats())
+	t.Logf("%s under a %d-byte host ceiling, a %d-byte arena: %d-byte file, %d read by the prompt (%d tokens, %d-row chunks), %d by %d tokens, %d of it chunks of pages read before; %d page-ins; reserved %d; cache %s",
+		spec, host, arena, size, prompt, len(ids), chunk, read-prompt, ntok, again, ps.PageIns, g.HostReserved(), pc.Stats())
 	if ps.PageIns <= nl {
 		t.Fatalf("%d page-in(s) over %d blocks: the blocks did not stream", ps.PageIns, nl)
 	}
 	if !fits {
-		if read <= size {
-			t.Fatalf("under a ceiling half the model the pager read %d bytes of a %d-byte file: "+
-				"the counter never saw a page read twice", read, size)
+		if read <= size || again == 0 {
+			t.Fatalf("under a ceiling half the model the pager read %d bytes of a %d-byte file, %d of them again: "+
+				"the counters never saw a page read twice", read, size, again)
 		}
 		return
 	}
-	if read > size {
-		t.Errorf("the pager read %d bytes of a %d-byte file (%.2fx) under a host budget twice the model: "+
-			"a streamed page the cache had room for was read again", read, size, float64(read)/float64(size))
+	if again != 0 {
+		t.Errorf("%d bytes of chunks the pager had read before were read again under a host budget twice the model", again)
+	}
+	// A read asks for whole chunks, so a page's last chunk is rounded up:
+	// the bytes asked can pass the file by under a chunk a page.
+	if limit := size + uint64(m.Container.NPages())*m.Container.ChunkBytes(); read > limit {
+		t.Errorf("the pager read %d bytes of a %d-byte file (%.2fx) under a host budget twice the model, past its %d pages' rounding: "+
+			"a streamed page the cache had room for was read again", read, size, float64(read)/float64(size), m.Container.NPages())
 	}
 	if read != prompt {
 		t.Errorf("%d tokens after the prompt read %d bytes: every page was read by then", ntok, read-prompt)

@@ -567,6 +567,26 @@ func TestAPageReadInPartsReachesTheCacheWhole(t *testing.T) {
 	if !fx.cv.Filled(p) {
 		t.Fatalf("the cache view holds expert page %d in part after a card read it whole in two parts", p)
 	}
+	// On a file nothing has read, the second part is the page's other
+	// chunks, not the page again.
+	fresh, err := jlm.Open(fx.c.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fresh.Close()
+	parts, err := jlm.NewFrames(fresh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parts.Close()
+	for _, r := range []jlm.Range{{Off: base, N: half}, {Off: base + half, N: n - half}} {
+		if err := parts.EnsureRanges(p, []jlm.Range{r}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if again := fresh.ReadAgainBytes(); again != 0 {
+		t.Fatalf("a page read once, in two parts, counts %d bytes read again", again)
+	}
 	next, err := jlm.NewFrames(fx.c)
 	if err != nil {
 		t.Fatal(err)
@@ -584,5 +604,59 @@ func TestAPageReadInPartsReachesTheCacheWhole(t *testing.T) {
 	}
 	if !bytes.Equal(next.Page(p), fx.want[p]) {
 		t.Fatalf("expert page %d copied from the cache is not the file's", p)
+	}
+}
+
+// TestARunTheCacheHoldsInPartReadsOnlyTheRest: a card's frames read the
+// first part of an expert page through the cache view, and a second card's
+// frames then ask for a range from the chunk before that part's end to the
+// page's end. The cache holds the first chunk of that range and not the
+// rest, so the second card copies the chunk it holds and reads only the
+// chunks it lacks from the file.
+//
+// VIOLATION SIGNATURE. A reader that copies from the cache only when it
+// holds every chunk of the run reads the whole run, the held chunk again:
+// gpt-oss-20b streamed through a V100 read 95 MiB of its pages twice, a
+// chunk at the cut of every expert page.
+func TestARunTheCacheHoldsInPartReadsOnlyTheRest(t *testing.T) {
+	fx := newCacheFixture(t, jlm.AutoSize, 0)
+	p := fx.e0
+	base, n := fx.c.PageBounds(p)
+	first, err := jlm.NewFrames(fx.c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	if err := first.SetSource(fx.cv); err != nil {
+		t.Fatal(err)
+	}
+	cs := first.ChunkBytes()
+	half := n / 2 / cs * cs
+	if half < cs || half >= n {
+		t.Fatalf("expert page of %d bytes at %d-byte chunks does not split in two", n, cs)
+	}
+	if err := first.EnsureRanges(p, []jlm.Range{{Off: base, N: half}}); err != nil {
+		t.Fatal(err)
+	}
+	next, err := jlm.NewFrames(fx.c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer next.Close()
+	if err := next.SetSource(fx.cv); err != nil {
+		t.Fatal(err)
+	}
+	read := fx.c.ReadBytes()
+	if err := next.EnsureRanges(p, []jlm.Range{{Off: base + half - cs, N: n - half + cs}}); err != nil {
+		t.Fatal(err)
+	}
+	got := uint64(fx.c.ReadBytes() - read)
+	t.Logf("page of %d bytes, %d-byte chunks: the cache held the first %d; the next card read %d for the range from %d", n, cs, half, got, half-cs)
+	if got > n-half {
+		t.Fatalf("the next card read %d bytes for a range of which the cache held %d: only the %d it lacked were to read",
+			got, cs, n-half)
+	}
+	if !bytes.Equal(next.Page(p)[half-cs:], fx.want[p][half-cs:]) {
+		t.Fatalf("expert page %d, part copied and part read, is not the file's", p)
 	}
 }
