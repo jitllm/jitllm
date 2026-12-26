@@ -13,12 +13,12 @@ import "github.com/jitllm/jitllm/composer/ir"
 //
 // A kernel joins when its element is a workgroup of the first's size, it
 // is of the first's kind, it carries no positions, heads or live rows, it
-// reads no index of the whole launch, and every store it makes is its
+// reads no index of the whole launch, every store it makes is its
 // workgroup's own, and the launch holds no more workgroup memory than the
-// device states a workgroup may declare (fits). Forms of a capacity (Kernel.Capacity) join forms of its
-// capacity and row tiling (Space[0]) and cut (Kernel.Cut) alone, their
-// launch laid out row tile by row tile (merge) so CallRows holds it to a
-// call's rows as it held each. A guard is a scope to the lowering:
+// device states a workgroup may declare (fits). Forms of a capacity
+// (Kernel.Capacity) join forms of its capacity and row tiling (Space[0])
+// and cut (Kernel.Cut) alone, their launch laid out row tile by row tile
+// (merge) so CallRows holds it to a call's rows as it held each. A guard is a scope to the lowering:
 // what a share reads is made inside its guard and dies there, so the launch
 // holds one share's values at a time.
 type Siblings struct{}
