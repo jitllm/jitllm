@@ -1003,7 +1003,7 @@ What is not built, each with what shows it:
   configuration never selected.
 - **A session owns its history; the instance owns the placement; the tier owns
   the weights.** Each session's device history is its own view of the tier
-  (`gpu.GPU.Attach()`), which satisfies `nn.LayerDevice` unchanged. Refusing a
+  (`gpu.GPU.Attach()`), which satisfies `device.Layer` unchanged. Refusing a
   second session is not an option, stated by the user: *"we can't refuse,
   jitllm is an inference os multimodel multi devices multi instances"*. A
   session's view letting a block go leaves it on the card for every other view
@@ -1155,7 +1155,7 @@ JIT and state) was llama.cpp's technical debt, not a property of the model.
 - **The class token goes where the reference puts it** (InternVL first, as
   transformers does and llama.cpp does not; Llama 4 last).
 - **A bidirectional run in a causal prompt is a per-row key count**
-  (`Span.Bidir`, `nn.KeyRunDevice`, `engine/bidir.go`): a prefill chunk
+  (`Span.Bidir`, `engine.KeyRunDevice`, `engine/bidir.go`): a prefill chunk
   never cuts one, and a device that cannot honour it does not run the chunk.
 
 Evidence: `.notes/engineering-history/model-correctness.md` ("Vision as blocks:
