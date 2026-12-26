@@ -664,8 +664,8 @@ func (g *devTier) compilePart(sl *composedPart, codes []composer.Code, rows int)
 }
 
 // bindsApart refuses a form a code of which binds one buffer, as share lays
-// them out, to two parameters a phase writes one of and reads or writes the
-// other (ir.Kernel.ValidateBinding). A code of one workgroup (the phases
+// them out, to two parameters a phase writes one of and reads the other
+// (ir.Kernel.ValidateBinding). A code of one workgroup (the phases
 // pass's) is ordered by its workgroup barriers.
 func (f *partForm) bindsApart() error {
 	for ci, fc := range f.codes {

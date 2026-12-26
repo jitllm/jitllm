@@ -12,7 +12,7 @@ import (
 // TestASplitCombineSplitsIntoPlanesOfItsOwn forms a vocabulary's projection
 // on a card of 80 units, the sum a split cuts into planes and a later split
 // cuts the planes' combine again. No code binds one operand to two of its
-// parameters where a phase writes one and reads or writes the other
+// parameters where a phase writes one and reads the other
 // (ir.Kernel.ValidateBinding): the combine's own split writes planes of its
 // own, not the ones it reads.
 //
