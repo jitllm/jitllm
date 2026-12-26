@@ -65,14 +65,14 @@ func TestATowerIsBuiltForItsPicture(t *testing.T) {
 		t.Fatalf("a 3000-row picture: the set is %d rows and %d bytes (placed at %d)", dt.runRowSet().cap, grown, placed)
 	}
 	// The grid itself: asked of the budget, not of the card. Whole, it does
-	// not fit; with the row-chunked set refused (NoTowerChunks), so is the
+	// not fit; with the row-chunked set refused (NoNonCausalChunks), so is the
 	// picture, and nothing is allocated for it.
 	bufs, held := d.bufs, live()
-	dt.NoTowerChunks = true
+	dt.NoNonCausalChunks = true
 	if g.ReserveRows(0, p.MaxSeq) {
 		t.Fatalf("a %d-row set fit a %d MB card", p.MaxSeq, budget>>20)
 	}
-	dt.NoTowerChunks = false
+	dt.NoNonCausalChunks = false
 	if d.bufs != bufs || live() != held || dt.runRowSet().cap != dt.runRowSet().widthFor(3000) {
 		t.Fatalf("the refused picture allocated %d buffers (%d -> %d bytes live) and left the set at %d rows",
 			d.bufs-bufs, held, live(), dt.runRowSet().cap)
