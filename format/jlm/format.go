@@ -375,10 +375,7 @@ func decodeHeader(b []byte, size uint64, want uint32) (*Header, error) {
 	if h.DataOff%Align != 0 {
 		return nil, fmt.Errorf("jlm: data offset %d is not %d-aligned", h.DataOff, Align)
 	}
-	for _, s := range []struct {
-		name     string
-		off, len uint64
-	}{
+	for _, s := range []decodeHeaderRow{
 		{"config", h.CfgOff, h.CfgLen},
 		{"vocab", h.VocOff, h.VocLen},
 		{"old runs", h.OldRunsOff, h.OldRunsLen},
@@ -392,11 +389,7 @@ func decodeHeader(b []byte, size uint64, want uint32) (*Header, error) {
 	}
 	// Each page array is checked as a whole: its size is a product of two
 	// header fields, so it is checked for overflow before it is compared.
-	for _, a := range []struct {
-		name       string
-		n          uint64
-		off, psize uint64
-	}{
+	for _, a := range []decodeHeaderRow2{
 		{"block", uint64(h.NBlocks), h.DataOff, h.PageSize},
 		{"run", uint64(h.NRunBlocks), h.RunDataOff, h.RunPageSize},
 		{"expert", uint64(h.NExpPages), h.ExpDataOff, h.ExpPageSize},
@@ -415,6 +408,17 @@ func decodeHeader(b []byte, size uint64, want uint32) (*Header, error) {
 		}
 	}
 	return h, nil
+}
+
+type decodeHeaderRow2 struct {
+	name       string
+	n          uint64
+	off, psize uint64
+}
+
+type decodeHeaderRow struct {
+	name     string
+	off, len uint64
 }
 
 // alignUp rounds n up to the next multiple of Align.

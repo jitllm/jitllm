@@ -987,12 +987,14 @@ func (f *File) Private(mk func() any) any {
 	defer f.closeMu.Unlock()
 	if f.private == nil {
 		f.private = mk()
-		if c, ok := f.private.(interface{ Close() }); ok {
+		if c, ok := f.private.(closer); ok {
 			f.closers = append(f.closers, c.Close)
 		}
 	}
 	return f.private
 }
+
+type closer interface{ Close() }
 
 // Cores is how many files the cache serves now.
 func (c *PageCache) Cores() int {

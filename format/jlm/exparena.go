@@ -133,10 +133,12 @@ func (f *Frames) BankView(e *Entry) (planes [3]unsafe.Pointer, stride uint64, ok
 	if err != nil {
 		return planes, 0, false
 	}
-	for i, pl := range [3]struct{ off, n uint64 }{{e.QSOff, qs}, {e.DOff, d}, {e.SCOff, sc}} {
+	for i, pl := range [3]bankViewRow{{e.QSOff, qs}, {e.DOff, d}, {e.SCOff, sc}} {
 		if pl.n > 0 {
 			planes[i] = unsafe.Add(base, pl.off-f.file.H.ExpDataOff)
 		}
 	}
 	return planes, f.file.H.ExpPageSize, true
 }
+
+type bankViewRow struct{ off, n uint64 }

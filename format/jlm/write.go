@@ -730,10 +730,7 @@ func (l *fileLayout) write(dst string, src *Source) (*Header, error) {
 			return nil, fmt.Errorf("jlm: sizing %s to %d: %w", dst, total, err)
 		}
 	}
-	for _, w := range []struct {
-		off uint64
-		b   []byte
-	}{{0, hdr}, {h.CfgOff, cfgb}, {h.VocOff, vocb},
+	for _, w := range []writeRow{{0, hdr}, {h.CfgOff, cfgb}, {h.VocOff, vocb},
 		{h.TabOff, tab}, {h.FPOff, fpb}} {
 		if _, err := out.WriteAt(w.b, int64(w.off)); err != nil {
 			return nil, err
@@ -793,6 +790,11 @@ func (l *fileLayout) write(dst string, src *Source) (*Header, error) {
 	return h, nil
 }
 
+type writeRow struct {
+	off uint64
+	b   []byte
+}
+
 // writeTensor packs one tensor's source bytes into its place and reports how
 // many bytes it wrote.
 func writeTensor(out *os.File, e *Entry, raw []byte, expPageSize uint64, stored bool) (uint64, error) {
@@ -849,10 +851,7 @@ func writeTensor(out *os.File, e *Entry, raw []byte, expPageSize uint64, stored 
 		if split {
 			sq, sd, ssc = uint64(sh)*expPageSize, uint64(sh)*expPageSize, uint64(sh)*expPageSize
 		}
-		for _, w := range []struct {
-			off uint64
-			b   []byte
-		}{
+		for _, w := range []writeTensorRow{
 			{e.QSOff + sq, qs},
 			{e.DOff + sd, dw},
 			{e.SCOff + ssc, sc},
@@ -866,6 +865,11 @@ func writeTensor(out *os.File, e *Entry, raw []byte, expPageSize uint64, stored 
 		}
 	}
 	return n, nil
+}
+
+type writeTensorRow struct {
+	off uint64
+	b   []byte
 }
 
 // journalSpacing is the source's JournalEvery for a container of total bytes, closer for
