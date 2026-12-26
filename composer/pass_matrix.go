@@ -280,11 +280,12 @@ func (p Matrix) plan(k *Kernel, d Device) (Matrix, bilinear, bool) {
 	// A device whose workgroup memory does not hold the stage takes
 	// half the rows a workgroup, and half the warps along them, until
 	// it does.
-	for d.Shared > 0 && 4*matrixStage(q.Rows, q.Cols, f.depth, q.Warps[0], d) > d.Shared &&
+	gs := d.groupShared()
+	for gs > 0 && 4*matrixStage(q.Rows, q.Cols, f.depth, q.Warps[0], d) > gs &&
 		q.Warps[0] > 1 && q.Warps[0]%2 == 0 && q.Rows%2 == 0 {
 		q.Rows, q.Warps[0] = q.Rows/2, q.Warps[0]/2
 	}
-	if d.Shared > 0 && 4*matrixStage(q.Rows, q.Cols, f.depth, q.Warps[0], d) > d.Shared {
+	if gs > 0 && 4*matrixStage(q.Rows, q.Cols, f.depth, q.Warps[0], d) > gs {
 		return p, f, false
 	}
 	switch {
