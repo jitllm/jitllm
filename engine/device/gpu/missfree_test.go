@@ -130,8 +130,8 @@ func TestARefusedSideIsMeasuredAgain(t *testing.T) {
 // leads that page's by more than the bar; a page the block's call needs is
 // not weighed.
 //
-// VIOLATION SIGNATURE. The least recently used page in place of the
-// coldest (sp.victim): "took slot 0".
+// VIOLATION SIGNATURE. The first block's least recently used page in place
+// of the coldest: "took slot -1, false; want slot 2".
 func TestAMissIsAdmittedByItsHeatLead(t *testing.T) {
 	sp := newExpSpace(3, spaceAlign)
 	a, b := &streamBank{nExpert: 4, li: 0}, &streamBank{nExpert: 4, li: 1}
