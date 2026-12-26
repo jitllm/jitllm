@@ -112,14 +112,15 @@ func (e everySimplify) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) { re
 // what it found nothing to change in, while no pass changed it.
 func TestASettledKernelIsNotSimplifiedAgain(t *testing.T) {
 	every := Default()
-	for kind, p := range every.profiles {
+	for kind := range every.profiles {
+		p := every.Profile(kind)
 		p.Passes = slices.Clone(p.Passes)
 		for i, x := range p.Passes {
 			if s, ok := x.(Simplify); ok {
 				p.Passes[i] = everySimplify{s}
 			}
 		}
-		every.profiles[kind] = p
+		every.SetProfile(kind, p)
 	}
 	r := Default()
 	for i, req := range settleRequests() {
@@ -189,7 +190,8 @@ func TestAPassThatChangesNothingLeavesItsKernel(t *testing.T) {
 	r := Default()
 	r.cache = nil
 	held := 0
-	for kind, p := range r.profiles {
+	for kind := range r.profiles {
+		p := r.Profile(kind)
 		p.Passes = slices.Clone(p.Passes)
 		for i, x := range p.Passes {
 			switch x.(type) {
@@ -202,7 +204,7 @@ func TestAPassThatChangesNothingLeavesItsKernel(t *testing.T) {
 				held++
 			}
 		}
-		r.profiles[kind] = p
+		r.SetProfile(kind, p)
 	}
 	if held == 0 {
 		t.Fatal("no kernel pass was held to its word: the gate proved nothing")
