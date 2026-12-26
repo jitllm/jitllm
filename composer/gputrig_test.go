@@ -1,13 +1,13 @@
 package composer_test
 
 import (
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"testing"
 
 	"github.com/jitllm/jitllm/composer"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testlock"
-	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // TestComposedGPUTrig runs sin, cos and atan2 on every device backend over
@@ -18,7 +18,7 @@ func TestComposedGPUTrig(t *testing.T) {
 	testlock.GPU(t)
 	devs := openDevices()
 	if len(devs) == 0 {
-		testmodels.Missing(t, "no GPU backend on this host: the gate proved nothing")
+		testdevices.NoCard(t, "no GPU backend on this host: the gate proved nothing")
 	}
 	cases := composer.TrigCases()
 	for _, d := range devs {

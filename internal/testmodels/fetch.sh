@@ -326,6 +326,9 @@ falcon/falcon-7b-instruct.Q4_K_M.gguf              mradermacher/falcon-7b-instru
 phi-4-Q4_K_M.gguf                                  bartowski/phi-4-GGUF                                   phi-4-Q4_K_M.gguf                                                               9053114816   large
 DeepSeek-V2-Lite.Q4_K_M.gguf                       mradermacher/DeepSeek-V2-Lite-GGUF                     DeepSeek-V2-Lite.Q4_K_M.gguf                                                    10364416736  large
 Moonlight-16B-A3B-Instruct-Q4_K_M.gguf             gabriellarson/Moonlight-16B-A3B-Instruct-GGUF          Moonlight-16B-A3B-Instruct-Q4_K_M.gguf                                          10540747360  large
+GLM-4.7-Flash-Q4_K_M.gguf                           unsloth/GLM-4.7-Flash-GGUF                             GLM-4.7-Flash-Q4_K_M.gguf                                                        18312339808  large
+zai-org_GLM-4.5-Air-Q4_K_M-00001-of-00002.gguf      bartowski/zai-org_GLM-4.5-Air-GGUF                     zai-org_GLM-4.5-Air-Q4_K_M/zai-org_GLM-4.5-Air-Q4_K_M-00001-of-00002.gguf        39831456672  large
+zai-org_GLM-4.5-Air-Q4_K_M-00002-of-00002.gguf      bartowski/zai-org_GLM-4.5-Air-GGUF                     zai-org_GLM-4.5-Air-Q4_K_M/zai-org_GLM-4.5-Air-Q4_K_M-00002-of-00002.gguf        33670479648  large
 gpt-oss-20b-Q4_K_M.gguf                            unsloth/gpt-oss-20b-GGUF                               gpt-oss-20b-Q4_K_M.gguf                                                         11624759488  large
 Mixtral-8x7B-Instruct-Q3_K_M.gguf                  TheBloke/Mixtral-8x7B-Instruct-v0.1-GGUF               mixtral-8x7b-instruct-v0.1.Q3_K_M.gguf                                          20363356096  large
 Qwen3-Next-80B-A3B-Instruct-Q4_K_M.gguf            unsloth/Qwen3-Next-80B-A3B-Instruct-GGUF               Qwen3-Next-80B-A3B-Instruct-Q4_K_M.gguf                                         48506100512  large

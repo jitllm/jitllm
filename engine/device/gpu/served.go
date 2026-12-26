@@ -324,15 +324,6 @@ func sharedPerUnit(d backend.Device) int {
 	return 0
 }
 
-// groupShared is the most workgroup memory one workgroup declares where the
-// backend states it apart from a unit's, else 0.
-func groupShared(d backend.Device) int {
-	if s, ok := d.(backend.GroupSharedDevice); ok {
-		return s.GroupShared()
-	}
-	return 0
-}
-
 // threadRegs is a thread's registers at the device's most resident threads
 // where its backend says, else 0.
 func threadRegs(d backend.Device) int {
@@ -426,7 +417,7 @@ func (g *devTier) statedDevice(lanes int) composer.Device {
 		Regs: threadRegs(g.dev), ThreadRegs: mostThreadRegs(g.dev), ExactDiv: composer.ExactDivOn(g.dev.API()),
 		Matrix: g.composedMatrix(), HalfPairs: composer.HalfPairsOn(g.dev.API()), BytePerm: composer.BytePermOn(g.dev.API()),
 		VectorLoads: composer.VectorLoadsOn(g.dev.API()), RangeRegs: composer.RangeRegsOn(g.dev.API()), Shared: sharedPerUnit(g.dev),
-		GroupShared: groupShared(g.dev), UnitShared: g.unitShared, Buffers: backend.Bindings(g.dev)}
+		GroupShared: backend.GroupShared(g.dev), UnitShared: g.unitShared, Buffers: backend.Bindings(g.dev)}
 	if dev.Matrix[0] > 0 {
 		dev.Fragment = backend.Fragment(g.dev)
 		dev.LdMatrix = backend.TileLdMatrix(g.dev) && !g.kb.noLdMatrix

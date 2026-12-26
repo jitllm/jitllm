@@ -693,10 +693,13 @@ func (c *Ctx) MaxBuffer() uint64 { return uint64(c.maxStorage) }
 // not refused; dispatch splits it.
 func (c *Ctx) MaxGroups() uint32 { return c.maxGroups }
 
-// MaxShared is the most bytes of workgroup memory one compute shader may
-// declare (maxComputeSharedMemorySize): a pipeline declaring more is outside
-// the specification, and a card running one may lose the device.
-func (c *Ctx) MaxShared() int { return int(c.maxShared) }
+// MaxShared is the most bytes one workgroup may declare in the Workgroup
+// storage class: the device's maxComputeSharedMemorySize, which the
+// specification floors at 16384 and an NVIDIA card reports as 49152. It
+// bounds ONE workgroup, not what a compute unit holds for the workgroups
+// resident on it -- Vulkan states that nowhere in core (backend.vkDev
+// states none, and engine/probe measures it).
+func (c *Ctx) MaxShared() uint32 { return c.maxShared }
 
 func (c *Ctx) Close() {
 	if c.dev != 0 {

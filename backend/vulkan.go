@@ -32,9 +32,6 @@ type vkDev struct {
 // MaxBuffer is the device's maxStorageBufferRange (BufferLimited).
 func (d *vkDev) MaxBuffer() uint64 { return d.c.MaxBuffer() }
 
-// GroupShared is the device's maxComputeSharedMemorySize (GroupSharedDevice).
-func (d *vkDev) GroupShared() int { return d.c.MaxShared() }
-
 // openVulkan opens the Vulkan backend, and drops a software rasteriser.
 //
 // vulkan.Open will take a CPU device (lavapipe, swiftshader) when the host has
@@ -333,6 +330,14 @@ func (v *vkDev) Multiprocessors() int {
 	n, _ := v.c.Cores()
 	return n
 }
+
+// SharedPerWorkgroup is maxComputeSharedMemorySize, the core limit on the
+// bytes one workgroup declares in the Workgroup storage class. The pool a
+// compute unit holds for the workgroups resident on it is stated nowhere in
+// core Vulkan, so this device implements GroupMemoryDevice and not
+// SharedMemoryDevice: a form is held to the one figure the device states, and
+// occupancy to what engine/probe measures.
+func (v *vkDev) SharedPerWorkgroup() int { return int(v.c.MaxShared()) }
 
 // ConcurrentCompile: Compile's Vulkan calls (vkCreateShaderModule,
 // vkCreateDescriptorSetLayout, vkCreatePipelineLayout, vkCreateComputePipelines

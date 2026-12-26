@@ -41,7 +41,7 @@ type candidate struct {
 	// most workgroups one dispatch may ask for along x. See Ctx.MaxGroups.
 	maxGroups uint32
 	// maxShared is VkPhysicalDeviceLimits.maxComputeSharedMemorySize: the
-	// most bytes of workgroup memory one compute shader declares.
+	// most bytes one workgroup may declare. See Ctx.MaxShared.
 	maxShared uint32
 	// storageAlign is VkPhysicalDeviceLimits.minStorageBufferOffsetAlignment:
 	// a storage binding's offset is a multiple of it. See Buf.View.

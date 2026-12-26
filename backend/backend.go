@@ -121,9 +121,22 @@ type MultiprocessorDevice interface{ Multiprocessors() int }
 // memory one multiprocessor holds for the workgroups resident on it.
 type SharedMemoryDevice interface{ SharedPerMultiprocessor() int }
 
-// GroupSharedDevice is a Device that states, apart from a multiprocessor's,
-// the most bytes of workgroup memory one workgroup declares.
-type GroupSharedDevice interface{ GroupShared() int }
+// GroupMemoryDevice is a Device that can say how many bytes of workgroup
+// memory ONE workgroup may declare. It is not SharedMemoryDevice's figure: a
+// multiprocessor holds several workgroups at once, so its memory is a pool
+// above this and bounds occupancy rather than a form. Vulkan states this one
+// and not the pool (maxComputeSharedMemorySize); CUDA and Metal state the
+// pool. A form past this is refused where the device states it.
+type GroupMemoryDevice interface{ SharedPerWorkgroup() int }
+
+// GroupShared is the bytes of workgroup memory one workgroup on d may
+// declare, 0 where d states no such limit.
+func GroupShared(d Device) int {
+	if g, ok := d.(GroupMemoryDevice); ok {
+		return g.SharedPerWorkgroup()
+	}
+	return 0
+}
 
 // BindingDevice is a Device that can say how many buffers one launch binds
 // at most.
