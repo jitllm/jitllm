@@ -356,6 +356,9 @@ type Instance struct {
 	// the device's prefix needs the same LayerPlan the first offer used.
 	plan   nn.LayerPlan
 	ldCand nn.LayerDevice
+	// bases is each call's plan its blocks share (callBase): the
+	// instance's own call's, then each of the model's runs'.
+	bases []sharedPlan
 	// memBudget is what SetMemBudget was asked for -- or what newState read from
 	// sched.MemBudget when nobody did -- kept because the share of it the host
 	// actually gets depends on the device, which may be attached after the budget
@@ -806,12 +809,14 @@ func OpenCPU(opts ...Option) (*cpudev.CPU, error) {
 // prediction block asks its draft's (newDraft), one position more, so the
 // draft's placement and first step grow no scratch the trunk's placement
 // formed, and compose nothing at a step.
-func (s *Instance) deviceSeq() int {
-	if c := s.c; c.NPredict > 0 && s.hi <= c.NLayer {
-		return min(s.maxSeq+1, c.NCtx)
+func (v callView) deviceSeq() int {
+	if c := v.c; c.NPredict > 0 && v.hi <= c.NLayer {
+		return min(v.maxSeq+1, c.NCtx)
 	}
-	return s.maxSeq
+	return v.maxSeq
 }
+
+func (s *Instance) deviceSeq() int { return s.view().deviceSeq() }
 
 // residuals is each of m's blocks' residual: the width and streams of the
 // call it runs in (model.Config.Call).
@@ -847,6 +852,7 @@ func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOp
 		s.readsAcross = s.readsAcross || len(r) > 0
 	}
 	s.winOf = attendWindows(m, lo, hi)
+	s.bases = make([]sharedPlan, 1+len(m.Runs))
 	if err := m.BindDense(fr, &s.dense); err != nil {
 		return nil, err
 	}
@@ -1245,35 +1251,9 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) (err error) {
 	// Mixture blocks are offered too, their banks and router among the
 	// block's matrices by role; PrepLayer declines by name if it cannot run
 	// one.
-	c := s.c
-	p := nn.LayerPlan{
-		// Whose blocks these are: a device holds one model's at a time.
-		Model: s.m.Id, File: s.m.Container, FrameBudget: s.pageQuota.Load(), HostFrames: s.fr,
-		NEmbd: c.NEmbd, NHead: c.NHead, NKVHead: c.NKVHead, HeadDim: c.HeadDim,
-		NRot: c.NRot, NFFN: c.NFFN, MaxSeq: s.deviceSeq(), Vocab: c.NVocab,
-		RMSEps: c.RMSEps, RopeBase: c.RopeBase, RopeNeox: c.RopeNeox,
-		// The folded constants the host's rotary kernel reads, each table's,
-		// so the device builds its own and the two tiers agree by
-		// construction.
-		RopeTabs: s.ropeTabs(),
-		// The tables as the front end states them, for a device that
-		// serves them (front.go).
-		Tables:     s.tableGraphs(),
-		GridPlanes: s.gridPlanes(),
-		RopeMarks:  s.marksCap(),
-		Rotaries:   s.rotaries(),
-		RopePairs:  c.RopePairs,
-		// The sliding window itself (TestSlidingWindowRunsOnTheDevice).
-		SWAWindow: windowFor(s.winOf, s.maxSeq),
-		// Zero for a dense model, which is what makes every existing plan
-		// unchanged.
-		NExpert: c.NExpert, NExpertUsed: c.NExpertUsed,
-		// The shared expert's width, which the tier checks the shared
-		// expert's weights against.
-		NFFNShExp: c.NFFNShExp,
-		// The block's own geometry is planFor's.
-		MixedGeom: c.MixedGeom(),
-	}
+	p := s.callBase(0)
+	// Whose blocks these are: a device holds one model's at a time.
+	p.Model, p.File, p.FrameBudget, p.HostFrames = s.m.Id, s.m.Container, s.pageQuota.Load(), s.fr
 	// A caller that did not list the CPU gives the instance's view none of
 	// the model's pages: a card pages through the process's cache, and
 	// reads into frames of its own what the cache does not hold.
@@ -2670,12 +2650,83 @@ func (s *Instance) planHead() uint64 {
 	return n + model.TensorBytes(s.dense.PosEmbd)
 }
 
+// plan is what every block of the call shares, as a device is offered
+// them: the call's geometry, its context, its rotary tables and windows.
+// Whose blocks they are, the file and the frames are the instance's
+// (SetDeviceLayers).
+func (v callView) plan() nn.LayerPlan {
+	c := v.c
+	return nn.LayerPlan{
+		NEmbd: c.NEmbd, NHead: c.NHead, NKVHead: c.NKVHead, HeadDim: c.HeadDim,
+		NRot: c.NRot, NFFN: c.NFFN, MaxSeq: v.deviceSeq(), Vocab: c.NVocab,
+		RMSEps: c.RMSEps, RopeBase: c.RopeBase, RopeNeox: c.RopeNeox,
+		// The folded constants the host's rotary kernel reads, each table's,
+		// so the device builds its own and the two tiers agree by
+		// construction.
+		RopeTabs: v.ropeTabs(),
+		// The tables as the front end states them, for a device that
+		// serves them (front.go).
+		Tables:     v.tableGraphs(),
+		GridPlanes: v.gridPlanes(),
+		RopeMarks:  v.marksCap(),
+		Rotaries:   v.rotaries(),
+		RopePairs:  c.RopePairs,
+		// The sliding window itself (TestSlidingWindowRunsOnTheDevice).
+		SWAWindow: windowFor(v.wins, v.maxSeq),
+		// Zero for a dense model, which is what makes every existing plan
+		// unchanged.
+		NExpert: c.NExpert, NExpertUsed: c.NExpertUsed,
+		// The shared expert's width, which the tier checks the shared
+		// expert's weights against.
+		NFFNShExp: c.NFFNShExp,
+		// The block's own geometry is planFor's.
+		MixedGeom: c.MixedGeom(),
+	}
+}
+
+// sharedPlan is a call's shared plan, made once.
+type sharedPlan struct {
+	once sync.Once
+	p    nn.LayerPlan
+}
+
+// callBase is the plan every block of call k shares (callView.plan), made
+// the first time it is asked: the instance's own call's for k 0, run k-1's
+// otherwise (callOf).
+func (s *Instance) callBase(k int) nn.LayerPlan {
+	b := &s.bases[k]
+	b.once.Do(func() {
+		v := s.view()
+		if k > 0 {
+			v = runView(s.m, k-1)
+		}
+		b.p = v.plan()
+	})
+	return b.p
+}
+
+// callOf is the call block li runs in, as callBase names it: 0 for the
+// instance's own, 1+i for run i's.
+func (s *Instance) callOf(li int) int {
+	c := s.m.Cfg.Call(li)
+	if c == s.c {
+		return 0
+	}
+	for i, r := range s.m.Cfg.Runs {
+		if r == c {
+			return 1 + i
+		}
+	}
+	return 0
+}
+
 // planFor is the block's plan with no weights in it: s.plan adjusted for what
 // this block is. Nothing here reads the block's page, so nn.PlanDecliner can
 // answer before the page-in.
 func (s *Instance) planFor(li int) *nn.LayerPlan {
-	c := s.c
-	plan := s.plan
+	c := s.m.Cfg.Call(li)
+	plan := s.callBase(s.callOf(li))
+	plan.Model, plan.File, plan.FrameBudget, plan.HostFrames = s.plan.Model, s.plan.File, s.plan.FrameBudget, s.plan.HostFrames
 	l := &s.m.Layers[li]
 	// An ungated FFN has no gate tensor, which build() recorded without a
 	// page-in: the entry is bound at load whether or not the block is resident.
@@ -2713,7 +2764,7 @@ func (s *Instance) planFor(li int) *nn.LayerPlan {
 		plan.RopeTabs = plan.RopeTabs[:min(len(plan.RopeTabs), 1)]
 	}
 	plan.MixedGeom = c.OwnGeoms() || plan.HeadSet && c.MixedGeom()
-	plan.Rotary = s.blockRotary(plan.Graph)
+	plan.Rotary = blockRotary(plan.Rotaries, plan.Graph)
 	plan.OwnGeom = c.OwnGeoms() && plan.Rotary != 0 || plan.HeadDim != c.HeadDim || plan.NKVHead != c.NKVHead || plan.NRot != c.NRot
 	plan.VFromK = l.VFromK
 	plan.SideW = c.SideWidth()
@@ -4313,16 +4364,18 @@ func (s *Instance) batchTables(n int) nn.RopeTables {
 }
 
 // ropeTabs is each rotary table's folded planes for a device
-// (nn.LayerPlan.RopeTabs): the model's rotary at the instance's context
-// first, then each further rotary's.
-func (s *Instance) ropeTabs() [][]float32 {
-	first := s.axesPlanes()
+// (nn.LayerPlan.RopeTabs): the model's rotary at the call's context first,
+// then each further rotary's, as many as the call has rows of tables for
+// (initTables).
+func (v callView) ropeTabs() [][]float32 {
+	first := v.axesPlanes()
 	if first == nil {
-		first = model.RopeTabPlanes(s.m.RopeFor(s.maxSeq), s.c.NRot)
+		first = model.RopeTabPlanes(v.m.RopeFor(v.maxSeq), v.c.NRot)
 	}
 	out := [][]float32{first}
-	for i := 1; i < nn.MaxRopeTables && s.tabW[i] > 0; i++ {
-		out = append(out, s.m.CpuTablePlanes(i, s.maxSeq))
+	rs := v.rotaries()
+	for i := 1; i < nn.MaxRopeTables && i < len(rs) && rs[i].NRot > 0; i++ {
+		out = append(out, v.m.CpuTablePlanes(i, v.maxSeq))
 	}
 	return out
 }

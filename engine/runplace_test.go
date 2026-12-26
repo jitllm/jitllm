@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
@@ -207,5 +208,62 @@ func TestAClipSpanNamesItsRows(t *testing.T) {
 	}
 	if same {
 		t.Fatal("two clips make one key")
+	}
+}
+
+// TestARunsPlansAreTheParents asks the parent instance the plan of every
+// block of every run and holds it to the plan the instance over the run's
+// blocks makes, field for field: a run's block is planned from the model's
+// config and the block's own facts, not from the instance asking. The
+// history's pool (Spec) is left out: the instance holding the block's
+// history states it. The parent's plan of a text block is the arm's
+// control: it must differ, or the comparison could not see a plan taken
+// from the wrong call.
+func TestARunsPlansAreTheParents(t *testing.T) {
+	type arm struct {
+		name string
+		open func(*testing.T) *model.Model
+	}
+	arms := []arm{
+		{"synth-qwen2vl", func(t *testing.T) *model.Model { m, _, _ := openQVLTower(t, "synth-qwen2vl"); return m }},
+		{"d1-omni", d1OmniOpen},
+	}
+	for _, a := range arms {
+		t.Run(a.name, func(t *testing.T) {
+			m := a.open(t)
+			defer m.Close()
+			s := testInstance(t, m, 64)
+			compared := 0
+			for i := range m.Runs {
+				r := &m.Runs[i]
+				if err := readyOf(s, r.Decodes()); err != nil {
+					t.Fatal(err)
+				}
+				rs := runOf(s, r.Decodes())
+				if rs == nil || rs.s == nil {
+					t.Fatalf("run %d has no instance of its own", i)
+				}
+				if r.Graphs.Chain {
+					continue
+				}
+				text := *s.planFor(0)
+				for li := r.Base; li < r.Base+len(r.Graphs.Blocks); li++ {
+					got, want := *s.planFor(li), *rs.s.planFor(li)
+					got.Spec, want.Spec = nil, nil
+					if !reflect.DeepEqual(got, want) {
+						t.Fatalf("run %d block %d: the parent plans it %+v, the run's instance %+v", i, li, got, want)
+					}
+					text.Spec, text.Graph, text.Run = nil, got.Graph, got.Run
+					if reflect.DeepEqual(text, got) {
+						t.Fatalf("run %d block %d plans as the text's first block: the arm cannot tell the calls apart", i, li)
+					}
+					compared++
+				}
+			}
+			if compared == 0 {
+				t.Fatal("no run block was compared: the gate proved nothing")
+			}
+			t.Logf("%d run blocks over %d runs plan alike from the parent and the run's instance", compared, len(m.Runs))
+		})
 	}
 }
