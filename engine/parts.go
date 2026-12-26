@@ -168,8 +168,14 @@ func (s *Instance) placeParts() {
 	if p.Spans != nil {
 		s.spanParts, s.spanErr = pp.Spans, pp.SpanErr
 		for i := range s.encoders {
-			if r := s.encoders[i].run; r != nil && i < len(pp.Spans) {
-				r.parts = pp.Spans[i]
+			r := s.encoders[i].run
+			if r == nil || i >= len(pp.Spans) {
+				continue
+			}
+			r.parts = pp.Spans[i]
+			// The run's call writes its own input rows and rotary tables.
+			if i < len(pp.SpanInputs) && pp.SpanInputs[i] != nil {
+				r.frame.inputs, r.frame.tables = pp.SpanInputs[i], pp.SpanTables[i]
 			}
 		}
 	}

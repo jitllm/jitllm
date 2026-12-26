@@ -40,11 +40,11 @@ type PageCache struct {
 	lastHalve  time.Time
 	// resv is update's scratch: the devices' reservers seen, each once.
 	resv []nn.HostReserver
-	// askMu makes deviceHolds' walk one at a time; ask and segs are its
-	// scratch, the instances over a file and their segments' instances, so
-	// the residency hook allocates nothing per page.
-	askMu     sync.Mutex
-	ask, segs []*Instance
+	// askMu makes deviceHolds' walk one at a time; ask is its scratch, the
+	// instances over a file, so the residency hook allocates nothing per
+	// page.
+	askMu sync.Mutex
+	ask   []*Instance
 	// watch reads the host's free memory for update without allocating;
 	// watchMu makes its reads one at a time.
 	watchMu sync.Mutex
@@ -98,14 +98,6 @@ func (c *PageCache) deviceHolds(f *jlm.File, p int) bool {
 		}
 	}
 	c.mu.Unlock()
-	// A segment's blocks are placed by the instance that runs them (the
-	// tower's), which is not one the cache joined: collected under its
-	// parent's lock and asked under its own.
-	c.segs = c.segs[:0]
-	for _, s := range c.ask {
-		s.With(func(in *Instance) { c.segs = in.segmentRuns(c.segs) })
-	}
-	c.ask = append(c.ask, c.segs...)
 	for _, s := range c.ask {
 		held := false
 		s.With(func(in *Instance) { held = in.holdsPage(f, p) })
@@ -190,18 +182,6 @@ func (c *PageCache) SetHalfLife(d time.Duration) {
 // pages held nowhere, read behind the demanded ones.
 func (c *PageCache) SetReadAhead(on bool) { c.jc.SetReadAhead(on) }
 
-// segmentRuns appends the instances running this one's segments: a tower's
-// blocks are placed by the instance that runs them, which is not one the
-// cache joined. Callers hold s.mu.
-func (s *Instance) segmentRuns(dst []*Instance) []*Instance {
-	for i := range s.encoders {
-		if r := s.encoders[i].run; r != nil && r.s != nil && r.s != s {
-			dst = append(dst, r.s)
-		}
-	}
-	return dst
-}
-
 // holdsPage reports a device of this instance holding page p of f, its
 // model's container: every block of its range reading the page placed on a
 // device that took the host page back (nn.HostPageReleaser), and, for an
@@ -228,16 +208,18 @@ func (s *Instance) holdsPage(f *jlm.File, p int) bool {
 		return false
 	}
 	readers := 0
-	for li := s.lo; li < s.hi; li++ {
-		if f.PageOf(li) != wp {
-			continue
-		}
-		readers++
-		if !s.devAt(li) || !rel.ReleasesHostPage(li) {
-			return false
-		}
-		if wp != p && !eh.HoldsExperts(li) {
-			return false
+	for _, rr := range s.placedRanges() {
+		for li := rr[0]; li < rr[1]; li++ {
+			if f.PageOf(li) != wp {
+				continue
+			}
+			readers++
+			if !s.devAt(li) || !rel.ReleasesHostPage(li) {
+				return false
+			}
+			if wp != p && !eh.HoldsExperts(li) {
+				return false
+			}
 		}
 	}
 	return readers > 0

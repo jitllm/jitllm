@@ -1,10 +1,12 @@
 package engine
 
 import (
+	"fmt"
 	"image"
 
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/nn"
 )
 
 // segOf is the model's segment reading inputs of kind k, nil for none.
@@ -267,4 +269,47 @@ func runBlockGraphSet(s *jlm.Source, r jlm.Reads, j int, enc string) {
 		}
 		run.Graphs.SetBlock(j, enc)
 	}
+}
+
+// runOn is how many of run tr's blocks a device holds, from its first on:
+// the run's seam.
+func runOn(s *Instance, tr *runState) int {
+	n := 0
+	for li := tr.frame.lo; li < tr.frame.hi && s.devAt(li); li++ {
+		n++
+	}
+	return n
+}
+
+// placeRunOn puts the first n blocks of the run reading k on d and the rest
+// on the CPU device, the instance attached to d first where it is not: every
+// run's blocks go with it, the instance's own none.
+func placeRunOn(s *Instance, k jlm.Reads, d nn.LayerDevice, n int) error {
+	if mt, ok := d.(nn.ModelTier); ok {
+		d = mt.ForModel(s.m.Id)
+	}
+	if s.ldCand != d {
+		if err := s.SetDeviceLayers(d, 0); err != nil {
+			return err
+		}
+	}
+	tr := runOf(s, k)
+	if tr == nil {
+		return fmt.Errorf("the instance runs no run reading %v", k)
+	}
+	if runOn(s, tr) == n {
+		return nil
+	}
+	s.runHome(tr)
+	s.enterCall(tr)
+	err := s.offerCall(d, n)
+	s.leaveCall(tr)
+	s.seamFrom()
+	return err
+}
+
+// inCall runs the instance in run tr's call until the function it returns.
+func inCall(s *Instance, tr *runState) func() {
+	s.enterCall(tr)
+	return func() { s.leaveCall(tr) }
 }

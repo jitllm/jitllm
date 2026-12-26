@@ -56,7 +56,8 @@ func projectorFrom(t *testing.T, s *Instance, from, to int, rows []float32, gw, 
 		t.Fatal(err)
 	}
 	m, tr := s.m, runOf(s, jlm.ReadsPixels)
-	ts := tr.s
+	ts := s
+	defer inCall(s, tr)()
 	E := int(embdOf(m, jlm.ReadsPixels))
 	n := len(rows) / E
 	// The head the container STORES, bound to this grid and sliced to the ops

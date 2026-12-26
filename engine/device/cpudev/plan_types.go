@@ -74,6 +74,12 @@ func (e *Exec) PlaceParts(p *nn.PartsPlan) nn.PlacedParts {
 			parts = t
 		}
 		out.Spans, out.SpanErr = append(out.Spans, parts), append(out.SpanErr, err)
+		var in nn.InputsDevice
+		var tab nn.TablesDevice
+		if sp.Call != nil && e.dev != nil {
+			in, tab = e.callParts(sp.Call)
+		}
+		out.SpanInputs, out.SpanTables = append(out.SpanInputs, in), append(out.SpanTables, tab)
 	}
 	return out
 }

@@ -60,7 +60,8 @@ func towerPixelsAt(t *testing.T, s *Instance, img image.Image, i int) ([]float32
 		t.Fatal(err)
 	}
 	tr, m := runOf(s, jlm.ReadsPixels), s.m
-	tg, ts := pixelGraphs(m), tr.s
+	tg, ts := pixelGraphs(m), s
+	defer inCall(s, tr)()
 	words, pl, err := decodePicture(tr, img)
 	if err != nil {
 		t.Fatal(err)

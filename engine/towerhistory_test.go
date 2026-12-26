@@ -25,14 +25,14 @@ func TestTowerHoldsOneBlocksHistory(t *testing.T) {
 			encode := func(spent bool) ([]float32, *kvCache) {
 				s := testInstance(t, m, 64, opts...)
 				t.Cleanup(func() { s.Close() })
-				if runOf(s, jlm.ReadsPixels) == nil || runOf(s, jlm.ReadsPixels).s.kv == nil {
+				if runOf(s, jlm.ReadsPixels) == nil || runOf(s, jlm.ReadsPixels).sess.kv == nil {
 					t.Fatalf("the instance holds no tower run: %v", readyOf(s, jlm.ReadsPixels))
 				}
-				ts := runOf(s, jlm.ReadsPixels).s
-				kv := ts.kv
-				for li := ts.lo; li < ts.hi; li++ {
+				rt := runOf(s, jlm.ReadsPixels)
+				kv := rt.sess.kv
+				for li := rt.frame.lo; li < rt.frame.hi; li++ {
 					if li >= len(kv.kvl.callOnly) || !kv.kvl.callOnly[li] {
-						t.Fatalf("the run's block %d keeps its keys past its call", li-ts.lo)
+						t.Fatalf("the run's block %d keeps its keys past its call", li-rt.frame.lo)
 					}
 				}
 				if !spent {
@@ -74,26 +74,25 @@ func TestARunsBlocksAttendAsTheirGraphsState(t *testing.T) {
 	s := testInstance(t, m, 64, opts...)
 	defer s.Close()
 	r := runOf(s, jlm.ReadsPixels)
-	if r == nil || r.s.hi <= r.s.lo {
+	if r == nil || r.frame.hi <= r.frame.lo {
 		t.Fatalf("the instance holds no run of blocks: %v", readyOf(s, jlm.ReadsPixels))
 	}
-	ts := r.s
-	for li := ts.lo; li < ts.hi; li++ {
-		if !ts.planFor(li).NonCausal {
-			t.Fatalf("the run's block %d, which attends both ways, does not run whole", li-ts.lo)
+	for li := r.frame.lo; li < r.frame.hi; li++ {
+		if !s.planFor(li).NonCausal {
+			t.Fatalf("the run's block %d, which attends both ways, does not run whole", li-r.frame.lo)
 		}
 	}
-	g := m.Composing().BlockGraph(ts.lo)
+	g := m.Composing().BlockGraph(r.frame.lo)
 	at := slices.IndexFunc(g.Ops, func(o graph.Op) bool { return o.Kind == graph.OpAttend })
 	if at < 0 || !g.Ops[at].Attr.Bidir {
 		t.Fatal("VIOLATION: the run's first block states no two-way attention to make causal")
 	}
 	g.Ops[at].Attr.Bidir = false
 	defer func() { g.Ops[at].Attr.Bidir = true }()
-	if ts.planFor(ts.lo).NonCausal {
+	if s.planFor(r.frame.lo).NonCausal {
 		t.Fatal("a block of the run whose attention is stated causal runs whole")
 	}
-	if !ts.planFor(ts.lo + 1).NonCausal {
+	if !s.planFor(r.frame.lo + 1).NonCausal {
 		t.Fatal("making one block causal changed another's")
 	}
 }

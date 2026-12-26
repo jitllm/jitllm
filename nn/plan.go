@@ -132,6 +132,10 @@ type SpanPlan struct {
 	Chain []PartPlan
 	Dense Tensors
 	TapsW []Tensors
+	// Call is the run's call's own input rows and rotary tables (its Inputs
+	// and Tables; nothing else of it is read), nil for a run whose blocks
+	// run as no call of the instance's (a chain's).
+	Call *PartsPlan
 }
 
 // BandScratch is the words a class's bands run in: each of the bands'
@@ -161,6 +165,10 @@ type PlacedParts struct {
 	KVConv  [KVFormats]KVConvDevice
 	Spans   []SpanParts
 	SpanErr []error
+	// SpanInputs and SpanTables are each SpanPlan's call's input rows and
+	// rotary tables, nil where it states no call.
+	SpanInputs []InputsDevice
+	SpanTables []TablesDevice
 }
 
 // BlockSetPlacer is a device that prepares several blocks in one call,

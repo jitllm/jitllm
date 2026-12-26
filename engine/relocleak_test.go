@@ -881,15 +881,15 @@ func relocLeakTower(t *testing.T, cards int) {
 		if err := readyOf(s, jlm.ReadsPixels); err != nil {
 			t.Fatal(err)
 		}
-		ts := runOf(s, jlm.ReadsPixels).s
+		rt := runOf(s, jlm.ReadsPixels)
 		nb := len(pixelGraphs(m).Blocks)
-		if err := ts.SetDeviceLayers(g, nb); err != nil {
+		if err := placeRunOn(s, jlm.ReadsPixels, g, nb); err != nil {
 			t.Fatal(err)
 		}
-		if n := ts.GPULayers(); n != nb {
+		if n := runOn(s, rt); n != nb {
 			t.Fatalf("%d of the tower's %d blocks placed: %s", n, nb, g.Err())
 		}
-		at, _ := ts.DeviceOf(ts.lo)
+		at, _ := s.DeviceOf(rt.frame.lo)
 		encode := func(c int, where string) {
 			t.Helper()
 			if _, err := testEncodePicture(s, img); err != nil {
@@ -898,7 +898,7 @@ func relocLeakTower(t *testing.T, cards int) {
 		}
 		move := func(c int, to, where string) {
 			t.Helper()
-			if _, err := ts.MoveBlocks(ts.lo, ts.hi, to); err != nil {
+			if _, err := s.MoveBlocks(rt.frame.lo, rt.frame.hi, to); err != nil {
 				t.Fatalf("cycle %d, %s: %v", c, where, err)
 			}
 			encode(c, where)
@@ -916,7 +916,7 @@ func relocLeakTower(t *testing.T, cards int) {
 				move(c, other, "the tower to the other card")
 				move(c, at, "the tower back to the first card")
 			}
-			if n := ts.GPULayers(); n != nb {
+			if n := runOn(s, rt); n != nb {
 				t.Fatalf("cycle %d ends with %d of the tower's %d blocks on the card", c, n, nb)
 			}
 			relocLeakCheck(t, g, sl, &base, c)

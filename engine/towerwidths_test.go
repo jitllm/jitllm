@@ -46,11 +46,11 @@ func TestATowerMovedBackFormsItsWidths(t *testing.T) {
 			s := testInstance(t, m, 64)
 			defer s.Close()
 			s.SetDeviceFallback(false)
-			ts := runOf(s, jlm.ReadsPixels).s
-			if err := ts.SetDeviceLayers(g, nb); err != nil {
+			rt := runOf(s, jlm.ReadsPixels)
+			if err := placeRunOn(s, jlm.ReadsPixels, g, nb); err != nil {
 				t.Fatal(err)
 			}
-			if n := ts.GPULayers(); n != nb {
+			if n := runOn(s, rt); n != nb {
 				t.Fatalf("%d of the tower's %d blocks placed on %s: %s", n, nb, dev, g.Err())
 			}
 			card, err := testEncodePicture(s, img)
@@ -58,11 +58,11 @@ func TestATowerMovedBackFormsItsWidths(t *testing.T) {
 				t.Fatal(err)
 			}
 			card = slices.Clone(card)
-			if mv, err := ts.MoveBlocks(base, base+nb, nn.CPU); err != nil || len(mv.Moved) != nb {
+			if mv, err := s.MoveBlocks(base, base+nb, nn.CPU); err != nil || len(mv.Moved) != nb {
 				t.Fatalf("%d of the tower's %d blocks moved to the CPU: %v", len(mv.Moved), nb, err)
 			}
-			if mv, err := ts.MoveBlocks(base, base+nb, dev); err != nil || len(mv.Moved) != nb || ts.GPULayers() != nb {
-				t.Fatalf("%d of the tower's %d blocks moved back to %s, %d on it: %v", len(mv.Moved), nb, dev, ts.GPULayers(), err)
+			if mv, err := s.MoveBlocks(base, base+nb, dev); err != nil || len(mv.Moved) != nb || runOn(s, rt) != nb {
+				t.Fatalf("%d of the tower's %d blocks moved back to %s, %d on it: %v", len(mv.Moved), nb, dev, runOn(s, rt), err)
 			}
 			again, err := testEncodePicture(s, img)
 			if err != nil {

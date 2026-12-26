@@ -49,14 +49,14 @@ func TestTowerBlocksMoveBetweenDevices(t *testing.T) {
 					if err := readyOf(s, jlm.ReadsPixels); err != nil {
 						t.Fatal(err)
 					}
-					ts := runOf(s, jlm.ReadsPixels).s
-					if err := ts.SetDeviceLayers(d, nb); err != nil {
+					rt := runOf(s, jlm.ReadsPixels)
+					if err := placeRunOn(s, jlm.ReadsPixels, d, nb); err != nil {
 						t.Fatal(err)
 					}
-					if n := ts.GPULayers(); n != nb {
+					if n := runOn(s, rt); n != nb {
 						t.Fatalf("%d of the tower's %d blocks placed on %s: %s", n, nb, dev, d.Err())
 					}
-					at, _ := ts.DeviceOf(ts.lo)
+					at, _ := s.DeviceOf(rt.frame.lo)
 					encode := func(where string) ([]float32, []float32) {
 						t.Helper()
 						rows, encTaps, err := testEncodePictureTaps(s, img)
@@ -72,10 +72,10 @@ func TestTowerBlocksMoveBetweenDevices(t *testing.T) {
 					if slices.Equal(card, want) {
 						t.Fatalf("the tower's rows on %s are the CPU device's to the bit: the gate cannot tell them apart", dev)
 					}
-					if _, err := ts.MoveBlocks(ts.lo, ts.hi, nn.CPU); err != nil {
+					if _, err := s.MoveBlocks(rt.frame.lo, rt.frame.hi, nn.CPU); err != nil {
 						t.Fatal(err)
 					}
-					if n := ts.GPULayers(); n != 0 {
+					if n := runOn(s, rt); n != 0 {
 						t.Fatalf("%d of the tower's blocks are left on %s after a move to the CPU", n, dev)
 					}
 					cpu, cpuDeep := encode("moved to the CPU")
@@ -83,11 +83,11 @@ func TestTowerBlocksMoveBetweenDevices(t *testing.T) {
 						e, _ := nmseOf(cpu, want)
 						t.Fatalf("moved off %s to the CPU device, the rows sit at NMSE %.3e from a CPU instance's", dev, e)
 					}
-					mv, err := ts.MoveBlocks(ts.lo, ts.hi, at)
+					mv, err := s.MoveBlocks(rt.frame.lo, rt.frame.hi, at)
 					if err != nil {
 						t.Fatal(err)
 					}
-					if n := ts.GPULayers(); n != nb {
+					if n := runOn(s, rt); n != nb {
 						t.Fatalf("%d of the tower's %d blocks came back to %s (declined %v)", n, nb, at, mv.Declined)
 					}
 					back, backDeep := encode("moved back to " + dev)
@@ -134,7 +134,7 @@ func towerAudioBlocksMoveBetweenDevices(t *testing.T) {
 			if err := s.SetDeviceLayers(d, -1); err != nil {
 				t.Fatalf("%v (%s)", err, d.Err())
 			}
-			if n := placedBlocks(runOf(s, jlm.ReadsSamples)); n != nb {
+			if n := placedBlocks(s, runOf(s, jlm.ReadsSamples)); n != nb {
 				t.Fatalf("%d of the audio tower's %d blocks placed on %s: %s", n, nb, dev, d.Err())
 			}
 			encode := func(where string) []float32 {
@@ -155,7 +155,7 @@ func towerAudioBlocksMoveBetweenDevices(t *testing.T) {
 			if err := s.PlaceChain(jlm.ReadsSamples, d, 0); err != nil {
 				t.Fatal(err)
 			}
-			if n := placedBlocks(runOf(s, jlm.ReadsSamples)); n != 0 {
+			if n := placedBlocks(s, runOf(s, jlm.ReadsSamples)); n != 0 {
 				t.Fatalf("%d of the audio tower's blocks are left on %s after a move to the CPU", n, dev)
 			}
 			if cpu := encode("moved to the CPU"); !slices.Equal(cpu, want) {

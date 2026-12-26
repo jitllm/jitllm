@@ -453,7 +453,7 @@ func TestTwoGeometryForwardRunsOnTheCard(t *testing.T) {
 					s.Close()
 					t.Fatalf("%d of the chain's %d blocks on %s: %v (%s)", blocks, nb, dev, err, g.Err())
 				}
-				if n := placedBlocks(runOf(s, jlm.ReadsPixels)); n != blocks {
+				if n := placedBlocks(s, runOf(s, jlm.ReadsPixels)); n != blocks {
 					s.Close()
 					t.Fatalf("%d of the chain's %d blocks placed on %s, want %d: %s", n, nb, dev, blocks, g.Err())
 				}
@@ -506,7 +506,7 @@ func TestTwoGeometryBlocksMoveBetweenDevices(t *testing.T) {
 				if err := s.PlaceChain(jlm.ReadsPixels, g, blocks); err != nil {
 					t.Fatalf("moving %d of the chain's %d blocks to %s: %v (%s)", blocks, nb, dev, err, g.Err())
 				}
-				if n := placedBlocks(runOf(s, jlm.ReadsPixels)); n != blocks {
+				if n := placedBlocks(s, runOf(s, jlm.ReadsPixels)); n != blocks {
 					t.Fatalf("%d of the chain's %d blocks on %s after the move, want %d", n, nb, dev, blocks)
 				}
 				got, err := testEncodePicture(s, img)

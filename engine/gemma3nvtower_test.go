@@ -66,7 +66,8 @@ func chainPixels(t *testing.T, s *Instance, img image.Image) []float32 {
 		t.Fatal(err)
 	}
 	tr, tg := runOf(s, jlm.ReadsPixels), pixelGraphs(s.m)
-	ts := tr.s
+	ts := s
+	defer inCall(s, tr)()
 	words, pl, err := decodePicture(tr, img)
 	if err != nil {
 		t.Fatal(err)

@@ -11,11 +11,11 @@ import (
 
 // placedBlocks is how many of a tower run's blocks sit on a device: the
 // instance's own blocks, or a chain's parts.
-func placedBlocks(tr *runState) int {
+func placedBlocks(s *Instance, tr *runState) int {
 	if tr == nil {
 		return -1
 	}
-	n := tr.s.GPULayers()
+	n := runOn(s, tr)
 	for _, d := range tr.chainOn {
 		if d != nil {
 			n++
@@ -79,10 +79,10 @@ func TestEveryRunsBlocksMoveWithTheInstance(t *testing.T) {
 							s.Close()
 							t.Fatalf("%v (%s)", err, gd.Err())
 						}
-						got := map[string]int{"tower": placedBlocks(runOf(s, jlm.ReadsPixels)), "audio": placedBlocks(runOf(s, jlm.ReadsSamples))}
+						got := map[string]int{"tower": placedBlocks(s, runOf(s, jlm.ReadsPixels)), "audio": placedBlocks(s, runOf(s, jlm.ReadsSamples))}
 						got["motion"] = -1
 						if r := runOf(s, jlm.ReadsRows); r != nil && r.steps != nil {
-							got["motion"] = placedBlocks(r.steps.tr)
+							got["motion"] = placedBlocks(s, r.steps.tr)
 						}
 						s.Close()
 						ran := 0
@@ -115,7 +115,7 @@ func TestARunReadsItsOwnStatement(t *testing.T) {
 	if err := readyOf(s, jlm.ReadsSamples); err != nil {
 		t.Fatal(err)
 	}
-	a := runOf(s, jlm.ReadsSamples).s
+	a := runOf(s, jlm.ReadsSamples).frame
 	pe, pf := embdOf(m, jlm.ReadsPixels), 0
 	if sg := pixelSeg(m); sg != nil {
 		pf = int(sg.NFFN)
@@ -146,7 +146,8 @@ func TestARunTurnsByItsOwnRotary(t *testing.T) {
 	if err := readyOf(s, jlm.ReadsPixels); err != nil {
 		t.Fatal(err)
 	}
-	vis := runOf(s, jlm.ReadsPixels).s
+	defer inCall(s, runOf(s, jlm.ReadsPixels))()
+	vis := s
 	if len(vis.rotaries()) == 0 || len(vis.tableGraphs()) == 0 || len(vis.gridPlanes()) == 0 || len(vis.tablePlanes(0)) == 0 {
 		t.Fatal("the vision tower states no rotary or table: the arm cannot tell the segments apart")
 	}
@@ -240,18 +241,21 @@ func TestARunsPlansAreTheParents(t *testing.T) {
 					t.Fatal(err)
 				}
 				rs := runOf(s, r.Decodes())
-				if rs == nil || rs.s == nil {
-					t.Fatalf("run %d has no instance of its own", i)
+				if rs == nil || rs.frame == nil {
+					t.Fatalf("run %d has no call of its own", i)
 				}
 				if r.Graphs.Chain {
 					continue
 				}
 				text := *s.planFor(0)
 				for li := r.Base; li < r.Base+len(r.Graphs.Blocks); li++ {
-					got, want := *s.planFor(li), *rs.s.planFor(li)
+					got := *s.planFor(li)
+					leave := inCall(s, rs)
+					want := *s.planFor(li)
+					leave()
 					got.Spec, want.Spec = nil, nil
 					if !reflect.DeepEqual(got, want) {
-						t.Fatalf("run %d block %d: the parent plans it %+v, the run's instance %+v", i, li, got, want)
+						t.Fatalf("run %d block %d: the parent plans it %+v, the run's call %+v", i, li, got, want)
 					}
 					text.Spec, text.Graph, text.Run = nil, got.Graph, got.Run
 					if reflect.DeepEqual(text, got) {
