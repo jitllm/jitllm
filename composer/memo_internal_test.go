@@ -74,6 +74,15 @@ func TestAKernelAlikeButInItsNamesTakesItsWalk(t *testing.T) {
 		reqs = append(reqs, Request{Graph: c.Build(), Formats: map[jlm.Role]jlm.Type{}, Step: Step{Rows: 1, Page: 64, Keys: 1},
 			Device: cpuDevice(hostArm())})
 	}
+	// Matrix products of a step of rows on a card, whose split reductions
+	// read the call's table: a pass finds it as the table's own operand
+	// (Table.op), which no stand-in may rename.
+	for _, role := range []jlm.Role{jlm.RoleOutput, jlm.RoleFFNUp} {
+		req := keyRequest()
+		req.Graph, req.Step.Rows = graph.MatVec(role, 64, 4096), 4
+		req.Formats = map[jlm.Role]jlm.Type{role: jlm.TypeQ4}
+		reqs = append(reqs, req)
+	}
 	want := make([][]Code, len(reqs))
 	for i, req := range reqs {
 		r := Default()
@@ -102,7 +111,7 @@ func TestAKernelAlikeButInItsNamesTakesItsWalk(t *testing.T) {
 			stood += r.cache.stood.Load()
 			r.cache.leave()
 			if !reflect.DeepEqual(codes, want[i]) {
-				t.Errorf("draw %d formed after draw %d differs from it formed with no walks held", i, j)
+				t.Errorf("request %d formed after request %d differs from it formed with no walks held", i, j)
 			}
 		}
 	}

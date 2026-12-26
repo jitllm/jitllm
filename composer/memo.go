@@ -166,10 +166,15 @@ func (s *standIns) same(o *standIns) bool {
 const standInValue = graph.ValueID(1 << 28)
 
 // standIns is what k's stand-in stands for (standIn), or nil where k has no
-// name and reads no value: its values and its names, each sorted.
+// name and reads no value: its values and its names, each sorted. A table's
+// operand is none of them: a pass finds it as the table's own (Table.op),
+// its label and all, and it is the same in every kernel that binds it.
 func (m *walkMemo) standIns(k *Kernel) *standIns {
 	s := &standIns{tokens: &m.tokens}
 	add := func(o *Operand) {
+		if o.Kind == OperandTable {
+			return
+		}
 		if o.Kind == OperandValue {
 			s.values = append(s.values, o.Value)
 		}
@@ -207,6 +212,9 @@ func (s *standIns) token(x string) string {
 // stand is o as its stand-in reads it: a value operand's value standInValue
 // plus its place among the values, and its name a token.
 func (s *standIns) stand(o *Operand) {
+	if o.Kind == OperandTable {
+		return
+	}
 	if o.Kind == OperandValue {
 		if i, ok := slices.BinarySearch(s.values, o.Value); ok {
 			o.Value = standInValue + graph.ValueID(i)
