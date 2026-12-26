@@ -521,12 +521,20 @@ const (
 	// byte shuffle's lookup, formed only for a device that states it
 	// (Profile.ByteTable). It reads no memory.
 	OpBytes
+	// OpGather is element A of the read-only table Bufs[Buf] (Buf.Words), a
+	// load at each lane's own index: Jam forms it from a table's load whose
+	// address its lanes make apart. It reads no memory anything writes.
+	OpGather
 	numOps
 )
 
 // readsBuf reports whether op names a buffer (Node.Buf) a copy of its node
 // into another kernel re-points.
-func (op Op) readsBuf() bool { return op == OpLoad || op == OpBytes }
+func (op Op) readsBuf() bool { return op == OpLoad || op == OpBytes || op == OpGather }
+
+// loadsBuf reports whether op reads its buffer (Node.Buf) from memory
+// through the buffer's address.
+func (op Op) loadsBuf() bool { return op == OpLoad || op == OpGather }
 
 // byteDot reports whether op is a dot of four bytes a word.
 func (op Op) byteDot() bool { return op == OpDot4 || op == OpDot4U }
@@ -835,6 +843,8 @@ func (o Op) String() string {
 		return "spansum"
 	case OpBytes:
 		return "bytes"
+	case OpGather:
+		return "gather"
 	}
 	return fmt.Sprintf("op%d", o)
 }

@@ -1263,7 +1263,7 @@ func (b *binder86) keepEnd(i int) int {
 		}
 	}
 	for x, n := range k.Nodes {
-		if n.Op != OpLoad || !mine[n.Buf] {
+		if !n.Op.loadsBuf() || !mine[n.Buf] {
 			continue
 		}
 		e = max(e, b.def.of(x), b.last.of(x))
@@ -1743,7 +1743,7 @@ func (k *Kernel) VectorWords() map[int]bool {
 	for i := range k.Nodes {
 		nd := &k.Nodes[i]
 		switch {
-		case nd.Op == OpLanes || nd.Op == OpBroadcast && nd.Type != ir.F32 || nd.Op == OpLoad && k.Bufs[nd.Buf].Operand.Kind == OperandConsts && nd.Type != ir.F32 && !k.BitsGPR:
+		case nd.Op == OpLanes || nd.Op == OpGather || nd.Op == OpBroadcast && nd.Type != ir.F32 || nd.Op == OpLoad && k.Bufs[nd.Buf].Operand.Kind == OperandConsts && nd.Type != ir.F32 && !k.BitsGPR:
 			set(i)
 		case vec && nd.Op == OpLoad && nd.Type != ir.F32 && !k.Bufs[nd.Buf].Half && i < len(hs) && hs[i] >= 0 && (k.Loops[hs[i]].Lanes > 0 || k.Loops[hs[i]].Wide > 0 && !addr[i]):
 			// A word a vector loop loads is a lane's each.
@@ -2143,6 +2143,12 @@ func (b *binder86) vectors() error {
 		}
 		if nd.Hint > 0 || nd.Share > 0 && shared[nd.Share] > 0 {
 			free(pos, false)
+			// A gather's value never takes its index's register: the
+			// lanes' index is read while their value is written.
+			idx := -1
+			if r := k.Nodes[nd.A].Reg - 1; nd.Op == OpGather && r >= 0 && !busy[r] {
+				idx, busy[r] = r, true
+			}
 			want := nd.Hint - 1
 			if nd.Share > 0 && shared[nd.Share] > 0 {
 				want = shared[nd.Share] - 1
@@ -2154,6 +2160,9 @@ func (b *binder86) vectors() error {
 				want = k.Nodes[f].Reg - 1
 			} else if want < 0 || busy[want] {
 				want = lowest(chain[i], hs[i])
+			}
+			if idx >= 0 {
+				busy[idx] = false
 			}
 			if depth[pos] == 0 && nd.Op == OpLoad && inner[want] && k.readInLoop(i) {
 				return fmt.Errorf("a constant held across the loops on a register a loop's value is hinted to (node %d, register %d, hint %d)", i, want, nd.Hint)
@@ -2217,9 +2226,11 @@ func (b *binder86) vectors() error {
 		if err := give(i, reg); err != nil {
 			return err
 		}
-		if nd.Op.byteDot() && k.needsVector(i) {
-			// Two registers besides its own and its operands': the
-			// signed operand and the pairs' sums, then the ones.
+		if (nd.Op.byteDot() || nd.Op == OpGather) && k.needsVector(i) {
+			// Registers besides its own and its operands': a byte dot's
+			// signed operand and the pairs' sums, then the ones; a
+			// gather's lanes' mask where the lanes gather in one
+			// instruction (AVX2's), none where they gather a lane at a time.
 			var held []int
 			for a := range k.Reads(&nd) {
 				if r := k.Nodes[a].Reg - 1; r >= 0 && k.needsVector(a) && !busy[r] {
@@ -2227,7 +2238,13 @@ func (b *binder86) vectors() error {
 					held = append(held, r)
 				}
 			}
-			need := k.dotTemps(i, b.isa)
+			need := 1
+			switch {
+			case nd.Op.byteDot():
+				need = k.dotTemps(i, b.isa)
+			case sseNarrow(b.isa):
+				need = 0
+			}
 			var ts [2]int
 			for j := range need {
 				ts[j] = lowest(0, hs[i])
@@ -2244,7 +2261,7 @@ func (b *binder86) vectors() error {
 				busy[r] = false
 			}
 			if need > 0 && ts[0] < 0 || need > 1 && ts[1] < 0 {
-				return errors.New("no registers for a byte dot")
+				return fmt.Errorf("no registers for a %s", nd.Op)
 			}
 			k.Nodes[i].Tmp, k.Nodes[i].Tmp2 = 0, 0
 			if need > 0 {
@@ -2933,7 +2950,7 @@ func (k *Kernel) lateWords() {
 			switch e.Kind {
 			case EntryNode:
 				nd := k.Nodes[e.I]
-				if nd.Op == OpLoad && base(nd.Buf) {
+				if nd.Op.loadsBuf() && base(nd.Buf) {
 					return p
 				}
 				for a := range k.Reads(&nd) {

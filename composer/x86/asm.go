@@ -370,6 +370,36 @@ func (a *Buf) vshiftImm(op byte, ext, dst, src Reg, imm byte) {
 func (a *Buf) VMOVDQULoad(dst Reg, m Mem)  { a.vopMem(0x6F, pF3, m0F, 0, dst, Y0, m) }
 func (a *Buf) VMOVDQUStore(m Mem, src Reg) { a.vopStore(0x7F, pF3, m0F, 0, src, m) }
 
+// VPGATHERDD loads each of dst's eight dwords from base plus its lane of
+// index times scale, the lanes whose dword of mask has its top bit set, and
+// clears mask. dst, index and mask are three registers.
+func (a *Buf) VPGATHERDD(dst, base, index Reg, scale uint8, mask Reg) {
+	ss, ok := Mem{Scale: scale}.scaleBits()
+	switch {
+	case dst == index || dst == mask || index == mask:
+		a.fail("x86: vpgatherdd on registers %d, %d and %d, not three", dst, index, mask)
+		return
+	case !ok:
+		a.fail("x86: a scale of %d", scale)
+		return
+	}
+	was := a.heldOK
+	a.regs.vec(dst, index, mask)
+	a.vex(dst, mask, base, index, true, p66, m0F38, 0)
+	a.u8(0x90)
+	// No displacement but where the base's low bits name rbp's form.
+	mod := byte(0)
+	if base.lo() == 5 {
+		mod = 1
+	}
+	a.u8(mod<<6 | dst.lo()<<3 | 4)
+	a.u8(ss<<6 | index.lo()<<3 | base.lo())
+	if mod == 1 {
+		a.u8(0)
+	}
+	a.keepHeld(was, dst, mask)
+}
+
 func (a *Buf) VPBROADCASTD(dst Reg, m Mem)  { a.vopMem(0x58, p66, m0F38, 0, dst, Y0, m) }
 func (a *Buf) VPBROADCASTDReg(dst, src Reg) { a.vop(0x58, p66, m0F38, 0, dst, Y0, src) }
 func (a *Buf) VBROADCASTSS(dst Reg, m Mem)  { a.vopMem(0x18, p66, m0F38, 0, dst, Y0, m) }

@@ -119,16 +119,35 @@ func TestCPURowJamReadsTheWeightOnce(t *testing.T) {
 
 // fourRowsRefused is the packed types whose shipping prompt matvec the
 // registers refuse at four rows a call, by whether the host has VNNI: each
-// halves to two. A list that only shrinks.
-func fourRowsRefused() map[string]bool { return map[string]bool{} }
+// halves to two. A list that only shrinks. IQ3_S gathers four grid entries
+// a row a step into Jam's lanes, and at four rows its floats outnumber the
+// vector registers: two rows with the lanes, where four rows a call ran
+// them scalar before the gather.
+func fourRowsRefused() map[string]bool {
+	return map[string]bool{"IQ3_S/novnni": true, "IQ3_S/vnni": true}
+}
 
 // tableCodes is the packed types whose codes the CPU reads through a table
-// load a lane at a time, so their prompt matvec keeps no Jam lanes: the
-// grid types, whose entry a lane reads is its own (a gather the lanes take
-// is the owed kernel). A list that only shrinks.
-func tableCodes() map[quant.Type]bool {
+// load a lane at a time, so their prompt matvec keeps no Jam lanes. A list
+// that only shrinks: the grid types left it when the lanes took their
+// entries as a gather (OpGather).
+func tableCodes() map[quant.Type]bool { return map[quant.Type]bool{} }
+
+// gridCodes is the packed types whose codes are entries of a grid, each
+// lane's its own: their prompt matvec keeps Jam's lanes by a gather.
+func gridCodes() map[quant.Type]bool {
 	return map[quant.Type]bool{quant.IQ2_XXS: true, quant.IQ2_XS: true, quant.IQ2_S: true,
 		quant.IQ3_XXS: true, quant.IQ3_S: true, quant.IQ1_S: true, quant.IQ1_M: true}
+}
+
+func gatherCount(k *Kernel) int {
+	n := 0
+	for _, nd := range k.Nodes {
+		if nd.Op == OpGather {
+			n++
+		}
+	}
+	return n
 }
 
 // TestCPUPromptRunsFourRowsACall holds the shipping profile's prompt matvec
@@ -162,6 +181,8 @@ func TestCPUPromptRunsFourRowsACall(t *testing.T) {
 				t.Errorf("%s: the prompt's matvec does not run %d rows a call", key, want)
 			case typ != quant.MXFP4 && !tableCodes()[typ] && !k.wide():
 				t.Errorf("%s: %d rows a call lost Jam's lanes", key, k.Jam)
+			case gridCodes()[typ] && gatherCount(k) == 0:
+				t.Errorf("%s: a grid's entries read with no gather", key)
 			case jam == 0 || want*jam > off:
 				t.Errorf("%s: %d rows a call load %d weight words a launch, against %d a row a call", key, want, jam, off)
 			default:

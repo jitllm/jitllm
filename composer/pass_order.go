@@ -953,7 +953,7 @@ func (k *Kernel) orderCursors() {
 		switch e.Kind {
 		case EntryNode:
 			nd := k.Nodes[e.I]
-			if nd.Op != OpLoad {
+			if !nd.Op.loadsBuf() {
 				continue
 			}
 			b, ptr = nd.Buf, nd.Ptr
