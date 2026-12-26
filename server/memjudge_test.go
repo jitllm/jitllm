@@ -13,15 +13,20 @@ import (
 // is undone; judged on the generates that ran start to finish on it, it reads
 // as it decodes. A card slower than the CPU still reads slower.
 //
-// VIOLATION SIGNATURE. finished counting every generate into the steady rate:
+// VIOLATION SIGNATURE. finished counting every generate into the steady rate
+// (from == to dropped):
 // "the generate the promotion ran through counted in its window", and with
 // that check gone the promotion reads at 33.0 ms a token, slower than the
 // CPU's 25 past revertMargin.
 func TestAPromotionIsJudgedOnGeneratesThatRanOnIt(t *testing.T) {
 	lm := &LoadedModel{}
+	// at is where the blocks are: placementKey's hash of the CPU's
+	// placement, then of the card's.
+	const onCPU, onCard = 1, 2
+	at := uint64(onCPU)
 	begin := func(n int, decode time.Duration) func() {
-		epoch := lm.placed.Load()
-		return func() { lm.finished(n, 0, decode, epoch) }
+		from := at
+		return func() { lm.finished(n, 0, decode, from, at) }
 	}
 	const cpu, card = 25 * time.Millisecond, 20 * time.Millisecond
 	m0 := markOf(lm)
@@ -32,8 +37,7 @@ func TestAPromotionIsJudgedOnGeneratesThatRanOnIt(t *testing.T) {
 	}
 
 	inFlight := begin(256, 128*cpu+6*time.Second+128*card)
-	lm.moving()
-	lm.moving()
+	at = onCard
 	tr := &memTrial{before: before, at: markOf(lm), started: true}
 	inFlight()
 	if markOf(lm) != tr.at {
@@ -67,20 +71,19 @@ func TestAPromotionIsJudgedOnGeneratesThatRanOnIt(t *testing.T) {
 // a rate begun again at each call never spans trialTokens; or the policy is
 // not called at all between a placement and the promotion, and a rate begun
 // at its next call spans nothing. Either way no promotion is measured. The
-// window spans the calls, at the rate the model decodes; a placement call
-// begins it again where it left the counters, and it reads once trialTokens
-// ran on the new placement, called or not in between.
+// window spans the calls, at the rate the model decodes; a placement change
+// (seen by a generate that began on one placement and ended on another)
+// begins it again where the change left the counters, and it reads once
+// trialTokens ran on the new placement, called or not in between.
 //
 // VIOLATION SIGNATURE. note starting the window at every call: "no rate
 // before the promotion over 960 tokens in 40 calls"; note starting it at the
-// call after a placement call: "the new placement's rate over 264 tokens and
-// one call".
+// call after a placement change: "the new placement's rate over 264 tokens
+// and one call".
 func TestTheRateBeforeAPromotionOutlastsThePolicysCalls(t *testing.T) {
 	lm := &LoadedModel{}
-	gen := func(n int, perTok time.Duration) {
-		epoch := lm.placed.Load()
-		lm.finished(n, 0, time.Duration(n)*perTok, epoch)
-	}
+	at := uint64(1)
+	gen := func(n int, perTok time.Duration) { lm.finished(n, 0, time.Duration(n)*perTok, at, at) }
 	var w rateWindow
 	w.note(lm)
 	for range 40 {
@@ -90,11 +93,12 @@ func TestTheRateBeforeAPromotionOutlastsThePolicysCalls(t *testing.T) {
 	if r, ok := w.rate(markOf(lm)); !ok || r != float64(25*time.Millisecond) {
 		t.Fatalf("no rate before the promotion over %d tokens in 40 calls: %v (read %v), want 25ms", 40*24, time.Duration(r), ok)
 	}
-	lm.moving()
+	lm.finished(24, 0, 24*25*time.Millisecond+3*time.Second, at, 2)
+	at = 2
 	gen(24, 5*time.Millisecond)
 	w.note(lm)
 	if r, ok := w.rate(markOf(lm)); ok {
-		t.Fatalf("a rate read across a placement call: %v", time.Duration(r))
+		t.Fatalf("a rate read across a placement change: %v", time.Duration(r))
 	}
 	for range trialTokens / 24 {
 		gen(24, 5*time.Millisecond)

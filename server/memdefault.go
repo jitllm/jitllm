@@ -64,19 +64,19 @@ func markOf(lm *LoadedModel) rateMark {
 }
 
 // rateWindow is a model's trailing steady rate on its current placement,
-// the rate a promotion is measured against: it begins at the last placement
-// call (LoadedModel.placed), however long before the policy's next call
-// that was, and otherwise spans at least trialTokens once they ran, however
-// often the policy is called.
+// the rate a promotion is measured against: it begins at the last change of
+// placement (LoadedModel.placed), however long before the policy's next
+// call that was, and otherwise spans at least trialTokens once they ran,
+// however often the policy is called.
 type rateWindow struct {
 	epoch    int64
 	old, cur rateMark
 	set      bool
 }
 
-// note advances w to lm's counters now: a placement call since begins it
-// again where that call left the counters, and trialTokens since its newer
-// end moves its older one up.
+// note advances w to lm's counters now: a change of placement since begins
+// it again where the change left the counters, and trialTokens since its
+// newer end moves its older one up.
 func (w *rateWindow) note(lm *LoadedModel) {
 	now, epoch := markOf(lm), lm.placed.Load()
 	switch {

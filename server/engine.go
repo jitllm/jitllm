@@ -604,37 +604,55 @@ type LoadedModel struct {
 	generates    atomic.Int64
 	prefillNanos atomic.Int64
 	decodeNanos  atomic.Int64
-	// placed counts the server's placement calls on the model (moving), and
-	// steadyTokens and steadyNanos are the decode of the generates that ran
-	// start to finish on one placement: the rate a placement is judged by
-	// (DefaultMemoryPolicy), which a generate a move ran through -- its
-	// tokens on the old placement and its wait on the move -- would blur.
+	// placedKey is where the model's blocks ran at the last generate's end
+	// (placementKey), placed counts its changes, and placedTokens and
+	// placedNanos are the steady counters at the last one: where the rate on
+	// a placement begins. steadyTokens and steadyNanos are the decode of the
+	// generates that began and ended on one placement: the rate a placement
+	// is judged by (DefaultMemoryPolicy), which a generate a move ran
+	// through -- its tokens on the old placement and its wait on the move --
+	// would blur.
+	placedKey                 atomic.Uint64
 	placed                    atomic.Int64
 	steadyTokens, steadyNanos atomic.Int64
-	// placedTokens and placedNanos are the steady counters at the last
-	// placement call: where the rate on the placement it made begins.
 	placedTokens, placedNanos atomic.Int64
 }
 
 // finished records one generate: n tokens decoded, after a prefill of prefill,
-// in decode, its decode begun at placement epoch (placed).
-func (lm *LoadedModel) finished(n int, prefill, decode time.Duration, epoch int64) {
+// in decode, its decode begun where the blocks were at from and ended where
+// they were at to (placementKey).
+func (lm *LoadedModel) finished(n int, prefill, decode time.Duration, from, to uint64) {
 	lm.tokensGenerated.Add(int64(n))
 	lm.generates.Add(1)
 	lm.prefillNanos.Add(int64(prefill))
 	lm.decodeNanos.Add(int64(decode))
-	if lm.placed.Load() == epoch {
+	if lm.placedKey.Swap(to) != to {
+		lm.placedTokens.Store(lm.steadyTokens.Load())
+		lm.placedNanos.Store(lm.steadyNanos.Load())
+		lm.placed.Add(1)
+	}
+	if from == to {
 		lm.steadyTokens.Add(int64(n))
 		lm.steadyNanos.Add(int64(decode))
 	}
 }
 
-// moving marks a placement call on the model: a generate in flight across it
-// is left out of the steady rate, and the rate on the placement begins.
-func (lm *LoadedModel) moving() {
-	lm.placed.Add(1)
-	lm.placedTokens.Store(lm.steadyTokens.Load())
-	lm.placedNanos.Store(lm.steadyNanos.Load())
+// placementKey is a hash of where each of the model's blocks runs.
+func (lm *LoadedModel) placementKey() uint64 {
+	k := uint64(14695981039346656037)
+	in := lm.inst
+	if in == nil || lm.m == nil {
+		return k
+	}
+	in.With(func(in *engine.Instance) {
+		for li := range lm.m.Cfg.NLayer {
+			for _, c := range []byte(in.WhereIs(li)) {
+				k = (k ^ uint64(c)) * 1099511628211
+			}
+			k = (k ^ 0xff) * 1099511628211
+		}
+	})
+	return k
 }
 
 // gateIDs is what a session of this model must hold to run: one gate per
@@ -1190,17 +1208,8 @@ func (lm *LoadedModel) instances() []*engine.Instance {
 // placeAll runs f on in under Place, then on every other instance of the
 // model's, mirror true: a placement is the model's, so the instances a
 // session may lease hold one, and a session leasing one or another moves
-// nothing. A caller reads what f found only where mirror is false. It is a
-// placement call (moving).
+// nothing. A caller reads what f found only where mirror is false.
 func (lm *LoadedModel) placeAll(in *engine.Instance, f func(in *engine.Instance, mirror bool)) error {
-	lm.moving()
-	return lm.setAll(in, f)
-}
-
-// setAll is placeAll for a call that moves no block: a page budget, which
-// follows the sessions' history at every generate's end, or the relocation
-// switch.
-func (lm *LoadedModel) setAll(in *engine.Instance, f func(in *engine.Instance, mirror bool)) error {
 	if err := in.Place(func(in *engine.Instance) { f(in, false) }); err != nil {
 		return err
 	}
@@ -2803,7 +2812,7 @@ func (e *Engine) Generate(ctx context.Context, o GenerateOptions, emit func(Even
 	stopMatched := ""
 	out := make([]int32, 0, min(maxTokens, 4096))
 	decodeStart := time.Now()
-	epoch := lm.placed.Load()
+	from := lm.placementKey()
 	ind := indentRule{min: o.MinIndent}
 	n := 0
 	// pend is what a speculative round decided and the reply has not taken
@@ -2957,7 +2966,7 @@ func (e *Engine) Generate(ctx context.Context, o GenerateOptions, emit func(Even
 	}
 	decode := time.Since(decodeStart)
 	s.generated.Add(int64(n))
-	lm.finished(n, prefill, decode, epoch)
+	lm.finished(n, prefill, decode, from, lm.placementKey())
 	if sp == nil {
 		lm.observe(n, s.ms.Pos(), decode)
 	}
@@ -3948,7 +3957,7 @@ func (e *Engine) applyPageBudget(lm *LoadedModel, newest *engine.Instance) {
 		return // every block is on a device for every session; nothing faults here
 	}
 	if lm.inst != nil {
-		lm.setAll(lm.inst, func(in *engine.Instance, _ bool) { in.SetPageBudget(pagerBudget(avail)) })
+		lm.placeAll(lm.inst, func(in *engine.Instance, _ bool) { in.SetPageBudget(pagerBudget(avail)) })
 	}
 }
 
