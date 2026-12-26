@@ -6,10 +6,13 @@ import (
 	"hash/maphash"
 	"reflect"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 	"unsafe"
 
+	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/offheap"
 )
 
@@ -20,6 +23,14 @@ import (
 // becomes what that one became, without the passes walking it again. A
 // registry's forms meet the same kernels where a refused split forms its
 // request again and where two requests share a part (the sampler's heads).
+//
+// Field for field but its names and its graph values: a kernel walks a run
+// as its stand-in (standIn), each name and each value numbered in its order
+// among the kernel's own, and what the walk makes of it is its kernels with
+// the names and values put back (standIns.restore). A pass reads a name or
+// a value only to tell it from another, and to name what it makes after it,
+// so kernels alike but in what they read and write -- one sampler's softmax
+// and another's, a block's and the next block's -- take one walk.
 //
 // The kernels it holds are their bytes (wordPlan.write) in memory off the Go
 // heap (heldBytes): on the heap they were live for the whole burst, the load's
@@ -46,6 +57,11 @@ type memoWalk struct {
 	added [][]string
 	at    int
 	errs  []error
+	// own is a refusal of stand-ins: each kernel that enters as they did
+	// walks itself, for its refusal to name it. by is what the walker's
+	// stand-ins stood for.
+	own bool
+	by  *standIns
 }
 
 func newWalkMemo() (*walkMemo, error) {
@@ -86,8 +102,13 @@ func (m *walkMemo) claim(w []uint64) (e *memoWalk, mine bool) {
 // b is scratch for the bytes, returned for the next. The count is taken
 // before the walk: a pass that rewrites its kernel in place (Threads)
 // records itself on the kernel that entered.
-func (m *walkMemo) keep(e *memoWalk, held int, r walked, b []byte) []byte {
+func (m *walkMemo) keep(e *memoWalk, held int, r walked, s *standIns, b []byte) []byte {
 	defer close(e.done)
+	if s != nil && r.at < len(r.took) {
+		e.own = true
+		return b
+	}
+	e.by = s
 	e.at, e.errs = r.at, r.errs
 	for _, o := range r.out {
 		b = m.bytes.write(b[:0], unsafe.Pointer(o), &m.strs)
@@ -97,11 +118,15 @@ func (m *walkMemo) keep(e *memoWalk, held int, r walked, b []byte) []byte {
 	return b
 }
 
-// replay is the walk e holds, of a kernel k is a copy of: each kernel it
-// became, read back from its bytes, recorded as k's history and the run's
-// passes.
-func (m *walkMemo) replay(e *memoWalk, k *Kernel, n int) walked {
+// replay is the walk e holds, of a kernel k is a copy of up to its names
+// and values: each kernel it became, read back from its bytes, recorded as
+// k's history and the run's passes; own where k is to walk itself
+// (memoWalk.own).
+func (m *walkMemo) replay(e *memoWalk, k *Kernel, n int) (walked, bool) {
 	<-e.done
+	if e.own {
+		return walked{}, true
+	}
 	r := walked{at: e.at, errs: e.errs, took: make([]time.Duration, n)}
 	for i, o := range e.out {
 		c := new(Kernel)
@@ -110,7 +135,139 @@ func (m *walkMemo) replay(e *memoWalk, k *Kernel, n int) walked {
 		c.serial, c.fanned = k.serial, k.fanned
 		r.out = append(r.out, c)
 	}
+	return r, false
+}
+
+// standIns is what a kernel's stand-in stood for: its graph values and its
+// names, each in its order, stand-in i the i-th.
+type standIns struct {
+	values []graph.ValueID
+	names  []string
+}
+
+// same reports whether s and o stand for the same names and values.
+func (s *standIns) same(o *standIns) bool {
+	if s == nil || o == nil {
+		return s == o
+	}
+	return slices.Equal(s.values, o.values) && slices.Equal(s.names, o.names)
+}
+
+// standInValue is the first value a stand-in reads, past every graph's.
+const standInValue = graph.ValueID(1 << 28)
+
+// standIn is k's stand-in and what it stood for, or k and nil where k has
+// no name and reads no value; b is scratch, returned for the next. The
+// stand-in is a copy: each value operand's value is standInValue plus its
+// place among k's values, and each name, the kernel's and the operands',
+// a token of its place among k's names (standInName), so two kernels whose
+// names and values fall in the same order have the same stand-in.
+func (m *walkMemo) standIn(k *Kernel, b []byte) (*Kernel, *standIns, []byte) {
+	var s standIns
+	add := func(o *Operand) {
+		if o.Kind == OperandValue {
+			s.values = append(s.values, o.Value)
+		}
+		if o.Name != "" {
+			s.names = append(s.names, o.Name)
+		}
+	}
+	if k.Name != "" {
+		s.names = append(s.names, k.Name)
+	}
+	k.eachOperand(add)
+	if len(s.values) == 0 && len(s.names) == 0 || len(s.names) > 1<<16 {
+		return k, nil, b
+	}
+	slices.Sort(s.values)
+	s.values = slices.Compact(s.values)
+	slices.Sort(s.names)
+	s.names = slices.Compact(s.names)
+	b = m.bytes.write(b[:0], unsafe.Pointer(k), nil)
+	c := new(Kernel)
+	m.bytes.read(b, unsafe.Pointer(c), nil)
+	c.Passes = slices.Clone(k.Passes)
+	c.serial, c.fanned = k.serial, k.fanned
+	token := func(x string) string {
+		if x == "" {
+			return x
+		}
+		i, _ := slices.BinarySearch(s.names, x)
+		return standInName(i)
+	}
+	c.Name = token(c.Name)
+	c.eachOperand(func(o *Operand) {
+		if o.Kind == OperandValue {
+			i, _ := slices.BinarySearch(s.values, o.Value)
+			o.Value = standInValue + graph.ValueID(i)
+		}
+		o.Name = token(o.Name)
+	})
+	return c, &s, b
+}
+
+// standInName is the token name i stands for: a byte no name holds, its
+// place in four hexadecimal digits, and the byte again.
+func standInName(i int) string {
+	const hex = "0123456789abcdef"
+	return string([]byte{0, hex[i>>12&15], hex[i>>8&15], hex[i>>4&15], hex[i&15], 0})
+}
+
+// restore puts back in each kernel r made of a stand-in what s stood for:
+// the values, and every token in a name, whole or within one a pass made
+// from it. Nothing where s is nil.
+func (s *standIns) restore(r walked) walked {
+	if s == nil {
+		return r
+	}
+	for _, k := range r.out {
+		k.Name = s.name(k.Name)
+		k.eachOperand(func(o *Operand) {
+			if o.Kind == OperandValue && o.Value >= standInValue && int(o.Value-standInValue) < len(s.values) {
+				o.Value = s.values[o.Value-standInValue]
+			}
+			o.Name = s.name(o.Name)
+		})
+	}
 	return r
+}
+
+func (s *standIns) name(x string) string {
+	i := strings.IndexByte(x, 0)
+	if i < 0 {
+		return x
+	}
+	var b strings.Builder
+	for i >= 0 && i+6 <= len(x) && x[i+5] == 0 {
+		n, err := strconv.ParseUint(x[i+1:i+5], 16, 16)
+		if err != nil || int(n) >= len(s.names) {
+			break
+		}
+		b.WriteString(x[:i])
+		b.WriteString(s.names[n])
+		x = x[i+6:]
+		i = strings.IndexByte(x, 0)
+	}
+	b.WriteString(x)
+	return b.String()
+}
+
+// eachOperand calls f on every operand k holds: its buffers', what it
+// writes at its points' own places and reaches of, and its running split's
+// partition.
+func (k *Kernel) eachOperand(f func(o *Operand)) {
+	for i := range k.Bufs {
+		f(&k.Bufs[i].Operand)
+	}
+	for i := range k.Own {
+		f(&k.Own[i])
+	}
+	for i := range k.Reach {
+		f(&k.Reach[i].Operand)
+	}
+	if k.Running != nil {
+		f(&k.Running.Part)
+	}
 }
 
 // drop returns the bytes m holds, once no formation can replay a walk.
@@ -348,7 +505,7 @@ func (p *wordPlan) put(w []uint64, v unsafe.Pointer) []uint64 {
 
 // write appends the bytes of the value at v to b: put's words, each
 // integer a varint (zigzag where it is signed), a string its number in
-// strs, or 0 and its bytes where strs numbers no more.
+// strs, or 0 and its bytes where strs is nil or numbers no more.
 func (p *wordPlan) write(b []byte, v unsafe.Pointer, strs *stringTable) []byte {
 	for i := range p.ops {
 		o := &p.ops[i]
@@ -364,9 +521,11 @@ func (p *wordPlan) write(b []byte, v unsafe.Pointer, strs *stringTable) []byte {
 			b = appendInt(b, o.signed, *(*uint64)(at), *(*int64)(at))
 		case wordString:
 			s := *(*string)(at)
-			if n := strs.id(s); n != ^uint32(0) {
-				b = varint.AppendUvarint(b, uint64(n)+1)
-				continue
+			if strs != nil {
+				if n := strs.id(s); n != ^uint32(0) {
+					b = varint.AppendUvarint(b, uint64(n)+1)
+					continue
+				}
 			}
 			b = varint.AppendUvarint(b, 0)
 			b = varint.AppendUvarint(b, uint64(len(s)))

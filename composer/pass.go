@@ -241,19 +241,32 @@ func walkKernelRun(run []KernelPass, ks []*Kernel, d Device, c *formCache) (out 
 			rs[i] = walkKernel(run, ks[i], d)
 			return w, b
 		}
-		w = memo.plan.put(append(w[:0], runWords...), unsafe.Pointer(ks[i]))
+		k, s, b := memo.standIn(ks[i], b)
+		w = memo.plan.put(append(w[:0], runWords...), unsafe.Pointer(k))
 		e, mine := memo.claim(w)
 		switch {
-		case e == nil:
-			rs[i] = walkKernel(run, ks[i], d)
 		case mine:
-			held := len(ks[i].Passes)
-			rs[i] = walkKernel(run, ks[i], d)
-			b = memo.keep(e, held, rs[i], b)
+			held := len(k.Passes)
+			r := walkKernel(run, k, d)
+			b = memo.keep(e, held, r, s, b)
 			c.walks.Add(1)
+			if r.at < len(run) && s != nil {
+				// The refusal names the stand-ins: the kernel's own walk
+				// names the kernel.
+				r = walkKernel(run, ks[i], d)
+			}
+			rs[i] = s.restore(r)
 		default:
-			rs[i] = memo.replay(e, ks[i], len(run))
+			r, own := memo.replay(e, ks[i], len(run))
+			if own {
+				rs[i] = walkKernel(run, ks[i], d)
+				break
+			}
+			rs[i] = s.restore(r)
 			c.replays.Add(1)
+			if !s.same(e.by) {
+				c.stood.Add(1)
+			}
 		}
 		return w, b
 	}

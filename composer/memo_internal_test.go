@@ -60,6 +60,57 @@ func TestAWalkHeldForAnotherRequestIsTheWalk(t *testing.T) {
 	}
 }
 
+// TestAKernelAlikeButInItsNamesTakesItsWalk forms sampler draws whose
+// kernels are alike but in the values they read and write, each while the
+// walks of another are held, and requires its codes to be those a registry
+// holding no walks forms, every kernel walking itself, with walks taken
+// across names and values among them (formCache.stood): a stand-in's walk
+// with its names and values put back is the kernel's own walk.
+func TestAKernelAlikeButInItsNamesTakesItsWalk(t *testing.T) {
+	var reqs []Request
+	for _, c := range []graph.SampleCut{{}, {Prob: true}, {TopK: true}, {Typical: true}} {
+		c.NVocab = 300
+		reqs = append(reqs, Request{Graph: c.Build(), Formats: map[jlm.Role]jlm.Type{}, Step: Step{Rows: 1, Page: 64, Keys: 1},
+			Device: cpuDevice(hostArm())})
+	}
+	want := make([][]Code, len(reqs))
+	for i, req := range reqs {
+		r := Default()
+		r.cache = nil
+		_, codes, err := r.Form(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want[i] = codes
+	}
+	stood := int64(0)
+	for i := range reqs {
+		for j := range reqs {
+			if i == j {
+				continue
+			}
+			r := Default()
+			r.cache.enter()
+			if _, _, err := r.Form(reqs[j]); err != nil {
+				t.Fatal(err)
+			}
+			_, codes, err := r.Form(reqs[i])
+			if err != nil {
+				t.Fatal(err)
+			}
+			stood += r.cache.stood.Load()
+			r.cache.leave()
+			if !reflect.DeepEqual(codes, want[i]) {
+				t.Errorf("draw %d formed after draw %d differs from it formed with no walks held", i, j)
+			}
+		}
+	}
+	if stood == 0 {
+		t.Fatal("no walk was taken across names or values: the gate saw no stand-in")
+	}
+	t.Logf("%d walks taken across names or values", stood)
+}
+
 // TestEveryKernelFieldIsInItsWords changes each field a kernel holds, at
 // every depth, one at a time, its passes' record among them, and requires
 // the kernel's words to change: a field the plan missed would hand a kernel

@@ -43,9 +43,10 @@ type formCache struct {
 	// the last, so the memo holds one burst's kernels and no more.
 	flight int
 	memo   atomic.Pointer[walkMemo]
-	// replays is the kernels a run of passes took from the memo, walks
+	// replays is the kernels a run of passes took from the memo, stood
+	// those of them whose names or values were not the walker's, walks
 	// those it walked.
-	replays, walks atomic.Int64
+	replays, stood, walks atomic.Int64
 }
 
 // enter is a formation starting: the burst's memo made if it is the first.
