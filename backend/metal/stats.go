@@ -60,12 +60,14 @@ type Stats struct {
 	kernTiming atomic.Bool
 	// timedCBs names the command buffers committed under SetKernelTiming
 	// until a wait reads them.
-	timedCBs struct {
-		sync.Mutex
-		name map[uintptr]string
-		us   map[string]float64
-		n    map[string]int
-	}
+	timedCBs StatsTimedCBs
+}
+
+type StatsTimedCBs struct {
+	sync.Mutex
+	name map[uintptr]string
+	us   map[string]float64
+	n    map[string]int
 }
 
 // RoundTrip reports the launch plus wake-up latency summed over n round trips.
