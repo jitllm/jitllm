@@ -397,6 +397,7 @@ func serve(args []string) {
 		KeepFree:         keep,
 		HostPageCache:    &cacheSize,
 		OffHeap:          goheap.OffHeap,
+		Loading:          goheap.Loading,
 		GC:               sched.GCPlan{Reserve: goheap.Reserve()},
 		PromptStore:      store,
 		ModelDir:         *models,

@@ -221,6 +221,12 @@ type Config struct {
 	// goheap.OffHeap here, as cmd/jitllm calls it after its one load
 	// (AGENTS.md RULE 2f).
 	OffHeap func(budgets, mapped uint64)
+	// Loading is called as a load starts while no other is in flight, and
+	// what it returns as the last load in flight ends: jitllmd raises the
+	// collector's growth over loads (goheap.Loading), as cmd/jitllm does
+	// over its one, since composing makes garbage the collector otherwise
+	// marks through the load. nil leaves the collector as it is.
+	Loading func() (restore func())
 	// GC is where the loaded models' weights live and what a budget the
 	// engine sizes leaves the Go collector; the zero plan keeps them off the
 	// heap (sched.GCPlan).
@@ -314,6 +320,12 @@ type Engine struct {
 	aliases map[string]string
 
 	seq atomic.Uint64
+
+	// loadMu guards loads, the loads in flight, and restoreLoad, what
+	// Config.Loading returned as the first of them started.
+	loadMu      sync.Mutex
+	loads       int
+	restoreLoad func()
 
 	// modelDir is Config.ModelDir until SetModelDir moves it.
 	modelDir atomic.Pointer[string]
@@ -825,6 +837,29 @@ func (e *Engine) ResolvePath(p string) string {
 	return filepath.Join(e.ModelDir(), p)
 }
 
+// loading counts a load in flight, calling Config.Loading as the first of
+// them starts, and returns what ends it: the last to end puts back what
+// Config.Loading changed. Loads overlap, and the collector's growth is the
+// process's, so it is raised once over them all.
+func (e *Engine) loading() (done func()) {
+	if e.cfg.Loading == nil {
+		return func() {}
+	}
+	e.loadMu.Lock()
+	if e.loads == 0 {
+		e.restoreLoad = e.cfg.Loading()
+	}
+	e.loads++
+	e.loadMu.Unlock()
+	return func() {
+		e.loadMu.Lock()
+		defer e.loadMu.Unlock()
+		if e.loads--; e.loads == 0 {
+			e.restoreLoad()
+		}
+	}
+}
+
 // LoadModel opens a container and the tier that will hold its blocks: the
 // devices named, or DefaultDevices' when none are. A GGUF is refused by
 // model.Open with a NotConvertedError, which errors.go turns into a
@@ -846,6 +881,7 @@ func (e *Engine) LoadModel(o LoadOptions) (*LoadedModel, error) {
 		return nil, fmt.Errorf("%w: model id %q is already loaded", ErrExists, id)
 	}
 	e.mu.Unlock()
+	defer e.loading()()
 
 	// The share is computed before the open, because model.Open and the tier
 	// otherwise read sched.MemBudget() themselves, ignoring what the loaded

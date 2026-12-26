@@ -147,3 +147,40 @@ func TestEveryLoadRederivesTheOffHeapBudget(t *testing.T) {
 	}
 	last("after the last unload", 0)
 }
+
+// TestLoadsRaiseTheCollectorOnce: the collector's growth is the process's
+// and loads overlap, so Config.Loading is called as the first load in flight
+// starts and what it returns as the last ends, once each however the loads
+// interleave, and a load through LoadModel is one of them. jitllmd hands
+// goheap.Loading here.
+//
+// VIOLATION SIGNATURE. Without the count in loading, the first load's end
+// puts the growth back under the second:
+//
+//	the growth was put back with a load still in flight
+func TestLoadsRaiseTheCollectorOnce(t *testing.T) {
+	e, a, _ := loadedEngine(t, smallModel, "a", LoadOptions{})
+	raised, restored := 0, 0
+	e.cfg.Loading = func() func() {
+		raised++
+		return func() { restored++ }
+	}
+	first, second := e.loading(), e.loading()
+	if raised != 1 {
+		t.Fatalf("two loads in flight raised the growth %d times", raised)
+	}
+	first()
+	if restored != 0 {
+		t.Fatal("the growth was put back with a load still in flight")
+	}
+	second()
+	if restored != 1 {
+		t.Fatalf("the last load's end put the growth back %d times", restored)
+	}
+	if _, err := e.LoadModel(LoadOptions{Path: a.path, ModelID: "b"}); err != nil {
+		t.Fatal(err)
+	}
+	if raised != 2 || restored != 2 {
+		t.Fatalf("a load through LoadModel raised the growth %d times and put it back %d", raised-1, restored-1)
+	}
+}
