@@ -34,6 +34,8 @@ limit	backend/cuda.go	"backend: cuda: this driver has no non-blocking streams"
 limit	backend/cuda.go	"backend: cuda: this driver has no stream capture"
 context	backend/cuda.go	"ptx"
 limit	backend/cuda.go	"%d registers a thread"	a pipeline or a register file launching fewer threads than the kernel declares (CU_FUNC_ATTRIBUTE_MAX_THREADS_PER_BLOCK, maxTotalThreadsPerThreadgroup): the device's limit, which the card forms narrower under
+fault	backend/cuda.go	"cuda: a lane's copies did not land within %v"	the device did not finish the lane's copies inside the bound the caller waits
+input	backend/cuda.go	"cuda: no wait schedule %d"
 context	backend/cuda/api.go	"cuCtxCreate"
 context	backend/cuda/api.go	"cuCtxDestroy"
 context	backend/cuda/api.go	"cuCtxGetCurrent"
@@ -105,6 +107,13 @@ context	backend/cuda/queue.go	"cuStreamCreate"
 context	backend/cuda/queue.go	"cuStreamSynchronize"
 limit	backend/cuda/queue.go	"cuda: this driver has no non-blocking streams"
 bug	backend/cuda/queue.go	"cuda: writing %d bytes at offset %d of a %d-byte buffer"
+context	backend/cuda/sched.go	"cuCtxGetFlags"
+context	backend/cuda/sched.go	"cuCtxSetFlags"
+context	backend/cuda/sched.go	"cuEventCreate"
+bug	backend/cuda/sched.go	"cuda: %d is not one scheduling flag"	callers pass one of the Sched constants: an invariant
+limit	backend/cuda/sched.go	"cuda: this driver cannot change a context's scheduling (cuCtxSetFlags, CUDA 12.1)"	cuCtxSetFlags is CUDA 12.1's
+limit	backend/cuda/sched.go	"cuda: this driver cannot say a context's scheduling (cuCtxGetFlags, CUDA 12.1)"	cuCtxGetFlags is CUDA 12.1's
+limit	backend/cuda/sched.go	"cuda: this driver has no events"
 limit	backend/grid.go	"backend: %s states no co-residency limit, so a grid barrier cannot run on it"	a device's limit: no grid barrier without one (RULE 13)
 context	backend/grid.go	"backend: %s: %s has a grid barrier and this device cannot bound its residency: %w"	a device's limit: no grid barrier without a co-residency bound (RULE 13)
 limit	backend/grid.go	"backend: %s: %s has a grid barrier and was launched %d groups wide; this device holds %d resident at once"
@@ -353,6 +362,7 @@ bug	composer/amdgpu/lower.go	"amdgpu: op %d: no lowering for %s yet: the matrix 
 limit	composer/amdgpu/lower.go	"amdgpu: op %d: no lowering for %s: it is the 32-lane mma.sync fragment layout, which neither MFMA nor WMMA has"	NVIDIA's mma.sync fragment layout, which neither MFMA nor WMMA has: formed only for sm_70 and up
 bug	composer/amdgpu/lower.go	"amdgpu: op %d: no lowering for an ldmatrix load"	NVIDIA's ldmatrix lane contract, formed only where the profile lowers it
 bug	composer/amdgpu/lower.go	"amdgpu: unmatched loop at op %d"
+refusal	composer/amdgpu/lower.go	"amdgpu: op %d: a page gate is not lowered for AMDGPU: it has no wait on a word the host's copies move yet"	the page gate waits on a word the host moves, lowered for PTX alone: an AMD device runs a streamed block's misses the old way
 limit	composer/amdgpu/target.go	"amdgpu: %q is not a gfx target"
 limit	composer/amdgpu/target.go	"amdgpu: %s predates the generations this lowering targets (gfx9 and later)"
 context	composer/compose.go	"%s: %w"
@@ -579,6 +589,9 @@ bug	composer/ir/depsync.go	"ir: op %d: task %d %s param %d, which task %d %s, wi
 bug	composer/ir/depsync.go	"ir: op %d: task %d after task %d"
 bug	composer/ir/depsync.go	"ir: op %d: task %d signals for task %d"
 bug	composer/ir/depsync.go	"ir: op %d: task %d waits on task %d, not an earlier one"
+bug	composer/ir/gate.go	"ir: op %d stores to a page gate's word, which only the host moves"	the composer forms the page gate and stores none of its words: an invariant
+bug	composer/ir/gate.go	"ir: op %d: a page gate's %s must be a parameter"	the composer forms the page gate over its parameters: an invariant
+bug	composer/ir/gate.go	"ir: op %d: page gate %s %q is %s, not u32"	the composer forms the page gate's words as u32: an invariant
 bug	composer/ir/gridsync.go	"ir: op %d (%s) touches the grid sync buffer %q, which the barrier owns"
 bug	composer/ir/gridsync.go	"ir: op %d (%s) touches the grid sync buffer"
 bug	composer/ir/gridsync.go	"ir: op %d: a grid barrier inside a loop with a runtime count; every workgroup must reach it equally often"
@@ -748,6 +761,7 @@ bug	composer/msl/msl.go	"msl: op %d: no lowering for an ldmatrix load"	NVIDIA's 
 bug	composer/msl/msl.go	"msl: op %d: phi outside a loop"
 bug	composer/msl/msl.go	"msl: op %d: phi update %d was never lowered"
 bug	composer/msl/msl.go	"msl: unmatched loop at op %d"
+refusal	composer/msl/msl.go	"msl: op %d: a page gate is not lowered for Metal: it has no wait on a word the host's copies move yet"	the page gate waits on a word the host moves, lowered for PTX alone: Metal runs a streamed block's misses the old way
 bug	composer/msl/tile.go	"msl: %s is not a tile op"
 bug	composer/msl/tile.go	"msl: %s is not a whole number of 8x8 simdgroup matrices"
 bug	composer/msl/tile.go	"msl: %s reads %q, which is not a tile parameter"
@@ -757,6 +771,7 @@ limit	composer/msl/tile.go	"msl: a half accumulator is refused, not substituted"
 limit	composer/msl/tile.go	"msl: no %s matrix: simdgroup_matrix has no integer form on this target (char and int both fail to compile -- metal.TestSimdgroupMatrixForms)"
 refusal	composer/msl/tile.go	"msl: no lowering for %s"	a row scale of a simdgroup accumulator is not built: the flash pass keeps its running sums out of the accumulator on Metal
 bug	composer/msl/tile.go	"msl: op %d: a tile product whose A is not a tile of whole 8x8 blocks"
+bug	composer/pagegate.go	"composer: a page gate over %d of %d experts, bound %v"	the tier asks a gate for a streamed block's selection and experts and a fixed bound: an invariant
 context	composer/pass.go	"jit: pass %s: %w"
 bug	composer/pass_args.go	"jit: %s: argument field %d holds both %s and %s"
 bug	composer/pass_args.go	"jit: %s: argument field %d holds two loop counts"
@@ -822,6 +837,7 @@ bug	composer/spirv/lower.go	"spirv: op %d: no lowering for an ldmatrix load"	NVI
 bug	composer/spirv/lower.go	"spirv: op %d: phi outside a loop"
 bug	composer/spirv/lower.go	"spirv: op %d: phi update %d was never lowered"
 bug	composer/spirv/lower.go	"spirv: unmatched loop at op %d"
+refusal	composer/spirv/lower.go	"spirv: op %d: a page gate is not lowered for SPIR-V: it has no wait on a word the host's copies move yet"	the page gate waits on a word the host moves, lowered for PTX alone: Vulkan runs a streamed block's misses the old way
 bug	composer/spirv/tile.go	"spirv: %s is not a tile op"
 bug	composer/spirv/tile.go	"spirv: %s through %q, which is not a tile buffer (declare it with ir.ParamTile)"
 bug	composer/spirv/tile.go	"spirv: %s: buffer %q holds %s and the tile is %s; a cooperative access does not convert"
@@ -984,8 +1000,10 @@ context	engine/device/gpu/cardhits.go	"the copy of a streamed block's input rows
 context	engine/device/gpu/cardhits.go	"the missed block's input rows: %v"
 bug	engine/device/gpu/cardhits.go	"tier: block %d's form over banks in pages does not run on the card alone"	a cached streamed block's form reads its pages through its own table (cardBlock admits no other): an invariant
 bug	engine/device/gpu/cardhits.go	"tier: block %d's selection of %d bytes and table of %d outgrow the card's logs (%d, %d)"	the logs are sized at placement from every streamed block (cardBufs) and cardBlock checks them: an invariant
+bug	engine/device/gpu/cardhits.go	"tier: block %d has no page gate formed for %d of %d experts"	a gated step runs only where gateFor formed every streamed block's gate at placement: an invariant
 context	engine/device/gpu/codekeep.go	"the composed %s: %w"
 context	engine/device/gpu/codekeep.go	"%s"
+bug	engine/device/gpu/doorbell.go	"tier: block %d's gate holds expert %d of %d"	the gate writes the block's selection to its bell slot, each id one of its experts: an invariant
 bug	engine/device/gpu/codekeep.go	"the composed %s of a block formed from its plan binds otherwise than the block placed: a step composes nothing"
 bug	engine/device/gpu/chain.go	"a chained block was paged out before its submission"	the chain holds every block it names (holdPages) before its prologue: an invariant
 context	engine/device/gpu/chain.go	"a chain's copy: %v"
@@ -1004,6 +1022,15 @@ context	engine/device/gpu/devsess.go	"a lane's composed parts: %v"
 context	engine/device/gpu/devsess.go	"a lane's logits: %v"
 context	engine/device/gpu/devsess.go	"no queue of its own for a session: %v"
 fault	engine/device/gpu/devsess.go	"tier: the submission panicked: %v"
+context	engine/device/gpu/doorbell.go	"the bell's host memory"
+context	engine/device/gpu/doorbell.go	"the bell's mapping"
+context	engine/device/gpu/doorbell.go	"the bell's slots"
+context	engine/device/gpu/doorbell.go	"the gate words"
+context	engine/device/gpu/doorbell.go	"the lane"
+context	engine/device/gpu/doorbell.go	"the lane's thread"
+bug	engine/device/gpu/doorbell.go	"tier: a page gate's fill launches nothing"	the lane's session is handed only to a gate's fill, which writes pages and tables: an invariant
+bug	engine/device/gpu/doorbell.go	"tier: a page gate's fill reads nothing back"	the lane's session is handed only to a gate's fill, which writes pages and tables: an invariant
+fault	engine/device/gpu/doorbell.go	"tier: block %d waited %v for its expert pages and the host never filled them"	the host's fill did not land inside the gate's bound
 bug	engine/device/gpu/embed.go	"input rows of %d tokens into %d words: the destination is neither the rows' nor every stream's"
 bug	engine/device/gpu/embed.go	"input rows of %d tokens into %d words: the graph writes %d streams"
 context	engine/device/gpu/embed.go	"the composed input rows: %v"

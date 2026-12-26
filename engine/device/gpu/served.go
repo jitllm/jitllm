@@ -2322,6 +2322,7 @@ func (sv *servedPart) pagesIn(g *devTier, s backend.Session, bs *blockScratch, i
 		if n := len(st.items); err == nil && n > 0 {
 			g.MissUpBytes += float64(n * st.pageBytes())
 			g.MissUpSecs += time.Since(tf).Seconds()
+			g.MissUpBlocks++
 		}
 	case st.cached():
 		st.items = st.items[:0]

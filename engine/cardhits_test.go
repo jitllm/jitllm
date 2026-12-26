@@ -21,14 +21,17 @@ func cardHitModels() []string {
 		"synth-qwen35moe-hybrid-mtp-q8_0.gguf", "synth-deepseek-lite"}
 }
 
-// cardStep is what one decode step cost the device: its counters' moves.
+// cardStep is what one decode step cost the device: its counters' moves,
+// and the driver's -- reads back and waits.
 type cardStep struct {
-	blocks, resumes, mid, reads, submits, replays, captures int
+	blocks, resumes, mid, reads, submits, replays, captures, gates int
+	hostReads, syncs                                               int
 }
 
 func cardStepOf(a, b gpu.Stats) cardStep {
 	return cardStep{blocks: b.CardBlocks - a.CardBlocks, resumes: b.CardResumes - a.CardResumes, mid: b.MidReads - a.MidReads,
-		reads: b.CardReads - a.CardReads, submits: b.Submits - a.Submits, replays: b.Replays - a.Replays, captures: b.Captures - a.Captures}
+		reads: b.CardReads - a.CardReads, submits: b.Submits - a.Submits, replays: b.Replays - a.Replays, captures: b.Captures - a.Captures,
+		gates: b.CardGates - a.CardGates}
 }
 
 // TestStreamedHitsRunOnTheCard decodes mixtures whose routed experts page
@@ -43,6 +46,14 @@ func cardStepOf(a, b gpu.Stats) cardStep {
 // at every step so the resume runs. A step on the card that read the wrong
 // pages, settled a missed block as a hit, or went again from the wrong rows
 // or with a linear block's half committed twice moves a logit.
+//
+// On a device with page gates (doorbell.go) a step's misses are filled
+// behind its gates instead, the selection log read nowhere: every step runs
+// whole on the card with one read back -- its output -- and no wait for the
+// device before it, the space of two selections filling gates as it goes; a
+// page the step still read taken for a miss moves a logit. The resume runs
+// there too, with the gates off (Config.NoCardGate). A device without them
+// says why.
 func TestStreamedHitsRunOnTheCard(t *testing.T) {
 	ran := 0
 	for _, file := range cardHitModels() {
@@ -74,10 +85,14 @@ func TestStreamedHitsRunOnTheCard(t *testing.T) {
 				ids = ids[:min(len(ids), 512)]
 			}
 			toks, _ := trainedToks(t, m, ids, 32)
-			decode := func(t *testing.T, dev string, pages, hits int, misses gpu.Option) ([][]float32, []cardStep, gpu.Stats) {
+			gated := false
+			// toggle turns the gates off on every other step, as a change
+			// in the measured rates does: a table the gated steps wrote must
+			// not be read by a step without them.
+			decode := func(t *testing.T, dev string, pages, hits int, misses gpu.Option, noGate, toggle bool) ([][]float32, []cardStep, gpu.Stats) {
 				opts := append([]gpu.Option{gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff), misses,
 					gpu.WithConfig(func(c *gpu.Config) {
-						c.PromptRows, c.StreamExperts, c.SpacePages, c.CardHits = 64, true, pages, hits
+						c.PromptRows, c.StreamExperts, c.SpacePages, c.CardHits, c.NoCardGate = 64, true, pages, hits, noGate
 					})}, testTierOpts(t)...)
 				g, err := openGPU(t, opts...)
 				if err != nil || g == nil {
@@ -99,12 +114,28 @@ func TestStreamedHitsRunOnTheCard(t *testing.T) {
 				}
 				out := [][]float32{slices.Clone(l)}
 				var steps []cardStep
-				for _, tok := range toks {
+				why := g.GateDeclines()[0]
+				gated = why == ""
+				if !gated && strings.HasPrefix(dev, "cuda") && !noGate {
+					t.Fatalf("%s has no page gates: %s", dev, why)
+				}
+				if !gated && !noGate && hits >= 0 {
+					t.Logf("%s keeps its selections read back: %s", dev, why)
+				}
+				for i, tok := range toks {
+					if toggle {
+						g.NoCardGate = i%2 == 1
+					}
 					a := g.Stats()
+					r0, _ := g.Counters().HostReads()
+					d0 := g.Counters().DriverCalls()
 					if l, err = s.Forward(tok); err != nil {
 						t.Fatal(err)
 					}
-					steps = append(steps, cardStepOf(a, g.Stats()))
+					c := cardStepOf(a, g.Stats())
+					r1, _ := g.Counters().HostReads()
+					c.hostReads, c.syncs = int(r1-r0), int(g.Counters().DriverCalls().Syncs-d0.Syncs)
+					steps = append(steps, c)
 					out = append(out, slices.Clone(l))
 				}
 				if s.DeviceDemotions() != 0 {
@@ -127,25 +158,54 @@ func TestStreamedHitsRunOnTheCard(t *testing.T) {
 						pages  int
 						hits   int
 						misses gpu.Option
-					}{{"every expert", e * mb, 0, uploadMisses()}, {"half the experts", max(2*k, e*mb/2), 1, uploadMisses()},
-						{"two selections", 2 * k, 1, uploadMisses()}, {"two selections, misses on the host", 2 * k, 1, hostMisses()}} {
+						// up says the rates price a miss uploaded: a gate's
+						// miss always is, so a token gates only then.
+						up bool
+					}{{"every expert", e * mb, 0, uploadMisses(), true}, {"half the experts", max(2*k, e*mb/2), 1, uploadMisses(), true},
+						{"two selections", 2 * k, 1, uploadMisses(), true}, {"two selections, misses on the host", 2 * k, 1, hostMisses(), false}} {
 						t.Run(arm.name, func(t *testing.T) {
-							want, old, _ := decode(t, dev, arm.pages, -1, arm.misses)
-							again, _, _ := decode(t, dev, arm.pages, -1, arm.misses)
-							got, steps, st := decode(t, dev, arm.pages, arm.hits, arm.misses)
+							want, old, _ := decode(t, dev, arm.pages, -1, arm.misses, false, false)
+							again, _, _ := decode(t, dev, arm.pages, -1, arm.misses, false, false)
 							for i := range want {
 								if !slices.Equal(again[i], want[i]) {
 									t.Fatalf("step %d: the old way's logits differ from themselves: the comparison cannot tell the arms apart", i)
 								}
 							}
-							for i := range want {
-								if !slices.Equal(got[i], want[i]) {
-									worst := 0.0
-									for j := range want[i] {
-										worst = max(worst, math.Abs(float64(got[i][j]-want[i][j])))
+							same := func(what string, got [][]float32, steps []cardStep) {
+								for i := range want {
+									if !slices.Equal(got[i], want[i]) {
+										worst := 0.0
+										for j := range want[i] {
+											worst = max(worst, math.Abs(float64(got[i][j]-want[i][j])))
+										}
+										t.Fatalf("step %d: the logits %s differ from the old way's by %.3g; the steps on the card %+v, the old way's %+v",
+											i, what, worst, steps[:min(i+1, len(steps))], old[:min(i+1, len(old))])
 									}
-									t.Fatalf("step %d: the logits run on the card differ from the old way's by %.3g; the steps on the card %+v, the old way's %+v",
-										i, worst, steps[:min(i+1, len(steps))], old[:min(i+1, len(old))])
+								}
+							}
+							got, steps, st := decode(t, dev, arm.pages, arm.hits, arm.misses, true, false)
+							same("run on the card", got, steps)
+							if gated && arm.up {
+								gotG, stepsG, stG := decode(t, dev, arm.pages, 0, arm.misses, false, false)
+								same("run on the card behind page gates", gotG, stepsG)
+								gates := 0
+								for i, c := range stepsG {
+									gates += c.gates
+									switch {
+									case c.blocks != mb || c.resumes != 0 || c.mid != 0 || c.reads != 0:
+										t.Fatalf("step %d behind page gates did not run whole on the card: %+v", i, c)
+									case c.hostReads != 1 || c.syncs != 0 && c.captures == 0 || c.submits != 1:
+										t.Fatalf("step %d behind page gates read back %d times, waited %d times and submitted %d times; one read of its output, no wait but a recording's and one submission: %+v",
+											i, c.hostReads, c.syncs, c.submits, c)
+									case i > 0 && c.replays == 0 && c.captures == 0:
+										t.Fatalf("step %d behind page gates was neither recorded nor replayed: %+v", i, c)
+									}
+								}
+								gotT, stepsT, _ := decode(t, dev, arm.pages, 0, arm.misses, false, true)
+								same("run on the card with the gates on every other step", gotT, stepsT)
+								t.Logf("%s behind page gates: %d gates filled over %d steps, %d hits, %d misses", arm.name, gates, len(stepsG), stG.StreamCacheHits, stG.StreamCacheMisses)
+								if arm.pages == 2*k && gates == 0 {
+									t.Fatal("no gate filled a miss in a space of two selections: the gate's fill was not run")
 								}
 							}
 							whole, oldMid := 0, 0

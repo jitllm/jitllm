@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/composer/ir"
 	"github.com/jitllm/jitllm/dev/bench"
 	"github.com/jitllm/jitllm/engine"
@@ -38,7 +39,7 @@ func verifyCmd(args []string) error {
 	// 0 asks the device, like run's.
 	vram := memoryFlag(fs, "vram", "device weight budget, bytes or 3G/512M, or a percent of the device's total; 0 asks the device")
 	maxmem := memoryFlag(fs, "maxmem", "host weight residency budget, bytes or 3G/512M, or a percent of the host's total; 0 works it out")
-	ab := fs.String("ab", "", "instead of verifying, run a paired A/B: split, submit, head, graph, softmax, fuse, actfuse, ropetab, persist, persistdeps, persistdeps-grid, persist-aa, gateup, gateup-aa, gateup2, gateup2-aa, addnorm, addnorm-aa, qkvgemm, qkvgemm-aa, attnchunk, attnpair, cardhits, cardhits-force, cardhits-aa, chain, chain-aa, pieces, pieces-aa, ldmatrix, ldmatrix-aa or regs")
+	ab := fs.String("ab", "", "instead of verifying, run a paired A/B: split, submit, head, graph, softmax, fuse, actfuse, ropetab, persist, persistdeps, persistdeps-grid, persist-aa, gateup, gateup-aa, gateup2, gateup2-aa, addnorm, addnorm-aa, qkvgemm, qkvgemm-aa, attnchunk, attnpair, cardhits, cardhits-force, cardhits-aa, chain, chain-aa, pieces, pieces-aa, ldmatrix, ldmatrix-aa, sync-spin, sync-block, sync-yield, sync-aa, gate, gate-hits, gate-aa or regs")
 	rounds := fs.Int("rounds", 21, "A/B rounds")
 	prefill := fs.Int("prefill", 0, "gate the BATCHED device prefill: prefill this many tokens on both tiers and diff; with -ab ldmatrix, the prompt each arm is timed on (default 512)")
 	depth := fs.Int("depth", 0, "context depth to run an -ab arm at; attention is 1% of a token at 0 and 30% at 1536")
@@ -948,13 +949,81 @@ func abRun(m *model.Model, io []engine.Option, g *gpu.GPU, which string, n, roun
 				fmt.Printf("%s: %s\n", name, acc[i])
 			}
 		}()
+	case "gate", "gate-hits", "gate-aa":
+		// A streamed block's misses filled behind its page gate
+		// (gpu.Config.NoCardGate false) against the old way (CardHits -1),
+		// or -hits against the selections read back once the token is
+		// through, a miss running the step again (NoCardGate); -aa is the
+		// gate in both arms. Each arm counts its own.
+		var acc [2]cardCounts
+		arm := func(i, hits int, noGate bool) func(int) {
+			return func(it int) {
+				g.CardHits, g.NoCardGate = hits, noGate
+				s0 := g.Stats()
+				r0, _ := g.Counters().HostReads()
+				d0 := g.Counters().DriverCalls()
+				step(it)
+				s1 := g.Stats()
+				acc[i].add(s0, s1, it)
+				acc[i].gates += s1.CardGates - s0.CardGates
+				acc[i].missBlocks += s1.MissUpBlocks - s0.MissUpBlocks
+				acc[i].gateSecs += s1.GateSecs - s0.GateSecs
+				acc[i].missSecs += s1.MissUpSecs - s0.MissUpSecs
+				r1, _ := g.Counters().HostReads()
+				acc[i].hostReads += int(r1 - r0)
+				acc[i].syncs += int(g.Counters().DriverCalls().Syncs - d0.Syncs)
+			}
+		}
+		switch which {
+		case "gate":
+			a = bench.Case{Name: "selections read back mid-block", Fn: arm(0, -1, false)}
+		case "gate-hits":
+			a = bench.Case{Name: "hits on the card, misses run again", Fn: arm(0, 0, true)}
+		default:
+			a = bench.Case{Name: "misses filled behind the gate", Fn: arm(0, 0, false)}
+		}
+		b = bench.Case{Name: map[bool]string{true: "misses filled behind the gate (again)", false: "misses filled behind the gate"}[which == "gate-aa"], Fn: arm(1, 0, false)}
+		defer func() {
+			for i, name := range [2]string{a.Name, b.Name} {
+				fmt.Printf("%s: %s\n", name, acc[i])
+			}
+		}()
+	case "sync-spin", "sync-block", "sync-yield", "sync-aa":
+		// How the host waits for the card (backend.SyncSchedule): the
+		// driver's choice in A against one set in B; -aa is the driver's in
+		// both. Each arm's waits are counted: the reads back and the syncs.
+		bm := map[string]backend.SyncSchedule{"sync-spin": backend.SyncSpin, "sync-block": backend.SyncBlock,
+			"sync-yield": backend.SyncYield, "sync-aa": backend.SyncAuto}[which]
+		var acc [2]cardCounts
+		arm := func(i int, m backend.SyncSchedule) func(int) {
+			return func(it int) {
+				if n, err := g.SetSyncSchedule(m); err != nil || n == 0 {
+					panic(fmt.Errorf("no device took the wait schedule %s (%d): %v", m, n, err))
+				}
+				s0 := g.Stats()
+				r0, _ := g.Counters().HostReads()
+				d0 := g.Counters().DriverCalls()
+				step(it)
+				acc[i].add(s0, g.Stats(), it)
+				r1, _ := g.Counters().HostReads()
+				acc[i].hostReads += int(r1 - r0)
+				acc[i].syncs += int(g.Counters().DriverCalls().Syncs - d0.Syncs)
+			}
+		}
+		a = bench.Case{Name: "waits: " + backend.SyncAuto.String(), Fn: arm(0, backend.SyncAuto)}
+		b = bench.Case{Name: "waits: " + bm.String(), Fn: arm(1, bm)}
+		defer func() {
+			for i, name := range [2]string{a.Name, b.Name} {
+				fmt.Printf("%s: %s\n", name, acc[i])
+			}
+		}()
 	case "persist-aa":
 		// The A/A self-control for "persist": the same arm twice through the
 		// same harness (RULE 2).
 		a = bench.Case{Name: "per-op launches", Fn: func(it int) { g.Persist = false; step(it) }}
 		b = bench.Case{Name: "per-op launches (again)", Fn: func(it int) { g.Persist = false; step(it) }}
 	default:
-		panic(fmt.Errorf("jitllm: -ab takes regs, attnchunk, kvlayout, attnpair, head, submit, graph, persist, persistdeps, persistdeps-grid, persist-aa, cardhits, cardhits-force or cardhits-aa, not %q", which))
+		panic(fmt.Errorf("jitllm: -ab takes regs, attnchunk, kvlayout, attnpair, head, submit, graph, persist, persistdeps, persistdeps-grid, persist-aa, cardhits, cardhits-force, cardhits-aa, sync-spin, sync-block, sync-yield, sync-aa, gate, gate-hits or gate-aa, not %q", which))
 	}
 	r := bench.AB(a, b, rounds, n)
 	fmt.Printf("\n%d blocks on device\n%s\n", s.GPULayers(), r)
@@ -994,7 +1063,11 @@ func abRun(m *model.Model, io []engine.Option, g *gpu.GPU, which string, n, roun
 type cardCounts struct {
 	tokens                                                          int
 	submits, mid, reads, replays, captures, blocks, resumes, redone int
-	bytes                                                           int64
+	hostReads, syncs, gates, missBlocks                             int
+	// gateSecs and missSecs are what the card waited on a missing block,
+	// filled behind its gate or after a mid-block read.
+	gateSecs, missSecs float64
+	bytes              int64
 }
 
 func (c *cardCounts) add(a, b gpu.Stats, tokens int) {
@@ -1012,8 +1085,12 @@ func (c *cardCounts) add(a, b gpu.Stats, tokens int) {
 
 func (c cardCounts) String() string {
 	n := float64(max(c.tokens, 1))
+	per := func(secs float64, k int) float64 { return 1e3 * secs / float64(max(k, 1)) }
 	return fmt.Sprintf("per token: %.2f submissions, %.2f selections read mid-block, %.2f logs read, %.2f replays, %.2f captures; "+
-		"%.2f blocks on the card, %.3f resumes (%.2f blocks run again); %.0f bytes of experts uploaded (%d tokens)",
+		"%.2f blocks on the card, %.3f resumes (%.2f blocks run again); %.0f bytes of experts uploaded; "+
+		"%.2f reads back, %.2f syncs, %.2f gates filled (%.3f ms each), %.2f blocks missed after a mid-block read (%.3f ms each) (%d tokens)",
 		float64(c.submits)/n, float64(c.mid)/n, float64(c.reads)/n, float64(c.replays)/n, float64(c.captures)/n,
-		float64(c.blocks)/n, float64(c.resumes)/n, float64(c.redone)/n, float64(c.bytes)/n, c.tokens)
+		float64(c.blocks)/n, float64(c.resumes)/n, float64(c.redone)/n, float64(c.bytes)/n,
+		float64(c.hostReads)/n, float64(c.syncs)/n, float64(c.gates)/n, per(c.gateSecs, c.gates),
+		float64(c.missBlocks)/n, per(c.missSecs, c.missBlocks), c.tokens)
 }

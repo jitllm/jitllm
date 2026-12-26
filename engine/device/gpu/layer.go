@@ -3602,6 +3602,12 @@ type graphKey struct {
 	// streamed blocks run on the card (cardhits.go): their recording names
 	// the space's views and their tables by address.
 	space uint64
+	// gate says those blocks pass their page gates (doorbell.go).
+	gate bool
+	// prompt says the call is a prompt's one-row call: the same launches as
+	// a decode step's where no head tells them apart, counted as the
+	// prompt's (rowsKind), so a step never replays its recording.
+	prompt bool
 }
 
 // canRecord reports whether this device's sessions can capture a launch
@@ -4174,11 +4180,11 @@ func (g *devTier) prologue(a *submitArgs, sid uint64, bs *blockScratch, lo, hi, 
 	}
 	key := graphKey{lo: lo, hi: hi, scoreN: nCap, rows: R, head: head != nil, argmax: argmax, sampleK: sampleK, rowDraw: rowDraw, rowForms: rowForms, pick: pick,
 		rag: ragN, ragRuns: ragRuns, recParity: par, keys: keys, ragHead: ragHead, hnorm: hVecsID,
-		persist: persistOn, persistDeps: persistOn && g.PersistDeps, sid: sid, keep: g.keepKey(rag),
+		persist: persistOn, persistDeps: persistOn && g.PersistDeps, sid: sid, prompt: g.prompt, keep: g.keepKey(rag),
 		headSrv: headSrv, tableSrv: tableSrv, gridSrv: gridSrv, sampleSrv: sampleSrv, embedSrv: embedSrv, pickHeadSrv: pickHeadSrv, pickSrv: pickSrv}
 	onCard := rag == nil && R == 1 && g.cardRange(lo, hi, bs)
 	if onCard {
-		key.space = g.spaceGen + 1
+		key.space, key.gate = g.spaceGen+1, g.gateOn()
 	}
 	if lo == hi {
 		// The head alone reads no history, so the capacity is not part of
@@ -4243,7 +4249,7 @@ func (g *devTier) prologue(a *submitArgs, sid uint64, bs *blockScratch, lo, hi, 
 		fold: fold, argmax: argmax, sampleK: sampleK, rowDraw: rowDraw, rowForms: rowForms, pick: pick, ragHead: ragHead, parOK: parOK,
 		allRows: allRows, hVecs: hVecs, headWhy: headWhy, pickOnly: pickOnly,
 		pickHeadSrv: pickHeadSrv, pickSrv: pickSrv,
-		persist: persistOn, chained: chained, lead: lead, gbs: g.bs, onCard: onCard,
+		persist: persistOn, chained: chained, lead: lead, gbs: g.bs, onCard: onCard, gate: key.gate,
 	}
 	return true
 }
@@ -4417,6 +4423,8 @@ type submitArgs struct {
 	// onCard says the submission's streamed blocks run on the card alone
 	// (cardhits.go).
 	onCard bool
+	// gate says those blocks pass their page gates (doorbell.go).
+	gate bool
 }
 
 // layersSession is the device side of layersOnce: the staging writes, the
@@ -4438,11 +4446,19 @@ func (g *devTier) layersSession(s backend.Session) {
 	// The segments: one, or a chain's (chain.go), each its own scratch
 	// set's, the last reading back.
 	segs := g.subs
+	g.tokGate = false
+	for i := range segs {
+		g.tokGate = g.tokGate || segs[i].gate
+	}
+	g.tablesFor(g.tokGate)
 	// The session the submission runs for, carried in its recording's key.
 	sid := segs[0].key.sid
 	var err error
 	direct := false
 	defer func() {
+		if serr := g.settle(sid, err != nil); err == nil {
+			err = serr
+		}
 		g.subErr, g.subDirect = err, direct
 		if err != nil {
 			g.winLog = nil
@@ -5073,6 +5089,9 @@ func (g *devTier) layersSession(s backend.Session) {
 
 	}
 
+	if err == nil && g.tokGate {
+		g.arm(segs)
+	}
 	submit()
 	if err == nil {
 		err = g.cardCheck(s, segs, sid)

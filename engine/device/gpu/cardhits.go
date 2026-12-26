@@ -4,6 +4,8 @@ import (
 	"fmt"
 
 	"github.com/jitllm/jitllm/backend"
+	"github.com/jitllm/jitllm/composer"
+	"github.com/jitllm/jitllm/composer/ir"
 	"github.com/jitllm/jitllm/nn"
 )
 
@@ -110,6 +112,7 @@ func (g *devTier) cardBufs(resid int) {
 	}
 	*h = cardHits{tab: bufs[0], sel: bufs[1], x: bufs[2], tabV: views[0], selV: views[1], xV: views[2],
 		tabN: tabN, selN: selN, xN: xN, host: make([]uint32, n*selN/4), miss: -1, run: h.run, need: h.need}
+	g.doorWhy = g.makeDoor(n, selN, tabN)
 	for _, l := range g.layers {
 		if l != nil && l.stream != nil {
 			l.stream.dsync = false
@@ -121,6 +124,10 @@ func (g *devTier) cardBufs(resid int) {
 // freeCardHits gives back the device's tables and logs. Callers hold g.mu,
 // outside a Session, inside a scratch window.
 func (g *devTier) freeCardHits() {
+	if g.door != nil {
+		g.door.free()
+		g.door = nil
+	}
 	h := &g.hits
 	for _, vs := range [3][]backend.Buf{h.tabV, h.selV, h.xV} {
 		for _, v := range vs {
@@ -145,6 +152,8 @@ func (g *devTier) cardMode() bool {
 		return g.cardForce > 0
 	case g.CardHits != 0:
 		return g.CardHits > 0
+	case g.gateOn():
+		return true
 	}
 	return g.hits.run >= max(g.hits.need, 1)
 }
@@ -215,19 +224,30 @@ func (g *devTier) cardStage(lo, hi int, w func(backend.Buf, []byte)) {
 			continue
 		}
 		st := l.stream
-		stand := max(st.pages.head, 0)
-		st.dmap = growU32(st.dmap, st.nExpert)
-		for e, s := range st.slotOf {
-			if s < 0 {
-				s = stand
-			}
-			st.dmap[e] = uint32(s)
-		}
-		for e := 0; swap && e+1 < len(st.dmap); e += 2 {
-			st.dmap[e], st.dmap[e+1] = st.dmap[e+1], st.dmap[e]
-		}
+		g.cardTable(st, swap)
 		w(g.hits.tabV[li], u32b(st.dmap))
 		st.dsync = !swap
+	}
+}
+
+// cardTable writes st's table on the card into st.dmap from the space's map:
+// each expert's slot, and for one the space does not hold composer.PageMiss
+// where the block's gate fills misses (doorbell.go), else a slot of the
+// block's own.
+func (g *devTier) cardTable(st *streamBank, swap bool) {
+	stand := uint32(max(st.pages.head, 0))
+	if g.tokGate {
+		stand = composer.PageMiss
+	}
+	st.dmap = growU32(st.dmap, st.nExpert)
+	for e, s := range st.slotOf {
+		st.dmap[e] = uint32(s)
+		if s < 0 {
+			st.dmap[e] = stand
+		}
+	}
+	for e := 0; swap && e+1 < len(st.dmap); e += 2 {
+		st.dmap[e], st.dmap[e+1] = st.dmap[e+1], st.dmap[e]
 	}
 }
 
@@ -255,7 +275,26 @@ func (sv *servedPart) cardRun(g *devTier, lc *launcher, bs *blockScratch, inst *
 	copy(sv.out[:sv.m], out)
 	sel, tab := inst.bufs[f.sel], inst.bufs[f.table]
 	inst.bufs[f.sel], inst.bufs[f.table] = h.selV[li], h.tabV[li]
-	ran, err := sv.launchCodes(lc, inst, sv.in[:sv.n], sv.out[:sv.m], 0, len(f.codes))
+	var ran unitLaunches
+	if d := g.door; g.tokGate {
+		// The gate after the router, before the experts' codes.
+		gk := d.kerns[[2]int{len(st.sel), st.nExpert}]
+		ran, err = sv.launchCodes(lc, inst, sv.in[:sv.n], sv.out[:sv.m], 0, f.split)
+		switch {
+		case err != nil:
+		case gk == nil:
+			err = fmt.Errorf("tier: block %d has no page gate formed for %d of %d experts", li, len(st.sel), st.nExpert)
+		default:
+			err = lc.direct(gk, 1, ir.SubgroupLanes, h.selV[li], h.tabV[li], d.gateV[li], d.bellV[li])
+		}
+		if err == nil {
+			var rest unitLaunches
+			rest, err = sv.launchCodes(lc, inst, sv.in[:sv.n], sv.out[:sv.m], f.split, len(f.codes))
+			ran.add(rest)
+		}
+	} else {
+		ran, err = sv.launchCodes(lc, inst, sv.in[:sv.n], sv.out[:sv.m], 0, len(f.codes))
+	}
 	inst.bufs[f.sel], inst.bufs[f.table] = sel, tab
 	if err != nil {
 		return err
@@ -290,6 +329,10 @@ func (g *devTier) cardCheck(s backend.Session, segs []submitArgs, sid uint64) er
 			h.ran(h.tokMiss, false)
 			h.tokMiss = false
 		}
+		return nil
+	}
+	if g.tokGate {
+		// The selections are in the bell once the output is read (settle).
 		return nil
 	}
 	if err := s.Read(h.sel, u32b(h.host)); err != nil {
@@ -413,6 +456,11 @@ func (g *devTier) prewarmCard(bs *blockScratch) {
 		return
 	}
 	g.cardBufs(bs.p.ResidW())
+	for _, l := range g.layers {
+		if l != nil && l.stream != nil && g.door != nil {
+			g.gateFor(l.stream)
+		}
+	}
 	if _, err := g.servedRowCopy(bs.p.ResidW(), 1); err != nil {
 		g.fail("the copy of a streamed block's input rows: " + err.Error())
 	}

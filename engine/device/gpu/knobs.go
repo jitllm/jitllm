@@ -144,6 +144,10 @@ func WithCUDAInline(on bool) Option { return func(o *openOpts) { o.cudaPosted = 
 // shown to fire.
 func WithCUDAMaxRegs(n int) Option { return func(o *openOpts) { o.cudaRegs = n } }
 
+// WithCUDASync chooses how the host waits for the CUDA devices this option
+// set opens (backend.Opts.CUDASync): the driver's choice by default.
+func WithCUDASync(m backend.SyncSchedule) Option { return func(o *openOpts) { o.cudaSync = m } }
+
 // WithCUDAHostAnyNode leaves a card's page-locked host memory on whichever
 // NUMA node the kernel's policy gives it (backend.Opts.CUDAHostAnyNode)
 // rather than the card's own.
@@ -322,7 +326,7 @@ func WithConfig(f func(*Config)) Option { return func(o *openOpts) { o.cfg = app
 
 // devOpts is what every device this option set opens is opened with.
 func (o *openOpts) devOpts() backend.Opts {
-	return backend.Opts{Vulkan: o.vk, CUDAPosted: o.cudaPosted, CUDAMaxRegs: o.cudaRegs, CUDAHostAnyNode: o.cudaAnyNode, BreakGridBarrier: o.breakGrid,
+	return backend.Opts{Vulkan: o.vk, CUDAPosted: o.cudaPosted, CUDAMaxRegs: o.cudaRegs, CUDASync: o.cudaSync, CUDAHostAnyNode: o.cudaAnyNode, BreakGridBarrier: o.breakGrid,
 		BreakDepWait: o.breakDep, Metal: o.metal, HIP: o.hip, Counters: o.counters, Verbose: o.kb.verbose,
 		Admit: o.admit}
 }

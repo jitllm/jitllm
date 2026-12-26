@@ -62,6 +62,7 @@ type openOpts struct {
 	vk          vulkan.Config
 	cudaPosted  bool
 	cudaRegs    int
+	cudaSync    backend.SyncSchedule
 	cudaAnyNode bool
 	breakGrid   bool
 	breakDep    bool

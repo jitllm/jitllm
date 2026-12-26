@@ -282,6 +282,9 @@ func (e *lowerer) run() (*ir.Kernel, error) {
 			}
 		case st.Barrier:
 			b.Barrier()
+		case st.Gate:
+			b.Gate(e.params[st.Buf], e.params[st.Bell], e.get(st.Val), st.Flag, st.Bound)
+			e.stored[si] = true
 		default:
 			e.store(si, st)
 		}
@@ -684,6 +687,9 @@ func (n *Kernel) BufsReached() []bool {
 	for _, s := range n.Stores {
 		if !s.Barrier {
 			r[s.Buf] = true
+		}
+		if s.Gate {
+			r[s.Bell] = true
 		}
 	}
 	for _, a := range n.Args {

@@ -216,6 +216,8 @@ const (
 	// each four bits of Args[2]'s low sixteen select, by its low three, into
 	// one u32, Args[2]'s fourth bits clear: PTX's prmt.b32.
 	OpPerm
+	// OpGate waits for the host (gate.go).
+	OpGate
 	nKind
 )
 
@@ -349,6 +351,8 @@ func (k Kind) String() string {
 		return "pack.halves"
 	case OpPerm:
 		return "perm"
+	case OpGate:
+		return "gate"
 	}
 	return ""
 }
@@ -759,6 +763,9 @@ func (k *Kernel) Validate() error {
 		return err
 	}
 	if err := k.validateDeps(); err != nil {
+		return err
+	}
+	if err := k.validateGates(); err != nil {
 		return err
 	}
 	if err := k.validateScopes(); err != nil {

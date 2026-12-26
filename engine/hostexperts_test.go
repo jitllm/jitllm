@@ -261,8 +261,8 @@ func hostExpertsArm(t *testing.T, m *model.Model, spec string, opts []gpu.Option
 			twice++
 		}
 	}
-	t.Logf("%d misses, %d hits, %d on the host; the measured tokens read the file %d time(s), %d bytes, %d chunk(s) of it into the card's frames, %d block page(s) the host had let go, and copied %d bytes on the host before sending; %d bytes copied from the host's frames, %d handed to them; %d of %d expert pages on the host, %d also in the card's frames, %d bytes of them page-locked",
-		st.StreamCacheMisses, st.StreamCacheHits, st.MissHosted[0]+st.MissHosted[1], dReads, dPaged, dCard, touched, staged, copied, handed, host, f.NPages()-nb, twice, locked)
+	t.Logf("%d misses, %d hits, %d on the host, %d gates filled; the measured tokens read the file %d time(s), %d bytes, %d chunk(s) of it into the card's frames, %d block page(s) the host had let go, and copied %d bytes on the host before sending; %d bytes copied from the host's frames, %d handed to them; %d of %d expert pages on the host, %d also in the card's frames, %d bytes of them page-locked",
+		st.StreamCacheMisses, st.StreamCacheHits, st.MissHosted[0]+st.MissHosted[1], st.CardGates, dReads, dPaged, dCard, touched, staged, copied, handed, host, f.NPages()-nb, twice, locked)
 	if st.StreamCacheMisses == 0 {
 		t.Fatal("no miss: the space was never short of a page, so nothing streamed")
 	}

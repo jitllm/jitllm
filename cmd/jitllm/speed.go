@@ -545,6 +545,9 @@ func printHostPerToken(now, was gpu.Stats, dnow, dwas backend.DriverCalls, n int
 		(now.MissHostBytes-was.MissHostBytes)/fn/(1<<20), (now.MissHostSecs-was.MissHostSecs)*1e6/fn,
 		us(now.TStreamWait, was.TStreamWait), us(now.TStreamRead, was.TStreamRead), us(now.TStreamPut, was.TStreamPut),
 		float64(now.CardBlocks-was.CardBlocks)/fn, float64(now.CardRedone-was.CardRedone)/fn)
+	fmt.Printf("page gates per token: %.2f filled, %.3f MiB in %.0f us; %.2f split steps\n",
+		float64(now.CardGates-was.CardGates)/fn, (now.GateBytes-was.GateBytes)/fn/(1<<20),
+		(now.GateSecs-was.GateSecs)*1e6/fn, float64(now.SplitSteps-was.SplitSteps)/fn)
 	for a, name := range [2]string{"uploaded", "run on the host"} {
 		if steps := now.MissArmSteps[a] - was.MissArmSteps[a]; steps > 0 {
 			pages := now.MissArmPages[a] - was.MissArmPages[a]

@@ -323,7 +323,7 @@ func planeLens(pre [3][]byte) [3]int {
 // only what the host sends. Only a block in a page space: its misses land in
 // slots, whichever they are. Callers hold g.mu.
 func (st *streamBank) peerPages(g *devTier, l *layer) {
-	if !st.cached() || g.links == nil || g.cards == nil || len(g.cards.devs) < 2 {
+	if !st.cached() || g.links == nil || g.cards == nil || len(g.cards.devs) < 2 || g.gating {
 		return
 	}
 	pc, ok := g.dev.(backend.PeerCopier)
