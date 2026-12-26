@@ -27,13 +27,18 @@ func (g *GPU) setGridCells(sid uint64, cells []uint32, width int) bool {
 	ds := g.devs
 	g.mu.Unlock()
 	for _, d := range ds {
-		d.mu.Lock()
-		ss := d.sessOf(sid)
-		ss.gridCells = append(ss.gridCells[:0], u32b(cells)...)
-		ss.gridReq = binary.LittleEndian.AppendUint32(ss.gridReq[:0], uint32(width))
-		d.mu.Unlock()
+		d.setGrid(sid, cells, width)
 	}
 	return true
+}
+
+// setGrid is setGridCells on d, for a caller not holding d.mu.
+func (d *devTier) setGrid(sid uint64, cells []uint32, width int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	ss := d.sessOf(sid)
+	ss.gridCells = append(ss.gridCells[:0], u32b(cells)...)
+	ss.gridReq = binary.LittleEndian.AppendUint32(ss.gridReq[:0], uint32(width))
 }
 
 // SetGridCells forwards to the cards for this session.

@@ -1121,6 +1121,31 @@ func (s *Instance) placeRun(d nn.LayerDevice, tr *runState) error {
 	return nil
 }
 
+// placePlanned offers blocks [s.lo, hi) to ld as one placement (pl).
+func (s *Instance) placePlanned(ld nn.LayerDevice, pl nn.Placer, hi int) {
+	pl.BeginPlacement()
+	defer pl.EndPlacement()
+	// The router spreads a model that fits over its devices instead of
+	// filling the first to the brim (gpu.GPU.PlanBlocks).
+	s.headNoRoom = false
+	if pb, ok := ld.(nn.BlockPlanner); ok {
+		s.headNoRoom = !pb.PlanBlocks(hi, s.planHistory(hi), s.planHead())
+	}
+	s.placing, s.placeErr = true, nil
+	clear(s.streamedOn)
+	if pp, ok := ld.(nn.PagePlanner); ok {
+		s.streamByRate(pp, s.lo, hi)
+	}
+	s.offerRuns(s.lo, hi)
+	if s.placeErr == nil {
+		s.rateFirst(hi)
+	}
+	if s.placeErr == nil {
+		s.placeErr = s.pageOnCards(s.lo, hi)
+	}
+	s.placing = false
+}
+
 // SetDeviceLayers is SetDevice with a cap on how many blocks the device is
 // offered. -1 offers all of them and lets the device's own memory decide, which
 // is the useful default; a positive cap is for pinning the split by hand, and
@@ -1282,27 +1307,7 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) (err error) {
 	// The whole offer sequence is one decision: bracketed, so two instances
 	// attaching at once do not interleave their offers against one budget.
 	if pl, ok := ld.(nn.Placer); ok {
-		pl.BeginPlacement()
-		// The router spreads a model that fits over its devices instead of
-		// filling the first to the brim (gpu.GPU.PlanBlocks).
-		s.headNoRoom = false
-		if pb, ok := ld.(nn.BlockPlanner); ok {
-			s.headNoRoom = !pb.PlanBlocks(hi, s.planHistory(hi), s.planHead())
-		}
-		s.placing, s.placeErr = true, nil
-		clear(s.streamedOn)
-		if pp, ok := ld.(nn.PagePlanner); ok {
-			s.streamByRate(pp, s.lo, hi)
-		}
-		s.offerRuns(s.lo, hi)
-		if s.placeErr == nil {
-			s.rateFirst(hi)
-		}
-		if s.placeErr == nil {
-			s.placeErr = s.pageOnCards(s.lo, hi)
-		}
-		s.placing = false
-		pl.EndPlacement()
+		s.placePlanned(ld, pl, hi)
 	} else {
 		s.placing, s.placeErr = true, nil
 		s.offerRange(s.lo, hi)
@@ -1492,6 +1497,13 @@ func (s *Instance) finishPlacement() error {
 // giving it more work (see .notes/engineering-history/placement.md).
 const seamCrossBytes = 2 << 20
 
+// offerPlaced offers blocks [lo, hi) as one placement (pl).
+func (s *Instance) offerPlaced(pl nn.Placer, lo, hi int) {
+	pl.BeginPlacement()
+	defer pl.EndPlacement()
+	s.offerRange(lo, hi)
+}
+
 // placeHead puts the vocabulary projection on the device, giving up blocks to
 // make room for it.
 //
@@ -1576,11 +1588,9 @@ func (s *Instance) placeHead() {
 		// prompt widths when it closes (EndPlacement), and a block offered
 		// outside one would compose them at the first prompt.
 		if pl, ok := s.ld.(nn.Placer); ok {
-			pl.BeginPlacement()
 			s.placing = true
-			s.offerRange(from, was)
+			s.offerPlaced(pl, from, was)
 			s.placing = false
-			pl.EndPlacement()
 		} else {
 			s.offerRange(from, was)
 		}
@@ -2362,6 +2372,22 @@ func (s *Instance) warmCode(d nn.LayerDevice, lo, hi int) {
 	}
 }
 
+// offerHeld offers runs side by side under the hold BeginRuns took, and
+// is what each run left to offer one block at a time.
+func (s *Instance) offerHeld(rp nn.RunPlacer, runs [][2]int) []int {
+	defer rp.EndRuns()
+	left := make([]int, len(runs))
+	for i, r := range runs {
+		left[i] = s.plainUpTo(r[0], r[1])
+	}
+	var wg sync.WaitGroup
+	for i, r := range runs {
+		wg.Go(func() { left[i] = s.offerRun(r[0], left[i]) })
+	}
+	wg.Wait()
+	return left
+}
+
 // offerRuns is offerRange for a placement whose device places the runs its
 // plan steers to each of its cards side by side (nn.RunPlacer): the blocks
 // are offered one at a time until the plan exists (the device prices it on
@@ -2389,16 +2415,7 @@ func (s *Instance) offerRuns(lo, hi int) {
 		s.offerRange(li, hi)
 		return
 	}
-	left := make([]int, len(runs))
-	for i, r := range runs {
-		left[i] = s.plainUpTo(r[0], r[1])
-	}
-	var wg sync.WaitGroup
-	for i, r := range runs {
-		wg.Go(func() { left[i] = s.offerRun(r[0], left[i]) })
-	}
-	wg.Wait()
-	rp.EndRuns()
+	left := s.offerHeld(rp, runs)
 	from := hi
 	for i, r := range runs {
 		if left[i] < r[1] {

@@ -68,6 +68,7 @@ func (g *GPU) AddDevices(spec string, options ...Option) ([]string, error) {
 		added[i] = names[i]
 	}
 	g.ownMu.Lock()
+	defer g.ownMu.Unlock()
 	for _, s := range g.sibs {
 		s.stopWatch()
 		for i := base; i < len(g.devs); i++ {
@@ -76,6 +77,5 @@ func (g *GPU) AddDevices(spec string, options ...Option) ([]string, error) {
 		}
 		s.watchFloors()
 	}
-	g.ownMu.Unlock()
 	return added, nil
 }

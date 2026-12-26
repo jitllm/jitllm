@@ -36,6 +36,8 @@ func (*Config) rowsFaulted(string) bool { return false }
 
 func (*Config) roomFaulted(string) bool { return false }
 
+func (*Config) lockFault(string) {}
+
 func (*Config) floorFaulted(string) bool { return false }
 
 func (g *devTier) leakFault() {}

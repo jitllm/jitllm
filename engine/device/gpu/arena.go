@@ -117,8 +117,8 @@ func (a *Arena) SetLimit(n uint64) {
 		return
 	}
 	a.mu.Lock()
+	defer a.mu.Unlock()
 	a.limit = n
-	a.mu.Unlock()
 }
 
 // Headroom is how many more bytes this arena will accept before it starts
@@ -173,36 +173,19 @@ func (a *Arena) Pack(block int, t layout.Quant, src []byte, nrows, k int) (*Pack
 		return nil, nil
 	}
 	key := akey{p: &src[0], nrows: nrows, k: k, t: t}
-	a.mu.Lock()
-	if p := a.ents[key]; p != nil {
-		a.mu.Unlock()
+	hit, r, err := a.reserve(key, t, nrows, k)
+	switch {
+	case hit != nil:
 		a.hits.Add(1)
-		return p, nil
-	}
-	if a.limit == 0 {
-		a.mu.Unlock()
-		a.declines.Add(1)
-		return nil, nil
-	}
-	nq, nd, nsc, err := layout.PackedWords(t, nrows, k)
-	if err != nil {
-		a.mu.Unlock()
+		return hit, nil
+	case err != nil:
 		return nil, err
-	}
-	need := regionBytes(nq, nd, nsc)
-	if a.used+need > a.limit {
-		a.mu.Unlock()
+	case r.fl == nil:
 		a.declines.Add(1)
 		return nil, nil
 	}
-	// Reserved before the pack, so two concurrent packs cannot both decide they
-	// fit in the same last megabyte.
-	a.used += need
-	fl := &inflight{at: uintptr(unsafe.Pointer(key.p))}
-	a.packing = append(a.packing, fl)
-	a.mu.Unlock()
 
-	p, err := newPacked(t, nrows, k, block, nq, nd, nsc, need)
+	p, err := newPacked(t, nrows, k, block, r.nq, r.nd, r.nsc, r.need)
 	if err == nil {
 		err = layout.PackWeightsInto(t, src, nrows, k, p.QS, p.D, p.SC)
 		a.packs.Add(1)
@@ -211,37 +194,88 @@ func (a *Arena) Pack(block int, t layout.Quant, src []byte, nrows, k int) (*Pack
 		if p != nil {
 			p.free()
 		}
-		a.mu.Lock()
-		a.used -= need
-		a.done(fl)
-		a.mu.Unlock()
+		a.unreserve(r)
 		return nil, err
 	}
 
-	a.mu.Lock()
-	a.done(fl)
-	// Forgotten while it packed: the bytes it read may be either tensor's, so
-	// it is not kept, and the caller packs for itself.
-	if fl.spoiled {
-		a.used -= need
-		a.mu.Unlock()
+	q, spoiled := a.keep(key, r, p)
+	switch {
+	case spoiled:
 		p.free()
 		a.declines.Add(1)
 		return nil, nil
-	}
-	if q := a.ents[key]; q != nil { // lost the race; both answers are the same bytes
-		a.used -= need
-		a.mu.Unlock()
+	case q != p:
 		p.free()
 		a.hits.Add(1)
 		return q, nil
 	}
-	a.ents[key] = p
-	a.mu.Unlock()
 
 	// No page-cache eviction here: dropping a source page is jlm's job
 	// (File.DropPage), decided by the page budget.
 	return p, nil
+}
+
+// reservation is a Pack's claim on the arena's budget: the packed words'
+// counts, the region's bytes, and the pack in flight.
+type reservation struct {
+	nq, nd, nsc int
+	need        uint64
+	fl          *inflight
+}
+
+// reserve is Pack's look under a.mu: the entry already packed from key
+// (hit), or the region reserved for a pack of it, with no pack in flight
+// where the arena declines. It is reserved before the pack, so two
+// concurrent packs cannot both decide they fit in the same last megabyte.
+func (a *Arena) reserve(key akey, t layout.Quant, nrows, k int) (hit *Packed, r reservation, err error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if p := a.ents[key]; p != nil {
+		return p, r, nil
+	}
+	if a.limit == 0 {
+		return nil, r, nil
+	}
+	if r.nq, r.nd, r.nsc, err = layout.PackedWords(t, nrows, k); err != nil {
+		return nil, r, err
+	}
+	r.need = regionBytes(r.nq, r.nd, r.nsc)
+	if a.used+r.need > a.limit {
+		return nil, r, nil
+	}
+	a.used += r.need
+	r.fl = &inflight{at: uintptr(unsafe.Pointer(key.p))}
+	a.packing = append(a.packing, r.fl)
+	return nil, r, nil
+}
+
+// unreserve gives r's bytes back and ends its pack, for a caller not
+// holding a.mu.
+func (a *Arena) unreserve(r reservation) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.used -= r.need
+	a.done(r.fl)
+}
+
+// keep ends r's pack and keys p, its result, under a.mu: q is the entry
+// keyed, another pack's where it lost the race (both answers are the same
+// bytes), and spoiled a pack forgotten while it ran (the bytes it read may
+// be either tensor's, so it is not kept, and the caller packs for itself).
+func (a *Arena) keep(key akey, r reservation, p *Packed) (q *Packed, spoiled bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.done(r.fl)
+	if r.fl.spoiled {
+		a.used -= r.need
+		return nil, true
+	}
+	if q := a.ents[key]; q != nil {
+		a.used -= r.need
+		return q, false
+	}
+	a.ents[key] = p
+	return p, false
 }
 
 // Import records that a device buffer aliases p's region, and Unimport
@@ -260,7 +294,16 @@ func (a *Arena) Unimport(p *Packed) {
 	if a == nil || p == nil {
 		return
 	}
+	if a.lastImport(p) {
+		p.free()
+	}
+}
+
+// lastImport counts one import of p gone, for a caller not holding a.mu,
+// and says p is unkeyed and nothing imports it now, so it is to be freed.
+func (a *Arena) lastImport(p *Packed) bool {
 	a.mu.Lock()
+	defer a.mu.Unlock()
 	if p.imports > 0 {
 		p.imports--
 	}
@@ -268,10 +311,7 @@ func (a *Arena) Unimport(p *Packed) {
 	if gone {
 		a.unloose(p)
 	}
-	a.mu.Unlock()
-	if gone {
-		p.free()
-	}
+	return gone
 }
 
 // Forget unkeys every entry packed from bytes inside [lo, hi): the bytes there

@@ -112,11 +112,11 @@ func (s *gpuSession) SizeSpaces() { s.g.SizeSpaces() }
 // because which device takes a block is the decision being serialised.
 func (s *gpuSession) BeginPlacement() { s.g.place.Lock() }
 func (s *gpuSession) EndPlacement() {
+	defer s.g.place.Unlock()
 	// The blocks paging their experts get the card's page space from the
 	// room placement left (GPU.endPlacement), before another session can
 	// place.
 	s.g.endPlacement()
-	s.g.place.Unlock()
 }
 
 // enter takes the tier's call lock and every device's exclusively, for a
@@ -140,21 +140,37 @@ func (s *gpuSession) step() []*devTier { return s.stepFor(nil, false) }
 func (s *gpuSession) stepFor(sids []uint64, copies bool) []*devTier {
 	g := s.g
 	g.calls.RLock()
-	var buf [ownersStack]*devTier
-	want := g.stepDevs(s.sid, sids, copies, buf[:0])
-	g.mu.Lock()
-	ds := s.held[:0]
-	s.held = nil
-	for _, d := range g.devs {
-		if slices.Contains(want, d) {
-			ds = append(ds, d)
+	// The call lock is leave's to let go once this returns; a panic before
+	// that lets it go here.
+	took := false
+	defer func() {
+		if !took {
+			g.calls.RUnlock()
 		}
-	}
-	g.mu.Unlock()
+	}()
+	g.lockFault("step")
+	var buf [ownersStack]*devTier
+	ds := s.heldOf(g.stepDevs(s.sid, sids, copies, buf[:0]))
 	for _, d := range ds {
 		d.busy.RLock()
 	}
 	s.excl = false
+	took = true
+	return ds
+}
+
+// heldOf is the devices of want in the tier's order, in the slice leave
+// kept (held).
+func (s *gpuSession) heldOf(want []*devTier) []*devTier {
+	s.g.mu.Lock()
+	defer s.g.mu.Unlock()
+	ds := s.held[:0]
+	s.held = nil
+	for _, d := range s.g.devs {
+		if slices.Contains(want, d) {
+			ds = append(ds, d)
+		}
+	}
 	return ds
 }
 
@@ -163,18 +179,41 @@ func (s *gpuSession) stepFor(sids []uint64, copies bool) []*devTier {
 // A call holding a device exclusively is the session the device's own view
 // records a reason as (devTier.fail).
 func (s *gpuSession) take() []*devTier {
-	s.g.calls.Lock()
-	s.g.mu.Lock()
-	ds := append(s.held[:0], s.g.devs...)
-	s.held = nil
-	s.g.mu.Unlock()
+	g := s.g
+	g.calls.Lock()
+	// What it takes is leave's to let go once this returns; a panic before
+	// that lets it go here.
+	var ds []*devTier
+	n, took := 0, false
+	defer func() {
+		if took {
+			return
+		}
+		for i := n - 1; i >= 0; i-- {
+			ds[i].exclSess.Store(nil)
+			ds[i].busy.Unlock()
+		}
+		g.calls.Unlock()
+	}()
+	g.lockFault("take")
+	ds = s.heldAll()
 	for _, d := range ds {
 		d.busy.Lock()
-		d.mu.Lock()
-		d.exclSess.Store(d.sessOf(s.sid))
-		d.mu.Unlock()
+		n++
+		d.exclFor(s.sid)
 	}
 	s.excl = true
+	took = true
+	return ds
+}
+
+// heldAll is every device of the tier in its order, in the slice leave
+// kept (held).
+func (s *gpuSession) heldAll() []*devTier {
+	s.g.mu.Lock()
+	defer s.g.mu.Unlock()
+	ds := append(s.held[:0], s.g.devs...)
+	s.held = nil
 	return ds
 }
 
@@ -214,7 +253,9 @@ func (s *gpuSession) leave(ds []*devTier) {
 }
 
 func (s *gpuSession) Layers(lo, hi, pos, n int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
-	defer s.leave(s.inputsTo(s.step()))
+	ds := s.step()
+	defer s.leave(ds)
+	s.inputsTo(ds)
 	return s.g.layersFor(s.sid, lo, hi, pos, n, x, cs, head)
 }
 
@@ -231,11 +272,15 @@ func (s *gpuSession) PrepLayer(li int, p *nn.LayerPlan, w *nn.LayerWeights) bool
 // in turn, so no step of another session is on a device while they run.
 func (s *gpuSession) PlannedRuns(lo, hi int) [][2]int { return s.g.plannedRuns(s.sid, lo, hi) }
 
-func (s *gpuSession) BeginRuns(model uint64) bool {
+func (s *gpuSession) BeginRuns(model uint64) (began bool) {
 	ds := s.offer()
+	defer func() {
+		if !began {
+			s.leave(ds)
+		}
+	}()
 	done, ok := s.g.beginRuns(model)
 	if !ok {
-		s.leave(ds)
 		return false
 	}
 	s.runs = &heldRuns{ds: ds, done: done}
@@ -248,9 +293,9 @@ func (s *gpuSession) EndRuns() {
 		return
 	}
 	s.runs = nil
+	defer s.leave(r.ds)
+	defer r.done()
 	s.g.noteCopies(s.sid)
-	r.done()
-	s.leave(r.ds)
 }
 
 func (s *gpuSession) PrewarmLayer(li int, p *nn.LayerPlan, w *nn.LayerWeights) bool {
@@ -479,7 +524,9 @@ func (s *gpuSession) ReleaseForms(lo, hi int) {
 func (s *gpuSession) EmbedRows(ids []int32, pos int, dst []float32) bool {
 	// The session's inputs first: whether its calls are a prompt's decides
 	// whose gather a row is.
-	defer s.leave(s.inputsTo(s.step()))
+	ds := s.step()
+	defer s.leave(ds)
+	s.inputsTo(ds)
 	return s.g.embedRows(s.sid, ids, pos, dst)
 }
 

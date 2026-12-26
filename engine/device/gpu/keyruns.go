@@ -30,13 +30,18 @@ func (g *GPU) setKeyRuns(sid uint64, full, windowed []nn.KeyRun) {
 	ds := g.devs
 	g.mu.Unlock()
 	for _, d := range ds {
-		d.mu.Lock()
-		ss := d.sessOf(sid)
-		ss.bidir = append(ss.bidir[:0], full...)
-		ss.winRuns = append(ss.winRuns[:0], windowed...)
-		ss.winPerRow = false
-		d.mu.Unlock()
+		d.keyRunsOf(sid, full, windowed)
 	}
+}
+
+// keyRunsOf is setKeyRuns on d, for a caller not holding d.mu.
+func (d *devTier) keyRunsOf(sid uint64, full, windowed []nn.KeyRun) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	ss := d.sessOf(sid)
+	ss.bidir = append(ss.bidir[:0], full...)
+	ss.winRuns = append(ss.winRuns[:0], windowed...)
+	ss.winPerRow = false
 }
 
 // SetRowWindows records one window a row for the calls that follow on every
@@ -54,12 +59,17 @@ func (g *GPU) setRowWindows(sid uint64, wins []nn.KeyRun) {
 	ds := g.devs
 	g.mu.Unlock()
 	for _, d := range ds {
-		d.mu.Lock()
-		ss := d.sessOf(sid)
-		ss.winRuns = append(ss.winRuns[:0], wins...)
-		ss.winPerRow = true
-		d.mu.Unlock()
+		d.rowWindowsOf(sid, wins)
 	}
+}
+
+// rowWindowsOf is setRowWindows on d, for a caller not holding d.mu.
+func (d *devTier) rowWindowsOf(sid uint64, wins []nn.KeyRun) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	ss := d.sessOf(sid)
+	ss.winRuns = append(ss.winRuns[:0], wins...)
+	ss.winPerRow = true
 }
 
 // bidirCount is row r's key count under the runs, at position pos+r: the end
@@ -154,10 +164,15 @@ func (g *GPU) setSeqRuns(sid uint64, runs []nn.KeyRun) bool {
 	ds := g.devs
 	g.mu.Unlock()
 	for _, d := range ds {
-		d.mu.Lock()
-		ss := d.sessOf(sid)
-		ss.seqRuns = append(ss.seqRuns[:0], runs...)
-		d.mu.Unlock()
+		d.seqRunsOf(sid, runs)
 	}
 	return true
+}
+
+// seqRunsOf is setSeqRuns on d, for a caller not holding d.mu.
+func (d *devTier) seqRunsOf(sid uint64, runs []nn.KeyRun) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	ss := d.sessOf(sid)
+	ss.seqRuns = append(ss.seqRuns[:0], runs...)
 }

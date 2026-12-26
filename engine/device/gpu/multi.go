@@ -233,10 +233,14 @@ func (g *GPU) PrewarmLayer(li int, p *nn.LayerPlan, w *nn.LayerWeights) bool {
 	if g.foreign(p.Model) || len(g.devs) == 0 {
 		return false
 	}
+	return g.firstFor(li).PrewarmLayer(li, p, w)
+}
+
+// firstFor is the device block li is offered to first.
+func (g *GPU) firstFor(li int) *devTier {
 	g.mu.Lock()
-	d := g.devs[g.from(0, li)]
-	g.mu.Unlock()
-	return d.PrewarmLayer(li, p, w)
+	defer g.mu.Unlock()
+	return g.devs[g.from(0, li)]
 }
 
 // from is the first device block li is offered to for session sid: the one
@@ -257,38 +261,25 @@ func (g *GPU) PrepLayer(li int, p *nn.LayerPlan, w *nn.LayerWeights) bool {
 	return g.prepLayer(0, li, p, w)
 }
 
-// prepLayer offers block li to each device in turn and takes the first that
-// accepts.
-//
-// A device's blocks form one contiguous run. The residual never returns to the
-// host inside a submission, but two devices cannot pass it between them, so
-// every change of device costs a readback and an upload. Contiguous
-// runs cost at most (devices - 1) crossings for the whole model; scattering
-// blocks would cost more than a second card gives back.
-//
-// The offer starts at the device holding the block below (from): a device
-// that declined is past the run and not asked again, and a release that
-// frees a device's blocks starts the next offer there again.
-//
-// Two passes: the first asks every device whether the block fits, the second,
-// only when none has room, lets one of them page. The other order would have
-// the fastest card page the whole model through two slots while the next card
-// sat empty: the same tokens at a much worse rate.
-func (g *GPU) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeights) bool {
-	g.settle()
-	// A refusal for room says so (nn.FailRoom): the caller may offer the
-	// block again once room comes back.
-	g.resetCause(sid, true)
-	done, ok := g.admit(p.Model, fmt.Sprintf("block %d", li))
-	if !ok {
-		return false
-	}
-	defer done()
+// placeAt is where prepLayer offers a block: devices [start, end), o the
+// one already holding it, old the one a spill leaves (shared when another
+// session keeps it there), first when the block prices the plan, paged when
+// its experts page.
+type placeAt struct {
+	start, end           int
+	o, old               *devTier
+	shared, first, paged bool
+}
+
+// placeFrom is prepLayer's devices for block li of session sid.
+func (g *GPU) placeFrom(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeights) placeAt {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.lockFault("place")
 	// A block already on a device is offered there first. The weights are the
 	// tier's, not the instance's, so a second instance re-offers blocks the first
 	// placed; starting past them would upload duplicates onto the tail card
 	// until it filled.
-	g.mu.Lock()
 	start, end := g.from(sid, li), len(g.devs)
 	o := g.at(sid, li)
 	if o != nil {
@@ -326,12 +317,7 @@ func (g *GPU) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeights)
 			start = i
 		}
 	}
-	shared := false
-	if old != nil {
-		old.mu.Lock()
-		shared = old.sharedBeyond(li, sid)
-		old.mu.Unlock()
-	}
+	shared := old != nil && old.sharesBeyond(li, sid)
 	// Priced on the second block, not the first: the first block admitted to a
 	// device also pays one-time charges (the unpack staging buffer), which
 	// overstates the per-block cost and spreads the plan over a device too
@@ -351,69 +337,69 @@ func (g *GPU) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeights)
 			g.share, g.streamPlanned = nil, true
 		}
 	}
-	g.mu.Unlock()
+	return placeAt{start: start, end: end, o: o, old: old, shared: shared, first: first, paged: paged}
+}
+
+// prepLayer offers block li to each device in turn and takes the first that
+// accepts.
+//
+// A device's blocks form one contiguous run. The residual never returns to the
+// host inside a submission, but two devices cannot pass it between them, so
+// every change of device costs a readback and an upload. Contiguous
+// runs cost at most (devices - 1) crossings for the whole model; scattering
+// blocks would cost more than a second card gives back.
+//
+// The offer starts at the device holding the block below (from): a device
+// that declined is past the run and not asked again, and a release that
+// frees a device's blocks starts the next offer there again.
+//
+// Two passes: the first asks every device whether the block fits, the second,
+// only when none has room, lets one of them page. The other order would have
+// the fastest card page the whole model through two slots while the next card
+// sat empty: the same tokens at a much worse rate.
+func (g *GPU) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeights) bool {
+	g.settle()
+	// A refusal for room says so (nn.FailRoom): the caller may offer the
+	// block again once room comes back.
+	g.resetCause(sid, true)
+	done, ok := g.admit(p.Model, fmt.Sprintf("block %d", li))
+	if !ok {
+		return false
+	}
+	defer done()
+	at := g.placeFrom(sid, li, p, w)
 	for _, mayPage := range [2]bool{false, true} {
 		// A mixture block's pages are its base and its experts': no card
 		// pages it whole, which reads every expert again where its pages
 		// read only the selected ones. Its placement pages its experts
 		// (LayerPlan.PageExperts) or marks it streamed whole (Stream).
-		if mayPage && !paged && g.mixturePages(li, p) {
+		if mayPage && !at.paged && g.mixturePages(li, p) {
 			return false
 		}
-		for i := start; i < end; i++ {
+		for i := at.start; i < at.end; i++ {
 			d := g.devs[i]
-			d.mu.Lock()
-			before := d.used
-			d.mu.Unlock()
+			before := d.usedNow()
 			made, err := g.copiesFor(sid, d, li, p)
 			if err != nil {
-				d.mu.Lock()
-				d.fail(err.Error())
-				d.mu.Unlock()
+				d.refuse(err.Error())
 				continue
 			}
 			if !d.prepLayer(sid, li, p, w, mayPage) {
 				g.dropCopies(sid, d, made)
 				continue
 			}
-			g.mu.Lock()
-			g.routeTo(sid, li, o, d, old != nil && !shared)
-			g.geo[li] = geoOf(p)
-			g.split = g.split || p.MixedGeom
-			if old != nil {
-				g.spillFrom = nil
-			}
-			if first {
-				d.mu.Lock()
-				per := d.used - before
-				// The first block also paid the device's fixed costs (the
-				// scratch, the session's seat); every device a plan uses
-				// pays them once.
-				var fixed uint64
-				if base := g.planBase[i]; before > base+per && !g.streamPlanned {
-					fixed = before - base - per
-				}
-				g.planShares(per, fixed)
-				d.mu.Unlock()
-			}
-			g.mu.Unlock()
+			g.placed(sid, li, i, d, p, at, before)
 			g.noteCopies(sid)
 			switch {
-			case shared:
-				g.leaveCopy(sid, li, old)
-			case old != nil:
-				old.ReleaseLayers(li, li+1)
+			case at.shared:
+				g.leaveCopy(sid, li, at.old)
+			case at.old != nil:
+				at.old.ReleaseLayers(li, li+1)
 			}
 			// The block that priced the plan was placed before the plan
 			// existed; it moves to the device the plan gives it.
-			if first {
-				g.mu.Lock()
-				to := -1
-				if li < len(g.share) && g.share[li] != i {
-					to = g.share[li]
-				}
-				g.mu.Unlock()
-				if to >= 0 {
+			if at.first {
+				if to := g.plannedFor(li, i); to >= 0 {
 					g.moveLayer(sid, g.devs[to], li, p, w)
 				}
 			}
@@ -421,6 +407,49 @@ func (g *GPU) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeights)
 		}
 	}
 	return false
+}
+
+// placed routes block li of session sid to d, the tier's i-th device, which
+// took it; a block that prices the plan (at.first) prices it from what d
+// used before it (before).
+func (g *GPU) placed(sid uint64, li, i int, d *devTier, p *nn.LayerPlan, at placeAt, before uint64) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.routeTo(sid, li, at.o, d, at.old != nil && !at.shared)
+	g.geo[li] = geoOf(p)
+	g.split = g.split || p.MixedGeom
+	if at.old != nil {
+		g.spillFrom = nil
+	}
+	if at.first {
+		g.priceFrom(d, i, before)
+	}
+}
+
+// priceFrom prices the plan on the block d, the tier's i-th device, took
+// past the bytes it used before. Callers hold g.mu.
+func (g *GPU) priceFrom(d *devTier, i int, before uint64) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	per := d.used - before
+	// The first block also paid the device's fixed costs (the scratch, the
+	// session's seat); every device a plan uses pays them once.
+	var fixed uint64
+	if base := g.planBase[i]; before > base+per && !g.streamPlanned {
+		fixed = before - base - per
+	}
+	g.planShares(per, fixed)
+}
+
+// plannedFor is the device the plan gives block li, which the tier's i-th
+// device took before the plan existed; -1 when it stays.
+func (g *GPU) plannedFor(li, i int) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if li < len(g.share) && g.share[li] != i {
+		return g.share[li]
+	}
+	return -1
 }
 
 // plannedRuns is nn.RunPlacer's PlannedRuns for session sid: blocks [lo, hi)
@@ -487,15 +516,8 @@ func (g *GPU) prepPlanned(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeight
 			return false
 		}
 	}
-	g.mu.Lock()
-	ok := li < len(g.share) && g.at(sid, li) == nil && g.spillFrom == nil && !(g.spreadAll && !g.streamPlanned) &&
-		!(g.pagesExperts(p) && p.PageExperts && g.SpacePages == 0 && !g.spreadAll)
-	var d *devTier
-	if ok {
-		d = g.devs[g.share[li]]
-	}
-	g.mu.Unlock()
-	if !ok {
+	d := g.plannedOn(sid, li, p)
+	if d == nil {
 		return false
 	}
 	d.cause.Store(0)
@@ -505,12 +527,30 @@ func (g *GPU) prepPlanned(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeight
 	if !d.prepLayer(sid, li, p, w, false) {
 		return false
 	}
+	g.routePlaced(sid, li, nil, d, false, p)
+	return true
+}
+
+// plannedOn is the device the plan puts block li on for session sid, nil
+// where the plan does not place it, for a caller not holding g.mu.
+func (g *GPU) plannedOn(sid uint64, li int, p *nn.LayerPlan) *devTier {
 	g.mu.Lock()
-	g.routeTo(sid, li, nil, d, false)
+	defer g.mu.Unlock()
+	if li < len(g.share) && g.at(sid, li) == nil && g.spillFrom == nil && !(g.spreadAll && !g.streamPlanned) &&
+		!(g.pagesExperts(p) && p.PageExperts && g.SpacePages == 0 && !g.spreadAll) {
+		return g.devs[g.share[li]]
+	}
+	return nil
+}
+
+// routePlaced routes session sid's block li, placed on d by plan p, there
+// (routeTo), for a caller not holding g.mu.
+func (g *GPU) routePlaced(sid uint64, li int, old, d *devTier, own bool, p *nn.LayerPlan) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.routeTo(sid, li, old, d, own)
 	g.geo[li] = geoOf(p)
 	g.split = g.split || p.MixedGeom
-	g.mu.Unlock()
-	return true
 }
 
 // carriesWeights says offer w brings the block's weights, or the device
@@ -518,6 +558,20 @@ func (g *GPU) prepPlanned(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeight
 // the block can place it from.
 func carriesWeights(w *nn.LayerWeights) bool {
 	return w != nil && (w.Bind != nil || len(w.Mats) > 0)
+}
+
+// deviceAt is at for a caller not holding g.mu.
+func (g *GPU) deviceAt(sid uint64, li int) *devTier {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.at(sid, li)
+}
+
+// headFor is headOf for a caller not holding g.mu.
+func (g *GPU) headFor(sid uint64) *devTier {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.headOf(sid)
 }
 
 // at is the device session sid runs block li on: its own route's, where it
@@ -560,6 +614,13 @@ func (g *GPU) headRouted(d *devTier) bool {
 		}
 	}
 	return false
+}
+
+// takeHead is useHead for a caller not holding g.mu.
+func (g *GPU) takeHead(sid uint64) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.useHead(sid)
 }
 
 // useHead records session sid as one the projection serves. Callers hold
@@ -656,33 +717,38 @@ func (g *GPU) leaveCopy(sid uint64, li int, d *devTier) {
 		return
 	}
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	g.dropCopy(li, d)
-	g.mu.Unlock()
 }
 
 // dropRoutes forgets session sid's routes once Detach has taken its history:
 // a copy it alone ran on goes.
 func (g *GPU) dropRoutes(sid uint64) {
-	g.mu.Lock()
-	r := g.route[sid]
-	delete(g.route, sid)
-	delete(g.refused, sid)
-	delete(g.left, sid)
-	delete(g.taken, sid)
-	var free []retiree
-	for li, d := range r {
-		if g.own[li] != d && !g.routed(li, d) {
-			free = append(free, retiree{d, li})
-		}
-	}
-	heads := g.leaveHead(sid)
-	g.mu.Unlock()
+	free, heads := g.forgetRoutes(sid)
 	for _, f := range free {
 		f.d.ReleaseLayers(f.li, f.li+1)
 	}
 	for _, d := range heads {
 		d.dropHead()
 	}
+}
+
+// forgetRoutes is dropRoutes' forgetting under g.mu: the copies and the
+// projections no session runs any more, to free.
+func (g *GPU) forgetRoutes(sid uint64) (free []retiree, heads []*devTier) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	r := g.route[sid]
+	delete(g.route, sid)
+	delete(g.refused, sid)
+	delete(g.left, sid)
+	delete(g.taken, sid)
+	for li, d := range r {
+		if g.own[li] != d && !g.routed(li, d) {
+			free = append(free, retiree{d, li})
+		}
+	}
+	return free, g.leaveHead(sid)
 }
 
 // leaveHead forgets session sid's use of the projection: its own route's
@@ -736,9 +802,7 @@ func (g *GPU) HoldsBlock(li int) bool { return g.holdsBlock(0, li) }
 
 // holdsBlock is HoldsBlock on the device session sid runs block li on.
 func (g *GPU) holdsBlock(sid uint64, li int) bool {
-	g.mu.Lock()
-	d := g.at(sid, li)
-	g.mu.Unlock()
+	d := g.deviceAt(sid, li)
 	if d == nil {
 		return false
 	}
@@ -787,6 +851,17 @@ func (g *GPU) PlanBlocks(n int, history, head uint64) bool {
 	return fits
 }
 
+// freeBytes is the room d's limit leaves past what it holds, for a caller
+// not holding d.mu.
+func (d *devTier) freeBytes() uint64 {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.limit > d.used {
+		return d.limit - d.used
+	}
+	return 0
+}
+
 // PlanPages is nn.PagePlanner: whether the devices hold every block of
 // blocks whole, each with its share of the plan's history, the blocks in
 // one contiguous run per device as the offers place them, and the head on
@@ -804,11 +879,7 @@ func (g *GPU) PlanPages(blocks []uint64) (fits bool) {
 	hist := g.planHist / uint64(len(blocks))
 	free := make([]uint64, len(g.devs))
 	for i, d := range g.devs {
-		d.mu.Lock()
-		if d.limit > d.used {
-			free[i] = d.limit - d.used
-		}
-		d.mu.Unlock()
+		free[i] = d.freeBytes()
 	}
 	i := 0
 	for _, b := range blocks {
@@ -976,6 +1047,16 @@ func (g *devTier) markStream(li int, on bool) {
 	}
 }
 
+// declineFacts is what DeclineSize reads of d for block li of total
+// bytes, for a caller not holding d.mu: whether d streams its experts, its
+// limit, and whether it is known to have no room for the block.
+func (d *devTier) declineFacts(li int, total uint64) (streams bool, lim uint64, known bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	holds := d.layers[li] != nil
+	return d.StreamExperts || d.stream[li], d.limit, !holds && d.knownNoRoom(total)
+}
+
 // DeclineSize refuses a block whose resident bytes exceed every device's
 // whole budget, so placement does not read gigabytes to be told so by
 // PrepLayer. A device that streams the block (Config.StreamExperts, or the
@@ -986,12 +1067,7 @@ func (g *GPU) DeclineSize(li int, total, bank uint64) string {
 	var widest uint64
 	held := false
 	for _, d := range g.devs {
-		d.mu.Lock()
-		streams := d.StreamExperts || d.stream[li]
-		lim := d.limit
-		holds := d.layers[li] != nil
-		known := !holds && d.knownNoRoom(total)
-		d.mu.Unlock()
+		streams, lim, known := d.declineFacts(li, total)
 		if streams || total <= lim && !known {
 			return ""
 		}
@@ -1064,12 +1140,19 @@ func (g *GPU) endPlacement() {
 		}
 	}
 	for _, d := range g.devs {
-		d.mu.Lock()
-		d.unseeded = false
-		if !due || !d.spaceDue() {
-			d.sizeSpace()
-		}
-		d.mu.Unlock()
+		d.endSizing(due)
+	}
+}
+
+// endSizing is endPlacement's sizing of d's page space, for a caller not
+// holding d.mu.
+func (d *devTier) endSizing(due bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.lockFault("space")
+	d.unseeded = false
+	if !due || !d.spaceDue() {
+		d.sizeSpace()
 	}
 }
 
@@ -1668,9 +1751,7 @@ func (g *devTier) joinAll(ls []*layer, sp *expSpace) {
 // anything changes: a pin says the block stays where it is (GPU.Pin).
 func (g *GPU) SetBudget(bytes uint64) (int, error) {
 	for _, d := range g.devs {
-		d.mu.Lock()
-		pb := d.pinBytes()
-		d.mu.Unlock()
+		pb := d.pinnedBytes()
 		if pb > bytes {
 			return 0, fmt.Errorf("tier: %s holds %.2f GiB of pinned blocks, and a %.2f GiB budget "+
 				"would evict them; unpin them or ask for more", label(d.dev, d.ord), float64(pb)/(1<<30), float64(bytes)/(1<<30))
@@ -1708,30 +1789,39 @@ func (g *GPU) PrepLayerOn(name string, li int, p *nn.LayerPlan, w *nn.LayerWeigh
 	return g.prepLayerOn(0, name, li, p, w)
 }
 
+// stagedHere says d holds the copy of block li a move staged for session
+// sid, for a caller not holding d.mu.
+func (d *devTier) stagedHere(sid uint64, li int) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	s, ok := d.stagedFor[li]
+	return ok && s == sid && d.layers[li] != nil
+}
+
+// takeStaged takes the move's staging of block li on d for session sid,
+// for a caller not holding g.mu: false where the staging is another's.
+func (g *GPU) takeStaged(sid uint64, li int, d *devTier) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.staged[li] != d {
+		return false
+	}
+	delete(g.staged, li)
+	g.tookStaged(sid)
+	return true
+}
+
 // adoptStaged takes the copy of block li a move staged on d for session sid
 // (stageBlock) as the one the offer places: a move from the CPU, prepared
 // while the session ran the block there, commits without preparing it again.
 func (g *GPU) adoptStaged(sid uint64, li int, d *devTier) bool {
-	d.mu.Lock()
-	s, ok := d.stagedFor[li]
-	ok = ok && s == sid && d.layers[li] != nil
-	d.mu.Unlock()
-	if !ok {
+	if !d.stagedHere(sid, li) || !g.takeStaged(sid, li, d) {
 		return false
 	}
-	g.mu.Lock()
-	ok = g.staged[li] == d
-	if ok {
-		delete(g.staged, li)
-		g.tookStaged(sid)
-	}
-	g.mu.Unlock()
-	if ok {
-		d.mu.Lock()
-		delete(d.stagedFor, li)
-		d.mu.Unlock()
-	}
-	return ok
+	d.mu.Lock()
+	delete(d.stagedFor, li)
+	d.mu.Unlock()
+	return true
 }
 
 // prepLayerOn offers block li to the named device alone: an explicit placement
@@ -1755,9 +1845,7 @@ func (g *GPU) prepLayerOn(sid uint64, name string, li int, p *nn.LayerPlan, w *n
 // moveLayer places block li on d for session sid, moving it from where it
 // is. Callers hold the tier's admission (admit).
 func (g *GPU) moveLayer(sid uint64, d *devTier, li int, p *nn.LayerPlan, w *nn.LayerWeights) bool {
-	g.mu.Lock()
-	old := g.at(sid, li)
-	g.mu.Unlock()
+	old := g.deviceAt(sid, li)
 	// Moving the block frees the old copy with every session's history on it.
 	// A copy another session is using stays theirs: this session's route goes
 	// to the named device, a copy of the block there, and its own history on
@@ -1765,27 +1853,19 @@ func (g *GPU) moveLayer(sid uint64, d *devTier, li int, p *nn.LayerPlan, w *nn.L
 	// this session's history.)
 	shared := false
 	if old != nil && old != d {
-		old.mu.Lock()
-		shared = old.sharedBeyond(li, sid)
-		old.mu.Unlock()
+		shared = old.sharesBeyond(li, sid)
 	}
 	for _, mayPage := range [2]bool{false, true} {
 		made, err := g.copiesFor(sid, d, li, p)
 		if err != nil {
-			d.mu.Lock()
-			d.fail(err.Error())
-			d.mu.Unlock()
+			d.refuse(err.Error())
 			return false
 		}
 		if !g.adoptStaged(sid, li, d) && !d.prepLayer(sid, li, p, w, mayPage) {
 			g.dropCopies(sid, d, made)
 			continue
 		}
-		g.mu.Lock()
-		g.routeTo(sid, li, old, d, !shared)
-		g.geo[li] = geoOf(p)
-		g.split = g.split || p.MixedGeom
-		g.mu.Unlock()
+		g.routePlaced(sid, li, old, d, !shared, p)
 		// A block the old device keeps reading takes the pages it held
 		// there as its copy before they go.
 		g.noteCopies(sid)
@@ -1820,46 +1900,54 @@ func (g *GPU) prepHeadOn(sid uint64, name string, h *nn.Head) (bool, error) {
 		return false, nil
 	}
 	defer done()
-	g.mu.Lock()
-	order := append([]*devTier{g.tail()}, g.devs...)
-	g.mu.Unlock()
-	if plan := homePlan(order, h); plan == nil || !d.headScratch(plan) {
+	if plan := homePlan(g.tailThenAll(), h); plan == nil || !d.headScratch(plan) {
 		return false, nil
 	}
 	if !d.PrepHead(h) {
 		return false, nil
 	}
+	g.headMovedTo(sid, d)
+	g.RetireMoved()
+	return true, nil
+}
+
+// tailThenAll is the tail device, then every device, for a caller not
+// holding g.mu.
+func (g *GPU) tailThenAll() []*devTier {
 	g.mu.Lock()
+	defer g.mu.Unlock()
+	return append([]*devTier{g.tail()}, g.devs...)
+}
+
+// headMovedTo routes session sid's projection to d, for a caller not
+// holding g.mu. The copy the head moved from is freed when no session runs
+// it and no block is left on that device to share its scratch
+// (devTier.dropHead), with a move's other leftovers (RetireMoved).
+func (g *GPU) headMovedTo(sid uint64, d *devTier) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.lockFault("head")
 	prev := g.headOf(sid)
 	g.routeHead(sid, prev, d)
 	if g.stagedHead == d {
 		g.stagedHead = nil
 	}
-	// The copy the head moved from is freed when no session runs it and no
-	// block is left on that device to share its scratch (devTier.dropHead),
-	// with a move's other leftovers (RetireMoved).
 	if prev != nil && prev != d && prev != g.head && !g.headRouted(prev) {
 		g.retire = append(g.retire, retiree{prev, -1})
 	}
-	g.mu.Unlock()
-	g.RetireMoved()
-	return true, nil
 }
 
 // ReleaseHead is releaseHead for the zero session.
 func (g *GPU) ReleaseHead() { g.releaseHead(0) }
 
-// releaseHead gives back the output projection session sid runs: the device
-// frees it, its vectors and its logits where no other session runs it there,
-// and the scratch they ran in where it holds no block. A later PrepHead or
-// PrepHeadOn places it again.
-func (g *GPU) releaseHead(sid uint64) {
-	g.settle()
+// headsLeft forgets session sid's projection under g.mu and returns the
+// copies no session runs any more, to free.
+func (g *GPU) headsLeft(sid uint64) []*devTier {
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	d := g.headOf(sid)
 	if d == nil {
-		g.mu.Unlock()
-		return
+		return nil
 	}
 	heads := g.leaveHead(sid)
 	if g.head == d && !g.headShared(sid, d) {
@@ -1869,7 +1957,16 @@ func (g *GPU) releaseHead(sid uint64) {
 	if g.stagedHead == d {
 		g.stagedHead = nil
 	}
-	g.mu.Unlock()
+	return heads
+}
+
+// releaseHead gives back the output projection session sid runs: the device
+// frees it, its vectors and its logits where no other session runs it there,
+// and the scratch they ran in where it holds no block. A later PrepHead or
+// PrepHeadOn places it again.
+func (g *GPU) releaseHead(sid uint64) {
+	g.settle()
+	heads := g.headsLeft(sid)
 	for i, h := range heads {
 		if !slices.Contains(heads[:i], h) {
 			h.dropHead()
@@ -1912,9 +2009,7 @@ func (g *GPU) Pin(li int, on bool) bool { return g.pin(0, li, on) }
 
 // pin is Pin on the device session sid runs block li on.
 func (g *GPU) pin(sid uint64, li int, on bool) bool {
-	g.mu.Lock()
-	d := g.at(sid, li)
-	g.mu.Unlock()
+	d := g.deviceAt(sid, li)
 	if d == nil {
 		return false
 	}
@@ -2009,9 +2104,7 @@ func (g *GPU) layersFor(sid uint64, lo, hi, pos, n int, x []float32, cs nn.RopeT
 	ok := g.layersCall(sid, lo, hi, pos, n, x, cs, head)
 	// A refusal before any device ran leaves the head device's promise
 	// unconsumed; it lives for one call (devTier.layersCall).
-	g.mu.Lock()
-	hd := g.headOf(sid)
-	g.mu.Unlock()
+	hd := g.headFor(sid)
 	if hd != nil {
 		hd.dropEmbedOf(sid)
 		if ok && head != nil {
@@ -2033,9 +2126,7 @@ func (g *GPU) ChunkRows() int {
 		return 1
 	}
 	var buf [8]*devTier
-	g.mu.Lock()
-	held := g.holders(buf[:0])
-	g.mu.Unlock()
+	held := g.holding(buf[:0])
 	for _, d := range held {
 		if d.promptOneRow() {
 			return 1
@@ -2144,6 +2235,28 @@ type rowsComposedAt struct {
 	ok, set   bool
 }
 
+// blocksComposed is rowsComposedWalk's walk over d's blocks, for a caller
+// not holding d.mu: held says d holds a block, ok that the composer serves
+// every one.
+func (d *devTier) blocksComposed() (held, ok bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	ok = true
+	for li, l := range d.layers {
+		if l == nil || !l.ok {
+			continue
+		}
+		held = true
+		// The device's view holds no session: each history type the
+		// block is held as has its forms.
+		d.viewTypes(li, func() { ok = ok && d.rangeComposed(li, li+1, nn.ComposedBlock) })
+		if !ok {
+			break
+		}
+	}
+	return held, ok
+}
+
 // rowsComposedWalk is RowsComposed's walk over every placed block and the
 // head.
 func (g *GPU) rowsComposedWalk() bool {
@@ -2153,21 +2266,8 @@ func (g *GPU) rowsComposedWalk() bool {
 		if d == nil {
 			break
 		}
-		d.mu.Lock()
-		ok := true
-		for li, l := range d.layers {
-			if l == nil || !l.ok {
-				continue
-			}
-			placed = true
-			// The device's view holds no session: each history type the
-			// block is held as has its forms.
-			d.viewTypes(li, func() { ok = ok && d.rangeComposed(li, li+1, nn.ComposedBlock) })
-			if !ok {
-				break
-			}
-		}
-		d.mu.Unlock()
+		held, ok := d.blocksComposed()
+		placed = placed || held
 		if !ok {
 			return false
 		}
@@ -2184,9 +2284,7 @@ func (g *GPU) rowsComposedWalk() bool {
 		return false
 	}
 	for _, hd := range hds {
-		hd.mu.Lock()
-		ok := hd.headReserved()
-		hd.mu.Unlock()
+		ok := hd.reservesHead()
 		if !ok {
 			return false
 		}
@@ -2517,8 +2615,8 @@ func (d *devTier) setRunPhase(sid uint64, ph int) {
 // haloRan counts a piece run with its halo (Stats.HaloPieces).
 func (d *devTier) haloRan() {
 	d.mu.Lock()
+	defer d.mu.Unlock()
 	d.Stats.HaloPieces++
-	d.mu.Unlock()
 }
 
 // phased runs rows wider than one submission whose pieces would cut a
@@ -2556,10 +2654,8 @@ func (g *GPU) phased(sid uint64, rs []run, pos, n int, x []float32, cs nn.RopeTa
 					h = 0
 				}
 				if 2*h >= w {
-					rn.dev.mu.Lock()
-					rn.dev.fail(fmt.Sprintf("block %d's centred convolution reads %d rows past each side of a row, "+
+					rn.dev.refuse(fmt.Sprintf("block %d's centred convolution reads %d rows past each side of a row, "+
 						"more than a %d-row submission holds beside one row of its own", li, h, w))
-					rn.dev.mu.Unlock()
 					return false
 				}
 				if len(stash) < ns*h*e {
@@ -2648,17 +2744,25 @@ func haloPut(x, buf []float32, ns, e, off, lo, cnt, m, n int) {
 	}
 }
 
-func (g *GPU) layersCall(sid uint64, lo, hi, pos, n int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
-	// The runs slice is g.runBuf, taken for the call so a decode token
-	// allocates none; a concurrent call finds it taken and makes its own.
+// callRoutes is layersCall's routes: the runs of [lo,hi) for session sid
+// and its head, which a call bringing one uses. The runs slice is g.runBuf,
+// taken for the call so a decode token allocates none; a concurrent call
+// finds it taken and makes its own.
+func (g *GPU) callRoutes(sid uint64, lo, hi int, head *nn.Head) ([]run, bool, *devTier) {
 	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.lockFault("route")
 	rs, ok := g.runsInto(sid, g.runBuf, lo, hi)
 	g.runBuf = nil
 	hd := g.headOf(sid)
 	if head != nil && hd != nil && !g.headUsers[sid] {
 		g.useHead(sid)
 	}
-	g.mu.Unlock()
+	return rs, ok, hd
+}
+
+func (g *GPU) layersCall(sid uint64, lo, hi, pos, n int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
+	rs, ok, hd := g.callRoutes(sid, lo, hi, head)
 	// A closure: a chain grows rs by the head's run, which the pool keeps.
 	defer func() { g.putRuns(rs) }()
 	if !ok {
@@ -2902,8 +3006,8 @@ func (g *GPU) carriesRows(sid uint64, rs []run) bool {
 // putRuns hands layersCall's runs slice back for the next call.
 func (g *GPU) putRuns(rs []run) {
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	g.runBuf = rs
-	g.mu.Unlock()
 }
 
 // PrepHead uploads the output norm and the vocabulary projection onto the
@@ -2917,6 +3021,13 @@ func (g *GPU) putRuns(rs []run) {
 // after the last block.
 func (g *GPU) PrepHead(h *nn.Head) bool { return g.prepHead(0, h) }
 
+// giveHeadBack gives back the head d's decode scratch holds.
+func (g *devTier) giveHeadBack() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.giveBackHead(g.bs)
+}
+
 // prepHead is PrepHead for session sid.
 func (g *GPU) prepHead(sid uint64, h *nn.Head) bool {
 	if h == nil {
@@ -2929,33 +3040,15 @@ func (g *GPU) prepHead(sid uint64, h *nn.Head) bool {
 	defer done()
 	// Placed already, by another instance of this model: one head serves them all,
 	// and placing a second on another card would orphan the first.
-	g.mu.Lock()
-	hd := g.headOf(sid)
-	g.mu.Unlock()
+	hd := g.headFor(sid)
 	if hd != nil && hd.HeadResident() {
 		if !hd.joinHead(h) {
 			return false
 		}
-		g.mu.Lock()
-		g.useHead(sid)
-		g.mu.Unlock()
+		g.takeHead(sid)
 		return true
 	}
-	g.mu.Lock()
-	t := g.tail()
-	var order []*devTier
-	if t != nil {
-		order = append(order, t)
-		at := -1
-		for i, d := range g.devs {
-			if d == t {
-				at = i
-			}
-		}
-		order = append(order, g.devs[at+1:]...)
-		order = append(order, g.devs[:at]...)
-	}
-	g.mu.Unlock()
+	order := g.fromTail()
 	plan := homePlan(order, h)
 	for _, d := range order {
 		if plan == nil || !d.headScratch(plan) {
@@ -2968,15 +3061,57 @@ func (g *GPU) prepHead(sid uint64, h *nn.Head) bool {
 			ok = d.headFromSpace(h)
 		}
 		if ok {
-			g.mu.Lock()
-			g.head = d
-			delete(g.headRoute, sid)
-			g.useHead(sid)
-			g.mu.Unlock()
+			g.headOn(sid, d)
 			return true
 		}
 	}
 	return false
+}
+
+// fromTail is the tail device and every device after it, wrapping round,
+// for a caller not holding g.mu: nil without a tail.
+func (g *GPU) fromTail() []*devTier {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	t := g.tail()
+	if t == nil {
+		return nil
+	}
+	order := []*devTier{t}
+	at := -1
+	for i, d := range g.devs {
+		if d == t {
+			at = i
+		}
+	}
+	order = append(order, g.devs[at+1:]...)
+	return append(order, g.devs[:at]...)
+}
+
+// headOn makes d the tier's projection and session sid's, for a caller not
+// holding g.mu.
+func (g *GPU) headOn(sid uint64, d *devTier) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.lockFault("head")
+	g.head = d
+	delete(g.headRoute, sid)
+	g.useHead(sid)
+}
+
+// yieldSpace unjoins the blocks of d's expert page space so the head can
+// take its room, for a caller not holding d.mu: false without a space.
+func (d *devTier) yieldSpace() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.space == nil {
+		return false
+	}
+	for _, l := range d.spaceLayers() {
+		d.unjoin(l)
+	}
+	d.dropGraph()
+	return true
 }
 
 // headFromSpace places the head where it did not fit beside the card's
@@ -2985,16 +3120,7 @@ func (g *GPU) prepHead(sid uint64, h *nn.Head) bool {
 // what the head leaves (respace), its blocks' forms those placement made
 // (expSpace.formed).
 func (d *devTier) headFromSpace(h *nn.Head) bool {
-	d.mu.Lock()
-	sp := d.space
-	if sp != nil {
-		for _, l := range d.spaceLayers() {
-			d.unjoin(l)
-		}
-		d.dropGraph()
-	}
-	d.mu.Unlock()
-	if sp == nil {
+	if !d.yieldSpace() {
 		return false
 	}
 	if !d.keepHead(h, d.PrepHead(h)) {
@@ -3020,17 +3146,11 @@ func (d *devTier) keepHead(h *nn.Head, placed bool) bool {
 		if why = d.respace(); why == "" {
 			return true
 		}
-		d.mu.Lock()
-		d.giveBackHead(d.bs)
-		d.mu.Unlock()
+		d.giveHeadBack()
 	}
 	if h.NoCPU {
-		d.mu.Lock()
-		ls := d.uncachedStreams()
-		if len(ls) > 0 {
-			why = d.formPlain(ls)
-		}
-		d.mu.Unlock()
+		var ls []*layer
+		ls, why = d.formUncached()
 		if len(ls) > 0 && why == "" {
 			if !d.PrepHead(h) {
 				d.respace()
@@ -3039,19 +3159,36 @@ func (d *devTier) keepHead(h *nn.Head, placed bool) bool {
 			if why = d.respace(); why == "" {
 				return true
 			}
-			d.mu.Lock()
-			d.giveBackHead(d.bs)
-			d.mu.Unlock()
+			d.giveHeadBack()
 		}
 	}
 	if why != "" {
-		d.mu.Lock()
-		d.Declined++
-		d.fail("the output projection leaves a block no room for its forms: " + why)
-		d.mu.Unlock()
+		d.declineHead("the output projection leaves a block no room for its forms: " + why)
 	}
 	d.respace()
 	return false
+}
+
+// formUncached forms the plain banks of d's streamed blocks no cache
+// holds, for a caller not holding d.mu: the blocks, and why one has no room
+// for its forms.
+func (d *devTier) formUncached() (ls []*layer, why string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	ls = d.uncachedStreams()
+	if len(ls) > 0 {
+		why = d.formPlain(ls)
+	}
+	return ls, why
+}
+
+// declineHead records the head declined on d for why, for a caller not
+// holding d.mu.
+func (d *devTier) declineHead(why string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.Declined++
+	d.fail(why)
 }
 
 // SizeSpaces is nn.SpaceSizer: respace on every device.
@@ -3061,6 +3198,17 @@ func (g *GPU) SizeSpaces() {
 	}
 }
 
+// sizeDue sizes d's page space where it is due (spaceDue), for a caller
+// not holding d.mu.
+func (d *devTier) sizeDue() (roomless string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.spaceDue() {
+		return d.sizeSpace()
+	}
+	return ""
+}
+
 // respace sizes the card's expert page space where it is still to be
 // sized (spaceDue): once the head has its room, where the placement's
 // close left the seed for it (endPlacement), or again where a charge after
@@ -3068,11 +3216,7 @@ func (g *GPU) SizeSpaces() {
 // dropCaches). It returns why a block it left on its plain bank has no
 // forms there (sizeSpace).
 func (d *devTier) respace() (roomless string) {
-	d.mu.Lock()
-	if d.spaceDue() {
-		roomless = d.sizeSpace()
-	}
-	d.mu.Unlock()
+	roomless = d.sizeDue()
 	if !d.NoStreamWarm {
 		d.warmStreams(false)
 	}
@@ -3090,14 +3234,19 @@ func (g *GPU) EmbedRows(ids []int32, pos int, dst []float32) bool {
 	return g.embedRows(0, ids, pos, dst)
 }
 
+// embedAt is session sid's projection's device and the device running
+// block 0, where the chunk's first submission goes, for a caller not
+// holding g.mu.
+func (g *GPU) embedAt(sid uint64) (hd, first *devTier) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.headOf(sid), g.at(sid, 0)
+}
+
 // embedRows is EmbedRows for session sid: the promise is the session's, and
 // only its next submission gathers it.
 func (g *GPU) embedRows(sid uint64, ids []int32, pos int, dst []float32) bool {
-	g.mu.Lock()
-	hd := g.headOf(sid)
-	// The device running block 0, where the chunk's first submission goes.
-	first := g.at(sid, 0)
-	g.mu.Unlock()
+	hd, first := g.embedAt(sid)
 	if hd == nil {
 		return false
 	}
@@ -3118,6 +3267,17 @@ func (g *GPU) embedRows(sid uint64, ids []int32, pos int, dst []float32) bool {
 	return true
 }
 
+// homeGeom is the plan of d's home scratch, for a caller not holding d.mu:
+// false without one.
+func (d *devTier) homeGeom() (p nn.LayerPlan, ok bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if hb := d.homeScratch(); hb != nil {
+		return hb.p, true
+	}
+	return p, false
+}
+
 // homePlan is the plan the projection's scratch is built from: the home
 // geometry set's (geomsets.go) of the first of ds holding one, and h's own
 // where none does -- every block on the CPU device, or of another set's
@@ -3127,14 +3287,7 @@ func homePlan(ds []*devTier, h *nn.Head) *nn.LayerPlan {
 		if d == nil {
 			continue
 		}
-		d.mu.Lock()
-		hb := d.homeScratch()
-		var p nn.LayerPlan
-		if hb != nil {
-			p = hb.p
-		}
-		d.mu.Unlock()
-		if hb != nil {
+		if p, ok := d.homeGeom(); ok {
 			return &p
 		}
 	}
@@ -3183,9 +3336,7 @@ func (g *GPU) MigrateRec(li int, conv, state []float32, toDevice bool) bool {
 
 // migrateRec routes block li's recurrent summary to the device that holds it.
 func (g *GPU) migrateRec(sid uint64, li int, conv, state []float32, toDevice bool) bool {
-	g.mu.Lock()
-	d := g.at(sid, li)
-	g.mu.Unlock()
+	d := g.deviceAt(sid, li)
 	if d == nil {
 		return false // the block is on the CPU; there is nothing to move
 	}
@@ -3261,16 +3412,12 @@ func (g *GPU) publishKVsBatch(sid uint64, lis, pages []int32, keys []string) boo
 }
 
 func (g *GPU) recShare(sid uint64, li, n int, key string, op int) bool {
-	g.mu.Lock()
-	d := g.at(sid, li)
-	g.mu.Unlock()
+	d := g.deviceAt(sid, li)
 	return d != nil && d.recShareCall(sid, li, n, key, op)
 }
 
 func (g *GPU) publishKV(sid uint64, li, page int, key string) bool {
-	g.mu.Lock()
-	d := g.at(sid, keyBlock(li))
-	g.mu.Unlock()
+	d := g.deviceAt(sid, keyBlock(li))
 	if d == nil {
 		return g.shareHostCopy(sid, li, page, key, -1)
 	}
@@ -3286,9 +3433,7 @@ func (g *GPU) publishKV(sid uint64, li, page int, key string) bool {
 func (g *GPU) SharePage(li int) int { return g.kvPageOf(0, li) }
 
 func (g *GPU) kvPageOf(sid uint64, li int) int {
-	g.mu.Lock()
-	d := g.at(sid, keyBlock(li))
-	g.mu.Unlock()
+	d := g.deviceAt(sid, keyBlock(li))
 	if d == nil {
 		return g.hostCopyPage(sid, li)
 	}
@@ -3296,9 +3441,7 @@ func (g *GPU) kvPageOf(sid uint64, li int) int {
 }
 
 func (g *GPU) mapKV(sid uint64, li, page int, key string, end int) bool {
-	g.mu.Lock()
-	d := g.at(sid, keyBlock(li))
-	g.mu.Unlock()
+	d := g.deviceAt(sid, keyBlock(li))
 	if d == nil {
 		return g.shareHostCopy(sid, li, page, key, end)
 	}
@@ -3321,28 +3464,38 @@ func (g *GPU) MigrateKVRange(li, from, pos int, k, v []float32, toDevice bool) b
 	return g.migrateKVFrom(0, li, from, k, v, pos, toDevice)
 }
 
+// kvDest is the device block li's history moves to for session sid, for a
+// caller not holding g.mu: the block's own, or with none and toDevice, the
+// card a move staged it on (staged).
+func (g *GPU) kvDest(sid uint64, li int, toDevice bool) (d *devTier, staged bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if d = g.at(sid, li); d == nil && toDevice && g.staged[li] != nil {
+		return g.staged[li], true
+	}
+	return d, false
+}
+
+// stagesFor says a move staged block li on d for session sid, for a caller
+// not holding d.mu.
+func (d *devTier) stagesFor(sid uint64, li int) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	s, ok := d.stagedFor[li]
+	return ok && s == sid
+}
+
 // migrateKVFrom is migrateKV of positions [from, pos): a history moved in
 // two parts, the first copied ahead of a move's commit. A block on the CPU
 // that a move staged on a card for session sid (stageBlock) takes its
 // history there while the session still runs it on the CPU.
 func (g *GPU) migrateKVFrom(sid uint64, li, from int, k, v []float32, pos int, toDevice bool) bool {
-	g.mu.Lock()
-	d := g.at(sid, li)
-	staged := d == nil && toDevice && g.staged[li] != nil
-	if staged {
-		d = g.staged[li]
-	}
-	g.mu.Unlock()
+	d, staged := g.kvDest(sid, li, toDevice)
 	if d == nil {
 		return false // the block is on the CPU; there is nothing to move
 	}
-	if staged {
-		d.mu.Lock()
-		s, ok := d.stagedFor[li]
-		d.mu.Unlock()
-		if !ok || s != sid {
-			return false
-		}
+	if staged && !d.stagesFor(sid, li) {
+		return false
 	}
 	if !d.migrateKVFrom(sid, li, from, k, v, pos, toDevice, staged) {
 		return false
@@ -3353,9 +3506,7 @@ func (g *GPU) migrateKVFrom(sid uint64, li, from int, k, v []float32, pos int, t
 // refreshTo brings session sid's copies of block li's history to the pos
 // positions of sequence base a migration wrote on the block's device.
 func (g *GPU) refreshTo(sid uint64, li, base, pos int) bool {
-	g.mu.Lock()
-	d := g.at(sid, li)
-	g.mu.Unlock()
+	d := g.deviceAt(sid, li)
 	d.mu.Lock()
 	P := 0
 	if d.kvp != nil {
@@ -3376,9 +3527,7 @@ func (g *GPU) MigrateHistory(li, h int, e []float32, pos int, toDevice bool) boo
 // migrateHistory moves block li's history h past its rows between host and
 // device, on the device holding the block.
 func (g *GPU) migrateHistory(sid uint64, li, h int, e []float32, pos int, toDevice bool) bool {
-	g.mu.Lock()
-	d := g.at(sid, li)
-	g.mu.Unlock()
+	d := g.deviceAt(sid, li)
 	if d == nil || !d.migrateHistory(sid, li, h, e, pos, toDevice) {
 		return false
 	}
@@ -3388,11 +3537,9 @@ func (g *GPU) migrateHistory(sid uint64, li, h int, e []float32, pos int, toDevi
 // PerSequenceKV reports that every device holding a block pages its history
 // (nn.SeqKVDevice); a mixed tier answers false and migrates in the flat layout.
 func (g *GPU) PerSequenceKV() bool {
-	g.mu.Lock()
 	// On the stack for any machine's count of devices.
 	var arr [16]*devTier
-	ds := g.holders(arr[:0])
-	g.mu.Unlock()
+	ds := g.holding(arr[:0])
 	for _, d := range ds {
 		if !d.PerSequenceKV() {
 			return false
@@ -3408,9 +3555,7 @@ func (g *GPU) MigrateKVSeq(li, base int, k, v []float32, pos int, toDevice bool)
 
 // migrateKVSeq routes to the device holding block li; see devTier.MigrateKVSeq.
 func (g *GPU) migrateKVSeq(sid uint64, li, base int, k, v []float32, pos int, toDevice bool) bool {
-	g.mu.Lock()
-	d := g.at(sid, li)
-	g.mu.Unlock()
+	d := g.deviceAt(sid, li)
 	if d == nil || !d.migrateKVSeq(sid, li, base, k, v, pos, toDevice) {
 		return false
 	}
@@ -3478,6 +3623,13 @@ func (g *GPU) stepDevs(sid uint64, sids []uint64, copies bool, buf []*devTier) [
 		}
 	}
 	return buf
+}
+
+// holding is holders for a caller not holding g.mu.
+func (g *GPU) holding(buf []*devTier) []*devTier {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.holders(buf)
 }
 
 // holders appends to buf every distinct device holding a copy of a block:
@@ -3577,11 +3729,11 @@ func (g *GPU) reserveKV(sid uint64, pos int, keep bool) bool {
 		}
 	}
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	if g.refused == nil {
 		g.refused = map[uint64]*devTier{}
 	}
 	g.refused[sid] = refused
-	g.mu.Unlock()
 	return refused == nil
 }
 
@@ -3590,18 +3742,25 @@ func (g *GPU) TrimKV(pos int) bool {
 	return g.trimKV(0, pos)
 }
 
-// trimKV shrinks the history on every device that holds a block to the smallest
-// capacity that holds pos, where the caller is that device's only session. See
-// devTier.TrimKV.
-func (g *GPU) trimKV(sid uint64, pos int) bool {
+// sessDevs is every device running one of session sid's blocks, for a
+// caller not holding g.mu.
+func (g *GPU) sessDevs(sid uint64) map[*devTier]bool {
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	ds := map[*devTier]bool{}
 	for li := range g.own {
 		if d := g.at(sid, li); d != nil {
 			ds[d] = true
 		}
 	}
-	g.mu.Unlock()
+	return ds
+}
+
+// trimKV shrinks the history on every device that holds a block to the smallest
+// capacity that holds pos, where the caller is that device's only session. See
+// devTier.TrimKV.
+func (g *GPU) trimKV(sid uint64, pos int) bool {
+	ds := g.sessDevs(sid)
 	trimmed := false
 	for d := range ds {
 		trimmed = d.trimKV(sid, pos) || trimmed
@@ -3647,12 +3806,17 @@ func (g *GPU) RoomAsked(li int) (uint64, bool) {
 // short of it is owed again at the next room report.
 func (g *GPU) FormOptional() {
 	for _, d := range g.devs {
-		d.mu.Lock()
-		if d.walksOwed && !d.spaceDue() {
-			d.walksOwed = false
-			d.formRowWalks()
-		}
-		d.mu.Unlock()
+		d.formOwed()
+	}
+}
+
+// formOwed is FormOptional on d, for a caller not holding d.mu.
+func (d *devTier) formOwed() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.walksOwed && !d.spaceDue() {
+		d.walksOwed = false
+		d.formRowWalks()
 	}
 }
 
@@ -3697,9 +3861,7 @@ func (g *GPU) UploadKV(li, page int, key string, k, v []float32, end int) bool {
 }
 
 func (g *GPU) uploadKV(sid uint64, li, page int, key string, k, v []float32, end int) bool {
-	g.mu.Lock()
-	d := g.at(sid, keyBlock(li))
-	g.mu.Unlock()
+	d := g.deviceAt(sid, keyBlock(li))
 	return d != nil && d.uploadKV(sid, li, page, key, k, v, end)
 }
 
@@ -3719,7 +3881,29 @@ func (g *GPU) ReleaseForms(lo, hi int) {
 // keep leaves a released block's code on its device (devTier.releaseBlock).
 func (g *GPU) releaseLayers(sid uint64, lo, hi int, keep bool, home nn.Homer) {
 	g.settle()
+	touched := g.leaveRoutes(sid, lo, hi)
+	gone := map[*devTier][]int{}
+	for d := range touched {
+		gone[d] = d.leaveLayers(sid, lo, hi, keep, home)
+		d.framesMu.Lock()
+		fs := make([]*jlm.File, 0, len(d.frames.by))
+		for f := range d.frames.by {
+			fs = append(fs, f)
+		}
+		d.framesMu.Unlock()
+		for _, f := range fs {
+			d.sizeFrames(f)
+		}
+	}
+	g.dropLeft(sid, lo, hi, touched, gone)
+	g.noteCopies(sid)
+}
+
+// leaveRoutes marks session sid's blocks [lo,hi) left on their devices,
+// for a caller not holding g.mu, and returns those devices.
+func (g *GPU) leaveRoutes(sid uint64, lo, hi int) map[*devTier]bool {
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	if g.spillFrom != nil && g.spillLi >= lo && g.spillLi < hi {
 		g.spillFrom = nil
 	}
@@ -3736,21 +3920,15 @@ func (g *GPU) releaseLayers(sid uint64, lo, hi int, keep bool, home nn.Homer) {
 			g.left[sid][li] = d
 		}
 	}
-	g.mu.Unlock()
-	gone := map[*devTier][]int{}
-	for d := range touched {
-		gone[d] = d.leaveLayers(sid, lo, hi, keep, home)
-		d.framesMu.Lock()
-		fs := make([]*jlm.File, 0, len(d.frames.by))
-		for f := range d.frames.by {
-			fs = append(fs, f)
-		}
-		d.framesMu.Unlock()
-		for _, f := range fs {
-			d.sizeFrames(f)
-		}
-	}
+	return touched
+}
+
+// dropLeft forgets session sid's routes for blocks [lo,hi), the copies
+// each touched device let go (gone) and the projections they no longer
+// hold, for a caller not holding g.mu.
+func (g *GPU) dropLeft(sid uint64, lo, hi int, touched map[*devTier]bool, gone map[*devTier][]int) {
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	for li := lo; li < hi; li++ {
 		delete(g.route[sid], li)
 	}
@@ -3770,8 +3948,6 @@ func (g *GPU) releaseLayers(sid uint64, lo, hi int, keep bool, home nn.Homer) {
 			delete(g.headRoute, o)
 		}
 	}
-	g.mu.Unlock()
-	g.noteCopies(sid)
 }
 
 // Placed reports how many blocks each device holds, fastest device first.
@@ -3853,9 +4029,7 @@ func (g *GPU) ReleasesHostPage(li int) bool { return g.releasesHostPage(0, li) }
 // releasesHostPage is ReleasesHostPage of the device session sid runs block
 // li on.
 func (g *GPU) releasesHostPage(sid uint64, li int) bool {
-	g.mu.Lock()
-	d := g.at(sid, li)
-	g.mu.Unlock()
+	d := g.deviceAt(sid, li)
 	if d == nil {
 		return false
 	}
@@ -3869,9 +4043,7 @@ func (g *GPU) HoldsExperts(li int) bool { return g.holdsExperts(0, li) }
 
 // holdsExperts is HoldsExperts of the device session sid runs block li on.
 func (g *GPU) holdsExperts(sid uint64, li int) bool {
-	g.mu.Lock()
-	d := g.at(sid, li)
-	g.mu.Unlock()
+	d := g.deviceAt(sid, li)
 	if d == nil {
 		return false
 	}
@@ -3888,29 +4060,36 @@ func (g *GPU) holdsExperts(sid uint64, li int) bool {
 // sizing caches by block; nil without caches. Not on a token's path.
 func (g *GPU) CacheCoverage() (at, twice []float64) {
 	for _, d := range g.devs {
-		d.mu.Lock()
-		for _, l := range d.layers {
-			if l == nil || l.stream == nil || !l.stream.cached() || len(l.stream.heat) == 0 {
-				continue
+		at, twice = d.coverage(at, twice)
+	}
+	return at, twice
+}
+
+// coverage appends CacheCoverage's fractions for d's cached blocks, for a
+// caller not holding d.mu.
+func (d *devTier) coverage(at, twice []float64) ([]float64, []float64) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, l := range d.layers {
+		if l == nil || l.stream == nil || !l.stream.cached() || len(l.stream.heat) == 0 {
+			continue
+		}
+		h := append([]uint32(nil), l.stream.heat...)
+		slices.SortFunc(h, func(a, b uint32) int { return int(b) - int(a) })
+		var tot, c1, c2 float64
+		n := l.stream.sp.slots() / max(len(l.stream.sp.members), 1)
+		for i, v := range h {
+			tot += float64(v)
+			if i < n {
+				c1 += float64(v)
 			}
-			h := append([]uint32(nil), l.stream.heat...)
-			slices.SortFunc(h, func(a, b uint32) int { return int(b) - int(a) })
-			var tot, c1, c2 float64
-			n := l.stream.sp.slots() / max(len(l.stream.sp.members), 1)
-			for i, v := range h {
-				tot += float64(v)
-				if i < n {
-					c1 += float64(v)
-				}
-				if i < 2*n {
-					c2 += float64(v)
-				}
-			}
-			if tot > 0 {
-				at, twice = append(at, c1/tot), append(twice, c2/tot)
+			if i < 2*n {
+				c2 += float64(v)
 			}
 		}
-		d.mu.Unlock()
+		if tot > 0 {
+			at, twice = append(at, c1/tot), append(twice, c2/tot)
+		}
 	}
 	return at, twice
 }

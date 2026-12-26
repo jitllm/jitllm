@@ -123,6 +123,18 @@ func unlockPair(a, b *devTier) {
 	a.mu.Unlock()
 }
 
+// copyPaired runs cp holding sv's and dv's locks (lockPair), dv failed
+// naming block src's history copy on d when it errs.
+func copyPaired(sv, dv, d *devTier, src int, cp func() error) error {
+	lockPair(sv, dv)
+	defer unlockPair(sv, dv)
+	err := cp()
+	if err != nil {
+		dv.fail(fmt.Sprintf("block %d's history copy on %s: %v", src, label(d.dev, d.ord), err))
+	}
+	return err
+}
+
 // makeHistCopy gives d a copy of session sid's history of block src, which
 // runs on o: src's pool layers at o's geometry, window and tail, and every
 // page of the session's sequences there copied across. p is the plan of the
@@ -202,6 +214,13 @@ func (g *GPU) makeHistCopy(sid uint64, src int, o, d *devTier, p *nn.LayerPlan) 
 	}
 	dv.HistoryCopies++
 	return nil
+}
+
+// forgetCopyOf is forgetCopy for a caller not holding g.mu.
+func (g *devTier) forgetCopyOf(sid uint64, src int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.forgetCopy(sid, src)
 }
 
 // forgetCopy lets session sid's copy of block src's history here go: its
@@ -472,9 +491,7 @@ func (g *GPU) copiesFor(sid uint64, d *devTier, li int, p *nn.LayerPlan) (made [
 		if src >= li {
 			continue
 		}
-		g.mu.Lock()
-		o := g.at(sid, src)
-		g.mu.Unlock()
+		o := g.deviceAt(sid, src)
 		if o == d {
 			continue
 		}
@@ -488,16 +505,7 @@ func (g *GPU) copiesFor(sid uint64, d *devTier, li int, p *nn.LayerPlan) (made [
 			}
 			hs = hostHists(nil, src, kvSrc, d.kvGeomOf(p), win, chunked, historyTail(p.Graph), kept, p.Graph.ReadsMore(), bound)
 		}
-		d.mu.Lock()
-		have, host := d.histCopies[src][sid], d.hostOf[src][sid]
-		if have && host != (o == nil) {
-			d.forgetCopy(sid, src)
-			have = false
-		}
-		// A copy as the CPU's made for a reader placed before this one is
-		// widened by the histories this one reads that it lacks.
-		widen := have && o == nil && d.lacksHists(sid, src, hs)
-		d.mu.Unlock()
+		have, widen := d.copyHeld(sid, src, o == nil, hs)
 		if have && !widen {
 			continue
 		}
@@ -532,6 +540,88 @@ func (g *GPU) dropCopies(sid uint64, d *devTier, srcs []int) {
 	}
 }
 
+// copyHeld says d holds session sid's copy of block src's history as the
+// CPU's (host) or a card's, for a caller not holding d.mu: a copy held as
+// the other is forgotten, and one as the CPU's made for a reader placed
+// before this one is widened (widen) by the histories hs it lacks.
+func (d *devTier) copyHeld(sid uint64, src int, host bool, hs []hostHist) (have, widen bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	have = d.histCopies[src][sid]
+	if have && d.hostOf[src][sid] != host {
+		d.forgetCopy(sid, src)
+		have = false
+	}
+	return have, have && host && d.lacksHists(sid, src, hs)
+}
+
+// histCopy is a copy settleCopies makes or drops: d's of block src's
+// history, which runs on o (nil: the CPU), of histories hs.
+type histCopy struct {
+	d, o *devTier
+	src  int
+	hs   []hostHist
+}
+
+// routesAt is the device each of session sid's blocks runs on, and every
+// device, for a caller not holding g.mu.
+func (g *GPU) routesAt(sid uint64) (at map[int]*devTier, devs []*devTier) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	at = map[int]*devTier{}
+	for li := range g.own {
+		at[li] = g.at(sid, li)
+	}
+	for li := range g.route[sid] {
+		at[li] = g.at(sid, li)
+	}
+	return at, slices.Clone(g.devs)
+}
+
+// copiesWanted appends the copies settleCopies makes on d (add) and drops
+// there (drop) for session sid, its blocks running where at says, for a
+// caller not holding d.mu; srcs is scratch, handed back.
+func (d *devTier) copiesWanted(sid uint64, at map[int]*devTier, add, drop []histCopy, srcs []int) ([]histCopy, []histCopy, []int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	// A source the session runs on the CPU device is wanted as the CPU's
+	// copy (o nil), of the history read in place of a block's own.
+	want := map[int]*devTier{}
+	by := map[int][]hostHist{}
+	for li, l := range d.layers {
+		if l == nil || !l.ok || at[li] != d {
+			continue
+		}
+		srcs = l.readsInto(srcs[:0], li)
+		for _, src := range srcs {
+			if o := at[src]; o != d {
+				want[src] = o
+				if o == nil {
+					by[src] = d.hostHistsOf(by[src], sid, l, src)
+				}
+			}
+		}
+	}
+	for src, m := range d.histCopies {
+		if !m[sid] {
+			continue
+		}
+		if o, ok := want[src]; ok && (o == nil) == d.hostOf[src][sid] {
+			// A copy as the CPU's lacking a history a block here reads is
+			// widened (makeHostCopy).
+			if o != nil || !d.lacksHists(sid, src, by[src]) {
+				delete(want, src)
+			}
+			continue
+		}
+		drop = append(drop, histCopy{d: d, src: src})
+	}
+	for src, o := range want {
+		add = append(add, histCopy{d: d, o: o, src: src, hs: by[src]})
+	}
+	return add, drop, srcs
+}
+
 // settleCopies makes the copies the devices hold for session sid the ones its
 // routes read: a device running a block for the session that reads a block
 // running on another device holds a copy of that block's history, and no
@@ -541,66 +631,14 @@ func (g *GPU) dropCopies(sid uint64, d *devTier, srcs []int) {
 // over the pages it held. Every placement that changes the session's routes
 // ends with it.
 func (g *GPU) settleCopies(sid uint64) error {
-	g.mu.Lock()
-	at := map[int]*devTier{}
-	for li := range g.own {
-		at[li] = g.at(sid, li)
-	}
-	for li := range g.route[sid] {
-		at[li] = g.at(sid, li)
-	}
-	devs := slices.Clone(g.devs)
-	g.mu.Unlock()
-	type hcopy struct {
-		d, o *devTier
-		src  int
-		hs   []hostHist
-	}
-	var add, drop []hcopy
+	at, devs := g.routesAt(sid)
+	var add, drop []histCopy
 	var srcs []int
 	for _, d := range devs {
-		d.mu.Lock()
-		// A source the session runs on the CPU device is wanted as the
-		// CPU's copy (o nil), of the history read in place of a block's own.
-		want := map[int]*devTier{}
-		by := map[int][]hostHist{}
-		for li, l := range d.layers {
-			if l == nil || !l.ok || at[li] != d {
-				continue
-			}
-			srcs = l.readsInto(srcs[:0], li)
-			for _, src := range srcs {
-				if o := at[src]; o != d {
-					want[src] = o
-					if o == nil {
-						by[src] = d.hostHistsOf(by[src], sid, l, src)
-					}
-				}
-			}
-		}
-		for src, m := range d.histCopies {
-			if !m[sid] {
-				continue
-			}
-			if o, ok := want[src]; ok && (o == nil) == d.hostOf[src][sid] {
-				// A copy as the CPU's lacking a history a block here reads
-				// is widened (makeHostCopy).
-				if o != nil || !d.lacksHists(sid, src, by[src]) {
-					delete(want, src)
-				}
-				continue
-			}
-			drop = append(drop, hcopy{d: d, src: src})
-		}
-		for src, o := range want {
-			add = append(add, hcopy{d: d, o: o, src: src, hs: by[src]})
-		}
-		d.mu.Unlock()
+		add, drop, srcs = d.copiesWanted(sid, at, add, drop, srcs)
 	}
 	for _, c := range drop {
-		c.d.mu.Lock()
-		c.d.forgetCopy(sid, c.src)
-		c.d.mu.Unlock()
+		c.d.forgetCopyOf(sid, c.src)
 	}
 	for _, c := range add {
 		var err error
@@ -611,9 +649,7 @@ func (g *GPU) settleCopies(sid uint64) error {
 		}
 		if err != nil {
 			err = fmt.Errorf("tier: a copy of block %d's history on %s: %w", c.src, label(c.d.dev, c.d.ord), err)
-			c.d.mu.Lock()
-			c.d.fail(err.Error())
-			c.d.mu.Unlock()
+			c.d.refuse(err.Error())
 			return err
 		}
 	}
@@ -666,14 +702,10 @@ func (g *GPU) shareCopies(sid uint64, li, page int, key string, end int) bool {
 	if key == "" {
 		return true
 	}
-	g.mu.Lock()
-	o := g.at(sid, keyBlock(li))
-	if o == nil || !g.copiedBeside(o) {
-		g.mu.Unlock()
+	o, devs := g.copySource(sid, keyBlock(li))
+	if o == nil {
 		return true
 	}
-	devs := slices.Clone(g.devs)
-	g.mu.Unlock()
 	for _, d := range devs {
 		if d == o || d.copyN.Load() == 0 {
 			continue
@@ -685,13 +717,7 @@ func (g *GPU) shareCopies(sid uint64, li, page int, key string, end int) bool {
 			continue
 		}
 		sv, dv := o.bareView(sid), d.bareView(sid)
-		lockPair(sv, dv)
-		err := shareCopy(sv, dv, seqID{sid, 0}, li, page, key, end)
-		if err != nil {
-			dv.fail(fmt.Sprintf("block %d's history copy on %s: %v", keyBlock(li), label(d.dev, d.ord), err))
-		}
-		unlockPair(sv, dv)
-		if err != nil {
+		if copyPaired(sv, dv, d, keyBlock(li), func() error { return shareCopy(sv, dv, seqID{sid, 0}, li, page, key, end) }) != nil {
 			return false
 		}
 	}
@@ -732,6 +758,13 @@ func shareCopy(sv, dv *devTier, s seqID, li, page int, key string, end int) erro
 	}
 	kp.written[s] = max(kp.written[s], end)
 	return dv.flushTabs()
+}
+
+// readsCopies is copiesRead for a caller not holding g.mu.
+func (g *devTier) readsCopies(sid uint64, lo, hi int, dst []int) []int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.copiesRead(sid, lo, hi, dst)
 }
 
 // copiesRead appends to dst the blocks whose histories blocks [lo, hi) read
@@ -782,25 +815,17 @@ func (g *GPU) appendCopies(sid uint64, d *devTier, lo, hi, pos, n int) bool {
 // appendSeq is appendCopies for sequence s's rows [start, end).
 func (g *GPU) appendSeq(s seqID, d *devTier, lo, hi, start, end int) bool {
 	var buf [copiesStack]int
-	d.mu.Lock()
-	srcs := d.copiesRead(s.sid, lo, hi, buf[:0])
-	d.mu.Unlock()
+	srcs := d.readsCopies(s.sid, lo, hi, buf[:0])
 	for _, src := range srcs {
-		g.mu.Lock()
-		o := g.at(s.sid, src)
-		g.mu.Unlock()
+		o := g.deviceAt(s.sid, src)
 		if o == nil || o == d {
 			continue
 		}
 		sv, dv := o.bareView(s.sid), d.bareView(s.sid)
-		lockPair(sv, dv)
-		P := sv.kvp.p
-		err := copySeqPages(sv, dv, s, src, start/P, (end-1)/P+1, start)
-		if err != nil {
-			dv.fail(fmt.Sprintf("block %d's history copy on %s: %v", src, label(d.dev, d.ord), err))
-		}
-		unlockPair(sv, dv)
-		if err != nil {
+		if copyPaired(sv, dv, d, src, func() error {
+			P := sv.kvp.p
+			return copySeqPages(sv, dv, s, src, start/P, (end-1)/P+1, start)
+		}) != nil {
 			return false
 		}
 	}
@@ -841,14 +866,10 @@ func (g *GPU) appendRows(self uint64, d *devTier, lo, hi int, pos, slot []int, s
 // migrated in, or a page mapped in from the prefix cache. from, when not -1,
 // is where the sequence's history ends there now.
 func (g *GPU) refreshCopies(sid uint64, li int, s seqID, j0, j1, from int) bool {
-	g.mu.Lock()
-	o := g.at(sid, li)
-	if o == nil || !g.copiedBeside(o) {
-		g.mu.Unlock()
+	o, devs := g.copySource(sid, li)
+	if o == nil {
 		return true
 	}
-	devs := slices.Clone(g.devs)
-	g.mu.Unlock()
 	for _, d := range devs {
 		if d == o || d.copyN.Load() == 0 {
 			continue
@@ -860,17 +881,24 @@ func (g *GPU) refreshCopies(sid uint64, li int, s seqID, j0, j1, from int) bool 
 			continue
 		}
 		sv, dv := o.bareView(sid), d.bareView(sid)
-		lockPair(sv, dv)
-		err := copySeqPages(sv, dv, s, li, j0, j1, from)
-		if err != nil {
-			dv.fail(fmt.Sprintf("block %d's history copy on %s: %v", li, label(d.dev, d.ord), err))
-		}
-		unlockPair(sv, dv)
-		if err != nil {
+		if copyPaired(sv, dv, d, li, func() error { return copySeqPages(sv, dv, s, li, j0, j1, from) }) != nil {
 			return false
 		}
 	}
 	return true
+}
+
+// copySource is the device running session sid's block src and every
+// device, for a caller not holding g.mu, where another device holds a copy
+// of a history (copiedBeside): nil where none does.
+func (g *GPU) copySource(sid uint64, src int) (o *devTier, devs []*devTier) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	o = g.at(sid, src)
+	if o == nil || !g.copiedBeside(o) {
+		return nil, nil
+	}
+	return o, slices.Clone(g.devs)
 }
 
 // copiedBeside reports that a device other than o holds a history copy, so

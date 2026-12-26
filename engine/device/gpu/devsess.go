@@ -438,6 +438,13 @@ func (g *devTier) returnLane0(v *devTier) {
 	g.idle.Broadcast()
 }
 
+// endLane0 is returnLane0 for a caller not holding g.mu.
+func (g *devTier) endLane0(v *devTier) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.returnLane0(v)
+}
+
 // subLock takes g.mu for a build reached from inside this session's
 // submission -- a kernel compiled on first use, a staging buffer grown --
 // and reports whether it did; subUnlock gives it back. Outside a submission
@@ -541,8 +548,8 @@ func (g *devTier) sessOf(sid uint64) *devSess {
 	}
 	ds := &devSess{sid: sid}
 	g.sessMu.Lock()
+	defer g.sessMu.Unlock()
 	g.sess[sid] = ds
-	g.sessMu.Unlock()
 	return ds
 }
 
@@ -592,21 +599,49 @@ func (g *devTier) takeLane(ds *devSess) *lane {
 // card. A device whose budget has no room for another keeps the lanes it has.
 func (g *GPU) BuildLanes(n int) {
 	for _, d := range g.devs {
-		d.mu.Lock()
-		var held []*lane
-		for range n {
-			l := d.freeLane(&devSess{})
-			if l == nil {
-				break
-			}
-			held = append(held, l)
-		}
-		for _, l := range held {
-			l.held = false
-		}
-		d.idle.Broadcast()
-		d.mu.Unlock()
+		d.buildLanes(n)
 	}
+}
+
+// buildLanes is BuildLanes on d, for a caller not holding d.mu.
+func (d *devTier) buildLanes(n int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var held []*lane
+	for range n {
+		l := d.freeLane(&devSess{})
+		if l == nil {
+			break
+		}
+		held = append(held, l)
+	}
+	for _, l := range held {
+		l.held = false
+	}
+	d.idle.Broadcast()
+}
+
+// holdAllBut holds every lane of d but lane i, appended to held, for a
+// caller not holding d.mu; has is false, and nothing is held, where d has no
+// lane i.
+func (d *devTier) holdAllBut(i int, held []*lane) (_ []*lane, has bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.tidyLanes()
+	if i > len(d.lanes) {
+		return held, false
+	}
+	for j, l := range append([]*lane{d.lane0}, d.lanes...) {
+		if j == i {
+			continue
+		}
+		for l.held {
+			d.idle.Wait()
+		}
+		l.held = true
+		held = append(held, l)
+	}
+	return held, true
 }
 
 // HoldAllBut holds every lane of every device but lane i (0 is lane0, i > 0
@@ -617,24 +652,9 @@ func (g *GPU) BuildLanes(n int) {
 func (g *GPU) HoldAllBut(i int) (release func(), ok bool) {
 	var held []*lane
 	for _, d := range g.devs {
-		d.mu.Lock()
-		d.tidyLanes()
-		if i > len(d.lanes) {
-			d.mu.Unlock()
-			continue
-		}
-		ok = true
-		for j, l := range append([]*lane{d.lane0}, d.lanes...) {
-			if j == i {
-				continue
-			}
-			for l.held {
-				d.idle.Wait()
-			}
-			l.held = true
-			held = append(held, l)
-		}
-		d.mu.Unlock()
+		var has bool
+		held, has = d.holdAllBut(i, held)
+		ok = ok || has
 	}
 	release = func() {
 		for _, d := range g.devs {

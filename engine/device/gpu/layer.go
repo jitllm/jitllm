@@ -1642,8 +1642,8 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 	defer func() {
 		if noRoom {
 			g.mu.Lock()
+			defer g.mu.Unlock()
 			g.rememberNoRoom()
-			g.mu.Unlock()
 		}
 	}()
 	g.knowLinks()
@@ -1671,58 +1671,61 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 	// it runs after the body's own deferred unlocks.
 	var offerPromptW, offerStepW int
 	defer func() {
-		if placed {
-			g.mu.Lock()
-			promptW, stepW := g.promptW, g.stepW
-			g.prewarmComposedTables()
-			// A block whose composed part, or prompt part at the narrowest
-			// width fitReserved reached, does not fit beside the blocks placed
-			// is declined here rather than met by its first step or prompt; a
-			// mixture's is offered again streamed.
-			// The forms are of the history type the session holds the block
-			// as: another instance's type has its own.
-			formed := g.formingAs(sid, li)
-			var why string
-			g.formAhead(func() { why = g.prewarmComposedBlock(li, true) })
-			if why == "" {
-				why = g.unserved(li)
+		if !placed {
+			return
+		}
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		g.lockFault("form")
+		promptW, stepW := g.promptW, g.stepW
+		g.prewarmComposedTables()
+		// A block whose composed part, or prompt part at the narrowest
+		// width fitReserved reached, does not fit beside the blocks placed
+		// is declined here rather than met by its first step or prompt; a
+		// mixture's is offered again streamed.
+		// The forms are of the history type the session holds the block
+		// as: another instance's type has its own.
+		formed := g.formingAs(sid, li)
+		var why string
+		g.formAhead(func() { why = g.prewarmComposedBlock(li, true) })
+		if why == "" {
+			why = g.unserved(li)
+		}
+		room := false
+		if why == "" {
+			why = g.promptRoomless(li)
+			room = why != ""
+		}
+		formed()
+		if why != "" && !g.sharedBeyond(li, sid) {
+			g.dropGraph()
+			g.releaseBlock(li, false)
+			g.afterRelease()
+			g.Declined++
+			g.fail(why)
+			if room {
+				g.noteCause(nn.FailRoom)
 			}
-			room := false
-			if why == "" {
-				why = g.promptRoomless(li)
-				room = why != ""
-			}
-			formed()
-			if why != "" && !g.sharedBeyond(li, sid) {
-				g.dropGraph()
-				g.releaseBlock(li, false)
-				g.afterRelease()
-				g.Declined++
-				g.fail(why)
-				if room {
-					g.noteCause(nn.FailRoom)
-				}
-				placed = false
-			}
-			// The reserved width the forms above narrowed (narrowReserved),
-			// the one the offer's scratch widened back (reserveScratch, a
-			// block reclaimed once a budget came back), or a decline's
-			// dropped forms, have the per-row head formed here, as a first
-			// placement's (prewarmComposed): a step at that width forms
-			// nothing. A placement that kept the width keeps the head it had.
-			if !placed || g.promptW != promptW || g.stepW != stepW ||
-				g.promptW != offerPromptW || g.stepW != offerStepW {
-				g.prepRowsReserved()
-			}
-			g.mu.Unlock()
+			placed = false
+		}
+		// The reserved width the forms above narrowed (narrowReserved),
+		// the one the offer's scratch widened back (reserveScratch, a
+		// block reclaimed once a budget came back), or a decline's
+		// dropped forms, have the per-row head formed here, as a first
+		// placement's (prewarmComposed): a step at that width forms
+		// nothing. A placement that kept the width keeps the head it had.
+		if !placed || g.promptW != promptW || g.stepW != stepW ||
+			g.promptW != offerPromptW || g.stepW != offerStepW {
+			g.prepRowsReserved()
 		}
 	}()
 	// A streamed block's expert counts are the offering session's: a placed
 	// block is shared by every session that attaches, and each counts its own.
 	// Recorded before anything can decline, so a block another session placed
 	// still learns this one's.
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	if w != nil && w.ExpertUses != nil {
-		g.mu.Lock()
 		if g.hostFns == nil {
 			g.hostFns = map[uint64]map[int]hostSide{}
 		}
@@ -1730,10 +1733,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 			g.hostFns[sid] = map[int]hostSide{}
 		}
 		g.hostFns[sid][li] = hostSide{uses: w.ExpertUses}
-		g.mu.Unlock()
 	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
 	offerPromptW, offerStepW = g.promptW, g.stepW
 	// A block the device could not take leaves nothing behind: the first
 	// one built its scratch before the budget said no, and with no block on
@@ -3137,26 +3137,11 @@ func (g *devTier) layersCall(sid uint64, lo, hi, pos, n int, x []float32, cs nn.
 	}
 	// A tower's range runs in lane0, whose tower set is the device's own
 	// (noncausalrows.go): a call holding a clone borrows lane0 for it.
-	g.mu.Lock()
-	if l := g.layers[lo]; lo < hi && l != nil && l.nonCausal && g.lane != g.lane0 {
-		v0 := g.borrowLane0()
-		g.mu.Unlock()
-		ok := v0.layersCall(sid, lo, hi, pos, n, x, cs, head)
-		g.mu.Lock()
-		g.returnLane0(v0)
-		g.mu.Unlock()
-		return ok
+	v0, prev := g.callBegin(lo, hi)
+	if v0 != nil {
+		defer g.endLane0(v0)
+		return v0.layersCall(sid, lo, hi, pos, n, x, cs, head)
 	}
-	// Reset per call, because the caller reads it immediately after a false to
-	// decide whether a host restart is sound.
-	g.recSteps = 0
-	// Gemma 4: the range's geometry's scratch set, and the caller's set again
-	// on the way out (geomsets.go). GPU.runsInto hands one geometry per call.
-	prev := g.geoCur
-	if g.geoUsed {
-		g.useGeom(g.geomFor(lo, hi))
-	}
-	g.mu.Unlock()
 	defer g.restoreGeom(prev)
 	// KV growth happens before anything is submitted, because it drops the
 	// captured graph and dropGraph may not be called inside a backend Session
@@ -3199,9 +3184,7 @@ func (g *devTier) layersCall(sid uint64, lo, hi, pos, n int, x []float32, cs nn.
 		// The width is the chunk's rounded up to the grain, so a short tail does
 		// not run the full grid. A scratch per width costs VRAM, so the narrow one
 		// is used only if it fits; otherwise the wide one pads.
-		g.mu.Lock()
-		grain := g.promptGrain() // f16GemmK probes once, under g.mu
-		g.mu.Unlock()
+		grain := g.promptGrain()
 		w := (n + grain - 1) / grain * grain
 		if w > bw {
 			return false
@@ -3209,77 +3192,8 @@ func (g *devTier) layersCall(sid uint64, lo, hi, pos, n int, x []float32, cs nn.
 		if g.NoTail {
 			w = bw
 		}
-		g.mu.Lock()
-		// The chunk's own width, or the width reserved at placement when the
-		// narrow one does not fit (scratch.go); with no reservation, the full
-		// width.
-		// The chunk's own grain width first: batchFor rounds a width it has
-		// not built to a power of two, which is right for a step loop whose
-		// row count moves every step but ran a 415-token prompt over 512
-		// rows, a quarter of its arithmetic on padding. prepBatch refuses a
-		// width the budget has no room for, and the chunk then pads as before.
-		//
-		// Each exact width is budgeted beside the reservation. A few are
-		// kept, the least recently used given back when the budget has no
-		// room for the next or the lane holds maxExactWidths (keepExact);
-		// a dropped width's kernels stay in the caches.
-		//
-		// A call the composer serves whole runs in the reserved width, its
-		// rows the call's, and a longer one in chunks of that width: no
-		// width is built, formed or compiled for a prompt's length.
-		ww := 0
-		composed := g.promptComposed(lo, hi)
-		// A head over every row cannot be cut into the calls a streamed
-		// block's pages hold.
-		if composed && head != nil && head.RowLogits && n > g.pagedCall(lo, hi, n) {
-			composed = false
-		}
-		switch {
-		case composed && n <= g.promptW:
-			ww = g.promptW
-		case composed:
-		default:
-			if !g.NoExactPrompt && w != bw {
-				if ww = g.keepExact(w); ww != 0 {
-					g.ExactPrompts++
-				}
-			}
-			if ww == 0 {
-				ww = g.batchFor(w)
-			}
-			if ww == 0 && w != bw && g.prepBatch(bw) {
-				ww = bw
-			}
-		}
-		ok := ww > 0
-		if ok {
-			w = ww
-		}
-		bbs, dbs, sub := g.bbs[w], g.bs, max(g.promptW, nn.MaxPrefillChunk)
-		if composed {
-			sub = g.pagedCall(lo, hi, g.promptW)
-		}
-		// A head over every row (a speculative verification) runs only in
-		// the one-submission path, with the per-row head built for it: every
-		// fallback below splits the chunk and projects the last row alone.
-		if ok && bbs != nil && head != nil && head.RowLogits {
-			if dbs == nil || dbs.head == nil || !g.prepRowsHead(bbs, head, n) {
-				ok = false
-			} else if len(head.Tokens) < n {
-				head.Tokens = make([]int32, n)
-			}
-		}
-		// The fold copies the last row into the decode scratch and projects it
-		// there with decode's head (layersOnce), whatever the head's format,
-		// so only a chunk of another width than the decode scratch's cannot
-		// take it. Only a resident head: the split runs the chunk before the
-		// head, and a head that then failed would send a hybrid's advanced
-		// rows round again. Never for a head over every row, which the per-row
-		// head above serves and the split, projecting the last row alone,
-		// cannot.
-		noFold := dbs != nil && dbs.head != nil && dbs.head.ok && bbs != nil &&
-			!(head != nil && head.RowLogits) && dbs.p.NEmbd != bbs.p.NEmbd
-		g.mu.Unlock()
+		pc := g.promptScratch(lo, hi, n, w, head)
+		w, ok, bbs, dbs, sub, composed, noFold := pc.w, pc.ok, pc.bbs, pc.dbs, pc.sub, pc.composed, pc.noFold
 		if head != nil && head.RowLogits && (!ok || bbs == nil) {
 			if g.LastErr == "" {
 				g.fail(fmt.Sprintf("a %d-row chunk wanting every row's logits has no batched scratch", n))
@@ -3436,6 +3350,116 @@ func (g *devTier) layersCall(sid uint64, lo, hi, pos, n int, x []float32, cs nn.
 		return true
 	}
 	return g.submit(sid, g.bs, lo, hi, pos, x, cs, head)
+}
+
+// callBegin is layersCall's start: lane0's view for a range only lane0
+// runs (borrowLane0), or nil with the range's geometry's scratch set made
+// current and the caller's (prev) for restoreGeom.
+func (g *devTier) callBegin(lo, hi int) (v0 *devTier, prev geoKey) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.lockFault("call")
+	if l := g.layers[lo]; lo < hi && l != nil && l.nonCausal && g.lane != g.lane0 {
+		return g.borrowLane0(), prev
+	}
+	// Reset per call, because the caller reads it immediately after a false to
+	// decide whether a host restart is sound.
+	g.recSteps = 0
+	// Gemma 4: the range's geometry's scratch set, and the caller's set again
+	// on the way out (geomsets.go). GPU.runsInto hands one geometry per call.
+	prev = g.geoCur
+	if g.geoUsed {
+		g.useGeom(g.geomFor(lo, hi))
+	}
+	return nil, prev
+}
+
+// promptCall is a prompt chunk's scratch (promptScratch): its width w, the
+// batched set bbs and the decode set dbs, the composer's chunk sub; ok when
+// a width was found, composed when the composer serves the call, noFold
+// when the head cannot fold into decode's.
+type promptCall struct {
+	w, sub               int
+	bbs, dbs             *blockScratch
+	ok, composed, noFold bool
+}
+
+// promptScratch is the scratch an n-row chunk of blocks [lo, hi) at the
+// grain width w runs in.
+func (g *devTier) promptScratch(lo, hi, n, w int, head *nn.Head) promptCall {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	bw := batchWidth
+	// The chunk's own width, or the width reserved at placement when the
+	// narrow one does not fit (scratch.go); with no reservation, the full
+	// width.
+	// The chunk's own grain width first: batchFor rounds a width it has
+	// not built to a power of two, which is right for a step loop whose
+	// row count moves every step but ran a 415-token prompt over 512
+	// rows, a quarter of its arithmetic on padding. prepBatch refuses a
+	// width the budget has no room for, and the chunk then pads as before.
+	//
+	// Each exact width is budgeted beside the reservation. A few are
+	// kept, the least recently used given back when the budget has no
+	// room for the next or the lane holds maxExactWidths (keepExact);
+	// a dropped width's kernels stay in the caches.
+	//
+	// A call the composer serves whole runs in the reserved width, its
+	// rows the call's, and a longer one in chunks of that width: no
+	// width is built, formed or compiled for a prompt's length.
+	ww := 0
+	composed := g.promptComposed(lo, hi)
+	// A head over every row cannot be cut into the calls a streamed
+	// block's pages hold.
+	if composed && head != nil && head.RowLogits && n > g.pagedCall(lo, hi, n) {
+		composed = false
+	}
+	switch {
+	case composed && n <= g.promptW:
+		ww = g.promptW
+	case composed:
+	default:
+		if !g.NoExactPrompt && w != bw {
+			if ww = g.keepExact(w); ww != 0 {
+				g.ExactPrompts++
+			}
+		}
+		if ww == 0 {
+			ww = g.batchFor(w)
+		}
+		if ww == 0 && w != bw && g.prepBatch(bw) {
+			ww = bw
+		}
+	}
+	ok := ww > 0
+	if ok {
+		w = ww
+	}
+	bbs, dbs, sub := g.bbs[w], g.bs, max(g.promptW, nn.MaxPrefillChunk)
+	if composed {
+		sub = g.pagedCall(lo, hi, g.promptW)
+	}
+	// A head over every row (a speculative verification) runs only in
+	// the one-submission path, with the per-row head built for it: every
+	// fallback below splits the chunk and projects the last row alone.
+	if ok && bbs != nil && head != nil && head.RowLogits {
+		if dbs == nil || dbs.head == nil || !g.prepRowsHead(bbs, head, n) {
+			ok = false
+		} else if len(head.Tokens) < n {
+			head.Tokens = make([]int32, n)
+		}
+	}
+	// The fold copies the last row into the decode scratch and projects it
+	// there with decode's head (layersOnce), whatever the head's format,
+	// so only a chunk of another width than the decode scratch's cannot
+	// take it. Only a resident head: the split runs the chunk before the
+	// head, and a head that then failed would send a hybrid's advanced
+	// rows round again. Never for a head over every row, which the per-row
+	// head above serves and the split, projecting the last row alone,
+	// cannot.
+	noFold := dbs != nil && dbs.head != nil && dbs.head.ok && bbs != nil &&
+		!(head != nil && head.RowLogits) && dbs.p.NEmbd != bbs.p.NEmbd
+	return promptCall{w: w, sub: sub, bbs: bbs, dbs: dbs, ok: ok, composed: composed, noFold: noFold}
 }
 
 // formOf is the rows of the call whose codes a prompt call of nrow rows in
@@ -3630,6 +3654,7 @@ const scoreGrain = 128
 func (g *devTier) layersOnce(sid uint64, bs *blockScratch, lo, hi, pos int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.lockFault("prologue")
 	excl := g.waitTurn(sid, g.rag, lo, hi, bs)
 	g.prologueHeld = true
 	defer func() { g.prologueHeld = false }()
@@ -6202,6 +6227,7 @@ func (g *devTier) capped(p *nn.LayerPlan) nn.LayerPlan {
 func (g *devTier) ensureKVCap(sid uint64, pos int) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.lockFault("kv")
 	// A session attached to blocks it did not place asked nothing here.
 	want, ok := g.askedBy[sid]
 	if !ok {
