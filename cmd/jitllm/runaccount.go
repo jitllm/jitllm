@@ -21,14 +21,18 @@ type runAccount struct {
 	dc0    backend.DriverCalls
 }
 
-// newRunAccount starts the account before the timed prompt; it is nil, and
-// every method a no-op, without JITLLM_ACCOUNT=1 or a card.
+// newRunAccount starts the account before the timed prompt, and the kernel
+// clock with it under JITLLM_CUDA_KERNEL_TIMING=1, so the warm-up's launches
+// are not timed; it is nil, and every method a no-op, without JITLLM_ACCOUNT=1
+// or a card.
 func newRunAccount(dev nn.LayerDevice) *runAccount {
 	g, ok := dev.(*gpu.GPU)
 	if !ok || os.Getenv("JITLLM_ACCOUNT") != "1" {
 		return nil
 	}
-	return &runAccount{g: g, ctr: g.Counters(), p0: g.Stats()}
+	ctr := g.Counters()
+	ctr.SetCUDAKernelTiming(os.Getenv("JITLLM_CUDA_KERNEL_TIMING") == "1")
+	return &runAccount{g: g, ctr: ctr, p0: g.Stats()}
 }
 
 // decodeStarts marks the end of the prompt and the start of the decode, and
@@ -40,7 +44,7 @@ func (a *runAccount) decodeStarts(w io.Writer, rows int, prefill time.Duration) 
 	}
 	a.d0 = a.g.Stats()
 	printPromptStreams(w, a.d0, a.p0, rows, prefill)
-	printKernelTimes(a.ctr, "prompt", 1)
+	printKernelTimes(w, a.ctr, "prompt", 1)
 	a.dc0 = a.ctr.DriverCalls()
 }
 
@@ -52,5 +56,5 @@ func (a *runAccount) decodeEnds(w io.Writer, n int, decode time.Duration) {
 	now := a.g.Stats()
 	printHostPerToken(w, now, a.d0, a.ctr.DriverCalls(), a.dc0, n)
 	printTokenAccount(w, a.d0, now, n, decode)
-	printKernelTimes(a.ctr, "token", n)
+	printKernelTimes(w, a.ctr, "token", n)
 }
