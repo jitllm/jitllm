@@ -2551,6 +2551,9 @@ func (sv *servedPart) splitIn(g *devTier, s backend.Session, bs *blockScratch, i
 		if err != nil {
 			return false, err
 		}
+		if g.kb.pageFault == PageFaultHandBack && (g.SplitSteps+g.SplitFills)%2 == 0 {
+			agreed = false
+		}
 		if !agreed {
 			// The step fills as an unsplit one and runs its codes from the
 			// cut again: the ones launched ahead finish first.
