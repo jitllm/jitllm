@@ -258,6 +258,36 @@ func (g *devTier) countRows(lo, hi, n int, rs *ragStep, linear bool) {
 	}
 }
 
+// groupInputs is what rowsInGroups reads under g.mu before it groups the
+// rows: the widths, and the host's side inputs it hands back after.
+type groupInputs struct {
+	vocab, embd int
+	ple, cut    []float32
+	toks        []int32
+}
+
+// groupsBegin is rowsInGroups' read under g.mu, the rows being gathered
+// from x, so a promised gather is made real first; ok is false when that
+// failed.
+func (g *devTier) groupsBegin() (gi groupInputs, ok bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.bs != nil {
+		gi.embd = g.bs.p.NEmbd
+		if g.bs.head != nil {
+			gi.vocab = g.bs.head.nrows
+		}
+	}
+	if pe := g.embPend; pe != nil {
+		g.embPend = nil
+		if !g.materializeLocked(pe) {
+			return gi, false
+		}
+	}
+	gi.ple, gi.cut, gi.toks = g.pleHost, g.cutHost, g.stepToks
+	return gi, true
+}
+
 // rowsInGroups runs rs's rows as steps of grp rows each. A step's rows are
 // sequences of their own or a sequence's next positions, each row's history
 // written before any row attends: so the groups take the rows in position
@@ -268,30 +298,19 @@ func (g *devTier) countRows(lo, hi, n int, rs *ragStep, linear bool) {
 func (g *devTier) rowsInGroups(lo, hi, grp int, rs *ragStep, x []float32, cs nn.RopeTables, head *nn.Head) bool {
 	n := len(rs.pos)
 	xw := len(x) / n
-	want, vocab, embd := 0, 0, 0
+	want := 0
 	if head != nil {
 		if len(head.Tokens) < n {
 			head.Tokens = make([]int32, n)
 		}
 		want = head.WantedRows(n)
 	}
-	g.mu.Lock()
-	if g.bs != nil {
-		embd = g.bs.p.NEmbd
-		if g.bs.head != nil {
-			vocab = g.bs.head.nrows
-		}
+	gi, ok := g.groupsBegin()
+	if !ok {
+		return false
 	}
-	// The rows are gathered from x, so a promised gather is made real first.
-	if pe := g.embPend; pe != nil {
-		g.embPend = nil
-		if !g.materializeLocked(pe) {
-			g.mu.Unlock()
-			return false
-		}
-	}
-	ple, cut, toks := g.pleHost, g.cutHost, g.stepToks
-	g.mu.Unlock()
+	vocab, embd := gi.vocab, gi.embd
+	ple, cut, toks := gi.ple, gi.cut, gi.toks
 	defer func() {
 		g.mu.Lock()
 		g.pleHost, g.cutHost, g.stepToks = ple, cut, toks
@@ -691,19 +710,17 @@ func (g *GPU) LayersRows(lo, hi int, pos, slot []int, seqLen int, x []float32, c
 	return g.layersRows(&g.rows, 0, lo, hi, pos, slot, nil, seqLen, x, cs, head)
 }
 
-// layersRows is LayersRows for session self, with each row's session, or nil
-// for self's; c is self's rows call.
-func (g *GPU) layersRows(c *rowsCall, self uint64, lo, hi int, pos, slot []int, sid []uint64, seqLen int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
-	beside := g.rowsCalls.Add(1) > 1
-	defer g.rowsCalls.Add(-1)
+// rowsRoute is layersRows' runs for blocks [lo,hi), read under g.mu: why
+// is set, and is c's error, when the step cannot run.
+func (g *GPU) rowsRoute(c *rowsCall, self uint64, lo, hi int, head *nn.Head) (rs []run, why string) {
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	rs, ok := g.runsInto(self, c.runs, lo, hi)
 	c.runs = nil
 	hd := g.headOf(self)
 	if head != nil && hd != nil && !g.headUsers[self] {
 		g.useHead(self)
 	}
-	why := ""
 	switch {
 	case lo == hi && head != nil && hd != nil:
 		// The head alone: a step of its own on the head's device.
@@ -724,7 +741,15 @@ func (g *GPU) layersRows(c *rowsCall, self uint64, lo, hi int, pos, slot []int, 
 		}
 	}
 	c.err = why
-	g.mu.Unlock()
+	return rs, why
+}
+
+// layersRows is LayersRows for session self, with each row's session, or nil
+// for self's; c is self's rows call.
+func (g *GPU) layersRows(c *rowsCall, self uint64, lo, hi int, pos, slot []int, sid []uint64, seqLen int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
+	beside := g.rowsCalls.Add(1) > 1
+	defer g.rowsCalls.Add(-1)
+	rs, why := g.rowsRoute(c, self, lo, hi, head)
 	defer g.keepRuns(c, rs)
 	// The call's counts and causes start at zero, and the session's inputs
 	// go to each device, as the call reaches it (stageBegin): a device runs
@@ -755,18 +780,9 @@ func (g *GPU) layersRows(c *rowsCall, self uint64, lo, hi int, pos, slot []int, 
 			return false
 		}
 		// A step of its own on each device: its rows' grouping is the
-		// device's. The ragStep is the session's on that device, its slices
-		// reused.
-		g.stageBegin(r.dev)
-		if !slices.ContainsFunc(rs[:i], func(o run) bool { return o.dev == r.dev }) {
-			r.dev.startCall(self)
-			if c.in != nil {
-				c.in.inputsOn(r.dev)
-			}
-		}
-		v := r.dev.as(self)
-		if v == nil {
-			g.stageEnd(r.dev)
+		// device's.
+		ran, ok := g.rowsStage(c, self, rs, i, pos, slot, sid, seqLen, x, cs, h)
+		if !ran {
 			g.startRest(self, rs, i+1)
 			why = fmt.Sprintf("%s: no scratch for this session: %s", label(r.dev.dev, r.dev.ord), r.dev.reasonOf(self))
 			g.mu.Lock()
@@ -774,17 +790,6 @@ func (g *GPU) layersRows(c *rowsCall, self uint64, lo, hi int, pos, slot []int, 
 			g.mu.Unlock()
 			return false
 		}
-		st := &v.stepRS
-		st.pos, st.slot, st.sid, st.self, st.seqLen = pos, slot, sid, self, seqLen
-		st.again = slices.ContainsFunc(rs[:i], func(o run) bool { return o.dev == r.dev })
-		ok := v.layersRows(r.lo, r.hi, st, x, r.tables(cs), h)
-		v.done()
-		// The runs go too: a step that groups none (no linear block in its
-		// range, one session) would otherwise hand recDesc the last step's,
-		// whose rows index past this one's.
-		st.pos, st.slot, st.sid = nil, nil, nil
-		st.runs, st.runSid, st.runSeat, st.sess = st.runs[:0], st.runSid[:0], st.runSeat[:0], st.sess[:0]
-		g.stageEnd(r.dev)
 		if !ok {
 			g.startRest(self, rs, i+1)
 			why = fmt.Sprintf("%s, blocks [%d,%d): %s", label(r.dev.dev, r.dev.ord), r.lo, r.hi, r.dev.reasonOf(self))
@@ -795,6 +800,37 @@ func (g *GPU) layersRows(c *rowsCall, self uint64, lo, hi int, pos, slot []int, 
 		}
 	}
 	return true
+}
+
+// rowsStage runs run i of rs as a stage of its own on its device
+// (stageBegin), in session self's view there: ran is false when the device
+// has no scratch for the session. The ragStep is the session's on that
+// device, its slices reused.
+func (g *GPU) rowsStage(c *rowsCall, self uint64, rs []run, i int, pos, slot []int, sid []uint64, seqLen int, x []float32, cs nn.RopeTables, h *nn.Head) (ran, ok bool) {
+	r := rs[i]
+	g.stageBegin(r.dev)
+	defer g.stageEnd(r.dev)
+	if !slices.ContainsFunc(rs[:i], func(o run) bool { return o.dev == r.dev }) {
+		r.dev.startCall(self)
+		if c.in != nil {
+			c.in.inputsOn(r.dev)
+		}
+	}
+	v := r.dev.as(self)
+	if v == nil {
+		return false, false
+	}
+	defer v.done()
+	st := &v.stepRS
+	st.pos, st.slot, st.sid, st.self, st.seqLen = pos, slot, sid, self, seqLen
+	st.again = slices.ContainsFunc(rs[:i], func(o run) bool { return o.dev == r.dev })
+	ok = v.layersRows(r.lo, r.hi, st, x, r.tables(cs), h)
+	// The runs go too: a step that groups none (no linear block in its
+	// range, one session) would otherwise hand recDesc the last step's,
+	// whose rows index past this one's.
+	st.pos, st.slot, st.sid = nil, nil, nil
+	st.runs, st.runSid, st.runSeat, st.sess = st.runs[:0], st.runSid[:0], st.runSeat[:0], st.sess[:0]
+	return true, ok
 }
 
 // rowsChain runs a step's runs rs, every one on one device, as one chained
@@ -909,6 +945,38 @@ func (g *GPU) stageEnd(d *devTier) {
 	d.stageMu.Unlock()
 }
 
+// rowsWidthUpTo is RowsWidth's width on d, at most w, for a caller not
+// holding d.mu.
+func (d *devTier) rowsWidthUpTo(w int) int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	held := false
+	for _, l := range d.layers {
+		if l != nil && l.ok {
+			held = true
+			break
+		}
+	}
+	switch {
+	case held && d.rowsReserved():
+		// The composer serves every block in the reserved width at any
+		// count of rows up to it: nothing is built for the step.
+		w = min(w, d.promptW)
+		if d.roomFaulted("narrow") {
+			w = min(w, 64)
+		}
+	case held && d.bs != nil:
+		for w >= 8 {
+			r := (w + 7) / 8 * 8
+			if b := d.batchFor(r); b >= r {
+				break
+			}
+			w /= 2
+		}
+	}
+	return w
+}
+
 // RowsWidth is the widest step of at most want rows every device holding a
 // block can run (nn.RowsWidther): each device's batched scratch for it held
 // or built now (batchFor), halving the width until one fits; on a device
@@ -920,32 +988,7 @@ func (g *GPU) RowsWidth(want int) int {
 		return w
 	}
 	for _, d := range g.devs {
-		d.mu.Lock()
-		held := false
-		for _, l := range d.layers {
-			if l != nil && l.ok {
-				held = true
-				break
-			}
-		}
-		switch {
-		case held && d.rowsReserved():
-			// The composer serves every block in the reserved width at any
-			// count of rows up to it: nothing is built for the step.
-			w = min(w, d.promptW)
-			if d.roomFaulted("narrow") {
-				w = min(w, 64)
-			}
-		case held && d.bs != nil:
-			for w >= 8 {
-				r := (w + 7) / 8 * 8
-				if b := d.batchFor(r); b >= r {
-					break
-				}
-				w /= 2
-			}
-		}
-		d.mu.Unlock()
+		w = d.rowsWidthUpTo(w)
 		if w < 8 {
 			return 0
 		}
@@ -1183,8 +1226,9 @@ func (s *gpuSession) LayersSessions(lo, hi int, sess []nn.LayerRunner, pos []int
 		o, ok := d.(*gpuSession)
 		if !ok || o.g != s.g {
 			s.g.resetRecSteps(s.sid)
+			why := fmt.Sprintf("sessions: row %d is not a session of this GPU", i)
 			s.g.mu.Lock()
-			s.rows.err = fmt.Sprintf("sessions: row %d is not a session of this GPU", i)
+			s.rows.err = why
 			s.g.mu.Unlock()
 			return false
 		}
