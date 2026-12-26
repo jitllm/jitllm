@@ -169,7 +169,10 @@ func noDowntime(t *testing.T, path, a, b string, arm moveArm) {
 	// without them.
 	width := func(li int) int { return min(m.Cfg.NExpertUsed, m.PagedExperts(li)) }
 	if arm.budget {
-		var half uint64
+		// The budget covers the always-resident dense region too, so half
+		// the blocks is named beside it: a budget inside the region leaves
+		// the pages the one-frame floor.
+		half := m.Container.H.DenseLen
 		for li := range n / 2 {
 			half += m.Container.PageBytes(m.Container.PageOf(li)) + uint64(width(li))*m.Container.ExpertPageBytes(li)
 		}
