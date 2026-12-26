@@ -104,6 +104,11 @@ func quantizationConfig(c *hfConfig) (json.RawMessage, error) {
 	return raw, nil
 }
 
+type unsupportedField struct {
+	name string
+	v    json.RawMessage
+}
+
 // compressedTensorsOf answers whether the checkpoint's weights are
 // compressed-tensors MXFP4 (quantizationConfig). A config of another quant_method is not this
 // reader's: its tensors' dtypes are refused where they are read. A
@@ -131,10 +136,7 @@ func compressedTensorsOf(c *hfConfig) (bool, error) {
 	if q.Status != "compressed" {
 		return bad("quantization_status %q: only a compressed checkpoint has packed weights to read", q.Status)
 	}
-	for _, x := range []struct {
-		name string
-		v    json.RawMessage
-	}{{"kv_cache_scheme", q.KVCacheScheme}, {"sparsity_config", q.SparsityConfig},
+	for _, x := range []unsupportedField{{"kv_cache_scheme", q.KVCacheScheme}, {"sparsity_config", q.SparsityConfig},
 		{"transform_config", q.TransformConfig}} {
 		if !empty(x.v) {
 			return bad("%s %s is not implemented", x.name, x.v)
