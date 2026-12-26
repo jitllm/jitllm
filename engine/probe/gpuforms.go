@@ -127,23 +127,6 @@ func iterateGraph(cl cost.Class, n, chains, deep, trips int) (*graph.Graph, bool
 	if !ok {
 		return nil, false
 	}
-	return iterateSteps(step, elem, gpuRun(cl), n, chains, deep, trips), true
-}
-
-// addsGraph is the lanes class's chain (iterateGraph) of one value with
-// each sum over a pair an add of the row's element: the same adds, no
-// exchange, and none a device's compiler can fold into the next, as it may
-// a chain of doublings.
-func addsGraph(n, deep, trips int) *graph.Graph {
-	step := func(terms []graph.Term, last graph.Arg) []graph.Term {
-		return append(terms, graph.Term{Fn: graph.MapAdd, Args: [3]graph.Arg{last, {Kind: graph.ArgIn}}})
-	}
-	return iterateSteps(step, graph.ElemF32, 0, n, 1, deep, trips)
-}
-
-// iterateSteps is iterateGraph through step, of elements elem, its sums
-// over runs of run.
-func iterateSteps(step func(terms []graph.Term, last graph.Arg) []graph.Term, elem graph.Elem, run, n, chains, deep, trips int) *graph.Graph {
 	var terms []graph.Term
 	for c := range chains {
 		terms = append(terms, graph.Term{Fn: graph.MapAdd, Args: [3]graph.Arg{{Kind: graph.ArgIn}, {Kind: graph.ArgConst, Const: float64(c + 1)}}})
@@ -161,10 +144,10 @@ func iterateSteps(step func(terms []graph.Term, last graph.Arg) []graph.Term, el
 	x := b.In("x", n)
 	b.G.Values[x].Elem = elem
 	y := b.Emit(graph.OpIterate, []graph.ValueID{x}, []graph.Result{{Name: "chains", Width: n * chains}}, nil,
-		graph.Attrs{Taps: chains, Span: trips, Width: run, Words: outs, Expr: terms}, nil, nil)[0]
+		graph.Attrs{Taps: chains, Span: trips, Width: gpuRun(cl), Words: outs, Expr: terms}, nil, nil)[0]
 	b.G.Values[y].Elem = elem
 	b.Out(y)
-	return b.G
+	return b.G, true
 }
 
 // wrapGraph is threads columns, each summing per floats of a table of
