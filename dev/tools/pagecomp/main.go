@@ -149,10 +149,7 @@ func pick(xs []int, n int) []int {
 }
 
 func measure(o *options, cells map[key]*stat, class string, t jlm.Type, qs, d, sc []byte) {
-	for _, p := range []struct {
-		name string
-		b    []byte
-	}{{"qs", qs}, {"d", d}, {"sc", sc}} {
+	for _, p := range []measureRow{{"qs", qs}, {"d", d}, {"sc", sc}} {
 		if len(p.b) < o.minSpan {
 			continue
 		}
@@ -166,6 +163,11 @@ func measure(o *options, cells map[key]*stat, class string, t jlm.Type, qs, d, s
 			tiles(o, p.b, func(tile []byte) { v.run(s, tile) })
 		}
 	}
+}
+
+type measureRow struct {
+	name string
+	b    []byte
 }
 
 // tiles calls fn on up to maxTiles evenly spaced tiles of b.
