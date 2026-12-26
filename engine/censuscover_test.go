@@ -62,7 +62,10 @@ func censusGaps(t *testing.T, ms []auditModel) (features, projectors []string) {
 	taken := map[string]bool{}
 	carried := map[string]bool{}
 	for _, m := range ms {
-		var opts []convert.Option
+		// What the engine's gates convert (jlmOf): the text half of a release
+		// whose picture side no library file states, which convert otherwise
+		// refuses by name.
+		opts := []convert.Option{convert.WithTextOnly()}
 		path := m.path
 		if src, sf, ok := statedSource(m.path); ok {
 			// A restated fixture takes what its restatement states.
