@@ -8,10 +8,10 @@ import (
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/model"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testmodels"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // negatedSample is sample over the logits negated: the token of the
@@ -27,7 +27,7 @@ func negatedSample(s *graph.Graph) *graph.Graph {
 }
 
 // TestComposedHeadTokens holds the tokens a device head selects -- the greedy
-// one (nn.Head.ArgmaxOnly) and the sampler's (nn.Head.SampleK) -- to the
+// one (device.Head.ArgmaxOnly) and the sampler's (device.Head.SampleK) -- to the
 // logits it returns, for a head with a bias, a softcap and a scale. Where the
 // device served the head's graph it has applied them all and selects every
 // token itself, a bias and a scale included; where it ran its own head it
@@ -44,10 +44,10 @@ func TestComposedHeadTokens(t *testing.T) {
 	for _, fx := range headFixtures() {
 		t.Run(fx.name, func(t *testing.T) {
 			for _, dev := range stepDevices() {
-				for _, parts := range []nn.Parts{nn.ComposedHead | nn.ComposedSample} {
+				for _, parts := range []device.Parts{gpu.ComposedHead | gpu.ComposedSample} {
 					name := dev + "/own head"
 					switch {
-					case parts&nn.ComposedSample != 0:
+					case parts&gpu.ComposedSample != 0:
 						name = dev + "/composed head and token"
 					case parts != 0:
 						name = dev + "/composed head"
@@ -109,9 +109,9 @@ func TestComposedHeadTokens(t *testing.T) {
 						if served != len(ids) {
 							t.Fatalf("the device selected %d of %d greedy tokens (parts %d)", served, len(ids), parts)
 						}
-						if parts&nn.ComposedSample != 0 {
-							ns, ds := g.Stats().ServedPart(nn.ComposedSample)
-							ns += g.Stats().ReplayedPart(nn.ComposedSample)
+						if parts&gpu.ComposedSample != 0 {
+							ns, ds := g.Stats().ServedPart(gpu.ComposedSample)
+							ns += g.Stats().ReplayedPart(gpu.ComposedSample)
 							if ns != served || ds != 0 {
 								t.Fatalf("the composer selected %d of the %d greedy tokens the device did and was declined %d (%s)", ns, served, ds, declinesOf(g.Stats()))
 							}
@@ -157,7 +157,7 @@ func TestComposedHeadTokens(t *testing.T) {
 							m.Front.Mu.Lock()
 							set.CpuSample = orig
 							m.Front.Mu.Unlock()
-							if vn, _ := vg.Stats().ServedPart(nn.ComposedSample); vn != len(ids) {
+							if vn, _ := vg.Stats().ServedPart(gpu.ComposedSample); vn != len(ids) {
 								t.Fatalf("the violation's tier selected %d of %d tokens: it did not run the negated pick (%s)", vn, len(ids), declinesOf(vg.Stats()))
 							}
 							if parted == 0 {
@@ -244,7 +244,7 @@ func TestComposedHeadTokens(t *testing.T) {
 							t.Fatalf("the device selected %d of %d sampled tokens, want %d (parts %d)", onDev, gen, wantSampled, parts)
 						}
 						t.Logf("%d greedy tokens (%d on the device) and %d sampled tokens (%d on the device)", len(ids), served, gen, onDev)
-						if parts&nn.ComposedSample != 0 {
+						if parts&gpu.ComposedSample != 0 {
 							// The composer selects every candidate set the device
 							// does: one form, whatever k and the history.
 							if n := composedSamples(g.Stats()) - before; n != int(onDev) {
@@ -342,6 +342,6 @@ func sampleNeighbour(s *graph.Graph) *graph.Graph {
 // composedSamples is how many steps the composer selected a token or the
 // sampler's candidates in, emitted or replayed.
 func composedSamples(s gpu.Stats) int {
-	n, _ := s.ServedPart(nn.ComposedSample)
-	return n + s.ReplayedPart(nn.ComposedSample)
+	n, _ := s.ServedPart(gpu.ComposedSample)
+	return n + s.ReplayedPart(gpu.ComposedSample)
 }

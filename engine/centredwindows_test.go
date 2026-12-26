@@ -4,10 +4,10 @@ import (
 	"math"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // windowSpan is the rows of each window of the windowed run: a window ends
@@ -16,22 +16,22 @@ const windowSpan = 300
 
 // segmentWindows is each of n rows' window, the span rows of its own
 // segment: windows a tower's square hands as runs, here one a row.
-func segmentWindows(n, span int) []nn.KeyRun {
-	wins := make([]nn.KeyRun, n)
+func segmentWindows(n, span int) []device.KeyRun {
+	wins := make([]device.KeyRun, n)
 	for r := range wins {
 		lo := r / span * span
-		wins[r] = nn.KeyRun{Lo: lo, Hi: min(lo+span, n)}
+		wins[r] = device.KeyRun{Lo: lo, Hi: min(lo+span, n)}
 	}
 	return wins
 }
 
 // windowedRows is every row's residual after the blocks, layers of them on g
 // where g is not nil, of a run over spans whose rows read wins
-// (nn.RowWindowDevice), as a marker readout's run hands them
+// (RowWindowDevice), as a marker readout's run hands them
 // (Instance.MarkScoresAfter): one bidirectional run, handed its rows'
 // windows, every row kept. With no windows it is the prompt's prefill, its
-// run handed as a key run (nn.KeyRunDevice).
-func windowedRows(t *testing.T, m *model.Model, g *gpu.GPU, layers int, spans []model.Span, wins []nn.KeyRun) []float32 {
+// run handed as a key run (KeyRunDevice).
+func windowedRows(t *testing.T, m *model.Model, g *gpu.GPU, layers int, spans []model.Span, wins []device.KeyRun) []float32 {
 	t.Helper()
 	return runRows(t, m, g, layers, spans, wins, wins != nil)
 }
@@ -40,7 +40,7 @@ func windowedRows(t *testing.T, m *model.Model, g *gpu.GPU, layers int, spans []
 // readout's run hands it, with wins or none (nil), every block of a
 // non-causal decoder told the prompt is non-causal and no key run; else it
 // is the prompt's prefill.
-func runRows(t *testing.T, m *model.Model, g *gpu.GPU, layers int, spans []model.Span, wins []nn.KeyRun, readout bool) []float32 {
+func runRows(t *testing.T, m *model.Model, g *gpu.GPU, layers int, spans []model.Span, wins []device.KeyRun, readout bool) []float32 {
 	t.Helper()
 	n := model.SpanPositions(spans, m.Cfg.NEmbd)
 	in := testInstance(t, m, n+1, WithKVF16(false), withCPUFloat())
@@ -93,7 +93,7 @@ func TestCentredWindowsMatchTheCPU(t *testing.T) {
 	defer m.Close()
 	long, short := centredPrompt(t, m)
 	n := len(long[0].Tokens)
-	w, past := m.Cfg.NEmbd, nn.MaxDevicePrefillChunk*m.Cfg.NEmbd
+	w, past := m.Cfg.NEmbd, gpu.MaxDevicePrefillChunk*m.Cfg.NEmbd
 	wins := segmentWindows(n, windowSpan)
 	cpuLong := windowedRows(t, m, nil, 0, long, wins)
 	cpuShort := windowedRows(t, m, nil, 0, short, nil)

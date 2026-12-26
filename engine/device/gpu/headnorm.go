@@ -5,8 +5,9 @@ import (
 	"slices"
 
 	"github.com/jitllm/jitllm/backend"
+	"github.com/jitllm/jitllm/engine/device"
+	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // The resident head is the model's: one projection per device, and a second
@@ -19,7 +20,7 @@ import (
 // altVecs is a set of the head's vectors other than the one it was built
 // with: the host vectors it was uploaded from, by identity, and their buffers.
 type altVecs struct {
-	src  []nn.RoleVector
+	src  []jlm.RoleVector
 	bufs []roleBuf
 	n    uint64
 }
@@ -31,7 +32,7 @@ type altVecs struct {
 // projection is the same container entry, wherever the instance offering it
 // holds its bytes; one that is no entry is known by its address. Callers hold
 // g.mu.
-func (g *devTier) adoptHead(h *nn.Head) bool {
+func (g *devTier) adoptHead(h *device.Head) bool {
 	same := h.W.Entry != nil && h.W.Entry == g.headEntry
 	if h.W.Entry == nil {
 		same = len(h.W.Data) > 0 && &h.W.Data[0] == g.headSrc
@@ -56,16 +57,16 @@ func (g *devTier) adoptHead(h *nn.Head) bool {
 
 // headSrc is the vectors of h the head's graph binds (spec), the host slices
 // themselves.
-func headSrc(h *nn.Head, spec headSpec) []nn.RoleVector {
-	var vs []nn.RoleVector
-	spec.eachVec(func(b graph.Binding, _ bool) { vs = append(vs, nn.RoleVector{Role: b.Role, V: h.Vector(b.Role)}) })
+func headSrc(h *device.Head, spec headSpec) []jlm.RoleVector {
+	var vs []jlm.RoleVector
+	spec.eachVec(func(b graph.Binding, _ bool) { vs = append(vs, jlm.RoleVector{Role: b.Role, V: h.Vector(b.Role)}) })
 	return vs
 }
 
 // upHeadVecs uploads every vector of h the head's graph binds (spec), each as
 // wide as the graph reads it, and charges them: their buffers and their
 // bytes.
-func (g *devTier) upHeadVecs(h *nn.Head, spec headSpec) ([]roleBuf, uint64, error) {
+func (g *devTier) upHeadVecs(h *device.Head, spec headSpec) ([]roleBuf, uint64, error) {
 	var bufs []roleBuf
 	var n uint64
 	var err error
@@ -101,8 +102,8 @@ func (g *devTier) upHeadVecs(h *nn.Head, spec headSpec) ([]roleBuf, uint64, erro
 
 // joinHead is PrepHead for a head another instance placed: adoptHead under the
 // tier's lock, without the graph drop a fresh head's upload needs. It holds
-// the head's mix (nn.Head.Mix) as PrepHead does.
-func (g *devTier) joinHead(h *nn.Head) bool {
+// the head's mix (device.Head.Mix) as PrepHead does.
+func (g *devTier) joinHead(h *device.Head) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if !g.headPlaced(g.bs) {
@@ -127,7 +128,7 @@ func (g *devTier) formHeads() bool {
 // graph key: 0 for the set the head was built with -- the same slices, read
 // without a pass over them, or the same values -- and i+1 for altVecs[i]. false when h brings vectors this
 // device was never given (its PrepHead was not asked). Callers hold g.mu.
-func (g *devTier) headVecsFor(h *nn.Head) ([]roleBuf, int, bool) {
+func (g *devTier) headVecsFor(h *device.Head) ([]roleBuf, int, bool) {
 	if h == nil {
 		return g.homeScratch().hVecs, 0, true
 	}
@@ -153,7 +154,7 @@ func (g *devTier) headVecsFor(h *nn.Head) ([]roleBuf, int, bool) {
 }
 
 // sameSrc says h's vectors are the host slices src was uploaded from.
-func sameSrc(src []nn.RoleVector, h *nn.Head) bool {
+func sameSrc(src []jlm.RoleVector, h *device.Head) bool {
 	for _, s := range src {
 		v := h.Vector(s.Role)
 		if len(v) != len(s.V) || len(v) > 0 && &v[0] != &s.V[0] {

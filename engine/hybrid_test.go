@@ -123,7 +123,7 @@ type hyOpt struct {
 	// pairing is observable.
 	tiled bool
 	// ctx overrides the context length (64), for a gate whose prompt crosses
-	// a device prefill chunk (nn.MaxDevicePrefillChunk).
+	// a device prefill chunk (gpu.MaxDevicePrefillChunk).
 	ctx int
 	// chunk overrides the pager's fill granularity (WithChunk).
 	chunk uint64

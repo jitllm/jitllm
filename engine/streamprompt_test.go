@@ -7,7 +7,6 @@ import (
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestStreamedExpertsTakeAPrompt prefills synth-gptoss, whose head is held
@@ -156,7 +155,7 @@ func TestAWideChunkFillsABlocksExpertsOnce(t *testing.T) {
 		noDevice(t, "cuda:0", err)
 	}
 	defer g.Close()
-	rows := 2*nn.MaxDevicePrefillChunk + 37
+	rows := 2*gpu.MaxDevicePrefillChunk + 37
 	if rows >= m.Cfg.NCtx {
 		t.Skipf("the model's context of %d holds no prompt of %d rows", m.Cfg.NCtx, rows)
 	}

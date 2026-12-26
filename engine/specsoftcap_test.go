@@ -12,8 +12,8 @@ import (
 
 	"github.com/jitllm/jitllm/model"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestSpecOverAFinalSoftcap is speculation over a model with a final logit
@@ -184,7 +184,7 @@ func openSpecCapped(t *testing.T, path string) (*model.Model, float64) {
 // worst logit NMSE of a verified row against decode at its position. noCap
 // skips the cap in the host's verify head (rowsOut.noCap). On a device the
 // steps must run as ragged rows (Instance.rowsVerifiable), the per-row head.
-func specVerifyCapped(t *testing.T, m *model.Model, dev nn.LayerDevice, prompt, toks []int32, noCap bool, io ...Option) float64 {
+func specVerifyCapped(t *testing.T, m *model.Model, dev device.Layer, prompt, toks []int32, noCap bool, io ...Option) float64 {
 	t.Helper()
 	const k = 4
 	toks = toks[:len(toks)/k*k]

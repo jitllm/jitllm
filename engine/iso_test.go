@@ -111,7 +111,7 @@ func TestTwoStatesOnOneTierShareAKVCache(t *testing.T) {
 	if na > bound || nb > bound {
 		t.Errorf("TWO STATES ON ONE tier.GPU CORRUPT EACH OTHER: NMSE A=%.3e B=%.3e "+
 			"against a %.0e bound. The device KV cache is per-BLOCK (l.kc/l.vc) and "+
-			"nn.LayerDevice.Layers carries no state identity, so both sequences write "+
+			"device.Layer.Layers carries no state identity, so both sequences write "+
 			"the same cache at the same positions.", na, nb, bound)
 	}
 }

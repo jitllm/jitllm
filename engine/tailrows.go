@@ -9,7 +9,7 @@ package engine
 // prompt took 30% longer than a 512-token one: a batch that small is a
 // matvec's work.
 //
-// A ragged step of the chunk's rows (nn.RowsDevice, one sequence, the slot its
+// A ragged step of the chunk's rows (RowsDevice, one sequence, the slot its
 // position) is that matvec: the tier's decode kernel carrying every live row
 // in one pass over the weights (groupMV, up to four rows), each row attending
 // to its own history. The same 2 rows ran 2.2 ms of kernels there. The head is

@@ -5,10 +5,10 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestAnInstanceLeavingTheCardLeavesAnothersBlocks places two instances of a
@@ -108,7 +108,7 @@ func leavingLeavesAnothersBlocks(t *testing.T, path, spec, leave string) {
 		case "close":
 			x.Close()
 		case "cpu":
-			if _, err := x.MoveBlocks(x.lo, x.hi, nn.CPU); err != nil || x.GPULayers() != 0 {
+			if _, err := x.MoveBlocks(x.lo, x.hi, device.CPU); err != nil || x.GPULayers() != 0 {
 				t.Fatalf("the first instance kept %d blocks on %s: %v", x.GPULayers(), spec, err)
 			}
 		}

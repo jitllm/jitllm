@@ -8,8 +8,9 @@ import (
 	"unsafe"
 
 	"github.com/jitllm/jitllm/backend"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/graph"
 )
 
 // embPend is a prompt chunk whose rows EmbedRows promised and has not yet
@@ -21,12 +22,12 @@ type embPend struct {
 	dst []float32
 	ids []int32
 	// pos is the first row's position; composed says the composer gathers
-	// the rows (nn.ComposedEmbed), counted as kind: a decode step's or a
+	// the rows (ComposedEmbed), counted as kind: a decode step's or a
 	// prompt's, from the scratch set geo current when they were promised
 	// (a model of several geometries changes sets between blocks).
 	pos      int
 	composed bool
-	kind     nn.Part
+	kind     device.Part
 	geo      geoKey
 }
 
@@ -37,8 +38,8 @@ func (pe *embPend) same(x []float32) bool {
 }
 
 // EmbedRows promises dst's first len(ids) rows as the input rows of tokens
-// ids at positions pos onwards (nn.EmbedDevice). Where the composer serves
-// them (nn.ComposedEmbed) they are the front end's graph of the input rows over
+// ids at positions pos onwards (engine.EmbedDevice). Where the composer serves
+// them (ComposedEmbed) they are the front end's graph of the input rows over
 // the tables the device holds, any rows a call carries, each decline named;
 // otherwise the host writes them. False writes nothing.
 //
@@ -54,9 +55,9 @@ func (g *devTier) EmbedRows(ids []int32, pos int, dst []float32) bool {
 	if n == 0 || n > batchWidth || bs == nil {
 		return false
 	}
-	kind := nn.PartEmbed
+	kind := device.PartEmbed
 	if n > 1 || g.prompt {
-		kind = nn.PartEmbedRows
+		kind = device.PartEmbedRows
 	}
 	if !bs.embedDst(n, dst) {
 		g.fail(fmt.Sprintf("input rows of %d tokens into %d words: the destination is neither the rows' nor every stream's", n, len(dst)))
@@ -112,7 +113,7 @@ func (bs *blockScratch) embStreams() int {
 // embWritesSide says the input rows' graph writes the rows' side inputs: an
 // output past the residual streams, its last.
 func (bs *blockScratch) embWritesSide() bool {
-	return bs.p.SideW != 0 && nn.InputsWriteSide(bs.embedGraph, bs.p.Streams())
+	return bs.p.SideW != 0 && graph.InputsWriteSide(bs.embedGraph, bs.p.Streams())
 }
 
 // embSideWords is the side rows a batch's input rows write, 0 where they
@@ -197,12 +198,12 @@ func (g *devTier) readPLE(s backend.Session, b backend.Buf, n int) error {
 	return s.Read(b, f32b(g.pleHost[:w]))
 }
 
-// prepEmbed holds the tables the head's input rows read (nn.Head.Embed)
+// prepEmbed holds the tables the head's input rows read (device.Head.Embed)
 // where the composer serves them: the token embedding, the head itself
 // where it is the embedding, and a learned position table, each uploaded
 // once for the model. A table that does not fit is named (bs.embErr).
 // Callers hold mu.
-func (g *devTier) prepEmbed(bs *blockScratch, h *nn.Head) {
+func (g *devTier) prepEmbed(bs *blockScratch, h *device.Head) {
 	bs.embW, bs.posW, bs.embErr = nil, nil, nil
 	if h.Embed == nil {
 		return
@@ -247,12 +248,12 @@ func (g *devTier) prepEmbed(bs *blockScratch, h *nn.Head) {
 
 // embedNeed is what prepEmbed charges for the input rows' tables the card
 // does not hold yet. Callers hold mu.
-func (g *devTier) embedNeed(h *nn.Head) uint64 {
+func (g *devTier) embedNeed(h *device.Head) uint64 {
 	if h.Embed == nil {
 		return 0
 	}
 	var n uint64
-	add := func(w nn.Weight) {
+	add := func(w jlm.Weight) {
 		if len(w.Data) == 0 {
 			return
 		}
@@ -276,7 +277,7 @@ func (g *devTier) embedNeed(h *nn.Head) uint64 {
 
 // embedTable is w resident for the input rows, taken under paging only where
 // it costs no block slot, as the head is (PrepHead).
-func (g *devTier) embedTable(f *jlm.File, w nn.Weight) (*resident, error) {
+func (g *devTier) embedTable(f *jlm.File, w jlm.Weight) (*resident, error) {
 	// Every type a container stores is a device format
 	// (TestEveryContainerTypeIsADeviceFormat).
 	q, _ := quantOf(w.T)
@@ -391,7 +392,7 @@ func (g *devTier) embedRowsAt(bs *blockScratch, n int) int {
 		if held == 0 || w < held {
 			held = w
 		}
-		if g.served[servedKey{kind: nn.PartEmbed, graph: bs.embedGraph, rows: w, t: t}] != nil && (formed == 0 || w < formed) {
+		if g.served[servedKey{kind: device.PartEmbed, graph: bs.embedGraph, rows: w, t: t}] != nil && (formed == 0 || w < formed) {
 			formed = w
 		}
 	}
@@ -582,7 +583,7 @@ func (g *devTier) composedSession(s backend.Session) {
 	}
 }
 
-// SetTokens is nn.TokenReader: the step's tokens, for blocks that read
+// SetTokens is engine.TokenReader: the step's tokens, for blocks that read
 // them.
 func (g *devTier) SetTokens(ids []int32) {
 	g.mu.Lock()
@@ -600,12 +601,12 @@ func (g *devTier) tokWords(ids []int32, R int) []byte {
 	return b
 }
 
-// SetTokens is nn.TokenReader over every card of the tier.
+// SetTokens is engine.TokenReader over every card of the tier.
 func (g *GPU) SetTokens(ids []int32) {
 	for _, d := range g.devs {
 		d.SetTokens(ids)
 	}
 }
 
-// SetTokens is nn.TokenReader for the session's step.
+// SetTokens is engine.TokenReader for the session's step.
 func (s *gpuSession) SetTokens(ids []int32) { s.toks = append(s.toks[:0], ids...) }

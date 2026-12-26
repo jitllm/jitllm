@@ -7,7 +7,7 @@ import (
 	"sync"
 
 	"github.com/jitllm/jitllm/engine"
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/engine/device/cpudev"
 )
 
 // routeMagic opens each record of a routing trace.
@@ -17,7 +17,7 @@ const routeMagic = 0x32525452 // "RTR2"
 // a call, little-endian: magic, block, rows n, picks k a row, the router's
 // input width w and product width e (each 0 where the form held none),
 // flags (1: a decode step's call), then n positions, n*k picks, n*w input
-// floats and n*e product floats (nn.Routed). Each record is one write, so a
+// floats and n*e product floats (cpudev.Routed). Each record is one write, so a
 // run cut short leaves whole records behind it.
 type routeTrace struct {
 	mu  sync.Mutex
@@ -42,7 +42,7 @@ func routeTraceOpts() ([]engine.Option, error) {
 	return []engine.Option{engine.WithRouteTrace(t.record)}, nil
 }
 
-func (t *routeTrace) record(r *nn.Routed) {
+func (t *routeTrace) record(r *cpudev.Routed) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.err != nil {

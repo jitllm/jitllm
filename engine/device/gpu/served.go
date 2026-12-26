@@ -14,16 +14,16 @@ import (
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/composer"
 	"github.com/jitllm/jitllm/composer/ir"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/format/layout"
 	"github.com/jitllm/jitllm/format/quant"
 	"github.com/jitllm/jitllm/graph"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // A part of a model the composer serves in the tier's own submission: a
 // whole block, its graph of generic ops the model's front end built from the
-// container (nn.LayerPlan.Graph), and the head. Each is asked of the
+// container (device.LayerPlan.Graph), and the head. Each is asked of the
 // composer through its one keyed cache, and what it forms launches on the
 // tier's own buffers -- the block's weights and vectors by role, its rotary
 // table and its paged history.
@@ -33,7 +33,7 @@ import (
 // buffers it binds them to -- weights and vectors by role, the step's tables
 // by the composer's name.
 type composedPart struct {
-	kind nn.Part
+	kind device.Part
 	// rotaries is the model's rotaries a text block's rope ops pick their
 	// tables from (composer.Request.Rotaries), each bound by instance.
 	rotaries []graph.Rotary
@@ -118,7 +118,7 @@ type partForm struct {
 	split, sel, selN, table int
 	splitAt                 []int
 	// A form over banks in pages whose step may be split by where its
-	// pages are (splits, nn.SplitOut) holds what its routed experts read,
+	// pages are (splits, device.SplitOut) holds what its routed experts read,
 	// written before split (hin, each hinW floats a row, in
 	// graph.RoutedInputs' order), and reads the split's input after it
 	// alone (graph.SplitAdd).
@@ -1590,23 +1590,23 @@ func (g *devTier) spreadParts(src, nl *lane, gr *graph.Graph) error {
 // partDecline is why a decode step's or a prompt chunk's composed part is
 // not asked for: what the serving conditions leave to the tier's own
 // kernels, counted by reason (Stats.Steps).
-type partDecline = nn.Decline
+type partDecline = device.Decline
 
 const (
-	partServes      = nn.DeclineServes
-	partCaller      = nn.DeclineCaller
-	partNoRoom      = nn.DeclineNoRoom
-	partNotFormed   = nn.DeclineNotFormed
-	numPartDeclines = nn.NumDeclines
+	partServes      = device.DeclineServes
+	partCaller      = device.DeclineCaller
+	partNoRoom      = device.DeclineNoRoom
+	partNotFormed   = device.DeclineNotFormed
+	numPartDeclines = device.NumDeclines
 )
 
 // DeclineName is the reason a decline count is kept under, by its index in
-// Stats.BlockDeclines or StepDeclines (nn.DeclineName).
-func DeclineName(i int) string { return nn.DeclineName(i) }
+// Stats.BlockDeclines or StepDeclines (device.Decline.String).
+func DeclineName(i int) string { return device.Decline(i).String() }
 
 // ServedPart is how many steps the composer served the parts of k in, and
 // how many steps where they serve it was not asked for (Stats.Steps).
-func (s Stats) ServedPart(k nn.Parts) (served, declined int) {
+func (s Stats) ServedPart(k device.Parts) (served, declined int) {
 	served, why := s.Steps.Of(k)
 	for _, n := range why {
 		declined += n
@@ -1617,19 +1617,19 @@ func (s Stats) ServedPart(k nn.Parts) (served, declined int) {
 // BlockDeclines is the block steps declined, a decode step's, a prompt
 // chunk's and a picture's, by reason.
 func (s Stats) BlockDeclines() [numPartDeclines]int {
-	_, why := s.Steps.Of(nn.ComposedBlock | nn.ComposedPrompt | nn.ComposedTower)
+	_, why := s.Steps.Of(ComposedBlock | ComposedPrompt | ComposedTower)
 	return why
 }
 
 // StepDeclines is the table, sample and input-row steps declined, by reason.
 func (s Stats) StepDeclines() [numPartDeclines]int {
-	_, why := s.Steps.Of(nn.ComposedTable | nn.ComposedSample | nn.ComposedEmbed | nn.PromptEmbed)
+	_, why := s.Steps.Of(ComposedTable | ComposedSample | ComposedEmbed | PromptEmbed)
 	return why
 }
 
 // FormedPart is how many of the parts of k formed at a step rather than
 // at a placement (Stats.UnformedAtStepParts).
-func (s Stats) FormedPart(k nn.Parts) int {
+func (s Stats) FormedPart(k device.Parts) int {
 	n := 0
 	for i := range s.UnformedAtStepParts {
 		if k&(1<<i) != 0 {
@@ -1641,7 +1641,7 @@ func (s Stats) FormedPart(k nn.Parts) int {
 
 // AttendPart is how many launches of the parts of k ran an attention formed
 // on the device's matrix unit (Stats.AttendLaunches).
-func (s Stats) AttendPart(k nn.Parts) int {
+func (s Stats) AttendPart(k device.Parts) int {
 	n := 0
 	for i := range s.AttendLaunches {
 		if k&(1<<i) != 0 {
@@ -1653,7 +1653,7 @@ func (s Stats) AttendPart(k nn.Parts) int {
 
 // MatrixPart is how many launches of the parts of k ran a kernel formed on
 // the device's matrix unit (Stats.MatrixLaunches).
-func (s Stats) MatrixPart(k nn.Parts) int {
+func (s Stats) MatrixPart(k device.Parts) int {
 	n := 0
 	for i := range s.MatrixLaunches {
 		if k&(1<<i) != 0 {
@@ -1665,7 +1665,7 @@ func (s Stats) MatrixPart(k nn.Parts) int {
 
 // ReplayedPart is how many steps a recording replayed the parts of k in
 // (Stats.PartsReplayed).
-func (s Stats) ReplayedPart(k nn.Parts) int {
+func (s Stats) ReplayedPart(k device.Parts) int {
 	n := 0
 	for i := range s.PartsReplayed {
 		if k&(1<<i) != 0 {
@@ -1680,7 +1680,7 @@ func (s Stats) ReplayedPart(k nn.Parts) int {
 // format. It names the part so a warm step builds no graph to key it; the
 // graph is what the part computes, so the key names it, not a block index.
 type servedKey struct {
-	kind       nn.Part
+	kind       device.Part
 	graph      *graph.Graph
 	rows       int
 	keys, page int
@@ -1731,7 +1731,7 @@ type servedPart struct {
 	// past some (composer.Code.Keys) launches the way they take.
 	keys int
 	// form, where set, is the rows of the call whose codes the call runs
-	// (nn.FormDevice), and formCalls their word: its codes are chosen and
+	// (engine.FormDevice), and formCalls their word: its codes are chosen and
 	// its k cut as that call's, its launches its own rows'.
 	form      int
 	formCalls backend.Buf
@@ -1811,7 +1811,7 @@ func (g *devTier) askAhead(walk func()) {
 // warmCodes asks the composer for each block of lis from its plan in ps side
 // by side, as composeCodes does without the walk after: a block offered later
 // finds its forms made.
-func (g *devTier) warmCodes(lis []int, ps []*nn.LayerPlan) {
+func (g *devTier) warmCodes(lis []int, ps []*device.LayerPlan) {
 	if g.kb.noWarm {
 		return
 	}
@@ -2007,12 +2007,12 @@ func (g *devTier) servedFor(sk servedKey, build func() (composedPart, error)) (*
 		plan: g.codeOnly, bare: g.codeOnly, optional: g.optional}
 	g.served[sk] = sv
 	switch {
-	case sk.kind == nn.PartBlock && !sk.stream && sk.graph.Block >= 0:
+	case sk.kind == device.PartBlock && !sk.stream && sk.graph.Block >= 0:
 		if b := sk.graph.Block; b >= len(g.blockForms) {
 			g.blockForms = append(g.blockForms, make([]int, b+1-len(g.blockForms))...)
 		}
 		g.blockForms[sk.graph.Block]++
-	case sk.kind == nn.PartPrompt && sk.graph != nil && sk.graph.Block >= 0:
+	case sk.kind == device.PartPrompt && sk.graph != nil && sk.graph.Block >= 0:
 		if b := sk.graph.Block; b >= len(g.promptFormed) {
 			g.promptFormed = append(g.promptFormed, make([]int, b+1-len(g.promptFormed))...)
 		}
@@ -2038,7 +2038,7 @@ func (sv *servedPart) issue(lc *launcher, inst *partInst, in, out []backend.Buf)
 
 // runAs is run, counted as a step of part kind: a prompt's one-row call
 // launches a decode step's form and is the prompt's.
-func (sv *servedPart) runAs(g *devTier, lc *launcher, inst *partInst, kind nn.Part, in, out []backend.Buf) error {
+func (sv *servedPart) runAs(g *devTier, lc *launcher, inst *partInst, kind device.Part, in, out []backend.Buf) error {
 	matrix, err := sv.issue(lc, inst, in, out)
 	if err != nil {
 		return err
@@ -2063,7 +2063,7 @@ func (sv *servedPart) runAs(g *devTier, lc *launcher, inst *partInst, kind nn.Pa
 // the codes between them launched between them, and a form over a history
 // read in passes takes them between its sweeps (streamRun). uses is the
 // session's counts of the block's experts (streamBank.count).
-func (sv *servedPart) cutRun(g *devTier, lc *launcher, s backend.Session, bs *blockScratch, inst *partInst, kind nn.Part, l *layer,
+func (sv *servedPart) cutRun(g *devTier, lc *launcher, s backend.Session, bs *blockScratch, inst *partInst, kind device.Part, l *layer,
 	uses []uint32, in, out []backend.Buf) error {
 	f := sv.f
 	if f.split > 0 {
@@ -2074,7 +2074,7 @@ func (sv *servedPart) cutRun(g *devTier, lc *launcher, s backend.Session, bs *bl
 		// A call of several rows reads every live row's selection, each
 		// expert filled once into the cache: pagedCall holds the call to the
 		// rows its slots hold.
-		st.scan = kind == nn.PartPrompt && !g.NoScan
+		st.scan = kind == device.PartPrompt && !g.NoScan
 		defer func() { st.scan = false }()
 		k, live := len(st.sel), len(st.sel)
 		if f.selN > k {
@@ -2284,7 +2284,7 @@ func (sv *servedPart) pagesIn(g *devTier, s backend.Session, bs *blockScratch, i
 // byCost is pagesIn's choice for a step of block l: its missed pages
 // uploaded or run on the host where they are, whichever costs less
 // (missUploads), counted by phase. A step whose form or session does not
-// split (partForm.splits, nn.SplitOut) and one the split hands back
+// split (partForm.splits, device.SplitOut) and one the split hands back
 // (splitIn) upload, counted where the cost would have run their misses on
 // the host (MissUnoffered). A one-row step missing nothing splits where it
 // may, as one the card runs whole. true where the step split: the rest of
@@ -2331,7 +2331,7 @@ func (sv *servedPart) byCost(g *devTier, s backend.Session, bs *blockScratch, in
 // rest where they are, so the space keeps the experts that serve many steps
 // and a page one step selects costs a host run and no upload. true where the
 // step split.
-func (sv *servedPart) admitSplit(g *devTier, s backend.Session, bs *blockScratch, inst *partInst, l *layer, out *nn.SplitOut, ph int) (bool, error) {
+func (sv *servedPart) admitSplit(g *devTier, s backend.Session, bs *blockScratch, inst *partInst, l *layer, out *device.SplitOut, ph int) (bool, error) {
 	st := l.stream
 	tf := time.Now()
 	st.admit = true
@@ -2359,7 +2359,7 @@ func (sv *servedPart) admitSplit(g *devTier, s backend.Session, bs *blockScratch
 }
 
 // splitIn is pagesIn's split of a step by where its pages are
-// (nn.SplitOut): each row's selected experts the space holds run here, the
+// (device.SplitOut): each row's selected experts the space holds run here, the
 // rest on the host, over what the routed experts read of the row, read
 // back. Each miss is pointed at a page the space holds, so its pair reads
 // finite bytes, and masked to nothing; each row's host sum of its misses
@@ -2370,7 +2370,7 @@ func (sv *servedPart) admitSplit(g *devTier, s backend.Session, bs *blockScratch
 // need not be finite. false, having done nothing, where the space holds
 // none of the block's pages or the host made another selection: the step
 // fills as an unsplit one.
-func (sv *servedPart) splitIn(g *devTier, s backend.Session, bs *blockScratch, inst *partInst, l *layer, out *nn.SplitOut) (bool, error) {
+func (sv *servedPart) splitIn(g *devTier, s backend.Session, bs *blockScratch, inst *partInst, l *layer, out *device.SplitOut) (bool, error) {
 	f, st := sv.f, l.stream
 	sp, k, w := st.sp, l.shareK, l.shareW
 	if k <= 0 || len(st.sel)%k != 0 {
@@ -2567,7 +2567,7 @@ func (hs headSpec) same(o headSpec) bool {
 // for: other than one input and one or two outputs, an output that is its
 // input, or a matrix other than one projection; the stream mix's weights
 // are the mix's, not the head's.
-func headShape(gr *graph.Graph, mix *nn.RowsPart) (headSpec, bool) {
+func headShape(gr *graph.Graph, mix *device.RowsPart) (headSpec, bool) {
 	var hs headSpec
 	if gr == nil || len(gr.In) < 1 || len(gr.Out) < 1 || len(gr.Out) > 2 || len(gr.Ops) < 1 {
 		return hs, false
@@ -2582,7 +2582,7 @@ func headShape(gr *graph.Graph, mix *nn.RowsPart) (headSpec, bool) {
 
 // headBinds is what ops bind (headSpec), false for none or more than one
 // matrix.
-func headBinds(ops []graph.Op, mix *nn.RowsPart) (headSpec, bool) {
+func headBinds(ops []graph.Op, mix *device.RowsPart) (headSpec, bool) {
 	hs := headSpec{ops: ops}
 	matrix := false
 	for _, o := range ops {
@@ -2611,16 +2611,16 @@ func vecOf(vecs []roleBuf, r jlm.Role) backend.Buf {
 	return nil
 }
 
-// headForm is a head as the tier serves it: its graph (nn.Head.Graph), the
-// graph writing its normed rows too (nn.Head.HiddenGraph) and the tensors
-// the graph binds past its own (nn.Head.Mix), nil for none.
+// headForm is a head as the tier serves it: its graph (device.Head.Graph), the
+// graph writing its normed rows too (device.Head.HiddenGraph) and the tensors
+// the graph binds past its own (device.Head.Mix), nil for none.
 type headForm struct {
 	graph, hidden *graph.Graph
-	mix           *nn.RowsPart
+	mix           *device.RowsPart
 }
 
 // headOf is the form h asks for, the zero form for none.
-func headOf(h *nn.Head) headForm {
+func headOf(h *device.Head) headForm {
 	if h == nil {
 		return headForm{}
 	}
@@ -2628,14 +2628,14 @@ func headOf(h *nn.Head) headForm {
 }
 
 // holdHead records h's form among the heads bs serves, once a graph.
-func (bs *blockScratch) holdHead(h *nn.Head) {
+func (bs *blockScratch) holdHead(h *device.Head) {
 	if !bs.holdsHead(h) {
 		bs.heads = append(bs.heads, headOf(h))
 	}
 }
 
 // holdsHead says a placement recorded h's form (holdHead).
-func (bs *blockScratch) holdsHead(h *nn.Head) bool {
+func (bs *blockScratch) holdsHead(h *device.Head) bool {
 	for _, f := range bs.heads {
 		if f.graph == h.Graph && f.hidden == h.HiddenGraph {
 			return true
@@ -2695,9 +2695,9 @@ func (sv *servedPart) runHead(g *devTier, lc *launcher, ins []backend.Buf, out, 
 // tier's under that role (vecs), under the roles the graph names (the
 // embedding's where the model ties them). A form a row count: a decode
 // step's one row, a ragged step's or a chunk's wanted rows. The graph is the
-// one that writes the norm's rows too (nn.Head.HiddenGraph), into the
+// one that writes the norm's rows too (device.Head.HiddenGraph), into the
 // scratch's normed rows as the tier's own head does (runHead): what a call's
-// hidden readback reads (nn.Head.Hidden).
+// hidden readback reads (device.Head.Hidden).
 func (g *devTier) servedHead(bs *blockScratch, f headForm, vecs []roleBuf, rows int) (*servedPart, error) {
 	gr, w := f.hidden, bs.head
 	if g.rowsFaulted("nohidden") {
@@ -2715,9 +2715,9 @@ func (g *devTier) servedHead(bs *blockScratch, f headForm, vecs []roleBuf, rows 
 		sl.weights[hs.out] = w
 		hs.eachVec(func(b graph.Binding, _ bool) { sl.vectors[b.Role] = vecOf(vecs, b.Role) })
 	}
-	sk := servedKey{kind: nn.PartHead, graph: gr, rows: rows, t: t}
+	sk := servedKey{kind: device.PartHead, graph: gr, rows: rows, t: t}
 	sv, err := g.servedFor(sk, func() (composedPart, error) {
-		sl := composedPart{kind: nn.PartHead, graph: gr, formats: map[jlm.Role]jlm.Type{hs.out: t},
+		sl := composedPart{kind: device.PartHead, graph: gr, formats: map[jlm.Role]jlm.Type{hs.out: t},
 			weights: map[jlm.Role]*resident{}, vectors: map[jlm.Role]backend.Buf{}}
 		if f.mix != nil {
 			mp, err := g.mixParts(f.mix)
@@ -2744,7 +2744,7 @@ func (g *devTier) servedHead(bs *blockScratch, f headForm, vecs []roleBuf, rows 
 }
 
 // servedPickHead is the head projecting the picked rows alone
-// (nn.Head.PickHead): the head's norm, its weight and its bias bound as
+// (device.Head.PickHead): the head's norm, its weight and its bias bound as
 // servedHead binds them, the ids its second input. One form for the head's
 // label bound, the labels a run-time input.
 func (g *devTier) servedPickHead(bs *blockScratch, vecs []roleBuf) (*servedPart, error) {
@@ -2774,9 +2774,9 @@ func (g *devTier) servedPickHead(bs *blockScratch, vecs []roleBuf) (*servedPart,
 		sl.weights[out] = w
 		hs.eachVec(func(b graph.Binding, _ bool) { sl.vectors[b.Role] = vecOf(vecs, b.Role) })
 	}
-	sk := servedKey{kind: nn.PartHead, graph: gr, rows: 1, t: t}
+	sk := servedKey{kind: device.PartHead, graph: gr, rows: 1, t: t}
 	sv, err := g.servedFor(sk, func() (composedPart, error) {
-		sl := composedPart{kind: nn.PartHead, graph: gr, formats: map[jlm.Role]jlm.Type{out: t},
+		sl := composedPart{kind: device.PartHead, graph: gr, formats: map[jlm.Role]jlm.Type{out: t},
 			weights: map[jlm.Role]*resident{}, vectors: map[jlm.Role]backend.Buf{}}
 		hs.eachVec(func(b graph.Binding, beside bool) {
 			if beside {
@@ -2810,13 +2810,13 @@ func ropeIndex(gr *graph.Graph) (int, bool) {
 // planes those the tier folded for it and its positions pos, the live row
 // count and then each row's (four a row over several axes).
 func (g *devTier) servedTable(gr *graph.Graph, R, marks int, cs, planes, rows backend.Buf) (*servedPart, error) {
-	sk := servedKey{kind: nn.PartTable, graph: gr, rows: R, keys: marks}
+	sk := servedKey{kind: device.PartTable, graph: gr, rows: R, keys: marks}
 	sv, err := g.servedFor(sk, func() (composedPart, error) {
 		i, ok := ropeIndex(gr)
 		if !ok {
 			return composedPart{}, errors.New("the composed table is not a rotary table")
 		}
-		return composedPart{kind: nn.PartTable, part: composer.PartTable, graph: gr, formats: map[jlm.Role]jlm.Type{}, marks: marks,
+		return composedPart{kind: device.PartTable, part: composer.PartTable, graph: gr, formats: map[jlm.Role]jlm.Type{}, marks: marks,
 			tables: map[composer.TableKey]backend.Buf{{Table: composer.TableAngles, Instance: i}: cs, {Table: composer.TablePlanes, Instance: i}: planes,
 				tableKey(composer.TableRopeRows): rows, tableKey(composer.TableRopeMarks): g.marks.buf}}, nil
 	})
@@ -2846,7 +2846,7 @@ func (g *devTier) servedTable(gr *graph.Graph, R, marks int, cs, planes, rows ba
 // positions each reads held. The front end states every table a rotating
 // model turns by and the placement holds their buffers, so a table missing
 // either is the step's error, named. Callers hold g.mu.
-func (g *devTier) tableServes(bs *blockScratch, p *nn.LayerPlan, pos, R int, rag *ragStep) error {
+func (g *devTier) tableServes(bs *blockScratch, p *device.LayerPlan, pos, R int, rag *ragStep) error {
 	for i := range bs.tableCount() {
 		gr := scratchTable(bs, p, i)
 		if gr == nil {
@@ -2866,7 +2866,7 @@ func (g *devTier) tableServes(bs *blockScratch, p *nn.LayerPlan, pos, R int, rag
 // carries.
 func (bs *blockScratch) tableCount() int {
 	n := 1
-	for n < nn.MaxRopeTables && bs.csAt[n] != nil {
+	for n < graph.MaxRopeTables && bs.csAt[n] != nil {
 		n++
 	}
 	return n
@@ -2877,7 +2877,7 @@ func (bs *blockScratch) tableCount() int {
 // geometry of a model of mixed geometry (scratchPlanOf) holds its own layers'
 // table in cs: the plan's table its blocks rotate by (LayerPlan.Rotary), the
 // model's one where it carries one.
-func scratchTable(bs *blockScratch, p *nn.LayerPlan, i int) *graph.Graph {
+func scratchTable(bs *blockScratch, p *device.LayerPlan, i int) *graph.Graph {
 	if bs.p.MixedGeom {
 		if i > 0 || bs.p.Rotary >= len(p.Tables) {
 			return nil
@@ -2950,9 +2950,9 @@ func (g *devTier) prewarmComposedTables() {
 // embedServes is nil where the composer serves a step's or a prompt chunk's
 // input rows: the front end's graph of the input rows, each of whose weights
 // is a table the device holds in a format the composer reads -- the token
-// embedding (the head where it is the embedding, nn.Head.TokEmbd otherwise),
-// a learned position table (nn.Head.PosEmbd) and every other tensor the graph
-// names (nn.Head.Streams). Where their room was short it is errEmbedRoom, and
+// embedding (the head where it is the embedding, device.Head.TokEmbd otherwise),
+// a learned position table (device.Head.PosEmbd) and every other tensor the graph
+// names (device.Head.Streams). Where their room was short it is errEmbedRoom, and
 // the host writes the rows; otherwise it names what the card was not handed.
 func (bs *blockScratch) embedServes() error {
 	switch {
@@ -3029,7 +3029,7 @@ func (g *devTier) servedEmbed(bs *blockScratch, R int) (*servedPart, error) {
 	if !ok {
 		return nil, fmt.Errorf("the composed input rows: format %d has no container type", w.t)
 	}
-	sk := servedKey{kind: nn.PartEmbed, graph: gr, rows: R, t: t}
+	sk := servedKey{kind: device.PartEmbed, graph: gr, rows: R, t: t}
 	sv, err := g.servedFor(sk, func() (composedPart, error) {
 		formats := map[jlm.Role]jlm.Type{}
 		weights := map[jlm.Role]*resident{}
@@ -3055,7 +3055,7 @@ func (g *devTier) servedEmbed(bs *blockScratch, R int) (*servedPart, error) {
 				formats[w.Role], weights[w.Role] = t, r
 			}
 		}
-		cp := composedPart{kind: nn.PartEmbed, part: composer.PartEmbed, graph: g.embedFault(gr), formats: formats, weights: weights,
+		cp := composedPart{kind: device.PartEmbed, part: composer.PartEmbed, graph: g.embedFault(gr), formats: formats, weights: weights,
 			vectors: vectors, tables: map[composer.TableKey]backend.Buf{tableKey(composer.TableTokens): bs.embTok}}
 		if bs.embPos != nil {
 			cp.tables[tableKey(composer.TablePos)] = bs.embPos
@@ -3121,9 +3121,9 @@ func (g *devTier) servedSampleAt(gr *graph.Graph, rows int) (*servedPart, error)
 		len(gr.In) == 4 && len(gr.Out) == 1 || len(gr.In) == 5 && len(gr.Out) == 1) {
 		return nil, errors.New("the composed sample: a graph that is not logits in and a token out, the sampler's candidates, its walk, the whole row's or the label pick")
 	}
-	sk := servedKey{kind: nn.PartSample, graph: gr, rows: rows}
+	sk := servedKey{kind: device.PartSample, graph: gr, rows: rows}
 	return g.servedFor(sk, func() (composedPart, error) {
-		return composedPart{kind: nn.PartSample, part: composer.PartSample, graph: gr, formats: map[jlm.Role]jlm.Type{}}, nil
+		return composedPart{kind: device.PartSample, part: composer.PartSample, graph: gr, formats: map[jlm.Role]jlm.Type{}}, nil
 	})
 }
 
@@ -3408,7 +3408,7 @@ func (l *layer) roleVector(r jlm.Role) backend.Buf {
 // row by row, and the block's graph g binds it as that matrix: the card
 // uploads and charges it once, as the matrix. A role the graph binds as a
 // vector keeps its vector.
-func heldAsMatrix(g *graph.Graph, w *nn.LayerWeights, v nn.RoleVector) bool {
+func heldAsMatrix(g *graph.Graph, w *device.LayerWeights, v jlm.RoleVector) bool {
 	m := w.Mat(v.Role)
 	q, ok := quantOf(m.T)
 	return ok && q == layout.Float32 && len(m.Data) != 0 && m.Rows*m.K == len(v.V) && bindsMatrix(g, v.Role)
@@ -3436,7 +3436,7 @@ func bindsMatrix(g *graph.Graph, r jlm.Role) bool {
 // form steps it (recHeld), the residual streams and the rows' per-layer
 // inputs it reads, and the paged history -- which a step builds, so that is
 // the step's own condition (errStepCond).
-func (g *devTier) blockServes(l *layer, li int, p *nn.LayerPlan, bs *blockScratch, prompt bool) error {
+func (g *devTier) blockServes(l *layer, li int, p *device.LayerPlan, bs *blockScratch, prompt bool) error {
 	pk := bs.pkv
 	switch {
 	case l.graph == nil:
@@ -3551,7 +3551,7 @@ func (g *devTier) bindRec(sv *servedPart, bs *blockScratch, sid uint64, l *layer
 // A form that reads x in the kernel writing its output is written apart, in
 // bs.h, and copied over x after (servedCopy): cp is that copy, nil where the
 // form writes over x.
-func (g *devTier) servedStep(bs *blockScratch, l *layer, li int, p *nn.LayerPlan, R int, one bool) (sv *servedPart, inst *partInst, cp *servedPart, err error) {
+func (g *devTier) servedStep(bs *blockScratch, l *layer, li int, p *device.LayerPlan, R int, one bool) (sv *servedPart, inst *partInst, cp *servedPart, err error) {
 	if l.nonCausal {
 		return g.runStep(bs, l, li, p, R)
 	}
@@ -3962,7 +3962,7 @@ func (g *devTier) passesUnheld() int {
 		if g.geoUsed {
 			g.useGeom(g.geomFor(li, li+1))
 		}
-		for _, bs := range [...]*blockScratch{g.bs, g.reservedFor(nn.ComposedPrompt)} {
+		for _, bs := range [...]*blockScratch{g.bs, g.reservedFor(ComposedPrompt)} {
 			if bs == nil || bs.pkv == nil || g.blockServes(l, li, &bs.p, bs, bs != g.bs) != nil {
 				continue
 			}
@@ -4085,13 +4085,13 @@ func rowSeqs(R int, one bool) int {
 
 // rowsKind is the part a call of R rows asks of the composer for its
 // blocks: a prompt's chunk, or a call of rows that is not a ragged step, is
-// nn.ComposedPrompt's; a ragged decode step's rows and a one-row step are
-// nn.ComposedBlock's.
-func (g *devTier) rowsKind(R int, rag bool) nn.Part {
+// ComposedPrompt's; a ragged decode step's rows and a one-row step are
+// ComposedBlock's.
+func (g *devTier) rowsKind(R int, rag bool) device.Part {
 	if (R > 1 || g.prompt) && (!rag || g.prompt) {
-		return nn.PartPrompt
+		return device.PartPrompt
 	}
-	return nn.PartBlock
+	return device.PartBlock
 }
 
 // promptForms forms every placed block's part at bb's rows where the
@@ -4132,7 +4132,7 @@ func (g *devTier) promptForms(bb *blockScratch) {
 // mixed, at batched scratch bb's rows: the server's step width, or the
 // reserved width a ragged step runs in (reserveScratch).
 func (g *devTier) raggedAt(bb *blockScratch) bool {
-	return bb != nil && (g.stepW > 0 && bb.rows == g.stepW || bb == g.reservedFor(nn.ComposedBlock))
+	return bb != nil && (g.stepW > 0 && bb.rows == g.stepW || bb == g.reservedFor(ComposedBlock))
 }
 
 // keyBound is a block form's key bound for a session of maxSeq positions.
@@ -4518,7 +4518,7 @@ func (g *devTier) servedBlockAs(l *layer, li int, cs backend.Buf, pl *kvLayerPoo
 const sideAlign = 64
 
 // sideFrom is g's ops reading its side inputs (the input past its streams,
-// nn.LayerPlan.SideW) from at, and at: where every reader of the side
+// device.LayerPlan.SideW) from at, and at: where every reader of the side
 // inputs is a slice, the piece the block reads (Gemma's per-layer inputs,
 // one block's at its own offset) is bound as a view from at (blockIO), so
 // the blocks that differ only in their piece share one form. g's ops and 0
@@ -4559,9 +4559,9 @@ func sideFrom(g *graph.Graph) ([]graph.Op, int) {
 // sequences, over pl's history of maxSeq positions, read in passes where
 // stream.
 func (g *devTier) blockKey(l *layer, pl *kvLayerPool, maxSeq, page, R, seqs int, stream bool, bs *blockScratch) servedKey {
-	kind := nn.PartBlock
+	kind := device.PartBlock
 	if R > 1 {
-		kind = nn.PartPrompt
+		kind = device.PartPrompt
 	}
 	// A selection over a history read in passes ranks the whole history's
 	// blocks: its form is told the positions the history holds, bounded as

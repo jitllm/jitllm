@@ -23,9 +23,9 @@ import (
 
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/engine"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/cpu"
 	"github.com/jitllm/jitllm/engine/device/gpu"
-	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/sched"
 
 	"github.com/jitllm/jitllm/common/session"
@@ -264,12 +264,12 @@ func ValidatePlacement(placement, spec string) error {
 		return err
 	}
 	// The CPU is a device every spec opens.
-	opened := map[string]bool{nn.CPU: true}
+	opened := map[string]bool{device.CPU: true}
 	for _, e := range es {
 		if !e.Device() || !e.HasSel {
 			continue
 		}
-		opened[nn.DeviceName(e.API+":"+e.Sel)] = true
+		opened[gpu.DeviceName(e.API+":"+e.Sel)] = true
 	}
 	named := []engine.Place{}
 	for _, b := range pl.Blocks {

@@ -9,8 +9,8 @@ import (
 	"unsafe"
 
 	"github.com/jitllm/jitllm/backend"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // cardFrames is a card's frames over the files of the blocks placed on it:
@@ -81,12 +81,12 @@ func (g *devTier) framesOf(f *jlm.File) (*jlm.Frames, error) {
 }
 
 // offerFrames is the frames the card reads offered block li into, and w
-// bound at them, claimed and unread (nn.LayerWeights.Bind), so admission
+// bound at them, claimed and unread (device.LayerWeights.Bind), so admission
 // reads shapes and lengths and nothing is read until the card admits. The
 // frame is pinned until the caller releases the lease: nothing else read
 // into the frames evicts it between the claim and the upload. nil frames
 // for weights from no file (a caller that binds its own).
-func (g *devTier) offerFrames(li int, p *nn.LayerPlan, w *nn.LayerWeights) (*jlm.Frames, jlm.Lease, error) {
+func (g *devTier) offerFrames(li int, p *device.LayerPlan, w *device.LayerWeights) (*jlm.Frames, jlm.Lease, error) {
 	if w == nil || p.File == nil {
 		return nil, jlm.Lease{}, nil
 	}
@@ -109,7 +109,7 @@ func (g *devTier) offerFrames(li int, p *nn.LayerPlan, w *nn.LayerWeights) (*jlm
 	return fr, l, err
 }
 
-// SetFrameBudget is nn.FrameBudgeter: every card's frames over f capped at
+// SetFrameBudget is engine.FrameBudgeter: every card's frames over f capped at
 // bytes from here, and re-sized to it.
 func (g *GPU) SetFrameBudget(f *jlm.File, bytes uint64) {
 	for _, d := range g.devs {
@@ -130,7 +130,7 @@ func (g *GPU) SetFrameBudget(f *jlm.File, bytes uint64) {
 // the card's own staging rather than from another device's memory; release
 // lets the staging go once the upload has copied it. w itself, with a
 // release that does nothing, for a weight that is no dense entry of f.
-func (g *devTier) ownWeight(f *jlm.File, w nn.Weight) (nn.Weight, func(), error) {
+func (g *devTier) ownWeight(f *jlm.File, w jlm.Weight) (jlm.Weight, func(), error) {
 	if f == nil || w.Entry == nil || !f.InDense(w.Entry) {
 		return w, func() {}, nil
 	}
@@ -152,7 +152,7 @@ func (g *devTier) ownWeight(f *jlm.File, w nn.Weight) (nn.Weight, func(), error)
 	return w, func() { fr.DropDense(e) }, nil
 }
 
-// FramesOf is nn.FramesHolder: the named card's frames over f, nil for a
+// FramesOf is engine.FramesHolder: the named card's frames over f, nil for a
 // card it does not have or that has paged nothing of f.
 func (g *GPU) FramesOf(dev string, f *jlm.File) *jlm.Frames {
 	d, err := g.device(dev)

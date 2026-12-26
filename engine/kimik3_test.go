@@ -11,7 +11,6 @@ import (
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/format/jlm"
-	"github.com/jitllm/jitllm/nn"
 )
 
 const k3GoldScript = "scripts/k3gold.py"
@@ -41,7 +40,7 @@ func k3Fixtures() []struct {
 				c.LatentNormEps == float64(float32(1e-6)) && c.RMSEps == float64(float32(1e-3)) &&
 				chanDecay(m) && c.MLA() && c.NoPosEnc && m.Container.Config().QLoraRank == 32 && c.KVLoraRank == 32 &&
 				c.NDenseLead == 1 && c.NFFNShExp == 32 && c.ExpertSigmoid && c.ExpertScale == 2 &&
-				len(nn.VectorOf(m.Vecs, jlm.RoleOutputResScore)) == 64 &&
+				len(jlm.VectorOf(m.Vecs, jlm.RoleOutputResScore)) == 64 &&
 				slices.Equal(c.LayerKinds, []jlm.LayerKind{jlm.LayerLinearAttn, jlm.LayerLinearAttn,
 					jlm.LayerFullAttn, jlm.LayerLinearAttn, jlm.LayerLinearAttn, jlm.LayerFullAttn})
 			for i := range m.Layers {
@@ -224,10 +223,10 @@ func TestKimiK3DeviceRunsTheChunkWhole(t *testing.T) {
 			// The composer runs each block whole: the prompt's chunk one
 			// served prompt part a block, a decode token one block step a
 			// block, none declined.
-			p0, pd0 := s0.ServedPart(nn.ComposedPrompt)
-			p1, pd1 := s1.ServedPart(nn.ComposedPrompt)
-			b1, bd1 := s1.ServedPart(nn.ComposedBlock)
-			b2, bd2 := s2.ServedPart(nn.ComposedBlock)
+			p0, pd0 := s0.ServedPart(gpu.ComposedPrompt)
+			p1, pd1 := s1.ServedPart(gpu.ComposedPrompt)
+			b1, bd1 := s1.ServedPart(gpu.ComposedBlock)
+			b2, bd2 := s2.ServedPart(gpu.ComposedBlock)
 			t.Logf("prefill of %d: %d prompt blocks served, %d declined; a decode token: %d block steps served, %d declined",
 				len(g.IDs), p1-p0, pd1-pd0, b2-b1, bd2-bd1)
 			if p1-p0 != nl || pd1 != pd0 {

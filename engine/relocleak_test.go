@@ -18,12 +18,12 @@ import (
 	"weak"
 
 	"github.com/jitllm/jitllm/backend"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/offheap"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/sched"
 )
 
@@ -660,14 +660,14 @@ func relocLeakCycle(t *testing.T, g *gpu.GPU, m *model.Model, in *Instance, bt *
 	ulo, uhi := relocUpper(in, false)
 
 	step("admission", 3)
-	place("every block to the CPU", move(lo, hi, nn.CPU))
+	place("every block to the CPU", move(lo, hi, device.CPU))
 	place("every block back", move(lo, hi, a))
-	place("the projection to the CPU", head(nn.CPU))
+	place("the projection to the CPU", head(device.CPU))
 	place("the projection back", head(a))
-	place("the upper half to the CPU, prepared", prepared(ulo, uhi, nn.CPU))
+	place("the upper half to the CPU, prepared", prepared(ulo, uhi, device.CPU))
 	place("the upper half back, prepared", prepared(ulo, uhi, a))
 	place("a move to the CPU prepared and cancelled", func(in *Instance) error {
-		pm, err := in.PrepareMove(lo, hi, nn.CPU)
+		pm, err := in.PrepareMove(lo, hi, device.CPU)
 		if err != nil {
 			return err
 		}
@@ -683,7 +683,7 @@ func relocLeakCycle(t *testing.T, g *gpu.GPU, m *model.Model, in *Instance, bt *
 		t.Fatalf("cycle %d: park: %v", c, perr)
 	}
 	if err := in.Place(func(in *Instance) {
-		if _, perr = in.MoveBlocks(lo, hi, nn.CPU); perr == nil {
+		if _, perr = in.MoveBlocks(lo, hi, device.CPU); perr == nil {
 			_, perr = in.MoveBlocks(lo, hi, a)
 		}
 	}); err != nil || perr != nil {
@@ -847,7 +847,7 @@ func relocLeakPrefix(t *testing.T, px *Instance, prefix []int32, devs []string, 
 			return err
 		}
 	}
-	next("blocks to the CPU", to(nn.CPU))
+	next("blocks to the CPU", to(device.CPU))
 	next("blocks back", to(a))
 	if len(devs) == 2 {
 		next("blocks to the other card", to(devs[1]))
@@ -906,7 +906,7 @@ func relocLeakTower(t *testing.T, cards int) {
 		var base relocMem
 		for c := 0; c < relocLeakCycles; c++ {
 			encode(c, "placed")
-			move(c, nn.CPU, "the tower to the CPU")
+			move(c, device.CPU, "the tower to the CPU")
 			move(c, at, "the tower back")
 			if len(devs) == 2 {
 				other := devs[1]

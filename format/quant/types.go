@@ -68,7 +68,7 @@ const (
 // blockInfoOf is elements-per-block and bytes-per-block. A type absent from this
 // table is either retired from the GGUF type list (4, 5, 31-33, 36-38) or newer than this
 // table; either way we cannot compute a tensor's size, so Open rejects it. That
-// is a parse-time refusal, not a "we have no fast kernel" refusal — see nn.Ref.
+// is a parse-time refusal, not a "we have no fast kernel" refusal.
 func blockInfoOf(t Type) ([2]uint64, bool) {
 	switch t {
 	case F32:

@@ -1,10 +1,9 @@
-package history
+package cpudev
 
 import (
+	"github.com/jitllm/jitllm/internal/offheap"
 	"sync"
 	"unsafe"
-
-	"github.com/jitllm/jitllm/internal/offheap"
 )
 
 // Arena is one block's history pages as one span of memory outside the Go
@@ -43,7 +42,7 @@ const ArenaElems = 1 << 31
 // reserved, and a slot is committed when it is first taken: an arena is sized
 // to the host's whole budget, which a platform that commits a mapping at once
 // (Windows) cannot hold for every layer.
-func MapArena(pp, slots int, latent bool) (*Arena, error) {
+func mapArena(pp, slots int, latent bool) (*Arena, error) {
 	n := 4 * pp * slots
 	a := &Arena{pp: pp, slots: slots, com: offheap.NewCommitter()}
 	var err error
@@ -72,7 +71,8 @@ func MapArena(pp, slots int, latent bool) (*Arena, error) {
 }
 
 // Keys and Values are the arena's two spans, the same one where latent.
-func (a *Arena) Keys() []float32   { return a.k }
+func (a *Arena) Keys() []float32 { return a.k }
+
 func (a *Arena) Values() []float32 { return a.v }
 
 // Slots is how many pages the arena holds.
@@ -242,7 +242,7 @@ func (as *Arenas) For(li, pp int, latent bool, slots func() int) (*Arena, error)
 	if a := as.m[k]; a != nil {
 		return a, nil
 	}
-	a, err := MapArena(pp, slots(), latent)
+	a, err := mapArena(pp, slots(), latent)
 	if err != nil {
 		return nil, err
 	}

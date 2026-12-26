@@ -10,10 +10,10 @@ import (
 
 	"github.com/jitllm/jitllm/model"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestBlocksPageOnTheListedCard: the CPU is a device the caller lists or does
@@ -67,7 +67,7 @@ func blocksPageOnTheListedCard(t *testing.T, path, spec string) {
 	}
 	probe.Close()
 	var budget uint64
-	card := nn.DeviceName(spec)
+	card := gpu.DeviceName(spec)
 	const ntok = 8
 
 	// closers gives a card back as soon as an arm is done with it: a search
@@ -312,10 +312,10 @@ func blocksPageOnTheListedCard(t *testing.T, path, spec string) {
 		// names the block while it is on the CPU, and coming back forms
 		// nothing.
 		last := nl - 1
-		if mv, err := st.MoveBlocks(last, nl, nn.CPU); err != nil || len(mv.Moved) != 1 {
+		if mv, err := st.MoveBlocks(last, nl, device.CPU); err != nil || len(mv.Moved) != 1 {
 			t.Fatalf("block %d to the CPU: %v (%+v)", last, err, mv)
 		}
-		if off := offCard(st); len(off) != 1 || off[0] != strconv.Itoa(last)+"@"+nn.CPU {
+		if off := offCard(st); len(off) != 1 || off[0] != strconv.Itoa(last)+"@"+device.CPU {
 			t.Fatalf("with block %d moved to the CPU the check names %v", last, off)
 		}
 		if _, err := st.Forward(want[ntok-1]); err != nil {
@@ -392,7 +392,7 @@ func TestASecondModelPagesOnTheListedCard(t *testing.T) {
 }
 
 func secondModelPagesOnTheListedCard(t *testing.T, pa, pb, spec string) {
-	card := nn.DeviceName(spec)
+	card := gpu.DeviceName(spec)
 	const ntok = 6
 	// open places path's model on a tier of its own over the card, the CPU
 	// unlisted: budget 0 is none, reg the pool registry or nil.

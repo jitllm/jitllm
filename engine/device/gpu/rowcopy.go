@@ -2,10 +2,10 @@ package gpu
 
 import (
 	"github.com/jitllm/jitllm/composer"
+	"github.com/jitllm/jitllm/engine/device"
 
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/graph"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // servedRowCopy is a copy of rows of w floats, formed through the composer
@@ -19,8 +19,8 @@ func (g *devTier) servedRowCopy(w, rows int) (*servedPart, error) {
 		}
 		g.copyGraphs[w] = gr
 	}
-	return g.servedFor(servedKey{kind: nn.PartCopy, graph: gr, rows: rows}, func() (composedPart, error) {
-		return composedPart{kind: nn.PartCopy, graph: gr}, nil
+	return g.servedFor(servedKey{kind: device.PartCopy, graph: gr, rows: rows}, func() (composedPart, error) {
+		return composedPart{kind: device.PartCopy, graph: gr}, nil
 	})
 }
 
@@ -37,8 +37,8 @@ func (g *devTier) servedRowTakeOf(req backend.Buf, w, rows, out int) (*servedPar
 		}
 		g.takesGraphs[key] = gr
 	}
-	sv, err := g.servedFor(servedKey{kind: nn.PartCopy, graph: gr, rows: rows}, func() (composedPart, error) {
-		return composedPart{kind: nn.PartCopy, graph: gr, tables: map[composer.TableKey]backend.Buf{tableKey(composer.TableRequest): req}}, nil
+	sv, err := g.servedFor(servedKey{kind: device.PartCopy, graph: gr, rows: rows}, func() (composedPart, error) {
+		return composedPart{kind: device.PartCopy, graph: gr, tables: map[composer.TableKey]backend.Buf{tableKey(composer.TableRequest): req}}, nil
 	})
 	if err != nil {
 		return nil, err
@@ -66,8 +66,8 @@ func (g *devTier) servedRowTake(hb *blockScratch, w, rows int) (*servedPart, err
 		}
 		g.takeGraphs[w] = gr
 	}
-	sv, err := g.servedFor(servedKey{kind: nn.PartCopy, graph: gr, rows: rows}, func() (composedPart, error) {
-		return composedPart{kind: nn.PartCopy, graph: gr, tables: map[composer.TableKey]backend.Buf{tableKey(composer.TableRequest): hb.foldReq}}, nil
+	sv, err := g.servedFor(servedKey{kind: device.PartCopy, graph: gr, rows: rows}, func() (composedPart, error) {
+		return composedPart{kind: device.PartCopy, graph: gr, tables: map[composer.TableKey]backend.Buf{tableKey(composer.TableRequest): hb.foldReq}}, nil
 	})
 	if err != nil {
 		return nil, err

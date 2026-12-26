@@ -15,9 +15,9 @@ import (
 // The paths a device short of room takes rather than failing a step, each
 // forced by gpu.Faults.SetRoomFault and each held to a violation it must not
 // survive (RULE 10): a recurrent seat reset from host-written zeros, a
-// Batcher clamped to the batched scratch the device holds (nn.RowsWidther),
+// Batcher clamped to the batched scratch the device holds (RowsWidther),
 // and a step whose scratch does not fit run with the blocks moved to the CPU
-// (nn.RowsRoomer, BatcherStats.RoomToCPU). Every forced arm's tokens are the
+// (RowsRoomer, BatcherStats.RoomToCPU). Every forced arm's tokens are the
 // host's.
 
 // roomBatch is the hybrid fixture's batch on the host: the tokens each forced

@@ -1,8 +1,7 @@
-package nn
+package device
 
 import (
 	"fmt"
-
 	"github.com/jitllm/jitllm/graph"
 )
 

@@ -6,9 +6,9 @@ import (
 
 	"github.com/jitllm/jitllm/model"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestACardToCardMoveCarriesEverySession moves every block of an instance
@@ -142,7 +142,7 @@ func TestACardToCardMoveCarriesEverySession(t *testing.T) {
 				t.Fatalf("the move took no block to %s (declined %v)", b, mv.Declined)
 			}
 			for _, li := range mv.Moved {
-				if at, _ := in.DeviceOf(li); at != nn.DeviceName(b) {
+				if at, _ := in.DeviceOf(li); at != gpu.DeviceName(b) {
 					t.Fatalf("block %d is on %q after a move to %s", li, at, b)
 				}
 			}
@@ -179,7 +179,7 @@ func TestACardToCardMoveCarriesEverySession(t *testing.T) {
 			t.Errorf("%s: a move between %s and %s carried %d of %d session histories card to card and brought %d home over %d host bytes",
 				arm.name, a, b, mv.Carried, want, mv.Homed, mv.HostBytes)
 		}
-		if mv.Path == nn.CPU {
+		if mv.Path == device.CPU {
 			t.Errorf("%s: the histories travelled by %q", arm.name, mv.Path)
 		}
 	}

@@ -1,7 +1,7 @@
 package oracle
 
 // The mixture-of-experts router's selection, in plain Go: the reference
-// cpu.EmitMoERoute and nn.MoERouteJIT are gated against on every tier.
+// the generated router is gated against on every tier.
 //
 // It covers two routers, the second a superset of the first. The softmax top-k
 // router (llama, qwen3moe, qwen3next, olmoe, gpt-oss) is this one with no bias,

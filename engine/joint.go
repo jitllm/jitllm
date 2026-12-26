@@ -7,8 +7,8 @@ import (
 
 	"github.com/jitllm/jitllm/composer"
 	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/tok/jinja"
 )
 
@@ -47,7 +47,7 @@ func (s *Instance) JointScores(spans []model.Span, qs []JointQuestion, out []flo
 	}
 	// The slots are each n words; a form's rows past n read up to its own
 	// rows past the last slot's first word.
-	words := composer.RequestRows + nn.JointSlots*s.maxSeq
+	words := composer.RequestRows + JointSlots*s.maxSeq
 	if cap(s.req) < words {
 		s.req = make([]uint32, words)
 	}
@@ -65,32 +65,32 @@ func (s *Instance) JointScores(spans []model.Span, qs []JointQuestion, out []flo
 	o := 0
 	for i := range qs {
 		q := &qs[i]
-		if err := span(nn.JointQuestionSpans, i, q.Span); err != nil {
+		if err := span(JointQuestionSpans, i, q.Span); err != nil {
 			return err
 		}
 		if len(q.Options) == 0 {
 			return fmt.Errorf("model: question %d has no options", i)
 		}
-		slot(nn.JointQuestionTypes, i)[0] = uint32(q.Type)
-		slot(nn.JointQuestionOptions, i)[0], slot(nn.JointQuestionOptions+1, i)[0] = uint32(o), uint32(o+len(q.Options))
+		slot(JointQuestionTypes, i)[0] = uint32(q.Type)
+		slot(JointQuestionOptions, i)[0], slot(JointQuestionOptions+1, i)[0] = uint32(o), uint32(o+len(q.Options))
 		for _, sp := range q.Options {
-			if err := span(nn.JointOptionSpans, o, sp); err != nil {
+			if err := span(JointOptionSpans, o, sp); err != nil {
 				return err
 			}
-			slot(nn.JointOptionQuestion, o)[0] = uint32(i)
+			slot(JointOptionQuestion, o)[0] = uint32(i)
 			o++
 		}
 	}
 	// The rows past the questions and the options read the first's, so
 	// every row's spans hold rows.
 	for r := nq; r < n; r++ {
-		for _, k := range []int{nn.JointQuestionSpans, nn.JointQuestionSpans + 1, nn.JointQuestionTypes,
-			nn.JointQuestionOptions, nn.JointQuestionOptions + 1} {
+		for _, k := range []int{JointQuestionSpans, JointQuestionSpans + 1, JointQuestionTypes,
+			JointQuestionOptions, JointQuestionOptions + 1} {
 			slot(k, r)[0] = slot(k, 0)[0]
 		}
 	}
 	for r := no; r < n; r++ {
-		for _, k := range []int{nn.JointOptionSpans, nn.JointOptionSpans + 1, nn.JointOptionQuestion} {
+		for _, k := range []int{JointOptionSpans, JointOptionSpans + 1, JointOptionQuestion} {
 			slot(k, r)[0] = slot(k, 0)[0]
 		}
 	}
@@ -100,13 +100,13 @@ func (s *Instance) JointScores(spans []model.Span, qs []JointQuestion, out []flo
 		k := spans[i].N(s.c.NEmbd)
 		if len(spans[i].Embd) == 0 && len(spans[i].Tokens) == k {
 			for j, id := range spans[i].Tokens {
-				slot(nn.JointTokens, r+j)[0] = uint32(id)
+				slot(JointTokens, r+j)[0] = uint32(id)
 			}
 		}
 		r += k
 	}
 	for r := range n {
-		slot(nn.JointFields, r)[0], slot(nn.JointFields+1, r)[0] = 0, uint32(nq)
+		slot(JointFields, r)[0], slot(JointFields+1, r)[0] = 0, uint32(nq)
 	}
 	s.Reset()
 	s.setRequest(req)
@@ -164,8 +164,8 @@ func (d *Decider) decideJoint(state jinja.Value, qs []DecisionQuestion) ([]Decis
 		clear(d.vals)
 		for k, oi := range shown[i] {
 			d.keep[oi], d.params[2+oi] = 1, float32(oi)
-			for x := range nn.DecisionGroup {
-				d.vals[oi*nn.DecisionGroup+x] = logits[at+k]
+			for x := range graph.DecisionGroup {
+				d.vals[oi*graph.DecisionGroup+x] = logits[at+k]
 			}
 		}
 		at += n

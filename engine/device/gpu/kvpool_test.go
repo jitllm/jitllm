@@ -3,6 +3,7 @@ package gpu
 import (
 	"encoding/binary"
 	"errors"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"slices"
 	"testing"
@@ -10,11 +11,10 @@ import (
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/composer"
 	"github.com/jitllm/jitllm/graph"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestPoolKeysTellTheTypesApart holds a pool key to naming its block, its
-// history and its type apart (nn.HistoryTyped): every history type a card holds
+// history and its type apart (device.HistoryTyped): every history type a card holds
 // -- floats, q8 rows, each GGUF block type and bfloat16, at head rows up to
 // a wide latent's -- has a code of its own that reads back as the type, and
 // a key built of a block, a history and a code reads back as each.
@@ -36,8 +36,8 @@ func TestPoolKeysTellTheTypesApart(t *testing.T) {
 		if codePool(c) != p {
 			t.Fatalf("%+v's code %d reads back as %+v", p, c, codePool(c))
 		}
-		for _, li := range []int{0, 1, 47, 1<<nn.HistoryShift - 1} {
-			for _, h := range []int{0, 1, 3, 1<<(nn.HistoryTypeShift-nn.HistoryShift) - 1} {
+		for _, li := range []int{0, 1, 47, 1<<device.HistoryShift - 1} {
+			for _, h := range []int{0, 1, 3, 1<<(device.HistoryTypeShift-device.HistoryShift) - 1} {
 				key := histKey(typedKey(li, c), h)
 				if keyBlock(key) != li || keyHist(key) != h || keyType(key) != c {
 					t.Fatalf("block %d's history %d as %+v keys %#x, which reads back as block %d, history %d, type %d", li, h, p, key, keyBlock(key), keyHist(key), keyType(key))
@@ -481,7 +481,7 @@ func TestExpectKVGrowsEveryLayerOnceNearTheLimit(t *testing.T) {
 		kp.layers[layers-1].win = win
 		pb := kp.pageBytes(kp.layers[0])
 		pages := pos / p
-		winPages := windowHeld(kp.layers[layers-1], p, nn.MaxDevicePrefillChunk)
+		winPages := windowHeld(kp.layers[layers-1], p, MaxDevicePrefillChunk)
 		var grown uint64
 		for li, l := range kp.layers {
 			need := pages
@@ -551,7 +551,7 @@ func TestWindowHeldIsWhatAWindowedLayerHolds(t *testing.T) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for _, p := range []int{16, 64} {
-		for _, chunk := range []int{1, 24, nn.MaxDevicePrefillChunk} {
+		for _, chunk := range []int{1, 24, MaxDevicePrefillChunk} {
 			for _, chunked := range []bool{false, true} {
 				reached := false
 				for win := 1; win <= 2*p; win++ {
@@ -564,7 +564,7 @@ func TestWindowHeldIsWhatAWindowedLayerHolds(t *testing.T) {
 					l.win, l.chunked = win, chunked
 					s := seqID{1, 0}
 					peak := 0
-					for start := 0; start < win+nn.KVWindowSlack+4*chunk+2*p; start += chunk {
+					for start := 0; start < win+device.KVWindowSlack+4*chunk+2*p; start += chunk {
 						end := start + chunk
 						if err := d.allocPages(1, kp, l, s, (end+p-1)/p-len(l.owned[s])); err != nil {
 							t.Fatal(err)

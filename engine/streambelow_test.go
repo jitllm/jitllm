@@ -13,7 +13,7 @@ import (
 // budget 32 KB past what every block placed streamed takes, where the last
 // block does not fit resident: the devices cannot hold every block whole, so
 // the pages every token reads take the room first and every mixture block
-// pages its experts (pages by use rate, nn.PagePlanner), and all stay on the
+// pages its experts (pages by use rate, PagePlanner), and all stay on the
 // card, rather than the last going to the CPU (it did, 3 of 4 blocks on the
 // card, at margins of 16 to 64 KB). Placed one block at a time the card
 // falls 12.8 KB short of the last block's composed buffers at the

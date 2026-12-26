@@ -4,9 +4,10 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/backend"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/format/quant"
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/graph"
 )
 
 // TestAnUnknownHostTakesTheUnifiedDevicesOwnFigure: on darwin the host budget
@@ -33,7 +34,7 @@ func TestAnUnknownHostTakesTheUnifiedDevicesOwnFigure(t *testing.T) {
 // then gives blocks back from the end until the whole context's history fits,
 // as the model's placement does for its pages. It returns the tier and how
 // many blocks it holds.
-func fullCard(t *testing.T, p *nn.LayerPlan, capBytes int, cfg func(*Config)) (*GPU, *fakeDev, int) {
+func fullCard(t *testing.T, p *device.LayerPlan, capBytes int, cfg func(*Config)) (*GPU, *fakeDev, int) {
 	t.Helper()
 	d := &fakeDev{capBytes: capBytes}
 	g, err := New([]Slot{{Dev: d, Bytes: uint64(capBytes)}}, WithDeviceTune(TuneOff), WithConfig(cfg))
@@ -56,7 +57,7 @@ func fullCard(t *testing.T, p *nn.LayerPlan, capBytes int, cfg func(*Config)) (*
 
 // scratchAndBlock sizes the reservation, and one block with the whole
 // context's history, on an unbounded card.
-func scratchAndBlock(t *testing.T, p *nn.LayerPlan, cfg func(*Config)) (scratch, block uint64) {
+func scratchAndBlock(t *testing.T, p *device.LayerPlan, cfg func(*Config)) (scratch, block uint64) {
 	t.Helper()
 	g, err := New([]Slot{{Dev: &fakeDev{}, Bytes: 1 << 40}}, WithDeviceTune(TuneOff), WithConfig(cfg))
 	if err != nil {
@@ -89,7 +90,7 @@ func TestAPromptFindsItsScratchOnAFullCard(t *testing.T) {
 		g, _, n := fullCard(t, p, capBytes, func(c *Config) { c.NoScratchReserve = !reserve })
 		x := make([]float32, batchWidth*p.NEmbd)
 		cs := make([]float32, batchWidth*p.NRot)
-		ok := g.Layers(0, n, 0, batchWidth, x, nn.RopeTables{cs}, nil)
+		ok := g.Layers(0, n, 0, batchWidth, x, graph.RopeTables{cs}, nil)
 		return g.Stats(), n, ok
 	}
 	st, n, ok := run(true)
@@ -132,9 +133,9 @@ func TestAStepAtMaxRowsFitsAFullCard(t *testing.T) {
 		g, _, n := fullCard(t, p, capBytes, cfg)
 		// The head goes where the last block is, and on a full card it needs
 		// the room of the blocks after the seam: the model's placeHead.
-		h := &nn.Head{
-			Vectors: []nn.RoleVector{{Role: jlm.RoleOutputNorm, V: make([]float32, p.NEmbd)}},
-			W:       nn.Weight{T: quant.Q4_0, Data: make([]byte, vocab*(p.NEmbd/32)*18), Rows: vocab, K: p.NEmbd},
+		h := &device.Head{
+			Vectors: []jlm.RoleVector{{Role: jlm.RoleOutputNorm, V: make([]float32, p.NEmbd)}},
+			W:       jlm.Weight{T: quant.Q4_0, Data: make([]byte, vocab*(p.NEmbd/32)*18), Rows: vocab, K: p.NEmbd},
 			Logits:  make([]float32, vocab),
 		}
 		headGraphs(h, p, jlm.RoleOutput)
@@ -151,7 +152,7 @@ func TestAStepAtMaxRowsFitsAFullCard(t *testing.T) {
 		}
 		x := make([]float32, batchWidth*p.NEmbd)
 		cs := make([]float32, batchWidth*p.NRot)
-		ok := g.LayersRows(0, n, pos, pos, p.MaxSeq, x, nn.RopeTables{cs}, h)
+		ok := g.LayersRows(0, n, pos, pos, p.MaxSeq, x, graph.RopeTables{cs}, h)
 		return g.Stats(), n, ok
 	}
 	st, n, ok := run(true)
@@ -190,7 +191,7 @@ func TestTheScratchIsChargedAndReturned(t *testing.T) {
 	x := make([]float32, batchWidth*p.NEmbd)
 	cs := make([]float32, batchWidth*p.NRot)
 	widths := len(dt.bbs)
-	if !g.Layers(0, 3, 0, 64, x[:64*p.NEmbd], nn.RopeTables{cs[:64*p.NRot]}, nil) {
+	if !g.Layers(0, 3, 0, 64, x[:64*p.NEmbd], graph.RopeTables{cs[:64*p.NRot]}, nil) {
 		t.Fatalf("a 64-row chunk: %s", g.Err())
 	}
 	if dt.scratch == 0 || widths == 0 {

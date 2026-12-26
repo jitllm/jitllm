@@ -3,19 +3,19 @@ package gpu
 import (
 	"fmt"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/format/layout"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // headPage is the output projection where the caller's placement streams it
-// (nn.Head.Stream): its planes page through the card's slots as a streamed
+// (device.Head.Stream): its planes page through the card's slots as a streamed
 // block's weights do -- in for the call that reads them, a victim when a
 // page-in wants the room -- behind the one resident every reader of the head
 // holds (bs.head, a lane's shared head), which a page-in fills again.
 type headPage struct {
 	r    *resident
-	w    nn.Weight
+	w    jlm.Weight
 	f    *jlm.File
 	q    layout.Quant
 	foot uint64 // the planes' footprint: what a page-in finds room for
@@ -37,7 +37,7 @@ func (g *devTier) headPlaced(bs *blockScratch) bool {
 // streamHead makes the projection PrepHead placed in bs a page of planes
 // bytes: a slot holds it as it passes, so the widest slot is at least it.
 // Callers hold g.mu.
-func (g *devTier) streamHead(bs *blockScratch, h *nn.Head, q layout.Quant, planes uint64) {
+func (g *devTier) streamHead(bs *blockScratch, h *device.Head, q layout.Quant, planes uint64) {
 	g.headPg = &headPage{r: bs.head, w: h.W, f: h.File, q: q, foot: planes, in: true}
 	g.pageBytes += planes
 	g.widest = max(g.widest, planes)
@@ -171,7 +171,7 @@ func (g *devTier) headHold(cur, lo, hi int, wait bool) bool {
 			if wait {
 				g.fail(fmt.Sprintf("the output projection needs %d bytes and no streamed block "+
 					"can be paged out for it", hp.foot))
-				g.noteCause(nn.FailRoom)
+				g.noteCause(device.FailRoom)
 			}
 			return false
 		}
@@ -181,7 +181,7 @@ func (g *devTier) headHold(cur, lo, hi int, wait bool) bool {
 		if _, held := g.claim(hp.foot); !held && !hp.in {
 			g.fail(fmt.Sprintf("the output projection needs %d bytes and its pool %s has %d of %d used by its devices",
 				hp.foot, g.pool.Name(), g.pool.Used(), g.pool.Limit()))
-			g.noteCause(nn.FailRoom)
+			g.noteCause(device.FailRoom)
 			return false
 		}
 		if !hp.in && !g.pageInHead(hp) {

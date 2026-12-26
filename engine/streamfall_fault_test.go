@@ -9,7 +9,6 @@ import (
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestAPromptOfSeveralStreamsRunsWithoutTheBatchedScratch prefills a model
@@ -47,7 +46,7 @@ func TestAPromptOfSeveralStreamsRunsWithoutTheBatchedScratch(t *testing.T) {
 				t.Run(dev, func(t *testing.T) {
 					var f gpu.Faults
 					f.SetRoomFault("narrow")
-					got, st, _ := composedDecode(t, m, opts, dev, ids, toks, nn.ComposedBlock, false, false, gpu.WithFaults(&f),
+					got, st, _ := composedDecode(t, m, opts, dev, ids, toks, gpu.ComposedBlock, false, false, gpu.WithFaults(&f),
 						gpu.WithConfig(func(c *gpu.Config) { c.ComposedWidths, c.NoTail, c.NoExactPrompt = true, true, true }))
 					if st.PromptSplits == 0 {
 						t.Fatalf("the %d-row prompt ran whole: no fallback was taken (%s)", prompt, st.LastErr)

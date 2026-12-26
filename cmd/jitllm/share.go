@@ -12,8 +12,9 @@ import (
 	"time"
 
 	"github.com/jitllm/jitllm/engine"
+	"github.com/jitllm/jitllm/engine/device"
+	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/sched"
 )
 
@@ -86,7 +87,7 @@ func shareCmd(args []string) error {
 		return fmt.Errorf("share needs a device; -devices %q opened none", *dev)
 	}
 	defer closeDev()
-	card := nn.DeviceName(strings.SplitN(*dev, "=", 2)[0])
+	card := gpu.DeviceName(strings.SplitN(*dev, "=", 2)[0])
 	mo, io := loadOpts(nil, 0)
 	maxSeq := pr[1] + gr[1] + 1
 	var served []*shareModel
@@ -269,7 +270,7 @@ func shareRun(served []*shareModel, card string, tn *engine.Turns, trace []share
 		sm.pool.TakeTurns(nil)
 		var err error
 		sm.in.Place(func(in *engine.Instance) {
-			_, err = in.MoveBlocks(0, sm.m.Cfg.NLayer, nn.CPU)
+			_, err = in.MoveBlocks(0, sm.m.Cfg.NLayer, device.CPU)
 		})
 		if err != nil {
 			return res, err

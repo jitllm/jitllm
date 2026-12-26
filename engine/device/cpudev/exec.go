@@ -10,12 +10,13 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/sched"
 
 	"github.com/jitllm/jitllm/composer"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/cpu"
 	"github.com/jitllm/jitllm/format/jlm"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // RowsCap is the rows the CPU's parts of several rows are composed for: a
@@ -28,7 +29,7 @@ const RowsCap = 64
 // it measured slower on a prompt; twice it measured no faster, since no
 // chunk runs more rows than MaxHostPrefillChunk, and held more resident
 // bytes. So it does not follow the width.
-const BlockRows = nn.MaxHostPrefillChunk
+const BlockRows = MaxHostPrefillChunk
 
 // Exec is one instance's execution on the CPU device: the launches over its
 // workers, its composer, the forms of each of its blocks, the runner that
@@ -64,7 +65,7 @@ type Exec struct {
 	// splits is each block's routed experts composed apart (PrepSplit), nil
 	// for a block with none.
 	splits []*Block
-	steps  nn.Steps
+	steps  device.Steps
 	// fused is whether a fused run is open: a decode token's blocks one pool
 	// region from the first to where the caller ends the run (Unfuse) or a
 	// block's page has to be read. fuseOff runs a region an op (SetFusion),
@@ -108,7 +109,7 @@ func (r resources) DropRows() { r.b.DropRows() }
 // format, keeps the forms' own buffers), the runner reading the experts ex
 // pages in and the rotaries' planes, and its lanes over the same lease the
 // first time.
-func (e *Exec) Place(n int, ex Lease, planes [nn.MaxRopeTables][]float32, nExpert int, prof bool) {
+func (e *Exec) Place(n int, ex Lease, planes [graph.MaxRopeTables][]float32, nExpert int, prof bool) {
 	res := resources{ExpertPager: ex, b: e.b}
 	if e.lanes == nil {
 		st := e.setup
@@ -137,7 +138,7 @@ func (e *Exec) Place(n int, ex Lease, planes [nn.MaxRopeTables][]float32, nExper
 
 // Compose composes block li from p: the form of one row and the rows'
 // form, through the model's keyed cache, counted (Composed).
-func (e *Exec) Compose(li int, p nn.BlockSpec) {
+func (e *Exec) Compose(li int, p device.BlockSpec) {
 	cb, errs := e.formBlock(p)
 	e.keep(li, p, cb, errs)
 }
@@ -145,13 +146,13 @@ func (e *Exec) Compose(li int, p nn.BlockSpec) {
 // formBlock is block p's forms, of one row and of its rows, and the errors
 // that declined them. It changes nothing the execution holds, so blocks
 // form side by side (PrepLayers); keep records what it made.
-func (e *Exec) formBlock(p nn.BlockSpec) (*Block, [2]error) {
+func (e *Exec) formBlock(p device.BlockSpec) (*Block, [2]error) {
 	var errs [2]error
 	cb := &Block{Why: p.Why, Err: p.Err}
 	if !e.comp.Lowers() {
-		cb.Why = nn.DeclineISA
+		cb.Why = device.DeclineISA
 	}
-	if cb.Why != nn.DeclineServes {
+	if cb.Why != device.DeclineServes {
 		return cb, errs
 	}
 	cb.Graph, cb.SideOff, cb.Bidir, cb.Windowed, cb.Rec, cb.Cut = p.Source, p.SideOff, p.Bidir, p.Windowed, p.Rec, p.Cut
@@ -183,7 +184,7 @@ func (e *Exec) formBlock(p nn.BlockSpec) (*Block, [2]error) {
 
 // keep records block li's forms cb, made from p, and the errors that
 // declined them, counted (Composed).
-func (e *Exec) keep(li int, p nn.BlockSpec, cb *Block, errs [2]error) {
+func (e *Exec) keep(li int, p device.BlockSpec, cb *Block, errs [2]error) {
 	e.blocks[li] = cb
 	for _, err := range errs {
 		if err != nil {
@@ -201,7 +202,7 @@ func (e *Exec) keep(li int, p nn.BlockSpec, cb *Block, errs [2]error) {
 
 // rowsOf is the rows block p's form of several rows is composed for: the
 // chunk the execution carries, so a form is composed for the width it runs.
-func (e *Exec) rowsOf(p nn.BlockSpec) int {
+func (e *Exec) rowsOf(p device.BlockSpec) int {
 	r := e.ChunkRows()
 	if p.Rec && p.Bidir {
 		// A recurrent block attending both ways reads its neighbours across
@@ -214,14 +215,14 @@ func (e *Exec) rowsOf(p nn.BlockSpec) int {
 }
 
 // form is p's form for a step of rows.
-func (e *Exec) form(p nn.BlockSpec, rows int) (*Form, error) {
+func (e *Exec) form(p device.BlockSpec, rows int) (*Form, error) {
 	gr := *p.Graph
 	req := composer.Request{Formats: p.Formats, Strides: p.Strides,
 		Step: composer.Step{Page: p.Page, Keys: p.Keys, ActWindow: p.ActWindow, Seqs: p.Seqs},
 		History: composer.History{ValuesInKeys: p.ValuesInKeys,
 			Keys:   composer.Pool{Row: p.KVRow, Block: p.KVBlock, Half: p.KVBF16, BF16: p.KVBF16},
 			Values: composer.Pool{Row: p.KVRow, Block: p.KVBlock, Half: p.KVBF16, BF16: p.KVBF16}},
-		Rotaries: p.Rotaries, More: composer.MoreOfKept(p.Hists), Tables: nn.RowTableRoles(p.Tables)}
+		Rotaries: p.Rotaries, More: composer.MoreOfKept(p.Hists), Tables: device.RowTableRoles(p.Tables)}
 	for _, k := range p.Bound {
 		h := req.History
 		if k.Hist > 0 {
@@ -234,10 +235,10 @@ func (e *Exec) form(p nn.BlockSpec, rows int) (*Form, error) {
 }
 
 // PrepLayer composes block li from the statement plan carries
-// (nn.LayerPlan.Spec), as a card prepares a block it is offered, its rows'
+// (device.LayerPlan.Spec), as a card prepares a block it is offered, its rows'
 // table opened where its rows read one; false where the block is not
 // composed here.
-func (e *Exec) PrepLayer(li int, p *nn.LayerPlan, _ *nn.LayerWeights) bool {
+func (e *Exec) PrepLayer(li int, p *device.LayerPlan, _ *device.LayerWeights) bool {
 	defer e.comp.Place()()
 	s, ok := e.specOf(li, p)
 	if !ok {
@@ -245,17 +246,17 @@ func (e *Exec) PrepLayer(li int, p *nn.LayerPlan, _ *nn.LayerWeights) bool {
 	}
 	e.Compose(li, s)
 	cb := e.blocks[li]
-	return cb != nil && cb.Why == nn.DeclineServes
+	return cb != nil && cb.Why == device.DeclineServes
 }
 
 // PrepLayers prepares blocks lis as PrepLayer does each, block lis[i] from
 // plan ps[i], their forms composed side by side and recorded in block order
-// (nn.BlockSetPlacer).
-func (e *Exec) PrepLayers(lis []int, ps []*nn.LayerPlan) {
+// (engine.BlockSetPlacer).
+func (e *Exec) PrepLayers(lis []int, ps []*device.LayerPlan) {
 	defer e.comp.Place()()
 	// The target is probed once, before the forms read it side by side.
 	e.comp.Device()
-	specs := make([]nn.BlockSpec, len(lis))
+	specs := make([]device.BlockSpec, len(lis))
 	held := make([]bool, len(lis))
 	for i, li := range lis {
 		specs[i], held[i] = e.specOf(li, ps[i])
@@ -292,14 +293,14 @@ func sideBySide(n int, f func(int)) {
 // specOf is what block li is composed from by plan p, its rows' table
 // opened where its rows read one; false where the block is not composed
 // here.
-func (e *Exec) specOf(li int, p *nn.LayerPlan) (nn.BlockSpec, bool) {
+func (e *Exec) specOf(li int, p *device.LayerPlan) (device.BlockSpec, bool) {
 	if p.Spec == nil || !e.Holds(li) {
-		return nn.BlockSpec{}, false
+		return device.BlockSpec{}, false
 	}
 	s := *p.Spec
-	if s.Why == nn.DeclineServes {
-		for _, t := range s.Graph.TableRows(nn.RowTableRoles(s.Tables)) {
-			i := slices.IndexFunc(s.Tables, func(rt nn.RowTable) bool { return rt.Entry.Role == t.Role })
+	if s.Why == device.DeclineServes {
+		for _, t := range s.Graph.TableRows(device.RowTableRoles(s.Tables)) {
+			i := slices.IndexFunc(s.Tables, func(rt device.RowTable) bool { return rt.Entry.Role == t.Role })
 			if i < 0 {
 				continue
 			}
@@ -316,27 +317,27 @@ func (e *Exec) specOf(li int, p *nn.LayerPlan) (nn.BlockSpec, bool) {
 // nil before its first placement.
 func (e *Exec) Lanes() *Lanes { return e.lanes }
 
-// PrepErr is the first error the execution's composer met (nn.PrepReporter).
+// PrepErr is the first error the execution's composer met (engine.PrepReporter).
 func (e *Exec) PrepErr() error { return e.comp.Err() }
 
 // PagePool is the pool of history pages the model's closed sessions on the
-// device gave back (nn.HistoryStorage).
+// device gave back (engine.HistoryStorage).
 func (e *Exec) PagePool() *PagePool { return e.cpu.KVPool(e.setup.Model) }
 
 // ArenaFor is the model's arena for block li's pages of pp floats, made with
-// slots() slots on the first ask (nn.HistoryStorage).
+// slots() slots on the first ask (engine.HistoryStorage).
 func (e *Exec) ArenaFor(li, pp int, latent bool, slots func() int) (*Arena, error) {
 	return e.cpu.Arenas(e.setup.Model).For(li, pp, latent, slots)
 }
 
 // NextSequence numbers the model's histories on the device, from 1
-// (nn.HistoryStorage).
+// (engine.HistoryStorage).
 func (e *Exec) NextSequence() int64 { return e.cpu.NextSeq(e.setup.Model) }
 
 // BindSession binds a session's view of the execution's lanes, prev's in
-// place where it is one (nn.SessionBinder); false before the first
+// place where it is one (engine.SessionBinder); false before the first
 // placement.
-func (e *Exec) BindSession(prev nn.LayerRunner, h nn.HistoryOf, p nn.Prompt) (nn.LayerRunner, bool) {
+func (e *Exec) BindSession(prev device.LayerRunner, h HistoryOf, p Prompt) (device.LayerRunner, bool) {
 	if e.lanes == nil {
 		return nil, false
 	}
@@ -348,36 +349,36 @@ func (e *Exec) BindSession(prev nn.LayerRunner, h nn.HistoryOf, p nn.Prompt) (nn
 	return v, true
 }
 
-// NotePrep records err as the execution's preparation error (nn.PrepNoter).
+// NotePrep records err as the execution's preparation error (engine.PrepNoter).
 func (e *Exec) NotePrep(err error) { e.comp.Note(err) }
 
-// SetSpinning sets whether the execution's idle workers spin (nn.Spinner).
+// SetSpinning sets whether the execution's idle workers spin (engine.Spinner).
 func (e *Exec) SetSpinning(on bool) { e.workers.SetSpinning(on) }
 
 // SpinFor has the execution's idle workers spin for d before parking
-// (nn.Spinner).
+// (engine.Spinner).
 func (e *Exec) SpinFor(d time.Duration) { e.workers.SetSpinFor(d) }
 
-// Workers is the execution's worker count (nn.Threaded).
+// Workers is the execution's worker count (engine.Threaded).
 func (e *Exec) Workers() int { return e.workers.Workers() }
 
 // Holds says li is one of the placement's blocks.
 func (e *Exec) Holds(li int) bool { return li >= 0 && li < len(e.blocks) }
 
 // Keeps says the execution holds block li's composition from plan p, the
-// block's own graph whole or cut as p states (nn.CodeKeeper).
-func (e *Exec) Keeps(li int, p *nn.LayerPlan) bool {
+// block's own graph whole or cut as p states (engine.CodeKeeper).
+func (e *Exec) Keeps(li int, p *device.LayerPlan) bool {
 	if !e.Holds(li) || e.blocks[li] == nil || p.Spec == nil {
 		return false
 	}
 	cb := e.blocks[li]
-	return cb.Why == nn.DeclineServes && p.Spec.Why == nn.DeclineServes && cb.Graph == p.Spec.Source && cb.Cut == p.Spec.Cut
+	return cb.Why == device.DeclineServes && p.Spec.Why == device.DeclineServes && cb.Graph == p.Spec.Source && cb.Cut == p.Spec.Cut
 }
 
 // PrepSplit composes block li's routed experts apart from plan p, the
 // graph graph.SplitRouted makes: what runs here of a selection a card ran
 // the rest of (RunSplit). The block's own form is left as it is.
-func (e *Exec) PrepSplit(li int, p *nn.LayerPlan) bool {
+func (e *Exec) PrepSplit(li int, p *device.LayerPlan) bool {
 	defer e.comp.Place()()
 	s, ok := e.specOf(li, p)
 	if !ok {
@@ -389,7 +390,7 @@ func (e *Exec) PrepSplit(li int, p *nn.LayerPlan) bool {
 			e.comp.Note(err)
 		}
 	}
-	if cb.F == nil || cb.Why != nn.DeclineServes || !cb.F.Picks {
+	if cb.F == nil || cb.Why != device.DeclineServes || !cb.F.Picks {
 		return false
 	}
 	if len(e.splits) < len(e.blocks) {
@@ -409,7 +410,7 @@ func (e *Exec) RunSplit(li int, st *Step, b *Bindings, want, picks []uint32) err
 	}
 	cb := e.splits[li]
 	wt, why := b.Bind(cb.F, li, st.Tensors)
-	if why != nn.DeclineServes {
+	if why != device.DeclineServes {
 		return fmt.Errorf("cpudev: block %d's routed experts are not bound: %v", li, why)
 	}
 	r := Row{X: st.X, Stride: st.Stride, CS: st.CS, Pos: st.Pos, Weights: wt, Faults: st.Faults, Req: st.Req, Cut: st.Cut}
@@ -420,7 +421,7 @@ func (e *Exec) RunSplit(li int, st *Step, b *Bindings, want, picks []uint32) err
 }
 
 // ReleaseLayers lets the compositions of blocks [lo, hi) go. A whole
-// block's code stays when the block leaves the CPU (nn.CodeKeeper); what is
+// block's code stays when the block leaves the CPU (engine.CodeKeeper); what is
 // released here is a cut block's half, as its cut is cleared.
 func (e *Exec) ReleaseLayers(lo, hi int) {
 	for li := lo; li < hi; li++ {
@@ -451,11 +452,11 @@ type Setup struct {
 	// strided by, Streams the residual streams and ConvLens each block's
 	// convolution rows a sequence: what the execution's lanes run (Lanes).
 	// Trace is called with each block's residual once it ran, Route with
-	// each routed call's selection (nn.ExecutionSetup.Route).
+	// each routed call's selection (ExecutionSetup.Route).
 	Width, Seqs, Streams int
 	ConvLens             []int
 	Trace                func(li int)
-	Route                func(*nn.Routed)
+	Route                func(*Routed)
 	// LongCall is the work of a call that enters as a system call
 	// (Composer.SetLongCall): 0 the device's, negative none.
 	LongCall int64
@@ -486,15 +487,15 @@ func (e *Exec) leave() {
 	}
 }
 
-// Decoding records that the instance is decoding now (nn.DecodeSharer).
+// Decoding records that the instance is decoding now (engine.DecodeSharer).
 func (e *Exec) Decoding() { e.seat.Touch() }
 
 // OthersDecoding reports whether another instance on the CPU device is
-// decoding (nn.DecodeSharer).
+// decoding (engine.DecodeSharer).
 func (e *Exec) OthersDecoding() bool { return e.cpu != nil && e.cpu.OthersDecoding(e.seat) }
 
 // SetPageQuota sets the instance's page quota, of which the device it
-// attached holds held (nn.PageQuota); an execution with none has nothing to
+// attached holds held (engine.PageQuota); an execution with none has nothing to
 // set.
 func (e *Exec) SetPageQuota(bytes, held uint64) {
 	if e.quota != nil {
@@ -511,7 +512,7 @@ func (e *Exec) dropQuota() {
 }
 
 // ChunkRows is how many prompt rows the CPU takes in one chunk
-// (nn.ChunkLimiter): the pinned width, else BlockRows. A pin is the
+// (engine.ChunkLimiter): the pinned width, else BlockRows. A pin is the
 // caller's and is not held to the default (RULE 11e): the forms are
 // composed for the width it names.
 func (e *Exec) ChunkRows() int { return cmp.Or(e.chunk, BlockRows) }
@@ -520,11 +521,11 @@ func (e *Exec) ChunkRows() int { return cmp.Or(e.chunk, BlockRows) }
 // none: binary16, half the bytes, wherever it narrows in hardware, f32 where
 // the composer forms the narrowing from its narrow passes
 // (composer.NarrowsCPU).
-func (e *Exec) DefaultKV() nn.KVFmt {
+func (e *Exec) DefaultKV() device.KVFmt {
 	if composer.NarrowsCPU(Target(e.comp.ISA(), 1)) {
-		return nn.KVF32
+		return device.KVF32
 	}
-	return nn.KVF16
+	return device.KVF16
 }
 
 // ISA is the instruction set the CPU's forms are composed for.
@@ -535,9 +536,9 @@ func (e *Exec) RunsFromFrames() bool { return true }
 
 // Block is block li's composition, made at its placement, or why there is
 // none.
-func (e *Exec) Block(li int) (*Block, nn.Decline) {
+func (e *Exec) Block(li int) (*Block, device.Decline) {
 	if !e.Holds(li) || e.blocks[li] == nil {
-		return nil, nn.DeclineUnplaced
+		return nil, device.DeclineUnplaced
 	}
 	cb := e.blocks[li]
 	return cb, cb.Why
@@ -547,7 +548,7 @@ func (e *Exec) Block(li int) (*Block, nn.Decline) {
 func (e *Exec) Composed() []int { return e.composed }
 
 // Steps is what the device served the instance, part by part.
-func (e *Exec) Steps() *nn.Steps { return &e.steps }
+func (e *Exec) Steps() *device.Steps { return &e.steps }
 
 // Device is the execution's launches, nil before its first placement.
 func (e *Exec) Device() *Device { return e.dev }
@@ -556,29 +557,29 @@ func (e *Exec) Device() *Device { return e.dev }
 func (e *Exec) Composer() *Composer { return e.comp }
 
 // AccountOn is what the device served the instance and formed for it, by
-// its name (nn.Ledger).
-func (e *Exec) AccountOn(dev string) (nn.Account, bool) {
-	if dev != nn.CPU {
-		return nn.Account{}, false
+// its name (device.Ledger).
+func (e *Exec) AccountOn(dev string) (device.Account, bool) {
+	if dev != device.CPU {
+		return device.Account{}, false
 	}
-	return nn.Account{Steps: e.steps, Forms: e.Composed(), Asks: e.comp.forms.Asks(), Composing: e.comp.forms.Took(), Passes: e.comp.forms.PassTimes(), FormErr: e.comp.Err(),
+	return device.Account{Steps: e.steps, Forms: e.Composed(), Asks: e.comp.forms.Asks(), Composing: e.comp.forms.Took(), Passes: e.comp.forms.PassTimes(), FormErr: e.comp.Err(),
 		RowsDeclined: e.rowsDeclined()}, true
 }
 
 // rowsDeclined is every block of the device whose form of several rows was
 // refused.
-func (e *Exec) rowsDeclined() []nn.RowsDecline {
-	var ds []nn.RowsDecline
+func (e *Exec) rowsDeclined() []device.RowsDecline {
+	var ds []device.RowsDecline
 	for li, cb := range e.blocks {
 		if cb != nil && cb.F != nil && cb.Rows == nil {
-			ds = append(ds, nn.RowsDecline{Block: li, Why: cb.RowsWhy, Err: cb.RowsErr})
+			ds = append(ds, device.RowsDecline{Block: li, Why: cb.RowsWhy, Err: cb.RowsErr})
 		}
 	}
 	return ds
 }
 
 // BeginPrefill starts a prompt as a phase of the device's workers, on its
-// efficiency cores where e asks and it has them (nn.PrefillPhases). A fused
+// efficiency cores where e asks and it has them (engine.PrefillPhases). A fused
 // run still open closes first: it holds the turn the prompt's pool takes
 // turns on.
 func (e *Exec) BeginPrefill(onE bool) bool {
@@ -592,7 +593,7 @@ func (e *Exec) BeginPrefill(onE bool) bool {
 	return false
 }
 
-// EndPrefill ends the prompt's phase (nn.PrefillPhases), closing a fused
+// EndPrefill ends the prompt's phase (engine.PrefillPhases), closing a fused
 // run the prompt opened as BeginPrefill does.
 func (e *Exec) EndPrefill() {
 	e.Unfuse()
@@ -610,7 +611,7 @@ func (e *Exec) Pool() *cpu.Pool { return e.workers }
 
 // PoolOf is the worker pool of the CPU execution among ds, nil where none
 // runs blocks.
-func PoolOf(ds []nn.BlockPlacer) *cpu.Pool {
+func PoolOf(ds []device.BlockPlacer) *cpu.Pool {
 	for _, d := range ds {
 		if e, ok := d.(*Exec); ok {
 			return e.workers
@@ -640,11 +641,11 @@ func (e *Exec) Close() {
 	}
 }
 
-// Detach lets the instance's execution go (nn.Session): its close.
+// Detach lets the instance's execution go (device.Session): its close.
 func (e *Exec) Detach() { e.Close() }
 
 // HeldBytes is what the execution holds of a session's history
-// (nn.Session): none, the history being the session's own.
+// (device.Session): none, the history being the session's own.
 func (e *Exec) HeldBytes() uint64 { return 0 }
 
 // FormGraph composes p's graph through the model's keyed cache, its inputs
@@ -665,7 +666,7 @@ func (e *Exec) FormPart(p PartPlan) Part {
 	part := Part{Composed: true}
 	switch {
 	case !e.comp.Lowers():
-		part.Why = nn.DeclineISA
+		part.Why = device.DeclineISA
 	default:
 		f, err := e.FormGraph(p)
 		if err != nil {
@@ -688,7 +689,7 @@ type Step struct {
 	Stride int
 	// Cut is the call's cut row, which a block cut in two reads (Block.Cut).
 	Cut               []float32
-	CS                nn.RopeTables
+	CS                graph.RopeTables
 	Side              []float32
 	Pos               int
 	Tok               int32
@@ -707,22 +708,22 @@ type Step struct {
 // says why not: the block is not composed here, its history is not
 // resident, or it reads a weight the device cannot. The row's history is
 // committed once the row has run.
-func (e *Exec) Run(li int, st *Step, b *Bindings) (nn.Decline, error) {
+func (e *Exec) Run(li int, st *Step, b *Bindings) (device.Decline, error) {
 	cb, why := e.Block(li)
-	if why != nn.DeclineServes {
+	if why != device.DeclineServes {
 		return why, nil
 	}
 	// A block cut in two reads no history here: its half beside the
 	// history is another device's, and so is the history.
-	var hb nn.HistoryBinding
+	var hb HistoryBinding
 	if cb.Cut == 0 {
 		var err error
-		if hb, why, err = st.History.Prepare(li, st.Pos, st.Seqs); why != nn.DeclineServes || err != nil {
+		if hb, why, err = st.History.Prepare(li, st.Pos, st.Seqs); why != device.DeclineServes || err != nil {
 			return why, err
 		}
 	}
 	w, why := b.Bind(cb.F, li, st.Tensors)
-	if why != nn.DeclineServes {
+	if why != device.DeclineServes {
 		return why, nil
 	}
 	r := Row{X: st.X, Stride: st.Stride, CS: st.CS, Side: st.Side, Pages: hb.Pages,
@@ -730,12 +731,12 @@ func (e *Exec) Run(li int, st *Step, b *Bindings) (nn.Decline, error) {
 		Faults: st.Faults, Keys: hb.Keys, Values: hb.Values, RecState: st.RecState, RecConv: st.RecConv, Slot: st.Slot,
 		Hists: hb.Hists, Req: st.Req, Cut: st.Cut, Prompt: st.Prompt}
 	if err := e.rows.Row(li, cb, &r); err != nil {
-		return nn.DeclineServes, err
+		return device.DeclineServes, err
 	}
 	if cb.Cut == 0 {
 		st.History.Commit(li, st.Pos)
 	}
-	return nn.DeclineServes, nil
+	return device.DeclineServes, nil
 }
 
 // SetFusion turns fused runs on or off.

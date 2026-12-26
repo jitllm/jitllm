@@ -3,8 +3,7 @@ package engine
 import (
 	"errors"
 	"fmt"
-
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/engine/device"
 )
 
 // The instance half of speculative decoding (spec.go): one call that runs rows of
@@ -30,14 +29,14 @@ type rowsOut struct {
 	// session, whose length a ragged step would compile and record for.
 	prompt bool
 	// argmax asks a one-row step for its greedy token alone where the head
-	// is on a device (nn.Head.ArgmaxOnly, ForwardGreedy's path): token is
+	// is on a device (device.Head.ArgmaxOnly, ForwardGreedy's path): token is
 	// then that token, the logits are not read back, and -1 says they were.
 	// A greedy round that drafted nothing reads what plain decode reads --
 	// the vocabulary's logits are a megabyte a token across the bus.
 	//
 	// On a step of several rows that runs as rows on a device it asks the
 	// same of every wanted row: tokens holds each one's greedy token (the
-	// device's per-row argmax, nn.Head.Tokens) and the logits are not read
+	// device's per-row argmax, device.Head.Tokens) and the logits are not read
 	// back -- four megabytes a verification on a 248k vocabulary. tokens is
 	// nil where the logits came back instead.
 	argmax bool
@@ -51,14 +50,14 @@ type rowsOut struct {
 // hiddenOf points a head's hidden readback at the step's destination for the
 // duration of one call, until unhide. Callable on a nil rowsOut, which is
 // every call but a speculation step's.
-func (r *rowsOut) hiddenOf(h *nn.Head) {
+func (r *rowsOut) hiddenOf(h *device.Head) {
 	if r != nil && h != nil {
 		h.Hidden = r.hidden
 	}
 }
 
 // unhide puts back what hiddenOf pointed.
-func (r *rowsOut) unhide(h *nn.Head) {
+func (r *rowsOut) unhide(h *device.Head) {
 	if r != nil && h != nil {
 		h.Hidden = nil
 	}
@@ -70,7 +69,7 @@ func (r *rowsOut) unhide(h *nn.Head) {
 // the step wants are exactly those: anything else is projected on the host
 // after the loop (finishRows), and false says so. f records what it changed,
 // for f.undo.
-func (r *rowsOut) foldHead(h *nn.Head, base, n int, f *headFold) bool {
+func (r *rowsOut) foldHead(h *device.Head, base, n int, f *headFold) bool {
 	end := base + n
 	if r.noHead {
 		return false
@@ -92,7 +91,7 @@ func (r *rowsOut) foldHead(h *nn.Head, base, n int, f *headFold) bool {
 
 // headFold is what foldHead changed on a head.
 type headFold struct {
-	h    *nn.Head
+	h    *device.Head
 	keep []float32
 	rows bool
 }
@@ -199,7 +198,7 @@ func (s *Instance) rowsVerifiable() bool {
 }
 
 // stepRowsDevice is stepRows as one ragged step on the device. The rows are
-// ordered so the ones the step wants lead (nn.Head.LogitRows): every row of a
+// ordered so the ones the step wants lead (device.Head.LogitRows): every row of a
 // verification in position order, or the last row first for a step that
 // wants it alone -- a draft, whose block is attention and takes its rows in
 // any order. Any other tail -- a verification behind replayed rows, or a
@@ -248,7 +247,7 @@ func (s *Instance) stepRowsDevice(src rowSrc, out *rowsOut) error {
 	s.growRows(n)
 	for j, i := range order {
 		pos[j] = p0 + i
-		slot[j] = pos[j] // sequence 0's slots are its positions (nn.RowsDevice)
+		slot[j] = pos[j] // sequence 0's slots are its positions (RowsDevice)
 	}
 	// The rows in order's order, the wanted last one first where order
 	// moved it there, their per-layer inputs beside them.
@@ -285,7 +284,7 @@ func (s *Instance) stepRowsDevice(src rowSrc, out *rowsOut) error {
 	rd, _ := s.onRowsDevice()
 	// A step with no head (a replay's commit, a piece of the prediction
 	// block's catch-up) runs the blocks alone.
-	var h *nn.Head
+	var h *device.Head
 	if !out.noHead {
 		h = s.head
 		keep := h.Logits
@@ -297,7 +296,7 @@ func (s *Instance) stepRowsDevice(src rowSrc, out *rowsOut) error {
 	}
 	if !rd.LayersRows(s.lo, s.hi, pos, slot, s.maxSeq, s.bx[:n*c.NEmbd], s.batchTables(n), h) {
 		why := "no reason given"
-		if e, ok := s.ld.(nn.ErrReporter); ok {
+		if e, ok := s.ld.(ErrReporter); ok {
 			why = e.Err()
 		}
 		return errRowsRefused{n, why}
@@ -357,7 +356,7 @@ func (s *Instance) finishRows(headDone bool, lastBase, total int) error {
 	} else {
 		hidden = r.hidden[:cnt*c.NEmbd]
 	}
-	if why := s.headRows(s.bx[off*c.NEmbd:], r.logits, hidden, cnt, s.plane(nl)); why != nn.DeclineServes {
+	if why := s.headRows(s.bx[off*c.NEmbd:], r.logits, hidden, cnt, s.plane(nl)); why != device.DeclineServes {
 		return s.headDeclined(why)
 	}
 	return s.kvCheck()
@@ -405,7 +404,7 @@ func (s *Instance) stepRowsStreams(src rowSrc, out *rowsOut) error {
 	pos, slot, seq := s.rowsPos[:n], s.rowsPos[n:2*n], s.rowsPos[2*n:3*n]
 	for i := range n {
 		pos[i] = p0 + i
-		slot[i] = pos[i] // sequence 0's slots are its positions (nn.RowsDevice)
+		slot[i] = pos[i] // sequence 0's slots are its positions (RowsDevice)
 		seq[i] = 0
 	}
 	if err := s.fillRows(src, 0, n, s.bx[:n*c.ResidW()], nil, pos, s.plane(n)); err != nil {
@@ -457,7 +456,7 @@ func (s *Instance) stepRowsStreams(src rowSrc, out *rowsOut) error {
 // rowsHead projects n rows of a verification over a residual of several
 // planes into logits: on the device as a head-only ragged call, or on the
 // CPU, whose head's graph mixes them, where it refuses.
-func (s *Instance) rowsHead(rd nn.RowsDevice, pos, slot []int, n int, logits []float32, nlogit int) error {
+func (s *Instance) rowsHead(rd RowsDevice, pos, slot []int, n int, logits []float32, nlogit int) error {
 	c := s.m.Cfg
 	x := s.bx[:n*c.ResidW()]
 	h := s.head
@@ -474,7 +473,7 @@ func (s *Instance) rowsHead(rd nn.RowsDevice, pos, slot []int, n int, logits []f
 			return nil
 		}
 	}
-	if why := s.headRows(x, logits, nil, nlogit, s.plane(n)); why != nn.DeclineServes {
+	if why := s.headRows(x, logits, nil, nlogit, s.plane(n)); why != device.DeclineServes {
 		return s.headDeclined(why)
 	}
 	return nil
@@ -485,12 +484,12 @@ func (s *Instance) rowsHead(rd nn.RowsDevice, pos, slot []int, n int, logits []f
 // past p are never addressed again and the next rows overwrite them; the
 // page store's seal mark and the noted token ids fall with it. A recurrent
 // state has no position to rewind: the caller restores it (loadRec,
-// nn.RecRewinder) before or after, which is why this is not public.
+// RecRewinder) before or after, which is why this is not public.
 func (s *Instance) rewind(p int) {
 	if p > s.bpos[0] {
 		panic(fmt.Sprintf("model: rewind forward from %d to %d", s.bpos[0], p))
 	}
-	// A windowed layer keeps nn.KVWindowSlack positions behind its window and
+	// A windowed layer keeps device.KVWindowSlack positions behind its window and
 	// releases the rest: a rewind further back would read released pages.
 	for li := s.kv.lo; li < len(s.kv.layers); li++ {
 		if pg := &s.kv.layers[li]; pg.win > 0 {

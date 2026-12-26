@@ -4,7 +4,7 @@ import (
 	"fmt"
 
 	"github.com/jitllm/jitllm/composer"
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/engine/device"
 )
 
 // A token classifier's readout (jlm.Config.TokenLabels): the prompt's rows
@@ -71,7 +71,7 @@ func (s *Instance) TagReadout(rows []float32, n int, req []uint32, out []float32
 		if _, err := s.m.UncoveredAt(-3); err != nil {
 			return fmt.Errorf("model: the readout's graph: %w", err)
 		}
-		if r, ok := s.readout.(nn.PrepReporter); ok && r.PrepErr() != nil {
+		if r, ok := s.readout.(PrepReporter); ok && r.PrepErr() != nil {
 			return fmt.Errorf("model: the readout has no composed form on the CPU: %w", r.PrepErr())
 		}
 		return fmt.Errorf("model: the tag readout has no composed form on this instance: %v", s.prepErr())
@@ -81,7 +81,7 @@ func (s *Instance) TagReadout(rows []float32, n int, req []uint32, out []float32
 
 // SetDeviceLayers offers up to max of the tagger's blocks to d (-1 as many
 // as it holds, nil d brings them home). The readout stays on the CPU.
-func (t *Tagger) SetDeviceLayers(d nn.LayerDevice, max int) error {
+func (t *Tagger) SetDeviceLayers(d device.Layer, max int) error {
 	return t.st.SetDeviceLayers(d, max)
 }
 

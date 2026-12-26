@@ -10,7 +10,7 @@ import (
 
 // TestAKeepingStepIsRecordedAndReplayed holds a card to recording the steps
 // a speculation runs most. A verification's rows roll back on the card
-// (nn.RecRowKeeper) by each linear block's keep form storing the block's
+// (RecRowKeeper) by each linear block's keep form storing the block's
 // state and window after every row of the step to the session's keep slots,
 // a slot a row. Those slots belong to the session, so recordable refused a
 // keeping step outright and every one of them issued its launches again --

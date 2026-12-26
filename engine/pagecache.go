@@ -11,7 +11,6 @@ import (
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/sched"
 )
 
@@ -39,7 +38,7 @@ type PageCache struct {
 	stop, done chan struct{}
 	lastHalve  time.Time
 	// resv is update's scratch: the devices' reservers seen, each once.
-	resv []nn.HostReserver
+	resv []HostReserver
 	// askMu makes deviceHolds' walk one at a time; ask and segs are its
 	// scratch, the instances over a file and their segments' instances, so
 	// the residency hook allocates nothing per page.
@@ -204,9 +203,9 @@ func (s *Instance) segmentRuns(dst []*Instance) []*Instance {
 
 // holdsPage reports a device of this instance holding page p of f, its
 // model's container: every block of its range reading the page placed on a
-// device that took the host page back (nn.HostPageReleaser), and, for an
+// device that took the host page back (HostPageReleaser), and, for an
 // expert page, that device holding the block's routed bank
-// (nn.ExpertHolder). They are the two questions releasePlacedPage asks
+// (ExpertHolder). They are the two questions releasePlacedPage asks
 // before the host gives the page up, asked the other way round -- from a
 // page to its blocks (jlm.File.WeightsPage) rather than from a block to its
 // pages. Callers hold s.mu.
@@ -219,11 +218,11 @@ func (s *Instance) holdsPage(f *jlm.File, p int) bool {
 	if ld == nil {
 		return false
 	}
-	rel, ok := ld.(nn.HostPageReleaser)
+	rel, ok := ld.(HostPageReleaser)
 	if !ok {
 		return false
 	}
-	eh, _ := ld.(nn.ExpertHolder)
+	eh, _ := ld.(ExpertHolder)
 	if wp != p && eh == nil {
 		return false
 	}
@@ -335,7 +334,7 @@ func (c *PageCache) join(s *Instance) {
 // leave is s gone.
 // setReserver is s.sysRes set to r under the cache's lock: the tick reads
 // every joined instance's (update).
-func (c *PageCache) setReserver(s *Instance, r nn.HostReserver) {
+func (c *PageCache) setReserver(s *Instance, r HostReserver) {
 	c.mu.Lock()
 	s.sysRes = r
 	c.mu.Unlock()

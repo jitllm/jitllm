@@ -3,10 +3,10 @@ package engine
 import (
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/model"
 
 	"github.com/jitllm/jitllm/internal/testmodels"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestExpertSheetHandoverAllocatesNothing holds the path a device block's
@@ -45,7 +45,7 @@ func TestExpertSheetHandoverAllocatesNothing(t *testing.T) {
 	defer s.Close()
 	o := &offer{s: s, li: li}
 	o.layer()
-	var lw nn.LayerWeights
+	var lw device.LayerWeights
 	gather := func() { o.gather(&lw, fr) }
 	gather()
 	if n := testing.AllocsPerRun(50, gather); n != 0 {

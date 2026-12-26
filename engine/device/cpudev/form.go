@@ -7,10 +7,10 @@ import (
 	"unsafe"
 
 	"github.com/jitllm/jitllm/composer"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/cpu"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // Src is where a call word's value comes from.
@@ -60,7 +60,7 @@ const (
 	// its positions (Call.pos).
 	SrcRequest
 	SrcPos
-	// SrcPlanes is the block's rotary planes (nn.Rope.TabPlanes), which
+	// SrcPlanes is the block's rotary planes (graph.Rope.TabPlanes), which
 	// a kernel turning at positions of its own reads (Call.Planes).
 	SrcPlanes
 	// SrcTokens is the step's tokens, a word a row (Call.tok).
@@ -261,7 +261,7 @@ func (f *Form) Close() {
 
 // DeclineError is a form the CPU device refuses by a named reason.
 type DeclineError struct {
-	Why nn.Decline
+	Why device.Decline
 	Err error
 }
 
@@ -491,9 +491,9 @@ func BuildForm(h *cpu.Target, gr *graph.Graph, tables []jlm.Role, codes []compos
 				ar.i = f.weight(Weight{Vector: true, Role: o.Role})
 			case o.Kind == composer.OperandTable:
 				switch t := o.Table; {
-				case t == composer.TableAngles && o.Instance < nn.MaxRopeTables:
+				case t == composer.TableAngles && o.Instance < graph.MaxRopeTables:
 					ar.src, ar.inst = SrcRope, o.Instance
-				case t == composer.TablePlanes && o.Instance < nn.MaxRopeTables:
+				case t == composer.TablePlanes && o.Instance < graph.MaxRopeTables:
 					ar.src, ar.inst = SrcPlanes, o.Instance
 				case t == composer.TableRopeRows:
 					ar.src = SrcRopeRows

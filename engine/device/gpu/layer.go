@@ -14,10 +14,10 @@ import (
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/composer"
 	"github.com/jitllm/jitllm/composer/ir"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/format/layout"
 	"github.com/jitllm/jitllm/graph"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // A whole transformer block on the device.
@@ -35,7 +35,7 @@ type layer struct {
 	composed     [2]composedAt
 	composedNext int
 	// cut, where set, is the width of the block's crossing row: the layer
-	// is the first half of a block cut in two (nn.LayerPlan.Cut), writing
+	// is the first half of a block cut in two (device.LayerPlan.Cut), writing
 	// its rows to the scratch's cut, read back to the session's (SetCut).
 	cut int
 	// share, where not -1, is the input a split adds to the block's graph
@@ -47,14 +47,14 @@ type layer struct {
 	// at a time.
 	rowTabs []*rowTable
 	// graph is the block as ops from the model's front end
-	// (nn.LayerPlan.Graph): what serving it whole forms (served.go), and
+	// (device.LayerPlan.Graph): what serving it whole forms (served.go), and
 	// win and chunked the window its attention states.
 	graph   *graph.Graph
 	win     int
 	chunked bool
-	// vecs is every vector the block holds, by role (nn.LayerWeights.Vectors),
+	// vecs is every vector the block holds, by role (device.LayerWeights.Vectors),
 	// and mats every matrix of it the card holds, by role
-	// (nn.LayerWeights.Mats), each uploaded as the file stores it: a routed
+	// (device.LayerWeights.Mats), each uploaded as the file stores it: a routed
 	// bank (jlm.ExpertBank) is every expert's sheet, or a streamed block's
 	// compact bank. mats is the block's page in order (tensors).
 	vecs []roleBuf
@@ -92,7 +92,7 @@ type layer struct {
 	// (graph.Graph.ReadsRowWindows): a call carries one set of descriptors,
 	// so submit cuts a range where it changes while the session has windows.
 	rowWins bool
-	// noFFN is a block that is its mixer alone (nn.LayerPlan.NoFFN): the
+	// noFFN is a block that is its mixer alone (device.LayerPlan.NoFFN): the
 	// emit ends it at the first residual.
 	noFFN bool
 	// mla is a model of multi-head latent attention, set from the plan.
@@ -101,7 +101,7 @@ type layer struct {
 	// width of their own.
 	wide bool
 
-	// The KV cache is per sequence, not per block: nn.LayerDevice.Layers carries a
+	// The KV cache is per sequence, not per block: device.Layer.Layers carries a
 	// position and no state identity, so two model.instances sharing one pair would
 	// silently corrupt each other. See .notes/design/device-sessions.md.
 	//
@@ -117,11 +117,11 @@ type layer struct {
 	// its seat's slots (recpool.go); nil until a session needs it.
 	pool *recPool
 	// nonCausal says the block's rows attend over their call's key runs and
-	// keep no history (nn.LayerPlan.NonCausal): a call over it is one whole
+	// keep no history (device.LayerPlan.NonCausal): a call over it is one whole
 	// run, submitted in its geometry's scratch set (geoNonCausal).
 	nonCausal bool
 	// windowed says the block attends inside the windowed runs its call was
-	// handed (nn.LayerPlan.Windowed, SetKeyRuns). Per block: the scratch's
+	// handed (device.LayerPlan.Windowed, SetKeyRuns). Per block: the scratch's
 	// plan is its first block's, and Qwen2.5-VL's blocks alternate.
 	windowed bool
 	// picPool is the device's transient pair as the pool a composed
@@ -178,16 +178,16 @@ type streamBank struct {
 	sel []uint32
 	// w is the host side of this block. ensure re-points its spans at wherever
 	// the card's frames (fr) hold the block now, a different frame every
-	// token on a model that pages (see nn.LayerWeights.Ensure).
-	w      nn.LayerWeights
+	// token on a model that pages (see device.LayerWeights.Ensure).
+	w      device.LayerWeights
 	fr     *jlm.Frames
-	ensure func(*nn.LayerWeights, *jlm.Frames) error
+	ensure func(*device.LayerWeights, *jlm.Frames) error
 	// sel2 is ensure narrowed to the routed sheets. When it is non-nil the
-	// whole-bank read never happens; see nn.LayerWeights.EnsureExperts.
-	sel2 func(*nn.LayerWeights, []uint32, *jlm.Frames) error
+	// whole-bank read never happens; see device.LayerWeights.EnsureExperts.
+	sel2 func(*device.LayerWeights, []uint32, *jlm.Frames) error
 	// pre is sel2's read half, safe to call from another goroutine. When it is
 	// non-nil fill pipelines: group g uploads while group g+1 reads. See
-	// nn.LayerWeights.PrefetchExperts.
+	// device.LayerWeights.PrefetchExperts.
 	pre func([]uint32, *jlm.Frames) error
 	// reads is the card's readers a group other than the first is read on
 	// (streamReaders), nil without pre.
@@ -221,10 +221,10 @@ type streamBank struct {
 	// itself (fitSpace).
 	nExpert int
 	// spec hands the host's read service a guess and nil abandons the
-	// unstarted ones (nn.LayerWeights.SpeculateExperts).
+	// unstarted ones (device.LayerWeights.SpeculateExperts).
 	spec func(sel []uint32, fr *jlm.Frames)
 	li   int // the block, for the session's host side (hostFor)
-	// heat counts each expert's selections, halved every nn.ExpertUseHalf tokens;
+	// heat counts each expert's selections, halved every device.ExpertUseHalf tokens;
 	// hit marks which of this token's selection the cache holds.
 	heat []uint32
 	own  []uint32
@@ -255,7 +255,7 @@ type streamBank struct {
 	// seen marks the experts a step's misses counted (missed), at mark.
 	seen []uint32
 	mark uint32
-	// host says fr is the host's frames (nn.LayerPlan.HostFrames): the
+	// host says fr is the host's frames (device.LayerPlan.HostFrames): the
 	// block's expert pages are read into them and sent from them, held once
 	// for the card and the host, rather than staged in the card's own.
 	host bool
@@ -403,7 +403,7 @@ func (st *streamBank) fill(g *devTier, s backend.Session, l *layer, nExpert int)
 }
 
 // hostSide is a session's own side of a streamed block: its counts of the
-// block's experts (nn.LayerWeights.ExpertUses).
+// block's experts (device.LayerWeights.ExpertUses).
 type hostSide struct {
 	uses []uint32
 }
@@ -561,10 +561,10 @@ func (st *streamBank) admits(v int32, e uint32) bool {
 }
 
 // count adds this token's selection, which the card routed, to uses -- the
-// session's own counts of the block's experts (nn.LayerWeights.ExpertUses,
+// session's own counts of the block's experts (device.LayerWeights.ExpertUses,
 // engine.Hotness), one source for the model's measure of its experts and for
 // the expert cache -- or to the block's own counts when the session handed
-// none, halved every nn.ExpertUseHalf tokens. The cache keeps by st.heat.
+// none, halved every device.ExpertUseHalf tokens. The cache keeps by st.heat.
 func (st *streamBank) count(uses []uint32) {
 	if len(uses) == st.nExpert && st.nExpert > 0 {
 		st.heat = uses
@@ -574,7 +574,7 @@ func (st *streamBank) count(uses []uint32) {
 		}
 		st.heat = st.own
 		st.owned++
-		if st.owned%nn.ExpertUseHalf == 0 {
+		if st.owned%device.ExpertUseHalf == 0 {
 			for i := range st.heat {
 				st.heat[i] >>= 1
 			}
@@ -605,7 +605,7 @@ func (st *streamBank) forget() {
 // compactNeed is what a streamed block's banks spend on the card when it is
 // placed: its own bank of cslots sheets (an expert cache), or the device's
 // shared bank of slots sheets where none of that shape is held yet.
-func (g *devTier) compactNeed(bk [3]nn.Weight, slots, cslots int) uint64 {
+func (g *devTier) compactNeed(bk [3]jlm.Weight, slots, cslots int) uint64 {
 	var n uint64
 	for i, x := range bk {
 		q, ok := quantOf(x.T)
@@ -758,7 +758,7 @@ func (st *streamBank) put(g *devTier, s backend.Session, l *layer, nExpert int, 
 	}()
 	for m, pair := range [3]struct {
 		r *resident
-		w nn.Weight
+		w jlm.Weight
 	}{{l.bank(0), st.w.Mat(jlm.RoleExpGateBank)}, {l.bank(1), st.w.Mat(jlm.RoleExpUpBank)}, {l.bank(2), st.w.Mat(jlm.RoleExpDownBank)}} {
 		// Ungated experts (Nemotron 3) have no gate bank to send.
 		if m == 0 && pair.r == nil && pair.w.Packed == nil && pair.w.Data == nil {
@@ -1147,7 +1147,7 @@ func (l *layer) recOf(sid uint64) *recPair {
 // the room check, so a block is declined -- and the next device asked -- rather
 // than admitted into room its own cache does not have. Callers hold g.mu, after
 // initKVCap.
-func (g *devTier) permBytes(p *nn.LayerPlan, w *nn.LayerWeights) uint64 {
+func (g *devTier) permBytes(p *device.LayerPlan, w *device.LayerWeights) uint64 {
 	var n uint64
 	for _, v := range w.Vectors {
 		if !heldAsMatrix(p.Graph, w, v) {
@@ -1174,7 +1174,7 @@ func (g *devTier) permBytes(p *nn.LayerPlan, w *nn.LayerWeights) uint64 {
 }
 
 // recHist is one session's recurrent pair for a linear block.
-func recHist(p *nn.LayerPlan) uint64 {
+func recHist(p *device.LayerPlan) uint64 {
 	r := p.Recurrent
 	return 2 * uint64(r.StateLen*4+r.ConvState*4)
 }
@@ -1210,7 +1210,7 @@ func (g *devTier) reserved() uint64 {
 // grown) and a pool for the block if it has none. Callers hold g.mu. The state
 // is zeroed because a summary of garbage is a history the model never saw,
 // and every token after it is fluent and wrong (RULE 13).
-func (g *devTier) addSessionRec(sid uint64, l *layer, p *nn.LayerPlan) bool {
+func (g *devTier) addSessionRec(sid uint64, l *layer, p *device.LayerPlan) bool {
 	r := p.Recurrent
 	if !r.Keeps() {
 		return true // not a linear block; nothing to carry
@@ -1333,7 +1333,7 @@ func freeRec(l *layer) {
 
 // addSessionKV gives session sid its own attention history for a block
 // whose model-resident parts are already on the device. Callers hold g.mu.
-func (g *devTier) addSessionKV(sid uint64, l *layer, p *nn.LayerPlan) bool {
+func (g *devTier) addSessionKV(sid uint64, l *layer, p *device.LayerPlan) bool {
 	if p.NonCausal {
 		if kvp := g.transientKV(p); kvp != nil {
 			if l.kv == nil {
@@ -1435,13 +1435,13 @@ type blockScratch struct {
 	// model's or a prediction block's.
 	heads []headForm
 	// sampleGraph is the greedy token over the head's logits as ops from the
-	// front end (nn.Head.Sample): what serving the argmax forms; sampleWalk
-	// a top-k draw's token (nn.Head.SampleWalk), what serving SampleK forms;
+	// front end (device.Head.Sample): what serving the argmax forms; sampleWalk
+	// a top-k draw's token (device.Head.SampleWalk), what serving SampleK forms;
 	// pickGraph and pickHead the label pick over the logits and the head
-	// projecting the picked rows alone (nn.Head.PickGraph, PickHead).
+	// projecting the picked rows alone (device.Head.PickGraph, PickHead).
 	sampleGraph, sampleWalk, pickGraph, pickHead *graph.Graph
 	// wholeWalk is the whole row's walk a joint step's rows with no top-k
-	// draw by (nn.Head.Draws).
+	// draw by (device.Head.Draws).
 	wholeWalk *graph.Graph
 	// headShared says head, mvHead, hVecs and the logits are another
 	// scratch's -- lane0's, borrowed by a clone (shareHead) -- and are not
@@ -1461,7 +1461,7 @@ type blockScratch struct {
 	// on, one set for every form, since the blocks run one after another
 	// (partArena).
 	arena *partArena
-	p     nn.LayerPlan
+	p     device.LayerPlan
 	// rows is how many token positions this scratch runs at once: 1 for decode
 	// and the prefill chunk width for the batched arm. Every buffer is sized
 	// rows-wide.
@@ -1488,13 +1488,13 @@ type blockScratch struct {
 	ragRows         int
 	headIn, headReq backend.Buf
 	// The rows' sampler buffers (sample.go), made the first time a step on
-	// the set draws its rows (nn.Head.RowDraws), beside the logits they
+	// the set draws its rows (device.Head.RowDraws), beside the logits they
 	// read and freed with them: ragRows rows of a repeat window over
 	// ragVocab tokens, of penalty words and of walk words. rowWinLog and
 	// rowWinSeq are each row's window's log and change, as the lane's
 	// winLog and winSeq are the one row's.
 	rowWindow, rowPenalty, rowWalk backend.Buf
-	rowWinLog                      []*nn.WindowLog
+	rowWinLog                      []*device.WindowLog
 	rowWinSeq                      []uint64
 	// rowNone is ragRows words of ragVocab, the token a whole row's walk
 	// hands its row back with, and rowCalls the rows that walk runs.
@@ -1513,7 +1513,7 @@ type blockScratch struct {
 	x, h   backend.Buf
 	roff   backend.Buf // RoPE-q destination offsets, one per row
 	logits backend.Buf
-	// embedGraph is the input rows as ops (nn.Head.Embed); embW and posW the
+	// embedGraph is the input rows as ops (device.Head.Embed); embW and posW the
 	// tables they read, the token embedding (the head where it is the
 	// embedding) and a learned position table, resident for the model, and
 	// embErr why PrepHead could not hold them (errEmbedRoom for room). embTok and embPos are the
@@ -1532,7 +1532,7 @@ type blockScratch struct {
 	// for every stream and the per-layer inputs.
 	embOuts []backend.Buf
 	// embSW and embSV are the tensors the input rows bind past the token
-	// embedding and the position table (nn.Head.Streams), by role.
+	// embedding and the position table (device.Head.Streams), by role.
 	embSW map[jlm.Role]*resident
 	embSV map[jlm.Role]backend.Buf
 	// foldReq is the request of the composer's row take that moves a batched
@@ -1540,7 +1540,7 @@ type blockScratch struct {
 	// projection rides the chunk's own submission (layersOnce's folded head):
 	// composer.RequestRows words and the row (servedRowTake).
 	foldReq backend.Buf
-	// hVecs is every vector the head's graph binds, by role (nn.Head.Vectors),
+	// hVecs is every vector the head's graph binds, by role (device.Head.Vectors),
 	// and hVecBytes what they charged.
 	hVecs       []roleBuf
 	hVecBytes   uint64
@@ -1552,7 +1552,7 @@ type blockScratch struct {
 	// calls is a call's rows, one word: what a composed form of several
 	// rows reads as the rows it runs (composer.CallRows); headCalls the rows a
 	// call's head over rows projects; formCalls the rows of the call whose
-	// codes a call runs (nn.FormDevice).
+	// codes a call runs (engine.FormDevice).
 	calls, headCalls, formCalls backend.Buf
 	// pics is a non-causal scratch's rows' descriptors (composer.RowWords
 	// each) where the composer serves its blocks (runStep), and picsW
@@ -1565,17 +1565,17 @@ type blockScratch struct {
 	instNoRoom bool
 	// csAt is the model's rotary table i for i past the first (cs is the
 	// first), allocated for each table the plan carries (LayerPlan.RopeTabs).
-	csAt [nn.MaxRopeTables]backend.Buf
-	// ropeTab and ropeTabAt are the per-model folded planes (nn.Rope.TabPlanes)
+	csAt [graph.MaxRopeTables]backend.Buf
+	// ropeTab and ropeTabAt are the per-model folded planes (graph.Rope.TabPlanes)
 	// the composer's rotary tables read, the first's and each past it,
 	// uploaded once (initRopePlanes).
 	ropeTab   backend.Buf
-	ropeTabAt [nn.MaxRopeTables]backend.Buf
+	ropeTabAt [graph.MaxRopeTables]backend.Buf
 	// ropeRows is the call's rows as the composed rotary tables read them
 	// (ropeRowsWords): two words a row past the count. rowPos is their
 	// positions as a block reads them (rowPosWords).
 	ropeRows, rowPos backend.Buf
-	// pleIn is the rows' side inputs (nn.LayerPlan.SideW), staged per
+	// pleIn is the rows' side inputs (device.LayerPlan.SideW), staged per
 	// submission; each block reads its slice through its graph. nil where
 	// the blocks read none. sideViews are views of it from an element
 	// (sideView), and sideIns a block's inputs with one bound (blockIO).
@@ -1609,24 +1609,24 @@ type blockScratch struct {
 	// table's planes (gridtable.go).
 	gridGraph                    *graph.Graph
 	gridPos, gridReq, gridPlanes backend.Buf
-	// req is a call's request words (nn.RequestDevice), read where a block
+	// req is a call's request words (engine.RequestDevice), read where a block
 	// reads composer.TableRequest.
 	req     backend.Buf
-	rec     nn.RecurrentPlan
+	rec     device.RecurrentPlan
 	hx, hcs []float32
-	hcsAt   [nn.MaxRopeTables][]float32
+	hcsAt   [graph.MaxRopeTables][]float32
 	hraw    []byte
 	hout    []float32
 }
 
 // PrepLayer is prepLayerFor for the zero session: a caller that never attached.
-func (g *devTier) PrepLayer(li int, p *nn.LayerPlan, w *nn.LayerWeights) bool {
+func (g *devTier) PrepLayer(li int, p *device.LayerPlan, w *device.LayerWeights) bool {
 	return g.prepLayerFor(0, li, p, w)
 }
 
 // prepLayerFor uploads one block and compiles the kernels it needs, taking it only
 // if it fits.
-func (g *devTier) prepLayerFor(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeights) bool {
+func (g *devTier) prepLayerFor(sid uint64, li int, p *device.LayerPlan, w *device.LayerWeights) bool {
 	return g.prepLayer(sid, li, p, w, false)
 }
 
@@ -1635,7 +1635,7 @@ func (g *devTier) prepLayerFor(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerW
 // mode: GPU.PrepLayer offers every device with mayPage false first, so a second
 // card with room still gets the block and only when no device has room does
 // anybody swap.
-func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeights, mayPage bool) (placed bool) {
+func (g *devTier) prepLayer(sid uint64, li int, p *device.LayerPlan, w *device.LayerWeights, mayPage bool) (placed bool) {
 	// Last to run: what a refusal for room leaves behind is counted once the
 	// attempt's own releases have given back what it built.
 	noRoom := false
@@ -1700,7 +1700,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 				g.Declined++
 				g.fail(why)
 				if room {
-					g.noteCause(nn.FailRoom)
+					g.noteCause(device.FailRoom)
 				}
 				placed = false
 			}
@@ -1879,7 +1879,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 	}()
 	l.share, l.shareK, l.shareW = splitShareOf(p.Graph)
 	l.win, l.chunked = p.Graph.AttendWindow()
-	mkw := func(slot int, x nn.Weight) *resident {
+	mkw := func(slot int, x jlm.Weight) *resident {
 		q, ok := quantOf(x.T)
 		if !ok || x.Rows <= 0 || len(x.Data) == 0 {
 			return nil
@@ -1930,7 +1930,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 			}
 			ws[i].Rows = ws[i].Rows / bank * slots
 		}
-		price = append([]nn.Weight(nil), ws...)
+		price = append([]jlm.Weight(nil), ws...)
 		for i := range price {
 			if jlm.ExpertBank(l.mats[i].role) {
 				price[i].Data, price[i].Packed = nil, nil
@@ -2048,7 +2048,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 				li, need, g.used, g.limit, g.pool.Name(), g.pool.Used(), g.pool.Limit(), why))
 			// Recorded on the final pass only, like Declined.
 			if mayPage {
-				g.noteCause(nn.FailRoom)
+				g.noteCause(device.FailRoom)
 				if g.DeclineWhy == "" {
 					g.DeclineWhy = why
 				}
@@ -2063,7 +2063,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 			g.Declined++
 			g.fail(fmt.Sprintf("block %d needs %d bytes and nothing can be paged out (%d of %d used; pool %s: %d of %d)",
 				li, need, g.used, g.limit, g.pool.Name(), g.pool.Used(), g.pool.Limit()))
-			g.noteCause(nn.FailRoom)
+			g.noteCause(device.FailRoom)
 			if g.DeclineWhy == "" {
 				g.DeclineWhy = "nothing can be paged out"
 			}
@@ -2080,7 +2080,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 		g.Declined++
 		g.fail(fmt.Sprintf("block %d needs %d bytes and its pool %s has %d of %d used by its devices",
 			li, need, g.pool.Name(), g.pool.Used(), g.pool.Limit()))
-		g.noteCause(nn.FailRoom)
+		g.noteCause(device.FailRoom)
 		return false
 	}
 	defer g.unclaim(before)
@@ -2096,7 +2096,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 				"-placement N=DEV~ -- swaps it through the device instead)", li, need, free, total, g.limit, g.used))
 			if mayPage {
 				g.Declined++
-				g.noteCause(nn.FailRoom)
+				g.noteCause(device.FailRoom)
 			}
 			noRoom = mayPage
 			return false
@@ -2108,7 +2108,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 	// allocated once and survives into later uploads and page-ins.
 	//
 	// The bytes are fetched here, after the decision and before the first read:
-	// nn.LayerWeights.Ensure makes the contents valid (a paged mixture sets it),
+	// device.LayerWeights.Ensure makes the contents valid (a paged mixture sets it),
 	// and calling it earlier would read a bank for every block the budget then
 	// refuses.
 	if w.Ensure != nil {
@@ -2368,7 +2368,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 	}
 	// A block streaming its experts pages its base alone: its banks are the
 	// router's sheets, filled per call (dropWeights keeps them).
-	l.pg = &page{ws: append([]nn.Weight(nil), ws...), bytes: pb, round: pr, in: true,
+	l.pg = &page{ws: append([]jlm.Weight(nil), ws...), bytes: pb, round: pr, in: true,
 		// Kept so a page-in can ask again: ws points into a reused frame.
 		ensure: w.Ensure, fr: fr}
 	l.baseOnly(l.pg.ws)
@@ -2448,7 +2448,7 @@ func nanFill(n int) []byte {
 // writes only its live rows, so the padded tail must hold zeros already.
 // Nothing else writes bs.cs, so this deliberately un-poisons it under
 // WithPoisonScratch.
-func (g *devTier) initRopePlanes(bs *blockScratch, p *nn.LayerPlan, rows int) error {
+func (g *devTier) initRopePlanes(bs *blockScratch, p *device.LayerPlan, rows int) error {
 	if gridded(p) || p.NRot <= 0 || len(p.RopeTabs) == 0 || len(p.RopeTabs[0]) == 0 {
 		return nil
 	}
@@ -2463,7 +2463,7 @@ func (g *devTier) initRopePlanes(bs *blockScratch, p *nn.LayerPlan, rows int) er
 	if err := up(&bs.ropeTab, p.RopeTabs[0]); err != nil {
 		return err
 	}
-	for i := 1; i < min(len(p.RopeTabs), nn.MaxRopeTables); i++ {
+	for i := 1; i < min(len(p.RopeTabs), graph.MaxRopeTables); i++ {
 		if len(p.RopeTabs[i]) > 0 {
 			if err := up(&bs.ropeTabAt[i], p.RopeTabs[i]); err != nil {
 				return err
@@ -2484,7 +2484,7 @@ func (g *devTier) initRopePlanes(bs *blockScratch, p *nn.LayerPlan, rows int) er
 
 // initRopeRows holds the rows the composed rotary tables read (ropeRowsWords),
 // staged every call, and makes the device's marks arena (markArena).
-func (g *devTier) initRopeRows(bs *blockScratch, p *nn.LayerPlan, rows int) error {
+func (g *devTier) initRopeRows(bs *blockScratch, p *device.LayerPlan, rows int) error {
 	if gridded(p) || p.NRot <= 0 || bs.cs == nil {
 		return nil
 	}
@@ -2512,7 +2512,7 @@ func (g *devTier) initRowPos(bs *blockScratch, rows int) error {
 // computed from, the rows' counts, positions and tokens, the descriptors a
 // picture's rows or a paged history are read through, and the host's
 // staging. Every block's intermediate values are its composed part's own.
-func (g *devTier) initScratch(p *nn.LayerPlan, rows int) (out *blockScratch) {
+func (g *devTier) initScratch(p *device.LayerPlan, rows int) (out *blockScratch) {
 	// Everything the build allocates is the scratch's, charged (scratch.go).
 	defer g.scratchWin().close()
 	if rows < 1 {
@@ -2580,7 +2580,7 @@ func (g *devTier) initScratch(p *nn.LayerPlan, rows int) (out *blockScratch) {
 		bs.arows, _ = planeChunk(rows, p.NHead, bs.sstride, bs.qtile, bs.atile, g.planeBudget())
 	}
 	al(&bs.cs, rows*p.RopeW()*4)
-	for i := 1; i < min(len(p.RopeTabs), nn.MaxRopeTables); i++ {
+	for i := 1; i < min(len(p.RopeTabs), graph.MaxRopeTables); i++ {
 		al(&bs.csAt[i], rows*p.RopeW()*4)
 	}
 	if err == nil {
@@ -2656,7 +2656,7 @@ func (g *devTier) initScratch(p *nn.LayerPlan, rows int) (out *blockScratch) {
 	}
 	bs.hx = make([]float32, rows*p.ResidW())
 	bs.hcs = make([]float32, rows*p.RopeW())
-	for i := 1; i < min(len(p.RopeTabs), nn.MaxRopeTables); i++ {
+	for i := 1; i < min(len(p.RopeTabs), graph.MaxRopeTables); i++ {
 		bs.hcsAt[i] = make([]float32, rows*p.RopeW())
 	}
 	bs.hraw = make([]byte, rows*p.ResidW()*4)
@@ -2791,7 +2791,7 @@ func (g *devTier) HeadResident() bool {
 // headScratch gives a device holding no block of the home geometry set the
 // scratch the output projection runs in, the home set's, built from p, a
 // home set's plan (homePlan). A device that already has one keeps it.
-func (g *devTier) headScratch(p *nn.LayerPlan) bool {
+func (g *devTier) headScratch(p *device.LayerPlan) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.bs != nil {
@@ -2840,7 +2840,7 @@ func (g *devTier) dropHeadScratch(bs *blockScratch) {
 // composer serves: the model's, so every lane's and every geometry set's. A
 // later instance of the model, its graphs restated, offers them. Callers hold
 // g.mu.
-func (g *devTier) headGraphs(h *nn.Head) {
+func (g *devTier) headGraphs(h *device.Head) {
 	g.eachLane(func(l *lane) {
 		ds := []*blockScratch{l.bs}
 		for _, set := range l.geoSets {
@@ -2851,14 +2851,14 @@ func (g *devTier) headGraphs(h *nn.Head) {
 				d.holdHead(h)
 				d.sampleGraph, d.embedGraph = h.Sample, h.Embed
 				d.sampleWalk, d.pickGraph, d.pickHead = h.SampleWalk, h.PickGraph, h.PickHead
-				d.wholeWalk = h.Draws[nn.DrawRow]
+				d.wholeWalk = h.Draws[graph.DrawRow]
 			}
 		}
 	})
 }
 
 // PrepHead uploads the output norm and the vocabulary projection.
-func (g *devTier) PrepHead(h *nn.Head) bool {
+func (g *devTier) PrepHead(h *device.Head) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	defer g.placeGen.Add(1)
@@ -2885,7 +2885,7 @@ func (g *devTier) PrepHead(h *nn.Head) bool {
 	// its budget by a vocabulary a row, and a ragged step on a full card could
 	// not build them.
 	rowsNeed := func() uint64 {
-		if bb := g.reservedFor(nn.ComposedBlock); bb != nil && g.rowsHeld() {
+		if bb := g.reservedFor(ComposedBlock); bb != nil && g.rowsHeld() {
 			return g.rowsHeadNeed(bb, h.W.Rows)
 		}
 		return 0
@@ -3055,7 +3055,7 @@ func (g *devTier) PrepHead(h *nn.Head) bool {
 		g.fail("the input rows have no room beside the head and the blocks placed: " + g.LastErr)
 		return false
 	}
-	// The greedy token on the device (nn.Head.ArgmaxOnly): the word the
+	// The greedy token on the device (device.Head.ArgmaxOnly): the word the
 	// composed sample writes. Without it the head still runs and every
 	// caller gets its logits, so a failure is not one.
 	if g.argmaxOut == nil && h.Sample != nil {
@@ -3100,7 +3100,7 @@ func (g *devTier) PrepHead(h *nn.Head) bool {
 }
 
 // Layers is layersFor for the zero session: a caller that never attached.
-func (g *devTier) Layers(lo, hi, pos, n int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
+func (g *devTier) Layers(lo, hi, pos, n int, x []float32, cs graph.RopeTables, head *device.Head) bool {
 	return g.layersFor(0, lo, hi, pos, n, x, cs, head)
 }
 
@@ -3114,7 +3114,7 @@ func (g *devTier) Layers(lo, hi, pos, n int, x []float32, cs nn.RopeTables, head
 //
 // It runs in session sid's view of the device, holding a lane for the call
 // (devsess.go); a call reached from inside another keeps the lane it holds.
-func (g *devTier) layersFor(sid uint64, lo, hi, pos, n int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
+func (g *devTier) layersFor(sid uint64, lo, hi, pos, n int, x []float32, cs graph.RopeTables, head *device.Head) bool {
 	v := g.as(sid)
 	if v == nil {
 		return false
@@ -3129,7 +3129,7 @@ func (g *devTier) layersFor(sid uint64, lo, hi, pos, n int, x []float32, cs nn.R
 // for exactly one Layers call: a call that refuses before submitting leaves the
 // caller to fill x, and a surviving promise would be gathered into a later
 // token's x.
-func (g *devTier) layersCall(sid uint64, lo, hi, pos, n int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
+func (g *devTier) layersCall(sid uint64, lo, hi, pos, n int, x []float32, cs graph.RopeTables, head *device.Head) bool {
 	// Fault injection, present only in a `jitllmfault` build; see engine/device/gpu/fault.go.
 	// In a release build injectedFail is `return false` and inlines away.
 	if g.injectedFail() {
@@ -3255,7 +3255,7 @@ func (g *devTier) layersCall(sid uint64, lo, hi, pos, n int, x []float32, cs nn.
 		if ok {
 			w = ww
 		}
-		bbs, dbs, sub := g.bbs[w], g.bs, max(g.promptW, nn.MaxPrefillChunk)
+		bbs, dbs, sub := g.bbs[w], g.bs, max(g.promptW, MaxPrefillChunk)
 		if composed {
 			sub = g.pagedCall(lo, hi, g.promptW)
 		}
@@ -3303,7 +3303,7 @@ func (g *devTier) layersCall(sid uint64, lo, hi, pos, n int, x []float32, cs nn.
 			}
 			for off := 0; off < n; off += sub {
 				m := min(sub, n-off)
-				var h *nn.Head
+				var h *device.Head
 				if off+m == n {
 					h = head
 				}
@@ -3439,7 +3439,7 @@ func (g *devTier) layersCall(sid uint64, lo, hi, pos, n int, x []float32, cs nn.
 }
 
 // formOf is the rows of the call whose codes a prompt call of nrow rows in
-// a scratch of R runs (nn.FormDevice): the form the session stated, where
+// a scratch of R runs (engine.FormDevice): the form the session stated, where
 // it is wider than the call, else 0 for the call's own.
 func (g *devTier) formOf(R, nrow int, rag *ragStep) int {
 	if R < 2 || rag != nil || g.formRows <= nrow {
@@ -3541,19 +3541,19 @@ type graphKey struct {
 	scoreN int // the rounded position count the call's forms were asked at
 	rows   int // the batch width; 1 for decode
 	head   bool
-	// argmax says the head ends in the device argmax (nn.Head.ArgmaxOnly):
+	// argmax says the head ends in the device argmax (device.Head.ArgmaxOnly):
 	// one more launch, so a recording without it cannot serve a call with it.
 	argmax bool
-	// sampleK is the composed walk's k (nn.Head.SampleK), 0 for none: its
+	// sampleK is the composed walk's k (device.Head.SampleK), 0 for none: its
 	// launches follow the head, so a recording without them cannot serve a
 	// call with them, nor one of another k.
 	sampleK int
 	// rowDraw says a ragged step's per-row head ends in each row's draw
-	// (nn.Head.RowDraws) in place of its greedy token, rowForms which walks
+	// (device.Head.RowDraws) in place of its greedy token, rowForms which walks
 	// it runs (drawWalks, drawWholes).
 	rowDraw  bool
 	rowForms uint8
-	// pick says the head ends in the label pick (nn.Head.Pick).
+	// pick says the head ends in the label pick (device.Head.Pick).
 	pick bool
 	// rag is a LayersRows step's sequence count, 0 for any other call: ragged
 	// attention and a per-row head, which a recording names by address.
@@ -3571,7 +3571,7 @@ type graphKey struct {
 	// (pagedPrep): a form over passes launches by it.
 	keys int
 	// ragHead is how many of a ragged step's rows the head projects
-	// (nn.Head.LogitRows), and a step of the same rows wanting fewer logits
+	// (device.Head.LogitRows), and a step of the same rows wanting fewer logits
 	// differs only here.
 	ragHead int
 	// hnorm is which set of vectors the head reads (headVecsFor): a recording
@@ -3627,7 +3627,7 @@ func (g *devTier) canRecord() bool {
 // on both arms of the graph A/B so they do the same device work.
 const scoreGrain = 128
 
-func (g *devTier) layersOnce(sid uint64, bs *blockScratch, lo, hi, pos int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
+func (g *devTier) layersOnce(sid uint64, bs *blockScratch, lo, hi, pos int, x []float32, cs graph.RopeTables, head *device.Head) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	excl := g.waitTurn(sid, g.rag, lo, hi, bs)
@@ -3678,7 +3678,7 @@ func (g *devTier) waitTurn(sid uint64, rag *ragStep, lo, hi int, bss ...*blockSc
 // into it: its checks, its staging and its recording's key. A chained
 // submission's input is the segment before it, on the device.
 // Callers hold g.mu.
-func (g *devTier) prologue(a *submitArgs, sid uint64, bs *blockScratch, lo, hi, pos int, x []float32, cs nn.RopeTables, head *nn.Head, chained bool) bool {
+func (g *devTier) prologue(a *submitArgs, sid uint64, bs *blockScratch, lo, hi, pos int, x []float32, cs graph.RopeTables, head *device.Head, chained bool) bool {
 	// An empty range is legal only with a head: the projection under a partial
 	// seam. Every refusal records why, since the instance's answer to false is a
 	// silent restart on the host.
@@ -3699,7 +3699,7 @@ func (g *devTier) prologue(a *submitArgs, sid uint64, bs *blockScratch, lo, hi, 
 	// step's head is the decode scratch's; the batched one has none.
 	rag := g.rag
 	hb := bs
-	// A chunk projecting every row (nn.Head.RowLogits) runs the ragged step's
+	// A chunk projecting every row (device.Head.RowLogits) runs the ragged step's
 	// per-row head, which reads the resident head through the decode scratch.
 	if rag != nil || bs.rows > 1 && head != nil && head.RowLogits {
 		hb = g.bs
@@ -3711,7 +3711,7 @@ func (g *devTier) prologue(a *submitArgs, sid uint64, bs *blockScratch, lo, hi, 
 	// the decode scratch on the card, its norm, quantize and projection run
 	// there, and only the logits are read back -- no second session, no readback of
 	// the chunk.
-	// A chunk whose head wants every row's logits (nn.Head.RowLogits: a
+	// A chunk whose head wants every row's logits (device.Head.RowLogits: a
 	// speculative verification) runs the ragged step's per-row head over the
 	// chunk instead of folding its last row; prepRowsHead built it.
 	allRows := bs.rows > 1 && head != nil && rag == nil && head.RowLogits
@@ -3815,7 +3815,7 @@ func (g *devTier) prologue(a *submitArgs, sid uint64, bs *blockScratch, lo, hi, 
 	// itself: a block reading them (a mixture routed by them) still does.
 	var toks []byte
 	if pe != nil {
-		// The composer's gather (nn.ComposedEmbed) at the call's rows; a call
+		// The composer's gather (ComposedEmbed) at the call's rows; a call
 		// it cannot write them for (a ragged step's rows, each its own
 		// sequence's) takes them made real by the same form.
 		if len(pe.ids) == nrow && nrow <= R && rag == nil && g.bs.embedServed() && g.embedBufs(g.bs) &&
@@ -3975,7 +3975,7 @@ func (g *devTier) prologue(a *submitArgs, sid uint64, bs *blockScratch, lo, hi, 
 	// the first has: short, its blocks would rotate by whatever the buffer
 	// last held -- a table of other positions -- and stay fluent. A call of
 	// the head alone rotates nothing.
-	for i := 1; i < nn.MaxRopeTables && hi > lo; i++ {
+	for i := 1; i < graph.MaxRopeTables && hi > lo; i++ {
 		if bs.csAt[i] != nil && len(cs[i]) < len(cs[0]) {
 			return refuse("rotary table %d has %d floats against the first one's %d", i, len(cs[i]), len(cs[0]))
 		}
@@ -3994,8 +3994,8 @@ func (g *devTier) prologue(a *submitArgs, sid uint64, bs *blockScratch, lo, hi, 
 	}
 	// Each further table gets the identical treatment, and its own staging
 	// buffer: sharing hcs would have the second copy overwrite the first.
-	var hcsAt [nn.MaxRopeTables][]float32
-	for i := 1; i < nn.MaxRopeTables; i++ {
+	var hcsAt [graph.MaxRopeTables][]float32
+	for i := 1; i < graph.MaxRopeTables; i++ {
 		hcsAt[i] = cs[i]
 		if R > 1 && cs[i] != nil && bs.hcsAt[i] != nil {
 			hcsAt[i] = bs.hcsAt[i][:R*p.RopeW()]
@@ -4025,7 +4025,7 @@ func (g *devTier) prologue(a *submitArgs, sid uint64, bs *blockScratch, lo, hi, 
 			top = max(top, v+1)
 		}
 	}
-	// The call's tables the composer serves (nn.ComposedTable) at its rows,
+	// The call's tables the composer serves (ComposedTable) at its rows,
 	// which write each table where the tier's own table would. A call of
 	// the head alone turns nothing and is not asked for them, nor is a
 	// non-causal segment's that turns by its picture's grid (servedGridTable).
@@ -4040,7 +4040,7 @@ func (g *devTier) prologue(a *submitArgs, sid uint64, bs *blockScratch, lo, hi, 
 	}
 	if gridSrv {
 		if _, err := g.servedGridTable(bs, R); err != nil {
-			g.Steps.Decline(nn.PartTable, partNotFormed)
+			g.Steps.Decline(device.PartTable, partNotFormed)
 			return refuse("the composed grid table: %v", err)
 		}
 	}
@@ -4071,7 +4071,7 @@ func (g *devTier) prologue(a *submitArgs, sid uint64, bs *blockScratch, lo, hi, 
 	// decode step's or a prompt's one row, a chunk's folded last row, a
 	// ragged step's wanted rows or every row of a chunk. A prompt's call,
 	// its folded head too, asks only where the prompt is asked
-	// (nn.ComposedPrompt).
+	// (ComposedPrompt).
 	composedHead := head != nil
 	if composedHead {
 		// The tier holds every head its instances placed (headGraphs).
@@ -4084,7 +4084,7 @@ func (g *devTier) prologue(a *submitArgs, sid uint64, bs *blockScratch, lo, hi, 
 	}
 	argmax := head != nil && head.ArgmaxOnly && g.argmaxOut != nil && R == 1 &&
 		rag == nil && !g.prompt && !fold && bs.sampleGraph != nil && head.Sample == bs.sampleGraph
-	// A top-k draw's token (nn.Head.SampleK), the composer's walk written
+	// A top-k draw's token (device.Head.SampleK), the composer's walk written
 	// where the argmax's is, where the front end states it.
 	sampleK := 0
 	walk := head != nil && !g.prompt && g.argmaxOut != nil && bs.sampleWalk != nil && head.SampleWalk == bs.sampleWalk
@@ -4106,7 +4106,7 @@ func (g *devTier) prologue(a *submitArgs, sid uint64, bs *blockScratch, lo, hi, 
 	pickSrv := pickAsked && !pickHeadSrv && hb.pickGraph != nil && head.PickGraph == hb.pickGraph
 	pick := pickWant && g.prepPick(head, pickHeadSrv || pickSrv)
 	pickHeadSrv, pickSrv = pickHeadSrv && pick, pickSrv && pick
-	// The token the composer selects (nn.ComposedSample): a one-row step's
+	// The token the composer selects (ComposedSample): a one-row step's
 	// greedy token, written where the tier's argmax writes it, the sampler's
 	// candidates, or the label pick.
 	sampleSrv := false
@@ -4161,7 +4161,7 @@ func (g *devTier) prologue(a *submitArgs, sid uint64, bs *blockScratch, lo, hi, 
 	if allRows {
 		ragHead = head.WantedRows(nrow)
 	}
-	// Each wanted row's draw (nn.Head.RowDraws), the composer's walk at the
+	// Each wanted row's draw (device.Head.RowDraws), the composer's walk at the
 	// step's rows, where the logits hold every wanted row.
 	rowDraw, rowForms := false, uint8(0)
 	if rag != nil && ragHead > 0 && sampleSrv && head.RowDraws != nil && ragHead <= bs.ragRows {
@@ -4320,10 +4320,10 @@ func (g *devTier) runSubs(sid uint64, excl bool, x []float32) bool {
 	if err != nil {
 		clear(g.subs)
 		g.fail(err.Error())
-		if nn.IsBuildError(err) {
-			g.noteCause(nn.FailBuild)
+		if IsBuildError(err) {
+			g.noteCause(device.FailBuild)
 		} else {
-			g.noteCause(nn.FailFault)
+			g.noteCause(device.FailFault)
 		}
 		return false
 	}
@@ -4370,12 +4370,12 @@ type submitArgs struct {
 	// persist says the submission composes its decode blocks (persist.go).
 	persist      bool
 	bs, hb       *blockScratch
-	head         *nn.Head
+	head         *device.Head
 	lo, hi, pos  int
 	x, hx, hcs   []float32
-	hcsAt        [nn.MaxRopeTables][]float32
+	hcsAt        [graph.MaxRopeTables][]float32
 	pn           []byte
-	p            *nn.LayerPlan
+	p            *device.LayerPlan
 	rag          *ragStep
 	pe           *embPend
 	key          graphKey
@@ -4552,8 +4552,8 @@ func (g *devTier) layersSession(s backend.Session) {
 				// The block the composer serves whole: its graph from the model's
 				// front end, formed as one unit and launched on the block's own
 				// weights and history -- a decode step's, or a prompt's at its
-				// rows (nn.ComposedPrompt): a chunk, or a one-row call of the prompt
-				// (nn.PromptDevice), never counted as a step.
+				// rows (ComposedPrompt): a chunk, or a one-row call of the prompt
+				// (engine.PromptDevice), never counted as a step.
 				// A ragged step's rows are a decode step of several sessions,
 				// each row at its own position and history (its descriptor):
 				// its blocks are asked as decode's, at the step's rows, and a
@@ -4562,9 +4562,9 @@ func (g *devTier) layersSession(s backend.Session) {
 				// A non-causal call is a picture's rows, one run: its blocks are
 				// asked whole, at the call's rows.
 				if l.nonCausal {
-					kind = nn.PartTower
+					kind = device.PartTower
 				}
-				if berr := g.blockServes(l, li, p, bs, kind == nn.PartPrompt); berr != nil {
+				if berr := g.blockServes(l, li, p, bs, kind == device.PartPrompt); berr != nil {
 					if err == nil {
 						err = fmt.Errorf("tier: the composer does not serve block %d at %d rows: %w", li, R, berr)
 					}
@@ -4945,7 +4945,7 @@ func (g *devTier) layersSession(s backend.Session) {
 			if a.gbs.posW != nil {
 				w(a.gbs.embPos, at)
 			}
-			if pe.kind == nn.PartEmbedRows {
+			if pe.kind == device.PartEmbedRows {
 				g.EmbedLaunches++
 			}
 		} else if !a.chained {
@@ -5097,7 +5097,7 @@ func (g *devTier) layersSession(s backend.Session) {
 	tr := time.Now()
 	defer func() { g.TSubRead += time.Since(tr) }()
 	// The head's input, before the reads below consume the session's
-	// attention: the normed rows a prediction block reads (nn.Head.Hidden).
+	// attention: the normed rows a prediction block reads (device.Head.Hidden).
 	if head != nil && head.Hidden != nil && err == nil {
 		src, rows := bs.h, 1
 		switch {
@@ -5226,7 +5226,7 @@ type stagingBytes struct {
 	one              [4]byte
 	calls, headCalls [4]byte  // a call's rows (blockScratch.calls, headCalls)
 	form             [4]byte  // the rows of the call whose codes a call runs (formCalls)
-	penalty          [12]byte // the sampler's penalties (nn.Head.SamplePenalty)
+	penalty          [12]byte // the sampler's penalties (device.Head.SamplePenalty)
 }
 
 func u32one(v uint32) []byte {
@@ -5305,7 +5305,7 @@ func (g *devTier) ReleaseLayers(lo, hi int) {
 // their code kept where keep is set (releaseBlock). home, when set, is
 // given every page a block released here names for the prefix cache, read
 // back as the card gives it up (homeNamed).
-func (g *devTier) leaveLayers(sid uint64, lo, hi int, keep bool, home nn.Homer) []int {
+func (g *devTier) leaveLayers(sid uint64, lo, hi int, keep bool, home Homer) []int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.dropGraph()
@@ -5854,9 +5854,9 @@ func (g *devTier) migrateHistory(sid uint64, li, h int, e []float32, pos int, to
 }
 
 // PrewarmLayer packs a whole block off the main loop. See GPU.Prewarm.
-func (g *devTier) PrewarmLayer(li int, p *nn.LayerPlan, w *nn.LayerWeights) bool {
+func (g *devTier) PrewarmLayer(li int, p *device.LayerPlan, w *device.LayerWeights) bool {
 	// A lazy weight is not prewarmable: this must be safe beside a running
-	// Layers, and nn.LayerWeights.Ensure reads the file into the pager's frames.
+	// Layers, and device.LayerWeights.Ensure reads the file into the pager's frames.
 	// Packing without it would pack whatever the frame holds. The upload calls
 	// Ensure itself, so only the prewarm is lost.
 	if w.Ensure != nil {
@@ -5885,15 +5885,15 @@ type roleRes struct {
 // heldMat says the card holds w, a matrix of a block whose graph is gr, in
 // the block's page: one with bytes the graph binds (every one, for a block
 // with no graph).
-func heldMat(gr *graph.Graph, m nn.RoleWeight) bool {
+func heldMat(gr *graph.Graph, m jlm.RoleWeight) bool {
 	return (len(m.W.Data) != 0 || m.W.Packed != nil) && bindsRole(gr, m.Role)
 }
 
 // takeMats makes l.mats the matrices of w the card holds of the block
 // (heldMat), and is their weights in that order.
-func (l *layer) takeMats(w *nn.LayerWeights) []nn.Weight {
+func (l *layer) takeMats(w *device.LayerWeights) []jlm.Weight {
 	l.mats = l.mats[:0]
-	var ws []nn.Weight
+	var ws []jlm.Weight
 	for _, m := range w.Mats {
 		if heldMat(l.graph, m) {
 			l.mats = append(l.mats, roleRes{role: m.Role})
@@ -5905,8 +5905,8 @@ func (l *layer) takeMats(w *nn.LayerWeights) []nn.Weight {
 
 // pageList is the weights of l.mats' roles in w, as a page-in reads them
 // again: the order tensors() frees and prepLayer uploaded.
-func (l *layer) pageList(w *nn.LayerWeights) []nn.Weight {
-	ws := make([]nn.Weight, len(l.mats))
+func (l *layer) pageList(w *device.LayerWeights) []jlm.Weight {
+	ws := make([]jlm.Weight, len(l.mats))
 	for i, e := range l.mats {
 		ws[i] = w.Mat(e.role)
 	}
@@ -5915,13 +5915,13 @@ func (l *layer) pageList(w *nn.LayerWeights) []nn.Weight {
 
 // baseOnly clears the routed banks from ws, block l's weights in l.mats'
 // order, where l streams its experts: a page-in uploads its base alone.
-func (l *layer) baseOnly(ws []nn.Weight) {
+func (l *layer) baseOnly(ws []jlm.Weight) {
 	if l.stream == nil {
 		return
 	}
 	for i := range ws {
 		if jlm.ExpertBank(l.mats[i].role) {
-			ws[i] = nn.Weight{}
+			ws[i] = jlm.Weight{}
 		}
 	}
 }
@@ -5949,8 +5949,8 @@ func (l *layer) bank(j int) *resident {
 
 // bankWeights is ws, the weights of l.mats in order, at the routed banks:
 // each at its role's place among them (banks), zero for one it lacks.
-func (l *layer) bankWeights(ws []nn.Weight) [3]nn.Weight {
-	var bk [3]nn.Weight
+func (l *layer) bankWeights(ws []jlm.Weight) [3]jlm.Weight {
+	var bk [3]jlm.Weight
 	for i, x := range ws {
 		if r := l.mats[i].role; jlm.ExpertBank(r) {
 			bk[r-jlm.RoleExpGateBank] = x
@@ -6029,7 +6029,7 @@ const maxKeyTile = 64
 // causal width, which unpadded lands in the next row's scores -- and rounded
 // to four floats, since AttnAccMMA70 reads a row's probabilities 16 bytes at a
 // time and every batched kernel takes this one stride.
-func scoreStride(p *nn.LayerPlan, rows int) int {
+func scoreStride(p *device.LayerPlan, rows int) int {
 	if rows > 1 {
 		return (p.MaxSeq + maxKeyTile + 3) &^ 3
 	}
@@ -6037,7 +6037,7 @@ func scoreStride(p *nn.LayerPlan, rows int) int {
 }
 
 // batchWidth is how many token positions one batched submission carries.
-const batchWidth = nn.MaxDevicePrefillChunk
+const batchWidth = MaxDevicePrefillChunk
 
 // prepBatch builds the batched scratch and the composer's prompt forms at
 // its width, on the first prompt that asks for one rather than at PrepLayer
@@ -6099,7 +6099,7 @@ func (g *devTier) prepBatch(width int) bool {
 		return true
 	}
 	// The composer's prompt forms at this width and their instances
-	// (nn.ComposedPrompt).
+	// (ComposedPrompt).
 	g.promptForms(bb)
 	if g.ahead == nil {
 		bb.walked = g.layerGen + 1
@@ -6171,7 +6171,7 @@ func (g *devTier) cutsRuns(li, end int) bool {
 // for. Every kernel build, every allocation and every bound goes through it. It
 // also caps the score scratch (rows*NHead*sstride*4 twice), which at a long
 // context is larger than the KV cache.
-func (g *devTier) capped(p *nn.LayerPlan) nn.LayerPlan {
+func (g *devTier) capped(p *device.LayerPlan) device.LayerPlan {
 	q := *p
 	// A vision plan's MaxSeq is the largest grid its tower takes, which a
 	// dynamic-resolution tower puts far past any picture (65536 patches on
@@ -6246,7 +6246,7 @@ func (g *devTier) ensureKVCap(sid uint64, pos int) bool {
 // hVecs/logits buffers do not depend on the KV capacity or the block shape, but
 // freeScratch frees them and a fresh scratch forgets the resident head, leaving
 // the model believing the head is placed.
-func (g *devTier) rebuildScratch(plan *nn.LayerPlan) bool {
+func (g *devTier) rebuildScratch(plan *device.LayerPlan) bool {
 	prev := g.bs
 	// Same shape at the same bound is nothing a rebuild would change.
 	if prev != nil && sameShape(prev.p, g.capped(plan)) && prev.p.MaxSeq == g.kvCap {
@@ -6277,7 +6277,7 @@ func (g *devTier) rebuildScratch(plan *nn.LayerPlan) bool {
 // blocks' run descriptors and the windowed rows' descriptors. Every block's
 // intermediate values, its FFN and its experts' among them, are its composed
 // part's own, so a plan's FFN, mixture and expert widths widen nothing.
-func planUnion(a *nn.LayerPlan, b *nn.LayerPlan) bool {
+func planUnion(a *device.LayerPlan, b *device.LayerPlan) bool {
 	grew := false
 	if b.Recurrent.Keeps() && !a.Recurrent.Keeps() {
 		a.Recurrent, grew = b.Recurrent, true
@@ -6305,7 +6305,7 @@ func planUnion(a *nn.LayerPlan, b *nn.LayerPlan) bool {
 // every causal block it or none (windowFor: a session inside the window needs
 // none), and the tier holds one model's blocks (owner.go); so two different
 // windows on one tier are a model whose config changed under its placement.
-func (g *devTier) planConflict(p *nn.LayerPlan) string {
+func (g *devTier) planConflict(p *device.LayerPlan) string {
 	bs := g.bs
 	if bs == nil || p.NonCausal {
 		return ""
@@ -6325,7 +6325,7 @@ func (g *devTier) planConflict(p *nn.LayerPlan) string {
 }
 
 // kvCacheBytes is one session's K and V cache for one block at capacity c.
-func (g *devTier) kvCacheBytes(p *nn.LayerPlan, c int) (cache, vcache int) {
+func (g *devTier) kvCacheBytes(p *device.LayerPlan, c int) (cache, vcache int) {
 	cache = max(c+1, minKVPage) * p.KVRow() * 4
 	// MLA has no V buffer: one row per position, the value its prefix.
 	if p.MLA() {
@@ -6359,7 +6359,7 @@ func (g *devTier) restride(src, dst backend.Buf, rows, cols, srcStride, dstStrid
 
 // initKVCap sets the starting capacity the first time this device sees a plan:
 // one page, or the whole context when that is smaller.
-func (g *devTier) initKVCap(p *nn.LayerPlan) {
+func (g *devTier) initKVCap(p *device.LayerPlan) {
 	if g.kvCap != 0 || p.NonCausal {
 		// A tower carries no growing history, so it must not be what sets the
 		// ceiling the text model grows toward.
@@ -6376,7 +6376,7 @@ func (g *devTier) initKVCap(p *nn.LayerPlan) {
 // out of the residual into the staging set (headIn), headed and sampled there
 // as the submission heads its first, and their tokens, logits and normed rows
 // read into the call's at k.
-func (g *devTier) headChunk(s backend.Session, lc *launcher, bs, hb *blockScratch, hVecs []roleBuf, head *nn.Head, k, n, nembd int, sampleSrv bool) error {
+func (g *devTier) headChunk(s backend.Session, lc *launcher, bs, hb *blockScratch, hVecs []roleBuf, head *device.Head, k, n, nembd int, sampleSrv bool) error {
 	if bs.headIn == nil || bs.headReq == nil {
 		return fmt.Errorf("rows: %d wanted rows past the %d the logits hold, with no staging built", k+n, bs.ragRows)
 	}
@@ -6430,8 +6430,8 @@ func (g *devTier) headChunk(s backend.Session, lc *launcher, bs, hb *blockScratc
 
 // readHeadChunk reads a head chunk's n rows into the call's at k: their
 // tokens, their logits where the call asks for every row's, and their normed
-// rows (nn.Head.Hidden) where hidden says the chunk wrote them.
-func (g *devTier) readHeadChunk(s backend.Session, bs *blockScratch, head *nn.Head, k, n, nembd int, hidden bool) error {
+// rows (device.Head.Hidden) where hidden says the chunk wrote them.
+func (g *devTier) readHeadChunk(s backend.Session, bs *blockScratch, head *device.Head, k, n, nembd int, hidden bool) error {
 	tb := slices.Grow(g.subBytes.tok[:0], 4*n)[:4*n]
 	g.subBytes.tok = tb
 	if err := s.Read(bs.ragTok, tb); err != nil {
@@ -6515,7 +6515,7 @@ func bindsRole(g *graph.Graph, r jlm.Role) bool {
 
 // gridded says plan p's rows turn by their picture's grid (servedGridTable)
 // rather than by their positions.
-func gridded(p *nn.LayerPlan) bool { return p.NonCausal && len(p.GridPlanes) > 0 }
+func gridded(p *device.LayerPlan) bool { return p.NonCausal && len(p.GridPlanes) > 0 }
 
 // cutScratch makes bs's cut hold n bytes, a cut block's rows at a call
 // (layer.cut): allocated at the first such call and grown at a wider one.

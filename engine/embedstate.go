@@ -3,9 +3,9 @@ package engine
 import (
 	"fmt"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // A decoder embedding model -- qwen3-embedding, EmbeddingGemma -- is the
@@ -37,7 +37,7 @@ type embedMode struct {
 	req []uint32
 	// rowWins is each row's window where the run states them (a windowed
 	// tower's, StatedBlock.Window); nil where the blocks read none.
-	rowWins []nn.KeyRun
+	rowWins []device.KeyRun
 	// rows keeps every row of the last block's, unnormed, in out (a tower's
 	// run: its head reads them), in place of a pooled readout.
 	rows bool
@@ -110,7 +110,7 @@ func (e *embedMode) collect(s *Instance, base, n int) error {
 		if _, err := s.m.UncoveredAt(-3); err != nil {
 			return fmt.Errorf("model: the readout's graph: %w", err)
 		}
-		if r, ok := s.readout.(nn.PrepReporter); ok && r.PrepErr() != nil {
+		if r, ok := s.readout.(PrepReporter); ok && r.PrepErr() != nil {
 			return fmt.Errorf("model: the readout has no composed form on the CPU: %w", r.PrepErr())
 		}
 		return fmt.Errorf("model: the embedding readout has no composed form on this instance: %v", s.prepErr())

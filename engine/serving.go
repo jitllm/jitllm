@@ -1,9 +1,5 @@
 package engine
 
-import (
-	"github.com/jitllm/jitllm/nn"
-)
-
 // Serving split: while one session decodes, another session's prefill runs on
 // the E-cores instead of the P-cores the decoder is on.
 //
@@ -15,13 +11,13 @@ import (
 // the E-cores' own pool and lock, its threads at the E-core class (sched.
 // LowerToE) so the OS keeps them there. A prefill with no other session
 // decoding is not split: it keeps the P and E cores, exactly as before, and so
-// does a session alone. See nn.JIT.BeginPrefillE.
+// does a session alone. See cpu.Pool.BeginPrefillE.
 
 // touch records that s is decoding now on each device its routes place
-// blocks on that several instances share (nn.DecodeSharer).
+// blocks on that several instances share (DecodeSharer).
 func (s *Instance) touch() {
 	for _, p := range s.places {
-		if d, ok := p.(nn.DecodeSharer); ok {
+		if d, ok := p.(DecodeSharer); ok {
 			d.Decoding()
 		}
 	}
@@ -31,7 +27,7 @@ func (s *Instance) touch() {
 // device s places blocks on.
 func (s *Instance) othersDecoding() bool {
 	for _, p := range s.places {
-		if d, ok := p.(nn.DecodeSharer); ok && d.OthersDecoding() {
+		if d, ok := p.(DecodeSharer); ok && d.OthersDecoding() {
 			return true
 		}
 	}
@@ -62,7 +58,7 @@ func (p *prefillPlace) at() {
 	p.end()
 	p.onE, p.started = false, true
 	for _, d := range p.s.devices() {
-		if ph, ok := d.(nn.PrefillPhases); ok && ph.BeginPrefill(e) {
+		if ph, ok := d.(PrefillPhases); ok && ph.BeginPrefill(e) {
 			p.onE = true
 		}
 	}
@@ -77,7 +73,7 @@ func (p *prefillPlace) end() {
 		return
 	}
 	for _, d := range p.s.devices() {
-		if ph, ok := d.(nn.PrefillPhases); ok {
+		if ph, ok := d.(PrefillPhases); ok {
 			ph.EndPrefill()
 		}
 	}

@@ -6,12 +6,12 @@ import (
 	"fmt"
 
 	"github.com/jitllm/jitllm/composer"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/graph"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // A non-causal block -- a vision tower's -- served whole by the composer:
-// its graph (nn.LayerPlan.Graph) formed at the call's rows and launched in
+// its graph (device.LayerPlan.Graph) formed at the call's rows and launched in
 // place of the tier's kernels for it, as a prompt chunk's block is. Its
 // rows are one run attending both ways, each row's descriptor naming the
 // call's rows; its keys and values go to the device's one transient pair
@@ -28,7 +28,7 @@ import (
 // own (composer's history.start/end); and the composer forms it at the
 // scratch's rows. The pair and the windows are each call's
 // (errStepCond).
-func (g *devTier) runServes(l *layer, li int, p *nn.LayerPlan, bs *blockScratch) error {
+func (g *devTier) runServes(l *layer, li int, p *device.LayerPlan, bs *blockScratch) error {
 	switch {
 	case bs.pics == nil || bs.calls == nil:
 		return errors.New("the scratch holds no picture rows' descriptors")
@@ -90,7 +90,7 @@ func rotates(gr *graph.Graph) bool {
 
 // runStep is non-causal block li's served part at a call of R rows and
 // the scratch's instance it launches in (servedStep).
-func (g *devTier) runStep(bs *blockScratch, l *layer, li int, p *nn.LayerPlan, R int) (sv *servedPart, inst *partInst, cp *servedPart, err error) {
+func (g *devTier) runStep(bs *blockScratch, l *layer, li int, p *device.LayerPlan, R int) (sv *servedPart, inst *partInst, cp *servedPart, err error) {
 	cpl := g.capped(p)
 	// The pair holds MaxSeq+1 positions of the block's row, at least a
 	// composed page's (kvCacheBytes): the pool's one page.
@@ -112,7 +112,7 @@ func (g *devTier) runStep(bs *blockScratch, l *layer, li int, p *nn.LayerPlan, R
 
 // picRow is the descriptor of row r of a call over rows [pos, pos+n) of a
 // picture attending positions [lo, hi): its key and value written at its
-// position. A row-chunked block's first phase (nn.RowChunker) reads only
+// position. A row-chunked block's first phase (engine.RowChunker) reads only
 // what its rows wrote -- its output is the caller's scratch -- and its
 // second reads every key the first phases wrote. causal ends each row's keys
 // at itself, the violation a non-causal block's gate must not survive.
@@ -147,7 +147,7 @@ func (bs *blockScratch) picDesc(pos, n, phase, keys int, causal bool) []byte {
 // picWinDesc is picDesc with each row attending its window
 // (graph.Attrs.RowWindows): its own run where the windows are a row each,
 // else the run holding it; the picture where no run holds it.
-func (bs *blockScratch) picWinDesc(pos, n, phase, keys int, runs []nn.KeyRun, perRow, causal bool) []byte {
+func (bs *blockScratch) picWinDesc(pos, n, phase, keys int, runs []device.KeyRun, perRow, causal bool) []byte {
 	b, w := bs.picStageW, 4*composer.RowWords
 	end := pos + n
 	if phase == 2 {

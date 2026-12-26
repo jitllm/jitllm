@@ -5,9 +5,8 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/model"
-
-	"github.com/jitllm/jitllm/nn"
 )
 
 // Session is one conversation's history: what moves with it from instance
@@ -19,7 +18,7 @@ type Session struct {
 	// holds, nil between phases.
 	model    *model.Model
 	limit    int
-	kvFormat nn.KVFmt
+	kvFormat device.KVFmt
 	span     [2]int
 	lease    *Lease
 	// sched is the scheduler that leases the session; on the instance whose
@@ -83,7 +82,7 @@ type Session struct {
 	// has none, set with ld (setLD). tier is the device ld was attached
 	// from, and held is where each block's history is while the session is
 	// not the one its instance runs (use, heldBlock).
-	ld nn.LayerDevice
+	ld device.Layer
 	// routes is the devices the session's blocks run on (route): its card
 	// view and its calls on the CPU device (lanes, bound by the instance it
 	// leases, bindLanes).
@@ -92,20 +91,20 @@ type Session struct {
 	// readout or of an embedding's (embedPrefill).
 	req      []uint32
 	mark     embedMode
-	embRun   [1]nn.KeyRun
-	ldRoom   nn.RoomReporter
-	ldSpill  nn.Spiller
-	ldKeep   nn.HistoryKeeper
-	ldStep   nn.SessionStepper
-	ldRows   nn.RowsDevice
-	ldInputs nn.LayerInputDevice
-	ldMarks  nn.RopeMarksDevice
+	embRun   [1]device.KeyRun
+	ldRoom   RoomReporter
+	ldSpill  Spiller
+	ldKeep   HistoryKeeper
+	ldStep   SessionStepper
+	ldRows   RowsDevice
+	ldInputs LayerInputDevice
+	ldMarks  RopeMarksDevice
 	// markErr is the device's failure to hold a sequence's rotary marks
 	// (sendMarks), which the next call returns (marksHeld).
 	markErr  error
-	ldEmbed  nn.EmbedDevice
-	ldPrompt nn.PromptDevice
-	tier     nn.LayerDevice
+	ldEmbed  EmbedDevice
+	ldPrompt PromptDevice
+	tier     device.Layer
 	held     []heldBlock
 	// kvRoom is the positions ld holds room for (reserveRuns), 0 when not
 	// known.
@@ -271,7 +270,7 @@ func (s *Instance) heldAt(sess *Session, li int, r int8) {
 	}
 	h := heldBlock{route: r}
 	if r == routeView {
-		if nd, ok := s.ld.(nn.NamedDevice); ok {
+		if nd, ok := s.ld.(device.Named); ok {
 			h.on, _ = nd.DeviceOf(li)
 		}
 	}
@@ -284,7 +283,7 @@ func (s *Instance) heldAt(sess *Session, li int, r int8) {
 // the instance it then leases (comeBack). sess is the bound session, so its
 // view is the one s's calls read.
 func (s *Instance) hold(sess *Session) {
-	nd, named := s.ld.(nn.NamedDevice)
+	nd, named := s.ld.(device.Named)
 	sess.held = sess.held[:0]
 	for li, r := range s.blockRoutes {
 		h := heldBlock{route: r}
@@ -335,7 +334,7 @@ func (s *Instance) attachTier() error {
 			sess.ld.ReleaseLayers(li, li+1)
 			sess.held[li] = heldBlock{route: routeLanes}
 		}
-		if d, ok := sess.ld.(nn.Session); ok {
+		if d, ok := sess.ld.(device.Session); ok {
 			d.Detach()
 		}
 		sess.ld, sess.tier = nil, nil
@@ -344,7 +343,7 @@ func (s *Instance) attachTier() error {
 		return nil
 	}
 	ld := s.ldCand
-	if a, ok := ld.(nn.Attacher); ok {
+	if a, ok := ld.(Attacher); ok {
 		ld = a.Attach()
 	}
 	s.setLD(ld)
@@ -383,7 +382,7 @@ func (s *Instance) moveHistory(li int, dev bool) error {
 	took := false
 	if on, ok := s.ownDeviceOf(li); ok {
 		var err error
-		if took, err = s.ld.(nn.NamedDevice).PrepLayerOn(on, li, &plan, &w); err != nil {
+		if took, err = s.ld.(device.Named).PrepLayerOn(on, li, &plan, &w); err != nil {
 			return err
 		}
 	} else {
@@ -410,10 +409,10 @@ func (s *Instance) ownDeviceOf(li int) (string, bool) {
 	if s.own == nil || s.own == s.Session {
 		return "", false
 	}
-	if _, ok := s.ld.(nn.NamedDevice); !ok {
+	if _, ok := s.ld.(device.Named); !ok {
 		return "", false
 	}
-	nd, ok := s.own.ld.(nn.NamedDevice)
+	nd, ok := s.own.ld.(device.Named)
 	if !ok {
 		return "", false
 	}
@@ -423,7 +422,7 @@ func (s *Instance) ownDeviceOf(li int) (string, bool) {
 
 // devAtFn and recFns are s's methods a session's cache asks through, made
 // once per instance so binding a session allocates nothing.
-func (s *Instance) devAtFn() (func(int) nn.KVShareDevice, func(int) nn.KVShareDevice, func(nn.KVFmt) nn.KVConvDevice) {
+func (s *Instance) devAtFn() (func(int) KVShareDevice, func(int) KVShareDevice, func(device.KVFmt) device.KVConvDevice) {
 	if s.fnDevAt == nil {
 		s.fnDevAt, s.fnCopyAt, s.fnConvAt = s.kvDevAt, s.kvCopyAt, s.kvConvAt
 	}
@@ -431,7 +430,7 @@ func (s *Instance) devAtFn() (func(int) nn.KVShareDevice, func(int) nn.KVShareDe
 }
 
 // kvConvAt is the conversion between floats and a history of format f.
-func (s *Instance) kvConvAt(f nn.KVFmt) nn.KVConvDevice { return s.kvConvs[f] }
+func (s *Instance) kvConvAt(f device.KVFmt) device.KVConvDevice { return s.kvConvs[f] }
 
 func (s *Instance) recFns() (func(int) bool, func(int) [kvEndSeats]uint8) {
 	if s.fnRecAt == nil {
@@ -513,7 +512,7 @@ func (s *Instance) bindOwn() {
 // headTo points the device's head at sess's logits: a token's projection
 // lands in the session the instance runs for.
 func (s *Instance) headTo(sess *Session) {
-	for _, h := range [2]*nn.Head{s.head, s.headReady} {
+	for _, h := range [2]*device.Head{s.head, s.headReady} {
 		if h != nil && !h.RowLogits {
 			h.Logits = sess.logits
 		}

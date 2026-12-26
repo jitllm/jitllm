@@ -3,9 +3,8 @@ package engine
 import (
 	"fmt"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/model"
-
-	"github.com/jitllm/jitllm/nn"
 )
 
 // Embedder is the working memory for embedding one sequence at a time. It is
@@ -113,7 +112,7 @@ func (e *Embedder) EmbedNorm(ids []int32, norm int) ([]float32, error) {
 // max caps how many are offered, -1 offers every one. A bidirectional
 // model's (EmbeddingGemma's) blocks are planned non-causal and placed the
 // same way.
-func (e *Embedder) SetDeviceLayers(d nn.LayerDevice, max int) error {
+func (e *Embedder) SetDeviceLayers(d device.Layer, max int) error {
 	return e.st.SetDeviceLayers(d, max)
 }
 

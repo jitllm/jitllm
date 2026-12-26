@@ -10,11 +10,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/sched"
 )
 
@@ -310,7 +310,7 @@ func TestTowersMoveWithTheirRows(t *testing.T) {
 						t.Fatalf("the tower on %s: NMSE %.3e from the CPU device's rows (bound %.0e)", dev, e, bound)
 					}
 					base := m.RunBase()
-					mv, err := ts.MoveBlocks(base, base+nb, nn.CPU)
+					mv, err := ts.MoveBlocks(base, base+nb, device.CPU)
 					if err != nil {
 						t.Fatal(err)
 					}

@@ -11,9 +11,9 @@ import (
 
 	"github.com/jitllm/jitllm/model"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // cardComposed is what g's composer formed afresh and its devices compiled
@@ -68,7 +68,7 @@ func TestComposesOnlyWithAnInstance(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer pool.Unserve(in)
-			a0 := in.Account(nn.CPU)
+			a0 := in.Account(device.CPU)
 			c0 := a0.Asks
 			if a0.Composing <= 0 {
 				t.Fatalf("%d forms asked in making the instance and no time counted composing them", c0)
@@ -140,7 +140,7 @@ func TestComposesOnlyWithAnInstance(t *testing.T) {
 					}
 				}
 			}
-			a1 := in.Account(nn.CPU)
+			a1 := in.Account(device.CPU)
 			if n := a1.Asks - c0; n != 0 {
 				t.Errorf("sessions' prompts and tokens asked the composer %d times", n)
 			}
@@ -149,7 +149,7 @@ func TestComposesOnlyWithAnInstance(t *testing.T) {
 			}
 			second := testInstance(t, m, 64, WithCPU(cd))
 			second.Close()
-			if a2 := in.Account(nn.CPU); a2.Asks == a1.Asks || a2.Composing == a1.Composing {
+			if a2 := in.Account(device.CPU); a2.Asks == a1.Asks || a2.Composing == a1.Composing {
 				t.Errorf("making an instance moved the count to %d and the time to %v: the account cannot see a composition", a2.Asks, a2.Composing)
 			}
 		})
@@ -213,14 +213,14 @@ func TestComposesOnlyWithAnInstanceOnACard(t *testing.T) {
 				t.Fatalf("the placement formed %d requests and compiled %d parts: the count sees no composition", k0[0], k0[1])
 			}
 			// Every device the instance runs on, by name, the CPU among them.
-			asks := map[string]int64{nn.CPU: in.Account(nn.CPU).Asks}
+			asks := map[string]int64{device.CPU: in.Account(device.CPU).Asks}
 			for _, at := range in.Locations() {
-				if at != "" && at != nn.CPU {
+				if at != "" && at != device.CPU {
 					asks[at] = in.Account(at).Asks
 				}
 			}
 			for dev, n := range asks {
-				if dev != nn.CPU && n == 0 {
+				if dev != device.CPU && n == 0 {
 					t.Fatalf("placing blocks on %s asked it for no form: its count cannot see a composition", dev)
 				}
 			}

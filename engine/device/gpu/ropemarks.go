@@ -8,7 +8,7 @@ import (
 )
 
 // markArena is the rotary marks of every sequence the device's sessions hold
-// (graph.OpRopePos, nn.RopeMarksDevice): one buffer, a block a session's
+// (graph.OpRopePos, engine.RopeMarksDevice): one buffer, a block a session's
 // slot -- its count, then its marks -- where the session's devSess places it
 // (markAt), a block outgrowing its room moved to a larger one at the arena's
 // end. Word 0 is an empty block, the marks of a sequence told none. It is
@@ -33,7 +33,7 @@ func (g *devTier) freeMarks() {
 // empty block every sequence told none reads.
 func (a *markArena) marksPlaced() bool { return a.used > 1 }
 
-// SetSeqMarks places slot's rotary marks on every device (nn.RopeMarksDevice).
+// SetSeqMarks places slot's rotary marks on every device (engine.RopeMarksDevice).
 func (s *gpuSession) SetSeqMarks(slot int, block []uint32) error {
 	s.g.mu.Lock()
 	ds := s.g.devs

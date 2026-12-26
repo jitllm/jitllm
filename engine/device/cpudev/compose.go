@@ -6,10 +6,10 @@ import (
 	"sync/atomic"
 
 	"github.com/jitllm/jitllm/composer"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/cpu"
 	"github.com/jitllm/jitllm/engine/tune"
 	"github.com/jitllm/jitllm/graph"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // Composer is the CPU device's composition for one instance: the model's
@@ -105,25 +105,25 @@ func (c *Composer) Device() composer.Device {
 // cache.
 func (c *Composer) Form(req composer.Request, gr *graph.Graph, rows int, apart, whole, f32 bool) (*Form, error) {
 	if c.placing.Load() == 0 {
-		return nil, DeclineError{Why: nn.DeclineNotFormed,
+		return nil, DeclineError{Why: device.DeclineNotFormed,
 			Err: errors.New("the CPU device composes only inside a placement: a step composes nothing")}
 	}
 	return c.forms.Of(req, gr, rows, apart, whole, f32, c.float)
 }
 
 // Decline is the reason err declines its form by, the first error kept.
-func (c *Composer) Decline(err error) nn.Decline {
+func (c *Composer) Decline(err error) device.Decline {
 	c.Note(err)
 	return declineOf(err)
 }
 
 // declineOf is the reason err declines its form by.
-func declineOf(err error) nn.Decline {
+func declineOf(err error) device.Decline {
 	var d DeclineError
 	if errors.As(err, &d) {
 		return d.Why
 	}
-	return nn.DeclineNotFormed
+	return device.DeclineNotFormed
 }
 
 // Note keeps err where no error is kept yet.
@@ -149,7 +149,7 @@ type Block struct {
 	F     *Form
 	Rows  *Form
 	// Cut, where set, is the width of the cut row the block reads: the
-	// second half of a block cut in two (nn.BlockSpec.Cut), formed with its
+	// second half of a block cut in two (device.BlockSpec.Cut), formed with its
 	// input and output buffers apart (Call.IO).
 	Cut int
 	// CutReads is the streams of a cut block's graph that it reads past the
@@ -159,18 +159,18 @@ type Block struct {
 	// starts in each row: the call binds the side input there, so blocks
 	// that differ by their slice alone share a form.
 	SideOff int
-	Why     nn.Decline
+	Why     device.Decline
 	// Err is what broke the block's statement, where that is why
-	// (nn.BlockSpec.Err).
+	// (device.BlockSpec.Err).
 	Err error
 	// RowsWhy is why the rows' form is not served, where it is not, and
 	// RowsErr the composer's error behind it.
-	RowsWhy nn.Decline
+	RowsWhy device.Decline
 	RowsErr error
 	// Bidir says the block attends bidirectionally inside a prompt's runs,
 	// Windowed that its rows read the windows the call was handed
-	// (nn.BlockSpec.Windowed).
+	// (device.BlockSpec.Windowed).
 	Bidir, Windowed bool
-	// Rec is a linear block (nn.BlockSpec.Rec).
+	// Rec is a linear block (device.BlockSpec.Rec).
 	Rec bool
 }

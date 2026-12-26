@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/engine/tune"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestSpecChooseFollowsTheCosts holds the adaptive draft count to its prices
@@ -382,7 +382,7 @@ func TestSpecStartsFromTheTuneStore(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var dev nn.LayerDevice
+		var dev device.Layer
 		if g != nil {
 			dev = g
 		}

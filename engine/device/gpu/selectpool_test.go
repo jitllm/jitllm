@@ -3,8 +3,8 @@ package gpu
 import (
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/graph"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // selectingGraph is a block graph selecting its history's blocks, by their
@@ -22,11 +22,11 @@ func selectingGraph(pooled bool) *graph.Graph {
 // evictable. A pooled selection once held its whole context from placement,
 // with no form over a streamed pass.
 func TestSelectingHistoryPages(t *testing.T) {
-	plain := &nn.LayerPlan{MaxSeq: 4096}
-	qsa := &nn.LayerPlan{MaxSeq: 4096, Graph: selectingGraph(true)}
-	idx := &nn.LayerPlan{MaxSeq: 4096, Graph: selectingGraph(false)}
+	plain := &device.LayerPlan{MaxSeq: 4096}
+	qsa := &device.LayerPlan{MaxSeq: 4096, Graph: selectingGraph(true)}
+	idx := &device.LayerPlan{MaxSeq: 4096, Graph: selectingGraph(false)}
 	for name, c := range map[string]struct {
-		p    *nn.LayerPlan
+		p    *device.LayerPlan
 		want bool
 	}{"plain": {plain, false}, "qsa": {qsa, true}, "indexer": {idx, true}} {
 		if got := selectsBlocks(c.p.Graph); got != c.want {
@@ -47,11 +47,11 @@ func TestSelectingHistoryPages(t *testing.T) {
 	defer d.mu.Unlock()
 	for li, c := range []struct {
 		name string
-		p    nn.LayerPlan
+		p    device.LayerPlan
 	}{
-		{"plain", nn.LayerPlan{MaxSeq: 4096, NKVHead: 1, HeadDim: 16}},
-		{"qsa", nn.LayerPlan{MaxSeq: 4096, NKVHead: 1, HeadDim: 16, Graph: selectingGraph(true)}},
-		{"indexer", nn.LayerPlan{MaxSeq: 4096, NKVHead: 1, HeadDim: 16, Graph: selectingGraph(false)}},
+		{"plain", device.LayerPlan{MaxSeq: 4096, NKVHead: 1, HeadDim: 16}},
+		{"qsa", device.LayerPlan{MaxSeq: 4096, NKVHead: 1, HeadDim: 16, Graph: selectingGraph(true)}},
+		{"indexer", device.LayerPlan{MaxSeq: 4096, NKVHead: 1, HeadDim: 16, Graph: selectingGraph(false)}},
 	} {
 		if err := d.pagedLayer(1, &layer{}, li, &c.p); err != nil {
 			t.Fatal(err)
@@ -71,13 +71,13 @@ func TestSelectingHistoryPages(t *testing.T) {
 		if err := d.shrinkKVLayer(kp, l, 0); err != nil {
 			t.Fatal(err)
 		}
-		want := 1 + (nn.MaxDevicePrefillChunk+1+kp.p-1)/kp.p
+		want := 1 + (MaxDevicePrefillChunk+1+kp.p-1)/kp.p
 		if want >= held {
 			t.Fatalf("%s: grown to %d pages, not past the %d an unwritten layer keeps", c.name, held, want)
 		}
 		if l.n != want || l.ctx != 0 {
 			t.Fatalf("%s: grown to %d pages, %d after a compaction (context %d pages), want the working set of %d (the dummy and a first chunk of %d positions at %d a page)",
-				c.name, held, l.n, l.ctx, want, nn.MaxDevicePrefillChunk+1, kp.p)
+				c.name, held, l.n, l.ctx, want, MaxDevicePrefillChunk+1, kp.p)
 		}
 		t.Logf("%s: %d pages placed, %d after a compaction", c.name, held, l.n)
 	}

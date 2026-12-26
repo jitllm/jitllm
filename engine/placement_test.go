@@ -8,10 +8,10 @@ import (
 
 	"github.com/jitllm/jitllm/model"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestPlacement holds WithPlacement to what it promises: blocks and the head
@@ -43,26 +43,26 @@ func TestPlacement(t *testing.T) {
 		return m, st, g, err
 	}
 	on := func(st *Instance, li int) string {
-		if n, ok := st.ld.(nn.NamedDevice).DeviceOf(li); ok {
+		if n, ok := st.ld.(device.Named).DeviceOf(li); ok {
 			return n
 		}
-		return nn.CPU
+		return device.CPU
 	}
 
 	t.Run("where-named", func(t *testing.T) {
 		m, st, _, err := attach(t, "cuda:0,vulkan:1", Placement{Strict: true,
-			Blocks: map[int]Place{0: {On: nn.CPU}, 1: {On: "vulkan:1"}, 2: {On: "cuda:0"},
-				3: {On: nn.CPU}, 4: {On: "cuda:0"}, 5: {On: "vulkan:1"}},
+			Blocks: map[int]Place{0: {On: device.CPU}, 1: {On: "vulkan:1"}, 2: {On: "cuda:0"},
+				3: {On: device.CPU}, 4: {On: "cuda:0"}, 5: {On: "vulkan:1"}},
 			Head: &Place{On: "vulkan:1"}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		for li, want := range map[int]string{0: nn.CPU, 1: "vulkan:1", 2: "cuda:0", 3: nn.CPU, 4: "cuda:0", 5: "vulkan:1"} {
+		for li, want := range map[int]string{0: device.CPU, 1: "vulkan:1", 2: "cuda:0", 3: device.CPU, 4: "cuda:0", 5: "vulkan:1"} {
 			if got := on(st, li); got != want {
 				t.Errorf("block %d on %s, named %s", li, got, want)
 			}
 		}
-		if n, ok := st.ld.(nn.NamedDevice).HeadDeviceName(); !ok || n != "vulkan:1" {
+		if n, ok := st.ld.(device.Named).HeadDeviceName(); !ok || n != "vulkan:1" {
 			t.Errorf("head on %q (%v), named vulkan:1", n, ok)
 		}
 		// And it computes the model: the same greedy tokens as the host.
@@ -136,7 +136,7 @@ func TestPlacement(t *testing.T) {
 	})
 
 	t.Run("head-on-host", func(t *testing.T) {
-		_, st, _, err := attach(t, "cuda:0", Placement{Head: &Place{On: nn.CPU}})
+		_, st, _, err := attach(t, "cuda:0", Placement{Head: &Place{On: device.CPU}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -217,7 +217,7 @@ func TestParsePlacementStreams(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for li, want := range map[int]Place{0: {On: nn.CPU}, 1: {On: "cuda:0", Pin: true, Stream: true},
+	for li, want := range map[int]Place{0: {On: device.CPU}, 1: {On: "cuda:0", Pin: true, Stream: true},
 		3: {On: "cuda:0", Pin: true, Stream: true}} {
 		if got := p.Blocks[li]; got != want {
 			t.Errorf("block %d reads %+v, want %+v", li, got, want)

@@ -1,4 +1,4 @@
-package history
+package cpudev
 
 import "testing"
 
@@ -8,7 +8,7 @@ import "testing"
 // block's pages grow out of, zeroed.
 func TestPagesGrowAndGoBack(t *testing.T) {
 	const pp, slots = 32, 2
-	a, err := MapArena(pp, slots, false)
+	a, err := mapArena(pp, slots, false)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -4,9 +4,10 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
+	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/format/quant"
-
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/graph"
 )
 
 // Block paging, at the tier's level: a device that cannot hold a model must
@@ -20,8 +21,8 @@ import (
 // paging is for. MaxSeq is 64 on purpose: the KV cache is permanent and comes
 // off the budget before slots are counted, and a larger cache leaves a small
 // card under the slot floor, where it correctly declines.
-func pagePlan() *nn.LayerPlan {
-	p := &nn.LayerPlan{
+func pagePlan() *device.LayerPlan {
+	p := &device.LayerPlan{
 		NEmbd: 256, NHead: 4, NKVHead: 2, HeadDim: 64, NRot: 64, NFFN: 1024,
 		MaxSeq: 64, RMSEps: 1e-5, RopeBase: 10000,
 	}
@@ -31,10 +32,10 @@ func pagePlan() *nn.LayerPlan {
 
 // pageBlocks builds n blocks with distinct weights (resident() keys on the
 // address).
-func pageBlocks(p *nn.LayerPlan, n int) []*nn.LayerWeights {
-	out := make([]*nn.LayerWeights, n)
-	q4 := func(rows, k int) nn.Weight {
-		return nn.Weight{T: quant.Q4_0, Data: make([]byte, rows*(k/32)*18), Rows: rows, K: k}
+func pageBlocks(p *device.LayerPlan, n int) []*device.LayerWeights {
+	out := make([]*device.LayerWeights, n)
+	q4 := func(rows, k int) jlm.Weight {
+		return jlm.Weight{T: quant.Q4_0, Data: make([]byte, rows*(k/32)*18), Rows: rows, K: k}
 	}
 	for i := range out {
 		out[i] = denseWeights(p, q4)
@@ -44,7 +45,7 @@ func pageBlocks(p *nn.LayerPlan, n int) []*nn.LayerWeights {
 
 // cardFor is a budget for fit blocks of p: their cost and the device's own
 // scratch, which it pays once beside them (scratch.go).
-func cardFor(t *testing.T, p *nn.LayerPlan, fit int, opt ...Option) uint64 {
+func cardFor(t *testing.T, p *device.LayerPlan, fit int, opt ...Option) uint64 {
 	b, sc := blockAndScratch(t, p, opt...)
 	return sc + b*uint64(fit)
 }
@@ -53,7 +54,7 @@ func cardFor(t *testing.T, p *nn.LayerPlan, fit int, opt ...Option) uint64 {
 // as the second block placed costs over the first, and what the device pays
 // once beside its blocks: its scratch and the composed parts its blocks share
 // (a part is keyed by its graph, and every block here runs p's).
-func blockAndScratch(t *testing.T, p *nn.LayerPlan, opt ...Option) (block, scratch uint64) {
+func blockAndScratch(t *testing.T, p *device.LayerPlan, opt ...Option) (block, scratch uint64) {
 	t.Helper()
 	g, err := New([]Slot{{Dev: &fakeDev{}, Bytes: 1 << 40}}, opt...)
 	if err != nil {
@@ -89,7 +90,7 @@ func streamBlocks(g *GPU, n int) {
 }
 
 // pageTier offers n blocks to one device whose budget holds fit of them.
-func pageTier(t *testing.T, n, fit int, paging bool) (*GPU, *nn.LayerPlan) {
+func pageTier(t *testing.T, n, fit int, paging bool) (*GPU, *device.LayerPlan) {
 	t.Helper()
 	p := pagePlan()
 	g, err := New([]Slot{{Dev: &fakeDev{}, Bytes: cardFor(t, p, fit)}}, WithDeviceTune(TuneOff))
@@ -110,14 +111,14 @@ func pageTier(t *testing.T, n, fit int, paging bool) (*GPU, *nn.LayerPlan) {
 }
 
 // token runs one decode token over blocks [0, n).
-func token(t *testing.T, g *GPU, p *nn.LayerPlan, n, pos int) bool {
+func token(t *testing.T, g *GPU, p *device.LayerPlan, n, pos int) bool {
 	t.Helper()
 	x := make([]float32, p.NEmbd)
 	cs := make([]float32, p.NRot)
 	for i := range x {
 		x[i] = float32(i%7) * 0.01
 	}
-	return g.Layers(0, n, pos, 1, x, nn.RopeTables{cs}, nil)
+	return g.Layers(0, n, pos, 1, x, graph.RopeTables{cs}, nil)
 }
 
 func placedTotal(g *GPU) int {
@@ -607,7 +608,7 @@ func TestASecondSessionsStateTakesAPageOnAFullCard(t *testing.T) {
 			t.Fatalf("no state past the %d bytes the card has left costs only one of its %d slots", free, slots)
 		}
 		const conv = 3 * 96
-		rp.Recurrent = nn.RecurrentPlan{
+		rp.Recurrent = device.RecurrentPlan{
 			StateLen: int(state/8) - conv, ConvState: conv}
 		l := &layer{linear: true, ok: true}
 		dt.layers[n] = l
@@ -688,9 +689,9 @@ func TestABlockThatWouldTakeTheSwapSlotJoinsTheStreamed(t *testing.T) {
 // wideBlock is a block of p's shape at Q8_0, which costs about twice what
 // pageBlocks' Q4_0 blocks cost: the widest block on a card that also holds
 // narrow ones.
-func wideBlock(p *nn.LayerPlan) *nn.LayerWeights {
-	return denseWeights(p, func(rows, k int) nn.Weight {
-		return nn.Weight{T: quant.Q8_0, Data: make([]byte, rows*(k/32)*34), Rows: rows, K: k}
+func wideBlock(p *device.LayerPlan) *device.LayerWeights {
+	return denseWeights(p, func(rows, k int) jlm.Weight {
+		return jlm.Weight{T: quant.Q8_0, Data: make([]byte, rows*(k/32)*34), Rows: rows, K: k}
 	})
 }
 

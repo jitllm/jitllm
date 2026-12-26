@@ -4,7 +4,8 @@ import (
 	"fmt"
 
 	"github.com/jitllm/jitllm/backend"
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/engine/device"
+	"github.com/jitllm/jitllm/graph"
 )
 
 // A streamed block whose selection the page space holds needs nothing of the
@@ -234,7 +235,7 @@ func (g *devTier) cardStage(lo, hi int, w func(backend.Buf, []byte)) {
 // cardRun is block l's step on the card alone (cardBlock): its input rows
 // kept in the log, and its codes run through with its selection written to
 // its own place in the log and its pages read through its own table.
-func (sv *servedPart) cardRun(g *devTier, lc *launcher, bs *blockScratch, inst *partInst, kind nn.Part, l *layer, li int, in, out []backend.Buf) error {
+func (sv *servedPart) cardRun(g *devTier, lc *launcher, bs *blockScratch, inst *partInst, kind device.Part, l *layer, li int, in, out []backend.Buf) error {
 	f, st, h := sv.f, l.stream, &g.hits
 	switch {
 	case f.split <= 0 || f.rowSplit > 0 || len(f.sweeps) > 0 || f.selN != len(st.sel):
@@ -359,7 +360,7 @@ func (g *devTier) layerFrom(l *layer, lo int) bool {
 // rs the step's, run i in scratch bss[i], those before the missed block
 // skipped and the one holding it from it on. Callers hold g.mu, outside a
 // Session.
-func (g *devTier) cardResume(sid uint64, excl bool, rs []run, bss []*blockScratch, pos int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
+func (g *devTier) cardResume(sid uint64, excl bool, rs []run, bss []*blockScratch, pos int, x []float32, cs graph.RopeTables, head *device.Head) bool {
 	b := g.hits.miss
 	g.hits.miss = -1
 	if b < 0 || b >= len(g.hits.xV) || len(x) != bss[0].p.ResidW() {
@@ -377,7 +378,7 @@ func (g *devTier) cardResume(sid uint64, excl bool, rs []run, bss []*blockScratc
 			continue
 		}
 		lo := max(r.lo, b)
-		h := (*nn.Head)(nil)
+		h := (*device.Head)(nil)
 		if i == len(rs)-1 && head != nil {
 			h = head
 			g.CardHeads++

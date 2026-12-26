@@ -22,7 +22,7 @@ import (
 //   - room for every block and the set's growth: the picture runs whole on
 //     the card (the control);
 //   - room for every block and half the growth: the set takes the picture in
-//     row chunks (nn.RowChunker), every block still on the card;
+//     row chunks (RowChunker), every block still on the card;
 //   - room for every block and no more once the placement has formed the
 //     picture's widths whole (another model or process took the rest): tower
 //     blocks go to the CPU device before the picture's first block runs, and

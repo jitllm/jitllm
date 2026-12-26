@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // splitSum and splitPicks are the model.Model.DerivedBlockGraph keys of a
@@ -32,7 +32,7 @@ type splitBlock struct {
 	w, cut, unit int
 }
 
-// splitRest is the CPU device's side of a card's split step (nn.SplitOther).
+// splitRest is the CPU device's side of a card's split step (device.SplitOther).
 type splitRest struct{ s *Instance }
 
 // splitsMissed says block li's host half runs the picks the card leaves it
@@ -81,8 +81,8 @@ func (s *Instance) splitGraph(li int) *graph.Graph {
 // pages (splitRest.SplitRest), their output taken on the card. A block
 // already composed so keeps its form; a move composes nothing.
 func (s *Instance) composeSplits(lo, hi int) {
-	sd, card := s.ld.(nn.SplitDevice)
-	sp, cpu := s.places[routeLanes].(nn.SplitPlacer)
+	sd, card := s.ld.(device.Split)
+	sp, cpu := s.places[routeLanes].(SplitPlacer)
 	if !card || !cpu || s.opt.noSplit || !s.listed(routeLanes) || !s.c.MoE() {
 		return
 	}
@@ -112,7 +112,7 @@ func (s *Instance) composeSplits(lo, hi int) {
 		}
 		spec := s.specOf(li, part)
 		spec.Cut = cut
-		if spec.Why != nn.DeclineServes || !sp.PrepSplit(li, &nn.LayerPlan{Spec: &spec}) {
+		if spec.Why != device.DeclineServes || !sp.PrepSplit(li, &device.LayerPlan{Spec: &spec}) {
 			continue
 		}
 		if len(s.splits) < len(s.m.Layers) {
@@ -143,10 +143,10 @@ func (s *Instance) composeSplits(lo, hi int) {
 
 // SplitRest runs on the CPU device the experts a card left to the host of
 // block li's split step, from the host's pages, over each row the card read
-// back that the host runs (nn.SplitOut.Ran), writing its sum
-// (nn.SplitOther); a block whose experts it holds no composition of apart
+// back that the host runs (device.SplitOut.Ran), writing its sum
+// (device.SplitOther); a block whose experts it holds no composition of apart
 // runs whole on the card.
-func (h *splitRest) SplitRest(li int, out *nn.SplitOut) (bool, error) {
+func (h *splitRest) SplitRest(li int, out *device.SplitOut) (bool, error) {
 	s := h.s
 	if li >= len(s.splits) || s.splits[li].in == 0 {
 		return false, nil
@@ -160,7 +160,7 @@ func (h *splitRest) SplitRest(li int, out *nn.SplitOut) (bool, error) {
 	s.crossCall()
 	defer s.crossReturned()
 	r := &s.routes[routeLanes]
-	sr, ok := r.run.(nn.SplitRunner)
+	sr, ok := r.run.(SplitRunner)
 	if !ok {
 		return false, fmt.Errorf("engine: the CPU device runs no block's routed experts apart")
 	}
@@ -207,7 +207,7 @@ func (h *splitRest) SplitRest(li int, out *nn.SplitOut) (bool, error) {
 // runMissed runs the picks of row i the card left to the host, one form a
 // pick, each writing its output to the pick's place in the row's sum; it
 // reports whether they all ran.
-func (s *Instance) runMissed(sr nn.SplitRunner, li int, b splitBlock, out *nn.SplitOut, i int) bool {
+func (s *Instance) runMissed(sr SplitRunner, li int, b splitBlock, out *device.SplitOut, i int) bool {
 	card := out.Row[i*b.in : (i+1)*b.in]
 	row := s.splitRow[:b.cut]
 	copy(row, card[:b.w])

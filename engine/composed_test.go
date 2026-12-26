@@ -11,19 +11,19 @@ import (
 
 	"github.com/jitllm/jitllm/model"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/engine/tune"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // composedDecode decodes toks teacher-forced after ids on a fresh tier of
 // dev serving the parts, every block placed, and returns
 // every step's logits, the tier's stats and its census of the launches of
 // its own kernels on the steps the composer was asked for.
-func composedDecode(t *testing.T, m *model.Model, io []Option, dev string, ids, toks []int32, parts nn.Parts, noGraph, float bool, extra ...gpu.Option) ([][]float32, gpu.Stats, bool) {
+func composedDecode(t *testing.T, m *model.Model, io []Option, dev string, ids, toks []int32, parts device.Parts, noGraph, float bool, extra ...gpu.Option) ([][]float32, gpu.Stats, bool) {
 	t.Helper()
 	return composedDecodeWith(t, m, io, dev, ids, toks, parts, noGraph, float, nil, extra...)
 }
@@ -35,10 +35,10 @@ func unsplit() gpu.Option { return gpu.WithConfig(func(c *gpu.Config) { c.Compos
 // unsplitRef is the float reference of parts on dev, formed with no split:
 // its blocks all served, and every split's last segment dropped leaves it
 // bit for bit, so a split an arm forms wrong is not the reference's too.
-func unsplitRef(t *testing.T, m *model.Model, dev string, ids, toks []int32, parts nn.Parts, noGraph bool, io ...Option) [][]float32 {
+func unsplitRef(t *testing.T, m *model.Model, dev string, ids, toks []int32, parts device.Parts, noGraph bool, io ...Option) [][]float32 {
 	t.Helper()
 	ref, st, _ := composedDecode(t, m, io, dev, ids, toks, parts, noGraph, true, unsplit())
-	if n, d := st.ServedPart(nn.ComposedBlock); n == 0 || d != 0 {
+	if n, d := st.ServedPart(gpu.ComposedBlock); n == 0 || d != 0 {
 		t.Fatalf("the float reference served its blocks %d times and declined them %d (%s)", n, d, declinesOf(st))
 	}
 	cut, _, _ := composedDecode(t, m, io, dev, ids, toks, parts, noGraph, true, unsplit(), gpu.WithSplitFault(true))
@@ -66,7 +66,7 @@ func composedTables(m *model.Model) int {
 // the token d past its own and the position p past its own: the violation
 // of a served gather that reads the rows it is promised.
 type tokenShift struct {
-	nn.EmbedDevice
+	EmbedDevice
 	d, vocab int32
 	p        int
 	ids      []int32
@@ -96,7 +96,7 @@ func shiftEmbed(d, p, vocab int) func(*Instance) {
 
 // composedDecodeWith is composedDecode with after applied to the instance once
 // its device is attached.
-func composedDecodeWith(t *testing.T, m *model.Model, io []Option, dev string, ids, toks []int32, parts nn.Parts, noGraph, float bool, after func(*Instance), extra ...gpu.Option) ([][]float32, gpu.Stats, bool) {
+func composedDecodeWith(t *testing.T, m *model.Model, io []Option, dev string, ids, toks []int32, parts device.Parts, noGraph, float bool, after func(*Instance), extra ...gpu.Option) ([][]float32, gpu.Stats, bool) {
 	t.Helper()
 	out, st, head, _ := composedDecodeSteps(t, m, io, dev, ids, toks, parts, noGraph, float, after, extra...)
 	return out, st, head
@@ -104,7 +104,7 @@ func composedDecodeWith(t *testing.T, m *model.Model, io []Option, dev string, i
 
 // composedDecodeSteps is composedDecodeWith, with the device's StreamFills
 // after each of the logits it returns.
-func composedDecodeSteps(t *testing.T, m *model.Model, io []Option, dev string, ids, toks []int32, parts nn.Parts, noGraph, float bool, after func(*Instance), extra ...gpu.Option) ([][]float32, gpu.Stats, bool, []int) {
+func composedDecodeSteps(t *testing.T, m *model.Model, io []Option, dev string, ids, toks []int32, parts device.Parts, noGraph, float bool, after func(*Instance), extra ...gpu.Option) ([][]float32, gpu.Stats, bool, []int) {
 	t.Helper()
 	// The prompt is one chunk of a few rows: every arm reserves and warms the
 	// widths up to 64, each a form of the composer's where it serves them.
@@ -153,7 +153,7 @@ func composedDecodeSteps(t *testing.T, m *model.Model, io []Option, dev string, 
 
 // servedSince is the steps of the parts of k the composer served or a
 // recording replayed between snapshots a and b.
-func servedSince(a, b gpu.Stats, k nn.Parts) int {
+func servedSince(a, b gpu.Stats, k device.Parts) int {
 	n0, _ := a.ServedPart(k)
 	n1, _ := b.ServedPart(k)
 	return n1 - n0 + b.ReplayedPart(k) - a.ReplayedPart(k)
@@ -306,8 +306,8 @@ func TestTierServesRowsItsBlocksDoNotDivide(t *testing.T) {
 			want := cpuDecode(t, m, ids, toks)
 			for _, dev := range stepDevices() {
 				t.Run(dev, func(t *testing.T) {
-					got, st, _ := composedDecode(t, m, nil, dev, ids, toks, nn.ComposedBlock|nn.ComposedHead, true, false)
-					served, declined := st.ServedPart(nn.ComposedBlock)
+					got, st, _ := composedDecode(t, m, nil, dev, ids, toks, gpu.ComposedBlock|gpu.ComposedHead, true, false)
+					served, declined := st.ServedPart(gpu.ComposedBlock)
 					if served != len(toks)*m.Cfg.NLayer || declined != 0 {
 						t.Fatalf("%d block steps served and %d declined of %d: %s",
 							served, declined, len(toks)*m.Cfg.NLayer, declinesOf(st))
@@ -508,10 +508,10 @@ func TestComposedBlocksServeApart(t *testing.T) {
 			}
 			for _, dev := range stepDevices() {
 				t.Run(dev, func(t *testing.T) {
-					parts := nn.ComposedBlock | nn.ComposedHead
+					parts := gpu.ComposedBlock | gpu.ComposedHead
 					got, st, _ := composedDecode(t, m, nil, dev, ids, toks, parts, true, false)
-					served, declined := st.ServedPart(nn.ComposedBlock)
-					copies, _ := st.ServedPart(nn.CopiedOut)
+					served, declined := st.ServedPart(gpu.ComposedBlock)
+					copies, _ := st.ServedPart(CopiedOut)
 					if served != len(toks)*m.Cfg.NLayer || declined != 0 {
 						t.Fatalf("%d block steps served and %d declined of %d: %s",
 							served, declined, len(toks)*m.Cfg.NLayer, declinesOf(st))
@@ -613,17 +613,17 @@ const flashBlock = 32
 func TestComposedBlocksServe(t *testing.T) {
 	type arm struct {
 		name  string
-		parts nn.Parts
+		parts device.Parts
 		tile  int
 		// stream puts a mixture's routed experts in pages on the card.
 		stream streamArm
 	}
-	arms := []arm{{"whole step", nn.ComposedStep, 0, 0}}
+	arms := []arm{{"whole step", ComposedStep, 0, 0}}
 	for k := 2; k <= matrixTileCount(); k++ {
-		arms = append(arms, arm{fmt.Sprintf("whole step at matrix tile %d", k), nn.ComposedStep, k, 0})
+		arms = append(arms, arm{fmt.Sprintf("whole step at matrix tile %d", k), ComposedStep, k, 0})
 	}
-	arms = append(arms, arm{"whole step, experts streamed under a budget", nn.ComposedStep, 0, streamBudget},
-		arm{"whole step, experts cached in pages", nn.ComposedStep, 0, streamCache})
+	arms = append(arms, arm{"whole step, experts streamed under a budget", ComposedStep, 0, streamBudget},
+		arm{"whole step, experts cached in pages", ComposedStep, 0, streamCache})
 	for f, by := range budgetElsewhere() {
 		if !slices.Contains(servedModels(), by) {
 			t.Fatalf("%s's budget arm runs on %s, which the gate does not serve", f, by)
@@ -761,7 +761,7 @@ func TestComposedBlocksServe(t *testing.T) {
 						for _, p := range panel {
 							var tr tierRun
 							pi := len(r[g])
-							tr.ref = unsplitRef(t, m, dev, p.ids, p.toks, nn.ComposedStep, noGraph, instOpts...)
+							tr.ref = unsplitRef(t, m, dev, p.ids, p.toks, ComposedStep, noGraph, instOpts...)
 							// Where the GGUF oracle does not read the model the
 							// band is the floor: the reference stands for
 							// itself.
@@ -830,7 +830,7 @@ func TestComposedBlocksServe(t *testing.T) {
 								name = "no graph/" + a.name
 							}
 							t.Run(name, func(t *testing.T) {
-								parts := a.parts | nn.ComposedPrompt
+								parts := a.parts | gpu.ComposedPrompt
 								tile := gpu.WithConfig(func(c *gpu.Config) { c.MatrixTile = a.tile })
 								// The budget is measured with the head home (streamOpts) and
 								// the arm keeps it there: a head placed under it buys its room
@@ -865,7 +865,7 @@ func TestComposedBlocksServe(t *testing.T) {
 									if a.stream != 0 {
 										streamSelected(t, st, a.stream)
 									}
-									if a.tile > 0 && st.MatrixPart(nn.ComposedPrompt) > 0 && st.MatrixTiled == 0 {
+									if a.tile > 0 && st.MatrixPart(gpu.ComposedPrompt) > 0 && st.MatrixTiled == 0 {
 										t.Fatalf("the prompt ran on the matrix unit with no part formed at tile %d", a.tile)
 									}
 									// Every form was built at the placement or PrepHead.
@@ -875,12 +875,12 @@ func TestComposedBlocksServe(t *testing.T) {
 									// Every part the arm asks for served, and none declined: a
 									// head the device does not hold (it did not fit beside the
 									// blocks) is named, not demanded.
-									for _, k := range []nn.Parts{nn.ComposedTable, nn.ComposedBlock, nn.ComposedHead, nn.ComposedPrompt} {
+									for _, k := range []device.Parts{gpu.ComposedTable, gpu.ComposedBlock, gpu.ComposedHead, gpu.ComposedPrompt} {
 										if parts&k == 0 {
 											continue
 										}
 										n, d := st.ServedPart(k)
-										if k == nn.ComposedHead && !headOn {
+										if k == gpu.ComposedHead && !headOn {
 											if pi == 0 {
 												t.Logf("the head runs at home here (it does not fit beside the blocks): the composed head has nothing to serve")
 											}
@@ -894,8 +894,8 @@ func TestComposedBlocksServe(t *testing.T) {
 									// recording, so a block the composer did not serve shows
 									// in the count; a step run on the card that missed runs
 									// its blocks from the missed one again (CardRedone).
-									blocks, _ := st.ServedPart(nn.ComposedBlock)
-									if replayed := st.ReplayedPart(nn.ComposedBlock); blocks+replayed-st.CardRedone != len(toks)*m.Cfg.NLayer {
+									blocks, _ := st.ServedPart(gpu.ComposedBlock)
+									if replayed := st.ReplayedPart(gpu.ComposedBlock); blocks+replayed-st.CardRedone != len(toks)*m.Cfg.NLayer {
 										t.Fatalf("the composer ran %d block steps (%d of them replayed, %d run again) where %d steps of %d blocks are %d",
 											blocks+replayed, replayed, st.CardRedone, len(toks), m.Cfg.NLayer, len(toks)*m.Cfg.NLayer)
 									}
@@ -903,11 +903,11 @@ func TestComposedBlocksServe(t *testing.T) {
 									// the plan states, none declined; a
 									// prompt's tail too short for a chunk runs as a step and
 									// writes its own.
-									if a.parts&nn.ComposedTable != 0 {
-										nt, tableDeclined := st.ServedPart(nn.ComposedTable)
-										np, _ := st.ServedPart(nn.ComposedPrompt)
+									if a.parts&gpu.ComposedTable != 0 {
+										nt, tableDeclined := st.ServedPart(gpu.ComposedTable)
+										np, _ := st.ServedPart(gpu.ComposedPrompt)
 										calls := len(toks) + np/m.Cfg.NLayer
-										if replayed := st.ReplayedPart(nn.ComposedTable); tableDeclined != 0 || nt+replayed < calls*composedTables(m) {
+										if replayed := st.ReplayedPart(gpu.ComposedTable); tableDeclined != 0 || nt+replayed < calls*composedTables(m) {
 											t.Fatalf("the composer wrote %d tables (%d of them replayed) in %d steps and %d prompt chunks of %d tables; %d declined, %d capture(s), last error %q",
 												nt+replayed, replayed, len(toks), np/m.Cfg.NLayer, composedTables(m), tableDeclined, st.Captures, st.LastErr)
 										}
@@ -918,10 +918,10 @@ func TestComposedBlocksServe(t *testing.T) {
 									// (tinyllama, stories15M), and the prompt's rows too. A
 									// head at home under a budget leaves the card neither, and
 									// the rows are the host's: none asked of the card.
-									if a.parts&nn.ComposedEmbed != 0 {
-										ne, de := st.ServedPart(nn.ComposedEmbed)
-										ne += st.ReplayedPart(nn.ComposedEmbed)
-										np, dp := st.ServedPart(nn.PromptEmbed)
+									if a.parts&gpu.ComposedEmbed != 0 {
+										ne, de := st.ServedPart(gpu.ComposedEmbed)
+										ne += st.ReplayedPart(gpu.ComposedEmbed)
+										np, dp := st.ServedPart(gpu.PromptEmbed)
 										switch {
 										case (headOn || ne+de > 0) && ne+de != len(toks):
 											t.Fatalf("the input rows of %d steps served %d times and declined %d", len(toks), ne, de)
@@ -937,23 +937,23 @@ func TestComposedBlocksServe(t *testing.T) {
 									// Every step's head, and the prompt's once; a step run on
 									// the card that missed runs its head again (CardHeads).
 									wantHeads := len(toks) + 1
-									heads, headDeclined := st.ServedPart(nn.ComposedHead)
-									if replayed := st.ReplayedPart(nn.ComposedHead); a.parts&nn.ComposedHead != 0 && headOn &&
+									heads, headDeclined := st.ServedPart(gpu.ComposedHead)
+									if replayed := st.ReplayedPart(gpu.ComposedHead); a.parts&gpu.ComposedHead != 0 && headOn &&
 										heads+replayed-st.CardHeads != wantHeads {
 										t.Fatalf("the composer ran the head %d times (%d of them replayed, %d run again) in %d steps and the prompt (%d asked); %d declined, %d folds, %d capture(s)",
-											heads+replayed, replayed, st.CardHeads, len(toks), parts&nn.ComposedPrompt, headDeclined, st.HeadFolds, st.Captures)
+											heads+replayed, replayed, st.CardHeads, len(toks), parts&gpu.ComposedPrompt, headDeclined, st.HeadFolds, st.Captures)
 									}
 									if noGraph {
-										if nb, _ := st.ServedPart(nn.ComposedBlock); nb-st.CardRedone != len(toks)*m.Cfg.NLayer {
+										if nb, _ := st.ServedPart(gpu.ComposedBlock); nb-st.CardRedone != len(toks)*m.Cfg.NLayer {
 											t.Fatalf("the composer served %d block steps (%d run again) where %d steps of %d blocks are %d",
 												nb, st.CardRedone, len(toks), m.Cfg.NLayer, len(toks)*m.Cfg.NLayer)
 										}
-										if nh, _ := st.ServedPart(nn.ComposedHead); a.parts&nn.ComposedHead != 0 && headOn && nh-st.CardHeads != wantHeads {
-											t.Fatalf("the composer served the head %d times in %d steps and the prompt (%d asked)", nh, len(toks), parts&nn.ComposedPrompt)
+										if nh, _ := st.ServedPart(gpu.ComposedHead); a.parts&gpu.ComposedHead != 0 && headOn && nh-st.CardHeads != wantHeads {
+											t.Fatalf("the composer served the head %d times in %d steps and the prompt (%d asked)", nh, len(toks), parts&gpu.ComposedPrompt)
 										}
 									}
 									// The prompt's every block step served, in whole chunks.
-									if np, dp := st.ServedPart(nn.ComposedPrompt); np < m.Cfg.NLayer || np%m.Cfg.NLayer != 0 || dp != 0 {
+									if np, dp := st.ServedPart(gpu.ComposedPrompt); np < m.Cfg.NLayer || np%m.Cfg.NLayer != 0 || dp != 0 {
 										t.Fatalf("the composer served %d block steps of the prompt and declined %d, where every chunk is %d blocks (%s)",
 											np, dp, m.Cfg.NLayer, st.LastErr)
 									}
@@ -1001,7 +1001,7 @@ func TestComposedBlocksServe(t *testing.T) {
 								// band the arm is held to on the panel: the instance's
 								// statement of the step changed under the served part,
 								// k the part.
-								violated := func(what string, k nn.Parts, after func(*Instance), extra ...gpu.Option) {
+								violated := func(what string, k device.Parts, after func(*Instance), extra ...gpu.Option) {
 									var bad panelBand
 									for pi, p := range panel {
 										ref := runs[dev][g][pi].ref
@@ -1049,13 +1049,13 @@ func TestComposedBlocksServe(t *testing.T) {
 								// applies no positional encoding (FlagNoPosEnc,
 								// Kimi-Linear's latent attention) reads no position:
 								// there is nothing for the violation to move.
-								if a.parts&nn.ComposedTable != 0 && !m.Container.Config().Flags.Has(jlm.FlagNoPosEnc) {
-									violated("every row's table at 64 times its position and 16 past", nn.ComposedTable, nil, gpu.WithRopeFault(64, 16))
+								if a.parts&gpu.ComposedTable != 0 && !m.Container.Config().Flags.Has(jlm.FlagNoPosEnc) {
+									violated("every row's table at 64 times its position and 16 past", gpu.ComposedTable, nil, gpu.WithRopeFault(64, 16))
 								}
-								if ne, _ := st0.ServedPart(nn.ComposedEmbed); ne > 0 {
-									violated("every row gathered at the next token's", nn.ComposedEmbed, shiftTokens(1, m.Vocab.Size()))
+								if ne, _ := st0.ServedPart(gpu.ComposedEmbed); ne > 0 {
+									violated("every row gathered at the next token's", gpu.ComposedEmbed, shiftTokens(1, m.Vocab.Size()))
 								}
-								violated("every split's last segment dropped", nn.ComposedBlock, nil, tile, gpu.WithSplitFault(true))
+								violated("every split's last segment dropped", gpu.ComposedBlock, nil, tile, gpu.WithSplitFault(true))
 								// The budget arm streams one mixture block (one of
 								// DeepSeek-V2-Lite's 26), and a swap of a step's two
 								// first experts moves that block's output by their
@@ -1074,7 +1074,7 @@ func TestComposedBlocksServe(t *testing.T) {
 								if a.stream == streamBudget {
 									p := panel[0]
 									out, bst, _, fills := composedDecodeSteps(t, m, io, dev, p.ids, p.toks, parts, noGraph, false, nil, slices.Concat([]gpu.Option{tile, gpu.WithPageFault(gpu.PageFaultSwap)}, soptsOf(p))...)
-									if n, d := bst.ServedPart(nn.ComposedBlock); n == 0 || d != 0 {
+									if n, d := bst.ServedPart(gpu.ComposedBlock); n == 0 || d != 0 {
 										t.Fatalf("the arm with every page table swapping two experts served the blocks %d times and declined them %d", n, d)
 									}
 									if bst.StreamFills == 0 {
@@ -1106,7 +1106,7 @@ func TestComposedBlocksServe(t *testing.T) {
 									// own run: a run it leaves whole is a page table not read.
 									p := panel[0]
 									out, bst, _ := composedDecode(t, m, io, dev, p.ids, p.toks, parts, noGraph, false, slices.Concat([]gpu.Option{tile, gpu.WithPageFault(gpu.PageFaultSwap)}, soptsOf(p))...)
-									if n, d := bst.ServedPart(nn.ComposedBlock); n == 0 || d != 0 {
+									if n, d := bst.ServedPart(gpu.ComposedBlock); n == 0 || d != 0 {
 										t.Fatalf("the arm with every page table swapping two experts served the blocks %d times and declined them %d", n, d)
 									}
 									far, moved := 0.0, 0
@@ -1123,12 +1123,12 @@ func TestComposedBlocksServe(t *testing.T) {
 									}
 								}
 								if a.stream != 0 {
-									violated("every block's pages left as the last call filled them", nn.ComposedBlock, nil, gpu.WithPageFault(gpu.PageFaultStale))
+									violated("every block's pages left as the last call filled them", gpu.ComposedBlock, nil, gpu.WithPageFault(gpu.PageFaultStale))
 								}
 								// Every buffer filled with NaN at allocation: a
 								// composed kernel reading what nothing wrote shows
 								// as a changed logit.
-								if a.parts&nn.ComposedHead != 0 {
+								if a.parts&gpu.ComposedHead != 0 {
 									poisoned, _, _ := composedDecode(t, m, io, dev, panel[0].ids, panel[0].toks, parts, noGraph, false, slices.Concat([]gpu.Option{tile, gpu.WithPoisonScratch(true), gpu.WithPoisonKV(true)}, soptsOf(panel[0]))...)
 									for i := range got0 {
 										if !slices.Equal(poisoned[i], got0[i]) {
@@ -1169,7 +1169,7 @@ func TestComposedSharedPoolMatchesTheDoubledOne(t *testing.T) {
 	defer m.Close()
 	ids := m.Vocab.Encode("The clerk counted barrels of salt on the upper floor, and the river rose", true)
 	toks := m.Vocab.Encode(" every spring until the bridges were islands and the town kept its boats", false)
-	parts := nn.ComposedBlock | nn.ComposedHead | nn.ComposedPrompt
+	parts := gpu.ComposedBlock | gpu.ComposedHead | gpu.ComposedPrompt
 	ran := 0
 	for _, dev := range testdevices.Specs("cuda:0", "vulkan:0", "metal") {
 		t.Run(dev, func(t *testing.T) {
@@ -1181,8 +1181,8 @@ func TestComposedSharedPoolMatchesTheDoubledOne(t *testing.T) {
 					wst.RecShared, st.RecShared)
 			}
 			for _, s := range []gpu.Stats{wst, st} {
-				np, dp := s.ServedPart(nn.ComposedPrompt)
-				nb, db := s.ServedPart(nn.ComposedBlock)
+				np, dp := s.ServedPart(gpu.ComposedPrompt)
+				nb, db := s.ServedPart(gpu.ComposedBlock)
 				if np < m.Cfg.NLayer || dp != 0 || nb < len(toks)*m.Cfg.NLayer || db != 0 {
 					t.Fatalf("the composer served %d prompt block steps (%d declined) and %d decode block steps (%d declined): %s",
 						np, dp, nb, db, declinesOf(s))
@@ -1203,7 +1203,7 @@ func TestComposedSharedPoolMatchesTheDoubledOne(t *testing.T) {
 }
 
 // TestComposedPromptIsNotServed holds a prompt's calls to the prompt
-// (nn.PromptDevice) with the composer serving the blocks and the head. A
+// (PromptDevice) with the composer serving the blocks and the head. A
 // float head does not fold into a batched chunk and a prompt of a few rows
 // runs as one ragged step, so either way the prompt's last-row head is a
 // one-row call of its own, which the composed head serves: no call is left
@@ -1267,11 +1267,11 @@ func TestComposedPromptIsNotServed(t *testing.T) {
 						}
 					}
 					st := g.Stats()
-					heads, declined := st.ServedPart(nn.ComposedHead)
+					heads, declined := st.ServedPart(gpu.ComposedHead)
 					left = declined
-					blocks, _ = st.ServedPart(nn.ComposedBlock)
+					blocks, _ = st.ServedPart(gpu.ComposedBlock)
 					var pd int
-					prompt, pd = st.ServedPart(nn.ComposedPrompt)
+					prompt, pd = st.ServedPart(gpu.ComposedPrompt)
 					left += pd
 					return heads, left, blocks, prompt
 				}

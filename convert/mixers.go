@@ -13,7 +13,7 @@ import (
 // runs them as `x = x + mixer(norm(x))` one at a time; a mixer followed by an
 // MLP is exactly one block of a mixer and an FFN, the MLP's norm becoming the
 // FFN's. So the converter merges each mixer with the MLP that follows it,
-// and a mixer followed by another mixer becomes a block with no FFN (nn's
+// and a mixer followed by another mixer becomes a block with no FFN (LayerPlan's
 // NoFFN). An MLP that follows an MLP or opens the stack is refused.
 
 // mixerPlan is the merge: source layer i lands in block dst[i], and ffn[i]

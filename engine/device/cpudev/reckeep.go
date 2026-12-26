@@ -1,7 +1,7 @@
 package cpudev
 
 // recKeep is a session's copies of its recurrent state on the CPU device, as
-// a card keeps its own (nn.RecRewinder, nn.RecRowKeeper): each block's state
+// a card keeps its own (engine.RecRewinder, engine.RecRowKeeper): each block's state
 // as it was at the mark, copied as the block is first stepped after it, and
 // with rows asked each block's state after each of a call's first rows.
 type recKeep struct {
@@ -58,7 +58,7 @@ func (k *recKeep) stepped(v *View, li, row int) {
 func (k *recKeep) whole() bool { return k == nil || !k.marked && k.rows == 0 }
 
 // RecMark records where the session's recurrent state on the CPU device is
-// (nn.RecRewinder): each block's is copied as it is first stepped after.
+// (engine.RecRewinder): each block's is copied as it is first stepped after.
 func (s *SessionLanes) RecMark() {
 	k := &s.keep
 	k.marked = true
@@ -66,7 +66,7 @@ func (s *SessionLanes) RecMark() {
 }
 
 // RecRewind returns every block the CPU device stepped since the mark to its
-// state there (nn.RecRewinder).
+// state there (engine.RecRewinder).
 func (s *SessionLanes) RecRewind() bool {
 	k := &s.keep
 	if !k.marked {
@@ -84,7 +84,7 @@ func (s *SessionLanes) RecRewind() bool {
 }
 
 // RecKeepRows has the session's next calls keep each block's state after
-// each of their first rows rows (nn.RecRowKeeper); zero keeps none.
+// each of their first rows rows (engine.RecRowKeeper); zero keeps none.
 func (s *SessionLanes) RecKeepRows(rows int) {
 	k := &s.keep
 	k.rows = rows
@@ -94,7 +94,7 @@ func (s *SessionLanes) RecKeepRows(rows int) {
 }
 
 // RecRestoreRow returns every block kept after row of the last call to its
-// state there (nn.RecRowKeeper).
+// state there (engine.RecRowKeeper).
 func (s *SessionLanes) RecRestoreRow(row int) bool {
 	k := &s.keep
 	if row < 0 || row >= k.rows || row >= len(k.kept) {

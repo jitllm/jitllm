@@ -18,9 +18,9 @@ import (
 	"connectrpc.com/connect"
 
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 
 	"github.com/jitllm/jitllm/engine"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	v1 "github.com/jitllm/jitllm/server/gen/jitllm/v1"
 )
@@ -254,13 +254,13 @@ func TestSessionsAnswerAsFreshOnes(t *testing.T) {
 		}
 		answers[i%2] = got.ids
 		if i == 0 {
-			composed = slm.inst.Account(nn.CPU).Asks
+			composed = slm.inst.Account(device.CPU).Asks
 		}
 	}
 	if slices.Equal(answers[0], answers[1]) {
 		t.Fatal("the two prompts have the same answer, so a leaked history could not show")
 	}
-	if n := slm.inst.Account(nn.CPU).Asks - composed; n != 0 {
+	if n := slm.inst.Account(device.CPU).Asks - composed; n != 0 {
 		t.Fatalf("five requests after the first asked the composer %d times", n)
 	}
 	if st := shared.MemCacheStats(slm); st.SessionsOpened != 1 || st.SessionsClosed != 0 {
@@ -302,9 +302,9 @@ func TestAWarmLoadRunsOnTheModelsInstance(t *testing.T) {
 	if st.Store.Sets != 0 || lm.tokensPrefilled.Load() != 0 || lm.tokensGenerated.Load() != 0 {
 		t.Fatalf("the warm-up was counted as served or stored: %+v, %d prefilled", st, lm.tokensPrefilled.Load())
 	}
-	composed := lm.inst.Account(nn.CPU).Asks
+	composed := lm.inst.Account(device.CPU).Asks
 	generate(t, e, GenerateOptions{ModelID: "m", Prompt: Prompt{Kind: PromptText, Text: story}, MaxTokens: 4})
-	if n := lm.inst.Account(nn.CPU).Asks - composed; n != 0 {
+	if n := lm.inst.Account(device.CPU).Asks - composed; n != 0 {
 		t.Fatalf("the first request after a warm load asked the composer %d times", n)
 	}
 	if st := e.MemCacheStats(lm); st.SessionsOpened != 1 {

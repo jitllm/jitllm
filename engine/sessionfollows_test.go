@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestALeasedSessionFollowsItsInstanceBetweenCards is the per-phase lease over
@@ -113,7 +113,7 @@ func aLeasedSessionFollowsItsInstance(t *testing.T, path string) {
 	// view of the tier does not hold on the named card.
 	heldOn := func(in *Instance, card, what string) {
 		t.Helper()
-		nd, ok := sess.ld.(nn.NamedDevice)
+		nd, ok := sess.ld.(device.Named)
 		if !ok {
 			t.Fatal("the session's view of the tier names no device")
 		}

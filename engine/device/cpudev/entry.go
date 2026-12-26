@@ -1,21 +1,20 @@
 package cpudev
 
 import (
+	"github.com/jitllm/jitllm/engine/device"
 	"unsafe"
-
-	"github.com/jitllm/jitllm/nn"
 )
 
 // Entry is a prediction block's entry on the CPU device: the rows the block
 // reads from the tokens and the trunk's hidden rows (every stream), a form
 // of one row and one of a chunk's, composed once at the draft instance's
 // placement. A call is counted served or declined by name, a row at a time
-// (nn.PartMTP).
+// (device.PartMTP).
 type Entry struct {
 	one, many Part
 	w         Weights
 	dev       *Device
-	steps     *nn.Steps
+	steps     *device.Steps
 	width     int
 	// tok and pos are a call's tokens table and its positions table (its
 	// live rows); pad holds a call's input and its output, each a form's
@@ -32,7 +31,7 @@ type Entry struct {
 
 // NewEntry is the entry part of rows width wide on dev, counted in steps:
 // its forms of one row and of a chunk's, their weights bound by w.
-func NewEntry(dev *Device, steps *nn.Steps, one, many Part, w Weights, width int) *Entry {
+func NewEntry(dev *Device, steps *device.Steps, one, many Part, w Weights, width int) *Entry {
 	e := &Entry{one: one, many: many, w: w, dev: dev, steps: steps, width: width}
 	u := 1
 	for _, p := range []*Part{&e.one, &e.many} {
@@ -48,18 +47,18 @@ func NewEntry(dev *Device, steps *nn.Steps, one, many Part, w Weights, width int
 
 // Entry writes `rows` rows of z, the rows the prediction block reads, from
 // the tokens toks and the rows of x, or says why not.
-func (e *Entry) Entry(z, x []float32, toks []int32, rows int) nn.Decline {
+func (e *Entry) Entry(z, x []float32, toks []int32, rows int) device.Decline {
 	p := &e.one
 	if rows > 1 {
 		p = &e.many
 	}
 	f, why := p.Form()
 	var weights []unsafe.Pointer
-	if why == nn.DeclineServes {
+	if why == device.DeclineServes {
 		weights, why = e.w.Bind(f)
 	}
-	if why != nn.DeclineServes {
-		e.steps.Declined[nn.PartMTP][why] += rows
+	if why != device.DeclineServes {
+		e.steps.Declined[device.PartMTP][why] += rows
 		return why
 	}
 	w := e.width
@@ -95,6 +94,6 @@ func (e *Entry) Entry(z, x []float32, toks []int32, rows int) nn.Decline {
 		}
 		r0 += k
 	}
-	e.steps.Served[nn.PartMTP] += rows
-	return nn.DeclineServes
+	e.steps.Served[device.PartMTP] += rows
+	return device.DeclineServes
 }

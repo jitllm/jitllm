@@ -14,7 +14,6 @@ import (
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // prefillStreamNMSE is the bound a device arm's logits are held to against
@@ -40,7 +39,7 @@ func TestPrefillStreamsCPUBlocks(t *testing.T) {
 	}
 	probeLayers := probe.Cfg.NLayer
 	// Three device chunks and part of a fourth: auto measures the first two.
-	n := 3*nn.MaxDevicePrefillChunk + nn.MaxDevicePrefillChunk/2
+	n := 3*gpu.MaxDevicePrefillChunk + gpu.MaxDevicePrefillChunk/2
 	prompt := probe.Vocab.Encode(strings.Repeat("The quick brown fox jumps over the lazy dog, and then it runs. ", n/10), true)[:n]
 	const gen = 8
 	// Half the model and a few blocks' room: the head and a few blocks resident,

@@ -1,9 +1,8 @@
-package nn
+package cpudev
 
 import (
+	"github.com/jitllm/jitllm/engine/device"
 	"unsafe"
-
-	"github.com/jitllm/jitllm/nn/history"
 )
 
 // HistoryBinding is a block's history as a call reads and writes it: its
@@ -34,19 +33,19 @@ type HistTable struct {
 type History interface {
 	// View is the session's view of the device the history's blocks read
 	// their pages and recurrent state through; nil reads as an empty one.
-	View() *history.View
+	View() *View
 	// MigrateKV takes block li's history of pos positions from the floats k
 	// and v (in), or gives it into them, its rows converted from or to the
 	// history's own format through conv where they are not floats.
-	MigrateKV(li int, k, v []float32, pos int, in bool, conv KVConvDevice) bool
+	MigrateKV(li int, k, v []float32, pos int, in bool, conv device.KVConvDevice) bool
 	// MigrateKVRange is MigrateKV of positions [from, pos), their rows in k
 	// and v from position from.
-	MigrateKVRange(li, from, pos int, k, v []float32, in bool, conv KVConvDevice) bool
+	MigrateKVRange(li, from, pos int, k, v []float32, in bool, conv device.KVConvDevice) bool
 	// MigrateHistory takes block li's history h past its rows -- an entry
 	// each period positions -- from e (in), or gives it into e: the entries
 	// pos positions closed, in order, converted from or to the history's own
 	// format through conv where it is not floats.
-	MigrateHistory(li, h int, e []float32, pos int, in bool, conv KVConvDevice) bool
+	MigrateHistory(li, h int, e []float32, pos int, in bool, conv device.KVConvDevice) bool
 	// Own makes the page block li writes pos into resident and its own,
 	// where its history is paged: a row of a step across sessions writes
 	// its own session's page before any session's rows read.
@@ -54,7 +53,7 @@ type History interface {
 	// Prepare makes block li's history ready for a row at pos, its page
 	// table nseq sequences wide: the page pos is written into resident and
 	// its own, the pages the row reads resident. A decline says why it is not.
-	Prepare(li, pos, nseq int) (HistoryBinding, Decline, error)
+	Prepare(li, pos, nseq int) (HistoryBinding, device.Decline, error)
 	// Commit records that block li wrote the row at pos.
 	Commit(li, pos int)
 	// PrepareRows makes block li's history ready for rows at pos, in any
@@ -62,7 +61,7 @@ type History interface {
 	// row reads resident; keys is the most the call's form reads. A decline
 	// says why the form cannot take them, an error why a page could not be
 	// had.
-	PrepareRows(li int, pos []int, keys int) (Decline, error)
+	PrepareRows(li int, pos []int, keys int) (device.Decline, error)
 	// Rows is how a call of rows binds block li's history, its page table
 	// nseq sequences wide.
 	Rows(li, nseq int) (HistoryBinding, error)
@@ -86,12 +85,4 @@ type Prompt interface {
 	Points() bool
 	Point(pos int) bool
 	Seal(li, slot, pos int)
-}
-
-// SessionBinder is a device that binds a session's view of it to the
-// instance it runs for: prev is the session's view from an earlier lease
-// (nil the first time), bound again in place, h its history and p its
-// prompt. It says false where the device runs no blocks for the instance.
-type SessionBinder interface {
-	BindSession(prev LayerRunner, h HistoryOf, p Prompt) (LayerRunner, bool)
 }

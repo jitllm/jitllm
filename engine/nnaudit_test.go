@@ -15,10 +15,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 
 	"github.com/jitllm/jitllm/convert"
 	"github.com/jitllm/jitllm/convert/gguf"
@@ -245,7 +245,7 @@ const composeWitness = "synth-olmo2.gguf"
 
 // composedOnTheCPU says instance st's account shows forms asked of the CPU:
 // the instance composed every block's code there, and the account read it.
-func composedOnTheCPU(st *Instance) bool { return instanceAsks(st)[nn.CPU] > 0 }
+func composedOnTheCPU(st *Instance) bool { return instanceAsks(st)[device.CPU] > 0 }
 
 // cpuSeesAComposition makes an instance of composeWitness, places its every
 // block on card g beside the CPU, and fails t where its account shows no form
@@ -278,7 +278,7 @@ func cpuSeesAComposition(t *testing.T, g *gpu.GPU) {
 // instanceAsks is how many forms instance s has asked of each device it runs
 // on, the CPU among them, by its account.
 func instanceAsks(s *Instance) map[string]int64 {
-	asks := map[string]int64{nn.CPU: s.Account(nn.CPU).Asks}
+	asks := map[string]int64{device.CPU: s.Account(device.CPU).Asks}
 	for _, at := range s.Locations() {
 		if at != "" {
 			asks[at] = s.Account(at).Asks
@@ -494,8 +494,8 @@ func stepsTogetherOnCard(t *testing.T, st *Instance, m *model.Model, g *gpu.GPU)
 	refusedAtStep(t, g, before)
 	// The card counts the submissions it emits, not those a recording
 	// replays (gpu.Stats.Steps): every block once, at the least.
-	served, _ := now.Steps.Of(nn.ComposedBlock)
-	if had, _ := was.Steps.Of(nn.ComposedBlock); served-had < m.Cfg.NLayer {
+	served, _ := now.Steps.Of(gpu.ComposedBlock)
+	if had, _ := was.Steps.Of(gpu.ComposedBlock); served-had < m.Cfg.NLayer {
 		t.Fatalf("two sessions stepped together served %d block step(s) on the card, where %d blocks ran",
 			served-had, m.Cfg.NLayer)
 	}
@@ -503,7 +503,7 @@ func stepsTogetherOnCard(t *testing.T, st *Instance, m *model.Model, g *gpu.GPU)
 
 // cardDeclines is the steps card g declined so far, its blocks' and its
 // table, sample and input rows', by reason.
-func cardDeclines(g *gpu.GPU) [nn.NumDeclines]int {
+func cardDeclines(g *gpu.GPU) [device.NumDeclines]int {
 	s := g.Stats()
 	b, o := s.BlockDeclines(), s.StepDeclines()
 	for i := range b {
@@ -514,7 +514,7 @@ func cardDeclines(g *gpu.GPU) [nn.NumDeclines]int {
 
 // refusedAtStep fails t on every step card g declined since before for a
 // reason that is not a hardware limit: a part placed on the card runs there.
-func refusedAtStep(t *testing.T, g *gpu.GPU, before [nn.NumDeclines]int) {
+func refusedAtStep(t *testing.T, g *gpu.GPU, before [device.NumDeclines]int) {
 	t.Helper()
 	for _, d := range stepDeclines(before, cardDeclines(g)) {
 		t.Errorf("the card declined %s", d)
@@ -524,15 +524,15 @@ func refusedAtStep(t *testing.T, g *gpu.GPU, before [nn.NumDeclines]int) {
 // stepDeclines names the steps declined between two counts for a reason that
 // is not a hardware limit: the device not serving the part, holding no room
 // for it, or lacking the ISA.
-func stepDeclines(before, after [nn.NumDeclines]int) []string {
+func stepDeclines(before, after [device.NumDeclines]int) []string {
 	var out []string
 	for i := range after {
-		switch nn.Decline(i) {
-		case nn.DeclineServes, nn.DeclineNoRoom, nn.DeclineISA:
+		switch device.Decline(i) {
+		case device.DeclineServes, device.DeclineNoRoom, device.DeclineISA:
 			continue
 		}
 		if n := after[i] - before[i]; n > 0 {
-			out = append(out, fmt.Sprintf("%d step(s): %s", n, nn.DeclineName(i)))
+			out = append(out, fmt.Sprintf("%d step(s): %s", n, device.Decline(i).String()))
 		}
 	}
 	return out
@@ -542,15 +542,15 @@ func stepDeclines(before, after [nn.NumDeclines]int) []string {
 // violations: a step declined as not formed, or for a table it lacked, is
 // named; the hardware limits, and declines from before the decode, are not.
 func TestTheCensusSeesADeclinedStep(t *testing.T) {
-	var before, after [nn.NumDeclines]int
-	before[nn.DeclineNotFormed] = 4
-	after[nn.DeclineNotFormed] = 4
-	after[nn.DeclineServes], after[nn.DeclineNoRoom], after[nn.DeclineISA] = 2, 3, 1
+	var before, after [device.NumDeclines]int
+	before[device.DeclineNotFormed] = 4
+	after[device.DeclineNotFormed] = 4
+	after[device.DeclineServes], after[device.DeclineNoRoom], after[device.DeclineISA] = 2, 3, 1
 	if got := stepDeclines(before, after); len(got) != 0 {
 		t.Fatalf("hardware limits and earlier declines were named: %v", got)
 	}
-	after[nn.DeclineNotFormed]++
-	after[nn.DeclineCaller] = 2
+	after[device.DeclineNotFormed]++
+	after[device.DeclineCaller] = 2
 	if got := stepDeclines(before, after); len(got) != 2 {
 		t.Fatalf("a step declined as not formed and two kept by the caller gave %v, want two findings", got)
 	}
@@ -574,7 +574,7 @@ func cardInstance(t *testing.T, m *model.Model, g *gpu.GPU, opts ...Option) *Ins
 	declined := st.DeviceDeclines()
 	st.Close()
 	spec := testdevices.One("cuda:0")
-	card := nn.DeviceName(spec)
+	card := gpu.DeviceName(spec)
 	st = testInstance(t, m, 16, append(slices.Clone(opts), WithDevices(spec))...)
 	if err := st.SetDevice(g); err != nil {
 		st.Close()
@@ -583,7 +583,7 @@ func cardInstance(t *testing.T, m *model.Model, g *gpu.GPU, opts ...Option) *Ins
 	// A paged block not faulted in yet has no holder to name; none is the
 	// CPU's.
 	for li := range m.Cfg.NLayer {
-		if st.WhereIs(li) == nn.CPU {
+		if st.WhereIs(li) == device.CPU {
 			st.Close()
 			t.Fatalf("the card %s listed alone: block %d runs on the CPU; declined with the CPU: %v", card, li, declined)
 		}
@@ -763,11 +763,11 @@ func auditComposedCPU(t *testing.T, name, path string, opts ...Option) {
 	if m.Cfg.Head != nil {
 		s := testInstance(t, m, 16, instOpts...)
 		defer s.Close()
-		asked := s.Account(nn.CPU).Asks
+		asked := s.Account(device.CPU).Asks
 		for i := range 3 {
 			finite(t, "MarkScores", markerScores(t, s, i))
 		}
-		if n := s.Account(nn.CPU).Asks - asked; n != 0 {
+		if n := s.Account(device.CPU).Asks - asked; n != 0 {
 			t.Fatalf("the questions asked the composer for %d form(s) after the instance was made", n)
 		}
 		return
@@ -779,26 +779,26 @@ func auditComposedCPU(t *testing.T, name, path string, opts ...Option) {
 			t.Fatal(err)
 		}
 		defer tg.Close()
-		asked := tg.st.Account(nn.CPU).Asks
+		asked := tg.st.Account(device.CPU).Asks
 		out := make([]TokenTag, 3)
 		for i := range steps {
 			if err := tg.TagIDs([]int32{1, int32(2 + i), 3}, out); err != nil {
 				t.Fatalf("TagIDs: %v", err)
 			}
 		}
-		if n := tg.st.Account(nn.CPU).Asks - asked; n != 0 {
+		if n := tg.st.Account(device.CPU).Asks - asked; n != 0 {
 			t.Fatalf("the taggings asked the composer for %d form(s) after the instance was made", n)
 		}
-		served, declined := tg.st.Account(nn.CPU).Steps.Of(nn.ComposedBlock)
+		served, declined := tg.st.Account(device.CPU).Steps.Of(gpu.ComposedBlock)
 		for i, n := range declined {
 			if n > 0 {
-				t.Fatalf("%d block steps declined on the composed CPU: %s (%v)", n, nn.DeclineName(i), tg.st.Account(nn.CPU).FormErr)
+				t.Fatalf("%d block steps declined on the composed CPU: %s (%v)", n, device.Decline(i).String(), tg.st.Account(device.CPU).FormErr)
 			}
 		}
 		if served == 0 {
 			t.Fatal("the taggings served no block step on the composed CPU")
 		}
-		if ps, _ := tg.st.Account(nn.CPU).Steps.Of(nn.ComposedPool); ps == 0 {
+		if ps, _ := tg.st.Account(device.CPU).Steps.Of(ComposedPool); ps == 0 {
 			t.Fatal("the taggings served no readout on the composed CPU")
 		}
 		return
@@ -809,7 +809,7 @@ func auditComposedCPU(t *testing.T, name, path string, opts ...Option) {
 			t.Fatal(err)
 		}
 		defer e.Close()
-		asked := e.st.Account(nn.CPU).Asks
+		asked := e.st.Account(device.CPU).Asks
 		for i := range steps {
 			v, err := e.Embed([]int32{1, int32(2 + i), 3})
 			if err != nil {
@@ -817,13 +817,13 @@ func auditComposedCPU(t *testing.T, name, path string, opts ...Option) {
 			}
 			finite(t, "Embed", v)
 		}
-		if n := e.st.Account(nn.CPU).Asks - asked; n != 0 {
+		if n := e.st.Account(device.CPU).Asks - asked; n != 0 {
 			t.Fatalf("the embeddings asked the composer for %d form(s) after the instance was made", n)
 		}
-		served, declined := e.st.Account(nn.CPU).Steps.Of(nn.ComposedBlock)
+		served, declined := e.st.Account(device.CPU).Steps.Of(gpu.ComposedBlock)
 		for i, n := range declined {
 			if n > 0 {
-				t.Fatalf("%d block steps declined on the composed CPU: %s (%v)", n, nn.DeclineName(i), e.st.Account(nn.CPU).FormErr)
+				t.Fatalf("%d block steps declined on the composed CPU: %s (%v)", n, device.Decline(i).String(), e.st.Account(device.CPU).FormErr)
 			}
 		}
 		if served == 0 {
@@ -833,7 +833,7 @@ func auditComposedCPU(t *testing.T, name, path string, opts ...Option) {
 	}
 	s := testInstance(t, m, 16, instOpts...)
 	defer s.Close()
-	asked := s.Account(nn.CPU).Asks
+	asked := s.Account(device.CPU).Asks
 	for i := range steps {
 		lg, err := s.Forward(int32(1 + i))
 		if err != nil {
@@ -841,47 +841,47 @@ func auditComposedCPU(t *testing.T, name, path string, opts ...Option) {
 		}
 		finite(t, "Forward", lg)
 	}
-	if n := s.Account(nn.CPU).Asks - asked; n != 0 {
+	if n := s.Account(device.CPU).Asks - asked; n != 0 {
 		t.Fatalf("the decode asked the composer for %d form(s) after the instance was made", n)
 	}
-	served, declined := s.Account(nn.CPU).Steps.Of(nn.ComposedBlock)
+	served, declined := s.Account(device.CPU).Steps.Of(gpu.ComposedBlock)
 	total := served
 	var named []string
 	for i, n := range declined {
 		total += n
 		if n > 0 {
-			named = append(named, fmt.Sprintf("%d %s", n, nn.DeclineName(i)))
+			named = append(named, fmt.Sprintf("%d %s", n, device.Decline(i).String()))
 		}
 	}
 	if want := steps * m.Cfg.NLayer; total != want {
 		t.Fatalf("the census counts %d block steps on the CPU, where the decode ran %d", total, want)
 	}
-	t.Logf("composed CPU: %d of %d block steps served; declined: %s (%v)", served, total, strings.Join(named, ", "), s.Account(nn.CPU).FormErr)
+	t.Logf("composed CPU: %d of %d block steps served; declined: %s (%v)", served, total, strings.Join(named, ", "), s.Account(device.CPU).FormErr)
 	if served != total {
-		t.Fatalf("the composed CPU declined %d of %d block steps: %s (%v)", total-served, total, strings.Join(named, ", "), s.Account(nn.CPU).FormErr)
+		t.Fatalf("the composed CPU declined %d of %d block steps: %s (%v)", total-served, total, strings.Join(named, ", "), s.Account(device.CPU).FormErr)
 	}
-	asked = s.Account(nn.CPU).Asks
+	asked = s.Account(device.CPU).Asks
 	if _, err := s.Prefill([]int32{1, 2, 3, 4, 5}); err != nil {
 		t.Fatalf("Prefill: %v", err)
 	}
-	if n := s.Account(nn.CPU).Asks - asked; n != 0 {
+	if n := s.Account(device.CPU).Asks - asked; n != 0 {
 		t.Fatalf("the prefill asked the composer for %d form(s) after the instance was made", n)
 	}
 	bs := newSessBatch(m, 2, 16, instOpts...)
 	defer bs.Close()
-	asked = bs.Account(nn.CPU).Asks
+	asked = bs.Account(device.CPU).Asks
 	for i := range steps {
 		if _, err := bs.ForwardBatch([]int32{int32(1 + i), int32(4 + i)}); err != nil {
 			t.Fatalf("ForwardBatch: %v", err)
 		}
 	}
-	if n := bs.Account(nn.CPU).Asks - asked; n != 0 {
+	if n := bs.Account(device.CPU).Asks - asked; n != 0 {
 		t.Fatalf("two sessions stepped together asked the composer for %d form(s) after the instance was made", n)
 	}
 	if pixelGraphs(m) != nil {
 		ps := testInstance(t, m, 256, instOpts...)
 		defer ps.Close()
-		asked := ps.Account(nn.CPU).Asks
+		asked := ps.Account(device.CPU).Asks
 		for range 2 {
 			rows, err := testEncodePicture(ps, auditPicture(t))
 			if err != nil {
@@ -889,7 +889,7 @@ func auditComposedCPU(t *testing.T, name, path string, opts ...Option) {
 			}
 			finite(t, "EncodePicture", rows)
 		}
-		if n := ps.Account(nn.CPU).Asks - asked; n != 0 {
+		if n := ps.Account(device.CPU).Asks - asked; n != 0 {
 			t.Fatalf("the pictures asked the composer for %d form(s) after the instance was made", n)
 		}
 	}

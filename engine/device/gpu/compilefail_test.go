@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/format/quant"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestCompileFailureIsDeclined places one block on the fake device twice:
@@ -15,8 +15,8 @@ import (
 // card that cannot build a block's code says so where placement reads it.
 func TestCompileFailureIsDeclined(t *testing.T) {
 	p := fakePlan()
-	q4 := func(rows, k int) nn.Weight {
-		return nn.Weight{T: quant.Q4_0, Data: make([]byte, rows*(k/32)*18), Rows: rows, K: k}
+	q4 := func(rows, k int) jlm.Weight {
+		return jlm.Weight{T: quant.Q4_0, Data: make([]byte, rows*(k/32)*18), Rows: rows, K: k}
 	}
 	w := denseWeights(p, q4)
 	run := func(fail bool) (bool, string, int) {

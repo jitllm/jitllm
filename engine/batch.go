@@ -1,8 +1,6 @@
 package engine
 
-import (
-	"github.com/jitllm/jitllm/nn"
-)
+import "github.com/jitllm/jitllm/engine/device"
 
 // rowOwner is the session whose history row i of a ragged step reads and
 // writes, and the slot there: the batch's own slot seq[i], or in a step across
@@ -36,7 +34,7 @@ func (s *Instance) rowsRouted(tokens []int32, seq, pos []int, nlogit, seqs int) 
 	// The rows' input rows, scale, positions and per-layer inputs through the
 	// composed graph (cpuembed.go).
 	bple := s.inputSide(n)
-	if why := s.embedRows(s.bx[:n*c.ResidW()], bple, tokens[:n], pos[:n], s.plane(n)); why != nn.DeclineServes {
+	if why := s.embedRows(s.bx[:n*c.ResidW()], bple, tokens[:n], pos[:n], s.plane(n)); why != device.DeclineServes {
 		return nil, s.embedDeclined(why)
 	}
 	s.tock(opResid, t0)
@@ -98,7 +96,7 @@ func (s *Instance) rowsRouted(tokens []int32, seq, pos []int, nlogit, seqs int) 
 	// The CPU's composed head runs the wanted rows and applies every stage
 	// of the head's graph.
 	if !headOnDev && nlogit > 0 {
-		if why := s.headRows(s.bx, s.blogits, nil, nlogit, s.plane(n)); why != nn.DeclineServes {
+		if why := s.headRows(s.bx, s.blogits, nil, nlogit, s.plane(n)); why != device.DeclineServes {
 			return nil, cpuHeadRefused(why)
 		}
 	}

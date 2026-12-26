@@ -1,9 +1,9 @@
 package engine
 
 import (
+	"github.com/jitllm/jitllm/engine/device/cpudev"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // weightSource is where an instance's forms read their weights: the CPU
@@ -25,7 +25,7 @@ func newWeightSource(m *model.Model, dense *model.Dense, outW *model.Tensor, out
 
 // tensors is where block li's forms read their weights: l, its copy, or
 // with no block the model's own.
-func (w *weightSource) tensors(li int, l *model.Layer) nn.Tensors {
+func (w *weightSource) tensors(li int, l *model.Layer) cpudev.Tensors {
 	switch {
 	case l != nil:
 		return l
@@ -54,7 +54,7 @@ func (w *weightSource) vector(li int, l *model.Layer, r jlm.Role) []float32 {
 }
 
 // modelTensors is the model's own tensors as a form reads them
-// (nn.Tensors): the dense ones and the head the instance projects
+// (cpudev.Tensors): the dense ones and the head the instance projects
 // through, and with input the input rows' embeddings.
 type modelTensors struct {
 	m       *model.Model
@@ -82,10 +82,10 @@ func (t *modelTensors) held(r jlm.Role) *model.Tensor {
 	return t.dense.Matrix(r)
 }
 
-// Bytes is nn.Tensors': the model's matrix of role r as a form reads it.
-func (t *modelTensors) Bytes(r jlm.Role) ([]byte, *nn.Packed, int) { return t.held(r).Bytes() }
+// Bytes is cpudev.Tensors': the model's matrix of role r as a form reads it.
+func (t *modelTensors) Bytes(r jlm.Role) ([]byte, *jlm.PackedSpans, int) { return t.held(r).Bytes() }
 
-// Floats is nn.Tensors': the model's vector of role r, nil for none.
+// Floats is cpudev.Tensors': the model's vector of role r, nil for none.
 func (t *modelTensors) Floats(r jlm.Role) []float32 {
 	if r == jlm.RoleOutputNorm {
 		return t.outNorm

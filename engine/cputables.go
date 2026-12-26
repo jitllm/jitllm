@@ -5,7 +5,6 @@ import (
 
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 
 	"github.com/jitllm/jitllm/composer"
 	"github.com/jitllm/jitllm/graph"
@@ -54,7 +53,7 @@ func (s *Instance) tableGraphs() []*graph.Graph {
 }
 
 // axesPlanes is the planes of the instance's rotary over several position
-// axes, its first table's (nn.LayerPlan.RopeTabs): the model's, none on a
+// axes, its first table's (device.LayerPlan.RopeTabs): the model's, none on a
 // tower's, whose rotary is a grid table (gridPlanes), nor on a rotary of
 // one position.
 func (s *Instance) axesPlanes() []float32 {
@@ -65,7 +64,7 @@ func (s *Instance) axesPlanes() []float32 {
 }
 
 // gridPlanes is a tower's grid table's planes for a device
-// (nn.LayerPlan.GridPlanes), each pair's axis after them; nil on any other
+// (device.LayerPlan.GridPlanes), each pair's axis after them; nil on any other
 // instance and on a tower that turns nothing.
 func (s *Instance) gridPlanes() []float32 {
 	if st := s.runGraphs(); s.inRun() && st != nil {
@@ -114,8 +113,8 @@ func (s *Instance) marksCap() int {
 // ropeTables writes the rotary tables of rows rows -- row i at cache
 // position pos[i] of slot seq[i] (slot 0 where seq is nil) of the session
 // whose marks are marks -- into each of cs's tables, on the device the
-// instance places them on (nn.TablesDevice).
-func (s *Instance) ropeTables(marks *model.RopeMarks, seq, pos []int, cs nn.RopeTables) error {
+// instance places them on (device.TablesDevice).
+func (s *Instance) ropeTables(marks *model.RopeMarks, seq, pos []int, cs graph.RopeTables) error {
 	if s.tables == nil {
 		return fmt.Errorf("model: the rotary tables have no device on this instance")
 	}
@@ -180,7 +179,7 @@ func (s *Instance) rowTables(seq, pos []int) error {
 			}
 			slots[j] = sj
 		}
-		var at nn.RopeTables
+		var at graph.RopeTables
 		for st, b := range s.bcs {
 			if b != nil {
 				at[st] = b[i*s.tabW[st]:]

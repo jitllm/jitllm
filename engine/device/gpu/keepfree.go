@@ -589,7 +589,7 @@ func (p *Pool) keepLift(opened, free, floor uint64) {
 }
 
 // Squeezed reports that a floor lowered a device's budget below what it
-// holds and its blocks have not left yet (nn.Squeezer).
+// holds and its blocks have not left yet (engine.Squeezer).
 func (g *GPU) Squeezed() bool {
 	for _, d := range g.devs {
 		if d.squeezed.Load() {
@@ -600,7 +600,7 @@ func (g *GPU) Squeezed() bool {
 }
 
 // SettleSqueeze pages every squeezed device's weights out to its budget: the
-// caller had nowhere to move its blocks (nn.Squeezer).
+// caller had nowhere to move its blocks (engine.Squeezer).
 func (g *GPU) SettleSqueeze() {
 	for _, d := range g.devs {
 		if !d.squeezed.Load() {

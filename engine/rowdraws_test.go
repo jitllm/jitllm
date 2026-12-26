@@ -25,7 +25,7 @@ import (
 // back the row wanting them and the host's draws', four rows of the
 // vocabulary, where the read-back step reads every row's; a row with no
 // top-k whose survivors pass the card's candidates comes back with its
-// logits (nn.RowDraw), and most do not. The violation: the last drawn row
+// logits (device.RowDraw), and most do not. The violation: the last drawn row
 // of each form draws by the first's sampler (rowDrawFault), and the min-p
 // row's and the last top-k row's tokens part from their own.
 func TestStepDrawsEachRowsSampler(t *testing.T) {

@@ -8,7 +8,7 @@ import (
 	"github.com/jitllm/jitllm/graph"
 )
 
-// A speculation's rows rollback on the card (nn.RecRowKeeper). A step whose
+// A speculation's rows rollback on the card (engine.RecRowKeeper). A step whose
 // calls keep their rows runs each linear block's keep form -- the block's
 // graph with graph.Attrs.Keeps, formed when the speculation prepares
 // (RecKeepPrep), never at a step -- which stores the block's state and

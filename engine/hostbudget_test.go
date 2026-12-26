@@ -3,11 +3,11 @@ package engine
 import (
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
+	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/model"
 
 	"github.com/jitllm/jitllm/format/quant"
-
-	"github.com/jitllm/jitllm/nn"
 )
 
 // hostHungryDevice is a device whose memory is the host's, as an integrated GPU
@@ -20,12 +20,12 @@ func (d *hostHungryDevice) HostReserved() uint64 { return d.reserved }
 func (d *hostHungryDevice) MatVec([]float32, quant.Type, []byte, []float32, int, int) bool {
 	return false
 }
-func (d *hostHungryDevice) PrepLayer(int, *nn.LayerPlan, *nn.LayerWeights) bool { return false }
-func (d *hostHungryDevice) Layers(int, int, int, int, []float32, nn.RopeTables, *nn.Head) bool {
+func (d *hostHungryDevice) PrepLayer(int, *device.LayerPlan, *device.LayerWeights) bool { return false }
+func (d *hostHungryDevice) Layers(int, int, int, int, []float32, graph.RopeTables, *device.Head) bool {
 	return false
 }
-func (d *hostHungryDevice) PrepHead(*nn.Head) bool { return false }
-func (d *hostHungryDevice) HeadResident() bool     { return false }
+func (d *hostHungryDevice) PrepHead(*device.Head) bool { return false }
+func (d *hostHungryDevice) HeadResident() bool         { return false }
 func (d *hostHungryDevice) MigrateKV(int, []float32, []float32, int, bool) bool {
 	return false
 }
@@ -35,7 +35,7 @@ func (d *hostHungryDevice) MigrateRec(int, []float32, []float32, bool) bool { re
 func (d *hostHungryDevice) ReserveKV(int) bool                              { return true }
 func (d *hostHungryDevice) ReleaseLayers(int, int)                          {}
 func (d *hostHungryDevice) Reserve(int, int) bool                           { return true }
-func (d *hostHungryDevice) PrewarmLayer(int, *nn.LayerPlan, *nn.LayerWeights) bool {
+func (d *hostHungryDevice) PrewarmLayer(int, *device.LayerPlan, *device.LayerWeights) bool {
 	return false
 }
 

@@ -4,9 +4,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestAPromptOfSeveralStreamsSplitsOnTheCard prefills a model of several
@@ -41,7 +41,7 @@ func TestAPromptOfSeveralStreamsSplitsOnTheCard(t *testing.T) {
 			want := cpuDecode(t, m, ids, toks, opts...)
 			for _, dev := range stepDevices() {
 				t.Run(dev, func(t *testing.T) {
-					got, st, _ := composedDecode(t, m, opts, dev, ids, toks, nn.ComposedBlock, false, false)
+					got, st, _ := composedDecode(t, m, opts, dev, ids, toks, gpu.ComposedBlock, false, false)
 					if st.PromptSplits == 0 {
 						t.Fatalf("a %d-row prompt over a reserved width of %d was not split (%s)", prompt, st.ReservedPrompt, st.LastErr)
 					}

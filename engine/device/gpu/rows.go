@@ -7,7 +7,8 @@ import (
 
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/composer"
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/engine/device"
+	"github.com/jitllm/jitllm/graph"
 )
 
 // ragStep is one LayersRows call's rows, read by layersOnce while it runs.
@@ -21,7 +22,7 @@ type ragStep struct {
 	// recording's key) is made for.
 	self uint64
 	// seqLen is the positions one sequence of a session's batch spans
-	// (nn.RowsDevice): row r is sequence (slot[r]-pos[r])/seqLen of its
+	// (engine.RowsDevice): row r is sequence (slot[r]-pos[r])/seqLen of its
 	// session.
 	seqLen int
 	// runs is the rows grouped by sequence, each run's rows in position order,
@@ -56,7 +57,7 @@ func (r *ragStep) oneSequence() bool {
 
 // LayersRows runs one step for len(pos) rows, every block and the head, and
 // fills head.Tokens with each row's greedy token and, with head.RowLogits, reads
-// each row's logits into head.Logits (see nn.RowsDevice). The rows may be
+// each row's logits into head.Logits (see engine.RowsDevice). The rows may be
 // independent sequences or one sequence's prompt.
 //
 // It is batched prefill with different attention: the batched scratch runs the
@@ -64,7 +65,7 @@ func (r *ragStep) oneSequence() bool {
 // reads its own sequence's keys (kernels.AttnScoresRagged/AttnAccRagged),
 // softmaxes over its own count and ends in its own argmax. N sequences cost
 // one pass over the weights instead of N.
-func (g *devTier) LayersRows(lo, hi int, pos, slot []int, seqLen int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
+func (g *devTier) LayersRows(lo, hi int, pos, slot []int, seqLen int, x []float32, cs graph.RopeTables, head *device.Head) bool {
 	v := g.as(0)
 	if v == nil {
 		return false
@@ -78,17 +79,17 @@ func (g *devTier) LayersRows(lo, hi int, pos, slot []int, seqLen int, x []float3
 // group's rows in it, and the group's step, head and rows gathered.
 type rowGroups struct {
 	rs                   ragStep
-	head                 nn.Head
+	head                 device.Head
 	ord, gi, pos, slot   []int
 	sid                  []uint64
 	x, ple, cut, lg, hid []float32
-	cs                   nn.RopeTables
+	cs                   graph.RopeTables
 	tok, toks            []int32
 }
 
 // layersRows is LayersRows for rs's rows, each of its own session where
 // rs.sid is set and of rs.self's otherwise.
-func (g *devTier) layersRows(lo, hi int, rs *ragStep, x []float32, cs nn.RopeTables, head *nn.Head) bool {
+func (g *devTier) layersRows(lo, hi int, rs *ragStep, x []float32, cs graph.RopeTables, head *device.Head) bool {
 	fail := func(f string, a ...any) bool {
 		g.mu.Lock()
 		g.fail(fmt.Sprintf("rows: "+f, a...))
@@ -107,7 +108,7 @@ func (g *devTier) layersRows(lo, hi int, rs *ragStep, x []float32, cs nn.RopeTab
 	defer g.restoreGeom(prev)
 	switch {
 	case g.rowsFaulted("noswa"):
-		cs = nn.RopeTables{cs[0]}
+		cs = graph.RopeTables{cs[0]}
 	}
 	if n < 1 || len(slot) != n || lo < 0 || lo > hi || (lo == hi && head == nil) {
 		return fail("%d positions, %d slots, blocks [%d,%d)", n, len(slot), lo, hi)
@@ -238,7 +239,7 @@ func (g *devTier) layersRows(lo, hi int, rs *ragStep, x []float32, cs nn.RopeTab
 // group the rows wanting the head lead, as they lead the step. Each group's
 // rows, their side inputs among them, are gathered into the session's
 // scratch and its outputs scattered back.
-func (g *devTier) rowsInGroups(lo, hi, grp int, rs *ragStep, x []float32, cs nn.RopeTables, head *nn.Head) bool {
+func (g *devTier) rowsInGroups(lo, hi, grp int, rs *ragStep, x []float32, cs graph.RopeTables, head *device.Head) bool {
 	n := len(rs.pos)
 	xw := len(x) / n
 	want, vocab, embd := 0, 0, 0
@@ -342,13 +343,13 @@ func (g *devTier) rowsInGroups(lo, hi, grp int, rs *ragStep, x []float32, cs nn.
 		if rs.sid != nil {
 			q.rs.sid = q.sid
 		}
-		var h *nn.Head
+		var h *device.Head
 		if head != nil && k > 0 {
 			q.head = *head
 			q.tok = slices.Grow(q.tok[:0], m)[:m]
 			q.head.Tokens, q.head.LogitRows, q.head.Logits, q.head.Hidden = q.tok, k, nil, nil
 			// A group's wanted rows are not the step's: its rows' logits come
-			// back and the step draws them (nn.Head.RowDraws).
+			// back and the step draws them (device.Head.RowDraws).
 			q.head.RowDraws, q.head.HostRows = nil, 0
 			if head.RowLogits && vocab > 0 {
 				q.lg = slices.Grow(q.lg[:0], k*vocab)[:k*vocab]
@@ -371,7 +372,7 @@ func (g *devTier) rowsInGroups(lo, hi, grp int, rs *ragStep, x []float32, cs nn.
 			g.stepToks = q.toks
 		}
 		g.mu.Unlock()
-		var qcs nn.RopeTables
+		var qcs graph.RopeTables
 		for t, c := range cs {
 			if c != nil {
 				qcs[t] = q.cs[t]
@@ -419,8 +420,8 @@ func (g *devTier) rowsWidth(lo, n int) int {
 // prepRagged builds bs's ragged-decode set once, outside any session: Compile
 // and Alloc are driver calls a capture forbids. Callers hold g.mu. The head's
 // part (the batched projection and the per-row argmax) is built only for a
-// step that runs the head, and over the rows it wants (nn.Head.LogitRows).
-func (g *devTier) prepRagged(bs *blockScratch, rowsHead *nn.Head, n int) bool {
+// step that runs the head, and over the rows it wants (device.Head.LogitRows).
+func (g *devTier) prepRagged(bs *blockScratch, rowsHead *device.Head, n int) bool {
 	if bs == nil {
 		return false
 	}
@@ -435,8 +436,8 @@ func (g *devTier) prepRagged(bs *blockScratch, rowsHead *nn.Head, n int) bool {
 // prepRowsHead readies bs's per-row head -- the composer's head over the
 // rows a step wants, their logits and tokens -- once, outside any session.
 // A ragged step needs it, and so does a chunk whose head wants every row
-// (nn.Head.RowLogits on Layers). Callers hold g.mu.
-func (g *devTier) prepRowsHead(bs *blockScratch, rowsHead *nn.Head, n int) bool {
+// (device.Head.RowLogits on Layers). Callers hold g.mu.
+func (g *devTier) prepRowsHead(bs *blockScratch, rowsHead *device.Head, n int) bool {
 	for {
 		ok, narrowed := g.prepRowsHeadAt(bs, rowsHead, n)
 		if !narrowed {
@@ -448,7 +449,7 @@ func (g *devTier) prepRowsHead(bs *blockScratch, rowsHead *nn.Head, n int) bool 
 // prepRowsHeadAt is one try of prepRowsHead, in a window of its own: where
 // the per-row logits gave way (narrowHeadRows) it reports narrowed, their
 // buffers given back as its window closes, and the next try holds fewer.
-func (g *devTier) prepRowsHeadAt(bs *blockScratch, rowsHead *nn.Head, n int) (ok, narrowed bool) {
+func (g *devTier) prepRowsHeadAt(bs *blockScratch, rowsHead *device.Head, n int) (ok, narrowed bool) {
 	defer g.scratchWin().close()
 	R := bs.rows
 	fail := func(err error) (bool, bool) { g.fail("rows: " + err.Error()); return false, false }
@@ -611,7 +612,7 @@ func (g *devTier) rowLogitsBytes() uint64 {
 // softcap, the composer's head writing the logits they read -- at placement
 // and at PrepHead, so no step compiles them. Callers hold g.mu.
 func (g *devTier) prepRowsReserved() {
-	bb := g.reservedFor(nn.ComposedBlock)
+	bb := g.reservedFor(ComposedBlock)
 	if bb == nil || g.bs == nil || g.bs.head == nil || !g.bs.head.ok {
 		return
 	}
@@ -621,7 +622,7 @@ func (g *devTier) prepRowsReserved() {
 	was := g.prewarming
 	g.prewarming = true
 	defer func() { g.prewarming = was }()
-	if !g.prepRowsHead(bb, &nn.Head{}, bb.rows) {
+	if !g.prepRowsHead(bb, &device.Head{}, bb.rows) {
 		g.fail("the reserved width's per-row head: " + g.LastErr)
 	}
 }
@@ -660,13 +661,13 @@ type rowsCall struct {
 // block lives in the cache of the device that holds the block. The head rides
 // the last block's step where it is on that device, and is a step of its own
 // on the device holding it otherwise.
-func (g *GPU) LayersRows(lo, hi int, pos, slot []int, seqLen int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
+func (g *GPU) LayersRows(lo, hi int, pos, slot []int, seqLen int, x []float32, cs graph.RopeTables, head *device.Head) bool {
 	return g.layersRows(&g.rows, 0, lo, hi, pos, slot, nil, seqLen, x, cs, head)
 }
 
 // layersRows is LayersRows for session self, with each row's session, or nil
 // for self's; c is self's rows call.
-func (g *GPU) layersRows(c *rowsCall, self uint64, lo, hi int, pos, slot []int, sid []uint64, seqLen int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
+func (g *GPU) layersRows(c *rowsCall, self uint64, lo, hi int, pos, slot []int, sid []uint64, seqLen int, x []float32, cs graph.RopeTables, head *device.Head) bool {
 	beside := g.rowsCalls.Add(1) > 1
 	defer g.rowsCalls.Add(-1)
 	g.mu.Lock()
@@ -713,7 +714,7 @@ func (g *GPU) layersRows(c *rowsCall, self uint64, lo, hi int, pos, slot []int, 
 		return ok
 	}
 	for i, r := range rs {
-		var h *nn.Head
+		var h *device.Head
 		if i == len(rs)-1 {
 			h = head
 		}
@@ -774,7 +775,7 @@ func (g *GPU) layersRows(c *rowsCall, self uint64, lo, hi int, pos, slot []int, 
 // submission there (chain.go). taken is false where the step is not one to
 // chain, or the device declined it before running anything: the runs then
 // go one by one.
-func (g *GPU) rowsChain(c *rowsCall, self uint64, rs []run, pos, slot []int, sid []uint64, seqLen int, x []float32, cs nn.RopeTables, head *nn.Head) (ok, taken bool) {
+func (g *GPU) rowsChain(c *rowsCall, self uint64, rs []run, pos, slot []int, sid []uint64, seqLen int, x []float32, cs graph.RopeTables, head *device.Head) (ok, taken bool) {
 	if len(rs) < 2 || slices.ContainsFunc(rs, func(o run) bool { return o.dev != rs[0].dev }) {
 		return false, false
 	}
@@ -883,7 +884,7 @@ func (g *GPU) stageEnd(d *devTier) {
 }
 
 // RowsWidth is the widest step of at most want rows every device holding a
-// block can run (nn.RowsWidther): each device's batched scratch for it held
+// block can run (engine.RowsWidther): each device's batched scratch for it held
 // or built now (batchFor), halving the width until one fits; on a device
 // whose every block the composer serves in the reserved width, that width
 // (rowsReserved). 0 when none does, or no device holds a block.
@@ -931,7 +932,7 @@ func (g *GPU) RowsWidth(want int) int {
 // recurrent seat for seqs sequences (growSeat); with head, the device holding
 // the head has its per-row head too. A scratch that does not build is an
 // error, not a shortage of room.
-func (g *GPU) rowsRoom(sid uint64, rows, seqs int, head *nn.Head) (bool, error) {
+func (g *GPU) rowsRoom(sid uint64, rows, seqs int, head *device.Head) (bool, error) {
 	g.resetCause(sid, true)
 	if g.roomFaulted("noroom-lie") || g.roomFaulted("narrow-lie") {
 		return true, nil
@@ -970,7 +971,7 @@ func (g *GPU) rowsRoom(sid uint64, rows, seqs int, head *nn.Head) (bool, error) 
 // the head's in the home set, which holds it -- riding the home set's
 // blocks where the device holds any, a call of its own otherwise. Callers
 // hold g.mu.
-func (g *devTier) setsRoom(sid uint64, rows, seqs int, h *nn.Head) (bool, error) {
+func (g *devTier) setsRoom(sid uint64, rows, seqs int, h *device.Head) (bool, error) {
 	prev := g.geoCur
 	defer g.useGeom(prev)
 	held, linear, headDone := false, false, h == nil
@@ -995,7 +996,7 @@ func (g *devTier) setsRoom(sid uint64, rows, seqs int, h *nn.Head) (bool, error)
 		if g.bs == nil {
 			return false, nil
 		}
-		hk := (*nn.Head)(nil)
+		hk := (*device.Head)(nil)
 		if k == (geoKey{}) {
 			hk, headDone = h, true
 		}
@@ -1047,7 +1048,7 @@ func (e errStepBuild) Error() string { return "the step's scratch does not build
 // priced before it is asked for, a padded step's head being the scratch's
 // rows of logits. A set that does not build is an errStepBuild. Callers hold
 // g.mu.
-func (g *devTier) stepRoom(lo, n int, head *nn.Head) (bool, error) {
+func (g *devTier) stepRoom(lo, n int, head *device.Head) (bool, error) {
 	var w int
 	switch {
 	case g.rowsReserved() || lo < 0 && g.headReserved():
@@ -1094,7 +1095,7 @@ func (g *devTier) stepRoom(lo, n int, head *nn.Head) (bool, error) {
 // rows. What is built costs nothing, and a width reserved at placement had
 // them reserved with it (reserveRowsHead). Callers hold g.mu, with the head
 // on this device.
-func (g *devTier) rowsHeadRoom(bs *blockScratch, head *nn.Head) bool {
+func (g *devTier) rowsHeadRoom(bs *blockScratch, head *device.Head) bool {
 	if g.NoScratchReserve {
 		return true
 	}
@@ -1114,35 +1115,35 @@ func (g *devTier) rowsHeadRoom(bs *blockScratch, head *nn.Head) bool {
 	return false
 }
 
-// RowsRoom is rowsRoom for the zero session (nn.RowsRoomer).
-func (g *GPU) RowsRoom(rows, seqs int, head *nn.Head) (bool, error) {
+// RowsRoom is rowsRoom for the zero session (engine.RowsRoomer).
+func (g *GPU) RowsRoom(rows, seqs int, head *device.Head) (bool, error) {
 	return g.rowsRoom(0, rows, seqs, head)
 }
 
-// RowsRoom is the session's (nn.RowsRoomer): its recurrent seat is its own.
-func (s *gpuSession) RowsRoom(rows, seqs int, head *nn.Head) (bool, error) {
+// RowsRoom is the session's (engine.RowsRoomer): its recurrent seat is its own.
+func (s *gpuSession) RowsRoom(rows, seqs int, head *device.Head) (bool, error) {
 	return s.g.rowsRoom(s.sid, rows, seqs, head)
 }
 
-// RowsWidth forwards the tier's (nn.RowsWidther): scratch is the device's,
+// RowsWidth forwards the tier's (engine.RowsWidther): scratch is the device's,
 // not a session's.
 func (s *gpuSession) RowsWidth(want int) int { return s.g.RowsWidth(want) }
 
-func (s *gpuSession) LayersRows(lo, hi int, pos, slot []int, seqLen int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
+func (s *gpuSession) LayersRows(lo, hi int, pos, slot []int, seqLen int, x []float32, cs graph.RopeTables, head *device.Head) bool {
 	defer s.leave(s.inputsTo(s.step()))
 	s.rows.in = s
 	return s.g.layersRows(&s.rows, s.sid, lo, hi, pos, slot, nil, seqLen, x, cs, head)
 }
 
 // LayersSessions runs one step for rows of different sessions on this GPU, row
-// i being sess[i]'s sequence at pos[i] (nn.SessionStepper): every block's
+// i being sess[i]'s sequence at pos[i] (engine.SessionStepper): every block's
 // weights are read once for all of them, where one session after another
 // reads them once each. Each row's history is its own session's. A session may
 // take several rows -- a prompt chunk beside the others' decoding -- which
 // must be its next positions, each once (devTier.groupRuns refuses a gap or a
 // repeat); every row's K and V are written before any row attends, so a
 // chunk's rows see each other causally.
-func (s *gpuSession) LayersSessions(lo, hi int, sess []nn.LayerRunner, pos []int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
+func (s *gpuSession) LayersSessions(lo, hi int, sess []device.LayerRunner, pos []int, x []float32, cs graph.RopeTables, head *device.Head) bool {
 	// The session's own lists, reused: a session steps from one goroutine.
 	s.sidBuf = slices.Grow(s.sidBuf[:0], len(sess))[:len(sess)]
 	s.slotBuf = slices.Grow(s.slotBuf[:0], len(sess))[:len(sess)]
@@ -1166,7 +1167,7 @@ func (s *gpuSession) LayersSessions(lo, hi int, sess []nn.LayerRunner, pos []int
 }
 
 // RowTokens reports that a joint step's head sets each wanted row's greedy
-// token (nn.RowTokens): readHeadChunk reads the tokens whatever RowLogits
+// token (engine.RowTokens): readHeadChunk reads the tokens whatever RowLogits
 // says.
 func (s *gpuSession) RowTokens() bool { return true }
 
@@ -1217,7 +1218,7 @@ func (g *GPU) RecMark() {
 	g.recMark(0)
 }
 
-// recMark marks the session's state on every device (nn.RecRewinder).
+// recMark marks the session's state on every device (engine.RecRewinder).
 func (g *GPU) recMark(sid uint64) {
 	for _, d := range g.devs {
 		d.recMark(sid)

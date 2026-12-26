@@ -15,7 +15,6 @@ import (
 	"github.com/jitllm/jitllm/engine/device/cpu"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestComposedRopeTableOverAxes runs the composer's rotary table over one
@@ -84,7 +83,7 @@ func composedRopeAxes(t *testing.T, run ropeRunner, rows int) {
 			name = fmt.Sprintf("%d pairs over sections %v interleaved %v", tc.pairs, tc.sections, tc.interleaved)
 		}
 		t.Run(name, func(t *testing.T) {
-			rope := nn.Rope{NRot: 2 * tc.pairs, Base: 1e6, Neox: true}
+			rope := graph.Rope{NRot: 2 * tc.pairs, Base: 1e6, Neox: true}
 			axis := make([]int, tc.pairs)
 			if multi {
 				// The pair map is transcribed here from the references
@@ -113,7 +112,7 @@ func composedRopeAxes(t *testing.T, run ropeRunner, rows int) {
 				for p := range pairs {
 					pairs[p] = jlm.RopePair{Axis: axis[p], Freq: p}
 				}
-				rope.Runs = nn.PairRuns(pairs)
+				rope.Runs = graph.PairRuns(pairs)
 			}
 			got := run(t, rope, at)
 			worst := 0.0
@@ -198,9 +197,9 @@ func composedRopeAxes(t *testing.T, run ropeRunner, rows int) {
 
 // ropeRunner runs the composer's table for rope over sections at a step of
 // a row each of at, each row at its positions on the rotary axes, with the
-// planes the model folds (nn.Rope.TabPlanes) and the blocks the plan
+// planes the model folds (graph.Rope.TabPlanes) and the blocks the plan
 // carries, and returns the table, its guard checked.
-type ropeRunner func(t *testing.T, rope nn.Rope, at [][composer.RopeAxes]uint32) []float32
+type ropeRunner func(t *testing.T, rope graph.Rope, at [][composer.RopeAxes]uint32) []float32
 
 // ropeRowTables is the rows' table and the marks that put each row of at at
 // its positions (OpRopePos): a row whose axes agree is at its cache
@@ -278,7 +277,7 @@ func passedWords(codes []composer.Code, g *graph.Graph, rows int) map[string]int
 	return n
 }
 
-func composedRopeCodes(t *testing.T, d composer.Device, rope nn.Rope, rows, marks int) ([]composer.Code, *graph.Graph) {
+func composedRopeCodes(t *testing.T, d composer.Device, rope graph.Rope, rows, marks int) ([]composer.Code, *graph.Graph) {
 	t.Helper()
 	rt := graph.RopeTable{NRot: rope.NRot, Axes: rope.TableAxes()}
 	g := rt.Build()
@@ -315,7 +314,7 @@ func unguard(t *testing.T, w []uint32, n int) []float32 {
 	return got
 }
 
-func planeWords(rope nn.Rope) []uint32 {
+func planeWords(rope graph.Rope) []uint32 {
 	var w []uint32
 	for _, v := range rope.TabPlanes(rope.NRot / 2) {
 		w = append(w, math.Float32bits(v))
@@ -325,7 +324,7 @@ func planeWords(rope nn.Rope) []uint32 {
 
 // gpuRope launches the table on d.
 func gpuRope(d backend.Device) ropeRunner {
-	return func(t *testing.T, rope nn.Rope, at [][composer.RopeAxes]uint32) []float32 {
+	return func(t *testing.T, rope graph.Rope, at [][composer.RopeAxes]uint32) []float32 {
 		t.Helper()
 		rows := len(at)
 		rowTab, marksTab, marks := ropeRowTables(t, at)
@@ -390,7 +389,7 @@ func gpuRope(d backend.Device) ropeRunner {
 
 // cpuRope calls the table on this host's CPU, each code once a call of its
 // calls' space, each operand where its call words say.
-func cpuRope(t *testing.T, rope nn.Rope, at [][composer.RopeAxes]uint32) []float32 {
+func cpuRope(t *testing.T, rope graph.Rope, at [][composer.RopeAxes]uint32) []float32 {
 	t.Helper()
 	rows := len(at)
 	rowTab, marksTab, marks := ropeRowTables(t, at)
@@ -480,7 +479,7 @@ func cpuRope(t *testing.T, rope nn.Rope, at [][composer.RopeAxes]uint32) []float
 // kernel replaced formed it: the same frequency recurrence rather than a fresh
 // Pow per pair, so a difference here is about the kernel and not about two
 // different sets of frequencies.
-func ropeTabOracle(r nn.Rope, pos, npairs int) []float64 {
+func ropeTabOracle(r graph.Rope, pos, npairs int) []float64 {
 	out := make([]float64, 2*npairs)
 	step := math.Pow(r.Base, -2/float64(r.NRot))
 	ms := r.Scale

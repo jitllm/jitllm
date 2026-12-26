@@ -4,8 +4,9 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/sched"
 )
 
@@ -42,8 +43,8 @@ const minSlots = 1
 // frees, and nothing else. ws is the shape, not a copy of the bytes; ensure
 // refreshes where the host holds them.
 type page struct {
-	ws    []nn.Weight // the block's matrices, in layer.tensors() order
-	bytes uint64      // what the set costs on the device while it is resident
+	ws    []jlm.Weight // the block's matrices, in layer.tensors() order
+	bytes uint64       // what the set costs on the device while it is resident
 	// round is the driver's page rounding of those buffers beyond bytes, which
 	// a page-in also has to find room for (scratch.go).
 	round uint64
@@ -54,8 +55,8 @@ type page struct {
 	uses int
 	// ensure re-points every slice in ws at where the card's frames (fr)
 	// hold those bytes NOW, and is nil for a caller that does not page its
-	// own weights. See nn.LayerWeights.Ensure.
-	ensure func(*nn.LayerWeights, *jlm.Frames) error
+	// own weights. See device.LayerWeights.Ensure.
+	ensure func(*device.LayerWeights, *jlm.Frames) error
 	fr     *jlm.Frames
 }
 
@@ -73,7 +74,7 @@ func (l *layer) tensors() []**resident {
 
 // pageSizeWhy is pageSize with the reason, naming the tensor and its format:
 // ws is block l's matrices in l.mats' order.
-func (g *devTier) pageSizeWhy(l *layer, ws []nn.Weight) (uint64, string, bool) {
+func (g *devTier) pageSizeWhy(l *layer, ws []jlm.Weight) (uint64, string, bool) {
 	var total uint64
 	for i, x := range ws {
 		if len(x.Data) == 0 {
@@ -886,7 +887,7 @@ func (g *devTier) pageInHold(li, lo, hi int) bool {
 		}
 		g.fail(fmt.Sprintf("block %d needs %d bytes and nothing can be paged out (%d of %d used, %d slot(s); pool %s: %d of %d)",
 			li, l.pg.bytes+l.pg.round, g.used, g.limit, g.slots(), g.pool.Name(), g.pool.Used(), g.pool.Limit()))
-		g.noteCause(nn.FailRoom)
+		g.noteCause(device.FailRoom)
 		return false
 	}
 	// The room is held from here to the last tensor's upload: another device
@@ -903,7 +904,7 @@ func (g *devTier) pageInHold(li, lo, hi int) bool {
 			}
 			g.fail(fmt.Sprintf("block %d needs %d bytes and its pool %s has %d of %d used by its devices",
 				li, l.pg.bytes+l.pg.round, g.pool.Name(), g.pool.Used(), g.pool.Limit()))
-			g.noteCause(nn.FailRoom)
+			g.noteCause(device.FailRoom)
 			return false
 		}
 	}
@@ -932,7 +933,7 @@ func (g *devTier) pageInHold(li, lo, hi int) bool {
 			}
 			defer pin.Release()
 		}
-		var w nn.LayerWeights
+		var w device.LayerWeights
 		w.Ensure = l.pg.ensure
 		if err := l.pg.ensure(&w, l.pg.fr); err != nil {
 			g.fail(fmt.Sprintf("block %d page-in: %v", li, err))
@@ -1001,7 +1002,7 @@ func (g *devTier) pageInHold(li, lo, hi int) bool {
 // next block is not resident, since a submission names its blocks' buffers:
 // under the MRU policy that is one submission for the pinned prefix and one
 // per streamed block, each one host/device crossing.
-func (g *devTier) submit(sid uint64, bs *blockScratch, lo, hi, pos int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
+func (g *devTier) submit(sid uint64, bs *blockScratch, lo, hi, pos int, x []float32, cs graph.RopeTables, head *device.Head) bool {
 	if lo >= hi {
 		// An empty range, with or without a head: layersOnce owns that rule.
 		if head != nil && !g.headHold(hi, lo, hi, true) {
@@ -1045,7 +1046,7 @@ func (g *devTier) submit(sid uint64, bs *blockScratch, lo, hi, pos int, x []floa
 			}
 			g.mu.Unlock()
 		}
-		h := (*nn.Head)(nil)
+		h := (*device.Head)(nil)
 		if end >= hi {
 			h = head
 		}
@@ -1163,7 +1164,7 @@ func (g *devTier) pageToBudget() {
 // It is false for a unified device, whose buffers alias host memory
 // (backend.HostImport, resident.imported): dropping the host page there would
 // be a use-after-free. It stays true under paging, because pageIn re-reads the
-// block's bytes through nn.LayerWeights.Ensure, faulting the page back in.
+// block's bytes through device.LayerWeights.Ensure, faulting the page back in.
 //
 // A streamed block is no: it reads its routed sheets from the host every
 // token, and the expert pages they land in are that cache.

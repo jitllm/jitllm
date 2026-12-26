@@ -10,7 +10,6 @@ import (
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // centredModel is LFM2 350M restated non-causal (jlm.FlagNonCausal): its
@@ -67,7 +66,7 @@ func centredModelAs(t *testing.T, flags2 jlm.Flags2) *model.Model {
 
 // centredRunRows is the prompt's rows: past two submissions of a card,
 // inside three.
-const centredRunRows = 2*nn.MaxDevicePrefillChunk + 126
+const centredRunRows = 2*gpu.MaxDevicePrefillChunk + 126
 
 // centredPrompt is one bidirectional run of centredRunRows rows (a
 // non-causal decoder's prompt, as engine.Decider asks one) and of its first
@@ -80,7 +79,7 @@ func centredPrompt(t *testing.T, m *model.Model) (long, short []model.Span) {
 		t.Fatalf("the prompt is %d rows, short of %d", len(ids), centredRunRows)
 	}
 	return []model.Span{{Tokens: ids[:centredRunRows], Bidir: true}},
-		[]model.Span{{Tokens: ids[:nn.MaxDevicePrefillChunk-112], Bidir: true}}
+		[]model.Span{{Tokens: ids[:gpu.MaxDevicePrefillChunk-112], Bidir: true}}
 }
 
 // centredLogits is the last row's logits of spans, layers of the blocks on

@@ -3,9 +3,9 @@ package engine
 import (
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestSpeculationComposesOnce: an instance's speculations share one draft
@@ -43,10 +43,10 @@ func TestSpeculationComposesOnce(t *testing.T) {
 		return append([]int32{y}, ys...)
 	}
 	first := round()
-	c0 := in.Account(nn.CPU).Asks
+	c0 := in.Account(device.CPU).Asks
 	for i := range 2 {
 		got := round()
-		if n := in.Account(nn.CPU).Asks - c0; n != 0 {
+		if n := in.Account(device.CPU).Asks - c0; n != 0 {
 			t.Fatalf("speculation %d asked the composer %d times", i+2, n)
 		}
 		if len(got) != len(first) {
@@ -99,9 +99,9 @@ func TestChangingTheCountComposesNothing(t *testing.T) {
 		in := testInstance(t, m, 96, append(append([]Option(nil), openOpts...), WithCPU(cd))...)
 		defer in.Close()
 		session(in)
-		c0 := in.Account(nn.CPU).Asks
+		c0 := in.Account(device.CPU).Asks
 		session(in)
-		if n := in.Account(nn.CPU).Asks - c0; n != 0 {
+		if n := in.Account(device.CPU).Asks - c0; n != 0 {
 			t.Fatalf("counts %v asked the composer %d times", counts, n)
 		}
 	})
@@ -122,10 +122,10 @@ func TestChangingTheCountComposesNothing(t *testing.T) {
 			}
 			session(in)
 			was := cardComposed(g)
-			c0 := in.Account(nn.CPU).Asks
+			c0 := in.Account(device.CPU).Asks
 			session(in)
 			composedNothingSince(t, g, was, "counts changing")
-			if n := in.Account(nn.CPU).Asks - c0; n != 0 {
+			if n := in.Account(device.CPU).Asks - c0; n != 0 {
 				t.Fatalf("counts %v asked the CPU's composer %d times", counts, n)
 			}
 		})

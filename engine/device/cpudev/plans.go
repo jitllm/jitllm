@@ -1,6 +1,7 @@
-package nn
+package cpudev
 
 import (
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
 )
@@ -12,7 +13,7 @@ import (
 type Tensors interface {
 	// Bytes is the matrix of role r: its bytes, its planes where it is
 	// packed, and its rows; nil for one it does not hold.
-	Bytes(r jlm.Role) ([]byte, *Packed, int)
+	Bytes(r jlm.Role) ([]byte, *jlm.PackedSpans, int)
 	// Floats is the vector of role r, nil for one it does not hold.
 	Floats(r jlm.Role) []float32
 }
@@ -66,7 +67,7 @@ type PartsPlan struct {
 	HeadNorm bool
 	HeadW    PartWeights
 	// Infill is the vocabulary's tables an infill draw reads (InfillTables).
-	Infill InfillTables
+	Infill graph.InfillTables
 	// D is a row's width, NVocab the vocabulary, TopLog the most log
 	// probabilities a draw returns.
 	D, NVocab, TopLog int
@@ -98,8 +99,8 @@ type PartsPlan struct {
 	TablesW           PartWeights
 	// KV is each history format's conversions, by KVFmt (KVF32's are
 	// none): the instance's own, KVFmt, and every one a session may bring.
-	KV    [KVFormats][]KVConvPlan
-	KVFmt KVFmt
+	KV    [device.KVFormats][]KVConvPlan
+	KVFmt device.KVFmt
 }
 
 // TablePlan is a rotary's table: a row's and a call's rows'.
@@ -134,17 +135,6 @@ type PartPlans struct {
 // video's frames are a class far past any picture's.
 type BandScratch struct{ Acc, HAcc, BandOut int }
 
-// ChainedParts is a chained tower's blocks on a device: block i over the rows
-// in -- the rows the block before it left, then the earlier blocks' and the
-// grouping bounds it reads beside them -- into out, its weights block li's
-// tensors w as the instance's pager holds them; and the head over the last
-// block's rows and the earlier blocks' it reads beside them, into out, its
-// picture's words pic.
-type ChainedParts interface {
-	ChainBlock(i, li int, w Tensors, req, pos []uint32, in [][]float32, out []float32) error
-	ChainHead(req, pos, pic []uint32, in [][]float32, out []float32) error
-}
-
 // PartWeights is where a part's form reads its weights: block Block's
 // tensors Of (-1 and the model's own for a part of no block), bound by the
 // device where the form reads them.
@@ -156,54 +146,10 @@ type PartWeights struct {
 // PlacedParts is an instance's parts on a device; a part the plan states
 // none of is nil.
 type PlacedParts struct {
-	Head   HeadDevice
-	Pool   PoolDevice
-	Entry  EntryDevice
-	Inputs InputsDevice
-	Tables TablesDevice
-	KVConv [KVFormats]KVConvDevice
-}
-
-// BlockSetPlacer is a device that prepares several blocks in one call,
-// composing them side by side: PrepLayer of each lis[i] with plan ps[i].
-type BlockSetPlacer interface {
-	PrepLayers(lis []int, ps []*LayerPlan)
-}
-
-// LanePlacer readies a device for a placement of n blocks read through l,
-// none composed yet: the experts and weights it pages in, the rotaries'
-// planes, the experts' count and whether its calls are profiled.
-type LanePlacer interface {
-	PlaceLanes(n int, l Lease, planes [MaxRopeTables][]float32, nExpert int, prof bool)
-}
-
-// PartsPlacer composes every part of a plan on a device and makes them the
-// parts the instance runs there.
-type PartsPlacer interface {
-	PlaceParts(*PartsPlan) PlacedParts
-}
-
-// PartsAheadFormer composes a parts plan's forms beside the rest of a
-// placement's composition, before PlaceParts makes them the parts: the
-// returned func waits for them.
-type PartsAheadFormer interface {
-	FormPartsAhead(*PartsPlan) (wait func())
-}
-
-// PartPlacer composes a tower's parts on a device, their weights read in
-// dense and each tap's in taps.
-type PartPlacer interface {
-	PlaceStated(p PartPlans, dense Tensors, taps []Tensors) (StatedParts, error)
-}
-
-// BlockRows says whether block li's rows run on the device as one call, and
-// why not.
-type BlockRows interface {
-	RowsServed(li int) Decline
-}
-
-// BankViewer says whether block li's routed banks, at entries e, read as one
-// view of its experts' pages on the device, of n blocks.
-type BankViewer interface {
-	BankViews(li, n int, e [3]*jlm.Entry) bool
+	Head   device.HeadDevice
+	Pool   device.PoolDevice
+	Entry  device.EntryDevice
+	Inputs device.InputsDevice
+	Tables device.TablesDevice
+	KVConv [device.KVFormats]device.KVConvDevice
 }

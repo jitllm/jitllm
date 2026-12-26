@@ -4,10 +4,10 @@ import (
 	"os"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestACardHoldingOnlyItsLastBlockHandsTheCPUTheCut places every block but
@@ -63,12 +63,12 @@ func TestACardHoldingOnlyItsLastBlockHandsTheCPUTheCut(t *testing.T) {
 					}
 					defer g.Close()
 					ran++
-					blocks := map[int]Place{last: {On: spec, Experts: nn.CPU}}
+					blocks := map[int]Place{last: {On: spec, Experts: device.CPU}}
 					for li := range last {
-						blocks[li] = Place{On: nn.CPU, Pin: true}
+						blocks[li] = Place{On: device.CPU, Pin: true}
 					}
 					st := testInstance(t, m, len(ids)+decode+2,
-						WithPlacement(Placement{Blocks: blocks, Head: &Place{On: nn.CPU, Pin: true}, Strict: true}))
+						WithPlacement(Placement{Blocks: blocks, Head: &Place{On: device.CPU, Pin: true}, Strict: true}))
 					defer st.Close()
 					if err := st.SetDevice(g); err != nil {
 						t.Fatalf("%v (%s)", err, g.Err())

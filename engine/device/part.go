@@ -1,7 +1,7 @@
-package nn
+package device
 
 import (
-	"math"
+	"github.com/jitllm/jitllm/graph"
 	"time"
 )
 
@@ -89,55 +89,6 @@ func (k Part) String() string {
 // Parts names the parts of a model the composer serves, each counted apart
 // (Steps.Of).
 type Parts uint32
-
-const (
-	ComposedHead Parts = 1 << PartHead
-	// ComposedBlock serves a block whole from its graph (LayerPlan.Graph).
-	ComposedBlock Parts = 1 << PartBlock
-	// ComposedPrompt serves a prompt chunk's blocks whole at the chunk's
-	// rows: a form a width, as the tier keeps a scratch a width.
-	ComposedPrompt Parts = 1 << PartPrompt
-	// ComposedTable serves a call's rotary tables from their graphs
-	// (LayerPlan.Tables) at its rows' rotary positions, a step's, a
-	// ragged step's or a prompt chunk's.
-	ComposedTable Parts = 1 << PartTable
-	// ComposedSample serves a one-row step's greedy token from its graph
-	// (Head.Sample).
-	ComposedSample Parts = 1 << PartSample
-	// ComposedEmbed serves the input rows from their graph (Head.Embed),
-	// a decode step's and a prompt chunk's, gathered on the device the
-	// caller promises them to (EmbedDevice).
-	ComposedEmbed Parts = 1 << PartEmbed
-	// PromptEmbed counts what ComposedEmbed serves of a prompt chunk's input
-	// rows (Stats.ServedPart), apart from a decode step's.
-	PromptEmbed Parts = 1 << PartEmbedRows
-	// CopiedOut selects in Stats.ServedPart the copies of block outputs
-	// written apart from x (servedCopy): a block the composer serves asks
-	// for one where it needs it.
-	CopiedOut Parts = 1 << PartCopy
-	// ComposedTower serves a non-causal call's blocks whole from their
-	// graphs: a vision tower's, over a picture's rows (the card's runserve.go).
-	ComposedTower Parts = 1 << PartTower
-	// ComposedRows serves a picture's rows apart from its blocks from their
-	// graphs: a tower's entry and projector (RowsPart, picrows.go).
-	ComposedRows Parts = 1 << PartRows
-	// ComposedConv serves a convolutional tower's blocks whole from their
-	// graphs.
-	ComposedConv Parts = 1 << PartConv
-	// ConvertedHalves selects in Stats.ServedPart a binary16 history page's
-	// conversions a migration ran (the card's kvhalves.go).
-	ConvertedHalves Parts = 1 << PartHalves
-	// ComposedMTP serves a prediction block's entry, ComposedPool an
-	// embedding model's readout.
-	ComposedMTP  Parts = 1 << PartMTP
-	ComposedPool Parts = 1 << PartPool
-	// EveryPart is every part the composer serves, for a count over all of
-	// them.
-	EveryPart Parts = 1<<NumParts - 2
-	// ComposedStep is every part of a step: its input rows, tables, blocks
-	// (a prompt chunk's and a picture's among them), head and token.
-	ComposedStep = ComposedEmbed | ComposedTable | ComposedBlock | ComposedPrompt | ComposedTower | ComposedRows | ComposedHead | ComposedSample
-)
 
 // Steps is what a device served an instance, part by part: the steps the
 // composer's forms ran there, the steps it declined and why
@@ -231,130 +182,6 @@ type KVConvDevice interface {
 	Convert(narrow bool, hd int, f []float32, h []byte) bool
 }
 
-// DrawArgs is a draw's sampler: its top-k (0 for none), 1/T, top-p and
-// min-p, and its penalties with the window they count (nil where they are
-// off).
-type DrawArgs struct {
-	TopK                int
-	InvTemp, TopP, MinP float32
-	// CutInvTemp is the 1/T the cuts read: InvTemp where the temperature
-	// comes before them, 1 where it comes after.
-	CutInvTemp float32
-	// Typical is typical-p, off at 0 and at 1 or more. XTC is XTC's
-	// threshold this draw, 0 for none; XTCMix the probability a
-	// distribution mixes its cut in at.
-	Typical, XTC, XTCMix float32
-	// Sigma is top-n-sigma's n, off where not above 0: a draw with it runs
-	// the cut's typical forms, top-k or not. DynRange and DynExp are the
-	// dynamic temperature's range, off where not above 0, and exponent.
-	Sigma, DynRange, DynExp float32
-	// Mirostat is a Mirostat draw's version, 0 for none, with its tau, eta
-	// and mu; Mu receives the next mu.
-	Mirostat         int
-	MiroTau, MiroEta float32
-	MiroMu           float32
-	Mu               *float32
-	Penalty          Penalties
-	Window           []float32
-	// Dry is each token's DRY exponent plus one, 0 where DRY leaves it, nil
-	// for none: a marked token falls by DryMult times
-	// e to DryLogBase times the exponent (graph.SampleStage).
-	Dry                 []float32
-	DryMult, DryLogBase float32
-	// Infill runs the fill-in-the-middle draw over the survivors before the
-	// draw, at a top-k of at most InfillMaxK.
-	Infill bool
-}
-
-// DrawForm is the composed draw a sampled draw over a row of n logits runs
-// (HeadDevice.Draw): the walk over the SampleMaxK best (graph.SampleWalk),
-// the row's (graph.SampleRow), or the cut's (graph.SampleCut) with its
-// typical and top-k variants. Mirostat and infill draws are none of these.
-type DrawForm uint8
-
-const (
-	DrawWalk DrawForm = iota
-	DrawRow
-	DrawCut
-	DrawCutTyp
-	DrawCutK
-	DrawCutKTyp
-	// DrawForms is how many forms there are.
-	DrawForms
-)
-
-// DrawWords is the most words a draw's form reads past its row (CutWords).
-const DrawWords = 12
-
-// Ext is a's typical-p and XTC's threshold as the forms read them, +Inf
-// where off, and whether the draw takes a cut's typical form: either is on,
-// or top-n-sigma or a dynamic temperature is.
-func (a *DrawArgs) Ext() (typ, xtc float32, on bool) {
-	typ, xtc = float32(math.Inf(1)), float32(math.Inf(1))
-	if a.Typical > 0 && a.Typical < 1 {
-		typ, on = a.Typical, true
-	}
-	if a.XTC > 0 {
-		xtc, on = a.XTC, true
-	}
-	return typ, xtc, on || a.Sigma > 0 || a.DynRange > 0
-}
-
-// Form is the form a's sampled draw over n logits runs, false for a
-// Mirostat or an infill draw.
-func (a *DrawArgs) Form(n int) (DrawForm, bool) {
-	if a.Mirostat != 0 || a.Infill {
-		return 0, false
-	}
-	topK := a.TopK > 0 && a.TopK < n
-	if topK && a.TopK <= SampleMaxK && a.Sigma <= 0 {
-		return DrawWalk, true
-	}
-	_, _, typOn := a.Ext()
-	switch {
-	case topK && typOn:
-		return DrawCutKTyp, true
-	case topK:
-		return DrawCutK, true
-	case typOn:
-		return DrawCutTyp, true
-	case a.MinP > 0 || a.TopP < 1:
-		return DrawCut, true
-	}
-	return DrawRow, true
-}
-
-// CutWords is a's words for its form f at the uniform u, mix the
-// probability XTC's cut mixes in at (graph.SampleRow's sample.row,
-// SampleCut's sample.cut): the row's 1/T and u, or the cut's 1/T, top-p,
-// min-p and u, then k for a top-k form, top-n-sigma's n, typical-p, XTC's
-// threshold, mix and the dynamic temperature for a typical one, and the
-// cuts' 1/T last. The walk's are not these.
-func (a *DrawArgs) CutWords(f DrawForm, u, mix float32) (w [DrawWords]float32) {
-	typ, xtc, _ := a.Ext()
-	switch f {
-	case DrawRow:
-		w[0], w[1] = a.InvTemp, u
-	case DrawCutKTyp:
-		w = [DrawWords]float32{a.InvTemp, a.TopP, a.MinP, u, float32(a.TopK), a.Sigma, typ, xtc, mix, a.DynRange, a.DynExp, a.CutInvTemp}
-	case DrawCutK:
-		w = [DrawWords]float32{a.InvTemp, a.TopP, a.MinP, u, float32(a.TopK), a.CutInvTemp}
-	case DrawCutTyp:
-		w = [DrawWords]float32{a.InvTemp, a.TopP, a.MinP, u, a.Sigma, typ, xtc, mix, a.DynRange, a.DynExp, a.CutInvTemp}
-	case DrawCut:
-		w = [DrawWords]float32{a.InvTemp, a.TopP, a.MinP, u, a.CutInvTemp}
-	}
-	return w
-}
-
-// Penalties are a draw's penalties over the tokens its window holds: the
-// repeat penalty once a token (1 is none), then presence once a token and
-// frequency once a count subtracted (0 is none).
-type Penalties [3]float32
-
-// NoPenalties leaves every logit as it is.
-func NoPenalties() Penalties { return Penalties{1, 0, 0} }
-
 // WindowLogLen is the changes a WindowLog keeps.
 const WindowLogLen = 256
 
@@ -380,10 +207,6 @@ func (l *WindowLog) Keeps(m uint64) bool { return m <= l.Seq && l.Seq-m <= Windo
 // At is change n's id, n one the log keeps.
 func (l *WindowLog) At(n uint64) int32 { return l.IDs[n%WindowLogLen] }
 
-// Off reports whether p leaves every logit as it is, whatever the window
-// holds.
-func (p Penalties) Off() bool { return p == NoPenalties() }
-
 // HeadDevice is a device running the head and the samplers: the head over a
 // row (Head) or a call's rows (HeadRows), the output norm alone, a label
 // pick, the greedy token, a draw at a uniform, a draw's distribution (every
@@ -404,13 +227,13 @@ type HeadDevice interface {
 	OutNorm(dst, x []float32, n int) Decline
 	Pick(x []float32, ids []int32, vals []float32) Decline
 	Greedy(logits []float32) (int32, bool)
-	Draw(logits []float32, a DrawArgs, u float32) (int32, bool)
-	Dist(logits []float32, a DrawArgs, pall []float32) (dense bool, ids []uint32, vals []float32, ok bool)
+	Draw(logits []float32, a graph.DrawArgs, u float32) (int32, bool)
+	Dist(logits []float32, a graph.DrawArgs, pall []float32) (dense bool, ids []uint32, vals []float32, ok bool)
 	Mask(dst, logits, mask []float32) bool
 	Logprobs(logits []float32, n int) (row []float32, ids []uint32, ok bool)
 	Decide(vals, keep, params, prior, probs, stats []float32) bool
 	Adaptive(p []float32, ids []uint32, cand []float32, w [6]float32, logits, q, pd []float32) (sum, weight float32, ok bool)
-	Stage(logits, p []float32, ids []uint32, cand []float32, a DrawArgs, w [4]float32, out []float32) bool
+	Stage(logits, p []float32, ids []uint32, cand []float32, a graph.DrawArgs, w [4]float32, out []float32) bool
 	Keep(logits, p []float32, ids []uint32, cand []float32, w [2]float32, out []float32) bool
 }
 
@@ -426,7 +249,7 @@ type EntryDevice interface {
 // into each of cs's tables; SetGrid makes them a grid table's over a picture, its
 // request req and its rows pos.
 type TablesDevice interface {
-	Tables(desc, marks []uint32, cs RopeTables) error
+	Tables(desc, marks []uint32, cs graph.RopeTables) error
 	SetGrid(req, pos []uint32)
 }
 
@@ -448,11 +271,4 @@ type InputsDevice interface {
 // scores of the rows the request words req name.
 type PoolDevice interface {
 	Pool(x []float32, n int, req []uint32, out []float32, raw bool, norm float32) bool
-}
-
-// RequestDevice is a device whose blocks read the step's request words
-// (composer.TableRequest): a marker head's question type. req holds for
-// every call that follows until the next SetRequest.
-type RequestDevice interface {
-	SetRequest(req []uint32)
 }

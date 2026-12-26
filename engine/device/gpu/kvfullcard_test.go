@@ -1,9 +1,8 @@
 package gpu
 
 import (
+	"github.com/jitllm/jitllm/engine/device"
 	"testing"
-
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestHistoryMovesToTheCPUFromAFullCard is the small card a server parks rows on:
@@ -33,7 +32,7 @@ func TestHistoryMovesToTheCPUFromAFullCard(t *testing.T) {
 	kvDim := p.NKVHead * p.HeadDim
 	k, v := make([]float32, pos*kvDim), make([]float32, pos*kvDim)
 	a, b := g.Attach(), g.Attach()
-	for _, s := range []nn.LayerDevice{a, b} {
+	for _, s := range []device.Layer{a, b} {
 		if !s.PrepLayer(0, p, w) {
 			t.Fatalf("PrepLayer: %s", g.Err())
 		}

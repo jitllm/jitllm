@@ -15,10 +15,10 @@ import (
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/sched"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/engine/tune"
 	"github.com/jitllm/jitllm/internal/testmodels"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // pagedExpertModels are the mixtures whose banks the composed block serves
@@ -107,7 +107,7 @@ func TestComposedExpertPagesServe(t *testing.T) {
 							t.Fatal(err)
 						}
 						defer m.Close()
-						got, st, _ := composedDecode(t, m, instOpts, dev, ids, toks, nn.ComposedBlock, false, false, opts...)
+						got, st, _ := composedDecode(t, m, instOpts, dev, ids, toks, gpu.ComposedBlock, false, false, opts...)
 						// Bytes read from the file, not frames claimed: the card's
 						// staging claims a frame for every page it sends, copied
 						// from the host's frames where they hold it.
@@ -126,7 +126,7 @@ func TestComposedExpertPagesServe(t *testing.T) {
 					// rest by default: the reference is then those blocks' banks
 					// in pages, served like the whole ones.
 					want, whole, _ := decode(t, false, false, arms[0])
-					if n, d := whole.ServedPart(nn.ComposedBlock); n == 0 || d != 0 {
+					if n, d := whole.ServedPart(gpu.ComposedBlock); n == 0 || d != 0 {
 						t.Fatalf("the default placement served %d block steps and declined %d (%s)", n, d, declinesOf(whole))
 					}
 					if whole.StreamBlocks > 0 {
@@ -142,7 +142,7 @@ func TestComposedExpertPagesServe(t *testing.T) {
 						{"cache", slots, false, arms[0]}, {"cache under one page", slots, true, arms[0]}, {"cache under one page " + arms[1].name, slots, true, arms[1]}} {
 						t.Run(arm.name, func(t *testing.T) {
 							got, st, read := decode(t, arm.budget, false, arm.page, stream(arm.slots))
-							served, declined := st.ServedPart(nn.ComposedBlock)
+							served, declined := st.ServedPart(gpu.ComposedBlock)
 							switch {
 							case st.StreamBlocks < moe:
 								t.Fatalf("%d blocks placed streamed of the %d mixtures: the configuration under test was not selected", st.StreamBlocks, moe)
@@ -201,7 +201,7 @@ func TestComposedExpertPagesServe(t *testing.T) {
 					// tried), and the logits stay in the card's band.
 					t.Run("cache by cost", func(t *testing.T) {
 						got, st, _ := decode(t, false, true, arms[0], stream(slots))
-						served, declined := st.ServedPart(nn.ComposedBlock)
+						served, declined := st.ServedPart(gpu.ComposedBlock)
 						hosted := st.MissHosted[0] + st.MissHosted[1]
 						switch {
 						case st.StreamBlocks < moe:
@@ -248,7 +248,7 @@ func TestComposedExpertPagesServe(t *testing.T) {
 // first, would be a chunk with its streamed experts on the host.
 func TestComposedExpertPagesMove(t *testing.T) {
 	for _, name := range []string{"synth-glm4moe-hf" + q8Suffix, "synth-qwen2moe-hf" + q8Suffix, "Qwen3-MOE-4x0.6B-Q4_K_M.gguf"} {
-		for _, parts := range []nn.Parts{nn.ComposedBlock} {
+		for _, parts := range []device.Parts{gpu.ComposedBlock} {
 			t.Run(name, func(t *testing.T) {
 				path := jlmOf(t, testmodels.Path(name))
 				blocksMoveBetweenDevicesWith(t, path, moveWhole, parts, func(st gpu.Stats) {
@@ -628,7 +628,7 @@ func TestComposedExpertPagesMoveToTheCPU(t *testing.T) {
 				defer m.Close()
 				toks := cpuTokens(t, m, ntok+1, instOpts...)
 				nl := m.Cfg.NLayer
-				run := func(move bool) ([][]float32, int, [nn.NumDeclines]int) {
+				run := func(move bool) ([][]float32, int, [device.NumDeclines]int) {
 					st := testInstance(t, m, ntok+2, instOpts...)
 					defer st.Close()
 					st.SetDeviceFallback(false)
@@ -656,7 +656,7 @@ func TestComposedExpertPagesMoveToTheCPU(t *testing.T) {
 						}
 						out = append(out, slices.Clone(lg))
 					}
-					served, declined := st.Account(nn.CPU).Steps.Of(nn.ComposedBlock)
+					served, declined := st.Account(device.CPU).Steps.Of(gpu.ComposedBlock)
 					return out, served, declined
 				}
 				want, _, _ := run(false)
@@ -675,7 +675,7 @@ func TestComposedExpertPagesMoveToTheCPU(t *testing.T) {
 				got, served, declined := run(true)
 				for i, n := range declined {
 					if n > 0 {
-						t.Fatalf("the CPU declined %d block steps: %s", n, nn.DeclineName(i))
+						t.Fatalf("the CPU declined %d block steps: %s", n, device.Decline(i).String())
 					}
 				}
 				if served != (back-toCPU)*nl {
@@ -684,7 +684,7 @@ func TestComposedExpertPagesMoveToTheCPU(t *testing.T) {
 				if fills := g.Stats().StreamFills - f0; fills == 0 {
 					t.Fatal("the card filled no pages: its banks were not in pages")
 				}
-				composedRan(t, nn.ComposedBlock, nil, g)
+				composedRan(t, gpu.ComposedBlock, nil, g)
 				worst := 0.0
 				for i := range want {
 					e := logitNMSE(want[i], got[i])
@@ -803,7 +803,7 @@ const (
 // table for the arm's page violations to move, and a decode whose misses all
 // run on the host fills no page. The host's side of a miss is
 // TestMissesFollowTheMeasuredCost's.
-func streamOpts(t *testing.T, store *tune.Store, m *model.Model, dev string, a streamArm, parts nn.Parts, noGraph bool, near *uint64, ids, toks []int32, io ...Option) []gpu.Option {
+func streamOpts(t *testing.T, store *tune.Store, m *model.Model, dev string, a streamArm, parts device.Parts, noGraph bool, near *uint64, ids, toks []int32, io ...Option) []gpu.Option {
 	t.Helper()
 	switch a {
 	case streamBudget:
@@ -860,8 +860,8 @@ func streamOpts(t *testing.T, store *tune.Store, m *model.Model, dev string, a s
 			if st.ReservedPrompt != rows {
 				t.Fatalf("%s reserved a prompt of %d rows, not the %d asked", dev, st.ReservedPrompt, rows)
 			}
-			blocks, _ := st.ServedPart(nn.ComposedBlock)
-			kept = s.GPULayers() == m.Cfg.NLayer && st.KVEvictions == 0 && blocks+st.ReplayedPart(nn.ComposedBlock)-st.CardRedone == len(toks)*m.Cfg.NLayer
+			blocks, _ := st.ServedPart(gpu.ComposedBlock)
+			kept = s.GPULayers() == m.Cfg.NLayer && st.KVEvictions == 0 && blocks+st.ReplayedPart(gpu.ComposedBlock)-st.CardRedone == len(toks)*m.Cfg.NLayer
 			return st, placed, streamed, decoded, kept
 		}
 		mixed := mixtureBlocks(m)

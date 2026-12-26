@@ -2,9 +2,8 @@ package engine
 
 import (
 	"fmt"
+	"github.com/jitllm/jitllm/engine/device"
 	"os"
-
-	"github.com/jitllm/jitllm/nn"
 )
 
 // A prompt's host blocks, streamed through the device.
@@ -56,7 +55,7 @@ const prefillStreamMargin = 1.05
 // measured and what it decided.
 type prefillStreamer struct {
 	s        *Instance
-	nd       nn.NamedDevice
+	nd       device.Named
 	mode     PrefillStream
 	chunk    int   // the chunk about to run
 	streamed []int // the blocks moved onto the device for this prompt
@@ -86,7 +85,7 @@ func (s *Instance) newPrefillStreamer(chunks int, bidir bool) *prefillStreamer {
 	if n := s.devCount(); n == 0 || n == s.hi-s.lo {
 		return nil
 	}
-	nd, ok := s.ld.(nn.NamedDevice)
+	nd, ok := s.ld.(device.Named)
 	if !ok || mode == PrefillStreamAuto && chunks < 3 {
 		return nil
 	}

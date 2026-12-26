@@ -1,6 +1,8 @@
-package nn
+package engine
 
-import "github.com/jitllm/jitllm/format/jlm"
+import (
+	"github.com/jitllm/jitllm/format/jlm"
+)
 
 // A joint head's readout (jlm.JointHead) reads its request in the slots the
 // format states (jlm.JointQuestionSpans and on) after the marker rows

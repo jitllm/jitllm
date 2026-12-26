@@ -5,7 +5,8 @@ import (
 	"slices"
 
 	"github.com/jitllm/jitllm/backend"
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/engine/device"
+	"github.com/jitllm/jitllm/graph"
 )
 
 // A non-causal run's set is sized to the call it runs, not to the largest
@@ -223,7 +224,7 @@ func (g *devTier) prewarmSetWidths(k geoKey) {
 
 // buildRunScratch builds the set in use's scratch from plan p at runRowCap
 // rows. Callers hold g.mu with the non-causal set in use.
-func (g *devTier) buildRunScratch(p *nn.LayerPlan) bool {
+func (g *devTier) buildRunScratch(p *device.LayerPlan) bool {
 	cp := g.capped(p)
 	rows := cp.MaxSeq
 	if g.vs().keys > 0 {
@@ -237,7 +238,7 @@ func (g *devTier) buildRunScratch(p *nn.LayerPlan) bool {
 
 // runPlanesAt is setPlanes for a set of rows rows whose score rows are
 // keys wide: a row-chunked set's (LayersPhase), where keys is the picture's.
-func (g *devTier) runPlanesAt(p *nn.LayerPlan, rows, keys int) (int, int64) {
+func (g *devTier) runPlanesAt(p *device.LayerPlan, rows, keys int) (int, int64) {
 	q := *p
 	q.MaxSeq = keys
 	_, rc := planeChunk(rows, q.NHead, scoreStride(&q, rows), g.tiles.qtile, g.tiles.atile, g.planeBudget())
@@ -333,7 +334,7 @@ func (bs *blockScratch) partBytes() int64 {
 }
 
 // ReserveRows makes the set block li runs in able to take a call of n rows
-// (nn.RowsReserver): it grows to n, or shrinks to it when it has been twice
+// (engine.RowsReserver): it grows to n, or shrinks to it when it has been twice
 // what the calls needed for setShrinkCalls calls in a row, and false -- with
 // the set as it was -- is a budget that cannot hold it. A device not holding
 // block li as a non-causal block has nothing to size. A segment whose blocks
@@ -586,7 +587,7 @@ func (g *devTier) resizeRun(n, want int) bool {
 // every tower block's batched twins. The old set is freed first, so a tight
 // budget can hold the new one where it could not hold both; a build the
 // budget does not hold is freed again. Callers hold g.mu and dropped the graph.
-func (g *devTier) runAt(p *nn.LayerPlan, rows int) bool {
+func (g *devTier) runAt(p *device.LayerPlan, rows int) bool {
 	// The build's own window, closed before the budget is read: the scratch
 	// is charged when it settles.
 	ok := func() bool {
@@ -634,7 +635,7 @@ func (g *devTier) heldWith(k geoKey) bool {
 // parts the budget does not hold is refused here, so a picture takes a
 // chunked set rather than meeting no room at its call. Callers hold g.mu
 // and dropped the graph.
-func (g *devTier) setComposedAt(p *nn.LayerPlan, rows int) bool {
+func (g *devTier) setComposedAt(p *device.LayerPlan, rows int) bool {
 	if !g.runAt(p, rows) {
 		return false
 	}
@@ -648,7 +649,7 @@ func (g *devTier) setComposedAt(p *nn.LayerPlan, rows int) bool {
 
 // setKVAt reallocates every tower k/v pair for runRowCap rows, moving its
 // charge by the difference. Callers hold g.mu.
-func (g *devTier) setKVAt(p *nn.LayerPlan) bool {
+func (g *devTier) setKVAt(p *device.LayerPlan) bool {
 	cp := g.capped(p)
 	cache, vcache := g.kvCacheBytes(p, cp.MaxSeq)
 	for _, kvp := range g.runKV() {
@@ -760,7 +761,7 @@ func (g *devTier) headSetAt(rows int) bool {
 	return true
 }
 
-// ReserveRows asks every device (nn.RowsReserver); one not holding block li
+// ReserveRows asks every device (engine.RowsReserver); one not holding block li
 // says yes.
 func (g *GPU) ReserveRows(li, n int) bool {
 	g.resetCause(0, true)
@@ -783,7 +784,7 @@ func (s *gpuSession) ReserveRows(li, n int) bool {
 }
 
 // RowsChunk is the rows every device's row-chunked tower set takes a call,
-// 0 when every set takes a picture whole (nn.RowChunker). Devices that
+// 0 when every set takes a picture whole (engine.RowChunker). Devices that
 // disagree report the narrowest: a phase call is cut to it on all of them.
 func (g *GPU) RowsChunk() int {
 	g.mu.Lock()
@@ -799,16 +800,16 @@ func (g *GPU) RowsChunk() int {
 }
 
 // LayersPhase is Layers over one phase of a row-chunked non-causal block
-// (nn.RowChunker): rows [pos, pos+n) of a picture of keys rows. Phase 1
+// (engine.RowChunker): rows [pos, pos+n) of a picture of keys rows. Phase 1
 // writes the rows' k and v at their positions and leaves x as it was;
 // phase 2 runs their queries over all keys rows' k and v and the rest of
 // the blocks, writing their x. Every chunk's phase 1 runs before any
 // chunk's phase 2, block by block.
-func (g *GPU) LayersPhase(lo, hi, pos, n, keys, phase int, x []float32, cs nn.RopeTables) bool {
+func (g *GPU) LayersPhase(lo, hi, pos, n, keys, phase int, x []float32, cs graph.RopeTables) bool {
 	return g.layersPhase(0, lo, hi, pos, n, keys, phase, x, cs)
 }
 
-func (g *GPU) layersPhase(sid uint64, lo, hi, pos, n, keys, phase int, x []float32, cs nn.RopeTables) bool {
+func (g *GPU) layersPhase(sid uint64, lo, hi, pos, n, keys, phase int, x []float32, cs graph.RopeTables) bool {
 	g.resetCause(sid, true)
 	if phase != 1 && phase != 2 || keys < pos+n {
 		return false
@@ -838,7 +839,7 @@ func (s *gpuSession) RowsChunk() int {
 	return s.g.RowsChunk()
 }
 
-func (s *gpuSession) LayersPhase(lo, hi, pos, n, keys, phase int, x []float32, cs nn.RopeTables) bool {
+func (s *gpuSession) LayersPhase(lo, hi, pos, n, keys, phase int, x []float32, cs graph.RopeTables) bool {
 	defer s.leave(s.inputsTo(s.step()))
 	return s.g.layersPhase(s.sid, lo, hi, pos, n, keys, phase, x, cs)
 }

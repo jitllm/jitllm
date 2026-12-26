@@ -3,8 +3,6 @@ package engine
 import (
 	"fmt"
 	"time"
-
-	"github.com/jitllm/jitllm/nn"
 )
 
 // embedRows is set for the length of one routed step of EmbedSteps: the
@@ -65,11 +63,11 @@ func stepSequences(seqs [][]int32, room, page int) int {
 }
 
 // histRoom is the history the instance's devices take without evicting a
-// page, and the positions a page holds (nn.KVRoomer); a page of 0 bounds
+// page, and the positions a page holds (KVRoomer); a page of 0 bounds
 // nothing. A step's sessions each hold their own pages, so a step past it
 // would send history home or move blocks off the card. s.mu held.
 func (s *Instance) histRoom() (room, page int) {
-	if kr, ok := s.ldCand.(nn.KVRoomer); ok && s.devCount() > 0 {
+	if kr, ok := s.ldCand.(KVRoomer); ok && s.devCount() > 0 {
 		return kr.KVRoom()
 	}
 	return 0, 0

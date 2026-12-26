@@ -11,7 +11,6 @@ import (
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testmodels"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // latentRewrite is a violation of a latent attention block's statement,
@@ -144,11 +143,11 @@ func TestComposedLatentViolations(t *testing.T) {
 			for i := range toks {
 				toks[i] = int32((int(ids[i%len(ids)])*7 + i) % m.Vocab.Size())
 			}
-			parts := nn.ComposedBlock
+			parts := gpu.ComposedBlock
 			for _, dev := range stepDevices() {
 				t.Run(dev, func(t *testing.T) {
 					want, _, _ := composedDecode(t, m, nil, dev, ids, toks, 0, false, false)
-					ref, _, _ := composedDecode(t, m, nil, dev, ids, toks, nn.ComposedBlock|nn.ComposedHead, false, true)
+					ref, _, _ := composedDecode(t, m, nil, dev, ids, toks, gpu.ComposedBlock|gpu.ComposedHead, false, true)
 					widest := 0.0
 					for i := 1; i < len(ref); i++ {
 						widest = max(widest, logitNMSE(want[i], ref[i]))

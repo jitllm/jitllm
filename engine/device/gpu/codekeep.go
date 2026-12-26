@@ -7,10 +7,10 @@ import (
 	"sync"
 
 	"github.com/jitllm/jitllm/backend"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/format/layout"
 	"github.com/jitllm/jitllm/graph"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // A card keeps the code of every block of an instance's range: the blocks it
@@ -25,28 +25,28 @@ import (
 // again (refill) and asks the composer for nothing, unless its bindings ask
 // for another form than its plan did (boundAsFormed).
 
-// ComposeCode is nn.CodeComposer: every card composes each block of lis
+// ComposeCode is engine.CodeComposer: every card composes each block of lis
 // from its plan in ps where it holds neither the block nor its code.
-func (s *gpuSession) ComposeCode(lis []int, ps []*nn.LayerPlan) {
+func (s *gpuSession) ComposeCode(lis []int, ps []*device.LayerPlan) {
 	defer s.leave(s.enter())
 	s.g.composeCode(lis, ps)
 }
 
-// WarmCode is nn.CodeWarmer: every card composes each block of lis from its
+// WarmCode is engine.CodeWarmer: every card composes each block of lis from its
 // plan, side by side.
-func (s *gpuSession) WarmCode(lis []int, ps []*nn.LayerPlan) {
+func (s *gpuSession) WarmCode(lis []int, ps []*device.LayerPlan) {
 	defer s.leave(s.enter())
 	s.g.warmCode(lis, ps)
 }
 
-// Keeps is nn.CodeKeeper: every card holds block li's code from plan p.
-func (s *gpuSession) Keeps(li int, p *nn.LayerPlan) bool { return s.g.keeps(li, p) }
+// Keeps is engine.CodeKeeper: every card holds block li's code from plan p.
+func (s *gpuSession) Keeps(li int, p *device.LayerPlan) bool { return s.g.keeps(li, p) }
 
 // composeCode has the cards compose side by side: each forms its own
 // blocks' code, under its own lock, and none reads another's.
-func (g *GPU) composeCode(lis []int, ps []*nn.LayerPlan) {
+func (g *GPU) composeCode(lis []int, ps []*device.LayerPlan) {
 	var own []int
-	var plans []*nn.LayerPlan
+	var plans []*device.LayerPlan
 	for i, p := range ps {
 		if p != nil && !g.foreign(p.Model) {
 			own, plans = append(own, lis[i]), append(plans, p)
@@ -64,9 +64,9 @@ func (g *GPU) composeCode(lis []int, ps []*nn.LayerPlan) {
 
 // warmCode is composeCode without the walk after: each card forms its own
 // blocks' code, the cards side by side.
-func (g *GPU) warmCode(lis []int, ps []*nn.LayerPlan) {
+func (g *GPU) warmCode(lis []int, ps []*device.LayerPlan) {
 	var own []int
-	var plans []*nn.LayerPlan
+	var plans []*device.LayerPlan
 	for i, p := range ps {
 		if p != nil && !g.foreign(p.Model) {
 			own, plans = append(own, lis[i]), append(plans, p)
@@ -82,7 +82,7 @@ func (g *GPU) warmCode(lis []int, ps []*nn.LayerPlan) {
 	wg.Wait()
 }
 
-func (g *GPU) keeps(li int, p *nn.LayerPlan) bool {
+func (g *GPU) keeps(li int, p *device.LayerPlan) bool {
 	ds := g.devices()
 	for _, d := range ds {
 		if !d.keeps(li, p) {
@@ -114,7 +114,7 @@ func (g *GPU) CodeWhy(li int) string {
 
 // keeps says the device holds block li's code from plan p: the block placed
 // here with p's graph, or its part as p's block would be served here.
-func (g *devTier) keeps(li int, p *nn.LayerPlan) bool {
+func (g *devTier) keeps(li int, p *device.LayerPlan) bool {
 	if p == nil || p.Graph == nil {
 		return false
 	}
@@ -129,7 +129,7 @@ func (g *devTier) keeps(li int, p *nn.LayerPlan) bool {
 // keptCode says lane0 holds the part block li of plan p is served under
 // here at a step: at the key its geometry's scratch, its history's type
 // and geometry give it, formed. Callers hold g.mu.
-func (g *devTier) keptCode(li int, p *nn.LayerPlan) bool {
+func (g *devTier) keptCode(li int, p *device.LayerPlan) bool {
 	l, _ := g.codeLayer(li, p, nil)
 	if l == nil || g.lane0 == nil || g.kvp == nil {
 		return false
@@ -156,7 +156,7 @@ func (g *devTier) keptCode(li int, p *nn.LayerPlan) bool {
 // composeCodes is composeCode for each block of lis from its plan in ps,
 // their forms asked of the composer side by side first (formAhead): forming
 // them one at a time was most of a second card's start.
-func (g *devTier) composeCodes(lis []int, ps []*nn.LayerPlan) {
+func (g *devTier) composeCodes(lis []int, ps []*device.LayerPlan) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.formAhead(func() {
@@ -173,7 +173,7 @@ func (g *devTier) composeCodes(lis []int, ps []*nn.LayerPlan) {
 // weights bind when the block is placed here. A form that fails or does not
 // fit is the reason CodeWhy gives, and leaves the device's errors and its
 // reserved width as they were. Callers hold g.mu.
-func (g *devTier) composeCode(li int, p *nn.LayerPlan) {
+func (g *devTier) composeCode(li int, p *device.LayerPlan) {
 	if g.closed || g.PlacedCode || g.layers[li] != nil || p.Graph == nil {
 		return
 	}
@@ -216,7 +216,7 @@ func (g *devTier) composeCode(li int, p *nn.LayerPlan) {
 
 // composePlan is composeCode's forming, "" where it formed. Callers hold
 // g.mu.
-func (g *devTier) composePlan(li int, p *nn.LayerPlan) string {
+func (g *devTier) composePlan(li int, p *device.LayerPlan) string {
 	ph, err := g.everyRow()
 	if err != nil {
 		return err.Error()
@@ -305,7 +305,7 @@ func (g *devTier) composePlan(li int, p *nn.LayerPlan) string {
 // on buffer ph, which nothing launches. nil and why where p states no block
 // formed so here: a tower's, whose set is built for its pictures' rows when
 // it is placed. Callers hold g.mu.
-func (g *devTier) codeLayer(li int, p *nn.LayerPlan, ph backend.Buf) (*layer, string) {
+func (g *devTier) codeLayer(li int, p *device.LayerPlan, ph backend.Buf) (*layer, string) {
 	s := p.Spec
 	switch {
 	case s == nil || p.Graph == nil:
@@ -331,12 +331,12 @@ func (g *devTier) codeLayer(li int, p *nn.LayerPlan, ph backend.Buf) (*layer, st
 	}
 	l.rkept, l.rbound = s.Hists, s.Bound
 	if len(s.Tables) > 0 {
-		gs, err := rowTableGathers(p.Graph, nn.RowTableRoles(s.Tables))
+		gs, err := rowTableGathers(p.Graph, device.RowTableRoles(s.Tables))
 		if err != nil {
 			return nil, err.Error()
 		}
 		for _, tg := range gs {
-			i := slices.IndexFunc(s.Tables, func(t nn.RowTable) bool { return t.Entry.Role == tg.role })
+			i := slices.IndexFunc(s.Tables, func(t device.RowTable) bool { return t.Entry.Role == tg.role })
 			if i < 0 {
 				continue
 			}
@@ -382,7 +382,7 @@ func (g *devTier) codeLayer(li int, p *nn.LayerPlan, ph backend.Buf) (*layer, st
 // of, at the geometry plan p states and on buffer ph: its history and the
 // histories kept past its rows, and the other blocks' it reads. The func it
 // returns takes them away. Callers hold g.mu.
-func (g *devTier) codePools(kp *kvPool, l *layer, p *nn.LayerPlan, geom kvGeom, ph backend.Buf) func() {
+func (g *devTier) codePools(kp *kvPool, l *layer, p *device.LayerPlan, geom kvGeom, ph backend.Buf) func() {
 	var keys []int
 	hists := maps.Clone(kp.hists)
 	add := func(key int, eg kvGeom) {
@@ -501,7 +501,7 @@ func sameRotary(a, b graph.Rotary) bool {
 
 // planQuant is the format the device holds role r of plan p's block in, as
 // p states it.
-func planQuant(p *nn.LayerPlan, r jlm.Role) (layout.Quant, bool) {
+func planQuant(p *device.LayerPlan, r jlm.Role) (layout.Quant, bool) {
 	f, ok := p.Spec.Formats[r]
 	if !ok {
 		return 0, false
@@ -520,7 +520,7 @@ func planQuant(p *nn.LayerPlan, r jlm.Role) (layout.Quant, bool) {
 // ownInst says a part of key sk holds an instance of its own: a prompt
 // part's is its scratch's (promptInst), and a form over passes is laid on
 // its scratch's arena (streamPart).
-func ownInst(sk servedKey) bool { return sk.kind != nn.PartPrompt && !sk.stream }
+func ownInst(sk servedKey) bool { return sk.kind != device.PartPrompt && !sk.stream }
 
 // refill makes bare part sv of key sk its buffers again: its instance here,
 // and its scratches' prompt instances where its placement asks for them

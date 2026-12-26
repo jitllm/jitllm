@@ -5,11 +5,11 @@ import (
 
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/composer"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/graph"
-	"github.com/jitllm/jitllm/nn"
 )
 
-// A history's pages arrive and leave as floats (nn.LayerDevice.MigrateKV)
+// A history's pages arrive and leave as floats (device.Layer.MigrateKV)
 // wherever the pool holds other words: a typed history's keys and values (kvGeom.pool: q8 rows, GGUF blocks,
 // bfloat16 halves). The card narrows and widens them itself, formed through
 // the composer like any other part (composer.Pool.ConvOps): a page's floats
@@ -69,8 +69,8 @@ func (g *devTier) servedConv(c convPage, widen bool) (*servedPart, error) {
 		}
 		g.convGraphs[key] = gr
 	}
-	return g.servedFor(servedKey{kind: nn.PartHalves, graph: gr, rows: c.rows}, func() (composedPart, error) {
-		return composedPart{kind: nn.PartHalves, graph: gr, apart: true}, nil
+	return g.servedFor(servedKey{kind: device.PartHalves, graph: gr, rows: c.rows}, func() (composedPart, error) {
+		return composedPart{kind: device.PartHalves, graph: gr, apart: true}, nil
 	})
 }
 

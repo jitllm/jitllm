@@ -17,7 +17,7 @@ func (s *Session) marksHeld() error {
 }
 
 // sendMarks tells the session's device every slot's marks that changed
-// since it last was (nn.RopeMarksDevice).
+// since it last was (RopeMarksDevice).
 func (s *Session) sendMarks() {
 	r := &s.rmarks
 	if s.ldMarks == nil {

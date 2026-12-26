@@ -6,9 +6,9 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestRoutedExpertsRunOnTheCPUBesideTheCard places mixture fixtures, with a
@@ -38,7 +38,7 @@ func TestRoutedExpertsRunOnTheCPUBesideTheCard(t *testing.T) {
 				m, _, openOpts := fx.open(t, name)
 				defer m.Close()
 				want := cpuDecode(t, m, ids, toks, openOpts...)
-				card, _, _ := composedDecode(t, m, slices.Clip(openOpts), dev, ids, toks, nn.ComposedBlock, false, false)
+				card, _, _ := composedDecode(t, m, slices.Clip(openOpts), dev, ids, toks, gpu.ComposedBlock, false, false)
 
 				g, err := openGPU(t, append([]gpu.Option{gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff)}, testTierOpts(t)...)...)
 				if err != nil || g == nil {
@@ -84,7 +84,7 @@ func TestRoutedExpertsRunOnTheCPUBesideTheCard(t *testing.T) {
 						t.Fatalf("cut block %d's second half reads %d bytes of a %d-byte base", li, n, total-bank)
 					}
 				}
-				cpu0, _ := s.Account(nn.CPU).Steps.Of(nn.ComposedBlock)
+				cpu0, _ := s.Account(device.CPU).Steps.Of(gpu.ComposedBlock)
 				st0 := g.Stats()
 				l, err := s.Prefill(ids)
 				if err != nil {
@@ -101,10 +101,10 @@ func TestRoutedExpertsRunOnTheCPUBesideTheCard(t *testing.T) {
 				if s.DeviceDemotions() != 0 {
 					t.Fatalf("the device failed %d time(s) and its blocks moved home", s.DeviceDemotions())
 				}
-				cpu1, declined := s.Account(nn.CPU).Steps.Of(nn.ComposedBlock)
+				cpu1, declined := s.Account(device.CPU).Steps.Of(gpu.ComposedBlock)
 				for i, n := range declined {
 					if n > 0 {
-						t.Fatalf("the CPU device declined %d block steps: %s", n, nn.DeclineName(i))
+						t.Fatalf("the CPU device declined %d block steps: %s", n, device.Decline(i).String())
 					}
 				}
 				// The prompt is a call of its rows, every token one.
@@ -112,7 +112,7 @@ func TestRoutedExpertsRunOnTheCPUBesideTheCard(t *testing.T) {
 				if served := cpu1 - cpu0; served != calls*mixtures {
 					t.Fatalf("the CPU device served %d block steps, where %d calls over %d mixtures run %d", served, calls, mixtures, calls*mixtures)
 				}
-				if n := servedSince(st0, g.Stats(), nn.ComposedBlock); n == 0 {
+				if n := servedSince(st0, g.Stats(), gpu.ComposedBlock); n == 0 {
 					t.Fatal("the card served no block step")
 				}
 				worst, cardWorst := 0.0, 0.0
@@ -152,7 +152,7 @@ func TestRoutedExpertsRunOnTheCPUBesideTheCard(t *testing.T) {
 					moved = max(moved, logitNMSE(want[i], l))
 					switch i {
 					case 1:
-						if _, err := mv.MoveBlocks(li0, li0+1, nn.CPU); err != nil {
+						if _, err := mv.MoveBlocks(li0, li0+1, device.CPU); err != nil {
 							t.Fatal(err)
 						}
 						if mv.cutAt(li0) || mv.devAt(li0) {

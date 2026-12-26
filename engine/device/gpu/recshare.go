@@ -225,7 +225,7 @@ func (g *devTier) snapRecs(sid uint64, lis []int32, n int, key string) bool {
 	return g.flushSnaps(true)
 }
 
-// SnapRec, HasRec and LoadRec are the zero session's (nn.RecShareDevice).
+// SnapRec, HasRec and LoadRec are the zero session's (engine.RecShareDevice).
 func (g *devTier) SnapRec(li, n int, key string) bool { return g.recShareCall(0, li, n, key, 0) }
 func (g *devTier) HasRec(li int, key string) bool     { return g.recShareCall(0, li, 0, key, 1) }
 func (g *devTier) LoadRec(li int, key string) bool    { return g.recShareCall(0, li, 0, key, 2) }

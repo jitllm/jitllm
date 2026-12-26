@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
@@ -65,7 +65,7 @@ func fullCardSpills(t *testing.T, devs []string, card func(testing.TB, *gpu.GPU)
 		if err != nil {
 			t.Fatal(err)
 		}
-		before := append([]int(nil), st.Account(nn.CPU).Forms...)
+		before := append([]int(nil), st.Account(device.CPU).Forms...)
 		out := []int32{Greedy(lg)}
 		for len(out) < gen {
 			next, err := st.ForwardGreedy(out[len(out)-1])
@@ -75,7 +75,7 @@ func fullCardSpills(t *testing.T, devs []string, card func(testing.TB, *gpu.GPU)
 			out = append(out, next)
 		}
 		formed = 0
-		for li, n := range st.Account(nn.CPU).Forms {
+		for li, n := range st.Account(device.CPU).Forms {
 			if li < len(before) {
 				n -= before[li]
 			}

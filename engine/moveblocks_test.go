@@ -8,10 +8,10 @@ import (
 
 	"github.com/jitllm/jitllm/model"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // moveDevices is the two devices of one tier the device-to-device gates move
@@ -82,19 +82,19 @@ const (
 	moveCPU
 )
 
-func blocksMoveBetweenDevices(t *testing.T, path string, arm int, parts nn.Parts, opts ...Option) {
+func blocksMoveBetweenDevices(t *testing.T, path string, arm int, parts device.Parts, opts ...Option) {
 	blocksMoveBetweenDevicesWith(t, path, arm, parts, nil, opts...)
 }
 
 // blocksMoveBetweenDevicesWith is blocksMoveBetweenDevices with check given
 // the tier's counts once the moves ran.
-func blocksMoveBetweenDevicesWith(t *testing.T, path string, arm int, parts nn.Parts, check func(gpu.Stats), opts ...Option) {
+func blocksMoveBetweenDevicesWith(t *testing.T, path string, arm int, parts device.Parts, check func(gpu.Stats), opts ...Option) {
 	blocksMoveBetweenDevicesOf(t, func() (*model.Model, error) { return model.Open(path) }, arm, parts, check, opts...)
 }
 
 // blocksMoveBetweenDevicesOf is blocksMoveBetweenDevicesWith on the model
 // open opens.
-func blocksMoveBetweenDevicesOf(t *testing.T, open func() (*model.Model, error), arm int, parts nn.Parts, check func(gpu.Stats), opts ...Option) {
+func blocksMoveBetweenDevicesOf(t *testing.T, open func() (*model.Model, error), arm int, parts device.Parts, check func(gpu.Stats), opts ...Option) {
 	a, b := moveDevices(t)
 	g, err := openGPU(t, gpu.WithDevices(a+","+b), gpu.WithDeviceTune(gpu.TuneOff))
 	if err != nil || g == nil {
@@ -169,7 +169,7 @@ func blocksMoveBetweenDevicesOf(t *testing.T, open func() (*model.Model, error),
 			if move && (i == moveAt || i == backAt) {
 				to, from = b, a
 				if arm == moveCPU {
-					to = nn.CPU
+					to = device.CPU
 				}
 				if i == backAt {
 					to, from = a, to
@@ -192,7 +192,7 @@ func blocksMoveBetweenDevicesOf(t *testing.T, open func() (*model.Model, error),
 					t.Fatalf("the move %s -> %s computed %d prompt rows again", from, to, got)
 				}
 				want := to
-				if want == nn.CPU {
+				if want == device.CPU {
 					want = ""
 				}
 				for li := wlo; li < whi; li++ {
@@ -226,11 +226,11 @@ func blocksMoveBetweenDevicesOf(t *testing.T, open func() (*model.Model, error),
 			"%d staged in %v, pause %v", i, len(mv.Moved), mv.KVBytes, mv.RecBytes, mv.Path, mv.Copied,
 			mv.Head, mv.Staged, mv.Prepare, mv.Pause)
 	}
-	_, mover := any(g.Attach()).(nn.BlockMover)
+	_, mover := any(g.Attach()).(BlockMover)
 	switch {
-	case arm == moveHost && moves[0].Path != nn.CPU:
+	case arm == moveHost && moves[0].Path != device.CPU:
 		t.Fatalf("the host arm's history went by %q", moves[0].Path)
-	case arm != moveHost && mover && moves[0].Path == nn.CPU:
+	case arm != moveHost && mover && moves[0].Path == device.CPU:
 		t.Fatalf("the direct arm's history came home: the direct path did not run")
 	case arm == moveWhole && mover && !m.Cfg.MoE() && moves[0].Staged != len(moves[0].Moved):
 		t.Fatalf("%d of %d blocks were prepared ahead of the move", moves[0].Staged, len(moves[0].Moved))
@@ -260,10 +260,10 @@ func blocksMoveBetweenDevicesOf(t *testing.T, open func() (*model.Model, error),
 	if check != nil {
 		check(g.Stats())
 	}
-	if parts&nn.ComposedEmbed != 0 {
+	if parts&gpu.ComposedEmbed != 0 {
 		st := g.Stats()
-		n, d := st.ServedPart(nn.ComposedEmbed)
-		np, dp := st.ServedPart(nn.PromptEmbed)
+		n, d := st.ServedPart(gpu.ComposedEmbed)
+		np, dp := st.ServedPart(gpu.PromptEmbed)
 		if n == 0 || d != 0 || np == 0 || dp != 0 {
 			t.Fatalf("the composer gathered %d steps' rows (%d declined) and %d prompts' (%d declined): %s", n, d, np, dp, declinesOf(st))
 		}
@@ -275,7 +275,7 @@ func blocksMoveBetweenDevicesOf(t *testing.T, open func() (*model.Model, error),
 func (s *Instance) placedOn(name string) []int {
 	var out []int
 	for li := s.lo; li < s.hi; li++ {
-		if at, ok := s.DeviceOf(li); ok && at == nn.DeviceName(name) {
+		if at, ok := s.DeviceOf(li); ok && at == gpu.DeviceName(name) {
 			out = append(out, li)
 		}
 	}
@@ -342,7 +342,7 @@ func TestBlocksMoveToADeviceAddedLater(t *testing.T) {
 				if err != nil || len(mv.Moved) == 0 {
 					t.Fatalf("move to %s: %+v %v", to, mv, err)
 				}
-				if at, _ := st.DeviceOf(placed[0]); at != nn.DeviceName(to) {
+				if at, _ := st.DeviceOf(placed[0]); at != gpu.DeviceName(to) {
 					t.Fatalf("block %d is on %q after a move to %s", placed[0], at, to)
 				}
 			}
@@ -397,7 +397,7 @@ func TestABinary16HistoryMovesToTheDevice(t *testing.T) {
 	run := func(ids []int32, move bool) [][]float32 {
 		st := testInstance(t, m, len(prompt)+ntok+1, instOpts...)
 		defer st.Close()
-		if st.kvFmt != nn.KVF16 {
+		if st.kvFmt != device.KVF16 {
 			t.Skipf("the host cache is %v, not binary16: this gate proved nothing", st.kvFmt)
 		}
 		logits, err := st.Prefill(prompt)
@@ -502,7 +502,7 @@ func TestAnyRangeMovesWithItsHistory(t *testing.T) {
 					t.Fatalf("the placement is not the range asked")
 				}
 			case move && i == holeAt:
-				got, err := st.MoveBlocks(n/4+1, n/4+3, nn.CPU)
+				got, err := st.MoveBlocks(n/4+1, n/4+3, device.CPU)
 				if err != nil || len(got.Moved) != 2 {
 					t.Fatalf("moved %v to the CPU: %v", got.Moved, err)
 				}
@@ -510,7 +510,7 @@ func TestAnyRangeMovesWithItsHistory(t *testing.T) {
 					t.Fatalf("no hole between two device runs")
 				}
 			case move && i == homeAt:
-				if _, err := st.MoveBlocks(0, n, nn.CPU); err != nil {
+				if _, err := st.MoveBlocks(0, n, device.CPU); err != nil {
 					t.Fatal(err)
 				}
 				if st.devCount() != 0 {
@@ -597,7 +597,7 @@ func TestTwoModelsShareACardThroughTheRegistry(t *testing.T) {
 			if shared && nb == mb.Cfg.NLayer {
 				t.Fatalf("both models fit a shared 1G card whole (%d+%d blocks): the gate cannot see the pool", na, nb)
 			}
-			if _, err := sa.MoveBlocks(0, ma.Cfg.NLayer, nn.CPU); err != nil || sa.GPULayers() != 0 {
+			if _, err := sa.MoveBlocks(0, ma.Cfg.NLayer, device.CPU); err != nil || sa.GPULayers() != 0 {
 				t.Fatalf("the first model kept %d blocks: %v", sa.GPULayers(), err)
 			}
 			if _, err := sb.PlaceBlocks(0, mb.Cfg.NLayer); err != nil {

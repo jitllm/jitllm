@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
 )
@@ -36,7 +36,7 @@ func TestMovePause(t *testing.T) {
 	a, b := moveDevices(t)
 	devs := a + "," + b
 	if onCPU(os.Getenv("JITLLM_MOVE_PAUSE_TO")) {
-		b, devs = nn.CPU, a
+		b, devs = device.CPU, a
 	}
 	rounds := 3
 	if v, err := strconv.Atoi(os.Getenv("JITLLM_MOVE_ROUNDS")); err == nil && v > 0 {

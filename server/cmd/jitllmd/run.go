@@ -10,7 +10,7 @@ import (
 
 	"connectrpc.com/connect"
 
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/engine/device"
 	v1 "github.com/jitllm/jitllm/server/gen/jitllm/v1"
 )
 
@@ -262,7 +262,7 @@ func printStarted(w io.Writer, s *v1.GenerateStarted) {
 	if s == nil {
 		return
 	}
-	where := nn.CPU
+	where := device.CPU
 	if s.GetDeviceBlocks() > 0 {
 		where = strings.Join(s.GetDeviceIds(), ",")
 		if where == "" {
@@ -305,7 +305,7 @@ func printFinished(w io.Writer, s *v1.GenerateStarted, f *v1.GenerateFinished, c
 		finishName(f.GetReason()), stop,
 		f.GetPromptTokens(), f.GetCompletionTokens(), f.GetPosition())
 
-	where := nn.CPU
+	where := device.CPU
 	if s != nil && s.GetDeviceBlocks() > 0 {
 		if ids := strings.Join(s.GetDeviceIds(), ","); ids != "" {
 			where = fmt.Sprintf("%s + host", ids)

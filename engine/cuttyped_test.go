@@ -7,7 +7,6 @@ import (
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestCutBlocksKeepATypedHistory: TestRoutedExpertsRunOnTheCPUBesideTheCard
@@ -27,7 +26,7 @@ func TestCutBlocksKeepATypedHistory(t *testing.T) {
 				defer m.Close()
 				io := append(slices.Clip(openOpts), WithKVType(kt))
 				want := cpuDecode(t, m, ids, toks, io...)
-				card, _, _ := composedDecode(t, m, slices.Clip(io), dev, ids, toks, nn.ComposedBlock, false, false)
+				card, _, _ := composedDecode(t, m, slices.Clip(io), dev, ids, toks, gpu.ComposedBlock, false, false)
 				g, err := openGPU(t, append([]gpu.Option{gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff)}, testTierOpts(t)...)...)
 				if err != nil || g == nil {
 					noDevice(t, dev, err)

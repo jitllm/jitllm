@@ -19,7 +19,7 @@ import (
 // familyDirs are the trees that run a model: none of them may know which
 // family a model is. The converter is where a family's facts are read and
 // stated (RULE 7); past it a model is the graph its container states.
-func familyDirs() []string { return []string{"model", "engine", "nn", "composer", "graph", "backend"} }
+func familyDirs() []string { return []string{"model", "engine", "composer", "graph", "backend"} }
 
 // familyShort are names this tree gave families that no architecture
 // constant spells: Kimi-K3, Qwen3.8-Flash-Next, DeepSeek-V4 and V3.2, and the

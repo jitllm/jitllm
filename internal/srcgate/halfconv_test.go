@@ -15,8 +15,8 @@ import (
 // TestNoGoHalfConversionOnTheKVPath keeps binary16 conversion on the engine's
 // run-time paths in generated code (RULE 8): no production file under engine/
 // or engine/device/gpu may call quant.EncodeHalf or quant.DecodeHalf. The f16 KV
-// cache's store and a device's packed-V pages go through nn.NarrowF16 and
-// nn.WidenF16; the Go functions stay the reference those kernels are gated
+// cache's store and a device's packed-V pages go through generated conversions
+// (device.KVConvDevice on the host); the Go functions stay the reference those kernels are gated
 // against (engine/device/cpu/f16narrow_test.go) and the converter's arithmetic, which
 // runs once per file, not per token.
 func TestNoGoHalfConversionOnTheKVPath(t *testing.T) {
@@ -65,6 +65,6 @@ func TestNoGoHalfConversionOnTheKVPath(t *testing.T) {
 		t.Fatalf("checked %d files: the tree was not found, so this gate proved nothing", checked)
 	}
 	for _, f := range found {
-		t.Errorf("%s converts binary16 in Go; use nn.NarrowF16 / nn.WidenF16", f)
+		t.Errorf("%s converts binary16 in Go; use a generated conversion (device.KVConvDevice)", f)
 	}
 }

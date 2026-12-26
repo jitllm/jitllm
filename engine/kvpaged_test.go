@@ -12,14 +12,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jitllm/jitllm/nn/history"
-
+	"github.com/jitllm/jitllm/engine/device"
+	"github.com/jitllm/jitllm/engine/device/cpudev"
+	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/model"
 
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/format/quant"
 	"github.com/jitllm/jitllm/internal/testmodels"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestPagedKVIsTokenIdenticalToOnePage: splitting the history into pages must
@@ -29,7 +29,7 @@ import (
 // gives one page whose bytes are the flat cache, so there is no second
 // implementation to drift. It asserts token identity rather than an NMSE bound
 // (a page-boundary bug hides inside the cross-tier logit band); equality is
-// reachable because nn.AttnAccInto reproduces the contiguous FMA order exactly.
+// reachable because the paged accumulation reproduces the contiguous FMA order exactly.
 func TestPagedKVIsTokenIdenticalToOnePage(t *testing.T) {
 	path := jlmOf(t, testmodels.Path("tinyllama-1.1b-q3_K_M.gguf"))
 	m, err := model.Open(path)
@@ -954,7 +954,7 @@ func TestNamespaceSurvivesTheF16StepDown(t *testing.T) {
 	// The real path: the rebuild setKVFmt makes when a served instance takes
 	// the pool's first instance's format (Pool.Serve).
 	mustBudget(t, s, 1<<20)
-	s.setKVFmt(nn.KVF32)
+	s.setKVFmt(device.KVF32)
 	if got := s.CacheNamespace(); got != "tinyllama/q3_K_M/stepdown" {
 		t.Fatalf("the namespace is %q after the step-down: pages would go to the "+
 			"process-local session id and no later run could find them", got)
@@ -1073,7 +1073,7 @@ func TestSealDoesNotClaimPagesItCouldNotStore(t *testing.T) {
 	}
 }
 
-// mirrorDevice is a LayerDevice that keeps its own KV and recurrent state and
+// mirrorDevice is a device.Layer that keeps its own KV and recurrent state and
 // hands them back: enough to test that the engine pulls the history down and
 // seals it, without a card.
 type mirrorDevice struct {
@@ -1092,12 +1092,12 @@ func newMirrorDevice() *mirrorDevice {
 func (d *mirrorDevice) MatVec([]float32, quant.Type, []byte, []float32, int, int) bool {
 	return false
 }
-func (d *mirrorDevice) PrepLayer(int, *nn.LayerPlan, *nn.LayerWeights) bool { return true }
-func (d *mirrorDevice) Layers(int, int, int, int, []float32, nn.RopeTables, *nn.Head) bool {
+func (d *mirrorDevice) PrepLayer(int, *device.LayerPlan, *device.LayerWeights) bool { return true }
+func (d *mirrorDevice) Layers(int, int, int, int, []float32, graph.RopeTables, *device.Head) bool {
 	return false // decline the block: the host computes, which is what we compare against
 }
-func (d *mirrorDevice) PrepHead(*nn.Head) bool { return false }
-func (d *mirrorDevice) HeadResident() bool     { return false }
+func (d *mirrorDevice) PrepHead(*device.Head) bool { return false }
+func (d *mirrorDevice) HeadResident() bool         { return false }
 func (d *mirrorDevice) MigrateKV(li int, k, v []float32, pos int, toDevice bool) bool {
 	if pos <= 0 {
 		return true
@@ -1172,7 +1172,7 @@ func (d *mirrorDevice) MigrateRec(li int, conv, state []float32, toDevice bool) 
 func (d *mirrorDevice) ReserveKV(int) bool     { return true }
 func (d *mirrorDevice) ReleaseLayers(int, int) {}
 func (d *mirrorDevice) Reserve(int, int) bool  { return true }
-func (d *mirrorDevice) PrewarmLayer(int, *nn.LayerPlan, *nn.LayerWeights) bool {
+func (d *mirrorDevice) PrewarmLayer(int, *device.LayerPlan, *device.LayerWeights) bool {
 	return false
 }
 
@@ -2003,8 +2003,8 @@ func TestMemStoreFillsServeASharedPrefix(t *testing.T) {
 
 // heldPages is a block's page memory of pp floats a page, page n resident
 // where held[n] says so, for a gate that builds its history by hand.
-func heldPages(pp int, held ...bool) *history.Pages {
-	p := history.NewView(1).Pages(0, pp, false, nil)
+func heldPages(pp int, held ...bool) *cpudev.Pages {
+	p := cpudev.NewView(1).Pages(0, pp, false, nil)
 	for n, h := range held {
 		p.Extend(n)
 		if h {

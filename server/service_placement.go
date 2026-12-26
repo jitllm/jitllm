@@ -9,7 +9,8 @@ import (
 	"connectrpc.com/connect"
 
 	"github.com/jitllm/jitllm/engine"
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/engine/device"
+	"github.com/jitllm/jitllm/engine/device/gpu"
 	v1 "github.com/jitllm/jitllm/server/gen/jitllm/v1"
 )
 
@@ -130,9 +131,9 @@ func (s *PlacementService) RelocateBlocks(ctx context.Context, req *connect.Requ
 	}
 	to := m.ToDeviceId
 	if to == "" {
-		return nil, invalid("relocate: name a to_device_id (%q for the CPU)", nn.CPU)
+		return nil, invalid("relocate: name a to_device_id (%q for the CPU)", device.CPU)
 	}
-	cpu := nn.DeviceName(to) == nn.CPU
+	cpu := gpu.DeviceName(to) == device.CPU
 	if !cpu {
 		if err := s.reach(sess, to); err != nil {
 			return nil, err

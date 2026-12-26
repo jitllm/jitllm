@@ -1,11 +1,9 @@
 package engine
 
-import "github.com/jitllm/jitllm/nn"
-
 // A recurrent block's state is its device's: the CPU device keeps a
-// session's in the session's view (history.View) as a card keeps it on the
+// session's in the session's view (cpudev.View) as a card keeps it on the
 // card, and the instance reads or writes it only through the device the
-// block runs on (nn.RecMigrator), into a buffer of its own (recStaged).
+// block runs on (RecMigrator), into a buffer of its own (recStaged).
 
 // recurrent reports that this session carries a linear block's running state,
 // which is what makes re-running a block from the embeddings unsound.
@@ -63,7 +61,7 @@ func (s *Instance) recRoutes(ok func(r *route) bool) bool {
 	return true
 }
 
-// recMarkAll records where every device's recurrent state is (nn.RecRewinder),
+// recMarkAll records where every device's recurrent state is (RecRewinder),
 // and recRewindAll returns each there.
 func (s *Instance) recMarkAll() {
 	s.recRoutes(func(r *route) bool {
@@ -79,7 +77,7 @@ func (s *Instance) recRewindAll() bool {
 }
 
 // recRowsKept says every device running a linear block keeps a call's rows'
-// states (nn.RecRowKeeper).
+// states (RecRowKeeper).
 func (s *Instance) recRowsKept() bool {
 	return s.recRoutes(func(r *route) bool { return r.rowk != nil })
 }
@@ -99,7 +97,7 @@ func (s *Instance) recKeepRows(rows int) {
 func (s *Instance) recKeepPrep(rows int) error {
 	var err error
 	s.recRoutes(func(r *route) bool {
-		if p, ok := r.rowk.(nn.RecKeepPreparer); ok && err == nil {
+		if p, ok := r.rowk.(RecKeepPreparer); ok && err == nil {
 			err = p.RecKeepPrep(rows)
 		}
 		return true

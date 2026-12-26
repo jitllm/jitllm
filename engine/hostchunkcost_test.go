@@ -10,13 +10,13 @@ import (
 	"time"
 
 	"github.com/jitllm/jitllm/dev/bench"
+	"github.com/jitllm/jitllm/engine/device/cpudev"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // The host prefill chunk's cost, measured.
 //
-// A prompt runs on the CPU device in chunks of nn.MaxHostPrefillChunk rows
+// A prompt runs on the CPU device in chunks of cpudev.MaxHostPrefillChunk rows
 // (engine.MaxPrefillChunk, cpudev.BlockRows). Every chunk reads each weight
 // once, so a prompt of P positions reads the weights P/chunk times, while a
 // row's attention reads the history its own position reaches. The two terms
@@ -90,7 +90,7 @@ func TestHostPrefillChunkCost(t *testing.T) {
 	defer m.Close()
 	fmt.Printf("%s: %d blocks, %d wide, %d/%d heads of %d, %d of %d experts, host chunk %d, %.2f GiB a decode token\n",
 		path, m.Cfg.NLayer, m.Cfg.NEmbd, m.Cfg.NHead, m.Cfg.NKVHead, m.Cfg.HeadDim, m.Cfg.NExpertUsed, m.Cfg.NExpert,
-		nn.MaxHostPrefillChunk, float64(m.BytesPerToken())/(1<<30))
+		cpudev.MaxHostPrefillChunk, float64(m.BytesPerToken())/(1<<30))
 
 	kinds := map[string]int{}
 	for i := 0; i < m.Cfg.NLayer; i++ {

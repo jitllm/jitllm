@@ -7,12 +7,12 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // unrolled is the edit that states src's n blocks run twice over: blocks
@@ -198,14 +198,14 @@ func blocksShareTheirWeights(t *testing.T, name string) {
 		var opts []Option
 		moves := seam == moved || seam == ownersMoved
 		if moves {
-			opts = append(opts, WithPlacement(Placement{Rest: &Place{On: nn.CPU}, Strict: true}))
+			opts = append(opts, WithPlacement(Placement{Rest: &Place{On: device.CPU}, Strict: true}))
 		}
 		if seam == sharers {
 			up := map[int]Place{}
 			for li := int(n); li < 2*int(n); li++ {
 				up[li] = Place{On: dev}
 			}
-			opts = append(opts, WithPlacement(Placement{Blocks: up, Rest: &Place{On: nn.CPU}, Strict: true}))
+			opts = append(opts, WithPlacement(Placement{Blocks: up, Rest: &Place{On: device.CPU}, Strict: true}))
 		}
 		st := testInstance(t, m, len(in)+8, opts...)
 		if err := st.SetDevice(g); err != nil {

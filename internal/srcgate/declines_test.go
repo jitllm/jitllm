@@ -11,7 +11,7 @@ import (
 	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
-// TestTheDeclinesOnlyShrink holds nn's decline reasons to the list below. A
+// TestTheDeclinesOnlyShrink holds the devices' decline reasons (device.Decline) to the list below. A
 // device may decline a part only for a reason the engine allows -- the part
 // served, the caller keeping it, its buffers not fitting, a CPU below the
 // emitter's baseline, and the composition's seal: a step that meets a part
@@ -22,7 +22,7 @@ import (
 // is seen.
 func TestTheDeclinesOnlyShrink(t *testing.T) {
 	testmodels.SourceTree(t)
-	b, err := os.ReadFile(filepath.Join("..", "..", "nn", "decline.go"))
+	b, err := os.ReadFile(filepath.Join("..", "..", "engine", "device", "decline.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +34,7 @@ func TestTheDeclinesOnlyShrink(t *testing.T) {
 	}
 	for _, n := range got {
 		if !slices.Contains(allowed, n) && !slices.Contains(open, n) {
-			t.Errorf("nn declares %s: a new reason to refuse a part, where the engine composes it", n)
+			t.Errorf("device declares %s: a new reason to refuse a part, where the engine composes it", n)
 		}
 	}
 	for _, n := range open {

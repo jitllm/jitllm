@@ -22,7 +22,7 @@ func (s *Sample) Build() *Graph {
 // (penalizedRow), then its K largest, largest first and the lower id on a
 // tie. Its inputs are the logits, sample.window (each token's count in the
 // repeat window, as floats) and sample.penalty (the repeat, presence and
-// frequency penalties, nn.Penalties); its outputs the K values and their
+// frequency penalties, Penalties); its outputs the K values and their
 // ids. A request for k <= K reads the first k, and none of the form
 // depends on k or on the window's length.
 type SampleTopK struct {

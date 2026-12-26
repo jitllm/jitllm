@@ -3,9 +3,9 @@ package engine
 import (
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // testFrames is frames over m of the test's own, for a gate that pages the
@@ -50,7 +50,7 @@ func framesOfInstance(s *Instance) []*jlm.Frames {
 			continue
 		}
 		seen[at] = true
-		if fr := s.FramesOn(nn.DeviceName(at)); fr != nil {
+		if fr := s.FramesOn(gpu.DeviceName(at)); fr != nil {
 			out = append(out, fr)
 		}
 	}

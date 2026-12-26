@@ -1,9 +1,8 @@
 package cpudev
 
 import (
+	"github.com/jitllm/jitllm/engine/device"
 	"unsafe"
-
-	"github.com/jitllm/jitllm/nn"
 )
 
 // Inputs is a model's input rows on the CPU device: the token rows' graph,
@@ -12,7 +11,7 @@ import (
 // table moves it and then the per-layer inputs -- each a decode's row at
 // one form and a chunk's rows at another, composed once at the instance's
 // placement. A call is counted served or declined by name, a row at a time
-// (nn.PartEmbed).
+// (device.PartEmbed).
 type Inputs struct {
 	one, many, givenOne, givenMany Part
 	given                          bool
@@ -21,7 +20,7 @@ type Inputs struct {
 	writesX bool
 	w       Weights
 	dev     *Device
-	steps   *nn.Steps
+	steps   *device.Steps
 	d, pw   int
 	// tok and pos are a call's tokens table and its positions table (its
 	// live rows, then a row's position).
@@ -46,7 +45,7 @@ type Inputs struct {
 // of a chunk's, and where given the given rows' (writesX where that graph
 // writes the row), their weights bound by w; the graphs write planes
 // residual planes of d.
-func NewInputs(dev *Device, steps *nn.Steps, one, many, givenOne, givenMany Part, given, writesX bool, w Weights, d, pw, planes int) *Inputs {
+func NewInputs(dev *Device, steps *device.Steps, one, many, givenOne, givenMany Part, given, writesX bool, w Weights, d, pw, planes int) *Inputs {
 	in := &Inputs{one: one, many: many, givenOne: givenOne, givenMany: givenMany, given: given, writesX: writesX,
 		w: w, dev: dev, steps: steps, d: d, pw: pw, planes: planes}
 	u := 1
@@ -67,7 +66,7 @@ func NewInputs(dev *Device, steps *nn.Steps, one, many, givenOne, givenMany Part
 // Embed writes the input rows of toks, at positions pos, into the rows of x,
 // each plane past the first plane floats on, and, where the model has them,
 // their per-layer inputs into the rows of ple, or says why not.
-func (in *Inputs) Embed(x, ple []float32, toks []int32, pos []int, plane int) nn.Decline {
+func (in *Inputs) Embed(x, ple []float32, toks []int32, pos []int, plane int) device.Decline {
 	return in.run(&in.one, &in.many, nil, true, x, ple, toks, pos, plane)
 }
 
@@ -75,11 +74,11 @@ func (in *Inputs) Embed(x, ple []float32, toks []int32, pos []int, plane int) nn
 // with their position rows where the model has a position table, and their
 // per-layer inputs into the rows of ple from the tokens toks at positions
 // pos; a model that adds nothing to a given row has its rows copied.
-func (in *Inputs) Given(x, ple, rows []float32, toks []int32, pos []int, plane int) nn.Decline {
+func (in *Inputs) Given(x, ple, rows []float32, toks []int32, pos []int, plane int) device.Decline {
 	if !in.given {
 		copy(x, rows)
-		in.steps.Served[nn.PartEmbed] += len(toks)
-		return nn.DeclineServes
+		in.steps.Served[device.PartEmbed] += len(toks)
+		return device.DeclineServes
 	}
 	return in.run(&in.givenOne, &in.givenMany, rows, in.writesX, x, ple, toks, pos, plane)
 }
@@ -88,7 +87,7 @@ func (in *Inputs) Given(x, ple, rows []float32, toks []int32, pos []int, plane i
 // (many) over toks at positions pos, reading src's rows where it is set (the
 // given rows' graph) and writing x and ple, a call of at most the form's
 // rows at a time.
-func (in *Inputs) run(one, many *Part, src []float32, writesX bool, x, ple []float32, toks []int32, pos []int, plane int) nn.Decline {
+func (in *Inputs) run(one, many *Part, src []float32, writesX bool, x, ple []float32, toks []int32, pos []int, plane int) device.Decline {
 	rows := len(toks)
 	p := one
 	if rows > 1 {
@@ -96,11 +95,11 @@ func (in *Inputs) run(one, many *Part, src []float32, writesX bool, x, ple []flo
 	}
 	f, why := p.Form()
 	var weights []unsafe.Pointer
-	if why == nn.DeclineServes {
+	if why == device.DeclineServes {
 		weights, why = in.w.Bind(f)
 	}
-	if why != nn.DeclineServes {
-		in.steps.Declined[nn.PartEmbed][why] += rows
+	if why != device.DeclineServes {
+		in.steps.Declined[device.PartEmbed][why] += rows
 		return why
 	}
 	d, pw := in.d, in.pw
@@ -165,8 +164,8 @@ func (in *Inputs) run(one, many *Part, src []float32, writesX bool, x, ple []flo
 		}
 		r0 += k
 	}
-	in.steps.Served[nn.PartEmbed] += rows
-	return nn.DeclineServes
+	in.steps.Served[device.PartEmbed] += rows
+	return device.DeclineServes
 }
 
 // writtenPlane is the plane the graph's output j writes.

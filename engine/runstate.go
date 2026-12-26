@@ -5,12 +5,13 @@ import (
 	"slices"
 	"unsafe"
 
+	"github.com/jitllm/jitllm/engine/device"
+	"github.com/jitllm/jitllm/engine/device/cpudev"
 	"github.com/jitllm/jitllm/model"
 
 	"github.com/jitllm/jitllm/composer"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // runState is an instance's tower: an instance of its own over the tower's
@@ -19,8 +20,8 @@ import (
 // composed when the instance is made.
 type runState struct {
 	// parts is the entry, the head and the taps on the device that runs
-	// them (nn.StatedParts).
-	parts nn.StatedParts
+	// them (cpudev.StatedParts).
+	parts cpudev.StatedParts
 	// cols says the square squareRequest wrote runs in column bands, its
 	// windows outrunning its taps, and colsPl, colsSq and colsPic are its
 	// picture, square and class's picture op (columnEntry).
@@ -58,7 +59,7 @@ type runState struct {
 	bufT       []uint32
 	// wins is a square's windows as runs of its rows, rowWins each row's
 	// own (a card's row windows).
-	wins, rowWins []nn.KeyRun
+	wins, rowWins []device.KeyRun
 	// run is the segment the run is of, base its first block.
 	run  *model.Run
 	base int
@@ -87,10 +88,10 @@ type runState struct {
 	chain []model.Layer
 	lease blockLease
 	// chainOn is the device each chained block runs on where it is not the
-	// CPU device, chainParts its part there (nn.RowsPart), both nil for a
+	// CPU device, chainParts its part there (device.RowsPart), both nil for a
 	// block on the CPU device.
-	chainOn    []nn.RowsRunner
-	chainParts []*nn.RowsPart
+	chainOn    []RowsRunner
+	chainParts []*device.RowsPart
 	act        [2][]float32
 	kept       [][]float32
 	headIn     [][]float32
@@ -194,35 +195,35 @@ func (in *Instance) newRunState(run *model.Run) (*runState, error) {
 		tr.vipsTile = make([]float32, tg.Vips.Rows*model.StageWidth)
 	}
 	hn := n
-	var chain []nn.PartPlan
+	var chain []cpudev.PartPlan
 	if tg.Chain {
 		hn = tg.Head.Values[tg.Head.In[0]].Rows
 		for _, g := range tg.Blocks {
 			chain = append(chain, ts.partPlan(g, g.Values[g.In[0]].Rows, in.m.RunFormats(g)))
 		}
 	}
-	plans := nn.PartPlans{Head: ts.partPlan(tg.Head, hn, nil), Chain: chain}
+	plans := cpudev.PartPlans{Head: ts.partPlan(tg.Head, hn, nil), Chain: chain}
 	for _, cl := range classes {
-		e := map[uint8]nn.PartPlan{}
+		e := map[uint8]cpudev.PartPlan{}
 		for px, g := range cl.Entry {
 			e[px] = ts.partPlan(g, cl.Rows, nil)
 		}
 		plans.Entry = append(plans.Entry, e)
-		var band map[uint8]nn.PartPlan
+		var band map[uint8]cpudev.PartPlan
 		for px, g := range cl.Band {
 			if band == nil {
-				band = map[uint8]nn.PartPlan{}
+				band = map[uint8]cpudev.PartPlan{}
 			}
 			band[px] = ts.partPlan(g, cl.Rows, nil)
 		}
 		plans.Band, plans.Scratch = append(plans.Band, band), append(plans.Scratch, bandScratch(cl.Pic, cl.Rows, band != nil))
 	}
-	tapsW := make([]nn.Tensors, len(tg.Taps))
+	tapsW := make([]cpudev.Tensors, len(tg.Taps))
 	for j, g := range tg.Taps {
 		plans.Taps = append(plans.Taps, in.partPlan(g, n, in.m.RunTapFormats(int32(tg.TapBlocks[j]), g)))
 		tapsW[j] = &ts.dense.TapTensors[j]
 	}
-	parts, err := ts.places[routeLanes].(nn.PartPlacer).PlaceStated(plans, &ts.dense.RunsDense, tapsW)
+	parts, err := ts.places[routeLanes].(PartPlacer).PlaceStated(plans, &ts.dense.RunsDense, tapsW)
 	if err != nil {
 		ts.Close()
 		return nil, fmt.Errorf("model: %w", err)
@@ -241,7 +242,7 @@ func (in *Instance) newRunState(run *model.Run) (*runState, error) {
 		if li < len(ts.unprepped) && ts.unprepped[li] {
 			continue
 		}
-		if why := ts.places[routeLanes].(nn.BlockRows).RowsServed(li); why != nn.DeclineServes {
+		if why := ts.places[routeLanes].(BlockRows).RowsServed(li); why != device.DeclineServes {
 			ts.Close()
 			return nil, fmt.Errorf("model: the tower's block %d does not run on the CPU: %v", li-base, why)
 		}
@@ -250,12 +251,12 @@ func (in *Instance) newRunState(run *model.Run) (*runState, error) {
 }
 
 // bandScratch is the words a picture class of resize a and rows rows runs
-// its bands in (nn.BandScratch), none where its resize runs whole.
-func bandScratch(a graph.Attrs, rows int, banded bool) nn.BandScratch {
+// its bands in (cpudev.BandScratch), none where its resize runs whole.
+func bandScratch(a graph.Attrs, rows int, banded bool) cpudev.BandScratch {
 	if !banded {
-		return nn.BandScratch{}
+		return cpudev.BandScratch{}
 	}
-	return nn.BandScratch{Acc: a.Area() * 3, HAcc: composer.PicHCap(model.ColumnPic(a)) * 3, BandOut: rows * 3}
+	return cpudev.BandScratch{Acc: a.Area() * 3, HAcc: composer.PicHCap(model.ColumnPic(a)) * 3, BandOut: rows * 3}
 }
 
 // squareRequest writes square sq's words of a picture of squares squares
@@ -315,7 +316,7 @@ func (tr *runState) size(n, e int) {
 // windows is a gw x gh patch grid's windows as runs of its rows in their
 // nested order (towerTiles): the lead rows one run, then window by window;
 // nil for a tower whose blocks attend the whole picture.
-func (tr *runState) windows(tg *model.RunGraphs, gw, gh int) []nn.KeyRun {
+func (tr *runState) windows(tg *model.RunGraphs, gw, gh int) []device.KeyRun {
 	if tg.Window < 1 {
 		return nil
 	}
@@ -324,12 +325,12 @@ func (tr *runState) windows(tg *model.RunGraphs, gw, gh int) []nn.KeyRun {
 	tr.wins = tr.wins[:0]
 	at := tg.Lead
 	if at > 0 {
-		tr.wins = append(tr.wins, nn.KeyRun{Lo: 0, Hi: at})
+		tr.wins = append(tr.wins, device.KeyRun{Lo: 0, Hi: at})
 	}
 	for top := 0; top < gh2; top += w {
 		for left := 0; left < gw2; left += w {
 			n := min(w, gh2-top) * min(w, gw2-left) * m * m
-			tr.wins = append(tr.wins, nn.KeyRun{Lo: at, Hi: at + n})
+			tr.wins = append(tr.wins, device.KeyRun{Lo: at, Hi: at + n})
 			at += n
 		}
 	}
@@ -719,7 +720,7 @@ func (ts *Instance) towerSquare(tr *runState, sq model.Square, class int, px uin
 	wins := tr.windows(tg, sq.Gw, sq.Gh)
 	if wins == nil {
 		// A block that reads its rows' windows is never handed none: none
-		// is every row over the whole call (nn.RowWindowDevice).
+		// is every row over the whole call (RowWindowDevice).
 		for i, g := range tg.Blocks {
 			if readsRowWindows(g) {
 				return fmt.Errorf("model: the tower's block %d reads its rows' windows and the tower states none", i)
@@ -772,16 +773,16 @@ func (s *Instance) encodePair(tr *runState, sq model.Square, dst, deep []float32
 // picture's request (the tower's grid table, on a card the card's own from
 // the rows' cells and the grid's width gw); a windowed block attends within
 // its row's run of wins, every other block the whole picture.
-func (ts *Instance) towerBlocks(tr *runState, gw int, wins []nn.KeyRun) error {
+func (ts *Instance) towerBlocks(tr *runState, gw int, wins []device.KeyRun) error {
 	n := len(tr.pos)
-	ts.bidir = append(ts.bidir[:0], nn.KeyRun{Lo: 0, Hi: n})
+	ts.bidir = append(ts.bidir[:0], device.KeyRun{Lo: 0, Hi: n})
 	defer func() { ts.bidir = ts.bidir[:0] }()
 	if ts.tables != nil {
 		ts.tables.SetGrid(tr.req, tr.posTab)
 	}
 	ts.Reset()
 	if tr.run.Graphs.Table != nil && ts.devCount() > 0 {
-		gc, ok := ts.ld.(nn.GridCellsDevice)
+		gc, ok := ts.ld.(GridCellsDevice)
 		if !ok || !gc.SetGridCells(tr.posTab, gw) {
 			return fmt.Errorf("the tower's blocks turn by the picture's grid on a device that holds no grid table")
 		}
@@ -926,7 +927,7 @@ func (tr *runState) rowsCheck(in *model.Input) error {
 // block whose rows a later block or the head reads, and the grouping's
 // bounds where the chain groups its rows.
 func (tr *runState) chainSetup(m *model.Model, ts *Instance, tg *model.RunGraphs) error {
-	if _, ok := tr.parts.(nn.ChainedParts); !ok {
+	if _, ok := tr.parts.(ChainedParts); !ok {
 		return fmt.Errorf("model: the device holding the tower runs no chained blocks")
 	}
 	// The entry's rows as long as its widest class's: a clip's sample
@@ -1024,7 +1025,7 @@ func (tr *runState) chainValues(tg *model.RunGraphs, i int, cur []float32) [][]f
 // coarse geometry run over the groups of the live fine rows, not over
 // blockLive.
 func (ts *Instance) chainRun(tr *runState, tg *model.RunGraphs, words []uint32, px uint8, dst []float32, live, blockLive int) error {
-	ch := tr.parts.(nn.ChainedParts)
+	ch := tr.parts.(ChainedParts)
 	cl := tg.Classes[0]
 	tr.size(cl.Rows, 0)
 	tr.posTab[0] = uint32(live)
@@ -1077,7 +1078,7 @@ func (ts *Instance) chainRun(tr *runState, tg *model.RunGraphs, words []uint32, 
 }
 
 // chainDev is the device chained block i runs on, nil for the CPU device.
-func (tr *runState) chainDev(i int) nn.RowsRunner {
+func (tr *runState) chainDev(i int) RowsRunner {
 	if i < len(tr.chainOn) {
 		return tr.chainOn[i]
 	}
@@ -1092,7 +1093,7 @@ func (tr *runState) chainDev(i int) nn.RowsRunner {
 // means -- that is its choice to make -- and the engine keeps no per-kind
 // door, so a run of a kind this build has never heard of is placed by the
 // same call as any other.
-func (s *Instance) PlaceChain(k jlm.Reads, dev nn.RowsRunner, n int) error {
+func (s *Instance) PlaceChain(k jlm.Reads, dev RowsRunner, n int) error {
 	i, err := s.readyFor(k)
 	if err != nil {
 		return err
@@ -1102,13 +1103,13 @@ func (s *Instance) PlaceChain(k jlm.Reads, dev nn.RowsRunner, n int) error {
 
 // placeChain puts the first n of the chained blocks tr runs on dev and the
 // rest on the CPU device.
-func (s *Instance) placeChain(tr *runState, dev nn.RowsRunner, n int) error {
+func (s *Instance) placeChain(tr *runState, dev RowsRunner, n int) error {
 	tg := tr.run.Graphs
 	if !tg.Chain || n < 0 || n > len(tg.Blocks) {
 		return fmt.Errorf("model: %d of a tower's %d chained blocks (chained %v)", n, len(tg.Blocks), tg.Chain)
 	}
 	if tr.chainOn == nil {
-		tr.chainOn, tr.chainParts = make([]nn.RowsRunner, len(tg.Blocks)), make([]*nn.RowsPart, len(tg.Blocks))
+		tr.chainOn, tr.chainParts = make([]RowsRunner, len(tg.Blocks)), make([]*device.RowsPart, len(tg.Blocks))
 	}
 	for i, g := range tg.Blocks {
 		was, wp := tr.chainOn[i], tr.chainParts[i]
@@ -1147,9 +1148,9 @@ func (tr *runState) releaseChain() {
 // device of its own: its graph over its input's rows, its matrices the
 // container's entries, which the device reads into frames of its own, and
 // its vectors.
-func chainPart(m *model.Model, li int, g *graph.Graph) (*nn.RowsPart, error) {
+func chainPart(m *model.Model, li int, g *graph.Graph) (*device.RowsPart, error) {
 	l := &m.Layers[li]
-	p := &nn.RowsPart{Graph: g, Rows: g.Values[g.In[0]].Rows, Weights: map[jlm.Role]nn.Weight{}, Vectors: map[jlm.Role][]float32{},
+	p := &device.RowsPart{Graph: g, Rows: g.Values[g.In[0]].Rows, Weights: map[jlm.Role]jlm.Weight{}, Vectors: map[jlm.Role][]float32{},
 		File: m.Container}
 	for _, o := range g.Ops {
 		for _, b := range o.Weight {

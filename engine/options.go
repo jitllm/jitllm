@@ -9,10 +9,11 @@ import (
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/sched"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/cpu"
 	"github.com/jitllm/jitllm/engine/device/cpudev"
+	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/engine/tune"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // This package reads no environment. cmd/jitllm reads the JITLLM_* names and
@@ -162,7 +163,7 @@ type modelOpts struct {
 	// gate shows that rows reading one session's history fail it.
 	stepShareFault bool
 	// rowDrawFault, when set, gives a joint step's last drawn row the
-	// first's draw (nn.Head.RowDraws). False but in a gate's violation: it
+	// first's draw (device.Head.RowDraws). False but in a gate's violation: it
 	// is how the gate shows that a row drawn by another's sampler fails it.
 	rowDrawFault bool
 	// stepPosFault, when set, is where a run's row j goes, given the
@@ -181,10 +182,10 @@ type modelOpts struct {
 
 	// route is WithRouteTrace's callback, nil when the instance traces no
 	// routing.
-	route func(*nn.Routed)
+	route func(*cpudev.Routed)
 
 	// kvType and kvTypeSet force the cache's format, overriding the default:
-	// the device's (nn.KVDefaulter), f32 where a selection reads the history.
+	// the device's (KVDefaulter), f32 where a selection reads the history.
 	// Two fields because "not forced" and "forced to f32" are different
 	// states.
 	kvType    model.KVType
@@ -208,7 +209,7 @@ type loadOpts struct {
 	// cpu is WithCPU's.
 	cpu *cpudev.CPU
 	// attach and attachMax are WithAttach's.
-	attach    func() (nn.LayerDevice, error)
+	attach    func() (device.Layer, error)
 	attachMax int
 	// store is WithTuneStore's.
 	store *tune.Store
@@ -223,7 +224,7 @@ type loadOpts struct {
 // the tables -- compose beside the device's opening and placement rather than
 // before them: neither reads the other. An open or a placement that fails
 // fails NewInstance.
-func WithAttach(open func() (nn.LayerDevice, error), max int) Option {
+func WithAttach(open func() (device.Layer, error), max int) Option {
 	return func(l *loadOpts) { l.attach, l.attachMax = open, max }
 }
 
@@ -244,10 +245,10 @@ func WithTrace(fn func(layer int, name string, v []float32)) Option {
 
 // WithRouteTrace has the instance call fn with every mixture block's
 // selection on the CPU device as its experts are paged in: each call's rows'
-// positions, picks and router input rows (nn.Routed). It is the CPU
+// positions, picks and router input rows (cpudev.Routed). It is the CPU
 // device's; a block a card runs is not traced. nil (the default) traces
 // nothing.
-func WithRouteTrace(fn func(*nn.Routed)) Option {
+func WithRouteTrace(fn func(*cpudev.Routed)) Option {
 	return func(l *loadOpts) { l.opt.route = fn }
 }
 
@@ -297,11 +298,11 @@ func WithServingSplit(on bool) Option { return func(l *loadOpts) { l.opt.noServi
 
 // WithMatVecGroups sets whether a fused run's matvecs that read one activation
 // run as one region with the activation's quantization folded in
-// (nn.MatVecPackedGroup). On by default, the same bits; off is the A/B arm.
+// On by default, the same bits; off is the A/B arm.
 func WithMatVecGroups(on bool) Option { return func(l *loadOpts) { l.opt.noGroups = !on } }
 
 // WithPrefillChunk pins the rows a prompt chunk carries on the CPU device,
-// above or below the default (nn.MaxHostPrefillChunk); 0 takes the default.
+// above or below the default (cpudev.MaxHostPrefillChunk); 0 takes the default.
 // The blocks' forms of several rows are composed for the width it names, so
 // a narrower pin holds less scratch and a wider one amortises a chunk's
 // weight pass over more rows.
@@ -339,7 +340,7 @@ func WithSharedOverlap(on bool) Option { return func(l *loadOpts) { l.opt.noShOv
 // -placement entry's %cpu or %card wins for its blocks.
 func WithExperts(where string) Option {
 	if where == "host" {
-		where = nn.CPU
+		where = device.CPU
 	}
 	return func(l *loadOpts) { l.opt.experts = where }
 }
@@ -364,7 +365,7 @@ func WithDirectMoves(on bool) Option { return func(l *loadOpts) { l.opt.hostMove
 // streams its experts through a card's page space may run where the pages
 // are: the selected experts the card holds there, the rest on the CPU
 // device from the host's pages, their sum added to the card's before the
-// block reads it (nn.SplitOut) -- where the card's measured cost says the
+// block reads it (device.SplitOut) -- where the card's measured cost says the
 // misses run cheaper there than uploaded (gpu.WithMissRates). Off, every
 // miss is sent to the card. On by default.
 func WithSplitSelection(on bool) Option { return func(l *loadOpts) { l.opt.noSplit = !on } }
@@ -381,7 +382,7 @@ func WithMissedPicks(on bool) Option { return func(l *loadOpts) { l.opt.missedSp
 
 // WithKVPrewarm sets whether an instance that places blocks on a device grows the
 // device's KV pools ahead, by one prompt chunk, into the room placement left
-// (nn.KVPrewarmer), so its first prompt does not grow them inside its own
+// (KVPrewarmer), so its first prompt does not grow them inside its own
 // time. On by default; off is the A/B arm.
 func WithKVPrewarm(on bool) Option { return func(l *loadOpts) { l.opt.noKVPrewarm = !on } }
 
@@ -442,7 +443,7 @@ func WithHeadPlacement(on bool) Option { return func(l *loadOpts) { l.opt.headPl
 
 // Place is where one block, or the output projection, runs.
 type Place struct {
-	// On is "cpu" (nn.CPU), or a device as the -devices entry that opened it names it:
+	// On is "cpu" (device.CPU), or a device as the -devices entry that opened it names it:
 	// "cuda:0", "vulkan:1", "metal", "gpu:0". A device opened by all or auto
 	// has no name a placement can use.
 	On string
@@ -510,10 +511,10 @@ func WithPlacement(p Placement) Option {
 	// "host" is the CPU's older spelling.
 	cpu := func(pl Place) Place {
 		if pl.On == "host" {
-			pl.On = nn.CPU
+			pl.On = device.CPU
 		}
 		if pl.Experts == "host" {
-			pl.Experts = nn.CPU
+			pl.Experts = device.CPU
 		}
 		return pl
 	}
@@ -647,9 +648,9 @@ func ParsePlacement(spec string, strict bool) (Placement, error) {
 		var pl Place
 		if w, ex, ok := strings.Cut(where, "%"); ok {
 			if ex == "host" {
-				ex = nn.CPU
+				ex = device.CPU
 			}
-			if ex != nn.CPU && ex != "card" {
+			if ex != device.CPU && ex != "card" {
 				return Placement{}, fmt.Errorf("model: placement %q: %q places the experts on %q; "+
 					"the choices are %%cpu and %%card", spec, e, ex)
 			}
@@ -668,9 +669,9 @@ func ParsePlacement(spec string, strict bool) (Placement, error) {
 		}
 		// "host" is the CPU's older spelling.
 		if where == "host" {
-			where = nn.CPU
+			where = device.CPU
 		}
-		pl.On = nn.DeviceName(where)
+		pl.On = gpu.DeviceName(where)
 		if onCPU(pl.On) && pl.Experts != "" {
 			return Placement{}, fmt.Errorf("model: placement %q: %q places a block's experts beside "+
 				"a block that is on the CPU already", spec, e)

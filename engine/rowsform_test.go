@@ -6,9 +6,10 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
+	"github.com/jitllm/jitllm/engine/device/cpudev"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestAPromptRunARowAtATimeIsNamed holds the CPU device to saying which of
@@ -41,7 +42,7 @@ func TestAPromptRunARowAtATimeIsNamed(t *testing.T) {
 			if _, err := s.Prefill(toks); err != nil {
 				t.Fatal(err)
 			}
-			a := s.Account(nn.CPU)
+			a := s.Account(device.CPU)
 			declined := 0
 			for _, d := range a.RowsDeclined {
 				if !m.Cfg.LayerKind(d.Block).Recurrent() {
@@ -49,7 +50,7 @@ func TestAPromptRunARowAtATimeIsNamed(t *testing.T) {
 				}
 				declined++
 				t.Logf("block %d: %v: %v", d.Block, d.Why, d.Err)
-				if d.Why == nn.DeclineServes || d.Err == nil {
+				if d.Why == device.DeclineServes || d.Err == nil {
 					t.Errorf("block %d has no form of several rows and says nothing of why: %v, %v", d.Block, d.Why, d.Err)
 				}
 			}
@@ -78,7 +79,7 @@ func TestARoutedPromptRowRunAloneIsAPromptRow(t *testing.T) {
 	defer m.Close()
 	toks := m.Vocab.Encode(prompt, true)
 	var calls []routedCall
-	s := testInstance(t, m, len(toks)+n+1, WithDevices("cpu"), WithRouteTrace(func(r *nn.Routed) {
+	s := testInstance(t, m, len(toks)+n+1, WithDevices("cpu"), WithRouteTrace(func(r *cpudev.Routed) {
 		calls = append(calls, routedCall{li: r.Li, k: r.K, step: r.Step, pos: slices.Clone(r.Pos), picks: slices.Clone(r.Picks[:r.N*r.K])})
 	}))
 	defer s.Close()
@@ -89,7 +90,7 @@ func TestARoutedPromptRowRunAloneIsAPromptRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stepped := s.Account(nn.CPU).Steps.Stepped; stepped == 0 {
+	if stepped := s.Account(device.CPU).Steps.Stepped; stepped == 0 {
 		t.Fatal("no linear block ran its prompt a row at a time: the configuration this gate is about was not run")
 	}
 	for range n {

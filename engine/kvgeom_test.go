@@ -6,7 +6,6 @@ import (
 
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestCardSharesPagesCutApartByItsOwnKeys: a session on the card shares a
@@ -58,7 +57,7 @@ func TestCardSharesPagesCutApartByItsOwnKeys(t *testing.T) {
 	if _, err := a.PrefillCached(sharePrompt(m, 0)); err != nil {
 		t.Fatal(err)
 	}
-	pc := a.ld.(nn.KVShareDevice).SharePage(0)
+	pc := a.ld.(KVShareDevice).SharePage(0)
 	if pc <= 0 || pc == sharePage {
 		t.Fatalf("the card pages block 0 at %d positions and the host at %d: the gate selected no pool paging apart", pc, sharePage)
 	}

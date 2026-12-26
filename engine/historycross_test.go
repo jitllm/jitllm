@@ -6,11 +6,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestAHistoryReadAcrossTheCPU: a block reading another block's history
@@ -195,7 +195,7 @@ func crossRunSteps(t *testing.T, st *Instance, prompt []int32, ids []int32, want
 }
 
 // crossPlace is a strict placement of blocks [0, cut) on lower and the rest
-// on upper (nn.CPU for the CPU device), the projection the engine's.
+// on upper (device.CPU for the CPU device), the projection the engine's.
 func crossPlace(nl, cut int, lower, upper string) Option {
 	up := map[int]Place{}
 	for li := cut; li < nl; li++ {
@@ -210,7 +210,7 @@ func crossWhere(st *Instance, nl int) string {
 	for li := range nl {
 		at, ok := st.DeviceOf(li)
 		if !ok {
-			at = nn.CPU
+			at = device.CPU
 		}
 		w = append(w, fmt.Sprintf("%d:%s", li, at))
 	}
@@ -276,9 +276,9 @@ func historyAcrossTheCPU(t *testing.T, m *model.Model, io []Option, dev string, 
 		noDevice(t, dev, err)
 	}
 	defer g.Close()
-	lower, upper := nn.CPU, dev
+	lower, upper := device.CPU, dev
 	if readersDown {
-		lower, upper = dev, nn.CPU
+		lower, upper = dev, device.CPU
 	}
 	st := testInstance(t, m, maxSeq, append(append([]Option(nil), io...), crossPlace(nl, cut, lower, upper))...)
 	defer st.Close()
@@ -288,7 +288,7 @@ func historyAcrossTheCPU(t *testing.T, m *model.Model, io []Option, dev string, 
 	place := func(lo, hi int, to string) {
 		t.Helper()
 		want := to
-		if want == nn.CPU {
+		if want == device.CPU {
 			want = ""
 		}
 		for li := lo; li < hi; li++ {
@@ -309,11 +309,11 @@ func historyAcrossTheCPU(t *testing.T, m *model.Model, io []Option, dev string, 
 	}
 	moves := []move{
 		{2, src, src + 1, dev},
-		{4, src, src + 1, nn.CPU},
-		{6, cut, nl, nn.CPU},
+		{4, src, src + 1, device.CPU},
+		{6, cut, nl, device.CPU},
 		{8, 0, cut, dev},
 		{10, cut, nl, dev},
-		{12, 0, cut, nn.CPU},
+		{12, 0, cut, device.CPU},
 	}
 	if arm != nil || readersDown {
 		moves = nil
@@ -387,9 +387,9 @@ func historyStepAcrossTheCPU(t *testing.T, m *model.Model, io []Option, dev stri
 		noDevice(t, dev, err)
 	}
 	defer g.Close()
-	lower, upper := dev, nn.CPU
+	lower, upper := dev, device.CPU
 	if readersUp {
-		lower, upper = nn.CPU, dev
+		lower, upper = device.CPU, dev
 	}
 	insts := make([]*Instance, len(prompts))
 	last := make([][]float32, len(prompts))
@@ -490,9 +490,9 @@ func historySharedAcrossTheCPU(t *testing.T, m *model.Model, io []Option, dev st
 		noDevice(t, dev, err)
 	}
 	defer g.Close()
-	lower, upper := dev, nn.CPU
+	lower, upper := dev, device.CPU
 	if readersUp {
-		lower, upper = nn.CPU, dev
+		lower, upper = device.CPU, dev
 	}
 	prompts := make([][]int32, 2)
 	for i := range prompts {

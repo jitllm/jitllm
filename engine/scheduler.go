@@ -7,9 +7,8 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/model"
-
-	"github.com/jitllm/jitllm/nn"
 )
 
 // Phase is the part of a session's turn a lease is for.
@@ -509,7 +508,7 @@ func (s *Session) Close() {
 		s.on.forget(s)
 		s.on = nil
 	}
-	if d, ok := s.ld.(nn.Session); ok {
+	if d, ok := s.ld.(device.Session); ok {
 		d.Detach()
 	}
 	s.ld, s.tier, s.held = nil, nil, nil

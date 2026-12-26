@@ -507,7 +507,7 @@ func (f *Frames) place(b int, size uint64) error {
 	}
 	// An expert page whole on one node, the experts alternating over the
 	// nodes, so a host computing an expert where its page lives reads only
-	// local memory (nn's node-affine mixture regions). A frame of the
+	// local memory. A frame of the
 	// reservation was bound when it was made (placeExp).
 	if len(f.nodes) > 1 && f.file.expertPage(b) && !f.inExp(f.pages[b]) {
 		x := b - int(f.file.H.NBlocks) - int(f.file.H.NRunBlocks)

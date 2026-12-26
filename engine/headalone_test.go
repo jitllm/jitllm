@@ -6,16 +6,16 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestAHeadAloneOnACardIsPlaced places every block on the CPU device and the
 // output projection alone on a card, strictly. No block on the card built
 // the scratch the projection runs in, so the card builds it from the head's
-// own plan (nn.Head.Plan, a block's at the model's geometry); without it the
+// own plan (device.Head.Plan, a block's at the model's geometry); without it the
 // head stayed on the host and a strict placement failed. A second arm puts
 // the lower half of the blocks on the card and the upper half on the CPU,
 // so the card runs the projection in a call of its own after the CPU's
@@ -87,7 +87,7 @@ func headAlone(t *testing.T, m *model.Model, spec string, lower int, ids []int32
 	}
 	place := func(head string) *Instance {
 		st := testInstance(t, m, len(ids)+len(want)+2,
-			WithPlacement(Placement{Blocks: blocks, Rest: &Place{On: nn.CPU}, Head: &Place{On: head}, Strict: true}))
+			WithPlacement(Placement{Blocks: blocks, Rest: &Place{On: device.CPU}, Head: &Place{On: head}, Strict: true}))
 		if err := st.SetDevice(g); err != nil {
 			st.Close()
 			t.Fatalf("head on %s: %v (%s)", head, err, g.Err())
@@ -102,13 +102,13 @@ func headAlone(t *testing.T, m *model.Model, spec string, lower int, ids []int32
 	// on the CPU device, so the bound is the head's call alone and not the
 	// card's band over its blocks.
 	if lower > 0 {
-		ref := place(nn.CPU)
+		ref := place(device.CPU)
 		want = run(t, ref)
 		ref.Close()
 	}
 	st := place(spec)
 	defer st.Close()
-	if n, ok := st.ld.(nn.NamedDevice).HeadDeviceName(); !ok || n != spec {
+	if n, ok := st.ld.(device.Named).HeadDeviceName(); !ok || n != spec {
 		t.Fatalf("the head is on %q (%v), placed on %s", n, ok, spec)
 	}
 	got := run(t, st)

@@ -5,11 +5,11 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestTwoInstancesSpillOntoTheNextCard places two instances of one model on
@@ -80,7 +80,7 @@ func TestTwoInstancesSpillOntoTheNextCard(t *testing.T) {
 	}
 	var before [2][]int
 	for i, st := range insts {
-		before[i] = append([]int(nil), st.Account(nn.CPU).Forms...)
+		before[i] = append([]int(nil), st.Account(device.CPU).Forms...)
 	}
 	var got [2][]int32
 	var lg [2][]float32
@@ -102,7 +102,7 @@ func TestTwoInstancesSpillOntoTheNextCard(t *testing.T) {
 	spills := 0
 	for i, st := range insts {
 		formed := 0
-		for li, n := range st.Account(nn.CPU).Forms {
+		for li, n := range st.Account(device.CPU).Forms {
 			if li < len(before[i]) {
 				n -= before[i][li]
 			}
@@ -198,7 +198,7 @@ func TestTwoInstancesShareACappedFirstDevice(t *testing.T) {
 		if err := insts[i].SetDevice(g); err != nil {
 			t.Fatal(err)
 		}
-		before[i] = append([]int(nil), insts[i].Account(nn.CPU).Forms...)
+		before[i] = append([]int(nil), insts[i].Account(device.CPU).Forms...)
 		t.Logf("instance %d placed: %v on %s, %v on %s (%s)", i, insts[i].placedOn(devs[0]), devs[0], insts[i].placedOn(devs[1]), devs[1], g.Err())
 	}
 	if pl := g.Placed(); len(pl) != 2 || pl[0] == 0 || pl[1] == 0 {
@@ -220,13 +220,13 @@ func TestTwoInstancesShareACappedFirstDevice(t *testing.T) {
 	}
 	insts[0].unmarkOnDev(edge)
 	insts[0].offerRange(edge, edge+1)
-	if at, ok := insts[0].DeviceOf(edge); !ok || at != nn.DeviceName(devs[0]) {
+	if at, ok := insts[0].DeviceOf(edge); !ok || at != gpu.DeviceName(devs[0]) {
 		t.Fatalf("the first instance's block %d is on %q (placed %v), not %s, after its offer beside the other's spill (%s)",
 			edge, at, ok, devs[0], g.Err())
 	}
 	// What the offer composed is the placement's, not the tokens'.
 	for i, st := range insts {
-		before[i] = append(before[i][:0], st.Account(nn.CPU).Forms...)
+		before[i] = append(before[i][:0], st.Account(device.CPU).Forms...)
 	}
 	var got [2][]int32
 	var lg [2][]float32
@@ -247,7 +247,7 @@ func TestTwoInstancesShareACappedFirstDevice(t *testing.T) {
 	}
 	for i, st := range insts {
 		formed := 0
-		for li, n := range st.Account(nn.CPU).Forms {
+		for li, n := range st.Account(device.CPU).Forms {
 			if li < len(before[i]) {
 				n -= before[i][li]
 			}

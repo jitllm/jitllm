@@ -621,7 +621,7 @@ func (g *devTier) stepFlip(sid uint64, l *layer) {
 }
 
 // groupRuns groups a ragged step's rows into runs, one a sequence: the rows
-// of one session at one base (nn.RowsDevice's slots), each run's rows in
+// of one session at one base (engine.RowsDevice's slots), each run's rows in
 // position order, with the run's session and its seat row -- its sequence's
 // place in the session's batch, (slot-pos)/seqLen. A step across sessions
 // seats each session's one sequence at row 0.
@@ -696,7 +696,7 @@ func (g *devTier) RecMark() {
 }
 
 // recMark records the half each of session sid's linear blocks reads
-// (nn.RecRewinder).
+// (engine.RecRewinder).
 func (g *devTier) recMark(sid uint64) {
 	v := g.as(sid)
 	if v == nil {

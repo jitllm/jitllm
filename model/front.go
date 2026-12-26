@@ -10,7 +10,6 @@ import (
 	"github.com/jitllm/jitllm/composer"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // The model as the composer reads it (composer.Model): its container, and the
@@ -116,7 +115,7 @@ type frontSet struct {
 	// verify.
 	CpuEmbed, Given, OutNorm *graph.Graph
 	CpuInErr                 error
-	// headHidden is head writing the norm's rows too (nn.Head.HiddenGraph).
+	// headHidden is head writing the norm's rows too (device.Head.HiddenGraph).
 	headHidden *graph.Graph
 	// cpuHead and cpuHidden are head and headHidden as the devices compose
 	// them: over the mix of every residual stream the head reads first, one
@@ -135,15 +134,15 @@ type frontSet struct {
 	// pays for none of it.
 	CpuSample, CpuWalk, CpuRow, CpuCut *graph.Graph
 	// RowWalk is the draw with no top-k, with no cut or with top-p or min-p
-	// alone, over its nn.SampleMaxK best (graph.SampleWalk's Whole): what a
+	// alone, over its graph.SampleMaxK best (graph.SampleWalk's Whole): what a
 	// card draws such a row of a joint step by, a row whose survivors pass
 	// its candidates handed back to be drawn over its logits.
 	RowWalk *graph.Graph
 	// CpuWalkInfill is a top-k draw's walk through the fill-in-the-middle
-	// sampler (graph.SampleWalk's Infill) at nn.InfillMaxK candidates, and
+	// sampler (graph.SampleWalk's Infill) at graph.InfillMaxK candidates, and
 	// Infill the vocabulary's tables it reads.
 	CpuWalkInfill              *graph.Graph
-	Infill                     nn.InfillTables
+	Infill                     graph.InfillTables
 	CpuWalkProb, CpuCutProb    *graph.Graph
 	CpuCutK, CpuCutKProb       *graph.Graph
 	CpuCutTyp, CpuCutTypProb   *graph.Graph
@@ -191,7 +190,7 @@ type frontKey struct {
 	cfg      *Config
 	head     headKey
 	rope     ropeKey
-	ropes    [nn.MaxRopeTables - 1]ropeKey
+	ropes    [graph.MaxRopeTables - 1]ropeKey
 	restated int
 }
 
@@ -215,7 +214,7 @@ type ropeKey struct {
 	neox, freqs, set bool
 }
 
-func ropeKeyOf(r *nn.Rope) ropeKey {
+func ropeKeyOf(r *graph.Rope) ropeKey {
 	if r == nil {
 		return ropeKey{}
 	}
@@ -295,7 +294,7 @@ func (c Composing) Rotaries() []graph.Rotary {
 // not decode adds none; its error is FrontGraphs'.
 func (m *Model) statedRotaries() error {
 	m.Ropes = nil
-	same := func(r *nn.Rope, a graph.Attrs) bool {
+	same := func(r *graph.Rope, a graph.Attrs) bool {
 		return r.NRot == a.NRot && r.Base == a.Base && scaleOne(r.Scale) == scaleOne(a.Mscale) && (len(r.Freqs) > 0) == a.Freqs
 	}
 	bg := &m.Container.Config().Blocks
@@ -311,7 +310,7 @@ func (m *Model) statedRotaries() error {
 		}
 		for _, o := range g.Ops {
 			if o.Kind != graph.OpRope || same(&m.Rope, o.Attr) ||
-				slices.ContainsFunc(m.Ropes, func(r nn.Rope) bool { return same(&r, o.Attr) }) {
+				slices.ContainsFunc(m.Ropes, func(r graph.Rope) bool { return same(&r, o.Attr) }) {
 				continue
 			}
 			if len(m.Rope.Runs) > 0 {
@@ -336,7 +335,7 @@ func scaleOne(s float64) float64 {
 	return s
 }
 
-func (m *Model) rotaryOf(r nn.Rope) graph.Rotary {
+func (m *Model) rotaryOf(r graph.Rope) graph.Rotary {
 	return graph.Rotary{NRot: 2 * r.TablePairs(), Base: r.Base, Freqs: len(r.Freqs) > 0, Axes: r.TableAxes()}
 }
 
@@ -467,21 +466,21 @@ func (m *Model) FrontGraphs() *frontSet {
 		return h != nil && len(h.Out) == 1 && h.Values[h.Out[0]].Width == m.Cfg.NVocab
 	}
 	if vocab(s.Head) {
-		pk := graph.Pick{NVocab: m.Cfg.NVocab, N: nn.PickMax}
+		pk := graph.Pick{NVocab: m.Cfg.NVocab, N: graph.PickMax}
 		s.Pick = pk.Build()
 		s.PickHead, _ = m.pickHeadGraph()
 	}
 	if vocab(s.Head) || vocab(s.CpuHead) {
 		sm := graph.Sample{NVocab: m.Cfg.NVocab}
 		s.CpuSample = sm.Build()
-		tk := graph.SampleTopK{NVocab: m.Cfg.NVocab, K: nn.SampleMaxK}
+		tk := graph.SampleTopK{NVocab: m.Cfg.NVocab, K: graph.SampleMaxK}
 		wk := graph.SampleWalk{SampleTopK: tk}
 		s.CpuWalk = wk.Build()
 		rk := graph.SampleWalk{SampleTopK: tk, Whole: true}
 		s.RowWalk = rk.Build()
 		if m.Vocab != nil {
 			s.Infill = m.infillTables()
-			wi := graph.SampleWalk{SampleTopK: graph.SampleTopK{NVocab: m.Cfg.NVocab, K: nn.InfillMaxK}, Infill: true,
+			wi := graph.SampleWalk{SampleTopK: graph.SampleTopK{NVocab: m.Cfg.NVocab, K: graph.InfillMaxK}, Infill: true,
 				Depth: s.Infill.Depth, EOG: len(s.Infill.EOG)}
 			s.CpuWalkInfill = wi.Build()
 		}
@@ -504,11 +503,11 @@ func (m *Model) FrontGraphs() *frontSet {
 		}
 		m2, m1 := graph.SampleMirostat{NVocab: m.Cfg.NVocab}, graph.SampleMirostat{NVocab: m.Cfg.NVocab, V1: true}
 		s.CpuMiro, s.CpuMiroV1 = m2.Build(), m1.Build()
-		ad := graph.SampleAdaptive{NVocab: m.Cfg.NVocab, K: nn.SampleMaxK}
+		ad := graph.SampleAdaptive{NVocab: m.Cfg.NVocab, K: graph.SampleMaxK}
 		s.CpuAdaptive = ad.Build()
-		st := graph.SampleStage{NVocab: m.Cfg.NVocab, K: nn.SampleMaxK}
+		st := graph.SampleStage{NVocab: m.Cfg.NVocab, K: graph.SampleMaxK}
 		s.CpuStage = st.Build()
-		kp := graph.SampleKeep{NVocab: m.Cfg.NVocab, K: nn.SampleMaxK}
+		kp := graph.SampleKeep{NVocab: m.Cfg.NVocab, K: graph.SampleMaxK}
 		s.CpuKeep = kp.Build()
 		lp := graph.Logprobs{NVocab: m.Cfg.NVocab, K: MaxTopLogprobs}
 		s.CpuLogprobs = lp.Build()
@@ -518,7 +517,7 @@ func (m *Model) FrontGraphs() *frontSet {
 		s.CpuMask = mk.Build()
 	}
 	if m.Container.Config().Decides() {
-		ds := graph.DecisionScores{N: nn.DecisionOptions, G: nn.DecisionGroup}
+		ds := graph.DecisionScores{N: graph.DecisionOptions, G: graph.DecisionGroup}
 		s.CpuDecide = ds.Build()
 	}
 	f.Set = s
@@ -592,7 +591,7 @@ func (m *Model) shortVector(li int, g *graph.Graph) error {
 			if !b.Role.Expanded() {
 				continue
 			}
-			v := nn.VectorOf(m.Layers[li].Vecs, b.Role)
+			v := jlm.VectorOf(m.Layers[li].Vecs, b.Role)
 			if v == nil {
 				return fmt.Errorf("model: block %d reads its %v, which the file does not store", li, b.Role)
 			}
@@ -827,7 +826,7 @@ func (m *Model) poolGraph() (*graph.Graph, Uncovered, error) {
 	return m.statedPart(jlm.FrontPool, int(jlm.DenseBlock), all)
 }
 
-// pickHeadGraph is the stated head projecting the rows of nn.PickMax ids
+// pickHeadGraph is the stated head projecting the rows of graph.PickMax ids
 // alone (pickOf), nil for a head the container states none of.
 func (m *Model) pickHeadGraph() (*graph.Graph, error) {
 	g, why, err := m.headGraph(false)
@@ -835,7 +834,7 @@ func (m *Model) pickHeadGraph() (*graph.Graph, error) {
 		return nil, err
 	}
 	f, _ := m.Inventory(jlm.DenseBlock)
-	pg, err := pickOf(g, m.Cfg.NVocab, nn.PickMax)
+	pg, err := pickOf(g, m.Cfg.NVocab, graph.PickMax)
 	if err != nil {
 		return nil, err
 	}

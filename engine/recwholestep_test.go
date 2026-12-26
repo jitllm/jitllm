@@ -5,9 +5,9 @@ import (
 	"os"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestAPromptRunsWholeAfterAStep: a hybrid's prompt on the CPU runs every
@@ -74,18 +74,18 @@ func TestAPromptRunsWholeAfterAStep(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	before := in.Account(nn.CPU).Steps
+	before := in.Account(device.CPU).Steps
 	if _, err := StepRuns(runs); err != nil {
 		t.Fatal(err)
 	}
-	after := in.Account(nn.CPU).Steps
+	after := in.Account(device.CPU).Steps
 	if after.Stepped-before.Stepped < linear {
 		t.Fatalf("the step ran %d linear block steps a row at a time, want %d: its rows did not run out of their order",
 			after.Stepped-before.Stepped, linear)
 	}
 	late := prefill([]int32{1, 72, 301, 44, 90})
 	defer late.Close()
-	end := in.Account(nn.CPU).Steps
+	end := in.Account(device.CPU).Steps
 	whole, stepped := end.Whole-after.Whole, end.Stepped-after.Stepped
 	t.Logf("the prompt after the step: %d linear block steps whole, %d a row at a time, of %d linear blocks", whole, stepped, linear)
 	if whole < linear || stepped != 0 {

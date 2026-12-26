@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/format/jlm"
@@ -206,7 +205,7 @@ func reencodeRouter(t *testing.T, r model.Tensor, typ quant.Type) model.Tensor {
 			}
 			return o
 		}
-		p := &nn.Packed{QS: words(qs), D: words(dw), SC: words(sc)}
+		p := &jlm.PackedSpans{QS: words(qs), D: words(dw), SC: words(sc)}
 		out.Data, out.Packed = p.QS, p
 	default:
 		t.Fatalf("no encoding for a %v router", typ)

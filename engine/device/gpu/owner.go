@@ -2,8 +2,7 @@ package gpu
 
 import (
 	"fmt"
-
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/engine/device"
 )
 
 // A tier is one model. Its blocks are keyed by index (GPU.own, devTier.layers)
@@ -13,15 +12,15 @@ import (
 // by the first model's projection. So a second model's instance is given a
 // tier of its own over the same devices (ForModel), and an offer reaching a
 // tier another model holds -- the zero session, which has one history -- is
-// refused by name (nn.LayerPlan.Model, nn.Head.Model).
+// refused by name (device.LayerPlan.Model, device.Head.Model).
 
-// ForModel is the tier model's blocks are placed on (nn.ModelTier): this one
+// ForModel is the tier model's blocks are placed on (engine.ModelTier): this one
 // when it is free or already model's, otherwise a sibling of model's own.
-func (g *GPU) ForModel(model uint64) nn.LayerDevice { return g.forModel(model) }
+func (g *GPU) ForModel(model uint64) device.Layer { return g.forModel(model) }
 
 // ForModel on a session is its tier's: the session is the tier's view, and
 // the instance that resolved it attaches again on the tier it is given.
-func (s *gpuSession) ForModel(model uint64) nn.LayerDevice { return s.g.forModel(model) }
+func (s *gpuSession) ForModel(model uint64) device.Layer { return s.g.forModel(model) }
 
 // forModel is ForModel's tier. A sibling asks its parent, so every instance
 // of a model reaches one tier whichever of the family it was handed.
@@ -159,7 +158,7 @@ func (g *GPU) refuse(why string) {
 	}
 }
 
-// HoldModel counts an instance of model holding the tier (nn.ModelOwner).
+// HoldModel counts an instance of model holding the tier (device.ModelOwner).
 func (g *GPU) HoldModel(model uint64) {
 	g.ownMu.Lock()
 	defer g.ownMu.Unlock()
@@ -169,7 +168,7 @@ func (g *GPU) HoldModel(model uint64) {
 	g.holdsOf[model]++
 }
 
-// ReleaseModel is one instance's release of model (nn.ModelOwner); the last
+// ReleaseModel is one instance's release of model (device.ModelOwner); the last
 // gives back everything model placed: every block on every device with every
 // session's history on it, the head, and what each device built from the
 // model's plan -- its scratch, its KV pool, its argmax -- so the next model
@@ -181,21 +180,21 @@ func (g *GPU) HoldModel(model uint64) {
 // not hold the tier releases nothing; a refused one never placed anything.
 func (g *GPU) ReleaseModel(model uint64) { g.releaseModel(model, false, nil) }
 
-// CloseModel is the release of an instance that is closing (nn.ModelCloser).
+// CloseModel is the release of an instance that is closing (engine.ModelCloser).
 // Its last release gives everything back, the named pages too, which no
 // instance placed later would find once the model closes (a model's id is
 // its open's); home, when set, is handed each of them first, as a block's
 // release does (ReleaseLayersHome), so the host's cache keeps what the card
 // held.
-func (g *GPU) CloseModel(model uint64, home nn.Homer) {
+func (g *GPU) CloseModel(model uint64, home Homer) {
 	g.releaseModel(model, true, home)
 }
 
 // ForgetModel is an instance that let model go here (ReleaseModel) no longer
-// keeping what it left (nn.ModelCloser): it holds the model again, or it is
+// keeping what it left (engine.ModelCloser): it holds the model again, or it is
 // closing. Once no instance holds the model and none that let it go lives,
 // what the named pages kept goes, each handed to home first when it is set.
-func (g *GPU) ForgetModel(model uint64, home nn.Homer) {
+func (g *GPU) ForgetModel(model uint64, home Homer) {
 	g.ownMu.Lock()
 	defer g.ownMu.Unlock()
 	if g.leftOf[model] > 1 {
@@ -209,7 +208,7 @@ func (g *GPU) ForgetModel(model uint64, home nn.Homer) {
 	g.releaseHeld(home)
 }
 
-func (g *GPU) releaseModel(model uint64, closing bool, home nn.Homer) {
+func (g *GPU) releaseModel(model uint64, closing bool, home Homer) {
 	g.ownMu.Lock()
 	defer g.ownMu.Unlock()
 	if !closing {
@@ -243,7 +242,7 @@ func (g *GPU) named() bool {
 // releaseHeld gives back everything the held model placed (ReleaseModel's
 // last release), its named pages to home when it is set. Callers hold
 // g.ownMu.
-func (g *GPU) releaseHeld(home nn.Homer) {
+func (g *GPU) releaseHeld(home Homer) {
 	for _, d := range g.devs {
 		d.releaseModel(home)
 		d.closeFrames()
@@ -266,18 +265,18 @@ func (g *GPU) releaseHeld(home nn.Homer) {
 // model's.
 func (s *gpuSession) HoldModel(model uint64)    { s.g.HoldModel(model) }
 func (s *gpuSession) ReleaseModel(model uint64) { s.g.ReleaseModel(model) }
-func (s *gpuSession) CloseModel(model uint64, home nn.Homer) {
+func (s *gpuSession) CloseModel(model uint64, home Homer) {
 	s.g.CloseModel(model, home)
 }
 
-func (s *gpuSession) ForgetModel(model uint64, home nn.Homer) {
+func (s *gpuSession) ForgetModel(model uint64, home Homer) {
 	s.g.ForgetModel(model, home)
 }
 
 // releaseModel is ReleaseModel for one device: Close's walk without closing
 // the device or its kernel caches, which are keyed by shape and serve any
 // model. home, when set, is given every named page it frees (homeNamed).
-func (g *devTier) releaseModel(home nn.Homer) {
+func (g *devTier) releaseModel(home Homer) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.closed {

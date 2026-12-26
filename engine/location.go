@@ -2,17 +2,17 @@ package engine
 
 import (
 	"fmt"
-
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/engine/device"
+	"github.com/jitllm/jitllm/engine/device/gpu"
 )
 
 // A block's location is the device that runs it for this instance, the CPU
-// among them: nn.CPU, or the name the attached tier gives the device holding
+// among them: device.CPU, or the name the attached tier gives the device holding
 // it. at and gpuLayers are where the instance keeps it, written only by
 // markOnDev, unmarkOnDev, clearOnDev, shrinkOnDev and holdFrames
 // (srcgate.TestBlockLocationIsWrittenByItsSetters).
 
-// WhereIs is the device running block li: nn.CPU for a block this instance runs
+// WhereIs is the device running block li: device.CPU for a block this instance runs
 // on the CPU, else the name of the device holding it ("" for a device with no
 // name). A block outside the instance's [lo, hi) is "".
 func (s *Instance) WhereIs(li int) string {
@@ -20,7 +20,7 @@ func (s *Instance) WhereIs(li int) string {
 		return ""
 	}
 	if !s.devAt(li) {
-		return nn.CPU
+		return device.CPU
 	}
 	if nd, ok := s.named(); ok {
 		if at, ok := nd.DeviceOf(li); ok {
@@ -41,7 +41,7 @@ func (s *Instance) Locations() []string {
 }
 
 // onCPU reports whether to names the CPU.
-func onCPU(to string) bool { return nn.DeviceName(to) == nn.CPU }
+func onCPU(to string) bool { return gpu.DeviceName(to) == device.CPU }
 
 // listed says route r's device is one the caller listed (WithDevices,
 // WithCPU).

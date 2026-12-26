@@ -33,6 +33,7 @@ import (
 	"sync"
 	"time"
 
+	devicepkg "github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/cpudev"
 
 	"github.com/jitllm/jitllm/backend/vulkan"
@@ -49,7 +50,6 @@ import (
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/tok"
 )
 
@@ -604,7 +604,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 	if wp := os.Getenv("JITLLM_WARMUP_PROMPT"); wp != "" {
 		wids = m.Vocab.EncodeSpecial(wp, true)
 	}
-	var dev nn.LayerDevice
+	var dev devicepkg.Layer
 	var devName string
 	device := sync.OnceValue(func() error {
 		o := devices()
@@ -631,7 +631,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 	attached := !grow && kvCacheDir == "" && kvBudget == 0
 	iopts := opts
 	if attached {
-		open := func() (nn.LayerDevice, error) {
+		open := func() (devicepkg.Layer, error) {
 			err := device()
 			return dev, err
 		}
@@ -646,7 +646,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 	made := time.Since(t1)
 	// The CPU device's frames exist from the instance on: what they map is
 	// off the Go heap, and the preload, when asked, reads into them.
-	cfr := st.FramesOn(nn.CPU)
+	cfr := st.FramesOn(devicepkg.CPU)
 	if err := preloadWait(cfr); err != nil {
 		return err
 	}
@@ -1101,7 +1101,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		per := g.DevStats()
 		held := 0
 		for i, n := range g.Placed() {
-			served, _ := per[i].ServedPart(nn.EveryPart)
+			served, _ := per[i].ServedPart(gpu.EveryPart)
 			held += n
 			// The history each card ended the run holding. The load banner's
 			// figure is read before the first row is written, where a paged
@@ -1118,7 +1118,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 				"and not run is memory spent on nothing\n", held, st.GPULayers())
 		}
 		fmt.Fprintf(os.Stderr, "device %-44s %d block(s) of %d, whatever no device took\n",
-			nn.CPU, c.NLayer-st.GPULayers(), c.NLayer)
+			devicepkg.CPU, c.NLayer-st.GPULayers(), c.NLayer)
 		// Device KV paging over the whole run. A history that outgrew the pool
 		// is attended through staged kernels in passes of the pool's free ids,
 		// which is a different attention path from the flash form a fitting
@@ -2109,8 +2109,8 @@ func tokenizeCmd(args []string) error {
 // the page size, which devices are in play, how many blocks they took, and what
 // an integrated device carved out of the same RAM. A budget that holds every
 // host block is the fully resident configuration; paging simply never fires.
-func setPageBudget(m *model.Model, st *engine.Instance, dev nn.LayerDevice, maxmem uint64) {
-	cfr := st.FramesOn(nn.CPU)
+func setPageBudget(m *model.Model, st *engine.Instance, dev devicepkg.Layer, maxmem uint64) {
+	cfr := st.FramesOn(devicepkg.CPU)
 	page := m.PageSize()
 	if page == 0 {
 		return // not a container; nothing is paged
@@ -2209,7 +2209,7 @@ func misplacedFlag(fs *flag.FlagSet) error {
 
 // withDeviceErr adds the tier's own reason (for example a CUDA error code) to an
 // error a device run returned.
-func withDeviceErr(err error, dev nn.LayerDevice) error {
+func withDeviceErr(err error, dev devicepkg.Layer) error {
 	if g, ok := dev.(*gpu.GPU); ok {
 		if why := g.Err(); why != "" {
 			return fmt.Errorf("%w (the device said: %s)", err, why)

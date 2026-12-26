@@ -5,11 +5,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestFormsLeaveWithTheirBlocks holds a card to keeping the code of the
@@ -20,7 +20,7 @@ import (
 //   - the upper half moved to the CPU leaves the card fewer composed bytes
 //     than it held whole;
 //   - every block moved off it, the head following them, leaves it none,
-//     while it still keeps every block's code (nn.CodeKeeper);
+//     while it still keeps every block's code (CodeKeeper);
 //   - every block moved back compiles no form (Stats.PartsFormed), makes its
 //     parts' buffers again at the move (PartsRefilled) and none at a step
 //     (RefilledAtStep), holds no more composed bytes than the first
@@ -81,7 +81,7 @@ func formsLeave(t *testing.T, path, from, to string) {
 	for li := range n {
 		blocks[li] = Place{On: from}
 	}
-	st := testInstance(t, m, len(ids)+decode+8, WithPlacement(Placement{Blocks: blocks, Rest: &Place{On: nn.CPU}, Strict: true}))
+	st := testInstance(t, m, len(ids)+decode+8, WithPlacement(Placement{Blocks: blocks, Rest: &Place{On: device.CPU}, Strict: true}))
 	defer st.Close()
 	if err := st.SetDevice(g); err != nil {
 		t.Fatalf("%v (%s)", err, g.Err())
@@ -128,7 +128,7 @@ func formsLeave(t *testing.T, path, from, to string) {
 	}
 
 	if to == "" {
-		move(n/2, n, nn.CPU)
+		move(n/2, n, device.CPU)
 		half := card(0)
 		t.Logf("%s: composed %d MiB whole, %d MiB with the upper half on the CPU (arena %d MiB, scratch %d MiB, budget used %d MiB)",
 			from, whole.ComposedBytes>>20, half.ComposedBytes>>20, half.ComposedArena>>20, half.ScratchBytes>>20, half.BudgetUsed>>20)
@@ -138,7 +138,7 @@ func formsLeave(t *testing.T, path, from, to string) {
 		move(n/2, n, from)
 	}
 
-	dest := nn.CPU
+	dest := device.CPU
 	if to != "" {
 		dest = to
 	}
@@ -162,7 +162,7 @@ func formsLeave(t *testing.T, path, from, to string) {
 	if to != "" {
 		t.Logf("%s holds %d composed MiB running every block", to, card(1).ComposedBytes>>20)
 	}
-	if k, ok := st.ld.(nn.CodeKeeper); ok {
+	if k, ok := st.ld.(CodeKeeper); ok {
 		for li := range n {
 			if !k.Keeps(li, st.planFor(li)) {
 				t.Errorf("block %d's code is not kept with every block off %s: %s", li, from, g.CodeWhy(li))

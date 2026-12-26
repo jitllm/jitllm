@@ -5,16 +5,15 @@ import (
 
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // readSide reads off the input rows' graph whether they write each row's
-// side inputs (nn.InputsWriteSide), as every card reads its own: the CPU's
+// side inputs (graph.InputsWriteSide), as every card reads its own: the CPU's
 // rows (one stream) and a card's (every stream) must agree.
 func (s *Instance) readSide() error {
 	f := s.m.FrontGraphs()
-	s.sideIn = s.c.SideWidth() != 0 && nn.InputsWriteSide(f.CpuEmbed, 1)
-	if f.CpuEmbed != nil && f.Embed != nil && s.c.SideWidth() != 0 && s.sideIn != nn.InputsWriteSide(f.Embed, s.c.Streams()) {
+	s.sideIn = s.c.SideWidth() != 0 && graph.InputsWriteSide(f.CpuEmbed, 1)
+	if f.CpuEmbed != nil && f.Embed != nil && s.c.SideWidth() != 0 && s.sideIn != graph.InputsWriteSide(f.Embed, s.c.Streams()) {
 		return fmt.Errorf("model: the input rows write side inputs on the CPU (%v) and not alike on a card", s.sideIn)
 	}
 	return nil

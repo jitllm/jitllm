@@ -6,12 +6,12 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // mixedWindowsModel is centredModelAs(jlm.Flag2MediaPrefix) with blocks 2
@@ -102,7 +102,7 @@ const mixedSpan = 64
 // rows' windows and the rest not (mixedWindowsModel), each row
 // handed its segment of 64 rows (segmentWindows) as a marker readout hands
 // them: a block reads the windows only where its graph states them
-// (nn.RowWindowDevice), on the CPU device and on a card alike. The card runs
+// (RowWindowDevice), on the CPU device and on a card alike. The card runs
 // the 1150-row run in pieces (gpu.GPU.phased), a block at a time, and the
 // 400-row run in one submission, where one call holds blocks of both
 // kinds; every block there and half, at the
@@ -149,7 +149,7 @@ func TestMixedWindowsMatchTheCPU(t *testing.T) {
 				for _, layers := range []int{m.Cfg.NLayer, m.Cfg.NLayer / 2} {
 					for _, arm := range []struct {
 						spans []model.Span
-						wins  []nn.KeyRun
+						wins  []device.KeyRun
 						cpu   []float32
 					}{{long, wins, cpuLong}, {short, shortWins, cpuShort}} {
 						phases := runPhases(g)
@@ -218,7 +218,7 @@ func TestUnwindowedRunMatchesTheCPU(t *testing.T) {
 					for _, layers := range []int{m.Cfg.NLayer, m.Cfg.NLayer / 2} {
 						for _, arm := range []struct {
 							name string
-							wins []nn.KeyRun
+							wins []device.KeyRun
 						}{{"no windows", nil}, {"windows no block reads", wins}} {
 							phases := runPhases(g)
 							got := runRows(t, m, g, layers, long, arm.wins, true)

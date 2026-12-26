@@ -1,9 +1,8 @@
 package gpu
 
 import (
+	"github.com/jitllm/jitllm/engine/device"
 	"unsafe"
-
-	"github.com/jitllm/jitllm/nn"
 )
 
 // A block's weight is uploaded once and keyed on its block and slot; a
@@ -115,7 +114,7 @@ func (g *devTier) applyForget(lo, hi uintptr) {
 	if rows {
 		g.eachLane(func(l *lane) {
 			for sk, sv := range l.served {
-				if sk.kind == nn.PartRows || sk.kind == nn.PartMTP {
+				if sk.kind == device.PartRows || sk.kind == device.PartMTP {
 					delete(l.served, sk)
 					g.dropPart(sv)
 				}

@@ -16,7 +16,7 @@ type SeededPage struct {
 
 // fillSpaceFromUses fills the free slots of the card's page space at the end of a
 // placement with the experts the sessions' use counts rank first
-// (nn.LayerWeights.ExpertUses, as the engine's hotness seeds and measures
+// (device.LayerWeights.ExpertUses, as the engine's hotness seeds and measures
 // them), so a first prompt finds the hot experts already on the card
 // instead of faulting each in. The fill is the step's own (streamBank.fill),
 // run over chunks of the ranking, coldest chunk first so the hottest are
@@ -94,7 +94,7 @@ func (g *devTier) fillSpaceFromUses() {
 }
 
 // usesOf is block li's use counts summed over the sessions that offered it
-// (nn.LayerWeights.ExpertUses), n experts wide; nil where none did.
+// (device.LayerWeights.ExpertUses), n experts wide; nil where none did.
 func (g *devTier) usesOf(li, n int) []uint32 {
 	var sum []uint32
 	for _, bs := range g.hostFns {

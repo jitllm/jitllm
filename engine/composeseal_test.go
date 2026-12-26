@@ -4,9 +4,9 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/cpudev"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestTheCPUDeviceComposesNothingAtAStep is the composition rule made a
@@ -31,13 +31,13 @@ func TestTheCPUDeviceComposesNothingAtAStep(t *testing.T) {
 		t.Fatal("block 0 states no graph: the gate would ask for nothing")
 	}
 	x := execOf(s)
-	asked := s.Account(nn.CPU).Asks
+	asked := s.Account(device.CPU).Asks
 	_, err = x.FormGraph(s.partPlan(g, 7, nil))
 	var d cpudev.DeclineError
-	if !errors.As(err, &d) || d.Why != nn.DeclineNotFormed {
+	if !errors.As(err, &d) || d.Why != device.DeclineNotFormed {
 		t.Fatalf("a form asked after placement: %v, want a not-formed decline", err)
 	}
-	if n := s.Account(nn.CPU).Asks - asked; n != 0 {
+	if n := s.Account(device.CPU).Asks - asked; n != 0 {
 		t.Fatalf("the declined form asked the model's forms %d time(s)", n)
 	}
 	t.Logf("after placement: %v", err)

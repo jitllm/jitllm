@@ -3,9 +3,9 @@
 package gpu
 
 import (
+	"github.com/jitllm/jitllm/engine/device"
+	"github.com/jitllm/jitllm/graph"
 	"testing"
-
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestNonCausalBlocksOfTwoGeometriesRunOnOneCard places a tower whose blocks
@@ -21,7 +21,7 @@ func TestNonCausalBlocksOfTwoGeometriesRunOnOneCard(t *testing.T) {
 	b.MaxSeq = 4096
 	b.NHead, b.NKVHead, b.HeadDim = 2, 2, 128
 	b.Graph = visionBlockGraph(b)
-	plans := []*nn.LayerPlan{a, a, b, b}
+	plans := []*device.LayerPlan{a, a, b, b}
 	ws := append(visionBlocks(a, 2), visionBlocks(b, 2)...)
 	d := &fakeDev{}
 	g, err := New([]Slot{{Dev: d, Bytes: 1 << 30}}, WithDeviceTune(TuneOff))
@@ -55,7 +55,7 @@ func TestNonCausalBlocksOfTwoGeometriesRunOnOneCard(t *testing.T) {
 		t.Fatalf("a call over both geometries is %d runs (%v), want 2", len(rs), ok)
 	}
 	cs := make([]float32, a.NEmbd)
-	if !g.Layers(0, len(plans), 0, n, make([]float32, n*a.NEmbd), nn.RopeTables{cs}, nil) {
+	if !g.Layers(0, len(plans), 0, n, make([]float32, n*a.NEmbd), graph.RopeTables{cs}, nil) {
 		t.Fatalf("a picture of %d rows did not run: %s", n, g.Err())
 	}
 	g.Close()
@@ -66,7 +66,7 @@ func TestNonCausalBlocksOfTwoGeometriesRunOnOneCard(t *testing.T) {
 
 // TestTwoRunsOfOneGeometryHoldTheirOwnSets places the blocks of two
 // stated segments -- the same attention geometry, different segments
-// (nn.LayerPlan.Run) -- on one card. Each segment's call is one whole
+// (device.LayerPlan.Run) -- on one card. Each segment's call is one whole
 // run and sizes its own scratch set: a picture reserved in one does not
 // resize the other, and each runs. Keyed by the kind of input a segment
 // reads instead, the two carried one flag between them, shared one set, and
@@ -86,7 +86,7 @@ func TestTwoRunsOfOneGeometryHoldTheirOwnSets(t *testing.T) {
 	if geoOf(a) != geoOf(&one) || !sameRun(geoOf(a), geoOf(&one)) {
 		t.Fatalf("one segment's blocks at one geometry key two sets, %v and %v", geoOf(a), geoOf(&one))
 	}
-	plans := []*nn.LayerPlan{a, a, b, b}
+	plans := []*device.LayerPlan{a, a, b, b}
 	ws := append(visionBlocks(a, 2), visionBlocks(b, 2)...)
 	d := &fakeDev{}
 	g, err := New([]Slot{{Dev: d, Bytes: 1 << 30}}, WithDeviceTune(TuneOff))
@@ -122,7 +122,7 @@ func TestTwoRunsOfOneGeometryHoldTheirOwnSets(t *testing.T) {
 	}
 	cs := make([]float32, a.NEmbd)
 	for _, r := range [][2]int{{0, 2}, {2, 4}} {
-		if !g.Layers(r[0], r[1], 0, n, make([]float32, n*a.NEmbd), nn.RopeTables{cs}, nil) {
+		if !g.Layers(r[0], r[1], 0, n, make([]float32, n*a.NEmbd), graph.RopeTables{cs}, nil) {
 			t.Fatalf("blocks %d..%d did not run: %s", r[0], r[1], g.Err())
 		}
 	}

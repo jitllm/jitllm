@@ -2,13 +2,12 @@ package cpudev
 
 import (
 	"fmt"
+	"github.com/jitllm/jitllm/engine/device"
 	"unsafe"
-
-	"github.com/jitllm/jitllm/nn"
 )
 
 // Statement is a vision tower's parts on the CPU device, apart from its blocks
-// (nn.StatedParts): each picture class's entry forms, one a sample format,
+// (StatedParts): each picture class's entry forms, one a sample format,
 // the head's and each tap's, composed once when the instance is made, their
 // weights -- the tower's tensors, which no page holds -- bound at each run,
 // and the call record their runs read.
@@ -20,7 +19,7 @@ type Statement struct {
 	// frame the second) and bandOut a band form's own value, held from the
 	// first run of a class that needs them (fit); Bands counts the band runs.
 	band     []map[uint8]*Form
-	need     []nn.BandScratch
+	need     []BandScratch
 	acc      [2][]uint32
 	hacc     [2][]uint32
 	bandOut  []float32
@@ -33,7 +32,7 @@ type Statement struct {
 	bound    Bound
 	// places is the calls' IO, held from one to the next.
 	places places
-	// chain is a chained tower's blocks' forms (nn.ChainedParts), chainN the
+	// chain is a chained tower's blocks' forms (engine.ChainedParts), chainN the
 	// rows each runs over, headN the rows of the head's first input, and
 	// io a chained head's call's buffers.
 	chain  []*Form
@@ -106,7 +105,7 @@ func NewTower(x *Exec, p PartPlans, dense Tensors, taps []Tensors) (*Statement, 
 // graph's inputs and outputs io.
 func (st *Statement) run(f *Form, li int, w Tensors, n int, req, pos, pic []uint32, io ...[]float32) error {
 	ws, why := st.x.Bindings().Bind(f, li, w)
-	if why != nn.DeclineServes {
+	if why != device.DeclineServes {
 		return fmt.Errorf("its weights: %w", st.x.Bindings().Err())
 	}
 	b := &st.bound
@@ -148,7 +147,7 @@ func (st *Statement) ScratchWords() int {
 }
 
 // Entry runs picture class class's entry of sample format px over the
-// picture's words pic into a square's n patch rows (nn.StatedParts).
+// picture's words pic into a square's n patch rows (StatedParts).
 func (st *Statement) Entry(class int, px uint8, pic, req, pos []uint32, n int, rows []float32) error {
 	if class < 0 || class >= len(st.entry) || st.entry[class][px] == nil {
 		return fmt.Errorf("the tower's entry has no form for class %d's samples of format %d", class, px)
@@ -161,7 +160,7 @@ func (st *Statement) Entry(class int, px uint8, pic, req, pos []uint32, n int, r
 }
 
 // Band runs picture class class's band form key over the band req names
-// into its accumulator (nn.StatedParts).
+// into its accumulator (StatedParts).
 func (st *Statement) Band(class int, key uint8, pic, req, pos []uint32, n int) error {
 	if class < 0 || class >= len(st.band) || st.band[class][key] == nil {
 		return fmt.Errorf("the tower's entry has no band form %d for class %d", key, class)
@@ -175,7 +174,7 @@ func (st *Statement) Band(class int, key uint8, pic, req, pos []uint32, n int) e
 }
 
 // Head runs the tower's head over a square's n rows the last block left in
-// in, into out (nn.StatedParts).
+// in, into out (StatedParts).
 func (st *Statement) Head(n int, req, pos []uint32, in, out []float32) error {
 	if err := st.run(st.head, -1, st.dense, n, req, pos, nil, in, out); err != nil {
 		return fmt.Errorf("the tower's head: %w", err)
@@ -184,7 +183,7 @@ func (st *Statement) Head(n int, req, pos []uint32, in, out []float32) error {
 }
 
 // Tap runs tap j over the n rows its block left in in, into out
-// (nn.StatedParts).
+// (StatedParts).
 func (st *Statement) Tap(j, n int, req, pos []uint32, in, out []float32) error {
 	if j < 0 || j >= len(st.taps) {
 		return fmt.Errorf("the tower has no tap %d", j)
@@ -198,7 +197,7 @@ func (st *Statement) Tap(j, n int, req, pos []uint32, in, out []float32) error {
 // ChainBlock runs a chained tower's block i over in -- the rows the block
 // before it left, then the earlier blocks' and the grouping bounds it reads
 // beside them -- into out, its weights block li's tensors w
-// (nn.ChainedParts).
+// (engine.ChainedParts).
 func (st *Statement) ChainBlock(i, li int, w Tensors, req, pos []uint32, in [][]float32, out []float32) error {
 	if i < 0 || i >= len(st.chain) {
 		return fmt.Errorf("the tower has no chained block %d", i)
@@ -212,7 +211,7 @@ func (st *Statement) ChainBlock(i, li int, w Tensors, req, pos []uint32, in [][]
 
 // ChainHead runs a chained tower's head over the last block's rows and the
 // earlier blocks' it reads, in, into out, its picture's words pic
-// (nn.ChainedParts).
+// (engine.ChainedParts).
 func (st *Statement) ChainHead(req, pos, pic []uint32, in [][]float32, out []float32) error {
 	st.io = append(append(st.io[:0], in...), out)
 	if err := st.run(st.head, -1, st.dense, st.headN, req, pos, pic, st.io...); err != nil {

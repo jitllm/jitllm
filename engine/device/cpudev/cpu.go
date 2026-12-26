@@ -356,7 +356,7 @@ func (c *CPU) KVPool(model uint64) *PagePool { return &c.of(model).pages }
 // NextSeq numbers model's histories on c, from 1.
 func (c *CPU) NextSeq(model uint64) int64 { return c.of(model).seq.Add(1) }
 
-// HoldModel counts an instance of model holding c (nn.ModelOwner).
+// HoldModel counts an instance of model holding c (device.ModelOwner).
 func (c *CPU) HoldModel(model uint64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -366,7 +366,7 @@ func (c *CPU) HoldModel(model uint64) {
 	c.holds[model]++
 }
 
-// ReleaseModel is one instance's release of model (nn.ModelOwner); the
+// ReleaseModel is one instance's release of model (device.ModelOwner); the
 // last lets model's forms, arenas and frames go.
 func (c *CPU) ReleaseModel(model uint64) {
 	c.mu.Lock()

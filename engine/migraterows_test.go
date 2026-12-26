@@ -14,7 +14,6 @@ import (
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestBatchSeamMovesCarryEveryRow: a batch's blocks moving between the device
@@ -265,7 +264,7 @@ func batchSeamMovesWith(t *testing.T, p string, bound float64, relocate bool, mo
 				// move, and every block must then be back.
 				wholePlaced, whole = ps.devCount(), pg.Bytes()
 				squeezed, limit = pg.Bytes()-pg.Stats().KVBytes/2, pg.Budgets()[0].Limit
-				if sd, ok := ps.ld.(nn.SeqKVDevice); ok && sd.PerSequenceKV() {
+				if sd, ok := ps.ld.(SeqKVDevice); ok && sd.PerSequenceKV() {
 					// Paged: the squeeze is the attach without every page its
 					// pool holds for no row -- the seats' floor too -- or,
 					// where no block relocates under that by the first move,

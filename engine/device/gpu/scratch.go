@@ -6,10 +6,10 @@ import (
 	"slices"
 
 	"github.com/jitllm/jitllm/composer"
+	"github.com/jitllm/jitllm/engine/device"
 
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/format/layout"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // The device's own buffers -- the block scratches, the batched prompt's and
@@ -352,9 +352,9 @@ func (g *devTier) dropHeadParts() {
 }
 
 // headPart says a part of kind k is the head's (dropHeadParts).
-func headPart(k nn.Part) bool {
+func headPart(k device.Part) bool {
 	switch k {
-	case nn.PartHead, nn.PartSample, nn.PartEmbed, nn.PartEmbedRows, nn.PartMTP, nn.PartPool:
+	case device.PartHead, device.PartSample, device.PartEmbed, device.PartEmbedRows, device.PartMTP, device.PartPool:
 		return true
 	}
 	return false
@@ -419,7 +419,7 @@ func roundUp(n, to int) int { return (n + to - 1) / to * to }
 // -- on a paging device, the one slot every block swaps through.
 //
 // Callers hold g.mu and have built g.bs.
-func (g *devTier) reserveScratch(p *nn.LayerPlan, need uint64) {
+func (g *devTier) reserveScratch(p *device.LayerPlan, need uint64) {
 	if g.NoScratchReserve || g.bs == nil || p.NonCausal {
 		return
 	}
@@ -470,7 +470,7 @@ func (g *devTier) reserveScratch(p *nn.LayerPlan, need uint64) {
 // placement, sized from the plan's vocabulary because the head arrives after
 // the blocks (prepRowsHead reuses them once it does). A plan that does not say
 // its vocabulary reserves nothing here and builds them at the first step.
-func (g *devTier) reserveRowsHead(bs *blockScratch, p *nn.LayerPlan) bool {
+func (g *devTier) reserveRowsHead(bs *blockScratch, p *device.LayerPlan) bool {
 	if bs == nil {
 		return false
 	}
@@ -627,24 +627,24 @@ func (g *devTier) batchFor(w int) int {
 // where the device holds one. Callers hold g.mu, outside any submission.
 func (g *devTier) promptComposed(lo, hi int) bool {
 	if lo >= hi {
-		return g.reservedFor(nn.ComposedPrompt) != nil
+		return g.reservedFor(ComposedPrompt) != nil
 	}
-	return g.rangeComposed(lo, hi, nn.ComposedPrompt)
+	return g.rangeComposed(lo, hi, ComposedPrompt)
 }
 
 // rowsComposed is promptComposed for a ragged step over blocks [lo, hi): its
-// blocks are asked as decode's (nn.ComposedBlock), a prompt's ragged rows as the
+// blocks are asked as decode's (ComposedBlock), a prompt's ragged rows as the
 // prompt's.
 func (g *devTier) rowsComposed(lo, hi int) bool {
 	if g.prompt {
-		return g.rangeComposed(lo, hi, nn.ComposedPrompt)
+		return g.rangeComposed(lo, hi, ComposedPrompt)
 	}
-	return g.rangeComposed(lo, hi, nn.ComposedBlock)
+	return g.rangeComposed(lo, hi, ComposedBlock)
 }
 
 // reservedFor is the reserved width's scratch where calls asked of the
 // composer as part run there, nil where they do not.
-func (g *devTier) reservedFor(part nn.Parts) *blockScratch {
+func (g *devTier) reservedFor(part device.Parts) *blockScratch {
 	bb := g.bbs[g.promptW]
 	if g.promptW < 2 || bb == nil || g.ComposedWidths {
 		return nil
@@ -655,13 +655,13 @@ func (g *devTier) reservedFor(part nn.Parts) *blockScratch {
 // headReserved reports whether the composer serves a head over rows in the
 // reserved width, formed there at placement (prewarmComposedHead).
 func (g *devTier) headReserved() bool {
-	return g.reservedFor(nn.ComposedHead) != nil && g.bs != nil && g.bs.head != nil &&
+	return g.reservedFor(ComposedHead) != nil && g.bs != nil && g.bs.head != nil &&
 		g.bs.headsServe(g.bs.hVecs) == nil
 }
 
 // rangeComposed reports whether the composer serves, as part, every block of
 // [lo, hi) in the reserved width (composedBlock).
-func (g *devTier) rangeComposed(lo, hi int, part nn.Parts) bool {
+func (g *devTier) rangeComposed(lo, hi int, part device.Parts) bool {
 	bb := g.reservedFor(part)
 	if bb == nil || lo >= hi {
 		return false
@@ -679,7 +679,7 @@ func (g *devTier) rangeComposed(lo, hi int, part nn.Parts) bool {
 // (layer.composed) until placeGen moves, and a no also until the device may
 // have gained room (roomGen), where an instance that did not fit may now: a
 // step asks it every call, for every block, and only a placement changes it.
-func (g *devTier) composedHeld(li int, bb *blockScratch, part nn.Parts, gen, room uint64) bool {
+func (g *devTier) composedHeld(li int, bb *blockScratch, part device.Parts, gen, room uint64) bool {
 	l := g.layers[li]
 	if l != nil {
 		for _, c := range l.composed {
@@ -851,7 +851,7 @@ func (g *devTier) rowsHeld() bool {
 // at placement: at the step a card its blocks filled has no room for them.
 // Callers hold g.mu.
 func (g *devTier) rowsReservedAtStep() bool {
-	if g.reservedFor(nn.ComposedBlock) == nil {
+	if g.reservedFor(ComposedBlock) == nil {
 		return false
 	}
 	n := 0
@@ -871,7 +871,7 @@ func (g *devTier) rowsReservedAtStep() bool {
 // set's reserved width.
 func (g *devTier) servedAtStep(l *layer, li int) bool {
 	defer g.useGeom(g.enterGeomOf(li))
-	bb := g.reservedFor(nn.ComposedBlock)
+	bb := g.reservedFor(ComposedBlock)
 	if bb == nil {
 		return false
 	}
@@ -901,7 +901,7 @@ func (g *devTier) reservedBlocks() (int, bool) {
 	if c := g.reservedAt; c.set && c.gen == gen {
 		return c.n, true
 	}
-	if g.reservedFor(nn.ComposedBlock) == nil {
+	if g.reservedFor(ComposedBlock) == nil {
 		return 0, false
 	}
 	n := 0
@@ -927,7 +927,7 @@ type composedAt struct {
 	set       bool
 	gen, room uint64
 	n         int
-	part      nn.Parts
+	part      device.Parts
 	// as is the history type the answer was asked at (devTier.formAs).
 	as int
 	// why is composedHeld's reason for a no, "" for a yes; room the roomGen
@@ -939,7 +939,7 @@ type composedAt struct {
 // reserved width. Callers hold g.mu.
 func (g *devTier) composedInSet(li int) bool {
 	defer g.useGeom(g.enterGeomOf(li))
-	bb := g.reservedFor(nn.ComposedBlock)
+	bb := g.reservedFor(ComposedBlock)
 	if bb == nil {
 		g.fail(fmt.Sprintf("block %d's set reserves no width: its prompts run at their own widths", li))
 		return false
