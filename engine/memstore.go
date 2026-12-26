@@ -244,7 +244,7 @@ func (m *MemStore) setFills(layer, index int, src []byte, keys []string, lens []
 // when the reader knows its length, so the bytes are copied once and no
 // intermediate slice is left for the collector.
 func readBack(page io.Reader) (*memBack, error) {
-	if l, ok := page.(interface{ Len() int }); ok {
+	if l, ok := page.(lener); ok {
 		back := newBack(l.Len())
 		n, err := io.ReadFull(page, back.b)
 		if err == io.ErrUnexpectedEOF || err == io.EOF {
@@ -265,6 +265,8 @@ func readBack(page io.Reader) (*memBack, error) {
 	copy(back.b, src)
 	return back, nil
 }
+
+type lener interface{ Len() int }
 
 // newBack is memory for n bytes, off the Go heap where the platform maps it.
 func newBack(n int) *memBack {
