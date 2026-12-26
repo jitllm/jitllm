@@ -233,6 +233,7 @@ func speedCmd(procStart time.Time, args []string) error {
 		if g, ok := d.(*gpu.GPU); ok {
 			ps0 = g.Stats()
 		}
+		st.ResetProfile()
 		t0 := time.Now()
 		// The timer stops when Prefill returns: it hands back the last row's
 		// logits read from the device, so the device has finished; that is
@@ -248,6 +249,7 @@ func speedCmd(procStart time.Time, args []string) error {
 		}
 		if timed {
 			stepLine(st)
+			printOpSplit(st, fmt.Sprintf("pp%d", *p))
 		}
 		if *gcStats {
 			gcDelta(fmt.Sprintf("pp%d", *p), g0, readGC(), *p)
@@ -344,6 +346,7 @@ func speedCmd(procStart time.Time, args []string) error {
 			}
 		}
 		g0 = readGC()
+		st2.ResetProfile()
 		var acct0 gpu.Stats
 		dc0 := ctr.DriverCalls()
 		gp, haveGPU := d.(*gpu.GPU)
@@ -391,6 +394,9 @@ func speedCmd(procStart time.Time, args []string) error {
 			kc.print(os.Stdout, *n)
 		}
 		tg = time.Since(t0)
+		if timed {
+			printOpSplit(st2, fmt.Sprintf("tg%d", *n))
+		}
 		if measuring && haveGPU {
 			printTokenAccount(os.Stdout, acct0, gp.Stats(), *n, tg)
 			printVRAM(os.Stdout, gp.VRAM())

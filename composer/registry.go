@@ -200,8 +200,9 @@ type Context struct {
 	// operand (Int8Form.UnsignedDot), exactDiv whether its division is
 	// correctly rounded (Device.ExactDiv).
 	unsignedDot, exactDiv bool
-	// scanLoops is Profile.ScanLoops, byteTable Profile.ByteTable.
-	scanLoops, byteTable bool
+	// scanLoops is Profile.ScanLoops, byteTable Profile.ByteTable or
+	// Device.BytePerm, permutes the second alone.
+	scanLoops, byteTable, permutes bool
 	// split is the run's expressions formed a map a term.
 	split *exprSplit
 	// matrix is a step of rows the device's matrix unit runs a projection
@@ -504,7 +505,8 @@ func (r *Registry) decompose(f Model, part Part, of int, s Step, d Device, sp *e
 func (r *Registry) context(g *graph.Graph, k PartKind, f map[jlm.Role]jlm.Type, rots []graph.Rotary, s Step, d Device) *Context {
 	c := &Context{Graph: g, Part: k, Formats: f, Step: s, Int8: r.profiles[d.Kind].Int8, Rotaries: rots, exactDiv: d.ExactDiv,
 		formed: map[graph.ValueID]bool{}, grouped: map[string]bool{}, matrix: d.Matrix[0] > 0 && s.Rows >= d.Matrix[0],
-		tileRows: d.Matrix[0], scanLoops: r.profiles[d.Kind].ScanLoops, byteTable: r.profiles[d.Kind].ByteTable || d.BytePerm}
+		tileRows: d.Matrix[0], scanLoops: r.profiles[d.Kind].ScanLoops, byteTable: r.profiles[d.Kind].ByteTable || d.BytePerm,
+		permutes: d.BytePerm && !r.profiles[d.Kind].ByteTable}
 	if q := c.Int8; q != nil && s.ActWindow > 0 && s.ActWindow != q.Window {
 		w := *q
 		w.Window = s.ActWindow
@@ -601,6 +603,7 @@ func (r *Registry) decomposeOps(c *Context, of int) ([]Prim, error) {
 		}
 		for j := range ps {
 			ps[j].own(of)
+			ps[j].Op = o.Kind
 		}
 		prims = append(prims, ps...)
 	}

@@ -12,6 +12,8 @@ import (
 	"slices"
 	"sync"
 	"sync/atomic"
+
+	"github.com/jitllm/jitllm/graph"
 )
 
 // Step is the shape of one step the engine runs: rows a step, the history's
@@ -50,7 +52,9 @@ type Placement func(Part) Device
 // buffers it binds in its parameters' order, and on a GPU the workgroups a
 // launch runs.
 type Code struct {
-	Name   string
+	Name string
+	// Op is the kind of the graph op the code computes (Kernel.Op).
+	Op     graph.OpKind
 	Passes []string
 	// Sweep is a code a form over a history read in passes runs once a pass
 	// (Kernel.Sweep): its consecutive sweep codes are one sweep.
@@ -292,7 +296,7 @@ func (r *Registry) generated(f Model, run []PartPlan, first int, s Step, sp *exp
 			}
 			k.Part, k.Of, k.Unfused, k.Unjam, k.Unpaired, k.Uncursored, k.Unsplit = pp.Part.Kind, first+i, sp.unfused[first+i], sp.unjammed[first+i], sp.unpaired[first+i], sp.uncursored[first+i], sp.unsplit[first+i]
 			k.Unwide, k.Unstreamed, k.Crowded, k.Folds, k.Unvector = sp.unwide[k.at()], sp.unstreamed[k.at()], sp.crowded[k.at()], foldsAPass(p), sp.unvector[first+i]
-			k.Sweep = p.Sweep
+			k.Sweep, k.Op = p.Sweep, p.Op
 			k.Uninit, k.Copied, k.Unrolls = sp.uninit[k.at()], sp.copied[k.at()], sp.unrolls[k.at()]
 			ks = append(ks, k)
 		}
@@ -408,7 +412,7 @@ func (r *Registry) Lower(ks []*Kernel, d Device) ([]PartCode, error) {
 			errs = append(errs, fmt.Errorf("jit: lowering %s: %w", k.Name, err))
 			continue
 		}
-		c := Code{Name: k.Name, Passes: k.Passes, Lowered: l, Groups: k.groups(), Work: k.Work, Scan: k.Kind == PrimScan, Matrix: k.Matrix,
+		c := Code{Name: k.Name, Op: k.Op, Passes: k.Passes, Lowered: l, Groups: k.groups(), Work: k.Work, Scan: k.Kind == PrimScan, Matrix: k.Matrix,
 			Sweep: k.Sweep, Cut: k.Cut, Keys: k.Keys}
 		if k.Work {
 			c.Parts = k.Parts

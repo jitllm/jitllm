@@ -160,6 +160,9 @@ type Prim struct {
 	// pass (History.Passes): what reads a pass's keys and what folds it into
 	// a running partial.
 	Sweep bool
+	// Op is the kind of the graph op the primitive decomposes, which a
+	// profile splits a step's time by.
+	Op graph.OpKind
 }
 
 // Scan is a scan's descriptor and state. The descriptor is input Desc, in

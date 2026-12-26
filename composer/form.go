@@ -323,7 +323,7 @@ func (r *Registry) formWith(req Request, prof Profile, untailed map[KernelAt]boo
 			}
 			k.Part, k.Unfused, k.Unjam, k.Unpaired, k.Unwide, k.Uncursored, k.Unstreamed, k.Unsplit = req.Part, sp.unfused[k.Of], sp.unjammed[k.Of], sp.unpaired[k.Of], sp.unwide[k.at()], sp.uncursored[k.Of], sp.unstreamed[k.at()], sp.unsplit[k.Of]
 			k.Crowded, k.Folds, k.Unvector, k.Uninit = sp.crowded[k.at()], foldsAPass(p), sp.unvector[k.Of], sp.uninit[k.at()]
-			k.Sweep = p.Sweep
+			k.Sweep, k.Op = p.Sweep, p.Op
 			k.Unrolls = sp.unrolls[k.at()]
 			k.Copied, k.Untailed = sp.copied[k.at()], sp.untailed[k.at()]
 			k.Apart = req.Apart
