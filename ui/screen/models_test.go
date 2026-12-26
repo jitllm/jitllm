@@ -47,7 +47,7 @@ func writeZeros(t *testing.T, path string, n int) {
 // A row that has only been stat'd must not read as loadable: its zero
 // Version and empty error look exactly like a healthy container.
 func TestLoadableRefusesEverythingButAReadableContainer(t *testing.T) {
-	good := catalog.Entry{Kind: catalog.KindContainer, Probed: true, Version: catalog.CurrentVersion}
+	good := catalog.Entry{Kind: catalog.KindContainer, Probed: true, Version: catalog.CurrentVersion, NVocab: 512}
 	if !ModelLoadable(good, true) {
 		t.Fatal("a probed, current container must be loadable")
 	}
@@ -98,35 +98,30 @@ func TestAStaleRowSaysWhatItNeeds(t *testing.T) {
 	}
 }
 
-// A lone vision tower reads cleanly and cannot be loaded, so the row must say
-// so.
-func TestAVisionTowerOnItsOwnIsFlaggedAndNotLoadable(t *testing.T) {
-	tower := catalog.Entry{Kind: catalog.KindContainer, Probed: true, Version: catalog.CurrentVersion,
-		HasVision: true}
-	if got := entryShortStatus(tower); got != "vision tower" {
-		t.Errorf("shortStatus = %q, want %q", got, "vision tower")
-	}
-	if ModelLoadable(tower, true) {
-		t.Error("a vision tower on its own must not be loadable")
-	}
-	if ModelReconvertible(tower, true) {
-		t.Error("rebuilding a lone vision tower gives a lone vision tower; Reconvert must not offer it")
-	}
-	if entryHint(tower) == "" {
-		t.Error("a lone vision tower gets no sentence saying why Load is off")
-	}
-	plain := tower
-	plain.HasVision = false // the refusal is the missing vocabulary, whatever else the container states
-	if ModelLoadable(plain, true) || ModelReconvertible(plain, true) || entryHint(plain) == "" {
-		t.Errorf("a container with no vocabulary: loadable=%v reconvertible=%v hint=%q",
-			ModelLoadable(plain, true), ModelReconvertible(plain, true), entryHint(plain))
-	}
-
-	model := tower
-	model.NLayer, model.NVocab = 16, 32000 // a model WITH a tower is the normal case, and it loads
-	if !ModelLoadable(model, true) || entryHint(model) != "" {
-		t.Errorf("a model carrying a tower must load with no hint: loadable=%v hint=%q",
-			ModelLoadable(model, true), entryHint(model))
+// A container with no vocabulary reads cleanly and cannot be loaded, whatever
+// else it states, so the row must say so.
+func TestAContainerWithNoVocabularyIsFlaggedAndNotLoadable(t *testing.T) {
+	for _, pictures := range []bool{false, true} {
+		none := catalog.Entry{Kind: catalog.KindContainer, Probed: true, Version: catalog.CurrentVersion,
+			HasVision: pictures}
+		if got := entryShortStatus(none); got != "no vocabulary" {
+			t.Errorf("pictures %v: shortStatus = %q, want %q", pictures, got, "no vocabulary")
+		}
+		if ModelLoadable(none, true) {
+			t.Errorf("pictures %v: a container with no vocabulary must not be loadable", pictures)
+		}
+		if ModelReconvertible(none, true) {
+			t.Errorf("pictures %v: rebuilt, it still has no vocabulary; Reconvert must not offer it", pictures)
+		}
+		if entryHint(none) == "" {
+			t.Errorf("pictures %v: no sentence says why Load is off", pictures)
+		}
+		model := none
+		model.NLayer, model.NVocab = 16, 32000
+		if !ModelLoadable(model, true) || entryHint(model) != "" {
+			t.Errorf("pictures %v: a model with a vocabulary must load with no hint: loadable=%v hint=%q",
+				pictures, ModelLoadable(model, true), entryHint(model))
+		}
 	}
 }
 

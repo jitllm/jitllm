@@ -582,7 +582,7 @@ func ModelReconvertible(e catalog.Entry, ok bool) bool {
 // entryNoVocab reports a read container that states no vocabulary: not a
 // language model, the refusal model.Open gives it.
 func entryNoVocab(e catalog.Entry) bool {
-	return e.Kind == catalog.KindContainer && e.Probed && e.ProbeErr == "" && e.NVocab == 0
+	return e.Kind == catalog.KindContainer && e.Probed && !e.Stale && e.ProbeErr == "" && e.NVocab == 0
 }
 
 // SortModels orders the table. An unknown or empty column leaves the scan's
@@ -628,7 +628,7 @@ func entryShortStatus(e catalog.Entry) string {
 	case e.ProbeErr != "":
 		return "unreadable"
 	case entryNoVocab(e):
-		return "vision tower"
+		return "no vocabulary"
 	}
 	return "ready"
 }
@@ -648,7 +648,7 @@ func entryHint(e catalog.Entry) string {
 	case e.ProbeErr != "":
 		return "This file cannot be read as a model."
 	case entryNoVocab(e):
-		return "This file holds only a vision tower, which cannot be loaded on its own."
+		return "This file holds no vocabulary, so it is not a language model and cannot be loaded."
 	}
 	return ""
 }
@@ -665,7 +665,7 @@ func entryStatus(e catalog.Entry) string {
 	case e.ProbeErr != "":
 		return "unreadable: " + e.ProbeErr
 	case entryNoVocab(e):
-		return "vision tower only"
+		return "no vocabulary: not a language model"
 	}
 	return "ready to load"
 }
