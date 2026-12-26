@@ -902,11 +902,7 @@ func (t *mjTower) stateOf(by string, s *source, gs *jlm.BlockGraphs, proj Projec
 			Graphs: blocks.Graphs}
 	}
 	if sh := t.Shape; sh != nil {
-		merge := 1
-		if s.front != nil && s.front.Scale != 0 {
-			merge = int(s.front.Scale)
-		}
-		if out.Shape, err = towerShapeOf(sh, int(blocks.Window), merge, num, value); err != nil {
+		if out.Shape, err = towerShapeOf(sh, int(blocks.Window), num, value); err != nil {
 			return nil, err
 		}
 	}
@@ -1446,14 +1442,16 @@ type exprInt32 struct {
 // towerShapeOf is sh's numbers over the statement's facts, with the window a
 // block attends over in merged rows read off the block's own window.
 //
-// merge is how many patches a side the front's merger takes, which every
-// picture front states (clip refuses a merge of 0). A statement that names
-// no merge of its own means that one: the head's ops already group by it, so
-// a record defaulting to 1 beside a head that groups by 4 would be a
-// container describing a model it does not hold.
-func towerShapeOf(sh *mjRowShape, window, merge int, num func(string) (float64, error),
+// The merge is the windows the entry's patch gather lays the rows out in
+// (OpPatchify's Width), which the grid rotary turns each row by and the
+// windows are cut from. A statement that names none lays them out in the
+// grid's raster order, a merge of 1, whatever its merger takes: the head's
+// ops state that grouping, over rows in the order the entry wrote them.
+// Read as the merger's, a raster entry's rows turned by the cells of
+// windows they are not in.
+func towerShapeOf(sh *mjRowShape, window int, num func(string) (float64, error),
 	value func(string) (jinja.Value, error)) (*jlm.RowShape, error) {
-	out := jlm.RowShape{Merge: int32(merge)}
+	out := jlm.RowShape{Merge: 1}
 	for _, f := range []exprInt32{{sh.Patch, &out.Patch}, {sh.Lead, &out.Lead}, {sh.Tail, &out.Tail}, {sh.Merge, &out.Merge},
 		{sh.Marks, &out.Marks}, {sh.Line, &out.Line}, {sh.Frame, &out.Frame}, {sh.Trim, &out.Trim},
 		{sh.Ends, &out.Ends}} {

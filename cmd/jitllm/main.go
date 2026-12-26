@@ -453,8 +453,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		open = append(open[:len(open):len(open)], engine.WithKeepFree(sched.Bytes(hostFloor)), engine.WithPageFloor(engine.NewPageFloor()))
 	}
 	goheap.Cap()
-	loaded := goheap.Loading()
-	defer func() { loaded() }()
+	idle := goheap.Loading()
 	mo, opts := loadOpts(topts, maxmem)
 	if place != nil {
 		opts = append(opts, engine.WithPlacement(*place))
@@ -811,9 +810,9 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 	}
 	fmt.Fprintln(os.Stderr)
 	ph.Mark("load")
-	loaded()
-	loaded = func() {}
 	if replying {
+		// The conversation waits on its first turn.
+		idle()
 		if err := repl(m, st, sm, chat.system, replyCap, kvCacheDir != "", os.Stdin, os.Stdout); err != nil {
 			return withDeviceErr(err, dev)
 		}
@@ -1209,10 +1208,10 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 			if ds.MissUploads[0]+ds.MissUploads[1]+ds.MissHosted[0]+ds.MissHosted[1] > 0 {
 				up, host := ds.MissRates()
 				fmt.Fprintf(os.Stderr, "missed experts: steps uploaded %d one-row, %d prompt; run on the host %d one-row, %d prompt "+
-					"(%d would have run on the host and uploaded: split not offered); %d step(s) split, %d expert(s) kept on the card, %d run on the host; "+
-					"measured upload %.2f GiB/s, host %.2f GiB/s\n",
+					"(%d would have run on the host and uploaded: split not offered); %d step(s) split, %d expert(s) kept on the card, %d run on the host, "+
+					"%d step(s) running the card's banks while the host ran its share; measured upload %.2f GiB/s, host %.2f GiB/s\n",
 					ds.MissUploads[0], ds.MissUploads[1], ds.MissHosted[0], ds.MissHosted[1], ds.MissUnoffered[0]+ds.MissUnoffered[1],
-					ds.SplitSteps, ds.SplitHits, ds.SplitMisses, up/(1<<30), host/(1<<30))
+					ds.SplitSteps, ds.SplitHits, ds.SplitMisses, ds.SplitAhead, up/(1<<30), host/(1<<30))
 			}
 			if ds.PeerPages+ds.PeerExpertPages+ds.PeerBusy > 0 {
 				fmt.Fprintf(os.Stderr, "page sources: tensors %d from the host, %d from a card; experts %d from the host, %d from a card; "+

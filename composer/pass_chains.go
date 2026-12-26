@@ -12,48 +12,48 @@ type Chains struct {
 
 func (Chains) Name() string { return "chains" }
 
-func (p Chains) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		if !k.Work && p.N > 1 {
-			if !k.chainsAny(p.N) {
-				return nil, false, nil
-			}
-			m := k.clone()
-			changed := false
-			for c, l := range m.Loops {
-				if l.Copies > 1 && l.Copies <= p.N {
-					for _, f := range m.foldsOf(c) {
-						if m.chainFold(c, f, l.Copies, p.N) {
-							changed = true
-						}
-					}
-				}
-			}
-			if !changed {
-				return nil, false, nil
-			}
-			return []*Kernel{m}, true, nil
-		}
-		if !k.Work || p.N < 2 || !k.reassociates(p.N) {
+func (p Chains) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p Chains) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	if !k.Work && p.N > 1 {
+		if !k.chainsAny(p.N) {
 			return nil, false, nil
 		}
 		m := k.clone()
 		changed := false
-		for i := range m.Stores {
-			s := &m.Stores[i]
-			if s.Barrier || s.Run {
-				continue
-			}
-			if v, ok := m.reassociate(s.Val, p.N); ok {
-				s.Val = v
-				changed = true
+		for c, l := range m.Loops {
+			if l.Copies > 1 && l.Copies <= p.N {
+				for _, f := range m.foldsOf(c) {
+					if m.chainFold(c, f, l.Copies, p.N) {
+						changed = true
+					}
+				}
 			}
 		}
 		if !changed {
 			return nil, false, nil
 		}
 		return []*Kernel{m}, true, nil
-	})
+	}
+	if !k.Work || p.N < 2 || !k.reassociates(p.N) {
+		return nil, false, nil
+	}
+	m := k.clone()
+	changed := false
+	for i := range m.Stores {
+		s := &m.Stores[i]
+		if s.Barrier || s.Run {
+			continue
+		}
+		if v, ok := m.reassociate(s.Val, p.N); ok {
+			s.Val = v
+			changed = true
+		}
+	}
+	if !changed {
+		return nil, false, nil
+	}
+	return []*Kernel{m}, true, nil
 }
 
 // reassociates reports whether reassociate takes the chain ending at some

@@ -20,52 +20,52 @@ type Cursors struct{}
 
 func (Cursors) Name() string { return "cursors" }
 
-func (p Cursors) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		if k.Args == nil || k.Uncursored {
-			return nil, false, nil
+func (p Cursors) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p Cursors) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	if k.Args == nil || k.Uncursored {
+		return nil, false, nil
+	}
+	m := k.clone()
+	changed := false
+	for _, a := range m.Args {
+		if a.Buf < 0 {
+			continue
 		}
-		m := k.clone()
-		changed := false
-		for _, a := range m.Args {
-			if a.Buf < 0 {
-				continue
-			}
-			if newCursorer(m, a.Buf).run() {
-				changed = true
-				continue
-			}
-			// A buffer read at several strides walks a copy of its address
-			// for each.
-			if groups := strideGroups(m, a.Buf); len(groups) > 1 {
-				t, ok := m.clone(), true
-				for _, g := range groups {
-					cu := newCursorer(t, a.Buf)
-					cu.only, cu.copied = g, true
-					ok = ok && cu.run()
-				}
-				if ok {
-					m, changed = t, true
-				}
-			}
+		if newCursorer(m, a.Buf).run() {
+			changed = true
+			continue
 		}
-		if !changed {
-			return nil, false, nil
-		}
-		field := map[int]int{}
-		for _, a := range m.Args {
-			if a.Buf >= 0 {
-				field[a.Buf] = a.Field
+		// A buffer read at several strides walks a copy of its address
+		// for each.
+		if groups := strideGroups(m, a.Buf); len(groups) > 1 {
+			t, ok := m.clone(), true
+			for _, g := range groups {
+				cu := newCursorer(t, a.Buf)
+				cu.only, cu.copied = g, true
+				ok = ok && cu.run()
+			}
+			if ok {
+				m, changed = t, true
 			}
 		}
-		for c := range m.Loops {
-			if !m.Loops[c].Walk {
-				continue
-			}
-			slices.SortStableFunc(m.Loops[c].Cursors, func(a, b Cursor) int { return field[a.Buf] - field[b.Buf] })
+	}
+	if !changed {
+		return nil, false, nil
+	}
+	field := map[int]int{}
+	for _, a := range m.Args {
+		if a.Buf >= 0 {
+			field[a.Buf] = a.Field
 		}
-		return []*Kernel{m}, true, nil
-	})
+	}
+	for c := range m.Loops {
+		if !m.Loops[c].Walk {
+			continue
+		}
+		slices.SortStableFunc(m.Loops[c].Cursors, func(a, b Cursor) int { return field[a.Buf] - field[b.Buf] })
+	}
+	return []*Kernel{m}, true, nil
 }
 
 // cAccess is one load or store of the buffer: where it sits and its index.

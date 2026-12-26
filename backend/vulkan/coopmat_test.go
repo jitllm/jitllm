@@ -67,6 +67,12 @@ func TestTileFeaturesAreEnabledNotJustProbed(t *testing.T) {
 		t.Skipf("%s has no cooperative matrix (extension=%v, %d shapes)", c.Name(), has, len(shapes))
 	}
 
+	if c.Software() {
+		t.Skipf("%s is a software rasteriser: it enumerates cooperative-matrix shapes while "+
+			"reporting the feature off, and the engine keeps Tiles() false then (Tiles()=%v)",
+			c.Name(), c.Tiles())
+	}
+
 	tf := c.l.readTileFeats(c.phys, apiVersion11)
 	for _, f := range []struct {
 		name string
