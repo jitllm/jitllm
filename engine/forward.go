@@ -145,6 +145,12 @@ type callFrame struct {
 	// bidirectional run (a Gemma 3 image): the positions whose rows see each
 	// other in both directions. nil in every other call.
 	bidir []nn.KeyRun
+	// run is the segment whose run the call is (nil for the model's own
+	// blocks): the graphs and statement its blocks and rotary tables read.
+	run *model.Run
+	// kvl is where the call's history puts things; see kvLayout. It is the
+	// global layers' layout; kvlAt is any layer's.
+	kvl kvLayout
 }
 
 type Instance struct {
@@ -205,10 +211,6 @@ type Instance struct {
 	// readout is the device reading an embedding model's pooled row, nil on a
 	// model with no readout.
 	readout nn.PoolDevice
-	// run is the segment an instance made for a segment's run is over (nil
-	// on any other): the graphs and statement its blocks and rotary tables
-	// read.
-	run *model.Run
 	// encoders is the instance's run of each of its model's segments,
 	// indexed like Model.Runs; encSpans a prompt's spans with its
 	// inputs' rows in place (encodeSpans).
@@ -451,9 +453,6 @@ type Instance struct {
 	// of the instance's blocks moves theirs (settleHist).
 	hist     []*Session
 	settling bool
-	// kvl is where this session's KV cache puts things; see kvLayout. It is the
-	// global layers' layout; kvlAt is any layer's.
-	kvl kvLayout
 	// attnChunk is how many query heads one pool task claims in decode
 	// attention. With GQA adjacent heads share a kv head, so a larger chunk
 	// keeps sharing heads on one worker. A field so both arms of an A/B are
@@ -839,10 +838,10 @@ func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOp
 	if maxSeq > c.NCtx {
 		maxSeq = c.NCtx
 	}
-	s := &Instance{Session: &Session{model: m}, callFrame: &callFrame{c: c, lo: lo, hi: hi, maxSeq: maxSeq, reqSeq: req}, m: m,
+	s := &Instance{Session: &Session{model: m}, callFrame: &callFrame{c: c, lo: lo, hi: hi, maxSeq: maxSeq, reqSeq: req, run: run}, m: m,
 		devFallback: true, relocate: true, prof: opt.profile, outNorm: m.OutNorm, fr: fr,
 		groupOff:  opt.noGroups,
-		residFold: opt.residFold, opt: opt, eng: g, run: run}
+		residFold: opt.residFold, opt: opt, eng: g}
 	s.own = s.Session
 	s.own.on = s
 	s.histOf, s.histMore = historySources(m, hi)
