@@ -36,11 +36,8 @@ func TestAWindowedPromptRunsPastItsWindowInChunks(t *testing.T) {
 	defer m.Close()
 	nl := m.Cfg.NLayer
 	const win, page, gen = 40, 64, 4
-	wins := make([]uint32, nl)
-	for i := range wins {
-		wins[i] = win
-	}
-	defer jlmMut(m, func(c *jlm.Config) { c.Windows = wins })()
+	// A period longer than the model: every block slides.
+	defer jlmMut(m, func(c *jlm.Config) { c.SWAWindow, c.SWAPeriod, c.Windows = win, uint32(nl+1), nil })()
 	for li := range nl {
 		if w, _ := windowAt(m, li); w != win {
 			t.Fatalf("block %d states a window of %d, not the %d restated: the gate would run another model", li, w, win)
