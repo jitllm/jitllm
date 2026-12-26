@@ -33,7 +33,7 @@ func verifyCmd(args []string) error {
 		"movement count as a TIE rather than a disagreement")
 	// "The device agrees with the host" is a claim about one device, so the
 	// harness takes the same device grammar as run.
-	dev := fs.String("devices", "auto", "which device(s) to verify; the -devices grammar")
+	dev := fs.String("devices", deviceDefault("verify"), "which device(s) to verify; the -devices grammar")
 	n := fs.Int("n", 32, "tokens to generate")
 	// 0 asks the device, like run's.
 	vram := memoryFlag(fs, "vram", "device weight budget, bytes or 3G/512M, or a percent of the device's total; 0 asks the device")
