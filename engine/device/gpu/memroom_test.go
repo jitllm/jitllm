@@ -111,3 +111,39 @@ func TestATierTellsItsRoomAndGrowsPastItsOpening(t *testing.T) {
 		})
 	}
 }
+
+// threadBoundDev is a fake whose free memory can also be read on a locked
+// thread (backend.FreeReader), counting those reads.
+type threadBoundDev struct {
+	*fakeDev
+	bound int
+}
+
+func (d *threadBoundDev) FreeMem() (free, total uint64, err error) {
+	d.bound++
+	return d.Mem()
+}
+
+// TestRoomsLeaveTheThreadsContext: Rooms runs on any goroutine -- the
+// server's memory watch, its policy, a step -- so it reads Mem, which hands
+// the calling thread back the context it found, and never FreeReader's read,
+// which may leave the device's context current on a thread that outlives the
+// device.
+//
+// VIOLATION SIGNATURE. Rooms reading FreeMem fails here; on a CUDA card the
+// context it left current on a runtime thread faulted the next context swap
+// there once its tier closed (the server package, SIGSEGV in cuda
+// Device.Bind under a compile).
+func TestRoomsLeaveTheThreadsContext(t *testing.T) {
+	fd := &threadBoundDev{fakeDev: &fakeDev{free: 10 << 30, total: 16 << 30}}
+	g, err := New([]Slot{{Dev: fd, Bytes: 4 << 30}}, WithDeviceTune(TuneOff), WithoutKeepFreeWatch())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close()
+	reads := fd.memReads
+	r := g.Rooms()[0]
+	if fd.bound != 0 || fd.memReads == reads || !r.OK || r.Free != fd.free {
+		t.Fatalf("Rooms read %d thread-bound and %d Mem; room %+v: want Mem alone", fd.bound, fd.memReads-reads, r)
+	}
+}

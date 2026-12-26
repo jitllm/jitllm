@@ -1,7 +1,5 @@
 package gpu
 
-import "github.com/jitllm/jitllm/backend"
-
 // WithRoomNotify has the tier tell c whenever one of its devices or pools may
 // have gained room -- a block released, history pages given back, a budget
 // raised -- the moments GPU.RoomGen moves. The send never blocks: a c whose
@@ -49,17 +47,16 @@ type Room struct {
 	OK bool
 }
 
-// Rooms reads each device's free memory once, as the floor watch does
-// (freeOf), beside the tier's ledger.
+// Rooms reads each device's free memory once, beside the tier's ledger. It
+// runs on any goroutine, so it reads Mem, which hands the calling thread back
+// the context it found there; FreeReader's read is the floor watch's, on a
+// thread that ends with it.
 func (g *GPU) Rooms() []Room {
 	hw := g.Hardware()
 	out := make([]Room, len(g.devs))
 	for i, d := range g.devs {
 		r := Room{Key: hw[i].Key, Name: d.name, Unified: unified(d.dev), Floor: d.floor}
-		if fr, ok := d.dev.(backend.FreeReader); ok {
-			free, total, err := fr.FreeMem()
-			r.Free, r.Total, r.OK = free, total, err == nil
-		} else if free, total, err := d.dev.Mem(); err == nil {
+		if free, total, err := d.dev.Mem(); err == nil {
 			r.Free, r.Total, r.OK = free, total, true
 		}
 		d.mu.Lock()
