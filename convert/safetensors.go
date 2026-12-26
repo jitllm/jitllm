@@ -865,7 +865,7 @@ func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, textO
 		if err := stateBlockGraphs(cfg, s, g, cfg.keys, taken); err != nil {
 			return nil, err
 		}
-		if err := StateFront(s.Config, s.Source, taken); err != nil {
+		if err := stateFront(s.Config, s, taken); err != nil {
 			return nil, err
 		}
 	}
