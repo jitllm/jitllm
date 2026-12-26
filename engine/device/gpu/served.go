@@ -3985,25 +3985,32 @@ func (g *devTier) prewarmPromptBlock(bb *blockScratch, li int) {
 // promptRoomless is why block li, which the composer serves, has no prompt
 // part or no form over passes at the reserved width for want of room, or ""
 // where it has both, the composer does not serve it, or what failed was not
-// room. Callers hold g.mu.
+// room. The reserved width narrows first (narrowReserved), for the prompt
+// part as for the forms over passes (passesRoomless): a block declined for a
+// width the card need not hold is a refusal it can avoid. Callers hold g.mu.
 func (g *devTier) promptRoomless(li int) string {
 	defer g.useGeom(g.enterGeomOf(li))
 	// A placement's: what promptServed forms here is formed at it.
 	was := g.prewarming
 	g.prewarming = true
 	defer func() { g.prewarming = was }()
-	bb, l := g.bbs[g.promptW], g.layers[li]
-	if bb == nil || l == nil || g.blockServes(l, li, &bb.p, bb, true) != nil {
-		return ""
+	for {
+		bb, l := g.bbs[g.promptW], g.layers[li]
+		if bb == nil || l == nil || g.blockServes(l, li, &bb.p, bb, true) != nil {
+			return ""
+		}
+		bb.instNoRoom = false
+		if g.promptServed(l, li, bb) {
+			return g.passesRoomless(l, li, bb, true, "the composed prompt block over passes: ")
+		}
+		if !bb.instNoRoom {
+			return ""
+		}
+		why := g.LastErr
+		if !g.narrowReserved(fmt.Sprintf("block %d's composed prompt part", li)) {
+			return fmt.Sprintf("block %d: its composed prompt part does not fit beside the blocks placed (%s)", li, why)
+		}
 	}
-	bb.instNoRoom = false
-	if g.promptServed(l, li, bb) {
-		return g.passesRoomless(l, li, bb, true, "the composed prompt block over passes: ")
-	}
-	if !bb.instNoRoom {
-		return ""
-	}
-	return fmt.Sprintf("block %d: its composed prompt part does not fit beside the blocks placed (%s)", li, g.LastErr)
 }
 
 // passesRoomless is why block l has no instance of its form over passes at

@@ -1676,9 +1676,9 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 			promptW, stepW := g.promptW, g.stepW
 			g.prewarmComposedTables()
 			// A block whose composed part, or prompt part at the narrowest
-			// width fitReserved reached, does not fit beside the blocks placed
-			// is declined here rather than met by its first step or prompt; a
-			// mixture's is offered again streamed.
+			// width the reserved one narrows to (promptRoomless), does not fit
+			// beside the blocks placed is declined here rather than met by its
+			// first step or prompt; a mixture's is offered again streamed.
 			// The forms are of the history type the session holds the block
 			// as: another instance's type has its own.
 			formed := g.formingAs(sid, li)
