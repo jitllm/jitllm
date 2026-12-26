@@ -158,6 +158,7 @@ func splitRunsWhereItsPagesAre(t *testing.T, path, spec string, missed bool) {
 	}
 	if missed {
 		missedStepMatchesByRow(t, s)
+		missedPromptMatchesTheCPU(t, m, g, ids, io)
 	}
 	// Warm: the host reads an expert page the first time a split leaves
 	// it there, a read a later token of the same selections does not make.
@@ -360,5 +361,41 @@ func missedStepMatchesByRow(t *testing.T, s *Instance) {
 				}
 			}
 		}
+	}
+}
+
+// missedPromptMatchesTheCPU: a prompt whose split steps leave several rows'
+// picks to the host, run in one call a step (runMissedStep), ends at the
+// CPU's logits within the card's band, the greedy id equal, and at least
+// one step ran its rows' picks so.
+func missedPromptMatchesTheCPU(t *testing.T, m *model.Model, g *gpu.GPU, ids []int32, io []Option) {
+	c := testInstance(t, m, len(ids)+16, WithKVF16(false))
+	defer c.Close()
+	want, err := c.Prefill(ids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = append([]float32(nil), want...)
+	s := testInstance(t, m, len(ids)+16, io...)
+	defer s.Close()
+	if err := s.SetDevice(g); err != nil {
+		t.Fatal(err)
+	}
+	b := g.Stats()
+	got, err := s.Prefill(ids)
+	if err != nil {
+		t.Fatalf("the prompt: %v (%s)", err, g.Err())
+	}
+	a := g.Stats()
+	t.Logf("a prompt of %d rows: %d steps split, %d picks run on the host in %d call(s) over %d distinct experts",
+		len(ids), a.SplitSteps-b.SplitSteps, s.missedRuns, s.missedCalls, s.missedExperts)
+	if s.missedExperts == 0 || s.missedRuns <= s.missedCalls {
+		t.Fatalf("%d picks in %d calls, %d experts counted: no prompt step ran its rows' picks in one call", s.missedRuns, s.missedCalls, s.missedExperts)
+	}
+	if gid, cid := Greedy(got), Greedy(want); gid != cid {
+		t.Fatalf("the prompt's greedy id on the card %d, the CPU's %d", gid, cid)
+	}
+	if e := logitNMSE(got, want); !(e <= cardBand) {
+		t.Fatalf("the prompt's logits %.3e NMSE from the CPU's (bound %.0e)", e, cardBand)
 	}
 }
