@@ -38,6 +38,16 @@ type Prologue struct {
 	// a gate's violation, and a finite wrong answer rather than a
 	// non-finite one, so a gate comparing against the oracle can see it.
 	FirstRows bool
+	// Reach is how many kernels past a producer its readers may sit: a
+	// kernel between that neither reads nor writes what the producer reads
+	// or writes stays where it is and the readers run the producer in their
+	// workgroups. 0 takes the kernels right after it only.
+	Reach int
+	// Redundant is the most workgroups of a kernel that may each run a
+	// producer of threads whole where each reads only a slice of what it
+	// makes: the producer's work repeats per workgroup, paid for by the
+	// launch it saves (pays).
+	Redundant int
 }
 
 func (Prologue) Name() string { return "prologue" }
@@ -53,13 +63,19 @@ func (p Prologue) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 	}
 	out := append([]*Kernel(nil), ks...)
 	for i := 0; i+1 < len(out); i++ {
-		ts := p.readers(out, i, d)
-		n := len(ts)
-		if n == 0 || joinsTheEdge(out[i], out[i+1:i+1+n], made) {
+		at, ts := p.readers(out, i, d)
+		if len(at) == 0 {
 			continue
 		}
-		for j := i + 1; j <= i+n; j++ {
-			k := p.merge(out[i], out[j], d, ts[j-i-1])
+		cs := make([]*Kernel, len(at))
+		for x, j := range at {
+			cs[x] = out[j]
+		}
+		if joinsTheEdge(out[i], cs, made) {
+			continue
+		}
+		for x, j := range at {
+			k := p.merge(out[i], out[j], d, ts[x])
 			k.compact()
 			out[j] = k
 		}
@@ -94,26 +110,34 @@ func joinsTheEdge(pr *Kernel, cs []*Kernel, made map[Operand]bool) bool {
 // between it and them writing what it reads -- by the rows of a form's
 // capacity each one's workgroups make of it (rowSlice, 0 for all of it);
 // none where they do not.
-func (p Prologue) readers(ks []*Kernel, i int, d Device) []int {
+func (p Prologue) readers(ks []*Kernel, i int, d Device) (at, ts []int) {
 	pr := ks[i]
-	var ts []int
-	for j := i + 1; j < len(ks); j++ {
+	last := i
+	for j := i + 1; j < len(ks) && j <= i+1+p.Reach; j++ {
 		reads := false
 		for _, b := range pr.Bufs {
 			reads = reads || b.Kind == BufOut && readsOperand(ks[j], b.Operand)
 		}
 		if !reads {
-			break
+			if p.Reach == 0 || writesInto(ks[j], pr) {
+				break
+			}
+			continue
 		}
 		t, ok := p.fits(pr, ks[j], d)
 		if !ok || writesInto(ks[j], pr) {
-			return nil
+			return nil, nil
 		}
-		ts = append(ts, t)
+		at, ts = append(at, j), append(ts, t)
+		last = j
 	}
 	n := len(ts)
-	if n == 0 || !pays(pr, ks[i+1:i+1+n], ts, d) {
-		return nil
+	cs := make([]*Kernel, n)
+	for x, j := range at {
+		cs[x] = ks[j]
+	}
+	if n == 0 || !pays(pr, cs, ts, d) {
+		return nil, nil
 	}
 	// No kernel past them reads or writes what the producer writes, and none
 	// before it writes part of it: its readers' workgroup copy holds what the
@@ -122,20 +146,20 @@ func (p Prologue) readers(ks []*Kernel, i int, d Device) []int {
 		if b.Kind != BufOut {
 			continue
 		}
-		for _, k := range ks[i+1+n:] {
+		for _, k := range ks[last+1:] {
 			for _, x := range k.Bufs {
 				if x.Operand == b.Operand {
-					return nil
+					return nil, nil
 				}
 			}
 		}
 		for _, k := range ks[:i] {
 			if k.writes(b.Operand) {
-				return nil
+				return nil, nil
 			}
 		}
 	}
-	return ts
+	return at, ts
 }
 
 // pays says running pr in each workgroup of cs moves no more words than a
@@ -296,7 +320,7 @@ func (p Prologue) fits(pr, c *Kernel, d Device) (t int, ok bool) {
 	if t > 0 {
 		ok = slicedRows(pr, c, t)
 	} else {
-		ok = !readsASlice(pr, c)
+		ok = !readsASlice(pr, c) || !pr.Work && p.Redundant >= c.groups()
 	}
 	groups := c.groups()
 	if t > 0 {
