@@ -739,6 +739,8 @@ bug	composer/lowergpu.go	"node %d: a byte dot of unsigned bytes, which no device
 bug	composer/lowergpu.go	"node %d: a byte table of %d words"
 bug	composer/lowergpu.go	"node %d: op %d"
 bug	composer/lowergpu.go	"store %d (at loop %d) was never emitted"
+bug	composer/memo.go	"jit: a kernel's %s (%s) has no words"	the walk's key writes every field of the kernel's own types: a field of a kind it has no words for is a type added to the kernel without them
+bug	composer/memo.go	"jit: a kernel's %s is %d bytes"	every scalar of the kernel's own types is 1, 2, 4 or 8 bytes
 limit	composer/msl/msl.go	"msl: no float matrix lowering: simdgroup_matrix exists on this target and is an opaque tile, where %s carries a per-lane fragment layout; it needs a tile-shaped op, not an encoding"
 limit	composer/msl/msl.go	"msl: no integer matrix instruction: simdgroup_matrix is float only, so %s has no lowering"	Metal's simdgroup_matrix types are half, bfloat and float: the composer forms no integer matrix op for Metal
 bug	composer/msl/msl.go	"msl: no lowering for %s"	an op past the lowering's switch: every op the composer forms for Metal is lowered (the census on the M4)
