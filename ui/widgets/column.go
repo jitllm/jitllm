@@ -91,7 +91,7 @@ func (c *Column) sync(ctx widget.Context) {
 		if w == nil {
 			continue
 		}
-		if s, ok := w.(interface{ SetParent(widget.Widget) }); ok {
+		if s, ok := w.(setParenter2); ok {
 			s.SetParent(c)
 		}
 		if ctx != nil {
@@ -101,6 +101,8 @@ func (c *Column) sync(ctx widget.Context) {
 	}
 	c.n = n
 }
+
+type setParenter2 interface{ SetParent(widget.Widget) }
 
 func (c *Column) Children() []widget.Widget { return c.built }
 
@@ -118,11 +120,11 @@ func (c *Column) Layout(ctx widget.Context, cons geometry.Constraints) geometry.
 		if i > 0 {
 			y += c.gap
 		}
-		if s, ok := ch.(interface{ SetPosition(geometry.Point) }); ok {
+		if s, ok := ch.(setPositioner); ok {
 			s.SetPosition(geometry.Pt(0, y))
 		}
 		sz := widget.LayoutChild(ch, ctx, child)
-		if s, ok := ch.(interface{ SetBounds(geometry.Rect) }); ok {
+		if s, ok := ch.(setBoundser2); ok {
 			s.SetBounds(geometry.FromPointSize(geometry.Pt(0, y), geometry.Sz(w, sz.Height)))
 		}
 		y += sz.Height
@@ -131,6 +133,10 @@ func (c *Column) Layout(ctx widget.Context, cons geometry.Constraints) geometry.
 	c.SetBounds(geometry.FromPointSize(c.Position(), sz))
 	return sz
 }
+
+type setBoundser2 interface{ SetBounds(geometry.Rect) }
+
+type setPositioner interface{ SetPosition(geometry.Point) }
 
 // Draw paints the children in the column's own frame: Layout places them at
 // local (0, y) and Event already subtracts Bounds().Min, so Draw translates to
@@ -177,7 +183,7 @@ func (c *Column) Event(ctx widget.Context, e event.Event) bool {
 			// between refuses a position outside a child's bounds; the
 			// selection lands on the nearest edge.
 			clamped := local
-			if b, ok := c.captured.(interface{ Bounds() geometry.Rect }); ok {
+			if b, ok := c.captured.(boundser); ok {
 				clamped.Position = clampInto(local.Position, b.Bounds())
 			}
 			consumed := c.captured.Event(ctx, &clamped)
@@ -191,7 +197,7 @@ func (c *Column) Event(ctx widget.Context, e event.Event) bool {
 	}
 
 	for _, ch := range c.built {
-		if b, ok := ch.(interface{ Bounds() geometry.Rect }); ok {
+		if b, ok := ch.(boundser); ok {
 			if !b.Bounds().Contains(local.Position) {
 				// A press outside is still delivered, without consuming, so a
 				// selection in another bubble can clear itself.
@@ -210,6 +216,8 @@ func (c *Column) Event(ctx widget.Context, e event.Event) bool {
 	}
 	return false
 }
+
+type boundser interface{ Bounds() geometry.Rect }
 
 // clampInto pulls a point inside r, staying one pixel in so a Contains check
 // that excludes the far edge still passes.

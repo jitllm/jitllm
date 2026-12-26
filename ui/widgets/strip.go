@@ -21,7 +21,7 @@ func NewStrip(gap float32, children ...widget.Widget) *Strip {
 	var _ widget.Lifecycle = (*Strip)(nil)
 	s := &Strip{gap: gap, all: children}
 	for _, ch := range children {
-		if p, ok := ch.(interface{ SetParent(widget.Widget) }); ok {
+		if p, ok := ch.(setParenter5); ok {
 			p.SetParent(s)
 		}
 	}
@@ -29,6 +29,8 @@ func NewStrip(gap float32, children ...widget.Widget) *Strip {
 	s.SetEnabled(true)
 	return s
 }
+
+type setParenter5 interface{ SetParent(widget.Widget) }
 
 func (s *Strip) Layout(ctx widget.Context, c geometry.Constraints) geometry.Size {
 	s.shown = s.shown[:0]
@@ -47,10 +49,10 @@ func (s *Strip) Layout(ctx widget.Context, c geometry.Constraints) geometry.Size
 			full = true
 			continue
 		}
-		if p, ok := ch.(interface{ SetPosition(geometry.Point) }); ok {
+		if p, ok := ch.(setPositioner2); ok {
 			p.SetPosition(geometry.Pt(x, 0))
 		}
-		if b, ok := ch.(interface{ SetBounds(geometry.Rect) }); ok {
+		if b, ok := ch.(setBoundser5); ok {
 			b.SetBounds(geometry.FromPointSize(geometry.Pt(x, 0), sz))
 		}
 		s.shown = append(s.shown, ch)
@@ -64,6 +66,10 @@ func (s *Strip) Layout(ctx widget.Context, c geometry.Constraints) geometry.Size
 	s.SetBounds(geometry.FromPointSize(s.Position(), sz))
 	return sz
 }
+
+type setBoundser5 interface{ SetBounds(geometry.Rect) }
+
+type setPositioner2 interface{ SetPosition(geometry.Point) }
 
 func (s *Strip) Draw(ctx widget.Context, cv widget.Canvas) {
 	cv.PushTransform(s.Bounds().Min)

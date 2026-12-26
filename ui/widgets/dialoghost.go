@@ -64,13 +64,15 @@ type DialogHost struct {
 // the dialog package's default painter is used.
 func NewDialogHost(child widget.Widget, req state.ReadonlySignal[DialogReq], painter dialog.Painter) *DialogHost {
 	h := &DialogHost{child: child, req: req, painter: painter}
-	if s, ok := child.(interface{ SetParent(widget.Widget) }); ok {
+	if s, ok := child.(setParenter3); ok {
 		s.SetParent(h)
 	}
 	h.SetVisible(true)
 	h.SetEnabled(true)
 	return h
 }
+
+type setParenter3 interface{ SetParent(widget.Widget) }
 
 // Layout measures the child and, first, raises any pending dialog.
 func (h *DialogHost) Layout(ctx widget.Context, c geometry.Constraints) geometry.Size {
@@ -183,7 +185,9 @@ func (h *DialogHost) build(ctx widget.Context, r DialogReq) *dialog.Widget {
 // setBounds positions a child that embeds widget.WidgetBase. A child that does
 // not is left where it is rather than silently mispositioned.
 func setBounds(w widget.Widget, r geometry.Rect) {
-	if s, ok := w.(interface{ SetBounds(geometry.Rect) }); ok {
+	if s, ok := w.(setBoundser3); ok {
 		s.SetBounds(r)
 	}
 }
+
+type setBoundser3 interface{ SetBounds(geometry.Rect) }

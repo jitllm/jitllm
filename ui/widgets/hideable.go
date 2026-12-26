@@ -20,13 +20,15 @@ type Hideable struct {
 // Hide wraps child so it disappears entirely when show is false.
 func Hide(show state.ReadonlySignal[bool], child widget.Widget) *Hideable {
 	h := &Hideable{show: show, child: child}
-	if s, ok := child.(interface{ SetParent(widget.Widget) }); ok {
+	if s, ok := child.(setParenter4); ok {
 		s.SetParent(h)
 	}
 	h.SetVisible(true)
 	h.SetEnabled(true)
 	return h
 }
+
+type setParenter4 interface{ SetParent(widget.Widget) }
 
 func (h *Hideable) visible() bool { return h.show == nil || h.show.Get() }
 
@@ -70,12 +72,14 @@ func (h *Hideable) Draw(ctx widget.Context, canvas widget.Canvas) {
 	if !h.visible() {
 		return
 	}
-	if s, ok := h.child.(interface{ SetBounds(geometry.Rect) }); ok {
+	if s, ok := h.child.(setBoundser4); ok {
 		s.SetBounds(h.Bounds())
 	}
 	widget.StampScreenOrigin(h.child, canvas)
 	h.child.Draw(ctx, canvas)
 }
+
+type setBoundser4 interface{ SetBounds(geometry.Rect) }
 
 func (h *Hideable) Event(ctx widget.Context, e event.Event) bool {
 	if !h.visible() {

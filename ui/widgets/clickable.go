@@ -24,13 +24,15 @@ type Clickable struct {
 func NewClickable(child widget.Widget, selected state.ReadonlySignal[bool], onClick func(), hoverBg, selBg, selLine widget.Color) *Clickable {
 	var _ widget.Lifecycle = (*Clickable)(nil)
 	c := &Clickable{child: child, selected: selected, onClick: onClick, hoverBg: hoverBg, selBg: selBg, selLine: selLine}
-	if s, ok := child.(interface{ SetParent(widget.Widget) }); ok {
+	if s, ok := child.(setParenter); ok {
 		s.SetParent(c)
 	}
 	c.SetVisible(true)
 	c.SetEnabled(true)
 	return c
 }
+
+type setParenter interface{ SetParent(widget.Widget) }
 
 func (c *Clickable) on() bool { return c.selected != nil && c.selected.Get() }
 
@@ -49,12 +51,14 @@ func (c *Clickable) Draw(ctx widget.Context, cv widget.Canvas) {
 	case c.hover:
 		cv.DrawRoundRect(r, c.hoverBg, 10)
 	}
-	if s, ok := c.child.(interface{ SetBounds(geometry.Rect) }); ok {
+	if s, ok := c.child.(setBoundser); ok {
 		s.SetBounds(r)
 	}
 	widget.StampScreenOrigin(c.child, cv)
 	c.child.Draw(ctx, cv)
 }
+
+type setBoundser interface{ SetBounds(geometry.Rect) }
 
 func (c *Clickable) Event(ctx widget.Context, e event.Event) bool {
 	me, ok := e.(*event.MouseEvent)
