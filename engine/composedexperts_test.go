@@ -48,7 +48,12 @@ func pagedExpertModels() []string {
 // once more with the split on and the measured cost choosing (the default)
 // runs some on the host, each step filled or split, in the card's band; and
 // with the host priced the cheaper, the steps that miss split, their
-// card's banks launched ahead of the host's share, in the band too.
+// card's banks launched ahead of the host's share, in the band too. A
+// block the cache holds every pick of runs on the card alone (cardhits.go),
+// reading no selection back and filling nothing (Stats.CardBlocks), its
+// step's blocks replayed in a recording where one holds them; a step there
+// that missed runs its blocks from the missed one again (Stats.CardRedone),
+// that one's pages filled.
 //
 // VIOLATION SIGNATURE. The codes launched ahead allowed to write over what
 // the cut's codes read (partForm.share's lives not stretched across them):
@@ -122,6 +127,12 @@ func TestComposedExpertPagesServe(t *testing.T) {
 						return got, st, [2]int64{pc.Stats().Counts.Hits, int64(m.Container.PagedBytes())}
 					}
 					arms := pageArms()
+					// Every step runs every block once: emitted, replayed, or
+					// emitted again from the block a step on the card missed at.
+					blockSteps := func(st gpu.Stats) (served, declined int) {
+						served, declined = st.ServedPart(nn.ComposedBlock)
+						return served + st.ReplayedPart(nn.ComposedBlock) - st.CardRedone, declined
+					}
 					// The arms read each page on demand, no warm read beside
 					// them, so a page-in past the resident arm's is a page read
 					// again.
@@ -150,7 +161,7 @@ func TestComposedExpertPagesServe(t *testing.T) {
 						{"cache", slots, false, arms[0]}, {"cache under one page", slots, true, arms[0]}, {"cache under one page " + arms[1].name, slots, true, arms[1]}} {
 						t.Run(arm.name, func(t *testing.T) {
 							got, st, read := decode(t, arm.budget, false, arm.page, stream(arm.slots))
-							served, declined := st.ServedPart(nn.ComposedBlock)
+							served, declined := blockSteps(st)
 							switch {
 							case st.StreamBlocks < moe:
 								t.Fatalf("%d blocks placed streamed of the %d mixtures: the configuration under test was not selected", st.StreamBlocks, moe)
@@ -158,8 +169,8 @@ func TestComposedExpertPagesServe(t *testing.T) {
 								t.Fatalf("%d block steps declined (%s)", declined, declinesOf(st))
 							case served != steps*nLayer:
 								t.Fatalf("%d block steps served of %d", served, steps*nLayer)
-							case st.StreamFills != steps*moe:
-								t.Fatalf("%d fills where %d steps of %d streamed blocks read their selection", st.StreamFills, steps, moe)
+							case st.StreamFills+st.CardBlocks != steps*moe:
+								t.Fatalf("%d fills and %d blocks on the card alone where %d steps of %d streamed blocks read their selection", st.StreamFills, st.CardBlocks, steps, moe)
 							case arm.slots > 0 && (st.StreamCacheMisses == 0 || st.StreamCacheHits == 0):
 								t.Fatalf("the cache of %d slots hit %d and missed %d: it did not evict and keep", arm.slots, st.StreamCacheHits, st.StreamCacheMisses)
 							}
@@ -174,8 +185,8 @@ func TestComposedExpertPagesServe(t *testing.T) {
 							if worst > 1e-10 {
 								t.Fatalf("the banks in pages are %.3e from the whole banks' logits", worst)
 							}
-							t.Logf("%d block steps served from pages, %d fills, cache %d hits %d misses, page cache %d hits, %d bytes read from the file: worst NMSE %.3e against the whole banks",
-								served, st.StreamFills, st.StreamCacheHits, st.StreamCacheMisses, read[0], read[1], worst)
+							t.Logf("%d block steps served from pages (%d replayed, %d run again), %d fills, %d blocks on the card alone, cache %d hits %d misses, page cache %d hits, %d bytes read from the file: worst NMSE %.3e against the whole banks",
+								served, st.ReplayedPart(nn.ComposedBlock), st.CardRedone, st.StreamFills, st.CardBlocks, st.StreamCacheHits, st.StreamCacheMisses, read[0], read[1], worst)
 							// The page cache's hits where there is one, the file's
 							// bytes where there is none.
 							k := 0
@@ -209,7 +220,7 @@ func TestComposedExpertPagesServe(t *testing.T) {
 					// tried), and the logits stay in the card's band.
 					byCost := func(t *testing.T, opts ...gpu.Option) {
 						got, st, _ := decode(t, false, true, arms[0], append([]gpu.Option{stream(slots)}, opts...)...)
-						served, declined := st.ServedPart(nn.ComposedBlock)
+						served, declined := blockSteps(st)
 						hosted := st.MissHosted[0] + st.MissHosted[1]
 						switch {
 						case st.StreamBlocks < moe:
@@ -218,8 +229,8 @@ func TestComposedExpertPagesServe(t *testing.T) {
 							t.Fatalf("%d block steps served of %d, %d declined (%s)", served, steps*nLayer, declined, declinesOf(st))
 						case hosted == 0 || hosted > st.SplitSteps:
 							t.Fatalf("%d steps counted run on the host, %d split: the measured cost never ran a miss on the host", hosted, st.SplitSteps)
-						case st.StreamFills+st.SplitSteps != steps*moe:
-							t.Fatalf("%d fills and %d split steps where %d steps of %d streamed blocks read their selection", st.StreamFills, st.SplitSteps, steps, moe)
+						case st.StreamFills+st.SplitSteps+st.CardBlocks != steps*moe:
+							t.Fatalf("%d fills, %d split steps and %d blocks on the card alone where %d steps of %d streamed blocks read their selection", st.StreamFills, st.SplitSteps, st.CardBlocks, steps, moe)
 						}
 						worst := 0.0
 						for i := range want {
@@ -230,8 +241,8 @@ func TestComposedExpertPagesServe(t *testing.T) {
 							worst = max(worst, e)
 						}
 						up, host := st.MissRates()
-						t.Logf("%d fills, %d steps split (%d experts on the host), measured upload %.3g B/s, host %.3g B/s: worst NMSE %.3e against the whole banks",
-							st.StreamFills, st.SplitSteps, st.SplitMisses, up, host, worst)
+						t.Logf("%d fills, %d steps split (%d experts on the host), %d blocks on the card alone, measured upload %.3g B/s, host %.3g B/s: worst NMSE %.3e against the whole banks",
+							st.StreamFills, st.SplitSteps, st.SplitMisses, st.CardBlocks, up, host, worst)
 						if worst > cardBand {
 							t.Fatalf("the split steps' logits are %.3e from the whole banks' (bound %.0e)", worst, cardBand)
 						}
