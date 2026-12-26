@@ -1546,6 +1546,15 @@ type SplitRunner interface {
 	RunSplit(li, pos int, sum, row []float32, want, picks []uint32) (agreed, ok bool)
 }
 
+// SplitRowsRunner runs a block's routed experts apart over several rows at
+// once, each row one pick (graph.SplitMissed): n rows of cut, w floats a
+// row, each writing unit floats of out. SplitRows is the rows one call
+// runs, 0 where the block runs one row at a time.
+type SplitRowsRunner interface {
+	SplitRows(li int) int
+	RunSplitRows(li, n, w, unit int, out, cut []float32) bool
+}
+
 // TokenReader takes the tokens of the rows the next call runs, for the
 // blocks that read them (an n-gram block's hash).
 type TokenReader interface{ SetTokens(toks []int32) }

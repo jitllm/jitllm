@@ -1,8 +1,10 @@
 package engine
 
 import (
+	"cmp"
 	"fmt"
 	"math"
+	"slices"
 
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
@@ -172,6 +174,17 @@ func (h *splitRest) SplitRest(li int, out *nn.SplitOut) (bool, error) {
 	}
 	was := s.cutPlans[li-s.lo]
 	s.cutPlans[li-s.lo] = b.plan
+	if rr, ok := r.run.(nn.SplitRowsRunner); ok && b.missed && !s.missedOneByOne && rr.SplitRows(li) > 0 {
+		if !s.runMissedRows(rr, li, b, out) {
+			s.cutPlans[li-s.lo] = was
+			if err := s.runRefusal(r, li); err != nil {
+				return false, err
+			}
+			return false, fmt.Errorf("engine: block %d's missed experts failed on the CPU device", li)
+		}
+		s.cutPlans[li-s.lo] = was
+		return true, nil
+	}
 	for i := range n {
 		if !out.Ran[i] {
 			continue
@@ -221,6 +234,57 @@ func (s *Instance) runMissed(sr nn.SplitRunner, li int, b splitBlock, out *nn.Sp
 			return false
 		}
 		s.missedRuns++
+		s.missedCalls++
 	}
+	return true
+}
+
+// missedPair is a missed pick of a split step: the row that picked it, its
+// place among the row's picks, and its expert.
+type missedPair struct {
+	row, pick int
+	expert    uint32
+}
+
+// runMissedRows runs every pick the card left to the host of a split step,
+// over all its rows, as the rows of one call of the block's experts' form
+// of several rows: a pick's row is what its row's experts read, then the
+// pick's expert, the picks in expert order so the rows of one expert are
+// neighbours. Each expert is made resident once and each pick's output
+// lands at its place in its row's sum. It reports whether they all ran.
+func (s *Instance) runMissedRows(rr nn.SplitRowsRunner, li int, b splitBlock, out *nn.SplitOut) bool {
+	p := s.missedPairs[:0]
+	for i := range out.Rows {
+		if !out.Ran[i] {
+			continue
+		}
+		card := out.Row[i*b.in : (i+1)*b.in]
+		for j := range b.k {
+			if card[b.w+j] != 0 {
+				p = append(p, missedPair{row: i, pick: j, expert: out.Sel[i*b.k+j]})
+			}
+		}
+	}
+	s.missedPairs = p
+	if len(p) == 0 {
+		return true
+	}
+	slices.SortFunc(p, func(a, c missedPair) int { return cmp.Compare(a.expert, c.expert) })
+	s.missedIn = grow32(s.missedIn, len(p)*b.cut)
+	s.missedOut = grow32(s.missedOut, len(p)*b.unit)
+	for q, x := range p {
+		row := s.missedIn[q*b.cut : (q+1)*b.cut]
+		copy(row, out.Row[x.row*b.in:x.row*b.in+b.w])
+		row[b.w] = math.Float32frombits(x.expert)
+	}
+	if !rr.RunSplitRows(li, len(p), b.cut, b.unit, s.missedOut, s.missedIn) {
+		return false
+	}
+	for q, x := range p {
+		at := x.row*b.sum + x.pick*b.unit
+		copy(out.Sum[at:at+b.unit], s.missedOut[q*b.unit:(q+1)*b.unit])
+	}
+	s.missedRuns += len(p)
+	s.missedCalls++
 	return true
 }
