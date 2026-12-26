@@ -102,7 +102,12 @@ func predictFacts(c *jlm.Config, s *source, names tensorNames, li int) *blockFac
 // held to what the container stores (graph.Verify), each op it runs added to
 // taken, by its part, where that is not nil.
 func StateFront(c *jlm.Config, from *jlm.Source, taken map[string]bool) error {
-	s := newSource(from)
+	return stateFront(c, newSource(from), taken)
+}
+
+// stateFront is StateFront for a conversion in progress: the taps its staged
+// picture run adds are the head of the side input the input rows write.
+func stateFront(c *jlm.Config, s *source, taken map[string]bool) error {
 	var parts map[string][]mjBlockOp
 	if err := json.Unmarshal(frontJSON, &parts); err != nil {
 		return fmt.Errorf("convert: front.json: %w", err)
