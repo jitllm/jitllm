@@ -102,7 +102,7 @@ type Kernel struct {
 	Unrolls int
 	// Rows is 1 + the node of how many of the leading axis's rows are live
 	// -- once Workers cut that axis into calls, of a call's share of it
-	// (callRows) -- which a device running a call at a time loops over
+	// (dealRows) -- which a device running a call at a time loops over
 	// (Serial);
 	// Clamp, where a pass set it, 1 + the node of the elements a launch
 	// holds its threads to -- on a workgroup kernel of a split's partitions

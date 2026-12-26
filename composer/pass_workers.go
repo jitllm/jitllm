@@ -79,7 +79,11 @@ func (p Workers) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 	if share > 0 {
 		step = m.ShareUnit
 	}
-	base := m.bin(OpMul, ir.U32, m.add(Node{Op: OpCoord, A: at, Type: ir.U32}), m.u32(step))
+	call := m.add(Node{Op: OpCoord, A: at, Type: ir.U32})
+	base := m.bin(OpMul, ir.U32, call, m.u32(step))
+	if m.Rows != 0 {
+		base = m.dealRows(call, base, a, parts, share)
+	}
 	for _, i := range cut {
 		inner := m.add(Node{Op: OpCoord, A: a + 1, Type: ir.U32})
 		m.Nodes[i] = Node{Op: OpAdd, Type: ir.U32, A: inner, B: base}
@@ -88,9 +92,6 @@ func (p Workers) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 		q := *pos
 		q.Axis++
 		m.Positions = &q
-	}
-	if m.Rows != 0 {
-		m.Rows = m.callRows(a, share, base, chunk)
 	}
 	calls := parts
 	if share > 0 {
@@ -237,17 +238,22 @@ func (k *Kernel) readsWeight() bool {
 	return false
 }
 
-// callRows is the live rows of a kernel's leading axis that a call of it
-// holds, once Workers cut axis a into calls of chunk coordinates whose
-// first is base: the live rows past base, at most chunk, where the cut is
-// of the leading axis into equal calls; 0, every row live, where it is not.
-func (k *Kernel) callRows(a, share, base, chunk int) int {
+// dealRows deals a kernel's live rows (Kernel.Rows) over the parts calls
+// Workers cut its axis a into, and is the first row of call node call:
+// where the cut is of the leading axis into equal calls, each call holds
+// an equal share of the live rows, the last what is left, and Rows becomes
+// the live rows of the call's share; elsewhere base, every row live.
+func (k *Kernel) dealRows(call, base, a, parts, share int) int {
 	if a != 0 || share > 0 {
-		return 0
+		k.Rows = 0
+		return base
 	}
 	U := ir.U32
 	live := k.Rows - 1
-	return k.bin(OpMin, U, k.bin(OpSub, U, k.bin(OpMax, U, live, base), base), k.u32(chunk)) + 1
+	per := k.bin(OpDiv, U, k.bin(OpAdd, U, live, k.u32(parts-1)), k.u32(parts))
+	first := k.bin(OpMul, U, call, per)
+	k.Rows = k.bin(OpMin, U, k.bin(OpSub, U, k.bin(OpMax, U, live, first), first), per) + 1
+	return first
 }
 
 // storesApart reports whether no two elements of k store at one place:
