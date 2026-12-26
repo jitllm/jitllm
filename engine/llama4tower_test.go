@@ -8,6 +8,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/jitllm/jitllm/composer"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/format/quant"
 	"github.com/jitllm/jitllm/internal/testmodels"
@@ -189,19 +190,26 @@ func TestLlama4TowerMatchesTransformers(t *testing.T) {
 		t.Fatalf("the rows are NMSE %.3e from transformers' (bound 2e-3)", clean)
 	}
 
-	// The violation: a cell's positions counted from zero.
-	rope := &segOf(m, jlm.ReadsPixels).Rope
-	rope.Origin = 0
+	// The violation: a cell's positions counted from zero, in the run's
+	// rotary as the instance reads it and in the table its graphs turn by.
+	// BuildRun reads the container's run, which the model's copy does not
+	// reach, so the table is restated from the model's.
+	seg := segOf(m, jlm.ReadsPixels)
+	if seg.Rope.Origin != 1 {
+		t.Fatalf("VIOLATION: the run counts a cell's positions from %d, not one, so this arm proves nothing", seg.Rope.Origin)
+	}
 	bad, err := m.BuildRun(jlm.ReadsPixels, 0)
-	rope.Origin = 1
 	if err != nil {
 		t.Fatal(err)
 	}
+	seg.Rope.Origin = 0
+	bad.Table = composer.TableGraph(model.RunRotaryOf(seg.BlockRun), 0)
 	pixelSeg(m).Graphs = bad
 	bs := testInstance(t, m, 64, WithKVF16(false))
 	brows, err := testEncodePicture(bs, img)
 	bs.Close()
 	pixelSeg(m).Graphs = tg
+	seg.Rope.Origin = 1
 	if err != nil {
 		t.Fatal(err)
 	}

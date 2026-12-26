@@ -895,11 +895,7 @@ func (t *mjTower) stateOf(by string, s *source, gs *jlm.BlockGraphs, proj Projec
 			Graphs: blocks.Graphs}
 	}
 	if sh := t.Shape; sh != nil {
-		merge := 1
-		if s.front != nil && s.front.Scale != 0 {
-			merge = int(s.front.Scale)
-		}
-		if out.Shape, err = towerShapeOf(sh, int(blocks.Window), merge, num, value); err != nil {
+		if out.Shape, err = towerShapeOf(sh, int(blocks.Window), num, value); err != nil {
 			return nil, err
 		}
 	}
@@ -1443,14 +1439,13 @@ func precisionNames() map[string]jlm.Precision {
 // towerShapeOf is sh's numbers over the statement's facts, with the window a
 // block attends over in merged rows read off the block's own window.
 //
-// merge is how many patches a side the front's merger takes, which every
-// picture front states (clip refuses a merge of 0). A statement that names
-// no merge of its own means that one: the head's ops already group by it, so
-// a record defaulting to 1 beside a head that groups by 4 would be a
-// container describing a model it does not hold.
-func towerShapeOf(sh *mjRowShape, window, merge int, num func(string) (float64, error),
+// Merge is the order the patch gather lays the rows in, which the blocks'
+// grid rotary and windows read: merge windows of Merge patches a side, or
+// raster order at 1. A statement that names no merge gathers in raster
+// order, whatever its head groups the rows by afterwards.
+func towerShapeOf(sh *mjRowShape, window int, num func(string) (float64, error),
 	value func(string) (jinja.Value, error)) (*jlm.RowShape, error) {
-	out := jlm.RowShape{Merge: int32(merge)}
+	out := jlm.RowShape{Merge: 1}
 	for _, f := range []struct {
 		src string
 		to  *int32

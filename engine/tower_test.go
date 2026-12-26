@@ -49,10 +49,20 @@ func TestStatedTowerComposesOnTheCPU(t *testing.T) {
 	v, gsOf := statedOf(m, jlm.ReadsPixels), tableOf(m, jlm.ReadsPixels)
 	blocks := int(blocksOf(m, jlm.ReadsPixels))
 	side := int(v.Side)
-	merge := int(v.Shape.Merge)
+	merge := 0
+	if tg != nil && tg.Head != nil {
+		for _, o := range tg.Head.Ops {
+			if o.Kind == graph.OpRegroup {
+				merge = o.Attr.Span
+			}
+		}
+	}
 	switch {
 	case tg == nil:
 		t.Fatal("Open lowered no tower")
+	case merge < 2 || v.Shape.Merge != 1:
+		t.Fatalf("the head regroups by %d over rows gathered in merge windows of %d: want Idefics3's shuffle over rows in raster order",
+			merge, v.Shape.Merge)
 	case len(tg.Blocks) != blocks:
 		t.Fatalf("%d block graphs for a run of %d blocks", len(tg.Blocks), blocks)
 	case len(tg.Classes) != 1 || tg.Rows != side*side:
