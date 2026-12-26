@@ -77,6 +77,8 @@ func speedCmd(procStart time.Time, args []string) error {
 		runtime.MemProfileRate = 1
 	}
 	t00 := time.Now() // cold time to first token counts from here
+	// The collector is set up as run sets it, JITLLM_GOGC among it.
+	goheap.Cap()
 	// The runs are never idle, so they keep the load's growth (goheap.Loading).
 	goheap.Loading()
 	if *ttft && *cpuProf != "" {
