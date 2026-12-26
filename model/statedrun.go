@@ -221,12 +221,7 @@ func (m *Model) bindTower(c *jlm.File) error {
 		if err != nil {
 			return err
 		}
-		dst := l.towerSlot(e.Role)
-		if dst == nil {
-			dst = &st
-		}
-		*dst = st
-		l.Mats = append(l.Mats, roleTensor{e.Role, dst})
+		l.Mats = append(l.Mats, roleTensor{e.Role, &st})
 	}
 	return nil
 }
@@ -294,30 +289,6 @@ func squeezed(e *jlm.Entry) bool {
 		}
 	}
 	return true
-}
-
-// towerSlot is the field of a tower block's layer matrix r is held in: the
-// one a text block's matrix of the same place in the block is, which a card
-// reads a block's weights from (Instance.layerWeightsAt); nil for a matrix
-// bound by its role alone.
-func (l *Layer) towerSlot(r jlm.Role) *Tensor {
-	switch r {
-	case jlm.RoleVAttnQ:
-		return &l.Wq
-	case jlm.RoleVAttnK:
-		return &l.Wk
-	case jlm.RoleVAttnV:
-		return &l.Wv
-	case jlm.RoleVAttnOut:
-		return &l.Wo
-	case jlm.RoleVFFNGate:
-		return &l.Gate
-	case jlm.RoleVFC1:
-		return &l.Up
-	case jlm.RoleVFC2:
-		return &l.Down
-	}
-	return nil
 }
 
 // towerFacts is the shapes of the tower's tensors in its block b (the
