@@ -832,6 +832,48 @@ func (s *Instance) headBackAny() bool {
 	return true
 }
 
+// HeadOwed says the projection the engine places, not one the caller named,
+// runs on the CPU while a device could run it: an attach that placed no
+// block -- a load that found no room on its card -- never offered it, and
+// placing blocks later does not (PlaceBlocks).
+func (s *Instance) HeadOwed() bool {
+	if s.head != nil || s.headNamed || s.ld == nil || s.outW.Data == nil || !s.opt.headPlace || s.c != s.m.Cfg {
+		return false
+	}
+	p := s.opt.place
+	return p == nil || p.Head == nil
+}
+
+// OfferHead places the owed projection (HeadOwed) on whichever device has
+// room for it, once a device runs a block of this instance, as the attach
+// offers it (placeHead): it is read in full every token. It reports whether
+// a device took it. Call it between tokens, like every placement call.
+func (s *Instance) OfferHead() bool {
+	if !s.HeadOwed() || s.devCount() == 0 {
+		return false
+	}
+	h := s.newHead()
+	if !s.ld.PrepHead(h) {
+		return false
+	}
+	s.head, s.headReady, s.headHome = h, h, false
+	return true
+}
+
+// HeadHome gives the projection the engine placed back to its device, and
+// the instance projects on the CPU until OfferHead or a placement places it
+// again; a move of blocks does not bring it back. A projection the caller
+// named stays (MoveHead). It reports whether one moved. Call it between
+// tokens.
+func (s *Instance) HeadHome() bool {
+	if s.head == nil || s.headNamed {
+		return false
+	}
+	s.releaseHead()
+	s.headHome = false
+	return true
+}
+
 // MoveHead moves the output projection to the device named to, the CPU
 // (nn.CPU) as any other: a card places it there, beside the blocks or on its
 // own, and the CPU projects with the card's copy given back (ReleaseHead). The

@@ -123,8 +123,8 @@ func TestMemoryWatchRow(t *testing.T) {
 			}
 			gen(eb, -1)
 		}
-		t.Logf("B: every block on the card %v after the program freed %d MiB; A %d, A' %d",
-			time.Since(start).Round(time.Second), eagerFreed>>20, instBlocks(la), instBlocks(lc))
+		t.Logf("B: every block on the card %v after the program freed %d MiB, the projection on it %v; A %d, A' %d",
+			time.Since(start).Round(time.Second), eagerFreed>>20, headOn(lb), instBlocks(la), instBlocks(lc))
 	}
 
 	pair := func(label string, a, b *Engine, la, lb *LoadedModel) (rateA, rateB float64) {

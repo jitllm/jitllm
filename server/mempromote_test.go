@@ -16,13 +16,15 @@ import (
 // a hybrid most of whose blocks keep no history. A model loaded while
 // another program holds all but a little of the card runs its blocks on the
 // CPU, and the program frees 2.5 GiB; the promotion, given the card's room,
-// lands every block. Its estimate (want) is the blocks, their history at
-// histPositions and an eighth. The composer's buffers for the widest step
+// lands every block and the projection, which the load placed no block to
+// offer it beside. Its estimate (want) is the blocks, their history at
+// histPositions, the projection and an eighth. The composer's buffers for the widest step
 // are not in it: the attention model's history covers them, and the
 // hybrid's does not, so its offer grows again (Regrows).
 //
 // VIOLATION SIGNATURE. A single growth per offer (offerTries 1) leaves the
-// hybrid's last blocks off with the room to spare.
+// hybrid's last blocks off with the room to spare. Without OfferHead in
+// placeOwed every block lands and the projection stays on the CPU.
 func TestAPromotionGrowsUntilItsBlocksLand(t *testing.T) {
 	for _, m := range []struct {
 		name  string
@@ -70,15 +72,16 @@ func promoteOnce(t *testing.T, spec, name string, short bool) {
 	d.Stable = d.Free + d.Held
 	p := &DefaultMemoryPolicy{}
 	p.Settle(e, MemoryChange{})
-	need, _ := want(lm, lm.gpuTier())
+	need, _, _ := want(lm, lm.gpuTier())
 	p.mu.Lock()
 	p.promote(e, e.Models(), d)
 	p.mu.Unlock()
 	n, regrows := instBlocks(lm), p.Regrows.Load()
-	t.Logf("%s, %s: %d of %d blocks on the card at the load; the estimate %d MiB; one promotion with %d MiB of room: %d blocks on the card, %d growths past the first; %s",
-		spec, name, was, nl, need>>20, d.Room()>>20, n, regrows, eagerBudget(lm))
-	if n != nl {
-		t.Fatalf("one promotion with %d MiB of room left %d of %d blocks off: %s; the tier: %s", d.Room()>>20, nl-n, nl, eagerBudget(lm), lm.gpuTier().Err())
+	head := headOn(lm)
+	t.Logf("%s, %s: %d of %d blocks on the card at the load; the estimate %d MiB; one promotion with %d MiB of room: %d blocks on the card, the projection on it %v, %d growths past the first; %s",
+		spec, name, was, nl, need>>20, d.Room()>>20, n, head, regrows, eagerBudget(lm))
+	if n != nl || !head {
+		t.Fatalf("one promotion with %d MiB of room left %d of %d blocks off, the projection on the card %v: %s; the tier: %s", d.Room()>>20, nl-n, nl, head, eagerBudget(lm), lm.gpuTier().Err())
 	}
 	if short && regrows == 0 {
 		t.Fatalf("the estimate covered every block: the gate needs one that falls short of the composer's buffers")
@@ -140,12 +143,15 @@ func TestAStatedCardBudgetIsNotGrown(t *testing.T) {
 // runs on the CPU with no card the watch can read, and says the card was
 // full (LoadedModel.noRoom, gpu.ErrNoRoom). A call of the policy while the
 // card is still full opens nothing; once the program frees 2.5 GiB, a call
-// opens the card the load could not and places every block there, and a
-// generate runs on it. auto opens every card of its backend, so the gate
+// opens the card the load could not and places every block there with the
+// projection, which the open's attach placed no block to offer it beside
+// (engine.Instance.OfferHead), and a generate runs on it. auto opens every card of its backend, so the gate
 // needs JITLLM_TEST_DEVICES to name the one it fills.
 //
 // VIOLATION SIGNATURE. Without reopen a call with the card full asks for no
-// call after it, and the model stays on the CPU with no card.
+// call after it, and the model stays on the CPU with no card. Without
+// OfferHead in placeOwed the blocks land and the projection stays on the CPU
+// ("the projection on it false").
 func TestAModelLoadedOnAFullCardTakesItWhenFreed(t *testing.T) {
 	for _, def := range []string{"cuda:0", "vulkan:0"} {
 		api, _, _ := strings.Cut(def, ":")
@@ -198,10 +204,11 @@ func reopenOnce(t *testing.T, spec string) {
 	p.Settle(e, MemoryChange{})
 	nl, n := lm.m.Cfg.NLayer, instBlocks(lm)
 	text, _ := lm.whyNoDevice()
-	t.Logf("%s: the load found the card full; a call then took %v and opened nothing; after %d MiB freed, a call took %v, opened it (%d) and placed %d of %d blocks; %s",
-		spec, tried.Round(time.Millisecond), eagerFreed>>20, time.Since(start).Round(time.Millisecond), p.Reopens.Load(), n, nl, eagerBudget(lm))
-	if lm.gpuTier() == nil || p.Reopens.Load() != 1 || n != nl || text != "" {
-		t.Fatalf("after %d MiB freed: tier %v, %d reopen(s), %d of %d blocks on the card, no device %q", eagerFreed>>20, lm.gpuTier() != nil, p.Reopens.Load(), n, nl, text)
+	head := headOn(lm)
+	t.Logf("%s: the load found the card full; a call then took %v and opened nothing; after %d MiB freed, a call took %v, opened it (%d) and placed %d of %d blocks, the projection on the card %v; %s",
+		spec, tried.Round(time.Millisecond), eagerFreed>>20, time.Since(start).Round(time.Millisecond), p.Reopens.Load(), n, nl, head, eagerBudget(lm))
+	if lm.gpuTier() == nil || p.Reopens.Load() != 1 || n != nl || !head || text != "" {
+		t.Fatalf("after %d MiB freed: tier %v, %d reopen(s), %d of %d blocks on the card, the projection on it %v, no device %q", eagerFreed>>20, lm.gpuTier() != nil, p.Reopens.Load(), n, nl, head, text)
 	}
 	generate(t, e, o)
 }

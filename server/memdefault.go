@@ -46,6 +46,8 @@ type DefaultMemoryPolicy struct {
 	pending map[*LoadedModel]*pendingGrow
 	// tried is when reopen last tried a model's card.
 	tried map[*LoadedModel]time.Time
+	// headed is a card a promotion placed a model's projection on.
+	headed map[growKey]bool
 	// hostAt is the host's stable memory at the last re-division.
 	hostAt uint64
 
@@ -155,6 +157,7 @@ func (p *DefaultMemoryPolicy) Settle(e *Engine, c MemoryChange) time.Duration {
 		p.grown, p.slower = map[growKey]uint64{}, map[growKey]bool{}
 		p.marks, p.trials = map[*LoadedModel]rateWindow{}, map[*LoadedModel]*memTrial{}
 		p.pending, p.tried = map[*LoadedModel]*pendingGrow{}, map[*LoadedModel]time.Time{}
+		p.headed = map[growKey]bool{}
 	}
 	models := e.Models()
 	short := false
@@ -198,6 +201,11 @@ func (p *DefaultMemoryPolicy) forget(models []*LoadedModel) {
 		if !slices.Contains(models, k.lm) {
 			delete(p.grown, k)
 			delete(p.slower, k)
+		}
+	}
+	for k := range p.headed {
+		if !slices.Contains(models, k.lm) {
+			delete(p.headed, k)
 		}
 	}
 	for lm := range p.marks {
@@ -299,13 +307,13 @@ func (e *Engine) hotness(models []*LoadedModel) []*LoadedModel {
 
 // want is what lm's blocks off a device take on card i, with their history
 // at histPositions and an eighth for the scratch and rounding a placement
-// adds, and which blocks they are.
-func want(lm *LoadedModel, g *gpu.GPU) (uint64, []int) {
-	var n uint64
-	var off []int
+// adds, and which blocks they are; with the projection the engine owes a
+// device (engine.Instance.HeadOwed), which owed says.
+func want(lm *LoadedModel, g *gpu.GPU) (n uint64, off []int, owed bool) {
 	var perTok int
 	lm.inst.With(func(in *engine.Instance) {
 		perTok = in.KVBytesPerToken()
+		owed = in.HeadOwed()
 		for li, at := range in.Locations() {
 			if at == nn.CPU {
 				off = append(off, li)
@@ -322,7 +330,17 @@ func want(lm *LoadedModel, g *gpu.GPU) (uint64, []int) {
 	if nl := lm.m.Cfg.NLayer; nl > 0 {
 		n += uint64(perTok) * histPositions * uint64(len(off)) / uint64(nl)
 	}
-	return n + n/8, off
+	if owed {
+		n += lm.m.HeadReadBytes()
+	}
+	return n + n/8, off, owed
+}
+
+// headOn says lm's instance projects on a device.
+func headOn(lm *LoadedModel) bool {
+	var on bool
+	lm.inst.With(func(in *engine.Instance) { on = in.HeadOnDevice() })
+	return on
 }
 
 // promote gives card d's stable room to the models that list it, hottest
@@ -341,7 +359,7 @@ func (p *DefaultMemoryPolicy) promote(e *Engine, models []*LoadedModel, d Memory
 		if g == nil || !movable(lm) || p.slower[k] || p.trials[lm] != nil || p.pending[lm] != nil || g.Rooms()[i].Stated {
 			continue
 		}
-		if _, off := want(lm, g); len(off) == 0 {
+		if _, off, owed := want(lm, g); len(off) == 0 && !owed {
 			continue
 		}
 		room -= p.place(e, lm, g, i, d, room)
@@ -359,6 +377,7 @@ func (p *DefaultMemoryPolicy) place(e *Engine, lm *LoadedModel, g *gpu.GPU, i in
 				pg.off = append(pg.off, li)
 			}
 		}
+		pg.owed = in.HeadOwed()
 	})
 	grown := p.offer(e, lm, g, i, pg, room)
 	if !p.landed(e, lm, pg) {
@@ -386,8 +405,8 @@ func (p *DefaultMemoryPolicy) offer(e *Engine, lm *LoadedModel, g *gpu.GPU, i in
 	}
 	var spent uint64
 	for try := range offerTries {
-		need, off := want(lm, g)
-		if len(off) == 0 {
+		need, off, owed := want(lm, g)
+		if len(off) == 0 && !owed {
 			break
 		}
 		r := g.Rooms()[i]
@@ -421,6 +440,8 @@ type pendingGrow struct {
 	at    rateMark
 	start time.Time
 	off   []int
+	// owed says the projection was owed a device (want) when it was made.
+	owed bool
 }
 
 // landed accounts a promotion whose blocks are on the card: it is logged,
@@ -428,7 +449,11 @@ type pendingGrow struct {
 // (judge). It reports false when none landed yet.
 func (p *DefaultMemoryPolicy) landed(e *Engine, lm *LoadedModel, pg *pendingGrow) bool {
 	got := instBlocks(lm) - pg.was
-	if got <= 0 {
+	head := pg.owed && headOn(lm)
+	if head {
+		p.headed[growKey{lm, pg.card.Key}] = true
+	}
+	if got <= 0 && !head {
 		return false
 	}
 	e.settle(lm, nil)
@@ -478,7 +503,21 @@ func (e *Engine) placeOwed(lm *LoadedModel, limit int) {
 	lm.placeAll(lm.inst, func(in *engine.Instance, mirror bool) {
 		in.PlaceBlocks(0, limit)
 		in.Reclaim()
+		in.OfferHead()
 	})
+}
+
+// headHome gives back the projection a promotion placed on card key for lm
+// (landed), in every instance of the model: it is the card's last weight of
+// the model once its blocks leave, and the engine leaves a projection it did
+// not take home with a move of blocks where it is.
+func (p *DefaultMemoryPolicy) headHome(lm *LoadedModel, key string) {
+	k := growKey{lm, key}
+	if !p.headed[k] {
+		return
+	}
+	delete(p.headed, k)
+	lm.placeAll(lm.inst, func(in *engine.Instance, mirror bool) { in.HeadHome() })
 }
 
 // give lowers lm's budget on card i by n of what this policy grew there.
@@ -513,6 +552,7 @@ func (p *DefaultMemoryPolicy) relieve(e *Engine, models []*LoadedModel, d Memory
 		if g == nil || p.grown[k] == 0 {
 			continue
 		}
+		p.headHome(lm, d.Key)
 		r := g.Rooms()[i]
 		n := min(p.grown[k], need+sat(r.Limit, r.Used))
 		p.give(lm, g, i, n, d.Key)
@@ -614,6 +654,7 @@ func (p *DefaultMemoryPolicy) judge(e *Engine) {
 		start := time.Now()
 		back := slices.Clone(t.blocks)
 		slices.Reverse(back)
+		p.headHome(lm, t.card)
 		moved := e.moveHome(lm, g, i, back)
 		p.give(lm, g, i, t.grant, t.card)
 		p.slower[growKey{lm, t.card}] = true

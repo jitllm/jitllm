@@ -402,8 +402,9 @@ func followFreedCard(t *testing.T, spec string, watched bool) {
 		tries := 0
 		for want := uint64(eagerFreed); want >= 256<<20; {
 			if tries++; tries > 200 {
-				t.Fatalf("cycle %d: the other program could not take its memory back: %d MiB free, %s",
-					cycle, h.free()>>20, eagerBudget(lm))
+				_, cnt := e.Memory()
+				t.Fatalf("cycle %d: the other program could not take its memory back: %d MiB free, %s; %d of %d blocks on the card, the projection on it %v, %d demoted; watch %+v; moves %+v; the card: %s",
+					cycle, h.free()>>20, eagerBudget(lm), instBlocks(lm), nl, headOn(lm), up.Demotions.Load(), cnt, e.OrchMoves(), eagerLedgerOf(lm))
 			}
 			if h.take(256 << 20) {
 				want -= 256 << 20
