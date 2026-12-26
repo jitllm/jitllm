@@ -1340,7 +1340,7 @@ func (g *devTier) shrinkSpace(n uint64) bool {
 	// The recordings go first: what they hold is room the check counts.
 	g.dropGraph()
 	least := uint64(k+1) * uint64(sp.stride)
-	if !g.roomFaulted("shrinkplain") && !g.roomGiving(g.footprint(int(least)), sp.bytes()) {
+	if !g.roomFaulted("shrinkplain") && !g.roomGiving(g.footprint(int(least)), g.footprint(int(sp.bytes()))) {
 		g.SpacesKept++
 		return g.room(n)
 	}
