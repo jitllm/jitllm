@@ -828,10 +828,12 @@ func streamOpts(t *testing.T, store *tune.Store, m *model.Model, dev string, a s
 	t.Helper()
 	switch a {
 	case streamBudget:
-		// The narrowest width the tier reserves: its row grain. The step
-		// width is the reserve's floor, so it is narrowed with the prompt.
+		// The narrowest width the tier reserves: its row grain. No ragged
+		// step is stated: its width is the reserve's floor, and its per-row
+		// logits can be larger than the budgets searched here, which then
+		// reserve no width at all.
 		const rows = 32
-		width := gpu.WithConfig(func(c *gpu.Config) { c.PromptRows, c.StepRows = rows, rows })
+		width := gpu.WithConfig(func(c *gpu.Config) { c.PromptRows, c.StepRows = rows, 0 })
 		// try places the blocks under budget b, none for 0, streamed whole
 		// with no expert cache or as placement decides, and runs the prompt as
 		// the arm does: the stats once its history is in, how many blocks
