@@ -336,8 +336,8 @@ type devTier struct {
 	formAs int
 	// missTurn counts the steps WithMissAlternate has taken turns over.
 	missTurn int
-	// missSteps counts, by phase (0 a decode token, 1 a prompt chunk), the
-	// steps missUploads priced by the measured rates (missProbeFrom).
+	// missSteps counts, by phase, the steps missUploads priced by the
+	// measured rates (missProbeFrom).
 	missSteps [2]int
 }
 

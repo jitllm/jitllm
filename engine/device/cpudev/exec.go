@@ -202,6 +202,9 @@ func (e *Exec) keep(li int, p nn.BlockSpec, cb *Block, errs [2]error) {
 // rowsOf is the rows block p's form of several rows is composed for: the
 // chunk the execution carries, so a form is composed for the width it runs.
 func (e *Exec) rowsOf(p nn.BlockSpec) int {
+	if p.Rows > 0 {
+		return p.Rows
+	}
 	r := e.ChunkRows()
 	if p.Rec && p.Bidir {
 		// A recurrent block attending both ways reads its neighbours across
@@ -419,6 +422,22 @@ func (e *Exec) RunSplit(li int, st *Step, b *Bindings, want, picks []uint32) err
 	return err
 }
 
+// RunSplitRows runs block li's routed experts apart (PrepSplit) over in's
+// rows in its form of several rows: in.Cut what each row reads, in.X what
+// it writes. False where that form was not composed.
+func (e *Exec) RunSplitRows(li int, in *Rows, t Tensors, b *Bindings) (bool, error) {
+	if li < 0 || li >= len(e.splits) || e.splits[li] == nil || e.splits[li].Rows == nil {
+		return false, nil
+	}
+	cb := e.splits[li]
+	wt, why := b.Bind(cb.Rows, li, t)
+	if why != nn.DeclineServes {
+		return false, fmt.Errorf("cpudev: block %d's routed experts are not bound: %v", li, why)
+	}
+	in.Weights, in.Graph, in.CutReads = wt, cb.Graph, cb.CutReads
+	return true, e.rows.Rows(li, cb.Rows, in, false)
+}
+
 // ReleaseLayers lets the compositions of blocks [lo, hi) go. A whole
 // block's code stays when the block leaves the CPU (nn.CodeKeeper); what is
 // released here is a cut block's half, as its cut is cleared.
@@ -545,6 +564,15 @@ func (e *Exec) Block(li int) (*Block, nn.Decline) {
 
 // Composed is how many times each block was composed.
 func (e *Exec) Composed() []int { return e.composed }
+
+// Joined is how many phases the execution has run with several kernels
+// in one (Form.joinPhases).
+func (e *Exec) Joined() int64 {
+	if e.dev == nil {
+		return 0
+	}
+	return e.dev.joined
+}
 
 // Steps is what the device served the instance, part by part.
 func (e *Exec) Steps() *nn.Steps { return &e.steps }

@@ -16,10 +16,14 @@ import (
 type Device struct {
 	workers *cpu.Pool
 	args    []cpu.Args
-	// part is the workers the launch running sizes its calls for, and ends
-	// its phase's kernels' calls' running totals (group).
-	part int
-	ends []int
+	// part is the workers the launch running sizes its calls for, ends
+	// its phase's kernels' calls' running totals and lives each kernel's
+	// live units (group).
+	part  int
+	ends  []int
+	lives []int
+	// joined counts the phases run with several kernels (group).
+	joined int64
 	// t0 and maxStart are the profiled launch's start and its latest call's.
 	t0       time.Time
 	maxStart int64
@@ -103,21 +107,11 @@ func (d *Device) Call(b *Call, c *Code) {
 }
 
 func (d *Device) launch(b *Call, c *Code) {
-	n, live := c.n, 0
-	if c.live.Live > 0 {
-		live = c.live.LiveUnitsOf(b.N)
-		n = live * c.inner
-	}
-	if !c.tiles {
-		live = 0
-	}
 	d.part = d.workers.Workers()
 	if c.serial {
 		d.part = 1
 	}
-	if c.share.Share > 0 {
-		_, n = c.share.ShareRows(d.part)
-	}
+	n, live := c.count(b, d.part)
 	if n <= 1 || c.serial || d.part <= 1 {
 		a := &d.args[0]
 		for i := range max(n, 1) {
@@ -133,6 +127,24 @@ func (d *Device) launch(b *Call, c *Code) {
 	r := &d.run
 	r.d, r.b, r.c, r.live = d, b, c, live
 	d.workers.DoLabeled(c.label, n, 1, r.fn)
+}
+
+// count is the calls kernel c runs over call b's rows sized for part
+// workers, and the live units callAt orders a tiling kernel's by (0 for
+// in order).
+func (c *Code) count(b *Call, part int) (n, live int) {
+	n = c.n
+	if c.live.Live > 0 {
+		live = c.live.LiveUnitsOf(b.N)
+		n = live * c.inner
+	}
+	if !c.tiles {
+		live = 0
+	}
+	if c.share.Share > 0 {
+		_, n = c.share.ShareRows(part)
+	}
+	return n, live
 }
 
 // call enters the kernel for one call with words a: as a system call
@@ -275,19 +287,19 @@ func (d *Device) Calls(b *Call, cs []Code) {
 }
 
 // group runs the kernels g as one phase over the pool: their calls one
-// space, in order of the kernels.
+// space, in order of the kernels, each kernel's those of call b's rows.
 func (d *Device) group(b *Call, g []Code) {
 	d.part = d.workers.Workers()
-	d.ends = d.ends[:0]
+	d.ends, d.lives = d.ends[:0], d.lives[:0]
+	d.joined++
 	n := 0
 	for j := range g {
-		if g[j].share.Share > 0 {
-			_, k := g[j].share.ShareRows(d.part)
-			n += k
-		} else {
-			n += max(g[j].n, 1)
+		k, live := g[j].count(b, d.part)
+		if g[j].share.Share == 0 {
+			k = max(k, 1)
 		}
-		d.ends = append(d.ends, n)
+		n += k
+		d.ends, d.lives = append(d.ends, n), append(d.lives, live)
 	}
 	if d.workers.Workers() <= 1 {
 		d.groupRun(&d.args[0], b, g, 0, n)
@@ -346,7 +358,7 @@ func (d *Device) groupRun(a *cpu.Args, b *Call, g []Code, lo, hi int) {
 		if k > 0 {
 			at -= ends[k-1]
 		}
-		d.words(a, b, &g[k], at)
+		d.words(a, b, &g[k], g[k].callAt(at, d.lives[k]))
 		if d.Prof {
 			d.profCall(&g[k], a)
 			continue

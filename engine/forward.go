@@ -510,11 +510,12 @@ type Instance struct {
 	splits    []splitBlock
 	split     nn.SplitOut
 	splitRest splitRest
-	// splitRow is the row a missed pick's form reads, made over from a
-	// split's row for each pick.
+	// splitRow is the rows a split's missed picks' form reads, one a pick,
+	// made over from a split's row.
 	splitRow []float32
-	// missedRuns counts the missed picks the host ran one at a time.
-	missedRuns int
+	// missedRuns counts the missed picks the host ran, missedCalls the
+	// calls of several rows that ran them.
+	missedRuns, missedCalls int
 	// crossGap is the longest wait in this token between two calls a card
 	// made to the CPU device (a cut block's second half, a split step's
 	// misses), crossEnd when the last one returned: the card's work, which
