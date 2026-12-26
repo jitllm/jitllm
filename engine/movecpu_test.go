@@ -110,7 +110,7 @@ func blocksMoveToTheCPUAndBack(t *testing.T, path string, composed bool) {
 		return mv
 	}
 	half := n / 2
-	run := func(ids []int32, devices, moves bool) [][]float32 {
+	run := func(ids []int32, devices, moves, stepwise bool) [][]float32 {
 		st := testInstance(t, m, len(prompt)+ntok+1, instOpts...)
 		defer st.Close()
 		if composed && devices == moves {
@@ -124,8 +124,15 @@ func blocksMoveToTheCPUAndBack(t *testing.T, path string, composed bool) {
 		} else {
 			where(st, 0, n, nn.CPU)
 		}
-		logits, err := st.Prefill(prompt)
-		if err != nil {
+		var logits []float32
+		var err error
+		if stepwise {
+			for _, id := range prompt {
+				if logits, err = st.Forward(id); err != nil {
+					t.Fatal(err)
+				}
+			}
+		} else if logits, err = st.Prefill(prompt); err != nil {
 			t.Fatal(err)
 		}
 		var lg [][]float32
@@ -167,12 +174,15 @@ func blocksMoveToTheCPUAndBack(t *testing.T, path string, composed bool) {
 		}
 		return lg
 	}
-	ctl := run(nil, false, false)
+	ctl := run(nil, false, false, false)
 	var ids []int32
 	for _, l := range ctl {
 		ids = append(ids, Greedy(l))
 	}
-	moved, still := run(ids, true, true), run(ids, true, false)
+	moved, still := run(ids, true, true, false), run(ids, true, false, false)
+	// The CPU's own spread at a token: the control again, its prompt a
+	// token at a time, the same arithmetic in another order.
+	self := run(ids, false, false, true)
 	// The card parts from the CPU in the reduction-order band, which an
 	// absolute logit difference cannot state: it grows with the logits'
 	// scale (mamba-130m's reach 43, and a coherent prefill reads 3.18 apart).
@@ -187,8 +197,12 @@ func blocksMoveToTheCPUAndBack(t *testing.T, path string, composed bool) {
 	// arithmetic too and can cross a near-tie at a token
 	// (synth-qwen35moe-hybrid-mtp-q8_0 reads 0.117 at one); the unmoved card
 	// crosses it at the same token, so a mixture is held the same way.
+	// Such a token is one where the CPU parts from itself too: mamba-130m's
+	// sixth reads 0.339 between the control and the control fed its prompt a
+	// token at a time, so a token is also held to twice that spread. Where
+	// the CPU agrees with itself the band is the card's.
 	const moveBand = 5e-2
-	var worstAll, nmseAll, stillAll float64
+	var worstAll, nmseAll, stillAll, selfAll float64
 	var es []float64
 	for i := range ctl {
 		var worst float64
@@ -197,18 +211,22 @@ func blocksMoveToTheCPUAndBack(t *testing.T, path string, composed bool) {
 		}
 		e, _ := nmseOf(moved[i], ctl[i])
 		s, _ := nmseOf(still[i], ctl[i])
-		band := max(moveBand, 2*s)
+		c, _ := nmseOf(self[i], ctl[i])
+		if math.IsNaN(c) || math.IsNaN(s) {
+			t.Fatalf("token %d: a non-finite logit on the CPU's own spread or the unmoved card", i)
+		}
+		band := max(moveBand, 2*s, 2*c)
 		es = append(es, e)
 		switch {
 		case math.IsNaN(worst) || math.IsNaN(e):
 			t.Fatalf("token %d: a non-finite logit", i)
 		case !(e < band):
-			t.Fatalf("token %d: %.3e NMSE from the CPU control (worst logit %.4g), outside the band %.3g (the unmoved card %.3e)", i, e, worst, band, s)
+			t.Fatalf("token %d: %.3e NMSE from the CPU control (worst logit %.4g), outside the band %.3g (the unmoved card %.3e, the CPU's own spread %.3e)", i, e, worst, band, s, c)
 		}
-		worstAll, nmseAll, stillAll = max(worstAll, worst), max(nmseAll, e), max(stillAll, s)
+		worstAll, nmseAll, stillAll, selfAll = max(worstAll, worst), max(nmseAll, e), max(stillAll, s), max(selfAll, c)
 	}
-	t.Logf("%d tokens, %d blocks moved %s -> cpu -> %s -> half cpu -> %s; worst %.3e NMSE (logit %.4g), median %.3e, from the CPU control; unmoved %.3e",
-		ntok, n, a, b, a, nmseAll, worstAll, median(es), stillAll)
+	t.Logf("%d tokens, %d blocks moved %s -> cpu -> %s -> half cpu -> %s; worst %.3e NMSE (logit %.4g), median %.3e, from the CPU control; unmoved %.3e; the CPU's own spread %.3e",
+		ntok, n, a, b, a, nmseAll, worstAll, median(es), stillAll, selfAll)
 }
 
 // TestTheProjectionComesBackFromTheCPU: a projection on a card stays there
