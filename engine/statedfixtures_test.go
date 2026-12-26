@@ -25,8 +25,14 @@ const sideInputsSuffix = "@sideinputs"
 // conversion states them, so the restated model runs what a converted one
 // does.
 func statedSuffixes() map[string]func(*jlm.Source) {
-	return map[string]func(*jlm.Source){sideInputsSuffix: withSideInputs, loopSuffix: loopedTwice}
+	return map[string]func(*jlm.Source){sideInputsSuffix: withSideInputs, perLayerSuffix: withPerLayerInputs, loopSuffix: loopedTwice}
 }
+
+// perLayerSuffix names a fixture restated with withSideInputs's per-layer
+// inputs and not its embedding norm (withPerLayerInputs): on a fixture whose
+// blocks never read them, a model that must answer as the fixture does
+// (TestSideInputsCarryTapsAndPerLayerRows).
+const perLayerSuffix = "@perlayer"
 
 // loopSuffix names a fixture whose layers run twice over (loopedTwice):
 // blocks n..2n-1 a second pass of blocks 0..n-1 reading the first pass's
@@ -74,7 +80,14 @@ const sideInputsDim = 16
 // Gemma 3n's -- and a norm over the token embeddings, every value drawn at
 // random from a fixed seed: rows of the token table near 0, the norms' gains
 // near 1.
-func withSideInputs(s *jlm.Source) {
+func withSideInputs(s *jlm.Source) { restateSideInputs(s, true) }
+
+// withPerLayerInputs is withSideInputs's per-layer inputs alone, drawn as it
+// draws them.
+func withPerLayerInputs(s *jlm.Source) { restateSideInputs(s, false) }
+
+// restateSideInputs is withSideInputs, the embedding norm only with norm.
+func restateSideInputs(s *jlm.Source, norm bool) {
 	c := s.Config
 	vocab := uint64(0)
 	for _, t := range s.Tensors {
@@ -103,7 +116,9 @@ func withSideInputs(s *jlm.Source) {
 	add(jlm.RolePLETokEmbd, "per_layer_token_embd.weight", []uint64{width, vocab}, small)
 	add(jlm.RolePLEModelProj, "per_layer_model_proj.weight", []uint64{uint64(c.NEmbd), width}, small)
 	add(jlm.RolePLEProjNorm, "per_layer_proj_norm.weight", []uint64{sideInputsDim}, gain)
-	add(jlm.RoleTokenEmbdNorm, "token_embd_norm.weight", []uint64{uint64(c.NEmbd)}, gain)
+	if norm {
+		add(jlm.RoleTokenEmbdNorm, "token_embd_norm.weight", []uint64{uint64(c.NEmbd)}, gain)
+	}
 }
 
 // restatedSize is the bytes of the fixture a restated name reads, false
