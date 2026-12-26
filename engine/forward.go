@@ -3137,7 +3137,7 @@ func (s *Instance) devRuns() [][2]int {
 // "how much of this model is on the card" means.
 func (s *Instance) devCount() int {
 	n := 0
-	for _, r := range s.blockRoutes {
+	for _, r := range s.blockRoutes[s.lo:min(s.hi, len(s.blockRoutes))] {
 		if r == routeView {
 			n++
 		}
@@ -3754,8 +3754,9 @@ func (s *Instance) Devices() []nn.BlockPlacer {
 	return ds
 }
 
-// GPULayers is how many blocks a device took, which is the set and not the
-// prefix: on a hybrid the two differ and the count is what a caller means.
+// GPULayers is how many of the call's blocks a device took, which is the
+// set and not the prefix: on a hybrid the two differ and the count is what
+// a caller means. Outside a call they are the model's text blocks.
 func (s *Instance) GPULayers() int { return s.devCount() }
 
 // noteDecline records why one block did not go to a device.

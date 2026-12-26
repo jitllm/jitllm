@@ -81,6 +81,10 @@ func TestEveryRunsBlocksMoveWithTheInstance(t *testing.T) {
 						}
 						got := map[string]int{"tower": placedBlocks(s, runOf(s, jlm.ReadsPixels)), "audio": placedBlocks(s, runOf(s, jlm.ReadsSamples))}
 						got["motion"] = -1
+						if n := s.GPULayers(); n != m.Cfg.NLayer {
+							s.Close()
+							t.Fatalf("the instance counts %d blocks on %s, want its own %d: a run's blocks are counted in its call", n, dev, m.Cfg.NLayer)
+						}
 						if r := runOf(s, jlm.ReadsRows); r != nil && r.steps != nil {
 							got["motion"] = placedBlocks(s, r.steps.tr)
 						}
