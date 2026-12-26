@@ -89,6 +89,9 @@ func (p Workers) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 		q.Axis++
 		m.Positions = &q
 	}
+	if m.Rows != 0 {
+		m.Rows = m.callRows(a, share, base, chunk)
+	}
 	calls := parts
 	if share > 0 {
 		calls = share / m.ShareUnit
@@ -102,12 +105,18 @@ func (p Workers) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 
 // free reports whether k is a map or reduction reading no weight whose
 // work gives each of d's workers at least Least: one whose calls no pass
-// has set and whose rows, positions and picks are its whole space's.
+// has set and whose picks are its whole space's, its positions, where it
+// has them, its own loop's alone, each element storing apart from every
+// other where it has them or live rows (Kernel.Rows). A loop of positions
+// counts at its trip, the most it runs.
 func (p Workers) free(k *Kernel, d Device) bool {
 	if p.Least <= 0 || d.Slots <= 1 || k.Kind != PrimMap && k.Kind != PrimReduce || k.Calls > 0 || k.readsWeight() {
 		return false
 	}
-	if k.Positions != nil || k.Pick != nil || k.Quarter != nil || k.Rows > 0 || k.Spans > 0 || k.Capacity > 0 || k.RowsHeld || k.Share > 0 {
+	if k.Positions != nil && k.Positions.Axis >= 0 || k.Pick != nil || k.Quarter != nil || k.Spans > 0 || k.Capacity > 0 || k.RowsHeld || k.Share > 0 {
+		return false
+	}
+	if (k.Positions != nil || k.Rows != 0) && !k.storesApart() {
 		return false
 	}
 	work := k.Elements()
@@ -226,4 +235,36 @@ func (k *Kernel) readsWeight() bool {
 		}
 	}
 	return false
+}
+
+// callRows is the live rows of a kernel's leading axis that a call of it
+// holds, once Workers cut axis a into calls of chunk coordinates whose
+// first is base: the live rows past base, at most chunk, where the cut is
+// of the leading axis into equal calls; 0, every row live, where it is not.
+func (k *Kernel) callRows(a, share, base, chunk int) int {
+	if a != 0 || share > 0 {
+		return 0
+	}
+	U := ir.U32
+	live := k.Rows - 1
+	return k.bin(OpMin, U, k.bin(OpSub, U, k.bin(OpMax, U, live, base), base), k.u32(chunk)) + 1
+}
+
+// storesApart reports whether no two elements of k store at one place:
+// each store at its element's own place, or at a flat index no two
+// elements share.
+func (k *Kernel) storesApart() bool {
+	for _, s := range k.Stores {
+		switch {
+		case s.Barrier || s.Run:
+			return false
+		case s.Ax == nil && s.At < 0:
+			if !k.injective(s.Ix) {
+				return false
+			}
+		case !k.storesOwn(s):
+			return false
+		}
+	}
+	return true
 }

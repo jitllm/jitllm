@@ -25,7 +25,8 @@ type Pair struct {
 // Fuse inlines a consumer into its producer where their pair is allowed, the
 // consumer reads the producer's value at its own element and is that value's
 // one reader, and nothing between them touches what either does. A fused
-// kernel CallRows would refuse is not made.
+// kernel CallRows would refuse is not made, nor one into a producer held to
+// its live rows (Kernel.Rows), which would hold the consumer to them too.
 type Fuse struct {
 	Pairs []Pair
 }
@@ -39,7 +40,7 @@ func (f Fuse) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 		for pi := ci - 1; pi >= 0; pi-- {
 			p := out[pi]
 			var m *Kernel
-			if p.Unfused || c.Unfused || p.Folds || p.Sweep != c.Sweep || acrossPages(p, c) {
+			if p.Unfused || c.Unfused || p.Folds || p.Rows != 0 || p.Sweep != c.Sweep || acrossPages(p, c) {
 				if conflicts(p, c) {
 					break
 				}
