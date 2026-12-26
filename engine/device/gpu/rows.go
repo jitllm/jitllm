@@ -130,7 +130,7 @@ func (g *devTier) layersRows(lo, hi int, rs *ragStep, x []float32, cs nn.RopeTab
 	}
 	bs, ok, why := g.rowsScratch(sid, lo, hi, n, rs, head, linear)
 	if why != "" {
-		return fail("%s", why)
+		return fail("blocks [%d,%d): %s", lo, hi, why)
 	}
 	defer func() {
 		g.mu.Lock()
