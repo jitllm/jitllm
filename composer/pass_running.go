@@ -27,20 +27,20 @@ type Running struct{}
 
 func (Running) Name() string { return "running" }
 
-func (p Running) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		if k.Running == nil {
-			return nil, false, nil
-		}
-		if !k.Work || len(k.Space) != 3 || k.Heads == nil || k.Space[1] <= 0 || k.Heads.Query%k.Space[1] != 0 {
-			return nil, false, fmt.Errorf("jit: %s runs its partitions in order and is not a workgroup a row, head group and partition", k.Name)
-		}
-		m, err := p.form(k)
-		if err != nil {
-			return nil, false, err
-		}
-		return []*Kernel{m}, true, nil
-	})
+func (p Running) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p Running) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	if k.Running == nil {
+		return nil, false, nil
+	}
+	if !k.Work || len(k.Space) != 3 || k.Heads == nil || k.Space[1] <= 0 || k.Heads.Query%k.Space[1] != 0 {
+		return nil, false, fmt.Errorf("jit: %s runs its partitions in order and is not a workgroup a row, head group and partition", k.Name)
+	}
+	m, err := p.form(k)
+	if err != nil {
+		return nil, false, err
+	}
+	return []*Kernel{m}, true, nil
 }
 
 func (p Running) form(k *Kernel) (*Kernel, error) {
