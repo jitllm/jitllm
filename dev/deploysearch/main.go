@@ -211,16 +211,18 @@ func main() {
 done:
 	rs := Compare(samples, control)
 	report(os.Stdout, rs, control, *rounds)
-	b, _ := json.MarshalIndent(struct {
-		Mix     string
-		Control string
-		Configs []Config
-		Samples []Sample
-		Ratios  []Ratios
-	}{*mix, control, cfgs, samples, rs}, "", " ")
+	b, _ := json.MarshalIndent(mainRow{*mix, control, cfgs, samples, rs}, "", " ")
 	if err := os.WriteFile(filepath.Join(*outDir, "results.json"), b, 0o644); err != nil {
 		fail(err)
 	}
+}
+
+type mainRow struct {
+	Mix     string
+	Control string
+	Configs []Config
+	Samples []Sample
+	Ratios  []Ratios
 }
 
 func sanitize(s string) string {
