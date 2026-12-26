@@ -419,32 +419,6 @@ func (e *Exec) RunSplit(li int, st *Step, b *Bindings, want, picks []uint32) err
 	return err
 }
 
-// SplitRows is the rows a call of block li's routed experts composed apart
-// runs at once (PrepSplit's form of several rows), 0 where it has none.
-func (e *Exec) SplitRows(li int) int {
-	if li < 0 || li >= len(e.splits) || e.splits[li] == nil || e.splits[li].Rows == nil {
-		return 0
-	}
-	return e.splits[li].Rows.Rows
-}
-
-// RunSplitRows runs block li's routed experts apart over in's rows through
-// their form of several rows: in.Cut the rows graph.SplitMissed reads, in.X
-// what each writes, each row its own pick. The selection is the rows' own,
-// so each expert the rows pick is made resident once.
-func (e *Exec) RunSplitRows(li int, in *Rows, b *Bindings, t Tensors) error {
-	if e.SplitRows(li) == 0 {
-		return fmt.Errorf("cpudev: block %d's routed experts have no form of several rows apart", li)
-	}
-	cb := e.splits[li]
-	wt, why := b.Bind(cb.Rows, li, t)
-	if why != nn.DeclineServes {
-		return fmt.Errorf("cpudev: block %d's routed experts' rows are not bound: %v", li, why)
-	}
-	in.Weights, in.CutW, in.Graph, in.CutReads = wt, cb.Cut, cb.Graph, cb.CutReads
-	return e.rows.Rows(li, cb.Rows, in, false)
-}
-
 // ReleaseLayers lets the compositions of blocks [lo, hi) go. A whole
 // block's code stays when the block leaves the CPU (nn.CodeKeeper); what is
 // released here is a cut block's half, as its cut is cleared.

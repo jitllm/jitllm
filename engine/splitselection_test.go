@@ -2,7 +2,6 @@ package engine
 
 import (
 	"fmt"
-	"math"
 	"os"
 	"testing"
 
@@ -11,7 +10,6 @@ import (
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/sched"
 )
 
@@ -152,12 +150,6 @@ func splitRunsWhereItsPagesAre(t *testing.T, path, spec string, missed bool) {
 		}
 		t.Fatalf("%d missed picks ran one at a time of the %d left to the host, with missed picks %v", ran, misses, missed)
 	}
-	if missed {
-		if calls := s.missedCalls; calls >= s.missedRuns {
-			t.Fatalf("%d missed picks ran in %d calls: no step ran its picks as the rows of one call", s.missedRuns, calls)
-		}
-		missedRowsMatchOneByOne(t, s)
-	}
 	// Warm: the host reads an expert page the first time a split leaves
 	// it there, a read a later token of the same selections does not make.
 	for range 8 {
@@ -283,80 +275,5 @@ func splitAtAnyBudget(t *testing.T, path, spec string, missed bool) {
 				}
 			}
 		}
-	}
-}
-
-// missedRowsMatchOneByOne: a split step's missed picks run as the rows of
-// one call (runMissedRows) write what they write run one call a pick, at
-// every count of rows and of picks left to the host, from one pick of one
-// row to every pick of three: each pick's output at its place in its row's
-// sum, the hits' places and the floats past the sum untouched.
-//
-// VIOLATION SIGNATURE. A pick's output written at the place of the pick
-// before it in runMissedRows, or the rows' picks not put back in expert
-// order: "row r pick j float i".
-func missedRowsMatchOneByOne(t *testing.T, s *Instance) {
-	li := -1
-	for i, b := range s.splits {
-		if b.missed {
-			li = i
-			break
-		}
-	}
-	if li < 0 {
-		t.Fatal("no block runs its missed picks apart")
-	}
-	b, ne := s.splits[li], s.m.Cfg.NExpert
-	h := &s.splitRest
-	const guard = 16
-	run := func(out *nn.SplitOut, one bool) []float32 {
-		for i := range out.Sum {
-			out.Sum[i] = float32(math.NaN())
-		}
-		for i := range out.Rows * b.sum {
-			out.Sum[i] = 7
-		}
-		s.missedOneByOne = one
-		defer func() { s.missedOneByOne = false }()
-		agreed, err := h.SplitRest(li, out)
-		if err != nil || !agreed {
-			t.Fatalf("block %d: the split's misses ran %v: %v", li, agreed, err)
-		}
-		return append([]float32(nil), out.Sum...)
-	}
-	calls := s.missedCalls
-	for rows := 1; rows <= 3; rows++ {
-		for live := 1; live <= b.k; live++ {
-			out := &nn.SplitOut{Rows: rows, Sel: make([]uint32, rows*b.k), Picks: make([]uint32, rows*b.k),
-				Row: make([]float32, rows*b.in), Sum: make([]float32, rows*b.sum+guard), Ran: make([]bool, rows)}
-			for r := range rows {
-				out.Ran[r] = true
-				for i := range b.w {
-					out.Row[r*b.in+i] = float32(math.Sin(float64(1+r*b.w+i+live))) * 0.5
-				}
-				for j := range b.k {
-					out.Sel[r*b.k+j] = uint32((r*3 + j*5 + live) % ne)
-					if (j+r)%b.k < live {
-						out.Row[r*b.in+b.w+j] = 1
-					}
-				}
-			}
-			want, got := run(out, true), run(out, false)
-			for i := range want {
-				if i >= rows*b.sum {
-					if !math.IsNaN(float64(got[i])) {
-						t.Fatalf("%d rows, %d picks each: the float %d past the sum was written", rows, live, i-rows*b.sum)
-					}
-					continue
-				}
-				if d := math.Abs(float64(got[i] - want[i])); !(d <= 1e-4*(1+math.Abs(float64(want[i])))) {
-					r, j := i/b.sum, i%b.sum/b.unit
-					t.Fatalf("%d rows, %d picks each: row %d pick %d float %d: %v, %v run one call a pick", rows, live, r, j, i%b.unit, got[i], want[i])
-				}
-			}
-		}
-	}
-	if s.missedCalls-calls < 2*3*b.k {
-		t.Fatalf("%d calls over %d comparisons: an arm did not run", s.missedCalls-calls, 3*b.k)
 	}
 }

@@ -513,17 +513,8 @@ type Instance struct {
 	// splitRow is the row a missed pick's form reads, made over from a
 	// split's row for each pick.
 	splitRow []float32
-	// missedRuns counts the missed picks the host ran, missedCalls the
-	// calls it ran them in.
-	missedRuns, missedCalls int
-	// missedPairs, missedIn and missedOut are a split step's missed picks
-	// run as rows of one call (runMissedRows): each pick's row and place,
-	// the rows they read and what they write.
-	missedPairs         []missedPair
-	missedIn, missedOut []float32
-	// missedOneByOne runs a split step's missed picks one call a pick, as
-	// a device with no form of several rows apart runs them: a gate's arm.
-	missedOneByOne bool
+	// missedRuns counts the missed picks the host ran one at a time.
+	missedRuns int
 	// crossGap is the longest wait in this token between two calls a card
 	// made to the CPU device (a cut block's second half, a split step's
 	// misses), crossEnd when the last one returned: the card's work, which
