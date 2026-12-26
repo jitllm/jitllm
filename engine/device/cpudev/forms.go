@@ -46,6 +46,18 @@ func (c *Forms) Asks() int64 { return c.asks.Load() }
 // was not formed yet, finding what was.
 func (c *Forms) Took() time.Duration { return time.Duration(c.took.Load()) }
 
+// Forming is the part of Took the composer spent forming requests afresh
+// (composer.Registry.Forming).
+func (c *Forms) Forming() time.Duration {
+	c.mu.Lock()
+	reg := c.reg
+	c.mu.Unlock()
+	if reg == nil {
+		return 0
+	}
+	return reg.Forming()
+}
+
 // PassTimes is where Took went: each composer pass's time over every form
 // asked of c, and the lowerings' (composer.Registry.PassTimes).
 func (c *Forms) PassTimes() map[string]time.Duration {

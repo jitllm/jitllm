@@ -224,6 +224,7 @@ func walkKernelRun(run []KernelPass, ks []*Kernel, d Device, c *formCache) (out 
 		return ks, 0, nil
 	}
 	rs := make([]walked, len(ks))
+	t0 := time.Now()
 	walk := func(i int) { rs[i] = walkKernel(run, ks[i], d) }
 	if len(ks) < 2 || ks[0].serial {
 		for i := range ks {
@@ -248,16 +249,25 @@ func walkKernelRun(run []KernelPass, ks []*Kernel, d Device, c *formCache) (out 
 			ks[0].fanned.Add(1)
 		}
 	}
+	wall := time.Since(t0)
 	at = len(run)
 	took := make([]time.Duration, len(run))
+	var walking time.Duration
 	for _, r := range rs {
 		at = min(at, r.at)
 		for j, t := range r.took {
 			took[j] += t
+			walking += t
 		}
 	}
+	// The walks run side by side, so their times sum past the run's: each
+	// pass is charged its share of the run's time, as a pass over every
+	// kernel at once is charged its own (pass times are the form's time,
+	// where it went).
 	for j, t := range took {
-		c.clock(run[j].Name(), t)
+		if walking > 0 {
+			c.clock(run[j].Name(), time.Duration(float64(wall)*float64(t)/float64(walking)))
+		}
 	}
 	if at < len(run) {
 		var first error
