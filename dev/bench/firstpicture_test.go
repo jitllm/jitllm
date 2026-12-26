@@ -88,6 +88,9 @@ func TestFirstPictureRow(t *testing.T) {
 	stop := warmAccount(t, g)
 	warm := prefill(1)
 	stop()
+	if os.Getenv("JITLLM_ROW_ACCOUNT") == "1" {
+		warmSplit(t, r, g)
+	}
 	fmt.Printf("ROW make %.1f first %.1f warm %.1f positions %d blocks %v of %d\n",
 		mk, first, warm, r.picturePositions(0), g.Placed(), len(m.Layers))
 }
@@ -148,4 +151,56 @@ func warmAccount(t *testing.T, g *gpu.GPU) func() {
 			fmt.Printf("ACCT kernel %-40s %9.1f us %5d\n", k, us[k], n[k])
 		}
 	}
+}
+
+// warmSplit times a warm picture prompt's three parts apart: the picture's
+// decode into words (Go), its encode into rows (Instance.Encode: the
+// stages, entry, blocks and head, each on the device holding it), and the
+// prompt's prefill over the encoded rows, with the card's work in each.
+func warmSplit(t *testing.T, r *twoSessionRig, g *gpu.GPU) {
+	spans := r.pictureSpans(2)
+	at := -1
+	for i, sp := range spans {
+		if sp.Input != nil {
+			at = i
+		}
+	}
+	if at < 0 {
+		t.Fatal("the prompt carries no picture")
+	}
+	in := spans[at].Input
+	var sc model.InputScratch
+	for range 2 {
+		if err := in.Src.Decode(&sc); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t0 := time.Now()
+	if err := in.Src.Decode(&sc); err != nil {
+		t.Fatal(err)
+	}
+	fmt.Printf("ACCT split decode %.1f ms\n", ms(time.Since(t0)))
+	dst := make([]float32, in.Rows*r.m.Cfg.NEmbd)
+	s := r.session()
+	defer s.Close()
+	run := func(name string, f func(*engine.Instance) error) {
+		s0 := g.Stats()
+		t0 := time.Now()
+		if err := s.Run(context.Background(), engine.PhasePrefill, f); err != nil {
+			t.Fatal(err)
+		}
+		el := time.Since(t0)
+		s1 := g.Stats()
+		fmt.Printf("ACCT split %s %.1f ms: card layers %.1f ms, %d submission(s), stage %.1f submit %.1f read %.1f ms\n", name, ms(el),
+			ms(s1.TLayer-s0.TLayer), s1.Submits-s0.Submits, ms(s1.TSubStage-s0.TSubStage), ms(s1.TSubLaunch-s0.TSubLaunch), ms(s1.TSubRead-s0.TSubRead))
+	}
+	for k := range 2 {
+		run(fmt.Sprintf("encode%d", k), func(i *engine.Instance) error { return i.Encode(*in, dst, nil) })
+	}
+	given := append([]model.Span(nil), spans...)
+	given[at].Embd, given[at].Input = dst, nil
+	run("prompt-over-rows", func(i *engine.Instance) error {
+		_, err := i.PrefillMixed(given...)
+		return err
+	})
 }
