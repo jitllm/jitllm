@@ -59,12 +59,8 @@ type memoWalk struct {
 	added [][]string
 	at    int
 	errs  []error
-	// own is a refusal of stand-ins, held as the walker's own walk: a
-	// kernel that enters as they did standing for other names or values
-	// walks itself, for its refusal to name it. by is what the walker's
-	// stand-ins stood for.
-	own bool
-	by  *standIns
+	// by is what the walker's stand-ins stood for.
+	by *standIns
 }
 
 func newWalkMemo() (*walkMemo, error) {
@@ -105,14 +101,14 @@ func (m *walkMemo) claim(w []uint64) (e *memoWalk, mine bool) {
 }
 
 // keep holds r in e, the walk of a kernel that held passes on its record as
-// it entered the run, for every later kernel that enters the run as it did;
-// own where r is a refusal of stand-ins walked again as the kernel itself
-// (memoWalk.own). b is scratch for the bytes, returned for the next. The
+// it entered the run, for every later kernel that enters the run as it did,
+// a refusal as any other walk. b is scratch for the bytes, returned for the
+// next. The
 // count is taken before the walk: a pass that rewrites its kernel in place
 // (Threads) records itself on the kernel that entered.
-func (m *walkMemo) keep(e *memoWalk, held int, r walked, s *standIns, own bool, b []byte) []byte {
+func (m *walkMemo) keep(e *memoWalk, held int, r walked, s *standIns, b []byte) []byte {
 	defer close(e.done)
-	e.by, e.own = s, own
+	e.by = s
 	e.at, e.errs = r.at, r.errs
 	for _, o := range r.out {
 		b = m.bytes.write(b[:0], unsafe.Pointer(o), &m.strs)
@@ -123,14 +119,10 @@ func (m *walkMemo) keep(e *memoWalk, held int, r walked, s *standIns, own bool, 
 }
 
 // replay is the walk e holds, of a kernel k is a copy of up to its names
-// and values, s: each kernel it became, read back from its bytes, recorded
-// as k's history and the run's passes; own where k is to walk itself
-// (memoWalk.own).
-func (m *walkMemo) replay(e *memoWalk, k *Kernel, s *standIns, n int) (walked, bool) {
+// and values: each kernel it became, read back from its bytes, recorded as
+// k's history and the run's passes.
+func (m *walkMemo) replay(e *memoWalk, k *Kernel, n int) walked {
 	<-e.done
-	if e.own && !s.same(e.by) {
-		return walked{}, true
-	}
 	r := walked{at: e.at, errs: e.errs, took: make([]time.Duration, n)}
 	for i, o := range e.out {
 		c := new(Kernel)
@@ -139,7 +131,7 @@ func (m *walkMemo) replay(e *memoWalk, k *Kernel, s *standIns, n int) (walked, b
 		c.serial, c.fanned = k.serial, k.fanned
 		r.out = append(r.out, c)
 	}
-	return r, false
+	return r
 }
 
 // standIns is what a kernel's stand-in stood for: its graph values and its
@@ -246,10 +238,17 @@ func standInName(i int) string {
 
 // restore puts back in each kernel r made of a stand-in what s stood for:
 // the values, and every token in a name, whole or within one a pass made
-// from it. Nothing where s is nil.
+// from it, and in the message of each refusal. Nothing where s is nil.
 func (s *standIns) restore(r walked) walked {
 	if s == nil {
 		return r
+	}
+	if len(r.errs) > 0 {
+		errs := make([]error, len(r.errs))
+		for i, err := range r.errs {
+			errs[i] = s.renamed(err)
+		}
+		r.errs = errs
 	}
 	for _, k := range r.out {
 		k.Name = s.name(k.Name)
@@ -262,6 +261,33 @@ func (s *standIns) restore(r walked) walked {
 	}
 	return r
 }
+
+// renamed is err naming what s stood for: a refusal of register pressure
+// keeps its kernels, which name parts and roles, not names, and its
+// message is given back.
+func (s *standIns) renamed(err error) error {
+	if pe, ok := err.(*PressureError); ok {
+		c := *pe
+		c.Err = s.renamed(pe.Err)
+		return &c
+	}
+	msg := err.Error()
+	if strings.IndexByte(msg, 0) < 0 {
+		return err
+	}
+	return &standInError{msg: s.name(msg), err: err}
+}
+
+// standInError is an error of a stand-in's walk, its message naming what
+// the stand-ins stood for; it unwraps to the error itself.
+type standInError struct {
+	msg string
+	err error
+}
+
+func (e *standInError) Error() string { return e.msg }
+
+func (e *standInError) Unwrap() error { return e.err }
 
 func (s *standIns) name(x string) string {
 	i := strings.IndexByte(x, 0)
