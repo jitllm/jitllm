@@ -1204,7 +1204,8 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 					100*float64(ds.StreamCacheHits)/max(float64(ds.StreamCacheHits+ds.StreamCacheMisses), 1), ds.StreamCacheShort)
 			}
 			if ds.Admitted+ds.AdmitRefused > 0 {
-				fmt.Fprintf(os.Stderr, "expert admission: %d page(s) admitted by heat, %d miss(es) left to the host\n", ds.Admitted, ds.AdmitRefused)
+				fmt.Fprintf(os.Stderr, "expert admission: %d page(s) admitted by heat, %d miss(es) left to the host; one-row steps uploaded %.1f MiB\n",
+					ds.Admitted, ds.AdmitRefused, ds.MissUpBytes[0]/(1<<20))
 			}
 			if ds.BlockPieces > 0 {
 				fmt.Fprintf(os.Stderr, "wide chunks: %d piece(s) of prompt chunks wider than a submission ran a block at a time\n", ds.BlockPieces)
