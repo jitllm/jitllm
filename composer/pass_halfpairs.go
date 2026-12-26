@@ -28,20 +28,20 @@ type HalfPairs struct {
 
 func (HalfPairs) Name() string { return "halfpairs" }
 
-func (p HalfPairs) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
+func (p HalfPairs) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p HalfPairs) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 	if !d.HalfPairs {
-		return ks, nil
+		return nil, false, nil
 	}
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		if !slices.Contains(p.Kinds, k.Kind) {
-			return nil, false, nil
-		}
-		m := k.clone()
-		if !m.halfPairs() {
-			return nil, false, nil
-		}
-		return []*Kernel{m}, true, nil
-	})
+	if !slices.Contains(p.Kinds, k.Kind) {
+		return nil, false, nil
+	}
+	m := k.clone()
+	if !m.halfPairs() {
+		return nil, false, nil
+	}
+	return []*Kernel{m}, true, nil
 }
 
 // codeField is one bit field of a code: word >> (shift + delta) masked to

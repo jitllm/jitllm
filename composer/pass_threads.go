@@ -8,12 +8,12 @@ type Threads struct {
 
 func (Threads) Name() string { return "threads" }
 
-func (p Threads) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		if k.Group > 0 {
-			return nil, false, nil
-		}
-		k.Group = p.Group
-		return []*Kernel{k}, true, nil
-	})
+func (p Threads) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p Threads) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	if k.Group > 0 {
+		return nil, false, nil
+	}
+	k.Group = p.Group
+	return []*Kernel{k}, true, nil
 }

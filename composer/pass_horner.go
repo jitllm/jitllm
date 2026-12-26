@@ -15,46 +15,46 @@ type Horner struct {
 
 func (Horner) Name() string { return "horner" }
 
-func (p Horner) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		chains := k.hornerChains()
-		if len(chains) == 0 || len(p.Acc) == 0 {
-			return nil, false, nil
+func (p Horner) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p Horner) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	chains := k.hornerChains()
+	if len(chains) == 0 || len(p.Acc) == 0 {
+		return nil, false, nil
+	}
+	m := k.clone()
+	for ci, ch := range chains {
+		if ci >= len(p.Acc) {
+			break
 		}
-		m := k.clone()
-		for ci, ch := range chains {
-			if ci >= len(p.Acc) {
-				break
+		acc := p.Acc[ci] + 1
+		for si, s := range ch {
+			nd := m.Nodes[s]
+			m.Nodes[s].Hint = acc
+			prev, mult := nd.A, nd.B
+			if si == 0 || ch[si-1] != nd.A {
+				prev, mult = nd.B, nd.A
 			}
-			acc := p.Acc[ci] + 1
-			for si, s := range ch {
-				nd := m.Nodes[s]
-				m.Nodes[s].Hint = acc
-				prev, mult := nd.A, nd.B
-				if si == 0 || ch[si-1] != nd.A {
-					prev, mult = nd.B, nd.A
+			if si == 0 {
+				if m.constLoad(prev) {
+					m.Nodes[prev].Hint = acc
 				}
-				if si == 0 {
-					if m.constLoad(prev) {
-						m.Nodes[prev].Hint = acc
-					}
-					if m.constLoad(mult) {
-						m.Nodes[mult].Hint, mult = acc, prev
-					}
-				}
-				if m.constLoad(nd.C) && m.uses(nd.C) == 1 {
-					m.Nodes[nd.C].Hint = p.Coef + 1
-				}
-				switch {
-				case m.uses(mult) == 1 && !m.constLoad(mult):
-					m.Nodes[mult].Hint = p.Coef + 1
-				case m.Nodes[mult].Hint == 0:
-					m.Nodes[mult].Hint = p.Var + 1
+				if m.constLoad(mult) {
+					m.Nodes[mult].Hint, mult = acc, prev
 				}
 			}
+			if m.constLoad(nd.C) && m.uses(nd.C) == 1 {
+				m.Nodes[nd.C].Hint = p.Coef + 1
+			}
+			switch {
+			case m.uses(mult) == 1 && !m.constLoad(mult):
+				m.Nodes[mult].Hint = p.Coef + 1
+			case m.Nodes[mult].Hint == 0:
+				m.Nodes[mult].Hint = p.Var + 1
+			}
 		}
-		return []*Kernel{m}, true, nil
-	})
+	}
+	return []*Kernel{m}, true, nil
 }
 
 // constLoad reports whether node i loads one fixed word.
