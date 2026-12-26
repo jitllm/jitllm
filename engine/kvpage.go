@@ -184,7 +184,7 @@ type kvPages struct {
 	// (j+1)*period-1 (composer.History.Period); ew is an entry's width and
 	// efmt the history's format.
 	period, ew int
-	efmt       cpudev.KVFmt
+	efmt       device.KVFmt
 	// gone is where release's walk starts: every page below it was released
 	// or never written. A page grown below it (a row restarting in a batch)
 	// lowers it again.
@@ -488,7 +488,7 @@ type kvCache struct {
 	copyAt func(key int) KVShareDevice
 	// convAt is the conversion between floats and a history's format
 	// (Instance.kvConvs), set with devAt.
-	convAt func(f cpudev.KVFmt) cpudev.KVConvDevice
+	convAt func(f device.KVFmt) device.KVConvDevice
 	// keys is each slot's name on a device (device.HistoryKey): a block's its own
 	// index, a history past a block's rows its block's and its index, so it
 	// is named and mapped where its block runs (dev, key).
@@ -567,14 +567,14 @@ func (s *kvCache) View() *cpudev.View {
 // released as far as seal and the read walk are concerned. A binary16 history
 // returns its halves bit for bit; a q8 one each element's code, and each
 // scale within an ulp (the block's amax widens to 127*d).
-func (kv *kvCache) MigrateKV(li int, k, v []float32, pos int, in bool, conv cpudev.KVConvDevice) bool {
+func (kv *kvCache) MigrateKV(li int, k, v []float32, pos int, in bool, conv device.KVConvDevice) bool {
 	return kv.MigrateKVRange(li, 0, pos, k, v, in, conv)
 }
 
 // MigrateKVRange is MigrateKV of positions [from, pos), their rows in k and
 // v from position from: a history moved in two parts, the first ahead of a
 // move's commit.
-func (kv *kvCache) MigrateKVRange(li, from, pos int, k, v []float32, in bool, conv cpudev.KVConvDevice) bool {
+func (kv *kvCache) MigrateKVRange(li, from, pos int, k, v []float32, in bool, conv device.KVConvDevice) bool {
 	pg := &kv.layers[li]
 	if pg.p == 0 || pos <= from {
 		return true
@@ -583,9 +583,9 @@ func (kv *kvCache) MigrateKVRange(li, from, pos int, k, v []float32, in bool, co
 	hk, hv, _, _ := kvMigBufs(l, pos-from)
 	rows := (pos - from) * l.nKV
 	own := func(x []float32) []byte {
-		return unsafe.Slice((*byte)(unsafe.Pointer(&x[0])), rows*cpudev.KVRowBytes(l.fmt, l.headDim))
+		return unsafe.Slice((*byte)(unsafe.Pointer(&x[0])), rows*device.KVRowBytes(l.fmt, l.headDim))
 	}
-	widened := l.fmt != cpudev.KVF32 && rows > 0
+	widened := l.fmt != device.KVF32 && rows > 0
 	if !widened {
 		hk, hv = k, v
 	} else if conv == nil {
@@ -679,8 +679,8 @@ func newKVCacheRange(c *model.Config, id string, nseq int, l kvLayout, store KVS
 		// One whose values are its own is held at f32, keys and values a
 		// position's row each, as composer.MoreOfKept states it.
 		el := l.atLayer(c, e.block)
-		if el.quantized() || el.fmt == cpudev.KVBF16 || !e.inKeys {
-			el.fmt = cpudev.KVF32
+		if el.quantized() || el.fmt == device.KVBF16 || !e.inKeys {
+			el.fmt = device.KVF32
 		}
 		s.ew, s.efmt = e.width, el.fmt
 		s.pp = el.slots(nseq * composer.History{Period: e.period}.Slots(b.p) * e.width)
@@ -881,7 +881,7 @@ func (s *Instance) migrateKV(li, pos int, toDevice bool) bool {
 func kvMigBufs(kvl kvLayout, n int) (k, v, fk, fv []float32) {
 	k = make([]float32, kvl.slots(n*kvl.kvDim()))
 	v = make([]float32, len(k))
-	if kvl.fmt == cpudev.KVF32 {
+	if kvl.fmt == device.KVF32 {
 		return k, v, k, v
 	}
 	fk = make([]float32, n*kvl.kvDim())
@@ -3526,7 +3526,7 @@ func (s *kvPages) entryWidth() int {
 // e, an entry its keys and, where its values are not its keys, its values
 // after them (kvPages.entryWidth). A binary16 history's rows are narrowed
 // and widened through conv.
-func (kv *kvCache) MigrateHistory(li, hist int, e []float32, pos int, in bool, conv cpudev.KVConvDevice) bool {
+func (kv *kvCache) MigrateHistory(li, hist int, e []float32, pos int, in bool, conv device.KVConvDevice) bool {
 	sl := kv.histSlot(li, hist)
 	if sl == 0 {
 		return false
@@ -3556,7 +3556,7 @@ func (kv *kvCache) MigrateHistory(li, hist int, e []float32, pos int, in bool, c
 	el := kvLayout{fmt: s.efmt, nKV: 1, headDim: w}
 	rw := el.slots(w)
 	var h []float32
-	if s.efmt != cpudev.KVF32 {
+	if s.efmt != device.KVF32 {
 		if conv == nil {
 			return false
 		}

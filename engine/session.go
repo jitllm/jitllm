@@ -6,7 +6,6 @@ import (
 	"slices"
 
 	"github.com/jitllm/jitllm/engine/device"
-	"github.com/jitllm/jitllm/engine/device/cpudev"
 	"github.com/jitllm/jitllm/model"
 )
 
@@ -19,7 +18,7 @@ type Session struct {
 	// holds, nil between phases.
 	model    *model.Model
 	limit    int
-	kvFormat cpudev.KVFmt
+	kvFormat device.KVFmt
 	span     [2]int
 	lease    *Lease
 	// sched is the scheduler that leases the session; on the instance whose
@@ -423,7 +422,7 @@ func (s *Instance) ownDeviceOf(li int) (string, bool) {
 
 // devAtFn and recFns are s's methods a session's cache asks through, made
 // once per instance so binding a session allocates nothing.
-func (s *Instance) devAtFn() (func(int) KVShareDevice, func(int) KVShareDevice, func(cpudev.KVFmt) cpudev.KVConvDevice) {
+func (s *Instance) devAtFn() (func(int) KVShareDevice, func(int) KVShareDevice, func(device.KVFmt) device.KVConvDevice) {
 	if s.fnDevAt == nil {
 		s.fnDevAt, s.fnCopyAt, s.fnConvAt = s.kvDevAt, s.kvCopyAt, s.kvConvAt
 	}
@@ -431,7 +430,7 @@ func (s *Instance) devAtFn() (func(int) KVShareDevice, func(int) KVShareDevice, 
 }
 
 // kvConvAt is the conversion between floats and a history of format f.
-func (s *Instance) kvConvAt(f cpudev.KVFmt) cpudev.KVConvDevice { return s.kvConvs[f] }
+func (s *Instance) kvConvAt(f device.KVFmt) device.KVConvDevice { return s.kvConvs[f] }
 
 func (s *Instance) recFns() (func(int) bool, func(int) [kvEndSeats]uint8) {
 	if s.fnRecAt == nil {

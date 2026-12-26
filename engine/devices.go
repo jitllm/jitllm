@@ -35,7 +35,7 @@ type RowsRunner interface {
 // is one -- with no separate mechanism for the seam.
 // KVDefaulter is a device that keeps a session's history in its own memory
 // in a format of its choosing where the caller forces none.
-type KVDefaulter interface{ DefaultKV() cpudev.KVFmt }
+type KVDefaulter interface{ DefaultKV() device.KVFmt }
 
 // PageQuota is a device that budgets a model's frames by the instances
 // holding it there: SetPageQuota is this instance's quota in bytes, of which

@@ -3,6 +3,7 @@ package engine
 import (
 	"slices"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/cpudev"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
@@ -118,7 +119,7 @@ func (s *Instance) partsPlan() *cpudev.PartsPlan {
 	}
 	p.TablesW = cpudev.PartWeights{Block: cpuTablesBlock, Of: s.ws.tensors(cpuTablesBlock, nil)}
 
-	for f := cpudev.KVF16; int(f) < cpudev.KVFormats; f++ {
+	for f := device.KVF16; int(f) < device.KVFormats; f++ {
 		narrow, widen, at := kvConvOps(f)
 		widths := []int{kvHalfRow}
 		if f.Quantized() {
@@ -159,7 +160,7 @@ func (s *Instance) tablePlan(g *graph.Graph, rows int) cpudev.PartPlan {
 // placeParts makes the instance's parts on the CPU device from partsPlan.
 func (s *Instance) placeParts() {
 	pp := s.places[routeLanes].(PartsPlacer).PlaceParts(s.partsPlan())
-	s.kvConv, s.kvConvs = nil, [cpudev.KVFormats]cpudev.KVConvDevice{}
+	s.kvConv, s.kvConvs = nil, [device.KVFormats]device.KVConvDevice{}
 	if pp.Head == nil {
 		return
 	}

@@ -3,7 +3,7 @@ package engine
 import (
 	"testing"
 
-	"github.com/jitllm/jitllm/engine/device/cpudev"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
 )
@@ -29,10 +29,10 @@ func TestASteppedDownCacheIsAnF32Cache(t *testing.T) {
 			defer want.Close()
 			got := newSessBatch(m, rows, 64, WithKVPrewarm(false))
 			defer got.Close()
-			if got.kvFmt != cpudev.KVF16 {
+			if got.kvFmt != device.KVF16 {
 				t.Fatalf("the default cache is %v here: the step down is not exercised", got.kvFmt)
 			}
-			got.setKVFmt(cpudev.KVF32)
+			got.setKVFmt(device.KVF32)
 			if got.kvFmt != want.kvFmt {
 				t.Fatalf("stepped down to %v, opened at %v", got.kvFmt, want.kvFmt)
 			}

@@ -74,7 +74,7 @@ func (p *Pool) PrepErr() error { return p.part.Err }
 
 // Pool reads the pooled row of x's n rows into out, normalised as norm asks
 // -- with raw, the row before the dense heads -- reporting whether it served
-// it; a decline is counted by name (PoolDevice). req is the request words
+// it; a decline is counted by name (device.PoolDevice). req is the request words
 // a marker head's readout reads, nil for a pool's.
 func (p *Pool) Pool(x []float32, n int, req []uint32, out []float32, raw bool, norm float32) bool {
 	f, why := p.part.Form()

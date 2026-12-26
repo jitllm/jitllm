@@ -37,15 +37,15 @@ type History interface {
 	// MigrateKV takes block li's history of pos positions from the floats k
 	// and v (in), or gives it into them, its rows converted from or to the
 	// history's own format through conv where they are not floats.
-	MigrateKV(li int, k, v []float32, pos int, in bool, conv KVConvDevice) bool
+	MigrateKV(li int, k, v []float32, pos int, in bool, conv device.KVConvDevice) bool
 	// MigrateKVRange is MigrateKV of positions [from, pos), their rows in k
 	// and v from position from.
-	MigrateKVRange(li, from, pos int, k, v []float32, in bool, conv KVConvDevice) bool
+	MigrateKVRange(li, from, pos int, k, v []float32, in bool, conv device.KVConvDevice) bool
 	// MigrateHistory takes block li's history h past its rows -- an entry
 	// each period positions -- from e (in), or gives it into e: the entries
 	// pos positions closed, in order, converted from or to the history's own
 	// format through conv where it is not floats.
-	MigrateHistory(li, h int, e []float32, pos int, in bool, conv KVConvDevice) bool
+	MigrateHistory(li, h int, e []float32, pos int, in bool, conv device.KVConvDevice) bool
 	// Own makes the page block li writes pos into resident and its own,
 	// where its history is paged: a row of a step across sessions writes
 	// its own session's page before any session's rows read.

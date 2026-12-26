@@ -64,8 +64,8 @@ func TestHistoryTakesTheLeasingInstancesFormat(t *testing.T) {
 				// Served after the prefill instance, the generation one took its
 				// binary16; a device attached after serving steps an empty cache
 				// down to float32 (SetDeviceLayers), as this does.
-				g.With(func(in *Instance) { in.setKVFmt(cpudev.KVF32) })
-				if p.kvFmt != cpudev.KVF16 || g.kvFmt != cpudev.KVF32 {
+				g.With(func(in *Instance) { in.setKVFmt(device.KVF32) })
+				if p.kvFmt != device.KVF16 || g.kvFmt != device.KVF32 {
 					t.Fatalf("the instances' histories are %v and %v, want f16 and f32: the formats never differ", p.kvFmt, g.kvFmt)
 				}
 				s, err := pool.NewSession(seq)
@@ -79,14 +79,14 @@ func TestHistoryTakesTheLeasingInstancesFormat(t *testing.T) {
 				}); err != nil {
 					t.Fatal(err)
 				}
-				conv := func(in *Instance) int { return in.kvConvs[cpudev.KVF16].(*cpudev.KVConv).Ran }
+				conv := func(in *Instance) int { return in.kvConvs[device.KVF16].(*cpudev.KVConv).Ran }
 				ran := conv(g)
 				asked := g.Account(device.CPU).Asks
 				if err := s.Run(ctx, PhaseGenerate, func(in *Instance) error {
 					if in != g {
 						t.Fatal("the generation leased another instance than the one served for it")
 					}
-					if s.kvFormat != cpudev.KVF32 {
+					if s.kvFormat != device.KVF32 {
 						t.Fatalf("on the float32 instance the session's history is %v", s.kvFormat)
 					}
 					if scribble {
@@ -108,7 +108,7 @@ func TestHistoryTakesTheLeasingInstancesFormat(t *testing.T) {
 				}
 				var home []float32
 				if err := s.Run(ctx, PhasePrefill, func(in *Instance) error {
-					if s.kvFormat != cpudev.KVF16 {
+					if s.kvFormat != device.KVF16 {
 						t.Fatalf("back on the binary16 instance the session's history is %v", s.kvFormat)
 					}
 					lg, err := in.Prefill(next)

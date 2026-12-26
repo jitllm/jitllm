@@ -1,4 +1,4 @@
-package cpudev
+package device
 
 import (
 	"fmt"

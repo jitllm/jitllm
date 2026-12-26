@@ -113,7 +113,7 @@ func (s *Instance) marksCap() int {
 // ropeTables writes the rotary tables of rows rows -- row i at cache
 // position pos[i] of slot seq[i] (slot 0 where seq is nil) of the session
 // whose marks are marks -- into each of cs's tables, on the device the
-// instance places them on (cpudev.TablesDevice).
+// instance places them on (device.TablesDevice).
 func (s *Instance) ropeTables(marks *model.RopeMarks, seq, pos []int, cs graph.RopeTables) error {
 	if s.tables == nil {
 		return fmt.Errorf("model: the rotary tables have no device on this instance")

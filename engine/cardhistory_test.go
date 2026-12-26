@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/engine/device"
-	"github.com/jitllm/jitllm/engine/device/cpudev"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
@@ -299,7 +298,7 @@ func TestCardHistoryIsBinary16(t *testing.T) {
 			toks, _ := trainedToks(t, m, ids, 16)
 			for _, dev := range stepDevices() {
 				t.Run(dev, func(t *testing.T) {
-					run := func(t *testing.T, force ...Option) ([][]float32, gpu.VRAM, cpudev.KVFmt) {
+					run := func(t *testing.T, force ...Option) ([][]float32, gpu.VRAM, device.KVFmt) {
 						g, err := openGPU(t, gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff), uploadMisses())
 						if err != nil || g == nil {
 							noDevice(t, dev, err)
@@ -327,13 +326,13 @@ func TestCardHistoryIsBinary16(t *testing.T) {
 					}
 					got, v, fmtGot := run(t)
 					want, vf, fmtF32 := run(t, WithKVType(model.KVF32))
-					if fmtF32 != cpudev.KVF32 || vf.KVTyped {
+					if fmtF32 != device.KVF32 || vf.KVTyped {
 						t.Fatalf("a history forced to f32 reads %v and a narrowed pool %v: the forcing did not reach the card", fmtF32, vf.KVTyped)
 					}
 					if v.KVLayers == 0 {
 						t.Fatalf("the card holds no history pool: the gate proved nothing")
 					}
-					if fmtGot != cpudev.KVF16 || !v.KVTyped {
+					if fmtGot != device.KVF16 || !v.KVTyped {
 						t.Errorf("a card's history is %v and its pool narrowed %v by default, want binary16 whatever the host CPU narrows to", fmtGot, v.KVTyped)
 					}
 					if v.KVPageBytes*2 > vf.KVPageBytes+vf.KVPageBytes/16 {

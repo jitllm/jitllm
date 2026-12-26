@@ -122,7 +122,7 @@ type Instance struct {
 	// through, made once so binding a session (use) allocates nothing.
 	fnDevAt  func(key int) KVShareDevice
 	fnCopyAt func(key int) KVShareDevice
-	fnConvAt func(f cpudev.KVFmt) cpudev.KVConvDevice
+	fnConvAt func(f device.KVFmt) device.KVConvDevice
 	fnRecAt  func(pos int) bool
 	fnEndsAt func(c int) [kvEndSeats]uint8
 	// homeStore is the store the instance's sessions last shared
@@ -131,7 +131,7 @@ type Instance struct {
 	homeStore *SharedStore
 	// readout is the device reading an embedding model's pooled row, nil on a
 	// model with no readout.
-	readout cpudev.PoolDevice
+	readout device.PoolDevice
 	// run is the segment an instance made for a segment's run is over (nil
 	// on any other): the graphs and statement its blocks and rotary tables
 	// read.
@@ -174,13 +174,13 @@ type Instance struct {
 	ws    weightSource
 	lease blockLease
 	// kvConv is the device converting a binary16 or q8 history's rows, nil
-	// for a history of floats; kvConvs every format's, by cpudev.KVFmt, the ones
+	// for a history of floats; kvConvs every format's, by device.KVFmt, the ones
 	// a session in another format is carried through (recode).
-	kvConv  cpudev.KVConvDevice
-	kvConvs [cpudev.KVFormats]cpudev.KVConvDevice
+	kvConv  device.KVConvDevice
+	kvConvs [device.KVFormats]device.KVConvDevice
 	// heads is the device running the head and the samplers; post is the
 	// distribution a draw drew from, as SampledProbs reads it.
-	heads cpudev.HeadDevice
+	heads device.HeadDevice
 	post  specDist
 	// ad is adaptive-p's rows: the chain's distribution, a top-k draw's
 	// candidates, the transformed logits and their softmax.
@@ -190,7 +190,7 @@ type Instance struct {
 	dry dryState
 	// entry is the device writing a prediction block's entry rows, nil on an
 	// instance that starts at no prediction block.
-	entry cpudev.EntryDevice
+	entry device.EntryDevice
 	// entryDev is the device the prediction block's entry is formed on
 	// beside the block (entrycard.go), entryRows that part and entryToks a
 	// call's tokens.
@@ -205,11 +205,11 @@ type Instance struct {
 	entryIn [][]float32
 	// tables is the device writing a call's rotary tables, tabDesc the
 	// call's rows as the caller describes them.
-	tables  cpudev.TablesDevice
+	tables  device.TablesDevice
 	tabDesc []uint32
 	// inputs is the device writing a call's input rows, inScr the caller's
 	// side of them.
-	inputs cpudev.InputsDevice
+	inputs device.InputsDevice
 	inScr  inputScratch
 	// lo and hi are the blocks this instance runs, [lo, hi): the trunk, [0,
 	// NLayer), for every session a caller makes, and a multi-token-prediction
@@ -265,7 +265,7 @@ type Instance struct {
 	attStride int
 	maxSeq    int
 	reqSeq    int          // what the caller asked for; > maxSeq when the model is shorter
-	kvFmt     cpudev.KVFmt // the KV cache's element format
+	kvFmt     device.KVFmt // the KV cache's element format
 
 	// streamedOn marks the blocks the last placement offered with their
 	// experts paged (device.LayerPlan.PageExperts) by use rate, with those paged
@@ -655,26 +655,26 @@ func shareActWindow(m *model.Model, d device.Layer) {
 }
 
 // kvFmtOf is the CPU's history layout for history type t.
-func kvFmtOf(t model.KVType) cpudev.KVFmt {
+func kvFmtOf(t model.KVType) device.KVFmt {
 	switch t {
 	case model.KVF16:
-		return cpudev.KVF16
+		return device.KVF16
 	case model.KVQ8_0:
-		return cpudev.KVQ8
+		return device.KVQ8
 	case model.KVQ4_0:
-		return cpudev.KVQ4_0
+		return device.KVQ4_0
 	case model.KVQ4_1:
-		return cpudev.KVQ4_1
+		return device.KVQ4_1
 	case model.KVQ5_0:
-		return cpudev.KVQ5_0
+		return device.KVQ5_0
 	case model.KVQ5_1:
-		return cpudev.KVQ5_1
+		return device.KVQ5_1
 	case model.KVIQ4_NL:
-		return cpudev.KVIQ4NL
+		return device.KVIQ4NL
 	case model.KVBF16:
-		return cpudev.KVBF16
+		return device.KVBF16
 	}
-	return cpudev.KVF32
+	return device.KVF32
 }
 
 // NewInstance composes model m for one placement -- its devices and knobs
@@ -884,8 +884,8 @@ func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOp
 		want = d.DefaultKV()
 		// A history a card holds is binary16, K and V; what the host CPU
 		// narrows in hardware says nothing of the card's.
-		if opt.cardHistory && want == cpudev.KVF32 {
-			want = cpudev.KVF16
+		if opt.cardHistory && want == device.KVF32 {
+			want = device.KVF16
 		}
 	}
 	// A history a selection reads (graph.OpSelect) is ranked discretely: a
@@ -895,7 +895,7 @@ func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOp
 	// references hold an indexer's key and every device's paged K pool holds
 	// it; WithKVF16(true) still forces binary16.
 	if historySelected(m.Composing(), lo, hi) && !opt.kvTypeSet {
-		want = cpudev.KVF32
+		want = device.KVF32
 	}
 	s.kvFmt, s.kvl.fmt = want, want
 	s.Session.limit, s.Session.kvFormat, s.Session.span = maxSeq, want, [2]int{lo, hi}
@@ -2594,8 +2594,8 @@ func (s *Instance) blockWeights(li int) (device.LayerWeights, error) {
 func (s *Instance) planHistory(hi int) uint64 {
 	c := s.c
 	row := func(w int) uint64 {
-		if f := s.kvFmt; f.Quantized() || f == cpudev.KVBF16 {
-			return uint64(cpudev.KVRowBytes(f, w))
+		if f := s.kvFmt; f.Quantized() || f == device.KVBF16 {
+			return uint64(device.KVRowBytes(f, w))
 		}
 		return uint64(w) * 4
 	}
@@ -3434,7 +3434,7 @@ func (s *Instance) SetAttnChunk(n int) { s.attnChunk = n }
 // the width forced to f16 (WithKVF16), when the model's head dimension has no
 // generated attention kernel and the f32 fallbacks have to be able to read the
 // cache.
-func (s *Instance) KVIsF16() bool { return s.kvFmt == cpudev.KVF16 }
+func (s *Instance) KVIsF16() bool { return s.kvFmt == device.KVF16 }
 
 // attnPairShipped is what ships: share both the K walk and the V walk between
 // each pair of query heads. It is neutral at shallow depth and a win where
@@ -3709,7 +3709,7 @@ func (s *Session) PrefillRows() int { return s.promptRows }
 // setKVFmt rebuilds an empty cache in format f, and the CPU's forms for it:
 // what a served instance takes from the pool's first (Pool.Serve), so a
 // session's history reads the same on every instance it leases.
-func (s *Instance) setKVFmt(f cpudev.KVFmt) {
+func (s *Instance) setKVFmt(f device.KVFmt) {
 	s.kvFmt, s.kvl.fmt = f, f
 	// Carry every caller-visible setting into the fresh cache (namespace and
 	// budget); a forgotten one is silently lost.

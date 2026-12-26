@@ -30,7 +30,7 @@ func (st *inputScratch) positions(n int) []int {
 // embedRows writes the input rows of toks, at positions pos, into the rows
 // of x, each residual plane past the first plane floats on, and their
 // per-layer inputs into the rows of ple on the device the instance places
-// them on (cpudev.InputsDevice.Embed), or says why not.
+// them on (device.InputsDevice.Embed), or says why not.
 func (s *Instance) embedRows(x, ple []float32, toks []int32, pos []int, plane int) device.Decline {
 	if s.inputs == nil {
 		return device.DeclineCaller
@@ -39,7 +39,7 @@ func (s *Instance) embedRows(x, ple []float32, toks []int32, pos []int, plane in
 }
 
 // givenRows writes an embedding span's given rows into the rows of x
-// (cpudev.InputsDevice.Given), or says why not.
+// (device.InputsDevice.Given), or says why not.
 func (s *Instance) givenRows(x, ple, rows []float32, toks []int32, pos []int, plane int) device.Decline {
 	if s.inputs == nil {
 		return device.DeclineCaller

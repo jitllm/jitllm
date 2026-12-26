@@ -1,7 +1,7 @@
 package engine
 
 import (
-	"github.com/jitllm/jitllm/engine/device/cpudev"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/model"
 )
 
@@ -14,10 +14,10 @@ type kvLayout struct {
 	nKV     int
 	headDim int
 	// fmt is the cached elements' format. The cache stays a []float32 and
-	// holds packed halves (f16) or q8_0 rows (cpudev.KVFmt) in its slots; every
+	// holds packed halves (f16) or q8_0 rows (device.KVFmt) in its slots; every
 	// offset handed out is a whole number of head rows, and a row of any
-	// format fills whole float32 slots (cpudev.KVRowBytes).
-	fmt cpudev.KVFmt
+	// format fills whole float32 slots (device.KVRowBytes).
+	fmt device.KVFmt
 }
 
 // quantized is whether the layout's rows are quantized whole (q8 rows or
@@ -29,11 +29,11 @@ func (l kvLayout) quantized() bool { return l.fmt.Quantized() }
 // the quantization unit and has no element-sized slot.
 func (l kvLayout) slots(n int) int {
 	switch l.fmt {
-	case cpudev.KVF16, cpudev.KVBF16:
+	case device.KVF16, device.KVBF16:
 		return n * 2 / 4
 	}
 	if l.quantized() {
-		return n / l.headDim * cpudev.KVRowBytes(l.fmt, l.headDim) / 4
+		return n / l.headDim * device.KVRowBytes(l.fmt, l.headDim) / 4
 	}
 	return n
 }
@@ -42,10 +42,10 @@ func (l kvLayout) slots(n int) int {
 // element bytes it always printed for f32 and f16, so their stored pages keep
 // their keys, and the format's name for a quantized or bfloat16 cache.
 func (l kvLayout) elemTag() string {
-	if l.fmt == cpudev.KVF16 {
+	if l.fmt == device.KVF16 {
 		return "2"
 	}
-	if l.quantized() || l.fmt == cpudev.KVBF16 {
+	if l.quantized() || l.fmt == device.KVBF16 {
 		return l.fmt.String()
 	}
 	return "4"

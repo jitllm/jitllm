@@ -954,7 +954,7 @@ func TestNamespaceSurvivesTheF16StepDown(t *testing.T) {
 	// The real path: the rebuild setKVFmt makes when a served instance takes
 	// the pool's first instance's format (Pool.Serve).
 	mustBudget(t, s, 1<<20)
-	s.setKVFmt(cpudev.KVF32)
+	s.setKVFmt(device.KVF32)
 	if got := s.CacheNamespace(); got != "tinyllama/q3_K_M/stepdown" {
 		t.Fatalf("the namespace is %q after the step-down: pages would go to the "+
 			"process-local session id and no later run could find them", got)

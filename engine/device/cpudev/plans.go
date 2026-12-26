@@ -1,6 +1,7 @@
 package cpudev
 
 import (
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
 )
@@ -98,8 +99,8 @@ type PartsPlan struct {
 	TablesW           PartWeights
 	// KV is each history format's conversions, by KVFmt (KVF32's are
 	// none): the instance's own, KVFmt, and every one a session may bring.
-	KV    [KVFormats][]KVConvPlan
-	KVFmt KVFmt
+	KV    [device.KVFormats][]KVConvPlan
+	KVFmt device.KVFmt
 }
 
 // TablePlan is a rotary's table: a row's and a call's rows'.
@@ -145,10 +146,10 @@ type PartWeights struct {
 // PlacedParts is an instance's parts on a device; a part the plan states
 // none of is nil.
 type PlacedParts struct {
-	Head   HeadDevice
-	Pool   PoolDevice
-	Entry  EntryDevice
-	Inputs InputsDevice
-	Tables TablesDevice
-	KVConv [KVFormats]KVConvDevice
+	Head   device.HeadDevice
+	Pool   device.PoolDevice
+	Entry  device.EntryDevice
+	Inputs device.InputsDevice
+	Tables device.TablesDevice
+	KVConv [device.KVFormats]device.KVConvDevice
 }

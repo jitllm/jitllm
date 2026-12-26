@@ -816,7 +816,7 @@ func (s *SessionLanes) MigrateKV(li int, k, v []float32, pos int, toDevice bool)
 
 // MigrateKVRange is MigrateKV of positions [from, pos) (engine.KVRangeMigrator).
 func (s *SessionLanes) MigrateKVRange(li, from, pos int, k, v []float32, toDevice bool) bool {
-	var conv KVConvDevice
+	var conv device.KVConvDevice
 	if c := s.l.e.kvconv; c != nil {
 		conv = c
 	}
@@ -826,7 +826,7 @@ func (s *SessionLanes) MigrateKVRange(li, from, pos int, k, v []float32, toDevic
 // MigrateHistory is the CPU's half of moving block li's history h past its
 // rows (engine.HistoryMigrator), through the device's conversions.
 func (s *SessionLanes) MigrateHistory(li, h int, e []float32, pos int, toDevice bool) bool {
-	var conv KVConvDevice
+	var conv device.KVConvDevice
 	if c := s.l.e.kvconv; c != nil {
 		conv = c
 	}

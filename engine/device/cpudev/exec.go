@@ -521,11 +521,11 @@ func (e *Exec) ChunkRows() int { return cmp.Or(e.chunk, BlockRows) }
 // none: binary16, half the bytes, wherever it narrows in hardware, f32 where
 // the composer forms the narrowing from its narrow passes
 // (composer.NarrowsCPU).
-func (e *Exec) DefaultKV() KVFmt {
+func (e *Exec) DefaultKV() device.KVFmt {
 	if composer.NarrowsCPU(Target(e.comp.ISA(), 1)) {
-		return KVF32
+		return device.KVF32
 	}
-	return KVF16
+	return device.KVF16
 }
 
 // ISA is the instruction set the CPU's forms are composed for.

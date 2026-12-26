@@ -3,7 +3,7 @@ package engine
 import (
 	"testing"
 
-	"github.com/jitllm/jitllm/engine/device/cpudev"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
@@ -48,7 +48,7 @@ func binary16HistoryCrossesTheCard(t *testing.T, path string, step bool) {
 	if _, err := st.Prefill(in); err != nil {
 		t.Fatal(err)
 	}
-	if st.kvl.fmt != cpudev.KVF16 {
+	if st.kvl.fmt != device.KVF16 {
 		t.Fatalf("the instance's history is %v, not binary16", st.kvl.fmt)
 	}
 	want, _ := histories(t, st)

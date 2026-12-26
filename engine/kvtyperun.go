@@ -2,7 +2,7 @@ package engine
 
 import (
 	"github.com/jitllm/jitllm/composer"
-	"github.com/jitllm/jitllm/engine/device/cpudev"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/model"
 )
@@ -10,21 +10,21 @@ import (
 // KVType is the format this session's cache holds.
 func (s *Instance) KVType() model.KVType {
 	switch s.kvFmt {
-	case cpudev.KVF16:
+	case device.KVF16:
 		return model.KVF16
-	case cpudev.KVQ8:
+	case device.KVQ8:
 		return model.KVQ8_0
-	case cpudev.KVQ4_0:
+	case device.KVQ4_0:
 		return model.KVQ4_0
-	case cpudev.KVQ4_1:
+	case device.KVQ4_1:
 		return model.KVQ4_1
-	case cpudev.KVQ5_0:
+	case device.KVQ5_0:
 		return model.KVQ5_0
-	case cpudev.KVQ5_1:
+	case device.KVQ5_1:
 		return model.KVQ5_1
-	case cpudev.KVIQ4NL:
+	case device.KVIQ4NL:
 		return model.KVIQ4_NL
-	case cpudev.KVBF16:
+	case device.KVBF16:
 		return model.KVBF16
 	}
 	return model.KVF32
@@ -54,8 +54,8 @@ func (s *Instance) KVBytesPerToken() int {
 // kvConvOps is the ops that narrow rows of floats into history format f's
 // words and widen them back, and their attributes: binary16 or bfloat16
 // halves, q8 rows or GGUF quant blocks.
-func kvConvOps(f cpudev.KVFmt) (narrow, widen graph.OpKind, at graph.Attrs) {
-	at = graph.Attrs{Block: f.Block(), BF16: f == cpudev.KVBF16}
+func kvConvOps(f device.KVFmt) (narrow, widen graph.OpKind, at graph.Attrs) {
+	at = graph.Attrs{Block: f.Block(), BF16: f == device.KVBF16}
 	switch {
 	case at.Block != 0:
 		return graph.OpBlockRows, graph.OpWidenBlockRows, at
@@ -66,7 +66,7 @@ func kvConvOps(f cpudev.KVFmt) (narrow, widen graph.OpKind, at graph.Attrs) {
 }
 
 // kvRowWords is the words kvConvOps' narrowing writes for a row of w floats.
-func kvRowWords(f cpudev.KVFmt, w int) int {
+func kvRowWords(f device.KVFmt, w int) int {
 	switch {
 	case f.Block() != 0:
 		return graph.BlockRowWords(f.Block(), w)

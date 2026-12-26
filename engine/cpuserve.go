@@ -244,11 +244,11 @@ func (s *Instance) specOf(li int, g *graph.Graph) device.BlockSpec {
 	p := device.BlockSpec{Rec: s.c.LayerKind(li).Recurrent()}
 	// The history's pool, which a card's pages hold too whether or not the
 	// CPU device composes the block.
-	p.F32 = s.kvl.fmt != cpudev.KVF16
+	p.F32 = s.kvl.fmt != device.KVF16
 	if s.kvl.fmt.Quantized() {
 		p.KVRow, p.KVBlock = s.kvlAt(li).headDim, s.kvl.fmt.Block()
 	}
-	p.KVBF16 = s.kvl.fmt == cpudev.KVBF16
+	p.KVBF16 = s.kvl.fmt == device.KVBF16
 	p.Why, p.Err = s.blockErr(li)
 	if p.Why != device.DeclineServes {
 		return p

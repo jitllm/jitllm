@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jitllm/jitllm/engine/device/cpudev"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/model"
 
 	"github.com/jitllm/jitllm/internal/oracle"
@@ -42,8 +42,8 @@ func TestCPUConvertsAQ8History(t *testing.T) {
 			}
 			for hd := range widths {
 				n := 2*cpuRowsCap + 3
-				nb := (hd + cpudev.KVQ8Block - 1) / cpudev.KVQ8Block
-				rs := cpudev.KVRowBytes(cpudev.KVQ8, hd)
+				nb := (hd + device.KVQ8Block - 1) / device.KVQ8Block
+				rs := device.KVRowBytes(device.KVQ8, hd)
 				f := make([]float32, n*hd)
 				for i := range f {
 					f[i] = float32(rng.NormFloat64())
@@ -53,7 +53,7 @@ func TestCPUConvertsAQ8History(t *testing.T) {
 				if !s.convertKV(true, hd, f, h) {
 					t.Fatalf("head width %d: the q8 rows are not served", hd)
 				}
-				pad := make([]float32, nb*cpudev.KVQ8Block)
+				pad := make([]float32, nb*device.KVQ8Block)
 				q := make([]int8, len(pad))
 				pairs := make([]float32, 2*nb)
 				for r := 0; r < n; r++ {
@@ -80,7 +80,7 @@ func TestCPUConvertsAQ8History(t *testing.T) {
 				for r := 0; r < n; r++ {
 					row := h[r*rs : (r+1)*rs]
 					for i := 0; i < hd; i++ {
-						d := math.Float32frombits(binary.LittleEndian.Uint32(row[nb*cpudev.KVQ8Block+8*(i/cpudev.KVQ8Block):]))
+						d := math.Float32frombits(binary.LittleEndian.Uint32(row[nb*device.KVQ8Block+8*(i/device.KVQ8Block):]))
 						if want := d * float32(int8(row[i])); math.Float32bits(back[r*hd+i]) != math.Float32bits(want) {
 							t.Fatalf("head width %d: row %d element %d is %v, want %v", hd, r, i, back[r*hd+i], want)
 						}
@@ -166,7 +166,7 @@ func TestCPUAttendsAQ8History(t *testing.T) {
 				}
 				l := hs.kvlAt(li)
 				_, _, r.k, r.v = kvMigBufs(l, h)
-				if l.fmt == cpudev.KVF32 {
+				if l.fmt == device.KVF32 {
 					r.k, r.v = make([]float32, h*l.kvDim()), make([]float32, h*l.kvDim())
 				}
 				if !hs.kv.MigrateKV(li, r.k, r.v, h, false, hs.kvConv) {
@@ -176,8 +176,8 @@ func TestCPUAttendsAQ8History(t *testing.T) {
 				return r
 			}
 			f, q := do(model.KVF32), do(model.KVQ8_0)
-			nb := (f.hd + cpudev.KVQ8Block - 1) / cpudev.KVQ8Block
-			pad, codes, pairs := make([]float32, nb*cpudev.KVQ8Block), make([]int8, nb*cpudev.KVQ8Block), make([]float32, 2*nb)
+			nb := (f.hd + device.KVQ8Block - 1) / device.KVQ8Block
+			pad, codes, pairs := make([]float32, nb*device.KVQ8Block), make([]int8, nb*device.KVQ8Block), make([]float32, 2*nb)
 			for _, x := range [][2][]float32{{f.k, q.k}, {f.v, q.v}} {
 				for r := 0; r < len(x[0])/f.hd; r++ {
 					clear(pad[copy(pad, x[0][r*f.hd:(r+1)*f.hd]):])
@@ -185,7 +185,7 @@ func TestCPUAttendsAQ8History(t *testing.T) {
 						t.Fatal(err)
 					}
 					for i := range f.hd {
-						want := pairs[2*(i/cpudev.KVQ8Block)] * float32(codes[i])
+						want := pairs[2*(i/device.KVQ8Block)] * float32(codes[i])
 						if got := x[1][r*f.hd+i]; math.Float32bits(got) != math.Float32bits(want) {
 							t.Fatalf("block %d's history row %d element %d is %v, the f32 row quantized is %v", li, r, i, got, want)
 						}

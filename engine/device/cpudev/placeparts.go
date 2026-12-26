@@ -14,7 +14,7 @@ type Parts struct {
 	Entry  *Entry
 	Inputs *Inputs
 	Tables *Tables
-	KVConv [KVFormats]*KVConv
+	KVConv [device.KVFormats]*KVConv
 }
 
 // formAhead forms every part p names side by side, ahead of the walk that
@@ -123,9 +123,9 @@ func (e *Exec) placeParts(p *PartsPlan) Parts {
 		for i, k := range plans {
 			conv[i] = KVConvForms{FW: k.FW, HW: k.HW, Narrow: e.FormPart(k.Narrow), Widen: e.FormPart(k.Widen)}
 		}
-		kc := NewKVConv(e.dev, conv, KVFmt(f).Halves())
+		kc := NewKVConv(e.dev, conv, device.KVFmt(f).Halves())
 		out.KVConv[f] = kc
-		if KVFmt(f) == p.KVFmt {
+		if device.KVFmt(f) == p.KVFmt {
 			e.kvconv = kc
 		}
 	}
