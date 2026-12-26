@@ -11,7 +11,6 @@ import (
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/sched"
 )
 
@@ -161,7 +160,7 @@ func motionRootStage(t *testing.T, s *Instance, c *kimodoMotionCase) [][]float32
 	tr, tg := mr.tr, rowsGraphs(s.m)
 	mr.stepWords(c.Steps - 1)
 	defer s.fr.Enter()()
-	ch := tr.parts.(nn.ChainedParts)
+	ch := tr.parts
 	cl := tg.Classes[0]
 	tr.posTab[0] = uint32(mr.live)
 	e := cl.Entry[0]

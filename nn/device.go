@@ -1832,18 +1832,26 @@ type RecRowsDevice interface {
 // rewound by position as attention can. RecMark records where the session's
 // state is; RecRewind returns it there, and is honest about when it cannot --
 // more than one step since the mark, or a state the device keeps in one copy.
-// StatedParts is a device running a vision tower's parts apart from its
-// blocks: a square's entry, picture class class's of sample format px, over
-// the picture's words into its n patch rows; a banded entry's band, its band
-// form key over the band the request names, added into its accumulator,
-// every band before the entry; the head over the rows the last block left
-// into the projected rows; and tap j over the rows its block left. req is
-// the square's request words and pos its live rows and positions.
-type StatedParts interface {
+// SpanParts is a device running the parts that make a span's rows, apart
+// from the blocks between them: a square's entry, class class's of sample
+// format px, over the input's words into its n rows; a banded entry's band,
+// its band form key over the band the request names, added into its
+// accumulator, every band before the entry; the head over the rows the last
+// block left into the span's rows; and tap j over the rows its block left.
+// req is the square's request words and pos its live rows and positions.
+//
+// A chained run's blocks run here too: block i over the rows in -- the rows
+// the block before it left, then the earlier blocks' and the grouping bounds
+// it reads beside them -- into out, its weights block li's tensors w as the
+// instance's pager holds them; and the head over the last block's rows and
+// the earlier blocks' it reads beside them, into out, the input's words pic.
+type SpanParts interface {
 	Entry(class int, px uint8, pic, req, pos []uint32, n int, rows []float32) error
 	Band(class int, key uint8, pic, req, pos []uint32, n int) error
 	Head(n int, req, pos []uint32, in, out []float32) error
 	Tap(j, n int, req, pos []uint32, in, out []float32) error
+	ChainBlock(i, li int, w Tensors, req, pos []uint32, in [][]float32, out []float32) error
+	ChainHead(req, pos, pic []uint32, in [][]float32, out []float32) error
 }
 
 type RecRewinder interface {

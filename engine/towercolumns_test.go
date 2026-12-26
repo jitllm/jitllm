@@ -52,7 +52,7 @@ func TestAPictureWiderThanItsTapsRunsInColumns(t *testing.T) {
 		t.Fatalf("a %dx%d picture: %v", w, h, err)
 	}
 	got = slices.Clone(got)
-	tw, ok := runOf(s, jlm.ReadsPixels).parts.(*cpudev.Statement)
+	tw, ok := runOf(s, jlm.ReadsPixels).parts.(*cpudev.SpanParts)
 	if !ok {
 		t.Fatalf("the tower's parts are %T, not the CPU device's", runOf(s, jlm.ReadsPixels).parts)
 	}

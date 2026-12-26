@@ -17,7 +17,7 @@ type (
 	PartsPlan   = nn.PartsPlan
 	TablePlan   = nn.TablePlan
 	KVConvPlan  = nn.KVConvPlan
-	PartPlans   = nn.PartPlans
+	SpanPlan    = nn.SpanPlan
 )
 
 // Weights is where a part's form reads its weights, resolved for the block
@@ -67,17 +67,15 @@ func (e *Exec) PlaceParts(p *nn.PartsPlan) nn.PlacedParts {
 			out.KVConv[f] = c
 		}
 	}
-	return out
-}
-
-// PlaceStated composes a tower's parts on the execution (nn.PartPlacer).
-func (e *Exec) PlaceStated(p nn.PartPlans, dense nn.Tensors, taps []nn.Tensors) (nn.StatedParts, error) {
-	defer e.comp.Place()()
-	t, err := NewTower(e, p, dense, taps)
-	if err != nil {
-		return nil, err
+	for _, sp := range p.Spans {
+		var parts nn.SpanParts
+		t, err := newSpanParts(e, sp)
+		if err == nil {
+			parts = t
+		}
+		out.Spans, out.SpanErr = append(out.Spans, parts), append(out.SpanErr, err)
 	}
-	return t, nil
+	return out
 }
 
 // RowsServed says whether block li's rows run as one call, and why not

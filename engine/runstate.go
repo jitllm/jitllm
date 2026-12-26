@@ -19,8 +19,9 @@ import (
 // composed when the instance is made.
 type runState struct {
 	// parts is the entry, the head and the taps on the device that runs
-	// them (nn.StatedParts).
-	parts nn.StatedParts
+	// them (nn.SpanParts), placed by the instance the run is of with the
+	// rest of its parts (Instance.placeParts); nil until they are.
+	parts nn.SpanParts
 	// cols says the square squareRequest wrote runs in column bands, its
 	// windows outrunning its taps, and colsPl, colsSq and colsPic are its
 	// picture, square and class's picture op (columnEntry).
@@ -138,8 +139,9 @@ type encoderRun struct {
 // What a request may ask is the statement's (jlm.Statement.Asks), so a run that
 // takes steps says so itself. Asking what it READS instead would make the
 // step loop the property of one kind of input.
-func (in *Instance) newRun(run *model.Run) (*runState, error) {
-	tr, err := in.newRunState(run)
+func (in *Instance) newRun(i int) (*runState, error) {
+	run := &in.m.Runs[i]
+	tr, err := in.newRunState(i, run)
 	if err != nil || run.Stated == nil || run.Stated.Asks == nil {
 		return tr, err
 	}
@@ -150,8 +152,8 @@ func (in *Instance) newRun(run *model.Run) (*runState, error) {
 	return tr, nil
 }
 
-// newRunState is a run of the segment run.
-func (in *Instance) newRunState(run *model.Run) (*runState, error) {
+// newRunState is a run of the segment run, the model's i'th.
+func (in *Instance) newRunState(i int, run *model.Run) (*runState, error) {
 	tg, base := run.Graphs, run.Base
 	n := tg.Rows
 	c := model.RunConfig(base, n, run.Dims(), run.BlockRun)
@@ -169,11 +171,10 @@ func (in *Instance) newRunState(run *model.Run) (*runState, error) {
 		ts.Close()
 		return nil, err
 	}
-	// A video class's entry is class len(tg.Classes)+i of the parts', and a
-	// picture stage's past them.
+	// A video class's entry is class len(tg.Classes)+i of the parts', a
+	// picture stage's past them, and libvips' passes past the stages'.
 	classes := append(append(tg.Classes[:len(tg.Classes):len(tg.Classes)], tg.Videos...), tg.Stages...)
 	if tg.Vips != nil {
-		// libvips' passes are the class past the stages'.
 		classes = append(classes, *tg.Vips)
 	}
 	words, stage := 0, 0
@@ -190,41 +191,13 @@ func (in *Instance) newRunState(run *model.Run) (*runState, error) {
 	if tg.Vips != nil {
 		tr.vipsTile = make([]float32, tg.Vips.Rows*model.StageWidth)
 	}
-	hn := n
-	var chain []nn.PartPlan
-	if tg.Chain {
-		hn = tg.Head.Values[tg.Head.In[0]].Rows
-		for _, g := range tg.Blocks {
-			chain = append(chain, ts.partPlan(g, g.Values[g.In[0]].Rows, in.m.RunFormats(g)))
+	if i < len(in.spanParts) {
+		if err := in.spanErr[i]; err != nil {
+			ts.Close()
+			return nil, fmt.Errorf("model: %w", err)
 		}
+		tr.parts = in.spanParts[i]
 	}
-	plans := nn.PartPlans{Head: ts.partPlan(tg.Head, hn, nil), Chain: chain}
-	for _, cl := range classes {
-		e := map[uint8]nn.PartPlan{}
-		for px, g := range cl.Entry {
-			e[px] = ts.partPlan(g, cl.Rows, nil)
-		}
-		plans.Entry = append(plans.Entry, e)
-		var band map[uint8]nn.PartPlan
-		for px, g := range cl.Band {
-			if band == nil {
-				band = map[uint8]nn.PartPlan{}
-			}
-			band[px] = ts.partPlan(g, cl.Rows, nil)
-		}
-		plans.Band, plans.Scratch = append(plans.Band, band), append(plans.Scratch, bandScratch(cl.Pic, cl.Rows, band != nil))
-	}
-	tapsW := make([]nn.Tensors, len(tg.Taps))
-	for j, g := range tg.Taps {
-		plans.Taps = append(plans.Taps, in.partPlan(g, n, in.m.RunTapFormats(int32(tg.TapBlocks[j]), g)))
-		tapsW[j] = &ts.dense.TapTensors[j]
-	}
-	parts, err := ts.places[routeLanes].(nn.PartPlacer).PlaceStated(plans, &ts.dense.RunsDense, tapsW)
-	if err != nil {
-		ts.Close()
-		return nil, fmt.Errorf("model: %w", err)
-	}
-	tr.parts = parts
 	if tg.Chain {
 		if err := tr.chainSetup(in.m, ts, tg); err != nil {
 			ts.Close()
@@ -244,6 +217,53 @@ func (in *Instance) newRunState(run *model.Run) (*runState, error) {
 		}
 	}
 	return tr, nil
+}
+
+// spanPlans is the parts plan of each of the model's runs, in its order:
+// what the instance's PlaceParts composes them from beside its other parts.
+func (s *Instance) spanPlans() []nn.SpanPlan {
+	out := make([]nn.SpanPlan, len(s.m.Runs))
+	for i := range s.m.Runs {
+		tg := s.m.Runs[i].Graphs
+		if tg == nil {
+			continue
+		}
+		n, hn := tg.Rows, tg.Rows
+		p := &out[i]
+		if tg.Chain {
+			hn = tg.Head.Values[tg.Head.In[0]].Rows
+			for _, g := range tg.Blocks {
+				p.Chain = append(p.Chain, s.partPlan(g, g.Values[g.In[0]].Rows, s.m.RunFormats(g)))
+			}
+		}
+		p.Head = s.partPlan(tg.Head, hn, nil)
+		// The classes in newRunState's order: the parts' class indices.
+		classes := append(append(tg.Classes[:len(tg.Classes):len(tg.Classes)], tg.Videos...), tg.Stages...)
+		if tg.Vips != nil {
+			classes = append(classes, *tg.Vips)
+		}
+		for _, cl := range classes {
+			e := map[uint8]nn.PartPlan{}
+			for px, g := range cl.Entry {
+				e[px] = s.partPlan(g, cl.Rows, nil)
+			}
+			p.Entry = append(p.Entry, e)
+			var band map[uint8]nn.PartPlan
+			for px, g := range cl.Band {
+				if band == nil {
+					band = map[uint8]nn.PartPlan{}
+				}
+				band[px] = s.partPlan(g, cl.Rows, nil)
+			}
+			p.Band, p.Scratch = append(p.Band, band), append(p.Scratch, bandScratch(cl.Pic, cl.Rows, band != nil))
+		}
+		p.Dense = &s.dense.RunsDense
+		for j, g := range tg.Taps {
+			p.Taps = append(p.Taps, s.partPlan(g, n, s.m.RunTapFormats(int32(tg.TapBlocks[j]), g)))
+			p.TapsW = append(p.TapsW, &s.dense.TapTensors[j])
+		}
+	}
+	return out
 }
 
 // bandScratch is the words a picture class of resize a and rows rows runs
@@ -359,6 +379,10 @@ func (s *Instance) ready(i int) error {
 	switch {
 	case i < 0 || i >= len(s.encoders):
 		return fmt.Errorf("model: the model has no run %d", i)
+	case s.encoders[i].run != nil && s.encoders[i].run.parts == nil && i < len(s.spanErr) && s.spanErr[i] != nil:
+		return fmt.Errorf("model: the run reading %v did not compose: %w", s.m.Runs[i].Decodes(), s.spanErr[i])
+	case s.encoders[i].run != nil && s.encoders[i].run.parts == nil:
+		return fmt.Errorf("model: the run reading %v has no parts placed", s.m.Runs[i].Decodes())
 	case s.encoders[i].run != nil:
 		return nil
 	case s.encoders[i].err != nil:
@@ -923,9 +947,6 @@ func (tr *runState) rowsCheck(in *model.Input) error {
 // block whose rows a later block or the head reads, and the grouping's
 // bounds where the chain groups its rows.
 func (tr *runState) chainSetup(m *model.Model, ts *Instance, tg *model.RunGraphs) error {
-	if _, ok := tr.parts.(nn.ChainedParts); !ok {
-		return fmt.Errorf("model: the device holding the tower runs no chained blocks")
-	}
 	// The entry's rows as long as its widest class's: a clip's sample
 	// formats', a picture's.
 	most := 0
@@ -1021,7 +1042,7 @@ func (tr *runState) chainValues(tg *model.RunGraphs, i int, cur []float32) [][]f
 // coarse geometry run over the groups of the live fine rows, not over
 // blockLive.
 func (ts *Instance) chainRun(tr *runState, tg *model.RunGraphs, words []uint32, px uint8, dst []float32, live, blockLive int) error {
-	ch := tr.parts.(nn.ChainedParts)
+	ch := tr.parts
 	cl := tg.Classes[0]
 	tr.size(cl.Rows, 0)
 	tr.posTab[0] = uint32(live)

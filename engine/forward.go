@@ -140,6 +140,11 @@ type Instance struct {
 	// inputs' rows in place (encodeSpans).
 	encoders []encoderRun
 	encSpans []model.Span
+	// spanParts is each run's parts on the CPU device, placed with the
+	// instance's other parts the first time they are placed (placeParts),
+	// spanErr why a run's did not compose.
+	spanParts []nn.SpanParts
+	spanErr   []error
 	// bidirAll makes a mixed prompt's every row one bidirectional run
 	// (bidirRuns): a non-causal decoder's prompt with pictures in it.
 	bidirAll bool
@@ -923,7 +928,7 @@ func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOp
 		for i := range s.encoders {
 			e := &s.encoders[i]
 			if e.err = s.prepErr(); e.err == nil {
-				if e.run, e.err = s.newRun(&m.Runs[i]); e.err != nil {
+				if e.run, e.err = s.newRun(i); e.err != nil {
 					e.run = nil
 				}
 			}
