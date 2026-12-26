@@ -110,20 +110,27 @@ func prefillMatchesForward(t *testing.T, opts ...Option) {
 
 // prefillArm is a model the device arm of TestPrefillMatchesForward holds
 // to its own Forward loop on a card: its prompt past its sliding window
-// where windows, cut to rows tokens where rows is not 0, and its whole
-// prompt's attention on the matrix unit where it attends.
+// where windows, of at least least tokens, cut to rows tokens where rows is
+// not 0, and its whole prompt's attention on the matrix unit where it
+// attends.
 type prefillArm struct {
 	name, path       string
 	windows, attends bool
-	rows             int
+	rows, least      int
 }
+
+// recurrentPromptRows is the recurrent arm's least prompt: mamba-130m's
+// projections are narrow enough that the composer's model prices a prompt
+// of its 37 tokens below the matrix unit's tiles, every call in the vector
+// band, and 256 on it.
+const recurrentPromptRows = 256
 
 // prefillCardArms is the device arm's models.
 func prefillCardArms() []prefillArm {
 	llama, gemma := testmodels.Path("Llama-3.2-1B-Instruct-Q4_K_M.gguf"), testmodels.Path("gemma-3-1b-it-Q4_K_M.gguf")
 	tiny, mamba := testmodels.Path("tinyllama-1.1b-q3_K_M.gguf"), testmodels.Path("mamba/mamba-130m-hf.Q8_0.gguf")
 	arms := []prefillArm{{name: "composed", path: llama, attends: true}, {name: "windowed", path: gemma, windows: true, attends: true},
-		{name: "tinyllama composed", path: tiny, attends: true}, {name: "recurrent", path: mamba}}
+		{name: "tinyllama composed", path: tiny, attends: true}, {name: "recurrent", path: mamba, least: recurrentPromptRows}}
 	for _, rows := range []int{2, 5, 9} {
 		arms = append(arms, prefillArm{name: fmt.Sprintf("recurrent/%d rows", rows), path: mamba, rows: rows})
 	}
@@ -146,6 +153,7 @@ func prefillOnCard(t *testing.T, dev string, arm prefillArm, opts ...gpu.Option)
 		}
 		minTok = windowOf(m) + 96
 	}
+	minTok = max(minTok, arm.least)
 	// JITLLM_TEST_MINTOK lengthens the prompt to at least that many tokens,
 	// which JITLLM_TEST_NTOK then cuts to the length a run holds.
 	if k, err := strconv.Atoi(os.Getenv("JITLLM_TEST_MINTOK")); err == nil && k > minTok {
