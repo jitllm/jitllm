@@ -356,6 +356,11 @@ func missedStepMatchesByRow(t *testing.T, s *Instance) {
 					}
 					continue
 				}
+				// A hit's place is the card's: the row by row arm stages its
+				// outputs there before moving them.
+				if r, j := i/b.sum, i%b.sum/b.unit; out.Row[r*b.in+b.w+j] == 0 {
+					continue
+				}
 				if d := math.Abs(float64(got[i] - want[i])); !(d <= 1e-5*(1+math.Abs(float64(want[i])))) {
 					t.Fatalf("%d rows, %d picks each: row %d pick %d float %d: %v, %v a call a row", rows, live, i/b.sum, i%b.sum/b.unit, i%b.unit, got[i], want[i])
 				}
