@@ -31,7 +31,8 @@ import (
 //     model is not promoted onto that card again while it is loaded.
 //
 // A unified device is never grown: its memory is the host's and adds no
-// bandwidth.
+// bandwidth. Nor is a card whose budget the model's load stated (`=MAX`,
+// gpu.Room.Stated): that figure is the caller's.
 type DefaultMemoryPolicy struct {
 	mu      sync.Mutex
 	grown   map[growKey]uint64
@@ -285,7 +286,7 @@ func (p *DefaultMemoryPolicy) promote(e *Engine, models []*LoadedModel, d Memory
 		}
 		k := growKey{lm, d.Key}
 		g, i := cardOf(lm, d.Key)
-		if g == nil || !movable(lm) || p.slower[k] || p.trials[lm] != nil || p.pending[lm] != nil {
+		if g == nil || !movable(lm) || p.slower[k] || p.trials[lm] != nil || p.pending[lm] != nil || g.Rooms()[i].Stated {
 			continue
 		}
 		if _, off := want(lm, g); len(off) == 0 {

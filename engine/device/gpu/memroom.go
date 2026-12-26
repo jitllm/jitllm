@@ -29,8 +29,9 @@ type Room struct {
 	Key, Name string
 	// Free and Total are what the driver reports now.
 	Free, Total uint64
-	// Unified says the device's memory is the host's.
-	Unified bool
+	// Unified says the device's memory is the host's; Stated that the caller
+	// set its budget (Slot.Stated).
+	Unified, Stated bool
 	// Floor is what the device keeps free (KeepFree), 0 none.
 	Floor uint64
 	// Used and Limit are this tier's charge on the device and its budget;
@@ -55,7 +56,7 @@ func (g *GPU) Rooms() []Room {
 	hw := g.Hardware()
 	out := make([]Room, len(g.devs))
 	for i, d := range g.devs {
-		r := Room{Key: hw[i].Key, Name: d.name, Unified: unified(d.dev), Floor: d.floor}
+		r := Room{Key: hw[i].Key, Name: d.name, Unified: unified(d.dev), Stated: d.stated, Floor: d.floor}
 		if free, total, err := d.dev.Mem(); err == nil {
 			r.Free, r.Total, r.OK = free, total, true
 		}

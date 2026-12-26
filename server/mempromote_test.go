@@ -2,6 +2,7 @@ package server
 
 import (
 	"path"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -80,5 +81,55 @@ func promoteOnce(t *testing.T, spec, name string, short bool) {
 	}
 	if short && regrows == 0 {
 		t.Fatalf("the estimate covered every block: the gate needs one that falls short of the composer's buffers")
+	}
+}
+
+// TestAStatedCardBudgetIsNotGrown: a load that states its card's budget
+// (`=MAX`) keeps that figure. The blocks past it run on the CPU with the rest
+// of the card free, and the policy's promotion leaves them there and the
+// budget where the load put it.
+//
+// VIOLATION SIGNATURE. Without the Stated check in promote the budget grows
+// past the figure and the blocks land on the card.
+func TestAStatedCardBudgetIsNotGrown(t *testing.T) {
+	for _, def := range []string{"cuda:0", "vulkan:0"} {
+		api, _, _ := strings.Cut(def, ":")
+		t.Run(api, func(t *testing.T) {
+			spec := testdevices.Like(t, def) + "=" + strconv.FormatUint(512<<20, 10)
+			e := New(admitConfig(Config{Version: "test", NoMemCache: true, NoMemoryWatch: true}))
+			defer e.Close()
+			lm, err := e.LoadModel(LoadOptions{Path: modelPath(t, "Qwen3-0.6B-Q8_0.jlm"), ModelID: "m", DeviceIDs: []string{spec, nn.CPU}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			g, nl, was := lm.gpuTier(), lm.m.Cfg.NLayer, instBlocks(lm)
+			if g == nil || was == nl {
+				t.Fatalf("%d of %d blocks on the card under %s: the gate needs blocks the figure leaves on the CPU", was, nl, spec)
+			}
+			r0 := g.Rooms()[0]
+			if !r0.Stated {
+				t.Fatalf("the card's room under %s does not say the load stated its budget", spec)
+			}
+			c := e.memRead()
+			if len(c.Cards) != 1 {
+				t.Fatalf("the watch read %d cards, want the one", len(c.Cards))
+			}
+			d := c.Cards[0]
+			d.Stable = d.Free + d.Held
+			if d.Room() < 1<<30 {
+				t.Fatalf("the card has %d MiB of room: the gate needs room a promotion would spend", d.Room()>>20)
+			}
+			p := &DefaultMemoryPolicy{}
+			p.Settle(e, MemoryChange{})
+			p.mu.Lock()
+			p.promote(e, e.Models(), d)
+			p.mu.Unlock()
+			n, r := instBlocks(lm), g.Rooms()[0]
+			t.Logf("%s: %d of %d blocks on the card at the load and %d after a promotion with %d MiB of room; budget %d MiB, was %d",
+				spec, was, nl, n, d.Room()>>20, r.Limit>>20, r0.Limit>>20)
+			if n != was || r.Limit != r0.Limit || p.Promotions.Load() != 0 {
+				t.Fatalf("a promotion moved a stated budget from %d to %d MiB and the card's blocks from %d to %d", r0.Limit>>20, r.Limit>>20, was, n)
+			}
+		})
 	}
 }

@@ -2434,8 +2434,9 @@ type devShared struct {
 	readsOnce sync.Once
 	reads     chan streamJob
 	readsQuit chan struct{}
-	// name is Slot.Name.
-	name string
+	// name is Slot.Name; stated is Slot.Stated.
+	name   string
+	stated bool
 	// borrowed says dev is another tier's (a sibling's, owner.go): Close
 	// leaves it open.
 	borrowed bool
@@ -2659,6 +2660,9 @@ type Slot struct {
 	// Floor is the memory the device keeps free (KeepFree), 0 none: Bytes
 	// was planned with it, and the tier's watch keeps it while it runs.
 	Floor uint64
+	// Stated says the caller wrote Bytes (a `=MAX` beside the device, or
+	// WithBudget): the most the device spends.
+	Stated bool
 }
 
 // defaultBudget is the budget when neither the caller nor the device says:
@@ -2784,6 +2788,7 @@ func (g *GPU) addSlot(i int, s Slot) {
 		why:        why,
 		ord:        i,
 		name:       DeviceName(s.Name),
+		stated:     s.Stated,
 		res:        map[resKey]*resident{},
 		limit:      limit,
 		floor:      s.Floor,

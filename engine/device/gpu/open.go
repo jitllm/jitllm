@@ -991,6 +991,7 @@ func planSlots(devs []backend.Device, asks []sched.Mem, o openOpts) []Slot {
 		if i < len(asks) && !asks[i].Zero() {
 			fig, src = asks[i], "the spec"
 		}
+		stated := fig.Bytes > 0 || fig.Share()
 		ask := fig.Of(total)
 		if fig.Share() {
 			src = fmt.Sprintf("%s's %s of %.2f GiB", src, fig, float64(total)/(1<<30))
@@ -1006,7 +1007,7 @@ func planSlots(devs []backend.Device, asks []sched.Mem, o openOpts) []Slot {
 			// of the machine.
 			limit, why = share, whyShare(o)
 		}
-		slots[i] = Slot{Dev: d, Bytes: limit, Why: why, Floor: floor}
+		slots[i] = Slot{Dev: d, Bytes: limit, Why: why, Floor: floor, Stated: stated}
 	}
 	// One pool per heap, in two passes: group the devices that share bytes
 	// (every unified device shares the host's; devices reporting the same
