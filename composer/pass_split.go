@@ -334,7 +334,10 @@ func (s Split) apply(n *Kernel, d Device, width int) ([]*Kernel, bool, error) {
 		}
 	}
 	out := n.Bufs[n.Stores[st].Buf].Operand
-	planes := Operand{Kind: OperandScratch, Name: out.Name + ".planes", Of: out.Of}
+	// Named for the kernel too: a later split of the combine cuts its sum
+	// into planes of its own, which named for the output alone would be the
+	// planes it reads.
+	planes := Operand{Kind: OperandScratch, Name: n.Name + "." + out.Name + ".planes", Of: out.Of}
 	at := segmentAxis(n)
 	shape := slices.Insert(slices.Clone(n.Space), at, S)
 	p := n.clone()

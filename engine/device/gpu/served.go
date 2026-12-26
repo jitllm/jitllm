@@ -656,7 +656,49 @@ func (g *devTier) compilePart(sl *composedPart, codes []composer.Code, rows int)
 		}
 	}
 	f.share(sl.paged != nil, rows)
+	if err := f.bindsApart(); err != nil {
+		f.close()
+		return nil, err
+	}
 	return f, nil
+}
+
+// bindsApart refuses a form a code of which binds one buffer, as share lays
+// them out, to two parameters a phase writes one of and reads or writes the
+// other (ir.Kernel.ValidateBinding).
+func (f *partForm) bindsApart() error {
+	for ci, fc := range f.codes {
+		src, ok := fc.k.(backend.IRSource)
+		if !ok || src.IR() == nil {
+			continue
+		}
+		args := f.args[ci]
+		same := func(a, b int) bool { return a < len(args) && b < len(args) && f.sameBuf(args[a], args[b]) }
+		if err := src.IR().ValidateBinding(same); err != nil {
+			return fmt.Errorf("the composer's kernel %d: %w", ci, err)
+		}
+	}
+	return nil
+}
+
+// sameBuf says a and b bind one buffer of the form's or of its call site's.
+func (f *partForm) sameBuf(a, b partArg) bool {
+	if a.kind != b.kind {
+		return false
+	}
+	switch a.kind {
+	case partOwn:
+		return f.slot[a.i] == f.slot[b.i]
+	case partIn, partOut:
+		return a.i == b.i
+	case partVector:
+		return a.role == b.role
+	case partTable:
+		return a.table == b.table
+	case partWeight:
+		return a.role == b.role && a.region == b.region && a.from == b.from
+	}
+	return a.kind == partCut
 }
 
 // passSweeps finds the sweeps a form over a history read in passes runs,
