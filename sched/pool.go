@@ -117,6 +117,9 @@ func (p *Pool) SetSpinFor(d time.Duration) {
 // park at once.
 func (p *Pool) Spinning() bool { return p.w().spin.Load() > 0 }
 
+// SpinBudget is how long the workers spin before parking at their next wait.
+func (p *Pool) SpinBudget() time.Duration { return time.Duration(p.w().spin.Load()) }
+
 // WithSpin sets how long a worker spins before parking. Zero parks immediately.
 func WithSpin(d time.Duration) Option {
 	return func(c *config) { c.spin, c.spinSet = d, true }
