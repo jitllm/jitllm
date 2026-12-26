@@ -100,8 +100,8 @@ func (m *gcMeter) read() gcSample {
 // gcDelta prints what the collector did between two samples, per unit of work.
 func gcDelta(phase string, a, b gcSample, units int) {
 	u := float64(units)
-	fmt.Printf("gc %s: %.1f allocs/tok %.0f B/tok, %d cycle(s), %d pause(s) %.3f ms, gc cpu %.3f s (assist %.3f s), goal %.2f GiB\n",
-		phase, float64(b.allocObjects-a.allocObjects)/u, float64(b.allocBytes-a.allocBytes)/u,
+	fmt.Printf("gc %s: %.1f allocs/tok %.0f B/tok (%d object(s), %d B), %d cycle(s), %d pause(s) %.3f ms, gc cpu %.3f s (assist %.3f s), goal %.2f GiB\n",
+		phase, float64(b.allocObjects-a.allocObjects)/u, float64(b.allocBytes-a.allocBytes)/u, b.allocObjects-a.allocObjects, b.allocBytes-a.allocBytes,
 		b.cycles-a.cycles, b.pauses-a.pauses, (b.pause-a.pause)*1e3,
 		b.gcCPU-a.gcCPU, b.assistCPU-a.assistCPU, float64(b.heapGoal)/(1<<30))
 }
