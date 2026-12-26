@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jitllm/jitllm/engine"
+	"github.com/jitllm/jitllm/engine/probe"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/nn"
 )
@@ -33,7 +34,10 @@ import (
 // the median of the per-round B/A ratios of TTFT and of decode tok/s, with
 // their IQR, refused above 0.10 (RULE 2). JITLLM_MEMROW_ROUNDS (default 20),
 // JITLLM_MEMROW_PROMPT (prompt tokens, 512) and JITLLM_MEMROW_GEN (generated
-// tokens, 128) set the lengths, which the row names.
+// tokens, 128) set the lengths, which the row names. Each arm's decode is
+// also its bytes a token times its rate, as a fraction of the read wall of
+// where its blocks run, measured after the rounds in this process: the card's
+// (probe.ReadRate), or the host's (probe.Host) for an arm on the CPU.
 func TestMemoryWatchRow(t *testing.T) {
 	kind := os.Getenv("JITLLM_MEMROW")
 	if kind != "freed" && kind != "idle" {
@@ -116,7 +120,7 @@ func TestMemoryWatchRow(t *testing.T) {
 			time.Since(start).Round(time.Second), eagerFreed>>20, instBlocks(la), instBlocks(lc))
 	}
 
-	pair := func(label string, a, b *Engine, la, lb *LoadedModel) {
+	pair := func(label string, a, b *Engine, la, lb *LoadedModel) (rateA, rateB float64) {
 		at, bt := instBlocks(la), instBlocks(lb)
 		gen(a, -2)
 		gen(b, -2)
@@ -151,11 +155,34 @@ func TestMemoryWatchRow(t *testing.T) {
 		if !ok {
 			t.Errorf("%s: a ratio's IQR/median is over 0.10: the row is refused", label)
 		}
+		return medianOf(sa, func(s sample) float64 { return s.tps }), medianOf(sb, func(s sample) float64 { return s.tps })
 	}
 	pair("A/A", ea, ec, la, lc)
-	pair("A/B", ea, eb, la, lb)
+	rateA, rateB := pair("A/B", ea, eb, la, lb)
 	_, cnt := eb.Memory()
 	t.Logf("B's watch: %+v", cnt)
+
+	cardWall, err := probe.ReadRate(other, 512<<20, 21)
+	if err != nil {
+		t.Fatalf("the card's read wall: %v", err)
+	}
+	perTok := float64(la.m.BytesPerToken())
+	arm := func(name string, lm *LoadedModel, rate float64) {
+		wall, where := cardWall, spec+" read wall (probe.ReadRate)"
+		if instBlocks(lm) == 0 {
+			hd, err := probe.Host()
+			if err != nil {
+				t.Fatalf("the host's read wall: %v", err)
+			}
+			wall, where = hd.Bandwidth, "host read wall (probe.Host)"
+		} else if instBlocks(lm) != nl {
+			where += ", " + strconv.Itoa(instBlocks(lm)) + " of " + strconv.Itoa(nl) + " blocks on the card"
+		}
+		gbs := perTok * rate / 1e9
+		t.Logf("%s: %.4f GB/token x %.2f tok/s = %.2f GB/s = %.1f%% of the %.2f GB/s %s", name, perTok/1e9, rate, gbs, 100*gbs/(wall/1e9), wall/1e9, where)
+	}
+	arm("A", la, rateA)
+	arm("B", lb, rateB)
 }
 
 // ratioMedian is the median of the per-round ratios r and their quartiles.
