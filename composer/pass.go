@@ -212,6 +212,8 @@ type walked struct {
 	at   int
 	errs []error
 	took []time.Duration
+	// settled is the Simplify passes the walk left out (walkKernel).
+	settled int
 }
 
 // walkKernelRun is run over ks: each kernel walked through every pass of the
@@ -306,12 +308,17 @@ func walkKernelRun(run []KernelPass, ks []*Kernel, d Device, c *formCache) (out 
 	at = len(run)
 	took := make([]time.Duration, len(run))
 	var walking time.Duration
+	settled := 0
 	for _, r := range rs {
 		at = min(at, r.at)
 		for j, t := range r.took {
 			took[j] += t
 			walking += t
 		}
+		settled += r.settled
+	}
+	if c != nil {
+		c.settled.Add(int64(settled))
 	}
 	// The walks run side by side, so their times sum past the run's: each
 	// pass is charged its share of the run's time, as a pass over every
@@ -363,22 +370,41 @@ func walkKernelRun(run []KernelPass, ks []*Kernel, d Device, c *formCache) (out 
 func walkKernel(run []KernelPass, k *Kernel, d Device) walked {
 	w := walked{at: len(run), took: make([]time.Duration, len(run))}
 	cur := []*Kernel{k}
+	// settled[i] is the Simplify cur[i] is as it leaves a kernel, where one
+	// made it or found nothing to change in it and no pass changed it since:
+	// that Simplify again changes nothing, so it is left out.
+	settled := []*Simplify{nil}
 	for j, p := range run {
 		t0 := time.Now()
+		sp, simplify := p.(Simplify)
 		next := make([]*Kernel, 0, len(cur))
-		for _, x := range cur {
+		nextSettled := make([]*Simplify, 0, len(cur))
+		for i, x := range cur {
+			if simplify && settled[i] != nil && *settled[i] == sp {
+				w.settled++
+				next, nextSettled = append(next, x), append(nextSettled, settled[i])
+				continue
+			}
 			ns, changed, err := p.Kernel(x, d)
 			if err != nil {
 				w.errs = append(w.errs, err)
 				continue
 			}
+			by := settled[i]
+			if simplify {
+				by = &sp
+			}
 			if !changed {
-				next = append(next, x)
+				next, nextSettled = append(next, x), append(nextSettled, by)
 				continue
+			}
+			if !simplify {
+				by = nil
 			}
 			for _, n := range ns {
 				n.Passes = append(append([]string(nil), x.Passes...), p.Name())
 				n.compact()
+				nextSettled = append(nextSettled, by)
 			}
 			next = append(next, ns...)
 		}
@@ -387,7 +413,7 @@ func walkKernel(run []KernelPass, k *Kernel, d Device) walked {
 			w.at = j
 			return w
 		}
-		cur = next
+		cur, settled = next, nextSettled
 	}
 	w.out = cur
 	return w
