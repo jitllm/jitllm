@@ -7,16 +7,16 @@ import (
 
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/composer"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/format/quant"
 	"github.com/jitllm/jitllm/graph"
-	"github.com/jitllm/jitllm/nn"
 )
 
-// Rows apart from any block (nn.ComposedRows, nn.RowsPart): the tower's
+// Rows apart from any block (ComposedRows, device.RowsPart): the tower's
 // entry over a picture and its projector over its last block's rows, a
 // prediction block's entry over its tokens and the trunk's hidden rows
-// (nn.ComposedMTP), graphs of generic ops the model states, formed by the
+// (ComposedMTP), graphs of generic ops the model states, formed by the
 // composer and run on the card holding the highest block, in a submission
 // of their own, the rows uploaded and read back. The weights are held for
 // the model as the head is, at no block's slot; a call forms nothing past
@@ -47,8 +47,8 @@ type rowsState struct {
 	sv                          *servedPart
 	inB, outB, reqB, posB, tokB []byte
 	moreB                       [][]byte
-	// kind is what the call is counted as (nn.RowsPart.Kind).
-	kind nn.Part
+	// kind is what the call is counted as (device.RowsPart.Kind).
+	kind device.Part
 	err  error
 	to   launchTo
 	lc   launcher
@@ -64,12 +64,12 @@ type rowsState struct {
 // from the host and out read back, req the request's words, pos the
 // positions' and toks the rows' tokens (nil for none); false where the card
 // does not, its reason counted (Stats.Steps).
-func (g *GPU) RunRows(p *nn.RowsPart, live int, req, pos, toks []uint32, out []float32, in ...[]float32) bool {
+func (g *GPU) RunRows(p *device.RowsPart, live int, req, pos, toks []uint32, out []float32, in ...[]float32) bool {
 	return g.runRows(0, p, live, req, pos, toks, out, in...)
 }
 
 // runRows is RunRows in session sid's view of the card.
-func (g *GPU) runRows(sid uint64, p *nn.RowsPart, live int, req, pos, toks []uint32, out []float32, in ...[]float32) bool {
+func (g *GPU) runRows(sid uint64, p *device.RowsPart, live int, req, pos, toks []uint32, out []float32, in ...[]float32) bool {
 	g.mu.Lock()
 	d := g.rowsTier()
 	g.mu.Unlock()
@@ -84,20 +84,20 @@ func (g *GPU) runRows(sid uint64, p *nn.RowsPart, live int, req, pos, toks []uin
 	return v.RunRows(p, live, req, pos, toks, out, in...)
 }
 
-// RunRows is nn.RowsRunner under this session's device locks.
-func (s *gpuSession) RunRows(p *nn.RowsPart, live int, req, pos, toks []uint32, out []float32, in ...[]float32) bool {
+// RunRows is engine.RowsRunner under this session's device locks.
+func (s *gpuSession) RunRows(p *device.RowsPart, live int, req, pos, toks []uint32, out []float32, in ...[]float32) bool {
 	defer s.leave(s.enter())
 	return s.g.runRows(s.sid, p, live, req, pos, toks, out, in...)
 }
 
 // PrepRows forms p on the card holding the highest block, its tensors and
 // a call's buffers held: at a placement, so no picture forms it.
-func (g *GPU) PrepRows(p *nn.RowsPart) bool {
+func (g *GPU) PrepRows(p *device.RowsPart) bool {
 	return g.prepRows(0, p)
 }
 
 // prepRows is PrepRows in session sid's view of the card.
-func (g *GPU) prepRows(sid uint64, p *nn.RowsPart) bool {
+func (g *GPU) prepRows(sid uint64, p *device.RowsPart) bool {
 	g.mu.Lock()
 	d := g.rowsTier()
 	g.mu.Unlock()
@@ -113,7 +113,7 @@ func (g *GPU) prepRows(sid uint64, p *nn.RowsPart) bool {
 }
 
 // ReleaseRows lets one PrepRows of p go on every card holding it.
-func (g *GPU) ReleaseRows(p *nn.RowsPart) {
+func (g *GPU) ReleaseRows(p *device.RowsPart) {
 	g.mu.Lock()
 	devs := slices.Clone(g.devs)
 	g.mu.Unlock()
@@ -123,19 +123,19 @@ func (g *GPU) ReleaseRows(p *nn.RowsPart) {
 }
 
 // ReleaseRows is GPU.ReleaseRows under this session's device locks.
-func (s *gpuSession) ReleaseRows(p *nn.RowsPart) {
+func (s *gpuSession) ReleaseRows(p *device.RowsPart) {
 	defer s.leave(s.enter())
 	s.g.ReleaseRows(p)
 }
 
 // PrepRows is GPU.PrepRows under this session's device locks.
-func (s *gpuSession) PrepRows(p *nn.RowsPart) bool {
+func (s *gpuSession) PrepRows(p *device.RowsPart) bool {
 	defer s.leave(s.enter())
 	return s.g.prepRows(s.sid, p)
 }
 
 // PrepRows is GPU.PrepRows on this card.
-func (g *devTier) PrepRows(p *nn.RowsPart) bool {
+func (g *devTier) PrepRows(p *device.RowsPart) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	defer g.scratchWin().close()
@@ -171,7 +171,7 @@ type rowsHeld struct {
 // and each tensor and vector no other part holds, are given back, and the
 // calls' buffers with the last part's. A part no placement formed here is
 // left alone.
-func (g *devTier) ReleaseRows(p *nn.RowsPart) {
+func (g *devTier) ReleaseRows(p *device.RowsPart) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	rs := &g.rows
@@ -230,7 +230,7 @@ func (g *devTier) ReleaseRows(p *nn.RowsPart) {
 
 // outRows is the rows p writes over live rows: its output's own where the
 // graph states a grid of them, else live.
-func outRows(p *nn.RowsPart, live int) int {
+func outRows(p *device.RowsPart, live int) int {
 	if r := p.Graph.Values[p.Graph.Out[0]].Rows; r > 0 {
 		return r
 	}
@@ -238,7 +238,7 @@ func outRows(p *nn.RowsPart, live int) int {
 }
 
 // RunRows is GPU.RunRows on this card.
-func (g *devTier) RunRows(p *nn.RowsPart, live int, req, pos, toks []uint32, out []float32, in ...[]float32) bool {
+func (g *devTier) RunRows(p *device.RowsPart, live int, req, pos, toks []uint32, out []float32, in ...[]float32) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	defer g.scratchWin().close()
@@ -350,7 +350,7 @@ func (g *devTier) rowsSession(s backend.Session) {
 // bytes in holds of each, grown where one is short, and sizes the call's
 // slices to the values it reads. The slices grow only where a wider call
 // arrives, so a warm call of the same shape allocates nothing.
-func (g *devTier) moreBufs(p *nn.RowsPart, in [][]float32) error {
+func (g *devTier) moreBufs(p *device.RowsPart, in [][]float32) error {
 	rs := &g.rows
 	n := len(in) - 1
 	// Each slice is grown against its own length: moreB is sized to the
@@ -428,7 +428,7 @@ func (rs *rowsState) bindTables(sv *servedPart) {
 }
 
 // servedRows is p's form on the card, its weights and vectors held.
-func (g *devTier) servedRows(p *nn.RowsPart) (*servedPart, error) {
+func (g *devTier) servedRows(p *device.RowsPart) (*servedPart, error) {
 	rs := &g.rows
 	sk := servedKey{kind: p.Kind(), graph: p.Graph, rows: p.Rows}
 	if sv := g.served[sk]; sv != nil && rs.req != nil {
@@ -459,7 +459,7 @@ func (g *devTier) servedRows(p *nn.RowsPart) (*servedPart, error) {
 			}
 			formats[b.Role], vectors[b.Role] = jlm.TypeF32, buf
 			if b.Rows > 1 && b.K > 0 && len(v) == b.Rows*b.K {
-				r, err := g.rowsWeight(p.File, nn.Weight{T: quant.F32, Data: f32b(v), Rows: b.Rows, K: b.K})
+				r, err := g.rowsWeight(p.File, jlm.Weight{T: quant.F32, Data: f32b(v), Rows: b.Rows, K: b.K})
 				if err != nil {
 					return nil, fmt.Errorf("%v: %w", b.Role, err)
 				}
@@ -495,7 +495,7 @@ func (g *devTier) servedRows(p *nn.RowsPart) (*servedPart, error) {
 
 // rowsWeight is w held on the card for the picture rows, at no block's
 // slot.
-func (g *devTier) rowsWeight(f *jlm.File, w nn.Weight) (*resident, error) {
+func (g *devTier) rowsWeight(f *jlm.File, w jlm.Weight) (*resident, error) {
 	rs := &g.rows
 	data := w.Data
 	if len(data) == 0 && w.Packed != nil {
@@ -634,7 +634,7 @@ func (g *GPU) rowsTier() *devTier {
 // blockWeight is w, an entry of a block's page in f, read into this card's
 // frames over f: the page held while the upload copies its planes, which
 // release lets go.
-func (g *devTier) blockWeight(f *jlm.File, w nn.Weight) (nn.Weight, func(), error) {
+func (g *devTier) blockWeight(f *jlm.File, w jlm.Weight) (jlm.Weight, func(), error) {
 	fr, err := g.framesOf(f)
 	if err != nil {
 		return w, nil, err
@@ -657,7 +657,7 @@ func (g *devTier) blockWeight(f *jlm.File, w nn.Weight) (nn.Weight, func(), erro
 		return w, nil, fmt.Errorf("reading the block's entry into the card's frames failed")
 	}
 	w.Data = qs
-	p := nn.Packed{}
+	p := jlm.PackedSpans{}
 	if w.Packed != nil {
 		p = *w.Packed
 	}

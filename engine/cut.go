@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // cutHalf is the model.Model.DerivedBlockGraph key of a cut block's card
@@ -21,7 +21,7 @@ func expertsOnCPU(where string) bool { return onCPU(where) || where == "host" }
 // (graph.Cut), for a placement that runs them on the CPU device and the rest
 // of the block on a card: the card's plan of the first half and the CPU
 // device's statement of the second. ok is false for a block stating none.
-func (s *Instance) cutBlock(li int) (first nn.LayerPlan, rest nn.BlockSpec, ok bool, err error) {
+func (s *Instance) cutBlock(li int) (first device.LayerPlan, rest device.BlockSpec, ok bool, err error) {
 	g := s.m.Composing().BlockGraph(li)
 	if g == nil || g.Routed == (graph.Region{}) {
 		return first, rest, false, nil
@@ -53,7 +53,7 @@ func (s *Instance) cutBlock(li int) (first nn.LayerPlan, rest nn.BlockSpec, ok b
 // then the CPU device composes the second half -- after, since placing the
 // block on the card lets go of what the CPU device held of it; took is false
 // where the block states no routed experts or the card declines.
-func (s *Instance) offerCut(adm nn.LayerDevice, li int) (took bool, err error) {
+func (s *Instance) offerCut(adm device.Layer, li int) (took bool, err error) {
 	first, rest, ok, err := s.cutBlock(li)
 	if err != nil || !ok {
 		return false, err
@@ -63,7 +63,7 @@ func (s *Instance) offerCut(adm nn.LayerDevice, li int) (took bool, err error) {
 		return false, err
 	}
 	s.markOnDev(li)
-	if rest.Why != nn.DeclineServes || !s.places[routeLanes].PrepLayer(li, &nn.LayerPlan{Spec: &rest}, nil) {
+	if rest.Why != device.DeclineServes || !s.places[routeLanes].PrepLayer(li, &device.LayerPlan{Spec: &rest}, nil) {
 		return false, fmt.Errorf("engine: the CPU device does not compose block %d's routed experts: %v", li, rest.Why)
 	}
 	s.holdFrame(li, routeLanes, 1)
@@ -152,7 +152,7 @@ func (s *Instance) cutFor(r *route, li, n int) {
 // cutRest runs block li's second half on the CPU device over the n rows the
 // card's first half left in the cut, writing the residual x; the caller has
 // opened the CPU device's run.
-func (s *Instance) cutRest(li, pos, n int, x []float32, cs nn.RopeTables) error {
+func (s *Instance) cutRest(li, pos, n int, x []float32, cs graph.RopeTables) error {
 	s.crossCall()
 	defer s.crossReturned()
 	r := &s.routes[routeLanes]

@@ -1,9 +1,8 @@
 package engine
 
 import (
+	"github.com/jitllm/jitllm/engine/device"
 	"slices"
-
-	"github.com/jitllm/jitllm/nn"
 )
 
 // noSysSeen is a holding no device reports, so the next followSystem applies.
@@ -11,8 +10,8 @@ const noSysSeen = ^uint64(0)
 
 // watchSystem makes d the device this instance counts against the system memory's budgets,
 // letting the one it had go, and re-divides the page budget for the change.
-func (s *Instance) watchSystem(d nn.LayerDevice) {
-	hr, _ := d.(nn.HostReserver)
+func (s *Instance) watchSystem(d device.Layer) {
+	hr, _ := d.(HostReserver)
 	if s.pc != nil {
 		s.pc.setReserver(s, hr)
 	} else {
@@ -33,7 +32,7 @@ func (s *Instance) applyQuota() {
 		held = s.sysRes.HostReserved()
 	}
 	for _, p := range s.places {
-		if q, ok := p.(nn.PageQuota); ok {
+		if q, ok := p.(PageQuota); ok {
 			q.SetPageQuota(s.pageQuota.Load(), held)
 		}
 	}
@@ -51,7 +50,7 @@ func (s *Instance) SetPageBudget(bytes uint64) int {
 		k.asked.Store(bytes)
 	}
 	s.pageQuota.Store(bytes)
-	if fb, ok := s.ld.(nn.FrameBudgeter); ok && s.m.Container != nil {
+	if fb, ok := s.ld.(FrameBudgeter); ok && s.m.Container != nil {
 		fb.SetFrameBudget(s.m.Container, bytes)
 	}
 	s.applyQuota()
@@ -61,18 +60,18 @@ func (s *Instance) SetPageBudget(bytes uint64) int {
 // PageBudget is this instance's page quota (SetPageBudget).
 func (s *Instance) PageBudget() uint64 { return s.pageQuota.Load() }
 
-// holdOn makes o the device route r holds the model on (nn.ModelOwner),
+// holdOn makes o the device route r holds the model on (device.ModelOwner),
 // letting the one it held go: a device keeps what the model placed until the
 // last instance holding it lets it go, and what the pages the prefix cache
 // names there keep until each instance that let it go forgets it
 // (forgetLeft).
-func (s *Instance) holdOn(r int, o nn.ModelOwner) {
+func (s *Instance) holdOn(r int, o device.ModelOwner) {
 	if o == s.owners[r] {
 		return
 	}
 	if s.owners[r] != nil {
 		s.owners[r].ReleaseModel(s.m.Id)
-		if c, ok := s.owners[r].(nn.ModelCloser); ok {
+		if c, ok := s.owners[r].(ModelCloser); ok {
 			s.released = append(s.released, c)
 		}
 	}
@@ -81,7 +80,7 @@ func (s *Instance) holdOn(r int, o nn.ModelOwner) {
 		return
 	}
 	o.HoldModel(s.m.Id)
-	if c, ok := o.(nn.ModelCloser); ok {
+	if c, ok := o.(ModelCloser); ok {
 		if i := slices.Index(s.released, c); i >= 0 {
 			s.released = slices.Delete(s.released, i, i+1)
 			c.ForgetModel(s.m.Id, nil)
@@ -90,7 +89,7 @@ func (s *Instance) holdOn(r int, o nn.ModelOwner) {
 }
 
 // forgetLeft tells every device the instance let go while it lived that it is
-// closing (nn.ModelCloser.ForgetModel): what the pages the prefix cache
+// closing (ModelCloser.ForgetModel): what the pages the prefix cache
 // names kept there goes once no instance holds the model and none that let
 // it go lives, the pages handed to the store its sessions share first
 // (kvHome).
@@ -105,13 +104,13 @@ func (s *Instance) forgetLeft() {
 	s.released = nil
 }
 
-// letGo is a closing instance's release of route r's device (nn.ModelCloser):
+// letGo is a closing instance's release of route r's device (ModelCloser):
 // the last gives the card back whole, the pages the prefix cache names there
 // handed to the store its sessions share (kvHome) before they are freed.
 func (s *Instance) letGo(r int) {
 	o := s.owners[r]
 	s.owners[r] = nil
-	switch c, ok := o.(nn.ModelCloser); {
+	switch c, ok := o.(ModelCloser); {
 	case ok && s.homeStore != nil:
 		c.CloseModel(s.m.Id, instHome{s})
 	case ok:

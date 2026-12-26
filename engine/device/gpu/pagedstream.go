@@ -6,8 +6,8 @@ import (
 
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/composer"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/graph"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // Attention over a history whose oldest pages are in host memory (kvevict.go).
@@ -437,7 +437,7 @@ func (g *devTier) selBufs(bs *blockScratch, l *layer) error {
 // in more (layer.kvMore). c is where the host acts in the codes outside
 // the passes (cutRun), nil for nowhere; none may lie inside a sweep.
 // Callers hold g.mu, inside the submission's session.
-func (sv *servedPart) streamRun(g *devTier, lc *launcher, s backend.Session, inst *partInst, kind nn.Part, bs *blockScratch,
+func (sv *servedPart) streamRun(g *devTier, lc *launcher, s backend.Session, inst *partInst, kind device.Part, bs *blockScratch,
 	src int, more []graph.HistoryRead, in, out []backend.Buf, c *formCuts) error {
 	f, pg := sv.f, bs.pkv
 	st, t := pg.st, sv.sl.tables

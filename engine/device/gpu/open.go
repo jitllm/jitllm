@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/jitllm/jitllm/engine/device/cpu"
-	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/sched"
 
 	"github.com/jitllm/jitllm/backend"
@@ -373,9 +372,6 @@ func (e Entry) name(opened int) string {
 	}
 	return ""
 }
-
-// DeviceName is nn.DeviceName, here because the tier names its devices.
-func DeviceName(s string) string { return nn.DeviceName(s) }
 
 // Device reports whether this entry asks for a device at all: "cpu" does not.
 func (e Entry) Device() bool { return e.API != "cpu" }

@@ -7,10 +7,10 @@ import (
 
 	"github.com/jitllm/jitllm/model"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestCPUComposesOnce holds the CPU device to the census the cards are held
@@ -72,13 +72,13 @@ func TestCPUComposesOnce(t *testing.T) {
 				if got := cd.Forms(m.Id).Count(); got != placed {
 					t.Errorf("%s: %d CPU form(s) made at a step, after the placement's %d", what, got-placed, placed)
 				}
-				served, declined := s.Account(nn.CPU).Steps.Of(nn.ComposedBlock)
+				served, declined := s.Account(device.CPU).Steps.Of(gpu.ComposedBlock)
 				for why, n := range declined {
 					if n > 0 {
-						t.Errorf("%s: %d block step(s) declined to main's kernels: %s (%v)", what, n, nn.DeclineName(why), s.Account(nn.CPU).FormErr)
+						t.Errorf("%s: %d block step(s) declined to main's kernels: %s (%v)", what, n, device.Decline(why).String(), s.Account(device.CPU).FormErr)
 					}
 				}
-				for li, n := range s.Account(nn.CPU).Forms {
+				for li, n := range s.Account(device.CPU).Forms {
 					if n != 1 {
 						t.Errorf("%s: block %d composed for the CPU %d time(s), want 1", what, li, n)
 					}
@@ -96,7 +96,7 @@ func TestCPUComposesOnce(t *testing.T) {
 			s := testInstance(t, m, total+128, withKVPage(32), WithCPU(cd))
 			defer s.Close()
 			placed = cd.Forms(m.Id).Count()
-			if got := len(s.Account(nn.CPU).Forms); got != nl {
+			if got := len(s.Account(device.CPU).Forms); got != nl {
 				t.Fatalf("%d blocks placed on the CPU of %d", got, nl)
 			}
 			served := held("the placement", s, 0, 0)
@@ -134,16 +134,16 @@ func TestCPUComposesOnce(t *testing.T) {
 			// composed head, both decode tokens from its samplers.
 			for _, c := range []struct {
 				what string
-				part nn.Parts
+				part device.Parts
 				want int
 			}{
-				{"head", nn.ComposedHead, len(tc.lengths) * (1 + decode)},
-				{"sampler", nn.ComposedSample, len(tc.lengths) * decode},
+				{"head", gpu.ComposedHead, len(tc.lengths) * (1 + decode)},
+				{"sampler", gpu.ComposedSample, len(tc.lengths) * decode},
 			} {
-				got, declined := s.Account(nn.CPU).Steps.Of(c.part)
+				got, declined := s.Account(device.CPU).Steps.Of(c.part)
 				for why, n := range declined {
 					if n > 0 {
-						t.Errorf("%d %s step(s) declined to main's kernels: %s (%v)", n, c.what, nn.DeclineName(why), s.Account(nn.CPU).FormErr)
+						t.Errorf("%d %s step(s) declined to main's kernels: %s (%v)", n, c.what, device.Decline(why).String(), s.Account(device.CPU).FormErr)
 					}
 				}
 				if got != c.want {
@@ -193,10 +193,10 @@ func TestCPUComposesOnce(t *testing.T) {
 			}
 			held("a batch of four sequences", sc.in, 0, steps*nl)
 			// Every decoding row's head in the batch on the CPU's head.
-			bh, bd := sc.in.Account(nn.CPU).Steps.Of(nn.ComposedHead)
+			bh, bd := sc.in.Account(device.CPU).Steps.Of(gpu.ComposedHead)
 			for why, n := range bd {
 				if n > 0 {
-					t.Fatalf("the batch: %d head step(s) declined to main's kernels: %s", n, nn.DeclineName(why))
+					t.Fatalf("the batch: %d head step(s) declined to main's kernels: %s", n, device.Decline(why).String())
 				}
 			}
 			if bh < steps {
@@ -243,20 +243,20 @@ func TestCPUComposesOnce(t *testing.T) {
 						t.Fatalf("blocks %d..%d to %s: %v (declined %v; %s)", lo, hi-1, to, err, mv.Declined, g.Err())
 					}
 					for li := lo; li < hi; li++ {
-						if got := r.WhereIs(li); got != nn.DeviceName(to) {
+						if got := r.WhereIs(li); got != gpu.DeviceName(to) {
 							t.Fatalf("block %d is on %q, sent to %q", li, got, to)
 						}
 					}
 				}
 				census := func(what string, before, want int) int {
 					t.Helper()
-					served, declined := r.Account(nn.CPU).Steps.Of(nn.ComposedBlock)
+					served, declined := r.Account(device.CPU).Steps.Of(gpu.ComposedBlock)
 					for why, n := range declined {
 						if n > 0 {
-							t.Fatalf("%s: %d block step(s) declined: %s (%v)", what, n, nn.DeclineName(why), r.Account(nn.CPU).FormErr)
+							t.Fatalf("%s: %d block step(s) declined: %s (%v)", what, n, device.Decline(why).String(), r.Account(device.CPU).FormErr)
 						}
 					}
-					for li, n := range r.Account(nn.CPU).Forms {
+					for li, n := range r.Account(device.CPU).Forms {
 						if n != placed {
 							t.Fatalf("%s: block %d composed for the CPU %d time(s), want %d", what, li, n, placed)
 						}
@@ -272,11 +272,11 @@ func TestCPUComposesOnce(t *testing.T) {
 				move(0, half, dev)
 				turn("a prompt with the lower half on "+dev, 40, 20)
 				before := served
-				served, _ = r.Account(nn.CPU).Steps.Of(nn.ComposedBlock)
+				served, _ = r.Account(device.CPU).Steps.Of(gpu.ComposedBlock)
 				if got := served - before; got < 2*(nl-half) {
 					t.Fatalf("with the lower half on %s the CPU served %d block steps, want at least %d", dev, got, 2*(nl-half))
 				}
-				move(0, half, nn.CPU)
+				move(0, half, device.CPU)
 				turn("a prompt with every block back", 70, 33)
 				served = census("after the return", served, 2*nl)
 				turn("a prompt after the return", 110, 5)

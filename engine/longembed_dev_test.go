@@ -26,7 +26,7 @@ func longEmbedText(ids func(string) []int32, n int) string {
 }
 
 // TestLongEmbeddingsRunWhole embeds a text longer than a device's reserved
-// width (nn.MaxDevicePrefillChunk rows) with every block on each card, against
+// width (gpu.MaxDevicePrefillChunk rows) with every block on each card, against
 // the CPU device's embedding of it: its rows attend each other both ways, so
 // a card that ran it in pieces, each attending its own, parts from the CPU.
 // The same text cut to the width must part from the whole, or the gate

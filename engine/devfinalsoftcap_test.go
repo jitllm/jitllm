@@ -83,7 +83,7 @@ func TestFinalSoftcapReachesTheDeviceHead(t *testing.T) {
 	dev.SetGPULayers(0)
 
 	// ForwardGreedy under the cap: the device must serve the token (the argmax
-	// runs after nn.Head.Softcap) and match Greedy over Forward's logits. The
+	// runs after device.Head.Softcap) and match Greedy over Forward's logits. The
 	// count of device-served tokens says the configuration was selected.
 	gs := testInstance(t, m, len(ids)+1, instOpts...)
 	defer gs.Close()

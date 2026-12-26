@@ -1,14 +1,14 @@
 package gpu
 
-import "github.com/jitllm/jitllm/nn"
+import "github.com/jitllm/jitllm/engine/device"
 
-// AccountOn is what the card named dev kept (nn.Ledger): its own counters,
+// AccountOn is what the card named dev kept (device.Ledger): its own counters,
 // which every instance it serves writes.
-func (g *GPU) AccountOn(dev string) (nn.Account, bool) {
+func (g *GPU) AccountOn(dev string) (device.Account, bool) {
 	for _, d := range g.devs {
 		if d.name == dev {
 			s := d.stats()
-			a := nn.Account{Steps: s.Steps, Forms: s.BlockForms, Asks: int64(s.FormAsks), Composing: s.FormTook, FormErr: s.FormErr}
+			a := device.Account{Steps: s.Steps, Forms: s.BlockForms, Asks: int64(s.FormAsks), Composing: s.FormTook, FormErr: s.FormErr}
 			d.mu.Lock()
 			r := d.composer
 			d.mu.Unlock()
@@ -18,8 +18,8 @@ func (g *GPU) AccountOn(dev string) (nn.Account, bool) {
 			return a, true
 		}
 	}
-	return nn.Account{}, false
+	return device.Account{}, false
 }
 
 // AccountOn is the device's (GPU.AccountOn).
-func (s *gpuSession) AccountOn(dev string) (nn.Account, bool) { return s.g.AccountOn(dev) }
+func (s *gpuSession) AccountOn(dev string) (device.Account, bool) { return s.g.AccountOn(dev) }

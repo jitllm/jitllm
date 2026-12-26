@@ -3,9 +3,10 @@ package gpu
 import (
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/format/quant"
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/graph"
 )
 
 // raceAllocs grows the other device's history to its pool's limit at every
@@ -21,10 +22,10 @@ func raceAllocs(fa *fakeDev, db *devTier, kp *kvPool, l *kvLayerPool) *int {
 }
 
 // poolHead is a head of vocab rows over p's width, as forget_test.go's.
-func poolHead(p *nn.LayerPlan, vocab int) *nn.Head {
-	return headGraphs(&nn.Head{
-		Vectors: []nn.RoleVector{{Role: jlm.RoleOutputNorm, V: make([]float32, p.NEmbd)}},
-		W:       nn.Weight{T: quant.Q4_0, Data: make([]byte, vocab*(p.NEmbd/32)*18), Rows: vocab, K: p.NEmbd},
+func poolHead(p *device.LayerPlan, vocab int) *device.Head {
+	return headGraphs(&device.Head{
+		Vectors: []jlm.RoleVector{{Role: jlm.RoleOutputNorm, V: make([]float32, p.NEmbd)}},
+		W:       jlm.Weight{T: quant.Q4_0, Data: make([]byte, vocab*(p.NEmbd/32)*18), Rows: vocab, K: p.NEmbd},
 		Logits:  make([]float32, vocab),
 	}, p, jlm.RoleOutput)
 }
@@ -121,11 +122,11 @@ func TestMarksAndRowTablesHoldTheirRoom(t *testing.T) {
 }
 
 // layersOn runs one decode token over blocks [lo, hi) at pos.
-func layersOn(t *testing.T, g *GPU, p *nn.LayerPlan, lo, hi, pos int) bool {
+func layersOn(t *testing.T, g *GPU, p *device.LayerPlan, lo, hi, pos int) bool {
 	t.Helper()
 	x := make([]float32, p.NEmbd)
 	cs := make([]float32, p.NRot)
-	return g.Layers(lo, hi, pos, 1, x, nn.RopeTables{cs}, nil)
+	return g.Layers(lo, hi, pos, 1, x, graph.RopeTables{cs}, nil)
 }
 
 // TestAnAdmissionPagesOutTheOtherDevicesBlock: a block placed resident on a

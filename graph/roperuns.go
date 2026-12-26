@@ -1,9 +1,8 @@
-package nn
+package graph
 
 import (
-	"math"
-
 	"github.com/jitllm/jitllm/format/jlm"
+	"math"
 )
 
 // A multi-axis rotary: a position with more than one coordinate, each turning

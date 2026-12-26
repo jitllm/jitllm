@@ -1,15 +1,14 @@
 package gpu
 
 import (
+	"github.com/jitllm/jitllm/engine/device"
 	"slices"
-
-	"github.com/jitllm/jitllm/nn"
 )
 
 // streamRows copies a residual of `from` rows into one of `to` rows: the
 // first min(to, from) rows of every stream, each stream at its own row count
 // (stream-major). With one stream it is a prefix copy.
-func streamRows(dst, src []float32, p *nn.LayerPlan, to, from int) {
+func streamRows(dst, src []float32, p *device.LayerPlan, to, from int) {
 	if p.Streams() == 1 {
 		n := min(len(dst), len(src))
 		copy(dst[:n], src[:n])

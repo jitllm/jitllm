@@ -5,8 +5,9 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
+	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
@@ -109,13 +110,13 @@ func q4ePrompt(t *testing.T, m *model.Model, ids []int32, n int, composed bool, 
 		}
 		out = append(out, append([]float32(nil), lg...))
 	}
-	served, declined := s.Account(nn.CPU).Steps.Of(nn.ComposedBlock)
+	served, declined := s.Account(device.CPU).Steps.Of(gpu.ComposedBlock)
 	if !composed {
 		return out
 	}
 	for i, k := range declined {
 		if k > 0 {
-			t.Errorf("%d block steps declined: %s (%v)", k, nn.DeclineName(i), s.Account(nn.CPU).FormErr)
+			t.Errorf("%d block steps declined: %s (%v)", k, device.Decline(i).String(), s.Account(device.CPU).FormErr)
 		}
 	}
 	if served == 0 {
@@ -141,7 +142,7 @@ func partCPULogits(t *testing.T, m *model.Model, toks []int32, f cpuFault, compo
 		}
 		out = append(out, append([]float32(nil), lg...))
 	}
-	got, declined := s.Account(nn.CPU).Steps.Of(nn.ComposedBlock)
+	got, declined := s.Account(device.CPU).Steps.Of(gpu.ComposedBlock)
 	if !composed {
 		if got != 0 {
 			t.Fatalf("main's arm served %d composed block steps", got)
@@ -150,16 +151,16 @@ func partCPULogits(t *testing.T, m *model.Model, toks []int32, f cpuFault, compo
 	}
 	for i, n := range declined {
 		if n > 0 {
-			t.Errorf("%d block steps declined: %s (%v)", n, nn.DeclineName(i), s.Account(nn.CPU).FormErr)
+			t.Errorf("%d block steps declined: %s (%v)", n, device.Decline(i).String(), s.Account(device.CPU).FormErr)
 		}
 	}
 	if want := len(toks) * served; got != want {
 		t.Fatalf("%d block steps served, want %d", got, want)
 	}
-	heads, hdecl := s.Account(nn.CPU).Steps.Of(nn.ComposedHead)
+	heads, hdecl := s.Account(device.CPU).Steps.Of(gpu.ComposedHead)
 	for i, n := range hdecl {
 		if n > 0 {
-			t.Errorf("%d head steps declined: %s (%v)", n, nn.DeclineName(i), s.Account(nn.CPU).FormErr)
+			t.Errorf("%d head steps declined: %s (%v)", n, device.Decline(i).String(), s.Account(device.CPU).FormErr)
 		}
 	}
 	if heads != len(toks) {
@@ -174,10 +175,10 @@ func partCPULogits(t *testing.T, m *model.Model, toks []int32, f cpuFault, compo
 	if got := s.inPlanes(fg.CpuEmbed); m.ExpandsStreams() && got != m.Cfg.Streams() {
 		t.Fatalf("the input rows' graph writes %d planes, want %d", got, m.Cfg.Streams())
 	}
-	rows, edecl := s.Account(nn.CPU).Steps.Of(nn.ComposedEmbed)
+	rows, edecl := s.Account(device.CPU).Steps.Of(gpu.ComposedEmbed)
 	for i, n := range edecl {
 		if n > 0 {
-			t.Errorf("%d input rows declined: %s (%v)", n, nn.DeclineName(i), s.Account(nn.CPU).FormErr)
+			t.Errorf("%d input rows declined: %s (%v)", n, device.Decline(i).String(), s.Account(device.CPU).FormErr)
 		}
 	}
 	if rows != len(toks) {
@@ -387,8 +388,8 @@ func TestQwen4ExpServesComposed(t *testing.T) {
 			prompt, toks := ids[:promptLen], ids[promptLen:]
 			run := func(t *testing.T, dev string) float64 {
 				t.Helper()
-				got, st, _ := composedDecode(t, m, openOpts, dev, prompt, toks, nn.ComposedBlock, true, false)
-				served, declined := st.ServedPart(nn.ComposedBlock)
+				got, st, _ := composedDecode(t, m, openOpts, dev, prompt, toks, gpu.ComposedBlock, true, false)
+				served, declined := st.ServedPart(gpu.ComposedBlock)
 				if n := len(toks) * m.Cfg.NLayer; served != n || declined != 0 {
 					t.Fatalf("%d block steps served and %d declined, want every one of %d served (%s)",
 						served, declined, n, declinesOf(st))

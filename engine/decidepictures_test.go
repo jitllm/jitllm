@@ -11,10 +11,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // decisionPictures is request name's pictures, each as the span the prefill
@@ -153,7 +153,7 @@ func TestDecisionOverPicturesMatchesItsGoldens(t *testing.T) {
 					t.Fatal(err)
 				}
 				if g != nil {
-					units := g.Stats().MatrixLaunches[nn.PartPrompt]
+					units := g.Stats().MatrixLaunches[device.PartPrompt]
 					if units == 0 {
 						tol = max(tol, int8Tol[c.name])
 					}
@@ -162,8 +162,8 @@ func TestDecisionOverPicturesMatchesItsGoldens(t *testing.T) {
 				worst := checkDecisions(t, qs, ans, readDecisionGold(t, c.gold), tol)
 				t.Logf("%d pictures, %d prompt rows, worst difference %.5f", len(pics), d.InputTokens(), worst)
 				if long != "" {
-					if per := d.InputTokens() / len(qs); per <= nn.MaxDevicePrefillChunk {
-						t.Fatalf("a question's prompt is %d rows, inside one %d-row chunk: the long run was not asked", per, nn.MaxDevicePrefillChunk)
+					if per := d.InputTokens() / len(qs); per <= gpu.MaxDevicePrefillChunk {
+						t.Fatalf("a question's prompt is %d rows, inside one %d-row chunk: the long run was not asked", per, gpu.MaxDevicePrefillChunk)
 					}
 					if g != nil && runPhases(g) < 2*m.Cfg.NLayer {
 						t.Fatalf("%d phase calls for %d blocks: the run did not go in phases on the card", runPhases(g), m.Cfg.NLayer)

@@ -5,9 +5,8 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/model"
-
-	"github.com/jitllm/jitllm/nn"
 )
 
 // Batcher is continuous batching over a model's served instances (Serve).
@@ -75,7 +74,7 @@ type BatcherStats struct {
 	// sessions stored, fetched and evicted (Session.KVPageStats).
 	KVStored, KVFetched, KVEvicted int64
 	// RoomToCPU is the steps whose device had no room for them
-	// (nn.RowsRoomer), so blocks moved to the CPU device before the step,
+	// (RowsRoomer), so blocks moved to the CPU device before the step,
 	// over the instances the batcher has stepped.
 	RoomToCPU int
 }
@@ -318,10 +317,10 @@ func (b *Batcher) promptBudget(g *batchGroup) int {
 	// composed for.
 	width := in.chunkOn(routeLanes)
 	if in.devCount() > 0 {
-		width = nn.MaxDevicePrefillChunk
+		width = gpu.MaxDevicePrefillChunk
 		// A device whose budget held a narrower batched scratch refuses a
 		// wider step rather than splitting it: keep under what it holds.
-		if rw, ok := in.ld.(nn.RowsWidther); ok {
+		if rw, ok := in.ld.(RowsWidther); ok {
 			if w := rw.RowsWidth(width); w > 0 {
 				width = w
 			}

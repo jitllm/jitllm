@@ -6,10 +6,12 @@ import (
 	"sort"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
+	"github.com/jitllm/jitllm/engine/device/gpu"
+	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/oracle"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestSampledProbsAreTheDrawsDistribution holds Instance.SampledProbs --
@@ -73,13 +75,13 @@ func TestSampledProbsAreTheDrawsDistribution(t *testing.T) {
 				if smp.drew.XTC > 0 {
 					fired++
 				}
-				served0, _ := st.Account(nn.CPU).Steps.Of(nn.ComposedSample)
+				served0, _ := st.Account(device.CPU).Steps.Of(gpu.ComposedSample)
 				l := Logprobs{N: asked}
 				pc, err := st.SampledProbs(&l, &smp, lg, tok)
 				if err != nil {
 					t.Fatal(err)
 				}
-				served, _ := st.Account(nn.CPU).Steps.Of(nn.ComposedSample)
+				served, _ := st.Account(device.CPU).Steps.Of(gpu.ComposedSample)
 				if smp.Temp > 0 && served <= served0 {
 					t.Fatalf("draw %d: no composed form served the distribution (%d to %d)", i, served0, served)
 				}
@@ -161,10 +163,10 @@ func sampledRef(m *model.Model, logits []float32, smp *Sampler, mu float64, piec
 		return out, margin
 	case smp.Infill:
 		k := smp.TopK
-		if k <= 0 || k > nn.InfillMaxK {
-			k = nn.InfillMaxK
+		if k <= 0 || k > graph.InfillMaxK {
+			k = graph.InfillMaxK
 		}
-		ids, p, _, margin := oracle.InfillProbs(logits, nn.InfillMaxK, k, float64(invT), float64(topp), float64(minp), float64(smp.typical()), xtc, 0,
+		ids, p, _, margin := oracle.InfillProbs(logits, graph.InfillMaxK, k, float64(invT), float64(topp), float64(minp), float64(smp.typical()), xtc, 0,
 			dyn, piece, eog, int(m.Vocab.Infill().EOT))
 		for j, id := range ids {
 			if p[j] > 0 {

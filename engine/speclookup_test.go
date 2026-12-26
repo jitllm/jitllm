@@ -12,10 +12,10 @@ import (
 
 	"github.com/jitllm/jitllm/model"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // The prompt-lookup gates. Greedy decoding through a lookup Speculator must be
@@ -64,7 +64,7 @@ func openLookupModel(t *testing.T, name string, opts ...Option) (*model.Model, [
 
 // lookupGreedy is n tokens through a lookup Speculator, on dev when it is not
 // nil.
-func lookupGreedy(t *testing.T, m *model.Model, io []Option, prompt []int32, n int, dev nn.LayerDevice, fault specFault,
+func lookupGreedy(t *testing.T, m *model.Model, io []Option, prompt []int32, n int, dev device.Layer, fault specFault,
 	oracle []int32, opts ...SpecOption) ([]int32, SpecStats) {
 	t.Helper()
 	size := len(prompt) + 5*n + 8
@@ -239,7 +239,7 @@ func TestSpecLookupGateDiscriminates(t *testing.T) {
 // TestSpecLookupOnDevice is the contract with the trunk on a device, judged as
 // TestSpecGreedyOnDevice judges a flip: inside the band it is a tie. A hybrid
 // runs the rows rollback too, its card keeping each verified row's state
-// (nn.RecRowKeeper), and some verification returns to a kept row.
+// (RecRowKeeper), and some verification returns to a kept row.
 func TestSpecLookupOnDevice(t *testing.T) {
 	n := specTokens()
 	specs := testdevices.Specs("cuda:0", "vulkan:0", "metal")
@@ -449,7 +449,7 @@ func TestRecurrentRewindAfterTwoSteps(t *testing.T) {
 
 // devErr is the device's last error, where it reports one.
 func devErr(st *Instance) string {
-	if e, ok := st.ld.(nn.ErrReporter); ok {
+	if e, ok := st.ld.(ErrReporter); ok {
 		return e.Err()
 	}
 	return "no reason given"

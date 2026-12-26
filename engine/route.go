@@ -2,75 +2,76 @@ package engine
 
 import (
 	"fmt"
-
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/engine/device"
+	"github.com/jitllm/jitllm/engine/device/cpudev"
+	"github.com/jitllm/jitllm/graph"
 )
 
 // route is a device the instance's blocks run on and the faces a call asks
 // of it, asserted once: an interface-to-interface assertion caches its answer
 // in a heap object at a random later call (setLD).
 type route struct {
-	run     nn.LayerRunner
-	inputs  nn.LayerInputDevice
-	toks    nn.TokenReader
-	tables  nn.TableReader
-	fail    nn.RunFailer
-	errs    nn.ErrReporter
-	cause   nn.CauseReporter
-	closer  nn.RunCloser
-	rows    nn.RowsDevice
-	steps   nn.SessionStepper
-	keys    nn.KeyRunDevice
-	wins    nn.RowWindowDevice
-	resv    nn.RowsReserver
-	chunk   nn.RowChunker
-	prompt  nn.PromptRows
-	kvmig   nn.KVMigrator
-	histmig nn.HistoryMigrator
-	recmig  nn.RecMigrator
+	run     device.LayerRunner
+	inputs  LayerInputDevice
+	toks    TokenReader
+	tables  TableReader
+	fail    RunFailer
+	errs    ErrReporter
+	cause   CauseReporter
+	closer  RunCloser
+	rows    RowsDevice
+	steps   SessionStepper
+	keys    KeyRunDevice
+	wins    RowWindowDevice
+	resv    RowsReserver
+	chunk   RowChunker
+	prompt  PromptRows
+	kvmig   KVMigrator
+	histmig HistoryMigrator
+	recmig  RecMigrator
 	// hcopy keeps the copies of histories read across the CPU and a card
 	// (histcross.go).
-	hcopy nn.HistoryCopier
+	hcopy HistoryCopier
 	// recrows zeroes a row's recurrent state where the device holds it.
-	recrows nn.RecRowsDevice
-	rew     nn.RecRewinder
-	rowk    nn.RecRowKeeper
-	req     nn.RequestDevice
-	cut     nn.CutDevice
-	form    nn.FormDevice
+	recrows device.RecRows
+	rew     RecRewinder
+	rowk    RecRowKeeper
+	req     RequestDevice
+	cut     CutDevice
+	form    FormDevice
 }
 
-func newRoute(d nn.LayerRunner) route {
+func newRoute(d device.LayerRunner) route {
 	r := route{run: d}
-	r.inputs, _ = d.(nn.LayerInputDevice)
-	r.toks, _ = d.(nn.TokenReader)
-	r.tables, _ = d.(nn.TableReader)
-	r.fail, _ = d.(nn.RunFailer)
-	r.errs, _ = d.(nn.ErrReporter)
-	r.cause, _ = d.(nn.CauseReporter)
-	r.closer, _ = d.(nn.RunCloser)
-	r.rows, _ = d.(nn.RowsDevice)
-	r.steps, _ = d.(nn.SessionStepper)
-	r.keys, _ = d.(nn.KeyRunDevice)
-	r.wins, _ = d.(nn.RowWindowDevice)
-	r.resv, _ = d.(nn.RowsReserver)
-	r.chunk, _ = d.(nn.RowChunker)
-	r.prompt, _ = d.(nn.PromptRows)
-	r.kvmig, _ = d.(nn.KVMigrator)
-	r.histmig, _ = d.(nn.HistoryMigrator)
-	r.hcopy, _ = d.(nn.HistoryCopier)
-	r.recmig, _ = d.(nn.RecMigrator)
-	r.recrows, _ = d.(nn.RecRowsDevice)
-	r.rew, _ = d.(nn.RecRewinder)
-	r.rowk, _ = d.(nn.RecRowKeeper)
-	r.req, _ = d.(nn.RequestDevice)
-	r.cut, _ = d.(nn.CutDevice)
-	r.form, _ = d.(nn.FormDevice)
+	r.inputs, _ = d.(LayerInputDevice)
+	r.toks, _ = d.(TokenReader)
+	r.tables, _ = d.(TableReader)
+	r.fail, _ = d.(RunFailer)
+	r.errs, _ = d.(ErrReporter)
+	r.cause, _ = d.(CauseReporter)
+	r.closer, _ = d.(RunCloser)
+	r.rows, _ = d.(RowsDevice)
+	r.steps, _ = d.(SessionStepper)
+	r.keys, _ = d.(KeyRunDevice)
+	r.wins, _ = d.(RowWindowDevice)
+	r.resv, _ = d.(RowsReserver)
+	r.chunk, _ = d.(RowChunker)
+	r.prompt, _ = d.(PromptRows)
+	r.kvmig, _ = d.(KVMigrator)
+	r.histmig, _ = d.(HistoryMigrator)
+	r.hcopy, _ = d.(HistoryCopier)
+	r.recmig, _ = d.(RecMigrator)
+	r.recrows, _ = d.(device.RecRows)
+	r.rew, _ = d.(RecRewinder)
+	r.rowk, _ = d.(RecRowKeeper)
+	r.req, _ = d.(RequestDevice)
+	r.cut, _ = d.(CutDevice)
+	r.form, _ = d.(FormDevice)
 	return r
 }
 
 // setRequest hands the step's request words to every device the session's
-// blocks run on (nn.RequestDevice), nil for none.
+// blocks run on (RequestDevice), nil for none.
 func (s *Session) setRequest(req []uint32) {
 	for i := range s.routes {
 		if r := s.routes[i].req; r != nil {
@@ -85,14 +86,14 @@ const (
 	routeLanes
 )
 
-// History is the session's history as it is now (nn.HistoryOf).
-func (s *Session) History() nn.History { return s.kv }
+// History is the session's history as it is now (cpudev.HistoryOf).
+func (s *Session) History() cpudev.History { return s.kv }
 
 // bindLanes makes sess's calls on the lanes' device run for s: its view there
 // is made once and bound again in place when it leases another instance, so
 // a lease allocates nothing.
 func (s *Instance) bindLanes(sess *Session) {
-	b, ok := s.places[routeLanes].(nn.SessionBinder)
+	b, ok := s.places[routeLanes].(SessionBinder)
 	if !ok {
 		return
 	}
@@ -129,7 +130,7 @@ func (s *Instance) openRun(r *route) error {
 	return nil
 }
 
-// closeRuns closes the region every device but r holds open (nn.RunCloser).
+// closeRuns closes the region every device but r holds open (RunCloser).
 func (s *Instance) closeRuns(r *route) {
 	for i := range s.routes {
 		if o := &s.routes[i]; o != r && o.closer != nil {
@@ -150,7 +151,7 @@ func (s *Instance) runRefusal(r *route, li int) error {
 	if r.errs != nil {
 		why = r.errs.Err()
 	}
-	cause := nn.FailDecline
+	cause := device.FailDecline
 	if r.cause != nil {
 		cause = r.cause.ErrCause()
 	}
@@ -178,14 +179,14 @@ func (s *Instance) openRows(r *route, seq, pos []int, tokens []int32) error {
 	return nil
 }
 
-// rowsOn runs blocks [lo, hi) of a step's rows on route r (nn.RowsDevice),
+// rowsOn runs blocks [lo, hi) of a step's rows on route r (RowsDevice),
 // row i at (pos[i], slot[i]); with head the device takes the projection too
 // and reads the first nlogit rows' logits into logits.
-func (s *Instance) rowsOn(r *route, lo, hi int, pos, slot []int, x []float32, cs nn.RopeTables, head bool, logits []float32, nlogit int) error {
+func (s *Instance) rowsOn(r *route, lo, hi int, pos, slot []int, x []float32, cs graph.RopeTables, head bool, logits []float32, nlogit int) error {
 	if r.rows == nil {
 		return errBatchDevice{}
 	}
-	var h *nn.Head
+	var h *device.Head
 	if head && nlogit > 0 {
 		h = s.head
 		keep := h.Logits
@@ -199,15 +200,15 @@ func (s *Instance) rowsOn(r *route, lo, hi int, pos, slot []int, x []float32, cs
 }
 
 // sessionsOn is rowsOn for a step across sessions: every row through its
-// own session's view of route k's device (nn.SessionStepper), handed its
+// own session's view of route k's device (SessionStepper), handed its
 // own instance's key runs first, so its history there is its own
 // session's.
-func (s *Instance) sessionsOn(k int, lo, hi int, pos []int, x []float32, cs nn.RopeTables, head bool, logits []float32, nlogit int) error {
+func (s *Instance) sessionsOn(k int, lo, hi int, pos []int, x []float32, cs graph.RopeTables, head bool, logits []float32, nlogit int) error {
 	r := &s.routes[k]
 	if r.steps == nil {
 		return errBatchDevice{}
 	}
-	var h *nn.Head
+	var h *device.Head
 	if head && nlogit > 0 {
 		h = s.head
 		keep := h.Logits
@@ -253,7 +254,7 @@ func (s *Instance) rowsRefused(r *route, lo, hi, n int, across string) error {
 
 // openPrompt hands a prompt chunk's run's device what its blocks read: the
 // side inputs, the chunk's tokens, which sequence and prompt rows it is
-// (nn.PromptRows) and, where it reads them, the chunk's rotary tables from
+// (PromptRows) and, where it reads them, the chunk's rotary tables from
 // its host rows, grown to the chunk's size first.
 func (s *Instance) openPrompt(r *route, slot, base, p0, n, chunkRows int, bidir bool) error {
 	s.closeRuns(r)
@@ -301,7 +302,7 @@ func (s *Instance) bidirTellOn(r *route, p0, n int) bool {
 
 // embedTellOn is embedTell for route r's device: the rows' windows where the
 // run states them (a tower's windowed blocks), none where it does not. A
-// device not told the prompt is non-causal (nn.PromptRows) reserves the
+// device not told the prompt is non-causal (PromptRows) reserves the
 // chunk's rows first and, where the blocks keep a history (runsWhole), is
 // handed the chunk's rows p0..p0+n-1 as one key run, which a block that
 // states no windows reads as the CPU device's does.
@@ -314,7 +315,7 @@ func (s *Instance) embedTellOn(r *route, li, p0, n int) bool {
 			if r.keys == nil {
 				return false
 			}
-			s.embRun[0] = nn.KeyRun{Lo: p0, Hi: p0 + n}
+			s.embRun[0] = device.KeyRun{Lo: p0, Hi: p0 + n}
 			r.keys.SetKeyRuns(s.embRun[:], nil)
 		}
 	}
@@ -326,7 +327,7 @@ func (s *Instance) embedTellOn(r *route, li, p0, n int) bool {
 }
 
 // rowChunk is the rows a call of a non-causal run of n rows takes on route
-// r's device where its set took the run in row chunks (nn.RowChunker), 0
+// r's device where its set took the run in row chunks (RowChunker), 0
 // where the run goes whole.
 func (s *Instance) rowChunk(r *route, n int) int {
 	if s.emb == nil || !s.emb.bidir || r.chunk == nil {

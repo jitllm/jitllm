@@ -6,8 +6,9 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/backend"
+	"github.com/jitllm/jitllm/engine/device"
+	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testdevices"
-	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/sched"
 )
 
@@ -275,7 +276,7 @@ func TestIntegratedDeviceStillTakesBlocks(t *testing.T) {
 	// The blocks must also run where they were placed.
 	x := make([]float32, p.NEmbd)
 	cs := make([]float32, p.NRot)
-	if !g.Layers(0, per[0]+per[1], 0, 1, x, nn.RopeTables{cs}, nil) {
+	if !g.Layers(0, per[0]+per[1], 0, 1, x, graph.RopeTables{cs}, nil) {
 		t.Fatalf("Layers over the placed prefix declined: %s", g.Err())
 	}
 	for i, d := range g.devs {
@@ -473,7 +474,7 @@ func TestOpenWithSlotsTakesTheCallersDevices(t *testing.T) {
 	if len(b) != 1 || b[0].Limit != 1<<30 || b[0].Why != "the embedder said so" {
 		t.Fatalf("Budgets = %+v, want one 1 GiB device with the caller's reason", b)
 	}
-	var _ nn.LayerDevice = g
+	var _ device.Layer = g
 }
 
 func gib(n uint64) float64 { return float64(n) / (1 << 30) }
@@ -551,7 +552,7 @@ func TestRealThreeWayPlacement(t *testing.T) {
 	}
 	x := make([]float32, p.NEmbd)
 	cs := make([]float32, p.NRot)
-	if !g.Layers(0, per[0]+per[1], 0, 1, x, nn.RopeTables{cs}, nil) {
+	if !g.Layers(0, per[0]+per[1], 0, 1, x, graph.RopeTables{cs}, nil) {
 		t.Fatalf("Layers across both devices: %s", g.Err())
 	}
 	for i, st := range g.DevStats() {

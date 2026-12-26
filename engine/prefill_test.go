@@ -11,9 +11,9 @@ import (
 
 	"github.com/jitllm/jitllm/model"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestPrefillMatchesForward is the gate for the whole batched path.
@@ -64,11 +64,11 @@ func prefillMatchesForward(t *testing.T, opts ...Option) {
 				prefillVsForwardModel(t, m, false, 0, func(s *Instance) { states = append(states, s) }, instOpts...)
 				served := 0
 				for _, s := range states {
-					n, d := s.Account(nn.CPU).Steps.Of(nn.ComposedBlock)
+					n, d := s.Account(device.CPU).Steps.Of(gpu.ComposedBlock)
 					served += n
 					for i, k := range d {
 						if k > 0 {
-							t.Errorf("%d block steps declined: %s (%v)", k, nn.DeclineName(i), s.Account(nn.CPU).FormErr)
+							t.Errorf("%d block steps declined: %s (%v)", k, device.Decline(i).String(), s.Account(device.CPU).FormErr)
 						}
 					}
 				}
@@ -87,7 +87,7 @@ func prefillMatchesForward(t *testing.T, opts ...Option) {
 	// block whose output a neighbour's held add overwrote, or a windowed row
 	// that read the whole history, misses it by orders.
 	t.Run("device", func(t *testing.T) {
-		const parts = nn.ComposedBlock | nn.ComposedHead | nn.ComposedPrompt
+		const parts = gpu.ComposedBlock | gpu.ComposedHead | gpu.ComposedPrompt
 		llama, gemma := testmodels.Path("Llama-3.2-1B-Instruct-Q4_K_M.gguf"), testmodels.Path("gemma-3-1b-it-Q4_K_M.gguf")
 		tiny := testmodels.Path("tinyllama-1.1b-q3_K_M.gguf")
 		for _, p := range []string{llama, gemma, tiny} {
@@ -99,7 +99,7 @@ func prefillMatchesForward(t *testing.T, opts ...Option) {
 			for _, arm := range []struct {
 				name    string
 				path    string
-				parts   nn.Parts
+				parts   device.Parts
 				windows bool
 			}{{"composed", llama, parts, false}, {"windowed", gemma, parts, true},
 				{"tinyllama composed", tiny, parts, false}} {
@@ -115,7 +115,7 @@ func prefillMatchesForward(t *testing.T, opts ...Option) {
 // tier asking the composer for parts, the prompt past the model's sliding
 // window where windows: the composer served every prompt block step it was
 // asked for.
-func prefillOnDevice(t *testing.T, path, dev string, parts nn.Parts, windows bool) {
+func prefillOnDevice(t *testing.T, path, dev string, parts device.Parts, windows bool) {
 	m, err := model.Open(jlmOf(t, path))
 	if err != nil {
 		t.Fatal(err)
@@ -157,22 +157,22 @@ func prefillOnDevice(t *testing.T, path, dev string, parts nn.Parts, windows boo
 	}
 	composedRan(t, parts, nil, g)
 	st := g.Stats()
-	np, dp := st.ServedPart(nn.ComposedPrompt)
+	np, dp := st.ServedPart(gpu.ComposedPrompt)
 	if per := m.Cfg.NLayer; np == 0 || np%per != 0 || dp != 0 {
 		t.Fatalf("the composer served %d block steps of the prompt, %d of a chunk, and declined %d", np, per, dp)
 	}
-	if hs, hd := st.ServedPart(nn.ComposedHead); parts&nn.ComposedHead != 0 && (hs == 0 || hd != 0) {
+	if hs, hd := st.ServedPart(gpu.ComposedHead); parts&gpu.ComposedHead != 0 && (hs == 0 || hd != 0) {
 		t.Fatalf("the composer served the head %d times and declined it %d (%s)", hs, hd, declinesOf(st))
 	}
 	// A device whose matrix unit takes the composer's tiles runs the
 	// prompt's projections there.
-	mx := st.MatrixPart(nn.ComposedPrompt)
+	mx := st.MatrixPart(gpu.ComposedPrompt)
 	if strings.HasPrefix(dev, "cuda") && mx == 0 {
 		t.Fatalf("%s: the prompt's %d composed block steps ran no kernel on the matrix unit", dev, np)
 	}
 	// And the prompt's attention, where a block's rows share their first
 	// position: every block's of these models but a sliding window's.
-	at := st.AttendPart(nn.ComposedPrompt)
+	at := st.AttendPart(gpu.ComposedPrompt)
 	if strings.HasPrefix(dev, "cuda") && at == 0 {
 		t.Fatalf("%s: the prompt's %d composed block steps ran no attention on the matrix unit", dev, np)
 	}

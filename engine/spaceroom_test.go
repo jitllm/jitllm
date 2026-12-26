@@ -229,7 +229,7 @@ func TestAStreamedMixtureComposesEachBlockOnce(t *testing.T) {
 			}
 			forms("the placement", func(int) int { return 1 })
 			// The upper half to the CPU and back: the card keeps a streamed
-			// block's code while it is away (nn.CodeKeeper), so its return
+			// block's code while it is away (CodeKeeper), so its return
 			// composes nothing.
 			lo, hi := nl/2, nl
 			at, _ := s.DeviceOf(lo)

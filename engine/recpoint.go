@@ -1,7 +1,5 @@
 package engine
 
-import "github.com/jitllm/jitllm/nn"
-
 // A hybrid's restore points: where the prefix cache keeps a linear block's
 // recurrent summary, so a prompt that shares a prefix with an earlier one
 // resumes from it. A summary exists only at the instant the position is
@@ -166,14 +164,14 @@ func (s *Instance) recChunkPoint(slot, pos int) {
 }
 
 // sealRecOnDevice keeps the point at pos of every block whose device keeps
-// its restore points, in one call (nn.RecShareDevice.SnapRecs).
+// its restore points, in one call (RecShareDevice.SnapRecs).
 func (s *Instance) sealRecOnDevice(pos int) bool {
 	key, idx := s.recPointKey(pos)
 	if key == "" {
 		return false
 	}
 	s.recBatch = s.recBatch[:0]
-	var d nn.RecShareDevice
+	var d RecShareDevice
 	for li := range s.c.NLayer {
 		if !s.keepsRec(li) {
 			continue
@@ -211,11 +209,11 @@ func (s *Instance) aliasMark(from, pos int) {
 
 // recDev is the device keeping block li's restore points when the session
 // shares through the prefix cache and the device keeps them
-// (nn.RecShareDevice), nil otherwise.
-func (s *Instance) recDev(li int) nn.RecShareDevice {
+// (RecShareDevice), nil otherwise.
+func (s *Instance) recDev(li int) RecShareDevice {
 	if s.kv.share == nil || !s.devAt(li) {
 		return nil
 	}
-	d, _ := s.ld.(nn.RecShareDevice)
+	d, _ := s.ld.(RecShareDevice)
 	return d
 }

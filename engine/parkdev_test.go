@@ -5,10 +5,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/model"
 
 	"github.com/jitllm/jitllm/internal/testmodels"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestParkTakesTheCardHistoryOffAndBack: a session with every block on
@@ -117,7 +117,7 @@ func TestParkTakesTheCardHistoryOffAndBack(t *testing.T) {
 
 // heldOnDevice is what st's session holds on its device now.
 func heldOnDevice(st *Instance) uint64 {
-	if d, ok := st.ld.(nn.Session); ok {
+	if d, ok := st.ld.(device.Session); ok {
 		return d.HeldBytes()
 	}
 	return 0

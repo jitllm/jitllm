@@ -4,9 +4,10 @@ import (
 	"os"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
+	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestCPUInputRowsAreComposed requires every input row a CPU instance reads to
@@ -56,7 +57,7 @@ func TestCPUInputRowsAreComposed(t *testing.T) {
 				}
 				want++
 			}
-			served, declined := st.Account(nn.CPU).Steps.Of(nn.ComposedEmbed)
+			served, declined := st.Account(device.CPU).Steps.Of(gpu.ComposedEmbed)
 			if served != want || len(nonZero(declined[:])) != 0 {
 				t.Fatalf("the composed input rows served %d of %d rows (declines %v)", served, want, nonZero(declined[:]))
 			}

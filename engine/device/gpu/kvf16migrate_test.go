@@ -2,13 +2,13 @@ package gpu
 
 import (
 	"fmt"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"math"
 	"testing"
 
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/format/quant"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestTypedHistoryTravelsRounded moves a block's binary16 history onto the
@@ -37,8 +37,8 @@ func TestTypedHistoryTravelsRounded(t *testing.T) {
 }
 
 func typedHistoryTravelsRounded(t *testing.T, dv backend.Device, kvh, dim, pos int) {
-	p := &nn.LayerPlan{NEmbd: 128, NHead: 2 * kvh, NKVHead: kvh, HeadDim: dim, NRot: dim, NFFN: 256,
-		MaxSeq: 512, RMSEps: 1e-5, RopeBase: 10000, Spec: &nn.BlockSpec{}}
+	p := &device.LayerPlan{NEmbd: 128, NHead: 2 * kvh, NKVHead: kvh, HeadDim: dim, NRot: dim, NFFN: 256,
+		MaxSeq: 512, RMSEps: 1e-5, RopeBase: 10000, Spec: &device.BlockSpec{}}
 	textPlan(p)
 	if pool := kvPoolOf(p); !pool.Half || pool.Row != 0 {
 		t.Fatalf("the plan's history is %+v, not binary16 rows: the gate would move floats", pool)
@@ -92,7 +92,7 @@ func typedHistoryTravelsRounded(t *testing.T, dv backend.Device, kvh, dim, pos i
 			}
 		}
 	}
-	if n, _ := g.Stats().ServedPart(nn.ConvertedHalves); n == 0 {
+	if n, _ := g.Stats().ServedPart(ConvertedHalves); n == 0 {
 		t.Fatal("the history travelled without the card's own binary16 conversions")
 	}
 }

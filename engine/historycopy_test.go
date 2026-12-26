@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestAHistoryReadAcrossCards: a block reading another block's history
@@ -260,7 +260,7 @@ func historyCopyRepages(t *testing.T, m *model.Model, io []Option, a, b string) 
 	if err := st.SetDevice(g); err != nil {
 		t.Fatalf("blocks [0,%d) on %s and [%d,%d) on %s: %v (%s)", cut, a, cut, nl, b, err, g.Err())
 	}
-	pa, pb := st.ld.(nn.KVShareDevice).SharePage(src), long.ld.(nn.KVShareDevice).SharePage(src)
+	pa, pb := st.ld.(KVShareDevice).SharePage(src), long.ld.(KVShareDevice).SharePage(src)
 	if pa == pb || pa == 0 || pb == 0 {
 		t.Fatalf("block %d's history pages %d positions on %s and %d on %s: the gate selected no pools paging apart", src, pa, a, pb, b)
 	}
@@ -475,7 +475,7 @@ func historyReadAcrossCards(t *testing.T, m *model.Model, io []Option, a, b stri
 		for li := range nl {
 			at, ok := st.DeviceOf(li)
 			if !ok {
-				at = nn.CPU
+				at = device.CPU
 			}
 			w = append(w, fmt.Sprintf("%d:%s", li, at))
 		}
@@ -491,7 +491,7 @@ func historyReadAcrossCards(t *testing.T, m *model.Model, io []Option, a, b stri
 	steps := []historyStep{
 		{at: 2, lo: src, hi: src + 1, to: b},
 		{at: 4, lo: src, hi: src + 1, to: a},
-		{at: 6, lo: src, hi: src + 1, to: nn.CPU},
+		{at: 6, lo: src, hi: src + 1, to: device.CPU},
 		{at: 8, lo: src, hi: src + 1, to: a},
 		{at: 10, lo: cut, hi: nl, to: b},
 	}
@@ -523,7 +523,7 @@ func historyReadAcrossCards(t *testing.T, m *model.Model, io []Option, a, b stri
 				t.Fatalf("token %d: blocks [%d,%d) to %s: %v", i, s.lo, s.hi, s.to, err)
 			}
 			want := s.to
-			if want == nn.CPU {
+			if want == device.CPU {
 				want = ""
 			}
 			for li := s.lo; li < s.hi; li++ {
@@ -568,7 +568,7 @@ func formedAtPlacement(t *testing.T, g *gpu.GPU) {
 // headOn fails t unless st's projection runs on card on.
 func headOn(t *testing.T, st *Instance, on string) {
 	t.Helper()
-	n, ok := st.ld.(nn.NamedDevice).HeadDeviceName()
+	n, ok := st.ld.(device.Named).HeadDeviceName()
 	if !st.HeadOnDevice() || !ok || n != on {
 		t.Fatalf("the projection is on %q (on a card: %v), named on %s", n, st.HeadOnDevice(), on)
 	}

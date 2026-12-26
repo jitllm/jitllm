@@ -22,10 +22,10 @@ import (
 	"github.com/jitllm/jitllm/composer"
 	"github.com/jitllm/jitllm/format/layout"
 	"github.com/jitllm/jitllm/format/quant"
+	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/sched"
 
 	"github.com/jitllm/jitllm/format/jlm"
-	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/tok"
 )
 
@@ -727,11 +727,11 @@ type Tensor struct {
 	kp int
 	// packed is this weight in the device layout, set for a packed container
 	// type; nil for a verbatim one.
-	Packed *nn.Packed
+	Packed *jlm.PackedSpans
 }
 
 // vector is block l's vector the file stores under r, nil for none.
-func (l *Layer) Vector(r jlm.Role) []float32 { return nn.VectorOf(l.Vecs, r) }
+func (l *Layer) Vector(r jlm.Role) []float32 { return jlm.VectorOf(l.Vecs, r) }
 
 // roleTensor is one of a block's matrices and the role it was loaded under.
 type roleTensor struct {
@@ -752,7 +752,7 @@ func (l *Layer) Matrix(r jlm.Role) *Tensor {
 type Layer struct {
 	// Vecs is every vector the file stores for the block, by role
 	// (jlm.Role.Expanded), read once at load.
-	Vecs []nn.RoleVector
+	Vecs []jlm.RoleVector
 	// mats is every matrix of the block's the loader bound, by the role it
 	// was loaded under, pointing at the field that holds it: one role can
 	// land in different fields by block kind (RoleAttnQKV in wq or ssmIn).
@@ -765,7 +765,7 @@ type Layer struct {
 	VFromK bool
 	// banksFrom is what the expert banks spanned when their views were last
 	// cut: bindPacked re-cuts only when a bank moved, since a cut is a fresh
-	// nn.Packed per view and a resident block is rebound every token.
+	// jlm.PackedSpans per view and a resident block is rebound every token.
 	banksFrom      [3]bankSpans
 	Gate, Up, Down Tensor
 	// On a mixture block (a matrix under jlm.RoleRouter) gate/up/down hold
@@ -809,7 +809,7 @@ type Model struct {
 	// vecs is every vector the file stores for the model rather than a block
 	// (jlm.DenseBlock, jlm.Role.Expanded), read once at load; the named ones
 	// below (outNorm, outNormB, ...) are these slices.
-	Vecs []nn.RoleVector
+	Vecs []jlm.RoleVector
 	// vecMats is each of those that is a table (the token-type rows) as a
 	// float matrix over the same slice, which an embedding binds as one.
 	VecMats []roleTensor
@@ -872,16 +872,16 @@ type Model struct {
 
 	Embd Tensor
 	// rope is the model's rotary configuration, built once at load.
-	Rope nn.Rope
+	Rope graph.Rope
 	// Ropes is the model's rotaries past its own (Rope), rotary i+1 at [i]
-	// (graph.Attrs.Rotary, nn.RopeTables): the sliding layers' where the
+	// (graph.Attrs.Rotary, graph.RopeTables): the sliding layers' where the
 	// container states them a base, width or magnitude of their own.
-	Ropes []nn.Rope
+	Ropes []graph.Rope
 	// RopeLong is the rotary with the container's long factors
 	// (rope_factors_long), which an instance whose context passes LongCtx
 	// turns (RopeFor); nil where the container holds none. LongCtx is the
 	// context the short factors were trained to.
-	RopeLong *nn.Rope
+	RopeLong *graph.Rope
 	LongCtx  int
 	// Ngram is the n-gram block's table.
 	Ngram   *ngramTable
@@ -902,13 +902,13 @@ type Model struct {
 	// wall clock (WithChatClock).
 	chatClock func() time.Time
 
-	// id names this model to a device (nn.LayerPlan.Model), which holds one
+	// id names this model to a device (device.LayerPlan.Model), which holds one
 	// model's blocks at a time.
 	Id uint64
 }
 
 // Close closes the container. It reaches no device: what a device keeps of
-// the model went with the last instance holding it (nn.ModelOwner), and
+// the model went with the last instance holding it (device.ModelOwner), and
 // every instance of the model has closed first.
 func (m *Model) Close() error {
 	if m.Container == nil {
@@ -1570,7 +1570,7 @@ func entryTensor(e *jlm.Entry) (Tensor, error) {
 	// Marked packed before the spans exist, since bankExpert and rows()
 	// need the layout; bindOne fills the struct later.
 	if jlm.Packed(e.Type) {
-		tn.Packed = &nn.Packed{}
+		tn.Packed = &jlm.PackedSpans{}
 	}
 	return tn, nil
 }
@@ -1624,10 +1624,10 @@ func bindOne(c *jlm.Frames, t *Tensor) {
 	if !jlm.Packed(e.Type) {
 		return
 	}
-	// Reused, not reallocated: a fresh nn.Packed per fault would be garbage
+	// Reused, not reallocated: a fresh jlm.PackedSpans per fault would be garbage
 	// proportional to the paging rate.
 	if t.Packed == nil {
-		t.Packed = &nn.Packed{}
+		t.Packed = &jlm.PackedSpans{}
 	}
 	t.Packed.QS, t.Packed.D, t.Packed.SC = qs, d, sc
 }
@@ -1975,9 +1975,9 @@ func bindSheet(c *jlm.Frames, b *Tensor, nrow, x int, v *Tensor) {
 		return
 	}
 	if v.Packed == nil {
-		v.Packed = &nn.Packed{}
+		v.Packed = &jlm.PackedSpans{}
 	}
-	*v.Packed = nn.Packed{QS: qs, D: d, SC: sc}
+	*v.Packed = jlm.PackedSpans{QS: qs, D: d, SC: sc}
 }
 
 // ExpertIO is what the routed expert read has cost: wall the decode path spent
@@ -2216,12 +2216,12 @@ func build(c *jlm.File, options ...tok.Option) (*Model, error) {
 	var first []int
 	vec := func(role jlm.Role, block int32) ([]float32, error) {
 		if block >= 0 && int(block) < len(first) && first[block] >= 0 {
-			if v := nn.VectorOf(m.Layers[first[block]].Vecs, role); v != nil {
+			if v := jlm.VectorOf(m.Layers[first[block]].Vecs, role); v != nil {
 				return v, nil
 			}
 		}
 		if block == jlm.DenseBlock {
-			if v := nn.VectorOf(m.Vecs, role); v != nil {
+			if v := jlm.VectorOf(m.Vecs, role); v != nil {
 				return v, nil
 			}
 		}
@@ -2252,7 +2252,7 @@ func build(c *jlm.File, options ...tok.Option) (*Model, error) {
 		if err != nil {
 			return nil, err
 		}
-		m.Vecs = append(m.Vecs, nn.RoleVector{Role: e.Role, V: v})
+		m.Vecs = append(m.Vecs, jlm.RoleVector{Role: e.Role, V: v})
 		if e.NDim == 2 {
 			t := F32Tensor(v, int(e.Dims[1]), int(e.Dims[0]))
 			t.E = e
@@ -2333,8 +2333,8 @@ func build(c *jlm.File, options ...tok.Option) (*Model, error) {
 	if err != nil {
 		return nil, fmt.Errorf("model: %w", err)
 	}
-	m.Rope = nn.Rope{NRot: cfg.NRot, Base: cfg.RopeBase, Neox: cfg.RopeNeox,
-		Scale: cfg.AttnFactor, Runs: nn.PairRuns(pairs)}
+	m.Rope = graph.Rope{NRot: cfg.NRot, Base: cfg.RopeBase, Neox: cfg.RopeNeox,
+		Scale: cfg.AttnFactor, Runs: graph.PairRuns(pairs)}
 	if len(m.Rope.Runs) > 0 {
 		cfg.RopePairs = m.Rope.TablePairs()
 	}
@@ -2413,7 +2413,7 @@ func build(c *jlm.File, options ...tok.Option) (*Model, error) {
 				}
 			}
 			l := &m.Layers[li]
-			l.Vecs = append(l.Vecs, nn.RoleVector{Role: e.Role, V: v})
+			l.Vecs = append(l.Vecs, jlm.RoleVector{Role: e.Role, V: v})
 		}
 	}
 	// bind names one tensor a layer reads by name.
@@ -2668,7 +2668,7 @@ func bankExpert(b Tensor, role jlm.Role, nExpert, e int) (Tensor, error) {
 		if err != nil {
 			return Tensor{}, err
 		}
-		p := &nn.Packed{QS: qs, D: dd, SC: sc}
+		p := &jlm.PackedSpans{QS: qs, D: dd, SC: sc}
 		return Tensor{E: b.E, Typ: b.Typ, Data: qs, Rows: nrow, K: b.K, Packed: p}, nil
 	}
 	// Not bound yet is not an error here either (an all-F32 bank lives in a
@@ -2876,7 +2876,7 @@ func (m *Model) HeadReadBytes() uint64 { return TensorBytes(m.Output) }
 func TensorBytes(t Tensor) uint64 { return WeightBytes(Wt(t)) }
 
 // WeightBytes is TensorBytes of a weight as a device is handed it.
-func WeightBytes(w nn.Weight) uint64 {
+func WeightBytes(w jlm.Weight) uint64 {
 	if w.Entry != nil {
 		qs, d, sc := jlm.SpanLenOf(w.Entry)
 		return qs + d + sc

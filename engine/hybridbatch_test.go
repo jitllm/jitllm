@@ -15,7 +15,6 @@ import (
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestHybridPrefillBatchesOnTheDevice gates the chunked gated delta rule: a
@@ -102,7 +101,7 @@ func hybridBatchedPrefill(t *testing.T, m *model.Model, io ...Option) {
 	if !c.Hybrid() {
 		t.Fatal("not a hybrid: this gate would prove nothing")
 	}
-	chunk := nn.MaxDevicePrefillChunk
+	chunk := gpu.MaxDevicePrefillChunk
 	plen := chunk + 88
 	if plen+8 > c.NCtx {
 		t.Fatalf("the fixture holds %d positions; the prompt must cross a %d-row chunk", c.NCtx, chunk)
@@ -224,8 +223,8 @@ func hybridBatchedPrefill(t *testing.T, m *model.Model, io ...Option) {
 		bat := run(true, false, float)
 		// The arms are the composer's prompt part at two widths: a chunk of
 		// one row at a time, and the prompt's rows batched in fewer chunks.
-		rp, _ := rows.st.ServedPart(nn.ComposedPrompt)
-		bp, _ := bat.st.ServedPart(nn.ComposedPrompt)
+		rp, _ := rows.st.ServedPart(gpu.ComposedPrompt)
+		bp, _ := bat.st.ServedPart(gpu.ComposedPrompt)
 		if bp == 0 || bp >= rp {
 			t.Fatalf("%s: composed prompt steps: %d one row at a time, %d batched -- the arms are not the two widths (%s)",
 				name, rp, bp, bat.err)

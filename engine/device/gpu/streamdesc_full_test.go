@@ -9,7 +9,7 @@ import (
 
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/composer"
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/engine/device"
 )
 
 // streamedOnFullPool is a device of a pool of one card, alone in it or beside
@@ -80,7 +80,7 @@ func TestAStreamedCallOnAFullSharedPool(t *testing.T) {
 				t.Logf("%d page(s) at home, pool %d of %d: err=%v", kp.evicted[s], pool.Used(), pool.Limit(), err)
 				if err != nil {
 					d.noteRoom(err)
-					t.Fatalf("a streamed call was refused: paged attention: %v (recorded as room: %v)", err, d.ErrCause() == nn.FailRoom)
+					t.Fatalf("a streamed call was refused: paged attention: %v (recorded as room: %v)", err, d.ErrCause() == device.FailRoom)
 				}
 				if bs.pkv.st == nil || bs.pkv.st.evicted == 0 {
 					t.Fatal("the call did not stream: it measured a resident call")

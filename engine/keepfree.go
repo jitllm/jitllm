@@ -7,7 +7,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/sched"
 )
 
@@ -446,9 +445,9 @@ func (s *Instance) stopPageFloor() {
 }
 
 // settleSqueeze has the device page its weights to the budget a floor
-// lowered, where no block can move off it (nn.Squeezer).
+// lowered, where no block can move off it (Squeezer).
 func (s *Instance) settleSqueeze() {
-	if q, ok := s.ld.(nn.Squeezer); ok && q.Squeezed() {
+	if q, ok := s.ld.(Squeezer); ok && q.Squeezed() {
 		q.SettleSqueeze()
 	}
 }

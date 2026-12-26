@@ -4,8 +4,9 @@ import (
 	"math"
 	"math/rand"
 
+	"github.com/jitllm/jitllm/engine/device"
+	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // Sampler is how a token is drawn from logits: its configuration, the
@@ -65,11 +66,11 @@ type Sampler struct {
 	Seed  int64
 	// Infill runs the fill-in-the-middle draw over the survivors before the
 	// draw (graph.SampleWalk's Infill), at a top-k of at most
-	// nn.InfillMaxK: a draw with no top-k, or one past it, draws as though
+	// graph.InfillMaxK: a draw with no top-k, or one past it, draws as though
 	// its top-k were that.
 	Infill bool
 	// MinKeep is the fewest candidates a cut leaves: typical-p, top-p, min-p
-	// and XTC each leave at least that many of theirs, at most nn.SampleMaxK
+	// and XTC each leave at least that many of theirs, at most graph.SampleMaxK
 	// past a cut; 0 or 1 asks none past what the cut keeps. A draw asking more runs its
 	// stages (the fused draw's order where Stages names none), min_keep after
 	// each cut (graph.SampleKeep).
@@ -105,13 +106,13 @@ type Sampler struct {
 	// window (graph.SampleTopK's sample.window): the penalty falls once on a
 	// token whose count is above zero.
 	win []float32
-	// wlog logs win's changes (nn.WindowLog), a new log for each history
+	// wlog logs win's changes (device.WindowLog), a new log for each history
 	// Prime starts.
-	wlog *nn.WindowLog
+	wlog *device.WindowLog
 	// drew is the last draw's arguments as its distribution reads them
 	// (Instance.SampledProbs): XTC's cut at its whole weight where the draw
 	// took it, Mirostat at the mu the draw read.
-	drew nn.DrawArgs
+	drew graph.DrawArgs
 }
 
 // Prime makes a prompt's tokens the history the penalties and DRY read:
@@ -190,7 +191,7 @@ func (s *Sampler) reserve(n int) {
 func (s *Sampler) count(t int32, d float32) {
 	s.win[t] += d
 	if s.wlog == nil {
-		s.wlog = new(nn.WindowLog)
+		s.wlog = new(device.WindowLog)
 	}
 	s.wlog.Note(t)
 }
@@ -203,8 +204,8 @@ func (s *Sampler) window(n int) []float32 {
 
 // penalties are the penalties a draw applies, none where the window holds
 // no token.
-func (s *Sampler) penalties() nn.Penalties {
-	p := nn.NoPenalties()
+func (s *Sampler) penalties() graph.Penalties {
+	p := graph.NoPenalties()
 	if len(s.hist) == 0 {
 		return p
 	}
@@ -216,7 +217,7 @@ func (s *Sampler) penalties() nn.Penalties {
 }
 
 // Bounded reports whether a draw over n logits is a top-k draw, the one a
-// device can select for (nn.Head.SampleK): sampled, with 0 < TopK < n, no
+// device can select for (device.Head.SampleK): sampled, with 0 < TopK < n, no
 // top-n-sigma, which reads the whole row, and no infill sampler.
 func (s *Sampler) Bounded(n int) bool {
 	return s != nil && s.Temp > 0 && s.TopK > 0 && s.TopK < n && s.TopK <= MaxTopK && s.TopNSigma <= 0 && s.Mirostat == 0 &&
@@ -325,7 +326,7 @@ func (s *Sampler) typical() float32 {
 	return float32(math.Inf(1))
 }
 
-// xtc is XTC's threshold as a draw reads it (nn.DrawArgs.XTC, 0 for none)
+// xtc is XTC's threshold as a draw reads it (graph.DrawArgs.XTC, 0 for none)
 // and its probability, 0 where off. A threshold of 0 reads as the least
 // float above it, which every survivor passes as it passes 0.
 func (s *Sampler) xtc() (thr, p float32) {

@@ -6,8 +6,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/tune"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // Speculative decoding with the model's own multi-token-prediction block
@@ -33,7 +33,7 @@ type SpecRollback int
 
 const (
 	// SpecRollbackAuto keeps a copy per verified row where every device
-	// running a linear block keeps them (nn.RecRowKeeper), a card preparing
+	// running a linear block keeps them (RecRowKeeper), a card preparing
 	// its keep forms and slots when the speculation starts, and replays
 	// where one does not or a card has no room for the slots. On a card the
 	// rows rollback measured faster: a replay's rows run again in the next
@@ -722,7 +722,7 @@ func (sp *Speculator) trunkPrompt(prompt []int32) ([]float32, []float32, error) 
 		copy(hid, resid)
 		return logits, hid, nil
 	}
-	if why := t.outNormRows(hid, resid, n); why != nn.DeclineServes {
+	if why := t.outNormRows(hid, resid, n); why != device.DeclineServes {
 		return nil, nil, t.headDeclined(why)
 	}
 	return logits, hid, nil
@@ -770,11 +770,11 @@ func (sp *Speculator) draftRows(toks []int32, hs []float32, out *rowsOut) error 
 func (sp *Speculator) cpuEntry(toks []int32, hs []float32, n int) error {
 	d, c := sp.d, sp.d.m.Cfg
 	w := c.Streams() * c.NEmbd
-	if why := d.mtpEntry(sp.ze[:n*w], hs[:n*w], toks, n); why != nn.DeclineServes {
-		if why == nn.DeclineNotFormed && d.prepErr() != nil {
-			return fmt.Errorf("model: the composer does not serve prediction block %d's entry on the CPU: %s (the first: %w)", sp.mli, nn.DeclineName(int(why)), d.prepErr())
+	if why := d.mtpEntry(sp.ze[:n*w], hs[:n*w], toks, n); why != device.DeclineServes {
+		if why == device.DeclineNotFormed && d.prepErr() != nil {
+			return fmt.Errorf("model: the composer does not serve prediction block %d's entry on the CPU: %s (the first: %w)", sp.mli, device.Decline(int(why)).String(), d.prepErr())
 		}
-		return fmt.Errorf("model: the composer does not serve prediction block %d's entry on the CPU: %s", sp.mli, nn.DeclineName(int(why)))
+		return fmt.Errorf("model: the composer does not serve prediction block %d's entry on the CPU: %s", sp.mli, device.Decline(int(why)).String())
 	}
 	return nil
 }
@@ -1060,7 +1060,7 @@ func (sp *Speculator) Next(sm *Sampler) ([]int32, error) {
 			// again at the head of the next one.
 			if !t.recRewindAll() {
 				why := "no reason given"
-				if e, ok := t.ld.(nn.ErrReporter); ok {
+				if e, ok := t.ld.(ErrReporter); ok {
 					why = e.Err()
 				}
 				return nil, fmt.Errorf("model: the device could not rewind its recurrent state: %s", why)

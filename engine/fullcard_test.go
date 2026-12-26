@@ -9,7 +9,6 @@ import (
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestAFullCardStillAnswers asks a model on a card with no room left for its
@@ -103,8 +102,8 @@ func TestAFullCardStillAnswers(t *testing.T) {
 				switch {
 				case before.PageOuts != 0:
 					t.Fatalf("the squeeze paged %d block(s) out: the arm is not the card it states", before.PageOuts)
-				case arm == "squeezed" && room < nn.MaxDevicePrefillChunk:
-					t.Fatalf("the squeezed card kept room for %d positions, under a prompt chunk's %d", room, nn.MaxDevicePrefillChunk)
+				case arm == "squeezed" && room < gpu.MaxDevicePrefillChunk:
+					t.Fatalf("the squeezed card kept room for %d positions, under a prompt chunk's %d", room, gpu.MaxDevicePrefillChunk)
 				case arm == "taken" && in.Relocations()+in.Spills() == 0 && after.PageOuts == before.PageOuts && after.KVEvictions == before.KVEvictions:
 					t.Fatal("the card made room for the token past the prompt without moving a block, streaming one or sending a page home")
 				}

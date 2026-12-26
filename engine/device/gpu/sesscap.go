@@ -1,9 +1,8 @@
 package gpu
 
 import (
+	"github.com/jitllm/jitllm/engine/device"
 	"reflect"
-
-	"github.com/jitllm/jitllm/nn"
 )
 
 // A device serves several sessions over one scratch: their histories are
@@ -38,7 +37,7 @@ func moveHead(dst, src *blockScratch) {
 // built for one serves the other once rebuilt at the new capacity -- and the
 // scratch built for the old capacity is still right for any session that has
 // it.
-func sameShape(a, b nn.LayerPlan) bool {
+func sameShape(a, b device.LayerPlan) bool {
 	a.MaxSeq, b.MaxSeq = 0, 0
 	return reflect.DeepEqual(a, b)
 }

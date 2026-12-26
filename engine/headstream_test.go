@@ -8,10 +8,10 @@ import (
 
 	"github.com/jitllm/jitllm/model"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestTheHeadStreams places tinyllama's blocks and its output projection on
@@ -53,7 +53,7 @@ func TestTheHeadStreams(t *testing.T) {
 		if err := st.SetDevice(g); err != nil {
 			t.Fatalf("%s: %v (%s)", spec, err, g.Err())
 		}
-		if n, ok := st.ld.(nn.NamedDevice).HeadDeviceName(); !ok || n != "cuda:0" {
+		if n, ok := st.ld.(device.Named).HeadDeviceName(); !ok || n != "cuda:0" {
 			t.Fatalf("%s: the head is on %q (%v), placed on cuda:0", spec, n, ok)
 		}
 		if st.GPULayers() != m.Cfg.NLayer {
@@ -70,7 +70,7 @@ func TestTheHeadStreams(t *testing.T) {
 		if st.GPULayers() != m.Cfg.NLayer {
 			t.Fatalf("%s: %d of %d blocks left on the card after the decode (%s)", spec, st.GPULayers(), m.Cfg.NLayer, g.Err())
 		}
-		if n, ok := st.ld.(nn.NamedDevice).HeadDeviceName(); !ok || n != "cuda:0" {
+		if n, ok := st.ld.(device.Named).HeadDeviceName(); !ok || n != "cuda:0" {
 			t.Fatalf("%s: the head went to %q (%v) during the decode", spec, n, ok)
 		}
 		return out, g.Stats()

@@ -6,8 +6,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jitllm/jitllm/engine/device"
+	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // Turns shares a SET of devices among several models' instances a turn at a
@@ -166,7 +167,7 @@ func WithTurnLead(d time.Duration) TurnOption { return func(t *Turns) { t.lead =
 func NewTurns(devs []string, quantum int, opts ...TurnOption) *Turns {
 	named := make([]string, 0, len(devs))
 	for _, d := range devs {
-		named = append(named, nn.DeviceName(d))
+		named = append(named, gpu.DeviceName(d))
 	}
 	t := &Turns{devs: named, quantum: quantum, ttft: 10 * time.Second, tbt: 100 * time.Millisecond, prefetch: true, least: -1}
 	for _, o := range opts {
@@ -576,7 +577,7 @@ func (t *Turns) evict(in *Instance) (moved int, kv uint64, stranded int) {
 			mv, _ = p.Commit()
 			ahead = true
 		} else {
-			mv, _ = in.MoveBlocks(in.lo, in.hi, nn.CPU)
+			mv, _ = in.MoveBlocks(in.lo, in.hi, device.CPU)
 		}
 		if moved = len(mv.Moved); moved > 0 {
 			kv, stranded = in.histFollows()
@@ -600,7 +601,7 @@ func (t *Turns) prepareOff(m *model.Model) {
 	v.in.Place(func(in *Instance) {
 		if in.pending == nil && in.onDevs(t.devs) > 0 {
 			// One that cannot be prepared is made whole at the switch.
-			in.PrepareMove(in.lo, in.hi, nn.CPU)
+			in.PrepareMove(in.lo, in.hi, device.CPU)
 		}
 	})
 }

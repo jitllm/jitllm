@@ -2,9 +2,9 @@ package cpudev
 
 import (
 	"fmt"
+	"github.com/jitllm/jitllm/engine/device"
+	"github.com/jitllm/jitllm/graph"
 	"unsafe"
-
-	"github.com/jitllm/jitllm/nn"
 )
 
 // Tables is a model's rotary tables on the CPU device: for each rotary a
@@ -15,8 +15,8 @@ import (
 // where its sequence's marks start.
 type Tables struct {
 	one, many []Part
-	planes    [nn.MaxRopeTables][]float32
-	widths    [nn.MaxRopeTables]int
+	planes    [graph.MaxRopeTables][]float32
+	widths    [graph.MaxRopeTables]int
 	w         Weights
 	dev       *Device
 	rows      []uint32
@@ -61,7 +61,7 @@ func (t *Tables) SetGrid(req, pos []uint32) { t.req, t.pos = req, pos }
 // each row's positions on the axes from its marks (graph.OpRopePos), then
 // its angles. A grid table reads the picture SetGrid named, desc's rows
 // counting them.
-func (t *Tables) Tables(desc, marks []uint32, outs nn.RopeTables) error {
+func (t *Tables) Tables(desc, marks []uint32, outs graph.RopeTables) error {
 	rows := len(desc) / 2
 	for i := range t.one {
 		if i >= len(outs) || len(outs[i]) == 0 || t.widths[i] == 0 {
@@ -76,10 +76,10 @@ func (t *Tables) Tables(desc, marks []uint32, outs nn.RopeTables) error {
 		}
 		f, why := p.Form()
 		var weights []unsafe.Pointer
-		if why == nn.DeclineServes {
+		if why == device.DeclineServes {
 			weights, why = t.w.Bind(f)
 		}
-		if why != nn.DeclineServes {
+		if why != device.DeclineServes {
 			return fmt.Errorf("model: the rotary table %d on the CPU: %s: %w", i, why, p.Err)
 		}
 		if t.pos != nil {
@@ -112,7 +112,7 @@ func (t *Tables) Tables(desc, marks []uint32, outs nn.RopeTables) error {
 
 // run calls form f, its weights at weights, over n rows described by rows
 // (nil for a grid's), its marks mk, writing cs's tables.
-func (t *Tables) run(f *Form, weights []unsafe.Pointer, n int, rows, mk []uint32, cs nn.RopeTables) {
+func (t *Tables) run(f *Form, weights []unsafe.Pointer, n int, rows, mk []uint32, cs graph.RopeTables) {
 	c := &t.bind
 	*c = Call{Own: t.dev.Own(f), N: n, Weights: weights}
 	for i := range c.Rope {

@@ -5,11 +5,11 @@ import (
 	"math"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestAttachPlacesAsSetDeviceDoes: an instance given its card at
@@ -31,7 +31,7 @@ func TestAttachPlacesAsSetDeviceDoes(t *testing.T) {
 
 func attachPlacesAsSetDeviceDoes(t *testing.T, path, spec string) {
 	const ntok = 8
-	card := nn.DeviceName(spec)
+	card := gpu.DeviceName(spec)
 	open := func(t *testing.T) (*model.Model, *gpu.GPU) {
 		t.Helper()
 		g, err := openGPU(t, gpu.WithDevices(spec), gpu.WithDeviceTune(gpu.TuneOff))
@@ -56,7 +56,7 @@ func attachPlacesAsSetDeviceDoes(t *testing.T, path, spec string) {
 		if !st.HeadOnDevice() {
 			t.Fatalf("the output projection is not on %s", card)
 		}
-		asks := map[string]int64{nn.CPU: st.Account(nn.CPU).Asks, card: st.Account(card).Asks}
+		asks := map[string]int64{device.CPU: st.Account(device.CPU).Asks, card: st.Account(card).Asks}
 		logits, err := st.Prefill(m.Vocab.Encode("The capital of France is a city that", true))
 		if err != nil {
 			t.Fatal(err)
@@ -90,7 +90,7 @@ func attachPlacesAsSetDeviceDoes(t *testing.T, path, spec string) {
 
 	m, g = open(t)
 	calls := 0
-	opener := func() (nn.LayerDevice, error) {
+	opener := func() (device.Layer, error) {
 		calls++
 		return g, nil
 	}
@@ -118,7 +118,7 @@ func attachPlacesAsSetDeviceDoes(t *testing.T, path, spec string) {
 
 	m, _ = open(t)
 	refused := errors.New("the card did not come up")
-	if bad, err := NewInstance(m, 64, append(opts, WithAttach(func() (nn.LayerDevice, error) { return nil, refused }, -1))...); !errors.Is(err, refused) {
+	if bad, err := NewInstance(m, 64, append(opts, WithAttach(func() (device.Layer, error) { return nil, refused }, -1))...); !errors.Is(err, refused) {
 		if bad != nil {
 			bad.Close()
 		}

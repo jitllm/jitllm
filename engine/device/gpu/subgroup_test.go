@@ -9,10 +9,10 @@ import (
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/backend/vulkan"
 	"github.com/jitllm/jitllm/composer/ir"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testdevices"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // realDevices opens every device on this host -- CUDA, Vulkan and Metal --
@@ -69,7 +69,7 @@ func unpinned() backend.Opts {
 // qkPlan is a block with the per-head q/k norm, the second kernel in the
 // subgroup-width class: its graph normalises each head of q and k before the
 // rotary.
-func qkPlan() *nn.LayerPlan {
+func qkPlan() *device.LayerPlan {
 	p := fakePlan()
 	b := graph.NewBlock(0)
 	qd, kv := p.NHead*p.HeadDim, p.NKVHead*p.HeadDim
@@ -89,13 +89,13 @@ func qkPlan() *nn.LayerPlan {
 	return p
 }
 
-func qkWeights(p *nn.LayerPlan) *nn.LayerWeights {
+func qkWeights(p *device.LayerPlan) *device.LayerWeights {
 	w := blockWeights(p)
 	qn, kn := make([]float32, p.HeadDim), make([]float32, p.HeadDim)
 	for i := range qn {
 		qn[i], kn[i] = 1, 1
 	}
-	w.Vectors = append(w.Vectors, nn.RoleVector{Role: jlm.RoleAttnQNorm, V: qn}, nn.RoleVector{Role: jlm.RoleAttnKNorm, V: kn})
+	w.Vectors = append(w.Vectors, jlm.RoleVector{Role: jlm.RoleAttnQNorm, V: qn}, jlm.RoleVector{Role: jlm.RoleAttnKNorm, V: kn})
 	return w
 }
 
@@ -141,7 +141,7 @@ func TestSubgroupSelectionIsByGuarantee(t *testing.T) {
 			// than erroring.
 			x := make([]float32, p.NEmbd)
 			cs := make([]float32, p.NRot)
-			if !one.Layers(0, 1, 0, 1, x, nn.RopeTables{cs}, nil) {
+			if !one.Layers(0, 1, 0, 1, x, graph.RopeTables{cs}, nil) {
 				t.Fatalf("Layers: %s", one.LastErr)
 			}
 			t.Logf("chose %d-lane kernels, block ran", one.Lanes)
@@ -197,7 +197,7 @@ func TestSelectionFollowsTheGuaranteeWhenPinningIsOff(t *testing.T) {
 			}
 			x := make([]float32, p.NEmbd)
 			cs := make([]float32, p.NRot)
-			if !one.Layers(0, 1, 0, 1, x, nn.RopeTables{cs}, nil) {
+			if !one.Layers(0, 1, 0, 1, x, graph.RopeTables{cs}, nil) {
 				t.Fatalf("%s: Layers: %s", d.Name(), one.LastErr)
 			}
 			seen[want]++

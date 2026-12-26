@@ -5,9 +5,10 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/backend"
+	"github.com/jitllm/jitllm/engine/device"
+	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/format/layout"
 	"github.com/jitllm/jitllm/internal/offheap"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestAContainerWeightIsNotRepackedOnAUnifiedDevice offers a block whose
@@ -46,7 +47,7 @@ func TestAContainerWeightIsNotRepackedOnAUnifiedDevice(t *testing.T) {
 	for i, m := range w.Mats {
 		pair := struct {
 			r *resident
-			x nn.Weight
+			x jlm.Weight
 		}{l.roleWeight(m.Role), m.W}
 		if pair.r == nil || !pair.r.ok {
 			t.Fatalf("tensor %d is not resident", i)
@@ -71,7 +72,7 @@ func TestAContainerWeightIsNotRepackedOnAUnifiedDevice(t *testing.T) {
 // output is the layout a container stores, Packed carries its spans and Data
 // is the payload span, as model.bindOne binds them. It returns the device
 // bytes the block's weights take.
-func containerBlock(t *testing.T, p *nn.LayerPlan) (*nn.LayerWeights, uint64) {
+func containerBlock(t *testing.T, p *device.LayerPlan) (*device.LayerWeights, uint64) {
 	t.Helper()
 	w := blockWeights(p)
 	fill(w, 20261002)
@@ -86,7 +87,7 @@ func containerBlock(t *testing.T, p *nn.LayerPlan) (*nn.LayerWeights, uint64) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		x.Packed = &nn.Packed{QS: u32b(qs), D: u32b(dw), SC: u32b(sc)}
+		x.Packed = &jlm.PackedSpans{QS: u32b(qs), D: u32b(dw), SC: u32b(sc)}
 		x.Data = x.Packed.QS
 		n += uint64(len(qs)+len(dw)+len(sc)) * 4
 	}
@@ -111,7 +112,7 @@ func TestAContainerBlockIsPricedInFullOnAUnifiedDevice(t *testing.T) {
 	g.SetArena(1 << 30)
 	dt := g.devs[0]
 	dt.mu.Lock()
-	var ws []nn.Weight
+	var ws []jlm.Weight
 	for _, m := range w.Mats {
 		ws = append(ws, m.W)
 	}

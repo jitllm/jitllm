@@ -8,10 +8,10 @@ import (
 	"github.com/jitllm/jitllm/sched"
 
 	"github.com/jitllm/jitllm/backend"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // unifiedFake is a device on the host's memory that takes every block offered
@@ -24,7 +24,7 @@ type unifiedFake struct {
 
 func (d *unifiedFake) HostReserved() uint64 { return uint64(len(d.held)) * d.perBlock }
 
-func (d *unifiedFake) PrepLayer(li int, _ *nn.LayerPlan, _ *nn.LayerWeights) bool {
+func (d *unifiedFake) PrepLayer(li int, _ *device.LayerPlan, _ *device.LayerWeights) bool {
 	d.held[li] = true
 	return true
 }

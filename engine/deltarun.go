@@ -2,8 +2,7 @@ package engine
 
 import (
 	"fmt"
-
-	"github.com/jitllm/jitllm/nn/history"
+	"github.com/jitllm/jitllm/engine/device/cpudev"
 )
 
 // allocRecurrent sizes each block's recurrent state, as its stated graph
@@ -37,7 +36,7 @@ func (s *Instance) allocRecurrent() {
 
 // makeRec makes each recurrent block's state for nseq sequences in v, a
 // session's history's view of the CPU device.
-func (s *Instance) makeRec(v *history.View, nseq int) {
+func (s *Instance) makeRec(v *cpudev.View, nseq int) {
 	for li := range s.c.NLayer {
 		if s.keepsRec(li) {
 			v.MakeRec(li, nseq*s.recConv[li], nseq*s.recState[li])
@@ -60,7 +59,7 @@ func (s *Instance) linearIn() bool {
 // ResetRecurrent clears one row's recurrent state, which is what retiring a
 // sequence means for a linear layer: there is no per-position cache to
 // invalidate, only a running summary to forget. A device that holds a block's
-// state zeroes the row where it is (nn.RecRowsDevice), once for every block
+// state zeroes the row where it is (device.RecRows), once for every block
 // it holds; any other's state comes up, is cleared and goes back. A device
 // that cannot is the next call's error.
 func (s *Instance) ResetRecurrent(row int) {

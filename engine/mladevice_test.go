@@ -6,9 +6,9 @@ import (
 
 	"github.com/jitllm/jitllm/model"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestMLAOnEveryDevice runs Multi-head Latent Attention on the device, end to
@@ -292,16 +292,16 @@ func mlaSeamMoves(t *testing.T, m *model.Model, gpux *gpu.GPU, ids []int32, want
 	if n := st.SetGPULayers(0); n != 0 {
 		t.Fatalf("SetGPULayers(0) left %d blocks placed", n)
 	}
-	before, _ := st.Account(nn.CPU).Steps.Of(nn.ComposedBlock)
+	before, _ := st.Account(device.CPU).Steps.Of(gpu.ComposedBlock)
 	step(a, b)
-	served, declined := st.Account(nn.CPU).Steps.Of(nn.ComposedBlock)
+	served, declined := st.Account(device.CPU).Steps.Of(gpu.ComposedBlock)
 	if !composed && served != 0 {
 		t.Fatalf("main's arm served %d composed block steps", served)
 	}
 	if composed {
 		for i, n := range declined {
 			if n > 0 {
-				t.Fatalf("the CPU's third: %d block steps declined: %s (%v)", n, nn.DeclineName(i), st.Account(nn.CPU).FormErr)
+				t.Fatalf("the CPU's third: %d block steps declined: %s (%v)", n, device.Decline(i).String(), st.Account(device.CPU).FormErr)
 			}
 		}
 		if served-before != (b-a)*m.Cfg.NLayer {
@@ -309,7 +309,7 @@ func mlaSeamMoves(t *testing.T, m *model.Model, gpux *gpu.GPU, ids []int32, want
 		}
 		// Composed once, at the instance: the CPU keeps every block's code,
 		// so the move composes nothing and no step does.
-		for li, n := range st.Account(nn.CPU).Forms {
+		for li, n := range st.Account(device.CPU).Forms {
 			if n != 1 {
 				t.Fatalf("block %d was composed for the CPU %d times, where the instance composed it once", li, n)
 			}

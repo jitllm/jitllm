@@ -9,9 +9,9 @@ import (
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/sched"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // relocationModel opens the model the relocation gates run, and measures what a
@@ -200,21 +200,21 @@ type refusing struct {
 	firstCard []int
 }
 
-func (r *refusing) Attach() nn.LayerDevice { return &refusingView{r.GPU.Attach(), r} }
+func (r *refusing) Attach() device.Layer { return &refusingView{r.GPU.Attach(), r} }
 
 // ForModel keeps the refusals: SetDeviceLayers attaches the model's tier
-// (nn.ModelTier), which answers as the first card does too.
-func (r *refusing) ForModel(model uint64) nn.LayerDevice {
+// (ModelTier), which answers as the first card does too.
+func (r *refusing) ForModel(model uint64) device.Layer {
 	return &refusing{GPU: r.GPU.ForModel(model).(*gpu.GPU), firstCard: r.firstCard}
 }
 
 type refusingView struct {
-	nn.LayerDevice
+	device.Layer
 	r *refusing
 }
 
 func (v *refusingView) Refused() []int {
-	r, ok := v.LayerDevice.(nn.RefusalReporter)
+	r, ok := v.Layer.(RefusalReporter)
 	if !ok || len(r.Refused()) == 0 {
 		return nil
 	}

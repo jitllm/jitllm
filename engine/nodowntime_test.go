@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/sched"
 )
 
@@ -29,7 +29,7 @@ import (
 // the history ahead and moved at the commit only the positions the tokens
 // since wrote (KVAhead, and the card's count of positions migrated inside
 // the commit); the source formed nothing for the move and
-// neither did a target that keeps the blocks' code (nn.CodeKeeper; the CPU
+// neither did a target that keeps the blocks' code (CodeKeeper; the CPU
 // device does); the logits are an unmoved control's bit for bit up to the
 // commit and after it where both ends run the same kernels; and the ids are
 // the control's, across the CPU and a card inside the reduction-order band
@@ -58,19 +58,19 @@ func TestRelocationHasNoDowntime(t *testing.T) {
 				testmodels.Missing(t, "MODEL MISSING: %s", name)
 			}
 			path = jlmOf(t, path)
-			arms := []moveArm{{name: "card-cpu", from: a, to: nn.CPU},
-				{name: "cpu-card", from: nn.CPU, to: a},
+			arms := []moveArm{{name: "card-cpu", from: a, to: device.CPU},
+				{name: "cpu-card", from: device.CPU, to: a},
 				{name: "card-card", from: a, to: b},
-				{name: "card-cpu-budget", from: a, to: nn.CPU, budget: true},
-				{name: "cpu-card-budget", from: nn.CPU, to: a, budget: true}}
+				{name: "card-cpu-budget", from: a, to: device.CPU, budget: true},
+				{name: "cpu-card-budget", from: device.CPU, to: a, budget: true}}
 			if i >= len(dense) {
-				arms = append(arms, moveArm{name: "card-cpu-budget-routed", from: a, to: nn.CPU, budget: true, routed: true})
+				arms = append(arms, moveArm{name: "card-cpu-budget-routed", from: a, to: device.CPU, budget: true, routed: true})
 			} else {
 				arms = append(arms,
 					moveArm{name: "card-card-busy", from: a, to: b, busy: true},
-					moveArm{name: "cpu-card-busy", from: nn.CPU, to: a, busy: true},
-					moveArm{name: "card-cpu-half", from: a, to: nn.CPU, half: true},
-					moveArm{name: "card-cpu-cancel", from: a, to: nn.CPU, cancel: true})
+					moveArm{name: "cpu-card-busy", from: device.CPU, to: a, busy: true},
+					moveArm{name: "card-cpu-half", from: a, to: device.CPU, half: true},
+					moveArm{name: "card-cpu-cancel", from: a, to: device.CPU, cancel: true})
 				if growBesideRuns {
 					arms = append(arms, moveArm{name: "card-card-busy-grow", from: a, to: b, busy: true, grow: true})
 				}
@@ -108,9 +108,9 @@ type moveArm struct {
 // devName is the name Account and DeviceOf know device d by.
 func devName(d string) string {
 	if onCPU(d) {
-		return nn.CPU
+		return device.CPU
 	}
-	return nn.DeviceName(d)
+	return gpu.DeviceName(d)
 }
 
 // logitSum is a fingerprint of a token's logits, bit for bit.
@@ -160,7 +160,7 @@ func noDowntime(t *testing.T, path, a, b string, arm moveArm) {
 	place := Placement{Rest: &Place{On: from}, Strict: true}
 	switch {
 	case arm.routed:
-		place.Rest = &Place{On: nn.CPU}
+		place.Rest = &Place{On: device.CPU}
 	case !onCPU(from):
 		place.Head = &Place{On: from}
 	}
@@ -248,7 +248,7 @@ func noDowntime(t *testing.T, path, a, b string, arm moveArm) {
 			}
 			on(to, 0, lo)
 		case arm.routed:
-			on(nn.CPU, 0, n)
+			on(device.CPU, 0, n)
 		default:
 			on(from, 0, lo)
 		}
@@ -571,14 +571,14 @@ func readAheadExperts(t *testing.T, m *model.Model, page []bool, exp [][]bool, u
 	}
 }
 
-// keepsEvery says the device named to keeps every block's code (nn.CodeKeeper):
+// keepsEvery says the device named to keeps every block's code (CodeKeeper):
 // the CPU device's execution, or the card view.
 func keepsEvery(st *Instance, to string, n int) bool {
 	var d any = st.ld
 	if onCPU(to) {
 		d = st.places[routeLanes]
 	}
-	k, ok := d.(nn.CodeKeeper)
+	k, ok := d.(CodeKeeper)
 	if !ok {
 		return false
 	}
@@ -633,7 +633,7 @@ func openBusy(t *testing.T, m *model.Model, g *gpu.GPU, on string, n int, prompt
 		blocks[li] = Place{On: on, Pin: true}
 	}
 	st := testInstance(t, m, len(prompt)+limit+1,
-		WithPlacement(Placement{Blocks: blocks, Rest: &Place{On: nn.CPU, Pin: true}, Head: &Place{On: on}, Strict: true}))
+		WithPlacement(Placement{Blocks: blocks, Rest: &Place{On: device.CPU, Pin: true}, Head: &Place{On: on}, Strict: true}))
 	if err := st.SetDevice(g); err != nil {
 		st.Close()
 		t.Fatalf("the other instance: %v (%s)", err, g.Err())

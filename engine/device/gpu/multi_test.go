@@ -6,11 +6,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/format/quant"
+	"github.com/jitllm/jitllm/graph"
 
 	"github.com/jitllm/jitllm/backend"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // The multi-device tier, on fake devices. Every assertion is about which
@@ -20,8 +21,8 @@ import (
 // blocks builds n blocks with distinct weights. resident() keys on the weight
 // bytes' address, so shared weights would make blocks 2..n free and a
 // two-block budget would admit five.
-func blocks(p *nn.LayerPlan, n int) []*nn.LayerWeights {
-	out := make([]*nn.LayerWeights, n)
+func blocks(p *device.LayerPlan, n int) []*device.LayerWeights {
+	out := make([]*device.LayerWeights, n)
 	for i := range out {
 		out[i] = blockWeights(p)
 	}
@@ -31,12 +32,12 @@ func blocks(p *nn.LayerPlan, n int) []*nn.LayerWeights {
 // twoBlockBytes measures what two blocks of this plan cost on a device (weights,
 // norms and the history of a first token: the page a run takes), so a budget
 // that admits exactly two can be set.
-func twoBlockBytes(t *testing.T, p *nn.LayerPlan, opt ...Option) uint64 {
+func twoBlockBytes(t *testing.T, p *device.LayerPlan, opt ...Option) uint64 {
 	return twoBlockBytesOn(t, &fakeDev{}, p, opt...)
 }
 
 // twoBlockBytesOn is twoBlockBytes measured on d.
-func twoBlockBytesOn(t *testing.T, d *fakeDev, p *nn.LayerPlan, opt ...Option) uint64 {
+func twoBlockBytesOn(t *testing.T, d *fakeDev, p *device.LayerPlan, opt ...Option) uint64 {
 	t.Helper()
 	g, err := New([]Slot{{Dev: d, Bytes: 1 << 40}}, opt...)
 	if err != nil {
@@ -116,7 +117,7 @@ func TestEveryDeviceTakesBlocksAndRunsThem(t *testing.T) {
 	for i := range x {
 		x[i] = float32(i%7) * 0.01
 	}
-	if !g.Layers(0, nblocks, 0, 1, x, nn.RopeTables{cs}, nil) {
+	if !g.Layers(0, nblocks, 0, 1, x, graph.RopeTables{cs}, nil) {
 		t.Fatalf("Layers: %s", g.Err())
 	}
 	for i, st := range g.DevStats() {
@@ -152,9 +153,9 @@ func TestHeadOnlySubmissionReachesItsDevice(t *testing.T) {
 		}
 	}
 	const nvocab = 64
-	h := &nn.Head{
-		Vectors: []nn.RoleVector{{Role: jlm.RoleOutputNorm, V: make([]float32, p.NEmbd)}},
-		W:       nn.Weight{T: quant.Q4_0, Data: make([]byte, nvocab*(p.NEmbd/32)*18), Rows: nvocab, K: p.NEmbd},
+	h := &device.Head{
+		Vectors: []jlm.RoleVector{{Role: jlm.RoleOutputNorm, V: make([]float32, p.NEmbd)}},
+		W:       jlm.Weight{T: quant.Q4_0, Data: make([]byte, nvocab*(p.NEmbd/32)*18), Rows: nvocab, K: p.NEmbd},
 		Logits:  make([]float32, nvocab),
 	}
 	headGraphs(h, p, jlm.RoleOutput)
@@ -171,7 +172,7 @@ func TestHeadOnlySubmissionReachesItsDevice(t *testing.T) {
 	a.log, b.log = nil, nil
 	x := make([]float32, p.NEmbd)
 	cs := make([]float32, p.NRot)
-	if !g.Layers(3, 3, 0, 1, x, nn.RopeTables{cs}, h) {
+	if !g.Layers(3, 3, 0, 1, x, graph.RopeTables{cs}, h) {
 		t.Fatalf("head-only Layers: %s", g.Err())
 	}
 	if len(b.log) == 0 {
@@ -203,9 +204,9 @@ func TestAWideChunkReachesAHeadOffTheLastDevice(t *testing.T) {
 		}
 	}
 	const nvocab = 64
-	h := &nn.Head{
-		Vectors: []nn.RoleVector{{Role: jlm.RoleOutputNorm, V: make([]float32, p.NEmbd)}},
-		W:       nn.Weight{T: quant.Q4_0, Data: make([]byte, nvocab*(p.NEmbd/32)*18), Rows: nvocab, K: p.NEmbd},
+	h := &device.Head{
+		Vectors: []jlm.RoleVector{{Role: jlm.RoleOutputNorm, V: make([]float32, p.NEmbd)}},
+		W:       jlm.Weight{T: quant.Q4_0, Data: make([]byte, nvocab*(p.NEmbd/32)*18), Rows: nvocab, K: p.NEmbd},
 		Logits:  make([]float32, nvocab),
 	}
 	headGraphs(h, p, jlm.RoleOutput)
@@ -222,7 +223,7 @@ func TestAWideChunkReachesAHeadOffTheLastDevice(t *testing.T) {
 	x := make([]float32, n*p.NEmbd)
 	cs := make([]float32, n*p.NRot)
 	a.log, b.log = nil, nil
-	if !g.Layers(0, 3, 0, n, x, nn.RopeTables{cs}, h) {
+	if !g.Layers(0, 3, 0, n, x, graph.RopeTables{cs}, h) {
 		t.Fatalf("a %d-row chunk with the head off the last device was refused: %s", n, g.Err())
 	}
 	if len(a.log) == 0 || len(b.log) == 0 {
@@ -452,7 +453,7 @@ func TestSingleDeviceTierHasOnePoolOfItsBudget(t *testing.T) {
 }
 
 // TestPrewarmOverlapsLayers is the data race gate and only means anything
-// under -race: nn.LayerDevice promises PrewarmLayer is safe while Layers runs,
+// under -race: device.Layer promises PrewarmLayer is safe while Layers runs,
 // and a field wrongly shared between devices is a race the tokens never show.
 //
 //	./scripts/cap 8G -- go test -race ./jit/gpu/tier -run Prewarm
@@ -493,7 +494,7 @@ func TestPrewarmOverlapsLayers(t *testing.T) {
 	x := make([]float32, p.NEmbd)
 	cs := make([]float32, p.NRot)
 	for pos := 0; pos < 200; pos++ {
-		if !g.Layers(0, 4, pos, 1, x, nn.RopeTables{cs}, nil) {
+		if !g.Layers(0, 4, pos, 1, x, graph.RopeTables{cs}, nil) {
 			t.Fatalf("Layers(pos=%d): %s", pos, g.Err())
 		}
 		g.DropStage()
@@ -532,7 +533,7 @@ func TestRealDevicesBothTakeBlocks(t *testing.T) {
 	for i, d := range devs {
 		t.Logf("device %d: %-40s [%s]", i, d.Name(), d.API())
 	}
-	p := &nn.LayerPlan{
+	p := &device.LayerPlan{
 		NEmbd: 128, NHead: 4, NKVHead: 2, HeadDim: 32, NRot: 32, NFFN: 256,
 		MaxSeq: 64, RMSEps: 1e-5, RopeBase: 10000,
 	}
@@ -569,7 +570,7 @@ func TestRealDevicesBothTakeBlocks(t *testing.T) {
 		t.Fatalf("the first device took %v of %d blocks with the whole card available", b, nblocks)
 	}
 	one := append([]float32(nil), x0...)
-	if !g.Layers(0, nblocks, 0, 1, one, nn.RopeTables{cs}, nil) {
+	if !g.Layers(0, nblocks, 0, 1, one, graph.RopeTables{cs}, nil) {
 		t.Fatalf("Layers on one device: %s", g.Err())
 	}
 
@@ -597,7 +598,7 @@ func TestRealDevicesBothTakeBlocks(t *testing.T) {
 		}
 	}
 	split := append([]float32(nil), x0...)
-	if !g.Layers(0, nblocks, 0, 1, split, nn.RopeTables{cs}, nil) {
+	if !g.Layers(0, nblocks, 0, 1, split, graph.RopeTables{cs}, nil) {
 		t.Fatalf("Layers across two devices: %s", g.Err())
 	}
 	for i, st := range g.DevStats() {
@@ -632,7 +633,7 @@ func TestRealDevicesBothTakeBlocks(t *testing.T) {
 // fill puts real numbers in a block's weights. The Q4_0 scale is fixed, since a
 // random binary16 is sometimes Inf or NaN, and the seed is per block so the
 // blocks are different functions whose order matters.
-func fill(w *nn.LayerWeights, seed uint32) {
+func fill(w *device.LayerWeights, seed uint32) {
 	next := func() byte {
 		seed = seed*1664525 + 1013904223
 		return byte(seed >> 24)
@@ -678,7 +679,7 @@ func TestASecondSessionFindsTheBlocksWhereTheFirstLeftThem(t *testing.T) {
 				t.Fatalf("session %d: PrepLayer(%d) declined: %s (placement %v)", i, li, g.Err(), placement(g, nblocks))
 			}
 		}
-		s.(nn.Session).Detach()
+		s.(device.Session).Detach()
 	}
 	if at := placement(g, nblocks); fmt.Sprint(at) != "[0 0 1 1]" {
 		t.Fatalf("placement %v after two sessions, want [0 0 1 1]", at)
@@ -815,9 +816,9 @@ func TestAFullTailSendsTheHeadToACardWithRoom(t *testing.T) {
 		t.Fatalf("blocks per device %v, want [2 0]", per)
 	}
 	const nvocab = 64
-	h := &nn.Head{
-		Vectors: []nn.RoleVector{{Role: jlm.RoleOutputNorm, V: make([]float32, p.NEmbd)}},
-		W:       nn.Weight{T: quant.Q4_0, Data: make([]byte, nvocab*(p.NEmbd/32)*18), Rows: nvocab, K: p.NEmbd},
+	h := &device.Head{
+		Vectors: []jlm.RoleVector{{Role: jlm.RoleOutputNorm, V: make([]float32, p.NEmbd)}},
+		W:       jlm.Weight{T: quant.Q4_0, Data: make([]byte, nvocab*(p.NEmbd/32)*18), Rows: nvocab, K: p.NEmbd},
 		Logits:  make([]float32, nvocab),
 	}
 	headGraphs(h, p, jlm.RoleOutput)
@@ -830,7 +831,7 @@ func TestAFullTailSendsTheHeadToACardWithRoom(t *testing.T) {
 	b.log = nil
 	x := make([]float32, p.NEmbd)
 	cs := make([]float32, p.NRot)
-	if !g.Layers(0, 2, 0, 1, x, nn.RopeTables{cs}, h) {
+	if !g.Layers(0, 2, 0, 1, x, graph.RopeTables{cs}, h) {
 		t.Fatalf("Layers with the head on another device: %s", g.Err())
 	}
 	if len(b.log) == 0 {
@@ -1018,7 +1019,7 @@ func TestASpillMarkIsItsSessions(t *testing.T) {
 	if !a.HoldsBlock(1) {
 		t.Fatal("the session that placed block 1 does not hold it")
 	}
-	ok := a.PrepLayer(1, p, &nn.LayerWeights{})
+	ok := a.PrepLayer(1, p, &device.LayerWeights{})
 	g.mu.Lock()
 	at := g.at(a.sid, 1)
 	g.mu.Unlock()
@@ -1035,7 +1036,7 @@ func TestASpillMarkIsItsSessions(t *testing.T) {
 // costs (the second placed over the first) and what the device pays once
 // beside its blocks -- its scratch and the composed parts they share (a part
 // is keyed by its graph, and every block here runs p's).
-func onceAndBlock(t *testing.T, p *nn.LayerPlan) (once, block uint64) {
+func onceAndBlock(t *testing.T, p *device.LayerPlan) (once, block uint64) {
 	t.Helper()
 	g, err := New([]Slot{{Dev: &fakeDev{}, Bytes: 1 << 40}})
 	if err != nil {

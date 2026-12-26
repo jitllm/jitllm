@@ -1,4 +1,4 @@
-package history
+package cpudev
 
 import (
 	"slices"
@@ -10,7 +10,7 @@ import (
 // from the slots each page is in.
 func TestTableFollowsItsPages(t *testing.T) {
 	const pp, slots = 64, 6
-	a, err := MapArena(pp, 2*slots, false)
+	a, err := mapArena(pp, 2*slots, false)
 	if err != nil {
 		t.Fatal(err)
 	}

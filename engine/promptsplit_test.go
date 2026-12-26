@@ -14,7 +14,7 @@ import (
 // mixture block streaming its experts through the card's page space runs
 // where each row's pages are -- the selected experts the space holds on
 // the card, each row's others on the CPU device from the host's pages,
-// each row's sum added to that row's on the card (nn.SplitOut,
+// each row's sum added to that row's on the card (device.SplitOut,
 // graph.SplitAdd's input, a row each). synth-hf-ergo, every block on the
 // card, its experts in a space of one selection a block, so a prompt call
 // holds as many rows as there are mixture blocks, the miss rates set so the

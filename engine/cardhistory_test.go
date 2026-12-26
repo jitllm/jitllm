@@ -5,10 +5,11 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
+	"github.com/jitllm/jitllm/engine/device/cpudev"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // cardHistoryModel is the hybrid these gates run: synth-qwen4exp, whose
@@ -298,13 +299,13 @@ func TestCardHistoryIsBinary16(t *testing.T) {
 			toks, _ := trainedToks(t, m, ids, 16)
 			for _, dev := range stepDevices() {
 				t.Run(dev, func(t *testing.T) {
-					run := func(t *testing.T, force ...Option) ([][]float32, gpu.VRAM, nn.KVFmt) {
+					run := func(t *testing.T, force ...Option) ([][]float32, gpu.VRAM, cpudev.KVFmt) {
 						g, err := openGPU(t, gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff), uploadMisses())
 						if err != nil || g == nil {
 							noDevice(t, dev, err)
 						}
 						defer g.Close()
-						open := func() (nn.LayerDevice, error) { return g, nil }
+						open := func() (device.Layer, error) { return g, nil }
 						s := testInstance(t, m, len(ids)+len(toks)+4, append([]Option{WithAttach(open, -1)}, force...)...)
 						defer s.Close()
 						s.SetDeviceFallback(false)
@@ -326,13 +327,13 @@ func TestCardHistoryIsBinary16(t *testing.T) {
 					}
 					got, v, fmtGot := run(t)
 					want, vf, fmtF32 := run(t, WithKVType(model.KVF32))
-					if fmtF32 != nn.KVF32 || vf.KVTyped {
+					if fmtF32 != cpudev.KVF32 || vf.KVTyped {
 						t.Fatalf("a history forced to f32 reads %v and a narrowed pool %v: the forcing did not reach the card", fmtF32, vf.KVTyped)
 					}
 					if v.KVLayers == 0 {
 						t.Fatalf("the card holds no history pool: the gate proved nothing")
 					}
-					if fmtGot != nn.KVF16 || !v.KVTyped {
+					if fmtGot != cpudev.KVF16 || !v.KVTyped {
 						t.Errorf("a card's history is %v and its pool narrowed %v by default, want binary16 whatever the host CPU narrows to", fmtGot, v.KVTyped)
 					}
 					if v.KVPageBytes*2 > vf.KVPageBytes+vf.KVPageBytes/16 {

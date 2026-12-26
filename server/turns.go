@@ -9,7 +9,6 @@ import (
 
 	"github.com/jitllm/jitllm/engine"
 	"github.com/jitllm/jitllm/engine/device/gpu"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // Token-level sharing (Config.TurnLeases): the models loaded on the same
@@ -35,7 +34,7 @@ func turnDevs(hw []gpu.Hardware) []string {
 		if h.Name == "" {
 			return nil
 		}
-		out = append(out, nn.DeviceName(h.Name))
+		out = append(out, gpu.DeviceName(h.Name))
 	}
 	return out
 }
@@ -88,7 +87,7 @@ func (e *Engine) turnsOn(hw []gpu.Hardware) *engine.Turns {
 // when no loaded model takes turns there. card is any device of the set, by
 // the name its load used or the tier's own ("cuda:0").
 func (e *Engine) TurnStats(card string) (engine.TurnStats, bool) {
-	want := nn.DeviceName(card)
+	want := gpu.DeviceName(card)
 	// Models takes e.mu itself and sorts by id: the answer does not depend on
 	// a map's order, and holds reads the model's own tier lock outside e.mu.
 	for _, lm := range e.Models() {

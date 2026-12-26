@@ -6,11 +6,11 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestATowerMovedBackFormsItsWidths: synth-gemma4v's tower blocks placed on
@@ -58,7 +58,7 @@ func TestATowerMovedBackFormsItsWidths(t *testing.T) {
 				t.Fatal(err)
 			}
 			card = slices.Clone(card)
-			if mv, err := ts.MoveBlocks(base, base+nb, nn.CPU); err != nil || len(mv.Moved) != nb {
+			if mv, err := ts.MoveBlocks(base, base+nb, device.CPU); err != nil || len(mv.Moved) != nb {
 				t.Fatalf("%d of the tower's %d blocks moved to the CPU: %v", len(mv.Moved), nb, err)
 			}
 			if mv, err := ts.MoveBlocks(base, base+nb, dev); err != nil || len(mv.Moved) != nb || ts.GPULayers() != nb {

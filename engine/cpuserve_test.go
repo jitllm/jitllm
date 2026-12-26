@@ -11,10 +11,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/cpudev"
+	"github.com/jitllm/jitllm/engine/device/gpu"
 
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testmodels"
@@ -466,27 +467,27 @@ func cpuLogits(t *testing.T, m *model.Model, toks []int32, f cpuFault, composed 
 		}
 		out = append(out, append([]float32(nil), lg...))
 	}
-	served, declined := s.Account(nn.CPU).Steps.Of(nn.ComposedBlock)
+	served, declined := s.Account(device.CPU).Steps.Of(gpu.ComposedBlock)
 	if composed {
 		for i, n := range declined {
 			if n > 0 {
-				t.Errorf("%d block steps declined: %s (%v)", n, nn.DeclineName(i), s.Account(nn.CPU).FormErr)
+				t.Errorf("%d block steps declined: %s (%v)", n, device.Decline(i).String(), s.Account(device.CPU).FormErr)
 			}
 		}
 		if want := len(toks) * m.Cfg.NLayer; served != want {
 			t.Fatalf("%d block steps served, want %d (steps x blocks)", served, want)
 		}
 		// Composed once, at placement: no step composes.
-		for li, n := range s.Account(nn.CPU).Forms {
+		for li, n := range s.Account(device.CPU).Forms {
 			if n != 1 {
 				t.Fatalf("block %d was composed for the CPU %d times, where it was placed there once", li, n)
 			}
 		}
 		// Every step's head on the CPU's composed head.
-		heads, hdecl := s.Account(nn.CPU).Steps.Of(nn.ComposedHead)
+		heads, hdecl := s.Account(device.CPU).Steps.Of(gpu.ComposedHead)
 		for i, n := range hdecl {
 			if n > 0 {
-				t.Errorf("%d head steps declined: %s (%v)", n, nn.DeclineName(i), s.Account(nn.CPU).FormErr)
+				t.Errorf("%d head steps declined: %s (%v)", n, device.Decline(i).String(), s.Account(device.CPU).FormErr)
 			}
 		}
 		if heads != len(toks) {
@@ -504,10 +505,10 @@ func cpuLogits(t *testing.T, m *model.Model, toks []int32, f cpuFault, composed 
 			if got := s.inPlanes(fg.CpuEmbed); m.ExpandsStreams() && got != m.Cfg.Streams() {
 				t.Fatalf("the input rows' graph writes %d planes, want %d", got, m.Cfg.Streams())
 			}
-			rows, edecl := s.Account(nn.CPU).Steps.Of(nn.ComposedEmbed)
+			rows, edecl := s.Account(device.CPU).Steps.Of(gpu.ComposedEmbed)
 			for i, n := range edecl {
 				if n > 0 {
-					t.Errorf("%d input rows declined: %s (%v)", n, nn.DeclineName(i), s.Account(nn.CPU).FormErr)
+					t.Errorf("%d input rows declined: %s (%v)", n, device.Decline(i).String(), s.Account(device.CPU).FormErr)
 				}
 			}
 			if rows != len(toks) {

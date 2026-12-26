@@ -1,10 +1,10 @@
 package cpudev
 
 import (
+	"github.com/jitllm/jitllm/engine/device"
+	"github.com/jitllm/jitllm/graph"
 	"math"
 	"unsafe"
-
-	"github.com/jitllm/jitllm/nn"
 )
 
 // HeadParts is the head's and the samplers' forms on the CPU device: the
@@ -32,13 +32,13 @@ type HeadParts struct {
 
 // Head is the head and the samplers on the CPU device, composed once at the
 // instance's placement, with the buffers their calls bind. A call is
-// counted served or declined by name (nn.PartHead, nn.PartSample).
+// counted served or declined by name (device.PartHead, device.PartSample).
 type Head struct {
 	p     HeadParts
 	norm  bool
 	w     Weights
 	dev   *Device
-	steps *nn.Steps
+	steps *device.Steps
 	d, nv int
 	// onPad is the output norm's rows where a call is shorter than its unit,
 	// in then out.
@@ -55,10 +55,10 @@ type Head struct {
 	// noWin is a window that holds no token, for a draw with no penalty;
 	// pen is the penalties a draw reads.
 	noWin []float32
-	pen   nn.Penalties
+	pen   graph.Penalties
 	// walkArgs is the walk's words: k, 1/T, top-p, min-p, u, typical-p,
 	// XTC's threshold and its probability, the dynamic temperature's, then
-	// the cuts' 1/T; cutKArgs the row's or a cut's (nn.DrawArgs.CutWords).
+	// the cuts' 1/T; cutKArgs the row's or a cut's (graph.DrawArgs.CutWords).
 	walkArgs [11]float32
 	// miroArgs is a Mirostat draw's words (1/T, tau, eta, mu, u), miroMu the
 	// next mu it writes and miroKept how many tokens it keeps.
@@ -69,7 +69,7 @@ type Head struct {
 	// infill is the vocabulary's tables an infill draw reads, infArgs its
 	// walk's words (walkArgs' and top-n-sigma's n) and infEOT its end-of-turn
 	// token.
-	infill  nn.InfillTables
+	infill  graph.InfillTables
 	infArgs [12]float32
 	infEOT  [1]uint32
 	// infP, infIDs and infForced are what an infill draw writes beside its
@@ -120,7 +120,7 @@ type Head struct {
 // log-softmax selects; inf is the vocabulary's tables an infill draw reads;
 // planes is the planes of d a residual row holds, an input of the head's
 // graphs each.
-func NewHead(dev *Device, steps *nn.Steps, p HeadParts, norm bool, w Weights, d, nv, topLog int, inf nn.InfillTables, planes int) *Head {
+func NewHead(dev *Device, steps *device.Steps, p HeadParts, norm bool, w Weights, d, nv, topLog int, inf graph.InfillTables, planes int) *Head {
 	h := &Head{p: p, norm: norm, w: w, dev: dev, steps: steps, d: d, nv: nv, infill: inf, planes: planes}
 	h.io = make([]unsafe.Pointer, 0, planes+2)
 	h.infEOT[0] = inf.EOT
@@ -134,7 +134,7 @@ func NewHead(dev *Device, steps *nn.Steps, p HeadParts, norm bool, w Weights, d,
 		}
 	}
 	if h.p.Pick.F != nil {
-		h.pickIDs, h.pickVals = make([]uint32, nn.PickMax), make([]float32, nn.PickMax)
+		h.pickIDs, h.pickVals = make([]uint32, graph.PickMax), make([]float32, graph.PickMax)
 	}
 	q := &h.p
 	cuts := q.Row.F != nil || q.Cut.F != nil || q.CutProb.F != nil || q.CutK.F != nil || q.CutKProb.F != nil ||
@@ -143,10 +143,10 @@ func NewHead(dev *Device, steps *nn.Steps, p HeadParts, norm bool, w Weights, d,
 		h.noWin = make([]float32, nv)
 	}
 	if q.WalkProb.F != nil {
-		h.probVals, h.probIDs = make([]float32, nn.SampleMaxK), make([]uint32, nn.SampleMaxK)
+		h.probVals, h.probIDs = make([]float32, graph.SampleMaxK), make([]uint32, graph.SampleMaxK)
 	}
 	if q.WalkInfill.F != nil {
-		h.infP, h.infIDs = make([]float32, nn.InfillMaxK), make([]uint32, nn.InfillMaxK)
+		h.infP, h.infIDs = make([]float32, graph.InfillMaxK), make([]uint32, graph.InfillMaxK)
 	}
 	h.one[0] = 1
 	if q.Logprobs.F != nil || q.LogprobsRow.F != nil {
@@ -169,10 +169,10 @@ func NewHead(dev *Device, steps *nn.Steps, p HeadParts, norm bool, w Weights, d,
 }
 
 // form is part p's form and its weights, or why it does not serve.
-func (h *Head) form(p *Part, weighted bool) (*Form, []unsafe.Pointer, nn.Decline) {
+func (h *Head) form(p *Part, weighted bool) (*Form, []unsafe.Pointer, device.Decline) {
 	f, why := p.Form()
 	var weights []unsafe.Pointer
-	if why == nn.DeclineServes && weighted {
+	if why == device.DeclineServes && weighted {
 		weights, why = h.w.Bind(f)
 	}
 	return f, weights, why
@@ -222,14 +222,14 @@ func (h *Head) inputs(x0, wrong unsafe.Pointer, plane int, outs ...unsafe.Pointe
 // Head writes the norm of the row x, its projection and what follows it into
 // logits, and the norm's rows into hidden where it is given, or says why
 // not.
-func (h *Head) Head(x, logits, hidden []float32) nn.Decline {
+func (h *Head) Head(x, logits, hidden []float32) device.Decline {
 	p := &h.p.Head
 	if hidden != nil {
 		p = &h.p.Hidden
 	}
 	f, weights, why := h.form(p, true)
-	if why != nn.DeclineServes {
-		h.steps.Decline(nn.PartHead, why)
+	if why != device.DeclineServes {
+		h.steps.Decline(device.PartHead, why)
 		return why
 	}
 	var hd unsafe.Pointer
@@ -241,8 +241,8 @@ func (h *Head) Head(x, logits, hidden []float32) nn.Decline {
 		wrong = unsafe.Pointer(&h.Wrong[0])
 	}
 	h.run(f, weights, 1, h.inputs(unsafe.Pointer(&x[0]), wrong, h.d, unsafe.Pointer(&logits[0]), hd)...)
-	h.steps.Serve(nn.PartHead)
-	return nn.DeclineServes
+	h.steps.Serve(device.PartHead)
+	return device.DeclineServes
 }
 
 // HeadRows is the head over the first n rows of x, d apart, each plane past
@@ -251,10 +251,10 @@ func (h *Head) Head(x, logits, hidden []float32) nn.Decline {
 // form's rows, or says why not. A call's rows past a whole number of the
 // form's units run from copies, so its units write no row past the
 // caller's.
-func (h *Head) HeadRows(x, logits, hidden []float32, n, plane int) nn.Decline {
+func (h *Head) HeadRows(x, logits, hidden []float32, n, plane int) device.Decline {
 	f, weights, why := h.form(&h.p.Rows, true)
-	if why != nn.DeclineServes {
-		h.steps.Declined[nn.PartHead][why] += n
+	if why != device.DeclineServes {
+		h.steps.Declined[device.PartHead][why] += n
 		return why
 	}
 	d, nv := h.d, h.nv
@@ -280,8 +280,8 @@ func (h *Head) HeadRows(x, logits, hidden []float32, n, plane int) nn.Decline {
 		}
 		r0 += k
 	}
-	h.steps.Served[nn.PartHead] += n
-	return nn.DeclineServes
+	h.steps.Served[device.PartHead] += n
+	return device.DeclineServes
 }
 
 // rowsCall runs the rows' form f over k rows of x, its planes plane floats
@@ -296,15 +296,15 @@ func (h *Head) rowsCall(f *Form, weights []unsafe.Pointer, x unsafe.Pointer, pla
 
 // OutNorm writes the output norm of n rows of x into dst -- a model with no
 // output norm copies them -- or says why not.
-func (h *Head) OutNorm(dst, x []float32, n int) nn.Decline {
+func (h *Head) OutNorm(dst, x []float32, n int) device.Decline {
 	d := h.d
 	if !h.norm {
 		copy(dst[:n*d], x[:n*d])
-		return nn.DeclineServes
+		return device.DeclineServes
 	}
 	f, weights, why := h.form(&h.p.OutNorm, true)
-	if why != nn.DeclineServes {
-		h.steps.Declined[nn.PartHead][why] += n
+	if why != device.DeclineServes {
+		h.steps.Declined[device.PartHead][why] += n
 		return why
 	}
 	for r0 := 0; r0 < n; {
@@ -324,18 +324,18 @@ func (h *Head) OutNorm(dst, x []float32, n int) nn.Decline {
 		}
 		r0 += k
 	}
-	return nn.DeclineServes
+	return device.DeclineServes
 }
 
 // Pick is the label pick: the head projecting the ids alone from the row x
 // into vals, the logits left as they were, or why not.
-func (h *Head) Pick(x []float32, ids []int32, vals []float32) nn.Decline {
+func (h *Head) Pick(x []float32, ids []int32, vals []float32) device.Decline {
 	f, weights, why := h.form(&h.p.Pick, true)
-	if why == nn.DeclineServes && (len(ids) > len(h.pickIDs) || len(vals) < len(ids)) {
-		why = nn.DeclineCaller
+	if why == device.DeclineServes && (len(ids) > len(h.pickIDs) || len(vals) < len(ids)) {
+		why = device.DeclineCaller
 	}
-	if why != nn.DeclineServes {
-		h.steps.Decline(nn.PartHead, why)
+	if why != device.DeclineServes {
+		h.steps.Decline(device.PartHead, why)
 		return why
 	}
 	clear(h.pickIDs)
@@ -344,26 +344,26 @@ func (h *Head) Pick(x []float32, ids []int32, vals []float32) nn.Decline {
 	}
 	h.run(f, weights, 1, h.in(x), unsafe.Pointer(&h.pickIDs[0]), unsafe.Pointer(&h.pickVals[0]))
 	copy(vals, h.pickVals[:len(ids)])
-	h.steps.Serve(nn.PartHead)
-	return nn.DeclineServes
+	h.steps.Serve(device.PartHead)
+	return device.DeclineServes
 }
 
 // Greedy is the token of the largest of logits, the lower id of two equal,
 // or false where the sampler declines.
 func (h *Head) Greedy(logits []float32) (int32, bool) {
 	f, _, why := h.form(&h.p.Sample, false)
-	if why != nn.DeclineServes {
-		h.steps.Decline(nn.PartSample, why)
+	if why != device.DeclineServes {
+		h.steps.Decline(device.PartSample, why)
 		return 0, false
 	}
 	h.run(f, nil, 1, unsafe.Pointer(&logits[0]), unsafe.Pointer(&h.token[0]))
-	h.steps.Serve(nn.PartSample)
+	h.steps.Serve(device.PartSample)
 	return int32(h.token[0]), true
 }
 
 // window writes a's penalties where the draws read them and is the window
 // row they read: a's, or a row holding no token where they are off.
-func (h *Head) window(a *nn.DrawArgs) unsafe.Pointer {
+func (h *Head) window(a *graph.DrawArgs) unsafe.Pointer {
 	h.pen = a.Penalty
 	if a.Penalty.Off() || len(a.Window) == 0 {
 		return unsafe.Pointer(&h.noWin[0])
@@ -377,7 +377,7 @@ func (h *Head) window(a *nn.DrawArgs) unsafe.Pointer {
 // cut with typical-p is the cut's typical form, which a draw with no top-k
 // takes whatever its other cuts.
 // False where none serves it.
-func (h *Head) Draw(logits []float32, a nn.DrawArgs, u float32) (int32, bool) {
+func (h *Head) Draw(logits []float32, a graph.DrawArgs, u float32) (int32, bool) {
 	n := len(logits)
 	if a.Mirostat != 0 {
 		return h.mirostat(logits, &a, u)
@@ -386,57 +386,57 @@ func (h *Head) Draw(logits []float32, a nn.DrawArgs, u float32) (int32, bool) {
 		return h.walkInfill(logits, &a, u)
 	}
 	form, _ := a.Form(n)
-	if form == nn.DrawWalk {
+	if form == graph.DrawWalk {
 		return h.walk(logits, &a, u)
 	}
-	p := [...]*Part{nn.DrawRow: &h.p.Row, nn.DrawCut: &h.p.Cut, nn.DrawCutTyp: &h.p.CutTyp, nn.DrawCutK: &h.p.CutK,
-		nn.DrawCutKTyp: &h.p.CutKTyp}[form]
+	p := [...]*Part{graph.DrawRow: &h.p.Row, graph.DrawCut: &h.p.Cut, graph.DrawCutTyp: &h.p.CutTyp, graph.DrawCutK: &h.p.CutK,
+		graph.DrawCutKTyp: &h.p.CutKTyp}[form]
 	h.cutKArgs = a.CutWords(form, u, 1)
 	words := unsafe.Pointer(&h.cutKArgs[0])
 	f, _, why := h.form(p, false)
-	if why != nn.DeclineServes {
-		h.steps.Decline(nn.PartSample, why)
+	if why != device.DeclineServes {
+		h.steps.Decline(device.PartSample, why)
 		return 0, false
 	}
 	win := h.window(&a)
 	h.run(f, nil, 1, unsafe.Pointer(&logits[0]), win, unsafe.Pointer(&h.pen[0]), unsafe.Pointer(&h.ids[0]), words,
 		unsafe.Pointer(&h.token[0]))
-	h.steps.Serve(nn.PartSample)
+	h.steps.Serve(device.PartSample)
 	return int32(h.token[0]), true
 }
 
 // mirostat is a's Mirostat draw over logits at the uniform u, the next mu
 // written to a.Mu, or false where the form declines.
-func (h *Head) mirostat(logits []float32, a *nn.DrawArgs, u float32) (int32, bool) {
+func (h *Head) mirostat(logits []float32, a *graph.DrawArgs, u float32) (int32, bool) {
 	p := &h.p.Miro
 	if a.Mirostat == 1 {
 		p = &h.p.MiroV1
 	}
 	f, _, why := h.form(p, false)
-	if why != nn.DeclineServes {
-		h.steps.Decline(nn.PartSample, why)
+	if why != device.DeclineServes {
+		h.steps.Decline(device.PartSample, why)
 		return 0, false
 	}
-	h.pen = nn.NoPenalties()
+	h.pen = graph.NoPenalties()
 	h.miroArgs = [5]float32{a.InvTemp, a.MiroTau, a.MiroEta, a.MiroMu, u}
 	h.run(f, nil, 1, unsafe.Pointer(&logits[0]), unsafe.Pointer(&h.noWin[0]), unsafe.Pointer(&h.pen[0]), unsafe.Pointer(&h.ids[0]),
 		unsafe.Pointer(&h.miroArgs[0]), unsafe.Pointer(&h.token[0]), unsafe.Pointer(&h.miroMu[0]), unsafe.Pointer(&h.miroKept[0]))
 	if a.Mu != nil {
 		*a.Mu = h.miroMu[0]
 	}
-	h.steps.Serve(nn.PartSample)
+	h.steps.Serve(device.PartSample)
 	return int32(h.token[0]), true
 }
 
 // walk is a's top-k draw over logits at the uniform u, or false where it
 // declines: a k past the bound the walk was formed for.
-func (h *Head) walk(logits []float32, a *nn.DrawArgs, u float32) (int32, bool) {
+func (h *Head) walk(logits []float32, a *graph.DrawArgs, u float32) (int32, bool) {
 	f, _, why := h.form(&h.p.Walk, false)
-	if why == nn.DeclineServes && a.TopK > nn.SampleMaxK {
-		why = nn.DeclineCaller
+	if why == device.DeclineServes && a.TopK > graph.SampleMaxK {
+		why = device.DeclineCaller
 	}
-	if why != nn.DeclineServes {
-		h.steps.Decline(nn.PartSample, why)
+	if why != device.DeclineServes {
+		h.steps.Decline(device.PartSample, why)
 		return 0, false
 	}
 	win := h.window(a)
@@ -444,25 +444,25 @@ func (h *Head) walk(logits []float32, a *nn.DrawArgs, u float32) (int32, bool) {
 	h.walkArgs = [11]float32{float32(a.TopK), a.InvTemp, a.TopP, a.MinP, u, typ, xtc, 1, a.DynRange, a.DynExp, a.CutInvTemp}
 	h.run(f, nil, 1, unsafe.Pointer(&logits[0]), win, unsafe.Pointer(&h.pen[0]), unsafe.Pointer(&h.walkArgs[0]),
 		unsafe.Pointer(&h.token[0]))
-	h.steps.Serve(nn.PartSample)
+	h.steps.Serve(device.PartSample)
 	return int32(h.token[0]), true
 }
 
 // walkInfill is a's draw through the infill sampler over logits at the
 // uniform u, or false where its form declines: a top-k past InfillMaxK, or
 // none, reads InfillMaxK candidates.
-func (h *Head) walkInfill(logits []float32, a *nn.DrawArgs, u float32) (int32, bool) {
+func (h *Head) walkInfill(logits []float32, a *graph.DrawArgs, u float32) (int32, bool) {
 	f, _, why := h.form(&h.p.WalkInfill, false)
-	if why != nn.DeclineServes || len(h.infill.Class) != len(logits) {
-		if why == nn.DeclineServes {
-			why = nn.DeclineCaller
+	if why != device.DeclineServes || len(h.infill.Class) != len(logits) {
+		if why == device.DeclineServes {
+			why = device.DeclineCaller
 		}
-		h.steps.Decline(nn.PartSample, why)
+		h.steps.Decline(device.PartSample, why)
 		return 0, false
 	}
 	k := a.TopK
-	if k <= 0 || k > nn.InfillMaxK {
-		k = nn.InfillMaxK
+	if k <= 0 || k > graph.InfillMaxK {
+		k = graph.InfillMaxK
 	}
 	win := h.window(a)
 	typ, xtc, _ := a.Ext()
@@ -471,7 +471,7 @@ func (h *Head) walkInfill(logits []float32, a *nn.DrawArgs, u float32) (int32, b
 		unsafe.Pointer(&h.infill.Class[0]), unsafe.Pointer(&h.infill.Parent[0]), unsafe.Pointer(&h.infill.EOG[0]),
 		unsafe.Pointer(&h.infEOT[0]), unsafe.Pointer(&h.token[0]), unsafe.Pointer(&h.infP[0]), unsafe.Pointer(&h.infIDs[0]),
 		unsafe.Pointer(&h.infForced[0]))
-	h.steps.Serve(nn.PartSample)
+	h.steps.Serve(device.PartSample)
 	return int32(h.token[0]), true
 }
 
@@ -482,7 +482,7 @@ func (h *Head) walkInfill(logits []float32, a *nn.DrawArgs, u float32) (int32, b
 // as it is); an infill draw's its candidates' share of what survives the
 // infill sampler, or its end-of-turn token alone where the draw is forced to
 // it. False where the forms decline.
-func (h *Head) Dist(logits []float32, a nn.DrawArgs, pall []float32) (dense bool, ids []uint32, vals []float32, ok bool) {
+func (h *Head) Dist(logits []float32, a graph.DrawArgs, pall []float32) (dense bool, ids []uint32, vals []float32, ok bool) {
 	n := len(logits)
 	if n != h.nv {
 		return false, nil, nil, false
@@ -496,7 +496,7 @@ func (h *Head) Dist(logits []float32, a nn.DrawArgs, pall []float32) (dense bool
 		if k >= n {
 			k = 0
 		}
-		a = nn.DrawArgs{TopK: k, InvTemp: a.InvTemp, CutInvTemp: a.CutInvTemp, TopP: float32(math.Inf(1)), DynExp: 1, Penalty: nn.NoPenalties()}
+		a = graph.DrawArgs{TopK: k, InvTemp: a.InvTemp, CutInvTemp: a.CutInvTemp, TopP: float32(math.Inf(1)), DynExp: 1, Penalty: graph.NoPenalties()}
 	}
 	if a.Infill {
 		if _, ok := h.walkInfill(logits, &a, 0); !ok {
@@ -508,7 +508,7 @@ func (h *Head) Dist(logits []float32, a nn.DrawArgs, pall []float32) (dense bool
 		return false, h.infIDs, h.infP, true
 	}
 	topK := a.TopK > 0 && a.TopK < n
-	bounded := topK && a.TopK <= nn.SampleMaxK && a.Sigma <= 0
+	bounded := topK && a.TopK <= graph.SampleMaxK && a.Sigma <= 0
 	typ, xtc, typOn := a.Ext()
 	p := &h.p.CutProb
 	switch {
@@ -522,8 +522,8 @@ func (h *Head) Dist(logits []float32, a nn.DrawArgs, pall []float32) (dense bool
 		p = &h.p.CutTypProb
 	}
 	f, _, why := h.form(p, false)
-	if why != nn.DeclineServes {
-		h.steps.Decline(nn.PartSample, why)
+	if why != device.DeclineServes {
+		h.steps.Decline(device.PartSample, why)
 		return false, nil, nil, false
 	}
 	win := h.window(&a)
@@ -536,7 +536,7 @@ func (h *Head) Dist(logits []float32, a nn.DrawArgs, pall []float32) (dense bool
 		h.run(f, nil, 1, unsafe.Pointer(&logits[0]), win, unsafe.Pointer(&h.pen[0]), unsafe.Pointer(&h.ids[0]), words,
 			unsafe.Pointer(&pall[0]))
 	}
-	h.steps.Serve(nn.PartSample)
+	h.steps.Serve(device.PartSample)
 	if bounded {
 		return false, h.probIDs, h.probVals, true
 	}
@@ -550,14 +550,14 @@ func (h *Head) Dist(logits []float32, a nn.DrawArgs, pall []float32) (dense bool
 // sum and weight; false where the form declines.
 func (h *Head) Adaptive(p []float32, ids []uint32, cand []float32, w [6]float32, logits, q, pd []float32) (sum, weight float32, ok bool) {
 	f, _, why := h.form(&h.p.Adaptive, false)
-	if why != nn.DeclineServes {
-		h.steps.Decline(nn.PartSample, why)
+	if why != device.DeclineServes {
+		h.steps.Decline(device.PartSample, why)
 		return 0, 0, false
 	}
 	h.adWords = w
 	h.run(f, nil, 1, unsafe.Pointer(&p[0]), unsafe.Pointer(&ids[0]), unsafe.Pointer(&cand[0]), unsafe.Pointer(&h.adWords[0]),
 		unsafe.Pointer(&logits[0]), unsafe.Pointer(&q[0]), unsafe.Pointer(&pd[0]), unsafe.Pointer(&h.adOut[0]), unsafe.Pointer(&h.adOut[1]))
-	h.steps.Serve(nn.PartSample)
+	h.steps.Serve(device.PartSample)
 	return h.adOut[0], h.adOut[1], true
 }
 
@@ -566,10 +566,10 @@ func (h *Head) Adaptive(p []float32, ids []uint32, cand []float32, w [6]float32,
 // at ids, or every finite one where w says so, a's penalties and DRY applied
 // and scaled at w's temperature, the rest -Inf, into out; false where the
 // form declines.
-func (h *Head) Stage(logits, p []float32, ids []uint32, cand []float32, a nn.DrawArgs, w [4]float32, out []float32) bool {
+func (h *Head) Stage(logits, p []float32, ids []uint32, cand []float32, a graph.DrawArgs, w [4]float32, out []float32) bool {
 	f, _, why := h.form(&h.p.Stage, false)
-	if why != nn.DeclineServes {
-		h.steps.Decline(nn.PartSample, why)
+	if why != device.DeclineServes {
+		h.steps.Decline(device.PartSample, why)
 		return false
 	}
 	h.stWords, h.dryWords = w, [2]float32{a.DryMult, a.DryLogBase}
@@ -579,7 +579,7 @@ func (h *Head) Stage(logits, p []float32, ids []uint32, cand []float32, a nn.Dra
 	}
 	h.run(f, nil, 1, unsafe.Pointer(&logits[0]), unsafe.Pointer(&p[0]), unsafe.Pointer(&ids[0]), unsafe.Pointer(&cand[0]),
 		win, unsafe.Pointer(&h.pen[0]), unsafe.Pointer(&h.stWords[0]), dry, unsafe.Pointer(&h.dryWords[0]), unsafe.Pointer(&out[0]))
-	h.steps.Serve(nn.PartSample)
+	h.steps.Serve(device.PartSample)
 	return true
 }
 
@@ -591,22 +591,22 @@ func (h *Head) Stage(logits, p []float32, ids []uint32, cand []float32, a nn.Dra
 // where the form declines.
 func (h *Head) Keep(logits, p []float32, ids []uint32, cand []float32, w [2]float32, out []float32) bool {
 	f, _, why := h.form(&h.p.Keep, false)
-	if why != nn.DeclineServes {
-		h.steps.Decline(nn.PartSample, why)
+	if why != device.DeclineServes {
+		h.steps.Decline(device.PartSample, why)
 		return false
 	}
 	h.keepWords = w
 	h.run(f, nil, 1, unsafe.Pointer(&logits[0]), unsafe.Pointer(&p[0]), unsafe.Pointer(&ids[0]), unsafe.Pointer(&cand[0]),
 		unsafe.Pointer(&h.ids[0]), unsafe.Pointer(&h.keepWords[0]), unsafe.Pointer(&out[0]))
-	h.steps.Serve(nn.PartSample)
+	h.steps.Serve(device.PartSample)
 	return true
 }
 
 // Mask writes logits plus mask into dst, or false where the form declines.
 func (h *Head) Mask(dst, logits, mask []float32) bool {
 	f, _, why := h.form(&h.p.Mask, false)
-	if why != nn.DeclineServes {
-		h.steps.Decline(nn.PartSample, why)
+	if why != device.DeclineServes {
+		h.steps.Decline(device.PartSample, why)
 		return false
 	}
 	h.run(f, nil, 1, unsafe.Pointer(&logits[0]), unsafe.Pointer(&mask[0]), unsafe.Pointer(&dst[0]))
@@ -623,12 +623,12 @@ func (h *Head) Logprobs(logits []float32, n int) (row []float32, ids []uint32, o
 		p, out = &h.p.LogprobsRow, h.lpAll
 	}
 	f, _, why := h.form(p, false)
-	if why != nn.DeclineServes {
-		h.steps.Decline(nn.PartSample, why)
+	if why != device.DeclineServes {
+		h.steps.Decline(device.PartSample, why)
 		return nil, nil, false
 	}
 	h.run(f, nil, 1, unsafe.Pointer(&logits[0]), unsafe.Pointer(&h.lpRow[0]), unsafe.Pointer(&out[0]))
-	h.steps.Serve(nn.PartSample)
+	h.steps.Serve(device.PartSample)
 	return h.lpRow, out, true
 }
 
@@ -637,27 +637,27 @@ func (h *Head) Logprobs(logits []float32, n int) (row []float32, ids []uint32, o
 // (graph.DecisionScores), or false where the form declines.
 func (h *Head) Decide(vals, keep, params, prior, probs, stats []float32) bool {
 	f, _, why := h.form(&h.p.Decide, false)
-	if why != nn.DeclineServes {
-		h.steps.Decline(nn.PartSample, why)
+	if why != device.DeclineServes {
+		h.steps.Decline(device.PartSample, why)
 		return false
 	}
 	h.run(f, nil, 1, unsafe.Pointer(&vals[0]), unsafe.Pointer(&keep[0]), unsafe.Pointer(&params[0]),
 		unsafe.Pointer(&prior[0]), unsafe.Pointer(&probs[0]), unsafe.Pointer(&stats[0]))
-	h.steps.Serve(nn.PartSample)
+	h.steps.Serve(device.PartSample)
 	return true
 }
 
 // cutWords is a's words for graph.SampleCut at the uniform u, in the layout
-// of the form topK and typOn choose (nn.DrawArgs.CutWords).
-func (h *Head) cutWords(a *nn.DrawArgs, u, mix float32, topK, typOn bool) unsafe.Pointer {
-	f := nn.DrawCut
+// of the form topK and typOn choose (graph.DrawArgs.CutWords).
+func (h *Head) cutWords(a *graph.DrawArgs, u, mix float32, topK, typOn bool) unsafe.Pointer {
+	f := graph.DrawCut
 	switch {
 	case topK && typOn:
-		f = nn.DrawCutKTyp
+		f = graph.DrawCutKTyp
 	case topK:
-		f = nn.DrawCutK
+		f = graph.DrawCutK
 	case typOn:
-		f = nn.DrawCutTyp
+		f = graph.DrawCutTyp
 	}
 	h.cutKArgs = a.CutWords(f, u, mix)
 	return unsafe.Pointer(&h.cutKArgs[0])

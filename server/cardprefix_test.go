@@ -8,11 +8,11 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/engine"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/internal/testmodels/fresh"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // embedderFolder is a models folder holding a chat model, a decision model
@@ -145,13 +145,13 @@ func TestACardReusesAConversationsPrefixBesideOtherModels(t *testing.T) {
 			name = "held"
 		}
 		t.Run(name, func(t *testing.T) {
-			host := run(t, []string{nn.CPU}, held, false)
+			host := run(t, []string{device.CPU}, held, false)
 			if host.second == 0 {
 				t.Fatalf("the CPU restored nothing of turn 1 at turn 2: the gate has nothing to compare")
 			}
 			var stayed []int32
 			for _, moved := range []bool{false, true} {
-				card := run(t, []string{devs[0] + "=1200M", nn.CPU}, held, moved)
+				card := run(t, []string{devs[0] + "=1200M", device.CPU}, held, moved)
 				if !moved {
 					stayed = card.ids
 				} else if !slices.Equal(card.ids, stayed) {

@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"unsafe"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // Bindings is where the CPU device's forms read their weights: each form's
@@ -61,11 +61,11 @@ type bound struct {
 
 // why is the bound weights' decline: a form binding a weight its block does
 // not hold is not formed for it (Bindings.Err).
-func (w *bound) why() nn.Decline {
+func (w *bound) why() device.Decline {
 	if w.err != nil {
-		return nn.DeclineNotFormed
+		return device.DeclineNotFormed
 	}
-	return nn.DeclineServes
+	return device.DeclineServes
 }
 
 // Err is the weight the last form bound without it was missing, nil where
@@ -77,7 +77,7 @@ func (b *Bindings) Err() error { return b.err }
 // when the frame has moved -- a page-in after an eviction binds the block's
 // tensors elsewhere -- never looked up by role on every call. A tensor no
 // page holds is resolved once.
-func (b *Bindings) Bind(f *Form, li int, t Tensors) ([]unsafe.Pointer, nn.Decline) {
+func (b *Bindings) Bind(f *Form, li int, t Tensors) ([]unsafe.Pointer, device.Decline) {
 	var frame unsafe.Pointer
 	if li >= 0 && b.fr != nil {
 		frame = unsafe.Pointer(unsafe.SliceData(b.fr.Page(b.fr.File().PageOf(li))))

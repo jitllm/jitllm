@@ -5,8 +5,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/sched"
 )
 
@@ -255,7 +255,7 @@ func TestAnInstanceOnTheCPUAndOneOnACardShareTheFrames(t *testing.T) {
 			if at := sameRows(got[1], wantCard); at >= 0 {
 				t.Errorf("the card's instance beside the CPU's, then after it closed, parts from it alone at position %d", at)
 			}
-			if fr := y.FramesOn(nn.CPU); fr != y.fr || fr.Budget() == 0 {
+			if fr := y.FramesOn(device.CPU); fr != y.fr || fr.Budget() == 0 {
 				t.Error("the CPU's instance closing took the frames the card's instance pages its CPU blocks into")
 			}
 		})

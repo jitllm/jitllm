@@ -1,8 +1,7 @@
-package nn
+package cpudev
 
 import (
 	"fmt"
-
 	"github.com/jitllm/jitllm/graph"
 )
 

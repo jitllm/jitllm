@@ -5,8 +5,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testmodels"
@@ -16,9 +16,9 @@ import (
 // head of a model of several residual streams on every device present: the
 // input rows' graph writes every stream, each a view of the stream-major
 // residual on the card, and the per-layer inputs where the model has them
-// (nn.Head.Embed, its tensors nn.Head.Streams); a call of the head alone
+// (device.Head.Embed, its tensors device.Head.Streams); a call of the head alone
 // hands the card every stream, which the head's graph mixes before its norm
-// (its tensors nn.Head.Mix). Gemma 3n's blocks are served too, DeepSeek
+// (its tensors device.Head.Mix). Gemma 3n's blocks are served too, DeepSeek
 // V4's are the tier's (each selects its keys). Each decode step's rows and
 // head are served, the prompt's rows gathered on the card over every stream, within
 // 1e-5 of the host's logits; each of
@@ -59,17 +59,17 @@ func TestStreamRowsServeOnTheCard(t *testing.T) {
 			host.Close()
 			prompt, toks := g.IDs[:promptLen], g.IDs[promptLen:]
 			heads := len(toks)
-			parts := nn.ComposedEmbed | nn.ComposedHead
+			parts := gpu.ComposedEmbed | gpu.ComposedHead
 			if tc.blocks {
-				parts |= nn.ComposedBlock | nn.ComposedPrompt
+				parts |= gpu.ComposedBlock | gpu.ComposedPrompt
 				heads++
 			}
 			decode := func(t *testing.T, dev string, after func(*Instance)) float64 {
 				t.Helper()
 				got, st, _ := composedDecodeWith(t, m, nil, dev, prompt, toks, parts, true, false, after)
-				ne, de := st.ServedPart(nn.ComposedEmbed)
-				nh, dh := st.ServedPart(nn.ComposedHead)
-				nb, db := st.ServedPart(nn.ComposedBlock)
+				ne, de := st.ServedPart(gpu.ComposedEmbed)
+				nh, dh := st.ServedPart(gpu.ComposedHead)
+				nb, db := st.ServedPart(gpu.ComposedBlock)
 				t.Logf("%s: %d input rows, %d heads over every stream and %d block steps served; declined %d, %d, %d (%s)",
 					dev, ne, nh, nb, de, dh, db, declinesOf(st))
 				switch {

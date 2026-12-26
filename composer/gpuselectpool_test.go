@@ -13,7 +13,6 @@ import (
 	"github.com/jitllm/jitllm/format/quant"
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testlock"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestComposedGPUSelectPooled is TestComposedCPUSelectPooled on every GPU:
@@ -176,7 +175,7 @@ func gpuSelectPooled(t *testing.T, dev backend.Device, h, kvh, dk, w, hi, di, of
 	keepOf := func(r, fault int) []bool {
 		return composer.PooledKeep(blk, topk, nrot, neox, hi, di, off, keys, iqv[r*hi*di:(r+1)*hi*di], wv, p0+r+1, fault)
 	}
-	planes := nn.Rope{NRot: nrot, Base: 10000, Neox: neox}.TabPlanes(nrot / 2)
+	planes := graph.Rope{NRot: nrot, Base: 10000, Neox: neox}.TabPlanes(nrot / 2)
 	rows := make([]uint32, 0, 4*R)
 	for r := range R {
 		rows = append(rows, 0, 0, uint32(p0+r+1), uint32(p0+r))

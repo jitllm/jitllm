@@ -8,9 +8,9 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/engine/cost"
+	"github.com/jitllm/jitllm/engine/device"
 	hw "github.com/jitllm/jitllm/engine/probe"
 	"github.com/jitllm/jitllm/internal/testdevices"
-	"github.com/jitllm/jitllm/nn"
 	v1 "github.com/jitllm/jitllm/server/gen/jitllm/v1"
 )
 
@@ -37,7 +37,7 @@ func twoOnACard(t *testing.T) (*Engine, clients, string) {
 
 func (e *Engine) mustLoad(t *testing.T, id, file, spec string) *LoadedModel {
 	t.Helper()
-	lm, err := e.LoadModel(LoadOptions{Path: modelPath(t, file), ModelID: id, DeviceIDs: []string{spec, nn.CPU}})
+	lm, err := e.LoadModel(LoadOptions{Path: modelPath(t, file), ModelID: id, DeviceIDs: []string{spec, device.CPU}})
 	if err != nil {
 		t.Fatal(err)
 	}

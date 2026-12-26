@@ -4,11 +4,12 @@ import (
 	"fmt"
 
 	"github.com/jitllm/jitllm/backend"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/graph"
 )
 
-// The label pick (nn.Head.Pick): after the head, the logits at a handful of
+// The label pick (device.Head.Pick): after the head, the logits at a handful of
 // vocabulary ids are gathered on the device by the composer's form and those
 // alone are read back in place of the vocabulary's. A decision
 // model's readout reads a question's label ids (model.Decider): a few
@@ -18,12 +19,12 @@ import (
 // recording, which names them, never outlives a regrown one. It is this
 // tier's choice, not a device limit: a longer pick reads the row back and the
 // caller gathers there.
-const pickMax = nn.PickMax
+const pickMax = graph.PickMax
 
 // prepPick readies the pick for head where the composer picks (composed):
 // this lane's buffers. False leaves the call to read the logits back.
 // Callers hold g.mu, outside any Session.
-func (g *devTier) prepPick(head *nn.Head, composed bool) bool {
+func (g *devTier) prepPick(head *device.Head, composed bool) bool {
 	if k := len(head.Pick); !composed || k < 1 || k > pickMax || len(head.PickVals) < k {
 		return false
 	}
@@ -56,7 +57,7 @@ func (g *devTier) pickBufs() bool {
 
 // pickStage is the pick's ids as the gather reads them: every slot past the
 // pick's an id past the vocabulary, which the gather writes as zero.
-func (g *devTier) pickStage(head *nn.Head) []byte {
+func (g *devTier) pickStage(head *device.Head) []byte {
 	if cap(g.pickHost) < 4*pickMax {
 		g.pickHost = make([]byte, 4*pickMax)
 	}
@@ -101,7 +102,7 @@ func (g *devTier) runPickHead(lc *launcher, bs *blockScratch, vecs []roleBuf, in
 	if err := sv.run(g, lc, sv.inst, []backend.Buf{in, g.pickIDs}, []backend.Buf{g.pickOut}); err != nil {
 		return err
 	}
-	g.Steps.Serve(nn.PartSample)
+	g.Steps.Serve(device.PartSample)
 	g.PickRows++
 	return nil
 }

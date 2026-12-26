@@ -5,7 +5,7 @@ import (
 	"slices"
 
 	"github.com/jitllm/jitllm/backend"
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/engine/device"
 )
 
 // A block moving between two devices of one tier: the target takes the block
@@ -21,7 +21,7 @@ import (
 const moveChunk = 16 << 20
 
 // StageBlock is stageBlock for the zero session.
-func (g *GPU) StageBlock(li int, to string, p *nn.LayerPlan, w *nn.LayerWeights, positions int) bool {
+func (g *GPU) StageBlock(li int, to string, p *device.LayerPlan, w *device.LayerWeights, positions int) bool {
 	return g.stageBlock(0, li, to, p, w, positions)
 }
 
@@ -80,7 +80,7 @@ func (g *GPU) settle() { g.retiring.Wait() }
 // ahead after it need no hold: a growth waits for the submissions in flight
 // under g.mu (growKVLayerIn). False means it was not staged; the commit then
 // prepares the block itself.
-func (g *GPU) stageBlock(sid uint64, li int, to string, p *nn.LayerPlan, w *nn.LayerWeights, positions int) bool {
+func (g *GPU) stageBlock(sid uint64, li int, to string, p *device.LayerPlan, w *device.LayerWeights, positions int) bool {
 	g.settle()
 	d, err := g.device(to)
 	if err != nil {
@@ -134,7 +134,7 @@ func (g *GPU) stageBlock(sid uint64, li int, to string, p *nn.LayerPlan, w *nn.L
 // device that runs no projection, held between its steps where it runs
 // blocks (holdBetweenSteps), so the commit's PrepHeadOn finds it there (devTier.adoptHead)
 // instead of uploading inside the pause.
-func (g *GPU) stageHead(to string, h *nn.Head) bool {
+func (g *GPU) stageHead(to string, h *device.Head) bool {
 	g.settle()
 	d, err := g.device(to)
 	if err != nil {
@@ -192,7 +192,7 @@ func (g *GPU) holdBetweenSteps(d *devTier, model uint64, what string) (done, rel
 }
 
 // StageHead is stageHead; it carries no session.
-func (g *GPU) StageHead(to string, h *nn.Head) bool { return g.stageHead(to, h) }
+func (g *GPU) StageHead(to string, h *device.Head) bool { return g.stageHead(to, h) }
 
 // Unstage frees what StageBlock prepared for blocks [lo, hi), and the
 // projection StageHead prepared, that no move committed: a move abandoned
@@ -249,17 +249,17 @@ func (g *GPU) tookStaged(sid uint64) {
 }
 
 // MoveBlock is moveBlock for the zero session.
-func (g *GPU) MoveBlock(li int, to string, p *nn.LayerPlan, w *nn.LayerWeights, pos int) (nn.BlockMoved, error) {
+func (g *GPU) MoveBlock(li int, to string, p *device.LayerPlan, w *device.LayerWeights, pos int) (BlockMoved, error) {
 	return g.moveBlock(0, li, to, p, w, pos)
 }
 
 // moveBlock moves block li of session sid to the named device, its history
 // copied device to device; pos is the session's position. Moved false with
 // no error is the target refusing the block, which stays where it was;
-// nn.ErrNotDirect is a move the tier cannot make, with nothing changed.
-func (g *GPU) moveBlock(sid uint64, li int, to string, p *nn.LayerPlan, w *nn.LayerWeights, pos int) (nn.BlockMoved, error) {
+// ErrNotDirect is a move the tier cannot make, with nothing changed.
+func (g *GPU) moveBlock(sid uint64, li int, to string, p *device.LayerPlan, w *device.LayerWeights, pos int) (BlockMoved, error) {
 	g.settle()
-	var out nn.BlockMoved
+	var out BlockMoved
 	d, err := g.device(to)
 	if err != nil {
 		return out, err
@@ -276,7 +276,7 @@ func (g *GPU) moveBlock(sid uint64, li int, to string, p *nn.LayerPlan, w *nn.La
 		d.mu.Unlock()
 	}
 	if !staged && w == nil {
-		return out, nn.ErrNotStaged
+		return out, ErrNotStaged
 	}
 	if src == nil {
 		return out, fmt.Errorf("tier: block %d is on no device", li)
@@ -324,7 +324,7 @@ func (g *GPU) moveBlock(sid uint64, li int, to string, p *nn.LayerPlan, w *nn.La
 		delete(g.staged, li)
 		g.mu.Unlock()
 		g.noteCopies(sid)
-		return out, nn.ErrNotDirect
+		return out, ErrNotDirect
 	}
 	path, n, err := copyHistory(sid, li, src, d, pos)
 	if err != nil {
@@ -390,7 +390,7 @@ func copyHistory(sid uint64, li int, src, dst *devTier, pos int) (string, uint64
 	defer unlockPair(a, b)
 	path, total := "peer", uint64(0)
 	worse := func(p string) {
-		rank := map[string]int{nn.CPU: 0, "staged": 1, "peer": 2}
+		rank := map[string]int{device.CPU: 0, "staged": 1, "peer": 2}
 		if rank[p] < rank[path] {
 			path = p
 		}
@@ -406,7 +406,7 @@ func copyHistory(sid uint64, li int, src, dst *devTier, pos int) (string, uint64
 		}
 		for o := range spl.owned {
 			if o.sid == sid && o.base != 0 {
-				return "", 0, nn.ErrNotDirect // a batch's rows: the instance moves them
+				return "", 0, ErrNotDirect // a batch's rows: the instance moves them
 			}
 		}
 		dpl := dkp.layers[histKey(dk, h)]
@@ -449,7 +449,7 @@ func copyHistory(sid uint64, li int, src, dst *devTier, pos int) (string, uint64
 			if err := dv.historyMigrate(sid, li, h, e, pos, true); err != nil {
 				return "", 0, err
 			}
-			worse(nn.CPU)
+			worse(device.CPU)
 			total += uint64(len(e)) * 4
 			continue
 		}
@@ -462,7 +462,7 @@ func copyHistory(sid uint64, li int, src, dst *devTier, pos int) (string, uint64
 			if err := dv.pagedMigrate(sid, li, 0, k, v, n, true); err != nil {
 				return "", 0, err
 			}
-			worse(nn.CPU)
+			worse(device.CPU)
 			total += uint64(n*kv) * 8
 			continue
 		}

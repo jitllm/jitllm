@@ -5,8 +5,8 @@ import (
 	"slices"
 
 	"github.com/jitllm/jitllm/backend"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/graph"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // A history read across cards. A block whose graph reads another block's
@@ -129,7 +129,7 @@ func unlockPair(a, b *devTier) {
 // block that reads it, nil once that block is placed: a device the copy is
 // the first history of starts its pool at it, as a block of its own would,
 // and pages it as o does.
-func (g *GPU) makeHistCopy(sid uint64, src int, o, d *devTier, p *nn.LayerPlan) error {
+func (g *GPU) makeHistCopy(sid uint64, src int, o, d *devTier, p *device.LayerPlan) error {
 	sv, dv := o.bareView(sid), d.bareView(sid)
 	lockPair(sv, dv)
 	defer unlockPair(sv, dv)
@@ -467,7 +467,7 @@ func (l *layer) readsInto(dst []int, li int) []int {
 // reads in place of its own (makeHostCopy). made is the copies it made, for
 // the caller to let go (dropCopies) when d then declines the block; a copy
 // that cannot be made is why d cannot take it.
-func (g *GPU) copiesFor(sid uint64, d *devTier, li int, p *nn.LayerPlan) (made []int, err error) {
+func (g *GPU) copiesFor(sid uint64, d *devTier, li int, p *device.LayerPlan) (made []int, err error) {
 	for _, src := range readsOf(nil, li, p.Graph) {
 		if src >= li {
 			continue

@@ -1,9 +1,8 @@
 package cpudev
 
 import (
+	"github.com/jitllm/jitllm/engine/device"
 	"unsafe"
-
-	"github.com/jitllm/jitllm/nn"
 )
 
 // Part is a graph the CPU device runs whole, apart from the blocks -- the
@@ -13,15 +12,15 @@ import (
 type Part struct {
 	Composed bool
 	F        *Form
-	Why      nn.Decline
+	Why      device.Decline
 	// Err is the composer's, where it formed none.
 	Err error
 }
 
 // Form is the part's form, or why it is not served.
-func (p *Part) Form() (*Form, nn.Decline) {
+func (p *Part) Form() (*Form, device.Decline) {
 	if !p.Composed {
-		return nil, nn.DeclineUnplaced
+		return nil, device.DeclineUnplaced
 	}
 	return p.F, p.Why
 }
@@ -36,7 +35,7 @@ func (p *Part) Form() (*Form, nn.Decline) {
 type Pool struct {
 	part    Part
 	dev     *Device
-	steps   *nn.Steps
+	steps   *device.Steps
 	weights []unsafe.Pointer
 	pos     []uint32
 	call    [4]uint32
@@ -53,7 +52,7 @@ type Pool struct {
 // NewPool is the readout part of rows rows of width d on dev, counted in
 // steps, its form's weights at weights; raw keeps the rows before the dense
 // heads too, and norm says the form reads the normalisation it is asked.
-func NewPool(dev *Device, steps *nn.Steps, part Part, weights []unsafe.Pointer, rows, d, width int, raw, norm bool) *Pool {
+func NewPool(dev *Device, steps *device.Steps, part Part, weights []unsafe.Pointer, rows, d, width int, raw, norm bool) *Pool {
 	p := &Pool{part: part, dev: dev, steps: steps, weights: weights, d: d}
 	if part.F == nil {
 		return p
@@ -70,21 +69,21 @@ func NewPool(dev *Device, steps *nn.Steps, part Part, weights []unsafe.Pointer, 
 	return p
 }
 
-// PrepErr is why the readout formed none, the composer's error (nn.PrepReporter).
+// PrepErr is why the readout formed none, the composer's error (engine.PrepReporter).
 func (p *Pool) PrepErr() error { return p.part.Err }
 
 // Pool reads the pooled row of x's n rows into out, normalised as norm asks
 // -- with raw, the row before the dense heads -- reporting whether it served
-// it; a decline is counted by name (nn.PoolDevice). req is the request words
+// it; a decline is counted by name (PoolDevice). req is the request words
 // a marker head's readout reads, nil for a pool's.
 func (p *Pool) Pool(x []float32, n int, req []uint32, out []float32, raw bool, norm float32) bool {
 	f, why := p.part.Form()
 	// More rows than the readout was formed for are a shape it was not.
-	if why == nn.DeclineServes && n > len(p.pos)-1 {
-		why = nn.DeclineNotFormed
+	if why == device.DeclineServes && n > len(p.pos)-1 {
+		why = device.DeclineNotFormed
 	}
-	if why != nn.DeclineServes {
-		p.steps.Decline(nn.PartPool, why)
+	if why != device.DeclineServes {
+		p.steps.Decline(device.PartPool, why)
 		return false
 	}
 	d := p.d
@@ -117,6 +116,6 @@ func (p *Pool) Pool(x []float32, n int, req []uint32, out []float32, raw bool, n
 	} else {
 		copy(out, p.out[:len(out)])
 	}
-	p.steps.Serve(nn.PartPool)
+	p.steps.Serve(device.PartPool)
 	return true
 }

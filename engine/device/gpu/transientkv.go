@@ -1,11 +1,11 @@
 package gpu
 
-import "github.com/jitllm/jitllm/nn"
+import "github.com/jitllm/jitllm/engine/device"
 
 // One k/v pair for every non-causal block of a set on a device.
 //
 // A non-causal block's keys and values live only inside its own call
-// (nn.LayerPlan.NonCausal): the block writes them, attends over them, and the
+// (device.LayerPlan.NonCausal): the block writes them, attends over them, and the
 // next block writes its own -- nothing reads a block's cache after the block,
 // and no picture's survives into the next. Its history is one block deep, so
 // every such block writes the same pair: the KV budget's transient sequence,
@@ -19,7 +19,7 @@ import "github.com/jitllm/jitllm/nn"
 // the holder. nil means it could not be had at this size (a bigger plan than
 // the pair was made for while blocks still hold it, or no room): the caller
 // allocates a pair of its own as before. Callers hold g.mu.
-func (g *devTier) transientKV(p *nn.LayerPlan) *kvPair {
+func (g *devTier) transientKV(p *device.LayerPlan) *kvPair {
 	cp := g.capped(p)
 	cache, vcache := g.kvCacheBytes(p, cp.MaxSeq)
 	need := uint64(cache + vcache)

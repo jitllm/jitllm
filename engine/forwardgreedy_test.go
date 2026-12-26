@@ -13,11 +13,11 @@ import (
 // TestForwardGreedyMatchesGreedyOverForward decodes the same prompt twice with
 // every block and the head on the device, once through ForwardGreedy and once
 // through Forward and Greedy, and demands the same tokens -- and that the
-// device actually served the token (nn.Head.Token), because a greedy call that
+// device actually served the token (device.Head.Token), because a greedy call that
 // quietly fell back to the host arm is Greedy(Forward) compared with itself.
 //
 // gemma-2-2b is the second model because it has a final softcap, which the
-// device applies before its argmax (nn.Head.Softcap), so the capped model must
+// device applies before its argmax (device.Head.Softcap), so the capped model must
 // be served on the card too.
 func TestForwardGreedyMatchesGreedyOverForward(t *testing.T) {
 	for _, name := range []string{"Llama-3.2-1B-Instruct-Q4_K_M", "gemma-2-2b-it-Q4_K_M"} {

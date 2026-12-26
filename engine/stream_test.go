@@ -23,7 +23,7 @@ func TestStreamedExpertBankMatchesTheResidentOne(t *testing.T) {
 	// compact bank is genuinely smaller than the resident one.
 	//
 	// The page budget must evict: fill() reads only the routed sheets
-	// (nn.LayerWeights.EnsureExperts), and on a fully resident container
+	// (device.LayerWeights.EnsureExperts), and on a fully resident container
 	// nothing is read, so a wrong sheet offset would be invisible.
 	probe, _ := hybridModelOpt(t, hyOpt{moe: true, wideMoE: true})
 	page := probe.Container.H.PageSize
@@ -244,7 +244,7 @@ func pinsHost(t *testing.T) bool {
 
 // TestRatePagesWhatCannotFit: on a device budget below a mixture block's
 // resident size and above its base, the default placement pages the block's
-// experts (pages by use rate, nn.LayerPlan.PageExperts) instead of leaving
+// experts (pages by use rate, device.LayerPlan.PageExperts) instead of leaving
 // it on the host, with the forced streamed answer bit for bit;
 // WithExpertPages(false) leaves it home. The fixture's blocks are each
 // refused by size whole, so their experts' pages are the only way onto the

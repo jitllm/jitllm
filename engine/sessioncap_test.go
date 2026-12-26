@@ -8,10 +8,10 @@ import (
 
 	"github.com/jitllm/jitllm/model"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestABatchLeavesAnotherSessionAlone puts two instances on one tier: a single
@@ -37,7 +37,7 @@ func TestABatchLeavesAnotherSessionAlone(t *testing.T) {
 
 // aBatchLeavesAnotherSessionAlone is TestABatchLeavesAnotherSessionAlone
 // with the composer serving parts.
-func aBatchLeavesAnotherSessionAlone(t *testing.T, m *model.Model, parts nn.Parts, io ...Option) {
+func aBatchLeavesAnotherSessionAlone(t *testing.T, m *model.Model, parts device.Parts, io ...Option) {
 	const seq, rows, before, after = 256, 3, 3, 5
 	// The per-row head is bounded to a few rows' logits (headChunk): at the
 	// reserved prompt width it is larger than half of B's history, so a card
@@ -85,7 +85,7 @@ func aBatchLeavesAnotherSessionAlone(t *testing.T, m *model.Model, parts nn.Part
 			return slices.Clone(lg)
 		}
 	}
-	held := func(s *Instance) uint64 { return s.ld.(nn.Session).HeldBytes() }
+	held := func(s *Instance) uint64 { return s.ld.(device.Session).HeldBytes() }
 
 	// A alone: the logits every later arm must reproduce exactly.
 	// A subtest, so its tier is closed before the next arm opens another on
@@ -133,7 +133,7 @@ func aBatchLeavesAnotherSessionAlone(t *testing.T, m *model.Model, parts nn.Part
 			var h uint64
 			for _, q := range seqs {
 				if q.sess != nil && q.sess.ld != nil {
-					h += q.sess.ld.(nn.Session).HeldBytes()
+					h += q.sess.ld.(device.Session).HeldBytes()
 				}
 			}
 			bPeak = max(bPeak, h)

@@ -2,7 +2,6 @@ package model
 
 import (
 	"github.com/jitllm/jitllm/format/jlm"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // Dense is a model's tensors outside its blocks -- the embedding, the
@@ -85,4 +84,4 @@ func (m *Model) DenseMatrix(r jlm.Role) *Tensor {
 
 // Vector is the model's vector of role r outside its blocks (Model.Vecs),
 // nil for none.
-func (m *Model) Vector(r jlm.Role) []float32 { return nn.VectorOf(m.Vecs, r) }
+func (m *Model) Vector(r jlm.Role) []float32 { return jlm.VectorOf(m.Vecs, r) }

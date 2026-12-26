@@ -5,12 +5,12 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device/cpudev"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
-// routedCall is a copy of one traced call (nn.Routed).
+// routedCall is a copy of one traced call (cpudev.Routed).
 type routedCall struct {
 	li, k, width, e int
 	step            bool
@@ -54,7 +54,7 @@ func TestRouteTraceRecordsTheSelection(t *testing.T) {
 					}
 				})}
 				if traced {
-					opts = append(opts, WithRouteTrace(func(r *nn.Routed) {
+					opts = append(opts, WithRouteTrace(func(r *cpudev.Routed) {
 						calls = append(calls, routedCall{li: r.Li, k: r.K, width: r.Width, e: r.E, step: r.Step,
 							pos: slices.Clone(r.Pos), picks: slices.Clone(r.Picks[:r.N*r.K]), in: slices.Clone(r.In), out: slices.Clone(r.Out)})
 					}))

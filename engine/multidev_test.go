@@ -9,9 +9,9 @@ import (
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/sched"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestTwoDevicesAgreeWithTheHost splits ONE model's blocks across TWO distinct
@@ -298,7 +298,7 @@ func TestTheHeadRidesTheRightDeviceOfTwo(t *testing.T) {
 	for placed[tail] == 0 {
 		tail--
 	}
-	if at, _ := st.ld.(nn.NamedDevice).HeadDeviceName(); at == "" || at != hw[tail].Name {
+	if at, _ := st.ld.(device.Named).HeadDeviceName(); at == "" || at != hw[tail].Name {
 		t.Fatalf("the projection is on %q, not on %s, the device holding the last block", at, hw[tail].Name)
 	}
 	before := g.DevStats()

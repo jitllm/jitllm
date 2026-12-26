@@ -6,10 +6,10 @@ import (
 
 	"github.com/jitllm/jitllm/model"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestBlocksMoveToTheCPUAndBack: the CPU is a device like the cards, and one
@@ -41,10 +41,10 @@ func TestBlocksMoveToTheCPUAndBack(t *testing.T) {
 // code, so no move composes), and the block steps between the moves served.
 func composedMoves(t *testing.T, st *Instance, n, half int, devices bool, ntok, toCPU, toB, halfCPU, toA int) {
 	t.Helper()
-	served, declined := st.Account(nn.CPU).Steps.Of(nn.ComposedBlock)
+	served, declined := st.Account(device.CPU).Steps.Of(gpu.ComposedBlock)
 	for i, k := range declined {
 		if k > 0 {
-			t.Errorf("%d block steps declined on the CPU: %s (%v)", k, nn.DeclineName(i), st.Account(nn.CPU).FormErr)
+			t.Errorf("%d block steps declined on the CPU: %s (%v)", k, device.Decline(i).String(), st.Account(device.CPU).FormErr)
 		}
 	}
 	if !devices {
@@ -57,7 +57,7 @@ func composedMoves(t *testing.T, st *Instance, n, half int, devices bool, ntok, 
 	if want := (toB-toCPU)*n + (toA-halfCPU)*(n-half); served != want {
 		t.Errorf("the composed CPU served %d block steps, where the CPU ran %d", served, want)
 	}
-	for li, k := range st.Account(nn.CPU).Forms {
+	for li, k := range st.Account(device.CPU).Forms {
 		if k != 1 {
 			t.Errorf("block %d was composed for the CPU %d times, where the instance composed it once", li, k)
 		}
@@ -92,7 +92,7 @@ func blocksMoveToTheCPUAndBack(t *testing.T, path string, composed bool) {
 		t.Helper()
 		locs := st.Locations()
 		for li := lo; li < hi; li++ {
-			if got := st.WhereIs(li); got != nn.DeviceName(dev) || locs[li] != got {
+			if got := st.WhereIs(li); got != gpu.DeviceName(dev) || locs[li] != got {
 				t.Fatalf("block %d is on %q (Locations %q), want %q", li, got, locs[li], dev)
 			}
 		}
@@ -122,7 +122,7 @@ func blocksMoveToTheCPUAndBack(t *testing.T, path string, composed bool) {
 			}
 			move(st, 0, n, a)
 		} else {
-			where(st, 0, n, nn.CPU)
+			where(st, 0, n, device.CPU)
 		}
 		logits, err := st.Prefill(prompt)
 		if err != nil {
@@ -138,7 +138,7 @@ func blocksMoveToTheCPUAndBack(t *testing.T, path string, composed bool) {
 			if moves {
 				switch i {
 				case toCPU:
-					if mv := move(st, 0, n, nn.CPU); len(mv.Moved) != n || st.devCount() != 0 {
+					if mv := move(st, 0, n, device.CPU); len(mv.Moved) != n || st.devCount() != 0 {
 						t.Fatalf("%d blocks moved to the CPU, %d left on a card", len(mv.Moved), st.devCount())
 					}
 				case toB:
@@ -153,7 +153,7 @@ func blocksMoveToTheCPUAndBack(t *testing.T, path string, composed bool) {
 							half, li = glo, -1
 						}
 					}
-					move(st, half, n, nn.CPU)
+					move(st, half, n, device.CPU)
 					where(st, 0, half, b)
 				case toA:
 					if mv := move(st, 0, n, a); len(mv.Moved) != n {
@@ -287,12 +287,12 @@ func projectionComesBack(t *testing.T, m *model.Model, a, b, named string) {
 		to     string
 		head   bool
 	}
-	moves := map[int]step{2: {n - 1, n, nn.CPU, false}, 4: {n - 1, n, a, false}, 6: {0, n, nn.CPU, false}, 8: {0, n, a, false}}
+	moves := map[int]step{2: {n - 1, n, device.CPU, false}, 4: {n - 1, n, a, false}, 6: {0, n, device.CPU, false}, 8: {0, n, a, false}}
 	pl := Placement{Rest: &Place{On: a}, Strict: true}
 	head := a
 	if named != "" {
 		pl.Head, head = &Place{On: named}, named
-		moves[7], moves[9] = step{to: nn.CPU, head: true}, step{to: named, head: true}
+		moves[7], moves[9] = step{to: device.CPU, head: true}, step{to: named, head: true}
 	}
 	run := func(moved bool) []float64 {
 		st := testInstance(t, m, len(prompt)+ntok+1, append(append([]Option(nil), io...), WithPlacement(pl))...)
@@ -317,7 +317,7 @@ func projectionComesBack(t *testing.T, m *model.Model, a, b, named string) {
 			if s, ok := moves[i]; ok && moved {
 				was, from := on, -1
 				var held, used uint64
-				if on != nn.CPU {
+				if on != device.CPU {
 					from = cardOf(on)
 					held, used = g.DevStats()[from].HeadBytes, g.DevStats()[from].BudgetUsed
 				}
@@ -332,7 +332,7 @@ func projectionComesBack(t *testing.T, m *model.Model, a, b, named string) {
 						t.Fatalf("token %d: blocks %d..%d to %s: %v (%s)", i, s.lo, s.hi-1, s.to, err, g.Err())
 					}
 					for li := s.lo; li < s.hi; li++ {
-						if at := st.WhereIs(li); at != nn.DeviceName(s.to) {
+						if at := st.WhereIs(li); at != gpu.DeviceName(s.to) {
 							t.Fatalf("token %d: block %d is on %q, moved to %s", i, li, at, s.to)
 						}
 					}
@@ -341,9 +341,9 @@ func projectionComesBack(t *testing.T, m *model.Model, a, b, named string) {
 						// its card with the last of them, and comes back
 						// with them.
 						switch {
-						case s.to == nn.CPU && s.lo == 0:
-							on = nn.CPU
-						case s.to != nn.CPU:
+						case s.to == device.CPU && s.lo == 0:
+							on = device.CPU
+						case s.to != device.CPU:
 							on = s.to
 						}
 					}
@@ -359,7 +359,7 @@ func projectionComesBack(t *testing.T, m *model.Model, a, b, named string) {
 					}
 					t.Logf("token %d: the projection left %s: %d bytes of it, the ledger %d -> %d", i, was, held, used, ds.BudgetUsed)
 				}
-				if on != nn.CPU && g.DevStats()[cardOf(on)].HeadBytes == 0 {
+				if on != device.CPU && g.DevStats()[cardOf(on)].HeadBytes == 0 {
 					t.Fatalf("token %d: the projection is on %s, which holds none of its bytes", i, on)
 				}
 			}
@@ -376,7 +376,7 @@ func projectionComesBack(t *testing.T, m *model.Model, a, b, named string) {
 					t.Fatalf("token %d: %s ran the projection %d time(s), want %d: the projection is on %s", i, cards[d].Name, ran, w, on)
 				}
 			}
-			if on == nn.CPU {
+			if on == device.CPU {
 				if st.HeadOnDevice() {
 					t.Fatalf("token %d: the instance projects on a card, where its projection came to the CPU", i)
 				}
@@ -494,7 +494,7 @@ func releasedProjection(t *testing.T, m *model.Model, card string, stepped bool)
 				}
 				switch act {
 				case toCPU:
-					if mv, err := st.MoveHead(nn.CPU); err != nil || !mv.Head {
+					if mv, err := st.MoveHead(device.CPU); err != nil || !mv.Head {
 						t.Fatalf("token %d: the projection to the CPU: moved %v, %v", i, mv.Head, err)
 					}
 				case toCard:

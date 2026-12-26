@@ -3,8 +3,6 @@ package engine
 import (
 	"sync"
 	"sync/atomic"
-
-	"github.com/jitllm/jitllm/nn"
 )
 
 // hostShared is the scratch every instance of a model on one CPU device
@@ -37,7 +35,7 @@ type engineState struct {
 	host *hostShared
 	// dev is the device the instances' lanes run on, as they open it; ownCPU
 	// is that the instance that made it closes it (no WithCPU).
-	dev    nn.ExecutionDevice
+	dev    ExecutionDevice
 	ownCPU bool
 	// routedStepRows is the rows StepRuns has run as routed steps across
 	// sessions (stepRouted); RoutedStepRows reports it.

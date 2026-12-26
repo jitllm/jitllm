@@ -15,7 +15,6 @@ import (
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testmodels"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // g3nvGolden is scripts/gemma3nvisiongold.py's picture and the soft rows
@@ -133,7 +132,7 @@ func TestGemma3nTowerMatchesTransformers(t *testing.T) {
 	}
 
 	tr := runOf(s, jlm.ReadsPixels)
-	ch := tr.parts.(nn.ChainedParts)
+	ch := tr.parts.(ChainedParts)
 	words, pl, err := decodePicture(tr, img)
 	if err != nil {
 		t.Fatal(err)

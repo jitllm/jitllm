@@ -1,16 +1,15 @@
 package engine
 
 import (
+	"github.com/jitllm/jitllm/engine/device"
 	"testing"
 	"time"
-
-	"github.com/jitllm/jitllm/nn"
 )
 
 // spinPlace is a device that records what the instance asks its idle workers
-// to spin for (nn.Spinner).
+// to spin for (Spinner).
 type spinPlace struct {
-	nn.BlockPlacer
+	device.BlockPlacer
 	d time.Duration
 }
 

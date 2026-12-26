@@ -10,13 +10,13 @@ import (
 	"time"
 
 	"github.com/jitllm/jitllm/composer"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/format/quant"
 
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/composer/ir"
 	"github.com/jitllm/jitllm/graph"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // The graph bookkeeping, on a fake device. A graph re-captured every token
@@ -359,8 +359,8 @@ func (r *fakeRec) Free() {
 }
 
 // fakePlan is the one small block every fake-device test runs.
-func fakePlan() *nn.LayerPlan {
-	p := &nn.LayerPlan{
+func fakePlan() *device.LayerPlan {
+	p := &device.LayerPlan{
 		NEmbd: 128, NHead: 4, NKVHead: 2, HeadDim: 32, NRot: 32, NFFN: 256,
 		MaxSeq: 512, RMSEps: 1e-5, RopeBase: 10000,
 	}
@@ -371,22 +371,22 @@ func fakePlan() *nn.LayerPlan {
 // textPlan gives p what a text model's front end states for a plain dense
 // block: its graph, its rotary's table graph with the planes it reads, and
 // the rotary the block turns by.
-func textPlan(p *nn.LayerPlan) {
+func textPlan(p *device.LayerPlan) {
 	p.Graph = denseBlockGraph(p)
 	withRotary(p)
 }
 
 // withRotary gives p its rotary's table graph, the planes it reads and the
 // rotary the block turns by, as a model's front end states them.
-func withRotary(p *nn.LayerPlan) {
+func withRotary(p *device.LayerPlan) {
 	r := graph.Rotary{NRot: p.NRot, Base: p.RopeBase}
 	p.Tables = []*graph.Graph{composer.TableGraph(r, 0)}
-	p.RopeTabs = [][]float32{nn.Rope{NRot: p.NRot, Base: p.RopeBase}.TabPlanes(p.NRot / 2)}
+	p.RopeTabs = [][]float32{graph.Rope{NRot: p.NRot, Base: p.RopeBase}.TabPlanes(p.NRot / 2)}
 	p.Rotaries = []graph.Rotary{r}
 }
 
 // swiGLU is x's SwiGLU FFN as the front end states it, over the residual.
-func swiGLU(b *graph.Builder, p *nn.LayerPlan, x graph.ValueID) graph.ValueID {
+func swiGLU(b *graph.Builder, p *device.LayerPlan, x graph.ValueID) graph.ValueID {
 	n := b.Norm(x, jlm.RoleFFNNorm, p.RMSEps)
 	gate, up := b.MatVec(n, jlm.RoleFFNGate, p.NFFN), b.MatVec(n, jlm.RoleFFNUp, p.NFFN)
 	fn := func(name string, f graph.MapFn, in ...graph.ValueID) graph.ValueID {
@@ -399,7 +399,7 @@ func swiGLU(b *graph.Builder, p *nn.LayerPlan, x graph.ValueID) graph.ValueID {
 // headGraphs gives h the head graphs a model's front end states for a plain
 // head of p's width: the RMSNorm, the projection under role, the same
 // writing the normed rows too, and the greedy token of its logits.
-func headGraphs(h *nn.Head, p *nn.LayerPlan, role jlm.Role) *nn.Head {
+func headGraphs(h *device.Head, p *device.LayerPlan, role jlm.Role) *device.Head {
 	g := graph.Head{NEmbd: p.NEmbd, NVocab: h.W.Rows, Eps: p.RMSEps, Output: role}
 	h.Graph = g.Build()
 	g.Hidden = true
@@ -413,7 +413,7 @@ func headGraphs(h *nn.Head, p *nn.LayerPlan, role jlm.Role) *nn.Head {
 // RMSNorm, q, k and v, the rotary on q and k, the history appended and
 // attended, the output projection over the residual, then a SwiGLU FFN over
 // it. The roles are blockWeights'.
-func denseBlockGraph(p *nn.LayerPlan) *graph.Graph {
+func denseBlockGraph(p *device.LayerPlan) *graph.Graph {
 	b := graph.NewBlock(0)
 	qd, kv := p.NHead*p.HeadDim, p.NKVHead*p.HeadDim
 	x := b.In("x", p.NEmbd)
@@ -431,9 +431,9 @@ func denseBlockGraph(p *nn.LayerPlan) *graph.Graph {
 }
 
 // fakeTier builds a one-block tier over the fake device. It returns the
-// per-device tier, a complete nn.LayerDevice over one card; multi_test.go
+// per-device tier, a complete device.Layer over one card; multi_test.go
 // covers the router.
-func fakeTier(t *testing.T) (*devTier, *fakeDev, *nn.LayerPlan) {
+func fakeTier(t *testing.T) (*devTier, *fakeDev, *device.LayerPlan) {
 	t.Helper()
 	// No split tuning: timing a fake device would pick widths from noise.
 	d := &fakeDev{}
@@ -444,8 +444,8 @@ func fakeTier(t *testing.T) (*devTier, *fakeDev, *nn.LayerPlan) {
 	t.Cleanup(g.Close)
 	one := g.devs[0]
 	p := fakePlan()
-	q4 := func(rows, k int) nn.Weight {
-		return nn.Weight{T: quant.Q4_0, Data: make([]byte, rows*(k/32)*18), Rows: rows, K: k}
+	q4 := func(rows, k int) jlm.Weight {
+		return jlm.Weight{T: quant.Q4_0, Data: make([]byte, rows*(k/32)*18), Rows: rows, K: k}
 	}
 	w := denseWeights(p, q4)
 	if !one.PrepLayer(0, p, w) {
@@ -454,11 +454,11 @@ func fakeTier(t *testing.T) (*devTier, *fakeDev, *nn.LayerPlan) {
 	return one, d, p
 }
 
-func step(t *testing.T, g *devTier, p *nn.LayerPlan, pos int) {
+func step(t *testing.T, g *devTier, p *device.LayerPlan, pos int) {
 	t.Helper()
 	x := make([]float32, p.NEmbd)
 	cs := make([]float32, p.NRot)
-	if !g.Layers(0, 1, pos, 1, x, nn.RopeTables{cs}, nil) {
+	if !g.Layers(0, 1, pos, 1, x, graph.RopeTables{cs}, nil) {
 		t.Fatalf("Layers(pos=%d) failed: %s", pos, g.LastErr)
 	}
 }
@@ -575,7 +575,7 @@ func TestGraphDroppedWhenPartBufMoves(t *testing.T) {
 // warmProbe runs one step with graphs off so pickSoftmax's on-device check of
 // the warp reduction (a launch on first use) has happened; otherwise the first
 // counted token carries one launch no replay repeats.
-func warmProbe(t *testing.T, g *devTier, d *fakeDev, p *nn.LayerPlan) {
+func warmProbe(t *testing.T, g *devTier, d *fakeDev, p *device.LayerPlan) {
 	t.Helper()
 	was := g.NoGraph
 	g.NoGraph = true

@@ -6,8 +6,8 @@ import (
 
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/composer"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/graph"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // Paged attention history on the device (.notes/design/device-kv-paging.md).
@@ -114,21 +114,21 @@ func (g *devTier) kvPage() int {
 // pagedPlan reports that a plan's attention history is paged on this device:
 // every text attention, MLA's latent included, but not a tower's, whose keys
 // live for one encode and are not history.
-func (g *devTier) pagedPlan(p *nn.LayerPlan) bool {
+func (g *devTier) pagedPlan(p *device.LayerPlan) bool {
 	return g.paged && !p.NonCausal
 }
 
 // kvGeomOf is a plan's page geometry, its rows of the type the plan's
 // history is (kvPoolOf). MLA's is one row-major latent row a position and no
 // V buffer: the value is the row's prefix.
-func (g *devTier) kvGeomOf(p *nn.LayerPlan) kvGeom {
+func (g *devTier) kvGeomOf(p *device.LayerPlan) kvGeom {
 	return kvGeom{kvRow: p.KVRow(), mla: p.MLA(), pool: kvPoolOf(p)}
 }
 
 // kvPoolOf is the pool a plan's typed history holds its rows in, as the
-// CPU device's pages hold them (nn.BlockSpec's KVRow, KVBlock, KVBF16, and
+// CPU device's pages hold them (device.BlockSpec's KVRow, KVBlock, KVBF16, and
 // binary16 where no store keeps floats), none for a history of floats.
-func kvPoolOf(p *nn.LayerPlan) composer.Pool {
+func kvPoolOf(p *device.LayerPlan) composer.Pool {
 	if p.Spec == nil {
 		return composer.Pool{}
 	}
@@ -316,7 +316,7 @@ func (g *devTier) pagedAppend(sid uint64, seqs []seqEnd) error {
 // the call writes into that was released (a row restarting at a lower
 // position) gets a fresh id, a page it reads that was released is refused --
 // its history is gone -- and every page behind the window of
-// se.start-nn.KVWindowSlack is released, so the layer holds the window and
+// se.start-device.KVWindowSlack is released, so the layer holds the window and
 // not the context. Callers hold g.mu, between submissions.
 func (g *devTier) windowPages(sid uint64, kp *kvPool, li int, l *kvLayerPool, se seqEnd) error {
 	s, P := se.s, kp.p
@@ -336,7 +336,7 @@ func (g *devTier) windowPages(sid uint64, kp *kvPool, li int, l *kvLayerPool, se
 				"behind it", li, s, se.start, j)
 		}
 	}
-	first := min(l.keyStart(max(0, se.start-nn.KVWindowSlack))/P, len(l.owned[s]))
+	first := min(l.keyStart(max(0, se.start-device.KVWindowSlack))/P, len(l.owned[s]))
 	if fault {
 		// The violation: the page the window starts in goes too, the one being
 		// written into when the window lies inside it.
@@ -450,7 +450,7 @@ type pagedRow struct {
 // windowed: each row's sequence run, the same offset in every layer's arena.
 // noRuns and wins are the call's blocks' key-run rule (rangeRule).
 // Callers hold g.mu and have run pagedPrep for the same rows.
-func (g *devTier) pagedStage(pg *pagedScratch, p *nn.LayerPlan, rows []pagedRow, noRuns, wins bool) {
+func (g *devTier) pagedStage(pg *pagedScratch, p *device.LayerPlan, rows []pagedRow, noRuns, wins bool) {
 	kp := g.kvPages()
 	pg.desc, pg.descW = pg.desc[:0], pg.descW[:0]
 	callEnd := pagedKeys(rows)
@@ -550,7 +550,7 @@ func pagedKeys(rows []pagedRow) int {
 // past it the layer grows as sequences write, and a growth that does not fit
 // pages weights out or refuses (ErrKVCapacity). The session's history on the
 // block is the marker kvPair{paged: true}. Callers hold g.mu.
-func (g *devTier) pagedLayer(sid uint64, l *layer, li int, p *nn.LayerPlan) error {
+func (g *devTier) pagedLayer(sid uint64, l *layer, li int, p *device.LayerPlan) error {
 	kp := g.kvPages()
 	want := g.kvGeomOf(p)
 	t := poolCode(want.pool)
@@ -623,7 +623,7 @@ func (g *devTier) pagedLayer(sid uint64, l *layer, li int, p *nn.LayerPlan) erro
 // selectKeys is the most keys a gathered row attends: the call's, at most
 // the positions the block's selections (graph.OpSelect) keep, TopK blocks of
 // Span.
-func selectKeys(p *nn.LayerPlan, keys int) int {
+func selectKeys(p *device.LayerPlan, keys int) int {
 	kept := 0
 	if p.Graph != nil {
 		for _, o := range p.Graph.Ops {
@@ -704,7 +704,7 @@ func (g *devTier) typedSeats(li int, bl *layer) int {
 // the working set its sessions bring, one session's first pages among them,
 // its table arena, and the staging of its pages' conversion where no block
 // formed it yet (formConv). Callers hold g.mu.
-func (g *devTier) pagedLayerBytes(p *nn.LayerPlan) uint64 {
+func (g *devTier) pagedLayerBytes(p *device.LayerPlan) uint64 {
 	geom := g.kvGeomOf(p)
 	words := 256
 	if g.kvp != nil {
@@ -724,8 +724,8 @@ func (g *devTier) pagedLayerBytes(p *nn.LayerPlan) uint64 {
 // the block. With one page a session, weights took the card's whole budget,
 // and the first token past a prompt the prefix cache shares had no page to
 // copy that prompt's last page into.
-func (g *devTier) firstPages(p *nn.LayerPlan) int {
-	pos := min(max(p.MaxSeq, 1), nn.MaxDevicePrefillChunk+1)
+func (g *devTier) firstPages(p *device.LayerPlan) int {
+	pos := min(max(p.MaxSeq, 1), MaxDevicePrefillChunk+1)
 	return (pos + g.kvPage() - 1) / g.kvPage()
 }
 
@@ -1203,7 +1203,7 @@ func (g *devTier) readStaged(l *kvLayerPool, src backend.Buf, ids []uint32, word
 	return nil
 }
 
-// PerSequenceKV reports that this device pages its history (nn.SeqKVDevice).
+// PerSequenceKV reports that this device pages its history (SeqKVDevice).
 func (g *devTier) PerSequenceKV() bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -1216,7 +1216,7 @@ func (g *devTier) MigrateKVSeq(li, base int, k, v []float32, pos int, toDevice b
 }
 
 // migrateKVSeq moves layer li's history for session sid's sequence at
-// base between host and device (nn.SeqKVDevice).
+// base between host and device (SeqKVDevice).
 func (g *devTier) migrateKVSeq(sid uint64, li, base int, k, v []float32, pos int, toDevice bool) bool {
 	sv := g.as(sid)
 	if sv == nil {
@@ -1248,7 +1248,7 @@ func (g *devTier) ReserveKVSeqs(bases, ends []int) bool {
 }
 
 // reserveKVSeqs takes the pages session sid's sequences at bases need
-// for positions up to ends (nn.SeqKVDevice).
+// for positions up to ends (SeqKVDevice).
 func (g *devTier) reserveKVSeqs(sid uint64, bases, ends []int) bool {
 	// No scratch is read: the session's pages and table run are all it
 	// touches, so it takes no lane.

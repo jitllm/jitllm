@@ -125,7 +125,7 @@ bulk transfer so the card need not hold the whole cache while the prompt runs.
 Already true and not to be re-derived: sealing is the trigger
 (`kvCache.seal(pos)` offers each page once as the token moves past it);
 `State.migrateKV` already gathers pages into one run for
-`nn.LayerDevice.MigrateKV` and scatters them back; and the device is the
+`device.Layer.MigrateKV` and scatters them back; and the device is the
 constrained side, since the host commits pages lazily.
 
 **Its design is open.** Whether the buffer is a tier with its own residency or

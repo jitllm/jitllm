@@ -7,11 +7,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/format/quant"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/sched"
 )
 
@@ -213,12 +213,12 @@ func embedOpenHonoursAPageBudget(t *testing.T, path string) {
 		t.Fatalf("the unbudgeted embedder has a %d-byte budget against %d of pages: both arms are paged", got, allPages)
 	}
 	sameVectors(t, "under a one-page budget", embedEach(t, full, a), embedEach(t, tight, b))
-	served, declined := b.st.Account(nn.CPU).Steps.Of(nn.ComposedBlock)
+	served, declined := b.st.Account(device.CPU).Steps.Of(gpu.ComposedBlock)
 	if served == 0 {
 		t.Error("the composed CPU served no block step of the paged model")
 	}
-	if declined[nn.DeclineNoRoom] > 0 {
-		t.Errorf("the composed CPU declined %d block step(s): %s", declined[nn.DeclineNoRoom], nn.DeclineName(int(nn.DeclineNoRoom)))
+	if declined[device.DeclineNoRoom] > 0 {
+		t.Errorf("the composed CPU declined %d block step(s): %s", declined[device.DeclineNoRoom], device.Decline(int(device.DeclineNoRoom)).String())
 	}
 	_, reads, _ := tight.PageStats(b.st.fr)
 	t.Logf("budget %d of %d page bytes: %d page reads, %d block steps served", b.st.fr.Budget(), allPages, reads, served)
@@ -580,7 +580,7 @@ func embedBlocksMoveBetweenDevices(t *testing.T, path string) {
 	moves := []struct {
 		lo, hi int
 		to     string
-	}{{0, nb, b}, {nb / 2, nb, a}, {0, nb, nn.CPU}, {0, nb, a}}
+	}{{0, nb, b}, {nb / 2, nb, a}, {0, nb, device.CPU}, {0, nb, a}}
 	for _, mv := range moves {
 		what := fmt.Sprintf("blocks %d..%d moved to %s", mv.lo, mv.hi-1, mv.to)
 		pm, err := in.PrepareMove(mv.lo, mv.hi, mv.to)
@@ -592,7 +592,7 @@ func embedBlocksMoveBetweenDevices(t *testing.T, path string) {
 			t.Fatalf("%s: %v", what, err)
 		}
 		want := mv.to
-		if want == nn.CPU {
+		if want == device.CPU {
 			want = ""
 		}
 		same := true
@@ -648,7 +648,7 @@ func embedBlocksComeBack(t *testing.T, path string) {
 	}
 	// A causal input runs past the card's first page of history; a
 	// non-causal one holds none past its call, and runs one prompt chunk.
-	n := min(m.Cfg.NCtx, nn.MaxDevicePrefillChunk) - 8
+	n := min(m.Cfg.NCtx, gpu.MaxDevicePrefillChunk) - 8
 	if causal {
 		n = min(m.Cfg.NCtx, 2*relocPage) - 8
 	}

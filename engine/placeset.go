@@ -3,10 +3,9 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"github.com/jitllm/jitllm/engine/device"
 	"slices"
 	"time"
-
-	"github.com/jitllm/jitllm/nn"
 )
 
 // PlaceBlocks is MoveBlocks from the CPU with the tier choosing the card:
@@ -138,10 +137,10 @@ func (s *Instance) placeOnto(lo, hi int, to string, ahead *PendingMove) ([]int, 
 	}
 	was := s.placeErr
 	s.offerOn, s.placeErr = to, nil
-	// The offers are one placement, ended as an attach's is (nn.Placer): the
+	// The offers are one placement, ended as an attach's is (Placer): the
 	// device forms what a prompt, a step of rows and a picture of each width
 	// read over the blocks it now holds, so no step after the move composes.
-	if pl, ok := s.ld.(nn.Placer); ok {
+	if pl, ok := s.ld.(Placer); ok {
 		pl.BeginPlacement()
 		s.offerRange(lo, hi)
 		pl.EndPlacement()
@@ -202,7 +201,7 @@ func (s *Instance) moveOffCards(lo, hi int, ahead *PendingMove) (mv BlockMove, e
 	// given back, and the next move to a card takes it there (headHome); one
 	// the caller named stays (MoveHead). Asked once fixKVGroups has brought
 	// every group home.
-	nd, named := s.ld.(nn.NamedDevice)
+	nd, named := s.ld.(device.Named)
 	headWas, beside := "", false
 	if named && s.head != nil && !s.headNamed {
 		var on bool

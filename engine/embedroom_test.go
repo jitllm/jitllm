@@ -6,11 +6,11 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestInputRowsAFullHeadCardCannotGather places blocks 0-2 on one card, the
@@ -63,7 +63,7 @@ func TestInputRowsAFullHeadCardCannotGather(t *testing.T) {
 				place.Blocks[li] = Place{On: "cuda:0"}
 			}
 		}
-		place.Blocks[m.Cfg.NLayer-1] = Place{On: nn.CPU}
+		place.Blocks[m.Cfg.NLayer-1] = Place{On: device.CPU}
 		return place
 	}
 	open := func(limit uint64) *gpu.GPU {
@@ -95,12 +95,12 @@ func TestInputRowsAFullHeadCardCannotGather(t *testing.T) {
 		t.Errorf("the cards' scratch went from %d bytes at placement to %d at the prefill: a step took buffers the placement did not", placed, grown)
 	}
 	band, _ := nmseOf(free, want)
-	served, declined := pi.Account(second[0]).Steps.Of(nn.ComposedEmbed | nn.PromptEmbed)
+	served, declined := pi.Account(second[0]).Steps.Of(gpu.ComposedEmbed | gpu.PromptEmbed)
 	pi.Close()
 	probe.Close()
-	if served == 0 || declined[nn.DeclineNoRoom] > 0 {
+	if served == 0 || declined[device.DeclineNoRoom] > 0 {
 		t.Fatalf("with room %s gathered %d chunk(s)' input rows and declined %d for room: the arm the cap is cut from is not the card's rows",
-			second[0], served, declined[nn.DeclineNoRoom])
+			second[0], served, declined[device.DeclineNoRoom])
 	}
 	limit := held + 1<<20
 	g := open(limit)
@@ -118,10 +118,10 @@ func TestInputRowsAFullHeadCardCannotGather(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	served, declined = in.Account(second[0]).Steps.Of(nn.ComposedEmbed | nn.PromptEmbed)
-	if served == 0 || declined[nn.DeclineNoRoom] > 0 {
+	served, declined = in.Account(second[0]).Steps.Of(gpu.ComposedEmbed | gpu.PromptEmbed)
+	if served == 0 || declined[device.DeclineNoRoom] > 0 {
 		t.Errorf("under %d bytes (%d held with room) %s gathered %d chunk(s)' input rows and declined %d for room at a step: "+
-			"the rows' buffers are placement's, taken with the head or refusing it", limit, held, second[0], served, declined[nn.DeclineNoRoom])
+			"the rows' buffers are placement's, taken with the head or refusing it", limit, held, second[0], served, declined[device.DeclineNoRoom])
 	}
 	nm, _ := nmseOf(got, want)
 	t.Logf("NMSE %.3e against the host, the placement with room %.3e; greedy %d vs %d", nm, band, Greedy(got), Greedy(want))

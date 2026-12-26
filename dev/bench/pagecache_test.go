@@ -10,12 +10,12 @@ import (
 
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/engine"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/offheap"
 	"github.com/jitllm/jitllm/internal/oracle"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/sched"
 )
 
@@ -126,7 +126,7 @@ func TestPageCacheRow(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer in.Close()
-		var dev nn.LayerDevice = g
+		var dev device.Layer = g
 		if i > 0 {
 			dev = g.ForModel(m.Id)
 		}

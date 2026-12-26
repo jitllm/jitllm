@@ -5,8 +5,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
+	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 
 	"github.com/jitllm/jitllm/internal/testmodels"
 )
@@ -274,7 +275,7 @@ func cpuSessionSteps(t *testing.T, m *model.Model, prompts [][]int32, steps []in
 		}
 		rows[i] = append(rows[i], append([]float32(nil), lg...))
 	}
-	before, _ := states[0].Account(nn.CPU).Steps.Of(nn.ComposedBlock)
+	before, _ := states[0].Account(device.CPU).Steps.Of(gpu.ComposedBlock)
 	// The first step carries three rows of each session, its logit row
 	// leading; each step after it one.
 	runs, calls := make([]Run, len(states)), 0
@@ -296,10 +297,10 @@ func cpuSessionSteps(t *testing.T, m *model.Model, prompts [][]int32, steps []in
 		j, calls = j+k, calls+1
 	}
 	if composed {
-		served, declined := states[0].Account(nn.CPU).Steps.Of(nn.ComposedBlock)
+		served, declined := states[0].Account(device.CPU).Steps.Of(gpu.ComposedBlock)
 		for i, n := range declined {
 			if n > 0 {
-				t.Fatalf("a step across sessions: %d block steps declined: %s (%v)", n, nn.DeclineName(i), states[0].Account(nn.CPU).FormErr)
+				t.Fatalf("a step across sessions: %d block steps declined: %s (%v)", n, device.Decline(i).String(), states[0].Account(device.CPU).FormErr)
 			}
 		}
 		if want := calls * m.Cfg.NLayer; served-before < want {
@@ -318,7 +319,7 @@ func cpuSessionSteps(t *testing.T, m *model.Model, prompts [][]int32, steps []in
 // arm none served.
 func cpuServed(t *testing.T, s *Instance, what string, want int, composed bool) {
 	t.Helper()
-	served, declined := s.Account(nn.CPU).Steps.Of(nn.ComposedBlock)
+	served, declined := s.Account(device.CPU).Steps.Of(gpu.ComposedBlock)
 	if !composed {
 		if served != 0 {
 			t.Fatalf("%s: main's arm served %d composed block steps", what, served)
@@ -327,13 +328,13 @@ func cpuServed(t *testing.T, s *Instance, what string, want int, composed bool) 
 	}
 	for i, n := range declined {
 		if n > 0 {
-			t.Fatalf("%s: %d block steps declined: %s (%v)", what, n, nn.DeclineName(i), s.Account(nn.CPU).FormErr)
+			t.Fatalf("%s: %d block steps declined: %s (%v)", what, n, device.Decline(i).String(), s.Account(device.CPU).FormErr)
 		}
 	}
 	if served < want {
 		t.Fatalf("%s: %d block steps served, want at least %d", what, served, want)
 	}
-	for li, n := range s.Account(nn.CPU).Forms {
+	for li, n := range s.Account(device.CPU).Forms {
 		if n != 1 {
 			t.Fatalf("%s: block %d composed for the CPU %d times", what, li, n)
 		}
@@ -415,7 +416,7 @@ func TestComposedCPURowsDoNotAllocate(t *testing.T) {
 			if w.engine != 0 || w.unattributed > 0 {
 				t.Errorf("a warm batched step allocates%s", w.where)
 			}
-			if served, declined := b.Account(nn.CPU).Steps.Of(nn.ComposedBlock); served == 0 {
+			if served, declined := b.Account(device.CPU).Steps.Of(gpu.ComposedBlock); served == 0 {
 				t.Fatalf("the batch served no composed block step (declined %v)", declined)
 			}
 		})

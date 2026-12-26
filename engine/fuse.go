@@ -1,7 +1,5 @@
 package engine
 
-import "github.com/jitllm/jitllm/nn"
-
 // A decode token runs each run of consecutive resident host blocks as ONE pool
 // region (sched.Pool.Fuse): the workers join once and every op of every block
 // in the run -- the norms, the projections, the rotary and cache write,
@@ -23,7 +21,7 @@ import "github.com/jitllm/jitllm/nn"
 // gates' per-op reference.
 func (s *Instance) SetBlockFusion(on bool) {
 	for _, d := range s.devices() {
-		if f, ok := d.(nn.Fuser); ok {
+		if f, ok := d.(Fuser); ok {
 			f.SetFusion(on)
 		}
 	}
@@ -33,7 +31,7 @@ func (s *Instance) SetBlockFusion(on bool) {
 func (s *Instance) FusedRuns() int64 {
 	var n int64
 	for _, d := range s.devices() {
-		if f, ok := d.(nn.Fuser); ok {
+		if f, ok := d.(Fuser); ok {
 			n += f.FusedRuns()
 		}
 	}

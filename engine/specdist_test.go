@@ -6,9 +6,10 @@ import (
 	"sort"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
+	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestSpecDistIsTheDrawsDistribution holds Instance.dist -- the distribution
@@ -42,10 +43,10 @@ func TestSpecDistIsTheDrawsDistribution(t *testing.T) {
 		{Temp: 1.3, MinP: 0.05},
 		{Temp: 0.5, TopK: 600, TopP: 0.9},
 	} {
-		served0, _ := st.Account(nn.CPU).Steps.Of(nn.ComposedSample)
+		served0, _ := st.Account(device.CPU).Steps.Of(gpu.ComposedSample)
 		var d specDist
 		st.dist(&smp, lg, &d)
-		if served, _ := st.Account(nn.CPU).Steps.Of(nn.ComposedSample); served != served0+1 {
+		if served, _ := st.Account(device.CPU).Steps.Of(gpu.ComposedSample); served != served0+1 {
 			t.Fatalf("%+v: the composed distribution was not served (%d to %d)", smp, served0, served)
 		}
 		want, margin := distRef(lg, &smp, false)

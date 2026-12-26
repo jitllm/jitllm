@@ -5,10 +5,10 @@ package gpu
 import (
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/format/quant"
 	"github.com/jitllm/jitllm/graph"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // mlaValueHead is the latent block's value head width (mlaPlan).
@@ -20,8 +20,8 @@ const mlaQLatent = 192
 // mlaPlan is a latent-attention block's geometry. The widths are all different
 // and none a multiple of another (key head 96 = 64 nope + 32 rotary, value head
 // 128, latent 160), so confusing one for another cannot go unnoticed.
-func mlaPlan() *nn.LayerPlan {
-	p := &nn.LayerPlan{
+func mlaPlan() *device.LayerPlan {
+	p := &device.LayerPlan{
 		NEmbd: 256, NHead: 4, NKVHead: 4, HeadDim: 96, NRot: 32, NFFN: 512,
 		KVLoraRank: 160, MaxSeq: 64, RMSEps: 1e-5, AttnScale: 0.1, RopeBase: 10000,
 	}
@@ -35,7 +35,7 @@ func mlaPlan() *nn.LayerPlan {
 // kv_a, each head's query absorbed through its sheet of kv_b's key half, the
 // history one row a position, each head's latent result through its sheet of
 // the value half, then the output projection and the FFN.
-func latentBlockGraph(p *nn.LayerPlan) *graph.Graph {
+func latentBlockGraph(p *device.LayerPlan) *graph.Graph {
 	b := graph.NewBlock(0)
 	nh, hd, lat, rot, hdv := p.NHead, p.HeadDim, p.KVLoraRank, p.NRot, mlaValueHead
 	nope, row := hd-rot, lat+rot
@@ -72,26 +72,26 @@ func latentBlockGraph(p *nn.LayerPlan) *graph.Graph {
 
 // mlaBlocks builds n distinct latent-attention blocks (resident() keys on the
 // weight bytes).
-func mlaBlocks(p *nn.LayerPlan, n int) []*nn.LayerWeights {
-	out := make([]*nn.LayerWeights, n)
+func mlaBlocks(p *device.LayerPlan, n int) []*device.LayerWeights {
+	out := make([]*device.LayerWeights, n)
 	nope := p.HeadDim - p.NRot
 	for i := range out {
-		q4 := func(rows, k int) nn.Weight {
+		q4 := func(rows, k int) jlm.Weight {
 			b := make([]byte, rows*(k/32)*18)
 			for j := range b {
 				b[j] = byte(i*31 + j)
 			}
-			return nn.Weight{T: quant.Q4_0, Data: b, Rows: rows, K: k}
+			return jlm.Weight{T: quant.Q4_0, Data: b, Rows: rows, K: k}
 		}
 		f := func(n int) []float32 { return make([]float32, n) }
-		out[i] = &nn.LayerWeights{
+		out[i] = &device.LayerWeights{
 			// The norms, the two latent ones among them, which each free walk
 			// must reach.
-			Vectors: []nn.RoleVector{{Role: jlm.RoleAttnNorm, V: f(p.NEmbd)}, {Role: jlm.RoleFFNNorm, V: f(p.NEmbd)},
+			Vectors: []jlm.RoleVector{{Role: jlm.RoleAttnNorm, V: f(p.NEmbd)}, {Role: jlm.RoleFFNNorm, V: f(p.NEmbd)},
 				{Role: jlm.RoleAttnQANorm, V: f(mlaQLatent)}, {Role: jlm.RoleAttnKVANorm, V: f(p.KVLoraRank)}},
 			// No q, k or v projection: the query is two-step and kv_a serves
 			// both key and value; the two absorb banks are one sheet per HEAD.
-			Mats: []nn.RoleWeight{
+			Mats: []jlm.RoleWeight{
 				{Role: jlm.RoleAttnOut, W: q4(p.NEmbd, p.NHead*mlaValueHead)},
 				{Role: jlm.RoleAttnQA, W: q4(mlaQLatent, p.NEmbd)}, {Role: jlm.RoleAttnQB, W: q4(p.NHead*p.HeadDim, mlaQLatent)},
 				{Role: jlm.RoleAttnKVA, W: q4(p.KVRow(), p.NEmbd)},
@@ -150,7 +150,7 @@ func TestLatentAttentionReturnsEveryDeviceBuffer(t *testing.T) {
 
 	x := make([]float32, p.NEmbd)
 	cs := make([]float32, p.NRot)
-	g.Layers(0, blocks, 0, 1, x, nn.RopeTables{cs}, nil)
+	g.Layers(0, blocks, 0, 1, x, graph.RopeTables{cs}, nil)
 
 	g.Close()
 
@@ -198,7 +198,7 @@ func TestLatentAttentionReturnsItsMemoryOnRelease(t *testing.T) {
 		}
 	}
 	x := make([]float32, p.NEmbd)
-	g.Layers(0, blocks, 0, 1, x, nn.RopeTables{make([]float32, p.NRot)}, nil)
+	g.Layers(0, blocks, 0, 1, x, graph.RopeTables{make([]float32, p.NRot)}, nil)
 
 	before := d.freed
 	usedBefore := g.devs[0].used

@@ -195,7 +195,7 @@ func WithIdleCodeFreed(on bool) Option { return func(o *openOpts) { o.kb.freeIdl
 
 // WithoutCodeWarm has the blocks of a placement compose one offer at a time, in
 // place of every block's forms composed side by side once the first is placed
-// (nn.CodeWarmer): the control arm of a measurement, and the violation the gate
+// (engine.CodeWarmer): the control arm of a measurement, and the violation the gate
 // on the warm placement fails on.
 func WithoutCodeWarm() Option { return func(o *openOpts) { o.kb.noWarm = true } }
 

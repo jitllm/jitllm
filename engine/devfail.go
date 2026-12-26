@@ -5,19 +5,20 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/jitllm/jitllm/engine/device"
+	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
-const nFailCauses = int(nn.FailFault) + 1
+const nFailCauses = int(device.FailFault) + 1
 
 // devCause is what kind of refusal the device's last call was. A device that
 // does not say is a decline.
-func (s *Instance) devCause() nn.FailCause {
-	if c, ok := s.ld.(nn.CauseReporter); ok {
+func (s *Instance) devCause() device.FailCause {
+	if c, ok := s.ld.(CauseReporter); ok {
 		return c.ErrCause()
 	}
-	return nn.FailDecline
+	return device.FailDecline
 }
 
 // refusal is the error a device call that refused ends with, nil for a
@@ -30,22 +31,22 @@ func (s *Instance) refusal(li int) error {
 
 // refusalOf is refusal for a device that said why and with what cause; a
 // block the front end does not state says what of it is not covered.
-func (s *Instance) refusalOf(li int, why string, cause nn.FailCause) error {
-	if cause == nn.FailDecline {
+func (s *Instance) refusalOf(li int, why string, cause device.FailCause) error {
+	if cause == device.FailDecline {
 		if u, err := s.m.UncoveredAt(li); u != model.Covered || err != nil {
 			why = fmt.Sprintf("%s (the front end: %v, %v)", why, u, err)
 		}
 	}
 	switch cause {
-	case nn.FailBuild:
+	case device.FailBuild:
 		s.buildRefused++
-		return &nn.BuildError{Layer: li, Err: errors.New(why)}
-	case nn.FailDecline, nn.FailRoom:
+		return &gpu.BuildError{Layer: li, Err: errors.New(why)}
+	case device.FailDecline, device.FailRoom:
 		s.declined++
-		if cause == nn.FailRoom {
+		if cause == device.FailRoom {
 			why += s.roomAdvice()
 		}
-		return errDeclined{li, why, cause == nn.FailRoom}
+		return errDeclined{li, why, cause == device.FailRoom}
 	}
 	return nil
 }
@@ -121,8 +122,8 @@ type Evacuations struct {
 // Evacuations reads the instance's counters of work moved off a device.
 func (s *Instance) Evacuations() Evacuations {
 	return Evacuations{
-		DemotedFault:   s.demotedBy[nn.FailFault],
-		DemotedDecline: s.demotedBy[nn.FailDecline] + s.demotedBy[nn.FailRoom],
+		DemotedFault:   s.demotedBy[device.FailFault],
+		DemotedDecline: s.demotedBy[device.FailDecline] + s.demotedBy[device.FailRoom],
 		Relocated:      s.devRelocated,
 		BuildRefused:   s.buildRefused,
 		Declined:       s.declined,

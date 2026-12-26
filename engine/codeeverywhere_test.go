@@ -5,10 +5,10 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/sched"
 )
 
@@ -19,7 +19,7 @@ import (
 //
 //   - With the lower half of the blocks on a card and the upper half on the
 //     CPU device, each device holds every block's code after the instance is
-//     made (nn.CodeKeeper), a card block moved to the CPU and back and a CPU
+//     made (CodeKeeper), a card block moved to the CPU and back and a CPU
 //     block moved to the card and back ask neither device for a form
 //     (Account's Asks), both still hold every block's code after them, and
 //     the blocks moved read the logits an instance placed that way from the
@@ -81,9 +81,9 @@ func TestEveryListedDeviceComposesEveryBlock(t *testing.T) {
 						for _, li := range on {
 							blocks[li] = Place{On: spec}
 						}
-						pl := Placement{Blocks: blocks, Rest: &Place{On: nn.CPU}, Strict: true}
+						pl := Placement{Blocks: blocks, Rest: &Place{On: device.CPU}, Strict: true}
 						if headCPU {
-							pl.Head = &Place{On: nn.CPU}
+							pl.Head = &Place{On: device.CPU}
 						}
 						st := testInstance(t, m, len(ids)+8, WithPlacement(pl))
 						if err := st.SetDevice(g); err != nil {
@@ -116,10 +116,10 @@ func TestEveryListedDeviceComposesEveryBlock(t *testing.T) {
 						for _, d := range []struct {
 							name string
 							dev  any
-						}{{nn.CPU, st.places[routeLanes]}, {spec, st.ld}} {
-							k, ok := d.dev.(nn.CodeKeeper)
+						}{{device.CPU, st.places[routeLanes]}, {spec, st.ld}} {
+							k, ok := d.dev.(CodeKeeper)
 							if !ok {
-								t.Fatalf("%s: %s keeps no block's code (nn.CodeKeeper)", phase, d.name)
+								t.Fatalf("%s: %s keeps no block's code (engine.CodeKeeper)", phase, d.name)
 							}
 							for li := range n {
 								if !k.Keeps(li, st.planFor(li)) {
@@ -140,7 +140,7 @@ func TestEveryListedDeviceComposesEveryBlock(t *testing.T) {
 							t.Fatalf("block %d is on %q after a move to %s (declined %v)", li, at, to, mv.Declined)
 						}
 					}
-					asks := func(st *Instance) [2]int64 { return [2]int64{st.Account(nn.CPU).Asks, st.Account(spec).Asks} }
+					asks := func(st *Instance) [2]int64 { return [2]int64{st.Account(device.CPU).Asks, st.Account(spec).Asks} }
 					noAsks := func(st *Instance, from [2]int64, what string) {
 						t.Helper()
 						if d := asks(st); d != from {
@@ -182,13 +182,13 @@ func TestEveryListedDeviceComposesEveryBlock(t *testing.T) {
 					}
 					held(st, "the instance made")
 					a0 := asks(st)
-					move(st, 0, nn.CPU)
+					move(st, 0, device.CPU)
 					move(st, 0, spec)
 					move(st, n-1, spec)
 					gotLast := prefill(st)
 					st.Reset()
-					move(st, n-1, nn.CPU)
-					move(st, 0, nn.CPU)
+					move(st, n-1, device.CPU)
+					move(st, 0, device.CPU)
 					noAsks(st, a0, "five moves between the CPU device and the card")
 					held(st, "after the moves")
 					same("block n-1 moved onto the card's code from its plan", wantLast, gotLast)
@@ -225,7 +225,7 @@ func TestEveryListedDeviceComposesEveryBlock(t *testing.T) {
 						q := *p.Spec
 						q.F32, q.KVRow, q.KVBF16 = !q.F32, 0, false
 						p.Spec = &q
-						if k := st.ld.(nn.CodeKeeper); k.Keeps(kb, &p) {
+						if k := st.ld.(CodeKeeper); k.Keeps(kb, &p) {
 							t.Errorf("%s keeps block %d's code at a history type nothing formed it at", spec, kb)
 						}
 					}
@@ -236,7 +236,7 @@ func TestEveryListedDeviceComposesEveryBlock(t *testing.T) {
 					gotMoved := prefill(st)
 					st.Reset()
 					for _, li := range on {
-						move(st, li, nn.CPU)
+						move(st, li, device.CPU)
 					}
 					if st.GPULayers() != 0 {
 						t.Fatalf("%d blocks on the card after every block moved off it", st.GPULayers())

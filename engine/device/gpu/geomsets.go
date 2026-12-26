@@ -1,13 +1,12 @@
 package gpu
 
 import (
+	"github.com/jitllm/jitllm/engine/device"
 	"slices"
-
-	"github.com/jitllm/jitllm/nn"
 )
 
 // Scratch sets by geometry. A model whose blocks attend at more than one
-// geometry (nn.LayerPlan.MixedGeom) -- a head width, kv head count or rotary
+// geometry (device.LayerPlan.MixedGeom) -- a head width, kv head count or rotary
 // width of a block's own -- needs one scratch SET per geometry, since every
 // attention kernel a scratch builds bakes one: the decode scratch, the batched
 // ones by width and the widths reserved for them. A block runs in its own
@@ -17,7 +16,7 @@ import (
 // crosses the host between them; the KV pages are per layer already
 // (kvGeomOf reads the block's plan).
 //
-// A feed-forward width of a block's own (nn.LayerPlan.FFNWide) is a second
+// A feed-forward width of a block's own (device.LayerPlan.FFNWide) is a second
 // axis, since the FFN kernels bake their width too, so a set is keyed by both
 // (geoKey); a non-causal call, which stated segment it is of, a decision head
 // and a cache row carrying an index key are the others. A non-causal set is
@@ -31,11 +30,11 @@ import (
 // it before it returns.
 
 // geoKey names a scratch set: the zero key is the home set. nkv, hd, nrot and
-// rotary are a block's own attention geometry and rotary table (nn.LayerPlan.OwnGeom),
+// rotary are a block's own attention geometry and rotary table (device.LayerPlan.OwnGeom),
 // zero for a block at the model's; nffn is a feed-forward width of its own.
 // A non-causal block's key carries its geometry always: nh and embd its query
 // heads and residual width, nrot its rotary table's width. segment is the
-// stated segment whose call the block runs in (nn.LayerPlan.Run), 0 for
+// stated segment whose call the block runs in (device.LayerPlan.Run), 0 for
 // a block of the model's own block space: two calls size their sets
 // independently, so each holds one whatever geometry the other attends at.
 type geoKey struct {
@@ -62,11 +61,11 @@ const (
 	// the paged pool's geometry bake, where a dense block's row does not.
 	geoIndexKey
 	// geoNCHead is, beside geoNonCausal, a decision head's own non-causal
-	// set (nn.LayerPlan.HeadSet): it resizes with the trunk it reads out
+	// set (device.LayerPlan.HeadSet): it resizes with the trunk it reads out
 	// (noncausalrows.go), which is the non-causal set of the same call.
 	geoNCHead
 	// geoNCTrunk is, beside geoNonCausal, the trunk a decision head reads out
-	// (nn.LayerPlan.HeadSet after nn.LayerPlan.Trunk): one call runs the two,
+	// (device.LayerPlan.HeadSet after device.LayerPlan.Trunk): one call runs the two,
 	// so a resize of this set moves the head's with it. Every other
 	// non-causal set -- a plain encoder's, a segment's -- resizes alone.
 	geoNCTrunk
@@ -77,9 +76,9 @@ const (
 // text model's, a call over them is one whole run, and the two never share a
 // submission -- so where the hybrid rule takes a union of two block kinds over
 // one residual, such a call takes a set of its own. A stated segment's blocks
-// take one per segment (nn.LayerPlan.Run), since two calls size
+// take one per segment (device.LayerPlan.Run), since two calls size
 // independently.
-func geoOf(p *nn.LayerPlan) geoKey {
+func geoOf(p *device.LayerPlan) geoKey {
 	if p.HomeGeom() {
 		return geoKey{}
 	}
@@ -210,7 +209,7 @@ func (g *devTier) enterGeomOf(li int) geoKey {
 // the first slot (the caller hands it that table as cs), so none carries a
 // second table. The per-block fields
 // (v from k, the output scalar) are the block's, not the scratch's.
-func scratchPlanOf(p *nn.LayerPlan) *nn.LayerPlan {
+func scratchPlanOf(p *device.LayerPlan) *device.LayerPlan {
 	if !p.MixedGeom {
 		return p
 	}
@@ -240,7 +239,7 @@ func (g *devTier) dropOtherGeom() {
 }
 
 // SetLayerInputs takes the rows' per-layer embedding inputs for the next
-// call (nn.LayerInputDevice).
+// call (engine.LayerInputDevice).
 func (g *devTier) SetLayerInputs(in []float32) {
 	g.mu.Lock()
 	g.pleHost = in
@@ -253,20 +252,20 @@ func (g *devTier) SetLayerInputs(in []float32) {
 func (s *gpuSession) SetLayerInputs(in []float32) { s.ple = in }
 
 // SetCut keeps the cut rows this session's next call's first half writes
-// (nn.CutDevice), handed to every device it holds as its inputs are.
+// (engine.CutDevice), handed to every device it holds as its inputs are.
 func (s *gpuSession) SetCut(cut []float32) { s.cut = cut }
 
 // SetForm keeps the rows of the call whose codes this session's next
-// prompt calls run (nn.FormDevice), handed to every device it holds as its
+// prompt calls run (engine.FormDevice), handed to every device it holds as its
 // inputs are.
 func (s *gpuSession) SetForm(rows int) { s.form = rows }
 
 // SetSplit keeps what this session's one-row calls fill as they split a
-// streamed mixture block's step by where its pages are (nn.SplitDevice),
+// streamed mixture block's step by where its pages are (device.Split),
 // handed to every device it holds as its inputs are.
-func (s *gpuSession) SetSplit(out *nn.SplitOut) { s.split = out }
+func (s *gpuSession) SetSplit(out *device.SplitOut) { s.split = out }
 
-// SetCut is the cut rows the next call's first half writes (nn.CutDevice).
+// SetCut is the cut rows the next call's first half writes (engine.CutDevice).
 func (g *devTier) SetCut(cut []float32) {
 	g.mu.Lock()
 	g.cutHost = cut
@@ -274,7 +273,7 @@ func (g *devTier) SetCut(cut []float32) {
 }
 
 // SetRequest keeps the request words this session's next calls' blocks
-// read (nn.RequestDevice), handed to every device it holds as its inputs
+// read (engine.RequestDevice), handed to every device it holds as its inputs
 // are.
 func (s *gpuSession) SetRequest(req []uint32) { s.req = req }
 

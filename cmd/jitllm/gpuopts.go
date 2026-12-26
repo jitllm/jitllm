@@ -9,10 +9,10 @@ import (
 	"time"
 
 	"github.com/jitllm/jitllm/engine"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/sched"
 )
 
@@ -230,7 +230,7 @@ func pagerChunk() uint64 {
 // number wins where there is one, because it excludes the parts of the
 // suspension that are not I/O; otherwise jlm.File.ReadWait (the wall decode
 // spent blocked in EnsureRanges) covers host runs.
-func phRead(ph *engine.PhaseMeter, dev nn.LayerDevice, m *model.Model, fr *jlm.Frames) {
+func phRead(ph *engine.PhaseMeter, dev device.Layer, m *model.Model, fr *jlm.Frames) {
 	if ph == nil {
 		return
 	}

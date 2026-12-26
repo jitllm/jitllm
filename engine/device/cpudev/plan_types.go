@@ -3,49 +3,37 @@ package cpudev
 import (
 	"unsafe"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
-	"github.com/jitllm/jitllm/nn"
-)
-
-// The placement's vocabulary is nn's; these name it where cpudev did.
-type (
-	Tensors     = nn.Tensors
-	Source      = nn.Source
-	ExpertPager = nn.ExpertPager
-	Lease       = nn.Lease
-	PartPlan    = nn.PartPlan
-	PartsPlan   = nn.PartsPlan
-	TablePlan   = nn.TablePlan
-	KVConvPlan  = nn.KVConvPlan
-	PartPlans   = nn.PartPlans
+	"github.com/jitllm/jitllm/graph"
 )
 
 // Weights is where a part's form reads its weights, resolved for the block
 // the part reads them in, or why the device cannot read one.
 type Weights interface {
-	Bind(f *Form) ([]unsafe.Pointer, nn.Decline)
+	Bind(f *Form) ([]unsafe.Pointer, device.Decline)
 }
 
 // boundWeights is a part's weights as the execution's bindings read them.
 type boundWeights struct {
 	b *Bindings
-	w nn.PartWeights
+	w PartWeights
 }
 
-func (w boundWeights) Bind(f *Form) ([]unsafe.Pointer, nn.Decline) {
+func (w boundWeights) Bind(f *Form) ([]unsafe.Pointer, device.Decline) {
 	return w.b.Bind(f, w.w.Block, w.w.Of)
 }
 
-// PlaceLanes is Place (nn.LanePlacer).
-func (e *Exec) PlaceLanes(n int, l nn.Lease, planes [nn.MaxRopeTables][]float32, nExpert int, prof bool) {
+// PlaceLanes is Place (engine.LanePlacer).
+func (e *Exec) PlaceLanes(n int, l Lease, planes [graph.MaxRopeTables][]float32, nExpert int, prof bool) {
 	e.Place(n, l, planes, nExpert, prof)
 }
 
-// PlaceParts composes every part of p (nn.PartsPlacer): a part the plan
+// PlaceParts composes every part of p (engine.PartsPlacer): a part the plan
 // states none of is nil.
-func (e *Exec) PlaceParts(p *nn.PartsPlan) nn.PlacedParts {
+func (e *Exec) PlaceParts(p *PartsPlan) PlacedParts {
 	defer e.comp.Place()()
-	var out nn.PlacedParts
+	var out PlacedParts
 	pp := e.placeParts(p)
 	if pp.Head != nil {
 		out.Head = pp.Head
@@ -70,8 +58,8 @@ func (e *Exec) PlaceParts(p *nn.PartsPlan) nn.PlacedParts {
 	return out
 }
 
-// PlaceStated composes a tower's parts on the execution (nn.PartPlacer).
-func (e *Exec) PlaceStated(p nn.PartPlans, dense nn.Tensors, taps []nn.Tensors) (nn.StatedParts, error) {
+// PlaceStated composes a tower's parts on the execution (engine.PartPlacer).
+func (e *Exec) PlaceStated(p PartPlans, dense Tensors, taps []Tensors) (StatedParts, error) {
 	defer e.comp.Place()()
 	t, err := NewTower(e, p, dense, taps)
 	if err != nil {
@@ -81,8 +69,8 @@ func (e *Exec) PlaceStated(p nn.PartPlans, dense nn.Tensors, taps []nn.Tensors) 
 }
 
 // RowsServed says whether block li's rows run as one call, and why not
-// (nn.BlockRows).
-func (e *Exec) RowsServed(li int) nn.Decline {
+// (engine.BlockRows).
+func (e *Exec) RowsServed(li int) device.Decline {
 	cb, why := e.Block(li)
 	switch {
 	case cb == nil:
@@ -90,8 +78,8 @@ func (e *Exec) RowsServed(li int) nn.Decline {
 	case cb.Rows == nil:
 		return max(cb.Why, cb.RowsWhy)
 	}
-	return nn.DeclineServes
+	return device.DeclineServes
 }
 
-// BankViews is the bindings' (nn.BankViewer).
+// BankViews is the bindings' (engine.BankViewer).
 func (e *Exec) BankViews(li, n int, ent [3]*jlm.Entry) bool { return e.b.BankViews(li, n, ent) }

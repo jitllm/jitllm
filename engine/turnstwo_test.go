@@ -5,11 +5,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // turnPairModels are the two models the two-card gate shares a pair of cards
@@ -44,7 +44,7 @@ func blocksPerCard(in *Instance, best map[string]int) {
 	onCards := func(m map[string]int) int {
 		n := 0
 		for at, c := range m {
-			if at != nn.CPU {
+			if at != device.CPU {
 				n += c
 			}
 		}
@@ -155,7 +155,7 @@ func TestTwoModelsTakeTurnsOnTwoCards(t *testing.T) {
 			blocksPerCard(insts[0], held)
 		})
 		alone[i] = out[0]
-		onHost[i] = held[nn.CPU]
+		onHost[i] = held[device.CPU]
 		g.Close()
 		if held[devs[0]] == 0 || held[devs[1]] == 0 {
 			t.Fatalf("PRECONDITION: %s alone under %d bytes a card ran %v, not on both cards: "+
@@ -227,7 +227,7 @@ func TestTwoModelsTakeTurnsOnTwoCards(t *testing.T) {
 				// the model alone on the pair runs on the host too (onHost,
 				// measured in this pass); it is nothing like the third of the
 				// model the turns' single card leaves there.
-				if n := held[i][nn.CPU]; n > onHost[i]+2 {
+				if n := held[i][device.CPU]; n > onHost[i]+2 {
 					t.Errorf("%s ran %v at its best turn, %d of its %d blocks on the host, against "+
 						"the %d it runs there alone on the pair",
 						turnPairModels()[i], held[i], n, len(ms[i].Layers), onHost[i])

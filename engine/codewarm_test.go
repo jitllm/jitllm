@@ -11,7 +11,7 @@ import (
 
 // TestWarmedCodeComposesWhatThePlacementWould places one model on a card with
 // every block's forms composed side by side once the first block is placed
-// (nn.CodeWarmer) and once with each block composing at its own offer
+// (CodeWarmer) and once with each block composing at its own offer
 // (gpu.WithoutCodeWarm). The two make the same forms and compile the same
 // kernels, so what the warm placement composes ahead is what the offers ask
 // for and nothing they do not; it moves forms out of the walks, and the

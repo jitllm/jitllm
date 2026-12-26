@@ -2,12 +2,10 @@ package engine
 
 import (
 	"slices"
-
-	"github.com/jitllm/jitllm/nn"
 )
 
 // flatSlots is each row's place in the device's flat history, sequence q's
-// position p at q*maxSeq+p (nn.RowsDevice).
+// position p at q*maxSeq+p (RowsDevice).
 func (s *Instance) flatSlots(seq, pos []int) []int {
 	s.rrFlat = slices.Grow(s.rrFlat[:0], len(seq))[:len(seq)]
 	slot := s.rrFlat
@@ -20,7 +18,7 @@ func (s *Instance) flatSlots(seq, pos []int) []int {
 // onRowsDevice is the device a batch step can run on: every block and the head
 // on one device that runs ragged rows. A final softcap rides the head there
 // as it does in decode (the tier caps each row's logits before its argmax).
-func (s *Instance) onRowsDevice() (nn.RowsDevice, bool) {
+func (s *Instance) onRowsDevice() (RowsDevice, bool) {
 	return s.ldRows, s.rowsRefusal() == nil
 }
 

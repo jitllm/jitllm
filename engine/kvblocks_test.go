@@ -8,12 +8,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device/cpudev"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/oracle"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // blockKVTypes is every KV type held in GGUF quant blocks, and bfloat16.
@@ -86,7 +86,7 @@ func TestCPUAttendsABlockHistory(t *testing.T) {
 						}
 						l := hs.kvlAt(li)
 						_, _, r.k, r.v = kvMigBufs(l, h)
-						if l.fmt == nn.KVF32 {
+						if l.fmt == cpudev.KVF32 {
 							r.k, r.v = make([]float32, h*l.kvDim()), make([]float32, h*l.kvDim())
 						}
 						if !hs.kv.MigrateKV(li, r.k, r.v, h, false, hs.kvConv) {
@@ -609,7 +609,7 @@ func historyReference(t *testing.T, m *model.Model, kt model.KVType) {
 // appends to none. A row is narrowed a head of hd at a time, as the CPU
 // device's pages hold it, each head's last block zero past it: whole where a
 // head is whole blocks of 32, which narrows alike.
-func typedAppends(g *graph.Graph, f nn.KVFmt, hd int) *graph.Graph {
+func typedAppends(g *graph.Graph, f cpudev.KVFmt, hd int) *graph.Graph {
 	narrow, widen, at := kvConvOps(f)
 	b := &graph.Builder{G: &graph.Graph{Version: g.Version, Block: g.Block, Values: slices.Clone(g.Values), In: g.In, Out: g.Out, Routed: g.Routed}}
 	one := func(v graph.ValueID, name string) graph.ValueID {
@@ -675,7 +675,7 @@ func typedHistoryTypes() []model.KVType {
 //
 // The card's history pool (Stats.KVPoolBytes: every layer's pages, table
 // arena and read reserve) under the type is the f32 arm's times the type's
-// row bytes over a float row's (nn.KVRowBytes, q8_0 a quarter and its
+// row bytes over a float row's (cpudev.KVRowBytes, q8_0 a quarter and its
 // scales), within 0.05 for the arena: a card holding the type as floats
 // reads 1. The typed instance's log-probabilities are apart from its
 // reference's on the same card by at most 0.15 of the type's loss there,
@@ -791,7 +791,7 @@ func TestACardHoldsATypedHistorysBytes(t *testing.T) {
 					other := model.KVF32
 					ref := run(t, dev, kt, true, nil)
 					typed := run(t, dev, kt, false, &other)
-					want := float64(nn.KVRowBytes(kvFmtOf(kt), hd)) / float64(4*hd)
+					want := float64(cpudev.KVRowBytes(kvFmtOf(kt), hd)) / float64(4*hd)
 					got := float64(typed.bytes) / float64(base.bytes)
 					t.Logf("%v on %s: the history pool %d bytes against the f32 history's %d, %.4f of it (the type's rows %.4f)", kt, dev, typed.bytes, base.bytes, got, want)
 					if !(math.Abs(got-want) <= arena) {
@@ -1015,7 +1015,7 @@ func typedRow(t *testing.T, kt model.KVType, row []float32, hd int) []float32 {
 				t.Fatal(err)
 			}
 			for i := range deq {
-				deq[i] = pairs[2*(i/nn.KVQ8Block)] * float32(codes[i])
+				deq[i] = pairs[2*(i/cpudev.KVQ8Block)] * float32(codes[i])
 			}
 		default:
 			bf := kvFmtOf(kt).Block()
@@ -1088,7 +1088,7 @@ func histories(t *testing.T, s *Instance) ([][]float32, int) {
 		}
 		l := s.kvlAt(li)
 		_, _, fk, fv := kvMigBufs(l, pos)
-		if l.fmt == nn.KVF32 {
+		if l.fmt == cpudev.KVF32 {
 			fk, fv = make([]float32, pos*l.kvDim()), make([]float32, pos*l.kvDim())
 		}
 		if !s.kv.MigrateKV(li, fk, fv, pos, false, s.kvConv) {

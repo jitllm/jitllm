@@ -8,23 +8,23 @@ import (
 
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/composer"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/graph"
-	"github.com/jitllm/jitllm/nn"
 )
 
-// The device sampler (nn.Head.SampleK): after the head, the composed walk
+// The device sampler (device.Head.SampleK): after the head, the composed walk
 // (graph.SampleWalk) draws a top-k draw's token in the token's submission
 // -- the penalty, the k best, the cuts and the walk at the caller's uniform
 // -- and the token is read back in place of the vocabulary's logits.
 
 // sampleMaxK is the largest k the device serves. It sizes nothing a
 // recording names; a larger k reads the row back and the CPU draws.
-const sampleMaxK = nn.SampleMaxK
+const sampleMaxK = graph.SampleMaxK
 
 // prepSample readies this lane's buffers for head's sampler, false where its
 // k is past the bound or its window is not a row over the vocabulary: the
 // call reads the logits back. Callers hold g.mu, outside any Session.
-func (g *devTier) prepSample(head *nn.Head) bool {
+func (g *devTier) prepSample(head *device.Head) bool {
 	n, k := head.W.Rows, head.SampleK
 	if k < 1 || k >= n || k > sampleMaxK || !head.SamplePenalty.Off() && len(head.SampleWindow) != n {
 		return false
@@ -41,7 +41,7 @@ func (g *devTier) sampleBufs(n int) bool {
 	if l.sampleWindow != nil {
 		return l.sampleN == n
 	}
-	sizes := [...]int{4 * n, 4 * len(nn.Penalties{}), 4 * len(nn.Head{}.WalkArgs)}
+	sizes := [...]int{4 * n, 4 * len(graph.Penalties{}), 4 * len(device.Head{}.WalkArgs)}
 	var bufs [len(sizes)]backend.Buf
 	for i, sz := range sizes {
 		b, err := g.alloc(sz)
@@ -78,7 +78,7 @@ func (l *lane) freeSample() {
 	}
 }
 
-// The rows' draws (nn.Head.RowDraws): a ragged step's per-row head ends in
+// The rows' draws (device.Head.RowDraws): a ragged step's per-row head ends in
 // the composed walk at the step's rows (ragDraws) in place of its greedy
 // tokens, each row reading its own penalties, window and walk words, and
 // the tokens are read back as the greedy ones are, with the logits of the
@@ -86,11 +86,11 @@ func (l *lane) freeSample() {
 
 // prepRowDraws readies scratch bs's rows' sampler buffers for the n wanted
 // rows of a ragged step, false where a row's draw is not one the walk or
-// the whole row's walk serves (nn.Head.Draws), a walk the rows ask is not
+// the whole row's walk serves (device.Head.Draws), a walk the rows ask is not
 // the head's or not formed at the step's rows, or the buffers do not fit:
 // the step's rows then read their logits back. It returns the walks the
 // step runs, 0 for none. Callers hold g.mu, outside any Session.
-func (g *devTier) prepRowDraws(head *nn.Head, bs, hb *blockScratch, n int) uint8 {
+func (g *devTier) prepRowDraws(head *device.Head, bs, hb *blockScratch, n int) uint8 {
 	v := head.W.Rows
 	if len(head.RowDraws) < n || v != bs.ragVocab {
 		return 0
@@ -101,9 +101,9 @@ func (g *devTier) prepRowDraws(head *nn.Head, bs, hb *blockScratch, n int) uint8
 			return 0
 		}
 		switch d.Form {
-		case nn.DrawWalk:
+		case graph.DrawWalk:
 			forms |= drawWalks
-		case nn.DrawRow, nn.DrawCut:
+		case graph.DrawRow, graph.DrawCut:
 			forms |= drawWholes
 		default:
 			return 0
@@ -113,11 +113,11 @@ func (g *devTier) prepRowDraws(head *nn.Head, bs, hb *blockScratch, n int) uint8
 		if gr == nil || gr != held {
 			return false
 		}
-		sv, ok := g.served[servedKey{kind: nn.PartSample, graph: gr, rows: bs.ragRows}]
+		sv, ok := g.served[servedKey{kind: device.PartSample, graph: gr, rows: bs.ragRows}]
 		return ok && sv != nil && !sv.bare
 	}
 	if forms&drawWalks != 0 && !formed(head.SampleWalk, hb.sampleWalk) ||
-		forms&drawWholes != 0 && !formed(head.Draws[nn.DrawRow], hb.wholeWalk) || !g.rowDrawBufs(bs) {
+		forms&drawWholes != 0 && !formed(head.Draws[graph.DrawRow], hb.wholeWalk) || !g.rowDrawBufs(bs) {
 		return 0
 	}
 	return forms
@@ -137,7 +137,7 @@ func (g *devTier) rowDrawBufs(bs *blockScratch) bool {
 		return true
 	}
 	rows, n := bs.ragRows, bs.ragVocab
-	sizes := [...]int{4 * rows * n, 4 * rows * len(nn.Penalties{}), 4 * rows * len(nn.RowDraw{}.Walk), 4 * rows, 4}
+	sizes := [...]int{4 * rows * n, 4 * rows * len(graph.Penalties{}), 4 * rows * len(device.RowDraw{}.Walk), 4 * rows, 4}
 	need := uint64(0)
 	for _, sz := range sizes {
 		need += g.footprint(sz)
@@ -172,7 +172,7 @@ func (g *devTier) rowDrawBufs(bs *blockScratch) bool {
 		bufs[i] = b
 	}
 	bs.rowWindow, bs.rowPenalty, bs.rowWalk, bs.rowNone, bs.rowCalls = bufs[0], bufs[1], bufs[2], bufs[3], bufs[4]
-	bs.rowWinLog, bs.rowWinSeq = make([]*nn.WindowLog, rows), make([]uint64, rows)
+	bs.rowWinLog, bs.rowWinSeq = make([]*device.WindowLog, rows), make([]uint64, rows)
 	return true
 }
 
@@ -180,9 +180,9 @@ func (g *devTier) rowDrawBufs(bs *blockScratch) bool {
 // window of each row whose penalties apply: the counts its log names since
 // the card's row was written, where that row holds the same log's window,
 // else the whole row.
-func (g *devTier) stageRowDraws(bs *blockScratch, head *nn.Head, n int, w func(backend.Buf, []byte), wAt func(backend.Buf, int, []byte)) {
+func (g *devTier) stageRowDraws(bs *blockScratch, head *device.Head, n int, w func(backend.Buf, []byte), wAt func(backend.Buf, int, []byte)) {
 	l := g.lane
-	v, np, nw := bs.ragVocab, len(nn.Penalties{}), len(nn.RowDraw{}.Walk)
+	v, np, nw := bs.ragVocab, len(graph.Penalties{}), len(device.RowDraw{}.Walk)
 	b := slices.Grow(l.rowHost[:0], 4*n*(np+nw)+4)
 	for _, d := range head.RowDraws[:n] {
 		for _, p := range d.Penalty {
@@ -195,10 +195,10 @@ func (g *devTier) stageRowDraws(bs *blockScratch, head *nn.Head, n int, w func(b
 		}
 	}
 	// The whole row's walk runs through the last of its rows, which lead
-	// the walks (nn.RowDraw).
+	// the walks (device.RowDraw).
 	whole := 0
 	for r, d := range head.RowDraws[:n] {
-		if d.Form != nn.DrawWalk {
+		if d.Form != graph.DrawWalk {
 			whole = r + 1
 		}
 	}

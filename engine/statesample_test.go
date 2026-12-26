@@ -6,8 +6,10 @@ import (
 	"os"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
+	"github.com/jitllm/jitllm/engine/device/gpu"
+	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 
 	"github.com/jitllm/jitllm/internal/oracle"
 	"github.com/jitllm/jitllm/internal/testmodels"
@@ -135,7 +137,7 @@ func TestStateSampleIsComposed(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			served0, declined0 := st.Account(nn.CPU).Steps.Of(nn.ComposedSample)
+			served0, declined0 := st.Account(device.CPU).Steps.Of(gpu.ComposedSample)
 			const draws = 48
 			near := 0
 			for i := range draws {
@@ -164,7 +166,7 @@ func TestStateSampleIsComposed(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			served, declined := st.Account(nn.CPU).Steps.Of(nn.ComposedSample)
+			served, declined := st.Account(device.CPU).Steps.Of(gpu.ComposedSample)
 			for i := range declined {
 				if declined[i] != declined0[i] {
 					t.Fatalf("the composed draws declined %v (before %v)", declined, declined0)
@@ -208,8 +210,8 @@ func sampleRef(m *model.Model, logits []float32, hist []int, s Sampler, u, xtc f
 	}
 	if s.Infill {
 		k := s.TopK
-		if k <= 0 || k > nn.InfillMaxK {
-			k = nn.InfillMaxK
+		if k <= 0 || k > graph.InfillMaxK {
+			k = graph.InfillMaxK
 		}
 		v := append([]float32(nil), logits...)
 		oracle.PenalizeOnce(v, hist, pen)
@@ -218,7 +220,7 @@ func sampleRef(m *model.Model, logits []float32, hist []int, s Sampler, u, xtc f
 			return p
 		}
 		eog := func(id int) bool { return m.Vocab.IsEOG(int32(id)) }
-		tok, _, mg := oracle.SampleInfillMinKeep(v, nn.InfillMaxK, k, float64(invT), float64(topp), float64(minp), float64(s.typical()), xtc, 0, dyn, u,
+		tok, _, mg := oracle.SampleInfillMinKeep(v, graph.InfillMaxK, k, float64(invT), float64(topp), float64(minp), float64(s.typical()), xtc, 0, dyn, u,
 			piece, eog, int(m.Vocab.Infill().EOT), s.MinKeep)
 		return int32(tok), min(mg, sig)
 	}

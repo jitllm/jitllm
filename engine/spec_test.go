@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/model"
 
 	"github.com/jitllm/jitllm/internal/testmodels"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // The speculation gates. Greedy decoding through a Speculator must be greedy
@@ -90,7 +90,7 @@ func specPrompts() []string {
 }
 
 // plainGreedy is n tokens of greedy decode after prompt.
-func plainGreedy(t *testing.T, m *model.Model, prompt []int32, n int, dev nn.LayerDevice, io ...Option) []int32 {
+func plainGreedy(t *testing.T, m *model.Model, prompt []int32, n int, dev device.Layer, io ...Option) []int32 {
 	t.Helper()
 	st := testInstance(t, m, len(prompt)+n+8, io...)
 	defer st.Close()
@@ -115,7 +115,7 @@ func plainGreedy(t *testing.T, m *model.Model, prompt []int32, n int, dev nn.Lay
 }
 
 // specGreedy is n tokens through a Speculator.
-func specGreedy(t *testing.T, m *model.Model, io []Option, prompt []int32, n int, dev nn.LayerDevice, fault specFault,
+func specGreedy(t *testing.T, m *model.Model, io []Option, prompt []int32, n int, dev device.Layer, fault specFault,
 	oracle []int32, opts ...SpecOption) ([]int32, SpecStats) {
 	t.Helper()
 	// A break that keeps rejected rows moves the trunk on by every drafted

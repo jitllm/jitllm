@@ -5,33 +5,34 @@ package gpu
 import (
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/format/quant"
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/graph"
 )
 
 // visionBlocks builds n distinct ViT blocks (resident() keys on the weight
 // bytes, so shared weights would balance the ledger for the wrong reason).
-func visionBlocks(p *nn.LayerPlan, n int) []*nn.LayerWeights {
-	out := make([]*nn.LayerWeights, n)
+func visionBlocks(p *device.LayerPlan, n int) []*device.LayerWeights {
+	out := make([]*device.LayerWeights, n)
 	for i := range out {
-		q4 := func(rows, k int) nn.Weight {
+		q4 := func(rows, k int) jlm.Weight {
 			b := make([]byte, rows*(k/32)*18)
 			for j := range b {
 				b[j] = byte(i*31 + j)
 			}
-			return nn.Weight{T: quant.Q4_0, Data: b, Rows: rows, K: k}
+			return jlm.Weight{T: quant.Q4_0, Data: b, Rows: rows, K: k}
 		}
 		f := func(n int) []float32 { return make([]float32, n) }
 		qd := p.NHead * p.HeadDim
-		out[i] = &nn.LayerWeights{
+		out[i] = &device.LayerWeights{
 			// No gate: a ViT's MLP is ungated.
-			Mats: []nn.RoleWeight{
+			Mats: []jlm.RoleWeight{
 				{Role: jlm.RoleAttnQ, W: q4(qd, p.NEmbd)}, {Role: jlm.RoleAttnK, W: q4(qd, p.NEmbd)}, {Role: jlm.RoleAttnV, W: q4(qd, p.NEmbd)},
 				{Role: jlm.RoleAttnOut, W: q4(p.NEmbd, qd)},
 				{Role: jlm.RoleFFNUp, W: q4(p.NFFN, p.NEmbd)}, {Role: jlm.RoleFFNDown, W: q4(p.NEmbd, p.NFFN)},
 			},
-			Vectors: []nn.RoleVector{
+			Vectors: []jlm.RoleVector{
 				{Role: jlm.RoleAttnNorm, V: f(p.NEmbd)}, {Role: jlm.RoleAttnNormBias, V: f(p.NEmbd)},
 				{Role: jlm.RoleFFNNorm, V: f(p.NEmbd)}, {Role: jlm.RoleFFNNormBias, V: f(p.NEmbd)},
 				{Role: jlm.RoleAttnQBias, V: f(qd)}, {Role: jlm.RoleAttnKBias, V: f(qd)},
@@ -72,7 +73,7 @@ func TestVisionTowerReturnsEveryDeviceBuffer(t *testing.T) {
 	// in one submission over every patch.
 	x := make([]float32, p.MaxSeq*p.NEmbd)
 	cs := make([]float32, p.NEmbd)
-	g.Layers(0, blocks, 0, p.MaxSeq, x, nn.RopeTables{cs}, nil)
+	g.Layers(0, blocks, 0, p.MaxSeq, x, graph.RopeTables{cs}, nil)
 
 	g.Close()
 

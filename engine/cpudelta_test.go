@@ -6,8 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
+	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
@@ -154,10 +155,10 @@ func linearRun(t *testing.T, m *model.Model, prompt, toks []int32, f cpuFault, i
 		}
 		out = append(out, append([]float32(nil), lg...))
 	}
-	served, declined := s.Account(nn.CPU).Steps.Of(nn.ComposedBlock)
+	served, declined := s.Account(device.CPU).Steps.Of(gpu.ComposedBlock)
 	for i, n := range declined {
 		if n > 0 {
-			t.Fatalf("%d block steps declined: %s (%v)", n, nn.DeclineName(i), s.Account(nn.CPU).FormErr)
+			t.Fatalf("%d block steps declined: %s (%v)", n, device.Decline(i).String(), s.Account(device.CPU).FormErr)
 		}
 	}
 	// A prompt's chunk is one block step of each block.

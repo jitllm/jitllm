@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/model"
 
 	"github.com/jitllm/jitllm/internal/testmodels"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestBatchedPrefillInAStateSizedToThePrompt prefills on the device with a
@@ -104,7 +104,7 @@ func prefillAgainstHostOf(t *testing.T, name string, lengths []int, f16, split b
 		}
 		splits, wholes = g.Stats().SplitAttends-splits, g.Stats().WholeAttends-wholes
 		t.Logf("n=%d: logit NMSE %.3e, argmax %d (host %d), %d attention launches on the matrix unit, %d of a split and its merge, %d whole",
-			n, num/den, argmaxID(got), argmaxID(want), g.Stats().AttendPart(nn.EveryPart), splits, wholes)
+			n, num/den, argmaxID(got), argmaxID(want), g.Stats().AttendPart(gpu.EveryPart), splits, wholes)
 		switch {
 		case split && splits == 0:
 			t.Errorf("n=%d: no attention took its split: the gate compared the whole form alone", n)

@@ -1,9 +1,8 @@
 package cpudev
 
 import (
+	"github.com/jitllm/jitllm/engine/device"
 	"testing"
-
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestAPinnedChunkIsTheWidthTheFormsAreComposedFor holds the two halves of
@@ -13,7 +12,7 @@ import (
 // above it or below.
 //
 // Both halves are needed and neither is enough. ChunkRows was
-// min(pin, nn.MaxHostPrefillChunk), so a pin could only ever narrow and no
+// min(pin, MaxHostPrefillChunk), so a pin could only ever narrow and no
 // width above 512 had been measured at all. Had only that clamp gone,
 // Blocks.calls runs a step in calls of the form's rows, so a 1024-row chunk
 // against a form composed for 512 is two 512-row calls and the pin buys
@@ -25,11 +24,11 @@ import (
 // are rows by heads by the context's keys (ownOffHeap), so the width
 // multiplies a buffer that already grows with the context.
 func TestAPinnedChunkIsTheWidthTheFormsAreComposedFor(t *testing.T) {
-	if BlockRows != nn.MaxHostPrefillChunk {
-		t.Fatalf("the CPU device's default chunk is %d and nn.MaxHostPrefillChunk is %d: this gate "+
-			"compares a pin against the default and would be comparing two defaults", BlockRows, nn.MaxHostPrefillChunk)
+	if BlockRows != MaxHostPrefillChunk {
+		t.Fatalf("the CPU device's default chunk is %d and cpudev.MaxHostPrefillChunk is %d: this gate "+
+			"compares a pin against the default and would be comparing two defaults", BlockRows, MaxHostPrefillChunk)
 	}
-	wide, narrow := 2*nn.MaxHostPrefillChunk, nn.MaxHostPrefillChunk/4
+	wide, narrow := 2*MaxHostPrefillChunk, MaxHostPrefillChunk/4
 	for _, tc := range []struct {
 		name string
 		pin  int
@@ -46,7 +45,7 @@ func TestAPinnedChunkIsTheWidthTheFormsAreComposedFor(t *testing.T) {
 				t.Errorf("a chunk pinned at %d carries %d rows, not %d: a pin names the width the "+
 					"execution carries and is not held to the default (%d)", tc.pin, got, tc.want, BlockRows)
 			}
-			if got := e.rowsOf(nn.BlockSpec{}); got != tc.want {
+			if got := e.rowsOf(device.BlockSpec{}); got != tc.want {
 				t.Errorf("a chunk pinned at %d composes a block's form of several rows for %d rows, not %d: "+
 					"a step of %d rows then runs in calls of %d and the pin buys nothing",
 					tc.pin, got, tc.want, tc.want, got)
@@ -60,14 +59,14 @@ func TestAPinnedChunkIsTheWidthTheFormsAreComposedFor(t *testing.T) {
 	t.Run("a centred recurrent run is a floor, not a ceiling", func(t *testing.T) {
 		e := NewExec(nil, nil)
 		e.chunk = narrow
-		centred := nn.BlockSpec{Rec: true, Bidir: true, Run: wide}
+		centred := device.BlockSpec{Rec: true, Bidir: true, Run: wide}
 		if got := e.rowsOf(centred); got != wide {
 			t.Errorf("a %d-row centred recurrent run under a chunk pinned at %d is composed for %d rows, "+
 				"not the %d its run holds: a call of fewer rows than the run cuts its neighbours",
 				wide, narrow, got, wide)
 		}
 		e.chunk = wide
-		if got := e.rowsOf(nn.BlockSpec{Rec: true, Bidir: true, Run: narrow}); got != wide {
+		if got := e.rowsOf(device.BlockSpec{Rec: true, Bidir: true, Run: narrow}); got != wide {
 			t.Errorf("a %d-row centred recurrent run under a chunk pinned at %d is composed for %d rows, "+
 				"not the chunk's %d: the run floors the width and does not cap it", narrow, wide, got, wide)
 		}

@@ -6,10 +6,10 @@ import (
 
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/composer/ir"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/format/layout"
 	"github.com/jitllm/jitllm/internal/testdevices"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // The packed arena, at the tier's level: a block uploaded, released and
@@ -108,8 +108,8 @@ func (recSession) Launch(k backend.Kernel, groups, width int, bufs ...backend.Bu
 
 // arenaPlan is small enough to page eight times in a test and wide enough that
 // every format field of the pack is exercised.
-func arenaPlan() *nn.LayerPlan {
-	p := &nn.LayerPlan{
+func arenaPlan() *device.LayerPlan {
+	p := &device.LayerPlan{
 		NEmbd: 256, NHead: 8, NKVHead: 4, HeadDim: 32, NRot: 32, NFFN: 512,
 		MaxSeq: 64, RMSEps: 1e-5, RopeBase: 10000,
 	}

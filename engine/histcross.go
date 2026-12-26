@@ -5,9 +5,10 @@ import (
 	"slices"
 	"unsafe"
 
+	"github.com/jitllm/jitllm/engine/device"
+	"github.com/jitllm/jitllm/engine/device/cpudev"
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // A history read across the CPU and a card. A block reading another block's
@@ -15,7 +16,7 @@ import (
 // may run on the other side of the seam from that block: the side it runs on
 // holds a copy of the history, written from the side that writes it before
 // each run of a reader, from the first position the copy lacks to the run's
-// end. On a card the copy is the tier's (nn.HistoryCopier); on the CPU
+// end. On a card the copy is the tier's (HistoryCopier); on the CPU
 // device it is the session's own pages of the block (kvPages), which a block
 // on a card otherwise leaves empty. Each side pages its copy as it pages any
 // history -- at its own page size, so the two page apart -- and the rows
@@ -26,7 +27,7 @@ import (
 //
 // Every history a block reads of another's is copied so, the ones it binds
 // in place of its own and the ones it reads past them (crossReadsOf), and
-// any group parts where the device copies (nn.HistoryCopier); without one a
+// any group parts where the device copies (HistoryCopier); without one a
 // group comes home whole (fixKVGroups).
 
 // crossReadsOf is, per block below hi, every history of another block its
@@ -397,7 +398,7 @@ func (s *Instance) crossMap(sess *Session, src, from, end int) int {
 // positions apart from the CPU device's (nameCopyApart): from the card's
 // page from falls in, each page whose last position the prefix cache
 // shares, mapped by the key of the positions up to its end.
-func crossMapApart(kv *kvCache, dev nn.KVShareDevice, src, pc, from, end int) int {
+func crossMapApart(kv *kvCache, dev KVShareDevice, src, pc, from, end int) int {
 	pg := &kv.layers[src]
 	for j := from / pc; (j+1)*pc <= end && pg.isShared(((j+1)*pc-1)/pg.p); j++ {
 		key := kv.pageKeyP(pc, j)
@@ -496,29 +497,29 @@ func (s *kvPages) crossForget(at int) {
 }
 
 // entryFloats is the floats the entries of positions [from, to) of a
-// history past a block's rows cross as (nn.HistoryCopier).
+// history past a block's rows cross as (HistoryCopier).
 func (s *kvPages) entryFloats(from, to int) int {
 	per := max(s.period, 1)
 	return max(to/per-from/per, 0) * s.entryWidth()
 }
 
 // entriesOut gives the entries of positions [from, to) of a history past a
-// block's rows into e, as nn.HistoryCopier lays them out, the entry at or
+// block's rows into e, as HistoryCopier lays them out, the entry at or
 // past from first: widened through conv from the halves they are held as,
 // w their words; false where a page is not resident.
-func (s *kvPages) entriesOut(from, to int, e, w []float32, conv nn.KVConvDevice) bool {
+func (s *kvPages) entriesOut(from, to int, e, w []float32, conv cpudev.KVConvDevice) bool {
 	return s.entries(from, to, e, w, conv, false)
 }
 
 // entriesIn is entriesOut the other way: the entries written into the
 // pages from e, narrowed through conv where they are held as halves, a page
 // grown where it is not resident and one others share copied first.
-func (s *kvPages) entriesIn(from, to int, e, w []float32, conv nn.KVConvDevice) bool {
+func (s *kvPages) entriesIn(from, to int, e, w []float32, conv cpudev.KVConvDevice) bool {
 	return s.entries(from, to, e, w, conv, true)
 }
 
 // entries is entriesOut, and entriesIn where in.
-func (s *kvPages) entries(from, to int, e, hw []float32, conv nn.KVConvDevice, in bool) bool {
+func (s *kvPages) entries(from, to int, e, hw []float32, conv cpudev.KVConvDevice, in bool) bool {
 	per, w := max(s.period, 1), s.ew
 	j0, j1 := from/per, to/per
 	n := j1 - j0
@@ -531,7 +532,7 @@ func (s *kvPages) entries(from, to int, e, hw []float32, conv nn.KVConvDevice, i
 	el := kvLayout{fmt: s.efmt, nKV: 1, headDim: w}
 	rw := el.slots(w)
 	var h []float32
-	if s.latent && s.efmt != nn.KVF32 {
+	if s.latent && s.efmt != cpudev.KVF32 {
 		if conv == nil || len(hw) < n*rw {
 			return false
 		}
@@ -582,7 +583,7 @@ func (s *kvPages) entries(from, to int, e, hw []float32, conv nn.KVConvDevice, i
 // rowsOut gives positions [from, to) of the pages into k and v as floats,
 // the row at from first, widened through conv where the history is not
 // floats; false where a page is not resident.
-func (s *kvPages) rowsOut(l kvLayout, from, to int, k, v []float32, conv nn.KVConvDevice) bool {
+func (s *kvPages) rowsOut(l kvLayout, from, to int, k, v []float32, conv cpudev.KVConvDevice) bool {
 	kvDim, w := l.kvDim(), l.slots(l.kvDim())
 	pl := s.layout(l)
 	for pos := from; pos < to; {
@@ -604,7 +605,7 @@ func (s *kvPages) rowsOut(l kvLayout, from, to int, k, v []float32, conv nn.KVCo
 // rowsIn writes positions [from, to) into the pages from k and v, the row
 // at from first, narrowed through conv where the history is not floats: a
 // page grown where it is not resident, one others share copied first.
-func (s *kvPages) rowsIn(l kvLayout, from, to int, k, v []float32, conv nn.KVConvDevice) bool {
+func (s *kvPages) rowsIn(l kvLayout, from, to int, k, v []float32, conv cpudev.KVConvDevice) bool {
 	kvDim, w := l.kvDim(), l.slots(l.kvDim())
 	pl := s.layout(l)
 	for pos := from; pos < to; {
@@ -623,7 +624,7 @@ func (s *kvPages) rowsIn(l kvLayout, from, to int, k, v []float32, conv nn.KVCon
 		pos += n
 	}
 	if s.win > 0 {
-		s.genuine = max(s.genuine, s.keyStart(max(0, to-1-nn.KVWindowSlack)))
+		s.genuine = max(s.genuine, s.keyStart(max(0, to-1-device.KVWindowSlack)))
 	}
 	s.written = max(s.written, to)
 	return true
@@ -632,11 +633,11 @@ func (s *kvPages) rowsIn(l kvLayout, from, to int, k, v []float32, conv nn.KVCon
 // rowsConv moves rows between floats f and the history's own words h:
 // copied where the history is floats, else narrowed into h (narrow) or
 // widened from it through conv.
-func rowsConv(l kvLayout, narrow bool, f, h []float32, conv nn.KVConvDevice) bool {
+func rowsConv(l kvLayout, narrow bool, f, h []float32, conv cpudev.KVConvDevice) bool {
 	if len(h) == 0 {
 		return true
 	}
-	if l.fmt == nn.KVF32 {
+	if l.fmt == cpudev.KVF32 {
 		if narrow {
 			copy(h, f)
 		} else {

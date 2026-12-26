@@ -1,10 +1,9 @@
 package gpu
 
 import (
+	"github.com/jitllm/jitllm/engine/device"
 	"strings"
 	"testing"
-
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestDeclineSizeRefusesOnlyWhatNoDeviceHolds is the size check placement asks
@@ -59,7 +58,7 @@ func TestDeclineSizeRefusesOnlyWhatNoDeviceHolds(t *testing.T) {
 }
 
 // TestAMixturesPagesAreItsBaseAndItsExperts: a block's offer says whether
-// its experts page apart from its base (nn.LayerPlan.PageExperts), and the
+// its experts page apart from its base (device.LayerPlan.PageExperts), and the
 // tier holds it: a mixture's experts page where the offer says so or the
 // tier pages every mixture's, a dense block or one whose every expert a
 // token selects never does, and no card pages a mixture whole unless a
@@ -69,7 +68,7 @@ func TestAMixturesPagesAreItsBaseAndItsExperts(t *testing.T) {
 	for range 2 {
 		g.devs = append(g.devs, newDevice(&devShared{Config: g.Config, limit: 1 << 30}))
 	}
-	moe := &nn.LayerPlan{NExpert: 64, NExpertUsed: 4}
+	moe := &device.LayerPlan{NExpert: 64, NExpertUsed: 4}
 	if g.pagesExperts(moe) {
 		t.Fatal("a mixture offered whole pages its experts")
 	}
@@ -77,17 +76,17 @@ func TestAMixturesPagesAreItsBaseAndItsExperts(t *testing.T) {
 	if !g.pagesExperts(moe) {
 		t.Fatal("a mixture offered with its experts paged does not page them")
 	}
-	for _, p := range []*nn.LayerPlan{{PageExperts: true}, {NExpert: 4, NExpertUsed: 4, PageExperts: true}} {
+	for _, p := range []*device.LayerPlan{{PageExperts: true}, {NExpert: 4, NExpertUsed: 4, PageExperts: true}} {
 		if g.pagesExperts(p) {
 			t.Fatalf("a block of %d experts, %d a token, pages its experts", p.NExpert, p.NExpertUsed)
 		}
 	}
 	g.StreamExperts = true
-	if !g.pagesExperts(&nn.LayerPlan{NExpert: 64, NExpertUsed: 4}) {
+	if !g.pagesExperts(&device.LayerPlan{NExpert: 64, NExpertUsed: 4}) {
 		t.Fatal("a tier paging every mixture's experts held one whole")
 	}
 	g.StreamExperts = false
-	if !g.mixturePages(5, moe) || g.mixturePages(5, &nn.LayerPlan{}) {
+	if !g.mixturePages(5, moe) || g.mixturePages(5, &device.LayerPlan{}) {
 		t.Fatal("a mixture's pages are not its base and its experts, or a dense block's are")
 	}
 	g.Stream(5, true)

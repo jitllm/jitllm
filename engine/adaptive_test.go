@@ -5,10 +5,11 @@ import (
 	"os"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
+	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/oracle"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestAdaptivePIsComposed: llama.cpp's adaptive-p sampler through
@@ -102,7 +103,7 @@ func TestAdaptivePIsComposed(t *testing.T) {
 			if c.name != "off" && (near > draws/8 || moved == 0) {
 				t.Fatalf("%d of %d draws within rounding of an edge, %d moved by adaptive-p: the comparison sees too little", near, draws, moved)
 			}
-			served, _ := st.Account(nn.CPU).Steps.Of(nn.ComposedSample)
+			served, _ := st.Account(device.CPU).Steps.Of(gpu.ComposedSample)
 			t.Logf("%d draws, %d near an edge, %d moved against the plain draw, %d composed samples served", draws, near, moved, served)
 		})
 	}

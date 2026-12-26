@@ -2,9 +2,8 @@ package cpudev
 
 import (
 	"fmt"
+	"github.com/jitllm/jitllm/engine/device"
 	"unsafe"
-
-	"github.com/jitllm/jitllm/nn"
 )
 
 // Parts is an instance's parts on the CPU device; a part the plan states
@@ -15,7 +14,7 @@ type Parts struct {
 	Entry  *Entry
 	Inputs *Inputs
 	Tables *Tables
-	KVConv [nn.KVFormats]*KVConv
+	KVConv [KVFormats]*KVConv
 }
 
 // formAhead forms every part p names side by side, ahead of the walk that
@@ -52,7 +51,7 @@ func (e *Exec) formAhead(p *PartsPlan) {
 
 // FormPartsAhead starts forming every part p names (formAhead) beside the
 // rest of the placement's composition, the blocks' forms among it, and
-// returns the wait for them (nn.PartsAheadFormer).
+// returns the wait for them (engine.PartsAheadFormer).
 func (e *Exec) FormPartsAhead(p *PartsPlan) func() {
 	if e.dev == nil || !e.comp.Lowers() {
 		return func() {}
@@ -93,7 +92,7 @@ func (e *Exec) placeParts(p *PartsPlan) Parts {
 		var weights []unsafe.Pointer
 		if f := part.F; f != nil {
 			ws, why := boundWeights{e.b, p.PoolW}.Bind(f)
-			if why != nn.DeclineServes {
+			if why != device.DeclineServes {
 				part.F, part.Why = nil, why
 				part.Err = fmt.Errorf("the readout's weights: %w", e.b.Err())
 			}
@@ -124,9 +123,9 @@ func (e *Exec) placeParts(p *PartsPlan) Parts {
 		for i, k := range plans {
 			conv[i] = KVConvForms{FW: k.FW, HW: k.HW, Narrow: e.FormPart(k.Narrow), Widen: e.FormPart(k.Widen)}
 		}
-		kc := NewKVConv(e.dev, conv, nn.KVFmt(f).Halves())
+		kc := NewKVConv(e.dev, conv, KVFmt(f).Halves())
 		out.KVConv[f] = kc
-		if nn.KVFmt(f) == p.KVFmt {
+		if KVFmt(f) == p.KVFmt {
 			e.kvconv = kc
 		}
 	}

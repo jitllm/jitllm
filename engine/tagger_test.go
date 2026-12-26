@@ -14,9 +14,9 @@ import (
 
 	"github.com/jitllm/jitllm/composer"
 	"github.com/jitllm/jitllm/convert"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // A token classifier built here, every parameter random: a BERT and a
@@ -326,7 +326,7 @@ func TestTagReadoutComposesOnTheCPU(t *testing.T) {
 			if err := tg.st.TagReadout(rows, n, req, out); err != nil {
 				t.Fatal(err)
 			}
-			if ps, pd := tg.st.Account(nn.CPU).Steps.Of(nn.ComposedPool); ps == 0 || len(nonZero(pd[:])) != 0 {
+			if ps, pd := tg.st.Account(device.CPU).Steps.Of(ComposedPool); ps == 0 || len(nonZero(pd[:])) != 0 {
 				t.Fatalf("the composed readout served %d, declines %v", ps, nonZero(pd[:]))
 			}
 			seen := map[int]bool{}

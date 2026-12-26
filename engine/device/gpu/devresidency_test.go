@@ -6,12 +6,12 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/convert"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestDeviceBlocksDoNotStayCPUResident: a block is a page placed on one
@@ -42,7 +42,7 @@ func TestDeviceBlocksDoNotStayCPUResident(t *testing.T) {
 
 	st := testInstance(t, m, 64)
 	defer st.Close()
-	fr := st.FramesOn(nn.CPU)
+	fr := st.FramesOn(device.CPU)
 	if n := m.CPUResidentBlocks(fr); n != 0 {
 		t.Errorf("Open and an instance left %d of %d blocks host-resident; neither should fault any",
 			n, m.Cfg.NLayer)

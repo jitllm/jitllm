@@ -5,8 +5,8 @@ package engine
 import (
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestTheDeviceCallbackDoesNotRereadTheBase: the device's callback must not read
@@ -47,9 +47,9 @@ func TestTheDeviceCallbackDoesNotRereadTheBase(t *testing.T) {
 		return c.ChunksIn() - before
 	}
 
-	var w nn.LayerWeights
+	var w device.LayerWeights
 	narrow := cost(func() error { return selected(&w, sel, c) })
-	var w2 nn.LayerWeights
+	var w2 device.LayerWeights
 	full := cost(func() error { return whole(&w2, c) })
 
 	// The bar is zero: a bank lives in expert pages, so the callback has

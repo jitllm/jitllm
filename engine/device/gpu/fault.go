@@ -15,9 +15,9 @@ import (
 
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/composer"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // Fault injection, compiled in only under the `jitllmfault` build tag.
@@ -61,7 +61,7 @@ func (g *devTier) injectedFail() bool {
 	for _, n := range g.failAt {
 		if g.calls == n {
 			g.fail("injected device failure (JITLLM_DEVICE_FAIL_AT)")
-			g.noteCause(nn.FailFault)
+			g.noteCause(device.FailFault)
 			return true
 		}
 	}
@@ -189,7 +189,7 @@ func (g *devTier) blockFault(li int) error {
 	if f.block.reached.Add(1) != int64(f.block.call) {
 		return nil
 	}
-	g.noteCause(nn.FailFault)
+	g.noteCause(device.FailFault)
 	return errInjectedBlock
 }
 

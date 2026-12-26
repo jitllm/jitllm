@@ -6,7 +6,7 @@ import (
 
 // KVType is the KV cache's element format, forced per model with WithKVType
 // (or SetKVType). Unforced, the cache is the device's default
-// (nn.KVDefaulter), f32 where a selection reads the history, and a quantized
+// (engine.KVDefaulter), f32 where a selection reads the history, and a quantized
 // cache is never chosen for the caller: it changes the answer.
 //
 //	KVF32   4 bytes an element

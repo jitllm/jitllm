@@ -8,8 +8,8 @@ import (
 
 	"github.com/jitllm/jitllm/model"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // A principle gate's composed arm runs it again with the composer serving
@@ -18,17 +18,17 @@ import (
 // served (composedRan).
 
 // composedParts is what a composed arm asks the composer for.
-const composedParts = nn.ComposedStep
+const composedParts = ComposedStep
 
 // composedOf is the parts g's composer serves of m: every part where the
 // front end states every block of m as ops, and nothing where it does not.
-func composedOf(m *model.Model, g *gpu.GPU) nn.Parts {
+func composedOf(m *model.Model, g *gpu.GPU) device.Parts {
 	for li := range m.Cfg.NLayer {
 		if m.Uncovered(li) != model.Covered {
 			return 0
 		}
 	}
-	return nn.ComposedStep
+	return ComposedStep
 }
 
 // composedNoGraph is the reason the tier declines a block the front end
@@ -99,7 +99,7 @@ func composedCovers(t *testing.T, m *model.Model, steps, placed int, exact bool,
 // composedRan fails t unless the composer, asked for parts on the tiers gs,
 // served part steps, formed none at a step and declined none for a reason
 // outside allow (gpu.DeclineName).
-func composedRan(t *testing.T, parts nn.Parts, allow []string, gs ...*gpu.GPU) {
+func composedRan(t *testing.T, parts device.Parts, allow []string, gs ...*gpu.GPU) {
 	t.Helper()
 	if parts == 0 {
 		return
@@ -141,8 +141,8 @@ func composedBlockSteps(gs ...*gpu.GPU) int {
 	n := 0
 	for _, g := range gs {
 		s := g.Stats()
-		b, _ := s.ServedPart(nn.ComposedBlock)
-		n += b + s.ReplayedPart(nn.ComposedBlock)
+		b, _ := s.ServedPart(gpu.ComposedBlock)
+		n += b + s.ReplayedPart(gpu.ComposedBlock)
 	}
 	return n
 }
@@ -151,9 +151,9 @@ func composedBlockSteps(gs ...*gpu.GPU) int {
 // tiers gs, ran want block steps past the before already counted
 // (composedBlockSteps) -- every one-row step of every block a decode placed
 // -- formed none at a step and declined none.
-func composedBlocksRan(t *testing.T, parts nn.Parts, before, want int, gs ...*gpu.GPU) {
+func composedBlocksRan(t *testing.T, parts device.Parts, before, want int, gs ...*gpu.GPU) {
 	t.Helper()
-	if parts&nn.ComposedBlock == 0 {
+	if parts&gpu.ComposedBlock == 0 {
 		return
 	}
 	declined, formed := map[string]int{}, 0

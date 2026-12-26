@@ -2,8 +2,7 @@ package engine
 
 import (
 	"fmt"
-
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/engine/device"
 )
 
 // cpuInputRows is the block a call of the input rows' graph binds: the
@@ -31,27 +30,27 @@ func (st *inputScratch) positions(n int) []int {
 // embedRows writes the input rows of toks, at positions pos, into the rows
 // of x, each residual plane past the first plane floats on, and their
 // per-layer inputs into the rows of ple on the device the instance places
-// them on (nn.InputsDevice.Embed), or says why not.
-func (s *Instance) embedRows(x, ple []float32, toks []int32, pos []int, plane int) nn.Decline {
+// them on (cpudev.InputsDevice.Embed), or says why not.
+func (s *Instance) embedRows(x, ple []float32, toks []int32, pos []int, plane int) device.Decline {
 	if s.inputs == nil {
-		return nn.DeclineCaller
+		return device.DeclineCaller
 	}
 	return s.inputs.Embed(x, ple, toks, pos, plane)
 }
 
 // givenRows writes an embedding span's given rows into the rows of x
-// (nn.InputsDevice.Given), or says why not.
-func (s *Instance) givenRows(x, ple, rows []float32, toks []int32, pos []int, plane int) nn.Decline {
+// (cpudev.InputsDevice.Given), or says why not.
+func (s *Instance) givenRows(x, ple, rows []float32, toks []int32, pos []int, plane int) device.Decline {
 	if s.inputs == nil {
-		return nn.DeclineCaller
+		return device.DeclineCaller
 	}
 	return s.inputs.Given(x, ple, rows, toks, pos, plane)
 }
 
 // embedDeclined is the error of input rows no composed form serves.
-func (s *Instance) embedDeclined(why nn.Decline) error {
+func (s *Instance) embedDeclined(why device.Decline) error {
 	return fmt.Errorf("model: the input rows have no composed form on this instance (%s): %v %v",
-		nn.DeclineName(int(why)), s.prepErr(), s.m.FrontGraphs().CpuInErr)
+		device.Decline(int(why)).String(), s.prepErr(), s.m.FrontGraphs().CpuInErr)
 }
 
 // rowSrc is a prompt's rows: row i is the vocabulary row of tok[i], or,
@@ -126,7 +125,7 @@ func (s *Instance) fillRows(src rowSrc, base, n int, x, ple []float32, pos []int
 		if a >= b {
 			return nil
 		}
-		if why := s.embedRows(x[a*d:], pleOf(a, b), toks[a:b], pos[a:b], plane); why != nn.DeclineServes {
+		if why := s.embedRows(x[a*d:], pleOf(a, b), toks[a:b], pos[a:b], plane); why != device.DeclineServes {
 			return s.embedDeclined(why)
 		}
 		return nil
@@ -141,7 +140,7 @@ func (s *Instance) fillRows(src rowSrc, base, n int, x, ple []float32, pos []int
 			return err
 		}
 		rows := g.rows[(base+lo-g.at)*d : (base+hi-g.at)*d]
-		if why := s.givenRows(x[lo*d:], pleOf(lo, hi), rows, toks[lo:hi], pos[lo:hi], plane); why != nn.DeclineServes {
+		if why := s.givenRows(x[lo*d:], pleOf(lo, hi), rows, toks[lo:hi], pos[lo:hi], plane); why != device.DeclineServes {
 			return s.embedDeclined(why)
 		}
 		at = hi

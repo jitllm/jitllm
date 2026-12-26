@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/sched"
 )
 
@@ -38,7 +38,7 @@ func TestThePredictionBlockRunsOnTheCard(t *testing.T) {
 					}
 					defer g.Close()
 					ran++
-					card := nn.DeviceName(spec)
+					card := gpu.DeviceName(spec)
 					prompt := m.Vocab.Encode(specPrompts()[0], true)
 					want := plainGreedy(t, m, prompt, n, g, io...)
 					judge := func(arm string, got []int32) {
@@ -77,7 +77,7 @@ func TestThePredictionBlockRunsOnTheCard(t *testing.T) {
 						"%d warm steps over rows", name, spec, e.cardServed, e.drafted, e.accepted, e.resident, e.steps)
 
 					home := append(append([]Option(nil), io...), WithPlacement(Placement{
-						Blocks: map[int]Place{m.Cfg.NLayer: {On: nn.CPU}}}))
+						Blocks: map[int]Place{m.Cfg.NLayer: {On: device.CPU}}}))
 					got, e = specEntry(t, m, home, prompt, n, g, oracleFor(name, want), card)
 					judge("placed on the CPU", got)
 					if e.blockOnCard || e.cpuServed == 0 || e.cardServed != 0 {
@@ -128,7 +128,7 @@ func specEntry(t *testing.T, m *model.Model, io []Option, prompt []int32, n int,
 	defer sp.Close()
 	sp.oracle, sp.corrupt = oracle, oracleCorrupt
 	d := sp.Draft()
-	cardBefore, _ := d.Account(card).Steps.Of(nn.ComposedMTP)
+	cardBefore, _ := d.Account(card).Steps.Of(ComposedMTP)
 	y, err := sp.Start(prompt, nil)
 	if err != nil {
 		t.Fatalf("%v (the device's last error: %s)", err, g.Err())
@@ -151,10 +151,10 @@ func specEntry(t *testing.T, m *model.Model, io []Option, prompt []int32, n int,
 	e.blockOnCard = d.GPULayers() == 1
 	e.onCard = e.blockOnCard && d.HeadOnDevice()
 	e.where = fmt.Sprintf("the draft: %d block, head %v (%v); %s", d.GPULayers(), d.HeadOnDevice(), d.DeviceDeclines(), g.Err())
-	served, _ := d.Account(card).Steps.Of(nn.ComposedMTP)
+	served, _ := d.Account(card).Steps.Of(ComposedMTP)
 	e.cardServed = served - cardBefore
-	var declined [nn.NumDeclines]int
-	e.cpuServed, declined = d.Account(nn.CPU).Steps.Of(nn.ComposedMTP)
+	var declined [device.NumDeclines]int
+	e.cpuServed, declined = d.Account(device.CPU).Steps.Of(ComposedMTP)
 	for _, k := range declined {
 		e.cpuDeclined += k
 	}
@@ -181,7 +181,7 @@ type specRun struct {
 	out []int32
 }
 
-func newSpecRun(t *testing.T, m *model.Model, io []Option, prompt []int32, n int, dev nn.LayerDevice, oracle []int32) *specRun {
+func newSpecRun(t *testing.T, m *model.Model, io []Option, prompt []int32, n int, dev device.Layer, oracle []int32) *specRun {
 	t.Helper()
 	st := testInstance(t, m, len(prompt)+n+8, io...)
 	if dev != nil {
@@ -221,8 +221,8 @@ func (r *specRun) close() { r.sp.Close(); r.st.Close() }
 // entryCalls is what the draft's devices served of its entry: the CPU
 // device's and card's.
 func entryCalls(d *Instance, card string) (cpu, dev int) {
-	cpu, _ = d.Account(nn.CPU).Steps.Of(nn.ComposedMTP)
-	dev, _ = d.Account(card).Steps.Of(nn.ComposedMTP)
+	cpu, _ = d.Account(device.CPU).Steps.Of(ComposedMTP)
+	dev, _ = d.Account(card).Steps.Of(ComposedMTP)
 	return cpu, dev
 }
 
@@ -244,7 +244,7 @@ func specBlockRelocates(t *testing.T, name, path string) {
 			}
 			defer g.Close()
 			ran++
-			card := nn.DeviceName(spec)
+			card := gpu.DeviceName(spec)
 			prompt := m.Vocab.Encode(specPrompts()[2], true)
 			want := plainGreedy(t, m, prompt, n, g, io...)
 			r := newSpecRun(t, m, io, prompt, n, g, oracleFor(name, want))
@@ -254,7 +254,7 @@ func specBlockRelocates(t *testing.T, name, path string) {
 				t.Fatalf("the prediction block is not on %s to move: %v", spec, d.DeviceDeclines())
 			}
 			r.to(t, n/3)
-			if _, err := d.MoveBlocks(d.lo, d.lo+1, nn.CPU); err != nil {
+			if _, err := d.MoveBlocks(d.lo, d.lo+1, device.CPU); err != nil {
 				t.Fatal(err)
 			}
 			if d.GPULayers() != 0 {
@@ -396,7 +396,7 @@ func specEntryDoesNotAllocate(t *testing.T, name, path string) {
 func specRoundAllocs(t *testing.T, m *model.Model, io []Option, name string, prompt []int32, g *gpu.GPU, fault specFault) windowAllocs {
 	t.Helper()
 	const warm, rounds, n = 160, 12, 256
-	var dev nn.LayerDevice
+	var dev device.Layer
 	if g != nil {
 		dev = g
 	}
