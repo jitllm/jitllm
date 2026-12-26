@@ -139,10 +139,19 @@ type PendingMove struct {
 // between two cards every one of them goes card to card: mv.Carried counts
 // them and mv.Homed the ones the tier would not carry, which come to host
 // memory and go up to the target at the settle.
+// heldRange is why blocks [lo, hi) are not all blocks the instance holds,
+// nil when they are.
+func (s *Instance) heldRange(lo, hi int) error {
+	if lo >= hi || !s.holdsBlock(lo) || !s.holdsBlock(hi-1) {
+		return fmt.Errorf("model: blocks %d..%d are outside this instance's %d..%d", lo, hi-1, s.heldLo, s.heldLo+len(s.layers)-1)
+	}
+	return nil
+}
+
 func (s *Instance) MoveBlocks(lo, hi int, to string) (mv BlockMove, err error) {
 	defer func() { err = s.settled(err) }()
-	if lo < s.lo || hi > s.hi || lo >= hi {
-		return BlockMove{}, fmt.Errorf("model: blocks %d..%d are outside this instance's %d..%d", lo, hi-1, s.lo, s.hi-1)
+	if err := s.heldRange(lo, hi); err != nil {
+		return BlockMove{}, err
 	}
 	if s.pending != nil {
 		return BlockMove{}, fmt.Errorf("model: a move of blocks %d..%d to %s is pending",
@@ -250,8 +259,8 @@ func (s *Instance) PrepareMove(lo, hi int, to string) (*PendingMove, error) {
 	if !onCPU(to) {
 		return s.prepareMove(lo, hi, to, true)
 	}
-	if lo < s.lo || hi > s.hi || lo >= hi {
-		return nil, fmt.Errorf("model: blocks %d..%d are outside this instance's %d..%d", lo, hi-1, s.lo, s.hi-1)
+	if err := s.heldRange(lo, hi); err != nil {
+		return nil, err
 	}
 	if s.pending != nil {
 		return nil, fmt.Errorf("model: a move of blocks %d..%d to %s is pending",
@@ -527,8 +536,8 @@ func (s *Instance) prepareMove(lo, hi int, to string, place bool) (*PendingMove,
 		return nil, fmt.Errorf("model: a move of blocks %d..%d to %s is pending",
 			s.pending.lo, s.pending.hi-1, s.pending.to)
 	}
-	if lo < s.lo || hi > s.hi || lo >= hi {
-		return nil, fmt.Errorf("model: blocks %d..%d are outside this instance's %d..%d", lo, hi-1, s.lo, s.hi-1)
+	if err := s.heldRange(lo, hi); err != nil {
+		return nil, err
 	}
 	lo, hi = s.groupWhole(lo, hi)
 	var cpu []int

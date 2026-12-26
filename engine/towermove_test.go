@@ -16,7 +16,7 @@ import (
 // back. Each picture's rows are its placement's -- on the CPU device the CPU
 // instance's to the bit, back on the card the card's first rows to the bit --
 // so a move carries nothing a picture leaves (the run's history is its own,
-// kvCache.spent) and composes nothing at a step. Qwen2-VL's, Qwen2.5-VL's
+// kvLayout.callOnly) and composes nothing at a step. Qwen2-VL's, Qwen2.5-VL's
 // windowed, Qwen3-VL's tapped and PaddleOCR-VL's raster towers; the card's
 // rows must not be the CPU's to the bit, or the gate could not tell the
 // placements apart.

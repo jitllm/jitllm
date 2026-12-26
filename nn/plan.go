@@ -100,6 +100,10 @@ type PartsPlan struct {
 	// none): the instance's own, KVFmt, and every one a session may bring.
 	KV    [KVFormats][]KVConvPlan
 	KVFmt KVFmt
+	// Spans is the parts of each of the model's runs that read an input
+	// of the prompt and write a span's rows (SpanPlan), in the model's
+	// order; none for a model whose prompt carries only tokens.
+	Spans []SpanPlan
 }
 
 // TablePlan is a rotary's table: a row's and a call's rows'.
@@ -112,9 +116,10 @@ type KVConvPlan struct {
 	Narrow, Widen PartPlan
 }
 
-// PartPlans is what a tower's parts are composed from: each class's entry
-// by sample format, the head and each tap.
-type PartPlans struct {
+// SpanPlan is what the parts that make a span's rows are composed from:
+// each class's entry by sample format, the head and each tap, their weights
+// read in Dense and each tap's in Taps.
+type SpanPlan struct {
 	Entry []map[uint8]PartPlan
 	// Band is each class's band forms, nil where its resize runs whole
 	// (graph.Attrs.PicPass), and Scratch each class's words they need.
@@ -122,9 +127,11 @@ type PartPlans struct {
 	Scratch []BandScratch
 	Head    PartPlan
 	Taps    []PartPlan
-	// Chain is a chained tower's blocks' plans in order (jlm.Statement.Chain),
+	// Chain is a chained run's blocks' plans in order (jlm.Statement.Chain),
 	// each over its block's own grid, its weights the block's tensors.
 	Chain []PartPlan
+	Dense Tensors
+	TapsW []Tensors
 }
 
 // BandScratch is the words a class's bands run in: each of the bands'
@@ -133,17 +140,6 @@ type PartPlans struct {
 // from the first run of a class that needs them, not from placement: a
 // video's frames are a class far past any picture's.
 type BandScratch struct{ Acc, HAcc, BandOut int }
-
-// ChainedParts is a chained tower's blocks on a device: block i over the rows
-// in -- the rows the block before it left, then the earlier blocks' and the
-// grouping bounds it reads beside them -- into out, its weights block li's
-// tensors w as the instance's pager holds them; and the head over the last
-// block's rows and the earlier blocks' it reads beside them, into out, its
-// picture's words pic.
-type ChainedParts interface {
-	ChainBlock(i, li int, w Tensors, req, pos []uint32, in [][]float32, out []float32) error
-	ChainHead(req, pos, pic []uint32, in [][]float32, out []float32) error
-}
 
 // PartWeights is where a part's form reads its weights: block Block's
 // tensors Of (-1 and the model's own for a part of no block), bound by the
@@ -154,14 +150,17 @@ type PartWeights struct {
 }
 
 // PlacedParts is an instance's parts on a device; a part the plan states
-// none of is nil.
+// none of is nil. Spans is each SpanPlan's parts, nil with SpanErr why where
+// they did not compose.
 type PlacedParts struct {
-	Head   HeadDevice
-	Pool   PoolDevice
-	Entry  EntryDevice
-	Inputs InputsDevice
-	Tables TablesDevice
-	KVConv [KVFormats]KVConvDevice
+	Head    HeadDevice
+	Pool    PoolDevice
+	Entry   EntryDevice
+	Inputs  InputsDevice
+	Tables  TablesDevice
+	KVConv  [KVFormats]KVConvDevice
+	Spans   []SpanParts
+	SpanErr []error
 }
 
 // BlockSetPlacer is a device that prepares several blocks in one call,
@@ -188,12 +187,6 @@ type PartsPlacer interface {
 // returned func waits for them.
 type PartsAheadFormer interface {
 	FormPartsAhead(*PartsPlan) (wait func())
-}
-
-// PartPlacer composes a tower's parts on a device, their weights read in
-// dense and each tap's in taps.
-type PartPlacer interface {
-	PlaceStated(p PartPlans, dense Tensors, taps []Tensors) (StatedParts, error)
 }
 
 // BlockRows says whether block li's rows run on the device as one call, and

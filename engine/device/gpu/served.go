@@ -1667,7 +1667,7 @@ func (s Stats) ServedPart(k nn.Parts) (served, declined int) {
 // BlockDeclines is the block steps declined, a decode step's, a prompt
 // chunk's and a picture's, by reason.
 func (s Stats) BlockDeclines() [numPartDeclines]int {
-	_, why := s.Steps.Of(nn.ComposedBlock | nn.ComposedPrompt | nn.ComposedTower)
+	_, why := s.Steps.Of(nn.ComposedBlock | nn.ComposedPrompt | nn.ComposedNonCausal)
 	return why
 }
 
@@ -3871,7 +3871,7 @@ func (g *devTier) prewarmComposedBlock(li int, narrow bool) (roomless string) {
 	if l := g.layers[li]; l != nil && l.nonCausal {
 		g.prewarming = true
 		defer func() { g.prewarming = false }()
-		return g.prewarmTower(li)
+		return g.prewarmNonCausal(li)
 	}
 	// A sliding block of a split model forms over the sliding set's table.
 	defer g.useGeom(g.enterGeomOf(li))

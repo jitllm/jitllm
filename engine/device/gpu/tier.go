@@ -354,9 +354,9 @@ type Config struct {
 	// the ones it finds, as decode's are, in place of keeping them as a sweep's
 	// (streamBank.scan): the other arm of that comparison.
 	NoScan bool
-	// NoTowerChunks refuses a picture whose whole non-causal set does not fit
+	// NoNonCausalChunks refuses a picture whose whole non-causal set does not fit
 	// rather than running it row-chunked (chunkRun, LayersPhase).
-	NoTowerChunks bool
+	NoNonCausalChunks bool
 	// KVKeepWindow keeps a windowed layer's pages behind its window instead
 	// of releasing them (devTier.windowPages): the other arm of that
 	// comparison, which must give the same logits bit for bit.
@@ -436,7 +436,7 @@ type Stats struct {
 	// KeepFreePaged counts the squeezes the watch paged out itself, no step
 	// having moved the blocks off.
 	KeepFreeReads, KeepFreeShrinks, KeepFreeGrows, KeepFreePaged int
-	// ConvBlocks is convolutional tower blocks run on the device.
+	// ConvBlocks is convolutional blocks run on the device.
 	ConvBlocks int64
 	NoRoom     int // tensors the DEVICE refused: something else is using the card
 	// PoolOver is how many charges left the device's pool past its limit: a
@@ -517,9 +517,9 @@ type Stats struct {
 	// width was refused runs in the next wider scratch built, a 3-row
 	// verification in the 512-row prompt scratch.
 	RowsSteps, RowsPadded int
-	// RowsBuilt is the rows the device's tower blocks are built for
-	// (noncausalrows.go): a picture's, rounded up, never the tower's largest grid
-	// unless a picture asked for it. 0 with no tower block placed.
+	// RowsBuilt is the rows the device's non-causal blocks are built for
+	// (noncausalrows.go): a span's, rounded up, never the run's largest grid
+	// unless a picture asked for it. 0 with no non-causal block placed.
 	RowsBuilt int
 	// ScratchRefused counts batched scratches of another width a prompt or a
 	// step did not build because the budget had no room; it ran at the
@@ -2070,7 +2070,7 @@ type devShared struct {
 	// laneNext and laneServe are the line of calls waiting for a lane: the
 	// next ticket to give out and the one served next (takeLane).
 	laneNext, laneServe uint64
-	// lane0Want counts calls waiting to borrow lane0 for a tower's range
+	// lane0Want counts calls waiting to borrow lane0 for a run's range
 	// (borrowLane0).
 	lane0Want int
 	// clk, tickets, quiet and idle are the submissions in flight outside mu
@@ -2086,7 +2086,7 @@ type devShared struct {
 	// class (subbudget.go). Guarded by mu.
 	subCost map[int]time.Duration
 	// vis is each non-causal set's sizing and shared k/v pair, by its key
-	// (noncausalrows.go): an encoder's, its decision head's and a tower's are each
+	// (noncausalrows.go): an encoder's, its decision head's and a run's are each
 	// their own. Guarded by mu.
 	vis map[geoKey]*rowSet
 	// scratch is the budget the device's own buffers hold -- the block
@@ -3047,7 +3047,7 @@ func freeScratch(bs *blockScratch) {
 	bs.arena.free()
 	bs.arena = nil
 	// Both slices may hold nil where an allocation failed part-way, which is
-	// how a card too small for a tower's planes reaches here.
+	// how a card too small for a run's planes reaches here.
 	for _, b := range bs.qoffs {
 		if b != nil {
 			b.Free()
@@ -3834,7 +3834,7 @@ func (g *devTier) sizeOut(nrows int) bool {
 }
 
 // u32b and f32b view a slice as bytes. An empty slice is empty bytes, not a
-// panic: a block with no rotary (a vision tower) legitimately stages an empty
+// panic: a block with no rotary (a run's) legitimately stages an empty
 // cos/sin table.
 func u32b(v []uint32) []byte {
 	if len(v) == 0 {

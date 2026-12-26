@@ -1744,7 +1744,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 			return
 		}
 		if p.NonCausal {
-			g.dropIdleTower()
+			g.dropIdleNonCausal()
 		}
 		g.dropIfEmpty()
 	}()
@@ -4562,7 +4562,7 @@ func (g *devTier) layersSession(s backend.Session) {
 				// A non-causal call is a picture's rows, one run: its blocks are
 				// asked whole, at the call's rows.
 				if l.nonCausal {
-					kind = nn.PartTower
+					kind = nn.PartNonCausal
 				}
 				if berr := g.blockServes(l, li, p, bs, kind == nn.PartPrompt); berr != nil {
 					if err == nil {
@@ -5475,7 +5475,7 @@ func (g *devTier) afterRelease() {
 	g.recTidy()
 	// The last tower block out takes its set's scratch with it, and a block
 	// out takes its parts: the next placement forms the widths again.
-	g.dropIdleTower()
+	g.dropIdleNonCausal()
 	g.vs().warm = [2]int{}
 	g.dropIfEmpty()
 	g.forgetRefusals()

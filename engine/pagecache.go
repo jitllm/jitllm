@@ -476,7 +476,7 @@ func (s *Instance) useBlocks(n int) {
 // markPredicting marks an instance over prediction blocks, and their pages
 // as used once a draft step.
 func (s *Instance) markPredicting() {
-	if s.hi <= s.lo || s.layers[0].Mtp == nil || s.m.Container == nil {
+	if s.hi <= s.lo || s.layer(s.lo).Mtp == nil || s.m.Container == nil {
 		return
 	}
 	s.predicting = true

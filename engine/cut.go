@@ -73,10 +73,10 @@ func (s *Instance) offerCut(adm nn.LayerDevice, li int) (took bool, err error) {
 	s.cutW[li] = first.Cut
 	// The second half reads of the block's page only what it binds: the
 	// rest is the card's.
-	if len(s.cutPlans) < s.hi-s.lo {
-		s.cutPlans = append(s.cutPlans, make([][]jlm.Range, s.hi-s.lo-len(s.cutPlans))...)
+	if len(s.cutPlans) < len(s.layers) {
+		s.cutPlans = append(s.cutPlans, make([][]jlm.Range, len(s.layers)-len(s.cutPlans))...)
 	}
-	s.cutPlans[li-s.lo] = s.m.RolesPlan(li, boundRoles(rest.Graph))
+	s.cutPlans[li-s.heldLo] = s.m.RolesPlan(li, boundRoles(rest.Graph))
 	return true, nil
 }
 
@@ -120,8 +120,8 @@ func (s *Instance) clearCut(li int) {
 	s.places[routeLanes].ReleaseLayers(li, li+1)
 	s.holdFrame(li, routeLanes, -1)
 	s.cutW[li] = 0
-	if li-s.lo < len(s.cutPlans) {
-		s.cutPlans[li-s.lo] = nil
+	if li-s.heldLo < len(s.cutPlans) {
+		s.cutPlans[li-s.heldLo] = nil
 	}
 }
 

@@ -112,7 +112,7 @@ func (e *Exec) Place(n int, ex Lease, planes [nn.MaxRopeTables][]float32, nExper
 	res := resources{ExpertPager: ex, b: e.b}
 	if e.lanes == nil {
 		st := e.setup
-		e.lanes = NewLanes(e, e.b, ex, st.Width, st.Seqs, st.Streams, st.ConvLens, st.Trace)
+		e.lanes = NewLanes(e, e.b, ex, st.Seqs, st.Residuals, st.ConvLens, st.Trace)
 	}
 	e.blocks = make([]*Block, n)
 	// The counts are the instance's whole life: a placement again for a new
@@ -447,15 +447,16 @@ type Setup struct {
 	// Quota is the instance's page quota on the device, the execution's to
 	// drop; nil for one another instance's covers.
 	Quota *Quota
-	// Width is the residual's width, Seqs the sequences its history is
-	// strided by, Streams the residual streams and ConvLens each block's
-	// convolution rows a sequence: what the execution's lanes run (Lanes).
+	// Seqs is the sequences the history is strided by, Residuals each
+	// block's residual and ConvLens each block's convolution rows a
+	// sequence: what the execution's lanes run (Lanes).
 	// Trace is called with each block's residual once it ran, Route with
 	// each routed call's selection (nn.ExecutionSetup.Route).
-	Width, Seqs, Streams int
-	ConvLens             []int
-	Trace                func(li int)
-	Route                func(*nn.Routed)
+	Seqs      int
+	Residuals []nn.Residual
+	ConvLens  []int
+	Trace     func(li int)
+	Route     func(*nn.Routed)
 	// LongCall is the work of a call that enters as a system call
 	// (Composer.SetLongCall): 0 the device's, negative none.
 	LongCall int64

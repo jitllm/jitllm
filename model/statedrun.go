@@ -221,12 +221,7 @@ func (m *Model) bindTower(c *jlm.File) error {
 		if err != nil {
 			return err
 		}
-		dst := l.towerSlot(e.Role)
-		if dst == nil {
-			dst = &st
-		}
-		*dst = st
-		l.Mats = append(l.Mats, roleTensor{e.Role, dst})
+		l.Mats = append(l.Mats, roleTensor{e.Role, &st})
 	}
 	return nil
 }
@@ -294,30 +289,6 @@ func squeezed(e *jlm.Entry) bool {
 		}
 	}
 	return true
-}
-
-// towerSlot is the field of a tower block's layer matrix r is held in: the
-// one a text block's matrix of the same place in the block is, which a card
-// reads a block's weights from (Instance.layerWeightsAt); nil for a matrix
-// bound by its role alone.
-func (l *Layer) towerSlot(r jlm.Role) *Tensor {
-	switch r {
-	case jlm.RoleVAttnQ:
-		return &l.Wq
-	case jlm.RoleVAttnK:
-		return &l.Wk
-	case jlm.RoleVAttnV:
-		return &l.Wv
-	case jlm.RoleVAttnOut:
-		return &l.Wo
-	case jlm.RoleVFFNGate:
-		return &l.Gate
-	case jlm.RoleVFC1:
-		return &l.Up
-	case jlm.RoleVFC2:
-		return &l.Down
-	}
-	return nil
 }
 
 // towerFacts is the shapes of the tower's tensors in its block b (the
@@ -1201,7 +1172,7 @@ func rowsOrLive(g *graph.Graph, v graph.ValueID, rows int) int {
 type RunDims struct{ NLayer, NEmbd, NFFN, Out int }
 
 // RunConfig is a run's blocks as a Config: the facts the RUN states them
-// from, read straight, attending both ways, with its own rotary where it
+// from, read straight, attending as its graphs state, with its own rotary where it
 // turns q and k and no vocabulary. Its block indices are the model's (base
 // on), so a block is asked by the index it runs at.
 //
@@ -1210,9 +1181,9 @@ type RunDims struct{ NLayer, NEmbd, NFFN, Out int }
 // block is read through.
 func RunConfig(base, rows int, d RunDims, in jlm.BlockRun) *Config {
 	r := RunRotaryOf(in)
-	return &Config{NLayer: base + d.NLayer, NEmbd: d.NEmbd, NHead: int(in.NHead),
+	return &Config{Base: base, NLayer: base + d.NLayer, NEmbd: d.NEmbd, NHead: int(in.NHead),
 		NKVHead: int(in.NKVHead), HeadDim: int(in.HeadDim), NFFN: d.NFFN, NCtx: rows,
-		RMSEps: float64(in.Eps), EmbdScale: 1, AttnFactor: 1, NonCausal: true, NoPosEnc: r.NRot == 0,
+		RMSEps: float64(in.Eps), EmbdScale: 1, AttnFactor: 1, NoPosEnc: r.NRot == 0,
 		NRot: r.NRot, RopeBase: r.Base, RopeNeox: in.Rope.Neox, LayerNorm: in.Norm == jlm.NormLayer}
 }
 

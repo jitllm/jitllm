@@ -14,7 +14,6 @@ import (
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestKimodoMotionSpeed times the golden's longest motion (300 frames) from
@@ -69,7 +68,7 @@ func TestKimodoMotionSpeed(t *testing.T) {
 	mr := runOf(s, jlm.ReadsRows).steps
 	tr := mr.tr
 	tg := rowsGraphs(s.m)
-	ch := tr.parts.(nn.ChainedParts)
+	ch := tr.parts
 	nl := int(blocksOf(s.m, jlm.ReadsRows)) / 2
 	var entry, head time.Duration
 	stage := make([]time.Duration, 2)
@@ -156,7 +155,7 @@ func TestKimodoMotionSpeed(t *testing.T) {
 		fmt.Fprintf(&b, "  stage %d: a block %.2f ms, %.1f GFLOP/s of its %.2f GFLOP\n", i, float64(d.Microseconds())/1e3/fs/float64(nl),
 			flops*fs*float64(nl)/d.Seconds()/1e9, flops/1e9)
 	}
-	if ct, ok := tr.parts.(*cpudev.Statement); ok && prof {
+	if ct, ok := tr.parts.(*cpudev.SpanParts); ok && prof {
 		type row struct {
 			name        string
 			calls       []int
