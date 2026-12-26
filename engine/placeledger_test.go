@@ -17,7 +17,8 @@ import (
 // model too big for its card, and closes it: one listing the CPU beside the
 // card, which takes some blocks; one listing the card alone, which pages
 // them and runs two steps; and one listing the card alone under a budget
-// below any block, whose placement fails. After each closes the card holds
+// below any block, whose placement fails; and, of a mixture, one listing the
+// card alone with its experts streamed. After each closes the card holds
 // nothing charged: one card serves every model in turn, and what one leaves
 // the next finds. Each arm counts what it placed, so an arm that placed
 // nothing cannot pass for one that gave it back.
@@ -134,6 +135,32 @@ func TestAFailedPlacementLeavesTheLedgerFlat(t *testing.T) {
 			if _, err := place(smallest/2, false); err == nil {
 				t.Errorf("the card listed alone under %d bytes, below the smallest block's %d, placed the model", smallest/2, smallest)
 			}
+			if !m.Cfg.MoE() {
+				return
+			}
+			// A mixture's blocks streamed from the card alone: each block
+			// placed widens the card's expert tables, which are made again
+			// at every width, and every width they passed through is given
+			// back with the instance.
+			g, err := openGPU(t, gpu.WithConfig(func(c *gpu.Config) { c.StreamExperts = true }))
+			if err != nil || g == nil {
+				noDevice(t, spec, err)
+			}
+			defer g.Close()
+			st = testInstance(t, m, 16, WithKVF16(false), WithDevices(spec))
+			if err := st.SetDevice(g); err != nil {
+				t.Fatalf("the card listed alone, its experts streamed: %s (%s)", firstLine(err), g.Err())
+			}
+			if s := g.Stats(); s.StreamBlocks < 2 {
+				t.Fatalf("the card listed alone streamed %d blocks: the arm never widened the expert tables", s.StreamBlocks)
+			}
+			for i := range 2 {
+				if _, err := st.Forward(int32(1 + i)); err != nil {
+					t.Fatalf("Forward with the experts streamed: %v (%s)", err, g.Err())
+				}
+			}
+			st.Close()
+			flat(g, "the card listed alone, its experts streamed")
 		})
 	}
 }
