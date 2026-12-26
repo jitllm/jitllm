@@ -252,6 +252,10 @@ func (r *Registry) Kernels(f Model, run []PartPlan, first int, s Step) ([]*Kerne
 		return nil, fmt.Errorf("jit: no profile for %s", run[0].Device.Kind)
 	}
 	prof = prof.on(run[0].Device)
+	if r.cache != nil {
+		r.cache.enter()
+		defer r.cache.leave()
+	}
 	sp := newExprSplit()
 	for {
 		ks, errs, err := r.generated(f, run, first, s, sp)
