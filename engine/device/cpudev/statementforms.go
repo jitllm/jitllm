@@ -18,3 +18,6 @@ func (st *Statement) EntryForms() []*Form {
 	fs = append(fs, st.head)
 	return append(fs, st.taps...)
 }
+
+// HeadForm is the head's form.
+func (st *Statement) HeadForm() *Form { return st.head }

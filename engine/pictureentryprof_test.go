@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jitllm/jitllm/engine/device/cpudev"
+	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
@@ -20,7 +21,8 @@ import (
 // on the CPU: the encode's time, then each kernel of the picture's entry,
 // bands and head by its time a picture. A measurement:
 // JITLLM_PICPROF_MODEL names a container with a picture run,
-// JITLLM_PICPROF_W and JITLLM_PICPROF_H the picture (640x480).
+// JITLLM_PICPROF_W and JITLLM_PICPROF_H the picture (640x480), and
+// JITLLM_PICPROF_CARD a card to place the picture's blocks on.
 func TestPictureEntryProfile(t *testing.T) {
 	path := os.Getenv("JITLLM_PICPROF_MODEL")
 	if path == "" {
@@ -34,6 +36,23 @@ func TestPictureEntryProfile(t *testing.T) {
 	defer m.Close()
 	s := testInstance(t, m, 256, WithProfile(true))
 	defer s.Close()
+	where := "the CPU"
+	if dev := os.Getenv("JITLLM_PICPROF_CARD"); dev != "" {
+		g, err := openGPU(t, gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff))
+		if err != nil || g == nil {
+			noDevice(t, dev, err)
+		}
+		defer g.Close()
+		ps := runOf(s, jlm.ReadsPixels).s
+		nb := len(pixelGraphs(m).Blocks)
+		if err := ps.SetDeviceLayers(g, nb); err != nil {
+			t.Fatal(err)
+		}
+		if n := ps.GPULayers(); n != nb {
+			t.Fatalf("%d of the picture's %d blocks placed on %s: %s", n, nb, dev, g.Err())
+		}
+		where = fmt.Sprintf("%s, the picture's %d blocks on %s", where, nb, dev)
+	}
 	img := image.NewNRGBA(image.Rect(0, 0, w, h))
 	for y := range h {
 		for x := range w {
@@ -80,7 +99,14 @@ func TestPictureEntryProfile(t *testing.T) {
 	}
 	slices.SortFunc(rows, func(a, b row) int { return int(b.p.Nanos - a.p.Nanos) })
 	var b strings.Builder
-	fmt.Fprintf(&b, "%dx%d picture: %.1f ms an encode\n", w, h, float64(per.Microseconds())/1e3)
+	var entry int64
+	for i, ns := range byForm {
+		if forms[i] != st.HeadForm() {
+			entry += ns
+		}
+	}
+	fmt.Fprintf(&b, "%dx%d picture on %s: %.1f ms an encode, the entry's kernels %.1f ms\n", w, h, where,
+		float64(per.Microseconds())/1e3, float64(entry)/1e6/n)
 	for i, ns := range byForm {
 		if ns > 0 {
 			fmt.Fprintf(&b, "  form %d of %d: %.1f ms a picture\n", i, len(forms), float64(ns)/1e6/n)
