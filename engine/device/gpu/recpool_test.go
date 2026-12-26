@@ -2,6 +2,7 @@ package gpu
 
 import (
 	"fmt"
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"testing"
 
 	"github.com/jitllm/jitllm/backend"
@@ -186,7 +187,7 @@ func TestRecurrentPoolReturnsEveryByte(t *testing.T) {
 func TestMigrateRecMovesOnlyItsSeat(t *testing.T) {
 	devs := realDevices(t)
 	if len(devs) == 0 {
-		t.Skip("no GPU backend on this host")
+		testdevices.NoCard(t, "no GPU backend on this host")
 	}
 	for _, d := range devs {
 		// The tier owns the device and closes it, so one tier serves both

@@ -286,10 +286,13 @@ func batchSeamMovesWith(t *testing.T, p string, bound float64, relocate bool, mo
 					// their slot where the probe carved them from pieces it
 					// held (synth-kimik3's per-row head missed the floor by
 					// two such slots and the slack, formed nothing, and the
-					// rows grew into the room it would hold).
+					// rows grew into the room it would hold). Both leave out the
+					// rows' walks (Stats.OptionalBytes): a squeezed card gives
+					// them back before it moves a block, and the rows grew into
+					// the room they held with every block still placed.
 					st := pg.Stats()
-					squeezed = pg.Bytes() - (st.KVPoolBytes - min(st.KVBytes, st.KVPoolBytes))
-					floorKept, paged = pg.Bytes()-st.KVFreeBytes+st.Slack+64<<10, true
+					squeezed = pg.Bytes() - st.OptionalBytes - (st.KVPoolBytes - min(st.KVBytes, st.KVPoolBytes))
+					floorKept, paged = pg.Bytes()-st.OptionalBytes-st.KVFreeBytes+st.Slack+64<<10, true
 				}
 				ps.Close()
 				pg.Close()
@@ -308,32 +311,80 @@ func batchSeamMovesWith(t *testing.T, p string, bound float64, relocate bool, mo
 				}
 			}
 			if paged {
-				// The steps before the first move, under the strict squeeze.
-				attach(squeezed)
-				placed := st.devCount()
-				for step := range first {
-					switch step {
-					case 3:
-						st.Retire(1)
-					case 6:
-						st.Retire(2)
+				// The squeeze is the first of the strict squeeze, the floor and
+				// what the floor's attach holds at its floor under which the
+				// attach places every block and the rows relocate one by the
+				// first move. An attach that places them all is attached again
+				// at what it holds at its floor, where that is less and still
+				// places them all (tighten): the probe's bytes count the walks'
+				// driver rounding too, which a card that forms no walk leaves
+				// free (AltUp's attach held 5 MiB under the strict squeeze, and
+				// the rows' first page fit in it). On Vulkan, synth-hunyuan's
+				// strict squeeze placed 2 of its 3 blocks, and the floor left
+				// room the rows did not outgrow by the first move.
+				tighten := func() bool {
+					s := g.Stats()
+					held := g.Bytes() - s.KVFreeBytes + s.Slack + 64<<10
+					if st.devCount() != c.NLayer || held >= squeezed {
+						return false
 					}
-					toks := make([]int32, rows)
-					for r := range toks {
-						toks[r] = stream[r][st.SeqPos(r)]
+					st.Close()
+					g.Close()
+					loose := squeezed
+					squeezed = held
+					attach(squeezed)
+					if st.devCount() == c.NLayer {
+						return true
 					}
-					if _, err := st.ForwardBatch(toks); err != nil {
-						t.Fatalf("step %d under a squeeze of %d bytes: %v", step, squeezed, err)
-					}
+					st.Close()
+					g.Close()
+					squeezed = loose
+					attach(squeezed)
+					return false
 				}
-				relocated, kept := st.Relocations(), st.devCount()
-				st.Close()
-				g.Close()
-				if relocated == 0 || kept == 0 || placed < c.NLayer {
-					t.Logf("%d of %d placed at attach, %d block(s) relocated and %d placed by the first move under a "+
-						"squeeze of %d bytes (%q): the seats' floor stays, %d",
-						placed, c.NLayer, relocated, kept, squeezed, g.Err(), floorKept)
+				// The steps before the first move, under the attach made.
+				relocates := func() bool {
+					placed := st.devCount()
+					for step := range first {
+						switch step {
+						case 3:
+							st.Retire(1)
+						case 6:
+							st.Retire(2)
+						}
+						toks := make([]int32, rows)
+						for r := range toks {
+							toks[r] = stream[r][st.SeqPos(r)]
+						}
+						if _, err := st.ForwardBatch(toks); err != nil {
+							t.Fatalf("step %d under a squeeze of %d bytes: %v", step, squeezed, err)
+						}
+					}
+					relocated, kept := st.Relocations(), st.devCount()
+					st.Close()
+					g.Close()
+					if relocated == 0 || kept == 0 || placed < c.NLayer {
+						t.Logf("%d of %d placed at attach, %d block(s) relocated and %d placed by the first move under a "+
+							"squeeze of %d bytes (%q): the seats' floor stays, %d",
+							placed, c.NLayer, relocated, kept, squeezed, g.Err(), floorKept)
+						return false
+					}
+					return true
+				}
+				attach(squeezed)
+				tighten()
+				if !relocates() {
 					squeezed = floorKept
+					attach(squeezed)
+					if !relocates() {
+						attach(squeezed)
+						if !tighten() {
+							st.Close()
+							g.Close()
+						} else if !relocates() {
+							squeezed = floorKept
+						}
+					}
 				}
 			}
 			attach(squeezed)
