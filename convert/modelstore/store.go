@@ -152,9 +152,7 @@ func Find(stores []string, name string) (*Model, error) {
 		if err != nil {
 			return nil, err
 		}
-		var mf struct {
-			Layers []Layer `json:"layers"`
-		}
+		var mf findMf
 		if err := json.Unmarshal(b, &mf); err != nil {
 			return nil, fmt.Errorf("modelstore: manifest %s: %w", paths[0], err)
 		}
@@ -162,6 +160,10 @@ func Find(stores []string, name string) (*Model, error) {
 		return m, nil
 	}
 	return nil, fmt.Errorf("%w: no store of %s holds a manifest for %s", ErrNotFound, strings.Join(stores, ", "), name)
+}
+
+type findMf struct {
+	Layers []Layer `json:"layers"`
 }
 
 // hostOf is the registry host a manifest's path is under:
