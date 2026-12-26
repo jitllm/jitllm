@@ -199,6 +199,14 @@ func (in *Instance) enterCall(tr *runState) {
 	}
 }
 
+// endCall is leaveCall at a call's every exit, but for the gate's
+// violation (callKept).
+func (in *Instance) endCall(tr *runState) {
+	if !in.callKept {
+		in.leaveCall(tr)
+	}
+}
+
 // leaveCall gives the instance its own frame, session and view back.
 func (in *Instance) leaveCall(tr *runState) {
 	if in.places[routeView] != tr.prevView {
@@ -463,7 +471,7 @@ func (s *Instance) readyFor(k jlm.Reads) (int, error) {
 func (s *Instance) encode(in *model.Input, dst, deep []float32) error {
 	tr := s.encoders[in.Seg].run
 	s.enterCall(tr)
-	defer s.leaveCall(tr)
+	defer s.endCall(tr)
 	st := tr.run.Stated
 	if st == nil {
 		return fmt.Errorf("model: the run of %d blocks at %d states nothing to run it: "+

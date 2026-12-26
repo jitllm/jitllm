@@ -185,6 +185,9 @@ type Instance struct {
 	histMore [][]graph.HistoryRead
 	kvGroup  []int
 	winOf    []blockWindow
+	// callKept is TestACallLeavesTheSequenceAsItWas' violation: a run's
+	// call keeps the instance in its frame and session past its end.
+	callKept bool
 	// runSpans is the blocks of each of the model's runs the instance runs
 	// as calls of its own (runRanges), placed, paged and bound with its own
 	// blocks; none on an instance running no runs.
@@ -4684,7 +4687,7 @@ func (s *Instance) holdFrames() {
 // holdFrame keeps (d > 0) or lets go of block li's frames where route r's
 // device runs it from them.
 func (s *Instance) holdFrame(li, r, d int) {
-	if s.framesHeld && s.fromFrames[r] && s.holdsBlock(li) {
+	if s.framesHeld && r >= 0 && s.fromFrames[r] && s.holdsBlock(li) {
 		s.keep(li, li+1, d)
 	}
 }
