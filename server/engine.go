@@ -3888,19 +3888,13 @@ func pagerBudget(share uint64) uint64 { return max(share, 1) }
 // It is an Engine method because lm.sessions is written under e.mu, not
 // lm.mu.
 func (e *Engine) applyPageBudget(lm *LoadedModel, newest *engine.Instance) {
-	lm.mu.Lock()
-	defer lm.mu.Unlock()
-	if lm.m.PageSize() == 0 || lm.budget == 0 {
-		return // not a container, or no budget to divide
-	}
-	avail := lm.hostWeightShare(lm.budget)
-
 	// The newest session is not in the map yet, so it is counted separately;
 	// a rebudget has none. A history is what it has committed (KVBytes), not
 	// its context: pages are committed as it grows, and charging the whole
 	// context up front left a long-context model's pager one byte. The share
 	// is re-divided as histories grow (after every generate) and when one is
-	// given back (CloseSession).
+	// given back (CloseSession). The sessions are read under e.mu before
+	// lm.mu is taken: a rebudget takes each model's lm.mu under e.mu.
 	var kv uint64
 	minDev := lm.m.Cfg.NLayer
 	if newest != nil {
@@ -3918,6 +3912,12 @@ func (e *Engine) applyPageBudget(lm *LoadedModel, newest *engine.Instance) {
 		minDev = 0 // no session has placed anything yet
 	}
 	e.mu.RUnlock()
+	lm.mu.Lock()
+	defer lm.mu.Unlock()
+	if lm.m.PageSize() == 0 || lm.budget == 0 {
+		return // not a container, or no budget to divide
+	}
+	avail := lm.hostWeightShare(lm.budget)
 	// The instance's routed step scratch: one step's rows across sessions, held
 	// between steps for the next.
 	kv += lm.stepScratchBytes()
