@@ -79,15 +79,30 @@ func (k *Kernel) intervalOf(i int, d *sliceDomain, memo map[int]interval) (inter
 	case OpThread:
 		v = d.thread
 	case OpIter:
-		// A trip bounds the iteration only where no count runs past it,
-		// as below reads it.
+		// A loop with a count runs its count's value times, capped or
+		// not; a spread loop's iteration is its thread plus its trips
+		// times the group, up to the group's last thread on its last trip.
 		if nd.At < 0 || nd.At >= len(k.Loops) {
 			return interval{}, false
 		}
-		if l := k.Loops[nd.At]; l.Trip <= 0 || l.Count != 0 && !l.Capped {
+		l := k.Loops[nd.At]
+		switch {
+		case l.Count > 0:
+			n, ok := k.intervalOf(l.Count-1, d, memo)
+			if !ok {
+				return interval{}, false
+			}
+			v = interval{0, max(n.hi, 1) - 1}
+			if l.Capped && l.Trip > 0 {
+				v.hi = min(v.hi, uint32(l.Trip-1))
+			}
+		case l.Trip <= 0:
 			return interval{}, false
+		case l.Spread && k.Group > 0:
+			v = interval{0, uint32((l.Trip+k.Group-1)/k.Group*k.Group - 1)}
+		default:
+			v = interval{0, uint32(l.Trip - 1)}
 		}
-		v = interval{0, uint32(k.Loops[nd.At].Trip - 1)}
 	case OpLoad:
 		if k.Bufs[nd.Buf].Operand != TableCall.op() {
 			return interval{}, false
@@ -205,6 +220,37 @@ func intervalOp(op Op, a, b interval) (interval, bool) {
 	return interval{}, false
 }
 
+// guardedAt narrows memo by the guards of the loops holding loop at: a loop
+// whose count is select(x < c, n, 0) runs only where x is below c, so
+// within it x's interval is cut at c-1. False where a guard's x cannot
+// reach below its c: nothing in the loop runs.
+func (k *Kernel) guardedAt(at int, d *sliceDomain, memo map[int]interval) bool {
+	for l := at; l >= 0 && l < len(k.Loops); l = k.Loops[l].Parent {
+		if k.Loops[l].Count <= 0 {
+			continue
+		}
+		sel := k.Nodes[k.Loops[l].Count-1]
+		if sel.Op != OpSelect || k.Nodes[sel.C].Op != OpConst || k.Nodes[sel.C].Imm != 0 {
+			continue
+		}
+		less := k.Nodes[sel.A]
+		if less.Op != OpLess || k.Nodes[less.B].Op != OpConst {
+			continue
+		}
+		v, ok := k.intervalOf(less.A, d, memo)
+		if !ok {
+			continue
+		}
+		c := uint32(k.Nodes[less.B].Imm)
+		if c == 0 || v.lo >= c {
+			return false
+		}
+		v.hi = min(v.hi, c-1)
+		memo[less.A] = v
+	}
+	return true
+}
+
 // slicedRows reports whether, over every coordinate, thread and loop
 // iteration, each store of pr to an output c reads lands in its element's
 // own row, and each load of c of one lands in the t rows its leading
@@ -223,14 +269,20 @@ func slicedRows(pr, c *Kernel, t int) bool {
 	// reach is the rows [lo, hi) an access of buffer b whose index spans
 	// ix addresses: ix itself where it is the row coordinate (Ax[0]).
 	reach := func(k *Kernel, b int, flat bool, ix interval) (lo, hi uint32) {
+		if ix.lo > ix.hi {
+			return 0, 0
+		}
 		if !flat {
 			return ix.lo, ix.hi + 1
 		}
 		s := uint32(stride[k.Bufs[b].Operand])
 		return ix.lo / s, ix.hi/s + 1
 	}
-	index := func(k *Kernel, A int, imm int64, ax []int, d *sliceDomain) (interval, bool, bool) {
+	index := func(k *Kernel, at, A int, imm int64, ax []int, d *sliceDomain) (interval, bool, bool) {
 		memo := map[int]interval{}
+		if !k.guardedAt(at, d, memo) {
+			return interval{1, 0}, true, true
+		}
 		if ax != nil {
 			v, ok := k.intervalOf(ax[0], d, memo)
 			return v, false, ok
@@ -268,11 +320,11 @@ func slicedRows(pr, c *Kernel, t int) bool {
 			if _, ok := stride[pr.Bufs[st.Buf].Operand]; !ok {
 				continue
 			}
-			ix, flat, ok := index(pr, st.Ix, 0, st.Ax, d)
+			ix, flat, ok := index(pr, st.At, st.Ix, 0, st.Ax, d)
 			if !ok {
 				return false
 			}
-			if lo, hi := reach(pr, st.Buf, flat, ix); lo != uint32(row) || hi != uint32(row+1) {
+			if lo, hi := reach(pr, st.Buf, flat, ix); hi > lo && (lo != uint32(row) || hi != uint32(row+1)) {
 				return false
 			}
 		}
@@ -290,11 +342,11 @@ func slicedRows(pr, c *Kernel, t int) bool {
 			if _, ok := stride[c.Bufs[nd.Buf].Operand]; !ok {
 				continue
 			}
-			ix, flat, ok := index(c, nd.A, nd.Imm, nd.Ax, d)
+			ix, flat, ok := index(c, -1, nd.A, nd.Imm, nd.Ax, d)
 			if !ok {
 				return false
 			}
-			if lo, hi := reach(c, nd.Buf, flat, ix); lo < first || hi > first+uint32(t) {
+			if lo, hi := reach(c, nd.Buf, flat, ix); hi > lo && (lo < first || hi > first+uint32(t)) {
 				return false
 			}
 		}
