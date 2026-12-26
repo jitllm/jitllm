@@ -8,37 +8,37 @@ type FirstTerm struct{}
 
 func (FirstTerm) Name() string { return "firstterm" }
 
-func (p FirstTerm) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		var m *Kernel
-		hs := k.Homes()
-		for f, nd := range k.Nodes {
-			if nd.Op != OpFold || k.Nodes[nd.B].Op != OpConst || k.extremeTerm(f) < 0 || len(k.Loops[nd.At].Cursors) > 0 {
-				continue
+func (p FirstTerm) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p FirstTerm) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	var m *Kernel
+	hs := k.Homes()
+	for f, nd := range k.Nodes {
+		if nd.Op != OpFold || k.Nodes[nd.B].Op != OpConst || k.extremeTerm(f) < 0 || len(k.Loops[nd.At].Cursors) > 0 {
+			continue
+		}
+		for _, g := range k.foldsOf(nd.At) {
+			if k.carriedBy(g) == f {
+				f = -1
+				break
 			}
-			for _, g := range k.foldsOf(nd.At) {
-				if k.carriedBy(g) == f {
-					f = -1
-					break
-				}
-			}
-			if f < 0 || !k.readAlongside(f, hs) {
-				continue
-			}
-			it := k.iterOf(nd.At)
-			if it < 0 {
-				continue
-			}
-			if m == nil {
-				m = k.clone()
-			}
-			m.Nodes[f].B = m.copyOf(m.extremeTerm(f), map[int]int{it: m.u32(0)})
+		}
+		if f < 0 || !k.readAlongside(f, hs) {
+			continue
+		}
+		it := k.iterOf(nd.At)
+		if it < 0 {
+			continue
 		}
 		if m == nil {
-			return nil, false, nil
+			m = k.clone()
 		}
-		return []*Kernel{m}, true, nil
-	})
+		m.Nodes[f].B = m.copyOf(m.extremeTerm(f), map[int]int{it: m.u32(0)})
+	}
+	if m == nil {
+		return nil, false, nil
+	}
+	return []*Kernel{m}, true, nil
 }
 
 // readAlongside reports whether fold f is read by no store and only in loops

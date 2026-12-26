@@ -13,59 +13,59 @@ type HalfSplit struct {
 
 func (HalfSplit) Name() string { return "halfsplit" }
 
-func (p HalfSplit) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
+func (p HalfSplit) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p HalfSplit) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 	if d.Kind != DeviceCPU || d.ISA&p.Tier != p.Tier || d.ISA&p.Unless != 0 {
-		return ks, nil
+		return nil, false, nil
 	}
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		if k.Unsplit {
-			return nil, false, nil
+	if k.Unsplit {
+		return nil, false, nil
+	}
+	var m *Kernel
+	readers, reader := k.readerCounts()
+	for i := range k.Nodes {
+		if k.dotBound(i) < 0 || !k.dotZero(k.Nodes[i].C) {
+			continue
 		}
-		var m *Kernel
-		readers, reader := k.readerCounts()
-		for i := range k.Nodes {
-			if k.dotBound(i) < 0 || !k.dotZero(k.Nodes[i].C) {
-				continue
+		chain := []int{i}
+		for cur := i; readers[cur] == 1; {
+			j := reader[cur]
+			nd := &k.Nodes[j]
+			if k.dotBound(j) < 0 || nd.C != cur || nd.A == cur || nd.B == cur {
+				break
 			}
-			chain := []int{i}
-			for cur := i; readers[cur] == 1; {
-				j := reader[cur]
-				nd := &k.Nodes[j]
-				if k.dotBound(j) < 0 || nd.C != cur || nd.A == cur || nd.B == cur {
-					break
-				}
-				chain = append(chain, j)
-				cur = j
-			}
-			cuts := k.halfCuts(chain)
-			if len(cuts) == 0 {
-				continue
-			}
-			if m == nil {
-				m = k.clone()
-			}
-			zero, acc, at := k.Nodes[i].C, -1, -1
-			for _, c := range cuts {
-				prev, last := chain[c.start-1], chain[c.end]
-				if at == c.start-1 {
-					prev = acc
-				}
-				m.Nodes[chain[c.start]].C = zero
-				s := m.add(Node{Op: OpAdd, Type: ir.I32, A: prev, B: last})
-				acc, at = s, c.end
-				if c.end+1 < len(chain) {
-					m.Nodes[chain[c.end+1]].C = s
-				} else {
-					m.redirect(last, s, s)
-				}
-			}
+			chain = append(chain, j)
+			cur = j
+		}
+		cuts := k.halfCuts(chain)
+		if len(cuts) == 0 {
+			continue
 		}
 		if m == nil {
-			return nil, false, nil
+			m = k.clone()
 		}
-		m.Split = true
-		return []*Kernel{m}, true, nil
-	})
+		zero, acc, at := k.Nodes[i].C, -1, -1
+		for _, c := range cuts {
+			prev, last := chain[c.start-1], chain[c.end]
+			if at == c.start-1 {
+				prev = acc
+			}
+			m.Nodes[chain[c.start]].C = zero
+			s := m.add(Node{Op: OpAdd, Type: ir.I32, A: prev, B: last})
+			acc, at = s, c.end
+			if c.end+1 < len(chain) {
+				m.Nodes[chain[c.end+1]].C = s
+			} else {
+				m.redirect(last, s, s)
+			}
+		}
+	}
+	if m == nil {
+		return nil, false, nil
+	}
+	m.Split = true
+	return []*Kernel{m}, true, nil
 }
 
 type halfCut struct{ start, end int }
