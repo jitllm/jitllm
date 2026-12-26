@@ -183,45 +183,61 @@ exist), `w = scale*q + bias`, described by config.json's `quantization` block.
 - **Scope:** 4-bit at group 64 first, 32/128 if cheap, then 8-bit. MLX's
   mxfp4 mode maps onto the existing MXFP4.
 
-## 9. Ideas from Strata (single-model MoE engine for gaming GPUs)
+## 9. A large mixture on a small card
 
-Strata (github.com/Niko1221/Strata, C++/CUDA/HIP) runs one ~125B hybrid MoE,
-Qwen3.8-Flash-Next, on a 12-16 GB card plus RAM, and claims 53-93 tok/s
-decode on an RTX 5070 (not measured here). Our streamed Qwen3-Next-80B on a
-4 GB card reads 0.78 tok/s; the gap is design, not kernels. In value order:
+A mixture whose experts do not fit the card is where the design sets the rate,
+not the kernels. Our streamed Qwen3-Next-80B on a 4 GB card reads 0.78 tok/s.
+Qwen3.8-Flash-Next (103.7 GiB at UD-Q4_K_XL) on one 16 GB V100 and a Xeon
+E5-2680 v4 reads 13.7 tok/s, its card's page space holding 2027 of its 24576
+streamed expert pages (8.2%). In value order:
 
-1. **The expert as the unit of placement, computed where it lives.** The GPU
-   computes the experts cached in VRAM while the CPU computes the uncached
-   ones in place from pinned RAM, concurrently, and a tunable share of misses
-   (`pcie_frac`, 0.2-0.55) is fetched over PCIe instead
-   (`src/kernels/cpu/expert.cpp`, `src/program/generate.cpp`). We place whole
-   blocks on one side, or stream every routed expert to the card.
-2. **An adaptive expert cache on the device.** Every 4 steps it swaps up to 96
-   of the most-routed missing experts in for the least-routed resident ones,
-   by decayed counts, while the CPU computes the outgoing ones so no token
-   stalls (`adapt_every`/`adapt_swaps`, `resident_stage_swaps`); an offline
-   routing profile seeds it. The device-side twin of our host expert LRU.
-3. **Speculative decoding with the model's own MTP head:** up to 3 drafted
-   tokens checked in one pass, 2.4-3.2 tokens a pass, 1.6-1.8x decode. Our
-   converter used to set MTP blocks aside (`convert/qwen35.go`). Built:
+1. **The expert as the unit of placement, computed where it lives.** The card
+   runs the picks its page space holds while the host runs the rest from its
+   own frames, both at once, and a miss is uploaded only where the measured
+   rates price the upload cheaper. Built: the split selection
+   (`engine.WithSplitSelection`, on by default) and the missed picks run over
+   the card's selection (`engine.WithMissedPicks`). It pays here because the
+   host runs missed experts from its frames at 20-25 GiB/s while an upload
+   over the V100's PCIe 3.0 x16 link measures 7-8 GiB/s. A decode that
+   uploads every miss reads 10.4-10.9 tok/s; with the split it reads 13.7.
+2. **A page space that follows the routing.** Every few steps, swap the
+   most-routed missing experts in for the least-routed held ones by decayed
+   counts, with the host computing the outgoing ones meanwhile so no token
+   waits, and seed the space from a routing profile measured over a prompt
+   corpus. Today a miss takes a page only on a step that uploads, and only
+   where a slot is free or the miss has been selected more often than the
+   page it replaces. Once the host is the cheaper side, a decode uploads
+   nothing, so the space holds what the prompt left: 86-91% of picks hit, and
+   every miss turned into a hit saves a host run or an upload.
+3. **Speculative decoding with the model's own prediction head.** Built:
    `jitllm run|speed -spec mtp`, with an adaptive draft count that stops
-   speculating where no count wins (`engine/spec.go`).
-4. **Recurrent-state checkpoints for conversations:** at turn boundaries,
-   every 16k prompt tokens and at the end of the system prompt, six kept
-   (~118 MB each) -- where a hybrid now restores at one point per prompt.
-5. Smaller: prompt-lookup drafting enabled only where measured acceptance
-   pays; the next layer's experts streamed over PCIe during this layer's
-   attention in prefill; long-context KV keeping only its most-read part on
-   the device; a multi-GPU layer split from a fitted cost model.
-6. Reach beyond today's inputs and hardware: converting the AWQ, GPTQ and
-   EXL3 safetensors checkpoints a large share of quantized releases ship as;
-   an Intel AMX emitter for int8 and bf16 matrix units on recent Xeons;
-   a native ROCm backend for AMD cards beside Vulkan; and audio (Whisper
-   speech-to-text, then TTS) as the next modality after vision.
+   speculating where no count wins (`engine/spec.go`). It pays because decode
+   is bound by the bytes it reads (Qwen3.8-Flash-Next touches 5.9 GiB of
+   weights a token), and a pass that verifies several drafted tokens reads
+   them once for all the tokens it accepts.
+4. **Recurrent-state checkpoints for conversations.** Keep the recurrent state
+   at turn boundaries, at the end of the system prompt and at intervals through
+   a long prompt, several at once, where a hybrid now restores at one point per
+   prompt. A recurrent layer's state has one size at any context, so a
+   checkpoint costs the same at 1k tokens as at 100k, while a restore that
+   finds none replays the whole prompt.
+5. Smaller:
+   - prompt-lookup drafting, enabled only where its measured acceptance pays;
+   - the next layer's experts streamed during this layer's attention in
+     prefill, since a card's copy engines run beside its kernels (CUDA's
+     `asyncEngineCount`);
+   - long-context KV that keeps only its most-read part on the device;
+   - a multi-GPU layer split from a fitted cost model.
+6. Reach beyond today's inputs and hardware:
+   - converting the AWQ, GPTQ and EXL3 safetensors checkpoints that a large
+     share of quantized releases ship as;
+   - an Intel AMX emitter for the int8 and bf16 matrix units on recent Xeons;
+   - a native ROCm backend for AMD cards beside Vulkan;
+   - audio (Whisper speech-to-text, then TTS) as the next modality after
+     vision.
 
-Not applicable: per-model kernel specialisation, the ggml kernels, a
-single-user server, and its "speed projection" (a refusal-removing control
-vector, not an optimisation).
+Outside the design: kernels written for one model (RULE 8: every kernel is
+composed for the device in front of it), and a server for one user.
 
 ## 10. Ideas from "AI as a compiler" (arXiv 2609.36800)
 
