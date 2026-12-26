@@ -806,6 +806,9 @@ type Stats struct {
 	// SplitMisses those they left to the host; SplitFills counts the steps that would have split and filled
 	// instead, the space holding no page to stand in for a miss.
 	SplitSteps, SplitRowSteps, SplitHits, SplitMisses, SplitFills int
+	// SplitAhead counts the split steps that launched their codes past the
+	// banks before the host ran its share, the card running them meanwhile.
+	SplitAhead int
 	// MissUploads and MissHosted count the steps whose selection missed the
 	// page space and whose misses were uploaded or run on the host, by phase
 	// (0 a one-row step, 1 a step of several rows), as the measured cost
@@ -1355,6 +1358,7 @@ func (s *Stats) add(o Stats) {
 	s.SplitHits += o.SplitHits
 	s.SplitMisses += o.SplitMisses
 	s.SplitFills += o.SplitFills
+	s.SplitAhead += o.SplitAhead
 	s.MissUpBytes += o.MissUpBytes
 	s.MissUpSecs += o.MissUpSecs
 	s.MissHostBytes += o.MissHostBytes

@@ -14,120 +14,120 @@ type Induction struct {
 
 func (Induction) Name() string { return "induction" }
 
-func (p Induction) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		var m *Kernel
-		live, addr := k.Live(), k.addressNodes()
-		vec := map[int]int{}
-		for c := range k.Loops {
-			it := k.iterOf(c)
-			if it < 0 {
-				continue
-			}
-			l := k.Loops[c]
-			from, data := it, k.dataReaders(it, live, addr)
-			mixed := k.mixedReaders(it, live, addr)
-			v, cont := vec[l.Of-1]
-			if l.Lanes == 0 && l.Of > 0 && cont {
-				for d, nd := range k.Nodes {
-					if nd.Op == OpAdd && nd.B == it && live[d] {
-						if dr := k.dataReaders(d, live, addr); len(dr) > 0 {
-							from, data = d, dr
-						}
+func (p Induction) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p Induction) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	var m *Kernel
+	live, addr := k.Live(), k.addressNodes()
+	vec := map[int]int{}
+	for c := range k.Loops {
+		it := k.iterOf(c)
+		if it < 0 {
+			continue
+		}
+		l := k.Loops[c]
+		from, data := it, k.dataReaders(it, live, addr)
+		mixed := k.mixedReaders(it, live, addr)
+		v, cont := vec[l.Of-1]
+		if l.Lanes == 0 && l.Of > 0 && cont {
+			for d, nd := range k.Nodes {
+				if nd.Op == OpAdd && nd.B == it && live[d] {
+					if dr := k.dataReaders(d, live, addr); len(dr) > 0 {
+						from, data = d, dr
 					}
 				}
 			}
-			if l.Lanes == 0 || from != it {
-				mixed = nil
-			}
-			if len(data) == 0 && len(mixed) == 0 {
-				continue
-			}
-			if m == nil {
-				m = k.clone()
-			}
-			start, step := m.add(Node{Op: OpConst, Type: ir.I32}), int64(1)
-			switch {
-			case l.Lanes > 0:
-				start, step = m.add(Node{Op: OpLanes, Type: ir.I32, Imm: int64(l.Lanes)}), int64(l.Lanes*max(1, l.Copies))
-			case from != it:
-				start = v
-			}
-			f := m.add(Node{Op: OpFold, At: c, Type: ir.I32, B: start, Running: true})
-			for _, r := range data {
-				m.mapOperands(&m.Nodes[r], func(x int) int {
-					if x == from {
-						return f
-					}
-					return x
-				})
-			}
-			// A value computed from the iteration that also feeds an address
-			// keeps the iteration there and reads the lanes' where it is data:
-			// its chain from the iteration is made again over the fold.
-			made := map[int]int{it: f}
-			var over func(i int) int
-			over = func(i int) int {
-				if j, ok := made[i]; ok {
-					return j
-				}
-				if !k.readsNode(i, it) {
-					return i
-				}
-				nd := m.Nodes[i]
-				m.mapOperands(&nd, over)
-				made[i] = m.add(nd)
-				return made[i]
-			}
-			for _, r := range mixed {
-				if r.store {
-					m.Stores[r.at].Val = over(m.Stores[r.at].Val)
-					continue
-				}
-				// over adds nodes: a pointer into them goes stale.
-				nd := m.Nodes[r.at]
-				m.mapOperands(&nd, func(x int) int {
-					if x != it && addr[x] && k.readsNode(x, it) {
-						return over(x)
-					}
-					return x
-				})
-				m.Nodes[r.at] = nd
-			}
-			st := m.add(Node{Op: OpConst, Type: ir.I32, Imm: step})
-			if from != it {
-				m.Nodes[st].Hint = p.Tail
-			}
-			m.Nodes[f].A = m.bin(OpAdd, ir.I32, f, st)
-			if l.Lanes > 0 {
-				vec[c] = f
-				// An unrolled copy's iteration, the trip's plus a whole
-				// number of vectors, read as data: the lanes' plus as many.
-				for d, nd := range k.Nodes {
-					if nd.Op != OpAdd || nd.A != it || !live[d] || k.Nodes[nd.B].Op != OpConst {
-						continue
-					}
-					dr := k.dataReaders(d, live, addr)
-					if len(dr) == 0 {
-						continue
-					}
-					off := m.bin(OpAdd, ir.I32, f, m.add(Node{Op: OpConst, Type: ir.I32, Imm: k.Nodes[nd.B].Imm}))
-					for _, r := range dr {
-						m.mapOperands(&m.Nodes[r], func(x int) int {
-							if x == d {
-								return off
-							}
-							return x
-						})
-					}
-				}
-			}
+		}
+		if l.Lanes == 0 || from != it {
+			mixed = nil
+		}
+		if len(data) == 0 && len(mixed) == 0 {
+			continue
 		}
 		if m == nil {
-			return nil, false, nil
+			m = k.clone()
 		}
-		return []*Kernel{m}, true, nil
-	})
+		start, step := m.add(Node{Op: OpConst, Type: ir.I32}), int64(1)
+		switch {
+		case l.Lanes > 0:
+			start, step = m.add(Node{Op: OpLanes, Type: ir.I32, Imm: int64(l.Lanes)}), int64(l.Lanes*max(1, l.Copies))
+		case from != it:
+			start = v
+		}
+		f := m.add(Node{Op: OpFold, At: c, Type: ir.I32, B: start, Running: true})
+		for _, r := range data {
+			m.mapOperands(&m.Nodes[r], func(x int) int {
+				if x == from {
+					return f
+				}
+				return x
+			})
+		}
+		// A value computed from the iteration that also feeds an address
+		// keeps the iteration there and reads the lanes' where it is data:
+		// its chain from the iteration is made again over the fold.
+		made := map[int]int{it: f}
+		var over func(i int) int
+		over = func(i int) int {
+			if j, ok := made[i]; ok {
+				return j
+			}
+			if !k.readsNode(i, it) {
+				return i
+			}
+			nd := m.Nodes[i]
+			m.mapOperands(&nd, over)
+			made[i] = m.add(nd)
+			return made[i]
+		}
+		for _, r := range mixed {
+			if r.store {
+				m.Stores[r.at].Val = over(m.Stores[r.at].Val)
+				continue
+			}
+			// over adds nodes: a pointer into them goes stale.
+			nd := m.Nodes[r.at]
+			m.mapOperands(&nd, func(x int) int {
+				if x != it && addr[x] && k.readsNode(x, it) {
+					return over(x)
+				}
+				return x
+			})
+			m.Nodes[r.at] = nd
+		}
+		st := m.add(Node{Op: OpConst, Type: ir.I32, Imm: step})
+		if from != it {
+			m.Nodes[st].Hint = p.Tail
+		}
+		m.Nodes[f].A = m.bin(OpAdd, ir.I32, f, st)
+		if l.Lanes > 0 {
+			vec[c] = f
+			// An unrolled copy's iteration, the trip's plus a whole
+			// number of vectors, read as data: the lanes' plus as many.
+			for d, nd := range k.Nodes {
+				if nd.Op != OpAdd || nd.A != it || !live[d] || k.Nodes[nd.B].Op != OpConst {
+					continue
+				}
+				dr := k.dataReaders(d, live, addr)
+				if len(dr) == 0 {
+					continue
+				}
+				off := m.bin(OpAdd, ir.I32, f, m.add(Node{Op: OpConst, Type: ir.I32, Imm: k.Nodes[nd.B].Imm}))
+				for _, r := range dr {
+					m.mapOperands(&m.Nodes[r], func(x int) int {
+						if x == d {
+							return off
+						}
+						return x
+					})
+				}
+			}
+		}
+	}
+	if m == nil {
+		return nil, false, nil
+	}
+	return []*Kernel{m}, true, nil
 }
 
 // addressNodes is the nodes that feed an index a load or a store reads,

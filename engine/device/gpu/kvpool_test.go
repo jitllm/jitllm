@@ -3,6 +3,7 @@ package gpu
 import (
 	"encoding/binary"
 	"errors"
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"slices"
 	"testing"
 
@@ -288,7 +289,7 @@ func TestEvictionForBytesSendsHomeOnlyWhatFreesBytes(t *testing.T) {
 func TestKVPoolKeepsPagesAcrossAResize(t *testing.T) {
 	devs := realDevices(t)
 	if len(devs) == 0 {
-		t.Skip("no GPU backend on this host -- this gate proved nothing")
+		testdevices.NoCard(t, "no GPU backend on this host -- this gate proved nothing")
 	}
 	const p = 64
 	for _, dv := range devs {

@@ -20,6 +20,8 @@ const (
 	Q5_1 Type = 7
 	Q8_0 Type = 8
 	Q8_1 Type = 9
+	// Q2_K is 2-bit codes in sixteen 16-wide sub-blocks, each a four-bit
+	// scale and a four-bit minimum of the block's f16 d and dmin.
 	Q2_K Type = 10
 	Q3_K Type = 11
 	Q4_K Type = 12
@@ -268,7 +270,7 @@ func itoa(v uint64) string {
 // A gate that sweeps this cannot miss a newly added format, where hand-written
 // lists in each test once did.
 func PackedTypes() []Type {
-	return []Type{Q4_0, Q5_0, Q5_1, Q8_0, Q3_K, Q4_K, Q5_K, Q6_K, MXFP4, TQ2_0, TQ2_F32, IQ4_XS}
+	return []Type{Q4_0, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, MXFP4, TQ2_0, TQ2_F32, IQ4_XS}
 }
 
 // PlantScales overwrites every block's scale fields in src -- a buffer of whole
@@ -352,6 +354,8 @@ func scaleOffsets(t Type) ([]int, bool) {
 		return []int{0}, true // d
 	case Q4_K, Q5_K:
 		return []int{0, 2}, true // d, dmin
+	case Q2_K:
+		return []int{80, 82}, true // d, dmin, after the scales and the codes
 	case Q5_1:
 		return []int{0, 2}, true // d, m
 	case Q6_K:

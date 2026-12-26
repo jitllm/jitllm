@@ -1095,23 +1095,25 @@ func (g *devTier) spaceDue() bool {
 // a space, forms over it after. A placement that leaves the card no block
 // or head has nothing to warm or size, and leaves the card as a release
 // does (dropIfEmpty): its warm laid the step's tables' instances again, on
-// a card that runs none. Callers hold g.mu.
-func (g *devTier) sizeSpace() {
+// a card that runs none. It returns why a block it left on its plain bank
+// has no forms there, "" where every block has them. Callers hold g.mu.
+func (g *devTier) sizeSpace() (roomless string) {
 	if len(g.layers) == 0 && (g.bs == nil || g.bs.head == nil) {
 		g.dropIfEmpty()
-		return
+		return ""
 	}
 	g.prewarmPromptWidths()
 	if !g.spaceDue() {
-		return
+		return ""
 	}
 	fresh := len(g.uncachedStreams()) > 0
-	g.makeSpace(g.spaceRoom())
+	roomless = g.makeSpace(g.spaceRoom())
 	if fresh && g.space != nil {
 		g.prewarmComposed()
 	}
 	g.formRowWalks()
 	g.fillSpaceFromUses()
+	return roomless
 }
 
 // spaceRoom is the room the card's page space leaves beside it for what
@@ -1373,12 +1375,13 @@ func (g *devTier) shrinkSpace(n uint64) bool {
 // The seed its blocks joined at their offers (spaceAtOffer) is made again
 // at that size, and a sized space takes a block placed after it where its
 // page fits a slot; where it does not, the space is made again, wider,
-// for every block. Callers hold g.mu.
-func (g *devTier) makeSpace(owe uint64) {
+// for every block. It returns why a block no space took has no forms over
+// its plain bank, "" where every such block has them. Callers hold g.mu.
+func (g *devTier) makeSpace(owe uint64) (roomless string) {
 	ls := g.uncachedStreams()
 	sp := g.space
 	if len(ls) == 0 && (sp == nil || !sp.seed) {
-		return
+		return ""
 	}
 	stride := 0
 	for _, l := range ls {
@@ -1387,14 +1390,14 @@ func (g *devTier) makeSpace(owe uint64) {
 	if sp != nil {
 		if stride <= sp.stride && !sp.seed {
 			g.joinAll(ls, sp)
-			return
+			return ""
 		}
 		stride = max(stride, sp.stride)
 		in := g.spaceLayers()
 		// The seed is what its blocks' forms read: a card with no room for
 		// a wider space keeps it, never freed for one that does not fit.
 		if sp.seed && !g.seedOutgrown(sp, append(slices.Clip(ls), in...), stride, owe) {
-			return
+			return ""
 		}
 		for _, l := range in {
 			g.unjoin(l)
@@ -1404,7 +1407,7 @@ func (g *devTier) makeSpace(owe uint64) {
 	if next := g.fitSpace(ls, stride, owe, 0); next != nil {
 		g.SpacesMade++
 		g.joinAll(ls, next)
-		return
+		return ""
 	}
 	// The seed is what the blocks' forms read: a card with no room for more
 	// keeps it rather than leave them on banks no form reads.
@@ -1413,11 +1416,27 @@ func (g *devTier) makeSpace(owe uint64) {
 	}
 	// A block no space took back runs on its plain bank, formed over it
 	// here, at the placement, as unseed forms it.
+	return g.formPlain(ls)
+}
+
+// formPlain forms each block of ls no space holds over its plain bank, its
+// prompt part at the reserved width too, as an offer does, and returns why
+// one has no room for them, "" where every one has. Callers hold g.mu.
+func (g *devTier) formPlain(ls []*layer) (roomless string) {
 	for _, l := range ls {
 		if li := l.stream.li; !l.stream.cached() {
-			g.eachHistType(li, func() { g.prewarmComposedBlock(li, true) })
+			g.eachHistType(li, func() {
+				why := g.prewarmComposedBlock(li, true)
+				if why == "" {
+					why = g.promptRoomless(li)
+				}
+				if roomless == "" {
+					roomless = why
+				}
+			})
 		}
 	}
+	return roomless
 }
 
 // seedOutgrown says a space past seed sp, of stride-byte slots for blocks
@@ -2950,7 +2969,7 @@ func (g *GPU) prepHead(sid uint64, h *nn.Head) bool {
 		}
 		ok := d.PrepHead(h)
 		if ok {
-			d.respace()
+			ok = d.keepHead(h, true)
 		} else {
 			ok = d.headFromSpace(h)
 		}
@@ -2984,14 +3003,61 @@ func (d *devTier) headFromSpace(h *nn.Head) bool {
 	if sp == nil {
 		return false
 	}
-	ok := d.PrepHead(h)
-	if ok {
+	if !d.keepHead(h, d.PrepHead(h)) {
+		return false
+	}
+	d.mu.Lock()
+	d.SpaceYields++
+	d.mu.Unlock()
+	return true
+}
+
+// keepHead sizes the space once head h has its room (respace), placed
+// saying whether PrepHead placed it. Blocks outrank the head: one that
+// leaves a block on its plain bank no room for its forms there is given
+// back. A head with no other device (nn.Head.NoCPU) forms those blocks
+// first, as PrepHead refused it beside blocks not formed there yet, which
+// its admission could not count, and tries once more; refused again, the
+// engine's next try, a block streamed for it, counts them. A head not
+// placed leaves the space made again from its room.
+func (d *devTier) keepHead(h *nn.Head, placed bool) bool {
+	why := ""
+	if placed {
+		if why = d.respace(); why == "" {
+			return true
+		}
 		d.mu.Lock()
-		d.SpaceYields++
+		d.giveBackHead(d.bs)
+		d.mu.Unlock()
+	}
+	if h.NoCPU {
+		d.mu.Lock()
+		ls := d.uncachedStreams()
+		if len(ls) > 0 {
+			why = d.formPlain(ls)
+		}
+		d.mu.Unlock()
+		if len(ls) > 0 && why == "" {
+			if !d.PrepHead(h) {
+				d.respace()
+				return false
+			}
+			if why = d.respace(); why == "" {
+				return true
+			}
+			d.mu.Lock()
+			d.giveBackHead(d.bs)
+			d.mu.Unlock()
+		}
+	}
+	if why != "" {
+		d.mu.Lock()
+		d.Declined++
+		d.fail("the output projection leaves a block no room for its forms: " + why)
 		d.mu.Unlock()
 	}
 	d.respace()
-	return ok
+	return false
 }
 
 // SizeSpaces is nn.SpaceSizer: respace on every device.
@@ -3005,16 +3071,18 @@ func (g *GPU) SizeSpaces() {
 // sized (spaceDue): once the head has its room, where the placement's
 // close left the seed for it (endPlacement), or again where a charge after
 // it gave the space back (a buffer makes its room as every buffer does,
-// dropCaches).
-func (d *devTier) respace() {
+// dropCaches). It returns why a block it left on its plain bank has no
+// forms there (sizeSpace).
+func (d *devTier) respace() (roomless string) {
 	d.mu.Lock()
 	if d.spaceDue() {
-		d.sizeSpace()
+		roomless = d.sizeSpace()
 	}
 	d.mu.Unlock()
 	if !d.NoStreamWarm {
 		d.warmStreams(false)
 	}
+	return roomless
 }
 
 // EmbedRows gathers the input rows on the device that holds the head

@@ -1004,8 +1004,10 @@ type Blocks struct {
 
 func (Blocks) Name() string { return "blocks" }
 
-func (b Blocks) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(b.Name(), ks, b.apply)
+func (b Blocks) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(b, ks, d) }
+
+func (b Blocks) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	return b.apply(k)
 }
 
 func (b Blocks) apply(n *Kernel) ([]*Kernel, bool, error) {

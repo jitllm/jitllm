@@ -53,28 +53,28 @@ type ArgFields struct {
 
 func (Args) Name() string { return "args" }
 
-func (p Args) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		if k.Work || k.Group > 0 || k.Args != nil {
-			return nil, false, nil
-		}
-		m := k.clone()
-		f := p.Fields
-		if pf, ok := p.Parts[k.Part]; ok {
-			f = pf
-		}
-		if err := m.bindCoords(f); err != nil {
-			return nil, false, err
-		}
-		if err := m.bindCounts(f); err != nil {
-			return nil, false, err
-		}
-		m.bindBufs(f)
-		if err := m.oneBufferAField(); err != nil {
-			return nil, false, err
-		}
-		return []*Kernel{m}, true, nil
-	})
+func (p Args) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p Args) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	if k.Work || k.Group > 0 || k.Args != nil {
+		return nil, false, nil
+	}
+	m := k.clone()
+	f := p.Fields
+	if pf, ok := p.Parts[k.Part]; ok {
+		f = pf
+	}
+	if err := m.bindCoords(f); err != nil {
+		return nil, false, err
+	}
+	if err := m.bindCounts(f); err != nil {
+		return nil, false, err
+	}
+	m.bindBufs(f)
+	if err := m.oneBufferAField(); err != nil {
+		return nil, false, err
+	}
+	return []*Kernel{m}, true, nil
 }
 
 // bindCoords makes each coordinate of the calls' space the kernel still
