@@ -222,11 +222,14 @@ type Instance struct {
 	// pager all address block li as li -- so a draft instance and its trunk share
 	// one device without colliding.
 	lo, hi int
-	// layers is this instance's own copy of blocks [lo, hi) (layer): the
-	// spans its page-ins bind and the views cut from them, so no other
-	// instance's page-in moves them. bind serialises binding them: a move's
-	// staging binds beside the instance's own call.
+	// layers is this instance's own copy of the blocks it holds, block
+	// heldLo+i at i (layer): the spans its page-ins bind and the views cut
+	// from them, so no other instance's page-in moves them. bind serialises
+	// binding them: a move's staging binds beside the instance's own call.
+	// The blocks an instance holds are what it pages, binds and moves; the
+	// blocks a call runs, [lo, hi), are among them.
 	layers []model.Layer
+	heldLo int
 	bind   sync.Mutex
 	// owners are the devices this instance holds the model on, by route
 	// (holdOn): the attached device, and the CPU device for a root instance;
@@ -827,15 +830,15 @@ func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOp
 		return nil, err
 	}
 	s.outW = &s.dense.Output
-	s.layers = make([]model.Layer, hi-lo)
+	s.layers, s.heldLo = make([]model.Layer, hi-lo), lo
 	for li := lo; li < hi; li++ {
-		m.Layers[li].CloneTo(&s.layers[li-lo])
+		m.Layers[li].CloneTo(s.layer(li))
 	}
 	// An instance over a prediction block projects through that block's
 	// head: the trunk's, bound with the instance's dense tensors, where the
 	// block has none of its own.
 	if hi > lo {
-		if w := s.layers[0].Mtp; w != nil {
+		if w := s.layer(s.lo).Mtp; w != nil {
 			s.outNorm, s.outW = w.HeadNorm, &w.Head
 			if w.Head.E != nil && w.Head.E.Block == jlm.DenseBlock {
 				s.outW = &s.dense.Output
@@ -1523,7 +1526,7 @@ func (s *Instance) placeHead() {
 	}
 	s.headNamed = s.opt.place != nil && s.opt.place.Head != nil
 	// A prediction block's own head is in the block's page.
-	if s.outW.Data == nil && s.hi > s.lo && s.layers[0].Mtp != nil {
+	if s.outW.Data == nil && s.hi > s.lo && s.layer(s.lo).Mtp != nil {
 		if _, err := s.pageIn(s.lo); err != nil {
 			s.placeErr = err
 			return
@@ -2592,8 +2595,8 @@ func (s *Instance) blockOffer(li int) (nn.LayerPlan, nn.LayerWeights, error) {
 // model and nothing of the instance's placement, so a move's staging runs it
 // beside the instance's own tokens (PendingMove).
 func (s *Instance) blockWeights(li int) (nn.LayerWeights, error) {
-	if li < s.lo || li >= s.hi {
-		return nn.LayerWeights{}, fmt.Errorf("engine: block %d is not one of this instance's [%d, %d)", li, s.lo, s.hi)
+	if err := s.heldErr(li); err != nil {
+		return nn.LayerWeights{}, err
 	}
 	return s.offerWeights(li, true), nil
 }
@@ -2847,13 +2850,24 @@ func (s *Instance) keep(lo, hi, d int) {
 }
 
 // layer is this instance's copy of block li, one of [lo, hi).
-func (s *Instance) layer(li int) *model.Layer { return &s.layers[li-s.lo] }
+func (s *Instance) layer(li int) *model.Layer { return &s.layers[li-s.heldLo] }
+
+// holdsBlock reports that block li is one of the blocks the instance holds.
+func (s *Instance) holdsBlock(li int) bool { return li >= s.heldLo && li < s.heldLo+len(s.layers) }
+
+// heldErr is why block li is not one the instance holds, nil when it is.
+func (s *Instance) heldErr(li int) error {
+	if !s.holdsBlock(li) {
+		return fmt.Errorf("engine: block %d is not one of this instance's [%d, %d)", li, s.heldLo, s.heldLo+len(s.layers))
+	}
+	return nil
+}
 
 // pageIn reads block li's own weights into its page and binds this
 // instance's copy of the block at them (model.Model.PageIn).
 func (s *Instance) pageIn(li int) (*model.Layer, error) {
-	if li < s.lo || li >= s.hi {
-		return nil, fmt.Errorf("engine: block %d is not one of this instance's [%d, %d)", li, s.lo, s.hi)
+	if err := s.heldErr(li); err != nil {
+		return nil, err
 	}
 	l := s.layer(li)
 	s.bind.Lock()
@@ -4428,7 +4442,7 @@ func (s *Instance) setPlace(r int, d nn.BlockPlacer) {
 // holdFrames keeps the frames of every block a device runs from them.
 func (s *Instance) holdFrames() {
 	s.framesHeld = true
-	for li := s.lo; li < s.hi; li++ {
+	for li := s.heldLo; li < s.heldLo+len(s.layers); li++ {
 		s.holdFrame(li, s.routeOf(li), 1)
 	}
 }
@@ -4436,7 +4450,7 @@ func (s *Instance) holdFrames() {
 // holdFrame keeps (d > 0) or lets go of block li's frames where route r's
 // device runs it from them.
 func (s *Instance) holdFrame(li, r, d int) {
-	if s.framesHeld && s.fromFrames[r] && li >= s.lo && li < s.hi {
+	if s.framesHeld && s.fromFrames[r] && s.holdsBlock(li) {
 		s.keep(li, li+1, d)
 	}
 }

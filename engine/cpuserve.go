@@ -86,7 +86,7 @@ func (s *Instance) placeLanes() {
 		planes[i] = s.tablePlanes(i)
 	}
 	s.lease = blockLease{m: s.m, fr: s.fr, mu: &s.bind, hold: &s.expHold, res: s.res, hot: s.hot, layers: s.layers,
-		lo: s.lo, trace: &s.opt.tracer, cut: &s.cutPlans}
+		lo: s.heldLo, trace: &s.opt.tracer, cut: &s.cutPlans}
 	s.places[routeLanes].(nn.LanePlacer).PlaceLanes(n, &s.lease, planes, s.c.NExpert, s.prof)
 	s.bindLanes(s.Session)
 	switch {

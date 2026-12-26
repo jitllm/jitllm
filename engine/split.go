@@ -167,18 +167,18 @@ func (h *splitRest) SplitRest(li int, out *nn.SplitOut) (bool, error) {
 	if err := s.openRun(r); err != nil {
 		return false, err
 	}
-	if len(s.cutPlans) < s.hi-s.lo {
-		s.cutPlans = append(s.cutPlans, make([][]jlm.Range, s.hi-s.lo-len(s.cutPlans))...)
+	if len(s.cutPlans) < len(s.layers) {
+		s.cutPlans = append(s.cutPlans, make([][]jlm.Range, len(s.layers)-len(s.cutPlans))...)
 	}
-	was := s.cutPlans[li-s.lo]
-	s.cutPlans[li-s.lo] = b.plan
+	was := s.cutPlans[li-s.heldLo]
+	s.cutPlans[li-s.heldLo] = b.plan
 	for i := range n {
 		if !out.Ran[i] {
 			continue
 		}
 		if b.missed {
 			if !s.runMissed(sr, li, b, out, i) {
-				s.cutPlans[li-s.lo] = was
+				s.cutPlans[li-s.heldLo] = was
 				if err := s.runRefusal(r, li); err != nil {
 					return false, err
 				}
@@ -189,18 +189,18 @@ func (h *splitRest) SplitRest(li int, out *nn.SplitOut) (bool, error) {
 		agreed, ran := sr.RunSplit(li, s.pos, out.Sum[i*b.sum:(i+1)*b.sum], out.Row[i*b.in:(i+1)*b.in],
 			out.Sel[i*b.k:(i+1)*b.k], out.Picks[i*b.k:(i+1)*b.k])
 		if !ran {
-			s.cutPlans[li-s.lo] = was
+			s.cutPlans[li-s.heldLo] = was
 			if err := s.runRefusal(r, li); err != nil {
 				return false, err
 			}
 			return false, fmt.Errorf("engine: block %d's missed experts failed on the CPU device", li)
 		}
 		if !agreed {
-			s.cutPlans[li-s.lo] = was
+			s.cutPlans[li-s.heldLo] = was
 			return false, nil
 		}
 	}
-	s.cutPlans[li-s.lo] = was
+	s.cutPlans[li-s.heldLo] = was
 	return true, nil
 }
 
