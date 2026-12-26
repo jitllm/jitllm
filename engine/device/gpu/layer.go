@@ -1563,6 +1563,10 @@ type blockScratch struct {
 	// instNoRoom says a composed instance at the scratch's rows did not fit
 	// the budget (promptInst): the reserved width narrows (fitReserved).
 	instNoRoom bool
+	// stepless says the scratch was reserved without a ragged step's per-row
+	// logits beside it, none fitting (reserveScratch): it narrows as a card
+	// stating no step does.
+	stepless bool
 	// csAt is the model's rotary table i for i past the first (cs is the
 	// first), allocated for each table the plan carries (LayerPlan.RopeTabs).
 	csAt [nn.MaxRopeTables]backend.Buf

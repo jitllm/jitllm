@@ -429,6 +429,7 @@ func (g *devTier) reserveScratch(p *nn.LayerPlan, need uint64) {
 	if g.PromptRows > 0 {
 		want = roundUp(min(g.PromptRows, batchWidth), batchGrain)
 	}
+	own := want
 	// Where the composer serves a ragged step's rows, they run in the
 	// reserved width at the step's own count (rowsComposed): the server's
 	// step width is a floor on it, not a scratch and a form of its own.
@@ -454,14 +455,34 @@ func (g *devTier) reserveScratch(p *nn.LayerPlan, need uint64) {
 	if g.promptW >= want || g.promptW > 0 && g.streaming() {
 		return
 	}
-	for w := want; w >= batchGrain; w = w / 2 / batchGrain * batchGrain {
-		if g.prepBatch(w) && (!rowsHead || g.reserveRowsHead(g.bbs[w], p)) && g.room(need) {
-			g.promptW = w
-			g.placeGen.Add(1)
-			return
+	// Where no width holds a ragged step's per-row logits beside it, the
+	// prompt keeps the width a card stating no step keeps, not a row a call:
+	// the step's are narrowed to the room once the head is placed
+	// (prepRowsReserved), as PrepHead narrows them. A width kept so is not
+	// asked for them again as the next blocks place, since the room they did
+	// not fit in only shrinks.
+	heads := []bool{false}
+	switch held := g.bbs[g.promptW]; {
+	case rowsHead && g.PromptBesideStepLogits:
+		heads = []bool{true}
+	case rowsHead && (held == nil || !held.stepless):
+		heads = []bool{true, false}
+	}
+	for _, head := range heads {
+		top := want
+		if !head {
+			top = own
 		}
-		if w != g.stepW {
-			g.dropBatch(w)
+		for w := top; w >= batchGrain; w = w / 2 / batchGrain * batchGrain {
+			if g.prepBatch(w) && (!head || g.reserveRowsHead(g.bbs[w], p)) && g.room(need) {
+				g.promptW = w
+				g.bbs[w].stepless = rowsHead && !head
+				g.placeGen.Add(1)
+				return
+			}
+			if w != g.stepW {
+				g.dropBatch(w)
+			}
 		}
 	}
 }
@@ -760,9 +781,16 @@ func (g *devTier) reservesRowsHead() bool { return !g.ComposedWidths && g.StepRo
 // names what the freed bytes are for. Callers hold g.mu.
 func (g *devTier) narrowReserved(beside string) bool {
 	// A step width the caller reserves (Config.StepRows) is never narrowed
-	// away: its ragged steps would build their rows at a step instead.
+	// away: its ragged steps would build their rows at a step instead. A
+	// width reserved without its logits holds none of them (stepless).
+	stepless := g.bbs[g.promptW] != nil && g.bbs[g.promptW].stepless
+	holds := g.reservesRowsHead() && !stepless
+	floor := batchGrain
+	if holds {
+		floor = max(batchGrain, g.StepRows)
+	}
 	w := g.promptW / 2 / batchGrain * batchGrain
-	if w < max(batchGrain, g.StepRows) {
+	if w < floor {
 		g.fail(fmt.Sprintf("the reserved width of %d rows is the narrowest (a step of %d rows reserved), and %s do not fit beside it",
 			g.promptW, g.StepRows, beside))
 		return false
@@ -772,10 +800,10 @@ func (g *devTier) narrowReserved(beside string) bool {
 	defer func() { g.prewarming = was }()
 	// Halved on past a width that does not build: the per-row logits are
 	// capped (headRows), so a width's half may need as many bytes as it did.
-	held, step, floor := g.promptW, g.stepW == g.promptW, max(batchGrain, g.StepRows)
+	held, step := g.promptW, g.stepW == g.promptW
 	g.dropBatch(held)
 	for ; w >= floor; w = w / 2 / batchGrain * batchGrain {
-		if g.prepBatch(w) && (!g.reservesRowsHead() || g.reserveRowsHead(g.bbs[w], &g.bs.p)) {
+		if g.prepBatch(w) && (!holds || g.reserveRowsHead(g.bbs[w], &g.bs.p)) {
 			break
 		}
 		g.dropBatch(w)
@@ -785,6 +813,7 @@ func (g *devTier) narrowReserved(beside string) bool {
 		// one building leaves the card the width it had, not none.
 		if g.prepBatch(held) {
 			g.promptW = held
+			g.bbs[held].stepless = stepless
 			if step {
 				g.stepW = held
 			}
@@ -795,6 +824,7 @@ func (g *devTier) narrowReserved(beside string) bool {
 		return false
 	}
 	g.promptW = w
+	g.bbs[w].stepless = stepless
 	g.ReservedRows = w
 	g.placeGen.Add(1)
 	g.narrowSets(w)
