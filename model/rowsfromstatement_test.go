@@ -34,6 +34,8 @@ func TestHowAnInputBecomesRowsIsStated(t *testing.T) {
 			&jlm.Statement{Version: jlm.StatementVersion, Side: 32, Geometry: &jlm.PictureGeometry{}, Chain: chain}, "", nil},
 		{"a framing of the input's own rows",
 			&jlm.Statement{Version: jlm.StatementVersion, Hop: 160, MostSamples: 480000, Chain: chain}, "", nil},
+		{"a stepped run whose request names its frames",
+			&jlm.Statement{Version: jlm.StatementVersion, Asks: &jlm.Asks{Steps: 50, DefaultSteps: 50}, Chain: chain}, "", nil},
 		{"a chain and no way to say how many rows",
 			&jlm.Statement{Version: jlm.StatementVersion, Chain: chain}, "becomes no rows", nil},
 		{"a framing that bounds nothing",
