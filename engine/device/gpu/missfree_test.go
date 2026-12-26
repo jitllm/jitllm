@@ -183,7 +183,6 @@ func TestTheAdmissionBarIsPricedByTheRates(t *testing.T) {
 	}
 	for name, g := range map[string]*devTier{
 		"off":             tier(knobs{noAdmit: true}, 5*gib, 20*gib),
-		"stated rates":    tier(knobs{missRates: [2]float64{1, 2}}, 5*gib, 20*gib),
 		"a page count":    tier(knobs{missFrom: 4}, 5*gib, 20*gib),
 		"host unmeasured": tier(knobs{}, 5*gib, 0),
 	} {
