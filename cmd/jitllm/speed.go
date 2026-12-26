@@ -521,12 +521,15 @@ func speedCmd(procStart time.Time, args []string) error {
 func printPromptStreams(w io.Writer, now, was gpu.Stats, rows int, wall time.Duration) {
 	ms := func(a, b time.Duration) float64 { return float64((a - b).Microseconds()) / 1e3 }
 	fmt.Fprintf(w, "prompt of %d rows, wall %.0f ms: streamed blocks drain %.0f ms, fill read %.0f ms, put %.0f ms (host-to-device %.0f ms for %.0f MiB, %.2f GiB/s); "+
-		"%d fills, %d mid-block reads, %d missed pages, %d found, %d split steps\n",
+		"%d fills, %d mid-block reads, %d missed pages, %d found, %d split steps (%d hit, %d missed); "+
+		"missed experts uploaded %.1f MiB in %.1f ms, run on the host %.1f MiB in %.1f ms\n",
 		rows, float64(wall.Microseconds())/1e3, ms(now.TStreamWait, was.TStreamWait), ms(now.TStreamRead, was.TStreamRead), ms(now.TStreamPut, was.TStreamPut),
 		ms(now.TStreamH2D, was.TStreamH2D), float64(now.StreamBytes-was.StreamBytes)/(1<<20),
 		float64(now.StreamBytes-was.StreamBytes)/(1<<30)/max((now.TStreamH2D-was.TStreamH2D).Seconds(), 1e-9),
 		now.StreamFills-was.StreamFills, now.MidReads-was.MidReads, now.StreamCacheMisses-was.StreamCacheMisses,
-		now.StreamCacheHits-was.StreamCacheHits, now.SplitSteps-was.SplitSteps)
+		now.StreamCacheHits-was.StreamCacheHits, now.SplitSteps-was.SplitSteps, now.SplitHits-was.SplitHits, now.SplitMisses-was.SplitMisses,
+		(now.MissUpBytes-was.MissUpBytes)/(1<<20), (now.MissUpSecs-was.MissUpSecs)*1e3,
+		(now.MissHostBytes-was.MissHostBytes)/(1<<20), (now.MissHostSecs-was.MissHostSecs)*1e3)
 }
 
 // printHostPerToken prints a timed decode's streamed-expert, upload and driver
