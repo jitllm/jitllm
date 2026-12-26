@@ -60,20 +60,9 @@ func (e *Exec) FormPartsAhead(p *PartsPlan) func() {
 	placed := e.comp.Place()
 	// The target is probed here, before the forms on both sides read it.
 	e.comp.Device()
-	// Where the fan grants no goroutine beside the caller's, the parts are
-	// formed at the wait instead.
-	n, release := e.comp.forms.fan.Of(2)
-	if n < 2 {
-		release()
-		return func() {
-			e.formAhead(p)
-			placed()
-		}
-	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		defer release()
 		e.formAhead(p)
 	}()
 	return func() {

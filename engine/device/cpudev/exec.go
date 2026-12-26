@@ -157,27 +157,18 @@ func (e *Exec) formBlock(p nn.BlockSpec) (*Block, [2]error) {
 	if p.Cut > 0 {
 		cb.CutReads = cutReads(p.Source)
 	}
-	// The two forms are independent: the rows' forms beside the row's, where
-	// the fan grants a second goroutine. The target is probed first, before
-	// both read it.
+	// The two forms are independent: the rows' forms beside the row's. The
+	// target is probed first, before both read it.
 	e.comp.Device()
 	var rows *Form
 	var rowsErr error
-	n, release := e.comp.forms.fan.Of(2)
 	done := make(chan struct{})
-	if n > 1 {
-		go func() {
-			defer close(done)
-			rows, rowsErr = e.form(p, e.rowsOf(p))
-		}()
-	}
-	f, err := e.form(p, 1)
-	if n > 1 {
-		<-done
-	} else {
+	go func() {
+		defer close(done)
 		rows, rowsErr = e.form(p, e.rowsOf(p))
-	}
-	release()
+	}()
+	f, err := e.form(p, 1)
+	<-done
 	if err != nil {
 		cb.Why, errs[0] = declineOf(err), err
 		return cb, errs
