@@ -908,6 +908,10 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 	ph.Mark("prefill")
 	// So the profile below describes DECODE, not the prompt that preceded it.
 	st.ResetProfile()
+	var decode0 gpu.Stats
+	if g, ok := dev.(*gpu.GPU); ok {
+		decode0 = g.Stats()
+	}
 	pool := cpudev.PoolOf(st.Devices())
 	var par0, ser0 int64
 	if pool != nil {
@@ -1292,6 +1296,9 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 			fmt.Fprintf(os.Stderr, "seam tuning did not settle (needs about %d tokens); left at %d/%d\n",
 				32+3*4*24, st.GPULayers(), c.NLayer)
 		}
+	}
+	if g, ok := dev.(*gpu.GPU); ok && len(out) > 0 {
+		decodeExperts(g.Stats(), decode0, len(out))
 	}
 	// The prompt is the text ids plus whatever an image spliced in (marker
 	// tokens and one embedding per projected patch group).
@@ -2310,4 +2317,18 @@ func readPicture(path string) (image.Image, error) {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return img, nil
+}
+
+// decodeExperts prints what the timed decode's steps did with their routed
+// experts, a token: those run on the card from its page space and on the
+// host, the pages admitted by heat, and the bytes uploaded.
+func decodeExperts(a, b gpu.Stats, n int) {
+	hits, host := a.SplitHits-b.SplitHits, a.SplitMisses-b.SplitMisses
+	if hits+host == 0 {
+		return
+	}
+	tok := float64(n)
+	fmt.Fprintf(os.Stderr, "decode experts: %.1f on the card, %.1f on the host a token (%.1f%% on the card); %.2f page(s) admitted, %.2f fill(s), %.2f MiB uploaded a token\n",
+		float64(hits)/tok, float64(host)/tok, 100*float64(hits)/float64(hits+host),
+		float64(a.Admitted-b.Admitted)/tok, float64(a.StreamFills-b.StreamFills)/tok, float64(a.StreamBytes-b.StreamBytes)/(1<<20)/tok)
 }
