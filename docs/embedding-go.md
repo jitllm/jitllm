@@ -154,13 +154,43 @@ card it opened with `VRAM()`, fastest first, in the order of `Hardware()`,
 `Budgets()` and `DeviceFree()`:
 
 ```go
-g := lm.GPU()
-hw := g.Hardware()
-for i, v := range g.VRAM() {
-    fmt.Printf("%s: blocks %v (%d paged), head %v, %d of %d bytes charged, %d free\n",
-        hw[i].Ref, v.Blocks, v.Paged, v.Head, v.Used, v.Limit, v.Free)
-    for _, l := range v.Charged {
-        fmt.Printf("    %-40s %d\n", l.Name, l.Bytes)
+package main
+
+import (
+    "fmt"
+    "log"
+
+    "github.com/jitllm/jitllm/engine"
+    "github.com/jitllm/jitllm/engine/device/gpu"
+    "github.com/jitllm/jitllm/model"
+)
+
+func main() {
+    m, err := model.Open("models/qwen3.jlm")
+    if err != nil {
+        log.Fatal(err)
+    }
+    defer m.Close()
+    g, err := gpu.OpenWith()
+    if err != nil {
+        log.Fatal(err)
+    }
+    defer g.Close()
+    in, err := engine.NewInstance(m, 8192)
+    if err != nil {
+        log.Fatal(err)
+    }
+    defer in.Close()
+    if err := in.SetDevice(g); err != nil {
+        log.Fatal(err)
+    }
+    hw := g.Hardware()
+    for i, v := range g.VRAM() {
+        fmt.Printf("%s: blocks %v (%d paged), head %v, %d of %d bytes charged, %d free\n",
+            hw[i].Ref, v.Blocks, v.Paged, v.Head, v.Used, v.Limit, v.Free)
+        for _, l := range v.Charged {
+            fmt.Printf("    %-40s %d\n", l.Name, l.Bytes)
+        }
     }
 }
 ```
