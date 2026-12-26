@@ -611,6 +611,9 @@ type LoadedModel struct {
 	// tokens on the old placement and its wait on the move -- would blur.
 	placed                    atomic.Int64
 	steadyTokens, steadyNanos atomic.Int64
+	// pageBudget is the page budget applyPageBudget last set: a change is
+	// a placement call, the same budget set again is not.
+	pageBudget atomic.Uint64
 }
 
 // finished records one generate: n tokens decoded, after a prefill of prefill,
@@ -1183,9 +1186,15 @@ func (lm *LoadedModel) instances() []*engine.Instance {
 // placeAll runs f on in under Place, then on every other instance of the
 // model's, mirror true: a placement is the model's, so the instances a
 // session may lease hold one, and a session leasing one or another moves
-// nothing. A caller reads what f found only where mirror is false.
+// nothing. A caller reads what f found only where mirror is false. It is a
+// placement call (moving).
 func (lm *LoadedModel) placeAll(in *engine.Instance, f func(in *engine.Instance, mirror bool)) error {
 	lm.moving()
+	return lm.setAll(in, f)
+}
+
+// setAll is placeAll for a call that moves no block.
+func (lm *LoadedModel) setAll(in *engine.Instance, f func(in *engine.Instance, mirror bool)) error {
 	if err := in.Place(func(in *engine.Instance) { f(in, false) }); err != nil {
 		return err
 	}
@@ -3933,7 +3942,11 @@ func (e *Engine) applyPageBudget(lm *LoadedModel, newest *engine.Instance) {
 		return // every block is on a device for every session; nothing faults here
 	}
 	if lm.inst != nil {
-		lm.placeAll(lm.inst, func(in *engine.Instance, _ bool) { in.SetPageBudget(pagerBudget(avail)) })
+		b := pagerBudget(avail)
+		if lm.pageBudget.Swap(b) != b {
+			lm.moving()
+		}
+		lm.setAll(lm.inst, func(in *engine.Instance, _ bool) { in.SetPageBudget(b) })
 	}
 }
 

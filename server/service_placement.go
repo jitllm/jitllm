@@ -191,7 +191,7 @@ func (s *PlacementService) SetRelocation(ctx context.Context, req *connect.Reque
 		return nil, connectErr(err)
 	}
 	sess.mu.Lock()
-	sess.lm.placeAll(sess.in(), func(st *engine.Instance, _ bool) { st.SetRelocate(req.Msg.Enabled) })
+	sess.lm.setAll(sess.in(), func(st *engine.Instance, _ bool) { st.SetRelocate(req.Msg.Enabled) })
 	sess.refresh()
 	sess.mu.Unlock()
 	return connect.NewResponse(&v1.SetRelocationResponse{Enabled: req.Msg.Enabled}), nil

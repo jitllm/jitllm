@@ -23,8 +23,9 @@ import (
 //   - pressure gives back what this policy grew, the coldest model first,
 //     an idle model's blocks moving to the CPU at once and a running one's
 //     at its next step;
-//   - the host's stable room re-divides the host between the models, so
-//     their page budgets grow until decode reads no container pages;
+//   - the host's stable room, once it moved by hostBand since the last
+//     re-division, re-divides the host between the models, so their page
+//     budgets grow until decode reads no container pages;
 //   - a promotion is measured: decode slower by more than revertMargin over
 //     trialTokens moves its blocks back and gives its growth up, and that
 //     model is not promoted onto that card again while it is loaded.
@@ -38,6 +39,8 @@ type DefaultMemoryPolicy struct {
 	marks   map[*LoadedModel]rateWindow
 	trials  map[*LoadedModel]*memTrial
 	pending map[*LoadedModel]*pendingGrow
+	// hostAt is the host's stable memory at the last re-division.
+	hostAt uint64
 
 	// Promotions, Demotions, Judged, Reverts and HostGrows count what the
 	// policy did: blocks placed onto room, blocks moved off for pressure,
@@ -155,8 +158,9 @@ func (p *DefaultMemoryPolicy) Settle(e *Engine, c MemoryChange) time.Duration {
 			p.promote(e, models, d)
 		}
 	}
-	if c.Host.Granted > 0 && (c.Host.Pressure || c.Host.Room() >= hostBand) {
+	if c.Host.Granted > 0 && (c.Host.Pressure || c.Host.Room() >= hostBand && max(c.Host.Stable, p.hostAt)-min(c.Host.Stable, p.hostAt) >= hostBand) {
 		e.RereadHost(c.Host.Stable)
+		p.hostAt = c.Host.Stable
 		p.HostGrows.Add(1)
 	}
 	if short || len(p.trials) > 0 || len(p.pending) > 0 {
