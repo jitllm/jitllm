@@ -128,7 +128,12 @@ func TestAPanicUnderATierLockFails(t *testing.T) {
 						return
 					}
 					_, err := s2.Prefill(ids)
-					again <- fmt.Sprintf("placed %d blocks, its prefill ended with %v", s2.GPULayers(), err)
+					if err == nil && sb != nil {
+						// A step of rows beside the session that panicked in one.
+						_, err = StepRuns([]Run{{Instance: s2, Tokens: ids[:1], Logits: true},
+							{Instance: sb, Tokens: ids[:1], Logits: true}})
+					}
+					again <- fmt.Sprintf("placed %d blocks, its steps ended with %v", s2.GPULayers(), err)
 				}()
 				select {
 				case r := <-again:
