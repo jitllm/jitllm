@@ -169,6 +169,12 @@ Made rather than fetched -- the script's header has the commands:
 
       llama-quantize --allow-requantize --pure Qwen3-0.6B-Q8_0.gguf Qwen3-0.6B-Q4_K-pure.gguf Q4_K
 
+- `Qwen3-0.6B-pure-<type>.gguf`, for `<type>` each grid type (IQ1_S, IQ1_M,
+  IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ3_S): the same model requantized the
+  same way in that type, for the composed CPU's arms of
+  `engine.TestPrefillMatchesForward` and `engine.TestBatchMatchesForward`
+  (`gridModels`);
+
 ## Choosing WHICH model
 
 `JITLLM_MODELS` says WHERE. The variables below say WHICH, per test. A value

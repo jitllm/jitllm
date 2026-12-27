@@ -58,6 +58,20 @@ func batchMatchesForward(t *testing.T, opts ...Option) {
 			batchVsForward(t, testmodels.Path(file), false, opts...)
 		})
 	}
+	// A model in each grid type, its batch on the composed CPU's float
+	// forms. On the shipped forms the 1- and 2-bit weights carry the int8
+	// rows' rounding past the shipped bar (NMSE 3e-2 to 1.4e-1 over every
+	// step for IQ1_S, IQ1_M and IQ2_XXS), where the float forms agree to
+	// 1e-6.
+	for _, file := range gridModels() {
+		t.Run("grid/"+file+"/exact-gemm", func(t *testing.T) {
+			path, ok := existingModel(testmodels.Path(file))
+			if !ok {
+				testmodels.Missing(t, "model not present: %s (nor its container)", file)
+			}
+			batchVsForward(t, path, true, append([]Option{withCPUFloat()}, opts...)...)
+		})
+	}
 	// The selecting models' batches: a step of sequences of their own, each
 	// row selecting over its own history.
 	for _, file := range []string{"synth-qwen4exp.gguf", "synth-deepseek32.gguf", "synth-minimaxm3.gguf", "synth-deepseek4.gguf"} {

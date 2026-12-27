@@ -5,6 +5,7 @@ package engine
 import (
 	"math"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -51,17 +52,24 @@ func prefillMatchesForward(t *testing.T, opts ...Option) {
 		// Models the composer serves every block of on the CPU
 		// (cpuServedModels), not the bench model, which may be one it
 		// declines by name, and the mixtures, whose prompts' calls hold the
-		// experts their rows pick.
-		for _, file := range append([]string{"Qwen3-0.6B-Q8_0.gguf"}, cpuMixtureRowsModels()...) {
+		// experts their rows pick, and a model in each grid type, on the
+		// float forms: on the shipped forms the 1- and 2-bit weights carry
+		// the int8 rows' rounding past the shipped bar at the last token
+		// (NMSE 1.2e-2 to 4.1e-2 for IQ1_S, IQ1_M, IQ2_XXS and IQ2_XS),
+		// their decodes token for token alike.
+		for _, file := range append(append([]string{"Qwen3-0.6B-Q8_0.gguf"}, cpuMixtureRowsModels()...), gridModels()...) {
 			t.Run(file, func(t *testing.T) {
-				instOpts := opts
+				instOpts, exact := opts, slices.Contains(gridModels(), file)
+				if exact {
+					instOpts = append([]Option{withCPUFloat()}, opts...)
+				}
 				m, err := model.Open(jlmOf(t, testmodels.Path(file)))
 				if err != nil {
 					t.Fatal(err)
 				}
 				defer m.Close()
 				var states []*Instance
-				prefillVsForwardModel(t, m, false, 0, func(s *Instance) { states = append(states, s) }, instOpts...)
+				prefillVsForwardModel(t, m, exact, 0, func(s *Instance) { states = append(states, s) }, instOpts...)
 				served := 0
 				for _, s := range states {
 					n, d := s.Account(nn.CPU).Steps.Of(nn.ComposedBlock)
