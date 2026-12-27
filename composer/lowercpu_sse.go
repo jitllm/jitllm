@@ -226,17 +226,17 @@ func (e *x86Lowerer) nodeSSE(i int) {
 			r := e.reg(i)
 			a.PXOR(r, r, r)
 		case init.Op == OpLoad && e.gpr(i) && !k.Bufs[init.Buf].Half && (e.home[nd.B] < 0 || !k.within(e.home[nd.B], nd.At)):
-			a.MOVLLoad(e.reg(i), e.addr(init.Buf, init.A, init.Ptr))
+			a.MOVLLoad(e.reg(i), e.at(init))
 		case init.Op == OpLoad && e.home[nd.B] >= 0 && !k.within(e.home[nd.B], nd.At) && !k.Bufs[init.Buf].Half:
 			if init.Imm > 0 || e.lanes(e.home[nd.B]) > 0 {
-				a.MOVDQULoad(e.reg(i), e.addr(init.Buf, init.A, init.Ptr))
+				a.MOVDQULoad(e.reg(i), e.at(init))
 			} else {
-				a.MOVSSLoad(e.reg(i), e.addr(init.Buf, init.A, init.Ptr))
+				a.MOVSSLoad(e.reg(i), e.at(init))
 			}
 		case init.Op == OpLoad && e.home[nd.B] < 0 && init.Imm > 0:
-			a.MOVDQULoad(e.reg(i), e.addr(init.Buf, init.A, init.Ptr))
+			a.MOVDQULoad(e.reg(i), e.at(init))
 		case init.Op == OpLoad && e.home[nd.B] < 0:
-			e.broadcastSSE(e.reg(i), e.addr(init.Buf, init.A, init.Ptr))
+			e.broadcastSSE(e.reg(i), e.at(init))
 		case init.Op == OpConst && e.words[nd.B] && init.Reg > 0:
 			a.MOVAPS(e.reg(i), e.reg(nd.B))
 		case init.Op != OpConst && (init.Reg > 0 || init.Spill != 0) && (e.home[nd.B] < 0 || !k.within(e.home[nd.B], nd.At)):
@@ -256,7 +256,7 @@ func (e *x86Lowerer) nodeSSE(i int) {
 			return
 		}
 		home := e.home[i]
-		m := e.addr(nd.Buf, nd.A, nd.Ptr)
+		m := e.at(nd)
 		if e.gpr(i) && !k.Bufs[nd.Buf].Half {
 			a.MOVLLoad(e.reg(i), m)
 			return
@@ -476,7 +476,7 @@ func (e *x86Lowerer) nodeSSE(i int) {
 		a.SQRTPS(e.reg(i), e.reg(nd.A))
 	case OpBroadcast:
 		if x := k.Nodes[nd.A]; x.Mem {
-			e.broadcastSSE(e.reg(i), e.addr(x.Buf, x.A, x.Ptr))
+			e.broadcastSSE(e.reg(i), e.at(x))
 			return
 		}
 		if e.gpr(nd.A) || e.gprMask(nd.A) {
@@ -629,11 +629,11 @@ func (e *x86Lowerer) fmaSSE(i int) {
 	switch {
 	case k.Nodes[nd.B].Mem:
 		x = e.reg(nd.A)
-		m := e.addr(k.Nodes[nd.B].Buf, k.Nodes[nd.B].A, k.Nodes[nd.B].Ptr)
+		m := e.at(k.Nodes[nd.B])
 		ym = &m
 	case k.Nodes[nd.A].Mem:
 		x = e.reg(nd.B)
-		m := e.addr(k.Nodes[nd.A].Buf, k.Nodes[nd.A].A, k.Nodes[nd.A].Ptr)
+		m := e.at(k.Nodes[nd.A])
 		ym = &m
 	default:
 		x, y = e.reg(nd.A), e.reg(nd.B)
@@ -652,7 +652,7 @@ func (e *x86Lowerer) fmaSSE(i int) {
 	add := func(d x86.Reg) {
 		if cm {
 			cn := k.Nodes[nd.C]
-			e.binMem(a.ADDPS, d, d, e.addr(cn.Buf, cn.A, cn.Ptr))
+			e.binMem(a.ADDPS, d, d, e.at(cn))
 			return
 		}
 		a.ADDPS(d, d, c)
@@ -681,7 +681,7 @@ func (e *x86Lowerer) arithSSE(i int) {
 		if nd.Op == OpAnd {
 			op = a.PAND
 		}
-		e.binMem(op, e.reg(i), e.reg(nd.A), e.addr(b.Buf, b.A, b.Ptr))
+		e.binMem(op, e.reg(i), e.reg(nd.A), e.at(b))
 		return
 	}
 	if (e.words[i] || nd.Type == ir.F32) && nd.Op == OpAnd {
@@ -697,6 +697,10 @@ func (e *x86Lowerer) arithSSE(i int) {
 		return
 	}
 	if e.words[i] && nd.Op == OpMul {
+		if x, n, ok := k.timesPowerOfTwo(i); ok {
+			a.PSLLD(e.reg(i), e.reg(x), n)
+			return
+		}
 		a.PMULLD(e.reg(i), e.reg(nd.A), e.reg(nd.B))
 		return
 	}
@@ -709,7 +713,7 @@ func (e *x86Lowerer) arithSSE(i int) {
 		op = a.MULPS
 	}
 	if b := k.Nodes[nd.B]; b.Mem {
-		e.binMem(op, e.reg(i), e.reg(nd.A), e.addr(b.Buf, b.A, b.Ptr))
+		e.binMem(op, e.reg(i), e.reg(nd.A), e.at(b))
 		return
 	}
 	op(e.reg(i), e.reg(nd.A), e.reg(nd.B))

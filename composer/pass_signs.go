@@ -7,7 +7,8 @@ import "github.com/jitllm/jitllm/composer/ir"
 // the codes as unsigned bytes and the input times one or minus one by the
 // mask (OpSignBytes): one byte sign instruction where the codes' negation
 // took an add of bytes in words, and a dot of unsigned bytes needs no
-// magnitudes of its own.
+// magnitudes of its own. A mask made as bits times 0xff is made as a shift
+// and a subtract.
 type Signs struct{}
 
 func (Signs) Name() string { return "signs" }
@@ -27,8 +28,7 @@ func (p Signs) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 		if m == nil {
 			m = k.clone()
 		}
-		s := m.bin(OpOr, ir.U32, mask, m.u32(0x01010101))
-		x := m.bin(OpSignBytes, ir.U32, m.Nodes[i].B, s)
+		x := m.bin(OpSignBytes, ir.U32, m.Nodes[i].B, m.signWord(mask))
 		nd := &m.Nodes[i]
 		nd.Op, nd.A, nd.B = OpDot4U, w, x
 	}
@@ -36,6 +36,23 @@ func (p Signs) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 		return nil, false, nil
 	}
 	return []*Kernel{m}, true, nil
+}
+
+// signWord is a byte of one or minus one where mask's byte is 0 or 0xff:
+// mask with each byte's low bit set. Where mask is a word of bits each its
+// byte's lowest, times 0xff, it is those bits shifted a byte up less
+// themselves, the same word mod 2^32, a shift and a subtract where the
+// mask took a product.
+func (k *Kernel) signWord(mask int) int {
+	ones := k.u32(0x01010101)
+	nd := k.Nodes[mask]
+	for _, ab := range [2][2]int{{nd.A, nd.B}, {nd.B, nd.A}} {
+		if v, ok := k.constWord(ab[1]); nd.Op == OpMul && ok && v == 0xff && k.wordBits(ab[0], 6)&^0x01010101 == 0 {
+			m := k.bin(OpSub, ir.U32, k.bin(OpShl, ir.U32, ab[0], k.u32(8)), ab[0])
+			return k.bin(OpOr, ir.U32, m, ones)
+		}
+	}
+	return k.bin(OpOr, ir.U32, mask, ones)
 }
 
 // negatedBytes reports whether node x is the bytes of w negated where those
@@ -71,18 +88,35 @@ func (k *Kernel) negatedBytes(x int) (w, mask int, ok bool) {
 // mask and mask's low bit a byte, mask's bytes each 0 or 0xff.
 func (k *Kernel) flippedPlusOne(a, b int) (w, mask int, ok bool) {
 	for _, uv := range [2][2]int{{a, b}, {b, a}} {
-		m, ok := k.masked(uv[1], 0x01010101)
-		if !ok || !k.byteMask(m) || k.Nodes[uv[0]].Op != OpXor {
+		u := k.Nodes[uv[0]]
+		if u.Op != OpXor {
 			continue
 		}
-		switch u := k.Nodes[uv[0]]; m {
-		case u.A:
-			return u.B, m, true
-		case u.B:
-			return u.A, m, true
+		for _, wm := range [2][2]int{{u.A, u.B}, {u.B, u.A}} {
+			if k.onesOf(uv[1], wm[1]) {
+				return wm[0], wm[1], true
+			}
 		}
 	}
 	return 0, 0, false
+}
+
+// onesOf reports whether node one is byte mask m's low bit a byte: m's
+// bytes 0 or 0xff and one m masked to 0x01010101, or m one times 0xff.
+func (k *Kernel) onesOf(one, m int) bool {
+	if !k.byteMask(m) {
+		return false
+	}
+	if x, ok := k.masked(one, 0x01010101); ok && x == m {
+		return true
+	}
+	nd := k.Nodes[m]
+	for _, ab := range [2][2]int{{nd.A, nd.B}, {nd.B, nd.A}} {
+		if v, ok := k.constWord(ab[1]); ok && v == 0xff && ab[0] == one {
+			return true
+		}
+	}
+	return false
 }
 
 // lowSums reports whether node x is a's low seven bits a byte plus b's.

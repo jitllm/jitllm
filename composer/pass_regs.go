@@ -153,9 +153,10 @@ type PressureError struct {
 	// every plane in one rows loop.
 	Streamed, Crowded []KernelAt
 	// Unrolled is the refused kernels whose vector loops ran several
-	// vectors a trip (Unroll).
-	Unrolled []KernelAt
-	Err      error
+	// vectors a trip (Unroll), Stretched those whose gathering loop ran a
+	// period past Periods.Most.
+	Unrolled, Stretched []KernelAt
+	Err                 error
 }
 
 func (e *PressureError) Error() string { return e.Err.Error() }
@@ -200,6 +201,9 @@ func (p Regs) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 	if k.unrolled() {
 		refused.Unrolled = append(refused.Unrolled, k.at())
 	}
+	if k.Stretched {
+		refused.Stretched = append(refused.Stretched, k.at())
+	}
 	return nil, false, refused
 }
 
@@ -210,7 +214,7 @@ func (e *PressureError) join(o *PressureError) *PressureError {
 		Cursored: append(slices.Clone(e.Cursored), o.Cursored...), Wide: append(slices.Clone(e.Wide), o.Wide...),
 		Split: append(slices.Clone(e.Split), o.Split...), Inited: append(slices.Clone(e.Inited), o.Inited...),
 		Streamed: append(slices.Clone(e.Streamed), o.Streamed...), Crowded: append(slices.Clone(e.Crowded), o.Crowded...),
-		Unrolled: append(slices.Clone(e.Unrolled), o.Unrolled...)}
+		Unrolled: append(slices.Clone(e.Unrolled), o.Unrolled...), Stretched: append(slices.Clone(e.Stretched), o.Stretched...)}
 }
 
 // bind is k bound to the registers, or the reason it cannot be.
@@ -230,9 +234,19 @@ func (p Regs) bind(k *Kernel, d Device) ([]*Kernel, bool, error) {
 	try := func(st *bindState) (*Kernel, error, error) {
 		m := st.w.clone()
 		m.vwords = st.memoCopy()
-		b := binder86{k: m, p: p, used: map[int]bool{}, late: late, isa: x86.ISA(d.ISA)}
+		b := binder86{k: m, p: p, used: map[int]bool{}, late: late, isa: x86.ISA(d.ISA), holdAll: true}
 		b.lives()
-		if b.gprs() != nil {
+		err := b.gprs()
+		if err != nil {
+			// The addresses do not all fit: again with those no loop walks
+			// reloaded at each access.
+			m = st.w.clone()
+			m.vwords = st.memoCopy()
+			b = binder86{k: m, p: p, used: map[int]bool{}, late: late, isa: x86.ISA(d.ISA)}
+			b.lives()
+			err = b.gprs()
+		}
+		if err != nil {
 			// The words do not fit: again with the reload registers kept
 			// out of every pool, spilling where none is free.
 			m = st.w.clone()
@@ -574,6 +588,10 @@ type binder86 struct {
 	// register of ones for the kernel's byte dots.
 	isa    x86.ISA
 	noOnes bool
+	// holdAll keeps every buffer's address in a register, the first binding
+	// tried: one a loop reads but does not walk is otherwise loaded from
+	// its argument word at each access.
+	holdAll bool
 	// owner is each slot's holder: 0 none, 1 + a value's node, or -1 for a
 	// loop's iteration or an address copy, which hold theirs to the end.
 	owner [spillSlots + 1]int
@@ -1553,11 +1571,12 @@ func (b *binder86) countsIn(r int) bool {
 const reloadReg = x86.R15
 
 // reloads reports whether buffer address i is reloaded at each access rather
-// than held: a kernel with no vector loop, a buffer no loop's cursor walks and
-// no pointer copies, and an address read as nothing but an address.
+// than held: a buffer no loop's cursor walks and no pointer copies, and an
+// address read as nothing but an address, where the binding does not hold
+// every address.
 func (b *binder86) reloads(i int) bool {
 	k := b.k
-	if !k.isBaseNode(i) || b.uses(i) > 0 {
+	if b.holdAll || !k.isBaseNode(i) || b.uses(i) > 0 {
 		return false
 	}
 	for j, bf := range k.Bufs {
@@ -1821,8 +1840,14 @@ func (k *Kernel) VectorWords() map[int]bool {
 		if !in[i] || nd.Op == OpLoad || nd.Op == OpFold {
 			continue
 		}
+		// A product by a constant power of two is lowered as a shift by
+		// it (timesPowerOfTwo): the constant is no vector's.
+		by := -1
+		if x, _, ok := k.timesPowerOfTwo(i); ok && nd.Op == OpMul {
+			by = nd.A + nd.B - x
+		}
 		for x, a := range k.args(i, &buf) {
-			if k.Nodes[a].Op == OpConst && k.Nodes[a].Type != ir.F32 && !(x == 1 && (nd.Op == OpShl || nd.Op == OpShr || nd.Op == OpSar)) {
+			if k.Nodes[a].Op == OpConst && k.Nodes[a].Type != ir.F32 && a != by && !(x == 1 && (nd.Op == OpShl || nd.Op == OpShr || nd.Op == OpSar)) {
 				set(a)
 			}
 		}
@@ -2853,7 +2878,7 @@ func (k *Kernel) wholeVector(i int) bool {
 
 // reload loads constant best where each of its readers reads it, as an
 // integer and's or add's memory operand where the table holds a vector of
-// it there.
+// it there; readers next to each other in the sequence read one load.
 func (k *Kernel) reload(best int, moved map[int]bool) {
 	pos := map[int]int{}
 	for p, e := range k.Seq {
@@ -2876,7 +2901,20 @@ func (k *Kernel) reload(best int, moved map[int]bool) {
 	moved[best] = true
 	place := map[int]int{}
 	words := k.VectorWords()
+	slices.SortFunc(rs, func(a, b int) int { return pos[a] - pos[b] })
+	held, at := -1, -2
 	for _, r := range rs {
+		if held >= 0 && pos[r] == at+1 {
+			k.mapOperands(&k.Nodes[r], func(x int) int {
+				if x == best {
+					return held
+				}
+				return x
+			})
+			k.forgetUses()
+			at = pos[r]
+			continue
+		}
 		c := k.add(k.Nodes[best])
 		moved[c] = true
 		k.mapOperands(&k.Nodes[r], func(x int) int {
@@ -2888,9 +2926,11 @@ func (k *Kernel) reload(best int, moved map[int]bool) {
 		k.forgetUses()
 		if x := k.Nodes[r]; (x.Op == OpAnd || x.Op == OpAdd) && x.B == c && words[r] && k.wholeVector(c) {
 			k.Nodes[c].Mem = true
+			held = -1
 			continue
 		}
 		place[pos[r]] = c
+		held, at = c, pos[r]
 	}
 	var out []Entry
 	for p, e := range k.Seq {

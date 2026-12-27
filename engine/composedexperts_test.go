@@ -475,6 +475,16 @@ func cpuMixtureRowsModels() []string {
 		"synth-phimoe.gguf", "synth-gptoss.gguf", "synth-hf-ergo"}
 }
 
+// gridModels is a model in each grid type, every weight of it in that
+// type: the composed CPU's prompts and batches run each beside the K-quants.
+func gridModels() []string {
+	var files []string
+	for _, ty := range []string{"IQ1_S", "IQ1_M", "IQ2_XXS", "IQ2_XS", "IQ2_S", "IQ3_XXS", "IQ3_S"} {
+		files = append(files, "Qwen3-0.6B-pure-"+ty+".gguf")
+	}
+	return files
+}
+
 // TestComposedCPUExpertPromptsServe runs each mixture's prompts and batched
 // steps on the CPU device composed: a prompt of more rows than a call of
 // the rows' form holds and its decode, and a batch of three sequences, each
