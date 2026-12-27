@@ -3,12 +3,14 @@ name: ci
 # Prose does not run the jobs, except docs/recipes: its command blocks are
 # tests (internal/srcgate.TestRecipesRun), run by the model-free job. The last
 # matching pattern wins. A pull request runs whatever branch it targets, so an
-# integration branch's merges meet the same gates as main's.
+# integration branch's merges meet the same gates as main's. A draft runs
+# nothing: marking it ready runs every job, and each push after that does too.
 on:
   push:
     branches: [main]
     paths: ["**", "!docs/**", "!website/**", "!**.md", "docs/recipes/**"]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths: ["**", "!docs/**", "!website/**", "!**.md", "docs/recipes/**"]
   workflow_dispatch:
 
@@ -38,6 +40,7 @@ jobs:
   # Every release target, every package, every module. The engine has no cgo,
   # so cross-compiling from one Linux runner covers them all.
   build:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -64,6 +67,7 @@ jobs:
   # apt step runs under QEMU. The amd64 image is then run as docs/docker.md
   # runs it, and has to complete a real prompt.
   docker:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -94,7 +98,7 @@ jobs:
   # a hunk another PR added after this one was written, unless the PR
   # description says `Removes: <path> (reason)`.
   rewind:
-    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    if: github.event_name == 'pull_request' && github.base_ref == 'main' && !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -117,6 +121,7 @@ jobs:
 
   # Formatting, module hygiene, and the checked-in protobuf code.
   check:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -181,6 +186,7 @@ jobs:
   # x64, where the release ships too: the same x86 kernels, but its own
   # executable memory (engine/device/cpu/exec_windows.go), files, paths and locks.
   test:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     strategy:
       fail-fast: false
       matrix:
@@ -274,6 +280,7 @@ jobs:
   # on a virtual display with Mesa's software Vulkan. ui's other packages run
   # in the test job's model-free run.
   ui:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     strategy:
       fail-fast: false
       matrix:
