@@ -59,17 +59,19 @@ func batchMatchesForward(t *testing.T, opts ...Option) {
 		})
 	}
 	// A model in each grid type, its batch on the composed CPU's float
-	// forms. On the shipped forms the 1- and 2-bit weights carry the int8
-	// rows' rounding past the shipped bar (NMSE 3e-2 to 1.4e-1 over every
-	// step for IQ1_S, IQ1_M and IQ2_XXS), where the float forms agree to
-	// 1e-6.
+	// forms, which hold the wiring, and on its shipped ones.
 	for _, file := range gridModels() {
-		t.Run("grid/"+file+"/exact-gemm", func(t *testing.T) {
+		t.Run("grid/"+file, func(t *testing.T) {
 			path, ok := existingModel(testmodels.Path(file))
 			if !ok {
 				testmodels.Missing(t, "model not present: %s (nor its container)", file)
 			}
-			batchVsForward(t, path, true, append([]Option{withCPUFloat()}, opts...)...)
+			t.Run("exact-gemm", func(t *testing.T) {
+				batchVsForward(t, path, true, append([]Option{withCPUFloat()}, opts...)...)
+			})
+			t.Run("composed-cpu", func(t *testing.T) {
+				batchVsForward(t, path, false, opts...)
+			})
 		})
 	}
 	// The selecting models' batches: a step of sequences of their own, each
