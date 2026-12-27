@@ -2321,7 +2321,7 @@ func (sv *servedPart) pagesIn(g *devTier, s backend.Session, bs *blockScratch, i
 	}
 	g.MidReads++
 	g.TStreamWait += time.Since(tw)
-	st.half = g.kb.admitHalf
+	st.half = g.kb.admitHalfSteps()
 	st.count(uses)
 	arm, pages, tm := 0, 0, time.Now()
 	if st.cached() {
@@ -2465,7 +2465,7 @@ func (sv *servedPart) admitSplit(g *devTier, s backend.Session, bs *blockScratch
 	st := l.stream
 	tf := time.Now()
 	hits := g.StreamCacheHits
-	st.admit, st.bar, st.depth = true, bar, g.kb.admitDepth
+	st.admit, st.bar = true, bar
 	err := st.fill(g, s, l, st.nExpert)
 	st.admit = false
 	// The step's hits are splitIn's to count.

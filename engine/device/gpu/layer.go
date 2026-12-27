@@ -238,12 +238,10 @@ type streamBank struct {
 	admit  bool
 	bar    float64
 	filled int
-	// depth is the pages of each block's order admitSlot weighs; rec, when
-	// half is above 0, the block's own counts admitSlot reads, halved every
-	// half steps (recSteps counts them).
-	depth, half int
-	rec         []uint32
-	recSteps    int
+	// rec, when half is above 0, is the block's own counts admitSlot reads,
+	// halved every half steps (recSteps counts them).
+	half, recSteps int
+	rec            []uint32
 	// missEst is the fraction of this block's recent decode steps whose
 	// selection missed the space (noteMiss), 0 for a block not yet stepped.
 	missEst float32
@@ -581,15 +579,12 @@ func (st *streamBank) admitSlot(e uint32, bar float64) (int32, bool) {
 	}
 	v, cold := int32(-1), ^uint32(0)
 	for _, b := range sp.members {
-		n := 0
-		for s := b.pages.head; s >= 0 && n < max(st.depth, 1); s = sp.next[s] {
-			if b == st && (sp.used[s] == st.calls || sp.hold[s] == sp.serial) {
-				continue
-			}
-			n++
-			if h := b.heatOf(sp.owner[s].e); h < cold {
-				v, cold = s, h
-			}
+		s := b.pages.head
+		if s < 0 || b == st && (sp.used[s] == st.calls || sp.hold[s] == sp.serial) {
+			continue
+		}
+		if h := b.heatOf(sp.owner[s].e); h < cold {
+			v, cold = s, h
 		}
 	}
 	if v < 0 || cold >= he || float64(he-cold) <= bar {

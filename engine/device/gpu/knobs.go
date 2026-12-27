@@ -43,8 +43,7 @@ type knobs struct {
 	missAlternate bool        // a full space's missing steps run on the host and upload by turns
 	noAdmit       bool        // a decode step the host is the cheaper for runs every miss there, none admitted by heat
 	admitScale    float64     // the admission bar's multiple of its measured price; 0 is 1
-	admitDepth    int         // the pages of each block's eviction order an admitted miss weighs; 0 is 1
-	admitHalf     int         // the block's steps between halvings of the counts admission reads; 0 reads the session's heat
+	admitHalf     int         // the block's steps between halvings of the counts admission reads; 0 is admitHalfDefault, below 0 reads the session's heat
 	missFrom      int         // a decode step missing this many pages or more runs them on the host
 	store         *tune.Store // the machine's measurements and the tuners' answers; nil keeps none
 }
@@ -294,13 +293,28 @@ func WithExpertAdmission(on bool, scale float64) Option {
 	return func(o *openOpts) { o.kb.noAdmit, o.kb.admitScale = !on, scale }
 }
 
-// WithAdmissionCandidates sets what an admitted miss weighs (admitSlot):
-// the depth first pages of each block's eviction order rather than its
-// first alone, and, with half above 0, the block's own counts of what its
-// steps selected, halved every half steps, in place of the session's heat,
-// which a long prompt's selections fill.
-func WithAdmissionCandidates(depth, half int) Option {
-	return func(o *openOpts) { o.kb.admitDepth, o.kb.admitHalf = depth, half }
+// WithAdmissionHalf sets the counts admission weighs (admitSlot): the
+// block's own counts of what its steps selected, halved every half steps
+// (0 is admitHalfDefault), or with half below 0 the session's heat, which
+// a long prompt's selections fill.
+func WithAdmissionHalf(half int) Option {
+	return func(o *openOpts) { o.kb.admitHalf = half }
+}
+
+// admitHalfDefault is the steps between halvings of the counts admission
+// reads where the caller states none.
+const admitHalfDefault = 16
+
+// admitHalfSteps is the steps between halvings of the counts admission reads, 0
+// where it reads the session's heat.
+func (k *knobs) admitHalfSteps() int {
+	switch {
+	case k.admitHalf < 0:
+		return 0
+	case k.admitHalf == 0:
+		return admitHalfDefault
+	}
+	return k.admitHalf
 }
 
 // WithMissAlternate has a step missing a full space's pages run them on the

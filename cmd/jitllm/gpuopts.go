@@ -147,14 +147,14 @@ func gpuOptions() []gpu.Option {
 	// or more on the host. JITLLM_GPU_ADMIT=0 runs every miss of a decode step
 	// the host is the cheaper for there, none uploaded by heat; a positive
 	// value scales the heat lead an admitted page needs
-	// (gpu.WithExpertAdmission). JITLLM_GPU_ADMIT_DEPTH=k weighs the k first
-	// pages of each block's eviction order, JITLLM_GPU_ADMIT_HALF=n reads the
-	// block's own counts halved every n steps (gpu.WithAdmissionCandidates).
+	// (gpu.WithExpertAdmission). JITLLM_GPU_ADMIT_HALF=n has admission read
+	// the block's own counts halved every n steps, -1 the session's heat
+	// (gpu.WithAdmissionHalf).
 	if n := num("JITLLM_GPU_MISS_FROM"); n > 0 {
 		o = append(o, gpu.WithMissFrom(n))
 	}
-	if d, h := num("JITLLM_GPU_ADMIT_DEPTH"), num("JITLLM_GPU_ADMIT_HALF"); d > 0 || h > 0 {
-		o = append(o, gpu.WithAdmissionCandidates(d, h))
+	if h := num("JITLLM_GPU_ADMIT_HALF"); h != 0 {
+		o = append(o, gpu.WithAdmissionHalf(h))
 	}
 	if set("JITLLM_GPU_ADMIT") {
 		if v, err := strconv.ParseFloat(str("JITLLM_GPU_ADMIT"), 64); err == nil {
@@ -168,6 +168,15 @@ func gpuOptions() []gpu.Option {
 		o = append(o, gpu.WithMissRates(1e12, 1e3))
 	case "alternate":
 		o = append(o, gpu.WithMissAlternate(true))
+	}
+	// JITLLM_GPU_MISS_RATES=up,host states the two rates in GiB/s
+	// (gpu.WithMissRates), so a run's misses are priced alike on any box.
+	if up, host, ok := strings.Cut(str("JITLLM_GPU_MISS_RATES"), ","); ok {
+		u, eu := strconv.ParseFloat(up, 64)
+		h, eh := strconv.ParseFloat(host, 64)
+		if eu == nil && eh == nil && u > 0 && h > 0 {
+			o = append(o, gpu.WithMissRates(u*(1<<30), h*(1<<30)))
+		}
 	}
 	if v := str("JITLLM_ARENA"); v != "" {
 		if n, err := gpu.ParseBytes(v); err == nil {
