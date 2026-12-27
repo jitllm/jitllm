@@ -155,13 +155,18 @@ type exprSplit struct {
 	// unrolls is the times a kernel's form with its vector loops run
 	// several vectors a trip was refused, each halving them (Unroll).
 	unrolls map[KernelAt]int
+	// uninduced is the kernels formed with their scalar loops' iterations
+	// kept (Kernel.Uninduced), what a refusal tries first.
+	uninduced map[KernelAt]bool
 }
 
 func newExprSplit() *exprSplit {
-	return &exprSplit{terms: map[exprAt]bool{}, whole: map[int][]exprSize{}, unfused: map[int]bool{}, unjammed: map[int]int{}, unpaired: map[int]bool{}, unwide: map[KernelAt]bool{}, uninit: map[KernelAt]bool{}, copied: map[KernelAt]bool{}, untailed: map[KernelAt]bool{}, uncursored: map[int]bool{}, unsplit: map[int]bool{}, unvector: map[int]bool{}, unstreamed: map[KernelAt]bool{}, crowded: map[KernelAt]bool{}, unrolls: map[KernelAt]int{}}
+	return &exprSplit{terms: map[exprAt]bool{}, whole: map[int][]exprSize{}, unfused: map[int]bool{}, unjammed: map[int]int{}, unpaired: map[int]bool{}, unwide: map[KernelAt]bool{}, uninit: map[KernelAt]bool{}, copied: map[KernelAt]bool{}, untailed: map[KernelAt]bool{}, uncursored: map[int]bool{}, unsplit: map[int]bool{}, unvector: map[int]bool{}, unstreamed: map[KernelAt]bool{}, crowded: map[KernelAt]bool{}, unrolls: map[KernelAt]int{}, uninduced: map[KernelAt]bool{}}
 }
 
-// splitRefused forms a part whose refused kernel ran several vectors a trip
+// splitRefused forms a part whose refused kernel read an iteration in lanes
+// with its scalar loops' iterations kept (Kernel.Uninduced); else one whose
+// refused kernel ran several vectors a trip
 // (Unroll) with half as many; else one whose refused kernel took copies at
 // a bank's sheet (Cursor.Init) with its bases copied, then uncrowded, then
 // with no such takes; else one whose refused kernel walked a weight's planes
@@ -182,6 +187,14 @@ func (sp *exprSplit) splitRefused(err error) bool {
 		return false
 	}
 	more := false
+	for _, at := range pe.Induced {
+		if !sp.uninduced[at] {
+			sp.uninduced[at], more = true, true
+		}
+	}
+	if more {
+		return true
+	}
 	for _, at := range pe.Unrolled {
 		sp.unrolls[at]++
 		more = true

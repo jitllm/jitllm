@@ -21,27 +21,11 @@ func (Induction) Name() string { return "induction" }
 func (p Induction) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
 
 func (p Induction) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
-	m := p.induce(k, false)
-	if m != nil && m.vectorAddresses(k) {
-		m = p.induce(k, true)
-	}
+	m := p.induce(k, k.Uninduced)
 	if m == nil {
 		return nil, false, nil
 	}
 	return []*Kernel{m}, true, nil
-}
-
-// vectorAddresses is whether m, k rewritten, reads an address through a
-// vector word k read through a general register: the iteration it reads
-// there was never broadcast.
-func (m *Kernel) vectorAddresses(k *Kernel) bool {
-	was, vw := k.VectorWords(), m.VectorWords()
-	for i := range m.addressNodes() {
-		if vw[i] && !was[i] {
-			return true
-		}
-	}
-	return false
 }
 
 // induce is k with its iterations carried, nil where none is. With
