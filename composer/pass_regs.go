@@ -60,7 +60,8 @@ type Regs struct {
 	// Hoist, where set, is the registers below which a value made outside
 	// every loop and read in one is held, the rest the loops' own; a
 	// constant the loops read is loaded where it is read where they do not
-	// fit.
+	// fit, and where the values left still do not, they take the loops'
+	// registers too (bind).
 	Hoist int
 	// Scalars, where set, is 1 + the first of the registers a constant read
 	// outside every loop takes, each its own, upward; Keep is 1 + the
@@ -213,8 +214,25 @@ func (e *PressureError) join(o *PressureError) *PressureError {
 		Unrolled: append(slices.Clone(e.Unrolled), o.Unrolled...)}
 }
 
-// bind is k bound to the registers, or the reason it cannot be.
+// bind is k bound to the registers, or the reason it cannot be. Where no
+// step lets the values made outside every loop and read in one fit below
+// Hoist -- values no load makes again -- k is bound with them on every
+// register, the body's among them.
 func (p Regs) bind(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	ns, changed, err := p.walk(k, d)
+	if p.Hoist > 0 && errors.Is(err, errHoisted) {
+		p.Hoist = 0
+		return p.walk(k, d)
+	}
+	return ns, changed, err
+}
+
+// errHoisted is a binding's values made outside every loop and read in one
+// not fitting below Regs.Hoist.
+const errHoisted registerError = "more values held across the loops than the registers below the body's"
+
+// walk is k bound at the first of its steps that binds.
+func (p Regs) walk(k *Kernel, d Device) ([]*Kernel, bool, error) {
 	if k.Seq == nil {
 		return nil, false, nil
 	}
@@ -2215,7 +2233,7 @@ func (b *binder86) vectors() error {
 					}
 				}
 				if reg < 0 {
-					return errors.New("more values held across the loops than the registers below the body's")
+					return errHoisted
 				}
 			}
 		}
