@@ -327,7 +327,7 @@ verify flags:
   -devices SPEC          which device(s) to verify, in run's grammar (default auto)
   -n N                   tokens to compare (default 32)
   -vram BYTES            device weight budget; 0 asks the device
-  -ab split|submit|head  run a paired A/B instead of verifying
+  -ab ARM                run a paired A/B instead of verifying
   -verify                recompute every served matvec on the host`)
 	os.Exit(2)
 }

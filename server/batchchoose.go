@@ -27,9 +27,9 @@ const (
 // recapture at every session switch. Which wins depends on the model, the
 // device and the row count -- a 2-row step on a 1B model can sit near the
 // crossover -- so the loop measures rather than assumes, the way the
-// engine's own tuners do (model's seamtune, the tier's tuneSplit): arms run in
-// ABBA order as runs of steps, compared by median, and a challenger is adopted
-// only past a margin so a near-tie cannot flap.
+// engine's seam tuner does: arms run in ABBA order as runs of steps, compared
+// by median, and a challenger is adopted only past a margin so a near-tie
+// cannot flap.
 const (
 	// jointRun is the steps in one timed run of an arm. Its first step is not
 	// timed: coming from the other arm it can record a launch sequence that
