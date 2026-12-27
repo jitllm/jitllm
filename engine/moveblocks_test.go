@@ -134,9 +134,9 @@ const (
 	// moveShortPosition: the move to the CPU carries every moved block's
 	// history one position short, the last row unwritten.
 	moveShortPosition
-	// moveStaleUpload: the move back leaves one block on the card with its
-	// history as it stood at the move to the CPU, none of the rows the CPU
-	// wrote.
+	// moveStaleUpload: the move back leaves every block on the card with
+	// its history as it stood at the move to the CPU, none of the rows the
+	// CPU wrote.
 	moveStaleUpload
 )
 
@@ -179,7 +179,7 @@ func movedLogitsBand(t *testing.T, open func() (*model.Model, error), arm int, p
 		t.Skip("no KV-sharing group: the split arm is the upper arm")
 	}
 
-	const ntok, moveAt, backAt = 12, moveAtToken, 8
+	const ntok, moveAt, backAt = 14, 4, 8
 	prompt := m.Vocab.Encode("The capital of France is a city that", true)
 	maxSeq := len(prompt) + ntok + 1
 
@@ -247,9 +247,10 @@ func movedLogitsBand(t *testing.T, open func() (*model.Model, error), arm int, p
 				}
 			}
 			// The host arm commits at once, as MoveBlocks does; the others at
-			// the first token the target is ready, and the last before the
-			// next move at the latest.
-			if pm != nil && (arm == moveHost || pm.Ready() || i == backAt-1 || i == ntok-1) {
+			// the first token the target is ready, and at the latest the last
+			// before the next move, or two tokens before the end, so the
+			// logits see where the move back landed.
+			if pm != nil && (arm == moveHost || pm.Ready() || i == backAt-1 || i == ntok-3) {
 				rows := st.PrefillRows()
 				mv, err := pm.Commit()
 				if err != nil {
@@ -257,16 +258,17 @@ func movedLogitsBand(t *testing.T, open func() (*model.Model, error), arm int, p
 				}
 				pm = nil
 				if viol != moveRight && len(mv.Moved) > 0 {
-					mid := mv.Moved[len(mv.Moved)/2]
 					switch {
 					case to == nn.CPU && viol == moveDropsHistory:
-						zeroRows(t, st, &st.routes[routeLanes], mid, 0, st.pos)
+						zeroRows(t, st, &st.routes[routeLanes], mv.Moved[len(mv.Moved)/2], 0, st.pos)
 					case to == nn.CPU && viol == moveShortPosition:
 						for _, li := range mv.Moved {
 							zeroRows(t, st, &st.routes[routeLanes], li, st.pos-1, st.pos)
 						}
-					case to != nn.CPU && from == nn.CPU && viol == moveStaleUpload:
-						zeroRows(t, st, &st.routes[routeView], mid, atCPU, st.pos)
+					case from == nn.CPU && viol == moveStaleUpload:
+						for _, li := range mv.Moved {
+							zeroRows(t, st, &st.routes[routeView], li, atCPU, st.pos)
+						}
 					}
 				}
 				if to == nn.CPU {
@@ -320,20 +322,20 @@ func movedLogitsBand(t *testing.T, open func() (*model.Model, error), arm int, p
 		t.Fatalf("%d of %d blocks were prepared ahead of the move", moves[0].Staged, len(moves[0].Moved))
 	}
 	same := arm != moveCPU && strings.SplitN(a, ":", 2)[0] == strings.SplitN(b, ":", 2)[0]
-	// The CPU arm's band is the model's own: how far the CPU's run lies from
-	// the card's with nothing moved, over the same tokens. A low-bit model
-	// amplifies the CPU's activation rounding as far as any move could.
-	limit, spread, refLogits := 2.5, []float64(nil), [][]float32(nil)
+	// The CPU arm's band is the model's own, token by token: cpuBandK times
+	// how far the CPU's run lies from the card's with nothing moved, on the
+	// same tokens. A low-bit model amplifies the CPU's activation rounding,
+	// and the band grows with it; a move that loses history lands past it.
+	var spread []float64
+	var refLogits [][]float32
 	if arm == moveCPU {
-		refLogits = cpuRun(t, m, g, a, b, prompt, ctl, maxSeq, opts)
-		spread = make([]float64, len(refLogits))
+		refLogits = unmovedCPURun(t, m, g, a, b, prompt, ctl, maxSeq, opts)
 		for i := range refLogits {
-			spread[i] = maxDiff(refLogits[i], ctlLogits[i])
+			spread = append(spread, maxDiff(refLogits[i], ctlLogits[i]))
 		}
-		limit = cpuBandOf(spread)
 	}
 	var band float64
-	defer func() { t.Logf("largest logit difference after a move: %g, the band %g", band, limit) }()
+	defer func() { t.Logf("largest logit difference after a move: %g", band) }()
 	var out error
 	for i := range ctlLogits {
 		var worst float64
@@ -347,6 +349,10 @@ func movedLogitsBand(t *testing.T, open func() (*model.Model, error), arm int, p
 		if spread != nil {
 			t.Logf("token %d: moved %.4f (NMSE %.3e), the CPU's run %.4f (NMSE %.3e) from the control", i, worst,
 				swaNMSE(movedLogits[i], ctlLogits[i]), spread[i], swaNMSE(refLogits[i], ctlLogits[i]))
+		}
+		limit := 2.5
+		if spread != nil {
+			limit = cpuBandK * spread[i]
 		}
 		switch {
 		case i <= moveAt && worst != 0:
@@ -376,18 +382,12 @@ func movedLogitsBand(t *testing.T, open func() (*model.Model, error), arm int, p
 	return nil
 }
 
-// cpuBandK is the multiple of the CPU's own distance from the card the CPU
-// arm's moved logits may reach.
-const cpuBandK = 1.0
-
-// cpuBandOf is the CPU arm's band: cpuBandK times the largest distance of
-// the CPU's unmoved run from the card's, over the tokens past the move.
-func cpuBandOf(spread []float64) float64 {
-	return cpuBandK * slices.Max(spread[moveAtToken+1:])
-}
-
-// moveAtToken is the token the CPU arm moves its blocks at.
-const moveAtToken = 4
+// cpuBandK is the multiple of a token's distance between the CPU's unmoved
+// run and the card's that the CPU arm's moved logits may reach on it. A
+// right move reaches at most 0.96 of it on the four models the gate runs, a
+// move that loses one block's history or every block's last row at least
+// 1.56 (TestTheCPUMoveBandRefusesAWrongMove).
+const cpuBandK = 1.25
 
 // maxDiff is the largest difference between two logit rows.
 func maxDiff(a, b []float32) float64 {
@@ -398,9 +398,9 @@ func maxDiff(a, b []float32) float64 {
 	return d
 }
 
-// cpuRun runs every block and the projection on the CPU from the prompt on,
+// unmovedCPURun runs every block and the projection on the CPU from the prompt on,
 // teacher-forced on ids, and gives each token's logits.
-func cpuRun(t *testing.T, m *model.Model, g *gpu.GPU, a, b string, prompt, ids []int32, maxSeq int, opts []Option) [][]float32 {
+func unmovedCPURun(t *testing.T, m *model.Model, g *gpu.GPU, a, b string, prompt, ids []int32, maxSeq int, opts []Option) [][]float32 {
 	t.Helper()
 	st := testInstance(t, m, maxSeq, append(slices.Clone(opts), WithPlacement(Placement{Rest: &Place{On: nn.CPU}, Head: &Place{On: nn.CPU}}))...)
 	defer st.Close()
