@@ -71,10 +71,11 @@ func TestBlocksMoveBetweenDevices(t *testing.T) {
 	eachEncoder(t, embedBlocksMoveBetweenDevices)
 }
 
-// TestTheCPUMoveBandRefusesAWrongMove runs TestBlocksMoveBetweenDevices'
-// CPU arm with each wrong move and demands its band refuses it: a band the
-// model's own CPU distance sets must still see a move that loses history.
-func TestTheCPUMoveBandRefusesAWrongMove(t *testing.T) {
+// TestTheCPUArmRefusesAWrongMove runs TestBlocksMoveBetweenDevices' CPU arm
+// with each wrong move and demands it fails: the history check on every
+// model, and the logit band, which the model's own CPU distance sets, too on
+// every model above two bits.
+func TestTheCPUArmRefusesAWrongMove(t *testing.T) {
 	wrong := []string{moveDropsHistory: "drops-history", moveShortPosition: "short-position", moveStaleUpload: "stale-upload"}
 	for _, name := range append([]string{"Llama-3.2-1B-Instruct-Q4_K_M.gguf"}, weightTypeModels()...) {
 		src := testmodels.Path(name)
@@ -82,15 +83,23 @@ func TestTheCPUMoveBandRefusesAWrongMove(t *testing.T) {
 			t.Run(name+"/"+wrong[viol], func(t *testing.T) {
 				path := jlmOf(t, src)
 				open := func() (*model.Model, error) { return model.Open(path) }
-				err := movedLogitsBand(t, open, moveCPU, composedParts, nil, viol)
-				if err == nil {
+				band, hist := movedLogitsBand(t, open, moveCPU, composedParts, nil, viol)
+				t.Logf("the band: %v; the history: %v", band, hist)
+				if hist == nil {
+					t.Fatalf("the history check took a move that %s", wrong[viol])
+				}
+				if band == nil && !lowBit(name) {
 					t.Fatalf("the band took a move that %s", wrong[viol])
 				}
-				t.Logf("refused: %v", err)
 			})
 		}
 	}
 }
+
+// lowBit is the model the gate runs whose weights are under two bits a
+// weight: its logits amplify the CPU's rounding as far as a lost block's
+// history moves them.
+func lowBit(name string) bool { return strings.Contains(name, "IQ1") }
 
 // The arms of TestBlocksMoveBetweenDevices.
 const (
@@ -119,8 +128,12 @@ func blocksMoveBetweenDevicesWith(t *testing.T, path string, arm int, parts nn.P
 // blocksMoveBetweenDevicesOf is blocksMoveBetweenDevicesWith on the model
 // open opens.
 func blocksMoveBetweenDevicesOf(t *testing.T, open func() (*model.Model, error), arm int, parts nn.Parts, check func(gpu.Stats), opts ...Option) {
-	if err := movedLogitsBand(t, open, arm, parts, check, moveRight, opts...); err != nil {
-		t.Fatal(err)
+	band, hist := movedLogitsBand(t, open, arm, parts, check, moveRight, opts...)
+	if band != nil {
+		t.Fatal(band)
+	}
+	if hist != nil {
+		t.Fatal(hist)
 	}
 }
 
@@ -139,6 +152,29 @@ const (
 	// CPU wrote.
 	moveStaleUpload
 )
+
+// histRows reads block li's history as far as the instance's position from
+// the side route r reaches.
+func histRows(t *testing.T, st *Instance, r *route, li int) [][]float32 {
+	t.Helper()
+	if st.readsOther(li) || st.pos == 0 {
+		return nil
+	}
+	_, _, k, v := kvMigBufs(st.kvlAt(li), st.pos)
+	if r.kvmig == nil || !r.kvmig.MigrateKV(li, k, v, st.pos, false) {
+		t.Fatalf("block %d's history would not read", li)
+	}
+	return [][]float32{slices.Clone(k), slices.Clone(v)}
+}
+
+// moveRoute is the route a move's history leaves from (arrived false) or
+// lands on: the CPU's for a move to the CPU's side, the card's otherwise.
+func (s *Instance) moveRoute(toCPU, arrived bool) *route {
+	if toCPU == arrived {
+		return &s.routes[routeLanes]
+	}
+	return &s.routes[routeView]
+}
 
 // zeroRows zeroes block li's history at positions [from, pos) on the side
 // route r reaches.
@@ -160,8 +196,9 @@ func zeroRows(t *testing.T, st *Instance, r *route, li, from, pos int) {
 }
 
 // movedLogitsBand is blocksMoveBetweenDevicesOf with the move viol names,
-// returning what the logit band found.
-func movedLogitsBand(t *testing.T, open func() (*model.Model, error), arm int, parts nn.Parts, check func(gpu.Stats), viol int, opts ...Option) error {
+// returning what the logit band found and what the CPU arm's history check
+// found.
+func movedLogitsBand(t *testing.T, open func() (*model.Model, error), arm int, parts nn.Parts, check func(gpu.Stats), viol int, opts ...Option) (error, error) {
 	a, b := moveDevices(t)
 	g, err := openGPU(t, gpu.WithDevices(a+","+b), gpu.WithDeviceTune(gpu.TuneOff))
 	if err != nil || g == nil {
@@ -184,7 +221,10 @@ func movedLogitsBand(t *testing.T, open func() (*model.Model, error), arm int, p
 	maxSeq := len(prompt) + ntok + 1
 
 	// run feeds ids (nil: its own greedy picks) and moves the blocks at
-	// moveAt and back at backAt when move is set.
+	// moveAt and back at backAt when move is set; histErr is the first
+	// moved history that did not arrive as it left.
+	var histErr error
+	histCompared := 0
 	run := func(ids []int32, move bool) ([]int32, [][]float32, []BlockMove) {
 		st := testInstance(t, m, maxSeq, instOpts...)
 		defer st.Close()
@@ -252,6 +292,15 @@ func movedLogitsBand(t *testing.T, open func() (*model.Model, error), arm int, p
 			// logits see where the move back landed.
 			if pm != nil && (arm == moveHost || pm.Ready() || i == backAt-1 || i == ntok-3) {
 				rows := st.PrefillRows()
+				// The CPU arm holds each moved history to its source's rows,
+				// a check no model's amplification of the CPU's rounding can
+				// hide behind.
+				var before [][][]float32
+				if arm == moveCPU {
+					for li := lo; li < hi; li++ {
+						before = append(before, histRows(t, st, st.moveRoute(to == nn.CPU, false), li))
+					}
+				}
 				mv, err := pm.Commit()
 				if err != nil {
 					t.Fatalf("%s -> %s, blocks %d..%d: %v", from, to, lo, hi-1, err)
@@ -273,6 +322,13 @@ func movedLogitsBand(t *testing.T, open func() (*model.Model, error), arm int, p
 				}
 				if to == nn.CPU {
 					atCPU = st.pos
+				}
+				for j := range before {
+					exact, total, first := sameHistory(histRows(t, st, st.moveRoute(to == nn.CPU, true), lo+j), before[j])
+					histCompared += total
+					if exact != total && histErr == nil {
+						histErr = fmt.Errorf("block %d's history after the move %s -> %s: %d of %d floats as they left%s", lo+j, from, to, exact, total, first)
+					}
 				}
 				if got := st.PrefillRows() - rows; got != 0 {
 					t.Fatalf("the move %s -> %s computed %d prompt rows again", from, to, got)
@@ -306,6 +362,9 @@ func movedLogitsBand(t *testing.T, open func() (*model.Model, error), arm int, p
 	_, movedLogits, moves := run(ctl, true)
 	if len(moves) != 2 || len(moves[0].Moved) == 0 || moves[0].KVBytes+moves[0].RecBytes == 0 {
 		t.Fatalf("the moves did not run: %+v", moves)
+	}
+	if arm == moveCPU && histCompared == 0 {
+		t.Fatalf("the CPU arm compared no history across its moves")
 	}
 	for i, mv := range moves {
 		t.Logf("move %d: %d block(s), %d KV and %d recurrent bytes, path %q, %d copied, head moved %v, "+
@@ -343,7 +402,7 @@ func movedLogitsBand(t *testing.T, open func() (*model.Model, error), arm int, p
 			worst = max(worst, math.Abs(float64(v-movedLogits[i][j])))
 		}
 		if math.IsNaN(worst) {
-			return fmt.Errorf("token %d: a non-finite logit", i)
+			return fmt.Errorf("token %d: a non-finite logit", i), histErr
 		}
 		band = max(band, worst)
 		if spread != nil {
@@ -363,8 +422,8 @@ func movedLogitsBand(t *testing.T, open func() (*model.Model, error), arm int, p
 			out = fmt.Errorf("token %d: the moved logits are %g from the control's, outside the band %g", i, worst, limit)
 		}
 	}
-	if out != nil {
-		return out
+	if out != nil || histErr != nil {
+		return out, histErr
 	}
 	composedRan(t, parts, nil, g)
 	if check != nil {
@@ -379,16 +438,18 @@ func movedLogitsBand(t *testing.T, open func() (*model.Model, error), arm int, p
 		}
 		t.Logf("the composer gathered %d steps' rows and %d prompts', the head moved %v", n, np, moves[0].Head)
 	}
-	return nil
+	return nil, nil
 }
 
 // cpuBandK is the multiple of the distance between the CPU's unmoved run and
 // the card's, the largest of a token's and its two neighbours', that the CPU
 // arm's moved logits may reach on that token: one token's distance alone
-// dips below a right move's. A right move reaches at most 0.96 of it on the
-// four models the gate runs, a wrong one at least 1.59
-// (TestTheCPUMoveBandRefusesAWrongMove).
-const cpuBandK = 1.25
+// dips below a right move's. A right move reaches at most 1.11 of it on the
+// four models the gate runs, on either backend, and a wrong one on the
+// models above two bits at least 2.2. On a one-bit model a wrong move can
+// land inside it (one block's history dropped reaches 1.08), so the moved
+// histories are held to their sources too, bit for bit.
+const cpuBandK = 1.5
 
 // maxDiff is the largest difference between two logit rows.
 func maxDiff(a, b []float32) float64 {
