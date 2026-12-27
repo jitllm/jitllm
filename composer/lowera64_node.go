@@ -34,13 +34,13 @@ func (e *a64Lowerer) node(i int) {
 			e.access(a64.A64LdrW, uint8(e.xr(i)), e.at(init))
 		case init.Op == OpLoad && x.home[nd.B] >= 0 && !k.within(x.home[nd.B], nd.At) && !k.Bufs[init.Buf].Half:
 			r := e.reg(i)
-			if init.Imm > 0 || x.lanes(x.home[nd.B]) > 0 {
+			if k.lanesTable(init) || x.lanes(x.home[nd.B]) > 0 {
 				e.load8(r, e.at(init))
 			} else {
 				e.vaccess(a64.A64LdrS, lo(r), e.at(init))
 				a.MOVIzero(hi(r))
 			}
-		case init.Op == OpLoad && x.home[nd.B] < 0 && init.Imm > 0:
+		case init.Op == OpLoad && x.home[nd.B] < 0 && k.lanesTable(init):
 			e.load8(e.reg(i), e.at(init))
 		case init.Op == OpLoad && x.home[nd.B] < 0:
 			e.splat(e.reg(i), e.at(init))
