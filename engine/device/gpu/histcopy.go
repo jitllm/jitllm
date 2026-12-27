@@ -351,10 +351,7 @@ func copySeqPages(sv, dv *devTier, s seqID, src, j0, j1, from int) error {
 			for k < hi && sids[k] != 0 && dids[k] != 0 {
 				k++
 			}
-			for _, half := range [2]struct {
-				d, s  backend.Buf
-				words int
-			}{{tl.k, fl.k, kw}, {tl.v, fl.v, vw}} {
+			for _, half := range [2]copySeqPagesRow{{tl.k, fl.k, kw}, {tl.v, fl.v, vw}} {
 				if half.words == 0 {
 					continue
 				}
@@ -368,6 +365,11 @@ func copySeqPages(sv, dv *devTier, s seqID, src, j0, j1, from int) error {
 	}
 	dv.HistoryCopyPages += pages
 	return nil
+}
+
+type copySeqPagesRow struct {
+	d, s  backend.Buf
+	words int
 }
 
 // copyRun copies pages sids of sv's buffer sb (pool layer fl) into pages dids

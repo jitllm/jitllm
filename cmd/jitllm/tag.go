@@ -209,11 +209,7 @@ func tagRemote(addr, key, model string, redact bool, q tagReq, texts []string, o
 	c := localserver.NewClient()
 	defer c.CloseIdleConnections()
 	for _, t := range texts {
-		body := struct {
-			Model string `json:"model"`
-			Input string `json:"input"`
-			tagReq
-		}{model, t, q}
+		body := tagRemoteRow{model, t, q}
 		b, err := json.Marshal(body)
 		if err != nil {
 			return err
@@ -228,12 +224,7 @@ func tagRemote(addr, key, model string, redact bool, q tagReq, texts []string, o
 		if err != nil {
 			return err
 		}
-		var r struct {
-			Data  []tagLine `json:"data"`
-			Error *struct {
-				Message string `json:"message"`
-			} `json:"error"`
-		}
+		var r tagRemoteR
 		err = json.NewDecoder(resp.Body).Decode(&r)
 		resp.Body.Close()
 		switch {
@@ -249,4 +240,19 @@ func tagRemote(addr, key, model string, redact bool, q tagReq, texts []string, o
 		}
 	}
 	return nil
+}
+
+type tagRemoteR struct {
+	Data  []tagLine       `json:"data"`
+	Error *tagRemoteError `json:"error"`
+}
+
+type tagRemoteError struct {
+	Message string `json:"message"`
+}
+
+type tagRemoteRow struct {
+	Model string `json:"model"`
+	Input string `json:"input"`
+	tagReq
 }

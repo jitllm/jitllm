@@ -107,11 +107,7 @@ type Faults struct {
 	// op kind is replaced by one that fails, so every part holding that op
 	// fails to form, as a kernel the composer cannot build would. Nothing in
 	// a kernel is touched.
-	form struct {
-		on       bool
-		kind     graph.OpKind
-		asDevice bool
-	}
+	form FaultsForm
 	// moe puts a wrong source under a mixture's expert down bank in a form
 	// of several sequences' rows (composer.Step.Seqs 0, a joint step's): it
 	// reads the experts' gate output (their up's where they have no gate) in
@@ -127,22 +123,13 @@ type Faults struct {
 	// beside holds a growth ahead of a prompt until a submission is in
 	// flight on its device (SetGrowBeside), and alone counts those that
 	// waited for one in vain.
-	beside struct {
-		on    atomic.Bool
-		alone atomic.Int64
-	}
+	beside FaultsBeside
 	// drop drops every capture while it is on (SetDropCaptures), and dropped
 	// counts them.
-	drop struct {
-		on      bool
-		dropped atomic.Int64
-	}
+	drop FaultsDrop
 	// failReplay fails every replay of a recorded launch sequence while it is
 	// on (SetFailReplay), and failed counts them.
-	failReplay struct {
-		on     atomic.Bool
-		failed atomic.Int64
-	}
+	failReplay FaultsFailReplay
 	// paged, rec, rows, room and floor name one violation each
 	// (SetPagedFault, SetRecFault, SetRowsFault, SetRoomFault,
 	// SetFloorFault); "" is none.
@@ -155,10 +142,33 @@ type Faults struct {
 	// block fails the call-th submission that reaches block at, there
 	// (SetBlockFault); call 0 arms none. reached counts the submissions that
 	// reached it since it was armed.
-	block struct {
-		at, call int
-		reached  atomic.Int64
-	}
+	block FaultsBlock
+}
+
+type FaultsBlock struct {
+	at, call int
+	reached  atomic.Int64
+}
+
+type FaultsFailReplay struct {
+	on     atomic.Bool
+	failed atomic.Int64
+}
+
+type FaultsDrop struct {
+	on      bool
+	dropped atomic.Int64
+}
+
+type FaultsBeside struct {
+	on    atomic.Bool
+	alone atomic.Int64
+}
+
+type FaultsForm struct {
+	on       bool
+	kind     graph.OpKind
+	asDevice bool
 }
 
 // SetBlockFault fails the call-th submission from now on to reach block at,
