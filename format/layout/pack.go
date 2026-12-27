@@ -196,12 +196,10 @@ func packRows(t Quant, qi qinfo, src []byte, qs, d, sc []uint32, nrows, nsuper, 
 						for w, v := range ws {
 							sc[(sup*ScStreamWords+w)*nrows+r] |= v
 						}
-					} else if qi.biasArray {
-						w, lane := si/2, si%2
-						sc[w*nrows+r] |= uint32(sci)<<(uint(lane)*16) | uint32(mi)<<(uint(lane)*16+8)
 					} else {
-						w, lane := si/4, si%4
-						sc[w*nrows+r] |= uint32(sci) << (uint(lane) * 8)
+						per, bits := ScaleFields(t)
+						w, sh := si/per, uint(si%per*32/per)
+						sc[w*nrows+r] |= uint32(sci)<<sh | uint32(mi)<<(sh+uint(bits))
 					}
 				}
 			}
@@ -337,6 +335,14 @@ func extract(t Quant, blk []byte, s int, q []int32) (dBits, dminBits uint16, sc,
 		sc = blk[4+s/2]>>(4*uint(s%2))&0xF | uint8(sh>>(2*uint(s))&3)<<4
 		return binary.LittleEndian.Uint16(blk), 0, sc, 0
 
+	case Q2K:
+		// Sub-block s: bits 2((s%8)/2) of qs[32(s/8)+16(s%2):], its scale
+		// the low nibble of scales[s] and its minimum the high.
+		g, sh := blk[16+32*(s/8)+16*(s%2):], uint(2*((s%8)/2))
+		for l := 0; l < 16; l++ {
+			q[l] = int32(g[l] >> sh & 3)
+		}
+		return binary.LittleEndian.Uint16(blk[80:]), binary.LittleEndian.Uint16(blk[82:]), blk[s] & 0xF, blk[s] >> 4
 	case Q4_K:
 		sc, m = scaleMinK4(s, blk[4:16])
 		grp := blk[16:][(s/2)*32:]
@@ -559,10 +565,7 @@ func PackedWords(t Quant, nrows, k int) (qs, d, sc int, err error) {
 	case ScStream(t):
 		sc = nrows * nsuper * ScStreamWords
 	case qi.perSuper > 1:
-		per := 4
-		if qi.biasArray {
-			per = 2
-		}
+		per, _ := ScaleFields(t)
 		sc = nrows * ((nsub + per - 1) / per)
 	}
 	return qs, d, sc, nil

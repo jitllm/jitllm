@@ -10,9 +10,7 @@ import (
 
 	"github.com/jitllm/jitllm/engine"
 	"github.com/jitllm/jitllm/engine/device/gpu"
-	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/sched"
 )
 
@@ -184,11 +182,7 @@ func gpuOptions() []gpu.Option {
 	}
 	// The A/B arms, which are Config fields. Each already carries the
 	// measurement that set its default; see gpu.WithConfig.
-	flags := []struct {
-		env string
-		on  bool // what the variable's presence means
-		set func(*gpu.Config)
-	}{
+	flags := []gpuOptionsRow{
 		{"JITLLM_GPU_GRAPH", os.Getenv("JITLLM_GPU_GRAPH") == "0", func(c *gpu.Config) { c.NoGraph = true }},
 		{"JITLLM_NO_GPU_BATCH", set("JITLLM_NO_GPU_BATCH"), func(c *gpu.Config) { c.NoBatch = true }},
 		{"JITLLM_GPU_NO_TAIL", set("JITLLM_GPU_NO_TAIL"), func(c *gpu.Config) { c.NoTail = true }},
@@ -214,6 +208,12 @@ func gpuOptions() []gpu.Option {
 	return o
 }
 
+type gpuOptionsRow struct {
+	env string
+	on  bool // what the variable's presence means
+	set func(*gpu.Config)
+}
+
 // pagerChunk is JITLLM_CHUNK_KIB, the pager's fill granularity, in bytes; 0
 // when unset or not a power of two of at least 4 KiB, which keeps the
 // container's own.
@@ -225,20 +225,16 @@ func pagerChunk() uint64 {
 	return uint64(n) << 10
 }
 
-// phRead hands a phase meter the tier's cumulative host-read time, so a phase
-// row's rate is a bandwidth rather than a floor over its wall. The tier's
-// number wins where there is one, because it excludes the parts of the
-// suspension that are not I/O; otherwise jlm.File.ReadWait (the wall decode
-// spent blocked in EnsureRanges) covers host runs.
-func phRead(ph *engine.PhaseMeter, dev nn.LayerDevice, m *model.Model, fr *jlm.Frames) {
+// phRead hands a phase meter the container's read time, so a phase row's
+// rate is a bandwidth rather than a floor over its wall: the wall the file
+// had a read outstanding (jlm.File.ReadBusy), whichever device read it. A sum
+// of the readers' waits counted one second once a reader in flight, and put
+// the CPU pager's cold prefill at a quarter of what the drive delivered.
+func phRead(ph *engine.PhaseMeter, m *model.Model) {
 	if ph == nil {
 		return
 	}
-	if g, ok := dev.(*gpu.GPU); ok {
-		ph.ReadTime(g.Stats().TStreamRead)
-		return
-	}
-	ph.ReadTime(m.PagerReadWait(fr))
+	ph.ReadTime(m.ReadBusy())
 }
 
 // byteCount is a flag holding a byte count: a number with an optional K/M/G/T

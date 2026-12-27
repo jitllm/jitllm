@@ -33,27 +33,27 @@ type Simplify struct {
 
 func (Simplify) Name() string { return "simplify" }
 
-func (p Simplify) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernelPar(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		m := k.clone()
-		changed := false
-		for {
-			step := m.cse(m.streamed())
-			step = m.foldDecided() || step
-			step = m.dropUnitLoops() || step
-			step = m.dropEmptyLoops() || step
-			step = p.ConstLast && m.constLast() || step
-			if !step {
-				break
-			}
-			changed = true
-			m.compact()
+func (p Simplify) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p Simplify) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	m := k.clone()
+	changed := false
+	for {
+		step := m.cse(m.streamed())
+		step = m.foldDecided() || step
+		step = m.dropUnitLoops() || step
+		step = m.dropEmptyLoops() || step
+		step = p.ConstLast && m.constLast() || step
+		if !step {
+			break
 		}
-		if !changed {
-			return nil, false, nil
-		}
-		return []*Kernel{m}, true, nil
-	})
+		changed = true
+		m.compact()
+	}
+	if !changed {
+		return nil, false, nil
+	}
+	return []*Kernel{m}, true, nil
 }
 
 // constLast swaps a commutative float operation's constant first operand

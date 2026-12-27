@@ -7,42 +7,42 @@ type Forward struct{}
 
 func (Forward) Name() string { return "forward" }
 
-func (p Forward) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernelPar(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		if !k.Work {
-			return nil, false, nil
+func (p Forward) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p Forward) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	if !k.Work {
+		return nil, false, nil
+	}
+	m := k.clone()
+	changed := false
+	var w loadWalk
+	for i, s := range m.Stores {
+		if s.Barrier || s.Run || s.At != -1 {
+			continue
 		}
-		m := k.clone()
-		changed := false
-		var w loadWalk
-		for i, s := range m.Stores {
-			if s.Barrier || s.Run || s.At != -1 {
+		for j := i + 1; j < len(m.Stores); j++ {
+			t := m.Stores[j]
+			if t.Barrier || t.Run {
 				continue
 			}
-			for j := i + 1; j < len(m.Stores); j++ {
-				t := m.Stores[j]
-				if t.Barrier || t.Run {
-					continue
-				}
-				o := m.Bufs[s.Buf].Operand
-				if m.Bufs[t.Buf].Operand == o && m.samePlace(s, t) {
-					break
-				}
-				for root := range m.storeReads(&t) {
-					for _, l := range m.loadsFrom(root, o, &w) {
-						if m.placeOf(l, s) {
-							m.redirect(l, s.Val, s.Val)
-							changed = true
-						}
+			o := m.Bufs[s.Buf].Operand
+			if m.Bufs[t.Buf].Operand == o && m.samePlace(s, t) {
+				break
+			}
+			for root := range m.storeReads(&t) {
+				for _, l := range m.loadsFrom(root, o, &w) {
+					if m.placeOf(l, s) {
+						m.redirect(l, s.Val, s.Val)
+						changed = true
 					}
 				}
 			}
 		}
-		if !changed {
-			return nil, false, nil
-		}
-		return []*Kernel{m}, true, nil
-	})
+	}
+	if !changed {
+		return nil, false, nil
+	}
+	return []*Kernel{m}, true, nil
 }
 
 // loadWalk is a walk's buffers, kept by its caller across the walks of one

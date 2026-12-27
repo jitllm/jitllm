@@ -40,34 +40,34 @@ type Vectorize struct {
 
 func (Vectorize) Name() string { return "vectorize" }
 
-func (p Vectorize) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		if k.Unvector {
-			return nil, false, nil
+func (p Vectorize) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p Vectorize) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	if k.Unvector {
+		return nil, false, nil
+	}
+	m := k.clone()
+	changed := false
+	for c := 0; c < len(m.Loops); c++ {
+		if cp, ok := m.complexPairOf(c, p.Lanes); ok {
+			m.vectorizeComplex(c, p.Lanes, cp, p.Pairs)
+			changed = true
+			continue
 		}
-		m := k.clone()
-		changed := false
-		for c := 0; c < len(m.Loops); c++ {
-			if cp, ok := m.complexPairOf(c, p.Lanes); ok {
-				m.vectorizeComplex(c, p.Lanes, cp, p.Pairs)
-				changed = true
-				continue
+		if m.vectorizable(c) {
+			m.iterLast(c)
+			m.vectorize(c, p.Lanes, p.Carry, p.Quads, p.QuadRegs)
+			if l := &m.Loops[c]; p.Keep && l.Parent < 0 && l.Count == 0 && l.Trip == 1 {
+				l.Kept = true
 			}
-			if m.vectorizable(c) {
-				m.iterLast(c)
-				m.vectorize(c, p.Lanes, p.Carry, p.Quads, p.QuadRegs)
-				if l := &m.Loops[c]; p.Keep && l.Parent < 0 && l.Count == 0 && l.Trip == 1 {
-					l.Kept = true
-				}
-				changed = true
-				c++
-			}
+			changed = true
+			c++
 		}
-		if !changed {
-			return nil, false, nil
-		}
-		return []*Kernel{m}, true, nil
-	})
+	}
+	if !changed {
+		return nil, false, nil
+	}
+	return []*Kernel{m}, true, nil
 }
 
 func (k *Kernel) vectorizable(c int) bool {

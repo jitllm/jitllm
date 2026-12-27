@@ -34,13 +34,15 @@ type oaMessage struct {
 
 type oaToolCall struct {
 	// Index is set on a streamed delta only, as the API does.
-	Index    *int   `json:"index,omitempty"`
-	ID       string `json:"id"`
-	Type     string `json:"type"`
-	Function struct {
-		Name      string `json:"name"`
-		Arguments string `json:"arguments"`
-	} `json:"function"`
+	Index    *int               `json:"index,omitempty"`
+	ID       string             `json:"id"`
+	Type     string             `json:"type"`
+	Function oaToolCallFunction `json:"function"`
+}
+
+type oaToolCallFunction struct {
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
 }
 
 type oaChatRequest struct {
@@ -203,16 +205,7 @@ func oaContent(raw json.RawMessage, files storedFiles) (string, []oaImagePart, [
 	if err := json.Unmarshal(raw, &s); err == nil {
 		return s, nil, nil, nil
 	}
-	var parts []struct {
-		Type     string `json:"type"`
-		Text     string `json:"text"`
-		ImageURL *struct {
-			URL string `json:"url"`
-		} `json:"image_url"`
-		Video json.RawMessage `json:"video"`
-		File  *oaPartFile     `json:"file"`
-		oaPartFile
-	}
+	var parts []oaContentParts
 	if err := json.Unmarshal(raw, &parts); err != nil {
 		return "", nil, nil, fmt.Errorf("content must be a string or an array of content parts")
 	}
@@ -255,6 +248,19 @@ func oaContent(raw json.RawMessage, files storedFiles) (string, []oaImagePart, [
 	return b.String(), imgs, vids, nil
 }
 
+type oaContentParts struct {
+	Type     string             `json:"type"`
+	Text     string             `json:"text"`
+	ImageURL *oaContentImageURL `json:"image_url"`
+	Video    json.RawMessage    `json:"video"`
+	File     *oaPartFile        `json:"file"`
+	oaPartFile
+}
+
+type oaContentImageURL struct {
+	URL string `json:"url"`
+}
+
 // oaVideoPart is a video part of a message's content: its frames' picture
 // URLs and their rate, 0 where the part states none.
 type oaVideoPart struct {
@@ -271,10 +277,7 @@ func oaVideoOf(raw json.RawMessage) (oaVideoPart, error) {
 	if err := json.Unmarshal(raw, &urls); err == nil && len(urls) > 0 {
 		return oaVideoPart{urls: urls}, nil
 	}
-	var obj struct {
-		Frames []string `json:"frames"`
-		FPS    *float64 `json:"fps"`
-	}
+	var obj oaVideoOfObj
 	if err := json.Unmarshal(raw, &obj); err != nil || len(obj.Frames) == 0 {
 		return oaVideoPart{}, errors.New("is a video part whose video is no list of frame URLs or object of them")
 	}
@@ -286,6 +289,11 @@ func oaVideoOf(raw json.RawMessage) (oaVideoPart, error) {
 		v.fps = *obj.FPS
 	}
 	return v, nil
+}
+
+type oaVideoOfObj struct {
+	Frames []string `json:"frames"`
+	FPS    *float64 `json:"fps"`
 }
 
 // storedFiles reads a file the Files API holds: its name and bytes.
@@ -366,24 +374,7 @@ func oaStop(raw json.RawMessage) []string {
 }
 
 func (e *compat) openAIModels(w http.ResponseWriter, r *http.Request) {
-	type entry struct {
-		ID      string `json:"id"`
-		Object  string `json:"object"`
-		Created int64  `json:"created"`
-		OwnedBy string `json:"owned_by"`
-		// MaxModelLen is the context a request on this model gets, an
-		// extension field; a benchmark harness reads it to size its prompts.
-		MaxModelLen int `json:"max_model_len,omitempty"`
-		// Loaded and Aliases are jitllm's: a model in the models folder is
-		// listed before it is loaded, since naming it loads it, and each of
-		// its aliases is an entry too, so a client may pick any.
-		Loaded  bool     `json:"loaded"`
-		Aliases []string `json:"aliases,omitempty"`
-	}
-	out := struct {
-		Object string  `json:"object"`
-		Data   []entry `json:"data"`
-	}{Object: "list", Data: []entry{}}
+	out := openAIModelsRow{Object: "list", Data: []openAIModelEntry{}}
 	seen := map[string]bool{}
 	add := func(m ModelSummary, id string) {
 		if id == "" || seen[id] {
@@ -394,7 +385,7 @@ func (e *compat) openAIModels(w http.ResponseWriter, r *http.Request) {
 		if m.Loaded {
 			created = m.LoadedAt.Unix()
 		}
-		out.Data = append(out.Data, entry{ID: id, Object: "model", Created: created, OwnedBy: "jitllm",
+		out.Data = append(out.Data, openAIModelEntry{ID: id, Object: "model", Created: created, OwnedBy: "jitllm",
 			MaxModelLen: m.MaxModelLen, Loaded: m.Loaded, Aliases: m.Aliases})
 	}
 	for _, list := range [][]ModelSummary{e.b.ListLoaded(), e.b.ListAvailable()} {
@@ -409,6 +400,11 @@ func (e *compat) openAIModels(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+type openAIModelsRow struct {
+	Object string             `json:"object"`
+	Data   []openAIModelEntry `json:"data"`
 }
 
 func (e *compat) openAIChatCompletions(w http.ResponseWriter, r *http.Request) {
@@ -1098,14 +1094,7 @@ func oaTools(raw, choice json.RawMessage) ([]byte, error) {
 	if json.Unmarshal(choice, &none) == nil && none == "none" {
 		return nil, nil
 	}
-	var ts []struct {
-		Type     string `json:"type"`
-		Function struct {
-			Name       string          `json:"name"`
-			Parameters json.RawMessage `json:"parameters"`
-			Strict     *bool           `json:"strict"`
-		} `json:"function"`
-	}
+	var ts []oaToolsTs
 	if err := json.Unmarshal(raw, &ts); err != nil {
 		return nil, fmt.Errorf("tools must be an array of {type, function}: %v", err)
 	}
@@ -1128,6 +1117,17 @@ func oaTools(raw, choice json.RawMessage) ([]byte, error) {
 	return raw, nil
 }
 
+type oaToolsTs struct {
+	Type     string          `json:"type"`
+	Function oaToolsFunction `json:"function"`
+}
+
+type oaToolsFunction struct {
+	Name       string          `json:"name"`
+	Parameters json.RawMessage `json:"parameters"`
+	Strict     *bool           `json:"strict"`
+}
+
 // oaCalls is calls in the API's shape; a streamed delta carries each index,
 // counting from first.
 func (e *compat) oaCalls(calls []model.ToolCall, stream bool, first int) []oaToolCall {
@@ -1141,4 +1141,19 @@ func (e *compat) oaCalls(calls []model.ToolCall, stream bool, first int) []oaToo
 		}
 	}
 	return out
+}
+
+type openAIModelEntry struct {
+	ID      string `json:"id"`
+	Object  string `json:"object"`
+	Created int64  `json:"created"`
+	OwnedBy string `json:"owned_by"`
+	// MaxModelLen is the context a request on this model gets, an
+	// extension field; a benchmark harness reads it to size its prompts.
+	MaxModelLen int `json:"max_model_len,omitempty"`
+	// Loaded and Aliases are jitllm's: a model in the models folder is
+	// listed before it is loaded, since naming it loads it, and each of
+	// its aliases is an entry too, so a client may pick any.
+	Loaded  bool     `json:"loaded"`
+	Aliases []string `json:"aliases,omitempty"`
 }

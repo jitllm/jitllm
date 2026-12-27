@@ -110,7 +110,7 @@ func manySessionsStream(t *testing.T, m *model.Model, spec string, io ...Option)
 		}
 	}()
 	before := g.Stats()
-	if _, err := g.SetBudget(before.BudgetUsed + 32<<20); err != nil {
+	if _, err := g.SetBudget(before.BudgetUsed - before.OptionalBytes + 32<<20); err != nil {
 		t.Fatal(err)
 	}
 	refused := 0

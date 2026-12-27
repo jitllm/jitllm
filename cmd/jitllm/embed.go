@@ -31,7 +31,7 @@ func embedCmd(args []string) error {
 	fs := flag.NewFlagSet("embed", flag.ExitOnError)
 	showIDs := fs.Bool("ids", false, "print the token ids to stderr")
 	lines := fs.Bool("lines", false, "embed every line of stdin instead of the text arguments")
-	dev := fs.String("devices", "auto", "where the blocks run, as run's -devices")
+	dev := fs.String("devices", deviceDefault("embed"), "where the blocks run, as run's -devices")
 	layers := fs.Int("gpu-layers", -1, "cap the blocks offered to the device; -1 fits as many as the card holds")
 	addr := fs.String("addr", localserver.DefaultAddr, "the jitllmd a model NAME is embedded through when one answers there")
 	apiKey := fs.String("api-key", "", "the API key the jitllmd wants, if it has one (default: $JITLLM_API_KEY)")

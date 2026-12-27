@@ -20,7 +20,7 @@ import (
 // beside it: on a V100 the scratch category grew 50.6 MiB a cycle and the
 // page space shrank by the same, 2% of residency lost every four repeats.
 func TestAnInstanceReturnsEveryByteItCharged(t *testing.T) {
-	for _, file := range append([]string{"synth-qwen35moe-hybrid-mtp-q8_0.gguf", "synth-deepseek-lite"}, cardHitModels()[:1]...) {
+	for _, file := range append([]string{"synth-qwen35moe-hybrid-mtp-q8_0.gguf", "synth-deepseek-lite", "synth-qwen4exp.gguf", "synth-qwen4exp-mtp.gguf"}, cardHitModels()[:1]...) {
 		t.Run(file, func(t *testing.T) {
 			path := testmodels.Path(file)
 			if _, err := os.Stat(fixtureSource(path)); err != nil {

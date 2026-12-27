@@ -603,14 +603,18 @@ func (g *GPU) Squeezed() bool {
 // caller had nowhere to move its blocks (nn.Squeezer).
 func (g *GPU) SettleSqueeze() {
 	for _, d := range g.devs {
-		if !d.squeezed.Load() {
-			continue
+		if d.squeezed.Load() {
+			d.settleSqueeze()
 		}
-		d.mu.Lock()
-		d.pageToBudget()
-		d.squeezed.Store(false)
-		d.mu.Unlock()
 	}
+}
+
+// settleSqueeze is SettleSqueeze on d, for a caller not holding d.mu.
+func (d *devTier) settleSqueeze() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.pageToBudget()
+	d.squeezed.Store(false)
 }
 
 // squeezeRefuses reports, under g.mu, that a floor's squeeze still has this

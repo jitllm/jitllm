@@ -47,14 +47,13 @@ func fLit() rgb   { return rgb{0x9e, 0xce, 0x6a} }
 func fMid() rgb   { return rgb{0x67, 0x85, 0x49} }
 func fDim() rgb   { return rgb{0x39, 0x48, 0x2e} }
 
-func bands() []struct {
+func bands() []bandsShape {
+	return []bandsShape{{fCrest(), 5}, {fHover(), 3}, {fLit(), 5}, {fMid(), 4}, {fDim(), 4}}
+}
+
+type bandsShape struct {
 	c    rgb
 	rows int
-} {
-	return []struct {
-		c    rgb
-		rows int
-	}{{fCrest(), 5}, {fHover(), 3}, {fLit(), 5}, {fMid(), 4}, {fDim(), 4}}
 }
 
 func bandOf(row int) rgb {
