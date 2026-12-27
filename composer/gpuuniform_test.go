@@ -62,7 +62,16 @@ func TestComposedGPUUniform(t *testing.T) {
 							got[i] = math.Float32frombits(words[r*w+i])
 						}
 						if !slices.Equal(got, want) {
-							t.Fatalf("%d keys, row %d of %d: %v, want %v", w, r, R, got[:min(4, w)], want[:min(4, w)])
+							differ, at := 0, -1
+							for i := range got {
+								if got[i] != want[i] {
+									differ++
+									if at < 0 {
+										at = i
+									}
+								}
+							}
+							t.Fatalf("%d keys, row %d of %d: %d differ, the first at %d: %v, want %v", w, r, R, differ, at, got[at], want[at])
 						}
 						if !slices.Equal(got, composer.UniformRef(ks[r*w:(r+1)*w], cs[2*r], cs[2*r+1], 9)) {
 							nine++
