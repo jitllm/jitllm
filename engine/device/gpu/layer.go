@@ -3542,7 +3542,11 @@ type graphKey struct {
 	lo, hi int
 	scoreN int // the rounded position count the call's forms were asked at
 	rows   int // the batch width; 1 for decode
-	head   bool
+	// part is the part its blocks are asked as (rowsKind): a prompt's call
+	// of one row runs their prompt parts, a decode step their block parts,
+	// so a recording of one serves no call of the other.
+	part nn.Part
+	head bool
 	// argmax says the head ends in the device argmax (nn.Head.ArgmaxOnly):
 	// one more launch, so a recording without it cannot serve a call with it.
 	argmax bool
@@ -4174,7 +4178,7 @@ func (g *devTier) prologue(a *submitArgs, sid uint64, bs *blockScratch, lo, hi, 
 	if bs.pkv != nil {
 		keys = bs.pkv.keys
 	}
-	key := graphKey{lo: lo, hi: hi, scoreN: nCap, rows: R, head: head != nil, argmax: argmax, sampleK: sampleK, rowDraw: rowDraw, rowForms: rowForms, pick: pick,
+	key := graphKey{lo: lo, hi: hi, scoreN: nCap, rows: R, part: g.rowsKind(R, rag != nil), head: head != nil, argmax: argmax, sampleK: sampleK, rowDraw: rowDraw, rowForms: rowForms, pick: pick,
 		rag: ragN, ragRuns: ragRuns, recParity: par, keys: keys, ragHead: ragHead, hnorm: hVecsID,
 		persist: persistOn, persistDeps: persistOn && g.PersistDeps, sid: sid, keep: g.keepKey(rag),
 		headSrv: headSrv, tableSrv: tableSrv, gridSrv: gridSrv, sampleSrv: sampleSrv, embedSrv: embedSrv, pickHeadSrv: pickHeadSrv, pickSrv: pickSrv}
