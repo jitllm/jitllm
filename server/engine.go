@@ -135,7 +135,7 @@ type Config struct {
 	// machine (tune.Store): each device's profile, measured once and pricing
 	// it ahead of the hardware table, the tuners' answers and each model's
 	// observed step scales. nil is a store held in this process alone, which
-	// measures only a device the table holds no row of. jitllmd fills it
+	// measures only a host CPU the table holds no row of. jitllmd fills it
 	// from -tune-store.
 	TuneStore *tune.Store
 	// tuneOpts are options of the store a nil TuneStore makes: a gate's
@@ -275,7 +275,7 @@ func (c *Config) withDefaults() {
 		c.TagMaxBytes = DefaultTagMaxBytes
 	}
 	if c.TuneStore == nil {
-		c.TuneStore = tune.New(tune.NewMemory(), append([]tune.Option{tune.WithTableFirst()}, c.tuneOpts...)...)
+		c.TuneStore = tune.New(tune.NewMemory(), append([]tune.Option{tune.WithHostOnly()}, c.tuneOpts...)...)
 	}
 }
 

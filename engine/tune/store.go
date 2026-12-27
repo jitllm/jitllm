@@ -40,8 +40,8 @@ type Store struct {
 	// beside the cards', whose launches it would slow.
 	mu     sync.Mutex
 	probes atomic.Int64
-	// tableFirst is WithTableFirst's.
-	tableFirst bool
+	// hostOnly is WithHostOnly's.
+	hostOnly bool
 	// unnamed is the measurement of a host that names no model: it has no
 	// key a later start could read it by, so the process keeps it.
 	unnamed atomic.Pointer[cost.Profile]
@@ -64,9 +64,10 @@ type Option func(*Store)
 // default.
 func WithMeasure(on bool) Option { return func(s *Store) { s.measure = on } }
 
-// WithTableFirst measures only a device the hardware table holds no row of:
-// a device it describes is priced from its row.
-func WithTableFirst() Option { return func(s *Store) { s.tableFirst = true } }
+// WithHostOnly measures only a host CPU the hardware table holds no row of,
+// which nothing else prices. A card is priced from its row or the derivation
+// of what it states (Card), and no load waits for a card's probe.
+func WithHostOnly() Option { return func(s *Store) { s.hostOnly = true } }
 
 // WithLog is where the store says it is measuring the machine, a line
 // before each measurement; nil (the default) says nothing.
@@ -417,7 +418,7 @@ func (s *Store) Measure(t *cpu.Target, cards []backend.Device, again bool) error
 	var jobs []job
 	for _, d := range cards {
 		k, ok := cardOf(d)
-		if !ok || (s.tableFirst && !again && !cost.Of(s.stated(d)).Derived()) {
+		if !ok || (s.hostOnly && !again) {
 			continue
 		}
 		if _, have := s.saved(k, composer.DeviceGPU); again || !have {
@@ -493,7 +494,7 @@ func (s *Store) measureHost(t *cpu.Target, again bool) error {
 		if _, have := s.saved(k, composer.DeviceCPU); have && !again {
 			return nil
 		}
-		if _, known := cost.Known(name, runtime.GOARCH); known && s.tableFirst && !again {
+		if _, known := cost.Known(name, runtime.GOARCH); known && s.hostOnly && !again {
 			return nil
 		}
 	} else {

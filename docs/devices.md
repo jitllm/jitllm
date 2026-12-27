@@ -78,7 +78,7 @@ machine once.
 | `JITLLM_TUNE_STORE=DIR` | where `jitllm` keeps it; unset, `jitllm` under the user's cache directory (`~/.cache/jitllm` on Linux) |
 | `JITLLM_TUNE_STORE=off` | keep nothing, measure nothing, and price every device from the table |
 | `jitllm probe` | measure the host and every card again, and print what was measured |
-| `jitllmd serve -tune-store DIR` | the same for the server (`off` keeps nothing on disk, and measures only a device the table holds no row of, at each start; the default is `JITLLM_TUNE_STORE`, then the cache directory). A library server given no `Config.TuneStore` does as `off` does |
+| `jitllmd serve -tune-store DIR` | the same for the server (`off` keeps nothing on disk, and measures only a host CPU the table holds no row of, at each start; the default is `JITLLM_TUNE_STORE`, then the cache directory). A library server given no `Config.TuneStore` does as `off` does |
 | `JITLLM_GPU_TUNE=1` | measure the cards a tier opens again; `0` measures nothing and keeps the order the devices were given |
 
 In Go, `tune.Open(dir)` is the store, and `engine.WithTuneStore`,
