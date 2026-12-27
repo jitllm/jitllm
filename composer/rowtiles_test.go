@@ -482,7 +482,7 @@ func TestComposedGPURowTiles(t *testing.T) {
 // so it is not counted here. TestComposedGPURowTiles holds what the rows past a
 // call's write: nothing.
 func TestTiledRowsShareTheirAddresses(t *testing.T) {
-	d := composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32, Units: 80, Regs: 32, Shared: 96 << 10,
+	d := composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32, Units: 80, Regs: 32, Shared: 96 << 10, GroupShared: 96 << 10,
 		ExactDiv: true, Matrix: [3]int{16, 16, 16}, HalfPairs: true, VectorLoads: true}
 	formats := map[jlm.Role]jlm.Type{jlm.RoleFFNGate: jlm.TypeQ4S, jlm.RoleFFNUp: jlm.TypeQ4S, jlm.RoleFFNDown: jlm.TypeQ6S, jlm.RoleFFNNorm: jlm.TypeF32}
 	for _, R := range []int{4, 8, 16} {

@@ -60,7 +60,7 @@ func TestFormsHoldTheDevicesWorkgroupMemory(t *testing.T) {
 					}
 					b.Out(b.Attend(b.In("q", c.heads*c.dim), n, graph.Attrs{NHead: c.heads, NKVHead: c.kvh, HeadDim: c.dim,
 						Scale: 1 / math.Sqrt(float64(c.dim)), Window: c.window}, sinks...))
-					dev := composer.Device{Kind: composer.DeviceGPU, Lanes: 32, Units: 10, Shared: shared}
+					dev := composer.Device{Kind: composer.DeviceGPU, Lanes: 32, Units: 10, Shared: shared, GroupShared: shared}
 					if matrix {
 						dev.Matrix = [3]int{16, 16, 16}
 					}
