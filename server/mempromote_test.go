@@ -7,37 +7,41 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jitllm/jitllm/engine"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/nn"
 )
 
-// TestAPromotionGrowsUntilItsBlocksLand is one call of the policy's
-// promotion on a real card, CUDA and Vulkan, for an attention model and for
-// a hybrid most of whose blocks keep no history. A model loaded while
-// another program holds all but a little of the card runs its blocks on the
-// CPU, and the program frees 2.5 GiB; the promotion, given the card's room,
-// lands every block and the projection, which the load placed no block to
-// offer it beside. Its estimate (want) is the blocks, their history at
-// histPositions, the projection and an eighth. The composer's buffers for the widest step
-// are not in it: the attention model's history covers them, and the
-// hybrid's does not, so its offer grows again (Regrows).
+// TestAPromotionLandsInOneGrowth is one call of the policy's promotion on a
+// real card, CUDA and Vulkan, for an attention model and for a hybrid most
+// of whose blocks keep no history. A model loaded while another program
+// holds all but a little of the card runs its blocks on the CPU, and the
+// program frees 2.5 GiB; the promotion, given the card's room, lands every
+// block and the projection, which the load placed no block to offer it
+// beside, in one growth of the model's budget. The placement takes the
+// composer's buffers for the widest step beside the blocks -- the hybrid's
+// are past its blocks, their history and an eighth -- and the policy then
+// trims the growth to what the placement took, with the landed blocks'
+// history at histPositions and an eighth of the placement's charge to
+// spare: the budget keeps no more. The promotion is logged as going to the
+// card, by its backend and ordinal where the load chose it (auto).
 //
-// VIOLATION SIGNATURE. A single growth per offer (offerTries 1) leaves the
-// hybrid's last blocks off with the room to spare. Without OfferHead in
-// placeOwed every block lands and the projection stays on the CPU.
-func TestAPromotionGrowsUntilItsBlocksLand(t *testing.T) {
-	for _, m := range []struct {
-		name  string
-		short bool
-	}{{"Qwen3-0.6B-Q8_0.jlm", false}, {"lfm2/LFM2-350M-Q4_K_M.jlm", true}} {
+// VIOLATION SIGNATURE. A growth of the estimate (want) leaves the hybrid's
+// last blocks off and grows again: "2 growths". Without the trim the budget
+// keeps the card's room: "the budget keeps N MiB past what the placement
+// took". Without OfferHead in placeOwed every block lands and the
+// projection stays on the CPU. A promotion logged by the card's Name alone
+// goes to "" on an auto load.
+func TestAPromotionLandsInOneGrowth(t *testing.T) {
+	for _, m := range []string{"Qwen3-0.6B-Q8_0.jlm", "lfm2/LFM2-350M-Q4_K_M.jlm"} {
 		for _, def := range []string{"cuda:0", "vulkan:0"} {
 			api, _, _ := strings.Cut(def, ":")
-			t.Run(path.Base(m.name)+"/"+api, func(t *testing.T) { promoteOnce(t, testdevices.Like(t, def), m.name, m.short) })
+			t.Run(path.Base(m)+"/"+api, func(t *testing.T) { promoteOnce(t, testdevices.Like(t, def), m) })
 		}
 	}
 }
 
-func promoteOnce(t *testing.T, spec, name string, short bool) {
+func promoteOnce(t *testing.T, spec, name string) {
 	other := otherProgram(t, spec)
 	defer other.Close()
 	h := &holding{d: other}
@@ -73,18 +77,26 @@ func promoteOnce(t *testing.T, spec, name string, short bool) {
 	p := &DefaultMemoryPolicy{}
 	p.Settle(e, MemoryChange{})
 	need, _, _ := want(lm, lm.gpuTier())
+	r0 := lm.gpuTier().Rooms()[0]
 	p.mu.Lock()
 	p.promote(e, e.Models(), d)
 	p.mu.Unlock()
-	n, regrows := instBlocks(lm), p.Regrows.Load()
+	n, grows := instBlocks(lm), p.Grows.Load()
 	head := headOn(lm)
-	t.Logf("%s, %s: %d of %d blocks on the card at the load; the estimate %d MiB; one promotion with %d MiB of room: %d blocks on the card, the projection on it %v, %d growths past the first; %s",
-		spec, name, was, nl, need>>20, d.Room()>>20, n, head, regrows, eagerBudget(lm))
+	r := lm.gpuTier().Rooms()[0]
+	var perTok int
+	lm.inst.With(func(in *engine.Instance) { perTok = in.KVBytesPerToken() })
+	keep := uint64(perTok)*histPositions*uint64(nl-was)/uint64(nl) + sat(r.Used, r0.Used)/8
+	t.Logf("%s, %s: %d of %d blocks on the card at the load; the estimate %d MiB; one promotion with %d MiB of room: %d blocks on the card, the projection on it %v, %d growths, %d MiB trimmed; %s; the history's room and an eighth %d MiB",
+		spec, name, was, nl, need>>20, d.Room()>>20, n, head, grows, p.Trimmed.Load()>>20, eagerBudget(lm), keep>>20)
 	if n != nl || !head {
 		t.Fatalf("one promotion with %d MiB of room left %d of %d blocks off, the projection on the card %v: %s; the tier: %s", d.Room()>>20, nl-n, nl, head, eagerBudget(lm), lm.gpuTier().Err())
 	}
-	if short && regrows == 0 {
-		t.Fatalf("the estimate covered every block: the gate needs one that falls short of the composer's buffers")
+	if grows != 1 {
+		t.Fatalf("the promotion made %d growths of the model's budget, want one", grows)
+	}
+	if past := sat(r.Limit, r.Used); past > keep+memBand {
+		t.Fatalf("the budget keeps %d MiB past what the placement took, want at most the history's room and an eighth (%d MiB) and a band", past>>20, keep>>20)
 	}
 	var to []string
 	for _, m := range e.OrchMoves() {
@@ -192,7 +204,7 @@ func reopenOnce(t *testing.T, spec string) {
 		t.Fatal(err)
 	}
 	if g := lm.gpuTier(); g != nil {
-		t.Skipf("%s opened with %d MiB free and %d of %d blocks on it: its driver needs no room for a context, and the case is the promotion's (TestAPromotionGrowsUntilItsBlocksLand)",
+		t.Skipf("%s opened with %d MiB free and %d of %d blocks on it: its driver needs no room for a context, and the case is the promotion's (TestAPromotionLandsInOneGrowth)",
 			spec, h.free()>>20, instBlocks(lm), lm.m.Cfg.NLayer)
 	}
 	if text, full := lm.whyNoDevice(); !full {

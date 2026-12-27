@@ -51,13 +51,14 @@ type DefaultMemoryPolicy struct {
 	// hostAt is the host's stable memory at the last re-division.
 	hostAt uint64
 
-	// Promotions, Demotions, Judged, Reverts, Regrows, HostGrows and Reopens
-	// count what the policy did: blocks placed onto room, blocks moved off
-	// for pressure, promotions measured, those measured slower and undone,
-	// growths an offer made past its first where the estimate fell short,
+	// Promotions, Demotions, Judged, Reverts, Grows, Trimmed, HostGrows and
+	// Reopens count what the policy did: blocks placed onto room, blocks
+	// moved off for pressure, promotions measured, those measured slower and
+	// undone, a model's budget grown for a promotion, the bytes of those
+	// growths given back past what their placements took (trim),
 	// re-divisions of the host, and cards opened for a model whose load
 	// found no room on them.
-	Promotions, Demotions, Judged, Reverts, Regrows, HostGrows, Reopens atomic.Int64
+	Promotions, Demotions, Judged, Reverts, Grows, Trimmed, HostGrows, Reopens atomic.Int64
 }
 
 // growKey is one model's budget on one card.
@@ -379,57 +380,68 @@ func (p *DefaultMemoryPolicy) place(e *Engine, lm *LoadedModel, g *gpu.GPU, i in
 		}
 		pg.owed = in.HeadOwed()
 	})
-	grown := p.offer(e, lm, g, i, pg, room)
+	p.offer(e, lm, g, i, pg, room)
 	if !p.landed(e, lm, pg) {
 		p.pending[lm] = pg
 	}
-	return grown
+	return pg.grant
 }
 
-// offerTries is how many growths one promotion makes of a model's budget.
-const offerTries = 3
-
-// offer grows lm's budget on card i to what its device holds now and what
-// its blocks off the card take (want), and places them (placeOwed). What a
-// step reserved past the budget while the card was full (a prompt's
-// scratch) stays held, so the growth starts from it. Where blocks are left
-// off -- the estimate does not count the composer's buffers for the widest
-// step, which a placement takes beside the blocks -- it grows by a quarter
-// of what is left more and offers again, within room. It reports what it
-// grew.
-func (p *DefaultMemoryPolicy) offer(e *Engine, lm *LoadedModel, g *gpu.GPU, i int, pg *pendingGrow, room uint64) uint64 {
+// offer grows lm's budget on card i by the card's room and places its
+// blocks off the card (placeOwed). The placement takes, beside the blocks
+// and their history, the composer's buffers for the widest step -- the
+// scratch, the prompt arenas and the per-row logits, which only the card's
+// own forming sizes -- so the growth is the room, and landed trims what the
+// placement left of it (gpu.GPU.Trim): the blocks land in one growth, and
+// the budget keeps what they took and their history's room. A model whose
+// estimate (want) the card's budget already covers takes no growth.
+func (p *DefaultMemoryPolicy) offer(e *Engine, lm *LoadedModel, g *gpu.GPU, i int, pg *pendingGrow, room uint64) {
 	k := growKey{lm, pg.card.Key}
 	limit := lm.m.Cfg.NLayer
 	if lm.maxBlocks >= 0 {
 		limit = min(limit, lm.maxBlocks)
 	}
-	var spent uint64
-	for try := range offerTries {
-		need, off, owed := want(lm, g)
-		if len(off) == 0 && !owed {
-			break
-		}
-		r := g.Rooms()[i]
-		grant := sat(r.Used+need, r.Limit)
-		if try > 0 {
-			grant = max(grant, need/4+memBand)
-		}
-		grant = min(grant, room-spent)
-		if try > 0 && grant == 0 {
-			break
-		}
-		if grant > 0 {
-			g.Grow(i, grant)
-			p.grown[k] += grant
-			pg.grant += grant
-			spent += grant
-			if try > 0 {
-				p.Regrows.Add(1)
-			}
-		}
-		e.placeOwed(lm, limit)
+	need, off, owed := want(lm, g)
+	if len(off) == 0 && !owed {
+		return
 	}
-	return spent
+	r := g.Rooms()[i]
+	pg.used = r.Used
+	if room > 0 && r.Used+need > r.Limit {
+		g.Grow(i, room)
+		p.grown[k] += room
+		pg.grant += room
+		p.Grows.Add(1)
+	}
+	e.placeOwed(lm, limit)
+}
+
+// trim gives back what promotion pg grew on its card past what its
+// placement took: the history the landed blocks write at histPositions and
+// an eighth of what the placement charged stay. A placement is between
+// steps (Instance.Place), so what did not land by then was refused.
+func (p *DefaultMemoryPolicy) trim(lm *LoadedModel, pg *pendingGrow, placed int) {
+	g, i := cardOf(lm, pg.card.Key)
+	if g == nil || pg.grant == 0 {
+		return
+	}
+	var perTok int
+	lm.inst.With(func(in *engine.Instance) { perTok = in.KVBytesPerToken() })
+	var keep uint64
+	if nl := lm.m.Cfg.NLayer; nl > 0 {
+		keep = uint64(perTok) * histPositions * uint64(placed) / uint64(nl)
+	}
+	r := g.Rooms()[i]
+	keep += sat(r.Used, pg.used) / 8
+	cut := sat(r.Limit, g.Trim(i, keep))
+	cut = min(cut, pg.grant)
+	k := growKey{lm, pg.card.Key}
+	pg.grant -= cut
+	p.grown[k] = sat(p.grown[k], cut)
+	if p.grown[k] == 0 {
+		delete(p.grown, k)
+	}
+	p.Trimmed.Add(int64(cut))
 }
 
 // pendingGrow is a promotion whose blocks had not landed when it was made.
@@ -440,8 +452,10 @@ type pendingGrow struct {
 	at    rateMark
 	start time.Time
 	off   []int
-	// owed says the projection was owed a device (want) when it was made.
+	// owed says the projection was owed a device (want) when it was made;
+	// used is what the device charged then.
 	owed bool
+	used uint64
 }
 
 // landed accounts a promotion whose blocks are on the card: it is logged,
@@ -469,6 +483,7 @@ func (p *DefaultMemoryPolicy) landed(e *Engine, lm *LoadedModel, pg *pendingGrow
 			}
 		}
 	})
+	p.trim(lm, pg, len(placed))
 	if r, ok := p.marks[lm].rate(pg.at); ok {
 		p.trials[lm] = &memTrial{card: pg.card.Key, blocks: placed, grant: pg.grant, before: r}
 	}
