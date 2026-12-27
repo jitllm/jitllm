@@ -45,6 +45,10 @@
       "module": ".", "packages": ["./sched/..."], "cap": "8G",
       "note": "the pool, core sets and memory budgets"
     },
+    "race": {
+      "command": ["./scripts/cap", "24G", "--", "taskset", "-c", "0,2,4,6,8,10", "env", "CGO_ENABLED=1", "go", "run", "./scripts/modelfree", "-race"],
+      "note": "CI's race job: the packages where goroutines meet (scripts/modelfree's racePkgs), model-free, under the race detector"
+    },
     "format": {
       "module": ".", "packages": ["./format/..."], "cap": "8G",
       "note": "the container, its pager and the quant decoders"
@@ -134,8 +138,8 @@
     {"prefix": "engine/*", "evidence": ".notes/engineering-history/model-correctness.md", "checks": ["model-correctness", "five-principles", "relocation", "device-model", "composed", "vet"]},
     {"prefix": "nn/", "evidence": ".notes/engineering-history/cpu-kernels.md", "checks": ["nn", "jit-cpu", "model-correctness", "five-principles", "vet"]},
     {"prefix": "grammar/", "evidence": ".notes/engineering-history/model-correctness.md", "checks": ["nn", "server", "vet"]},
-    {"prefix": "sched/", "evidence": ".notes/engineering-history/scheduling-and-measurement.md", "checks": ["sched", "five-principles", "vet"]},
-    {"prefix": "engine/device/cpu/", "evidence": ".notes/engineering-history/cpu-kernels.md", "checks": ["jit-cpu", "nn", "model-correctness", "five-principles", "vet"]},
+    {"prefix": "sched/", "evidence": ".notes/engineering-history/scheduling-and-measurement.md", "checks": ["sched", "race", "five-principles", "vet"]},
+    {"prefix": "engine/device/cpu/", "evidence": ".notes/engineering-history/cpu-kernels.md", "checks": ["jit-cpu", "nn", "race", "model-correctness", "five-principles", "vet"]},
     {"prefix": "composer/ir/", "evidence": ".notes/engineering-history/gpu-kernels.md", "checks": ["gpu-lowering", "gpu-backend", "device-model", "vet"]},
     {"prefix": "composer/ptx/", "evidence": ".notes/engineering-history/gpu-kernels.md", "checks": ["gpu-lowering", "gpu-backend", "device-model", "vet"]},
     {"prefix": "composer/spirv/", "evidence": ".notes/engineering-history/gpu-kernels.md", "checks": ["gpu-lowering", "gpu-backend", "device-model", "vet"]},
@@ -147,7 +151,7 @@
     {"prefix": "backend/metal/", "evidence": ".notes/engineering-history/gpu-kernels.md", "checks": ["gpu-backend", "device-model", "vet"]},
     {"prefix": "backend/hip/", "evidence": ".notes/design/amd-hip.md", "checks": ["gpu-backend", "vet"]},
     {"prefix": "engine/device/gpu/", "evidence": ".notes/engineering-history/placement.md", "checks": ["gpu-tier", "relocation", "device-model", "five-principles", "composed", "vet"]},
-    {"prefix": "engine/device/cpudev/", "evidence": ".notes/engineering-history/cpu-kernels.md", "checks": ["jit-cpu", "model-correctness", "five-principles", "relocation", "composed", "vet"]},
+    {"prefix": "engine/device/cpudev/", "evidence": ".notes/engineering-history/cpu-kernels.md", "checks": ["jit-cpu", "race", "model-correctness", "five-principles", "relocation", "composed", "vet"]},
     {"prefix": "engine/testdata/", "evidence": "docs/testing.md", "checks": ["model-correctness", "five-principles", "composed", "vet"]},
     {"prefix": "composer/x86/", "evidence": ".notes/engineering-history/cpu-kernels.md", "checks": ["composer", "vet"]},
     {"prefix": "composer/", "evidence": ".notes/engineering-history/gpu-kernels.md", "checks": ["composer", "composed", "vet"]},
@@ -168,7 +172,7 @@
     {"prefix": "cmd/", "evidence": "README.md", "checks": ["cmd", "vet"]},
     {"prefix": "server/capabilities.go", "evidence": "docs/capabilities.md", "checks": ["capabilities-api", "capabilities"]},
     {"prefix": "server/gen/", "evidence": "proto/jitllm/v1", "checks": ["proto", "server"]},
-    {"prefix": "server/", "evidence": ".notes/engineering-history/scheduling-and-measurement.md", "checks": ["server", "capabilities-api", "vet-server"]},
+    {"prefix": "server/", "evidence": ".notes/engineering-history/scheduling-and-measurement.md", "checks": ["server", "race", "capabilities-api", "vet-server"]},
     {"prefix": "proto/", "evidence": "proto/jitllm/v1", "checks": ["proto", "server", "capabilities-api"]},
     {"prefix": "common/", "evidence": "README.md", "checks": ["common"]},
     {"prefix": "ui/", "evidence": "README.md", "checks": ["ui"]},

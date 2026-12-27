@@ -4,6 +4,10 @@
 // than shell so that one program runs on Linux, macOS and Windows alike.
 //
 //	go run ./scripts/modelfree
+//	go run ./scripts/modelfree -race
+//
+// -race runs only racePkgs, the packages where goroutines meet, under the
+// race detector (which needs cgo: CGO_ENABLED=1).
 //
 // A skip is not a pass. This does not hide skips; it lists each one with the
 // reason the test printed, so a reader of a green run can see what it did not
@@ -36,11 +40,13 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -150,15 +156,29 @@ func deal(names []string, n int, pkg string, times map[string]float64) [][]strin
 	return parts
 }
 
+// racePkgs is what -race runs, by module directory: the packages where the
+// engine's goroutines meet -- the pool and its crews, the CPU device's
+// executions, the server's step loop -- that the detector gets through in a
+// CI job's time.
+func racePkgs() map[string][]string {
+	return map[string][]string{
+		".":      {"./sched", "./engine/device/cpudev", "./engine/device/cpu"},
+		"server": {"./..."},
+	}
+}
+
 func main() {
-	if !modelFree() {
+	race := flag.Bool("race", false, "run racePkgs under the race detector, and nothing else")
+	flag.Parse()
+	if !modelFree(*race) {
 		os.Exit(1)
 	}
 }
 
-// modelFree runs it all and reports whether everything that ran passed; a
-// return rather than an exit, so the temporary directories are removed.
-func modelFree() bool {
+// modelFree runs it all, or under -race racePkgs, and reports whether
+// everything that ran passed; a return rather than an exit, so the temporary
+// directories are removed.
+func modelFree(race bool) bool {
 	root, err := moduleRoot()
 	if err != nil {
 		fatal(err)
@@ -189,11 +209,49 @@ func modelFree() bool {
 	endGroup()
 
 	skip := notRun()
+	timesPath := os.Getenv("JITLLM_TEST_TIMES")
+	var runs []testRun
+	var times map[string]float64
+	if race {
+		// Times under the detector are not the dealing's.
+		timesPath, skip = "", nil
+		pkgs := racePkgs()
+		for _, dir := range slices.Sorted(maps.Keys(pkgs)) {
+			name := "race-" + cmp.Or(strings.TrimPrefix(dir, "."), "root")
+			runs = append(runs, testRun{name, filepath.Join(root, dir), append([]string{"-race"}, pkgs[dir]...)})
+		}
+	} else {
+		runs, times = allRuns(root, skip, timesPath)
+	}
+
+	var results []result
+	for _, r := range runs {
+		res, ok := goTest(r.name, r.dir, out, r.args)
+		results = append(results, res)
+		if !ok {
+			fmt.Printf("::error::go test (%s) failed\n", r.name)
+			failed = true
+		}
+	}
+	if timesPath != "" {
+		if err := writeTimes(timesPath, times, results); err != nil {
+			fmt.Printf("::warning::writing the test times: %v\n", err)
+		}
+	}
+	if err := summarize(results, skip, race); err != nil {
+		fmt.Printf("::error::writing the summary: %v\n", err)
+		failed = true
+	}
+	return !failed
+}
+
+// allRuns is every package of the four modules but skip's, the sharded ones
+// dealt by the times at timesPath, and those times.
+func allRuns(root string, skip map[string]string, timesPath string) ([]testRun, map[string]float64) {
 	pkgs, err := list(root)
 	if err != nil {
 		fatal(err)
 	}
-	timesPath := os.Getenv("JITLLM_TEST_TIMES")
 	times, err := readTimes(timesPath)
 	if err != nil {
 		fmt.Printf("::warning::reading the test times: %v; shards are dealt round-robin\n", err)
@@ -229,27 +287,7 @@ func modelFree() bool {
 		fatal(err)
 	}
 	uiPkgs = slices.DeleteFunc(uiPkgs, func(p string) bool { _, ok := skip[p]; return ok })
-	runs = append(runs, testRun{"ui", filepath.Join(root, "ui"), uiPkgs})
-
-	var results []result
-	for _, r := range runs {
-		res, ok := goTest(r.name, r.dir, out, r.args)
-		results = append(results, res)
-		if !ok {
-			fmt.Printf("::error::go test (%s) failed\n", r.name)
-			failed = true
-		}
-	}
-	if timesPath != "" {
-		if err := writeTimes(timesPath, times, results); err != nil {
-			fmt.Printf("::warning::writing the test times: %v\n", err)
-		}
-	}
-	if err := summarize(results, skip); err != nil {
-		fmt.Printf("::error::writing the summary: %v\n", err)
-		failed = true
-	}
-	return !failed
+	return append(runs, testRun{"ui", filepath.Join(root, "ui"), uiPkgs}), times
 }
 
 // event is one line of `go test -json`.
@@ -374,7 +412,7 @@ func reason(lines []string) string {
 
 // summarize writes the counts per run, then every failure and skip with its
 // reason, into the job summary (stdout outside Actions).
-func summarize(results []result, skip map[string]string) error {
+func summarize(results []result, skip map[string]string, race bool) error {
 	w := io.Writer(os.Stdout)
 	if p := os.Getenv("GITHUB_STEP_SUMMARY"); p != "" {
 		f, err := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
@@ -395,7 +433,11 @@ func summarize(results []result, skip map[string]string) error {
 		skips = append(skips, r.skipped...)
 		took = append(took, r.took...)
 	}
-	fmt.Fprintf(w, "## Model-free tests, %s/%s\n\n", runtime.GOOS, runtime.GOARCH)
+	under := ""
+	if race {
+		under = " under -race"
+	}
+	fmt.Fprintf(w, "## Model-free tests%s, %s/%s\n\n", under, runtime.GOOS, runtime.GOARCH)
 	fmt.Fprintf(w, "%d passed, %d failed, **%d skipped** (top-level tests)\n\n", pass, fail, skipped)
 	fmt.Fprint(w, "| run | passed | failed | skipped |\n|---|---|---|---|\n")
 	for _, r := range results {
@@ -410,8 +452,18 @@ func summarize(results []result, skip map[string]string) error {
 		left = append(left, fmt.Sprintf("`%s` (%s)", strings.TrimPrefix(p, "github.com/jitllm/jitllm/"), why))
 	}
 	slices.Sort(left)
-	fmt.Fprintf(w, "\nNot run at all: %s. The only model here is the committed stories260K; a test that needs "+
-		"any other skips with MODEL MISSING. No GPU backend is exercised on these runners.\n\n", strings.Join(left, ", "))
+	what := "Not run at all: " + strings.Join(left, ", ")
+	if race {
+		for dir, pkgs := range racePkgs() {
+			for _, p := range pkgs {
+				left = append(left, "`"+path.Join(dir, p)+"`")
+			}
+		}
+		slices.Sort(left)
+		what = "Under the detector: " + strings.Join(left, ", ") + ". The test job runs every package without it"
+	}
+	fmt.Fprintf(w, "\n%s. The only model here is the committed stories260K; a test that needs "+
+		"any other skips with MODEL MISSING. No GPU backend is exercised on these runners.\n\n", what)
 	for _, s := range []summarizeRow{{"Failed", failed}, {"Skipped -- these proved nothing on this run", skips}} {
 		if len(s.rows) == 0 {
 			continue

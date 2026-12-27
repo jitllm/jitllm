@@ -32,8 +32,9 @@ env:
     ui/go.sum
     tui/go.sum
   # What the release builds with (.goreleaser.yaml), and what goffi needs
-  # (ui/README.md). Set for every job, so a runner that has a C compiler on its
-  # PATH -- Linux's gcc, the Windows image's MinGW -- tests what ships.
+  # (ui/README.md). Set for every job but race, whose detector needs cgo, so a
+  # runner that has a C compiler on its PATH -- Linux's gcc, the Windows
+  # image's MinGW -- tests what ships.
   CGO_ENABLED: "0"
 
 jobs:
@@ -271,6 +272,24 @@ jobs:
         with:
           path: ${{ runner.temp }}/modelfree-times.json
           key: modelfree-times-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+  # The packages where goroutines meet, under the race detector
+  # (scripts/modelfree's racePkgs): a race fails the test it happened in.
+  # The detector needs cgo, so this job alone builds with it; nothing it
+  # builds ships.
+  race:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    env:
+      CGO_ENABLED: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: ${{ env.GO_SUMS }}
+      - name: model-free tests under -race
+        run: go run ./scripts/modelfree -race
 
   # The desktop app: its own module, built on the three desktop hosts with the
   # jitllm-ui binary, vetted, and its mock-engine tests run -- package stage
