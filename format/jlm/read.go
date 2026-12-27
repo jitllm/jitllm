@@ -60,10 +60,11 @@ type File struct {
 	routerOnce sync.Once
 	routerID   string
 	routerErr  error
-	// seen marks the pages read once already, under seenMu; pageReads and
-	// readAgain count the reads and the bytes read again (noteRead).
+	// seen marks, per page, the chunks read once already, under seenMu;
+	// pageReads and readAgain count the reads and the bytes read again
+	// (noteRead).
 	seenMu               sync.Mutex
-	seen                 []bool
+	seen                 [][]bool
 	pageReads, readAgain atomic.Int64
 
 	f *os.File
