@@ -3,6 +3,7 @@ package composer
 import (
 	"fmt"
 	"math/bits"
+	"strings"
 
 	"github.com/jitllm/jitllm/composer/ir"
 	"github.com/jitllm/jitllm/composer/x86"
@@ -20,7 +21,7 @@ type cpuLowering struct {
 
 func (l cpuLowering) Lower(k *Kernel, d Device) (Lowered, error) {
 	if i := offsetLoad(k); i >= 0 {
-		return Lowered{}, fmt.Errorf("the host lowering of %s: node %d loads %d elements past its index, an offset (Node.Imm) no host addressing reads", k.Name, i, k.Nodes[i].Imm)
+		return Lowered{}, fmt.Errorf("the host lowering of %s: node %d loads %d elements past its index, an offset (Node.Imm) no host addressing reads (after %s)", k.Name, i, k.Nodes[i].Imm, strings.Join(k.Passes, ","))
 	}
 	if l.Arm64 {
 		return lowerA64(k, d)
@@ -147,10 +148,11 @@ func shiftCount() x86.Mem { return x86.At(x86.RSP, -128) }
 // offsetLoad is a load of k at an offset past its index (Node.Imm, which
 // Affine.Offsets sets for a device that reads one), or -1: the host's
 // addresses are made from the index alone, so such a load would read the
-// element at its index.
+// element at its index. A load of the kernel's constants keeps Imm for the
+// lanes of a table of lane indices (Consts), not an offset.
 func offsetLoad(k *Kernel) int {
 	for i, nd := range k.Nodes {
-		if (nd.Op == OpLoad || nd.Op == OpGather) && nd.Imm != 0 {
+		if (nd.Op == OpLoad || nd.Op == OpGather) && nd.Imm != 0 && k.Bufs[nd.Buf].Operand.Kind != OperandConsts {
 			return i
 		}
 	}
