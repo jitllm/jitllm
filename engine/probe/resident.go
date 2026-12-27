@@ -2,6 +2,7 @@ package probe
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/composer"
@@ -34,7 +35,7 @@ const (
 	unitSharedStart = 8 << 10
 	// unitSharedGrain is the bytes a workgroup's memory is resolved to.
 	unitSharedGrain = 256
-	// residentRounds is the launches a time is the median of.
+	// residentRounds is the launches a time is the fastest of.
 	residentRounds = 5
 )
 
@@ -114,16 +115,12 @@ func UnitShared(d backend.Device) (int, error) {
 // most is the most workgroups of the shape a unit holds before a launch
 // takes a second walk, up to residentMost.
 func (r *residentProbe) most(threads, bytes int) (int, error) {
-	one, err := r.time(threads, bytes, 1)
-	if err != nil {
-		return 0, err
-	}
 	for per := 2; per <= residentMost; per++ {
-		t, err := r.time(threads, bytes, per)
+		ok, err := r.holds(threads, bytes, per)
 		if err != nil {
 			return 0, err
 		}
-		if t > residentStep*one {
+		if !ok {
 			return per - 1, nil
 		}
 	}
@@ -131,13 +128,23 @@ func (r *residentProbe) most(threads, bytes int) (int, error) {
 }
 
 // holds reports whether a unit holds per workgroups of the shape at once.
+// Each time of per a unit is taken beside one of one a unit, and the fastest
+// of each is compared: what else a device or its host is doing, and a clock
+// that moves, only add to a launch's time.
 func (r *residentProbe) holds(threads, bytes, per int) (bool, error) {
-	one, err := r.time(threads, bytes, 1)
-	if err != nil {
-		return false, err
+	one, all := math.Inf(1), math.Inf(1)
+	for range residentRounds {
+		t, err := r.time(threads, bytes, 1)
+		if err != nil {
+			return false, err
+		}
+		one = min(one, t)
+		if t, err = r.time(threads, bytes, per); err != nil {
+			return false, err
+		}
+		all = min(all, t)
 	}
-	all, err := r.time(threads, bytes, per)
-	return all <= residentStep*one, err
+	return all <= residentStep*one, nil
 }
 
 // time is the seconds a launch of per workgroups a unit of the shape takes.
@@ -148,7 +155,7 @@ func (r *residentProbe) time(threads, bytes, per int) (float64, error) {
 	}
 	f := &gpuForm{ks: []backend.Kernel{k.k}, names: []string{k.name}, groups: []int{r.units * per},
 		widths: []int{threads}, args: [][]backend.Buf{{k.in, k.out}}}
-	return r.p.time(f, residentRounds)
+	return r.p.time(f, 1)
 }
 
 // kernel is the walk of the shape, compiled once: its workgroup memory
