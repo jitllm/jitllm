@@ -266,6 +266,9 @@ type lane struct {
 	planeCap        int
 	partBuf, f16Buf backend.Buf
 	partCap, f16Cap int
+	// keptHost is the host staging of the scratches a card emptied of
+	// blocks let go, by rows (keepHost).
+	keptHost map[int]hostStage
 	// argmaxOut is the device argmax's one word (PrepHead).
 	argmaxOut backend.Buf
 	// The composed sampler's buffers (sample.go), made the first time a

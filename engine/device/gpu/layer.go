@@ -1820,6 +1820,22 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 		}
 		return true
 	}
+	// A card holding no scratch builds every one again under this block
+	// (dropIfEmpty): the block's bytes are read into the frames meanwhile,
+	// on the host, where waiting for that read and then building them on
+	// the card was the two one after the other. Only here: elsewhere a block
+	// the budget refuses would have been read for nothing.
+	var read chan error
+	if g.bs == nil && !p.NonCausal && fr != nil && w.Read != nil {
+		read = make(chan error, 1)
+		rd := w.Read
+		go func() { read <- rd(fr) }()
+		defer func() {
+			if read != nil {
+				<-read
+			}
+		}()
+	}
 	g.dropGraph()
 	// The KV capacity is decided before the scratch is built: bs.p is the capped
 	// plan, and the scratch's score buffers and MigrateKV's staging are sized
@@ -2111,6 +2127,28 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 	// nn.LayerWeights.Ensure makes the contents valid (a paged mixture sets it),
 	// and calling it earlier would read a bank for every block the budget then
 	// refuses.
+	if read != nil {
+		// Before waiting, what else of the card's own the block's placement
+		// builds again: the history conversions' staging, which its history
+		// is formed through (formConv), and each width's running partials
+		// its form over passes reads (streamServed), sized by its graph.
+		g.restageConvs()
+		if !p.Recurrent.Keeps() || graphAttends(p.Graph) {
+			for _, bb := range g.bbs {
+				// A width that has none is met, and reported, by the
+				// placement's prompt forms.
+				if bb.rows > 1 && bb.pkv != nil {
+					g.runBufs(bb, l, li)
+				}
+			}
+		}
+		err := <-read
+		read = nil
+		if err != nil {
+			g.fail(fmt.Sprintf("block %d: %v", li, err))
+			return false
+		}
+	}
 	if w.Ensure != nil {
 		if err := w.Ensure(w, fr); err != nil {
 			g.fail(fmt.Sprintf("block %d: %v", li, err))
@@ -2654,14 +2692,69 @@ func (g *devTier) initScratch(p *nn.LayerPlan, rows int) (out *blockScratch) {
 			return nil
 		}
 	}
-	bs.hx = make([]float32, rows*p.ResidW())
-	bs.hcs = make([]float32, rows*p.RopeW())
-	for i := 1; i < min(len(p.RopeTabs), nn.MaxRopeTables); i++ {
-		bs.hcsAt[i] = make([]float32, rows*p.RopeW())
-	}
-	bs.hraw = make([]byte, rows*p.ResidW()*4)
+	h := g.takeHost(p, rows)
+	bs.hx, bs.hcs, bs.hcsAt, bs.hraw = h.hx, h.hcs, h.hcsAt, h.hraw
 	bs.hout = unsafe.Slice((*float32)(unsafe.Pointer(&bs.hraw[0])), rows*p.ResidW())
 	return bs
+}
+
+// hostStage is a scratch's host staging: the rows a call stages and reads
+// back through, written before every read. It is host memory, so a card
+// emptied of blocks keeps it when it lets the scratch go (keepHost), and
+// the scratch built again at its rows takes it (takeHost): made again,
+// its zeroing was the larger part of building a prompt's scratch.
+type hostStage struct {
+	hx, hcs []float32
+	hcsAt   [nn.MaxRopeTables][]float32
+	hraw    []byte
+}
+
+// takeHost is the host staging of a scratch of rows rows over p: the one
+// the lane kept at those rows where it is that size, made otherwise.
+// Callers hold g.mu.
+func (g *devTier) takeHost(p *nn.LayerPlan, rows int) hostStage {
+	tabs := min(len(p.RopeTabs), nn.MaxRopeTables)
+	if h, ok := g.keptHost[rows]; ok {
+		delete(g.keptHost, rows)
+		fits := len(h.hx) == rows*p.ResidW() && len(h.hcs) == rows*p.RopeW()
+		for i := range nn.MaxRopeTables {
+			want := 0
+			if i >= 1 && i < tabs {
+				want = rows * p.RopeW()
+			}
+			fits = fits && len(h.hcsAt[i]) == want
+		}
+		if fits {
+			return h
+		}
+	}
+	h := hostStage{
+		hx:   make([]float32, rows*p.ResidW()),
+		hcs:  make([]float32, rows*p.RopeW()),
+		hraw: make([]byte, rows*p.ResidW()*4),
+	}
+	for i := 1; i < tabs; i++ {
+		h.hcsAt[i] = make([]float32, rows*p.RopeW())
+	}
+	return h
+}
+
+// keepHost keeps the host staging of the lane's home set's scratches,
+// by rows, for the scratches a block landing builds again. Callers hold
+// g.mu, before the scratches go.
+func (g *devTier) keepHost() {
+	if g.keptHost == nil {
+		g.keptHost = map[int]hostStage{}
+	}
+	keep := func(bs *blockScratch) {
+		if bs != nil && len(bs.hraw) > 0 {
+			g.keptHost[bs.rows] = hostStage{hx: bs.hx, hcs: bs.hcs, hcsAt: bs.hcsAt, hraw: bs.hraw}
+		}
+	}
+	keep(g.bs)
+	for _, bb := range g.bbs {
+		keep(bb)
+	}
 }
 
 // pickLanes settles, once per device, whether the kernels whose arithmetic
@@ -5445,12 +5538,14 @@ func (g *devTier) dropIfEmpty() {
 	if g.codeHeld {
 		g.dropHeadParts()
 		g.bareServed(func(servedKey) bool { return true })
+		g.keepHost()
 		g.dropAllScratch()
 		g.unstageConvs()
 		g.codeBytes = 0
 	} else {
 		g.partsDrop()
 		g.dropAllScratch()
+		g.keptHost = nil
 		if !g.marks.marksPlaced() {
 			g.freeMarks()
 		}

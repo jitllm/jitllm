@@ -46,7 +46,7 @@ const codeOnlyBytes = 4*1024 + 4
 //   - A card that held every block and gave every one back charges the same,
 //     keeping the code; a block moved back onto it lands, builds the
 //     scratches again, asks the composer for nothing, charges what it did the
-//     first time, and runs.
+//     first time, and runs, its first step making no device buffer.
 //
 // Against the scratches kept (dropIfEmpty and composeCodes as they were),
 // both arms charge the scratch: 1,576,836 and 1,568,636 bytes here.
@@ -158,11 +158,19 @@ func TestACardWithNoBlockHoldsNoBuffers(t *testing.T) {
 		if scratch == 0 {
 			t.Errorf("block 1 back on the card with no scratch built under it")
 		}
+		// Its first step runs on what the placement built: a buffer made
+		// there is the rebuild met by the step it was moved back for.
+		fd := d.dev.(*fakeDev)
+		bufs, refills := fd.bufs, d.stats().RefilledAtStep
 		x := make([]float32, p.NEmbd)
 		cs := make([]float32, p.NRot)
 		for pos := range 3 {
 			if !d.Layers(1, 2, pos, 1, x, nn.RopeTables{cs}, nil) {
 				t.Fatalf("block 1 back does not run at position %d: %s", pos, d.LastErr)
+			}
+			if pos == 0 && fd.bufs != bufs {
+				t.Errorf("block 1 back made %d device buffers at its first step (%d parts' buffers made again there): what it runs with was not all built when it was placed",
+					fd.bufs-bufs, d.stats().RefilledAtStep-refills)
 			}
 		}
 		t.Logf("card with every block: code kept, %d bytes with none, %d with block 1 back (%d alone)", codeOnlyBytes, v.Used, one)

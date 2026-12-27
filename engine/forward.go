@@ -2063,7 +2063,7 @@ func (s *Instance) offerWeights(li int, bind bool) nn.LayerWeights {
 	w := nn.LayerWeights{Ensure: o.ensure, EnsureExperts: o.ensureSelected,
 		PrefetchExperts: o.prefetch, SpeculateExperts: o.speculate, ExpertUses: s.hot.layer(li)}
 	if bind {
-		w.Bind = o.bind
+		w.Bind, w.Read = o.bind, o.read
 	}
 	return w
 }
@@ -2096,7 +2096,7 @@ func (o *offer) gather(dst *nn.LayerWeights, fr *jlm.Frames) {
 		o.bankFr = fr
 	}
 	w := layerWeightsAt(&o.l, &o.banks, o.half, &o.vecs, &o.mats)
-	w.Bind, w.Ensure, w.EnsureExperts = dst.Bind, dst.Ensure, dst.EnsureExperts
+	w.Bind, w.Read, w.Ensure, w.EnsureExperts = dst.Bind, dst.Read, dst.Ensure, dst.EnsureExperts
 	w.PrefetchExperts, w.SpeculateExperts = dst.PrefetchExperts, dst.SpeculateExperts
 	w.ExpertUses = dst.ExpertUses
 	*dst = w
@@ -2111,6 +2111,10 @@ func (o *offer) bind(dst *nn.LayerWeights, fr *jlm.Frames) error {
 	o.gather(dst, fr)
 	return nil
 }
+
+// read is nn.LayerWeights.Read: the block's own weights read into fr,
+// nothing bound (model.Model.EnsureBlock).
+func (o *offer) read(fr *jlm.Frames) error { return o.s.m.EnsureBlock(fr, o.li, nil) }
 
 // ensure is nn.LayerWeights.Ensure: the block read into fr, its routed bank
 // with it (a card is handed the whole bank and cannot come back for an
