@@ -3,6 +3,7 @@ package gpu
 import (
 	"sync"
 	"sync/atomic"
+	"time"
 	"unsafe"
 
 	"github.com/jitllm/jitllm/backend"
@@ -36,8 +37,8 @@ type hostLocker struct {
 	due  chan struct{}
 	quit chan struct{}
 	done sync.WaitGroup
-	// bytes is what is registered now.
-	bytes atomic.Int64
+	// bytes is what is registered now, lockNs the wall registering took.
+	bytes, lockNs atomic.Int64
 }
 
 // lockHost has the host's frames fr page-locked for this card over expert
@@ -82,15 +83,17 @@ func (g *devTier) lockHost(fr *jlm.Frames, lo, hi int) {
 	g.frames.locks[fr] = h
 }
 
-// hostLocked is the host memory this card has registered now.
-func (g *devTier) hostLocked() int64 {
+// hostLocked is the host memory this card has registered now, and the
+// wall its registrations took.
+func (g *devTier) hostLocked() (int64, time.Duration) {
 	g.framesMu.Lock()
 	defer g.framesMu.Unlock()
-	var n int64
+	var n, ns int64
 	for _, h := range g.frames.locks {
 		n += h.bytes.Load()
+		ns += h.lockNs.Load()
 	}
-	return n
+	return n, time.Duration(ns)
 }
 
 func (h *hostLocker) run() {
@@ -125,7 +128,9 @@ func (h *hostLocker) LockFrame(p int, b []byte) bool {
 		uintptr(unsafe.Pointer(unsafe.SliceData(b)))%uintptr(h.align) != 0 {
 		return false
 	}
+	t0 := time.Now()
 	buf, err := h.imp.Import(unsafe.Pointer(unsafe.SliceData(b)), len(b))
+	h.lockNs.Add(int64(time.Since(t0)))
 	if err != nil {
 		return false
 	}

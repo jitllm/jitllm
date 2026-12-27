@@ -130,6 +130,20 @@ func (m *Model) sheetOf(fr *jlm.Frames, e *jlm.Entry, x, nrow int) (nn.Packed, f
 		h.rs[0] = jlm.Range{Off: off, N: size}
 		rs = h.rs[:1]
 	}
+	// A sheet the frames these copy from hold (the process's cache) is read
+	// from that frame, copied into nothing; asking whether it is
+	// page-locked locks it, where a device locks those frames, so the
+	// device's send is one transfer.
+	var n int64
+	for _, r := range rs {
+		n += int64(r.N)
+	}
+	if src, l, ok := cf.LendFromSource(p, rs, n); ok {
+		h.l = l
+		qs, d, sc := src.Sheet(e, x)
+		src.Locked(qs)
+		return nn.Packed{QS: qs, D: d, SC: sc}, h.release, nil
+	}
 	l, err := cf.Hold(p, rs)
 	if err != nil {
 		h.put()

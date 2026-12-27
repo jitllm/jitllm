@@ -2141,6 +2141,17 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 				e = cslots
 			}
 		}
+		// A bank this card pages in sheet by sheet from the process's cache
+		// is sent from the cache's frames (model.sheetOf lends them), so
+		// those are page-locked for it: a send is one transfer, and the
+		// lock follows the cache's own residency (jlm.FrameLocker).
+		if inBank && !stream && fr != nil {
+			if h := p.HostFrames; h != nil && h.CacheView() == h && h.File() == fr.File() {
+				if first := fr.File().FirstExpertPage(li); first >= 0 {
+					g.lockHost(h, first, first+bank)
+				}
+			}
+		}
 		// Weight.Rows counts the whole bank (model.get multiplies every
 		// trailing dimension), which PackWeights and the upload want; the
 		// kernel is built for one expert's rows and does the offset.

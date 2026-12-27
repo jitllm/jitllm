@@ -564,6 +564,21 @@ func (g *GPU) HostSourcedPages() int64 {
 	return n
 }
 
+// HostLent is the bytes the cards sent straight from the host's frames,
+// copied into none of theirs (jlm.Frames.LendFromSource), and copied the
+// expert pages' bytes they copied from them into their own first.
+func (g *GPU) HostLent() (lent, copied int64) {
+	for _, d := range g.devs {
+		d.framesMu.Lock()
+		for _, fr := range d.frames.by {
+			lent += fr.Lent()
+			copied += fr.ExpertsSourced()
+		}
+		d.framesMu.Unlock()
+	}
+	return lent, copied
+}
+
 // HostSourced is the bytes the cards' frames copied from the host's frames
 // rather than read from the file (jlm.Frames.SetSource), and the bytes the
 // host's frames took in from pages the cards read.
