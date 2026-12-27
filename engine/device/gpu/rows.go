@@ -1121,6 +1121,9 @@ func (g *GPU) RowsRoom(rows, seqs int, head *nn.Head) (bool, error) {
 
 // RowsRoom is the session's (nn.RowsRoomer): its recurrent seat is its own.
 func (s *gpuSession) RowsRoom(rows, seqs int, head *nn.Head) (bool, error) {
+	if !s.claim() {
+		return false, nil
+	}
 	return s.g.rowsRoom(s.sid, rows, seqs, head)
 }
 
@@ -1129,7 +1132,9 @@ func (s *gpuSession) RowsRoom(rows, seqs int, head *nn.Head) (bool, error) {
 func (s *gpuSession) RowsWidth(want int) int { return s.g.RowsWidth(want) }
 
 func (s *gpuSession) LayersRows(lo, hi int, pos, slot []int, seqLen int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
-	s.claim()
+	if !s.claim() {
+		return false
+	}
 	defer s.leave(s.inputsTo(s.step()))
 	s.rows.in = s
 	return s.g.layersRows(&s.rows, s.sid, lo, hi, pos, slot, nil, seqLen, x, cs, head)
@@ -1158,7 +1163,10 @@ func (s *gpuSession) LayersSessions(lo, hi int, sess []nn.LayerRunner, pos []int
 			return false
 		}
 		sid[i], slot[i] = o.sid, pos[i]
-		o.claim()
+		if !o.claim() {
+			s.g.resetRecSteps(s.sid)
+			return false
+		}
 	}
 	defer s.leave(s.inputsTo(s.stepFor(sid, false)))
 	s.rows.in = s

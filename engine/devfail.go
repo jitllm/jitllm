@@ -65,6 +65,17 @@ func (s *Instance) roomAdvice() string {
 	return "; place fewer blocks on the card (SetGPULayers), or give it a smaller weight budget (cuda:0=BYTES)"
 }
 
+// seatAdvice is roomAdvice for block li's history, and where li keeps a
+// recurrent state, the setting that reserves its seat: one a session the
+// card runs at once (gpu.Config.Sessions, the server's LoadOptions.Sessions).
+func (s *Instance) seatAdvice(li int) string {
+	if !s.keepsRec(li) {
+		return s.roomAdvice()
+	}
+	return s.roomAdvice() + "; or reserve a recurrent seat for each session run at once at the load " +
+		"(gpu.Config.Sessions, LoadOptions.Sessions in the server)"
+}
+
 // errDeclined is a device call that declined block layer: the reason is the
 // work still to do, and nothing runs the block elsewhere in its place.
 type errDeclined struct {

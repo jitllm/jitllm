@@ -1316,10 +1316,13 @@ func (g *devTier) awaited(l *layer) bool {
 
 // claimRec gives session sid, which has been waiting (RecOnUse), its seat in
 // every linear block it runs here: its first call that reads or writes a
-// state. Callers hold g.mu, outside a session.
-func (g *devTier) claimRec(sid uint64) {
+// state, or its reservation before one. It reports false where a seat does
+// not fit, the session still waiting for the blocks not seated, so the
+// engine can make room (relocateUntil) and ask again. Callers hold g.mu,
+// outside a session.
+func (g *devTier) claimRec(sid uint64) bool {
 	if !g.recWaits[sid] {
-		return
+		return true
 	}
 	delete(g.recWaits, sid)
 	for _, l := range g.layers {
@@ -1331,9 +1334,11 @@ func (g *devTier) claimRec(sid uint64) {
 		}
 		plan := nn.LayerPlan{Recurrent: l.recPlan}
 		if !g.addSessionRec(sid, l, &plan) {
-			return
+			g.recWaits[sid] = true
+			return false
 		}
 	}
+	return true
 }
 
 // ensureRecNext makes the shared form's next-state scratch hold rows

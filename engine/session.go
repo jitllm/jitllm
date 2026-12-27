@@ -393,7 +393,7 @@ func (s *Instance) moveHistory(li int, dev bool) error {
 		took = s.ld.PrepLayer(li, &plan, &w)
 	}
 	if !took {
-		return fmt.Errorf("model: the device holding block %d has no room for this session's history of it%s%s", li, s.devWhy(), s.roomAdvice())
+		return fmt.Errorf("model: the device holding block %d has no room for this session's history of it%s%s", li, s.devWhy(), s.seatAdvice(li))
 	}
 	if !s.ld.ReserveKV(s.pos) || !s.migrateKV(li, s.pos, true) || !s.migrateRec(li, true) {
 		s.ld.ReleaseLayers(li, li+1)

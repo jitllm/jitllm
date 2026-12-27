@@ -231,23 +231,29 @@ func (s *gpuSession) RecOnUse() {
 }
 
 // claim takes the waiting session's seats before a call that reads or writes
-// its recurrent state, with no other session's call on the devices.
-func (s *gpuSession) claim() {
+// its recurrent state, with no other session's call on the devices. It
+// reports whether every seat was had; one that was not is asked again at
+// the next call.
+func (s *gpuSession) claim() bool {
 	if !s.waits {
-		return
+		return true
 	}
-	s.waits = false
 	ds := s.enter()
 	defer s.leave(ds)
+	ok := true
 	for _, d := range ds {
 		d.mu.Lock()
-		d.claimRec(s.sid)
+		ok = d.claimRec(s.sid) && ok
 		d.mu.Unlock()
 	}
+	s.waits = !ok
+	return ok
 }
 
 func (s *gpuSession) Layers(lo, hi, pos, n int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
-	s.claim()
+	if !s.claim() {
+		return false
+	}
 	defer s.leave(s.inputsTo(s.step()))
 	return s.g.layersFor(s.sid, lo, hi, pos, n, x, cs, head)
 }
@@ -308,13 +314,17 @@ func (s *gpuSession) MapKV(li, page int, key string, end int) bool {
 // SnapRec, HasRec and LoadRec are the tier's for this session's state
 // (nn.RecShareDevice, recshare.go).
 func (s *gpuSession) SnapRec(li, n int, key string) bool {
-	s.claim()
+	if !s.claim() {
+		return false
+	}
 	defer s.leave(s.enter())
 	return s.g.recShare(s.sid, li, n, key, 0)
 }
 
 func (s *gpuSession) SnapRecs(lis []int32, n int, key string) bool {
-	s.claim()
+	if !s.claim() {
+		return false
+	}
 	defer s.leave(s.enter())
 	return s.g.snapRecs(s.sid, lis, n, key)
 }
@@ -336,7 +346,9 @@ func (s *gpuSession) HasRec(li int, key string) bool {
 }
 
 func (s *gpuSession) LoadRec(li int, key string) bool {
-	s.claim()
+	if !s.claim() {
+		return false
+	}
 	defer s.leave(s.enter())
 	return s.g.recShare(s.sid, li, 0, key, 2)
 }
@@ -372,6 +384,9 @@ func (s *gpuSession) SettleSqueeze() {
 }
 
 func (s *gpuSession) ReserveKVSeqs(bases, ends []int) bool {
+	if !s.claim() {
+		return false
+	}
 	defer s.leave(s.step())
 	return s.g.reserveKVSeqs(s.sid, bases, ends)
 }
@@ -397,17 +412,25 @@ func (s *gpuSession) ChunkRows() int { return s.g.ChunkRows() }
 func (s *gpuSession) HoldsBlock(li int) bool { return s.g.holdsBlock(s.sid, li) }
 
 func (s *gpuSession) MigrateRec(li int, conv, state []float32, toDevice bool) bool {
-	s.claim()
+	if !s.claim() {
+		return false
+	}
 	defer s.leave(s.enter())
 	return s.g.migrateRec(s.sid, li, conv, state, toDevice)
 }
 
 func (s *gpuSession) ReserveKV(pos int) bool {
+	if !s.claim() {
+		return false
+	}
 	defer s.leave(s.step())
 	return s.g.reserveKV(s.sid, pos, false)
 }
 
 func (s *gpuSession) ReserveKVKept(pos int) bool {
+	if !s.claim() {
+		return false
+	}
 	defer s.leave(s.step())
 	return s.g.reserveKV(s.sid, pos, true)
 }
