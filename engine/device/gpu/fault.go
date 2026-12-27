@@ -143,6 +143,9 @@ type Faults struct {
 	// (SetBlockFault); call 0 arms none. reached counts the submissions that
 	// reached it since it was armed.
 	block FaultsBlock
+	// lock is the site a panic is injected at under a tier lock
+	// (SetLockPanic), nil for none; fired counts the panics it raised.
+	lock FaultsLock
 }
 
 type FaultsBlock struct {
@@ -169,6 +172,37 @@ type FaultsForm struct {
 	on       bool
 	kind     graph.OpKind
 	asDevice bool
+}
+
+type FaultsLock struct {
+	at    atomic.Pointer[string]
+	fired atomic.Int64
+}
+
+// SetLockPanic arms one panic, at the next arrival at the lock section named
+// site, as a bug in a call under the lock would raise; "" disarms. The
+// sites are the lockFault calls.
+func (f *Faults) SetLockPanic(site string) {
+	if site == "" {
+		f.lock.at.Store(nil)
+		return
+	}
+	f.lock.fired.Store(0)
+	f.lock.at.Store(&site)
+}
+
+// LockPanicFired is how many panics SetLockPanic's site raised.
+func (f *Faults) LockPanicFired() int64 { return f.lock.fired.Load() }
+
+// lockFault panics where SetLockPanic named site, once.
+func (c *Config) lockFault(site string) {
+	if c.fault == nil {
+		return
+	}
+	if at := c.fault.lock.at.Load(); at == nil || *at != site || !c.fault.lock.fired.CompareAndSwap(0, 1) {
+		return
+	}
+	panic("injected panic under the lock at " + site + " (SetLockPanic)")
 }
 
 // SetBlockFault fails the call-th submission from now on to reach block at,
