@@ -303,6 +303,10 @@ func (o *orderer) need(i, c int) {
 	var slots, inner [4]int
 	for _, j := range o.args(&nd, slots[:0]) {
 		a := operand(&nd, j)
+		if o.chained(&nd) {
+			// Each step makes its own operands as the chain reaches it.
+			break
+		}
 		switch k.Nodes[a].Op {
 		case OpAnd, OpAndNot, OpOr, OpXor:
 			for _, l := range o.args(&k.Nodes[a], inner[:0]) {
@@ -326,6 +330,13 @@ func (o *orderer) need(i, c int) {
 			}
 		}
 	}
+}
+
+// chained reports whether nd is a step of a chain of byte dots, its sum
+// the step before it not yet made: the bitwise operands' operands of each
+// step made ahead of the chain would hold every step's values at once.
+func (o *orderer) chained(nd *Node) bool {
+	return nd.Op.byteDot() && nd.C > 0 && o.k.Nodes[nd.C].Op.byteDot() && !o.done[nd.C]
 }
 
 // made is what evalOrder orders operands by as leaves: a value already made
