@@ -86,6 +86,18 @@ func promoteOnce(t *testing.T, spec, name string, short bool) {
 	if short && regrows == 0 {
 		t.Fatalf("the estimate covered every block: the gate needs one that falls short of the composer's buffers")
 	}
+	var to []string
+	for _, m := range e.OrchMoves() {
+		if m.Why == whyMemory {
+			to = append(to, m.To)
+		}
+	}
+	if len(to) != 1 || to[0] == "" || to[0] != d.called() {
+		t.Fatalf("the promotion logged its moves to %q, want one to %q (the card %q, %q)", to, d.called(), d.Name, d.Ref)
+	}
+	st := lm.gpuTier().DevStats()[0]
+	t.Logf("the card's ledger: used %d MiB; scratch %d, composed %d (arena %d), head %d, per-row logits %d, KV pool %d (%d held)",
+		st.BudgetUsed>>20, st.ScratchBytes>>20, st.ComposedBytes>>20, st.ComposedArena>>20, st.HeadBytes>>20, st.RowLogitsBytes>>20, st.KVPoolBytes>>20, st.KVBytes>>20)
 }
 
 // TestAStatedCardBudgetIsNotGrown: a load that states its card's budget

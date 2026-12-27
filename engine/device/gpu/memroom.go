@@ -25,8 +25,10 @@ func (g *devShared) roomMoved() {
 // order.
 type Room struct {
 	// Key is the card's identity (Hardware.Key): two tiers' rooms are one
-	// card exactly when their keys are equal.
-	Key, Name string
+	// card exactly when their keys are equal. Name is what a placement calls
+	// it, "" where the load chose it itself (auto); Ref its backend and
+	// ordinal (Hardware.Ref), which names it either way.
+	Key, Name, Ref string
 	// Free and Total are what the driver reports now.
 	Free, Total uint64
 	// Unified says the device's memory is the host's; Stated that the caller
@@ -56,7 +58,7 @@ func (g *GPU) Rooms() []Room {
 	hw := g.Hardware()
 	out := make([]Room, len(g.devs))
 	for i, d := range g.devs {
-		r := Room{Key: hw[i].Key, Name: d.name, Unified: unified(d.dev), Stated: d.stated, Floor: d.floor}
+		r := Room{Key: hw[i].Key, Name: d.name, Ref: hw[i].Ref, Unified: unified(d.dev), Stated: d.stated, Floor: d.floor}
 		if free, total, err := d.dev.Mem(); err == nil {
 			r.Free, r.Total, r.OK = free, total, true
 		}

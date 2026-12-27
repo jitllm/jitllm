@@ -458,7 +458,7 @@ func (p *DefaultMemoryPolicy) landed(e *Engine, lm *LoadedModel, pg *pendingGrow
 	}
 	e.settle(lm, nil)
 	p.Promotions.Add(int64(got))
-	e.orch.note(OrchMove{At: pg.start, Model: lm.id, Blocks: got, To: pg.card.Name, Why: whyMemory,
+	e.orch.note(OrchMove{At: pg.start, Model: lm.id, Blocks: got, To: pg.card.called(), Why: whyMemory,
 		Millis: float64(time.Since(pg.start).Microseconds()) / 1000})
 	var placed []int
 	lm.inst.With(func(in *engine.Instance) {

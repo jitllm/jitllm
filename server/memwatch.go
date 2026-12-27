@@ -63,8 +63,9 @@ func (w MemoryWhy) String() string {
 // MemoryDevice is one card, or the host, as the watch read it.
 type MemoryDevice struct {
 	// Key is the card's identity (gpu.Hardware.Key), "cpu" for the host;
-	// Name what a placement calls it, where a load named it.
-	Key, Name string
+	// Name what a placement calls it, where a load named it; Ref its backend
+	// and ordinal (gpu.Hardware.Ref), which names a card a load chose itself.
+	Key, Name, Ref string
 	// Total and Free are what the driver, or the host, reports now.
 	Total, Free uint64
 	// Held is what jitllm holds there, and Granted what its budgets allow:
@@ -82,6 +83,15 @@ type MemoryDevice struct {
 	Unified bool
 	// Pressure says Free fell under Floor at this read.
 	Pressure bool
+}
+
+// called is what a move onto d is logged as going to: its Name, or its Ref
+// where the load chose the card itself and left it unnamed.
+func (d MemoryDevice) called() string {
+	if d.Name != "" {
+		return d.Name
+	}
+	return d.Ref
 }
 
 // Room is what jitllm could be given past what its budgets grant, stably:
@@ -381,10 +391,13 @@ func (e *Engine) memRead() MemoryChange {
 				if d.Name == "" {
 					d.Name = r.Name
 				}
+				if d.Ref == "" {
+					d.Ref = r.Ref
+				}
 				continue
 			}
 			seen[r.Key] = len(c.Cards)
-			c.Cards = append(c.Cards, MemoryDevice{Key: r.Key, Name: r.Name, Total: r.Total, Free: r.Free,
+			c.Cards = append(c.Cards, MemoryDevice{Key: r.Key, Name: r.Name, Ref: r.Ref, Total: r.Total, Free: r.Free,
 				Held: r.PoolUsed, Granted: r.PoolLimit, Floor: e.memFloor(r), Headroom: r.Headroom, Unified: r.Unified})
 		}
 	}
