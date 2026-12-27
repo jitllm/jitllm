@@ -49,19 +49,31 @@ func TestAnAgentStepRestoresPastTheReply(t *testing.T) {
 		t.Fatal(err)
 	}
 	name = strings.TrimSuffix(name, ".jlm")
-	for _, arm := range []string{"cpu", "card"} {
+	// store: a server with a prompt store on disk, whose sessions copy their
+	// pages to it rather than share them.
+	for _, arm := range []string{"cpu", "card", "store"} {
 		t.Run(arm, func(t *testing.T) {
 			ids := []string{nn.CPU}
-			if arm == "card" {
+			var disk engine.KVStore
+			if arm == "store" {
+				var err error
+				if disk, err = engine.NewFileStore(t.TempDir()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if arm != "cpu" {
 				ids = []string{testdevices.Take(t, 1, "cuda:0")[0], nn.CPU}
 			}
-			agentStep(t, dir, name, ids)
+			agentStep(t, dir, name, ids, disk)
 		})
 	}
 }
 
-func agentStep(t *testing.T, dir, name string, devs []string) {
-	e := New(admitConfig(Config{ModelDir: dir, Version: "test", OnDemand: LoadOptions{DeviceIDs: devs}}))
+func agentStep(t *testing.T, dir, name string, devs []string, disk engine.KVStore) {
+	cfg := Config{ModelDir: dir, Version: "test", OnDemand: LoadOptions{DeviceIDs: devs}}
+	warm := cfg
+	warm.PromptStore = disk
+	e := New(admitConfig(warm))
 	t.Cleanup(e.Close)
 	srv := httptest.NewServer(e.Handler())
 	t.Cleanup(srv.Close)
@@ -144,7 +156,7 @@ func agentStep(t *testing.T, dir, name string, devs []string) {
 	}
 
 	// ---- the next step computed whole, on an engine that holds nothing.
-	cold := New(admitConfig(Config{ModelDir: dir, Version: "test", OnDemand: LoadOptions{DeviceIDs: devs}}))
+	cold := New(admitConfig(cfg))
 	t.Cleanup(cold.Close)
 	coldSrv := httptest.NewServer(cold.Handler())
 	t.Cleanup(coldSrv.Close)
