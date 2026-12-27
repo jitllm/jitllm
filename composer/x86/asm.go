@@ -321,6 +321,9 @@ func (a *Buf) VPABSB(dst, src Reg) { a.vop(0x1C, p66, m0F38, 0, dst, Y0, src) }
 
 func (a *Buf) VPADDD(dst, src1, src2 Reg) { a.vop(0xFE, p66, m0F, 0, dst, src1, src2) }
 
+// VPADDB is vpaddb dst, src1, src2: each byte's sum, wrapping.
+func (a *Buf) VPADDB(dst, src1, src2 Reg) { a.vop(0xFC, p66, m0F, 0, dst, src1, src2) }
+
 func (a *Buf) VPADDDMem(dst, src1 Reg, m Mem) { a.vopMem(0xFE, p66, m0F, 0, dst, src1, m) }
 func (a *Buf) VPADDW(dst, src1, src2 Reg)     { a.vop(0xFD, p66, m0F, 0, dst, src1, src2) }
 func (a *Buf) VPSUBB(dst, src1, src2 Reg)     { a.vop(0xF8, p66, m0F, 0, dst, src1, src2) }

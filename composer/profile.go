@@ -182,6 +182,7 @@ func cpuWideProfile() Profile {
 		FMA{},
 		FirstTerm{},
 		Signs{},
+		ByteSums{},
 		HalfWords{},
 		Affine{},
 		// An Intel core's L1 has 10 line fill buffers (Broadwell, Skylake).

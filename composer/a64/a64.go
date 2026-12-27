@@ -674,6 +674,11 @@ func (a *A64) FMLAelem(vd, vn, vm VReg, idx uint8) {
 // (bit 29) and the opcode field (0000 against 0001).
 func (a *A64) MLAelem(vd, vn, vm VReg, idx uint8) { a.fmaElem(0x6F800000, vd, vn, vm, idx) }
 
+// ADD16b is add vd.16b, vn.16b, vm.16b: each byte's sum, wrapping.
+func (a *A64) ADD16b(vd, vn, vm VReg) {
+	a.w(0x4E208400 | uint32(vm)<<16 | uint32(vn)<<5 | uint32(vd))
+}
+
 // ADD4s is add vd.4s, vn.4s, vm.4s: the integer twin of FADD4s, which merges the
 // two integer accumulator chains before the one conversion to float.
 func (a *A64) ADD4s(vd, vn, vm VReg) {

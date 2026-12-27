@@ -1013,6 +1013,12 @@ func (e *x86Lowerer) node(i int) {
 			return
 		}
 		a.VPSIGNB(e.reg(i), e.reg(nd.A), e.reg(nd.B))
+	case OpAddBytes:
+		if e.gpr(i) {
+			e.fail("node %d: bytes added outside vector lanes", i)
+			return
+		}
+		a.VPADDB(e.reg(i), e.reg(nd.A), e.reg(nd.B))
 	case OpGather:
 		mask, dst, idx := x86.Reg(nd.Tmp-1), e.reg(i), e.reg(nd.A)
 		if e.gpr(i) || nd.Tmp == 0 || dst == idx || ElemBytes(k.Bufs[nd.Buf]) != 4 {

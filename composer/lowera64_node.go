@@ -435,6 +435,12 @@ func (e *a64Lowerer) node(i int) {
 			return
 		}
 		each(e.reg(i), e.reg(nd.A), e.reg(nd.B), a.MUL16b)
+	case OpAddBytes:
+		if x.gpr(i) {
+			e.fail("node %d: bytes added outside vector lanes", i)
+			return
+		}
+		each(e.reg(i), e.reg(nd.A), e.reg(nd.B), a.ADD16b)
 	case OpGather:
 		// A lane at a time: its index moved out, its word loaded into its
 		// lane. Each lane's index is read before its word is written, so
