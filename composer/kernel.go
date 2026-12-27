@@ -525,6 +525,9 @@ const (
 	// load at each lane's own index: Jam forms it from a table's load whose
 	// address its lanes make apart. It reads no memory anything writes.
 	OpGather
+	// OpSignBytes is A's signed bytes, each times its byte of B, every one
+	// 1 or -1: A negated where B's byte is set. A is never -128.
+	OpSignBytes
 	numOps
 )
 
@@ -845,6 +848,8 @@ func (o Op) String() string {
 		return "bytes"
 	case OpGather:
 		return "gather"
+	case OpSignBytes:
+		return "signbytes"
 	}
 	return fmt.Sprintf("op%d", o)
 }

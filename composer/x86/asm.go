@@ -358,6 +358,12 @@ func (a *Buf) VPSRLDMem(dst, src Reg, m Mem) { a.vopMem(0xD2, p66, m0F, 0, dst, 
 func (a *Buf) VPSLLDMem(dst, src Reg, m Mem) { a.vopMem(0xF2, p66, m0F, 0, dst, src, m) }
 func (a *Buf) VPSRADMem(dst, src Reg, m Mem) { a.vopMem(0xE2, p66, m0F, 0, dst, src, m) }
 
+// VPSRLDBy, VPSLLDBy and VPSRADBy shift every lane of src by the count in
+// cnt's low 64 bits.
+func (a *Buf) VPSRLDBy(dst, src, cnt Reg) { a.vop(0xD2, p66, m0F, 0, dst, src, cnt) }
+func (a *Buf) VPSLLDBy(dst, src, cnt Reg) { a.vop(0xF2, p66, m0F, 0, dst, src, cnt) }
+func (a *Buf) VPSRADBy(dst, src, cnt Reg) { a.vop(0xE2, p66, m0F, 0, dst, src, cnt) }
+
 func (a *Buf) vshiftImm(op byte, ext, dst, src Reg, imm byte) {
 	was := a.heldOK
 	a.vex(Reg(ext), dst, src, noIndex, true, p66, m0F, 0)

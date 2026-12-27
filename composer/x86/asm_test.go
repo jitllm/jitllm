@@ -72,6 +72,9 @@ func encodings() []struct {
 		{"vpsrlw ymm1,ymm2,4", "c5f571d204", func(a *Buf) { a.VPSRLW(Y1, Y2, 4) }},
 		{"vpsrlw ymm15,ymm14,4", "c4c10571d604", func(a *Buf) { a.VPSRLW(Y15, Y14, 4) }},
 		{"vpsrld ymm1,ymm2,3", "c5f572d203", func(a *Buf) { a.VPSRLD(Y1, Y2, 3) }},
+		{"vpsrld ymm1,ymm2,xmm3", "c5edd2cb", func(a *Buf) { a.VPSRLDBy(Y1, Y2, Y3) }},
+		{"vpslld ymm1,ymm2,xmm3", "c5edf2cb", func(a *Buf) { a.VPSLLDBy(Y1, Y2, Y3) }},
+		{"vpsrad ymm9,ymm10,xmm11", "c4412de2cb", func(a *Buf) { a.VPSRADBy(Y9, Y10, Y11) }},
 		{"vpsllw ymm1,ymm2,2", "c5f571f202", func(a *Buf) { a.VPSLLW(Y1, Y2, 2) }},
 		{"vpslld ymm1,ymm2,5", "c5f572f205", func(a *Buf) { a.VPSLLD(Y1, Y2, 5) }},
 

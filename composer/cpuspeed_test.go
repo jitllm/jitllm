@@ -6,7 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -27,7 +29,8 @@ import (
 // JITLLM_CPU_STEP rows (1) jammed JITLLM_CPU_JAM rows a call (RowJam).
 // JITLLM_CPU_AHEAD sets Ahead's trips and JITLLM_CPU_AHEAD_LINES its Lines, JITLLM_CPU_NOVNNI forms for the host
 // without VNNI, and JITLLM_CPU_DUMP names a directory each kernel's code is
-// written to. The weight sits on the Go heap, not on the frames' huge pages
+// written to; JITLLM_CPU_TYPES names the packed types, Q4_K,Q8_0,Q6_K,Q4_0
+// where unset. The weight sits on the Go heap, not on the frames' huge pages
 // a model's does. A measurement: JITLLM_CPU_SPEED=1.
 func TestComposedCPUMatVecSpeed(t *testing.T) {
 	if os.Getenv("JITLLM_CPU_SPEED") == "" {
@@ -49,7 +52,18 @@ func TestComposedCPUMatVecSpeed(t *testing.T) {
 		isa &^= uint64(x86.ISAVNNI)
 	}
 	rng := rand.New(rand.NewSource(5))
-	for _, typ := range []quant.Type{quant.Q4_K, quant.Q8_0, quant.Q6_K, quant.Q4_0} {
+	types := []quant.Type{quant.Q4_K, quant.Q8_0, quant.Q6_K, quant.Q4_0}
+	if s := os.Getenv("JITLLM_CPU_TYPES"); s != "" {
+		types = nil
+		for _, name := range strings.Split(s, ",") {
+			i := slices.IndexFunc(quant.PackedTypes(), func(t quant.Type) bool { return t.String() == name })
+			if i < 0 {
+				t.Fatalf("JITLLM_CPU_TYPES: no packed type %q", name)
+			}
+			types = append(types, quant.PackedTypes()[i])
+		}
+	}
+	for _, typ := range types {
 		q, _ := layout.QuantOf(typ)
 		jt, _ := jlm.TypeOf(typ)
 		w := cpuTestWeights(typ, q, rows, k, rng)

@@ -107,7 +107,7 @@ func gpuProfile() Profile {
 		// are a copy in workgroup memory beside what Prologue put there.
 		Tables{Words: 4 << 10},
 		CallRows{},
-		Affine{Weights: []PrimKind{PrimMatrix, PrimReduce}},
+		Affine{Weights: []PrimKind{PrimMatrix, PrimReduce}, Offsets: true},
 		Prefetch{Staged: []PrimKind{PrimMatrix}},
 		Running{},
 		HalfPairs{Kinds: []PrimKind{PrimMatrix}},
@@ -181,7 +181,9 @@ func cpuWideProfile() Profile {
 		Exp{Scratch: [3]int{0, 1, 2}},
 		FMA{},
 		FirstTerm{},
+		Signs{},
 		HalfWords{},
+		Affine{},
 		// An Intel core's L1 has 10 line fill buffers (Broadwell, Skylake).
 		Streams{Dots: 4, Most: 8, Apart: 1, Fill: 10, Line: 64},
 		Jam{Lanes: 8, Sums: 8, Temps: map[Op]int{OpDot4: 2, OpDot4U: 2, OpBytes: 1, OpGather: 1}, Spread: []int{15, 13}, Rows: 14, Positions: 4},

@@ -542,6 +542,12 @@ func (e *x86Lowerer) nodeSSE(i int) {
 		a.MOVDQULoad(t, tableSlot(0))
 		a.PSHUFB(t, t, e.reg(nd.A))
 		a.MOVAPS(e.reg(i), t)
+	case OpSignBytes:
+		if e.gpr(i) {
+			e.fail("node %d: bytes signed outside vector lanes", i)
+			return
+		}
+		e.bin(a.PSIGNB, false, e.reg(i), e.reg(nd.A), e.reg(nd.B))
 	case OpGather:
 		// A lane at a time: its index taken out, its word loaded into its
 		// lane. Each lane's index is read before its word is written, so

@@ -1,6 +1,10 @@
 package composer
 
-import "math/bits"
+import (
+	"math/bits"
+
+	"github.com/jitllm/jitllm/composer/ir"
+)
 
 // Periods runs a loop of sums a whole period of its iteration a trip,
 // where the loop indexes by the iteration's low bits and the rest apart --
@@ -43,15 +47,41 @@ func (p Periods) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 
 // period is the longest period, a power of two at most most, that loop c's
 // iteration is read by: masked, shifted right, or divided by a power of
-// two; 1 for none.
+// two, the iteration scaled first by a power of two (a bit offset of a
+// block's sub-block) and offset by words loop c does not move, or not;
+// 1 for none.
 func (k *Kernel) period(c, most int) int {
-	its := map[int]bool{}
+	scaled := map[int]int{}
 	for _, it := range k.itersOf(c) {
-		its[it] = true
+		scaled[it] = 0
+	}
+	for i, nd := range k.Nodes {
+		if nd.Type != ir.U32 {
+			continue
+		}
+		switch nd.Op {
+		case OpMul, OpShl:
+			s, ok := scaled[nd.A]
+			n, pow := k.powerOfTwo(nd.B)
+			if nd.Op == OpShl {
+				b := k.Nodes[nd.B]
+				n, pow = int(b.Imm), b.Op == OpConst && b.Imm > 0 && b.Imm < 31
+			}
+			if ok && pow {
+				scaled[i] = s + n
+			}
+		case OpAdd:
+			if s, ok := scaled[nd.A]; ok && !k.Varies(nd.B, c) {
+				scaled[i] = s
+			} else if s, ok := scaled[nd.B]; ok && !k.Varies(nd.A, c) {
+				scaled[i] = s
+			}
+		}
 	}
 	u := 1
 	for _, nd := range k.Nodes {
-		if !its[nd.A] {
+		s, ok := scaled[nd.A]
+		if !ok {
 			continue
 		}
 		b := k.Nodes[nd.B]
@@ -73,6 +103,7 @@ func (k *Kernel) period(c, most int) int {
 				n = b.Imm
 			}
 		}
+		n >>= s
 		if n > 1 && n <= int64(most) && int(n) > u {
 			u = int(n)
 		}
