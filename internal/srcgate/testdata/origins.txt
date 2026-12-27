@@ -34,6 +34,7 @@ limit	backend/cuda.go	"backend: cuda: this driver has no non-blocking streams"
 limit	backend/cuda.go	"backend: cuda: this driver has no stream capture"
 context	backend/cuda.go	"ptx"
 limit	backend/cuda.go	"%d registers a thread"	a pipeline or a register file launching fewer threads than the kernel declares (CU_FUNC_ATTRIBUTE_MAX_THREADS_PER_BLOCK, maxTotalThreadsPerThreadgroup): the device's limit, which the card forms narrower under
+limit	backend/cuda.go	"cuda: %s declares %d bytes of workgroup memory, past the device's opt-in %d a block (CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_BLOCK_OPTIN)"	a kernel's workgroup memory past the device's: the device's limit
 context	backend/cuda/api.go	"cuCtxCreate"
 context	backend/cuda/api.go	"cuCtxDestroy"
 context	backend/cuda/api.go	"cuCtxGetCurrent"
@@ -123,6 +124,7 @@ limit	backend/hip.go	"hip:%d requested but ROCm was not found (searched %s)"
 input	backend/hip.go	"hip:%d requested; %d HIP devices"
 input	backend/hip.go	"hip:%d requested; 0 HIP devices (%s)"
 limit	backend/hip.go	"hip:%d: %s runs %d-lane waves and the lowering targets %d"
+limit	backend/hip.go	"hip: %s declares %d bytes of workgroup memory, past the device's %d a workgroup (hipDeviceAttributeMaxSharedMemoryPerBlock)"	a kernel's workgroup memory past the device's: the device's limit
 context	backend/hip/comgr.go	"%v for %v"
 context	backend/hip/comgr.go	"%w\n%s"
 context	backend/hip/comgr.go	"action_data_count"
@@ -182,6 +184,7 @@ limit	backend/metal.go	"backend: msl: the IORegistry states no gpu-core-count, a
 context	backend/metal.go	"metal"
 limit	backend/metal.go	"metal: %s is written for %d-lane simdgroups and %s runs it at %d"
 bug	backend/metal.go	"metal: writing %d bytes at offset %d of a %d-byte buffer"
+limit	backend/metal.go	"metal: %s declares %d bytes of threadgroup memory, past the device's maxThreadgroupMemoryLength of %d"	a kernel's threadgroup memory past the device's: the device's limit
 context	backend/metal.go	"msl"
 limit	backend/metal.go	"msl: %s is in no GPU family with simdgroup_matrix (MTLGPUFamilyApple7, MTLGPUFamilyMac2)"	the device's GPU family (-supportsFamily:): simdgroup_matrix is Apple7 and Mac2
 limit	backend/metal.go	"its pipeline on %v"	a pipeline or a register file launching fewer threads than the kernel declares (CU_FUNC_ATTRIBUTE_MAX_THREADS_PER_BLOCK, maxTotalThreadsPerThreadgroup): the device's limit, which the card forms narrower under
@@ -247,6 +250,7 @@ limit	backend/vulkan.go	"spirv: %s wants %dx%dx%d %s*%s+%s->%s at subgroup scope
 bug	backend/vulkan.go	"spirv: %s: tile.mma operands are not tiles"
 bug	backend/vulkan.go	"vulkan: the device is closed"
 limit	backend/vulkan.go	"spirv: %s uses the int8 dot product and %s states no shaderIntegerDotProduct (VK_KHR_shader_integer_dot_product, core in Vulkan 1.3; this device reports %d.%d)"	a device's limit: no integer dot product, and the kernel asked has a widening twin
+limit	backend/vulkan.go	"vulkan: %s declares %d bytes of workgroup memory, past the device's maxComputeSharedMemorySize of %d"	a kernel's workgroup memory past the device's: the device's limit (VUID-RuntimeSpirv-Workgroup-06530)
 fault	backend/vulkan/coopmat.go	"vulkan: cooperative matrix count: %v"
 fault	backend/vulkan/coopmat.go	"vulkan: cooperative matrix properties: %v"
 bug	backend/vulkan/device.go	"%s does not support %s, so free memory is unknown (heap %d is %.2f GiB)"	a driver without VK_EXT_memory_budget: free memory unknown and reported, nothing refused
@@ -730,6 +734,7 @@ bug	composer/lowercpu_sse.go	"node %d: an exchange of lanes %d apart in a vector
 bug	composer/lowercpu_sse.go	"node %d: no SSE form of %s.%s"
 bug	composer/lowercpu_sse.go	"store %d: a half from a general register"
 bug	composer/lowercpu_sse.go	"store %d: a narrowed pair of vectors on four lanes"
+bug	composer/lowergpu.go	"%s holds %d bytes of workgroup memory, and the device states none a workgroup may declare (Device.GroupShared; %s)"
 limit	composer/lowergpu.go	"%s holds %d bytes of workgroup memory, past the device's %d (%s; passes %v)"	a kernel's workgroup memory past the device's: the device's limit
 bug	composer/lowergpu.go	"%s: %s read at %d coordinates of a shape of %d"
 bug	composer/lowergpu.go	"a launch held to a run-time count sums runs of %d"

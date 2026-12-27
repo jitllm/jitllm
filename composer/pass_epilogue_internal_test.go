@@ -48,7 +48,7 @@ func TestEpilogueFusesAMapIntoTheKernelBeforeIt(t *testing.T) {
 	const embd, outw = 2048, 4096
 	dev := Device{Kind: DeviceGPU, Slots: 80 * 2048, Lanes: 32, Units: 80, ExactDiv: true, Regs: 32,
 		Matrix: [3]int{16, 16, 16}, Fragment: ir.MMAVolta(), HalfPairs: true, VectorLoads: true,
-		Shared: 96 << 10, Buffers: 32}
+		Shared: 96 << 10, GroupShared: 96 << 10, Buffers: 32}
 	formats := map[jlm.Role]jlm.Type{jlm.RoleAttnQ: jlm.TypeQ4S}
 
 	for _, arm := range []struct {
