@@ -10,10 +10,10 @@ import (
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/sched"
 
-	"github.com/jitllm/jitllm/composer/kcache"
 	"github.com/jitllm/jitllm/engine/device/cpu"
 	"github.com/jitllm/jitllm/engine/device/cpudev"
 	"github.com/jitllm/jitllm/engine/tune"
+	"github.com/jitllm/jitllm/format/kcache"
 	"github.com/jitllm/jitllm/nn"
 )
 

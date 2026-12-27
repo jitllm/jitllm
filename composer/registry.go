@@ -9,8 +9,8 @@ import (
 	"sync/atomic"
 
 	"github.com/jitllm/jitllm/composer/ir"
-	"github.com/jitllm/jitllm/composer/kcache"
 	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/format/kcache"
 	"github.com/jitllm/jitllm/graph"
 )
 

@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"runtime"
 
-	"github.com/jitllm/jitllm/composer/kcache"
 	"github.com/jitllm/jitllm/engine/tune"
+	"github.com/jitllm/jitllm/format/kcache"
 )
 
 // rocmDir is the ROCm library directory to name to the device tier, or "" for

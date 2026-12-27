@@ -36,9 +36,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/jitllm/jitllm/composer/kcache"
 	"github.com/jitllm/jitllm/engine"
 	"github.com/jitllm/jitllm/engine/device/gpu"
+	"github.com/jitllm/jitllm/format/kcache"
 	"github.com/jitllm/jitllm/internal/cmd/goheap"
 	"github.com/jitllm/jitllm/internal/localserver"
 	"github.com/jitllm/jitllm/sched"

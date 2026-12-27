@@ -1,5 +1,5 @@
 // Package kcache keeps what this machine's jitllm composed, for the next
-// process: each entry a form's composed output, named by the build that
+// process: each entry a form's composed output as gob writes it, named by the build that
 // composed it, the device it was composed for and everything the form was
 // composed from, so a different build, device or form never reads it. An
 // entry is read only whole and checked: its length and its checksum, and
@@ -12,11 +12,13 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/gob"
 	"encoding/hex"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -164,30 +166,89 @@ const (
 // Get is the payload kept under n: false where there is none, or where what
 // is there is not an entry written under n whole, which is removed.
 func (c *Cache) Get(n Name) ([]byte, bool) {
+	b, ok := c.entry(n)
+	if ok {
+		c.served(n)
+	}
+	return b, ok
+}
+
+// Load decodes into v, a pointer, the value Keep kept under n: false where
+// there is none, or where what is there is not an entry written under n
+// whole or does not decode into v, which is removed.
+func (c *Cache) Load(n Name, v any) bool {
+	b, ok := c.entry(n)
+	if !ok {
+		return false
+	}
+	if err := gob.NewDecoder(bytes.NewReader(b)).Decode(v); err != nil {
+		c.refuse(n)
+		return false
+	}
+	c.served(n)
+	return true
+}
+
+// Keep keeps v under n as gob writes it, where it reads back as it is: a
+// value the encoding would change (an empty slice read back nil, a field it
+// does not carry) is not kept (ErrChanged).
+func (c *Cache) Keep(n Name, v any) error {
+	if c == nil {
+		return nil
+	}
+	var b bytes.Buffer
+	if err := gob.NewEncoder(&b).Encode(v); err != nil {
+		return err
+	}
+	back := reflect.New(reflect.TypeOf(v))
+	if err := gob.NewDecoder(bytes.NewReader(b.Bytes())).Decode(back.Interface()); err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(back.Elem().Interface(), v) {
+		return ErrChanged
+	}
+	return c.Put(n, b.Bytes())
+}
+
+// ErrChanged is a value Keep did not keep, because it does not read back as
+// it is.
+const ErrChanged cacheError = "kcache: the value does not read back as it is"
+
+// entry is the payload of the entry kept under n, counting a miss where
+// there is none and refusing and removing one not written under n whole.
+func (c *Cache) entry(n Name) ([]byte, bool) {
 	if c == nil {
 		return nil, false
 	}
-	p := c.path(n)
-	b, err := c.read(p)
+	b, err := c.read(c.path(n))
+	if errors.Is(err, os.ErrNotExist) {
+		c.misses.Add(1)
+		return nil, false
+	}
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			c.misses.Add(1)
-		} else {
-			c.refused.Add(1)
-			os.Remove(p)
-		}
+		c.refuse(n)
 		return nil, false
 	}
 	payload, ok := open(b, n)
 	if !ok {
-		c.refused.Add(1)
-		os.Remove(p)
+		c.refuse(n)
 		return nil, false
 	}
+	return payload, true
+}
+
+// served counts the entry under n read, and marks it read now, the last to
+// be evicted.
+func (c *Cache) served(n Name) {
 	c.hits.Add(1)
 	now := time.Now()
-	os.Chtimes(p, now, now)
-	return payload, true
+	os.Chtimes(c.path(n), now, now)
+}
+
+// refuse counts the entry under n refused, and removes it.
+func (c *Cache) refuse(n Name) {
+	c.refused.Add(1)
+	os.Remove(c.path(n))
 }
 
 // read is the file at p whole, refused past the cache's limit.

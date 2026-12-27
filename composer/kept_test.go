@@ -6,9 +6,9 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/jitllm/jitllm/composer/kcache"
 	"github.com/jitllm/jitllm/engine/device/cpu"
 	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/format/kcache"
 	"github.com/jitllm/jitllm/graph"
 )
 
@@ -117,8 +117,8 @@ func TestASpoiledFormIsFormedAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if k != key || len(codes) == 0 || r.Loaded() != 0 || r.Formed() != 1 {
-		t.Fatalf("a spoiled entry: read %d, formed %d, %d codes", r.Loaded(), r.Formed(), len(codes))
+	if k != key || len(codes) == 0 || r.Loaded() != 0 || r.Formed() != 1 || kc.Stats().Refused != 1 {
+		t.Fatalf("a spoiled entry: read %d, formed %d, %d codes, the cache %+v", r.Loaded(), r.Formed(), len(codes), kc.Stats())
 	}
 	des, err := os.ReadDir(dir)
 	if err != nil {

@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strconv"
 
-	"github.com/jitllm/jitllm/composer/kcache"
+	"github.com/jitllm/jitllm/format/kcache"
 )
 
 // kernelCache is the kernel cache JITLLM_KERNEL_CACHE names, nil for none:

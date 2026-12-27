@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -196,5 +197,69 @@ func TestWritesAreWhole(t *testing.T) {
 	c.mu.Unlock()
 	if _, err := os.Stat(stale); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a stale temporary file stayed: %v", err)
+	}
+}
+
+// kept is a value of the shape a form's codes take: nested slices, a
+// pointer, bytes.
+type kept struct {
+	Name  string
+	Words []uint64
+	Text  []byte
+	Inner *keptInner
+}
+
+type keptInner struct {
+	Rows []int32
+}
+
+// TestValuesReadBackAsTheyAre: Keep keeps a value Load reads back equal; a
+// value the encoding would change is not kept; what does not decode into
+// the value asked is refused and removed, and so is a payload that is no
+// encoding at all.
+func TestValuesReadBackAsTheyAre(t *testing.T) {
+	dir := t.TempDir()
+	c, err := Open(dir, WithBuild("a build"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := []kept{{Name: "a", Words: []uint64{1, 2, 3}, Text: []byte{0xc3}, Inner: &keptInner{Rows: []int32{-1, 7}}}, {Name: "b"}}
+	n := c.Name("a device", []uint64{1})
+	if err := c.Keep(n, v); err != nil {
+		t.Fatal(err)
+	}
+	var back []kept
+	if !c.Load(n, &back) || !reflect.DeepEqual(back, v) {
+		t.Fatalf("read back %+v, kept %+v", back, v)
+	}
+
+	changed := c.Name("a device", []uint64{2})
+	if err := c.Keep(changed, []kept{{Name: "c", Words: []uint64{}}}); !errors.Is(err, ErrChanged) {
+		t.Fatalf("an empty slice, which reads back nil, kept: %v", err)
+	}
+	if c.Load(changed, &back) {
+		t.Fatal("a value not kept read back")
+	}
+
+	other := c.Name("a device", []uint64{3})
+	if err := c.Keep(other, "a string"); err != nil {
+		t.Fatal(err)
+	}
+	if c.Load(other, &back) {
+		t.Fatal("a string read back as forms")
+	}
+	if _, err := os.Stat(c.path(other)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("an entry that did not decode was left in place: %v", err)
+	}
+
+	junk := c.Name("a device", []uint64{4})
+	if err := c.Put(junk, []byte("no encoding")); err != nil {
+		t.Fatal(err)
+	}
+	if c.Load(junk, &back) {
+		t.Fatal("a payload that is no encoding read back")
+	}
+	if st := c.Stats(); st.Hits != 1 || st.Refused != 2 || st.Misses != 1 {
+		t.Fatalf("one read back, two refused, one missed: %+v", st)
 	}
 }

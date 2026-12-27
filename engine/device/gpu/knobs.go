@@ -4,8 +4,8 @@ import (
 	"time"
 
 	"github.com/jitllm/jitllm/backend"
-	"github.com/jitllm/jitllm/composer/kcache"
 	"github.com/jitllm/jitllm/engine/tune"
+	"github.com/jitllm/jitllm/format/kcache"
 )
 
 // This package, and backend, vulkan and kernels below it, read no

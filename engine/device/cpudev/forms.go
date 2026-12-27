@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"github.com/jitllm/jitllm/composer"
-	"github.com/jitllm/jitllm/composer/kcache"
 	"github.com/jitllm/jitllm/engine/device/cpu"
 	"github.com/jitllm/jitllm/engine/probe"
+	"github.com/jitllm/jitllm/format/kcache"
 	"github.com/jitllm/jitllm/graph"
 )
 
