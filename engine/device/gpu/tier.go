@@ -458,6 +458,10 @@ type Stats struct {
 	// PeerLetGo is how many times this device let its lock go to wait for
 	// another device of the pool before it in the lock order (fromPeers).
 	PeerLetGo int
+	// KeptGiven is how many times the device, holding no block and no head,
+	// gave back the scratches it kept for the blocks that come back
+	// (giveKept): to another device of its pool, its floor or its budget.
+	KeptGiven int
 	// SessionDeclines is blocks a session could not take because its history
 	// did not fit beside the sessions already there (see Config.Sessions).
 	SessionDeclines int
@@ -817,6 +821,9 @@ type Stats struct {
 	// MissHostSecs those the host ran of split steps: the rates the cost
 	// is measured at (missUploads).
 	MissUpBytes, MissUpSecs, MissHostBytes, MissHostSecs float64
+	// MissRatesPrimed says the miss rates started from the tune store's
+	// (primeMissRates), MissRatesFrozen that every step was priced at them.
+	MissRatesPrimed, MissRatesFrozen bool
 	// MissHostExperts is the distinct experts behind MissHostBytes, a step at
 	// a time: the host runs a split's rows one at a time, so it reads an
 	// expert once for every row that picked it, and the bytes count picks.
@@ -1258,6 +1265,7 @@ func (s *Stats) add(o Stats) {
 	s.PeerPageOuts += o.PeerPageOuts
 	s.PeerPassed += o.PeerPassed
 	s.PeerLetGo += o.PeerLetGo
+	s.KeptGiven += o.KeptGiven
 	s.SessionDeclines += o.SessionDeclines
 	s.RopeTableUploads += o.RopeTableUploads
 	s.Prepacked += o.Prepacked
@@ -1367,6 +1375,8 @@ func (s *Stats) add(o Stats) {
 	s.MissUpSecs += o.MissUpSecs
 	s.MissHostBytes += o.MissHostBytes
 	s.MissHostSecs += o.MissHostSecs
+	s.MissRatesPrimed = s.MissRatesPrimed || o.MissRatesPrimed
+	s.MissRatesFrozen = s.MissRatesFrozen || o.MissRatesFrozen
 	s.MissHostExperts += o.MissHostExperts
 	for a := range s.MissArmSecs {
 		s.MissArmSecs[a] += o.MissArmSecs[a]
@@ -1942,6 +1952,9 @@ func (g *devTier) keepFreed(n uint64) uint64 {
 // scratch they run in is a lane (devsess.go); a devTier is the three seen
 // together.
 type devShared struct {
+	// miss is the rates missUploads prices a miss at, the card's: every
+	// session's steps measure them.
+	miss missEst
 	// kerns is the card's compiled kernels, which every view's forms share:
 	// two sessions or two instances on one card compile a kernel once. Under
 	// kerns.mu, not mu: forms compile side by side (compileCodes), and a
@@ -2270,6 +2283,10 @@ type devShared struct {
 	optional  bool
 	codeHeld  bool
 	codeBytes uint64
+	// lentLock says the device let its lock go in the middle of its own
+	// operation (fromPeer), which may be building on what it keeps: no
+	// other need takes it then (idleKept).
+	lentLock bool
 	// ahead, where set, is a walk asking the composer for its parts' forms
 	// side by side and holding nothing (formAhead).
 	ahead *formsAhead

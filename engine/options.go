@@ -142,9 +142,6 @@ type modelOpts struct {
 	seamRounds  int
 	seamVerbose bool
 
-	// attnPair is the attention pairing schedule; see WithAttnPair.
-	attnPair int
-
 	// kvPage pins the positions per KV page for every layer that has one, for
 	// the A/B that proves paging changes no answer; 0 is kvPageTarget. At
 	// P >= maxSeq a layer has one page whose bytes are the flat cache. Only a
@@ -280,7 +277,6 @@ func defaultOpts() modelOpts {
 		seamWarmup: 32,
 		seamRun:    24,
 		seamRounds: 3,
-		attnPair:   attnPairShipped,
 	}
 }
 
@@ -613,21 +609,6 @@ func WithKVF16(on bool) Option {
 // afterwards (kvtype.go has the formats and what each refuses).
 func WithKVType(t model.KVType) Option {
 	return func(l *loadOpts) { l.opt.kvType, l.opt.kvTypeSet = t, true }
-}
-
-// WithAttnPair selects the attention pairing schedule: 0 off, 3 (the default)
-// shares both the K walk and the V walk between each pair of query heads, 1 and
-// 2 select the halves.
-//
-// It lets a single-binary board row price the pairing. Values outside 0..3 are
-// ignored: call sites mask with pair&1 / pair&2, so -1 would pair everything
-// while reading as "off".
-func WithAttnPair(n int) Option {
-	return func(l *loadOpts) {
-		if n >= 0 && n <= 3 {
-			l.opt.attnPair = n
-		}
-	}
 }
 
 // WithGrowDebug traces -gpu-grow's per-token adoption decisions to stderr.
