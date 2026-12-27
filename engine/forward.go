@@ -412,17 +412,6 @@ type Instance struct {
 	// kvl is where this session's KV cache puts things; see kvLayout. It is the
 	// global layers' layout; kvlAt is any layer's.
 	kvl kvLayout
-	// attnChunk is how many query heads one pool task claims in decode
-	// attention. With GQA adjacent heads share a kv head, so a larger chunk
-	// keeps sharing heads on one worker. A field so both arms of an A/B are
-	// live in one process.
-	attnChunk int
-	// attnPair is the paired-kernel selector; see AttnPair.
-	attnPair int
-	// attnPaired counts head pairs actually served by the paired kernels, so a
-	// gate can tell the paired path ran (it silently does not at odd gqa).
-	// Atomic because the pool writes it from every worker.
-	attnPaired atomic.Int64
 
 	blogits []float32 // a step's rows' logits, NVocab each
 	recRow  [1]int    // the row ResetRecurrent zeroes on a device
@@ -3413,19 +3402,6 @@ func (s *Instance) SetHeadOnDevice(on bool) {
 // HeadOnDevice reports whether the device is running the token's tail.
 func (s *Instance) HeadOnDevice() bool { return s.head != nil }
 
-// AttnChunk is how many query heads one pool task claims in decode attention,
-// and SetAttnChunk sets it. Zero means the shipping default of one.
-func (s *Instance) AttnChunk() int {
-	if s.attnChunk < 1 {
-		return 1
-	}
-	return s.attnChunk
-}
-
-// SetAttnChunk sets how many query heads one pool task claims in decode
-// attention (see AttnChunk); below one means the default.
-func (s *Instance) SetAttnChunk(n int) { s.attnChunk = n }
-
 // The KV layout and width are per model (modelOpts), set before the instances
 // that use them are created, since the attention kernels bake the stride.
 
@@ -3434,38 +3410,6 @@ func (s *Instance) SetAttnChunk(n int) { s.attnChunk = n }
 // generated attention kernel and the f32 fallbacks have to be able to read the
 // cache.
 func (s *Instance) KVIsF16() bool { return s.kvFmt == nn.KVF16 }
-
-// attnPairShipped is what ships: share both the K walk and the V walk between
-// each pair of query heads. It is neutral at shallow depth and a win where
-// attention dominates (see .notes/engineering-history/cpu-kernels.md).
-// WithAttnPair overrides it per model, so a scoreboard row can attribute it.
-const attnPairShipped = 3
-
-// AttnPair selects which paired attention kernels decode uses: 1 the scores, 2
-// the accumulation, 3 both. The halves are separable because they walk
-// different arrays (K and V) with different register costs. Zero means unset
-// and takes the default; a negative value means explicitly none.
-func (s *Instance) AttnPair() int {
-	switch {
-	case s.attnPair == 0:
-		return s.opt.attnPair
-	case s.attnPair < 0:
-		return 0
-	default:
-		return s.attnPair
-	}
-}
-
-// AttnPaired is how many head pairs the paired kernels have served. Zero after
-// a decode means the paired path was never taken -- the normal answer for an
-// odd gqa, and a defect for an even one. A test that does not check it passes
-// vacuously on any model whose heads cannot pair.
-func (s *Instance) AttnPaired() int64 { return s.attnPaired.Load() }
-
-// SetAttnPair selects this instance's paired attention kernels, as AttnPair
-// reads them: 1 the scores, 2 the accumulation, 3 both, 0 the model's
-// default, negative none.
-func (s *Instance) SetAttnPair(v int) { s.attnPair = v }
 
 // attStride rounds a score row's stride up to a whole vector, so the padding
 // the generated softmax writes stays inside the row it belongs to.
