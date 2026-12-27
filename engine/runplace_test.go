@@ -83,7 +83,8 @@ func TestEveryRunsBlocksMoveWithTheInstance(t *testing.T) {
 						got["motion"] = -1
 						if n := s.GPULayers(); n != m.Cfg.NLayer {
 							s.Close()
-							t.Fatalf("the instance counts %d blocks on %s, want its own %d: a run's blocks are counted in its call", n, dev, m.Cfg.NLayer)
+							t.Fatalf("the instance counts %d blocks on %s, want its own %d: a run's blocks are counted in its call (frame [%d, %d) of %d routes, declines %v; %v)",
+								n, dev, m.Cfg.NLayer, s.lo, s.hi, len(s.blockRoutes), s.DeviceDeclines(), gd.Err())
 						}
 						if r := runOf(s, jlm.ReadsRows); r != nil && r.steps != nil {
 							got["motion"] = placedBlocks(s, r.steps.tr)
