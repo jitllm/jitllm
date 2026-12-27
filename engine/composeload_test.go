@@ -9,7 +9,6 @@ import (
 	"runtime/pprof"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -101,24 +100,15 @@ type loadUsage struct {
 	cycles              uint64
 }
 
-var loadMetrics = []string{"/cpu/classes/gc/total:cpu-seconds", "/cpu/classes/user:cpu-seconds",
-	"/gc/heap/allocs:bytes", "/gc/cycles/total:gc-cycles"}
-
 func readLoadMetrics() []metrics.Sample {
-	s := make([]metrics.Sample, len(loadMetrics))
-	for i, n := range loadMetrics {
+	names := [...]string{"/cpu/classes/gc/total:cpu-seconds", "/cpu/classes/user:cpu-seconds",
+		"/gc/heap/allocs:bytes", "/gc/cycles/total:gc-cycles"}
+	s := make([]metrics.Sample, len(names))
+	for i, n := range names {
 		s[i].Name = n
 	}
 	metrics.Read(s)
 	return s
-}
-
-func cpuTime() time.Duration {
-	var ru syscall.Rusage
-	if err := syscall.Getrusage(syscall.RUSAGE_SELF, &ru); err != nil {
-		return 0
-	}
-	return time.Duration(ru.Utime.Nano() + ru.Stime.Nano())
 }
 
 // measureLoad runs make, logging its wall and CPU time, the collector's
