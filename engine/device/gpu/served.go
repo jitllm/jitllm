@@ -4433,6 +4433,15 @@ func (g *devTier) prewarmComposedHead(narrow bool) (roomless string) {
 				return
 			}
 		}
+		// The greedy tokens of those rows (ragTokens). A tier whose steps are
+		// not stated (Config.StepRows) builds the rows' logits at the first
+		// chunk that wants them (prepRowsHead), and forms nothing then.
+		if g.ragSampleServes() {
+			if _, err := g.servedSampleAt(bs.sampleGraph, H); err != nil {
+				g.fail("the composed rows sample: " + err.Error())
+				return
+			}
+		}
 		if bb != nil && H < bb.rows {
 			if bb.headReq == nil {
 				w := g.scratchWin()

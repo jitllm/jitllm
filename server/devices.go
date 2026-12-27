@@ -333,12 +333,12 @@ func SpendableTotal(host HostInfo, devs []DeviceInfo) uint64 {
 
 // hostHardware is the CPU's model and the profile the CPU t states is
 // priced with (cpudev.Composer.Device): the store's measurement of it, else
-// the table's row; "" and nil where the host will not say. A nil t is the
-// host's default CPU.
+// the table's row; nil where neither holds one, and the name "" where the
+// host will not say its model. A nil t is the host's default CPU.
 func hostHardware(store *tune.Store, t *cpu.Target) (string, *cost.Profile) {
 	name, err := hw.HostName()
-	if err != nil || name == "" {
-		return "", nil
+	if err != nil {
+		name = ""
 	}
 	if p, ok := store.Host(t); ok {
 		return name, &p

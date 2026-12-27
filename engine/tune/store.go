@@ -40,6 +40,11 @@ type Store struct {
 	// beside the cards', whose launches it would slow.
 	mu     sync.Mutex
 	probes atomic.Int64
+	// hostOnly is WithHostOnly's.
+	hostOnly bool
+	// unnamed is the measurement of a host that names no model: it has no
+	// key a later start could read it by, so the process keeps it.
+	unnamed atomic.Pointer[cost.Profile]
 }
 
 // Exclusive is Entries other processes share, whose measurements take
@@ -58,6 +63,11 @@ type Option func(*Store)
 // of (Measure); off, it reads what it holds and measures nothing. On by
 // default.
 func WithMeasure(on bool) Option { return func(s *Store) { s.measure = on } }
+
+// WithHostOnly measures only a host CPU the hardware table holds no row of,
+// which nothing else prices. A card is priced from its row or the derivation
+// of what it states (Card), and no load waits for a card's probe.
+func WithHostOnly() Option { return func(s *Store) { s.hostOnly = true } }
 
 // WithLog is where the store says it is measuring the machine, a line
 // before each measurement; nil (the default) says nothing.
@@ -209,6 +219,9 @@ func (s *Store) Host(t *cpu.Target) (cost.Profile, bool) {
 	}
 	k, name, ok := s.hostOf(t)
 	if !ok {
+		if p := s.unnamed.Load(); p != nil {
+			return *p, true
+		}
 		return cost.Profile{}, false
 	}
 	if p, ok := s.saved(k, composer.DeviceCPU); ok {
@@ -396,17 +409,7 @@ func (s *Store) Measure(t *cpu.Target, cards []backend.Device, again bool) error
 		}
 	}
 	if t != nil {
-		if k, name, ok := s.hostOf(t); ok {
-			if _, have := s.saved(k, composer.DeviceCPU); again || !have {
-				s.say("the host's " + name)
-				d, err := s.host(t)
-				s.probes.Add(1)
-				keep(err)
-				if err == nil {
-					keep(s.save(k, cost.Profile{Name: name, API: runtime.GOARCH, Source: "probe", Device: d}, composer.DeviceCPU))
-				}
-			}
-		}
+		keep(s.measureHost(t, again))
 	}
 	type job struct {
 		k Key
@@ -415,7 +418,7 @@ func (s *Store) Measure(t *cpu.Target, cards []backend.Device, again bool) error
 	var jobs []job
 	for _, d := range cards {
 		k, ok := cardOf(d)
-		if !ok {
+		if !ok || (s.hostOnly && !again) {
 			continue
 		}
 		if _, have := s.saved(k, composer.DeviceGPU); again || !have {
@@ -482,6 +485,39 @@ func (s *Store) Measure(t *cpu.Target, cards []backend.Device, again bool) error
 		fmt.Fprintf(s.log, "jitllm: %v; what it measured is priced from the hardware table\n", first)
 	}
 	return first
+}
+
+// measureHost is Measure's measurement of the CPU t states.
+func (s *Store) measureHost(t *cpu.Target, again bool) error {
+	k, name, named := s.hostOf(t)
+	if named {
+		if _, have := s.saved(k, composer.DeviceCPU); have && !again {
+			return nil
+		}
+		if _, known := cost.Known(name, runtime.GOARCH); known && s.hostOnly && !again {
+			return nil
+		}
+	} else {
+		if s.unnamed.Load() != nil && !again {
+			return nil
+		}
+		name = runtime.GOOS + "/" + runtime.GOARCH + " host"
+	}
+	s.say("the host's " + name)
+	d, err := s.host(t)
+	s.probes.Add(1)
+	if err != nil {
+		return err
+	}
+	p := cost.Profile{Name: name, API: runtime.GOARCH, Source: "probe", Device: d}
+	if named {
+		return s.save(k, p, composer.DeviceCPU)
+	}
+	if !Sound(d, composer.DeviceCPU) {
+		return fmt.Errorf("tune: the probe of %s measured no sound profile", name)
+	}
+	s.unnamed.Store(&p)
+	return nil
 }
 
 // save keeps profile p under k, where it is a sound measurement of a device
