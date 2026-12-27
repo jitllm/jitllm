@@ -1862,7 +1862,9 @@ type RecRowKeeper interface {
 
 // RecKeepPreparer is a RecRowKeeper that prepares before its calls keep
 // their rows: the forms that store them and room for calls of up to rows
-// rows (RecKeepPrep), when a speculation starts -- never at a step.
+// rows (RecKeepPrep), when a speculation starts -- never at a step. It keeps
+// them only in a call that runs as one rows step (RowsDevice.LayersRows),
+// whose forms those are.
 type RecKeepPreparer interface {
 	RecKeepPrep(rows int) error
 }
