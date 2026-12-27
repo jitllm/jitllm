@@ -27,6 +27,12 @@ import (
 // the head are on the card, every mixture block streams into the card's one
 // page space, the space holds more than a selection and is still there once
 // the instance has decoded, and the ids are the CPU's, teacher-forced.
+// Budgeted just short of what every block whole took, the plan's room is
+// misjudged and the card refuses the head beside every block: the same holds,
+// the head's room bought by streaming every mixture block, not the last few.
+// What a run took is its bytes less the optional parts' (the rows' walks,
+// Stats.OptionalBytes): they give their room back before a block streams, so
+// a budget counting them holds every block whole.
 //
 // The real arm (JITLLM_PAGES_MODEL, Ergo's first eight blocks in BF16) runs
 // on every CUDA card the run lists. Offered one block fewer than the cards,
@@ -38,8 +44,9 @@ import (
 //
 // VIOLATION SIGNATURE. A placement that offers whole blocks until the card
 // refuses one leaves the first blocks resident with their experts and
-// streams the rest: fewer streaming blocks than mixtures. A head placed
-// after the space took the room it would have had stays on the host.
+// streams the rest: fewer streaming blocks than mixtures; so does a head that
+// buys its room by streaming the last mixture blocks until it fits. A head
+// placed after the space took the room it would have had stays on the host.
 func TestPagesPlacedByUseRate(t *testing.T) {
 	for _, name := range []string{mixedSpaceModel} {
 		t.Run(name, func(t *testing.T) {
@@ -72,15 +79,24 @@ func pagesByRateOnOneCard(t *testing.T, path, spec string) {
 		t.Fatalf("with the card's whole budget: %d blocks streaming, the head on the card %v; the model fits whole", whole.st.Streaming, whole.head)
 	}
 	rate1 := pagesRun(t, m, spec, maxSeq, -1, pagesIDs, cpu, io, append(streamedSpace(-1), tune)...)
-	if rate1.st.Streaming != mix || whole.used < rate1.used+2*spaceGrain {
+	if rate1.st.Streaming != mix || whole.need() < rate1.need()+2*spaceGrain {
 		t.Fatalf("every mixture streamed takes %d bytes of the card with %d of %d streaming, resident %d: the routed banks (%d bytes) take no more than a card's allocation grain resident, so no budget holds the rate-1 pages and not the experts",
-			rate1.used, rate1.st.Streaming, mix, whole.used, experts)
+			rate1.need(), rate1.st.Streaming, mix, whole.need(), experts)
 	}
-	budget := rate1.used + (whole.used-rate1.used)/2
-	r := pagesRun(t, m, spec, maxSeq, -1, pagesIDs, cpu, io, tune, gpu.WithBudget(sched.Bytes(budget)))
-	t.Logf("budget %d (rate-1 %d, whole %d, %d routed): %d of %d blocks on the card, %d of %d mixtures streaming, %d in a space of %d sheets (%d bytes), %d made, %d head(s) from the space, %d dropped, %d hits, %d misses",
-		budget, rate1.used, whole.used, experts, r.on, m.Cfg.NLayer, r.st.Streaming, mix, r.st.SpaceBlocks, r.st.StreamCacheSize, r.st.StreamCacheBytes, r.st.SpacesMade, r.st.SpaceYields, r.st.CachesDropped, r.st.StreamCacheHits, r.st.StreamCacheMisses)
-	ratedFirst(t, r, m.Cfg.NLayer, mix, m.Cfg.NExpertUsed)
+	for _, arm := range []struct {
+		name   string
+		budget uint64
+	}{
+		{"halfway", rate1.need() + (whole.need()-rate1.need())/2},
+		{"short", whole.need() - 4*spaceGrain},
+	} {
+		t.Run(arm.name, func(t *testing.T) {
+			r := pagesRun(t, m, spec, maxSeq, -1, pagesIDs, cpu, io, tune, gpu.WithBudget(sched.Bytes(arm.budget)))
+			t.Logf("budget %d (rate-1 %d, whole %d, past %d and %d optional; %d routed): %d of %d blocks on the card, %d of %d mixtures streaming, %d in a space of %d sheets (%d bytes), %d made, %d head(s) from the space, %d dropped, %d hits, %d misses, %d optional, %d walks withheld",
+				arm.budget, rate1.need(), whole.need(), rate1.st.OptionalBytes, whole.st.OptionalBytes, experts, r.on, m.Cfg.NLayer, r.st.Streaming, mix, r.st.SpaceBlocks, r.st.StreamCacheSize, r.st.StreamCacheBytes, r.st.SpacesMade, r.st.SpaceYields, r.st.CachesDropped, r.st.StreamCacheHits, r.st.StreamCacheMisses, r.st.OptionalBytes, r.st.RowWalksWithheld)
+			ratedFirst(t, r, m.Cfg.NLayer, mix, m.Cfg.NExpertUsed)
+		})
+	}
 }
 
 // spaceGrain is a card allocation's page (backend.cudaFootprint): a margin
@@ -172,6 +188,10 @@ type pagesResult struct {
 	used uint64
 	st   gpu.Stats
 }
+
+// need is what the run took that a budget must hold: its bytes less the
+// optional parts', which give their room back before a block streams.
+func (r pagesResult) need() uint64 { return r.used - min(r.used, r.st.OptionalBytes) }
 
 // ratedFirst fails a run that did not put every rate-1 page on the cards
 // before any expert page.
