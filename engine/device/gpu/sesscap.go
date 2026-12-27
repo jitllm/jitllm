@@ -43,6 +43,13 @@ func sameShape(a, b nn.LayerPlan) bool {
 	return reflect.DeepEqual(a, b)
 }
 
+// sharesBeyond is sharedBeyond for a caller not holding g.mu.
+func (g *devTier) sharesBeyond(li int, sid uint64) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.sharedBeyond(li, sid)
+}
+
 // sharedBeyond reports that a session other than sid runs block li or holds
 // history on it: the block cannot move between devices or leave the card
 // without taking it from that session. Callers hold g.mu.

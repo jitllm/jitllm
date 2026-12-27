@@ -107,11 +107,7 @@ type Faults struct {
 	// op kind is replaced by one that fails, so every part holding that op
 	// fails to form, as a kernel the composer cannot build would. Nothing in
 	// a kernel is touched.
-	form struct {
-		on       bool
-		kind     graph.OpKind
-		asDevice bool
-	}
+	form FaultsForm
 	// moe puts a wrong source under a mixture's expert down bank in a form
 	// of several sequences' rows (composer.Step.Seqs 0, a joint step's): it
 	// reads the experts' gate output (their up's where they have no gate) in
@@ -127,22 +123,13 @@ type Faults struct {
 	// beside holds a growth ahead of a prompt until a submission is in
 	// flight on its device (SetGrowBeside), and alone counts those that
 	// waited for one in vain.
-	beside struct {
-		on    atomic.Bool
-		alone atomic.Int64
-	}
+	beside FaultsBeside
 	// drop drops every capture while it is on (SetDropCaptures), and dropped
 	// counts them.
-	drop struct {
-		on      bool
-		dropped atomic.Int64
-	}
+	drop FaultsDrop
 	// failReplay fails every replay of a recorded launch sequence while it is
 	// on (SetFailReplay), and failed counts them.
-	failReplay struct {
-		on     atomic.Bool
-		failed atomic.Int64
-	}
+	failReplay FaultsFailReplay
 	// paged, rec, rows, room and floor name one violation each
 	// (SetPagedFault, SetRecFault, SetRowsFault, SetRoomFault,
 	// SetFloorFault); "" is none.
@@ -155,10 +142,67 @@ type Faults struct {
 	// block fails the call-th submission that reaches block at, there
 	// (SetBlockFault); call 0 arms none. reached counts the submissions that
 	// reached it since it was armed.
-	block struct {
-		at, call int
-		reached  atomic.Int64
+	block FaultsBlock
+	// lock is the site a panic is injected at under a tier lock
+	// (SetLockPanic), nil for none; fired counts the panics it raised.
+	lock FaultsLock
+}
+
+type FaultsBlock struct {
+	at, call int
+	reached  atomic.Int64
+}
+
+type FaultsFailReplay struct {
+	on     atomic.Bool
+	failed atomic.Int64
+}
+
+type FaultsDrop struct {
+	on      bool
+	dropped atomic.Int64
+}
+
+type FaultsBeside struct {
+	on    atomic.Bool
+	alone atomic.Int64
+}
+
+type FaultsForm struct {
+	on       bool
+	kind     graph.OpKind
+	asDevice bool
+}
+
+type FaultsLock struct {
+	at    atomic.Pointer[string]
+	fired atomic.Int64
+}
+
+// SetLockPanic arms one panic, at the next arrival at the lock section named
+// site, as a bug in a call under the lock would raise; "" disarms. The
+// sites are the lockFault calls.
+func (f *Faults) SetLockPanic(site string) {
+	if site == "" {
+		f.lock.at.Store(nil)
+		return
 	}
+	f.lock.fired.Store(0)
+	f.lock.at.Store(&site)
+}
+
+// LockPanicFired is how many panics SetLockPanic's site raised.
+func (f *Faults) LockPanicFired() int64 { return f.lock.fired.Load() }
+
+// lockFault panics where SetLockPanic named site, once.
+func (c *Config) lockFault(site string) {
+	if c.fault == nil {
+		return
+	}
+	if at := c.fault.lock.at.Load(); at == nil || *at != site || !c.fault.lock.fired.CompareAndSwap(0, 1) {
+		return
+	}
+	panic("injected panic under the lock at " + site + " (SetLockPanic)")
 }
 
 // SetBlockFault fails the call-th submission from now on to reach block at,
@@ -450,6 +494,9 @@ func (c *Config) rowsFaulted(f string) bool { return c.fault != nil && c.fault.r
 //	                  blocks move to the CPU and the step runs on the host
 //	"full"            the card has no byte left: every allocation on it is
 //	                  refused (AllocsRefused counts them)
+//	"shrinkplain"     the page space shrinks where not even a call's
+//	                  selection and a slot fits with it given back: its
+//	                  blocks go to their plain banks, which no form reads
 //
 // SetRoomFault arms one shortage for the calls after it; "" disarms.
 func (f *Faults) SetRoomFault(v string) { f.room = v }

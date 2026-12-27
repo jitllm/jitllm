@@ -35,11 +35,13 @@ func NewTailBox(child widget.Widget, maxHeight float32) *TailBox {
 	t := &TailBox{child: child, max: maxHeight}
 	t.SetVisible(true)
 	t.SetEnabled(true)
-	if ps, ok := child.(interface{ SetParent(widget.Widget) }); ok {
+	if ps, ok := child.(setParenter); ok {
 		ps.SetParent(t)
 	}
 	return t
 }
+
+type setParenter interface{ SetParent(widget.Widget) }
 
 // Layout measures the child with unbounded height and reports the capped one,
 // so the box collapses to nothing when the child is empty.
@@ -57,7 +59,7 @@ func (t *TailBox) Layout(ctx widget.Context, c geometry.Constraints) geometry.Si
 		MaxHeight: geometry.Infinity,
 	}
 	t.content = widget.LayoutChild(t.child, ctx, cc)
-	if setter, ok := t.child.(interface{ SetBounds(geometry.Rect) }); ok {
+	if setter, ok := t.child.(setBoundser); ok {
 		setter.SetBounds(geometry.NewRect(0, 0, t.content.Width, t.content.Height))
 	}
 
@@ -69,6 +71,8 @@ func (t *TailBox) Layout(ctx widget.Context, c geometry.Constraints) geometry.Si
 	t.SetBounds(geometry.FromPointSize(t.Position(), size))
 	return size
 }
+
+type setBoundser interface{ SetBounds(geometry.Rect) }
 
 // Draw clips to the box and offsets the child up by whatever it overflows by.
 func (t *TailBox) Draw(ctx widget.Context, canvas widget.Canvas) {
