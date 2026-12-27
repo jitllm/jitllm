@@ -22,9 +22,11 @@ type VRAMLine struct {
 // the blocks the card runs now and Head whether it runs the output head;
 // Charged's "block weights", "expert page space" and "output head" lines are
 // weights, and the others are the buffers those run with. A card that runs
-// no block and no head holds none of them (dropIfEmpty): its Used is the
-// rotary marks arena and a word, whatever code it keeps for blocks that may
-// be moved onto it.
+// no block and no head keeps the scratches and staging its blocks ran on,
+// for the blocks that come back (Kept), and gives them to the first
+// placement, history, page space or floor that needs the room: past that its
+// Used is the rotary marks arena and a word, whatever code it keeps for
+// blocks that may be moved onto it.
 type VRAM struct {
 	Device string
 	// Blocks are the blocks the device holds, lowest first, and Paged how
@@ -33,6 +35,11 @@ type VRAM struct {
 	Blocks []int
 	Paged  int
 	Head   bool
+	// Kept is the part of Used a device that runs no block and no head
+	// keeps for the blocks that come back -- its "scratch and staging" and
+	// "formed parts' buffers" lines -- and gives back to the first need for
+	// the room; 0 on a device running a block or the head.
+	Kept uint64
 	// Total and Free are the driver's. Outside is what the card holds that
 	// the tier did not charge (Total - Free - Used): the driver's context,
 	// and anything allocated off the ledger.
@@ -133,6 +140,9 @@ func (d *devTier) vram() VRAM {
 	if bs := d.bs; d.headPlaced(bs) {
 		v.Head = true
 		head = bs.head.bytes() + bs.hVecBytes + uint64(bs.mvHead.rows*4)
+	}
+	if d.idleKept() {
+		v.Kept = d.scratch + d.instBytes
 	}
 	v.KVHeld, v.KVSpare = st.KVBytes, st.KVFreeBytes
 	v.Arena, v.ReservedPrompt, v.ReservedStep = d.arenaBytes, d.promptW, d.stepW

@@ -543,8 +543,11 @@ func (g *GPU) squeeze(d *devTier, target, free, floor uint64) {
 		defer d.mu.Unlock()
 		d.setBudget(target, false)
 		// The optional parts are the first room a squeeze takes, on every
-		// tier alike, before any block is asked to move.
-		d.giveOptional(d.squeezeMet)
+		// tier alike, before any block is asked to move; then what a card
+		// holding no block keeps for the blocks that come back.
+		if !d.giveOptional(d.squeezeMet) && d.idleKept() {
+			d.giveKept()
+		}
 		d.squeezed.Store(d.over())
 		d.KeepFreeShrinks++
 	})

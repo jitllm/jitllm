@@ -123,12 +123,6 @@ type LayerWeights struct {
 	// may have moved the pages the earlier slices pointed at. After it
 	// returns, every Weight in w is valid to read now.
 	Ensure func(w *LayerWeights, fr *jlm.Frames) error
-	// Read reads the block's own weights into fr, the frames Bind bound w
-	// at, and does nothing else: it re-points nothing in w, so a tier may
-	// run it on another goroutine while it reads w's shapes and builds what
-	// the block runs with, and the Ensure after it finds the bytes there.
-	// nil means the tier cannot read ahead of Ensure.
-	Read func(fr *jlm.Frames) error
 	// EnsureExperts is Ensure for a caller that already knows which experts it
 	// needs: the block's own weights in full, and of each routed bank only the
 	// listed sheets. nil means the caller must use Ensure and take the whole

@@ -21,12 +21,13 @@ import (
 // scratches' prompt instances and the arena they lie on -- only while the
 // card holds a block or the head it serves: one formed from a plan holds
 // none, and one whose blocks leave lets them go (bareServed). A card holding
-// neither holds no scratch either: the code is its forms, and the scratches
-// they were formed on go with the last block (dropIfEmpty). A block
-// arriving builds the scratches again, binds its weights to the parts
-// already here, makes their buffers again (refill) and asks the composer for
-// nothing, unless its bindings ask for another form than its plan did
-// (boundAsFormed) or the room it lands in reserves another width.
+// neither keeps the scratches the code was formed on, so a block coming back
+// lands as it would on a card that never let one go; they are the first
+// room another need takes (giveKept), and a block arriving after that builds
+// them again. A block arriving binds its weights to the parts already here,
+// makes their buffers again (refill) and asks the composer for nothing,
+// unless its bindings ask for another form than its plan did (boundAsFormed)
+// or the room it lands in reserves another width.
 
 // ComposeCode is nn.CodeComposer: every card composes each block of lis
 // from its plan in ps where it holds neither the block nor its code.
@@ -131,10 +132,10 @@ func (g *devTier) keeps(li int, p *nn.LayerPlan) bool {
 
 // keptCode says lane0 holds the part block li of plan p is served under
 // here at a step: at the key its geometry's scratch, its history's type
-// and geometry give it, formed. A card holding no block keeps the forms
-// and none of the scratches (dropIfEmpty): the key is the one a scratch
-// built again gives, at the capacity it was formed for (capped). Callers
-// hold g.mu.
+// and geometry give it, formed. A card that gave its scratches back
+// (giveKept) keeps the forms and none of the scratches: the key is the one
+// a scratch built again gives, at the capacity it was formed for (capped).
+// Callers hold g.mu.
 func (g *devTier) keptCode(li int, p *nn.LayerPlan) bool {
 	l, _ := g.codeLayer(li, p, nil)
 	if l == nil || g.lane0 == nil || g.kvp == nil {
@@ -175,9 +176,11 @@ func (g *devTier) composeCodes(lis []int, ps []*nn.LayerPlan) {
 			g.composeCode(li, ps[i])
 		}
 	})
-	// A card that took no block keeps the forms and not the scratches they
-	// were formed on.
-	g.dropIfEmpty()
+	// A card that took no block keeps the scratches the forms were formed
+	// on, inside its budget only.
+	if g.idleKept() && g.over() {
+		g.giveKept()
+	}
 }
 
 // composeCode forms block li's parts from plan p on this device, holding no
@@ -622,4 +625,32 @@ func (g *devTier) bareServed(in func(servedKey) bool) {
 		}
 	})
 	g.placeGen.Add(1)
+}
+
+// idleKept says the card holds no block and no head and keeps, beside the
+// model's code, the scratches and staging a block coming back runs on
+// (dropIfEmpty): buffers no step reads, which another need takes before
+// anything that runs (giveKept). Not while the device is in a submission or
+// let its lock go in the middle of its own operation. Callers hold g.mu.
+func (g *devTier) idleKept() bool {
+	bs := g.lane0.bs
+	return g.codeHeld && len(g.layers) == 0 && (bs == nil || bs.head == nil) &&
+		g.scratch+g.instBytes > 0 && !g.inSub && !g.prologueHeld && !g.lentLock
+}
+
+// giveKept lets go of what a card holding no block keeps for the blocks that
+// come back (idleKept): the parts' buffers, every scratch and the staging,
+// and the history conversions' staging. The forms stay, and the marks arena
+// the kept rotary tables read. The next block placed builds them again
+// (prepLayer, keptGiven). Callers hold g.mu.
+func (g *devTier) giveKept() {
+	d := g.dv
+	d.dropGraph()
+	d.dropHeadParts()
+	d.bareServed(func(servedKey) bool { return true })
+	d.dropAllScratch()
+	d.unstageConvs()
+	d.codeBytes = 0
+	d.keptGiven = true
+	d.KeptGiven++
 }

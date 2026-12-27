@@ -297,7 +297,7 @@ func (g *devTier) releaseModel(home nn.Homer) {
 	// The composed forms go with the model: a whole block's names the
 	// model's graph, and the recordings that launched any of them are gone.
 	g.partsClose()
-	g.codeHeld, g.codeBytes = false, 0
+	g.codeHeld, g.codeBytes, g.keptGiven = false, 0, false
 	clear(g.codeWhy)
 	g.releaseRows()
 	// The head's projection is keyed on its address like a lone matvec's, and

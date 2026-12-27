@@ -663,9 +663,11 @@ func (g *devTier) fromPeer(p *devShared, after bool, n uint64, pool, streamed bo
 	case p.mu.TryLock():
 	case let:
 		g.PeerLetGo++
+		g.lentLock = true
 		g.mu.Unlock()
 		p.mu.Lock()
 		g.mu.Lock()
+		g.lentLock = false
 	default:
 		g.PeerPassed++
 		return
@@ -680,9 +682,11 @@ func (g *devTier) fromPeer(p *devShared, after bool, n uint64, pool, streamed bo
 			pd.drain()
 		case let:
 			g.PeerLetGo++
+			g.lentLock = true
 			g.mu.Unlock()
 			pd.drain()
 			g.mu.Lock()
+			g.lentLock = false
 		}
 	}
 	if len(pd.tickets) != 0 || pd.inSub || pd.prologueHeld {
@@ -691,6 +695,14 @@ func (g *devTier) fromPeer(p *devShared, after bool, n uint64, pool, streamed bo
 	}
 	if pd.giveOptional(func() bool { return g.fitsFor(n, pool) }) {
 		return
+	}
+	// What a peer holding no block keeps for the blocks that come back
+	// goes before any block of it pages out.
+	if pd.idleKept() {
+		pd.giveKept()
+		if g.fitsFor(n, pool) {
+			return
+		}
 	}
 	for !g.fitsFor(n, pool) {
 		v := pd.victim(-1, 0, 0, streamed)
@@ -827,6 +839,9 @@ func (g *devTier) trim() {
 	if g.over() {
 		g.dropSwap()
 		g.dropCaches(0)
+	}
+	if g.over() && g.idleKept() {
+		g.giveKept()
 	}
 	for g.over() && g.pagesIn > 0 {
 		v := g.victim(-1, 0, 0, false)

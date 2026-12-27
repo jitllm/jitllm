@@ -132,8 +132,8 @@ func (g *devTier) formConv(c convPage) error {
 		if pc.f != nil {
 			return nil
 		}
-		// Kept from a placement past, its staging let go with the last
-		// block (unstageConvs).
+		// Kept from a placement past, its staging given back by a card
+		// holding no block (giveKept).
 		win := g.scratchWin()
 		defer win.close()
 		return pc.stage()
@@ -198,8 +198,8 @@ func (g *devTier) freeConvs() {
 }
 
 // unstageConvs frees every conversion's staging and keeps its forms: a
-// card holding no block moves no history through it, and the next block
-// placed stages it again (formConv). Callers hold g.mu.
+// card holding no block moves no history through it, and gives it back
+// (giveKept); the next block placed stages it again. Callers hold g.mu.
 func (g *devTier) unstageConvs() {
 	defer g.scratchWin().close()
 	for _, c := range g.convs {
@@ -207,10 +207,10 @@ func (g *devTier) unstageConvs() {
 	}
 }
 
-// restageConvs stages again every conversion whose staging went with a
-// card's last block (unstageConvs), as a block landing on the emptied card
-// builds its scratches. One that fails is staged, and its failure
-// reported, by the block that forms it (formConv). Callers hold g.mu.
+// restageConvs stages again every conversion whose staging a card holding
+// no block gave back (unstageConvs), as the next block placed builds its
+// scratches. One that fails is staged, and its failure reported, by the
+// block that forms it (formConv). Callers hold g.mu.
 func (g *devTier) restageConvs() {
 	defer g.scratchWin().close()
 	for _, c := range g.convs {

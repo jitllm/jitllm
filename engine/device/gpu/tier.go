@@ -458,6 +458,10 @@ type Stats struct {
 	// PeerLetGo is how many times this device let its lock go to wait for
 	// another device of the pool before it in the lock order (fromPeers).
 	PeerLetGo int
+	// KeptGiven is how many times the device, holding no block and no head,
+	// gave back the scratches it kept for the blocks that come back
+	// (giveKept): to another device of its pool, its floor or its budget.
+	KeptGiven int
 	// SessionDeclines is blocks a session could not take because its history
 	// did not fit beside the sessions already there (see Config.Sessions).
 	SessionDeclines int
@@ -1256,6 +1260,7 @@ func (s *Stats) add(o Stats) {
 	s.PeerPageOuts += o.PeerPageOuts
 	s.PeerPassed += o.PeerPassed
 	s.PeerLetGo += o.PeerLetGo
+	s.KeptGiven += o.KeptGiven
 	s.SessionDeclines += o.SessionDeclines
 	s.RopeTableUploads += o.RopeTableUploads
 	s.Prepacked += o.Prepacked
@@ -2267,6 +2272,13 @@ type devShared struct {
 	optional  bool
 	codeHeld  bool
 	codeBytes uint64
+	// keptGiven says a card holding no block gave back the scratches it
+	// kept (giveKept): the next block placed builds them again, with what
+	// its first step runs on. lentLock says the device let its lock go in the
+	// middle of its own operation (fromPeer), which may be building on what
+	// it keeps: no other need takes it then (idleKept).
+	keptGiven bool
+	lentLock  bool
 	// ahead, where set, is a walk asking the composer for its parts' forms
 	// side by side and holding nothing (formAhead).
 	ahead *formsAhead

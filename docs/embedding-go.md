@@ -186,8 +186,8 @@ func main() {
     }
     hw := g.Hardware()
     for i, v := range g.VRAM() {
-        fmt.Printf("%s: blocks %v (%d paged), head %v, %d of %d bytes charged, %d free\n",
-            hw[i].Ref, v.Blocks, v.Paged, v.Head, v.Used, v.Limit, v.Free)
+        fmt.Printf("%s: blocks %v (%d paged), head %v, %d of %d bytes charged (%d kept), %d free\n",
+            hw[i].Ref, v.Blocks, v.Paged, v.Head, v.Used, v.Limit, v.Kept, v.Free)
         for _, l := range v.Charged {
             fmt.Printf("    %-40s %d\n", l.Name, l.Bytes)
         }
@@ -204,9 +204,12 @@ func main() {
   page space" and "output head" lines are weights; the history, recurrent
   state, scratch, parts' buffers, per-row logits and rounding lines are the
   buffers those run with.
-- A card that runs no block and no head holds none of those buffers: it
-  keeps the code composed for blocks that may be moved onto it, and a few
-  kilobytes beside it. The buffers are built again when a block lands.
+- A card that runs no block and no head keeps the code composed for blocks
+  that may be moved onto it, and the scratch and staging they ran on
+  (`Kept`), so a block moved back lands as it left. Those bytes are the
+  first room another model's placement, a history, a page space or the
+  card's free-memory floor takes; past that the card holds a few kilobytes,
+  and the next block to land builds them again.
 - `Free` and `Total` are the driver's; `Outside` is what the card holds that
   the tier did not charge (other processes, the driver's own).
 
