@@ -1203,77 +1203,11 @@ func (g *devTier) readStaged(l *kvLayerPool, src backend.Buf, ids []uint32, word
 	return nil
 }
 
-// PerSequenceKV reports that this device pages its history (nn.SeqKVDevice).
+// PerSequenceKV reports that this device pages its history.
 func (g *devTier) PerSequenceKV() bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.paged
-}
-
-// MigrateKVSeq is migrateKVSeq for the zero session: a caller that never attached.
-func (g *devTier) MigrateKVSeq(li, base int, k, v []float32, pos int, toDevice bool) bool {
-	return g.migrateKVSeq(0, li, base, k, v, pos, toDevice)
-}
-
-// migrateKVSeq moves layer li's history for session sid's sequence at
-// base between host and device (nn.SeqKVDevice).
-func (g *devTier) migrateKVSeq(sid uint64, li, base int, k, v []float32, pos int, toDevice bool) bool {
-	sv := g.as(sid)
-	if sv == nil {
-		return false
-	}
-	defer sv.done()
-	g = sv
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if !g.paged {
-		g.fail("MigrateKVSeq: this device keeps the contiguous cache")
-		return false
-	}
-	// A KV-sharing block has no history of its own to move: it reads its
-	// source's, which moves with the source.
-	if l := g.layers[li]; pos <= 0 || l != nil && l.kvSrc != li {
-		return true
-	}
-	if err := g.pagedMigrate(sid, li, base, k, v, pos, toDevice); err != nil {
-		g.fail(fmt.Sprintf("MigrateKVSeq: block %d, sequence at %d: %v", li, base, err))
-		return false
-	}
-	return true
-}
-
-// ReserveKVSeqs is reserveKVSeqs for the zero session: a caller that never attached.
-func (g *devTier) ReserveKVSeqs(bases, ends []int) bool {
-	return g.reserveKVSeqs(0, bases, ends)
-}
-
-// reserveKVSeqs takes the pages session sid's sequences at bases need
-// for positions up to ends (nn.SeqKVDevice).
-func (g *devTier) reserveKVSeqs(sid uint64, bases, ends []int) bool {
-	// No scratch is read: the session's pages and table run are all it
-	// touches, so it takes no lane.
-	g = g.bareView(sid)
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.squeezeRefuses() || g.pagesStarve() {
-		return false
-	}
-	g.asking = true
-	defer func() { g.asking = false }()
-	if !g.paged {
-		g.fail("ReserveKVSeqs: this device keeps the contiguous cache")
-		return false
-	}
-	g.pgSeqs = g.pgSeqs[:0]
-	for i, b := range bases {
-		g.pgSeqs = append(g.pgSeqs, seqEnd{seqID{sid, b}, ends[i], -1})
-	}
-	if err := g.pagedAppend(sid, g.pgSeqs); err != nil {
-		g.noteRoom(err)
-		g.fail(err.Error())
-		return false
-	}
-	return true
 }
 
 // pagedHold gives session sid's sequence the pages pos positions of

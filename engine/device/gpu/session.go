@@ -320,10 +320,6 @@ func (s *gpuSession) MigrateHistory(li, h int, e []float32, pos int, toDevice bo
 	return s.g.migrateHistory(s.sid, li, h, e, pos, toDevice)
 }
 
-// PerSequenceKV forwards the tier's answer (nn.SeqKVDevice); it carries no
-// per-sequence state.
-func (s *gpuSession) PerSequenceKV() bool { return s.g.PerSequenceKV() }
-
 // Squeezed forwards GPU.Squeezed: the budget is the device's, not the
 // session's.
 func (s *gpuSession) Squeezed() bool { return s.g.Squeezed() }
@@ -332,16 +328,6 @@ func (s *gpuSession) Squeezed() bool { return s.g.Squeezed() }
 func (s *gpuSession) SettleSqueeze() {
 	defer s.leave(s.enter())
 	s.g.SettleSqueeze()
-}
-
-func (s *gpuSession) ReserveKVSeqs(bases, ends []int) bool {
-	defer s.leave(s.step())
-	return s.g.reserveKVSeqs(s.sid, bases, ends)
-}
-
-func (s *gpuSession) MigrateKVSeq(li, base int, k, v []float32, pos int, toDevice bool) bool {
-	defer s.leave(s.enter())
-	return s.g.migrateKVSeq(s.sid, li, base, k, v, pos, toDevice)
 }
 
 // RecSteps forwards the device's count; see devTier.recSteps. It takes no

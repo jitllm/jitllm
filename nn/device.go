@@ -538,22 +538,6 @@ func (p *LayerPlan) Scale() float64 {
 // (its last position - 1 - KVWindowSlack), which this margin guarantees.
 const KVWindowSlack = 64
 
-// LayerPlan is everything about a block that is not in its weights.
-//
-// Most flags below describe a graph feature that runs and produces fluent,
-// wrong text when ignored, so a tier that cannot apply one must decline the
-// block by name (see RULE 8a in AGENTS.md).
-// Backends is a set of the backends a model runs on.
-type Backends uint8
-
-const (
-	BackendCPU Backends = 1 << iota
-	BackendPTX
-	BackendSPIRV
-	BackendMSL
-	BackendAMDGCN
-)
-
 // RowTable is a table of rows a block's gathers read (jlm.RowTable): the
 // container's entry, its rows RowBytes apart.
 type RowTable struct {
@@ -622,6 +606,11 @@ type BlockSpec struct {
 	Run             int
 }
 
+// LayerPlan is everything about a block that is not in its weights.
+//
+// Most flags below describe a graph feature that runs and produces fluent,
+// wrong text when ignored, so a tier that cannot apply one must decline the
+// block by name (see RULE 8a in AGENTS.md).
 type LayerPlan struct {
 	// Spec is the block's statement (BlockSpec), for a device that composes
 	// it from that; nil where none was stated.
@@ -1123,18 +1112,6 @@ type RowWindowDevice interface {
 	SetRowWindows(wins []KeyRun)
 }
 
-// SeqRunsDevice is an optional LayerDevice that takes several sequences
-// packed into the rows of the NonCausal calls that follow, until replaced:
-// runs partition the rows, and every row of every non-causal block attends
-// inside its run -- an encoder answering several questions in one pass. A
-// windowed block's row windows (RowWindowDevice) are the caller's, inside
-// the runs. nil or empty is one sequence over the call's rows. It is kept
-// apart from SetRowWindows and SetKeyRuns, which it does not replace; false is
-// a device that cannot take them.
-type SeqRunsDevice interface {
-	SetSeqRuns(runs []KeyRun) bool
-}
-
 // RowsReserver is an optional LayerDevice whose NonCausal blocks are built for
 // the rows of the calls they run rather than for their plan's MaxSeq (the
 // tower's largest grid): ReserveRows makes the set block li runs in -- the
@@ -1307,24 +1284,6 @@ type RecShareDevice interface {
 	SnapRecs(lis []int32, n int, key string) bool
 	HasRec(li int, key string) bool
 	LoadRec(li int, key string) bool
-}
-
-// SeqKVDevice is a LayerDevice that keeps attention history per sequence --
-// the device pages it (.notes/design/device-kv-paging.md) -- rather than one
-// cache laid out in RowsDevice's slots. A batch's rows then migrate one at a
-// time, each by the base of its slots (row r's is r*maxSeq), and a batch needs
-// no whole-context reservation: each row takes pages as it writes.
-// PerSequenceKV is false on a device still running the contiguous cache.
-type SeqKVDevice interface {
-	PerSequenceKV() bool
-	// MigrateKVSeq is MigrateKV for the sequence whose slots start at base:
-	// k and v are that row's pos positions, [pos*kvDim + i] float32.
-	MigrateKVSeq(li, base int, k, v []float32, pos int, toDevice bool) bool
-	// ReserveKVSeqs gives each sequence whose slots start at bases[i] the
-	// pages positions up to ends[i] need, on every device holding a block:
-	// what a step is about to write, and nothing more. False is no room, and
-	// the caller may move blocks and ask again.
-	ReserveKVSeqs(bases, ends []int) bool
 }
 
 // NamedDevice is an optional LayerDevice made of several named devices (the

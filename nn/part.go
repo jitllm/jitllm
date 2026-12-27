@@ -38,9 +38,6 @@ const (
 	// PartRows is a picture's rows apart from its blocks: a tower's entry
 	// or projector (the card's picrows.go).
 	PartRows
-	// PartConv is a convolutional tower's block whole, at its input grid's
-	// rows.
-	PartConv
 	// PartHalves is a binary16 history page's conversion, its floats
 	// narrowed or its halves widened, as a migration moves it (the card's
 	// kvhalves.go).
@@ -74,8 +71,6 @@ func (k Part) String() string {
 		return "tower block"
 	case PartRows:
 		return "picture rows"
-	case PartConv:
-		return "convolutional block"
 	case PartHalves:
 		return "history page's halves"
 	case PartMTP:
@@ -121,9 +116,6 @@ const (
 	// ComposedRows serves a picture's rows apart from its blocks from their
 	// graphs: a tower's entry and projector (RowsPart, picrows.go).
 	ComposedRows Parts = 1 << PartRows
-	// ComposedConv serves a convolutional tower's blocks whole from their
-	// graphs.
-	ComposedConv Parts = 1 << PartConv
 	// ConvertedHalves selects in Stats.ServedPart a binary16 history page's
 	// conversions a migration ran (the card's kvhalves.go).
 	ConvertedHalves Parts = 1 << PartHalves

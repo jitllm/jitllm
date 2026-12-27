@@ -61,7 +61,7 @@ type devSess struct {
 	// whole call, whose rows hold their runs whole.
 	runPhase int
 	// asking is set while a reservation of the session's asks for history
-	// room (reserveKV, reserveKVSeqs): an ask is answered by growth and
+	// room (reserveKV): an ask is answered by growth and
 	// history sent home, so a caller that relocates can; only a call's own
 	// pages stream blocks (streamForRoom).
 	asking bool
@@ -117,9 +117,6 @@ type devSess struct {
 	// the set is the device's, and another session's picture may have been
 	// staged in it since.
 	winRuns []nn.KeyRun
-	// seqRuns is the packed sequences SetSeqRuns gave this session, staged
-	// with the windows at each of its non-causal calls.
-	seqRuns []nn.KeyRun
 	// gridCells and gridReq are the cells and the grid's width SetGridCells
 	// gave this session, staged into the tower's set at each of its calls
 	// over a tower whose set holds a grid table (gridtable.go).
@@ -211,7 +208,7 @@ type devSess struct {
 	// recSess and rec are recorderOf's cache.
 	recSess backend.Session
 	rec     backend.Recorder
-	// pgSeqs is pagedAppendRows' and ReserveKVSeqs' staging, reused so a
+	// pgSeqs is pagedAppendRows' and pagedHold's staging, reused so a
 	// token allocates nothing.
 	pgSeqs []seqEnd
 	pgRows []pagedRow

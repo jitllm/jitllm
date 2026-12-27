@@ -3392,8 +3392,8 @@ func (g *GPU) migrateHistory(sid uint64, li, h int, e []float32, pos int, toDevi
 	return !toDevice || g.refreshTo(sid, li, 0, pos)
 }
 
-// PerSequenceKV reports that every device holding a block pages its history
-// (nn.SeqKVDevice); a mixed tier answers false and migrates in the flat layout.
+// PerSequenceKV reports that every device holding a block pages its history;
+// a mixed tier answers false and migrates in the flat layout.
 func (g *GPU) PerSequenceKV() bool {
 	g.mu.Lock()
 	// On the stack for any machine's count of devices.
@@ -3406,22 +3406,6 @@ func (g *GPU) PerSequenceKV() bool {
 		}
 	}
 	return len(ds) > 0
-}
-
-// MigrateKVSeq is migrateKVSeq for the zero session: a caller that never attached.
-func (g *GPU) MigrateKVSeq(li, base int, k, v []float32, pos int, toDevice bool) bool {
-	return g.migrateKVSeq(0, li, base, k, v, pos, toDevice)
-}
-
-// migrateKVSeq routes to the device holding block li; see devTier.MigrateKVSeq.
-func (g *GPU) migrateKVSeq(sid uint64, li, base int, k, v []float32, pos int, toDevice bool) bool {
-	g.mu.Lock()
-	d := g.at(sid, li)
-	g.mu.Unlock()
-	if d == nil || !d.migrateKVSeq(sid, li, base, k, v, pos, toDevice) {
-		return false
-	}
-	return !toDevice || g.refreshTo(sid, li, base, pos)
 }
 
 // owners appends to buf every distinct device session sid runs a block on.
@@ -3508,23 +3492,6 @@ func (g *GPU) holders(buf []*devTier) []*devTier {
 // ownersStack is the stack array owners fills: more devices than this
 // allocate, fewer do not.
 const ownersStack = 16
-
-// ReserveKVSeqs is reserveKVSeqs for the zero session: a caller that never attached.
-func (g *GPU) ReserveKVSeqs(bases, ends []int) bool {
-	return g.reserveKVSeqs(0, bases, ends)
-}
-
-// reserveKVSeqs asks every device holding a block; see devTier.ReserveKVSeqs.
-func (g *GPU) reserveKVSeqs(sid uint64, bases, ends []int) bool {
-	g.resetCause(sid, true)
-	var buf [ownersStack]*devTier
-	for _, d := range g.owners(sid, buf[:0]) {
-		if !d.reserveKVSeqs(sid, bases, ends) {
-			return false
-		}
-	}
-	return true
-}
 
 // ReserveKV is reserveKV for the zero session: a caller that never attached.
 func (g *GPU) ReserveKV(pos int) bool {
