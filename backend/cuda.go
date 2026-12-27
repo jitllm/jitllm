@@ -1313,16 +1313,54 @@ func (c *cudaDev) MemoryBusBits() int     { return c.d.MemoryBusBits() }
 
 func (c *cudaDev) Compile(k *ir.Kernel) (Kernel, error) {
 	c.ctr.compiled(k.Name)
-	src, err := cudaSource(k, c.d.Target, c.lower, c.maxRegs)
+	ck, a, attrsOK, err := c.load(k)
 	if err != nil {
 		return nil, err
 	}
-	var m *cuda.Module
+	if attrsOK && a.Local > 0 && k.Resident > 0 && !k.GridSync() {
+		// The launch bound holds a thread's registers to what the workgroups
+		// one wave puts on a multiprocessor leave it (ir.Kernel.Resident);
+		// where that spills, the wave is a choice and the spill is not, so
+		// the kernel is compiled again with the registers the device
+		// compiler asks for, and the one spilling less runs.
+		free := *k
+		free.Resident = 0
+		if fk, fa, fok, ferr := c.load(&free); ferr == nil {
+			if fok && fa.Local < a.Local {
+				ck, fk, a = fk, ck, fa
+			}
+			c.do(fk.m.Unload)
+		}
+	}
+	if attrsOK && a.MaxThreads > 0 && a.MaxThreads < k.Group[0] {
+		// The driver refuses the launch (too many resources requested); a
+		// refusal here lets the caller keep another kernel instead.
+		c.do(ck.m.Unload)
+		return nil, &GroupTooWide{Kernel: k.Name, Want: k.Group[0], Allowed: a.MaxThreads, Why: fmt.Sprintf("%d registers a thread", a.Regs)}
+	}
+	c.ctr.ownedKernels.Add(1)
+	if attrsOK {
+		ck.res = KernelResources{Name: k.Name, API: "cuda", Group: k.Group[0], Regs: a.Regs,
+			SpillBytes: a.Local, SharedBytes: a.Shared, MaxGroup: a.MaxThreads,
+			Resident: a.Blocks, ResidentThreads: a.Blocks * k.Group[0], MaxThreads: c.d.MaxThreadsPerSM()}
+		ck.resOK = true
+		c.res.note(ck.res)
+	}
+	return ck, nil
+}
+
+// load compiles and loads k, and is what the driver says of its function.
+func (c *cudaDev) load(k *ir.Kernel) (*cudaKern, cuda.Attrs, bool, error) {
+	src, err := cudaSource(k, c.d.Target, c.lower, c.maxRegs)
+	if err != nil {
+		return nil, cuda.Attrs{}, false, err
+	}
 	var a cuda.Attrs
 	var attrsOK bool
 	err = errCUDAClosed
-	ck := &cudaKern{dev: c, name: k.Name, group: k.Group, src: k}
+	ck := &cudaKern{dev: c, name: k.Name, group: k.Group, src: k, grid: k.GridSync()}
 	c.do(func() {
+		var m *cuda.Module
 		if m, err = c.d.Load(src, k.Name); err != nil {
 			return
 		}
@@ -1334,6 +1372,7 @@ func (c *cudaDev) Compile(k *ir.Kernel) (Kernel, error) {
 				return
 			}
 		}
+		ck.m = m
 		a, attrsOK = m.Attrs(k.Group[0])
 		if !k.GridSync() {
 			return
@@ -1344,24 +1383,9 @@ func (c *cudaDev) Compile(k *ir.Kernel) (Kernel, error) {
 		ck.resident, ck.residentErr = m.Resident(k.Group[0])
 	})
 	if err != nil {
-		return nil, err
+		return nil, a, false, err
 	}
-	if attrsOK && a.MaxThreads > 0 && a.MaxThreads < k.Group[0] {
-		// The driver refuses the launch (too many resources requested); a
-		// refusal here lets the caller keep another kernel instead.
-		c.do(m.Unload)
-		return nil, &GroupTooWide{Kernel: k.Name, Want: k.Group[0], Allowed: a.MaxThreads, Why: fmt.Sprintf("%d registers a thread", a.Regs)}
-	}
-	ck.m = m
-	c.ctr.ownedKernels.Add(1)
-	if attrsOK {
-		ck.res = KernelResources{Name: k.Name, API: "cuda", Group: k.Group[0], Regs: a.Regs,
-			SpillBytes: a.Local, SharedBytes: a.Shared, MaxGroup: a.MaxThreads,
-			Resident: a.Blocks, ResidentThreads: a.Blocks * k.Group[0], MaxThreads: c.d.MaxThreadsPerSM()}
-		ck.resOK = true
-		c.res.note(ck.res)
-	}
-	return ck, nil
+	return ck, a, attrsOK, nil
 }
 
 // GridLimit is the most workgroups a launch of k may carry when k has a grid

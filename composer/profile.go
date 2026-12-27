@@ -103,6 +103,9 @@ func gpuProfile() Profile {
 		Fuse{Pairs: []Pair{{From: PrimReduce, To: PrimMap, Unrolled: true}}},
 		Siblings{},
 		Prologue{Words: 12 << 10, Lead: 8, Trips: 8},
+		// After Prologue: a grid type's entries, read at each lane's own index,
+		// are a copy in workgroup memory beside what Prologue put there.
+		Tables{Words: 4 << 10},
 		CallRows{},
 		Affine{Weights: []PrimKind{PrimMatrix, PrimReduce}, Offsets: true},
 		Prefetch{Staged: []PrimKind{PrimMatrix}},
