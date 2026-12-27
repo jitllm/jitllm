@@ -428,6 +428,13 @@ func (e *a64Lowerer) node(i int) {
 		e.vaccess(a64.A64LdrQ, t, a64Mem{a64.SP, a64Table})
 		a.TBL(lo(r), t, lo(s))
 		a.TBL(hi(r), t, hi(s))
+	case OpSignBytes:
+		// B's bytes are 1 or -1: a product of bytes.
+		if x.gpr(i) {
+			e.fail("node %d: bytes signed outside vector lanes", i)
+			return
+		}
+		each(e.reg(i), e.reg(nd.A), e.reg(nd.B), a.MUL16b)
 	case OpGather:
 		// A lane at a time: its index moved out, its word loaded into its
 		// lane. Each lane's index is read before its word is written, so

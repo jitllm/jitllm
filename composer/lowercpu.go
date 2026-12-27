@@ -984,6 +984,12 @@ func (e *x86Lowerer) node(i int) {
 		t := x86.Reg(nd.Tmp - 1)
 		a.VMOVDQULoad(t, tableSlot(0))
 		a.VPSHUFB(e.reg(i), t, e.reg(nd.A))
+	case OpSignBytes:
+		if e.gpr(i) {
+			e.fail("node %d: bytes signed outside vector lanes", i)
+			return
+		}
+		a.VPSIGNB(e.reg(i), e.reg(nd.A), e.reg(nd.B))
 	case OpGather:
 		mask, dst, idx := x86.Reg(nd.Tmp-1), e.reg(i), e.reg(nd.A)
 		if e.gpr(i) || nd.Tmp == 0 || dst == idx || ElemBytes(k.Bufs[nd.Buf]) != 4 {
@@ -1071,6 +1077,15 @@ func (k *Kernel) wordBits(i, depth int) uint32 {
 		return v, ok && v < 32
 	}
 	switch nd.Op {
+	case OpLoad, OpGather:
+		// A word of a table of constants: the bits some word sets.
+		var any uint32
+		for _, w := range k.Bufs[nd.Buf].Words {
+			any |= w
+		}
+		if k.Bufs[nd.Buf].Words != nil {
+			return any
+		}
 	case OpBitcast, OpBroadcast:
 		return k.wordBits(nd.A, depth-1)
 	case OpAnd:

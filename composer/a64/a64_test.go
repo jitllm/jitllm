@@ -130,6 +130,8 @@ func a64Encodings() []struct {
 		// The Q4_0 nibble unpack.
 		{"and v3.16b, v2.16b, v29.16b", "431c3d4e", func(a *A64) { a.AND16b(V3, V2, V29) }},
 		{"and v31.16b, v30.16b, v29.16b", "df1f3d4e", func(a *A64) { a.AND16b(V31, V30, V29) }},
+		{"mul v0.16b, v1.16b, v2.16b", "209c224e", func(a *A64) { a.MUL16b(V0, V1, V2) }},
+		{"mul v31.16b, v30.16b, v29.16b", "df9f3d4e", func(a *A64) { a.MUL16b(V31, V30, V29) }},
 		{"sub v3.16b, v3.16b, v30.16b", "63843e6e", func(a *A64) { a.SUB16b(V3, V3, V30) }},
 		{"sub v31.16b, v30.16b, v29.16b", "df873d6e", func(a *A64) { a.SUB16b(V31, V30, V29) }},
 		{"ushr v4.16b, v2.16b, #4", "44040c6f", func(a *A64) { a.USHR16b(V4, V2, 4) }},
