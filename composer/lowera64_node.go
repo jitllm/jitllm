@@ -887,7 +887,16 @@ func (e *a64Lowerer) store(i int) {
 			e.fail("store %d: a half from a general register", i)
 			return
 		}
-		e.access(a64.A64StrW, uint8(e.xr(s.Val)), m)
+		// A constant holds no register: zero from the zero register, the
+		// rest made in the lowering's own once the address is made.
+		rt := a64.XZR
+		if nd := e.k.Nodes[s.Val]; nd.Op != OpConst {
+			rt = e.xr(s.Val)
+		} else if nd.Imm != 0 {
+			rt = a64T
+			e.a.MOVconst(rt, uint64(uint32(nd.Imm)))
+		}
+		e.access(a64.A64StrW, uint8(rt), m)
 		return
 	}
 	r := e.reg(s.Val)

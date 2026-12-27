@@ -171,6 +171,18 @@ func (a *Buf) MOVLimm(dst Reg, imm uint32) {
 	a.u32(imm)
 }
 
+// MOVLMemImm is the 32-bit word at m = imm.
+func (a *Buf) MOVLMemImm(m Mem, imm uint32) {
+	idx := noIndex
+	if m.hasIndex() {
+		idx = m.Index
+	}
+	a.rex(false, Y0, idx, m.Base)
+	a.u8(0xC7)
+	a.modrmMem(Y0, m)
+	a.u32(imm)
+}
+
 // MOVMemImm is the 64-bit word at m = imm, sign-extended from 32 bits.
 func (a *Buf) MOVMemImm(m Mem, imm int32) {
 	idx := noIndex
