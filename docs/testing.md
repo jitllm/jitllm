@@ -63,11 +63,13 @@ names to excuse it.
   Go so that one runner serves all four hosts). On Windows it first builds
   the five modules natively, links `jitllm.exe` and `jitllmd.exe`, and runs
   `jitllm hardware`.
-- **race**, on linux/amd64: `go run ./scripts/modelfree -race`, the
+- **race**, on linux/amd64: `go run ./scripts/modelfree -race -part i/3`, the
   model-free run of only the packages where goroutines meet
   (`scripts/modelfree`'s `racePkgs` names them) under the race detector,
   which needs cgo, so this job alone builds with `CGO_ENABLED=1`. A race
-  fails the test it happened in.
+  fails the test it happened in. It is three parallel jobs, so it takes no
+  longer than the test job: each runs a third of the engine's and the
+  server's tests (`raceSplit`), and the first the rest.
 - **ui**, on linux/amd64, darwin/arm64 and windows/amd64: builds the `ui`
   module and the `jitllm-ui` binary, `scripts/vet ui`, and the mock-engine
   tests, `./mock ./stage ./cmd/shots` -- `stage` plays every scenario of

@@ -276,9 +276,15 @@ jobs:
   # The packages where goroutines meet, under the race detector
   # (scripts/modelfree's racePkgs): a race fails the test it happened in.
   # The detector needs cgo, so this job alone builds with it; nothing it
-  # builds ships.
+  # builds ships. Its parts run in parallel so it takes no longer than the
+  # test job: each runs a shard of the engine and of the server, and the
+  # first the rest.
   race:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1/3, 2/3, 3/3]
     runs-on: ubuntu-24.04
     env:
       CGO_ENABLED: "1"
@@ -289,7 +295,7 @@ jobs:
           go-version: ${{ env.GO_VERSION }}
           cache-dependency-path: ${{ env.GO_SUMS }}
       - name: model-free tests under -race
-        run: go run ./scripts/modelfree -race
+        run: go run ./scripts/modelfree -race -part ${{ matrix.part }}
 
   # The desktop app: its own module, built on the three desktop hosts with the
   # jitllm-ui binary, vetted, and its mock-engine tests run -- package stage

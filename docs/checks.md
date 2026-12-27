@@ -14,7 +14,7 @@ names; the rules themselves stay in AGENTS.md.
 A path under several prefixes gets every entry's checks. The `race` check is
 CI's race job, `go run ./scripts/modelfree -race` with `CGO_ENABLED=1`: the
 packages where goroutines meet under the race detector, which no other check
-runs. Each go test runs as
+runs. CI runs it as three parallel parts (`-part i/3`). Each go test runs as
 `./scripts/cap MEM -- taskset -c 0,2,4,6,8,10 go test ... -count=1` (RULE 3,
 RULE 5); a check that needs models reads `JITLLM_MODELS` (`docs/testing.md`).
 
