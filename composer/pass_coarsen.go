@@ -11,7 +11,8 @@ import (
 // Coarsen runs a chain of maps and reductions, each after the first reading
 // what an earlier one wrote, as one thread a unit of the chain's finest
 // elements: Unit, or more where a reduction's group would span more than a
-// warp's lanes -- the unit that keeps every combine within one warp. A member is computed where its value is read, from its own
+// warp's lanes -- the unit that keeps every combine within one warp, and more
+// where the units would not fit the workgroup of the row they join. A member is computed where its value is read, from its own
 // kernel's nodes at the reading coordinates: a finer one at each element of
 // the thread's unit, a coarser reduction as each thread's partial over its
 // own terms exchanged through a workgroup slot and combined over its group's
@@ -36,6 +37,7 @@ func (c Coarsen) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 		var host *Kernel
 		if i > 0 && out[i-1].Work && out[i-1].Kind != PrimMatrix && out[i-1].Part == out[i].Part && storesWholeRows(out[i-1], out[i:i+n]) {
 			host = out[i-1]
+			unit = fitted(out[i:i+n], host, unit)
 		}
 		m, ok := Coarsen{Unit: unit}.form(out[i:i+n], host, d, true, readOutside(out, i, n))
 		if !ok {
@@ -59,6 +61,22 @@ func (c Coarsen) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 		out = append(append(out[:i:i], m), out[i+n:]...)
 	}
 	return out, nil
+}
+
+// fitted is unit, or its least doubling at which the chain's units, one a
+// thread of the host row's phase, fit the host's workgroup: unit where none
+// does.
+func fitted(members []*Kernel, host *Kernel, unit int) int {
+	E := 0
+	for _, k := range members {
+		E = max(E, terms(k))
+	}
+	for u := unit; u <= E && E%u == 0; u *= 2 {
+		if E/u/host.Elements() <= host.Group {
+			return u
+		}
+	}
+	return unit
 }
 
 // storesWholeRows reports whether each value host stores that a member
