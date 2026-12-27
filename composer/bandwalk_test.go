@@ -34,3 +34,16 @@ func TestBandWalkKeepsEveryBand(t *testing.T) {
 		t.Fatalf("bands %+v, want %+v", got, want)
 	}
 }
+
+// A form the bands take twice forms once, sized for the rows of its last
+// band and past those of the band below its first.
+func TestBandFormsOnce(t *testing.T) {
+	bs := []band{{vec: 8, out: 1, upto: 8}, {vec: 16, out: 1, upto: 16}, {tile: MatrixTile{Rows: 64}, upto: 32},
+		{vec: 16, out: 1, upto: 48}, {tile: MatrixTile{Rows: 64}, upto: 64}}
+	got := formsOf(bs)
+	want := []bandForm{{band{vec: 8, out: 1, upto: 8}, 0, 0}, {band{vec: 16, out: 1, upto: 48}, 8, 1},
+		{band{tile: MatrixTile{Rows: 64}, upto: 64}, 16, 2}}
+	if !slices.Equal(got, want) {
+		t.Fatalf("forms %+v, want %+v", got, want)
+	}
+}

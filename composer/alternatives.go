@@ -3,6 +3,7 @@ package composer
 import (
 	"fmt"
 	"reflect"
+	"slices"
 
 	"github.com/jitllm/jitllm/format/jlm"
 )
@@ -229,6 +230,34 @@ func (r *Registry) bands(ks []*Kernel, req Request) ([]band, error) {
 		return c
 	}
 	return walkBands(opts, R, own, price), nil
+}
+
+// bandForm is one form the bands take: the rows from the band below its
+// first band up to its last band's, and that first band's place.
+type bandForm struct {
+	band
+	past, at int
+}
+
+// formsOf is the forms of bs, each once. A form taken again is sized for the
+// most rows any of its bands runs (Device.SplitRows).
+func formsOf(bs []band) []bandForm {
+	var out []bandForm
+	past := 0
+	for i, b := range bs {
+		if j := formIndex(out, b); j >= 0 {
+			out[j].upto = b.upto
+		} else {
+			out = append(out, bandForm{band: b, past: past, at: i})
+		}
+		past = b.upto
+	}
+	return out
+}
+
+// formIndex is b's form among fs, -1 where it is none of them.
+func formIndex(fs []bandForm, b band) int {
+	return slices.IndexFunc(fs, func(f bandForm) bool { return f.vec == b.vec && f.out == b.out && f.tile == b.tile })
 }
 
 // walkBands is bands' walk of the live rows 1 to R: each row's least costly

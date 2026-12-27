@@ -116,36 +116,33 @@ func (r *Registry) form(req Request) ([]Code, error) {
 		if err != nil {
 			return nil, err
 		}
-		// Each band forms on its own, side by side; their codes join in
-		// band order.
+		// Each form of the bands forms once, side by side, however many runs
+		// of rows take it; their codes join in band order.
+		forms := formsOf(bs)
 		bands := make([][]PartCode, len(bs))
 		errs := make([]error, len(bs))
-		formed := make([]bool, len(bs))
 		var wg sync.WaitGroup
-		for i, b := range bs {
-			if b.vec == 0 && req.Device.Tile.Rows > 0 {
+		for _, f := range forms {
+			if f.vec == 0 && req.Device.Tile.Rows > 0 {
 				continue // the caller's tile is the matrix unit's at every call
 			}
 			br := req
-			if b.vec > 0 {
-				br.Device.SplitRows = b.upto
-				if i > 0 {
-					br.Device.SplitPast = bs[i-1].upto
-				}
-				br.Device.Matrix, br.Device.Tile, br.Device.RowTile, br.Device.OutTile = [3]int{}, MatrixTile{}, b.vec, b.out
+			if f.vec > 0 {
+				br.Device.SplitRows, br.Device.SplitPast = f.upto, f.past
+				br.Device.Matrix, br.Device.Tile, br.Device.RowTile, br.Device.OutTile = [3]int{}, MatrixTile{}, f.vec, f.out
 			} else {
-				br.Device.Tile = b.tile
+				br.Device.Tile = f.tile
 			}
-			formed[i] = true
-			wg.Go(func() { _, bands[i], errs[i] = r.formRagged(br) })
+			wg.Go(func() { _, bands[f.at], errs[f.at] = r.formRagged(br) })
 		}
 		wg.Wait()
 		for i := len(bs) - 1; i >= 0; i-- {
-			if errs[i] != nil {
-				return nil, errs[i]
+			at := forms[formIndex(forms, bs[i])].at
+			if errs[at] != nil {
+				return nil, errs[at]
 			}
-			if formed[i] {
-				codes = alternatives(bands[i], codes, bs[i].upto)
+			if bands[at] != nil {
+				codes = alternatives(bands[at], codes, bs[i].upto)
 			}
 		}
 	}
