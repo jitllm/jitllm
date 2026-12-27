@@ -411,8 +411,11 @@ func (s *gpuSession) ChunkRows() int { return s.g.ChunkRows() }
 // on (nn.BlockHolder).
 func (s *gpuSession) HoldsBlock(li int) bool { return s.g.holdsBlock(s.sid, li) }
 
+// MigrateRec is the tier's for this session's state. A state going home
+// claims no seat: a block the session holds none in has no state on the
+// card to read.
 func (s *gpuSession) MigrateRec(li int, conv, state []float32, toDevice bool) bool {
-	if !s.claim() {
+	if toDevice && !s.claim() {
 		return false
 	}
 	defer s.leave(s.enter())

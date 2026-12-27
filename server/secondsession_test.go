@@ -4,8 +4,11 @@ import (
 	"context"
 	"slices"
 	"testing"
+	"time"
 
+	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/engine"
+	"github.com/jitllm/jitllm/internal/testdevices"
 )
 
 // TestASecondSessionOnACardTheLoadFilled is the report's load: Qwen3.5-4B
@@ -14,16 +17,39 @@ import (
 // the load fills the card itself and puts the rest on the CPU. A first
 // session answers and stays open, its state on the card; a second session's
 // prompt and generate run after it, and again while the first is
-// mid-generate. Each answers as it does alone, up to a near tie.
+// mid-generate, and as two model_id requests at once and a third after
+// them. held is the report's card itself: another device handle holds all but
+// that much of the card and the load is "auto" with no budget, so the card's
+// pool is what is free; heldbudget gives the card that budget too, as a
+// card whose keep-free floor is spent. Each answers as it does alone, up to a near tie.
 func TestASecondSessionOnACardTheLoadFilled(t *testing.T) {
 	path := modelPath(t, "qwen35/Qwen3.5-4B-Q4_K_M.jlm")
 	prompts := []string{"The capital of France is Paris. The capital of Italy is", "Once upon a time, in a small village by the sea,"}
 	const n = 16
+	report := func(t *testing.T, e *Engine, what string) {
+		t.Helper()
+		lm, err := e.Model("m")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var placed, relocated int
+		lm.inst.With(func(in *engine.Instance) { placed, relocated = in.GPULayers(), in.Relocations() })
+		st := lm.gpuTier().Stats()
+		t.Logf("%s: %d blocks on the card, %d relocated, %d seat(s) declined, %d bytes of the budget used", what, placed, relocated, st.SessionDeclines, st.BudgetUsed)
+	}
 	load := func(t *testing.T) *Engine {
 		t.Helper()
 		e := New(admitConfig(Config{Version: "test"}))
 		t.Cleanup(e.Close)
-		lm, err := e.LoadModel(LoadOptions{Path: path, ModelID: "m", DeviceIDs: []string{"auto=2144993280"}})
+		ids := []string{"auto=2144993280"}
+		switch t.Name() {
+		case "TestASecondSessionOnACardTheLoadFilled/held":
+			holdTheCard(t, 2144993280)
+			ids = []string{"auto"}
+		case "TestASecondSessionOnACardTheLoadFilled/heldbudget":
+			holdTheCard(t, 2144993280)
+		}
+		lm, err := e.LoadModel(LoadOptions{Path: path, ModelID: "m", DeviceIDs: ids})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -40,19 +66,32 @@ func TestASecondSessionOnACardTheLoadFilled(t *testing.T) {
 		}
 		return e
 	}
+	// gen runs prompt on session sid, or with sid empty on a session the
+	// request opens (ModelID), as a model_id request does.
 	gen := func(e *Engine, sid, prompt string, first func() error) ([]int32, error) {
 		var got []int32
-		err := e.Generate(context.Background(), GenerateOptions{
-			SessionID: sid, Prompt: Prompt{Kind: PromptText, Text: prompt}, MaxTokens: n, IgnoreEOS: true,
-		}, func(ev Event) error {
+		start := time.Now()
+		var ttft time.Duration
+		o := GenerateOptions{SessionID: sid, Prompt: Prompt{Kind: PromptText, Text: prompt}, MaxTokens: n, IgnoreEOS: true}
+		if sid == "" {
+			o.ModelID = "m"
+		}
+		err := e.Generate(context.Background(), o, func(ev Event) error {
 			if ev.Kind == EventToken && ev.Token.ID >= 0 {
 				got = append(got, ev.Token.ID)
+				if len(got) == 1 {
+					ttft = time.Since(start)
+				}
 				if len(got) == 1 && first != nil {
 					return first()
 				}
 			}
 			return nil
 		})
+		if err == nil && len(got) > 1 {
+			rest := time.Since(start) - ttft
+			t.Logf("session %q: TTFT %v, %.1f tok/s over the %d tokens after the first", sid, ttft.Round(time.Millisecond), float64(len(got)-1)/rest.Seconds(), len(got)-1)
+		}
 		return got, err
 	}
 	open := func(t *testing.T, e *Engine, sid string) {
@@ -93,6 +132,45 @@ func TestASecondSessionOnACardTheLoadFilled(t *testing.T) {
 			t.Fatalf("the second session, the first open beside it: %v", err)
 		}
 		same(t, 1, b)
+		report(t, e, "after the second session")
+		if _, err := gen(e, "a", prompts[0], nil); err != nil {
+			t.Fatalf("the first session after the second: %v", err)
+		}
+	})
+	t.Run("held", func(t *testing.T) {
+		e := load(t)
+		open(t, e, "a")
+		open(t, e, "b")
+		a, err := gen(e, "a", prompts[0], nil)
+		if err != nil {
+			t.Fatalf("the first session: %v", err)
+		}
+		same(t, 0, a)
+		b, err := gen(e, "b", prompts[1], nil)
+		if err != nil {
+			t.Fatalf("the second session, the first open beside it: %v", err)
+		}
+		same(t, 1, b)
+		report(t, e, "after the second session")
+		if _, err := gen(e, "a", prompts[0], nil); err != nil {
+			t.Fatalf("the first session after the second: %v", err)
+		}
+	})
+	t.Run("heldbudget", func(t *testing.T) {
+		e := load(t)
+		open(t, e, "a")
+		open(t, e, "b")
+		a, err := gen(e, "a", prompts[0], nil)
+		if err != nil {
+			t.Fatalf("the first session: %v", err)
+		}
+		same(t, 0, a)
+		b, err := gen(e, "b", prompts[1], nil)
+		if err != nil {
+			t.Fatalf("the second session, the first open beside it: %v", err)
+		}
+		same(t, 1, b)
+		report(t, e, "after the second session")
 		if _, err := gen(e, "a", prompts[0], nil); err != nil {
 			t.Fatalf("the first session after the second: %v", err)
 		}
@@ -125,5 +203,76 @@ func TestASecondSessionOnACardTheLoadFilled(t *testing.T) {
 		}
 		same(t, 0, a)
 		same(t, 1, b)
+		report(t, e, "after both")
 	})
+	t.Run("requests", func(t *testing.T) {
+		e := load(t)
+		var b []int32
+		var berr error
+		done := make(chan struct{})
+		started := false
+		a, err := gen(e, "", prompts[0], func() error {
+			started = true
+			go func() {
+				defer close(done)
+				b, berr = gen(e, "", prompts[1], nil)
+			}()
+			return nil
+		})
+		if !started {
+			t.Fatalf("the first request gave no token: %v", err)
+		}
+		<-done
+		if err != nil || berr != nil {
+			t.Fatalf("two model_id requests at once: %v; %v", err, berr)
+		}
+		same(t, 0, a)
+		same(t, 1, b)
+		if b, err = gen(e, "", prompts[1], nil); err != nil {
+			t.Fatalf("a request after both: %v", err)
+		}
+		same(t, 1, b)
+		report(t, e, "after three requests")
+	})
+}
+
+// holdTheCard allocates the first CUDA card's memory down to free bytes
+// through a device handle of its own, as another program holding it would,
+// and lets it go when t ends.
+func holdTheCard(t *testing.T, free uint64) {
+	t.Helper()
+	d, err := backend.OpenCUDAWith(0, backend.Opts{Admit: testdevices.Admit()})
+	if err != nil {
+		t.Fatalf("no CUDA card to hold: %v", err)
+	}
+	fr, ok := d.(backend.FreeReader)
+	if !ok {
+		d.Close()
+		t.Fatal("the CUDA device reads no free memory")
+	}
+	var bufs []backend.Buf
+	var held uint64
+	t.Cleanup(func() {
+		for _, b := range bufs {
+			b.Free()
+		}
+		d.Close()
+	})
+	const chunk = 256 << 20
+	for {
+		now, _, err := fr.FreeMem()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if now <= free {
+			t.Logf("the card has %d bytes free, %d held", now, held)
+			return
+		}
+		n := min(uint64(chunk), now-free)
+		b, err := d.Alloc(int(n))
+		if err != nil {
+			t.Fatalf("holding the card down to %d bytes free: %v", free, err)
+		}
+		bufs, held = append(bufs, b), held+n
+	}
 }

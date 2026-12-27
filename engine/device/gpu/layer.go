@@ -1249,11 +1249,13 @@ func (g *devTier) addSessionRec(sid uint64, l *layer, p *nn.LayerPlan) bool {
 		cost += uint64(slots) * g.recSlotBytes(l, shared)
 	}
 	// A card its pages fill makes room for the state as for a history
-	// growing (stateHold): a page goes home before a session is refused.
+	// growing (stateHold): a page goes home before a session is refused. A
+	// seat reserved for the session (reserved) is credited whole: the slot
+	// it grows is every linear block's at once, as the reservation is.
 	if cost > 0 {
-		before, why := g.seatHold(cost, len(l.rec), need)
+		before, why := g.seatHold(cost, len(l.rec), cost)
 		if why != nil {
-			g.fail(fmt.Sprintf("a session's recurrent state does not fit: %v", why))
+			g.fail(fmt.Sprintf("a session's recurrent state of %d bytes does not fit: %v", cost, why))
 			g.SessionDeclines++
 			return false
 		}

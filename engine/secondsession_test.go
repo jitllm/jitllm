@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -35,8 +36,14 @@ func TestASecondSessionRunsOnAFullCard(t *testing.T) {
 			}
 			defer m.Close()
 			for _, dev := range testdevices.Specs("cuda:0", "vulkan:0") {
-				t.Run(dev+"/nocpu", func(t *testing.T) { secondSessionWithNoCPU(t, m, dev, 0) })
-				t.Run(dev+"/nocpu/seats", func(t *testing.T) { secondSessionWithNoCPU(t, m, dev, 2) })
+				var squeezed uint64
+				t.Run(dev+"/nocpu", func(t *testing.T) { squeezed = secondSessionWithNoCPU(t, m, dev, 0) })
+				t.Run(dev+"/nocpu/seats", func(t *testing.T) {
+					if squeezed == 0 {
+						t.Fatal("the no-CPU arm squeezed no budget to open at")
+					}
+					secondSessionWithNoCPU(t, m, dev, squeezed)
+				})
 				for _, seam := range []int{m.Cfg.NLayer, m.Cfg.NLayer / 2} {
 					name := dev
 					if seam < m.Cfg.NLayer {
@@ -186,10 +193,16 @@ func secondSessionOnAFullCard(t *testing.T, m *model.Model, dev string, seam int
 // secondSessionWithNoCPU is the gate on an instance listing card dev alone
 // (WithDevices without the CPU): no block can move off the full card, so
 // the second session's turn fails, naming the setting that reserves its
-// seat; with that setting (gpu.Config.Sessions, seats) it runs.
-func secondSessionWithNoCPU(t *testing.T, m *model.Model, dev string, seats int) {
+// seat. It returns the budget the card was squeezed to. With budget set,
+// the card is opened at that budget with a seat reserved for a second
+// session (gpu.Config.Sessions) and no squeeze: the second session runs.
+func secondSessionWithNoCPU(t *testing.T, m *model.Model, dev string, budget uint64) uint64 {
 	const maxSeq = 96
-	g, err := openGPU(t, gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff),
+	spec, seats := dev, 0
+	if budget > 0 {
+		spec, seats = fmt.Sprintf("%s=%d", dev, budget), 2
+	}
+	g, err := openGPU(t, gpu.WithDevices(spec), gpu.WithDeviceTune(gpu.TuneOff),
 		gpu.WithConfig(func(c *gpu.Config) { c.Sessions = seats }))
 	if err != nil || g == nil {
 		noDevice(t, dev, err)
@@ -203,6 +216,8 @@ func secondSessionWithNoCPU(t *testing.T, m *model.Model, dev string, seats int)
 	if in.GPULayers() != m.Cfg.NLayer {
 		t.Fatalf("%s took %d of %d blocks: %s", dev, in.GPULayers(), m.Cfg.NLayer, g.Err())
 	}
+	placed := g.Stats()
+	t.Logf("placed: %d bytes used, %d of recurrent pools, slack %d, optional %d", placed.BudgetUsed, placed.RecBytes, placed.Slack, placed.OptionalBytes)
 	pool := NewPool()
 	if err := pool.Serve(in, 0); err != nil {
 		t.Fatal(err)
@@ -238,25 +253,24 @@ func secondSessionWithNoCPU(t *testing.T, m *model.Model, dev string, seats int)
 	}); err != nil {
 		t.Fatalf("the first session: %v (%s)", err, g.Err())
 	}
+	if seats > 1 {
+		st := g.Stats()
+		t.Logf("opened at %d bytes with %d seats: %d used, %d of recurrent pools, %d page-out(s)", budget, seats, st.BudgetUsed, st.RecBytes, st.PageOuts)
+		if err := turn(2); err != nil {
+			t.Fatalf("a second session with a seat reserved for it at the load: %v", err)
+		}
+		return budget
+	}
 	st := g.Stats()
 	if _, err := g.SetBudget(st.BudgetUsed - st.OptionalBytes + st.Slack - 1); err != nil {
 		t.Fatal(err)
 	}
 	shrunk := g.Stats()
-	// A seat reserved at the load is room the squeeze leaves: the first
-	// session holds one, as many bytes as the second's.
-	keep := uint64(0)
-	if seats > 1 {
-		keep = shrunk.RecBytes
-	}
-	if _, err := g.SetBudget(shrunk.BudgetUsed - shrunk.OptionalBytes + shrunk.Slack + keep); err != nil {
+	squeezed := shrunk.BudgetUsed - shrunk.OptionalBytes + shrunk.Slack
+	if _, err := g.SetBudget(squeezed); err != nil {
 		t.Fatal(err)
 	}
-	err = turn(2)
-	switch {
-	case seats > 1 && err != nil:
-		t.Fatalf("a second session with a seat reserved for it: %v", err)
-	case seats > 1:
+	switch err := turn(2); {
 	case err == nil:
 		t.Fatal("a second session ran on a full card no block can leave: the gate squeezed nothing")
 	case !strings.Contains(err.Error(), "LoadOptions.Sessions") || !strings.Contains(err.Error(), "gpu.Config.Sessions"):
@@ -264,4 +278,7 @@ func secondSessionWithNoCPU(t *testing.T, m *model.Model, dev string, seats int)
 	default:
 		t.Logf("refused as required: %v", err)
 	}
+	// The seats arm opens at the budget the card held with one session, and
+	// the second session's seat beside it.
+	return squeezed + 2*shrunk.RecBytes
 }
