@@ -40,6 +40,7 @@ type knobs struct {
 	scaleFault    ScaleFault  // drop one of Granite's scales on purpose
 	pageFault     PageFault   // read a routed expert's wrong page on purpose
 	missRates     [2]float64  // a miss's upload and host rates, bytes a second, in place of the measured
+	selTrace      selTracer   // each split step's selection as the card reads it back
 	missAlternate bool        // a full space's missing steps run on the host and upload by turns
 	missAdmit     bool        // a miss runs on the host unless its expert is worth a page
 	missFrom      int         // a decode step missing this many pages or more runs them on the host
@@ -270,6 +271,18 @@ const (
 
 // WithPageFault breaks the composed path's expert pages on purpose.
 func WithPageFault(f PageFault) Option { return func(o *openOpts) { o.kb.pageFault = f } }
+
+// selTracer is called with a streamed mixture block's step's selection, its
+// rows' K picks end to end, the slice the card's own.
+type selTracer func(li, rows int, sel []uint32)
+
+// WithSelectionTrace has the card call fn with every streamed mixture
+// block's step's selection as it reads it back, for a gate comparing it with
+// another device's; the slice is valid only during the call. nil (the
+// default) traces nothing.
+func WithSelectionTrace(fn func(li, rows int, sel []uint32)) Option {
+	return func(o *openOpts) { o.kb.selTrace = fn }
+}
 
 // WithMissRates sets the rates a step's missed expert pages are priced at,
 // in place of what the tier measures (devTier.missUploads): upload the bytes
