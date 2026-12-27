@@ -1321,7 +1321,7 @@ func (c *cudaDev) Compile(k *ir.Kernel) (Kernel, error) {
 	var a cuda.Attrs
 	var attrsOK bool
 	err = errCUDAClosed
-	ck := &cudaKern{dev: c, name: k.Name, group: k.Group, src: k}
+	ck := &cudaKern{dev: c, name: k.Name, group: k.Group, src: k, grid: k.GridSync()}
 	c.do(func() {
 		if m, err = c.d.Load(src, k.Name); err != nil {
 			return
