@@ -345,7 +345,7 @@ type row struct {
 	// read as it ends: a row that restored nothing resets its instance.
 	parted  int
 	stopped engine.RestoreStop
-	seal     bool
+	seal    bool
 	// history is how many of ids open the prompt as the history's unfed
 	// token (Session.unfed), not the request's; unfed says the row ended
 	// keeping its last token unrun.
