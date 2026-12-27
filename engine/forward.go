@@ -802,6 +802,16 @@ func (s *Instance) deviceSeq() int {
 	return s.maxSeq
 }
 
+// speculates is whether the instance is placed to speculate
+// (WithSpeculation): by default where the model drafts with a prediction
+// block.
+func (s *Instance) speculates() bool {
+	if s.opt.speculatesSet {
+		return s.opt.speculates
+	}
+	return s.c.NPredict > 0
+}
+
 // newInstanceOver is an instance over blocks [lo, hi) of a segment whose
 // geometry is c's (the text's, or the tower's: towerConfig), sharing g,
 // paging what it runs on the CPU into fr and running with knobs opt.
@@ -1268,6 +1278,9 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) (err error) {
 		NFFNShExp: c.NFFNShExp,
 		// The block's own geometry is planFor's.
 		MixedGeom: c.MixedGeom(),
+		// A card forms a linear block's keep form only for an instance
+		// that may speculate.
+		Speculates: s.speculates(),
 	}
 	// A caller that did not list the CPU gives the instance's view none of
 	// the model's pages: a card pages through the process's cache, and

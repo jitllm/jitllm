@@ -458,6 +458,8 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 	// A -devices list without cpu (or auto) keeps every block on its devices,
 	// paging where they do not hold the model.
 	opts = append(opts, engine.WithDevices(perfMapSpec(devSpec)))
+	// A run without -spec has its cards form nothing a speculation needs.
+	opts = append(opts, engine.WithSpeculation(specOpts != nil))
 	opts = append(opts, open...)
 	t0 := time.Now()
 	m, err := model.Open(path, mo...)

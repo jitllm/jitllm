@@ -790,6 +790,11 @@ type LayerPlan struct {
 	// one. It is offered to the device like any other block so the decision
 	// stays on the device's side of the seam.
 	Recurrent RecurrentPlan
+	// Speculates says the instance may speculate: a linear block's device
+	// forms its keep form when it places the block (RecKeepPreparer). A
+	// block placed without it has none, and a speculation over it rewinds
+	// by replay.
+	Speculates bool
 	// NoFFN is a block that is its mixer alone (plain Mamba-2, a Nemotron-H
 	// mixer layer): it ends at the first residual add, and its FFN weights,
 	// norm and kernels are absent.

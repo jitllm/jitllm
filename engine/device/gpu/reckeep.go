@@ -100,14 +100,15 @@ func (g *devTier) linearBlocks() []int {
 
 // prewarmKeepForm forms linear block li's keep form at bb's rows, the
 // reserved prompt width a speculation's verification runs at, as its
-// placement forms its prompt form there: a speculation composes nothing. Its
-// instance and a session's slots are the speculation's (recKeepPrep), so an
-// instance that never speculates holds no buffers for it. A form that does
-// not build is named; the speculation then rewinds by replay. Callers hold
-// g.mu and prewarming.
+// placement forms its prompt form there: a speculation composes nothing.
+// Only a block an instance that may speculate placed has one
+// (layer.speculates). Its instance and a session's slots are the
+// speculation's (recKeepPrep), so an instance that never speculates holds no
+// buffers for it. A form that does not build is named; the speculation then
+// rewinds by replay. Callers hold g.mu and prewarming.
 func (g *devTier) prewarmKeepForm(bb *blockScratch, li int) {
 	l := g.layers[li]
-	if g.NoPromptPrewarm || l == nil || !l.linear {
+	if g.NoPromptPrewarm || l == nil || !l.speculates {
 		return
 	}
 	was := g.keeping
@@ -137,6 +138,11 @@ func (g *devTier) recKeepPrep(sid uint64, rows int) error {
 	lis := g.linearBlocks()
 	if len(lis) == 0 || rows < 1 {
 		return nil
+	}
+	for _, li := range lis {
+		if !g.layers[li].speculates {
+			return fmt.Errorf("tier: block %d was placed by an instance that does not speculate, which forms no keep form (nn.LayerPlan.Speculates)", li)
+		}
 	}
 	v0 := &devTier{devShared: g.devShared, devSess: g.devSess, lane: g.lane0, Stats: g.Stats}
 	bs := v0.bbs[v0.promptW]

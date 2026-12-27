@@ -3977,7 +3977,7 @@ func (g *devTier) prewarmComposedBlock(li int, narrow bool) (roomless string) {
 		if err := g.spreadParts(g.lane, o, l.graph); err != nil {
 			g.fail("a lane's composed block: " + err.Error())
 		}
-		if kg := g.keepGraphs[l.graph]; l.linear && kg != nil {
+		if kg := g.keepGraphs[l.graph]; l.speculates && kg != nil {
 			if err := g.spreadParts(g.lane, o, kg); err != nil {
 				g.fail("a lane's composed keep form: " + err.Error())
 			}
@@ -4158,7 +4158,7 @@ func (g *devTier) promptServed(l *layer, li int, bb *blockScratch) bool {
 			return false
 		}
 	}
-	if l.linear && bb == g.bbs[g.promptW] {
+	if l.speculates && bb == g.bbs[g.promptW] {
 		g.prewarmKeepForm(bb, li)
 	}
 	if bb.inPasses(l) && !g.streamServed(l, li, bb) {
