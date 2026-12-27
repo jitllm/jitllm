@@ -30,9 +30,7 @@ func measuredUnitShared(kb knobs, d backend.Device) int {
 	e := kb.store.Entries()
 	k, keep := tune.CardKey(d, unitSharedTuner, unitSharedRev, "")
 	keep = keep && e != nil
-	var v struct {
-		Bytes int `json:"bytes"`
-	}
+	var v measuredUnitSharedV
 	if keep && kb.tune != TuneForce {
 		if b, ok := e.Load(k); ok && json.Unmarshal(b, &v) == nil && v.Bytes > 0 {
 			return v.Bytes
@@ -62,4 +60,8 @@ func measuredUnitShared(kb knobs, d backend.Device) int {
 		}
 	}
 	return n
+}
+
+type measuredUnitSharedV struct {
+	Bytes int `json:"bytes"`
 }

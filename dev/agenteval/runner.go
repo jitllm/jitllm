@@ -413,7 +413,7 @@ func buildBinaries(root, bin string) error {
 			return err
 		}
 	}
-	for _, b := range []struct{ dir, pkg, out string }{
+	for _, b := range []buildBinariesRow{
 		{root, "./cmd/jitllm", "jitllm"},
 		{filepath.Join(root, "server"), "./cmd/jitllmd", "jitllmd"},
 	} {
@@ -426,3 +426,5 @@ func buildBinaries(root, bin string) error {
 	}
 	return nil
 }
+
+type buildBinariesRow struct{ dir, pkg, out string }

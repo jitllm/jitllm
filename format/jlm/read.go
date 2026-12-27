@@ -549,7 +549,7 @@ func openAt(path string) (*File, error) {
 			}
 			continue
 		}
-		for _, s := range [3]struct{ off, n uint64 }{{e.QSOff, qs}, {e.DOff, d}, {e.SCOff, sc}} {
+		for _, s := range [3]openAtRow{{e.QSOff, qs}, {e.DOff, d}, {e.SCOff, sc}} {
 			if s.n == 0 {
 				continue
 			}
@@ -569,6 +569,8 @@ func openAt(path string) (*File, error) {
 	}
 	return f, nil
 }
+
+type openAtRow struct{ off, n uint64 }
 
 // pageAt is where block li's page starts in the file and how many bytes it
 // occupies. It is the only place that knows about the separate page arrays.
@@ -624,7 +626,7 @@ func (f *File) measureExtents() error {
 		if err != nil {
 			return err
 		}
-		for _, s := range [3]struct{ off, n uint64 }{{e.QSOff, qs}, {e.DOff, d}, {e.SCOff, sc}} {
+		for _, s := range [3]openAtRow{{e.QSOff, qs}, {e.DOff, d}, {e.SCOff, sc}} {
 			if s.n == 0 || s.off < base {
 				continue
 			}
@@ -656,7 +658,7 @@ func (f *File) sheetExtents(e *Entry, ext []uint64, own []int32) error {
 	}
 	base, slot := f.pageSlot(first)
 	var end uint64
-	for _, s := range [3]struct{ off, n uint64 }{{e.QSOff, nq}, {e.DOff, nd}, {e.SCOff, nsc}} {
+	for _, s := range [3]openAtRow{{e.QSOff, nq}, {e.DOff, nd}, {e.SCOff, nsc}} {
 		if s.n > 0 {
 			end = max(end, s.off+s.n-base)
 		}
@@ -2079,7 +2081,7 @@ func (f *Frames) DropDense(e *Entry) {
 // where the read failed.
 func (f *Frames) denseEntry(e *Entry, nq, nd, nsc uint64) (uint64, []byte) {
 	lo, hi := ^uint64(0), uint64(0)
-	for _, s := range [3]struct{ off, n uint64 }{{e.QSOff, nq}, {e.DOff, nd}, {e.SCOff, nsc}} {
+	for _, s := range [3]openAtRow{{e.QSOff, nq}, {e.DOff, nd}, {e.SCOff, nsc}} {
 		if s.n > 0 {
 			lo, hi = min(lo, s.off), max(hi, s.off+s.n)
 		}
@@ -2168,7 +2170,7 @@ func (h *Header) checkSheets(e *Entry) error {
 	}
 	first := (e.QSOff - h.ExpDataOff) / h.ExpPageSize
 	start := h.ExpDataOff + first*h.ExpPageSize
-	for _, s := range [3]struct{ off, n uint64 }{{e.QSOff, nq}, {e.DOff, nd}, {e.SCOff, nsc}} {
+	for _, s := range [3]openAtRow{{e.QSOff, nq}, {e.DOff, nd}, {e.SCOff, nsc}} {
 		if s.n == 0 {
 			continue
 		}

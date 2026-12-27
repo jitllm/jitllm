@@ -624,11 +624,7 @@ func ColumnPic(a graph.Attrs) graph.Attrs {
 func columnBands(bands map[uint8]*graph.Graph, key uint8, f graph.Facts) error {
 	g := bands[key]
 	o := g.Ops[0]
-	for _, c := range []struct {
-		key     uint8
-		pass    uint8
-		columns bool
-	}{{ColsKey(key), graph.PicCols, false}, {ColBandKey(key), graph.PicBand, true}} {
+	for _, c := range []columnBandsRow{{ColsKey(key), graph.PicCols, false}, {ColBandKey(key), graph.PicBand, true}} {
 		a := ColumnPic(o.Attr)
 		a.PicPass, a.PicColumns = c.pass, c.columns
 		b := graph.NewBlock(-1)
@@ -639,6 +635,12 @@ func columnBands(bands map[uint8]*graph.Graph, key uint8, f graph.Facts) error {
 		bands[c.key] = b.G
 	}
 	return nil
+}
+
+type columnBandsRow struct {
+	key     uint8
+	pass    uint8
+	columns bool
 }
 
 // PairKey is the entry a video pair of frames in sample formats px0 and px1
@@ -683,14 +685,16 @@ func PairWords(f0, f1 image.Image, pad *[]uint32, ent0, ent1 *[4 * 256]byte) ([]
 	}
 	words := (*pad)[:n]
 	b := unsafe.Slice((*byte)(unsafe.Pointer(&words[0])), 4*n)
-	for i, f := range [2]struct {
-		l PictureLayout
-		p [3][]byte
-	}{{l, p0}, {l1, p1}} {
+	for i, f := range [2]pairWordsRow{{l, p0}, {l1, p1}} {
 		at := b[i*off:]
 		copy(at, f.p[0])
 		copy(at[f.l.p2:], f.p[1])
 		copy(at[f.l.p3:], f.p[2])
 	}
 	return words, l, l1, off, nil
+}
+
+type pairWordsRow struct {
+	l PictureLayout
+	p [3][]byte
 }
