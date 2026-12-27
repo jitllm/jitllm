@@ -41,21 +41,50 @@ func (p CursorOrder) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 }
 
 // refineKernel is k with f applied to a copy of its sequence and cursors,
-// recorded where that changed either.
+// recorded where that changed either. f reorders them and writes nothing
+// else, so it runs on k with those two copied alone, and the rest of k is
+// copied only where they changed.
 func refineKernel(k *Kernel, f func(*Kernel)) ([]*Kernel, bool, error) {
 	if k.Seq == nil {
 		return nil, false, nil
 	}
+	v := *k
+	v.Seq = slices.Clone(k.Seq)
+	v.Loops = slices.Clone(k.Loops)
+	detach(len(v.Loops), func(i int) *[]Cursor { return &v.Loops[i].Cursors })
+	f(&v)
+	if !reordered(k, &v) {
+		return nil, false, nil
+	}
 	m := k.clone()
-	f(m)
+	m.Seq, m.Loops = v.Seq, v.Loops
+	return []*Kernel{m}, true, nil
+}
+
+// asideKernel is k with f applied to a copy of it, recorded where that
+// changed its sequence or cursors. f adds to the kernel what it copies
+// aside; run dry, it reports whether it would add anything and writes
+// nothing, so k is copied only where it would.
+func asideKernel(k *Kernel, f func(k *Kernel, dry bool) bool) ([]*Kernel, bool, error) {
+	if k.Seq == nil || !f(k, true) {
+		return nil, false, nil
+	}
+	m := k.clone()
+	f(m, false)
+	if !reordered(k, m) {
+		return nil, false, nil
+	}
+	return []*Kernel{m}, true, nil
+}
+
+// reordered reports whether m's sequence or a loop's cursors differ from
+// k's.
+func reordered(k, m *Kernel) bool {
 	changed := !slices.Equal(m.Seq, k.Seq)
 	for c := range m.Loops {
 		changed = changed || !slices.Equal(m.Loops[c].Cursors, k.Loops[c].Cursors)
 	}
-	if !changed {
-		return nil, false, nil
-	}
-	return []*Kernel{m}, true, nil
+	return changed
 }
 
 // ZerosPerLoop makes a float zero read in several loops in each of them,
@@ -67,7 +96,7 @@ func (ZerosPerLoop) Name() string { return "zerosperloop" }
 func (p ZerosPerLoop) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
 
 func (p ZerosPerLoop) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
-	return refineKernel(k, (*Kernel).zerosPerLoop)
+	return asideKernel(k, (*Kernel).zerosPerLoop)
 }
 
 // CopiesAside copies aside each value a later value of its Share label
@@ -79,7 +108,7 @@ func (CopiesAside) Name() string { return "copiesaside" }
 func (p CopiesAside) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
 
 func (p CopiesAside) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
-	return refineKernel(k, (*Kernel).copiesAside)
+	return asideKernel(k, (*Kernel).copiesAside)
 }
 
 // FoldsAside copies aside a vector fold read in its loop after its step is
@@ -93,7 +122,7 @@ func (FoldsAside) Name() string { return "foldsaside" }
 func (p FoldsAside) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
 
 func (p FoldsAside) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
-	return refineKernel(k, (*Kernel).foldsAside)
+	return asideKernel(k, (*Kernel).foldsAside)
 }
 
 // LateWords loads each address word only accesses after every loop read

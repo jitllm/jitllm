@@ -313,10 +313,7 @@ func (g *devTier) embedBufs(bs *blockScratch) bool {
 		return true
 	}
 	defer g.scratchWin().close() // the scratch's own buffers (scratch.go)
-	for _, b := range [...]struct {
-		buf   *backend.Buf
-		words int
-	}{{&bs.embTok, batchWidth}, {&bs.embPos, 1 + batchWidth}} {
+	for _, b := range [...]embedBufsRow{{&bs.embTok, batchWidth}, {&bs.embPos, 1 + batchWidth}} {
 		if *b.buf != nil {
 			continue
 		}
@@ -330,16 +327,18 @@ func (g *devTier) embedBufs(bs *blockScratch) bool {
 	return true
 }
 
+type embedBufsRow struct {
+	buf   *backend.Buf
+	words int
+}
+
 // castBufs allocates the composer's input rows (embCast) and the per-layer
 // inputs beside them, making room as every other buffer does: the head's
 // placement takes them for lane0 (PrepHead), a lane when it is built
 // (shareHead). Callers hold mu.
 func (g *devTier) castBufs(bs *blockScratch) bool {
 	defer g.scratchWin().close() // the scratch's own buffers (scratch.go)
-	for _, b := range [...]struct {
-		buf   *backend.Buf
-		words int
-	}{{&bs.embCast, batchWidth * bs.embW.k * max(bs.embStreams(), 1)}, {&bs.embPLE, bs.embSideWords()}} {
+	for _, b := range [...]embedBufsRow{{&bs.embCast, batchWidth * bs.embW.k * max(bs.embStreams(), 1)}, {&bs.embPLE, bs.embSideWords()}} {
 		if *b.buf != nil || b.words == 0 {
 			continue
 		}
@@ -411,18 +410,18 @@ func (g *devTier) embedRowsAt(bs *blockScratch, n int) int {
 // dropEmbed forgets an unconsumed promise; see layersCall.
 func (g *devTier) dropEmbed() {
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	g.embPend = nil
-	g.mu.Unlock()
 }
 
 // dropEmbedOf is dropEmbed for session sid, from the router, which holds the
 // device's view rather than the session's.
 func (g *devTier) dropEmbedOf(sid uint64) {
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	if ds := g.sess[sid]; ds != nil {
 		ds.embPend = nil
 	}
-	g.mu.Unlock()
 }
 
 // takeEmbed settles the promise against a submission of x: it returns it when
@@ -586,8 +585,8 @@ func (g *devTier) composedSession(s backend.Session) {
 // them.
 func (g *devTier) SetTokens(ids []int32) {
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	g.stepToks = append(g.stepToks[:0], ids...)
-	g.mu.Unlock()
 }
 
 // tokWords is the rows' tokens ids as R words, the last row's past them.

@@ -251,11 +251,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
 		}
-		var ev struct {
-			PR struct {
-				Body string `json:"body"`
-			} `json:"pull_request"`
-		}
+		var ev mainEv
 		if err := json.Unmarshal(b, &ev); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
@@ -280,4 +276,12 @@ func main() {
 	}
 	fmt.Println("If the removal is intended, put `Removes: <path> (reason)` in the PR description; otherwise rebuild the commit on current main.")
 	os.Exit(1)
+}
+
+type mainEv struct {
+	PR mainPR `json:"pull_request"`
+}
+
+type mainPR struct {
+	Body string `json:"body"`
 }

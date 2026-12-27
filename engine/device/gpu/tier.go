@@ -817,6 +817,10 @@ type Stats struct {
 	// MissHostSecs those the host ran of split steps: the rates the cost
 	// is measured at (missUploads).
 	MissUpBytes, MissUpSecs, MissHostBytes, MissHostSecs float64
+	// MissHostExperts is the distinct experts behind MissHostBytes, a step at
+	// a time: the host runs a split's rows one at a time, so it reads an
+	// expert once for every row that picked it, and the bytes count picks.
+	MissHostExperts int
 	// MissArmSecs, MissArmPages and MissArmSteps are, for uploads (0) and
 	// the host (1), the wall a one-row step took from its selection read to
 	// its page table written, the pages it missed and the steps.
@@ -833,10 +837,13 @@ type Stats struct {
 	SpacesMade, SpaceYields              int
 	// CachesDropped counts expert caches given back for room (dropCaches),
 	// SpaceShrinks the spaces made smaller for it with their blocks kept in
-	// them (shrinkSpace), and CacheBytes is what the caches sized after
-	// placement hold now.
-	CachesDropped, SpaceShrinks int
-	CacheBytes                  uint64
+	// them (shrinkSpace), SpacesKept the spaces kept as they were where
+	// not even a call's selection and a slot fit with them given back,
+	// Unseeds the seeded spaces given back to a block placed after them
+	// (unseed), and CacheBytes is what the caches sized after placement
+	// hold now.
+	CachesDropped, SpaceShrinks, SpacesKept, Unseeds int
+	CacheBytes                                       uint64
 	// StreamCacheSize is the largest expert cache a block was given, in
 	// sheets: the check that an auto-sized cache is the size intended.
 	StreamCacheSize int
@@ -1360,6 +1367,7 @@ func (s *Stats) add(o Stats) {
 	s.MissUpSecs += o.MissUpSecs
 	s.MissHostBytes += o.MissHostBytes
 	s.MissHostSecs += o.MissHostSecs
+	s.MissHostExperts += o.MissHostExperts
 	for a := range s.MissArmSecs {
 		s.MissArmSecs[a] += o.MissArmSecs[a]
 		s.MissArmPages[a] += o.MissArmPages[a]
@@ -1381,6 +1389,8 @@ func (s *Stats) add(o Stats) {
 	s.SpaceYields += o.SpaceYields
 	s.CachesDropped += o.CachesDropped
 	s.SpaceShrinks += o.SpaceShrinks
+	s.SpacesKept += o.SpacesKept
+	s.Unseeds += o.Unseeds
 	s.CacheBytes += o.CacheBytes
 	s.StreamCacheSize = max(s.StreamCacheSize, o.StreamCacheSize)
 	s.SpaceBounded += o.SpaceBounded
@@ -1638,12 +1648,12 @@ func (p *Pool) give(n uint64) {
 		p.gen.Add(1)
 	}
 	p.mu.Lock()
+	defer p.mu.Unlock()
 	if p.used >= n {
 		p.used -= n
 	} else {
 		p.used = 0
 	}
-	p.mu.Unlock()
 }
 
 // room reports whether n more bytes of weights would fit: in this device's own
@@ -2851,8 +2861,8 @@ func (g *GPU) Stats() Stats {
 		s.add(d.stats())
 	}
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	s.RowsComposedWalks = g.rowsWalks
-	g.mu.Unlock()
 	return s
 }
 
@@ -2864,21 +2874,25 @@ func (g *GPU) Stats() Stats {
 func (g *GPU) LaneParts() [][]int {
 	var out [][]int
 	for _, d := range g.devs {
-		d.mu.Lock()
-		var n []int
-		d.eachLane(func(l *lane) {
-			seen := map[*graph.Graph]bool{}
-			for sk, sv := range l.served {
-				if sv != nil && (sk.kind == nn.PartBlock || sk.kind == nn.PartHead) {
-					seen[sk.graph] = true
-				}
-			}
-			n = append(n, len(seen))
-		})
-		d.mu.Unlock()
-		out = append(out, n)
+		out = append(out, d.laneParts())
 	}
 	return out
+}
+
+// laneParts is LaneParts on d, for a caller not holding d.mu.
+func (d *devTier) laneParts() (n []int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.eachLane(func(l *lane) {
+		seen := map[*graph.Graph]bool{}
+		for sk, sv := range l.served {
+			if sv != nil && (sk.kind == nn.PartBlock || sk.kind == nn.PartHead) {
+				seen[sk.graph] = true
+			}
+		}
+		n = append(n, len(seen))
+	})
+	return n
 }
 
 // DeviceKernels is one device's compiled kernels and what each cost it.
@@ -3021,6 +3035,13 @@ func (g *GPU) Pools() []*Pool { return g.pools }
 // so its host-side quantize matches the CPU tier's byte for byte.
 func (g *devTier) SetActWindow(w int) { g.actWin.Store(int32(w)) }
 
+// usedNow is what the device's budget has spent, as the last charge left it.
+func (g *devTier) usedNow() uint64 {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.used
+}
+
 // Bytes is what the device's budget has spent, the driver's rounding of every
 // buffer included. The rounding is settled first: a buffer allocated or freed
 // outside a charge moves it, and the last settlement is not the card.
@@ -3127,29 +3148,35 @@ func (g *devTier) recStepsOf(sid uint64) int {
 // startCall zeroes session sid's count, cause and reason here at the head of
 // its call (GPU.startRows).
 func (g *devTier) startCall(sid uint64) {
+	g.callSess(sid).setOwn("")
+}
+
+// callSess is session sid's state here, its count and cause zeroed, for a
+// caller not holding g.mu.
+func (g *devTier) callSess(sid uint64) *devSess {
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	ds := g.sessOf(sid)
 	ds.recSteps = 0
 	ds.sessCause.Store(0)
-	g.mu.Unlock()
-	ds.setOwn("")
+	return ds
 }
 
 // setRecSteps sets session sid's count; see GPU.resetRecSteps.
 func (g *devTier) setRecSteps(sid uint64, n int) {
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	g.sessOf(sid).recSteps = n
-	g.mu.Unlock()
 }
 
 // setInputs hands session sid's per-layer inputs to this device for its
 // next call (gpuSession.inputsTo).
 func (g *devTier) setInputs(sid uint64, ple []float32, prompt bool, toks []int32, req []uint32, cut []float32, split *nn.SplitOut, form int) {
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	ds := g.sessOf(sid)
 	ds.pleHost, ds.prompt, ds.reqHost, ds.cutHost, ds.split, ds.formRows = ple, prompt, req, cut, split, form
 	ds.stepToks = append(ds.stepToks[:0], toks...)
-	g.mu.Unlock()
 }
 
 func (g *devTier) Close() {
@@ -3915,6 +3942,33 @@ func (g *devTier) takeStage(key resKey) (qs, d, sc []uint32) {
 
 func (s *staged) bytes() uint64 { return uint64(len(s.qs)+len(s.d)+len(s.sc)) * 4 }
 
+// heldOrStaged says the weights key names are resident here already, or
+// staged, the forgets queued applied first, for a caller not holding g.mu.
+func (g *devTier) heldOrStaged(key resKey) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.applyForgets()
+	return g.res[key] != nil || (g.stage != nil && g.stage[key] != nil)
+}
+
+// stageRoom says the weights key names may be staged: neither resident nor
+// staged, and the tier's stage under its limit, for a caller not holding
+// g.mu. The limit is the tier's total, not this device's: the stage is host
+// memory (see Config.stage).
+func (g *devTier) stageRoom(key resKey) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.applyForgets()
+	if g.res[key] != nil || (g.stage != nil && g.stage[key] != nil) {
+		return false
+	}
+	limit := g.StageLimit
+	if limit == 0 {
+		limit = defaultStageLimit
+	}
+	return g.Config.stage.Used() < limit
+}
+
 // prewarm packs one weight tensor off the main loop, so that a later PrepLayer
 // only has to upload it, tagged with the block the arena groups entries by.
 // The pack runs outside g.mu (layersOnce holds it for a whole token), so it can
@@ -3926,13 +3980,9 @@ func (g *devTier) prewarm(block int, q layout.Quant, w []byte, nrows, k int) boo
 		return false
 	}
 	key := resKey{p: &w[0], nrows: nrows, k: k, t: q}
-	g.mu.Lock()
-	g.applyForgets()
-	if g.res[key] != nil || (g.stage != nil && g.stage[key] != nil) {
-		g.mu.Unlock()
-		return false // already resident, or already staged
+	if g.heldOrStaged(key) {
+		return false
 	}
-	g.mu.Unlock()
 
 	// Into the arena when it has budget: a stage is consumed by the upload,
 	// while an arena entry survives it, so the block never packs again.
@@ -3946,23 +3996,9 @@ func (g *devTier) prewarm(block int, q layout.Quant, w []byte, nrows, k int) boo
 		g.mu.Unlock()
 		return true
 	}
-	g.mu.Lock()
-	g.applyForgets()
-	if g.res[key] != nil || (g.stage != nil && g.stage[key] != nil) {
-		g.mu.Unlock()
+	if !g.stageRoom(key) {
 		return false
 	}
-	limit := g.StageLimit
-	if limit == 0 {
-		limit = defaultStageLimit
-	}
-	// The tier's total, not this device's: the stage is host memory (see
-	// Config.stage).
-	if g.Config.stage.Used() >= limit {
-		g.mu.Unlock()
-		return false
-	}
-	g.mu.Unlock()
 
 	g.mu.Lock()
 	pk := &packing{at: uintptr(unsafe.Pointer(&w[0]))}
@@ -4145,15 +4181,22 @@ type FormKernels struct {
 func (g *GPU) FormKernels() []FormKernels {
 	var out []FormKernels
 	for _, d := range g.devs {
-		d.mu.Lock()
-		for _, f := range d.servedForms {
-			fk := FormKernels{Device: label(d.dev, d.ord), Asks: slices.Clone(f.asks)}
-			for _, c := range f.codes {
-				fk.Kernels = append(fk.Kernels, c.k)
-			}
-			out = append(out, fk)
+		out = d.formKernels(out)
+	}
+	return out
+}
+
+// formKernels appends every form d holds now, for a caller not holding
+// d.mu.
+func (d *devTier) formKernels(out []FormKernels) []FormKernels {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, f := range d.servedForms {
+		fk := FormKernels{Device: label(d.dev, d.ord), Asks: slices.Clone(f.asks)}
+		for _, c := range f.codes {
+			fk.Kernels = append(fk.Kernels, c.k)
 		}
-		d.mu.Unlock()
+		out = append(out, fk)
 	}
 	return out
 }
