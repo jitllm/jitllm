@@ -233,7 +233,7 @@ func (e *a64Lowerer) bare(m a64Mem) a64.XReg {
 func (e *a64Lowerer) ahead(i int) {
 	l := e.k.Lines[i]
 	nd := e.k.Nodes[l.Load]
-	m := e.addr(nd.Buf, nd.A, nd.Ptr).plus(l.Bytes)
+	m := e.at(nd).plus(l.Bytes)
 	if m.off < 0 || m.off%8 != 0 || m.off/8 > 4095 {
 		e.addConstTo(a64Imm, m.base, int64(m.off))
 		m = a64Mem{a64Imm, 0}
@@ -297,6 +297,16 @@ func (e *a64Lowerer) addr(b, ix, ptr int) a64Mem {
 		return a64Mem{a64.X0, int32(w-1) + int32(nd.Imm)*int32(ElemBytes(k.Bufs[b]))}
 	}
 	return a64Mem{e.ptrReg(b, ptr), int32(nd.Imm) * int32(ElemBytes(k.Bufs[b]))}
+}
+
+// at is load n's address, its offset (Node.Imm) the elements past it, as
+// x86Lowerer's.
+func (e *a64Lowerer) at(n Node) a64Mem {
+	m := e.addr(n.Buf, n.A, n.Ptr)
+	if n.Imm != 0 && e.k.Bufs[n.Buf].Operand.Kind != OperandConsts {
+		m = m.plus(int32(n.Imm) * int32(ElemBytes(e.k.Bufs[n.Buf])))
+	}
+	return m
 }
 
 func (e *a64Lowerer) laneAddr(b, ix, ptr int) a64Mem {
@@ -457,7 +467,7 @@ func (e *a64Lowerer) withMem(b int, avoid []a64.VReg, f func(h int, v a64.VReg))
 		f(1, hi(r))
 		return
 	}
-	m := e.addr(nd.Buf, nd.A, nd.Ptr)
+	m := e.at(nd)
 	t := e.temp(avoid...)
 	for h := range 2 {
 		e.vaccess(a64.A64LdrQ, t, m.plus(16*int32(h)))

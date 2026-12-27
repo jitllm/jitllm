@@ -31,19 +31,19 @@ func (e *a64Lowerer) node(i int) {
 		case init.Op == OpConst && init.Imm == 0:
 			e.zero(e.reg(i))
 		case init.Op == OpLoad && x.gpr(i) && !k.Bufs[init.Buf].narrow() && (x.home[nd.B] < 0 || !k.within(x.home[nd.B], nd.At)):
-			e.access(a64.A64LdrW, uint8(e.xr(i)), e.addr(init.Buf, init.A, init.Ptr))
+			e.access(a64.A64LdrW, uint8(e.xr(i)), e.at(init))
 		case init.Op == OpLoad && x.home[nd.B] >= 0 && !k.within(x.home[nd.B], nd.At) && !k.Bufs[init.Buf].narrow():
 			r := e.reg(i)
 			if init.Imm > 0 || x.lanes(x.home[nd.B]) > 0 {
-				e.load8(r, e.addr(init.Buf, init.A, init.Ptr))
+				e.load8(r, e.at(init))
 			} else {
-				e.vaccess(a64.A64LdrS, lo(r), e.addr(init.Buf, init.A, init.Ptr))
+				e.vaccess(a64.A64LdrS, lo(r), e.at(init))
 				a.MOVIzero(hi(r))
 			}
 		case init.Op == OpLoad && x.home[nd.B] < 0 && init.Imm > 0:
-			e.load8(e.reg(i), e.addr(init.Buf, init.A, init.Ptr))
+			e.load8(e.reg(i), e.at(init))
 		case init.Op == OpLoad && x.home[nd.B] < 0:
-			e.splat(e.reg(i), e.addr(init.Buf, init.A, init.Ptr))
+			e.splat(e.reg(i), e.at(init))
 		case init.Op == OpConst && x.words[nd.B] && init.Reg > 0:
 			e.mov(e.reg(i), e.reg(nd.B))
 		case init.Op != OpConst && (init.Reg > 0 || init.Spill != 0) && (x.home[nd.B] < 0 || !k.within(x.home[nd.B], nd.At)):
@@ -63,7 +63,7 @@ func (e *a64Lowerer) node(i int) {
 			return
 		}
 		home := x.home[i]
-		if ix := k.Nodes[nd.A]; x.gpr(i) && !k.Bufs[nd.Buf].Half && ElemBytes(k.Bufs[nd.Buf]) == 4 && k.Bufs[nd.Buf].Word == 0 &&
+		if ix := k.Nodes[nd.A]; x.gpr(i) && !k.Bufs[nd.Buf].Half && ElemBytes(k.Bufs[nd.Buf]) == 4 && k.Bufs[nd.Buf].Word == 0 && nd.Imm == 0 &&
 			ix.Op != OpConst && !x.words[nd.A] && ix.Type != ir.F32 {
 			// A word at a computed index: the load scales and adds the
 			// index itself, so a walk of a table waits for one load a step
@@ -71,7 +71,7 @@ func (e *a64Lowerer) node(i int) {
 			e.a.LDRwIdx(e.xr(i), e.ptrReg(nd.Buf, nd.Ptr), e.xr(nd.A))
 			return
 		}
-		m := e.addr(nd.Buf, nd.A, nd.Ptr)
+		m := e.at(nd)
 		if k.Bufs[nd.Buf].Byte {
 			e.loadBytes(i, home, m)
 			return
@@ -348,7 +348,7 @@ func (e *a64Lowerer) node(i int) {
 	case OpBroadcast:
 		r := e.reg(i)
 		if s := k.Nodes[nd.A]; s.Mem {
-			e.splat(r, e.addr(s.Buf, s.A, s.Ptr))
+			e.splat(r, e.at(s))
 			return
 		}
 		if x.gpr(nd.A) || x.gprMask(nd.A) {

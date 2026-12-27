@@ -1840,8 +1840,14 @@ func (k *Kernel) VectorWords() map[int]bool {
 		if !in[i] || nd.Op == OpLoad || nd.Op == OpFold {
 			continue
 		}
+		// A product by a constant power of two is lowered as a shift by
+		// it (timesPowerOfTwo): the constant is no vector's.
+		by := -1
+		if x, _, ok := k.timesPowerOfTwo(i); ok && nd.Op == OpMul {
+			by = nd.A + nd.B - x
+		}
 		for x, a := range k.args(i, &buf) {
-			if k.Nodes[a].Op == OpConst && k.Nodes[a].Type != ir.F32 && !(x == 1 && (nd.Op == OpShl || nd.Op == OpShr || nd.Op == OpSar)) {
+			if k.Nodes[a].Op == OpConst && k.Nodes[a].Type != ir.F32 && a != by && !(x == 1 && (nd.Op == OpShl || nd.Op == OpShr || nd.Op == OpSar)) {
 				set(a)
 			}
 		}

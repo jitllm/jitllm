@@ -2,7 +2,6 @@ package composer
 
 import (
 	"fmt"
-	"runtime"
 	"slices"
 	"testing"
 
@@ -122,14 +121,9 @@ func TestCPURowJamReadsTheWeightOnce(t *testing.T) {
 // registers refuse at four rows a call, by whether the host has VNNI: each
 // halves to two. A list that only shrinks. IQ3_S left it on amd64 when its
 // signs moved to the input (Signs) and its fields' addresses folded
-// (Affine); on arm64 Regs still refuses its floats at four rows (an open
-// item: amd64's sixteen vectors fit them).
-func fourRowsRefused() map[string]bool {
-	if runtime.GOARCH == "arm64" {
-		return map[string]bool{"IQ3_S/novnni": true, "IQ3_S/vnni": true}
-	}
-	return map[string]bool{}
-}
+// (Affine), and on arm64 when a product by a power of two stopped holding
+// its constant in a vector register (VectorWords).
+func fourRowsRefused() map[string]bool { return map[string]bool{} }
 
 // tableCodes is the packed types whose codes the CPU reads through a table
 // load a lane at a time, so their prompt matvec keeps no Jam lanes. A list

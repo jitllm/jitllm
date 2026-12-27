@@ -1,6 +1,10 @@
 package jlm
 
-import "github.com/jitllm/jitllm/format/quant"
+import (
+	"math/bits"
+
+	"github.com/jitllm/jitllm/format/quant"
+)
 
 // Grid is the reading rule of a type whose codes are the values of a
 // constant table's entries: element e of a super-block is value e%Width of
@@ -173,12 +177,19 @@ func gridWord[V any](a Arith[V], l TypeLayout, rows int, r, c V) V {
 		}
 	}
 	if g.Delta.Bits > 0 {
-		even := u(0x00ff00ff)
-		M := u(uint32(g.Mul))
-		w = a.Add(a.And(a.Mul(a.And(w, even), M), even), a.And(a.Shl(a.Mul(a.And(a.Shr(w, u(8)), even), M), u(8)), u(0xff00ff00)))
+		if n := bits.TrailingZeros(uint(g.Mul)); g.Mul == 1<<n {
+			// A byte times 2^n is the byte shifted, the bits shifted in
+			// from the byte below dropped.
+			w = a.And(a.Shl(w, u(uint32(n))), u(0x01010101*uint32(0xff<<n&0xff)))
+		} else {
+			even := u(0x00ff00ff)
+			M := u(uint32(g.Mul))
+			w = a.Add(a.And(a.Mul(a.And(w, even), M), even), a.And(a.Shl(a.Mul(a.And(a.Shr(w, u(8)), even), M), u(8)), u(0xff00ff00)))
+		}
+		// One less twice the delta in every byte: 0x01 or 0xff, from a mask
+		// of the delta's complement.
 		dl := gridField(a, g.Delta, g, rows, super, r, a.Div(e, u(uint32(g.DeltaPer))))
-		k := a.And(a.Sub(u(1), a.Shl(dl, u(1))), u(0xff))
-		w = add(w, a.Mul(k, ones))
+		w = add(w, a.Xor(a.And(a.Sub(dl, u(1)), u(0xfefefefe)), u(0xffffffff)))
 	}
 	return w
 }
