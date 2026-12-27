@@ -29,8 +29,8 @@ func cardComposed(g *gpu.GPU) [2]int {
 func composedNothingSince(t testing.TB, g *gpu.GPU, was [2]int, phase string) {
 	t.Helper()
 	if now := cardComposed(g); now != was {
-		t.Errorf("%s: the card's composer formed %d requests and compiled %d parts (%v, %s)", phase,
-			now[0]-was[0], now[1]-was[1], g.Stats().UnformedAtStepParts, g.Err())
+		t.Errorf("%s: the card's composer formed %d requests and compiled %d parts, the last form asked %s (%v, %s)", phase,
+			now[0]-was[0], now[1]-was[1], g.Stats().AskedLast, g.Stats().UnformedAtStepParts, g.Err())
 	}
 }
 
@@ -296,7 +296,10 @@ func TestComposesOnlyWithAnInstanceOnACard(t *testing.T) {
 // and its verifications of a few rows form nothing on the card. The draft
 // asks one position more than the trunk's context (newDraft); a trunk that
 // asked its own context had the card's scratch rebuilt and every block's
-// prompt forms composed again at the draft's first step.
+// prompt forms composed again at the draft's first step. Each round keeps
+// its verified rows on the card (SpecRollbackRows), whose keep forms the
+// placement formed: formed when a speculation started, they were a
+// composition outside the instance's making.
 func TestSpeculationComposesOnlyWithAnInstanceOnACard(t *testing.T) {
 	src := testmodels.Path("qwen35/Qwen3.5-0.8B-MTP-Q8_0.gguf")
 	path, ok := existingModel(src)
@@ -342,6 +345,8 @@ func TestSpeculationComposesOnlyWithAnInstanceOnACard(t *testing.T) {
 		}
 		if st := sp.Stats(); st.Drafted == 0 {
 			t.Fatalf("round %d drafted nothing: no verification of several rows ran", round)
+		} else if st.Rollback != SpecRollbackRows {
+			t.Fatalf("round %d rewinds by %v: the card kept no verified rows, and its keep forms ran nowhere (%s)", round, st.Rollback, g.Err())
 		}
 		sp.Close()
 		in.Reset()
