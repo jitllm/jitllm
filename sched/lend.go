@@ -52,8 +52,7 @@ func (c *Crews) Lent() int {
 
 // Fan is how many goroutines work beside the crews may run on, of the want
 // it could use, and the release that gives them back once they are done. The
-// caller's goroutine is one of them (it waits while they run), so the answer
-// is at least 1. While cores are lent and a session decoded within the grace
+// caller's goroutine is one of them, so the answer is at least 1. While cores are lent and a session decoded within the grace
 // (RanRecently), the answer is what the lent cores leave past the holders'
 // goroutines and those already fanned out: work fanned inside fanned work
 // shares the same cores rather than multiplying past them. Otherwise it is

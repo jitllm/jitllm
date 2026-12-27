@@ -637,8 +637,8 @@ func (p *Prim) own(of int) {
 
 // Fan is how many goroutines a walk of kernels side by side runs on, of the
 // want it could use, and the release that gives them back once they are
-// done: the caller's goroutine waits while they run, so the answer is at
-// least 1. A process composing beside a model it runs hands its scheduler's
+// done: the caller's goroutine is one of them, so the answer is at least 1
+// (Each asks for one more at a time, 2). A process composing beside a model it runs hands its scheduler's
 // (sched.Crews.Fan), so a formation takes the cores lent to it and no more.
 // A nil Fan is the process's GOMAXPROCS.
 type Fan func(want int) (n int, release func())
