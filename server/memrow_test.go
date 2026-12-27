@@ -81,6 +81,9 @@ func TestMemoryWatchRow(t *testing.T) {
 	nl := la.m.Cfg.NLayer
 	t.Logf("%s, %s: loaded with %d MiB of the card free; blocks on the card A %d, A' %d, B %d of %d",
 		kind, spec, h.free()>>20, instBlocks(la), instBlocks(lc), instBlocks(lb), nl)
+	if instBlocks(la) != instBlocks(lc) {
+		t.Errorf("A and A' placed %d and %d blocks on the card: the A/A is no control, and the row is refused", instBlocks(la), instBlocks(lc))
+	}
 
 	words := strings.Repeat("The history of the printing press began in the workshops of the fifteenth century. ", promptLen)
 	ids := la.m.Vocab.Encode(words, true)[:promptLen]
