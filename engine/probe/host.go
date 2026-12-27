@@ -192,6 +192,9 @@ const chaseTurns = 16
 
 // cycle is one set's random cycle of cache lines, and its two walks bound.
 type cycle struct {
+	// raw is the lines: the bound walks hold their addresses as words,
+	// which keep nothing alive where the buffer is on the Go heap.
+	raw  []byte
 	runs [2]*bound
 	free func()
 }
@@ -207,7 +210,7 @@ func (w *walk) cycle(set int64) (cycle, error) {
 	if err != nil {
 		return cycle{}, err
 	}
-	c := cycle{free: free}
+	c := cycle{raw: raw, free: free}
 	words := unsafe.Slice((*uint32)(unsafe.Pointer(&raw[0])), len(raw)/4)
 	order := rand.Perm(lines)
 	for i, at := range order {
