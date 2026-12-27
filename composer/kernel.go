@@ -45,6 +45,10 @@ type Kernel struct {
 	// Quarter is the primitive's Facts.Quarter, as nodes.
 	Quarter   *Quarter
 	Positions *Positions
+	// Uninduced, where set, is a kernel whose carried iterations had a
+	// vector word read an iteration no broadcast was made of: its scalar
+	// loops keep their iterations where scalar code reads them (Induction).
+	Uninduced bool
 	// Uninit, where set, is a kernel whose initializer takes (Cursor.Init)
 	// the registers refused: its cursors take none.
 	Uninit bool
