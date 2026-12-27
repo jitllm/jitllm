@@ -2451,6 +2451,8 @@ func (g *GPU) blocks(sid uint64, rs []run, pos, n int, x []float32, cs nn.RopeTa
 		if ns > 1 && !rn.dev.realEmbedOf(sid) {
 			return false
 		}
+		rn.dev.holdWindows(sid, pos)
+		defer rn.dev.holdWindows(sid, -1)
 		for li := rn.lo; li < rn.hi; li++ {
 			w := rn.dev.wholeRows(sid, li, li+1)
 			for lo := 0; lo < n; lo += w {
@@ -2622,6 +2624,16 @@ func (d *devTier) setRunPhase(sid uint64, ph int) {
 	}
 }
 
+// holdWindows has session sid's windowed layers keep position pos's window
+// until a call coming back to it ends (devSess.returnsTo); a negative pos lets
+// them release behind their windows again.
+func (d *devTier) holdWindows(sid uint64, pos int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	ds := d.sessOf(sid)
+	ds.returnsTo, ds.returning = pos, pos >= 0
+}
+
 // haloRan counts a piece run with its halo (Stats.HaloPieces).
 func (d *devTier) haloRan() {
 	d.mu.Lock()
@@ -2658,6 +2670,8 @@ func (g *GPU) phased(sid uint64, rs []run, pos, n int, x []float32, cs nn.RopeTa
 		ok := func() bool {
 			defer rn.dev.setRunPhase(sid, 0)
 			defer rn.dev.sideAtOf(sid, side, 0, n)
+			rn.dev.holdWindows(sid, pos)
+			defer rn.dev.holdWindows(sid, -1)
 			for li := rn.lo; li < rn.hi; li++ {
 				w, h := rn.dev.wholeRows(sid, li, li+1), rn.dev.haloAt(li)
 				if rn.dev.rowsFaulted("nohalo") {
