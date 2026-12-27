@@ -281,9 +281,9 @@ func TestACardWithNoBlockGivesItsScratchBack(t *testing.T) {
 // none of them; once the second's block leaves, the first's block moved
 // back builds them again and runs.
 //
-// The violation, an emptied card's scratches no one may take (main's
-// dropIfEmpty, or fromPeer passing over them), declines the second
-// model's block: the first holds no block to page out, only the scratches.
+// The violation, fromPeer passing over an emptied card's scratches as
+// main's does, declines the second model's block: the first holds no block
+// to page out, only the scratches.
 func TestAnotherModelTakesAnEmptiedCardsScratch(t *testing.T) {
 	c := newCardNoBlock(t)
 	pool := NewPool("card", c.one+codeOnlyBytes)
