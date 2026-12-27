@@ -283,7 +283,7 @@ func (p Regs) bind(k *Kernel, d Device) ([]*Kernel, bool, error) {
 	// is never refused. A failure no step left can lower (hopeless) ends
 	// the walk where it stands.
 	end := len(k.Nodes) - 1
-	cur := &bindState{w: w, moved: moved, sunk: map[int]bool{}}
+	cur := &bindState{w: w, moved: moved}
 	var why error
 	for {
 		m, w2, err := try(cur)
@@ -430,14 +430,14 @@ func (st *bindState) lowers(b *binder86, pos int) bool {
 	words := k.vectorWords()
 	for p, e := range k.Seq {
 		x := e.I
-		if e.Kind != EntryNode || off[x+1]-off[x] != 1 || rd[off[x]] < 0 || !k.sinkMovable(x) || st.sunk[x] || !k.needsVectorOf(x, words) {
+		if e.Kind != EntryNode || off[x+1]-off[x] != 1 || rd[off[x]] < 0 || !k.sinkMovable(x) || x < len(st.sunk) && st.sunk[x] || !k.needsVectorOf(x, words) {
 			continue
 		}
 		to := at[rd[off[x]]]
 		if to <= pos || to <= p+1 || !k.straightSeq(p, to) {
 			continue
 		}
-		for g := range k.sinkGroup(x, to, at, off, rd) {
+		for _, g := range sc.sinkGroup(k, x, to, at, off, rd) {
 			if at[g] < pos && k.needsVectorOf(g, words) {
 				return true
 			}
@@ -449,9 +449,14 @@ func (st *bindState) lowers(b *binder86, pos int) bool {
 // bindState is a kernel some steps of Regs' rematerializations and sinks on,
 // with what those took.
 type bindState struct {
-	w           *Kernel
-	moved, sunk map[int]bool
-	steps       int
+	w     *Kernel
+	moved map[int]bool
+	// sunk is the nodes a sink has moved, settled whether no
+	// rematerialization is left: a sink makes no constant one to reload,
+	// so none is again.
+	sunk    []bool
+	settled bool
+	steps   int
 	// memo is w's vector words and homes (Kernel.vwords), kept across
 	// advances: each is found again only where the count of nodes it was
 	// found at changed, and a binding that walks its steps one by one
@@ -480,6 +485,10 @@ type stepScratch struct {
 	// yes), needN one past the count of nodes it was found at.
 	need  []int8
 	needN int
+	// in, member and group are a sink's group: in and member are false
+	// between steps.
+	in, member []bool
+	group      []int
 }
 
 // readerLayout is readers' off and rd, n one past the count of nodes they
@@ -591,7 +600,15 @@ func (st *bindState) advance(n int) int {
 	st.w.vwords = st.memo
 	defer func() { st.w.vwords = nil }()
 	for i := range n {
-		if !st.w.rematerialize(st.moved, &st.sc) && !st.w.sink(st.sunk, &st.sc) {
+		if !st.settled && st.w.rematerialize(st.moved, &st.sc) {
+			st.steps++
+			continue
+		}
+		st.settled = true
+		if len(st.sunk) < len(st.w.Nodes) {
+			st.sunk = append(st.sunk, make([]bool, len(st.w.Nodes)-len(st.sunk))...)
+		}
+		if !st.w.sink(st.sunk, &st.sc) {
 			return i
 		}
 		st.steps++
@@ -611,7 +628,7 @@ func (st *bindState) memoCopy() *vectorMemo {
 }
 
 func (st *bindState) clone() *bindState {
-	c := &bindState{w: st.w.clone(), moved: maps.Clone(st.moved), sunk: maps.Clone(st.sunk), steps: st.steps}
+	c := &bindState{w: st.w.clone(), moved: maps.Clone(st.moved), sunk: slices.Clone(st.sunk), settled: st.settled, steps: st.steps}
 	if st.memo != nil {
 		c.memo = st.memo.fresh()
 	}
@@ -2803,11 +2820,9 @@ func (k *Kernel) rematerialize(moved map[int]bool, sc *stepScratch) bool {
 // most vector values between it and its reader moves first; false where
 // none is left. A paired kernel's statements stand beside their twins and
 // stay.
-func (k *Kernel) sink(sunk map[int]bool, sc *stepScratch) bool {
-	for _, c := range k.copies() {
-		if c > 0 {
-			return false
-		}
+func (k *Kernel) sink(sunk []bool, sc *stepScratch) bool {
+	if k.copied() {
+		return false
 	}
 	// pos is each node's place in the sequence (-1 for none), and node a's
 	// readers rd[off[a]:off[a+1]] the sequenced nodes reading it (-1 a store).
@@ -2849,17 +2864,25 @@ func (k *Kernel) sink(sunk map[int]bool, sc *stepScratch) bool {
 		return false
 	}
 	sunk[best] = true
-	group := k.sinkGroup(best, to, pos, off, rd)
+	group := sc.sinkGroup(k, best, to, pos, off, rd)
+	in := sized(sc.in, len(k.Nodes))
+	sc.in = in
+	for _, g := range group {
+		in[g] = true
+	}
 	out, moving := make([]Entry, 0, len(k.Seq)), make([]Entry, 0, len(group))
 	for p, e := range k.Seq {
 		if p == to {
 			out = append(out, moving...)
 		}
-		if e.Kind == EntryNode && group[e.I] {
+		if e.Kind == EntryNode && in[e.I] {
 			moving = append(moving, e)
 			continue
 		}
 		out = append(out, e)
+	}
+	for _, g := range group {
+		in[g] = false
 	}
 	k.Seq = out
 	return true
@@ -2885,14 +2908,17 @@ func (k *Kernel) straightSeq(from, to int) bool {
 // sinkGroup is what a sink of best to sequence place to moves: best, and
 // each value of its straight run before to that the group alone reads. pos
 // and the readers rd[off[a]:off[a+1]] are sink's.
-func (k *Kernel) sinkGroup(best, to int, pos, off, rd []int) map[int]bool {
-	group := map[int]bool{best: true}
+func (sc *stepScratch) sinkGroup(k *Kernel, best, to int, pos, off, rd []int) []int {
+	in := sized(sc.member, len(k.Nodes))
+	sc.member = in
+	group := append(sc.group[:0], best)
+	in[best] = true
 	for grew := true; grew; {
 		grew = false
-		for i := range group {
-			for a := range k.Reads(&k.Nodes[i]) {
+		for j := 0; j < len(group); j++ {
+			for a := range k.Reads(&k.Nodes[group[j]]) {
 				x := a
-				if x < 0 || x >= len(pos) || group[x] || !k.sinkMovable(x) || pos[x] >= to {
+				if x < 0 || x >= len(pos) || in[x] || !k.sinkMovable(x) || pos[x] >= to {
 					continue
 				}
 				if pos[x] < 0 || !k.straightSeq(pos[x], pos[best]) {
@@ -2900,14 +2926,19 @@ func (k *Kernel) sinkGroup(best, to int, pos, off, rd []int) map[int]bool {
 				}
 				only := true
 				for _, r := range rd[off[x]:off[x+1]] {
-					only = only && r >= 0 && group[r]
+					only = only && r >= 0 && in[r]
 				}
 				if only {
-					group[x], grew = true, true
+					group = append(group, x)
+					in[x], grew = true, true
 				}
 			}
 		}
 	}
+	for _, g := range group {
+		in[g] = false
+	}
+	sc.group = group
 	return group
 }
 
