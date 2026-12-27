@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/composer"
+	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // TestHardwareTableIsGenerated holds the compiled-in hardware table to the
@@ -17,21 +18,22 @@ import (
 // backend, numbers to four figures. A table edited by hand fails it; the
 // fix is the command that measures a machine into it.
 func TestHardwareTableIsGenerated(t *testing.T) {
+	for _, p := range Hardware() {
+		if q, ok := Known(p.Name, p.API); !ok || q != p {
+			t.Errorf("%s on %s: Known gives %+v", p.Name, p.API, q)
+		}
+	}
 	want, err := RenderHardware(Hardware())
 	if err != nil {
 		t.Fatal(err)
 	}
+	testmodels.SourceTree(t)
 	have, err := os.ReadFile(filepath.Join("..", "..", HardwareTable))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(have, want) {
 		t.Fatalf("%s is not in the form %s writes", HardwareTable, HardwareCommand)
-	}
-	for _, p := range Hardware() {
-		if q, ok := Known(p.Name, p.API); !ok || q != p {
-			t.Errorf("%s on %s: Known gives %+v", p.Name, p.API, q)
-		}
 	}
 }
 

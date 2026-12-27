@@ -25,13 +25,15 @@ type tabPage struct {
 
 func newTabPage(idx int, sel state.Signal[int], child widget.Widget) *tabPage {
 	p := &tabPage{idx: idx, sel: sel, child: child}
-	if s, ok := child.(interface{ SetParent(widget.Widget) }); ok {
+	if s, ok := child.(setParenter3); ok {
 		s.SetParent(p)
 	}
 	p.SetVisible(true)
 	p.SetEnabled(true)
 	return p
 }
+
+type setParenter3 interface{ SetParent(widget.Widget) }
 
 // Children reports the child only while this tab is selected, so an unselected
 // screen contributes no layer and no texture.
@@ -56,12 +58,14 @@ func (p *tabPage) Layout(ctx widget.Context, c geometry.Constraints) geometry.Si
 }
 
 func (p *tabPage) Draw(ctx widget.Context, canvas widget.Canvas) {
-	if s, ok := p.child.(interface{ SetBounds(geometry.Rect) }); ok {
+	if s, ok := p.child.(setBoundser3); ok {
 		s.SetBounds(p.Bounds())
 	}
 	widget.StampScreenOrigin(p.child, canvas)
 	p.child.Draw(ctx, canvas)
 }
+
+type setBoundser3 interface{ SetBounds(geometry.Rect) }
 
 func (p *tabPage) Event(ctx widget.Context, e event.Event) bool {
 	return p.child.Event(ctx, e)
