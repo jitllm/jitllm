@@ -157,6 +157,38 @@ func offsetLoad(k *Kernel) int {
 	return -1
 }
 
+// shiftByCount is node i, a vector shifted by one count for every lane held
+// in a general register: the count moved into the result's register, or
+// into a register no value is bound to where the result's is the shifted
+// vector's. With neither it goes through the count's word below RSP, a
+// store a wider load reads, which the store cannot forward.
+func (e *x86Lowerer) shiftByCount(i int, by func(dst, src, cnt x86.Reg), mem func(dst, src x86.Reg, m x86.Mem)) {
+	nd := e.k.Nodes[i]
+	r, x, cnt := e.reg(i), e.reg(nd.A), e.reg(nd.B)
+	t, ok := r, true
+	if r == x {
+		t, ok = e.idleVector(r)
+	}
+	if !ok {
+		e.a.MOVStore(shiftCount(), cnt)
+		mem(r, x, shiftCount())
+		return
+	}
+	e.a.VMOVDToX(t, cnt)
+	by(r, x, t)
+}
+
+// idleVector is a vector register no value of the kernel is bound to, other
+// than avoid, and whether there is one.
+func (e *x86Lowerer) idleVector(avoid x86.Reg) (x86.Reg, bool) {
+	for r, idle := range e.idleVectors() {
+		if idle && x86.Reg(r) != avoid && r < 16 {
+			return x86.Reg(r), true
+		}
+	}
+	return 0, false
+}
+
 // onesSlot is the red zone's vector of ones words below shiftCount, where
 // no register holds the byte dots' (Kernel.Ones).
 func onesSlot() x86.Mem { return x86.At(x86.RSP, -160) }
@@ -694,8 +726,7 @@ func (e *x86Lowerer) node(i int) {
 			return
 		}
 		if k.Nodes[nd.B].Op != OpConst && !e.words[nd.B] {
-			a.MOVStore(shiftCount(), e.reg(nd.B))
-			a.VPSRADMem(e.reg(i), e.reg(nd.A), shiftCount())
+			e.shiftByCount(i, a.VPSRADBy, a.VPSRADMem)
 			return
 		}
 		if k.Nodes[nd.B].Op != OpConst {
@@ -751,13 +782,10 @@ func (e *x86Lowerer) node(i int) {
 		// A shift by a computed count shifts each lane by its own; only a
 		// constant count is an immediate.
 		if e.words[i] && (nd.Op == OpShl || nd.Op == OpShr) && k.Nodes[nd.B].Op != OpConst && !e.words[nd.B] {
-			// One count for every lane, from a general register: through
-			// the count's word below RSP.
-			a.MOVStore(shiftCount(), e.reg(nd.B))
 			if nd.Op == OpShl {
-				a.VPSLLDMem(e.reg(i), e.reg(nd.A), shiftCount())
+				e.shiftByCount(i, a.VPSLLDBy, a.VPSLLDMem)
 			} else {
-				a.VPSRLDMem(e.reg(i), e.reg(nd.A), shiftCount())
+				e.shiftByCount(i, a.VPSRLDBy, a.VPSRLDMem)
 			}
 			return
 		}
