@@ -134,3 +134,66 @@ func TestTheProjectionLeavesItsCardForEverySession(t *testing.T) {
 		})
 	}
 }
+
+// TestTheSqueezeTakesTheProjectionHomeWithTheLastBlock places every block
+// and the projection on a card, decodes, then has the step's relocation
+// (relocateUntil) move every block home on a device that is not over its
+// budget once they are gone -- a floor's squeeze that the blocks' weights
+// answered. The projection the engine placed comes home with the last block,
+// as a move of blocks takes it (MoveBlocks): the card must hold none of it,
+// and the next token projects on the CPU.
+//
+// VIOLATION SIGNATURE: with the projection left to squeezeHeadHome, which
+// runs only while the device is still over, the instance projects on the card
+// with no block there: "the projection is on a device".
+func TestTheSqueezeTakesTheProjectionHomeWithTheLastBlock(t *testing.T) {
+	dev := stepDevices()[0]
+	g, err := openGPU(t, gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff))
+	if err != nil || g == nil {
+		noDevice(t, dev, err)
+	}
+	defer g.Close()
+	m, err := model.Open(jlmOf(t, testmodels.Path("Llama-3.2-1B-Instruct-Q4_K_M.gguf")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	nl := m.Cfg.NLayer
+	prompt := m.Vocab.Encode("The capital of France is a city that", true)
+	in := testInstance(t, m, len(prompt)+8, WithPlacement(Placement{Rest: &Place{On: dev}}))
+	defer in.Close()
+	if err := in.SetDevice(g); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(in.placedOn(dev)); n != nl || !in.HeadOnDevice() {
+		t.Skipf("%s took %d of %d blocks, the projection %v: %s", dev, n, nl, in.HeadOnDevice(), g.Err())
+	}
+	logits, err := in.Prefill(prompt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if logits, err = in.Forward(Greedy(logits)); err != nil {
+		t.Fatal(err)
+	}
+	held := g.DevStats()[0].HeadBytes
+	if held == 0 {
+		t.Fatal("the card holds none of the projection after a token on it: the gate needs it there")
+	}
+	in.SetRelocate(true)
+	in.relocateUntil(in.pos, func() bool { return in.devCount() == 0 })
+	left := g.DevStats()[0].HeadBytes
+	t.Logf("the step's relocation moved %d blocks home; the projection on a device %v; %d bytes of it on the card, %d before", nl-in.devCount(), in.HeadOnDevice(), left, held)
+	if in.devCount() != 0 {
+		t.Fatalf("the relocation left %d blocks on the card", in.devCount())
+	}
+	if in.HeadOnDevice() || left != 0 {
+		t.Fatalf("every block home through the step's relocation: the projection is on a device %v, the card holds %d bytes of it, %d before", in.HeadOnDevice(), left, held)
+	}
+	before := g.DevStats()[0].Heads
+	if _, err := in.Forward(Greedy(logits)); err != nil {
+		t.Fatal(err)
+	}
+	if n := g.DevStats()[0].Heads - before; n != 0 {
+		t.Fatalf("with every block and the projection home the card ran %d projections", n)
+	}
+}

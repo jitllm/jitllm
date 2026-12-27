@@ -3040,6 +3040,7 @@ func (s *Instance) relocateUntil(pos int, fits func() bool) {
 	// Before and after: a block a relocation takes home may part a KV-sharing
 	// group (fixKVGroups).
 	s.fixKVGroups()
+	defer s.headFollows(s.headBeside())
 	defer s.fixKVGroups()
 	sp := s.ldSpill
 	// The CPU is a destination only where the caller listed it.
@@ -3128,6 +3129,35 @@ func (s *Instance) relocateUntil(pos int, fits func() bool) {
 	if s.devCount() == 0 {
 		s.squeezeHeadHome()
 	}
+}
+
+// headBeside is the device holding the projection the engine placed, and
+// whether a block runs beside it there.
+func (s *Instance) headBeside() (string, bool) {
+	if s.head == nil || s.headNamed {
+		return "", false
+	}
+	nd, named := s.ld.(nn.NamedDevice)
+	if !named {
+		return "", s.devCount() > 0
+	}
+	at, on := nd.HeadDeviceName()
+	return at, on && s.anyBlockOn(nd, at)
+}
+
+// headFollows takes the projection the engine placed home once the blocks
+// that ran beside it on device at have left it, as a move of blocks does
+// (MoveBlocks): the next block a card takes brings it back (headBack). A
+// projection the caller named stays.
+func (s *Instance) headFollows(at string, beside bool) {
+	if !beside || s.head == nil || s.headNamed {
+		return
+	}
+	if nd, named := s.ld.(nn.NamedDevice); named && s.anyBlockOn(nd, at) || !named && s.devCount() > 0 {
+		return
+	}
+	s.releaseHead()
+	s.headHome = true
 }
 
 // askRoom asks the caller's room maker (WithRoomMaker) for room until fits
