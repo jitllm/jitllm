@@ -164,8 +164,13 @@ func gridWord[V any](a Arith[V], l TypeLayout, rows int, r, c V) V {
 			s = a.Add(s, a.Shl(a.And(p, u(1)), u(7)))
 		}
 		s4 := a.And(a.Shr(s, a.Rem(e, u(8))), u(0xf))
-		m := a.Mul(a.And(a.Mul(s4, u(0x00204081)), ones), u(0xff))
-		w = add(a.Xor(w, m), a.And(m, ones))
+		one := a.And(a.Mul(s4, u(0x00204081)), ones)
+		m := a.Mul(one, u(0xff))
+		if g.carryFree() {
+			w = a.Add(a.Xor(w, m), one)
+		} else {
+			w = add(a.Xor(w, m), one)
+		}
 	}
 	if g.Delta.Bits > 0 {
 		even := u(0x00ff00ff)
@@ -176,6 +181,19 @@ func gridWord[V any](a Arith[V], l TypeLayout, rows int, r, c V) V {
 		w = add(w, a.Mul(k, ones))
 	}
 	return w
+}
+
+// carryFree reports whether every value of g's table is 1 to 127: a value
+// negated as its bits flipped and one added is then 1 to 255, so the four
+// bytes of a word take the one added together, no byte carrying into the
+// next.
+func (g *Grid) carryFree() bool {
+	for i := range len(g.Entries) {
+		if v := g.Entries[i]; v == 0 || v > 127 {
+			return false
+		}
+	}
+	return true
 }
 
 // QK is a grid type's super-block: the elements one d covers.

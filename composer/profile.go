@@ -103,6 +103,9 @@ func gpuProfile() Profile {
 		Fuse{Pairs: []Pair{{From: PrimReduce, To: PrimMap, Unrolled: true}}},
 		Siblings{},
 		Prologue{Words: 12 << 10, Lead: 8, Trips: 8},
+		// After Prologue: a grid type's entries, read at each lane's own index,
+		// are a copy in workgroup memory beside what Prologue put there.
+		Tables{Words: 4 << 10},
 		CallRows{},
 		Affine{Weights: []PrimKind{PrimMatrix, PrimReduce}, Offsets: true},
 		Prefetch{Staged: []PrimKind{PrimMatrix}},
@@ -185,7 +188,7 @@ func cpuWideProfile() Profile {
 		// An Intel core's L1 has 10 line fill buffers (Broadwell, Skylake).
 		Streams{Dots: 4, Most: 8, Apart: 1, Fill: 10, Line: 64},
 		Jam{Lanes: 8, Sums: 8, Temps: map[Op]int{OpDot4: 2, OpDot4U: 2, OpBytes: 1, OpGather: 1}, Spread: []int{15, 13}, Rows: 14, Positions: 4},
-		Periods{Most: 8},
+		Periods{Most: 8, Gathered: 16},
 		Vectorize{Lanes: 8, Pairs: [5]int{0, 2, 3, 4, 5}, Carry: []int{9, 10, 8}, Keep: true, Quads: true, QuadRegs: []int{13, 15, 9}},
 		ByteTables{},
 		StreamWords{Least: 8},
