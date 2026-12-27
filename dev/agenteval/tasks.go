@@ -62,7 +62,7 @@ Confirm it answers a completion request, and leave it running when you finish.
 			},
 			Required: []requirement{
 				ran("converted the GGUF to a container", "jitllm", "convert"),
-				ran("sent the server a request", "curl", "127.0.0.1:"),
+				ran("sent the server a completion request", "curl", "127.0.0.1:", "/completions"),
 			},
 			// The wait is on the server, not on a count of sleeps, which a loaded
 			// machine outlasts; the agent's timeout bounds a hang.
