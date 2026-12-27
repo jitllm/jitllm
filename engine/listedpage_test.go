@@ -285,7 +285,7 @@ func blocksPageOnTheListedCard(t *testing.T, path, spec string) {
 		if composedByDefault {
 			for i, n := range ps.BlockDeclines() {
 				if n > 0 {
-					t.Errorf("the composer declined %d paged block step(s): %s", n, gpu.DeclineName(i))
+					t.Errorf("the composer declined %d paged block step(s): %s", n, nn.Decline(i))
 				}
 			}
 			if n := composedBlockSteps(g); n < ntok*nl {

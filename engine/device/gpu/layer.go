@@ -3193,7 +3193,7 @@ func (g *devTier) layersCall(sid uint64, lo, hi, pos, n int, x []float32, cs nn.
 	// at positions not yet reached, which decode overwrites, and no earlier row
 	// attends to them because the scores mask past each row's causal count.
 	if n != 1 {
-		bw := batchWidth
+		bw := nn.MaxDevicePrefillChunk
 		if n > bw {
 			g.fail(fmt.Sprintf("batch n=%d width=%d head=%v", n, bw, head != nil))
 			return false
@@ -3257,7 +3257,7 @@ func (g *devTier) layersCall(sid uint64, lo, hi, pos, n int, x []float32, cs nn.
 		if ok {
 			w = ww
 		}
-		bbs, dbs, sub := g.bbs[w], g.bs, max(g.promptW, nn.MaxPrefillChunk)
+		bbs, dbs, sub := g.bbs[w], g.bs, max(g.promptW, narrowChunk)
 		if composed {
 			sub = g.pagedCall(lo, hi, g.promptW)
 		}
@@ -3834,7 +3834,7 @@ func (g *devTier) prologue(a *submitArgs, sid uint64, bs *blockScratch, lo, hi, 
 		}
 	}
 	if toks == nil && !embedSrv && g.bs.embTok != nil && len(g.stepToks) > 0 {
-		toks = g.tokWords(g.stepToks, min(R, batchWidth))
+		toks = g.tokWords(g.stepToks, min(R, nn.MaxDevicePrefillChunk))
 	}
 	if pe == nil {
 		// Only the call's rows are staged and uploaded (layersSession): a
@@ -4042,7 +4042,7 @@ func (g *devTier) prologue(a *submitArgs, sid uint64, bs *blockScratch, lo, hi, 
 	}
 	if gridSrv {
 		if _, err := g.servedGridTable(bs, R); err != nil {
-			g.Steps.Decline(nn.PartTable, partNotFormed)
+			g.Steps.Decline(nn.PartTable, nn.DeclineNotFormed)
 			return refuse("the composed grid table: %v", err)
 		}
 	}
@@ -4068,7 +4068,7 @@ func (g *devTier) prologue(a *submitArgs, sid uint64, bs *blockScratch, lo, hi, 
 	persistOn := R == 1 && rag == nil && !(bs.pkv != nil && bs.pkv.st != nil) && g.ensurePersist()
 	// The head the composer serves in this call: its graph whole, or the call
 	// is refused.
-	headWhy := partServes
+	headWhy := nn.DeclineServes
 	// Every head is the head scratch's graph at the rows it projects: a
 	// decode step's or a prompt's one row, a chunk's folded last row, a
 	// ragged step's wanted rows or every row of a chunk. A prompt's call,
@@ -4103,7 +4103,7 @@ func (g *devTier) prologue(a *submitArgs, sid uint64, bs *blockScratch, lo, hi, 
 	// picked rows' form is the head's own arithmetic at them, else the gather
 	// over the logits. The projection's bias is the pick head's own.
 	pickAsked := pickWant
-	pickHeadSrv := pickAsked && composedHead && headWhy == partServes && hb.pickHead != nil && head.PickHead == hb.pickHead &&
+	pickHeadSrv := pickAsked && composedHead && headWhy == nn.DeclineServes && hb.pickHead != nil && head.PickHead == hb.pickHead &&
 		hb.pickRowsExact()
 	pickSrv := pickAsked && !pickHeadSrv && hb.pickGraph != nil && head.PickGraph == hb.pickGraph
 	pick := pickWant && g.prepPick(head, pickHeadSrv || pickSrv)
@@ -4137,12 +4137,12 @@ func (g *devTier) prologue(a *submitArgs, sid uint64, bs *blockScratch, lo, hi, 
 	}
 	// A pick that projects its labels' rows alone leaves no logits.
 	pickOnly := pick && !fold && pickHeadSrv
-	headSrv := composedHead && headWhy == partServes
+	headSrv := composedHead && headWhy == nn.DeclineServes
 	// The composer is the only path: a head it does not serve is refused.
 	if head != nil && !headSrv {
 		reason := "the composer was not asked for it"
 		if composedHead {
-			reason = DeclineName(int(headWhy))
+			reason = headWhy.String()
 		}
 		return refuse("the composer does not serve the head: %s", reason)
 	}
@@ -4402,9 +4402,9 @@ type submitArgs struct {
 	parOK, allRows bool
 	hVecs          []roleBuf
 	// headWhy is why the composer is not asked for the head at this one-row
-	// step, partServes where it is; pickOnly says the head projects the
+	// step, nn.DeclineServes where it is; pickOnly says the head projects the
 	// picked labels alone.
-	headWhy  partDecline
+	headWhy  nn.Decline
 	pickOnly bool
 	// pickHeadSrv and pickSrv say the composer picks the labels: its head
 	// over the picked rows alone, or its gather over the logits.
@@ -4572,7 +4572,7 @@ func (g *devTier) layersSession(s backend.Session) {
 					}
 					continue
 				}
-				why := partServes
+				why := nn.DeclineServes
 				if R > 1 && l.stream != nil && nrow > l.pagedRows() {
 					// pagedCall holds every composed call to the rows a streamed
 					// block's pages hold.
@@ -4584,7 +4584,7 @@ func (g *devTier) layersSession(s backend.Session) {
 				}
 				var sv, cp *servedPart
 				var inst *partInst
-				if why == partServes {
+				if why == nn.DeclineServes {
 					var serr error
 					g.keeping = l.linear && g.keepStep(rag, l)
 					sv, inst, cp, serr = g.servedStep(bs, l, li, p, R, rag == nil || rag.oneSequence())
@@ -4604,7 +4604,7 @@ func (g *devTier) layersSession(s backend.Session) {
 						continue
 					}
 					if inst == nil {
-						why = partNoRoom
+						why = nn.DeclineNoRoom
 					}
 					if sv != nil {
 						sv.keys = a.nCap
@@ -4621,15 +4621,15 @@ func (g *devTier) layersSession(s backend.Session) {
 						}
 					}
 				}
-				if why != partServes {
+				if why != nn.DeclineServes {
 					g.Steps.Decline(kind, why)
 				}
 				// The composer is the only path: a block it does not serve is
 				// refused, never run on the tier's own kernels.
 				if inst == nil {
 					if err == nil {
-						err = fmt.Errorf("tier: the composer does not serve block %d at %d rows: %s", li, R, DeclineName(int(why)))
-						if why == partNoRoom && g.LastErr != "" {
+						err = fmt.Errorf("tier: the composer does not serve block %d at %d rows: %s", li, R, why)
+						if why == nn.DeclineNoRoom && g.LastErr != "" {
 							err = fmt.Errorf("%w (%s)", err, g.LastErr)
 						}
 					}
@@ -6040,8 +6040,17 @@ func scoreStride(p *nn.LayerPlan, rows int) int {
 	return p.MaxSeq
 }
 
-// batchWidth is how many token positions one batched submission carries.
-const batchWidth = nn.MaxDevicePrefillChunk
+// narrowChunk is the narrower sub-chunk a device that cannot hold its wide
+// scratch takes.
+const narrowChunk = 128
+
+// maxStreamedChunk is the widest chunk the engine hands a device whose
+// blocks stream their experts through a page space: a block takes the
+// chunk's rows in pieces one after another, so the experts its rows select
+// are brought to the card once for the chunk and not once a piece. A chunk
+// wider than the experts' union buys no fewer bytes, and costs the host a
+// residual of its rows.
+const maxStreamedChunk = 4096
 
 // prepBatch builds the batched scratch and the composer's prompt forms at
 // its width, on the first prompt that asks for one rather than at PrepLayer

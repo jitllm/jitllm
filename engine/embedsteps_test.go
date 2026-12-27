@@ -11,6 +11,7 @@ import (
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/nn"
 )
 
 // TestEmbedStepsMatchAlone holds a request's inputs embedded as rows of
@@ -60,7 +61,7 @@ func TestEmbedStepsMatchAlone(t *testing.T) {
 			if k == 0 {
 				sess[k], err = pool.NewSession(e.MaxTokens())
 			} else {
-				sess[k], err = pool.NewRowSession(min(e.MaxTokens(), MaxStepRows))
+				sess[k], err = pool.NewRowSession(min(e.MaxTokens(), nn.MaxDevicePrefillChunk))
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -151,13 +152,13 @@ func TestEmbedRowSessionsHoldNoLogits(t *testing.T) {
 		t.Fatal(err)
 	}
 	tok := m.EmbedIDs("salt")
-	seqs := make([][]int32, MaxStepRows)
+	seqs := make([][]int32, nn.MaxDevicePrefillChunk)
 	for i := range seqs {
 		seqs[i] = tok[len(tok)-1:]
 	}
 	n := StepSequences(seqs)
-	if n != MaxStepRows {
-		t.Fatalf("%d one-token inputs a step, want %d", n, MaxStepRows)
+	if n != nn.MaxDevicePrefillChunk {
+		t.Fatalf("%d one-token inputs a step, want %d", n, nn.MaxDevicePrefillChunk)
 	}
 	serve := func(t *testing.T, g *gpu.GPU) (*Instance, *Pool) {
 		in, err := NewInstance(m, min(m.Cfg.NCtx, model.EmbedMaxSeq), WithKVF16(false))
@@ -208,7 +209,7 @@ func TestEmbedRowSessionsHoldNoLogits(t *testing.T) {
 	t.Run("heap", func(t *testing.T) {
 		_, pool := serve(t, nil)
 		defer pool.Close()
-		step := min(e.MaxTokens(), MaxStepRows)
+		step := min(e.MaxTokens(), nn.MaxDevicePrefillChunk)
 		wide, perWide := open(t, pool, n-1, e.MaxTokens(), true)
 		closeAll(wide)
 		full, perFull := open(t, pool, n-1, step, true)
@@ -253,7 +254,7 @@ func TestEmbedRowSessionsHoldNoLogits(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			rows, per := open(t, pool, k-1, min(e.MaxTokens(), MaxStepRows), false)
+			rows, per := open(t, pool, k-1, min(e.MaxTokens(), nn.MaxDevicePrefillChunk), false)
 			sess := append([]*Session{first}, rows...)
 			defer closeAll(sess)
 			for _, s := range sess {
@@ -304,10 +305,10 @@ func TestStepSequencesFollowsTheStepRows(t *testing.T) {
 		{"none", nil, 0},
 		{"one", ones(1, 3), 1},
 		{"forty single tokens", ones(40, 1), 40},
-		{"past a step of single tokens", ones(MaxStepRows+3, 1), MaxStepRows},
-		{"each past half a step", ones(4, MaxStepRows/2+1), 1},
-		{"a step's quarters", ones(9, MaxStepRows/4), 4},
-		{"one wider than a step leads", append(ones(1, MaxStepRows+1), ones(2, 1)...), 2},
+		{"past a step of single tokens", ones(nn.MaxDevicePrefillChunk+3, 1), nn.MaxDevicePrefillChunk},
+		{"each past half a step", ones(4, nn.MaxDevicePrefillChunk/2+1), 1},
+		{"a step's quarters", ones(9, nn.MaxDevicePrefillChunk/4), 4},
+		{"one wider than a step leads", append(ones(1, nn.MaxDevicePrefillChunk+1), ones(2, 1)...), 2},
 	} {
 		if got := StepSequences(c.seqs); got != c.want {
 			t.Errorf("%s: %d sequences a step, want %d", c.name, got, c.want)

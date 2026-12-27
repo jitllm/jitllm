@@ -577,7 +577,7 @@ func (g *devTier) rowsChain(rs []run, st *ragStep, x []float32, cs nn.RopeTables
 		} else {
 			w = g.rowsWidth(r.lo, n)
 		}
-		if grp < n || w > batchWidth || g.bs == nil || h != nil && (g.bs.head == nil || !g.bs.head.ok) {
+		if grp < n || w > nn.MaxDevicePrefillChunk || g.bs == nil || h != nil && (g.bs.head == nil || !g.bs.head.ok) {
 			fit = false
 			break
 		}

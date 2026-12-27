@@ -218,7 +218,7 @@ func embedOpenHonoursAPageBudget(t *testing.T, path string) {
 		t.Error("the composed CPU served no block step of the paged model")
 	}
 	if declined[nn.DeclineNoRoom] > 0 {
-		t.Errorf("the composed CPU declined %d block step(s): %s", declined[nn.DeclineNoRoom], nn.DeclineName(int(nn.DeclineNoRoom)))
+		t.Errorf("the composed CPU declined %d block step(s): %s", declined[nn.DeclineNoRoom], nn.DeclineNoRoom.String())
 	}
 	_, reads, _ := tight.PageStats(b.st.fr)
 	t.Logf("budget %d of %d page bytes: %d page reads, %d block steps served", b.st.fr.Budget(), allPages, reads, served)

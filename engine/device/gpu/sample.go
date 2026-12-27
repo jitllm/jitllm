@@ -17,16 +17,13 @@ import (
 // -- the penalty, the k best, the cuts and the walk at the caller's uniform
 // -- and the token is read back in place of the vocabulary's logits.
 
-// sampleMaxK is the largest k the device serves. It sizes nothing a
-// recording names; a larger k reads the row back and the CPU draws.
-const sampleMaxK = nn.SampleMaxK
 
 // prepSample readies this lane's buffers for head's sampler, false where its
 // k is past the bound or its window is not a row over the vocabulary: the
 // call reads the logits back. Callers hold g.mu, outside any Session.
 func (g *devTier) prepSample(head *nn.Head) bool {
 	n, k := head.W.Rows, head.SampleK
-	if k < 1 || k >= n || k > sampleMaxK || !head.SamplePenalty.Off() && len(head.SampleWindow) != n {
+	if k < 1 || k >= n || k > nn.SampleMaxK || !head.SamplePenalty.Off() && len(head.SampleWindow) != n {
 		return false
 	}
 	w := g.scratchWin()
@@ -97,7 +94,7 @@ func (g *devTier) prepRowDraws(head *nn.Head, bs, hb *blockScratch, n int) uint8
 	}
 	forms := uint8(0)
 	for _, d := range head.RowDraws[:n] {
-		if d.K < 1 || d.K >= v || d.K > sampleMaxK || !d.Penalty.Off() && len(d.Window) != v {
+		if d.K < 1 || d.K >= v || d.K > nn.SampleMaxK || !d.Penalty.Off() && len(d.Window) != v {
 			return 0
 		}
 		switch d.Form {

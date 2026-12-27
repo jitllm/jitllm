@@ -13,7 +13,7 @@ import (
 // above it or below.
 //
 // Both halves are needed and neither is enough. ChunkRows was
-// min(pin, nn.MaxHostPrefillChunk), so a pin could only ever narrow and no
+// min(pin, BlockRows), so a pin could only ever narrow and no
 // width above 512 had been measured at all. Had only that clamp gone,
 // Blocks.calls runs a step in calls of the form's rows, so a 1024-row chunk
 // against a form composed for 512 is two 512-row calls and the pin buys
@@ -25,11 +25,7 @@ import (
 // are rows by heads by the context's keys (ownOffHeap), so the width
 // multiplies a buffer that already grows with the context.
 func TestAPinnedChunkIsTheWidthTheFormsAreComposedFor(t *testing.T) {
-	if BlockRows != nn.MaxHostPrefillChunk {
-		t.Fatalf("the CPU device's default chunk is %d and nn.MaxHostPrefillChunk is %d: this gate "+
-			"compares a pin against the default and would be comparing two defaults", BlockRows, nn.MaxHostPrefillChunk)
-	}
-	wide, narrow := 2*nn.MaxHostPrefillChunk, nn.MaxHostPrefillChunk/4
+	wide, narrow := 2*BlockRows, BlockRows/4
 	for _, tc := range []struct {
 		name string
 		pin  int

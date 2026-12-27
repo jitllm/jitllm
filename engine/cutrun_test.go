@@ -104,7 +104,7 @@ func TestRoutedExpertsRunOnTheCPUBesideTheCard(t *testing.T) {
 				cpu1, declined := s.Account(nn.CPU).Steps.Of(nn.ComposedBlock)
 				for i, n := range declined {
 					if n > 0 {
-						t.Fatalf("the CPU device declined %d block steps: %s", n, nn.DeclineName(i))
+						t.Fatalf("the CPU device declined %d block steps: %s", n, nn.Decline(i))
 					}
 				}
 				// The prompt is a call of its rows, every token one.

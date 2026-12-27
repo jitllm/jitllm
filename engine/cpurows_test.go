@@ -299,7 +299,7 @@ func cpuSessionSteps(t *testing.T, m *model.Model, prompts [][]int32, steps []in
 		served, declined := states[0].Account(nn.CPU).Steps.Of(nn.ComposedBlock)
 		for i, n := range declined {
 			if n > 0 {
-				t.Fatalf("a step across sessions: %d block steps declined: %s (%v)", n, nn.DeclineName(i), states[0].Account(nn.CPU).FormErr)
+				t.Fatalf("a step across sessions: %d block steps declined: %s (%v)", n, nn.Decline(i), states[0].Account(nn.CPU).FormErr)
 			}
 		}
 		if want := calls * m.Cfg.NLayer; served-before < want {
@@ -327,7 +327,7 @@ func cpuServed(t *testing.T, s *Instance, what string, want int, composed bool) 
 	}
 	for i, n := range declined {
 		if n > 0 {
-			t.Fatalf("%s: %d block steps declined: %s (%v)", what, n, nn.DeclineName(i), s.Account(nn.CPU).FormErr)
+			t.Fatalf("%s: %d block steps declined: %s (%v)", what, n, nn.Decline(i), s.Account(nn.CPU).FormErr)
 		}
 	}
 	if served < want {

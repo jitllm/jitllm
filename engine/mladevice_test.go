@@ -301,7 +301,7 @@ func mlaSeamMoves(t *testing.T, m *model.Model, gpux *gpu.GPU, ids []int32, want
 	if composed {
 		for i, n := range declined {
 			if n > 0 {
-				t.Fatalf("the CPU's third: %d block steps declined: %s (%v)", n, nn.DeclineName(i), st.Account(nn.CPU).FormErr)
+				t.Fatalf("the CPU's third: %d block steps declined: %s (%v)", n, nn.Decline(i), st.Account(nn.CPU).FormErr)
 			}
 		}
 		if served-before != (b-a)*m.Cfg.NLayer {

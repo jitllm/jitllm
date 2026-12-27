@@ -7,7 +7,6 @@ import (
 
 	"github.com/jitllm/jitllm/model"
 
-	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/nn"
 )
 
@@ -108,7 +107,7 @@ func servesComposed(t *testing.T, m *model.Model, ids []int32, bound float64, vs
 		}
 		for i, k := range st.BlockDeclines() {
 			if k > 0 {
-				t.Fatalf("%d block step(s) declined because %s", k, gpu.DeclineName(i))
+				t.Fatalf("%d block step(s) declined because %s", k, nn.Decline(i))
 			}
 		}
 		if st.UnformedAtStep != 0 {

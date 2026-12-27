@@ -10,9 +10,6 @@ import (
 	"github.com/jitllm/jitllm/nn"
 )
 
-// MaxPrefillChunk is the most rows a step on the CPU device carries.
-const MaxPrefillChunk = nn.MaxHostPrefillChunk
-
 // chunkWidth is how many rows one prompt chunk runs: the host's chunk, or the
 // device's where the session places blocks.
 func (s *Instance) chunkWidth() int {

@@ -7,7 +7,6 @@ import (
 
 	"github.com/jitllm/jitllm/model"
 
-	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testmodels"
@@ -173,8 +172,8 @@ func TestComposedLatentViolations(t *testing.T) {
 					n += st.ReplayedPart(parts)
 					declined := 0
 					for i, k := range st.BlockDeclines() {
-						if k > 0 && gpu.DeclineName(i) != composedNoGraph {
-							t.Fatalf("the composer declined %d block step(s): %s", k, gpu.DeclineName(i))
+						if k > 0 && nn.Decline(i).String() != composedNoGraph {
+							t.Fatalf("the composer declined %d block step(s): %s", k, nn.Decline(i))
 						}
 						declined += k
 					}

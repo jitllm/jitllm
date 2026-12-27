@@ -51,7 +51,7 @@ func (g *devTier) EmbedRows(ids []int32, pos int, dst []float32) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	bs := g.bs
-	if n == 0 || n > batchWidth || bs == nil {
+	if n == 0 || n > nn.MaxDevicePrefillChunk || bs == nil {
 		return false
 	}
 	kind := nn.PartEmbed
@@ -63,24 +63,24 @@ func (g *devTier) EmbedRows(ids []int32, pos int, dst []float32) bool {
 		return false
 	}
 	eerr := bs.embedServes()
-	why := partServes
+	why := nn.DeclineServes
 	switch {
 	case errors.Is(eerr, errEmbedRoom):
-		why = partNoRoom
+		why = nn.DeclineNoRoom
 	case eerr != nil:
 		g.fail(eerr.Error())
-		why = partNotFormed
+		why = nn.DeclineNotFormed
 	}
-	if why == partServes && bs.embStreams() > 1 && len(dst) != n*bs.embW.k*bs.embStreams() {
+	if why == nn.DeclineServes && bs.embStreams() > 1 && len(dst) != n*bs.embW.k*bs.embStreams() {
 		// The streams past the first are the graph's too: the destination
 		// is the whole stream-major residual.
 		g.fail(fmt.Sprintf("input rows of %d tokens into %d words: the graph writes %d streams", n, len(dst), bs.embStreams()))
 		return false
 	}
-	if why == partServes && !g.embedBufs(bs) {
-		why = partNoRoom
+	if why == nn.DeclineServes && !g.embedBufs(bs) {
+		why = nn.DeclineNoRoom
 	}
-	if why != partServes {
+	if why != nn.DeclineServes {
 		g.Steps.Decline(kind, why)
 		return false
 	}
@@ -121,7 +121,7 @@ func (bs *blockScratch) embSideWords() int {
 	if !bs.embWritesSide() {
 		return 0
 	}
-	return batchWidth * bs.p.SideW
+	return nn.MaxDevicePrefillChunk * bs.p.SideW
 }
 
 // embedOuts is the buffers input rows writing s streams write at R rows of
@@ -313,7 +313,7 @@ func (g *devTier) embedBufs(bs *blockScratch) bool {
 		return true
 	}
 	defer g.scratchWin().close() // the scratch's own buffers (scratch.go)
-	for _, b := range [...]embedBufsRow{{&bs.embTok, batchWidth}, {&bs.embPos, 1 + batchWidth}} {
+	for _, b := range [...]embedBufsRow{{&bs.embTok, nn.MaxDevicePrefillChunk}, {&bs.embPos, 1 + nn.MaxDevicePrefillChunk}} {
 		if *b.buf != nil {
 			continue
 		}
@@ -338,7 +338,7 @@ type embedBufsRow struct {
 // (shareHead). Callers hold mu.
 func (g *devTier) castBufs(bs *blockScratch) bool {
 	defer g.scratchWin().close() // the scratch's own buffers (scratch.go)
-	for _, b := range [...]embedBufsRow{{&bs.embCast, batchWidth * bs.embW.k * max(bs.embStreams(), 1)}, {&bs.embPLE, bs.embSideWords()}} {
+	for _, b := range [...]embedBufsRow{{&bs.embCast, nn.MaxDevicePrefillChunk * bs.embW.k * max(bs.embStreams(), 1)}, {&bs.embPLE, bs.embSideWords()}} {
 		if *b.buf != nil || b.words == 0 {
 			continue
 		}
@@ -402,7 +402,7 @@ func (g *devTier) embedRowsAt(bs *blockScratch, n int) int {
 	case g.promptsReserved():
 		// Rows wider than every width held: the widest a promise holds,
 		// formed at placement (prewarmComposedHead), its rows the call's.
-		return batchWidth
+		return nn.MaxDevicePrefillChunk
 	}
 	return n
 }
@@ -474,7 +474,7 @@ func (g *devTier) materializeComposed(pe *embPend) bool {
 		return false
 	}
 	if !g.castBufs(bs) {
-		g.Steps.Decline(pe.kind, partNoRoom)
+		g.Steps.Decline(pe.kind, nn.DeclineNoRoom)
 		return false
 	}
 	R := g.embedRowsAt(bs, len(pe.ids))

@@ -116,7 +116,7 @@ const (
 
 // Steps is what a device served an instance, part by part: the steps the
 // composer's forms ran there, the steps it declined and why
-// (DeclineName), and the steps of several rows its recurrent blocks
+// (Decline.String), and the steps of several rows its recurrent blocks
 // ran whole on their rows' form or a row at a time. The CPU counts its input
 // rows, streams and prediction entry by the row.
 type Steps struct {

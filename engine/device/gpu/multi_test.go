@@ -188,7 +188,7 @@ func TestHeadOnlySubmissionReachesItsDevice(t *testing.T) {
 // caller then ran the whole prompt again a row at a time.
 func TestAWideChunkReachesAHeadOffTheLastDevice(t *testing.T) {
 	p := fakePlan()
-	p.MaxSeq = 2 * batchWidth
+	p.MaxSeq = 2 * nn.MaxDevicePrefillChunk
 	ws := blocks(p, 3)
 	a, b := &fakeDev{}, &fakeDev{}
 	g, err := New([]Slot{{Dev: a, Bytes: 1 << 40, Name: "fake:0"}, {Dev: b, Bytes: 1 << 40, Name: "fake:1"}},
@@ -218,7 +218,7 @@ func TestAWideChunkReachesAHeadOffTheLastDevice(t *testing.T) {
 	if !g.ReserveKV(p.MaxSeq) {
 		t.Fatalf("ReserveKV: %s", g.Err())
 	}
-	n := batchWidth + batchWidth/2
+	n := nn.MaxDevicePrefillChunk + nn.MaxDevicePrefillChunk/2
 	x := make([]float32, n*p.NEmbd)
 	cs := make([]float32, n*p.NRot)
 	a.log, b.log = nil, nil

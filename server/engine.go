@@ -81,7 +81,7 @@ type Config struct {
 	// beside the rows already decoding, which bounds how much admitting a
 	// prompt holds each of their tokens up. Zero takes a device prefill chunk
 	// (nn.MaxDevicePrefillChunk), the pieces the device would cut it into
-	// anyway; a step never carries more than engine.MaxStepRows rows in all.
+	// anyway; a step never carries more than nn.MaxDevicePrefillChunk rows in all.
 	PromptChunk int
 
 	// StepPromptTokens bounds the prompt tokens one step carries beside
@@ -1167,11 +1167,11 @@ func (e *Engine) tierOptions(sessions int, tierConfig func(*gpu.Config), hostBud
 		gpu.WithPoolRegistry(e.pools),
 		gpu.WithConfig(func(c *gpu.Config) {
 			c.Sessions = sessions
-			// The step loop (newStepLoop) runs steps of up to MaxStepRows
+			// The step loop (newStepLoop) runs steps of up to nn.MaxDevicePrefillChunk
 			// rows: the device reserves their scratch at placement, or a card
 			// the blocks filled refuses the step.
 			if e.cfg.MaxBatchRows != 1 {
-				c.StepRows = engine.MaxStepRows
+				c.StepRows = nn.MaxDevicePrefillChunk
 			}
 			if tierConfig != nil {
 				tierConfig(c)

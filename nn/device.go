@@ -222,7 +222,8 @@ const (
 )
 
 // PickMax is the most ids a device's label pick (Head.Pick) reads: a label
-// readout's every option at its whole group. Its forms are made for it once.
+// readout's every option at its whole group. Its forms and buffers are made
+// for it once; a longer pick reads the row back and the caller gathers there.
 const PickMax = DecisionOptions * DecisionGroup
 
 // Head is the tail of a token: the output norm and the vocabulary projection.

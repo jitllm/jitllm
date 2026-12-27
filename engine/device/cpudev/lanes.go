@@ -371,9 +371,9 @@ func (l *Lanes) Err() string {
 		return fmt.Sprintf("the composer does not serve block %d on the CPU: %v", l.at, err)
 	}
 	if l.why == nn.DeclineNotFormed && l.e.comp.Err() != nil {
-		return fmt.Sprintf("the composer does not serve block %d on the CPU: %s (the first: %v)", l.at, nn.DeclineName(int(l.why)), l.e.comp.Err())
+		return fmt.Sprintf("the composer does not serve block %d on the CPU: %s (the first: %v)", l.at, l.why, l.e.comp.Err())
 	}
-	return fmt.Sprintf("the composer does not serve block %d on the CPU: %s", l.at, nn.DeclineName(int(l.why)))
+	return fmt.Sprintf("the composer does not serve block %d on the CPU: %s", l.at, l.why)
 }
 
 // ErrCause is a decline's cause (nn.CauseReporter): a call the lanes refuse

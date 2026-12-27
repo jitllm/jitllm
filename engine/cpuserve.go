@@ -29,7 +29,7 @@ import (
 // cpuHeadRefused is the composer's decline of the head on the CPU as the
 // step's error, as blockRefusal is a block's.
 func cpuHeadRefused(why nn.Decline) error {
-	return fmt.Errorf("model: the composer does not serve the head on the CPU: %s", nn.DeclineName(int(why)))
+	return fmt.Errorf("model: the composer does not serve the head on the CPU: %s", why)
 }
 
 // cpuRowsCap is the rows the CPU's parts of several rows (the head, the

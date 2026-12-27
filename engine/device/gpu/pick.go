@@ -14,17 +14,12 @@ import (
 // model's readout reads a question's label ids (model.Decider): a few
 // hundred bytes where the row is the vocabulary's 65536-151936 floats.
 
-// pickMax is the most ids a pick reads. It sizes the lane's buffers once, so a
-// recording, which names them, never outlives a regrown one. It is this
-// tier's choice, not a device limit: a longer pick reads the row back and the
-// caller gathers there.
-const pickMax = nn.PickMax
 
 // prepPick readies the pick for head where the composer picks (composed):
 // this lane's buffers. False leaves the call to read the logits back.
 // Callers hold g.mu, outside any Session.
 func (g *devTier) prepPick(head *nn.Head, composed bool) bool {
-	if k := len(head.Pick); !composed || k < 1 || k > pickMax || len(head.PickVals) < k {
+	if k := len(head.Pick); !composed || k < 1 || k > nn.PickMax || len(head.PickVals) < k {
 		return false
 	}
 	w := g.scratchWin()
@@ -40,7 +35,7 @@ func (g *devTier) pickBufs() bool {
 	}
 	var bufs [2]backend.Buf
 	for i := range bufs {
-		b, err := g.alloc(4 * pickMax)
+		b, err := g.alloc(4 * nn.PickMax)
 		if err != nil {
 			if i > 0 {
 				bufs[0].Free()
@@ -57,12 +52,12 @@ func (g *devTier) pickBufs() bool {
 // pickStage is the pick's ids as the gather reads them: every slot past the
 // pick's an id past the vocabulary, which the gather writes as zero.
 func (g *devTier) pickStage(head *nn.Head) []byte {
-	if cap(g.pickHost) < 4*pickMax {
-		g.pickHost = make([]byte, 4*pickMax)
+	if cap(g.pickHost) < 4*nn.PickMax {
+		g.pickHost = make([]byte, 4*nn.PickMax)
 	}
-	b := g.pickHost[:4*pickMax]
+	b := g.pickHost[:4*nn.PickMax]
 	n := uint32(head.W.Rows)
-	for i := range pickMax {
+	for i := range nn.PickMax {
 		id := n
 		if i < len(head.Pick) && head.Pick[i] >= 0 {
 			id = uint32(head.Pick[i])

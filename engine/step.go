@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/jitllm/jitllm/engine/device/cpudev"
 	"github.com/jitllm/jitllm/model"
 
 	"github.com/jitllm/jitllm/nn"
@@ -82,10 +83,6 @@ type Run struct {
 // logits (Run.Argmax, Run.Draw), false where that step read its logits back.
 func (s *Session) StepArgmax() (int32, bool) { return s.argmax, s.argmaxSet }
 
-// MaxStepRows is the most rows -- every run's tokens together -- one joint
-// step carries; a StepRuns over more goes one instance after another.
-const MaxStepRows = nn.MaxDevicePrefillChunk
-
 // StepRuns runs one step for several instances, each taking its run of tokens at
 // its own next positions, and returns, run by run, the session's logits after
 // the run's last token where the run wants them and nil where it does not. The
@@ -111,7 +108,7 @@ const MaxStepRows = nn.MaxDevicePrefillChunk
 //
 // An instance appears in at most one run, and every run has at least one token, a
 // span or a picture. Anything that cannot step jointly -- one instance, an instance
-// on the host, a batched instance, more than MaxStepRows rows -- runs one instance
+// on the host, a batched instance, more than nn.MaxDevicePrefillChunk rows -- runs one instance
 // after another (Prefill for a chunk, Forward for one token), which is the
 // same answer.
 func StepRuns(runs []Run) ([][]float32, error) {
@@ -253,7 +250,7 @@ func reserveRuns(runs []Run) error {
 // head, the per-row head; where one has no room, blocks move to the CPU,
 // every session's history with them, until it has (relocateUntil). A step
 // whose scratch does not build is that step's error. rows is the most the
-// step submits at once: a step of more than MaxStepRows runs one instance
+// step submits at once: a step of more than nn.MaxDevicePrefillChunk runs one instance
 // after another, each prefill in chunks of at most that many.
 func roomRuns(runs []Run, rows int) error {
 	in := runs[0].Instance
@@ -361,12 +358,12 @@ func stepRunsOn(runs []Run, lone bool) ([][]float32, error) {
 	// A block coming back through the step leaves its rows their room too
 	// (reclaim).
 	in := runs[0].Instance
-	in.rowsRuns, in.rowsN, in.rowsErr = runs, min(rows, MaxStepRows), nil
+	in.rowsRuns, in.rowsN, in.rowsErr = runs, min(rows, nn.MaxDevicePrefillChunk), nil
 	defer in.rowsDone()
 	if err := reserveRuns(runs); err != nil {
 		return nil, err
 	}
-	if err := roomRuns(runs, min(rows, MaxStepRows)); err != nil {
+	if err := roomRuns(runs, min(rows, nn.MaxDevicePrefillChunk)); err != nil {
 		return nil, err
 	}
 	if pictures {
@@ -375,7 +372,7 @@ func stepRunsOn(runs []Run, lone bool) ([][]float32, error) {
 	if ss, ok := stepper(runs, rows); ok {
 		return stepTogether(runs, rows, ss)
 	}
-	if lone && len(runs) == 1 && rows <= MaxStepRows && runs[0].Instance.Steppable() {
+	if lone && len(runs) == 1 && rows <= nn.MaxDevicePrefillChunk && runs[0].Instance.Steppable() {
 		return stepTogether(runs, rows, runs[0].Instance.ldStep)
 	}
 	if routedStepper(runs, rows) {
@@ -477,7 +474,7 @@ func stepPictures(runs []Run) ([][]float32, error) {
 // stepper is the device that can take the runs as one step, when there is
 // one.
 func stepper(runs []Run, rows int) (nn.SessionStepper, bool) {
-	if len(runs) < 2 || rows > MaxStepRows {
+	if len(runs) < 2 || rows > nn.MaxDevicePrefillChunk {
 		return nil, false
 	}
 	s0 := runs[0].Instance
@@ -529,7 +526,7 @@ const (
 // The step runs every row through each run of blocks on that run's device;
 // instances of different engines run alone, which is the same answer.
 func routedStepper(runs []Run, rows int) bool {
-	if len(runs) < 2 || rows > MaxPrefillChunk {
+	if len(runs) < 2 || rows > cpudev.BlockRows {
 		return false
 	}
 	s0 := runs[0].Instance

@@ -246,7 +246,7 @@ func (g *devTier) RunRows(p *nn.RowsPart, live int, req, pos, toks []uint32, out
 	sv, err := g.servedRows(p)
 	if err != nil {
 		g.fail("the composed picture rows: " + err.Error())
-		g.Steps.Decline(kind, partNotFormed)
+		g.Steps.Decline(kind, nn.DeclineNotFormed)
 		return false
 	}
 	gr := p.Graph
@@ -255,7 +255,7 @@ func (g *devTier) RunRows(p *nn.RowsPart, live int, req, pos, toks []uint32, out
 		len(out) < on*gr.Values[gr.Out[0]].Width || len(toks) > p.Rows {
 		g.fail(fmt.Sprintf("the composed picture rows: %d live rows of the %d the form holds, in %d values of its %d",
 			live, p.Rows, len(in), len(gr.In)))
-		g.Steps.Decline(kind, partCaller)
+		g.Steps.Decline(kind, nn.DeclineCaller)
 		return false
 	}
 	rs := &g.rows
@@ -264,12 +264,12 @@ func (g *devTier) RunRows(p *nn.RowsPart, live int, req, pos, toks []uint32, out
 	// each live row's key range past a word a row (OpRowsAttend's Offset).
 	if err := g.rowsBufs(4*p.Rows*inW, 4*max(p.Rows, on)*outW, 4*max(composer.RequestRows+p.Rows, len(req)), 4*(p.Rows+1), 4*p.Rows); err != nil {
 		g.fail("the composed picture rows: " + err.Error())
-		g.Steps.Decline(kind, partNoRoom)
+		g.Steps.Decline(kind, nn.DeclineNoRoom)
 		return false
 	}
 	if err := g.moreBufs(p, in); err != nil {
 		g.fail("the composed picture rows: " + err.Error())
-		g.Steps.Decline(kind, partNoRoom)
+		g.Steps.Decline(kind, nn.DeclineNoRoom)
 		return false
 	}
 	rs.bindTables(sv)

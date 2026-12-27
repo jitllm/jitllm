@@ -41,7 +41,7 @@ func composedOf(m *model.Model, g *gpu.GPU) nn.Parts {
 }
 
 // composedNoGraph is the reason the tier declines a block the front end
-// states no graph for (gpu.DeclineName).
+// states no graph for (nn.Decline).
 const composedNoGraph = "no graph from the front end"
 
 // composedCovers is a composed tier's check of one fixture's decode, by the
@@ -77,7 +77,7 @@ func composedCovers(t *testing.T, m *model.Model, steps, placed int, exact bool,
 		formed += s.UnformedAtStep
 		for i, k := range s.BlockDeclines() {
 			if k > 0 {
-				declined[gpu.DeclineName(i)] += k
+				declined[nn.Decline(i).String()] += k
 			}
 		}
 	}
@@ -107,7 +107,7 @@ func composedCovers(t *testing.T, m *model.Model, steps, placed int, exact bool,
 
 // composedRan fails t unless the composer, asked for parts on the tiers gs,
 // served part steps, formed none at a step and declined none for a reason
-// outside allow (gpu.DeclineName).
+// outside allow (nn.Decline).
 func composedRan(t *testing.T, parts nn.Parts, allow []string, gs ...*gpu.GPU) {
 	t.Helper()
 	if parts == 0 {
@@ -126,7 +126,7 @@ func composedRan(t *testing.T, parts nn.Parts, allow []string, gs ...*gpu.GPU) {
 		}
 		for i := range s.BlockDeclines() {
 			if k := s.BlockDeclines()[i]; k > 0 {
-				declined[gpu.DeclineName(i)] += k
+				declined[nn.Decline(i).String()] += k
 			}
 		}
 	}
@@ -171,7 +171,7 @@ func composedBlocksRan(t *testing.T, parts nn.Parts, before, want int, gs ...*gp
 		formed += s.UnformedAtStep
 		for i, k := range s.BlockDeclines() {
 			if k > 0 {
-				declined[gpu.DeclineName(i)] += k
+				declined[nn.Decline(i).String()] += k
 			}
 		}
 	}

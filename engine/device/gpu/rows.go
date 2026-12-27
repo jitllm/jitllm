@@ -159,9 +159,9 @@ func (g *devTier) layersRows(lo, hi int, rs *ragStep, x []float32, cs nn.RopeTab
 	if !composed {
 		w = g.rowsWidth(lo, n)
 	}
-	if w > batchWidth {
+	if w > nn.MaxDevicePrefillChunk {
 		g.mu.Unlock()
-		return fail("%d rows, more than the batch width %d", n, batchWidth)
+		return fail("%d rows, more than the batch width %d", n, nn.MaxDevicePrefillChunk)
 	}
 	for li := lo; li < hi; li++ {
 		l := g.layers[li]
@@ -888,7 +888,7 @@ func (g *GPU) stageEnd(d *devTier) {
 // whose every block the composer serves in the reserved width, that width
 // (rowsReserved). 0 when none does, or no device holds a block.
 func (g *GPU) RowsWidth(want int) int {
-	w := min(want, batchWidth)
+	w := min(want, nn.MaxDevicePrefillChunk)
 	if g.roomFaulted("narrow-lie") {
 		return w
 	}
@@ -1058,7 +1058,7 @@ func (g *devTier) stepRoom(lo, n int, head *nn.Head) (bool, error) {
 		}
 		w = g.promptW
 	default:
-		if w = g.rowsWidth(lo, n); w > batchWidth {
+		if w = g.rowsWidth(lo, n); w > nn.MaxDevicePrefillChunk {
 			return false, nil
 		}
 		if w = g.batchFor(w); w == 0 {

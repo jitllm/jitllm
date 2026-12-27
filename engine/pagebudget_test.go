@@ -107,7 +107,7 @@ func openHonoursAPageBudget(t *testing.T, src string) {
 		}
 		for _, why := range []nn.Decline{nn.DeclineNoRoom} {
 			if declined[why] > 0 {
-				t.Errorf("the composed CPU declined %d block step(s): %s", declined[why], nn.DeclineName(int(why)))
+				t.Errorf("the composed CPU declined %d block step(s): %s", declined[why], why)
 			}
 		}
 	}

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/nn"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
@@ -317,7 +318,7 @@ func evictionRunsPastTheBudget(t *testing.T, eg *evictGate) {
 	for name, r := range map[string]evictRun{"composed": got, "float reference": ref} {
 		for i, n := range r.st.BlockDeclines() {
 			if n > 0 {
-				t.Errorf("the %s arm declined %d block step(s): %s", name, n, gpu.DeclineName(i))
+				t.Errorf("the %s arm declined %d block step(s): %s", name, n, nn.Decline(i))
 			}
 		}
 		if r.st.ComposedStreamPasses == 0 {

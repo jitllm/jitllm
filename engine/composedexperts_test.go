@@ -707,7 +707,7 @@ func TestComposedExpertPagesMoveToTheCPU(t *testing.T) {
 				got, served, declined := run(true)
 				for i, n := range declined {
 					if n > 0 {
-						t.Fatalf("the CPU declined %d block steps: %s", n, nn.DeclineName(i))
+						t.Fatalf("the CPU declined %d block steps: %s", n, nn.Decline(i))
 					}
 				}
 				if served != (back-toCPU)*nl {

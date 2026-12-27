@@ -125,10 +125,10 @@ type Seq struct {
 }
 
 // NewBatcher batches up to width sequences of m of up to maxSeq positions at
-// once over pool's instances, leased by pool (MaxStepRows when width < 1).
+// once over pool's instances, leased by pool (nn.MaxDevicePrefillChunk when width < 1).
 func NewBatcher(m *model.Model, pool *Pool, width, maxSeq int, opts ...BatcherOption) *Batcher {
 	if width < 1 {
-		width = MaxStepRows
+		width = nn.MaxDevicePrefillChunk
 	}
 	none, cancel := context.WithCancel(context.Background())
 	cancel()

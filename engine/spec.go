@@ -772,9 +772,9 @@ func (sp *Speculator) cpuEntry(toks []int32, hs []float32, n int) error {
 	w := c.Streams() * c.NEmbd
 	if why := d.mtpEntry(sp.ze[:n*w], hs[:n*w], toks, n); why != nn.DeclineServes {
 		if why == nn.DeclineNotFormed && d.prepErr() != nil {
-			return fmt.Errorf("model: the composer does not serve prediction block %d's entry on the CPU: %s (the first: %w)", sp.mli, nn.DeclineName(int(why)), d.prepErr())
+			return fmt.Errorf("model: the composer does not serve prediction block %d's entry on the CPU: %s (the first: %w)", sp.mli, why, d.prepErr())
 		}
-		return fmt.Errorf("model: the composer does not serve prediction block %d's entry on the CPU: %s", sp.mli, nn.DeclineName(int(why)))
+		return fmt.Errorf("model: the composer does not serve prediction block %d's entry on the CPU: %s", sp.mli, why)
 	}
 	return nil
 }

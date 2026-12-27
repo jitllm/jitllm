@@ -6,6 +6,7 @@ import (
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
+	"github.com/jitllm/jitllm/nn"
 )
 
 // openGPU is gpu.OpenWith for a model gate. With JITLLM_TEST_PERSIST set the
@@ -31,7 +32,7 @@ func openGPU(t testing.TB, opts ...gpu.Option) (*gpu.GPU, error) {
 	// is given the server's width before its own options, which still decide
 	// (TestStepRowsStatesTheRaggedHead states none).
 	g, err := gpu.OpenWith(append([]gpu.Option{gpu.WithAdmit(testdevices.Admit()),
-		gpu.WithConfig(func(c *gpu.Config) { c.StepRows = MaxStepRows })}, opts...)...)
+		gpu.WithConfig(func(c *gpu.Config) { c.StepRows = nn.MaxDevicePrefillChunk })}, opts...)...)
 	if err != nil || g == nil || mode == "" {
 		return g, err
 	}

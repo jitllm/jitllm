@@ -44,7 +44,7 @@ func composedMoves(t *testing.T, st *Instance, n, half int, devices bool, ntok, 
 	served, declined := st.Account(nn.CPU).Steps.Of(nn.ComposedBlock)
 	for i, k := range declined {
 		if k > 0 {
-			t.Errorf("%d block steps declined on the CPU: %s (%v)", k, nn.DeclineName(i), st.Account(nn.CPU).FormErr)
+			t.Errorf("%d block steps declined on the CPU: %s (%v)", k, nn.Decline(i), st.Account(nn.CPU).FormErr)
 		}
 	}
 	if !devices {
@@ -456,7 +456,7 @@ func releasedProjection(t *testing.T, m *model.Model, card string, stepped bool)
 
 	gopts := []gpu.Option{gpu.WithDevices(card), gpu.WithDeviceTune(gpu.TuneOff)}
 	if stepped {
-		gopts = append(gopts, gpu.WithConfig(func(c *gpu.Config) { c.StepRows = MaxStepRows }))
+		gopts = append(gopts, gpu.WithConfig(func(c *gpu.Config) { c.StepRows = nn.MaxDevicePrefillChunk }))
 	}
 	g, err := openGPU(t, gopts...)
 	if err != nil || g == nil {

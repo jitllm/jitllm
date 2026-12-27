@@ -157,7 +157,7 @@ func linearRun(t *testing.T, m *model.Model, prompt, toks []int32, f cpuFault, i
 	served, declined := s.Account(nn.CPU).Steps.Of(nn.ComposedBlock)
 	for i, n := range declined {
 		if n > 0 {
-			t.Fatalf("%d block steps declined: %s (%v)", n, nn.DeclineName(i), s.Account(nn.CPU).FormErr)
+			t.Fatalf("%d block steps declined: %s (%v)", n, nn.Decline(i), s.Account(nn.CPU).FormErr)
 		}
 	}
 	// A prompt's chunk is one block step of each block.

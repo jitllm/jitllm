@@ -2053,7 +2053,7 @@ func (g *GPU) ChunkRows() int {
 	if len(held) != 1 {
 		return 0
 	}
-	if r := held[0].streamedRows(0, math.MaxInt); r > batchWidth {
+	if r := held[0].streamedRows(0, math.MaxInt); r > nn.MaxDevicePrefillChunk {
 		return r
 	}
 	return 0
@@ -2211,7 +2211,7 @@ func (d *devTier) nonCausalAt(li int) bool {
 	return l != nil && l.nonCausal
 }
 
-// pipeline runs rows wider than one device chunk in pieces of batchWidth: the
+// pipeline runs rows wider than one device chunk in pieces of nn.MaxDevicePrefillChunk: the
 // run on device r takes piece k once run r-1 has finished it, so device 0
 // starts piece k+1 while device 1 runs piece k. One after another, a long
 // prompt on a dense model split over cards left every card but one idle.
@@ -2226,7 +2226,7 @@ func (d *devTier) nonCausalAt(li int) bool {
 // run i hears that run j has.
 func (g *GPU) pipeline(sid uint64, rs []run, pos, n int, x []float32, cs nn.RopeTables, tail *nn.Head) bool {
 	e := len(x) / n
-	pieces := (n + batchWidth - 1) / batchWidth
+	pieces := (n + nn.MaxDevicePrefillChunk - 1) / nn.MaxDevicePrefillChunk
 	// next[i] is how run i hears that a piece cleared the run before it.
 	next := make([]chan bool, len(rs)+1)
 	for i := range next {
@@ -2259,8 +2259,8 @@ func (g *GPU) pipeline(sid uint64, rs []run, pos, n int, x []float32, cs nn.Rope
 					}
 				}
 				if ok {
-					lo := k * batchWidth
-					cnt := min(batchWidth, n-lo)
+					lo := k * nn.MaxDevicePrefillChunk
+					cnt := min(nn.MaxDevicePrefillChunk, n-lo)
 					var h *nn.Head
 					if i == len(rs)-1 && k == pieces-1 {
 						h = tail
@@ -2297,7 +2297,7 @@ func tookPiece(took [][]chan struct{}, j int) {
 	}
 }
 
-// pieces is pipeline in order: each batchWidth piece of the chunk through
+// pieces is pipeline in order: each nn.MaxDevicePrefillChunk piece of the chunk through
 // every run before the next piece starts, the head on the last piece of the
 // last run.
 func (g *GPU) pieces(sid uint64, rs []run, pos, n int, x []float32, cs nn.RopeTables, tail *nn.Head) bool {
@@ -2311,8 +2311,8 @@ func (g *GPU) pieces(sid uint64, rs []run, pos, n int, x []float32, cs nn.RopeTa
 			return false
 		}
 	}
-	for lo := 0; lo < n; lo += batchWidth {
-		cnt := min(batchWidth, n-lo)
+	for lo := 0; lo < n; lo += nn.MaxDevicePrefillChunk {
+		cnt := min(nn.MaxDevicePrefillChunk, n-lo)
 		for i, rn := range rs {
 			var h *nn.Head
 			if i == len(rs)-1 && lo+cnt == n {
@@ -2396,7 +2396,7 @@ func (g *GPU) streamsExperts(rs []run) bool {
 // streamedRows is how many rows of one prompt chunk the blocks of [lo, hi)
 // that stream their experts through a page space take whole: the most rows
 // whose selections every such block's pages hold (layer.pagedRows), capped
-// at nn.MaxStreamedPrefillChunk. 0 where no block of the range streams, one's
+// at maxStreamedChunk. 0 where no block of the range streams, one's
 // pages are not sized yet, or the space holds every expert of the blocks that
 // share it: nothing is brought to it for a chunk, and a wider one buys no
 // fewer bytes.
@@ -2425,7 +2425,7 @@ func (d *devTier) streamedRows(lo, hi int) int {
 	if rows == math.MaxInt || !short {
 		return 0
 	}
-	return min(rows, nn.MaxStreamedPrefillChunk)
+	return min(rows, maxStreamedChunk)
 }
 
 // piecesCutRun reports whether a piece w rows wide of rows [pos, pos+n) of
@@ -2495,7 +2495,7 @@ func (d *devTier) haloAt(li int) int {
 func (d *devTier) wholeRows(sid uint64, lo, hi int) int {
 	v := d.as(sid)
 	if v == nil {
-		return batchWidth
+		return nn.MaxDevicePrefillChunk
 	}
 	defer v.done()
 	v.mu.Lock()
@@ -2506,9 +2506,9 @@ func (d *devTier) wholeRows(sid uint64, lo, hi int) int {
 	}
 	defer v.restoreErr(v.markErr())
 	if w := v.pagedCall(lo, hi, v.promptW); w > 0 && v.promptComposed(lo, hi) {
-		return min(w, batchWidth)
+		return min(w, nn.MaxDevicePrefillChunk)
 	}
-	return batchWidth
+	return nn.MaxDevicePrefillChunk
 }
 
 // setRunPhase is the phase session sid's next calls run (devSess.runPhase).
@@ -2547,7 +2547,7 @@ func (d *devTier) haloRan() {
 func (g *GPU) phased(sid uint64, rs []run, pos, n int, x []float32, cs nn.RopeTables) bool {
 	ns := rs[0].dev.streams()
 	e := len(x) / n / ns
-	keep := make([]float32, ns*min(batchWidth, n)*e)
+	keep := make([]float32, ns*min(nn.MaxDevicePrefillChunk, n)*e)
 	var stash []float32
 	for _, rn := range rs {
 		side := rn.dev.sideOf(sid)
@@ -2712,7 +2712,7 @@ func (g *GPU) layersCall(sid uint64, lo, hi, pos, n int, x []float32, cs nn.Rope
 		}
 		return true
 	}
-	if n > batchWidth && oneDevice(rs) && !rs[0].dev.nonCausalAt(lo) && g.streamsExperts(rs) {
+	if n > nn.MaxDevicePrefillChunk && oneDevice(rs) && !rs[0].dev.nonCausalAt(lo) && g.streamsExperts(rs) {
 		if !g.blocks(sid, rs, pos, n, x, cs) {
 			return false
 		}
@@ -2724,7 +2724,7 @@ func (g *GPU) layersCall(sid uint64, lo, hi, pos, n int, x []float32, cs nn.Rope
 		}
 		return true
 	}
-	if n > batchWidth && !rs[0].dev.nonCausalAt(lo) && (g.split || sharesDevice(rs) || g.carriesRows(sid, rs)) {
+	if n > nn.MaxDevicePrefillChunk && !rs[0].dev.nonCausalAt(lo) && (g.split || sharesDevice(rs) || g.carriesRows(sid, rs)) {
 		// The pieces go one after another: two runs of one device -- at two
 		// geometries, or either side of another device's after a block
 		// spilled past a full card -- share that device's tier, which the
@@ -2741,7 +2741,7 @@ func (g *GPU) layersCall(sid uint64, lo, hi, pos, n int, x []float32, cs nn.Rope
 		}
 		return true
 	}
-	if n > batchWidth && !rs[0].dev.nonCausalAt(lo) {
+	if n > nn.MaxDevicePrefillChunk && !rs[0].dev.nonCausalAt(lo) {
 		if !g.pipeline(sid, rs, pos, n, x, cs, tail) {
 			return false
 		}
@@ -2854,7 +2854,7 @@ func (g *GPU) chain(sid uint64, rsp *[]run, hd *devTier, pos, n int, x []float32
 // wider than a device submits whole and its pieces would cut one of its
 // bidirectional runs or a block's centred convolution (GPU.phased).
 func (g *GPU) cutsRun(sid uint64, rs []run, pos, n int) bool {
-	w := batchWidth
+	w := nn.MaxDevicePrefillChunk
 	for _, rn := range rs {
 		w = min(w, rn.dev.wholeRows(sid, rn.lo, rn.hi))
 	}

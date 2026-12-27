@@ -78,7 +78,7 @@ func shareCmd(args []string) error {
 	// Each model's sessions decode as one ragged step across them
 	// (engine.NewBatcher below), so the device is told the width of step to
 	// expect, as batchCmd and the server's step loop tell it.
-	d, closeDev, name, err := openDevices(*dev, sched.Mem{}, 0, 0, engine.MaxStepRows)
+	d, closeDev, name, err := openDevices(*dev, sched.Mem{}, 0, 0, nn.MaxDevicePrefillChunk)
 	if err != nil {
 		return err
 	}

@@ -9,6 +9,7 @@ import (
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/nn"
 )
 
 // TestStepRowsStatesTheRaggedHead holds the tier to the width of ragged step
@@ -79,14 +80,14 @@ func TestStepRowsStatesTheRaggedHead(t *testing.T) {
 						return false
 					}
 					none, sNone, vNone := run(t, 0)
-					some, sSome, vSome := run(t, MaxStepRows)
+					some, sSome, vSome := run(t, nn.MaxDevicePrefillChunk)
 					if sNone.RowLogitsBytes != 0 || ragged(vNone) {
 						t.Errorf("0 step rows: %d bytes of per-row logits and the sample forms %v: the ragged head was formed for a step nobody stated",
 							sNone.RowLogitsBytes, vNone.Forms)
 					}
 					if sSome.RowLogitsBytes == 0 || !ragged(vSome) {
 						t.Errorf("%d step rows: %d bytes of per-row logits and the sample forms %v: the ragged head was not formed for the step stated",
-							MaxStepRows, sSome.RowLogitsBytes, vSome.Forms)
+							nn.MaxDevicePrefillChunk, sSome.RowLogitsBytes, vSome.Forms)
 					}
 					for _, st := range []gpu.Stats{sNone, sSome} {
 						if st.GraphsOff != 0 {
@@ -95,14 +96,14 @@ func TestStepRowsStatesTheRaggedHead(t *testing.T) {
 					}
 					for i := range none {
 						if !slices.Equal(none[i], some[i]) {
-							t.Fatalf("step %d: the logits differ between 0 and %d step rows", i, MaxStepRows)
+							t.Fatalf("step %d: the logits differ between 0 and %d step rows", i, nn.MaxDevicePrefillChunk)
 						}
 					}
 					t.Logf("per-row logits %d bytes at 0 rows, %d at %d; formed parts %d against %d bytes",
-						sNone.RowLogitsBytes, sSome.RowLogitsBytes, MaxStepRows, sNone.ComposedBytes, sSome.ComposedBytes)
+						sNone.RowLogitsBytes, sSome.RowLogitsBytes, nn.MaxDevicePrefillChunk, sNone.ComposedBytes, sSome.ComposedBytes)
 					if sNone.ComposedBytes >= sSome.ComposedBytes {
 						t.Errorf("the formed parts hold %d bytes at 0 step rows and %d at %d: stating none freed nothing",
-							sNone.ComposedBytes, sSome.ComposedBytes, MaxStepRows)
+							sNone.ComposedBytes, sSome.ComposedBytes, nn.MaxDevicePrefillChunk)
 					}
 				})
 			}

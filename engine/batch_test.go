@@ -114,7 +114,7 @@ func batchVsForward(t *testing.T, path string, exact bool, opts ...Option) {
 			for j, n := range declined {
 				total += n
 				if n > 0 {
-					t.Logf("row %d: %d block steps declined: %s", i, n, nn.DeclineName(j))
+					t.Logf("row %d: %d block steps declined: %s", i, n, nn.Decline(j))
 				}
 			}
 			if total != steps*m.Cfg.NLayer {
@@ -151,7 +151,7 @@ func batchVsForward(t *testing.T, path string, exact bool, opts ...Option) {
 		served, declined := b.Account(nn.CPU).Steps.Of(nn.ComposedBlock)
 		for i, n := range declined {
 			if n > 0 && decDeclined[i] == 0 {
-				t.Errorf("the batch declined %d block steps the decode served: %s (%v)", n, nn.DeclineName(i), b.Account(nn.CPU).FormErr)
+				t.Errorf("the batch declined %d block steps the decode served: %s (%v)", n, nn.Decline(i), b.Account(nn.CPU).FormErr)
 			}
 		}
 		if want := steps * decServed / nseq; served != want {

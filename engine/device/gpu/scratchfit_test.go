@@ -87,15 +87,15 @@ func TestAPromptFindsItsScratchOnAFullCard(t *testing.T) {
 	capBytes := int(scratch + 3*block + block/2)
 	run := func(reserve bool) (Stats, int, bool) {
 		g, _, n := fullCard(t, p, capBytes, func(c *Config) { c.NoScratchReserve = !reserve })
-		x := make([]float32, batchWidth*p.NEmbd)
-		cs := make([]float32, batchWidth*p.NRot)
-		ok := g.Layers(0, n, 0, batchWidth, x, nn.RopeTables{cs}, nil)
+		x := make([]float32, nn.MaxDevicePrefillChunk*p.NEmbd)
+		cs := make([]float32, nn.MaxDevicePrefillChunk*p.NRot)
+		ok := g.Layers(0, n, 0, nn.MaxDevicePrefillChunk, x, nn.RopeTables{cs}, nil)
 		return g.Stats(), n, ok
 	}
 	st, n, ok := run(true)
 	t.Logf("reserved: %d blocks, scratch %d bytes for %d rows, chunk ok %v, %d split(s): %s",
 		n, st.ScratchBytes, st.ReservedPrompt, ok, st.PromptSplits, st.LastErr)
-	if !ok || st.PromptSplits != 0 || st.ReservedPrompt != batchWidth {
+	if !ok || st.PromptSplits != 0 || st.ReservedPrompt != nn.MaxDevicePrefillChunk {
 		t.Fatalf("the reserved card split or failed the chunk: ok %v, %d split(s), %d rows reserved: %s",
 			ok, st.PromptSplits, st.ReservedPrompt, st.LastErr)
 	}
@@ -120,7 +120,7 @@ func TestAStepAtMaxRowsFitsAFullCard(t *testing.T) {
 	const vocab = 4096
 	p := fakePlan()
 	p.Vocab = vocab
-	step := func(c *Config) { c.StepRows = batchWidth }
+	step := func(c *Config) { c.StepRows = nn.MaxDevicePrefillChunk }
 	scratch, block := scratchAndBlock(t, p, step)
 	head := uint64(vocab*(p.NEmbd/32)*18 + 2*vocab*4 + p.NEmbd*4)
 	capBytes := int(scratch + 3*block + head + block/2)
@@ -145,27 +145,27 @@ func TestAStepAtMaxRowsFitsAFullCard(t *testing.T) {
 			n--
 			g.ReleaseLayers(n, n+1)
 		}
-		pos := make([]int, batchWidth)
+		pos := make([]int, nn.MaxDevicePrefillChunk)
 		for i := range pos {
 			pos[i] = i
 		}
-		x := make([]float32, batchWidth*p.NEmbd)
-		cs := make([]float32, batchWidth*p.NRot)
+		x := make([]float32, nn.MaxDevicePrefillChunk*p.NEmbd)
+		cs := make([]float32, nn.MaxDevicePrefillChunk*p.NRot)
 		ok := g.LayersRows(0, n, pos, pos, p.MaxSeq, x, nn.RopeTables{cs}, h)
 		return g.Stats(), n, ok
 	}
 	st, n, ok := run(true)
 	t.Logf("reserved: %d blocks, scratch %d bytes, step %d rows, ok %v: %s",
 		n, st.ScratchBytes, st.ReservedStep, ok, st.LastErr)
-	if !ok || st.ReservedStep != batchWidth {
+	if !ok || st.ReservedStep != nn.MaxDevicePrefillChunk {
 		t.Fatalf("a %d-row step on the reserved card: ok %v, %d rows reserved: %s",
-			batchWidth, ok, st.ReservedStep, st.LastErr)
+			nn.MaxDevicePrefillChunk, ok, st.ReservedStep, st.LastErr)
 	}
 	vst, vn, vok := run(false)
 	t.Logf("unreserved: %d blocks, ok %v: %s", vn, vok, vst.LastErr)
 	if vok {
 		t.Fatalf("with nothing reserved at placement a %d-row step still ran on %d blocks: the gate does not discriminate",
-			batchWidth, vn)
+			nn.MaxDevicePrefillChunk, vn)
 	}
 }
 
@@ -187,8 +187,8 @@ func TestTheScratchIsChargedAndReturned(t *testing.T) {
 	dt := g.devs[0]
 	// A chunk narrower than the reserved width runs on the reserved width's
 	// scratch, built at the placement: the step builds none.
-	x := make([]float32, batchWidth*p.NEmbd)
-	cs := make([]float32, batchWidth*p.NRot)
+	x := make([]float32, nn.MaxDevicePrefillChunk*p.NEmbd)
+	cs := make([]float32, nn.MaxDevicePrefillChunk*p.NRot)
 	widths := len(dt.bbs)
 	if !g.Layers(0, 3, 0, 64, x[:64*p.NEmbd], nn.RopeTables{cs[:64*p.NRot]}, nil) {
 		t.Fatalf("a 64-row chunk: %s", g.Err())

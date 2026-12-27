@@ -35,9 +35,3 @@ func (d Decline) String() string {
 	}
 	return fmt.Sprintf("decline %d", d)
 }
-
-// DeclineName is the reason a decline count is kept under, by its index in
-// a census array.
-func DeclineName(i int) string {
-	return Decline(i).String()
-}

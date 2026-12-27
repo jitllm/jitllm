@@ -23,12 +23,16 @@ import (
 const RowsCap = 64
 
 // BlockRows is the rows a block's form of several rows is composed for, and
-// a prompt chunk's: a weight's tile is read for every row of a call before
-// the next tile, so a wider call reads the weight fewer times. A quarter of
-// it measured slower on a prompt; twice it measured no faster, since no
-// chunk runs more rows than MaxHostPrefillChunk, and held more resident
-// bytes. So it does not follow the width.
-const BlockRows = nn.MaxHostPrefillChunk
+// a prompt chunk's where the caller pins none (engine.WithPrefillChunk): a
+// default, not a limit. A weight's tile is read for every row of a call
+// before the next tile, so a wider call reads the weight fewer times. A
+// quarter of it measured slower on a prompt; twice it measured no faster and
+// held more resident bytes, because an attention's scores are rows by heads
+// by the context's keys (ownOffHeap). So it does not follow the width. The
+// only width a form requires is a multiple of 32, the widest tile the GEMM
+// forms offer, so a pin above it is honoured and its forms are composed for
+// it (Exec.ChunkRows).
+const BlockRows = 512
 
 // Exec is one instance's execution on the CPU device: the launches over its
 // workers, its composer, the forms of each of its blocks, the runner that

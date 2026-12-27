@@ -75,7 +75,7 @@ func TestCPUComposesOnce(t *testing.T) {
 				served, declined := s.Account(nn.CPU).Steps.Of(nn.ComposedBlock)
 				for why, n := range declined {
 					if n > 0 {
-						t.Errorf("%s: %d block step(s) declined to main's kernels: %s (%v)", what, n, nn.DeclineName(why), s.Account(nn.CPU).FormErr)
+						t.Errorf("%s: %d block step(s) declined to main's kernels: %s (%v)", what, n, nn.Decline(why), s.Account(nn.CPU).FormErr)
 					}
 				}
 				for li, n := range s.Account(nn.CPU).Forms {
@@ -143,7 +143,7 @@ func TestCPUComposesOnce(t *testing.T) {
 				got, declined := s.Account(nn.CPU).Steps.Of(c.part)
 				for why, n := range declined {
 					if n > 0 {
-						t.Errorf("%d %s step(s) declined to main's kernels: %s (%v)", n, c.what, nn.DeclineName(why), s.Account(nn.CPU).FormErr)
+						t.Errorf("%d %s step(s) declined to main's kernels: %s (%v)", n, c.what, nn.Decline(why), s.Account(nn.CPU).FormErr)
 					}
 				}
 				if got != c.want {
@@ -196,7 +196,7 @@ func TestCPUComposesOnce(t *testing.T) {
 			bh, bd := sc.in.Account(nn.CPU).Steps.Of(nn.ComposedHead)
 			for why, n := range bd {
 				if n > 0 {
-					t.Fatalf("the batch: %d head step(s) declined to main's kernels: %s", n, nn.DeclineName(why))
+					t.Fatalf("the batch: %d head step(s) declined to main's kernels: %s", n, nn.Decline(why))
 				}
 			}
 			if bh < steps {
@@ -253,7 +253,7 @@ func TestCPUComposesOnce(t *testing.T) {
 					served, declined := r.Account(nn.CPU).Steps.Of(nn.ComposedBlock)
 					for why, n := range declined {
 						if n > 0 {
-							t.Fatalf("%s: %d block step(s) declined: %s (%v)", what, n, nn.DeclineName(why), r.Account(nn.CPU).FormErr)
+							t.Fatalf("%s: %d block step(s) declined: %s (%v)", what, n, nn.Decline(why), r.Account(nn.CPU).FormErr)
 						}
 					}
 					for li, n := range r.Account(nn.CPU).Forms {

@@ -147,12 +147,12 @@ func (pl *Pool) take() []*Instance {
 }
 
 // Serve hands instance in to the pool for phases (every phase when none is
-// named), batching up to width sessions at once (MaxStepRows when width <
+// named), batching up to width sessions at once (nn.MaxDevicePrefillChunk when width <
 // 1). The instance was composed when it was made; serving it composes
 // nothing. The model's pool's instances close with the model (Model.Close).
 func (pl *Pool) Serve(in *Instance, width int, phases ...Phase) error {
 	if width < 1 {
-		width = MaxStepRows
+		width = nn.MaxDevicePrefillChunk
 	}
 	// Every instance a session leases reads its history in one format: a
 	// later one takes the first's while it holds no history.

@@ -558,7 +558,7 @@ func stepDeclines(before, after [nn.NumDeclines]int) []string {
 			continue
 		}
 		if n := after[i] - before[i]; n > 0 {
-			out = append(out, fmt.Sprintf("%d step(s): %s", n, nn.DeclineName(i)))
+			out = append(out, fmt.Sprintf("%d step(s): %s", n, nn.Decline(i)))
 		}
 	}
 	return out
@@ -818,7 +818,7 @@ func auditComposedCPU(t *testing.T, name, path string, opts ...Option) {
 		served, declined := tg.st.Account(nn.CPU).Steps.Of(nn.ComposedBlock)
 		for i, n := range declined {
 			if n > 0 {
-				t.Fatalf("%d block steps declined on the composed CPU: %s (%v)", n, nn.DeclineName(i), tg.st.Account(nn.CPU).FormErr)
+				t.Fatalf("%d block steps declined on the composed CPU: %s (%v)", n, nn.Decline(i), tg.st.Account(nn.CPU).FormErr)
 			}
 		}
 		if served == 0 {
@@ -849,7 +849,7 @@ func auditComposedCPU(t *testing.T, name, path string, opts ...Option) {
 		served, declined := e.st.Account(nn.CPU).Steps.Of(nn.ComposedBlock)
 		for i, n := range declined {
 			if n > 0 {
-				t.Fatalf("%d block steps declined on the composed CPU: %s (%v)", n, nn.DeclineName(i), e.st.Account(nn.CPU).FormErr)
+				t.Fatalf("%d block steps declined on the composed CPU: %s (%v)", n, nn.Decline(i), e.st.Account(nn.CPU).FormErr)
 			}
 		}
 		if served == 0 {
@@ -876,7 +876,7 @@ func auditComposedCPU(t *testing.T, name, path string, opts ...Option) {
 	for i, n := range declined {
 		total += n
 		if n > 0 {
-			named = append(named, fmt.Sprintf("%d %s", n, nn.DeclineName(i)))
+			named = append(named, fmt.Sprintf("%d %s", n, nn.Decline(i)))
 		}
 	}
 	if want := steps * m.Cfg.NLayer; total != want {

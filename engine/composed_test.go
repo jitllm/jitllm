@@ -337,15 +337,15 @@ func TestTierServesRowsItsBlocksDoNotDivide(t *testing.T) {
 }
 
 // declinesOf is every decline the tier counted of the blocks, by name
-// (gpu.DeclineName).
+// (nn.Decline).
 func declinesOf(st gpu.Stats) string {
 	var out []string
 	for i := range st.BlockDeclines() {
 		if k := st.BlockDeclines()[i]; k > 0 {
-			out = append(out, fmt.Sprintf("blocks %d: %s", k, gpu.DeclineName(i)))
+			out = append(out, fmt.Sprintf("blocks %d: %s", k, nn.Decline(i)))
 		}
 		if k := st.StepDeclines()[i]; k > 0 {
-			out = append(out, fmt.Sprintf("tables and tokens %d: %s", k, gpu.DeclineName(i)))
+			out = append(out, fmt.Sprintf("tables and tokens %d: %s", k, nn.Decline(i)))
 		}
 	}
 	if len(out) == 0 {

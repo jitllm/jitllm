@@ -40,8 +40,8 @@ func TestComposedCPURecurrentPromptsServe(t *testing.T) {
 	const page, decode = 32, 4
 	text := strings.Repeat("The river rose every spring until the bridges were islands, "+
 		"and the clerk counted barrels of salt on the upper floor. ", 40)
-	// The longest crosses a chunk boundary (MaxPrefillChunk).
-	lengths := []int{5, 33, MaxPrefillChunk + 90}
+	// The longest crosses a chunk boundary (cpudev.BlockRows).
+	lengths := []int{5, 33, cpudev.BlockRows + 90}
 	for _, file := range cpuRecModels() {
 		t.Run(file, func(t *testing.T) {
 			path := jlmOf(t, testmodels.Path(file))

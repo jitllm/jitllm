@@ -26,7 +26,7 @@ func nonZero(d []int) map[string]int {
 	out := map[string]int{}
 	for i, n := range d {
 		if n != 0 {
-			out[nn.DeclineName(i)] = n
+			out[nn.Decline(i).String()] = n
 		}
 	}
 	return out

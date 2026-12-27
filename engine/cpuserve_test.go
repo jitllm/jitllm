@@ -470,7 +470,7 @@ func cpuLogits(t *testing.T, m *model.Model, toks []int32, f cpuFault, composed 
 	if composed {
 		for i, n := range declined {
 			if n > 0 {
-				t.Errorf("%d block steps declined: %s (%v)", n, nn.DeclineName(i), s.Account(nn.CPU).FormErr)
+				t.Errorf("%d block steps declined: %s (%v)", n, nn.Decline(i), s.Account(nn.CPU).FormErr)
 			}
 		}
 		if want := len(toks) * m.Cfg.NLayer; served != want {
@@ -486,7 +486,7 @@ func cpuLogits(t *testing.T, m *model.Model, toks []int32, f cpuFault, composed 
 		heads, hdecl := s.Account(nn.CPU).Steps.Of(nn.ComposedHead)
 		for i, n := range hdecl {
 			if n > 0 {
-				t.Errorf("%d head steps declined: %s (%v)", n, nn.DeclineName(i), s.Account(nn.CPU).FormErr)
+				t.Errorf("%d head steps declined: %s (%v)", n, nn.Decline(i), s.Account(nn.CPU).FormErr)
 			}
 		}
 		if heads != len(toks) {
@@ -507,7 +507,7 @@ func cpuLogits(t *testing.T, m *model.Model, toks []int32, f cpuFault, composed 
 			rows, edecl := s.Account(nn.CPU).Steps.Of(nn.ComposedEmbed)
 			for i, n := range edecl {
 				if n > 0 {
-					t.Errorf("%d input rows declined: %s (%v)", n, nn.DeclineName(i), s.Account(nn.CPU).FormErr)
+					t.Errorf("%d input rows declined: %s (%v)", n, nn.Decline(i), s.Account(nn.CPU).FormErr)
 				}
 			}
 			if rows != len(toks) {

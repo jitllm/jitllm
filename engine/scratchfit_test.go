@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/nn"
 
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/engine/device/gpu"
@@ -243,7 +244,7 @@ func promptFits(t *testing.T, m *model.Model, spec string, io ...Option) {
 
 // TestAStepAtMaxRowsDoesNotOOMAFullCard is the server's step loop on a card
 // that is full once its two sessions are placed: a 512-row step (one session's
-// prompt chunk beside the other's decode token, MaxStepRows in all)
+// prompt chunk beside the other's decode token, nn.MaxDevicePrefillChunk in all)
 // needs the step's scratch and 512 rows of logits. With StepRows the device
 // reserved them at placement, so the step runs as one across both sessions
 // with nothing left to ask for. The violation asks the full card for them at
@@ -258,15 +259,15 @@ func TestAStepAtMaxRowsDoesNotOOMAFullCard(t *testing.T) {
 func stepFits(t *testing.T, m *model.Model, spec string, io ...Option) {
 	b := openBallast(t, spec)
 	prompt := m.Vocab.Encode(strings.Repeat("The clerk counted barrels of salt on the upper floor. ", 60), true)
-	if len(prompt) < MaxStepRows {
-		t.Fatalf("the prompt is %d tokens; the gate needs %d", len(prompt), MaxStepRows)
+	if len(prompt) < nn.MaxDevicePrefillChunk {
+		t.Fatalf("the prompt is %d tokens; the gate needs %d", len(prompt), nn.MaxDevicePrefillChunk)
 	}
-	chunk, lead := prompt[:MaxStepRows-1], m.Vocab.Encode("The capital of France is", true)
+	chunk, lead := prompt[:nn.MaxDevicePrefillChunk-1], m.Vocab.Encode("The capital of France is", true)
 	cfgFor := func(reserve bool) func(*gpu.Config) {
 		return func(c *gpu.Config) {
 			c.Sessions = 2
 			if reserve {
-				c.StepRows = MaxStepRows
+				c.StepRows = nn.MaxDevicePrefillChunk
 			} else {
 				c.NoScratchReserve = true
 			}
@@ -313,7 +314,7 @@ func stepFits(t *testing.T, m *model.Model, spec string, io ...Option) {
 		}
 		return g.Stats()
 	}
-	if sr := size(true); sr.ReservedStep != MaxStepRows {
+	if sr := size(true); sr.ReservedStep != nn.MaxDevicePrefillChunk {
 		t.Fatalf("the open card reserved a %d-row step: %s", sr.ReservedStep, sr.LastErr)
 	}
 	// Both sessions placed on the open card, then the card filled to 64 MiB
@@ -350,9 +351,9 @@ func stepFits(t *testing.T, m *model.Model, spec string, io ...Option) {
 	st1, n1, joint1, err := run(true)
 	t.Logf("reserved: %d of %d blocks, joint %v, scratch %d bytes (%+d at the step), step %d rows, err %v",
 		n1, m.Cfg.NLayer, joint1, st1.ScratchBytes, grew, st1.ReservedStep, err)
-	if err != nil || !joint1 || st1.ReservedStep != MaxStepRows {
+	if err != nil || !joint1 || st1.ReservedStep != nn.MaxDevicePrefillChunk {
 		t.Fatalf("a %d-row step on the reserved card (joint %v, %d rows reserved): %v",
-			MaxStepRows, joint1, st1.ReservedStep, err)
+			nn.MaxDevicePrefillChunk, joint1, st1.ReservedStep, err)
 	}
 	if grew > 0 {
 		t.Fatalf("the reserved step took %d bytes of scratch the placement did not: a full card is asked for them",
@@ -366,6 +367,6 @@ func stepFits(t *testing.T, m *model.Model, spec string, io ...Option) {
 	sealed := err != nil && strings.Contains(err.Error(), "was not formed at placement")
 	if err == nil || !sealed && (!joint2 || !isOOM(err.Error())) {
 		t.Fatalf("without the reservation the %d-row step ran (joint %v, err %v): the card was not full, so this "+
-			"gate does not discriminate", MaxStepRows, joint2, err)
+			"gate does not discriminate", nn.MaxDevicePrefillChunk, joint2, err)
 	}
 }

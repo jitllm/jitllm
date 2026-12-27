@@ -11,6 +11,7 @@ import (
 
 	"github.com/jitllm/jitllm/model"
 
+	"github.com/jitllm/jitllm/engine/device/cpudev"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/nn"
@@ -68,7 +69,7 @@ func prefillMatchesForward(t *testing.T, opts ...Option) {
 					served += n
 					for i, k := range d {
 						if k > 0 {
-							t.Errorf("%d block steps declined: %s (%v)", k, nn.DeclineName(i), s.Account(nn.CPU).FormErr)
+							t.Errorf("%d block steps declined: %s (%v)", k, nn.Decline(i), s.Account(nn.CPU).FormErr)
 						}
 					}
 				}
@@ -238,7 +239,7 @@ func prefillVsForwardModel(t *testing.T, m *model.Model, exact bool, minTok int,
 		}
 	}
 	ids := full[:n]
-	t.Logf("prompt is %d tokens, max chunk %d", len(ids), MaxPrefillChunk)
+	t.Logf("prompt is %d tokens, max chunk %d", len(ids), cpudev.BlockRows)
 
 	ref := newState(len(ids) + 40)
 	defer ref.Close()

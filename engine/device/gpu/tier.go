@@ -261,7 +261,7 @@ type Config struct {
 	// halved until it does, and Stats.ReservedPrompt says what was kept.
 	PromptRows int
 	// StepRows is the most rows one ragged step across sessions carries on
-	// this device -- the server's step loop sets engine.MaxStepRows. A device
+	// this device -- the server's step loop sets nn.MaxDevicePrefillChunk. A device
 	// that runs such steps reserves their scratch and their per-row logits at
 	// placement too; 0 runs none and reserves nothing for them.
 	StepRows int

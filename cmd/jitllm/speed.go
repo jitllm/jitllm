@@ -125,7 +125,7 @@ func speedCmd(procStart time.Time, args []string) error {
 	// one session and reserves nothing for a step it never runs.
 	stepRows := 0
 	if *sessions > 0 {
-		stepRows = engine.MaxStepRows
+		stepRows = nn.MaxDevicePrefillChunk
 	}
 	devices := openDevicesBeside(*dev, *vram, 0, m.StreamGroups(), stepRows)
 	defer func() {

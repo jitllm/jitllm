@@ -1637,23 +1637,6 @@ func (g *devTier) spreadParts(src, nl *lane, gr *graph.Graph) error {
 	return nil
 }
 
-// partDecline is why a decode step's or a prompt chunk's composed part is
-// not asked for: what the serving conditions leave to the tier's own
-// kernels, counted by reason (Stats.Steps).
-type partDecline = nn.Decline
-
-const (
-	partServes      = nn.DeclineServes
-	partCaller      = nn.DeclineCaller
-	partNoRoom      = nn.DeclineNoRoom
-	partNotFormed   = nn.DeclineNotFormed
-	numPartDeclines = nn.NumDeclines
-)
-
-// DeclineName is the reason a decline count is kept under, by its index in
-// Stats.BlockDeclines or StepDeclines (nn.DeclineName).
-func DeclineName(i int) string { return nn.DeclineName(i) }
-
 // ServedPart is how many steps the composer served the parts of k in, and
 // how many steps where they serve it was not asked for (Stats.Steps).
 func (s Stats) ServedPart(k nn.Parts) (served, declined int) {
@@ -1666,13 +1649,13 @@ func (s Stats) ServedPart(k nn.Parts) (served, declined int) {
 
 // BlockDeclines is the block steps declined, a decode step's, a prompt
 // chunk's and a picture's, by reason.
-func (s Stats) BlockDeclines() [numPartDeclines]int {
+func (s Stats) BlockDeclines() [nn.NumDeclines]int {
 	_, why := s.Steps.Of(nn.ComposedBlock | nn.ComposedPrompt | nn.ComposedTower)
 	return why
 }
 
 // StepDeclines is the table, sample and input-row steps declined, by reason.
-func (s Stats) StepDeclines() [numPartDeclines]int {
+func (s Stats) StepDeclines() [nn.NumDeclines]int {
 	_, why := s.Steps.Of(nn.ComposedTable | nn.ComposedSample | nn.ComposedEmbed | nn.PromptEmbed)
 	return why
 }
@@ -4323,8 +4306,8 @@ func (g *devTier) prewarmComposedHead(narrow bool) (roomless string) {
 		for w := range g.bbs {
 			form(w)
 		}
-		if g.promptsReserved() && g.bbs[batchWidth] == nil {
-			form(batchWidth)
+		if g.promptsReserved() && g.bbs[nn.MaxDevicePrefillChunk] == nil {
+			form(nn.MaxDevicePrefillChunk)
 		}
 		if grain := g.promptGrain(); !g.NoExactPrompt && grain > 0 && !g.promptsReserved() {
 			for w := grain; w < g.promptW; w += grain {

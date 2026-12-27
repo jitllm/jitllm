@@ -401,7 +401,7 @@ func (g *devTier) stepRows() int {
 	if g.StepRows <= 0 {
 		return 0
 	}
-	return roundUp(min(g.StepRows, batchWidth), batchGrain)
+	return roundUp(min(g.StepRows, nn.MaxDevicePrefillChunk), batchGrain)
 }
 
 func roundUp(n, to int) int { return (n + to - 1) / to * to }
@@ -425,9 +425,9 @@ func (g *devTier) reserveScratch(p *nn.LayerPlan, need uint64) {
 	}
 	g.reserving = true
 	defer func() { g.reserving = false }()
-	want := batchWidth
+	want := nn.MaxDevicePrefillChunk
 	if g.PromptRows > 0 {
-		want = roundUp(min(g.PromptRows, batchWidth), batchGrain)
+		want = roundUp(min(g.PromptRows, nn.MaxDevicePrefillChunk), batchGrain)
 	}
 	// Where the composer serves a ragged step's rows, they run in the
 	// reserved width at the step's own count (rowsComposed): the server's
@@ -438,7 +438,7 @@ func (g *devTier) reserveScratch(p *nn.LayerPlan, need uint64) {
 	rowsHead := g.reservesRowsHead()
 	if !g.ComposedWidths {
 		if rowsHead {
-			want = max(want, roundUp(min(g.StepRows, batchWidth), 8))
+			want = max(want, roundUp(min(g.StepRows, nn.MaxDevicePrefillChunk), 8))
 		}
 	} else if sw := g.stepRows(); sw > 0 && g.stepW != sw {
 		if g.prepBatch(sw) && g.reserveRowsHead(g.bbs[sw], p) && g.room(need) && g.keepsSlot(0) {
@@ -597,7 +597,7 @@ func (g *devTier) batchFor(w int) int {
 	for b&(b-1) != 0 {
 		b += b & -b
 	}
-	if b <= batchWidth && g.prepBatch(b) {
+	if b <= nn.MaxDevicePrefillChunk && g.prepBatch(b) {
 		return b
 	}
 	best := 0

@@ -301,7 +301,7 @@ func WithServingSplit(on bool) Option { return func(l *loadOpts) { l.opt.noServi
 func WithMatVecGroups(on bool) Option { return func(l *loadOpts) { l.opt.noGroups = !on } }
 
 // WithPrefillChunk pins the rows a prompt chunk carries on the CPU device,
-// above or below the default (nn.MaxHostPrefillChunk); 0 takes the default.
+// above or below the default (cpudev.BlockRows); 0 takes the default.
 // The blocks' forms of several rows are composed for the width it names, so
 // a narrower pin holds less scratch and a wider one amortises a chunk's
 // weight pass over more rows.

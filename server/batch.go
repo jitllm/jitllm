@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/nn"
 
 	"github.com/jitllm/jitllm/engine"
 	v1 "github.com/jitllm/jitllm/server/gen/jitllm/v1"
@@ -242,13 +243,13 @@ func (unloadedError) Unwrap() error { return ErrNotFound }
 
 // batchWidth is the most requests the loop holds rows for: the configured
 // width, bounded by the widest step a device runs across sessions
-// (engine.MaxStepRows rows, each decoding session taking one). The KV each row
+// (nn.MaxDevicePrefillChunk rows, each decoding session taking one). The KV each row
 // needs is not part of it: a session holds its own history from creation, and
 // one the device has no room for is not wholly on the device and never
 // becomes a row.
 func batchWidth(cfg int) int {
-	if cfg <= 0 || cfg > engine.MaxStepRows {
-		return engine.MaxStepRows
+	if cfg <= 0 || cfg > nn.MaxDevicePrefillChunk {
+		return nn.MaxDevicePrefillChunk
 	}
 	return cfg
 }
@@ -859,7 +860,7 @@ func (lp *stepLoop) iterate() {
 	units := lp.decodeUnits()
 	decoding := len(units)
 	apart := lp.prompting() && lp.promptArm.apart()
-	budget, room := lp.promptChunk, engine.MaxStepRows-decoding
+	budget, room := lp.promptChunk, nn.MaxDevicePrefillChunk-decoding
 	if apart {
 		room = lp.promptChunk
 	}
@@ -1134,7 +1135,7 @@ func (lp *stepLoop) decodeUnit(r *row) unit {
 // projection.
 //
 // A row whose instance pipelines its prefill across several cards (chunkOf
-// wider than a joint step, engine.MaxStepRows) takes a pipelined chunk
+// wider than a joint step, nn.MaxDevicePrefillChunk) takes a pipelined chunk
 // instead, run alone beside the joint step, so its cards overlap as they
 // would on the prompt alone; the decoding rows wait one pipelined chunk rather than the prompt.
 // One such chunk a step, the oldest.
@@ -1168,7 +1169,7 @@ func (lp *stepLoop) promptUnits(units []unit, budget int, apart bool) []unit {
 		}
 		pipe := lp.chunkOf(r)
 		k := 0
-		if !piped && !r.bySpans && pipe > engine.MaxStepRows && r.total-r.fed > lp.promptChunk {
+		if !piped && !r.bySpans && pipe > nn.MaxDevicePrefillChunk && r.total-r.fed > lp.promptChunk {
 			piped = true
 			k = -min(pipe, r.total-r.fed) // a pipelined chunk, marked negative
 		}
