@@ -559,7 +559,7 @@ type Instance struct {
 	// rotaries in order, device.RopeTables), filled once per token and read by
 	// every head and by the device blocks; tabW is a row's floats of each.
 	cs   device.RopeTables
-	tabW [device.MaxRopeTables]int
+	tabW [graph.MaxRotaries]int
 	// bcs is cs for a whole prefill chunk: each table's rows, which is what
 	// the device's batched RoPE reads.
 	bcs device.RopeTables
@@ -4140,8 +4140,8 @@ func TopK(logits []float32, k int) []Cand {
 // own (graph.Rotary.NRot), refusing a model of more than a call carries.
 func (s *Instance) initTables() error {
 	rs := s.rotaries()
-	if len(rs) > device.MaxRopeTables {
-		return fmt.Errorf("model: %d rotary tables, past the %d a call carries", len(rs), device.MaxRopeTables)
+	if len(rs) > graph.MaxRotaries {
+		return fmt.Errorf("model: %d rotary tables, past the %d a call carries", len(rs), graph.MaxRotaries)
 	}
 	s.tabW[0] = s.c.RopeW()
 	for i := 1; i < len(rs); i++ {
@@ -4175,7 +4175,7 @@ func (s *Instance) ropeTabs() [][]float32 {
 		first = model.RopeTabPlanes(s.m.RopeFor(s.maxSeq), s.c.NRot)
 	}
 	out := [][]float32{first}
-	for i := 1; i < device.MaxRopeTables && s.tabW[i] > 0; i++ {
+	for i := 1; i < graph.MaxRotaries && s.tabW[i] > 0; i++ {
 		out = append(out, s.m.CpuTablePlanes(i, s.maxSeq))
 	}
 	return out

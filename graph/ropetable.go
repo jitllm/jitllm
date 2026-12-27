@@ -25,6 +25,14 @@ type RopeTable struct {
 	Axes []uint8
 }
 
+// MaxRotaries is the most rotaries a model states, a bound this code chose:
+// an array keeps a call's rotary tables in its frame rather than on the heap
+// (RULE 2f), and the blocks' stated rotary ops turn two rotaries at most (the
+// model's and the sliding layers'), so four leave room. A front end stating
+// more is refused when an instance is made (Instance.initTables), naming the
+// count; the bound grows with the array.
+const MaxRotaries = 4
+
 // Rotary is one rotary a model turns its heads by, as its rotary ops state
 // it: the width turned, the base, whether stored factors divide the
 // angles, whether its positions are grid cells (RopeTable.Grid), and the

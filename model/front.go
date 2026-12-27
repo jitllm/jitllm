@@ -8,7 +8,6 @@ import (
 	"sync"
 
 	"github.com/jitllm/jitllm/composer"
-	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
 )
@@ -191,7 +190,7 @@ type frontKey struct {
 	cfg      *Config
 	head     headKey
 	rope     ropeKey
-	ropes    [device.MaxRopeTables - 1]ropeKey
+	ropes    [graph.MaxRotaries - 1]ropeKey
 	restated int
 }
 

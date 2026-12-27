@@ -114,7 +114,7 @@ func (r resources) DropRows() { r.b.DropRows() }
 // format, keeps the forms' own buffers), the runner reading the experts ex
 // pages in and the rotaries' planes, and its lanes over the same lease the
 // first time.
-func (e *Exec) Place(n int, ex device.Lease, planes [device.MaxRopeTables][]float32, nExpert int, prof bool) {
+func (e *Exec) Place(n int, ex device.Lease, planes [graph.MaxRotaries][]float32, nExpert int, prof bool) {
 	res := resources{ExpertPager: ex, b: e.b}
 	if e.lanes == nil {
 		st := e.setup

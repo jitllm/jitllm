@@ -34,7 +34,7 @@ type execution interface {
 	NotePrep(err error)
 	OthersDecoding() bool
 	PagePool() *history.PagePool
-	PlaceLanes(n int, l device.Lease, planes [device.MaxRopeTables][]float32, nExpert int, prof bool)
+	PlaceLanes(n int, l device.Lease, planes [graph.MaxRotaries][]float32, nExpert int, prof bool)
 	PlaceParts(p *device.PartsPlan) cpudev.Parts
 	PlaceStated(p device.PartPlans, dense device.Tensors, taps []device.Tensors) (*cpudev.Statement, error)
 	PrepErr() error

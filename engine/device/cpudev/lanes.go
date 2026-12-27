@@ -8,6 +8,7 @@ import (
 
 	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/history"
+	"github.com/jitllm/jitllm/graph"
 )
 
 // Lanes is a session's run of blocks on the CPU device (Layers), as a card's
@@ -108,7 +109,7 @@ type RowsCall struct {
 	Side     []float32
 	SideW    int
 	CS       device.RopeTables
-	CSW      [device.MaxRopeTables]int
+	CSW      [graph.MaxRotaries]int
 	Seq, Pos []int
 	Tok      []int32
 }

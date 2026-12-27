@@ -2972,7 +2972,7 @@ func (g *devTier) tableServes(bs *blockScratch, p *device.LayerPlan, pos, R int,
 // carries.
 func (bs *blockScratch) tableCount() int {
 	n := 1
-	for n < device.MaxRopeTables && bs.csAt[n] != nil {
+	for n < graph.MaxRotaries && bs.csAt[n] != nil {
 		n++
 	}
 	return n

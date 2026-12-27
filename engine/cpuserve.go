@@ -76,7 +76,7 @@ func (s *Instance) unmapOwn() { s.exec.Detach() }
 func (s *Instance) placeLanes() {
 	// A segment's blocks are past the text model's in the one block space.
 	n := max(s.c.NLayer, s.hi)
-	var planes [device.MaxRopeTables][]float32
+	var planes [graph.MaxRotaries][]float32
 	for i := range len(s.tableGraphs()) {
 		planes[i] = s.tablePlanes(i)
 	}

@@ -5,6 +5,7 @@ import (
 
 	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/graph"
 )
 
 // Weights is where a part's form reads its weights, resolved for the block
@@ -24,7 +25,7 @@ func (w boundWeights) Bind(f *Form) ([]unsafe.Pointer, device.Decline) {
 }
 
 // PlaceLanes is Place.
-func (e *Exec) PlaceLanes(n int, l device.Lease, planes [device.MaxRopeTables][]float32, nExpert int, prof bool) {
+func (e *Exec) PlaceLanes(n int, l device.Lease, planes [graph.MaxRotaries][]float32, nExpert int, prof bool) {
 	e.Place(n, l, planes, nExpert, prof)
 }
 

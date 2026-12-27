@@ -289,18 +289,10 @@ func (h *Head) WantedRows(n int) int {
 // Vector is the head's vector under r (Vectors), nil for none.
 func (h *Head) Vector(r jlm.Role) []float32 { return jlm.VectorOf(h.Vectors, r) }
 
-// MaxRopeTables is the most rotary tables a call carries, a bound this code
-// chose: an array keeps a call's tables in its frame rather than on the heap
-// (RULE 2f), and the blocks' stated rotary ops turn two rotaries at most
-// (the model's and the sliding layers'), so four leave room. A front end stating more is refused when
-// an instance is made (Instance.initTables), naming the count; the bound
-// grows with the array.
-const MaxRopeTables = 4
-
 // RopeTables is a call's rotary tables, the model's i-th rotary's at [i]
 // (graph.Attrs.Rotary): each its rows' tables back to back, nil for a table
 // the call does not carry.
-type RopeTables [MaxRopeTables][]float32
+type RopeTables [graph.MaxRotaries][]float32
 
 // Rows is t's tables of rows [a, b) of n, each table's row width its length
 // over n.
@@ -330,7 +322,7 @@ func (t RopeTables) From(a, n int) RopeTables {
 }
 
 // Widths is each of t's tables' row width over n rows.
-func (t RopeTables) Widths(n int) (w [MaxRopeTables]int) {
+func (t RopeTables) Widths(n int) (w [graph.MaxRotaries]int) {
 	for i, c := range t {
 		if n > 0 {
 			w[i] = len(c) / n

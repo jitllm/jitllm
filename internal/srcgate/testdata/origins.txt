@@ -1244,9 +1244,6 @@ bug	engine/device/gpu/page.go	"block %d page-in: tensor %d not resident"
 bug	engine/device/gpu/page.go	"block %d page-in: tensor %d refreshed as %v %dx%d of %d bytes, admitted as %v %dx%d of %d"
 bug	engine/device/gpu/page.go	"block %d page-in: the refreshed weight list is %d long and the page's is %d"
 limit	engine/device/gpu/pagedattn.go	"%d positions of %d floats do not fit the host's %d/%d"
-bug	engine/device/gpu/pagedattn.go	"MigrateKVSeq: block %d, sequence at %d: %v"
-bug	engine/device/gpu/pagedattn.go	"MigrateKVSeq: this device keeps the contiguous cache"
-bug	engine/device/gpu/pagedattn.go	"ReserveKVSeqs: this device keeps the contiguous cache"
 bug	engine/device/gpu/pagedattn.go	"block %d has no pages on this device"
 bug	engine/device/gpu/pagedattn.go	"block %d: sequence %v holds %d page(s) and writes position %d"
 bug	engine/device/gpu/pagedattn.go	"block %d: sequence %v reads position %d's window from page %d, released behind it"
@@ -1474,7 +1471,7 @@ fault	engine/forward.go	"model: the accelerator failed on block %d; its KV cache
 input	engine/forward.go	"model: the placement names block %d of %d"
 context	engine/forward.go	"the draw"
 context	engine/forward.go	"the greedy token"
-bug	engine/forward.go	"model: %d rotary tables, past the %d a call carries"	the front end states at most device.MaxRopeTables rotaries; one more is a front end the call's array was not grown for
+bug	engine/forward.go	"model: %d rotary tables, past the %d a call carries"	the front end states at most graph.MaxRotaries rotaries; one more is a front end the call's array was not grown for
 context	engine/forward.go	"model: the blocks of the run reading %v: %w"
 context	engine/forward.go	"model: the chained blocks of the run reading %v: %w"
 bug	engine/histcross.go	"model: block %d's history is read across the CPU and a card, and no card is attached"
@@ -1721,7 +1718,6 @@ bug	engine/runstate.go	"model: block %d binds %v, which it does not hold"
 bug	engine/runstate.go	"model: picture stage %d resizes to %dx%d, past every stage class"
 context	engine/runstate.go	"model: picture stage %d: %w"
 context	engine/runstate.go	"model: span %d: %w"
-bug	engine/runstate.go	"model: the device holding the tower runs no chained blocks"	the tower's parts are the CPU device's, which chains
 limit	engine/runstate.go	"model: the tower's block %d does not form on the device"	the device declines for room, its reason recorded
 bug	engine/runstate.go	"model: the tower's block %d does not run on the CPU: %v"
 input	engine/runstate.go	"model: the tower's block %d reads its rows' windows and the tower states none"

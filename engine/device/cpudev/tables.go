@@ -5,6 +5,7 @@ import (
 	"unsafe"
 
 	"github.com/jitllm/jitllm/engine/device"
+	"github.com/jitllm/jitllm/graph"
 )
 
 // Tables is a model's rotary tables on the CPU device: for each rotary a
@@ -15,8 +16,8 @@ import (
 // where its sequence's marks start.
 type Tables struct {
 	one, many []Part
-	planes    [device.MaxRopeTables][]float32
-	widths    [device.MaxRopeTables]int
+	planes    [graph.MaxRotaries][]float32
+	widths    [graph.MaxRotaries]int
 	w         Weights
 	dev       *Device
 	rows      []uint32

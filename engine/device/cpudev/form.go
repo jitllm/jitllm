@@ -491,9 +491,9 @@ func BuildForm(h *cpu.Target, gr *graph.Graph, tables []jlm.Role, codes []compos
 				ar.i = f.weight(Weight{Vector: true, Role: o.Role})
 			case o.Kind == composer.OperandTable:
 				switch t := o.Table; {
-				case t == composer.TableAngles && o.Instance < device.MaxRopeTables:
+				case t == composer.TableAngles && o.Instance < graph.MaxRotaries:
 					ar.src, ar.inst = SrcRope, o.Instance
-				case t == composer.TablePlanes && o.Instance < device.MaxRopeTables:
+				case t == composer.TablePlanes && o.Instance < graph.MaxRotaries:
 					ar.src, ar.inst = SrcPlanes, o.Instance
 				case t == composer.TableRopeRows:
 					ar.src = SrcRopeRows

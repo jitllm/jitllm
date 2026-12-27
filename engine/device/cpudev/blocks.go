@@ -129,7 +129,7 @@ type Rows struct {
 	Side                   []float32
 	SideW, SideOff         int
 	CS                     device.RopeTables
-	CSW                    [device.MaxRopeTables]int
+	CSW                    [graph.MaxRotaries]int
 	Pages                  []uint32
 	PagePos                int
 	Keys, Values           unsafe.Pointer
@@ -417,7 +417,7 @@ func faultRow(t []uint32, row, write bool) {
 }
 
 // tablesFrom is tables t, each w[i] a row, from row r on.
-func tablesFrom(t device.RopeTables, w [device.MaxRopeTables]int, r int) device.RopeTables {
+func tablesFrom(t device.RopeTables, w [graph.MaxRotaries]int, r int) device.RopeTables {
 	for i, c := range t {
 		if c != nil {
 			t[i] = c[r*w[i]:]

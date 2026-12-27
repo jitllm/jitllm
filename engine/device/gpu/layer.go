@@ -1567,12 +1567,12 @@ type blockScratch struct {
 	instNoRoom bool
 	// csAt is the model's rotary table i for i past the first (cs is the
 	// first), allocated for each table the plan carries (LayerPlan.RopeTabs).
-	csAt [device.MaxRopeTables]backend.Buf
+	csAt [graph.MaxRotaries]backend.Buf
 	// ropeTab and ropeTabAt are the per-model folded planes (graph.Rope.TabPlanes)
 	// the composer's rotary tables read, the first's and each past it,
 	// uploaded once (initRopePlanes).
 	ropeTab   backend.Buf
-	ropeTabAt [device.MaxRopeTables]backend.Buf
+	ropeTabAt [graph.MaxRotaries]backend.Buf
 	// ropeRows is the call's rows as the composed rotary tables read them
 	// (ropeRowsWords): two words a row past the count. rowPos is their
 	// positions as a block reads them (rowPosWords).
@@ -1616,7 +1616,7 @@ type blockScratch struct {
 	req     backend.Buf
 	rec     device.RecurrentPlan
 	hx, hcs []float32
-	hcsAt   [device.MaxRopeTables][]float32
+	hcsAt   [graph.MaxRotaries][]float32
 	hraw    []byte
 	hout    []float32
 }
@@ -2465,7 +2465,7 @@ func (g *devTier) initRopePlanes(bs *blockScratch, p *device.LayerPlan, rows int
 	if err := up(&bs.ropeTab, p.RopeTabs[0]); err != nil {
 		return err
 	}
-	for i := 1; i < min(len(p.RopeTabs), device.MaxRopeTables); i++ {
+	for i := 1; i < min(len(p.RopeTabs), graph.MaxRotaries); i++ {
 		if len(p.RopeTabs[i]) > 0 {
 			if err := up(&bs.ropeTabAt[i], p.RopeTabs[i]); err != nil {
 				return err
@@ -2582,7 +2582,7 @@ func (g *devTier) initScratch(p *device.LayerPlan, rows int) (out *blockScratch)
 		bs.arows, _ = planeChunk(rows, p.NHead, bs.sstride, bs.qtile, bs.atile, g.planeBudget())
 	}
 	al(&bs.cs, rows*p.RopeW()*4)
-	for i := 1; i < min(len(p.RopeTabs), device.MaxRopeTables); i++ {
+	for i := 1; i < min(len(p.RopeTabs), graph.MaxRotaries); i++ {
 		al(&bs.csAt[i], rows*p.RopeW()*4)
 	}
 	if err == nil {
@@ -2658,7 +2658,7 @@ func (g *devTier) initScratch(p *device.LayerPlan, rows int) (out *blockScratch)
 	}
 	bs.hx = make([]float32, rows*p.ResidW())
 	bs.hcs = make([]float32, rows*p.RopeW())
-	for i := 1; i < min(len(p.RopeTabs), device.MaxRopeTables); i++ {
+	for i := 1; i < min(len(p.RopeTabs), graph.MaxRotaries); i++ {
 		bs.hcsAt[i] = make([]float32, rows*p.RopeW())
 	}
 	bs.hraw = make([]byte, rows*p.ResidW()*4)
@@ -3977,7 +3977,7 @@ func (g *devTier) prologue(a *submitArgs, sid uint64, bs *blockScratch, lo, hi, 
 	// the first has: short, its blocks would rotate by whatever the buffer
 	// last held -- a table of other positions -- and stay fluent. A call of
 	// the head alone rotates nothing.
-	for i := 1; i < device.MaxRopeTables && hi > lo; i++ {
+	for i := 1; i < graph.MaxRotaries && hi > lo; i++ {
 		if bs.csAt[i] != nil && len(cs[i]) < len(cs[0]) {
 			return refuse("rotary table %d has %d floats against the first one's %d", i, len(cs[i]), len(cs[0]))
 		}
@@ -3996,8 +3996,8 @@ func (g *devTier) prologue(a *submitArgs, sid uint64, bs *blockScratch, lo, hi, 
 	}
 	// Each further table gets the identical treatment, and its own staging
 	// buffer: sharing hcs would have the second copy overwrite the first.
-	var hcsAt [device.MaxRopeTables][]float32
-	for i := 1; i < device.MaxRopeTables; i++ {
+	var hcsAt [graph.MaxRotaries][]float32
+	for i := 1; i < graph.MaxRotaries; i++ {
 		hcsAt[i] = cs[i]
 		if R > 1 && cs[i] != nil && bs.hcsAt[i] != nil {
 			hcsAt[i] = bs.hcsAt[i][:R*p.RopeW()]
@@ -4375,7 +4375,7 @@ type submitArgs struct {
 	head         *device.Head
 	lo, hi, pos  int
 	x, hx, hcs   []float32
-	hcsAt        [device.MaxRopeTables][]float32
+	hcsAt        [graph.MaxRotaries][]float32
 	pn           []byte
 	p            *device.LayerPlan
 	rag          *ragStep

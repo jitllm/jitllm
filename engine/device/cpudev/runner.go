@@ -8,6 +8,7 @@ import (
 	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/history"
 	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/graph"
 )
 
 // Bound is a block call's record: what its form's codes bind, every one an
@@ -85,7 +86,7 @@ type Runner struct {
 	dev *Device
 	res Resources
 	// planes is each rotary's planes as its composed table reads them.
-	planes  [device.MaxRopeTables][]float32
+	planes  [graph.MaxRotaries][]float32
 	nExpert int
 	call    [4]uint32
 	recRows [3]uint32
@@ -118,12 +119,12 @@ type Runner struct {
 
 // NewRunner is a runner of forms on dev, paging through res, its rotary
 // tables' planes planes, over a mixture of nExpert experts.
-func NewRunner(dev *Device, res Resources, planes [device.MaxRopeTables][]float32, nExpert int) *Runner {
+func NewRunner(dev *Device, res Resources, planes [graph.MaxRotaries][]float32, nExpert int) *Runner {
 	return &Runner{dev: dev, res: res, planes: planes, nExpert: nExpert, zero: make([]uint32, 4)}
 }
 
 // SetPlanes makes planes the rotary tables' planes the forms read.
-func (r *Runner) SetPlanes(planes [device.MaxRopeTables][]float32) { r.planes = planes }
+func (r *Runner) SetPlanes(planes [graph.MaxRotaries][]float32) { r.planes = planes }
 
 // GrowZero gives the calls n zero words to bind.
 func (r *Runner) GrowZero(n int) {
