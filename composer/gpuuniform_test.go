@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/composer"
+	"github.com/jitllm/jitllm/composer/ir"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testlock"
@@ -44,6 +45,11 @@ func TestComposedGPUUniform(t *testing.T) {
 					}
 					for i := range cs {
 						cs[i] = rng.Uint32()
+					}
+					for _, c := range codes {
+						if name := readsWhatItWrites(c); name != "" {
+							t.Fatalf("%d keys: %s reads and writes %s in one phase, which its surplus threads run again", w, c.Name, name)
+						}
 					}
 					vals := map[graph.ValueID][]uint32{keys: slices.Clone(ks), ctr: cs, u: poisoned(R * w)}
 					run := newPassRunner(d)
@@ -86,4 +92,37 @@ func TestComposedGPUUniform(t *testing.T) {
 			t.Logf("%d shapes held bit for bit; %d rows parted from nine rounds", ran, nine)
 		})
 	}
+}
+
+// readsWhatItWrites is an operand c reads and writes within one phase, or "".
+// ir.Validate holds each parameter to that, not two parameters bound to one
+// operand.
+func readsWhatItWrites(c composer.Code) string {
+	read, wrote := map[composer.Operand]bool{}, map[composer.Operand]bool{}
+	for _, o := range c.GPU.Ops {
+		switch o.Kind {
+		case ir.OpBarrier, ir.OpGridBarrier, ir.OpDepTask:
+			// A workgroup's barrier ends a phase of a launch of one.
+			if o.Kind == ir.OpBarrier && c.Groups != 1 {
+				continue
+			}
+			clear(read)
+			clear(wrote)
+		case ir.OpLoad, ir.OpLoadV, ir.OpStore, ir.OpStoreV:
+			p := c.GPU.Ops[o.Args[0]-1]
+			if p.Kind != ir.OpParam {
+				continue
+			}
+			operand := c.Binds[p.Imm].Operand
+			if o.Kind == ir.OpLoad || o.Kind == ir.OpLoadV {
+				read[operand] = true
+			} else {
+				wrote[operand] = true
+			}
+			if read[operand] && wrote[operand] {
+				return operand.Name
+			}
+		}
+	}
+	return ""
 }
