@@ -2831,9 +2831,39 @@ func (g *devTier) dropHeadScratch(bs *blockScratch) {
 		bs.logits.Free()
 		bs.logits = nil
 	}
+	g.dropFoldReq(bs)
 	bs.head = nil
 	g.placeGen.Add(1)
 	g.freeAltVecs()
+}
+
+// dropFoldReq frees bs's request for the folded head's row take
+// (foldReqBuf), which only a head on bs reads, and lets go of the takes'
+// instances bound to it: the next head placed there holds both again
+// (prewarmHeadKernels). Callers hold g.mu.
+func (g *devTier) dropFoldReq(bs *blockScratch) {
+	if bs.foldReq == nil {
+		return
+	}
+	g.dropGraph()
+	g.bareServed(g.foldsTake)
+	w := g.scratchWin()
+	bs.foldReq.Free()
+	bs.foldReq = nil
+	w.close()
+}
+
+// foldsTake says sk is a folded head's row take (servedRowTake).
+func (g *devTier) foldsTake(sk servedKey) bool {
+	if sk.kind != nn.PartCopy {
+		return false
+	}
+	for _, gr := range g.takeGraphs {
+		if gr == sk.graph {
+			return true
+		}
+	}
+	return false
 }
 
 // headGraphs records the head as ops from the model's front end, what the
