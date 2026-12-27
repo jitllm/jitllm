@@ -2,6 +2,7 @@ package sched
 
 import (
 	"runtime"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -133,5 +134,39 @@ func TestFanSharesTheLentCores(t *testing.T) {
 		t.Fatalf("a nil Crews' Fan(4) granted %d", n)
 	} else {
 		done()
+	}
+}
+
+// TestFanNeverGrantsPastTheLentCores: callers asking at once share the lent
+// cores; none of them is granted a core another holds.
+func TestFanNeverGrantsPastTheLentCores(t *testing.T) {
+	crews := NewCrews()
+	release := crews.Lend(4)
+	defer release()
+	crews.Ran()
+	const lent = 4 - 1
+	var held, most atomic.Int64
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for range 16 {
+		wg.Go(func() {
+			<-start
+			for range 2000 {
+				n, done := crews.Fan(3)
+				h := held.Add(int64(n - 1))
+				for m := most.Load(); h > m && !most.CompareAndSwap(m, h); m = most.Load() {
+				}
+				held.Add(-int64(n - 1))
+				done()
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
+	if m := most.Load(); m > lent {
+		t.Fatalf("callers held %d goroutines past their own at once, %d lent past the holder's", m, lent)
+	}
+	if m := most.Load(); m < lent {
+		t.Fatalf("callers held at most %d of the %d lent: the gate never filled them", m, lent)
 	}
 }
