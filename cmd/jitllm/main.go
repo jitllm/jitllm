@@ -325,10 +325,17 @@ sampling:
 
 verify flags:
   -devices SPEC          which device(s) to verify, in run's grammar (default auto)
-  -n N                   tokens to compare (default 32)
+  -n N                   tokens to generate (default 32)
+  -dlogit F              largest per-logit CPU/device difference accepted; 0 = no check
+  -migrate               move the CPU/GPU seam during the teacher-forced diff
+  -prefill N             gate the batched device prefill over N tokens
+  -registers             report every compiled kernel's registers, spill and occupancy
+  -json                  with -registers, print the report as JSON
   -vram BYTES            device weight budget; 0 asks the device
+  -maxmem BYTES          host weight residency budget; 0 works it out
   -ab ARM                run a paired A/B instead of verifying
-  -verify                recompute every served matvec on the host`)
+  -rounds N              A/B rounds (default 21)
+  -depth N               context depth to run an -ab arm at`)
 	os.Exit(2)
 }
 
@@ -2027,11 +2034,6 @@ func modelOptions() []engine.Option {
 			os.Exit(2)
 		}
 		o = append(o, engine.WithKVType(t))
-	}
-	if v := os.Getenv("JITLLM_ATTN_PAIR"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil {
-			o = append(o, engine.WithAttnPair(n))
-		}
 	}
 	if os.Getenv("JITLLM_GROW_DEBUG") != "" {
 		o = append(o, engine.WithGrowDebug(true))
