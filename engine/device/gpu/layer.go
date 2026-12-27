@@ -3347,11 +3347,13 @@ func (g *devTier) layersCall(sid uint64, lo, hi, pos, n int, x []float32, cs nn.
 		// The other arm of the submission comparison: one Session and one Read
 		// per block. The head becomes one more (empty-range) submission. submit
 		// honours PerLayerSubmit itself, since it is also what pages a block in.
-		if !g.submit(sid, g.bs, lo, hi, pos, x, cs, nil) {
+		// A call of the head alone (a partial seam, or a run cut before it)
+		// has no block to submit.
+		if lo < hi && !g.submit(sid, g.bs, lo, hi, pos, x, cs, nil) {
 			return false
 		}
 		if head != nil {
-			return g.layersOnce(sid, g.bs, hi, hi, pos, x, cs, head)
+			return g.submit(sid, g.bs, hi, hi, pos, x, cs, head)
 		}
 		return true
 	}
