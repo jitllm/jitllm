@@ -137,7 +137,7 @@ func pagesByRateOnTheCards(t *testing.T) {
 		}
 	}
 	if len(cards) < 2 {
-		t.Fatalf("%s lists %d CUDA card(s); the real arm needs two or more", testdevices.Var, len(cards))
+		t.Fatalf("%s lists %d CUDA card(s); the real arm needs two or more: name two CUDA cards in %s", testdevices.Var, len(cards), testdevices.Var)
 	}
 	spec := strings.Join(cards, ",")
 	m, err := model.Open(path)
@@ -150,6 +150,7 @@ func pagesByRateOnTheCards(t *testing.T) {
 	if err != nil || g == nil {
 		noDevice(t, spec, err)
 	}
+	distinctCards(t, g)
 	var least uint64
 	for i, b := range g.Budgets() {
 		if free := b.Limit - min(b.Limit, b.Used); i == 0 || free < least {
