@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jitllm/jitllm/engine"
+	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
 )
 
@@ -16,14 +17,19 @@ import (
 // prompts -- its logits are bit for bit those of the same steps beside other
 // sessions of the same lengths: the same forms run, and only the other rows
 // differ. Against its steps alone, or its prompt in chunks, other forms run
-// (a form per row count, its own arithmetic: RULE 8), so they are held to a
-// band: three times how far the session's two paths alone stand apart, the
-// joint step and the one-at-a-time path. Every arm's tokens are the arm alone's, teacher-forced, so one
-// argmax flipped inside the band does not part every step after it.
+// (a form per row count, its own arithmetic: RULE 8), so every arm is held to
+// the card's float forms (gpu.Config.ComposedFloat) on the same tokens: over
+// its steps no further from them, in NMSE, than three times the further of the
+// session's two paths alone -- the joint step and the
+// one-at-a-time path. A form on a matrix unit rounds its operands elsewhere
+// than a form of one row does, so how close the two paths stand to each other
+// says nothing of how far either stands from the arithmetic. Every arm's
+// tokens are the arm alone's, teacher-forced, so one argmax flipped inside the
+// band does not part every step after it.
 //
 // The one-at-a-time path (engine.StepRuns of one instance: Prefill, then
 // Forward's one-row form) is the other path the server's loop runs a row
-// alone on; how far it stands from the joint step alone sets the band.
+// alone on.
 func TestStepRowsAreTheirOwn(t *testing.T) {
 	devs := testdevices.Take(t, 2, "cuda:0,vulkan:1")
 	eachBatchModel(t, func(t *testing.T, name string) {
@@ -31,6 +37,9 @@ func TestStepRowsAreTheirOwn(t *testing.T) {
 		if !gl.lm.gpuTier().RowsComposed() {
 			t.Fatal("the steps are not one kernel for every row count")
 		}
+		// ref is the same model in the card's float forms.
+		ref := loadUnderLoad(t, name, devs, 4, 1024, func(c *gpu.Config) { c.ComposedFloat = true })
+		on := gl
 		const dec = 16
 		c := gl.lm.m.Cfg
 		vocab := uint32(min(c.NVocab-1, 20000))
@@ -48,11 +57,12 @@ func TestStepRowsAreTheirOwn(t *testing.T) {
 		long := min(900, int(c.NCtx)-dec-2)
 		a, b, l := mk(1, 61), mk(2, 29), mk(3, long)
 		state := func() *engine.Session {
-			s, err := gl.e.CreateSession(SessionOptions{ModelID: gl.lm.id})
+			e := on.e
+			s, err := e.CreateSession(SessionOptions{ModelID: on.lm.id})
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { gl.e.CloseSession(s.id) })
+			t.Cleanup(func() { e.CloseSession(s.id) })
 			return s.ms
 		}
 		// lone runs a step of one instance the server's way (engine.StepRuns),
@@ -157,10 +167,10 @@ func TestStepRowsAreTheirOwn(t *testing.T) {
 			forced = append(forced, argmax(row))
 		}
 		// apart is how far got's steps are from want's: the elements that
-		// differ, the largest difference and the worst step's NMSE.
-		apart := func(want, got [][]float32) (n int, diff, worst float64) {
+		// differ, the largest difference and the NMSE over the steps.
+		apart := func(want, got [][]float32) (n int, diff, nmse float64) {
+			var num, den float64
 			for k := range want {
-				var num, den float64
 				for i := range want[k] {
 					d := float64(want[k][i] - got[k][i])
 					if d != 0 || math.Float32bits(want[k][i]) != math.Float32bits(got[k][i]) {
@@ -170,17 +180,20 @@ func TestStepRowsAreTheirOwn(t *testing.T) {
 					num += d * d
 					den += float64(want[k][i]) * float64(want[k][i])
 				}
-				worst = max(worst, num/max(den, 1e-30))
 			}
-			return n, diff, worst
+			return n, diff, num / max(den, 1e-30)
 		}
 		// other is a prompt of each of others' lengths, of other tokens.
 		lone = true
 		loneAlone, _ := trace(nil, false, 0)
 		lone = false
-		_, _, paths := apart(alone, loneAlone)
-		band := 3 * max(paths, 1e-6)
-		t.Logf("the two paths alone stand %.3e apart: the band is %.3e", paths, band)
+		on = ref
+		float, _ := trace(nil, false, 0)
+		on = gl
+		_, _, joint := apart(float, alone)
+		_, _, one := apart(float, loneAlone)
+		band := 3 * max(joint, one, 1e-6)
+		t.Logf("alone stands %.3e from the float forms and the one-at-a-time path %.3e: the band is %.3e", joint, one, band)
 		other := func(others [][]int32) [][]int32 {
 			out := make([][]int32, len(others))
 			for i, o := range others {
@@ -216,13 +229,13 @@ func TestStepRowsAreTheirOwn(t *testing.T) {
 				}
 			}
 			lone = false
-			n, diff, worst := apart(alone, got)
+			n, diff, off := apart(float, got)
 			switch {
-			case worst > band:
-				t.Errorf("%s: NMSE %.3e from alone (%d logits apart, by up to %.3g), past the band %.3e",
-					arm.name, worst, n, diff, band)
+			case off > band:
+				t.Errorf("%s: NMSE %.3e from the float forms (%d logits apart, by up to %.3g), past the band %.3e",
+					arm.name, off, n, diff, band)
 			case n > 0:
-				t.Logf("%s: NMSE %.3e from alone, by up to %.3g", arm.name, worst, diff)
+				t.Logf("%s: NMSE %.3e from the float forms, by up to %.3g", arm.name, off, diff)
 			}
 		}
 	})
