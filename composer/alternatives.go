@@ -125,9 +125,7 @@ type band struct {
 // takes the least costly of the vector form at each tile of rows by outputs
 // whose sums and terms RowTiles' registers hold (vectorCost), ks' form and
 // the profile's matrix tiles (Matrix.cost), a projection RowTiles does not
-// tile priced in the vector form by its read. The bands run up from one row:
-// the first call ks' own form is the least costly at ends them, and a form
-// met again after another starts none.
+// tile priced in the vector form by its read.
 func (r *Registry) bands(ks []*Kernel, req Request) ([]band, error) {
 	d, R := req.Device, req.Step.Rows
 	var ms []*Kernel
@@ -230,8 +228,15 @@ func (r *Registry) bands(ks []*Kernel, req Request) ([]band, error) {
 		}
 		return c
 	}
+	return walkBands(opts, R, own, price), nil
+}
+
+// walkBands is bands' walk of the live rows 1 to R: each row's least costly
+// of opts under price, one band a run of rows of one form, and past the last
+// band own. The first row own is the least costly at ends them. A form that
+// is least costly again after another starts a band of its own.
+func walkBands(opts []band, R int, own func(rows int) int, price func(o band, rows int) int) []band {
 	var out []band
-	seen := map[int]bool{}
 	cur := -1
 	for rows := 1; rows <= R; rows++ {
 		b, c := -1, own(rows)
@@ -240,14 +245,14 @@ func (r *Registry) bands(ks []*Kernel, req Request) ([]band, error) {
 				b, c = i, x
 			}
 		}
-		if b < 0 || seen[b] && b != cur {
+		if b < 0 {
 			break
 		}
 		if b == cur {
 			out[len(out)-1].upto = rows
 			continue
 		}
-		cur, seen[b] = b, true
+		cur = b
 		o := opts[b]
 		o.upto = rows
 		out = append(out, o)
@@ -255,7 +260,7 @@ func (r *Registry) bands(ks []*Kernel, req Request) ([]band, error) {
 	if len(out) > 0 && out[len(out)-1].upto >= R {
 		out = out[:len(out)-1]
 	}
-	return out, nil
+	return out
 }
 
 // vectorTile is a call of rows rows of a projection of n outputs over k,
