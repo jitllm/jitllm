@@ -238,8 +238,8 @@ func TestSpecLookupGateDiscriminates(t *testing.T) {
 
 // TestSpecLookupOnDevice is the contract with the trunk on a device, judged as
 // TestSpecGreedyOnDevice judges a flip: inside the band it is a tie. A hybrid
-// runs the rows rollback too, its card keeping each verified row's state
-// (nn.RecRowKeeper), and some verification returns to a kept row.
+// runs the rows rollback too, its card keeping each verified row's state,
+// and some verification returns to a kept row.
 func TestSpecLookupOnDevice(t *testing.T) {
 	n := specTokens()
 	specs := testdevices.Specs("cuda:0", "vulkan:0", "metal")
@@ -449,7 +449,7 @@ func TestRecurrentRewindAfterTwoSteps(t *testing.T) {
 
 // devErr is the device's last error, where it reports one.
 func devErr(st *Instance) string {
-	if e, ok := st.ld.(nn.ErrReporter); ok {
+	if e := st.ld; e != nil {
 		return e.Err()
 	}
 	return "no reason given"

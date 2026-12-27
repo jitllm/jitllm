@@ -332,8 +332,8 @@ func (bs *blockScratch) partBytes() int64 {
 	return n
 }
 
-// ReserveRows makes the set block li runs in able to take a call of n rows
-// (nn.RowsReserver): it grows to n, or shrinks to it when it has been twice
+// ReserveRows makes the set block li runs in able to take a call of n rows:
+// it grows to n, or shrinks to it when it has been twice
 // what the calls needed for setShrinkCalls calls in a row, and false -- with
 // the set as it was -- is a budget that cannot hold it. A device not holding
 // block li as a non-causal block has nothing to size. A segment whose blocks
@@ -760,7 +760,7 @@ func (g *devTier) headSetAt(rows int) bool {
 	return true
 }
 
-// ReserveRows asks every device (nn.RowsReserver); one not holding block li
+// ReserveRows asks every device; one not holding block li
 // says yes.
 func (g *GPU) ReserveRows(li, n int) bool {
 	g.resetCause(0, true)
@@ -777,13 +777,13 @@ func (g *GPU) ReserveRows(li, n int) bool {
 
 // ReserveRows forwards under the session's call locks: a resize rebuilds the
 // set another session's call would run in.
-func (s *gpuSession) ReserveRows(li, n int) bool {
+func (s *Session) ReserveRows(li, n int) bool {
 	defer s.leave(s.enter())
 	return s.g.ReserveRows(li, n)
 }
 
 // RowsChunk is the rows every device's row-chunked tower set takes a call,
-// 0 when every set takes a picture whole (nn.RowChunker). Devices that
+// 0 when every set takes a picture whole. Devices that
 // disagree report the narrowest: a phase call is cut to it on all of them.
 func (g *GPU) RowsChunk() int {
 	g.mu.Lock()
@@ -798,8 +798,8 @@ func (g *GPU) RowsChunk() int {
 	return c
 }
 
-// LayersPhase is Layers over one phase of a row-chunked non-causal block
-// (nn.RowChunker): rows [pos, pos+n) of a picture of keys rows. Phase 1
+// LayersPhase is Layers over one phase of a row-chunked non-causal block:
+// rows [pos, pos+n) of a picture of keys rows. Phase 1
 // writes the rows' k and v at their positions and leaves x as it was;
 // phase 2 runs their queries over all keys rows' k and v and the rest of
 // the blocks, writing their x. Every chunk's phase 1 runs before any
@@ -833,12 +833,12 @@ func (g *GPU) layersPhase(sid uint64, lo, hi, pos, n, keys, phase int, x []float
 }
 
 // RowsChunk and LayersPhase forward under the session's locks.
-func (s *gpuSession) RowsChunk() int {
+func (s *Session) RowsChunk() int {
 	defer s.leave(s.enter())
 	return s.g.RowsChunk()
 }
 
-func (s *gpuSession) LayersPhase(lo, hi, pos, n, keys, phase int, x []float32, cs nn.RopeTables) bool {
+func (s *Session) LayersPhase(lo, hi, pos, n, keys, phase int, x []float32, cs nn.RopeTables) bool {
 	defer s.leave(s.inputsTo(s.step()))
 	return s.g.layersPhase(s.sid, lo, hi, pos, n, keys, phase, x, cs)
 }

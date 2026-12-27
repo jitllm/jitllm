@@ -19,16 +19,12 @@ func (s *Instance) resid() []float32 {
 // host over the rows' residual, finished as the device's is (the final
 // softcap; the caller adds the rest). With no logits wanted the rows' greedy
 // tokens go to the head's Tokens, as the device's argmax would.
-func (s *Instance) altRowsStep(rd nn.RowsDevice, pos, slot []int, tokens []int32, n int, logits []float32,
+func (s *Instance) altRowsStep(rd nn.LayerDevice, pos, slot []int, tokens []int32, n int, logits []float32,
 	nlogit int) error {
 	c := s.m.Cfg
 	x := s.bx[:n*c.ResidW()]
 	if !rd.LayersRows(s.lo, s.hi, pos, slot, s.maxSeq, x, s.batchTables(n), nil) {
-		why := "no reason given"
-		if e, ok := s.ld.(nn.ErrReporter); ok {
-			why = e.Err()
-		}
-		return fmt.Errorf("model: the device refused a %d-row step: %s", n, why)
+		return fmt.Errorf("model: the device refused a %d-row step: %s", n, rd.Err())
 	}
 	greedy := logits == nil
 	if greedy {

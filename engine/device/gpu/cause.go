@@ -115,8 +115,8 @@ func (g *devTier) noteRoom(err error) {
 	}
 }
 
-// ErrCause is what kind of refusal the last call on this device was
-// (nn.CauseReporter), the zero session's included.
+// ErrCause is what kind of refusal the last call on this device was,
+// the zero session's included.
 func (g *devTier) ErrCause() nn.FailCause {
 	return nn.FailCause(max(g.cause.Load(), g.devSess.sessCause.Load()))
 }
@@ -160,8 +160,7 @@ func (g *devTier) buildFailed(err error) error {
 	return err
 }
 
-// ErrCause is the worst refusal kind any device met since the last call began
-// (nn.CauseReporter).
+// ErrCause is the worst refusal kind any device met since the last call began.
 func (g *GPU) ErrCause() nn.FailCause { return g.errCause(0) }
 
 // errCause is ErrCause for session sid: each device's own cause and the one
@@ -200,4 +199,4 @@ func (g *GPU) resetCause(sid uint64, shared bool) {
 	}
 }
 
-func (s *gpuSession) ErrCause() nn.FailCause { return s.g.errCause(s.sid) }
+func (s *Session) ErrCause() nn.FailCause { return s.g.errCause(s.sid) }

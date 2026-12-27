@@ -56,8 +56,8 @@ func TestThePredictionBlockGoesWithTheTrunk(t *testing.T) {
 							d.lo, d.WhereIs(d.lo), st.WhereIs(st.hi-1), d.DeviceDeclines(), g.Err())
 					}
 					if c.MoEAt(d.lo) {
-						eh, ok := d.ld.(nn.ExpertHolder)
-						if !d.streamedAt(d.lo) && (!ok || !eh.HoldsExperts(d.lo)) {
+						eh := d.ld
+						if !d.streamedAt(d.lo) && (eh == nil || !eh.HoldsExperts(d.lo)) {
 							t.Fatalf("prediction block %d is on %s and its experts are not", d.lo, spec)
 						}
 					}

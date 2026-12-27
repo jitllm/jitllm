@@ -423,7 +423,7 @@ func (g *GPU) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeights)
 	return false
 }
 
-// plannedRuns is nn.RunPlacer's PlannedRuns for session sid: blocks [lo, hi)
+// plannedRuns is the session's PlannedRuns for session sid: blocks [lo, hi)
 // cut by the device the plan steers each to (share), every block below lo
 // that the session runs on a device on its planned one, no spill armed and
 // no plan still to price. nil where any of that fails or one device takes
@@ -474,7 +474,7 @@ func (g *GPU) beginRuns(model uint64) (func(), bool) {
 	return done, true
 }
 
-// prepPlanned is prepLayer for an offer of a run (nn.RunPlacer): block li
+// prepPlanned is prepLayer for an offer of a run: block li
 // offered to the device the plan steers it to and no other, beside the
 // other runs' offers to their own devices. It declines, for the caller to
 // offer the block again one at a time, where the plan would change under it
@@ -731,7 +731,7 @@ func (g *GPU) routed(li int, d *devTier) bool {
 }
 
 // HoldsBlock reports that block li is placed on a device, where offering it
-// again shares the weights already there (nn.BlockHolder).
+// again shares the weights already there.
 func (g *GPU) HoldsBlock(li int) bool { return g.holdsBlock(0, li) }
 
 // holdsBlock is HoldsBlock on the device session sid runs block li on.
@@ -787,7 +787,7 @@ func (g *GPU) PlanBlocks(n int, history, head uint64) bool {
 	return fits
 }
 
-// PlanPages is nn.PagePlanner: whether the devices hold every block of
+// PlanPages is nn.LayerDevice's: whether the devices hold every block of
 // blocks whole, each with its share of the plan's history, the blocks in
 // one contiguous run per device as the offers place them, and the head on
 // any device with room after them. Nothing is reserved: a placement it
@@ -2030,7 +2030,7 @@ func (g *GPU) layersFor(sid uint64, lo, hi, pos, n int, x []float32, cs nn.RopeT
 	return ok
 }
 
-// ChunkRows is how many prompt rows a call takes (nn.ChunkLimiter): 1 where
+// ChunkRows is how many prompt rows a call takes: 1 where
 // Config.NoBatch asks for a row a call, or where a device holding blocks
 // whose prompt the composer serves reserved no width (no chunk's buffers fit
 // beside its blocks, fitReserved), else 0: a device cuts a wider call into
@@ -2076,7 +2076,7 @@ func (g *devTier) promptOneRow() bool {
 	return false
 }
 
-// PipelineDepth is how many devices hold blocks (nn.Pipeliner): a prompt chunk
+// PipelineDepth is how many devices hold blocks: a prompt chunk
 // crosses each once, in order. It allocates nothing: the server's step loop
 // asks it every step.
 func (g *GPU) PipelineDepth() int {
@@ -3061,7 +3061,7 @@ func (d *devTier) keepHead(h *nn.Head, placed bool) bool {
 	return false
 }
 
-// SizeSpaces is nn.SpaceSizer: respace on every device.
+// SizeSpaces is nn.LayerDevice's: respace on every device.
 func (g *GPU) SizeSpaces() {
 	for _, d := range g.devs {
 		d.respace()
@@ -3086,8 +3086,8 @@ func (d *devTier) respace() (roomless string) {
 	return roomless
 }
 
-// EmbedRows gathers the input rows on the device that holds the head
-// (nn.EmbedDevice); false when that device does not gather them.
+// EmbedRows gathers the input rows on the device that holds the head;
+// false when that device does not gather them.
 //
 // The head's device gathers inside its next submission, which is the chunk's
 // first only when it also holds block 0; on any other placement it gathers
@@ -3200,20 +3200,19 @@ func (g *GPU) migrateRec(sid uint64, li int, conv, state []float32, toDevice boo
 }
 
 // PublishKV names block li's page of the zero session by key, on the device
-// holding the block (nn.KVShareDevice).
+// holding the block.
 func (g *GPU) PublishKV(li, page int, key string) bool { return g.publishKV(0, li, page, key) }
 
 // MapKV puts the page key names into the zero session's page of block li.
 func (g *GPU) MapKV(li, page int, key string, end int) bool { return g.mapKV(0, li, page, key, end) }
 
 // SnapRec, HasRec and LoadRec are the zero session's restore points of
-// block li, on the device holding it (nn.RecShareDevice).
+// block li, on the device holding it.
 func (g *GPU) SnapRec(li, n int, key string) bool { return g.recShare(0, li, n, key, 0) }
 func (g *GPU) HasRec(li int, key string) bool     { return g.recShare(0, li, 0, key, 1) }
 func (g *GPU) LoadRec(li int, key string) bool    { return g.recShare(0, li, 0, key, 2) }
 
-// SnapRecs and PublishKVs are the zero session's batches (nn.RecShareDevice,
-// nn.KVShareDevice).
+// SnapRecs and PublishKVs are the zero session's batches.
 func (g *GPU) SnapRecs(lis []int32, n int, key string) bool { return g.snapRecs(0, lis, n, key) }
 func (g *GPU) PublishKVs(lis, pages []int32, keys []string) bool {
 	return g.publishKVsBatch(0, lis, pages, keys)
@@ -3288,8 +3287,7 @@ func (g *GPU) publishKV(sid uint64, li, page int, key string) bool {
 	return true
 }
 
-// SharePage is the zero session's page of block li on the device holding it
-// (nn.KVShareDevice).
+// SharePage is the zero session's page of block li on the device holding it.
 func (g *GPU) SharePage(li int) int { return g.kvPageOf(0, li) }
 
 func (g *GPU) kvPageOf(sid uint64, li int) int {
@@ -3323,7 +3321,7 @@ func (g *GPU) migrateKV(sid uint64, li int, k, v []float32, pos int, toDevice bo
 	return g.migrateKVFrom(sid, li, 0, k, v, pos, toDevice)
 }
 
-// MigrateKVRange is migrateKVFrom for the zero session (nn.KVRangeMigrator).
+// MigrateKVRange is migrateKVFrom for the zero session.
 func (g *GPU) MigrateKVRange(li, from, pos int, k, v []float32, toDevice bool) bool {
 	return g.migrateKVFrom(0, li, from, k, v, pos, toDevice)
 }
@@ -3499,7 +3497,7 @@ func (g *GPU) ReserveKV(pos int) bool {
 }
 
 // ReserveKVKept is ReserveKV answered by growth alone: no history goes to
-// host memory for it (nn.HistoryKeeper).
+// host memory for it.
 func (g *GPU) ReserveKVKept(pos int) bool {
 	return g.reserveKV(0, pos, true)
 }
@@ -3599,7 +3597,7 @@ func (g *GPU) RoomGen() uint64 {
 	return n
 }
 
-// RoomAsked is nn.RoomAsker: the least block li's last offer asked of any
+// RoomAsked is nn.LayerDevice's: the least block li's last offer asked of any
 // card here, and whether one was offered it.
 func (g *GPU) RoomAsked(li int) (uint64, bool) {
 	var least uint64
@@ -3615,7 +3613,7 @@ func (g *GPU) RoomAsked(li int) (uint64, bool) {
 	return least, seen
 }
 
-// FormOptional is nn.OptionalFormer: every card that gave a rows' walk back
+// FormOptional is nn.LayerDevice's: every card that gave a rows' walk back
 // or withheld one for room forms them again (formRowWalks), each in the room
 // its blocks, its page space and the history's next growth leave; one still
 // short of it is owed again at the next room report.
@@ -3659,13 +3657,13 @@ func (g *GPU) ReleaseLayers(lo, hi int) {
 }
 
 // ReleaseLayersHome is ReleaseLayers handing home every page the cards give
-// up that they name for the prefix cache (nn.KVHomeDevice).
+// up that they name for the prefix cache.
 func (g *GPU) ReleaseLayersHome(lo, hi int, home nn.Homer) {
 	g.releaseLayers(0, lo, hi, true, home)
 }
 
 // UploadKV writes the zero session's page of block li from rows and names
-// it there (nn.KVHomeDevice).
+// it there.
 func (g *GPU) UploadKV(li, page int, key string, k, v []float32, end int) bool {
 	return g.uploadKV(0, li, page, key, k, v, end)
 }
@@ -3677,7 +3675,7 @@ func (g *GPU) uploadKV(sid uint64, li, page int, key string, k, v []float32, end
 	return d != nil && d.uploadKV(sid, li, page, key, k, v, end)
 }
 
-// ReleaseForms is nn.FormReleaser: ReleaseLayers with the blocks' code let go.
+// ReleaseForms is nn.LayerDevice's: ReleaseLayers with the blocks' code let go.
 func (g *GPU) ReleaseForms(lo, hi int) {
 	g.releaseLayers(0, lo, hi, false, nil)
 }
@@ -3836,7 +3834,7 @@ func (g *GPU) releasesHostPage(sid uint64, li int) bool {
 	return d.ReleasesHostPage(li)
 }
 
-// HoldsExperts is nn.ExpertHolder: whether the device holding block li holds
+// HoldsExperts is nn.LayerDevice's: whether the device holding block li holds
 // its routed bank, so the host may give the bank's expert pages back. A
 // streamed or hybrid block holds none of it.
 func (g *GPU) HoldsExperts(li int) bool { return g.holdsExperts(0, li) }

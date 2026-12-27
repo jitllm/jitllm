@@ -172,7 +172,7 @@ func (s *Instance) blocksCanLeave() bool { return s.relocate && s.listed(routeLa
 // on the card, blocks moving for the room instead: where the choice is
 // blocks, the device can keep it, and a block has somewhere to go.
 func (s *Instance) keepsHistory() bool {
-	if s.ldKeep == nil || s.hr.letHome || !s.blocksCanLeave() {
+	if s.ld == nil || s.hr.letHome || !s.blocksCanLeave() {
 		return false
 	}
 	switch s.opt.historyRoom {
@@ -194,18 +194,18 @@ func (s *Instance) keepsHistory() bool {
 // this instance makes room: kept on the card where it keeps history
 // (keepsHistory), else as the device answers any ask.
 func (s *Instance) reserveKV(se *Session, pos int) bool {
-	if se.ldKeep == nil || !s.keepsHistory() {
+	if se.ld == nil || !s.keepsHistory() {
 		return se.ld.ReserveKV(pos)
 	}
-	return se.ldKeep.ReserveKVKept(pos)
+	return se.ld.ReserveKVKept(pos)
 }
 
 // reserveKept is ReserveKV answered with nothing sent home, where the device
 // can: what a block coming back asks (reclaim), so no block returns by
 // pushing the history it gave way to off the card.
 func (s *Instance) reserveKept(pos int) bool {
-	if s.ldKeep != nil && !s.hr.letHome {
-		return s.ldKeep.ReserveKVKept(pos)
+	if s.ld != nil && !s.hr.letHome {
+		return s.ld.ReserveKVKept(pos)
 	}
 	return s.ld.ReserveKV(pos)
 }
@@ -229,7 +229,7 @@ func (s *Instance) histShort() bool {
 	if s.opt.historyRoom != HistoryMeasured || h.phase != histIdle || !s.blocksCanLeave() {
 		return false
 	}
-	if s.ldKeep == nil {
+	if s.ld == nil {
 		return false
 	}
 	if s.histLook(); h.settled {
@@ -258,8 +258,8 @@ func (s *Instance) histGaveUp(fits func() bool) {
 // and blocks on the CPU, then the choice.
 func (s *Instance) histStep() {
 	h := &s.hr
-	if h.phase == histIdle && h.settled && h.best == histHome && s.opt.historyRoom == HistoryMeasured && s.ldKeep != nil {
-		switch away := s.ldKeep.HistoryAway(); {
+	if h.phase == histIdle && h.settled && h.best == histHome && s.opt.historyRoom == HistoryMeasured && s.ld != nil {
+		switch away := s.ld.HistoryAway(); {
 		case h.awayAt == 0:
 			h.awayAt = away
 		case away >= 2*h.awayAt:
@@ -302,8 +302,8 @@ func (s *Instance) histStep() {
 func (s *Instance) histSettle(best int, why string, decided bool) {
 	h := &s.hr
 	h.phase, h.best, h.settled, h.why = histIdle, best, true, why
-	if h.awayAt = 0; best == histHome && s.ldKeep != nil {
-		h.awayAt = s.ldKeep.HistoryAway()
+	if h.awayAt = 0; best == histHome && s.ld != nil {
+		h.awayAt = s.ld.HistoryAway()
 	}
 	if decided && h.keep {
 		// A save that fails leaves the next start to measure again.
@@ -315,7 +315,7 @@ func (s *Instance) histSettle(best int, why string, decided bool) {
 // blocks moving to the CPU for its room until it fits, and reports whether
 // it all came back.
 func (s *Instance) histToBlocks() bool {
-	hk := s.ldKeep
+	hk := s.ld
 	if hk == nil {
 		return false
 	}

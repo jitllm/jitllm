@@ -1554,7 +1554,7 @@ type blockScratch struct {
 	// calls is a call's rows, one word: what a composed form of several
 	// rows reads as the rows it runs (composer.CallRows); headCalls the rows a
 	// call's head over rows projects; formCalls the rows of the call whose
-	// codes a call runs (nn.FormDevice).
+	// codes a call runs.
 	calls, headCalls, formCalls backend.Buf
 	// pics is a non-causal scratch's rows' descriptors (composer.RowWords
 	// each) where the composer serves its blocks (runStep), and picsW
@@ -1611,7 +1611,7 @@ type blockScratch struct {
 	// table's planes (gridtable.go).
 	gridGraph                    *graph.Graph
 	gridPos, gridReq, gridPlanes backend.Buf
-	// req is a call's request words (nn.RequestDevice), read where a block
+	// req is a call's request words, read where a block
 	// reads composer.TableRequest.
 	req     backend.Buf
 	rec     nn.RecurrentPlan
@@ -3441,7 +3441,7 @@ func (g *devTier) layersCall(sid uint64, lo, hi, pos, n int, x []float32, cs nn.
 }
 
 // formOf is the rows of the call whose codes a prompt call of nrow rows in
-// a scratch of R runs (nn.FormDevice): the form the session stated, where
+// a scratch of R runs: the form the session stated, where
 // it is wider than the call, else 0 for the call's own.
 func (g *devTier) formOf(R, nrow int, rag *ragStep) int {
 	if R < 2 || rag != nil || g.formRows <= nrow {
@@ -4554,8 +4554,8 @@ func (g *devTier) layersSession(s backend.Session) {
 				// The block the composer serves whole: its graph from the model's
 				// front end, formed as one unit and launched on the block's own
 				// weights and history -- a decode step's, or a prompt's at its
-				// rows (nn.ComposedPrompt): a chunk, or a one-row call of the prompt
-				// (nn.PromptDevice), never counted as a step.
+				// rows (nn.ComposedPrompt): a chunk, or a one-row call of the prompt,
+				// never counted as a step.
 				// A ragged step's rows are a decode step of several sessions,
 				// each row at its own position and history (its descriptor):
 				// its blocks are asked as decode's, at the step's rows, and a

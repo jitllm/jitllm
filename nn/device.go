@@ -58,21 +58,6 @@ func (p *RowsPart) Kind() Part {
 	return p.Part
 }
 
-// RowsRunner runs a RowsPart over live rows: in the graph's input
-// rows, a value of its inputs in order, out its output's, req the request's
-// words, pos the positions' and toks the rows' tokens (each nil where the
-// graph reads none); false where the device does not. PrepRows forms p and
-// holds its tensors and a call's buffers, at placement, so no call forms
-// it; false where the device does not serve it.
-//
-// PrepRows forms p at a placement; ReleaseRows lets one PrepRows of it go,
-// the device giving back its form and tensors once no placement holds it.
-type RowsRunner interface {
-	RunRows(p *RowsPart, live int, req, pos, toks []uint32, out []float32, in ...[]float32) bool
-	PrepRows(p *RowsPart) bool
-	ReleaseRows(p *RowsPart)
-}
-
 // Packed is a weight already in the device layout: three spans of a jlm
 // container, read by every tier. SC is empty for formats with no per-sub-block
 // scale table (Q4_0, Q8_0).
@@ -261,7 +246,7 @@ type Head struct {
 	PickGraph, PickHead *graph.Graph
 	// Embed is the step's input rows as ops from the front end, nil where
 	// it states none: what a device forms to gather a step's or a prompt
-	// chunk's rows (nn.EmbedDevice). GatherRow is the device's answer at
+	// chunk's rows. GatherRow is the device's answer at
 	// PrepHead: it is asked to gather the rows itself, so the caller
 	// promises it the rows rather than filling them.
 	Embed     *graph.Graph
@@ -809,10 +794,12 @@ type Routed struct {
 }
 
 // BlockPlacer is a device's side of a placement: it takes a block it is
-// offered and lets a run of them go.
+// offered and lets a run of them go, and says how many prompt rows it takes
+// in one chunk, 0 for the engine's default.
 type BlockPlacer interface {
 	PrepLayer(li int, p *LayerPlan, w *LayerWeights) bool
 	ReleaseLayers(lo, hi int)
+	ChunkRows() int
 }
 
 // CodeKeeper is a device that keeps a block's code when the block leaves it,
@@ -822,29 +809,9 @@ type CodeKeeper interface {
 	Keeps(li int, p *LayerPlan) bool
 }
 
-// FormReleaser is a device that can give blocks back without keeping their
-// code (CodeKeeper): a block offered again at once in another form, streamed
-// where it was resident or resident again, runs none of what it was composed
-// as, and that code would hold room the new form needs.
-type FormReleaser interface {
-	ReleaseForms(lo, hi int)
-}
-
-// CodeComposer is a device that composes the code of each block of lis from
-// its plan in ps alone, where it does not hold the block: its weights bind
-// when the block is placed there.
-type CodeComposer interface {
-	ComposeCode(lis []int, ps []*LayerPlan)
-}
-
-// CodeWarmer is a device that composes the code of the blocks of lis from their
-// plans in ps side by side, ahead of the offers that place them one at a time:
-// those offers then meet every form composed. The blocks' weights bind when
-// they are placed.
-type CodeWarmer interface {
-	WarmCode(lis []int, ps []*LayerPlan)
-}
-
+// LayerDevice is a card as the engine reaches it: the tier a caller opens
+// and each session's view of it answer every call alike, a view for its own
+// session.
 type LayerDevice interface {
 	// PrepLayer uploads block li's weights and scratch. It returns false if the
 	// block will not fit, or a quant type has no kernel, in which case that
@@ -923,198 +890,74 @@ type LayerDevice interface {
 	// Optional: a caller that never calls it still works, and so does a shape
 	// past what was reserved.
 	Reserve(maxRows, maxK int) bool
-}
 
-// EmbedDevice is an optional LayerDevice that fills residual rows from token
-// ids on the card: dst's rows become the step's input rows (Head.Embed) of
-// the tokens ids at positions pos, pos+1, ..., gathered from the tables the
-// device holds (the head where it is the embedding, Head.TokEmbd and
-// Head.PosEmbd otherwise). True is a promise, not a write: the device gathers
-// the rows into the next Layers call whose x is dst, without the rows
-// crossing the bus, and makes them real in dst first if anything else
-// reaches it. So the caller hands dst to Layers next and does not read it
-// before. False means nothing was promised and the caller looks the rows up
-// itself.
-//
-// It exists because a host lookup in the packed layout is a cache miss per
-// word: one row's words sit a vocabulary's width apart.
-type EmbedDevice interface {
+	// EmbedRows fills residual rows from token
+	// ids on the card: dst's rows become the step's input rows (Head.Embed) of
+	// the tokens ids at positions pos, pos+1, ..., gathered from the tables the
+	// device holds (the head where it is the embedding, Head.TokEmbd and
+	// Head.PosEmbd otherwise). True is a promise, not a write: the device gathers
+	// the rows into the next Layers call whose x is dst, without the rows
+	// crossing the bus, and makes them real in dst first if anything else
+	// reaches it. So the caller hands dst to Layers next and does not read it
+	// before. False means nothing was promised and the caller looks the rows up
+	// itself.
+	//
+	// It exists because a host lookup in the packed layout is a cache miss per
+	// word: one row's words sit a vocabulary's width apart.
 	EmbedRows(ids []int32, pos int, dst []float32) bool
-}
 
-// KeyRun is a run of rows [Lo, Hi) that attend to each other in both
-// directions. Every mask this engine runs is, per row, an interval of keys:
-// causal is [0, p+1); a row inside a full run of a causal prompt (a Gemma 3
-// image's tokens) sees keys up to the run's end, everything before the run
-// staying causal and a sliding window still bounding the past from the row's
-// own position; a row of a NonCausal call sees its whole call, or on a
-// Windowed block its window's run.
-type KeyRun struct{ Lo, Hi int }
-
-// GridCellsDevice is an optional LayerDevice that computes a non-causal
-// call's rotary table itself, from each row's cell of a grid (the plan's
-// grid table, LayerPlan.GridPlanes): cells is the live count then a row's
-// cell, width the grid's, for the Layers calls that follow until replaced.
-// Layers' cs is then not read. False is a device that holds no grid table.
-type GridCellsDevice interface {
+	// SetGridCells computes a non-causal
+	// call's rotary table itself, from each row's cell of a grid (the plan's
+	// grid table, LayerPlan.GridPlanes): cells is the live count then a row's
+	// cell, width the grid's, for the Layers calls that follow until replaced.
+	// Layers' cs is then not read. False is a device that holds no grid table.
 	SetGridCells(cells []uint32, width int) bool
-}
 
-// KeyRunDevice is an optional LayerDevice that takes the key runs of the
-// Layers calls that follow, until replaced. full is the runs a causal call's
-// rows widen to (positions of the sequence); windowed is the windows a
-// NonCausal call's Windowed blocks attend inside ([Lo, Hi) row pairs that
-// partition the call's rows). nil for both restores plain attention. A call
-// whose rows cut a full run is refused, since no row of a run can be computed
-// before every row's key is in the cache; false is a device that cannot take
-// the runs, and the caller fails the call rather than running it unmasked.
-type KeyRunDevice interface {
-	SetKeyRuns(full, windowed []KeyRun)
-}
-
-// RowWindowDevice is an optional LayerDevice that takes one window a row for
-// the NonCausal calls that follow, until replaced: row r attends inside
-// wins[r] on its Windowed blocks (an attention stating RowWindows); the rows'
-// windows may overlap, so they are not a partition KeyRunDevice can state. A
-// window an attention states with Bidir is not this: the block's form clips
-// each row's keys to it. No windows (nil) is every row over its call. It
-// replaces the windowed runs SetKeyRuns gave and keeps its full runs, which
-// a block that states no windows reads; false is a device that cannot take
-// them.
-type RowWindowDevice interface {
-	SetRowWindows(wins []KeyRun)
-}
-
-// RowsReserver is an optional LayerDevice whose NonCausal blocks are built for
-// the rows of the calls they run rather than for their plan's MaxSeq (the
-// tower's largest grid): ReserveRows makes the set block li runs in -- the
-// call's first block's -- able to take a call of n rows, moving what that
-// costs from outside any call, and reports false -- having kept nothing it
-// allocated -- when the device's budget cannot hold it. The caller moves
-// blocks off the device until it can. A device that does not implement it is
-// built for MaxSeq.
-type RowsReserver interface {
+	// ReserveRows: a device whose NonCausal blocks are built for
+	// the rows of the calls they run rather than for their plan's MaxSeq (the
+	// tower's largest grid): ReserveRows makes the set block li runs in -- the
+	// call's first block's -- able to take a call of n rows, moving what that
+	// costs from outside any call, and reports false -- having kept nothing it
+	// allocated -- when the device's budget cannot hold it. The caller moves
+	// blocks off the device until it can.
 	ReserveRows(li, n int) bool
-}
 
-// RowChunker is an optional RowsReserver whose non-causal set may take a
-// picture in row chunks when the whole does not fit (paging is the design):
-// RowsChunk, read after ReserveRows, is the rows a call takes (0: the
-// picture goes whole). Such a picture runs block by block, every chunk's
-// phase 1 (its k and v written at its rows of keys) before any chunk's phase
-// 2 (its queries over every key, and the rest of the block on its rows).
-type RowChunker interface {
+	// A device whose non-causal set may take a
+	// picture in row chunks when the whole does not fit (paging is the design):
+	// RowsChunk, read after ReserveRows, is the rows a call takes (0: the
+	// picture goes whole). Such a picture runs block by block, every chunk's
+	// phase 1 (its k and v written at its rows of keys) before any chunk's phase
+	// 2 (its queries over every key, and the rest of the block on its rows).
 	RowsChunk() int
 	LayersPhase(lo, hi, pos, n, keys, phase int, x []float32, cs RopeTables) bool
-}
 
-// LayerInputDevice is an optional LayerDevice that takes a side input for
-// every row beside the residual (LayerPlan.SideW floats a row, row-major),
-// which each block reads its slice of. The caller sets them before every Layers or
-// LayersRows call whose rows they belong to; the device reads them during
-// that call only.
-type LayerInputDevice interface {
-	SetLayerInputs(in []float32)
-}
-
-// RopeMarksDevice is an optional LayerDevice told a sequence's rotary marks
-// where they change (graph.OpRopePos): slot's count, then its marks of
-// graph.MarkWords words. Its rotary tables turn each row by its cache
-// position and its sequence's marks, so no call states a row's positions.
-type RopeMarksDevice interface {
-	SetSeqMarks(slot int, block []uint32) error
-}
-
-// PromptDevice is an optional LayerDevice told that the calls that follow
-// are a prompt's until it is told they are not: every call of a chunked
-// prompt (a prompt of tokens or of mixed spans, an embedding run, and a
-// speculation step's rows when they go as a prompt chunk) -- its chunks, a
-// chunk's rows retried one at a time, the head over its last row -- and a
-// batch slot's prompt, its last token's one-row step included. A one-row
-// call is not a step by its width alone. A prompt the instance runs as decode
-// steps, a token at a time, is steps.
-type PromptDevice interface {
-	SetPrompt(on bool)
-}
-
-// RowsDevice is an optional LayerDevice that runs ONE decode step for several
-// independent sequences at once, so the weights are read once for all of them.
-//
-// It runs blocks [lo, hi), which may be a run of a split placement: the host or
-// another device runs the blocks around it, and x carries the residual in and
-// out. head is non-nil only when hi is the last block and this device holds
-// the projection.
-//
-// Row r is a sequence at position pos[r] whose history occupies cache slots
-// slot[r]-pos[r] .. slot[r]; the step writes its key and value at slot[r].
-// seqLen is the slots one sequence spans: row r is sequence
-// (slot[r]-pos[r])/seqLen of the session's batch, which is where a recurrent
-// block keeps its state. x is len(pos) rows of the residual stream, cs one
-// rotary table per row of each table the model states (RopeTables). With a head, head.Tokens gets each row's greedy token,
-// and with head.RowLogits set head.Logits gets each row's logits. Rows may
-// belong to one sequence, as long as they are its next positions, each once
-// and in any row order: a prompt laid out as rows at positions p..p+L-1 of the
-// same slots is a causal prefill, because every row's key and value are
-// written before any row attends and a recurrent block steps a sequence's
-// rows in position order. False means nothing ran, and the device's Err
-// (ErrReporter) says why.
-type RowsDevice interface {
-	LayersRows(lo, hi int, pos, slot []int, seqLen int, x []float32, cs RopeTables, head *Head) bool
-}
-
-// RowsWidther is a RowsDevice that states how many rows one LayersRows call
-// can take: RowsWidth(want) is the widest step of at most want rows whose
-// batched scratch every device holding a block holds or can build in its
-// budget now, 0 when not even the narrowest fits. A caller filling steps
-// (engine.Scheduler) keeps under it, since a step wider than the scratch is
-// refused rather than split.
-type RowsWidther interface {
+	// RowsWidth states how many rows one LayersRows call
+	// can take: RowsWidth(want) is the widest step of at most want rows whose
+	// batched scratch every device holding a block holds or can build in its
+	// budget now, 0 when not even the narrowest fits. A caller filling steps
+	// (engine.Scheduler) keeps under it, since a step wider than the scratch is
+	// refused rather than split.
 	RowsWidth(want int) int
-}
 
-// RowsRoomer is a RowsDevice that says, before a step runs, whether every
-// device holding a block has room for it: the scratch a step of rows rows
-// runs in and a recurrent state for each of seqs sequences, built or grown
-// now within the device's budget, and with head -- the head the step will hand
-// LayersRows, nil when the host projects -- the per-row head on the device
-// holding it. A step it has no room for is refused before anything runs, so a
-// caller asks first and moves its blocks to the CPU rather than fail the step. An
-// error is a step whose scratch does not build whatever the room -- a kernel
-// the device refused, the head not on it -- which no move gives room: the
-// caller returns it.
-type RowsRoomer interface {
+	// RowsRoom says, before a step runs, whether every
+	// device holding a block has room for it: the scratch a step of rows rows
+	// runs in and a recurrent state for each of seqs sequences, built or grown
+	// now within the device's budget, and with head -- the head the step will hand
+	// LayersRows, nil when the host projects -- the per-row head on the device
+	// holding it. A step it has no room for is refused before anything runs, so a
+	// caller asks first and moves its blocks to the CPU rather than fail the step. An
+	// error is a step whose scratch does not build whatever the room -- a kernel
+	// the device refused, the head not on it -- which no move gives room: the
+	// caller returns it.
 	RowsRoom(rows, seqs int, head *Head) (bool, error)
-}
 
-// HistoryKey names block li's history h on a device: history 0 is its
-// rows', HistoryKey(li, 0) == li, and a history past them is held where the
-// block runs. HistoryBlock is the block a key is of, HistoryIndex its
-// history. Above both is the type the history is held as (HistoryTyped): the
-// engine names a history untyped, and the device holding it adds the type
-// its session holds it as, so one block keeps a history of each type.
-const (
-	HistoryShift     = 24
-	HistoryTypeShift = 32
-)
-
-func HistoryKey(li, h int) int { return li | h<<HistoryShift }
-
-func HistoryBlock(key int) int { return key & (1<<HistoryShift - 1) }
-
-func HistoryIndex(key int) int { return key >> HistoryShift & (1<<(HistoryTypeShift-HistoryShift) - 1) }
-
-func HistoryTyped(key, t int) int { return key&(1<<HistoryTypeShift-1) | t<<HistoryTypeShift }
-
-func HistoryType(key int) int { return key >> HistoryTypeShift }
-
-// KVShareDevice is a device whose KV pages the prefix cache can name and map
-// (engine/device/gpu/kvshare.go): PublishKV names the session's page of block li
-// by key, held by the session; MapKV puts the page key names into the
-// session's page, the sequence then written to end at least, no byte moved,
-// and is false when no page answers to key. A write into a named page copies
-// it first. Each li is a HistoryKey: a history past a block's rows is named
-// on the device holding the block.
-type KVShareDevice interface {
+	// A device whose KV pages the prefix cache can name and map
+	// (engine/device/gpu/kvshare.go): PublishKV names the session's page of block li
+	// by key, held by the session; MapKV puts the page key names into the
+	// session's page, the sequence then written to end at least, no byte moved,
+	// and is false when no page answers to key. A write into a named page copies
+	// it first. Each li is a HistoryKey: a history past a block's rows is named
+	// on the device holding the block.
 	PublishKV(li, page int, key string) bool
 	MapKV(li, page int, key string, end int) bool
 	// PublishKVs is PublishKV for many names in one call: name i is block
@@ -1124,74 +967,37 @@ type KVShareDevice interface {
 	// where it names none: a page is named by the caller's key only where
 	// the two cut the history alike.
 	SharePage(li int) int
-}
 
-// KVHomeDevice is a KVShareDevice whose named pages go home with their
-// block: ReleaseLayersHome is ReleaseLayers, and every page a block gives up
-// that the device names, and every restore point it keeps (RecShareDevice),
-// is handed to home first; UploadKV writes such a page into the session's
-// page of block li and names it key there, the sequence then written to end
-// at least, the pages below it the session's.
-type KVHomeDevice interface {
+	// A device whose named pages go home with their
+	// block: ReleaseLayersHome is ReleaseLayers, and every page a block gives up
+	// that the device names, and every restore point it keeps (RecShareDevice),
+	// is handed to home first; UploadKV writes such a page into the session's
+	// page of block li and names it key there, the sequence then written to end
+	// at least, the pages below it the session's.
 	ReleaseLayersHome(lo, hi int, home Homer)
 	UploadKV(li, page int, key string, k, v []float32, end int) bool
-}
 
-// Homer takes what a device gives up of the prefix cache, read back as it
-// frees it: HomeKV block li's page by its key, keys and values [P][kvDim]
-// floats each; HomeRec linear block li's restore point by its key and the
-// store index SnapRec named it with, its convolution rows and its summary.
-type Homer interface {
-	HomeKV(li, page int, key string, k, v []float32)
-	HomeRec(li, n int, key string, conv, state []float32)
-}
-
-// RecShareDevice is a device that keeps a linear block's restore points where
-// its state lives (engine/device/gpu/recshare.go): SnapRec copies the session's
-// state of block li into the snapshot named key, at the store index n the
-// host keeps such a point under, HasRec says one is kept, and LoadRec copies
-// it into the session's state. Nothing crosses the bus.
-type RecShareDevice interface {
+	// A device that keeps a linear block's restore points where
+	// its state lives (engine/device/gpu/recshare.go): SnapRec copies the session's
+	// state of block li into the snapshot named key, at the store index n the
+	// host keeps such a point under, HasRec says one is kept, and LoadRec copies
+	// it into the session's state. Nothing crosses the bus.
 	SnapRec(li, n int, key string) bool
 	// SnapRecs is SnapRec for every block of lis at one point, in one call.
 	SnapRecs(lis []int32, n int, key string) bool
 	HasRec(li int, key string) bool
 	LoadRec(li int, key string) bool
-}
 
-// NamedDevice is an optional LayerDevice made of several named devices (the
-// names -devices gives them; see DeviceName). It places a block or the head on
-// the device a placement names, says where each went, and pins a block where
-// it is.
-// KVPrewarmer is a device whose paged KV pool can grow ahead of the history
-// written into it. PrewarmKV makes room for positions more positions in every
-// placed block's pool where the device's budget has it free -- without paging
-// weights out and without giving the pages to any sequence -- so the first
-// prompt an instance runs does not grow the pool inside its own time.
-type KVPrewarmer interface {
-	PrewarmKV(positions int)
-}
-
-// KVRoomer is a device that says how many more positions of attention
-// history it takes without evicting a page, and the positions a page holds:
-// a sequence takes whole pages (gpu.GPU.KVRoom).
-type KVRoomer interface {
-	KVRoom() (positions, page int)
-}
-
-// KVExpecter is a device whose paged KV pool can grow ahead for one prompt.
-// ExpectKV makes room for positions more positions in every pool of a block
-// the caller's history is on, as PrewarmKV does, and keeps none ahead past
-// them: a prompt of many chunks grows each pool once rather than doubling it
-// chunk after chunk.
-type KVExpecter interface {
+	// ExpectKV: a device whose paged KV pool can grow ahead for one prompt.
+	// ExpectKV makes room for positions more positions in every pool of a block
+	// the caller's history is on, as PrewarmKV does, and keeps none ahead past
+	// them: a prompt of many chunks grows each pool once rather than doubling it
+	// chunk after chunk.
 	ExpectKV(positions int)
-}
 
-// BlockMover is a NamedDevice that moves a placed block to another of its
-// devices itself, the session's history copied from the source's pages into
-// the target's without a round trip through host memory (gpu.GPU, move.go).
-type BlockMover interface {
+	// A device that moves a placed block to another of its
+	// devices itself, the session's history copied from the source's pages into
+	// the target's without a round trip through host memory (gpu.GPU, move.go).
 	// StageBlock prepares block li on the named device -- weights uploaded,
 	// kernels built, room for positions of history -- without routing it
 	// there. It is safe beside the
@@ -1217,6 +1023,366 @@ type BlockMover interface {
 	// commits took as they were (MoveBlock, or an offer of the block to the
 	// device it was staged on), never preparing them again.
 	TakenStaged() int
+
+	PrepLayerOn(name string, li int, p *LayerPlan, w *LayerWeights) (bool, error)
+	PrepHeadOn(name string, h *Head) (bool, error)
+	// ReleaseHead gives back the projection PrepHead or PrepHeadOn placed: the
+	// device frees it where no other session runs it.
+	ReleaseHead()
+	// DeviceOf is the name of the device holding block li, and whether one does.
+	DeviceOf(li int) (string, bool)
+	HeadDeviceName() (string, bool)
+	// Pin keeps block li on its device through seam moves, budget shrinks
+	// and eviction; it reports false when no device holds the block.
+	Pin(li int, on bool) bool
+	// Stream marks block li's weights as streaming through a device's slots
+	// rather than staying resident, before it is offered; false when no
+	// device is attached.
+	Stream(li int, on bool) bool
+	// StreamOn is Stream on the named device alone, for a block offered to
+	// it by name (PrepLayerOn); an error when no such device is attached.
+	StreamOn(name string, li int, on bool) error
+
+	// SetActWindow takes the activation amax window the session's scale choice
+	// uses (SetActWindow).
+	SetActWindow(n int)
+
+	// A ModelOwner told when an instance holding it closes: the
+	// last such release gives back everything the model placed, the pages the
+	// prefix cache names there too, handing each to home first when it is set.
+	// ForgetModel is an instance that let the device go while it lived
+	// (ReleaseModel), and so kept what the pages the prefix cache name there,
+	// no longer keeping it: it holds the model again, or it is closing. Once no
+	// instance holds the model and none that let it go lives, what they kept
+	// goes, as CloseModel's last release does.
+	CloseModel(model uint64, home Homer)
+	ForgetModel(model uint64, home Homer)
+
+	// ForModel serves several models by handing each its own
+	// tier over the same hardware: ForModel is the device model's blocks are
+	// offered to, the same one for every instance of the model.
+	ForModel(model uint64) LayerDevice
+
+	// PlanBlocks is told how many blocks a placement will offer, so a model that
+	// fits is spread across the devices rather than filling the first.
+	// PlanBlocks says n blocks are about to be offered, and what the
+	// placement must leave room for besides their weights: history, what the
+	// session's context will hold on them, and head, the output projection
+	// with the input rows' tables beside it, which one device holds whole.
+	// It answers whether some device could hold the head with none of the
+	// placement's blocks on it.
+	PlanBlocks(n int, history, head uint64) bool
+
+	// PlanPages is told the whole bytes of each block a placement will offer,
+	// in order, after PlanBlocks, and answers whether its devices hold every one
+	// whole beside the history and the head PlanBlocks named. Where they do
+	// not, the pages every token reads -- the head, the dense blocks, the
+	// mixtures' bases -- take the room first, and the routed experts' pages
+	// share what is left: the caller offers every mixture block with its
+	// experts paged (LayerPlan.PageExperts).
+	PlanPages(blocks []uint64) bool
+
+	// SizeSpaces: a device whose expert page spaces take what a placement
+	// leaves once everything that outranks them has its room: the head, the
+	// code composed beside the blocks, the history grown ahead. SizeSpaces
+	// makes a space the placement's later charges gave back again from what is
+	// left.
+	SizeSpaces()
+
+	// Refused lists the blocks the caller runs on the device whose last
+	// reservation for it refused, so room is made there.
+	Refused() []int
+
+	// SpillAfter moves a block onto a later device when the one holding it is full.
+	SpillAfter(li int) bool
+
+	// RoomGen moves whenever any device may have gained room.
+	RoomGen() uint64
+
+	// RoomAsked says what block li's last offer asked of a card, placed or
+	// refused -- its weights, its history or recurrent state, its norms -- and
+	// whether it was offered one: what a block takes on a card, which its
+	// weights alone do not order.
+	RoomAsked(li int) (uint64, bool)
+
+	// FormOptional forms again the parts a device gave back for room
+	// (the rows' walks), where the room they take is left past its blocks and
+	// the history's next growth, as a placement forms them.
+	FormOptional()
+
+	// A device whose budget a floor on its free memory lowered below
+	// what it holds: until its blocks leave, Squeezed is true and it refuses the
+	// history a step reserves, so the caller relocates them. A caller with
+	// nowhere to move them calls SettleSqueeze, and the device pages its weights
+	// out to the lowered budget instead.
+	Squeezed() bool
+	SettleSqueeze()
+
+	// TrimKV shrinks a session's device history to what pos needs.
+	TrimKV(pos int) bool
+
+	// A device that keeps a session's history on it when asked:
+	// ReserveKVKept is ReserveKV answered by growth alone, no history sent to
+	// host memory for it, HistoryBack brings the session's history in host
+	// memory back, reporting whether none is left there, and HistoryAway is how
+	// many of its pages, per block, are in host memory.
+	ReserveKVKept(pos int) bool
+	HistoryBack() bool
+	HistoryAway() int
+
+	// PipelineDepth says how many devices a prompt chunk crosses. A device that
+	// answers more than one takes chunks wider than MaxDevicePrefillChunk and runs
+	// them in pieces of it, each piece one device behind the next, so the cards
+	// work at once instead of in turn.
+	PipelineDepth() int
+
+	// HoldsExperts says whether the device holding block li holds its routed
+	// bank, so the host may give the bank's expert pages back with the block's
+	// page. A block whose experts run off the card (streamed, hybrid) does not.
+	HoldsExperts(li int) bool
+
+	// FramesOf: a device whose devices page the blocks placed on them into
+	// frames of their own: FramesOf is the named device's over f, nil where it
+	// holds none.
+	FramesOf(dev string, f *jlm.File) *jlm.Frames
+
+	// SetFrameBudget: a device whose devices' frames over f are capped by a page
+	// quota (LayerPlan.FrameBudget at placement): SetFrameBudget is a new one,
+	// 0 for unlimited, which every device holding frames over f is re-sized to.
+	SetFrameBudget(f *jlm.File, bytes uint64)
+
+	// ReleasesHostPage says a placed block's host page can be given back.
+	ReleasesHostPage(li int) bool
+
+	// HoldsBlock says block li is already placed for another session: offering it
+	// again shares the device's copy, so the caller need not read its weights.
+	HoldsBlock(li int) bool
+
+	// RecSteps counts the linear blocks whose recurrent state advanced in the
+	// last call, which decides whether a failed step may restart on the host.
+	RecSteps() int
+
+	// ResetRecRows: a device whose linear blocks keep a recurrent state per
+	// row. ResetRecRows zeroes those rows' state for a new occupant.
+	ResetRecRows(rows []int) bool
+
+	// RecKeepPrep prepares before its calls keep
+	// their rows: the forms that store them and room for calls of up to rows
+	// rows (RecKeepPrep), when a speculation starts -- never at a step.
+	RecKeepPrep(rows int) error
+
+	// A device that runs a RowsPart over live rows: in the graph's input
+	// rows, a value of its inputs in order, out its output's, req the request's
+	// words, pos the positions' and toks the rows' tokens (each nil where the
+	// graph reads none); false where the device does not. PrepRows forms p and
+	// holds its tensors and a call's buffers, at placement, so no call forms
+	// it; false where the device does not serve it.
+	//
+	// PrepRows forms p at a placement; ReleaseRows lets one PrepRows of it go,
+	// the device giving back its form and tensors once no placement holds it.
+	RunRows(p *RowsPart, live int, req, pos, toks []uint32, out []float32, in ...[]float32) bool
+	PrepRows(p *RowsPart) bool
+	ReleaseRows(p *RowsPart)
+
+	// ReleaseForms can give blocks back without keeping their
+	// code (CodeKeeper): a block offered again at once in another form, streamed
+	// where it was resident or resident again, runs none of what it was composed
+	// as, and that code would hold room the new form needs.
+	ReleaseForms(lo, hi int)
+
+	// A device keeping copies of histories the CPU device
+	// writes, for blocks placed on it that read them, and reading its own
+	// blocks' histories for the CPU device's copies of them: a history read
+	// across the CPU and a card. Block li's history h is its rows' (h 0) or one
+	// past them (graph.Graph.KeptHistories). A rows' history crosses as rows,
+	// [n][kvRow] float32 in k and v, the first row from's; one past them as its
+	// entries in k alone, each its keys and then, where its values are not its
+	// keys, its values, the first entry the one at or past from
+	// (cpudev.History.MigrateHistory's layout). Each side pages its copy at its
+	// own page size.
+	// CopyFrom is the first position of the sequence at base of block li's
+	// history h that the copies of it here lack, at most start and at the
+	// start of the page it falls in there; false where no copy of it is
+	// held here.
+	CopyFrom(li, h, base, start int) (int, bool)
+	// CopyRows writes positions [from, to) of that history, from a position
+	// CopyFrom gave or one no call reads below, into every copy of it here;
+	// start is where the call about to run writes from.
+	CopyRows(li, h, base, from, start, to int, k, v []float32) bool
+	// ReadRows reads positions [from, to) of block li's history h, the
+	// device's own, into k and v.
+	ReadRows(li, h, base, from, to int, k, v []float32) bool
+
+	// AccountOn keeps an Account, by the name of each device it
+	// is: false where none of them is named dev.
+	AccountOn(dev string) (Account, bool)
+
+	// A device that keeps what a model placed on it for the
+	// instances holding it: HoldModel counts one instance of model holding the
+	// device, ReleaseModel that instance's release, and the last release gives
+	// back everything model placed -- every block, every session's history on
+	// them, the head, what the device built for it -- so the device may take
+	// another, never while an instance still runs it. A release with no hold
+	// left gives it back too.
+	HoldModel(model uint64)
+	ReleaseModel(model uint64)
+
+	// ChunkRows says how many rows of one prompt one device call takes, 0 for
+	// the device's own width: a device configured to take one row at a time
+	// answers 1, and the caller cuts its chunks to that.
+	ChunkRows() int
+
+	// PrewarmKV: a LayerDevice made of several named devices (the
+	// names -devices gives them; see DeviceName). It places a block or the head on
+	// the device a placement names, says where each went, and pins a block where
+	// it is.
+	// KVPrewarmer is a device whose paged KV pool can grow ahead of the history
+	// written into it. PrewarmKV makes room for positions more positions in every
+	// placed block's pool where the device's budget has it free -- without paging
+	// weights out and without giving the pages to any sequence -- so the first
+	// prompt an instance runs does not grow the pool inside its own time.
+	PrewarmKV(positions int)
+
+	// KVRoom says how many more positions of attention
+	// history it takes without evicting a page, and the positions a page holds:
+	// a sequence takes whole pages (gpu.GPU.KVRoom).
+	KVRoom() (positions, page int)
+
+	// HostReserved is how many bytes of the host's memory the device holds now (an
+	// integrated GPU's blocks, KV and scratch), which the host's page and expert
+	// budgets leave room for. It moves with placement, so the instance attaching
+	// it re-reads it whenever a block moves (Instance.SetPageBudget,
+	// Instance.SetMemBudget).
+	HostReserved() uint64
+
+	// Attach hands out a view carrying one session's own history (a session).
+	Attach() LayerDevice
+
+	// DeclineSize can answer from a block's
+	// size alone that no device could hold it, before the caller reads it. total
+	// is every byte the block keeps resident; bank is the routed expert banks'
+	// share of it, which a device that streams the bank does not keep. A
+	// mixture block on a large model is gigabytes, so the read this saves is
+	// the whole cost of a refusal.
+	DeclineSize(li int, total, bank uint64) string
+
+	// Err says why the device's last call refused. A session's says why
+	// its own last call did, never another session's.
+	Err() string
+
+	// ErrCause says what kind of refusal the device's last call was.
+	ErrCause() FailCause
+
+	// SetTokens takes the tokens of the rows the next call runs, for the
+	// blocks that read them (an n-gram block's hash).
+	SetTokens(toks []int32)
+
+	// LayersRows runs ONE decode step for several
+	// independent sequences at once, so the weights are read once for all of them.
+	//
+	// It runs blocks [lo, hi), which may be a run of a split placement: the host or
+	// another device runs the blocks around it, and x carries the residual in and
+	// out. head is non-nil only when hi is the last block and this device holds
+	// the projection.
+	//
+	// Row r is a sequence at position pos[r] whose history occupies cache slots
+	// slot[r]-pos[r] .. slot[r]; the step writes its key and value at slot[r].
+	// seqLen is the slots one sequence spans: row r is sequence
+	// (slot[r]-pos[r])/seqLen of the session's batch, which is where a recurrent
+	// block keeps its state. x is len(pos) rows of the residual stream, cs one
+	// rotary table per row of each table the model states (RopeTables). With a head, head.Tokens gets each row's greedy token,
+	// and with head.RowLogits set head.Logits gets each row's logits. Rows may
+	// belong to one sequence, as long as they are its next positions, each once
+	// and in any row order: a prompt laid out as rows at positions p..p+L-1 of the
+	// same slots is a causal prefill, because every row's key and value are
+	// written before any row attends and a recurrent block steps a sequence's
+	// rows in position order. False means nothing ran, and the device's Err
+	// (ErrReporter) says why.
+	LayersRows(lo, hi int, pos, slot []int, seqLen int, x []float32, cs RopeTables, head *Head) bool
+
+	// SetKeyRuns takes the key runs of the
+	// Layers calls that follow, until replaced. full is the runs a causal call's
+	// rows widen to (positions of the sequence); windowed is the windows a
+	// NonCausal call's Windowed blocks attend inside ([Lo, Hi) row pairs that
+	// partition the call's rows). nil for both restores plain attention. A call
+	// whose rows cut a full run is refused, since no row of a run can be computed
+	// before every row's key is in the cache; false is a device that cannot take
+	// the runs, and the caller fails the call rather than running it unmasked.
+	SetKeyRuns(full, windowed []KeyRun)
+
+	// SetRowWindows takes one window a row for
+	// the NonCausal calls that follow, until replaced: row r attends inside
+	// wins[r] on its Windowed blocks (an attention stating RowWindows); the rows'
+	// windows may overlap, so they are not a partition KeyRunDevice can state. A
+	// window an attention states with Bidir is not this: the block's form clips
+	// each row's keys to it. No windows (nil) is every row over its call. It
+	// replaces the windowed runs SetKeyRuns gave and keeps its full runs, which
+	// a block that states no windows reads; false is a device that cannot take
+	// them.
+	SetRowWindows(wins []KeyRun)
+
+	// MigrateKVRange moves part of a history: positions
+	// [from, pos), their rows in k and v from position from. A move copies the
+	// positions a block will not write again ahead of its commit and the rest
+	// at it. False is a range the device cannot move on its own; the caller
+	// moves the whole history.
+	MigrateKVRange(li, from, pos int, k, v []float32, toDevice bool) bool
+
+	// MigrateHistory: a device's half of moving block li's history h past
+	// its rows' (history 0, KVMigrator's) with them: e holds the entries pos
+	// positions closed, in order, one each period positions the block's graph
+	// appends at; toDevice takes them into the device's history h, else gives
+	// it into e.
+	MigrateHistory(li, h int, e []float32, pos int, toDevice bool) bool
+
+	RecMark()
+	RecRewind() bool
+
+	// A device whose linear blocks keep a session's recurrent
+	// state after each of a call's first rows (RecKeepRows; zero keeps none) and
+	// can return it to any of them (RecRestoreRow): a speculation's rollback to
+	// its last accepted row, with no row run again.
+	RecKeepRows(rows int)
+	RecRestoreRow(row int) bool
+}
+
+// KeyRun is a run of rows [Lo, Hi) that attend to each other in both
+// directions. Every mask this engine runs is, per row, an interval of keys:
+// causal is [0, p+1); a row inside a full run of a causal prompt (a Gemma 3
+// image's tokens) sees keys up to the run's end, everything before the run
+// staying causal and a sliding window still bounding the past from the row's
+// own position; a row of a NonCausal call sees its whole call, or on a
+// Windowed block its window's run.
+type KeyRun struct{ Lo, Hi int }
+
+// HistoryKey names block li's history h on a device: history 0 is its
+// rows', HistoryKey(li, 0) == li, and a history past them is held where the
+// block runs. HistoryBlock is the block a key is of, HistoryIndex its
+// history. Above both is the type the history is held as (HistoryTyped): the
+// engine names a history untyped, and the device holding it adds the type
+// its session holds it as, so one block keeps a history of each type.
+const (
+	HistoryShift     = 24
+	HistoryTypeShift = 32
+)
+
+func HistoryKey(li, h int) int { return li | h<<HistoryShift }
+
+func HistoryBlock(key int) int { return key & (1<<HistoryShift - 1) }
+
+func HistoryIndex(key int) int { return key >> HistoryShift & (1<<(HistoryTypeShift-HistoryShift) - 1) }
+
+func HistoryTyped(key, t int) int { return key&(1<<HistoryTypeShift-1) | t<<HistoryTypeShift }
+
+func HistoryType(key int) int { return key >> HistoryTypeShift }
+
+// Homer takes what a device gives up of the prefix cache, read back as it
+// frees it: HomeKV block li's page by its key, keys and values [P][kvDim]
+// floats each; HomeRec linear block li's restore point by its key and the
+// store index SnapRec named it with, its convolution rows and its summary.
+type Homer interface {
+	HomeKV(li, page int, key string, k, v []float32)
+	HomeRec(li, n int, key string, conv, state []float32)
 }
 
 // ErrNotDirect is a BlockMover's answer for a move it cannot make itself --
@@ -1245,87 +1411,134 @@ type BlockMoved struct {
 	Bytes uint64
 }
 
-type NamedDevice interface {
-	PrepLayerOn(name string, li int, p *LayerPlan, w *LayerWeights) (bool, error)
-	PrepHeadOn(name string, h *Head) (bool, error)
-	// ReleaseHead gives back the projection PrepHead or PrepHeadOn placed: the
-	// device frees it where no other session runs it.
-	ReleaseHead()
-	// DeviceOf is the name of the device holding block li, and whether one does.
-	DeviceOf(li int) (string, bool)
-	HeadDeviceName() (string, bool)
-	// Pin keeps block li on its device through seam moves, budget shrinks
-	// and eviction; it reports false when no device holds the block.
-	Pin(li int, on bool) bool
-	// Stream marks block li's weights as streaming through a device's slots
-	// rather than staying resident, before it is offered; false when no
-	// device is attached.
-	Stream(li int, on bool) bool
-	// StreamOn is Stream on the named device alone, for a block offered to
-	// it by name (PrepLayerOn); an error when no such device is attached.
-	StreamOn(name string, li int, on bool) error
-}
-
 // The optional capabilities a LayerDevice may have, asked for by type
 // assertion. One method each: test devices implement some and not others.
 
-// ActWindower takes the activation amax window the session's scale choice
-// uses (SetActWindow).
-type ActWindower interface{ SetActWindow(n int) }
-
-// ModelOwner is a device that keeps what a model placed on it for the
-// instances holding it: HoldModel counts one instance of model holding the
-// device, ReleaseModel that instance's release, and the last release gives
-// back everything model placed -- every block, every session's history on
-// them, the head, what the device built for it -- so the device may take
-// another, never while an instance still runs it. A release with no hold
-// left gives it back too.
-type ModelOwner interface {
-	HoldModel(model uint64)
-	ReleaseModel(model uint64)
-}
-
-// ModelCloser is a ModelOwner told when an instance holding it closes: the
-// last such release gives back everything the model placed, the pages the
-// prefix cache names there too, handing each to home first when it is set.
-// ForgetModel is an instance that let the device go while it lived
-// (ReleaseModel), and so kept what the pages the prefix cache name there,
-// no longer keeping it: it holds the model again, or it is closing. Once no
-// instance holds the model and none that let it go lives, what they kept
-// goes, as CloseModel's last release does.
-type ModelCloser interface {
-	CloseModel(model uint64, home Homer)
-	ForgetModel(model uint64, home Homer)
-}
-
-// ModelTier is a device that serves several models by handing each its own
-// tier over the same hardware: ForModel is the device model's blocks are
-// offered to, the same one for every instance of the model.
-type ModelTier interface {
-	ForModel(model uint64) LayerDevice
-}
-
-// ErrReporter says why the device's last call refused. A session's says why
-// its own last call did, never another session's.
-type ErrReporter interface{ Err() string }
-
-// LayerRunner runs a range of blocks (LayerDevice.Layers): what a step asks
-// of every device its blocks are placed on.
+// LayerRunner is what every device a block runs on answers as the runner of a
+// session's calls: the CPU device's session lanes and a card's session view.
 type LayerRunner interface {
+	// Layers runs a range of blocks (LayerDevice.Layers): what a step asks
+	// of every device its blocks are placed on.
 	Layers(lo, hi, pos, n int, x []float32, cs RopeTables, head *Head) bool
+
+	// Err says why the device's last call refused. A session's says why
+	// its own last call did, never another session's.
+	Err() string
+
+	// ErrCause says what kind of refusal the device's last call was.
+	ErrCause() FailCause
+
+	// SetTokens takes the tokens of the rows the next call runs, for the
+	// blocks that read them (an n-gram block's hash).
+	SetTokens(toks []int32)
+
+	// LayersRows runs ONE decode step for several
+	// independent sequences at once, so the weights are read once for all of them.
+	//
+	// It runs blocks [lo, hi), which may be a run of a split placement: the host or
+	// another device runs the blocks around it, and x carries the residual in and
+	// out. head is non-nil only when hi is the last block and this device holds
+	// the projection.
+	//
+	// Row r is a sequence at position pos[r] whose history occupies cache slots
+	// slot[r]-pos[r] .. slot[r]; the step writes its key and value at slot[r].
+	// seqLen is the slots one sequence spans: row r is sequence
+	// (slot[r]-pos[r])/seqLen of the session's batch, which is where a recurrent
+	// block keeps its state. x is len(pos) rows of the residual stream, cs one
+	// rotary table per row of each table the model states (RopeTables). With a head, head.Tokens gets each row's greedy token,
+	// and with head.RowLogits set head.Logits gets each row's logits. Rows may
+	// belong to one sequence, as long as they are its next positions, each once
+	// and in any row order: a prompt laid out as rows at positions p..p+L-1 of the
+	// same slots is a causal prefill, because every row's key and value are
+	// written before any row attends and a recurrent block steps a sequence's
+	// rows in position order. False means nothing ran, and the device's Err
+	// (ErrReporter) says why.
+	LayersRows(lo, hi int, pos, slot []int, seqLen int, x []float32, cs RopeTables, head *Head) bool
+
+	// SetKeyRuns takes the key runs of the
+	// Layers calls that follow, until replaced. full is the runs a causal call's
+	// rows widen to (positions of the sequence); windowed is the windows a
+	// NonCausal call's Windowed blocks attend inside ([Lo, Hi) row pairs that
+	// partition the call's rows). nil for both restores plain attention. A call
+	// whose rows cut a full run is refused, since no row of a run can be computed
+	// before every row's key is in the cache; false is a device that cannot take
+	// the runs, and the caller fails the call rather than running it unmasked.
+	SetKeyRuns(full, windowed []KeyRun)
+
+	// SetRowWindows takes one window a row for
+	// the NonCausal calls that follow, until replaced: row r attends inside
+	// wins[r] on its Windowed blocks (an attention stating RowWindows); the rows'
+	// windows may overlap, so they are not a partition KeyRunDevice can state. A
+	// window an attention states with Bidir is not this: the block's form clips
+	// each row's keys to it. No windows (nil) is every row over its call. It
+	// replaces the windowed runs SetKeyRuns gave and keeps its full runs, which
+	// a block that states no windows reads; false is a device that cannot take
+	// them.
+	SetRowWindows(wins []KeyRun)
+
+	// MigrateKV: a device's half of moving block li's history of pos
+	// positions to or from another device (LayerDevice.MigrateKV): toDevice takes
+	// k and v into its history, else gives its history into them.
+	MigrateKV(li int, k, v []float32, pos int, toDevice bool) bool
+
+	// MigrateKVRange moves part of a history: positions
+	// [from, pos), their rows in k and v from position from. A move copies the
+	// positions a block will not write again ahead of its commit and the rest
+	// at it. False is a range the device cannot move on its own; the caller
+	// moves the whole history.
+	MigrateKVRange(li, from, pos int, k, v []float32, toDevice bool) bool
+
+	// MigrateHistory: a device's half of moving block li's history h past
+	// its rows' (history 0, KVMigrator's) with them: e holds the entries pos
+	// positions closed, in order, one each period positions the block's graph
+	// appends at; toDevice takes them into the device's history h, else gives
+	// it into e.
+	MigrateHistory(li, h int, e []float32, pos int, toDevice bool) bool
+
+	// MigrateRec: a device's half of moving block li's recurrent state
+	// (LayerDevice.MigrateRec): toDevice takes conv and state, else gives its own
+	// into them.
+	MigrateRec(li int, conv, state []float32, toDevice bool) bool
+
+	RecMark()
+	RecRewind() bool
+
+	// A device whose linear blocks keep a session's recurrent
+	// state after each of a call's first rows (RecKeepRows; zero keeps none) and
+	// can return it to any of them (RecRestoreRow): a speculation's rollback to
+	// its last accepted row, with no row run again.
+	RecKeepRows(rows int)
+	RecRestoreRow(row int) bool
+
+	// SetLayerInputs takes a side input for
+	// every row beside the residual (LayerPlan.SideW floats a row, row-major),
+	// which each block reads its slice of. The caller sets them before every Layers or
+	// LayersRows call whose rows they belong to; the device reads them during
+	// that call only.
+	SetLayerInputs(in []float32)
+
+	// SetCut: a device holding one half of a block cut in two
+	// (graph.Cut, LayerPlan.Cut): the next call's cut row, its rows' crossing
+	// values end to end -- written by the call whose last block is a first half,
+	// read by the call whose first block is a second half.
+	SetCut(cut []float32)
+
+	// SetRequest: a device whose blocks read the step's request words
+	// (composer.TableRequest): a marker head's question type. req holds for
+	// every call that follows until the next SetRequest.
+	SetRequest(req []uint32)
+
+	// LayersSessions runs one step for rows that belong to different sessions of
+	// one device, row i being sess[i]'s sequence at pos[i]: every block's weights
+	// are read once for all of them. sess are the views Attach handed out; each
+	// row's history stays its own session's. A session may take several rows --
+	// a prompt chunk riding beside the others' decoding -- as long as they are its
+	// next positions, each once, in any row order; they see each other causally,
+	// as RowsDevice's rows of one sequence do. x is the rows' residual and cs and
+	// cs their rotary rows, as RowsDevice's; the head, when set, works as for RowsDevice.LayersRows,
+	// LogitRows included.
+	LayersSessions(lo, hi int, sess []LayerRunner, pos []int, x []float32, cs RopeTables, head *Head) bool
 }
-
-// CutDevice is a device holding one half of a block cut in two
-// (graph.Cut, LayerPlan.Cut): the next call's cut row, its rows' crossing
-// values end to end -- written by the call whose last block is a first half,
-// read by the call whose first block is a second half.
-type CutDevice interface{ SetCut(cut []float32) }
-
-// FormDevice is a device whose code for a call of rows is chosen by its
-// rows, told the rows of the call whose code the next prompt calls run
-// (0 for each call's own): a restored prompt's rows run as the chunk that
-// computed them in a fresh pass, so they sum in its order.
-type FormDevice interface{ SetForm(rows int) }
 
 // SplitOut is a card's split of a streamed mixture block's step where its
 // pages are: the selected experts its page space holds run there, the rest
@@ -1355,290 +1568,6 @@ type SplitOut struct {
 // card's: the card then runs the step whole and reads no sum.
 type SplitOther interface {
 	SplitRest(li int, out *SplitOut) (agreed bool, err error)
-}
-
-// SplitDevice is a card that splits a streamed mixture block's step by
-// where its pages are: SetSplit hands it what a split fills, nil
-// for no split.
-type SplitDevice interface {
-	SetSplit(out *SplitOut)
-}
-
-// TokenReader takes the tokens of the rows the next call runs, for the
-// blocks that read them (an n-gram block's hash).
-type TokenReader interface{ SetTokens(toks []int32) }
-
-// KVMigrator is a device's half of moving block li's history of pos
-// positions to or from another device (LayerDevice.MigrateKV): toDevice takes
-// k and v into its history, else gives its history into them.
-type KVMigrator interface {
-	MigrateKV(li int, k, v []float32, pos int, toDevice bool) bool
-}
-
-// KVRangeMigrator is a KVMigrator that moves part of a history: positions
-// [from, pos), their rows in k and v from position from. A move copies the
-// positions a block will not write again ahead of its commit and the rest
-// at it. False is a range the device cannot move on its own; the caller
-// moves the whole history.
-type KVRangeMigrator interface {
-	MigrateKVRange(li, from, pos int, k, v []float32, toDevice bool) bool
-}
-
-// HistoryMigrator is a device's half of moving block li's history h past
-// its rows' (history 0, KVMigrator's) with them: e holds the entries pos
-// positions closed, in order, one each period positions the block's graph
-// appends at; toDevice takes them into the device's history h, else gives
-// it into e.
-type HistoryMigrator interface {
-	MigrateHistory(li, h int, e []float32, pos int, toDevice bool) bool
-}
-
-// HistoryCopier is a device keeping copies of histories the CPU device
-// writes, for blocks placed on it that read them, and reading its own
-// blocks' histories for the CPU device's copies of them: a history read
-// across the CPU and a card. Block li's history h is its rows' (h 0) or one
-// past them (graph.Graph.KeptHistories). A rows' history crosses as rows,
-// [n][kvRow] float32 in k and v, the first row from's; one past them as its
-// entries in k alone, each its keys and then, where its values are not its
-// keys, its values, the first entry the one at or past from
-// (cpudev.History.MigrateHistory's layout). Each side pages its copy at its
-// own page size.
-type HistoryCopier interface {
-	// CopyFrom is the first position of the sequence at base of block li's
-	// history h that the copies of it here lack, at most start and at the
-	// start of the page it falls in there; false where no copy of it is
-	// held here.
-	CopyFrom(li, h, base, start int) (int, bool)
-	// CopyRows writes positions [from, to) of that history, from a position
-	// CopyFrom gave or one no call reads below, into every copy of it here;
-	// start is where the call about to run writes from.
-	CopyRows(li, h, base, from, start, to int, k, v []float32) bool
-	// ReadRows reads positions [from, to) of block li's history h, the
-	// device's own, into k and v.
-	ReadRows(li, h, base, from, to int, k, v []float32) bool
-}
-
-// RecMigrator is a device's half of moving block li's recurrent state
-// (LayerDevice.MigrateRec): toDevice takes conv and state, else gives its own
-// into them.
-type RecMigrator interface {
-	MigrateRec(li int, conv, state []float32, toDevice bool) bool
-}
-
-// HostReserver is how many bytes of the host's memory the device holds now (an
-// integrated GPU's blocks, KV and scratch), which the host's page and expert
-// budgets leave room for. It moves with placement, so the instance attaching
-// it re-reads it whenever a block moves (Instance.SetPageBudget,
-// Instance.SetMemBudget).
-type HostReserver interface{ HostReserved() uint64 }
-
-// Attacher hands out a view carrying one session's own history (a session).
-type Attacher interface{ Attach() LayerDevice }
-
-// Placer brackets a instance's whole offer sequence, so two placing at once do
-// not interleave against one budget.
-type Placer interface {
-	BeginPlacement()
-	EndPlacement()
-}
-
-// BlockPlanner is told how many blocks a placement will offer, so a model that
-// fits is spread across the devices rather than filling the first.
-type BlockPlanner interface {
-	// PlanBlocks says n blocks are about to be offered, and what the
-	// placement must leave room for besides their weights: history, what the
-	// session's context will hold on them, and head, the output projection
-	// with the input rows' tables beside it, which one device holds whole.
-	// It answers whether some device could hold the head with none of the
-	// placement's blocks on it.
-	PlanBlocks(n int, history, head uint64) bool
-}
-
-// RunPlacer places the runs a placement's plan steers to its devices side by
-// side: each device's run offered from a goroutine of its own between
-// BeginRuns and EndRuns, where an offer goes to its run's device alone and
-// declines rather than trying another. What a run declined, and the rest of
-// that run, the caller offers one block at a time after EndRuns.
-type RunPlacer interface {
-	// PlannedRuns is blocks [lo, hi) cut into the runs the plan (PlanBlocks)
-	// steers to one device each, in order, every device in one run at most:
-	// nil where the plan does not cover them yet, or names one device.
-	PlannedRuns(lo, hi int) [][2]int
-	// BeginRuns takes the devices for model's offers side by side; false
-	// where it cannot, and nothing is held.
-	BeginRuns(model uint64) bool
-	EndRuns()
-}
-
-// PagePlanner is told the whole bytes of each block a placement will offer,
-// in order, after PlanBlocks, and answers whether its devices hold every one
-// whole beside the history and the head PlanBlocks named. Where they do
-// not, the pages every token reads -- the head, the dense blocks, the
-// mixtures' bases -- take the room first, and the routed experts' pages
-// share what is left: the caller offers every mixture block with its
-// experts paged (LayerPlan.PageExperts).
-type PagePlanner interface {
-	PlanPages(blocks []uint64) bool
-}
-
-// SpaceSizer is a device whose expert page spaces take what a placement
-// leaves once everything that outranks them has its room: the head, the
-// code composed beside the blocks, the history grown ahead. SizeSpaces
-// makes a space the placement's later charges gave back again from what is
-// left.
-type SpaceSizer interface {
-	SizeSpaces()
-}
-
-// RefusalReporter lists the blocks the caller runs on the device whose last
-// reservation for it refused, so room is made there.
-type RefusalReporter interface{ Refused() []int }
-
-// Spiller moves a block onto a later device when the one holding it is full.
-type Spiller interface{ SpillAfter(li int) bool }
-
-// RoomReporter moves whenever any device may have gained room.
-type RoomReporter interface{ RoomGen() uint64 }
-
-// RoomAsker says what block li's last offer asked of a card, placed or
-// refused -- its weights, its history or recurrent state, its norms -- and
-// whether it was offered one: what a block takes on a card, which its
-// weights alone do not order.
-type RoomAsker interface{ RoomAsked(li int) (uint64, bool) }
-
-// OptionalFormer forms again the optional parts a device gave back for room
-// (the rows' walks), where the room they take is left past its blocks and
-// the history's next growth, as a placement forms them.
-type OptionalFormer interface{ FormOptional() }
-
-// Squeezer is a device whose budget a floor on its free memory lowered below
-// what it holds: until its blocks leave, Squeezed is true and it refuses the
-// history a step reserves, so the caller relocates them. A caller with
-// nowhere to move them calls SettleSqueeze, and the device pages its weights
-// out to the lowered budget instead.
-type Squeezer interface {
-	Squeezed() bool
-	SettleSqueeze()
-}
-
-// KVTrimmer shrinks a session's device history to what pos needs.
-type KVTrimmer interface{ TrimKV(pos int) bool }
-
-// HistoryKeeper is a device that keeps a session's history on it when asked:
-// ReserveKVKept is ReserveKV answered by growth alone, no history sent to
-// host memory for it, HistoryBack brings the session's history in host
-// memory back, reporting whether none is left there, and HistoryAway is how
-// many of its pages, per block, are in host memory.
-type HistoryKeeper interface {
-	ReserveKVKept(pos int) bool
-	HistoryBack() bool
-	HistoryAway() int
-}
-
-// SessionStepper runs one step for rows that belong to different sessions of
-// one device, row i being sess[i]'s sequence at pos[i]: every block's weights
-// are read once for all of them. sess are the views Attach handed out; each
-// row's history stays its own session's. A session may take several rows --
-// a prompt chunk riding beside the others' decoding -- as long as they are its
-// next positions, each once, in any row order; they see each other causally,
-// as RowsDevice's rows of one sequence do. x is the rows' residual and cs and
-// cs their rotary rows, as RowsDevice's; the head, when set, works as for RowsDevice.LayersRows,
-// LogitRows included.
-type SessionStepper interface {
-	LayersSessions(lo, hi int, sess []LayerRunner, pos []int, x []float32, cs RopeTables, head *Head) bool
-}
-
-// RowTokens is a SessionStepper whose head, with RowLogits off, sets Tokens
-// to each wanted row's greedy token (Head.LogitRows): a step whose rows take
-// their largest logit alone reads no logits back.
-type RowTokens interface{ RowTokens() bool }
-
-// Pipeliner says how many devices a prompt chunk crosses. A device that
-// answers more than one takes chunks wider than MaxDevicePrefillChunk and runs
-// them in pieces of it, each piece one device behind the next, so the cards
-// work at once instead of in turn.
-type Pipeliner interface{ PipelineDepth() int }
-
-// ChunkLimiter says how many rows of one prompt one device call takes, 0 for
-// the device's own width: a device configured to take one row at a time
-// answers 1, and the caller cuts its chunks to that.
-type ChunkLimiter interface{ ChunkRows() int }
-
-// ExpertHolder says whether the device holding block li holds its routed
-// bank, so the host may give the bank's expert pages back with the block's
-// page. A block whose experts run off the card (streamed, hybrid) does not.
-type ExpertHolder interface{ HoldsExperts(li int) bool }
-
-// FramesHolder is a tier whose devices page the blocks placed on them into
-// frames of their own: FramesOf is the named device's over f, nil where it
-// holds none.
-type FramesHolder interface {
-	FramesOf(dev string, f *jlm.File) *jlm.Frames
-}
-
-// FrameBudgeter is a tier whose devices' frames over f are capped by a page
-// quota (LayerPlan.FrameBudget at placement): SetFrameBudget is a new one,
-// 0 for unlimited, which every device holding frames over f is re-sized to.
-type FrameBudgeter interface {
-	SetFrameBudget(f *jlm.File, bytes uint64)
-}
-
-// HostPageReleaser says a placed block's host page can be given back.
-type HostPageReleaser interface{ ReleasesHostPage(li int) bool }
-
-// BlockHolder says block li is already placed for another session: offering it
-// again shares the device's copy, so the caller need not read its weights.
-type BlockHolder interface{ HoldsBlock(li int) bool }
-
-// RecStepper counts the linear blocks whose recurrent state advanced in the
-// last call, which decides whether a failed step may restart on the host.
-type RecStepper interface{ RecSteps() int }
-
-// Session is the device view one engine.Instance holds (gpu.GPU.Attach): the
-// session's own history on the device, apart from the model's weights.
-type Session interface {
-	// Detach gives back everything the session holds on every device.
-	Detach()
-	// HeldBytes is what the session holds on every device now: its KV caches
-	// and recurrent states. The weights are the model's and not counted.
-	HeldBytes() uint64
-}
-
-// RecRowsDevice is a RowsDevice whose linear blocks keep a recurrent state per
-// row. ResetRecRows zeroes those rows' state for a new occupant.
-type RecRowsDevice interface {
-	ResetRecRows(rows []int) bool
-}
-
-type RecRewinder interface {
-	RecMark()
-	RecRewind() bool
-}
-
-// RecRowKeeper is a device whose linear blocks keep a session's recurrent
-// state after each of a call's first rows (RecKeepRows; zero keeps none) and
-// can return it to any of them (RecRestoreRow): a speculation's rollback to
-// its last accepted row, with no row run again.
-type RecRowKeeper interface {
-	RecKeepRows(rows int)
-	RecRestoreRow(row int) bool
-}
-
-// RecKeepPreparer is a RecRowKeeper that prepares before its calls keep
-// their rows: the forms that store them and room for calls of up to rows
-// rows (RecKeepPrep), when a speculation starts -- never at a step.
-type RecKeepPreparer interface {
-	RecKeepPrep(rows int) error
-}
-
-// SizeDecliner is an optional LayerDevice that can answer from a block's
-// size alone that no device could hold it, before the caller reads it. total
-// is every byte the block keeps resident; bank is the routed expert banks'
-// share of it, which a device that streams the bank does not keep. A
-// mixture block on a large model is gigabytes, so the read this saves is
-// the whole cost of a refusal.
-type SizeDecliner interface {
-	DeclineSize(li int, total, bank uint64) string
 }
 
 // CPU is the CPU's device name: a block an instance runs on the CPU is at CPU as

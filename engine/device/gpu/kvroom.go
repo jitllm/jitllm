@@ -97,7 +97,7 @@ func (g *GPU) PromiseKV(positions int) {
 	}
 }
 
-// PrewarmKV is nn.KVPrewarmer: every device's pool grows so each of its
+// PrewarmKV is nn.LayerDevice's: every device's pool grows so each of its
 // layers has positions positions' worth of free pages, where the device's
 // budget has the room as it stands -- nothing is paged out for it, and the
 // pages go to no sequence, so another session can take them as it would
@@ -109,7 +109,7 @@ func (g *GPU) PrewarmKV(positions int) {
 	}
 }
 
-// ExpectKV is nn.KVExpecter for the zero session: a caller that never
+// ExpectKV is nn.LayerDevice's for the zero session: a caller that never
 // attached.
 func (g *GPU) ExpectKV(positions int) { g.expectKV(0, positions) }
 

@@ -84,8 +84,8 @@ func (g *GPU) runRows(sid uint64, p *nn.RowsPart, live int, req, pos, toks []uin
 	return v.RunRows(p, live, req, pos, toks, out, in...)
 }
 
-// RunRows is nn.RowsRunner under this session's device locks.
-func (s *gpuSession) RunRows(p *nn.RowsPart, live int, req, pos, toks []uint32, out []float32, in ...[]float32) bool {
+// RunRows is nn.LayerDevice's under this session's device locks.
+func (s *Session) RunRows(p *nn.RowsPart, live int, req, pos, toks []uint32, out []float32, in ...[]float32) bool {
 	defer s.leave(s.enter())
 	return s.g.runRows(s.sid, p, live, req, pos, toks, out, in...)
 }
@@ -123,13 +123,13 @@ func (g *GPU) ReleaseRows(p *nn.RowsPart) {
 }
 
 // ReleaseRows is GPU.ReleaseRows under this session's device locks.
-func (s *gpuSession) ReleaseRows(p *nn.RowsPart) {
+func (s *Session) ReleaseRows(p *nn.RowsPart) {
 	defer s.leave(s.enter())
 	s.g.ReleaseRows(p)
 }
 
 // PrepRows is GPU.PrepRows under this session's device locks.
-func (s *gpuSession) PrepRows(p *nn.RowsPart) bool {
+func (s *Session) PrepRows(p *nn.RowsPart) bool {
 	defer s.leave(s.enter())
 	return s.g.prepRows(s.sid, p)
 }

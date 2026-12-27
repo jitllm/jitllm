@@ -37,7 +37,7 @@ func (pe *embPend) same(x []float32) bool {
 }
 
 // EmbedRows promises dst's first len(ids) rows as the input rows of tokens
-// ids at positions pos onwards (nn.EmbedDevice). Where the composer serves
+// ids at positions pos onwards. Where the composer serves
 // them (nn.ComposedEmbed) they are the front end's graph of the input rows over
 // the tables the device holds, any rows a call carries, each decline named;
 // otherwise the host writes them. False writes nothing.
@@ -581,7 +581,7 @@ func (g *devTier) composedSession(s backend.Session) {
 	}
 }
 
-// SetTokens is nn.TokenReader: the step's tokens, for blocks that read
+// SetTokens is nn.LayerDevice's: the step's tokens, for blocks that read
 // them.
 func (g *devTier) SetTokens(ids []int32) {
 	g.mu.Lock()
@@ -599,12 +599,12 @@ func (g *devTier) tokWords(ids []int32, R int) []byte {
 	return b
 }
 
-// SetTokens is nn.TokenReader over every card of the tier.
+// SetTokens is nn.LayerDevice's over every card of the tier.
 func (g *GPU) SetTokens(ids []int32) {
 	for _, d := range g.devs {
 		d.SetTokens(ids)
 	}
 }
 
-// SetTokens is nn.TokenReader for the session's step.
-func (s *gpuSession) SetTokens(ids []int32) { s.toks = append(s.toks[:0], ids...) }
+// SetTokens is nn.LayerDevice's for the session's step.
+func (s *Session) SetTokens(ids []int32) { s.toks = append(s.toks[:0], ids...) }

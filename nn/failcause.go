@@ -35,9 +35,6 @@ func (c FailCause) String() string {
 	return "decline"
 }
 
-// CauseReporter says what kind of refusal the device's last call was.
-type CauseReporter interface{ ErrCause() FailCause }
-
 // BuildError is a kernel that did not build on a device. Layer is the block
 // whose call needed the kernel, or -1 where the code that failed did not know.
 type BuildError struct {

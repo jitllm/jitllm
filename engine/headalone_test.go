@@ -108,7 +108,7 @@ func headAlone(t *testing.T, m *model.Model, spec string, lower int, ids []int32
 	}
 	st := place(spec)
 	defer st.Close()
-	if n, ok := st.ld.(nn.NamedDevice).HeadDeviceName(); !ok || n != spec {
+	if n, ok := st.ld.HeadDeviceName(); !ok || n != spec {
 		t.Fatalf("the head is on %q (%v), placed on %s", n, ok, spec)
 	}
 	got := run(t, st)

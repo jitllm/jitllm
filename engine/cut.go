@@ -140,13 +140,13 @@ func (s *Instance) runEnd(li, hi int) int {
 // call's last block or its first, runs cut: n rows of its crossing values,
 // in a buffer grown to the widest call and kept.
 func (s *Instance) cutFor(r *route, li, n int) {
-	if !s.cutAt(li) || r.cut == nil {
+	if !s.cutAt(li) || r.run == nil {
 		return
 	}
 	if w := n * s.cutW[li]; len(s.cutRow) < w {
 		s.cutRow = grow32(s.cutRow, w)
 	}
-	r.cut.SetCut(s.cutRow[:n*s.cutW[li]])
+	r.run.SetCut(s.cutRow[:n*s.cutW[li]])
 }
 
 // cutRest runs block li's second half on the CPU device over the n rows the

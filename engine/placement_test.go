@@ -43,7 +43,7 @@ func TestPlacement(t *testing.T) {
 		return m, st, g, err
 	}
 	on := func(st *Instance, li int) string {
-		if n, ok := st.ld.(nn.NamedDevice).DeviceOf(li); ok {
+		if n, ok := st.ld.DeviceOf(li); ok {
 			return n
 		}
 		return nn.CPU
@@ -62,7 +62,7 @@ func TestPlacement(t *testing.T) {
 				t.Errorf("block %d on %s, named %s", li, got, want)
 			}
 		}
-		if n, ok := st.ld.(nn.NamedDevice).HeadDeviceName(); !ok || n != "vulkan:1" {
+		if n, ok := st.ld.HeadDeviceName(); !ok || n != "vulkan:1" {
 			t.Errorf("head on %q (%v), named vulkan:1", n, ok)
 		}
 		// And it computes the model: the same greedy tokens as the host.

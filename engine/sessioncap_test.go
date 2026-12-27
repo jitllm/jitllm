@@ -85,7 +85,7 @@ func aBatchLeavesAnotherSessionAlone(t *testing.T, m *model.Model, parts nn.Part
 			return slices.Clone(lg)
 		}
 	}
-	held := func(s *Instance) uint64 { return s.ld.(nn.Session).HeldBytes() }
+	held := func(s *Instance) uint64 { return s.view.HeldBytes() }
 
 	// A alone: the logits every later arm must reproduce exactly.
 	// A subtest, so its tier is closed before the next arm opens another on
@@ -133,7 +133,7 @@ func aBatchLeavesAnotherSessionAlone(t *testing.T, m *model.Model, parts nn.Part
 			var h uint64
 			for _, q := range seqs {
 				if q.sess != nil && q.sess.ld != nil {
-					h += q.sess.ld.(nn.Session).HeldBytes()
+					h += q.sess.view.HeldBytes()
 				}
 			}
 			bPeak = max(bPeak, h)

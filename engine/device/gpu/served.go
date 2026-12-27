@@ -1763,8 +1763,8 @@ type servedPart struct {
 	// reads, as its recording's key holds them: a form running another way
 	// past some (composer.Code.Keys) launches the way they take.
 	keys int
-	// form, where set, is the rows of the call whose codes the call runs
-	// (nn.FormDevice), and formCalls their word: its codes are chosen and
+	// form, where set, is the rows of the call whose codes the call runs,
+	// and formCalls their word: its codes are chosen and
 	// its k cut as that call's, its launches its own rows'.
 	form      int
 	formCalls backend.Buf

@@ -66,7 +66,7 @@ func composedTables(m *model.Model) int {
 // the token d past its own and the position p past its own: the violation
 // of a served gather that reads the rows it is promised.
 type tokenShift struct {
-	nn.EmbedDevice
+	nn.LayerDevice
 	d, vocab int32
 	p        int
 	ids      []int32
@@ -77,7 +77,7 @@ func (e *tokenShift) EmbedRows(ids []int32, pos int, dst []float32) bool {
 	for _, id := range ids {
 		e.ids = append(e.ids, (id+e.d)%e.vocab)
 	}
-	return e.EmbedDevice.EmbedRows(e.ids, pos+e.p, dst)
+	return e.LayerDevice.EmbedRows(e.ids, pos+e.p, dst)
 }
 
 // shiftTokens has the instance promise its device every row's gather d tokens
@@ -88,8 +88,8 @@ func shiftTokens(d, vocab int) func(*Instance) { return shiftEmbed(d, 0, vocab) 
 // and p positions past its own.
 func shiftEmbed(d, p, vocab int) func(*Instance) {
 	return func(s *Instance) {
-		if s.ldEmbed != nil {
-			s.ldEmbed = &tokenShift{EmbedDevice: s.ldEmbed, d: int32(d), vocab: int32(vocab), p: p}
+		if s.ld != nil {
+			s.ld = &tokenShift{LayerDevice: s.ld, d: int32(d), vocab: int32(vocab), p: p}
 		}
 	}
 }
@@ -1203,7 +1203,7 @@ func TestComposedSharedPoolMatchesTheDoubledOne(t *testing.T) {
 }
 
 // TestComposedPromptIsNotServed holds a prompt's calls to the prompt
-// (nn.PromptDevice) with the composer serving the blocks and the head. A
+// with the composer serving the blocks and the head. A
 // float head does not fold into a batched chunk and a prompt of a few rows
 // runs as one ragged step, so either way the prompt's last-row head is a
 // one-row call of its own, which the composed head serves: no call is left
@@ -1252,7 +1252,7 @@ func TestComposedPromptIsNotServed(t *testing.T) {
 						t.Fatalf("%s took %d of %d blocks, head on it %v: %s", dev, s.GPULayers(), m.Cfg.NLayer, s.HeadOnDevice(), g.Err())
 					}
 					if withhold {
-						s.ldPrompt = nil
+						s.view = nil
 					}
 					ids := make([]int32, rows)
 					for i := range ids {

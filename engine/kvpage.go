@@ -480,13 +480,13 @@ type kvCache struct {
 	// (Instance.kvDevAt), by its name there (nn.HistoryKey), set by ShareKV;
 	// mapEnd is the position a page mapped there is written to, and mapped
 	// counts the planes mapped.
-	devAt  func(key int) nn.KVShareDevice
+	devAt  func(key int) nn.LayerDevice
 	mapEnd int
 	mapped int64
 	// copyAt is the device holding a copy of a history for a block on it
 	// reading it, where the history's block runs on the CPU device
 	// (Instance.kvCopyAt), by the history's name there, set with devAt.
-	copyAt func(key int) nn.KVShareDevice
+	copyAt func(key int) nn.LayerDevice
 	// convAt is the conversion between floats and a history's format
 	// (Instance.kvConvs), set with devAt.
 	convAt func(f nn.KVFmt) *cpudev.KVConv
@@ -860,7 +860,7 @@ func (s *Instance) migrateKV(li, pos int, toDevice bool) bool {
 		}
 		ep := &s.kv.layers[e]
 		eb := make([]float32, pos/ep.period*ep.entryWidth())
-		if from.histmig == nil || to.histmig == nil || !from.histmig.MigrateHistory(li, h, eb, pos, false) || !to.histmig.MigrateHistory(li, h, eb, pos, true) {
+		if from.run == nil || to.run == nil || !from.run.MigrateHistory(li, h, eb, pos, false) || !to.run.MigrateHistory(li, h, eb, pos, true) {
 			return false
 		}
 	}
@@ -910,7 +910,7 @@ func (s *Instance) migrateRec(li int, toDevice bool) bool {
 func (s *Instance) migrateRecLayer(li int, toDevice bool) bool {
 	from, to := s.moveRoutes(toDevice)
 	conv, state := s.recStaged(li)
-	return from.recmig != nil && to.recmig != nil && from.recmig.MigrateRec(li, conv, state, false) && to.recmig.MigrateRec(li, conv, state, true)
+	return from.run != nil && to.run != nil && from.run.MigrateRec(li, conv, state, false) && to.run.MigrateRec(li, conv, state, true)
 }
 
 // The paged read walk. Every attention read in model/ goes through these four,
@@ -1405,7 +1405,7 @@ func (s *Instance) PrefillCachedMixed(spans ...model.Span) ([]float32, error) {
 	s.bidirRuns(0, spans)
 	defer func() {
 		if len(s.bidir) > 0 {
-			if kd, ok := s.ld.(nn.KeyRunDevice); ok {
+			if kd := s.ld; kd != nil {
 				kd.SetKeyRuns(nil, nil)
 			}
 		}
@@ -1690,7 +1690,7 @@ func (s *Instance) restoreKey(key []int32, rows int, logits, prompt bool) (int, 
 	// A sharing session's placed blocks were restored where they live: their
 	// pages are mapped into its table on the card (kvCache.faultShared), and
 	// nothing goes up.
-	shared := s.kv.share != nil && s.kvShareDevice()
+	shared := s.kv.share != nil && s.ld != nil
 	if n > 0 && !shared && s.ld != nil && s.devCount() > 0 && !s.ld.ReserveKV(n) {
 		s.kv.unmigratable++
 		n = 0
@@ -1739,7 +1739,7 @@ func (s *Instance) syncKVFromDevice() error {
 	// A sharing session's placed blocks are named on the card (kvCache.seal)
 	// and keep their restore points there (recshare.go): neither their
 	// history nor their state is read back.
-	if s.kv.share != nil && s.kvShareDevice() {
+	if s.kv.share != nil && s.ld != nil {
 		s.kv.seal(s.pos)
 		return nil
 	}
@@ -2141,15 +2141,15 @@ func (kc *kvCache) key(li int) int {
 
 // dev is devAt for slot li: a history past a block's rows is where its
 // block runs.
-func (kc *kvCache) dev(li int) nn.KVShareDevice { return kc.devAt(kc.key(li)) }
+func (kc *kvCache) dev(li int) nn.LayerDevice { return kc.devAt(kc.key(li)) }
 
 // copyDev is copyAt for slot li.
-func (kc *kvCache) copyDev(li int) nn.KVShareDevice { return kc.copyAt(kc.key(li)) }
+func (kc *kvCache) copyDev(li int) nn.LayerDevice { return kc.copyAt(kc.key(li)) }
 
 // cardPage is the device holding block li's history where it cuts the
 // history into pages as this cache does, so a page key names the same
 // positions there; nil where it does not, or where the block is on the CPU.
-func (kc *kvCache) cardPage(li int) nn.KVShareDevice {
+func (kc *kvCache) cardPage(li int) nn.LayerDevice {
 	if d := kc.dev(li); d != nil && d.SharePage(kc.key(li)) == kc.layers[li].p {
 		return d
 	}
@@ -3111,7 +3111,7 @@ func (s *Instance) faultRecurrentAt(n int, key string, apply bool) bool {
 	if key == "" || n < 0 {
 		return false
 	}
-	// A block whose restore points live on its device (nn.RecShareDevice)
+	// A block whose restore points live on its device
 	// is asked there; its state is loaded there, by apply, after every
 	// block has answered. A point the device does not keep may be in the
 	// store, which a release of the block handed it to (recHome).

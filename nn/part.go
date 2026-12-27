@@ -197,12 +197,6 @@ type RowsDecline struct {
 	Err   error
 }
 
-// Ledger is a device that keeps an Account, by the name of each device it
-// is: false where none of them is named dev.
-type Ledger interface {
-	AccountOn(dev string) (Account, bool)
-}
-
 // DrawArgs is a draw's sampler: its top-k (0 for none), 1/T, top-p and
 // min-p, and its penalties with the window they count (nil where they are
 // off).
@@ -355,10 +349,3 @@ func (l *WindowLog) At(n uint64) int32 { return l.IDs[n%WindowLogLen] }
 // Off reports whether p leaves every logit as it is, whatever the window
 // holds.
 func (p Penalties) Off() bool { return p == NoPenalties() }
-
-// RequestDevice is a device whose blocks read the step's request words
-// (composer.TableRequest): a marker head's question type. req holds for
-// every call that follows until the next SetRequest.
-type RequestDevice interface {
-	SetRequest(req []uint32)
-}

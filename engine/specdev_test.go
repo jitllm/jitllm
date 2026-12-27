@@ -50,7 +50,7 @@ func TestSpecGreedyOnDevice(t *testing.T) {
 					}{{"k3", []SpecOption{WithSpecDraft(3)}}, {"adaptive", nil},
 						{"schedule", []SpecOption{withSpecSchedule(specSchedule())}}}
 					if m.Cfg.Hybrid() {
-						// The card keeps a verification's rows (nn.RecRowKeeper).
+						// The card keeps a verification's rows.
 						arms = append(arms, struct {
 							name string
 							opts []SpecOption

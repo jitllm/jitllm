@@ -14,7 +14,7 @@ const nFailCauses = int(nn.FailFault) + 1
 // devCause is what kind of refusal the device's last call was. A device that
 // does not say is a decline.
 func (s *Instance) devCause() nn.FailCause {
-	if c, ok := s.ld.(nn.CauseReporter); ok {
+	if c := s.ld; c != nil {
 		return c.ErrCause()
 	}
 	return nn.FailDecline

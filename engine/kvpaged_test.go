@@ -18,6 +18,7 @@ import (
 
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/format/quant"
+	"github.com/jitllm/jitllm/internal/fakecard"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/nn"
 )
@@ -1077,6 +1078,7 @@ func TestSealDoesNotClaimPagesItCouldNotStore(t *testing.T) {
 // hands them back: enough to test that the engine pulls the history down and
 // seals it, without a card.
 type mirrorDevice struct {
+	fakecard.Card
 	kv       map[int][]float32
 	rec      map[int][]float32
 	ent      map[int][]float32
@@ -1084,6 +1086,8 @@ type mirrorDevice struct {
 	corrupt  bool // hand back a history that is not what was given
 	migrated int
 }
+
+func (d *mirrorDevice) Attach() nn.LayerDevice { return d }
 
 func newMirrorDevice() *mirrorDevice {
 	return &mirrorDevice{kv: map[int][]float32{}, rec: map[int][]float32{}, ent: map[int][]float32{}}

@@ -101,8 +101,8 @@ const mixedSpan = 64
 // TestMixedWindowsMatchTheCPU runs a model some of whose blocks read their
 // rows' windows and the rest not (mixedWindowsModel), each row
 // handed its segment of 64 rows (segmentWindows) as a marker readout hands
-// them: a block reads the windows only where its graph states them
-// (nn.RowWindowDevice), on the CPU device and on a card alike. The card runs
+// them: a block reads the windows only where its graph states them,
+// on the CPU device and on a card alike. The card runs
 // the 1150-row run in pieces (gpu.GPU.phased), a block at a time, and the
 // 400-row run in one submission, where one call holds blocks of both
 // kinds; every block there and half, at the

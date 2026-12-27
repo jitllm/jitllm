@@ -112,7 +112,7 @@ func (g *devTier) runStep(bs *blockScratch, l *layer, li int, p *nn.LayerPlan, R
 
 // picRow is the descriptor of row r of a call over rows [pos, pos+n) of a
 // picture attending positions [lo, hi): its key and value written at its
-// position. A row-chunked block's first phase (nn.RowChunker) reads only
+// position. A row-chunked block's first phase reads only
 // what its rows wrote -- its output is the caller's scratch -- and its
 // second reads every key the first phases wrote. causal ends each row's keys
 // at itself, the violation a non-causal block's gate must not survive.

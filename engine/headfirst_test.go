@@ -15,6 +15,8 @@ type roomFake struct {
 	headOn    bool
 }
 
+func (d *roomFake) Attach() nn.LayerDevice { return d }
+
 func (d *roomFake) used() int {
 	n := len(d.held)
 	if d.headOn {

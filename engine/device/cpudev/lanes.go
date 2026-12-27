@@ -92,7 +92,7 @@ func (l *Lanes) convLen(li int) int {
 // KeyRuns is the prompt's bidirectional runs the next calls of rows read,
 // windowed that a row reads inside its run only, and each position's own
 // window where the rows' windows overlap (nil for none), as a card is
-// handed them (nn.KeyRunDevice, nn.RowWindowDevice).
+// handed them (nn.LayerRunner.SetKeyRuns).
 func (l *Lanes) KeyRuns(runs []nn.KeyRun, windowed bool, wins []nn.KeyRun) {
 	l.runs, l.windowed, l.wins = runs, windowed, wins
 }
@@ -241,7 +241,7 @@ func (l *Lanes) SetTokens(toks []int32) {
 }
 
 // SetKeyRuns is the prompt's runs the next calls' rows read both ways in,
-// full or each a window its rows read inside only (nn.KeyRunDevice); it
+// full or each a window its rows read inside only; it
 // takes back any row windows.
 func (l *Lanes) SetKeyRuns(full, windowed []nn.KeyRun) {
 	l.runs, l.windowed, l.wins = full, false, nil
@@ -250,8 +250,7 @@ func (l *Lanes) SetKeyRuns(full, windowed []nn.KeyRun) {
 	}
 }
 
-// SetRowWindows is each row's own window for the next calls
-// (nn.RowWindowDevice).
+// SetRowWindows is each row's own window for the next calls.
 func (l *Lanes) SetRowWindows(wins []nn.KeyRun) {
 	l.wins = wins
 }
@@ -259,16 +258,13 @@ func (l *Lanes) SetRowWindows(wins []nn.KeyRun) {
 // CloseRun closes the fused pool region the last call left open.
 func (l *Lanes) CloseRun() { l.e.Unfuse() }
 
-// SetRequest is the request words the next calls' blocks read
-// (nn.RequestDevice).
+// SetRequest is the request words the next calls' blocks read.
 func (l *Lanes) SetRequest(req []uint32) { l.req = req }
 
-// SetLayerInputs is the per-layer inputs the next call's blocks read
-// (nn.LayerInputDevice).
+// SetLayerInputs is the per-layer inputs the next call's blocks read.
 func (l *Lanes) SetLayerInputs(in []float32) { l.side = in }
 
-// SetCut is the cut rows the next call's block cut in two reads
-// (nn.CutDevice).
+// SetCut is the cut rows the next call's block cut in two reads.
 func (l *Lanes) SetCut(cut []float32) { l.cut = cut }
 
 // Layers runs blocks [lo, hi) for the row at pos in x, its rotary tables cs,
@@ -357,7 +353,7 @@ func (l *Lanes) Declined() (int, nn.Decline) { return l.at, l.why }
 // RunErr is the last call's failure, nil where it ran or was declined.
 func (l *Lanes) RunErr() error { return l.err }
 
-// Err is why the last call declined (nn.ErrReporter): the block's decline,
+// Err is why the last call declined: the block's decline,
 // and the composer's first error where the block was not formed.
 func (l *Lanes) Err() string {
 	if l.why == nn.DeclineServes {
@@ -375,7 +371,7 @@ func (l *Lanes) Err() string {
 	return fmt.Sprintf("the composer does not serve block %d on the CPU: %s", l.at, l.why)
 }
 
-// ErrCause is a decline's cause (nn.CauseReporter): a call the lanes refuse
+// ErrCause is a decline's cause: a call the lanes refuse
 // is a decline, never a fault.
 func (l *Lanes) ErrCause() nn.FailCause { return nn.FailDecline }
 
@@ -429,15 +425,13 @@ func (s *SessionLanes) Layers(lo, hi, pos, n int, x []float32, cs nn.RopeTables,
 	return s.l.Layers(lo, hi, pos, n, x, cs, head)
 }
 
-// SetTokens is the tokens of the next call's rows (nn.TokenReader).
+// SetTokens is the tokens of the next call's rows.
 func (s *SessionLanes) SetTokens(toks []int32) { s.l.SetTokens(toks) }
 
-// SetLayerInputs is the per-layer inputs the next call's blocks read
-// (nn.LayerInputDevice).
+// SetLayerInputs is the per-layer inputs the next call's blocks read.
 func (s *SessionLanes) SetLayerInputs(in []float32) { s.l.SetLayerInputs(in) }
 
-// SetCut is the cut rows the next call's block cut in two reads
-// (nn.CutDevice).
+// SetCut is the cut rows the next call's block cut in two reads.
 func (s *SessionLanes) SetCut(cut []float32) { s.l.SetCut(cut) }
 
 // RunSplit is Lanes.RunSplit on the session's lanes.
@@ -445,8 +439,7 @@ func (s *SessionLanes) RunSplit(li, pos int, sum, row []float32, want, picks []u
 	return s.l.RunSplit(li, pos, sum, row, want, picks)
 }
 
-// SetRequest is the request words the next calls' blocks read
-// (nn.RequestDevice).
+// SetRequest is the request words the next calls' blocks read.
 func (s *SessionLanes) SetRequest(req []uint32) { s.l.SetRequest(req) }
 
 // ReadsTables says the blocks read the call's rotary tables.
@@ -455,10 +448,10 @@ func (s *SessionLanes) ReadsTables() bool { return true }
 // RunErr is the last call's failure.
 func (s *SessionLanes) RunErr() error { return s.l.RunErr() }
 
-// Err is why the last call declined (nn.ErrReporter).
+// Err is why the last call declined.
 func (s *SessionLanes) Err() string { return s.l.Err() }
 
-// ErrCause is a decline's cause (nn.CauseReporter).
+// ErrCause is a decline's cause.
 func (s *SessionLanes) ErrCause() nn.FailCause { return s.l.ErrCause() }
 
 // CloseRun closes the fused pool region the last call left open.
@@ -467,7 +460,7 @@ func (s *SessionLanes) CloseRun() { s.l.CloseRun() }
 // ownRun is rows [a, b) of a step across sessions, one session's.
 type ownRun struct{ a, b int }
 
-// LayersRows runs blocks [lo, hi) over the rows of x (nn.RowsDevice): row i
+// LayersRows runs blocks [lo, hi) over the rows of x: row i
 // at position pos[i] of the sequence its slot names (slot[i] / seqLen), its
 // rotary tables the i-th of each of cs's, each block faulted in first.
 func (l *Lanes) LayersRows(lo, hi int, pos, slot []int, seqLen int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
@@ -764,14 +757,14 @@ func (s *SessionLanes) SetPromptRows(slot, base int, bidir bool) {
 	s.l.SetPromptRows(slot, base, bidir)
 }
 
-// LayersRows runs blocks [lo, hi) over the session's rows (nn.RowsDevice).
+// LayersRows runs blocks [lo, hi) over the session's rows.
 func (s *SessionLanes) LayersRows(lo, hi int, pos, slot []int, seqLen int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
 	s.attach()
 	return s.l.LayersRows(lo, hi, pos, slot, seqLen, x, cs, head)
 }
 
-// LayersSessions runs blocks [lo, hi) over a step's rows across sessions
-// (nn.SessionStepper), row i's session sess[i] -- its calls on this device,
+// LayersSessions runs blocks [lo, hi) over a step's rows across sessions,
+// row i's session sess[i] -- its calls on this device,
 // a SessionLanes.
 func (s *SessionLanes) LayersSessions(lo, hi int, sess []nn.LayerRunner, pos []int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
 	l := s.l
@@ -795,34 +788,34 @@ func (s *SessionLanes) LayersSessions(lo, hi int, sess []nn.LayerRunner, pos []i
 	return ok
 }
 
-// SetKeyRuns hands the lanes the prompt's runs (nn.KeyRunDevice).
+// SetKeyRuns hands the lanes the prompt's runs.
 func (s *SessionLanes) SetKeyRuns(full, windowed []nn.KeyRun) {
 	s.l.SetKeyRuns(full, windowed)
 }
 
-// SetRowWindows hands the lanes each row's window (nn.RowWindowDevice).
+// SetRowWindows hands the lanes each row's window.
 func (s *SessionLanes) SetRowWindows(wins []nn.KeyRun) { s.l.SetRowWindows(wins) }
 
-// MigrateKV is the CPU's half of moving block li's history of pos positions
-// (nn.KVMigrator): the session's history takes k and v, or gives its rows
+// MigrateKV is the CPU's half of moving block li's history of pos positions:
+// the session's history takes k and v, or gives its rows
 // into them, through the device's conversions.
 func (s *SessionLanes) MigrateKV(li int, k, v []float32, pos int, toDevice bool) bool {
 	return s.MigrateKVRange(li, 0, pos, k, v, toDevice)
 }
 
-// MigrateKVRange is MigrateKV of positions [from, pos) (nn.KVRangeMigrator).
+// MigrateKVRange is MigrateKV of positions [from, pos).
 func (s *SessionLanes) MigrateKVRange(li, from, pos int, k, v []float32, toDevice bool) bool {
 	return s.of.History().MigrateKVRange(li, from, pos, k, v, toDevice, s.l.e.kvconv)
 }
 
 // MigrateHistory is the CPU's half of moving block li's history h past its
-// rows (nn.HistoryMigrator), through the device's conversions.
+// rows, through the device's conversions.
 func (s *SessionLanes) MigrateHistory(li, h int, e []float32, pos int, toDevice bool) bool {
 	return s.of.History().MigrateHistory(li, h, e, pos, toDevice, s.l.e.kvconv)
 }
 
-// MigrateRec is the CPU's half of moving block li's recurrent state
-// (nn.RecMigrator): out of the session's view into conv and state, or into
+// MigrateRec is the CPU's half of moving block li's recurrent state:
+// out of the session's view into conv and state, or into
 // it.
 func (s *SessionLanes) MigrateRec(li int, conv, state []float32, toDevice bool) bool {
 	v := s.of.History().View()

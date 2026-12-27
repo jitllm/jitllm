@@ -74,8 +74,8 @@ type BatcherStats struct {
 	// KVStored, KVFetched and KVEvicted are the KV pages the retired
 	// sessions stored, fetched and evicted (Session.KVPageStats).
 	KVStored, KVFetched, KVEvicted int64
-	// RoomToCPU is the steps whose device had no room for them
-	// (nn.RowsRoomer), so blocks moved to the CPU device before the step,
+	// RoomToCPU is the steps whose device had no room for them,
+	// so blocks moved to the CPU device before the step,
 	// over the instances the batcher has stepped.
 	RoomToCPU int
 }
@@ -321,10 +321,8 @@ func (b *Batcher) promptBudget(g *batchGroup) int {
 		width = nn.MaxDevicePrefillChunk
 		// A device whose budget held a narrower batched scratch refuses a
 		// wider step rather than splitting it: keep under what it holds.
-		if rw, ok := in.ld.(nn.RowsWidther); ok {
-			if w := rw.RowsWidth(width); w > 0 {
-				width = w
-			}
+		if w := in.ld.RowsWidth(width); w > 0 {
+			width = w
 		}
 	}
 	return max(width-g.decoding, 1)

@@ -5,7 +5,7 @@ import (
 	"github.com/jitllm/jitllm/nn"
 )
 
-// AccountOn is what the card named dev kept (nn.Ledger): its own counters,
+// AccountOn is what the card named dev kept: its own counters,
 // which every instance it serves writes.
 func (g *GPU) AccountOn(dev string) (nn.Account, bool) {
 	for _, d := range g.devs {
@@ -43,4 +43,4 @@ func (g *GPU) DigestsOn(dev string) (map[composer.Key]uint64, bool, error) {
 }
 
 // AccountOn is the device's (GPU.AccountOn).
-func (s *gpuSession) AccountOn(dev string) (nn.Account, bool) { return s.g.AccountOn(dev) }
+func (s *Session) AccountOn(dev string) (nn.Account, bool) { return s.g.AccountOn(dev) }

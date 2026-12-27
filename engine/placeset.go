@@ -6,7 +6,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/engine/device/gpu"
 )
 
 // PlaceBlocks is MoveBlocks from the CPU with the tier choosing the card:
@@ -138,10 +138,10 @@ func (s *Instance) placeOnto(lo, hi int, to string, ahead *PendingMove) ([]int, 
 	}
 	was := s.placeErr
 	s.offerOn, s.placeErr = to, nil
-	// The offers are one placement, ended as an attach's is (nn.Placer): the
+	// The offers are one placement, ended as an attach's is: the
 	// device forms what a prompt, a step of rows and a picture of each width
 	// read over the blocks it now holds, so no step after the move composes.
-	if pl, ok := s.ld.(nn.Placer); ok {
+	if pl, ok := s.ld.(*gpu.Session); ok {
 		pl.BeginPlacement()
 		s.offerRange(lo, hi)
 		pl.EndPlacement()
@@ -202,15 +202,15 @@ func (s *Instance) moveOffCards(lo, hi int, ahead *PendingMove) (mv BlockMove, e
 	// given back, and the next move to a card takes it there (headHome); one
 	// the caller named stays (MoveHead). Asked once fixKVGroups has brought
 	// every group home.
-	nd, named := s.ld.(nn.NamedDevice)
+	nd := s.ld
 	headWas, beside := "", false
-	if named && s.head != nil && !s.headNamed {
+	if nd != nil && s.head != nil && !s.headNamed {
 		var on bool
 		headWas, on = nd.HeadDeviceName()
 		beside = on && s.anyBlockOn(nd, headWas)
 	}
 	defer func() {
-		if s.head != nil && (!named || beside && !s.anyBlockOn(nd, headWas)) {
+		if s.head != nil && (nd == nil || beside && !s.anyBlockOn(nd, headWas)) {
 			s.releaseHead()
 			s.headHome, mv.Head = true, true
 		}

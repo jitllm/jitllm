@@ -509,10 +509,10 @@ func (s *Session) Close() {
 		s.on.forget(s)
 		s.on = nil
 	}
-	if d, ok := s.ld.(nn.Session); ok {
-		d.Detach()
+	if s.view != nil {
+		s.view.Detach()
 	}
-	s.ld, s.tier, s.held = nil, nil, nil
+	s.ld, s.view, s.tier, s.held = nil, nil, nil, nil
 	if s.kv != nil {
 		s.kv.giveBack()
 		s.kv = nil

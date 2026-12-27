@@ -9,14 +9,14 @@ import (
 	"github.com/jitllm/jitllm/nn"
 )
 
-// A non-causal call's rotary table on the card (nn.GridCellsDevice): the
+// A non-causal call's rotary table on the card: the
 // plan's grid table (graph.RopeTable over cells, LayerPlan.GridPlanes),
 // formed at the tower set's rows when its blocks are placed and run first in
 // the call's submission, writing cs as the caller's table would, from the
 // rows' cells and the grid's width the session hands it (SetGridCells).
 
 // SetGridCells records the cells and width of the session's non-causal calls
-// that follow, on every device (nn.GridCellsDevice).
+// that follow, on every device.
 func (g *GPU) SetGridCells(cells []uint32, width int) bool {
 	return g.setGridCells(0, cells, width)
 }
@@ -37,7 +37,7 @@ func (g *GPU) setGridCells(sid uint64, cells []uint32, width int) bool {
 }
 
 // SetGridCells forwards to the cards for this session.
-func (s *gpuSession) SetGridCells(cells []uint32, width int) bool {
+func (s *Session) SetGridCells(cells []uint32, width int) bool {
 	defer s.leave(s.step())
 	return s.g.setGridCells(s.sid, cells, width)
 }

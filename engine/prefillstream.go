@@ -56,7 +56,7 @@ const prefillStreamMargin = 1.05
 // measured and what it decided.
 type prefillStreamer struct {
 	s        *Instance
-	nd       nn.NamedDevice
+	nd       nn.LayerDevice
 	mode     PrefillStream
 	chunk    int   // the chunk about to run
 	streamed []int // the blocks moved onto the device for this prompt
@@ -86,8 +86,8 @@ func (s *Instance) newPrefillStreamer(chunks int, bidir bool) *prefillStreamer {
 	if n := s.devCount(); n == 0 || n == s.hi-s.lo {
 		return nil
 	}
-	nd, ok := s.ld.(nn.NamedDevice)
-	if !ok || mode == PrefillStreamAuto && chunks < 3 {
+	nd := s.ld
+	if nd == nil || mode == PrefillStreamAuto && chunks < 3 {
 		return nil
 	}
 	return &prefillStreamer{s: s, nd: nd, mode: mode, verbose: s.opt.prefillStreamDebug}

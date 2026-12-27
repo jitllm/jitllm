@@ -380,8 +380,8 @@ func WithSplitSelection(on bool) Option { return func(l *loadOpts) { l.opt.noSpl
 func WithMissedPicks(on bool) Option { return func(l *loadOpts) { l.opt.missedSplit = on } }
 
 // WithKVPrewarm sets whether an instance that places blocks on a device grows the
-// device's KV pools ahead, by one prompt chunk, into the room placement left
-// (nn.KVPrewarmer), so its first prompt does not grow them inside its own
+// device's KV pools ahead, by one prompt chunk, into the room placement left,
+// so its first prompt does not grow them inside its own
 // time. On by default; off is the A/B arm.
 func WithKVPrewarm(on bool) Option { return func(l *loadOpts) { l.opt.noKVPrewarm = !on } }
 

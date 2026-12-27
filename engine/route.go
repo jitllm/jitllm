@@ -4,72 +4,36 @@ import (
 	"fmt"
 
 	"github.com/jitllm/jitllm/engine/device/cpudev"
+	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/nn"
 )
 
-// route is a device the instance's blocks run on and the faces a call asks
-// of it, asserted once: an interface-to-interface assertion caches its answer
-// in a heap object at a random later call (setLD).
+// route is a device the instance's blocks run on: its runner, and the same
+// device as the CPU's lanes, a card or a card's session view where it is one.
 type route struct {
 	run nn.LayerRunner
 	// lanes is the CPU's route's runner, nil on a card's.
-	lanes   *cpudev.SessionLanes
-	inputs  nn.LayerInputDevice
-	toks    nn.TokenReader
-	errs    nn.ErrReporter
-	cause   nn.CauseReporter
-	rows    nn.RowsDevice
-	steps   nn.SessionStepper
-	keys    nn.KeyRunDevice
-	wins    nn.RowWindowDevice
-	resv    nn.RowsReserver
-	chunk   nn.RowChunker
-	kvmig   nn.KVMigrator
-	histmig nn.HistoryMigrator
-	recmig  nn.RecMigrator
-	// hcopy keeps the copies of histories read across the CPU and a card
-	// (histcross.go).
-	hcopy nn.HistoryCopier
-	// recrows zeroes a row's recurrent state where the device holds it.
-	recrows nn.RecRowsDevice
-	rew     nn.RecRewinder
-	rowk    nn.RecRowKeeper
-	req     nn.RequestDevice
-	cut     nn.CutDevice
-	form    nn.FormDevice
+	lanes *cpudev.SessionLanes
+	// card is the card's route's device, nil on the CPU's.
+	card nn.LayerDevice
+	// view is the card's session view, nil on the CPU's route and on a
+	// card that is no session view.
+	view *gpu.Session
 }
 
 func newRoute(d nn.LayerRunner) route {
 	r := route{run: d}
 	r.lanes, _ = d.(*cpudev.SessionLanes)
-	r.inputs, _ = d.(nn.LayerInputDevice)
-	r.toks, _ = d.(nn.TokenReader)
-	r.errs, _ = d.(nn.ErrReporter)
-	r.cause, _ = d.(nn.CauseReporter)
-	r.rows, _ = d.(nn.RowsDevice)
-	r.steps, _ = d.(nn.SessionStepper)
-	r.keys, _ = d.(nn.KeyRunDevice)
-	r.wins, _ = d.(nn.RowWindowDevice)
-	r.resv, _ = d.(nn.RowsReserver)
-	r.chunk, _ = d.(nn.RowChunker)
-	r.kvmig, _ = d.(nn.KVMigrator)
-	r.histmig, _ = d.(nn.HistoryMigrator)
-	r.hcopy, _ = d.(nn.HistoryCopier)
-	r.recmig, _ = d.(nn.RecMigrator)
-	r.recrows, _ = d.(nn.RecRowsDevice)
-	r.rew, _ = d.(nn.RecRewinder)
-	r.rowk, _ = d.(nn.RecRowKeeper)
-	r.req, _ = d.(nn.RequestDevice)
-	r.cut, _ = d.(nn.CutDevice)
-	r.form, _ = d.(nn.FormDevice)
+	r.card, _ = d.(nn.LayerDevice)
+	r.view, _ = d.(*gpu.Session)
 	return r
 }
 
 // setRequest hands the step's request words to every device the session's
-// blocks run on (nn.RequestDevice), nil for none.
+// blocks run on, nil for none.
 func (s *Session) setRequest(req []uint32) {
 	for i := range s.routes {
-		if r := s.routes[i].req; r != nil {
+		if r := s.routes[i].run; r != nil {
 			r.SetRequest(req)
 		}
 	}
@@ -93,6 +57,9 @@ func (s *Instance) bindLanes(sess *Session) {
 	}
 }
 
+// onView says r is the route of the card's session view.
+func (s *Instance) onView(r *route) bool { return r == &s.routes[routeView] && s.ld != nil }
+
 // routeAt is the route block li runs on.
 func (s *Instance) routeAt(li int) *route { return &s.routes[s.routeOf(li)] }
 
@@ -108,12 +75,12 @@ func (s *Instance) routeOf(li int) int { return int(s.slotAt(li)) }
 // tables; and closes the region another device holds open.
 func (s *Instance) openRun(r *route) error {
 	s.closeRuns(r)
-	if r.inputs != nil && s.c.SideWidth() != 0 {
-		r.inputs.SetLayerInputs(s.ple)
+	if r.run != nil && s.c.SideWidth() != 0 {
+		r.run.SetLayerInputs(s.ple)
 	}
-	if r.toks != nil {
+	if r.run != nil {
 		s.tok1[0] = s.tok
-		r.toks.SetTokens(s.tok1[:])
+		r.run.SetTokens(s.tok1[:])
 	}
 	if r.lanes != nil && r.lanes.ReadsTables() {
 		return s.oneTable()
@@ -139,12 +106,12 @@ func (s *Instance) runRefusal(r *route, li int) error {
 		}
 	}
 	why := ""
-	if r.errs != nil {
-		why = r.errs.Err()
+	if r.run != nil {
+		why = r.run.Err()
 	}
 	cause := nn.FailDecline
-	if r.cause != nil {
-		cause = r.cause.ErrCause()
+	if r.run != nil {
+		cause = r.run.ErrCause()
 	}
 	return s.refusalOf(li, why, cause)
 }
@@ -155,14 +122,14 @@ func (s *Instance) runRefusal(r *route, li int) error {
 func (s *Instance) openRows(r *route, seq, pos []int, tokens []int32) error {
 	s.closeRuns(r)
 	n := len(pos)
-	if r.inputs != nil && s.c.SideWidth() != 0 {
-		r.inputs.SetLayerInputs(s.bple[:n*s.c.SideWidth()])
+	if r.run != nil && s.c.SideWidth() != 0 {
+		r.run.SetLayerInputs(s.bple[:n*s.c.SideWidth()])
 	}
-	if r.toks != nil {
-		r.toks.SetTokens(rowsOf(tokens, 0, n))
+	if r.run != nil {
+		r.run.SetTokens(rowsOf(tokens, 0, n))
 	}
-	if r.keys != nil {
-		r.keys.SetKeyRuns(s.bidir, nil)
+	if r.run != nil {
+		r.run.SetKeyRuns(s.bidir, nil)
 	}
 	if r.lanes != nil && r.lanes.ReadsTables() {
 		return s.rowTables(seq, pos)
@@ -170,11 +137,11 @@ func (s *Instance) openRows(r *route, seq, pos []int, tokens []int32) error {
 	return nil
 }
 
-// rowsOn runs blocks [lo, hi) of a step's rows on route r (nn.RowsDevice),
+// rowsOn runs blocks [lo, hi) of a step's rows on route r,
 // row i at (pos[i], slot[i]); with head the device takes the projection too
 // and reads the first nlogit rows' logits into logits.
 func (s *Instance) rowsOn(r *route, lo, hi int, pos, slot []int, x []float32, cs nn.RopeTables, head bool, logits []float32, nlogit int) error {
-	if r.rows == nil {
+	if r.run == nil {
 		return errBatchDevice{}
 	}
 	var h *nn.Head
@@ -184,19 +151,19 @@ func (s *Instance) rowsOn(r *route, lo, hi int, pos, slot []int, x []float32, cs
 		h.RowLogits, h.Logits, h.LogitRows = true, logits, nlogit
 		defer func() { h.RowLogits, h.Logits, h.LogitRows = false, keep, 0 }()
 	}
-	if !r.rows.LayersRows(lo, hi, pos, slot, s.maxSeq, x, cs, h) {
+	if !r.run.LayersRows(lo, hi, pos, slot, s.maxSeq, x, cs, h) {
 		return s.rowsRefused(r, lo, hi, len(pos), "")
 	}
 	return nil
 }
 
 // sessionsOn is rowsOn for a step across sessions: every row through its
-// own session's view of route k's device (nn.SessionStepper), handed its
+// own session's view of route k's device, handed its
 // own instance's key runs first, so its history there is its own
 // session's.
 func (s *Instance) sessionsOn(k int, lo, hi int, pos []int, x []float32, cs nn.RopeTables, head bool, logits []float32, nlogit int) error {
 	r := &s.routes[k]
-	if r.steps == nil {
+	if r.run == nil {
 		return errBatchDevice{}
 	}
 	var h *nn.Head
@@ -212,7 +179,7 @@ func (s *Instance) sessionsOn(k int, lo, hi int, pos []int, x []float32, cs nn.R
 			return fmt.Errorf("model: row %d is of another model's session", a)
 		}
 		v := &o.routes[k]
-		if kr := v.keys; kr != nil && (a == 0 || s.rowOwn[a-1] != o) {
+		if kr := v.run; kr != nil && (a == 0 || s.rowOwn[a-1] != o) {
 			oi := s
 			if a < len(s.rowInst) && s.rowInst[a] != nil {
 				oi = s.rowInst[a]
@@ -222,7 +189,7 @@ func (s *Instance) sessionsOn(k int, lo, hi int, pos []int, x []float32, cs nn.R
 		views = append(views, v.run)
 	}
 	defer func() { s.stepSess = clearDevs(views) }()
-	if !r.steps.LayersSessions(lo, hi, views, pos, x, cs, h) {
+	if !r.run.LayersSessions(lo, hi, views, pos, x, cs, h) {
 		return s.rowsRefused(r, lo, hi, len(pos), " across sessions")
 	}
 	return nil
@@ -237,8 +204,8 @@ func (s *Instance) rowsRefused(r *route, lo, hi, n int, across string) error {
 		}
 	}
 	why := "no reason given"
-	if r.errs != nil && r.errs.Err() != "" {
-		why = r.errs.Err()
+	if r.run != nil && r.run.Err() != "" {
+		why = r.run.Err()
 	}
 	return fmt.Errorf("model: the device refused blocks [%d,%d) for %d rows%s: %s", lo, hi, n, across, why)
 }
@@ -249,11 +216,11 @@ func (s *Instance) rowsRefused(r *route, lo, hi, n int, across string) error {
 // its host rows, grown to the chunk's size first.
 func (s *Instance) openPrompt(r *route, slot, base, p0, n, chunkRows int, bidir bool) error {
 	s.closeRuns(r)
-	if r.inputs != nil && s.c.SideWidth() != 0 {
-		r.inputs.SetLayerInputs(s.bple[:n*s.c.SideWidth()])
+	if r.run != nil && s.c.SideWidth() != 0 {
+		r.run.SetLayerInputs(s.bple[:n*s.c.SideWidth()])
 	}
-	if r.toks != nil {
-		r.toks.SetTokens(s.chunkTok[:n])
+	if r.run != nil {
+		r.run.SetTokens(s.chunkTok[:n])
 	}
 	if r.lanes != nil {
 		r.lanes.SetPromptRows(slot, base, bidir)
@@ -279,15 +246,15 @@ func (s *Instance) callTellOn(r *route, li, p0, n int) bool {
 // bidirTellOn is bidirTell for route r's device.
 func (s *Instance) bidirTellOn(r *route, p0, n int) bool {
 	if !s.bidirIn(p0, n) {
-		if r.keys != nil {
-			r.keys.SetKeyRuns(nil, nil)
+		if r.run != nil {
+			r.run.SetKeyRuns(nil, nil)
 		}
 		return true
 	}
-	if r.keys == nil {
+	if r.run == nil {
 		return false
 	}
-	r.keys.SetKeyRuns(s.bidir, nil)
+	r.run.SetKeyRuns(s.bidir, nil)
 	return true
 }
 
@@ -299,32 +266,32 @@ func (s *Instance) bidirTellOn(r *route, p0, n int) bool {
 // states no windows reads as the CPU device's does.
 func (s *Instance) embedTellOn(r *route, li, p0, n int) bool {
 	if r.lanes == nil {
-		if r.resv != nil && !s.emb.reserved && !r.resv.ReserveRows(li, n) {
+		if r.card != nil && !s.emb.reserved && !r.card.ReserveRows(li, n) {
 			return false
 		}
 		if !s.runsWhole(li) {
-			if r.keys == nil {
+			if r.run == nil {
 				return false
 			}
 			s.embRun[0] = nn.KeyRun{Lo: p0, Hi: p0 + n}
-			r.keys.SetKeyRuns(s.embRun[:], nil)
+			r.run.SetKeyRuns(s.embRun[:], nil)
 		}
 	}
-	if r.wins == nil {
+	if r.run == nil {
 		return r.lanes != nil
 	}
-	r.wins.SetRowWindows(s.emb.rowWins)
+	r.run.SetRowWindows(s.emb.rowWins)
 	return true
 }
 
 // rowChunk is the rows a call of a non-causal run of n rows takes on route
-// r's device where its set took the run in row chunks (nn.RowChunker), 0
+// r's device where its set took the run in row chunks, 0
 // where the run goes whole.
 func (s *Instance) rowChunk(r *route, n int) int {
-	if s.emb == nil || !s.emb.bidir || r.chunk == nil {
+	if s.emb == nil || !s.emb.bidir || r.card == nil {
 		return 0
 	}
-	if k := r.chunk.RowsChunk(); k > 0 && k < n {
+	if k := r.card.RowsChunk(); k > 0 && k < n {
 		return k
 	}
 	return 0
@@ -347,7 +314,7 @@ func (s *Instance) layersPhased(r *route, li, hi, n, k int) bool {
 					s.phaseX = append(s.phaseX[:0], xs...)
 					xs = s.phaseX
 				}
-				if !r.chunk.LayersPhase(b, b+1, at, m, n, phase, xs, cs.Rows(at, at+m, n)) {
+				if !r.card.LayersPhase(b, b+1, at, m, n, phase, xs, cs.Rows(at, at+m, n)) {
 					return false
 				}
 			}
@@ -382,5 +349,5 @@ func (s *Instance) moveRoutes(toDevice bool) (from, to *route) {
 // moveKV moves block li's history of pos positions: the source device gives
 // it as floats into k and v, the destination takes them.
 func (s *Instance) moveKV(li, pos int, k, v []float32, from, to *route) bool {
-	return from.kvmig != nil && to.kvmig != nil && from.kvmig.MigrateKV(li, k, v, pos, false) && to.kvmig.MigrateKV(li, k, v, pos, true)
+	return from.run != nil && to.run != nil && from.run.MigrateKV(li, k, v, pos, false) && to.run.MigrateKV(li, k, v, pos, true)
 }

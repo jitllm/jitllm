@@ -23,8 +23,8 @@ import (
 // whose every block and head are on the host, does not take the gates for
 // itself. It becomes a ROW of the model's step loop: one goroutine that owns
 // every live row's engine.Instance, and each step gathers each row's next token
-// and runs them through engine.StepRuns -- one device step for all of them
-// (nn.SessionStepper), or one host pass over the weights (Instance.RoutedSteppable),
+// and runs them through engine.StepRuns -- one device step for all of them,
+// or one host pass over the weights (Instance.RoutedSteppable),
 // every block's weights read once, each row's history its own session's. Each
 // row then
 // samples its own logits with its own sampler, exactly as the one-at-a-time

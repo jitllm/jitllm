@@ -221,7 +221,7 @@ func schedulerOnSplit(t *testing.T, p string) {
 				t.Fatalf("placed %v (head on device %d): %d devices hold blocks, want %d (%q)",
 					placed, g.HeadDevice(), n, arm.devs, g.Err())
 			}
-			dev, _ := sc.in.ld.(nn.NamedDevice)
+			dev := sc.in.ld
 			for li, pl := range arm.place {
 				got := nn.CPU
 				if n, ok := dev.DeviceOf(li); ok {

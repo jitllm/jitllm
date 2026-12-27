@@ -16,7 +16,7 @@ import (
 // may run on the other side of the seam from that block: the side it runs on
 // holds a copy of the history, written from the side that writes it before
 // each run of a reader, from the first position the copy lacks to the run's
-// end. On a card the copy is the tier's (nn.HistoryCopier); on the CPU
+// end. On a card the copy is the tier's; on the CPU
 // device it is the session's own pages of the block (kvPages), which a block
 // on a card otherwise leaves empty. Each side pages its copy as it pages any
 // history -- at its own page size, so the two page apart -- and the rows
@@ -27,7 +27,7 @@ import (
 //
 // Every history a block reads of another's is copied so, the ones it binds
 // in place of its own and the ones it reads past them (crossReadsOf), and
-// any group parts where the device copies (nn.HistoryCopier); without one a
+// any group parts where the device copies; without one a
 // group comes home whole (fixKVGroups).
 
 // crossReadsOf is, per block below hi, every history of another block its
@@ -57,7 +57,7 @@ func crossReadsOf(m *model.Model, hi int) [][]graph.HistoryRead {
 // crossable reports that block li's history group may part across the CPU
 // and a card on the device the instance runs on.
 func (s *Instance) crossable(li int) bool {
-	return li >= 0 && li < len(s.crossReads) && s.routes[routeView].hcopy != nil
+	return li >= 0 && li < len(s.crossReads) && s.routes[routeView].card != nil
 }
 
 // readsHist reports that block b reads block src's history h.
@@ -147,9 +147,9 @@ func (s *Instance) crossCopy(sess *Session, src, h int, toCard bool, base, start
 	if pg.p == 0 {
 		return nil
 	}
-	hc := sess.routes[routeView].hcopy
+	hc := sess.routes[routeView].card
 	if hc == nil {
-		return fmt.Errorf("model: block %d's history is read across the CPU and a card, and the device keeps no copy of a history", src)
+		return fmt.Errorf("model: block %d's history is read across the CPU and a card, and no card is attached", src)
 	}
 	l := kv.kvl.atLayer(s.c, src)
 	conv := s.kvConvs[l.fmt]
@@ -227,9 +227,9 @@ func (s *Instance) crossEntries(sess *Session, src, h int, toCard bool, base, st
 		return fmt.Errorf("model: block %d's history %d is read across the CPU and a card, and the CPU device keeps no pages of it", src, h)
 	}
 	pg := &kv.layers[sl]
-	hc := sess.routes[routeView].hcopy
+	hc := sess.routes[routeView].card
 	if hc == nil {
-		return fmt.Errorf("model: block %d's history %d is read across the CPU and a card, and the device keeps no copy of a history", src, h)
+		return fmt.Errorf("model: block %d's history %d is read across the CPU and a card, and no card is attached", src, h)
 	}
 	conv := s.kvConvs[pg.efmt]
 	if toCard {
@@ -398,7 +398,7 @@ func (s *Instance) crossMap(sess *Session, src, from, end int) int {
 // positions apart from the CPU device's (nameCopyApart): from the card's
 // page from falls in, each page whose last position the prefix cache
 // shares, mapped by the key of the positions up to its end.
-func crossMapApart(kv *kvCache, dev nn.KVShareDevice, src, pc, from, end int) int {
+func crossMapApart(kv *kvCache, dev nn.LayerDevice, src, pc, from, end int) int {
 	pg := &kv.layers[src]
 	for j := from / pc; (j+1)*pc <= end && pg.isShared(((j+1)*pc-1)/pg.p); j++ {
 		key := kv.pageKeyP(pc, j)
@@ -497,14 +497,14 @@ func (s *kvPages) crossForget(at int) {
 }
 
 // entryFloats is the floats the entries of positions [from, to) of a
-// history past a block's rows cross as (nn.HistoryCopier).
+// history past a block's rows cross as.
 func (s *kvPages) entryFloats(from, to int) int {
 	per := max(s.period, 1)
 	return max(to/per-from/per, 0) * s.entryWidth()
 }
 
 // entriesOut gives the entries of positions [from, to) of a history past a
-// block's rows into e, as nn.HistoryCopier lays them out, the entry at or
+// block's rows into e, as nn.LayerDevice.CopyRows lays them out, the entry at or
 // past from first: widened through conv from the halves they are held as,
 // w their words; false where a page is not resident.
 func (s *kvPages) entriesOut(from, to int, e, w []float32, conv *cpudev.KVConv) bool {

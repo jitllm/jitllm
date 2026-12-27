@@ -4,7 +4,7 @@ import (
 	"github.com/jitllm/jitllm/nn"
 )
 
-// Key runs (nn.KeyRunDevice): every mask a block runs is, per row, an
+// Key runs: every mask a block runs is, per row, an
 // interval of keys, handed over once for the calls that follow and kept with
 // the session.
 //
@@ -40,7 +40,7 @@ func (g *GPU) setKeyRuns(sid uint64, full, windowed []nn.KeyRun) {
 }
 
 // SetRowWindows records one window a row for the calls that follow on every
-// device (nn.RowWindowDevice): row r of a call attends inside wins[r] on the
+// device: row r of a call attends inside wins[r] on the
 // blocks whose graph reads the windows, and inside its full run (SetKeyRuns)
 // on every other; the rows' windows may overlap, which SetKeyRuns' partition
 // cannot say.

@@ -908,7 +908,7 @@ type Model struct {
 }
 
 // Close closes the container. It reaches no device: what a device keeps of
-// the model went with the last instance holding it (nn.ModelOwner), and
+// the model went with the last instance holding it, and
 // every instance of the model has closed first.
 func (m *Model) Close() error {
 	if m.Container == nil {

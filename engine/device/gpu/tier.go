@@ -985,7 +985,7 @@ type Stats struct {
 	// another, and waited for one (takeLane).
 	LanesWaited int
 	// SessionRows counts rows this device ran in steps across sessions
-	// (gpuSession.LayersSessions).
+	// (Session.LayersSessions).
 	SessionRows int
 	// SessionLinear counts linear blocks those steps ran, every row's
 	// recurrent state in one launch: the selection check that a hybrid's step
@@ -1991,7 +1991,7 @@ type devShared struct {
 	homed     []homedPage
 	homedRecs []homedRec
 	// exclSess is the session whose call holds the device exclusively
-	// (gpuSession.enter), nil between such calls: the session a reason the
+	// (Session.enter), nil between such calls: the session a reason the
 	// device's own view records is that call's (devTier.fail).
 	exclSess atomic.Pointer[devSess]
 	// histCopies is, per block, the sessions whose history of it this device
@@ -2207,7 +2207,7 @@ type devShared struct {
 	// busy is the device's call lock: a session's step takes it shared, so
 	// steps of several sessions run at once, and a call that changes what
 	// every step reads (placement, a release, a migration) takes it
-	// exclusively (gpuSession.enter). See .notes/design/device-sessions.md.
+	// exclusively (Session.enter). See .notes/design/device-sessions.md.
 	busy sync.RWMutex
 	// roomGen moves every time this device may have gained room: a refund, or
 	// a budget raised. A caller that gave blocks up reads it to know when
@@ -2503,11 +2503,11 @@ type GPU struct {
 	// calling into a device, so a Prewarm is not queued behind an upload.
 	mu sync.Mutex
 	// place serialises a whole offer sequence, which mu (taken per PrepLayer)
-	// cannot. See gpuSession.BeginPlacement.
+	// cannot. See Session.BeginPlacement.
 	place sync.Mutex
 	// calls is the tier's call lock: a step takes it shared and the devices
-	// it reaches (gpuSession.step), a call changing the routes exclusively
-	// with every device (gpuSession.enter), so the devices a step picked stay
+	// it reaches (Session.step), a call changing the routes exclusively
+	// with every device (Session.enter), so the devices a step picked stay
 	// the ones it runs on.
 	calls sync.RWMutex
 	// keep is the watch over the devices' free memory (watchFloors), nil
@@ -2518,7 +2518,7 @@ type GPU struct {
 	keepEvery time.Duration
 	keepTicks <-chan time.Time
 	keepOff   bool
-	// model is the model whose blocks this tier holds (nn.ModelOwner), and
+	// model is the model whose blocks this tier holds, and
 	// held says the tier has taken one at all. ownMu is held across a whole
 	// offer, so two models cannot both find the tier free. See owner.go.
 	ownMu sync.Mutex
@@ -3150,7 +3150,7 @@ func (g *devTier) setRecSteps(sid uint64, n int) {
 }
 
 // setInputs hands session sid's per-layer inputs to this device for its
-// next call (gpuSession.inputsTo).
+// next call (Session.inputsTo).
 func (g *devTier) setInputs(sid uint64, ple []float32, prompt bool, toks []int32, req []uint32, cut []float32, split *nn.SplitOut, form int) {
 	g.mu.Lock()
 	ds := g.sessOf(sid)

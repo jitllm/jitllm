@@ -32,7 +32,7 @@ func (c *CPU) Execs(float, split bool) *Execs {
 // CPU is the device x composes for.
 func (x *Execs) CPU() *CPU { return x.c }
 
-// HoldModel and ReleaseModel are the CPU's (nn.ModelOwner).
+// HoldModel and ReleaseModel are the CPU's.
 func (x *Execs) HoldModel(model uint64)    { x.c.HoldModel(model) }
 func (x *Execs) ReleaseModel(model uint64) { x.c.ReleaseModel(model) }
 

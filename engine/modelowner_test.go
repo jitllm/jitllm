@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/nn"
 )
 
 // ownerFake is a device that counts the instances holding a model on it and
@@ -12,6 +13,8 @@ type ownerFake struct {
 	unifiedFake
 	holds, gave int
 }
+
+func (d *ownerFake) Attach() nn.LayerDevice { return d }
 
 func (d *ownerFake) HoldModel(uint64) { d.holds++ }
 

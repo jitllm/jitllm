@@ -260,7 +260,7 @@ func historyCopyRepages(t *testing.T, m *model.Model, io []Option, a, b string) 
 	if err := st.SetDevice(g); err != nil {
 		t.Fatalf("blocks [0,%d) on %s and [%d,%d) on %s: %v (%s)", cut, a, cut, nl, b, err, g.Err())
 	}
-	pa, pb := st.ld.(nn.KVShareDevice).SharePage(src), long.ld.(nn.KVShareDevice).SharePage(src)
+	pa, pb := st.ld.SharePage(src), long.ld.SharePage(src)
 	if pa == pb || pa == 0 || pb == 0 {
 		t.Fatalf("block %d's history pages %d positions on %s and %d on %s: the gate selected no pools paging apart", src, pa, a, pb, b)
 	}
@@ -568,7 +568,7 @@ func formedAtPlacement(t *testing.T, g *gpu.GPU) {
 // headOn fails t unless st's projection runs on card on.
 func headOn(t *testing.T, st *Instance, on string) {
 	t.Helper()
-	n, ok := st.ld.(nn.NamedDevice).HeadDeviceName()
+	n, ok := st.ld.HeadDeviceName()
 	if !st.HeadOnDevice() || !ok || n != on {
 		t.Fatalf("the projection is on %q (on a card: %v), named on %s", n, st.HeadOnDevice(), on)
 	}

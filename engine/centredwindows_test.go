@@ -26,11 +26,11 @@ func segmentWindows(n, span int) []nn.KeyRun {
 }
 
 // windowedRows is every row's residual after the blocks, layers of them on g
-// where g is not nil, of a run over spans whose rows read wins
-// (nn.RowWindowDevice), as a marker readout's run hands them
+// where g is not nil, of a run over spans whose rows read wins,
+// as a marker readout's run hands them
 // (Instance.MarkScoresAfter): one bidirectional run, handed its rows'
 // windows, every row kept. With no windows it is the prompt's prefill, its
-// run handed as a key run (nn.KeyRunDevice).
+// run handed as a key run.
 func windowedRows(t *testing.T, m *model.Model, g *gpu.GPU, layers int, spans []model.Span, wins []nn.KeyRun) []float32 {
 	t.Helper()
 	return runRows(t, m, g, layers, spans, wins, wins != nil)

@@ -12,7 +12,7 @@ const noSysSeen = ^uint64(0)
 // watchSystem makes d the device this instance counts against the system memory's budgets,
 // letting the one it had go, and re-divides the page budget for the change.
 func (s *Instance) watchSystem(d nn.LayerDevice) {
-	hr, _ := d.(nn.HostReserver)
+	hr := d
 	if s.pc != nil {
 		s.pc.setReserver(s, hr)
 	} else {
@@ -47,7 +47,7 @@ func (s *Instance) SetPageBudget(bytes uint64) int {
 		k.asked.Store(bytes)
 	}
 	s.pageQuota.Store(bytes)
-	if fb, ok := s.ld.(nn.FrameBudgeter); ok && s.m.Container != nil {
+	if fb := s.ld; fb != nil && s.m.Container != nil {
 		fb.SetFrameBudget(s.m.Container, bytes)
 	}
 	s.applyQuota()
@@ -57,36 +57,31 @@ func (s *Instance) SetPageBudget(bytes uint64) int {
 // PageBudget is this instance's page quota (SetPageBudget).
 func (s *Instance) PageBudget() uint64 { return s.pageQuota.Load() }
 
-// holdOn makes o the device route r holds the model on (nn.ModelOwner),
-// letting the one it held go: a device keeps what the model placed until the
-// last instance holding it lets it go, and what the pages the prefix cache
-// names there keep until each instance that let it go forgets it
-// (forgetLeft).
-func (s *Instance) holdOn(r int, o nn.ModelOwner) {
-	if o == s.owners[r] {
+// holdOn makes o the card the instance holds the model on, letting the one
+// it held go: a device keeps what the model placed until the last instance
+// holding it lets it go, and what the pages the prefix cache names there keep
+// until each instance that let it go forgets it (forgetLeft).
+func (s *Instance) holdOn(o nn.LayerDevice) {
+	if o == s.cardOwner {
 		return
 	}
-	if s.owners[r] != nil {
-		s.owners[r].ReleaseModel(s.m.Id)
-		if c, ok := s.owners[r].(nn.ModelCloser); ok {
-			s.released = append(s.released, c)
-		}
+	if s.cardOwner != nil {
+		s.cardOwner.ReleaseModel(s.m.Id)
+		s.released = append(s.released, s.cardOwner)
 	}
-	s.owners[r] = o
+	s.cardOwner = o
 	if o == nil {
 		return
 	}
 	o.HoldModel(s.m.Id)
-	if c, ok := o.(nn.ModelCloser); ok {
-		if i := slices.Index(s.released, c); i >= 0 {
-			s.released = slices.Delete(s.released, i, i+1)
-			c.ForgetModel(s.m.Id, nil)
-		}
+	if i := slices.Index(s.released, o); i >= 0 {
+		s.released = slices.Delete(s.released, i, i+1)
+		o.ForgetModel(s.m.Id, nil)
 	}
 }
 
 // forgetLeft tells every device the instance let go while it lived that it is
-// closing (nn.ModelCloser.ForgetModel): what the pages the prefix cache
+// closing (ForgetModel): what the pages the prefix cache
 // names kept there goes once no instance holds the model and none that let
 // it go lives, the pages handed to the store its sessions share first
 // (kvHome).
@@ -101,19 +96,17 @@ func (s *Instance) forgetLeft() {
 	s.released = nil
 }
 
-// letGo is a closing instance's release of route r's device (nn.ModelCloser):
-// the last gives the card back whole, the pages the prefix cache names there
-// handed to the store its sessions share (kvHome) before they are freed.
-func (s *Instance) letGo(r int) {
-	o := s.owners[r]
-	s.owners[r] = nil
-	switch c, ok := o.(nn.ModelCloser); {
-	case ok && s.homeStore != nil:
+// letGoCard is a closing instance's release of its card: the last gives the
+// card back whole, the pages the prefix cache names there handed to the
+// store its sessions share (kvHome) before they are freed.
+func (s *Instance) letGoCard() {
+	c := s.cardOwner
+	s.cardOwner = nil
+	switch {
+	case c != nil && s.homeStore != nil:
 		c.CloseModel(s.m.Id, instHome{s})
-	case ok:
+	case c != nil:
 		c.CloseModel(s.m.Id, nil)
-	case o != nil:
-		o.ReleaseModel(s.m.Id)
 	}
 }
 

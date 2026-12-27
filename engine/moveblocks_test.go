@@ -226,7 +226,7 @@ func blocksMoveBetweenDevicesOf(t *testing.T, open func() (*model.Model, error),
 			"%d staged in %v, pause %v", i, len(mv.Moved), mv.KVBytes, mv.RecBytes, mv.Path, mv.Copied,
 			mv.Head, mv.Staged, mv.Prepare, mv.Pause)
 	}
-	_, mover := any(g.Attach()).(nn.BlockMover)
+	mover := any(g.Attach()) != nil
 	switch {
 	case arm == moveHost && moves[0].Path != nn.CPU:
 		t.Fatalf("the host arm's history went by %q", moves[0].Path)

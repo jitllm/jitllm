@@ -22,6 +22,8 @@ type unifiedFake struct {
 	held     map[int]bool
 }
 
+func (d *unifiedFake) Attach() nn.LayerDevice { return d }
+
 func (d *unifiedFake) HostReserved() uint64 { return uint64(len(d.held)) * d.perBlock }
 
 func (d *unifiedFake) PrepLayer(li int, _ *nn.LayerPlan, _ *nn.LayerWeights) bool {

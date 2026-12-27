@@ -1,11 +1,9 @@
 package engine
 
-import "github.com/jitllm/jitllm/nn"
-
 // A recurrent block's state is its device's: the CPU device keeps a
 // session's in the session's view (history.View) as a card keeps it on the
 // card, and the instance reads or writes it only through the device the
-// block runs on (nn.RecMigrator), into a buffer of its own (recStaged).
+// block runs on, into a buffer of its own (recStaged).
 
 // recurrent reports that this session carries a linear block's running state,
 // which is what makes re-running a block from the embeddings unsound.
@@ -40,7 +38,7 @@ func (s *Instance) recStaged(li int) (conv, state []float32) {
 // state: in writes it there.
 func (s *Instance) recIO(li int, conv, state []float32, in bool) bool {
 	r := s.routeAt(li)
-	return r.recmig != nil && r.recmig.MigrateRec(li, conv, state, in)
+	return r.run != nil && r.run.MigrateRec(li, conv, state, in)
 }
 
 // recRoutes is ok over the session's routes that run a block keeping a
@@ -63,33 +61,33 @@ func (s *Instance) recRoutes(ok func(r *route) bool) bool {
 	return true
 }
 
-// recMarkAll records where every device's recurrent state is (nn.RecRewinder),
+// recMarkAll records where every device's recurrent state is,
 // and recRewindAll returns each there.
 func (s *Instance) recMarkAll() {
 	s.recRoutes(func(r *route) bool {
-		if r.rew != nil {
-			r.rew.RecMark()
+		if r.run != nil {
+			r.run.RecMark()
 		}
 		return true
 	})
 }
 
 func (s *Instance) recRewindAll() bool {
-	return s.recRoutes(func(r *route) bool { return r.rew != nil && r.rew.RecRewind() })
+	return s.recRoutes(func(r *route) bool { return r.run != nil && r.run.RecRewind() })
 }
 
 // recRowsKept says every device running a linear block keeps a call's rows'
-// states (nn.RecRowKeeper).
+// states.
 func (s *Instance) recRowsKept() bool {
-	return s.recRoutes(func(r *route) bool { return r.rowk != nil })
+	return s.recRoutes(func(r *route) bool { return r.run != nil })
 }
 
 // recKeepRows has every such device keep the next calls' first rows rows,
 // and recRestoreRow return each to its state after row.
 func (s *Instance) recKeepRows(rows int) {
 	s.recRoutes(func(r *route) bool {
-		if r.rowk != nil {
-			r.rowk.RecKeepRows(rows)
+		if r.run != nil {
+			r.run.RecKeepRows(rows)
 		}
 		return true
 	})
@@ -99,7 +97,7 @@ func (s *Instance) recKeepRows(rows int) {
 func (s *Instance) recKeepPrep(rows int) error {
 	var err error
 	s.recRoutes(func(r *route) bool {
-		if p, ok := r.rowk.(nn.RecKeepPreparer); ok && err == nil {
+		if p := r.card; p != nil && err == nil {
 			err = p.RecKeepPrep(rows)
 		}
 		return true
@@ -108,5 +106,5 @@ func (s *Instance) recKeepPrep(rows int) error {
 }
 
 func (s *Instance) recRestoreRow(row int) bool {
-	return s.recRoutes(func(r *route) bool { return r.rowk != nil && r.rowk.RecRestoreRow(row) })
+	return s.recRoutes(func(r *route) bool { return r.run != nil && r.run.RecRestoreRow(row) })
 }

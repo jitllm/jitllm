@@ -3,6 +3,7 @@ package engine
 import (
 	"testing"
 
+	"github.com/jitllm/jitllm/internal/fakecard"
 	"github.com/jitllm/jitllm/model"
 
 	"github.com/jitllm/jitllm/format/quant"
@@ -13,7 +14,12 @@ import (
 // hostHungryDevice is a device whose memory is the host's, as an integrated GPU
 // or Apple Silicon has. It takes no blocks: the point is the budget, which a
 // device that declines every block still holds.
-type hostHungryDevice struct{ reserved uint64 }
+type hostHungryDevice struct {
+	fakecard.Card
+	reserved uint64
+}
+
+func (d *hostHungryDevice) Attach() nn.LayerDevice { return d }
 
 func (d *hostHungryDevice) HostReserved() uint64 { return d.reserved }
 

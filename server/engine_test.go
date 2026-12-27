@@ -14,6 +14,7 @@ import (
 	"connectrpc.com/connect"
 
 	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/internal/fakecard"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/internal/testmodels/fresh"
 	"github.com/jitllm/jitllm/nn"
@@ -1035,7 +1036,9 @@ func TestPlacementRefusesWhatAHostOnlySessionCannotDo(t *testing.T) {
 
 // refusingDevice is a device that takes nothing. It stands in for a tier so
 // SetPlacement reaches Instance.SetDeviceLayers on a model loaded CPU-only.
-type refusingDevice struct{}
+type refusingDevice struct{ fakecard.Card }
+
+func (d refusingDevice) Attach() nn.LayerDevice { return d }
 
 func (refusingDevice) PrepLayer(int, *nn.LayerPlan, *nn.LayerWeights) bool { return false }
 func (refusingDevice) Layers(int, int, int, int, []float32, nn.RopeTables, *nn.Head) bool {

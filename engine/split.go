@@ -5,6 +5,7 @@ import (
 	"math"
 
 	"github.com/jitllm/jitllm/engine/device/cpudev"
+	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/nn"
@@ -82,7 +83,7 @@ func (s *Instance) splitGraph(li int) *graph.Graph {
 // pages (splitRest.SplitRest), their output taken on the card. A block
 // already composed so keeps its form; a move composes nothing.
 func (s *Instance) composeSplits(lo, hi int) {
-	sd, card := s.ld.(nn.SplitDevice)
+	sd, card := s.ld.(*gpu.Session)
 	if !card || s.opt.noSplit || !s.listed(routeLanes) || !s.c.MoE() {
 		return
 	}

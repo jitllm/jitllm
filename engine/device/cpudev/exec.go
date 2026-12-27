@@ -510,8 +510,8 @@ func (e *Exec) dropQuota() {
 	}
 }
 
-// ChunkRows is how many prompt rows the CPU takes in one chunk
-// (nn.ChunkLimiter): the pinned width, else BlockRows. A pin is the
+// ChunkRows is how many prompt rows the CPU takes in one chunk:
+// the pinned width, else BlockRows. A pin is the
 // caller's and is not held to the default (RULE 11e): the forms are
 // composed for the width it names.
 func (e *Exec) ChunkRows() int { return cmp.Or(e.chunk, BlockRows) }
@@ -553,7 +553,7 @@ func (e *Exec) Device() *Device { return e.dev }
 func (e *Exec) Composer() *Composer { return e.comp }
 
 // AccountOn is what the device served the instance and formed for it, by
-// its name (nn.Ledger).
+// its name.
 func (e *Exec) AccountOn(dev string) (nn.Account, bool) {
 	if dev != nn.CPU {
 		return nn.Account{}, false
@@ -637,12 +637,8 @@ func (e *Exec) Close() {
 	}
 }
 
-// Detach lets the instance's execution go (nn.Session): its close.
+// Detach lets the instance's execution go: its close.
 func (e *Exec) Detach() { e.Close() }
-
-// HeldBytes is what the execution holds of a session's history
-// (nn.Session): none, the history being the session's own.
-func (e *Exec) HeldBytes() uint64 { return 0 }
 
 // FormGraph composes p's graph through the model's keyed cache, its inputs
 // and outputs buffers of their own.

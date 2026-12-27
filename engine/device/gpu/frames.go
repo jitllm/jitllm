@@ -109,7 +109,7 @@ func (g *devTier) offerFrames(li int, p *nn.LayerPlan, w *nn.LayerWeights) (*jlm
 	return fr, l, err
 }
 
-// SetFrameBudget is nn.FrameBudgeter: every card's frames over f capped at
+// SetFrameBudget is nn.LayerDevice's: every card's frames over f capped at
 // bytes from here, and re-sized to it.
 func (g *GPU) SetFrameBudget(f *jlm.File, bytes uint64) {
 	for _, d := range g.devs {
@@ -152,7 +152,7 @@ func (g *devTier) ownWeight(f *jlm.File, w nn.Weight) (nn.Weight, func(), error)
 	return w, func() { fr.DropDense(e) }, nil
 }
 
-// FramesOf is nn.FramesHolder: the named card's frames over f, nil for a
+// FramesOf is nn.LayerDevice's: the named card's frames over f, nil for a
 // card it does not have or that has paged nothing of f.
 func (g *GPU) FramesOf(dev string, f *jlm.File) *jlm.Frames {
 	d, err := g.device(dev)

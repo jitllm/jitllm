@@ -215,7 +215,7 @@ func TestTwoInstancesShareACappedFirstDevice(t *testing.T) {
 	// block where it is.
 	on0 := insts[0].placedOn(devs[0])
 	edge := on0[len(on0)-1]
-	if insts[1].ldSpill == nil || !insts[1].ldSpill.SpillAfter(edge) {
+	if insts[1].ld == nil || !insts[1].ld.SpillAfter(edge) {
 		t.Fatalf("block %d is on the first device and the second instance's spill of it was refused", edge)
 	}
 	insts[0].unmarkOnDev(edge)

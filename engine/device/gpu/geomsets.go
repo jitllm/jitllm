@@ -240,7 +240,7 @@ func (g *devTier) dropOtherGeom() {
 }
 
 // SetLayerInputs takes the rows' per-layer embedding inputs for the next
-// call (nn.LayerInputDevice).
+// call.
 func (g *devTier) SetLayerInputs(in []float32) {
 	g.mu.Lock()
 	g.pleHost = in
@@ -250,23 +250,23 @@ func (g *devTier) SetLayerInputs(in []float32) {
 // SetLayerInputs keeps the rows' per-layer inputs for this session's next
 // call, which hands them to every device it holds (inputsTo): a session's
 // inputs are its own, as its history is.
-func (s *gpuSession) SetLayerInputs(in []float32) { s.ple = in }
+func (s *Session) SetLayerInputs(in []float32) { s.ple = in }
 
-// SetCut keeps the cut rows this session's next call's first half writes
-// (nn.CutDevice), handed to every device it holds as its inputs are.
-func (s *gpuSession) SetCut(cut []float32) { s.cut = cut }
+// SetCut keeps the cut rows this session's next call's first half writes,
+// handed to every device it holds as its inputs are.
+func (s *Session) SetCut(cut []float32) { s.cut = cut }
 
 // SetForm keeps the rows of the call whose codes this session's next
-// prompt calls run (nn.FormDevice), handed to every device it holds as its
+// prompt calls run, handed to every device it holds as its
 // inputs are.
-func (s *gpuSession) SetForm(rows int) { s.form = rows }
+func (s *Session) SetForm(rows int) { s.form = rows }
 
 // SetSplit keeps what this session's one-row calls fill as they split a
-// streamed mixture block's step by where its pages are (nn.SplitDevice),
+// streamed mixture block's step by where its pages are,
 // handed to every device it holds as its inputs are.
-func (s *gpuSession) SetSplit(out *nn.SplitOut) { s.split = out }
+func (s *Session) SetSplit(out *nn.SplitOut) { s.split = out }
 
-// SetCut is the cut rows the next call's first half writes (nn.CutDevice).
+// SetCut is the cut rows the next call's first half writes.
 func (g *devTier) SetCut(cut []float32) {
 	g.mu.Lock()
 	g.cutHost = cut
@@ -274,15 +274,15 @@ func (g *devTier) SetCut(cut []float32) {
 }
 
 // SetRequest keeps the request words this session's next calls' blocks
-// read (nn.RequestDevice), handed to every device it holds as its inputs
+// read, handed to every device it holds as its inputs
 // are.
-func (s *gpuSession) SetRequest(req []uint32) { s.req = req }
+func (s *Session) SetRequest(req []uint32) { s.req = req }
 
 // inputsTo hands the session's per-layer inputs to the devices enter took
 // that its calls run on (GPU.callDevs). The others read none of them, and
 // handing them over would wait for whatever holds such a device: a move
 // staging a block there holds it for the block's read and upload.
-func (s *gpuSession) inputsTo(ds []*devTier) []*devTier {
+func (s *Session) inputsTo(ds []*devTier) []*devTier {
 	var buf [ownersStack]*devTier
 	run := s.g.callDevs(s.sid, buf[:0])
 	for _, d := range ds {
@@ -294,7 +294,7 @@ func (s *gpuSession) inputsTo(ds []*devTier) []*devTier {
 }
 
 // inputsOn hands the session's inputs to d alone.
-func (s *gpuSession) inputsOn(d *devTier) {
+func (s *Session) inputsOn(d *devTier) {
 	d.setInputs(s.sid, s.ple, s.prompt, s.toks, s.req, s.cut, s.split, s.form)
 }
 

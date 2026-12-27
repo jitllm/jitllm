@@ -128,7 +128,7 @@ type devSess struct {
 	// embPend is the prompt chunk EmbedRows promised and the next submission
 	// gathers (embed.go). Guarded by mu.
 	embPend *embPend
-	// stepToks is the step's tokens the engine handed (nn.TokenReader), the
+	// stepToks is the step's tokens the engine handed, the
 	// rows' a block reads where the card does not gather the rows itself.
 	stepToks []int32
 	// embBuf is what embPend points at, kept so a prompt chunk's promise
@@ -146,11 +146,11 @@ type devSess struct {
 	// run (SetForm), 0 for each call's own.
 	formRows int
 	// split is what the session's one-row calls fill as they split a
-	// streamed block's step by where its pages are (nn.SplitDevice), nil
+	// streamed block's step by where its pages are, nil
 	// for no split.
 	split *nn.SplitOut
-	// reqHost is the request words the next call's blocks read
-	// (nn.RequestDevice), reqStage them padded to the call's rows.
+	// reqHost is the request words the next call's blocks read,
+	// reqStage them padded to the call's rows.
 	reqHost, reqStage []uint32
 	// markAt and markRoom are, per slot, where the session's rotary marks
 	// sit in the device's arena and how many words they may take
@@ -344,7 +344,6 @@ func newDevice(sh *devShared) *devTier {
 	l0 := &lane{bbs: map[int]*blockScratch{}}
 	ds := &devSess{}
 	dv := &devTier{devShared: sh, devSess: ds, lane: l0, Stats: &sh.tot}
-	var _ nn.LayerDevice = dv
 	sh.lane0, sh.dv = l0, dv
 	sh.sess = map[uint64]*devSess{0: ds}
 	sh.idle.L = &sh.mu

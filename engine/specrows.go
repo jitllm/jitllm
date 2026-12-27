@@ -248,7 +248,7 @@ func (s *Instance) stepRowsDevice(src rowSrc, out *rowsOut) error {
 	s.growRows(n)
 	for j, i := range order {
 		pos[j] = p0 + i
-		slot[j] = pos[j] // sequence 0's slots are its positions (nn.RowsDevice)
+		slot[j] = pos[j] // sequence 0's slots are its positions
 	}
 	// The rows in order's order, the wanted last one first where order
 	// moved it there, their per-layer inputs beside them.
@@ -296,11 +296,7 @@ func (s *Instance) stepRowsDevice(src rowSrc, out *rowsOut) error {
 		defer func() { h.RowLogits, h.Logits, h.LogitRows, h.Hidden = false, keep, 0, nil }()
 	}
 	if !rd.LayersRows(s.lo, s.hi, pos, slot, s.maxSeq, s.bx[:n*c.NEmbd], s.batchTables(n), h) {
-		why := "no reason given"
-		if e, ok := s.ld.(nn.ErrReporter); ok {
-			why = e.Err()
-		}
-		return errRowsRefused{n, why}
+		return errRowsRefused{n, rd.Err()}
 	}
 	if h != nil {
 		s.rowsHeads++
@@ -405,7 +401,7 @@ func (s *Instance) stepRowsStreams(src rowSrc, out *rowsOut) error {
 	pos, slot, seq := s.rowsPos[:n], s.rowsPos[n:2*n], s.rowsPos[2*n:3*n]
 	for i := range n {
 		pos[i] = p0 + i
-		slot[i] = pos[i] // sequence 0's slots are its positions (nn.RowsDevice)
+		slot[i] = pos[i] // sequence 0's slots are its positions
 		seq[i] = 0
 	}
 	if err := s.fillRows(src, 0, n, s.bx[:n*c.ResidW()], nil, pos, s.plane(n)); err != nil {
@@ -457,7 +453,7 @@ func (s *Instance) stepRowsStreams(src rowSrc, out *rowsOut) error {
 // rowsHead projects n rows of a verification over a residual of several
 // planes into logits: on the device as a head-only ragged call, or on the
 // CPU, whose head's graph mixes them, where it refuses.
-func (s *Instance) rowsHead(rd nn.RowsDevice, pos, slot []int, n int, logits []float32, nlogit int) error {
+func (s *Instance) rowsHead(rd nn.LayerDevice, pos, slot []int, n int, logits []float32, nlogit int) error {
 	c := s.m.Cfg
 	x := s.bx[:n*c.ResidW()]
 	h := s.head
@@ -485,7 +481,7 @@ func (s *Instance) rowsHead(rd nn.RowsDevice, pos, slot []int, n int, logits []f
 // past p are never addressed again and the next rows overwrite them; the
 // page store's seal mark and the noted token ids fall with it. A recurrent
 // state has no position to rewind: the caller restores it (loadRec,
-// nn.RecRewinder) before or after, which is why this is not public.
+// nn.LayerRunner.RecRewind) before or after, which is why this is not public.
 func (s *Instance) rewind(p int) {
 	if p > s.bpos[0] {
 		panic(fmt.Sprintf("model: rewind forward from %d to %d", s.bpos[0], p))

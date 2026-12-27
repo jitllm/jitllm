@@ -166,14 +166,14 @@ func (s *Instance) recChunkPoint(slot, pos int) {
 }
 
 // sealRecOnDevice keeps the point at pos of every block whose device keeps
-// its restore points, in one call (nn.RecShareDevice.SnapRecs).
+// its restore points, in one call.
 func (s *Instance) sealRecOnDevice(pos int) bool {
 	key, idx := s.recPointKey(pos)
 	if key == "" {
 		return false
 	}
 	s.recBatch = s.recBatch[:0]
-	var d nn.RecShareDevice
+	var d nn.LayerDevice
 	for li := range s.c.NLayer {
 		if !s.keepsRec(li) {
 			continue
@@ -210,12 +210,12 @@ func (s *Instance) aliasMark(from, pos int) {
 }
 
 // recDev is the device keeping block li's restore points when the session
-// shares through the prefix cache and the device keeps them
-// (nn.RecShareDevice), nil otherwise.
-func (s *Instance) recDev(li int) nn.RecShareDevice {
+// shares through the prefix cache and the device keeps them,
+// nil otherwise.
+func (s *Instance) recDev(li int) nn.LayerDevice {
 	if s.kv.share == nil || !s.devAt(li) {
 		return nil
 	}
-	d, _ := s.ld.(nn.RecShareDevice)
+	d := s.ld
 	return d
 }

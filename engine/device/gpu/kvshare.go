@@ -280,15 +280,15 @@ func (g *devTier) cowPages(sid uint64, kp *kvPool, l *kvLayerPool, s seqID, star
 	return nil
 }
 
-// PublishKV is publishKV for the zero session (nn.KVShareDevice).
+// PublishKV is publishKV for the zero session.
 func (g *devTier) PublishKV(li, page int, key string) bool { return g.publishKVs(0, li, page, key) }
 
-// MapKV is mapKV for the zero session (nn.KVShareDevice).
+// MapKV is mapKV for the zero session.
 func (g *devTier) MapKV(li, page int, key string, end int) bool {
 	return g.mapKVs(0, li, page, key, end)
 }
 
-// SharePage is the zero session's page of block li (nn.KVShareDevice).
+// SharePage is the zero session's page of block li.
 func (g *devTier) SharePage(li int) int { return g.kvPageOf(0, li) }
 
 // kvPageOf is the positions a page of block li's pool holds for session sid,

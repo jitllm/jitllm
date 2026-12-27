@@ -31,7 +31,7 @@ type Row struct {
 	PagePos int
 	Tok     int32
 	Toks    bool
-	// Req is the step's request words (nn.RequestDevice), nil for none.
+	// Req is the step's request words, nil for none.
 	Req               []uint32
 	RecLi             int
 	RecState, RecConv unsafe.Pointer
@@ -61,8 +61,8 @@ type Blocks struct {
 	// sidePad its residual rows and per-layer inputs where its units reach
 	// past them; fpages a page table under the page violation.
 	rowsTab, posTab, tokTab, recDesc []uint32
-	// zeroReq is the request words a call binds where the step gives none
-	// (nn.RequestDevice): its type 0 and every marker row 0.
+	// zeroReq is the request words a call binds where the step gives none:
+	// its type 0 and every marker row 0.
 	zeroReq                      []uint32
 	xpad, sidePad, cutPad, cutIn []float32
 	fpages                       []uint32

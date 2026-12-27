@@ -33,7 +33,7 @@ type SpecRollback int
 
 const (
 	// SpecRollbackAuto keeps a copy per verified row where every device
-	// running a linear block keeps them (nn.RecRowKeeper), a card preparing
+	// running a linear block keeps them, a card preparing
 	// its keep forms and slots when the speculation starts, and replays
 	// where one does not or a card has no room for the slots. On a card the
 	// rows rollback measured faster: a replay's rows run again in the next
@@ -1060,7 +1060,7 @@ func (sp *Speculator) Next(sm *Sampler) ([]int32, error) {
 			// again at the head of the next one.
 			if !t.recRewindAll() {
 				why := "no reason given"
-				if e, ok := t.ld.(nn.ErrReporter); ok {
+				if e := t.ld; e != nil {
 					why = e.Err()
 				}
 				return nil, fmt.Errorf("model: the device could not rewind its recurrent state: %s", why)

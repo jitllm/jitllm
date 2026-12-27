@@ -49,7 +49,7 @@ func TestTheModelHoldsNoDevice(t *testing.T) {
 			}
 		}
 	}
-	if len(ifaces) < 10 || !ifaces["LayerDevice"] || !ifaces["HostReserver"] {
+	if len(ifaces) < 5 || !ifaces["LayerDevice"] || !ifaces["LayerRunner"] {
 		t.Fatalf("read %d of nn's interfaces: the gate read nothing", len(ifaces))
 	}
 
@@ -79,11 +79,11 @@ func TestTheModelHoldsNoDevice(t *testing.T) {
 
 import "github.com/jitllm/jitllm/nn"
 
-type pageAsk struct{ devs map[nn.HostReserver]int }
+type pageAsk struct{ devs map[nn.LayerDevice]int }
 
 type Model struct {
 	Container interface{ Close() error }
-	owners    []nn.ModelOwner
+	owners    []nn.LayerRunner
 }
 
 func (m *Model) Close() error {

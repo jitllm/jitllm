@@ -200,22 +200,21 @@ type refusing struct {
 	firstCard []int
 }
 
-func (r *refusing) Attach() nn.LayerDevice { return &refusingView{r.GPU.Attach(), r} }
+func (r *refusing) Attach() nn.LayerDevice { return &refusingView{r.GPU.Attach().(*gpu.Session), r} }
 
-// ForModel keeps the refusals: SetDeviceLayers attaches the model's tier
-// (nn.ModelTier), which answers as the first card does too.
+// ForModel keeps the refusals: SetDeviceLayers attaches the model's tier,
+// which answers as the first card does too.
 func (r *refusing) ForModel(model uint64) nn.LayerDevice {
 	return &refusing{GPU: r.GPU.ForModel(model).(*gpu.GPU), firstCard: r.firstCard}
 }
 
 type refusingView struct {
-	nn.LayerDevice
+	*gpu.Session
 	r *refusing
 }
 
 func (v *refusingView) Refused() []int {
-	r, ok := v.LayerDevice.(nn.RefusalReporter)
-	if !ok || len(r.Refused()) == 0 {
+	if len(v.Session.Refused()) == 0 {
 		return nil
 	}
 	return v.r.firstCard

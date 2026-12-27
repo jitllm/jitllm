@@ -14,14 +14,14 @@ import (
 type ragStep struct {
 	pos, slot []int
 	// sid, when set, is each row's session: a step whose rows belong to
-	// different sessions (gpuSession.LayersSessions). Nil is self's.
+	// different sessions (Session.LayersSessions). Nil is self's.
 	sid []uint64
 	// self is the session making the call: every row's when sid is nil, and
 	// the one a device-wide choice made for the call (eviction, the
 	// recording's key) is made for.
 	self uint64
-	// seqLen is the positions one sequence of a session's batch spans
-	// (nn.RowsDevice): row r is sequence (slot[r]-pos[r])/seqLen of its
+	// seqLen is the positions one sequence of a session's batch spans:
+	// row r is sequence (slot[r]-pos[r])/seqLen of its
 	// session.
 	seqLen int
 	// runs is the rows grouped by sequence, each run's rows in position order,
@@ -56,7 +56,7 @@ func (r *ragStep) oneSequence() bool {
 
 // LayersRows runs one step for len(pos) rows, every block and the head, and
 // fills head.Tokens with each row's greedy token and, with head.RowLogits, reads
-// each row's logits into head.Logits (see nn.RowsDevice). The rows may be
+// each row's logits into head.Logits (see nn.LayerRunner.LayersRows). The rows may be
 // independent sequences or one sequence's prompt.
 //
 // It is batched prefill with different attention: the batched scratch runs the
@@ -650,9 +650,9 @@ func (g *devTier) ragTokens(lc *launcher, bs, hb *blockScratch, n int, served bo
 type rowsCall struct {
 	runs []run
 	err  string
-	// in is the session whose inputs (gpuSession.inputsTo) each device takes
+	// in is the session whose inputs (Session.inputsTo) each device takes
 	// as the call reaches it, nil for none.
-	in *gpuSession
+	in *Session
 }
 
 // LayersRows runs blocks [lo, hi) for the rows, one call per device run, the
@@ -883,7 +883,7 @@ func (g *GPU) stageEnd(d *devTier) {
 }
 
 // RowsWidth is the widest step of at most want rows every device holding a
-// block can run (nn.RowsWidther): each device's batched scratch for it held
+// block can run: each device's batched scratch for it held
 // or built now (batchFor), halving the width until one fits; on a device
 // whose every block the composer serves in the reserved width, that width
 // (rowsReserved). 0 when none does, or no device holds a block.
@@ -1114,41 +1114,41 @@ func (g *devTier) rowsHeadRoom(bs *blockScratch, head *nn.Head) bool {
 	return false
 }
 
-// RowsRoom is rowsRoom for the zero session (nn.RowsRoomer).
+// RowsRoom is rowsRoom for the zero session.
 func (g *GPU) RowsRoom(rows, seqs int, head *nn.Head) (bool, error) {
 	return g.rowsRoom(0, rows, seqs, head)
 }
 
-// RowsRoom is the session's (nn.RowsRoomer): its recurrent seat is its own.
-func (s *gpuSession) RowsRoom(rows, seqs int, head *nn.Head) (bool, error) {
+// RowsRoom is the session's: its recurrent seat is its own.
+func (s *Session) RowsRoom(rows, seqs int, head *nn.Head) (bool, error) {
 	return s.g.rowsRoom(s.sid, rows, seqs, head)
 }
 
-// RowsWidth forwards the tier's (nn.RowsWidther): scratch is the device's,
+// RowsWidth forwards the tier's: scratch is the device's,
 // not a session's.
-func (s *gpuSession) RowsWidth(want int) int { return s.g.RowsWidth(want) }
+func (s *Session) RowsWidth(want int) int { return s.g.RowsWidth(want) }
 
-func (s *gpuSession) LayersRows(lo, hi int, pos, slot []int, seqLen int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
+func (s *Session) LayersRows(lo, hi int, pos, slot []int, seqLen int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
 	defer s.leave(s.inputsTo(s.step()))
 	s.rows.in = s
 	return s.g.layersRows(&s.rows, s.sid, lo, hi, pos, slot, nil, seqLen, x, cs, head)
 }
 
 // LayersSessions runs one step for rows of different sessions on this GPU, row
-// i being sess[i]'s sequence at pos[i] (nn.SessionStepper): every block's
+// i being sess[i]'s sequence at pos[i]: every block's
 // weights are read once for all of them, where one session after another
 // reads them once each. Each row's history is its own session's. A session may
 // take several rows -- a prompt chunk beside the others' decoding -- which
 // must be its next positions, each once (devTier.groupRuns refuses a gap or a
 // repeat); every row's K and V are written before any row attends, so a
 // chunk's rows see each other causally.
-func (s *gpuSession) LayersSessions(lo, hi int, sess []nn.LayerRunner, pos []int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
+func (s *Session) LayersSessions(lo, hi int, sess []nn.LayerRunner, pos []int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
 	// The session's own lists, reused: a session steps from one goroutine.
 	s.sidBuf = slices.Grow(s.sidBuf[:0], len(sess))[:len(sess)]
 	s.slotBuf = slices.Grow(s.slotBuf[:0], len(sess))[:len(sess)]
 	sid, slot := s.sidBuf, s.slotBuf
 	for i, d := range sess {
-		o, ok := d.(*gpuSession)
+		o, ok := d.(*Session)
 		if !ok || o.g != s.g {
 			s.g.resetRecSteps(s.sid)
 			s.g.mu.Lock()
@@ -1166,9 +1166,9 @@ func (s *gpuSession) LayersSessions(lo, hi int, sess []nn.LayerRunner, pos []int
 }
 
 // RowTokens reports that a joint step's head sets each wanted row's greedy
-// token (nn.RowTokens): readHeadChunk reads the tokens whatever RowLogits
+// token: readHeadChunk reads the tokens whatever RowLogits
 // says.
-func (s *gpuSession) RowTokens() bool { return true }
+func (s *Session) RowTokens() bool { return true }
 
 // ResetRecRows is resetRecRows for the zero session: a caller that never attached.
 func (g *devTier) ResetRecRows(rows []int) bool {
@@ -1217,7 +1217,7 @@ func (g *GPU) RecMark() {
 	g.recMark(0)
 }
 
-// recMark marks the session's state on every device (nn.RecRewinder).
+// recMark marks the session's state on every device.
 func (g *GPU) recMark(sid uint64) {
 	for _, d := range g.devs {
 		d.recMark(sid)
@@ -1245,27 +1245,27 @@ func (g *GPU) recRewind(sid uint64) bool {
 	return true
 }
 
-func (s *gpuSession) RecMark() {
+func (s *Session) RecMark() {
 	defer s.leave(s.enter())
 	s.g.recMark(s.sid)
 }
 
-func (s *gpuSession) RecRewind() bool {
+func (s *Session) RecRewind() bool {
 	defer s.leave(s.enter())
 	return s.g.recRewind(s.sid)
 }
 
-func (s *gpuSession) RecKeepPrep(rows int) error {
+func (s *Session) RecKeepPrep(rows int) error {
 	defer s.leave(s.enter())
 	return s.g.recKeepPrep(s.sid, rows)
 }
 
-func (s *gpuSession) RecKeepRows(rows int) {
+func (s *Session) RecKeepRows(rows int) {
 	defer s.leave(s.enter())
 	s.g.recKeepRows(s.sid, rows)
 }
 
-func (s *gpuSession) RecRestoreRow(row int) bool {
+func (s *Session) RecRestoreRow(row int) bool {
 	defer s.leave(s.enter())
 	return s.g.recRestoreRow(s.sid, row)
 }
@@ -1284,7 +1284,7 @@ func (g *GPU) resetRecRows(sid uint64, rows []int) bool {
 	return ok
 }
 
-func (s *gpuSession) ResetRecRows(rows []int) bool {
+func (s *Session) ResetRecRows(rows []int) bool {
 	defer s.leave(s.enter())
 	return s.g.resetRecRows(s.sid, rows)
 }

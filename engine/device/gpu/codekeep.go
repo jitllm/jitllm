@@ -25,22 +25,22 @@ import (
 // again (refill) and asks the composer for nothing, unless its bindings ask
 // for another form than its plan did (boundAsFormed).
 
-// ComposeCode is nn.CodeComposer: every card composes each block of lis
+// ComposeCode is the session's: every card composes each block of lis
 // from its plan in ps where it holds neither the block nor its code.
-func (s *gpuSession) ComposeCode(lis []int, ps []*nn.LayerPlan) {
+func (s *Session) ComposeCode(lis []int, ps []*nn.LayerPlan) {
 	defer s.leave(s.enter())
 	s.g.composeCode(lis, ps)
 }
 
-// WarmCode is nn.CodeWarmer: every card composes each block of lis from its
+// WarmCode is the session's: every card composes each block of lis from its
 // plan, side by side.
-func (s *gpuSession) WarmCode(lis []int, ps []*nn.LayerPlan) {
+func (s *Session) WarmCode(lis []int, ps []*nn.LayerPlan) {
 	defer s.leave(s.enter())
 	s.g.warmCode(lis, ps)
 }
 
 // Keeps is nn.CodeKeeper: every card holds block li's code from plan p.
-func (s *gpuSession) Keeps(li int, p *nn.LayerPlan) bool { return s.g.keeps(li, p) }
+func (s *Session) Keeps(li int, p *nn.LayerPlan) bool { return s.g.keeps(li, p) }
 
 // composeCode has the cards compose side by side: each forms its own
 // blocks' code, under its own lock, and none reads another's.

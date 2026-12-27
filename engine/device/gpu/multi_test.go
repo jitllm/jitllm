@@ -678,7 +678,7 @@ func TestASecondSessionFindsTheBlocksWhereTheFirstLeftThem(t *testing.T) {
 				t.Fatalf("session %d: PrepLayer(%d) declined: %s (placement %v)", i, li, g.Err(), placement(g, nblocks))
 			}
 		}
-		s.(nn.Session).Detach()
+		s.(*Session).Detach()
 	}
 	if at := placement(g, nblocks); fmt.Sprint(at) != "[0 0 1 1]" {
 		t.Fatalf("placement %v after two sessions, want [0 0 1 1]", at)
@@ -1001,7 +1001,7 @@ func TestASpillMarkIsItsSessions(t *testing.T) {
 		t.Fatalf("New: %v", err)
 	}
 	defer g.Close()
-	a, b := g.Attach().(*gpuSession), g.Attach().(*gpuSession)
+	a, b := g.Attach().(*Session), g.Attach().(*Session)
 	ws := blocks(p, 4)
 	for li := range ws {
 		a.PrepLayer(li, p, ws[li])

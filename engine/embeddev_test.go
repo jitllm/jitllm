@@ -13,41 +13,15 @@ import (
 	"github.com/jitllm/jitllm/nn"
 )
 
-// hostEmbed hides nn.EmbedDevice, so the same device prefills with the rows
+// hostEmbed gathers no rows, so the same device prefills with the rows
 // looked up on the host -- the arm the device gather replaces.
 type hostEmbed struct{ nn.LayerDevice }
 
-// Detach forwards the session's release. Embedding nn.LayerDevice alone hid
-// nn.Session too, so Instance.Close never detached this arm and its pages stayed
-// held: the second arm's pool doubled, and on a shared card it had
-// to relocate or evict where the first arm had not, which the gate's rounding
-// bound read as a 1.4e-3 difference between the arms.
-func (h hostEmbed) Detach() {
-	if s, ok := h.LayerDevice.(nn.Session); ok {
-		s.Detach()
-	}
-}
-
-// ChunkRows forwards the device's chunk width: hidden, the host arm ran
-// 512-row chunks under NoBatch where the device arm ran one-row ones.
-func (h hostEmbed) ChunkRows() int {
-	if c, ok := h.LayerDevice.(nn.ChunkLimiter); ok {
-		return c.ChunkRows()
-	}
-	return 0
-}
-
-// HeldBytes completes nn.Session, so the forwarding above is reached at all.
-func (h hostEmbed) HeldBytes() uint64 {
-	if s, ok := h.LayerDevice.(nn.Session); ok {
-		return s.HeldBytes()
-	}
-	return 0
-}
+func (hostEmbed) EmbedRows([]int32, int, []float32) bool { return false }
 
 // TestPrefillEmbedsOnTheDevice prefills tied models on the device twice, once
 // with the prompt's rows gathered on the card from the resident head
-// (nn.EmbedDevice) and once looked up on the host, and demands the same logits
+// and once looked up on the host, and demands the same logits
 // and the same greedy continuation.
 //
 // The selection check is Stats.EmbedLaunches, which must move on the device arm
@@ -106,7 +80,7 @@ func embedsOnTheDevice(t *testing.T, name string, opts ...gpu.Option) {
 			t.Fatalf("placed %d of %d blocks, head %v: %s (declined %d: %s)", st.GPULayers(), m.Cfg.NLayer, st.HeadOnDevice(), g.Err(), g.Stats().Declined, g.Stats().DeclineWhy)
 		}
 		if !onDevice {
-			st.setLD(hostEmbed{st.ld})
+			st.ld = hostEmbed{st.ld}
 		}
 		before := g.Stats().EmbedLaunches
 		lg, err := st.Prefill(ids)

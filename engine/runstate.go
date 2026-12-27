@@ -90,7 +90,7 @@ type runState struct {
 	// chainOn is the device each chained block runs on where it is not the
 	// CPU device, chainParts its part there (nn.RowsPart), both nil for a
 	// block on the CPU device.
-	chainOn    []nn.RowsRunner
+	chainOn    []nn.LayerDevice
 	chainParts []*nn.RowsPart
 	act        [2][]float32
 	kept       [][]float32
@@ -720,7 +720,7 @@ func (ts *Instance) towerSquare(tr *runState, sq model.Square, class int, px uin
 	wins := tr.windows(tg, sq.Gw, sq.Gh)
 	if wins == nil {
 		// A block that reads its rows' windows is never handed none: none
-		// is every row over the whole call (nn.RowWindowDevice).
+		// is every row over the whole call.
 		for i, g := range tg.Blocks {
 			if readsRowWindows(g) {
 				return fmt.Errorf("model: the tower's block %d reads its rows' windows and the tower states none", i)
@@ -782,8 +782,7 @@ func (ts *Instance) towerBlocks(tr *runState, gw int, wins []nn.KeyRun) error {
 	}
 	ts.Reset()
 	if tr.run.Graphs.Table != nil && ts.devCount() > 0 {
-		gc, ok := ts.ld.(nn.GridCellsDevice)
-		if !ok || !gc.SetGridCells(tr.posTab, gw) {
+		if !ts.ld.SetGridCells(tr.posTab, gw) {
 			return fmt.Errorf("the tower's blocks turn by the picture's grid on a device that holds no grid table")
 		}
 	}
@@ -1075,7 +1074,7 @@ func (ts *Instance) chainRun(tr *runState, tg *model.RunGraphs, words []uint32, 
 }
 
 // chainDev is the device chained block i runs on, nil for the CPU device.
-func (tr *runState) chainDev(i int) nn.RowsRunner {
+func (tr *runState) chainDev(i int) nn.LayerDevice {
 	if i < len(tr.chainOn) {
 		return tr.chainOn[i]
 	}
@@ -1090,7 +1089,7 @@ func (tr *runState) chainDev(i int) nn.RowsRunner {
 // means -- that is its choice to make -- and the engine keeps no per-kind
 // door, so a run of a kind this build has never heard of is placed by the
 // same call as any other.
-func (s *Instance) PlaceChain(k jlm.Reads, dev nn.RowsRunner, n int) error {
+func (s *Instance) PlaceChain(k jlm.Reads, dev nn.LayerDevice, n int) error {
 	i, err := s.readyFor(k)
 	if err != nil {
 		return err
@@ -1100,13 +1099,13 @@ func (s *Instance) PlaceChain(k jlm.Reads, dev nn.RowsRunner, n int) error {
 
 // placeChain puts the first n of the chained blocks tr runs on dev and the
 // rest on the CPU device.
-func (s *Instance) placeChain(tr *runState, dev nn.RowsRunner, n int) error {
+func (s *Instance) placeChain(tr *runState, dev nn.LayerDevice, n int) error {
 	tg := tr.run.Graphs
 	if !tg.Chain || n < 0 || n > len(tg.Blocks) {
 		return fmt.Errorf("model: %d of a tower's %d chained blocks (chained %v)", n, len(tg.Blocks), tg.Chain)
 	}
 	if tr.chainOn == nil {
-		tr.chainOn, tr.chainParts = make([]nn.RowsRunner, len(tg.Blocks)), make([]*nn.RowsPart, len(tg.Blocks))
+		tr.chainOn, tr.chainParts = make([]nn.LayerDevice, len(tg.Blocks)), make([]*nn.RowsPart, len(tg.Blocks))
 	}
 	for i, g := range tg.Blocks {
 		was, wp := tr.chainOn[i], tr.chainParts[i]
