@@ -101,7 +101,7 @@ func TestComposedGPUMatrix(t *testing.T) {
 		t.Skip("no device here multiplies binary16 tiles")
 	}
 	const guard = 64
-	formats := []quant.Type{quant.F16, quant.Q8_0, quant.Q3_K, quant.Q4_K, quant.Q5_K, quant.Q6_K, quant.IQ4_XS, quant.Q2_K}
+	formats := []quant.Type{quant.F16, quant.Q8_0, quant.Q3_K, quant.Q4_K, quant.Q5_K, quant.Q6_K, quant.IQ4_XS, quant.Q2_K, quant.IQ2_XXS, quant.IQ2_XS, quant.IQ2_S, quant.IQ3_XXS, quant.IQ3_S, quant.IQ1_S, quant.IQ1_M}
 	names := slices.Sorted(func(yield func(string) bool) {
 		for n := range devs {
 			if !yield(n) {

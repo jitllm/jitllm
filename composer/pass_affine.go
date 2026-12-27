@@ -10,14 +10,16 @@ import (
 // u32 ring: equal nodes merged, the arithmetic of constants done, constants
 // carried outward -- (a+c1)*c2 as a*c2 + c1*c2, (a+c1)+b as (a+b)+c1 -- and
 // folded, so the unrolled steps of a walk share one address and differ by a
-// constant, and a load of a+c reads a at c past it, the constant the
-// access's immediate offset: a workgroup's partials read as one register
-// and a displacement each, not an address each. In a kernel of a kind in
-// Weights, loads of one weight word merge too, so the elements a word packs
-// share its load and the arithmetic of its scales, and a term a shift or a
-// mask cannot see by its bound is dropped (bounded).
+// constant, and, where Offsets is set, a load of a+c reads a at c past it,
+// the constant the access's immediate offset: a workgroup's partials read as
+// one register and a displacement each, not an address each. In a kernel of
+// a kind in Weights, loads of one weight word merge too, so the elements a
+// word packs share its load and the arithmetic of its scales, and a term a
+// shift or a mask cannot see by its bound is dropped (bounded).
 type Affine struct {
 	Weights []PrimKind
+	// Offsets is a device whose lowering reads a load's offset (Node.Imm).
+	Offsets bool
 }
 
 func (Affine) Name() string { return "affine" }
@@ -34,6 +36,7 @@ func (p Affine) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 		step = m.identities() || step
 		step = m.powersOfTwo() || step
 		step = m.headroom() || step
+		step = m.scaled() || step
 		if weights {
 			step = m.bounded() || step
 		}
@@ -44,7 +47,7 @@ func (p Affine) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 		changed = true
 		m.compact()
 	}
-	if m.immediates() {
+	if p.Offsets && m.immediates() {
 		changed = true
 		m.compact()
 	}
@@ -262,6 +265,82 @@ func (k *Kernel) bounded() bool {
 		}
 	}
 	return changed
+}
+
+// scaled takes a mask or a shift of a multiple of 2^m as one of the value
+// it multiplies, exactly in the u32 ring: (x*2^m)&(2^n-1) is
+// (x&(2^(n-m)-1))*2^m, and (x*2^m)>>n is x>>(n-m) where x's bound keeps
+// x*2^m below 2^32. A constant multiple of 2^n added is invisible to the
+// mask, and is c>>n added past the shift where the sum stays below 2^32. A
+// block's sub-block index, a multiple of its elements, then reads each
+// field of the block at a shift and a word of the sub-block alone.
+func (k *Kernel) scaled() bool {
+	changed := false
+	bound := map[int]uint64{}
+	for i := range k.Nodes {
+		nd := k.Nodes[i]
+		c := k.Nodes[nd.B]
+		if nd.Type != ir.U32 || nd.Op != OpShr && nd.Op != OpAnd || c.Op != OpConst || c.Type != ir.U32 {
+			continue
+		}
+		b := uint32(c.Imm)
+		n := b
+		if nd.Op == OpAnd {
+			if b&(b+1) != 0 || b == 0 || b == ^uint32(0) {
+				continue
+			}
+			n = uint32(bitsOf(int(b) + 1))
+		} else if b == 0 || b > 31 {
+			continue
+		}
+		if x, a, ok := k.addConst(nd.A); ok && a%(1<<n) == 0 {
+			switch {
+			case nd.Op == OpAnd:
+				k.Nodes[i].A = x
+			case k.below(x, bound)+uint64(a) < 1<<32:
+				k.Nodes[i] = Node{Op: OpAdd, Type: ir.U32, A: k.bin(OpShr, ir.U32, x, nd.B), B: k.u32(int(a >> n))}
+			default:
+				continue
+			}
+			changed = true
+			continue
+		}
+		x, m, ok := k.timesPow2(nd.A)
+		if !ok || m == 0 || m >= n {
+			continue
+		}
+		if nd.Op == OpAnd {
+			k.Nodes[i] = Node{Op: OpMul, Type: ir.U32, A: k.bin(OpAnd, ir.U32, x, k.u32(1<<(n-m)-1)), B: k.u32(1 << m)}
+		} else if k.below(x, bound)<<m < 1<<32 {
+			k.Nodes[i] = Node{Op: OpShr, Type: ir.U32, A: x, B: k.u32(int(n - m))}
+		} else {
+			continue
+		}
+		changed = true
+	}
+	return changed
+}
+
+// timesPow2 is node i as x*2^m, a product with or a shift left by a
+// constant power of two.
+func (k *Kernel) timesPow2(i int) (x int, m uint32, ok bool) {
+	nd := k.Nodes[i]
+	if nd.Type != ir.U32 {
+		return 0, 0, false
+	}
+	switch nd.Op {
+	case OpMul:
+		for _, xc := range [][2]int{{nd.A, nd.B}, {nd.B, nd.A}} {
+			if e, pow := k.powerOfTwo(xc[1]); pow && k.Nodes[xc[1]].Type == ir.U32 {
+				return xc[0], uint32(e), true
+			}
+		}
+	case OpShl:
+		if c := k.Nodes[nd.B]; c.Op == OpConst && c.Imm > 0 && c.Imm < 32 {
+			return nd.A, uint32(c.Imm), true
+		}
+	}
+	return 0, 0, false
 }
 
 func (k *Kernel) foldConstants() bool {

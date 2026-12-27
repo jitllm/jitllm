@@ -453,6 +453,12 @@ func (a *A64) AND16b(vd, vn, vm VReg) {
 	a.w(0x4E201C00 | uint32(vm)<<16 | uint32(vn)<<5 | uint32(vd))
 }
 
+// MUL16b is mul vd.16b, vn.16b, vm.16b: each byte the low eight bits of
+// the two bytes' product.
+func (a *A64) MUL16b(vd, vn, vm VReg) {
+	a.w(0x4E209C00 | uint32(vm)<<16 | uint32(vn)<<5 | uint32(vd))
+}
+
 // SUB16b is sub vd.16b, vn.16b, vm.16b, per-byte and wrapping.
 func (a *A64) SUB16b(vd, vn, vm VReg) {
 	a.w(0x6E208400 | uint32(vm)<<16 | uint32(vn)<<5 | uint32(vd))

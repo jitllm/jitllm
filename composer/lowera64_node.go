@@ -432,6 +432,31 @@ func (e *a64Lowerer) node(i int) {
 		e.vaccess(a64.A64LdrQ, t, a64Mem{a64.SP, a64Table})
 		a.TBL(lo(r), t, lo(s))
 		a.TBL(hi(r), t, hi(s))
+	case OpSignBytes:
+		// B's bytes are 1 or -1: a product of bytes.
+		if x.gpr(i) {
+			e.fail("node %d: bytes signed outside vector lanes", i)
+			return
+		}
+		each(e.reg(i), e.reg(nd.A), e.reg(nd.B), a.MUL16b)
+	case OpGather:
+		// A lane at a time: its index moved out, its word loaded into its
+		// lane. Each lane's index is read before its word is written, so
+		// the value may take its index's register.
+		if x.gpr(i) || ElemBytes(k.Bufs[nd.Buf]) != 4 {
+			e.fail("node %d: a gather outside vector lanes", i)
+			return
+		}
+		base, r, s := e.ptrReg(nd.Buf, nd.Ptr), e.reg(i), e.reg(nd.A)
+		for l := range uint8(8) {
+			v, w := lo(s), lo(r)
+			if l >= 4 {
+				v, w = hi(s), hi(r)
+			}
+			a.UMOVs(a64T, v, l%4)
+			a.LDRwIdx(a64T, base, a64T)
+			a.INSsW(w, l%4, a64T)
+		}
 	default:
 		e.fail("node %d: no arm64 form of %s.%s", i, nd.Op, nd.Type)
 	}

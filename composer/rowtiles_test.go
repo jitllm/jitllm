@@ -23,7 +23,7 @@ import (
 // tiledFormats are the weight formats the row-tile gates form a projection
 // over: a float matrix and the packed types of the served models.
 func tiledFormats() []quant.Type {
-	return []quant.Type{quant.F32, quant.Q8_0, quant.Q3_K, quant.Q4_K, quant.Q5_K, quant.Q6_K, quant.IQ4_XS, quant.Q2_K}
+	return []quant.Type{quant.F32, quant.Q8_0, quant.Q3_K, quant.Q4_K, quant.Q5_K, quant.Q6_K, quant.IQ4_XS, quant.Q2_K, quant.IQ2_XXS, quant.IQ2_XS, quant.IQ2_S, quant.IQ3_XXS, quant.IQ3_S, quant.IQ1_S, quant.IQ1_M}
 }
 
 // ffnBlock is a Llama-shaped block's MLP at the model's widths: a norm, gate
@@ -284,13 +284,21 @@ func tiledWeights(t quant.Type, q layout.Quant, rows, k int, rng *rand.Rand) []b
 		}
 		return b
 	}
-	f16At := map[layout.Quant][]int{layout.Q8_0: {0}, layout.Q4_K: {0, 2}, layout.Q5_K: {0, 2}, layout.Q3_K: {108}, layout.Q6_K: {208}, layout.IQ4XS: {0}, layout.Q2K: {80, 82}}
+	f16At := map[layout.Quant][]int{layout.Q8_0: {0}, layout.Q4_K: {0, 2}, layout.Q5_K: {0, 2}, layout.Q3_K: {108}, layout.Q6_K: {208}, layout.IQ4XS: {0}, layout.Q2K: {80, 82}, layout.IQ2XXS: {0}, layout.IQ2XS: {0}, layout.IQ2S: {0}, layout.IQ3XXS: {0}, layout.IQ3S: {0}, layout.IQ1S: {0}}
 	nblk, bb := k/q.Elems(), q.BlockBytes()
 	raw := make([]byte, rows*nblk*bb)
 	rng.Read(raw)
 	for i := range rows * nblk {
 		for _, off := range f16At[q] {
 			binary.LittleEndian.PutUint16(raw[i*bb+off:], uint16(0x2000|rng.Intn(0x0C00)))
+		}
+		if q == layout.IQ1M {
+			// IQ1_M's d: the top nibbles of its last four half-words.
+			h := uint16(0x2000 | rng.Intn(0x0C00))
+			for j := range 4 {
+				o := (i+1)*bb - 7 + 2*j
+				raw[o] = raw[o]&0x0F | byte(h>>(4*j)&0xF)<<4
+			}
 		}
 	}
 	return raw

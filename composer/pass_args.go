@@ -274,7 +274,7 @@ func (k *Kernel) bindBufs(f ArgFields) {
 		}
 	}
 	for i, nd := range k.Nodes {
-		if nd.Op == OpLoad && live[i] && k.Bufs[nd.Buf].Kind != BufShared {
+		if nd.Op.loadsBuf() && live[i] && k.Bufs[nd.Buf].Kind != BufShared {
 			note(nd.Buf, access{node: i, store: -1})
 		}
 	}

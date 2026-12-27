@@ -25,8 +25,7 @@ func principleFixtures() []string {
 		"synth-hunyuan.gguf", "synth-kimik3.gguf", "synth-lfm2.gguf", "synth-mamba2.gguf", "synth-minimaxm3.gguf",
 		"synth-nemotronh.gguf", "synth-nemotronhmoe.gguf", "synth-qwen4exp.gguf", "qwen35/Qwen3.5-0.8B-Q4_K_M.gguf", readsTwoFixture,
 		"synth-hf-gptj", "synth-olmo2.gguf" + loopSuffix}
-	// A real model of each weight type no fixture packs.
-	names = append(names, "Qwen3-0.6B-IQ4_XS.gguf", "Qwen3-0.6B-Q2_K.gguf")
+	names = append(names, weightTypeModels()...)
 	for _, fx := range denseFixtures() {
 		names = append(names, fx.name+".gguf")
 	}
@@ -34,6 +33,12 @@ func principleFixtures() []string {
 		names = append(names, fx.name+".gguf")
 	}
 	return names
+}
+
+// weightTypeModels is a real model of each weight type no fixture packs:
+// Qwen3-0.6B-UD-IQ1_M holds all seven grid types.
+func weightTypeModels() []string {
+	return []string{"Qwen3-0.6B-IQ4_XS.gguf", "Qwen3-0.6B-Q2_K.gguf", "Qwen3-0.6B-UD-IQ1_M.gguf"}
 }
 
 // principleModels is tinyllama and every principle fixture.

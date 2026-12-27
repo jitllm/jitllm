@@ -19,6 +19,9 @@ type cpuLowering struct {
 }
 
 func (l cpuLowering) Lower(k *Kernel, d Device) (Lowered, error) {
+	if i := offsetLoad(k); i >= 0 {
+		return Lowered{}, fmt.Errorf("the host lowering of %s: node %d loads %d elements past its index, an offset (Node.Imm) no host addressing reads", k.Name, i, k.Nodes[i].Imm)
+	}
 	if l.Arm64 {
 		return lowerA64(k, d)
 	}
@@ -141,6 +144,51 @@ type x86Lowerer struct {
 // count reads it from: slot 16, which no spill takes.
 func shiftCount() x86.Mem { return x86.At(x86.RSP, -128) }
 
+// offsetLoad is a load of k at an offset past its index (Node.Imm, which
+// Affine.Offsets sets for a device that reads one), or -1: the host's
+// addresses are made from the index alone, so such a load would read the
+// element at its index.
+func offsetLoad(k *Kernel) int {
+	for i, nd := range k.Nodes {
+		if (nd.Op == OpLoad || nd.Op == OpGather) && nd.Imm != 0 {
+			return i
+		}
+	}
+	return -1
+}
+
+// shiftByCount is node i, a vector shifted by one count for every lane held
+// in a general register: the count moved into the result's register, or
+// into a register no value is bound to where the result's is the shifted
+// vector's. With neither it goes through the count's word below RSP, a
+// store a wider load reads, which the store cannot forward.
+func (e *x86Lowerer) shiftByCount(i int, by func(dst, src, cnt x86.Reg), mem func(dst, src x86.Reg, m x86.Mem)) {
+	nd := e.k.Nodes[i]
+	r, x, cnt := e.reg(i), e.reg(nd.A), e.reg(nd.B)
+	t, ok := r, true
+	if r == x {
+		t, ok = e.idleVector(r)
+	}
+	if !ok {
+		e.a.MOVStore(shiftCount(), cnt)
+		mem(r, x, shiftCount())
+		return
+	}
+	e.a.VMOVDToX(t, cnt)
+	by(r, x, t)
+}
+
+// idleVector is a vector register no value of the kernel is bound to, other
+// than avoid, and whether there is one.
+func (e *x86Lowerer) idleVector(avoid x86.Reg) (x86.Reg, bool) {
+	for r, idle := range e.idleVectors() {
+		if idle && x86.Reg(r) != avoid && r < 16 {
+			return x86.Reg(r), true
+		}
+	}
+	return 0, false
+}
+
 // onesSlot is the red zone's vector of ones words below shiftCount, where
 // no register holds the byte dots' (Kernel.Ones).
 func onesSlot() x86.Mem { return x86.At(x86.RSP, -160) }
@@ -252,12 +300,21 @@ func (e *x86Lowerer) addr(b, ix, ptr int) x86.Mem {
 // laneAddr is the memory operand of buffer b through pointer ptr at the
 // index a vector register's first lane holds: the index scaled to bytes in
 // the reload register, the pointer added from its register or its word.
-func (e *x86Lowerer) laneAddr(b, ix, ptr int) x86.Mem {
+func (e *x86Lowerer) laneAddr(b, ix, ptr int) x86.Mem { return e.laneAddrAt(b, ix, ptr, 0) }
+
+// laneAddrAt is laneAddr at the index lane of a vector register holds,
+// beyond the first only in the legacy encodings (a gather's lanes on SSE).
+func (e *x86Lowerer) laneAddrAt(b, ix, ptr int, lane byte) x86.Mem {
 	k, a := e.k, e.a
 	r := reloadReg
-	if e.sse {
+	switch {
+	case lane > 0 && e.sse:
+		a.PEXTRD(r, e.reg(ix), lane)
+	case lane > 0:
+		e.fail("lane %d of an index outside the legacy encodings", lane)
+	case e.sse:
 		a.MOVDFromX(r, e.reg(ix))
-	} else {
+	default:
 		a.VMOVDFromX(r, e.reg(ix))
 	}
 	a.SHLimm(r, byte(bits.TrailingZeros(uint(ElemBytes(k.Bufs[b])))))
@@ -692,8 +749,7 @@ func (e *x86Lowerer) node(i int) {
 			return
 		}
 		if k.Nodes[nd.B].Op != OpConst && !e.words[nd.B] {
-			a.MOVStore(shiftCount(), e.reg(nd.B))
-			a.VPSRADMem(e.reg(i), e.reg(nd.A), shiftCount())
+			e.shiftByCount(i, a.VPSRADBy, a.VPSRADMem)
 			return
 		}
 		if k.Nodes[nd.B].Op != OpConst {
@@ -749,13 +805,10 @@ func (e *x86Lowerer) node(i int) {
 		// A shift by a computed count shifts each lane by its own; only a
 		// constant count is an immediate.
 		if e.words[i] && (nd.Op == OpShl || nd.Op == OpShr) && k.Nodes[nd.B].Op != OpConst && !e.words[nd.B] {
-			// One count for every lane, from a general register: through
-			// the count's word below RSP.
-			a.MOVStore(shiftCount(), e.reg(nd.B))
 			if nd.Op == OpShl {
-				a.VPSLLDMem(e.reg(i), e.reg(nd.A), shiftCount())
+				e.shiftByCount(i, a.VPSLLDBy, a.VPSLLDMem)
 			} else {
-				a.VPSRLDMem(e.reg(i), e.reg(nd.A), shiftCount())
+				e.shiftByCount(i, a.VPSRLDBy, a.VPSRLDMem)
 			}
 			return
 		}
@@ -954,6 +1007,20 @@ func (e *x86Lowerer) node(i int) {
 		t := x86.Reg(nd.Tmp - 1)
 		a.VMOVDQULoad(t, tableSlot(0))
 		a.VPSHUFB(e.reg(i), t, e.reg(nd.A))
+	case OpSignBytes:
+		if e.gpr(i) {
+			e.fail("node %d: bytes signed outside vector lanes", i)
+			return
+		}
+		a.VPSIGNB(e.reg(i), e.reg(nd.A), e.reg(nd.B))
+	case OpGather:
+		mask, dst, idx := x86.Reg(nd.Tmp-1), e.reg(i), e.reg(nd.A)
+		if e.gpr(i) || nd.Tmp == 0 || dst == idx || ElemBytes(k.Bufs[nd.Buf]) != 4 {
+			e.fail("node %d: a gather outside vector lanes, or into its index's register", i)
+			return
+		}
+		a.VPCMPEQD(mask, mask, mask)
+		a.VPGATHERDD(dst, e.ptrReg(nd.Buf, nd.Ptr), idx, 4, mask)
 	default:
 		e.fail("node %d: no x86 form of %s.%s", i, nd.Op, nd.Type)
 	}
@@ -1033,6 +1100,15 @@ func (k *Kernel) wordBits(i, depth int) uint32 {
 		return v, ok && v < 32
 	}
 	switch nd.Op {
+	case OpLoad, OpGather:
+		// A word of a table of constants: the bits some word sets.
+		var any uint32
+		for _, w := range k.Bufs[nd.Buf].Words {
+			any |= w
+		}
+		if k.Bufs[nd.Buf].Words != nil {
+			return any
+		}
 	case OpBitcast, OpBroadcast:
 		return k.wordBits(nd.A, depth-1)
 	case OpAnd:
