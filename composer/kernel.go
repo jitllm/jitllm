@@ -181,6 +181,8 @@ type Kernel struct {
 	// passes that walked them side by side add to (eachKernelPar).
 	serial bool
 	fanned *atomic.Int64
+	// fan is the registry's Fan, set with them.
+	fan Fan
 }
 
 // Arg is the call's argument word at byte offset Field: the address of

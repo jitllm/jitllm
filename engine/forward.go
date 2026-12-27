@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"math"
@@ -17,6 +18,7 @@ import (
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
 
+	"github.com/jitllm/jitllm/engine/device/cpu"
 	"github.com/jitllm/jitllm/engine/device/cpudev"
 	"github.com/jitllm/jitllm/nn"
 )
@@ -703,6 +705,11 @@ func NewInstance(m *model.Model, maxSeq int, opts ...Option) (*Instance, error) 
 			return nil, err
 		}
 		g.ownCPU = true
+	}
+	if n := cmp.Or(lo.opt.composeCores, DefaultComposeCores()); n > 0 {
+		if cr := cpu.CrewsOf(c.PoolOptions()...); cr.RanRecently() {
+			defer cr.Lend(n)()
+		}
 	}
 	if lo.store == nil {
 		lo.store = c.Tune
