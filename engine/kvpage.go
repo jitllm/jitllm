@@ -914,6 +914,11 @@ func (s *Instance) migrateRecLayer(li int, toDevice bool) bool {
 		return true
 	}
 	from, to := s.moveRoutes(toDevice)
+	// Nor out of a view that has yet to take its state: reading it would
+	// take the seat.
+	if r, ok := from.recmig.(nn.RecOnUser); ok && r.RecWaits() {
+		return true
+	}
 	conv, state := s.recStaged(li)
 	if from.recmig == nil || to.recmig == nil || !from.recmig.MigrateRec(li, conv, state, false) || !to.recmig.MigrateRec(li, conv, state, true) {
 		return false
