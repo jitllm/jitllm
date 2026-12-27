@@ -49,8 +49,8 @@ func speedCmd(procStart time.Time, args []string) error {
 		"sampling, -r times)")
 	textFile := fs.String("text", "", "-ttft's prompt from this file (all of it; -p only sizes the default prose)")
 	sessions := fs.Int("sessions", 0, "decode N sessions -n tokens, one after another and together "+
-		"(model.Step), interleaved over -r rounds; with -ttft, time one request and N arriving at once, each "+
-		"a distinct prompt stepped by the server's batcher (engine.Batcher)")
+		"(model.Step), interleaved over -r rounds; with -ttft, after the cold request, time one request and N "+
+		"arriving at once, each a distinct prompt stepped by the server's batcher (engine.Batcher), in place of the warm requests")
 	ttftLens := fs.String("ttft-lengths", "", "with -ttft -sessions, the prompt lengths of the batched requests, "+
 		"comma-separated, each at most -p (default -p)")
 	depth := fs.Int("depth", 0, "prefill this many tokens into the decoding session first, so decode is timed at that context length")
@@ -944,6 +944,9 @@ func ttftRun(m *model.Model, attach func(int) (*engine.Instance, error), p, deco
 	tStart := t00.Sub(procStart)
 	fmt.Printf("load %.1f ms (start %.0f + open %.0f + devices %.0f + attach %.0f)   ttft-loaded %.1f ms (ready to the first token; %d compiles after ready)\n",
 		ms(tStart+tOpen+tDev+tAttach), ms(tStart), ms(tOpen), ms(tDev), ms(tAttach), ms(el-tAttach), compiled)
+	if together > 0 {
+		return ttftTogether(m, pool, in, together, reps, lens, text, card())
+	}
 	var warm, read, asks []float64
 	ntok := 0
 	for r := 0; r < reps; r++ {
@@ -964,26 +967,33 @@ func ttftRun(m *model.Model, attach func(int) (*engine.Instance, error), p, deco
 		ntok, float64(cold.Microseconds())/1e3, rates(warm), warm[len(warm)/2])
 	fmt.Printf("ttft warm file reads %s MiB a request\n", rates(read))
 	fmt.Printf("ttft warm composer asks %s a request\n", rates(asks))
-	if together < 1 {
-		return nil
+	return nil
+}
+
+// ttftTogether is speed -ttft -sessions: at each prompt length, one request
+// and together arriving at once, alternated over reps rounds, through the
+// batcher (batchedTTFT), after one untimed round of each at the first length;
+// a round's figure for several requests is their mean time to the first
+// token.
+func ttftTogether(m *model.Model, pool *engine.Pool, in *engine.Instance, together, reps int, lens []int, text string, card nn.LayerDevice) error {
+	if reps < 1 {
+		return fmt.Errorf("speed: -ttft -sessions times -r rounds, and -r is %d", reps)
 	}
-	// One request and together arriving at once, alternated, after one
-	// untimed round of each; a round's figure for several requests is their
-	// mean time to the first token.
-	for _, l := range lens {
-		var one, all []float64
-		for r := -1; r < reps; r++ {
+	for i, l := range lens {
+		var one, all, asks, took []float64
+		for r := min(-1+i, 0); r < reps; r++ {
 			for _, k := range [2]int{1, together} {
 				if r%2 == 1 {
 					k = together + 1 - k
 				}
-				a0 := composerAsks(in)
+				a0, c0 := composerAsks(in), composing(in)
 				got, err := batchedTTFT(m, pool, k, l, r, text)
 				if err != nil {
 					return err
 				}
-				if a := composerAsks(in) - a0; r >= 0 && a != 0 {
-					return fmt.Errorf("speed: %d batched request(s) asked the composer %d time(s)", k, a)
+				if r >= 0 {
+					asks = append(asks, float64(composerAsks(in)-a0))
+					took = append(took, float64((composing(in)-c0).Microseconds())/1e3)
 				}
 				mean := 0.0
 				for _, d := range got {
@@ -1002,8 +1012,30 @@ func ttftRun(m *model.Model, attach func(int) (*engine.Instance, error), p, deco
 		slices.Sort(all)
 		fmt.Printf("ttft batched %d tok: 1 request %s ms (median %.2f)   %d at once %s ms (median %.2f, their mean)\n",
 			l, rates(one), one[len(one)/2], together, rates(all), all[len(all)/2])
+		last := ""
+		if g, ok := card.(*gpu.GPU); ok {
+			last = g.Stats().AskedLast
+		}
+		// A request is to compose nothing; one that does says so here, with
+		// what it cost, rather than hide it in the figure above.
+		fmt.Printf("ttft batched %d tok: composer asks %s a timed request, composing %s ms; the card asked last for %s\n",
+			l, rates(asks), rates(took), cmp.Or(last, "nothing"))
 	}
 	return nil
+}
+
+// composing is the time the CPU and every device running a block of the
+// instance have spent composing so far.
+func composing(in *engine.Instance) time.Duration {
+	devs := append([]string{nn.CPU}, in.Locations()...)
+	slices.Sort(devs)
+	var t time.Duration
+	for _, dev := range slices.Compact(devs) {
+		if dev != "" {
+			t += in.Account(dev).Composing
+		}
+	}
+	return t
 }
 
 // batchedTTFT is k requests arriving at once on pool's instance, each a
