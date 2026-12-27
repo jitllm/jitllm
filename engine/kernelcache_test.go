@@ -295,9 +295,9 @@ func TestASecondProcessComposesNothing(t *testing.T) {
 	names := []string{"Llama-3.2-1B-Instruct-Q4_K_M.gguf", "olmoe-1b-7b-0924-instruct-Q4_K_M.gguf"}
 	ran := 0
 	for _, name := range names {
-		path := jlmOf(t, testmodels.Path(name))
 		for _, arm := range kernelArms() {
 			t.Run(name+"/"+arm, func(t *testing.T) {
+				path := jlmOf(t, testmodels.Path(name))
 				dir := t.TempDir()
 				first := kernelChildRun(t, dir, path, arm, "first")
 				if first.Skip != "" {
