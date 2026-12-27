@@ -1402,15 +1402,18 @@ func (g *GPU) Budgets() []Budget {
 
 // HostReserved is how many bytes of the host's memory this tier holds now: what
 // the devices on the host's memory have charged to their pool (blocks, KV
-// pages, scratch, the driver's rounding), plus the packed arena's limit. The
-// host takes it off its own budgets (engine.Instance.SetPageBudget,
-// engine.Instance.SetMemBudget), and it moves with placement: an integrated GPU
-// holding nothing costs the host nothing, however large the pool it may grow
-// into. Zero when no device is on the host's memory and the arena is off.
+// pages, scratch, the driver's rounding), plus what the packed arena retains.
+// The host takes it off its own budgets (engine.Instance.SetPageBudget,
+// engine.Instance.SetMemBudget, the host page cache's ceiling), and it moves
+// with placement: an integrated GPU holding nothing costs the host nothing,
+// however large the pool it may grow into. Zero when no device is on the
+// host's memory and the arena holds nothing.
 //
-// The pool's limit caps the devices; it is not a charge on the host. Charging
-// it was a quarter of the host budget taken from the pager for an iGPU that
-// held no block (TestHostLosesOnlyWhatAUnifiedDeviceHolds).
+// A limit caps; it is not a charge on the host. Charging the pool's limit was
+// a quarter of the host budget taken from the pager for an iGPU that held no
+// block (TestHostLosesOnlyWhatAUnifiedDeviceHolds), and charging the arena's
+// was every byte a streamed container's pages had to stay resident in, for an
+// arena that holds no container weight (TestStreamedPagesAreReadOnce).
 func (g *GPU) HostReserved() uint64 {
 	if g == nil {
 		return 0
@@ -1423,21 +1426,22 @@ func (g *GPU) HostReserved() uint64 {
 	}
 	if g.hostPool == nil {
 		// No device on the host's memory, but the arena is still host memory.
-		return g.arenaReserved() + frames
+		return g.arenaHeld() + frames
 	}
-	return g.hostPool.Used() + g.arenaReserved() + frames
+	return g.hostPool.Used() + g.arenaHeld() + frames
 }
 
-// arenaReserved is the host memory the packed arena may retain. It is host RAM
-// the tier spends, so HostReserved includes it. It is the limit rather than the
-// current usage: the arena fills to its limit on exactly the models where it is
-// on. A unified device that wraps arena bytes charges nothing to its own budget
-// or pool (resident.bytes) because those bytes are counted here, once.
-func (g *GPU) arenaReserved() uint64 {
+// arenaHeld is the host memory the packed arena retains now. It is host RAM
+// the tier spends, so HostReserved includes it; it grows only up to the
+// arena's limit, and the host's budgets follow it as it does (followSystem
+// and the host page cache re-read HostReserved). A unified device that wraps
+// arena bytes charges nothing to its own budget or pool (resident.bytes)
+// because those bytes are counted here, once.
+func (g *GPU) arenaHeld() uint64 {
 	if g == nil || g.Config == nil {
 		return 0
 	}
-	return g.Config.arena.Limit()
+	return g.Config.arena.Used()
 }
 
 // enumerating is do marked as part of a device search.

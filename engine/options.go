@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -55,6 +56,9 @@ type modelOpts struct {
 	// noServingSplit keeps a prefill on the P and E cores beside a decoding
 	// session; see WithServingSplit.
 	noServingSplit bool
+	// composeCores is the cores an instance made beside a running one
+	// composes on; see WithComposeCores.
+	composeCores int
 	// noGroups runs a fused run's matvecs a phase each; see WithMatVecGroups.
 	noGroups bool
 	// prefillChunk pins a prompt chunk's rows on the CPU device; see
@@ -294,6 +298,22 @@ func WithBlockFusion(on bool) Option { return func(l *loadOpts) { l.opt.noFuse =
 // session with no other decoding is not affected, and nothing changes off
 // macOS. Off, a prefill beside a decoder shares the P-cores' crew as before.
 func WithServingSplit(on bool) Option { return func(l *loadOpts) { l.opt.noServingSplit = !on } }
+
+// WithComposeCores sets how many of the CPU's cores an instance made while
+// another runs there composes on: for the composition's length every crew
+// runs its regions on the rest (sched.Crews.Lend), and the composer's
+// goroutines fit the cores lent (sched.Crews.Fan), so a session decoding
+// beside a model loading keeps its cores rather than waiting for a P behind
+// the composer mid-region. Zero is DefaultComposeCores; negative lends none,
+// and the instance composes on every core as it does with nothing running.
+func WithComposeCores(n int) Option { return func(l *loadOpts) { l.opt.composeCores = n } }
+
+// DefaultComposeCores is WithComposeCores' default: a sixth of the process's
+// cores, one at least. On a Xeon E5-2680 v4's twelve, a 1B decoding beside a
+// 7B mixture composing kept its worst gap at about three of its steps with
+// two lent, where one left it the same and took the composition about half
+// again as long, and three let it grow to four or five.
+func DefaultComposeCores() int { return max(runtime.GOMAXPROCS(0)/6, 1) }
 
 // WithMatVecGroups sets whether a fused run's matvecs that read one activation
 // run as one region with the activation's quantization folded in

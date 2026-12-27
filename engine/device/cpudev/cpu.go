@@ -30,6 +30,9 @@ type CPU struct {
 	// table.
 	Tune *tune.Store
 	pool []cpu.PoolOption
+	// crews is the crews pool names, which every instance on c shares with
+	// the other models' instances on them.
+	crews *sched.Crews
 
 	mu     sync.Mutex
 	models map[uint64]*modelOn
@@ -126,7 +129,7 @@ func Open(opts []cpu.Option, pool ...cpu.PoolOption) (*CPU, error) {
 	if cpu.CrewsOf(pool...) == nil {
 		pool = append(pool, cpu.WithSched(sched.WithCrews(sched.NewCrews())))
 	}
-	return &CPU{Target: t, pool: pool}, nil
+	return &CPU{Target: t, pool: pool, crews: cpu.CrewsOf(pool...)}, nil
 }
 
 // PoolOptions is what an instance's workers on c are made with.
@@ -140,7 +143,7 @@ func (c *CPU) of(model uint64) *modelOn {
 	}
 	o := c.models[model]
 	if o == nil {
-		o = &modelOn{forms: Forms{Target: c.Target}}
+		o = &modelOn{forms: Forms{Target: c.Target, fan: c.crews.Fan}}
 		o.arenas.HoldWith(func() { c.HoldModel(model) }, func() { c.ReleaseModel(model) })
 		c.models[model] = o
 	}

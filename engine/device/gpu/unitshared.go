@@ -14,7 +14,7 @@ import (
 // unit in the tune store.
 const (
 	unitSharedTuner = "gpu.unitshared"
-	unitSharedRev   = 1
+	unitSharedRev   = 2
 )
 
 // measuredUnitShared is the bytes of workgroup memory one of d's units holds
