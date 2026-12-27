@@ -18,8 +18,10 @@ import (
 // the SSE tier on amd64, arm64's), at one row and at a prompt chunk's
 // rows, and fails where a kernel that reads the weight is left scalar:
 // neither Vectorize nor Jam ran a loop across lanes (RowJam's rows alone
-// are scalar code). A refused pass leaves a kernel that is right and many
-// times slower, which no correctness gate sees.
+// are scalar code), or where a signed grid type's kernel negates its codes
+// in its lanes rather than signing the input (Signs). A refused pass leaves
+// a kernel that is right and many times slower, which no correctness gate
+// sees.
 func TestComposedCPUWeightReadsVectorize(t *testing.T) {
 	arms := []struct {
 		name string
@@ -80,10 +82,25 @@ func TestComposedCPUWeightReadsVectorize(t *testing.T) {
 // must have taken, as the reason it fails ("" where it passes): a type
 // whose form needs more than lanes states its own.
 func weightReadCriterion(typ quant.Type) func(c Code, rows int) string {
-	switch typ {
-	default:
-		return runsAcrossLanes
+	jt, _ := jlm.TypeOf(typ)
+	if l, ok := jlm.Layout(jt); ok && l.Grid != nil && l.Grid.Signs.Bits > 0 {
+		return signsOnTheInput
 	}
+	return runsAcrossLanes
+}
+
+// signsOnTheInput fails a signed grid type's kernel that negates its codes
+// a weight at a time, Jam's lanes or not: across lanes as words of bytes,
+// the codes' signs are an add of bytes a word and the dot then takes their
+// magnitudes apart again, where Signs makes them one byte sign of the input.
+func signsOnTheInput(c Code, rows int) string {
+	if why := runsAcrossLanes(c, rows); why != "" {
+		return why
+	}
+	if !slices.Contains(c.Passes, "signs") {
+		return "negates its codes a weight at a time"
+	}
+	return ""
 }
 
 // runsAcrossLanes fails a kernel neither Vectorize nor Jam ran across
