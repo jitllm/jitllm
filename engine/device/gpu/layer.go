@@ -232,11 +232,16 @@ type streamBank struct {
 	owned uint64
 	hit   []bool
 	// admit has lookup take a page for a missed expert only where a slot is
-	// free or the expert has been selected before (heat); the rest of the
-	// step's misses are left for the host (admits).
-	// filled is the pages the step's fill brought in, for its counts.
+	// free or its heat leads the coldest page it could take by more than bar
+	// selections (admitSlot); the rest of the step's misses are left for the
+	// host. filled is the pages the step's fill brought in, for its counts.
 	admit  bool
+	bar    float64
 	filled int
+	// rec, when half is above 0, is the block's own counts admitSlot reads,
+	// halved every half steps (recSteps counts them).
+	half, recSteps int
+	rec            []uint32
 	// missEst is the fraction of this block's recent decode steps whose
 	// selection missed the space (noteMiss), 0 for a block not yet stepped.
 	missEst float32
@@ -508,9 +513,16 @@ func (st *streamBank) lookup(g *devTier) {
 		}
 		// There always is a victim: the space holds more slots than a call
 		// selects distinct experts (pagedRows).
-		v := sp.victim(st)
-		if st.admit && !st.scan && !st.admits(v, e) {
-			continue
+		var v int32
+		if st.admit && !st.scan {
+			var ok bool
+			if v, ok = st.admitSlot(e, st.bar); !ok {
+				g.AdmitRefused++
+				continue
+			}
+			g.Admitted++
+		} else {
+			v = sp.victim(st)
 		}
 		if o := sp.take(v, st, e); o != nil && o != st {
 			g.CrossBlockEvictions++
@@ -549,15 +561,55 @@ func (st *streamBank) noteMiss(missed bool) {
 // calm says the block's steps have rarely missed: the card may run it alone.
 func (st *streamBank) calm() bool { return st.missEst < cardBlockMissMost }
 
-// admits says expert e of st is worth the page in slot v: the slot is free,
-// or e has been selected twice in the block's count, this step's among them,
-// so a page one step selects is run where it is and not paid for twice.
-func (st *streamBank) admits(v int32, e uint32) bool {
-	o := st.sp.owner[v]
-	if o.st == nil || len(st.heat) != st.nExpert || int(o.e) >= len(o.st.heat) {
-		return true
+// admitSlot is the slot missed expert e of st takes under admission, and
+// whether it takes one: the coldest by heat of a free slot, a page of heat
+// 0, and the pages the space gives up first, each block's least recently
+// used (the ones victim weighs), where e's heat leads that page's by more
+// than bar selections. A lead is the host runs the page saves over the
+// heat's window, the past window standing for the next; a page a call of
+// st's needs is not taken.
+func (st *streamBank) admitSlot(e uint32, bar float64) (int32, bool) {
+	sp := st.sp
+	he := st.heatOf(int32(e))
+	if len(st.admitCounts()) != st.nExpert || float64(he) <= bar {
+		return -1, false
 	}
-	return st.heat[e] >= 2
+	if sp.free.head >= 0 {
+		return sp.free.head, true
+	}
+	v, cold := int32(-1), ^uint32(0)
+	for _, b := range sp.members {
+		s := b.pages.head
+		if s < 0 || b == st && (sp.used[s] == st.calls || sp.hold[s] == sp.serial) {
+			continue
+		}
+		if h := b.heatOf(sp.owner[s].e); h < cold {
+			v, cold = s, h
+		}
+	}
+	if v < 0 || cold >= he || float64(he-cold) <= bar {
+		return -1, false
+	}
+	return v, true
+}
+
+// heatOf is expert e's count as admission reads it (admitCounts), 0 where
+// it keeps none.
+func (st *streamBank) heatOf(e int32) uint32 {
+	c := st.admitCounts()
+	if e < 0 || int(e) >= len(c) {
+		return 0
+	}
+	return c[e]
+}
+
+// admitCounts is the counts admission reads: the block's own recent ones
+// where it keeps them (half), else the session's heat.
+func (st *streamBank) admitCounts() []uint32 {
+	if st.half > 0 {
+		return st.rec
+	}
+	return st.heat
 }
 
 // count adds this token's selection, which the card routed, to uses -- the
@@ -583,6 +635,22 @@ func (st *streamBank) count(uses []uint32) {
 	for _, e := range st.sel {
 		if int(e) < len(st.heat) && st.heat[e] != ^uint32(0) {
 			st.heat[e]++
+		}
+	}
+	if st.half <= 0 {
+		return
+	}
+	if len(st.rec) != st.nExpert {
+		st.rec = make([]uint32, st.nExpert)
+	}
+	if st.recSteps++; st.recSteps%st.half == 0 {
+		for i := range st.rec {
+			st.rec[i] >>= 1
+		}
+	}
+	for _, e := range st.sel {
+		if int(e) < len(st.rec) && st.rec[e] != ^uint32(0) {
+			st.rec[e]++
 		}
 	}
 }

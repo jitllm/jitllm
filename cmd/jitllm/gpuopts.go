@@ -142,22 +142,41 @@ func gpuOptions() []gpu.Option {
 	}
 	// JITLLM_GPU_MISS pins where a step's missed expert pages run: host runs
 	// them on the CPU, upload sends them to the card; unset, the measured
-	// rates decide. admit sends a miss to the host unless its expert has been
-	// selected twice, alternate takes the two by turns to measure both on one
+	// rates decide. alternate takes the two by turns to measure both on one
 	// cache state. JITLLM_GPU_MISS_FROM=n runs a decode step missing n pages
-	// or more on the host.
+	// or more on the host. JITLLM_GPU_ADMIT=0 runs every miss of a decode step
+	// the host is the cheaper for there, none uploaded by heat; a positive
+	// value scales the heat lead an admitted page needs
+	// (gpu.WithExpertAdmission). JITLLM_GPU_ADMIT_HALF=n has admission read
+	// the block's own counts halved every n steps, -1 the session's heat
+	// (gpu.WithAdmissionHalf).
 	if n := num("JITLLM_GPU_MISS_FROM"); n > 0 {
 		o = append(o, gpu.WithMissFrom(n))
+	}
+	if h := num("JITLLM_GPU_ADMIT_HALF"); h != 0 {
+		o = append(o, gpu.WithAdmissionHalf(h))
+	}
+	if set("JITLLM_GPU_ADMIT") {
+		if v, err := strconv.ParseFloat(str("JITLLM_GPU_ADMIT"), 64); err == nil {
+			o = append(o, gpu.WithExpertAdmission(v != 0, v))
+		}
 	}
 	switch str("JITLLM_GPU_MISS") {
 	case "host":
 		o = append(o, gpu.WithMissRates(1e3, 1e12))
 	case "upload":
 		o = append(o, gpu.WithMissRates(1e12, 1e3))
-	case "admit":
-		o = append(o, gpu.WithMissAdmit(true))
 	case "alternate":
 		o = append(o, gpu.WithMissAlternate(true))
+	}
+	// JITLLM_GPU_MISS_RATES=up,host states the two rates in GiB/s
+	// (gpu.WithMissRates), so a run's misses are priced alike on any box.
+	if up, host, ok := strings.Cut(str("JITLLM_GPU_MISS_RATES"), ","); ok {
+		u, eu := strconv.ParseFloat(up, 64)
+		h, eh := strconv.ParseFloat(host, 64)
+		if eu == nil && eh == nil && u > 0 && h > 0 {
+			o = append(o, gpu.WithMissRates(u*(1<<30), h*(1<<30)))
+		}
 	}
 	if v := str("JITLLM_ARENA"); v != "" {
 		if n, err := gpu.ParseBytes(v); err == nil {

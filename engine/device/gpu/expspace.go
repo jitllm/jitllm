@@ -311,6 +311,40 @@ func (g *devTier) missUploads(sp *expSpace, union, rows int, oneRow bool) bool {
 	return cheaper
 }
 
+// admitBar is the heat lead, in selections over the heat's window, a
+// decode step's missed expert needs over the page it would take for the
+// step to upload it (streamBank.admitSlot): a selection the page serves is a
+// host run of the page saved, so the lead pays for the upload where it
+// exceeds the host's rate over the upload's, the one-row steps' rates
+// missUploads prices them at (WithMissRates' where stated), times
+// the admission's scale. false where admission is off, the steps take turns
+// or a page count decides (WithMissFrom), either rate is not measured yet,
+// or the host runs a page no cheaper than the upload brings it.
+func (g *devTier) admitBar() (float64, bool) {
+	if g.kb.noAdmit || g.kb.missAlternate || g.kb.missFrom > 0 {
+		return 0, false
+	}
+	up, host := g.Stats.MissRates(0)
+	if r := g.kb.missRates[0]; r > 0 {
+		up = r
+	}
+	if r := g.kb.missRates[1]; r > 0 {
+		host = r
+	}
+	// A bar of 1 or less prices a page cheaper uploaded than run on the
+	// host once: missUploads sent the step to the host against its rates,
+	// to measure the host again (missProbeFrom), and the step runs whole
+	// there for that measurement.
+	if up <= 0 || host <= up {
+		return 0, false
+	}
+	scale := g.kb.admitScale
+	if scale <= 0 {
+		scale = 1
+	}
+	return scale * host / up, true
+}
+
 // missProbeFrom is the first of the doubling step counts of a phase at
 // which missUploads sends a step to the side its measured rates refuse, so
 // that side is measured again: a side's first run measures it cold, and

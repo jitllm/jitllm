@@ -2321,6 +2321,7 @@ func (sv *servedPart) pagesIn(g *devTier, s backend.Session, bs *blockScratch, i
 	}
 	g.MidReads++
 	g.TStreamWait += time.Since(tw)
+	st.half = g.kb.admitHalfSteps()
 	st.count(uses)
 	arm, pages, tm := 0, 0, time.Now()
 	if st.cached() {
@@ -2423,12 +2424,12 @@ func (sv *servedPart) byCost(g *devTier, s backend.Session, bs *blockScratch, in
 		return false, nil
 	}
 	ph := sv.phase()
-	if g.kb.missAdmit && offered && sv.rows <= 1 && g.kb.missRates == [2]float64{} && !g.kb.missAlternate {
-		return sv.admitSplit(g, s, bs, inst, l, out, ph, lc, cin, cout)
-	}
 	if g.missUploads(l.stream.sp, union, rows, sv.rows <= 1) {
 		g.MissUploads[ph]++
 		return false, nil
+	}
+	if bar, ok := g.admitBar(); ok && offered && sv.rows <= 1 {
+		return sv.admitSplit(g, s, bs, inst, l, out, ph, bar, lc, cin, cout)
 	}
 	split := false
 	var err error
@@ -2455,28 +2456,30 @@ func (sv *servedPart) phase() int {
 	return 0
 }
 
-// admitSplit is byCost's step where nothing pins the choice: the missed
-// pages worth a slot (streamBank.admits) are uploaded, and the host runs the
-// rest where they are, so the space keeps the experts that serve many steps
-// and a page one step selects costs a host run and no upload. true where the
-// step split.
-func (sv *servedPart) admitSplit(g *devTier, s backend.Session, bs *blockScratch, inst *partInst, l *layer, out *nn.SplitOut, ph int, lc *launcher, cin, cout []backend.Buf) (bool, error) {
+// admitSplit is byCost's decode step whose misses the host runs the
+// cheaper: the missed pages worth a slot at bar (streamBank.admitSlot) are
+// uploaded, and the host runs the rest where they are, so the space comes
+// to hold the experts that serve many steps while a page few steps select
+// costs a host run and no upload. true where the step split.
+func (sv *servedPart) admitSplit(g *devTier, s backend.Session, bs *blockScratch, inst *partInst, l *layer, out *nn.SplitOut, ph int, bar float64, lc *launcher, cin, cout []backend.Buf) (bool, error) {
 	st := l.stream
 	tf := time.Now()
-	st.admit = true
+	hits := g.StreamCacheHits
+	st.admit, st.bar = true, bar
 	err := st.fill(g, s, l, st.nExpert)
 	st.admit = false
+	// The step's hits are splitIn's to count.
+	g.StreamCacheHits = hits
 	if err != nil {
 		st.forget()
 		return false, err
 	}
-	g.fillDone(time.Since(tf))
 	st.filled = len(st.items)
 	if st.filled > 0 {
+		g.fillDone(time.Since(tf))
 		g.MissUploads[ph]++
 		g.MissUpBytes[ph] += float64(st.filled * st.pageBytes())
 		g.MissUpSecs[ph] += time.Since(tf).Seconds()
-		g.StreamFills++
 	}
 	left, _ := st.missed()
 	split, err := sv.splitIn(g, s, bs, inst, l, out, lc, cin, cout)

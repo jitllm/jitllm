@@ -806,6 +806,11 @@ type Stats struct {
 	// SplitAhead counts the split steps that launched their codes past the
 	// banks before the host ran its share, the card running them meanwhile.
 	SplitAhead int
+	// Admitted counts the pages a decode step's admission (admitSplit)
+	// uploaded, each expert's heat leading the coldest page it could take,
+	// a free slot weighing none, by more than the bar; AdmitRefused the
+	// misses it left to the host.
+	Admitted, AdmitRefused int
 	// MissUploads and MissHosted count the steps whose selection missed the
 	// page space and whose misses were uploaded or run on the host, by phase
 	// (0 a one-row step, 1 a step of several rows), as the measured cost
@@ -1356,6 +1361,8 @@ func (s *Stats) add(o Stats) {
 	s.SplitMisses += o.SplitMisses
 	s.SplitFills += o.SplitFills
 	s.SplitAhead += o.SplitAhead
+	s.Admitted += o.Admitted
+	s.AdmitRefused += o.AdmitRefused
 	for ph := range s.MissUpBytes {
 		s.MissUpBytes[ph] += o.MissUpBytes[ph]
 		s.MissUpSecs[ph] += o.MissUpSecs[ph]

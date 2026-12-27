@@ -125,22 +125,71 @@ func TestARefusedSideIsMeasuredAgain(t *testing.T) {
 	}
 }
 
-// A missed expert is taken a page only where a slot is free or it has been
-// selected before: the host runs the rest where they are.
-func TestAMissIsAdmittedOnceSelectedTwice(t *testing.T) {
-	sp := newExpSpace(2, spaceAlign)
-	st := &streamBank{nExpert: 4, sp: sp}
-	st.slotOf, st.pages = []int32{-1, -1, -1, -1}, slotList{-1, -1}
-	st.heat = []uint32{5, 1, 3, 0}
-	if !st.admits(sp.free.head, 3) {
-		t.Fatal("a free slot was refused")
+// A missed expert takes the coldest by heat of a free slot, a page of heat
+// 0, and the pages the space gives up first, one a block, where its heat
+// leads that page's by more than the bar; a page the block's call needs is
+// not weighed.
+//
+// VIOLATION SIGNATURE. The first block's least recently used page in place
+// of the coldest: "took slot -1, false; want slot 2".
+func TestAMissIsAdmittedByItsHeatLead(t *testing.T) {
+	sp := newExpSpace(3, spaceAlign)
+	a, b := &streamBank{nExpert: 4, li: 0}, &streamBank{nExpert: 4, li: 1}
+	a.join(sp, 4)
+	b.join(sp, 4)
+	a.heat, b.heat = []uint32{9, 1, 7, 0}, []uint32{2, 6, 0, 0}
+	if v, ok := a.admitSlot(2, 6); !ok || v != sp.free.head {
+		t.Fatalf("an expert of heat 7 at a bar of 6 was refused a free slot: slot %d, %v", v, ok)
 	}
-	sp.take(0, st, 0)
-	sp.take(1, st, 1)
-	if !st.admits(0, 2) {
-		t.Fatal("an expert selected 3 times was refused")
+	if _, ok := a.admitSlot(2, 7); ok {
+		t.Fatal("an expert of heat 7 took a free slot at a bar of 7")
 	}
-	if st.admits(1, 1) {
-		t.Fatal("an expert selected once took a page")
+	sp.take(0, a, 0)
+	sp.take(1, a, 1)
+	sp.take(2, b, 0)
+	a.calls++
+	if v, ok := a.admitSlot(2, 4); !ok || v != 2 {
+		t.Fatalf("an expert of heat 7 over a coldest page of heat 2 at a bar of 4 took slot %d, %v; want slot 2", v, ok)
+	}
+	if _, ok := a.admitSlot(2, 5); ok {
+		t.Fatal("a lead of 5 cleared a bar of 5")
+	}
+	if _, ok := a.admitSlot(3, 0); ok {
+		t.Fatal("an expert never selected took a page")
+	}
+	sp.touch(a, 0)
+	if v, ok := a.admitSlot(2, 5); !ok || v != 1 {
+		t.Fatalf("with the call holding slot 0, an expert of heat 7 over slot 1's heat 1 took slot %d, %v; want slot 1", v, ok)
+	}
+}
+
+// The bar is the host's measured rate over the upload's, one-row steps',
+// or the stated ones where stated, scaled; off, a page count deciding,
+// unmeasured rates and a host no faster than the upload (a step probing the
+// host, which runs whole there to be measured) admit nothing.
+func TestTheAdmissionBarIsPricedByTheRates(t *testing.T) {
+	const gib = 1 << 30
+	tier := func(kb knobs, up, host float64) *devTier {
+		st := Stats{MissUpBytes: [2]float64{up}, MissUpSecs: [2]float64{1}, MissHostBytes: [2]float64{host}, MissHostSecs: [2]float64{1}}
+		return &devTier{devShared: &devShared{Config: &Config{kb: kb}}, Stats: &st}
+	}
+	if bar, ok := tier(knobs{}, 5*gib, 20*gib).admitBar(); !ok || bar != 4 {
+		t.Fatalf("a host at 20 GiB/s and an upload at 5: bar %v, %v; want 4", bar, ok)
+	}
+	if bar, ok := tier(knobs{admitScale: 0.5}, 5*gib, 20*gib).admitBar(); !ok || bar != 2 {
+		t.Fatalf("scaled by a half: bar %v, %v; want 2", bar, ok)
+	}
+	if bar, ok := tier(knobs{missRates: [2]float64{1, 3}}, 0, 0).admitBar(); !ok || bar != 3 {
+		t.Fatalf("rates stated at 1 and 3, none measured: bar %v, %v; want 3", bar, ok)
+	}
+	for name, g := range map[string]*devTier{
+		"off":             tier(knobs{noAdmit: true}, 5*gib, 20*gib),
+		"a page count":    tier(knobs{missFrom: 4}, 5*gib, 20*gib),
+		"host unmeasured": tier(knobs{}, 5*gib, 0),
+		"a host probe":    tier(knobs{}, 5*gib, 4*gib),
+	} {
+		if _, ok := g.admitBar(); ok {
+			t.Fatalf("%s: admission priced", name)
+		}
 	}
 }

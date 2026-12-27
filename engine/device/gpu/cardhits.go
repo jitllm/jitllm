@@ -320,6 +320,7 @@ func (g *devTier) cardCheck(s backend.Session, segs []submitArgs, sid uint64) er
 				break
 			}
 			copy(st.sel, sel)
+			st.half = g.kb.admitHalfSteps()
 			st.count(g.hostFns[sid][li].uses)
 			st.calls++
 			for _, e := range st.sel {

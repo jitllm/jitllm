@@ -41,7 +41,9 @@ type knobs struct {
 	pageFault     PageFault   // read a routed expert's wrong page on purpose
 	missRates     [2]float64  // a miss's upload and host rates, bytes a second, in place of the measured
 	missAlternate bool        // a full space's missing steps run on the host and upload by turns
-	missAdmit     bool        // a miss runs on the host unless its expert is worth a page
+	noAdmit       bool        // a decode step the host is the cheaper for runs every miss there, none admitted by heat
+	admitScale    float64     // the admission bar's multiple of its measured price; 0 is 1
+	admitHalf     int         // the block's steps between halvings of the counts admission reads; 0 is admitHalfDefault, below 0 reads the session's heat
 	missFrom      int         // a decode step missing this many pages or more runs them on the host
 	store         *tune.Store // the machine's measurements and the tuners' answers; nil keeps none
 }
@@ -281,10 +283,39 @@ func WithMissRates(upload, host float64) Option {
 // many pages that it wins; a page it runs is not held for the steps after.
 func WithMissFrom(n int) Option { return func(o *openOpts) { o.kb.missFrom = n } }
 
-// WithMissAdmit has a step's missed pages uploaded only where their expert
-// has been selected twice in the block's count (streamBank.admits) or a slot
-// is free, the host running the rest where they are.
-func WithMissAdmit(on bool) Option { return func(o *openOpts) { o.kb.missAdmit = on } }
+// WithExpertAdmission sets whether a decode step whose misses the host runs
+// the cheaper uploads those of its missed experts worth a page
+// (streamBank.admitSlot): an expert whose heat leads the coldest page the
+// space would give up by more than the bar, the bar the host runs a page
+// saves priced against its upload at the measured rates (devTier.admitBar),
+// times scale (0 is 1). On by default.
+func WithExpertAdmission(on bool, scale float64) Option {
+	return func(o *openOpts) { o.kb.noAdmit, o.kb.admitScale = !on, scale }
+}
+
+// WithAdmissionHalf sets the counts admission weighs (admitSlot): the
+// block's own counts of what its steps selected, halved every half steps
+// (0 is admitHalfDefault), or with half below 0 the session's heat, which
+// a long prompt's selections fill.
+func WithAdmissionHalf(half int) Option {
+	return func(o *openOpts) { o.kb.admitHalf = half }
+}
+
+// admitHalfDefault is the steps between halvings of the counts admission
+// reads where the caller states none.
+const admitHalfDefault = 16
+
+// admitHalfSteps is the steps between halvings of the counts admission reads, 0
+// where it reads the session's heat.
+func (k *knobs) admitHalfSteps() int {
+	switch {
+	case k.admitHalf < 0:
+		return 0
+	case k.admitHalf == 0:
+		return admitHalfDefault
+	}
+	return k.admitHalf
+}
 
 // WithMissAlternate has a step missing a full space's pages run them on the
 // host and upload them by turns, so both costs are measured on one cache
