@@ -177,3 +177,41 @@ func TestComposedCPUPicturePILFixedClassForms(t *testing.T) {
 	}
 	t.Logf("%d band passes of a fixed size formed, each with its 5 sums held to their live rows", formed)
 }
+
+// TestComposedCPURopeTableLoopsKeepTheirTrips forms rotary tables of one
+// pair up to 64 for steps of one row up to 2048 on the CPU. A table's rows
+// are its calls (RowCalls) or a single row, so no loop of it runs over its
+// live rows (Kernel.Rows): each forms, and no loop of it is held to a
+// count. A bound put on the loop over its pairs computes too few of them,
+// and one on a loop of one trip keeps it from folding away (a form that
+// does not compose, or a held loop, is the violation).
+func TestComposedCPURopeTableLoopsKeepTheirTrips(t *testing.T) {
+	r := Default()
+	formed := 0
+	for _, nrot := range []int{2, 4, 6, 8, 16, 64, 128} {
+		for _, rows := range []int{1, 7, 64, 2048} {
+			for _, slots := range []int{1, 6, 14} {
+				g := (&graph.RopeTable{NRot: nrot}).Build()
+				dev := Device{Kind: DeviceCPU, Slots: slots, Lanes: 8, ISA: uint64(cpu.Probe().ISA()), ExactDiv: true}
+				req := Request{Graph: g, Rotaries: []graph.Rotary{{NRot: nrot, Base: 10000}}, Apart: true,
+					Step: Step{Rows: rows, Page: 64, Keys: 1, ActWindow: 32, Seqs: 1}, Device: dev}
+				ks, err := r.formKernels(req)
+				if err != nil {
+					t.Fatalf("%d turned, %d rows, %d slots: %v", nrot, rows, slots, err)
+				}
+				for _, k := range ks {
+					for li, l := range k.Loops {
+						if k.Rows != 0 && l.Capped {
+							t.Fatalf("%d turned, %d rows, %d slots: %s's loop %d (%d trips) is held to the table's live rows", nrot, rows, slots, k.Name, li, l.Trip)
+						}
+					}
+				}
+				if _, _, err := r.Form(req); err != nil {
+					t.Fatalf("%d turned, %d rows, %d slots: %v", nrot, rows, slots, err)
+				}
+				formed++
+			}
+		}
+	}
+	t.Logf("%d rotary tables formed, none of their loops held to the live rows", formed)
+}
