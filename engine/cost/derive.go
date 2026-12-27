@@ -31,6 +31,8 @@ type Stated struct {
 	// Shared is the workgroup memory a unit holds, Regs a thread's registers
 	// at the most resident threads, ThreadRegs the most one thread addresses.
 	Shared, Regs, ThreadRegs int
+	// GroupShared is the workgroup memory one workgroup may declare.
+	GroupShared int
 	// L1Bytes is the data cache one unit holds, L2Bytes the last cache.
 	L1Bytes, L2Bytes int64
 	// ClockHz is the clock its units issue at, MemClockHz its memory's and
@@ -152,7 +154,7 @@ func Derive(s Stated) Profile {
 	d := Device{
 		Device: composer.Device{
 			Kind: s.Kind, Slots: threads, Lanes: lanes, Units: s.Units,
-			Regs: s.Regs, ThreadRegs: s.ThreadRegs, Shared: s.Shared,
+			Regs: s.Regs, ThreadRegs: s.ThreadRegs, Shared: s.Shared, GroupShared: s.GroupShared,
 			ExactDiv: composer.ExactDivOn(s.API), VectorLoads: composer.VectorLoadsOn(s.API),
 		},
 		Units:     s.Units,

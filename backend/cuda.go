@@ -1060,6 +1060,10 @@ func (c *cudaDev) Multiprocessors() int { return c.d.Multiprocessors() }
 
 func (c *cudaDev) SharedPerMultiprocessor() int { return c.d.SharedPerMultiprocessor() }
 
+// SharedPerWorkgroup is the most a block may declare with its dynamic memory
+// opted in, as a launch past 48 KiB does (Module.SetDynamicShared).
+func (c *cudaDev) SharedPerWorkgroup() int { return c.d.SharedPerBlock() }
+
 func (c *cudaDev) ThreadRegisters() int { return c.d.ThreadRegisters() }
 
 // MostThreadRegisters is the device's per-thread limit, or the .maxnreg every

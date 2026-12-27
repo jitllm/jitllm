@@ -251,12 +251,12 @@ func (s *Store) Card(d backend.Device) (cost.Profile, bool) {
 		if k, ok := cardOf(d); ok {
 			if p, ok := s.saved(k, composer.DeviceGPU); ok {
 				p.Name, p.API = probe.GPUName(d), d.API()
-				return p, true
+				return statesGroupShared(p, d), true
 			}
 		}
 	}
 	st := s.stated(d)
-	p := cost.Of(st)
+	p := statesGroupShared(cost.Of(st), d)
 	if !p.Derived() || st.MemoryStated() {
 		return p, Sound(p.Device, composer.DeviceGPU)
 	}
@@ -264,6 +264,16 @@ func (s *Store) Card(d backend.Device) (cost.Profile, bool) {
 		p = p.Measured(r, "its memory read on this machine")
 	}
 	return p, Sound(p.Device, composer.DeviceGPU)
+}
+
+// statesGroupShared is p with the workgroup memory one workgroup of d may
+// declare where p records none: a table row or a saved profile measured
+// before the figure was recorded prices forms the tier would not make.
+func statesGroupShared(p cost.Profile, d backend.Device) cost.Profile {
+	if p.Device.GroupShared == 0 {
+		p.Device.GroupShared = backend.GroupShared(d)
+	}
+	return p
 }
 
 // memoryRate is the rate card d's memory serves as this machine measured it,

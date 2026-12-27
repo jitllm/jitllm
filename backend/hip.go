@@ -141,6 +141,10 @@ func (h *hipDev) Arch() string { return h.d.Arch }
 // Slots is compute units times resident threads per unit.
 func (h *hipDev) Slots() int { return h.d.Slots() }
 
+// SharedPerWorkgroup is the LDS one workgroup may declare
+// (hipDeviceAttributeMaxSharedMemoryPerBlock).
+func (h *hipDev) SharedPerWorkgroup() int { return h.d.SharedPerBlock() }
+
 // UnifiedMemory: an APU's memory is the host's. Subtract, do not add.
 func (h *hipDev) UnifiedMemory() bool { return h.d.Integrated() }
 
