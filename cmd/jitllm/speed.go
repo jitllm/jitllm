@@ -40,7 +40,7 @@ func speedCmd(procStart time.Time, args []string) error {
 	n := fs.Int("n", 128, "generated tokens")
 	reps := fs.Int("r", 3, "timed repetitions")
 	vram := memoryFlag(fs, "vram", "device weight budget, bytes or 3G/512M, or a percent of each device's total (80%); 0 asks each device what it has free")
-	cpuProf := fs.String("cpuprofile", "", "write a CPU profile of the timed prompts (not the warm-up or the decodes) here")
+	cpuProf := fs.String("cpuprofile", "", "write a CPU profile of the timed prompts (not the warm-up or the decodes) here; with -sessions, of each arm's first round as FILE.alone and FILE.joint")
 	tgProf := fs.String("tgprofile", "", "write a CPU profile of the timed decodes here")
 	gcStats := fs.Bool("gcstats", false, "print what the Go collector did during each timed prompt and decode: allocations a token, cycles, pauses, GC CPU")
 	memProf := fs.String("memprofile", "", "write allocation profiles at every allocation (MemProfileRate 1) around the first timed prompt and decode, as PREFIX.{0,pp,tg0,tg}; diff with pprof -base")
@@ -49,7 +49,10 @@ func speedCmd(procStart time.Time, args []string) error {
 		"sampling, -r times)")
 	textFile := fs.String("text", "", "-ttft's prompt from this file (all of it; -p only sizes the default prose)")
 	sessions := fs.Int("sessions", 0, "decode N sessions -n tokens, one after another and together "+
-		"(model.Step), interleaved over -r rounds")
+		"(model.Step), interleaved over -r rounds; with -ttft, time one request and N arriving at once, each "+
+		"a distinct prompt stepped by the server's batcher (engine.Batcher)")
+	ttftLens := fs.String("ttft-lengths", "", "with -ttft -sessions, the prompt lengths of the batched requests, "+
+		"comma-separated, each at most -p (default -p)")
 	depth := fs.Int("depth", 0, "prefill this many tokens into the decoding session first, so decode is timed at that context length")
 	text := fs.String("depth-text", "", "with -depth, the file whose first -depth tokens are the history instead of the seed sentence repeated: a mixture's routing over real text, which a repeated sentence does not have")
 	traceTokens := fs.Int("trace-tokens", 0, "print, for each of the first N decoded tokens, its time and what it cost the card: experts missed, submissions, replays, history growths, page spaces made, drain")
@@ -473,10 +476,22 @@ func speedCmd(procStart time.Time, args []string) error {
 		return pp, tg, nil
 	}
 	if *ttft {
-		return ttftRun(m, attach, *p, *n, *textFile, *reps, procStart, t00, tOpen, tDev, func() *backend.Counters { return ctr }, func() nn.LayerDevice { return d })
+		lens := []int{*p}
+		if *ttftLens != "" {
+			lens = lens[:0]
+			for f := range strings.SplitSeq(*ttftLens, ",") {
+				l, err := strconv.Atoi(strings.TrimSpace(f))
+				if err != nil || l < 1 || l > *p {
+					return fmt.Errorf("-ttft-lengths: %q is not a length from 1 to -p (%d)", f, *p)
+				}
+				lens = append(lens, l)
+			}
+		}
+		return ttftRun(m, attach, *p, *n, *textFile, *reps, procStart, t00, tOpen, tDev, func() *backend.Counters { return ctr }, func() nn.LayerDevice { return d },
+			*sessions, lens)
 	}
 	if *sessions > 0 {
-		return sessionsRun(attach, prompt, *sessions, *n, *reps, ctr)
+		return sessionsRun(attach, prompt, *sessions, *n, *reps, ctr, d, *cpuProf)
 	}
 	if _, _, err := one(false); err != nil {
 		return err
@@ -610,9 +625,12 @@ func medianF32(v []float32) float32 {
 // sessionsRun is speed -sessions: k sessions on the device, each prefilled
 // with prompt, decode n tokens a round, alternately one session after another
 // and all together through engine.Step. Each arm's rate is the k sessions'
-// tokens over its wall.
-func sessionsRun(attach func(int) (*engine.Instance, error), prompt []int32, k, n, reps int, ctr *backend.Counters) error {
+// tokens over its wall; on a card, each arm's account follows it, a step of
+// the k sessions' tokens at a time, and -cpuprofile (prof) profiles each
+// arm's first round apart.
+func sessionsRun(attach func(int) (*engine.Instance, error), prompt []int32, k, n, reps int, ctr *backend.Counters, d nn.LayerDevice, prof string) error {
 	var alone, together []float64
+	gp, haveGPU := d.(*gpu.GPU)
 	for r := 0; r < 2*reps; r++ {
 		joint := r%2 == 1
 		sts := make([]*engine.Instance, k)
@@ -634,6 +652,33 @@ func sessionsRun(attach func(int) (*engine.Instance, error), prompt []int32, k, 
 			sts[i], toks[i] = st, tok
 		}
 		ctr.CUDAKernelTimes() // clear: only this arm's steps are reported
+		var st0 gpu.Stats
+		if haveGPU {
+			st0 = gp.Stats()
+		}
+		dc0 := ctr.DriverCalls()
+		_, rb0 := ctr.HostReads()
+		cpu0, _ := processUsage()
+		// -cpuprofile takes the first round of each arm, apart.
+		var pf *os.File
+		if prof != "" && r < 2 {
+			name := prof + ".alone"
+			if joint {
+				name = prof + ".joint"
+			}
+			f, err := os.Create(name)
+			if err != nil {
+				return err
+			}
+			if r == 0 {
+				runtime.SetCPUProfileRate(1000)
+			}
+			if err := pprof.StartCPUProfile(f); err != nil {
+				f.Close()
+				return err
+			}
+			pf = f
+		}
 		t0 := time.Now()
 		for range n {
 			if joint {
@@ -658,14 +703,36 @@ func sessionsRun(attach func(int) (*engine.Instance, error), prompt []int32, k, 
 				}
 			}
 		}
-		rate, err := perSecond(fmt.Sprintf("%d sessions x tg%d", k, n), k*n, time.Since(t0))
+		wall := time.Since(t0)
+		if pf != nil {
+			pprof.StopCPUProfile()
+			pf.Close()
+		}
+		rate, err := perSecond(fmt.Sprintf("%d sessions x tg%d", k, n), k*n, wall)
 		if err != nil {
 			return err
 		}
+		arm := fmt.Sprintf("a step of %d sessions one after another", k)
 		if joint {
-			printKernelTimes(os.Stdout, ctr, fmt.Sprintf("a step of %d sessions together", k), n)
-		} else {
-			printKernelTimes(os.Stdout, ctr, fmt.Sprintf("a step of %d sessions one after another", k), n)
+			arm = fmt.Sprintf("a step of %d sessions together", k)
+		}
+		printKernelTimes(os.Stdout, ctr, arm, n)
+		if haveGPU {
+			// Each arm's counters a step of the k sessions' tokens, the
+			// same tokens in both arms.
+			cpu1, _ := processUsage()
+			_, rb1 := ctr.HostReads()
+			now := gp.Stats()
+			fmt.Printf("arm: %s, %.2f tok/s; host CPU %.2f cores busy; %.2f MiB read back; %.2f ragged step(s), %.2f split step(s) (%.2f of several rows), "+
+				"missed: %.2f uploaded / %.2f hosted / %.2f unoffered (one row), %.2f / %.2f / %.2f (rows)\n",
+				arm, rate, (cpu1-cpu0)/wall.Seconds(), float64(rb1-rb0)/float64(n)/(1<<20), float64(now.RowsSteps-st0.RowsSteps)/float64(n),
+				float64(now.SplitSteps-st0.SplitSteps)/float64(n), float64(now.SplitRowSteps-st0.SplitRowSteps)/float64(n),
+				float64(now.MissUploads[0]-st0.MissUploads[0])/float64(n), float64(now.MissHosted[0]-st0.MissHosted[0])/float64(n),
+				float64(now.MissUnoffered[0]-st0.MissUnoffered[0])/float64(n),
+				float64(now.MissUploads[1]-st0.MissUploads[1])/float64(n), float64(now.MissHosted[1]-st0.MissHosted[1])/float64(n),
+				float64(now.MissUnoffered[1]-st0.MissUnoffered[1])/float64(n))
+			printTokenAccount(os.Stdout, st0, now, n, wall)
+			printHostPerToken(os.Stdout, now, st0, ctr.DriverCalls(), dc0, n)
 		}
 		if joint {
 			together = append(together, rate)
@@ -778,7 +845,7 @@ func ttftText(m *model.Model, p int) string {
 // model's instance, as a server's request is: tokenize, take pages, prefill,
 // sample.
 func ttftRun(m *model.Model, attach func(int) (*engine.Instance, error), p, decode int, textFile string, reps int, procStart, t00 time.Time,
-	tOpen, tDev time.Duration, counters func() *backend.Counters, card func() nn.LayerDevice) error {
+	tOpen, tDev time.Duration, counters func() *backend.Counters, card func() nn.LayerDevice, together int, lens []int) error {
 	text := ttftText(m, p)
 	if textFile != "" {
 		b, err := os.ReadFile(textFile)
@@ -897,7 +964,86 @@ func ttftRun(m *model.Model, attach func(int) (*engine.Instance, error), p, deco
 		ntok, float64(cold.Microseconds())/1e3, rates(warm), warm[len(warm)/2])
 	fmt.Printf("ttft warm file reads %s MiB a request\n", rates(read))
 	fmt.Printf("ttft warm composer asks %s a request\n", rates(asks))
+	if together < 1 {
+		return nil
+	}
+	// One request and together arriving at once, alternated, after one
+	// untimed round of each; a round's figure for several requests is their
+	// mean time to the first token.
+	for _, l := range lens {
+		var one, all []float64
+		for r := -1; r < reps; r++ {
+			for _, k := range [2]int{1, together} {
+				if r%2 == 1 {
+					k = together + 1 - k
+				}
+				a0 := composerAsks(in)
+				got, err := batchedTTFT(m, pool, k, l, r, text)
+				if err != nil {
+					return err
+				}
+				if a := composerAsks(in) - a0; r >= 0 && a != 0 {
+					return fmt.Errorf("speed: %d batched request(s) asked the composer %d time(s)", k, a)
+				}
+				mean := 0.0
+				for _, d := range got {
+					mean += float64(d.Microseconds()) / 1e3 / float64(k)
+				}
+				switch {
+				case r < 0:
+				case k == 1:
+					one = append(one, mean)
+				default:
+					all = append(all, mean)
+				}
+			}
+		}
+		slices.Sort(one)
+		slices.Sort(all)
+		fmt.Printf("ttft batched %d tok: 1 request %s ms (median %.2f)   %d at once %s ms (median %.2f, their mean)\n",
+			l, rates(one), one[len(one)/2], together, rates(all), all[len(all)/2])
+	}
 	return nil
+}
+
+// batchedTTFT is k requests arriving at once on pool's instance, each a
+// distinct prompt of n tokens (round names it apart from every other
+// round's, so no prefix is shared), admitted and stepped by an
+// engine.Batcher as the server's step loop does: each request's time from
+// its arrival, tokenized, to its first token.
+func batchedTTFT(m *model.Model, pool *engine.Pool, k, n, round int, text string) ([]time.Duration, error) {
+	b := engine.NewBatcher(m, pool, k, n+1)
+	defer b.Close()
+	seqs := make([]*engine.Seq, k)
+	for i := range seqs {
+		ids := m.Vocab.Encode(fmt.Sprintf("Request %d of round %d. %s", i, round, text), true)
+		if len(ids) < n {
+			return nil, fmt.Errorf("speed: the prompt holds %d tokens, a batched request wants %d", len(ids), n)
+		}
+		seqs[i] = &engine.Seq{Prompt: ids[:n], MaxTokens: 1}
+	}
+	got := make([]time.Duration, k)
+	t0 := time.Now()
+	for _, s := range seqs {
+		b.Submit(s)
+	}
+	for left := k; left > 0; {
+		done, err := b.Step()
+		if err != nil {
+			return nil, err
+		}
+		for _, s := range done {
+			if s.Err != nil {
+				return nil, s.Err
+			}
+			got[slices.Index(seqs, s)] = time.Since(t0)
+			left--
+		}
+	}
+	if st := b.Stats(); st.PromptRows != k*n {
+		return nil, fmt.Errorf("speed: %d batched request(s) ran %d prompt rows, not their %d", k, st.PromptRows, k*n)
+	}
+	return got, nil
 }
 
 // firstTokenHonest refuses a request whose clock did not stop at its first
