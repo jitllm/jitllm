@@ -30,8 +30,10 @@ func declaredShared(k *ir.Kernel) int {
 // on one stating 16 KiB: no kernel may declare more than the device holds,
 // and at 32 KiB every case forms; below it a form that cannot fit is
 // refused by name.
-// The violation, the same forms on a device stating none, must exceed 32
-// KiB somewhere, or the gate bounds nothing.
+// The violation, the same forms on a device stating a megabyte (more than
+// any form asks, so the profile's own figures size them), must exceed 32
+// KiB somewhere, or the gate bounds nothing. A device stating none is
+// refused by name (TestAFormIsSizedByTheWorkgroupMemoryTheDeviceStates).
 func TestFormsHoldTheDevicesWorkgroupMemory(t *testing.T) {
 	cases := []attendRowsCase{
 		{8, 2, 64, 0, false, false},
@@ -47,7 +49,8 @@ func TestFormsHoldTheDevicesWorkgroupMemory(t *testing.T) {
 		{8, 2, 512, 0, false, true},
 	}
 	unbounded, refused := 0, 0
-	for _, shared := range []int{0, 32 << 10, 16 << 10} {
+	const roomy = 1 << 20
+	for _, shared := range []int{roomy, 32 << 10, 16 << 10} {
 		for _, matrix := range []bool{false, true} {
 			for _, rows := range []int{1, 64, 512} {
 				for _, c := range cases {
@@ -60,7 +63,7 @@ func TestFormsHoldTheDevicesWorkgroupMemory(t *testing.T) {
 					}
 					b.Out(b.Attend(b.In("q", c.heads*c.dim), n, graph.Attrs{NHead: c.heads, NKVHead: c.kvh, HeadDim: c.dim,
 						Scale: 1 / math.Sqrt(float64(c.dim)), Window: c.window}, sinks...))
-					dev := composer.Device{Kind: composer.DeviceGPU, Lanes: 32, Units: 10, Shared: shared}
+					dev := composer.Device{Kind: composer.DeviceGPU, Lanes: 32, Units: 10, Shared: shared, GroupShared: shared}
 					if matrix {
 						dev.Matrix = [3]int{16, 16, 16}
 					}
@@ -81,7 +84,7 @@ func TestFormsHoldTheDevicesWorkgroupMemory(t *testing.T) {
 						}
 						s := declaredShared(cd.GPU)
 						switch {
-						case shared == 0:
+						case shared == roomy:
 							unbounded = max(unbounded, s)
 						case s > shared:
 							t.Errorf("%s: %s declares %d bytes of workgroup memory, past the device's %d", name, cd.Name, s, shared)
@@ -92,7 +95,7 @@ func TestFormsHoldTheDevicesWorkgroupMemory(t *testing.T) {
 		}
 	}
 	if unbounded <= 32<<10 {
-		t.Errorf("the forms on a device stating no bound declare at most %d bytes: the gate bounds nothing", unbounded)
+		t.Errorf("the forms on a device stating a megabyte declare at most %d bytes: the gate bounds nothing", unbounded)
 	}
-	t.Logf("the largest workgroup memory unbounded: %d bytes; %d forms refused at 16 KiB", unbounded, refused)
+	t.Logf("the largest workgroup memory at a megabyte: %d bytes; %d forms refused at 16 KiB", unbounded, refused)
 }

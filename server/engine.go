@@ -134,9 +134,13 @@ type Config struct {
 	// TuneStore is where the engine keeps what it measures and tunes on this
 	// machine (tune.Store): each device's profile, measured once and pricing
 	// it ahead of the hardware table, the tuners' answers and each model's
-	// observed step scales. nil keeps nothing and prices every device from
-	// the table. jitllmd fills it from -tune-store.
+	// observed step scales. nil is a store held in this process alone, which
+	// measures only a host CPU the table holds no row of. jitllmd fills it
+	// from -tune-store.
 	TuneStore *tune.Store
+	// tuneOpts are options of the store a nil TuneStore makes: a gate's
+	// other machine.
+	tuneOpts []tune.Option
 
 	// DefaultMaxSeq is the KV capacity a session gets when it asks for none.
 	// Zero takes the model's own context length.
@@ -282,6 +286,9 @@ func (c *Config) withDefaults() {
 	}
 	if c.TagMaxBytes <= 0 {
 		c.TagMaxBytes = DefaultTagMaxBytes
+	}
+	if c.TuneStore == nil {
+		c.TuneStore = tune.New(tune.NewMemory(), append([]tune.Option{tune.WithHostOnly()}, c.tuneOpts...)...)
 	}
 }
 

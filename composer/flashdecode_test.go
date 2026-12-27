@@ -17,7 +17,7 @@ import (
 func TestFlashFormsNoDecodeStep(t *testing.T) {
 	const page, keys = 64, 4096
 	dev := composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: ir.SubgroupLanes, Units: 80, Regs: 32, ThreadRegs: 255,
-		Shared: 96 << 10, Matrix: [3]int{16, 16, 16}, ScaleAdd: true}
+		Shared: 96 << 10, GroupShared: 96 << 10, Matrix: [3]int{16, 16, 16}, ScaleAdd: true}
 	hist := composer.History{Keys: composer.Pool{ByDim: true}, Values: composer.Pool{Half: true}}
 	for _, c := range []struct{ heads, kvh, dim int }{{32, 8, 64}, {32, 8, 128}, {16, 8, 256}} {
 		b := graph.New()
