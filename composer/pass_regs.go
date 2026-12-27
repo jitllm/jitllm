@@ -1941,7 +1941,11 @@ func (b *binder86) vectors() error {
 	busy := make([]bool, b.p.Vectors)
 	tag := make([]int, b.p.Vectors)
 	chain := k.chains()
-	stepOf := map[int]int{}
+	// stepOf is each sum's step's sum, -1 for the rest.
+	stepOf := make([]int, len(k.Nodes))
+	for i := range stepOf {
+		stepOf[i] = -1
+	}
 	for i, nd := range k.Nodes {
 		if nd.Op == OpFold && nd.A != i {
 			stepOf[nd.A] = i
@@ -1952,7 +1956,7 @@ func (b *binder86) vectors() error {
 	lastOff := make([]int, len(k.Seq)+1)
 	lastOf := func(v int) int {
 		if l, ok := b.last.get(v); ok && l >= 0 && l < len(k.Seq) {
-			if _, step := stepOf[v]; !step {
+			if stepOf[v] < 0 {
 				return l
 			}
 		}
@@ -1995,7 +1999,7 @@ func (b *binder86) vectors() error {
 	innermost := func(c int) bool { return c >= 0 && len(k.innerLoops(c)) == 0 }
 	// reads is the reads of each sum in its own loop; one after the loop
 	// reads its last step, which its register holds.
-	reads, hr := map[int]int{}, k.homesNow()
+	reads, hr := make([]int, len(k.Nodes)), k.homesNow()
 	within := func(at, f int) bool { return at >= 0 && k.Nodes[f].Op == OpFold && k.within(at, k.Nodes[f].At) }
 	var buf [3]int
 	for j := range k.Nodes {
@@ -2016,7 +2020,7 @@ func (b *binder86) vectors() error {
 			}
 		}
 	}
-	uses := map[int]int{}
+	uses := make([]int, len(k.Nodes))
 	for j := range k.Nodes {
 		for _, a := range k.args(j, &buf) {
 			uses[a]++
@@ -2034,19 +2038,17 @@ func (b *binder86) vectors() error {
 	shared := map[int]int{}
 	next := b.p.Scalars - 1
 	hs0 := k.homesNow()
-	kept := map[int]map[int]bool{}
+	// kept is the registers each loop's values are hinted to, by loop.
+	kept := make([]uint64, len(k.Loops))
 	for i, nd := range k.Nodes {
 		if nd.Hint == 0 || i >= len(hs0) {
 			continue
 		}
 		for c := hs0[i]; c >= 0; c = k.Loops[c].Parent {
-			if kept[c] == nil {
-				kept[c] = map[int]bool{}
-			}
-			kept[c][nd.Hint-1] = true
+			kept[c] |= 1 << (nd.Hint - 1)
 		}
 	}
-	span := map[int][2]int{}
+	span := make([][2]int, len(k.Loops))
 	for p, e := range k.Seq {
 		switch e.Kind {
 		case EntryLoop:
@@ -2065,10 +2067,10 @@ func (b *binder86) vectors() error {
 		}
 		depth[p] = d
 	}
-	inner := map[int]bool{}
+	var inner uint64
 	for p, e := range k.Seq {
 		if e.Kind == EntryNode && depth[p] > 0 && k.Nodes[e.I].Hint > 0 {
-			inner[k.Nodes[e.I].Hint-1] = true
+			inner |= 1 << (k.Nodes[e.I].Hint - 1)
 		}
 	}
 	var hinted []int
@@ -2077,21 +2079,22 @@ func (b *binder86) vectors() error {
 			hinted = append(hinted, i)
 		}
 	}
-	reserved := map[int]bool{}
+	reserved := make([]bool, b.p.Vectors)
 	bar := func(i int) {
-		clear(reserved)
+		var rs uint64
 		d, l := b.def.of(i), b.last.of(i)
-		for c, rs := range kept {
-			if sp := span[c]; sp[0] <= l && d <= sp[1] {
-				for r := range rs {
-					reserved[r] = true
-				}
+		for c, m := range kept {
+			if sp := span[c]; m != 0 && sp[0] <= l && d <= sp[1] {
+				rs |= m
 			}
 		}
 		for _, h := range hinted {
 			if h != i && d < b.def.of(h) && b.def.of(h) <= l {
-				reserved[k.Nodes[h].Hint-1] = true
+				rs |= 1 << (k.Nodes[h].Hint - 1)
 			}
+		}
+		for r := range reserved {
+			reserved[r] = rs&(1<<r) != 0
 		}
 	}
 	lowest := func(ch, home int) int {
@@ -2257,7 +2260,7 @@ func (b *binder86) vectors() error {
 			if nd.Share > 0 && shared[nd.Share] > 0 {
 				want = shared[nd.Share] - 1
 			}
-			if f, ok := stepOf[i]; ok && k.Nodes[f].Reg > 0 {
+			if f := stepOf[i]; f >= 0 && k.Nodes[f].Reg > 0 {
 				// A carried value's step ends the trip in the value's
 				// register, whatever it was hinted: nothing moves it there
 				// after.
@@ -2268,7 +2271,7 @@ func (b *binder86) vectors() error {
 			if idx >= 0 {
 				busy[idx] = false
 			}
-			if depth[pos] == 0 && nd.Op == OpLoad && inner[want] && k.readInLoop(i) {
+			if depth[pos] == 0 && nd.Op == OpLoad && want >= 0 && inner&(1<<want) != 0 && k.readInLoop(i) {
 				return fmt.Errorf("a constant held across the loops on a register a loop's value is hinted to (node %d, register %d, hint %d)", i, want, nd.Hint)
 			}
 			reg = want
@@ -2280,7 +2283,7 @@ func (b *binder86) vectors() error {
 			}
 			continue
 		} else {
-			if f, ok := stepOf[i]; ok && k.Nodes[f].Reg > 0 {
+			if f := stepOf[i]; f >= 0 && k.Nodes[f].Reg > 0 {
 				reg = k.Nodes[f].Reg - 1
 			}
 			first := -1
@@ -2412,7 +2415,7 @@ func (b *binder86) vectors() error {
 			k.Nodes[i].Tmp = t + 1
 		}
 		if _, ok := b.last.get(i); !ok {
-			if _, step := stepOf[i]; !step {
+			if stepOf[i] < 0 {
 				busy[reg] = false
 			}
 		}
@@ -3227,7 +3230,7 @@ func (k *Kernel) residents(res map[int]int, moved map[int]bool) {
 // before it in a chain: r carries no sum to its step (carry), or i is that
 // step or read once on the way to it, so no value r holds outlives the step
 // that ends in r.
-func (k *Kernel) alongCarry(carry map[int]int, r, i int, uses map[int]int) bool {
+func (k *Kernel) alongCarry(carry map[int]int, r, i int, uses []int) bool {
 	f, ok := carry[r]
 	if !ok {
 		return true
