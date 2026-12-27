@@ -269,6 +269,9 @@ func (g *devTier) RunRows(p *nn.RowsPart, live int, req, pos, toks []uint32, out
 		return false
 	}
 	rs.bindTables(sv)
+	// The call's rows choose its codes and size their launches: a code
+	// combining across threads is held to them by its launch alone.
+	sv.rows = live
 	rs.sv, rs.kind = sv, kind
 	rs.inB, rs.outB = f32b(in[0]), f32b(out[:on*outW])
 	for j, x := range in[1:] {
