@@ -731,6 +731,16 @@ func statedTensorsAgree(f *meta.File, c *Config) error {
 	return nil
 }
 
+type ngramNumber struct {
+	what, src string
+	to        *uint64
+}
+
+type ngramList struct {
+	what, src string
+	to        *[]uint64
+}
+
 // apply sets what st states, read off f's keys, in c; by names the file.
 func (st *mjStates) apply(by string, f *meta.File, c *Config, sup ...*modelJSON) error {
 	arch := f.Arch()
@@ -1304,19 +1314,13 @@ func (st *mjStates) apply(by string, f *meta.File, c *Config, sup ...*modelJSON)
 		}
 		if len(bs) > 0 {
 			g := ngramStated{blocks: bs, table: n.Table}
-			for _, x := range []struct {
-				what, src string
-				to        *uint64
-			}{{"ngram.size", n.Size, &g.size}, {"ngram.heads", n.Heads, &g.heads}, {"ngram.conv", n.Conv, &g.conv},
+			for _, x := range []ngramNumber{{"ngram.size", n.Size, &g.size}, {"ngram.heads", n.Heads, &g.heads}, {"ngram.conv", n.Conv, &g.conv},
 				{"ngram.width", n.Width, &g.width}, {"ngram.eos", n.EOS, &g.eos}, {"ngram.image", n.Image, &g.image}} {
 				if *x.to, err = count(x.what, x.src); err != nil {
 					return err
 				}
 			}
-			for _, x := range []struct {
-				what, src string
-				to        *[]uint64
-			}{{"ngram.multipliers", n.Multipliers, &g.mul}, {"ngram.offsets", n.Offsets, &g.off},
+			for _, x := range []ngramList{{"ngram.multipliers", n.Multipliers, &g.mul}, {"ngram.offsets", n.Offsets, &g.off},
 				{"ngram.vocabularies", n.Vocabularies, &g.voc}} {
 				if *x.to, err = uints(x.what, x.src); err != nil {
 					return err

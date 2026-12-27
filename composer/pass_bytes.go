@@ -11,33 +11,33 @@ type ByteTables struct{}
 
 func (ByteTables) Name() string { return "bytetables" }
 
-func (ByteTables) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(ByteTables{}.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		hs := k.Homes()
-		var scalar []int
-		table := -1
-		for i, nd := range k.Nodes {
-			if nd.Op != OpBytes {
-				continue
-			}
-			if h := hs[i]; h < 0 || k.Loops[h].Lanes == 0 && k.Loops[h].Wide == 0 || table >= 0 && k.Bufs[nd.Buf].Operand != k.Bufs[table].Operand {
-				scalar = append(scalar, i)
-				continue
-			}
-			if table < 0 {
-				table = nd.Buf
-			}
+func (p ByteTables) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p ByteTables) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	hs := k.Homes()
+	var scalar []int
+	table := -1
+	for i, nd := range k.Nodes {
+		if nd.Op != OpBytes {
+			continue
 		}
-		if len(scalar) == 0 {
-			return nil, false, nil
+		if h := hs[i]; h < 0 || k.Loops[h].Lanes == 0 && k.Loops[h].Wide == 0 || table >= 0 && k.Bufs[nd.Buf].Operand != k.Bufs[table].Operand {
+			scalar = append(scalar, i)
+			continue
 		}
-		m := k.clone()
-		for _, i := range scalar {
-			m.redirectAll(i, m.bytesByWord(i))
+		if table < 0 {
+			table = nd.Buf
 		}
-		m.compact()
-		return []*Kernel{m}, true, nil
-	})
+	}
+	if len(scalar) == 0 {
+		return nil, false, nil
+	}
+	m := k.clone()
+	for _, i := range scalar {
+		m.redirectAll(i, m.bytesByWord(i))
+	}
+	m.compact()
+	return []*Kernel{m}, true, nil
 }
 
 // bytesByWord is lookup i made of loads of its table's words: each byte's

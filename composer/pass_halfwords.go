@@ -17,49 +17,49 @@ type HalfWords struct{}
 
 func (HalfWords) Name() string { return "halfwords" }
 
-func (p HalfWords) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		var m *Kernel
-		var g *alg
-		for i := range k.Nodes {
-			x, brain, ok := k.pickedHalf(i)
-			if !ok || x.Op != OpShr {
-				continue
-			}
-			word, shift := x.A, x.B
-			ld := k.Nodes[word]
-			if ld.Op != OpLoad || ld.Type != ir.U32 || ld.Ax != nil || ld.At > 0 || ld.Ptr > 0 || k.Bufs[ld.Buf].Half || k.Bufs[ld.Buf].Kind != BufIn {
-				continue
-			}
-			if m == nil {
-				m = k.clone()
-				g = newAlg(m)
-			}
-			idx := g.times(g.of(ld.A), lin{"": 2})
-			half, ok := g.bit16(g.of(shift))
-			if !ok {
-				continue
-			}
-			idx.add(half, 1)
-			// The bit must merge into the word's index: its value the one
-			// the word counts pairs of.
-			merged := g.merged(idx)
-			kept := false
-			for m := range half {
-				_, kept = merged[m]
-			}
-			if kept {
-				continue
-			}
-			b := m.halfView(ld.Buf, brain)
-			m.Nodes[i] = Node{Op: OpLoad, Type: ir.F32, Buf: b, A: g.buildIterLast(merged)}
+func (p HalfWords) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p HalfWords) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	var m *Kernel
+	var g *alg
+	for i := range k.Nodes {
+		x, brain, ok := k.pickedHalf(i)
+		if !ok || x.Op != OpShr {
+			continue
+		}
+		word, shift := x.A, x.B
+		ld := k.Nodes[word]
+		if ld.Op != OpLoad || ld.Type != ir.U32 || ld.Ax != nil || ld.At > 0 || ld.Ptr > 0 || k.Bufs[ld.Buf].Half || k.Bufs[ld.Buf].Kind != BufIn {
+			continue
 		}
 		if m == nil {
-			return nil, false, nil
+			m = k.clone()
+			g = newAlg(m)
 		}
-		m.compact()
-		return []*Kernel{m}, true, nil
-	})
+		idx := g.times(g.of(ld.A), lin{"": 2})
+		half, ok := g.bit16(g.of(shift))
+		if !ok {
+			continue
+		}
+		idx.add(half, 1)
+		// The bit must merge into the word's index: its value the one
+		// the word counts pairs of.
+		merged := g.merged(idx)
+		kept := false
+		for m := range half {
+			_, kept = merged[m]
+		}
+		if kept {
+			continue
+		}
+		b := m.halfView(ld.Buf, brain)
+		m.Nodes[i] = Node{Op: OpLoad, Type: ir.F32, Buf: b, A: g.buildIterLast(merged)}
+	}
+	if m == nil {
+		return nil, false, nil
+	}
+	m.compact()
+	return []*Kernel{m}, true, nil
 }
 
 // buildIterLast is l built with the iteration of a loop holding no other

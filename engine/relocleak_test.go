@@ -706,18 +706,23 @@ func relocLeakCycle(t *testing.T, g *gpu.GPU, m *model.Model, in *Instance, bt *
 	})
 
 	// The card's budget squeezed below its blocks, then given back: blocks
-	// demoted to the CPU, and offered again.
+	// demoted to the CPU, and offered again. Half of what the card holds less
+	// the rows' walks (Stats.OptionalBytes), which a squeezed card gives back
+	// before it moves a block: with them counted the half is theirs alone.
 	limit := g.Budgets()[0].Limit
-	outs, reoffers := g.DevStats()[0].PageOuts, in.Reoffers()
-	if _, err := g.SetBudget(g.DevStats()[0].BudgetUsed / 2); err != nil {
+	ds := g.DevStats()[0]
+	outs, reoffers := ds.PageOuts, in.Reoffers()
+	if _, err := g.SetBudget((ds.BudgetUsed - ds.OptionalBytes) / 2); err != nil {
 		t.Fatalf("cycle %d: squeezing the budget: %v", c, err)
 	}
 	step("the budget squeezed", 3)
 	demoted := n - len(in.placedOn(a))
 	if paged := g.DevStats()[0].PageOuts - outs; demoted == 0 && paged == 0 {
-		t.Fatalf("cycle %d: the budget squeezed to half demoted no block and paged none out: the squeeze moved nothing", c)
+		t.Fatalf("cycle %d: the budget squeezed to half of %d bytes less %d of walks demoted no block and paged none out: the squeeze moved nothing",
+			c, ds.BudgetUsed, ds.OptionalBytes)
 	} else {
-		t.Logf("cycle %d: the squeeze demoted %d block(s) and paged %d out", c, demoted, paged)
+		t.Logf("cycle %d: the squeeze to half of %d bytes less %d of walks demoted %d block(s) and paged %d out",
+			c, ds.BudgetUsed, ds.OptionalBytes, demoted, paged)
 	}
 	if _, err := g.SetBudget(limit); err != nil {
 		t.Fatalf("cycle %d: giving the budget back: %v", c, err)

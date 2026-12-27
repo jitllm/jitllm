@@ -111,6 +111,14 @@ func (c *Composer) Form(req composer.Request, gr *graph.Graph, rows int, apart, 
 	return c.forms.Of(req, gr, rows, apart, whole, f32, c.float)
 }
 
+// Digests is every form asked of c by its composer Key, as a hash of its
+// codes (composer.Registry.Digests).
+func (c *Composer) Digests() (map[composer.Key]uint64, error) { return c.forms.Digests() }
+
+// Replays is the kernels the composer's runs of passes took from another
+// walk, and those they walked.
+func (c *Composer) Replays() (replays, walks int64) { return c.forms.Replays() }
+
 // Decline is the reason err declines its form by, the first error kept.
 func (c *Composer) Decline(err error) nn.Decline {
 	c.Note(err)

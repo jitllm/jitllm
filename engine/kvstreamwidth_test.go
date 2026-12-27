@@ -146,16 +146,17 @@ func runStreamWidth(t *testing.T, m *model.Model, first, second []int32, rest *u
 	if rest != nil {
 		// As the eviction gate squeezes: a budget of what the card holds gives
 		// the pool's free pages back first, so the room is counted from what is
-		// left, past the slack the card keeps free beside every allocation.
-		if _, err := g.SetBudget(s0.BudgetUsed); err != nil {
+		// left, past the slack the card keeps free beside every allocation,
+		// and the rows' walks, which a squeezed card gives back first.
+		if _, err := g.SetBudget(s0.BudgetUsed - s0.OptionalBytes); err != nil {
 			t.Fatal(err)
 		}
 		s := g.Stats()
-		if _, err := g.SetBudget(s.BudgetUsed + s.Slack + *rest); err != nil {
+		if _, err := g.SetBudget(s.BudgetUsed - s.OptionalBytes + s.Slack + *rest); err != nil {
 			t.Fatal(err)
 		}
-		t.Logf("squeeze: used %d B (pool %d) -> %d B (pool %d), slack %d, rest %d",
-			s0.BudgetUsed, s0.KVPoolBytes, s.BudgetUsed, s.KVPoolBytes, s.Slack, *rest)
+		t.Logf("squeeze: used %d B (pool %d, walks %d) -> %d B (pool %d), slack %d, rest %d",
+			s0.BudgetUsed, s0.KVPoolBytes, s0.OptionalBytes, s.BudgetUsed, s.KVPoolBytes, s.Slack, *rest)
 	}
 	lg, err := st.Prefill(second)
 	if err != nil {

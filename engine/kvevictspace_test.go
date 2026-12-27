@@ -75,7 +75,9 @@ func historyBesideAStreamedMixture(t *testing.T) {
 								t.Fatal(err)
 							}
 							b := g.Stats()
-							if _, err := g.SetBudget(b.BudgetUsed + b.Slack + sq.rest); err != nil {
+							// The rows' walks (Stats.OptionalBytes) are left out: a
+							// squeezed card gives them back before it sends a page home.
+							if _, err := g.SetBudget(b.BudgetUsed - b.OptionalBytes + b.Slack + sq.rest); err != nil {
 								t.Fatal(err)
 							}
 						}
