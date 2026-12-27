@@ -22,10 +22,12 @@ import (
 // percent either way.
 //
 // A class's ceiling is a count a clock, and the derivation takes it at the
-// clock the device states, on CUDA the highest its units reach as NVML gives
-// it: a card runs under that by its power and temperature. So a class's rate
-// and delay are held at the clock the card ran while the probe did, where
-// nvidia-smi reads it.
+// clock the runtime states, which on CUDA is the highest its units reach as
+// NVML gives it, and where no NVML answers the device's typical clock
+// (CU_DEVICE_ATTRIBUTE_CLOCK_RATE): a card runs under the first and boosts
+// past the second, or is clamped under it. So a class's rate and delay are
+// held at the clock the card ran while the probe did, where nvidia-smi reads
+// it.
 //
 // The index class is held to being a FLOOR, which is all the derivation
 // claims of it (archs.json): an estimate counts address arithmetic a
