@@ -175,7 +175,7 @@ func (h honestPass) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 // sets in place and only the codes read.
 func TestAPassThatChangesNothingLeavesItsKernel(t *testing.T) {
 	plan, err := planWords(reflect.TypeFor[Kernel](), map[reflect.Type]*wordPlan{},
-		map[string]bool{"vwords": true, "serial": true, "fanned": true, "Reach": true}, false)
+		map[string]bool{"vwords": true, "serial": true, "fanned": true, "fan": true, "Reach": true}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
