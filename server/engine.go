@@ -41,11 +41,6 @@ import (
 	"github.com/jitllm/jitllm/tok"
 )
 
-// DefaultComposeKeep is the bytes of composed CPU forms a server keeps once
-// no loaded model holds them (Config.ComposeKeep): a choice, about thirty
-// times a 7B mixture's.
-const DefaultComposeKeep = 256 << 20
-
 // Config is what a server is built with. Every field has a working default.
 type Config struct {
 	// ModelDir is where ListModels scans and where a bare name resolves
@@ -170,7 +165,8 @@ type Config struct {
 	// ComposeKeep is the bytes of composed CPU forms the server keeps once
 	// no loaded model holds them, so a model loaded again, or another that
 	// forms the same, finds them rather than composing them again
-	// (engine.WithComposers): zero keeps DefaultComposeKeep.
+	// (engine.WithComposers): zero keeps none, a form going with the last
+	// model holding it. Forms a loaded model holds are shared either way.
 	ComposeKeep uint64
 
 	// Outgrow is what makes room for a history that outgrows its card once
@@ -404,7 +400,7 @@ func New(cfg Config) *Engine {
 		floor:      engine.NewPageFloor(),
 		cache:      engine.NewPageCache(cacheSize),
 		crews:      sched.NewCrews(),
-		composers:  cpudev.NewComposers(cmp.Or(cfg.ComposeKeep, DefaultComposeKeep)),
+		composers:  cpudev.NewComposers(cfg.ComposeKeep),
 		vk:         vk,
 		cfg:        cfg,
 		started:    time.Now(),

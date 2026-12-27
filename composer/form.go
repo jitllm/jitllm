@@ -119,6 +119,16 @@ func (r *Registry) Forget(keys ...Key) {
 // Formed is the requests r and the registries sharing its cache formed
 // afresh rather than found: the composer's runs. A phase that must compose
 // nothing holds it unchanged.
+// Cached is the forms r's cache holds, those under way among them.
+func (r *Registry) Cached() int {
+	if r.cache == nil {
+		return 0
+	}
+	r.cache.mu.Lock()
+	defer r.cache.mu.Unlock()
+	return len(r.cache.m)
+}
+
 func (r *Registry) Formed() int64 {
 	if r.cache == nil {
 		return 0

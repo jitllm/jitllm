@@ -14,7 +14,8 @@ import (
 // formed for the same device -- the device is in a form's Key -- and forms
 // only the rest. A form some model holds stays; one no model holds any more
 // stays while such forms come to retain bytes at most, the one let go
-// longest ago going first.
+// longest ago going first: with retain zero, a form goes with the last
+// model holding it.
 type Composers struct {
 	retain uint64
 	mu     sync.Mutex
@@ -113,6 +114,18 @@ func (c *Composers) Kept() (forms int, idle uint64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return len(c.held), c.idleBytes
+}
+
+// Cached is the forms the shared composer's cache holds
+// (composer.Registry.Cached): what Kept counts, read from the composer.
+func (c *Composers) Cached() int {
+	c.mu.Lock()
+	reg := c.reg
+	c.mu.Unlock()
+	if reg == nil {
+		return 0
+	}
+	return reg.Cached()
 }
 
 // codeBytes is what a form's codes keep: their machine code and a word for

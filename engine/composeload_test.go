@@ -216,5 +216,30 @@ func reportForms(t *testing.T, st *Instance, m *model.Model, u loadUsage) {
 	for _, k := range ks {
 		fmt.Fprintf(&b, "    %3d x rows %4d codes %3d  %.60s\n", kinds[k], k.rows, k.codes, k.first)
 	}
+	if os.Getenv("JITLLM_COMPOSE_DUMP") != "" {
+		var big *cpudev.Form
+		for _, f := range fs.All() {
+			if big == nil || len(f.Codes) > len(big.Codes) {
+				big = f
+			}
+		}
+		names, bodies := map[string]int{}, map[string]int{}
+		strip := func(s string) string {
+			return strings.Map(func(r rune) rune {
+				if r >= '0' && r <= '9' {
+					return '#'
+				}
+				return r
+			}, s)
+		}
+		for _, c := range big.Codes {
+			names[strip(c.Profile().Name)]++
+			bodies[fmt.Sprint(c.Profile().Bytes)]++
+		}
+		fmt.Fprintf(&b, "  the largest form, %d codes: %d names apart from their numbers, %d code lengths\n", len(big.Codes), len(names), len(bodies))
+		for n, c := range names {
+			fmt.Fprintf(&b, "    %5d  %.100s\n", c, n)
+		}
+	}
 	t.Log(b.String())
 }
