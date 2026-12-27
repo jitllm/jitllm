@@ -136,6 +136,17 @@ func (d *Offline) Compile(k *ir.Kernel) (Kernel, error) {
 		if err != nil {
 			return nil, fmt.Errorf("backend: offline: %s: %w", k.Name, err)
 		}
+		// As the CUDA device compiles it: a launch bound that spills is
+		// dropped where the build without it spills less.
+		if unbound(k, u.Local) {
+			free := withoutBound(k)
+			if fsrc, ferr := cudaSource(free, d.t.Arch, d.lower, d.maxRegs); ferr == nil {
+				if fu, ferr := d.t.Usage(fsrc, k.Name); ferr == nil && fu.Local < u.Local {
+					src, u = fsrc, fu
+					c.Source, c.IR = fsrc, free
+				}
+			}
+		}
 		dyn := ptx.DynamicShared(k)
 		c.Regs, c.Shared = u.Regs, u.Shared+dyn
 		f := d.arch.Fit(u.Regs, c.Shared, k.Group[0])

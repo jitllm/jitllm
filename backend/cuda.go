@@ -1317,15 +1317,10 @@ func (c *cudaDev) Compile(k *ir.Kernel) (Kernel, error) {
 	if err != nil {
 		return nil, err
 	}
-	if attrsOK && a.Local > 0 && k.Resident > 0 && !k.GridSync() {
-		// The launch bound holds a thread's registers to what the workgroups
-		// one wave puts on a multiprocessor leave it (ir.Kernel.Resident);
-		// where that spills, the wave is a choice and the spill is not, so
-		// the kernel is compiled again with the registers the device
-		// compiler asks for, and the one spilling less runs.
-		free := *k
-		free.Resident = 0
-		if fk, fa, fok, ferr := c.load(&free); ferr == nil {
+	if attrsOK && unbound(k, a.Local) {
+		// The one spilling less runs, its residency the occupancy
+		// calculator's of its own registers.
+		if fk, fa, fok, ferr := c.load(withoutBound(k)); ferr == nil {
 			if fok && fa.Local < a.Local {
 				ck, fk, a = fk, ck, fa
 			}
