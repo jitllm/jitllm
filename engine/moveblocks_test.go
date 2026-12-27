@@ -323,8 +323,8 @@ func movedLogitsBand(t *testing.T, open func() (*model.Model, error), arm int, p
 	}
 	same := arm != moveCPU && strings.SplitN(a, ":", 2)[0] == strings.SplitN(b, ":", 2)[0]
 	// The CPU arm's band is the model's own, token by token: cpuBandK times
-	// how far the CPU's run lies from the card's with nothing moved, on the
-	// same tokens. A low-bit model amplifies the CPU's activation rounding,
+	// how far the CPU's run lies from the card's with nothing moved, around
+	// the same token. A low-bit model amplifies the CPU's activation rounding,
 	// and the band grows with it; a move that loses history lands past it.
 	var spread []float64
 	var refLogits [][]float32
@@ -352,7 +352,7 @@ func movedLogitsBand(t *testing.T, open func() (*model.Model, error), arm int, p
 		}
 		limit := 2.5
 		if spread != nil {
-			limit = cpuBandK * spread[i]
+			limit = cpuBandK * slices.Max(spread[max(i-1, 0):min(i+2, len(spread))])
 		}
 		switch {
 		case i <= moveAt && worst != 0:
@@ -382,11 +382,12 @@ func movedLogitsBand(t *testing.T, open func() (*model.Model, error), arm int, p
 	return nil
 }
 
-// cpuBandK is the multiple of a token's distance between the CPU's unmoved
-// run and the card's that the CPU arm's moved logits may reach on it. A
-// right move reaches at most 0.96 of it on the four models the gate runs, a
-// move that loses one block's history or every block's last row at least
-// 1.56 (TestTheCPUMoveBandRefusesAWrongMove).
+// cpuBandK is the multiple of the distance between the CPU's unmoved run and
+// the card's, the largest of a token's and its two neighbours', that the CPU
+// arm's moved logits may reach on that token: one token's distance alone
+// dips below a right move's. A right move reaches at most 0.96 of it on the
+// four models the gate runs, a wrong one at least 1.59
+// (TestTheCPUMoveBandRefusesAWrongMove).
 const cpuBandK = 1.25
 
 // maxDiff is the largest difference between two logit rows.
