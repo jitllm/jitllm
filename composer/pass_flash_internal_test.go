@@ -30,7 +30,7 @@ func TestFlashSplitFillsTheWaves(t *testing.T) {
 		{"256-wide", form(256, 61440, 8, 16), v100, 3},
 		{"64-wide", form(256, 49004, 8, 16), v100, 1},
 		{"under the units", form(128, 47212, 4, 8), v100, 5},
-		{"no units", form(128, 47212, 16, 16), Device{Kind: DeviceGPU, Slots: 80 * 2048}, 1},
+		{"no units", form(128, 47212, 16, 16), Device{Kind: DeviceGPU, GroupShared: 48 << 10, Slots: 80 * 2048}, 1},
 	} {
 		if got := flashSplit(c.k, c.d); got != c.want {
 			t.Errorf("%s: %d workgroups a tile, want %d", c.name, got, c.want)

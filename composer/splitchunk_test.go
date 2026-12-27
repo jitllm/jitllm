@@ -18,7 +18,7 @@ func TestSplitChunksHoldWholeAlignments(t *testing.T) {
 	r := Default()
 	split := 0
 	for _, lanes := range []int{32, 16, 8, 1} {
-		dev := Device{Kind: DeviceGPU, Slots: 80 * 2048, Lanes: lanes, Units: 80}
+		dev := Device{Kind: DeviceGPU, GroupShared: 48 << 10, Slots: 80 * 2048, Lanes: lanes, Units: 80}
 		prof := r.Profile(DeviceGPU).on(dev)
 		i := slices.IndexFunc(prof.Passes, func(p Pass) bool { return p.Name() == SplitRange{}.Name() })
 		if i < 0 {
