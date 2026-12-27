@@ -5467,13 +5467,6 @@ func (g *devTier) dropIfEmpty() {
 		return
 	}
 	g.dropGraph()
-	// The streamed blocks' expert tables (cardBufs) go with the last of
-	// them; the next placement of one makes them again.
-	if g.hits.tab != nil {
-		w := g.scratchWin()
-		g.freeCardHits()
-		w.close()
-	}
 	if g.codeHeld {
 		// The marks arena stays: the kept rotary tables read it.
 		g.dropServing()
