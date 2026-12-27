@@ -119,6 +119,9 @@ func (m *mtlDev) Bindings() int { return 31 }
 // holds for its resident threadgroups, so never more than a core holds.
 func (m *mtlDev) SharedPerMultiprocessor() int { return m.c.MaxThreadgroupMemory() }
 
+// SharedPerWorkgroup is the same figure: it is what a threadgroup may declare.
+func (m *mtlDev) SharedPerWorkgroup() int { return m.c.MaxThreadgroupMemory() }
+
 // Arch is "apple" on an Apple Silicon GPU, the family archs.json states
 // Apple's documented figures for (Architected). Metal names no architecture
 // of its own, so the question is put to the GPU family (AppleFamily): a Mac
@@ -199,6 +202,9 @@ func (m *mtlDev) lowersTile(s TileShape) error {
 
 func (m *mtlDev) Compile(k *ir.Kernel) (Kernel, error) {
 	m.ctr.compiled(k.Name)
+	if n, most := ir.SharedBytes(k), m.c.MaxThreadgroupMemory(); n > most {
+		return nil, fmt.Errorf("metal: %s declares %d bytes of threadgroup memory, past the device's maxThreadgroupMemoryLength of %d", k.Name, n, most)
+	}
 	src, err := msl.Emit(k, m.lower...)
 	if err != nil {
 		return nil, err

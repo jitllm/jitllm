@@ -16,7 +16,7 @@ import (
 // (Split.Floats), over the quantized one exactly what it takes with Floats
 // off, the float bias beside it raising nothing.
 func TestFloatSegmentsFollowTheMatrix(t *testing.T) {
-	v100 := composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32, Units: 80, ExactDiv: true, Regs: 32, Shared: 96 << 10}
+	v100 := composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32, Units: 80, ExactDiv: true, Regs: 32, Shared: 96 << 10, GroupShared: 96 << 10}
 	launches := func(r *composer.Registry, matrix jlm.Type, norm bool) string {
 		t.Helper()
 		b := graph.New()
