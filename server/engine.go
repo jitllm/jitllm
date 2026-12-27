@@ -156,6 +156,12 @@ type Config struct {
 	// CPU once room comes back, on every load (engine.WithReoffer).
 	NoReoffer bool
 
+	// LoadCores is how many of the CPU's cores a model loading while
+	// another runs composes on, every model's regions running on the rest
+	// for the composition's length (engine.WithComposeCores): zero the
+	// engine's default, negative none lent.
+	LoadCores int
+
 	// Outgrow is what makes room for a history that outgrows its card once
 	// no other model gives way: blocks to the CPU, history to host memory,
 	// or the faster of the two, measured (engine.WithHistoryRoom).
@@ -892,7 +898,8 @@ func (e *Engine) LoadModel(o LoadOptions) (*LoadedModel, error) {
 	}
 	mo := []model.Option{model.WithPreload(preloadDepth), model.WithGCPlan(e.cfg.GC)}
 	opts := []engine.Option{engine.WithPageBudget(sched.Bytes(hostBudget)), engine.WithDevices(devs...), engine.WithPool(cpu.WithSched(sched.WithCrews(e.crews))),
-		engine.WithTuneStore(e.cfg.TuneStore), engine.WithPageCache(e.cache), engine.WithHistoryRoom(e.cfg.Outgrow)}
+		engine.WithTuneStore(e.cfg.TuneStore), engine.WithPageCache(e.cache), engine.WithHistoryRoom(e.cfg.Outgrow),
+		engine.WithComposeCores(e.cfg.LoadCores)}
 	kv := cmp.Or(o.KVF16, e.cfg.KVF16)
 	if kv != nil {
 		opts = append(opts, engine.WithKVF16(*kv))

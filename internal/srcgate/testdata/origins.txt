@@ -1046,6 +1046,7 @@ fault	engine/device/gpu/fault.go	"injected device failure (JITLLM_DEVICE_FAIL_AT
 fault	engine/device/gpu/fault.go	"injected form failure (SetFormFault)"	fault injection, under the jitllmfault tag
 fault	engine/device/gpu/fault.go	"injected full card (SetRoomFault \"full\")"	fault injection, under the jitllmfault tag
 fault	engine/device/gpu/fault.go	"injected panic in submission %d (JITLLM_DEVICE_PANIC_AT)"	fault injection, under the jitllmfault tag
+fault	engine/device/gpu/fault.go	"injected panic under the lock at %v (SetLockPanic)"	fault injection, under the jitllmfault tag
 fault	engine/device/gpu/fault.go	"injected read-back failure (SetPagedFault \"nohome\")"	fault injection, under the jitllmfault tag
 fault	engine/device/gpu/fault.go	"injected replay failure (SetFailReplay)"	fault injection, under the jitllmfault tag
 context	engine/device/gpu/frames.go	"gpu: %s: frames over %s: %w"
@@ -1308,6 +1309,7 @@ limit	engine/device/gpu/rows.go	"a %d-row step's scratch passes the budget (%d o
 fault	engine/device/gpu/rows.go	"a ragged step's twins do not build (roomFault)"	fault injection, under the jitllmfault tag
 bug	engine/device/gpu/rows.go	"block %d is non-causal"
 bug	engine/device/gpu/rows.go	"block %d is not on this device"
+context	engine/device/gpu/rows.go	"blocks [%d,%d): %s"
 context	engine/device/gpu/rows.go	"rows: %v"
 bug	engine/device/gpu/rows.go	"rows: the composed sample was not asked for the step's tokens"	a step composes nothing: placement forms every shape (check 3)
 context	engine/device/gpu/rows.go	"the composed head over %d rows: %w"
@@ -2502,7 +2504,7 @@ input	format/jlm/blockruns.go	"jlm: the run of %d blocks at %d names whole-input
 input	format/jlm/blockruns.go	"jlm: the run of %d blocks at %d chains %d block(s), each a program of its own, and states a repeated block beside them"
 input	format/jlm/statement.go	"jlm: a statement of a picture's geometry and a grid of 0 patches a side"
 input	format/jlm/statement.go	"jlm: a statement chains %d blocks and states taps beside them"
-input	model/runs.go	"model: the run of %d blocks at %d chains %d block(s) over the rows its input brings and states no geometry and no framing, so the input becomes no rows: convert the model again"
+input	model/runs.go	"model: the run of %d blocks at %d chains %d block(s) over the rows its input brings and states no geometry, no framing and no request, so the input becomes no rows: convert the model again"
 
 limit	engine/device/gpu/vram.go	"%s grew %.1f MiB beyond what the tier charged, past the %.1f MiB of headroom its budget left the driver; raise the headroom (WithHeadroom) or lower the budget"	the driver's own allocations beside the tier's ledger: the headroom a budget leaves it is the bound, and it is named here rather than found as a failure elsewhere
 skip	engine/expertprofile.go	"engine: no container"	an instance with no container saves and loads no expert profile, and runs with the uses it measures

@@ -197,11 +197,7 @@ func (r remoteRun) complete(ctx context.Context, chat bool, msgs []chatMessage, 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		var e struct {
-			Error struct {
-				Message string `json:"message"`
-			} `json:"error"`
-		}
+		var e completeE
 		raw, _ := io.ReadAll(resp.Body)
 		if json.Unmarshal(raw, &e) == nil && e.Error.Message != "" {
 			return "", fmt.Errorf("the service: %s", e.Error.Message)
@@ -219,17 +215,7 @@ func (r remoteRun) complete(ctx context.Context, chat bool, msgs []chatMessage, 
 		if line == "[DONE]" {
 			break
 		}
-		var ev struct {
-			Choices []struct {
-				Text  string `json:"text"`
-				Delta struct {
-					Content string `json:"content"`
-				} `json:"delta"`
-			} `json:"choices"`
-			Error *struct {
-				Message string `json:"message"`
-			} `json:"error"`
-		}
+		var ev completeEv
 		if err := json.Unmarshal([]byte(line), &ev); err != nil {
 			return text.String(), fmt.Errorf("the service's stream: %w", err)
 		}
@@ -246,6 +232,28 @@ func (r remoteRun) complete(ctx context.Context, chat bool, msgs []chatMessage, 
 		return text.String(), err
 	}
 	return text.String(), nil
+}
+
+type completeEv struct {
+	Choices []completeChoices `json:"choices"`
+	Error   *completeError    `json:"error"`
+}
+
+type completeChoices struct {
+	Text  string        `json:"text"`
+	Delta completeDelta `json:"delta"`
+}
+
+type completeDelta struct {
+	Content string `json:"content"`
+}
+
+type completeE struct {
+	Error completeError `json:"error"`
+}
+
+type completeError struct {
+	Message string `json:"message"`
 }
 
 // embed asks the service's /v1/embeddings for each text's vector and writes
@@ -268,14 +276,7 @@ func embedRemote(addr, key, model string, texts []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		var r struct {
-			Data []struct {
-				Embedding []float32 `json:"embedding"`
-			} `json:"data"`
-			Error *struct {
-				Message string `json:"message"`
-			} `json:"error"`
-		}
+		var r embedRemoteR
 		err = json.NewDecoder(resp.Body).Decode(&r)
 		resp.Body.Close()
 		switch {
@@ -295,6 +296,15 @@ func embedRemote(addr, key, model string, texts []string, out io.Writer) error {
 		}
 	}
 	return nil
+}
+
+type embedRemoteR struct {
+	Data  []embedRemoteData `json:"data"`
+	Error *completeError    `json:"error"`
+}
+
+type embedRemoteData struct {
+	Embedding []float32 `json:"embedding"`
 }
 
 // once is a one-shot run against the service.

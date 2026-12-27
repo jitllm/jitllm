@@ -292,6 +292,9 @@ list a tier places blocks over, `Take(t, n, def)` for n distinct devices,
 The GPU test lock (`internal/testlock`) follows the selection: unset, one file
 for the whole box; set, one file per selected device, taken in sorted order, so
 gates on different cards do not wait for each other and two on one card do.
+A CUDA card's file is named by its UUID, so runs pinned to different cards with
+`CUDA_VISIBLE_DEVICES` do not wait for each other though both select `cuda:0`;
+a Vulkan card's by its ordinal, the loader's, which no pin renumbers.
 `cuda:2` and `vulkan:2` are two names for one card and two lock files; two runs
 that share a card under different names are not serialised, so give them the
 same list.

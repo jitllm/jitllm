@@ -87,27 +87,8 @@ while [ $# -gt 0 ]; do
 done
 [ -r "$MODEL" ] || { echo "three-way: no model at $MODEL (-m MODEL, or JITLLM_TW_MODEL)" >&2; exit 2; }
 
-# ★ THE TUNER IS PINNED, AND NOT PINNING IT IS WHY THIS SCRIPT FAILED ~1 RUN IN
-# 30 FOR MONTHS. Every assertion below is TOKEN-ID EQUALITY against a host run,
-# and tuneSplit measures at load -- so the split, and the f32 reduction order
-# with it, varies PER PROCESS. AGENTS.md already said so in the entry on
-# CPU-vs-device equality: "Run-to-run it is the SPLIT TUNER ... JITLLM_GPU_TUNE=0
-# makes three runs identical. Pin it before comparing anything." This script did
-# not pin it, so it was asserting bit-stability across a knob that legitimately
-# moves.
-#
-# Attributed with a deterministic reproducer. Llama-3.2-1B-Instruct
-# Q4_K_M on cuda:0, the SHIPPED path, one process per split:
-#
-#     split  1  2  4     correct
-#     split  8  16       degenerate repetition -- it replays an earlier span
-#     split 32           correct
-#
-# and `jitllm verify` names the mechanism at the flip: "pos 5: cpu 35490
-# (margin 0.00167)". A 0.0017-logit margin is inside the reduction-order band
-# this file documents at 0.2-0.94, so the argmax is a coin flip and greedy
-# decoding amplifies it into the repetition. tinyllama and gemma-2b do not move
-# at any split; it takes a knife-edge margin to show.
+# No probe: the devices keep the order they are given. Every assertion below is
+# token-id equality, so a paged mixture would need JITLLM_GPU_MISS pinned too.
 export JITLLM_GPU_TUNE=0
 CAP="$ROOT/scripts/cap 8G -- taskset -c 0,2,4,6,8,10"
 OUT=$(mktemp -d); trap 'rm -rf "$OUT"' EXIT

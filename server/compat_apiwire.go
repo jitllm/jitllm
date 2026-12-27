@@ -859,11 +859,6 @@ func (c *compat) loadOnly(w http.ResponseWriter, t *apiTurn) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-type samplerKnob struct {
-	k string
-	v float64
-}
-
 // apiParams is the parameter text of a stated draw, one "name value" a line.
 func apiParams(g *jlm.Generation) string {
 	if g == nil {
@@ -874,11 +869,16 @@ func apiParams(g *jlm.Generation) string {
 		temp = g.Temperature
 	}
 	var b strings.Builder
-	for _, p := range []samplerKnob{{"temperature", temp}, {"top_k", float64(g.TopK)}, {"top_p", g.TopP}, {"min_p", g.MinP},
+	for _, p := range []apiParamsRow{{"temperature", temp}, {"top_k", float64(g.TopK)}, {"top_p", g.TopP}, {"min_p", g.MinP},
 		{"typical_p", g.TypicalP}, {"repeat_penalty", g.RepetitionPenalty}} {
 		fmt.Fprintf(&b, "%-15s%s\n", p.k, strconv.FormatFloat(p.v, 'g', -1, 64))
 	}
 	return strings.TrimSuffix(b.String(), "\n")
+}
+
+type apiParamsRow struct {
+	k string
+	v float64
 }
 
 // apiSize is a parameter count as the format writes it: "1.2B", "596M".
@@ -923,9 +923,7 @@ func (c *compat) apiTags(w http.ResponseWriter, r *http.Request) {
 		apiFail(w, http.StatusMethodNotAllowed, "GET only")
 		return
 	}
-	out := struct {
-		Models []apiModel `json:"models"`
-	}{Models: []apiModel{}}
+	out := apiTagsRow{Models: []apiModel{}}
 	seen := map[string]bool{}
 	for _, list := range [][]ModelSummary{c.b.ListLoaded(), c.b.ListAvailable()} {
 		for _, m := range list {
@@ -953,14 +951,16 @@ func (c *compat) apiTags(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+type apiTagsRow struct {
+	Models []apiModel `json:"models"`
+}
+
 func (c *compat) apiPS(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		apiFail(w, http.StatusMethodNotAllowed, "GET only")
 		return
 	}
-	out := struct {
-		Models []apiModel `json:"models"`
-	}{Models: []apiModel{}}
+	out := apiTagsRow{Models: []apiModel{}}
 	for _, m := range c.b.ListLoaded() {
 		card, err := c.b.ShowModel(m.ID)
 		if err != nil {
@@ -1068,13 +1068,15 @@ func (c *compat) apiEmbed(w http.ResponseWriter, r *http.Request) {
 		apiFailErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, struct {
-		Model           string      `json:"model"`
-		Embeddings      [][]float32 `json:"embeddings"`
-		TotalDuration   int64       `json:"total_duration"`
-		LoadDuration    int64       `json:"load_duration"`
-		PromptEvalCount int         `json:"prompt_eval_count"`
-	}{req.Model, res.Vectors, time.Since(start).Nanoseconds(), t.load.Nanoseconds(), res.TotalTokens()})
+	writeJSON(w, http.StatusOK, apiEmbedRow{req.Model, res.Vectors, time.Since(start).Nanoseconds(), t.load.Nanoseconds(), res.TotalTokens()})
+}
+
+type apiEmbedRow struct {
+	Model           string      `json:"model"`
+	Embeddings      [][]float32 `json:"embeddings"`
+	TotalDuration   int64       `json:"total_duration"`
+	LoadDuration    int64       `json:"load_duration"`
+	PromptEvalCount int         `json:"prompt_eval_count"`
 }
 
 // apiEmbeddings is the older route: one prompt, its vector as the pooled

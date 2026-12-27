@@ -3,7 +3,6 @@ package cpudev
 import (
 	"cmp"
 	"fmt"
-	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -265,7 +264,7 @@ func (e *Exec) PrepLayers(lis []int, ps []*nn.LayerPlan) {
 	}
 	blocks := make([]*Block, len(lis))
 	errs := make([][2]error, len(lis))
-	sideBySide(len(lis), func(i int) {
+	sideBySide(e.comp.forms.fan, len(lis), func(i int) {
 		if held[i] {
 			blocks[i], errs[i] = e.formBlock(specs[i])
 		}
@@ -277,12 +276,14 @@ func (e *Exec) PrepLayers(lis []int, ps []*nn.LayerPlan) {
 	}
 }
 
-// sideBySide runs f for each of 0 to n-1 on as many goroutines as the
-// process runs, each taking the next.
-func sideBySide(n int, f func(int)) {
+// sideBySide runs f for each of 0 to n-1 on the goroutines fan grants, each
+// taking the next.
+func sideBySide(fan composer.Fan, n int, f func(int)) {
 	var next atomic.Int64
 	var wg sync.WaitGroup
-	for range min(runtime.GOMAXPROCS(0), n) {
+	w, done := fan.Of(n)
+	defer done()
+	for range w {
 		wg.Go(func() {
 			for i := int(next.Add(1)) - 1; i < n; i = int(next.Add(1)) - 1 {
 				f(i)
@@ -505,8 +506,14 @@ func (e *Exec) leave() {
 	}
 }
 
-// Decoding records that the instance is decoding now (nn.DecodeSharer).
-func (e *Exec) Decoding() { e.seat.Touch() }
+// Decoding records that the instance is decoding now (nn.DecodeSharer), on
+// its seat and on the crews every model's instances share (sched.Crews.Ran).
+func (e *Exec) Decoding() {
+	e.seat.Touch()
+	if e.cpu != nil {
+		e.cpu.crews.Ran()
+	}
+}
 
 // OthersDecoding reports whether another instance on the CPU device is
 // decoding (nn.DecodeSharer).

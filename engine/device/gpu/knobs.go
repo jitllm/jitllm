@@ -260,6 +260,12 @@ const (
 	// PageFaultStale maps the step's selection onto pages without reading a
 	// missed expert into the page it takes: an eviction not re-read.
 	PageFaultStale
+	// PageFaultHandBack hands every other split step back as one whose
+	// host selected other experts. It breaks nothing by itself: such a step
+	// fills and runs its codes from the cut again, the ones launched ahead
+	// among them, and a card whose host never selects otherwise would
+	// otherwise run none of that.
+	PageFaultHandBack
 )
 
 // WithPageFault breaks the composed path's expert pages on purpose.
