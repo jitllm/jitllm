@@ -1045,7 +1045,7 @@ func (s *Session) KVRestoreStop() (parted int, stop RestoreStop) {
 	switch m := s.kvMatched; {
 	case m == 0:
 		return 0, RestoreUnstated
-	case s.kvSkipped+kvChunk <= m:
+	case s.kvSkipped+s.kvGrain <= m:
 		return m, RestoreReleased
 	case m < s.kvPrompt:
 		return m, RestoreDiffers
@@ -1629,6 +1629,36 @@ func (s *Instance) restorePrompt(tokens []int32, logits, prompt bool) (int, []fl
 // or with RestorePrompt short of the whole prompt, calls it once the rest of
 // the prompt has run. Without a store or a cache key it does nothing.
 func (s *Instance) SealPrompt(lg []float32) error {
+	if err := s.sealHistory(); err != nil {
+		return err
+	}
+	// A prompt whose head projected only picked rows (PickIDs, nn.Head.Pick)
+	// left lg as the last full projection made it: not this prompt's logits,
+	// so none are stored, and a whole-prompt hit runs its last position again.
+	if !s.Picked && (s.head == nil || !s.head.Picked) {
+		s.sealLogits(s.pos, lg)
+	}
+	return nil
+}
+
+// sealReply offers the store what the sequence grew past its sealed prompt, a
+// reply, as it is let go: the next turn's prompt holds it, and a hybrid
+// resumes only where a summary is kept.
+func (s *Instance) sealReply() {
+	if s.kv.ns == "" || s.kv.sealedAt == 0 || s.pos <= s.kv.sealedAt || s.kv.err.Load() != nil {
+		return
+	}
+	// The prompt's own end stays sealedAt: retireTail names it too. A failure
+	// costs the next turn a prefill, and is counted.
+	prompt := s.kv.sealedAt
+	if err := s.sealHistory(); err != nil {
+		s.kv.failed++
+	}
+	s.kv.sealedAt = prompt
+}
+
+// sealHistory offers the store the history up to the sequence's position.
+func (s *Instance) sealHistory() error {
 	if err := s.syncKVFromDevice(); err != nil {
 		return err
 	}
@@ -1647,12 +1677,6 @@ func (s *Instance) SealPrompt(lg []float32) error {
 		s.kv.flushPublish() // the prompt's names on the card, in one call
 	}
 	s.sealRecurrentTail(s.pos)
-	// A prompt whose head projected only picked rows (PickIDs, nn.Head.Pick)
-	// left lg as the last full projection made it: not this prompt's logits,
-	// so none are stored, and a whole-prompt hit runs its last position again.
-	if !s.Picked && (s.head == nil || !s.head.Picked) {
-		s.sealLogits(s.pos, lg)
-	}
 	return nil
 }
 
@@ -1762,6 +1786,8 @@ func (s *Instance) restoreKey(key []int32, rows int, logits, prompt bool) (int, 
 		s.ResetRecurrent(0)
 	}
 	s.kvSkipped, s.kvPrompt = n, rows
+	// A hybrid resumes only at its spaced points short of a sequence's end.
+	s.kvGrain = max(kvChunk, s.recEvery())
 	return n, full, nil
 }
 

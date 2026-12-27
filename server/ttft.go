@@ -322,9 +322,11 @@ func (e *Engine) spareSession(s *Session) bool {
 	}
 	ctx := context.Background()
 	s.mu.Lock()
-	err := s.attachStore(ctx, false)
+	// Reset first: it offers the store the reply before the store is taken
+	// away.
+	err := s.reset(ctx)
 	if err == nil {
-		err = s.reset(ctx)
+		err = s.attachStore(ctx, false)
 	}
 	clear(s.rows)
 	s.ms.Release()

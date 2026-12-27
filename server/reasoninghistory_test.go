@@ -143,6 +143,12 @@ func agentStep(t *testing.T, dir, name string, devs []string) {
 			lm.m.Vocab.Decode(held[i:min(i+24, len(held))]))
 	}
 
+	// ---- the next step computed whole, on an engine that holds nothing.
+	cold := New(admitConfig(Config{ModelDir: dir, Version: "test", OnDemand: LoadOptions{DeviceIDs: devs}}))
+	t.Cleanup(cold.Close)
+	coldSrv := httptest.NewServer(cold.Handler())
+	t.Cleanup(coldSrv.Close)
+
 	// ---- the next step, through the front end.
 	const chunk = 16
 	r := postAgentStep(t, srv.URL, name, history(think.String()), vars)
@@ -154,6 +160,9 @@ func agentStep(t *testing.T, dir, name string, devs []string) {
 	if r.cached <= len(held)-chunk {
 		t.Errorf("restored %d positions of the %d the previous prompt and reply hold (%q at %d)",
 			r.cached, len(held), r.stop, r.at)
+	}
+	if c := postAgentStep(t, coldSrv.URL, name, history(think.String()), vars); c.cached != 0 || c.reply != r.reply {
+		t.Errorf("restored, the step answers\n %s\ncomputed whole (%d restored),\n %s", r.reply, c.cached, c.reply)
 	}
 	if r.stop == "released" {
 		t.Errorf("restore_stop is released (at %d) with %d restored", r.at, r.cached)
@@ -184,7 +193,7 @@ func partsAt(a, b []int32) int {
 
 type agentUsage struct {
 	prompt, cached, at int
-	stop               string
+	stop, reply        string
 }
 
 func postAgentStep(t *testing.T, url, name string, ms []model.ChatMessage, vars model.TemplateVars) agentUsage {
@@ -224,6 +233,18 @@ func postAgentStep(t *testing.T, url, name string, ms []model.ChatMessage, vars 
 		t.Fatalf("no usage in %s", raw)
 	}
 	u := agentUsage{prompt: out.Usage.PromptTokens, at: out.Jitllm.RestorePartedAt, stop: out.Jitllm.RestoreStop}
+	for _, c := range out.Choices {
+		// The calls' ids are minted per reply.
+		reply := *c.Message
+		for i := range reply.ToolCalls {
+			reply.ToolCalls[i].ID = ""
+		}
+		b, err := json.Marshal(reply)
+		if err != nil {
+			t.Fatal(err)
+		}
+		u.reply = string(b)
+	}
 	if d := out.Usage.PromptTokensDetails; d != nil {
 		u.cached = d.CachedTokens
 	}
