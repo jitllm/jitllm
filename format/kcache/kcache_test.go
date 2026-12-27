@@ -164,6 +164,9 @@ func TestWritesAreWhole(t *testing.T) {
 	// readers in a loop on one entry hold it nearly always: there a write
 	// may go unkept, which composes the form again, and only what a reader
 	// sees is held.
+	if err := c.Put(n, payloads[0]); err != nil {
+		t.Fatal(err)
+	}
 	var wg sync.WaitGroup
 	var unkept atomic.Int64
 	for w := range 4 {
