@@ -44,6 +44,9 @@ type DefaultMemoryPolicy struct {
 	marks   map[*LoadedModel]rateWindow
 	trials  map[*LoadedModel]*memTrial
 	pending map[*LoadedModel]*pendingGrow
+	// trying holds the models whose card a try is opening, and opened
+	// those whose card it opened since the last call (reopen).
+	trying, opened map[*LoadedModel]bool
 	// tried is when reopen last tried a model's card.
 	tried map[*LoadedModel]time.Time
 	// headed is a card a promotion placed a model's projection on.
@@ -159,6 +162,7 @@ func (p *DefaultMemoryPolicy) Settle(e *Engine, c MemoryChange) time.Duration {
 		p.marks, p.trials = map[*LoadedModel]rateWindow{}, map[*LoadedModel]*memTrial{}
 		p.pending, p.tried = map[*LoadedModel]*pendingGrow{}, map[*LoadedModel]time.Time{}
 		p.headed = map[growKey]bool{}
+		p.trying, p.opened = map[*LoadedModel]bool{}, map[*LoadedModel]bool{}
 	}
 	models := e.Models()
 	short := false
@@ -224,24 +228,17 @@ func (p *DefaultMemoryPolicy) forget(models []*LoadedModel) {
 }
 
 // reopen opens the card a model's load found no room for a context on
-// (LoadedModel.noRoom), the hottest model first, once each reopenEvery
-// (Engine.reopenTier: a card still full costs the model's sessions nothing).
-// It is the load's own open, tried again, so the blocks go onto the budget
-// the card opens with as the load would have placed them, measured as a
-// promotion (place). It reports whether a model still waits for its card.
+// (LoadedModel.noRoom), the hottest model first, once each reopenEvery. It
+// is the load's own open, tried again on a goroutine of its own (try), so
+// a card still full costs neither the model's sessions nor the watch the
+// try's time; a tier it opened is placed at the next call, its blocks onto
+// the budget the card opens with as the load would have placed them,
+// measured as a promotion (place). It reports whether a model still waits
+// for its card.
 func (p *DefaultMemoryPolicy) reopen(e *Engine, models []*LoadedModel) bool {
-	waiting := false
-	for _, lm := range e.hotness(models) {
-		if _, full := lm.whyNoDevice(); !full || lm.gpuTier() != nil || !movable(lm) {
-			continue
-		}
-		if t, ok := p.tried[lm]; ok && time.Since(t) < reopenEvery {
-			waiting = true
-			continue
-		}
-		p.tried[lm] = time.Now()
-		if ok, err := e.reopenTier(lm); !ok || err != nil {
-			waiting = true
+	for lm := range p.opened {
+		delete(p.opened, lm)
+		if !slices.Contains(models, lm) || lm.gpuTier() == nil {
 			continue
 		}
 		p.Reopens.Add(1)
@@ -252,7 +249,45 @@ func (p *DefaultMemoryPolicy) reopen(e *Engine, models []*LoadedModel) bool {
 			}
 		}
 	}
+	waiting := false
+	for _, lm := range e.hotness(models) {
+		if _, full := lm.whyNoDevice(); !full || lm.gpuTier() != nil || !movable(lm) {
+			continue
+		}
+		waiting = true
+		if t, ok := p.tried[lm]; p.trying[lm] || ok && time.Since(t) < reopenEvery {
+			continue
+		}
+		p.tried[lm] = time.Now()
+		p.trying[lm] = true
+		e.tries.Add(1)
+		go p.try(e, lm)
+	}
 	return waiting
+}
+
+// try is one of reopen's opens of lm's card. A tier that opens is set in
+// place between the policy's calls (Engine.memMu, which an unload holds),
+// and the watch is told, as of a load that ended.
+func (p *DefaultMemoryPolicy) try(e *Engine, lm *LoadedModel) {
+	defer e.tries.Done()
+	g, err := e.reopenOpen(lm)
+	ok := false
+	if err == nil && g != nil {
+		e.memMu.Lock()
+		ok, err = e.seatTier(lm, g)
+		e.memMu.Unlock()
+	}
+	p.mu.Lock()
+	delete(p.trying, lm)
+	if ok && err == nil {
+		p.opened[lm] = true
+	}
+	p.mu.Unlock()
+	if ok {
+		e.memLoaded.Store(true)
+		e.memNote()
+	}
 }
 
 // cardOf is the index of card key in lm's tier, and the tier.

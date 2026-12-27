@@ -368,6 +368,9 @@ type Engine struct {
 	memLoaded atomic.Bool
 	memMu     sync.Mutex
 	memReader func() MemoryChange
+	// tries are the policy's opens of a card in flight (reopen), which Close
+	// waits for.
+	tries sync.WaitGroup
 	order     []string
 	priority  bool
 	favored   string
@@ -1460,6 +1463,7 @@ func without(ids []string, id string) []string {
 // Close tears the whole engine down in the order the engine requires.
 func (e *Engine) Close() {
 	e.stopMemWatch()
+	e.tries.Wait()
 	e.mu.Lock()
 	models := make([]*LoadedModel, 0, len(e.models))
 	for _, lm := range e.models {
@@ -3715,16 +3719,41 @@ func (e *Engine) attachDevice(lm *LoadedModel, to string) error {
 // devices its load named, auto among them, whose card had no room for a
 // context then. The open holds nothing of the model's, so a card still full
 // costs its sessions nothing; one that opens holds them off only while the
-// tier is set in place. It reports whether the model has a tier now, and
-// places the model's instances on it with no block there; the blocks follow
-// as a promotion's.
+// tier is set in place (seatTier). It reports whether the model has a tier
+// now; the blocks follow as a promotion's.
 func (e *Engine) reopenTier(lm *LoadedModel) (bool, error) {
+	g, err := e.reopenOpen(lm)
+	if err != nil || g == nil {
+		return false, err
+	}
+	return e.seatTier(lm, g)
+}
+
+// reopenOpen is reopenTier's open, which takes none of the engine's or the
+// model's locks.
+func (e *Engine) reopenOpen(lm *LoadedModel) (*gpu.GPU, error) {
 	lm.mu.Lock()
 	hostBudget := lm.budget
 	lm.mu.Unlock()
 	g, _, err := e.openTier(lm.open.DeviceIDs, lm.open.Sessions, lm.open.tierConfig, hostBudget)
-	if err != nil || g == nil {
-		return false, err
+	return g, err
+}
+
+// loaded reports whether lm is still one of the engine's models.
+func (e *Engine) loaded(lm *LoadedModel) bool {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.models[lm.id] == lm
+}
+
+// seatTier sets tier g, which reopenOpen opened, in place as lm's, and places
+// the model's instances on it with no block there. A model that has a tier
+// by then, or is no longer loaded, keeps what it has and g is closed. It
+// reports whether the model has a tier now.
+func (e *Engine) seatTier(lm *LoadedModel, g *gpu.GPU) (bool, error) {
+	if !e.loaded(lm) {
+		g.Close()
+		return false, nil
 	}
 	lm.attachMu.Lock()
 	if lm.gpuTier() != nil {

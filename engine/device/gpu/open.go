@@ -545,9 +545,9 @@ func openEntries(es []Entry, o openOpts) ([]backend.Device, []sched.Mem, []strin
 		case "cpu":
 			continue
 		case "auto", "gpu":
-			devs := b.openEach(do)
+			devs, refused := b.openEach(do)
 			if len(devs) == 0 {
-				return fail(b.noneOpened(do))
+				return fail(noneOpened(refused))
 			}
 			if e.HasSel {
 				n, _ := strconv.Atoi(e.Sel) // ParseDevices checked it
@@ -671,8 +671,9 @@ type hostBackends struct {
 	openMetal     func(backend.Opts) (backend.Device, error)
 	hipCount      func(backend.HIPConfig) int
 	openHIP       func(int, backend.Opts) (backend.Device, error)
-	// openEach is one device of every backend that opens, auto's candidates.
-	openEach func(backend.Opts) []backend.Device
+	// openEach is one device of every backend that opens, auto's
+	// candidates, and the error of every one that did not.
+	openEach func(backend.Opts) ([]backend.Device, []error)
 }
 
 func realBackends() hostBackends {
@@ -684,7 +685,7 @@ func realBackends() hostBackends {
 		openMetal:     backend.OpenMetalWith,
 		hipCount:      backend.HIPCount,
 		openHIP:       backend.OpenHIPWith,
-		openEach:      backend.OpenWith,
+		openEach:      backend.OpenEach,
 	}
 }
 
@@ -748,15 +749,11 @@ func (b hostBackends) cardsBeside(first backend.Device, do backend.Opts) []backe
 // another program frees some.
 const ErrNoRoom tierError = "tier: a card is there with no room for a context"
 
-// noneOpened is why auto opened no device: ErrNoRoom when CUDA counts a card
-// whose open is refused for memory, else no backend at all.
-func (b hostBackends) noneOpened(do backend.Opts) error {
-	if n, err := b.cudaCount(); err == nil && n > 0 {
-		d, err := b.openCUDA(-1, enumerating(do))
-		if err == nil {
-			d.Close()
-			return fmt.Errorf("%w: it opened at a second try", ErrNoRoom)
-		}
+// noneOpened is why auto opened no device, from what each backend's open
+// refused: ErrNoRoom where a card's driver refused it a context for memory,
+// else no backend at all.
+func noneOpened(refused []error) error {
+	for _, err := range refused {
 		if backend.OutOfMemory(err) {
 			return fmt.Errorf("%w: %v", ErrNoRoom, err)
 		}

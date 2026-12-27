@@ -272,7 +272,7 @@ func TestAutoOffersEveryCardOfItsBackend(t *testing.T) {
 				return d, err
 			}
 			tc.host(b)
-			b.openEach = func(o backend.Opts) []backend.Device {
+			b.openEach = func(o backend.Opts) ([]backend.Device, []error) {
 				var out []backend.Device
 				if d, err := b.openCUDA(0, o); err == nil {
 					out = append(out, d)
@@ -280,7 +280,7 @@ func TestAutoOffersEveryCardOfItsBackend(t *testing.T) {
 				if d, err := b.openVulkan("", o); err == nil {
 					out = append(out, d)
 				}
-				return out
+				return out, nil
 			}
 			es, err := ParseDevices("auto")
 			if err != nil {

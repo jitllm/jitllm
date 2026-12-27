@@ -166,14 +166,18 @@ func TestAStatedCardBudgetIsNotGrown(t *testing.T) {
 // a context on its card -- another program holds all but a few MiB of it --
 // runs on the CPU with no card the watch can read, and says the card was
 // full (LoadedModel.noRoom, gpu.ErrNoRoom). A call of the policy while the
-// card is still full opens nothing; once the program frees 2.5 GiB, a call
-// opens the card the load could not and places every block there with the
+// card is still full opens nothing, and returns while its try of the card
+// is still opening: the watch, and an unload waiting for the policy, wait
+// for no open. Once the program frees 2.5 GiB, a call's try opens the card
+// the load could not, and the next call places every block there with the
 // projection, which the open's attach placed no block to offer it beside
-// (engine.Instance.OfferHead), and a generate runs on it. auto opens every card of its backend, so the gate
-// needs JITLLM_TEST_DEVICES to name the one it fills.
+// (engine.Instance.OfferHead), and a generate runs on it. auto opens every
+// card of its backend, so the gate needs JITLLM_TEST_DEVICES to name the one
+// it fills.
 //
 // VIOLATION SIGNATURE. Without reopen a call with the card full asks for no
-// call after it, and the model stays on the CPU with no card. Without
+// call after it, and the model stays on the CPU with no card. A try run on
+// the call's own goroutine: "the call returned with no try opening". Without
 // OfferHead in placeOwed the blocks land and the projection stays on the CPU
 // ("the projection on it false").
 func TestAModelLoadedOnAFullCardTakesItWhenFreed(t *testing.T) {
@@ -218,7 +222,16 @@ func reopenOnce(t *testing.T, spec string) {
 	if again := full.Settle(e, MemoryChange{}); again != reopenEvery {
 		t.Fatalf("a call with the card full asked again in %v, want %v", again, reopenEvery)
 	}
+	call := time.Since(start)
+	full.mu.Lock()
+	opening := full.trying[lm]
+	full.mu.Unlock()
+	e.tries.Wait()
 	tried := time.Since(start)
+	if !opening {
+		t.Fatalf("the call returned with no try opening the card: it took %v, the try %v", call, tried)
+	}
+	full.Settle(e, MemoryChange{})
 	if lm.gpuTier() != nil || full.Reopens.Load() != 0 {
 		t.Fatalf("the policy opened a card with %d MiB free", h.free()>>20)
 	}
@@ -226,11 +239,14 @@ func reopenOnce(t *testing.T, spec string) {
 	p := &DefaultMemoryPolicy{}
 	start = time.Now()
 	p.Settle(e, MemoryChange{})
+	e.tries.Wait()
+	opened := time.Since(start)
+	p.Settle(e, MemoryChange{})
 	nl, n := lm.m.Cfg.NLayer, instBlocks(lm)
 	text, _ := lm.whyNoDevice()
 	head := headOn(lm)
-	t.Logf("%s: the load found the card full; a call then took %v and opened nothing; after %d MiB freed, a call took %v, opened it (%d) and placed %d of %d blocks, the projection on the card %v; %s",
-		spec, tried.Round(time.Millisecond), eagerFreed>>20, time.Since(start).Round(time.Millisecond), p.Reopens.Load(), n, nl, head, eagerBudget(lm))
+	t.Logf("%s: the load found the card full; a call then returned in %v, its try opened nothing in %v; after %d MiB freed, a try opened it in %v, and the next call (%d reopen) placed %d of %d blocks, the projection on the card %v; %s",
+		spec, call.Round(time.Millisecond), tried.Round(time.Millisecond), eagerFreed>>20, opened.Round(time.Millisecond), p.Reopens.Load(), n, nl, head, eagerBudget(lm))
 	if lm.gpuTier() == nil || p.Reopens.Load() != 1 || n != nl || !head || text != "" {
 		t.Fatalf("after %d MiB freed: tier %v, %d reopen(s), %d of %d blocks on the card, the projection on it %v, no device %q", eagerFreed>>20, lm.gpuTier() != nil, p.Reopens.Load(), n, nl, head, text)
 	}

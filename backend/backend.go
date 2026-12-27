@@ -495,6 +495,14 @@ type Opts struct {
 // integrated GPU shares the host's memory. A caller who wants the AMD card
 // names it (hip, hip:N, all).
 func OpenWith(o Opts) []Device {
+	devs, _ := OpenEach(o)
+	return devs
+}
+
+// OpenEach is OpenWith, and the error of every backend whose device did not
+// open, in the order tried: a caller that reads why one refused reads it
+// here rather than opening it again.
+func OpenEach(o Opts) ([]Device, []error) {
 	return openBackends(o, []backendStep{{"cuda", openCUDA}, {"hip", openHIP}, {"vulkan", openVulkan}, {"metal", openMetal}})
 }
 
@@ -503,9 +511,10 @@ type backendStep struct {
 	open func(Opts) (Device, error)
 }
 
-func openBackends(o Opts, steps []backendStep) []Device {
+func openBackends(o Opts, steps []backendStep) ([]Device, []error) {
 	o.Counters = o.counters()
 	var out []Device
+	var refused []error
 	for _, s := range steps {
 		if s.name == "hip" && hasDiscrete(out) {
 			if o.Verbose {
@@ -523,11 +532,14 @@ func openBackends(o Opts, steps []backendStep) []Device {
 			fmt.Fprintf(os.Stderr, "jitllm: open %-6s %-40s %6.0f ms  %v\n", api, name,
 				float64(time.Since(t0).Microseconds())/1000, err)
 		}
-		if err == nil && d != nil {
+		switch {
+		case err == nil && d != nil:
 			out = append(out, d)
+		case err != nil:
+			refused = append(refused, err)
 		}
 	}
-	return out
+	return out, refused
 }
 
 // hasDiscrete is whether any of devs has memory of its own.
