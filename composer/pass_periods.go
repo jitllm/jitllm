@@ -13,9 +13,13 @@ import (
 // remainder or quotient by 2^n, makes the period 2^n, at most Most. Each
 // trip then steps the sums once for each position of the period, in order
 // (Unroll's unrollBy), and the period's position is a constant in each, so
-// what was picked by the low bits is a fixed word and offset.
+// what was picked by the low bits is a fixed word and offset. A loop that
+// gathers a table's entries at its lanes' own indices (a grid's codes) runs
+// a period up to Gathered: its fields' addresses are scalar arithmetic a
+// trip, which a constant position removes, where a loop of loads alone
+// keeps its trip short.
 type Periods struct {
-	Most int
+	Most, Gathered int
 }
 
 func (Periods) Name() string { return "periods" }
@@ -29,7 +33,11 @@ func (p Periods) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 		if l.Count > 0 || l.Lanes > 0 || l.Range || l.Trip < 2 || k.hasInner(c) || k.storesAt(c) || len(k.foldsOf(c)) == 0 {
 			continue
 		}
-		u := k.period(c, p.Most)
+		most := p.Most
+		if p.Gathered > most && k.gathersIn(c) {
+			most = p.Gathered
+		}
+		u := k.period(c, most)
 		if u < 2 || l.Trip%u != 0 {
 			continue
 		}
@@ -43,6 +51,16 @@ func (p Periods) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 	}
 	m.compact()
 	return []*Kernel{m}, true, nil
+}
+
+// gathersIn reports whether loop c's trips gather.
+func (k *Kernel) gathersIn(c int) bool {
+	for _, i := range k.bodyOf(c) {
+		if k.Nodes[i].Op == OpGather {
+			return true
+		}
+	}
+	return false
 }
 
 // period is the longest period, a power of two at most most, that loop c's
