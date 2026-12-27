@@ -124,13 +124,15 @@ func ParseNormalizer(r io.Reader) ([]Norm, error) {
 	if err != nil {
 		return nil, fmt.Errorf("tok: reading tokenizer.json: %w", err)
 	}
-	var doc struct {
-		Normalizer json.RawMessage `json:"normalizer"`
-	}
+	var doc parseNormalizerDoc
 	if err := json.Unmarshal(b, &doc); err != nil {
 		return nil, fmt.Errorf("tok: tokenizer.json does not parse: %w", err)
 	}
 	return ParseNormalizerValue(doc.Normalizer)
+}
+
+type parseNormalizerDoc struct {
+	Normalizer json.RawMessage `json:"normalizer"`
 }
 
 // ParseNormalizerValue reads the stages out of a normalizer value already cut

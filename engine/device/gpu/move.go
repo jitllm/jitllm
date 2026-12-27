@@ -468,10 +468,7 @@ func copyHistory(sid uint64, li int, src, dst *devTier, pos int) (string, uint64
 		}
 		kw, vw := spl.geom.kWords(P), spl.geom.vWords(P)
 		sids, dids := spl.owned[s][:npages], dpl.owned[s][:npages]
-		for _, half := range [2]struct {
-			d, s  backend.Buf
-			words int
-		}{{dpl.k, spl.k, kw}, {dpl.v, spl.v, vw}} {
+		for _, half := range [2]copyHistoryRow{{dpl.k, spl.k, kw}, {dpl.v, spl.v, vw}} {
 			if half.words == 0 {
 				continue
 			}
@@ -487,6 +484,11 @@ func copyHistory(sid uint64, li int, src, dst *devTier, pos int) (string, uint64
 		path = ""
 	}
 	return path, total, nil
+}
+
+type copyHistoryRow struct {
+	d, s  backend.Buf
+	words int
 }
 
 // copyPages copies pages sids of src's buffer sb (layer pool spl) into pages
