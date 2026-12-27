@@ -261,7 +261,7 @@ func (r *Registry) Kernels(f Model, run []PartPlan, first int, s Step) ([]*Kerne
 		if err != nil {
 			return nil, err
 		}
-		ks, err = prof.counted(ks, run[0].Device, r.cache)
+		ks, err = prof.counted(ks, run[0].Device, r.cache, r.fan)
 		if sp.splitRefused(err) {
 			continue
 		}
@@ -402,7 +402,7 @@ func (r *Registry) Lower(ks []*Kernel, d Device) ([]PartCode, error) {
 	}
 	var codes []PartCode
 	var errs []error
-	lowered, lerrs := lowerAll(low, ks, d, r.cache.fanOf())
+	lowered, lerrs := lowerAll(low, ks, d, r.fan)
 	for i, k := range ks {
 		l, err := lowered[i], lerrs[i]
 		if err != nil {

@@ -276,6 +276,9 @@ type Registry struct {
 	// here, where set, counts what this view and its copies formed afresh
 	// of the cache they share with other views (View).
 	here *atomic.Int64
+	// fan is how many goroutines this registry's walks side by side run on
+	// (SetFan); nil is the process's GOMAXPROCS.
+	fan Fan
 }
 
 // View is r with a count of its own of what it forms (FormedHere), over r's
@@ -648,9 +651,6 @@ func (f Fan) Of(want int) (int, func()) {
 }
 
 // SetFan has every formation r and its copies make walk side by side on what
-// f grants. It is set before r forms anything.
-func (r *Registry) SetFan(f Fan) {
-	if r.cache != nil {
-		r.cache.fan = f
-	}
-}
+// f grants. It is set before r forms anything; a view of r made after
+// takes it, and a view may set its own.
+func (r *Registry) SetFan(f Fan) { r.fan = f }

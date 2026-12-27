@@ -123,10 +123,11 @@ type Int8Form struct {
 }
 
 // run applies p's passes to ks in order.
-func (p Profile) run(ks []*Kernel, d Device) ([]*Kernel, error) { return p.counted(ks, d, nil) }
+func (p Profile) run(ks []*Kernel, d Device) ([]*Kernel, error) { return p.counted(ks, d, nil, nil) }
 
-// counted is run with each pass's time counted into c.
-func (p Profile) counted(ks []*Kernel, d Device, c *formCache) ([]*Kernel, error) {
+// counted is run with each pass's time counted into c, its walks side by
+// side on what fan grants.
+func (p Profile) counted(ks []*Kernel, d Device, c *formCache, fan Fan) ([]*Kernel, error) {
 	if p.Off[Vectorize{}.Name()] {
 		// No loop across lanes: the form the registers' refusal leaves.
 		for _, k := range ks {
@@ -146,7 +147,7 @@ func (p Profile) counted(ks []*Kernel, d Device, c *formCache) ([]*Kernel, error
 			continue
 		}
 		for _, k := range ks {
-			k.serial, k.fanned, k.fan = p.Serial, c.fannedCount(), c.fanOf()
+			k.serial, k.fanned, k.fan = p.Serial, c.fannedCount(), fan
 		}
 		if _, ok := ps.(KernelPass); ok {
 			var run []KernelPass

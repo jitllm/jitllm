@@ -41,6 +41,11 @@ import (
 	"github.com/jitllm/jitllm/tok"
 )
 
+// DefaultComposeKeep is the bytes of composed CPU forms a server keeps once
+// no loaded model holds them (Config.ComposeKeep): a choice, about thirty
+// times a 7B mixture's.
+const DefaultComposeKeep = 256 << 20
+
 // Config is what a server is built with. Every field has a working default.
 type Config struct {
 	// ModelDir is where ListModels scans and where a bare name resolves
@@ -161,6 +166,12 @@ type Config struct {
 	// for the composition's length (engine.WithComposeCores): zero the
 	// engine's default, negative none lent.
 	LoadCores int
+
+	// ComposeKeep is the bytes of composed CPU forms the server keeps once
+	// no loaded model holds them, so a model loaded again, or another that
+	// forms the same, finds them rather than composing them again
+	// (engine.WithComposers): zero keeps DefaultComposeKeep.
+	ComposeKeep uint64
 
 	// Outgrow is what makes room for a history that outgrows its card once
 	// no other model gives way: blocks to the CPU, history to host memory,
@@ -290,6 +301,9 @@ type Engine struct {
 	// device's pools on, so two models on the same cores run one set of
 	// workers, taking turns, and their prefills' GOMAXPROCS are held together.
 	crews *sched.Crews
+	// composers is the CPU composition every model the server loads asks
+	// its forms of (engine.WithComposers).
+	composers *cpudev.Composers
 	// vk is a Vulkan driver held for the server's life, which keeps the ICDs
 	// loaded while models load and unload their devices (vulkan.Driver); nil
 	// where there is no loader.
@@ -390,6 +404,7 @@ func New(cfg Config) *Engine {
 		floor:      engine.NewPageFloor(),
 		cache:      engine.NewPageCache(cacheSize),
 		crews:      sched.NewCrews(),
+		composers:  cpudev.NewComposers(cmp.Or(cfg.ComposeKeep, DefaultComposeKeep)),
 		vk:         vk,
 		cfg:        cfg,
 		started:    time.Now(),
@@ -899,7 +914,7 @@ func (e *Engine) LoadModel(o LoadOptions) (*LoadedModel, error) {
 	mo := []model.Option{model.WithPreload(preloadDepth), model.WithGCPlan(e.cfg.GC)}
 	opts := []engine.Option{engine.WithPageBudget(sched.Bytes(hostBudget)), engine.WithDevices(devs...), engine.WithPool(cpu.WithSched(sched.WithCrews(e.crews))),
 		engine.WithTuneStore(e.cfg.TuneStore), engine.WithPageCache(e.cache), engine.WithHistoryRoom(e.cfg.Outgrow),
-		engine.WithComposeCores(e.cfg.LoadCores)}
+		engine.WithComposeCores(e.cfg.LoadCores), engine.WithComposers(e.composers)}
 	kv := cmp.Or(o.KVF16, e.cfg.KVF16)
 	if kv != nil {
 		opts = append(opts, engine.WithKVF16(*kv))
