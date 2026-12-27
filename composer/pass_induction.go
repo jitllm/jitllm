@@ -1,6 +1,10 @@
 package composer
 
-import "github.com/jitllm/jitllm/composer/ir"
+import (
+	"slices"
+
+	"github.com/jitllm/jitllm/composer/ir"
+)
 
 // Induction carries a loop's iteration as a value where the code reads it
 // as data rather than as an address: a sum of the loop from 0, one more
@@ -18,7 +22,7 @@ func (p Induction) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return app
 
 func (p Induction) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 	var m *Kernel
-	live, addr := k.Live(), k.addressNodes()
+	live, addr, vw := k.Live(), k.addressNodes(), k.VectorWords()
 	vec := map[int]int{}
 	for c := range k.Loops {
 		it := k.iterOf(c)
@@ -40,6 +44,13 @@ func (p Induction) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 		}
 		if l.Lanes == 0 || from != it {
 			mixed = nil
+		}
+		// A scalar loop's iteration read by scalar code stays the
+		// iteration: a fold of it is a vector word (VectorWords), and the
+		// code around it would be made vector with it, its addresses'
+		// iterations read where no broadcast was made.
+		if l.Lanes == 0 && from == it && !slices.ContainsFunc(data, func(r int) bool { return vw[r] }) {
+			continue
 		}
 		if len(data) == 0 && len(mixed) == 0 {
 			continue
