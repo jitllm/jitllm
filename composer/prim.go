@@ -106,6 +106,9 @@ const (
 	ExprPos
 	// ExprState is a scan's state component before the row its step runs.
 	ExprState
+	// ExprRunSum is node A summed over an iteration's run (Iterate.Run),
+	// its element coordinate 2 of the primitive's.
+	ExprRunSum
 )
 
 // PrimStore is one store a map's element makes: operand Out at the
@@ -188,10 +191,12 @@ type Scan struct {
 
 // Iterate is an iteration's loop of Trips trips: Init[j] the node of value
 // j before the first trip, Next[j] the node of it after a trip, ExprState
-// In j the value carried into the trip.
+// In j the value carried into the trip. Run, where set, is the elements of
+// the run each element owns, which a trip's ExprRunSum sums over.
 type Iterate struct {
 	Trips      int
 	Init, Next []int
+	Run        int
 }
 
 type Start uint8

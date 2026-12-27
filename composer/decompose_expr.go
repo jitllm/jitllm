@@ -302,14 +302,19 @@ func exprPrim(o graph.Op, c *Context, ks []int, rows []Operand) (Prim, error) {
 // decomposeIterate is an iteration over its input's elements: its terms
 // one primitive, the first Taps the values before the first trip, the last
 // Taps the values after a trip, a carried value ExprState, a term summed
-// over a run of the row OpSpanSum, each term of its own type. Where each value has an output of its own, they are the
-// primitive's Stores.
+// over a run of the row OpSpanSum and over the run an element owns
+// ExprRunSum, each term of its own type. Where each value has an output of
+// its own, they are the primitive's Stores.
 func decomposeIterate(o graph.Op, c *Context) ([]Prim, error) {
 	n := o.Attr.Taps
 	if len(o.In) < 1 || len(o.Out) != 1 && len(o.Out) != n || n < 1 || o.Attr.Span < 1 || len(o.Attr.Expr) < 2*n {
 		return nil, fmt.Errorf("%d values carried through %d trips by %d terms", n, o.Attr.Span, len(o.Attr.Expr))
 	}
 	elems, err := graph.IterateElems(c.Graph, o)
+	if err != nil {
+		return nil, err
+	}
+	run, err := graph.IterateRun(c.Graph, o)
 	if err != nil {
 		return nil, err
 	}
@@ -322,7 +327,7 @@ func decomposeIterate(o graph.Op, c *Context) ([]Prim, error) {
 	if err != nil {
 		return nil, err
 	}
-	it := &Iterate{Trips: o.Attr.Span}
+	it := &Iterate{Trips: o.Attr.Span, Run: run}
 	for j := range n {
 		next := len(ks) - n + j
 		if len(o.Attr.Words) == n {
@@ -382,7 +387,11 @@ func exprTerms(o graph.Op, c *Context, ks []int, rows []Operand, sh []int, elems
 		switch {
 		case n == 1:
 			e = x.u(0)
-		case n != W:
+		case n == W:
+		case elems != nil && n > W:
+			// An iteration's run: the element's own elements of it.
+			e = x.op(OpAdd, ir.U32, x.op(OpMul, ir.U32, i, x.u(uint32(n/W))), x.coord(2))
+		default:
 			e = x.op(OpDiv, ir.U32, i, x.u(uint32(W/n)))
 		}
 		a := x.at(use(c.value(v)), []int{R, n}, r, e)
@@ -464,8 +473,12 @@ func exprTerms(o graph.Op, c *Context, ks []int, rows []Operand, sh []int, elems
 				args[j] = typed(x.add(Expr{Op: ExprState, In: a.Index, Type: x.e[v].Type}))
 			case graph.ArgSum:
 				v, ok := vals[a.Index]
-				if elems == nil || !ok || o.Attr.Width < 1 || x.e[v].Type != ir.F32 {
+				if elems == nil || !ok || x.e[v].Type != ir.F32 {
 					return nil, nil, nil, fmt.Errorf("term %d reads term %d summed over runs of %d, which only an iteration's float terms are", k, a.Index, o.Attr.Width)
+				}
+				if o.Attr.Width < 1 {
+					args[j] = x.add(Expr{Op: ExprRunSum, Type: ir.F32, A: v})
+					break
 				}
 				args[j] = x.add(Expr{Op: OpSpanSum, Type: ir.F32, A: v, Imm: int64(o.Attr.Width)})
 			default:

@@ -130,7 +130,8 @@ func generate(p Prim) (*Kernel, error) {
 // space each, its values the folds of one serial loop of its trips, each
 // of its first node's type, stored after the loop at its place in the
 // element's row of values, or at the element in its own output where the
-// primitive stores each.
+// primitive stores each. A run the element owns is a loop in each trip,
+// a sum over it that loop's fold.
 func generateIterate(p Prim) (*Kernel, error) {
 	it := p.Iterate
 	if it == nil || it.Trips < 1 || len(it.Init) == 0 || len(it.Init) != len(it.Next) || len(p.Shape) != 2 ||
@@ -142,9 +143,13 @@ func generateIterate(p Prim) (*Kernel, error) {
 	coords := []int{k.add(Node{Op: OpCoord, A: 0, Type: ir.U32}), k.add(Node{Op: OpCoord, A: 1, Type: ir.U32})}
 	c := k.loop(it.Trips, -1)
 	k.Loops[c].Serial = true
-	g := &generator{k: k, p: &p, flat: map[Operand]int{}, shaped: map[Operand]int{}, state: make([]int, n)}
+	g := &generator{k: k, p: &p, flat: map[Operand]int{}, shaped: map[Operand]int{}, state: make([]int, n), run: -1}
 	for j := range g.state {
 		g.state[j] = k.add(Node{Op: OpFold, At: c, Type: elemOf(p.Expr[it.Init[j]].Type)})
+	}
+	if it.Run > 1 {
+		g.run = k.loop(it.Run, c)
+		coords = append(coords, k.add(Node{Op: OpIter, At: g.run, Type: ir.U32}))
 	}
 	vals := g.values(p.Expr, coords)
 	if len(p.Stores) == 0 {
@@ -167,13 +172,15 @@ func generateIterate(p Prim) (*Kernel, error) {
 
 // generator instances a primitive's expressions as IR nodes, each operand
 // one buffer: one read by flat index, one read at coordinates of its shape.
-// state is an iteration's carried values, its loop's folds.
+// state is an iteration's carried values, its loop's folds; run the loop
+// over the run an element owns, -1 where it owns one element.
 type generator struct {
 	k            *Kernel
 	p            *Prim
 	flat, shaped map[Operand]int
 	pos          *Positions
 	state        []int
+	run          int
 }
 
 func (g *generator) value(es []Expr, coords []int) int {
@@ -190,6 +197,13 @@ func (g *generator) values(es []Expr, coords []int) []int {
 			vals[i] = coords[e.A]
 		case ExprState:
 			vals[i] = g.state[e.In]
+		case ExprRunSum:
+			vals[i] = vals[e.A]
+			if g.run >= 0 {
+				f := k.add(Node{Op: OpFold, At: g.run, Type: ir.F32, B: k.add(Node{Op: OpConst, Type: ir.F32})})
+				k.Nodes[f].A = k.bin(OpAdd, ir.F32, f, vals[e.A])
+				vals[i] = f
+			}
 		case ExprLoad:
 			vals[i] = k.load(g.buffer(g.flat, e.In, nil), vals[e.A])
 		case ExprAt:

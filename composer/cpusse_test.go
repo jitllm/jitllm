@@ -44,6 +44,7 @@ func TestComposedCPUGatesOnSSE(t *testing.T) {
 		{"IndexTakesEveryIntegerForm", gateCPUIndexTakesEveryIntegerForm},
 		{"Iterate", gateComposedCPUIterate},
 		{"IterateSpans", gateComposedCPUIterateSpans},
+		{"IterateRuns", gateComposedCPUIterateRuns},
 		{"Attend", gateComposedCPUAttend},
 		{"AttendRows", gateComposedCPUAttendRows},
 		{"CrossAttend", gateComposedCPUCrossAttend},
