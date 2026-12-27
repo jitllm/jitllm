@@ -28,6 +28,10 @@ type turn struct {
 	// this lock, under crews.mu: a view opened beside another of the same
 	// caller's (SharedBeside) is not one more.
 	users int
+	// views is the views users counts, under crews.mu, so a fused region can
+	// tell the ones that ran a region since it last looked from the quiet ones
+	// (quiet).
+	views []*Pool
 	// onQueue, set only by a test, is told under mu each time a caller
 	// queues behind the holder. It is on the contended path alone, so the
 	// uncontended turn pays nothing for it. onGrant, set only by a test, is

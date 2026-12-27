@@ -240,6 +240,9 @@ type Pool struct {
 	held []*turn
 	// away is this view's own state.
 	away bool
+	// seen is the view's region count (nParallel) when a fused region last
+	// looked at it, under crews.mu; see quiet.
+	seen int64
 	// fz is an open fused region's state (fuse.go), on the crew.
 	fz fused
 }

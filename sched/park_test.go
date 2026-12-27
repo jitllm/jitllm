@@ -4,14 +4,17 @@ import "testing"
 
 // TestFuseWhileTheOtherViewIsParked: a session sending its prefill elsewhere
 // parks its decode view (Park), which makes the other session's view its
-// cores' only user for a fused region; Unpark takes the user back, and a view
-// closed while parked leaves the counts as if it had never been one.
+// cores' only user for a fused region; Unpark takes the user back (a view
+// that runs regions), and a view closed while parked leaves the counts as if
+// it had never been one.
 func TestFuseWhileTheOtherViewIsParked(t *testing.T) {
 	crews := NewCrews()
 	a := Shared([]int{0, 1, 2}, WithCrews(crews))
 	b := Shared([]int{0, 1, 2}, WithCrews(crews))
 	defer a.Close()
 	defer b.Close()
+	run := func(p *Pool) { p.Do(64, 1, func(int, int, int) {}) }
+	run(b)
 	if a.Fuse() {
 		a.Unfuse()
 		t.Fatal("Fuse opened beside a view that is not parked: this gate is not on the case it names")
@@ -22,6 +25,7 @@ func TestFuseWhileTheOtherViewIsParked(t *testing.T) {
 	}
 	a.Unfuse()
 	b.Unpark()
+	run(b)
 	if a.Fuse() {
 		a.Unfuse()
 		t.Fatal("Fuse opened after the other view was taken back")
@@ -35,6 +39,7 @@ func TestFuseWhileTheOtherViewIsParked(t *testing.T) {
 	a.Unfuse()
 	c := Shared([]int{0, 1, 2}, WithCrews(crews))
 	defer c.Close()
+	run(c)
 	if a.Fuse() {
 		a.Unfuse()
 		t.Fatal("a view opened after a parked one closed is not counted")
