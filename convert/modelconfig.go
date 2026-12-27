@@ -197,14 +197,7 @@ func (o *options) applyProcessorConfig(v *vision) error {
 	if err != nil {
 		return fmt.Errorf("convert: %w", err)
 	}
-	type edge struct {
-		LongestEdge int32 `json:"longest_edge"`
-	}
-	var p struct {
-		Resample *int  `json:"resample"`
-		Size     *edge `json:"size"`
-		MaxImage *edge `json:"max_image_size"`
-	}
+	var p applyProcessorConfigP
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return fmt.Errorf("convert: %s: %w", path, err)
 	}
@@ -225,6 +218,12 @@ func (o *options) applyProcessorConfig(v *vision) error {
 		v.Flags |= jlm.FlagVisionBicubic
 	}
 	return nil
+}
+
+type applyProcessorConfigP struct {
+	Resample *int  `json:"resample"`
+	Size     *edge `json:"size"`
+	MaxImage *edge `json:"max_image_size"`
 }
 
 // stateAbsentKeys states each key a GGUF f does not carry from the
@@ -302,4 +301,8 @@ func (o *options) stateAbsentKeys(f *meta.File, sup ...*modelJSON) error {
 	}
 	f.KV[ns+"attention.sliding_window"] = meta.MakeUint(w)
 	return nil
+}
+
+type edge struct {
+	LongestEdge int32 `json:"longest_edge"`
 }

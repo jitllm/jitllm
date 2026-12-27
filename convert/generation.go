@@ -53,23 +53,23 @@ type generationFields struct {
 	RepetitionPenalty *float64 `json:"repetition_penalty"`
 }
 
-type samplerDefault struct {
-	from *float64
-	to   *float64
-}
-
 // over is g with each sampling field gf states in place of g's.
 func (gf generationFields) over(g jlm.Generation) jlm.Generation {
 	if gf.TopK != nil {
 		g.TopK = *gf.TopK
 	}
-	for _, f := range []samplerDefault{{gf.Temperature, &g.Temperature}, {gf.TopP, &g.TopP}, {gf.MinP, &g.MinP}, {gf.TypicalP, &g.TypicalP},
+	for _, f := range []overRow{{gf.Temperature, &g.Temperature}, {gf.TopP, &g.TopP}, {gf.MinP, &g.MinP}, {gf.TypicalP, &g.TypicalP},
 		{gf.RepetitionPenalty, &g.RepetitionPenalty}} {
 		if f.from != nil {
 			*f.to = *f.from
 		}
 	}
 	return g
+}
+
+type overRow struct {
+	from *float64
+	to   *float64
 }
 
 // sampling reports whether gf states any field a draw cuts or scales by.
@@ -129,13 +129,15 @@ func hfGeneration(dir hfDir) (*jlm.Generation, error) {
 
 // generationKeys is generation.json: the GGUF key of each sampling field.
 func generationKeys() (map[string]string, error) {
-	var keys struct {
-		GGUF map[string]string `json:"gguf"`
-	}
+	var keys generationKeysKeys
 	if err := json.Unmarshal(generationJSON, &keys); err != nil {
 		return nil, fmt.Errorf("convert: generation.json: %w", err)
 	}
 	return keys.GGUF, nil
+}
+
+type generationKeysKeys struct {
+	GGUF map[string]string `json:"gguf"`
 }
 
 // ggufGeneration is the draw a GGUF states, over GenerationConfig's

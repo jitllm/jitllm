@@ -160,19 +160,25 @@ func Do(ctx context.Context, c *http.Client, r Request) Sample {
 // chunk is the part of a streamed OpenAI chunk, chat or legacy, the harness
 // reads.
 type chunk struct {
-	Choices []struct {
-		Text  string `json:"text"`
-		Delta struct {
-			Content          string `json:"content"`
-			ReasoningContent string `json:"reasoning_content"`
-		} `json:"delta"`
-		FinishReason *string `json:"finish_reason"`
-	} `json:"choices"`
-	Usage *struct {
-		PromptTokens     int `json:"prompt_tokens"`
-		CompletionTokens int `json:"completion_tokens"`
-	} `json:"usage"`
-	Error *json.RawMessage `json:"error"`
+	Choices []chunkChoices   `json:"choices"`
+	Usage   *chunkUsage      `json:"usage"`
+	Error   *json.RawMessage `json:"error"`
+}
+
+type chunkUsage struct {
+	PromptTokens     int `json:"prompt_tokens"`
+	CompletionTokens int `json:"completion_tokens"`
+}
+
+type chunkChoices struct {
+	Text         string     `json:"text"`
+	Delta        chunkDelta `json:"delta"`
+	FinishReason *string    `json:"finish_reason"`
+}
+
+type chunkDelta struct {
+	Content          string `json:"content"`
+	ReasoningContent string `json:"reasoning_content"`
 }
 
 // readStream parses Server-Sent Events: `data: <json>` frames, an `event:`

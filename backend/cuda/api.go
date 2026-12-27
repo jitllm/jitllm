@@ -235,11 +235,7 @@ func (drv *Driver) readTarget(d *Device) error {
 			d.ord, d.name)
 	}
 	var maj, min int32
-	for _, a := range [2]struct {
-		name string
-		attr int32
-		out  *int32
-	}{
+	for _, a := range [2]readTargetRow{
 		{"CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR", attrCCMajor, &maj},
 		{"CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR", attrCCMinor, &min},
 	} {
@@ -258,16 +254,19 @@ func (drv *Driver) readTarget(d *Device) error {
 	return nil
 }
 
+type readTargetRow struct {
+	name string
+	attr int32
+	out  *int32
+}
+
 // NUMANode is the host memory node the card's link hangs off, from its PCI
 // address (CU_DEVICE_ATTRIBUTE_PCI_DOMAIN_ID, _BUS_ID, _DEVICE_ID) and the
 // kernel's sysfs, or -1 where either will not say.
 func (d *Device) NUMANode() int {
 	const attrPCIBus, attrPCIDevice, attrPCIDomain = 33, 34, 50
 	var dom, bus, dev int32
-	for _, a := range [3]struct {
-		v    *int32
-		attr int32
-	}{{&dom, attrPCIDomain}, {&bus, attrPCIBus}, {&dev, attrPCIDevice}} {
+	for _, a := range [3]nUMANodeRow{{&dom, attrPCIDomain}, {&bus, attrPCIBus}, {&dev, attrPCIDevice}} {
 		if d.drv.cuDeviceGetAttribute(a.v, a.attr, d.dev) != 0 {
 			return -1
 		}
@@ -281,6 +280,11 @@ func (d *Device) NUMANode() int {
 		return -1
 	}
 	return n
+}
+
+type nUMANodeRow struct {
+	v    *int32
+	attr int32
 }
 
 // MaxGrid is the most blocks one launch may carry along x, as the driver

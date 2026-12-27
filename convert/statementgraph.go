@@ -135,14 +135,6 @@ func verifiedAt(g *graph.Graph, f graph.Facts, probe [2]int) error {
 	return graph.Verify(at, f)
 }
 
-type towerGraphPart struct {
-	what  string
-	said  *mjGraph
-	width int
-	want  bool
-	into  string
-}
-
 // stateTowerGraphs writes st's entry and head as graphs, one for every picture
 // class: the ops its FAMILY states, with the rows each reshaping step writes
 // an expression in the grid rather than a number.
@@ -172,7 +164,7 @@ func stateTowerGraphs(st *jlm.Statement, lt *mjTower, s *source, src jinja.Value
 	}
 	tower := towerGraphFacts(s, geom, src, st)
 	P := int(st.Shape.Patch)
-	for _, part := range []towerGraphPart{
+	for _, part := range []stateTowerGraphsRow{
 		{"entry", lt.EntryGraph, 3 * P * P, true, "entry"},
 		{"head", lt.HeadGraph, embd, true, "head"},
 		{"video's entry", videoGraph(lt), 3 * P * P, wantsVideoEntry(lt, st), "video"},
@@ -209,6 +201,14 @@ func stateTowerGraphs(st *jlm.Statement, lt *mjTower, s *source, src jinja.Value
 		}
 	}
 	return nil
+}
+
+type stateTowerGraphsRow struct {
+	what  string
+	said  *mjGraph
+	width int
+	want  bool
+	into  string
 }
 
 // runTable is the one table of graphs the picture run carries, made on
@@ -314,12 +314,6 @@ func chainBlockGraph(rc *jlm.Config, s *source, li int, own jlm.Owner, said *mjG
 	return string(raw), [2]int{n, o.Width}, nil
 }
 
-type towerGraphSlot struct {
-	what string
-	said *mjGraph
-	into string
-}
-
 // chainTowerGraphs states a CHAINED tower's entry and head as graphs and
 // holds each to what its program lowers to.
 //
@@ -365,7 +359,7 @@ func chainTowerGraphs(s *source, lt *mjTower, out *jlm.Statement, gs *jlm.BlockG
 			probe = [2]int{side, side}
 		}
 	}
-	for _, part := range []towerGraphSlot{
+	for _, part := range []chainTowerGraphsRow{
 		{"entry", lt.EntryGraph, "entry"},
 		{"head", lt.HeadGraph, "head"},
 	} {
@@ -390,6 +384,12 @@ func chainTowerGraphs(s *source, lt *mjTower, out *jlm.Statement, gs *jlm.BlockG
 		gs.Set(part.into, string(raw))
 	}
 	return nil
+}
+
+type chainTowerGraphsRow struct {
+	what string
+	said *mjGraph
+	into string
 }
 
 // towerTapFacts is what a tower's tap at index binds: the tensors stored
