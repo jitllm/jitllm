@@ -227,18 +227,20 @@ func (c *Cache) Keep(n Name, v any) error {
 const ErrChanged cacheError = "kcache: the value does not read back as it is"
 
 // entry is the payload of the entry kept under n, counting a miss where
-// there is none and refusing and removing one not written under n whole.
+// there is none or it cannot be read now (Windows refuses to open a file
+// another writer is renaming over), and refusing and removing one that is
+// not an entry written under n whole.
 func (c *Cache) entry(n Name) ([]byte, bool) {
 	if c == nil {
 		return nil, false
 	}
 	b, err := c.read(c.path(n))
-	if errors.Is(err, os.ErrNotExist) {
-		c.misses.Add(1)
+	if errors.Is(err, errEntry) {
+		c.refuse(n)
 		return nil, false
 	}
 	if err != nil {
-		c.refuse(n)
+		c.misses.Add(1)
 		return nil, false
 	}
 	payload, ok := open(b, n)
@@ -343,7 +345,7 @@ func (c *Cache) Put(n Name, payload []byte) error {
 		os.Remove(tmp.Name())
 		return err
 	}
-	if err := os.Rename(tmp.Name(), c.path(n)); err != nil {
+	if err := rename(tmp.Name(), c.path(n)); err != nil {
 		os.Remove(tmp.Name())
 		return err
 	}

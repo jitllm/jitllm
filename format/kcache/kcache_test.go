@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -159,11 +160,20 @@ func TestWritesAreWhole(t *testing.T) {
 	}
 	n := testName(c, 1)
 	payloads := [][]byte{bytes.Repeat([]byte{1}, 1<<20), bytes.Repeat([]byte{2}, 1<<19)}
+	// Windows refuses to replace a file a reader holds open, and four
+	// readers in a loop on one entry hold it nearly always: there a write
+	// may go unkept, which composes the form again, and only what a reader
+	// sees is held.
 	var wg sync.WaitGroup
+	var unkept atomic.Int64
 	for w := range 4 {
 		wg.Go(func() {
 			for i := range 50 {
 				if err := c.Put(n, payloads[(w+i)%2]); err != nil {
+					if runtime.GOOS == "windows" {
+						unkept.Add(1)
+						continue
+					}
 					t.Error(err)
 					return
 				}
@@ -182,8 +192,13 @@ func TestWritesAreWhole(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if st := c.Stats(); st.Refused != 0 {
+	st := c.Stats()
+	t.Logf("%d written, %d unkept, %+v", st.Written, unkept.Load(), st)
+	if st.Refused != 0 {
 		t.Fatalf("%d entries refused while written: a reader saw one not whole", st.Refused)
+	}
+	if st.Written == 0 || st.Hits == 0 {
+		t.Fatalf("nothing written or read back: %+v", st)
 	}
 	stale := filepath.Join(dir, tmpPrefix+"left")
 	if err := os.WriteFile(stale, []byte("part"), 0o644); err != nil {
