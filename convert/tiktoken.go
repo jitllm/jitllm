@@ -138,10 +138,7 @@ func hfTiktokenVocab(dir hfDir, nvocab uint32) (*jlm.Vocab, error) {
 	for _, a := range v.Added {
 		index[a.Content] = a.ID
 	}
-	for _, s := range []struct {
-		raw []byte
-		dst *int32
-	}{
+	for _, s := range []hfTiktokenVocabRow{
 		{tc.BOS, &v.BOS}, {tc.EOS, &v.EOS}, {tc.Unk, &v.Unk},
 		{tc.Pad, &v.Pad}, {tc.Sep, &v.Sep}, {tc.Mask, &v.Mask},
 	} {
@@ -162,6 +159,11 @@ func hfTiktokenVocab(dir hfDir, nvocab uint32) (*jlm.Vocab, error) {
 		return nil, err
 	}
 	return v, nil
+}
+
+type hfTiktokenVocabRow struct {
+	raw []byte
+	dst *int32
 }
 
 // readTiktoken parses "base64 rank" lines. Ranks must be exactly 0..n-1:

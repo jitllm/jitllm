@@ -39,7 +39,7 @@ func tagCmd(args []string, redact bool) error {
 	none := fs.Bool("none", false, "a span a token, not consecutive tokens of one entity")
 	form := fs.String("form", "[{label}]", "what redact writes a span as, {label} its entity")
 	mask := fs.String("mask", "", "one character redact writes each of a span's characters as, in place of -form")
-	dev := fs.String("devices", "auto", "where the blocks run, as run's -devices")
+	dev := fs.String("devices", deviceDefault("tag"), "where the blocks run, as run's -devices")
 	layers := fs.Int("gpu-layers", -1, "cap the blocks offered to the device; -1 fits as many as the card holds")
 	addr := fs.String("addr", localserver.DefaultAddr, "the jitllmd a model NAME is read through when one answers there")
 	apiKey := fs.String("api-key", "", "the API key the jitllmd wants, if it has one (default: $JITLLM_API_KEY)")
@@ -209,11 +209,7 @@ func tagRemote(addr, key, model string, redact bool, q tagReq, texts []string, o
 	c := localserver.NewClient()
 	defer c.CloseIdleConnections()
 	for _, t := range texts {
-		body := struct {
-			Model string `json:"model"`
-			Input string `json:"input"`
-			tagReq
-		}{model, t, q}
+		body := tagRemoteRow{model, t, q}
 		b, err := json.Marshal(body)
 		if err != nil {
 			return err
@@ -228,12 +224,7 @@ func tagRemote(addr, key, model string, redact bool, q tagReq, texts []string, o
 		if err != nil {
 			return err
 		}
-		var r struct {
-			Data  []tagLine `json:"data"`
-			Error *struct {
-				Message string `json:"message"`
-			} `json:"error"`
-		}
+		var r tagRemoteR
 		err = json.NewDecoder(resp.Body).Decode(&r)
 		resp.Body.Close()
 		switch {
@@ -249,4 +240,19 @@ func tagRemote(addr, key, model string, redact bool, q tagReq, texts []string, o
 		}
 	}
 	return nil
+}
+
+type tagRemoteR struct {
+	Data  []tagLine       `json:"data"`
+	Error *tagRemoteError `json:"error"`
+}
+
+type tagRemoteError struct {
+	Message string `json:"message"`
+}
+
+type tagRemoteRow struct {
+	Model string `json:"model"`
+	Input string `json:"input"`
+	tagReq
 }

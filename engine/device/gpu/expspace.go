@@ -257,8 +257,10 @@ func (sp *expSpace) freeFor(n int) bool {
 // the host's. A prompt chunk's upload serves every row and a decode token's
 // serves one. The rates are WithMissRates' where set, else what the steps
 // measured; a rate nothing measured yet is tried first, the upload's before
-// the host's. WithMissFrom replaces them for a decode step: it runs on the
-// host from that many pages missed, and uploads fewer.
+// the host's, and a side the measured rates refuse is sent a step now and
+// then to be measured again (missProbeFrom). WithMissFrom replaces them for
+// a decode step: it runs on the host from that many pages missed, and
+// uploads fewer.
 //
 // With the rates measured rather than stated, a miss the space has free
 // slots for uploads: it evicts nothing, and the page serves every later
@@ -291,8 +293,28 @@ func (g *devTier) missUploads(sp *expSpace, union, rows int, oneRow bool) bool {
 	case host <= 0:
 		return false
 	}
-	return float64(union)/up <= float64(rows)/host
+	cheaper := float64(union)/up <= float64(rows)/host
+	if g.kb.missRates == [2]float64{} {
+		ph := 0
+		if !oneRow {
+			ph = 1
+		}
+		g.missSteps[ph]++
+		if n := g.missSteps[ph]; n >= missProbeFrom && n&(n-1) == 0 {
+			return !cheaper
+		}
+	}
+	return cheaper
 }
+
+// missProbeFrom is the first of the doubling step counts of a phase at
+// which missUploads sends a step to the side its measured rates refuse, so
+// that side is measured again: a side's first run measures it cold, and
+// priced by that one sample it never ran again (a decode whose one host run
+// read 4.66 GiB/s uploaded every miss after it at 7.34, its host warm at
+// 20). The doubling sends seven of a phase's first thousand steps against
+// the cost, and none where the caller states the rates.
+const missProbeFrom = 16
 
 // missed is the pages the step's selection misses of the space: union
 // distinct experts, rows once each row selects them.

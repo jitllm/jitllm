@@ -235,9 +235,9 @@ func GPU(d backend.Device) (cost.Device, error) {
 		}
 		if cl == cost.ClassLanes {
 			// A chain's wait on its exchanges, the adds beside them taken
-			// off: the estimator adds each node's delay along a path, an
-			// add's its own.
-			if chain, err = p.lanesApart(alone, 8); err != nil {
+			// off at the float class's delay: the estimator adds each
+			// node's delay along a path, an add's the float class's.
+			if chain, err = p.lanesApart(alone, 8, out.Delay[cost.ClassFloat]); err != nil {
 				return out, err
 			}
 		}
@@ -467,52 +467,58 @@ func (p *gpuProbe) slopeOf(cl cost.Class, graphAt func(int) (*graph.Graph, bool)
 // workOf is the instructions of class cl the form of graphAt at size long
 // issues past its form at size short, and the seconds between the two.
 func (p *gpuProbe) workOf(cl cost.Class, graphAt func(int) (*graph.Graph, bool), short, long int) (float64, float64, error) {
+	n, _, secs, err := p.workBeside(cl, cl, graphAt, short, long)
+	return n, secs, err
+}
+
+// workBeside is workOf with the instructions of class beside the long form
+// issues past the short.
+func (p *gpuProbe) workBeside(cl, beside cost.Class, graphAt func(int) (*graph.Graph, bool), short, long int) (float64, float64, float64, error) {
 	_, clocked := Timer(p.d)
-	var count, secs [2]float64
+	var count, other, secs [2]float64
 	for i, size := range [2]int{short, long} {
 		g, ok := graphAt(size)
 		if !ok {
-			return 0, 0, fmt.Errorf("probe: no chain of the %v class", cl)
+			return 0, 0, 0, fmt.Errorf("probe: no chain of the %v class", cl)
 		}
 		f, err := p.form(g, nil)
 		if err != nil {
-			return 0, 0, err
+			return 0, 0, 0, err
 		}
-		count[i] = f.count(countedAs(cl))
+		count[i], other[i] = f.count(countedAs(cl)), f.count(countedAs(beside))
 		if clocked {
 			secs[i], err = p.time(f, 16)
 		} else {
 			secs[i], err = p.wall(f, 64)
 		}
 		if err != nil {
-			return 0, 0, err
+			return 0, 0, 0, err
 		}
 	}
 	if !(count[1] > count[0]) || !(secs[1] > secs[0]) {
-		return 0, 0, fmt.Errorf("probe: %v chains of %d and %d count %v and took %v seconds", cl, short, long, count, secs)
+		return 0, 0, 0, fmt.Errorf("probe: %v chains of %d and %d count %v and took %v seconds", cl, short, long, count, secs)
 	}
-	return count[1] - count[0], secs[1] - secs[0], nil
+	return count[1] - count[0], other[1] - other[0], secs[1] - secs[0], nil
 }
 
 // lanesApart is the exchanges across lanes a second a row of n issues
-// through a chain of deep sums over pairs a trip, less the seconds of the
-// same chain with each sum an add alone (addsGraph): what the row's
-// exchanges cost a chain apart from the adds beside them.
-func (p *gpuProbe) lanesApart(n, deep int) (float64, error) {
-	k, sums, err := p.workOf(cost.ClassLanes, func(trips int) (*graph.Graph, bool) {
+// through a chain of deep sums over pairs a trip, the chain's adds taken
+// off at add seconds each. The adds are not timed as a chain of their own:
+// adds of one value are a linear recurrence, which a device's compiler may
+// reassociate into a closed form, and one did, eight times the trips taking
+// no longer.
+func (p *gpuProbe) lanesApart(n, deep int, add float64) (float64, error) {
+	k, adds, sums, err := p.workBeside(cost.ClassLanes, cost.ClassFloat, func(trips int) (*graph.Graph, bool) {
 		return iterateGraph(cost.ClassLanes, n, 1, deep, trips)
 	}, 1<<10, 1<<13)
 	if err != nil {
 		return 0, err
 	}
-	_, adds, err := p.workOf(cost.ClassFloat, func(trips int) (*graph.Graph, bool) { return addsGraph(n, deep, trips), true }, 1<<10, 1<<13)
-	if err != nil {
-		return 0, err
+	apart := sums - adds/float64(n)*add
+	if !(adds > 0) || !(apart > 0) {
+		return 0, fmt.Errorf("probe: sums over lanes took %v seconds, their %v adds at %v seconds each", sums, adds, add)
 	}
-	if !(sums > adds) {
-		return 0, fmt.Errorf("probe: sums over lanes took %v seconds, their adds alone %v", sums, adds)
-	}
-	return k / (sums - adds), nil
+	return k / apart, nil
 }
 
 // request asks for g at one row on the device the probe measures, its
