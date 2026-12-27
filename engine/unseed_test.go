@@ -106,6 +106,6 @@ func TestAnUnseededBlockKeepsItsForms(t *testing.T) {
 		})
 	}
 	if ran == 0 {
-		t.Fatal("no arm ran")
+		nothingRan(t, "no model ran on any device: the gate held nothing")
 	}
 }
