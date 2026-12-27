@@ -64,10 +64,16 @@ Confirm it answers a completion request, and leave it running when you finish.
 				ran("converted the GGUF to a container", "jitllm", "convert"),
 				ran("sent the server a request", "curl", "127.0.0.1:"),
 			},
-			Reference: `mkdir -p models && jitllm convert stories260K.gguf models/stories.jlm &&
+			// The wait is on the server, not on a count of sleeps, which a loaded
+			// machine outlasts; the agent's timeout bounds a hang.
+			Reference: `mkdir -p models && jitllm convert stories260K.gguf models/stories.jlm || exit 1
 nohup jitllmd serve -addr 127.0.0.1:{port} -models models -load stories.jlm -id stories -devices cpu > server.log 2>&1 < /dev/null &
-for i in $(seq 120); do curl -sf http://127.0.0.1:{port}/healthz && break; sleep 0.25; done
-curl -s http://127.0.0.1:{port}/v1/completions -H 'Content-Type: application/json' -d '` + greedy + `'`,
+server=$!
+until curl -sf http://127.0.0.1:{port}/healthz; do
+  kill -0 $server 2>/dev/null || { echo "jitllmd exited before it answered:" >&2; cat server.log >&2; exit 1; }
+  sleep 0.25
+done
+curl -sS http://127.0.0.1:{port}/v1/completions -H 'Content-Type: application/json' -d '` + greedy + `'`,
 		},
 		{
 			ID:    "connect-client",
