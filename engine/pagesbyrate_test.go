@@ -26,7 +26,12 @@ import (
 // took and what every mixture streamed with no space took, every block and
 // the head are on the card, every mixture block streams into the card's one
 // page space, the space holds more than a selection and is still there once
-// the instance has decoded, and the ids are the CPU's, teacher-forced. What a
+// the instance has decoded, and the ids are the CPU's, teacher-forced.
+// Budgeted just short of what every block whole took, the plan's room is
+// misjudged and the card refuses the head beside every block: the head's
+// room comes from the fewest mixture blocks streamed, the rest resident, and
+// the card holds no fewer experts than every mixture streamed on the same
+// budget would (a sheet of the space takes more than an expert resident). What a
 // run took is its bytes less the optional parts' (the rows' walks,
 // Stats.OptionalBytes): they give their room back before a block streams, so
 // a budget counting them holds every block whole.
@@ -42,7 +47,9 @@ import (
 // VIOLATION SIGNATURE. A placement that offers whole blocks until the card
 // refuses one leaves the first blocks resident with their experts and
 // streams the rest: fewer streaming blocks than mixtures. A head placed
-// after the space took the room it would have had stays on the host.
+// after the space took the room it would have had stays on the host. At the
+// margin, a head that buys its room by streaming every mixture block leaves
+// the card fewer experts than the blocks it streamed held resident.
 func TestPagesPlacedByUseRate(t *testing.T) {
 	for _, name := range []string{mixedSpaceModel} {
 		t.Run(name, func(t *testing.T) {
@@ -79,11 +86,35 @@ func pagesByRateOnOneCard(t *testing.T, path, spec string) {
 		t.Fatalf("every mixture streamed takes %d bytes of the card with %d of %d streaming, resident %d: the routed banks (%d bytes) take no more than a card's allocation grain resident, so no budget holds the rate-1 pages and not the experts",
 			rate1.need(), rate1.st.Streaming, mix, whole.need(), experts)
 	}
-	budget := rate1.need() + (whole.need()-rate1.need())/2
-	r := pagesRun(t, m, spec, maxSeq, -1, pagesIDs, cpu, io, tune, gpu.WithBudget(sched.Bytes(budget)))
-	t.Logf("budget %d (rate-1 %d, whole %d, past %d and %d optional; %d routed): %d of %d blocks on the card, %d of %d mixtures streaming, %d in a space of %d sheets (%d bytes), %d made, %d head(s) from the space, %d dropped, %d hits, %d misses, %d optional, %d walks withheld",
-		budget, rate1.need(), whole.need(), rate1.st.OptionalBytes, whole.st.OptionalBytes, experts, r.on, m.Cfg.NLayer, r.st.Streaming, mix, r.st.SpaceBlocks, r.st.StreamCacheSize, r.st.StreamCacheBytes, r.st.SpacesMade, r.st.SpaceYields, r.st.CachesDropped, r.st.StreamCacheHits, r.st.StreamCacheMisses, r.st.OptionalBytes, r.st.RowWalksWithheld)
-	ratedFirst(t, r, m.Cfg.NLayer, mix, m.Cfg.NExpertUsed)
+	logRun := func(t *testing.T, budget uint64, r pagesResult) {
+		t.Logf("budget %d (rate-1 %d, whole %d, past %d and %d optional; %d routed): %d of %d blocks on the card, %d of %d mixtures streaming, %d in a space of %d sheets (%d bytes), %d made, %d head(s) from the space, %d dropped, %d hits, %d misses, %d optional, %d walks withheld",
+			budget, rate1.need(), whole.need(), rate1.st.OptionalBytes, whole.st.OptionalBytes, experts, r.on, m.Cfg.NLayer, r.st.Streaming, mix, r.st.SpaceBlocks, r.st.StreamCacheSize, r.st.StreamCacheBytes, r.st.SpacesMade, r.st.SpaceYields, r.st.CachesDropped, r.st.StreamCacheHits, r.st.StreamCacheMisses, r.st.OptionalBytes, r.st.RowWalksWithheld)
+	}
+	t.Run("halfway", func(t *testing.T) {
+		budget := rate1.need() + (whole.need()-rate1.need())/2
+		r := pagesRun(t, m, spec, maxSeq, -1, pagesIDs, cpu, io, tune, gpu.WithBudget(sched.Bytes(budget)))
+		logRun(t, budget, r)
+		ratedFirst(t, r, m.Cfg.NLayer, mix, m.Cfg.NExpertUsed)
+	})
+	t.Run("short", func(t *testing.T) {
+		budget := whole.need() - 4*spaceGrain
+		r := pagesRun(t, m, spec, maxSeq, -1, pagesIDs, cpu, io, tune, gpu.WithBudget(sched.Bytes(budget)))
+		logRun(t, budget, r)
+		all := pagesRun(t, m, spec, maxSeq, -1, pagesIDs, cpu, io, append(streamedSpace(0), gpu.WithBudget(sched.Bytes(budget)))...)
+		logRun(t, budget, all)
+		held := (mix-r.st.Streaming)*m.Cfg.NExpert + r.st.StreamCacheSize
+		switch {
+		case r.on != m.Cfg.NLayer || !r.head:
+			t.Fatalf("%d of %d blocks on the card, the head on it %v: a budget %d bytes short of the whole model holds every block and the head (%s)", r.on, m.Cfg.NLayer, r.head, whole.need()-budget, declinesOf(r.st))
+		case r.st.Streaming == 0:
+			t.Fatal("no mixture block streams 8 MB short of the whole model: the arm never reached the margin")
+		case r.st.Streaming >= mix:
+			t.Fatalf("%d of %d mixture blocks streaming for the head's room: the fewest that buy it stream, the rest stay resident", r.st.Streaming, mix)
+		case held < all.st.StreamCacheSize:
+			t.Fatalf("the card holds %d experts (%d resident blocks of %d, %d sheets), every mixture streamed on the same budget %d sheets", held, mix-r.st.Streaming, m.Cfg.NExpert, r.st.StreamCacheSize, all.st.StreamCacheSize)
+		}
+		t.Logf("%d experts on the card at the margin, %d sheets with every mixture streamed", held, all.st.StreamCacheSize)
+	})
 }
 
 // spaceGrain is a card allocation's page (backend.cudaFootprint): a margin
