@@ -28,6 +28,7 @@ import (
 
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/backend/vulkan"
+	"github.com/jitllm/jitllm/composer/kcache"
 	"github.com/jitllm/jitllm/engine"
 	"github.com/jitllm/jitllm/engine/cost"
 	"github.com/jitllm/jitllm/engine/device/cpu"
@@ -137,6 +138,12 @@ type Config struct {
 	// observed step scales. nil keeps nothing and prices every device from
 	// the table. jitllmd fills it from -tune-store.
 	TuneStore *tune.Store
+
+	// KernelCache is where the engine keeps the kernels it composes on this
+	// machine, read by the next process of this build for the same device and
+	// model rather than composed again (kcache.Cache). nil keeps nothing.
+	// jitllmd fills it from -kernel-cache.
+	KernelCache *kcache.Cache
 
 	// DefaultMaxSeq is the KV capacity a session gets when it asks for none.
 	// Zero takes the model's own context length.
@@ -909,7 +916,7 @@ func (e *Engine) LoadModel(o LoadOptions) (*LoadedModel, error) {
 	}
 	mo := []model.Option{model.WithPreload(preloadDepth), model.WithGCPlan(e.cfg.GC)}
 	opts := []engine.Option{engine.WithPageBudget(sched.Bytes(hostBudget)), engine.WithDevices(devs...), engine.WithPool(cpu.WithSched(sched.WithCrews(e.crews))),
-		engine.WithTuneStore(e.cfg.TuneStore), engine.WithPageCache(e.cache), engine.WithHistoryRoom(e.cfg.Outgrow),
+		engine.WithTuneStore(e.cfg.TuneStore), engine.WithKernelCache(e.cfg.KernelCache), engine.WithPageCache(e.cache), engine.WithHistoryRoom(e.cfg.Outgrow),
 		engine.WithComposeCores(e.cfg.LoadCores), engine.WithComposers(e.composers)}
 	kv := cmp.Or(o.KVF16, e.cfg.KVF16)
 	if kv != nil {
@@ -1177,6 +1184,7 @@ func (e *Engine) tierOptions(sessions int, tierConfig func(*gpu.Config), hostBud
 	return []gpu.Option{
 		gpu.WithROCm(e.cfg.ROCm),
 		gpu.WithTuneStore(e.cfg.TuneStore),
+		gpu.WithKernelCache(e.cfg.KernelCache),
 		gpu.WithAdmit(e.cfg.Admit),
 		gpu.WithHostBudget(hostBudget),
 		gpu.WithKeepFree(e.cfg.KeepFree),

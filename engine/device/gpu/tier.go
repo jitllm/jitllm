@@ -638,6 +638,9 @@ type Stats struct {
 	// composer whatever the caller marked the form as: a step, a prompt or
 	// a session that moves it composed.
 	ComposerRuns int
+	// ComposerLoads is the times the device's composer read a request from
+	// the kernel cache rather than formed it (WithKernelCache).
+	ComposerLoads int
 	// FormedAhead is the composer's forms a placement's prompt walk asked
 	// for side by side before it walked (formAhead), and FormedInWalk those
 	// the walk then formed itself: none where every part was asked ahead.
@@ -1230,6 +1233,7 @@ func (s *Stats) add(o Stats) {
 		s.FormErr = o.FormErr
 	}
 	s.ComposerRuns += o.ComposerRuns
+	s.ComposerLoads += o.ComposerLoads
 	s.FormedAhead += o.FormedAhead
 	s.FormedInWalk += o.FormedInWalk
 	s.FormedWarm += o.FormedWarm
@@ -2962,6 +2966,7 @@ func (d *devTier) stats() Stats {
 	}
 	if d.composer != nil {
 		s.ComposerRuns = int(d.composer.FormedHere())
+		s.ComposerLoads = int(d.composer.LoadedHere())
 	}
 	if d.kvp != nil {
 		for _, l := range d.kvp.layers {

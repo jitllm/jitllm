@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/jitllm/jitllm/backend"
+	"github.com/jitllm/jitllm/composer/kcache"
 	"github.com/jitllm/jitllm/engine/tune"
 )
 
@@ -44,6 +45,7 @@ type knobs struct {
 	missAdmit     bool        // a miss runs on the host unless its expert is worth a page
 	missFrom      int         // a decode step missing this many pages or more runs them on the host
 	store         *tune.Store // the machine's measurements and the tuners' answers; nil keeps none
+	kernels       *kcache.Cache
 }
 
 // TuneMode is whether the tier measures the devices it was given.
@@ -96,6 +98,13 @@ func WithDeviceTune(m TuneMode) Option { return func(o *openOpts) { o.kb.tune = 
 // nil (the default) keeps nothing: every card is priced from the table and
 // every tuner starts again.
 func WithTuneStore(s *tune.Store) Option { return func(o *openOpts) { o.kb.store = s } }
+
+// WithKernelCache is the kernel cache each card's composer reads a form
+// from before forming it, kept there by an earlier process of this build
+// for the same card (its API, UUID, driver and architecture), and keeps
+// each form it forms in. nil (the default) keeps nothing; a card whose
+// backend states no UUID or no driver keeps nothing either.
+func WithKernelCache(c *kcache.Cache) Option { return func(o *openOpts) { o.kb.kernels = c } }
 
 // WithVerbose traces every backend's open attempt, the device probe and the
 // ordering to stderr, for this tier's opens.

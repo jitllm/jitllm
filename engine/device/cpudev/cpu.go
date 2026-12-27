@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jitllm/jitllm/composer"
+	"github.com/jitllm/jitllm/composer/kcache"
 	"github.com/jitllm/jitllm/engine/device/cpu"
 	"github.com/jitllm/jitllm/engine/tune"
 	"github.com/jitllm/jitllm/format/jlm"
@@ -33,7 +34,12 @@ type CPU struct {
 	// asked of, shared with every CPU device given it; nil composes each
 	// model's forms on c alone. Set before the first model.
 	Composers *Composers
-	pool      []cpu.PoolOption
+	// KernelCache, where set, is the kernel cache a form neither c nor its
+	// composition holds is read from, kept there by an earlier process of
+	// this build for this CPU, and each form c's composer forms is kept in;
+	// nil keeps nothing. Set before the first model.
+	KernelCache *kcache.Cache
+	pool        []cpu.PoolOption
 	// crews is the crews pool names, which every instance on c shares with
 	// the other models' instances on them.
 	crews *sched.Crews
@@ -147,7 +153,7 @@ func (c *CPU) of(model uint64) *modelOn {
 	}
 	o := c.models[model]
 	if o == nil {
-		o = &modelOn{forms: Forms{Target: c.Target, fan: c.crews.Fan, shared: c.Composers}}
+		o = &modelOn{forms: Forms{Target: c.Target, fan: c.crews.Fan, shared: c.Composers, kernels: c.KernelCache}}
 		o.arenas.HoldWith(func() { c.HoldModel(model) }, func() { c.ReleaseModel(model) })
 		c.models[model] = o
 	}

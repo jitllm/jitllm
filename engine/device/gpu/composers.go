@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/composer"
 	hw "github.com/jitllm/jitllm/engine/probe"
 )
@@ -71,12 +72,33 @@ func (g *devTier) class() *composerClass {
 // newComposer is the composer the card forms with: a view of its class's,
 // or one of its own.
 func (g *devTier) newComposer() *composer.Registry {
-	c := g.class()
-	if c == nil {
-		return g.ownComposer()
+	var r *composer.Registry
+	if c := g.class(); c == nil {
+		r = g.ownComposer()
+	} else {
+		c.once.Do(func() { c.r = g.ownComposer() })
+		r = c.r.View()
 	}
-	c.once.Do(func() { c.r = g.ownComposer() })
-	return c.r.View()
+	if g.kb.kernels != nil {
+		r.SetKernelCache(g.kb.kernels, kernelDevice(g.dev))
+	}
+	return r
+}
+
+// kernelDevice is card d as the kernel cache names it: its API, UUID,
+// driver, architecture and make; "" where its backend states no UUID or no
+// driver, and then nothing of it is kept.
+func kernelDevice(d backend.Device) string {
+	id := backend.IdentityOf(d)
+	dr, ok := d.(backend.Driven)
+	if !id.Known() || !ok || dr.DriverVersion() == "" {
+		return ""
+	}
+	arch := ""
+	if a, ok := d.(backend.Architected); ok {
+		arch = a.Arch()
+	}
+	return d.API() + "|" + id.Key + "|" + dr.DriverVersion() + "|" + arch + "|" + hw.GPUName(d)
 }
 
 // ownComposer is a composer as the card's knobs and faults make it.

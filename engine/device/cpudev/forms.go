@@ -3,13 +3,17 @@ package cpudev
 import (
 	"errors"
 	"maps"
+	"runtime"
 	"slices"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/jitllm/jitllm/composer"
+	"github.com/jitllm/jitllm/composer/kcache"
 	"github.com/jitllm/jitllm/engine/device/cpu"
+	"github.com/jitllm/jitllm/engine/probe"
 	"github.com/jitllm/jitllm/graph"
 )
 
@@ -34,6 +38,8 @@ type Forms struct {
 	// which c holds there until Close.
 	shared *Composers
 	keys   map[composer.Key]bool
+	// kernels is the CPU's kernel cache (CPU.Kernels).
+	kernels *kcache.Cache
 	// asks counts Of's calls, a cached form's among them, and took their
 	// time in nanoseconds, summed over calls made side by side.
 	asks, took atomic.Int64
@@ -57,6 +63,29 @@ func (c *Forms) FormedHere() int64 {
 		return 0
 	}
 	return reg.FormedHere()
+}
+
+// LoadedHere is the forms asked of c that its composer read from the kernel
+// cache rather than formed (composer.Registry.LoadedHere).
+func (c *Forms) LoadedHere() int64 {
+	c.mu.Lock()
+	reg := c.reg
+	c.mu.Unlock()
+	if reg == nil {
+		return 0
+	}
+	return reg.LoadedHere()
+}
+
+// kernelDevice is CPU t as the kernel cache names it: its architecture, the
+// instruction set it forms for and its model; "" where the host names no
+// model, and then nothing of it is kept.
+func kernelDevice(t *cpu.Target) string {
+	name, err := probe.HostName()
+	if err != nil || name == "" {
+		return ""
+	}
+	return "cpu|" + runtime.GOOS + "/" + runtime.GOARCH + "|isa=" + strconv.FormatUint(uint64(t.ISA()), 16) + "|" + name
 }
 
 // Asks is how many times a form was asked of c, a cached one among them.
@@ -136,6 +165,9 @@ func (c *Forms) Of(req composer.Request, gr *graph.Graph, rows int, apart, whole
 			c.reg = c.shared.registry(c.fan)
 		} else {
 			c.reg = newCPURegistry(c.fan)
+		}
+		if c.kernels != nil {
+			c.reg.SetKernelCache(c.kernels, kernelDevice(c.Target))
 		}
 		c.reg32 = c.reg.WithoutHalves(composer.DeviceCPU)
 		for i, r := range []*composer.Registry{c.reg, c.reg32} {

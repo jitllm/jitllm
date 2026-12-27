@@ -9,7 +9,7 @@ import (
 // testInstance is NewInstance for a gate: a refusal fails the test.
 func testInstance(tb testing.TB, m *model.Model, maxSeq int, opts ...Option) *Instance {
 	tb.Helper()
-	s, err := NewInstance(m, maxSeq, opts...)
+	s, err := NewInstance(m, maxSeq, append([]Option{withEnvKernelCache(tb)}, opts...)...)
 	if err != nil {
 		tb.Fatal(err)
 	}
@@ -35,7 +35,7 @@ func sharedCPU(tb testing.TB, opts ...Option) Option {
 	if lo.cpu != nil {
 		return WithCPU(lo.cpu)
 	}
-	c, err := OpenCPU(opts...)
+	c, err := OpenCPU(append([]Option{withEnvKernelCache(tb)}, opts...)...)
 	if err != nil {
 		tb.Fatal(err)
 	}

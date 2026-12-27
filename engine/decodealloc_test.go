@@ -139,6 +139,7 @@ func TestDecodeDoesNotAllocateAcrossTheCPU(t *testing.T) {
 // which is how a token came to make 32-125 of them. The allocator and the
 // collector are part of the token and no kernel counter sees them.
 func TestDecodeDoesNotAllocate(t *testing.T) {
+	logEnvKernelCache(t)
 	// A dense model, a mixture, and a hybrid -- whose linear blocks keep a
 	// recurrent state per session in the device's pools -- and the mixture
 	// whose banks are of several formats (mixedSpaceModel), whose narrow
@@ -231,7 +232,7 @@ func TestDecodeDoesNotAllocate(t *testing.T) {
 			// One CPU device for every arm's instance below, as a front end
 			// holds one: its parts are composed once, not again for each
 			// arm's device.
-			cd, err := OpenCPU()
+			cd, err := OpenCPU(withEnvKernelCache(t))
 			if err != nil {
 				t.Fatal(err)
 			}

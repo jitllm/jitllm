@@ -560,7 +560,8 @@ func (e *Exec) AccountOn(dev string) (nn.Account, bool) {
 	if dev != nn.CPU {
 		return nn.Account{}, false
 	}
-	return nn.Account{Steps: e.steps, Forms: e.Composed(), Asks: e.comp.forms.Asks(), Composing: e.comp.forms.Took(), Forming: e.comp.forms.Forming(), Passes: e.comp.forms.PassTimes(), FormErr: e.comp.Err(),
+	return nn.Account{Steps: e.steps, Forms: e.Composed(), Asks: e.comp.forms.Asks(), Composing: e.comp.forms.Took(), Forming: e.comp.forms.Forming(),
+		Formed: e.comp.forms.FormedHere(), Loaded: e.comp.forms.LoadedHere(), Passes: e.comp.forms.PassTimes(), FormErr: e.comp.Err(),
 		RowsDeclined: e.rowsDeclined()}, true
 }
 

@@ -787,7 +787,7 @@ func OpenCPU(opts ...Option) (*cpudev.CPU, error) {
 	if err != nil {
 		return nil, fmt.Errorf("model: %w", err)
 	}
-	c.Tune, c.Composers = lo.store, lo.composers
+	c.Tune, c.Composers, c.KernelCache = lo.store, lo.composers, lo.kernels
 	return c, nil
 }
 

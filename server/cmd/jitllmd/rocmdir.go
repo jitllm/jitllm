@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 
+	"github.com/jitllm/jitllm/composer/kcache"
 	"github.com/jitllm/jitllm/engine/tune"
 )
 
@@ -49,4 +50,32 @@ func openTuneStore(dir string) *tune.Store {
 		return nil
 	}
 	return s
+}
+
+// kernelDir is the kernel cache's directory by default: JITLLM_KERNEL_CACHE,
+// else jitllm/kernels under the user's cache directory, "off" where there is
+// none.
+func kernelDir() string {
+	if v := os.Getenv("JITLLM_KERNEL_CACHE"); v != "" {
+		return v
+	}
+	if c, err := os.UserCacheDir(); err == nil {
+		return filepath.Join(c, "jitllm", "kernels")
+	}
+	return "off"
+}
+
+// openKernelCache is the kernel cache in dir keeping limit bytes, nil for
+// "off" or one that cannot be made, which keeps nothing: a build that names
+// no revision keeps nothing (kcache.ErrUnstamped), and says so.
+func openKernelCache(dir string, limit int64) *kcache.Cache {
+	if dir == "off" || dir == "" {
+		return nil
+	}
+	c, err := kcache.Open(dir, kcache.WithLimit(limit))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "jitllmd: the kernel cache in %s: %v; kernels are not kept\n", dir, err)
+		return nil
+	}
+	return c
 }

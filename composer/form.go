@@ -80,12 +80,25 @@ func (r *Registry) Form(req Request) (Key, []Code, error) {
 	}
 	f := &formed{words: words, done: make(chan struct{}), err: fmt.Errorf("jit: the formation of key %#x did not finish", key)}
 	c.m[key] = f
+	c.mu.Unlock()
+	// Kept once the waiters have the codes: the deferred calls run last
+	// first.
+	defer r.keep(words, f)
+	defer close(f.done)
+	if codes, ok := r.kept(words); ok {
+		c.loaded.Add(1)
+		if r.hereLoaded != nil {
+			r.hereLoaded.Add(1)
+		}
+		f.codes, f.err, f.loaded = codes, nil, true
+		return key, codes, nil
+	}
+	c.mu.Lock()
 	c.n++
 	c.mu.Unlock()
 	if r.here != nil {
 		r.here.Add(1)
 	}
-	defer close(f.done)
 	c.enter()
 	defer c.leave()
 	t0 := time.Now()

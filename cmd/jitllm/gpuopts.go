@@ -23,7 +23,7 @@ import (
 // engine/device/gpu/fault.go, compiled only under `-tags jitllmfault`, so no release
 // binary can be made to pretend its GPU broke.
 func gpuOptions() []gpu.Option {
-	o := []gpu.Option{gpu.WithTuneStore(tuneStore())}
+	o := []gpu.Option{gpu.WithTuneStore(tuneStore()), gpu.WithKernelCache(kernelCache())}
 	str := func(k string) string { return os.Getenv(k) }
 	num := func(k string) int {
 		n, _ := strconv.ParseInt(os.Getenv(k), 10, 32)

@@ -122,6 +122,10 @@ func (c *Composer) Replays() (replays, walks int64) { return c.forms.Replays() }
 // FormedHere is the forms the composer formed afresh (Forms.FormedHere).
 func (c *Composer) FormedHere() int64 { return c.forms.FormedHere() }
 
+// LoadedHere is the forms the composer read from the kernel cache
+// (Forms.LoadedHere).
+func (c *Composer) LoadedHere() int64 { return c.forms.LoadedHere() }
+
 // Decline is the reason err declines its form by, the first error kept.
 func (c *Composer) Decline(err error) nn.Decline {
 	c.Note(err)
