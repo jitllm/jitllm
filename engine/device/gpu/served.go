@@ -2457,6 +2457,9 @@ func (sv *servedPart) splitIn(g *devTier, s backend.Session, bs *blockScratch, i
 		return false, fmt.Errorf("tier: a split of %d picks a row over a selection of %d", k, len(st.sel))
 	}
 	rows := len(st.sel) / k
+	if g.kb.selTrace != nil {
+		g.kb.selTrace(st.li, rows, st.sel)
+	}
 	stand, misses := int32(-1), false
 	for _, e := range st.sel {
 		if at := st.slotOf[e]; at >= 0 && stand < 0 {

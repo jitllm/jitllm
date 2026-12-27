@@ -523,7 +523,11 @@ func (g *devTier) pagedRows(sid uint64, dst []pagedRow, R, nrow, pos int, rag *r
 			}
 			rows[r] = pagedRow{s: seqID{s, base}, pos: at}
 		case rag == nil && r < nrow:
-			rows[r] = pagedRow{s: seqID{sid, 0}, pos: pos + r}
+			at := pos + r
+			if r == nrow-1 && r > 0 && g.pagedFaulted("promptpos") {
+				at = pos + r/2
+			}
+			rows[r] = pagedRow{s: seqID{sid, 0}, pos: at}
 		default:
 			rows[r] = pagedRow{pad: true}
 		}
