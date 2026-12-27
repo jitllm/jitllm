@@ -354,6 +354,9 @@ func (d *Device) UUID() ([UUIDSize]byte, bool) { return d.uuid, d.uuidOK }
 // needs cuInit and nothing else.
 func (drv *Driver) DeviceUUID(ord int) ([UUIDSize]byte, bool) {
 	var zero [UUIDSize]byte
+	if ord < 0 || ord > math.MaxInt32 {
+		return zero, false
+	}
 	if err := drv.call(drv.cuInit(0), "cuInit"); err != nil {
 		return zero, false
 	}
