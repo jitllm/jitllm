@@ -230,6 +230,9 @@ func (s *gpuSession) RecOnUse() {
 	}
 }
 
+// RecWaits is nn.RecOnUser.
+func (s *gpuSession) RecWaits() bool { return s.waits }
+
 // claim takes the waiting session's seats before a call that reads or writes
 // its recurrent state, with no other session's call on the devices. It
 // reports whether every seat was had; one that was not is asked again at
