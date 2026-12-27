@@ -224,9 +224,15 @@ func modelFree(race bool) bool {
 		runs, times = allRuns(root, skip, timesPath)
 	}
 
+	timeout := "45m"
+	if race {
+		// The detector slows a test binary several times over: the server's
+		// comes near 45 minutes on a slow four-core box.
+		timeout = "90m"
+	}
 	var results []result
 	for _, r := range runs {
-		res, ok := goTest(r.name, r.dir, out, r.args)
+		res, ok := goTest(r.name, r.dir, out, timeout, r.args)
 		results = append(results, res)
 		if !ok {
 			fmt.Printf("::error::go test (%s) failed\n", r.name)
@@ -314,7 +320,7 @@ type result struct {
 
 // goTest runs one `go test -json`, printing the package lines and the whole
 // output of every failed test as it goes, and counts the top-level tests.
-func goTest(name, dir, out string, args []string) (result, bool) {
+func goTest(name, dir, out, timeout string, args []string) (result, bool) {
 	group("go test (" + name + ")")
 	defer endGroup()
 	res := result{name: name}
@@ -324,7 +330,7 @@ func goTest(name, dir, out string, args []string) (result, bool) {
 	}
 	defer log.Close()
 
-	cmd := exec.Command("go", append([]string{"test", "-count=1", "-timeout", "45m", "-json"}, args...)...)
+	cmd := exec.Command("go", append([]string{"test", "-count=1", "-timeout", timeout, "-json"}, args...)...)
 	cmd.Dir = dir
 	cmd.Stderr = os.Stdout
 	stdout, err := cmd.StdoutPipe()
