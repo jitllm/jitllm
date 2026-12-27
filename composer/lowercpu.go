@@ -145,6 +145,13 @@ type x86Lowerer struct {
 // count reads it from: slot 16, which no spill takes.
 func shiftCount() x86.Mem { return x86.At(x86.RSP, -128) }
 
+// lanesTable reports whether load n reads a table of lane indices: the
+// kernel's constants at Imm lanes (Consts). Any other load's Imm is its
+// offset (Displace).
+func (k *Kernel) lanesTable(n Node) bool {
+	return n.Imm > 0 && k.Bufs[n.Buf].Operand.Kind == OperandConsts
+}
+
 // offsetLoad is a gather of k at an offset past its index (Node.Imm), or
 // -1: the host makes a gather's addresses from its lanes' indices alone, so
 // such a gather would read the element at each index. A load's offset is
@@ -457,12 +464,12 @@ func (e *x86Lowerer) node(i int) {
 		case init.Op == OpLoad && e.home[nd.B] >= 0 && !k.within(e.home[nd.B], nd.At) && !k.Bufs[init.Buf].Half:
 			// A value that starts at one loaded in a loop around its own:
 			// that loop's lanes, or its one element.
-			if init.Imm > 0 || e.lanes(e.home[nd.B]) > 0 {
+			if k.lanesTable(init) || e.lanes(e.home[nd.B]) > 0 {
 				a.VMOVDQULoad(e.reg(i), e.at(init))
 			} else {
 				a.VMOVSSLoad(e.reg(i), e.at(init))
 			}
-		case init.Op == OpLoad && e.home[nd.B] < 0 && init.Imm > 0:
+		case init.Op == OpLoad && e.home[nd.B] < 0 && k.lanesTable(init):
 			a.VMOVDQULoad(e.reg(i), e.at(init))
 		case init.Op == OpLoad && e.home[nd.B] < 0:
 			a.VBROADCASTSS(e.reg(i), e.at(init))

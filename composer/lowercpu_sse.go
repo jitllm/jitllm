@@ -228,12 +228,12 @@ func (e *x86Lowerer) nodeSSE(i int) {
 		case init.Op == OpLoad && e.gpr(i) && !k.Bufs[init.Buf].Half && (e.home[nd.B] < 0 || !k.within(e.home[nd.B], nd.At)):
 			a.MOVLLoad(e.reg(i), e.at(init))
 		case init.Op == OpLoad && e.home[nd.B] >= 0 && !k.within(e.home[nd.B], nd.At) && !k.Bufs[init.Buf].Half:
-			if init.Imm > 0 || e.lanes(e.home[nd.B]) > 0 {
+			if k.lanesTable(init) || e.lanes(e.home[nd.B]) > 0 {
 				a.MOVDQULoad(e.reg(i), e.at(init))
 			} else {
 				a.MOVSSLoad(e.reg(i), e.at(init))
 			}
-		case init.Op == OpLoad && e.home[nd.B] < 0 && init.Imm > 0:
+		case init.Op == OpLoad && e.home[nd.B] < 0 && k.lanesTable(init):
 			a.MOVDQULoad(e.reg(i), e.at(init))
 		case init.Op == OpLoad && e.home[nd.B] < 0:
 			e.broadcastSSE(e.reg(i), e.at(init))
