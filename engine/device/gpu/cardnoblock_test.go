@@ -1,6 +1,7 @@
 package gpu
 
 import (
+	"maps"
 	"testing"
 
 	"github.com/jitllm/jitllm/format/jlm"
@@ -108,6 +109,13 @@ func keptOf(g *GPU, d *devTier) keptBytes {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return keptBytes{d.scratch, d.instBytes, v.Used, v.Kept, d.bs != nil || len(d.bbs) != 0}
+}
+
+// setsOf is d's scratch sets: the step's, and each width's.
+func setsOf(d *devTier) (*blockScratch, map[int]*blockScratch) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.bs, maps.Clone(d.bbs)
 }
 
 // holdsNone fails t unless d, holding no block, gave back all it kept.
@@ -223,9 +231,16 @@ func TestACardWithNoBlockGivesItsScratchBack(t *testing.T) {
 		}
 		fd := d.dev.(*fakeDev)
 		bufs := fd.bufs
+		bs, bbs := setsOf(d)
 		c.backAndRun(t, g, d)
-		if s := keptOf(g, d).scratch; s != k.scratch {
-			t.Errorf("block 1 back onto the kept scratches: scratch %d, kept %d: it built them again", s, k.scratch)
+		if bs2, bbs2 := setsOf(d); bs2 != bs || len(bbs2) < len(bbs) {
+			t.Errorf("block 1 back onto the kept scratches built them again: scratch set %p, then %p; %d widths' sets, then %d", bs, bs2, len(bbs), len(bbs2))
+		} else {
+			for r, bb := range bbs {
+				if bbs2[r] != bb {
+					t.Errorf("block 1 back onto the kept scratches built the %d-row set again", r)
+				}
+			}
 		}
 		if d.stats().KeptGiven != 0 {
 			t.Errorf("the card gave its kept scratches back %d time(s) with no need for the room", d.stats().KeptGiven)

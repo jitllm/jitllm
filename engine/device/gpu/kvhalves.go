@@ -207,19 +207,6 @@ func (g *devTier) unstageConvs() {
 	}
 }
 
-// restageConvs stages again every conversion whose staging a card holding
-// no block gave back (unstageConvs), as the next block placed builds its
-// scratches. One that fails is staged, and its failure reported, by the
-// block that forms it (formConv). Callers hold g.mu.
-func (g *devTier) restageConvs() {
-	defer g.scratchWin().close()
-	for _, c := range g.convs {
-		if c.f == nil {
-			c.stage()
-		}
-	}
-}
-
 // run runs sv from in into out in a submission of its own.
 func (c *pageConv) run(sv *servedPart, in, out backend.Buf) error {
 	if c.fn == nil {

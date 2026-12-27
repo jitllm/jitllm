@@ -1822,11 +1822,6 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 		}
 		return true
 	}
-	// A card that gave back the scratches it kept (giveKept) builds them
-	// again under its next block, with what the kept parts' first step runs
-	// on: once a block is past admission, whatever an earlier one declined
-	// after building.
-	rebuilt := g.keptGiven && !p.NonCausal
 	g.dropGraph()
 	// The KV capacity is decided before the scratch is built: bs.p is the capped
 	// plan, and the scratch's score buffers and MigrateKV's staging are sized
@@ -2118,23 +2113,6 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 	// nn.LayerWeights.Ensure makes the contents valid (a paged mixture sets it),
 	// and calling it earlier would read a bank for every block the budget then
 	// refuses.
-	if rebuilt {
-		// The history conversions' staging its history is formed through
-		// (formConv), and each width's running partials its form over passes
-		// reads (streamServed), sized by its graph: the kept parts are found
-		// formed, so nothing else makes them before a step would.
-		g.keptGiven = false
-		g.restageConvs()
-		if !p.Recurrent.Keeps() || graphAttends(p.Graph) {
-			for _, bb := range g.bbs {
-				// A width that has none is met, and reported, by the
-				// placement's prompt forms.
-				if bb.rows > 1 && bb.pkv != nil {
-					g.runBufs(bb, l, li)
-				}
-			}
-		}
-	}
 	if w.Ensure != nil {
 		if err := w.Ensure(w, fr); err != nil {
 			g.fail(fmt.Sprintf("block %d: %v", li, err))

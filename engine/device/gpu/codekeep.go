@@ -641,8 +641,9 @@ func (g *devTier) idleKept() bool {
 // giveKept lets go of what a card holding no block keeps for the blocks that
 // come back (idleKept): the parts' buffers, every scratch and the staging,
 // and the history conversions' staging. The forms stay, and the marks arena
-// the kept rotary tables read. The next block placed builds them again
-// (prepLayer, keptGiven). Callers hold g.mu.
+// the kept rotary tables read. The next block placed builds them again, as
+// on a card that never held one, and forms its conversions' staging again
+// (formConv). Callers hold g.mu.
 func (g *devTier) giveKept() {
 	d := g.dv
 	d.dropGraph()
@@ -651,6 +652,5 @@ func (g *devTier) giveKept() {
 	d.dropAllScratch()
 	d.unstageConvs()
 	d.codeBytes = 0
-	d.keptGiven = true
 	d.KeptGiven++
 }

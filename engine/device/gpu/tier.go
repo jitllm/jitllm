@@ -2272,13 +2272,10 @@ type devShared struct {
 	optional  bool
 	codeHeld  bool
 	codeBytes uint64
-	// keptGiven says a card holding no block gave back the scratches it
-	// kept (giveKept): the next block placed builds them again, with what
-	// its first step runs on. lentLock says the device let its lock go in the
-	// middle of its own operation (fromPeer), which may be building on what
-	// it keeps: no other need takes it then (idleKept).
-	keptGiven bool
-	lentLock  bool
+	// lentLock says the device let its lock go in the middle of its own
+	// operation (fromPeer), which may be building on what it keeps: no
+	// other need takes it then (idleKept).
+	lentLock bool
 	// ahead, where set, is a walk asking the composer for its parts' forms
 	// side by side and holding nothing (formAhead).
 	ahead *formsAhead
