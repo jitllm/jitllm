@@ -164,8 +164,9 @@ func TestAMissIsAdmittedByItsHeatLead(t *testing.T) {
 }
 
 // The bar is the host's measured rate over the upload's, one-row steps',
-// or the stated ones where stated, scaled; off, a page count deciding and
-// unmeasured rates admit nothing.
+// or the stated ones where stated, scaled; off, a page count deciding,
+// unmeasured rates and a host no faster than the upload (a step probing the
+// host, which runs whole there to be measured) admit nothing.
 func TestTheAdmissionBarIsPricedByTheRates(t *testing.T) {
 	const gib = 1 << 30
 	tier := func(kb knobs, up, host float64) *devTier {
@@ -185,6 +186,7 @@ func TestTheAdmissionBarIsPricedByTheRates(t *testing.T) {
 		"off":             tier(knobs{noAdmit: true}, 5*gib, 20*gib),
 		"a page count":    tier(knobs{missFrom: 4}, 5*gib, 20*gib),
 		"host unmeasured": tier(knobs{}, 5*gib, 0),
+		"a host probe":    tier(knobs{}, 5*gib, 4*gib),
 	} {
 		if _, ok := g.admitBar(); ok {
 			t.Fatalf("%s: admission priced", name)

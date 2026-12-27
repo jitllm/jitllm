@@ -318,8 +318,8 @@ func (g *devTier) missUploads(sp *expSpace, union, rows int, oneRow bool) bool {
 // exceeds the host's rate over the upload's, the one-row steps' rates
 // missUploads prices them at (WithMissRates' where stated), times
 // the admission's scale. false where admission is off, the steps take turns
-// or a page count decides (WithMissFrom), or either rate is not measured
-// yet.
+// or a page count decides (WithMissFrom), either rate is not measured yet,
+// or the host runs a page no cheaper than the upload brings it.
 func (g *devTier) admitBar() (float64, bool) {
 	if g.kb.noAdmit || g.kb.missAlternate || g.kb.missFrom > 0 {
 		return 0, false
@@ -331,7 +331,11 @@ func (g *devTier) admitBar() (float64, bool) {
 	if r := g.kb.missRates[1]; r > 0 {
 		host = r
 	}
-	if up <= 0 || host <= 0 {
+	// A bar of 1 or less prices a page cheaper uploaded than run on the
+	// host once: missUploads sent the step to the host against its rates,
+	// to measure the host again (missProbeFrom), and the step runs whole
+	// there for that measurement.
+	if up <= 0 || host <= up {
 		return 0, false
 	}
 	scale := g.kb.admitScale
