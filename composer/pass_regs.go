@@ -153,9 +153,10 @@ type PressureError struct {
 	// every plane in one rows loop.
 	Streamed, Crowded []KernelAt
 	// Unrolled is the refused kernels whose vector loops ran several
-	// vectors a trip (Unroll).
-	Unrolled []KernelAt
-	Err      error
+	// vectors a trip (Unroll), Stretched those whose gathering loop ran a
+	// period past Periods.Most.
+	Unrolled, Stretched []KernelAt
+	Err                 error
 }
 
 func (e *PressureError) Error() string { return e.Err.Error() }
@@ -200,6 +201,9 @@ func (p Regs) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 	if k.unrolled() {
 		refused.Unrolled = append(refused.Unrolled, k.at())
 	}
+	if k.Stretched {
+		refused.Stretched = append(refused.Stretched, k.at())
+	}
 	return nil, false, refused
 }
 
@@ -210,7 +214,7 @@ func (e *PressureError) join(o *PressureError) *PressureError {
 		Cursored: append(slices.Clone(e.Cursored), o.Cursored...), Wide: append(slices.Clone(e.Wide), o.Wide...),
 		Split: append(slices.Clone(e.Split), o.Split...), Inited: append(slices.Clone(e.Inited), o.Inited...),
 		Streamed: append(slices.Clone(e.Streamed), o.Streamed...), Crowded: append(slices.Clone(e.Crowded), o.Crowded...),
-		Unrolled: append(slices.Clone(e.Unrolled), o.Unrolled...)}
+		Unrolled: append(slices.Clone(e.Unrolled), o.Unrolled...), Stretched: append(slices.Clone(e.Stretched), o.Stretched...)}
 }
 
 // bind is k bound to the registers, or the reason it cannot be.

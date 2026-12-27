@@ -100,6 +100,10 @@ type Kernel struct {
 	// its vector loops run several vectors a trip (Unroll), each halving
 	// the vectors a trip.
 	Unrolls int
+	// Stretched is a kernel whose gathering loop runs a period past
+	// Periods.Most (Periods.Gathered); Unstretched one the registers
+	// refused that way, formed with the period at most Most.
+	Stretched, Unstretched bool
 	// Rows is 1 + the node of how many of the leading axis's rows are live;
 	// Clamp, where a pass set it, 1 + the node of the elements a launch
 	// holds its threads to -- on a workgroup kernel of a split's partitions

@@ -17,7 +17,8 @@ import (
 // gathers a table's entries at its lanes' own indices (a grid's codes) runs
 // a period up to Gathered: its fields' addresses are scalar arithmetic a
 // trip, which a constant position removes, where a loop of loads alone
-// keeps its trip short.
+// keeps its trip short. A form the registers refuse gives that up first
+// (Kernel.Unstretched), before its rows a call.
 type Periods struct {
 	Most, Gathered int
 }
@@ -34,7 +35,7 @@ func (p Periods) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 			continue
 		}
 		most := p.Most
-		if p.Gathered > most && k.gathersIn(c) {
+		if p.Gathered > most && !k.Unstretched && k.gathersIn(c) {
 			most = p.Gathered
 		}
 		u := k.period(c, most)
@@ -45,6 +46,7 @@ func (p Periods) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 			m = k.clone()
 		}
 		m.unrollBy(c, u)
+		m.Stretched = m.Stretched || u > p.Most
 	}
 	if m == nil {
 		return nil, false, nil
