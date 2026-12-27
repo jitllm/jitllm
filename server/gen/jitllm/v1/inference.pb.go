@@ -88,7 +88,8 @@ const (
 	RestoreStop_RESTORE_STOP_UNSPECIFIED RestoreStop = 0
 	// The prompt parts from what the session held.
 	RestoreStop_RESTORE_STOP_DIFFERS RestoreStop = 1
-	// The pages past the restore are no longer stored.
+	// The store holds nothing to resume from between the restore and where the
+	// prompt parts: pages let go for room or, on a hybrid, no restore point.
 	RestoreStop_RESTORE_STOP_RELEASED RestoreStop = 2
 )
 

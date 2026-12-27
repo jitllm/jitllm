@@ -1023,7 +1023,8 @@ const (
 	// restore reached the chunk it parts in.
 	RestoreDiffers
 	// RestoreReleased is a restore that ended short of what the prompt and
-	// the held sequence agree on: those pages are no longer stored.
+	// the held sequence agree on: the store holds nothing to resume from there,
+	// its pages let go for room or, on a hybrid, no restore point kept.
 	RestoreReleased
 )
 

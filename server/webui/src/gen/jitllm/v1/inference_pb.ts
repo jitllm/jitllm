@@ -1248,7 +1248,8 @@ export enum RestoreStop {
   DIFFERS = 1,
 
   /**
-   * The pages past the restore are no longer stored.
+   * The store holds nothing to resume from between the restore and where the
+   * prompt parts: pages let go for room or, on a hybrid, no restore point.
    *
    * @generated from enum value: RESTORE_STOP_RELEASED = 2;
    */

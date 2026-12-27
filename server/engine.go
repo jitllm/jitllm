@@ -2668,6 +2668,10 @@ func (e *Engine) Generate(ctx context.Context, o GenerateOptions, emit func(Even
 		s.ms.Unhold(st)
 		return context.Cause(ctx)
 	}
+	parted, stopped := 0, engine.RestoreUnstated
+	if !o.Continue { // else the stat is an earlier prompt's
+		parted, stopped = s.ms.KVRestoreStop()
+	}
 	devBlocks := st.GPULayers()
 	s.ms.Unhold(st)
 	if err != nil {
@@ -2909,10 +2913,6 @@ func (e *Engine) Generate(ctx context.Context, o GenerateOptions, emit func(Even
 	rate := 0.0
 	if decode > 0 && n > 0 {
 		rate = float64(n) / decode.Seconds()
-	}
-	parted, stopped := s.ms.KVRestoreStop()
-	if o.Continue { // nothing was restored: the stat is an earlier prompt's
-		parted, stopped = 0, engine.RestoreUnstated
 	}
 	return emit(Event{Kind: EventFinished, Finished: &Finished{
 		RestoreStop:      stopped,
