@@ -49,7 +49,7 @@ type memoWalk struct {
 }
 
 func newWalkMemo() (*walkMemo, error) {
-	skip := map[string]bool{"vwords": true, "serial": true, "fanned": true, "fan": true}
+	skip := map[string]bool{"vwords": true}
 	plan, err := planWords(reflect.TypeFor[Kernel](), map[reflect.Type]*wordPlan{}, skip)
 	if err != nil {
 		return nil, err
@@ -107,7 +107,6 @@ func (m *walkMemo) replay(e *memoWalk, k *Kernel, n int) walked {
 		c := new(Kernel)
 		m.bytes.read(o, unsafe.Pointer(c), &m.strs)
 		c.Passes = append(slices.Clone(k.Passes), e.added[i]...)
-		c.serial, c.fanned, c.fan = k.serial, k.fanned, k.fan
 		r.out = append(r.out, c)
 	}
 	return r
