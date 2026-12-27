@@ -182,14 +182,11 @@ func (g *devTier) setScratch(k geoKey) *blockScratch {
 	return g.geoSets[k].bs
 }
 
-// chainCall is layersChain in session sid's view.
-func (g *devTier) chainCall(sid uint64, rs []run, pos int, x []float32, cs nn.RopeTables, head *nn.Head) (ok, taken bool) {
-	// Grown first: a set the growth rebuilds is freed, and a chain that took
-	// its sets before would run in the freed ones.
-	if !g.ensureKVCap(sid, pos+1) {
-		return false, true
-	}
+// chainBegin reports whether rs chain as one token, under g.mu, and forces
+// the chain's streamed blocks onto the card when they do.
+func (g *devTier) chainBegin(rs []run, head *nn.Head) bool {
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	g.chainBS = g.chainBS[:0]
 	for _, r := range rs {
 		g.chainBS = append(g.chainBS, g.setScratch(r.geo))
@@ -203,8 +200,7 @@ func (g *devTier) chainCall(sid uint64, rs []run, pos int, x []float32, cs nn.Ro
 	}
 	if why != chainTakes {
 		g.ChainDeclines[why]++
-		g.mu.Unlock()
-		return false, false
+		return false
 	}
 	// The chain's streamed blocks run on the card, as chainable found:
 	// decided once for the call, whatever another session's step settles
@@ -214,7 +210,19 @@ func (g *devTier) chainCall(sid uint64, rs []run, pos int, x []float32, cs nn.Ro
 			g.cardForce = 1
 		}
 	}
-	g.mu.Unlock()
+	return true
+}
+
+// chainCall is layersChain in session sid's view.
+func (g *devTier) chainCall(sid uint64, rs []run, pos int, x []float32, cs nn.RopeTables, head *nn.Head) (ok, taken bool) {
+	// Grown first: a set the growth rebuilds is freed, and a chain that took
+	// its sets before would run in the freed ones.
+	if !g.ensureKVCap(sid, pos+1) {
+		return false, true
+	}
+	if !g.chainBegin(rs, head) {
+		return false, false
+	}
 	defer g.unforceCard()
 	if g.injectedFail() {
 		return false, true
@@ -538,16 +546,12 @@ func (g *devTier) gatherRows(lc *launcher, a *submitArgs) error {
 	return sv.runAs(g, lc, sv.inst, a.pe.kind, nil, outs)
 }
 
-// rowsChain is layersRows over runs rs of this device, a ragged step's rows
-// st in each, as one chained submission; taken is false where the step was
-// declined before anything ran. Callers hold the view (as) and not g.mu.
-func (g *devTier) rowsChain(rs []run, st *ragStep, x []float32, cs nn.RopeTables, head *nn.Head) (ok, taken bool) {
-	pos, sid := st.pos, st.self
-	n := len(pos)
-	if n < 1 || len(st.slot) != n || g.NoBatch || g.rowsFaulted("noswa") {
-		return false, false
-	}
+// rowsChainFits groups st's runs and readies each run's rows, under g.mu:
+// chainTakes when the step chains, failed when grouping failed.
+func (g *devTier) rowsChainFits(rs []run, st *ragStep, head *nn.Head) (why int, failed bool) {
+	sid, n := st.self, len(st.pos)
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	// The step's runs are grouped before any block's recurrent pools are
 	// readied for them (prepRecRows reads the sessions they name).
 	linear := false
@@ -557,8 +561,7 @@ func (g *devTier) rowsChain(rs []run, st *ragStep, x []float32, cs nn.RopeTables
 	if linear || st.sid != nil {
 		if err := g.groupRuns(sid, st); err != nil {
 			g.fail("rows: " + err.Error())
-			g.mu.Unlock()
-			return false, true
+			return chainTakes, true
 		}
 	}
 	prev := g.geoCur
@@ -596,18 +599,35 @@ func (g *devTier) rowsChain(rs []run, st *ragStep, x []float32, cs nn.RopeTables
 		g.chainBS = append(g.chainBS, g.bbs[w])
 	}
 	g.useGeom(prev)
-	why := chainRowsUnfit
+	why = chainRowsUnfit
 	if fit {
 		why = g.chainable(rs, g.chainBS, head)
 	}
 	if why != chainTakes {
 		g.ChainDeclines[why]++
-		g.mu.Unlock()
-		return false, false
+		return why, false
 	}
 	g.RowsSteps += len(rs)
 	g.RowsPadded += pad
-	g.mu.Unlock()
+	return chainTakes, false
+}
+
+// rowsChain is layersRows over runs rs of this device, a ragged step's rows
+// st in each, as one chained submission; taken is false where the step was
+// declined before anything ran. Callers hold the view (as) and not g.mu.
+func (g *devTier) rowsChain(rs []run, st *ragStep, x []float32, cs nn.RopeTables, head *nn.Head) (ok, taken bool) {
+	pos, sid := st.pos, st.self
+	n := len(pos)
+	if n < 1 || len(st.slot) != n || g.NoBatch || g.rowsFaulted("noswa") {
+		return false, false
+	}
+	why, failed := g.rowsChainFits(rs, st, head)
+	if failed {
+		return false, true
+	}
+	if why != chainTakes {
+		return false, false
+	}
 	g.pgRows = g.pagedRows(sid, g.pgRows, n, n, 0, st)
 	if !g.pagedAppendRows(sid, g.pgRows) {
 		return false, true

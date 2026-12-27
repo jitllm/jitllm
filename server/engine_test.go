@@ -93,11 +93,12 @@ func serveEngine(t *testing.T, e *Engine) clients {
 // last-registered first).
 func loadedEngine(t *testing.T, name, id string, o LoadOptions) (*Engine, *LoadedModel, clients) {
 	t.Helper()
-	return loadedEngineWith(t, name, id, o, Config{})
+	return loadedEngineWith(t, Config{}, name, id, o)
 }
 
-// loadedEngineWith is loadedEngine on an engine configured from cfg.
-func loadedEngineWith(t *testing.T, name, id string, o LoadOptions, cfg Config) (*Engine, *LoadedModel, clients) {
+// loadedEngineWith is loadedEngine under cfg, its model folder, probe and
+// version set here.
+func loadedEngineWith(t *testing.T, cfg Config, name, id string, o LoadOptions) (*Engine, *LoadedModel, clients) {
 	t.Helper()
 	path := modelPath(t, name)
 	// The model directory is the whole test model disk: with on-demand loads

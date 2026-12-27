@@ -215,6 +215,9 @@ func serve(args []string) {
 	memFloor := fs.String("memory-floor", "512M",
 		"what -memory-watch keeps free on a card -keep-free gives no floor: room past it is grown into, and "+
 			"memory taken below it gives the growth back")
+	loadCores := fs.Int("load-cores", 0,
+		"the CPU cores a model loading beside another composes on, every other model's CPU work running on the rest "+
+			"for the composition's length: 0 the engine's default, -1 none lent (the load composes on every core)")
 	turnLeases := fs.Int("turn-leases", 0,
 		"share a load's cards among the models loaded on the same cards a turn at a time: n leases n tokens, handed "+
 			"back between tokens when another model's request nears its deadline; -1 a whole phase; 0 no turns")
@@ -252,7 +255,7 @@ func serve(args []string) {
 	tuneStore := fs.String("tune-store", tuneDir(),
 		"directory jitllmd keeps what it measures and tunes on this machine in -- each device's profile, measured once "+
 			"and pricing it ahead of the hardware table, the tuners' answers and each model's observed step scales -- "+
-			"read again at the next start; off keeps nothing, measures nothing and prices every device from the table "+
+			"read again at the next start; off keeps nothing on disk and measures only a host CPU the table holds no row of "+
 			"(default: JITLLM_TUNE_STORE, else jitllm under the user's cache directory)")
 	noStore := fs.Bool("no-mem-cache", false,
 		"turn off each model's memory cache: every request prefills its whole prompt")
@@ -410,6 +413,7 @@ func serve(args []string) {
 		NoMemoryWatch:    !*memWatch,
 		MemoryWindow:     *memWindow,
 		MemoryFloor:      memFloorBytes,
+		LoadCores:        *loadCores,
 		KeepFree:         keep,
 		HostPageCache:    &cacheSize,
 		OffHeap:          goheap.OffHeap,

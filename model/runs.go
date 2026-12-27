@@ -197,7 +197,8 @@ func (m *Model) buildRun(in jlm.BlockRun) (*RunGraphs, error) {
 // one: a geometry with a readout took the picture's path and never built
 // that readout. A statement that says how its blocks run and not what they
 // run over is refused too: its input became no rows, and that reached the
-// caller as a run writing none.
+// caller as a run writing none. A stepped run's rows are the frames its
+// request names (Statement.Asks), so it states them.
 func shortStatement(t *jlm.Statement, gs *jlm.BlockGraphs, blocks, at int) error {
 	switch {
 	case t.Geometry != nil && gs.Readout() != "":
@@ -206,10 +207,10 @@ func shortStatement(t *jlm.Statement, gs *jlm.BlockGraphs, blocks, at int) error
 	case t.Hop != 0 && t.MostSamples == 0:
 		return fmt.Errorf("model: the run of %d blocks at %d frames its input every %d and bounds it "+
 			"at none: convert the model again", blocks, at, t.Hop)
-	case t.Geometry == nil && len(t.Chain) != 0 && t.Hop == 0:
+	case t.Geometry == nil && len(t.Chain) != 0 && t.Hop == 0 && t.Asks == nil:
 		return fmt.Errorf("model: the run of %d blocks at %d chains %d block(s) over the rows its "+
-			"input brings and states no geometry and no framing, so the input becomes no rows: "+
-			"convert the model again", blocks, at, len(t.Chain))
+			"input brings and states no geometry, no framing and no request, so the input becomes "+
+			"no rows: convert the model again", blocks, at, len(t.Chain))
 	}
 	return nil
 }

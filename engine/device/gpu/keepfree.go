@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jitllm/jitllm/backend"
+	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/sched"
 )
 
@@ -227,7 +228,7 @@ func deviceRef(d backend.Device) string {
 	if o := ordinalOf(d); o >= 0 {
 		return DeviceName(d.API() + ":" + fmt.Sprint(o))
 	}
-	return DeviceName(d.API()) + ":" + d.Name()
+	return nn.BackendName(d.API()) + ":" + d.Name()
 }
 
 // keepWatch is the tier's reading of its floored devices' free memory.
@@ -543,8 +544,11 @@ func (g *GPU) squeeze(d *devTier, target, free, floor uint64) {
 		defer d.mu.Unlock()
 		d.setBudget(target, false)
 		// The optional parts are the first room a squeeze takes, on every
-		// tier alike, before any block is asked to move.
-		d.giveOptional(d.squeezeMet)
+		// tier alike, before any block is asked to move; then what a card
+		// holding no block keeps for the blocks that come back.
+		if !d.giveOptional(d.squeezeMet) && d.idleKept() {
+			d.giveKept()
+		}
 		d.squeezed.Store(d.over())
 		d.KeepFreeShrinks++
 	})
@@ -603,14 +607,18 @@ func (g *GPU) Squeezed() bool {
 // caller had nowhere to move its blocks (nn.Squeezer).
 func (g *GPU) SettleSqueeze() {
 	for _, d := range g.devs {
-		if !d.squeezed.Load() {
-			continue
+		if d.squeezed.Load() {
+			d.settleSqueeze()
 		}
-		d.mu.Lock()
-		d.pageToBudget()
-		d.squeezed.Store(false)
-		d.mu.Unlock()
 	}
+}
+
+// settleSqueeze is SettleSqueeze on d, for a caller not holding d.mu.
+func (d *devTier) settleSqueeze() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.pageToBudget()
+	d.squeezed.Store(false)
 }
 
 // squeezeRefuses reports, under g.mu, that a floor's squeeze still has this

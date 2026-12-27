@@ -171,7 +171,7 @@ func composedGPUKernels(t *testing.T) []gpuKernel {
 				for _, rows := range []int{1, 64} {
 					_, codes, err := composer.Default().Form(composer.Request{Graph: &gr, Formats: formats,
 						Step:   composer.Step{Rows: rows, Page: 64, Keys: 2048, ActWindow: 32},
-						Device: composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: lanes, Shared: 64 << 10}})
+						Device: composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: lanes, Shared: 64 << 10, GroupShared: 64 << 10}})
 					if err != nil {
 						m.Close()
 						t.Fatalf("%s block %d at %d rows, %d lanes: %v", file, li, rows, lanes, err)

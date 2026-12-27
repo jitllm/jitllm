@@ -14,9 +14,11 @@ import (
 	"github.com/jitllm/jitllm/composer"
 	"github.com/jitllm/jitllm/convert"
 	jcost "github.com/jitllm/jitllm/engine/cost"
+	"github.com/jitllm/jitllm/engine/device/cpu"
 	"github.com/jitllm/jitllm/engine/device/cpudev"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // TestComposedCodesDigest hashes every code the composer forms for each
@@ -138,9 +140,14 @@ func digestOn(t *testing.T, path string, g *gpu.GPU) ([]uint64, []string) {
 		defer s.Close()
 		for _, d := range s.devices() {
 			if e, ok := d.(*cpudev.Exec); ok && e.Composer() != nil {
+				if w, want := e.Workers(), min(digestWidth, len(sched.DecodeCores())); w != want {
+					t.Fatalf("the CPU device has %d workers, want %d: the digest would compare widths", w, want)
+				}
 				if ds, err = e.Composer().Digests(); err != nil {
 					t.Fatal(err)
 				}
+				rp, wk := e.Composer().Replays()
+				t.Logf("%d kernels replayed, %d walked", rp, wk)
 			}
 		}
 	} else {
@@ -225,22 +232,29 @@ func sortedDigests(ds map[composer.Key]uint64) ([]uint64, []string) {
 // digestInstance is the instance a model runs through on the CPU: its
 // tagger's or embedder's where it tags or embeds.
 func digestInstance(t *testing.T, m *model.Model) *Instance {
+	width := WithPool(cpu.WithSched(sched.WithCores(digestWidth)))
 	switch {
 	case len(m.Cfg.Labels) != 0 && m.Cfg.Head == nil:
-		tg, err := NewTagger(m)
+		tg, err := NewTagger(m, width)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return tg.st
 	case m.IsEmbedding():
-		e, err := NewEmbedder(m)
+		e, err := NewEmbedder(m, width)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return e.st
 	}
-	return testInstance(t, m, 16)
+	return testInstance(t, m, 16, width)
 }
+
+// digestWidth is the CPU workers every digest's instance takes: a CPU form
+// follows the engine's width, so two digests taken at the widths two
+// processes started with compare two configurations. A host with fewer
+// CPUs takes them all, the same in both arms on that host.
+const digestWidth = 8
 
 func readDigests(path string) (map[string][]uint64, error) {
 	b, err := os.ReadFile(path)

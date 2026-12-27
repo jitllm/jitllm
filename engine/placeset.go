@@ -142,9 +142,7 @@ func (s *Instance) placeOnto(lo, hi int, to string, ahead *PendingMove) ([]int, 
 	// device forms what a prompt, a step of rows and a picture of each width
 	// read over the blocks it now holds, so no step after the move composes.
 	if pl, ok := s.ld.(nn.Placer); ok {
-		pl.BeginPlacement()
-		s.offerRange(lo, hi)
-		pl.EndPlacement()
+		s.offerPlaced(pl, lo, hi)
 	} else {
 		s.offerRange(lo, hi)
 	}

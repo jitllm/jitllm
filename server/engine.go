@@ -134,9 +134,13 @@ type Config struct {
 	// TuneStore is where the engine keeps what it measures and tunes on this
 	// machine (tune.Store): each device's profile, measured once and pricing
 	// it ahead of the hardware table, the tuners' answers and each model's
-	// observed step scales. nil keeps nothing and prices every device from
-	// the table. jitllmd fills it from -tune-store.
+	// observed step scales. nil is a store held in this process alone, which
+	// measures only a host CPU the table holds no row of. jitllmd fills it
+	// from -tune-store.
 	TuneStore *tune.Store
+	// tuneOpts are options of the store a nil TuneStore makes: a gate's
+	// other machine.
+	tuneOpts []tune.Option
 
 	// DefaultMaxSeq is the KV capacity a session gets when it asks for none.
 	// Zero takes the model's own context length.
@@ -155,6 +159,12 @@ type Config struct {
 	// NoReoffer keeps the blocks a card declined for room at a load on the
 	// CPU once room comes back, on every load (engine.WithReoffer).
 	NoReoffer bool
+
+	// LoadCores is how many of the CPU's cores a model loading while
+	// another runs composes on, every model's regions running on the rest
+	// for the composition's length (engine.WithComposeCores): zero the
+	// engine's default, negative none lent.
+	LoadCores int
 
 	// Outgrow is what makes room for a history that outgrows its card once
 	// no other model gives way: blocks to the CPU, history to host memory,
@@ -289,6 +299,9 @@ func (c *Config) withDefaults() {
 	}
 	if c.TagMaxBytes <= 0 {
 		c.TagMaxBytes = DefaultTagMaxBytes
+	}
+	if c.TuneStore == nil {
+		c.TuneStore = tune.New(tune.NewMemory(), append([]tune.Option{tune.WithHostOnly()}, c.tuneOpts...)...)
 	}
 }
 
@@ -969,7 +982,8 @@ func (e *Engine) LoadModel(o LoadOptions) (*LoadedModel, error) {
 	}
 	mo := []model.Option{model.WithPreload(preloadDepth), model.WithGCPlan(e.cfg.GC)}
 	opts := []engine.Option{engine.WithPageBudget(sched.Bytes(hostBudget)), engine.WithDevices(devs...), engine.WithPool(cpu.WithSched(sched.WithCrews(e.crews))),
-		engine.WithTuneStore(e.cfg.TuneStore), engine.WithPageCache(e.cache), engine.WithHistoryRoom(e.cfg.Outgrow)}
+		engine.WithTuneStore(e.cfg.TuneStore), engine.WithPageCache(e.cache), engine.WithHistoryRoom(e.cfg.Outgrow),
+		engine.WithComposeCores(e.cfg.LoadCores)}
 	kv := cmp.Or(o.KVF16, e.cfg.KVF16)
 	if kv != nil {
 		opts = append(opts, engine.WithKVF16(*kv))

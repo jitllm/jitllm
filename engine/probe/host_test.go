@@ -10,12 +10,12 @@ import (
 
 // TestHostMeasures probes the host and holds what it measures to what other
 // work on the box cannot turn: every level's bandwidth and the mix's issue
-// rate positive and finite, memory's wait measured and each cache whose
-// walks the clock tells apart answering a read sooner than the level beyond
-// it, and an empty call under a microsecond. How the speeds
-// order is a floor in dev/bench (TestHostProbeOrders): measured beside other
-// work a mix issued at 2.85 G/s against its float chains' 4.98 alone, and
-// memory read faster than the farthest cache.
+// rate positive and finite, each level larger than the one before it, each
+// level no other core shares answering a read in under half memory's time,
+// and an empty call under a microsecond. How the levels and speeds order is a floor
+// in dev/bench (TestHostProbeOrders): measured beside other work a mix issued
+// at 2.85 G/s against its float chains' 4.98 alone, memory read faster than
+// the farthest cache, and a shared host's L3 answered later than memory.
 func TestHostMeasures(t *testing.T) { hostMeasures(t, cpu.New()) }
 
 // hostMeasures holds the probe of h to what TestHostMeasures states.
@@ -52,17 +52,24 @@ func hostMeasures(t *testing.T, h *cpu.Target) {
 	if !measured(d.Latency) {
 		t.Errorf("a read from memory waits %v", d.Latency)
 	}
-	wait := d.Latency
-	for l := len(d.Caches) - 1; l >= 0; l-- {
-		c := d.Caches[l]
+	sizes, err := cacheSizes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for l, c := range d.Caches {
+		if c.Bytes == 0 {
+			continue
+		}
+		if l > 0 && c.Bytes <= d.Caches[l-1].Bytes {
+			t.Errorf("L%d holds %d bytes, the level before it %d", l+1, c.Bytes, d.Caches[l-1].Bytes)
+		}
 		switch {
-		case c.Bytes == 0:
 		case c.Latency == 0:
 			t.Logf("L%d: the clock could not tell its walks apart", l+1)
-		case c.Latency < 0 || c.Latency >= wait:
-			t.Errorf("L%d waits %.1f ns, the level beyond it %.1f", l+1, c.Latency*1e9, wait*1e9)
-		default:
-			wait = c.Latency
+		case !measured(c.Latency):
+			t.Errorf("L%d waits %v", l+1, c.Latency)
+		case !sizes[l].shared && 2*c.Latency >= d.Latency:
+			t.Errorf("L%d waits %.1f ns, memory %.1f", l+1, c.Latency*1e9, d.Latency*1e9)
 		}
 	}
 	if d.Launch <= 0 || d.Launch > 1e-6 {

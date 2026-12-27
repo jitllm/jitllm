@@ -165,7 +165,7 @@ func TestAZeroStoredInTwoLoopsIsMadeInEach(t *testing.T) {
 	k.Stores = append(k.Stores, Store{Buf: 0, Val: z, At: 0, Ix: ix}, Store{Buf: 0, Val: z, At: 1, Ix: ix})
 	k.Seq = []Entry{{Kind: EntryLoop, I: 0}, {Kind: EntryNode, I: ix}, {Kind: EntryNode, I: z}, {Kind: EntryStore, I: 0}, {Kind: EntryEnd, I: 0},
 		{Kind: EntryLoop, I: 1}, {Kind: EntryStore, I: 1}, {Kind: EntryEnd, I: 1}}
-	k.zerosPerLoop()
+	k.zerosPerLoop(false)
 	if bad := zerosReadAcrossLoops(k); len(bad) != 0 {
 		t.Fatal(bad)
 	}

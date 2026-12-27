@@ -45,9 +45,10 @@ type Device struct {
 	// device takes a cooperative launch (CU_DEVICE_ATTRIBUTE_COOPERATIVE_LAUNCH);
 	// see Module.Resident.
 	sms int
-	// sharedSM is CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_MULTIPROCESSOR.
-	sharedSM int
-	coop     bool
+	// sharedSM is CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_MULTIPROCESSOR,
+	// sharedBlock CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_BLOCK_OPTIN.
+	sharedSM, sharedBlock int
+	coop                  bool
 	// threadRegs is CU_DEVICE_ATTRIBUTE_MAX_REGISTERS_PER_MULTIPROCESSOR over
 	// its most resident threads, 0 where the driver would not say. See
 	// ThreadRegisters.
@@ -80,6 +81,7 @@ const (
 	attrL2      = 38 // CU_DEVICE_ATTRIBUTE_L2_CACHE_SIZE
 	attrRegsSM  = 82 // CU_DEVICE_ATTRIBUTE_MAX_REGISTERS_PER_MULTIPROCESSOR
 	attrShmSM   = 81 // CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_MULTIPROCESSOR
+	attrShmOpt  = 97 // CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_BLOCK_OPTIN
 
 	attrClock    = 13 // CU_DEVICE_ATTRIBUTE_CLOCK_RATE, kHz
 	attrMemClock = 36 // CU_DEVICE_ATTRIBUTE_MEMORY_CLOCK_RATE, kHz
@@ -183,6 +185,9 @@ func (drv *Driver) openDevice(ord int) (*Device, error) {
 			if drv.cuDeviceGetAttribute(&shm, attrShmSM, d.dev) == 0 && shm > 0 {
 				d.sharedSM = int(shm)
 			}
+			if drv.cuDeviceGetAttribute(&shm, attrShmOpt, d.dev) == 0 && shm > 0 {
+				d.sharedBlock = int(shm)
+			}
 		}
 		d.sms = int(sm)
 		var coop int32
@@ -235,11 +240,7 @@ func (drv *Driver) readTarget(d *Device) error {
 			d.ord, d.name)
 	}
 	var maj, min int32
-	for _, a := range [2]struct {
-		name string
-		attr int32
-		out  *int32
-	}{
+	for _, a := range [2]readTargetRow{
 		{"CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR", attrCCMajor, &maj},
 		{"CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR", attrCCMinor, &min},
 	} {
@@ -258,16 +259,19 @@ func (drv *Driver) readTarget(d *Device) error {
 	return nil
 }
 
+type readTargetRow struct {
+	name string
+	attr int32
+	out  *int32
+}
+
 // NUMANode is the host memory node the card's link hangs off, from its PCI
 // address (CU_DEVICE_ATTRIBUTE_PCI_DOMAIN_ID, _BUS_ID, _DEVICE_ID) and the
 // kernel's sysfs, or -1 where either will not say.
 func (d *Device) NUMANode() int {
 	const attrPCIBus, attrPCIDevice, attrPCIDomain = 33, 34, 50
 	var dom, bus, dev int32
-	for _, a := range [3]struct {
-		v    *int32
-		attr int32
-	}{{&dom, attrPCIDomain}, {&bus, attrPCIBus}, {&dev, attrPCIDevice}} {
+	for _, a := range [3]nUMANodeRow{{&dom, attrPCIDomain}, {&bus, attrPCIBus}, {&dev, attrPCIDevice}} {
 		if d.drv.cuDeviceGetAttribute(a.v, a.attr, d.dev) != 0 {
 			return -1
 		}
@@ -281,6 +285,11 @@ func (d *Device) NUMANode() int {
 		return -1
 	}
 	return n
+}
+
+type nUMANodeRow struct {
+	v    *int32
+	attr int32
 }
 
 // MaxGrid is the most blocks one launch may carry along x, as the driver
@@ -299,6 +308,11 @@ func (d *Device) Multiprocessors() int { return d.sms }
 // in bytes (CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_MULTIPROCESSOR), 0 where
 // the driver did not say.
 func (d *Device) SharedPerMultiprocessor() int { return d.sharedSM }
+
+// SharedPerBlock is the most workgroup memory one block may ask for, its
+// dynamic memory opted in (CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_BLOCK_OPTIN),
+// 0 where the driver did not say.
+func (d *Device) SharedPerBlock() int { return d.sharedBlock }
 
 // ThreadRegisters is the 32-bit registers a thread holds when its
 // multiprocessor holds the most threads it can, 0 where the driver would not
@@ -350,6 +364,9 @@ func (d *Device) UUID() ([UUIDSize]byte, bool) { return d.uuid, d.uuidOK }
 // needs cuInit and nothing else.
 func (drv *Driver) DeviceUUID(ord int) ([UUIDSize]byte, bool) {
 	var zero [UUIDSize]byte
+	if ord < 0 || ord > math.MaxInt32 {
+		return zero, false
+	}
 	if err := drv.call(drv.cuInit(0), "cuInit"); err != nil {
 		return zero, false
 	}

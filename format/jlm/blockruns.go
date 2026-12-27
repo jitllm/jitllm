@@ -74,7 +74,10 @@ func (r BlockRun) blocksValid() error {
 		}
 		return nil
 	}
-	if r.Use != UseReads {
+	// A run of no blocks has no block to state: a model whose front carries
+	// a clip or a denoiser and no picture still writes the picture's run,
+	// empty, in its place.
+	if r.Use != UseReads || r.Blocks == 0 {
 		return nil
 	}
 	switch {

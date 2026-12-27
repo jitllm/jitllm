@@ -317,7 +317,10 @@ func (g *devTier) pagedAppend(sid uint64, seqs []seqEnd) error {
 // position) gets a fresh id, a page it reads that was released is refused --
 // its history is gone -- and every page behind the window of
 // se.start-nn.KVWindowSlack is released, so the layer holds the window and
-// not the context. Callers hold g.mu, between submissions.
+// not the context. A call coming back to an earlier row (devSess.returnsTo)
+// releases behind that row's window instead: every held layer is released
+// here, not only the call's, and a block the call has yet to run reads its
+// window there. Callers hold g.mu, between submissions.
 func (g *devTier) windowPages(sid uint64, kp *kvPool, li int, l *kvLayerPool, se seqEnd) error {
 	s, P := se.s, kp.p
 	need := (se.end + P - 1) / P
@@ -336,7 +339,11 @@ func (g *devTier) windowPages(sid uint64, kp *kvPool, li int, l *kvLayerPool, se
 				"behind it", li, s, se.start, j)
 		}
 	}
-	first := min(l.keyStart(max(0, se.start-nn.KVWindowSlack))/P, len(l.owned[s]))
+	from := se.start
+	if ds := g.sess[sid]; ds != nil && ds.returning {
+		from = min(from, ds.returnsTo)
+	}
+	first := min(l.keyStart(max(0, from-nn.KVWindowSlack))/P, len(l.owned[s]))
 	if fault {
 		// The violation: the page the window starts in goes too, the one being
 		// written into when the window lies inside it.
@@ -523,7 +530,11 @@ func (g *devTier) pagedRows(sid uint64, dst []pagedRow, R, nrow, pos int, rag *r
 			}
 			rows[r] = pagedRow{s: seqID{s, base}, pos: at}
 		case rag == nil && r < nrow:
-			rows[r] = pagedRow{s: seqID{sid, 0}, pos: pos + r}
+			at := pos + r
+			if r == nrow-1 && r > 0 && g.pagedFaulted("promptpos") {
+				at = pos + r/2
+			}
+			rows[r] = pagedRow{s: seqID{sid, 0}, pos: at}
 		default:
 			rows[r] = pagedRow{pad: true}
 		}

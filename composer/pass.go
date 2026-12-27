@@ -5,11 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"runtime"
+	"reflect"
 	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unsafe"
 
 	"github.com/jitllm/jitllm/composer/x86"
 )
@@ -145,7 +146,7 @@ func (p Profile) counted(ks []*Kernel, d Device, c *formCache) ([]*Kernel, error
 			continue
 		}
 		for _, k := range ks {
-			k.serial, k.fanned = p.Serial, c.fannedCount()
+			k.serial, k.fanned, k.fan = p.Serial, c.fannedCount(), c.fanOf()
 		}
 		if _, ok := ps.(KernelPass); ok {
 			var run []KernelPass
@@ -210,6 +211,8 @@ type walked struct {
 	at   int
 	errs []error
 	took []time.Duration
+	// settled is the Simplify passes the walk left out (walkKernel).
+	settled int
 }
 
 // walkKernelRun is run over ks: each kernel walked through every pass of the
@@ -225,26 +228,69 @@ func walkKernelRun(run []KernelPass, ks []*Kernel, d Device, c *formCache) (out 
 	}
 	rs := make([]walked, len(ks))
 	t0 := time.Now()
-	walk := func(i int) { rs[i] = walkKernel(run, ks[i], d) }
+	var memo *walkMemo
+	var runWords keyWords
+	if c != nil {
+		memo = c.memo.Load()
+	}
+	if memo != nil && (runWords.walk(reflect.ValueOf(&run).Elem()) != nil || runWords.walk(reflect.ValueOf(d)) != nil) {
+		memo = nil
+	}
+	// walk is kernel i's walk, w and b a walker's scratch for its words and
+	// its bytes.
+	walk := func(i int, w []uint64, b []byte) ([]uint64, []byte) {
+		if memo == nil {
+			rs[i] = walkKernel(run, ks[i], d)
+			return w, b
+		}
+		s := memo.standIns(ks[i])
+		w = memo.plan.put(append(w[:0], runWords...), unsafe.Pointer(ks[i]), s)
+		e, mine := memo.claim(w)
+		switch {
+		case mine:
+			k := ks[i]
+			if s != nil {
+				k, b = memo.standIn(ks[i], s, b)
+			}
+			held := len(k.Passes)
+			r := walkKernel(run, k, d)
+			b = memo.keep(e, held, r, s, b)
+			c.walks.Add(1)
+			rs[i] = s.restore(r)
+		default:
+			rs[i] = s.restore(memo.replay(e, ks[i], len(run)))
+			c.replays.Add(1)
+			if !s.same(e.by) {
+				c.stood.Add(1)
+			}
+		}
+		return w, b
+	}
 	if len(ks) < 2 || ks[0].serial {
+		var w []uint64
+		var b []byte
 		for i := range ks {
-			walk(i)
+			w, b = walk(i, w, b)
 		}
 	} else {
 		var next atomic.Int64
 		var wg sync.WaitGroup
-		for range min(runtime.GOMAXPROCS(0), len(ks)) {
+		n, done := ks[0].fan.Of(len(ks))
+		for range n {
 			wg.Go(func() {
+				var w []uint64
+				var b []byte
 				for {
 					i := int(next.Add(1)) - 1
 					if i >= len(ks) {
 						return
 					}
-					walk(i)
+					w, b = walk(i, w, b)
 				}
 			})
 		}
 		wg.Wait()
+		done()
 		if ks[0].fanned != nil {
 			ks[0].fanned.Add(1)
 		}
@@ -253,12 +299,17 @@ func walkKernelRun(run []KernelPass, ks []*Kernel, d Device, c *formCache) (out 
 	at = len(run)
 	took := make([]time.Duration, len(run))
 	var walking time.Duration
+	settled := 0
 	for _, r := range rs {
 		at = min(at, r.at)
 		for j, t := range r.took {
 			took[j] += t
 			walking += t
 		}
+		settled += r.settled
+	}
+	if c != nil {
+		c.settled.Add(int64(settled))
 	}
 	// The walks run side by side, so their times sum past the run's: each
 	// pass is charged its share of the run's time, as a pass over every
@@ -310,22 +361,44 @@ func walkKernelRun(run []KernelPass, ks []*Kernel, d Device, c *formCache) (out 
 func walkKernel(run []KernelPass, k *Kernel, d Device) walked {
 	w := walked{at: len(run), took: make([]time.Duration, len(run))}
 	cur := []*Kernel{k}
+	// settled[i] is the Simplify cur[i] is as it leaves a kernel, where one
+	// made it or found nothing to change in it and no pass changed it since:
+	// that Simplify again changes nothing, so it is left out.
+	settled := []*Simplify{nil}
 	for j, p := range run {
 		t0 := time.Now()
+		sp, simplify := p.(Simplify)
 		next := make([]*Kernel, 0, len(cur))
-		for _, x := range cur {
+		nextSettled := make([]*Simplify, 0, len(cur))
+		for i, x := range cur {
+			if simplify && settled[i] != nil && *settled[i] == sp {
+				w.settled++
+				next, nextSettled = append(next, x), append(nextSettled, settled[i])
+				continue
+			}
 			ns, changed, err := p.Kernel(x, d)
 			if err != nil {
 				w.errs = append(w.errs, err)
 				continue
 			}
+			by := settled[i]
+			if simplify {
+				by = &sp
+			}
 			if !changed {
-				next = append(next, x)
+				next, nextSettled = append(next, x), append(nextSettled, by)
 				continue
 			}
+			if !simplify {
+				by = nil
+			}
 			for _, n := range ns {
-				n.Passes = append(append([]string(nil), x.Passes...), p.Name())
+				// n may be x itself.
+				ps := make([]string, len(x.Passes)+1)
+				ps[copy(ps, x.Passes)] = p.Name()
+				n.Passes = ps
 				n.compact()
+				nextSettled = append(nextSettled, by)
 			}
 			next = append(next, ns...)
 		}
@@ -334,7 +407,7 @@ func walkKernel(run []KernelPass, k *Kernel, d Device) walked {
 			w.at = j
 			return w
 		}
-		cur = next
+		cur, settled = next, nextSettled
 	}
 	w.out = cur
 	return w
@@ -357,7 +430,8 @@ func eachKernelPar(name string, ks []*Kernel, f func(k *Kernel) ([]*Kernel, bool
 	rs := make([]result, len(ks))
 	var next atomic.Int64
 	var wg sync.WaitGroup
-	for range min(runtime.GOMAXPROCS(0), len(ks)) {
+	n, done := ks[0].fan.Of(len(ks))
+	for range n {
 		wg.Go(func() {
 			for {
 				i := int(next.Add(1)) - 1
@@ -369,6 +443,7 @@ func eachKernelPar(name string, ks []*Kernel, f func(k *Kernel) ([]*Kernel, bool
 		})
 	}
 	wg.Wait()
+	done()
 	if ks[0].fanned != nil {
 		ks[0].fanned.Add(1)
 	}

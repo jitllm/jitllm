@@ -8,7 +8,6 @@ package composer
 import (
 	"errors"
 	"fmt"
-	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -252,6 +251,10 @@ func (r *Registry) Kernels(f Model, run []PartPlan, first int, s Step) ([]*Kerne
 		return nil, fmt.Errorf("jit: no profile for %s", run[0].Device.Kind)
 	}
 	prof = prof.on(run[0].Device)
+	if r.cache != nil {
+		r.cache.enter()
+		defer r.cache.leave()
+	}
 	sp := newExprSplit()
 	for {
 		ks, errs, err := r.generated(f, run, first, s, sp)
@@ -357,7 +360,7 @@ type PartCode struct {
 // lowerAll is each kernel lowered by low, side by side where low lowers each
 // kernel from the kernel alone (concurrentLowering) and the kernels are not
 // Serial: the same lowerings in the kernels' order either way.
-func lowerAll(low Lowering, ks []*Kernel, d Device) ([]Lowered, []error) {
+func lowerAll(low Lowering, ks []*Kernel, d Device, fan Fan) ([]Lowered, []error) {
 	out, errs := make([]Lowered, len(ks)), make([]error, len(ks))
 	if _, ok := low.(concurrentLowering); !ok || len(ks) < 2 || ks[0].serial {
 		for i, k := range ks {
@@ -367,7 +370,8 @@ func lowerAll(low Lowering, ks []*Kernel, d Device) ([]Lowered, []error) {
 	}
 	var next atomic.Int64
 	var wg sync.WaitGroup
-	for range min(runtime.GOMAXPROCS(0), len(ks)) {
+	n, done := fan.Of(len(ks))
+	for range n {
 		wg.Go(func() {
 			for {
 				i := int(next.Add(1)) - 1
@@ -379,6 +383,7 @@ func lowerAll(low Lowering, ks []*Kernel, d Device) ([]Lowered, []error) {
 		})
 	}
 	wg.Wait()
+	done()
 	if ks[0].fanned != nil {
 		ks[0].fanned.Add(1)
 	}
@@ -397,7 +402,7 @@ func (r *Registry) Lower(ks []*Kernel, d Device) ([]PartCode, error) {
 	}
 	var codes []PartCode
 	var errs []error
-	lowered, lerrs := lowerAll(low, ks, d)
+	lowered, lerrs := lowerAll(low, ks, d, r.cache.fanOf())
 	for i, k := range ks {
 		l, err := lowered[i], lerrs[i]
 		if err != nil {
