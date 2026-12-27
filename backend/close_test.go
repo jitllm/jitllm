@@ -18,7 +18,7 @@ import (
 func TestCloseThenSpawnThreads(t *testing.T) {
 	devs := OpenForTest()
 	if len(devs) == 0 {
-		t.Skip("no GPU on this host")
+		testdevices.NoCard(t, "no GPU on this host")
 	}
 	for _, d := range devs[1:] {
 		d.Close()

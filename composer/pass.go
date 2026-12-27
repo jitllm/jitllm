@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
-	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -147,7 +146,7 @@ func (p Profile) counted(ks []*Kernel, d Device, c *formCache) ([]*Kernel, error
 			continue
 		}
 		for _, k := range ks {
-			k.serial, k.fanned = p.Serial, c.fannedCount()
+			k.serial, k.fanned, k.fan = p.Serial, c.fannedCount(), c.fanOf()
 		}
 		if _, ok := ps.(KernelPass); ok {
 			var run []KernelPass
@@ -276,7 +275,8 @@ func walkKernelRun(run []KernelPass, ks []*Kernel, d Device, c *formCache) (out 
 	} else {
 		var next atomic.Int64
 		var wg sync.WaitGroup
-		for range min(runtime.GOMAXPROCS(0), len(ks)) {
+		n, done := ks[0].fan.Of(len(ks))
+		for range n {
 			wg.Go(func() {
 				var w []uint64
 				var b []byte
@@ -290,6 +290,7 @@ func walkKernelRun(run []KernelPass, ks []*Kernel, d Device, c *formCache) (out 
 			})
 		}
 		wg.Wait()
+		done()
 		if ks[0].fanned != nil {
 			ks[0].fanned.Add(1)
 		}
@@ -392,7 +393,10 @@ func walkKernel(run []KernelPass, k *Kernel, d Device) walked {
 				by = nil
 			}
 			for _, n := range ns {
-				n.Passes = append(append([]string(nil), x.Passes...), p.Name())
+				// n may be x itself.
+				ps := make([]string, len(x.Passes)+1)
+				ps[copy(ps, x.Passes)] = p.Name()
+				n.Passes = ps
 				n.compact()
 				nextSettled = append(nextSettled, by)
 			}
@@ -426,7 +430,8 @@ func eachKernelPar(name string, ks []*Kernel, f func(k *Kernel) ([]*Kernel, bool
 	rs := make([]result, len(ks))
 	var next atomic.Int64
 	var wg sync.WaitGroup
-	for range min(runtime.GOMAXPROCS(0), len(ks)) {
+	n, done := ks[0].fan.Of(len(ks))
+	for range n {
 		wg.Go(func() {
 			for {
 				i := int(next.Add(1)) - 1
@@ -438,6 +443,7 @@ func eachKernelPar(name string, ks []*Kernel, f func(k *Kernel) ([]*Kernel, bool
 		})
 	}
 	wg.Wait()
+	done()
 	if ks[0].fanned != nil {
 		ks[0].fanned.Add(1)
 	}

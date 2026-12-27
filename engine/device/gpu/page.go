@@ -651,6 +651,14 @@ func (g *devTier) fromPeers(n uint64, pool, paging bool) bool {
 	return g.fitsFor(n, pool)
 }
 
+// drainBeside drains pd with g.mu let go, and takes g.mu back however the
+// drain ends: the caller holds g.mu.
+func (g *devTier) drainBeside(pd *devTier) {
+	g.mu.Unlock()
+	defer g.mu.Lock()
+	pd.drain()
+}
+
 // fromPeer is fromPeers' page-outs on one peer p, waited for holding g.mu
 // when after is set; streamed limits its victims to its streamed blocks.
 // Callers hold g.mu.
@@ -680,9 +688,7 @@ func (g *devTier) fromPeer(p *devShared, after bool, n uint64, pool, streamed bo
 			pd.drain()
 		case let:
 			g.PeerLetGo++
-			g.mu.Unlock()
-			pd.drain()
-			g.mu.Lock()
+			g.drainBeside(pd)
 		}
 	}
 	if len(pd.tickets) != 0 || pd.inSub || pd.prologueHeld {
@@ -850,8 +856,8 @@ func (g *devTier) pageIn(li, lo, hi int) bool {
 		return false
 	}
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	g.dropPages(li, li+1)
-	g.mu.Unlock()
 	return true
 }
 
@@ -993,6 +999,38 @@ func (g *devTier) pageInHold(li, lo, hi int) bool {
 	return g.holdPages(li, li+1)
 }
 
+// keepMarks is keepMarkHalves for a caller not holding g.mu.
+func (g *devTier) keepMarks(sid uint64, lo, hi int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.keepMarkHalves(sid, lo, hi)
+}
+
+// spanEnd is where a submission from block li stops, at most hi, for rows
+// rows: the blocks it takes on past li are held (holdPages).
+func (g *devTier) spanEnd(li, hi, rows int) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.lockFault("submit")
+	end := li + 1
+	most := g.submitSpan(rows)
+	for end < hi && end-li < most && !g.cutsRuns(li, end) && g.holdPages(end, end+1) {
+		end++
+	}
+	return end
+}
+
+// submitted lets blocks [li, end) go once their submission of rows rows,
+// begun at t0, ran, and counts it when it did (ok).
+func (g *devTier) submitted(li, end, rows int, ok bool, t0 time.Time) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.dropPages(li, end)
+	if ok {
+		g.noteSubmit(rows, end-li, time.Since(t0))
+	}
+}
+
 // submit runs [lo, hi) as the fewest submissions the resident set allows,
 // paging blocks in as it goes. It is the only way into layersOnce.
 //
@@ -1022,9 +1060,7 @@ func (g *devTier) submit(sid uint64, bs *blockScratch, lo, hi, pos int, x []floa
 		rows = len(x) / w
 	}
 	// A marked block's second step writes its marked half: copied first.
-	g.mu.Lock()
-	g.keepMarkHalves(sid, lo, hi)
-	g.mu.Unlock()
+	g.keepMarks(sid, lo, hi)
 	for li := lo; li < hi; {
 		if !g.pageInHold(li, lo, hi) {
 			return false
@@ -1038,12 +1074,7 @@ func (g *devTier) submit(sid uint64, bs *blockScratch, lo, hi, pos int, x []floa
 		// blocks the range takes on are held as they are taken, so no other
 		// session's page-in sends one away before the submission reads it.
 		if !g.PerLayerSubmit {
-			g.mu.Lock()
-			most := g.submitSpan(rows)
-			for end < hi && end-li < most && !g.cutsRuns(li, end) && g.holdPages(end, end+1) {
-				end++
-			}
-			g.mu.Unlock()
+			end = g.spanEnd(li, hi, rows)
 		}
 		h := (*nn.Head)(nil)
 		if end >= hi {
@@ -1060,12 +1091,7 @@ func (g *devTier) submit(sid uint64, bs *blockScratch, lo, hi, pos int, x []floa
 		if h != nil {
 			g.headLetGo()
 		}
-		g.mu.Lock()
-		g.dropPages(li, end)
-		if ok {
-			g.noteSubmit(rows, end-li, time.Since(t0))
-		}
-		g.mu.Unlock()
+		g.submitted(li, end, rows, ok, t0)
 		if !ok {
 			return false
 		}
@@ -1075,6 +1101,13 @@ func (g *devTier) submit(sid uint64, bs *blockScratch, lo, hi, pos int, x []floa
 		return g.submit(sid, bs, hi, hi, pos, x, cs, head)
 	}
 	return true
+}
+
+// pinnedBytes is pinBytes for a caller not holding g.mu.
+func (g *devTier) pinnedBytes() uint64 {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.pinBytes()
 }
 
 // pinBytes is what this device's pinned blocks charge. Callers hold g.mu.

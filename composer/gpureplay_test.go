@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/binary"
 	"fmt"
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"math"
 	"os"
 	"path/filepath"
@@ -267,7 +268,7 @@ func TestComposedGPUFormsHoldRealRows(t *testing.T) {
 	testlock.GPU(t)
 	devs := openDevices()
 	if len(devs) == 0 {
-		testmodels.Missing(t, "no GPU backend on this host: the gate runs on one")
+		testdevices.NoCard(t, "no GPU backend on this host: the gate runs on one")
 	}
 	name := cmp.Or(os.Getenv("JITLLM_REPLAY_MODEL"), "Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf")
 	path := name

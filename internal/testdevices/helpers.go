@@ -1,6 +1,7 @@
 package testdevices
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -92,4 +93,17 @@ func Within(candidates []string) []string {
 		}
 	}
 	return out
+}
+
+// NoCard reports that a gate found no card to run on. With a selection set
+// (Var) the named devices were asked for and did not open, which is a
+// failure: a lost driver must not read as a host without a card. Without one
+// the host simply has none, and the gate skips loudly.
+func NoCard(t testing.TB, format string, args ...any) {
+	t.Helper()
+	msg := fmt.Sprintf(format, args...)
+	if isSelected() {
+		t.Fatalf("%s selects %s and none of it opened: %s", Var, strings.Join(Selection(), ","), msg)
+	}
+	t.Skipf("LOUD SKIP -- NOT A PASS: %s", msg)
 }

@@ -70,9 +70,7 @@ func (g *GPU) RunRows(p *nn.RowsPart, live int, req, pos, toks []uint32, out []f
 
 // runRows is RunRows in session sid's view of the card.
 func (g *GPU) runRows(sid uint64, p *nn.RowsPart, live int, req, pos, toks []uint32, out []float32, in ...[]float32) bool {
-	g.mu.Lock()
-	d := g.rowsTier()
-	g.mu.Unlock()
+	d := g.rowsDevice()
 	if d == nil {
 		return false
 	}
@@ -98,9 +96,7 @@ func (g *GPU) PrepRows(p *nn.RowsPart) bool {
 
 // prepRows is PrepRows in session sid's view of the card.
 func (g *GPU) prepRows(sid uint64, p *nn.RowsPart) bool {
-	g.mu.Lock()
-	d := g.rowsTier()
-	g.mu.Unlock()
+	d := g.rowsDevice()
 	if d == nil {
 		return false
 	}
@@ -398,11 +394,7 @@ func (g *devTier) moreBufs(p *nn.RowsPart, in [][]float32) error {
 // it is short.
 func (g *devTier) rowsBufs(in, out, req, pos, tok int) error {
 	rs := &g.rows
-	for _, b := range [...]struct {
-		buf  *backend.Buf
-		n    *int
-		want int
-	}{{&rs.in, &rs.inN, in}, {&rs.out, &rs.outN, out}, {&rs.req, &rs.reqN, req}, {&rs.pos, &rs.posN, pos}, {&rs.tok, &rs.tokN, max(tok, 4)},
+	for _, b := range [...]rowsBufsRow{{&rs.in, &rs.inN, in}, {&rs.out, &rs.outN, out}, {&rs.req, &rs.reqN, req}, {&rs.pos, &rs.posN, pos}, {&rs.tok, &rs.tokN, max(tok, 4)},
 		{&rs.call, &rs.callN, 4}} {
 		if *b.buf != nil && *b.n >= b.want {
 			continue
@@ -418,6 +410,12 @@ func (g *devTier) rowsBufs(in, out, req, pos, tok int) error {
 		*b.buf, *b.n = nb, b.want
 	}
 	return nil
+}
+
+type rowsBufsRow struct {
+	buf  *backend.Buf
+	n    *int
+	want int
 }
 
 // bindTables points sv's tables at the call's buffers, which a buffer
@@ -616,6 +614,13 @@ func (g *devTier) closeRows() {
 	clear(rs.w)
 	clear(rs.users)
 	clear(rs.held)
+}
+
+// rowsDevice is rowsTier for a caller not holding g.mu.
+func (g *GPU) rowsDevice() *devTier {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.rowsTier()
 }
 
 // rowsTier is the card a rows part runs on: the one holding the highest

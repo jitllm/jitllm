@@ -435,7 +435,7 @@ func denseBlockGraph(p *nn.LayerPlan) *graph.Graph {
 // covers the router.
 func fakeTier(t *testing.T) (*devTier, *fakeDev, *nn.LayerPlan) {
 	t.Helper()
-	// No split tuning: timing a fake device would pick widths from noise.
+	// No probe: timing a fake device would order it by noise.
 	d := &fakeDev{}
 	g, err := New([]Slot{{Dev: d, Bytes: 1 << 40}}, WithDeviceTune(TuneOff))
 	if err != nil {

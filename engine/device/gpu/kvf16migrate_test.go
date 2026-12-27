@@ -2,6 +2,7 @@ package gpu
 
 import (
 	"fmt"
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"math"
 	"testing"
 
@@ -31,7 +32,7 @@ func TestTypedHistoryTravelsRounded(t *testing.T) {
 		}
 	}
 	if ran == 0 {
-		t.Skip("no GPU backend on this host -- this gate proved nothing")
+		testdevices.NoCard(t, "no GPU backend on this host -- this gate proved nothing")
 	}
 }
 

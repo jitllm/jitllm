@@ -25,10 +25,12 @@ import (
 
 // repoInfo is what the Hub's API says about one revision of a repository.
 type repoInfo struct {
-	SHA      string `json:"sha"`
-	Siblings []struct {
-		Name string `json:"rfilename"`
-	} `json:"siblings"`
+	SHA      string             `json:"sha"`
+	Siblings []repoInfoSiblings `json:"siblings"`
+}
+
+type repoInfoSiblings struct {
+	Name string `json:"rfilename"`
 }
 
 func (c *Client) info(r Ref) (repoInfo, error) {
