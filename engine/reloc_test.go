@@ -19,7 +19,7 @@ import (
 //
 // It compares migrated against static on one tier, not device against host
 // (they legitimately part on knife-edge argmaxes). Both arms share one
-// gpu.GPU so the split tuner's reduction order is the same.
+// gpu.GPU, so they run on the same device.
 func TestSeamMovesWhileServing(t *testing.T) {
 	path := jlmOf(t, testmodels.Path("tinyllama-1.1b-q3_K_M.gguf"))
 
@@ -293,11 +293,7 @@ func TestLayerRelocatesToAnotherDevice(t *testing.T) {
 // model, with the composer serving parts.
 func layerRelocatesToAnotherDevice(t *testing.T, path string, parts nn.Parts, w *fuseWatch) {
 
-	// Both tiers' split tuner off: each tier tunes its own splits, so two
-	// tuned tiers can sum a matvec in different orders, and the two arms then
-	// part at a knife-edge argmax whatever the relocation did (it read token
-	// 7 of tinyllama either way on a V100, on main and on a branch alike).
-	// An equality gate pins every knob its equality depends on (RULE 11c).
+	// Unprobed, so both tiers take the first device listed.
 	a, err := openGPU(t, gpu.WithDeviceTune(gpu.TuneOff))
 	if err != nil || a == nil {
 		noDevice(t, "device", err)
