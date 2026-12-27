@@ -104,6 +104,15 @@ func TestACardReusesAConversationsPrefixBesideOtherModels(t *testing.T) {
 			return a, lm.m.Vocab.Decode(a.ids)
 		}
 		a1, reply := chat(user1)
+		if len(ids) > 1 {
+			lm, err := e.resolveModel("Qwen3-0.6B-Q8_0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if instBlocks(lm) == 0 {
+				t.Fatalf("turn 1 ran with no block of the chat model on the card: the gate has no prefix there")
+			}
+		}
 		if _, err := e.Decide(ctx, DecideOptions{Model: "tinyopenjev-for-testing-Q8_0", State: state, Questions: qs}); err != nil {
 			t.Fatal(err)
 		}
@@ -118,13 +127,14 @@ func TestACardReusesAConversationsPrefixBesideOtherModels(t *testing.T) {
 			}
 			moves := len(e.OrchMoves())
 			// Room for the model itself: every card it holds is excluded as
-			// a destination (demoteDests), so it goes home.
+			// a destination (demoteDests), so it goes home. The orchestrator
+			// may have sent it home already, for another model's history.
 			if s, err := e.Session(sid); held && err == nil {
 				e.demote(s, lm, "test")
 			} else {
 				e.demoteIdle(lm, lm, "test")
 			}
-			if len(e.OrchMoves()) == moves {
+			if len(e.OrchMoves()) == moves && instBlocks(lm) > 0 {
 				t.Fatalf("the chat model's demotion moved nothing")
 			}
 		}
@@ -192,7 +202,7 @@ func unloadDemoted(t *testing.T, e *Engine, sid string, moved bool) {
 			e.demoteIdle(lm, lm, "test")
 		}
 		mv := e.OrchMoves()
-		if len(mv) == moves {
+		if len(mv) == moves && instBlocks(lm) > 0 {
 			t.Fatalf("the chat model's second demotion moved nothing")
 		}
 		if err := mv[len(mv)-1].Err; err != nil {
