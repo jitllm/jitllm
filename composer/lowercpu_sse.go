@@ -697,6 +697,10 @@ func (e *x86Lowerer) arithSSE(i int) {
 		return
 	}
 	if e.words[i] && nd.Op == OpMul {
+		if x, n, ok := k.timesPowerOfTwo(i); ok {
+			a.PSLLD(e.reg(i), e.reg(x), n)
+			return
+		}
 		a.PMULLD(e.reg(i), e.reg(nd.A), e.reg(nd.B))
 		return
 	}

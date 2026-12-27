@@ -808,6 +808,10 @@ func (e *x86Lowerer) node(i int) {
 			return
 		}
 		if e.words[i] && nd.Op == OpMul {
+			if x, n, ok := k.timesPowerOfTwo(i); ok {
+				a.VPSLLD(e.reg(i), e.reg(x), n)
+				return
+			}
 			a.VPMULLD(e.reg(i), e.reg(nd.A), e.reg(nd.B))
 			return
 		}
@@ -1113,6 +1117,23 @@ func (k *Kernel) wordBits(i, depth int) uint32 {
 
 // constWord is node i's word where it is fixed: a constant, or a constant
 // block's word at a constant index.
+// timesPowerOfTwo is vector product i as x shifted left by n: a product of
+// words by a constant power of two, every lane's, which a shift makes in one
+// cycle where a word multiply takes ten.
+func (k *Kernel) timesPowerOfTwo(i int) (x int, n byte, ok bool) {
+	nd := k.Nodes[i]
+	for _, xc := range [2][2]int{{nd.A, nd.B}, {nd.B, nd.A}} {
+		c := k.Nodes[xc[1]]
+		if c.Op == OpLoad && c.Imm != 0 {
+			continue
+		}
+		if v, ok := k.constWord(xc[1]); ok && v != 0 && v&(v-1) == 0 {
+			return xc[0], byte(bits.TrailingZeros32(v)), true
+		}
+	}
+	return 0, 0, false
+}
+
 func (k *Kernel) constWord(i int) (uint32, bool) {
 	nd := k.Nodes[i]
 	switch {
