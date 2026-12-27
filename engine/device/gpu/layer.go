@@ -2700,10 +2700,6 @@ func (g *devTier) pickLanes() int {
 	return g.Lanes
 }
 
-// The softmax is picked by correctness, not speed. A load-time timing probe
-// runs at pos=1, where the choice does not matter; the warp reduction's gain
-// grows with context. `verify -ab softmax` at a long -n is how it is checked.
-
 // sideView is bs's side inputs from element at of the first row to their
 // end: every row's piece past at, at the rows' own stride. Made once an
 // element; a warm step makes nothing.
