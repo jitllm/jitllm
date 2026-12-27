@@ -300,8 +300,9 @@ func (g *devTier) dropAllScratch() {
 }
 
 // dropServing frees what served blocks and a head beside the code a device
-// keeps: the sessions' lanes and the staging. lane0's scratches stay, the
-// code's parts formed on them. Callers hold g.mu and drop the graph.
+// keeps: the sessions' lanes, the staging, and the input rows and split
+// inputs a call binds as it runs. lane0's scratches stay, the code's parts
+// formed on them. Callers hold g.mu and drop the graph.
 func (g *devTier) dropServing() {
 	defer g.scratchWin().close()
 	g.dropLanes()
@@ -318,7 +319,25 @@ func (g *devTier) dropServing() {
 	}
 	for _, bs := range sets {
 		dropHeadInputs(bs)
+		dropShares(bs)
 	}
+}
+
+// dropShares frees bs's split input rows (shareScratch, shareOnScratch),
+// which a block's call binds as it runs: the next block reading one makes
+// them at its placement.
+func dropShares(bs *blockScratch) {
+	if bs == nil {
+		return
+	}
+	for _, b := range []*backend.Buf{&bs.shareOff, &bs.shareOn} {
+		if *b != nil {
+			(*b).Free()
+			*b = nil
+		}
+	}
+	bs.shareBytes, bs.shareOnBytes, bs.shareK, bs.shareW = 0, 0, 0, 0
+	bs.shareIn = bs.shareIn[:0]
 }
 
 // dropHeadInputs frees bs's input rows' buffers, which move with the head
