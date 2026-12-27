@@ -104,7 +104,7 @@ func gpuProfile() Profile {
 		Siblings{},
 		Prologue{Words: 12 << 10, Lead: 8, Trips: 8},
 		CallRows{},
-		Affine{Weights: []PrimKind{PrimMatrix, PrimReduce}},
+		Affine{Weights: []PrimKind{PrimMatrix, PrimReduce}, Offsets: true},
 		Prefetch{Staged: []PrimKind{PrimMatrix}},
 		Running{},
 		HalfPairs{Kinds: []PrimKind{PrimMatrix}},
