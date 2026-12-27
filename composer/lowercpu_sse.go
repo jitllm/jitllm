@@ -228,12 +228,12 @@ func (e *x86Lowerer) nodeSSE(i int) {
 		case init.Op == OpLoad && e.gpr(i) && !k.Bufs[init.Buf].narrow() && (e.home[nd.B] < 0 || !k.within(e.home[nd.B], nd.At)):
 			a.MOVLLoad(e.reg(i), e.at(init))
 		case init.Op == OpLoad && e.home[nd.B] >= 0 && !k.within(e.home[nd.B], nd.At) && !k.Bufs[init.Buf].narrow():
-			if init.Imm > 0 || e.lanes(e.home[nd.B]) > 0 {
+			if k.lanesTable(init) || e.lanes(e.home[nd.B]) > 0 {
 				a.MOVDQULoad(e.reg(i), e.at(init))
 			} else {
 				a.MOVSSLoad(e.reg(i), e.at(init))
 			}
-		case init.Op == OpLoad && e.home[nd.B] < 0 && init.Imm > 0:
+		case init.Op == OpLoad && e.home[nd.B] < 0 && k.lanesTable(init):
 			a.MOVDQULoad(e.reg(i), e.at(init))
 		case init.Op == OpLoad && e.home[nd.B] < 0:
 			e.broadcastSSE(e.reg(i), e.at(init))
@@ -564,6 +564,12 @@ func (e *x86Lowerer) nodeSSE(i int) {
 			return
 		}
 		e.bin(a.PSIGNB, false, e.reg(i), e.reg(nd.A), e.reg(nd.B))
+	case OpAddBytes:
+		if e.gpr(i) {
+			e.fail("node %d: bytes added outside vector lanes", i)
+			return
+		}
+		e.bin(a.PADDB, true, e.reg(i), e.reg(nd.A), e.reg(nd.B))
 	case OpGather:
 		// A lane at a time: its index taken out, its word loaded into its
 		// lane. Each lane's index is read before its word is written, so

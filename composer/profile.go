@@ -182,6 +182,7 @@ func cpuWideProfile() Profile {
 		FMA{},
 		FirstTerm{},
 		Signs{},
+		ByteSums{},
 		HalfWords{},
 		ByteWords{},
 		Affine{},
