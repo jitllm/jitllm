@@ -5,6 +5,7 @@ import (
 	"maps"
 	"runtime"
 	"slices"
+	"sync"
 	"sync/atomic"
 
 	"github.com/jitllm/jitllm/composer/ir"
@@ -648,6 +649,43 @@ func (f Fan) Of(want int) (int, func()) {
 		return max(min(runtime.GOMAXPROCS(0), want), 1), func() {}
 	}
 	return f(min(runtime.GOMAXPROCS(0), want))
+}
+
+// Each runs work on the caller's goroutine and on as many more as f grants,
+// GOMAXPROCS in all at most and no more than there are indices: each work
+// takes indices 0 to n-1 from its take until it is out. The goroutines past
+// the caller's are asked for one at a time as the caller takes each index,
+// and each gives its grant back the moment it finds none left, so a core
+// another walk gives back joins this one while it runs, and a walk started
+// inside a walk holding every grant widens as the outer one finishes. A
+// grant held for a walk's whole length left the cores a walk's tail did
+// not use idle.
+func (f Fan) Each(n int, work func(take func() (int, bool))) {
+	var next atomic.Int64
+	take := func() (int, bool) {
+		i := int(next.Add(1)) - 1
+		return i, i < n
+	}
+	limit := min(runtime.GOMAXPROCS(0), n) - 1
+	helpers := 0
+	var wg sync.WaitGroup
+	grow := func() (int, bool) {
+		for helpers < limit && int(next.Load()) < n-1-helpers {
+			g, done := f.Of(2)
+			if g < 2 {
+				done()
+				break
+			}
+			helpers++
+			wg.Go(func() {
+				defer done()
+				work(take)
+			})
+		}
+		return take()
+	}
+	work(grow)
+	wg.Wait()
 }
 
 // SetFan has every formation r and its copies make walk side by side on what

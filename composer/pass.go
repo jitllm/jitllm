@@ -7,8 +7,6 @@ import (
 	"maps"
 	"reflect"
 	"slices"
-	"sync"
-	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -265,24 +263,13 @@ func walkKernelRun(run []KernelPass, ks []*Kernel, d Device, c *formCache) (out 
 			w, b = walk(i, w, b)
 		}
 	} else {
-		var next atomic.Int64
-		var wg sync.WaitGroup
-		n, done := ks[0].fan.Of(len(ks))
-		for range n {
-			wg.Go(func() {
-				var w []uint64
-				var b []byte
-				for {
-					i := int(next.Add(1)) - 1
-					if i >= len(ks) {
-						return
-					}
-					w, b = walk(i, w, b)
-				}
-			})
-		}
-		wg.Wait()
-		done()
+		ks[0].fan.Each(len(ks), func(take func() (int, bool)) {
+			var w []uint64
+			var b []byte
+			for i, ok := take(); ok; i, ok = take() {
+				w, b = walk(i, w, b)
+			}
+		})
 		if ks[0].fanned != nil {
 			ks[0].fanned.Add(1)
 		}
@@ -393,22 +380,11 @@ func eachKernelPar(name string, ks []*Kernel, f func(k *Kernel) ([]*Kernel, bool
 		err     error
 	}
 	rs := make([]result, len(ks))
-	var next atomic.Int64
-	var wg sync.WaitGroup
-	n, done := ks[0].fan.Of(len(ks))
-	for range n {
-		wg.Go(func() {
-			for {
-				i := int(next.Add(1)) - 1
-				if i >= len(ks) {
-					return
-				}
-				rs[i].ns, rs[i].changed, rs[i].err = f(ks[i])
-			}
-		})
-	}
-	wg.Wait()
-	done()
+	ks[0].fan.Each(len(ks), func(take func() (int, bool)) {
+		for i, ok := take(); ok; i, ok = take() {
+			rs[i].ns, rs[i].changed, rs[i].err = f(ks[i])
+		}
+	})
 	if ks[0].fanned != nil {
 		ks[0].fanned.Add(1)
 	}

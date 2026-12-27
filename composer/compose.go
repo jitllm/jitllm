@@ -9,8 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"sync"
-	"sync/atomic"
 )
 
 // Step is the shape of one step the engine runs: rows a step, the history's
@@ -368,22 +366,11 @@ func lowerAll(low Lowering, ks []*Kernel, d Device, fan Fan) ([]Lowered, []error
 		}
 		return out, errs
 	}
-	var next atomic.Int64
-	var wg sync.WaitGroup
-	n, done := fan.Of(len(ks))
-	for range n {
-		wg.Go(func() {
-			for {
-				i := int(next.Add(1)) - 1
-				if i >= len(ks) {
-					return
-				}
-				out[i], errs[i] = low.Lower(ks[i], d)
-			}
-		})
-	}
-	wg.Wait()
-	done()
+	fan.Each(len(ks), func(take func() (int, bool)) {
+		for i, ok := take(); ok; i, ok = take() {
+			out[i], errs[i] = low.Lower(ks[i], d)
+		}
+	})
 	if ks[0].fanned != nil {
 		ks[0].fanned.Add(1)
 	}
