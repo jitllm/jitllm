@@ -2573,10 +2573,7 @@ func buildMTP(c *jlm.File, m *Model,
 		if cfg.ResidStreams() {
 			hw, hn = cfg.ResidW(), len(w.HeadNorm)
 		}
-		for _, v := range []struct {
-			name    string
-			n, want int
-		}{{"token norm", len(enorm), cfg.NEmbd}, {"hidden norm", len(hnorm), hw},
+		for _, v := range []buildMTPRow{{"token norm", len(enorm), cfg.NEmbd}, {"hidden norm", len(hnorm), hw},
 			{"shared_head_norm", len(w.HeadNorm), hn}} {
 			if v.n != v.want {
 				return fmt.Errorf("model: prediction block %d %s is %d wide, want %d", i, v.name, v.n, v.want)
@@ -2604,6 +2601,11 @@ func buildMTP(c *jlm.File, m *Model,
 		m.Layers[i].Mtp = w
 	}
 	return nil
+}
+
+type buildMTPRow struct {
+	name    string
+	n, want int
 }
 
 // bankExpert validates a 3-D expert bank and returns expert e's view of it.

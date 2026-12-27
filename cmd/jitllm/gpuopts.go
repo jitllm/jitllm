@@ -184,11 +184,7 @@ func gpuOptions() []gpu.Option {
 	}
 	// The A/B arms, which are Config fields. Each already carries the
 	// measurement that set its default; see gpu.WithConfig.
-	flags := []struct {
-		env string
-		on  bool // what the variable's presence means
-		set func(*gpu.Config)
-	}{
+	flags := []gpuOptionsRow{
 		{"JITLLM_GPU_GRAPH", os.Getenv("JITLLM_GPU_GRAPH") == "0", func(c *gpu.Config) { c.NoGraph = true }},
 		{"JITLLM_NO_GPU_BATCH", set("JITLLM_NO_GPU_BATCH"), func(c *gpu.Config) { c.NoBatch = true }},
 		{"JITLLM_GPU_NO_TAIL", set("JITLLM_GPU_NO_TAIL"), func(c *gpu.Config) { c.NoTail = true }},
@@ -212,6 +208,12 @@ func gpuOptions() []gpu.Option {
 		}
 	}
 	return o
+}
+
+type gpuOptionsRow struct {
+	env string
+	on  bool // what the variable's presence means
+	set func(*gpu.Config)
 }
 
 // pagerChunk is JITLLM_CHUNK_KIB, the pager's fill granularity, in bytes; 0

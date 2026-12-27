@@ -164,13 +164,7 @@ func stateTowerGraphs(st *jlm.Statement, lt *mjTower, s *source, src jinja.Value
 	}
 	tower := towerGraphFacts(s, geom, src, st)
 	P := int(st.Shape.Patch)
-	for _, part := range []struct {
-		what  string
-		said  *mjGraph
-		width int
-		want  bool
-		into  string
-	}{
+	for _, part := range []stateTowerGraphsRow{
 		{"entry", lt.EntryGraph, 3 * P * P, true, "entry"},
 		{"head", lt.HeadGraph, embd, true, "head"},
 		{"video's entry", videoGraph(lt), 3 * P * P, wantsVideoEntry(lt, st), "video"},
@@ -207,6 +201,14 @@ func stateTowerGraphs(st *jlm.Statement, lt *mjTower, s *source, src jinja.Value
 		}
 	}
 	return nil
+}
+
+type stateTowerGraphsRow struct {
+	what  string
+	said  *mjGraph
+	width int
+	want  bool
+	into  string
 }
 
 // runTable is the one table of graphs the picture run carries, made on
@@ -357,11 +359,7 @@ func chainTowerGraphs(s *source, lt *mjTower, out *jlm.Statement, gs *jlm.BlockG
 			probe = [2]int{side, side}
 		}
 	}
-	for _, part := range []struct {
-		what string
-		said *mjGraph
-		into string
-	}{
+	for _, part := range []chainTowerGraphsRow{
 		{"entry", lt.EntryGraph, "entry"},
 		{"head", lt.HeadGraph, "head"},
 	} {
@@ -386,6 +384,12 @@ func chainTowerGraphs(s *source, lt *mjTower, out *jlm.Statement, gs *jlm.BlockG
 		gs.Set(part.into, string(raw))
 	}
 	return nil
+}
+
+type chainTowerGraphsRow struct {
+	what string
+	said *mjGraph
+	into string
 }
 
 // towerTapFacts is what a tower's tap at index binds: the tensors stored
