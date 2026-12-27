@@ -5,7 +5,7 @@ import (
 )
 
 // FramesOn is the frames device dev reads this instance's blocks into: the
-// CPU device's for nn.CPU, a card's own for its name, nil
+// CPU device's for device.CPU, a card's own for its name, nil
 // for a device that holds none of the model.
 func (s *Instance) FramesOn(dev string) *jlm.Frames {
 	if onCPU(dev) {

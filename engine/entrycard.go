@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // A prediction block's entry -- its tokens' rows and the trunk's hidden
@@ -55,15 +55,15 @@ func (s *Instance) entryOnDevice(li int) bool {
 // table where the block carries none), which the device reads into frames
 // of its own, and copies of its vectors, so the part outlives the block's
 // host page. nil where the model states no entry for li.
-func (s *Instance) entryPart(li int) *nn.RowsPart {
+func (s *Instance) entryPart(li int) *device.RowsPart {
 	fg := s.m.FrontGraphs()
 	i := li - s.c.NLayer
 	if i < 0 || i >= len(fg.MtpEntry) || fg.MtpEntry[i] == nil {
 		return nil
 	}
 	g, l := fg.MtpEntry[i], s.layer(li)
-	p := &nn.RowsPart{Graph: g, Rows: cpuRowsCap, Weights: map[jlm.Role]nn.Weight{}, Vectors: map[jlm.Role][]float32{},
-		File: s.m.Container, Part: nn.PartMTP}
+	p := &device.RowsPart{Graph: g, Rows: cpuRowsCap, Weights: map[jlm.Role]jlm.Weight{}, Vectors: map[jlm.Role][]float32{},
+		File: s.m.Container, Part: device.PartMTP}
 	for _, o := range g.Ops {
 		for _, b := range o.Weight {
 			if v := l.Vector(b.Role); len(v) > 0 {

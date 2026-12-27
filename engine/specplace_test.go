@@ -5,9 +5,9 @@ package engine
 import (
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestThePredictionBlockGoesWithTheTrunk is where a prediction block is
@@ -34,7 +34,7 @@ func TestThePredictionBlockGoesWithTheTrunk(t *testing.T) {
 				}
 				defer g.Close()
 				ran++
-				card := nn.DeviceName(spec)
+				card := device.Name(spec)
 				prompt := m.Vocab.Encode(specPrompts()[2], true)
 				n := 24
 
@@ -155,10 +155,10 @@ func TestThePredictionBlockGoesWithTheTrunk(t *testing.T) {
 						st.Reset()
 						return sp.Draft()
 					}
-					if _, err := st.MoveBlocks(st.hi-1, st.hi, nn.CPU); err != nil {
+					if _, err := st.MoveBlocks(st.hi-1, st.hi, device.CPU); err != nil {
 						t.Fatal(err)
 					}
-					if d := speculate(); d.WhereIs(d.lo) != nn.CPU {
+					if d := speculate(); d.WhereIs(d.lo) != device.CPU {
 						t.Fatalf("the trunk's last block moved to the CPU and prediction block %d stayed on %q", d.lo, d.WhereIs(d.lo))
 					}
 					if _, err := st.MoveBlocks(st.hi-1, st.hi, on); err != nil {

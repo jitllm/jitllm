@@ -2,24 +2,22 @@ package engine
 
 import (
 	"time"
-
-	"github.com/jitllm/jitllm/engine/device/cpudev"
 )
 
 // prepErr is the first error the CPU device met preparing what it was
 // offered, nil for none.
-func (s *Instance) prepErr() error { return s.cpu.PrepErr() }
+func (s *Instance) prepErr() error { return s.exec.PrepErr() }
 
 // notePrep tells the device whose memory holds the history that preparing it
 // failed: the history's arenas are the device's that runs the lanes.
-func (s *Instance) notePrep(err error) { s.cpu.NotePrep(err) }
+func (s *Instance) notePrep(err error) { s.exec.NotePrep(err) }
 
 // storage is the history storage of the device whose memory holds the
 // sessions' history: the lanes' device's.
-func (s *Instance) storage() *cpudev.Exec { return s.cpu }
+func (s *Instance) storage() execution { return s.exec }
 
 // setSpinning tells the CPU device whether the step read from storage.
-func (s *Instance) setSpinning(on bool) { s.cpu.SetSpinning(on) }
+func (s *Instance) setSpinning(on bool) { s.exec.SetSpinning(on) }
 
 // crossCall is a call a card makes to the CPU device inside a step starting:
 // the time since the last one returned (crossReturned) is the card's, and the
@@ -40,7 +38,7 @@ func (s *Instance) crossReturned() { s.crossEnd = time.Now() }
 // the pool's own budget.
 func (s *Instance) spinAcross() {
 	if d := s.spinWait(); d > 0 {
-		s.cpu.SpinFor(d)
+		s.exec.SpinFor(d)
 	}
 }
 

@@ -6,10 +6,10 @@ import (
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/sched"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestSeamMovesWhileServing moves blocks between host and device mid-sequence
@@ -291,7 +291,7 @@ func TestLayerRelocatesToAnotherDevice(t *testing.T) {
 
 // layerRelocatesToAnotherDevice is TestLayerRelocatesToAnotherDevice on one
 // model, with the composer serving parts.
-func layerRelocatesToAnotherDevice(t *testing.T, path string, parts nn.Parts, w *fuseWatch) {
+func layerRelocatesToAnotherDevice(t *testing.T, path string, parts device.Parts, w *fuseWatch) {
 
 	// Both tiers' split tuner off: each tier tunes its own splits, so two
 	// tuned tiers can sum a matvec in different orders, and the two arms then

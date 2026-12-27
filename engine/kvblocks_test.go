@@ -13,12 +13,11 @@ import (
 	"github.com/jitllm/jitllm/internal/oracle"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // blockKVTypes is every KV type held in GGUF quant blocks, and bfloat16.
-func blockKVTypes() []model.KVType {
-	return []model.KVType{model.KVQ4_0, model.KVQ4_1, model.KVQ5_0, model.KVQ5_1, model.KVIQ4_NL, model.KVBF16}
+func blockKVTypes() []graph.KVType {
+	return []graph.KVType{graph.KVQ4_0, graph.KVQ4_1, graph.KVQ5_0, graph.KVQ5_1, graph.KVIQ4_NL, graph.KVBF16}
 }
 
 // TestCPUAttendsABlockHistory is TestCPUAttendsAQ8History for each block
@@ -57,7 +56,7 @@ func TestCPUAttendsABlockHistory(t *testing.T) {
 						k, v   []float32
 						hd     int
 					}
-					do := func(kv model.KVType) run {
+					do := func(kv graph.KVType) run {
 						s := testInstance(t, m, len(ids)+1, WithKVType(kv))
 						defer s.Close()
 						if s.KVType() != kv {
@@ -86,7 +85,7 @@ func TestCPUAttendsABlockHistory(t *testing.T) {
 						}
 						l := hs.kvlAt(li)
 						_, _, r.k, r.v = kvMigBufs(l, h)
-						if l.fmt == nn.KVF32 {
+						if l.fmt == graph.KVF32 {
 							r.k, r.v = make([]float32, h*l.kvDim()), make([]float32, h*l.kvDim())
 						}
 						if !hs.kv.MigrateKV(li, r.k, r.v, h, false, hs.kvConv) {
@@ -95,14 +94,14 @@ func TestCPUAttendsABlockHistory(t *testing.T) {
 						r.hd = l.headDim
 						return r
 					}
-					f, q := do(model.KVF32), do(kt)
-					bf := kvFmtOf(kt).Block()
+					f, q := do(graph.KVF32), do(kt)
+					bf := kt.Block()
 					nb := (f.hd + 31) / 32
 					pad, deq, b := make([]float32, nb*32), make([]float32, nb*32), make([]byte, nb*bf.Bytes())
 					for _, x := range [][2][]float32{{f.k, q.k}, {f.v, q.v}} {
 						for r := 0; r < len(x[0])/f.hd; r++ {
 							clear(pad[copy(pad, x[0][r*f.hd:(r+1)*f.hd]):])
-							if kt == model.KVBF16 {
+							if kt == graph.KVBF16 {
 								for i, v := range pad {
 									deq[i] = math.Float32frombits(uint32(oracle.BF16(v)) << 16)
 								}
@@ -229,7 +228,7 @@ func TestBlockHistoryFollowsItsReference(t *testing.T) {
 	toks, lcBase := lcppLogProbs(t, dir, gguf, doc, nctx, 0, "-ctk", "f32", "-ctv", "f32", "-fa", "on")
 	// open is the model, as kt's reference where ref says, its first token
 	// the model's own beginning, and the tokens.
-	open := func(t *testing.T, kt model.KVType, ref bool) (*model.Model, []int32) {
+	open := func(t *testing.T, kt graph.KVType, ref bool) (*model.Model, []int32) {
 		m, err := model.Open(jlmOf(t, gguf))
 		if err != nil {
 			t.Fatal(err)
@@ -243,7 +242,7 @@ func TestBlockHistoryFollowsItsReference(t *testing.T) {
 		}
 		return m, tk
 	}
-	instance := func(t *testing.T, m *model.Model, kt model.KVType, opts ...Option) *Instance {
+	instance := func(t *testing.T, m *model.Model, kt graph.KVType, opts ...Option) *Instance {
 		s := testInstance(t, m, nctx, append([]Option{WithKVType(kt)}, opts...)...)
 		if s.KVType() != kt {
 			t.Fatalf("a %v cache was asked for and %v selected", kt, s.KVType())
@@ -254,11 +253,11 @@ func TestBlockHistoryFollowsItsReference(t *testing.T) {
 	// reference's where ref says, on the CPU device or with every block on
 	// card dev, its first blocks where blocks says; on the CPU, every
 	// attending block's history at its end too.
-	decode := func(t *testing.T, kt model.KVType, ref bool, dev string, blocks ...int) ([][]float32, [][]float32, int) {
+	decode := func(t *testing.T, kt graph.KVType, ref bool, dev string, blocks ...int) ([][]float32, [][]float32, int) {
 		m, tk := open(t, kt, ref)
 		defer m.Close()
 		if ref {
-			kt = model.KVF32
+			kt = graph.KVF32
 		}
 		var g *gpu.GPU
 		var err error
@@ -308,7 +307,7 @@ func TestBlockHistoryFollowsItsReference(t *testing.T) {
 	// and brings the blocks home; beside it the reference, given the typed
 	// history before the move, does the same. It returns both scored halves
 	// and both histories once home.
-	moved := func(t *testing.T, kt model.KVType, dev string) (rows, home [2][][]float32) {
+	moved := func(t *testing.T, kt graph.KVType, dev string) (rows, home [2][][]float32) {
 		mt, tk := open(t, kt, false)
 		defer mt.Close()
 		mr, _ := open(t, kt, true)
@@ -318,7 +317,7 @@ func TestBlockHistoryFollowsItsReference(t *testing.T) {
 			noDevice(t, dev, err)
 		}
 		defer g.Close()
-		ss := [2]*Instance{instance(t, mt, kt), instance(t, mr, model.KVF32)}
+		ss := [2]*Instance{instance(t, mt, kt), instance(t, mr, graph.KVF32)}
 		for _, s := range ss {
 			defer s.Close()
 			if _, err := s.Prefill(tk[:nctx/2]); err != nil {
@@ -361,15 +360,15 @@ func TestBlockHistoryFollowsItsReference(t *testing.T) {
 	// history that attends its newest row unquantized (late, the plain
 	// graph), and the reference reading it through scales a fifth too large
 	// (bent).
-	lockstep := func(t *testing.T, kt model.KVType) stepped {
+	lockstep := func(t *testing.T, kt graph.KVType) stepped {
 		mt, tk := open(t, kt, false)
 		defer mt.Close()
 		mr, _ := open(t, kt, true)
 		defer mr.Close()
 		typed := instance(t, mt, kt, withCPUFloat())
 		defer typed.Close()
-		ref, up, down, bent := instance(t, mr, model.KVF32, withCPUFloat()), instance(t, mr, model.KVF32, withCPUFloat()), instance(t, mr, model.KVF32, withCPUFloat()), instance(t, mr, model.KVF32, withCPUFloat())
-		late := instance(t, mt, model.KVF32, withCPUFloat())
+		ref, up, down, bent := instance(t, mr, graph.KVF32, withCPUFloat()), instance(t, mr, graph.KVF32, withCPUFloat()), instance(t, mr, graph.KVF32, withCPUFloat()), instance(t, mr, graph.KVF32, withCPUFloat())
+		late := instance(t, mt, graph.KVF32, withCPUFloat())
 		f32s := []*Instance{ref, up, down, late, bent}
 		for _, s := range f32s {
 			defer s.Close()
@@ -466,8 +465,8 @@ func TestBlockHistoryFollowsItsReference(t *testing.T) {
 		}
 		return n
 	}
-	base, baseHist, _ := decode(t, model.KVF32, false, "")
-	again, _, _ := decode(t, model.KVF32, false, "")
+	base, baseHist, _ := decode(t, graph.KVF32, false, "")
+	again, _, _ := decode(t, graph.KVF32, false, "")
 	if e := gap(again, base); e != 0 {
 		t.Fatalf("two f32 arms of one process are %.3g apart: the engine is not deterministic here, and no bound below is", e)
 	}
@@ -475,7 +474,7 @@ func TestBlockHistoryFollowsItsReference(t *testing.T) {
 	t.Logf("f32: jitllm against the GGUF oracle %.4f, %d of %d greedy picks differ; a second f32 arm against the first 0", gap(base, lcBase), baseFlips, len(base))
 	cardBase, seamBase := map[string][][]float32{}, map[string][][]float32{}
 	layers := func() int {
-		m, _ := open(t, model.KVF32, false)
+		m, _ := open(t, graph.KVF32, false)
 		defer m.Close()
 		return m.Cfg.NLayer
 	}()
@@ -484,12 +483,12 @@ func TestBlockHistoryFollowsItsReference(t *testing.T) {
 	// instance and the GGUF oracle disagree on.
 	const spread = 0.15
 	for _, c := range []struct {
-		kt         model.KVType
+		kt         graph.KVType
 		ratio, own float64
 		picks      int
 	}{
-		{model.KVQ8_0, 1.073, 1.067, 6}, {model.KVQ4_0, 1.455, 1.351, 27}, {model.KVQ4_1, 1.491, 1.508, 34}, {model.KVQ5_0, 1.301, 1.283, 17},
-		{model.KVQ5_1, 1.320, 1.166, 18}, {model.KVIQ4_NL, 1.220, 1.341, 28}, {model.KVBF16, 0.968, 0.973, 5},
+		{graph.KVQ8_0, 1.073, 1.067, 6}, {graph.KVQ4_0, 1.455, 1.351, 27}, {graph.KVQ4_1, 1.491, 1.508, 34}, {graph.KVQ5_0, 1.301, 1.283, 17},
+		{graph.KVQ5_1, 1.320, 1.166, 18}, {graph.KVIQ4_NL, 1.220, 1.341, 28}, {graph.KVBF16, 0.968, 0.973, 5},
 	} {
 		t.Run(c.kt.String(), func(t *testing.T) {
 			r := lockstep(t, c.kt)
@@ -536,7 +535,7 @@ func TestBlockHistoryFollowsItsReference(t *testing.T) {
 				t.Run(dev, func(t *testing.T) {
 					cb, ok := cardBase[dev]
 					if !ok {
-						cb, _, _ = decode(t, model.KVF32, false, dev)
+						cb, _, _ = decode(t, graph.KVF32, false, dev)
 						cardBase[dev] = cb
 					}
 					rc, _, _ := decode(t, c.kt, true, dev)
@@ -563,7 +562,7 @@ func TestBlockHistoryFollowsItsReference(t *testing.T) {
 					half := layers / 2
 					sb, ok := seamBase[dev]
 					if !ok {
-						sb, _, _ = decode(t, model.KVF32, false, dev, half)
+						sb, _, _ = decode(t, graph.KVF32, false, dev, half)
 						seamBase[dev] = sb
 					}
 					st, _, _ := decode(t, c.kt, false, dev, half)
@@ -586,9 +585,9 @@ func TestBlockHistoryFollowsItsReference(t *testing.T) {
 // composed one kt's store runs, which TestCPUAttendsABlockHistory holds to
 // oracle.QuantizeBlocks; what reads the history is the f32 history's
 // attention, not kt's.
-func historyReference(t *testing.T, m *model.Model, kt model.KVType) {
+func historyReference(t *testing.T, m *model.Model, kt graph.KVType) {
 	t.Helper()
-	f := kvFmtOf(kt)
+	f := kt
 	fs := m.FrontGraphs()
 	n := 0
 	for li, g := range fs.Blocks {
@@ -609,7 +608,7 @@ func historyReference(t *testing.T, m *model.Model, kt model.KVType) {
 // appends to none. A row is narrowed a head of hd at a time, as the CPU
 // device's pages hold it, each head's last block zero past it: whole where a
 // head is whole blocks of 32, which narrows alike.
-func typedAppends(g *graph.Graph, f nn.KVFmt, hd int) *graph.Graph {
+func typedAppends(g *graph.Graph, f graph.KVType, hd int) *graph.Graph {
 	narrow, widen, at := kvConvOps(f)
 	b := &graph.Builder{G: &graph.Graph{Version: g.Version, Block: g.Block, Values: slices.Clone(g.Values), In: g.In, Out: g.Out, Routed: g.Routed}}
 	one := func(v graph.ValueID, name string) graph.ValueID {
@@ -661,8 +660,8 @@ func typedAppends(g *graph.Graph, f nn.KVFmt, hd int) *graph.Graph {
 
 // typedHistoryTypes is every history type the CPU device holds as words
 // other than floats or binary16: q8_0, each GGUF block type, and bfloat16.
-func typedHistoryTypes() []model.KVType {
-	return append([]model.KVType{model.KVQ8_0}, blockKVTypes()...)
+func typedHistoryTypes() []graph.KVType {
+	return append([]graph.KVType{graph.KVQ8_0}, blockKVTypes()...)
 }
 
 // TestACardHoldsATypedHistorysBytes holds, for each typed history the CPU
@@ -675,7 +674,7 @@ func typedHistoryTypes() []model.KVType {
 //
 // The card's history pool (Stats.KVPoolBytes: every layer's pages, table
 // arena and read reserve) under the type is the f32 arm's times the type's
-// row bytes over a float row's (nn.KVRowBytes, q8_0 a quarter and its
+// row bytes over a float row's (graph.KVRowBytes, q8_0 a quarter and its
 // scales), within 0.05 for the arena: a card holding the type as floats
 // reads 1. The typed instance's log-probabilities are apart from its
 // reference's on the same card by at most 0.15 of the type's loss there,
@@ -707,7 +706,7 @@ func TestACardHoldsATypedHistorysBytes(t *testing.T) {
 	// its reference's where ref says, every block on the card, and the
 	// card's history pool at the end; then, where other is set, a second
 	// instance of that history type offers the card the same blocks.
-	run := func(t *testing.T, dev string, kt model.KVType, ref bool, other *model.KVType) arm {
+	run := func(t *testing.T, dev string, kt graph.KVType, ref bool, other *graph.KVType) arm {
 		m, err := model.Open(jlmOf(t, gguf))
 		if err != nil {
 			t.Fatal(err)
@@ -715,7 +714,7 @@ func TestACardHoldsATypedHistorysBytes(t *testing.T) {
 		defer m.Close()
 		if ref {
 			historyReference(t, m, kt)
-			kt = model.KVF32
+			kt = graph.KVF32
 		}
 		tk := m.Vocab.Encode(string(text[:6000]), true)
 		if len(tk) < nctx {
@@ -773,7 +772,7 @@ func TestACardHoldsATypedHistorysBytes(t *testing.T) {
 	const spread, arena = 0.15, 0.05
 	for _, dev := range devs {
 		t.Run(dev, func(t *testing.T) {
-			base := run(t, dev, model.KVF32, false, nil)
+			base := run(t, dev, graph.KVF32, false, nil)
 			if base.bytes == 0 {
 				t.Fatalf("%s holds no history pool after %d positions", dev, nctx-1)
 			}
@@ -788,10 +787,10 @@ func TestACardHoldsATypedHistorysBytes(t *testing.T) {
 			}()
 			for _, kt := range typedHistoryTypes() {
 				t.Run(kt.String(), func(t *testing.T) {
-					other := model.KVF32
+					other := graph.KVF32
 					ref := run(t, dev, kt, true, nil)
 					typed := run(t, dev, kt, false, &other)
-					want := float64(nn.KVRowBytes(kvFmtOf(kt), hd)) / float64(4*hd)
+					want := float64(graph.KVRowBytes(kt, hd)) / float64(4*hd)
 					got := float64(typed.bytes) / float64(base.bytes)
 					t.Logf("%v on %s: the history pool %d bytes against the f32 history's %d, %.4f of it (the type's rows %.4f)", kt, dev, typed.bytes, base.bytes, got, want)
 					if !(math.Abs(got-want) <= arena) {
@@ -843,7 +842,7 @@ type typedArm struct {
 // alone on dev, and both on dev at once -- an instance of each over one
 // model, every block offered to the card by both, their steps interleaved.
 // opts are the card's further options.
-func twoHistoryTypes(t *testing.T, dev string, kts [2]model.KVType, opts ...gpu.Option) (cpu, alone, both [2]typedArm) {
+func twoHistoryTypes(t *testing.T, dev string, kts [2]graph.KVType, opts ...gpu.Option) (cpu, alone, both [2]typedArm) {
 	const nctx = 192
 	gguf := testmodels.Path("Llama-3.2-1B-Instruct-Q4_K_M.gguf")
 	if !fileExists(gguf) {
@@ -869,7 +868,7 @@ func twoHistoryTypes(t *testing.T, dev string, kts [2]model.KVType, opts ...gpu.
 		}
 		return g
 	}
-	inst := func(kt model.KVType, g *gpu.GPU, a *typedArm) *Instance {
+	inst := func(kt graph.KVType, g *gpu.GPU, a *typedArm) *Instance {
 		s := testInstance(t, m, nctx, WithKVType(kt))
 		if s.KVType() != kt {
 			t.Fatalf("a %v cache was asked for and %v selected", kt, s.KVType())
@@ -925,7 +924,7 @@ func twoHistoryTypes(t *testing.T, dev string, kts [2]model.KVType, opts ...gpu.
 
 // twoTypesApart is what TestTwoHistoryTypesShareABlock finds wrong with
 // twoHistoryTypes' arms on dev, nothing where the two types share the card.
-func twoTypesApart(t *testing.T, dev string, kts [2]model.KVType, cpu, alone, both [2]typedArm) []string {
+func twoTypesApart(t *testing.T, dev string, kts [2]graph.KVType, cpu, alone, both [2]typedArm) []string {
 	const spread, arena = 0.15, 0.05
 	var bad []string
 	loss := lpGap(cpu[0].lp, cpu[1].lp)
@@ -962,8 +961,8 @@ func twoTypesApart(t *testing.T, dev string, kts [2]model.KVType, cpu, alone, bo
 
 // twoTypePairs is the history types TestTwoHistoryTypesShareABlock puts
 // beside each other: floats and q8 rows, bfloat16 and q4_0 blocks.
-func twoTypePairs() [][2]model.KVType {
-	return [][2]model.KVType{{model.KVF32, model.KVQ8_0}, {model.KVBF16, model.KVQ4_0}}
+func twoTypePairs() [][2]graph.KVType {
+	return [][2]graph.KVType{{graph.KVF32, graph.KVQ8_0}, {graph.KVBF16, graph.KVQ4_0}}
 }
 
 // TestTwoHistoryTypesShareABlock holds two instances of one model on one
@@ -997,7 +996,7 @@ func TestTwoHistoryTypesShareABlock(t *testing.T) {
 
 // typedRow is row's head rows of hd each as the oracle writes kt's history:
 // each padded to whole blocks of 32, quantized and read back.
-func typedRow(t *testing.T, kt model.KVType, row []float32, hd int) []float32 {
+func typedRow(t *testing.T, kt graph.KVType, row []float32, hd int) []float32 {
 	t.Helper()
 	nb := (hd + 31) / 32
 	pad, deq := make([]float32, nb*32), make([]float32, nb*32)
@@ -1005,20 +1004,20 @@ func typedRow(t *testing.T, kt model.KVType, row []float32, hd int) []float32 {
 	for h := 0; h < len(row)/hd; h++ {
 		clear(pad[copy(pad, row[h*hd:(h+1)*hd]):])
 		switch kt {
-		case model.KVBF16:
+		case graph.KVBF16:
 			for i, v := range pad {
 				deq[i] = math.Float32frombits(uint32(oracle.BF16(v)) << 16)
 			}
-		case model.KVQ8_0:
+		case graph.KVQ8_0:
 			codes, pairs := make([]int8, len(pad)), make([]float32, 2*nb)
 			if err := oracle.QuantizeQ8(codes, pairs, pad, 128); err != nil {
 				t.Fatal(err)
 			}
 			for i := range deq {
-				deq[i] = pairs[2*(i/nn.KVQ8Block)] * float32(codes[i])
+				deq[i] = pairs[2*(i/graph.KVQ8Block)] * float32(codes[i])
 			}
 		default:
-			bf := kvFmtOf(kt).Block()
+			bf := kt.Block()
 			b := make([]byte, nb*bf.Bytes())
 			if err := oracle.QuantizeBlocks(b, pad, bf); err != nil {
 				t.Fatal(err)
@@ -1088,7 +1087,7 @@ func histories(t *testing.T, s *Instance) ([][]float32, int) {
 		}
 		l := s.kvlAt(li)
 		_, _, fk, fv := kvMigBufs(l, pos)
-		if l.fmt == nn.KVF32 {
+		if l.fmt == graph.KVF32 {
 			fk, fv = make([]float32, pos*l.kvDim()), make([]float32, pos*l.kvDim())
 		}
 		if !s.kv.MigrateKV(li, fk, fv, pos, false, s.kvConv) {
@@ -1128,7 +1127,7 @@ func sameHistory(a, b [][]float32) (exact, total int, first string) {
 // f32 rows written as kt holds them. iq4_nl's scale is a quotient of two
 // sums the composed reduction adds in another order: its binary16 may
 // differ by a unit in the last place, 2^-10 of it.
-func heldToOracle(t *testing.T, kt model.KVType, ref, f32 [][]float32, hd int) {
+func heldToOracle(t *testing.T, kt graph.KVType, ref, f32 [][]float32, hd int) {
 	t.Helper()
 	w := 0
 	for i := range ref {
@@ -1137,7 +1136,7 @@ func heldToOracle(t *testing.T, kt model.KVType, ref, f32 [][]float32, hd int) {
 			if math.Float32bits(got) == math.Float32bits(want[j]) {
 				continue
 			}
-			if kt == model.KVIQ4_NL && math.Abs(float64(got-want[j])) <= math.Abs(float64(want[j]))/1000 {
+			if kt == graph.KVIQ4_NL && math.Abs(float64(got-want[j])) <= math.Abs(float64(want[j]))/1000 {
 				w++
 				continue
 			}

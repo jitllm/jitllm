@@ -1,4 +1,4 @@
-package nn
+package device
 
 import (
 	"errors"

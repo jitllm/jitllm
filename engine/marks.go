@@ -4,8 +4,8 @@ import (
 	"fmt"
 
 	"github.com/jitllm/jitllm/composer"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // A marker head's readout (jlm.Flag2HeadBlocks): a prompt's rows through the
@@ -80,11 +80,11 @@ func (s *Instance) MarkScoresAfter(prefix []model.Span, ids []int32, qtype int, 
 		}
 		req[composer.RequestRows+r] = uint32(p + m)
 	}
-	var wins []nn.KeyRun
+	var wins []device.KeyRun
 	if s.blocksReadRowWindows() {
-		wins = make([]nn.KeyRun, n)
+		wins = make([]device.KeyRun, n)
 		for r := range wins {
-			wins[r] = nn.KeyRun{Lo: 0, Hi: n}
+			wins[r] = device.KeyRun{Lo: 0, Hi: n}
 			if r < p {
 				wins[r].Hi = p
 			}

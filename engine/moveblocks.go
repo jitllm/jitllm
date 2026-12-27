@@ -7,7 +7,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/engine/device"
 )
 
 // BlockMove is what MoveBlocks did.
@@ -75,7 +75,7 @@ type PendingMove struct {
 	// blocks are the ones to move, plans their plans, staged which the
 	// target prepared ahead.
 	blocks []int
-	plans  []nn.LayerPlan
+	plans  []device.LayerPlan
 	staged []bool
 	done   chan struct{}
 	prep   time.Duration
@@ -108,7 +108,7 @@ type PendingMove struct {
 	beside int
 }
 
-// MoveBlocks moves blocks [lo, hi) to the device named to, the CPU (nn.CPU)
+// MoveBlocks moves blocks [lo, hi) to the device named to, the CPU (device.CPU)
 // as any other, while the sequence keeps its place: each block's history (its
 // KV pages, a linear block's recurrent summary) goes with it, so the next
 // token reads exactly the rows it would have read where it was, and no row of
@@ -239,7 +239,7 @@ func (s *Instance) movable(li int) error {
 // instance keeps generating on the source, and nothing the instance runs
 // changes until Commit. A block on the CPU is staged on the card with them
 // where the card stages it, and placed on it at the commit. A move to the CPU,
-// which keeps every block's code (nn.CodeKeeper), reads the blocks' pages into
+// which keeps every block's code (Keeps), reads the blocks' pages into
 // its frames meanwhile and is made at the commit. Call it, Commit and Cancel
 // between tokens; an instance holds one pending move at a time.
 //
@@ -547,7 +547,7 @@ func (s *Instance) prepareMove(lo, hi int, to string, place bool) (*PendingMove,
 		if !s.devAt(li) {
 			continue
 		}
-		if at, _ := nd.DeviceOf(li); at == nn.DeviceName(to) {
+		if at, _ := nd.DeviceOf(li); at == device.Name(to) {
 			continue
 		}
 		p.blocks = append(p.blocks, li)
@@ -570,8 +570,8 @@ func (s *Instance) prepareMove(lo, hi int, to string, place bool) (*PendingMove,
 	}
 	// The projection the engine placed is prepared too when the move leaves
 	// none of the instance's blocks beside it (Commit then moves it).
-	var head *nn.Head
-	if was, on := nd.HeadDeviceName(); on && s.head != nil && !s.headNamed && was != nn.DeviceName(to) {
+	var head *device.Head
+	if was, on := nd.HeadDeviceName(); on && s.head != nil && !s.headNamed && was != device.Name(to) {
 		follows := true
 		for li := s.lo; li < s.hi; li++ {
 			if at, ok := nd.DeviceOf(li); ok && s.devAt(li) && at == was && (li < lo || li >= hi) {
@@ -731,21 +731,21 @@ func (p *PendingMove) Commit() (mv BlockMove, err error) {
 		}
 	}
 	for i, li := range p.blocks {
-		if at, _ := nd.DeviceOf(li); at == nn.DeviceName(p.to) {
+		if at, _ := nd.DeviceOf(li); at == device.Name(p.to) {
 			continue
 		}
 		path, copied, moved := "", uint64(0), false
-		err = nn.ErrNotDirect
+		err = device.ErrNotDirect
 		if direct {
 			path, copied, moved, err = s.moveBlockDirect(nd, li, p.to, &p.plans[i])
 		}
-		if errors.Is(err, nn.ErrNotDirect) {
+		if errors.Is(err, device.ErrNotDirect) {
 			n, bytes, verr := s.vacate(li, li+1)
 			mv.Homed, mv.HostBytes = mv.Homed+n, mv.HostBytes+bytes
 			if verr != nil {
 				return mv, verr
 			}
-			path = nn.CPU
+			path = device.CPU
 			moved, err = s.moveThroughMemory(nd, li, p.to)
 		}
 		if err != nil {
@@ -777,7 +777,7 @@ func (p *PendingMove) Commit() (mv BlockMove, err error) {
 	// The projection the engine placed follows once nothing of this instance
 	// is left beside it: a head alone on a card costs a crossing a token and
 	// holds the card.
-	if headOn && headWas != nn.DeviceName(p.to) && len(mv.Moved) > 0 && !s.anyBlockOn(nd, headWas) {
+	if headOn && headWas != device.Name(p.to) && len(mv.Moved) > 0 && !s.anyBlockOn(nd, headWas) {
 		if mv.Head, err = nd.PrepHeadOn(p.to, s.newHead()); err != nil {
 			return mv, err
 		}
@@ -825,7 +825,7 @@ func (s *Instance) headBackAny() bool {
 }
 
 // MoveHead moves the output projection to the device named to, the CPU
-// (nn.CPU) as any other: a card places it there, beside the blocks or on its
+// (device.CPU) as any other: a card places it there, beside the blocks or on its
 // own, and the CPU projects with the card's copy given back (ReleaseHead). The
 // projection is then named there: a move of blocks leaves it where it is
 // until a move names it again, and a placement decides it anew. A card that
@@ -854,7 +854,7 @@ func (s *Instance) MoveHead(to string) (mv BlockMove, err error) {
 	if s.outW.Data == nil {
 		return mv, fmt.Errorf("model: this instance has no output projection to move")
 	}
-	if at, on := nd.HeadDeviceName(); on && s.head != nil && at == nn.DeviceName(to) {
+	if at, on := nd.HeadDeviceName(); on && s.head != nil && at == device.Name(to) {
 		s.headNamed = true
 		return mv, nil
 	}
@@ -878,7 +878,7 @@ func (s *Instance) releaseHead() {
 
 // slowerPath is the slower of two history paths, "" being none.
 func slowerPath(a, b string) string {
-	rank := map[string]int{"": 3, "peer": 2, "staged": 1, nn.CPU: 0}
+	rank := map[string]int{"": 3, "peer": 2, "staged": 1, device.CPU: 0}
 	if rank[b] < rank[a] {
 		return b
 	}
@@ -888,14 +888,14 @@ func slowerPath(a, b string) string {
 // moveBlockDirect moves block li through the tier: the history is copied from
 // the source's pages to the target's and never passes through host memory. A linear block's
 // summary, a few kilobytes, is read back and goes up as it does on every other
-// move. nn.ErrNotDirect changed nothing.
-func (s *Instance) moveBlockDirect(mover nn.LayerDevice, li int, to string, plan *nn.LayerPlan) (string, uint64, bool, error) {
+// move. device.ErrNotDirect changed nothing.
+func (s *Instance) moveBlockDirect(mover device.Card, li int, to string, plan *device.LayerPlan) (string, uint64, bool, error) {
 	if !s.migrateRec(li, false) {
 		return "", 0, false, fmt.Errorf("model: block %d's recurrent summary would not come home", li)
 	}
 	res, err := mover.MoveBlock(li, to, plan, nil, s.pos)
-	if errors.Is(err, nn.ErrNotStaged) {
-		var w nn.LayerWeights
+	if errors.Is(err, device.ErrNotStaged) {
+		var w device.LayerWeights
 		if w, err = s.blockWeights(li); err != nil {
 			return "", 0, false, err
 		}
@@ -923,7 +923,7 @@ func (s *Instance) moveBlockDirect(mover nn.LayerDevice, li int, to string, plan
 // back to nothing at the settle. A session the tier will not carry -- a
 // batch's rows, a device keeping the contiguous cache -- comes home instead
 // (homeHist) and goes up to the target at the settle, counted in mv.Homed.
-func (s *Instance) carryHist(mv *BlockMove, li int, to string, plan *nn.LayerPlan) error {
+func (s *Instance) carryHist(mv *BlockMove, li int, to string, plan *device.LayerPlan) error {
 	cur := s.Session
 	defer func() { s.Session = cur }()
 	if !cur.away {
@@ -937,7 +937,7 @@ func (s *Instance) carryHist(mv *BlockMove, li int, to string, plan *nn.LayerPla
 		if mover := o.ld; mover != nil {
 			path, copied, moved, err := s.moveHistDirect(mover, li, to, plan)
 			switch {
-			case err != nil && !errors.Is(err, nn.ErrNotDirect):
+			case err != nil && !errors.Is(err, device.ErrNotDirect):
 				return err
 			case err == nil && moved:
 				mv.Carried++
@@ -953,7 +953,7 @@ func (s *Instance) carryHist(mv *BlockMove, li int, to string, plan *nn.LayerPla
 		o.away = true
 		mv.Homed++
 		mv.HostBytes += n
-		mv.Path = slowerPath(mv.Path, nn.CPU)
+		mv.Path = slowerPath(mv.Path, device.CPU)
 		return nil
 	}
 	for _, o := range s.hist {
@@ -971,15 +971,15 @@ func (s *Instance) carryHist(mv *BlockMove, li int, to string, plan *nn.LayerPla
 // the tier routes this session's copy of block li to the target and copies
 // its history there, and the instance's placement and its host pages are
 // left to the move itself. False with no error is the target refusing this
-// session's history, nn.ErrNotDirect a copy the tier will not make; both
+// session's history, device.ErrNotDirect a copy the tier will not make; both
 // leave the history where it was.
-func (s *Instance) moveHistDirect(mover nn.LayerDevice, li int, to string, plan *nn.LayerPlan) (string, uint64, bool, error) {
+func (s *Instance) moveHistDirect(mover device.Card, li int, to string, plan *device.LayerPlan) (string, uint64, bool, error) {
 	if !s.migrateRec(li, false) {
 		return "", 0, false, fmt.Errorf("model: block %d's recurrent summary would not come home", li)
 	}
 	res, err := mover.MoveBlock(li, to, plan, nil, s.pos)
-	if errors.Is(err, nn.ErrNotStaged) {
-		var w nn.LayerWeights
+	if errors.Is(err, device.ErrNotStaged) {
+		var w device.LayerWeights
 		if w, err = s.blockWeights(li); err != nil {
 			return "", 0, false, err
 		}
@@ -1000,7 +1000,7 @@ func (s *Instance) moveHistDirect(mover nn.LayerDevice, li int, to string, plan 
 // its rows until the target has them), the target takes the block, which
 // frees it on the source, and the history goes up to the target. False means
 // the target refused the block, which then stays where it was.
-func (s *Instance) moveThroughMemory(nd nn.LayerDevice, li int, to string) (bool, error) {
+func (s *Instance) moveThroughMemory(nd device.Card, li int, to string) (bool, error) {
 	if !s.migrateKV(li, s.pos, false) || !s.migrateRec(li, false) {
 		return false, fmt.Errorf("model: block %d's history would not come home from its device", li)
 	}
@@ -1025,7 +1025,7 @@ func (s *Instance) moveThroughMemory(nd nn.LayerDevice, li int, to string) (bool
 }
 
 // anyBlockOn reports whether a block of this instance is on the named device.
-func (s *Instance) anyBlockOn(nd nn.LayerDevice, name string) bool {
+func (s *Instance) anyBlockOn(nd device.Card, name string) bool {
 	for li := s.lo; li < s.hi; li++ {
 		if !s.devAt(li) {
 			continue
@@ -1054,7 +1054,7 @@ func (s *Instance) DeviceOf(li int) (string, bool) {
 // instance on the tier may run a block on another card, each view routed to
 // its own copy -- else the bound session's, or the device the instance is
 // placed on where neither has one.
-func (s *Instance) named() (nn.LayerDevice, bool) {
+func (s *Instance) named() (device.Card, bool) {
 	if s.own != nil {
 		if nd := s.own.ld; nd != nil {
 			return nd, true

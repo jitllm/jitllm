@@ -3,30 +3,18 @@ package engine
 import (
 	"fmt"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/cpudev"
-	"github.com/jitllm/jitllm/engine/device/gpu"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // route is a device the instance's blocks run on: its runner, and the same
-// device as the CPU's lanes, a card or a card's session view where it is one.
+// runner as the CPU's lanes or a card's session view.
 type route struct {
-	run nn.LayerRunner
+	run device.Runner
 	// lanes is the CPU's route's runner, nil on a card's.
-	lanes *cpudev.SessionLanes
-	// card is the card's route's device, nil on the CPU's.
-	card nn.LayerDevice
-	// view is the card's session view, nil on the CPU's route and on a
-	// card that is no session view.
-	view *gpu.Session
-}
-
-func newRoute(d nn.LayerRunner) route {
-	r := route{run: d}
-	r.lanes, _ = d.(*cpudev.SessionLanes)
-	r.card, _ = d.(nn.LayerDevice)
-	r.view, _ = d.(*gpu.Session)
-	return r
+	lanes lanesRunner
+	// view is the card's session view, nil on the CPU's route.
+	view device.View
 }
 
 // setRequest hands the step's request words to every device the session's
@@ -52,8 +40,8 @@ func (s *Session) History() cpudev.History { return s.kv }
 // is made once and bound again in place when it leases another instance, so
 // a lease allocates nothing.
 func (s *Instance) bindLanes(sess *Session) {
-	if v := s.cpu.BindSession(sess.routes[routeLanes].lanes, sess, sess); v != nil {
-		sess.routes[routeLanes] = newRoute(v)
+	if v := s.exec.BindSession(sess.routes[routeLanes].lanes, sess, sess); v != nil {
+		sess.routes[routeLanes] = route{run: v, lanes: v}
 	}
 }
 
@@ -109,7 +97,7 @@ func (s *Instance) runRefusal(r *route, li int) error {
 	if r.run != nil {
 		why = r.run.Err()
 	}
-	cause := nn.FailDecline
+	cause := device.FailDecline
 	if r.run != nil {
 		cause = r.run.ErrCause()
 	}
@@ -140,11 +128,11 @@ func (s *Instance) openRows(r *route, seq, pos []int, tokens []int32) error {
 // rowsOn runs blocks [lo, hi) of a step's rows on route r,
 // row i at (pos[i], slot[i]); with head the device takes the projection too
 // and reads the first nlogit rows' logits into logits.
-func (s *Instance) rowsOn(r *route, lo, hi int, pos, slot []int, x []float32, cs nn.RopeTables, head bool, logits []float32, nlogit int) error {
+func (s *Instance) rowsOn(r *route, lo, hi int, pos, slot []int, x []float32, cs device.RopeTables, head bool, logits []float32, nlogit int) error {
 	if r.run == nil {
 		return errBatchDevice{}
 	}
-	var h *nn.Head
+	var h *device.Head
 	if head && nlogit > 0 {
 		h = s.head
 		keep := h.Logits
@@ -161,12 +149,12 @@ func (s *Instance) rowsOn(r *route, lo, hi int, pos, slot []int, x []float32, cs
 // own session's view of route k's device, handed its
 // own instance's key runs first, so its history there is its own
 // session's.
-func (s *Instance) sessionsOn(k int, lo, hi int, pos []int, x []float32, cs nn.RopeTables, head bool, logits []float32, nlogit int) error {
+func (s *Instance) sessionsOn(k int, lo, hi int, pos []int, x []float32, cs device.RopeTables, head bool, logits []float32, nlogit int) error {
 	r := &s.routes[k]
 	if r.run == nil {
 		return errBatchDevice{}
 	}
-	var h *nn.Head
+	var h *device.Head
 	if head && nlogit > 0 {
 		h = s.head
 		keep := h.Logits
@@ -266,14 +254,14 @@ func (s *Instance) bidirTellOn(r *route, p0, n int) bool {
 // states no windows reads as the CPU device's does.
 func (s *Instance) embedTellOn(r *route, li, p0, n int) bool {
 	if r.lanes == nil {
-		if r.card != nil && !s.emb.reserved && !r.card.ReserveRows(li, n) {
+		if r.view != nil && !s.emb.reserved && !r.view.ReserveRows(li, n) {
 			return false
 		}
 		if !s.runsWhole(li) {
 			if r.run == nil {
 				return false
 			}
-			s.embRun[0] = nn.KeyRun{Lo: p0, Hi: p0 + n}
+			s.embRun[0] = device.KeyRun{Lo: p0, Hi: p0 + n}
 			r.run.SetKeyRuns(s.embRun[:], nil)
 		}
 	}
@@ -288,10 +276,10 @@ func (s *Instance) embedTellOn(r *route, li, p0, n int) bool {
 // r's device where its set took the run in row chunks, 0
 // where the run goes whole.
 func (s *Instance) rowChunk(r *route, n int) int {
-	if s.emb == nil || !s.emb.bidir || r.card == nil {
+	if s.emb == nil || !s.emb.bidir || r.view == nil {
 		return 0
 	}
-	if k := r.card.RowsChunk(); k > 0 && k < n {
+	if k := r.view.RowsChunk(); k > 0 && k < n {
 		return k
 	}
 	return 0
@@ -314,7 +302,7 @@ func (s *Instance) layersPhased(r *route, li, hi, n, k int) bool {
 					s.phaseX = append(s.phaseX[:0], xs...)
 					xs = s.phaseX
 				}
-				if !r.card.LayersPhase(b, b+1, at, m, n, phase, xs, cs.Rows(at, at+m, n)) {
+				if !r.view.LayersPhase(b, b+1, at, m, n, phase, xs, cs.Rows(at, at+m, n)) {
 					return false
 				}
 			}

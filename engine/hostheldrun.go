@@ -3,7 +3,7 @@ package engine
 import (
 	"slices"
 
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/engine/device"
 )
 
 // noSysSeen is a holding no device reports, so the next followSystem applies.
@@ -11,7 +11,7 @@ const noSysSeen = ^uint64(0)
 
 // watchSystem makes d the device this instance counts against the system memory's budgets,
 // letting the one it had go, and re-divides the page budget for the change.
-func (s *Instance) watchSystem(d nn.LayerDevice) {
+func (s *Instance) watchSystem(d device.Card) {
 	hr := d
 	if s.pc != nil {
 		s.pc.setReserver(s, hr)
@@ -32,7 +32,7 @@ func (s *Instance) applyQuota() {
 	if s.sysRes != nil {
 		held = s.sysRes.HostReserved()
 	}
-	s.cpu.SetPageQuota(s.pageQuota.Load(), held)
+	s.exec.SetPageQuota(s.pageQuota.Load(), held)
 }
 
 // SetPageBudget is this instance's page quota, in bytes: what the model's
@@ -61,7 +61,7 @@ func (s *Instance) PageBudget() uint64 { return s.pageQuota.Load() }
 // it held go: a device keeps what the model placed until the last instance
 // holding it lets it go, and what the pages the prefix cache names there keep
 // until each instance that let it go forgets it (forgetLeft).
-func (s *Instance) holdOn(o nn.LayerDevice) {
+func (s *Instance) holdOn(o device.Card) {
 	if o == s.cardOwner {
 		return
 	}

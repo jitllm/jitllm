@@ -20,7 +20,7 @@ package model
 //
 // The value is the key's prefix rather than a second tensor: the scores read
 // all KVLoraRank+NRot floats of the row and the accumulation only the leading
-// KVLoraRank. kvPages.latent aliases the two caches and nn.AddAttnKV emits the
+// KVLoraRank. kvPages.latent aliases the two caches and the composer forms the
 // kernels at the two widths.
 
 // attnWidths is the key and value widths the attention kernels are emitted

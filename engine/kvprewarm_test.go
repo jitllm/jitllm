@@ -9,9 +9,9 @@ import (
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/sched"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestFirstPromptDoesNotGrowTheKVPool: an instance that places every block on a
@@ -236,7 +236,7 @@ func TestANearLimitPromptCopiesEachPoolOnce(t *testing.T) {
 			noDevice(t, "device", err)
 		}
 		defer g.Close()
-		st := testInstance(t, m, len(in)+2*nn.MaxDevicePrefillChunk, WithKVF16(false))
+		st := testInstance(t, m, len(in)+2*device.MaxPrefillChunk, WithKVF16(false))
 		defer st.Close()
 		st.SetDevice(g)
 		s0 := g.Stats()

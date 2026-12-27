@@ -9,10 +9,10 @@ import (
 
 	"github.com/jitllm/jitllm/model"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // windowFixtures are the fixtures with windowed layers: exaone4's sliding
@@ -40,7 +40,7 @@ func windowFixtures() []string {
 // On a device every block and the head are placed and each step's logits are
 // held to the host control; the device's releases are counted
 // (Stats.KVWindowReleased), exactly: every windowed layer gives back every page
-// below the window start of the last position less nn.KVWindowSlack.
+// below the window start of the last position less device.KVWindowSlack.
 func TestWindowedLayersHoldTheirWindow(t *testing.T) {
 	specs := testdevices.Specs("cuda", "vulkan", "metal")
 	for _, name := range windowFixtures() {
@@ -113,7 +113,7 @@ func TestWindowedLayersHoldTheirWindow(t *testing.T) {
 				t.Fatal(err)
 			}
 			wl := &hs.kv.layers[win[0]]
-			bound := (wl.win+nn.KVWindowSlack)/wl.p + 3
+			bound := (wl.win+device.KVWindowSlack)/wl.p + 3
 			// The history that must still be whole: a full layer's positions.
 			fl, held := &hs.kv.layers[full[0]], n
 			fullPages := 0
@@ -207,7 +207,7 @@ func windowOnDevice(t *testing.T, m *model.Model, spec string, run windowRun, wi
 		if c.KVShared(li) {
 			continue
 		}
-		want += keyStartOf(m, li, max(0, n-1-nn.KVWindowSlack)) / P
+		want += keyStartOf(m, li, max(0, n-1-device.KVWindowSlack)) / P
 	}
 	t.Logf("%s: %d of %d blocks placed, page %d: %d page(s) released behind windows (want %d); the "+
 		"last logits NMSE %.3e from the host's", g.Name(), placed, c.NLayer, P, rel, want, logitNMSE(last, host))

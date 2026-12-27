@@ -8,10 +8,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/sched"
 )
 
@@ -39,7 +39,7 @@ type PageCache struct {
 	stop, done chan struct{}
 	lastHalve  time.Time
 	// resv is update's scratch: the devices' reservers seen, each once.
-	resv []nn.LayerDevice
+	resv []device.Card
 	// askMu makes deviceHolds' walk one at a time; ask and segs are its
 	// scratch, the instances over a file and their segments' instances, so
 	// the residency hook allocates nothing per page.
@@ -326,7 +326,7 @@ func (c *PageCache) join(s *Instance) {
 // leave is s gone.
 // setReserver is s.sysRes set to r under the cache's lock: the tick reads
 // every joined instance's (update).
-func (c *PageCache) setReserver(s *Instance, r nn.LayerDevice) {
+func (c *PageCache) setReserver(s *Instance, r device.Card) {
 	c.mu.Lock()
 	s.sysRes = r
 	c.mu.Unlock()

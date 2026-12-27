@@ -36,10 +36,10 @@ import (
 
 	"github.com/jitllm/jitllm/common/session"
 	"github.com/jitllm/jitllm/engine"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/server"
 )
 
@@ -411,7 +411,7 @@ func (e *Engine) activate(en *entry) error {
 	e.inspect(func(st *engine.Instance) {
 		blocks = placementOf(m, st, e.gpu)
 		alloc = allocStat(m, st, e.gpu, m.Cfg.NLayer)
-		fr = st.FramesOn(nn.CPU)
+		fr = st.FramesOn(device.CPU)
 	})
 	pager := pagerStat(m, fr)
 
@@ -583,7 +583,7 @@ func placementOf(m *model.Model, st *engine.Instance, g *gpu.GPU) []byte {
 			}
 		}
 	}
-	fr := st.FramesOn(nn.CPU)
+	fr := st.FramesOn(device.CPU)
 	return blockMap(m.Blocks(), runs, devOf, func(li int) bool { return m.BlockResident(fr, li) })
 }
 
@@ -597,7 +597,7 @@ func placementOf(m *model.Model, st *engine.Instance, g *gpu.GPU) []byte {
 // Budgets(), DevStats() and Placed() are parallel arrays indexed by device
 // ordinal, fastest first.
 func allocStat(m *model.Model, st *engine.Instance, g *gpu.GPU, nBlocks int) session.Allocation {
-	fr := st.FramesOn(nn.CPU)
+	fr := st.FramesOn(device.CPU)
 	a := session.Allocation{
 		HostUsed:   m.HostBytes(fr),
 		HostBudget: m.PageBudget(fr),
@@ -662,7 +662,7 @@ func pagerStat(m *model.Model, fr *jlm.Frames) session.PagerStat {
 // with no session.
 func (e *Engine) frames() *jlm.Frames {
 	var fr *jlm.Frames
-	e.inspect(func(st *engine.Instance) { fr = st.FramesOn(nn.CPU) })
+	e.inspect(func(st *engine.Instance) { fr = st.FramesOn(device.CPU) })
 	return fr
 }
 

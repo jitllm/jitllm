@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/engine/device"
 )
 
 // A prompt's host blocks, streamed through the device.
@@ -56,7 +56,7 @@ const prefillStreamMargin = 1.05
 // measured and what it decided.
 type prefillStreamer struct {
 	s        *Instance
-	nd       nn.LayerDevice
+	nd       device.Card
 	mode     PrefillStream
 	chunk    int   // the chunk about to run
 	streamed []int // the blocks moved onto the device for this prompt

@@ -8,14 +8,14 @@ import (
 
 	"github.com/jitllm/jitllm/model"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // hostEmbed gathers no rows, so the same device prefills with the rows
 // looked up on the host -- the arm the device gather replaces.
-type hostEmbed struct{ nn.LayerDevice }
+type hostEmbed struct{ device.View }
 
 func (hostEmbed) EmbedRows([]int32, int, []float32) bool { return false }
 

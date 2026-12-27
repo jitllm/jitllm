@@ -3,7 +3,7 @@ package cpudev
 import (
 	"testing"
 
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/engine/device"
 )
 
 // TestAPinnedChunkIsTheWidthTheFormsAreComposedFor holds the two halves of
@@ -42,7 +42,7 @@ func TestAPinnedChunkIsTheWidthTheFormsAreComposedFor(t *testing.T) {
 				t.Errorf("a chunk pinned at %d carries %d rows, not %d: a pin names the width the "+
 					"execution carries and is not held to the default (%d)", tc.pin, got, tc.want, BlockRows)
 			}
-			if got := e.rowsOf(nn.BlockSpec{}); got != tc.want {
+			if got := e.rowsOf(device.BlockSpec{}); got != tc.want {
 				t.Errorf("a chunk pinned at %d composes a block's form of several rows for %d rows, not %d: "+
 					"a step of %d rows then runs in calls of %d and the pin buys nothing",
 					tc.pin, got, tc.want, tc.want, got)
@@ -56,14 +56,14 @@ func TestAPinnedChunkIsTheWidthTheFormsAreComposedFor(t *testing.T) {
 	t.Run("a centred recurrent run is a floor, not a ceiling", func(t *testing.T) {
 		e := NewExec(nil, nil)
 		e.chunk = narrow
-		centred := nn.BlockSpec{Rec: true, Bidir: true, Run: wide}
+		centred := device.BlockSpec{Rec: true, Bidir: true, Run: wide}
 		if got := e.rowsOf(centred); got != wide {
 			t.Errorf("a %d-row centred recurrent run under a chunk pinned at %d is composed for %d rows, "+
 				"not the %d its run holds: a call of fewer rows than the run cuts its neighbours",
 				wide, narrow, got, wide)
 		}
 		e.chunk = wide
-		if got := e.rowsOf(nn.BlockSpec{Rec: true, Bidir: true, Run: narrow}); got != wide {
+		if got := e.rowsOf(device.BlockSpec{Rec: true, Bidir: true, Run: narrow}); got != wide {
 			t.Errorf("a %d-row centred recurrent run under a chunk pinned at %d is composed for %d rows, "+
 				"not the chunk's %d: the run floors the width and does not cap it", narrow, wide, got, wide)
 		}

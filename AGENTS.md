@@ -535,12 +535,14 @@ of the device, *"the naive fallback is still jitted on the chosen device"*.
   production import, so an engine that needs Go compute does not get past the
   gate. The oracle is what kernels are gated against; llama.cpp and
   transformers goldens are what the ARCHITECTURE is gated against (RULE 7m).
-- **No bool from a kernel entry point means "I declined".** The `nn` entry
-  points panic on a contract violation and otherwise run; a host with no
-  packed kernel for a format makes `model` return an error naming the tensor,
-  an x86 below the SSE tier (SSE4.1+SSSE3) refuses to open a model naming the
-  missing extensions (`nn.HostRefusal`), and a host with no code generator at
-  all refuses too (`nn.Available`).
+- **A device declines only by name.** A part a device does not serve is
+  counted under a `device.Decline` reason (`device.Steps`), and
+  `srcgate.TestTheDeclinesOnlyShrink` holds the reasons to the engine's list.
+  A tensor whose format has no dequantizer makes `model` return an error
+  naming it. The CPU device refuses to open (`cpudev.Open`) on a host the
+  composer lowers no code for, and on an x86 below the SSE tier
+  (SSE4.1+SSSE3), through `cpu.Target.Baseline`, naming the missing
+  extensions.
 - **No pregenerated assembly.** The only `.s` files in the project are the
   Go-to-generated-code call boundary, `engine/device/cpu/trampoline_{amd64,arm64}.s`
   (stated by the user), and there is no kernel in any other language either
@@ -606,8 +608,9 @@ the device and the rest on the host.
 **So a new architecture feature must reach BOTH tiers or the block stops being a
 unit.** A graph change landed on the CPU alone silently removes that
 architecture from the device — not as an error, as an absence. gemma2/gemma3's
-post-norms sat in that state for months; they are `nn.LayerWeights.PostAttnNorm`/
-`PostFFNNorm` now and the tier uploads and applies them. gemma2's attention
+post-norms sat in that state for months; they are role vectors now
+(`jlm.RolePostAttnNorm`/`RolePostFFNNorm` in `device.LayerWeights.Vectors`),
+bound by role by the block's graph on every device. gemma2's attention
 softcap, gpt-oss's sinks and mixture biases, and every activation kind followed;
 a feature the device lacks is declined BY NAME until its
 kernel exists (RULE 8), and gated end to end once it does (RULE 11c).
@@ -1003,7 +1006,7 @@ What is not built, each with what shows it:
   configuration never selected.
 - **A session owns its history; the instance owns the placement; the tier owns
   the weights.** Each session's device history is its own view of the tier
-  (`gpu.GPU.Attach()`), which satisfies `nn.LayerDevice` unchanged. Refusing a
+  (`gpu.GPU.Attach()`), which satisfies `device.Card` unchanged. Refusing a
   second session is not an option, stated by the user: *"we can't refuse,
   jitllm is an inference os multimodel multi devices multi instances"*. A
   session's view letting a block go leaves it on the card for every other view
@@ -1155,7 +1158,7 @@ JIT and state) was llama.cpp's technical debt, not a property of the model.
 - **The class token goes where the reference puts it** (InternVL first, as
   transformers does and llama.cpp does not; Llama 4 last).
 - **A bidirectional run in a causal prompt is a per-row key count**
-  (`Span.Bidir`, `nn.KeyRunDevice`, `engine/bidir.go`): a prefill chunk
+  (`Span.Bidir`, `device.Runner.SetKeyRuns`, `engine/bidir.go`): a prefill chunk
   never cuts one, and a device that cannot honour it does not run the chunk.
 
 Evidence: `.notes/engineering-history/model-correctness.md` ("Vision as blocks:

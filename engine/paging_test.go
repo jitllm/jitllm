@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/sched"
 
 	"github.com/jitllm/jitllm/internal/testmodels"
@@ -130,10 +130,10 @@ func pagingDoesNotChangeTheAnswer(t *testing.T, path string, opts ...Option) {
 		}
 		{
 			// The prompt's chunks and the eight steps, every block of each.
-			served, declined := st.Account(nn.CPU).Steps.Of(nn.ComposedBlock)
+			served, declined := st.Account(device.CPU).Steps.Of(device.ComposedBlock)
 			for i, n := range declined {
 				if n > 0 {
-					t.Fatalf("%d block steps declined on the composed CPU: %s (%v)", n, nn.Decline(i), st.Account(nn.CPU).FormErr)
+					t.Fatalf("%d block steps declined on the composed CPU: %s (%v)", n, device.Decline(i), st.Account(device.CPU).FormErr)
 				}
 			}
 			if nl := m.Cfg.NLayer; served < 9*nl || served%nl != 0 {

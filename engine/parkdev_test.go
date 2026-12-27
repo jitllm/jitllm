@@ -116,8 +116,8 @@ func TestParkTakesTheCardHistoryOffAndBack(t *testing.T) {
 
 // heldOnDevice is what st's session holds on its device now.
 func heldOnDevice(st *Instance) uint64 {
-	if st.view != nil {
-		return st.view.HeldBytes()
+	if st.ld != nil {
+		return st.ld.HeldBytes()
 	}
 	return 0
 }

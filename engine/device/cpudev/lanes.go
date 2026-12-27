@@ -6,7 +6,8 @@ import (
 	"slices"
 	"unsafe"
 
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/engine/device"
+	"github.com/jitllm/jitllm/engine/history"
 )
 
 // Lanes is a session's run of blocks on the CPU device (Layers), as a card's
@@ -18,9 +19,9 @@ import (
 type Lanes struct {
 	e      *Exec
 	b      *Bindings
-	src    Source
+	src    device.Source
 	h      History
-	v      *View
+	v      *history.View
 	seqs   int
 	stride int
 	side   []float32
@@ -43,7 +44,7 @@ type Lanes struct {
 	// summary as a prompt's rows run (attach).
 	slot, base int
 	bidir      bool
-	chunkRun   [1]nn.KeyRun
+	chunkRun   [1]device.KeyRun
 	prompt     Prompt
 	// keep is the attached session's copies of its recurrent state
 	// (recKeep).
@@ -57,9 +58,9 @@ type Lanes struct {
 	convLens       []int
 	// runs is the prompt's bidirectional runs, windowed that a row reads
 	// inside its run only, wins each position's own window (KeyRuns).
-	runs     []nn.KeyRun
+	runs     []device.KeyRun
 	windowed bool
-	wins     []nn.KeyRun
+	wins     []device.KeyRun
 	// spans and in are a call of rows' spans and record.
 	spans []uint32
 	in    Rows
@@ -68,7 +69,7 @@ type Lanes struct {
 	RecFault bool
 	// trace is told each block the run finished.
 	trace func(li int)
-	why   nn.Decline
+	why   device.Decline
 	at    int
 	err   error
 }
@@ -76,7 +77,7 @@ type Lanes struct {
 // NewLanes runs e's blocks for a session, their weights bound by b and read
 // in through src, a row's residual streams stride apart, their history seqs
 // sequences wide; trace, where set, is told each block a run finishes.
-func NewLanes(e *Exec, b *Bindings, src Source, stride, seqs, streams int, convLens []int, trace func(li int)) *Lanes {
+func NewLanes(e *Exec, b *Bindings, src device.Source, stride, seqs, streams int, convLens []int, trace func(li int)) *Lanes {
 	return &Lanes{e: e, b: b, src: src, stride: stride, seqs: seqs, width: stride, streams: streams, convLens: convLens,
 		trace: trace}
 }
@@ -92,8 +93,8 @@ func (l *Lanes) convLen(li int) int {
 // KeyRuns is the prompt's bidirectional runs the next calls of rows read,
 // windowed that a row reads inside its run only, and each position's own
 // window where the rows' windows overlap (nil for none), as a card is
-// handed them (nn.LayerRunner.SetKeyRuns).
-func (l *Lanes) KeyRuns(runs []nn.KeyRun, windowed bool, wins []nn.KeyRun) {
+// handed them (device.Runner.SetKeyRuns).
+func (l *Lanes) KeyRuns(runs []device.KeyRun, windowed bool, wins []device.KeyRun) {
 	l.runs, l.windowed, l.wins = runs, windowed, wins
 }
 
@@ -106,8 +107,8 @@ type RowsCall struct {
 	Stride   int
 	Side     []float32
 	SideW    int
-	CS       nn.RopeTables
-	CSW      [nn.MaxRopeTables]int
+	CS       device.RopeTables
+	CSW      [device.MaxRopeTables]int
 	Seq, Pos []int
 	Tok      []int32
 }
@@ -115,26 +116,26 @@ type RowsCall struct {
 // RowsForm is block li's rows' form, its weights read in t bound where its
 // call reads them, or why not: the block not composed here, no rows' form
 // composed for it, a weight the device cannot read.
-func (l *Lanes) RowsForm(li int, t Tensors) (*Form, nn.Decline) {
+func (l *Lanes) RowsForm(li int, t device.Tensors) (*Form, device.Decline) {
 	cb, why := l.e.Block(li)
-	if why != nn.DeclineServes {
+	if why != device.DeclineServes {
 		return nil, why
 	}
 	if cb.Rows == nil {
 		return nil, cb.RowsWhy
 	}
-	if _, why := l.b.Bind(cb.Rows, li, t); why != nn.DeclineServes {
+	if _, why := l.b.Bind(cb.Rows, li, t); why != device.DeclineServes {
 		return nil, why
 	}
-	return cb.Rows, nn.DeclineServes
+	return cb.Rows, device.DeclineServes
 }
 
 // ReadyRows makes block li's history ready for the rows at pos its form f
 // runs, or says why f cannot run them: a history past f's key bound, a page
 // outside the arena.
-func (l *Lanes) ReadyRows(li int, f *Form, pos []int) (nn.Decline, error) {
+func (l *Lanes) ReadyRows(li int, f *Form, pos []int) (device.Decline, error) {
 	if cb, _ := l.e.Block(li); cb != nil && cb.Cut > 0 {
-		return nn.DeclineServes, nil
+		return device.DeclineServes, nil
 	}
 	return l.h.PrepareRows(li, pos, f.Keys)
 }
@@ -143,14 +144,14 @@ func (l *Lanes) ReadyRows(li int, f *Form, pos []int) (nn.Decline, error) {
 // row's history read from where it starts to where its bidirectional run
 // ends, or its window where the block states windows, the history committed
 // once the rows ran.
-func (l *Lanes) Rows(li int, f *Form, t Tensors, c *RowsCall) error {
+func (l *Lanes) Rows(li int, f *Form, t device.Tensors, c *RowsCall) error {
 	n := len(c.Pos)
 	if f.Toks && c.Tok == nil {
 		return fmt.Errorf("model: block %d reads its rows' tokens, which the step gives none of", li)
 	}
 	cb, _ := l.e.Block(li)
 	cut := cb != nil && cb.Cut > 0
-	var hb HistoryBinding
+	var hb history.Binding
 	if !cut {
 		var err error
 		if hb, err = l.h.Rows(li, l.seqs); err != nil {
@@ -210,7 +211,7 @@ func (l *Lanes) Rows(li int, f *Form, t Tensors, c *RowsCall) error {
 }
 
 // runsIn says one of runs holds a position of [p0, p0+n).
-func runsIn(runs []nn.KeyRun, p0, n int) bool {
+func runsIn(runs []device.KeyRun, p0, n int) bool {
 	for _, r := range runs {
 		if r.Lo < p0+n && r.Hi > p0 {
 			return true
@@ -220,7 +221,7 @@ func runsIn(runs []nn.KeyRun, p0, n int) bool {
 }
 
 // runOf is the run holding pos, zero for none.
-func runOf(runs []nn.KeyRun, pos int) (lo, hi int) {
+func runOf(runs []device.KeyRun, pos int) (lo, hi int) {
 	for _, r := range runs {
 		if pos >= r.Lo && pos < r.Hi {
 			return r.Lo, r.Hi
@@ -230,7 +231,7 @@ func runOf(runs []nn.KeyRun, pos int) (lo, hi int) {
 }
 
 // Attach runs the lanes over a session's history h and recurrent state v.
-func (l *Lanes) Attach(h History, v *View) { l.h, l.v = h, v }
+func (l *Lanes) Attach(h History, v *history.View) { l.h, l.v = h, v }
 
 // SetTokens is the tokens of the next call's rows.
 func (l *Lanes) SetTokens(toks []int32) {
@@ -243,7 +244,7 @@ func (l *Lanes) SetTokens(toks []int32) {
 // SetKeyRuns is the prompt's runs the next calls' rows read both ways in,
 // full or each a window its rows read inside only; it
 // takes back any row windows.
-func (l *Lanes) SetKeyRuns(full, windowed []nn.KeyRun) {
+func (l *Lanes) SetKeyRuns(full, windowed []device.KeyRun) {
 	l.runs, l.windowed, l.wins = full, false, nil
 	if len(windowed) > 0 {
 		l.runs, l.windowed = windowed, true
@@ -251,7 +252,7 @@ func (l *Lanes) SetKeyRuns(full, windowed []nn.KeyRun) {
 }
 
 // SetRowWindows is each row's own window for the next calls.
-func (l *Lanes) SetRowWindows(wins []nn.KeyRun) {
+func (l *Lanes) SetRowWindows(wins []device.KeyRun) {
 	l.wins = wins
 }
 
@@ -270,8 +271,8 @@ func (l *Lanes) SetCut(cut []float32) { l.cut = cut }
 // Layers runs blocks [lo, hi) for the row at pos in x, its rotary tables cs,
 // one row at a time and no head: false where a block is declined
 // (Declined) or fails (Err).
-func (l *Lanes) Layers(lo, hi, pos, n int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
-	l.why, l.at, l.err = nn.DeclineServes, -1, nil
+func (l *Lanes) Layers(lo, hi, pos, n int, x []float32, cs device.RopeTables, head *device.Head) bool {
+	l.why, l.at, l.err = device.DeclineServes, -1, nil
 	if n > 1 && head == nil {
 		return l.chunk(lo, hi, pos, n, x, cs)
 	}
@@ -298,12 +299,12 @@ func (l *Lanes) Layers(lo, hi, pos, n int, x []float32, cs nn.RopeTables, head *
 			l.err = err
 			return false
 		}
-		if why != nn.DeclineServes {
+		if why != device.DeclineServes {
 			l.why, l.at = why, li
-			l.e.steps.Decline(nn.PartBlock, why)
+			l.e.steps.Decline(device.PartBlock, why)
 			return false
 		}
-		l.e.steps.Serve(nn.PartBlock)
+		l.e.steps.Serve(device.PartBlock)
 		// The caller traces a run's last block, whichever device ran it.
 		if l.trace != nil && li < hi-1 {
 			l.trace(li)
@@ -318,7 +319,7 @@ func (l *Lanes) Layers(lo, hi, pos, n int, x []float32, cs nn.RopeTables, head *
 // block makes, which must be want: agreed is false, having written
 // nothing, where it is not.
 func (l *Lanes) RunSplit(li, pos int, sum, row []float32, want, picks []uint32) (agreed, ok bool) {
-	l.why, l.at, l.err = nn.DeclineServes, -1, nil
+	l.why, l.at, l.err = device.DeclineServes, -1, nil
 	t, err := l.src.Ensure(li)
 	if err != nil {
 		l.err = err
@@ -333,13 +334,13 @@ func (l *Lanes) RunSplit(li, pos int, sum, row []float32, want, picks []uint32) 
 		l.err = err
 		return false, false
 	}
-	l.e.steps.Serve(nn.PartBlock)
+	l.e.steps.Serve(device.PartBlock)
 	return true, true
 }
 
 // Row runs block li's form of one row over st on the session the lanes are
 // attached to: its history and recurrent state the session's.
-func (l *Lanes) Row(li int, st *Step) (nn.Decline, error) {
+func (l *Lanes) Row(li int, st *Step) (device.Decline, error) {
 	st.History, st.Seqs = l.h, l.seqs
 	st.RecLi = l.recLi(li)
 	st.RecState, st.RecConv = l.recAddrs(st.RecLi)
@@ -348,7 +349,7 @@ func (l *Lanes) Row(li int, st *Step) (nn.Decline, error) {
 
 // Declined is the block the last call stopped at and why, DeclineServes
 // where none declined.
-func (l *Lanes) Declined() (int, nn.Decline) { return l.at, l.why }
+func (l *Lanes) Declined() (int, device.Decline) { return l.at, l.why }
 
 // RunErr is the last call's failure, nil where it ran or was declined.
 func (l *Lanes) RunErr() error { return l.err }
@@ -356,16 +357,16 @@ func (l *Lanes) RunErr() error { return l.err }
 // Err is why the last call declined: the block's decline,
 // and the composer's first error where the block was not formed.
 func (l *Lanes) Err() string {
-	if l.why == nn.DeclineServes {
+	if l.why == device.DeclineServes {
 		return ""
 	}
 	if cb, _ := l.e.Block(l.at); cb != nil && cb.Err != nil {
 		return fmt.Sprintf("the composer does not serve block %d on the CPU: %v", l.at, cb.Err)
 	}
-	if err := l.e.b.Err(); l.why == nn.DeclineNotFormed && err != nil {
+	if err := l.e.b.Err(); l.why == device.DeclineNotFormed && err != nil {
 		return fmt.Sprintf("the composer does not serve block %d on the CPU: %v", l.at, err)
 	}
-	if l.why == nn.DeclineNotFormed && l.e.comp.Err() != nil {
+	if l.why == device.DeclineNotFormed && l.e.comp.Err() != nil {
 		return fmt.Sprintf("the composer does not serve block %d on the CPU: %s (the first: %v)", l.at, l.why, l.e.comp.Err())
 	}
 	return fmt.Sprintf("the composer does not serve block %d on the CPU: %s", l.at, l.why)
@@ -373,7 +374,7 @@ func (l *Lanes) Err() string {
 
 // ErrCause is a decline's cause: a call the lanes refuse
 // is a decline, never a fault.
-func (l *Lanes) ErrCause() nn.FailCause { return nn.FailDecline }
+func (l *Lanes) ErrCause() device.FailCause { return device.FailDecline }
 
 // recLi is the block whose recurrent state block li steps: its own, or under
 // RecFault the first block's that holds one.
@@ -418,9 +419,9 @@ type SessionLanes struct {
 // rewind copies).
 func (s *SessionLanes) Bind(l *Lanes, of HistoryOf, pr Prompt) { s.l, s.of, s.pr = l, of, pr }
 
-// Layers runs blocks [lo, hi) for the row at pos (nn.LayerRunner) over the
+// Layers runs blocks [lo, hi) for the row at pos (device.Runner) over the
 // session's history.
-func (s *SessionLanes) Layers(lo, hi, pos, n int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
+func (s *SessionLanes) Layers(lo, hi, pos, n int, x []float32, cs device.RopeTables, head *device.Head) bool {
 	s.attach()
 	return s.l.Layers(lo, hi, pos, n, x, cs, head)
 }
@@ -452,7 +453,7 @@ func (s *SessionLanes) RunErr() error { return s.l.RunErr() }
 func (s *SessionLanes) Err() string { return s.l.Err() }
 
 // ErrCause is a decline's cause.
-func (s *SessionLanes) ErrCause() nn.FailCause { return s.l.ErrCause() }
+func (s *SessionLanes) ErrCause() device.FailCause { return s.l.ErrCause() }
 
 // CloseRun closes the fused pool region the last call left open.
 func (s *SessionLanes) CloseRun() { s.l.CloseRun() }
@@ -463,8 +464,8 @@ type ownRun struct{ a, b int }
 // LayersRows runs blocks [lo, hi) over the rows of x: row i
 // at position pos[i] of the sequence its slot names (slot[i] / seqLen), its
 // rotary tables the i-th of each of cs's, each block faulted in first.
-func (l *Lanes) LayersRows(lo, hi int, pos, slot []int, seqLen int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
-	l.why, l.at, l.err = nn.DeclineServes, -1, nil
+func (l *Lanes) LayersRows(lo, hi int, pos, slot []int, seqLen int, x []float32, cs device.RopeTables, head *device.Head) bool {
+	l.why, l.at, l.err = device.DeclineServes, -1, nil
 	if head != nil {
 		l.err = fmt.Errorf("cpudev: rows with a head are the head's call")
 		return false
@@ -478,13 +479,13 @@ func (l *Lanes) LayersRows(lo, hi int, pos, slot []int, seqLen int, x []float32,
 
 // blocksRows runs blocks [lo, hi) over the rows: their sequences seq, or
 // with own each row's session.
-func (l *Lanes) blocksRows(lo, hi int, x []float32, cs nn.RopeTables, seq, pos []int, own []*SessionLanes) bool {
+func (l *Lanes) blocksRows(lo, hi int, x []float32, cs device.RopeTables, seq, pos []int, own []*SessionLanes) bool {
 	return l.blocks(lo, hi, x, cs, seq, pos, own, -1)
 }
 
 // blocks is blocksRows for a prompt chunk's rows too: base the chunk's first
 // row in the prompt, -1 for a step's rows.
-func (l *Lanes) blocks(lo, hi int, x []float32, cs nn.RopeTables, seq, pos []int, own []*SessionLanes, base int) bool {
+func (l *Lanes) blocks(lo, hi int, x []float32, cs device.RopeTables, seq, pos []int, own []*SessionLanes, base int) bool {
 	for li := lo; li < hi; li++ {
 		t, err := l.src.Ensure(li)
 		if err != nil {
@@ -493,7 +494,7 @@ func (l *Lanes) blocks(lo, hi int, x []float32, cs nn.RopeTables, seq, pos []int
 		}
 		cb, why := l.e.Block(li)
 		switch {
-		case why != nn.DeclineServes:
+		case why != device.DeclineServes:
 		case cb.Rec:
 			why, err = l.recRows(li, cb, t, x, cs, seq, pos, own, base)
 		case own != nil:
@@ -505,12 +506,12 @@ func (l *Lanes) blocks(lo, hi int, x []float32, cs nn.RopeTables, seq, pos []int
 			l.err = err
 			return false
 		}
-		if why != nn.DeclineServes {
+		if why != device.DeclineServes {
 			l.why, l.at = why, li
-			l.e.steps.Decline(nn.PartBlock, why)
+			l.e.steps.Decline(device.PartBlock, why)
 			return false
 		}
-		l.e.steps.Serve(nn.PartBlock)
+		l.e.steps.Serve(device.PartBlock)
 		if l.h != nil {
 			l.h.Spent(li)
 		}
@@ -519,7 +520,7 @@ func (l *Lanes) blocks(lo, hi int, x []float32, cs nn.RopeTables, seq, pos []int
 }
 
 // call is a rows call over rows [a, b) of a step of n rows.
-func (l *Lanes) call(x []float32, cs nn.RopeTables, seq, pos []int, a, b, n int) RowsCall {
+func (l *Lanes) call(x []float32, cs device.RopeTables, seq, pos []int, a, b, n int) RowsCall {
 	d := l.width
 	pw := len(l.side) / n
 	c := RowsCall{X: x[a*d:], Stride: n * d, SideW: pw, CS: cs.From(a, n), CSW: cs.Widths(n), Seq: seq[a:b], Pos: pos[a:b]}
@@ -534,16 +535,16 @@ func (l *Lanes) call(x []float32, cs nn.RopeTables, seq, pos []int, a, b, n int)
 
 // rows runs block li's rows' form over the rows, each row's history in its
 // own sequence's pages.
-func (l *Lanes) rows(li int, t Tensors, x []float32, cs nn.RopeTables, seq, pos []int) (nn.Decline, error) {
+func (l *Lanes) rows(li int, t device.Tensors, x []float32, cs device.RopeTables, seq, pos []int) (device.Decline, error) {
 	f, why := l.RowsForm(li, t)
-	if why != nn.DeclineServes {
+	if why != device.DeclineServes {
 		return why, nil
 	}
-	if why, err := l.ReadyRows(li, f, pos); err != nil || why != nn.DeclineServes {
+	if why, err := l.ReadyRows(li, f, pos); err != nil || why != device.DeclineServes {
 		return why, err
 	}
 	c := l.call(x, cs, seq, pos, 0, len(pos), len(pos))
-	return nn.DeclineServes, l.Rows(li, f, t, &c)
+	return device.DeclineServes, l.Rows(li, f, t, &c)
 }
 
 // sessionRows runs block li over the rows of a step across sessions, row
@@ -551,7 +552,7 @@ func (l *Lanes) rows(li int, t Tensors, x []float32, cs nn.RopeTables, seq, pos 
 // rows are made ready, each session's rows run on its own lanes' form, the
 // runs in order of position so a session's later row reads the keys its
 // earlier rows wrote.
-func (l *Lanes) sessionRows(li int, t Tensors, x []float32, cs nn.RopeTables, pos []int, own []*SessionLanes) (nn.Decline, error) {
+func (l *Lanes) sessionRows(li int, t device.Tensors, x []float32, cs device.RopeTables, pos []int, own []*SessionLanes) (device.Decline, error) {
 	n := len(pos)
 	for a := range n {
 		own[a].of.History().Own(li, pos[a])
@@ -571,11 +572,11 @@ func (l *Lanes) sessionRows(li int, t Tensors, x []float32, cs nn.RopeTables, po
 	for _, r := range l.oruns {
 		o := own[r.a]
 		f, why := o.l.RowsForm(li, t)
-		if why != nn.DeclineServes {
+		if why != device.DeclineServes {
 			return why, nil
 		}
 		o.attach()
-		if why, err := o.l.ReadyRows(li, f, pos[r.a:r.b]); err != nil || why != nn.DeclineServes {
+		if why, err := o.l.ReadyRows(li, f, pos[r.a:r.b]); err != nil || why != device.DeclineServes {
 			return why, err
 		}
 	}
@@ -585,17 +586,17 @@ func (l *Lanes) sessionRows(li int, t Tensors, x []float32, cs nn.RopeTables, po
 		o.attach()
 		c := l.call(x, cs, l.zeros, pos, r.a, r.b, n)
 		if err := o.l.Rows(li, f, t, &c); err != nil {
-			return nn.DeclineServes, err
+			return device.DeclineServes, err
 		}
 	}
-	return nn.DeclineServes, nil
+	return device.DeclineServes, nil
 }
 
 // recRows runs linear block li over the rows: on its rows' form where the
 // rows run on it whole (recWhole), else on its form of one row, a row at a
 // time in causal order, each stepping its own sequence's recurrent state --
 // with own, its session's (its sequence that session's 0).
-func (l *Lanes) recRows(li int, cb *Block, t Tensors, x []float32, cs nn.RopeTables, seq, pos []int, own []*SessionLanes, base int) (nn.Decline, error) {
+func (l *Lanes) recRows(li int, cb *Block, t device.Tensors, x []float32, cs device.RopeTables, seq, pos []int, own []*SessionLanes, base int) (device.Decline, error) {
 	n := len(pos)
 	pr := l.prompt
 	if base < 0 {
@@ -603,7 +604,7 @@ func (l *Lanes) recRows(li int, cb *Block, t Tensors, x []float32, cs nn.RopeTab
 	}
 	if own == nil && l.keep.whole() {
 		if f := l.recWhole(li, t, cb, seq, pos); f != nil {
-			if why, err := l.ReadyRows(li, f, pos); err != nil || why != nn.DeclineServes {
+			if why, err := l.ReadyRows(li, f, pos); err != nil || why != device.DeclineServes {
 				return why, err
 			}
 			if l.ChunkFault && base > 0 {
@@ -620,7 +621,7 @@ func (l *Lanes) recRows(li int, cb *Block, t Tensors, x []float32, cs nn.RopeTab
 				}
 				c := l.call(x, cs, seq, pos, a, b, n)
 				if err := l.Rows(li, f, t, &c); err != nil {
-					return nn.DeclineServes, err
+					return device.DeclineServes, err
 				}
 				if pr != nil {
 					pr.Seal(li, seq[a], pos[0]+b)
@@ -628,13 +629,13 @@ func (l *Lanes) recRows(li int, cb *Block, t Tensors, x []float32, cs nn.RopeTab
 				a = b
 			}
 			l.e.steps.Whole++
-			return nn.DeclineServes, nil
+			return device.DeclineServes, nil
 		}
 	}
 	if base >= 0 && l.bidir && cb.Bidir && n > 1 {
 		// A bidirectional chunk's rows each read the whole run (Rows'
 		// runs); the stepped form reads a row's past alone.
-		return nn.DeclineServes, fmt.Errorf("block %d: a bidirectional chunk of %d rows runs whole on its rows' form, "+
+		return device.DeclineServes, fmt.Errorf("block %d: a bidirectional chunk of %d rows runs whole on its rows' form, "+
 			"one sequence in order with no rewind mark, and these rows are not one", li, n)
 	}
 	if n > 1 {
@@ -645,7 +646,7 @@ func (l *Lanes) recRows(li int, cb *Block, t Tensors, x []float32, cs nn.RopeTab
 		l.order[i] = i
 	}
 	slices.SortStableFunc(l.order, func(a, b int) int { return pos[a] - pos[b] })
-	if _, why := l.b.Bind(cb.F, li, t); why != nn.DeclineServes {
+	if _, why := l.b.Bind(cb.F, li, t); why != device.DeclineServes {
 		return why, nil
 	}
 	d, stride := l.width, len(x)/l.streams
@@ -654,7 +655,7 @@ func (l *Lanes) recRows(li int, cb *Block, t Tensors, x []float32, cs nn.RopeTab
 	defer l.Attach(h, v)
 	for _, r := range l.order {
 		if l.toks == nil && cb.F.Toks {
-			return nn.DeclineServes, fmt.Errorf("model: block %d reads its rows' tokens, which the step gives none of", li)
+			return device.DeclineServes, fmt.Errorf("model: block %d reads its rows' tokens, which the step gives none of", li)
 		}
 		st := Step{X: x[r*d:], Stride: stride, Pos: pos[r], Tensors: t, Prompt: base >= 0}
 		if own != nil {
@@ -676,7 +677,7 @@ func (l *Lanes) recRows(li int, cb *Block, t Tensors, x []float32, cs nn.RopeTab
 		if cb.Cut > 0 {
 			st.Cut = l.cut[r*cb.Cut:]
 		}
-		if why, err := l.Row(li, &st); why != nn.DeclineServes || err != nil {
+		if why, err := l.Row(li, &st); why != device.DeclineServes || err != nil {
 			return why, err
 		}
 		if l.keep != nil && base >= 0 {
@@ -686,7 +687,7 @@ func (l *Lanes) recRows(li int, cb *Block, t Tensors, x []float32, cs nn.RopeTab
 			pr.Seal(li, st.Slot, pos[r]+1)
 		}
 	}
-	return nn.DeclineServes, nil
+	return device.DeclineServes, nil
 }
 
 // clearRec clears linear block li's summary of sequence slot (ChunkFault).
@@ -701,7 +702,7 @@ func (l *Lanes) clearRec(li, slot int) {
 // chunk runs blocks [lo, hi) over a prompt chunk's n rows of the sequence
 // SetPromptRows named, at positions pos..pos+n-1; a non-causal prompt's
 // chunk is one run of rows attending both ways.
-func (l *Lanes) chunk(lo, hi, pos, n int, x []float32, cs nn.RopeTables) bool {
+func (l *Lanes) chunk(lo, hi, pos, n int, x []float32, cs device.RopeTables) bool {
 	l.seqBuf = slices.Grow(l.seqBuf[:0], n)[:n]
 	l.posBuf = slices.Grow(l.posBuf[:0], n)[:n]
 	for i := range n {
@@ -709,7 +710,7 @@ func (l *Lanes) chunk(lo, hi, pos, n int, x []float32, cs nn.RopeTables) bool {
 	}
 	if l.bidir {
 		runs, windowed, wins := l.runs, l.windowed, l.wins
-		l.chunkRun[0] = nn.KeyRun{Lo: pos, Hi: pos + n}
+		l.chunkRun[0] = device.KeyRun{Lo: pos, Hi: pos + n}
 		l.runs, l.windowed = l.chunkRun[:], false
 		defer func() { l.runs, l.windowed, l.wins = runs, windowed, wins }()
 	}
@@ -724,7 +725,7 @@ func (l *Lanes) SetPromptRows(slot, base int, bidir bool) {
 // recWhole is linear block li's rows' form where the rows run on it whole:
 // several rows in causal order, each sequence's rows in order of position;
 // nil where not.
-func (l *Lanes) recWhole(li int, t Tensors, cb *Block, seq, pos []int) *Form {
+func (l *Lanes) recWhole(li int, t device.Tensors, cb *Block, seq, pos []int) *Form {
 	if len(pos) < 2 || cb.Rows == nil || !slices.IsSorted(pos) {
 		return nil
 	}
@@ -738,7 +739,7 @@ func (l *Lanes) recWhole(li int, t Tensors, cb *Block, seq, pos []int) *Form {
 		}
 		l.last[q] = pos[i]
 	}
-	if f, why := l.RowsForm(li, t); why == nn.DeclineServes {
+	if f, why := l.RowsForm(li, t); why == device.DeclineServes {
 		return f
 	}
 	return nil
@@ -758,7 +759,7 @@ func (s *SessionLanes) SetPromptRows(slot, base int, bidir bool) {
 }
 
 // LayersRows runs blocks [lo, hi) over the session's rows.
-func (s *SessionLanes) LayersRows(lo, hi int, pos, slot []int, seqLen int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
+func (s *SessionLanes) LayersRows(lo, hi int, pos, slot []int, seqLen int, x []float32, cs device.RopeTables, head *device.Head) bool {
 	s.attach()
 	return s.l.LayersRows(lo, hi, pos, slot, seqLen, x, cs, head)
 }
@@ -766,9 +767,9 @@ func (s *SessionLanes) LayersRows(lo, hi int, pos, slot []int, seqLen int, x []f
 // LayersSessions runs blocks [lo, hi) over a step's rows across sessions,
 // row i's session sess[i] -- its calls on this device,
 // a SessionLanes.
-func (s *SessionLanes) LayersSessions(lo, hi int, sess []nn.LayerRunner, pos []int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
+func (s *SessionLanes) LayersSessions(lo, hi int, sess []device.Runner, pos []int, x []float32, cs device.RopeTables, head *device.Head) bool {
 	l := s.l
-	l.why, l.at, l.err = nn.DeclineServes, -1, nil
+	l.why, l.at, l.err = device.DeclineServes, -1, nil
 	if head != nil {
 		l.err = fmt.Errorf("cpudev: rows with a head are the head's call")
 		return false
@@ -789,12 +790,12 @@ func (s *SessionLanes) LayersSessions(lo, hi int, sess []nn.LayerRunner, pos []i
 }
 
 // SetKeyRuns hands the lanes the prompt's runs.
-func (s *SessionLanes) SetKeyRuns(full, windowed []nn.KeyRun) {
+func (s *SessionLanes) SetKeyRuns(full, windowed []device.KeyRun) {
 	s.l.SetKeyRuns(full, windowed)
 }
 
 // SetRowWindows hands the lanes each row's window.
-func (s *SessionLanes) SetRowWindows(wins []nn.KeyRun) { s.l.SetRowWindows(wins) }
+func (s *SessionLanes) SetRowWindows(wins []device.KeyRun) { s.l.SetRowWindows(wins) }
 
 // MigrateKV is the CPU's half of moving block li's history of pos positions:
 // the session's history takes k and v, or gives its rows
@@ -805,13 +806,13 @@ func (s *SessionLanes) MigrateKV(li int, k, v []float32, pos int, toDevice bool)
 
 // MigrateKVRange is MigrateKV of positions [from, pos).
 func (s *SessionLanes) MigrateKVRange(li, from, pos int, k, v []float32, toDevice bool) bool {
-	return s.of.History().MigrateKVRange(li, from, pos, k, v, toDevice, s.l.e.kvconv)
+	return s.of.History().MigrateKVRange(li, from, pos, k, v, toDevice, s.l.e.conv())
 }
 
 // MigrateHistory is the CPU's half of moving block li's history h past its
 // rows, through the device's conversions.
 func (s *SessionLanes) MigrateHistory(li, h int, e []float32, pos int, toDevice bool) bool {
-	return s.of.History().MigrateHistory(li, h, e, pos, toDevice, s.l.e.kvconv)
+	return s.of.History().MigrateHistory(li, h, e, pos, toDevice, s.l.e.conv())
 }
 
 // MigrateRec is the CPU's half of moving block li's recurrent state:

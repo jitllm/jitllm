@@ -4,13 +4,13 @@ import (
 	"fmt"
 
 	"github.com/jitllm/jitllm/backend"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // The head over a residual of several planes (a model of several residual
 // streams): its graph reads every plane, an input each, and binds the
-// tensors of its mix past the head's own (nn.Head.Mix), held for the model
+// tensors of its mix past the head's own (device.Head.Mix), held for the model
 // as the picture rows' are (rowsWeight, rowsVector).
 
 // headRole says r is a tensor the tier holds for every head: the
@@ -24,7 +24,7 @@ func headRole(r jlm.Role) bool {
 }
 
 // mixHolds says the head's mix p holds the tensor of role r.
-func mixHolds(p *nn.RowsPart, r jlm.Role) bool {
+func mixHolds(p *device.RowsPart, r jlm.Role) bool {
 	if p == nil || headRole(r) {
 		return false
 	}
@@ -37,7 +37,7 @@ func mixHolds(p *nn.RowsPart, r jlm.Role) bool {
 
 // mixParts is the formats, weights and vectors the head's mix p binds, held
 // on the card.
-func (g *devTier) mixParts(p *nn.RowsPart) (composedPart, error) {
+func (g *devTier) mixParts(p *device.RowsPart) (composedPart, error) {
 	cp := composedPart{formats: map[jlm.Role]jlm.Type{}, weights: map[jlm.Role]*resident{}, vectors: map[jlm.Role]backend.Buf{}}
 	for r, w := range p.Weights {
 		if headRole(r) {

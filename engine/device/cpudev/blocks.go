@@ -6,8 +6,9 @@ import (
 	"unsafe"
 
 	"github.com/jitllm/jitllm/composer"
+	"github.com/jitllm/jitllm/engine/device"
+	"github.com/jitllm/jitllm/engine/history"
 	"github.com/jitllm/jitllm/graph"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // Row is one row of a block's call, as a decode step runs it: the row's
@@ -21,11 +22,11 @@ type Row struct {
 	Stride int
 	// Cut is the row a block cut in two reads in place of the residual.
 	Cut           []float32
-	CS            nn.RopeTables
+	CS            device.RopeTables
 	Side          []float32
 	Pages         []uint32
 	Keys, Values  unsafe.Pointer
-	Hists         []HistTable
+	Hists         []history.Hist
 	KeyStart, Pos int
 	// PagePos is the positions a page of the history holds.
 	PagePos int
@@ -127,12 +128,12 @@ type Rows struct {
 	Stride, Width, Streams int
 	Side                   []float32
 	SideW, SideOff         int
-	CS                     nn.RopeTables
-	CSW                    [nn.MaxRopeTables]int
+	CS                     device.RopeTables
+	CSW                    [device.MaxRopeTables]int
 	Pages                  []uint32
 	PagePos                int
 	Keys, Values           unsafe.Pointer
-	Hists                  []HistTable
+	Hists                  []history.Hist
 	Spans                  []uint32
 	Pos                    []int
 	Tok                    []int32
@@ -416,7 +417,7 @@ func faultRow(t []uint32, row, write bool) {
 }
 
 // tablesFrom is tables t, each w[i] a row, from row r on.
-func tablesFrom(t nn.RopeTables, w [nn.MaxRopeTables]int, r int) nn.RopeTables {
+func tablesFrom(t device.RopeTables, w [device.MaxRopeTables]int, r int) device.RopeTables {
 	for i, c := range t {
 		if c != nil {
 			t[i] = c[r*w[i]:]

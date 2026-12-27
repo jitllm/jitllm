@@ -6,8 +6,8 @@ import (
 	"sync"
 
 	"github.com/jitllm/jitllm/backend/vulkan"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
-	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/sched"
 )
 
@@ -90,7 +90,7 @@ func vulkanDriver(args []string) chan *vulkan.Driver {
 
 // openedDevices is what openDevices returned, handed across a goroutine.
 type openedDevices struct {
-	dev   nn.LayerDevice
+	dev   device.Card
 	close func()
 	name  string
 	err   error
@@ -135,7 +135,7 @@ func openDevicesBeside(spec string, vram sched.Mem, hostBudget uint64, streamGro
 // wins.
 //
 // extra is options the caller adds, such as -keep-free's (gpu.WithKeepFree).
-func openDevices(spec string, vram sched.Mem, hostBudget uint64, streamGroups, stepRows int, extra ...gpu.Option) (nn.LayerDevice, func(), string, error) {
+func openDevices(spec string, vram sched.Mem, hostBudget uint64, streamGroups, stepRows int, extra ...gpu.Option) (device.Card, func(), string, error) {
 	if hostBudget == 0 {
 		hostBudget = gcPlan().Budget()
 	}
@@ -190,7 +190,7 @@ func relocatable(spec string) error {
 
 // deviceStats is what the tier will admit about a run, which matters because
 // "over the configured budget" and "the card is full" are opposite facts.
-func deviceStats(d nn.LayerDevice) string {
+func deviceStats(d device.Card) string {
 	g, ok := d.(*gpu.GPU)
 	if !ok {
 		return ""
@@ -218,7 +218,7 @@ func deviceStats(d nn.LayerDevice) string {
 		float64(st.KVBytes)/gib)
 	// What ran on the matrix unit: "it made no difference" and "it never
 	// ran" are otherwise the same number.
-	if m, a := st.MatrixPart(nn.EveryPart), st.AttendPart(nn.EveryPart); m > 0 || a > 0 {
+	if m, a := st.MatrixPart(device.EveryPart), st.AttendPart(device.EveryPart); m > 0 || a > 0 {
 		s += fmt.Sprintf(", %d launches on the matrix unit (%d of them attention)", m, a)
 	}
 	// Whether the decode replayed a captured graph or issued its launches one
@@ -231,7 +231,7 @@ func deviceStats(d nn.LayerDevice) string {
 	if g.Devices() > 1 {
 		per := g.DevStats()
 		for i, n := range g.Placed() {
-			served, _ := per[i].ServedPart(nn.EveryPart)
+			served, _ := per[i].ServedPart(device.EveryPart)
 			s += fmt.Sprintf("\n          %-30s %d block(s), %d composed part step(s)",
 				per[i].Device, n, served)
 		}
@@ -310,7 +310,7 @@ func historyHome(s gpu.Stats) string {
 
 // hostReserved is how much of the host's weight budget the tier may fill with
 // device weights: nonzero only when a device's memory IS the host's.
-func hostReserved(d nn.LayerDevice) uint64 {
+func hostReserved(d device.Card) uint64 {
 	if g, ok := d.(*gpu.GPU); ok {
 		return g.HostReserved()
 	}
@@ -322,7 +322,7 @@ func hostReserved(d nn.LayerDevice) uint64 {
 //
 // The pool is named on every line: two 6 GiB budgets are 12 GiB on two cards
 // but come off the host's own budget for an integrated GPU.
-func deviceBudgets(d nn.LayerDevice) string {
+func deviceBudgets(d device.Card) string {
 	g, ok := d.(*gpu.GPU)
 	if !ok {
 		return ""

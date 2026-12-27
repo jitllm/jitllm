@@ -135,7 +135,7 @@ func digestOn(t *testing.T, path string, g *gpu.GPU) ([]uint64, []string) {
 	if g == nil {
 		s := digestInstance(t, m)
 		defer s.Close()
-		if e := s.cpu; e.Composer() != nil {
+		if e := execOf(s); e.Composer() != nil {
 			if ds, err = e.Composer().Digests(); err != nil {
 				t.Fatal(err)
 			}

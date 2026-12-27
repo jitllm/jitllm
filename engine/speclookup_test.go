@@ -12,10 +12,10 @@ import (
 
 	"github.com/jitllm/jitllm/model"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // The prompt-lookup gates. Greedy decoding through a lookup Speculator must be
@@ -64,7 +64,7 @@ func openLookupModel(t *testing.T, name string, opts ...Option) (*model.Model, [
 
 // lookupGreedy is n tokens through a lookup Speculator, on dev when it is not
 // nil.
-func lookupGreedy(t *testing.T, m *model.Model, io []Option, prompt []int32, n int, dev nn.LayerDevice, fault specFault,
+func lookupGreedy(t *testing.T, m *model.Model, io []Option, prompt []int32, n int, dev device.Card, fault specFault,
 	oracle []int32, opts ...SpecOption) ([]int32, SpecStats) {
 	t.Helper()
 	size := len(prompt) + 5*n + 8

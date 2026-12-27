@@ -1,7 +1,9 @@
 package cpudev
 
+import "github.com/jitllm/jitllm/engine/history"
+
 // recKeep is a session's copies of its recurrent state on the CPU device, as
-// a card keeps its own (nn.LayerRunner.RecMark): each block's state
+// a card keeps its own (device.Runner.RecMark): each block's state
 // as it was at the mark, copied as the block is first stepped after it, and
 // with rows asked each block's state after each of a call's first rows.
 type recKeep struct {
@@ -16,7 +18,7 @@ type recKeep struct {
 
 // stepping is the lanes about to step block li's state in view v: its state
 // copied first where a mark is set and the block has not stepped since.
-func (k *recKeep) stepping(v *View, li int) {
+func (k *recKeep) stepping(v *history.View, li int) {
 	if !k.marked || v == nil || li < 0 || li >= v.Blocks() {
 		return
 	}
@@ -35,7 +37,7 @@ func (k *recKeep) stepping(v *View, li int) {
 
 // stepped is the lanes having stepped block li's state in view v by row
 // row of the call: copied where the call keeps that row.
-func (k *recKeep) stepped(v *View, li, row int) {
+func (k *recKeep) stepped(v *history.View, li, row int) {
 	if row < 0 || row >= k.rows || v == nil || li < 0 || li >= v.Blocks() {
 		return
 	}

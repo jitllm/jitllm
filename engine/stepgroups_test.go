@@ -4,10 +4,10 @@ import (
 	"os"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestStepRunsOverStreamedExperts is TestStepRunsAdmitsAPromptBesideDecoding
@@ -64,8 +64,8 @@ func TestStepRunsOverStreamedExperts(t *testing.T) {
 						s0 := g.Stats()
 						got, rows := plan.together(t, m, g)
 						s1 := g.Stats()
-						n0, d0 := s0.ServedPart(nn.ComposedBlock)
-						n1, d1 := s1.ServedPart(nn.ComposedBlock)
+						n0, d0 := s0.ServedPart(device.ComposedBlock)
+						n1, d1 := s1.ServedPart(device.ComposedBlock)
 						switch {
 						case s1.StreamBlocks < moe:
 							t.Fatalf("%d blocks placed streamed of the %d mixtures: the configuration under test was not selected", s1.StreamBlocks, moe)

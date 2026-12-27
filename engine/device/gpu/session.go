@@ -3,8 +3,8 @@ package gpu
 import (
 	"slices"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // A session is one sequence; a tier is one model. The per-sequence state (the
@@ -12,7 +12,7 @@ import (
 // can share one tier's weights without writing each other's history. See
 // .notes/design/device-sessions.md.
 //
-// nn.LayerDevice does not grow a session argument: model.State obtains its
+// device.Card does not grow a session argument: model.State obtains its
 // device through a type assertion, so Attach hands back a view that satisfies
 // the same interface and carries the session with it.
 //
@@ -32,7 +32,7 @@ import (
 //
 // The zero session -- a caller that uses *GPU directly -- still works and is
 // exactly the single-instance behaviour every existing gate measures.
-func (g *GPU) Attach() nn.LayerDevice {
+func (g *GPU) Attach() device.View {
 	s := &Session{g: g, sid: g.sessions.Add(1)}
 	return s
 }
@@ -61,7 +61,7 @@ type Session struct {
 	// cut is the cut rows the next call's first half writes (SetCut).
 	cut []float32
 	// split is what a split step fills (SetSplit).
-	split *nn.SplitOut
+	split *device.SplitOut
 	// form is the rows of the call whose codes the next prompt calls run
 	// (SetForm).
 	form int
@@ -73,7 +73,7 @@ type Session struct {
 // The calls below are the tier's, the same for each of its sessions.
 
 // Attach is a fresh session of s's tier.
-func (s *Session) Attach() nn.LayerDevice { return s.g.Attach() }
+func (s *Session) Attach() device.View { return s.g.Attach() }
 
 // HostReserved is the tier's.
 func (s *Session) HostReserved() uint64 { return s.g.HostReserved() }
@@ -217,12 +217,12 @@ func (s *Session) leave(ds []*devTier) {
 	}
 }
 
-func (s *Session) Layers(lo, hi, pos, n int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
+func (s *Session) Layers(lo, hi, pos, n int, x []float32, cs device.RopeTables, head *device.Head) bool {
 	defer s.leave(s.inputsTo(s.step()))
 	return s.g.layersFor(s.sid, lo, hi, pos, n, x, cs, head)
 }
 
-func (s *Session) PrepLayer(li int, p *nn.LayerPlan, w *nn.LayerWeights) bool {
+func (s *Session) PrepLayer(li int, p *device.LayerPlan, w *device.LayerWeights) bool {
 	if s.runs != nil {
 		return s.g.prepPlanned(s.sid, li, p, w)
 	}
@@ -257,7 +257,7 @@ func (s *Session) EndRuns() {
 	s.leave(r.ds)
 }
 
-func (s *Session) PrewarmLayer(li int, p *nn.LayerPlan, w *nn.LayerWeights) bool {
+func (s *Session) PrewarmLayer(li int, p *device.LayerPlan, w *device.LayerWeights) bool {
 	// Deliberately not under enter: PrewarmLayer must be safe to call while
 	// Layers is running, and it touches only the host-side pack.
 	return s.g.PrewarmLayer(li, p, w)
@@ -313,7 +313,7 @@ func (s *Session) MigrateKV(li int, k, v []float32, pos int, toDevice bool) bool
 	return s.g.migrateKV(s.sid, li, k, v, pos, toDevice)
 }
 
-// MigrateKVRange is nn.LayerDevice's; see GPU.migrateKVFrom.
+// MigrateKVRange is device.Card's; see GPU.migrateKVFrom.
 func (s *Session) MigrateKVRange(li, from, pos int, k, v []float32, toDevice bool) bool {
 	defer s.leave(s.enter())
 	return s.g.migrateKVFrom(s.sid, li, from, k, v, pos, toDevice)
@@ -417,14 +417,14 @@ func (s *Session) Detach() {
 
 // SetKeyRuns records the runs for this session's calls that follow; see
 // GPU.SetKeyRuns.
-func (s *Session) SetKeyRuns(full, windowed []nn.KeyRun) {
+func (s *Session) SetKeyRuns(full, windowed []device.KeyRun) {
 	defer s.leave(s.step())
 	s.g.setKeyRuns(s.sid, full, windowed)
 }
 
 // SetRowWindows records one window a row for this session's calls that
 // follow; see GPU.SetRowWindows.
-func (s *Session) SetRowWindows(wins []nn.KeyRun) {
+func (s *Session) SetRowWindows(wins []device.KeyRun) {
 	defer s.leave(s.step())
 	s.g.setRowWindows(s.sid, wins)
 }
@@ -447,7 +447,7 @@ func (s *Session) ReleaseLayers(lo, hi int) {
 }
 
 // ReleaseLayersHome and UploadKV are the tier's for this session.
-func (s *Session) ReleaseLayersHome(lo, hi int, home nn.Homer) {
+func (s *Session) ReleaseLayersHome(lo, hi int, home device.Homer) {
 	defer s.leave(s.enter())
 	s.g.releaseLayers(s.sid, lo, hi, true, home)
 }
@@ -457,13 +457,13 @@ func (s *Session) UploadKV(li, page int, key string, k, v []float32, end int) bo
 	return s.g.uploadKV(s.sid, li, page, key, k, v, end)
 }
 
-// ReleaseForms is nn.LayerDevice's for this session.
+// ReleaseForms is device.Card's for this session.
 func (s *Session) ReleaseForms(lo, hi int) {
 	defer s.leave(s.enter())
 	s.g.releaseLayers(s.sid, lo, hi, false, nil)
 }
 
-// EmbedRows is nn.LayerDevice's: the rows are gathered on the card holding the
+// EmbedRows is device.Card's: the rows are gathered on the card holding the
 // head, under this session's device locks like any other call.
 func (s *Session) EmbedRows(ids []int32, pos int, dst []float32) bool {
 	// The session's inputs first: whether its calls are a prompt's decides
@@ -472,7 +472,7 @@ func (s *Session) EmbedRows(ids []int32, pos int, dst []float32) bool {
 	return s.g.embedRows(s.sid, ids, pos, dst)
 }
 
-func (s *Session) PrepHead(h *nn.Head) bool {
+func (s *Session) PrepHead(h *device.Head) bool {
 	defer s.leave(s.offer())
 	return s.g.prepHead(s.sid, h)
 }
@@ -511,12 +511,12 @@ func (s *Session) Err() string {
 	}
 }
 
-func (s *Session) PrepLayerOn(name string, li int, p *nn.LayerPlan, w *nn.LayerWeights) (bool, error) {
+func (s *Session) PrepLayerOn(name string, li int, p *device.LayerPlan, w *device.LayerWeights) (bool, error) {
 	defer s.leave(s.offer())
 	return s.g.prepLayerOn(s.sid, name, li, p, w)
 }
 
-func (s *Session) PrepHeadOn(name string, h *nn.Head) (bool, error) {
+func (s *Session) PrepHeadOn(name string, h *device.Head) (bool, error) {
 	defer s.leave(s.offer())
 	return s.g.prepHeadOn(s.sid, name, h)
 }
@@ -526,26 +526,26 @@ func (s *Session) ReleaseHead() {
 	s.g.releaseHead(s.sid)
 }
 
-// StageBlock is nn.LayerDevice's: deliberately not under enter, since it runs
+// StageBlock is device.Card's: deliberately not under enter, since it runs
 // beside this session's steps on the block's current device (GPU.stageBlock).
-func (s *Session) StageBlock(li int, to string, p *nn.LayerPlan, w *nn.LayerWeights, positions int) bool {
+func (s *Session) StageBlock(li int, to string, p *device.LayerPlan, w *device.LayerWeights, positions int) bool {
 	return s.g.stageBlock(s.sid, li, to, p, w, positions)
 }
 
-// RetireMoved is nn.LayerDevice's; see GPU.RetireMoved.
+// RetireMoved is device.Card's; see GPU.RetireMoved.
 func (s *Session) RetireMoved() { s.g.RetireMoved() }
 
-// TakenStaged is nn.LayerDevice's; see GPU.takenStaged.
+// TakenStaged is device.Card's; see GPU.takenStaged.
 func (s *Session) TakenStaged() int { return s.g.takenStaged(s.sid) }
 
-func (s *Session) StageHead(to string, h *nn.Head) bool { return s.g.stageHead(to, h) }
+func (s *Session) StageHead(to string, h *device.Head) bool { return s.g.stageHead(to, h) }
 
 func (s *Session) Unstage(lo, hi int) {
 	defer s.leave(s.enter())
 	s.g.Unstage(lo, hi)
 }
 
-func (s *Session) MoveBlock(li int, to string, p *nn.LayerPlan, w *nn.LayerWeights, pos int) (nn.BlockMoved, error) {
+func (s *Session) MoveBlock(li int, to string, p *device.LayerPlan, w *device.LayerWeights, pos int) (device.BlockMoved, error) {
 	defer s.leave(s.enter())
 	return s.g.moveBlock(s.sid, li, to, p, w, pos)
 }

@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/internal/testdevices"
-	"github.com/jitllm/jitllm/nn"
 	v1 "github.com/jitllm/jitllm/server/gen/jitllm/v1"
 )
 
@@ -30,7 +30,7 @@ func newOrchFixture(t *testing.T, cfg Config) *orchFixture {
 		{"a", "Qwen3-0.6B-Q8_0.jlm"},
 		{"b", "Llama-3.2-1B-Instruct-Q4_K_M.jlm"},
 	} {
-		if _, err := e.LoadModel(LoadOptions{Path: modelPath(t, m.file), ModelID: m.id, DeviceIDs: []string{spec, nn.CPU}}); err != nil {
+		if _, err := e.LoadModel(LoadOptions{Path: modelPath(t, m.file), ModelID: m.id, DeviceIDs: []string{spec, device.CPU}}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := e.LoadModel(LoadOptions{Path: modelPath(t, m.file), ModelID: m.id + "-host", DeviceIDs: []string{"cpu"}}); err != nil {

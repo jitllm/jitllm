@@ -4,9 +4,9 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/backend"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/format/quant"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestAnUnknownHostTakesTheUnifiedDevicesOwnFigure: on darwin the host budget
@@ -33,7 +33,7 @@ func TestAnUnknownHostTakesTheUnifiedDevicesOwnFigure(t *testing.T) {
 // then gives blocks back from the end until the whole context's history fits,
 // as the model's placement does for its pages. It returns the tier and how
 // many blocks it holds.
-func fullCard(t *testing.T, p *nn.LayerPlan, capBytes int, cfg func(*Config)) (*GPU, *fakeDev, int) {
+func fullCard(t *testing.T, p *device.LayerPlan, capBytes int, cfg func(*Config)) (*GPU, *fakeDev, int) {
 	t.Helper()
 	d := &fakeDev{capBytes: capBytes}
 	g, err := New([]Slot{{Dev: d, Bytes: uint64(capBytes)}}, WithDeviceTune(TuneOff), WithConfig(cfg))
@@ -56,7 +56,7 @@ func fullCard(t *testing.T, p *nn.LayerPlan, capBytes int, cfg func(*Config)) (*
 
 // scratchAndBlock sizes the reservation, and one block with the whole
 // context's history, on an unbounded card.
-func scratchAndBlock(t *testing.T, p *nn.LayerPlan, cfg func(*Config)) (scratch, block uint64) {
+func scratchAndBlock(t *testing.T, p *device.LayerPlan, cfg func(*Config)) (scratch, block uint64) {
 	t.Helper()
 	g, err := New([]Slot{{Dev: &fakeDev{}, Bytes: 1 << 40}}, WithDeviceTune(TuneOff), WithConfig(cfg))
 	if err != nil {
@@ -87,15 +87,15 @@ func TestAPromptFindsItsScratchOnAFullCard(t *testing.T) {
 	capBytes := int(scratch + 3*block + block/2)
 	run := func(reserve bool) (Stats, int, bool) {
 		g, _, n := fullCard(t, p, capBytes, func(c *Config) { c.NoScratchReserve = !reserve })
-		x := make([]float32, nn.MaxDevicePrefillChunk*p.NEmbd)
-		cs := make([]float32, nn.MaxDevicePrefillChunk*p.NRot)
-		ok := g.Layers(0, n, 0, nn.MaxDevicePrefillChunk, x, nn.RopeTables{cs}, nil)
+		x := make([]float32, device.MaxPrefillChunk*p.NEmbd)
+		cs := make([]float32, device.MaxPrefillChunk*p.NRot)
+		ok := g.Layers(0, n, 0, device.MaxPrefillChunk, x, device.RopeTables{cs}, nil)
 		return g.Stats(), n, ok
 	}
 	st, n, ok := run(true)
 	t.Logf("reserved: %d blocks, scratch %d bytes for %d rows, chunk ok %v, %d split(s): %s",
 		n, st.ScratchBytes, st.ReservedPrompt, ok, st.PromptSplits, st.LastErr)
-	if !ok || st.PromptSplits != 0 || st.ReservedPrompt != nn.MaxDevicePrefillChunk {
+	if !ok || st.PromptSplits != 0 || st.ReservedPrompt != device.MaxPrefillChunk {
 		t.Fatalf("the reserved card split or failed the chunk: ok %v, %d split(s), %d rows reserved: %s",
 			ok, st.PromptSplits, st.ReservedPrompt, st.LastErr)
 	}
@@ -120,7 +120,7 @@ func TestAStepAtMaxRowsFitsAFullCard(t *testing.T) {
 	const vocab = 4096
 	p := fakePlan()
 	p.Vocab = vocab
-	step := func(c *Config) { c.StepRows = nn.MaxDevicePrefillChunk }
+	step := func(c *Config) { c.StepRows = device.MaxPrefillChunk }
 	scratch, block := scratchAndBlock(t, p, step)
 	head := uint64(vocab*(p.NEmbd/32)*18 + 2*vocab*4 + p.NEmbd*4)
 	capBytes := int(scratch + 3*block + head + block/2)
@@ -132,9 +132,9 @@ func TestAStepAtMaxRowsFitsAFullCard(t *testing.T) {
 		g, _, n := fullCard(t, p, capBytes, cfg)
 		// The head goes where the last block is, and on a full card it needs
 		// the room of the blocks after the seam: the model's placeHead.
-		h := &nn.Head{
-			Vectors: []nn.RoleVector{{Role: jlm.RoleOutputNorm, V: make([]float32, p.NEmbd)}},
-			W:       nn.Weight{T: quant.Q4_0, Data: make([]byte, vocab*(p.NEmbd/32)*18), Rows: vocab, K: p.NEmbd},
+		h := &device.Head{
+			Vectors: []jlm.RoleVector{{Role: jlm.RoleOutputNorm, V: make([]float32, p.NEmbd)}},
+			W:       jlm.Weight{T: quant.Q4_0, Data: make([]byte, vocab*(p.NEmbd/32)*18), Rows: vocab, K: p.NEmbd},
 			Logits:  make([]float32, vocab),
 		}
 		headGraphs(h, p, jlm.RoleOutput)
@@ -145,27 +145,27 @@ func TestAStepAtMaxRowsFitsAFullCard(t *testing.T) {
 			n--
 			g.ReleaseLayers(n, n+1)
 		}
-		pos := make([]int, nn.MaxDevicePrefillChunk)
+		pos := make([]int, device.MaxPrefillChunk)
 		for i := range pos {
 			pos[i] = i
 		}
-		x := make([]float32, nn.MaxDevicePrefillChunk*p.NEmbd)
-		cs := make([]float32, nn.MaxDevicePrefillChunk*p.NRot)
-		ok := g.LayersRows(0, n, pos, pos, p.MaxSeq, x, nn.RopeTables{cs}, h)
+		x := make([]float32, device.MaxPrefillChunk*p.NEmbd)
+		cs := make([]float32, device.MaxPrefillChunk*p.NRot)
+		ok := g.LayersRows(0, n, pos, pos, p.MaxSeq, x, device.RopeTables{cs}, h)
 		return g.Stats(), n, ok
 	}
 	st, n, ok := run(true)
 	t.Logf("reserved: %d blocks, scratch %d bytes, step %d rows, ok %v: %s",
 		n, st.ScratchBytes, st.ReservedStep, ok, st.LastErr)
-	if !ok || st.ReservedStep != nn.MaxDevicePrefillChunk {
+	if !ok || st.ReservedStep != device.MaxPrefillChunk {
 		t.Fatalf("a %d-row step on the reserved card: ok %v, %d rows reserved: %s",
-			nn.MaxDevicePrefillChunk, ok, st.ReservedStep, st.LastErr)
+			device.MaxPrefillChunk, ok, st.ReservedStep, st.LastErr)
 	}
 	vst, vn, vok := run(false)
 	t.Logf("unreserved: %d blocks, ok %v: %s", vn, vok, vst.LastErr)
 	if vok {
 		t.Fatalf("with nothing reserved at placement a %d-row step still ran on %d blocks: the gate does not discriminate",
-			nn.MaxDevicePrefillChunk, vn)
+			device.MaxPrefillChunk, vn)
 	}
 }
 
@@ -187,10 +187,10 @@ func TestTheScratchIsChargedAndReturned(t *testing.T) {
 	dt := g.devs[0]
 	// A chunk narrower than the reserved width runs on the reserved width's
 	// scratch, built at the placement: the step builds none.
-	x := make([]float32, nn.MaxDevicePrefillChunk*p.NEmbd)
-	cs := make([]float32, nn.MaxDevicePrefillChunk*p.NRot)
+	x := make([]float32, device.MaxPrefillChunk*p.NEmbd)
+	cs := make([]float32, device.MaxPrefillChunk*p.NRot)
 	widths := len(dt.bbs)
-	if !g.Layers(0, 3, 0, 64, x[:64*p.NEmbd], nn.RopeTables{cs[:64*p.NRot]}, nil) {
+	if !g.Layers(0, 3, 0, 64, x[:64*p.NEmbd], device.RopeTables{cs[:64*p.NRot]}, nil) {
 		t.Fatalf("a 64-row chunk: %s", g.Err())
 	}
 	if dt.scratch == 0 || widths == 0 {

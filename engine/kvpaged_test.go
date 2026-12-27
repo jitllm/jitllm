@@ -12,7 +12,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jitllm/jitllm/nn/history"
+	"github.com/jitllm/jitllm/engine/device"
+	"github.com/jitllm/jitllm/engine/history"
+	"github.com/jitllm/jitllm/graph"
 
 	"github.com/jitllm/jitllm/model"
 
@@ -20,7 +22,6 @@ import (
 	"github.com/jitllm/jitllm/format/quant"
 	"github.com/jitllm/jitllm/internal/fakecard"
 	"github.com/jitllm/jitllm/internal/testmodels"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestPagedKVIsTokenIdenticalToOnePage: splitting the history into pages must
@@ -30,7 +31,7 @@ import (
 // gives one page whose bytes are the flat cache, so there is no second
 // implementation to drift. It asserts token identity rather than an NMSE bound
 // (a page-boundary bug hides inside the cross-tier logit band); equality is
-// reachable because nn.AttnAccInto reproduces the contiguous FMA order exactly.
+// reachable because the attention kernel reproduces the contiguous FMA order exactly.
 func TestPagedKVIsTokenIdenticalToOnePage(t *testing.T) {
 	path := jlmOf(t, testmodels.Path("tinyllama-1.1b-q3_K_M.gguf"))
 	m, err := model.Open(path)
@@ -955,7 +956,7 @@ func TestNamespaceSurvivesTheF16StepDown(t *testing.T) {
 	// The real path: the rebuild setKVFmt makes when a served instance takes
 	// the pool's first instance's format (Pool.Serve).
 	mustBudget(t, s, 1<<20)
-	s.setKVFmt(nn.KVF32)
+	s.setKVFmt(graph.KVF32)
 	if got := s.CacheNamespace(); got != "tinyllama/q3_K_M/stepdown" {
 		t.Fatalf("the namespace is %q after the step-down: pages would go to the "+
 			"process-local session id and no later run could find them", got)
@@ -1074,7 +1075,7 @@ func TestSealDoesNotClaimPagesItCouldNotStore(t *testing.T) {
 	}
 }
 
-// mirrorDevice is a LayerDevice that keeps its own KV and recurrent state and
+// mirrorDevice is a card that keeps its own KV and recurrent state and
 // hands them back: enough to test that the engine pulls the history down and
 // seals it, without a card.
 type mirrorDevice struct {
@@ -1087,7 +1088,7 @@ type mirrorDevice struct {
 	migrated int
 }
 
-func (d *mirrorDevice) Attach() nn.LayerDevice { return d }
+func (d *mirrorDevice) Attach() device.View { return d }
 
 func newMirrorDevice() *mirrorDevice {
 	return &mirrorDevice{kv: map[int][]float32{}, rec: map[int][]float32{}, ent: map[int][]float32{}}
@@ -1096,12 +1097,12 @@ func newMirrorDevice() *mirrorDevice {
 func (d *mirrorDevice) MatVec([]float32, quant.Type, []byte, []float32, int, int) bool {
 	return false
 }
-func (d *mirrorDevice) PrepLayer(int, *nn.LayerPlan, *nn.LayerWeights) bool { return true }
-func (d *mirrorDevice) Layers(int, int, int, int, []float32, nn.RopeTables, *nn.Head) bool {
+func (d *mirrorDevice) PrepLayer(int, *device.LayerPlan, *device.LayerWeights) bool { return true }
+func (d *mirrorDevice) Layers(int, int, int, int, []float32, device.RopeTables, *device.Head) bool {
 	return false // decline the block: the host computes, which is what we compare against
 }
-func (d *mirrorDevice) PrepHead(*nn.Head) bool { return false }
-func (d *mirrorDevice) HeadResident() bool     { return false }
+func (d *mirrorDevice) PrepHead(*device.Head) bool { return false }
+func (d *mirrorDevice) HeadResident() bool         { return false }
 func (d *mirrorDevice) MigrateKV(li int, k, v []float32, pos int, toDevice bool) bool {
 	if pos <= 0 {
 		return true
@@ -1176,7 +1177,7 @@ func (d *mirrorDevice) MigrateRec(li int, conv, state []float32, toDevice bool) 
 func (d *mirrorDevice) ReserveKV(int) bool     { return true }
 func (d *mirrorDevice) ReleaseLayers(int, int) {}
 func (d *mirrorDevice) Reserve(int, int) bool  { return true }
-func (d *mirrorDevice) PrewarmLayer(int, *nn.LayerPlan, *nn.LayerWeights) bool {
+func (d *mirrorDevice) PrewarmLayer(int, *device.LayerPlan, *device.LayerWeights) bool {
 	return false
 }
 
@@ -1419,16 +1420,16 @@ func TestKVPagesRelocateWithTheLayer(t *testing.T) {
 	for _, name := range relocModels() {
 		for _, c := range []struct {
 			name string
-			kt   model.KVType
-		}{{"f32", model.KVF32}, {"f16", model.KVF16}, {"q8_0", model.KVQ8_0}, {"q4_0", model.KVQ4_0}, {"q4_1", model.KVQ4_1},
-			{"q5_0", model.KVQ5_0}, {"q5_1", model.KVQ5_1}, {"iq4_nl", model.KVIQ4_NL}, {"bf16", model.KVBF16}} {
+			kt   graph.KVType
+		}{{"f32", graph.KVF32}, {"f16", graph.KVF16}, {"q8_0", graph.KVQ8_0}, {"q4_0", graph.KVQ4_0}, {"q4_1", graph.KVQ4_1},
+			{"q5_0", graph.KVQ5_0}, {"q5_1", graph.KVQ5_1}, {"iq4_nl", graph.KVIQ4_NL}, {"bf16", graph.KVBF16}} {
 			t.Run(name+"/"+c.name, func(t *testing.T) { kvPagesRelocateWithTheLayer(t, jlmOf(t, testmodels.Path(name)), c.kt, w) })
 		}
 	}
 }
 
 // kvPagesRelocateWithTheLayer is TestKVPagesRelocateWithTheLayer on one model.
-func kvPagesRelocateWithTheLayer(t *testing.T, path string, kt model.KVType, w *fuseWatch) {
+func kvPagesRelocateWithTheLayer(t *testing.T, path string, kt graph.KVType, w *fuseWatch) {
 	// Untuned: the logit sum below is held bit for bit, and a kernel pick
 	// timed mid-run (the arm64 per-shape choice) moves the reduction order
 	// between the two arms.
@@ -1518,7 +1519,7 @@ func kvPagesRelocateWithTheLayer(t *testing.T, path string, kt model.KVType, w *
 			if moved == 0 {
 				t.Fatal("MigrateKV was never called, so the history did not travel")
 			}
-			if kt == model.KVF16 && kvRan(s) == 0 {
+			if kt == graph.KVF16 && kvRan(s) == 0 {
 				t.Fatal("the binary16 history travelled without the CPU device's composed conversions")
 			}
 		}

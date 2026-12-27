@@ -5,9 +5,9 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
-	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/graph"
 )
 
 // TestCutBlocksKeepATypedHistory: TestRoutedExpertsRunOnTheCPUBesideTheCard
@@ -20,14 +20,14 @@ import (
 func TestCutBlocksKeepATypedHistory(t *testing.T) {
 	ids := []int32{1, 5, 9, 13, 2}
 	toks := []int32{3, 7, 11, 4}
-	for _, kt := range []model.KVType{model.KVQ8_0, model.KVQ4_0} {
+	for _, kt := range []graph.KVType{graph.KVQ8_0, graph.KVQ4_0} {
 		for _, dev := range stepDevices() {
 			t.Run(kt.String()+"/"+dev, func(t *testing.T) {
 				m, _, openOpts := openMoE(t, "synth-qwen2moe")
 				defer m.Close()
 				io := append(slices.Clip(openOpts), WithKVType(kt))
 				want := cpuDecode(t, m, ids, toks, io...)
-				card, _, _ := composedDecode(t, m, slices.Clip(io), dev, ids, toks, nn.ComposedBlock, false, false)
+				card, _, _ := composedDecode(t, m, slices.Clip(io), dev, ids, toks, device.ComposedBlock, false, false)
 				g, err := openGPU(t, append([]gpu.Option{gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff)}, testTierOpts(t)...)...)
 				if err != nil || g == nil {
 					noDevice(t, dev, err)

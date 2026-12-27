@@ -9,9 +9,9 @@ import (
 
 	"github.com/jitllm/jitllm/model"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestSpecGreedyOnDevice is the contract on a device: the trunk and the
@@ -235,12 +235,12 @@ func specFaultDev(t *testing.T, m *model.Model, prompt []int32, n int, g *gpu.GP
 //     margin-only judge would call a flip inside that band a defect.
 func devFlip(t *testing.T, m *model.Model, g *gpu.GPU, prompt, prefix []int32, a, b int32, io ...Option) (gap, perturb float64) {
 	t.Helper()
-	var on nn.LayerDevice
+	var on device.Card
 	if g != nil {
 		on = g
 	}
 	all := append(append([]int32(nil), prompt...), prefix...)
-	decode := func(dev nn.LayerDevice) []float32 {
+	decode := func(dev device.Card) []float32 {
 		st := testInstance(t, m, len(all)+2, io...)
 		defer st.Close()
 		if dev != nil {

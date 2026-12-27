@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestAHistoryReadAcrossCards: a block reading another block's history
@@ -239,7 +239,7 @@ func historyCopyRepages(t *testing.T, m *model.Model, io []Option, a, b string) 
 	prompt := crossPrompt(m, n, 0)
 	want, ids := crossWant(t, m, io, prompt, ntok, maxSeq)
 	g, err := openGPU(t, gpu.WithDevices(a+","+b), gpu.WithDeviceTune(gpu.TuneOff), gpu.WithConfig(func(c *gpu.Config) {
-		c.KVPageOn = map[string]int{gpu.DeviceName(a): 128, gpu.DeviceName(b): 256}
+		c.KVPageOn = map[string]int{device.Name(a): 128, device.Name(b): 256}
 	}))
 	if err != nil || g == nil {
 		noDevice(t, a+","+b, err)
@@ -475,7 +475,7 @@ func historyReadAcrossCards(t *testing.T, m *model.Model, io []Option, a, b stri
 		for li := range nl {
 			at, ok := st.DeviceOf(li)
 			if !ok {
-				at = nn.CPU
+				at = device.CPU
 			}
 			w = append(w, fmt.Sprintf("%d:%s", li, at))
 		}
@@ -491,7 +491,7 @@ func historyReadAcrossCards(t *testing.T, m *model.Model, io []Option, a, b stri
 	steps := []historyStep{
 		{at: 2, lo: src, hi: src + 1, to: b},
 		{at: 4, lo: src, hi: src + 1, to: a},
-		{at: 6, lo: src, hi: src + 1, to: nn.CPU},
+		{at: 6, lo: src, hi: src + 1, to: device.CPU},
 		{at: 8, lo: src, hi: src + 1, to: a},
 		{at: 10, lo: cut, hi: nl, to: b},
 	}
@@ -523,7 +523,7 @@ func historyReadAcrossCards(t *testing.T, m *model.Model, io []Option, a, b stri
 				t.Fatalf("token %d: blocks [%d,%d) to %s: %v", i, s.lo, s.hi, s.to, err)
 			}
 			want := s.to
-			if want == nn.CPU {
+			if want == device.CPU {
 				want = ""
 			}
 			for li := s.lo; li < s.hi; li++ {

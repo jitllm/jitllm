@@ -3,7 +3,7 @@ package cpu
 import "fmt"
 
 // ErrNoVNNI is Map refusing a kernel that contains VPDPBUSD on a host without
-// AVX-VNNI. It is a decline: the builders in nn skip the kernel (the packed
+// AVX-VNNI. It is a decline: the composer's builders skip the kernel (the packed
 // family has a pre-VNNI sequence to use instead) and a mandatory kernel's
 // mustMap names it.
 const ErrNoVNNI jitError = "cpu: this kernel contains VPDPBUSD and this host has no AVX-VNNI"

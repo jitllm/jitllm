@@ -3,9 +3,9 @@ package gpu
 import (
 	"math"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // This helper is untagged so the package compiles on darwin: the untagged
@@ -16,8 +16,8 @@ import (
 // MLP with biases, non-causal attention over the call's rows and no rotary.
 // NRot is zero, so initScratch emits no RoPE kernel and the copy path carries
 // k into the cache.
-func visionPlan() *nn.LayerPlan {
-	p := &nn.LayerPlan{
+func visionPlan() *device.LayerPlan {
+	p := &device.LayerPlan{
 		NonCausal: true, UngatedFFN: true,
 		NEmbd: 256, NHead: 4, NKVHead: 4, HeadDim: 64, NRot: 0, NFFN: 1024,
 		MaxSeq: 64, RMSEps: 1e-5,
@@ -29,7 +29,7 @@ func visionPlan() *nn.LayerPlan {
 // visionBlockGraph is p's block as the front end states a ViT's: biased
 // LayerNorms and projections, attention both ways over the call's rows, and
 // an ungated GELU MLP with its biases. The roles are visionBlocks'.
-func visionBlockGraph(p *nn.LayerPlan) *graph.Graph {
+func visionBlockGraph(p *device.LayerPlan) *graph.Graph {
 	b := graph.NewBlock(0)
 	qd := p.NHead * p.HeadDim
 	mapc := func(name string, f graph.MapFn, k float64, in ...graph.ValueID) graph.ValueID {

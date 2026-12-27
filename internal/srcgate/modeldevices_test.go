@@ -14,7 +14,7 @@ import (
 
 // TestTheModelHoldsNoDevice holds .notes/design/instance-paging.md's step 5: the
 // model holds nothing of a device. No type of model/ has a field whose type
-// names one of nn's interfaces -- the devices' vocabulary -- itself or inside
+// names one of engine/device's interfaces -- the devices' vocabulary -- itself or inside
 // a pointer, slice, map, channel or func type, and Model.Close calls nothing
 // but its container's Close: what a device keeps of the model goes with the
 // last instance holding it there. The violations, a registry of host-memory
@@ -27,12 +27,12 @@ func TestTheModelHoldsNoDevice(t *testing.T) {
 	}
 	fset := token.NewFileSet()
 	notTest := func(fi fs.FileInfo) bool { return !strings.HasSuffix(fi.Name(), "_test.go") }
-	nnPkgs, err := parser.ParseDir(fset, filepath.Join(root, "nn"), notTest, 0)
+	devPkgs, err := parser.ParseDir(fset, filepath.Join(root, "engine", "device"), notTest, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ifaces := map[string]bool{}
-	for _, p := range nnPkgs {
+	for _, p := range devPkgs {
 		for _, f := range p.Files {
 			for _, d := range f.Decls {
 				gd, ok := d.(*ast.GenDecl)
@@ -49,8 +49,8 @@ func TestTheModelHoldsNoDevice(t *testing.T) {
 			}
 		}
 	}
-	if len(ifaces) < 5 || !ifaces["LayerDevice"] || !ifaces["LayerRunner"] {
-		t.Fatalf("read %d of nn's interfaces: the gate read nothing", len(ifaces))
+	if len(ifaces) < 5 || !ifaces["Card"] || !ifaces["Runner"] {
+		t.Fatalf("read %d of engine/device's interfaces: the gate read nothing", len(ifaces))
 	}
 
 	pkgs, err := parser.ParseDir(fset, filepath.Join(root, "model"), notTest, 0)
@@ -77,13 +77,13 @@ func TestTheModelHoldsNoDevice(t *testing.T) {
 
 	src := `package model
 
-import "github.com/jitllm/jitllm/nn"
+import "github.com/jitllm/jitllm/engine/device"
 
-type pageAsk struct{ devs map[nn.LayerDevice]int }
+type pageAsk struct{ devs map[device.Card]int }
 
 type Model struct {
 	Container interface{ Close() error }
-	owners    []nn.LayerRunner
+	owners    []device.Card
 }
 
 func (m *Model) Close() error {
@@ -105,13 +105,13 @@ func (m *Model) Close() error {
 	}
 }
 
-// deviceFields is where f's struct types hold one of nn's interfaces, and how
+// deviceFields is where f's struct types hold one of engine/device's interfaces, and how
 // many struct types it has.
 func deviceFields(fset *token.FileSet, f *ast.File, ifaces map[string]bool) ([]string, int) {
 	name := ""
 	for _, im := range f.Imports {
-		if strings.Trim(im.Path.Value, `"`) == "github.com/jitllm/jitllm/nn" {
-			name = "nn"
+		if strings.Trim(im.Path.Value, `"`) == "github.com/jitllm/jitllm/engine/device" {
+			name = "device"
 			if im.Name != nil {
 				name = im.Name.Name
 			}
@@ -132,7 +132,7 @@ func deviceFields(fset *token.FileSet, f *ast.File, ifaces map[string]bool) ([]s
 					return true
 				}
 				if id, ok := se.X.(*ast.Ident); ok && name != "" && id.Name == name && ifaces[se.Sel.Name] {
-					out = append(out, fset.Position(fl.Pos()).String()+" nn."+se.Sel.Name)
+					out = append(out, fset.Position(fl.Pos()).String()+" device."+se.Sel.Name)
 				}
 				return true
 			})

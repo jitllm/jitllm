@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/engine/device"
 )
 
 // Prefix sharing on the card: the engine's prefix cache (engine.SharedStore,
@@ -454,7 +454,7 @@ func (g *devTier) homeNamed(li int, l *kvLayerPool) {
 
 // sendHome hands what the release read back to home and forgets it.
 // Callers hold g.mu.
-func (g *devTier) sendHome(home nn.Homer) {
+func (g *devTier) sendHome(home device.Homer) {
 	for i, h := range g.homed {
 		home.HomeKV(h.li, h.page, h.key, h.k, h.v)
 		g.homed[i] = homedPage{}

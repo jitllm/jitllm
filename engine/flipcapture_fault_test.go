@@ -6,8 +6,8 @@ import (
 	"math"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // dropFlipModels are the hybrids whose recurrent blocks a dropped capture
@@ -33,7 +33,7 @@ func TestADroppedCaptureFlipsOnce(t *testing.T) {
 			for i := range toks {
 				toks[i] = int32((int(ids[i%len(ids)])*7 + i) % m.Vocab.Size())
 			}
-			parts := nn.ComposedBlock | nn.ComposedHead
+			parts := device.ComposedBlock | device.ComposedHead
 			recorded := 0
 			for _, dev := range stepDevices() {
 				t.Run(dev, func(t *testing.T) {

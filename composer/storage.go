@@ -31,7 +31,7 @@ const (
 	// SourceRopePositions is the step's live row count, then a position a
 	// row.
 	SourceRopePositions
-	// SourceRopePlanes is the model's rotary planes (nn.Rope.TabPlanes).
+	// SourceRopePlanes is the model's rotary planes (graph.Rope.TabPlanes).
 	SourceRopePlanes
 	// SourceKeys and SourceValues are a part's history pools: pages of
 	// Step.Page positions of the width its kernels store, kept from step to

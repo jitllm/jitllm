@@ -622,7 +622,7 @@ func (g *devTier) stepFlip(sid uint64, l *layer) {
 }
 
 // groupRuns groups a ragged step's rows into runs, one a sequence: the rows
-// of one session at one base (nn.LayerRunner.LayersRows' slots), each run's rows in
+// of one session at one base (device.Runner.LayersRows' slots), each run's rows in
 // position order, with the run's session and its seat row -- its sequence's
 // place in the session's batch, (slot-pos)/seqLen. A step across sessions
 // seats each session's one sequence at row 0.

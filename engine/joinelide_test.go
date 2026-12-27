@@ -7,11 +7,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestHeadNormOverJoinedStreamsHoldsTheBand decodes teacher-forced with every
@@ -45,7 +45,7 @@ func TestHeadNormOverJoinedStreamsHoldsTheBand(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	parts := nn.ComposedBlock | nn.ComposedHead
+	parts := device.ComposedBlock | device.ComposedHead
 	ids := m.Vocab.Encode("The capital of France is", true)
 	toks := make([]int32, 24)
 	for i := range toks {

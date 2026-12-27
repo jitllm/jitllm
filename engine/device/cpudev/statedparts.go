@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"unsafe"
 
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/engine/device"
 )
 
 // Statement is a vision tower's parts on the CPU device, apart from its blocks
@@ -20,7 +20,7 @@ type Statement struct {
 	// frame the second) and bandOut a band form's own value, held from the
 	// first run of a class that needs them (fit); Bands counts the band runs.
 	band     []map[uint8]*Form
-	need     []nn.BandScratch
+	need     []device.BandScratch
 	acc      [2][]uint32
 	hacc     [2][]uint32
 	bandOut  []float32
@@ -28,8 +28,8 @@ type Statement struct {
 	Bands    int
 	head     *Form
 	taps     []*Form
-	dense    Tensors
-	tapsW    []Tensors
+	dense    device.Tensors
+	tapsW    []device.Tensors
 	bound    Bound
 	// places is the calls' IO, held from one to the next.
 	places places
@@ -44,7 +44,7 @@ type Statement struct {
 
 // NewTower composes p's parts on x, their weights read in dense and each
 // tap's in taps.
-func NewTower(x *Exec, p PartPlans, dense Tensors, taps []Tensors) (*Statement, error) {
+func NewTower(x *Exec, p device.PartPlans, dense device.Tensors, taps []device.Tensors) (*Statement, error) {
 	st := &Statement{x: x, dense: dense, tapsW: taps}
 	for _, cl := range p.Entry {
 		forms := map[uint8]*Form{}
@@ -104,9 +104,9 @@ func NewTower(x *Exec, p PartPlans, dense Tensors, taps []Tensors) (*Statement, 
 // run runs f over n rows at request req and positions pos, its weights read
 // in w (block li's, or no block's for li -1), its picture's words pic, its
 // graph's inputs and outputs io.
-func (st *Statement) run(f *Form, li int, w Tensors, n int, req, pos, pic []uint32, io ...[]float32) error {
+func (st *Statement) run(f *Form, li int, w device.Tensors, n int, req, pos, pic []uint32, io ...[]float32) error {
 	ws, why := st.x.Bindings().Bind(f, li, w)
-	if why != nn.DeclineServes {
+	if why != device.DeclineServes {
 		return fmt.Errorf("its weights: %w", st.x.Bindings().Err())
 	}
 	b := &st.bound
@@ -199,7 +199,7 @@ func (st *Statement) Tap(j, n int, req, pos []uint32, in, out []float32) error {
 // before it left, then the earlier blocks' and the grouping bounds it reads
 // beside them -- into out, its weights block li's tensors w
 // (*Statement).
-func (st *Statement) ChainBlock(i, li int, w Tensors, req, pos []uint32, in [][]float32, out []float32) error {
+func (st *Statement) ChainBlock(i, li int, w device.Tensors, req, pos []uint32, in [][]float32, out []float32) error {
 	if i < 0 || i >= len(st.chain) {
 		return fmt.Errorf("the tower has no chained block %d", i)
 	}

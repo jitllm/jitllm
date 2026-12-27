@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"slices"
 	"time"
-
-	"github.com/jitllm/jitllm/engine/device/gpu"
 )
 
 // PlaceBlocks is MoveBlocks from the CPU with the tier choosing the card:
@@ -141,13 +139,9 @@ func (s *Instance) placeOnto(lo, hi int, to string, ahead *PendingMove) ([]int, 
 	// The offers are one placement, ended as an attach's is: the
 	// device forms what a prompt, a step of rows and a picture of each width
 	// read over the blocks it now holds, so no step after the move composes.
-	if pl, ok := s.ld.(*gpu.Session); ok {
-		pl.BeginPlacement()
-		s.offerRange(lo, hi)
-		pl.EndPlacement()
-	} else {
-		s.offerRange(lo, hi)
-	}
+	s.ld.BeginPlacement()
+	s.offerRange(lo, hi)
+	s.ld.EndPlacement()
 	err := s.placeErr
 	s.offerOn, s.placeErr = "", was
 	var placed []int

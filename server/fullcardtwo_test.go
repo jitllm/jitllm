@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
-	"github.com/jitllm/jitllm/nn"
 	v1 "github.com/jitllm/jitllm/server/gen/jitllm/v1"
 )
 
@@ -52,7 +52,7 @@ func conversationBesideAnother(t *testing.T, spec string) gpu.Stats {
 		{"a", "Qwen3-4B-Q4_K_M.jlm"},
 		{"b", "Llama-3.2-3B-Instruct-Q4_K_M.jlm"},
 	} {
-		if _, err := e.LoadModel(LoadOptions{Path: modelPath(t, m.file), ModelID: m.id, DeviceIDs: []string{spec, nn.CPU}}); err != nil {
+		if _, err := e.LoadModel(LoadOptions{Path: modelPath(t, m.file), ModelID: m.id, DeviceIDs: []string{spec, device.CPU}}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := e.CreateSession(SessionOptions{ModelID: m.id, SessionID: m.id, MaxSeq: 8192, KeepOffCpu: m.id == "a"}); err != nil {

@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/model"
 
 	"github.com/jitllm/jitllm/format/jlm"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // chunkWidth is how many rows one prompt chunk runs: the host's chunk, or the
@@ -117,13 +117,13 @@ func (s *Instance) bidirRuns(slot int, spans []model.Span) {
 		for _, sp := range spans {
 			n += sp.N(c.NEmbd)
 		}
-		s.bidir = append(s.bidir, nn.KeyRun{Lo: p, Hi: p + n})
+		s.bidir = append(s.bidir, device.KeyRun{Lo: p, Hi: p + n})
 		return
 	}
 	for _, sp := range spans {
 		n := sp.N(c.NEmbd)
 		if sp.Bidir && n > 0 {
-			s.bidir = append(s.bidir, nn.KeyRun{Lo: p, Hi: p + n})
+			s.bidir = append(s.bidir, device.KeyRun{Lo: p, Hi: p + n})
 		}
 		p += n
 	}
@@ -238,8 +238,8 @@ func (s *Session) SetPrefillInterrupt(f func(pos int) bool) { s.interrupt = f }
 
 // promptCalls tells the device whether the calls that follow are a prompt's.
 func (s *Instance) promptCalls(on bool) {
-	if s.view != nil {
-		s.view.SetPrompt(on)
+	if s.ld != nil {
+		s.ld.SetPrompt(on)
 	}
 }
 
@@ -291,7 +291,7 @@ func (s *Instance) prefillSrc(slot int, src rowSrc) ([]float32, error) {
 				} else {
 					st := &s.inScr
 					st.tok1[0], st.pos1[0] = max(rowIDs[i], 0), s.pos
-					if why := s.givenRows(s.resid(), s.ple, g, st.tok1[:], st.pos1[:], s.plane(1)); why != nn.DeclineServes {
+					if why := s.givenRows(s.resid(), s.ple, g, st.tok1[:], st.pos1[:], s.plane(1)); why != device.DeclineServes {
 						return s.embedDeclined(why)
 					}
 					s.trace(-1, "embd", s.x)
@@ -342,7 +342,7 @@ func (s *Instance) prefillSrc(slot int, src rowSrc) ([]float32, error) {
 	// after, where the room is free: grown a chunk at a time, a pool doubles
 	// several times inside the prompt, each a copy of every layer's history.
 	if e := s.ld; e != nil && total > chunkRows && s.devCount() > 0 && !s.opt.noKVPrewarm {
-		e.ExpectKV(min(total+nn.MaxDevicePrefillChunk, s.maxSeq-s.seqPos(slot)))
+		e.ExpectKV(min(total+device.MaxPrefillChunk, s.maxSeq-s.seqPos(slot)))
 	}
 
 	// A prompt's chunks are placed beside any session decoding (serving.go);
@@ -362,7 +362,7 @@ func (s *Instance) prefillSrc(slot int, src rowSrc) ([]float32, error) {
 	// The prompt's host blocks may stream through the device for it
 	// (prefillstream.go): measured on its first two chunks, undone after the
 	// last.
-	chunks := (total + nn.MaxDevicePrefillChunk - 1) / nn.MaxDevicePrefillChunk
+	chunks := (total + device.MaxPrefillChunk - 1) / device.MaxPrefillChunk
 	// Not with a bidirectional run either: a streamed block runs on the device
 	// without being told of it.
 	ps := s.newPrefillStreamer(chunks, bidir || len(s.bidir) > 0)
@@ -404,7 +404,7 @@ func (s *Instance) prefillSrc(slot int, src rowSrc) ([]float32, error) {
 			// One submission's width when a run is in the prompt: a pipelined
 			// chunk is cut into pieces, and a piece must not cut a run.
 			if len(s.bidir) > 0 {
-				width = min(width, nn.MaxDevicePrefillChunk)
+				width = min(width, device.MaxPrefillChunk)
 			}
 		}
 		n := min(width, total-base)
@@ -448,7 +448,7 @@ func (s *Instance) prefillSrc(slot int, src rowSrc) ([]float32, error) {
 		// embeddings again.
 		refill := func() error {
 			// On the card when the block run starts there and the device
-			// gathers the step's input rows (nn.Head.GatherRow), or its tier
+			// gathers the step's input rows (device.Head.GatherRow), or its tier
 			// gathers the tied embedding: far faster than the host (EmbedRows).
 			// Its input rows are the front end's, a position table's included.
 			// A model of per-layer embeddings gathers on the card only with
@@ -529,7 +529,7 @@ func (s *Instance) prefillSrc(slot int, src rowSrc) ([]float32, error) {
 			// rows of this one sequence, a causal prefill,
 			// which a linear block steps in position order through the
 			// slot's one state.
-			var fh *nn.Head
+			var fh *device.Head
 			// A tap reads every chunk's residual, which a folded head keeps
 			// on the device.
 			if li == s.lo && hi == s.hi && base+n == total && s.emb == nil && s.head != nil && !s.noHeadFold && s.rowTap == nil &&
@@ -691,13 +691,13 @@ func (s *Instance) prefillSrc(slot int, src rowSrc) ([]float32, error) {
 			return nil, errDevice{s.gpuLayers, s.devWhy()}
 		}
 	}
-	why := nn.DeclineServes
+	why := device.DeclineServes
 	if len(s.PickIDs) > 0 {
 		why = s.pickLabels(s.x)
 	} else {
 		why = s.headRow(s.resid(), s.logits, nil)
 	}
-	if why != nn.DeclineServes {
+	if why != device.DeclineServes {
 		return nil, cpuHeadRefused(why)
 	}
 	// A page the store could not return fails the request. See kvCache.faultIn.
@@ -716,10 +716,10 @@ func (s *Instance) chunkOn(r int) int {
 	}
 	if r == routeView && s.ld != nil && s.allOnDevice() {
 		if d := s.ld.PipelineDepth(); d > 1 {
-			return nn.MaxDevicePrefillChunk * pipelinePieces(d)
+			return device.MaxPrefillChunk * pipelinePieces(d)
 		}
 	}
-	return nn.MaxDevicePrefillChunk
+	return device.MaxPrefillChunk
 }
 
 // pipelinePieces is how many device chunks a pipelined prompt chunk holds
@@ -754,7 +754,7 @@ func (s *Instance) growRows(chunk int) {
 
 // holdsTables says t holds chunk rows of each of the instance's rotary
 // tables.
-func (s *Instance) holdsTables(t nn.RopeTables, chunk int) bool {
+func (s *Instance) holdsTables(t device.RopeTables, chunk int) bool {
 	for i, w := range s.tabW {
 		if len(t[i]) < chunk*w {
 			return false
@@ -773,7 +773,7 @@ func (s *Instance) holdsTables(t nn.RopeTables, chunk int) bool {
 // need a free list.
 type promptBuf struct {
 	bx  []float32
-	bcs nn.RopeTables
+	bcs device.RopeTables
 }
 
 // takeSpare is the model's spare prompt buffers, or nil, emptying the slot.
@@ -796,7 +796,7 @@ func (s *Instance) keepSpare() {
 	if s.eng.host.spare == nil || len(s.eng.host.spare.bx) < len(s.bx) {
 		s.eng.host.spare = &promptBuf{s.bx, s.bcs}
 	}
-	s.bx, s.bcs = nil, nn.RopeTables{}
+	s.bx, s.bcs = nil, device.RopeTables{}
 }
 
 // allOnDevice reports whether every block of this instance runs on a device.

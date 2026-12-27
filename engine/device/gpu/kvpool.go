@@ -7,8 +7,8 @@ import (
 	"unsafe"
 
 	"github.com/jitllm/jitllm/composer"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/graph"
-	"github.com/jitllm/jitllm/nn"
 
 	"github.com/jitllm/jitllm/backend"
 )
@@ -63,21 +63,21 @@ func (k kvGeom) kWords(p int) int {
 }
 
 // histKey(li, h) is block li's history h, histKey(li, 0) == li its rows',
-// keyBlock the block a key is of, keyHist its history: nn.HistoryKey, the
+// keyBlock the block a key is of, keyHist its history: device.HistoryKey, the
 // engine's name for it. typedKey adds the type its sessions hold it as
-// (poolCode, nn.HistoryTyped) and keyType reads it back: a block keeps a pool
+// (poolCode, device.HistoryTyped) and keyType reads it back: a block keeps a pool
 // layer of each type, so two instances of it holding their histories as
 // different types share its weights and not its pages.
 
-func histKey(li, h int) int { return nn.HistoryKey(li, h) }
+func histKey(li, h int) int { return device.HistoryKey(li, h) }
 
-func keyBlock(key int) int { return nn.HistoryBlock(key) }
+func keyBlock(key int) int { return device.HistoryBlock(key) }
 
-func keyHist(key int) int { return nn.HistoryIndex(key) }
+func keyHist(key int) int { return device.HistoryIndex(key) }
 
-func typedKey(key, t int) int { return nn.HistoryTyped(key, t) }
+func typedKey(key, t int) int { return device.HistoryTyped(key, t) }
 
-func keyType(key int) int { return nn.HistoryType(key) }
+func keyType(key int) int { return device.HistoryType(key) }
 
 // poolCode is a history type as a pool key's type: the same on every
 // device, so a copy of a session's history on another is keyed alike.

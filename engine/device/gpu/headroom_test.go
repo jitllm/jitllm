@@ -3,9 +3,9 @@ package gpu
 import (
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/format/quant"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestAHeadRefusedForRoomIsAskedAgain: a projection refused for room under a
@@ -20,16 +20,16 @@ func TestAHeadRefusedForRoomIsAskedAgain(t *testing.T) {
 	}
 	defer g.Close()
 	p := fakePlan()
-	q4 := func(rows, k int) nn.Weight {
-		return nn.Weight{T: quant.Q4_0, Data: make([]byte, rows*(k/32)*18), Rows: rows, K: k}
+	q4 := func(rows, k int) jlm.Weight {
+		return jlm.Weight{T: quant.Q4_0, Data: make([]byte, rows*(k/32)*18), Rows: rows, K: k}
 	}
 	if !g.PrepLayer(0, p, denseWeights(p, q4)) {
 		t.Fatalf("the block was refused an empty tier: %s", g.Err())
 	}
 	const rows = 1 << 17
 	w := q4(rows, p.NEmbd)
-	head := func() *nn.Head {
-		return headGraphs(&nn.Head{Model: p.Model, Vectors: []nn.RoleVector{{Role: jlm.RoleOutputNorm, V: make([]float32, p.NEmbd)}},
+	head := func() *device.Head {
+		return headGraphs(&device.Head{Model: p.Model, Vectors: []jlm.RoleVector{{Role: jlm.RoleOutputNorm, V: make([]float32, p.NEmbd)}},
 			W: w, Logits: make([]float32, rows), NoCPU: true}, p, jlm.RoleOutput)
 	}
 	if _, err := g.SetBudget(g.Bytes() + uint64(len(w.Data))/2); err != nil {

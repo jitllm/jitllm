@@ -10,7 +10,7 @@ import (
 
 	"connectrpc.com/connect"
 
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/engine/device"
 	v1 "github.com/jitllm/jitllm/server/gen/jitllm/v1"
 )
 
@@ -129,7 +129,7 @@ func cmdSessions(ctx context.Context, c cli, args []string) error {
 	ss := resp.Msg.GetSessions()
 	fmt.Fprintf(c.out, "%d session(s)\n", len(ss))
 	for _, s := range ss {
-		where := nn.CPU
+		where := device.CPU
 		if ids := s.GetDeviceIds(); len(ids) > 0 {
 			where = strings.Join(ids, ",")
 		}
@@ -144,7 +144,7 @@ func printSession(w io.Writer, s *v1.Session, b *v1.SessionBudget) {
 	if s == nil {
 		return
 	}
-	where := nn.CPU
+	where := device.CPU
 	if ids := s.GetDeviceIds(); len(ids) > 0 {
 		where = strings.Join(ids, ",")
 	}

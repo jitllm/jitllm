@@ -8,7 +8,7 @@ import (
 	"unsafe"
 
 	"github.com/jitllm/jitllm/backend"
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/engine/device"
 )
 
 // A device serves several sessions at once. What it holds for all of them --
@@ -116,7 +116,7 @@ type devSess struct {
 	// into the tower's set at each of its calls over a tower (setWindows):
 	// the set is the device's, and another session's picture may have been
 	// staged in it since.
-	winRuns []nn.KeyRun
+	winRuns []device.KeyRun
 	// gridCells and gridReq are the cells and the grid's width SetGridCells
 	// gave this session, staged into the tower's set at each of its calls
 	// over a tower whose set holds a grid table (gridtable.go).
@@ -136,7 +136,7 @@ type devSess struct {
 	embBuf embPend
 	// bidir is the full key runs the next causal Layers calls honour
 	// (keyruns.go). Guarded by mu.
-	bidir []nn.KeyRun
+	bidir []device.KeyRun
 	// pleHost is the rows' per-layer embedding inputs for the next call
 	// (SetLayerInputs) and pleStage their padded staging.
 	pleHost, pleStage []float32
@@ -148,7 +148,7 @@ type devSess struct {
 	// split is what the session's one-row calls fill as they split a
 	// streamed block's step by where its pages are, nil
 	// for no split.
-	split *nn.SplitOut
+	split *device.SplitOut
 	// reqHost is the request words the next call's blocks read,
 	// reqStage them padded to the call's rows.
 	reqHost, reqStage []uint32
@@ -271,9 +271,9 @@ type lane struct {
 	sampleWindow, samplePenalty, sampleWalk backend.Buf
 	sampleN                                 int
 	// winLog and winSeq are the log and change the card's window stands at
-	// (nn.WindowLog), nil where it stands at none: a write that may not
+	// (device.WindowLog), nil where it stands at none: a write that may not
 	// have landed, or a new buffer.
-	winLog *nn.WindowLog
+	winLog *device.WindowLog
 	winSeq uint64
 	// rowHost stages a ragged step's rows' draw words (stageRowDraws).
 	rowHost []byte
@@ -294,7 +294,7 @@ type lane struct {
 	recTick uint64
 	// recParts is the composer's parts each recording holds, by part, which
 	// a replay of it runs again (Stats.PartsReplayed).
-	recParts map[graphKey][nn.NumParts]int
+	recParts map[graphKey][device.NumParts]int
 	// chains is the recordings of chained submissions (chain.go), each
 	// keyed by its segments' keys, bounded per session as recs is.
 	chains []chainRec

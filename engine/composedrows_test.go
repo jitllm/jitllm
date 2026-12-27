@@ -8,9 +8,9 @@ import (
 
 	"github.com/jitllm/jitllm/model"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // composedRowsPrompts are prompts of different lengths, so a ragged step's
@@ -106,11 +106,11 @@ func composedRowsTokens(t *testing.T, m *model.Model, io ...Option) {
 	for _, dev := range stepDevices() {
 		t.Run(dev, func(t *testing.T) {
 			toks, logits, steps, st := rowsTokens(t, m, io, ids, gen, gpu.WithDevices(dev))
-			ns, ds := st.ServedPart(nn.ComposedSample)
-			ns += st.ReplayedPart(nn.ComposedSample)
-			if ns != steps || ds != 0 || st.FormedPart(nn.ComposedSample) != 0 {
+			ns, ds := st.ServedPart(device.ComposedSample)
+			ns += st.ReplayedPart(device.ComposedSample)
+			if ns != steps || ds != 0 || st.FormedPart(device.ComposedSample) != 0 {
 				t.Fatalf("the composer selected the tokens of %d of %d ragged steps, declined %d, formed %d at a step (%s; last error %q)",
-					ns, steps, ds, st.FormedPart(nn.ComposedSample), declinesOf(st), st.LastErr)
+					ns, steps, ds, st.FormedPart(device.ComposedSample), declinesOf(st), st.LastErr)
 			}
 			if bad, rows := parted(toks, logits); bad != 0 {
 				t.Fatalf("%d of %d rows' composed tokens are not the host's Greedy over their logits", bad, rows)
@@ -126,7 +126,7 @@ func composedRowsTokens(t *testing.T, m *model.Model, io ...Option) {
 			m.Front.Mu.Lock()
 			set.CpuSample = orig
 			m.Front.Mu.Unlock()
-			vn, _ := vst.ServedPart(nn.ComposedSample)
+			vn, _ := vst.ServedPart(device.ComposedSample)
 			bad, rows := parted(vt, vl)
 			if vn == 0 || bad == 0 {
 				t.Fatalf("over the logits negated the composer selected %d steps' tokens and %d of %d rows part: the gate cannot see a wrong pick", vn, bad, rows)
@@ -203,9 +203,9 @@ func composedRowsModel(t *testing.T) *model.Model {
 // block steps of every block and heads, and declined none.
 func composedRowsServed(t *testing.T, m *model.Model, st gpu.Stats) {
 	t.Helper()
-	nb, db := st.ServedPart(nn.ComposedBlock)
-	nh, dh := st.ServedPart(nn.ComposedHead)
-	nb += st.ReplayedPart(nn.ComposedBlock)
+	nb, db := st.ServedPart(device.ComposedBlock)
+	nh, dh := st.ServedPart(device.ComposedHead)
+	nb += st.ReplayedPart(device.ComposedBlock)
 	if nb == 0 || nb%m.Cfg.NLayer != 0 || db != 0 || nh == 0 || dh != 0 {
 		t.Fatalf("the composer served %d block steps of %d blocks and %d heads, and declined %d and %d (%s; last error %q)",
 			nb, m.Cfg.NLayer, nh, db, dh, declinesOf(st), st.LastErr)

@@ -13,11 +13,11 @@ import (
 
 	"github.com/jitllm/jitllm/model"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // lcppLogProbs runs llama-perplexity from dir on gguf over text with a context
@@ -330,7 +330,7 @@ func TestPostNormDeviceErrorIsAmplification(t *testing.T) {
 			}
 			report("jitllm host, f32 KV vs f16 KV", host32, host)
 			bent := decode(nil, true, 1.05)
-			onHost := &Place{On: nn.CPU}
+			onHost := &Place{On: device.CPU}
 			for _, spec := range specs {
 				t.Run(spec, func(t *testing.T) {
 					g, err := openGPU(t, append([]gpu.Option{gpu.WithDevices(spec),

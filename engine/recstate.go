@@ -97,7 +97,7 @@ func (s *Instance) recKeepRows(rows int) {
 func (s *Instance) recKeepPrep(rows int) error {
 	var err error
 	s.recRoutes(func(r *route) bool {
-		if p := r.card; p != nil && err == nil {
+		if p := r.view; p != nil && err == nil {
 			err = p.RecKeepPrep(rows)
 		}
 		return true

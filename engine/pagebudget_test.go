@@ -3,8 +3,8 @@ package engine
 import (
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/sched"
 
 	"github.com/jitllm/jitllm/internal/testmodels"
@@ -100,12 +100,12 @@ func openHonoursAPageBudget(t *testing.T, src string) {
 		}
 	}
 	{
-		served, declined := b.Account(nn.CPU).Steps.Of(nn.ComposedBlock)
+		served, declined := b.Account(device.CPU).Steps.Of(device.ComposedBlock)
 		t.Logf("the composed CPU served %d block steps of the paged model; declined %v", served, declined)
 		if served == 0 {
 			t.Error("the composed CPU served no block step of the paged model")
 		}
-		for _, why := range []nn.Decline{nn.DeclineNoRoom} {
+		for _, why := range []device.Decline{device.DeclineNoRoom} {
 			if declined[why] > 0 {
 				t.Errorf("the composed CPU declined %d block step(s): %s", declined[why], why)
 			}

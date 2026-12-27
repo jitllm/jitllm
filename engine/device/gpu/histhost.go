@@ -4,8 +4,8 @@ import (
 	"fmt"
 
 	"github.com/jitllm/jitllm/composer"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/graph"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // A history read across the CPU and a card. A block placed here reading a
@@ -123,7 +123,7 @@ func (g *devTier) hostType(sid uint64, src int, hs []hostHist) int {
 // A copy d holds already is widened by the histories of hs it lacks, each
 // written from the sequence's start (hostCopyFrom). p is the reading
 // block's plan, nil once it is placed.
-func (g *GPU) makeHostCopy(sid uint64, src int, d *devTier, hs []hostHist, p *nn.LayerPlan) error {
+func (g *GPU) makeHostCopy(sid uint64, src int, d *devTier, hs []hostHist, p *device.LayerPlan) error {
 	dv := d.bareView(sid)
 	dv.mu.Lock()
 	defer dv.mu.Unlock()

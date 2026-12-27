@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jitllm/jitllm/backend"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/sched"
 )
 
@@ -37,7 +38,7 @@ type KeepFree struct {
 
 // For is the floor of the device a placement calls name.
 func (k KeepFree) For(name string) sched.Mem {
-	if n, ok := k.Named[DeviceName(name)]; ok {
+	if n, ok := k.Named[device.Name(name)]; ok {
 		return n
 	}
 	return k.Every
@@ -165,7 +166,7 @@ func floorName(s string) (string, error) {
 	case e.API == "cpu":
 		return "cpu", nil
 	}
-	return DeviceName(e.name(1)), nil
+	return device.Name(e.name(1)), nil
 }
 
 // WithKeepFree sets the memory each device keeps free (see KeepFree). The
@@ -211,7 +212,7 @@ func floorOf(o openOpts, d backend.Device, name string, spec sched.Mem) sched.Me
 		return spec
 	}
 	if name != "" {
-		if n, ok := o.keep.Named[DeviceName(name)]; ok {
+		if n, ok := o.keep.Named[device.Name(name)]; ok {
 			return n
 		}
 	}
@@ -225,9 +226,9 @@ func floorOf(o openOpts, d backend.Device, name string, spec sched.Mem) sched.Me
 // "vulkan:0", "metal"), the backend and name where it reports no ordinal.
 func deviceRef(d backend.Device) string {
 	if o := ordinalOf(d); o >= 0 {
-		return DeviceName(d.API() + ":" + fmt.Sprint(o))
+		return device.Name(d.API() + ":" + fmt.Sprint(o))
 	}
-	return DeviceName(d.API()) + ":" + d.Name()
+	return device.Name(d.API()) + ":" + d.Name()
 }
 
 // keepWatch is the tier's reading of its floored devices' free memory.

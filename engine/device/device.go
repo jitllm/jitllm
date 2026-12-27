@@ -1,36 +1,12 @@
-//go:build amd64 || arm64
-
-package nn
+package device
 
 import (
 	"math"
 	"strings"
 
 	"github.com/jitllm/jitllm/format/jlm"
-	"github.com/jitllm/jitllm/format/quant"
 	"github.com/jitllm/jitllm/graph"
 )
-
-// Weight is one matvec's operand: the raw GGUF bytes plus the shape that reads
-// them. A device keys a block's on its block and slot, one held at no block's
-// slot on its Entry.
-type Weight struct {
-	T    quant.Type
-	Data []byte
-	Rows int // output features
-	K    int // input features
-
-	// Entry is the container entry the weight is, when it is one: the
-	// tensor whichever device's memory its bytes were handed in, which a
-	// device keys a copy held at no block's slot on.
-	Entry *jlm.Entry
-
-	// Packed is this weight already in the device layout, or nil. When set the
-	// device writes the spans straight to a buffer and skips the repack, which
-	// dominates upload cost on a model that streams blocks every token. The
-	// spans are read-only and not owned here.
-	Packed *Packed
-}
 
 // RowsPart is a graph over rows apart from any block's residual -- a
 // vision tower's entry over the picture, its projector over its last
@@ -40,7 +16,7 @@ type Weight struct {
 type RowsPart struct {
 	Graph   *graph.Graph
 	Rows    int
-	Weights map[jlm.Role]Weight
+	Weights map[jlm.Role]jlm.Weight
 	Vectors map[jlm.Role][]float32
 	// File is the file the weights are entries of, which a device reads
 	// them from into frames of its own; nil where they are no file's.
@@ -58,36 +34,17 @@ func (p *RowsPart) Kind() Part {
 	return p.Part
 }
 
-// Packed is a weight already in the device layout: three spans of a jlm
-// container, read by every tier. SC is empty for formats with no per-sub-block
-// scale table (Q4_0, Q8_0).
-//
-// The layout is [sub-block][word][row], so rows are interleaved and a row range
-// is not a byte range: slicing a packed bank by rows hands the kernel another
-// expert's weights. Stride is the row count of the whole buffer and Row is
-// where this weight starts in it; both zero means the whole buffer.
-type Packed struct {
-	QS, D, SC []byte
-	// Sheet, when set, stands in for QS/D/SC: the weight is a mixture's bank
-	// whose Sheets experts live in separate container pages, so there is no
-	// one span of it anywhere. Sheet(x) is expert x's three planes, readable
-	// until the returned release is called; a device assembles the bank from
-	// them at x times one sheet's bytes, which is the layout its kernels index.
-	Sheet  func(x int) (Packed, func(), error)
-	Sheets int
-}
-
 // LayerWeights is one block's tensors, by the role the file stores each
 // under: what the block's graph binds is read from here by role, and a
 // device that does not hold a tensor the graph binds declines the block.
 type LayerWeights struct {
 	// Vectors is every vector the block holds, by role (jlm.Role.Expanded),
 	// as the file holds it.
-	Vectors []RoleVector
+	Vectors []jlm.RoleVector
 	// Mats is every matrix the block holds, by role. A routed bank
 	// (jlm.ExpertBank) is every expert's sheet in one Weight, Rows counting
 	// them all; the device does its own indexing.
-	Mats []RoleWeight
+	Mats []jlm.RoleWeight
 
 	// Bind points w at fr, the frames of the device offered the block -- its
 	// own, in its own memory -- claimed and unread: shapes and lengths are
@@ -137,75 +94,18 @@ type LayerWeights struct {
 // cache keeps by can get after the routing shifts.
 const ExpertUseHalf = 256
 
-// RoleVector is one of a block's vectors and the role the file stores it
-// under.
-type RoleVector struct {
-	Role jlm.Role
-	V    []float32
-}
-
 // Vector is the block's vector under r (Vectors), nil for none.
-func (w *LayerWeights) Vector(r jlm.Role) []float32 { return VectorOf(w.Vectors, r) }
-
-// VectorOf is the vector vs holds under r, nil for none.
-func VectorOf(vs []RoleVector, r jlm.Role) []float32 {
-	for _, v := range vs {
-		if v.Role == r {
-			return v.V
-		}
-	}
-	return nil
-}
-
-// RoleWeight is a matrix the file stores for a block, and its role.
-type RoleWeight struct {
-	Role jlm.Role
-	W    Weight
-}
+func (w *LayerWeights) Vector(r jlm.Role) []float32 { return jlm.VectorOf(w.Vectors, r) }
 
 // Mat is the block's matrix under r (Mats), zero for none.
-func (w *LayerWeights) Mat(r jlm.Role) Weight {
+func (w *LayerWeights) Mat(r jlm.Role) jlm.Weight {
 	for _, x := range w.Mats {
 		if x.Role == r {
 			return x.W
 		}
 	}
-	return Weight{}
+	return jlm.Weight{}
 }
-
-// SampleMaxK bounds a device sampler's k (Head.SampleK): its candidates'
-// form is made for it once, and a larger k reads the logits back.
-const SampleMaxK = 256
-
-// InfillMaxK is the most candidates an infill draw reads (graph.SampleWalk's
-// Infill), whose sampler runs a step a candidate: a draw with no top-k, or
-// one past this, draws as though its top-k were this.
-const InfillMaxK = 64
-
-// InfillTables are what an infill draw reads of the vocabulary (tok.Infill),
-// over the logits' row: each token's class and each class's parent, the
-// depth of their chains, the end-of-generation ids and the end-of-turn
-// token.
-type InfillTables struct {
-	Class, Parent []uint32
-	Depth         int
-	EOG           []float32
-	EOT           uint32
-}
-
-// DecisionOptions is the most options a label readout weighs, and
-// DecisionGroup the most token ids one option is read at (a label, its spaced
-// form and a case's forms): the readout's form (graph.DecisionScores) is made
-// for them once, a question's own count masked within it.
-const (
-	DecisionOptions = 256
-	DecisionGroup   = 3
-)
-
-// PickMax is the most ids a device's label pick (Head.Pick) reads: a label
-// readout's every option at its whole group. Its forms and buffers are made
-// for it once; a longer pick reads the row back and the caller gathers there.
-const PickMax = DecisionOptions * DecisionGroup
 
 // Head is the tail of a token: the output norm and the vocabulary projection.
 // It runs in the same submission as the last block, so a token ends with one
@@ -254,7 +154,7 @@ type Head struct {
 	// TokEmbd is the token embedding where the head is not it (Embeds
 	// false), and PosEmbd a learned position table, zero where the model has
 	// none: the tables Embed reads beside the head.
-	TokEmbd, PosEmbd Weight
+	TokEmbd, PosEmbd jlm.Weight
 	// Streams are the tensors the input rows bind past the embedding and the
 	// position table, for a model of several residual streams: the
 	// expansion's and the per-layer inputs' (Graph unset).
@@ -276,8 +176,8 @@ type Head struct {
 	// Vectors is every vector the head's graphs may bind, by role: the
 	// model's, with the norm the instance projects through. A device serves
 	// Graph whole, binding each vector it names, or refuses the call.
-	Vectors []RoleVector
-	W       Weight // the lm_head, which is token_embd when the model ties them
+	Vectors []jlm.RoleVector
+	W       jlm.Weight // the lm_head, which is token_embd when the model ties them
 	// Plan is a block's at the model's own geometry (LayerPlan.HomeGeom):
 	// what a device holding none of the model's blocks builds the scratch
 	// the projection runs in from.
@@ -287,7 +187,7 @@ type Head struct {
 	Logits []float32
 	// Embeds says W is also the model's token embedding (a tied model), so a
 	// tier holding the head can look prompt tokens up itself -- see
-	// EmbedDevice.
+	// Card.EmbedRows.
 	Embeds bool
 	// ArgmaxOnly asks for the next greedy token alone. A tier that can serves
 	// it on the device and sets Token, leaving Logits untouched; one that
@@ -324,7 +224,7 @@ type Head struct {
 	Pick     []int32
 	PickVals []float32
 	Picked   bool
-	// Tokens is RowsDevice.LayersRows' output: each row's greedy token.
+	// Tokens is Card.LayersRows' output: each row's greedy token.
 	Tokens []int32
 	// RowLogits asks LayersRows to read every row's logits back as well, into
 	// Logits, row-major and NVocab wide per row, for a caller that samples.
@@ -349,7 +249,7 @@ type Head struct {
 	// rest of its rows would otherwise each cost a vocabulary of readback.
 	// Zero is every row.
 	LogitRows int
-	// RowDraws, on a LayersRows step of a tier that sets Tokens (RowTokens),
+	// RowDraws, on a LayersRows step of a tier that sets Tokens,
 	// is each wanted row's draw, in the wanted rows' order: the tier draws
 	// each row's token as SampleK draws one row's, its own K, penalties,
 	// window and walk, sets Tokens and Sampled, and reads back the logits of
@@ -387,7 +287,7 @@ func (h *Head) WantedRows(n int) int {
 }
 
 // Vector is the head's vector under r (Vectors), nil for none.
-func (h *Head) Vector(r jlm.Role) []float32 { return VectorOf(h.Vectors, r) }
+func (h *Head) Vector(r jlm.Role) []float32 { return jlm.VectorOf(h.Vectors, r) }
 
 // MaxRopeTables is the most rotary tables a call carries, a bound this code
 // chose: an array keeps a call's tables in its frame rather than on the heap
@@ -557,7 +457,7 @@ type BlockSpec struct {
 	Source, Graph *graph.Graph
 	// Cut, where set, is the width of the row Graph reads in place of the
 	// residual: the second half of the block cut in two (graph.Cut), its
-	// input the call's cut (CutDevice), its output the residual.
+	// input the call's cut (Runner.SetCut), its output the residual.
 	Cut          int
 	SideOff      int
 	Formats      map[jlm.Role]jlm.Type
@@ -605,7 +505,7 @@ type LayerPlan struct {
 	// Cut, where set, is the width of a row of the block's crossing values:
 	// Graph is the first half of the block cut in two (graph.Cut), the other
 	// half another device's, and the half writes its rows to the call's cut
-	// (CutDevice) rather than the residual.
+	// (Runner.SetCut) rather than the residual.
 	Cut int
 	// PageExperts says the block's pages on the device are its base and its
 	// routed experts' pages apart: the base held, the experts' pages taken
@@ -620,7 +520,7 @@ type LayerPlan struct {
 	// GridPlanes is a non-causal block's grid table's planes (Tables[0] a
 	// graph.RopeTable over grid cells): the rotary's planes and each pair's
 	// axis after them, 0 a cell's row. The table it states turns each row by
-	// its cell (GridCellsDevice); nil for a block whose caller hands the
+	// its cell (Card.SetGridCells); nil for a block whose caller hands the
 	// table.
 	GridPlanes []float32
 	// RopeMarks is the most rotary marks a sequence holds (graph.OpRopePos),
@@ -639,7 +539,7 @@ type LayerPlan struct {
 	NEmbd, NHead, NKVHead, HeadDim, NRot, NFFN, MaxSeq int
 	RMSEps, RopeBase                                   float64
 
-	// Model is which model the block belongs to (ModelOwner): a device keys
+	// Model is which model the block belongs to (Card.ReleaseModel): a device keys
 	// its blocks by index, so it must not take a block of a second model
 	// while the first's are there. File is the container its pages are read
 	// from: a device pages the block into frames of its own (Bind, Ensure),
@@ -716,7 +616,7 @@ type LayerPlan struct {
 	// NRot over Layers' cs).
 	NonCausal bool
 	// Windowed says a NonCausal block attends inside the windows the call
-	// was handed (KeyRunDevice, RowWindowDevice) rather than over every row:
+	// was handed (Runner.SetKeyRuns, Runner.SetRowWindows) rather than over every row:
 	// its attention states RowWindows.
 	Windowed bool
 	// HeadSet says a NonCausal block is a decision head's that attends and
@@ -779,40 +679,19 @@ type RecurrentPlan struct {
 // Keeps reports whether the block keeps a recurrent state.
 func (r RecurrentPlan) Keeps() bool { return r.StateLen > 0 || r.ConvState > 0 }
 
-// Routed is one call of mixture block Li over N rows, as its experts are
-// paged in: each row's position (Pos) and its K picks (Picks, row after
-// row, exactly the selection the experts' codes read); the rows the code
-// making the router's product read (In, Width floats a row) and that
-// product as its kernel phase left it (Out, E a row), each nil where the
-// form holds none. Step says a decode step's call rather than a prompt's.
-// The slices are the device's own, valid only during the call.
-type Routed struct {
-	Li, N, K, Width, E int
-	Step               bool
-	Pos, Picks         []uint32
-	In, Out            []float32
-}
-
-// BlockPlacer is a device's side of a placement: it takes a block it is
+// Placer is a device's side of a placement: it takes a block it is
 // offered and lets a run of them go, and says how many prompt rows it takes
 // in one chunk, 0 for the engine's default.
-type BlockPlacer interface {
+type Placer interface {
 	PrepLayer(li int, p *LayerPlan, w *LayerWeights) bool
 	ReleaseLayers(lo, hi int)
 	ChunkRows() int
 }
 
-// CodeKeeper is a device that keeps a block's code when the block leaves it,
-// so a block coming back runs on what was composed at the instance: Keeps
-// says the code it holds for block li is plan p's.
-type CodeKeeper interface {
-	Keeps(li int, p *LayerPlan) bool
-}
-
-// LayerDevice is a card as the engine reaches it: the tier a caller opens
+// Card is a card as the engine reaches it: the tier a caller opens
 // and each session's view of it answer every call alike, a view for its own
 // session.
-type LayerDevice interface {
+type Card interface {
 	// PrepLayer uploads block li's weights and scratch. It returns false if the
 	// block will not fit, or a quant type has no kernel, in which case that
 	// block and every later one runs on the CPU.
@@ -850,7 +729,7 @@ type LayerDevice interface {
 	// migrated block attends over the cache it arrived at, which is fluent and
 	// wrong rather than an error. pos is how many positions are live; k and v
 	// are the host arrays, [pos*kvDim + i] float32. A batch's rows travel in
-	// RowsDevice's layout, row r at positions r*maxSeq.., so pos is then the
+	// Card.LayersRows' layout, row r at positions r*maxSeq.., so pos is then the
 	// end of the last row with history.
 	MigrateKV(li int, k, v []float32, pos int, toDevice bool) bool
 
@@ -970,7 +849,7 @@ type LayerDevice interface {
 
 	// A device whose named pages go home with their
 	// block: ReleaseLayersHome is ReleaseLayers, and every page a block gives up
-	// that the device names, and every restore point it keeps (RecShareDevice),
+	// that the device names, and every restore point it keeps (Card.SnapRec),
 	// is handed to home first; UploadKV writes such a page into the session's
 	// page of block li and names it key there, the sequence then written to end
 	// at least, the pages below it the session's.
@@ -1047,7 +926,7 @@ type LayerDevice interface {
 	// uses (SetActWindow).
 	SetActWindow(n int)
 
-	// A ModelOwner told when an instance holding it closes: the
+	// A card told when an instance holding it closes: the
 	// last such release gives back everything the model placed, the pages the
 	// prefix cache names there too, handing each to home first when it is set.
 	// ForgetModel is an instance that let the device go while it lived
@@ -1061,7 +940,7 @@ type LayerDevice interface {
 	// ForModel serves several models by handing each its own
 	// tier over the same hardware: ForModel is the device model's blocks are
 	// offered to, the same one for every instance of the model.
-	ForModel(model uint64) LayerDevice
+	ForModel(model uint64) Card
 
 	// PlanBlocks is told how many blocks a placement will offer, so a model that
 	// fits is spread across the devices rather than filling the first.
@@ -1232,12 +1111,12 @@ type LayerDevice interface {
 	// answers 1, and the caller cuts its chunks to that.
 	ChunkRows() int
 
-	// PrewarmKV: a LayerDevice made of several named devices (the
-	// names -devices gives them; see DeviceName). It places a block or the head on
+	// PrewarmKV: a Card made of several named devices (the
+	// names -devices gives them; see Name). It places a block or the head on
 	// the device a placement names, says where each went, and pins a block where
 	// it is.
-	// KVPrewarmer is a device whose paged KV pool can grow ahead of the history
-	// written into it. PrewarmKV makes room for positions more positions in every
+	// A card's paged KV pool can grow ahead of the history written into
+	// it. PrewarmKV makes room for positions more positions in every
 	// placed block's pool where the device's budget has it free -- without paging
 	// weights out and without giving the pages to any sequence -- so the first
 	// prompt an instance runs does not grow the pool inside its own time.
@@ -1256,7 +1135,7 @@ type LayerDevice interface {
 	HostReserved() uint64
 
 	// Attach hands out a view carrying one session's own history (a session).
-	Attach() LayerDevice
+	Attach() View
 
 	// DeclineSize can answer from a block's
 	// size alone that no device could hold it, before the caller reads it. total
@@ -1297,7 +1176,7 @@ type LayerDevice interface {
 	// same slots is a causal prefill, because every row's key and value are
 	// written before any row attends and a recurrent block steps a sequence's
 	// rows in position order. False means nothing ran, and the device's Err
-	// (ErrReporter) says why.
+	// (Err) says why.
 	LayersRows(lo, hi int, pos, slot []int, seqLen int, x []float32, cs RopeTables, head *Head) bool
 
 	// SetKeyRuns takes the key runs of the
@@ -1313,7 +1192,7 @@ type LayerDevice interface {
 	// SetRowWindows takes one window a row for
 	// the NonCausal calls that follow, until replaced: row r attends inside
 	// wins[r] on its Windowed blocks (an attention stating RowWindows); the rows'
-	// windows may overlap, so they are not a partition KeyRunDevice can state. A
+	// windows may overlap, so they are not a partition SetKeyRuns can state. A
 	// window an attention states with Bidir is not this: the block's form clips
 	// each row's keys to it. No windows (nil) is every row over its call. It
 	// replaces the windowed runs SetKeyRuns gave and keeps its full runs, which
@@ -1329,7 +1208,7 @@ type LayerDevice interface {
 	MigrateKVRange(li, from, pos int, k, v []float32, toDevice bool) bool
 
 	// MigrateHistory: a device's half of moving block li's history h past
-	// its rows' (history 0, KVMigrator's) with them: e holds the entries pos
+	// its rows' (history 0, MigrateKV's) with them: e holds the entries pos
 	// positions closed, in order, one each period positions the block's graph
 	// appends at; toDevice takes them into the device's history h, else gives
 	// it into e.
@@ -1385,22 +1264,22 @@ type Homer interface {
 	HomeRec(li, n int, key string, conv, state []float32)
 }
 
-// ErrNotDirect is a BlockMover's answer for a move it cannot make itself --
+// ErrNotDirect is MoveBlock's answer for a move it cannot make itself --
 // a device that keeps the contiguous cache, a batch's rows -- with nothing
 // changed.
-const ErrNotDirect = nnError("the block's history cannot move between the devices directly")
+const ErrNotDirect = moveError("the block's history cannot move between the devices directly")
 
-// ErrNotStaged is a BlockMover's answer to a MoveBlock handed no weights for
+// ErrNotStaged is MoveBlock's answer to a MoveBlock handed no weights for
 // a block StageBlock did not prepare: the caller reads the block and asks
 // again.
-const ErrNotStaged = nnError("the block was not staged on the target, and no weights came with the move")
+const ErrNotStaged = moveError("the block was not staged on the target, and no weights came with the move")
 
 // nnError is a sentinel error that is a constant.
-type nnError string
+type moveError string
 
-func (e nnError) Error() string { return string(e) }
+func (e moveError) Error() string { return string(e) }
 
-// BlockMoved is what a BlockMover did with one block.
+// BlockMoved is what MoveBlock did with one block.
 type BlockMoved struct {
 	Moved bool
 	// Path is how the history went: "peer" card to card, "staged" through a
@@ -1411,13 +1290,10 @@ type BlockMoved struct {
 	Bytes uint64
 }
 
-// The optional capabilities a LayerDevice may have, asked for by type
-// assertion. One method each: test devices implement some and not others.
-
-// LayerRunner is what every device a block runs on answers as the runner of a
+// Runner is what every device a block runs on answers as the runner of a
 // session's calls: the CPU device's session lanes and a card's session view.
-type LayerRunner interface {
-	// Layers runs a range of blocks (LayerDevice.Layers): what a step asks
+type Runner interface {
+	// Layers runs a range of blocks (Card.Layers): what a step asks
 	// of every device its blocks are placed on.
 	Layers(lo, hi, pos, n int, x []float32, cs RopeTables, head *Head) bool
 
@@ -1452,7 +1328,7 @@ type LayerRunner interface {
 	// same slots is a causal prefill, because every row's key and value are
 	// written before any row attends and a recurrent block steps a sequence's
 	// rows in position order. False means nothing ran, and the device's Err
-	// (ErrReporter) says why.
+	// (Err) says why.
 	LayersRows(lo, hi int, pos, slot []int, seqLen int, x []float32, cs RopeTables, head *Head) bool
 
 	// SetKeyRuns takes the key runs of the
@@ -1468,7 +1344,7 @@ type LayerRunner interface {
 	// SetRowWindows takes one window a row for
 	// the NonCausal calls that follow, until replaced: row r attends inside
 	// wins[r] on its Windowed blocks (an attention stating RowWindows); the rows'
-	// windows may overlap, so they are not a partition KeyRunDevice can state. A
+	// windows may overlap, so they are not a partition SetKeyRuns can state. A
 	// window an attention states with Bidir is not this: the block's form clips
 	// each row's keys to it. No windows (nil) is every row over its call. It
 	// replaces the windowed runs SetKeyRuns gave and keeps its full runs, which
@@ -1477,7 +1353,7 @@ type LayerRunner interface {
 	SetRowWindows(wins []KeyRun)
 
 	// MigrateKV: a device's half of moving block li's history of pos
-	// positions to or from another device (LayerDevice.MigrateKV): toDevice takes
+	// positions to or from another device (Card.MigrateKV): toDevice takes
 	// k and v into its history, else gives its history into them.
 	MigrateKV(li int, k, v []float32, pos int, toDevice bool) bool
 
@@ -1489,14 +1365,14 @@ type LayerRunner interface {
 	MigrateKVRange(li, from, pos int, k, v []float32, toDevice bool) bool
 
 	// MigrateHistory: a device's half of moving block li's history h past
-	// its rows' (history 0, KVMigrator's) with them: e holds the entries pos
+	// its rows' (history 0, MigrateKV's) with them: e holds the entries pos
 	// positions closed, in order, one each period positions the block's graph
 	// appends at; toDevice takes them into the device's history h, else gives
 	// it into e.
 	MigrateHistory(li, h int, e []float32, pos int, toDevice bool) bool
 
 	// MigrateRec: a device's half of moving block li's recurrent state
-	// (LayerDevice.MigrateRec): toDevice takes conv and state, else gives its own
+	// (Card.MigrateRec): toDevice takes conv and state, else gives its own
 	// into them.
 	MigrateRec(li int, conv, state []float32, toDevice bool) bool
 
@@ -1534,50 +1410,63 @@ type LayerRunner interface {
 	// row's history stays its own session's. A session may take several rows --
 	// a prompt chunk riding beside the others' decoding -- as long as they are its
 	// next positions, each once, in any row order; they see each other causally,
-	// as RowsDevice's rows of one sequence do. x is the rows' residual and cs and
-	// cs their rotary rows, as RowsDevice's; the head, when set, works as for RowsDevice.LayersRows,
+	// as Card.LayersRows' rows of one sequence do. x is the rows' residual and cs and
+	// cs their rotary rows, as Card.LayersRows'; the head, when set, works as for Card.LayersRows,
 	// LogitRows included.
-	LayersSessions(lo, hi int, sess []LayerRunner, pos []int, x []float32, cs RopeTables, head *Head) bool
+	LayersSessions(lo, hi int, sess []Runner, pos []int, x []float32, cs RopeTables, head *Head) bool
 }
 
-// SplitOut is a card's split of a streamed mixture block's step where its
-// pages are: the selected experts its page space holds run there, the rest
-// on the host (graph.SplitRouted), whose sum the card adds to its own
-// before the rest of the block reads it (graph.SplitAdd), each row its own.
-// The engine makes the buffers and the card grows them to its step's rows:
-// the card fills Rows, Sel, Picks, Row and Ran and asks Rest for Sum, each
-// row's run of each end to end. Sel is the card's selection, Picks the
-// experts the host runs in its place, a pick the card runs given one the
-// host runs; Row is what the experts read, then the host's mask over the
-// picks (1 where the host runs the pick). Ran says which rows the host
-// runs: a row whose every pick the space holds is the card's alone, its Sum
-// not written. Hits and Misses count the experts each side runs of the
-// step.
-type SplitOut struct {
-	Rows         int
-	Sel, Picks   []uint32
-	Row, Sum     []float32
-	Ran          []bool
-	Hits, Misses int
-	Rest         SplitOther
+// KVConv converts a history's head rows between floats and its format's
+// bytes, narrowing or widening them: the CPU device's composed conversion of
+// a binary16, q8 or block history.
+type KVConv interface {
+	Convert(narrow bool, hd int, f []float32, h []byte) bool
 }
 
-// SplitOther runs on another device the experts a card left to it of
-// block li's split step, writing each row's sum to out.Sum. agreed is
-// false where that device's own selection of a row differs from the
-// card's: the card then runs the step whole and reads no sum.
-type SplitOther interface {
-	SplitRest(li int, out *SplitOut) (agreed bool, err error)
+// View is one session's view of a card (Card.Attach): the card and the
+// runner of the session's calls, and what only a session holds -- its
+// placement bracket, its prompt's state, its rotary marks and its code.
+type View interface {
+	Card
+	Runner
+
+	// BeginPlacement and EndPlacement bracket the session's whole offer
+	// sequence, so two sessions placing at once do not interleave their
+	// offers and each see a budget the other is spending.
+	BeginPlacement()
+	EndPlacement()
+	// PlannedRuns, BeginRuns and EndRuns are the offers of a placement's
+	// runs: they hold the devices and the admission once, as every
+	// PrepLayer takes them in turn.
+	PlannedRuns(lo, hi int) [][2]int
+	BeginRuns(model uint64) bool
+	EndRuns()
+	// ComposeCode composes each block of lis from its plan in ps where no
+	// card holds the block or its code; WarmCode composes them side by side.
+	ComposeCode(lis []int, ps []*LayerPlan)
+	WarmCode(lis []int, ps []*LayerPlan)
+	// SetForm, SetSplit and SetPrompt keep the rows of the prompt call's
+	// codes, what a one-row call fills as it splits a streamed mixture
+	// block's step, and whether the calls that follow are a prompt's.
+	SetForm(rows int)
+	SetSplit(out *SplitOut)
+	SetPrompt(on bool)
+	// SetSeqMarks places slot's rotary marks on every card.
+	SetSeqMarks(slot int, block []uint32) error
+	// Detach gives back everything the session holds on every card, and
+	// HeldBytes is how much that is.
+	Detach()
+	HeldBytes() uint64
 }
 
 // CPU is the CPU's device name: a block an instance runs on the CPU is at CPU as
 // one a card runs is at that card's name.
 const CPU = "cpu"
 
-// DeviceName is a device name as a placement compares it: lower case, and the
+// Name is a device name as a placement compares it: lower case, and the
 // API spellings (ptx, amdgcn, spirv, msl) under the backend ones -devices prints, so
 // "PTX:0" and "cuda:0" are one device.
-func DeviceName(s string) string {
+func Name(s string) string {
 	s = strings.ToLower(strings.TrimSpace(s))
 	for _, r := range [][2]string{{"ptx", "cuda"}, {"amdgcn", "hip"}, {"spirv", "vulkan"}, {"msl", "metal"}} {
 		if s == r[0] || strings.HasPrefix(s, r[0]+":") {

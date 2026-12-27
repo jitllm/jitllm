@@ -4,6 +4,7 @@ import (
 	"math"
 	"testing"
 
+	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/model"
 
 	"github.com/jitllm/jitllm/internal/testmodels"
@@ -100,7 +101,7 @@ func shareSession(t *testing.T, m *model.Model, i int, store KVStore, share bool
 //   - Closing every session and pruning the store returns it to zero bytes.
 func TestSharedPrefixIsHeldOnce(t *testing.T) {
 	for _, name := range shareModels() {
-		for _, kt := range []model.KVType{model.KVF32, model.KVF16} {
+		for _, kt := range []graph.KVType{graph.KVF32, graph.KVF16} {
 			t.Run(name+"/"+kt.String(), func(t *testing.T) {
 				// One CPU device for every session: a shared page is a slot of
 				// its arena.

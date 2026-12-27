@@ -10,6 +10,7 @@ import (
 
 	"github.com/jitllm/jitllm/composer"
 	"github.com/jitllm/jitllm/engine/device/cpu"
+	"github.com/jitllm/jitllm/engine/history"
 	"github.com/jitllm/jitllm/engine/tune"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/sched"
@@ -42,8 +43,8 @@ type CPU struct {
 // histories' arenas and the frames its pages are read into.
 type modelOn struct {
 	forms  Forms
-	arenas Arenas
-	pages  PagePool
+	arenas history.Arenas
+	pages  history.PagePool
 	seq    atomic.Int64
 	// attached is the engine's (Attached).
 	attached any
@@ -334,7 +335,7 @@ func (q *Quota) Drop() {
 }
 
 // Arenas is model's history arenas on c.
-func (c *CPU) Arenas(model uint64) *Arenas { return &c.of(model).arenas }
+func (c *CPU) Arenas(model uint64) *history.Arenas { return &c.of(model).arenas }
 
 // Attached is what the engine keeps beside model on c for every instance of
 // it there -- the scratch a closing instance hands the next -- made by mk on
@@ -351,7 +352,7 @@ func (c *CPU) Attached(model uint64, mk func() any) any {
 }
 
 // KVPool is the history buffers model's closed sessions on c gave back.
-func (c *CPU) KVPool(model uint64) *PagePool { return &c.of(model).pages }
+func (c *CPU) KVPool(model uint64) *history.PagePool { return &c.of(model).pages }
 
 // NextSeq numbers model's histories on c, from 1.
 func (c *CPU) NextSeq(model uint64) int64 { return c.of(model).seq.Add(1) }

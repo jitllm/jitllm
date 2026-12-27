@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/jitllm/jitllm/engine"
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/engine/device"
 	v1 "github.com/jitllm/jitllm/server/gen/jitllm/v1"
 )
 
@@ -90,7 +90,7 @@ type OrchMove struct {
 	At      time.Time
 	Session string
 	Model   string
-	// Blocks moved, To the devices they went to by name (nn.CPU, or the
+	// Blocks moved, To the devices they went to by name (device.CPU, or the
 	// cards that took them -- a demotion's destination as much as a
 	// promotion's), Why, and For the session room was made for
 	// (whyMakeRoom), or the model when PlaceModel asked.
@@ -130,7 +130,7 @@ func (o *orchestrator) note(m OrchMove) {
 	} else {
 		o.promotions++
 	}
-	if m.To == nn.CPU {
+	if m.To == device.CPU {
 		o.blocksToCPU += int64(m.Blocks)
 	} else {
 		o.blocksToCards += int64(m.Blocks)
@@ -253,7 +253,7 @@ func (e *Engine) DetachModel(id string) (int, error) {
 		s.mu.Unlock()
 	}
 	if n > 0 || err != nil {
-		e.orch.note(OrchMove{At: start, Model: lm.id, Blocks: n, To: nn.CPU, Why: whyDetach, Err: err,
+		e.orch.note(OrchMove{At: start, Model: lm.id, Blocks: n, To: device.CPU, Why: whyDetach, Err: err,
 			Millis: float64(time.Since(start).Microseconds()) / 1000})
 	}
 	e.applyPageBudget(lm, nil)
@@ -339,7 +339,7 @@ func (e *Engine) place(lm *LoadedModel, in *engine.Instance, session string, lim
 		before := in.Locations()
 		in.PlaceBlocks(0, limit)
 		for li, at := range in.Locations() {
-			if li < len(before) && at != before[li] && at != nn.CPU {
+			if li < len(before) && at != before[li] && at != device.CPU {
 				got++
 				if !slices.Contains(to, at) {
 					to = append(to, at)
@@ -407,7 +407,7 @@ func demoteDests(v, lm *LoadedModel) []string {
 		}
 	}
 	if v.cpuListed {
-		out = append(out, nn.CPU)
+		out = append(out, device.CPU)
 	}
 	return out
 }
@@ -457,7 +457,7 @@ func moveOff(lm *LoadedModel, in *engine.Instance, dests []string) (int, string,
 }
 
 func moveTo(lm *LoadedModel, in *engine.Instance, to string) (int, error) {
-	if to == nn.CPU {
+	if to == device.CPU {
 		return detach(lm, in)
 	}
 	return moveToCard(lm, in, to)
@@ -519,7 +519,7 @@ func moveCards(x *engine.Instance, to string) (int, error) {
 
 // elsewhere says block location at is a card other than to. A block the
 // instance does not run reads "" and is not one.
-func elsewhere(at, to string) bool { return at != "" && at != nn.CPU && at != to }
+func elsewhere(at, to string) bool { return at != "" && at != device.CPU && at != to }
 
 // detach takes lm's instance in off its card, and every other instance of
 // the model's, not only their blocks: their heads and the scratch they
@@ -630,7 +630,7 @@ func (e *Engine) givingWay(lm *LoadedModel) bool {
 // sharesCard reports that lm and o hold a device by one id.
 func (lm *LoadedModel) sharesCard(o *LoadedModel) bool {
 	for _, id := range o.devIDs() {
-		if id != nn.CPU && lm.holds(id) {
+		if id != device.CPU && lm.holds(id) {
 			return true
 		}
 	}

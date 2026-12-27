@@ -7,8 +7,8 @@ import (
 
 	"github.com/jitllm/jitllm/composer"
 	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/tok/jinja"
 )
 
@@ -164,8 +164,8 @@ func (d *Decider) decideJoint(state jinja.Value, qs []DecisionQuestion) ([]Decis
 		clear(d.vals)
 		for k, oi := range shown[i] {
 			d.keep[oi], d.params[2+oi] = 1, float32(oi)
-			for x := range nn.DecisionGroup {
-				d.vals[oi*nn.DecisionGroup+x] = logits[at+k]
+			for x := range graph.DecisionGroup {
+				d.vals[oi*graph.DecisionGroup+x] = logits[at+k]
 			}
 		}
 		at += n

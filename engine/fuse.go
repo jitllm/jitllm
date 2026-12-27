@@ -19,10 +19,10 @@ package engine
 // SetBlockFusion turns fused host runs on or off for this instance's decode
 // tokens (WithBlockFusion is the model-wide default): the A/B arm and the
 // gates' per-op reference.
-func (s *Instance) SetBlockFusion(on bool) { s.cpu.SetFusion(on) }
+func (s *Instance) SetBlockFusion(on bool) { s.exec.SetFusion(on) }
 
 // FusedRuns counts the fused runs of the instance's decode blocks opened.
-func (s *Instance) FusedRuns() int64 { return s.cpu.FusedRuns() }
+func (s *Instance) FusedRuns() int64 { return s.exec.FusedRuns() }
 
 // SetMatVecGroups turns groupOf on or off inside fused runs: off, a fused
 // run's matvecs and their activation quantization are a phase each.

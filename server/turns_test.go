@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/jitllm/jitllm/engine"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/internal/testdevices"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestModelsTakeTurnsOnTheCard: two models loaded on a card that holds one,
@@ -90,7 +90,7 @@ func TestModelsTakeTurnsOnTheCard(t *testing.T) {
 			st := g.Stats()
 			whole = append(whole, st.BudgetUsed-st.OptionalBytes)
 			var moveErr error
-			if err := in.Place(func(in *engine.Instance) { _, moveErr = in.MoveBlocks(0, nLayer[i], nn.CPU) }); err != nil || moveErr != nil {
+			if err := in.Place(func(in *engine.Instance) { _, moveErr = in.MoveBlocks(0, nLayer[i], device.CPU) }); err != nil || moveErr != nil {
 				t.Fatalf("moving %s's blocks to the CPU: %v %v", f, err, moveErr)
 			}
 			st = g.Stats()
@@ -101,11 +101,11 @@ func TestModelsTakeTurnsOnTheCard(t *testing.T) {
 		}
 		return replies, whole, kept
 	}
-	_, whole, kept := alone([]string{devs[0], nn.CPU})
+	_, whole, kept := alone([]string{devs[0], device.CPU})
 	need := max(whole[0]+kept[1], whole[1]+kept[0])
 	t.Logf("the card spends %v on each model whole and keeps %v once its blocks leave", whole, kept)
 	// The CPU is listed: it is where a turn moves the other model's blocks.
-	budget := func(n uint64) []string { return []string{devs[0] + "=" + strconv.FormatUint(n, 10), nn.CPU} }
+	budget := func(n uint64) []string { return []string{devs[0] + "=" + strconv.FormatUint(n, 10), device.CPU} }
 	// load opens both models under devIDs as the turns do, and what the card
 	// spends on each and how many of the second's blocks it holds.
 	load := func(e *Engine, devIDs []string) (spent [2]uint64, held int) {

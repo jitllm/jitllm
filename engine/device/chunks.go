@@ -1,4 +1,4 @@
-package nn
+package device
 
 // MaxDevicePrefillChunk is the most rows one step carries, every run's tokens
 // together, and the widest chunk a card's batched prefill takes in one
@@ -6,4 +6,4 @@ package nn
 // trip, so fewer, wider chunks pay. A device that cannot hold the scratch for
 // it runs narrower sub-chunks (gpu.Layers); a StepRuns over more goes one
 // instance after another.
-const MaxDevicePrefillChunk = 512
+const MaxPrefillChunk = 512

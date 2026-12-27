@@ -5,9 +5,8 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/model"
-
-	"github.com/jitllm/jitllm/nn"
 )
 
 // Batcher is continuous batching over a model's served instances (Serve).
@@ -125,10 +124,10 @@ type Seq struct {
 }
 
 // NewBatcher batches up to width sequences of m of up to maxSeq positions at
-// once over pool's instances, leased by pool (nn.MaxDevicePrefillChunk when width < 1).
+// once over pool's instances, leased by pool (device.MaxPrefillChunk when width < 1).
 func NewBatcher(m *model.Model, pool *Pool, width, maxSeq int, opts ...BatcherOption) *Batcher {
 	if width < 1 {
-		width = nn.MaxDevicePrefillChunk
+		width = device.MaxPrefillChunk
 	}
 	none, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -318,7 +317,7 @@ func (b *Batcher) promptBudget(g *batchGroup) int {
 	// composed for.
 	width := in.chunkOn(routeLanes)
 	if in.devCount() > 0 {
-		width = nn.MaxDevicePrefillChunk
+		width = device.MaxPrefillChunk
 		// A device whose budget held a narrower batched scratch refuses a
 		// wider step rather than splitting it: keep under what it holds.
 		if w := in.ld.RowsWidth(width); w > 0 {

@@ -5,9 +5,9 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/format/jlm"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestTowerBlocksMoveBetweenDevices moves a stated tower's blocks between a
@@ -72,7 +72,7 @@ func TestTowerBlocksMoveBetweenDevices(t *testing.T) {
 					if slices.Equal(card, want) {
 						t.Fatalf("the tower's rows on %s are the CPU device's to the bit: the gate cannot tell them apart", dev)
 					}
-					if _, err := ts.MoveBlocks(ts.lo, ts.hi, nn.CPU); err != nil {
+					if _, err := ts.MoveBlocks(ts.lo, ts.hi, device.CPU); err != nil {
 						t.Fatal(err)
 					}
 					if n := ts.GPULayers(); n != 0 {

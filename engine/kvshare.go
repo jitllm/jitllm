@@ -5,9 +5,8 @@ import (
 	"io"
 	"sync"
 
-	"github.com/jitllm/jitllm/nn/history"
-
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/engine/device"
+	"github.com/jitllm/jitllm/engine/history"
 )
 
 // Prefix sharing: sessions whose prompts share a prefix hold its KV pages
@@ -1005,21 +1004,21 @@ func (kc *kvCache) unshareAll() {
 }
 
 // kvCopyAt is the device holding a copy of the history key names
-// (nn.HistoryKey) for a block on it reading it when it names its pages,
+// (device.HistoryKey) for a block on it reading it when it names its pages,
 // where the history's block runs on the CPU device (histcross.go); nil
 // otherwise.
-func (s *Instance) kvCopyAt(key int) nn.LayerDevice {
-	if src := nn.HistoryBlock(key); s.devAt(src) || !s.cardReads(src, nn.HistoryIndex(key)) {
+func (s *Instance) kvCopyAt(key int) device.Card {
+	if src := device.HistoryBlock(key); s.devAt(src) || !s.cardReads(src, device.HistoryIndex(key)) {
 		return nil
 	}
 	d := s.ld
 	return d
 }
 
-// kvDevAt is the device holding the history key names (nn.HistoryKey) when
+// kvDevAt is the device holding the history key names (device.HistoryKey) when
 // it names its pages, nil when its block is on the CPU.
-func (s *Instance) kvDevAt(key int) nn.LayerDevice {
-	if !s.devAt(nn.HistoryBlock(key)) {
+func (s *Instance) kvDevAt(key int) device.Card {
+	if !s.devAt(device.HistoryBlock(key)) {
 		return nil
 	}
 	d := s.ld
@@ -1080,7 +1079,7 @@ func (s *Instance) releaseHome(lo, hi int) {
 	s.ld.ReleaseLayersHome(lo, hi, instHome{s})
 }
 
-// instHome is the instance's nn.Homer: what a card gives up of the prefix
+// instHome is the instance's device.Homer: what a card gives up of the prefix
 // cache goes into the store its sessions share, a page by kvHome and a
 // restore point by recHome.
 type instHome struct{ s *Instance }

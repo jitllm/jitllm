@@ -6,15 +6,14 @@ import (
 	"slices"
 	"unsafe"
 
-	"github.com/jitllm/jitllm/nn/history"
-
 	"github.com/jitllm/jitllm/composer"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/cpu"
 	"github.com/jitllm/jitllm/engine/device/cpudev"
+	"github.com/jitllm/jitllm/engine/history"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/format/quant"
 	"github.com/jitllm/jitllm/graph"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // The CPU is a device like a card: a block placed on it runs what the
@@ -28,7 +27,7 @@ import (
 
 // cpuHeadRefused is the composer's decline of the head on the CPU as the
 // step's error, as blockRefusal is a block's.
-func cpuHeadRefused(why nn.Decline) error {
+func cpuHeadRefused(why device.Decline) error {
 	return fmt.Errorf("model: the composer does not serve the head on the CPU: %s", why)
 }
 
@@ -70,20 +69,20 @@ func addr[T any](x []T) unsafe.Pointer { return unsafe.Pointer(unsafe.SliceData(
 // unmapOwn lets the instance's execution on the CPU device go, as a card's
 // session view goes: its own buffers and its row table's view held off the
 // heap, its workers among what it made.
-func (s *Instance) unmapOwn() { s.cpu.Detach() }
+func (s *Instance) unmapOwn() { s.exec.Detach() }
 
 // placeLanes composes a new instance's blocks on the CPU: each block of the
 // instance's range no device holds, once, at its placement (cpuCompose).
 func (s *Instance) placeLanes() {
 	// A segment's blocks are past the text model's in the one block space.
 	n := max(s.c.NLayer, s.hi)
-	var planes [nn.MaxRopeTables][]float32
+	var planes [device.MaxRopeTables][]float32
 	for i := range len(s.tableGraphs()) {
 		planes[i] = s.tablePlanes(i)
 	}
 	s.lease = blockLease{m: s.m, fr: s.fr, mu: &s.bind, hold: &s.expHold, res: s.res, hot: s.hot, layers: s.layers,
 		lo: s.lo, trace: &s.opt.tracer, cut: &s.cutPlans}
-	s.cpu.PlaceLanes(n, &s.lease, planes, s.c.NExpert, s.prof)
+	s.exec.PlaceLanes(n, &s.lease, planes, s.c.NExpert, s.prof)
 	s.bindLanes(s.Session)
 	switch {
 	case s.prepLater:
@@ -95,13 +94,13 @@ func (s *Instance) placeLanes() {
 		// parts itself.
 		if s.opt.partsBeside {
 			s.opt.partsBeside = false
-			s.partsWait = s.cpu.FormPartsAhead(s.partsPlan())
+			s.partsWait = s.exec.FormPartsAhead(s.partsPlan())
 			return
 		}
 	default:
 		// The parts' forms compose beside the blocks': neither reads the
 		// other's.
-		wait := s.cpu.FormPartsAhead(s.partsPlan())
+		wait := s.exec.FormPartsAhead(s.partsPlan())
 		s.prepFrames()
 		wait()
 	}
@@ -158,11 +157,11 @@ func (s *Instance) prepOn(lis []int) {
 	if len(lis) == 0 {
 		return
 	}
-	ps := make([]*nn.LayerPlan, len(lis))
+	ps := make([]*device.LayerPlan, len(lis))
 	for i, li := range lis {
 		ps[i] = s.planFor(li)
 	}
-	s.cpu.PrepLayers(lis, ps)
+	s.exec.PrepLayers(lis, ps)
 }
 
 // sideAtBinding moves the offset of every slice of gr's side input (its
@@ -197,27 +196,27 @@ func sideAtBinding(gr *graph.Graph) int {
 	return off
 }
 
-// blockSpec is what block li is composed from (nn.BlockSpec): the graph its
+// blockSpec is what block li is composed from (device.BlockSpec): the graph its
 // front end states, the formats its weights are read in, their strides, the
 // step's history geometry and the instance's rotaries -- or what keeps the
 // block off the composer's CPU path before it is asked (cpuWhy).
-func (s *Instance) blockSpec(li int) nn.BlockSpec {
+func (s *Instance) blockSpec(li int) device.BlockSpec {
 	return s.specOf(li, s.m.Composing().BlockGraph(li))
 }
 
 // specOf is blockSpec over g: block li's graph, or a half of it cut at its
 // routed experts (cutBlock).
-func (s *Instance) specOf(li int, g *graph.Graph) nn.BlockSpec {
-	p := nn.BlockSpec{Rec: s.c.LayerKind(li).Recurrent()}
+func (s *Instance) specOf(li int, g *graph.Graph) device.BlockSpec {
+	p := device.BlockSpec{Rec: s.c.LayerKind(li).Recurrent()}
 	// The history's pool, which a card's pages hold too whether or not the
 	// CPU device composes the block.
-	p.F32 = s.kvl.fmt != nn.KVF16
+	p.F32 = s.kvl.fmt != graph.KVF16
 	if s.kvl.fmt.Quantized() {
 		p.KVRow, p.KVBlock = s.kvlAt(li).headDim, s.kvl.fmt.Block()
 	}
-	p.KVBF16 = s.kvl.fmt == nn.KVBF16
+	p.KVBF16 = s.kvl.fmt == graph.KVBF16
 	p.Why, p.Err = s.blockErr(li)
-	if p.Why != nn.DeclineServes {
+	if p.Why != device.DeclineServes {
 		return p
 	}
 	gr := *g
@@ -237,8 +236,8 @@ func (s *Instance) specOf(li int, g *graph.Graph) nn.BlockSpec {
 				formats[w.Role] = e.Type
 				// A table with no row size has no view, which the device
 				// names when its form binds it.
-				if rb, err := jlm.RowBytes(e); err == nil && !slices.ContainsFunc(p.Tables, func(t nn.RowTable) bool { return t.Entry == e }) {
-					p.Tables = append(p.Tables, nn.RowTable{Entry: e, RowBytes: int(rb)})
+				if rb, err := jlm.RowBytes(e); err == nil && !slices.ContainsFunc(p.Tables, func(t device.RowTable) bool { return t.Entry == e }) {
+					p.Tables = append(p.Tables, device.RowTable{Entry: e, RowBytes: int(rb)})
 				}
 			} else if e, ok := f.Find(w.Role, int32(s.m.Container.PageOf(li)), -1); ok {
 				formats[w.Role] = e.Type
@@ -305,7 +304,7 @@ func (s *kvPages) arenaSlots() int {
 // pages, jlm.Frames.BankView), a recurrent block with no state -- each the
 // instance's statement broken, named -- or a paged history with no arena,
 // one with no room for its pages (DeclineNoRoom).
-func (s *Instance) blockErr(li int) (nn.Decline, error) {
+func (s *Instance) blockErr(li int) (device.Decline, error) {
 	c := s.c
 	g := s.m.Composing().BlockGraph(li)
 	// A block sharing another's history reads its source's pages.
@@ -313,18 +312,18 @@ func (s *Instance) blockErr(li int) (nn.Decline, error) {
 	l := &s.m.Layers[li]
 	switch {
 	case g == nil:
-		return nn.DeclineNotFormed, fmt.Errorf("block %d: the front end states no graph for it", li)
+		return device.DeclineNotFormed, fmt.Errorf("block %d: the front end states no graph for it", li)
 	case len(g.Out) != c.Streams() || len(g.In) > len(g.Out)+1 || len(g.In) > len(g.Out) && c.SideWidth() == 0:
-		return nn.DeclineNotFormed, fmt.Errorf("block %d: its graph reads %d inputs and writes %d streams, the model %d streams and a side input %d wide",
+		return device.DeclineNotFormed, fmt.Errorf("block %d: its graph reads %d inputs and writes %d streams, the model %d streams and a side input %d wide",
 			li, len(g.In), len(g.Out), c.Streams(), c.SideWidth())
 	case c.MoEAt(li) && (s.m.Container == nil ||
-		!s.cpu.BankViews(li, len(s.m.Layers), [3]*jlm.Entry{l.Gate.E, l.Up.E, l.Down.E}) || l.Up.E == nil || l.Down.E == nil):
-		return nn.DeclineNotFormed, fmt.Errorf("block %d: its expert banks have no view in the frames' expert pages", li)
+		!s.exec.BankViews(li, len(s.m.Layers), [3]*jlm.Entry{l.Gate.E, l.Up.E, l.Down.E}) || l.Up.E == nil || l.Down.E == nil):
+		return device.DeclineNotFormed, fmt.Errorf("block %d: its expert banks have no view in the frames' expert pages", li)
 	case c.LayerKind(li).Recurrent() && !s.keepsRec(li) && keepsState(g):
-		return nn.DeclineNotFormed, fmt.Errorf("block %d: a recurrent block whose state the instance keeps none of", li)
+		return device.DeclineNotFormed, fmt.Errorf("block %d: a recurrent block whose state the instance keeps none of", li)
 	case pg.p > 0 && pg.arena() == nil:
 		// A paged history with no arena is one with no room for its pages.
-		return nn.DeclineNoRoom, nil
+		return device.DeclineNoRoom, nil
 	}
 	if li < len(s.histMore) {
 		for _, r := range s.histMore[li] {
@@ -334,12 +333,12 @@ func (s *Instance) blockErr(li int) (nn.Decline, error) {
 			// A form reads every history of rows it binds at its own
 			// history's page and capacity.
 			if o := &s.kv.layers[r.Block]; o.p != pg.p || o.arenaSlots() != pg.arenaSlots() {
-				return nn.DeclineNotFormed, fmt.Errorf("block %d reads block %d's history of %d positions a page in %d, beside its history's %d in %d",
+				return device.DeclineNotFormed, fmt.Errorf("block %d reads block %d's history of %d positions a page in %d, beside its history's %d in %d",
 					li, r.Block, o.p, o.arenaSlots(), pg.p, pg.arenaSlots())
 			}
 		}
 	}
-	return nn.DeclineServes, nil
+	return device.DeclineServes, nil
 }
 
 // boundHistories is every other block's history block li reads past its

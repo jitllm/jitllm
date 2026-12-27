@@ -1,4 +1,4 @@
-package nn
+package device
 
 import (
 	"github.com/jitllm/jitllm/format/jlm"
@@ -12,7 +12,7 @@ import (
 type Tensors interface {
 	// Bytes is the matrix of role r: its bytes, its planes where it is
 	// packed, and its rows; nil for one it does not hold.
-	Bytes(r jlm.Role) ([]byte, *Packed, int)
+	Bytes(r jlm.Role) ([]byte, *jlm.PackedSpans, int)
 	// Floats is the vector of role r, nil for one it does not hold.
 	Floats(r jlm.Role) []float32
 }
@@ -66,7 +66,7 @@ type PartsPlan struct {
 	HeadNorm bool
 	HeadW    PartWeights
 	// Infill is the vocabulary's tables an infill draw reads (InfillTables).
-	Infill InfillTables
+	Infill graph.InfillTables
 	// D is a row's width, NVocab the vocabulary, TopLog the most log
 	// probabilities a draw returns.
 	D, NVocab, TopLog int
@@ -98,8 +98,8 @@ type PartsPlan struct {
 	TablesW           PartWeights
 	// KV is each history format's conversions, by KVFmt (KVF32's are
 	// none): the instance's own, KVFmt, and every one a session may bring.
-	KV    [KVFormats][]KVConvPlan
-	KVFmt KVFmt
+	KV    [graph.KVFormats][]KVConvPlan
+	KVFmt graph.KVType
 }
 
 // TablePlan is a rotary's table: a row's and a call's rows'.

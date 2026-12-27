@@ -6,8 +6,8 @@ import (
 	"os"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 
 	"github.com/jitllm/jitllm/internal/testmodels"
 )
@@ -93,7 +93,7 @@ func batchVsForward(t *testing.T, path string, exact bool, opts ...Option) {
 	// CPU the block steps of a step it served, summed over the rows, and
 	// what it declined.
 	want := make([][][]float32, nseq)
-	decServed, decDeclined := 0, [nn.NumDeclines]int{}
+	decServed, decDeclined := 0, [device.NumDeclines]int{}
 	for i := range streams {
 		s := testInstance(t, m, steps+1, instOpts...)
 		for _, id := range streams[i] {
@@ -105,7 +105,7 @@ func batchVsForward(t *testing.T, path string, exact bool, opts ...Option) {
 			want[i] = append(want[i], append([]float32(nil), lg...))
 		}
 		{
-			served, declined := s.Account(nn.CPU).Steps.Of(nn.ComposedBlock)
+			served, declined := s.Account(device.CPU).Steps.Of(device.ComposedBlock)
 			decServed += served / steps
 			for j, n := range declined {
 				decDeclined[j] += n
@@ -114,7 +114,7 @@ func batchVsForward(t *testing.T, path string, exact bool, opts ...Option) {
 			for j, n := range declined {
 				total += n
 				if n > 0 {
-					t.Logf("row %d: %d block steps declined: %s", i, n, nn.Decline(j))
+					t.Logf("row %d: %d block steps declined: %s", i, n, device.Decline(j))
 				}
 			}
 			if total != steps*m.Cfg.NLayer {
@@ -148,10 +148,10 @@ func batchVsForward(t *testing.T, path string, exact bool, opts ...Option) {
 	// block the decode served, served, and declined only by a reason the
 	// decode declined the block by.
 	{
-		served, declined := b.Account(nn.CPU).Steps.Of(nn.ComposedBlock)
+		served, declined := b.Account(device.CPU).Steps.Of(device.ComposedBlock)
 		for i, n := range declined {
 			if n > 0 && decDeclined[i] == 0 {
-				t.Errorf("the batch declined %d block steps the decode served: %s (%v)", n, nn.Decline(i), b.Account(nn.CPU).FormErr)
+				t.Errorf("the batch declined %d block steps the decode served: %s (%v)", n, device.Decline(i), b.Account(device.CPU).FormErr)
 			}
 		}
 		if want := steps * decServed / nseq; served != want {

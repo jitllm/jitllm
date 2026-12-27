@@ -3,7 +3,7 @@ package engine
 import (
 	"fmt"
 
-	"github.com/jitllm/jitllm/nn/history"
+	"github.com/jitllm/jitllm/engine/history"
 )
 
 // allocRecurrent sizes each block's recurrent state, as its stated graph
@@ -71,7 +71,7 @@ func (s *Instance) ResetRecurrent(row int) {
 			continue
 		}
 		i := s.routeOf(li)
-		if rr := s.routes[i].card; rr != nil {
+		if rr := s.routes[i].view; rr != nil {
 			if !zeroed[i] {
 				zeroed[i] = true
 				if !rr.ResetRecRows(s.recRow[:]) {

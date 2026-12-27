@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/graph"
 )
 
 // TestTypedHistoryHeadsOnTheCard: a quantized history whose heads are not
@@ -37,7 +37,7 @@ func TestTypedHistoryHeadsOnTheCard(t *testing.T) {
 		ids[i] = int32((i*7919 + 13) % 50000)
 	}
 	toks := []int32{11, 2027, 9, 501, 77, 3141, 26, 404}
-	run := func(kt model.KVType) float64 {
+	run := func(kt graph.KVType) float64 {
 		opts := append(append([]Option(nil), io...), WithKVType(kt), withCPUFloat())
 		card, cpu := testInstance(t, m, len(ids)+len(toks)+4, opts...), testInstance(t, m, len(ids)+len(toks)+4, opts...)
 		defer card.Close()
@@ -74,8 +74,8 @@ func TestTypedHistoryHeadsOnTheCard(t *testing.T) {
 		}
 		return worst
 	}
-	band := run(model.KVF32)
-	for _, kt := range []model.KVType{model.KVQ8_0, model.KVQ4_0} {
+	band := run(graph.KVF32)
+	for _, kt := range []graph.KVType{graph.KVQ8_0, graph.KVQ4_0} {
 		got := run(kt)
 		t.Logf("%v: the card against its CPU twin from one history, worst logit NMSE %.3e; over an f32 history %.3e (%d of %d layers' heads not whole blocks)",
 			kt, got, band, odd, m.Cfg.NLayer)

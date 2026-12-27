@@ -12,7 +12,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/jitllm/jitllm/common/session"
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/server/client"
 	v1 "github.com/jitllm/jitllm/server/gen/jitllm/v1"
 )
@@ -58,7 +58,7 @@ type moveReq struct {
 // device is the device the request names: the CPU when Home.
 func (r moveReq) device() string {
 	if r.Home {
-		return nn.CPU
+		return device.CPU
 	}
 	return r.To
 }

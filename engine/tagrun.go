@@ -4,7 +4,7 @@ import (
 	"fmt"
 
 	"github.com/jitllm/jitllm/composer"
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/engine/device"
 )
 
 // A token classifier's readout (jlm.Config.TokenLabels): the prompt's rows
@@ -82,7 +82,7 @@ func (s *Instance) TagReadout(rows []float32, n int, req []uint32, out []float32
 
 // SetDeviceLayers offers up to max of the tagger's blocks to d (-1 as many
 // as it holds, nil d brings them home). The readout stays on the CPU.
-func (t *Tagger) SetDeviceLayers(d nn.LayerDevice, max int) error {
+func (t *Tagger) SetDeviceLayers(d device.Card, max int) error {
 	return t.st.SetDeviceLayers(d, max)
 }
 

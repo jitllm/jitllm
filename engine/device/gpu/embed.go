@@ -8,8 +8,8 @@ import (
 	"unsafe"
 
 	"github.com/jitllm/jitllm/backend"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // embPend is a prompt chunk whose rows EmbedRows promised and has not yet
@@ -21,12 +21,12 @@ type embPend struct {
 	dst []float32
 	ids []int32
 	// pos is the first row's position; composed says the composer gathers
-	// the rows (nn.ComposedEmbed), counted as kind: a decode step's or a
+	// the rows (device.ComposedEmbed), counted as kind: a decode step's or a
 	// prompt's, from the scratch set geo current when they were promised
 	// (a model of several geometries changes sets between blocks).
 	pos      int
 	composed bool
-	kind     nn.Part
+	kind     device.Part
 	geo      geoKey
 }
 
@@ -38,7 +38,7 @@ func (pe *embPend) same(x []float32) bool {
 
 // EmbedRows promises dst's first len(ids) rows as the input rows of tokens
 // ids at positions pos onwards. Where the composer serves
-// them (nn.ComposedEmbed) they are the front end's graph of the input rows over
+// them (device.ComposedEmbed) they are the front end's graph of the input rows over
 // the tables the device holds, any rows a call carries, each decline named;
 // otherwise the host writes them. False writes nothing.
 //
@@ -51,36 +51,36 @@ func (g *devTier) EmbedRows(ids []int32, pos int, dst []float32) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	bs := g.bs
-	if n == 0 || n > nn.MaxDevicePrefillChunk || bs == nil {
+	if n == 0 || n > device.MaxPrefillChunk || bs == nil {
 		return false
 	}
-	kind := nn.PartEmbed
+	kind := device.PartEmbed
 	if n > 1 || g.prompt {
-		kind = nn.PartEmbedRows
+		kind = device.PartEmbedRows
 	}
 	if !bs.embedDst(n, dst) {
 		g.fail(fmt.Sprintf("input rows of %d tokens into %d words: the destination is neither the rows' nor every stream's", n, len(dst)))
 		return false
 	}
 	eerr := bs.embedServes()
-	why := nn.DeclineServes
+	why := device.DeclineServes
 	switch {
 	case errors.Is(eerr, errEmbedRoom):
-		why = nn.DeclineNoRoom
+		why = device.DeclineNoRoom
 	case eerr != nil:
 		g.fail(eerr.Error())
-		why = nn.DeclineNotFormed
+		why = device.DeclineNotFormed
 	}
-	if why == nn.DeclineServes && bs.embStreams() > 1 && len(dst) != n*bs.embW.k*bs.embStreams() {
+	if why == device.DeclineServes && bs.embStreams() > 1 && len(dst) != n*bs.embW.k*bs.embStreams() {
 		// The streams past the first are the graph's too: the destination
 		// is the whole stream-major residual.
 		g.fail(fmt.Sprintf("input rows of %d tokens into %d words: the graph writes %d streams", n, len(dst), bs.embStreams()))
 		return false
 	}
-	if why == nn.DeclineServes && !g.embedBufs(bs) {
-		why = nn.DeclineNoRoom
+	if why == device.DeclineServes && !g.embedBufs(bs) {
+		why = device.DeclineNoRoom
 	}
-	if why != nn.DeclineServes {
+	if why != device.DeclineServes {
 		g.Steps.Decline(kind, why)
 		return false
 	}
@@ -112,7 +112,7 @@ func (bs *blockScratch) embStreams() int {
 // embWritesSide says the input rows' graph writes the rows' side inputs: an
 // output past the residual streams, its last.
 func (bs *blockScratch) embWritesSide() bool {
-	return bs.p.SideW != 0 && nn.InputsWriteSide(bs.embedGraph, bs.p.Streams())
+	return bs.p.SideW != 0 && device.InputsWriteSide(bs.embedGraph, bs.p.Streams())
 }
 
 // embSideWords is the side rows a batch's input rows write, 0 where they
@@ -121,7 +121,7 @@ func (bs *blockScratch) embSideWords() int {
 	if !bs.embWritesSide() {
 		return 0
 	}
-	return nn.MaxDevicePrefillChunk * bs.p.SideW
+	return device.MaxPrefillChunk * bs.p.SideW
 }
 
 // embedOuts is the buffers input rows writing s streams write at R rows of
@@ -197,12 +197,12 @@ func (g *devTier) readPLE(s backend.Session, b backend.Buf, n int) error {
 	return s.Read(b, f32b(g.pleHost[:w]))
 }
 
-// prepEmbed holds the tables the head's input rows read (nn.Head.Embed)
+// prepEmbed holds the tables the head's input rows read (device.Head.Embed)
 // where the composer serves them: the token embedding, the head itself
 // where it is the embedding, and a learned position table, each uploaded
 // once for the model. A table that does not fit is named (bs.embErr).
 // Callers hold mu.
-func (g *devTier) prepEmbed(bs *blockScratch, h *nn.Head) {
+func (g *devTier) prepEmbed(bs *blockScratch, h *device.Head) {
 	bs.embW, bs.posW, bs.embErr = nil, nil, nil
 	if h.Embed == nil {
 		return
@@ -247,12 +247,12 @@ func (g *devTier) prepEmbed(bs *blockScratch, h *nn.Head) {
 
 // embedNeed is what prepEmbed charges for the input rows' tables the card
 // does not hold yet. Callers hold mu.
-func (g *devTier) embedNeed(h *nn.Head) uint64 {
+func (g *devTier) embedNeed(h *device.Head) uint64 {
 	if h.Embed == nil {
 		return 0
 	}
 	var n uint64
-	add := func(w nn.Weight) {
+	add := func(w jlm.Weight) {
 		if len(w.Data) == 0 {
 			return
 		}
@@ -276,7 +276,7 @@ func (g *devTier) embedNeed(h *nn.Head) uint64 {
 
 // embedTable is w resident for the input rows, taken under paging only where
 // it costs no block slot, as the head is (PrepHead).
-func (g *devTier) embedTable(f *jlm.File, w nn.Weight) (*resident, error) {
+func (g *devTier) embedTable(f *jlm.File, w jlm.Weight) (*resident, error) {
 	// Every type a container stores is a device format
 	// (TestEveryContainerTypeIsADeviceFormat).
 	q, _ := quantOf(w.T)
@@ -313,7 +313,7 @@ func (g *devTier) embedBufs(bs *blockScratch) bool {
 		return true
 	}
 	defer g.scratchWin().close() // the scratch's own buffers (scratch.go)
-	for _, b := range [...]embedBufsRow{{&bs.embTok, nn.MaxDevicePrefillChunk}, {&bs.embPos, 1 + nn.MaxDevicePrefillChunk}} {
+	for _, b := range [...]embedBufsRow{{&bs.embTok, device.MaxPrefillChunk}, {&bs.embPos, 1 + device.MaxPrefillChunk}} {
 		if *b.buf != nil {
 			continue
 		}
@@ -338,7 +338,7 @@ type embedBufsRow struct {
 // (shareHead). Callers hold mu.
 func (g *devTier) castBufs(bs *blockScratch) bool {
 	defer g.scratchWin().close() // the scratch's own buffers (scratch.go)
-	for _, b := range [...]embedBufsRow{{&bs.embCast, nn.MaxDevicePrefillChunk * bs.embW.k * max(bs.embStreams(), 1)}, {&bs.embPLE, bs.embSideWords()}} {
+	for _, b := range [...]embedBufsRow{{&bs.embCast, device.MaxPrefillChunk * bs.embW.k * max(bs.embStreams(), 1)}, {&bs.embPLE, bs.embSideWords()}} {
 		if *b.buf != nil || b.words == 0 {
 			continue
 		}
@@ -390,7 +390,7 @@ func (g *devTier) embedRowsAt(bs *blockScratch, n int) int {
 		if held == 0 || w < held {
 			held = w
 		}
-		if g.served[servedKey{kind: nn.PartEmbed, graph: bs.embedGraph, rows: w, t: t}] != nil && (formed == 0 || w < formed) {
+		if g.served[servedKey{kind: device.PartEmbed, graph: bs.embedGraph, rows: w, t: t}] != nil && (formed == 0 || w < formed) {
 			formed = w
 		}
 	}
@@ -402,7 +402,7 @@ func (g *devTier) embedRowsAt(bs *blockScratch, n int) int {
 	case g.promptsReserved():
 		// Rows wider than every width held: the widest a promise holds,
 		// formed at placement (prewarmComposedHead), its rows the call's.
-		return nn.MaxDevicePrefillChunk
+		return device.MaxPrefillChunk
 	}
 	return n
 }
@@ -474,7 +474,7 @@ func (g *devTier) materializeComposed(pe *embPend) bool {
 		return false
 	}
 	if !g.castBufs(bs) {
-		g.Steps.Decline(pe.kind, nn.DeclineNoRoom)
+		g.Steps.Decline(pe.kind, device.DeclineNoRoom)
 		return false
 	}
 	R := g.embedRowsAt(bs, len(pe.ids))
@@ -581,7 +581,7 @@ func (g *devTier) composedSession(s backend.Session) {
 	}
 }
 
-// SetTokens is nn.LayerDevice's: the step's tokens, for blocks that read
+// SetTokens is device.Card's: the step's tokens, for blocks that read
 // them.
 func (g *devTier) SetTokens(ids []int32) {
 	g.mu.Lock()
@@ -599,12 +599,12 @@ func (g *devTier) tokWords(ids []int32, R int) []byte {
 	return b
 }
 
-// SetTokens is nn.LayerDevice's over every card of the tier.
+// SetTokens is device.Card's over every card of the tier.
 func (g *GPU) SetTokens(ids []int32) {
 	for _, d := range g.devs {
 		d.SetTokens(ids)
 	}
 }
 
-// SetTokens is nn.LayerDevice's for the session's step.
+// SetTokens is device.Card's for the session's step.
 func (s *Session) SetTokens(ids []int32) { s.toks = append(s.toks[:0], ids...) }

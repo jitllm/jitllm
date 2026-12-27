@@ -30,13 +30,13 @@ import (
 	"github.com/jitllm/jitllm/backend/vulkan"
 	"github.com/jitllm/jitllm/engine"
 	"github.com/jitllm/jitllm/engine/cost"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/cpu"
 	"github.com/jitllm/jitllm/engine/device/cpudev"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/engine/tune"
 	"github.com/jitllm/jitllm/internal/capabilities"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/sched"
 	"github.com/jitllm/jitllm/tok"
 )
@@ -80,8 +80,8 @@ type Config struct {
 	// PromptChunk is how many prompt tokens the step loop feeds into one step
 	// beside the rows already decoding, which bounds how much admitting a
 	// prompt holds each of their tokens up. Zero takes a device prefill chunk
-	// (nn.MaxDevicePrefillChunk), the pieces the device would cut it into
-	// anyway; a step never carries more than nn.MaxDevicePrefillChunk rows in all.
+	// (device.MaxPrefillChunk), the pieces the device would cut it into
+	// anyway; a step never carries more than device.MaxPrefillChunk rows in all.
 	PromptChunk int
 
 	// StepPromptTokens bounds the prompt tokens one step carries beside
@@ -262,7 +262,7 @@ func (c *Config) withDefaults() {
 	}
 	c.ModelDir = absDir(c.ModelDir)
 	if c.PromptChunk <= 0 {
-		c.PromptChunk = nn.MaxDevicePrefillChunk
+		c.PromptChunk = device.MaxPrefillChunk
 	}
 	if c.Version == "" {
 		c.Version = "dev"
@@ -470,7 +470,7 @@ type LoadedModel struct {
 	cpu *cpudev.CPU
 	io  []engine.Option
 	// instDev is the device inst was placed on, guarded by inst's lock.
-	instDev  nn.LayerDevice
+	instDev  device.Card
 	loadedAt time.Time
 
 	// dev is the tier, shared by every session of this model: the tier owns
@@ -483,7 +483,7 @@ type LoadedModel struct {
 	// written only by attachDevice, under devMu: a model loaded CPU-only gets
 	// its tier when a session first asks to move to a device.
 	devMu     sync.RWMutex
-	dev       nn.LayerDevice
+	dev       device.Card
 	gpu       *gpu.GPU
 	closeDev  func()
 	deviceIDs []string
@@ -597,7 +597,7 @@ func (s *Session) in() *engine.Instance {
 	return s.lm.inst
 }
 
-func (lm *LoadedModel) device() nn.LayerDevice {
+func (lm *LoadedModel) device() device.Card {
 	lm.devMu.RLock()
 	defer lm.devMu.RUnlock()
 	return lm.dev
@@ -864,7 +864,7 @@ func (e *Engine) LoadModel(o LoadOptions) (*LoadedModel, error) {
 	}
 
 	var (
-		dev      nn.LayerDevice
+		dev      device.Card
 		gpux     *gpu.GPU
 		closeDev = func() {}
 		devIDs   []string
@@ -1167,11 +1167,11 @@ func (e *Engine) tierOptions(sessions int, tierConfig func(*gpu.Config), hostBud
 		gpu.WithPoolRegistry(e.pools),
 		gpu.WithConfig(func(c *gpu.Config) {
 			c.Sessions = sessions
-			// The step loop (newStepLoop) runs steps of up to nn.MaxDevicePrefillChunk
+			// The step loop (newStepLoop) runs steps of up to device.MaxPrefillChunk
 			// rows: the device reserves their scratch at placement, or a card
 			// the blocks filled refuses the step.
 			if e.cfg.MaxBatchRows != 1 {
-				c.StepRows = nn.MaxDevicePrefillChunk
+				c.StepRows = device.MaxPrefillChunk
 			}
 			if tierConfig != nil {
 				tierConfig(c)
@@ -3647,7 +3647,7 @@ func tierNames(g *gpu.GPU) []string {
 }
 
 // tierBox holds a tier behind an atomic pointer.
-type tierBox struct{ d nn.LayerDevice }
+type tierBox struct{ d device.Card }
 
 // bindSession attaches the session's instance to the model's current tier when it
 // is on another (or on none), keeping as many blocks on a device as it had.
@@ -3680,7 +3680,7 @@ func (e *Engine) bindSessionLocked(s *Session) error {
 // attachInst places lm's instances on dev, the tier's device. The device is
 // the instance's: the first session (or PlaceModel) to see it places the
 // instance there, and every other finds it placed.
-func (lm *LoadedModel) attachInst(dev nn.LayerDevice) error {
+func (lm *LoadedModel) attachInst(dev device.Card) error {
 	var err error
 	ierr := lm.inst.Place(func(in *engine.Instance) {
 		if lm.instDev == dev {
@@ -3709,7 +3709,7 @@ func (lm *LoadedModel) attachInst(dev nn.LayerDevice) error {
 }
 
 // placeOn places in's blocks on dev, as many as it held on its last device.
-func placeOn(in *engine.Instance, dev nn.LayerDevice) error {
+func placeOn(in *engine.Instance, dev device.Card) error {
 	prev := in.GPULayers()
 	if err := in.SetDeviceLayers(dev, 0); err != nil {
 		return err
@@ -3912,10 +3912,10 @@ func (e *Engine) defaultMaxSeq(lm *LoadedModel) int {
 // open: it would otherwise load and fail at the first session, far from the
 // setting that caused it.
 func namedDevicesOpen(pl engine.Placement, g *gpu.GPU) error {
-	names := []string{nn.CPU}
+	names := []string{device.CPU}
 	if g != nil {
 		for _, h := range g.Hardware() {
-			names = append(names, nn.DeviceName(h.Name))
+			names = append(names, device.Name(h.Name))
 		}
 	}
 	open := map[string]bool{}

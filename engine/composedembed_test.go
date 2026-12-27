@@ -4,8 +4,8 @@ import (
 	"math"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/testmodels"
@@ -32,8 +32,8 @@ func TestComposedEmbeddingDecoderOnCPU(t *testing.T) {
 			}
 			defer e.Close()
 			got := embedTexts(t, m, e, g)
-			ps, pd := e.st.Account(nn.CPU).Steps.Of(composedPool)
-			bs, bd := e.st.Account(nn.CPU).Steps.Of(nn.ComposedBlock)
+			ps, pd := e.st.Account(device.CPU).Steps.Of(composedPool)
+			bs, bd := e.st.Account(device.CPU).Steps.Of(device.ComposedBlock)
 			t.Logf("%s: %d readouts served by the composed pool (declines %v); %d block runs served, declines %v",
 				g.Model, ps, nonZero(pd[:]), bs, nonZero(bd[:]))
 			if ps != len(g.Texts) || len(nonZero(pd[:])) != 0 {
@@ -63,7 +63,7 @@ func TestComposedEmbeddingDecoderOnCPU(t *testing.T) {
 				t.Fatal(err)
 			}
 			vbad := embedTexts(t, m, ve, g)
-			vs, _ := ve.st.Account(nn.CPU).Steps.Of(composedPool)
+			vs, _ := ve.st.Account(device.CPU).Steps.Of(composedPool)
 			ve.Close()
 			undoPool()
 			cb := worstCos(vbad, want)
@@ -82,7 +82,7 @@ func TestComposedEmbeddingDecoderOnCPU(t *testing.T) {
 				t.Fatal(err)
 			}
 			cbad := embedTexts(t, m, ce, g)
-			cs, cd := ce.st.Account(nn.CPU).Steps.Of(nn.ComposedBlock)
+			cs, cd := ce.st.Account(device.CPU).Steps.Of(device.ComposedBlock)
 			ce.Close()
 			undo()
 			cc := worstCos(cbad, want)

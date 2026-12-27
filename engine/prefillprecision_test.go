@@ -9,9 +9,9 @@ import (
 
 	"github.com/jitllm/jitllm/model"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestPrefillPrecisionArms is a probe (JITLLM_PREC_MODEL=<file>) for reading
@@ -86,7 +86,7 @@ func TestPrefillPrecisionArms(t *testing.T) {
 			t.Fatalf("the device was demoted; this arm is the host")
 		}
 		st := g.Stats()
-		t.Logf("arm noBatch=%v: %d launches on the matrix unit, %d of them attention", noBatch, st.MatrixPart(nn.EveryPart), st.AttendPart(nn.EveryPart))
+		t.Logf("arm noBatch=%v: %d launches on the matrix unit, %d of them attention", noBatch, st.MatrixPart(device.EveryPart), st.AttendPart(device.EveryPart))
 		return out
 	}
 	noMatrix := gpu.WithConfig(func(c *gpu.Config) { c.NoMMA = true })

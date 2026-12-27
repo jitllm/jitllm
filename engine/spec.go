@@ -6,8 +6,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/tune"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // Speculative decoding with the model's own multi-token-prediction block
@@ -722,7 +722,7 @@ func (sp *Speculator) trunkPrompt(prompt []int32) ([]float32, []float32, error) 
 		copy(hid, resid)
 		return logits, hid, nil
 	}
-	if why := t.outNormRows(hid, resid, n); why != nn.DeclineServes {
+	if why := t.outNormRows(hid, resid, n); why != device.DeclineServes {
 		return nil, nil, t.headDeclined(why)
 	}
 	return logits, hid, nil
@@ -770,8 +770,8 @@ func (sp *Speculator) draftRows(toks []int32, hs []float32, out *rowsOut) error 
 func (sp *Speculator) cpuEntry(toks []int32, hs []float32, n int) error {
 	d, c := sp.d, sp.d.m.Cfg
 	w := c.Streams() * c.NEmbd
-	if why := d.mtpEntry(sp.ze[:n*w], hs[:n*w], toks, n); why != nn.DeclineServes {
-		if why == nn.DeclineNotFormed && d.prepErr() != nil {
+	if why := d.mtpEntry(sp.ze[:n*w], hs[:n*w], toks, n); why != device.DeclineServes {
+		if why == device.DeclineNotFormed && d.prepErr() != nil {
 			return fmt.Errorf("model: the composer does not serve prediction block %d's entry on the CPU: %s (the first: %w)", sp.mli, why, d.prepErr())
 		}
 		return fmt.Errorf("model: the composer does not serve prediction block %d's entry on the CPU: %s", sp.mli, why)

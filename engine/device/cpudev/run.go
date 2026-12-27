@@ -7,8 +7,9 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/cpu"
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/engine/history"
 )
 
 // Device is the CPU device's launches: its worker pool, a call block of
@@ -66,10 +67,10 @@ type Call struct {
 	N       int
 	IO      []unsafe.Pointer
 	Weights []unsafe.Pointer
-	Rope    [nn.MaxRopeTables]unsafe.Pointer
-	Planes  [nn.MaxRopeTables]unsafe.Pointer
+	Rope    [device.MaxRopeTables]unsafe.Pointer
+	Planes  [device.MaxRopeTables]unsafe.Pointer
 	// Hists are the block's histories past its rows' (Bound.Hists).
-	Hists []HistTable
+	Hists []history.Hist
 	At    [NumSrc]unsafe.Pointer
 }
 

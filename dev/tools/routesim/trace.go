@@ -152,7 +152,7 @@ func readSession(name, path string, nBlocks int, rt *routers) (*session, error) 
 		}
 	}
 	// A call that ran one row is traced as a step whatever the row is
-	// (nn.Routed.Step is set from the call's width): a row at a position
+	// (cpudev.Routed.Step is set from the call's width): a row at a position
 	// the batched blocks ran as the prompt is a prompt row run singly.
 	base := promptLen
 	if base == 0 && len(singles) > 0 {

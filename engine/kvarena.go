@@ -1,7 +1,7 @@
 package engine
 
 import (
-	"github.com/jitllm/jitllm/nn/history"
+	"github.com/jitllm/jitllm/engine/history"
 )
 
 // kvArenaFor is the model's arena for layer li's pages of pp floats

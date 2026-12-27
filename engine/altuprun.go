@@ -3,7 +3,7 @@ package engine
 import (
 	"fmt"
 
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/engine/device"
 )
 
 // resid is the one-row residual a device is handed: every stream.
@@ -19,7 +19,7 @@ func (s *Instance) resid() []float32 {
 // host over the rows' residual, finished as the device's is (the final
 // softcap; the caller adds the rest). With no logits wanted the rows' greedy
 // tokens go to the head's Tokens, as the device's argmax would.
-func (s *Instance) altRowsStep(rd nn.LayerDevice, pos, slot []int, tokens []int32, n int, logits []float32,
+func (s *Instance) altRowsStep(rd device.Card, pos, slot []int, tokens []int32, n int, logits []float32,
 	nlogit int) error {
 	c := s.m.Cfg
 	x := s.bx[:n*c.ResidW()]
@@ -40,7 +40,7 @@ func (s *Instance) altRowsStep(rd nn.LayerDevice, pos, slot []int, tokens []int3
 	if c.ResidStreams() {
 		s.rows.tapStreams(s, x, n)
 	}
-	if why := s.headRows(x, logits, nil, nlogit, s.plane(n)); why != nn.DeclineServes {
+	if why := s.headRows(x, logits, nil, nlogit, s.plane(n)); why != device.DeclineServes {
 		return s.headDeclined(why)
 	}
 	if greedy {

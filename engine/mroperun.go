@@ -20,7 +20,7 @@ func (s *Session) marksHeld() error {
 // since it last was.
 func (s *Session) sendMarks() {
 	r := &s.rmarks
-	if s.view == nil {
+	if s.ld == nil {
 		return
 	}
 	for len(r.Sent) < len(r.At) {
@@ -30,7 +30,7 @@ func (s *Session) sendMarks() {
 		if r.At[i] < 0 || r.Sent[i] == r.Gen[i]+1 {
 			continue
 		}
-		if err := s.view.SetSeqMarks(i, r.Block(i)); err != nil {
+		if err := s.ld.SetSeqMarks(i, r.Block(i)); err != nil {
 			s.markErr = err
 			continue
 		}

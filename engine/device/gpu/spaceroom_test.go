@@ -4,10 +4,10 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/backend"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/format/layout"
 	"github.com/jitllm/jitllm/format/quant"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // fakeView is n bytes of a fakeBuf from off: its Free leaves the memory to
@@ -218,11 +218,11 @@ func TestTheSpaceHoldsNoUnwrittenContext(t *testing.T) {
 func TestTheHeadTakesItsRoomBeforeTheSpace(t *testing.T) {
 	const k, plane, nvocab = 2, 4096, 16384
 	p := fakePlan()
-	q4 := func(rows, k int) nn.Weight {
-		return nn.Weight{T: quant.Q4_0, Data: make([]byte, rows*(k/32)*18), Rows: rows, K: k}
+	q4 := func(rows, k int) jlm.Weight {
+		return jlm.Weight{T: quant.Q4_0, Data: make([]byte, rows*(k/32)*18), Rows: rows, K: k}
 	}
-	head := func() *nn.Head {
-		return headGraphs(&nn.Head{Vectors: []nn.RoleVector{{Role: jlm.RoleOutputNorm, V: make([]float32, p.NEmbd)}},
+	head := func() *device.Head {
+		return headGraphs(&device.Head{Vectors: []jlm.RoleVector{{Role: jlm.RoleOutputNorm, V: make([]float32, p.NEmbd)}},
 			W: q4(nvocab, p.NEmbd), Logits: make([]float32, nvocab)}, p, jlm.RoleOutput)
 	}
 	used := func(g *devTier) uint64 {

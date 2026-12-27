@@ -1,52 +1,28 @@
 package cpudev
 
 import (
-	"unsafe"
-
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/engine/device"
+	"github.com/jitllm/jitllm/engine/history"
 )
-
-// HistoryBinding is a block's history as a call reads and writes it: its
-// pages' keys and values, the page table, where the row's keys start and the
-// positions a page holds.
-type HistoryBinding struct {
-	Keys, Values      unsafe.Pointer
-	Pages             []uint32
-	KeyStart, PagePos int
-	// Slots is the pages a sequence's arena holds, at least 1: where a row
-	// of sequence s finds its pages in the table.
-	Slots int
-	// Hists are the block's histories past its rows', history h at
-	// Hists[h-1], where it keeps any.
-	Hists []HistTable
-}
-
-// HistTable is one history of a block past its rows' as a call binds it:
-// its entries' keys and values (nil where its values are its keys) and its
-// page table.
-type HistTable struct {
-	Keys, Values unsafe.Pointer
-	Pages        []uint32
-}
 
 // History is a session's history as the CPU device asks for it: the policy
 // that holds its pages (residency, sharing, the store) is the engine's.
 type History interface {
 	// View is the session's view of the device the history's blocks read
 	// their pages and recurrent state through; nil reads as an empty one.
-	View() *View
+	View() *history.View
 	// MigrateKV takes block li's history of pos positions from the floats k
 	// and v (in), or gives it into them, its rows converted from or to the
 	// history's own format through conv where they are not floats.
-	MigrateKV(li int, k, v []float32, pos int, in bool, conv *KVConv) bool
+	MigrateKV(li int, k, v []float32, pos int, in bool, conv device.KVConv) bool
 	// MigrateKVRange is MigrateKV of positions [from, pos), their rows in k
 	// and v from position from.
-	MigrateKVRange(li, from, pos int, k, v []float32, in bool, conv *KVConv) bool
+	MigrateKVRange(li, from, pos int, k, v []float32, in bool, conv device.KVConv) bool
 	// MigrateHistory takes block li's history h past its rows -- an entry
 	// each period positions -- from e (in), or gives it into e: the entries
 	// pos positions closed, in order, converted from or to the history's own
 	// format through conv where it is not floats.
-	MigrateHistory(li, h int, e []float32, pos int, in bool, conv *KVConv) bool
+	MigrateHistory(li, h int, e []float32, pos int, in bool, conv device.KVConv) bool
 	// Own makes the page block li writes pos into resident and its own,
 	// where its history is paged: a row of a step across sessions writes
 	// its own session's page before any session's rows read.
@@ -54,7 +30,7 @@ type History interface {
 	// Prepare makes block li's history ready for a row at pos, its page
 	// table nseq sequences wide: the page pos is written into resident and
 	// its own, the pages the row reads resident. A decline says why it is not.
-	Prepare(li, pos, nseq int) (HistoryBinding, nn.Decline, error)
+	Prepare(li, pos, nseq int) (history.Binding, device.Decline, error)
 	// Commit records that block li wrote the row at pos.
 	Commit(li, pos int)
 	// PrepareRows makes block li's history ready for rows at pos, in any
@@ -62,10 +38,10 @@ type History interface {
 	// row reads resident; keys is the most the call's form reads. A decline
 	// says why the form cannot take them, an error why a page could not be
 	// had.
-	PrepareRows(li int, pos []int, keys int) (nn.Decline, error)
+	PrepareRows(li int, pos []int, keys int) (device.Decline, error)
 	// Rows is how a call of rows binds block li's history, its page table
 	// nseq sequences wide.
-	Rows(li, nseq int) (HistoryBinding, error)
+	Rows(li, nseq int) (history.Binding, error)
 	// KeyStart is where block li's keys the row at pos reads start.
 	KeyStart(li, pos int) int
 	// Spent says block li's call over a prompt chunk's rows is done. A

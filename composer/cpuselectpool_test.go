@@ -9,7 +9,6 @@ import (
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/format/quant"
 	"github.com/jitllm/jitllm/graph"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // pooledCase is a pooled selection's shape (QSA's): the attention's H heads
@@ -277,7 +276,7 @@ func composedCPUSelectPooled(t *testing.T, cpuOn cpuArm, pc pooledCase) {
 		rows = append(rows, 0, 0, uint32(p0+r+1), uint32(p0+r))
 		pos = append(pos, uint32(p0+r))
 	}
-	planes := nn.Rope{NRot: pc.NRot, Base: 10000, Neox: pc.Neox}.TabPlanes(pc.NRot / 2)
+	planes := graph.Rope{NRot: pc.NRot, Base: 10000, Neox: pc.Neox}.TabPlanes(pc.NRot / 2)
 	bufs := map[string][]uint32{"q": f32Words(qv), "k": f32Words(kin), "v": f32Words(vin), "iq": f32Words(iqv),
 		"rows": rows, "rows.n": {uint32(R)}, "q.off": make([]uint32, 4*R), jlm.RoleIdxKNorm.String(): f32Words(wv)}
 	for _, c := range codes {

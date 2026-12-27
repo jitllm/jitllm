@@ -12,7 +12,6 @@ import (
 	"github.com/jitllm/jitllm/model"
 
 	"github.com/jitllm/jitllm/internal/testmodels"
-	"github.com/jitllm/jitllm/nn"
 
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/format/quant"
@@ -409,7 +408,7 @@ func setConvTaps(l *model.Layer, f func(v []float32, rows, taps int)) func() {
 // table of l's own, so the layers eachLayer saved keep theirs. f returning
 // nil takes the vector out.
 func setVec(l *model.Layer, r jlm.Role, f func(v []float32) []float32) {
-	vs := make([]nn.RoleVector, 0, len(l.Vecs))
+	vs := make([]jlm.RoleVector, 0, len(l.Vecs))
 	for _, v := range l.Vecs {
 		if v.Role == r {
 			if v.V = f(v.V); v.V == nil {
@@ -422,7 +421,7 @@ func setVec(l *model.Layer, r jlm.Role, f func(v []float32) []float32) {
 	// A vector the block stores 2-D is a float matrix too, over the same
 	// floats, and a card reads that view: it goes with the vector, in a table
 	// of l's own.
-	nv := nn.VectorOf(vs, r)
+	nv := jlm.VectorOf(vs, r)
 	for i, m := range l.Mats {
 		if nv != nil && m.Role == r && m.T.Typ == quant.F32 && m.T.Rows*m.T.K == len(nv) {
 			ms := slices.Clone(l.Mats)
@@ -439,7 +438,7 @@ func setVec(l *model.Layer, r jlm.Role, f func(v []float32) []float32) {
 func addVec(l *model.Layer, r jlm.Role, v []float32) {
 	setVec(l, r, func([]float32) []float32 { return nil })
 	if v != nil {
-		l.Vecs = append(l.Vecs, nn.RoleVector{Role: r, V: v})
+		l.Vecs = append(l.Vecs, jlm.RoleVector{Role: r, V: v})
 	}
 }
 

@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/jitllm/jitllm/engine"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/sched"
 )
 
@@ -78,7 +78,7 @@ func shareCmd(args []string) error {
 	// Each model's sessions decode as one ragged step across them
 	// (engine.NewBatcher below), so the device is told the width of step to
 	// expect, as batchCmd and the server's step loop tell it.
-	d, closeDev, name, err := openDevices(*dev, sched.Mem{}, 0, 0, nn.MaxDevicePrefillChunk)
+	d, closeDev, name, err := openDevices(*dev, sched.Mem{}, 0, 0, device.MaxPrefillChunk)
 	if err != nil {
 		return err
 	}
@@ -86,7 +86,7 @@ func shareCmd(args []string) error {
 		return fmt.Errorf("share needs a device; -devices %q opened none", *dev)
 	}
 	defer closeDev()
-	card := nn.DeviceName(strings.SplitN(*dev, "=", 2)[0])
+	card := device.Name(strings.SplitN(*dev, "=", 2)[0])
 	mo, io := loadOpts(nil, 0)
 	maxSeq := pr[1] + gr[1] + 1
 	var served []*shareModel
@@ -269,7 +269,7 @@ func shareRun(served []*shareModel, card string, tn *engine.Turns, trace []share
 		sm.pool.TakeTurns(nil)
 		var err error
 		sm.in.Place(func(in *engine.Instance) {
-			_, err = in.MoveBlocks(0, sm.m.Cfg.NLayer, nn.CPU)
+			_, err = in.MoveBlocks(0, sm.m.Cfg.NLayer, device.CPU)
 		})
 		if err != nil {
 			return res, err

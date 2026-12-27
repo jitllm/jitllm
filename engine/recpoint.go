@@ -1,6 +1,8 @@
 package engine
 
-import "github.com/jitllm/jitllm/nn"
+import (
+	"github.com/jitllm/jitllm/engine/device"
+)
 
 // A hybrid's restore points: where the prefix cache keeps a linear block's
 // recurrent summary, so a prompt that shares a prefix with an earlier one
@@ -173,7 +175,7 @@ func (s *Instance) sealRecOnDevice(pos int) bool {
 		return false
 	}
 	s.recBatch = s.recBatch[:0]
-	var d nn.LayerDevice
+	var d device.Card
 	for li := range s.c.NLayer {
 		if !s.keepsRec(li) {
 			continue
@@ -212,7 +214,7 @@ func (s *Instance) aliasMark(from, pos int) {
 // recDev is the device keeping block li's restore points when the session
 // shares through the prefix cache and the device keeps them,
 // nil otherwise.
-func (s *Instance) recDev(li int) nn.LayerDevice {
+func (s *Instance) recDev(li int) device.Card {
 	if s.kv.share == nil || !s.devAt(li) {
 		return nil
 	}

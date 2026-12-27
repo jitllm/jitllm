@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestAnExpertSpacePastTheBufferLimitReadsItsPages serves each mixture named
@@ -70,7 +70,7 @@ func TestAnExpertSpacePastTheBufferLimitReadsItsPages(t *testing.T) {
 							t.Fatal(err)
 						}
 						defer m.Close()
-						got, st, _ := composedDecode(t, m, []Option{WithSplitSelection(false)}, dev, ids, toks, nn.ComposedBlock, false, false, opts...)
+						got, st, _ := composedDecode(t, m, []Option{WithSplitSelection(false)}, dev, ids, toks, device.ComposedBlock, false, false, opts...)
 						return got, st
 					}
 					want, _ := decode()

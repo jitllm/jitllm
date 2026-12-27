@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/jitllm/jitllm/engine"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/internal/testdevices"
-	"github.com/jitllm/jitllm/nn"
 	v1 "github.com/jitllm/jitllm/server/gen/jitllm/v1"
 )
 
@@ -112,7 +112,7 @@ func historyRoomBudget(t *testing.T, dev string) uint64 {
 	t.Helper()
 	e := New(admitConfig(Config{Version: "test", NoMemCache: true, NoOrchestrate: true}))
 	defer e.Close()
-	a, err := e.LoadModel(LoadOptions{Path: modelPath(t, "Qwen3-0.6B-Q8_0.jlm"), ModelID: "a", DeviceIDs: []string{dev, nn.CPU}})
+	a, err := e.LoadModel(LoadOptions{Path: modelPath(t, "Qwen3-0.6B-Q8_0.jlm"), ModelID: "a", DeviceIDs: []string{dev, device.CPU}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func historyRoomBudget(t *testing.T, dev string) uint64 {
 	if _, err := e.UnloadModel("a", true); err != nil {
 		t.Fatal(err)
 	}
-	b, err := e.LoadModel(LoadOptions{Path: modelPath(t, "Llama-3.2-1B-Instruct-Q4_K_M.jlm"), ModelID: "b", DeviceIDs: []string{dev, nn.CPU}})
+	b, err := e.LoadModel(LoadOptions{Path: modelPath(t, "Llama-3.2-1B-Instruct-Q4_K_M.jlm"), ModelID: "b", DeviceIDs: []string{dev, device.CPU}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func historyRoomBudget(t *testing.T, dev string) uint64 {
 		t.Fatalf("PRECONDITION: b alone on %s placed %d of %d blocks on the card", dev, n, nb)
 	}
 	var moveErr error
-	if err := b.inst.Place(func(in *engine.Instance) { _, moveErr = in.MoveBlocks(0, nb, nn.CPU) }); err != nil || moveErr != nil {
+	if err := b.inst.Place(func(in *engine.Instance) { _, moveErr = in.MoveBlocks(0, nb, device.CPU) }); err != nil || moveErr != nil {
 		t.Fatalf("moving b's blocks to the CPU: %v %v", err, moveErr)
 	}
 	if err := b.inst.Place(func(in *engine.Instance) { _, moveErr = in.MoveBlocks(0, 2, dev) }); err != nil || moveErr != nil {
@@ -165,10 +165,10 @@ func newHistoryRoom(t *testing.T, cfg Config, session bool, budget uint64) *hist
 	spec := devs[0] + "=" + strconv.FormatUint(budget, 10)
 	r := &historyRoomRun{e: e}
 	var err error
-	if r.a, err = e.LoadModel(LoadOptions{Path: modelPath(t, "Qwen3-0.6B-Q8_0.jlm"), ModelID: "a", DeviceIDs: []string{spec, nn.CPU}}); err != nil {
+	if r.a, err = e.LoadModel(LoadOptions{Path: modelPath(t, "Qwen3-0.6B-Q8_0.jlm"), ModelID: "a", DeviceIDs: []string{spec, device.CPU}}); err != nil {
 		t.Fatal(err)
 	}
-	if r.b, err = e.LoadModel(LoadOptions{Path: modelPath(t, "Llama-3.2-1B-Instruct-Q4_K_M.jlm"), ModelID: "b", DeviceIDs: []string{spec, nn.CPU}}); err != nil {
+	if r.b, err = e.LoadModel(LoadOptions{Path: modelPath(t, "Llama-3.2-1B-Instruct-Q4_K_M.jlm"), ModelID: "b", DeviceIDs: []string{spec, device.CPU}}); err != nil {
 		t.Fatal(err)
 	}
 	if session {
@@ -211,7 +211,7 @@ func (r *historyRoomRun) talk(t *testing.T, tokens int) {
 	r.aBlocks = instBlocks(r.a)
 	r.history = 0
 	for _, m := range r.e.OrchMoves() {
-		if m.Why == whyHistory && m.For == "a" && m.Model == "b" && m.To == nn.CPU {
+		if m.Why == whyHistory && m.For == "a" && m.Model == "b" && m.To == device.CPU {
 			r.history++
 		}
 	}

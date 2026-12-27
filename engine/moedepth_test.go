@@ -7,12 +7,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestMixtureDeviceErrorIsAmplification decides by RULE 11c's method whether
@@ -113,7 +113,7 @@ func TestMixtureDeviceErrorIsAmplification(t *testing.T) {
 			}
 			host := decode(nil, 1)
 			bent := decode(nil, 1.05)
-			onHost := &Place{On: nn.CPU}
+			onHost := &Place{On: device.CPU}
 			for _, spec := range specs {
 				t.Run(spec, func(t *testing.T) {
 					g, err := openGPU(t, append([]gpu.Option{gpu.WithDevices(spec),

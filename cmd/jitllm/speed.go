@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/cpudev"
 
 	"github.com/jitllm/jitllm/backend"
@@ -23,7 +24,6 @@ import (
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/cmd/goheap"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // speedCmd is the pp/tg measurement: a prompt of -p tokens and a
@@ -125,7 +125,7 @@ func speedCmd(procStart time.Time, args []string) error {
 	// one session and reserves nothing for a step it never runs.
 	stepRows := 0
 	if *sessions > 0 {
-		stepRows = nn.MaxDevicePrefillChunk
+		stepRows = device.MaxPrefillChunk
 	}
 	devices := openDevicesBeside(*dev, *vram, 0, m.StreamGroups(), stepRows)
 	defer func() {
@@ -141,20 +141,20 @@ func speedCmd(procStart time.Time, args []string) error {
 		if err != nil {
 			return err
 		}
-		err = preloadWait(first.FramesOn(nn.CPU))
+		err = preloadWait(first.FramesOn(device.CPU))
 		first.Close()
 		if err != nil {
 			return err
 		}
 	}
 	tOpen := time.Since(t00)
-	var d nn.LayerDevice
+	var d device.Card
 	var name string
 	var ctr *backend.Counters
 	// device waits for the devices once: -ttft's first request waits inside
 	// its placement, beside the CPU's composition (engine.WithAttach), and its
 	// "devices" is then 0.
-	device := sync.OnceValue(func() error {
+	openDevice := sync.OnceValue(func() error {
 		o := devices()
 		if o.err != nil {
 			return o.err
@@ -167,7 +167,7 @@ func speedCmd(procStart time.Time, args []string) error {
 	})
 	var tDev time.Duration
 	if !*ttft {
-		if err := device(); err != nil {
+		if err := openDevice(); err != nil {
 			return err
 		}
 		tDev = time.Since(t00) - tOpen
@@ -190,8 +190,8 @@ func speedCmd(procStart time.Time, args []string) error {
 	}
 	// attach puts a fresh instance of n positions on the device.
 	attach := func(n int) (*engine.Instance, error) {
-		open := func() (nn.LayerDevice, error) {
-			err := device()
+		open := func() (device.Card, error) {
+			err := openDevice()
 			return d, err
 		}
 		st, err := engine.NewInstance(m, n, append(slices.Clip(io), engine.WithAttach(open, -1))...)
@@ -473,7 +473,7 @@ func speedCmd(procStart time.Time, args []string) error {
 		return pp, tg, nil
 	}
 	if *ttft {
-		return ttftRun(m, attach, *p, *n, *textFile, *reps, procStart, t00, tOpen, tDev, func() *backend.Counters { return ctr }, func() nn.LayerDevice { return d })
+		return ttftRun(m, attach, *p, *n, *textFile, *reps, procStart, t00, tOpen, tDev, func() *backend.Counters { return ctr }, func() device.Card { return d })
 	}
 	if *sessions > 0 {
 		return sessionsRun(attach, prompt, *sessions, *n, *reps, ctr)
@@ -685,7 +685,7 @@ func sessionsRun(attach func(int) (*engine.Instance, error), prompt []int32, k, 
 
 // tierCounters is what the device tier d counts into, or Counters of their
 // own, which nothing feeds, when the blocks run on the CPU alone.
-func tierCounters(d nn.LayerDevice) *backend.Counters {
+func tierCounters(d device.Card) *backend.Counters {
 	if g, ok := d.(*gpu.GPU); ok {
 		return g.Counters()
 	}
@@ -753,7 +753,7 @@ func rates(v []float64) string {
 }
 
 // deviceErr is the tier's last refusal, or "" for a device that has none.
-func deviceErr(d nn.LayerDevice) string {
+func deviceErr(d device.Card) string {
 	if g, ok := d.(*gpu.GPU); ok {
 		return g.Err()
 	}
@@ -778,7 +778,7 @@ func ttftText(m *model.Model, p int) string {
 // model's instance, as a server's request is: tokenize, take pages, prefill,
 // sample.
 func ttftRun(m *model.Model, attach func(int) (*engine.Instance, error), p, decode int, textFile string, reps int, procStart, t00 time.Time,
-	tOpen, tDev time.Duration, counters func() *backend.Counters, card func() nn.LayerDevice) error {
+	tOpen, tDev time.Duration, counters func() *backend.Counters, card func() device.Card) error {
 	text := ttftText(m, p)
 	if textFile != "" {
 		b, err := os.ReadFile(textFile)
@@ -912,7 +912,7 @@ func firstTokenHonest(sess *engine.Session, n int) error {
 // composerAsks is the forms the CPU and every device running a block of the
 // instance have been asked so far.
 func composerAsks(in *engine.Instance) int64 {
-	devs := append([]string{nn.CPU}, in.Locations()...)
+	devs := append([]string{device.CPU}, in.Locations()...)
 	slices.Sort(devs)
 	var n int64
 	for _, dev := range slices.Compact(devs) {
@@ -953,7 +953,7 @@ func readyHonest(compiled int64) error {
 // of tokens from the first: the prompt's sweep of every block's experts has
 // left the space, and decode has yet to take it back. It is a count, not a
 // rate.
-func decodeWindows(st *engine.Instance, lg []float32, n int, d nn.LayerDevice) error {
+func decodeWindows(st *engine.Instance, lg []float32, n int, d device.Card) error {
 	g, ok := d.(*gpu.GPU)
 	if !ok {
 		return nil
@@ -986,7 +986,7 @@ func decodeWindows(st *engine.Instance, lg []float32, n int, d nn.LayerDevice) e
 // cardLine prints what the card's expert page space did for the requests so
 // far: the pages a placement filled it with from the saved expert use, and
 // the selected experts it held and missed.
-func cardLine(d nn.LayerDevice) {
+func cardLine(d device.Card) {
 	g, ok := d.(*gpu.GPU)
 	if !ok {
 		return
@@ -1003,7 +1003,7 @@ func cardLine(d nn.LayerDevice) {
 // the first form the device refused: a prompt run a row at a time is a
 // composed form declined, which a rate alone does not show.
 func stepLine(st *engine.Instance) {
-	for _, dev := range []string{nn.CPU, "cuda:0"} {
+	for _, dev := range []string{device.CPU, "cuda:0"} {
 		a := st.Account(dev)
 		if a.Steps.Whole > 0 || a.Steps.Stepped > 0 || a.FormErr != nil {
 			fmt.Printf("steps %s: linear blocks' prompt steps %d whole, %d a row at a time; first form refused: %v\n",
@@ -1019,7 +1019,7 @@ func stepLine(st *engine.Instance) {
 // far: the forms asked, their time summed over side-by-side calls, and the
 // passes that took most of it.
 func composeLine(st *engine.Instance) {
-	for _, dev := range []string{nn.CPU, "cuda:0"} {
+	for _, dev := range []string{device.CPU, "cuda:0"} {
 		a := st.Account(dev)
 		if a.Asks == 0 {
 			continue

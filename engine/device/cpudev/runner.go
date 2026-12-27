@@ -5,8 +5,9 @@ import (
 	"slices"
 	"unsafe"
 
+	"github.com/jitllm/jitllm/engine/device"
+	"github.com/jitllm/jitllm/engine/history"
 	"github.com/jitllm/jitllm/format/jlm"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // Bound is a block call's record: what its form's codes bind, every one an
@@ -20,7 +21,7 @@ type Bound struct {
 	Li      int
 	Weights []unsafe.Pointer
 	Own     [][]uint32
-	CS      nn.RopeTables
+	CS      device.RopeTables
 	X       []float32
 	// Stride is the elements from one residual stream of X to the next.
 	Stride int
@@ -32,7 +33,7 @@ type Bound struct {
 	Pages        []uint32
 	// Hists are its histories past its rows' (the composer's tables of
 	// history h at Hists[h-1]), where the block keeps any.
-	Hists []HistTable
+	Hists []history.Hist
 	// RopeRows and RopeMarks are a rotary table's call's rows and its
 	// session's marks.
 	RopeRows, RopeMarks []uint32
@@ -84,7 +85,7 @@ type Runner struct {
 	dev *Device
 	res Resources
 	// planes is each rotary's planes as its composed table reads them.
-	planes  [nn.MaxRopeTables][]float32
+	planes  [device.MaxRopeTables][]float32
 	nExpert int
 	call    [4]uint32
 	recRows [3]uint32
@@ -108,8 +109,8 @@ type Runner struct {
 	Picks, Want []uint32
 	// Route, where set, is called with each call's selection as its
 	// experts are paged in (Setup.Route).
-	Route  func(*nn.Routed)
-	routed nn.Routed
+	Route  func(*device.Routed)
+	routed device.Routed
 	// routeIn and routeOut are the call's router rows as Form.RouteAt
 	// found them.
 	routeIn, routeOut []float32
@@ -117,12 +118,12 @@ type Runner struct {
 
 // NewRunner is a runner of forms on dev, paging through res, its rotary
 // tables' planes planes, over a mixture of nExpert experts.
-func NewRunner(dev *Device, res Resources, planes [nn.MaxRopeTables][]float32, nExpert int) *Runner {
+func NewRunner(dev *Device, res Resources, planes [device.MaxRopeTables][]float32, nExpert int) *Runner {
 	return &Runner{dev: dev, res: res, planes: planes, nExpert: nExpert, zero: make([]uint32, 4)}
 }
 
 // SetPlanes makes planes the rotary tables' planes the forms read.
-func (r *Runner) SetPlanes(planes [nn.MaxRopeTables][]float32) { r.planes = planes }
+func (r *Runner) SetPlanes(planes [device.MaxRopeTables][]float32) { r.planes = planes }
 
 // GrowZero gives the calls n zero words to bind.
 func (r *Runner) GrowZero(n int) {
@@ -360,7 +361,7 @@ func (r *Runner) routeRows(b *Bound, f *Form, n int) {
 // and the router's rows routeRows copied.
 func (r *Runner) route(b *Bound, f *Form, li, n, k int, picks []uint32, step bool) {
 	rt := &r.routed
-	*rt = nn.Routed{Li: li, N: n, K: k, Step: step, Picks: picks}
+	*rt = device.Routed{Li: li, N: n, K: k, Step: step, Picks: picks}
 	if len(b.Pos) >= 1+n {
 		rt.Pos = b.Pos[1 : 1+n]
 	}

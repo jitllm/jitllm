@@ -5,11 +5,9 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/jitllm/jitllm/engine/device/cpudev"
-	"github.com/jitllm/jitllm/engine/device/gpu"
+	"github.com/jitllm/jitllm/engine/device"
+	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/model"
-
-	"github.com/jitllm/jitllm/nn"
 )
 
 // Session is one conversation's history: what moves with it from instance
@@ -21,7 +19,7 @@ type Session struct {
 	// holds, nil between phases.
 	model    *model.Model
 	limit    int
-	kvFormat nn.KVFmt
+	kvFormat graph.KVType
 	span     [2]int
 	lease    *Lease
 	// sched is the scheduler that leases the session; on the instance whose
@@ -81,12 +79,10 @@ type Session struct {
 	rmarks    model.RopeMarks
 	retireErr error // a device reset Retire or Reset could not make; see Retire
 	// ld is the session's view of its instance's device, which holds its
-	// history there, and view the same where it is a card's session view,
-	// set with ld (setLD). tier is the device ld was attached from, and
+	// history there (setLD). tier is the device ld was attached from, and
 	// held is where each block's history is while the session is not the
 	// one its instance runs (use, heldBlock).
-	ld   nn.LayerDevice
-	view *gpu.Session
+	ld device.View
 	// routes is the devices the session's blocks run on (route): its card
 	// view and its calls on the CPU device (lanes, bound by the instance it
 	// leases, bindLanes).
@@ -95,11 +91,11 @@ type Session struct {
 	// readout or of an embedding's (embedPrefill).
 	req    []uint32
 	mark   embedMode
-	embRun [1]nn.KeyRun
+	embRun [1]device.KeyRun
 	// markErr is the device's failure to hold a sequence's rotary marks
 	// (sendMarks), which the next call returns (marksHeld).
 	markErr error
-	tier    nn.LayerDevice
+	tier    device.Card
 	held    []heldBlock
 	// kvRoom is the positions ld holds room for (reserveRuns), 0 when not
 	// known.
@@ -329,10 +325,10 @@ func (s *Instance) attachTier() error {
 			sess.ld.ReleaseLayers(li, li+1)
 			sess.held[li] = heldBlock{route: routeLanes}
 		}
-		if sess.view != nil {
-			sess.view.Detach()
+		if sess.ld != nil {
+			sess.ld.Detach()
 		}
-		sess.ld, sess.view, sess.tier = nil, nil, nil
+		sess.ld, sess.ld, sess.tier = nil, nil, nil
 	}
 	if s.ldCand == nil {
 		return nil
@@ -410,7 +406,7 @@ func (s *Instance) ownDeviceOf(li int) (string, bool) {
 
 // devAtFn and recFns are s's methods a session's cache asks through, made
 // once per instance so binding a session allocates nothing.
-func (s *Instance) devAtFn() (func(int) nn.LayerDevice, func(int) nn.LayerDevice, func(nn.KVFmt) *cpudev.KVConv) {
+func (s *Instance) devAtFn() (func(int) device.Card, func(int) device.Card, func(graph.KVType) device.KVConv) {
 	if s.fnDevAt == nil {
 		s.fnDevAt, s.fnCopyAt, s.fnConvAt = s.kvDevAt, s.kvCopyAt, s.kvConvAt
 	}
@@ -418,7 +414,7 @@ func (s *Instance) devAtFn() (func(int) nn.LayerDevice, func(int) nn.LayerDevice
 }
 
 // kvConvAt is the conversion between floats and a history of format f.
-func (s *Instance) kvConvAt(f nn.KVFmt) *cpudev.KVConv { return s.kvConvs[f] }
+func (s *Instance) kvConvAt(f graph.KVType) device.KVConv { return s.kvConvs[f] }
 
 func (s *Instance) recFns() (func(int) bool, func(int) [kvEndSeats]uint8) {
 	if s.fnRecAt == nil {
@@ -500,7 +496,7 @@ func (s *Instance) bindOwn() {
 // headTo points the device's head at sess's logits: a token's projection
 // lands in the session the instance runs for.
 func (s *Instance) headTo(sess *Session) {
-	for _, h := range [2]*nn.Head{s.head, s.headReady} {
+	for _, h := range [2]*device.Head{s.head, s.headReady} {
 		if h != nil && !h.RowLogits {
 			h.Logits = sess.logits
 		}

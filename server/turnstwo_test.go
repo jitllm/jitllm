@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/jitllm/jitllm/engine"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/internal/testdevices"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // cardsOf is how many of the model's blocks each device holds, by device name
@@ -104,9 +104,9 @@ func TestATwoCardLoadTakesTurns(t *testing.T) {
 	// that card's fixed costs -- a budget sized from the pair read 1.8 GB for
 	// one model and 3.9 GB for the other of the same size. The CPU is listed
 	// throughout: it is where a turn moves the other model's blocks.
-	_, whole, oneHeld := alone([]string{devs[0], nn.CPU})
+	_, whole, oneHeld := alone([]string{devs[0], device.CPU})
 	for i := range files {
-		if oneHeld[i][nn.CPU] > 0 || oneHeld[i][devs[0]] == 0 {
+		if oneHeld[i][device.CPU] > 0 || oneHeld[i][devs[0]] == 0 {
 			t.Fatalf("PRECONDITION: %s on %s alone ran %v, not every block on the card: that card's pool "+
 				"is not the model's whole charge -- this gate proved nothing", files[i], devs[0], oneHeld[i])
 		}
@@ -124,7 +124,7 @@ func TestATwoCardLoadTakesTurns(t *testing.T) {
 		for _, c := range cards {
 			out = append(out, c+"="+strconv.FormatUint(per, 10))
 		}
-		return append(out, nn.CPU)
+		return append(out, device.CPU)
 	}
 	devIDs := budget(devs)
 	ref, spent, refHeld := alone(devIDs)

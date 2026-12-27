@@ -1,8 +1,10 @@
-package nn
+package device
 
 import (
 	"math"
 	"time"
+
+	"github.com/jitllm/jitllm/graph"
 )
 
 // A part of a model a device serves an instance from its composed forms: a
@@ -101,7 +103,7 @@ const (
 	ComposedSample Parts = 1 << PartSample
 	// ComposedEmbed serves the input rows from their graph (Head.Embed),
 	// a decode step's and a prompt chunk's, gathered on the device the
-	// caller promises them to (EmbedDevice).
+	// caller promises them to (Card.EmbedRows).
 	ComposedEmbed Parts = 1 << PartEmbed
 	// PromptEmbed counts what ComposedEmbed serves of a prompt chunk's input
 	// rows (Stats.ServedPart), apart from a decode step's.
@@ -197,6 +199,60 @@ type RowsDecline struct {
 	Err   error
 }
 
+// DrawForm is the composed draw a sampled draw over a row of n logits runs
+// (the head's Draw): the walk over the SampleMaxK best (graph.SampleWalk),
+// the row's (graph.SampleRow), or the cut's (graph.SampleCut) with its
+// typical and top-k variants. Mirostat and infill draws are none of these.
+type DrawForm uint8
+
+const (
+	DrawWalk DrawForm = iota
+	DrawRow
+	DrawCut
+	DrawCutTyp
+	DrawCutK
+	DrawCutKTyp
+	// DrawForms is how many forms there are.
+	DrawForms
+)
+
+// Penalties are a draw's penalties over the tokens its window holds: the
+// repeat penalty once a token (1 is none), then presence once a token and
+// frequency once a count subtracted (0 is none).
+type Penalties [3]float32
+
+// NoPenalties leaves every logit as it is.
+func NoPenalties() Penalties { return Penalties{1, 0, 0} }
+
+// WindowLogLen is the changes a WindowLog keeps.
+const WindowLogLen = 256
+
+// WindowLog is the ids whose counts in a draw's window changed, in order:
+// Seq of them since the window was empty, the last WindowLogLen kept, change
+// n's at IDs[n%WindowLogLen]. A device holding the window as it stood at
+// change m of the same log writes only the counts at the ids since, where
+// the log still keeps them.
+type WindowLog struct {
+	Seq uint64
+	IDs [WindowLogLen]int32
+}
+
+// Note logs a change of id's count.
+func (l *WindowLog) Note(id int32) {
+	l.IDs[l.Seq%WindowLogLen] = id
+	l.Seq++
+}
+
+// Keeps is whether the log holds every change after change m.
+func (l *WindowLog) Keeps(m uint64) bool { return m <= l.Seq && l.Seq-m <= WindowLogLen }
+
+// At is change n's id, n one the log keeps.
+func (l *WindowLog) At(n uint64) int32 { return l.IDs[n%WindowLogLen] }
+
+// Off reports whether p leaves every logit as it is, whatever the window
+// holds.
+func (p Penalties) Off() bool { return p == NoPenalties() }
+
 // DrawArgs is a draw's sampler: its top-k (0 for none), 1/T, top-p and
 // min-p, and its penalties with the window they count (nil where they are
 // off).
@@ -232,23 +288,6 @@ type DrawArgs struct {
 	Infill bool
 }
 
-// DrawForm is the composed draw a sampled draw over a row of n logits runs
-// (HeadDevice.Draw): the walk over the SampleMaxK best (graph.SampleWalk),
-// the row's (graph.SampleRow), or the cut's (graph.SampleCut) with its
-// typical and top-k variants. Mirostat and infill draws are none of these.
-type DrawForm uint8
-
-const (
-	DrawWalk DrawForm = iota
-	DrawRow
-	DrawCut
-	DrawCutTyp
-	DrawCutK
-	DrawCutKTyp
-	// DrawForms is how many forms there are.
-	DrawForms
-)
-
 // DrawWords is the most words a draw's form reads past its row (CutWords).
 const DrawWords = 12
 
@@ -273,7 +312,7 @@ func (a *DrawArgs) Form(n int) (DrawForm, bool) {
 		return 0, false
 	}
 	topK := a.TopK > 0 && a.TopK < n
-	if topK && a.TopK <= SampleMaxK && a.Sigma <= 0 {
+	if topK && a.TopK <= graph.SampleMaxK && a.Sigma <= 0 {
 		return DrawWalk, true
 	}
 	_, _, typOn := a.Ext()
@@ -312,40 +351,3 @@ func (a *DrawArgs) CutWords(f DrawForm, u, mix float32) (w [DrawWords]float32) {
 	}
 	return w
 }
-
-// Penalties are a draw's penalties over the tokens its window holds: the
-// repeat penalty once a token (1 is none), then presence once a token and
-// frequency once a count subtracted (0 is none).
-type Penalties [3]float32
-
-// NoPenalties leaves every logit as it is.
-func NoPenalties() Penalties { return Penalties{1, 0, 0} }
-
-// WindowLogLen is the changes a WindowLog keeps.
-const WindowLogLen = 256
-
-// WindowLog is the ids whose counts in a draw's window changed, in order:
-// Seq of them since the window was empty, the last WindowLogLen kept, change
-// n's at IDs[n%WindowLogLen]. A device holding the window as it stood at
-// change m of the same log writes only the counts at the ids since, where
-// the log still keeps them.
-type WindowLog struct {
-	Seq uint64
-	IDs [WindowLogLen]int32
-}
-
-// Note logs a change of id's count.
-func (l *WindowLog) Note(id int32) {
-	l.IDs[l.Seq%WindowLogLen] = id
-	l.Seq++
-}
-
-// Keeps is whether the log holds every change after change m.
-func (l *WindowLog) Keeps(m uint64) bool { return m <= l.Seq && l.Seq-m <= WindowLogLen }
-
-// At is change n's id, n one the log keeps.
-func (l *WindowLog) At(n uint64) int32 { return l.IDs[n%WindowLogLen] }
-
-// Off reports whether p leaves every logit as it is, whatever the window
-// holds.
-func (p Penalties) Off() bool { return p == NoPenalties() }

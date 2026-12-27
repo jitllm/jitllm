@@ -18,12 +18,11 @@ import (
 
 	"github.com/jitllm/jitllm/composer"
 	"github.com/jitllm/jitllm/graph"
-	"github.com/jitllm/jitllm/nn/history"
 
 	"github.com/jitllm/jitllm/model"
 
-	"github.com/jitllm/jitllm/engine/device/cpudev"
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/engine/device"
+	"github.com/jitllm/jitllm/engine/history"
 )
 
 // The KV cache is paged, and its pages are its own.
@@ -155,7 +154,7 @@ type kvPages struct {
 	// is: a cached row is the latent followed by the shared rotary key, and
 	// the value is the latent prefix. It is an alias, not a copy: a value's
 	// span is its key's base, and the accumulate kernel is emitted for
-	// KVLoraRank while scores use the whole row (nn.AddAttnKV).
+	// KVLoraRank while scores use the whole row (the attention kernel).
 	latent bool
 	// lastSealed is how many pages have been offered to the store. A page is
 	// offered once, when it stops being the one the token writes into.
@@ -185,7 +184,7 @@ type kvPages struct {
 	// (j+1)*period-1 (composer.History.Period); ew is an entry's width and
 	// efmt the history's format.
 	period, ew int
-	efmt       nn.KVFmt
+	efmt       graph.KVType
 	// gone is where release's walk starts: every page below it was released
 	// or never written. A page grown below it (a row restarting in a batch)
 	// lowers it again.
@@ -238,14 +237,14 @@ func (s *kvPages) keyStart(pos int) int {
 }
 
 // liveFrom is the first page a windowed layer must keep while its slowest row
-// is at low: the page holding the window start of nn.KVWindowSlack positions
+// is at low: the page holding the window start of device.KVWindowSlack positions
 // earlier, so a rewind that short (a speculation round's rejected rows) still
 // finds its window resident. 0 on a layer with no window.
 func (s *kvPages) liveFrom(low int) int {
 	if s.win <= 0 || s.p == 0 {
 		return 0
 	}
-	return s.keyStart(max(0, low-nn.KVWindowSlack)) / s.p
+	return s.keyStart(max(0, low-device.KVWindowSlack)) / s.p
 }
 
 // release hands every page below liveFrom(low) to spare. Callers pass the
@@ -285,7 +284,7 @@ func (s *kvPages) spareMax() int {
 	if s.win <= 0 || s.p == 0 {
 		return 0
 	}
-	return 2 * 2 * ((s.win+nn.KVWindowSlack)/s.p + 2)
+	return 2 * 2 * ((s.win+device.KVWindowSlack)/s.p + 2)
 }
 
 // reserve sizes the page index for maxSeq positions, so a decode crossing a
@@ -383,7 +382,7 @@ type kvSpan struct {
 // increasing position order.
 //
 // The order is load-bearing: the accumulate kernel seeds from Out for every
-// span after the first (nn.AttnAccInto), so increasing position order
+// span after the first (the attention kernel), so increasing position order
 // reproduces the FMA sequence of one contiguous call and paged equals unpaged
 // bit for bit.
 //
@@ -425,7 +424,7 @@ type kvCache struct {
 	hs [][]int
 	// hb is each block's histories past its rows' as a call binds them,
 	// hb[li][h-1] history h's, made once with hs.
-	hb    [][]cpudev.HistTable
+	hb    [][]history.Hist
 	store KVStore
 	// budget caps the resident bytes. Zero never evicts.
 	budget uint64
@@ -464,9 +463,9 @@ type kvCache struct {
 	err     atomic.Pointer[error]
 	// more is the other blocks' histories each block reads past its history
 	// block's (Instance.histMore), and xb a reading block's tables of both,
-	// its history block's first (cpudev.HistoryBinding.Hists).
+	// its history block's first (history.Binding.Hists).
 	more [][]graph.HistoryRead
-	xb   [][]cpudev.HistTable
+	xb   [][]history.Hist
 	// recAt asks whether a hybrid's every summary is stored for a position
 	// (Instance.recPointAt), and mark is the instance's recMark for the restore in
 	// flight.
@@ -477,20 +476,20 @@ type kvCache struct {
 	pubLi, pubPage []int32
 	pubKey         []string
 	// devAt is the device a history lives on when it names its pages
-	// (Instance.kvDevAt), by its name there (nn.HistoryKey), set by ShareKV;
+	// (Instance.kvDevAt), by its name there (device.HistoryKey), set by ShareKV;
 	// mapEnd is the position a page mapped there is written to, and mapped
 	// counts the planes mapped.
-	devAt  func(key int) nn.LayerDevice
+	devAt  func(key int) device.Card
 	mapEnd int
 	mapped int64
 	// copyAt is the device holding a copy of a history for a block on it
 	// reading it, where the history's block runs on the CPU device
 	// (Instance.kvCopyAt), by the history's name there, set with devAt.
-	copyAt func(key int) nn.LayerDevice
+	copyAt func(key int) device.Card
 	// convAt is the conversion between floats and a history's format
 	// (Instance.kvConvs), set with devAt.
-	convAt func(f nn.KVFmt) *cpudev.KVConv
-	// keys is each slot's name on a device (nn.HistoryKey): a block's its own
+	convAt func(f graph.KVType) device.KVConv
+	// keys is each slot's name on a device (device.HistoryKey): a block's its own
 	// index, a history past a block's rows its block's and its index, so it
 	// is named and mapped where its block runs (dev, key).
 	keys []int
@@ -568,14 +567,14 @@ func (s *kvCache) View() *history.View {
 // released as far as seal and the read walk are concerned. A binary16 history
 // returns its halves bit for bit; a q8 one each element's code, and each
 // scale within an ulp (the block's amax widens to 127*d).
-func (kv *kvCache) MigrateKV(li int, k, v []float32, pos int, in bool, conv *cpudev.KVConv) bool {
+func (kv *kvCache) MigrateKV(li int, k, v []float32, pos int, in bool, conv device.KVConv) bool {
 	return kv.MigrateKVRange(li, 0, pos, k, v, in, conv)
 }
 
 // MigrateKVRange is MigrateKV of positions [from, pos), their rows in k and
 // v from position from: a history moved in two parts, the first ahead of a
 // move's commit.
-func (kv *kvCache) MigrateKVRange(li, from, pos int, k, v []float32, in bool, conv *cpudev.KVConv) bool {
+func (kv *kvCache) MigrateKVRange(li, from, pos int, k, v []float32, in bool, conv device.KVConv) bool {
 	pg := &kv.layers[li]
 	if pg.p == 0 || pos <= from {
 		return true
@@ -584,9 +583,9 @@ func (kv *kvCache) MigrateKVRange(li, from, pos int, k, v []float32, in bool, co
 	hk, hv, _, _ := kvMigBufs(l, pos-from)
 	rows := (pos - from) * l.nKV
 	own := func(x []float32) []byte {
-		return unsafe.Slice((*byte)(unsafe.Pointer(&x[0])), rows*nn.KVRowBytes(l.fmt, l.headDim))
+		return unsafe.Slice((*byte)(unsafe.Pointer(&x[0])), rows*graph.KVRowBytes(l.fmt, l.headDim))
 	}
-	widened := l.fmt != nn.KVF32 && rows > 0
+	widened := l.fmt != graph.KVF32 && rows > 0
 	if !widened {
 		hk, hv = k, v
 	} else if conv == nil {
@@ -629,7 +628,7 @@ func newKVCacheRange(c *model.Config, id string, nseq int, l kvLayout, store KVS
 		view = history.NewView(n)
 	}
 	kc := &kvCache{id: id, store: store, layers: make([]kvPages, n), lo: lo, kvl: l, cfg: c,
-		geom: geomDigest(c, nseq, l, wins), view: view, pool: pool, src: make([]int, n), hs: make([][]int, hi), hb: make([][]cpudev.HistTable, hi)}
+		geom: geomDigest(c, nseq, l, wins), view: view, pool: pool, src: make([]int, n), hs: make([][]int, hi), hb: make([][]history.Hist, hi)}
 	kc.keys = make([]int, n)
 	for li := range kc.src {
 		kc.src[li] = li
@@ -668,7 +667,7 @@ func newKVCacheRange(c *model.Config, id string, nseq int, l kvLayout, store KVS
 			kc.hs[e.block] = append(kc.hs[e.block], 0)
 		}
 		kc.hs[e.block][e.hist-1] = hi + i
-		kc.keys[hi+i] = nn.HistoryKey(e.block, e.hist)
+		kc.keys[hi+i] = device.HistoryKey(e.block, e.hist)
 		if b.p == 0 {
 			continue
 		}
@@ -680,22 +679,22 @@ func newKVCacheRange(c *model.Config, id string, nseq int, l kvLayout, store KVS
 		// One whose values are its own is held at f32, keys and values a
 		// position's row each, as composer.MoreOfKept states it.
 		el := l.atLayer(c, e.block)
-		if el.quantized() || el.fmt == nn.KVBF16 || !e.inKeys {
-			el.fmt = nn.KVF32
+		if el.quantized() || el.fmt == graph.KVBF16 || !e.inKeys {
+			el.fmt = graph.KVF32
 		}
 		s.ew, s.efmt = e.width, el.fmt
 		s.pp = el.slots(nseq * composer.History{Period: e.period}.Slots(b.p) * e.width)
 	}
 	for li := range kc.hs {
 		if len(kc.hs[li]) > 0 {
-			kc.hb[li] = make([]cpudev.HistTable, len(kc.hs[li]))
+			kc.hb[li] = make([]history.Hist, len(kc.hs[li]))
 		}
 	}
-	kc.more, kc.xb = make([][]graph.HistoryRead, hi), make([][]cpudev.HistTable, hi)
+	kc.more, kc.xb = make([][]graph.HistoryRead, hi), make([][]history.Hist, hi)
 	for li := kc.lo; li < hi && li < len(more); li++ {
 		if len(more[li]) > 0 {
 			kc.more[li] = more[li]
-			kc.xb[li] = make([]cpudev.HistTable, kc.nHist(kc.src[li])+len(more[li]))
+			kc.xb[li] = make([]history.Hist, kc.nHist(kc.src[li])+len(more[li]))
 		}
 	}
 	for li := range kc.layers {
@@ -746,7 +745,7 @@ func (s *kvPages) layout(l kvLayout) kvLayout { l.maxSeq = s.p; return l }
 // gather copies positions [from, n) of one slot into a flat contiguous
 // buffer, position from first, and scatter puts them back.
 //
-// They exist for relocation: nn.LayerDevice.MigrateKV takes a layer's history
+// They exist for relocation: device.Card.MigrateKV takes a layer's history
 // as one contiguous run (backend.Buf has no offset on Write), so the seam
 // converts between tokens rather than pushing pages onto the tier.
 func (s *kvPages) gather(l kvLayout, slot, from, n int, k, v []float32) bool {
@@ -798,7 +797,7 @@ func (s *kvPages) scatter(l kvLayout, slot, from, n int, k, v []float32) bool {
 	if s.win > 0 {
 		// What came back below the window of n-1-KVWindowSlack is the device's
 		// to vouch for and it does not: it releases pages behind that.
-		s.genuine = max(s.genuine, s.keyStart(max(0, n-1-nn.KVWindowSlack)))
+		s.genuine = max(s.genuine, s.keyStart(max(0, n-1-device.KVWindowSlack)))
 	}
 	pl := s.layout(l)
 	kvDim := l.kvDim()
@@ -882,7 +881,7 @@ func (s *Instance) migrateKV(li, pos int, toDevice bool) bool {
 func kvMigBufs(kvl kvLayout, n int) (k, v, fk, fv []float32) {
 	k = make([]float32, kvl.slots(n*kvl.kvDim()))
 	v = make([]float32, len(k))
-	if kvl.fmt == nn.KVF32 {
+	if kvl.fmt == graph.KVF32 {
 		return k, v, k, v
 	}
 	fk = make([]float32, n*kvl.kvDim())
@@ -896,7 +895,7 @@ func kvMigBufs(kvl kvLayout, n int) (k, v, fk, fv []float32) {
 //
 // A batch moves every row at once: rconv/rstate hold the rows back to back,
 // row r at r*convStateLen and r*deltaStateLen, which is the device's own
-// per-row layout (nn.LayerDevice.MigrateRec).
+// per-row layout (device.Card.MigrateRec).
 func (s *Instance) migrateRec(li int, toDevice bool) bool {
 	if s.ld == nil || !s.keepsRec(li) {
 		return true // an attention block, or a session with no recurrence
@@ -1458,7 +1457,7 @@ func (s *Instance) RestoreSpans(spans ...model.Span) (int, []float32, error) {
 	for _, sp := range spans {
 		n := sp.N(nembd)
 		if sp.Rows() && n > 0 {
-			s.bidir = append(s.bidir, nn.KeyRun{Lo: p, Hi: p + n})
+			s.bidir = append(s.bidir, device.KeyRun{Lo: p, Hi: p + n})
 		}
 		p += n
 	}
@@ -1512,7 +1511,7 @@ func (s *Instance) appendSpanKey(key []int32, p0 int, spans []model.Span) []int3
 // a mixed one (PrefillCachedMixed) a token's id or an image row's name. A key
 // shorter than the prompt restores no further than it reaches. run prefills
 // the rows from n on, after the restore. A prompt that picks labels
-// (PickIDs, nn.Head.Pick) takes no whole-prompt hit: the pick is its last
+// (PickIDs, device.Head.Pick) takes no whole-prompt hit: the pick is its last
 // row's work, which no stored logits stand for.
 func (s *Instance) prefillCachedKey(key []int32, rows int, run func(n int) ([]float32, error)) ([]float32, error) {
 	s.markParting(key)
@@ -1537,7 +1536,7 @@ func (s *Instance) prefillCachedKey(key []int32, rows int, run func(n int) ([]fl
 }
 
 // picks says the prompt in flight picks labels at its last row (PickIDs,
-// nn.Head.Pick) rather than projecting its logits.
+// device.Head.Pick) rather than projecting its logits.
 func (s *Instance) picks() bool {
 	return len(s.PickIDs) > 0 || (s.head != nil && len(s.head.Pick) > 0)
 }
@@ -1603,7 +1602,7 @@ func (s *Instance) SealPrompt(lg []float32) error {
 		s.kv.flushPublish() // the prompt's names on the card, in one call
 	}
 	s.sealRecurrentTail(s.pos)
-	// A prompt whose head projected only picked rows (PickIDs, nn.Head.Pick)
+	// A prompt whose head projected only picked rows (PickIDs, device.Head.Pick)
 	// left lg as the last full projection made it: not this prompt's logits,
 	// so none are stored, and a whole-prompt hit runs its last position again.
 	if !s.Picked && (s.head == nil || !s.head.Picked) {
@@ -2131,7 +2130,7 @@ func (kc *kvCache) queuePublish(li, n int, key string) {
 }
 
 // key is slot li's name on a device: the block's own index, or a history
-// past a block's rows by its block and index (nn.HistoryKey).
+// past a block's rows by its block and index (device.HistoryKey).
 func (kc *kvCache) key(li int) int {
 	if li < len(kc.keys) {
 		return kc.keys[li]
@@ -2141,15 +2140,15 @@ func (kc *kvCache) key(li int) int {
 
 // dev is devAt for slot li: a history past a block's rows is where its
 // block runs.
-func (kc *kvCache) dev(li int) nn.LayerDevice { return kc.devAt(kc.key(li)) }
+func (kc *kvCache) dev(li int) device.Card { return kc.devAt(kc.key(li)) }
 
 // copyDev is copyAt for slot li.
-func (kc *kvCache) copyDev(li int) nn.LayerDevice { return kc.copyAt(kc.key(li)) }
+func (kc *kvCache) copyDev(li int) device.Card { return kc.copyAt(kc.key(li)) }
 
 // cardPage is the device holding block li's history where it cuts the
 // history into pages as this cache does, so a page key names the same
 // positions there; nil where it does not, or where the block is on the CPU.
-func (kc *kvCache) cardPage(li int) nn.LayerDevice {
+func (kc *kvCache) cardPage(li int) device.Card {
 	if d := kc.dev(li); d != nil && d.SharePage(kc.key(li)) == kc.layers[li].p {
 		return d
 	}
@@ -3282,19 +3281,19 @@ func (kv *kvCache) table(li, nseq int) ([]uint32, error) {
 
 // Prepare is cpudev.History's: block li's history block (its own, or the one
 // it shares) ready for a row at pos, and how a call binds it.
-func (kv *kvCache) Prepare(li, pos, nseq int) (cpudev.HistoryBinding, nn.Decline, error) {
+func (kv *kvCache) Prepare(li, pos, nseq int) (history.Binding, device.Decline, error) {
 	hl := kv.src[li]
 	pg := &kv.layers[hl]
 	if pg.p > 0 {
 		if err := kv.prepare(hl, pos); err != nil {
-			return cpudev.HistoryBinding{}, nn.DeclineServes, err
+			return history.Binding{}, device.DeclineServes, err
 		}
 	}
 	pages, err := kv.table(hl, nseq)
 	if err != nil {
-		return cpudev.HistoryBinding{}, nn.DeclineServes, err
+		return history.Binding{}, device.DeclineServes, err
 	}
-	b := cpudev.HistoryBinding{Pages: pages, KeyStart: pg.keyStart(pos), PagePos: pg.p}
+	b := history.Binding{Pages: pages, KeyStart: pg.keyStart(pos), PagePos: pg.p}
 	b.Keys, b.Values = kvAddrs(pg)
 	for h := 1; h <= kv.nHist(hl); h++ {
 		e := kv.histSlot(hl, h)
@@ -3303,16 +3302,16 @@ func (kv *kvCache) Prepare(li, pos, nseq int) (cpudev.HistoryBinding, nn.Decline
 		}
 		kv.owned(e, pos)
 		if err := kv.readable(e, 0, pos); err != nil {
-			return cpudev.HistoryBinding{}, nn.DeclineServes, err
+			return history.Binding{}, device.DeclineServes, err
 		}
 		if err := kv.bindHist(&b, hl, h, e, nseq); err != nil {
-			return cpudev.HistoryBinding{}, nn.DeclineServes, err
+			return history.Binding{}, device.DeclineServes, err
 		}
 	}
 	if err := kv.bindMore(&b, li, pos, pos, nseq); err != nil {
-		return cpudev.HistoryBinding{}, nn.DeclineServes, err
+		return history.Binding{}, device.DeclineServes, err
 	}
-	return b, nn.DeclineServes, nil
+	return b, device.DeclineServes, nil
 }
 
 // moreSlot is the slot in layers of the history r names, -1 where it keeps
@@ -3334,7 +3333,7 @@ func (kv *kvCache) moreSlot(r graph.HistoryRead) int {
 // block's history li reads (graph.Graph.ReadsMore), its pages for the rows
 // from lo to pos resident where pos is not negative: b's tables become li's
 // own (kvCache.xb).
-func (kv *kvCache) bindMore(b *cpudev.HistoryBinding, li, lo, pos, nseq int) error {
+func (kv *kvCache) bindMore(b *history.Binding, li, lo, pos, nseq int) error {
 	if li < 0 || li >= len(kv.more) || len(kv.more[li]) == 0 {
 		return nil
 	}
@@ -3399,8 +3398,8 @@ func (kv *kvCache) histSlot(li, h int) int {
 }
 
 // bindHist binds block li's history h, at slot e, into b
-// (cpudev.HistoryBinding.Hists).
-func (kv *kvCache) bindHist(b *cpudev.HistoryBinding, li, h, e, nseq int) error {
+// (history.Binding.Hists).
+func (kv *kvCache) bindHist(b *history.Binding, li, h, e, nseq int) error {
 	t := &kv.hb[li][h-1]
 	var err error
 	if t.Pages, err = kv.table(e, nseq); err != nil {
@@ -3427,11 +3426,11 @@ func (kv *kvCache) Commit(li, pos int) {
 // PrepareRows is cpudev.History's: block li's history block's pages for the
 // rows at pos, every row's page written before any is read (a step's rows
 // stand in any order, and a page holds every sequence's positions).
-func (kv *kvCache) PrepareRows(li int, pos []int, keys int) (nn.Decline, error) {
+func (kv *kvCache) PrepareRows(li int, pos []int, keys int) (device.Decline, error) {
 	hl := kv.src[li]
 	pg := &kv.layers[hl]
 	if pg.p == 0 {
-		return nn.DeclineServes, nil
+		return device.DeclineServes, nil
 	}
 	start, end := pos[0], 0
 	for _, p := range pos {
@@ -3445,12 +3444,12 @@ func (kv *kvCache) PrepareRows(li int, pos []int, keys int) (nn.Decline, error) 
 	}
 	// Rows past the keys the form holds are a shape it was not formed for.
 	if end > keys {
-		return nn.DeclineNotFormed, nil
+		return device.DeclineNotFormed, nil
 	}
 	for h := 1; h <= kv.nHist(hl); h++ {
 		if e := kv.histSlot(hl, h); e > 0 {
 			if err := kv.readable(e, 0, end-1); err != nil {
-				return nn.DeclineServes, err
+				return device.DeclineServes, err
 			}
 		}
 	}
@@ -3462,33 +3461,33 @@ func (kv *kvCache) PrepareRows(li int, pos []int, keys int) (nn.Decline, error) 
 					from = kv.layers[e].keyStart(start)
 				}
 				if err := kv.readable(e, from, end-1); err != nil {
-					return nn.DeclineServes, err
+					return device.DeclineServes, err
 				}
 			}
 		}
 	}
-	return nn.DeclineServes, kv.readable(hl, start, end-1)
+	return device.DeclineServes, kv.readable(hl, start, end-1)
 }
 
 // Rows is cpudev.History's: how a call of rows binds block li's history
 // block.
-func (kv *kvCache) Rows(li, nseq int) (cpudev.HistoryBinding, error) {
+func (kv *kvCache) Rows(li, nseq int) (history.Binding, error) {
 	pg := &kv.layers[kv.src[li]]
 	pages, err := kv.table(kv.src[li], nseq)
 	if err != nil {
-		return cpudev.HistoryBinding{}, err
+		return history.Binding{}, err
 	}
-	b := cpudev.HistoryBinding{Pages: pages, PagePos: pg.p, Slots: max(pg.arenaSlots(), 1)}
+	b := history.Binding{Pages: pages, PagePos: pg.p, Slots: max(pg.arenaSlots(), 1)}
 	b.Keys, b.Values = kvAddrs(pg)
 	for h := 1; h <= kv.nHist(kv.src[li]); h++ {
 		if e := kv.histSlot(kv.src[li], h); e > 0 {
 			if err := kv.bindHist(&b, kv.src[li], h, e, nseq); err != nil {
-				return cpudev.HistoryBinding{}, err
+				return history.Binding{}, err
 			}
 		}
 	}
 	if err := kv.bindMore(&b, li, 0, -1, nseq); err != nil {
-		return cpudev.HistoryBinding{}, err
+		return history.Binding{}, err
 	}
 	return b, nil
 }
@@ -3527,7 +3526,7 @@ func (s *kvPages) entryWidth() int {
 // e, an entry its keys and, where its values are not its keys, its values
 // after them (kvPages.entryWidth). A binary16 history's rows are narrowed
 // and widened through conv.
-func (kv *kvCache) MigrateHistory(li, hist int, e []float32, pos int, in bool, conv *cpudev.KVConv) bool {
+func (kv *kvCache) MigrateHistory(li, hist int, e []float32, pos int, in bool, conv device.KVConv) bool {
 	sl := kv.histSlot(li, hist)
 	if sl == 0 {
 		return false
@@ -3557,7 +3556,7 @@ func (kv *kvCache) MigrateHistory(li, hist int, e []float32, pos int, in bool, c
 	el := kvLayout{fmt: s.efmt, nKV: 1, headDim: w}
 	rw := el.slots(w)
 	var h []float32
-	if s.efmt != nn.KVF32 {
+	if s.efmt != graph.KVF32 {
 		if conv == nil {
 			return false
 		}

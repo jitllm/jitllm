@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/sched"
 
 	"github.com/jitllm/jitllm/engine"
@@ -60,7 +60,7 @@ func batchCmd(args []string) error {
 	// told the width of step to expect (gpu.Config.StepRows), as the server's
 	// step loop tells it: a card told none forms no per-row head and declines
 	// the step (devTier.rowsHeld).
-	d, closeDev, name, err := openDevices(*dev, sched.Mem{}, 0, m.StreamGroups(), nn.MaxDevicePrefillChunk)
+	d, closeDev, name, err := openDevices(*dev, sched.Mem{}, 0, m.StreamGroups(), device.MaxPrefillChunk)
 	if err != nil {
 		return err
 	}
