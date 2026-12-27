@@ -1030,7 +1030,7 @@ func composeLine(st *engine.Instance) {
 		for _, n := range names[:min(6, len(names))] {
 			top = append(top, fmt.Sprintf("%s %.0f", n, float64(a.Passes[n].Microseconds())/1e3))
 		}
-		fmt.Printf("compose %s: %d asks, %.0f ms summed (ms: %s)\n", dev, a.Asks,
-			float64(a.Composing.Microseconds())/1e3, strings.Join(top, ", "))
+		fmt.Printf("compose %s: %d asks, %d formed, %d read from the kernel cache, %.0f ms summed (ms: %s)\n", dev, a.Asks,
+			a.Formed, a.Loaded, float64(a.Composing.Microseconds())/1e3, strings.Join(top, ", "))
 	}
 }
