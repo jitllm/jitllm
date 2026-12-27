@@ -26,11 +26,11 @@
     }
   },
   "msl": {
-    "source": "Metal Feature Set Tables, Apple family: a threadgroup takes 1024 threads at most and a simdgroup is 32 lanes wide (threadExecutionWidth, which a pipeline restates and may lower). Apple states no resident-thread count per GPU core, so unitThreads is the bound backend.GridLimit takes: one maximal threadgroup per core, the core count from the IORegistry (metal.Ctx.GPUCores). The threadgroup memory a core holds is the runtime's (MTLDevice.maxThreadgroupMemoryLength), Apple documents no data-cache size (its threadgroup memory is a different array from the cache a kernel reads through, and an M4 reads eight times the threadgroup figure), and no instruction throughput per clock and no clock, so no unitL1, ops or delays are stated here.",
+    "source": "Metal Feature Set Tables, Apple family: a threadgroup takes 1024 threads at most and a simdgroup is 32 lanes wide (threadExecutionWidth, which a pipeline restates and may lower). Apple states no resident-thread count per GPU core, so unitThreads is the bound backend.GridLimit takes: one maximal threadgroup per core, the core count from the IORegistry (metal.Ctx.GPUCores). The threadgroup memory a core holds is the runtime's (MTLDevice.maxThreadgroupMemoryLength); groupShared is the same tables' maximum total threadgroup memory allocation, 32 KB on every Apple family, which the runtime restates; Apple documents no data-cache size (its threadgroup memory is a different array from the cache a kernel reads through, and an M4 reads eight times the threadgroup figure), and no instruction throughput per clock and no clock, so no unitL1, ops or delays are stated here.",
     "lanes": 32,
     "groupThreads": 1024,
     "archs": {
-      "apple": {"unitThreads": 1024}
+      "apple": {"unitThreads": 1024, "groupShared": 32768}
     }
   }
 }

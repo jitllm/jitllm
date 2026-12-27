@@ -194,7 +194,7 @@ func Derive(s Stated) Profile {
 			}
 		}
 	}
-	return Profile{Name: s.Name, API: s.API, Source: "derived: " + from, Device: d}
+	return Profile{Name: s.Name, API: s.API, Arch: s.Arch, Source: "derived: " + from, Device: d}
 }
 
 // Measured is p with the memory rate a measurement of the device gave, from

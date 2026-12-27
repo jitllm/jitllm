@@ -460,7 +460,7 @@ func (s *Store) Measure(t *cpu.Target, cards []backend.Device, again bool) error
 				d, err := s.card(j.d)
 				s.probes.Add(1)
 				if err == nil {
-					err = s.save(j.k, cost.Profile{Name: probe.GPUName(j.d), API: j.d.API(), Source: "probe", Device: d}, composer.DeviceGPU)
+					err = s.save(j.k, cost.Profile{Name: probe.GPUName(j.d), API: j.d.API(), Arch: backend.LimitsOf(j.d).Arch, Source: "probe", Device: d}, composer.DeviceGPU)
 					// The rate this card's memory serves is the card's, not
 					// this backend's: it answers another backend's view of
 					// the same card, whose runtime may state no memory
