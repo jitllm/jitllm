@@ -147,9 +147,14 @@ func gpuOptions() []gpu.Option {
 	// or more on the host. JITLLM_GPU_ADMIT=0 runs every miss of a decode step
 	// the host is the cheaper for there, none uploaded by heat; a positive
 	// value scales the heat lead an admitted page needs
-	// (gpu.WithExpertAdmission).
+	// (gpu.WithExpertAdmission). JITLLM_GPU_ADMIT_DEPTH=k weighs the k first
+	// pages of each block's eviction order, JITLLM_GPU_ADMIT_HALF=n reads the
+	// block's own counts halved every n steps (gpu.WithAdmissionCandidates).
 	if n := num("JITLLM_GPU_MISS_FROM"); n > 0 {
 		o = append(o, gpu.WithMissFrom(n))
+	}
+	if d, h := num("JITLLM_GPU_ADMIT_DEPTH"), num("JITLLM_GPU_ADMIT_HALF"); d > 0 || h > 0 {
+		o = append(o, gpu.WithAdmissionCandidates(d, h))
 	}
 	if set("JITLLM_GPU_ADMIT") {
 		if v, err := strconv.ParseFloat(str("JITLLM_GPU_ADMIT"), 64); err == nil {

@@ -238,6 +238,12 @@ type streamBank struct {
 	admit  bool
 	bar    float64
 	filled int
+	// depth is the pages of each block's order admitSlot weighs; rec, when
+	// half is above 0, the block's own counts admitSlot reads, halved every
+	// half steps (recSteps counts them).
+	depth, half int
+	rec         []uint32
+	recSteps    int
 	// missEst is the fraction of this block's recent decode steps whose
 	// selection missed the space (noteMiss), 0 for a block not yet stepped.
 	missEst float32
@@ -566,7 +572,8 @@ func (st *streamBank) calm() bool { return st.missEst < cardBlockMissMost }
 // st's needs is not taken.
 func (st *streamBank) admitSlot(e uint32, bar float64) (int32, bool) {
 	sp := st.sp
-	if len(st.heat) != st.nExpert || float64(st.heat[e]) <= bar {
+	he := st.heatOf(int32(e))
+	if len(st.admitCounts()) != st.nExpert || float64(he) <= bar {
 		return -1, false
 	}
 	if sp.free.head >= 0 {
@@ -574,26 +581,40 @@ func (st *streamBank) admitSlot(e uint32, bar float64) (int32, bool) {
 	}
 	v, cold := int32(-1), ^uint32(0)
 	for _, b := range sp.members {
-		s := b.pages.head
-		if s < 0 || b == st && (sp.used[s] == st.calls || sp.hold[s] == sp.serial) {
-			continue
-		}
-		if h := b.heatOf(sp.owner[s].e); h < cold {
-			v, cold = s, h
+		n := 0
+		for s := b.pages.head; s >= 0 && n < max(st.depth, 1); s = sp.next[s] {
+			if b == st && (sp.used[s] == st.calls || sp.hold[s] == sp.serial) {
+				continue
+			}
+			n++
+			if h := b.heatOf(sp.owner[s].e); h < cold {
+				v, cold = s, h
+			}
 		}
 	}
-	if v < 0 || cold >= st.heat[e] || float64(st.heat[e]-cold) <= bar {
+	if v < 0 || cold >= he || float64(he-cold) <= bar {
 		return -1, false
 	}
 	return v, true
 }
 
-// heatOf is expert e's heat in st's count, 0 where it keeps none.
+// heatOf is expert e's count as admission reads it (admitCounts), 0 where
+// it keeps none.
 func (st *streamBank) heatOf(e int32) uint32 {
-	if e < 0 || int(e) >= len(st.heat) {
+	c := st.admitCounts()
+	if e < 0 || int(e) >= len(c) {
 		return 0
 	}
-	return st.heat[e]
+	return c[e]
+}
+
+// admitCounts is the counts admission reads: the block's own recent ones
+// where it keeps them (half), else the session's heat.
+func (st *streamBank) admitCounts() []uint32 {
+	if st.half > 0 {
+		return st.rec
+	}
+	return st.heat
 }
 
 // count adds this token's selection, which the card routed, to uses -- the
@@ -619,6 +640,22 @@ func (st *streamBank) count(uses []uint32) {
 	for _, e := range st.sel {
 		if int(e) < len(st.heat) && st.heat[e] != ^uint32(0) {
 			st.heat[e]++
+		}
+	}
+	if st.half <= 0 {
+		return
+	}
+	if len(st.rec) != st.nExpert {
+		st.rec = make([]uint32, st.nExpert)
+	}
+	if st.recSteps++; st.recSteps%st.half == 0 {
+		for i := range st.rec {
+			st.rec[i] >>= 1
+		}
+	}
+	for _, e := range st.sel {
+		if int(e) < len(st.rec) && st.rec[e] != ^uint32(0) {
+			st.rec[e]++
 		}
 	}
 }
