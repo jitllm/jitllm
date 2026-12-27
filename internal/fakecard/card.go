@@ -9,7 +9,7 @@ import (
 
 // Card answers every call of a card, its runner and its view as one that holds
 // and serves nothing: false, zero and nil. The fake embedding it states
-// Attach, its own view.
+// Attach and ForModel, itself.
 type Card struct{}
 
 func (Card) AccountOn(string) (device.Account, bool)                                    { return device.Account{}, false }

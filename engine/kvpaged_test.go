@@ -1090,6 +1090,8 @@ type mirrorDevice struct {
 
 func (d *mirrorDevice) Attach() device.View { return d }
 
+func (d *mirrorDevice) ForModel(uint64) device.Card { return d }
+
 func newMirrorDevice() *mirrorDevice {
 	return &mirrorDevice{kv: map[int][]float32{}, rec: map[int][]float32{}, ent: map[int][]float32{}}
 }

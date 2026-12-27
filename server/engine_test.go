@@ -1040,6 +1040,8 @@ type refusingDevice struct{ fakecard.Card }
 
 func (d refusingDevice) Attach() device.View { return d }
 
+func (d refusingDevice) ForModel(uint64) device.Card { return d }
+
 func (refusingDevice) PrepLayer(int, *device.LayerPlan, *device.LayerWeights) bool { return false }
 func (refusingDevice) Layers(int, int, int, int, []float32, device.RopeTables, *device.Head) bool {
 	return false

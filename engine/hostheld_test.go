@@ -24,6 +24,8 @@ type unifiedFake struct {
 
 func (d *unifiedFake) Attach() device.View { return d }
 
+func (d *unifiedFake) ForModel(uint64) device.Card { return d }
+
 func (d *unifiedFake) HostReserved() uint64 { return uint64(len(d.held)) * d.perBlock }
 
 func (d *unifiedFake) PrepLayer(li int, _ *device.LayerPlan, _ *device.LayerWeights) bool {

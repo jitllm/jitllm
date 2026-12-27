@@ -17,6 +17,8 @@ type roomFake struct {
 
 func (d *roomFake) Attach() device.View { return d }
 
+func (d *roomFake) ForModel(uint64) device.Card { return d }
+
 func (d *roomFake) used() int {
 	n := len(d.held)
 	if d.headOn {

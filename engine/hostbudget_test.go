@@ -20,6 +20,8 @@ type hostHungryDevice struct {
 
 func (d *hostHungryDevice) Attach() device.View { return d }
 
+func (d *hostHungryDevice) ForModel(uint64) device.Card { return d }
+
 func (d *hostHungryDevice) HostReserved() uint64 { return d.reserved }
 
 func (d *hostHungryDevice) MatVec([]float32, quant.Type, []byte, []float32, int, int) bool {

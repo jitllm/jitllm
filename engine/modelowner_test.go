@@ -16,6 +16,8 @@ type ownerFake struct {
 
 func (d *ownerFake) Attach() device.View { return d }
 
+func (d *ownerFake) ForModel(uint64) device.Card { return d }
+
 func (d *ownerFake) HoldModel(uint64) { d.holds++ }
 
 func (d *ownerFake) ReleaseModel(uint64) {
