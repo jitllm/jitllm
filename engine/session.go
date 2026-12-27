@@ -60,6 +60,9 @@ type Session struct {
 	// kvSkipped is what the last PrefillCached restored rather than computed,
 	// and kvPrompt the rows of the prompt it restored them for.
 	kvSkipped, kvPrompt int
+	// kvMatched is how many leading rows of that prompt the sequence the
+	// session held before it agreed with, 0 where it held none.
+	kvMatched int
 	// promptRows counts the prompt rows this session ran through its blocks,
 	// over its life (PrefillRows): what a benchmark checks to show a prompt
 	// was computed, not restored.

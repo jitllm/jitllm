@@ -328,6 +328,21 @@ message GenerateFinished {
   // Prompt tokens restored from the memory cache or a prompt store rather
   // than computed: the API's prompt_tokens_details.cached_tokens.
   int32 cached_tokens = 10;
+
+  // Why the restore ended short where the session held a sequence before this
+  // prompt, and the prompt position the two part at.
+  RestoreStop restore_stop = 11;
+  int32 restore_parted_at = 12;
+}
+
+enum RestoreStop {
+  // Nothing to say: the session held no history of this prompt, or all the
+  // prompt agreed with was restored.
+  RESTORE_STOP_UNSPECIFIED = 0;
+  // The prompt parts from what the session held.
+  RESTORE_STOP_DIFFERS = 1;
+  // The pages past the restore are no longer stored.
+  RESTORE_STOP_RELEASED = 2;
 }
 
 // CompleteResponse is the accumulated generate. `started`, `text`,

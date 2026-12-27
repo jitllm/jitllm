@@ -78,6 +78,8 @@ type anInBlock struct {
 	Input     json.RawMessage `json:"input"`
 	ToolUseID string          `json:"tool_use_id"`
 	Content   json.RawMessage `json:"content"`
+	// Thinking is a "thinking" block's text, an assistant turn's reasoning.
+	Thinking string `json:"thinking"`
 	// Source is an image block's picture or a document block's text.
 	Source *anImageSource `json:"source"`
 	// Title and Context are a document block's.
@@ -511,12 +513,15 @@ func (e *compat) anMessages(ctx context.Context, mi int, m anMessage, pics *pict
 	}
 	var out []model.ChatMessage
 	var text strings.Builder
+	var thinking []string
 	var calls []model.ToolCall
 	images := 0
 	for bi, b := range blocks {
 		switch b.Type {
 		case "text", "":
 			text.WriteString(b.Text)
+		case "thinking":
+			thinking = append(thinking, b.Thinking)
 		case "image":
 			part := fmt.Sprintf("messages[%d].content[%d].source", mi, bi)
 			if err := pics.add(part, func() (image.Image, error) { return pics.p.anImage(ctx, b.Source) }); err != nil {
@@ -546,9 +551,10 @@ func (e *compat) anMessages(ctx context.Context, mi int, m anMessage, pics *pict
 			out = append(out, model.ChatMessage{Role: "tool", Content: c, ToolCallID: b.ToolUseID})
 		}
 	}
-	if text.Len() > 0 || len(calls) > 0 || images > 0 || len(out) == 0 {
+	if text.Len() > 0 || len(calls) > 0 || len(thinking) > 0 || images > 0 || len(out) == 0 {
 		cm := chatMessage(m.Role, text.String())
 		cm.ToolCalls = calls
+		cm.Reasoning = strings.Join(thinking, "\n")
 		cm.Images = images
 		out = append(out, cm)
 	}

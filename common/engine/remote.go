@@ -665,7 +665,7 @@ func thinkOf(think string) v1.Think {
 func chatOf(req session.ChatRequest, images bool) ([]*v1.ChatMessage, error) {
 	out := make([]*v1.ChatMessage, 0, len(req.Messages))
 	for _, m := range req.Messages {
-		pm := &v1.ChatMessage{Role: m.Role, Content: m.Content}
+		pm := &v1.ChatMessage{Role: m.Role, Content: m.Content, Reasoning: m.Reasoning}
 		if images {
 			for _, p := range m.Images {
 				b, err := os.ReadFile(p)

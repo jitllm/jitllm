@@ -80,6 +80,59 @@ func (ToolChoiceMode) EnumDescriptor() ([]byte, []int) {
 	return file_jitllm_v1_inference_proto_rawDescGZIP(), []int{0}
 }
 
+type RestoreStop int32
+
+const (
+	// Nothing to say: the session held no history of this prompt, or all the
+	// prompt agreed with was restored.
+	RestoreStop_RESTORE_STOP_UNSPECIFIED RestoreStop = 0
+	// The prompt parts from what the session held.
+	RestoreStop_RESTORE_STOP_DIFFERS RestoreStop = 1
+	// The pages past the restore are no longer stored.
+	RestoreStop_RESTORE_STOP_RELEASED RestoreStop = 2
+)
+
+// Enum value maps for RestoreStop.
+var (
+	RestoreStop_name = map[int32]string{
+		0: "RESTORE_STOP_UNSPECIFIED",
+		1: "RESTORE_STOP_DIFFERS",
+		2: "RESTORE_STOP_RELEASED",
+	}
+	RestoreStop_value = map[string]int32{
+		"RESTORE_STOP_UNSPECIFIED": 0,
+		"RESTORE_STOP_DIFFERS":     1,
+		"RESTORE_STOP_RELEASED":    2,
+	}
+)
+
+func (x RestoreStop) Enum() *RestoreStop {
+	p := new(RestoreStop)
+	*p = x
+	return p
+}
+
+func (x RestoreStop) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (RestoreStop) Descriptor() protoreflect.EnumDescriptor {
+	return file_jitllm_v1_inference_proto_enumTypes[1].Descriptor()
+}
+
+func (RestoreStop) Type() protoreflect.EnumType {
+	return &file_jitllm_v1_inference_proto_enumTypes[1]
+}
+
+func (x RestoreStop) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use RestoreStop.Descriptor instead.
+func (RestoreStop) EnumDescriptor() ([]byte, []int) {
+	return file_jitllm_v1_inference_proto_rawDescGZIP(), []int{1}
+}
+
 type ResponseFormat_Type int32
 
 const (
@@ -119,11 +172,11 @@ func (x ResponseFormat_Type) String() string {
 }
 
 func (ResponseFormat_Type) Descriptor() protoreflect.EnumDescriptor {
-	return file_jitllm_v1_inference_proto_enumTypes[1].Descriptor()
+	return file_jitllm_v1_inference_proto_enumTypes[2].Descriptor()
 }
 
 func (ResponseFormat_Type) Type() protoreflect.EnumType {
-	return &file_jitllm_v1_inference_proto_enumTypes[1]
+	return &file_jitllm_v1_inference_proto_enumTypes[2]
 }
 
 func (x ResponseFormat_Type) Number() protoreflect.EnumNumber {
@@ -1509,9 +1562,13 @@ type GenerateFinished struct {
 	Position int32 `protobuf:"varint,9,opt,name=position,proto3" json:"position,omitempty"`
 	// Prompt tokens restored from the memory cache or a prompt store rather
 	// than computed: the API's prompt_tokens_details.cached_tokens.
-	CachedTokens  int32 `protobuf:"varint,10,opt,name=cached_tokens,json=cachedTokens,proto3" json:"cached_tokens,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	CachedTokens int32 `protobuf:"varint,10,opt,name=cached_tokens,json=cachedTokens,proto3" json:"cached_tokens,omitempty"`
+	// Why the restore ended short where the session held a sequence before this
+	// prompt, and the prompt position the two part at.
+	RestoreStop     RestoreStop `protobuf:"varint,11,opt,name=restore_stop,json=restoreStop,proto3,enum=jitllm.v1.RestoreStop" json:"restore_stop,omitempty"`
+	RestorePartedAt int32       `protobuf:"varint,12,opt,name=restore_parted_at,json=restorePartedAt,proto3" json:"restore_parted_at,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *GenerateFinished) Reset() {
@@ -1610,6 +1667,20 @@ func (x *GenerateFinished) GetPosition() int32 {
 func (x *GenerateFinished) GetCachedTokens() int32 {
 	if x != nil {
 		return x.CachedTokens
+	}
+	return 0
+}
+
+func (x *GenerateFinished) GetRestoreStop() RestoreStop {
+	if x != nil {
+		return x.RestoreStop
+	}
+	return RestoreStop_RESTORE_STOP_UNSPECIFIED
+}
+
+func (x *GenerateFinished) GetRestorePartedAt() int32 {
+	if x != nil {
+		return x.RestorePartedAt
 	}
 	return 0
 }
@@ -2349,7 +2420,7 @@ const file_jitllm_v1_inference_proto_rawDesc = "" +
 	"\x04text\x18\x02 \x01(\tR\x04text\x12\x14\n" +
 	"\x05index\x18\x03 \x01(\x05R\x05index\x121\n" +
 	"\alogprob\x18\x04 \x01(\v2\x17.jitllm.v1.TokenLogprobR\alogprob\x12\x1c\n" +
-	"\treasoning\x18\x05 \x01(\tR\treasoning\"\xa6\x03\n" +
+	"\treasoning\x18\x05 \x01(\tR\treasoning\"\x8d\x04\n" +
 	"\x10GenerateFinished\x12/\n" +
 	"\x06reason\x18\x01 \x01(\x0e2\x17.jitllm.v1.FinishReasonR\x06reason\x12!\n" +
 	"\fstop_matched\x18\x02 \x01(\tR\vstopMatched\x12#\n" +
@@ -2361,7 +2432,9 @@ const file_jitllm_v1_inference_proto_rawDesc = "" +
 	"\x0fbytes_per_token\x18\b \x01(\x04R\rbytesPerToken\x12\x1a\n" +
 	"\bposition\x18\t \x01(\x05R\bposition\x12#\n" +
 	"\rcached_tokens\x18\n" +
-	" \x01(\x05R\fcachedTokens\"\x8f\x02\n" +
+	" \x01(\x05R\fcachedTokens\x129\n" +
+	"\frestore_stop\x18\v \x01(\x0e2\x16.jitllm.v1.RestoreStopR\vrestoreStop\x12*\n" +
+	"\x11restore_parted_at\x18\f \x01(\x05R\x0frestorePartedAt\"\x8f\x02\n" +
 	"\x10CompleteResponse\x124\n" +
 	"\astarted\x18\x01 \x01(\v2\x1a.jitllm.v1.GenerateStartedR\astarted\x12\x12\n" +
 	"\x04text\x18\x02 \x01(\tR\x04text\x12\x1b\n" +
@@ -2417,7 +2490,11 @@ const file_jitllm_v1_inference_proto_rawDesc = "" +
 	"\x15TOOL_CHOICE_MODE_NONE\x10\x01\x12\x19\n" +
 	"\x15TOOL_CHOICE_MODE_AUTO\x10\x02\x12\x1d\n" +
 	"\x19TOOL_CHOICE_MODE_REQUIRED\x10\x03\x12\x1d\n" +
-	"\x19TOOL_CHOICE_MODE_FUNCTION\x10\x042\xa1\x02\n" +
+	"\x19TOOL_CHOICE_MODE_FUNCTION\x10\x04*`\n" +
+	"\vRestoreStop\x12\x1c\n" +
+	"\x18RESTORE_STOP_UNSPECIFIED\x10\x00\x12\x18\n" +
+	"\x14RESTORE_STOP_DIFFERS\x10\x01\x12\x19\n" +
+	"\x15RESTORE_STOP_RELEASED\x10\x022\xa1\x02\n" +
 	"\x10InferenceService\x12G\n" +
 	"\bGenerate\x12\x1a.jitllm.v1.GenerateRequest\x1a\x1b.jitllm.v1.GenerateResponse\"\x000\x01\x12E\n" +
 	"\bComplete\x12\x1a.jitllm.v1.GenerateRequest\x1a\x1b.jitllm.v1.CompleteResponse\"\x00\x12?\n" +
@@ -2438,93 +2515,95 @@ func file_jitllm_v1_inference_proto_rawDescGZIP() []byte {
 	return file_jitllm_v1_inference_proto_rawDescData
 }
 
-var file_jitllm_v1_inference_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_jitllm_v1_inference_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
 var file_jitllm_v1_inference_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
 var file_jitllm_v1_inference_proto_goTypes = []any{
 	(ToolChoiceMode)(0),       // 0: jitllm.v1.ToolChoiceMode
-	(ResponseFormat_Type)(0),  // 1: jitllm.v1.ResponseFormat.Type
-	(*PromptInput)(nil),       // 2: jitllm.v1.PromptInput
-	(*TokenIDs)(nil),          // 3: jitllm.v1.TokenIDs
-	(*ChatPrompt)(nil),        // 4: jitllm.v1.ChatPrompt
-	(*Tool)(nil),              // 5: jitllm.v1.Tool
-	(*ToolChoice)(nil),        // 6: jitllm.v1.ToolChoice
-	(*ResponseFormat)(nil),    // 7: jitllm.v1.ResponseFormat
-	(*GenerateRequest)(nil),   // 8: jitllm.v1.GenerateRequest
-	(*GenerateResponse)(nil),  // 9: jitllm.v1.GenerateResponse
-	(*GenerateToolCalls)(nil), // 10: jitllm.v1.GenerateToolCalls
-	(*Usage)(nil),             // 11: jitllm.v1.Usage
-	(*GenerateUsage)(nil),     // 12: jitllm.v1.GenerateUsage
-	(*TokenLogprob)(nil),      // 13: jitllm.v1.TokenLogprob
-	(*TopLogprob)(nil),        // 14: jitllm.v1.TopLogprob
-	(*GenerateStarted)(nil),   // 15: jitllm.v1.GenerateStarted
-	(*GenerateToken)(nil),     // 16: jitllm.v1.GenerateToken
-	(*GenerateFinished)(nil),  // 17: jitllm.v1.GenerateFinished
-	(*CompleteResponse)(nil),  // 18: jitllm.v1.CompleteResponse
-	(*CompleteChoice)(nil),    // 19: jitllm.v1.CompleteChoice
-	(*CancelRequest)(nil),     // 20: jitllm.v1.CancelRequest
-	(*CancelResponse)(nil),    // 21: jitllm.v1.CancelResponse
-	(*EmbedInput)(nil),        // 22: jitllm.v1.EmbedInput
-	(*EmbedRequest)(nil),      // 23: jitllm.v1.EmbedRequest
-	(*Embedding)(nil),         // 24: jitllm.v1.Embedding
-	(*EmbedResponse)(nil),     // 25: jitllm.v1.EmbedResponse
-	nil,                       // 26: jitllm.v1.ChatPrompt.TemplateVarsEntry
-	(*ChatMessage)(nil),       // 27: jitllm.v1.ChatMessage
-	(Think)(0),                // 28: jitllm.v1.Think
-	(*SamplingParams)(nil),    // 29: jitllm.v1.SamplingParams
-	(*SpeculationParams)(nil), // 30: jitllm.v1.SpeculationParams
-	(*ToolCall)(nil),          // 31: jitllm.v1.ToolCall
-	(FinishReason)(0),         // 32: jitllm.v1.FinishReason
-	(*TemplateValue)(nil),     // 33: jitllm.v1.TemplateValue
+	(RestoreStop)(0),          // 1: jitllm.v1.RestoreStop
+	(ResponseFormat_Type)(0),  // 2: jitllm.v1.ResponseFormat.Type
+	(*PromptInput)(nil),       // 3: jitllm.v1.PromptInput
+	(*TokenIDs)(nil),          // 4: jitllm.v1.TokenIDs
+	(*ChatPrompt)(nil),        // 5: jitllm.v1.ChatPrompt
+	(*Tool)(nil),              // 6: jitllm.v1.Tool
+	(*ToolChoice)(nil),        // 7: jitllm.v1.ToolChoice
+	(*ResponseFormat)(nil),    // 8: jitllm.v1.ResponseFormat
+	(*GenerateRequest)(nil),   // 9: jitllm.v1.GenerateRequest
+	(*GenerateResponse)(nil),  // 10: jitllm.v1.GenerateResponse
+	(*GenerateToolCalls)(nil), // 11: jitllm.v1.GenerateToolCalls
+	(*Usage)(nil),             // 12: jitllm.v1.Usage
+	(*GenerateUsage)(nil),     // 13: jitllm.v1.GenerateUsage
+	(*TokenLogprob)(nil),      // 14: jitllm.v1.TokenLogprob
+	(*TopLogprob)(nil),        // 15: jitllm.v1.TopLogprob
+	(*GenerateStarted)(nil),   // 16: jitllm.v1.GenerateStarted
+	(*GenerateToken)(nil),     // 17: jitllm.v1.GenerateToken
+	(*GenerateFinished)(nil),  // 18: jitllm.v1.GenerateFinished
+	(*CompleteResponse)(nil),  // 19: jitllm.v1.CompleteResponse
+	(*CompleteChoice)(nil),    // 20: jitllm.v1.CompleteChoice
+	(*CancelRequest)(nil),     // 21: jitllm.v1.CancelRequest
+	(*CancelResponse)(nil),    // 22: jitllm.v1.CancelResponse
+	(*EmbedInput)(nil),        // 23: jitllm.v1.EmbedInput
+	(*EmbedRequest)(nil),      // 24: jitllm.v1.EmbedRequest
+	(*Embedding)(nil),         // 25: jitllm.v1.Embedding
+	(*EmbedResponse)(nil),     // 26: jitllm.v1.EmbedResponse
+	nil,                       // 27: jitllm.v1.ChatPrompt.TemplateVarsEntry
+	(*ChatMessage)(nil),       // 28: jitllm.v1.ChatMessage
+	(Think)(0),                // 29: jitllm.v1.Think
+	(*SamplingParams)(nil),    // 30: jitllm.v1.SamplingParams
+	(*SpeculationParams)(nil), // 31: jitllm.v1.SpeculationParams
+	(*ToolCall)(nil),          // 32: jitllm.v1.ToolCall
+	(FinishReason)(0),         // 33: jitllm.v1.FinishReason
+	(*TemplateValue)(nil),     // 34: jitllm.v1.TemplateValue
 }
 var file_jitllm_v1_inference_proto_depIdxs = []int32{
-	3,  // 0: jitllm.v1.PromptInput.token_ids:type_name -> jitllm.v1.TokenIDs
-	4,  // 1: jitllm.v1.PromptInput.chat:type_name -> jitllm.v1.ChatPrompt
-	27, // 2: jitllm.v1.ChatPrompt.messages:type_name -> jitllm.v1.ChatMessage
-	5,  // 3: jitllm.v1.ChatPrompt.tools:type_name -> jitllm.v1.Tool
-	6,  // 4: jitllm.v1.ChatPrompt.tool_choice:type_name -> jitllm.v1.ToolChoice
-	26, // 5: jitllm.v1.ChatPrompt.template_vars:type_name -> jitllm.v1.ChatPrompt.TemplateVarsEntry
-	28, // 6: jitllm.v1.ChatPrompt.think:type_name -> jitllm.v1.Think
+	4,  // 0: jitllm.v1.PromptInput.token_ids:type_name -> jitllm.v1.TokenIDs
+	5,  // 1: jitllm.v1.PromptInput.chat:type_name -> jitllm.v1.ChatPrompt
+	28, // 2: jitllm.v1.ChatPrompt.messages:type_name -> jitllm.v1.ChatMessage
+	6,  // 3: jitllm.v1.ChatPrompt.tools:type_name -> jitllm.v1.Tool
+	7,  // 4: jitllm.v1.ChatPrompt.tool_choice:type_name -> jitllm.v1.ToolChoice
+	27, // 5: jitllm.v1.ChatPrompt.template_vars:type_name -> jitllm.v1.ChatPrompt.TemplateVarsEntry
+	29, // 6: jitllm.v1.ChatPrompt.think:type_name -> jitllm.v1.Think
 	0,  // 7: jitllm.v1.ToolChoice.mode:type_name -> jitllm.v1.ToolChoiceMode
-	1,  // 8: jitllm.v1.ResponseFormat.type:type_name -> jitllm.v1.ResponseFormat.Type
-	2,  // 9: jitllm.v1.GenerateRequest.prompt:type_name -> jitllm.v1.PromptInput
-	29, // 10: jitllm.v1.GenerateRequest.sampling:type_name -> jitllm.v1.SamplingParams
-	30, // 11: jitllm.v1.GenerateRequest.speculation:type_name -> jitllm.v1.SpeculationParams
-	7,  // 12: jitllm.v1.GenerateRequest.response_format:type_name -> jitllm.v1.ResponseFormat
-	15, // 13: jitllm.v1.GenerateResponse.started:type_name -> jitllm.v1.GenerateStarted
-	16, // 14: jitllm.v1.GenerateResponse.token:type_name -> jitllm.v1.GenerateToken
-	17, // 15: jitllm.v1.GenerateResponse.finished:type_name -> jitllm.v1.GenerateFinished
-	10, // 16: jitllm.v1.GenerateResponse.tool_calls:type_name -> jitllm.v1.GenerateToolCalls
-	12, // 17: jitllm.v1.GenerateResponse.usage:type_name -> jitllm.v1.GenerateUsage
-	31, // 18: jitllm.v1.GenerateToolCalls.calls:type_name -> jitllm.v1.ToolCall
-	11, // 19: jitllm.v1.GenerateUsage.usage:type_name -> jitllm.v1.Usage
-	14, // 20: jitllm.v1.TokenLogprob.top:type_name -> jitllm.v1.TopLogprob
-	13, // 21: jitllm.v1.GenerateToken.logprob:type_name -> jitllm.v1.TokenLogprob
-	32, // 22: jitllm.v1.GenerateFinished.reason:type_name -> jitllm.v1.FinishReason
-	15, // 23: jitllm.v1.CompleteResponse.started:type_name -> jitllm.v1.GenerateStarted
-	17, // 24: jitllm.v1.CompleteResponse.finished:type_name -> jitllm.v1.GenerateFinished
-	19, // 25: jitllm.v1.CompleteResponse.choices:type_name -> jitllm.v1.CompleteChoice
-	11, // 26: jitllm.v1.CompleteResponse.usage:type_name -> jitllm.v1.Usage
-	15, // 27: jitllm.v1.CompleteChoice.started:type_name -> jitllm.v1.GenerateStarted
-	31, // 28: jitllm.v1.CompleteChoice.tool_calls:type_name -> jitllm.v1.ToolCall
-	13, // 29: jitllm.v1.CompleteChoice.logprobs:type_name -> jitllm.v1.TokenLogprob
-	17, // 30: jitllm.v1.CompleteChoice.finished:type_name -> jitllm.v1.GenerateFinished
-	3,  // 31: jitllm.v1.EmbedInput.token_ids:type_name -> jitllm.v1.TokenIDs
-	22, // 32: jitllm.v1.EmbedRequest.inputs:type_name -> jitllm.v1.EmbedInput
-	24, // 33: jitllm.v1.EmbedResponse.embeddings:type_name -> jitllm.v1.Embedding
-	33, // 34: jitllm.v1.ChatPrompt.TemplateVarsEntry.value:type_name -> jitllm.v1.TemplateValue
-	8,  // 35: jitllm.v1.InferenceService.Generate:input_type -> jitllm.v1.GenerateRequest
-	8,  // 36: jitllm.v1.InferenceService.Complete:input_type -> jitllm.v1.GenerateRequest
-	20, // 37: jitllm.v1.InferenceService.Cancel:input_type -> jitllm.v1.CancelRequest
-	23, // 38: jitllm.v1.InferenceService.Embed:input_type -> jitllm.v1.EmbedRequest
-	9,  // 39: jitllm.v1.InferenceService.Generate:output_type -> jitllm.v1.GenerateResponse
-	18, // 40: jitllm.v1.InferenceService.Complete:output_type -> jitllm.v1.CompleteResponse
-	21, // 41: jitllm.v1.InferenceService.Cancel:output_type -> jitllm.v1.CancelResponse
-	25, // 42: jitllm.v1.InferenceService.Embed:output_type -> jitllm.v1.EmbedResponse
-	39, // [39:43] is the sub-list for method output_type
-	35, // [35:39] is the sub-list for method input_type
-	35, // [35:35] is the sub-list for extension type_name
-	35, // [35:35] is the sub-list for extension extendee
-	0,  // [0:35] is the sub-list for field type_name
+	2,  // 8: jitllm.v1.ResponseFormat.type:type_name -> jitllm.v1.ResponseFormat.Type
+	3,  // 9: jitllm.v1.GenerateRequest.prompt:type_name -> jitllm.v1.PromptInput
+	30, // 10: jitllm.v1.GenerateRequest.sampling:type_name -> jitllm.v1.SamplingParams
+	31, // 11: jitllm.v1.GenerateRequest.speculation:type_name -> jitllm.v1.SpeculationParams
+	8,  // 12: jitllm.v1.GenerateRequest.response_format:type_name -> jitllm.v1.ResponseFormat
+	16, // 13: jitllm.v1.GenerateResponse.started:type_name -> jitllm.v1.GenerateStarted
+	17, // 14: jitllm.v1.GenerateResponse.token:type_name -> jitllm.v1.GenerateToken
+	18, // 15: jitllm.v1.GenerateResponse.finished:type_name -> jitllm.v1.GenerateFinished
+	11, // 16: jitllm.v1.GenerateResponse.tool_calls:type_name -> jitllm.v1.GenerateToolCalls
+	13, // 17: jitllm.v1.GenerateResponse.usage:type_name -> jitllm.v1.GenerateUsage
+	32, // 18: jitllm.v1.GenerateToolCalls.calls:type_name -> jitllm.v1.ToolCall
+	12, // 19: jitllm.v1.GenerateUsage.usage:type_name -> jitllm.v1.Usage
+	15, // 20: jitllm.v1.TokenLogprob.top:type_name -> jitllm.v1.TopLogprob
+	14, // 21: jitllm.v1.GenerateToken.logprob:type_name -> jitllm.v1.TokenLogprob
+	33, // 22: jitllm.v1.GenerateFinished.reason:type_name -> jitllm.v1.FinishReason
+	1,  // 23: jitllm.v1.GenerateFinished.restore_stop:type_name -> jitllm.v1.RestoreStop
+	16, // 24: jitllm.v1.CompleteResponse.started:type_name -> jitllm.v1.GenerateStarted
+	18, // 25: jitllm.v1.CompleteResponse.finished:type_name -> jitllm.v1.GenerateFinished
+	20, // 26: jitllm.v1.CompleteResponse.choices:type_name -> jitllm.v1.CompleteChoice
+	12, // 27: jitllm.v1.CompleteResponse.usage:type_name -> jitllm.v1.Usage
+	16, // 28: jitllm.v1.CompleteChoice.started:type_name -> jitllm.v1.GenerateStarted
+	32, // 29: jitllm.v1.CompleteChoice.tool_calls:type_name -> jitllm.v1.ToolCall
+	14, // 30: jitllm.v1.CompleteChoice.logprobs:type_name -> jitllm.v1.TokenLogprob
+	18, // 31: jitllm.v1.CompleteChoice.finished:type_name -> jitllm.v1.GenerateFinished
+	4,  // 32: jitllm.v1.EmbedInput.token_ids:type_name -> jitllm.v1.TokenIDs
+	23, // 33: jitllm.v1.EmbedRequest.inputs:type_name -> jitllm.v1.EmbedInput
+	25, // 34: jitllm.v1.EmbedResponse.embeddings:type_name -> jitllm.v1.Embedding
+	34, // 35: jitllm.v1.ChatPrompt.TemplateVarsEntry.value:type_name -> jitllm.v1.TemplateValue
+	9,  // 36: jitllm.v1.InferenceService.Generate:input_type -> jitllm.v1.GenerateRequest
+	9,  // 37: jitllm.v1.InferenceService.Complete:input_type -> jitllm.v1.GenerateRequest
+	21, // 38: jitllm.v1.InferenceService.Cancel:input_type -> jitllm.v1.CancelRequest
+	24, // 39: jitllm.v1.InferenceService.Embed:input_type -> jitllm.v1.EmbedRequest
+	10, // 40: jitllm.v1.InferenceService.Generate:output_type -> jitllm.v1.GenerateResponse
+	19, // 41: jitllm.v1.InferenceService.Complete:output_type -> jitllm.v1.CompleteResponse
+	22, // 42: jitllm.v1.InferenceService.Cancel:output_type -> jitllm.v1.CancelResponse
+	26, // 43: jitllm.v1.InferenceService.Embed:output_type -> jitllm.v1.EmbedResponse
+	40, // [40:44] is the sub-list for method output_type
+	36, // [36:40] is the sub-list for method input_type
+	36, // [36:36] is the sub-list for extension type_name
+	36, // [36:36] is the sub-list for extension extendee
+	0,  // [0:36] is the sub-list for field type_name
 }
 
 func init() { file_jitllm_v1_inference_proto_init() }
@@ -2559,7 +2638,7 @@ func file_jitllm_v1_inference_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_jitllm_v1_inference_proto_rawDesc), len(file_jitllm_v1_inference_proto_rawDesc)),
-			NumEnums:      2,
+			NumEnums:      3,
 			NumMessages:   25,
 			NumExtensions: 0,
 			NumServices:   1,

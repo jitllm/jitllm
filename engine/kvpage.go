@@ -440,8 +440,11 @@ type kvCache struct {
 	// named is the image rows seq refers to: a negative id -1-i in seq is
 	// named[i] (nameRow), the row of a picture the page keys hash by its
 	// full name rather than by a number.
-	named                                                                  []namedRow
-	seq                                                                    []int32
+	named []namedRow
+	seq   []int32
+	// held is the length of the sequence the last reset let go, its ids
+	// still in seq's array until a prompt overwrites them (matched).
+	held                                                                   int
 	runs                                                                   map[int]*keyRun
 	stored, fetched, evicted, failed, mismatched, unmigratable, syncFailed int64
 	// tailStored counts the partial pages written at a prompt boundary, which
@@ -1007,6 +1010,47 @@ func (s *Session) KVRestored() int { return s.kvSkipped }
 // computed the prompt whole did, never as a decode step.
 func (s *Session) restoredTail() bool {
 	return s.kvSkipped > 0 && s.bpos[0] < s.kvPrompt
+}
+
+// RestoreStop is why a cached prompt's restore ended short of it.
+type RestoreStop uint8
+
+const (
+	// RestoreUnstated is a restore with nothing to say: the session held no
+	// history of this prompt, or all it agreed with was restored.
+	RestoreUnstated RestoreStop = iota
+	// RestoreDiffers is a prompt that parts from what the session held: the
+	// restore reached the chunk it parts in.
+	RestoreDiffers
+	// RestoreReleased is a restore that ended short of what the prompt and
+	// the held sequence agree on: those pages are no longer stored.
+	RestoreReleased
+)
+
+// String is the stat's word for it, "" for RestoreUnstated.
+func (r RestoreStop) String() string {
+	switch r {
+	case RestoreDiffers:
+		return "differs"
+	case RestoreReleased:
+		return "released"
+	}
+	return ""
+}
+
+// KVRestoreStop says why the last cached prompt's restore ended short, and at
+// which position that prompt parts from the sequence the session held before
+// it.
+func (s *Session) KVRestoreStop() (parted int, stop RestoreStop) {
+	switch m := s.kvMatched; {
+	case m == 0:
+		return 0, RestoreUnstated
+	case s.kvSkipped+kvChunk <= m:
+		return m, RestoreReleased
+	case m < s.kvPrompt:
+		return m, RestoreDiffers
+	}
+	return 0, RestoreUnstated
 }
 
 // CacheNamespace is what SetCacheKey named, or "" when content addressing is
@@ -1627,6 +1671,7 @@ func (s *Instance) restoreKey(key []int32, rows int, logits, prompt bool) (int, 
 	if s.opt.staleKeyFault != nil {
 		tokens = s.opt.staleKeyFault(key)
 	}
+	s.kvMatched = s.kv.matched(tokens)
 	// The tokens come first: restore() names the pages by H(tokens[0:boundary]).
 	s.kv.reseed(tokens)
 	// Before the restore reserves the prefix on the card, so a shorter prompt
@@ -2668,6 +2713,23 @@ func (kc *kvCache) cutKeys(pos int) {
 	}
 }
 
+// matched is how many leading ids of tokens the sequence held before them
+// agrees with. Picture rows are compared by their order in the sequence, so
+// two pictures at one place count as agreeing: this is a statistic, never
+// what a restore is decided by.
+func (kc *kvCache) matched(tokens []int32) int {
+	old := kc.seq
+	if len(old) == 0 {
+		old = kc.seq[:kc.held]
+	}
+	kc.held = 0
+	n := 0
+	for n < len(old) && n < len(tokens) && old[n] == tokens[n] {
+		n++
+	}
+	return n
+}
+
 // reseed makes tokens the sequence, keeping the keys of every boundary the
 // old sequence shares with it: a turn that goes on from the last hashes only
 // what it adds. A negative id names the same picture row in both, since
@@ -2819,6 +2881,9 @@ func (kc *kvCache) reset() {
 		s.mem.Reset()
 		s.out, s.lastSealed, s.written = s.out[:0], 0, 0
 		s.crossForget(0)
+	}
+	if len(kc.seq) > 0 {
+		kc.held = len(kc.seq)
 	}
 	kc.seq, kc.named, kc.tails = kc.seq[:0], kc.named[:0], kc.tails[:0]
 	kc.cutKeys(0)

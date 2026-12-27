@@ -1819,7 +1819,13 @@ func (e *Engine) generateBatched(ctx context.Context, lp *stepLoop, s *Session, 
 	if res.decode > 0 && res.n > 0 {
 		rate = float64(res.n) / res.decode.Seconds()
 	}
+	parted, stopped := s.ms.KVRestoreStop()
+	if o.Continue { // nothing was restored: the stat is an earlier prompt's
+		parted, stopped = 0, engine.RestoreUnstated
+	}
 	return emit(Event{Kind: EventFinished, Finished: &Finished{
+		RestoreStop:      stopped,
+		RestorePartedAt:  max(parted-o.from, 0),
 		Reason:           res.reason,
 		StopMatched:      res.stop,
 		PromptTokens:     total - held - o.from,

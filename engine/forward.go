@@ -3791,7 +3791,7 @@ func (s *Instance) Reset() {
 	s.kv.reset()
 	s.kv.err.Store(nil)
 	s.kvRoom = 0
-	s.kvSkipped, s.kvPrompt = 0, 0
+	s.kvSkipped, s.kvPrompt, s.kvMatched = 0, 0, 0
 }
 
 // ForwardEmbd is Forward with the token's embedding supplied rather than looked

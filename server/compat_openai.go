@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -30,6 +31,10 @@ type oaMessage struct {
 	ToolCalls  []oaToolCall `json:"tool_calls,omitempty"`
 	ToolCallID string       `json:"tool_call_id,omitempty"`
 	Name       string       `json:"name,omitempty"`
+	// An assistant turn's reasoning, under either name the API's servers
+	// give it.
+	ReasoningContent string `json:"reasoning_content,omitempty"`
+	Reasoning        string `json:"reasoning,omitempty"`
 }
 
 type oaToolCall struct {
@@ -168,10 +173,15 @@ type oaJitllmExtra struct {
 	DeviceIDs     []string `json:"device_ids,omitempty"`
 	PrefillMillis int64    `json:"prefill_ms"`
 	// RestoredTokens is how many prompt tokens came from the prompt store.
-	RestoredTokens int     `json:"restored_tokens"`
-	DecodeMillis   int64   `json:"decode_ms"`
-	TokensPerSec   float64 `json:"decode_tokens_per_second"`
-	BytesPerToken  uint64  `json:"bytes_per_token"`
+	RestoredTokens int `json:"restored_tokens"`
+	// RestoreStop is "differs" or "released" where the restore ended short
+	// of the sequence the session held, and RestorePartedAt the prompt
+	// position the request parts from it.
+	RestoreStop     string  `json:"restore_stop,omitempty"`
+	RestorePartedAt int     `json:"restore_parted_at,omitempty"`
+	DecodeMillis    int64   `json:"decode_ms"`
+	TokensPerSec    float64 `json:"decode_tokens_per_second"`
+	BytesPerToken   uint64  `json:"bytes_per_token"`
 	// Seeds and PromptRestored are set for several choices: each choice's
 	// seed, and how many prompt positions each restored rather than ran.
 	Seeds          []int64 `json:"seeds,omitempty"`
@@ -449,6 +459,7 @@ func (e *compat) openAIChatCompletions(w http.ResponseWriter, r *http.Request) {
 		cm := chatMessage(m.Role, c)
 		cm.Images, cm.Videos = len(imgs), len(vids)
 		cm.ToolCallID, cm.Name = m.ToolCallID, m.Name
+		cm.Reasoning = cmp.Or(m.ReasoningContent, m.Reasoning)
 		for _, tc := range m.ToolCalls {
 			cm.ToolCalls = append(cm.ToolCalls, model.ToolCall{ID: tc.ID, Name: tc.Function.Name,
 				Arguments: tc.Function.Arguments})
@@ -984,6 +995,7 @@ func jitllmExtra(s *Started, f *Finished) *oaJitllmExtra {
 		x.DecodeMillis = f.Decode.Milliseconds()
 		x.TokensPerSec = f.TokensPerSecond
 		x.BytesPerToken = f.BytesPerToken
+		x.RestoreStop, x.RestorePartedAt = f.RestoreStop.String(), f.RestorePartedAt
 	}
 	return x
 }
