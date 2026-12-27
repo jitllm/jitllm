@@ -1318,10 +1318,10 @@ func (c *cudaDev) Compile(k *ir.Kernel) (Kernel, error) {
 		return nil, err
 	}
 	if attrsOK && unbound(k, a.Local) {
-		// The one spilling less runs, its residency the occupancy
-		// calculator's of its own registers.
+		// The one spilling less runs where it can launch the workgroup, its
+		// residency the occupancy calculator's of its own registers.
 		if fk, fa, fok, ferr := c.load(withoutBound(k)); ferr == nil {
-			if fok && fa.Local < a.Local {
+			if fok && fa.Local < a.Local && fa.MaxThreads >= k.Group[0] {
 				ck, fk, a = fk, ck, fa
 			}
 			c.do(fk.m.Unload)
