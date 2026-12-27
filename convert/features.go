@@ -416,15 +416,17 @@ func rawContainers() (map[string]map[string]json.RawMessage, error) {
 		if err != nil {
 			return nil, err
 		}
-		var f struct {
-			Container map[string]map[string]json.RawMessage `json:"container"`
-		}
+		var f rawContainersF
 		if err := json.Unmarshal(b, &f); err != nil {
 			return nil, fmt.Errorf("convert: %s: %w", p, err)
 		}
 		maps.Copy(out, f.Container)
 	}
 	return out, nil
+}
+
+type rawContainersF struct {
+	Container map[string]map[string]json.RawMessage `json:"container"`
 }
 
 // fieldFeatures is a container statement's fields as features: each field it

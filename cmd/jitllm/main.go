@@ -327,7 +327,7 @@ verify flags:
   -devices SPEC          which device(s) to verify, in run's grammar (default auto)
   -n N                   tokens to compare (default 32)
   -vram BYTES            device weight budget; 0 asks the device
-  -ab split|submit|head  run a paired A/B instead of verifying
+  -ab ARM                run a paired A/B instead of verifying
   -verify                recompute every served matvec on the host`)
 	os.Exit(2)
 }
@@ -797,7 +797,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 			float64(st.SystemBudget())/(1<<30), float64(hostReserved(dev))/(1<<30))
 	}
 
-	phRead(ph, dev, m, cfr)
+	phRead(ph, m)
 	// Where a cold load went: the container's open, and the instance --
 	// its composition, the devices' placement and their uploads.
 	fmt.Fprintf(os.Stderr, "load     open %.1f s, instance %.1f s, then %.1f s to here",
@@ -833,6 +833,9 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		defer sp.Close()
 	}
 
+	// JITLLM_ACCOUNT=1 prints where the timed prompt's and decode's time
+	// went, from the card's counters around each (runaccount.go).
+	acct := newRunAccount(dev)
 	// JITLLM_WARMUP=k runs the prompt and -n greedy tokens k times on this
 	// Instance, untimed, and resets it before the run that is measured: the
 	// expert caches fill and the tuners settle as a server's would. The
@@ -863,6 +866,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		fmt.Fprintf(os.Stderr, "warm-up  %d untimed run(s) of the prompt and %d tokens in %.1fs, then reset\n",
 			k, n, time.Since(t0).Seconds())
 	}
+	acct.promptStarts()
 	start := time.Now()
 	// Batched: the prompt is processed PrefillChunk tokens at a time, so the
 	// weights are read once per chunk instead of once per token. Prefill falls
@@ -900,7 +904,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		return withDeviceErr(err, dev)
 	}
 	prefill := time.Since(start)
-	phRead(ph, dev, m, cfr)
+	phRead(ph, m)
 	ph.Mark("prefill")
 	// So the profile below describes DECODE, not the prompt that preceded it.
 	st.ResetProfile()
@@ -976,6 +980,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 	// logits, so it keeps the other path.
 	greedy := sm.Temp <= 0 && top == 0
 	pending := int32(-1)
+	acct.decodeStarts(os.Stderr, len(ids)+extra, prefill)
 	start = time.Now()
 	if sp != nil {
 		// A round decides several tokens; the Speculator observes each into
@@ -1060,7 +1065,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		<-printing
 	}
 	decode := time.Since(start)
-	phRead(ph, dev, m, cfr)
+	phRead(ph, m)
 	ph.Mark("decode")
 	fmt.Println()
 	if sp != nil {
@@ -1291,6 +1296,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 	fmt.Fprintf(os.Stderr, "\nprompt %d tok in %v (%s)   decode %d tok in %v (%s)\n",
 		ptok, prefill.Round(time.Millisecond), rateOf(ptok, prefill),
 		len(out), decode.Round(time.Millisecond), rateOf(len(out), decode))
+	acct.decodeEnds(os.Stderr, len(out), decode)
 	if pool != nil && len(out) > 0 {
 		par, ser := pool.Regions()
 		fmt.Fprintf(os.Stderr, "cpu pool %.1f parallel and %.1f serial region(s) a decoded token\n",
@@ -1383,6 +1389,12 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 			fmt.Fprintf(os.Stderr, "  experts  %6.2f GiB in %6d request(s) over %d layer-step(s), %s blocked of which %s is I/O\n",
 				float64(by)/(1<<30), rd, calls, w.Round(time.Millisecond), io.Round(time.Millisecond))
 		}
+	} else if pc := st.PageCache(); pc != nil && m.Container != nil {
+		// No block page on the host's own frames (every block on a card, the
+		// CPU unlisted): the cards page through the process's cache, and its
+		// figures are what the file was read for.
+		fmt.Fprintf(os.Stderr, "pages    %.2f GiB read in %d request(s); %s\n",
+			float64(m.Container.ReadBytes())/(1<<30), m.PagerReads(), pc.Stats())
 	}
 	fmt.Fprintf(os.Stderr, "ids %v\n", append(append([]int32{}, ids...), out...))
 	// The op split, when asked for; useful at long context, where attention is

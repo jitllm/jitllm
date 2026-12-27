@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"github.com/jitllm/jitllm/internal/testdevices"
+	"strings"
 	"testing"
 
 	"github.com/jitllm/jitllm/backend"
@@ -242,8 +243,13 @@ func gridProbeCase(t *testing.T, d backend.Device, groups, width, limit int) {
 			t.Fatal(err)
 		}
 		defer big.Close()
+		// The backend's own refusal (checkGrid), not a driver's: a driver
+		// that refuses an oversized cooperative grid is one backend's
+		// documented behaviour, and the rule holds on every backend.
 		if err := big.Launch(limit+1, width, r.bufs...); err == nil {
 			t.Fatalf("a launch of %d workgroups past a limit of %d was accepted", limit+1, limit)
+		} else if !strings.Contains(err.Error(), "has a grid barrier and was launched") {
+			t.Fatalf("a launch of %d workgroups past a limit of %d reached the device: %v", limit+1, limit, err)
 		} else {
 			t.Logf("past the limit: %v", err)
 		}

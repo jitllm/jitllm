@@ -110,18 +110,22 @@ func oaToolChoice(raw json.RawMessage, parallel *bool, names []string) (model.To
 		}
 		return c, fmt.Errorf("tool_choice %q: none, auto, required, or a named function", mode)
 	}
-	var named struct {
-		Type     string `json:"type"`
-		Function struct {
-			Name string `json:"name"`
-		} `json:"function"`
-	}
+	var named oaToolChoiceNamed
 	if err := json.Unmarshal(raw, &named); err != nil || named.Type != "function" || named.Function.Name == "" {
 		return c, fmt.Errorf("tool_choice must be none, auto, required or " +
 			`{"type": "function", "function": {"name": ...}}`)
 	}
 	c.Mode, c.Name = model.ToolChoiceFunction, named.Function.Name
 	return c, declared(c, names)
+}
+
+type oaToolChoiceNamed struct {
+	Type     string               `json:"type"`
+	Function oaToolChoiceFunction `json:"function"`
+}
+
+type oaToolChoiceFunction struct {
+	Name string `json:"name"`
 }
 
 // anToolChoice reads Anthropic's tool_choice: {"type": "auto" | "any" |
@@ -131,11 +135,7 @@ func anToolChoice(raw json.RawMessage, names []string) (model.ToolChoice, error)
 	if len(raw) == 0 || string(raw) == "null" {
 		return c, nil
 	}
-	var x struct {
-		Type                   string `json:"type"`
-		Name                   string `json:"name"`
-		DisableParallelToolUse bool   `json:"disable_parallel_tool_use"`
-	}
+	var x anToolChoiceX
 	if err := json.Unmarshal(raw, &x); err != nil {
 		return c, fmt.Errorf("tool_choice: %v", err)
 	}
@@ -157,6 +157,12 @@ func anToolChoice(raw json.RawMessage, names []string) (model.ToolChoice, error)
 		return c, fmt.Errorf("tool_choice type %q: auto, any, tool or none", x.Type)
 	}
 	return c, nil
+}
+
+type anToolChoiceX struct {
+	Type                   string `json:"type"`
+	Name                   string `json:"name"`
+	DisableParallelToolUse bool   `json:"disable_parallel_tool_use"`
 }
 
 // declared refuses a choice naming a tool the request did not declare.

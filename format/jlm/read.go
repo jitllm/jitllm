@@ -34,9 +34,16 @@ type File struct {
 	// reads counts readAt calls, the quantity the pager is priced in. Atomic
 	// because EnsureRanges' run goroutines call it unlocked.
 	reads int64
-	// inIO, peakIO and readBytes are ReadConcurrency's and ReadBytes'
-	// counters: requests outstanding now, the most ever, and bytes asked for.
-	inIO, peakIO, readBytes atomic.Int64
+	// peakIO and readBytes are ReadConcurrency's and ReadBytes' counters:
+	// the most requests ever outstanding at once, and the bytes asked for.
+	peakIO, readBytes atomic.Int64
+	// busyMu guards inIO, the requests outstanding now, and the wall the
+	// file has had one outstanding (ReadBusy): busyNs closed stretches, and
+	// busySince when the open one began.
+	busyMu    sync.Mutex
+	inIO      int64
+	busyNs    time.Duration
+	busySince time.Time
 	// pagedBytes and pageFaults are what every frames over the file filled
 	// and faulted (PagedBytes, PageFaults).
 	pagedBytes, pageFaults atomic.Int64
@@ -53,10 +60,11 @@ type File struct {
 	routerOnce sync.Once
 	routerID   string
 	routerErr  error
-	// seen marks the pages read once already, under seenMu; pageReads and
-	// readAgain count the reads and the bytes read again (noteRead).
+	// seen marks, per page, the chunks read once already, under seenMu;
+	// pageReads and readAgain count the reads and the bytes read again
+	// (noteRead).
 	seenMu               sync.Mutex
-	seen                 []bool
+	seen                 [][]bool
 	pageReads, readAgain atomic.Int64
 
 	f *os.File
@@ -548,7 +556,7 @@ func openAt(path string) (*File, error) {
 			}
 			continue
 		}
-		for _, s := range [3]struct{ off, n uint64 }{{e.QSOff, qs}, {e.DOff, d}, {e.SCOff, sc}} {
+		for _, s := range [3]openAtRow{{e.QSOff, qs}, {e.DOff, d}, {e.SCOff, sc}} {
 			if s.n == 0 {
 				continue
 			}
@@ -568,6 +576,8 @@ func openAt(path string) (*File, error) {
 	}
 	return f, nil
 }
+
+type openAtRow struct{ off, n uint64 }
 
 // pageAt is where block li's page starts in the file and how many bytes it
 // occupies. It is the only place that knows about the separate page arrays.
@@ -623,7 +633,7 @@ func (f *File) measureExtents() error {
 		if err != nil {
 			return err
 		}
-		for _, s := range [3]struct{ off, n uint64 }{{e.QSOff, qs}, {e.DOff, d}, {e.SCOff, sc}} {
+		for _, s := range [3]openAtRow{{e.QSOff, qs}, {e.DOff, d}, {e.SCOff, sc}} {
 			if s.n == 0 || s.off < base {
 				continue
 			}
@@ -655,7 +665,7 @@ func (f *File) sheetExtents(e *Entry, ext []uint64, own []int32) error {
 	}
 	base, slot := f.pageSlot(first)
 	var end uint64
-	for _, s := range [3]struct{ off, n uint64 }{{e.QSOff, nq}, {e.DOff, nd}, {e.SCOff, nsc}} {
+	for _, s := range [3]openAtRow{{e.QSOff, nq}, {e.DOff, nd}, {e.SCOff, nsc}} {
 		if s.n > 0 {
 			end = max(end, s.off+s.n-base)
 		}
@@ -2078,7 +2088,7 @@ func (f *Frames) DropDense(e *Entry) {
 // where the read failed.
 func (f *Frames) denseEntry(e *Entry, nq, nd, nsc uint64) (uint64, []byte) {
 	lo, hi := ^uint64(0), uint64(0)
-	for _, s := range [3]struct{ off, n uint64 }{{e.QSOff, nq}, {e.DOff, nd}, {e.SCOff, nsc}} {
+	for _, s := range [3]openAtRow{{e.QSOff, nq}, {e.DOff, nd}, {e.SCOff, nsc}} {
 		if s.n > 0 {
 			lo, hi = min(lo, s.off), max(hi, s.off+s.n)
 		}
@@ -2167,7 +2177,7 @@ func (h *Header) checkSheets(e *Entry) error {
 	}
 	first := (e.QSOff - h.ExpDataOff) / h.ExpPageSize
 	start := h.ExpDataOff + first*h.ExpPageSize
-	for _, s := range [3]struct{ off, n uint64 }{{e.QSOff, nq}, {e.DOff, nd}, {e.SCOff, nsc}} {
+	for _, s := range [3]openAtRow{{e.QSOff, nq}, {e.DOff, nd}, {e.SCOff, nsc}} {
 		if s.n == 0 {
 			continue
 		}
