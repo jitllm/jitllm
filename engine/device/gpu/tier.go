@@ -818,8 +818,8 @@ type Stats struct {
 	// is measured at (missUploads).
 	MissUpBytes, MissUpSecs, MissHostBytes, MissHostSecs float64
 	// MissRatesPrimed says the miss rates started from the tune store's
-	// (primeMissRates).
-	MissRatesPrimed bool
+	// (primeMissRates), MissRatesFrozen that every step was priced at them.
+	MissRatesPrimed, MissRatesFrozen bool
 	// MissArmSecs, MissArmPages and MissArmSteps are, for uploads (0) and
 	// the host (1), the wall a one-row step took from its selection read to
 	// its page table written, the pages it missed and the steps.
@@ -1364,6 +1364,7 @@ func (s *Stats) add(o Stats) {
 	s.MissHostBytes += o.MissHostBytes
 	s.MissHostSecs += o.MissHostSecs
 	s.MissRatesPrimed = s.MissRatesPrimed || o.MissRatesPrimed
+	s.MissRatesFrozen = s.MissRatesFrozen || o.MissRatesFrozen
 	for a := range s.MissArmSecs {
 		s.MissArmSecs[a] += o.MissArmSecs[a]
 		s.MissArmPages[a] += o.MissArmPages[a]

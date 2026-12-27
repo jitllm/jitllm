@@ -26,31 +26,41 @@ type missRatesV struct {
 	Up, Host float64
 }
 
-// missEst is a card's miss rates, the uploads' and the host runs', recent
-// samples weighing most (rateEst), and whether they were started from the
-// tune store (primed).
+// missEst is a card's miss rates: the uploads' and the host runs' as the
+// steps measure them, recent samples weighing most (rateEst), and the tune
+// store's (saved), which a process prices every step at where it holds
+// them (frozen) so two processes make the same choices.
 type missEst struct {
 	mu       sync.Mutex
 	up, host rateEst
+	saved    missRatesV
 	primed   bool
+	frozen   bool
 }
 
-// missRates is the card's miss rates now, started from the tune store at
-// the first ask (primeMissRates).
-func (g *devTier) missRates() (up, host float64) {
+// missRates is the rates a step is priced at: the tune store's for the
+// card where it holds them (frozen), else the steps' own, recent ones
+// weighing most. The store is read at the first ask (primeMissRates).
+func (g *devTier) missRates() (up, host float64, frozen bool) {
 	g.miss.mu.Lock()
 	defer g.miss.mu.Unlock()
 	if !g.miss.primed {
 		g.primeMissRates()
 	}
-	return g.miss.up.rate(), g.miss.host.rate()
+	if g.miss.frozen {
+		return g.miss.saved.Up, g.miss.saved.Host, true
+	}
+	return g.miss.up.rate(), g.miss.host.rate(), false
 }
 
-// primeMissRates, under g.miss.mu, starts the card's miss rates from what the tune store
-// holds of the card and its driver, once: a process then prices its first
-// steps as the last one measured them, and the rates follow the steps from
-// there (rateEst). Nothing is read where the caller asks the devices
-// measured again (TuneForce) or the store keeps nothing of the card.
+// primeMissRates, under g.miss.mu, reads what the tune store holds of the
+// card and its driver, once. Where it holds both rates, every step of the
+// process is priced at them (frozen): which side runs a step's misses, and
+// so its logits, is the same in every process on that store. With
+// WithMissLive the saved rates only start the steps' own estimate, which
+// then follows them. Nothing is read where the caller asks the devices
+// measured again (TuneForce) or the store keeps nothing of the card; the
+// steps' own rates price them then, and are saved at Close.
 func (g *devTier) primeMissRates() {
 	g.miss.primed = true
 	e := g.kb.store.Entries()
@@ -73,13 +83,23 @@ func (g *devTier) primeMissRates() {
 		g.miss.host = rateEst{bytes: v.Host * missPriorSecs, secs: missPriorSecs}
 	}
 	g.MissRatesPrimed = v.Up > 0 && v.Host > 0
+	if g.MissRatesPrimed && !g.kb.missLive {
+		g.miss.saved, g.miss.frozen = v, true
+		g.MissRatesFrozen = true
+	}
 }
 
-// keepMissRates saves the device's miss rates, as its steps last measured
-// them, in the tune store for the next process (primeMissRates).
+// keepMissRates saves the card's miss rates, as its steps last measured
+// them, in the tune store for the next process (primeMissRates): where the
+// store held none, under TuneForce, or with WithMissLive. Rates the process
+// was frozen at stay as they are: a store rewritten by every process would
+// price the next one differently.
 func (g *devTier) keepMissRates() {
 	e := g.kb.store.Entries()
-	if e == nil || g.dev == nil {
+	g.miss.mu.Lock()
+	frozen := g.miss.frozen
+	g.miss.mu.Unlock()
+	if e == nil || g.dev == nil || frozen {
 		return
 	}
 	g.miss.mu.Lock()

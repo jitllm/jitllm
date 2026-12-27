@@ -281,7 +281,7 @@ func (g *devTier) missUploads(sp *expSpace, union, rows int, oneRow bool) bool {
 		g.missTurn++
 		return g.missTurn%2 == 0
 	}
-	up, host := g.missRates()
+	up, host, frozen := g.missRates()
 	if r := g.kb.missRates[0]; r > 0 {
 		up = r
 	}
@@ -295,7 +295,7 @@ func (g *devTier) missUploads(sp *expSpace, union, rows int, oneRow bool) bool {
 		return false
 	}
 	cheaper := float64(union)/up <= float64(rows)/host
-	if g.kb.missRates == [2]float64{} {
+	if g.kb.missRates == [2]float64{} && !frozen {
 		ph := 0
 		if !oneRow {
 			ph = 1
