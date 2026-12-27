@@ -1614,10 +1614,12 @@ const reloadReg = x86.R15
 // reloads reports whether buffer address i is reloaded at each access rather
 // than held: a buffer no loop's cursor walks and no pointer copies, and an
 // address read as nothing but an address, where the binding does not hold
-// every address.
+// every address or the address is one the sequence loads after every loop
+// that a sum's start reads as its loop begins (a held one is not loaded
+// yet there).
 func (b *binder86) reloads(i int) bool {
 	k := b.k
-	if b.holdAll || !k.isBaseNode(i) || b.uses(i) > 0 {
+	if b.holdAll && !(b.late[i] && k.startReads(i)) || !k.isBaseNode(i) || b.uses(i) > 0 {
 		return false
 	}
 	for j, bf := range k.Bufs {
@@ -1635,6 +1637,20 @@ func (b *binder86) reloads(i int) bool {
 		}
 	}
 	return true
+}
+
+// startReads reports whether a sum's start, read as its loop begins, is a
+// load of a buffer at address i.
+func (k *Kernel) startReads(i int) bool {
+	for _, nd := range k.Nodes {
+		if nd.Op != OpFold {
+			continue
+		}
+		if in := k.Nodes[nd.B]; in.Op == OpLoad && k.Bufs[in.Buf].Base == i+1 {
+			return true
+		}
+	}
+	return false
 }
 
 func (k *Kernel) isBaseNode(i int) bool {
