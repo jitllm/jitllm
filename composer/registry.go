@@ -637,8 +637,8 @@ func (p *Prim) own(of int) {
 
 // Fan is how many goroutines a walk of kernels side by side runs on, of the
 // want it could use, and the release that gives them back once they are
-// done: the caller's goroutine is one of them, so the answer is at least 1
-// (Each asks for one more at a time, 2). A process composing beside a model it runs hands its scheduler's
+// done: the caller's goroutine is one of them, so the answer is at least 1.
+// A process composing beside a model it runs hands its scheduler's
 // (sched.Crews.Fan), so a formation takes the cores lent to it and no more.
 // A nil Fan is the process's GOMAXPROCS.
 type Fan func(want int) (n int, release func())
@@ -651,40 +651,26 @@ func (f Fan) Of(want int) (int, func()) {
 	return f(min(runtime.GOMAXPROCS(0), want))
 }
 
-// Each runs work on the caller's goroutine and on as many more as f grants,
-// GOMAXPROCS in all at most and no more than there are indices: each work
-// takes indices 0 to n-1 from its take until it is out. The goroutines past
-// the caller's are asked for one at a time as the caller takes each index,
-// and each gives its grant back the moment it finds none left, so a core
-// another walk gives back joins this one while it runs, and a walk started
-// inside a walk holding every grant widens as the outer one finishes. A
-// grant held for a walk's whole length left the cores a walk's tail did
-// not use idle.
+// Each runs work on the caller's goroutine and on the goroutines past it
+// that f grants, asked once for the walk's whole length: each work takes
+// indices 0 to n-1 from its take until it is out, and the grant goes back
+// once every one is. A walk started inside a walk holding every grant runs
+// on its caller alone. Widening onto the grants other walks give back was
+// measured: on two lent cores it loaded no sooner and delayed the decoding
+// model's answers during the load.
 func (f Fan) Each(n int, work func(take func() (int, bool))) {
 	var next atomic.Int64
 	take := func() (int, bool) {
 		i := int(next.Add(1)) - 1
 		return i, i < n
 	}
-	limit := min(runtime.GOMAXPROCS(0), n) - 1
-	helpers := 0
+	g, done := f.Of(n)
+	defer done()
 	var wg sync.WaitGroup
-	grow := func() (int, bool) {
-		for helpers < limit && int(next.Load()) < n-1-helpers {
-			g, done := f.Of(2)
-			if g < 2 {
-				done()
-				break
-			}
-			helpers++
-			wg.Go(func() {
-				defer done()
-				work(take)
-			})
-		}
-		return take()
+	for range g - 1 {
+		wg.Go(func() { work(take) })
 	}
-	work(grow)
+	work(take)
 	wg.Wait()
 }
 
