@@ -1317,6 +1317,9 @@ func (c *cudaDev) MemoryBusBits() int     { return c.d.MemoryBusBits() }
 
 func (c *cudaDev) Compile(k *ir.Kernel) (Kernel, error) {
 	c.ctr.compiled(k.Name)
+	if n, most := ir.SharedBytes(k), c.SharedPerWorkgroup(); most > 0 && n > most {
+		return nil, fmt.Errorf("cuda: %s declares %d bytes of workgroup memory, past the device's opt-in %d a block (CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_BLOCK_OPTIN)", k.Name, n, most)
+	}
 	src, err := cudaSource(k, c.d.Target, c.lower, c.maxRegs)
 	if err != nil {
 		return nil, err

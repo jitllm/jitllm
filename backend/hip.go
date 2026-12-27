@@ -245,6 +245,9 @@ func (h *hipDev) lowersTile(TileShape) error { return amdgpu.LowersTile() }
 
 func (h *hipDev) Compile(k *ir.Kernel) (Kernel, error) {
 	h.ctr.compiles.Add(1)
+	if n, most := ir.SharedBytes(k), h.SharedPerWorkgroup(); most > 0 && n > most {
+		return nil, fmt.Errorf("hip: %s declares %d bytes of workgroup memory, past the device's %d a workgroup (hipDeviceAttributeMaxSharedMemoryPerBlock)", k.Name, n, most)
+	}
 	src, err := amdgpu.Lower(k, h.tg)
 	if err != nil {
 		return nil, err
