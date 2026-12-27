@@ -2857,7 +2857,7 @@ func (k *Kernel) wholeVector(i int) bool {
 
 // reload loads constant best where each of its readers reads it, as an
 // integer and's or add's memory operand where the table holds a vector of
-// it there.
+// it there; readers next to each other in the sequence read one load.
 func (k *Kernel) reload(best int, moved map[int]bool) {
 	pos := map[int]int{}
 	for p, e := range k.Seq {
@@ -2880,7 +2880,20 @@ func (k *Kernel) reload(best int, moved map[int]bool) {
 	moved[best] = true
 	place := map[int]int{}
 	words := k.VectorWords()
+	slices.SortFunc(rs, func(a, b int) int { return pos[a] - pos[b] })
+	held, at := -1, -2
 	for _, r := range rs {
+		if held >= 0 && pos[r] == at+1 {
+			k.mapOperands(&k.Nodes[r], func(x int) int {
+				if x == best {
+					return held
+				}
+				return x
+			})
+			k.forgetUses()
+			at = pos[r]
+			continue
+		}
 		c := k.add(k.Nodes[best])
 		moved[c] = true
 		k.mapOperands(&k.Nodes[r], func(x int) int {
@@ -2892,9 +2905,11 @@ func (k *Kernel) reload(best int, moved map[int]bool) {
 		k.forgetUses()
 		if x := k.Nodes[r]; (x.Op == OpAnd || x.Op == OpAdd) && x.B == c && words[r] && k.wholeVector(c) {
 			k.Nodes[c].Mem = true
+			held = -1
 			continue
 		}
 		place[pos[r]] = c
+		held, at = c, pos[r]
 	}
 	var out []Entry
 	for p, e := range k.Seq {

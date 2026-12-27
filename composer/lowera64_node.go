@@ -538,6 +538,10 @@ func (e *a64Lowerer) arith(i int) {
 		return
 	}
 	if x.words[i] && nd.Op == OpMul {
+		if s, n, ok := k.timesPowerOfTwo(i); ok {
+			each2(e.reg(i), e.reg(s), func(d, m a64.VReg) { a.SHL4s(d, m, n) })
+			return
+		}
 		each(e.reg(i), e.reg(nd.A), e.reg(nd.B), a.MUL4s)
 		return
 	}
