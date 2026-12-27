@@ -42,6 +42,26 @@ func (s *Instance) setSpinning(on bool) {
 	}
 }
 
+// spinFrom opens a step's choice of how the devices' idle workers wait for
+// the next one (spinAfter): the pages its frames have faulted in so far, and
+// no wait yet between its card's calls to the CPU device.
+func (s *Instance) spinFrom() int64 {
+	s.crossGap, s.crossEnd = 0, time.Time{}
+	in, _ := s.fr.Faults()
+	return in
+}
+
+// spinAfter is that choice once the step has run: a step that faulted
+// nothing in spins, across the longest wait between its card's calls
+// (spinAcross), and one that did parks.
+func (s *Instance) spinAfter(in0 int64) {
+	in1, _ := s.fr.Faults()
+	s.setSpinning(in1 == in0)
+	if in1 == in0 {
+		s.spinAcross()
+	}
+}
+
 // crossCall is a call a card makes to the CPU device inside a step starting:
 // the time since the last one returned (crossReturned) is the card's, and the
 // longest of a token's is the wait its workers spin across (spinAcross).

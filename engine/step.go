@@ -597,6 +597,9 @@ func stepRouted(runs []Run, rows int) ([][]float32, error) {
 	s0 := runs[0].Instance
 	c := s0.c
 	defer s0.fr.Enter()()
+	if s0.fr != nil {
+		defer s0.spinAfter(s0.spinFrom())
+	}
 	toks, pos, own, win, seq := s0.stepTok[:0], s0.stepPos[:0], s0.rowOwn[:0], s0.rowWin[:0], s0.rowSeq[:0]
 	ins := s0.rowInst[:0]
 	// The lists keep their capacity; the sessions are let go of, so a step
@@ -699,6 +702,9 @@ func stepTogether(runs []Run, rows int, ss nn.SessionStepper) ([][]float32, erro
 	s0 := runs[0].Instance
 	c := s0.m.Cfg
 	defer s0.fr.Enter()()
+	if s0.fr != nil {
+		defer s0.spinAfter(s0.spinFrom())
+	}
 	s0.growRows(rows)
 	x, cs := s0.bx[:rows*c.ResidW()], s0.batchTables(rows)
 	// The step's lists are s0's, reused: its rows' sessions and positions, the

@@ -4001,16 +4001,8 @@ func (s *Instance) forward(fill func() error) ([]float32, error) {
 	// A token whose card called the CPU device waited on the card between
 	// those calls, longer than the pool's budget: parked there, the workers
 	// were woken one by one at every call (spinAcross).
-	if pc := s.fr; pc != nil {
-		in0, _ := pc.Faults()
-		s.crossGap, s.crossEnd = 0, time.Time{}
-		defer func() {
-			in1, _ := pc.Faults()
-			s.setSpinning(in1 == in0)
-			if in1 == in0 {
-				s.spinAcross()
-			}
-		}()
+	if s.fr != nil {
+		defer s.spinAfter(s.spinFrom())
 	}
 
 	c := s.c
