@@ -19,6 +19,9 @@ type cpuLowering struct {
 }
 
 func (l cpuLowering) Lower(k *Kernel, d Device) (Lowered, error) {
+	if i := offsetLoad(k); i >= 0 {
+		return Lowered{}, fmt.Errorf("the host lowering of %s: node %d loads %d elements past its index, an offset (Node.Imm) no host addressing reads", k.Name, i, k.Nodes[i].Imm)
+	}
 	if l.Arm64 {
 		return lowerA64(k, d)
 	}
@@ -140,6 +143,19 @@ type x86Lowerer struct {
 // shiftCount is the red-zone word a vector shift by a general register's
 // count reads it from: slot 16, which no spill takes.
 func shiftCount() x86.Mem { return x86.At(x86.RSP, -128) }
+
+// offsetLoad is a load of k at an offset past its index (Node.Imm, which
+// Affine.Offsets sets for a device that reads one), or -1: the host's
+// addresses are made from the index alone, so such a load would read the
+// element at its index.
+func offsetLoad(k *Kernel) int {
+	for i, nd := range k.Nodes {
+		if (nd.Op == OpLoad || nd.Op == OpGather) && nd.Imm != 0 {
+			return i
+		}
+	}
+	return -1
+}
 
 // onesSlot is the red zone's vector of ones words below shiftCount, where
 // no register holds the byte dots' (Kernel.Ones).
