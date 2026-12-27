@@ -804,7 +804,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 			float64(st.SystemBudget())/(1<<30), float64(hostReserved(dev))/(1<<30))
 	}
 
-	phRead(ph, dev, m, cfr)
+	phRead(ph, m)
 	// Where a cold load went: the container's open, and the instance --
 	// its composition, the devices' placement and their uploads.
 	fmt.Fprintf(os.Stderr, "load     open %.1f s, instance %.1f s, then %.1f s to here",
@@ -911,7 +911,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		return withDeviceErr(err, dev)
 	}
 	prefill := time.Since(start)
-	phRead(ph, dev, m, cfr)
+	phRead(ph, m)
 	ph.Mark("prefill")
 	// So the profile below describes DECODE, not the prompt that preceded it.
 	st.ResetProfile()
@@ -1072,7 +1072,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		<-printing
 	}
 	decode := time.Since(start)
-	phRead(ph, dev, m, cfr)
+	phRead(ph, m)
 	ph.Mark("decode")
 	fmt.Println()
 	if sp != nil {
@@ -1395,6 +1395,12 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 			fmt.Fprintf(os.Stderr, "  experts  %6.2f GiB in %6d request(s) over %d layer-step(s), %s blocked of which %s is I/O\n",
 				float64(by)/(1<<30), rd, calls, w.Round(time.Millisecond), io.Round(time.Millisecond))
 		}
+	} else if pc := st.PageCache(); pc != nil && m.Container != nil {
+		// No block page on the host's own frames (every block on a card, the
+		// CPU unlisted): the cards page through the process's cache, and its
+		// figures are what the file was read for.
+		fmt.Fprintf(os.Stderr, "pages    %.2f GiB read in %d request(s); %s\n",
+			float64(m.Container.ReadBytes())/(1<<30), m.PagerReads(), pc.Stats())
 	}
 	fmt.Fprintf(os.Stderr, "ids %v\n", append(append([]int32{}, ids...), out...))
 	// The op split, when asked for; useful at long context, where attention is
