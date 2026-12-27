@@ -465,9 +465,28 @@ type bindState struct {
 // between them: each node's place in the sequence, its readers, and sink's
 // prefix counts. A step of hundreds of nodes made a slice a node otherwise,
 // and the collector's marking of them came to a third of composing.
+//
+// The readers and whether each node needs a vector are kept while the
+// kernel holds as many nodes, as its vector words are (Kernel.vwords): a
+// sink moves nodes within a straight run, which neither reads, and a
+// rematerialization adds a node. A failed binding of a prompt matvec
+// walked two thousand sinks, each laying out every node's readers again.
 type stepScratch struct {
-	pos, off, rd, fill, vecs, others []int
-	needs                            []bool
+	pos, fill, vecs, others []int
+	needs                   []bool
+	// laid is the readers without and with the stores.
+	laid [2]readerLayout
+	// need is each node's needsVectorOf found so far (0 not yet, 1 no, 2
+	// yes), needN one past the count of nodes it was found at.
+	need  []int8
+	needN int
+}
+
+// readerLayout is readers' off and rd, n one past the count of nodes they
+// were laid out at.
+type readerLayout struct {
+	off, rd []int
+	n       int
 }
 
 func sized[T any](s []T, n int) []T {
@@ -498,7 +517,14 @@ func (sc *stepScratch) places(k *Kernel) []int {
 // operand reading a.
 func (sc *stepScratch) readers(k *Kernel, pos []int, stores bool) (off, rd []int) {
 	n := len(k.Nodes)
-	off = sized(sc.off, n+1)
+	l := &sc.laid[0]
+	if stores {
+		l = &sc.laid[1]
+	}
+	if l.n == n+1 {
+		return l.off, l.rd
+	}
+	off = sized(l.off, n+1)
 	clear(off)
 	var buf [3]int
 	each := func(f func(a, j int)) {
@@ -528,14 +554,29 @@ func (sc *stepScratch) readers(k *Kernel, pos []int, stores bool) (off, rd []int
 	for a := range n {
 		off[a+1] += off[a]
 	}
-	rd, fill := sized(sc.rd, off[n]), sized(sc.fill, n)
+	rd, fill := sized(l.rd, off[n]), sized(sc.fill, n)
 	copy(fill, off[:n])
 	each(func(a, j int) {
 		rd[fill[a]] = j
 		fill[a]++
 	})
-	sc.off, sc.rd, sc.fill = off, rd, fill
+	l.off, l.rd, l.n, sc.fill = off, rd, n+1, fill
 	return off, rd
+}
+
+// needsVector is k.needsVectorOf(i, words), kept as the readers are.
+func (sc *stepScratch) needsVector(k *Kernel, i int, words map[int]bool) bool {
+	if n := len(k.Nodes); sc.needN != n+1 {
+		sc.need, sc.needN = sized(sc.need, n), n+1
+		clear(sc.need)
+	}
+	if sc.need[i] == 0 {
+		sc.need[i] = 1
+		if k.needsVectorOf(i, words) {
+			sc.need[i] = 2
+		}
+	}
+	return sc.need[i] == 2
 }
 
 // advance takes up to n steps more, the rematerializations first: the steps
@@ -2770,7 +2811,7 @@ func (k *Kernel) sink(sunk map[int]bool, sc *stepScratch) bool {
 			others[q+1]++
 			continue
 		}
-		if needs[q] = k.needsVectorOf(e.I, words); needs[q] {
+		if needs[q] = sc.needsVector(k, e.I, words); needs[q] {
 			vecs[q+1]++
 		}
 	}
@@ -2793,7 +2834,7 @@ func (k *Kernel) sink(sunk map[int]bool, sc *stepScratch) bool {
 	}
 	sunk[best] = true
 	group := k.sinkGroup(best, to, pos, off, rd)
-	var out, moving []Entry
+	out, moving := make([]Entry, 0, len(k.Seq)), make([]Entry, 0, len(group))
 	for p, e := range k.Seq {
 		if p == to {
 			out = append(out, moving...)
@@ -2810,7 +2851,7 @@ func (k *Kernel) sink(sunk map[int]bool, sc *stepScratch) bool {
 
 // sinkMovable reports whether a sink may move node i.
 func (k *Kernel) sinkMovable(i int) bool {
-	nd := k.Nodes[i]
+	nd := &k.Nodes[i]
 	return nd.Op != OpFold && nd.Op != OpConst && nd.Share == 0 && nd.Spill == 0
 }
 

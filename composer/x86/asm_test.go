@@ -53,6 +53,8 @@ func encodings() []struct {
 		{"dec dword [rdi+0x58]", "ff4f58", func(a *Buf) { a.DECmem(At(RDI, 0x58)) }},
 
 		{"vpaddd ymm1,ymm2,ymm3", "c5edfecb", func(a *Buf) { a.VPADDD(Y1, Y2, Y3) }},
+		{"vpaddb ymm1,ymm2,ymm3", "c5edfccb", func(a *Buf) { a.VPADDB(Y1, Y2, Y3) }},
+		{"vpaddb ymm15,ymm14,ymm13", "c4410dfcfd", func(a *Buf) { a.VPADDB(Y15, Y14, Y13) }},
 		{"vpaddd ymm15,ymm14,ymm13", "c4410dfefd", func(a *Buf) { a.VPADDD(Y15, Y14, Y13) }},
 		{"vpaddd ymm1,ymm2,[rdi+0x40]", "c5edfe4f40", func(a *Buf) { a.VPADDDMem(Y1, Y2, At(RDI, 0x40)) }},
 		{"vpaddw ymm1,ymm2,ymm3", "c5edfdcb", func(a *Buf) { a.VPADDW(Y1, Y2, Y3) }},

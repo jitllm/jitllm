@@ -532,6 +532,9 @@ const (
 	// OpSignBytes is A's signed bytes, each times its byte of B, every one
 	// 1 or -1: A negated where B's byte is set. A is never -128.
 	OpSignBytes
+	// OpAddBytes is A and B added byte by byte, each byte's sum wrapping
+	// within it.
+	OpAddBytes
 	numOps
 )
 
@@ -854,6 +857,8 @@ func (o Op) String() string {
 		return "gather"
 	case OpSignBytes:
 		return "signbytes"
+	case OpAddBytes:
+		return "addbytes"
 	}
 	return fmt.Sprintf("op%d", o)
 }

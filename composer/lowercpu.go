@@ -29,6 +29,12 @@ func (l cpuLowering) Lower(k *Kernel, d Device) (Lowered, error) {
 	if k.Seq == nil {
 		return Lowered{}, fmt.Errorf("the x86 lowering of %s: the kernel is not ordered", k.Name)
 	}
+	// The lowering writes no node, so the vector words found once stand
+	// for every register question it asks.
+	if k.vwords == nil {
+		k.vwords = &vectorMemo{n: -1}
+		defer func() { k.vwords = nil }()
+	}
 	e := &x86Lowerer{k: k, a: &x86.Buf{}, top: map[int]int{}, end: map[int]int{}, preset: map[int]bool{}, home: k.Homes(), words: k.VectorWords(), shuffles: l.Shuffles,
 		isa: x86.ISA(d.ISA)}
 	if d.ISA != 0 {
@@ -1013,6 +1019,12 @@ func (e *x86Lowerer) node(i int) {
 			return
 		}
 		a.VPSIGNB(e.reg(i), e.reg(nd.A), e.reg(nd.B))
+	case OpAddBytes:
+		if e.gpr(i) {
+			e.fail("node %d: bytes added outside vector lanes", i)
+			return
+		}
+		a.VPADDB(e.reg(i), e.reg(nd.A), e.reg(nd.B))
 	case OpGather:
 		mask, dst, idx := x86.Reg(nd.Tmp-1), e.reg(i), e.reg(nd.A)
 		if e.gpr(i) || nd.Tmp == 0 || dst == idx || ElemBytes(k.Bufs[nd.Buf]) != 4 {
