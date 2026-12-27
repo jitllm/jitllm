@@ -2320,8 +2320,7 @@ func (sv *servedPart) pagesIn(g *devTier, s backend.Session, bs *blockScratch, i
 	case g.kb.pageFault != PageFaultStale:
 		err = st.fill(g, s, l, nExpert)
 		if n := len(st.items); err == nil && n > 0 {
-			g.MissUpBytes += float64(n * st.pageBytes())
-			g.MissUpSecs += time.Since(tf).Seconds()
+			g.noteUpload(float64(n*st.pageBytes()), time.Since(tf).Seconds())
 		}
 	case st.cached():
 		st.items = st.items[:0]
@@ -2425,8 +2424,7 @@ func (sv *servedPart) admitSplit(g *devTier, s backend.Session, bs *blockScratch
 	st.filled = len(st.items)
 	if st.filled > 0 {
 		g.MissUploads[ph]++
-		g.MissUpBytes += float64(st.filled * st.pageBytes())
-		g.MissUpSecs += time.Since(tf).Seconds()
+		g.noteUpload(float64(st.filled*st.pageBytes()), time.Since(tf).Seconds())
 		g.StreamFills++
 	}
 	left, _ := st.missed()
@@ -2569,8 +2567,7 @@ func (sv *servedPart) splitIn(g *devTier, s backend.Session, bs *blockScratch, i
 			ah.ran = ah.hi
 			g.SplitAhead++
 		}
-		g.MissHostBytes += float64((rows*k - hits) * st.pageBytes())
-		g.MissHostSecs += time.Since(th).Seconds()
+		g.noteHost(float64((rows*k-hits)*st.pageBytes()), time.Since(th).Seconds())
 		sk := w - k
 		for r := range rows {
 			if out.Ran[r] {
