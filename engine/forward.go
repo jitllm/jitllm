@@ -3156,8 +3156,13 @@ func (s *Instance) headFollows(at string, beside bool) {
 	if nd, named := s.ld.(nn.NamedDevice); named && s.anyBlockOn(nd, at) || !named && s.devCount() > 0 {
 		return
 	}
+	// The room it gives back is this move's own, not news for reclaim.
+	seen := s.roomSeen == s.roomGen()
 	s.releaseHead()
 	s.headHome = true
+	if seen {
+		s.roomSeen = s.roomGen()
+	}
 }
 
 // askRoom asks the caller's room maker (WithRoomMaker) for room until fits

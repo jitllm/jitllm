@@ -143,9 +143,14 @@ func TestTheProjectionLeavesItsCardForEverySession(t *testing.T) {
 // as a move of blocks takes it (MoveBlocks): the card must hold none of it,
 // and the next token projects on the CPU.
 //
+// The room the projection gives back is the relocation's own: the next step
+// reclaims nothing on it, and its token projects on the CPU.
+//
 // VIOLATION SIGNATURE: with the projection left to squeezeHeadHome, which
 // runs only while the device is still over, the instance projects on the card
-// with no block there: "the projection is on a device".
+// with no block there: "the projection is on a device". Its room read as news
+// brings the blocks and the projection straight back: "the card ran 1
+// projections".
 func TestTheSqueezeTakesTheProjectionHomeWithTheLastBlock(t *testing.T) {
 	dev := stepDevices()[0]
 	g, err := openGPU(t, gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff))
@@ -193,7 +198,7 @@ func TestTheSqueezeTakesTheProjectionHomeWithTheLastBlock(t *testing.T) {
 	if _, err := in.Forward(Greedy(logits)); err != nil {
 		t.Fatal(err)
 	}
-	if n := g.DevStats()[0].Heads - before; n != 0 {
-		t.Fatalf("with every block and the projection home the card ran %d projections", n)
+	if n := g.DevStats()[0].Heads - before; n != 0 || in.devCount() != 0 {
+		t.Fatalf("with every block and the projection home the next token put %d blocks back and the card ran %d projections", in.devCount(), n)
 	}
 }
