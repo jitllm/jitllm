@@ -7,8 +7,8 @@ import "github.com/jitllm/jitllm/composer/ir"
 // the codes as unsigned bytes and the input times one or minus one by the
 // mask (OpSignBytes): one byte sign instruction where the codes' negation
 // took an add of bytes in words, and a dot of unsigned bytes needs no
-// magnitudes of its own. A byte's sign is its top bit, so a mask made as
-// bits times 0xff is read as the bits shifted to their bytes' tops.
+// magnitudes of its own. A mask made as bits times 0xff is made as a shift
+// and a subtract.
 type Signs struct{}
 
 func (Signs) Name() string { return "signs" }
@@ -39,15 +39,17 @@ func (p Signs) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 }
 
 // signWord is a byte of one or minus one where mask's byte is 0 or 0xff:
-// where mask is a word of bits each its byte's lowest, times 0xff, each
-// bit moved to its byte's top, which is the byte's sign alone, a shift
-// where the mask took a product.
+// mask with each byte's low bit set. Where mask is a word of bits each its
+// byte's lowest, times 0xff, it is those bits shifted a byte up less
+// themselves, the same word mod 2^32, a shift and a subtract where the
+// mask took a product.
 func (k *Kernel) signWord(mask int) int {
 	ones := k.u32(0x01010101)
 	nd := k.Nodes[mask]
 	for _, ab := range [2][2]int{{nd.A, nd.B}, {nd.B, nd.A}} {
 		if v, ok := k.constWord(ab[1]); nd.Op == OpMul && ok && v == 0xff && k.wordBits(ab[0], 6)&^0x01010101 == 0 {
-			return k.bin(OpOr, ir.U32, k.bin(OpShl, ir.U32, ab[0], k.u32(7)), ones)
+			m := k.bin(OpSub, ir.U32, k.bin(OpShl, ir.U32, ab[0], k.u32(8)), ab[0])
+			return k.bin(OpOr, ir.U32, m, ones)
 		}
 	}
 	return k.bin(OpOr, ir.U32, mask, ones)
