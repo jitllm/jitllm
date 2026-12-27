@@ -1611,12 +1611,7 @@ func (s *Instance) placeHead() {
 		// experts sent per token. Past them it is bought with the last blocks,
 		// as on a partial device, once the seam that opens is paid for.
 		if s.gpuLayers >= s.hi {
-			if s.pagesByRate() {
-				if more := s.streamAllForHead(); len(more) > 0 {
-					streamed = append(streamed, more...)
-					continue
-				}
-			} else if li, ok := s.streamForHead(&budget); ok {
+			if li, ok := s.streamForHead(&budget); ok {
 				streamed = append(streamed, li)
 				continue
 			}
@@ -1668,30 +1663,6 @@ func (s *Instance) streamForHead(budget *uint64) (int, bool) {
 	}
 	*budget -= s.m.ExpertReadBytes(li)
 	return li, true
-}
-
-// streamAllForHead is streamForHead under a placement by use rate
-// (streamByRate): a head the card refused beside every block whole says the
-// plan misjudged the room, so every resident mixture block streams, as
-// rateFirst streams them, and the space takes what the head leaves. It
-// reports the blocks streamed.
-func (s *Instance) streamAllForHead() []int {
-	var streamed []int
-	for {
-		li := s.residentMixtureBelow(s.hi)
-		if li < 0 || !s.streamResident(li) {
-			return streamed
-		}
-		streamed = append(streamed, li)
-	}
-}
-
-// pagesByRate says a placement places the pages by use rate (streamByRate):
-// on a device that pages experts, with no placement naming devices or where
-// experts run, mixtures not held whole, and no history written yet.
-func (s *Instance) pagesByRate() bool {
-	_, ok := s.ldCand.(nn.PagePlanner)
-	return ok && s.opt.place == nil && s.opt.experts == "" && !s.opt.noExpertPages && s.pos == 0
 }
 
 // residentMixtureBelow is the highest block under hi on the card resident
@@ -1832,7 +1803,7 @@ func (s *Instance) pagesExpertsAt(li int) bool {
 // devices or where experts run keeps its own; a block another instance
 // already holds is where it is.
 func (s *Instance) streamByRate(pp nn.PagePlanner, lo, hi int) {
-	if !s.pagesByRate() {
+	if s.opt.place != nil || s.opt.experts != "" || s.opt.noExpertPages || s.pos > 0 {
 		return
 	}
 	bh, _ := s.ldCand.(nn.BlockHolder)
