@@ -65,9 +65,7 @@ func FromSafetensors(src, dst string, fp jlm.Fingerprint, opts ...Option) (*jlm.
 // IndexShards is the shard file names a model.safetensors.index.json names,
 // sorted and each once. name is for messages.
 func IndexShards(b []byte, name string) ([]string, error) {
-	var m struct {
-		WeightMap map[string]string `json:"weight_map"`
-	}
+	var m indexShardsM
 	if err := json.Unmarshal(b, &m); err != nil {
 		return nil, fmt.Errorf("convert: %s: %w", name, err)
 	}
@@ -89,6 +87,10 @@ func IndexShards(b []byte, name string) ([]string, error) {
 	}
 	sort.Strings(shards)
 	return shards, nil
+}
+
+type indexShardsM struct {
+	WeightMap map[string]string `json:"weight_map"`
 }
 
 // FromShards writes a container from shards already open, with meta holding
@@ -1197,10 +1199,7 @@ func readHFConfig(dir hfDir) (*hfConfig, error) {
 	// transformers 5 moved rope_theta (and the scaling spec) into
 	// rope_parameters; reading only the old key would default the base.
 	if len(c.RopeParameters) > 0 && string(c.RopeParameters) != "null" {
-		var rp struct {
-			RopeTheta           float64  `json:"rope_theta"`
-			PartialRotaryFactor *float64 `json:"partial_rotary_factor"`
-		}
+		var rp readHFConfigRp
 		if err := json.Unmarshal(c.RopeParameters, &rp); err != nil {
 			return nil, fmt.Errorf("convert: %s: rope_parameters: %w", p, err)
 		}
@@ -1215,6 +1214,11 @@ func readHFConfig(dir hfDir) (*hfConfig, error) {
 		}
 	}
 	return c, nil
+}
+
+type readHFConfigRp struct {
+	RopeTheta           float64  `json:"rope_theta"`
+	PartialRotaryFactor *float64 `json:"partial_rotary_factor"`
 }
 
 // ---------------------------------------------------------------------------

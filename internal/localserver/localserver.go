@@ -292,13 +292,7 @@ func Probe(ctx context.Context, addr string, opts ...Option) (Info, error) {
 	if resp.StatusCode != http.StatusOK {
 		return Info{}, fmt.Errorf("%s: /v1/capabilities answered %s, not a jitllmd", addr, resp.Status)
 	}
-	var m struct {
-		Schema    int `json:"schema"`
-		ServerAPI int `json:"server_api"`
-		Build     *struct {
-			Version string `json:"version"`
-		} `json:"build"`
-	}
+	var m probeM
 	if err := json.NewDecoder(resp.Body).Decode(&m); err != nil || m.Schema == 0 {
 		return Info{}, fmt.Errorf("%s: /v1/capabilities is not a jitllm manifest", addr)
 	}
@@ -307,6 +301,16 @@ func Probe(ctx context.Context, addr string, opts ...Option) (Info, error) {
 		in.Version = m.Build.Version
 	}
 	return in, Compatible(m.ServerAPI)
+}
+
+type probeM struct {
+	Schema    int         `json:"schema"`
+	ServerAPI int         `json:"server_api"`
+	Build     *probeBuild `json:"build"`
+}
+
+type probeBuild struct {
+	Version string `json:"version"`
 }
 
 // Locate is Probe that looks further when addr is DefaultAddr: a service

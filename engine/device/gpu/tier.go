@@ -817,6 +817,10 @@ type Stats struct {
 	// MissHostSecs those the host ran of split steps: the rates the cost
 	// is measured at (missUploads).
 	MissUpBytes, MissUpSecs, MissHostBytes, MissHostSecs float64
+	// MissHostExperts is the distinct experts behind MissHostBytes, a step at
+	// a time: the host runs a split's rows one at a time, so it reads an
+	// expert once for every row that picked it, and the bytes count picks.
+	MissHostExperts int
 	// MissArmSecs, MissArmPages and MissArmSteps are, for uploads (0) and
 	// the host (1), the wall a one-row step took from its selection read to
 	// its page table written, the pages it missed and the steps.
@@ -833,10 +837,11 @@ type Stats struct {
 	SpacesMade, SpaceYields              int
 	// CachesDropped counts expert caches given back for room (dropCaches),
 	// SpaceShrinks the spaces made smaller for it with their blocks kept in
-	// them (shrinkSpace), and CacheBytes is what the caches sized after
-	// placement hold now.
-	CachesDropped, SpaceShrinks int
-	CacheBytes                  uint64
+	// them (shrinkSpace), SpacesKept the spaces kept as they were where
+	// not even a call's selection and a slot fit with them given back, and
+	// CacheBytes is what the caches sized after placement hold now.
+	CachesDropped, SpaceShrinks, SpacesKept int
+	CacheBytes                              uint64
 	// StreamCacheSize is the largest expert cache a block was given, in
 	// sheets: the check that an auto-sized cache is the size intended.
 	StreamCacheSize int
@@ -1360,6 +1365,7 @@ func (s *Stats) add(o Stats) {
 	s.MissUpSecs += o.MissUpSecs
 	s.MissHostBytes += o.MissHostBytes
 	s.MissHostSecs += o.MissHostSecs
+	s.MissHostExperts += o.MissHostExperts
 	for a := range s.MissArmSecs {
 		s.MissArmSecs[a] += o.MissArmSecs[a]
 		s.MissArmPages[a] += o.MissArmPages[a]
@@ -1381,6 +1387,7 @@ func (s *Stats) add(o Stats) {
 	s.SpaceYields += o.SpaceYields
 	s.CachesDropped += o.CachesDropped
 	s.SpaceShrinks += o.SpaceShrinks
+	s.SpacesKept += o.SpacesKept
 	s.CacheBytes += o.CacheBytes
 	s.StreamCacheSize = max(s.StreamCacheSize, o.StreamCacheSize)
 	s.SpaceBounded += o.SpaceBounded

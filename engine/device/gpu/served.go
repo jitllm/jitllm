@@ -2551,6 +2551,9 @@ func (sv *servedPart) splitIn(g *devTier, s backend.Session, bs *blockScratch, i
 		if err != nil {
 			return false, err
 		}
+		if g.kb.pageFault == PageFaultHandBack && (g.SplitSteps+g.SplitFills)%2 == 0 {
+			agreed = false
+		}
 		if !agreed {
 			// The step fills as an unsplit one and runs its codes from the
 			// cut again: the ones launched ahead finish first.
@@ -2568,6 +2571,12 @@ func (sv *servedPart) splitIn(g *devTier, s backend.Session, bs *blockScratch, i
 		}
 		g.MissHostBytes += float64((rows*k - hits) * st.pageBytes())
 		g.MissHostSecs += time.Since(th).Seconds()
+		if rows > 1 {
+			union, _ := st.missed()
+			g.MissHostExperts += union
+		} else {
+			g.MissHostExperts += k - hits
+		}
 		sk := w - k
 		for r := range rows {
 			if out.Ran[r] {

@@ -833,6 +833,9 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		defer sp.Close()
 	}
 
+	// JITLLM_ACCOUNT=1 prints where the timed prompt's and decode's time
+	// went, from the card's counters around each (runaccount.go).
+	acct := newRunAccount(dev)
 	// JITLLM_WARMUP=k runs the prompt and -n greedy tokens k times on this
 	// Instance, untimed, and resets it before the run that is measured: the
 	// expert caches fill and the tuners settle as a server's would. The
@@ -863,6 +866,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		fmt.Fprintf(os.Stderr, "warm-up  %d untimed run(s) of the prompt and %d tokens in %.1fs, then reset\n",
 			k, n, time.Since(t0).Seconds())
 	}
+	acct.promptStarts()
 	start := time.Now()
 	// Batched: the prompt is processed PrefillChunk tokens at a time, so the
 	// weights are read once per chunk instead of once per token. Prefill falls
@@ -976,6 +980,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 	// logits, so it keeps the other path.
 	greedy := sm.Temp <= 0 && top == 0
 	pending := int32(-1)
+	acct.decodeStarts(os.Stderr, len(ids)+extra, prefill)
 	start = time.Now()
 	if sp != nil {
 		// A round decides several tokens; the Speculator observes each into
@@ -1290,6 +1295,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 	fmt.Fprintf(os.Stderr, "\nprompt %d tok in %v (%s)   decode %d tok in %v (%s)\n",
 		ptok, prefill.Round(time.Millisecond), rateOf(ptok, prefill),
 		len(out), decode.Round(time.Millisecond), rateOf(len(out), decode))
+	acct.decodeEnds(os.Stderr, len(out), decode)
 	if pool != nil && len(out) > 0 {
 		par, ser := pool.Regions()
 		fmt.Fprintf(os.Stderr, "cpu pool %.1f parallel and %.1f serial region(s) a decoded token\n",
