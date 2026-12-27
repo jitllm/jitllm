@@ -5170,6 +5170,10 @@ func (g *devTier) layersSession(s backend.Session) {
 	case len(x) == nrow*p.ResidW() && (p.Streams() == 1 || nrow == R):
 		err = s.Read(bs.x, f32b(x))
 		direct = true
+	case len(x) == nrow*p.ResidW():
+		// A few rows in a wide scratch -- a joint step in the reserved
+		// width -- read each stream's rows alone, not the width's.
+		direct, err = g.readStreams(s, bs, x, R, nrow)
 	case p.Streams() > 1:
 		// Every stream is read back, stream-major at R rows (streamRows cuts it).
 		err = s.Read(bs.x, bs.hraw[:R*p.ResidW()*4])
@@ -5182,6 +5186,26 @@ func (g *devTier) layersSession(s backend.Session) {
 	if err == nil && head == nil {
 		err = g.readSideInputs(s, segs)
 	}
+}
+
+// readStreams reads the first nrow rows of each residual stream of bs's x, R
+// rows a stream, into x, stream-major at nrow rows, through the streams'
+// views (servedStreams). The views are the forms' own, made once a width.
+func (g *devTier) readStreams(s backend.Session, bs *blockScratch, x []float32, R, nrow int) (bool, error) {
+	if g.rowsFaulted("readwidth") {
+		return false, s.Read(bs.x, bs.hraw[:R*bs.p.ResidW()*4])
+	}
+	_, views, err := bs.servedStreams(R, bs.p.Streams())
+	if err != nil {
+		return true, err
+	}
+	d := nrow * bs.p.NEmbd
+	for k, v := range views {
+		if err := s.Read(v, f32b(x[k*d:(k+1)*d])); err != nil {
+			return true, err
+		}
+	}
+	return true, nil
 }
 
 // readSideInputs reads the per-layer inputs this submission's gather wrote
