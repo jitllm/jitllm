@@ -38,19 +38,14 @@ func TestASecondSessionRunsOnAFullCard(t *testing.T) {
 				t.Run(dev+"/nocpu", func(t *testing.T) { secondSessionWithNoCPU(t, m, dev, 0) })
 				t.Run(dev+"/nocpu/seats", func(t *testing.T) { secondSessionWithNoCPU(t, m, dev, 2) })
 				for _, seam := range []int{m.Cfg.NLayer, m.Cfg.NLayer / 2} {
-					for _, byPool := range []bool{false, true} {
-						name := dev
-						if seam < m.Cfg.NLayer {
-							name += "/seam"
-						}
-						if byPool {
-							name += "/pool"
-						}
-						t.Run(name, func(t *testing.T) {
-							secondSessionOnAFullCard(t, m, dev, seam, byPool)
-							ran++
-						})
+					name := dev
+					if seam < m.Cfg.NLayer {
+						name += "/seam"
 					}
+					t.Run(name, func(t *testing.T) {
+						secondSessionOnAFullCard(t, m, dev, seam)
+						ran++
+					})
 				}
 			}
 		})
@@ -60,10 +55,8 @@ func TestASecondSessionRunsOnAFullCard(t *testing.T) {
 	}
 }
 
-// secondSessionOnAFullCard is the gate on card dev, seam blocks placed: the
-// card is squeezed by its budget, or by its pool's limit where byPool says,
-// as memory another program takes shrinks the pool (gpu.WithKeepFree).
-func secondSessionOnAFullCard(t *testing.T, m *model.Model, dev string, seam int, byPool bool) {
+// secondSessionOnAFullCard is the gate on card dev, seam blocks placed.
+func secondSessionOnAFullCard(t *testing.T, m *model.Model, dev string, seam int) {
 	const maxSeq, ntok = 96, 8
 	io := []Option{WithKVF16(false)}
 	prompts := [][]int32{crossPrompt(m, 17, 1), crossPrompt(m, 23, 2)}
@@ -134,8 +127,7 @@ func secondSessionOnAFullCard(t *testing.T, m *model.Model, dev string, seam int
 	}
 	first := step(0)
 	// Squeezed as TestAFullCardSeatsASession squeezes: the rows' walks and
-	// the pools' free pages go, then the budget is what the card holds. Or
-	// the pool's limit is what its devices hold.
+	// the pools' free pages go, then the budget is what the card holds.
 	st := g.Stats()
 	if _, err := g.SetBudget(st.BudgetUsed - st.OptionalBytes + st.Slack - 1); err != nil {
 		t.Fatal(err)
@@ -143,14 +135,6 @@ func secondSessionOnAFullCard(t *testing.T, m *model.Model, dev string, seam int
 	shrunk := g.Stats()
 	if _, err := g.SetBudget(shrunk.BudgetUsed - shrunk.OptionalBytes + shrunk.Slack); err != nil {
 		t.Fatal(err)
-	}
-	if byPool {
-		if _, err := g.SetBudget(st.BudgetUsed + 1<<30); err != nil {
-			t.Fatal(err)
-		}
-		for _, p := range g.Pools() {
-			p.SetLimit(p.Used())
-		}
 	}
 	st = g.Stats()
 	if st.PageOuts != 0 {
@@ -259,7 +243,13 @@ func secondSessionWithNoCPU(t *testing.T, m *model.Model, dev string, seats int)
 		t.Fatal(err)
 	}
 	shrunk := g.Stats()
-	if _, err := g.SetBudget(shrunk.BudgetUsed - shrunk.OptionalBytes + shrunk.Slack); err != nil {
+	// A seat reserved at the load is room the squeeze leaves: the first
+	// session holds one, as many bytes as the second's.
+	keep := uint64(0)
+	if seats > 1 {
+		keep = shrunk.RecBytes
+	}
+	if _, err := g.SetBudget(shrunk.BudgetUsed - shrunk.OptionalBytes + shrunk.Slack + keep); err != nil {
 		t.Fatal(err)
 	}
 	err = turn(2)

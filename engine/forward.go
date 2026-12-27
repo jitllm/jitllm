@@ -2881,13 +2881,17 @@ func (s *Instance) devCount() int {
 // travels widened, as SetDeviceLayers' does (moveKV). The offers are
 // one placement, ended as an attach's is (nn.Placer): the device forms what
 // a prompt and a step of rows read over the blocks it now holds, so no step
-// after the move composes.
+// after the move composes. The head is offered after it, as an attach
+// offers it: a head that does not fit gives blocks back and places them
+// again in a placement of their own (placeHead).
 func (s *Instance) prepDeviceRange(lo, n int) {
 	if pl, ok := s.ld.(nn.Placer); ok {
 		pl.BeginPlacement()
-		defer pl.EndPlacement()
+		s.offerRange(lo, n)
+		pl.EndPlacement()
+	} else {
+		s.offerRange(lo, n)
 	}
-	s.offerRange(lo, n)
 	s.placeHead()
 }
 
