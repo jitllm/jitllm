@@ -36,11 +36,7 @@ func registerReport(w io.Writer, host []cpudev.Kernel, devs []gpu.DeviceKernels,
 	if asJSON {
 		e := json.NewEncoder(w)
 		e.SetIndent("", "  ")
-		return e.Encode(struct {
-			Tier    string              `json:"cpu_tier"`
-			Host    []cpudev.Kernel     `json:"cpu"`
-			Devices []gpu.DeviceKernels `json:"devices"`
-		}{cpu.New().Tier().String(), host, devs})
+		return e.Encode(registerReportRow{cpu.New().Tier().String(), host, devs})
 	}
 	fmt.Fprintf(w, "\ncpu (%s)\n  %-48s %8s %6s %7s %5s\n", cpu.New().Tier(), "kernel", "vec/file", "stack", "bytes", "forms")
 	for _, k := range host {
@@ -68,4 +64,10 @@ func registerReport(w io.Writer, host []cpudev.Kernel, devs []gpu.DeviceKernels,
 		}
 	}
 	return nil
+}
+
+type registerReportRow struct {
+	Tier    string              `json:"cpu_tier"`
+	Host    []cpudev.Kernel     `json:"cpu"`
+	Devices []gpu.DeviceKernels `json:"devices"`
 }

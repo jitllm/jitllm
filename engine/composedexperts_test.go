@@ -57,7 +57,9 @@ func pagedExpertModels() []string {
 //
 // VIOLATION SIGNATURE. The codes launched ahead allowed to write over what
 // the cut's codes read (partForm.share's lives not stretched across them):
-// a step the host hands back runs them again over it, and "cache on the
+// a step the host hands back runs them again over it. A card whose host
+// selects as it does hands none back, so "cache on the host, handed back"
+// hands back every other one (gpu.PageFaultHandBack). "cache on the
 // host" reads "the split steps' logits are 1.296e+00 from the whole banks'"
 // on Qwen3-MOE-4x0.6B's cuda:0.
 func TestComposedExpertPagesServe(t *testing.T) {
@@ -218,7 +220,7 @@ func TestComposedExpertPagesServe(t *testing.T) {
 					// fills its pages or runs its misses on the host, at
 					// least one does the second (a rate nothing measured is
 					// tried), and the logits stay in the card's band.
-					byCost := func(t *testing.T, opts ...gpu.Option) {
+					byCost := func(t *testing.T, opts ...gpu.Option) gpu.Stats {
 						got, st, _ := decode(t, false, true, arms[0], append([]gpu.Option{stream(slots)}, opts...)...)
 						served, declined := blockSteps(st)
 						hosted := st.MissHosted[0] + st.MissHosted[1]
@@ -227,8 +229,8 @@ func TestComposedExpertPagesServe(t *testing.T) {
 							t.Fatalf("%d blocks placed streamed of the %d mixtures: the configuration under test was not selected", st.StreamBlocks, moe)
 						case declined != 0 || served != steps*nLayer:
 							t.Fatalf("%d block steps served of %d, %d declined (%s)", served, steps*nLayer, declined, declinesOf(st))
-						case hosted == 0 || hosted > st.SplitSteps:
-							t.Fatalf("%d steps counted run on the host, %d split: the measured cost never ran a miss on the host", hosted, st.SplitSteps)
+						case hosted == 0 || hosted > st.SplitSteps+st.SplitFills:
+							t.Fatalf("%d steps counted run on the host, %d split: the measured cost never ran a miss on the host", hosted, st.SplitSteps+st.SplitFills)
 						case st.StreamFills+st.SplitSteps+st.CardBlocks != steps*moe:
 							t.Fatalf("%d fills, %d split steps and %d blocks on the card alone where %d steps of %d streamed blocks read their selection", st.StreamFills, st.SplitSteps, st.CardBlocks, steps, moe)
 						}
@@ -246,9 +248,18 @@ func TestComposedExpertPagesServe(t *testing.T) {
 						if worst > cardBand {
 							t.Fatalf("the split steps' logits are %.3e from the whole banks' (bound %.0e)", worst, cardBand)
 						}
+						return st
 					}
 					t.Run("cache by cost", func(t *testing.T) { byCost(t) })
 					t.Run("cache on the host", func(t *testing.T) { byCost(t, hostMisses()) })
+					// Every other split step handed back, whether or not the
+					// card's host ever selects otherwise on its own.
+					t.Run("cache on the host, handed back", func(t *testing.T) {
+						st := byCost(t, hostMisses(), gpu.WithPageFault(gpu.PageFaultHandBack))
+						if st.SplitFills == 0 || st.SplitAhead == 0 {
+							t.Fatalf("%d split steps handed back and %d launched ahead: no code ran a second time", st.SplitFills, st.SplitAhead)
+						}
+					})
 					ran++
 				})
 			}
