@@ -111,6 +111,9 @@ type callFrame struct {
 	// ple is this token's side inputs (Config.SideWidth) and bple a batched
 	// chunk's, one row each (plerun.go).
 	ple, bple []float32
+	// sideIn says the call's input rows write each row's side inputs
+	// (readSide).
+	sideIn bool
 	// xa is the one-row residual's streams (x is its stream 0), on a model of
 	// several (the container's Streams).
 	xa []float32
@@ -336,9 +339,7 @@ type Instance struct {
 	streamedOn []bool
 	// ShOverlaps counts mixture layers whose shared expert ran behind the
 	// routed read: the selection check for WithSharedOverlap.
-	// sideIn says the input rows write each row's side inputs (readSide).
-	sideIn bool
-	tok    int32
+	tok int32
 	// tok1 hands a decode step's token to the device (tokenIDs) without an
 	// allocation, and rowx one row's streams in a prefill's row-by-row
 	// device retry (rowStreams).
