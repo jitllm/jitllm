@@ -474,6 +474,9 @@ func (k *Kernel) foldDecided() bool {
 				// (x + y) & (2^n - 1), y a multiple of 2^n, is x's low bits.
 				k.Nodes[i].A = x
 				changed = true
+			} else if x, m, ok := k.maskOfMask(a, b); ok && nd.Type == ir.U32 {
+				k.Nodes[i] = Node{Op: OpAnd, Type: ir.U32, A: x, B: k.u32(int(m))}
+				changed = true
 			}
 		case OpShl:
 			if k.isConst(b, 0) && nd.Type == ir.U32 {
@@ -778,6 +781,24 @@ func (k *Kernel) lowBits(a, b int) (int64, bool) {
 		return int64(uint32(c.Imm) & uint32(mb.Imm)), true
 	}
 	return 0, false
+}
+
+// maskOfMask is x and c1 & c2 where nodes a and b are x & c1 and c2, in
+// either order, x & c1 read nowhere else: one mask where there were two,
+// and no value kept beside it.
+func (k *Kernel) maskOfMask(a, b int) (int, uint32, bool) {
+	for _, p := range [2][2]int{{a, b}, {b, a}} {
+		in, c := k.Nodes[p[0]], k.Nodes[p[1]]
+		if in.Op != OpAnd || in.Type != ir.U32 || c.Op != OpConst || k.uses(p[0]) != 1 {
+			continue
+		}
+		for _, q := range [2][2]int{{in.A, in.B}, {in.B, in.A}} {
+			if m := k.Nodes[q[1]]; m.Op == OpConst {
+				return q[0], uint32(m.Imm) & uint32(c.Imm), true
+			}
+		}
+	}
+	return 0, 0, false
 }
 
 // beside is x where node a is x + y and y a known multiple of 2^n, node
