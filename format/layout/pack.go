@@ -323,6 +323,15 @@ func extract(t Quant, blk []byte, s int, q []int32) (dBits, dminBits uint16, sc,
 		}
 		return uint16(e8m0Store(blk[0])), 0, 0, 0
 
+	case IQ4NLP:
+		// Q4_0's block: an f16 d and the nibbles in its order, each a code
+		// the kernels translate through qinfo.codes.
+		for l := 0; l < 16; l++ {
+			q[l] = int32(blk[2+l] & 0xF)
+			q[l+16] = int32(blk[2+l] >> 4)
+		}
+		return binary.LittleEndian.Uint16(blk), 0, 0, 0
+
 	case IQ4XS:
 		// Sub-block s: Q4_0's nibble order in qs[16s:], and its six-bit
 		// scale (0..63, the -32 lives in scOff) from scales_l and scales_h.

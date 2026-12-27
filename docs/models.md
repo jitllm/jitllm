@@ -186,7 +186,7 @@ Any decoder above also converts as an embedding model when its GGUF states `pool
 
 Read: F32, F16, Q4_0, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL, IQ4_XS, BF16, TQ1_0, TQ2_0, MXFP4.
 
-Packed quantizations: Q4_0, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, MXFP4, TQ2_0, TQ2_F32, IQ4_XS. A GGUF's quantization is kept; `-q8` stores a float safetensors model's
+Packed quantizations: Q4_0, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, MXFP4, TQ2_0, TQ2_F32, IQ4_NL, IQ4_XS. A GGUF's quantization is kept; `-q8` stores a float safetensors model's
 matrices as Q8_0.
 
 ## Download catalogue

@@ -488,6 +488,11 @@ func openAt(path string) (*File, error) {
 		closeDirect(direct)
 		return nil, err
 	}
+	if err = f.verbatimBlocksValid(); err != nil {
+		fh.Close()
+		closeDirect(direct)
+		return nil, err
+	}
 	if h.FPLen > 0 {
 		if f.FP, err = decodeFP(f.meta[h.FPOff : h.FPOff+h.FPLen]); err != nil {
 			fh.Close()
@@ -854,6 +859,18 @@ func (f *File) BlockOf(e *Entry) int {
 // and the pager reuses a frame for another block's bytes once its page is out.
 func (f *File) InDense(e *Entry) bool {
 	return e.QSOff >= f.H.DenseOff && e.QSOff < f.H.DenseOff+f.H.DenseLen
+}
+
+// verbatimBlocksValid refuses an IQ4_NL tensor stored verbatim that is no
+// row table: a weight of that type is packed (TypeIQ4), and an older
+// converter's verbatim one is reconverted rather than read.
+func (f *File) verbatimBlocksValid() error {
+	for i := range f.tab {
+		if e := &f.tab[i]; e.Type == TypeIQ4NL && !f.RowTable(e) {
+			return fmt.Errorf("jlm: %v is IQ4_NL stored verbatim outside a row table, as converters before TypeIQ4 wrote it: reconvert the model", e.Role)
+		}
+	}
+	return nil
 }
 
 // RowTable says e is a row table, as its converter stored it

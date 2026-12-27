@@ -23,7 +23,7 @@ import (
 // tiledFormats are the weight formats the row-tile gates form a projection
 // over: a float matrix and the packed types of the served models.
 func tiledFormats() []quant.Type {
-	return []quant.Type{quant.F32, quant.Q8_0, quant.Q3_K, quant.Q4_K, quant.Q5_K, quant.Q6_K, quant.IQ4_XS, quant.Q2_K}
+	return []quant.Type{quant.F32, quant.Q8_0, quant.Q3_K, quant.Q4_K, quant.Q5_K, quant.Q6_K, quant.IQ4_NL, quant.IQ4_XS, quant.Q2_K}
 }
 
 // ffnBlock is a Llama-shaped block's MLP at the model's widths: a norm, gate

@@ -20,7 +20,7 @@ func TestLayoutMatchesThePacker(t *testing.T) {
 			t.Errorf("%s: a valid code with no source type", c)
 			continue
 		}
-		if back, ok := TypeOf(src); !ok || back != c {
+		if back, ok := TypeOf(src); !ok || back != c && RowTableType(back) != c {
 			t.Errorf("%s: SourceType %s maps back to %s", c, src, back)
 		}
 		l, hasLayout := Layout(c)

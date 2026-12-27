@@ -37,6 +37,8 @@ func QuantOf(t quant.Type) (Quant, bool) {
 		return IQ4XS, true
 	case quant.Q2_K:
 		return Q2K, true
+	case quant.IQ4_NL:
+		return IQ4NLP, true
 	}
 	return 0, false
 }

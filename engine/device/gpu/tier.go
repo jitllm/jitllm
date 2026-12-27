@@ -3300,15 +3300,17 @@ func (g *devTier) freeStale() { freeStaleOf(g.lane) }
 
 // quantOf forwards to layout.QuantOf rather than keeping a second per-format
 // list, which went stale when a format was added. A float weight (F32, F16,
-// BF16) is served too; the device reads its raw rows (layout.FloatOf).
+// BF16) is served too; the device reads its raw rows (layout.FloatOf), and a
+// blocked type no packer takes its blocks (layout.VerbatimOf). An IQ4_NL
+// weight is packed; only a row table keeps its blocks.
 func quantOf(t quant.Type) (layout.Quant, bool) {
 	if q, ok := layout.FloatOf(t); ok {
 		return q, true
 	}
-	if q, ok := layout.VerbatimOf(t); ok {
+	if q, ok := layout.QuantOf(t); ok {
 		return q, true
 	}
-	return layout.QuantOf(t)
+	return layout.VerbatimOf(t)
 }
 
 // importing reports that a page-in on this device is a descriptor update rather

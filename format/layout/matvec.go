@@ -42,10 +42,10 @@ const (
 	// TQ2F is TQ2 with its scale an f32 (quant.TQ2_F32): the d word is the
 	// scale's bits, one row a word (DSlots 1). See qinfo.d32.
 	TQ2F
-	// IQ4NL is quant.IQ4_NL as the container carries it: its own 18-byte
+	// IQ4NL is quant.IQ4_NL as a row table carries it: its own 18-byte
 	// blocks of 32, an f16 scale and 32 nibbles indexing quant.IQ4NLValues().
 	// Its "pack" is a copy of the blocks, read through jlm.DecodeVerbatim.
-	// QuantOf never returns it; only the device tier asks, via VerbatimOf.
+	// QuantOf never returns it; a weight is IQ4NLP.
 	IQ4NL
 	// NVFP4 and MXFP8 are quant.NVFP4 and quant.MXFP8 as the container lays
 	// their rows out (jlm.TypeNV4, jlm.TypeMX8): verbatim like IQ4NL, read
@@ -61,11 +61,14 @@ const (
 	// to an f16 d and dmin, each with a four-bit scale and a four-bit
 	// minimum, the two one byte of the sc plane as the file stores them.
 	Q2K
+	// IQ4NLP is quant.IQ4_NL packed: IQ4XS's code plane and table with
+	// Q4_0's scales, an f16 d to each 32-wide block and no sub-block scale.
+	IQ4NLP
 )
 
 func (q Quant) String() string {
 	return [...]string{"Q4_0", "Q8_0", "Q4_K", "Q3_K", "Q5_K", "Q6_K", "Q5_0", "MXFP4",
-		"F32", "F16", "BF16", "Q5_1", "TQ2", "TQ2F", "IQ4_NL", "NVFP4", "MXFP8", "IQ4_XS", "Q2_K"}[q]
+		"F32", "F16", "BF16", "Q5_1", "TQ2", "TQ2F", "IQ4_NL", "NVFP4", "MXFP8", "IQ4_XS", "Q2_K", "IQ4_NLP"}[q]
 }
 
 // FloatOf maps an unquantized weight type to its device format.
@@ -228,6 +231,8 @@ func qtab(q Quant) qinfo {
 		return qinfo{bits: 4, sub: 32, blockB: 136, blockE: 256, perSuper: 8, scOff: -32, codes: true}
 	case Q2K:
 		return qinfo{bits: 2, sub: 16, biasArray: true, blockB: 84, blockE: 256, perSuper: 16, scBits: 4}
+	case IQ4NLP:
+		return qinfo{bits: 4, sub: 32, blockB: 18, blockE: 32, perSuper: 1, codes: true}
 	// A "block" of a float format is one 32-element activation block.
 	case Float32:
 		return qinfo{sub: 32, blockB: 128, blockE: 32, perSuper: 1, float: 4}
@@ -258,7 +263,7 @@ func Codes(q Quant) *[16]uint8 {
 		return nil
 	}
 	c := mxfp4Codes()
-	if q == IQ4XS {
+	if q == IQ4XS || q == IQ4NLP {
 		c = iq4Codes()
 	}
 	return &c

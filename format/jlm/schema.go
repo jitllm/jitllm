@@ -68,8 +68,9 @@ const (
 
 	// TypeIQ4NL is GGUF's IQ4_NL, carried verbatim in its own 18-byte blocks
 	// (an f16 scale and 32 nibbles indexing quant.IQ4NLValues()). It is not
-	// packed: the only tensor that may be this type is a row table
-	// (RoleNGramTable), read a row at a time and gathered, never multiplied.
+	// packed: the only tensor that may be this type is a row table, read a
+	// row at a time and gathered, never multiplied. Every other IQ4_NL
+	// tensor is TypeIQ4.
 	TypeIQ4NL Type = 13
 
 	// TypeTQ2 is a ternary weight (GGUF's TQ2_0, into which TQ1_0 and
@@ -107,8 +108,12 @@ const (
 	// sharing a byte of the sc plane, four sub-blocks a word: the weight is
 	// d*sc*q - dmin*m.
 	TypeQ2S Type = 19
+	// TypeIQ4 is GGUF's IQ4_NL packed: TypeIQ4S's code plane and table with
+	// TypeQ4's scales, an f16 d to each 32-wide block: the weight is
+	// d*Codes[q], the bias zero.
+	TypeIQ4 Type = 20
 
-	typeMax = TypeQ2S
+	typeMax = TypeIQ4
 )
 
 // Valid reports whether t is a code this format defines. A file carrying
@@ -155,6 +160,8 @@ func (t Type) String() string {
 		return "iq4s"
 	case TypeQ2S:
 		return "q2s"
+	case TypeIQ4:
+		return "iq4"
 	}
 	return "type(" + itoa(uint64(t)) + ")"
 }
@@ -222,6 +229,9 @@ func Layout(t Type) (TypeLayout, bool) {
 		return TypeLayout{Sub: 32, Planes: [2]int{4, 0}, SuperSub: 8, ScaleOff: -32, Codes: &codes}, true
 	case TypeQ2S:
 		return TypeLayout{Sub: 16, Planes: [2]int{2, 0}, SuperSub: 16, HasMin: true, ScaleBits: 4}, true
+	case TypeIQ4:
+		codes := iq4sCodes()
+		return TypeLayout{Sub: 32, Planes: [2]int{4, 0}, SuperSub: 1, Codes: &codes}, true
 	}
 	return TypeLayout{}, false
 }
@@ -936,11 +946,24 @@ func SourceType(t Type) (quant.Type, bool) {
 		return quant.IQ4_XS, true
 	case TypeQ2S:
 		return quant.Q2_K, true
+	case TypeIQ4:
+		return quant.IQ4_NL, true
 	}
 	return 0, false
 }
 
-// TypeOf is SourceType's inverse, for a converter.
+// RowTableType is the type a row table of t's elements is stored as: a row
+// table is verbatim (File.RowTable), so a packed IQ4_NL keeps its source
+// blocks; every other type is itself.
+func RowTableType(t Type) Type {
+	if t == TypeIQ4 {
+		return TypeIQ4NL
+	}
+	return t
+}
+
+// TypeOf is SourceType's inverse, for a converter; a row table takes
+// RowTableType of it.
 func TypeOf(t quant.Type) (Type, bool) {
 	switch t {
 	case quant.F32:
@@ -968,7 +991,7 @@ func TypeOf(t quant.Type) (Type, bool) {
 	case quant.Q6_K:
 		return TypeQ6S, true
 	case quant.IQ4_NL:
-		return TypeIQ4NL, true
+		return TypeIQ4, true
 	case quant.TQ2_0:
 		return TypeTQ2, true
 	case quant.TQ2_F32:
