@@ -243,7 +243,7 @@ func serve(args []string) {
 	tuneStore := fs.String("tune-store", tuneDir(),
 		"directory jitllmd keeps what it measures and tunes on this machine in -- each device's profile, measured once "+
 			"and pricing it ahead of the hardware table, the tuners' answers and each model's observed step scales -- "+
-			"read again at the next start; off keeps nothing, measures nothing and prices every device from the table "+
+			"read again at the next start; off keeps nothing on disk and measures only a device the table holds no row of "+
 			"(default: JITLLM_TUNE_STORE, else jitllm under the user's cache directory)")
 	noStore := fs.Bool("no-mem-cache", false,
 		"turn off each model's memory cache: every request prefills its whole prompt")
