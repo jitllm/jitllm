@@ -1498,8 +1498,10 @@ func (g *devTier) seedSpace(ls []*layer, stride int) {
 // unseed gives a seed's room to a block that needs n bytes beside the
 // blocks placed before it: blocks outrank the space. Its blocks go back to
 // their plain banks, their forms over the seed freed, and are formed over
-// the plain banks at the placement that seeded them; the space is sized
-// where the placement closes, from what the blocks leave. Callers hold g.mu.
+// the plain banks here, at each type their history is held as, before the
+// block asking takes the room: the blocks placed first keep theirs. The
+// space is sized where the placement closes, from what the blocks leave.
+// Callers hold g.mu.
 func (g *devTier) unseed(n uint64) {
 	sp := g.space
 	if sp == nil || !sp.seed || !g.room(n-min(n, sp.bytes())) {
@@ -1516,8 +1518,9 @@ func (g *devTier) unseed(n uint64) {
 		}
 	}
 	g.CachesDropped += len(lis)
+	g.Unseeds++
 	for _, li := range lis {
-		g.prewarmComposedBlock(li, true)
+		g.eachHistType(li, func() { g.prewarmComposedBlock(li, true) })
 	}
 }
 

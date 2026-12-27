@@ -833,10 +833,11 @@ type Stats struct {
 	SpacesMade, SpaceYields              int
 	// CachesDropped counts expert caches given back for room (dropCaches),
 	// SpaceShrinks the spaces made smaller for it with their blocks kept in
-	// them (shrinkSpace), and CacheBytes is what the caches sized after
-	// placement hold now.
-	CachesDropped, SpaceShrinks int
-	CacheBytes                  uint64
+	// them (shrinkSpace), Unseeds the seeded spaces given back to a block
+	// placed after them (unseed), and CacheBytes is what the caches sized
+	// after placement hold now.
+	CachesDropped, SpaceShrinks, Unseeds int
+	CacheBytes                           uint64
 	// StreamCacheSize is the largest expert cache a block was given, in
 	// sheets: the check that an auto-sized cache is the size intended.
 	StreamCacheSize int
@@ -1381,6 +1382,7 @@ func (s *Stats) add(o Stats) {
 	s.SpaceYields += o.SpaceYields
 	s.CachesDropped += o.CachesDropped
 	s.SpaceShrinks += o.SpaceShrinks
+	s.Unseeds += o.Unseeds
 	s.CacheBytes += o.CacheBytes
 	s.StreamCacheSize = max(s.StreamCacheSize, o.StreamCacheSize)
 	s.SpaceBounded += o.SpaceBounded

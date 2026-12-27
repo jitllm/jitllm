@@ -10,17 +10,19 @@ import (
 	"github.com/jitllm/jitllm/nn"
 )
 
-// TestADecodeStepReplaysNoPromptRecording: a prompt one row past its
-// reserved width ends in a call of one row, which asks its blocks' prompt
-// parts (rowsKind) and is recorded like a decode step of one row. The
-// decode steps after it run their blocks' block parts, from a recording of
-// their own: every block step of every token is a composed block's, and no
-// prompt part runs at a step.
+// TestADecodeStepReplaysNoPromptRecording: a prompt one row past the
+// card's reserved width ends in a composed call of that one row (the rows
+// the call's), which asks its blocks' prompt parts (rowsKind) and, the head
+// at home, is recorded like a decode step of one row. The decode steps after
+// the prompt run their blocks' block parts, from recordings of their own: no
+// prompt part runs at a step, and every block step of every token is a
+// composed block's.
 //
 // VIOLATION SIGNATURE. A recording keyed without the part its blocks are
-// asked as serves the decode steps from the prompt's call: each token's
-// block steps are replayed prompt parts (ReplayedPart(ComposedPrompt) at a
-// step), and the block steps counted fall short of the tokens'.
+// asked as serves the decode steps from a prompt's call: each token's block
+// steps are replayed prompt parts (ReplayedPart of ComposedPrompt at a
+// step), and the block steps counted fall short of the tokens' (synth-dots1
+// under the streamed-budget gate: 60 of 144).
 func TestADecodeStepReplaysNoPromptRecording(t *testing.T) {
 	const width = 32
 	ran := 0
@@ -39,20 +41,20 @@ func TestADecodeStepReplaysNoPromptRecording(t *testing.T) {
 			for i := range ids {
 				ids[i] = int32((i*37 + 11) % m.Vocab.Size())
 			}
-			toks := make([]int32, 12)
+			toks := make([]int32, 24)
 			for i := range toks {
-				toks[i] = int32((i*53 + 7) % m.Vocab.Size())
+				toks[i] = ids[i%len(ids)]
 			}
 			for _, dev := range stepDevices() {
 				t.Run(dev, func(t *testing.T) {
-					opts := append([]gpu.Option{gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff),
-						gpu.WithConfig(func(c *gpu.Config) { c.PromptRows, c.StepRows = width, 0 })}, testTierOpts(t)...)
-					g, err := openGPU(t, opts...)
+					opts := []gpu.Option{gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff),
+						gpu.WithConfig(func(c *gpu.Config) { c.PromptRows, c.StepRows = width, 0 })}
+					g, err := openGPU(t, append(opts, testTierOpts(t)...)...)
 					if err != nil || g == nil {
 						noDevice(t, dev, err)
 					}
 					defer g.Close()
-					s := testInstance(t, m, len(ids)+len(toks)+4)
+					s := testInstance(t, m, len(ids)+len(toks)+4, WithHeadPlacement(false))
 					defer s.Close()
 					s.SetDeviceFallback(false)
 					if err := s.SetDevice(g); err != nil {
@@ -71,14 +73,16 @@ func TestADecodeStepReplaysNoPromptRecording(t *testing.T) {
 						}
 					}
 					b := g.Stats()
-					blocks, prompts := servedSince(a, b, nn.ComposedBlock), servedSince(a, b, nn.ComposedPrompt)
-					t.Logf("%d prompt rows at a width of %d: %d recording(s) made by the prompt, %d replayed decoding; %d block steps, %d prompt parts at a step, of %d",
-						len(ids), b.ReservedPrompt, a.Captures, b.Replays-a.Replays, blocks, prompts, len(toks)*m.Cfg.NLayer)
-					if a.Captures == 0 || b.Replays == a.Replays {
-						t.Fatalf("%d recording(s) by the prompt and %d replayed decoding: the configuration under test was not selected", a.Captures, b.Replays-a.Replays)
+					blocks := servedSince(a, b, nn.ComposedBlock) - (b.CardRedone - a.CardRedone)
+					prompts := servedSince(a, b, nn.ComposedPrompt)
+					t.Logf("%d prompt rows at a reserved width of %d, %d recording(s) made by the prompt; decoding %d replayed: %d block steps, %d prompt parts at a step, of %d",
+						len(ids), a.ReservedPrompt, a.Captures, b.Replays-a.Replays, blocks, prompts, len(toks)*m.Cfg.NLayer)
+					if a.ReservedPrompt != width || a.Captures == 0 || b.Replays == a.Replays {
+						t.Fatalf("a reserved width of %d, %d recording(s) by the prompt and %d replayed decoding: the configuration under test was not selected",
+							a.ReservedPrompt, a.Captures, b.Replays-a.Replays)
 					}
-					if blocks != len(toks)*m.Cfg.NLayer || prompts != 0 {
-						t.Fatalf("%d block steps and %d prompt parts at a step, of %d block steps decoded", blocks, prompts, len(toks)*m.Cfg.NLayer)
+					if prompts != 0 || blocks != len(toks)*m.Cfg.NLayer {
+						t.Fatalf("%d prompt parts at a step and %d block steps, of %d block steps decoded", prompts, blocks, len(toks)*m.Cfg.NLayer)
 					}
 					ran++
 				})
