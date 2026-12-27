@@ -1,8 +1,16 @@
 package server
 
 import (
+	"bufio"
 	"context"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"runtime"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,18 +20,19 @@ import (
 )
 
 // TestASecondSessionOnACardTheLoadFilled is the report's load: Qwen3.5-4B
-// onto "auto" with a card budget of the 2,144,993,280 bytes another
-// program's 2 GiB left free on a 4 GiB card, LoadOptions.Sessions unset, so
-// the load fills the card itself and puts the rest on the CPU. A first
+// onto "auto" on a card another device handle holds down to the
+// 2,144,993,280 bytes the report's card had free, LoadOptions.Sessions
+// unset, so the load fills the card itself and puts the rest on the CPU. The
+// arms give the card that budget too ("auto=BYTES"), as a card whose
+// keep-free floor is spent, except held, which loads "auto" alone. A first
 // session answers and stays open, its state on the card; a second session's
 // prompt and generate run after it, and again while the first is
 // mid-generate, and as two model_id requests at once and a third after
-// them. held is the report's card itself: another device handle holds all but
-// that much of the card and the load is "auto" with no budget, so the card's
-// pool is what is free; heldbudget gives the card that budget too, as a
-// card whose keep-free floor is spent. Each answers as it does alone, up to a near tie.
+// them. Each answers as it does alone, up to a near tie.
 func TestASecondSessionOnACardTheLoadFilled(t *testing.T) {
 	path := modelPath(t, "qwen35/Qwen3.5-4B-Q4_K_M.jlm")
+	// Held once, for every arm, and let go after every engine has closed.
+	holdTheCard(t, 2144993280)
 	prompts := []string{"The capital of France is Paris. The capital of Italy is", "Once upon a time, in a small village by the sea,"}
 	const n = 16
 	report := func(t *testing.T, e *Engine, what string) {
@@ -42,12 +51,8 @@ func TestASecondSessionOnACardTheLoadFilled(t *testing.T) {
 		e := New(admitConfig(Config{Version: "test"}))
 		t.Cleanup(e.Close)
 		ids := []string{"auto=2144993280"}
-		switch t.Name() {
-		case "TestASecondSessionOnACardTheLoadFilled/held":
-			holdTheCard(t, 2144993280)
+		if t.Name() == "TestASecondSessionOnACardTheLoadFilled/held" {
 			ids = []string{"auto"}
-		case "TestASecondSessionOnACardTheLoadFilled/heldbudget":
-			holdTheCard(t, 2144993280)
 		}
 		lm, err := e.LoadModel(LoadOptions{Path: path, ModelID: "m", DeviceIDs: ids})
 		if err != nil {
@@ -102,13 +107,18 @@ func TestASecondSessionOnACardTheLoadFilled(t *testing.T) {
 	}
 	alone := make([][]int32, len(prompts))
 	for i, p := range prompts {
-		e := load(t)
-		open(t, e, "x")
-		got, err := gen(e, "x", p, nil)
-		if err != nil {
-			t.Fatalf("prompt %d alone: %v", i, err)
-		}
-		alone[i] = got
+		t.Run(fmt.Sprintf("alone%d", i), func(t *testing.T) {
+			e := load(t)
+			open(t, e, "x")
+			got, err := gen(e, "x", p, nil)
+			if err != nil {
+				t.Fatalf("prompt %d alone: %v", i, err)
+			}
+			alone[i] = got
+		})
+	}
+	if t.Failed() {
+		return
 	}
 	same := func(t *testing.T, i int, got []int32) {
 		t.Helper()
@@ -138,25 +148,6 @@ func TestASecondSessionOnACardTheLoadFilled(t *testing.T) {
 		}
 	})
 	t.Run("held", func(t *testing.T) {
-		e := load(t)
-		open(t, e, "a")
-		open(t, e, "b")
-		a, err := gen(e, "a", prompts[0], nil)
-		if err != nil {
-			t.Fatalf("the first session: %v", err)
-		}
-		same(t, 0, a)
-		b, err := gen(e, "b", prompts[1], nil)
-		if err != nil {
-			t.Fatalf("the second session, the first open beside it: %v", err)
-		}
-		same(t, 1, b)
-		report(t, e, "after the second session")
-		if _, err := gen(e, "a", prompts[0], nil); err != nil {
-			t.Fatalf("the first session after the second: %v", err)
-		}
-	})
-	t.Run("heldbudget", func(t *testing.T) {
 		e := load(t)
 		open(t, e, "a")
 		open(t, e, "b")
@@ -236,43 +227,80 @@ func TestASecondSessionOnACardTheLoadFilled(t *testing.T) {
 	})
 }
 
-// holdTheCard allocates the first CUDA card's memory down to free bytes
-// through a device handle of its own, as another program holding it would,
-// and lets it go when t ends.
+// holdTheCard holds the first CUDA card's memory down to free bytes from a
+// process of its own, as another program holding it would: this test binary
+// again, whose TestMain holds it (holdTheCardHere) until its stdin closes,
+// which t's end does.
 func holdTheCard(t *testing.T, free uint64) {
 	t.Helper()
+	cmd := exec.Command(os.Args[0])
+	cmd.Env = append(os.Environ(), "JITLLM_TEST_HOLD_CARD="+strconv.FormatUint(free, 10))
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		in.Close()
+		if err := cmd.Wait(); err != nil {
+			t.Errorf("the process holding the card: %v", err)
+		}
+	})
+	line, err := bufio.NewReader(out).ReadString('\n')
+	if err != nil || !strings.HasPrefix(line, "held ") {
+		t.Fatalf("the process holding the card said %q: %v", line, err)
+	}
+	t.Log(strings.TrimSpace(line))
+}
+
+// holdTheCardHere is holdTheCard's process: it allocates the first CUDA
+// card's memory down to free bytes, says so on stdout, and holds it until
+// stdin closes.
+func holdTheCardHere(free string) {
+	want, err := strconv.ParseUint(free, 10, 64)
+	if err != nil {
+		fmt.Println("refused:", err)
+		os.Exit(2)
+	}
 	d, err := backend.OpenCUDAWith(0, backend.Opts{Admit: testdevices.Admit()})
 	if err != nil {
-		t.Fatalf("no CUDA card to hold: %v", err)
+		fmt.Println("refused:", err)
+		os.Exit(2)
 	}
 	fr, ok := d.(backend.FreeReader)
 	if !ok {
-		d.Close()
-		t.Fatal("the CUDA device reads no free memory")
+		fmt.Println("refused: the CUDA device reads no free memory")
+		os.Exit(2)
 	}
+	const chunk = 256 << 20
 	var bufs []backend.Buf
 	var held uint64
-	t.Cleanup(func() {
-		for _, b := range bufs {
-			b.Free()
-		}
-		d.Close()
-	})
-	const chunk = 256 << 20
 	for {
 		now, _, err := fr.FreeMem()
 		if err != nil {
-			t.Fatal(err)
+			fmt.Println("refused:", err)
+			os.Exit(2)
 		}
-		if now <= free {
-			t.Logf("the card has %d bytes free, %d held", now, held)
-			return
+		if now <= want {
+			fmt.Printf("held %d bytes; the card has %d free\n", held, now)
+			break
 		}
-		n := min(uint64(chunk), now-free)
+		n := min(uint64(chunk), now-want)
 		b, err := d.Alloc(int(n))
 		if err != nil {
-			t.Fatalf("holding the card down to %d bytes free: %v", free, err)
+			fmt.Println("refused:", err)
+			os.Exit(2)
 		}
 		bufs, held = append(bufs, b), held+n
 	}
+	io.Copy(io.Discard, os.Stdin)
+	runtime.KeepAlive(bufs)
+	os.Exit(0)
 }

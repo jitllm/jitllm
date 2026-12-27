@@ -12,6 +12,10 @@ import (
 // admits one (internal/testdevices); every device open here carries the
 // selection itself.
 func TestMain(m *testing.M) {
+	if v := os.Getenv("JITLLM_TEST_HOLD_CARD"); v != "" {
+		holdTheCardHere(v)
+		return
+	}
 	// A Vulkan driver held for the binary's life keeps the ICDs loaded while
 	// the tests open and close their own (vulkan.Driver).
 	keep, _ := backend.NewVulkanDriver(backend.Opts{Admit: testdevices.Admit()})
