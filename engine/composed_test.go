@@ -511,7 +511,7 @@ func TestComposedBlocksServeApart(t *testing.T) {
 					parts := nn.ComposedBlock | nn.ComposedHead
 					got, st, _ := composedDecode(t, m, nil, dev, ids, toks, parts, true, false)
 					served, declined := st.ServedPart(nn.ComposedBlock)
-					copies, _ := st.ServedPart(nn.CopiedOut)
+					copies, _ := st.ServedPart(copiedOut)
 					if served != len(toks)*m.Cfg.NLayer || declined != 0 {
 						t.Fatalf("%d block steps served and %d declined of %d: %s",
 							served, declined, len(toks)*m.Cfg.NLayer, declinesOf(st))
@@ -618,12 +618,12 @@ func TestComposedBlocksServe(t *testing.T) {
 		// stream puts a mixture's routed experts in pages on the card.
 		stream streamArm
 	}
-	arms := []arm{{"whole step", nn.ComposedStep, 0, 0}}
+	arms := []arm{{"whole step", composedParts, 0, 0}}
 	for k := 2; k <= matrixTileCount(); k++ {
-		arms = append(arms, arm{fmt.Sprintf("whole step at matrix tile %d", k), nn.ComposedStep, k, 0})
+		arms = append(arms, arm{fmt.Sprintf("whole step at matrix tile %d", k), composedParts, k, 0})
 	}
-	arms = append(arms, arm{"whole step, experts streamed under a budget", nn.ComposedStep, 0, streamBudget},
-		arm{"whole step, experts cached in pages", nn.ComposedStep, 0, streamCache})
+	arms = append(arms, arm{"whole step, experts streamed under a budget", composedParts, 0, streamBudget},
+		arm{"whole step, experts cached in pages", composedParts, 0, streamCache})
 	for f, by := range budgetElsewhere() {
 		if !slices.Contains(servedModels(), by) {
 			t.Fatalf("%s's budget arm runs on %s, which the gate does not serve", f, by)
@@ -761,7 +761,7 @@ func TestComposedBlocksServe(t *testing.T) {
 						for _, p := range panel {
 							var tr tierRun
 							pi := len(r[g])
-							tr.ref = unsplitRef(t, m, dev, p.ids, p.toks, nn.ComposedStep, noGraph, instOpts...)
+							tr.ref = unsplitRef(t, m, dev, p.ids, p.toks, composedParts, noGraph, instOpts...)
 							// Where the GGUF oracle does not read the model the
 							// band is the floor: the reference stands for
 							// itself.

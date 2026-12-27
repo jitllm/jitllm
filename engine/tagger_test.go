@@ -326,7 +326,7 @@ func TestTagReadoutComposesOnTheCPU(t *testing.T) {
 			if err := tg.st.TagReadout(rows, n, req, out); err != nil {
 				t.Fatal(err)
 			}
-			if ps, pd := tg.st.Account(nn.CPU).Steps.Of(nn.ComposedPool); ps == 0 || len(nonZero(pd[:])) != 0 {
+			if ps, pd := tg.st.Account(nn.CPU).Steps.Of(composedPool); ps == 0 || len(nonZero(pd[:])) != 0 {
 				t.Fatalf("the composed readout served %d, declines %v", ps, nonZero(pd[:]))
 			}
 			seen := map[int]bool{}

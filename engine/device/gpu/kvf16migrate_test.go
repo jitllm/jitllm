@@ -92,7 +92,7 @@ func typedHistoryTravelsRounded(t *testing.T, dv backend.Device, kvh, dim, pos i
 			}
 		}
 	}
-	if n, _ := g.Stats().ServedPart(nn.ConvertedHalves); n == 0 {
+	if n, _ := g.Stats().ServedPart(nn.Parts(1<<nn.PartHalves)); n == 0 {
 		t.Fatal("the history travelled without the card's own binary16 conversions")
 	}
 }

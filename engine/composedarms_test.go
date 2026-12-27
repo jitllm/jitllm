@@ -17,8 +17,17 @@ import (
 // whole, and holds the arm to the gate's own bar and to the composer having
 // served (composedRan).
 
-// composedParts is what a composed arm asks the composer for.
-const composedParts = nn.ComposedStep
+// The parts only the gates select: composedParts is what a composed arm
+// asks the composer for.
+const (
+	composedRows    nn.Parts = 1 << nn.PartRows
+	convertedHalves nn.Parts = 1 << nn.PartHalves
+	composedMTP     nn.Parts = 1 << nn.PartMTP
+	composedPool    nn.Parts = 1 << nn.PartPool
+	copiedOut       nn.Parts = 1 << nn.PartCopy
+	composedParts            = nn.ComposedEmbed | nn.ComposedTable | nn.ComposedBlock | nn.ComposedPrompt |
+		nn.ComposedTower | composedRows | nn.ComposedHead | nn.ComposedSample
+)
 
 // composedOf is the parts g's composer serves of m: every part where the
 // front end states every block of m as ops, and nothing where it does not.
@@ -28,7 +37,7 @@ func composedOf(m *model.Model, g *gpu.GPU) nn.Parts {
 			return 0
 		}
 	}
-	return nn.ComposedStep
+	return composedParts
 }
 
 // composedNoGraph is the reason the tier declines a block the front end

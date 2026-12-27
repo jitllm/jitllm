@@ -13,10 +13,10 @@ import (
 	"github.com/jitllm/jitllm/nn"
 )
 
-// Rows apart from any block (nn.ComposedRows, nn.RowsPart): the tower's
+// Rows apart from any block (nn.PartRows, nn.RowsPart): the tower's
 // entry over a picture and its projector over its last block's rows, a
 // prediction block's entry over its tokens and the trunk's hidden rows
-// (nn.ComposedMTP), graphs of generic ops the model states, formed by the
+// (nn.PartMTP), graphs of generic ops the model states, formed by the
 // composer and run on the card holding the highest block, in a submission
 // of their own, the rows uploaded and read back. The weights are held for
 // the model as the head is, at no block's slot; a call forms nothing past

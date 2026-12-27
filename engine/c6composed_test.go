@@ -163,7 +163,7 @@ func servesComposed(t *testing.T, m *model.Model, ids []int32, bound float64, vs
 func wholeStepC6(t *testing.T, m *model.Model, dev string, prompt, toks []int32, want [][]float32, bound float64, io ...Option) {
 	t.Helper()
 	decode := func(after func(*Instance)) (worst float64, flips int) {
-		got, st, _ := composedDecodeWith(t, m, io, dev, prompt, toks, nn.ComposedStep, true, false, after)
+		got, st, _ := composedDecodeWith(t, m, io, dev, prompt, toks, composedParts, true, false, after)
 		ne, de := st.ServedPart(nn.ComposedEmbed)
 		np, dp := st.ServedPart(nn.PromptEmbed)
 		if ne != len(toks) || de != 0 || np == 0 || dp != 0 {

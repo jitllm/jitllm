@@ -824,7 +824,7 @@ func auditComposedCPU(t *testing.T, name, path string, opts ...Option) {
 		if served == 0 {
 			t.Fatal("the taggings served no block step on the composed CPU")
 		}
-		if ps, _ := tg.st.Account(nn.CPU).Steps.Of(nn.ComposedPool); ps == 0 {
+		if ps, _ := tg.st.Account(nn.CPU).Steps.Of(composedPool); ps == 0 {
 			t.Fatal("the taggings served no readout on the composed CPU")
 		}
 		return

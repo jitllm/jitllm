@@ -59,7 +59,7 @@ func TestGemma4ServesComposed(t *testing.T) {
 						}
 						return w
 					}
-					got, st, _ := composedDecode(t, m, openOpts, dev, prompt, toks, nn.ComposedStep, true, false)
+					got, st, _ := composedDecode(t, m, openOpts, dev, prompt, toks, composedParts, true, false)
 					served, td := st.ServedPart(nn.ComposedTable)
 					served += st.ReplayedPart(nn.ComposedTable)
 					nb, db := st.ServedPart(nn.ComposedBlock)
@@ -77,7 +77,7 @@ func TestGemma4ServesComposed(t *testing.T) {
 					if !(hostW < bound) {
 						t.Fatalf("the composed step is %.3e from the host, bound %g", hostW, bound)
 					}
-					bad, _, _ := composedDecodeWith(t, m, openOpts, dev, prompt, toks, nn.ComposedStep, true, false, nil, gpu.WithRopeFault(2, 16))
+					bad, _, _ := composedDecodeWith(t, m, openOpts, dev, prompt, toks, composedParts, true, false, nil, gpu.WithRopeFault(2, 16))
 					badW := from(bad, host, promptLen-1)
 					t.Logf("%s: every row's table at twice its position and 16 past: %.3e from the host", dev, badW)
 					if !(badW > 100*hostW) || !(badW > 10*bound) {

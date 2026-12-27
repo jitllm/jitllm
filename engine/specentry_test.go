@@ -128,7 +128,7 @@ func specEntry(t *testing.T, m *model.Model, io []Option, prompt []int32, n int,
 	defer sp.Close()
 	sp.oracle, sp.corrupt = oracle, oracleCorrupt
 	d := sp.Draft()
-	cardBefore, _ := d.Account(card).Steps.Of(nn.ComposedMTP)
+	cardBefore, _ := d.Account(card).Steps.Of(composedMTP)
 	y, err := sp.Start(prompt, nil)
 	if err != nil {
 		t.Fatalf("%v (the device's last error: %s)", err, g.Err())
@@ -151,10 +151,10 @@ func specEntry(t *testing.T, m *model.Model, io []Option, prompt []int32, n int,
 	e.blockOnCard = d.GPULayers() == 1
 	e.onCard = e.blockOnCard && d.HeadOnDevice()
 	e.where = fmt.Sprintf("the draft: %d block, head %v (%v); %s", d.GPULayers(), d.HeadOnDevice(), d.DeviceDeclines(), g.Err())
-	served, _ := d.Account(card).Steps.Of(nn.ComposedMTP)
+	served, _ := d.Account(card).Steps.Of(composedMTP)
 	e.cardServed = served - cardBefore
 	var declined [nn.NumDeclines]int
-	e.cpuServed, declined = d.Account(nn.CPU).Steps.Of(nn.ComposedMTP)
+	e.cpuServed, declined = d.Account(nn.CPU).Steps.Of(composedMTP)
 	for _, k := range declined {
 		e.cpuDeclined += k
 	}
@@ -221,8 +221,8 @@ func (r *specRun) close() { r.sp.Close(); r.st.Close() }
 // entryCalls is what the draft's devices served of its entry: the CPU
 // device's and card's.
 func entryCalls(d *Instance, card string) (cpu, dev int) {
-	cpu, _ = d.Account(nn.CPU).Steps.Of(nn.ComposedMTP)
-	dev, _ = d.Account(card).Steps.Of(nn.ComposedMTP)
+	cpu, _ = d.Account(nn.CPU).Steps.Of(composedMTP)
+	dev, _ = d.Account(card).Steps.Of(composedMTP)
 	return cpu, dev
 }
 

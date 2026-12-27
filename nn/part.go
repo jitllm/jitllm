@@ -106,29 +106,12 @@ const (
 	// PromptEmbed counts what ComposedEmbed serves of a prompt chunk's input
 	// rows (Stats.ServedPart), apart from a decode step's.
 	PromptEmbed Parts = 1 << PartEmbedRows
-	// CopiedOut selects in Stats.ServedPart the copies of block outputs
-	// written apart from x (servedCopy): a block the composer serves asks
-	// for one where it needs it.
-	CopiedOut Parts = 1 << PartCopy
 	// ComposedTower serves a non-causal call's blocks whole from their
 	// graphs: a vision tower's, over a picture's rows (the card's runserve.go).
 	ComposedTower Parts = 1 << PartTower
-	// ComposedRows serves a picture's rows apart from its blocks from their
-	// graphs: a tower's entry and projector (RowsPart, picrows.go).
-	ComposedRows Parts = 1 << PartRows
-	// ConvertedHalves selects in Stats.ServedPart a binary16 history page's
-	// conversions a migration ran (the card's kvhalves.go).
-	ConvertedHalves Parts = 1 << PartHalves
-	// ComposedMTP serves a prediction block's entry, ComposedPool an
-	// embedding model's readout.
-	ComposedMTP  Parts = 1 << PartMTP
-	ComposedPool Parts = 1 << PartPool
 	// EveryPart is every part the composer serves, for a count over all of
 	// them.
 	EveryPart Parts = 1<<NumParts - 2
-	// ComposedStep is every part of a step: its input rows, tables, blocks
-	// (a prompt chunk's and a picture's among them), head and token.
-	ComposedStep = ComposedEmbed | ComposedTable | ComposedBlock | ComposedPrompt | ComposedTower | ComposedRows | ComposedHead | ComposedSample
 )
 
 // Steps is what a device served an instance, part by part: the steps the

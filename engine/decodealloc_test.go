@@ -113,8 +113,8 @@ func TestDecodeDoesNotAllocateAcrossTheCPU(t *testing.T) {
 							s.Allocated, s.BudgetUsed, s.ScratchBytes)
 					}
 					t.Logf("after the arm the card holds %d bytes, its ledger charges %d (%d its scratch, %d rounding)", s.Allocated, s.BudgetUsed, s.ScratchBytes, s.RoundingBytes)
-					n0, _ := r0.ServedPart(nn.ConvertedHalves)
-					n1, _ := s.ServedPart(nn.ConvertedHalves)
+					n0, _ := r0.ServedPart(convertedHalves)
+					n1, _ := s.ServedPart(convertedHalves)
 					// A history past the rows' is held at f32 on the card: no
 					// conversion crosses it.
 					if want := c.f16 && !past; want != (n1 > n0) {

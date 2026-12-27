@@ -33,8 +33,8 @@ func TestPlacedPromptsCompileNothing(t *testing.T) {
 		name     string
 		composed nn.Parts
 	}{
-		{"newarch/Ministral-3-3B-Instruct-2512-Q4_K_M.gguf", nn.ComposedStep},
-		{"Llama-3.2-1B-Instruct-Q4_K_M.gguf", nn.ComposedStep},
+		{"newarch/Ministral-3-3B-Instruct-2512-Q4_K_M.gguf", composedParts},
+		{"Llama-3.2-1B-Instruct-Q4_K_M.gguf", composedParts},
 	} {
 		name := arm.name
 		p := testmodels.Path(name)

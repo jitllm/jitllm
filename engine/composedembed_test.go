@@ -32,7 +32,7 @@ func TestComposedEmbeddingDecoderOnCPU(t *testing.T) {
 			}
 			defer e.Close()
 			got := embedTexts(t, m, e, g)
-			ps, pd := e.st.Account(nn.CPU).Steps.Of(nn.ComposedPool)
+			ps, pd := e.st.Account(nn.CPU).Steps.Of(composedPool)
 			bs, bd := e.st.Account(nn.CPU).Steps.Of(nn.ComposedBlock)
 			t.Logf("%s: %d readouts served by the composed pool (declines %v); %d block runs served, declines %v",
 				g.Model, ps, nonZero(pd[:]), bs, nonZero(bd[:]))
@@ -63,7 +63,7 @@ func TestComposedEmbeddingDecoderOnCPU(t *testing.T) {
 				t.Fatal(err)
 			}
 			vbad := embedTexts(t, m, ve, g)
-			vs, _ := ve.st.Account(nn.CPU).Steps.Of(nn.ComposedPool)
+			vs, _ := ve.st.Account(nn.CPU).Steps.Of(composedPool)
 			ve.Close()
 			undoPool()
 			cb := worstCos(vbad, want)

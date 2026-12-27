@@ -51,7 +51,7 @@ func TestComposedRowsServe(t *testing.T) {
 }
 
 // TestComposedRowsTokens decodes composedRowsPrompts together on each
-// device with every part asked of the composer (nn.ComposedStep), every
+// device with every part asked of the composer (composedParts), every
 // row's logits read back: each ragged step's greedy tokens are the
 // composer's sample over its rows, served at every step and declined at
 // none, and each row's token is the host's Greedy over that row's logits,

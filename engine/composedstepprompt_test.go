@@ -15,7 +15,7 @@ import (
 
 // TestComposedPromptRunsOnTheMatrixUnit prefills a two-chunk prompt on a
 // device whose composer serves a step's parts and the prompt's
-// (nn.ComposedStep, the jitllmcomposed build's default): the prompt's
+// (composedParts, the jitllmcomposed build's default): the prompt's
 // projections run on the matrix unit -- a dense model's, and a mixture's
 // routed experts grouped by expert -- at least one matrix launch a block of
 // every chunk (Stats.MatrixPart of the prompt) -- and its logits sit from
@@ -26,7 +26,7 @@ func TestComposedPromptRunsOnTheMatrixUnit(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			m, ids, want := composedPromptModel(t, name)
 			defer m.Close()
-			got, s0, s1 := composedPrompt(t, m, ids, nn.ComposedStep)
+			got, s0, s1 := composedPrompt(t, m, ids, composedParts)
 			n := s1.MatrixPart(nn.ComposedPrompt) - s0.MatrixPart(nn.ComposedPrompt)
 			chunks := (len(ids) + nn.MaxDevicePrefillChunk - 1) / nn.MaxDevicePrefillChunk
 			if n < chunks*m.Cfg.NLayer {
@@ -34,7 +34,7 @@ func TestComposedPromptRunsOnTheMatrixUnit(t *testing.T) {
 					n, chunks, chunks*m.Cfg.NLayer)
 			}
 			e := promptNMSE(t, got, want)
-			tierGot, _, _ := composedPrompt(t, m, ids, nn.ComposedStep&^nn.ComposedPrompt)
+			tierGot, _, _ := composedPrompt(t, m, ids, composedParts&^nn.ComposedPrompt)
 			te := promptNMSE(t, tierGot, want)
 			if !(e <= bandRatio*te) || Greedy(got) != Greedy(want) {
 				t.Fatalf("the prompt's logits NMSE %.3e against the host, the tier's %.3e (band %.1fx), argmax %d against %d",
@@ -42,7 +42,7 @@ func TestComposedPromptRunsOnTheMatrixUnit(t *testing.T) {
 			}
 			t.Logf("%d matrix launches, %d chunks of %d blocks, logits NMSE %.3e against the host, the tier's %.3e", n, chunks, m.Cfg.NLayer, e, te)
 			for k := 2; k <= matrixTileCount(); k++ {
-				got, s0, s1 := composedPromptAt(t, m, ids, nn.ComposedStep, k)
+				got, s0, s1 := composedPromptAt(t, m, ids, composedParts, k)
 				tiled := s1.MatrixTiled
 				n := s1.MatrixPart(nn.ComposedPrompt) - s0.MatrixPart(nn.ComposedPrompt)
 				if tiled == 0 || n < chunks*m.Cfg.NLayer {
