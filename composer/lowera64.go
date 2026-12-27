@@ -97,6 +97,10 @@ func lowerA64(k *Kernel, d Device) (lw Lowered, err error) {
 	if k.Seq == nil {
 		return Lowered{}, fmt.Errorf("the arm64 lowering of %s: the kernel is not ordered", k.Name)
 	}
+	if k.vwords == nil {
+		k.vwords = &vectorMemo{n: -1}
+		defer func() { k.vwords = nil }()
+	}
 	e := &a64Lowerer{k: k, a: &a64.A64{}, top: map[int]int{}, end: map[int]int{}, preset: map[int]bool{},
 		x:   &x86Lowerer{k: k, home: k.Homes(), words: k.VectorWords()},
 		dot: d.ISA&a64.ISADotProd != 0}
