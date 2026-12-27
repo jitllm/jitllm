@@ -1,6 +1,10 @@
 package composer
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/jitllm/jitllm/composer/ir"
+)
 
 // TestWorkersDealsAWeightlessKernel holds the cut Workers makes of a map or
 // reduction reading no weight: one giving each worker Least or more is cut
@@ -78,5 +82,54 @@ func TestWorkersDealsAWeightlessKernel(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestWorkersCutsRowsOwnSheetsForTheWorkers holds the tiles Workers cuts a
+// kernel held to a call's rows into: where a weight's address follows the
+// step's row (each row reads a sheet picked for it), the tiles are cut for
+// the workers, since a unit of rows then shares no tile; where it does not,
+// the tiles stay at most Tile rows, read once for every row. Each weight
+// height is swept, ragged ones among them, and every cut divides it in whole
+// units. The violation: the dense kernel cut for the workers, or the picked
+// one left at Tile.
+func TestWorkersCutsRowsOwnSheetsForTheWorkers(t *testing.T) {
+	const slots = 14
+	dev := Device{Kind: DeviceCPU, Slots: slots, Lanes: 8, ExactDiv: true}
+	p := Workers{Rows: 16, Tile: 64}
+	for _, rows := range []int{16, 48, 64, 128, 208, 512, 768, 1024, 2048} {
+		for _, picked := range []bool{false, true} {
+			axis := 1
+			if picked {
+				axis = 0
+			}
+			k := Kernel{Kind: PrimReduce, Space: []int{8, rows}, Calls: 1, RowsHeld: true, Loops: []Loop{{Trip: 64}},
+				Bufs:  []Buf{{Operand: Operand{Kind: OperandWeight}}},
+				Nodes: []Node{{Op: OpCoord, A: axis, Type: ir.U32}, {Op: OpLoad, Buf: 0, A: 0, Type: ir.U32}}}
+			if got := k.sheetPerRow(); got != picked {
+				t.Fatalf("%d rows: sheetPerRow %v for a weight addressed by axis %d", rows, got, axis)
+			}
+			out, err := p.Apply([]*Kernel{&k}, dev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := tileParts(rows, p.Rows, p.Tile)
+			if picked {
+				want = max(want, workerParts(rows, slots, p.Rows))
+			}
+			tiles := 1
+			if m := out[0]; m.Calls == 2 {
+				tiles = m.Space[1]
+				if !m.TileMajor || tiles*m.Space[2] != rows || m.Space[2]%p.Rows != 0 {
+					t.Fatalf("%d rows, picked %v: cut %v", rows, picked, m.Space)
+				}
+			}
+			if tiles != want {
+				t.Fatalf("%d rows, picked %v: %d tiles, want %d", rows, picked, tiles, want)
+			}
+			if picked && rows >= slots*p.Rows && workerCost(rows, tiles, slots) > (rows+slots-1)/slots+p.Rows {
+				t.Fatalf("%d rows: %d tiles leave the busiest worker %d rows over %d workers", rows, tiles, workerCost(rows, tiles, slots), slots)
+			}
+		}
 	}
 }

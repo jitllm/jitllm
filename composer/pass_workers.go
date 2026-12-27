@@ -44,6 +44,12 @@ func (p Workers) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 		a, parts = p.freeCut(k, d.Slots)
 	case rows:
 		parts = tileParts(k.Space[a], max(p.Rows, 1), p.Tile)
+		if d.Slots > 1 && k.sheetPerRow() {
+			// The step's rows read sheets of their own, so a tile is read
+			// once a row whatever the tiles: the tiles are cut for the
+			// workers, since a step of a unit of rows is its tiles' calls.
+			parts = max(parts, workerParts(k.Space[a], d.Slots, max(p.Rows, 1)))
+		}
 	case k.Kind == PrimScan:
 		// A scan's state row a call: its rows' steps are the call's
 		// loops, with no loop over state rows around them.
@@ -219,6 +225,18 @@ func shareParts(rows, workers, unit int) (int, int) {
 const callsAWorker = 4
 
 // readsWeight reports whether the kernel reads a matrix weight.
+// sheetPerRow reports whether a weight k reads is addressed by the step's
+// row: each row reads a sheet picked for it, so the rows share no weight.
+func (k *Kernel) sheetPerRow() bool {
+	row := k.dependsOn(func(nd Node) bool { return nd.Op == OpCoord && nd.A == 0 })
+	for i, nd := range k.Nodes {
+		if nd.Op.readsBuf() && row[i] && k.Bufs[nd.Buf].Operand.Kind == OperandWeight {
+			return true
+		}
+	}
+	return false
+}
+
 func (k *Kernel) readsWeight() bool {
 	for _, b := range k.Bufs {
 		if b.Operand.Kind == OperandWeight {
