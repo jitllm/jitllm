@@ -339,9 +339,6 @@ type devTier struct {
 	// missSteps counts, by phase (0 a decode token, 1 a prompt chunk), the
 	// steps missUploads priced by the measured rates (missProbeFrom).
 	missSteps [2]int
-	// missUp and missHost are the rates missUploads prices a miss at, the
-	// uploads' and the host runs', recent samples weighing most (rateEst).
-	missUp, missHost rateEst
 }
 
 // newDevice builds the device's view over sh: lane0, the zero session, and

@@ -281,7 +281,7 @@ func (g *devTier) missUploads(sp *expSpace, union, rows int, oneRow bool) bool {
 		g.missTurn++
 		return g.missTurn%2 == 0
 	}
-	up, host := g.missUp.rate(), g.missHost.rate()
+	up, host := g.missRates()
 	if r := g.kb.missRates[0]; r > 0 {
 		up = r
 	}
@@ -353,7 +353,9 @@ func (r rateEst) rate() float64 {
 func (g *devTier) noteUpload(bytes, secs float64) {
 	g.MissUpBytes += bytes
 	g.MissUpSecs += secs
-	g.missUp.add(bytes, secs)
+	g.miss.mu.Lock()
+	g.miss.up.add(bytes, secs)
+	g.miss.mu.Unlock()
 }
 
 // noteHost records a split step's host run of bytes of missed pages in
@@ -361,7 +363,9 @@ func (g *devTier) noteUpload(bytes, secs float64) {
 func (g *devTier) noteHost(bytes, secs float64) {
 	g.MissHostBytes += bytes
 	g.MissHostSecs += secs
-	g.missHost.add(bytes, secs)
+	g.miss.mu.Lock()
+	g.miss.host.add(bytes, secs)
+	g.miss.mu.Unlock()
 }
 
 // missed is the pages the step's selection misses of the space: union

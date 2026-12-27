@@ -817,6 +817,9 @@ type Stats struct {
 	// MissHostSecs those the host ran of split steps: the rates the cost
 	// is measured at (missUploads).
 	MissUpBytes, MissUpSecs, MissHostBytes, MissHostSecs float64
+	// MissRatesPrimed says the miss rates started from the tune store's
+	// (primeMissRates).
+	MissRatesPrimed bool
 	// MissArmSecs, MissArmPages and MissArmSteps are, for uploads (0) and
 	// the host (1), the wall a one-row step took from its selection read to
 	// its page table written, the pages it missed and the steps.
@@ -1360,6 +1363,7 @@ func (s *Stats) add(o Stats) {
 	s.MissUpSecs += o.MissUpSecs
 	s.MissHostBytes += o.MissHostBytes
 	s.MissHostSecs += o.MissHostSecs
+	s.MissRatesPrimed = s.MissRatesPrimed || o.MissRatesPrimed
 	for a := range s.MissArmSecs {
 		s.MissArmSecs[a] += o.MissArmSecs[a]
 		s.MissArmPages[a] += o.MissArmPages[a]
@@ -1932,6 +1936,9 @@ func (g *devTier) keepFreed(n uint64) uint64 {
 // scratch they run in is a lane (devsess.go); a devTier is the three seen
 // together.
 type devShared struct {
+	// miss is the rates missUploads prices a miss at, the card's: every
+	// session's steps measure them.
+	miss missEst
 	// kerns is the card's compiled kernels, which every view's forms share:
 	// two sessions or two instances on one card compile a kernel once. Under
 	// kerns.mu, not mu: forms compile side by side (compileCodes), and a
