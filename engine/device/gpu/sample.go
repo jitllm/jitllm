@@ -314,8 +314,9 @@ func (g *devTier) formRowWalks() {
 // weights, its history or the page space take that room back before any
 // block is paged out, streamed or given fewer slots. The whole row's walk
 // goes before the sampling walk and the widest before the narrower, each
-// only while n does not fit; their rows then draw on the host. Callers hold
-// g.mu.
+// only while n does not fit; their rows then draw on the host. A part let go
+// keeps its form, bare (bareServed): forming it again in the room that comes
+// back (FormOptional) is its buffers, not a composition. Callers hold g.mu.
 func (g *devTier) dropOptional(n uint64) bool {
 	return g.giveOptional(func() bool { return g.room(n) })
 }
@@ -333,7 +334,7 @@ func (g *devTier) giveOptional(fits func() bool) bool {
 	var keys []servedKey
 	g.eachLane(func(l *lane) {
 		for sk, sv := range l.served {
-			if sv != nil && sv.optional && !slices.Contains(keys, sk) {
+			if sv != nil && sv.optional && !sv.bare && !slices.Contains(keys, sk) {
 				keys = append(keys, sk)
 			}
 		}
@@ -352,12 +353,7 @@ func (g *devTier) giveOptional(fits func() bool) bool {
 		if i == 0 {
 			g.dropGraph()
 		}
-		g.eachLane(func(l *lane) {
-			if sv := l.served[sk]; sv != nil {
-				delete(l.served, sk)
-				g.dropPart(sv)
-			}
-		})
+		g.bareServed(func(k servedKey) bool { return k == sk })
 		g.RowWalksWithheld++
 		g.walksOwed = true
 		if fits() {

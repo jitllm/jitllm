@@ -2056,30 +2056,42 @@ func (g *devTier) servedFor(sk servedKey, build func() (composedPart, error)) (*
 	}
 	g.FormTook += time.Since(t0)
 	var in *partInst
+	var roomless error
 	// A block's part formed from its plan holds no buffers: the block is not
 	// here (composeCode).
 	if ownInst(sk) && !g.codeOnly {
 		if in, err = g.instance(f); err != nil {
-			if f.refs == 0 && g.kb.freeIdleCode {
-				delete(g.servedForms, key)
-				f.close()
-			}
 			err = fmt.Errorf("the composed %s: %w", sk.kind, err)
-			// Room is not remembered: the part forms at the next ask, once
-			// a move or a page given back has made it.
-			if errors.As(err, new(partRoomError)) {
-				delete(g.served, sk)
-				g.fail(err.Error())
-				return nil, err
+			room := errors.As(err, new(partRoomError))
+			if !room || !g.optional {
+				if f.refs == 0 && g.kb.freeIdleCode {
+					delete(g.servedForms, key)
+					f.close()
+				}
+				// Room is not remembered: the part forms at the next ask,
+				// once a move or a page given back has made it.
+				if room {
+					delete(g.served, sk)
+					g.fail(err.Error())
+					return nil, err
+				}
+				return nil, fail(err)
 			}
-			return nil, fail(err)
+			// An optional part keeps its form, bare, as one given back for
+			// room does (giveOptional): the room that comes back makes its
+			// buffers (refill) and composes nothing.
+			roomless = err
 		}
 	}
 	f.refs++
 	n, m := len(sl.graph.In), len(sl.graph.Out)
 	sv := &servedPart{sl: sl, formed: sl.clone(), f: f, inst: in, args: f.launchArgs(), in: make([]backend.Buf, n), out: make([]backend.Buf, m), n: n, m: m,
-		plan: g.codeOnly, bare: g.codeOnly, optional: g.optional}
+		plan: g.codeOnly, bare: g.codeOnly || roomless != nil, optional: g.optional}
 	g.served[sk] = sv
+	if roomless != nil {
+		g.fail(roomless.Error())
+		return nil, roomless
+	}
 	switch {
 	case sk.kind == nn.PartBlock && !sk.stream && sk.graph.Block >= 0:
 		if b := sk.graph.Block; b >= len(g.blockForms) {
