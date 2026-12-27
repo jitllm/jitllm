@@ -29,6 +29,12 @@ func (l cpuLowering) Lower(k *Kernel, d Device) (Lowered, error) {
 	if k.Seq == nil {
 		return Lowered{}, fmt.Errorf("the x86 lowering of %s: the kernel is not ordered", k.Name)
 	}
+	// The lowering writes no node, so the vector words found once stand
+	// for every register question it asks.
+	if k.vwords == nil {
+		k.vwords = &vectorMemo{n: -1}
+		defer func() { k.vwords = nil }()
+	}
 	e := &x86Lowerer{k: k, a: &x86.Buf{}, top: map[int]int{}, end: map[int]int{}, preset: map[int]bool{}, home: k.Homes(), words: k.VectorWords(), shuffles: l.Shuffles,
 		isa: x86.ISA(d.ISA)}
 	if d.ISA != 0 {
