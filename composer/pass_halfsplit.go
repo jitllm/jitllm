@@ -1,14 +1,21 @@
 package composer
 
-import "github.com/jitllm/jitllm/composer/ir"
+import (
+	"github.com/jitllm/jitllm/composer/ir"
+	"github.com/jitllm/jitllm/composer/x86"
+)
 
 // HalfSplit cuts a chain of byte dots of unsigned bytes where its sixteen-bit
 // run (halfRuns) would pass an int16 into further runs, each from zero and
 // added to the sum before it once widened, on a device whose ISA holds Tier
 // and none of Unless: a dot past the bound otherwise widens alone. The
-// sums are integers, so the reassociation is exact.
+// sums are integers, so the reassociation is exact. A kernel jamming rows
+// whose runs would hold more values at once than the device's Vectors
+// registers (splitFloor) is left whole: the registers would refuse it, and
+// the refusal's search and the form again cost more than the kernel.
 type HalfSplit struct {
 	Tier, Unless uint64
+	Vectors      int
 }
 
 func (HalfSplit) Name() string { return "halfsplit" }
@@ -42,6 +49,9 @@ func (p HalfSplit) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 		if len(cuts) == 0 {
 			continue
 		}
+		if m == nil && p.Vectors > 0 && k.Jam > 1 && k.splitFloor(chain[cuts[0].start], readers, x86.ISA(d.ISA)) > p.Vectors {
+			return nil, false, nil
+		}
 		if m == nil {
 			m = k.clone()
 		}
@@ -66,6 +76,35 @@ func (p HalfSplit) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 	}
 	m.Split = true
 	return []*Kernel{m}, true, nil
+}
+
+// splitFloor is the vector values a kernel jamming rows holds at once where
+// its rows' split runs are summed, dot the first of a run: each row's sum,
+// its run's sum and the sum before the run, the values the rows' dots
+// share, the constants held throughout, and the dot's row operand and
+// scratch. readers is readerCounts'.
+func (k *Kernel) splitFloor(dot int, readers map[int]int, isa x86.ISA) int {
+	words := k.vectorWords()
+	home := k.homesNow()[dot]
+	n := 2 * k.Jam
+	for i, nd := range k.Nodes {
+		if nd.Op == OpFold && home >= 0 && k.within(home, nd.At) && k.needsVectorOf(i, words) || nd.Op == OpConst && k.needsVectorOf(i, words) {
+			n++
+		}
+	}
+	shared := map[int]bool{}
+	nd := k.Nodes[dot]
+	for _, a := range [2]int{nd.A, nd.B} {
+		if readers[a] >= k.Jam && k.needsVectorOf(a, words) {
+			shared[a] = true
+		}
+		for b := range k.Reads(&k.Nodes[a]) {
+			if readers[b] >= k.Jam && k.needsVectorOf(b, words) {
+				shared[b] = true
+			}
+		}
+	}
+	return n + len(shared) + 1 + k.dotTemps(dot, isa)
 }
 
 type halfCut struct{ start, end int }
