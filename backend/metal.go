@@ -199,6 +199,9 @@ func (m *mtlDev) lowersTile(s TileShape) error {
 
 func (m *mtlDev) Compile(k *ir.Kernel) (Kernel, error) {
 	m.ctr.compiled(k.Name)
+	if n, most := ir.SharedBytes(k), m.c.MaxThreadgroupMemory(); n > most {
+		return nil, fmt.Errorf("metal: %s declares %d bytes of threadgroup memory, past the device's maxThreadgroupMemoryLength of %d", k.Name, n, most)
+	}
 	src, err := msl.Emit(k, m.lower...)
 	if err != nil {
 		return nil, err
