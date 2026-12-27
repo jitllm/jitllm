@@ -1324,12 +1324,21 @@ func (g *devTier) dropCaches(n uint64) bool {
 // bounded at the sheets it was formed at (expSpace.formed): every page
 // table names a slot the smaller space holds, so a step composes nothing.
 // It never goes below a slot past a call's selection, the least a form
-// over it runs in; only where even that cannot be made do the blocks go
-// back to their plain banks, which no form reads. It reports whether n
-// fits. Callers hold g.mu, outside a submission.
+// over it runs in: where even that does not fit in the room this space
+// gives back, the space stays as it is and n does not fit. Its blocks
+// back on their plain banks would have no form to run, and no step
+// composes one. It reports whether n fits. Callers hold g.mu, outside a
+// submission.
 func (g *devTier) shrinkSpace(n uint64) bool {
 	sp := g.space
 	ls := g.spaceLayers()
+	k := 0
+	for _, l := range ls {
+		k = max(k, len(l.stream.sel))
+	}
+	if !g.roomGiving(g.footprint((k+1)*sp.stride), sp.bytes()) {
+		return false
+	}
 	for _, l := range ls {
 		g.unjoin(l)
 	}
@@ -1342,10 +1351,6 @@ func (g *devTier) shrinkSpace(n uint64) bool {
 	if next == nil {
 		// The blocks' forms read a space: one of a slot past a call's
 		// selection stays, and n is left to what else makes room.
-		k := 0
-		for _, l := range ls {
-			k = max(k, len(l.stream.sel))
-		}
 		next = g.newSpace(k+1, sp.stride)
 	}
 	if next == nil {

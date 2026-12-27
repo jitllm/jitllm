@@ -840,7 +840,7 @@ func streamOpts(t *testing.T, store *tune.Store, m *model.Model, dev string, a s
 		// placement put on the card, how many were streamed once the run
 		// ended, how many pages its decoded steps filled, and whether every
 		// block stayed there and the composer ran every step's.
-		try := func(b uint64, stream bool) (st gpu.Stats, placed, streamed, decoded int, kept bool) {
+		try := func(b uint64, stream bool) (st gpu.Stats, placed, streamed, decoded int, kept bool, lost string) {
 			opts := []gpu.Option{gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff), gpu.WithTuneStore(store),
 				gpu.WithConfig(func(c *gpu.Config) {
 					c.NoGraph = noGraph
@@ -884,13 +884,18 @@ func streamOpts(t *testing.T, store *tune.Store, m *model.Model, dev string, a s
 			if st.ReservedPrompt != rows {
 				t.Fatalf("%s reserved a prompt of %d rows, not the %d asked", dev, st.ReservedPrompt, rows)
 			}
-			blocks, _ := st.ServedPart(nn.ComposedBlock)
-			kept = s.GPULayers() == m.Cfg.NLayer && st.KVEvictions == 0 && blocks+st.ReplayedPart(nn.ComposedBlock)-st.CardRedone == len(toks)*m.Cfg.NLayer
-			return st, placed, streamed, decoded, kept
+			blocks, declined := st.ServedPart(nn.ComposedBlock)
+			stepped := blocks + st.ReplayedPart(nn.ComposedBlock) - st.CardRedone
+			kept = s.GPULayers() == m.Cfg.NLayer && st.KVEvictions == 0 && stepped == len(toks)*m.Cfg.NLayer
+			if !kept && placed == m.Cfg.NLayer {
+				lost = fmt.Sprintf(" (%d blocks on the card at the end, %d history pages sent home, %d of %d block steps composed, %d declined: %s)",
+					s.GPULayers(), st.KVEvictions, stepped, len(toks)*m.Cfg.NLayer, declined, declinesOf(st))
+			}
+			return st, placed, streamed, decoded, kept, lost
 		}
 		mixed := mixtureBlocks(m)
-		rs, rn, _, _, _ := try(0, false)
-		ss, sn, _, _, _ := try(0, true)
+		rs, rn, _, _, _, _ := try(0, false)
+		ss, sn, _, _, _, _ := try(0, true)
 		if rn != m.Cfg.NLayer || sn != m.Cfg.NLayer || ss.StreamBlocks == 0 {
 			t.Fatalf("%s holds %d of %d blocks resident and %d streamed (%d of them streamed)", dev, rn, m.Cfg.NLayer, sn, ss.StreamBlocks)
 		}
@@ -930,9 +935,9 @@ func streamOpts(t *testing.T, store *tune.Store, m *model.Model, dev string, a s
 		// the prompt, and its decode reads no page table the arm's swap
 		// could move.
 		probe := func(b uint64) bool {
-			st, n, k, dec, kept := try(b, false)
-			tries = append(tries, fmt.Sprintf("%d bytes place %d of %d blocks, %d streamed, %d pages filled decoding, and the run keeps them and its history %v",
-				b, n, m.Cfg.NLayer, k, dec, kept))
+			st, n, k, dec, kept, lost := try(b, false)
+			tries = append(tries, fmt.Sprintf("%d bytes place %d of %d blocks, %d streamed, %d pages filled decoding, and the run keeps them and its history %v%s",
+				b, n, m.Cfg.NLayer, k, dec, kept, lost))
 			switch {
 			case n != m.Cfg.NLayer || !kept:
 				lo = b
