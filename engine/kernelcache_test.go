@@ -11,9 +11,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/jitllm/jitllm/composer/kcache"
@@ -25,33 +25,31 @@ import (
 	"github.com/jitllm/jitllm/nn"
 )
 
-// testBuild is the test binary as the kernel cache names its build: its own
-// bytes, since a test binary states no revision (kcache.Build).
-var testBuild = sync.OnceValues(func() (string, error) {
+// testBuild is the test binary as the kernel cache names its build: its
+// bytes, since a test binary states no revision (kcache.Build). A test
+// binary linked again from the same tree is the same build.
+func testBuild(tb testing.TB) string {
+	tb.Helper()
 	exe, err := os.Executable()
 	if err != nil {
-		return "", err
+		tb.Fatal(err)
 	}
 	f, err := os.Open(exe)
 	if err != nil {
-		return "", err
+		tb.Fatal(err)
 	}
 	defer f.Close()
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
-		return "", err
+		tb.Fatal(err)
 	}
-	return "test " + hex.EncodeToString(h.Sum(nil)), nil
-})
+	return "test " + hex.EncodeToString(h.Sum(nil))
+}
 
 // openKernelCache is a kernel cache in dir under the test binary's build.
 func openKernelCache(tb testing.TB, dir string) *kcache.Cache {
 	tb.Helper()
-	b, err := testBuild()
-	if err != nil {
-		tb.Fatal(err)
-	}
-	c, err := kcache.Open(dir, kcache.WithBuild(b))
+	c, err := kcache.Open(dir, kcache.WithBuild(testBuild(tb)))
 	if err != nil {
 		tb.Fatal(err)
 	}
@@ -62,51 +60,41 @@ func openKernelCache(tb testing.TB, dir string) *kcache.Cache {
 // every instance testInstance opens, every CPU device sharedCPU opens and
 // every tier openGPU opens reads and keeps forms in: a gate run twice on one
 // directory runs warm the second time. Nil where it names none.
-var envKernelCache = sync.OnceValues(func() (*kcache.Cache, error) {
+//
+// What the cache did is logged when tb ends. An entry refused is an error,
+// and with JITLLM_TEST_KERNEL_CACHE_WARM set so is a cache that missed
+// forms and served none: that device ran cold.
+func envKernelCache(tb testing.TB) *kcache.Cache {
+	tb.Helper()
 	dir := os.Getenv("JITLLM_TEST_KERNEL_CACHE")
 	if dir == "" {
-		return nil, nil
+		return nil
 	}
-	b, err := testBuild()
-	if err != nil {
-		return nil, err
-	}
-	return kcache.Open(dir, kcache.WithBuild(b))
-})
+	c := openKernelCache(tb, dir)
+	tb.Cleanup(func() {
+		st := c.Stats()
+		if st == (kcache.Stats{}) {
+			return
+		}
+		tb.Logf("kernel cache %s: %+v", c.Dir(), st)
+		switch {
+		case st.Refused > 0:
+			tb.Errorf("the kernel cache refused %d entries it kept", st.Refused)
+		case os.Getenv("JITLLM_TEST_KERNEL_CACHE_WARM") != "" && st.Misses > 0 && st.Hits == 0:
+			tb.Errorf("JITLLM_TEST_KERNEL_CACHE_WARM is set and the kernel cache missed %d forms and served none", st.Misses)
+		}
+	})
+	return c
+}
 
 // withEnvKernelCache is envKernelCache as an instance's option.
 func withEnvKernelCache(tb testing.TB) Option {
-	c, err := envKernelCache()
-	if err != nil {
-		tb.Fatalf("JITLLM_TEST_KERNEL_CACHE: %v", err)
-	}
-	return WithKernelCache(c)
+	return WithKernelCache(envKernelCache(tb))
 }
 
 // withEnvTierKernelCache is envKernelCache as a tier's option.
 func withEnvTierKernelCache(tb testing.TB) gpu.Option {
-	c, err := envKernelCache()
-	if err != nil {
-		tb.Fatalf("JITLLM_TEST_KERNEL_CACHE: %v", err)
-	}
-	return gpu.WithKernelCache(c)
-}
-
-// logEnvKernelCache logs what envKernelCache did over the test, and fails
-// it where JITLLM_TEST_KERNEL_CACHE_WARM is set and the cache served
-// nothing: a warm run that read no form ran cold.
-func logEnvKernelCache(t *testing.T) {
-	c, err := envKernelCache()
-	if err != nil || c == nil {
-		return
-	}
-	t.Cleanup(func() {
-		st := c.Stats()
-		t.Logf("kernel cache %s: %+v", c.Dir(), st)
-		if os.Getenv("JITLLM_TEST_KERNEL_CACHE_WARM") != "" && st.Hits == 0 {
-			t.Errorf("JITLLM_TEST_KERNEL_CACHE_WARM is set and the kernel cache served no form: %+v", st)
-		}
-	})
+	return gpu.WithKernelCache(envKernelCache(tb))
 }
 
 // kernelRun is what one load of a model did and answered: the forms its
@@ -369,11 +357,11 @@ func kernelChildRun(t *testing.T, dir, path, arm, which string) kernelRun {
 }
 
 // TestTheKernelCacheKeepsDevicesApart: what one device composed is never
-// read for another. The CPU at its SSE tier reads nothing its default tier
-// kept, nor the default tier anything the SSE tier kept, and a card under
-// one API reads nothing it kept under another; each reads back what it kept
-// itself, so a cache that kept nothing does not pass for one that keeps
-// devices apart.
+// read for another. The CPU at a lower tier (SSE on amd64, no FEAT_DotProd on
+// arm64) reads nothing its default tier kept, nor the default tier anything
+// the lower tier kept, and a card under one API reads nothing it kept under
+// another; each reads back what it kept itself, so a cache that kept nothing
+// does not pass for one that keeps devices apart.
 func TestTheKernelCacheKeepsDevicesApart(t *testing.T) {
 	m, err := model.Open(jlmOf(t, testmodels.Path("Llama-3.2-1B-Instruct-Q4_K_M.gguf")))
 	if err != nil {
@@ -381,42 +369,46 @@ func TestTheKernelCacheKeepsDevicesApart(t *testing.T) {
 	}
 	defer m.Close()
 	t.Run("cpu", func(t *testing.T) {
+		lower := "cpu:sse"
+		if runtime.GOARCH == "arm64" {
+			lower = "cpu:nodotprod"
+		}
 		def, err := OpenCPU()
 		if err != nil {
 			t.Fatal(err)
 		}
-		sse, err := OpenCPU(WithDevices("cpu:sse"))
+		low, err := OpenCPU(WithDevices(lower))
 		if err != nil {
 			def.Close()
 			t.Fatal(err)
 		}
-		same := def.Target.ISA() == sse.Target.ISA()
+		same := def.Target.ISA() == low.Target.ISA()
 		def.Close()
-		sse.Close()
+		low.Close()
 		if same {
-			t.Skip("this host's default tier is its SSE tier")
+			t.Skipf("this host's default tier is %s", lower)
 		}
 		kc := openKernelCache(t, t.TempDir())
 		a := loadWithKernels(t, m, kc, "cpu")
-		b := loadWithKernels(t, m, kc, "cpu:sse")
+		b := loadWithKernels(t, m, kc, lower)
 		c := loadWithKernels(t, m, kc, "cpu")
-		d := loadWithKernels(t, m, kc, "cpu:sse")
-		t.Logf("default %d formed; sse %d formed, %d read; default again %d read; sse again %d read",
-			a.Formed, b.Formed, b.Loaded, c.Loaded, d.Loaded)
+		d := loadWithKernels(t, m, kc, lower)
+		t.Logf("default %d formed; %s %d formed, %d read; default again %d read; %s again %d read",
+			a.Formed, lower, b.Formed, b.Loaded, c.Loaded, lower, d.Loaded)
 		switch {
 		case a.Formed == 0:
 			t.Fatal("the default tier formed nothing")
 		case b.Loaded != 0:
-			t.Fatalf("the SSE tier read %d forms the default tier kept", b.Loaded)
+			t.Fatalf("%s read %d forms the default tier kept", lower, b.Loaded)
 		case b.Formed == 0:
-			t.Fatal("the SSE tier formed nothing")
+			t.Fatalf("%s formed nothing", lower)
 		case c.Formed != 0 || c.Loaded != a.Formed:
 			t.Fatalf("the default tier again formed %d and read %d of the %d it kept", c.Formed, c.Loaded, a.Formed)
 		case d.Formed != 0 || d.Loaded != b.Formed:
-			t.Fatalf("the SSE tier again formed %d and read %d of the %d it kept", d.Formed, d.Loaded, b.Formed)
+			t.Fatalf("%s again formed %d and read %d of the %d it kept", lower, d.Formed, d.Loaded, b.Formed)
 		}
 		sameAnswer(t, "the default tier again", a, c, 0)
-		sameAnswer(t, "the SSE tier again", b, d, 0)
+		sameAnswer(t, lower+" again", b, d, 0)
 	})
 	cards := testdevices.Specs("cuda:0", "vulkan:0")
 	if len(cards) < 2 {
