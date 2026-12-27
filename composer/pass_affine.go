@@ -691,7 +691,7 @@ func (w *countWalk) counted(i int) bool {
 			b, ok := k.constU32(nd.B)
 			// b's bound holds of whatever value it takes, so b need not be
 			// counted where the bound decides.
-			v = w.counted(nd.A) && (uint64(k.floor(nd.A)) >= k.below(nd.B, w.bound) ||
+			v = w.counted(nd.A) && (k.floor(nd.A) >= k.below(nd.B, w.bound) ||
 				ok && slices.ContainsFunc(w.guards, func(g [2]int) bool {
 					return g[0] == nd.A && uint32(k.Nodes[g[1]].Imm) >= b
 				}))
@@ -719,14 +719,16 @@ func (w *countWalk) aboveWhenNot(p, c int) bool {
 }
 
 // floor is a lower bound of u32 node i by its structure: a constant's
-// value, a maximum's larger floor, 0 otherwise.
-func (k *Kernel) floor(i int) uint32 {
+// value, a maximum's larger floor, a sum's floors summed, 0 otherwise.
+func (k *Kernel) floor(i int) uint64 {
 	nd := k.Nodes[i]
 	switch nd.Op {
 	case OpConst:
-		return uint32(nd.Imm)
+		return uint64(uint32(nd.Imm))
 	case OpMax:
 		return max(k.floor(nd.A), k.floor(nd.B))
+	case OpAdd:
+		return min(k.floor(nd.A)+k.floor(nd.B), 1<<32-1)
 	}
 	return 0
 }

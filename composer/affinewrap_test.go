@@ -41,6 +41,12 @@ func TestAffineTakesAnOffsetOnlyWhereTheSumCannotWrap(t *testing.T) {
 			return k.bin(OpXor, U, k.bin(OpAnd, U, w, k.u32(7)), e)
 		}},
 		{"max(word, 1) - 1", true, func(k *Kernel, e, w int) int { return k.bin(OpSub, U, k.bin(OpMax, U, w, k.u32(1)), k.u32(1)) }},
+		{"max(word, coordinate + 3) - 3", true, func(k *Kernel, e, w int) int {
+			return k.bin(OpSub, U, k.bin(OpMax, U, w, k.bin(OpAdd, U, e, k.u32(3))), k.u32(3))
+		}},
+		{"max(word, coordinate + 3) - 4", false, func(k *Kernel, e, w int) int {
+			return k.bin(OpSub, U, k.bin(OpMax, U, w, k.bin(OpAdd, U, e, k.u32(3))), k.u32(4))
+		}},
 		{"max(word, 1) - 2", false, func(k *Kernel, e, w int) int { return k.bin(OpSub, U, k.bin(OpMax, U, w, k.u32(1)), k.u32(2)) }},
 		{"word - coordinate", false, func(k *Kernel, e, w int) int { return k.bin(OpSub, U, w, e) }},
 		{"word < 8 ? word : word - 8", true, func(k *Kernel, e, w int) int {
