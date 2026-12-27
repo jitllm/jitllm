@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 
+	"github.com/jitllm/jitllm/engine/device/cpudev"
 	"github.com/jitllm/jitllm/nn"
 )
 
@@ -10,21 +11,19 @@ import (
 // of it, asserted once: an interface-to-interface assertion caches its answer
 // in a heap object at a random later call (setLD).
 type route struct {
-	run     nn.LayerRunner
+	run nn.LayerRunner
+	// lanes is the CPU's route's runner, nil on a card's.
+	lanes   *cpudev.SessionLanes
 	inputs  nn.LayerInputDevice
 	toks    nn.TokenReader
-	tables  nn.TableReader
-	fail    nn.RunFailer
 	errs    nn.ErrReporter
 	cause   nn.CauseReporter
-	closer  nn.RunCloser
 	rows    nn.RowsDevice
 	steps   nn.SessionStepper
 	keys    nn.KeyRunDevice
 	wins    nn.RowWindowDevice
 	resv    nn.RowsReserver
 	chunk   nn.RowChunker
-	prompt  nn.PromptRows
 	kvmig   nn.KVMigrator
 	histmig nn.HistoryMigrator
 	recmig  nn.RecMigrator
@@ -42,20 +41,17 @@ type route struct {
 
 func newRoute(d nn.LayerRunner) route {
 	r := route{run: d}
+	r.lanes, _ = d.(*cpudev.SessionLanes)
 	r.inputs, _ = d.(nn.LayerInputDevice)
 	r.toks, _ = d.(nn.TokenReader)
-	r.tables, _ = d.(nn.TableReader)
-	r.fail, _ = d.(nn.RunFailer)
 	r.errs, _ = d.(nn.ErrReporter)
 	r.cause, _ = d.(nn.CauseReporter)
-	r.closer, _ = d.(nn.RunCloser)
 	r.rows, _ = d.(nn.RowsDevice)
 	r.steps, _ = d.(nn.SessionStepper)
 	r.keys, _ = d.(nn.KeyRunDevice)
 	r.wins, _ = d.(nn.RowWindowDevice)
 	r.resv, _ = d.(nn.RowsReserver)
 	r.chunk, _ = d.(nn.RowChunker)
-	r.prompt, _ = d.(nn.PromptRows)
 	r.kvmig, _ = d.(nn.KVMigrator)
 	r.histmig, _ = d.(nn.HistoryMigrator)
 	r.hcopy, _ = d.(nn.HistoryCopier)
@@ -85,18 +81,14 @@ const (
 	routeLanes
 )
 
-// History is the session's history as it is now (nn.HistoryOf).
-func (s *Session) History() nn.History { return s.kv }
+// History is the session's history as it is now (cpudev.HistoryOf).
+func (s *Session) History() cpudev.History { return s.kv }
 
 // bindLanes makes sess's calls on the lanes' device run for s: its view there
 // is made once and bound again in place when it leases another instance, so
 // a lease allocates nothing.
 func (s *Instance) bindLanes(sess *Session) {
-	b, ok := s.places[routeLanes].(nn.SessionBinder)
-	if !ok {
-		return
-	}
-	if v, ok := b.BindSession(sess.routes[routeLanes].run, sess, sess); ok {
+	if v := s.cpu.BindSession(sess.routes[routeLanes].lanes, sess, sess); v != nil {
 		sess.routes[routeLanes] = newRoute(v)
 	}
 }
@@ -123,17 +115,17 @@ func (s *Instance) openRun(r *route) error {
 		s.tok1[0] = s.tok
 		r.toks.SetTokens(s.tok1[:])
 	}
-	if r.tables != nil && r.tables.ReadsTables() {
+	if r.lanes != nil && r.lanes.ReadsTables() {
 		return s.oneTable()
 	}
 	return nil
 }
 
-// closeRuns closes the region every device but r holds open (nn.RunCloser).
+// closeRuns closes the region the CPU device holds open, unless r is its.
 func (s *Instance) closeRuns(r *route) {
 	for i := range s.routes {
-		if o := &s.routes[i]; o != r && o.closer != nil {
-			o.closer.CloseRun()
+		if o := &s.routes[i]; o != r && o.lanes != nil {
+			o.lanes.CloseRun()
 		}
 	}
 }
@@ -141,8 +133,8 @@ func (s *Instance) closeRuns(r *route) {
 // runRefusal is the error a run that route r refused ends with, nil for a
 // fault: the device's own failure, else what refusal makes of its cause.
 func (s *Instance) runRefusal(r *route, li int) error {
-	if r.fail != nil {
-		if err := r.fail.RunErr(); err != nil {
+	if r.lanes != nil {
+		if err := r.lanes.RunErr(); err != nil {
 			return err
 		}
 	}
@@ -172,7 +164,7 @@ func (s *Instance) openRows(r *route, seq, pos []int, tokens []int32) error {
 	if r.keys != nil {
 		r.keys.SetKeyRuns(s.bidir, nil)
 	}
-	if r.tables != nil && r.tables.ReadsTables() {
+	if r.lanes != nil && r.lanes.ReadsTables() {
 		return s.rowTables(seq, pos)
 	}
 	return nil
@@ -239,8 +231,8 @@ func (s *Instance) sessionsOn(k int, lo, hi int, pos []int, x []float32, cs nn.R
 // rowsRefused is the error a rows run that route r refused ends with: the
 // device's own failure, else why it refused.
 func (s *Instance) rowsRefused(r *route, lo, hi, n int, across string) error {
-	if r.fail != nil {
-		if err := r.fail.RunErr(); err != nil {
+	if r.lanes != nil {
+		if err := r.lanes.RunErr(); err != nil {
 			return err
 		}
 	}
@@ -253,7 +245,7 @@ func (s *Instance) rowsRefused(r *route, lo, hi, n int, across string) error {
 
 // openPrompt hands a prompt chunk's run's device what its blocks read: the
 // side inputs, the chunk's tokens, which sequence and prompt rows it is
-// (nn.PromptRows) and, where it reads them, the chunk's rotary tables from
+// (the CPU's) and, where it reads them, the chunk's rotary tables from
 // its host rows, grown to the chunk's size first.
 func (s *Instance) openPrompt(r *route, slot, base, p0, n, chunkRows int, bidir bool) error {
 	s.closeRuns(r)
@@ -263,10 +255,10 @@ func (s *Instance) openPrompt(r *route, slot, base, p0, n, chunkRows int, bidir 
 	if r.toks != nil {
 		r.toks.SetTokens(s.chunkTok[:n])
 	}
-	if r.prompt != nil {
-		r.prompt.SetPromptRows(slot, base, bidir)
+	if r.lanes != nil {
+		r.lanes.SetPromptRows(slot, base, bidir)
 	}
-	if r.tables != nil && r.tables.ReadsTables() {
+	if r.lanes != nil && r.lanes.ReadsTables() {
 		s.growRows(chunkRows)
 		seq, pos := s.chunkRows(slot, p0, n)
 		return s.rowTables(seq, pos)
@@ -301,12 +293,12 @@ func (s *Instance) bidirTellOn(r *route, p0, n int) bool {
 
 // embedTellOn is embedTell for route r's device: the rows' windows where the
 // run states them (a tower's windowed blocks), none where it does not. A
-// device not told the prompt is non-causal (nn.PromptRows) reserves the
+// card, which is not told the prompt is non-causal, reserves the
 // chunk's rows first and, where the blocks keep a history (runsWhole), is
 // handed the chunk's rows p0..p0+n-1 as one key run, which a block that
 // states no windows reads as the CPU device's does.
 func (s *Instance) embedTellOn(r *route, li, p0, n int) bool {
-	if r.prompt == nil {
+	if r.lanes == nil {
 		if r.resv != nil && !s.emb.reserved && !r.resv.ReserveRows(li, n) {
 			return false
 		}
@@ -319,7 +311,7 @@ func (s *Instance) embedTellOn(r *route, li, p0, n int) bool {
 		}
 	}
 	if r.wins == nil {
-		return r.prompt != nil
+		return r.lanes != nil
 	}
 	r.wins.SetRowWindows(s.emb.rowWins)
 	return true

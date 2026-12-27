@@ -184,7 +184,7 @@ type modelOpts struct {
 	route func(*nn.Routed)
 
 	// kvType and kvTypeSet force the cache's format, overriding the default:
-	// the device's (nn.KVDefaulter), f32 where a selection reads the history.
+	// the device's, f32 where a selection reads the history.
 	// Two fields because "not forced" and "forced to f32" are different
 	// states.
 	kvType    model.KVType

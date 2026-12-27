@@ -5,6 +5,7 @@ import (
 	"slices"
 	"unsafe"
 
+	"github.com/jitllm/jitllm/engine/device/cpudev"
 	"github.com/jitllm/jitllm/model"
 
 	"github.com/jitllm/jitllm/composer"
@@ -19,8 +20,8 @@ import (
 // composed when the instance is made.
 type runState struct {
 	// parts is the entry, the head and the taps on the device that runs
-	// them (nn.StatedParts).
-	parts nn.StatedParts
+	// them (*cpudev.Statement).
+	parts *cpudev.Statement
 	// cols says the square squareRequest wrote runs in column bands, its
 	// windows outrunning its taps, and colsPl, colsSq and colsPic are its
 	// picture, square and class's picture op (columnEntry).
@@ -222,7 +223,7 @@ func (in *Instance) newRunState(run *model.Run) (*runState, error) {
 		plans.Taps = append(plans.Taps, in.partPlan(g, n, in.m.RunTapFormats(int32(tg.TapBlocks[j]), g)))
 		tapsW[j] = &ts.dense.TapTensors[j]
 	}
-	parts, err := ts.places[routeLanes].(nn.PartPlacer).PlaceStated(plans, &ts.dense.RunsDense, tapsW)
+	parts, err := ts.cpu.PlaceStated(plans, &ts.dense.RunsDense, tapsW)
 	if err != nil {
 		ts.Close()
 		return nil, fmt.Errorf("model: %w", err)
@@ -241,7 +242,7 @@ func (in *Instance) newRunState(run *model.Run) (*runState, error) {
 		if li < len(ts.unprepped) && ts.unprepped[li] {
 			continue
 		}
-		if why := ts.places[routeLanes].(nn.BlockRows).RowsServed(li); why != nn.DeclineServes {
+		if why := ts.cpu.RowsServed(li); why != nn.DeclineServes {
 			ts.Close()
 			return nil, fmt.Errorf("model: the tower's block %d does not run on the CPU: %v", li-base, why)
 		}
@@ -926,9 +927,6 @@ func (tr *runState) rowsCheck(in *model.Input) error {
 // block whose rows a later block or the head reads, and the grouping's
 // bounds where the chain groups its rows.
 func (tr *runState) chainSetup(m *model.Model, ts *Instance, tg *model.RunGraphs) error {
-	if _, ok := tr.parts.(nn.ChainedParts); !ok {
-		return fmt.Errorf("model: the device holding the tower runs no chained blocks")
-	}
 	// The entry's rows as long as its widest class's: a clip's sample
 	// formats', a picture's.
 	most := 0
@@ -1024,7 +1022,7 @@ func (tr *runState) chainValues(tg *model.RunGraphs, i int, cur []float32) [][]f
 // coarse geometry run over the groups of the live fine rows, not over
 // blockLive.
 func (ts *Instance) chainRun(tr *runState, tg *model.RunGraphs, words []uint32, px uint8, dst []float32, live, blockLive int) error {
-	ch := tr.parts.(nn.ChainedParts)
+	ch := tr.parts
 	cl := tg.Classes[0]
 	tr.size(cl.Rows, 0)
 	tr.posTab[0] = uint32(live)

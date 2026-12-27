@@ -425,7 +425,7 @@ type kvCache struct {
 	hs [][]int
 	// hb is each block's histories past its rows' as a call binds them,
 	// hb[li][h-1] history h's, made once with hs.
-	hb    [][]nn.HistTable
+	hb    [][]cpudev.HistTable
 	store KVStore
 	// budget caps the resident bytes. Zero never evicts.
 	budget uint64
@@ -466,7 +466,7 @@ type kvCache struct {
 	// block's (Instance.histMore), and xb a reading block's tables of both,
 	// its history block's first (cpudev.HistoryBinding.Hists).
 	more [][]graph.HistoryRead
-	xb   [][]nn.HistTable
+	xb   [][]cpudev.HistTable
 	// recAt asks whether a hybrid's every summary is stored for a position
 	// (Instance.recPointAt), and mark is the instance's recMark for the restore in
 	// flight.
@@ -489,7 +489,7 @@ type kvCache struct {
 	copyAt func(key int) nn.KVShareDevice
 	// convAt is the conversion between floats and a history's format
 	// (Instance.kvConvs), set with devAt.
-	convAt func(f nn.KVFmt) nn.KVConvDevice
+	convAt func(f nn.KVFmt) *cpudev.KVConv
 	// keys is each slot's name on a device (nn.HistoryKey): a block's its own
 	// index, a history past a block's rows its block's and its index, so it
 	// is named and mapped where its block runs (dev, key).
@@ -568,14 +568,14 @@ func (s *kvCache) View() *history.View {
 // released as far as seal and the read walk are concerned. A binary16 history
 // returns its halves bit for bit; a q8 one each element's code, and each
 // scale within an ulp (the block's amax widens to 127*d).
-func (kv *kvCache) MigrateKV(li int, k, v []float32, pos int, in bool, conv nn.KVConvDevice) bool {
+func (kv *kvCache) MigrateKV(li int, k, v []float32, pos int, in bool, conv *cpudev.KVConv) bool {
 	return kv.MigrateKVRange(li, 0, pos, k, v, in, conv)
 }
 
 // MigrateKVRange is MigrateKV of positions [from, pos), their rows in k and
 // v from position from: a history moved in two parts, the first ahead of a
 // move's commit.
-func (kv *kvCache) MigrateKVRange(li, from, pos int, k, v []float32, in bool, conv nn.KVConvDevice) bool {
+func (kv *kvCache) MigrateKVRange(li, from, pos int, k, v []float32, in bool, conv *cpudev.KVConv) bool {
 	pg := &kv.layers[li]
 	if pg.p == 0 || pos <= from {
 		return true
@@ -629,7 +629,7 @@ func newKVCacheRange(c *model.Config, id string, nseq int, l kvLayout, store KVS
 		view = history.NewView(n)
 	}
 	kc := &kvCache{id: id, store: store, layers: make([]kvPages, n), lo: lo, kvl: l, cfg: c,
-		geom: geomDigest(c, nseq, l, wins), view: view, pool: pool, src: make([]int, n), hs: make([][]int, hi), hb: make([][]nn.HistTable, hi)}
+		geom: geomDigest(c, nseq, l, wins), view: view, pool: pool, src: make([]int, n), hs: make([][]int, hi), hb: make([][]cpudev.HistTable, hi)}
 	kc.keys = make([]int, n)
 	for li := range kc.src {
 		kc.src[li] = li
@@ -688,14 +688,14 @@ func newKVCacheRange(c *model.Config, id string, nseq int, l kvLayout, store KVS
 	}
 	for li := range kc.hs {
 		if len(kc.hs[li]) > 0 {
-			kc.hb[li] = make([]nn.HistTable, len(kc.hs[li]))
+			kc.hb[li] = make([]cpudev.HistTable, len(kc.hs[li]))
 		}
 	}
-	kc.more, kc.xb = make([][]graph.HistoryRead, hi), make([][]nn.HistTable, hi)
+	kc.more, kc.xb = make([][]graph.HistoryRead, hi), make([][]cpudev.HistTable, hi)
 	for li := kc.lo; li < hi && li < len(more); li++ {
 		if len(more[li]) > 0 {
 			kc.more[li] = more[li]
-			kc.xb[li] = make([]nn.HistTable, kc.nHist(kc.src[li])+len(more[li]))
+			kc.xb[li] = make([]cpudev.HistTable, kc.nHist(kc.src[li])+len(more[li]))
 		}
 	}
 	for li := range kc.layers {
@@ -3527,7 +3527,7 @@ func (s *kvPages) entryWidth() int {
 // e, an entry its keys and, where its values are not its keys, its values
 // after them (kvPages.entryWidth). A binary16 history's rows are narrowed
 // and widened through conv.
-func (kv *kvCache) MigrateHistory(li, hist int, e []float32, pos int, in bool, conv nn.KVConvDevice) bool {
+func (kv *kvCache) MigrateHistory(li, hist int, e []float32, pos int, in bool, conv *cpudev.KVConv) bool {
 	sl := kv.histSlot(li, hist)
 	if sl == 0 {
 		return false

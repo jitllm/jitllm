@@ -3,6 +3,7 @@ package engine
 import (
 	"slices"
 
+	"github.com/jitllm/jitllm/engine/device/cpudev"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/model"
@@ -158,8 +159,8 @@ func (s *Instance) tablePlan(g *graph.Graph, rows int) nn.PartPlan {
 
 // placeParts makes the instance's parts on the CPU device from partsPlan.
 func (s *Instance) placeParts() {
-	pp := s.places[routeLanes].(nn.PartsPlacer).PlaceParts(s.partsPlan())
-	s.kvConv, s.kvConvs = nil, [nn.KVFormats]nn.KVConvDevice{}
+	pp := s.cpu.PlaceParts(s.partsPlan())
+	s.kvConv, s.kvConvs = nil, [nn.KVFormats]*cpudev.KVConv{}
 	if pp.Head == nil {
 		return
 	}

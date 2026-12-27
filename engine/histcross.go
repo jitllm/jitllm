@@ -5,6 +5,7 @@ import (
 	"slices"
 	"unsafe"
 
+	"github.com/jitllm/jitllm/engine/device/cpudev"
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
@@ -506,19 +507,19 @@ func (s *kvPages) entryFloats(from, to int) int {
 // block's rows into e, as nn.HistoryCopier lays them out, the entry at or
 // past from first: widened through conv from the halves they are held as,
 // w their words; false where a page is not resident.
-func (s *kvPages) entriesOut(from, to int, e, w []float32, conv nn.KVConvDevice) bool {
+func (s *kvPages) entriesOut(from, to int, e, w []float32, conv *cpudev.KVConv) bool {
 	return s.entries(from, to, e, w, conv, false)
 }
 
 // entriesIn is entriesOut the other way: the entries written into the
 // pages from e, narrowed through conv where they are held as halves, a page
 // grown where it is not resident and one others share copied first.
-func (s *kvPages) entriesIn(from, to int, e, w []float32, conv nn.KVConvDevice) bool {
+func (s *kvPages) entriesIn(from, to int, e, w []float32, conv *cpudev.KVConv) bool {
 	return s.entries(from, to, e, w, conv, true)
 }
 
 // entries is entriesOut, and entriesIn where in.
-func (s *kvPages) entries(from, to int, e, hw []float32, conv nn.KVConvDevice, in bool) bool {
+func (s *kvPages) entries(from, to int, e, hw []float32, conv *cpudev.KVConv, in bool) bool {
 	per, w := max(s.period, 1), s.ew
 	j0, j1 := from/per, to/per
 	n := j1 - j0
@@ -582,7 +583,7 @@ func (s *kvPages) entries(from, to int, e, hw []float32, conv nn.KVConvDevice, i
 // rowsOut gives positions [from, to) of the pages into k and v as floats,
 // the row at from first, widened through conv where the history is not
 // floats; false where a page is not resident.
-func (s *kvPages) rowsOut(l kvLayout, from, to int, k, v []float32, conv nn.KVConvDevice) bool {
+func (s *kvPages) rowsOut(l kvLayout, from, to int, k, v []float32, conv *cpudev.KVConv) bool {
 	kvDim, w := l.kvDim(), l.slots(l.kvDim())
 	pl := s.layout(l)
 	for pos := from; pos < to; {
@@ -604,7 +605,7 @@ func (s *kvPages) rowsOut(l kvLayout, from, to int, k, v []float32, conv nn.KVCo
 // rowsIn writes positions [from, to) into the pages from k and v, the row
 // at from first, narrowed through conv where the history is not floats: a
 // page grown where it is not resident, one others share copied first.
-func (s *kvPages) rowsIn(l kvLayout, from, to int, k, v []float32, conv nn.KVConvDevice) bool {
+func (s *kvPages) rowsIn(l kvLayout, from, to int, k, v []float32, conv *cpudev.KVConv) bool {
 	kvDim, w := l.kvDim(), l.slots(l.kvDim())
 	pl := s.layout(l)
 	for pos := from; pos < to; {
@@ -632,7 +633,7 @@ func (s *kvPages) rowsIn(l kvLayout, from, to int, k, v []float32, conv nn.KVCon
 // rowsConv moves rows between floats f and the history's own words h:
 // copied where the history is floats, else narrowed into h (narrow) or
 // widened from it through conv.
-func rowsConv(l kvLayout, narrow bool, f, h []float32, conv nn.KVConvDevice) bool {
+func rowsConv(l kvLayout, narrow bool, f, h []float32, conv *cpudev.KVConv) bool {
 	if len(h) == 0 {
 		return true
 	}

@@ -5,10 +5,6 @@ package nn
 import (
 	"math"
 	"strings"
-	"sync/atomic"
-	"time"
-
-	"github.com/jitllm/jitllm/nn/history"
 
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/format/quant"
@@ -798,100 +794,6 @@ type RecurrentPlan struct {
 // Keeps reports whether the block keeps a recurrent state.
 func (r RecurrentPlan) Keeps() bool { return r.StateLen > 0 || r.ConvState > 0 }
 
-// LayerDevice runs a whole transformer block without returning the residual
-// stream to the host between its matvecs.
-//
-// The unit is a block because a per-matvec seam costs a blocking round trip per
-// matvec, and because it keeps the graph in model/: the device knows nothing
-// beyond one repeating unit (no embedding lookup, sampling or tied weights).
-// PrepLayer is per block and may decline, so a model that does not fit runs
-// its first N blocks on one device and the rest on another -- the CPU device
-// is one -- with no separate mechanism for the seam.
-// KVDefaulter is a device that keeps a session's history in its own memory
-// in a format of its choosing where the caller forces none.
-type KVDefaulter interface{ DefaultKV() KVFmt }
-
-// PageQuota is a device that budgets a model's frames by the instances
-// holding it there: SetPageQuota is this instance's quota in bytes, of which
-// the device it attached holds held of the host's memory.
-type PageQuota interface{ SetPageQuota(bytes, held uint64) }
-
-// DecodeSharer is a device several instances decode on at once: Decoding
-// records that this one decodes now, OthersDecoding whether another does.
-type DecodeSharer interface {
-	Decoding()
-	OthersDecoding() bool
-}
-
-// PrepReporter is a device that says why it could not prepare something it
-// was offered: the first error it met forming or binding it, nil for none.
-type PrepReporter interface{ PrepErr() error }
-
-// PrepNoter is a device told of an error preparing what it holds for the
-// placement (a session's history in its memory), which its PrepErr reports.
-type PrepNoter interface{ NotePrep(error) }
-
-// Spinner is a device whose idle threads may spin between calls: told after
-// each step whether the step read anything from storage, it spins only when
-// it did not. SpinFor has them spin for d before parking, until the next
-// SetSpinning: across a wait longer than their own budget that uses none of
-// them, another device's work between two of this one's calls in a step.
-type Spinner interface {
-	SetSpinning(bool)
-	SpinFor(d time.Duration)
-}
-
-// Threaded is a device that runs its blocks on threads of its own.
-type Threaded interface{ Workers() int }
-
-// Quota is an instance's budget of the frames its blocks page into on a
-// device: Set moves it, Drop gives it back.
-type Quota interface {
-	Set(bytes, held uint64) uint64
-	Drop()
-	// Preloads says whether the quota's view reads ahead the pages a
-	// preload asks for (model.WithPreload); set before its frames are made.
-	Preloads(on bool)
-}
-
-// ModelScratch keeps a value beside a model on a device for every instance
-// of it there, made by mk on the first ask, gone with the model's last hold.
-type ModelScratch interface {
-	Attached(model uint64, mk func() any) any
-}
-
-// FrameKeeper is a device whose memory holds a model's pages: the frames its
-// instances page blocks into, made by mk on the first ask, and each
-// instance's quota of them, registered before the frames are read; Frames
-// is the quota's own view of them, its budget and order.
-type FrameKeeper interface {
-	NewQuota(model, bytes uint64) Quota
-	Frames(q Quota, model uint64, mk func(...jlm.FramesOption) (*jlm.Frames, error)) (*jlm.Frames, error)
-}
-
-// ExecutionSetup is what an instance hands a device it runs blocks on when
-// it attaches its execution: the model, its frames there and its quota of
-// them (nil for an instance sharing its parent's), the fusion and prompt
-// policy, the counters of fused runs, the geometry its lanes are sized for,
-// and a trace of each block's output.
-type ExecutionSetup struct {
-	Model                uint64
-	Frames               *jlm.Frames
-	Quota                Quota
-	NoFuse               bool
-	Chunk                int
-	Tries, Runs          *atomic.Int64
-	Width, Seqs, Streams int
-	ConvLens             []int
-	Trace                func(li int)
-	// Route, where set, is called with every routed call's selection
-	// (Routed); nil traces nothing.
-	Route func(*Routed)
-	// LongCall is the work of a host call that enters its code as a system
-	// call: 0 the device's, negative none.
-	LongCall int64
-}
-
 // Routed is one call of mixture block Li over N rows, as its experts are
 // paged in: each row's position (Pos) and its K picks (Picks, row after
 // row, exactly the selection the experts' codes read); the rows the code
@@ -906,42 +808,12 @@ type Routed struct {
 	In, Out            []float32
 }
 
-// ExecutionAttacher attaches an instance's execution to a device.
-type ExecutionAttacher interface {
-	AttachExecution(ExecutionSetup) BlockPlacer
-}
-
-// ExecutionDevice is a device an instance runs its lanes on, as the instance
-// opens it.
-type ExecutionDevice interface {
-	ModelOwner
-	ModelScratch
-	FrameKeeper
-	ExecutionAttacher
-	Close()
-}
-
-// HistoryStorage is the storage a device whose memory holds sessions'
-// history keeps for the model it runs: the pool of pages closed sessions
-// gave back, each block's arena of slots, and the numbering of histories.
-// The policy over them (residency, sharing, the store) is the engine's.
-type HistoryStorage interface {
-	PagePool() *history.PagePool
-	ArenaFor(li, pp int, latent bool, slots func() int) (*history.Arena, error)
-	NextSequence() int64
-}
-
 // BlockPlacer is a device's side of a placement: it takes a block it is
 // offered and lets a run of them go.
 type BlockPlacer interface {
 	PrepLayer(li int, p *LayerPlan, w *LayerWeights) bool
 	ReleaseLayers(lo, hi int)
 }
-
-// FramesInPlace is a device that runs a placed block from the instance's
-// frames rather than from a copy of its own: it is handed the block's plan
-// alone, and the frames stay while the block is there.
-type FramesInPlace interface{ RunsFromFrames() bool }
 
 // CodeKeeper is a device that keeps a block's code when the block leaves it,
 // so a block coming back runs on what was composed at the instance: Keeps
@@ -1492,53 +1364,9 @@ type SplitDevice interface {
 	SetSplit(out *SplitOut)
 }
 
-// SplitPlacer composes a block's routed experts apart, the graph
-// graph.SplitRouted makes, beside the block's own form.
-type SplitPlacer interface {
-	PrepSplit(li int, p *LayerPlan) bool
-}
-
-// SplitRunner runs a block's routed experts apart over one row: row what
-// they read, sum what it writes their weighted sum to, picks the experts
-// it runs in place of the selection the block makes, which must be want:
-// agreed is false, having written nothing, where it is not.
-type SplitRunner interface {
-	RunSplit(li, pos int, sum, row []float32, want, picks []uint32) (agreed, ok bool)
-}
-
 // TokenReader takes the tokens of the rows the next call runs, for the
 // blocks that read them (an n-gram block's hash).
 type TokenReader interface{ SetTokens(toks []int32) }
-
-// TableReader reads the call's rotary tables (RopeTables) rather than making
-// its own from the positions.
-type TableReader interface{ ReadsTables() bool }
-
-// RunFailer is a device whose last call failed with an error of its own (a
-// page that could not be read), which the step returns as it is.
-type RunFailer interface{ RunErr() error }
-
-// PromptRows is a device told which rows a prompt chunk's call (Layers with
-// n > 1) runs: the sequence slot names, the chunk's first row base in the
-// prompt (-1 for none), and whether the prompt's rows attend both ways.
-type PromptRows interface {
-	SetPromptRows(slot, base int, bidir bool)
-}
-
-// Fuser is a device that runs a run of its blocks as one fused region,
-// on or off (SetFusion), counting the runs it fused (FusedRuns).
-type Fuser interface {
-	SetFusion(on bool)
-	FusedRuns() int64
-}
-
-// PrefillPhases is a device whose workers run a prompt as a phase of their
-// own: BeginPrefill starts one, on its efficiency cores where e asks for them
-// and it has them (and says so), EndPrefill ends it.
-type PrefillPhases interface {
-	BeginPrefill(e bool) bool
-	EndPrefill()
-}
 
 // KVMigrator is a device's half of moving block li's history of pos
 // positions to or from another device (LayerDevice.MigrateKV): toDevice takes
@@ -1596,10 +1424,6 @@ type HistoryCopier interface {
 type RecMigrator interface {
 	MigrateRec(li int, conv, state []float32, toDevice bool) bool
 }
-
-// RunCloser is a device that keeps a region open across its calls (the CPU's
-// fused pool region); CloseRun closes it before another device runs.
-type RunCloser interface{ CloseRun() }
 
 // HostReserver is how many bytes of the host's memory the device holds now (an
 // integrated GPU's blocks, KV and scratch), which the host's page and expert
@@ -1784,26 +1608,6 @@ type Session interface {
 // row. ResetRecRows zeroes those rows' state for a new occupant.
 type RecRowsDevice interface {
 	ResetRecRows(rows []int) bool
-}
-
-// RecRewinder is a device whose linear blocks can take back one step of a
-// session's recurrent state: a speculative verification steps the summary
-// over drafted tokens a rejection must undo, and a recurrence cannot be
-// rewound by position as attention can. RecMark records where the session's
-// state is; RecRewind returns it there, and is honest about when it cannot --
-// more than one step since the mark, or a state the device keeps in one copy.
-// StatedParts is a device running a vision tower's parts apart from its
-// blocks: a square's entry, picture class class's of sample format px, over
-// the picture's words into its n patch rows; a banded entry's band, its band
-// form key over the band the request names, added into its accumulator,
-// every band before the entry; the head over the rows the last block left
-// into the projected rows; and tap j over the rows its block left. req is
-// the square's request words and pos its live rows and positions.
-type StatedParts interface {
-	Entry(class int, px uint8, pic, req, pos []uint32, n int, rows []float32) error
-	Band(class int, key uint8, pic, req, pos []uint32, n int) error
-	Head(n int, req, pos []uint32, in, out []float32) error
-	Tap(j, n int, req, pos []uint32, in, out []float32) error
 }
 
 type RecRewinder interface {

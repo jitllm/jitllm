@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/composer"
-	"github.com/jitllm/jitllm/engine/device/cpudev"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
@@ -65,8 +64,8 @@ func TestATallVideoRunsInBands(t *testing.T) {
 		return rows
 	}
 	got := encode(false)
-	tw, ok := runOf(s, jlm.ReadsPixels).parts.(*cpudev.Statement)
-	if !ok {
+	tw := runOf(s, jlm.ReadsPixels).parts
+	if tw == nil {
 		t.Fatalf("the tower's parts are %T, not the CPU device's", runOf(s, jlm.ReadsPixels).parts)
 	}
 	bands := 2 * ((h + composer.PictureSide - 1) / composer.PictureSide)

@@ -150,7 +150,7 @@ func (l *Lanes) Rows(li int, f *Form, t Tensors, c *RowsCall) error {
 	}
 	cb, _ := l.e.Block(li)
 	cut := cb != nil && cb.Cut > 0
-	var hb nn.HistoryBinding
+	var hb HistoryBinding
 	if !cut {
 		var err error
 		if hb, err = l.h.Rows(li, l.seqs); err != nil {
@@ -316,8 +316,8 @@ func (l *Lanes) Layers(lo, hi, pos, n int, x []float32, cs nn.RopeTables, head *
 	return true
 }
 
-// RunSplit runs block li's routed experts apart over the row at pos
-// (nn.SplitRunner): row what they read, sum what it writes their weighted
+// RunSplit runs block li's routed experts apart over the row at pos:
+// row what they read, sum what it writes their weighted
 // sum to, picks the selection they run, given in place of the one the
 // block makes, which must be want: agreed is false, having written
 // nothing, where it is not.
@@ -354,8 +354,7 @@ func (l *Lanes) Row(li int, st *Step) (nn.Decline, error) {
 // where none declined.
 func (l *Lanes) Declined() (int, nn.Decline) { return l.at, l.why }
 
-// RunErr is the last call's failure, nil where it ran or was declined
-// (nn.RunFailer).
+// RunErr is the last call's failure, nil where it ran or was declined.
 func (l *Lanes) RunErr() error { return l.err }
 
 // Err is why the last call declined (nn.ErrReporter): the block's decline,
@@ -441,7 +440,7 @@ func (s *SessionLanes) SetLayerInputs(in []float32) { s.l.SetLayerInputs(in) }
 // (nn.CutDevice).
 func (s *SessionLanes) SetCut(cut []float32) { s.l.SetCut(cut) }
 
-// RunSplit is Lanes.RunSplit on the session's lanes (nn.SplitRunner).
+// RunSplit is Lanes.RunSplit on the session's lanes.
 func (s *SessionLanes) RunSplit(li, pos int, sum, row []float32, want, picks []uint32) (agreed, ok bool) {
 	return s.l.RunSplit(li, pos, sum, row, want, picks)
 }
@@ -450,10 +449,10 @@ func (s *SessionLanes) RunSplit(li, pos int, sum, row []float32, want, picks []u
 // (nn.RequestDevice).
 func (s *SessionLanes) SetRequest(req []uint32) { s.l.SetRequest(req) }
 
-// ReadsTables says the blocks read the call's rotary tables (nn.TableReader).
+// ReadsTables says the blocks read the call's rotary tables.
 func (s *SessionLanes) ReadsTables() bool { return true }
 
-// RunErr is the last call's failure (nn.RunFailer).
+// RunErr is the last call's failure.
 func (s *SessionLanes) RunErr() error { return s.l.RunErr() }
 
 // Err is why the last call declined (nn.ErrReporter).
@@ -462,8 +461,7 @@ func (s *SessionLanes) Err() string { return s.l.Err() }
 // ErrCause is a decline's cause (nn.CauseReporter).
 func (s *SessionLanes) ErrCause() nn.FailCause { return s.l.ErrCause() }
 
-// CloseRun closes the fused pool region the last call left open
-// (nn.RunCloser).
+// CloseRun closes the fused pool region the last call left open.
 func (s *SessionLanes) CloseRun() { s.l.CloseRun() }
 
 // ownRun is rows [a, b) of a step across sessions, one session's.
@@ -725,8 +723,7 @@ func (l *Lanes) chunk(lo, hi, pos, n int, x []float32, cs nn.RopeTables) bool {
 	return l.blocks(lo, hi, x, cs, l.seqBuf, l.posBuf, nil, l.base)
 }
 
-// SetPromptRows is the prompt chunk the next chunk call runs
-// (nn.PromptRows).
+// SetPromptRows is the prompt chunk the next chunk call runs.
 func (l *Lanes) SetPromptRows(slot, base int, bidir bool) {
 	l.slot, l.base, l.bidir = slot, base, bidir
 }
@@ -762,8 +759,7 @@ func (s *SessionLanes) attach() {
 	s.l.keep = &s.keep
 }
 
-// SetPromptRows hands the lanes the prompt chunk the next call runs
-// (nn.PromptRows).
+// SetPromptRows hands the lanes the prompt chunk the next call runs.
 func (s *SessionLanes) SetPromptRows(slot, base int, bidir bool) {
 	s.l.SetPromptRows(slot, base, bidir)
 }
@@ -816,21 +812,13 @@ func (s *SessionLanes) MigrateKV(li int, k, v []float32, pos int, toDevice bool)
 
 // MigrateKVRange is MigrateKV of positions [from, pos) (nn.KVRangeMigrator).
 func (s *SessionLanes) MigrateKVRange(li, from, pos int, k, v []float32, toDevice bool) bool {
-	var conv nn.KVConvDevice
-	if c := s.l.e.kvconv; c != nil {
-		conv = c
-	}
-	return s.of.History().MigrateKVRange(li, from, pos, k, v, toDevice, conv)
+	return s.of.History().MigrateKVRange(li, from, pos, k, v, toDevice, s.l.e.kvconv)
 }
 
 // MigrateHistory is the CPU's half of moving block li's history h past its
 // rows (nn.HistoryMigrator), through the device's conversions.
 func (s *SessionLanes) MigrateHistory(li, h int, e []float32, pos int, toDevice bool) bool {
-	var conv nn.KVConvDevice
-	if c := s.l.e.kvconv; c != nil {
-		conv = c
-	}
-	return s.of.History().MigrateHistory(li, h, e, pos, toDevice, conv)
+	return s.of.History().MigrateHistory(li, h, e, pos, toDevice, s.l.e.kvconv)
 }
 
 // MigrateRec is the CPU's half of moving block li's recurrent state

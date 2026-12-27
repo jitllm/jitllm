@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/jitllm/jitllm/engine/device/cpudev"
 	"github.com/jitllm/jitllm/model"
 
 	"github.com/jitllm/jitllm/nn"
@@ -423,7 +424,7 @@ func (s *Instance) ownDeviceOf(li int) (string, bool) {
 
 // devAtFn and recFns are s's methods a session's cache asks through, made
 // once per instance so binding a session allocates nothing.
-func (s *Instance) devAtFn() (func(int) nn.KVShareDevice, func(int) nn.KVShareDevice, func(nn.KVFmt) nn.KVConvDevice) {
+func (s *Instance) devAtFn() (func(int) nn.KVShareDevice, func(int) nn.KVShareDevice, func(nn.KVFmt) *cpudev.KVConv) {
 	if s.fnDevAt == nil {
 		s.fnDevAt, s.fnCopyAt, s.fnConvAt = s.kvDevAt, s.kvCopyAt, s.kvConvAt
 	}
@@ -431,7 +432,7 @@ func (s *Instance) devAtFn() (func(int) nn.KVShareDevice, func(int) nn.KVShareDe
 }
 
 // kvConvAt is the conversion between floats and a history of format f.
-func (s *Instance) kvConvAt(f nn.KVFmt) nn.KVConvDevice { return s.kvConvs[f] }
+func (s *Instance) kvConvAt(f nn.KVFmt) *cpudev.KVConv { return s.kvConvs[f] }
 
 func (s *Instance) recFns() (func(int) bool, func(int) [kvEndSeats]uint8) {
 	if s.fnRecAt == nil {

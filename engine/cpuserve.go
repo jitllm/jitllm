@@ -68,13 +68,9 @@ func (s *Instance) chunkRows(slot, p0, n int) (seq, pos []int) {
 func addr[T any](x []T) unsafe.Pointer { return unsafe.Pointer(unsafe.SliceData(x)) }
 
 // unmapOwn lets the instance's execution on the CPU device go, as a card's
-// session view goes (nn.Session): its own buffers and its row table's
-// view held off the heap, its workers among what it made.
-func (s *Instance) unmapOwn() {
-	if d, ok := s.places[routeLanes].(nn.Session); ok {
-		d.Detach()
-	}
-}
+// session view goes: its own buffers and its row table's view held off the
+// heap, its workers among what it made.
+func (s *Instance) unmapOwn() { s.cpu.Detach() }
 
 // placeLanes composes a new instance's blocks on the CPU: each block of the
 // instance's range no device holds, once, at its placement (cpuCompose).
@@ -87,7 +83,7 @@ func (s *Instance) placeLanes() {
 	}
 	s.lease = blockLease{m: s.m, fr: s.fr, mu: &s.bind, hold: &s.expHold, res: s.res, hot: s.hot, layers: s.layers,
 		lo: s.lo, trace: &s.opt.tracer, cut: &s.cutPlans}
-	s.places[routeLanes].(nn.LanePlacer).PlaceLanes(n, &s.lease, planes, s.c.NExpert, s.prof)
+	s.cpu.PlaceLanes(n, &s.lease, planes, s.c.NExpert, s.prof)
 	s.bindLanes(s.Session)
 	switch {
 	case s.prepLater:
@@ -99,18 +95,13 @@ func (s *Instance) placeLanes() {
 		// parts itself.
 		if s.opt.partsBeside {
 			s.opt.partsBeside = false
-			if f, ok := s.places[routeLanes].(nn.PartsAheadFormer); ok {
-				s.partsWait = f.FormPartsAhead(s.partsPlan())
-				return
-			}
+			s.partsWait = s.cpu.FormPartsAhead(s.partsPlan())
+			return
 		}
 	default:
 		// The parts' forms compose beside the blocks': neither reads the
 		// other's.
-		wait := func() {}
-		if f, ok := s.places[routeLanes].(nn.PartsAheadFormer); ok {
-			wait = f.FormPartsAhead(s.partsPlan())
-		}
+		wait := s.cpu.FormPartsAhead(s.partsPlan())
 		s.prepFrames()
 		wait()
 	}
@@ -125,7 +116,7 @@ func (s *Instance) markUnprepped() {
 		s.unprepped = make([]bool, n)
 	}
 	for li := s.lo; li < min(s.hi, n); li++ {
-		if r := s.slotAt(li); r != slotNone && s.fromFrames[r] {
+		if s.slotAt(li) == routeLanes {
 			s.unprepped[li] = true
 		}
 	}
@@ -134,70 +125,44 @@ func (s *Instance) markUnprepped() {
 // prepLeft prepares, on its route's device, each block markUnprepped left
 // that is still there.
 func (s *Instance) prepLeft() {
-	var lis [len(s.places)][]int
+	var lis []int
 	for li, u := range s.unprepped {
 		if !u {
 			continue
 		}
 		s.unprepped[li] = false
-		if r := s.slotAt(li); r != slotNone && s.fromFrames[r] {
-			lis[r] = append(lis[r], li)
+		if s.slotAt(li) == routeLanes {
+			lis = append(lis, li)
 		}
 	}
-	for r := range lis {
-		s.prepOn(r, lis[r])
-	}
+	s.prepOn(lis)
 }
 
-// prepFrames prepares each block on its route's device where that device runs
-// it from the frames; one with a copy of its own took it at its offer. A
-// device that keeps a block's code (nn.CodeKeeper) composes every block of
-// the range, wherever it runs, so a block moving there composes nothing.
+// prepFrames prepares on the CPU device, which runs a block from the frames,
+// each block it runs; a card took its blocks at its offer. A listed CPU keeps
+// a block's code, so it composes every block of the range, wherever it runs,
+// and a block moving there composes nothing.
 func (s *Instance) prepFrames() {
 	n := max(s.c.NLayer, s.hi)
-	var lis [len(s.places)][]int
+	var lis []int
 	for li := s.lo; li < min(s.hi, n); li++ {
-		r := s.slotAt(li)
-		if r == slotNone {
-			continue
-		}
-		for q := range s.places {
-			if q == int(r) && s.fromFrames[q] || q != int(r) && s.keepsAll(q) {
-				lis[q] = append(lis[q], li)
-			}
+		if r := s.slotAt(li); r == routeLanes || r != slotNone && s.listed(routeLanes) {
+			lis = append(lis, li)
 		}
 	}
-	for r := range lis {
-		s.prepOn(r, lis[r])
-	}
+	s.prepOn(lis)
 }
 
-// keepsAll says route r's device composes every block of the range: it runs
-// blocks from the frames, keeps their code (nn.CodeKeeper) and is listed.
-func (s *Instance) keepsAll(r int) bool {
-	_, keeps := s.places[r].(nn.CodeKeeper)
-	return keeps && s.fromFrames[r] && s.listed(r)
-}
-
-// prepOn prepares blocks lis on route r's device: in one call where the
-// device composes several blocks at once (nn.BlockSetPlacer), one by one
-// where it does not.
-func (s *Instance) prepOn(r int, lis []int) {
+// prepOn prepares blocks lis on the CPU device, in one call.
+func (s *Instance) prepOn(lis []int) {
 	if len(lis) == 0 {
-		return
-	}
-	d, ok := s.places[r].(nn.BlockSetPlacer)
-	if !ok {
-		for _, li := range lis {
-			s.places[r].PrepLayer(li, s.planFor(li), nil)
-		}
 		return
 	}
 	ps := make([]*nn.LayerPlan, len(lis))
 	for i, li := range lis {
 		ps[i] = s.planFor(li)
 	}
-	d.PrepLayers(lis, ps)
+	s.cpu.PrepLayers(lis, ps)
 }
 
 // sideAtBinding moves the offset of every slice of gr's side input (its
@@ -353,7 +318,7 @@ func (s *Instance) blockErr(li int) (nn.Decline, error) {
 		return nn.DeclineNotFormed, fmt.Errorf("block %d: its graph reads %d inputs and writes %d streams, the model %d streams and a side input %d wide",
 			li, len(g.In), len(g.Out), c.Streams(), c.SideWidth())
 	case c.MoEAt(li) && (s.m.Container == nil ||
-		!s.places[routeLanes].(nn.BankViewer).BankViews(li, len(s.m.Layers), [3]*jlm.Entry{l.Gate.E, l.Up.E, l.Down.E}) || l.Up.E == nil || l.Down.E == nil):
+		!s.cpu.BankViews(li, len(s.m.Layers), [3]*jlm.Entry{l.Gate.E, l.Up.E, l.Down.E}) || l.Up.E == nil || l.Down.E == nil):
 		return nn.DeclineNotFormed, fmt.Errorf("block %d: its expert banks have no view in the frames' expert pages", li)
 	case c.LayerKind(li).Recurrent() && !s.keepsRec(li) && keepsState(g):
 		return nn.DeclineNotFormed, fmt.Errorf("block %d: a recurrent block whose state the instance keeps none of", li)

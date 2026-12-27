@@ -253,8 +253,7 @@ func (e *Exec) PrepLayer(li int, p *nn.LayerPlan, _ *nn.LayerWeights) bool {
 }
 
 // PrepLayers prepares blocks lis as PrepLayer does each, block lis[i] from
-// plan ps[i], their forms composed side by side and recorded in block order
-// (nn.BlockSetPlacer).
+// plan ps[i], their forms composed side by side and recorded in block order.
 func (e *Exec) PrepLayers(lis []int, ps []*nn.LayerPlan) {
 	defer e.comp.Place()()
 	// The target is probed once, before the forms read it side by side.
@@ -320,49 +319,46 @@ func (e *Exec) specOf(li int, p *nn.LayerPlan) (nn.BlockSpec, bool) {
 // nil before its first placement.
 func (e *Exec) Lanes() *Lanes { return e.lanes }
 
-// PrepErr is the first error the execution's composer met (nn.PrepReporter).
+// PrepErr is the first error the execution's composer met.
 func (e *Exec) PrepErr() error { return e.comp.Err() }
 
 // PagePool is the pool of history pages the model's closed sessions on the
-// device gave back (nn.HistoryStorage).
+// device gave back.
 func (e *Exec) PagePool() *PagePool { return e.cpu.KVPool(e.setup.Model) }
 
 // ArenaFor is the model's arena for block li's pages of pp floats, made with
-// slots() slots on the first ask (nn.HistoryStorage).
+// slots() slots on the first ask.
 func (e *Exec) ArenaFor(li, pp int, latent bool, slots func() int) (*Arena, error) {
 	return e.cpu.Arenas(e.setup.Model).For(li, pp, latent, slots)
 }
 
-// NextSequence numbers the model's histories on the device, from 1
-// (nn.HistoryStorage).
+// NextSequence numbers the model's histories on the device, from 1.
 func (e *Exec) NextSequence() int64 { return e.cpu.NextSeq(e.setup.Model) }
 
-// BindSession binds a session's view of the execution's lanes, prev's in
-// place where it is one (nn.SessionBinder); false before the first
-// placement.
-func (e *Exec) BindSession(prev nn.LayerRunner, h nn.HistoryOf, p nn.Prompt) (nn.LayerRunner, bool) {
+// BindSession binds a session's view of the execution's lanes, prev in
+// place where it is one; nil before the first placement.
+func (e *Exec) BindSession(prev *SessionLanes, h HistoryOf, p Prompt) *SessionLanes {
 	if e.lanes == nil {
-		return nil, false
+		return nil
 	}
-	v, _ := prev.(*SessionLanes)
+	v := prev
 	if v == nil {
 		v = new(SessionLanes)
 	}
 	v.Bind(e.lanes, h, p)
-	return v, true
+	return v
 }
 
-// NotePrep records err as the execution's preparation error (nn.PrepNoter).
+// NotePrep records err as the execution's preparation error.
 func (e *Exec) NotePrep(err error) { e.comp.Note(err) }
 
-// SetSpinning sets whether the execution's idle workers spin (nn.Spinner).
+// SetSpinning sets whether the execution's idle workers spin.
 func (e *Exec) SetSpinning(on bool) { e.workers.SetSpinning(on) }
 
-// SpinFor has the execution's idle workers spin for d before parking
-// (nn.Spinner).
+// SpinFor has the execution's idle workers spin for d before parking.
 func (e *Exec) SpinFor(d time.Duration) { e.workers.SetSpinFor(d) }
 
-// Workers is the execution's worker count (nn.Threaded).
+// Workers is the execution's worker count.
 func (e *Exec) Workers() int { return e.workers.Workers() }
 
 // Holds says li is one of the placement's blocks.
@@ -455,7 +451,7 @@ type Setup struct {
 	// strided by, Streams the residual streams and ConvLens each block's
 	// convolution rows a sequence: what the execution's lanes run (Lanes).
 	// Trace is called with each block's residual once it ran, Route with
-	// each routed call's selection (nn.ExecutionSetup.Route).
+	// each routed call's selection (Setup.Route).
 	Width, Seqs, Streams int
 	ConvLens             []int
 	Trace                func(li int)
@@ -490,15 +486,15 @@ func (e *Exec) leave() {
 	}
 }
 
-// Decoding records that the instance is decoding now (nn.DecodeSharer).
+// Decoding records that the instance is decoding now.
 func (e *Exec) Decoding() { e.seat.Touch() }
 
 // OthersDecoding reports whether another instance on the CPU device is
-// decoding (nn.DecodeSharer).
+// decoding.
 func (e *Exec) OthersDecoding() bool { return e.cpu != nil && e.cpu.OthersDecoding(e.seat) }
 
 // SetPageQuota sets the instance's page quota, of which the device it
-// attached holds held (nn.PageQuota); an execution with none has nothing to
+// attached holds held; an execution with none has nothing to
 // set.
 func (e *Exec) SetPageQuota(bytes, held uint64) {
 	if e.quota != nil {
@@ -533,9 +529,6 @@ func (e *Exec) DefaultKV() nn.KVFmt {
 
 // ISA is the instruction set the CPU's forms are composed for.
 func (e *Exec) ISA() cpu.ISA { return e.comp.ISA() }
-
-// RunsFromFrames says the CPU runs a block from the instance's frames.
-func (e *Exec) RunsFromFrames() bool { return true }
 
 // Block is block li's composition, made at its placement, or why there is
 // none.
@@ -582,7 +575,7 @@ func (e *Exec) rowsDeclined() []nn.RowsDecline {
 }
 
 // BeginPrefill starts a prompt as a phase of the device's workers, on its
-// efficiency cores where e asks and it has them (nn.PrefillPhases). A fused
+// efficiency cores where e asks and it has them. A fused
 // run still open closes first: it holds the turn the prompt's pool takes
 // turns on.
 func (e *Exec) BeginPrefill(onE bool) bool {
@@ -596,7 +589,7 @@ func (e *Exec) BeginPrefill(onE bool) bool {
 	return false
 }
 
-// EndPrefill ends the prompt's phase (nn.PrefillPhases), closing a fused
+// EndPrefill ends the prompt's phase, closing a fused
 // run the prompt opened as BeginPrefill does.
 func (e *Exec) EndPrefill() {
 	e.Unfuse()
@@ -718,7 +711,7 @@ func (e *Exec) Run(li int, st *Step, b *Bindings) (nn.Decline, error) {
 	}
 	// A block cut in two reads no history here: its half beside the
 	// history is another device's, and so is the history.
-	var hb nn.HistoryBinding
+	var hb HistoryBinding
 	if cb.Cut == 0 {
 		var err error
 		if hb, why, err = st.History.Prepare(li, st.Pos, st.Seqs); why != nn.DeclineServes || err != nil {

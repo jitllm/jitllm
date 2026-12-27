@@ -52,7 +52,7 @@ func (e *Exec) formAhead(p *PartsPlan) {
 
 // FormPartsAhead starts forming every part p names (formAhead) beside the
 // rest of the placement's composition, the blocks' forms among it, and
-// returns the wait for them (nn.PartsAheadFormer).
+// returns the wait for them.
 func (e *Exec) FormPartsAhead(p *PartsPlan) func() {
 	if e.dev == nil || !e.comp.Lowers() {
 		return func() {}

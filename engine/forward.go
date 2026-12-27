@@ -121,7 +121,7 @@ type Instance struct {
 	// through, made once so binding a session (use) allocates nothing.
 	fnDevAt  func(key int) nn.KVShareDevice
 	fnCopyAt func(key int) nn.KVShareDevice
-	fnConvAt func(f nn.KVFmt) nn.KVConvDevice
+	fnConvAt func(f nn.KVFmt) *cpudev.KVConv
 	fnRecAt  func(pos int) bool
 	fnEndsAt func(c int) [kvEndSeats]uint8
 	// homeStore is the store the instance's sessions last shared
@@ -130,7 +130,7 @@ type Instance struct {
 	homeStore *SharedStore
 	// readout is the device reading an embedding model's pooled row, nil on a
 	// model with no readout.
-	readout nn.PoolDevice
+	readout *cpudev.Pool
 	// run is the segment an instance made for a segment's run is over (nil
 	// on any other): the graphs and statement its blocks and rotary tables
 	// read.
@@ -175,11 +175,11 @@ type Instance struct {
 	// kvConv is the device converting a binary16 or q8 history's rows, nil
 	// for a history of floats; kvConvs every format's, by nn.KVFmt, the ones
 	// a session in another format is carried through (recode).
-	kvConv  nn.KVConvDevice
-	kvConvs [nn.KVFormats]nn.KVConvDevice
+	kvConv  *cpudev.KVConv
+	kvConvs [nn.KVFormats]*cpudev.KVConv
 	// heads is the device running the head and the samplers; post is the
 	// distribution a draw drew from, as SampledProbs reads it.
-	heads nn.HeadDevice
+	heads *cpudev.Head
 	post  specDist
 	// ad is adaptive-p's rows: the chain's distribution, a top-k draw's
 	// candidates, the transformed logits and their softmax.
@@ -189,7 +189,7 @@ type Instance struct {
 	dry dryState
 	// entry is the device writing a prediction block's entry rows, nil on an
 	// instance that starts at no prediction block.
-	entry nn.EntryDevice
+	entry *cpudev.Entry
 	// entryDev is the device the prediction block's entry is formed on
 	// beside the block (entrycard.go), entryRows that part and entryToks a
 	// call's tokens.
@@ -204,11 +204,11 @@ type Instance struct {
 	entryIn [][]float32
 	// tables is the device writing a call's rotary tables, tabDesc the
 	// call's rows as the caller describes them.
-	tables  nn.TablesDevice
+	tables  *cpudev.Tables
 	tabDesc []uint32
 	// inputs is the device writing a call's input rows, inScr the caller's
 	// side of them.
-	inputs nn.InputsDevice
+	inputs *cpudev.Inputs
 	inScr  inputScratch
 	// lo and hi are the blocks this instance runs, [lo, hi): the trunk, [0,
 	// NLayer), for every session a caller makes, and a multi-token-prediction
@@ -521,10 +521,11 @@ type Instance struct {
 	// the CPU device's workers wait across (spinAcross).
 	crossGap time.Duration
 	crossEnd time.Time
-	// places are the devices of routes, each one's side of a placement, and
-	// fromFrames says which run a block from the instance's frames.
-	places     [2]nn.BlockPlacer
-	fromFrames [2]bool
+	// places are the devices of routes, each one's side of a placement.
+	places [2]nn.BlockPlacer
+	// cpu is the CPU device's execution, routeLanes' place: it runs a block
+	// from the instance's frames.
+	cpu *cpudev.Exec
 	// chunks are the routes' devices' prompt chunk limits, asserted once.
 	chunks [2]nn.ChunkLimiter
 	// spilling is block li+1 while a card re-offers it to the cards after it
@@ -798,7 +799,7 @@ func (s *Instance) deviceSeq() int {
 // newInstanceOver is an instance over blocks [lo, hi) of a segment whose
 // geometry is c's (the text's, or the tower's: towerConfig), sharing g,
 // paging what it runs on the CPU into fr and running with knobs opt.
-func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOpts, c *model.Config, maxSeq, lo, hi int, q nn.Quota, run *model.Run) (*Instance, error) {
+func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOpts, c *model.Config, maxSeq, lo, hi int, q *cpudev.Quota, run *model.Run) (*Instance, error) {
 	// Clamp to the model's context, and record the request (reqSeq) so a
 	// later "kv cache is full" can name the number the caller passed.
 	req := maxSeq
@@ -869,18 +870,19 @@ func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOp
 	s.rmarks = model.RopeMarks{}
 	s.allocRecurrent()
 
-	s.setPlace(routeLanes, g.dev.AttachExecution(nn.ExecutionSetup{Model: m.Id, Frames: fr,
+	s.cpu = g.dev.Attach(cpudev.Setup{Model: m.Id, Frames: fr,
 		NoFuse: opt.noFuse, Chunk: opt.prefillChunk, LongCall: opt.longCall, Tries: &g.fuse.tries, Runs: &g.fuse.runs, Quota: q,
 		Width: c.NEmbd, Seqs: 1, Streams: c.Streams(), ConvLens: s.recConv,
-		Trace: func(li int) { s.trace(li, "ffn_resid", s.x) }, Route: opt.route}))
+		Trace: func(li int) { s.trace(li, "ffn_resid", s.x) }, Route: opt.route})
+	s.setPlace(routeLanes, s.cpu)
 	s.placeRange(routeLanes)
 	s.holdFrames()
 	// The cache width: WithKVType (or WithKVF16, SetKVType) forces it;
-	// otherwise the device whose memory holds the history says
-	// (nn.KVDefaulter). A quantized cache is only ever forced (KVType).
+	// otherwise the CPU device, whose memory holds the history, says. A
+	// quantized cache is only ever forced (KVType).
 	want := kvFmtOf(opt.kvType)
-	if d, ok := s.places[routeLanes].(nn.KVDefaulter); ok && !opt.kvTypeSet {
-		want = d.DefaultKV()
+	if !opt.kvTypeSet {
+		want = s.cpu.DefaultKV()
 		// A history a card holds is binary16, K and V; what the host CPU
 		// narrows in hardware says nothing of the card's.
 		if opt.cardHistory && want == nn.KVF32 {
@@ -3686,16 +3688,8 @@ func (s *Instance) SetGPULayers(n int) int {
 	return s.gpuLayers
 }
 
-// Workers is how many worker threads the placement's devices run on.
-func (s *Instance) Workers() int {
-	n := 0
-	for _, p := range s.places {
-		if t, ok := p.(nn.Threaded); ok {
-			n += t.Workers()
-		}
-	}
-	return n
-}
+// Workers is how many worker threads the instance's CPU device runs on.
+func (s *Instance) Workers() int { return s.cpu.Workers() }
 
 // Pos is the number of positions already in the cache.
 func (s *Session) Pos() int { return s.pos }
@@ -4397,8 +4391,6 @@ func (s *Instance) layerInputs(in []float32) {
 // setPlace makes d the device of route r.
 func (s *Instance) setPlace(r int, d nn.BlockPlacer) {
 	s.places[r] = d
-	f, ok := d.(nn.FramesInPlace)
-	s.fromFrames[r] = ok && f.RunsFromFrames()
 	s.chunks[r], _ = d.(nn.ChunkLimiter)
 }
 
@@ -4411,9 +4403,9 @@ func (s *Instance) holdFrames() {
 }
 
 // holdFrame keeps (d > 0) or lets go of block li's frames where route r's
-// device runs it from them.
+// device runs it from them: the CPU's.
 func (s *Instance) holdFrame(li, r, d int) {
-	if s.framesHeld && s.fromFrames[r] && li >= s.lo && li < s.hi {
+	if s.framesHeld && r == routeLanes && li >= s.lo && li < s.hi {
 		s.keep(li, li+1, d)
 	}
 }
@@ -4434,16 +4426,11 @@ func (s *Instance) composeOnCards(lo, hi int) {
 	cc.ComposeCode(lis, ps)
 }
 
-// keepsCode says device d holds block li's code from plan p (nn.CodeKeeper).
-func keepsCode(d nn.BlockPlacer, li int, p *nn.LayerPlan) bool {
-	k, ok := d.(nn.CodeKeeper)
-	return ok && k.Keeps(li, p)
-}
-
 // handOver records block li's move from route from's device to route to's.
-// A device that runs a block from the frames is handed its plan, lets it go
-// here and holds the frames while it is there; a device with a copy of its
-// own took the block from an offer and lets it go over the run it leaves.
+// The CPU device, which runs a block from the frames, keeps the block's code
+// when it leaves, is handed its plan where it holds no code for it, and holds
+// the frames while it is there; a card took the block from an offer and lets
+// it go over the run it leaves.
 func (s *Instance) handOver(li, from, to int) {
 	if s.spilling == li+1 {
 		return
@@ -4451,15 +4438,10 @@ func (s *Instance) handOver(li, from, to int) {
 	if li < len(s.unprepped) {
 		s.unprepped[li] = false
 	}
-	if s.fromFrames[from] {
-		if _, keeps := s.places[from].(nn.CodeKeeper); !keeps {
-			s.places[from].ReleaseLayers(li, li+1)
-		}
-		s.holdFrame(li, from, -1)
-	}
-	if s.fromFrames[to] {
-		if p := s.planFor(li); !keepsCode(s.places[to], li, p) {
-			s.places[to].PrepLayer(li, p, nil)
+	s.holdFrame(li, from, -1)
+	if to == routeLanes {
+		if p := s.planFor(li); !s.cpu.Keeps(li, p) {
+			s.cpu.PrepLayer(li, p, nil)
 		}
 		s.holdFrame(li, to, 1)
 	}

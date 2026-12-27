@@ -133,7 +133,7 @@ func (s *Instance) topProb(logits []float32, d *specDist) (float32, error) {
 
 // headRow is the head over the row x into logits, and the norm's rows into
 // hidden where it is given, on the device the instance places the head on
-// (nn.HeadDevice.Head), or why not.
+// (*cpudev.Head.Head), or why not.
 func (s *Instance) headRow(x, logits, hidden []float32) nn.Decline {
 	if s.heads == nil || !s.ownHeadIn() {
 		return nn.DeclineCaller
@@ -156,7 +156,7 @@ func (s *Instance) ownHeadIn() bool {
 }
 
 // headRows is the head over the first n rows of x into the rows of logits,
-// and the norm's rows into hidden where it is given (nn.HeadDevice.HeadRows),
+// and the norm's rows into hidden where it is given (*cpudev.Head.HeadRows),
 // or why not.
 func (s *Instance) headRows(x, logits, hidden []float32, n, plane int) nn.Decline {
 	if s.heads == nil || !s.ownHeadIn() {
@@ -166,7 +166,7 @@ func (s *Instance) headRows(x, logits, hidden []float32, n, plane int) nn.Declin
 }
 
 // outNormRows writes the output norm of n rows of x into dst
-// (nn.HeadDevice.OutNorm), or why not.
+// (*cpudev.Head.OutNorm), or why not.
 func (s *Instance) outNormRows(dst, x []float32, n int) nn.Decline {
 	if s.heads == nil || !s.ownHeadIn() {
 		return nn.DeclineCaller
@@ -176,7 +176,7 @@ func (s *Instance) outNormRows(dst, x []float32, n int) nn.Decline {
 
 // pickLabels is the label pick: the head projecting the instance's picked
 // ids (PickIDs) alone from the row x into PickVals, the logits left as
-// they were (nn.HeadDevice.Pick), or why not.
+// they were (*cpudev.Head.Pick), or why not.
 func (s *Instance) pickLabels(x []float32) nn.Decline {
 	s.Picked = false
 	if s.heads == nil {
@@ -189,7 +189,7 @@ func (s *Instance) pickLabels(x []float32) nn.Decline {
 
 // decideScores is a label readout over the picked logits vals, its
 // distribution into probs and its statistics into stats
-// (nn.HeadDevice.Decide), or false where it declines.
+// (*cpudev.Head.Decide), or false where it declines.
 func (s *Instance) decideScores(vals, keep, params, prior, probs, stats []float32) bool {
 	if s.heads == nil {
 		return false
@@ -210,7 +210,7 @@ func (s *Instance) penalizedGreedy(logits []float32, smp *Sampler) (int32, bool)
 }
 
 // greedy is the token of the largest of logits, the lower id of two equal
-// (nn.HeadDevice.Greedy), or false where it declines.
+// (*cpudev.Head.Greedy), or false where it declines.
 func (s *Instance) greedy(logits []float32) (int32, bool) {
 	if s.heads == nil {
 		return 0, false
@@ -242,7 +242,7 @@ func (s *Instance) drawArgs(smp *Sampler, xtc, mix float32) nn.DrawArgs {
 }
 
 // draw is smp's sampled token over logits at the uniform u smp drew for the
-// call (nn.HeadDevice.Draw), or false where none serves it. The draw's
+// call (*cpudev.Head.Draw), or false where none serves it. The draw's
 // arguments stay in smp for its distribution (Sampler.drew).
 func (s *Instance) draw(logits []float32, smp *Sampler, u, xtc float32) (int32, bool) {
 	if s.heads == nil {
@@ -288,7 +288,7 @@ type stagedRows struct {
 // staged runs smp's stages in their order over logits (graph.SampleStage),
 // each over the row the one before it leaves: a cut keeps the survivors the
 // head's composed draw with that cut alone leaves at temperature 1
-// (nn.HeadDevice.Dist), its candidates put in place; the penalties and the
+// (*cpudev.Head.Dist), its candidates put in place; the penalties and the
 // temperature keep every finite logit, and so does DRY, its marked tokens
 // lowered (dryRow). a is the draw's arguments, XTC's at its chance as it
 // fell. A stage that is off does not run, and with greedy only the
@@ -419,7 +419,7 @@ type adaptiveRows struct {
 }
 
 // adaptive runs adaptive-p's transform over the distribution the draw a
-// reads over logits (nn.HeadDevice.Dist, its candidates put in place) at
+// reads over logits (*cpudev.Head.Dist, its candidates put in place) at
 // words w, into s.ad, or false where a form declines.
 func (s *Instance) adaptive(logits []float32, a nn.DrawArgs, w [6]float32) bool {
 	n, r := len(logits), &s.ad
@@ -466,7 +466,7 @@ func (s *Instance) adaptiveDraw(logits []float32, a nn.DrawArgs, smp *Sampler, u
 
 // distOf fills d with the distribution smp draws from over logits: a top-k
 // draw's candidates and their share of the survivors, else every token's
-// probability (nn.HeadDevice.Dist). False where it declines.
+// probability (*cpudev.Head.Dist). False where it declines.
 func (s *Instance) distOf(logits []float32, smp *Sampler, d *specDist) bool {
 	n := len(logits)
 	if s.heads == nil || n != s.c.NVocab {

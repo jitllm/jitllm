@@ -3,44 +3,23 @@ package engine
 import (
 	"time"
 
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/engine/device/cpudev"
 )
 
-// prepErr is the first error a device of the instance's routes met preparing
-// what it was offered (nn.PrepReporter), nil for none.
-func (s *Instance) prepErr() error {
-	for _, p := range s.places {
-		if r, ok := p.(nn.PrepReporter); ok {
-			if err := r.PrepErr(); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
+// prepErr is the first error the CPU device met preparing what it was
+// offered, nil for none.
+func (s *Instance) prepErr() error { return s.cpu.PrepErr() }
 
 // notePrep tells the device whose memory holds the history that preparing it
 // failed: the history's arenas are the device's that runs the lanes.
-func (s *Instance) notePrep(err error) {
-	if n, ok := s.places[routeLanes].(nn.PrepNoter); ok {
-		n.NotePrep(err)
-	}
-}
+func (s *Instance) notePrep(err error) { s.cpu.NotePrep(err) }
 
 // storage is the history storage of the device whose memory holds the
 // sessions' history: the lanes' device's.
-func (s *Instance) storage() nn.HistoryStorage {
-	return s.places[routeLanes].(nn.HistoryStorage)
-}
+func (s *Instance) storage() *cpudev.Exec { return s.cpu }
 
-// setSpinning tells each device whether the step read from storage.
-func (s *Instance) setSpinning(on bool) {
-	for _, p := range s.places {
-		if sp, ok := p.(nn.Spinner); ok {
-			sp.SetSpinning(on)
-		}
-	}
-}
+// setSpinning tells the CPU device whether the step read from storage.
+func (s *Instance) setSpinning(on bool) { s.cpu.SetSpinning(on) }
 
 // crossCall is a call a card makes to the CPU device inside a step starting:
 // the time since the last one returned (crossReturned) is the card's, and the
@@ -54,19 +33,21 @@ func (s *Instance) crossCall() {
 // crossReturned is the call crossCall noted returning.
 func (s *Instance) crossReturned() { s.crossEnd = time.Now() }
 
-// spinAcross has each device's idle workers spin across the longest wait
+// spinAcross has the CPU device's idle workers spin across the longest wait
 // this token measured between its card's calls to the CPU device, a quarter
 // over for the next token's tail: a worker that parks there is woken at
 // every call, and the wait uses no core. A token with no such calls leaves
 // the pool's own budget.
 func (s *Instance) spinAcross() {
+	if d := s.spinWait(); d > 0 {
+		s.cpu.SpinFor(d)
+	}
+}
+
+// spinWait is the wait spinAcross spins across, 0 for none.
+func (s *Instance) spinWait() time.Duration {
 	if s.crossGap <= 0 {
-		return
+		return 0
 	}
-	d := s.crossGap + s.crossGap/4
-	for _, p := range s.places {
-		if sp, ok := p.(nn.Spinner); ok {
-			sp.SpinFor(d)
-		}
-	}
+	return s.crossGap + s.crossGap/4
 }

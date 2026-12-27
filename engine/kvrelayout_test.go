@@ -5,7 +5,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/jitllm/jitllm/engine/device/cpudev"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
@@ -79,7 +78,7 @@ func TestHistoryTakesTheLeasingInstancesFormat(t *testing.T) {
 				}); err != nil {
 					t.Fatal(err)
 				}
-				conv := func(in *Instance) int { return in.kvConvs[nn.KVF16].(*cpudev.KVConv).Ran }
+				conv := func(in *Instance) int { return in.kvConvs[nn.KVF16].Ran }
 				ran := conv(g)
 				asked := g.Account(nn.CPU).Asks
 				if err := s.Run(ctx, PhaseGenerate, func(in *Instance) error {

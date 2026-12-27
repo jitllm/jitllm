@@ -71,8 +71,9 @@ func (s *Instance) TagReadout(rows []float32, n int, req []uint32, out []float32
 		if _, err := s.m.UncoveredAt(-3); err != nil {
 			return fmt.Errorf("model: the readout's graph: %w", err)
 		}
-		if r, ok := s.readout.(nn.PrepReporter); ok && r.PrepErr() != nil {
-			return fmt.Errorf("model: the readout has no composed form on the CPU: %w", r.PrepErr())
+		if s.readout != nil && s.readout.PrepErr() != nil {
+			err := s.readout.PrepErr()
+			return fmt.Errorf("model: the readout has no composed form on the CPU: %w", err)
 		}
 		return fmt.Errorf("model: the tag readout has no composed form on this instance: %v", s.prepErr())
 	}

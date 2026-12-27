@@ -11,8 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jitllm/jitllm/engine/device/cpudev"
-
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
 
@@ -547,7 +545,7 @@ func setFault(s *Instance, f cpuFault) {
 		ln.RecFault = f == cpuFaultRec
 		ln.ChunkFault = f == cpuFaultChunk
 	}
-	if in, ok := s.inputs.(*cpudev.Inputs); ok {
+	if in := s.inputs; in != nil {
 		in.PlaneFault = f == cpuFaultStreams
 	}
 	if r := execOf(s).Blocks(); r != nil {
@@ -557,7 +555,7 @@ func setFault(s *Instance, f cpuFault) {
 	if r := execOf(s).Runner(); r != nil {
 		r.FaultPicks, r.FaultExpert, r.FaultWeight = f == cpuFaultPicks, f == cpuFaultExpert, f == cpuFaultWeight
 	}
-	if h, ok := s.heads.(*cpudev.Head); ok {
+	if h := s.heads; h != nil {
 		h.PlaneFault = f == cpuFaultStreams
 		h.Wrong = nil
 		if f == cpuFaultHead {
@@ -568,7 +566,7 @@ func setFault(s *Instance, f cpuFault) {
 
 // kvRan is how many history conversions s's CPU device has served.
 func kvRan(s *Instance) int {
-	if k, ok := s.kvConv.(*cpudev.KVConv); ok {
+	if k := s.kvConv; k != nil {
 		return k.Ran
 	}
 	return 0

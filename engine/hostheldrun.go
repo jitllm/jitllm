@@ -32,11 +32,7 @@ func (s *Instance) applyQuota() {
 	if s.sysRes != nil {
 		held = s.sysRes.HostReserved()
 	}
-	for _, p := range s.places {
-		if q, ok := p.(nn.PageQuota); ok {
-			q.SetPageQuota(s.pageQuota.Load(), held)
-		}
-	}
+	s.cpu.SetPageQuota(s.pageQuota.Load(), held)
 }
 
 // SetPageBudget is this instance's page quota, in bytes: what the model's

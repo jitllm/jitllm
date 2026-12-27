@@ -107,7 +107,7 @@ type Runner struct {
 	// the other device made is ErrPicksDiffer.
 	Picks, Want []uint32
 	// Route, where set, is called with each call's selection as its
-	// experts are paged in (nn.ExecutionSetup.Route).
+	// experts are paged in (Setup.Route).
 	Route  func(*nn.Routed)
 	routed nn.Routed
 	// routeIn and routeOut are the call's router rows as Form.RouteAt
