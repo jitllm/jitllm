@@ -234,9 +234,19 @@ func (p Regs) bind(k *Kernel, d Device) ([]*Kernel, bool, error) {
 	try := func(st *bindState) (*Kernel, error, error) {
 		m := st.w.clone()
 		m.vwords = st.memoCopy()
-		b := binder86{k: m, p: p, used: map[int]bool{}, late: late, isa: x86.ISA(d.ISA)}
+		b := binder86{k: m, p: p, used: map[int]bool{}, late: late, isa: x86.ISA(d.ISA), holdAll: true}
 		b.lives()
-		if b.gprs() != nil {
+		err := b.gprs()
+		if err != nil {
+			// The addresses do not all fit: again with those no loop walks
+			// reloaded at each access.
+			m = st.w.clone()
+			m.vwords = st.memoCopy()
+			b = binder86{k: m, p: p, used: map[int]bool{}, late: late, isa: x86.ISA(d.ISA)}
+			b.lives()
+			err = b.gprs()
+		}
+		if err != nil {
 			// The words do not fit: again with the reload registers kept
 			// out of every pool, spilling where none is free.
 			m = st.w.clone()
@@ -578,6 +588,10 @@ type binder86 struct {
 	// register of ones for the kernel's byte dots.
 	isa    x86.ISA
 	noOnes bool
+	// holdAll keeps every buffer's address in a register, the first binding
+	// tried: one a loop reads but does not walk is otherwise loaded from
+	// its argument word at each access.
+	holdAll bool
 	// owner is each slot's holder: 0 none, 1 + a value's node, or -1 for a
 	// loop's iteration or an address copy, which hold theirs to the end.
 	owner [spillSlots + 1]int
@@ -1557,11 +1571,12 @@ func (b *binder86) countsIn(r int) bool {
 const reloadReg = x86.R15
 
 // reloads reports whether buffer address i is reloaded at each access rather
-// than held: a kernel with no vector loop, a buffer no loop's cursor walks and
-// no pointer copies, and an address read as nothing but an address.
+// than held: a buffer no loop's cursor walks and no pointer copies, and an
+// address read as nothing but an address, where the binding does not hold
+// every address.
 func (b *binder86) reloads(i int) bool {
 	k := b.k
-	if !k.isBaseNode(i) || b.uses(i) > 0 {
+	if b.holdAll || !k.isBaseNode(i) || b.uses(i) > 0 {
 		return false
 	}
 	for j, bf := range k.Bufs {
