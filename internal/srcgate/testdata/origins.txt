@@ -182,6 +182,7 @@ limit	backend/metal.go	"backend: msl: the IORegistry states no gpu-core-count, a
 context	backend/metal.go	"metal"
 limit	backend/metal.go	"metal: %s is written for %d-lane simdgroups and %s runs it at %d"
 bug	backend/metal.go	"metal: writing %d bytes at offset %d of a %d-byte buffer"
+limit	backend/metal.go	"metal: %s declares %d bytes of threadgroup memory, past the device's maxThreadgroupMemoryLength of %d"	a kernel's threadgroup memory past the device's: the device's limit
 context	backend/metal.go	"msl"
 limit	backend/metal.go	"msl: %s is in no GPU family with simdgroup_matrix (MTLGPUFamilyApple7, MTLGPUFamilyMac2)"	the device's GPU family (-supportsFamily:): simdgroup_matrix is Apple7 and Mac2
 limit	backend/metal.go	"its pipeline on %v"	a pipeline or a register file launching fewer threads than the kernel declares (CU_FUNC_ATTRIBUTE_MAX_THREADS_PER_BLOCK, maxTotalThreadsPerThreadgroup): the device's limit, which the card forms narrower under
@@ -247,6 +248,7 @@ limit	backend/vulkan.go	"spirv: %s wants %dx%dx%d %s*%s+%s->%s at subgroup scope
 bug	backend/vulkan.go	"spirv: %s: tile.mma operands are not tiles"
 bug	backend/vulkan.go	"vulkan: the device is closed"
 limit	backend/vulkan.go	"spirv: %s uses the int8 dot product and %s states no shaderIntegerDotProduct (VK_KHR_shader_integer_dot_product, core in Vulkan 1.3; this device reports %d.%d)"	a device's limit: no integer dot product, and the kernel asked has a widening twin
+limit	backend/vulkan.go	"vulkan: %s declares %d bytes of workgroup memory, past the device's maxComputeSharedMemorySize of %d"	a kernel's workgroup memory past the device's: the device's limit (VUID-RuntimeSpirv-Workgroup-06530)
 fault	backend/vulkan/coopmat.go	"vulkan: cooperative matrix count: %v"
 fault	backend/vulkan/coopmat.go	"vulkan: cooperative matrix properties: %v"
 bug	backend/vulkan/device.go	"%s does not support %s, so free memory is unknown (heap %d is %.2f GiB)"	a driver without VK_EXT_memory_budget: free memory unknown and reported, nothing refused
