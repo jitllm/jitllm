@@ -204,6 +204,12 @@ const (
 	StartFirst
 )
 
+// WordAt is word At of Operand.
+type WordAt struct {
+	Operand Operand
+	At      int
+}
+
 // Facts are what a decomposition knows that a pass needs, carried as data.
 type Facts struct {
 	// Range is an axis of attended positions.
@@ -213,6 +219,11 @@ type Facts struct {
 	// Rows is how many of the leading axis's rows are live, an expression
 	// the step's tables give at run time.
 	Rows []Expr
+	// RowsAt, where set, is the word of a buffer an earlier kernel of the
+	// step writes that counts the leading axis's live rows: the axis is
+	// rows of the form's capacity (Kernel.Capacity), and a device that runs
+	// a call at a time runs the units the word reaches (Code.RowsAt).
+	RowsAt *WordAt
 	// Words are the contents of inputs whose words are fixed, by input.
 	Words map[int][]uint32
 	// Extents are how many elements the flat loads of an input reach, by

@@ -127,6 +127,10 @@ type Code struct {
 	// they reach, each of inner calls (composer.RowCalls).
 	live  composer.Code
 	inner int
+	// rowsAt, where not 0, is 1 + the form's own buffer whose word rowsWord
+	// counts the live rows of the leading axis (composer.Code.RowsAt): a
+	// call runs the units they reach rather than its rows'.
+	rowsAt, rowsWord int
 	// tiles is a kernel whose inner calls tile a weight (composer.Code.TileMajor):
 	// its calls run a tile for every live row before the next tile.
 	tiles bool
@@ -599,6 +603,19 @@ func BuildForm(h *cpu.Target, gr *graph.Graph, tables []jlm.Role, codes []compos
 				cc.slice(buf, reach[o])
 			}
 		}
+		if c.RowsAt != nil && cc.live.Live > 0 {
+			// The count is a buffer of the form's own, bound by an earlier
+			// code of it that wrote it if not by this one.
+			if i, ok := own[ownKey{c.RowsAt.Operand, -1}]; ok {
+				cc.rowsAt, cc.rowsWord = i+1, c.RowsAt.At
+				read = append(read, ownUse{ci, i})
+				cc.rd = append(cc.rd, bufRef{src: SrcOwn, i: i})
+			}
+			if cc.rowsAt == 0 {
+				f.Close()
+				return nil, fmt.Errorf("%s counts its live rows in %s, which it does not bind", c.Name, c.RowsAt.Operand.Name)
+			}
+		}
 		code, err := h.MapNamed(c.CPU, c.Name)
 		if err != nil {
 			f.Close()
@@ -702,6 +719,9 @@ func (f *Form) shareOwn(wrote, read []ownUse) {
 			}
 			last[ar.i] = ci
 		}
+		if r := f.Codes[ci].rowsAt - 1; r >= 0 {
+			last[r] = ci
+		}
 	}
 	fresh := make([]bool, n)
 	for _, w := range wrote {
@@ -771,6 +791,9 @@ func (f *Form) shareOwn(wrote, read []ownUse) {
 			if c.args[k].src == SrcOwn || c.args[k].src == SrcWord {
 				c.args[k].i = slot[c.args[k].i]
 			}
+		}
+		if c.rowsAt > 0 {
+			c.rowsAt = slot[c.rowsAt-1] + 1
 		}
 		for k := range c.rd {
 			re(&c.rd[k])

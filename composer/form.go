@@ -366,6 +366,9 @@ func liveOf(p Prim, s Step, g *graph.Graph) int {
 	if s.Rows < 2 || len(p.Shape) == 0 || p.Kind == PrimScan || p.Facts.Whole {
 		return 0
 	}
+	if p.Facts.RowsAt != nil {
+		return p.Shape[0]
+	}
 	if p.Shape[0] == s.Rows || rowGrid(p, s.Rows, g) {
 		return s.Rows
 	}

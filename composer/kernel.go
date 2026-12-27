@@ -69,6 +69,9 @@ type Kernel struct {
 	// first.
 	Of int
 	Op graph.OpKind
+	// RowsAt is Facts.RowsAt: the word that counts the leading axis's live
+	// rows, of the form's capacity.
+	RowsAt *WordAt
 	// Unfused is a kernel of a part the registers refused fused, with no
 	// expression left to split: Fuse joins it to nothing.
 	Unfused bool

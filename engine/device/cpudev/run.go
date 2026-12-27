@@ -107,6 +107,10 @@ func (d *Device) launch(b *Call, c *Code) {
 	n, live := c.n, 0
 	if c.live.Live > 0 {
 		live = c.live.LiveUnitsOf(b.N)
+		if c.rowsAt > 0 {
+			rows := int(b.Own[c.rowsAt-1][c.rowsWord])
+			live = min(c.live.LiveUnits, (rows*c.live.LiveUnits+c.live.Live-1)/c.live.Live)
+		}
 		n = live * c.inner
 	}
 	if !c.tiles {

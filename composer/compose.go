@@ -54,7 +54,11 @@ type Placement func(Part) Device
 type Code struct {
 	Name string
 	// Op is the kind of the graph op the code computes (Kernel.Op).
-	Op     graph.OpKind
+	Op graph.OpKind
+	// RowsAt, where set, counts the live rows of the code's leading axis,
+	// of Live: a call runs the units that word reaches, whatever the
+	// call's rows (Kernel.RowsAt).
+	RowsAt *WordAt
 	Passes []string
 	// Sweep is a code a form over a history read in passes runs once a pass
 	// (Kernel.Sweep): its consecutive sweep codes are one sweep.
@@ -424,6 +428,7 @@ func (r *Registry) Lower(ks []*Kernel, d Device) ([]PartCode, error) {
 		}
 		if k.Capacity > 0 && k.RowsHeld && len(k.Space) > 0 && k.Space[0] > 0 {
 			c.Live, c.LiveUnits, c.LiveInner, c.LiveGroup, c.LiveTile = k.Capacity, k.Space[0], k.Elements()/k.Space[0], k.Group, k.RowsPer
+			c.RowsAt = k.RowsAt
 			c.TileMajor = k.TileMajor
 		}
 		for _, a := range k.Args {

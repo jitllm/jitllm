@@ -236,7 +236,9 @@ func decomposeExpertMatVec(o graph.Op, c *Context) ([]Prim, error) {
 		prims = ps
 	}
 	if l, ok := jlm.Layout(wo.Format); ok && prims == nil {
-		if ps, ok := expertInt8(o, c, wo, l, out); ok {
+		if ps, ok := expertGroupedInt8(o, c, wo, l, out); ok {
+			prims = ps
+		} else if ps, ok := expertInt8(o, c, wo, l, out); ok {
 			prims = ps
 		}
 	}
@@ -533,129 +535,15 @@ func expertGrouped(o graph.Op, c *Context, wo Operand, out Operand) ([]Prim, err
 	R := c.Step.Rows
 	Q := R * P
 	G := groupFor(Q, E, c.tileRows)
-	most := groupedRows(Q, E, G)
 	stride := pairStride(o)
 	W := (P-1)*stride + K
 	U, F := ir.U32, ir.F32
 	name := c.value(o.Out[0]).Name
-	sel := c.value(o.In[1])
-	sel.Elem = U
-	// The grouping is the selection's, of its experts, pairs and rows: the
-	// projections the selection routes read one.
-	of := fmt.Sprintf("%s.group%dx%dx%d", sel.Name, E, P, R)
-	word := func(n string) Operand {
-		return Operand{Kind: OperandScratch, Name: of + "." + n, Elem: U}
-	}
-	count, start, rank, table, block := word("count"), word("start"), word("rank"), word("table"), word("block")
-	blockCount, blockStart := word("blockcount"), word("blockstart")
+	pg := groupPairs(o, c, G)
+	block, start, count, table, rank, sel, most := pg.block, pg.start, pg.count, pg.table, pg.rank, pg.sel, pg.most
 	grouped := Operand{Kind: OperandScratch, Name: name + ".grouped", Temp: true}
-	formed := c.grouped[of]
-	c.grouped[of] = true
-	less := func(x *exprs, a, b int) int { return x.op(OpLess, ir.Pred, a, b) }
-	// same is 1 where words a and b are equal, else 0.
-	same := func(x *exprs, a, b int) int {
-		return x.sel(U, less(x, a, b), x.u(0), x.sel(U, less(x, b, a), x.u(0), x.u(1)))
-	}
-	// key is pair s's expert, E for a pair of a row past the call's: inputs
-	// 0 and 1 the selection and the call's rows.
-	key := func(x *exprs, s int) int {
-		live := x.op(OpMin, U, x.op(OpMax, U, x.load(1, x.u(0)), x.u(1)), x.u(uint32(R)))
-		e := x.op(OpMin, U, x.load(0, s), x.u(uint32(E-1)))
-		return x.sel(U, less(x, s, x.op(OpMul, U, live, x.u(uint32(P)))), e, x.u(uint32(E)))
-	}
-	keyed := func() ([]Operand, Facts) {
-		return []Operand{sel, TableCall.op()}, Facts{Extents: map[int]int{0: Q, 1: 1}}
-	}
-	// pairOf is grouped row p's pair: inputs at, at+1, at+2 and at+3 the
-	// blocks' experts, the runs' starts, the counts and the table.
-	pairOf := func(x *exprs, p, at int) int {
-		b := x.op(OpShr, U, p, x.u(uint32(bitsOf(G))))
-		e := x.load(at, b)
-		end := x.op(OpSub, U, x.op(OpAdd, U, x.load(at+1, e), x.load(at+2, e)), x.u(1))
-		used := x.op(OpSub, U, x.op(OpShr, U, x.load(at+1, x.u(uint32(E))), x.u(uint32(bitsOf(G)))), x.u(1))
-		q := x.op(OpAdd, U, x.op(OpShl, U, x.op(OpMin, U, b, used), x.u(uint32(bitsOf(G)))), x.op(OpAnd, U, p, x.u(uint32(G-1))))
-		return x.load(at+3, x.op(OpMin, U, q, end))
-	}
-	grouping := func(at int, f *Facts) {
-		maps.Copy(f.Extents, map[int]int{at: most / G, at + 1: E + 1, at + 2: E, at + 3: most + 1})
-	}
-
-	var prims []Prim
-	if !formed {
-		{
-			var x exprs
-			e, s := x.coord(0), x.coord(1)
-			k := key(&x, s)
-			same(&x, k, e)
-			in, f := keyed()
-			f.Whole = true
-			prims = append(prims, Prim{Kind: PrimReduce, Shape: []int{E, Q}, In: in, Out: count, Combine: OpAdd, Type: U, Expr: x.e, Facts: f})
-		}
-		{
-			var x exprs
-			e, f := x.coord(0), x.coord(1)
-			run := x.op(OpAnd, U, x.op(OpAdd, U, x.at(0, []int{E}, f), x.u(uint32(G-1))), x.u(^uint32(G-1)))
-			x.sel(U, less(&x, f, e), run, x.u(0))
-			prims = append(prims, Prim{Kind: PrimReduce, Shape: []int{E + 1, E}, In: []Operand{count}, Out: start, Combine: OpAdd, Type: U, Expr: x.e, Facts: Facts{Whole: true}})
-		}
-		// A pair's rank is its expert's pairs in the blocks of BQ pairs
-		// before its own (each block's count of each expert, then their sum
-		// over the blocks before) and in its own block before it:
-		// Q*BQ+nb*E*(BQ+nb) terms, not Q*Q.
-		BQ := min(Q, rankBlock)
-		nb := (Q + BQ - 1) / BQ
-		{
-			var x exprs
-			b, e, i := x.coord(0), x.coord(1), x.coord(2)
-			t := x.op(OpAdd, U, x.op(OpMul, U, b, x.u(uint32(BQ))), i)
-			kt := key(&x, x.op(OpMin, U, t, x.u(uint32(Q-1))))
-			x.sel(U, less(&x, t, x.u(uint32(Q))), same(&x, kt, e), x.u(0))
-			in, f := keyed()
-			f.Whole = true
-			prims = append(prims, Prim{Kind: PrimReduce, Shape: []int{nb, E, BQ}, In: in, Out: blockCount, Combine: OpAdd, Type: U, Expr: x.e, Facts: f})
-		}
-		{
-			var x exprs
-			b, e, b2 := x.coord(0), x.coord(1), x.coord(2)
-			x.sel(U, less(&x, b2, b), x.at(0, []int{nb, E}, b2, e), x.u(0))
-			prims = append(prims, Prim{Kind: PrimReduce, Shape: []int{nb, E, nb}, In: []Operand{blockCount}, Out: blockStart, Combine: OpAdd, Type: U, Expr: x.e, Facts: Facts{Whole: true}})
-		}
-		{
-			var x exprs
-			s, i := x.coord(0), x.coord(1)
-			b := x.op(OpDiv, U, s, x.u(uint32(BQ)))
-			t := x.op(OpAdd, U, x.op(OpMul, U, b, x.u(uint32(BQ))), i)
-			ks := key(&x, s)
-			kt := key(&x, x.op(OpMin, U, t, x.u(uint32(Q-1))))
-			within := x.sel(U, less(&x, t, s), same(&x, ks, kt), x.u(0))
-			before := x.at(2, []int{nb, E}, b, x.op(OpMin, U, ks, x.u(uint32(E-1))))
-			x.op(OpAdd, U, within, x.sel(U, less(&x, i, x.u(1)), before, x.u(0)))
-			in, f := keyed()
-			in = append(in, blockStart)
-			f.Extents[2] = nb * E
-			prims = append(prims, Prim{Kind: PrimReduce, Shape: []int{Q, BQ}, In: in, Out: rank, Combine: OpAdd, Type: U, Expr: x.e, Facts: f})
-		}
-		{
-			var x exprs
-			s := x.coord(0)
-			k := key(&x, s)
-			in, f := keyed()
-			in = append(in, start, rank)
-			f.Extents[2], f.Extents[3] = E+1, Q
-			ix := x.sel(U, less(&x, k, x.u(uint32(E))), x.op(OpAdd, U, x.load(2, k), x.load(3, s)), x.u(uint32(most)))
-			prims = append(prims, Prim{Kind: PrimMap, Shape: []int{Q}, In: in, Expr: x.e, Facts: f,
-				Stores: []PrimStore{{Out: table, Index: ix, Value: s, Extent: most + 1}}})
-		}
-		{
-			var x exprs
-			b, e := x.coord(0), x.coord(1)
-			used := x.op(OpSub, U, x.op(OpShr, U, x.load(0, x.u(uint32(E))), x.u(uint32(bitsOf(G)))), x.u(1))
-			first := x.op(OpShl, U, x.op(OpMin, U, b, used), x.u(uint32(bitsOf(G))))
-			x.sel(U, less(&x, first, x.load(0, x.op(OpAdd, U, e, x.u(1)))), x.u(0), x.u(1))
-			prims = append(prims, Prim{Kind: PrimReduce, Shape: []int{most / G, E}, In: []Operand{start}, Out: block, Combine: OpAdd, Type: U,
-				Expr: x.e, Facts: Facts{Extents: map[int]int{0: E + 1}, Whole: true}})
-		}
-	}
+	pairOf, grouping := pg.pairOf, pg.extents
+	prims := pg.prims
 	{
 		var x exprs
 		p, row, col := x.coord(0), x.coord(1), x.coord(2)

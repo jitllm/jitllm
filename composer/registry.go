@@ -210,6 +210,8 @@ type Context struct {
 	// is the rows of the unit's tile (Device.Matrix[0]).
 	matrix   bool
 	tileRows int
+	// groupPairs is Profile.GroupPairs.
+	groupPairs int
 	// Rotaries is the part's segment's rotaries, each a table of the step,
 	// the first named the model's RotaryBase'th (tableName).
 	Rotaries   []graph.Rotary
@@ -506,7 +508,7 @@ func (r *Registry) context(g *graph.Graph, k PartKind, f map[jlm.Role]jlm.Type, 
 	c := &Context{Graph: g, Part: k, Formats: f, Step: s, Int8: r.profiles[d.Kind].Int8, Rotaries: rots, exactDiv: d.ExactDiv,
 		formed: map[graph.ValueID]bool{}, grouped: map[string]bool{}, matrix: d.Matrix[0] > 0 && s.Rows >= d.Matrix[0],
 		tileRows: d.Matrix[0], scanLoops: r.profiles[d.Kind].ScanLoops, byteTable: r.profiles[d.Kind].ByteTable || d.BytePerm,
-		permutes: d.BytePerm && !r.profiles[d.Kind].ByteTable}
+		permutes: d.BytePerm && !r.profiles[d.Kind].ByteTable, groupPairs: r.profiles[d.Kind].GroupPairs}
 	if q := c.Int8; q != nil && s.ActWindow > 0 && s.ActWindow != q.Window {
 		w := *q
 		w.Window = s.ActWindow
