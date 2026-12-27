@@ -1325,28 +1325,35 @@ func (g *devTier) dropCaches(n uint64) bool {
 // bounded at the sheets it was formed at (expSpace.formed): every page
 // table names a slot the smaller space holds, so a step composes nothing.
 // It never goes below a slot past a call's selection, the least a form
-// over it runs in; only where even that cannot be made do the blocks go
-// back to their plain banks, which no form reads. It reports whether n
-// fits. Callers hold g.mu, outside a submission.
+// over it runs in, and where even that would not fit with the space given
+// back -- a card past its budget, or whose reservations grew since the
+// space was made -- the space stays as it is and n is left to what else
+// makes room: its blocks never go back to their plain banks, which no form
+// reads at a step. Only an allocation the card refuses leaves them there.
+// It reports whether n fits. Callers hold g.mu, outside a submission.
 func (g *devTier) shrinkSpace(n uint64) bool {
 	sp := g.space
 	ls := g.spaceLayers()
+	k := 0
+	for _, l := range ls {
+		k = max(k, len(l.stream.sel))
+	}
+	// The recordings go first: what they hold is room the check counts.
+	g.dropGraph()
+	least := uint64(k+1) * uint64(sp.stride)
+	if !g.roomFaulted("shrinkplain") && !g.roomGiving(g.footprint(int(least)), g.footprint(int(sp.bytes()))) {
+		g.SpacesKept++
+		return g.room(n)
+	}
 	for _, l := range ls {
 		g.unjoin(l)
 	}
-	g.dropGraph()
 	most := min(sp.formed, sp.slots())
 	next := g.fitSpace(ls, sp.stride, n+g.spaceRoom(), most)
 	if next == nil {
 		next = g.fitSpace(ls, sp.stride, n, most)
 	}
 	if next == nil {
-		// The blocks' forms read a space: one of a slot past a call's
-		// selection stays, and n is left to what else makes room.
-		k := 0
-		for _, l := range ls {
-			k = max(k, len(l.stream.sel))
-		}
 		next = g.newSpace(k+1, sp.stride)
 	}
 	if next == nil {
@@ -1494,8 +1501,10 @@ func (g *devTier) seedSpace(ls []*layer, stride int) {
 // unseed gives a seed's room to a block that needs n bytes beside the
 // blocks placed before it: blocks outrank the space. Its blocks go back to
 // their plain banks, their forms over the seed freed, and are formed over
-// the plain banks at the placement that seeded them; the space is sized
-// where the placement closes, from what the blocks leave. Callers hold g.mu.
+// the plain banks here, at each type their history is held as, before the
+// block asking takes the room: the blocks placed first keep theirs. The
+// space is sized where the placement closes, from what the blocks leave.
+// Callers hold g.mu.
 func (g *devTier) unseed(n uint64) {
 	sp := g.space
 	if sp == nil || !sp.seed || !g.room(n-min(n, sp.bytes())) {
@@ -1512,8 +1521,9 @@ func (g *devTier) unseed(n uint64) {
 		}
 	}
 	g.CachesDropped += len(lis)
+	g.Unseeds++
 	for _, li := range lis {
-		g.prewarmComposedBlock(li, true)
+		g.eachHistType(li, func() { g.prewarmComposedBlock(li, true) })
 	}
 }
 

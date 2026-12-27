@@ -184,7 +184,7 @@ func TestDecodeDoesNotAllocate(t *testing.T) {
 			p := testmodels.Path(name)
 			// The host's tuners pinned: they settle over hundreds of tokens,
 			// allocating as they choose, and the gate cannot tell when that is
-			// done. The device's split tuner runs at load and keeps its default.
+			// done.
 			// The arms that need a model opened their own way run first and close
 			// it before the shared one opens, so one copy is resident at a time:
 			// olmoe twice is 9 GiB, past scripts/cap 8G's MemoryHigh, where the

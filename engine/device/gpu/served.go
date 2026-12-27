@@ -2568,6 +2568,12 @@ func (sv *servedPart) splitIn(g *devTier, s backend.Session, bs *blockScratch, i
 			g.SplitAhead++
 		}
 		g.noteHost(float64((rows*k-hits)*st.pageBytes()), time.Since(th).Seconds())
+		if rows > 1 {
+			union, _ := st.missed()
+			g.MissHostExperts += union
+		} else {
+			g.MissHostExperts += k - hits
+		}
 		sk := w - k
 		for r := range rows {
 			if out.Ran[r] {
