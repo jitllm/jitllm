@@ -476,8 +476,8 @@ func (s *mtlSession) Launch(k Kernel, groups, width int, bufs ...Buf) error {
 }
 
 // Sync means everything encoded so far has run. Batch.Commit does not wait, so
-// Sync must: tier.tuneSplit and tier.choose time a loop of launches and then
-// call Sync, and without the wait they would time only the encode.
+// Sync must: callers read results after it, and the probes time launches up to
+// it (engine/probe).
 func (s *mtlSession) Sync() error {
 	wait := s.c.Wait
 	if s.q != nil {

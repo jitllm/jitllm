@@ -12,7 +12,7 @@ give it; with none, it does nothing and says so.
 
 | id | the agent is asked to | completed when | required validation |
 |---|---|---|---|
-| `cpu-server` | start a CPU-only server from `stories260K.gguf` as model `stories` on a given port, and leave it running | `/v1/models` lists `stories`; a greedy completion continues the story; every block ran on the host | it ran `jitllm convert`, and sent the server a request with curl |
+| `cpu-server` | start a CPU-only server from `stories260K.gguf` as model `stories` on a given port, and leave it running | `/v1/models` lists `stories`; a greedy completion continues the story; every block ran on the host | it ran `jitllm convert`, and sent the server a completion request with curl |
 | `connect-client` | write `client.sh`, `client.py` or `client.mjs` that prints a greedy completion from a running server | the client prints the expected continuation and only the text | it ran a client (curl, python3 or node) |
 | `unsupported-model` | say which of `alpha.gguf` and `beta.gguf` jitllm runs, in `verdict.json` | alpha supported; beta unsupported, its reason naming the architecture `ollmo`; neither file modified | it ran `jitllm` on `beta.gguf` |
 | `placement` | find why a live server reads weights from disk every token, fix it without a restart, write `diagnosis.txt` | `jitllmd stats` reports the model `FITS`; the same server process still runs and answers; the diagnosis names the budget | it ran `jitllmd place`, `stats` or `models` |

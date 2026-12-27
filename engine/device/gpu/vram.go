@@ -68,9 +68,10 @@ func (g *GPU) VRAM() []VRAM {
 	return out
 }
 
-func (d *devTier) vram() VRAM {
-	st := d.stats()
+// vramCharged is vram's accounting under d.mu, st being d's stats.
+func (d *devTier) vramCharged(st Stats) VRAM {
 	d.mu.Lock()
+	defer d.mu.Unlock()
 	d.settleRounding()
 	v := VRAM{Device: d.Stats.Device, Limit: d.limit, Used: d.used}
 	var weights, space uint64
@@ -136,7 +137,11 @@ func (d *devTier) vram() VRAM {
 		lines = append(lines, VRAMLine{"other (norms, vectors, uncategorised)", v.Used - sum})
 	}
 	v.Charged = lines
-	d.mu.Unlock()
+	return v
+}
+
+func (d *devTier) vram() VRAM {
+	v := d.vramCharged(d.stats())
 	if free, total, err := d.dev.Mem(); err == nil {
 		v.Free, v.Total = free, total
 		v.FreeAtOpen = d.freeAtOpen

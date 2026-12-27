@@ -57,6 +57,7 @@ func (p *Pool) join(d *devShared) {
 	// The floor's plan reads the members into keepMs: grown here, so the
 	// watch that fills it allocates nothing.
 	p.keepMu.Lock()
+	defer p.keepMu.Unlock()
 	p.mu.Lock()
 	if p.reg == nil {
 		p.seq++
@@ -65,7 +66,6 @@ func (p *Pool) join(d *devShared) {
 	p.members = append(p.members, d)
 	p.keepMs = slices.Grow(p.keepMs[:0], len(p.members))
 	p.mu.Unlock()
-	p.keepMu.Unlock()
 }
 
 // spentBeside reports that more than one device spends p: another tier's,
