@@ -101,6 +101,8 @@ was built from a modified tree, keeps nothing. Every entry is checked
 whole -- its name, its length and a checksum -- before it is read, and one
 that is not is removed and composed again. Writes are atomic, and the
 directory is bounded in bytes, the kernels read longest ago going first.
+The entries are code jitllm runs, so a directory another user may write is
+refused and nothing is kept.
 
 | | |
 |---|---|

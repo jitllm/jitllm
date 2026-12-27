@@ -77,8 +77,13 @@ type cacheError string
 
 func (e cacheError) Error() string { return string(e) }
 
+// ErrShared is a directory another user may write. Its entries are code
+// this process maps and runs, so only its owner may put them there.
+const ErrShared cacheError = "kcache: the directory is not this user's alone to write"
+
 // Open is the cache in dir, made where it does not exist: ErrUnstamped
-// where the build names no revision (Build).
+// where the build names no revision (Build), ErrShared where dir is not the
+// user's own to write.
 func Open(dir string, opts ...Option) (*Cache, error) {
 	o := options{limit: DefaultLimit}
 	for _, f := range opts {
@@ -96,6 +101,13 @@ func Open(dir string, opts ...Option) (*Cache, error) {
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
+	}
+	fi, err := os.Stat(dir)
+	if err != nil {
+		return nil, err
+	}
+	if !private(fi) {
+		return nil, ErrShared
 	}
 	return &Cache{dir: dir, build: sha256.Sum256([]byte(b)), limit: o.limit}, nil
 }

@@ -2070,6 +2070,7 @@ input	format/jlm/write.go	"jlm: a row of %d mx8 elements is not a whole number o
 input	format/jlm/write.go	"jlm: a row of %d nv4 elements is not a whole number of 16-wide blocks"
 skip	format/kcache/kcache.go	"kcache: this build states no revision, or was built from a modified tree"
 input	format/kcache/kcache.go	"kcache: a cache of no bytes keeps nothing"
+input	format/kcache/kcache.go	"kcache: the directory is not this user's alone to write"
 input	format/kcache/kcache.go	"kcache: not an entry"
 skip	format/kcache/kcache.go	"kcache: an entry past a quarter of the cache"
 skip	format/kcache/kcache.go	"kcache: the value does not read back as it is"

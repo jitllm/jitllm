@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -261,5 +262,27 @@ func TestValuesReadBackAsTheyAre(t *testing.T) {
 	}
 	if st := c.Stats(); st.Hits != 1 || st.Refused != 2 || st.Misses != 1 {
 		t.Fatalf("one read back, two refused, one missed: %+v", st)
+	}
+}
+
+// TestADirectoryOthersMayWriteKeepsNothing: a directory any user may write
+// is refused, since its entries would be code this process runs; the same
+// directory kept to its owner is opened.
+func TestADirectoryOthersMayWriteKeepsNothing(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a Windows directory's writers are its access list's, not its mode's")
+	}
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(dir, WithBuild("a build")); !errors.Is(err, ErrShared) {
+		t.Fatalf("a directory others may write opened: %v", err)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(dir, WithBuild("a build")); err != nil {
+		t.Fatalf("the user's own directory: %v", err)
 	}
 }
