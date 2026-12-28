@@ -916,6 +916,11 @@ type Stats struct {
 	// host's prefix cache (homeNamed), and KVPagesUploaded the pages a
 	// restore wrote here from it and named (uploadKV).
 	KVPagesHomed, KVPagesUploaded int
+	// KVPagesReclaimHomed counts the pages read back for a store that held
+	// no copy of them: named pages a reclaim for room took (homeReclaimed),
+	// and pages room took to host memory before they were named
+	// (homeUnnamed).
+	KVPagesReclaimHomed int
 	// KVPositionsMigrated counts the positions of history a migration moved
 	// between the host and this device (pagedMigrate), each layer's apart.
 	KVPositionsMigrated int
@@ -1430,6 +1435,7 @@ func (s *Stats) add(o Stats) {
 	s.HeadChunks += o.HeadChunks
 	s.KVPagesCopied += o.KVPagesCopied
 	s.KVPagesHomed += o.KVPagesHomed
+	s.KVPagesReclaimHomed += o.KVPagesReclaimHomed
 	s.KVPagesUploaded += o.KVPagesUploaded
 	s.KVPositionsMigrated += o.KVPositionsMigrated
 	s.HistoryCopies += o.HistoryCopies
@@ -2006,6 +2012,9 @@ type devShared struct {
 	homing    bool
 	homed     []homedPage
 	homedRecs []homedRec
+	// storeHomes are the stores reclaimed named pages go home to, by the
+	// prefix of their keys (HomeReclaimed).
+	storeHomes map[string]nn.StoreHome
 	// exclSess is the session whose call holds the device exclusively
 	// (gpuSession.enter), nil between such calls: the session a reason the
 	// device's own view records is that call's (devTier.fail).

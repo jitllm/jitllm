@@ -1296,6 +1296,22 @@ type Homer interface {
 	HomeRec(li, n int, key string, conv, state []float32)
 }
 
+// StoreHome is the prefix cache a device's named pages go home to when it
+// reclaims them for room: HeldKV says it holds block li's page by key
+// already, HomeKV takes one by every name in keys as rows, keys and values
+// [P][kvDim] floats each. Both are safe from any session's call.
+type StoreHome interface {
+	HeldKV(li, page int, key string) bool
+	HomeKV(li, page int, keys []string, k, v []float32)
+}
+
+// KVReclaimDevice is a KVShareDevice that sends a named page it reclaims for
+// room to the StoreHome its key's prefix names, where that home holds no
+// copy of it, before the page's room is taken.
+type KVReclaimDevice interface {
+	HomeReclaimed(prefix string, home StoreHome)
+}
+
 // RecShareDevice is a device that keeps a linear block's restore points where
 // its state lives (engine/device/gpu/recshare.go): SnapRec copies the session's
 // state of block li into the snapshot named key, at the store index n the

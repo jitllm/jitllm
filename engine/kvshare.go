@@ -3,6 +3,8 @@ package engine
 import (
 	"fmt"
 	"io"
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/jitllm/jitllm/nn/history"
@@ -60,6 +62,75 @@ type SharedStore struct {
 	// The counters Stats reports, and the bound the last Trim held it to.
 	hits, misses, sets, evicted int64
 	limit                       uint64
+	// homed are pages a card gave up for room while the store held no copy
+	// of them, as the card read them back (HomeKV), until a session of
+	// their namespace puts them into its format (Instance.drainHomed).
+	homed []homedRows
+}
+
+// homedRows is block li's page n, named by keys, as rows, keys and values
+// [P][kvDim] floats each.
+type homedRows struct {
+	li, n int
+	keys  []string
+	k, v  []float32
+}
+
+// HeldKV is nn.StoreHome: the store holds block li's page n by key, or has
+// it waiting to be put into a session's format.
+func (m *SharedStore) HeldKV(li, n int, key string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.heldKV(li, n, key)
+}
+
+// heldKV is HeldKV for a caller holding m.mu.
+func (m *SharedStore) heldKV(li, n int, key string) bool {
+	if m.pages[kvStoreKey{key, li * 2, n}] != nil {
+		return true
+	}
+	for _, h := range m.homed {
+		if h.li == li && h.n == n && slices.Contains(h.keys, key) {
+			return true
+		}
+	}
+	return false
+}
+
+// HomeKV is nn.StoreHome: a page a card gave up waits here, its rows
+// counted against the store's bytes once, for the next session of its
+// namespace to restore (Instance.drainHomed). It runs on whatever call the
+// card's reclaim served, so it converts nothing: a format's conversion is
+// its session's.
+func (m *SharedStore) HomeKV(li, n int, keys []string, k, v []float32) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	keys = slices.DeleteFunc(keys, func(key string) bool { return m.heldKV(li, n, key) })
+	if len(keys) == 0 {
+		return
+	}
+	m.homed = append(m.homed, homedRows{li, n, keys, k, v})
+	m.bytes += 4 * uint64(len(k)+len(v))
+}
+
+// takeHomed hands over the homed pages whose keys start with prefix, nil
+// where there are none.
+func (m *SharedStore) takeHomed(prefix string) []homedRows {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []homedRows
+	keep := m.homed[:0]
+	for _, h := range m.homed {
+		if strings.HasPrefix(h.keys[0], prefix) {
+			out = append(out, h)
+			m.bytes -= 4 * uint64(len(h.k)+len(h.v))
+			continue
+		}
+		keep = append(keep, h)
+	}
+	clear(m.homed[len(keep):])
+	m.homed = keep
+	return out
 }
 
 // sharedPage is one page's single copy: refs sessions alias it. key is the
@@ -404,6 +475,19 @@ func (m *SharedStore) Trim(limit uint64) {
 	}
 	clear(m.order[len(keep):])
 	m.order = keep
+	// Rows waiting for a session's format go last, oldest first.
+	drop := 0
+	for drop < len(m.homed) && m.bytes > limit {
+		h := m.homed[drop]
+		m.bytes -= 4 * uint64(len(h.k)+len(h.v))
+		m.evicted++
+		drop++
+	}
+	if drop > 0 {
+		n := copy(m.homed, m.homed[drop:])
+		clear(m.homed[n:])
+		m.homed = m.homed[:n]
+	}
 }
 
 // add indexes a new held page. Callers hold m.mu.
@@ -489,9 +573,11 @@ func (s *Instance) ShareKV(st *SharedStore) error {
 	if s.kv.devAt == nil {
 		s.kv.devAt, s.kv.copyAt, s.kv.convAt = s.devAtFn()
 	}
+	s.kv.drainAt = s.fnDrain
 	for li := s.kv.lo; li < len(s.kv.layers); li++ {
 		s.kv.layers[li].sh = st
 	}
+	s.homeReclaimed()
 	return nil
 }
 
@@ -1060,6 +1146,11 @@ func (kc *kvCache) uploadHome(li, n int, key string) bool {
 	}
 	s := &kc.layers[li]
 	k := kc.share.acquire(kvStoreKey{key, li * 2, n}, s.pp)
+	// The card may have reclaimed the page since the restore drained its
+	// namespace: an upload before it takes room.
+	if k == nil && kc.drainAt != nil && kc.drainAt() {
+		k = kc.share.acquire(kvStoreKey{key, li * 2, n}, s.pp)
+	}
 	if k == nil {
 		return false
 	}
@@ -1096,12 +1187,62 @@ func (kc *kvCache) uploadHome(li, n int, key string) bool {
 // the host, or on the card again (uploadHome). The card keeps the only copy
 // until then.
 func (s *Instance) releaseHome(lo, hi int) {
+	// A prompt's names wait for its end (SealPrompt): the card names the
+	// pages it has before it gives them up.
+	s.kv.flushPublish()
 	h, ok := s.ld.(nn.KVHomeDevice)
 	if !ok || s.homeStore == nil {
 		s.ld.ReleaseLayers(lo, hi)
 		return
 	}
 	h.ReleaseLayersHome(lo, hi, instHome{s})
+}
+
+// homeReclaimed names the instance's store to its device as the home of the
+// named pages of its namespace the card reclaims for room
+// (nn.KVReclaimDevice): the store let its own copy go when the card took
+// each (nameMoved).
+func (s *Instance) homeReclaimed() {
+	d, ok := s.ld.(nn.KVReclaimDevice)
+	if !ok || s.homeStore == nil || s.kv.ns == "" {
+		return
+	}
+	d.HomeReclaimed(s.kv.ns+"/", s.homeStore)
+}
+
+// drainHomed puts into the store, in this cache's format, the pages of this
+// session's namespace a card reclaimed while the store held no copy of
+// them (SharedStore.HomeKV), before a restore looks for them, and reports
+// whether there were any.
+func (s *Instance) drainHomed() bool {
+	if s.homeStore == nil || s.kv.ns == "" {
+		return false
+	}
+	homed := s.homeStore.takeHomed(s.kv.ns + "/")
+	for _, h := range homed {
+		// A page the card named by several keys (its whole one, its
+		// chunks') is put into the store once and answers to the others.
+		s.kvHome(h.li, h.n, h.keys[0], h.k, h.v)
+		for _, aka := range h.keys[1:] {
+			s.aliasHomed(h.li, h.n, h.keys[0], aka)
+		}
+	}
+	return len(homed) > 0
+}
+
+// aliasHomed names block li's page n, which the store holds by key, by aka
+// too (SharedStore.alias).
+func (s *Instance) aliasHomed(li, n int, key, aka string) {
+	st, pg := s.homeStore, &s.kv.layers[li]
+	for half := range 2 {
+		if half == 1 && pg.latent {
+			break
+		}
+		if b := st.acquire(kvStoreKey{key, li*2 + half, n}, pg.pp); b != nil {
+			st.alias(kvStoreKey{aka, li*2 + half, n}, b)
+			st.release(b)
+		}
+	}
 }
 
 // instHome is the instance's nn.Homer: what a card gives up of the prefix

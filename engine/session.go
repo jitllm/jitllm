@@ -164,6 +164,7 @@ func (s *Instance) use(sess *Session) error {
 	}
 	if s.kv.devAt != nil {
 		s.kv.devAt, s.kv.copyAt, s.kv.convAt = s.devAtFn()
+		s.kv.drainAt = s.fnDrain
 	}
 	if s.kv.recAt != nil {
 		s.kv.recAt, s.kv.endsAt = s.recFns()
@@ -425,7 +426,7 @@ func (s *Instance) ownDeviceOf(li int) (string, bool) {
 // once per instance so binding a session allocates nothing.
 func (s *Instance) devAtFn() (func(int) nn.KVShareDevice, func(int) nn.KVShareDevice, func(nn.KVFmt) nn.KVConvDevice) {
 	if s.fnDevAt == nil {
-		s.fnDevAt, s.fnCopyAt, s.fnConvAt = s.kvDevAt, s.kvCopyAt, s.kvConvAt
+		s.fnDevAt, s.fnCopyAt, s.fnConvAt, s.fnDrain = s.kvDevAt, s.kvCopyAt, s.kvConvAt, s.drainHomed
 	}
 	return s.fnDevAt, s.fnCopyAt, s.fnConvAt
 }

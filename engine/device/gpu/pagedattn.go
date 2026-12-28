@@ -375,7 +375,7 @@ func (g *devTier) allocAt(sid uint64, kp *kvPool, l *kvLayerPool, s seqID, j int
 		l.fence()
 	}
 	if len(l.free) < 1 {
-		l.reclaimNamed(1)
+		g.reclaimNamed(kp, l, 1)
 	}
 	if len(l.free) < 1 {
 		if err := g.growFree(kp, l, 1); err != nil && !g.evictForRoom(sid, kp, l, 1) {

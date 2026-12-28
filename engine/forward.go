@@ -126,6 +126,7 @@ type Instance struct {
 	fnConvAt func(f nn.KVFmt) nn.KVConvDevice
 	fnRecAt  func(pos int) bool
 	fnEndsAt func(c int) [kvEndSeats]uint8
+	fnDrain  func() bool
 	// homeStore is the store the instance's sessions last shared
 	// (ShareKV): the pages a card names for it go there as the card gives
 	// them up (releaseHome).
@@ -1644,7 +1645,7 @@ func (s *Instance) placeHead() {
 		}
 		budget -= cost
 		s.shrinkOnDev(li)
-		s.ld.ReleaseLayers(s.gpuLayers, s.gpuLayers+1)
+		s.releaseHome(s.gpuLayers, s.gpuLayers+1)
 	}
 }
 
@@ -2953,7 +2954,7 @@ func (s *Instance) demoteAll() bool {
 	s.releaseHead()
 	// Release every run, not one prefix: ReleaseLayers takes a range.
 	for _, r := range s.devRuns() {
-		s.ld.ReleaseLayers(r[0], r[1])
+		s.releaseHome(r[0], r[1])
 	}
 	s.clearOnDev()
 	s.moved, s.declinedAt = nil, nil
@@ -3164,7 +3165,7 @@ func (s *Instance) squeezeHeadHome() {
 // The block's history must already be in this session's cache (or never have
 // been written).
 func (s *Instance) relocateOff(li int) {
-	s.ld.ReleaseLayers(li, li+1)
+	s.releaseHome(li, li+1)
 	s.unmarkOnDev(li)
 	// A session bound away keeps where its history is in held, not in the
 	// instance's routes: its history of li came home above.
@@ -4352,6 +4353,7 @@ func (s *Instance) setLD(ld nn.LayerDevice) {
 	s.rmarks.Sent = s.rmarks.Sent[:0]
 	s.sendMarks()
 	s.ldEmbed, _ = ld.(nn.EmbedDevice)
+	s.homeReclaimed()
 }
 
 // layerInputs hands the device the rows' side inputs for the call about to

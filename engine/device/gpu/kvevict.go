@@ -202,7 +202,7 @@ func (g *devTier) evictForRoom(sid uint64, kp *kvPool, l *kvLayerPool, want int)
 	for len(l.free) < want+through() {
 		// A page the prefix cache names keeps its id when it goes home,
 		// unheld: the cache's, taken back as any unheld page is.
-		if l.reclaimNamed(want+through()-len(l.free)) > 0 {
+		if g.reclaimNamed(kp, l, want+through()-len(l.free)) > 0 {
 			continue
 		}
 		s, ok := g.evictVictim(sid, kp, l)
@@ -545,7 +545,7 @@ func (g *devTier) seqBack(kp *kvPool, s seqID) bool {
 			continue
 		}
 		l.fence()
-		l.reclaimNamed(n - len(l.free))
+		g.reclaimNamed(kp, l, n-len(l.free))
 		if len(l.free) >= n {
 			continue
 		}

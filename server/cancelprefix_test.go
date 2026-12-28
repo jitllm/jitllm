@@ -91,14 +91,15 @@ func takeTurn(t *testing.T, e *Engine, o GenerateOptions, cancelAt int) turn {
 // and back as the history grows and an offer of one may back out after its
 // history went up.
 //
-// VIOLATION SIGNATURE: a block whose offer backs out released without its
-// pages going home (Instance.reclaimBlocks calling ReleaseLayers), or a page
+// VIOLATION SIGNATURE: a card short of room that reclaims a named page the
+// store let go when the card took it (homeReclaimed not called), or that
+// cannot name a page room sent to host memory before its prompt named it
+// (homeUnnamed), leaves that page in no store: the squeezed arm's second
+// turn restores 0 of its prompt on both models. So does a block whose offer
+// backs out, or that relocation takes home, released without its pages
+// going home (ReleaseLayers in place of Instance.releaseHome), or a page
 // the store holds left marked as the card's when the card gives it up
-// (kvHome not clearing it), leaves that block's history in no store: the
-// squeezed arm's second turn restores 0 of its prompt. So does a card short
-// of room that sends a session's view of a named page to host memory and
-// then reclaims the name (evictForRoom), the store having let its own copy
-// go when the card took the page.
+// (kvHome not clearing it).
 func TestACancelledTurnsPrefixIsRestoredByTheNext(t *testing.T) {
 	const (
 		L, diverge = 1200, 40

@@ -508,6 +508,9 @@ func (s *gpuSession) ReleaseLayersHome(lo, hi int, home nn.Homer) {
 	s.g.releaseLayers(s.sid, lo, hi, true, home)
 }
 
+// HomeReclaimed is the tier's (nn.KVReclaimDevice).
+func (s *gpuSession) HomeReclaimed(prefix string, h nn.StoreHome) { s.g.HomeReclaimed(prefix, h) }
+
 func (s *gpuSession) UploadKV(li, page int, key string, k, v []float32, end int) bool {
 	defer s.leave(s.enter())
 	return s.g.uploadKV(s.sid, li, page, key, k, v, end)

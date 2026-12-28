@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/jitllm/jitllm/nn"
 )
@@ -98,9 +99,13 @@ func (l *kvLayerPool) forgetNamed(id uint32) {
 // the map's order each layer gave back a different one, leaving prefixes no
 // restore could map whole and layers whose free pages, and so their growths,
 // differed run to run.
-func (l *kvLayerPool) reclaimNamed(want int) int {
+func (l *kvLayerPool) reclaimNamed(want int) int { return l.forgetIDs(l.reclaimOrder(want)) }
+
+// reclaimOrder is the up to want unheld named pages reclaimNamed takes, in
+// its order.
+func (l *kvLayerPool) reclaimOrder(want int) []uint32 {
 	if want <= 0 {
-		return 0
+		return nil
 	}
 	o := l.sh.order[:0]
 	for id, h := range l.sh.holds {
@@ -116,6 +121,13 @@ func (l *kvLayerPool) reclaimNamed(want int) int {
 		slices.SortFunc(o, older)
 	}
 	o = o[:min(want, len(o))]
+	l.sh.order = o
+	return o
+}
+
+// forgetIDs frees the named pages o, fenced as a released page is, and
+// reports how many went.
+func (l *kvLayerPool) forgetIDs(o []uint32) int {
 	for _, id := range o {
 		l.forgetNamed(id)
 		l.fenceID(id)
@@ -123,8 +135,103 @@ func (l *kvLayerPool) reclaimNamed(want int) int {
 	if len(o) > 0 {
 		l.fence()
 	}
-	l.sh.order = o
 	return len(o)
+}
+
+// reclaimNamed is l's, each page it takes read back and sent home first
+// where the store its names fall under holds no copy of it (storeHomes):
+// that store let its own copy go when the card took the page, so this one
+// is the last. Callers hold g.mu, outside any submission.
+func (g *devTier) reclaimNamed(kp *kvPool, l *kvLayerPool, want int) int {
+	o := l.reclaimOrder(want)
+	if len(o) > 0 && len(g.storeHomes) > 0 {
+		g.homeReclaimed(kp, l, o)
+	}
+	return l.forgetIDs(o)
+}
+
+// reclaimedPage is a page reclaimNamed sends home: its index in the
+// read-back rows, its page in the sequences, its home and its names there.
+type reclaimedPage struct {
+	id       uint32
+	at, page int
+	home     nn.StoreHome
+	keys     []string
+}
+
+// homeReclaimed reads back the pages ids of layer l a store holds no copy
+// of under one of their names and hands each to that store, under every
+// such name. A page it cannot read is let go, as it was. Callers hold g.mu.
+func (g *devTier) homeReclaimed(kp *kvPool, l *kvLayerPool, ids []uint32) {
+	li := -1
+	for k, x := range kp.layers {
+		if x == l {
+			li = k
+			break
+		}
+	}
+	if li < 0 || keyHist(li) != 0 {
+		return
+	}
+	b := keyBlock(li)
+	var need []uint32
+	var pages []reclaimedPage
+	for key, id := range l.sh.byKey {
+		if !slices.Contains(ids, id) {
+			continue
+		}
+		page := l.sh.page[id]
+		h := g.storeHomeOf(key)
+		if h == nil || h.HeldKV(b, page, key) {
+			continue
+		}
+		i := slices.IndexFunc(pages, func(r reclaimedPage) bool { return r.id == id && r.home == h })
+		if i < 0 {
+			at := slices.Index(need, id)
+			if at < 0 {
+				at = len(need)
+				need = append(need, id)
+			}
+			i = len(pages)
+			pages = append(pages, reclaimedPage{id: id, at: at, page: page, home: h})
+		}
+		pages[i].keys = append(pages[i].keys, key)
+	}
+	if len(need) == 0 {
+		return
+	}
+	k, v, err := g.namedRows(l, need)
+	if err != nil {
+		return
+	}
+	w := kp.p * l.geom.kvRow
+	for _, r := range pages {
+		r.home.HomeKV(b, r.page, r.keys, k[r.at*w:(r.at+1)*w], v[r.at*w:(r.at+1)*w])
+	}
+	g.KVPagesReclaimHomed += len(need)
+}
+
+// storeHomeOf is the home a name's prefix names, nil for none. Callers hold
+// g.mu.
+func (g *devTier) storeHomeOf(key string) nn.StoreHome {
+	for prefix, h := range g.storeHomes {
+		if strings.HasPrefix(key, prefix) {
+			return h
+		}
+	}
+	return nil
+}
+
+// HomeReclaimed is nn.KVReclaimDevice: a named page whose key starts with
+// prefix goes home to h when the card reclaims it for room and h holds no
+// copy of it.
+func (g *devTier) HomeReclaimed(prefix string, h nn.StoreHome) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.storeHomes == nil {
+		g.storeHomes = map[string]nn.StoreHome{}
+	}
+	g.storeHomes[prefix] = h
 }
 
 // unheldNamed counts the layer's named pages no sequence holds: the prefix
@@ -325,13 +432,64 @@ func (g *devTier) publishKVsBatch(sid uint64, lis, pages []int32, keys []string)
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	ok := true
+	var refused []unnamedPage
 	for i := range lis {
 		kp, l := g.sharedLayer(int(lis[i]))
 		if l == nil || !g.publishKV(kp, l, seqID{sid, 0}, int(pages[i]), keys[i]) {
 			ok = false
+			if l == nil {
+				continue
+			}
+			li, j := int(lis[i]), int(pages[i])
+			at := slices.IndexFunc(refused, func(u unnamedPage) bool { return u.li == li && u.page == j })
+			if at < 0 {
+				at = len(refused)
+				refused = append(refused, unnamedPage{li: li, page: j, kp: kp, l: l})
+			}
+			refused[at].keys = append(refused[at].keys, keys[i])
 		}
 	}
+	for _, u := range refused {
+		g.homeUnnamed(sid, u.kp, u.l, u.li, u.page, u.keys)
+	}
 	return ok
+}
+
+// unnamedPage is a page of block li the card could not name, by the names
+// it was offered.
+type unnamedPage struct {
+	li, page int
+	kp       *kvPool
+	l        *kvLayerPool
+	keys     []string
+}
+
+// homeUnnamed sends session sid's page j of block li home under keys where
+// the card cannot name it: room took the page to host memory (kvevict.go)
+// before the prompt that wrote it named it, and the store the keys fall
+// under holds no copy of it. Callers hold g.mu, outside any submission.
+func (g *devTier) homeUnnamed(sid uint64, kp *kvPool, l *kvLayerPool, li, j int, keys []string) {
+	s := seqID{sid, 0}
+	if keyHist(li) != 0 || j >= len(l.owned[s]) || l.owned[s][j] != 0 || j >= len(l.home[s]) || l.home[s][j] == nil {
+		return
+	}
+	b := keyBlock(li)
+	h := g.storeHomeOf(keys[0])
+	if h == nil {
+		return
+	}
+	keys = slices.DeleteFunc(keys, func(key string) bool { return g.storeHomeOf(key) != h || h.HeldKV(b, j, key) })
+	if len(keys) == 0 {
+		return
+	}
+	n := kp.p * l.geom.kvRow
+	k, v := make([]float32, n), make([]float32, n)
+	if err := g.pagedMigrateFrom(sid, li, 0, j*kp.p, k, v, (j+1)*kp.p, false, false); err != nil {
+		return
+	}
+	g.KVPositionsMigrated -= kp.p
+	h.HomeKV(b, j, keys, k, v)
+	g.KVPagesReclaimHomed++
 }
 
 // sharedLayer is block li's pool at the type this view's session holds it
@@ -363,7 +521,11 @@ func (g *devTier) publishKVs(sid uint64, li, page int, key string) bool {
 	if l == nil {
 		return false
 	}
-	return g.publishKV(kp, l, seqID{sid, 0}, page, key)
+	if !g.publishKV(kp, l, seqID{sid, 0}, page, key) {
+		g.homeUnnamed(sid, kp, l, li, page, []string{key})
+		return false
+	}
+	return true
 }
 
 // mapKVs puts the page key names into session sid's page of block li, the

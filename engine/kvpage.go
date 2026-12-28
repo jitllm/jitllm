@@ -490,6 +490,10 @@ type kvCache struct {
 	// convAt is the conversion between floats and a history's format
 	// (Instance.kvConvs), set with devAt.
 	convAt func(f nn.KVFmt) nn.KVConvDevice
+	// drainAt puts the pages a card reclaimed for this cache's namespace
+	// into the store (Instance.drainHomed), reporting whether there were
+	// any, set with devAt.
+	drainAt func() bool
 	// keys is each slot's name on a device (nn.HistoryKey): a block's its own
 	// index, a history past a block's rows its block's and its index, so it
 	// is named and mapped where its block runs (dev, key).
@@ -1760,6 +1764,14 @@ func (s *Instance) syncKVFromDevice() error {
 // token to actually run: a prompt entirely in cache still has to produce
 // logits, and Prefill of nothing is an error.
 func (s *Instance) restoreKV(max int) (int, error) {
+	// A card rewinds a sequence at its next write: what it still holds of
+	// the one before this is let go first, so a page restored here is
+	// written into a run of the new sequence's (UploadKV), and the old
+	// one's named pages are the store's to reclaim.
+	if t, ok := s.ld.(nn.KVTrimmer); ok && s.pos == 0 && s.devCount() > 0 {
+		t.TrimKV(0)
+	}
+	s.drainHomed()
 	n, _, err := s.kv.restore(max)
 	if err != nil {
 		return 0, err
