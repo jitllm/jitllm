@@ -402,6 +402,10 @@ type Instance struct {
 	attaching    bool
 	refused      []bool
 	roomSeen     uint64
+	// reclaimAsked is a caller's ask for the blocks owed (Reclaim): news
+	// as a device's room report is, since the room may be history its
+	// sessions gave back, which no device reports.
+	reclaimAsked bool
 	devReclaimed int
 	devReoffered int
 	offersRead   int
@@ -3274,9 +3278,10 @@ func (s *Instance) relocateOff(li int) {
 // gave way to off the card, or the step's room, would be sent back by the
 // same step, nor the room of the step's rows (rowsFit).
 func (s *Instance) reclaim(pos int, fits func() bool) {
-	if s.roomGen() == s.roomSeen {
+	if s.roomGen() == s.roomSeen && !s.reclaimAsked {
 		return
 	}
+	s.reclaimAsked = false
 	if s.moved != nil && s.listed(routeLanes) {
 		s.reclaimBlocks(pos, fits)
 		s.headReclaim()

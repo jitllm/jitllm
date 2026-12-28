@@ -5,6 +5,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/jitllm/jitllm/engine"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 )
 
@@ -229,6 +230,38 @@ func (e *Engine) stopMemWatch() {
 
 // memNote tells the watch that jitllm moved or freed memory: a model
 // unloaded, a session closed, the host re-divided. It never blocks.
+// noteGiveBack tells the watch that a model's history was given back while
+// its device owes it blocks relocation sent home for that history's room,
+// once none of its requests is running: no device reports that room, and
+// the policy takes the blocks back (DefaultMemoryPolicy.reclaimOwed).
+func (e *Engine) noteGiveBack(lm *LoadedModel) {
+	if e.generating(lm) || lm.owes() == 0 {
+		return
+	}
+	e.memOwed.Store(true)
+	e.memNote()
+}
+
+// generating says a request of lm's is running.
+func (e *Engine) generating(lm *LoadedModel) bool {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	for _, s := range lm.sessions {
+		if s.running.Load() {
+			return true
+		}
+	}
+	return false
+}
+
+// owes is how many blocks relocation sent home that lm's instance's device
+// has not taken back.
+func (lm *LoadedModel) owes() int {
+	n := 0
+	lm.inst.With(func(in *engine.Instance) { n = in.Owes() })
+	return n
+}
+
 func (e *Engine) memNote() {
 	select {
 	case e.memNotes <- struct{}{}:
@@ -334,6 +367,9 @@ func (w *memWatch) read(now time.Time) {
 		why = MemoryInternal
 	}
 	if w.e.memLoaded.Swap(false) && !call {
+		why, call = MemoryInternal, true
+	}
+	if w.e.memOwed.Swap(false) && !call {
 		why, call = MemoryInternal, true
 	}
 	if !call && !w.againAt.IsZero() && !now.Before(w.againAt) {

@@ -23,8 +23,15 @@ import (
 // brings every block back within two minutes with no request running: the
 // card holds the blocks it held at the load.
 //
+// No reading of a card shows that room: the history went home with the
+// blocks, and a stated budget is never grown. The give-back is the news
+// (noteGiveBack), and the policy takes the blocks back once no request of
+// the model runs (DefaultMemoryPolicy.reclaimOwed, engine.Instance.Reclaim).
+//
 // VIOLATION SIGNATURE. With no watch (JITLLM_HISTBACK_NOWATCH=1, the server
-// before the watch) the blocks stay on the CPU: "N of M blocks back".
+// before the watch), without the give-back's note, or with Reclaim waiting
+// for a device's room report as a step does, the blocks stay on the CPU:
+// "N of M blocks back".
 func TestTheWatchBringsBackWhatHistorySentHome(t *testing.T) {
 	for _, def := range []string{"cuda:0", "vulkan:0"} {
 		api, _, _ := strings.Cut(def, ":")

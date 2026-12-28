@@ -284,6 +284,7 @@ func (e *Engine) releaseEphemeral(s *Session) {
 	if e.spareSession(s) {
 		// Its history went with the reset: the pager takes the room back.
 		e.applyPageBudget(s.lm, nil)
+		e.noteGiveBack(s.lm)
 		return
 	}
 	if s.closed.Swap(true) {
@@ -299,6 +300,7 @@ func (e *Engine) releaseEphemeral(s *Session) {
 	s.mu.Unlock()
 	s.lm.ttft.sessionsClosed.Add(1)
 	e.applyPageBudget(s.lm, nil)
+	e.noteGiveBack(s.lm)
 }
 
 // spareSession keeps a model_id request's session for the next one

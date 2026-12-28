@@ -242,9 +242,10 @@ func (s *Instance) moveOffCards(lo, hi int, ahead *PendingMove) (mv BlockMove, e
 // for room at the attach and the ones relocation took off -- as the next
 // step's pre-flight does once the device reports room (reclaim), each with
 // every session's history: a caller that raised a budget (gpu.GPU.Grow)
-// brings them back between steps rather than in its next request's first.
-// It reports how many blocks the device holds after it that it did not
-// before.
+// brings them back between steps rather than in its next request's first,
+// and one whose sessions gave history back brings back what that history
+// sent home, which no device reports. It reports how many blocks the device
+// holds after it that it did not before.
 //
 // Call it between tokens, like every placement call.
 func (s *Instance) Reclaim() int {
@@ -252,7 +253,20 @@ func (s *Instance) Reclaim() int {
 		return 0
 	}
 	before := s.devCount()
+	s.reclaimAsked = true
 	s.relocateUntil(s.pos, func() bool { return s.settleHist() == nil })
 	s.settleHist()
 	return max(0, s.devCount()-before)
+}
+
+// Owes is how many blocks relocation sent home that the device has not
+// taken back (Reclaim).
+func (s *Instance) Owes() int {
+	n := 0
+	for li, m := range s.moved {
+		if m && (s.declinedAt == nil || !s.declinedAt[li]) {
+			n++
+		}
+	}
+	return n
 }

@@ -369,13 +369,16 @@ type Engine struct {
 	hostAvail func() uint64
 	// The memory watch (memwatch.go): mem is it once the first load started
 	// it, memNotes jitllm's own events for it, memLoaded that a load ended
-	// since its last reading, and memMu what keeps a policy's moves and an
+	// since its last reading, memOwed that a model's history was given back
+	// while its device owes it blocks (noteGiveBack), and memMu what keeps a
+	// policy's moves and an
 	// unload apart. memReader, set by a test, replaces the reading of the
 	// cards and the host.
 	memOnce   sync.Once
 	mem       atomic.Pointer[memWatch]
 	memNotes  chan struct{}
 	memLoaded atomic.Bool
+	memOwed   atomic.Bool
 	memMu     sync.Mutex
 	memReader func() MemoryChange
 	// tries are the policy's opens of a card in flight (reopen), which Close
@@ -1912,6 +1915,7 @@ func (e *Engine) CloseSession(id string) error {
 	s.close()
 	// Its history is given back: the model's weights may take the bytes.
 	e.applyPageBudget(s.lm, nil)
+	e.noteGiveBack(s.lm)
 	return nil
 }
 

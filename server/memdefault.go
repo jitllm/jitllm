@@ -29,6 +29,10 @@ import (
 //   - a promotion is measured: decode slower by more than revertMargin over
 //     trialTokens moves its blocks back and gives its growth up, and that
 //     model is not promoted onto that card again while it is loaded;
+//   - a model whose requests have all ended takes back the blocks
+//     relocation sent home for their history's room, within the budget it
+//     holds, stated or not (reclaimOwed): no reading of a card shows the
+//     room history gave back;
 //   - a model whose load found no room on its card for a context, and runs
 //     on the CPU with no card the readings show, has its load's devices
 //     opened again every reopenEvery until they open (reopen); its blocks
@@ -57,14 +61,15 @@ type DefaultMemoryPolicy struct {
 	hostAt uint64
 
 	// Promotions, Demotions, Judged, Reverts, Grows, Trimmed, HostGrows,
-	// Reopens and Swaps count what the policy did: blocks placed onto room,
-	// blocks moved off for pressure, promotions measured, those measured
-	// slower and undone, a model's budget grown for a promotion, the bytes
-	// of those growths given back past what their placements took (trim),
-	// re-divisions of the host, cards opened for a model whose load found no
-	// room on them, and tiers replaced by one on the backend their load
-	// passed over for memory.
-	Promotions, Demotions, Judged, Reverts, Grows, Trimmed, HostGrows, Reopens, Swaps atomic.Int64
+	// Reopens, Swaps and Reclaimed count what the policy did: blocks placed
+	// onto room, blocks moved off for pressure, promotions measured, those
+	// measured slower and undone, a model's budget grown for a promotion,
+	// the bytes of those growths given back past what their placements took
+	// (trim), re-divisions of the host, cards opened for a model whose load
+	// found no room on them, tiers replaced by one on the backend their load
+	// passed over for memory, and blocks taken back that history had sent
+	// home.
+	Promotions, Demotions, Judged, Reverts, Grows, Trimmed, HostGrows, Reopens, Swaps, Reclaimed atomic.Int64
 }
 
 // growKey is one model's budget on one card.
@@ -173,6 +178,7 @@ func (p *DefaultMemoryPolicy) Settle(e *Engine, c MemoryChange) time.Duration {
 	waiting := p.reopen(e, models, c)
 	p.settlePending(e)
 	p.judge(e)
+	p.reclaimOwed(e, models)
 	for _, lm := range models {
 		if p.trials[lm] == nil && p.pending[lm] == nil {
 			w := p.marks[lm]
@@ -201,6 +207,21 @@ func (p *DefaultMemoryPolicy) Settle(e *Engine, c MemoryChange) time.Duration {
 		return reopenEvery
 	}
 	return 0
+}
+
+// reclaimOwed takes back, for each model none of whose requests is running,
+// the blocks relocation sent home for its history's room, within the budget
+// the model holds (engine.Instance.Reclaim, between steps): its sessions
+// gave that history back, which no reading of a card shows.
+func (p *DefaultMemoryPolicy) reclaimOwed(e *Engine, models []*LoadedModel) {
+	for _, lm := range models {
+		if lm.owes() == 0 || e.generating(lm) {
+			continue
+		}
+		n := 0
+		lm.placeAll(lm.inst, func(in *engine.Instance, _ bool) { n += in.Reclaim() })
+		p.Reclaimed.Add(int64(n))
+	}
 }
 
 // forget drops what the policy knew of models no longer loaded.
