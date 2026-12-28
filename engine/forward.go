@@ -3283,6 +3283,9 @@ func (s *Instance) reclaim(pos int, fits func() bool) {
 	}
 	s.reclaimAsked = false
 	if s.moved != nil && s.listed(routeLanes) {
+		// The projection first, as the load places it (placeHead): it is read
+		// every token, and the blocks take what it leaves.
+		s.headReclaim()
 		s.reclaimBlocks(pos, fits)
 		s.headReclaim()
 	}
@@ -3378,9 +3381,33 @@ func (s *Instance) headReclaim() {
 			continue
 		}
 		if to, on := nd.DeviceOf(li); on {
-			s.headBack(to)
+			if took, _ := s.headBack(to); !took {
+				s.headBuysBack()
+			}
 		}
 		return
+	}
+}
+
+// headBuysBack places the projection a card declined as the load does
+// (placeHead), giving up the last blocks while the projection's read is
+// worth more than theirs; the device owes the blocks it gave up, and the
+// projection stays owed where it still does not fit.
+func (s *Instance) headBuysBack() {
+	on := make([]bool, s.hi)
+	for li := s.lo; li < s.hi; li++ {
+		on[li] = s.devAt(li)
+	}
+	s.placeHead()
+	if s.head == nil {
+		s.headHome = true
+		return
+	}
+	for li := s.lo; li < s.hi; li++ {
+		if on[li] && !s.devAt(li) {
+			s.markMoved(li)
+			s.devRelocated++
+		}
 	}
 }
 
