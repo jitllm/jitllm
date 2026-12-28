@@ -538,6 +538,7 @@ func (g *devTier) prepRowWalk(rows int) {
 			g.walksOwed = true
 		}
 	}
+	g.dropNarrowerWalks()
 }
 
 // formRowWalks forms the rows' walks at every width the head runs rows at
@@ -561,14 +562,14 @@ func (g *devTier) formRowWalks() {
 		}
 		g.prepRowWalk(w)
 	}
-	g.dropNarrowerWalks()
 }
 
 // dropNarrowerWalks lets go the rows' walks no step runs: a form narrower
 // than the widest formed over the same rows, which a step runs in its place
 // (prepRowDraws), and the chunks cut at its rows (walkCutAt). A raise short
 // of the room forms a walk narrow; the room back, the widest forms beside
-// it. Callers hold g.mu, outside any submission.
+// it, at the raise or at the scratch's next build (prepRowWalk's callers).
+// Callers hold g.mu, outside any submission.
 func (g *devTier) dropNarrowerWalks() {
 	bs := g.bs
 	if bs == nil || bs.head == nil {
