@@ -200,10 +200,11 @@ type Config struct {
 	// server.TestABlockLeavingNoPromptRoomIsDeclined,
 	// server.TestAFullCardRunsNoBlockARowACall).
 	KeepsRowlessBlock bool
-	// NoPromptWidth reserves no prompt chunk's scratch beside a block, as a
-	// card with no room for one does: the arm that meets that decline on any
-	// card (server.TestABlockLeavingNoPromptRoomIsDeclined), where a full card
-	// meets it only in a window that moves with the card and the backend.
+	// NoPromptWidth finds no prompt chunk's scratch room beside a block at
+	// any width, as a card with no room for one does: the arm that meets
+	// that decline on any card (server.TestABlockLeavingNoPromptRoomIsDeclined),
+	// where a full card meets it only in a window that moves with the card
+	// and the backend.
 	NoPromptWidth bool
 	// NoPromptPrewarm leaves the exact prompt widths' kernels to the first
 	// prompt of each width (prewarmPromptWidths): the violation arm of the
