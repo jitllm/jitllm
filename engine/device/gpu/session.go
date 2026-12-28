@@ -260,13 +260,26 @@ func (s *gpuSession) RecOnUse() {
 	ds := s.enter()
 	defer s.leave(ds)
 	for _, d := range ds {
-		d.mu.Lock()
-		if d.recWaits == nil {
-			d.recWaits = map[uint64]bool{}
-		}
-		d.recWaits[s.sid] = true
-		d.mu.Unlock()
+		d.awaitRec(s.sid)
 	}
+}
+
+// awaitRec records session sid as waiting for its recurrent state here, for a
+// caller not holding g.mu.
+func (g *devTier) awaitRec(sid uint64) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.recWaits == nil {
+		g.recWaits = map[uint64]bool{}
+	}
+	g.recWaits[sid] = true
+}
+
+// claimRecOf is claimRec for a caller not holding g.mu.
+func (g *devTier) claimRecOf(sid uint64) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.claimRec(sid)
 }
 
 // RecWaits is nn.RecOnUser.
@@ -284,9 +297,7 @@ func (s *gpuSession) claim() bool {
 	defer s.leave(ds)
 	ok := true
 	for _, d := range ds {
-		d.mu.Lock()
-		ok = d.claimRec(s.sid) && ok
-		d.mu.Unlock()
+		ok = d.claimRecOf(s.sid) && ok
 	}
 	s.waits = !ok
 	return ok
