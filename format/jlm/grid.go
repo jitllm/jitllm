@@ -1,6 +1,10 @@
 package jlm
 
-import "github.com/jitllm/jitllm/format/quant"
+import (
+	"math/bits"
+
+	"github.com/jitllm/jitllm/format/quant"
+)
 
 // Grid is the reading rule of a type whose codes are the values of a
 // constant table's entries: element e of a super-block is value e%Width of
@@ -164,18 +168,43 @@ func gridWord[V any](a Arith[V], l TypeLayout, rows int, r, c V) V {
 			s = a.Add(s, a.Shl(a.And(p, u(1)), u(7)))
 		}
 		s4 := a.And(a.Shr(s, a.Rem(e, u(8))), u(0xf))
-		m := a.Mul(a.And(a.Mul(s4, u(0x00204081)), ones), u(0xff))
-		w = add(a.Xor(w, m), a.And(m, ones))
+		one := a.And(a.Mul(s4, u(0x00204081)), ones)
+		m := a.Mul(one, u(0xff))
+		if g.carryFree() {
+			w = a.Add(a.Xor(w, m), one)
+		} else {
+			w = add(a.Xor(w, m), one)
+		}
 	}
 	if g.Delta.Bits > 0 {
-		even := u(0x00ff00ff)
-		M := u(uint32(g.Mul))
-		w = a.Add(a.And(a.Mul(a.And(w, even), M), even), a.And(a.Shl(a.Mul(a.And(a.Shr(w, u(8)), even), M), u(8)), u(0xff00ff00)))
+		if n := bits.TrailingZeros(uint(g.Mul)); g.Mul == 1<<n {
+			// A byte times 2^n is the byte shifted, the bits shifted in
+			// from the byte below dropped.
+			w = a.And(a.Shl(w, u(uint32(n))), u(0x01010101*uint32(0xff<<n&0xff)))
+		} else {
+			even := u(0x00ff00ff)
+			M := u(uint32(g.Mul))
+			w = a.Add(a.And(a.Mul(a.And(w, even), M), even), a.And(a.Shl(a.Mul(a.And(a.Shr(w, u(8)), even), M), u(8)), u(0xff00ff00)))
+		}
+		// One less twice the delta in every byte: 0x01 or 0xff, from a mask
+		// of the delta's complement.
 		dl := gridField(a, g.Delta, g, rows, super, r, a.Div(e, u(uint32(g.DeltaPer))))
-		k := a.And(a.Sub(u(1), a.Shl(dl, u(1))), u(0xff))
-		w = add(w, a.Mul(k, ones))
+		w = add(w, a.Xor(a.And(a.Sub(dl, u(1)), u(0xfefefefe)), u(0xffffffff)))
 	}
 	return w
+}
+
+// carryFree reports whether every value of g's table is 1 to 127: a value
+// negated as its bits flipped and one added is then 1 to 255, so the four
+// bytes of a word take the one added together, no byte carrying into the
+// next.
+func (g *Grid) carryFree() bool {
+	for i := range len(g.Entries) {
+		if v := g.Entries[i]; v == 0 || v > 127 {
+			return false
+		}
+	}
+	return true
 }
 
 // QK is a grid type's super-block: the elements one d covers.

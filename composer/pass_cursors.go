@@ -37,15 +37,23 @@ func (p Cursors) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 			continue
 		}
 		// A buffer read at several strides walks a copy of its address
-		// for each.
+		// for each. Where a loop cannot walk some of them, the others are
+		// walked if they are most of the buffer's accesses, and the rest
+		// keep indexing the address: a tail's indexing then leaves the
+		// main loop's walked, while a copy for a few of many accesses
+		// would hold a register for little.
 		if groups := strideGroups(m, a.Buf); len(groups) > 1 {
-			t, ok := m.clone(), true
+			t, all, walked := m.clone(), 0, 0
 			for _, g := range groups {
-				cu := newCursorer(t, a.Buf)
+				all += len(g)
+				w := t.clone()
+				cu := newCursorer(w, a.Buf)
 				cu.only, cu.copied = g, true
-				ok = ok && cu.run()
+				if cu.run() {
+					t, walked = w, walked+len(g)
+				}
 			}
-			if ok {
+			if 2*walked > all {
 				m, changed = t, true
 			}
 		}

@@ -1,5 +1,20 @@
 package composer
 
+// copied reports whether a node of k is a copy (copies).
+func (k *Kernel) copied() bool {
+	for _, b := range k.Bufs {
+		if b.Operand.Copy > 0 {
+			for _, nd := range k.Nodes {
+				if nd.Op == OpLoad && k.Bufs[nd.Buf].Operand.Copy > 0 {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	return false
+}
+
 // copies is, for each node, the head of a pair whose rows it is made from:
 // a load of a pair's second head's buffer that head, any node the largest
 // of its operands', and a node made of no buffer but constants -- a sum of

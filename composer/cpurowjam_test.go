@@ -119,13 +119,11 @@ func TestCPURowJamReadsTheWeightOnce(t *testing.T) {
 
 // fourRowsRefused is the packed types whose shipping prompt matvec the
 // registers refuse at four rows a call, by whether the host has VNNI: each
-// halves to two. A list that only shrinks. IQ3_S gathers four grid entries
-// a row a step into Jam's lanes, and at four rows its floats outnumber the
-// vector registers: two rows with the lanes, where four rows a call ran
-// them scalar before the gather.
-func fourRowsRefused() map[string]bool {
-	return map[string]bool{"IQ3_S/novnni": true, "IQ3_S/vnni": true}
-}
+// halves to two. A list that only shrinks. IQ3_S left it on amd64 when its
+// signs moved to the input (Signs) and its fields' addresses folded
+// (Affine), and on arm64 when a product by a power of two stopped holding
+// its constant in a vector register (VectorWords).
+func fourRowsRefused() map[string]bool { return map[string]bool{} }
 
 // tableCodes is the packed types whose codes the CPU reads through a table
 // load a lane at a time, so their prompt matvec keeps no Jam lanes. A list

@@ -155,10 +155,14 @@ type exprSplit struct {
 	// unrolls is the times a kernel's form with its vector loops run
 	// several vectors a trip was refused, each halving them (Unroll).
 	unrolls map[KernelAt]int
+	// unstretched is the kernels whose gathering loop's period past
+	// Periods.Most was refused (Kernel.Unstretched), what a refusal gives
+	// up first: the form it stretched fits as it did before.
+	unstretched map[KernelAt]bool
 }
 
 func newExprSplit() *exprSplit {
-	return &exprSplit{terms: map[exprAt]bool{}, whole: map[int][]exprSize{}, unfused: map[int]bool{}, unjammed: map[int]int{}, unpaired: map[int]bool{}, unwide: map[KernelAt]bool{}, uninit: map[KernelAt]bool{}, copied: map[KernelAt]bool{}, untailed: map[KernelAt]bool{}, uncursored: map[int]bool{}, unsplit: map[int]bool{}, unvector: map[int]bool{}, unstreamed: map[KernelAt]bool{}, crowded: map[KernelAt]bool{}, unrolls: map[KernelAt]int{}}
+	return &exprSplit{terms: map[exprAt]bool{}, whole: map[int][]exprSize{}, unfused: map[int]bool{}, unjammed: map[int]int{}, unpaired: map[int]bool{}, unwide: map[KernelAt]bool{}, uninit: map[KernelAt]bool{}, copied: map[KernelAt]bool{}, untailed: map[KernelAt]bool{}, uncursored: map[int]bool{}, unsplit: map[int]bool{}, unvector: map[int]bool{}, unstreamed: map[KernelAt]bool{}, crowded: map[KernelAt]bool{}, unrolls: map[KernelAt]int{}, unstretched: map[KernelAt]bool{}}
 }
 
 // splitRefused forms a part whose refused kernel ran several vectors a trip
@@ -182,6 +186,14 @@ func (sp *exprSplit) splitRefused(err error) bool {
 		return false
 	}
 	more := false
+	for _, at := range pe.Stretched {
+		if !sp.unstretched[at] {
+			sp.unstretched[at], more = true, true
+		}
+	}
+	if more {
+		return true
+	}
 	for _, at := range pe.Unrolled {
 		sp.unrolls[at]++
 		more = true

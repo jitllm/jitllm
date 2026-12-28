@@ -53,30 +53,15 @@ func prefillMatchesForward(t *testing.T, opts ...Option) {
 		// declines by name, and the mixtures, whose prompts' calls hold the
 		// experts their rows pick.
 		for _, file := range append([]string{"Qwen3-0.6B-Q8_0.gguf"}, cpuMixtureRowsModels()...) {
-			t.Run(file, func(t *testing.T) {
-				instOpts := opts
-				m, err := model.Open(jlmOf(t, testmodels.Path(file)))
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer m.Close()
-				var states []*Instance
-				prefillVsForwardModel(t, m, false, 0, func(s *Instance) { states = append(states, s) }, instOpts...)
-				served := 0
-				for _, s := range states {
-					n, d := s.Account(nn.CPU).Steps.Of(nn.ComposedBlock)
-					served += n
-					for i, k := range d {
-						if k > 0 {
-							t.Errorf("%d block steps declined: %s (%v)", k, nn.DeclineName(i), s.Account(nn.CPU).FormErr)
-						}
-					}
-				}
-				if served == 0 || len(states) == 0 {
-					t.Fatalf("the composed CPU served %d block steps over %d sessions: this arm ran nothing", served, len(states))
-				}
-				t.Logf("composed CPU: %d block steps served over %d sessions, the prompts' and the decodes'", served, len(states))
+			t.Run(file, func(t *testing.T) { promptOnTheComposedCPU(t, file, false, opts...) })
+		}
+		// A model in each grid type, on the float forms, which hold the
+		// wiring, and on the shipped forms, held to the shipped bar.
+		for _, file := range gridModels() {
+			t.Run(file+"/float", func(t *testing.T) {
+				promptOnTheComposedCPU(t, file, true, append([]Option{withCPUFloat()}, opts...)...)
 			})
+			t.Run(file+"/shipped", func(t *testing.T) { promptOnTheComposedCPU(t, file, false, opts...) })
 		}
 	})
 	// On each device, both sessions on one tier: the composer serving the
@@ -391,4 +376,31 @@ func TestSlidingWindowIsHonouredEverywhere(t *testing.T) {
 			}
 		}
 	}
+}
+
+// promptOnTheComposedCPU is a prompt of file's model and its forward loop on the
+// composed CPU's blocks, on the float forms' bar where exact, every block
+// step served.
+func promptOnTheComposedCPU(t *testing.T, file string, exact bool, opts ...Option) {
+	m, err := model.Open(jlmOf(t, testmodels.Path(file)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	var states []*Instance
+	prefillVsForwardModel(t, m, exact, 0, func(s *Instance) { states = append(states, s) }, opts...)
+	served := 0
+	for _, s := range states {
+		n, d := s.Account(nn.CPU).Steps.Of(nn.ComposedBlock)
+		served += n
+		for i, k := range d {
+			if k > 0 {
+				t.Errorf("%d block steps declined: %s (%v)", k, nn.DeclineName(i), s.Account(nn.CPU).FormErr)
+			}
+		}
+	}
+	if served == 0 || len(states) == 0 {
+		t.Fatalf("the composed CPU served %d block steps over %d sessions: this arm ran nothing", served, len(states))
+	}
+	t.Logf("composed CPU: %d block steps served over %d sessions, the prompts' and the decodes'", served, len(states))
 }

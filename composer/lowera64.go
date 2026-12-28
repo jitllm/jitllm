@@ -97,6 +97,10 @@ func lowerA64(k *Kernel, d Device) (lw Lowered, err error) {
 	if k.Seq == nil {
 		return Lowered{}, fmt.Errorf("the arm64 lowering of %s: the kernel is not ordered", k.Name)
 	}
+	if k.vwords == nil {
+		k.vwords = &vectorMemo{n: -1}
+		defer func() { k.vwords = nil }()
+	}
 	e := &a64Lowerer{k: k, a: &a64.A64{}, top: map[int]int{}, end: map[int]int{}, preset: map[int]bool{},
 		x:   &x86Lowerer{k: k, home: k.Homes(), words: k.VectorWords()},
 		dot: d.ISA&a64.ISADotProd != 0}
@@ -233,7 +237,7 @@ func (e *a64Lowerer) bare(m a64Mem) a64.XReg {
 func (e *a64Lowerer) ahead(i int) {
 	l := e.k.Lines[i]
 	nd := e.k.Nodes[l.Load]
-	m := e.addr(nd.Buf, nd.A, nd.Ptr).plus(l.Bytes)
+	m := e.at(nd).plus(l.Bytes)
 	if m.off < 0 || m.off%8 != 0 || m.off/8 > 4095 {
 		e.addConstTo(a64Imm, m.base, int64(m.off))
 		m = a64Mem{a64Imm, 0}
@@ -297,6 +301,16 @@ func (e *a64Lowerer) addr(b, ix, ptr int) a64Mem {
 		return a64Mem{a64.X0, int32(w-1) + int32(nd.Imm)*int32(ElemBytes(k.Bufs[b]))}
 	}
 	return a64Mem{e.ptrReg(b, ptr), int32(nd.Imm) * int32(ElemBytes(k.Bufs[b]))}
+}
+
+// at is load n's address, its offset (Node.Imm) the elements past it, as
+// x86Lowerer's.
+func (e *a64Lowerer) at(n Node) a64Mem {
+	m := e.addr(n.Buf, n.A, n.Ptr)
+	if n.Imm != 0 && e.k.Bufs[n.Buf].Operand.Kind != OperandConsts {
+		m = m.plus(int32(n.Imm) * int32(ElemBytes(e.k.Bufs[n.Buf])))
+	}
+	return m
 }
 
 func (e *a64Lowerer) laneAddr(b, ix, ptr int) a64Mem {
@@ -429,7 +443,7 @@ func (e *a64Lowerer) withMem(b int, avoid []a64.VReg, f func(h int, v a64.VReg))
 		f(1, hi(r))
 		return
 	}
-	m := e.addr(nd.Buf, nd.A, nd.Ptr)
+	m := e.at(nd)
 	t := e.temp(avoid...)
 	for h := range 2 {
 		e.vaccess(a64.A64LdrQ, t, m.plus(16*int32(h)))

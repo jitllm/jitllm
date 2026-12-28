@@ -153,9 +153,10 @@ type PressureError struct {
 	// every plane in one rows loop.
 	Streamed, Crowded []KernelAt
 	// Unrolled is the refused kernels whose vector loops ran several
-	// vectors a trip (Unroll).
-	Unrolled []KernelAt
-	Err      error
+	// vectors a trip (Unroll), Stretched those whose gathering loop ran a
+	// period past Periods.Most.
+	Unrolled, Stretched []KernelAt
+	Err                 error
 }
 
 func (e *PressureError) Error() string { return e.Err.Error() }
@@ -200,6 +201,9 @@ func (p Regs) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 	if k.unrolled() {
 		refused.Unrolled = append(refused.Unrolled, k.at())
 	}
+	if k.Stretched {
+		refused.Stretched = append(refused.Stretched, k.at())
+	}
 	return nil, false, refused
 }
 
@@ -210,7 +214,7 @@ func (e *PressureError) join(o *PressureError) *PressureError {
 		Cursored: append(slices.Clone(e.Cursored), o.Cursored...), Wide: append(slices.Clone(e.Wide), o.Wide...),
 		Split: append(slices.Clone(e.Split), o.Split...), Inited: append(slices.Clone(e.Inited), o.Inited...),
 		Streamed: append(slices.Clone(e.Streamed), o.Streamed...), Crowded: append(slices.Clone(e.Crowded), o.Crowded...),
-		Unrolled: append(slices.Clone(e.Unrolled), o.Unrolled...)}
+		Unrolled: append(slices.Clone(e.Unrolled), o.Unrolled...), Stretched: append(slices.Clone(e.Stretched), o.Stretched...)}
 }
 
 // bind is k bound to the registers, or the reason it cannot be.
@@ -230,9 +234,19 @@ func (p Regs) bind(k *Kernel, d Device) ([]*Kernel, bool, error) {
 	try := func(st *bindState) (*Kernel, error, error) {
 		m := st.w.clone()
 		m.vwords = st.memoCopy()
-		b := binder86{k: m, p: p, used: map[int]bool{}, late: late, isa: x86.ISA(d.ISA)}
+		b := binder86{k: m, p: p, used: map[int]bool{}, late: late, isa: x86.ISA(d.ISA), holdAll: true}
 		b.lives()
-		if b.gprs() != nil {
+		err := b.gprs()
+		if err != nil {
+			// The addresses do not all fit: again with those no loop walks
+			// reloaded at each access.
+			m = st.w.clone()
+			m.vwords = st.memoCopy()
+			b = binder86{k: m, p: p, used: map[int]bool{}, late: late, isa: x86.ISA(d.ISA)}
+			b.lives()
+			err = b.gprs()
+		}
+		if err != nil {
 			// The words do not fit: again with the reload registers kept
 			// out of every pool, spilling where none is free.
 			m = st.w.clone()
@@ -269,7 +283,7 @@ func (p Regs) bind(k *Kernel, d Device) ([]*Kernel, bool, error) {
 	// is never refused. A failure no step left can lower (hopeless) ends
 	// the walk where it stands.
 	end := len(k.Nodes) - 1
-	cur := &bindState{w: w, moved: moved, sunk: map[int]bool{}}
+	cur := &bindState{w: w, moved: moved}
 	var why error
 	for {
 		m, w2, err := try(cur)
@@ -416,14 +430,14 @@ func (st *bindState) lowers(b *binder86, pos int) bool {
 	words := k.vectorWords()
 	for p, e := range k.Seq {
 		x := e.I
-		if e.Kind != EntryNode || off[x+1]-off[x] != 1 || rd[off[x]] < 0 || !k.sinkMovable(x) || st.sunk[x] || !k.needsVectorOf(x, words) {
+		if e.Kind != EntryNode || off[x+1]-off[x] != 1 || rd[off[x]] < 0 || !k.sinkMovable(x) || x < len(st.sunk) && st.sunk[x] || !k.needsVectorOf(x, words) {
 			continue
 		}
 		to := at[rd[off[x]]]
 		if to <= pos || to <= p+1 || !k.straightSeq(p, to) {
 			continue
 		}
-		for g := range k.sinkGroup(x, to, at, off, rd) {
+		for _, g := range sc.sinkGroup(k, x, to, at, off, rd) {
 			if at[g] < pos && k.needsVectorOf(g, words) {
 				return true
 			}
@@ -435,9 +449,14 @@ func (st *bindState) lowers(b *binder86, pos int) bool {
 // bindState is a kernel some steps of Regs' rematerializations and sinks on,
 // with what those took.
 type bindState struct {
-	w           *Kernel
-	moved, sunk map[int]bool
-	steps       int
+	w     *Kernel
+	moved map[int]bool
+	// sunk is the nodes a sink has moved, settled whether no
+	// rematerialization is left: a sink makes no constant one to reload,
+	// so none is again.
+	sunk    []bool
+	settled bool
+	steps   int
 	// memo is w's vector words and homes (Kernel.vwords), kept across
 	// advances: each is found again only where the count of nodes it was
 	// found at changed, and a binding that walks its steps one by one
@@ -451,9 +470,32 @@ type bindState struct {
 // between them: each node's place in the sequence, its readers, and sink's
 // prefix counts. A step of hundreds of nodes made a slice a node otherwise,
 // and the collector's marking of them came to a third of composing.
+//
+// The readers and whether each node needs a vector are kept while the
+// kernel holds as many nodes, as its vector words are (Kernel.vwords): a
+// sink moves nodes within a straight run, which neither reads, and a
+// rematerialization adds a node. A failed binding of a prompt matvec
+// walked two thousand sinks, each laying out every node's readers again.
 type stepScratch struct {
-	pos, off, rd, fill, vecs, others []int
-	needs                            []bool
+	pos, fill, vecs, others []int
+	needs                   []bool
+	// laid is the readers without and with the stores.
+	laid [2]readerLayout
+	// need is each node's needsVectorOf found so far (0 not yet, 1 no, 2
+	// yes), needN one past the count of nodes it was found at.
+	need  []int8
+	needN int
+	// in, member and group are a sink's group: in and member are false
+	// between steps.
+	in, member []bool
+	group      []int
+}
+
+// readerLayout is readers' off and rd, n one past the count of nodes they
+// were laid out at.
+type readerLayout struct {
+	off, rd []int
+	n       int
 }
 
 func sized[T any](s []T, n int) []T {
@@ -484,7 +526,14 @@ func (sc *stepScratch) places(k *Kernel) []int {
 // operand reading a.
 func (sc *stepScratch) readers(k *Kernel, pos []int, stores bool) (off, rd []int) {
 	n := len(k.Nodes)
-	off = sized(sc.off, n+1)
+	l := &sc.laid[0]
+	if stores {
+		l = &sc.laid[1]
+	}
+	if l.n == n+1 {
+		return l.off, l.rd
+	}
+	off = sized(l.off, n+1)
 	clear(off)
 	var buf [3]int
 	each := func(f func(a, j int)) {
@@ -514,14 +563,29 @@ func (sc *stepScratch) readers(k *Kernel, pos []int, stores bool) (off, rd []int
 	for a := range n {
 		off[a+1] += off[a]
 	}
-	rd, fill := sized(sc.rd, off[n]), sized(sc.fill, n)
+	rd, fill := sized(l.rd, off[n]), sized(sc.fill, n)
 	copy(fill, off[:n])
 	each(func(a, j int) {
 		rd[fill[a]] = j
 		fill[a]++
 	})
-	sc.off, sc.rd, sc.fill = off, rd, fill
+	l.off, l.rd, l.n, sc.fill = off, rd, n+1, fill
 	return off, rd
+}
+
+// needsVector is k.needsVectorOf(i, words), kept as the readers are.
+func (sc *stepScratch) needsVector(k *Kernel, i int, words map[int]bool) bool {
+	if n := len(k.Nodes); sc.needN != n+1 {
+		sc.need, sc.needN = sized(sc.need, n), n+1
+		clear(sc.need)
+	}
+	if sc.need[i] == 0 {
+		sc.need[i] = 1
+		if k.needsVectorOf(i, words) {
+			sc.need[i] = 2
+		}
+	}
+	return sc.need[i] == 2
 }
 
 // advance takes up to n steps more, the rematerializations first: the steps
@@ -536,7 +600,15 @@ func (st *bindState) advance(n int) int {
 	st.w.vwords = st.memo
 	defer func() { st.w.vwords = nil }()
 	for i := range n {
-		if !st.w.rematerialize(st.moved, &st.sc) && !st.w.sink(st.sunk, &st.sc) {
+		if !st.settled && st.w.rematerialize(st.moved, &st.sc) {
+			st.steps++
+			continue
+		}
+		st.settled = true
+		if len(st.sunk) < len(st.w.Nodes) {
+			st.sunk = append(st.sunk, make([]bool, len(st.w.Nodes)-len(st.sunk))...)
+		}
+		if !st.w.sink(st.sunk, &st.sc) {
 			return i
 		}
 		st.steps++
@@ -556,7 +628,7 @@ func (st *bindState) memoCopy() *vectorMemo {
 }
 
 func (st *bindState) clone() *bindState {
-	c := &bindState{w: st.w.clone(), moved: maps.Clone(st.moved), sunk: maps.Clone(st.sunk), steps: st.steps}
+	c := &bindState{w: st.w.clone(), moved: maps.Clone(st.moved), sunk: slices.Clone(st.sunk), settled: st.settled, steps: st.steps}
 	if st.memo != nil {
 		c.memo = st.memo.fresh()
 	}
@@ -574,6 +646,10 @@ type binder86 struct {
 	// register of ones for the kernel's byte dots.
 	isa    x86.ISA
 	noOnes bool
+	// holdAll keeps every buffer's address in a register, the first binding
+	// tried: one a loop reads but does not walk is otherwise loaded from
+	// its argument word at each access.
+	holdAll bool
 	// owner is each slot's holder: 0 none, 1 + a value's node, or -1 for a
 	// loop's iteration or an address copy, which hold theirs to the end.
 	owner [spillSlots + 1]int
@@ -1553,11 +1629,14 @@ func (b *binder86) countsIn(r int) bool {
 const reloadReg = x86.R15
 
 // reloads reports whether buffer address i is reloaded at each access rather
-// than held: a kernel with no vector loop, a buffer no loop's cursor walks and
-// no pointer copies, and an address read as nothing but an address.
+// than held: a buffer no loop's cursor walks and no pointer copies, and an
+// address read as nothing but an address, where the binding does not hold
+// every address or the address is one the sequence loads after every loop
+// that a sum's start reads as its loop begins (a held one is not loaded
+// yet there).
 func (b *binder86) reloads(i int) bool {
 	k := b.k
-	if !k.isBaseNode(i) || b.uses(i) > 0 {
+	if b.holdAll && !(b.late[i] && k.startReads(i)) || !k.isBaseNode(i) || b.uses(i) > 0 {
 		return false
 	}
 	for j, bf := range k.Bufs {
@@ -1575,6 +1654,20 @@ func (b *binder86) reloads(i int) bool {
 		}
 	}
 	return true
+}
+
+// startReads reports whether a sum's start, read as its loop begins, is a
+// load of a buffer at address i.
+func (k *Kernel) startReads(i int) bool {
+	for _, nd := range k.Nodes {
+		if nd.Op != OpFold {
+			continue
+		}
+		if in := k.Nodes[nd.B]; in.Op == OpLoad && k.Bufs[in.Buf].Base == i+1 {
+			return true
+		}
+	}
+	return false
 }
 
 func (k *Kernel) isBaseNode(i int) bool {
@@ -1821,8 +1914,14 @@ func (k *Kernel) VectorWords() map[int]bool {
 		if !in[i] || nd.Op == OpLoad || nd.Op == OpFold {
 			continue
 		}
+		// A product by a constant power of two is lowered as a shift by
+		// it (timesPowerOfTwo): the constant is no vector's.
+		by := -1
+		if x, _, ok := k.timesPowerOfTwo(i); ok && nd.Op == OpMul {
+			by = nd.A + nd.B - x
+		}
 		for x, a := range k.args(i, &buf) {
-			if k.Nodes[a].Op == OpConst && k.Nodes[a].Type != ir.F32 && !(x == 1 && (nd.Op == OpShl || nd.Op == OpShr || nd.Op == OpSar)) {
+			if k.Nodes[a].Op == OpConst && k.Nodes[a].Type != ir.F32 && a != by && !(x == 1 && (nd.Op == OpShl || nd.Op == OpShr || nd.Op == OpSar)) {
 				set(a)
 			}
 		}
@@ -1842,7 +1941,11 @@ func (b *binder86) vectors() error {
 	busy := make([]bool, b.p.Vectors)
 	tag := make([]int, b.p.Vectors)
 	chain := k.chains()
-	stepOf := map[int]int{}
+	// stepOf is each sum's step's sum, -1 for the rest.
+	stepOf := make([]int, len(k.Nodes))
+	for i := range stepOf {
+		stepOf[i] = -1
+	}
 	for i, nd := range k.Nodes {
 		if nd.Op == OpFold && nd.A != i {
 			stepOf[nd.A] = i
@@ -1853,7 +1956,7 @@ func (b *binder86) vectors() error {
 	lastOff := make([]int, len(k.Seq)+1)
 	lastOf := func(v int) int {
 		if l, ok := b.last.get(v); ok && l >= 0 && l < len(k.Seq) {
-			if _, step := stepOf[v]; !step {
+			if stepOf[v] < 0 {
 				return l
 			}
 		}
@@ -1896,7 +1999,7 @@ func (b *binder86) vectors() error {
 	innermost := func(c int) bool { return c >= 0 && len(k.innerLoops(c)) == 0 }
 	// reads is the reads of each sum in its own loop; one after the loop
 	// reads its last step, which its register holds.
-	reads, hr := map[int]int{}, k.homesNow()
+	reads, hr := make([]int, len(k.Nodes)), k.homesNow()
 	within := func(at, f int) bool { return at >= 0 && k.Nodes[f].Op == OpFold && k.within(at, k.Nodes[f].At) }
 	var buf [3]int
 	for j := range k.Nodes {
@@ -1917,7 +2020,7 @@ func (b *binder86) vectors() error {
 			}
 		}
 	}
-	uses := map[int]int{}
+	uses := make([]int, len(k.Nodes))
 	for j := range k.Nodes {
 		for _, a := range k.args(j, &buf) {
 			uses[a]++
@@ -1935,19 +2038,17 @@ func (b *binder86) vectors() error {
 	shared := map[int]int{}
 	next := b.p.Scalars - 1
 	hs0 := k.homesNow()
-	kept := map[int]map[int]bool{}
+	// kept is the registers each loop's values are hinted to, by loop.
+	kept := make([]uint64, len(k.Loops))
 	for i, nd := range k.Nodes {
 		if nd.Hint == 0 || i >= len(hs0) {
 			continue
 		}
 		for c := hs0[i]; c >= 0; c = k.Loops[c].Parent {
-			if kept[c] == nil {
-				kept[c] = map[int]bool{}
-			}
-			kept[c][nd.Hint-1] = true
+			kept[c] |= 1 << (nd.Hint - 1)
 		}
 	}
-	span := map[int][2]int{}
+	span := make([][2]int, len(k.Loops))
 	for p, e := range k.Seq {
 		switch e.Kind {
 		case EntryLoop:
@@ -1966,10 +2067,10 @@ func (b *binder86) vectors() error {
 		}
 		depth[p] = d
 	}
-	inner := map[int]bool{}
+	var inner uint64
 	for p, e := range k.Seq {
 		if e.Kind == EntryNode && depth[p] > 0 && k.Nodes[e.I].Hint > 0 {
-			inner[k.Nodes[e.I].Hint-1] = true
+			inner |= 1 << (k.Nodes[e.I].Hint - 1)
 		}
 	}
 	var hinted []int
@@ -1978,21 +2079,22 @@ func (b *binder86) vectors() error {
 			hinted = append(hinted, i)
 		}
 	}
-	reserved := map[int]bool{}
+	reserved := make([]bool, b.p.Vectors)
 	bar := func(i int) {
-		clear(reserved)
+		var rs uint64
 		d, l := b.def.of(i), b.last.of(i)
-		for c, rs := range kept {
-			if sp := span[c]; sp[0] <= l && d <= sp[1] {
-				for r := range rs {
-					reserved[r] = true
-				}
+		for c, m := range kept {
+			if sp := span[c]; m != 0 && sp[0] <= l && d <= sp[1] {
+				rs |= m
 			}
 		}
 		for _, h := range hinted {
 			if h != i && d < b.def.of(h) && b.def.of(h) <= l {
-				reserved[k.Nodes[h].Hint-1] = true
+				rs |= 1 << (k.Nodes[h].Hint - 1)
 			}
+		}
+		for r := range reserved {
+			reserved[r] = rs&(1<<r) != 0
 		}
 	}
 	lowest := func(ch, home int) int {
@@ -2158,7 +2260,7 @@ func (b *binder86) vectors() error {
 			if nd.Share > 0 && shared[nd.Share] > 0 {
 				want = shared[nd.Share] - 1
 			}
-			if f, ok := stepOf[i]; ok && k.Nodes[f].Reg > 0 {
+			if f := stepOf[i]; f >= 0 && k.Nodes[f].Reg > 0 {
 				// A carried value's step ends the trip in the value's
 				// register, whatever it was hinted: nothing moves it there
 				// after.
@@ -2169,7 +2271,7 @@ func (b *binder86) vectors() error {
 			if idx >= 0 {
 				busy[idx] = false
 			}
-			if depth[pos] == 0 && nd.Op == OpLoad && inner[want] && k.readInLoop(i) {
+			if depth[pos] == 0 && nd.Op == OpLoad && want >= 0 && inner&(1<<want) != 0 && k.readInLoop(i) {
 				return fmt.Errorf("a constant held across the loops on a register a loop's value is hinted to (node %d, register %d, hint %d)", i, want, nd.Hint)
 			}
 			reg = want
@@ -2181,7 +2283,7 @@ func (b *binder86) vectors() error {
 			}
 			continue
 		} else {
-			if f, ok := stepOf[i]; ok && k.Nodes[f].Reg > 0 {
+			if f := stepOf[i]; f >= 0 && k.Nodes[f].Reg > 0 {
 				reg = k.Nodes[f].Reg - 1
 			}
 			first := -1
@@ -2313,7 +2415,7 @@ func (b *binder86) vectors() error {
 			k.Nodes[i].Tmp = t + 1
 		}
 		if _, ok := b.last.get(i); !ok {
-			if _, step := stepOf[i]; !step {
+			if stepOf[i] < 0 {
 				busy[reg] = false
 			}
 		}
@@ -2721,11 +2823,9 @@ func (k *Kernel) rematerialize(moved map[int]bool, sc *stepScratch) bool {
 // most vector values between it and its reader moves first; false where
 // none is left. A paired kernel's statements stand beside their twins and
 // stay.
-func (k *Kernel) sink(sunk map[int]bool, sc *stepScratch) bool {
-	for _, c := range k.copies() {
-		if c > 0 {
-			return false
-		}
+func (k *Kernel) sink(sunk []bool, sc *stepScratch) bool {
+	if k.copied() {
+		return false
 	}
 	// pos is each node's place in the sequence (-1 for none), and node a's
 	// readers rd[off[a]:off[a+1]] the sequenced nodes reading it (-1 a store).
@@ -2745,7 +2845,7 @@ func (k *Kernel) sink(sunk map[int]bool, sc *stepScratch) bool {
 			others[q+1]++
 			continue
 		}
-		if needs[q] = k.needsVectorOf(e.I, words); needs[q] {
+		if needs[q] = sc.needsVector(k, e.I, words); needs[q] {
 			vecs[q+1]++
 		}
 	}
@@ -2767,17 +2867,25 @@ func (k *Kernel) sink(sunk map[int]bool, sc *stepScratch) bool {
 		return false
 	}
 	sunk[best] = true
-	group := k.sinkGroup(best, to, pos, off, rd)
-	var out, moving []Entry
+	group := sc.sinkGroup(k, best, to, pos, off, rd)
+	in := sized(sc.in, len(k.Nodes))
+	sc.in = in
+	for _, g := range group {
+		in[g] = true
+	}
+	out, moving := make([]Entry, 0, len(k.Seq)), make([]Entry, 0, len(group))
 	for p, e := range k.Seq {
 		if p == to {
 			out = append(out, moving...)
 		}
-		if e.Kind == EntryNode && group[e.I] {
+		if e.Kind == EntryNode && in[e.I] {
 			moving = append(moving, e)
 			continue
 		}
 		out = append(out, e)
+	}
+	for _, g := range group {
+		in[g] = false
 	}
 	k.Seq = out
 	return true
@@ -2785,7 +2893,7 @@ func (k *Kernel) sink(sunk map[int]bool, sc *stepScratch) bool {
 
 // sinkMovable reports whether a sink may move node i.
 func (k *Kernel) sinkMovable(i int) bool {
-	nd := k.Nodes[i]
+	nd := &k.Nodes[i]
 	return nd.Op != OpFold && nd.Op != OpConst && nd.Share == 0 && nd.Spill == 0
 }
 
@@ -2803,14 +2911,17 @@ func (k *Kernel) straightSeq(from, to int) bool {
 // sinkGroup is what a sink of best to sequence place to moves: best, and
 // each value of its straight run before to that the group alone reads. pos
 // and the readers rd[off[a]:off[a+1]] are sink's.
-func (k *Kernel) sinkGroup(best, to int, pos, off, rd []int) map[int]bool {
-	group := map[int]bool{best: true}
+func (sc *stepScratch) sinkGroup(k *Kernel, best, to int, pos, off, rd []int) []int {
+	in := sized(sc.member, len(k.Nodes))
+	sc.member = in
+	group := append(sc.group[:0], best)
+	in[best] = true
 	for grew := true; grew; {
 		grew = false
-		for i := range group {
-			for a := range k.Reads(&k.Nodes[i]) {
+		for j := 0; j < len(group); j++ {
+			for a := range k.Reads(&k.Nodes[group[j]]) {
 				x := a
-				if x < 0 || x >= len(pos) || group[x] || !k.sinkMovable(x) || pos[x] >= to {
+				if x < 0 || x >= len(pos) || in[x] || !k.sinkMovable(x) || pos[x] >= to {
 					continue
 				}
 				if pos[x] < 0 || !k.straightSeq(pos[x], pos[best]) {
@@ -2818,14 +2929,19 @@ func (k *Kernel) sinkGroup(best, to int, pos, off, rd []int) map[int]bool {
 				}
 				only := true
 				for _, r := range rd[off[x]:off[x+1]] {
-					only = only && r >= 0 && group[r]
+					only = only && r >= 0 && in[r]
 				}
 				if only {
-					group[x], grew = true, true
+					group = append(group, x)
+					in[x], grew = true, true
 				}
 			}
 		}
 	}
+	for _, g := range group {
+		in[g] = false
+	}
+	sc.group = group
 	return group
 }
 
@@ -2853,7 +2969,7 @@ func (k *Kernel) wholeVector(i int) bool {
 
 // reload loads constant best where each of its readers reads it, as an
 // integer and's or add's memory operand where the table holds a vector of
-// it there.
+// it there; readers next to each other in the sequence read one load.
 func (k *Kernel) reload(best int, moved map[int]bool) {
 	pos := map[int]int{}
 	for p, e := range k.Seq {
@@ -2876,7 +2992,20 @@ func (k *Kernel) reload(best int, moved map[int]bool) {
 	moved[best] = true
 	place := map[int]int{}
 	words := k.VectorWords()
+	slices.SortFunc(rs, func(a, b int) int { return pos[a] - pos[b] })
+	held, at := -1, -2
 	for _, r := range rs {
+		if held >= 0 && pos[r] == at+1 {
+			k.mapOperands(&k.Nodes[r], func(x int) int {
+				if x == best {
+					return held
+				}
+				return x
+			})
+			k.forgetUses()
+			at = pos[r]
+			continue
+		}
 		c := k.add(k.Nodes[best])
 		moved[c] = true
 		k.mapOperands(&k.Nodes[r], func(x int) int {
@@ -2888,9 +3017,11 @@ func (k *Kernel) reload(best int, moved map[int]bool) {
 		k.forgetUses()
 		if x := k.Nodes[r]; (x.Op == OpAnd || x.Op == OpAdd) && x.B == c && words[r] && k.wholeVector(c) {
 			k.Nodes[c].Mem = true
+			held = -1
 			continue
 		}
 		place[pos[r]] = c
+		held, at = c, pos[r]
 	}
 	var out []Entry
 	for p, e := range k.Seq {
@@ -3099,7 +3230,7 @@ func (k *Kernel) residents(res map[int]int, moved map[int]bool) {
 // before it in a chain: r carries no sum to its step (carry), or i is that
 // step or read once on the way to it, so no value r holds outlives the step
 // that ends in r.
-func (k *Kernel) alongCarry(carry map[int]int, r, i int, uses map[int]int) bool {
+func (k *Kernel) alongCarry(carry map[int]int, r, i int, uses []int) bool {
 	f, ok := carry[r]
 	if !ok {
 		return true

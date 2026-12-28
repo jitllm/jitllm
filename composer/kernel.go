@@ -100,6 +100,10 @@ type Kernel struct {
 	// its vector loops run several vectors a trip (Unroll), each halving
 	// the vectors a trip.
 	Unrolls int
+	// Stretched is a kernel whose gathering loop runs a period past
+	// Periods.Most (Periods.Gathered); Unstretched one the registers
+	// refused that way, formed with the period at most Most.
+	Stretched, Unstretched bool
 	// Rows is 1 + the node of how many of the leading axis's rows are live;
 	// Clamp, where a pass set it, 1 + the node of the elements a launch
 	// holds its threads to -- on a workgroup kernel of a split's partitions
@@ -525,6 +529,12 @@ const (
 	// load at each lane's own index: Jam forms it from a table's load whose
 	// address its lanes make apart. It reads no memory anything writes.
 	OpGather
+	// OpSignBytes is A's signed bytes, each times its byte of B, every one
+	// 1 or -1: A negated where B's byte is set. A is never -128.
+	OpSignBytes
+	// OpAddBytes is A and B added byte by byte, each byte's sum wrapping
+	// within it.
+	OpAddBytes
 	numOps
 )
 
@@ -845,6 +855,10 @@ func (o Op) String() string {
 		return "bytes"
 	case OpGather:
 		return "gather"
+	case OpSignBytes:
+		return "signbytes"
+	case OpAddBytes:
+		return "addbytes"
 	}
 	return fmt.Sprintf("op%d", o)
 }

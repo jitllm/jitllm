@@ -321,6 +321,9 @@ func (a *Buf) VPABSB(dst, src Reg) { a.vop(0x1C, p66, m0F38, 0, dst, Y0, src) }
 
 func (a *Buf) VPADDD(dst, src1, src2 Reg) { a.vop(0xFE, p66, m0F, 0, dst, src1, src2) }
 
+// VPADDB is vpaddb dst, src1, src2: each byte's sum, wrapping.
+func (a *Buf) VPADDB(dst, src1, src2 Reg) { a.vop(0xFC, p66, m0F, 0, dst, src1, src2) }
+
 func (a *Buf) VPADDDMem(dst, src1 Reg, m Mem) { a.vopMem(0xFE, p66, m0F, 0, dst, src1, m) }
 func (a *Buf) VPADDW(dst, src1, src2 Reg)     { a.vop(0xFD, p66, m0F, 0, dst, src1, src2) }
 func (a *Buf) VPSUBB(dst, src1, src2 Reg)     { a.vop(0xF8, p66, m0F, 0, dst, src1, src2) }
@@ -357,6 +360,12 @@ func (a *Buf) VPSRAD(dst, src Reg, imm byte) { a.vshiftImm(0x72, 4, dst, src, im
 func (a *Buf) VPSRLDMem(dst, src Reg, m Mem) { a.vopMem(0xD2, p66, m0F, 0, dst, src, m) }
 func (a *Buf) VPSLLDMem(dst, src Reg, m Mem) { a.vopMem(0xF2, p66, m0F, 0, dst, src, m) }
 func (a *Buf) VPSRADMem(dst, src Reg, m Mem) { a.vopMem(0xE2, p66, m0F, 0, dst, src, m) }
+
+// VPSRLDBy, VPSLLDBy and VPSRADBy shift every lane of src by the count in
+// cnt's low 64 bits.
+func (a *Buf) VPSRLDBy(dst, src, cnt Reg) { a.vop(0xD2, p66, m0F, 0, dst, src, cnt) }
+func (a *Buf) VPSLLDBy(dst, src, cnt Reg) { a.vop(0xF2, p66, m0F, 0, dst, src, cnt) }
+func (a *Buf) VPSRADBy(dst, src, cnt Reg) { a.vop(0xE2, p66, m0F, 0, dst, src, cnt) }
 
 func (a *Buf) vshiftImm(op byte, ext, dst, src Reg, imm byte) {
 	was := a.heldOK
