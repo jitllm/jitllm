@@ -64,7 +64,7 @@ func main() {
 		*prompt = strings.TrimSpace(string(b))
 	}
 	var sides [2]Side
-	for i, s := range []struct{ arm, model, prompt, label, extra string }{
+	for i, s := range []mainRow{
 		{*left, *leftModel, *leftPrompt, *leftLabel, *leftExtra},
 		{*right, *rightModel, *rightPrompt, *rightLabel, *rightExtra},
 	} {
@@ -124,6 +124,8 @@ func main() {
 		}
 	}
 }
+
+type mainRow struct{ arm, model, prompt, label, extra string }
 
 func or(a, b string) string {
 	if a != "" {

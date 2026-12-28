@@ -65,6 +65,13 @@ func (p Serial) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 		last := len(m.Space) - 1
 		m.Loops[loopOf[last]].Count = m.add(Node{Op: OpLength, A: -1, Type: ir.U32, Imm: int64(m.Space[last])}) + 1
 	}
+	if c, ok := loopOf[calls]; ok && m.Rows != 0 && (calls == 0 || calls == 1 && !m.RowsHeld) && m.Share == 0 && m.Loops[c].Trip > 1 {
+		// The live rows of the leading axis, or of a call's share of it
+		// (Workers), bound the loop over them; a loop of one trip is left
+		// to fold away.
+		l := &m.Loops[c]
+		l.Count, l.Capped = m.bin(OpMin, ir.U32, m.Rows-1, m.u32(l.Trip))+1, true
+	}
 	if pos := m.Positions; pos != nil && pos.Axis >= calls {
 		q := *pos
 		q.Loop, q.Axis = loopOf[pos.Axis], -1

@@ -25,13 +25,15 @@ type rail struct {
 
 func newRail(child widget.Widget) *rail {
 	r := &rail{child: child}
-	if s, ok := child.(interface{ SetParent(widget.Widget) }); ok {
+	if s, ok := child.(setParenter2); ok {
 		s.SetParent(r)
 	}
 	r.SetVisible(true)
 	r.SetEnabled(true)
 	return r
 }
+
+type setParenter2 interface{ SetParent(widget.Widget) }
 
 func (r *rail) Layout(ctx widget.Context, c geometry.Constraints) geometry.Size {
 	w := float32(sidebarWide)
@@ -45,12 +47,14 @@ func (r *rail) Layout(ctx widget.Context, c geometry.Constraints) geometry.Size 
 }
 
 func (r *rail) Draw(ctx widget.Context, cv widget.Canvas) {
-	if s, ok := r.child.(interface{ SetBounds(geometry.Rect) }); ok {
+	if s, ok := r.child.(setBoundser2); ok {
 		s.SetBounds(r.Bounds())
 	}
 	widget.StampScreenOrigin(r.child, cv)
 	r.child.Draw(ctx, cv)
 }
+
+type setBoundser2 interface{ SetBounds(geometry.Rect) }
 
 func (r *rail) Event(ctx widget.Context, e event.Event) bool { return r.child.Event(ctx, e) }
 func (r *rail) Children() []widget.Widget                    { return []widget.Widget{r.child} }

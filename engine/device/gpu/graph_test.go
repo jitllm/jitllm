@@ -207,6 +207,10 @@ func (d *fakeDev) Slots() int          { return 0 }
 func (d *fakeDev) Close()              { d.closed++ }
 func (d *fakeDev) UnifiedMemory() bool { return d.unified }
 
+// SharedPerWorkgroup is the workgroup memory a card states; the forms are
+// sized by it.
+func (d *fakeDev) SharedPerWorkgroup() int { return 48 << 10 }
+
 // Allocated implements backend.AllocCounter: the tier charges what its
 // scratch builds allocate by this count's difference.
 func (d *fakeDev) Allocated() uint64 { return uint64(d.allocBytes - d.freedBytes) }
@@ -435,7 +439,7 @@ func denseBlockGraph(p *nn.LayerPlan) *graph.Graph {
 // covers the router.
 func fakeTier(t *testing.T) (*devTier, *fakeDev, *nn.LayerPlan) {
 	t.Helper()
-	// No split tuning: timing a fake device would pick widths from noise.
+	// No probe: timing a fake device would order it by noise.
 	d := &fakeDev{}
 	g, err := New([]Slot{{Dev: d, Bytes: 1 << 40}}, WithDeviceTune(TuneOff))
 	if err != nil {

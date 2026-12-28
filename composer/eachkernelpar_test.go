@@ -10,10 +10,10 @@ import (
 	"time"
 )
 
-func namedKernels(n int, serial bool) []*Kernel {
+func namedKernels(n int) []*Kernel {
 	ks := make([]*Kernel, n)
 	for i := range ks {
-		ks[i] = &Kernel{Name: strconv.Itoa(i), serial: serial}
+		ks[i] = &Kernel{Name: strconv.Itoa(i)}
 	}
 	return ks
 }
@@ -38,10 +38,10 @@ func TestEachKernelParKeepsTheKernelsOrderAndTheFirstError(t *testing.T) {
 		return nil, false, nil
 	}
 	for _, serial := range []bool{false, true} {
-		if _, err := eachKernelPar("t", namedKernels(16, serial), f); !errors.Is(err, errFirst) {
+		if _, err := eachKernelPar("t", namedKernels(16), side{serial: serial}, f); !errors.Is(err, errFirst) {
 			t.Errorf("serial %v: error %v, want the first kernel's", serial, err)
 		}
-		got, err := eachKernelPar("t", namedKernels(16, serial), func(k *Kernel) ([]*Kernel, bool, error) {
+		got, err := eachKernelPar("t", namedKernels(16), side{serial: serial}, func(k *Kernel) ([]*Kernel, bool, error) {
 			if k.Name == "3" || k.Name == "11" {
 				return nil, false, nil
 			}
@@ -66,12 +66,8 @@ func TestEachKernelParKeepsTheKernelsOrderAndTheFirstError(t *testing.T) {
 // them in the kernels' order.
 func TestEachKernelParWalksSideBySide(t *testing.T) {
 	var ran atomic.Int64
-	ks := namedKernels(2, false)
-	for _, k := range ks {
-		k.fanned = &ran
-	}
 	var arrived, met atomic.Int64
-	_, err := eachKernelPar("t", ks, func(k *Kernel) ([]*Kernel, bool, error) {
+	_, err := eachKernelPar("t", namedKernels(2), side{fanned: &ran}, func(k *Kernel) ([]*Kernel, bool, error) {
 		arrived.Add(1)
 		for end := time.Now().Add(5 * time.Second); time.Now().Before(end); {
 			if arrived.Load() == 2 {
@@ -91,9 +87,8 @@ func TestEachKernelParWalksSideBySide(t *testing.T) {
 	if ran.Load() != 1 {
 		t.Errorf("the walk counted %d passes side by side, want 1", ran.Load())
 	}
-	serial := namedKernels(2, true)
 	var order []string
-	if _, err := eachKernelPar("t", serial, func(k *Kernel) ([]*Kernel, bool, error) {
+	if _, err := eachKernelPar("t", namedKernels(2), side{serial: true}, func(k *Kernel) ([]*Kernel, bool, error) {
 		order = append(order, k.Name)
 		return nil, false, nil
 	}); err != nil {

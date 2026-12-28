@@ -34,15 +34,18 @@ type SpecRollback int
 const (
 	// SpecRollbackAuto keeps a copy per verified row where every device
 	// running a linear block keeps them (nn.RecRowKeeper), a card preparing
-	// its keep forms and slots when the speculation starts, and replays
-	// where one does not or a card has no room for the slots. On a card the
+	// the instances of the keep forms its placement formed, and the slots,
+	// when the speculation starts, and replays where one does not, a card
+	// holds no keep form or has no room for the slots. On a card the
 	// rows rollback measured faster: a replay's rows run again in the next
 	// verification.
 	SpecRollbackAuto SpecRollback = iota
 	// SpecRollbackRows copies every linear block's state after each verified
 	// row and restores the last accepted row's: k copies a round, no extra
 	// rows. A device that prepares to keep them does when the speculation
-	// starts.
+	// starts. A round whose verification does not run as one rows step (the
+	// last block or the head off the cards) replays, a card keeping rows only
+	// in a rows step.
 	SpecRollbackRows
 	// SpecRollbackReplay keeps the state from before the verification and,
 	// after a rejection, returns to it and runs the accepted rows again as the
@@ -444,7 +447,7 @@ func (s *Instance) Speculate(opts ...SpecOption) (*Speculator, error) {
 				sp.Close()
 				return nil, err
 			}
-			// A card with no room for the keep slots rewinds by replay.
+			// A card with no keep form or no room for the slots rewinds by replay.
 			sp.mode = SpecRollbackReplay
 		}
 	}
@@ -944,11 +947,17 @@ func (sp *Speculator) Next(sm *Sampler) ([]int32, error) {
 	sp.tout.logits = grow32(sp.tout.logits, (nr-from)*c.NVocab)
 	sp.tout.hidden = grow32(sp.tout.hidden, (nr-from)*c.SpecHidW())
 	sp.tout.argmax = greedy && !sp.opt.logits && sp.opt.con == nil
+	// A round whose verification does not run as rows keeps none on a card,
+	// whose keep forms are a rows step's: it replays (recRowsKeptBy).
+	keepRows := sp.mode == SpecRollbackRows && t.recRowsKeptBy(t.rowsVerifiable())
 	if t.recurrent() && kd > 0 {
-		switch sp.mode {
-		case SpecRollbackRows:
+		switch {
+		case keepRows:
 			t.recKeepRows(nr - 1)
-		case SpecRollbackReplay:
+		case sp.mode == SpecRollbackRows:
+			t.recKeepRows(0)
+			t.recMarkAll()
+		case sp.mode == SpecRollbackReplay:
 			t.recMarkAll()
 		}
 	}
@@ -1049,7 +1058,7 @@ func (sp *Speculator) Next(sm *Sampler) ([]int32, error) {
 			t.rewind(keep)
 		case sp.fault == faultKeepRejectedRec:
 			t.rewind(keep)
-		case sp.mode == SpecRollbackRows:
+		case keepRows:
 			if !t.recRestoreRow(r + a) {
 				return nil, fmt.Errorf("model: a device kept no recurrent state after row %d of the verification", r+a)
 			}

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -340,7 +341,10 @@ func TestConstrainedRowsShareTheStep(t *testing.T) {
 
 // TestAForcedToolCallIsARow: a chat whose tool_choice forces a call runs as a
 // row beside rows that force a different tool and rows that force none, each
-// holding to its own tool's grammar and coming out as it does alone.
+// holding to its own tool's grammar and coming out as it does alone: the same
+// reply, or one that first parts from it at a tie within tieMargin. A joint
+// step folds a row's activations in another order than a row alone, and one of
+// these calls has its zone's first token 0.09 nats ahead of the next.
 func TestAForcedToolCallIsARow(t *testing.T) {
 	for _, file := range forcedToolModels() {
 		t.Run(file, func(t *testing.T) {
@@ -350,23 +354,26 @@ func TestAForcedToolCallIsARow(t *testing.T) {
 				`,"tool_choice":"required"`,
 				`,"tool_choice":"auto"`,
 			}
-			post := func(c clients, extra string) string {
+			post := func(c clients, extra string) forcedReply {
 				status, b := postRaw(t, c.url+"/v1/chat/completions", fmt.Sprintf(`{"model":"dev","messages":%s,"tools":%s,`+
-					`"max_tokens":256,"temperature":0%s}`, forcedPrompt, forcedTools, extra))
+					`"max_tokens":256,"temperature":0,"logprobs":true,"top_logprobs":4%s}`, forcedPrompt, forcedTools, extra))
 				var out oaChatResponse
-				if status != 200 || json.Unmarshal([]byte(b), &out) != nil || len(out.Choices) != 1 {
+				if status != 200 || json.Unmarshal([]byte(b), &out) != nil || len(out.Choices) != 1 || out.Choices[0].Logprobs == nil {
 					t.Errorf("%d %s", status, b)
-					return ""
+					return forcedReply{}
 				}
 				m := out.Choices[0].Message
-				calls := ""
+				r := forcedReply{finish: *out.Choices[0].FinishReason, tokens: out.Choices[0].Logprobs.Content}
+				text := fmt.Sprintf("%q ", m.Content)
 				for _, tc := range m.ToolCalls {
-					calls += tc.Function.Name + tc.Function.Arguments + ";"
+					r.names += tc.Function.Name + ";"
+					text += tc.Function.Name + tc.Function.Arguments + ";"
 				}
-				return fmt.Sprintf("%q %s %s", m.Content, calls, *out.Choices[0].FinishReason)
+				r.text = text + " " + r.finish
+				return r
 			}
 			ae, _ := hostEngineAlone(t, file)
-			want := make([]string, len(bodies))
+			want := make([]forcedReply, len(bodies))
 			ac := serveEngine(t, ae)
 			for i, b := range bodies {
 				want[i] = post(ac, b)
@@ -380,7 +387,7 @@ func TestAForcedToolCallIsARow(t *testing.T) {
 			}
 			f0 := lm.grammars.toolForced.Load()
 			release := holdGates(t, e, lm)
-			got := make([]string, len(bodies))
+			got := make([]forcedReply, len(bodies))
 			var wg sync.WaitGroup
 			for i, b := range bodies {
 				wg.Add(1)
@@ -393,8 +400,8 @@ func TestAForcedToolCallIsARow(t *testing.T) {
 			release()
 			wg.Wait()
 			for i := range bodies {
-				if got[i] != want[i] {
-					t.Fatalf("%s: batched %s\nalone   %s", bodies[i], got[i], want[i])
+				if err := got[i].alike(want[i]); err != nil {
+					t.Fatalf("%s: %v\nbatched %s\nalone   %s", bodies[i], err, got[i].text, want[i].text)
 				}
 			}
 			// The three forcing choices are rows with a grammar, the fourth
@@ -497,4 +504,35 @@ func TestConstrainedRowsShareTheStepOnACard(t *testing.T) {
 	}
 	t.Logf("%d constrained of %d rows; %d joint rows, %d tokens left on the card", nCon, len(kinds),
 		after.GetJointRows()-before.GetJointRows(), lm.loop.stats.tokenSteps.Load()-steps0)
+}
+
+// forcedReply is a chat reply as TestAForcedToolCallIsARow holds it.
+type forcedReply struct {
+	text, names, finish string
+	tokens              []oaLogprobContent
+}
+
+// alike holds r to the same request alone: the same reply, or the same calls
+// finished the same way from tokens that first part at a tie, past which
+// nothing is comparable.
+func (r forcedReply) alike(alone forcedReply) error {
+	if r.text == alone.text {
+		return nil
+	}
+	if r.names != alone.names || r.finish != alone.finish {
+		return fmt.Errorf("calls %q finished %s, alone %q finished %s", r.names, r.finish, alone.names, alone.finish)
+	}
+	for i := range min(len(r.tokens), len(alone.tokens)) {
+		got, want := r.tokens[i].Token, alone.tokens[i]
+		if got == want.Token {
+			continue
+		}
+		for _, a := range want.TopLogprobs {
+			if a.Token == got && want.Logprob-a.Logprob <= tieMargin {
+				return nil
+			}
+		}
+		return fmt.Errorf("token %d is %q, alone %q by more than a tie (%v)", i, got, want.Token, want.TopLogprobs)
+	}
+	return errors.New("the replies differ where their tokens do not")
 }

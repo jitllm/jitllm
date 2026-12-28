@@ -30,18 +30,22 @@ type towerTensors struct {
 // part Roles names takes that role at index N, N one of the tower's blocks
 // (a tap, Qwen3-VL's deepstack mergers).
 type towerProjector struct {
-	Roles   map[string]string `json:"roles"`
-	Indexed []struct {
-		Prefix string            `json:"prefix"`
-		Roles  map[string]string `json:"roles"`
-	} `json:"indexed"`
-	Renames []struct {
-		Prefix string `json:"prefix"`
-		Infix  string `json:"infix"`
-		To     string `json:"to"`
-	} `json:"renames"`
-	Unread         []string `json:"unread"`
-	UnreadPrefixes []string `json:"unread_prefixes"`
+	Roles          map[string]string       `json:"roles"`
+	Indexed        []towerProjectorIndexed `json:"indexed"`
+	Renames        []towerProjectorRenames `json:"renames"`
+	Unread         []string                `json:"unread"`
+	UnreadPrefixes []string                `json:"unread_prefixes"`
+}
+
+type towerProjectorRenames struct {
+	Prefix string `json:"prefix"`
+	Infix  string `json:"infix"`
+	To     string `json:"to"`
+}
+
+type towerProjectorIndexed struct {
+	Prefix string            `json:"prefix"`
+	Roles  map[string]string `json:"roles"`
 }
 
 // towerVocab is a tower file's names: towertensors.json's shared list and
