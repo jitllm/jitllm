@@ -22,10 +22,12 @@ import (
 // percent either way.
 //
 // A class's ceiling is a count a clock, and the derivation takes it at the
-// clock the runtime states, which CUDA documents as the device's typical
-// clock (CU_DEVICE_ATTRIBUTE_CLOCK_RATE) and not its ceiling: a card boosts
-// past it, or is clamped under it. So a class's rate and delay are held at
-// the clock the card ran while the probe did, where nvidia-smi reads it.
+// clock the runtime states, which on CUDA is the highest its units reach as
+// NVML gives it, and where no NVML answers the device's typical clock
+// (CU_DEVICE_ATTRIBUTE_CLOCK_RATE): a card runs under the first and boosts
+// past the second, or is clamped under it. So a class's rate and delay are
+// held at the clock the card ran while the probe did, where nvidia-smi reads
+// it.
 //
 // The index class is held to being a FLOOR, which is all the derivation
 // claims of it (archs.json): an estimate counts address arithmetic a
@@ -113,7 +115,7 @@ func TestTheDerivationTracksTheProbe(t *testing.T) {
 			if run, most := clock(); run > 0 && s.ClockHz > 0 {
 				ran = run / s.ClockHz
 				t.Logf("ran at %.0f MHz, %.0f at most, stated %.0f", run/1e6, most/1e6, s.ClockHz/1e6)
-				// The typical clock is no higher than the card's maximum,
+				// The stated clock is no higher than the card's maximum,
 				// and above half of it on a card whose figure is in the
 				// right unit; a card under rateLeast of it is clamped.
 				if s.ClockHz > most || s.ClockHz < most/2 {
@@ -173,21 +175,26 @@ func TestTheDerivationTracksTheProbe(t *testing.T) {
 	}
 }
 
-// hostProfile is this host's measured profile, for a device whose memory is
-// the host's; nil where the table holds no row of this CPU and so nothing
-// states the shared memory's rate.
+// hostProfile is this host's profile, which a device whose memory is the
+// host's is priced from and a device that states no memory rate takes the
+// rate of: the table's row of this CPU, else this CPU measured (Host), as
+// the tune store keeps it; nil only where neither answers.
 func hostProfile(t *testing.T) *cost.Device {
 	t.Helper()
 	name, err := HostName()
 	if err != nil {
 		return nil
 	}
-	p, ok := cost.Known(name, runtime.GOARCH)
-	if !ok {
-		t.Logf("no row of this host (%s): a unified device states no memory rate", name)
+	if p, ok := cost.Known(name, runtime.GOARCH); ok {
+		return &p.Device
+	}
+	d, err := Host()
+	if err != nil {
+		t.Logf("no row of this host (%s), and it was not measured: %v", name, err)
 		return nil
 	}
-	return &p.Device
+	t.Logf("no row of this host (%s): measured, memory %.4g B/s", name, d.Bandwidth)
+	return &d
 }
 
 // watchClock samples dev's SM clock through nvidia-smi until the function it

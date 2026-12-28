@@ -1,11 +1,8 @@
 package main
 
 import (
-	"fmt"
-	"os"
 	"strings"
 	"testing"
-	"time"
 )
 
 // Two merges each added a -text flag to `speed`, one for -ttft's prompt file
@@ -14,52 +11,26 @@ import (
 // `go build` and `go vet` both stayed clean: a duplicate flag is a run-time
 // fault in code neither tool executes.
 //
-// Every subcommand registers its flags here. -h makes each one stop at parse
-// time, so the body never runs and no model is needed.
+// Every subcommand that takes flags registers them here, `jitllm <name> -h`
+// run as a child (cli): -h stops each at parse time, so the body never runs
+// and no model is needed. A flag set built with ExitOnError exits at -h, and
+// in a child that ends the child alone -- called in this process it ended the
+// test binary with status 0 wherever the binary ran without go test's
+// -test.paniconexit0, and every test after it with it, unreported.
 func TestEverySubcommandRegistersItsFlags(t *testing.T) {
-	cmds := map[string]func([]string) error{
-		"bench":    benchCmd,
-		"run":      runCmd,
-		"batch":    batchCmd,
-		"share":    shareCmd,
-		"speed":    func(a []string) error { return speedCmd(time.Now(), a) },
-		"verify":   verifyCmd,
-		"tokenize": tokenizeCmd,
-		"convert":  convertCmd,
-		"upgrade":  upgradeCmd,
-		"import":   importCmd,
-		"library":  libraryCmd,
-		"embed":    embedCmd,
-		"decide":   decideCmd,
-		"tag":      func(a []string) error { return tagCmd(a, false) },
-		"redact":   func(a []string) error { return tagCmd(a, true) },
-	}
-	for name, cmd := range cmds {
+	for _, name := range []string{"bench", "run", "batch", "share", "speed", "verify", "tokenize", "convert",
+		"import", "library", "embed", "decide", "tag", "redact", "doctor", "probe", "capabilities"} {
 		t.Run(name, func(t *testing.T) {
-			// A command may use flag.ExitOnError, so -h legitimately calls
-			// os.Exit, which the test harness reports as a panic. Only a
-			// registration failure is this gate's business.
-			defer func() {
-				r := recover()
-				if r == nil {
-					return
-				}
-				if msg := fmt.Sprint(r); strings.Contains(msg, "flag redefined") {
-					t.Fatalf("VIOLATION: `jitllm %s` defines a flag twice, so it panics on every invocation: %v", name, r)
-				}
-			}()
-			devnull, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
-			if err != nil {
-				t.Fatal(err)
+			code, stdout, stderr := cli(t, name, "-h")
+			out := stdout + stderr
+			if strings.Contains(out, "flag redefined") {
+				t.Fatalf("VIOLATION: `jitllm %s` defines a flag twice, so it panics on every invocation:\n%s", name, out)
 			}
-			defer devnull.Close()
-			stdout, stderr := os.Stdout, os.Stderr
-			os.Stdout, os.Stderr = devnull, devnull
-			defer func() { os.Stdout, os.Stderr = stdout, stderr }()
-			// -h is flag.ErrHelp, which a command may return, print or swallow.
-			// Only a panic is a failure here.
-			if err := cmd([]string{"-h"}); err != nil && !strings.Contains(err.Error(), "help") {
-				_ = err
+			if strings.Contains(out, "panic:") {
+				t.Fatalf("`jitllm %s -h` panicked (status %d):\n%s", name, code, out)
+			}
+			if !strings.Contains(strings.ToLower(out), "usage") {
+				t.Fatalf("`jitllm %s -h` printed no usage (status %d): its flags were never parsed:\n%s", name, code, out)
 			}
 		})
 	}
