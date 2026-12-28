@@ -31,7 +31,6 @@ func goComputeAllowed() map[string]string {
 		// compiled with.
 		"nn/ropetable.go:foldRopeTab": "the rotary table's folded constant planes, once per configuration",
 		"nn/ropeaxes.go:runFreqs":     "a multi-axis rotary's per-pair frequencies, once per configuration",
-		"graph/sample.go:selection":   "the draw's graph: the binade thresholds it states as constants, once when the graph is built",
 		// A draw's parameters: kernel scalars once a draw.
 		"engine/cpuhead.go:staged": "a draw's DRY base as its logarithm, a scalar the generated stage reads, once a stage of a draw",
 		// Composition: an op's statement checked as it is decomposed.
