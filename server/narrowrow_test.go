@@ -79,8 +79,16 @@ func TestNarrowWidthRow(t *testing.T) {
 		e  *Engine
 		lm *LoadedModel
 	}
+	// JITLLM_NARROWROW_JOINT=always or never fixes every arm's joint-step
+	// choice (Config.JointSteps), which each engine otherwise measures on
+	// its own.
+	joint := map[string]JointSteps{"": JointMeasured, "always": JointAlways, "never": JointNever}
+	js, ok := joint[os.Getenv("JITLLM_NARROWROW_JOINT")]
+	if !ok {
+		t.Fatalf("JITLLM_NARROWROW_JOINT=%q: always, never or unset", os.Getenv("JITLLM_NARROWROW_JOINT"))
+	}
 	open := func(tc func(*gpu.Config)) arm {
-		e := New(admitConfig(Config{Version: "test", NoMemCache: true}))
+		e := New(admitConfig(Config{Version: "test", NoMemCache: true, JointSteps: js}))
 		lm, err := e.LoadModel(LoadOptions{Path: path, ModelID: "m", DeviceIDs: devs, Sessions: slices.Max(counts) + 1, tierConfig: tc})
 		if err != nil {
 			e.Close()
