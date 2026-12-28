@@ -1264,7 +1264,6 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) (err error) {
 	if !s.listed(routeLanes) {
 		p.HostFrames = s.fr.CacheView()
 	}
-	p.HostRuns = s.listed(routeLanes)
 	s.plan, s.ldCand = p, ld
 	hi := s.hi
 	if max >= 0 && s.lo+max < hi {

@@ -381,13 +381,13 @@ func stepFits(t *testing.T, m *model.Model, spec string, io ...Option) {
 // chunk room, and a prefill on the least of them runs.
 //
 // The cards-only arm lists the card alone (WithDevices without the CPU), so
-// no block can be declined to the host: the least budget at which every
-// block is on the card, paged through its slots, still runs the prompt in
-// chunks.
+// no block can go to the host: the least budget at which every block is on
+// the card, paged through one slot, still runs the prompt in chunks. A
+// budget below a slot and one chunk's scratch is refused by name.
 //
 // VIOLATION SIGNATURE. Without the decline in prepLayer the least budget
-// places a block with no prompt width: "the device takes a prompt 1 row a
-// call".
+// places a block with no prompt width, in both arms: "the device takes a
+// prompt 1 row a call".
 func TestABlockWithNoPromptRoomRunsOnTheCPU(t *testing.T) {
 	m, openOpts := fitModel(t)
 	for _, spec := range stepDevices() {
