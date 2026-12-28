@@ -251,16 +251,18 @@ func stateGraphStreams(c *jlm.Config, s *source, g *mjGraph, src jinja.Value) er
 			}
 			b.Bank = uint8(k)
 		}
-		for _, u := range []struct {
-			st *mjSubStreams
-			to *jlm.SubStreams
-		}{{st.Block.Pre, &b.Pre}, {st.Block.Attn, &b.Attn}, {st.Block.FFN, &b.FFN}} {
+		for _, u := range []stateGraphStreamsRow{{st.Block.Pre, &b.Pre}, {st.Block.Attn, &b.Attn}, {st.Block.FFN, &b.FFN}} {
 			if *u.to, err = streamSub(u.st, sp, held, int(n)); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+type stateGraphStreamsRow struct {
+	st *mjSubStreams
+	to *jlm.SubStreams
 }
 
 // streamSub is u's sublayer over n streams, built by sp: zero where u is

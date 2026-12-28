@@ -15,7 +15,7 @@ import (
 // one kernel: its scale and, where the stage does not convert it, its
 // binary16 words, written together.
 func TestMatrixPrepLaunches(t *testing.T) {
-	dev := composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32, Units: 80, Shared: 96 << 10, ExactDiv: true, Matrix: [3]int{16, 16, 16}}
+	dev := composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32, Units: 80, Shared: 96 << 10, GroupShared: 96 << 10, ExactDiv: true, Matrix: [3]int{16, 16, 16}}
 	jt := jlm.TypeQ4S
 	for _, rows := range []int{16, 64, 512} {
 		for _, convert := range []int{0, -1, 1} {

@@ -164,8 +164,7 @@ type windowRun func(g *gpu.GPU, keep, fault bool) (sums []uint64, last []float32
 
 // windowOnDevice is the device arm: every block and the head placed, the
 // shipping tier against one that keeps every page (gpu.Config.KVKeepWindow),
-// bit for bit at every step, with the device's split tuner off so the two
-// tiers reduce in one order.
+// bit for bit at every step.
 func windowOnDevice(t *testing.T, m *model.Model, spec string, run windowRun, win []int, n, maxSeq int, host []float32) {
 	c := m.Cfg
 	open := func(keep bool) *gpu.GPU {

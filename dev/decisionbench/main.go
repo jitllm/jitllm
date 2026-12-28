@@ -123,12 +123,7 @@ func run(c config, items []item, client *http.Client) (result, error) {
 		if resp.StatusCode != http.StatusOK {
 			return r, fmt.Errorf("%q: status %d: %s", it.word, resp.StatusCode, raw)
 		}
-		var ans struct {
-			Answers map[string]struct {
-				Noul   *float64 `json:"noul"`
-				Choice string   `json:"choice"`
-			} `json:"answers"`
-		}
+		var ans runAns
 		if err := json.Unmarshal(raw, &ans); err != nil {
 			return r, fmt.Errorf("%q: %w", it.word, err)
 		}
@@ -179,6 +174,15 @@ func run(c config, items []item, client *http.Client) (result, error) {
 		r.P50 = lat[(len(lat)-1)/2]
 	}
 	return r, nil
+}
+
+type runAns struct {
+	Answers map[string]runAnswers `json:"answers"`
+}
+
+type runAnswers struct {
+	Noul   *float64 `json:"noul"`
+	Choice string   `json:"choice"`
 }
 
 func main() {
@@ -232,9 +236,7 @@ func mainErr(url, model, file, question, pos string, threshold float64, window t
 
 // newConfig checks the question and what counts as a pick.
 func newConfig(url, model, question, pos string, threshold float64, window time.Duration) (config, error) {
-	var q struct {
-		Type string `json:"type"`
-	}
+	var q newConfigQ
 	if err := json.Unmarshal([]byte(question), &q); err != nil {
 		return config{}, fmt.Errorf("-question: %w", err)
 	}
@@ -251,6 +253,10 @@ func newConfig(url, model, question, pos string, threshold float64, window time.
 		return config{}, fmt.Errorf("-question is a %q; the table asks a noul or a choice", q.Type)
 	}
 	return c, nil
+}
+
+type newConfigQ struct {
+	Type string `json:"type"`
 }
 
 // format is the table row.

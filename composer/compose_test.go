@@ -14,7 +14,7 @@ func TestEveryKernelRecordsItsPasses(t *testing.T) {
 	f := newSynth(t, jlm.TypeF32)
 	r := composer.Default()
 	s := composer.Step{Rows: 1, Page: 64, Keys: 5}
-	for _, d := range []composer.Device{{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32}, {Kind: composer.DeviceCPU, Slots: 6, Lanes: 8, ExactDiv: true}} {
+	for _, d := range []composer.Device{{Kind: composer.DeviceGPU, GroupShared: 48 << 10, Slots: 80 * 2048, Lanes: 32}, {Kind: composer.DeviceCPU, Slots: 6, Lanes: 8, ExactDiv: true}} {
 		plan, err := r.Compose(f, s, func(composer.Part) composer.Device { return d })
 		if err != nil {
 			t.Fatal(err)
@@ -58,7 +58,7 @@ func (p runProbe) Apply(ks []*composer.Kernel, d composer.Device) ([]*composer.K
 // cutting the run in two.
 func TestPassesSeeRuns(t *testing.T) {
 	f := newSynth(t, jlm.TypeF32)
-	gpu := composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32}
+	gpu := composer.Device{Kind: composer.DeviceGPU, GroupShared: 48 << 10, Slots: 80 * 2048, Lanes: 32}
 	cpu := composer.Device{Kind: composer.DeviceCPU, Slots: 6, Lanes: 8, ExactDiv: true}
 	for _, tc := range []struct {
 		name string
