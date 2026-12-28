@@ -1758,6 +1758,9 @@ type servedKey struct {
 	stream bool
 	// context is the whole history a selecting form over passes ranks.
 	context int
+	// onRows is a part the rows calls run (rowsState): its instance is
+	// theirs (rowsInst), never its own.
+	onRows bool
 }
 
 // String names the ask: its part, block, rows and what else keys it.

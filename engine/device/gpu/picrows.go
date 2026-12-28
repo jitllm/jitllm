@@ -40,10 +40,15 @@ type rowsState struct {
 	moreN                       []int
 	// call is the call's live rows, its one word written from callW at every
 	// call (composer.TableCall).
-	call                        backend.Buf
-	callN                       int
-	callW                       [1]uint32
+	call  backend.Buf
+	callN int
+	callW [1]uint32
+	// scr holds the rows parts' instances, one a form, their passing
+	// buffers laid on its one arena (partArena): the calls run one after
+	// another, so every part's share them (rowsInst).
+	scr                         *blockScratch
 	sv                          *servedPart
+	inst                        *partInst
 	inB, outB, reqB, posB, tokB []byte
 	moreB                       [][]byte
 	// kind is what the call is counted as (nn.RowsPart.Kind).
@@ -137,7 +142,11 @@ func (g *devTier) PrepRows(p *nn.RowsPart) bool {
 	was := g.prewarming
 	g.prewarming = true
 	defer func() { g.prewarming = was }()
-	if _, err := g.servedRows(p); err != nil {
+	sv, err := g.servedRows(p)
+	if err == nil {
+		_, err = g.rowsInst(sv.f)
+	}
+	if err != nil {
 		g.fail("the composed picture rows: " + err.Error())
 		return false
 	}
@@ -180,6 +189,7 @@ func (g *devTier) ReleaseRows(p *nn.RowsPart) {
 	delete(rs.users, gr)
 	defer g.scratchWin().close()
 	g.dropServed(gr)
+	g.dropRowsInsts(false)
 	h := rs.held[gr]
 	delete(rs.held, gr)
 	other := func(f func(rowsHeld) bool) bool {
@@ -272,11 +282,17 @@ func (g *devTier) RunRows(p *nn.RowsPart, live int, req, pos, toks []uint32, out
 		g.Steps.Decline(kind, partNoRoom)
 		return false
 	}
+	inst, err := g.rowsInst(sv.f)
+	if err != nil {
+		g.fail("the composed picture rows: " + err.Error())
+		g.Steps.Decline(kind, partNoRoom)
+		return false
+	}
 	rs.bindTables(sv)
 	// The call's rows choose its codes and size their launches: a code
 	// combining across threads is held to them by its launch alone.
 	sv.rows = live
-	rs.sv, rs.kind = sv, kind
+	rs.sv, rs.inst, rs.kind = sv, inst, kind
 	rs.inB, rs.outB = f32b(in[0]), f32b(out[:on*outW])
 	for j, x := range in[1:] {
 		rs.moreB[j] = f32b(x)
@@ -291,7 +307,7 @@ func (g *devTier) RunRows(p *nn.RowsPart, live int, req, pos, toks []uint32, out
 	}
 	g.dev.Session(rs.fn)
 	err = rs.err
-	rs.sv, rs.inB, rs.outB, rs.reqB, rs.posB, rs.tokB, rs.err, rs.at = nil, nil, nil, nil, nil, nil, nil, nil
+	rs.sv, rs.inst, rs.inB, rs.outB, rs.reqB, rs.posB, rs.tokB, rs.err, rs.at = nil, nil, nil, nil, nil, nil, nil, nil, nil
 	clear(rs.moreB)
 	if err != nil {
 		g.fail("the composed picture rows: " + err.Error())
@@ -342,7 +358,7 @@ func (g *devTier) rowsSession(s backend.Session) {
 	for j := range rs.moreB {
 		rs.ins[1+j] = rs.more[j]
 	}
-	if err := rs.sv.runAs(g, &rs.lc, rs.sv.inst, rs.kind, rs.ins[:1+len(rs.moreB)], rs.outs[:]); err != nil {
+	if err := rs.sv.runAs(g, &rs.lc, rs.inst, rs.kind, rs.ins[:1+len(rs.moreB)], rs.outs[:]); err != nil {
 		rs.err = err
 		return
 	}
@@ -435,7 +451,7 @@ func (rs *rowsState) bindTables(sv *servedPart) {
 // servedRows is p's form on the card, its weights and vectors held.
 func (g *devTier) servedRows(p *nn.RowsPart) (*servedPart, error) {
 	rs := &g.rows
-	sk := servedKey{kind: p.Kind(), graph: p.Graph, rows: p.Rows}
+	sk := servedKey{kind: p.Kind(), graph: p.Graph, rows: p.Rows, onRows: true}
 	if sv := g.served[sk]; sv != nil && rs.req != nil {
 		rs.bindTables(sv)
 		return sv, nil
@@ -607,6 +623,7 @@ func (g *devTier) releaseRows() {
 // closeRows frees the picture rows' buffers and vectors; its weights are
 // the residents' (freed with them).
 func (g *devTier) closeRows() {
+	g.dropRowsInsts(true)
 	rs := &g.rows
 	for _, b := range [...]*backend.Buf{&rs.in, &rs.out, &rs.req, &rs.pos, &rs.tok, &rs.call} {
 		if *b != nil {
@@ -628,6 +645,50 @@ func (g *devTier) closeRows() {
 	clear(rs.w)
 	clear(rs.users)
 	clear(rs.held)
+}
+
+// rowsInst is the rows calls' instance of form f, made where they hold
+// none: one a form, shared by every part of it, its passing buffers laid on
+// the arena every rows part's are (rowsState.scr). Callers hold g.mu.
+func (g *devTier) rowsInst(f *partForm) (*partInst, error) {
+	rs := &g.rows
+	if rs.scr == nil {
+		rs.scr = &blockScratch{}
+	}
+	if in := rs.scr.prompt[f]; in != nil {
+		return in, nil
+	}
+	in, err := g.instanceOn(f, rs.scr)
+	if err != nil {
+		return nil, err
+	}
+	if rs.scr.prompt == nil {
+		rs.scr.prompt = map[*partForm]*partInst{}
+	}
+	rs.scr.prompt[f] = in
+	g.placeGen.Add(1)
+	return in, nil
+}
+
+// dropRowsInsts gives back the rows calls' instance of each form no part
+// launches any more, or of every form where all, and their arena with the
+// last. Callers hold g.mu, with no call running.
+func (g *devTier) dropRowsInsts(all bool) {
+	bs := g.rows.scr
+	if bs == nil {
+		return
+	}
+	for f := range bs.prompt {
+		if all || f.refs == 0 {
+			g.dropPromptInst(bs, f)
+		}
+	}
+	if len(bs.prompt) == 0 {
+		if bs.arena != nil {
+			g.freeArena(bs)
+		}
+		g.rows.scr = nil
+	}
 }
 
 // rowsDevice is rowsTier for a caller not holding g.mu.
