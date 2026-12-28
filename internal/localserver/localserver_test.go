@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"testing"
+	"time"
 )
 
 // TestModelsDirFollowsEachSystem: one default per system, each that
@@ -77,5 +78,18 @@ func TestProbeTellsAbsentFromIncompatible(t *testing.T) {
 	defer other.Close()
 	if _, err := Probe(context.Background(), other.URL); err == nil || errors.Is(err, ErrIncompatible) {
 		t.Fatalf("not a jitllmd: %v", err)
+	}
+}
+
+// TestProbeWaitsForASlowAnswer: a jitllmd that takes the connection and
+// answers after ConnectWait is there, not absent.
+func TestProbeWaitsForASlowAnswer(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(ConnectWait + time.Second)
+		w.Write([]byte(`{"schema":1,"server_api":1,"build":{"version":"slow"}}`))
+	}))
+	defer s.Close()
+	if in, err := Probe(context.Background(), s.URL); err != nil || in.Version != "slow" {
+		t.Fatalf("a slow jitllmd: %+v %v", in, err)
 	}
 }
