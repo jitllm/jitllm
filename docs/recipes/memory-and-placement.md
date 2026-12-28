@@ -93,10 +93,10 @@ jitllmd stats -addr 127.0.0.1:4242
 
 <!-- test: when JITLLM_TEST_DEVICES needs a GPU -->
 ```sh
-jitllm run -devices all models/model.jlm "Hello"                          # every GPU, fastest first
-jitllm run -devices cuda:0=3G,vulkan:1=8G models/model.jlm "Hello"        # a budget per device
-jitllm run -devices cuda:0 -gpu-layers 10 models/model.jlm "Hello"        # at most ten blocks on the card
-jitllm run -devices cuda:0=2G -placement '*=cuda:0~' models/model.jlm "Hello"   # stream every block through the card
+jitllm run -devices all -n 16 models/stories260K.jlm "Hello"                            # every GPU, fastest first
+jitllm run -devices cuda:0=3G,cpu -n 16 models/stories260K.jlm "Hello"                  # a budget per device
+jitllm run -devices cuda:0 -gpu-layers 3 -n 16 models/stories260K.jlm "Hello"           # at most three blocks on the card
+jitllm run -devices cuda:0=2G -placement '*=cuda:0~' -n 16 models/stories260K.jlm "Hello"   # stream every block through the card
 ```
 
 `jitllmd serve` and `jitllmd models -load` take the same `-devices`,
