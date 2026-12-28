@@ -827,6 +827,9 @@ func (g *devTier) narrowReserved(beside string) bool {
 	g.placeGen.Add(1)
 	g.narrowSets(w)
 	g.promptForms(g.bbs[w])
+	// A head placed before the width narrowed formed its row takes at the
+	// wider width (takeRows), which no chunk asks for now.
+	g.prewarmHeadKernels()
 	return true
 }
 
