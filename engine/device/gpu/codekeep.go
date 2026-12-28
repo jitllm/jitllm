@@ -334,6 +334,7 @@ func (g *devTier) codeLayer(li int, p *nn.LayerPlan, ph backend.Buf) (*layer, st
 	l.share, l.shareK, l.shareW = splitShareOf(p.Graph)
 	l.win, l.chunked = p.Graph.AttendWindow()
 	l.linear = p.Recurrent.Keeps()
+	l.speculates = l.linear && p.Speculates
 	l.recS, l.recC = p.Recurrent.StateLen, p.Recurrent.ConvState
 	l.withAttn = l.linear && graphAttends(p.Graph)
 	l.noRuns = p.Graph.AttendNoRuns()
