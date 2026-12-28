@@ -35,12 +35,12 @@ func gpuDevice(d backend.Device) composer.Device {
 	if s, ok := d.(backend.SharedMemoryDevice); ok {
 		shared = s.SharedPerMultiprocessor()
 	}
-	most := 0
+	regs, most := 0, 0
 	if r, ok := d.(backend.RegisterDevice); ok {
-		most = r.MostThreadRegisters()
+		regs, most = r.ThreadRegisters(), r.MostThreadRegisters()
 	}
 	scale, _ := backend.LowersTile(d, backend.TileShape{M: 16, N: 16, K: 16, Elem: ir.TileF16, Acc: ir.TileF32, Scale: true})
-	return composer.Device{Kind: composer.DeviceGPU, Slots: d.Slots(), Lanes: lanes, Units: units, Shared: shared, ThreadRegs: most, ExactDiv: composer.ExactDivOn(d.API()),
+	return composer.Device{Kind: composer.DeviceGPU, Slots: d.Slots(), Lanes: lanes, Units: units, Shared: shared, GroupShared: backend.GroupShared(d), Regs: regs, ThreadRegs: most, RangeRegs: composer.RangeRegsOn(d.API()), ExactDiv: composer.ExactDivOn(d.API()),
 		HalfPairs: composer.HalfPairsOn(d.API()), BytePerm: composer.BytePermOn(d.API()), VectorLoads: composer.VectorLoadsOn(d.API()),
 		Fragment: backend.Fragment(d), LdMatrix: backend.TileLdMatrix(d), ScaleRows: scale && !backend.TileQuadPairs(d), ScaleAdd: scale, Buffers: backend.Bindings(d)}
 }

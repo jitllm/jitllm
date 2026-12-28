@@ -26,6 +26,8 @@ type Forms struct {
 	// their Keys' registry words are walked once.
 	float [2]*composer.Registry
 	m     map[composer.Key]*built
+	// fan is what the forms' walks side by side run on (composer.Fan).
+	fan composer.Fan
 	// asks counts Of's calls, a cached form's among them, and took their
 	// time in nanoseconds, summed over calls made side by side.
 	asks, took atomic.Int64
@@ -107,6 +109,7 @@ func (c *Forms) Of(req composer.Request, gr *graph.Graph, rows int, apart, whole
 	if c.reg == nil {
 		c.reg = composer.Default()
 		c.reg.CallWork = cost.CallIssued
+		c.reg.SetFan(c.fan)
 		c.reg32 = c.reg.WithoutHalves(composer.DeviceCPU)
 		for i, r := range []*composer.Registry{c.reg, c.reg32} {
 			c.float[i] = r.WithoutInt8(composer.DeviceCPU).WithoutSplits(composer.DeviceCPU)

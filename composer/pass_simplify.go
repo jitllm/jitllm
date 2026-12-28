@@ -431,7 +431,10 @@ func (k *Kernel) foldDecided() bool {
 				changed = true
 			}
 		case OpDiv:
-			if k.isConst(b, 1) {
+			if ca, cb := k.Nodes[a], k.Nodes[b]; ca.Op == OpConst && cb.Op == OpConst && nd.Type == ir.U32 && uint32(cb.Imm) != 0 {
+				k.Nodes[i] = Node{Op: OpConst, Type: nd.Type, Imm: int64(uint32(ca.Imm) / uint32(cb.Imm))}
+				changed = true
+			} else if k.isConst(b, 1) {
 				to(i, a)
 			} else if k.isConst(a, 0) {
 				to(i, a)
@@ -529,7 +532,10 @@ func (k *Kernel) foldDecided() bool {
 				}
 			}
 		case OpRem:
-			if k.isConst(b, 1) || k.isConst(a, 0) {
+			if ca, cb := k.Nodes[a], k.Nodes[b]; ca.Op == OpConst && cb.Op == OpConst && nd.Type == ir.U32 && uint32(cb.Imm) != 0 {
+				k.Nodes[i] = Node{Op: OpConst, Type: nd.Type, Imm: int64(uint32(ca.Imm) % uint32(cb.Imm))}
+				changed = true
+			} else if k.isConst(b, 1) || k.isConst(a, 0) {
 				k.Nodes[i] = Node{Op: OpConst, Type: nd.Type}
 				changed = true
 			} else if n, ok := k.powerOfTwo(b); ok && nd.Type == ir.U32 {

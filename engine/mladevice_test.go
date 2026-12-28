@@ -16,8 +16,7 @@ import (
 // for the right ones, so this runs MLA models with every block placed.
 //
 // It asserts the block count, not that the forward succeeded (a run that fell
-// to the host would also answer correctly). The split tuner is pinned because
-// it varies the reduction order per process.
+// to the host would also answer correctly).
 func TestMLAOnEveryDevice(t *testing.T) {
 	ids := []int32{5, 11, 23, 41, 67, 89, 101, 127}
 	ran := 0

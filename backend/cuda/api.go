@@ -45,9 +45,10 @@ type Device struct {
 	// device takes a cooperative launch (CU_DEVICE_ATTRIBUTE_COOPERATIVE_LAUNCH);
 	// see Module.Resident.
 	sms int
-	// sharedSM is CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_MULTIPROCESSOR.
-	sharedSM int
-	coop     bool
+	// sharedSM is CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_MULTIPROCESSOR,
+	// sharedBlock CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_BLOCK_OPTIN.
+	sharedSM, sharedBlock int
+	coop                  bool
 	// threadRegs is CU_DEVICE_ATTRIBUTE_MAX_REGISTERS_PER_MULTIPROCESSOR over
 	// its most resident threads, 0 where the driver would not say. See
 	// ThreadRegisters.
@@ -56,8 +57,8 @@ type Device struct {
 	// would not say.
 	l2 int
 	// clockKHz, memClockKHz and memBusBits are the clocks and the memory bus
-	// the driver states (ClockHz, MemoryClockHz, MemoryBusBits), 0 where it
-	// states none.
+	// the driver and NVML state (ClockHz, MemoryClockHz, MemoryBusBits), 0
+	// where they state none.
 	clockKHz, memClockKHz, memBusBits int
 	// mapHost is whether the device can address registered host memory
 	// (CU_DEVICE_ATTRIBUTE_CAN_MAP_HOST_MEMORY and HOST_REGISTER_SUPPORTED),
@@ -80,6 +81,7 @@ const (
 	attrL2      = 38 // CU_DEVICE_ATTRIBUTE_L2_CACHE_SIZE
 	attrRegsSM  = 82 // CU_DEVICE_ATTRIBUTE_MAX_REGISTERS_PER_MULTIPROCESSOR
 	attrShmSM   = 81 // CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_MULTIPROCESSOR
+	attrShmOpt  = 97 // CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_BLOCK_OPTIN
 
 	attrClock    = 13 // CU_DEVICE_ATTRIBUTE_CLOCK_RATE, kHz
 	attrMemClock = 36 // CU_DEVICE_ATTRIBUTE_MEMORY_CLOCK_RATE, kHz
@@ -183,6 +185,9 @@ func (drv *Driver) openDevice(ord int) (*Device, error) {
 			if drv.cuDeviceGetAttribute(&shm, attrShmSM, d.dev) == 0 && shm > 0 {
 				d.sharedSM = int(shm)
 			}
+			if drv.cuDeviceGetAttribute(&shm, attrShmOpt, d.dev) == 0 && shm > 0 {
+				d.sharedBlock = int(shm)
+			}
 		}
 		d.sms = int(sm)
 		var coop int32
@@ -202,6 +207,9 @@ func (drv *Driver) openDevice(ord int) (*Device, error) {
 		var clk, mclk, bus int32
 		if drv.cuDeviceGetAttribute(&clk, attrClock, d.dev) == 0 && clk > 0 {
 			d.clockKHz = int(clk)
+		}
+		if k := drv.nvml.maxClockKHz(d.uuid, d.uuidOK); k > 0 {
+			d.clockKHz = k
 		}
 		if drv.cuDeviceGetAttribute(&mclk, attrMemClock, d.dev) == 0 && mclk > 0 {
 			d.memClockKHz = int(mclk)
@@ -304,6 +312,11 @@ func (d *Device) Multiprocessors() int { return d.sms }
 // the driver did not say.
 func (d *Device) SharedPerMultiprocessor() int { return d.sharedSM }
 
+// SharedPerBlock is the most workgroup memory one block may ask for, its
+// dynamic memory opted in (CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_BLOCK_OPTIN),
+// 0 where the driver did not say.
+func (d *Device) SharedPerBlock() int { return d.sharedBlock }
+
 // ThreadRegisters is the 32-bit registers a thread holds when its
 // multiprocessor holds the most threads it can, 0 where the driver would not
 // say.
@@ -314,9 +327,9 @@ func (d *Device) ThreadRegisters() int { return d.threadRegs }
 // Guide's technical specifications state it.
 func (d *Device) MostThreadRegisters() int { return 255 }
 
-// ClockHz is the clock its multiprocessors issue at
-// (CU_DEVICE_ATTRIBUTE_CLOCK_RATE, which the driver reports in kHz as the
-// boost clock), 0 where the driver would not say.
+// ClockHz is the most its multiprocessors issue at: NVML's (nvml), else
+// CU_DEVICE_ATTRIBUTE_CLOCK_RATE, the rated boost clock a GeForce card runs
+// past; 0 where neither would say.
 func (d *Device) ClockHz() float64 { return float64(d.clockKHz) * 1e3 }
 
 // MemoryClockHz is its memory's clock (CU_DEVICE_ATTRIBUTE_MEMORY_CLOCK_RATE,
@@ -354,6 +367,9 @@ func (d *Device) UUID() ([UUIDSize]byte, bool) { return d.uuid, d.uuidOK }
 // needs cuInit and nothing else.
 func (drv *Driver) DeviceUUID(ord int) ([UUIDSize]byte, bool) {
 	var zero [UUIDSize]byte
+	if ord < 0 || ord > math.MaxInt32 {
+		return zero, false
+	}
 	if err := drv.call(drv.cuInit(0), "cuInit"); err != nil {
 		return zero, false
 	}

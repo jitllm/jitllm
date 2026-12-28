@@ -19,7 +19,8 @@ func (Splats) Name() string { return "splats" }
 func (p Splats) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
 
 func (p Splats) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
-	m := k.clone()
+	// m is k until the first splat is made, a copy of it from then on.
+	m := k
 	splat := map[int]int{}
 	splats := func(take func(i, a int, vw, cone map[int]bool) bool) {
 		vw, cone := m.VectorWords(), m.addressCone()
@@ -34,6 +35,9 @@ func (p Splats) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 					uses = append(uses, [2]int{i, s})
 				}
 			}
+		}
+		if len(uses) > 0 && m == k {
+			m = k.clone()
 		}
 		for _, u := range uses {
 			a := operand(&m.Nodes[u[0]], u[1])
