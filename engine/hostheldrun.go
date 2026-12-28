@@ -95,12 +95,9 @@ func (s *Instance) holdOn(r int, o nn.ModelOwner) {
 // it go lives, the pages handed to the store its sessions share first
 // (kvHome).
 func (s *Instance) forgetLeft() {
+	home := s.home()
 	for _, c := range s.released {
-		if s.homeStore != nil {
-			c.ForgetModel(s.m.Id, instHome{s})
-		} else {
-			c.ForgetModel(s.m.Id, nil)
-		}
+		c.ForgetModel(s.m.Id, home)
 	}
 	s.released = nil
 }
@@ -112,10 +109,8 @@ func (s *Instance) letGo(r int) {
 	o := s.owners[r]
 	s.owners[r] = nil
 	switch c, ok := o.(nn.ModelCloser); {
-	case ok && s.homeStore != nil:
-		c.CloseModel(s.m.Id, instHome{s})
 	case ok:
-		c.CloseModel(s.m.Id, nil)
+		c.CloseModel(s.m.Id, s.home())
 	case o != nil:
 		o.ReleaseModel(s.m.Id)
 	}

@@ -1379,6 +1379,12 @@ func (e *Engine) Close() {
 	for _, lm := range models {
 		lm.closeLoop()
 		e.closeIdle(lm)
+		// Nothing reads the model's prefix cache again, so the cards free
+		// the pages they name for it rather than reading each one home: on
+		// a card full of history that read was minutes of the exit.
+		if lm.ttft.shared != nil {
+			lm.ttft.shared.Close()
+		}
 		lm.closeEmbedders()
 		lm.closeDeciders()
 		lm.closeTaggers()
