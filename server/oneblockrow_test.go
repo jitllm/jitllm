@@ -32,17 +32,18 @@ import (
 // tier before the decline (gpu.Config.KeepsRowlessBlock), B on the shipping
 // tier, which leaves the block to the CPU.
 //
-// Each round runs one generate on each arm of a pair, the order alternating,
-// greedy, a fresh prefill each (NoMemCache); the A/A pair runs first, and
-// JITLLM_ONEROW_PASSES (2) passes of JITLLM_ONEROW_ROUNDS (20) rounds run. A
-// row is the median of the per-round B/A ratios of TTFT and of decode tok/s,
-// with their IQR, refused above 0.10 (RULE 2). JITLLM_ONEROW_PROMPT (prompt
-// tokens, 512) and JITLLM_ONEROW_GEN (generated tokens, 128) set the
-// lengths. On a shared box each round takes the measurement lock
-// JITLLM_ONEROW_LOCK names and gives it back after, taking it again only
-// 15 s later, waits inside the hold for JITLLM_ONEROW_QUIET (a shell command
-// that succeeds when the box is quiet) and soaks JITLLM_ONEROW_SOAK seconds
-// before its samples; the card's lock is the caller's. Each arm's decode is
+// Each round runs the A/A pair and then the A/B pair: one generate on each
+// arm of the pair, the order alternating, greedy, a fresh prefill each
+// (NoMemCache). JITLLM_ONEROW_PASSES (2) passes of JITLLM_ONEROW_ROUNDS (20)
+// rounds run. A row is the median of the per-round ratios of TTFT and of
+// decode tok/s, with their IQR, refused above 0.10 (RULE 2).
+// JITLLM_ONEROW_PROMPT (prompt tokens, 512) and JITLLM_ONEROW_GEN (generated
+// tokens, 128) set the lengths. On a shared box each round takes the
+// measurement lock JITLLM_ONEROW_LOCK names once for all its samples and
+// gives it back after, taking it again only 15 s later, waits inside the
+// hold for JITLLM_ONEROW_QUIET (a shell command that succeeds when the box
+// is quiet) and soaks JITLLM_ONEROW_SOAK seconds before its samples; the
+// card's lock is the caller's. Each arm's decode is
 // also its bytes a token times its rate, as a fraction of the host's read
 // wall (probe.Host), measured after the rounds in this process: both arms
 // decode on the host, A with one block on the card.
@@ -92,12 +93,13 @@ func TestOneBlockRow(t *testing.T) {
 	}
 	var ea, ec, eb *Engine
 	var la, lc, lb *LoadedModel
-	for _, arm := range []struct {
+	type load struct {
 		name string
 		e    **Engine
 		lm   **LoadedModel
 		tc   func(*gpu.Config)
-	}{{"A", &ea, &la, keep}, {"A'", &ec, &lc, keep}, {"B", &eb, &lb, ship}} {
+	}
+	for _, arm := range []load{{"A", &ea, &la, keep}, {"A'", &ec, &lc, keep}, {"B", &eb, &lb, ship}} {
 		h.release(1 << 62)
 		if leave > 0 {
 			h.leave(leave)
@@ -154,7 +156,8 @@ func TestOneBlockRow(t *testing.T) {
 
 	const relock = 15 * time.Second
 	var released time.Time
-	round := func(a, b *Engine, body func()) {
+	round := func(body func(waited time.Duration)) {
+		start := time.Now()
 		if lockPath != "" {
 			f, err := os.OpenFile(lockPath, os.O_RDWR|os.O_CREATE, 0o644)
 			if err != nil {
@@ -173,57 +176,74 @@ func TestOneBlockRow(t *testing.T) {
 		for quiet != "" && exec.Command("sh", "-c", quiet).Run() != nil {
 			time.Sleep(5 * time.Second)
 		}
+		waited := time.Since(start)
 		for start := time.Now(); time.Since(start) < soak; {
-			gen(a, -3)
-			gen(b, -3)
+			gen(ea, -3)
+			gen(ec, -3)
+			gen(eb, -3)
 		}
-		body()
+		body(waited)
 	}
 
-	pair := func(label string, a, b *Engine, la, lb *LoadedModel) (rateA, rateB float64) {
-		at, bt := blocks(la), blocks(lb)
-		gen(a, -2)
-		gen(b, -2)
-		var ttft, tps []float64
-		var sa, sb []sample
-		for r := range rounds {
-			var x, y sample
-			round(a, b, func() {
-				if r%2 == 0 {
-					x = gen(a, r)
-					y = gen(b, r)
-				} else {
-					y = gen(b, r)
-					x = gen(a, r)
-				}
-			})
-			sa, sb = append(sa, x), append(sb, y)
-			ttft = append(ttft, y.ttft/x.ttft)
-			tps = append(tps, y.tps/x.tps)
-		}
-		if blocks(la) != at || blocks(lb) != bt || rowsOf(la) != 1 {
-			t.Fatalf("%s: the placements moved during the row: A %d -> %d blocks (chunk rows %d), B %d -> %d", label, at, blocks(la), rowsOf(la), bt, blocks(lb))
-		}
-		row := func(what string, r []float64, a, b func(sample) float64, unit string) bool {
+	type series struct {
+		label  string
+		a, b   *Engine
+		la, lb *LoadedModel
+		at, bt int
+		sa, sb []sample
+		ttft   []float64
+		tps    []float64
+	}
+	report := func(s *series) {
+		row := func(what string, r []float64, f func(sample) float64, unit string) bool {
 			med, q1, q3 := ratioMedian(r)
-			ma, mb := medianOf(sa, a), medianOf(sb, b)
 			ok := med != 0 && (q3-q1)/med <= 0.10
 			t.Logf("%s %s B/A %.4f IQR %.4f (IQR/median %.4f%s); A %.4g %s, B %.4g %s; %d rounds, %d prompt tokens, %d generated; blocks on the card A %d, B %d of %d",
-				label, what, med, q3-q1, (q3-q1)/med, map[bool]string{true: "", false: ", REFUSED"}[ok], ma, unit, mb, unit, rounds, promptLen, genLen, at, bt, nl)
+				s.label, what, med, q3-q1, (q3-q1)/med, map[bool]string{true: "", false: ", REFUSED"}[ok], medianOf(s.sa, f), unit, medianOf(s.sb, f), unit, rounds, promptLen, genLen, s.at, s.bt, nl)
 			return ok
 		}
-		ok := row("TTFT", ttft, func(s sample) float64 { return s.ttft * 1000 }, func(s sample) float64 { return s.ttft * 1000 }, "ms")
-		ok = row("decode", tps, func(s sample) float64 { return s.tps }, func(s sample) float64 { return s.tps }, "tok/s") && ok
+		ok := row("TTFT", s.ttft, func(v sample) float64 { return v.ttft * 1000 }, "ms")
+		ok = row("decode", s.tps, func(v sample) float64 { return v.tps }, "tok/s") && ok
 		if !ok {
-			t.Errorf("%s: a ratio's IQR/median is over 0.10: the row is refused", label)
+			t.Errorf("%s: a ratio's IQR/median is over 0.10: the row is refused", s.label)
 		}
-		return medianOf(sa, func(s sample) float64 { return s.tps }), medianOf(sb, func(s sample) float64 { return s.tps })
 	}
 	var rates [][2]float64
 	for pass := 1; pass <= passes; pass++ {
-		pair(fmt.Sprintf("pass %d A/A", pass), ea, ec, la, lc)
-		a, b := pair(fmt.Sprintf("pass %d A/B", pass), ea, eb, la, lb)
-		rates = append(rates, [2]float64{a, b})
+		aa := &series{label: fmt.Sprintf("pass %d A/A", pass), a: ea, b: ec, la: la, lb: lc}
+		ab := &series{label: fmt.Sprintf("pass %d A/B", pass), a: ea, b: eb, la: la, lb: lb}
+		ss := []*series{aa, ab}
+		for _, s := range ss {
+			s.at, s.bt = blocks(s.la), blocks(s.lb)
+			gen(s.a, -2)
+			gen(s.b, -2)
+		}
+		for r := range rounds {
+			round(func(waited time.Duration) {
+				held := time.Now()
+				for _, s := range ss {
+					var x, y sample
+					if r%2 == 0 {
+						x = gen(s.a, r)
+						y = gen(s.b, r)
+					} else {
+						y = gen(s.b, r)
+						x = gen(s.a, r)
+					}
+					s.sa, s.sb = append(s.sa, x), append(s.sb, y)
+					s.ttft = append(s.ttft, y.ttft/x.ttft)
+					s.tps = append(s.tps, y.tps/x.tps)
+				}
+				t.Logf("pass %d round %d of %d: %s waiting for the lock and the quiet cores, %s of samples", pass, r+1, rounds, waited.Round(time.Second), time.Since(held).Round(time.Second))
+			})
+		}
+		for _, s := range ss {
+			if blocks(s.la) != s.at || blocks(s.lb) != s.bt || rowsOf(la) != 1 {
+				t.Fatalf("%s: the placements moved during the row: A %d -> %d blocks (chunk rows %d), B %d -> %d", s.label, s.at, blocks(s.la), rowsOf(la), s.bt, blocks(s.lb))
+			}
+			report(s)
+		}
+		rates = append(rates, [2]float64{medianOf(ab.sa, func(v sample) float64 { return v.tps }), medianOf(ab.sb, func(v sample) float64 { return v.tps })})
 	}
 
 	hd, err := probe.Host()
