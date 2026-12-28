@@ -45,13 +45,18 @@ import (
 // samples, retaken 15 s after its release; JITLLM_NARROWROW_QUIET a command
 // asked once under it, the lock given back and the command asked again a
 // minute later while it fails (rowLock); JITLLM_NARROWROW_SOAK (s) a soak
-// inside the lock. The rate is given against the host's read wall (probe.Host) and the
+// inside the lock. On a box where every process doing work on the measured
+// cores must hold the lock, a round is its own process, run inside it:
+// JITLLM_NARROWROW_ROUND names its round (1-based), which sets the arms'
+// order and the prompts, and a runner outside gathers the rounds' ratios.
+// The rate is given against the host's read wall (probe.Host) and the
 // card's (probe.GPU), measured after the rounds.
 func TestNarrowWidthRow(t *testing.T) {
 	if os.Getenv("JITLLM_NARROWROW") == "" {
 		t.Skip("JITLLM_NARROWROW is unset: this row measured nothing")
 	}
 	rounds := envInt("JITLLM_NARROWROW_ROUNDS", 20)
+	first := envInt("JITLLM_NARROWROW_ROUND", 1) - 1
 	passes := envInt("JITLLM_NARROWROW_PASSES", 2)
 	promptLen := envInt("JITLLM_NARROWROW_PROMPT", 512)
 	genLen := envInt("JITLLM_NARROWROW_GEN", 64)
@@ -271,7 +276,7 @@ func TestNarrowWidthRow(t *testing.T) {
 		for _, s := range ss {
 			s.px, s.py = placed(s.x), placed(s.y)
 		}
-		for r := range rounds {
+		for r := first; r < first+rounds; r++ {
 			round(func(waited time.Duration) {
 				held := time.Now()
 				for i, n := range counts {
@@ -294,7 +299,7 @@ func TestNarrowWidthRow(t *testing.T) {
 						s.tps = append(s.tps, v.tps/u.tps)
 					}
 				}
-				t.Logf("pass %d round %d of %d: %s waiting for the lock and the quiet cores, %s of samples", pass, r+1, rounds, waited.Round(time.Second), time.Since(held).Round(time.Second))
+				t.Logf("pass %d round %d of %d: %s waiting for the lock and the quiet cores, %s of samples", pass, r+1, first+rounds, waited.Round(time.Second), time.Since(held).Round(time.Second))
 			})
 		}
 		for j, x := range []arm{a, c, b} {
