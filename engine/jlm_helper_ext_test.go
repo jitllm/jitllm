@@ -104,20 +104,24 @@ func languageModels(t testing.TB) []string {
 		return containerModels(t)
 	}
 	out := make([]string, 0, len(paths))
+	projectors, unread := 0, 0
 	for _, p := range paths {
 		f, err := gguf.Open(p)
 		if err != nil {
+			unread++
+			t.Logf("%s does not open: %v", filepath.Base(p), err)
 			continue
 		}
 		arch, _ := f.KV["general.architecture"].String()
 		f.Close()
 		if arch == "clip" {
+			projectors++
 			continue
 		}
 		out = append(out, p)
 	}
 	if len(out) == 0 {
-		t.Fatal("every GGUF on this box is a projector; this sweep would prove nothing")
+		t.Fatalf("no GGUF on this box is a language model this build reads: %d projectors, %d that do not open (named above); this sweep would prove nothing", projectors, unread)
 	}
 	return out
 }
