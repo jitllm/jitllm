@@ -65,7 +65,9 @@ func TestTowerBlocksMoveBetweenDevices(t *testing.T) {
 						}
 						return slices.Clone(rows), slices.Clone(encTaps)
 					}
+					served := d.Stats().Steps.Served[nn.PartRows]
 					card, cardDeep := encode("every block on " + dev)
+					requirePartsOn(t, s, rt, d, true, served)
 					if e, _ := nmseOf(card, want); math.IsNaN(e) || e > 1e-3 {
 						t.Fatalf("the tower on %s sits at NMSE %.3e from the CPU device's rows", dev, e)
 					}
@@ -79,6 +81,7 @@ func TestTowerBlocksMoveBetweenDevices(t *testing.T) {
 						t.Fatalf("%d of the tower's blocks are left on %s after a move to the CPU", n, dev)
 					}
 					cpu, cpuDeep := encode("moved to the CPU")
+					requirePartsOn(t, s, rt, d, false, 0)
 					if !slices.Equal(cpu, want) || !slices.Equal(cpuDeep, wantDeep) {
 						e, _ := nmseOf(cpu, want)
 						t.Fatalf("moved off %s to the CPU device, the rows sit at NMSE %.3e from a CPU instance's", dev, e)
@@ -90,7 +93,9 @@ func TestTowerBlocksMoveBetweenDevices(t *testing.T) {
 					if n := runOn(s, rt); n != nb {
 						t.Fatalf("%d of the tower's %d blocks came back to %s (declined %v)", n, nb, at, mv.Declined)
 					}
+					served = d.Stats().Steps.Served[nn.PartRows]
 					back, backDeep := encode("moved back to " + dev)
+					requirePartsOn(t, s, rt, d, true, served)
 					if !slices.Equal(back, card) || !slices.Equal(backDeep, cardDeep) {
 						e, _ := nmseOf(back, card)
 						t.Fatalf("back on %s, the rows sit at NMSE %.3e from the card's first rows", dev, e)

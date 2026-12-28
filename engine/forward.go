@@ -1208,6 +1208,7 @@ func (s *Instance) runHome(tr *runState) {
 	if tr == nil || tr.sess.ld == nil {
 		return
 	}
+	tr.releaseParts()
 	s.enterCall(tr)
 	for li := s.lo; li < s.hi; li++ {
 		if s.devAt(li) {
@@ -1257,6 +1258,9 @@ func (s *Instance) placeRun(d nn.LayerDevice, tr *runState) error {
 	if tr.frame.hi > tr.frame.lo {
 		s.enterCall(tr)
 		err := s.offerCall(d, -1)
+		if err == nil {
+			s.placeRunParts(tr)
+		}
 		s.leaveCall(tr)
 		if err != nil {
 			return fmt.Errorf("model: the blocks of the run reading %v: %w", tr.run.Decodes(), err)

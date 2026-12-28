@@ -7,6 +7,7 @@ import (
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/nn"
 )
 
 // TestQwen2VLTowerRunsOnTheCard places the Qwen2-VL family's towers on each
@@ -53,9 +54,14 @@ func TestQwen2VLTowerRunsOnTheCard(t *testing.T) {
 							s.Close()
 							t.Fatalf("%d of the tower's %d blocks placed on %s, want %d: %s", n, nb, dev, blocks, d.Err())
 						}
+						served := d.Stats().Steps.Served[nn.PartRows]
 						got, encTaps, err := testEncodePictureTaps(s, img)
 						got = slices.Clone(got)
 						deep := slices.Clone(encTaps)
+						if err == nil {
+							// The head and taps run where the last block does.
+							requirePartsOn(t, s, runOf(s, jlm.ReadsPixels), d, blocks == nb, served)
+						}
 						s.Close()
 						if err != nil {
 							t.Fatalf("%d blocks on %s: %v", blocks, dev, err)
