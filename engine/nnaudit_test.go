@@ -1156,6 +1156,7 @@ func towerOf(p string) string {
 func towerPairs() map[string]string {
 	return map[string]string{
 		"gemma-3-4b-it-Q4_K_M.gguf":                           "vlm/mmproj-gemma-3-4b-it-f16.gguf",
+		"PaddleOCR-VL-1.8-GGUF.gguf":                          "PaddleOCR-VL-1.8-GGUF-mmproj.gguf",
 		"llava-phi-3-mini-int4.gguf":                          "llava-phi-3-mini-mmproj-f16.gguf",
 		"minicpmv/MiniCPM-V-4-Q4_K_M.gguf":                    "minicpmv/mmproj-MiniCPM-V-4-f16.gguf",
 		"minicpmv/Janus-Pro-1B-Q4_K_M.gguf":                   "minicpmv/mmproj-Janus-Pro-1B-Q8_0.gguf",
