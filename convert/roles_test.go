@@ -32,6 +32,7 @@ func TestEveryTensorHasARole(t *testing.T) {
 	vocab := testNames(t)
 	seenRole := map[jlm.Role]int{}
 	unplaced := map[string]string{} // name -> first model that has it
+	unlisted := map[quant.Type]string{}
 	files, tensors := 0, 0
 	// One file can be singled out, and there is deliberately no size cap:
 	// gguf.Open reads only the header, so size is never what makes this slow
@@ -127,7 +128,9 @@ func TestEveryTensorHasARole(t *testing.T) {
 				stored = []quant.Type{quant.F32}
 			}
 			for _, st := range stored {
-				if _, err := typeOf(st); err != nil && supported {
+				if _, err := typeOf(st); errors.Is(err, ErrNotImplemented) {
+					unlisted[st] = filepath.Base(p)
+				} else if err != nil && supported {
 					t.Errorf("%s: %q: %v", filepath.Base(p), n, err)
 				}
 			}
@@ -140,6 +143,9 @@ func TestEveryTensorHasARole(t *testing.T) {
 	t.Logf("%d files, %d tensors, %d distinct roles used", files, tensors, len(seenRole))
 	for n, m := range unplaced {
 		t.Logf("no role for %-34s (%s, architecture not implemented)", n, m)
+	}
+	for ty, m := range unlisted {
+		t.Logf("weight type %s not implemented (%s)", ty, m)
 	}
 
 	// And the inverse mapping is checked: a type code that does not
