@@ -1983,7 +1983,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 	// refusing the prompt later (scratch.go). With no chunk's scratch beside
 	// it, the block holding the card would take every prompt a row a call,
 	// the CPU's blocks with it: where the CPU is listed it runs the block.
-	if !g.reserveScratch(sp, need) && p.HostRuns {
+	if !g.reserveScratch(sp, need) && p.HostRuns && !g.KeepsRowlessBlock {
 		g.fail(fmt.Sprintf("block %d needs %d bytes and leaves no prompt chunk's scratch room beside it (%d of %d bytes charged): "+
 			"its prompts would run a row a call, so the CPU runs it", li, need, g.used, g.limit))
 		noRoom = true

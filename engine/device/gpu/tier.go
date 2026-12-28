@@ -193,6 +193,11 @@ type Config struct {
 	// (promptComposed): the violation arm of the gate that a placement
 	// composes once.
 	ComposedWidths bool
+	// KeepsRowlessBlock places a block that leaves no prompt chunk's scratch
+	// beside it, as the tier did before such a block went to the CPU: every
+	// prompt then runs a row a call. The A/B arm of that decline
+	// (engine.TestOneBlockRow).
+	KeepsRowlessBlock bool
 	// NoPromptPrewarm leaves the exact prompt widths' kernels to the first
 	// prompt of each width (prewarmPromptWidths): the violation arm of the
 	// gate that a placed model's prompts compile nothing.

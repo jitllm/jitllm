@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -376,9 +377,13 @@ func stepFits(t *testing.T, m *model.Model, spec string, io ...Option) {
 // block, found by halving: on it a block that took the card would leave the
 // device no prompt width, and the device would take every prompt a row a
 // call (GPU.ChunkRows) -- the CPU's blocks with it, a 512-token prompt then
-// costing 512 decode steps (7.0-7.9 s against 1.2-1.4 s with no block on the
-// card, Qwen3-0.6B on a V100). Every budget that places a block leaves a
-// prompt chunk room, and a prefill on the least of them runs.
+// costing 512 decode steps. Every budget that places a block leaves a prompt
+// chunk room, and a prefill on the least of them runs.
+//
+// The cards-only arm lists the card alone (WithDevices without the CPU), so
+// no block can be declined to the host: the least budget at which every
+// block is on the card, paged through its slots, still runs the prompt in
+// chunks.
 //
 // VIOLATION SIGNATURE. Without the decline in prepLayer the least budget
 // places a block with no prompt width: "the device takes a prompt 1 row a
@@ -386,45 +391,55 @@ func stepFits(t *testing.T, m *model.Model, spec string, io ...Option) {
 func TestABlockWithNoPromptRoomRunsOnTheCPU(t *testing.T) {
 	m, openOpts := fitModel(t)
 	for _, spec := range stepDevices() {
-		t.Run(spec, func(t *testing.T) { noPromptRoom(t, m, spec, openOpts...) })
+		t.Run(spec, func(t *testing.T) { noPromptRoom(t, m, spec, false, openOpts...) })
+		t.Run(spec+"/cards-only", func(t *testing.T) {
+			noPromptRoom(t, m, spec, true, append(slices.Clone(openOpts), WithDevices(spec))...)
+		})
 	}
 }
 
-func noPromptRoom(t *testing.T, m *model.Model, spec string, io ...Option) {
+// noPromptRoom is the gate's arm on spec; cards says the CPU is unlisted, so a
+// budget counts as placing when it places every block.
+func noPromptRoom(t *testing.T, m *model.Model, spec string, cards bool, io ...Option) {
 	ids := m.Vocab.Encode(strings.Repeat("The clerk counted barrels of salt on the upper floor. ", 12), true)[:64]
-	place := func(limit uint64, prefill bool) (int, int, gpu.Stats) {
+	nl := m.Cfg.NLayer
+	place := func(limit uint64, prefill bool) (int, int, gpu.Stats, error) {
 		g := fitTier(t, spec, limit, func(*gpu.Config) {})
 		defer g.Close()
 		in := testInstance(t, m, len(ids)+16, io...)
 		defer in.Close()
 		if err := in.SetDevice(g); err != nil {
-			t.Fatalf("a budget of %d: %v", limit, err)
+			if !cards {
+				t.Fatalf("a budget of %d: %v", limit, err)
+			}
+			return in.GPULayers(), g.ChunkRows(), g.Stats(), err
 		}
 		if prefill {
 			if _, err := in.Prefill(ids); err != nil {
 				t.Fatalf("a budget of %d, %d blocks on the card: %v", limit, in.GPULayers(), err)
 			}
 		}
-		return in.GPULayers(), g.ChunkRows(), g.Stats()
+		return in.GPULayers(), g.ChunkRows(), g.Stats(), nil
 	}
-	n, _, st := place(0, false)
-	if n == 0 {
-		t.Skipf("CARD TOO SMALL: no block on the open card -- this gate proved nothing here (%s)", st.LastErr)
+	placed := func(n int, err error) bool { return err == nil && (n == nl || !cards && n > 0) }
+	n, _, st, err := place(0, false)
+	if !placed(n, err) {
+		t.Skipf("CARD TOO SMALL: %d of %d blocks on the open card (%v) -- this gate proved nothing here (%s)", n, nl, err, st.LastErr)
 	}
 	lo, hi := uint64(0), st.BudgetUsed
 	for hi-lo > 1<<20 {
 		mid := lo + (hi-lo)/2
-		if n, _, _ := place(mid, false); n > 0 {
+		if n, _, _, err := place(mid, false); placed(n, err) {
 			hi = mid
 		} else {
 			lo = mid
 		}
 	}
-	n, rows, st := place(hi, true)
-	t.Logf("%s: the least budget that places a block is %d bytes (%d refused): %d of %d blocks, prompt width %d, chunk rows %d, %d split(s): %s",
-		spec, hi, lo, n, m.Cfg.NLayer, st.ReservedPrompt, rows, st.PromptSplits, st.LastErr)
-	if n == 0 {
-		t.Fatalf("a budget of %d placed a block in the search and none on the prefill's open", hi)
+	n, rows, st, err := place(hi, true)
+	t.Logf("%s, cards only %v: the least budget that places is %d bytes (%d refused): %d of %d blocks, %d slot(s), %d page-in(s), prompt width %d, chunk rows %d, %d split(s): %s",
+		spec, cards, hi, lo, n, nl, st.Slots, st.PageIns, st.ReservedPrompt, rows, st.PromptSplits, st.LastErr)
+	if !placed(n, err) {
+		t.Fatalf("a budget of %d placed in the search and %d of %d blocks on the prefill's open: %v", hi, n, nl, err)
 	}
 	if rows == 1 || st.ReservedPrompt < 2 {
 		t.Fatalf("a budget of %d places %d block(s) with a prompt width of %d: the device takes a prompt %d row a call", hi, n, st.ReservedPrompt, rows)
