@@ -31,8 +31,13 @@ type Profile struct {
 	// ByteTable is a device whose lowering looks each byte of a word up in
 	// a sixteen-byte table at once (OpBytes): a byte shuffle's.
 	ByteTable bool
-	Passes    []Pass
-	Off       map[string]bool
+	// GroupPairs, where not 0, is a device that runs a step's expert
+	// matvec over the pairs grouped by expert, each expert's run padded to
+	// GroupPairs pairs: RowJam's rows, which then share their expert's
+	// sheet and decode it once (expertGroupedInt8).
+	GroupPairs int
+	Passes     []Pass
+	Off        map[string]bool
 	// Narrow, where set, is the passes of a device whose stated ISA holds
 	// Floor's bits and lacks any of Wide's: on x86, a host at the SSE tier
 	// without AVX2, FMA and F16C forms its kernels four floats a vector. An

@@ -2,6 +2,7 @@ package composer
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -236,9 +237,54 @@ func (r *Registry) formCodes(req Request) ([]*Kernel, []PartCode, error) {
 	r.cache.clock("lower", time.Since(t0))
 	if err == nil {
 		r.callWork(ks, codes, req)
-		codes, err = r.untailed(req, prof, ks, codes)
+		var a reform
+		if ks, codes, a, err = r.fitted(req, prof, ks, codes); err == nil {
+			codes, err = r.untailed(req, prof, ks, codes, a)
+		}
 	}
 	return ks, codes, err
+}
+
+// fitted is ks and codes, their lowering, or the request formed again until
+// each kernel over grouped pairs (Code.RowsAt) fits the code one hardware
+// thread's instruction cache holds (Device.Code), and what it was formed
+// again with: such a kernel past it has its part jam half as many pairs
+// (RowJam), and one whose jam would end formed per row, its pairs not
+// grouped -- the grouping buys only the jam's shared decode. A kernel past
+// the cache fetches its code again on every call.
+func (r *Registry) fitted(req Request, prof Profile, ks []*Kernel, codes []PartCode) ([]*Kernel, []PartCode, reform, error) {
+	a := reform{unjammed: map[int]int{}, ungrouped: map[int]bool{}}
+	for req.Device.Code > 0 && len(codes) == len(ks) {
+		changed := false
+		for i, k := range ks {
+			c := codes[i].Code
+			if c.RowsAt == nil || len(c.CPU) <= req.Device.Code || a.ungrouped[k.Of] {
+				continue
+			}
+			if k.Jam > 2 {
+				a.unjammed[k.Of]++
+			} else {
+				a.ungrouped[k.Of] = true
+			}
+			changed = true
+		}
+		if !changed {
+			break
+		}
+		ks2, err := r.formAgain(req, prof, a)
+		if err != nil {
+			return nil, nil, a, err
+		}
+		t0 := time.Now()
+		codes2, err := r.Lower(ks2, req.Device)
+		r.cache.clock("lower", time.Since(t0))
+		if err != nil {
+			return nil, nil, a, err
+		}
+		r.callWork(ks2, codes2, req)
+		ks, codes = ks2, codes2
+	}
+	return ks, codes, a, nil
 }
 
 // callWork marks codes, the lowering of ks, with their calls' work at
@@ -299,7 +345,7 @@ func (r *Registry) formKernels(req Request) ([]*Kernel, error) {
 // spills less: a base taken past the tails holds a register through the
 // loop around, which pays where it keeps the walk off the stack and costs
 // where the loop had no register to spare.
-func (r *Registry) untailed(req Request, prof Profile, ks []*Kernel, codes []PartCode) ([]PartCode, error) {
+func (r *Registry) untailed(req Request, prof Profile, ks []*Kernel, codes []PartCode, a reform) ([]PartCode, error) {
 	tailed := map[KernelAt]bool{}
 	for _, k := range ks {
 		if k.Tailed {
@@ -309,7 +355,8 @@ func (r *Registry) untailed(req Request, prof Profile, ks []*Kernel, codes []Par
 	if len(tailed) == 0 || stackRefs(codes) == 0 {
 		return codes, nil
 	}
-	ks2, err := r.formWith(req, prof, tailed)
+	a.untailed = tailed
+	ks2, err := r.formAgain(req, prof, a)
 	if err != nil {
 		return codes, nil
 	}
@@ -335,10 +382,27 @@ func stackRefs(codes []PartCode) int {
 // formWith is formKernels through the passes of prof, the kernels at
 // untailed formed with their tail accesses counting (Kernel.Untailed).
 func (r *Registry) formWith(req Request, prof Profile, untailed map[KernelAt]bool) ([]*Kernel, error) {
+	return r.formAgain(req, prof, reform{untailed: untailed})
+}
+
+// reform is what a request is formed again with: the kernels at untailed
+// with their tail accesses counting (Kernel.Untailed), each part of
+// unjammed jammed that many times less (Kernel.Unjam), and each of
+// ungrouped with its pairs not grouped by expert (expertGroupedInt8).
+type reform struct {
+	untailed  map[KernelAt]bool
+	unjammed  map[int]int
+	ungrouped map[int]bool
+}
+
+// formAgain is formWith's form, formed with a.
+func (r *Registry) formAgain(req Request, prof Profile, a reform) ([]*Kernel, error) {
 	sp := newExprSplit()
-	for at := range untailed {
+	for at := range a.untailed {
 		sp.untailed[at] = true
 	}
+	maps.Copy(sp.unjammed, a.unjammed)
+	maps.Copy(sp.ungrouped, a.ungrouped)
 	var ks []*Kernel
 	for {
 		c := r.context(req.Graph, req.Part, req.Formats, req.Rotaries, req.Step, req.Device)
@@ -397,6 +461,9 @@ func slice(g *graph.Graph) string {
 func liveOf(p Prim, s Step, g *graph.Graph) int {
 	if s.Rows < 2 || len(p.Shape) == 0 || p.Kind == PrimScan || p.Facts.Whole {
 		return 0
+	}
+	if p.Facts.RowsAt != nil {
+		return p.Shape[0]
 	}
 	if p.Shape[0] == s.Rows || rowGrid(p, s.Rows, g) {
 		return s.Rows

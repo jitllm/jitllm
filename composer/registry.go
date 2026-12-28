@@ -56,6 +56,15 @@ type Device struct {
 	// HIP's per-block LDS. groupShared is that figure, and a form past it,
 	// or a form declaring any on a device that states none, is refused.
 	GroupShared int
+	// Code, where set, is the bytes of instruction cache one hardware
+	// thread of a CPU's core holds, as the CPU reports it: a kernel over a
+	// mixture's grouped pairs past it is formed again (Registry.fitted).
+	Code int
+	// DataSet and DataWays, where set, are a core's level-1 data cache as
+	// a CPU reports it: the bytes apart two addresses share a set, and its
+	// ways. A mixture's grouped rows whose weight rows are a multiple of
+	// DataSet apart are not jammed (Facts.Jam).
+	DataSet, DataWays int
 	// ISA, on a CPU, is the instruction sets it executes, as engine/device/cpu names
 	// them (cpu.ISA's bits): an x86's, or on arm64 FEAT_DotProd.
 	ISA uint64
@@ -210,6 +219,10 @@ type Context struct {
 	// is the rows of the unit's tile (Device.Matrix[0]).
 	matrix   bool
 	tileRows int
+	// groupPairs is Profile.GroupPairs.
+	groupPairs int
+	// dataSet and dataWays are Device.DataSet and Device.DataWays.
+	dataSet, dataWays int
 	// Rotaries is the part's segment's rotaries, each a table of the step,
 	// the first named the model's RotaryBase'th (tableName).
 	Rotaries   []graph.Rotary
@@ -509,7 +522,7 @@ func (r *Registry) context(g *graph.Graph, k PartKind, f map[jlm.Role]jlm.Type, 
 	c := &Context{Graph: g, Part: k, Formats: f, Step: s, Int8: r.profiles[d.Kind].Int8, Rotaries: rots, exactDiv: d.ExactDiv,
 		formed: map[graph.ValueID]bool{}, grouped: map[string]bool{}, matrix: d.Matrix[0] > 0 && s.Rows >= d.Matrix[0],
 		tileRows: d.Matrix[0], scanLoops: r.profiles[d.Kind].ScanLoops, byteTable: r.profiles[d.Kind].ByteTable || d.BytePerm,
-		permutes: d.BytePerm && !r.profiles[d.Kind].ByteTable}
+		permutes: d.BytePerm && !r.profiles[d.Kind].ByteTable, groupPairs: r.profiles[d.Kind].GroupPairs, dataSet: d.DataSet, dataWays: d.DataWays}
 	if q := c.Int8; q != nil && s.ActWindow > 0 && s.ActWindow != q.Window {
 		w := *q
 		w.Window = s.ActWindow

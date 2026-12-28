@@ -56,6 +56,7 @@ func generate(p Prim) (*Kernel, error) {
 	if len(p.Facts.Rows) > 0 {
 		k.Rows = g.value(p.Facts.Rows, terms) + 1
 	}
+	k.RowsAt, k.JamMost = p.Facts.RowsAt, p.Facts.Jam
 	k.Least, k.Pick = p.Facts.Least, p.Facts.Pick
 	vals := g.values(p.Expr, terms)
 	if q := p.Facts.Quarter; q != nil {
