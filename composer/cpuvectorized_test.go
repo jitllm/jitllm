@@ -13,6 +13,12 @@ import (
 	"github.com/jitllm/jitllm/graph"
 )
 
+// namedCPUArm is a CPU arm by the name its subtests carry.
+type namedCPUArm struct {
+	name string
+	on   cpuArm
+}
+
 // TestComposedCPUWeightReadsVectorize forms, for every packed type, the
 // matvec and the expert matvec on each tier this host forms for (AVX2 and
 // the SSE tier on amd64, arm64's), at one row and at a prompt chunk's
@@ -21,15 +27,9 @@ import (
 // are scalar code). A refused pass leaves a kernel that is right and many
 // times slower, which no correctness gate sees.
 func TestComposedCPUWeightReadsVectorize(t *testing.T) {
-	arms := []struct {
-		name string
-		on   cpuArm
-	}{{"host", hostArm()}}
+	arms := []namedCPUArm{{"host", hostArm()}}
 	if runtime.GOARCH == "amd64" {
-		arms = append(arms, struct {
-			name string
-			on   cpuArm
-		}{"sse", cpuArm{tg: cpu.New(cpu.AtTier(cpu.TierSSE))}})
+		arms = append(arms, namedCPUArm{"sse", cpuArm{tg: cpu.New(cpu.AtTier(cpu.TierSSE))}})
 	}
 	const k, rows, experts, picks = 2048, 512, 8, 2
 	checked := 0
