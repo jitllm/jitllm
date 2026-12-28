@@ -40,8 +40,7 @@ func SharedBeside(cpus []int, of *Pool, opts ...Option) *Pool {
 	defer crews.mu.Unlock()
 	c := crews.m[key]
 	if c == nil {
-		c = New(cpus, opts...)
-		c.key, c.crews = key, crews
+		c = newPool(cpus, crews, key, opts...)
 		// Crews over overlapping cores take turns with each other too: a
 		// prefill on the wide set and a decode on the P-cores would otherwise
 		// both drive the same cores at once.

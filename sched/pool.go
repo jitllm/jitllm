@@ -269,7 +269,11 @@ func spinBudget(c config) time.Duration {
 
 // New starts one worker per cpu beyond the first; the caller is the
 // participant on cpus[0]. The workers live until Close.
-func New(cpus []int, opts ...Option) *Pool {
+func New(cpus []int, opts ...Option) *Pool { return newPool(cpus, nil, "", opts...) }
+
+// newPool is New with a crew's registry and its key in it (Shared), set
+// before the workers start: a worker reads them at its first wait (lentOut).
+func newPool(cpus []int, crews *Crews, key string, opts ...Option) *Pool {
 	cfg := newConfig(opts)
 	if len(cpus) == 0 {
 		cpus = DecodeCores(opts...)
@@ -281,6 +285,8 @@ func New(cpus []int, opts ...Option) *Pool {
 		labels:  cfg.labels,
 		onWake:  cfg.onWake,
 		onPhase: cfg.onPhase,
+		key:     key,
+		crews:   crews,
 	}
 	p.spinDef = spinBudget(cfg)
 	p.part.Store(int64(len(cpus)))
@@ -440,14 +446,17 @@ func (p *Pool) await(id int, seen uint64) (uint64, bool) {
 	for {
 		// The clock is read once per 1024 spins, not per spin: a job that is
 		// already waiting must be picked up in nanoseconds, and time.Now costs
-		// more than the atomic load it would be guarding.
+		// more than the atomic load it would be guarding. A worker whose core
+		// is lent (Crews.Lend) parks at once: its spin would hold a P the work
+		// beside the crew was lent.
 		var deadline int64
-		for n := 0; ; n++ {
+		lent := p.lentOut(id + 1)
+		for n := 0; !lent; n++ {
 			if s := p.seq.Load(); s != seen {
 				return s, p.alive()
 			}
 			if n&1023 == 1023 {
-				if p.rest.Load() == seen+1 {
+				if p.rest.Load() == seen+1 || p.lentOut(id+1) {
 					break
 				}
 				now := time.Now().UnixNano()
@@ -722,7 +731,7 @@ func (p *Pool) dispatch(j job) {
 		if p.onPhase != nil {
 			p.onPhase(j.total, j.chunk)
 		}
-		c.phase(j, part)
+		c.phase(j, c.keeps(part))
 		return
 	}
 	if p.crew != nil {
@@ -738,7 +747,7 @@ func (p *Pool) dispatch(j job) {
 			return
 		}
 		p.nParallel.Add(1)
-		c.publish(j, part)
+		c.publish(j, c.keeps(part))
 		return
 	}
 	// A stopped pool runs the region inline: its workers have returned.

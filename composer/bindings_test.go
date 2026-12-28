@@ -52,8 +52,8 @@ func TestBindingsAreTheCodesAccesses(t *testing.T) {
 		}
 		return "", 0
 	}
-	cuda := composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32, Units: 80, ExactDiv: true, Regs: 32}
-	for _, d := range []composer.Device{cuda, {Kind: composer.DeviceGPU, Lanes: 32}} {
+	cuda := composer.Device{Kind: composer.DeviceGPU, GroupShared: 48 << 10, Slots: 80 * 2048, Lanes: 32, Units: 80, ExactDiv: true, Regs: 32}
+	for _, d := range []composer.Device{cuda, {Kind: composer.DeviceGPU, GroupShared: 48 << 10, Lanes: 32}} {
 		checked := 0
 		for _, R := range []int{1, 64, 256} {
 			for _, keys := range []int{256, 1024, 2048, 3328, 8192} {
