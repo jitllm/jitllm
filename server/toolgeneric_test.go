@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -50,13 +51,61 @@ func compact(t *testing.T, s string) string {
 	return string(b)
 }
 
+// toolBand is how far a card's logits may stand from the CPU's at a token
+// (AGENTS.md RULE 11c puts the f32 reduction-order band at 0.2-0.94 of a
+// logit, wider with every block placed): a decision the CPU takes by less is
+// a near tie a card may take the other way.
+const toolBand = 1.0
+
+// decisionMargin is the CPU's margin for a call over an answer, logit(tool)
+// - logit(response), at the token where the reply chooses its key, and
+// whether both keys stood in the distribution's top alternatives there. One
+// that did not is further from the other than the last alternative listed,
+// so the margin is at least what is returned.
+func decisionMargin(lp *oaChatLogprobs) (float64, bool) {
+	if lp == nil {
+		return 0, false
+	}
+	key := func(tok string) string {
+		switch k := strings.Trim(tok, ` "{`); {
+		case strings.HasPrefix(k, "tool"):
+			return "tool"
+		case strings.HasPrefix(k, "response"):
+			return "response"
+		}
+		return ""
+	}
+	for _, e := range lp.Content {
+		chosen := key(e.Token)
+		if chosen == "" {
+			continue
+		}
+		sign := 1.0
+		if chosen == "response" {
+			sign = -1
+		}
+		low := e.Logprob
+		for _, a := range e.TopLogprobs {
+			if k := key(a.Token); k != "" && k != chosen {
+				return sign * float64(e.Logprob-a.Logprob), true
+			}
+			low = min(low, a.Logprob)
+		}
+		return sign * float64(e.Logprob-low), false
+	}
+	return 0, false
+}
+
 // TestGenericToolsMatchLlamaCpp: on a model whose template reads no tools,
 // each request renders the prompt the golden holds for it and is answered as
 // the golden answers -- the same tool call, arguments and all, or the same
 // content -- through the server's own chat completions, on the CPU and on a
 // card. A request with a system turn to a template with no system role is
-// refused instead, as a 400 naming the role. The violation is the system
-// message left out of the prompt, or the reply left unconstrained.
+// refused instead, as a 400 naming the role. A card takes the CPU's choice
+// of a call or an answer wherever the CPU took it by more than the band
+// (toolBand); within it the choice is a near tie (RULE 11c) and only an answer
+// of either kind is asked. The violation is the system message left out of the
+// prompt, or the reply left unconstrained.
 func TestGenericToolsMatchLlamaCpp(t *testing.T) {
 	dir := filepath.Join("testdata", "golden", "generic")
 	reqs, err := filepath.Glob(filepath.Join(dir, "*.request.json"))
@@ -64,6 +113,8 @@ func TestGenericToolsMatchLlamaCpp(t *testing.T) {
 		t.Fatalf("%d requests in %s (%v): the gate covers nothing", len(reqs), dir, err)
 	}
 	for _, stem := range genericModels() {
+		// The CPU arm's margin at each request's choice, read by the card arm.
+		margins := map[string]float64{}
 		for _, arm := range []string{"cpu", "card"} {
 			t.Run(stem+"/"+arm, func(t *testing.T) {
 				devs := []string{"cpu"}
@@ -80,7 +131,7 @@ func TestGenericToolsMatchLlamaCpp(t *testing.T) {
 				}
 				bos, eos := lm.m.SpecialText()
 				before := lm.grammars.toolForced.Load()
-				ran, skipped, refused := 0, 0, 0
+				ran, skipped, refused, ties := 0, 0, 0, 0
 				for _, rf := range reqs {
 					name := strings.TrimSuffix(filepath.Base(rf), ".request.json")
 					t.Run(name, func(t *testing.T) {
@@ -137,12 +188,31 @@ func TestGenericToolsMatchLlamaCpp(t *testing.T) {
 							skipped++
 							return
 						}
-						status, b := postRaw(t, c.url+"/v1/chat/completions", string(body))
+						// The raw distribution's alternatives ride along: they change no token.
+						lpBody := strings.Replace(string(body), `"temperature"`,
+							fmt.Sprintf(`"logprobs":true,"top_logprobs":%d,"temperature"`, model.MaxTopLogprobs), 1)
+						status, b := postRaw(t, c.url+"/v1/chat/completions", lpBody)
 						var out oaChatResponse
 						if status != 200 || json.Unmarshal([]byte(b), &out) != nil || len(out.Choices) != 1 {
 							t.Fatalf("%s: %d %s", name, status, b)
 						}
 						msg := out.Choices[0].Message
+						if arm == "cpu" {
+							mg, both := decisionMargin(out.Choices[0].Logprobs)
+							margins[name] = mg
+							t.Logf("%s: the CPU favours a call over an answer by %+.3f (both keys listed %v)", name, mg, both)
+						}
+						if mg, ok := margins[name]; arm == "card" && ok && math.Abs(mg) <= toolBand &&
+							(len(msg.ToolCalls) > 0) != (len(want.ToolCalls) > 0) {
+							if strings.TrimSpace(msg.Content) == "" && len(msg.ToolCalls) == 0 {
+								t.Fatalf("%s: neither a call nor an answer", name)
+							}
+							t.Logf("%s: the card took the other key, %d calls and content %q, where the CPU's margin "+
+								"%+.3f is inside the %.1f band: a near tie, not compared", name, len(msg.ToolCalls), msg.Content, mg, toolBand)
+							ties++
+							ran++
+							return
+						}
 						if len(msg.ToolCalls) != len(want.ToolCalls) {
 							t.Fatalf("%s: calls %+v content %q, the golden answered %+v content %q", name, msg.ToolCalls,
 								msg.Content, want.ToolCalls, want.Content)
@@ -174,6 +244,13 @@ func TestGenericToolsMatchLlamaCpp(t *testing.T) {
 				if ran+skipped+refused != len(reqs) || skipped > 1 || refused != want || lm.grammars.toolForced.Load() == before {
 					t.Fatalf("ran %d, skipped %d and refused %d (want %d) of %d requests with %d constrained replies",
 						ran, skipped, refused, want, len(reqs), lm.grammars.toolForced.Load()-before)
+				}
+				// A gate whose every choice is a tie compares nothing on the card.
+				if ties > 1 || ties >= ran {
+					t.Fatalf("%d of %d answered requests are near ties: the card's choices are not compared", ties, ran)
+				}
+				if arm == "card" && len(margins) == 0 {
+					t.Log("the CPU arm did not run first: every choice on the card is compared")
 				}
 			})
 		}

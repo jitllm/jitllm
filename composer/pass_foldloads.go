@@ -37,7 +37,7 @@ func (p FoldLoads) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 	for i, nd := range k.Nodes {
 		var b int
 		if nd.Op == OpBroadcast {
-			if ld := k.Nodes[nd.A]; ld.Op == OpLoad && !ld.Mem && !k.Bufs[ld.Buf].Half && k.Bufs[ld.Buf].Operand.Copy == 0 && uc[nd.A] == 1 {
+			if ld := k.Nodes[nd.A]; ld.Op == OpLoad && !ld.Mem && !k.Bufs[ld.Buf].narrow() && k.Bufs[ld.Buf].Operand.Copy == 0 && uc[nd.A] == 1 {
 				if m == nil {
 					m = k.clone()
 				}
@@ -58,7 +58,7 @@ func (p FoldLoads) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 		}
 		foldable := func(x int) bool {
 			ld := k.Nodes[x]
-			return ld.Op == OpLoad && !ld.Mem && !k.Bufs[ld.Buf].Half && k.Bufs[ld.Buf].Operand.Copy == 0 && uc[x] == 1
+			return ld.Op == OpLoad && !ld.Mem && !k.Bufs[ld.Buf].narrow() && k.Bufs[ld.Buf].Operand.Copy == 0 && uc[x] == 1
 		}
 		if !foldable(b) {
 			if nd.Op != OpFma || !foldable(nd.A) || k.Nodes[nd.B].Op != OpLoad {

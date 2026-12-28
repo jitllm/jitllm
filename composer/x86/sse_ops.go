@@ -133,6 +133,11 @@ func (a *Buf) PINSRB(dst, src1, gp Reg, imm byte) {
 	a.MOVAPS(dst, src1)
 	a.sseOpImm(iPINSRB().op, iPINSRB().pp, iPINSRB().mm, 0, dst, gp, imm)
 }
+func (a *Buf) PINSRBLoad(dst, src1 Reg, m Mem, imm byte) {
+	a.useISA(iPINSRB().isa, iPINSRB().name)
+	a.MOVAPS(dst, src1)
+	a.sseOpMemImm(iPINSRB().op, iPINSRB().pp, iPINSRB().mm, 0, dst, m, imm)
+}
 func (a *Buf) PINSRD(dst, src1, gp Reg, imm byte) {
 	a.useISA(iPINSRD().isa, iPINSRD().name)
 	a.MOVAPS(dst, src1)

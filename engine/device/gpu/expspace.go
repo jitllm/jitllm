@@ -257,15 +257,15 @@ func (sp *expSpace) freeFor(n int) bool {
 // the host: union pages at the upload rate cost no more than rows pages at
 // the host's. A prompt chunk's upload serves every row and a decode token's
 // serves one. The rates are WithMissRates' where set, else what the steps
-// of its phase measured, a decode token's apart from a prompt chunk's,
-// recent steps weighing most (rateEst): a prompt's host share runs over its
+// of its phase measured, recent steps weighing most (rateEst), a decode
+// token's apart from a prompt chunk's: a prompt's host share runs over its
 // rows at a rate of its own, and priced by it a decode token whose host ran
 // faster uploads, never to run on the host again and be measured there. A
 // rate nothing measured yet is tried first, the upload's before the host's,
 // and a side the measured rates refuse is sent a step now and then to be
-// measured again (missProbeFrom, missProbeEvery). WithMissFrom replaces them
-// for a decode step: it runs on the host from that many pages missed, and
-// uploads fewer.
+// measured again (missProbeFrom, missProbeEvery). WithMissFrom replaces
+// them for a decode step: it runs on the host from that many pages missed,
+// and uploads fewer.
 //
 // With the rates measured rather than stated, a miss the space has free
 // slots for uploads: it evicts nothing, and the page serves every later
@@ -351,9 +351,9 @@ func (r rateEst) rate() float64 {
 	return r.bytes / r.secs
 }
 
-// noteUpload records a fill that brought bytes of missed pages to the card
-// in secs, a step of phase ph: the tier's counts (Stats.MissUpBytes) and
-// the rate missUploads prices that phase's uploads at.
+// noteUpload records a fill of phase ph that brought bytes of missed pages
+// to the card in secs: the tier's counts (Stats.MissUpBytes) and the rate
+// missUploads prices that phase's upload at.
 func (g *devTier) noteUpload(ph int, bytes, secs float64) {
 	g.MissUpBytes[ph] += bytes
 	g.MissUpSecs[ph] += secs

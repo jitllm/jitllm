@@ -84,6 +84,10 @@ func TestA64OpsMatchLLVM(t *testing.T) {
 		{"str h1, [x2, #6]", acc(A64StrH, 1, X2, 6), 0x7d000c41},
 		{"ldr d1, [x2, #8]", acc(A64LdrD, 1, X2, 8), 0xfd400441},
 		{"str s1, [x2, #4]", acc(A64StrS, 1, X2, 4), 0xbd000441},
+		{"ldrb w1, [x2, #5]", acc(A64LdrB, 1, X2, 5), 0x39401441},
+		{"ldurb w1, [x2, #-1]", acc(A64LdrB, 1, X2, -1), 0x385ff041},
+		{"uxtl v1.8h, v2.8b", func(a *A64) { a.UXTL8h(V1, V2) }, 0x2f08a441},
+		{"uxtl2 v1.4s, v2.8h", func(a *A64) { a.UXTL2s4(V1, V2) }, 0x6f10a441},
 		{"mov x1, #-1", func(a *A64) { a.MOVconst(X1, ^uint64(0)) }, 0x92800001},
 		{"mov x1, #0x12340000", func(a *A64) { a.MOVconst(X1, 0x12340000) }, 0xd2a24681},
 	} {

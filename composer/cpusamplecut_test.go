@@ -39,7 +39,7 @@ func TestComposedCPUSampleCut(t *testing.T) {
 		for i, v := range logits {
 			lw[i] = math.Float32bits(v)
 		}
-		win := windowWords(hist, n)
+		win := WindowWords(hist, n)
 		vals := map[graph.ValueID][]uint32{
 			in["logits"]: lw, in["sample.window"]: win, in["sample.penalty"]: {math.Float32bits(pen), 0, 0},
 			in["sample.ids"]: append([]uint32(nil), ids...),
@@ -165,7 +165,7 @@ func TestComposedCPUSampleCutTopK(t *testing.T) {
 		for i, x := range l {
 			lw[i] = f(x)
 		}
-		win := windowWords(hist, n)
+		win := WindowWords(hist, n)
 		vals := map[graph.ValueID][]uint32{
 			in["logits"]: lw, in["sample.window"]: win, in["sample.penalty"]: {f(pen), 0, 0},
 			in["sample.ids"]: append([]uint32(nil), ids...),
