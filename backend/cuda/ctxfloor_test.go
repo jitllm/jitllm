@@ -58,8 +58,9 @@ func TestACardTooFullForAContextIsRefused(t *testing.T) {
 	// open makes a context on the card on a goroutine of its own, as a second
 	// program would, and holds it while during runs.
 	open := func(during func()) opened {
-		ch, hold := make(chan opened), make(chan struct{})
+		ch, hold, closed := make(chan opened), make(chan struct{}), make(chan struct{})
 		go func() {
+			defer close(closed)
 			d, err := drv.OpenDevice(0)
 			if err != nil {
 				ch <- opened{err: err}
@@ -78,6 +79,7 @@ func TestACardTooFullForAContextIsRefused(t *testing.T) {
 			during()
 		}
 		close(hold)
+		<-closed
 		return o
 	}
 
@@ -117,15 +119,21 @@ func TestACardTooFullForAContextIsRefused(t *testing.T) {
 	if left >= floor {
 		t.Fatalf("the holder left %d MiB free, not below the %d MiB floor: the refusal is untested", left>>20, floor>>20)
 	}
+	stated, _ := drv.nvml.freeBytes(h.uuid, h.uuidOK)
 	o = open(func() {})
-	t.Logf("with %d MiB free: %v", left>>20, o.err)
+	t.Logf("with %d MiB free (NVML states %d MiB): %v", left>>20, stated>>20, o.err)
 	if o.err == nil || !strings.Contains(o.err.Error(), "no context is created there") {
 		t.Errorf("a context on the card with %d MiB free: %v, want the refusal by name", left>>20, o.err)
 	}
-	if f, _, err := h.Mem(); err != nil {
+	if _, _, err := h.Mem(); err != nil {
 		t.Fatalf("after the open, the holder's context: %v", err)
-	} else if b, err := h.Alloc(1 << 20); err != nil {
-		t.Fatalf("after the open, the holder's context (%d MiB free): %v", f>>20, err)
+	}
+	last := bufs[len(bufs)-1]
+	size := last.Len()
+	last.Free()
+	bufs = bufs[:len(bufs)-1]
+	if b, err := h.Alloc(size); err != nil {
+		t.Fatalf("after the open, the holder's context takes back the %d bytes it gave up: %v", size, err)
 	} else {
 		b.Free()
 	}
