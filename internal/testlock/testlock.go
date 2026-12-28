@@ -8,12 +8,15 @@
 package testlock
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/jitllm/jitllm/backend/cuda"
 	"github.com/jitllm/jitllm/internal/filelock"
 	"github.com/jitllm/jitllm/internal/testdevices"
 )
@@ -31,16 +34,7 @@ import (
 // A lock that cannot be taken is no lock rather than no test: the test runs.
 func GPU(t testing.TB) {
 	t.Helper()
-	names := []string{"jitllm-gpu-test.lock"}
-	if testdevices.Selected() {
-		names = names[:0]
-		sel := testdevices.Selection()
-		sort.Strings(sel)
-		for _, d := range sel {
-			names = append(names, "jitllm-gpu-test-"+strings.ReplaceAll(d, ":", "")+".lock")
-		}
-	}
-	for _, n := range names {
+	for _, n := range names() {
 		f, err := os.OpenFile(filepath.Join(os.TempDir(), n), os.O_CREATE|os.O_RDWR, 0o666)
 		if err != nil {
 			continue
@@ -54,4 +48,30 @@ func GPU(t testing.TB) {
 			f.Close()
 		})
 	}
+}
+
+// names is the lock files of the selection, in the order they are taken. A
+// CUDA ordinal counts the cards CUDA_VISIBLE_DEVICES shows, so two runs
+// pinned to two cards both name cuda:0: a CUDA card is named by its UUID,
+// and by its spec where no driver states one. Sorting the files, not the
+// specs, gives every process the same order.
+func names() []string {
+	if !testdevices.Selected() {
+		return []string{"jitllm-gpu-test.lock"}
+	}
+	drv, loadErr := cuda.Load()
+	var out []string
+	for _, d := range testdevices.Selection() {
+		id := strings.ReplaceAll(d, ":", "")
+		if ord, ok := strings.CutPrefix(d, "cuda:"); ok && loadErr == nil {
+			if n, err := strconv.Atoi(ord); err == nil {
+				if u, ok := drv.DeviceUUID(n); ok {
+					id = fmt.Sprintf("%x", u)
+				}
+			}
+		}
+		out = append(out, "jitllm-gpu-test-"+id+".lock")
+	}
+	sort.Strings(out)
+	return out
 }

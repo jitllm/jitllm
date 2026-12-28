@@ -67,6 +67,10 @@ func (d *recDev) API() string  { return "rec" }
 func (d *recDev) Slots() int   { return 0 }
 func (d *recDev) Close()       {}
 
+// SharedPerWorkgroup is the workgroup memory a card states; the forms are
+// sized by it.
+func (d *recDev) SharedPerWorkgroup() int { return 48 << 10 }
+
 // Mem reports nothing: the recording device has no memory to speak of.
 func (d *recDev) Mem() (free, total uint64, err error) {
 	return 0, 0, fmt.Errorf("rec: this device does not report its memory")

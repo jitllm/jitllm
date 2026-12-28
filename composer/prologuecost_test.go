@@ -21,13 +21,13 @@ func TestPrologueAdmitsWhatALaunchCosts(t *testing.T) {
 	// over its bus -- is what pairs it with the table's measurement of that
 	// hardware (cost.Row). Its name is not asked for, and would pair a
 	// different part of the same name with this row.
-	p := cost.Of(cost.Stated{API: "ptx", Arch: "sm_70", Kind: composer.DeviceGPU,
+	p := cost.Of(cost.Stated{API: "ptx", Arch: "sm_70", Kind: composer.DeviceGPU, GroupShared: 48 << 10,
 		Units: 80, Slots: 80 * 2048, Lanes: 32, Partitions: 4, ClockHz: 1.53e9,
 		MemClockHz: 877e6, MemBusBits: 4096})
 	if p.Source != "probe" {
 		t.Fatalf("the V100 is priced from %q, and this gate needs the measured row: a derivation states no launch", p.Source)
 	}
-	v100 := composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32, Units: 80, ExactDiv: true, Regs: 32, Launch: p.Device.LaunchWords()}
+	v100 := composer.Device{Kind: composer.DeviceGPU, GroupShared: 48 << 10, Slots: 80 * 2048, Lanes: 32, Units: 80, ExactDiv: true, Regs: 32, Launch: p.Device.LaunchWords()}
 	formats := map[jlm.Role]jlm.Type{}
 	for _, r := range []jlm.Role{jlm.RoleAttnQ, jlm.RoleAttnK, jlm.RoleAttnV, jlm.RoleAttnOut, jlm.RoleFFNGate, jlm.RoleFFNUp} {
 		formats[r] = jlm.TypeQ4S

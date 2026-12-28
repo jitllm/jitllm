@@ -53,8 +53,10 @@ func TestThePredictionBlockRunsOnTheCard(t *testing.T) {
 						}
 					}
 
-					got, e := specEntry(t, m, io, prompt, n, g, oracleFor(name, want), card)
+					oracle := oracleFor(name, want)
+					got, e := specEntry(t, m, io, prompt, n, g, oracle, card)
 					judge("on the card", got)
+					specRan(t, "on "+spec, draftsAgree(name, oracle), e.drafted, e.accepted)
 					if !e.onCard {
 						t.Fatalf("the prediction block is not on %s with its head: %s", spec, e.where)
 					}
@@ -78,8 +80,16 @@ func TestThePredictionBlockRunsOnTheCard(t *testing.T) {
 
 					home := append(append([]Option(nil), io...), WithPlacement(Placement{
 						Blocks: map[int]Place{m.Cfg.NLayer: {On: nn.CPU}}}))
-					got, e = specEntry(t, m, home, prompt, n, g, oracleFor(name, want), card)
+					onCard := e
+					got, e = specEntry(t, m, home, prompt, n, g, oracle, card)
 					judge("placed on the CPU", got)
+					specRan(t, "placed on the CPU", draftsAgree(name, oracle), e.drafted, e.accepted)
+					// The block's drafts are the same function on either device: the
+					// card's accepted at half the CPU's or less computes other rows.
+					if draftsAgree(name, oracle) && 2*onCard.accepted <= e.accepted {
+						t.Fatalf("%s accepted %d of %d drafts, the same block on the CPU %d of %d: the card's drafts "+
+							"are not the block's", spec, onCard.accepted, onCard.drafted, e.accepted, e.drafted)
+					}
 					if e.blockOnCard || e.cpuServed == 0 || e.cardServed != 0 {
 						t.Fatalf("the placement names the prediction block's index on the CPU, and the block is on "+
 							"the card %v, its entry served %d times on the CPU and %d on %s", e.blockOnCard, e.cpuServed,
@@ -247,13 +257,23 @@ func specBlockRelocates(t *testing.T, name, path string) {
 			card := nn.DeviceName(spec)
 			prompt := m.Vocab.Encode(specPrompts()[2], true)
 			want := plainGreedy(t, m, prompt, n, g, io...)
-			r := newSpecRun(t, m, io, prompt, n, g, oracleFor(name, want))
+			oracle := oracleFor(name, want)
+			r := newSpecRun(t, m, io, prompt, n, g, oracle)
 			defer r.close()
 			d := r.sp.Draft()
 			if d.GPULayers() != 1 {
 				t.Fatalf("the prediction block is not on %s to move: %v", spec, d.DeviceDeclines())
 			}
+			// Each stretch drafts on one device: each must have its drafts accepted.
+			var was SpecStats
+			ranOn := func(where string) {
+				t.Helper()
+				st := r.sp.Stats()
+				specRan(t, where, draftsAgree(name, oracle), st.Drafted-was.Drafted, st.Accepted-was.Accepted)
+				was = st
+			}
 			r.to(t, n/3)
+			ranOn("on " + spec)
 			if _, err := d.MoveBlocks(d.lo, d.lo+1, nn.CPU); err != nil {
 				t.Fatal(err)
 			}
@@ -262,6 +282,7 @@ func specBlockRelocates(t *testing.T, name, path string) {
 			}
 			cpu0, _ := entryCalls(d, card)
 			r.to(t, 2*n/3)
+			ranOn("moved to the CPU")
 			cpu1, dev1 := entryCalls(d, card)
 			if cpu1 == cpu0 {
 				t.Fatalf("the prediction block on the CPU device, and the CPU ran none of its entry calls")
@@ -273,6 +294,7 @@ func specBlockRelocates(t *testing.T, name, path string) {
 				t.Fatalf("the prediction block did not come back to %s: %v", spec, d.DeviceDeclines())
 			}
 			r.to(t, n)
+			ranOn("back on " + spec)
 			cpu2, dev2 := entryCalls(d, card)
 			if cpu2 != cpu1 || dev2 == dev1 {
 				t.Fatalf("back on %s the CPU ran %d more entry calls and the card %d", spec, cpu2-cpu1, dev2-dev1)
@@ -306,7 +328,8 @@ func specPagesWithTheSameAnswer(t *testing.T, name, path string) {
 	prompt := m.Vocab.Encode(specPrompts()[1], true)
 	want := plainGreedy(t, m, prompt, n, nil, io...)
 	paged := append(append([]Option(nil), io...), WithPageBudget(sched.Bytes(2*m.PageSize())))
-	r := newSpecRun(t, m, paged, prompt, n, nil, oracleFor(name, want))
+	oracle := oracleFor(name, want)
+	r := newSpecRun(t, m, paged, prompt, n, nil, oracle)
 	defer r.close()
 	r.to(t, n)
 	if i := firstDiff(r.out[:n], want); i >= 0 {
@@ -316,9 +339,8 @@ func specPagesWithTheSameAnswer(t *testing.T, name, path string) {
 	if out == 0 || in <= int64(m.Cfg.NLayer+1) {
 		t.Fatalf("a budget of two pages read %d pages and evicted %d: nothing paged", in, out)
 	}
-	if st := r.sp.Stats(); st.Drafted == 0 {
-		t.Fatalf("nothing drafted: the prediction block never ran")
-	}
+	st := r.sp.Stats()
+	specRan(t, "paged to two pages", draftsAgree(name, oracle), st.Drafted, st.Accepted)
 }
 
 // specEntryDoesNotAllocate is TestDecodeDoesNotAllocate's arm for a
@@ -401,7 +423,8 @@ func specRoundAllocs(t *testing.T, m *model.Model, io []Option, name string, pro
 		dev = g
 	}
 	want := plainGreedy(t, m, prompt, n, dev, io...)
-	r := newSpecRun(t, m, io, prompt, n, dev, oracleFor(name, want))
+	oracle := oracleFor(name, want)
+	r := newSpecRun(t, m, io, prompt, n, dev, oracle)
 	defer r.close()
 	for r.st.bpos[0] < warm {
 		r.to(t, len(r.out)+1)
@@ -433,7 +456,7 @@ func specRoundAllocs(t *testing.T, m *model.Model, io []Option, name string, pro
 		captures = g.Stats().Captures - c0.Captures
 	}
 	acc := r.sp.Stats().Accepted - a0
-	if oracleFor(name, want) != nil && acc == 0 {
+	if draftsAgree(name, oracle) && acc == 0 {
 		t.Fatalf("%d rounds accepted no draft: the window never ran an accepting round", rounds)
 	}
 	allocVerdict(t, fmt.Sprintf("%d rounds, %d tokens, %d drafts accepted, positions to %d", rounds, toks, acc, r.st.bpos[0]),
