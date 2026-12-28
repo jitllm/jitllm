@@ -547,6 +547,14 @@ type Instance struct {
 	// missedRuns counts the missed picks the host ran, missedCalls the
 	// calls of several rows that ran them.
 	missedRuns, missedCalls int
+	// missedExperts counts the distinct experts of each step whose picks ran
+	// in one call (runMissedStep), missedPairs and missedOut its scratch.
+	missedExperts int
+	missedPairs   []missedPair
+	missedOut     []float32
+	// missedByRow runs a split step's missed picks a call a row, as a step
+	// of one row runs them: a gate's arm.
+	missedByRow bool
 	// crossGap is the longest wait in this token between two calls a card
 	// made to the CPU device (a cut block's second half, a split step's
 	// misses), crossEnd when the last one returned: the card's work, which

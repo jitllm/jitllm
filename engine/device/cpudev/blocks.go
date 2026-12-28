@@ -269,6 +269,10 @@ func (bl *Blocks) calls(li int, f *Form, in *Rows, lo, hi int, stash uint8) erro
 			bcut = in.Cut[r0*in.CutW:]
 		}
 		staged := f.Unit > 1 && k%f.Unit != 0
+		// run is the rows the call's kernels run: the call's, or for a form
+		// that writes no history its last unit whole, the rows past the
+		// call's copies of its last row (padded).
+		run := k
 		if staged {
 			if len(bl.xpad) < f.Rows*d*ns {
 				bl.xpad = make([]float32, f.Rows*d*ns)
@@ -291,17 +295,44 @@ func (bl *Blocks) calls(li int, f *Form, in *Rows, lo, hi int, stash uint8) erro
 				copy(bl.cutPad, bcut[:k*in.CutW])
 				bcut = bl.cutPad
 			}
+			// A unit's rows past the call's run as copies of its last row:
+			// what they read is then what that row read, an expert's sheet
+			// it picked among it, not whatever an earlier call left there.
+			pad := min((k+f.Unit-1)/f.Unit*f.Unit, f.Rows)
+			for j := range ns {
+				x := bl.xpad[j*f.Rows*d:]
+				for i := k; i < pad; i++ {
+					copy(x[i*d:(i+1)*d], x[(k-1)*d:k*d])
+				}
+			}
+			if in.Side != nil {
+				for i := k; i < pad; i++ {
+					copy(bside[i*pw:(i+1)*pw], bside[(k-1)*pw:k*pw])
+				}
+			}
+			if bcut != nil {
+				w := in.CutW
+				for i := k; i < pad; i++ {
+					copy(bcut[i*w:(i+1)*w], bcut[(k-1)*w:k*w])
+				}
+			}
+			if f.KeysEnd == 0 && !f.Rec {
+				run = pad
+				for i := k; i < run; i++ {
+					copy(bl.rowsTab[i*4:i*4+4], bl.rowsTab[(k-1)*4:k*4])
+				}
+			}
 		}
 		if bside != nil {
 			bside = bside[in.SideOff:]
 		}
-		*b = Bound{Li: li, Own: bl.dev.Own(f), CS: tablesFrom(in.CS, in.CSW, r0), X: bx, Stride: bstride, Rows: bl.rowsTab, N: k,
+		*b = Bound{Li: li, Own: bl.dev.Own(f), CS: tablesFrom(in.CS, in.CSW, r0), X: bx, Stride: bstride, Rows: bl.rowsTab, N: run,
 			Pages: bl.faultPages(in.Pages, in.PagePos, end), Side: bside, Weights: in.Weights, Keys: in.Keys, Values: in.Values,
 			Hists: in.Hists, Req: bl.req(in.Req, f.Rows), IO: bl.places.of(f.Places)}
 		if bcut != nil {
 			bl.cutIO(b, in.Graph, in.CutReads, bcut, bside, bx)
 		}
-		bl.posTab[0] = uint32(k)
+		bl.posTab[0] = uint32(run)
 		for i := range f.Rows {
 			bl.posTab[1+i] = uint32(in.Pos[r0+min(i, k-1)])
 		}
@@ -320,7 +351,7 @@ func (bl *Blocks) calls(li int, f *Form, in *Rows, lo, hi int, stash uint8) erro
 		if stash == stashLoad {
 			bl.run.Stash(f, b.Own, r0/f.Rows, false)
 		}
-		if err := bl.run.Codes(b, f, li, lo, hi, k); err != nil {
+		if err := bl.run.Codes(b, f, li, lo, hi, run); err != nil {
 			return err
 		}
 		if f.Rec {

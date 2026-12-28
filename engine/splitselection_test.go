@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"testing"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/sched"
 )
 
@@ -154,6 +156,10 @@ func splitRunsWhereItsPagesAre(t *testing.T, path, spec string, missed bool) {
 	if calls := s.missedCalls; missed && calls != hostedSteps || !missed && calls != 0 {
 		t.Fatalf("%d calls ran the missed picks of %d steps that left experts to the host", calls, hostedSteps)
 	}
+	if missed {
+		missedStepMatchesByRow(t, s)
+		missedPromptMatchesTheCPU(t, m, g, ids, io)
+	}
 	// Warm: the host reads an expert page the first time a split leaves
 	// it there, a read a later token of the same selections does not make.
 	for range 8 {
@@ -279,5 +285,122 @@ func splitAtAnyBudget(t *testing.T, path, spec string, missed bool) {
 				}
 			}
 		}
+	}
+}
+
+// missedStepMatchesByRow: a split step's missed picks over several rows run
+// as one call, the picks in expert order (runMissedStep), write what they
+// write run a call a row (runMissed), at every count of rows from two to
+// five and of picks left to the host from one to every pick, rows picking
+// the same experts and others: each pick's output at its place in its row's
+// sum, the hits' places and the floats past the sum untouched, and one call
+// a step against one a row.
+//
+// VIOLATION SIGNATURE. A pick's output landing at the place of the pick
+// before it, or the picks not put back after the sort: "row r pick j".
+func missedStepMatchesByRow(t *testing.T, s *Instance) {
+	li := -1
+	for i, b := range s.splits {
+		if b.missed {
+			li = i
+			break
+		}
+	}
+	if li < 0 {
+		t.Fatal("no block runs its missed picks apart")
+	}
+	b, ne := s.splits[li], s.m.Cfg.NExpert
+	const guard = 16
+	run := func(out *nn.SplitOut, byRow bool) ([]float32, int) {
+		for i := range out.Sum {
+			out.Sum[i] = float32(math.NaN())
+		}
+		for i := range out.Rows * b.sum {
+			out.Sum[i] = 7
+		}
+		calls := s.missedCalls
+		s.missedByRow = byRow
+		defer func() { s.missedByRow = false }()
+		agreed, err := s.splitRest.SplitRest(li, out)
+		if err != nil || !agreed {
+			t.Fatalf("block %d: the split's misses ran %v: %v", li, agreed, err)
+		}
+		return append([]float32(nil), out.Sum...), s.missedCalls - calls
+	}
+	for rows := 2; rows <= 5; rows++ {
+		for live := 1; live <= b.k; live++ {
+			out := &nn.SplitOut{Rows: rows, Sel: make([]uint32, rows*b.k), Picks: make([]uint32, rows*b.k),
+				Row: make([]float32, rows*b.in), Sum: make([]float32, rows*b.sum+guard), Ran: make([]bool, rows)}
+			for r := range rows {
+				out.Ran[r] = true
+				for i := range b.w {
+					out.Row[r*b.in+i] = float32(math.Sin(float64(1+r*b.w+i+live))) * 0.5
+				}
+				for j := range b.k {
+					// Rows two apart pick the same experts, in another order.
+					out.Sel[r*b.k+j] = uint32(((r%2)*7 + (j*5+r/2)%b.k*3 + live) % ne)
+					if (j+r)%b.k < live {
+						out.Row[r*b.in+b.w+j] = 1
+					}
+				}
+			}
+			want, wc := run(out, true)
+			got, gc := run(out, false)
+			if gc != 1 || wc != rows {
+				t.Fatalf("%d rows, %d picks each: %d call(s) a step, %d a row by row: the arms did not run as stated", rows, live, gc, wc)
+			}
+			for i := range want {
+				if i >= rows*b.sum {
+					if !math.IsNaN(float64(got[i])) {
+						t.Fatalf("%d rows, %d picks each: the float %d past the sum was written", rows, live, i-rows*b.sum)
+					}
+					continue
+				}
+				// A hit's place is the card's: the row by row arm stages its
+				// outputs there before moving them.
+				if r, j := i/b.sum, i%b.sum/b.unit; out.Row[r*b.in+b.w+j] == 0 {
+					continue
+				}
+				if d := math.Abs(float64(got[i] - want[i])); !(d <= 1e-5*(1+math.Abs(float64(want[i])))) {
+					t.Fatalf("%d rows, %d picks each: row %d pick %d float %d: %v, %v a call a row", rows, live, i/b.sum, i%b.sum/b.unit, i%b.unit, got[i], want[i])
+				}
+			}
+		}
+	}
+}
+
+// missedPromptMatchesTheCPU: a prompt whose split steps leave several rows'
+// picks to the host, run in one call a step (runMissedStep), ends at the
+// CPU's logits within the card's band, the greedy id equal, and at least
+// one step ran its rows' picks so.
+func missedPromptMatchesTheCPU(t *testing.T, m *model.Model, g *gpu.GPU, ids []int32, io []Option) {
+	c := testInstance(t, m, len(ids)+16, WithKVF16(false))
+	defer c.Close()
+	want, err := c.Prefill(ids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = append([]float32(nil), want...)
+	s := testInstance(t, m, len(ids)+16, io...)
+	defer s.Close()
+	if err := s.SetDevice(g); err != nil {
+		t.Fatal(err)
+	}
+	b := g.Stats()
+	got, err := s.Prefill(ids)
+	if err != nil {
+		t.Fatalf("the prompt: %v (%s)", err, g.Err())
+	}
+	a := g.Stats()
+	t.Logf("a prompt of %d rows: %d steps split, %d picks run on the host in %d call(s) over %d distinct experts",
+		len(ids), a.SplitSteps-b.SplitSteps, s.missedRuns, s.missedCalls, s.missedExperts)
+	if s.missedExperts == 0 || s.missedRuns <= s.missedCalls {
+		t.Fatalf("%d picks in %d calls, %d experts counted: no prompt step ran its rows' picks in one call", s.missedRuns, s.missedCalls, s.missedExperts)
+	}
+	if gid, cid := Greedy(got), Greedy(want); gid != cid {
+		t.Fatalf("the prompt's greedy id on the card %d, the CPU's %d", gid, cid)
+	}
+	if e := logitNMSE(got, want); !(e <= cardBand) {
+		t.Fatalf("the prompt's logits %.3e NMSE from the CPU's (bound %.0e)", e, cardBand)
 	}
 }
