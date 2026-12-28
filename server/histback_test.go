@@ -130,6 +130,30 @@ func historyBack(t *testing.T, spec string) {
 	}
 	t.Logf("%v after the requests: %d of %d blocks back (%d moved off, %d brought back); the watch read %d times, heard %d notes and called the policy %d times settled, %d internal, %d again; the card %+v",
 		time.Since(start).Round(time.Second), now, was, off, back, counts.Reads, counts.Notes, counts.Settled, counts.Internal, counts.Again, c.Cards)
+	// The next request's TTFT and decode rate on what the policy left: the
+	// blocks back, and a session it opens where the spares were closed.
+	for k := range 3 {
+		p := slices.Clone(ids)
+		p[1], p[2] = int32(3000+k), int32(3000+k)
+		reqStart := time.Now()
+		var first, last time.Time
+		got := 0
+		if err := e.Generate(context.Background(), GenerateOptions{ModelID: "m", Prompt: Prompt{Kind: PromptIDs, IDs: p},
+			MaxTokens: 64, IgnoreEOS: true, Sampling: &engine.Sampler{}}, func(ev Event) error {
+			if ev.Kind == EventToken && ev.Token.ID >= 0 {
+				if got == 0 {
+					first = time.Now()
+				}
+				last = time.Now()
+				got++
+			}
+			return nil
+		}); err != nil {
+			t.Fatalf("the next request %d: %v", k+1, err)
+		}
+		t.Logf("the next request %d: TTFT %.1f ms, decode %.1f tok/s, %d of %d blocks on the card after it",
+			k+1, first.Sub(reqStart).Seconds()*1e3, float64(got-1)/last.Sub(first).Seconds(), instBlocks(lm), nl)
+	}
 	if now < was {
 		owes, busy := lm.owes(), e.generating(lm)
 		var scratch, step, hist uint64
