@@ -385,16 +385,88 @@ func stepFits(t *testing.T, m *model.Model, spec string, io ...Option) {
 // the card, paged through one slot, still runs the prompt in chunks. A
 // budget below a slot and one chunk's scratch is refused by name.
 //
-// VIOLATION SIGNATURE. Without the decline in prepLayer the least budget
-// places a block with no prompt width, in both arms: "the device takes a
-// prompt 1 row a call".
+// The full-card arms are the case as it is met: the tier opens on a free
+// card and reads its budget there, another program then takes the card down
+// to a few MiB (a ballast context), and the placement is made after -- the
+// budget is the card's and the memory is not, so a prompt chunk's scratch is
+// the driver's out-of-memory, not the budget's refusal. The free memory is
+// searched for the least that places.
+//
+// VIOLATION SIGNATURE. Without the decline in prepLayer the least free
+// memory places a block with no prompt width: "the device takes a prompt 1
+// row a call".
 func TestABlockWithNoPromptRoomRunsOnTheCPU(t *testing.T) {
 	m, openOpts := fitModel(t)
+	cards := func(spec string) []Option { return append(slices.Clone(openOpts), WithDevices(spec)) }
 	for _, spec := range stepDevices() {
 		t.Run(spec, func(t *testing.T) { noPromptRoom(t, m, spec, false, openOpts...) })
-		t.Run(spec+"/cards-only", func(t *testing.T) {
-			noPromptRoom(t, m, spec, true, append(slices.Clone(openOpts), WithDevices(spec))...)
-		})
+		t.Run(spec+"/cards-only", func(t *testing.T) { noPromptRoom(t, m, spec, true, cards(spec)...) })
+		t.Run(spec+"/full", func(t *testing.T) { noPromptRoomOnAFullCard(t, m, spec, false, openOpts...) })
+		t.Run(spec+"/full/cards-only", func(t *testing.T) { noPromptRoomOnAFullCard(t, m, spec, true, cards(spec)...) })
+	}
+}
+
+// noPromptRoomOnAFullCard is the full-card arm on spec; cards as in
+// noPromptRoom.
+func noPromptRoomOnAFullCard(t *testing.T, m *model.Model, spec string, cards bool, io ...Option) {
+	b := openBallast(t, spec)
+	ids := m.Vocab.Encode(strings.Repeat("The clerk counted barrels of salt on the upper floor. ", 12), true)[:64]
+	nl := m.Cfg.NLayer
+	type probe struct {
+		n, rows, demoted int
+		st               gpu.Stats
+		budget, free     uint64
+		err              error
+	}
+	place := func(leave uint64, prefill bool) probe {
+		g := fitTier(t, spec, 0, func(*gpu.Config) {})
+		defer g.Close()
+		budget := g.Budgets()[0].Limit
+		if leave > 0 {
+			b.fill(t, leave)
+		}
+		defer b.empty()
+		free, _, _ := b.dev.Mem()
+		in, err := NewInstance(m, len(ids)+16, io...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer in.Close()
+		if err := in.SetDevice(g); err != nil {
+			return probe{n: in.GPULayers(), st: g.Stats(), budget: budget, free: free, err: err}
+		}
+		if prefill {
+			if _, err := in.Prefill(ids); err != nil {
+				t.Fatalf("%d MiB free, %d blocks on the card: %v", free>>20, in.GPULayers(), err)
+			}
+		}
+		return probe{in.GPULayers(), g.ChunkRows(), int(in.DeviceDemotions()), g.Stats(), budget, free, nil}
+	}
+	placed := func(p probe) bool { return p.err == nil && (p.n == nl || !cards && p.n > 0) }
+	open := place(0, false)
+	if !placed(open) {
+		t.Skipf("CARD TOO SMALL: %d of %d blocks on the open card (%v) -- this gate proved nothing here (%s)", open.n, nl, open.err, open.st.LastErr)
+	}
+	lo, hi := uint64(0), open.st.BudgetUsed+slack
+	for hi-lo > 1<<20 {
+		mid := lo + (hi-lo)/2
+		if placed(place(mid, false)) {
+			hi = mid
+		} else {
+			lo = mid
+		}
+	}
+	p := place(hi, true)
+	t.Logf("%s, cards only %v: the least free memory that places is %d MiB (%d MiB refused), the tier's budget %d MiB, %d MiB free at the placement: %d of %d blocks, %d slot(s), %d page-in(s), prompt width %d, chunk rows %d, %d split(s), %d upload(s) refused, %d demotion(s): %s",
+		spec, cards, hi>>20, lo>>20, p.budget>>20, p.free>>20, p.n, nl, p.st.Slots, p.st.PageIns, p.st.ReservedPrompt, p.rows, p.st.PromptSplits, p.st.NoRoom, p.demoted, p.st.LastErr)
+	if p.budget <= p.free {
+		t.Fatalf("the tier's budget (%d MiB) is within the card's free memory (%d MiB): the card was not taken after the open, and this arm is the budget's", p.budget>>20, p.free>>20)
+	}
+	if !placed(p) {
+		t.Fatalf("%d MiB free placed in the search and %d of %d blocks on the prefill's open: %v", hi>>20, p.n, nl, p.err)
+	}
+	if p.rows == 1 || p.st.ReservedPrompt < 2 {
+		t.Fatalf("%d MiB free places %d block(s) with a prompt width of %d: the device takes a prompt %d row a call", p.free>>20, p.n, p.st.ReservedPrompt, p.rows)
 	}
 }
 

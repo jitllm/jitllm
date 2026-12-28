@@ -25,12 +25,16 @@ import (
 )
 
 // TestOneBlockRow is the row for a block that leaves its card no prompt
-// chunk's scratch: the card capped at the least budget on which the tier
-// places a block with no prompt width (gpu.Config.KeepsRowlessBlock, the
-// tier before the decline), every prompt then a row a call. A and A' are two
-// instances of that tier, B one of the shipping tier on the same budget,
-// which leaves the block to the CPU. One model, three instances, one process,
-// each on its own tier of one card (JITLLM_TEST_DEVICES, default cuda:0).
+// chunk's scratch, met as it is met: the tiers open on a free card and read
+// their budgets there, another program (a ballast context) then takes the
+// card down to L bytes free, and each arm is placed after, the card at L free
+// for each. L is the least free memory at which the tier before the decline
+// (gpu.Config.KeepsRowlessBlock) places a block, which it places with no
+// prompt width: every prompt then a row a call. A and A' are two instances on
+// tiers of that kind, B one on the shipping tier, which leaves the block to
+// the CPU. One model, three instances, one process, each on its own tier of
+// one card (JITLLM_TEST_DEVICES, default cuda:0); the ballast holds the card
+// full for the whole row.
 //
 // Each round runs a fresh prefill of JITLLM_ONEROW_PROMPT tokens (512) and a
 // greedy decode of JITLLM_ONEROW_GEN (128) on each arm of a pair, the order
@@ -68,47 +72,62 @@ func TestOneBlockRow(t *testing.T) {
 	maxSeq := promptLen + genLen + 8
 	keep := func(c *gpu.Config) { c.KeepsRowlessBlock = true }
 	ship := func(*gpu.Config) {}
-	open := func(limit uint64, cfg func(*gpu.Config)) (*Instance, *gpu.GPU) {
-		g := fitTier(t, spec, limit, cfg)
-		in := testInstance(t, m, maxSeq)
-		if err := in.SetDevice(g); err != nil {
-			t.Fatalf("a budget of %d: %v", limit, err)
+	b := openBallast(t, spec)
+	// seat places a new instance on g with the card at leave bytes free.
+	seat := func(g *gpu.GPU, leave uint64) *Instance {
+		b.empty()
+		b.fill(t, leave)
+		in, err := NewInstance(m, maxSeq)
+		if err != nil {
+			t.Fatal(err)
 		}
-		return in, g
+		if err := in.SetDevice(g); err != nil {
+			t.Fatalf("%d MiB free: %v", leave>>20, err)
+		}
+		return in
 	}
-	shut := func(in *Instance, g *gpu.GPU) {
-		in.Close()
-		g.Close()
-	}
-
-	in, g := open(0, keep)
-	lo, hi := uint64(0), g.Stats().BudgetUsed
-	shut(in, g)
+	g := fitTier(t, spec, 0, keep)
+	in := seat(g, 0)
+	lo, hi := uint64(0), g.Stats().BudgetUsed+slack
+	in.Close()
+	g.Close()
 	for hi-lo > 1<<20 {
 		mid := lo + (hi-lo)/2
-		in, g := open(mid, keep)
+		g := fitTier(t, spec, 0, keep)
+		in := seat(g, mid)
 		if in.GPULayers() > 0 {
 			hi = mid
 		} else {
 			lo = mid
 		}
-		shut(in, g)
+		in.Close()
+		g.Close()
 	}
-	ia, ga := open(hi, keep)
-	defer shut(ia, ga)
-	ic, gc := open(hi, keep)
-	defer shut(ic, gc)
-	ib, gb := open(hi, ship)
-	defer shut(ib, gb)
+	b.empty()
+	ga, gc, gb := fitTier(t, spec, 0, keep), fitTier(t, spec, 0, keep), fitTier(t, spec, 0, ship)
+	defer ga.Close()
+	defer gc.Close()
+	defer gb.Close()
+	ia := seat(ga, hi)
+	defer ia.Close()
+	ic := seat(gc, hi)
+	defer ic.Close()
+	ib := seat(gb, hi)
+	defer ib.Close()
+	free, _, _ := b.dev.Mem()
 	sa, sb := ga.Stats(), gb.Stats()
-	t.Logf("%s, %s: the least budget the tier places a block on is %d bytes (%d refused); A %d of %d blocks on the card, prompt width %d, chunk rows %d; A' %d; B %d, prompt width %d, chunk rows %d: %s",
-		spec, name, hi, lo, ia.GPULayers(), nl, sa.ReservedPrompt, ga.ChunkRows(), ic.GPULayers(), ib.GPULayers(), sb.ReservedPrompt, gb.ChunkRows(), sb.LastErr)
+	t.Logf("%s, %s: the least free memory the tier places a block with is %d MiB (%d refused), %d MiB free after the three placements; A %d of %d blocks on the card, prompt width %d, chunk rows %d; A' %d; B %d, prompt width %d, chunk rows %d: %s",
+		spec, name, hi>>20, lo>>20, free>>20, ia.GPULayers(), nl, sa.ReservedPrompt, ga.ChunkRows(), ic.GPULayers(), ib.GPULayers(), sb.ReservedPrompt, gb.ChunkRows(), sb.LastErr)
 	if ia.GPULayers() == 0 || ga.ChunkRows() != 1 || ic.GPULayers() != ia.GPULayers() {
-		t.Fatalf("the budget does not make the case: A holds %d block(s) at chunk rows %d, A' %d; the row measures nothing", ia.GPULayers(), ga.ChunkRows(), ic.GPULayers())
+		t.Fatalf("the card does not make the case: A holds %d block(s) at chunk rows %d, A' %d; the row measures nothing", ia.GPULayers(), ga.ChunkRows(), ic.GPULayers())
 	}
 	if ib.GPULayers() != 0 {
-		t.Fatalf("B holds %d block(s) on the budget A holds its block with no prompt width on: the decline did not run", ib.GPULayers())
+		t.Fatalf("B holds %d block(s) with the card at the free memory A holds its block with no prompt width at: the decline did not run", ib.GPULayers())
 	}
+	if d := ia.DeviceDemotions() + ic.DeviceDemotions() + ib.DeviceDemotions(); d > 0 {
+		t.Fatalf("a device failed %d time(s) during the placements on the full card: %s", d, ga.Err())
+	}
+	at := [3]int{ia.GPULayers(), ic.GPULayers(), ib.GPULayers()}
 
 	ids := m.Vocab.Encode(strings.Repeat("The history of the printing press began in the workshops of the fifteenth century. ", promptLen), true)[:promptLen]
 	type sample struct{ ttft, tps float64 }
@@ -228,6 +247,9 @@ func TestOneBlockRow(t *testing.T) {
 		}
 		if !pair(fmt.Sprintf("pass %d A/B", pass), ia, ib) {
 			t.Errorf("pass %d: an A/B ratio's IQR/median is over 0.10: the row is refused", pass)
+		}
+		if now := [3]int{ia.GPULayers(), ic.GPULayers(), ib.GPULayers()}; now != at {
+			t.Fatalf("pass %d: the placements moved during the row: A, A', B %v -> %v", pass, at, now)
 		}
 	}
 }
