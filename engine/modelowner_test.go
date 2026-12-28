@@ -27,6 +27,8 @@ func (d *ownerFake) ReleaseModel(uint64) {
 	}
 }
 
+func (d *ownerFake) CloseModel(m uint64, _ device.Homer) { d.ReleaseModel(m) }
+
 // TestADeviceKeepsAModelForItsInstances holds the design's shape (instance
 // paging, step 5): a device keeps what a model placed while an instance
 // holds it there, the last instance's release gives it back -- never one

@@ -223,7 +223,7 @@ type Instance struct {
 	// staging binds beside the instance's own call.
 	layers []model.Layer
 	bind   sync.Mutex
-	// cpuOwner and cardOwner are the devices this instance holds the model
+	// execOwner and cardOwner are the devices this instance holds the model
 	// on: the CPU device for a root instance, and the attached card
 	// (holdOn); each goes at Close.
 	execOwner executions
