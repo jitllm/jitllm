@@ -3,10 +3,9 @@ package cpudev
 import (
 	"cmp"
 	"fmt"
-	"runtime"
 	"slices"
-	"sync"
 	"sync/atomic"
+	"time"
 	"unsafe"
 
 	"github.com/jitllm/jitllm/sched"
@@ -261,7 +260,7 @@ func (e *Exec) PrepLayers(lis []int, ps []*nn.LayerPlan) {
 	}
 	blocks := make([]*Block, len(lis))
 	errs := make([][2]error, len(lis))
-	sideBySide(len(lis), func(i int) {
+	sideBySide(e.comp.forms.fan, len(lis), func(i int) {
 		if held[i] {
 			blocks[i], errs[i] = e.formBlock(specs[i])
 		}
@@ -273,19 +272,14 @@ func (e *Exec) PrepLayers(lis []int, ps []*nn.LayerPlan) {
 	}
 }
 
-// sideBySide runs f for each of 0 to n-1 on as many goroutines as the
-// process runs, each taking the next.
-func sideBySide(n int, f func(int)) {
-	var next atomic.Int64
-	var wg sync.WaitGroup
-	for range min(runtime.GOMAXPROCS(0), n) {
-		wg.Go(func() {
-			for i := int(next.Add(1)) - 1; i < n; i = int(next.Add(1)) - 1 {
-				f(i)
-			}
-		})
-	}
-	wg.Wait()
+// sideBySide runs f for each of 0 to n-1 on the goroutines fan grants, each
+// taking the next (composer.Fan.Each).
+func sideBySide(fan composer.Fan, n int, f func(int)) {
+	fan.Each(n, func(take func() (int, bool)) {
+		for i, ok := take(); ok; i, ok = take() {
+			f(i)
+		}
+	})
 }
 
 // specOf is what block li is composed from by plan p, its rows' table
@@ -352,6 +346,10 @@ func (e *Exec) NotePrep(err error) { e.comp.Note(err) }
 
 // SetSpinning sets whether the execution's idle workers spin (nn.Spinner).
 func (e *Exec) SetSpinning(on bool) { e.workers.SetSpinning(on) }
+
+// SpinFor has the execution's idle workers spin for d before parking
+// (nn.Spinner).
+func (e *Exec) SpinFor(d time.Duration) { e.workers.SetSpinFor(d) }
 
 // Workers is the execution's worker count (nn.Threaded).
 func (e *Exec) Workers() int { return e.workers.Workers() }
@@ -481,8 +479,14 @@ func (e *Exec) leave() {
 	}
 }
 
-// Decoding records that the instance is decoding now (nn.DecodeSharer).
-func (e *Exec) Decoding() { e.seat.Touch() }
+// Decoding records that the instance is decoding now (nn.DecodeSharer), on
+// its seat and on the crews every model's instances share (sched.Crews.Ran).
+func (e *Exec) Decoding() {
+	e.seat.Touch()
+	if e.cpu != nil {
+		e.cpu.crews.Ran()
+	}
+}
 
 // OthersDecoding reports whether another instance on the CPU device is
 // decoding (nn.DecodeSharer).
@@ -556,7 +560,7 @@ func (e *Exec) AccountOn(dev string) (nn.Account, bool) {
 	if dev != nn.CPU {
 		return nn.Account{}, false
 	}
-	return nn.Account{Steps: e.steps, Forms: e.Composed(), Asks: e.comp.forms.Asks(), Composing: e.comp.forms.Took(), Passes: e.comp.forms.PassTimes(), FormErr: e.comp.Err(),
+	return nn.Account{Steps: e.steps, Forms: e.Composed(), Asks: e.comp.forms.Asks(), Composing: e.comp.forms.Took(), Forming: e.comp.forms.Forming(), Passes: e.comp.forms.PassTimes(), FormErr: e.comp.Err(),
 		RowsDeclined: e.rowsDeclined()}, true
 }
 

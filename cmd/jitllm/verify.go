@@ -34,12 +34,12 @@ func verifyCmd(args []string) error {
 		"movement count as a TIE rather than a disagreement")
 	// "The device agrees with the host" is a claim about one device, so the
 	// harness takes the same device grammar as run.
-	dev := fs.String("devices", "auto", "which device(s) to verify; the -devices grammar")
+	dev := fs.String("devices", deviceDefault("verify"), "which device(s) to verify; the -devices grammar")
 	n := fs.Int("n", 32, "tokens to generate")
 	// 0 asks the device, like run's.
 	vram := memoryFlag(fs, "vram", "device weight budget, bytes or 3G/512M, or a percent of the device's total; 0 asks the device")
 	maxmem := memoryFlag(fs, "maxmem", "host weight residency budget, bytes or 3G/512M, or a percent of the host's total; 0 works it out")
-	ab := fs.String("ab", "", "instead of verifying, run a paired A/B: split, submit, head, graph, softmax, fuse, actfuse, ropetab, persist, persistdeps, persistdeps-grid, persist-aa, gateup, gateup-aa, gateup2, gateup2-aa, addnorm, addnorm-aa, qkvgemm, qkvgemm-aa, attnchunk, attnpair, cardhits, cardhits-force, cardhits-aa, spaceclasses, spaceclasses-aa, chain, chain-aa, pieces, pieces-aa, ldmatrix, ldmatrix-aa, sync-spin, sync-block, sync-yield, sync-aa, gate, gate-hits, gate-aa or regs")
+	ab := fs.String("ab", "", "instead of verifying, run a paired A/B: submit, head, graph, persist, persist-aa, persistdeps, persistdeps-grid, cardhits, cardhits-force, cardhits-aa, spaceclasses, spaceclasses-aa, chain, chain-aa, pieces, pieces-aa, ldmatrix, ldmatrix-aa, sync-spin, sync-block, sync-yield, sync-aa, gate, gate-hits, gate-aa or regs")
 	rounds := fs.Int("rounds", 21, "A/B rounds")
 	prefill := fs.Int("prefill", 0, "gate the BATCHED device prefill: prefill this many tokens on both tiers and diff; with -ab ldmatrix, the prompt each arm is timed on (default 512)")
 	depth := fs.Int("depth", 0, "context depth to run an -ab arm at; attention is 1% of a token at 0 and 30% at 1536")
@@ -80,11 +80,8 @@ func verifyCmd(args []string) error {
 	if *ab == "ldmatrix" || *ab == "ldmatrix-aa" {
 		return abPrefill(m, io, *dev, *vram, *ab, *prefill, *rounds)
 	}
-	// The split tuner is pinned: a k-split is the f32 reduction order, so two
-	// instances that tuned separately differ in the last bits, and on a deep
-	// hybrid that difference is amplified past any useful diff. It goes before
-	// gpuOptions so JITLLM_GPU_TUNE still overrides it; the rate below is
-	// therefore a fitted-split rate.
+	// Unprobed: the devices stay in the order -devices lists them. Before
+	// gpuOptions, so JITLLM_GPU_TUNE still overrides it.
 	g, err := gpu.OpenWith(append([]gpu.Option{
 		gpu.WithDevices(*dev), gpu.WithBudget(*vram),
 		gpu.WithDeviceTune(gpu.TuneOff)}, gpuOptions()...)...)
@@ -310,12 +307,6 @@ func prefillDiff(m *model.Model, io []engine.Option, g *gpu.GPU, ntok, n int) er
 	if ntok < 2 {
 		return fmt.Errorf("verify -prefill: want at least 2 tokens")
 	}
-	// Both splits are pinned to one segment, which removes the two
-	// reassociations unrelated to batching and makes the batched path
-	// bit-identical to the per-token one; the gate is equality. Set before the
-	// first PrepLayer, which is where initScratch reads them.
-	os.Setenv("JITLLM_GPU_SPLIT", "1")
-	os.Setenv("JITLLM_GPU_ACCSPLIT", "1")
 	// Real text, not random ids: a random stream is off-distribution and sits
 	// on argmax ties. The text must also vary within a chunk, since identical
 	// rows hide a broken row mapping.
@@ -424,7 +415,7 @@ func prefillDiff(m *model.Model, io []engine.Option, g *gpu.GPU, ntok, n int) er
 	}
 	bad, worst := cmp("batched", batched, perTok, true)
 	cbad, cworst := cmp("control", perTok, control, false)
-	fmt.Printf("\nprefill %d tok + %d decode, splits pinned to 1\n", ntok, n)
+	fmt.Printf("\nprefill %d tok + %d decode\n", ntok, n)
 	fmt.Printf("  batched vs per-token   %d/%d disagree, max|dlogit| %.3g\n", bad, len(batched), worst)
 	fmt.Printf("  per-token vs itself    %d/%d disagree, max|dlogit| %.3g   CONTROL\n", cbad, len(control), cworst)
 	if cworst != 0 {
@@ -725,16 +716,11 @@ func abRun(m *model.Model, io []engine.Option, g *gpu.GPU, which string, n, roun
 		return
 	}
 	defer s.Close()
-	// attnchunk and attnpair compare host attention layouts, which do not run
-	// at all with the blocks on a device; every other arm needs the device.
-	hostArm := which == "attnchunk" || which == "attnpair"
-	if !hostArm {
-		if err := s.SetDevice(g); err != nil {
-			panic(err)
-		}
-		if s.GPULayers() == 0 {
-			panic(fmt.Errorf("the device took no blocks; there is nothing to compare"))
-		}
+	if err := s.SetDevice(g); err != nil {
+		panic(err)
+	}
+	if s.GPULayers() == 0 {
+		panic(fmt.Errorf("the device took no blocks; there is nothing to compare"))
 	}
 	if depth > 0 {
 		ids := make([]int32, depth)
@@ -819,59 +805,6 @@ func abRun(m *model.Model, io []engine.Option, g *gpu.GPU, which string, n, roun
 		}
 		a = bench.Case{Name: "shipped registers", Fn: step}
 		b = bench.Case{Name: fmt.Sprintf("capped at %d registers", maxRegs), Fn: func(it int) { runOn(s2, it) }}
-	case "attnchunk":
-		// Needs -depth to mean anything. With GQA, adjacent query heads share
-		// a kv head; one head per task scatters them across workers.
-		// JITLLM_AB_CHUNK sets B's width: only chunk == gqa puts a whole
-		// sharing group on one worker, at a cost in parallelism.
-		bc := 2
-		if v := os.Getenv("JITLLM_AB_CHUNK"); v != "" {
-			if k, err := strconv.Atoi(v); err == nil && k > 0 {
-				bc = k
-			}
-		}
-		a = bench.Case{Name: "1 head per task", Fn: func(it int) { s.SetAttnChunk(1); step(it) }}
-		b = bench.Case{Name: fmt.Sprintf("%d heads per task", bc), Fn: func(it int) { s.SetAttnChunk(bc); step(it) }}
-	case "kvlayout":
-		// The KV layout is baked at NewInstance, so it cannot be alternated
-		// inside one Instance. This case exists only to say so.
-		panic(fmt.Errorf("use -kvlayout, not -ab kvlayout: the layout is fixed " +
-			"when a State is created, so it cannot be alternated inside one"))
-	case "attnpair":
-		// Both arms at a chunk of 2, which pairing requires, so the only
-		// difference is whether one K (and V) load serves two heads.
-		//
-		// JITLLM_AB_PAIR selects what B shares: 1 scores, 2 accumulate, 3 both.
-		bp := 3
-		if v := os.Getenv("JITLLM_AB_PAIR"); v != "" {
-			if k, err := strconv.Atoi(v); err == nil && k >= 1 && k <= 3 {
-				bp = k
-			}
-		}
-		// JITLLM_AB_SHIP=1 makes A the shipping configuration (one head per
-		// task, unpaired), which prices the chunk change too. Do not compose
-		// the two ratios.
-		// JITLLM_AB_PAIR_A sets what A shares, so the marginal value of one
-		// half is measured on top of the other (A=2 against B=3 prices scores
-		// pairing on top of accumulate pairing).
-		ap := -1
-		if v := os.Getenv("JITLLM_AB_PAIR_A"); v != "" {
-			if k, err := strconv.Atoi(v); err == nil && k >= 0 && k <= 3 {
-				ap = k
-				if k == 0 {
-					ap = -1
-				}
-			}
-		}
-		an, ac := fmt.Sprintf("paired(%d), 2 heads/task", ap), 2
-		if ap < 0 {
-			an = "unpaired, 2 heads/task"
-		}
-		if os.Getenv("JITLLM_AB_SHIP") != "" {
-			an, ac = "shipping: 1 head/task, unpaired", 1
-		}
-		a = bench.Case{Name: an, Fn: func(it int) { s.SetAttnChunk(ac); s.SetAttnPair(ap); step(it) }}
-		b = bench.Case{Name: fmt.Sprintf("paired(%d), 2 heads/task", bp), Fn: func(it int) { s.SetAttnChunk(2); s.SetAttnPair(bp); step(it) }}
 	case "head":
 		if !s.HeadOnDevice() {
 			panic(fmt.Errorf("the device did not take the head; there is nothing to compare"))
@@ -1081,7 +1014,7 @@ func abRun(m *model.Model, io []engine.Option, g *gpu.GPU, which string, n, roun
 		a = bench.Case{Name: "per-op launches", Fn: func(it int) { g.Persist = false; step(it) }}
 		b = bench.Case{Name: "per-op launches (again)", Fn: func(it int) { g.Persist = false; step(it) }}
 	default:
-		panic(fmt.Errorf("jitllm: -ab takes regs, attnchunk, kvlayout, attnpair, head, submit, graph, persist, persistdeps, persistdeps-grid, persist-aa, cardhits, cardhits-force, cardhits-aa, spaceclasses, spaceclasses-aa, sync-spin, sync-block, sync-yield, sync-aa, gate, gate-hits or gate-aa, not %q", which))
+		panic(fmt.Errorf("jitllm: -ab takes regs, head, submit, graph, persist, persist-aa, persistdeps, persistdeps-grid, cardhits, cardhits-force, cardhits-aa, spaceclasses, spaceclasses-aa, chain, chain-aa, pieces, pieces-aa, ldmatrix, ldmatrix-aa, sync-spin, sync-block, sync-yield, sync-aa, gate, gate-hits or gate-aa, not %q", which))
 	}
 	r := bench.AB(a, b, rounds, n)
 	fmt.Printf("\n%d blocks on device\n%s\n", s.GPULayers(), r)

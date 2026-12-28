@@ -2,6 +2,7 @@ package cpu
 
 import (
 	"runtime"
+	"time"
 
 	"github.com/jitllm/jitllm/sched"
 )
@@ -153,6 +154,10 @@ func (p *Pool) Unfuse() { p.run.Unfuse() }
 // SetSpinning switches the workers between spinning for the next region and
 // parking at once (sched.Pool.SetSpinning).
 func (p *Pool) SetSpinning(on bool) { p.run.SetSpinning(on) }
+
+// SetSpinFor has the workers spin for d before parking, until the next
+// SetSpinning (sched.Pool.SetSpinFor).
+func (p *Pool) SetSpinFor(d time.Duration) { p.run.SetSpinFor(d) }
 
 // Spinning reports what SetSpinning last chose.
 func (p *Pool) Spinning() bool { return p.run.Spinning() }

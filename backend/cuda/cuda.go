@@ -78,6 +78,8 @@ type Driver struct {
 	// instance a context is created on, where v1 identifies the physical GPU.
 	cuDeviceGetUuid   func(*byte, CUdevice) CUresult
 	cuDeviceGetUuidV2 func(*byte, CUdevice) CUresult
+	// nvml states the clock a card reaches, nil where it does not load.
+	nvml *nvml
 
 	// Stream capture and graph replay, bound only if the driver has all of them,
 	// so a driver too old for graphs degrades to issuing launches one at a time.
@@ -315,6 +317,7 @@ func Load() (*Driver, error) {
 	drv.loadFuncAttrs(lib)
 	drv.loadPeer(lib)
 	drv.loadSched(lib)
+	drv.nvml = loadNVML()
 	return drv, nil
 }
 

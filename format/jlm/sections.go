@@ -815,8 +815,6 @@ func decodeConfig(b []byte) (*Config, error) {
 		case c.NRot >= c.HeadDim:
 			return nil, fmt.Errorf("jlm: rotary width %d leaves no un-rotated half of a %d-wide head",
 				c.NRot, c.HeadDim)
-		case c.HeadDimV == 0:
-			return nil, fmt.Errorf("jlm: kv_lora_rank %d with no value head width", c.KVLoraRank)
 		}
 	}
 	// A group count that does not divide the experts would leave a ragged

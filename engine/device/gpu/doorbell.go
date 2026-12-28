@@ -84,9 +84,12 @@ type doorbell struct {
 // gateOn says the next decode step's streamed blocks on the card pass their
 // page gates (Config.NoCardGate the other arm): where the device has them.
 // Where the host could run a miss (a session that splits) the rates price one
-// uploaded no dearer than run there (missUploads), since a gate's miss is
-// always uploaded; where it could not, the gate competes with the mid-block
-// read, the other way to bring the page (gateBeatsRead).
+// uploaded no dearer than run there, since a gate's miss is always uploaded;
+// where it could not, the gate competes with the mid-block read, the other way
+// to bring the page (gateBeatsRead). It only asks: missUploads counts the
+// steps it is called for and sends some to be measured again, and a question
+// must not move that schedule. WithMissAlternate's probe takes the steps by
+// turns itself, so it runs ungated.
 func (g *devTier) gateOn() bool {
 	if g.door == nil || g.NoCardGate {
 		return false
@@ -94,7 +97,11 @@ func (g *devTier) gateOn() bool {
 	if g.split == nil {
 		return g.gateBeatsRead()
 	}
-	return g.missUploads(nil, 1, 1, false)
+	if g.kb.missAlternate {
+		return false
+	}
+	cheaper, _, _ := g.missCheaper(1, 1)
+	return cheaper
 }
 
 // gateBeatsRead says the card waits no longer a byte for its gates' fills than

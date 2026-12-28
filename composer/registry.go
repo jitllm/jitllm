@@ -5,6 +5,7 @@ import (
 	"maps"
 	"runtime"
 	"slices"
+	"sync"
 	"sync/atomic"
 
 	"github.com/jitllm/jitllm/composer/ir"
@@ -46,9 +47,15 @@ type Device struct {
 	// the workgroups resident on it.
 	Shared int
 	// UnitShared, where Shared is not stated, is the same measured on the
-	// device (probe.UnitShared). It counts a split's wave alone: Shared
-	// also bounds one workgroup's memory, which a unit's does not state.
+	// device (probe.UnitShared). It counts a split's wave alone: it is the
+	// unit's pool, and bounds no single workgroup.
 	UnitShared int
+	// GroupShared is the bytes of workgroup memory ONE workgroup may
+	// declare (backend.GroupShared): Vulkan's maxComputeSharedMemorySize,
+	// CUDA's opt-in per-block limit, Metal's maxThreadgroupMemoryLength,
+	// HIP's per-block LDS. groupShared is that figure, and a form past it,
+	// or a form declaring any on a device that states none, is refused.
+	GroupShared int
 	// ISA, on a CPU, is the instruction sets it executes, as engine/device/cpu names
 	// them (cpu.ISA's bits): an x86's, or on arm64 FEAT_DotProd.
 	ISA uint64
@@ -124,6 +131,19 @@ type Device struct {
 	// past which the call enters its code as a system call (Code.Long);
 	// 0 enters every call directly.
 	LongCall int64
+}
+
+// groupShared is the bytes of workgroup memory one workgroup formed for d may
+// declare: the cap d states for a workgroup, held under its unit's pool
+// where it states both. A unit's pool is not a workgroup's cap (a CUDA
+// block's opt-in limit is the pool less its reserve), so a device that
+// states no cap gets 0, and a form that declares workgroup memory is
+// refused on it at lowering.
+func (d Device) groupShared() int {
+	if d.GroupShared > 0 && d.Shared > 0 {
+		return min(d.GroupShared, d.Shared)
+	}
+	return d.GroupShared
 }
 
 // groupMost is the most threads a workgroup formed for d takes: 1024, every
@@ -256,6 +276,9 @@ type Registry struct {
 	// here, where set, counts what this view and its copies formed afresh
 	// of the cache they share with other views (View).
 	here *atomic.Int64
+	// fan is how many goroutines this registry's walks side by side run on
+	// (SetFan); nil is the process's GOMAXPROCS.
+	fan Fan
 }
 
 // View is r with a count of its own of what it forms (FormedHere), over r's
@@ -610,3 +633,47 @@ func (p *Prim) own(of int) {
 		mark(&p.Stores[i].Out)
 	}
 }
+
+// Fan is how many goroutines a walk of kernels side by side runs on, of the
+// want it could use, and the release that gives them back once they are
+// done: the caller's goroutine is one of them, so the answer is at least 1.
+// A process composing beside a model it runs hands its scheduler's
+// (sched.Crews.Fan), so a formation takes the cores lent to it and no more.
+// A nil Fan is the process's GOMAXPROCS.
+type Fan func(want int) (n int, release func())
+
+// Of is f asked for want goroutines, nil answered by GOMAXPROCS.
+func (f Fan) Of(want int) (int, func()) {
+	if f == nil {
+		return max(min(runtime.GOMAXPROCS(0), want), 1), func() {}
+	}
+	return f(min(runtime.GOMAXPROCS(0), want))
+}
+
+// Each runs work on the caller's goroutine and on the goroutines past it
+// that f grants, asked once for the walk's whole length: each work takes
+// indices 0 to n-1 from its take until it is out, and the grant goes back
+// once every one is. A walk started inside a walk holding every grant runs
+// on its caller alone. Widening onto the grants other walks give back was
+// measured: on two lent cores it loaded no sooner and delayed the decoding
+// model's answers during the load.
+func (f Fan) Each(n int, work func(take func() (int, bool))) {
+	var next atomic.Int64
+	take := func() (int, bool) {
+		i := int(next.Add(1)) - 1
+		return i, i < n
+	}
+	g, done := f.Of(n)
+	defer done()
+	var wg sync.WaitGroup
+	for range g - 1 {
+		wg.Go(func() { work(take) })
+	}
+	work(take)
+	wg.Wait()
+}
+
+// SetFan has every formation r and its copies make walk side by side on what
+// f grants. It is set before r forms anything; a view of r made after
+// takes it, and a view may set its own.
+func (r *Registry) SetFan(f Fan) { r.fan = f }

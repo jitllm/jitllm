@@ -34,42 +34,42 @@ type Jam struct {
 
 func (Jam) Name() string { return "jam" }
 
-func (p Jam) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		if k.Unwide {
-			return nil, false, nil
-		}
-		for o, l := range k.Loops {
-			in := k.innerLoops(o)
-			if l.Lanes > 0 || l.Wide > 0 || l.Count == 0 && l.Trip%p.Lanes != 0 || len(in) != 1 || len(k.innerLoops(in[0])) > 0 {
-				continue
-			}
-			i := in[0]
-			folds := k.foldsOf(i)
-			budget := p.Sums - k.temps(i, p.Temps)
-			if len(folds) == 0 {
-				continue
-			}
-			n, strip := l.Trip/p.Lanes, l.Count > 0
-			if strip || n*len(folds) > budget {
-				// As many vectors a trip as the budget holds, a power of two
-				// so the trips that do not fill them are a mask.
-				n, strip = 1, true
-				most := p.Strip
-				if pos := k.Positions; pos != nil && pos.Loop == i {
-					most = max(most, p.Positions)
-				}
-				for 2*n <= max(1, most) && 2*n*len(folds) <= budget && (l.Count > 0 || 2*n*p.Lanes <= l.Trip) {
-					n *= 2
-				}
-			}
-			if n*len(folds) > budget || len(k.foldsOf(o)) > 0 || !k.jammable(o, i) {
-				continue
-			}
-			return []*Kernel{k.jam(o, i, p, strip, n)}, true, nil
-		}
+func (p Jam) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p Jam) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	if k.Unwide {
 		return nil, false, nil
-	})
+	}
+	for o, l := range k.Loops {
+		in := k.innerLoops(o)
+		if l.Lanes > 0 || l.Wide > 0 || l.Count == 0 && l.Trip%p.Lanes != 0 || len(in) != 1 || len(k.innerLoops(in[0])) > 0 {
+			continue
+		}
+		i := in[0]
+		folds := k.foldsOf(i)
+		budget := p.Sums - k.temps(i, p.Temps)
+		if len(folds) == 0 {
+			continue
+		}
+		n, strip := l.Trip/p.Lanes, l.Count > 0
+		if strip || n*len(folds) > budget {
+			// As many vectors a trip as the budget holds, a power of two
+			// so the trips that do not fill them are a mask.
+			n, strip = 1, true
+			most := p.Strip
+			if pos := k.Positions; pos != nil && pos.Loop == i {
+				most = max(most, p.Positions)
+			}
+			for 2*n <= max(1, most) && 2*n*len(folds) <= budget && (l.Count > 0 || 2*n*p.Lanes <= l.Trip) {
+				n *= 2
+			}
+		}
+		if n*len(folds) > budget || len(k.foldsOf(o)) > 0 || !k.jammable(o, i) {
+			continue
+		}
+		return []*Kernel{k.jam(o, i, p, strip, n)}, true, nil
+	}
+	return nil, false, nil
 }
 
 // jammable reports whether outer loop o's iteration moves the loads of

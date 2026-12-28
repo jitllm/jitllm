@@ -16,29 +16,29 @@ type Periods struct {
 
 func (Periods) Name() string { return "periods" }
 
-func (p Periods) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		var m *Kernel
-		for c := range k.Loops {
-			l := k.Loops[c]
-			if l.Count > 0 || l.Lanes > 0 || l.Range || l.Trip < 2 || k.hasInner(c) || k.storesAt(c) || len(k.foldsOf(c)) == 0 {
-				continue
-			}
-			u := k.period(c, p.Most)
-			if u < 2 || l.Trip%u != 0 {
-				continue
-			}
-			if m == nil {
-				m = k.clone()
-			}
-			m.unrollBy(c, u)
+func (p Periods) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p Periods) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	var m *Kernel
+	for c := range k.Loops {
+		l := k.Loops[c]
+		if l.Count > 0 || l.Lanes > 0 || l.Range || l.Trip < 2 || k.hasInner(c) || k.storesAt(c) || len(k.foldsOf(c)) == 0 {
+			continue
+		}
+		u := k.period(c, p.Most)
+		if u < 2 || l.Trip%u != 0 {
+			continue
 		}
 		if m == nil {
-			return nil, false, nil
+			m = k.clone()
 		}
-		m.compact()
-		return []*Kernel{m}, true, nil
-	})
+		m.unrollBy(c, u)
+	}
+	if m == nil {
+		return nil, false, nil
+	}
+	m.compact()
+	return []*Kernel{m}, true, nil
 }
 
 // period is the longest period, a power of two at most most, that loop c's

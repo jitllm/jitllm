@@ -12,14 +12,16 @@ import (
 )
 
 // TestStepRowsStatesTheRaggedHead holds the tier to the width of ragged step
-// its caller states (gpu.Config.StepRows): at 0 no per-row logits and no
-// composed sample over rows are formed at placement, at the server's width
-// both are, and the decode a card serves answers the same either way. Each
-// arm is held to the counter that says what it selected -- the bytes of
-// per-row logits the card holds and the sample forms it names -- not to a
-// call having succeeded, and the 0 arm is the violation of the other's:
-// a tier that formed the head at 0 fails the first check, a tier that did
-// not at the server's width fails the second.
+// its caller states (gpu.Config.StepRows): at 0 no per-row logits are held,
+// at the server's width they are, and the decode a card serves answers the
+// same either way. The composed sample over rows is formed at either width: a
+// prompt's chunk that wants every row's logits takes it, and nothing is formed
+// at a step. At 0 it is formed at one row count only, that chunk's. Each arm
+// is held to the counter that says what it selected -- the bytes of per-row
+// logits the card holds and the sample forms it names -- not to a call having
+// succeeded, and the 0 arm is the violation of the other's: a tier that
+// formed the step's head at 0 fails the first check, a tier that did not at
+// the server's width fails the second.
 func TestStepRowsStatesTheRaggedHead(t *testing.T) {
 	for _, file := range []string{"synth-qwen35moe-hybrid-mtp-q8_0.gguf", "synth-deepseek-lite"} {
 		t.Run(file, func(t *testing.T) {
@@ -70,21 +72,22 @@ func TestStepRowsStatesTheRaggedHead(t *testing.T) {
 						}
 						return out, g.Stats(), g.VRAM()[0]
 					}
-					ragged := func(v gpu.VRAM) bool {
+					// ragged is the sample forms over more rows than one.
+					ragged := func(v gpu.VRAM) (names []string) {
 						for _, f := range v.Forms {
 							if strings.Contains(f.Name, "sample") && !strings.Contains(f.Name, "rows 1 ") {
-								return true
+								names = append(names, f.Name)
 							}
 						}
-						return false
+						return names
 					}
 					none, sNone, vNone := run(t, 0)
 					some, sSome, vSome := run(t, MaxStepRows)
-					if sNone.RowLogitsBytes != 0 || ragged(vNone) {
+					if sNone.RowLogitsBytes != 0 || len(ragged(vNone)) > 1 {
 						t.Errorf("0 step rows: %d bytes of per-row logits and the sample forms %v: the ragged head was formed for a step nobody stated",
-							sNone.RowLogitsBytes, vNone.Forms)
+							sNone.RowLogitsBytes, ragged(vNone))
 					}
-					if sSome.RowLogitsBytes == 0 || !ragged(vSome) {
+					if sSome.RowLogitsBytes == 0 || len(ragged(vSome)) == 0 {
 						t.Errorf("%d step rows: %d bytes of per-row logits and the sample forms %v: the ragged head was not formed for the step stated",
 							MaxStepRows, sSome.RowLogitsBytes, vSome.Forms)
 					}

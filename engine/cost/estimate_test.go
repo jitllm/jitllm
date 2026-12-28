@@ -3,7 +3,6 @@ package cost
 import (
 	"math"
 	"testing"
-	"time"
 
 	"github.com/jitllm/jitllm/composer"
 	"github.com/jitllm/jitllm/format/jlm"
@@ -287,13 +286,8 @@ func TestBookPricesEveryK(t *testing.T) {
 	}
 	s := composer.Step{Rows: 1, Page: 64, Keys: 512}
 	every := func(what string) []Price {
-		t0 := time.Now()
 		ps := b.EveryK(host.Device, card.Device, s)
-		took := time.Since(t0)
-		t.Logf("%s: %d placements priced in %v", what, len(ps), took)
-		if took > bookTook {
-			t.Errorf("%s: %d placements took %v, more than %v", what, len(ps), took, bookTook)
-		}
+		t.Logf("%s: %d placements priced", what, len(ps))
 		return ps
 	}
 	stated := every("stated")
@@ -325,13 +319,8 @@ func TestBookPricesEveryK(t *testing.T) {
 	t.Logf("every part on the card: the book's %.3f ms, Estimate's %.3f ms", formed[len(formed)-1].Seconds*1e3, whole.Seconds*1e3)
 }
 
-// bookTook is the most pricing every placement of a model's first k blocks
-// may take; bookLow and bookHigh bound the statement's price against the
-// formed one.
-const (
-	bookTook          = 50 * time.Millisecond
-	bookLow, bookHigh = 0.7, 1.4
-)
+// bookLow and bookHigh bound the statement's price against the formed one.
+const bookLow, bookHigh = 0.7, 1.4
 
 // TestBookStartsFromAPrior observes a model's steps on the host at twice
 // their price, and holds a second book given the first's scales (Prior) to

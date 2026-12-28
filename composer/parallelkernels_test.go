@@ -17,7 +17,7 @@ import (
 func TestKernelsFormedSideBySideAreTheSerialKernels(t *testing.T) {
 	f := newSynth(t, jlm.TypeF32)
 	for _, d := range []composer.Device{
-		{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32},
+		{Kind: composer.DeviceGPU, GroupShared: 48 << 10, Slots: 80 * 2048, Lanes: 32},
 		{Kind: composer.DeviceCPU, Slots: 6, Lanes: 8, ExactDiv: true},
 	} {
 		par := composer.Default()

@@ -659,6 +659,23 @@ func ordinalOf(d backend.Device) int {
 	return -1
 }
 
+// canonicalName is the name a -devices entry naming d alone gives it: its
+// backend and its ordinal, "cuda:1", "vulkan:0", "hip:0", or "metal"; "" for
+// a device whose backend states no ordinal.
+func canonicalName(d backend.Device) string {
+	if d == nil {
+		return ""
+	}
+	if d.API() == "msl" {
+		return "metal"
+	}
+	n := ordinalOf(d)
+	if n < 0 {
+		return ""
+	}
+	return DeviceName(d.API() + ":" + strconv.Itoa(n))
+}
+
 // hostBackends is the backends' device constructors, held by the option set
 // so a gate can put a fake host behind a spec and count what the spec
 // resolves to.
@@ -1150,7 +1167,7 @@ func whyShare(o openOpts) string {
 // A floor (KeepFree) is memory the device does not have: the rule runs on free
 // less the floor, and a maximum asked caps what it gives.
 func budgetFor(d backend.Device, ask uint64, src string, floor, headroom uint64) (uint64, string) {
-	name := DeviceName(d.API())
+	name := nn.BackendName(d.API())
 	if ask > 0 && floor == 0 {
 		return ask, src
 	}
@@ -1283,12 +1300,19 @@ func specText(s string) string {
 
 // Budget is one device's allowance and where it comes from, so a report can
 // say "out of the card" or "out of the host's memory" beside the figure.
+// Limit and Used count everything the tier holds on the device, not only
+// weights: GPU.VRAM breaks Used down into weights and the buffers beside
+// them, and names the blocks the device runs.
 type Budget struct {
 	Device string // the device label, ordinal included
 	Name   string // the name -devices gave it (cuda:0, vulkan:1), as a placement names it
-	Limit  uint64 // resident weight bytes this device may hold
-	Used   uint64 // what it has charged against Limit
-	Why    string // where Limit came from, in words
+	// Limit is the bytes the tier may charge on this device: the blocks'
+	// weights, the head, the history, the recurrent state, the scratches and
+	// the driver's rounding of them.
+	Limit uint64
+	// Used is what it has charged against Limit now.
+	Used uint64
+	Why  string // where Limit came from, in words
 	// Floor is the memory the device keeps free (KeepFree), 0 none.
 	Floor uint64
 	Pool  string // the heap Limit is spent from
@@ -1339,7 +1363,7 @@ type Hardware struct {
 func (g *GPU) Hardware() []Hardware {
 	out := make([]Hardware, 0, len(g.devs))
 	for _, d := range g.devs {
-		h := Hardware{Ref: DeviceName(d.dev.API()) + ":" + d.dev.Name(), Name: d.name}
+		h := Hardware{Ref: nn.BackendName(d.dev.API()) + ":" + d.dev.Name(), Name: d.name}
 		if o := ordinalOf(d.dev); o >= 0 {
 			h.Ref = DeviceName(d.dev.API() + ":" + strconv.Itoa(o))
 		}
@@ -1386,15 +1410,18 @@ func (g *GPU) Budgets() []Budget {
 
 // HostReserved is how many bytes of the host's memory this tier holds now: what
 // the devices on the host's memory have charged to their pool (blocks, KV
-// pages, scratch, the driver's rounding), plus the packed arena's limit. The
-// host takes it off its own budgets (engine.Instance.SetPageBudget,
-// engine.Instance.SetMemBudget), and it moves with placement: an integrated GPU
-// holding nothing costs the host nothing, however large the pool it may grow
-// into. Zero when no device is on the host's memory and the arena is off.
+// pages, scratch, the driver's rounding), plus what the packed arena retains.
+// The host takes it off its own budgets (engine.Instance.SetPageBudget,
+// engine.Instance.SetMemBudget, the host page cache's ceiling), and it moves
+// with placement: an integrated GPU holding nothing costs the host nothing,
+// however large the pool it may grow into. Zero when no device is on the
+// host's memory and the arena holds nothing.
 //
-// The pool's limit caps the devices; it is not a charge on the host. Charging
-// it was a quarter of the host budget taken from the pager for an iGPU that
-// held no block (TestHostLosesOnlyWhatAUnifiedDeviceHolds).
+// A limit caps; it is not a charge on the host. Charging the pool's limit was
+// a quarter of the host budget taken from the pager for an iGPU that held no
+// block (TestHostLosesOnlyWhatAUnifiedDeviceHolds), and charging the arena's
+// was every byte a streamed container's pages had to stay resident in, for an
+// arena that holds no container weight (TestStreamedPagesAreReadOnce).
 func (g *GPU) HostReserved() uint64 {
 	if g == nil {
 		return 0
@@ -1407,21 +1434,22 @@ func (g *GPU) HostReserved() uint64 {
 	}
 	if g.hostPool == nil {
 		// No device on the host's memory, but the arena is still host memory.
-		return g.arenaReserved() + frames
+		return g.arenaHeld() + frames
 	}
-	return g.hostPool.Used() + g.arenaReserved() + frames
+	return g.hostPool.Used() + g.arenaHeld() + frames
 }
 
-// arenaReserved is the host memory the packed arena may retain. It is host RAM
-// the tier spends, so HostReserved includes it. It is the limit rather than the
-// current usage: the arena fills to its limit on exactly the models where it is
-// on. A unified device that wraps arena bytes charges nothing to its own budget
-// or pool (resident.bytes) because those bytes are counted here, once.
-func (g *GPU) arenaReserved() uint64 {
+// arenaHeld is the host memory the packed arena retains now. It is host RAM
+// the tier spends, so HostReserved includes it; it grows only up to the
+// arena's limit, and the host's budgets follow it as it does (followSystem
+// and the host page cache re-read HostReserved). A unified device that wraps
+// arena bytes charges nothing to its own budget or pool (resident.bytes)
+// because those bytes are counted here, once.
+func (g *GPU) arenaHeld() uint64 {
 	if g == nil || g.Config == nil {
 		return 0
 	}
-	return g.Config.arena.Limit()
+	return g.Config.arena.Used()
 }
 
 // enumerating is do marked as part of a device search.

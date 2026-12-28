@@ -25,50 +25,50 @@ type Bind struct{}
 
 func (Bind) Name() string { return "bind" }
 
-func (p Bind) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		if !k.Work || k.Group <= 0 || d.Lanes <= 0 || k.Group%d.Lanes != 0 {
-			return nil, false, nil
+func (p Bind) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p Bind) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	if !k.Work || k.Group <= 0 || d.Lanes <= 0 || k.Group%d.Lanes != 0 {
+		return nil, false, nil
+	}
+	m := k.clone()
+	b := binder{k: m, L: d.Lanes, W: k.Group / d.Lanes, shuffle: d.warp() > 0 && k.Group%d.warp() == 0}
+	b.tid = m.add(Node{Op: OpThread, Type: ir.U32})
+	b.lane = m.bin(OpRem, ir.U32, b.tid, m.u32(b.L))
+	b.warp = m.bin(OpDiv, ir.U32, b.tid, m.u32(b.L))
+	changed := false
+	for c := range m.Loops {
+		l := m.Loops[c]
+		if l.Parent >= 0 || l.Bound != Unbound || len(m.itersOf(c)) == 0 && len(m.foldsOf(c)) == 0 {
+			continue
 		}
-		m := k.clone()
-		b := binder{k: m, L: d.Lanes, W: k.Group / d.Lanes, shuffle: d.warp() > 0 && k.Group%d.warp() == 0}
-		b.tid = m.add(Node{Op: OpThread, Type: ir.U32})
-		b.lane = m.bin(OpRem, ir.U32, b.tid, m.u32(b.L))
-		b.warp = m.bin(OpDiv, ir.U32, b.tid, m.u32(b.L))
-		changed := false
-		for c := range m.Loops {
-			l := m.Loops[c]
-			if l.Parent >= 0 || l.Bound != Unbound || len(m.itersOf(c)) == 0 && len(m.foldsOf(c)) == 0 {
-				continue
+		inner := m.innerLoops(c)
+		switch {
+		case l.Range && len(inner) > 0 && !m.Loops[inner[0]].Range:
+			if wd, ok := b.slices(c, inner); ok {
+				b.runsSliced(c, inner[0], wd)
+			} else {
+				b.runs(c)
 			}
-			inner := m.innerLoops(c)
-			switch {
-			case l.Range && len(inner) > 0 && !m.Loops[inner[0]].Range:
-				if wd, ok := b.slices(c, inner); ok {
-					b.runsSliced(c, inner[0], wd)
-				} else {
-					b.runs(c)
-				}
-			case l.Range && len(inner) == 0:
-				b.spread(c)
-			case !l.Range && len(inner) == 1 && m.Loops[inner[0]].Range && l.Trip <= b.L:
-				b.warps(c, inner[0])
-			case !l.Range && len(inner) == 1 && m.Loops[inner[0]].Range:
-				b.warpsWide(c, inner[0])
-			case !l.Range && len(inner) == 0 && len(m.foldsOf(c)) == 0 && m.Group%l.Trip == 0:
-				b.lanes(c)
-			case !l.Range && len(inner) == 0 && len(m.foldsOf(c)) == 0:
-				b.deal(c)
-			default:
-				continue
-			}
-			changed = true
+		case l.Range && len(inner) == 0:
+			b.spread(c)
+		case !l.Range && len(inner) == 1 && m.Loops[inner[0]].Range && l.Trip <= b.L:
+			b.warps(c, inner[0])
+		case !l.Range && len(inner) == 1 && m.Loops[inner[0]].Range:
+			b.warpsWide(c, inner[0])
+		case !l.Range && len(inner) == 0 && len(m.foldsOf(c)) == 0 && m.Group%l.Trip == 0:
+			b.lanes(c)
+		case !l.Range && len(inner) == 0 && len(m.foldsOf(c)) == 0:
+			b.deal(c)
+		default:
+			continue
 		}
-		if !changed {
-			return nil, false, nil
-		}
-		return []*Kernel{m}, true, nil
-	})
+		changed = true
+	}
+	if !changed {
+		return nil, false, nil
+	}
+	return []*Kernel{m}, true, nil
 }
 
 type binder struct {

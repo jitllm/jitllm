@@ -422,7 +422,7 @@ Further rules for every entry:
   not the key summary. Find a divergence by bisecting the graph against the
   reference layer by layer and tensor by tensor.
 - **Quant types are a list too.** `quant.Dequantable` is {F32, F16, BF16, Q4_0,
-  Q5_0, Q5_1, Q8_0, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL, IQ4_XS, MXFP4, TQ1_0, TQ2_0,
+  Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL, IQ4_XS, MXFP4, TQ1_0, TQ2_0,
   TQ2_F32} (TQ1_0 and bitnet.cpp's I2_S are re-packed into TQ2_0 or TQ2_F32 at
   conversion, exactly). Adding one is two pieces of
   work and the reference dequantizer in `internal/oracle` comes FIRST, because
@@ -741,10 +741,12 @@ wrongly. Declining a block is not the answer to a packing choice of the file:
 that dies at conversion.
 
 - **CPU-vs-device token equality is not the bar; coherence is.** Device logits
-  differ from the host's in the f32 reduction-order band (0.2-0.94 of a logit),
-  and the split tuner picks a reduction order per process: pin it
-  (`JITLLM_GPU_TUNE=0`) before comparing anything. An equality gate pins every
-  knob its equality depends on.
+  differ from the host's in the f32 reduction-order band (0.2-0.94 of a logit).
+  A paged mixture's can also differ between runs: a missed expert is uploaded
+  or run on the host by rates measured live, so a gate comparing one across
+  runs pins them (`gpu.WithMissRates`, `JITLLM_GPU_MISS`) or splits nothing
+  (`engine.WithSplitSelection(false)`). An equality gate pins every knob its
+  equality depends on.
 - **The band grows with the blocks below the seam.** An absolute logit
   difference across a deep seam is not evidence of a device bug; the falsifiable
   form is to move the seam and see whether the error tracks the depth below it

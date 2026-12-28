@@ -196,6 +196,40 @@ func TestAChargeTakesOnlyTheSlotsItNeeds(t *testing.T) {
 	}
 }
 
+// TestTheLeastSpaceIsNeverGivenBackWhole: on a card a block's weights took
+// past its budget at the block's offer, the page space of a slot past a
+// call's selection, the least its blocks' forms run in, is asked for the
+// room of the block's forms. Made again it would not fit, so it stays as it
+// is, its blocks in it, and the forms do not fit: the block that does not
+// fit is the one declined.
+//
+// VIOLATION SIGNATURE. shrinkSpace freeing the space before it knows the
+// least one fits: none is made again, its blocks go back to plain banks
+// no placement formed (CachesDropped 2, no space), and the next prompt asks
+// a form at a step ("not formed at placement") and loses the card.
+func TestTheLeastSpaceIsNeverGivenBackWhole(t *testing.T) {
+	const k = 2
+	_, g, d, stride := spaceTier(t, k, k+1, 0)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.makeSpace(g.spaceRoom())
+	if slotsOf(g.space) != k+1 {
+		t.Fatalf("placement made a space of %d slots, want %d", slotsOf(g.space), k+1)
+	}
+	held := d.Allocated()
+	over := g.limit - g.used + 1
+	g.charge(over)
+	defer g.refund(over)
+	if g.dropCaches(uint64(stride)) {
+		t.Fatalf("a card a byte past its budget made room for a %d-byte slot: %d block(s) dropped, a space of %d slots",
+			stride, g.CachesDropped, slotsOf(g.space))
+	}
+	if sp := g.space; sp == nil || sp.slots() != k+1 || g.CachesDropped != 0 || len(g.spaceLayers()) != 2 || d.Allocated() != held {
+		t.Fatalf("the least space asked for room past the budget: space of %d slots, %d block(s) dropped, %d of 2 in it, %d bytes on the card (%d before)",
+			slotsOf(sp), g.CachesDropped, len(g.spaceLayers()), d.Allocated(), held)
+	}
+}
+
 // TestTheSpaceHoldsNoUnwrittenContext: the expert page space is sized
 // beside the history the card holds, not the history the context may reach
 // (GPU.planHist): that history is paged and takes the space's slots only as
