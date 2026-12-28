@@ -32,9 +32,10 @@ import (
 // (gpu.Config.KeepsRowlessBlock) places a block, which it places with no
 // prompt width: every prompt then a row a call. A and A' are two instances on
 // tiers of that kind, B one on the shipping tier, which leaves the block to
-// the CPU. One model, three instances, one process, each on its own tier of
-// one card (JITLLM_TEST_DEVICES, default cuda:0); the ballast holds the card
-// full for the whole row.
+// the CPU. Every tier reserves the server's ragged step (Config.StepRows
+// MaxStepRows), as the server opens one. One model, three instances, one
+// process, each on its own tier of one card (JITLLM_TEST_DEVICES, default
+// cuda:0); the ballast holds the card full for the whole row.
 //
 // Each round runs a fresh prefill of JITLLM_ONEROW_PROMPT tokens (512) and a
 // greedy decode of JITLLM_ONEROW_GEN (128) on each arm of a pair, the order
@@ -70,8 +71,8 @@ func TestOneBlockRow(t *testing.T) {
 	defer m.Close()
 	nl := m.Cfg.NLayer
 	maxSeq := promptLen + genLen + 8
-	keep := func(c *gpu.Config) { c.KeepsRowlessBlock = true }
-	ship := func(*gpu.Config) {}
+	keep := func(c *gpu.Config) { c.KeepsRowlessBlock, c.StepRows = true, MaxStepRows }
+	ship := func(c *gpu.Config) { c.StepRows = MaxStepRows }
 	b := openBallast(t, spec)
 	// seat places a new instance on g with the card at leave bytes free.
 	seat := func(g *gpu.GPU, leave uint64) *Instance {

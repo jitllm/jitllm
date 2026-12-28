@@ -392,6 +392,10 @@ func stepFits(t *testing.T, m *model.Model, spec string, io ...Option) {
 // the driver's out-of-memory, not the budget's refusal. The free memory is
 // searched for the least that places.
 //
+// Every arm runs twice: on the tier as an engine opens it, and as the server
+// does, a ragged step of MaxStepRows reserved (Config.StepRows), whose
+// per-row logits are reserved beside the prompt width.
+//
 // VIOLATION SIGNATURE. Without the decline in prepLayer the least free
 // memory places a block with no prompt width: "the device takes a prompt 1
 // row a call".
@@ -399,16 +403,25 @@ func TestABlockWithNoPromptRoomRunsOnTheCPU(t *testing.T) {
 	m, openOpts := fitModel(t)
 	cards := func(spec string) []Option { return append(slices.Clone(openOpts), WithDevices(spec)) }
 	for _, spec := range stepDevices() {
-		t.Run(spec, func(t *testing.T) { noPromptRoom(t, m, spec, false, openOpts...) })
-		t.Run(spec+"/cards-only", func(t *testing.T) { noPromptRoom(t, m, spec, true, cards(spec)...) })
-		t.Run(spec+"/full", func(t *testing.T) { noPromptRoomOnAFullCard(t, m, spec, false, openOpts...) })
-		t.Run(spec+"/full/cards-only", func(t *testing.T) { noPromptRoomOnAFullCard(t, m, spec, true, cards(spec)...) })
+		for _, tier := range []struct {
+			name string
+			cfg  func(*gpu.Config)
+		}{
+			{"", func(*gpu.Config) {}},
+			{"/steps", func(c *gpu.Config) { c.StepRows = MaxStepRows }},
+		} {
+			at := spec + tier.name
+			t.Run(at, func(t *testing.T) { noPromptRoom(t, m, spec, false, tier.cfg, openOpts...) })
+			t.Run(at+"/cards-only", func(t *testing.T) { noPromptRoom(t, m, spec, true, tier.cfg, cards(spec)...) })
+			t.Run(at+"/full", func(t *testing.T) { noPromptRoomOnAFullCard(t, m, spec, false, tier.cfg, openOpts...) })
+			t.Run(at+"/full/cards-only", func(t *testing.T) { noPromptRoomOnAFullCard(t, m, spec, true, tier.cfg, cards(spec)...) })
+		}
 	}
 }
 
-// noPromptRoomOnAFullCard is the full-card arm on spec; cards as in
+// noPromptRoomOnAFullCard is the full-card arm on spec; cfg and cards as in
 // noPromptRoom.
-func noPromptRoomOnAFullCard(t *testing.T, m *model.Model, spec string, cards bool, io ...Option) {
+func noPromptRoomOnAFullCard(t *testing.T, m *model.Model, spec string, cards bool, cfg func(*gpu.Config), io ...Option) {
 	b := openBallast(t, spec)
 	ids := m.Vocab.Encode(strings.Repeat("The clerk counted barrels of salt on the upper floor. ", 12), true)[:64]
 	nl := m.Cfg.NLayer
@@ -419,7 +432,7 @@ func noPromptRoomOnAFullCard(t *testing.T, m *model.Model, spec string, cards bo
 		err              error
 	}
 	place := func(leave uint64, prefill bool) probe {
-		g := fitTier(t, spec, 0, func(*gpu.Config) {})
+		g := fitTier(t, spec, 0, cfg)
 		defer g.Close()
 		budget := g.Budgets()[0].Limit
 		if leave > 0 {
@@ -470,13 +483,14 @@ func noPromptRoomOnAFullCard(t *testing.T, m *model.Model, spec string, cards bo
 	}
 }
 
-// noPromptRoom is the gate's arm on spec; cards says the CPU is unlisted, so a
-// budget counts as placing when it places every block.
-func noPromptRoom(t *testing.T, m *model.Model, spec string, cards bool, io ...Option) {
+// noPromptRoom is the gate's arm on spec, its tiers opened with cfg; cards
+// says the CPU is unlisted, so a budget counts as placing when it places
+// every block.
+func noPromptRoom(t *testing.T, m *model.Model, spec string, cards bool, cfg func(*gpu.Config), io ...Option) {
 	ids := m.Vocab.Encode(strings.Repeat("The clerk counted barrels of salt on the upper floor. ", 12), true)[:64]
 	nl := m.Cfg.NLayer
 	place := func(limit uint64, prefill bool) (int, int, gpu.Stats, error) {
-		g := fitTier(t, spec, limit, func(*gpu.Config) {})
+		g := fitTier(t, spec, limit, cfg)
 		defer g.Close()
 		in := testInstance(t, m, len(ids)+16, io...)
 		defer in.Close()
