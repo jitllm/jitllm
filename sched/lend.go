@@ -52,20 +52,27 @@ func (c *Crews) Lent() int {
 
 // Fan is how many goroutines work beside the crews may run on, of the want
 // it could use, and the release that gives them back once they are done. The
-// caller's goroutine is one of them (it waits while they run), so the answer
-// is at least 1. While cores are lent and a session decoded within the grace
-// (RanRecently), the answer is what the lent cores leave past the holders'
-// goroutines and those already fanned out: work fanned inside fanned work
-// shares the same cores rather than multiplying past them. Otherwise it is
-// want: no decoder is there to take a core from, and the work runs wide.
+// caller's goroutine is one of them, so the answer is at least 1. While cores
+// are lent and a session decoded within the grace (RanRecently), the answer
+// is what the lent cores leave past the holders' goroutines and those already
+// fanned out: work fanned inside fanned work shares the same cores rather
+// than multiplying past them, however many ask at once. Otherwise it is want:
+// no decoder is there to take a core from, and the work runs wide.
 func (c *Crews) Fan(want int) (n int, release func()) {
 	n = max(want, 1)
 	if c == nil {
 		return n, func() {}
 	}
 	if l := c.lend.cores.Load(); l > 0 && c.RanRecently() {
-		free := l - c.lend.holders.Load() - c.lend.fanned.Load()
-		n = 1 + int(max(min(int64(n-1), free), 0))
+		past := int64(n - 1)
+		for {
+			f := c.lend.fanned.Load()
+			free := l - c.lend.holders.Load() - f
+			extra := max(min(past, free), 0)
+			if c.lend.fanned.CompareAndSwap(f, f+extra) {
+				return 1 + int(extra), func() { c.lend.fanned.Add(-extra) }
+			}
+		}
 	}
 	extra := int64(n - 1)
 	c.lend.fanned.Add(extra)

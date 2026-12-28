@@ -448,6 +448,18 @@ func (b *Builder) Shared(name string, elem Type, n int) Value {
 	return b.emit(Op{Kind: OpShared, Type: elem, Imm: int64(n)})
 }
 
+// SharedBytes is the workgroup memory k's Shared arrays declare, every
+// element 32 bits.
+func SharedBytes(k *Kernel) int {
+	n := 0
+	for _, o := range k.Ops {
+		if o.Kind == OpShared {
+			n += 4 * int(o.Imm)
+		}
+	}
+	return n
+}
+
 // Barrier synchronises the workgroup. Every thread must reach it.
 func (b *Builder) Barrier() {
 	b.emit(Op{Kind: OpBarrier})
