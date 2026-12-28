@@ -99,6 +99,8 @@ func (c *Composer) Device() composer.Device {
 	d.Launch = c.launch
 	d.LongCall = c.longCall
 	d.Code = c.target.ThreadCode()
+	dc := c.target.DataCache()
+	d.DataSet, d.DataWays = dc.Set, dc.Ways
 	return d
 }
 

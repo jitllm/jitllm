@@ -21,7 +21,8 @@ import (
 // at ragged weight rows, picks and call rows below the step's, behind a
 // guard, held to the oracle: each kernel that reads the bank runs over the
 // grouped rows, jammed (RowJam) where a tile divides the weight's rows, and
-// the rows of a unit read one sheet. With
+// the rows of a unit read one sheet; on a data cache whose sets repeat at
+// the weight's row stride, none is jammed. With
 // the bank's words moved by one, or one pick of the first row changed, it
 // must not be right.
 func TestComposedCPUExpertsGroupedByExpert(t *testing.T) {
@@ -31,7 +32,7 @@ func TestComposedCPUExpertsGroupedByExpert(t *testing.T) {
 func gateComposedCPUExpertsGroupedByExpert(t *testing.T, cpuOn cpuArm) {
 	const K = 256
 	rng := rand.New(rand.NewSource(17))
-	ran, grouped, fitted := 0, 0, 0
+	ran, grouped, fitted, unjammed := 0, 0, 0, 0
 	for _, sh := range []struct{ E, P, R, rows int }{{4, 2, 16, 13}, {8, 3, 24, 64}, {4, 1, 24, 9}, {8, 2, 32, 128}, {8, 6, 20, 64}} {
 		for _, typ := range []quant.Type{quant.Q4_K, quant.Q8_0, quant.MXFP4, quant.IQ4_XS, quant.Q4_0} {
 			q, _ := layout.QuantOf(typ)
@@ -124,6 +125,27 @@ func gateComposedCPUExpertsGroupedByExpert(t *testing.T, cpuOn cpuArm) {
 				}
 				forms = append(forms, groupedForm{fmt.Sprintf("/code %d", budget), fc})
 			}
+			// Formed for a data cache whose set the weight's rows are a
+			// multiple of apart: no grouped kernel is jammed, and the form
+			// still runs right.
+			if jammed {
+				aq := req
+				aq.Device.DataSet, aq.Device.DataWays = rows*4, 8
+				_, ac, err := Default().Form(aq)
+				if err != nil {
+					t.Errorf("%v %+v at a data set of %d bytes: %v", typ, sh, rows*4, err)
+					continue
+				}
+				for _, c := range ac {
+					for _, bd := range c.Binds {
+						if bd.Writes && (strings.HasSuffix(bd.Operand.Name, ".gdot") || strings.HasSuffix(bd.Operand.Name, ".grouped")) && slices.Contains(c.Passes, "rowjam") {
+							t.Errorf("%v %+v: %s jams rows %d bytes apart in a data cache whose sets repeat every %d", typ, sh, c.Name, rows*4, rows*4)
+						}
+					}
+				}
+				unjammed++
+				forms = append(forms, groupedForm{fmt.Sprintf("/data set %d", rows*4), ac})
+			}
 			for _, f := range forms {
 				codes := f.codes
 				for _, k := range []int{R, R - 3, 5, 1} {
@@ -191,8 +213,8 @@ func gateComposedCPUExpertsGroupedByExpert(t *testing.T, cpuOn cpuArm) {
 			}
 		}
 	}
-	t.Logf("%d forms grouped and jammed, %d still grouped below their largest kernel's code, %d runs right", grouped, fitted, ran)
-	if ran == 0 || grouped == 0 || fitted == 0 {
+	t.Logf("%d forms grouped and jammed, %d still grouped below their largest kernel's code, %d unjammed on an aliasing data cache, %d runs right", grouped, fitted, unjammed, ran)
+	if ran == 0 || grouped == 0 || fitted == 0 || unjammed == 0 {
 		t.Fatal("no grouped expert matvec formed, fitted and ran: this gate proved nothing")
 	}
 }

@@ -72,6 +72,9 @@ type Kernel struct {
 	// RowsAt is Facts.RowsAt: the word that counts the leading axis's live
 	// rows, of the form's capacity.
 	RowsAt *WordAt
+	// JamMost is Facts.Jam: the most of the step's rows RowJam jams, where
+	// set.
+	JamMost int
 	// Unfused is a kernel of a part the registers refused fused, with no
 	// expression left to split: Fuse joins it to nothing.
 	Unfused bool

@@ -223,3 +223,41 @@ func codeCacheOf(leaf int32) int {
 	}
 	return 0
 }
+
+// dataCache is the level-1 data cache as CPUID's deterministic cache
+// parameters state it (leaf 4, AMD's 0x8000001D): its size over its ways,
+// and its ways. Zero where neither describes one.
+func dataCache() DataCache {
+	top, _, _, _, ok := cpuid(0, 0)
+	if !ok {
+		return DataCache{}
+	}
+	if top >= 4 {
+		if d := dataCacheOf(4); d.Ways > 0 {
+			return d
+		}
+	}
+	const amdCaches = 0x8000001D
+	ext, _, _, _, ok := cpuid(int32(-1<<31), 0)
+	if !ok || uint32(ext) < amdCaches {
+		return DataCache{}
+	}
+	leaf := uint32(amdCaches)
+	return dataCacheOf(int32(leaf))
+}
+
+// dataCacheOf walks leaf's cache descriptors for the level-1 data cache.
+func dataCacheOf(leaf int32) DataCache {
+	for sub := int32(0); sub < 16; sub++ {
+		eax, ebx, ecx, _, ok := cpuid(leaf, sub)
+		if !ok || eax&0x1f == 0 {
+			return DataCache{}
+		}
+		if eax&0x1f != 1 || eax>>5&7 != 1 {
+			continue
+		}
+		ways := int(ebx>>22 + 1)
+		return DataCache{Set: int(ebx>>12&0x3ff+1) * int(ebx&0xfff+1) * int(ecx+1), Ways: ways}
+	}
+	return DataCache{}
+}

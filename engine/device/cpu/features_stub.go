@@ -53,3 +53,6 @@ func lowerTo(*Features, Tier) {}
 
 // threadCode is 0 off amd64: no instruction cache is read there.
 func threadCode() int { return 0 }
+
+// dataCache is zero off amd64: no data cache is read there.
+func dataCache() DataCache { return DataCache{} }

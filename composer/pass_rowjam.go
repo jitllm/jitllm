@@ -14,7 +14,8 @@ import (
 // A call of rows rows runs the units they reach (Code.LiveUnitsOf); a
 // unit's rows past them read and write rows of the form's capacity no live
 // row reads. A part whose jammed form the registers refused runs half the
-// rows a call for each refusal (Kernel.Unjam).
+// rows a call for each refusal (Kernel.Unjam), and at most the rows its
+// decomposition allows (Kernel.JamMost).
 type RowJam struct {
 	N int
 }
@@ -25,6 +26,9 @@ func (p RowJam) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyK
 
 func (p RowJam) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 	n := p.N >> k.Unjam
+	if k.JamMost > 0 {
+		n = min(n, k.JamMost)
+	}
 	if n < 2 || !k.TileMajor || k.Calls != 2 || len(k.Space) < 3 || k.Capacity != k.Space[0] || k.Space[0]%n != 0 || k.writesWhatItReads() || !k.sharesAWeightRead(n) {
 		return nil, false, nil
 	}

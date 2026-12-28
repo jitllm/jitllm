@@ -262,6 +262,7 @@ func expertGroupedInt8(o graph.Op, c *Context, wo Operand, l jlm.TypeLayout, out
 		xc := d.op(OpSub, U, d.op(OpXor, U, xb, d.u(0x80)), d.u(0x80))
 		d.op(OpMul, I, d.un(OpBitcast, I, code), d.un(OpBitcast, I, xc))
 	}
+	facts.Jam = c.aliasedRows(rows, K, l)
 	prims = append(prims, Prim{Kind: PrimReduce, Shape: []int{most, rows, nsub, per}, In: in, Out: dot, Combine: OpAdd, Type: I,
 		Expr: d.e, Facts: facts})
 
@@ -282,6 +283,7 @@ func expertGroupedInt8(o graph.Op, c *Context, wo Operand, l jlm.TypeLayout, out
 		csum = g.op(OpAdd, F, csum, g.load(2, g.op(OpAdd, U, sumAt, g.u(uint32(k)))))
 	}
 	g.op(OpMul, F, xs, g.op(OpSub, F, g.op(OpMul, F, scale, df), g.op(OpMul, F, bias, csum)))
+	gfacts.Jam = facts.Jam
 	prims = append(prims, Prim{Kind: PrimReduce, Shape: []int{most, rows, nsub}, In: gin, Out: grouped, Combine: OpAdd,
 		Expr: g.e, Facts: gfacts})
 
@@ -295,4 +297,19 @@ func expertGroupedInt8(o graph.Op, c *Context, wo Operand, l jlm.TypeLayout, out
 	Q := R * P
 	return append(prims, Prim{Kind: PrimMap, Shape: []int{R, P * rows}, In: []Operand{grouped, pg.start, pg.rank, pg.sel}, Out: out, Expr: y.e,
 		Facts: Facts{Extents: map[int]int{0: most * rows, 1: E + 1, 2: Q, 3: Q}}}), true
+}
+
+// aliasedRows is the most grouped rows a call of a packed weight of rows
+// rows of k jams, 0 for no limit. A plane holds word w of every row at w
+// rows on (jlm.TypeLayout), so a row's words are rows*4 bytes apart: where
+// that is a multiple of the bytes two addresses share a level-1 data set
+// apart (Device.DataSet), every word of a row falls in one set, and where a
+// row has more words than the set's ways a word is gone before a jammed
+// row reads it again. One row a call reads each word once.
+func (c *Context) aliasedRows(rows, k int, l jlm.TypeLayout) int {
+	words := k / 32 * (l.Planes[0] + l.Planes[1])
+	if c.dataSet <= 0 || c.dataWays <= 0 || rows*4%c.dataSet != 0 || words <= c.dataWays {
+		return 0
+	}
+	return 1
 }

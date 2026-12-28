@@ -140,3 +140,45 @@ func TestThreadCodeAgreesWithTheKernel(t *testing.T) {
 	}
 	t.Logf("%d bytes of the core's %d", got, size)
 }
+
+// TestDataCacheAgreesWithTheKernel holds the CPUID read of the level-1 data
+// cache to the kernel's own (/sys/devices/system/cpu/cpu0/cache): its size
+// over its ways, and its ways.
+func TestDataCacheAgreesWithTheKernel(t *testing.T) {
+	size, ways := 0, 0
+	for i := 0; ; i++ {
+		dir := "/sys/devices/system/cpu/cpu0/cache/index" + strconv.Itoa(i) + "/"
+		typ, err := os.ReadFile(dir + "type")
+		if err != nil {
+			break
+		}
+		level, err := os.ReadFile(dir + "level")
+		if err != nil || strings.TrimSpace(string(typ)) != "Data" || strings.TrimSpace(string(level)) != "1" {
+			continue
+		}
+		b, err := os.ReadFile(dir + "size")
+		if err != nil {
+			t.Fatal(err)
+		}
+		kb, err := strconv.Atoi(strings.TrimSuffix(strings.TrimSpace(string(b)), "K"))
+		if err != nil {
+			t.Fatalf("the cache's size %q: %v", b, err)
+		}
+		w, err := os.ReadFile(dir + "ways_of_associativity")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ways, err = strconv.Atoi(strings.TrimSpace(string(w))); err != nil {
+			t.Fatalf("the cache's ways %q: %v", w, err)
+		}
+		size = kb << 10
+	}
+	if size == 0 || ways == 0 {
+		t.Skip("the kernel states no level-1 data cache") // visible, and the rest still runs
+	}
+	got := New().DataCache()
+	if got.Ways != ways || got.Set != size/ways {
+		t.Fatalf("the data cache read %+v; the kernel states %d bytes in %d ways", got, size, ways)
+	}
+	t.Logf("sets repeat every %d bytes, %d ways", got.Set, got.Ways)
+}

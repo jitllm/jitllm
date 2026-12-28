@@ -15,6 +15,7 @@ import (
 type Target struct {
 	f        Features
 	code     int
+	data     DataCache
 	tier     Tier
 	baseline error
 	mapped   [numTiers]atomic.Int64
@@ -67,7 +68,7 @@ func New(opts ...Option) *Target {
 	if o.lower {
 		lowerTo(&f, o.tier)
 	}
-	tg := &Target{f: f, code: threadCode(), tier: tierOfCPU(f), baseline: baselineOf(f)}
+	tg := &Target{f: f, code: threadCode(), data: dataCache(), tier: tierOfCPU(f), baseline: baselineOf(f)}
 	if o.perfMap {
 		tg.perf.open()
 	}
@@ -81,6 +82,16 @@ func (tg *Target) Features() Features { return tg.f }
 // of the Target's core holds, as the CPU reports the cache: its size over
 // the threads that share it. 0 where the CPU reports no such cache.
 func (tg *Target) ThreadCode() int { return tg.code }
+
+// DataCache is a core's level-1 data cache as the CPU reports it: Set is
+// the bytes apart two addresses share a set (its size over its ways),
+// Ways its ways. Zero where the CPU reports no such cache.
+type DataCache struct {
+	Set, Ways int
+}
+
+// DataCache is the Target's core's level-1 data cache.
+func (tg *Target) DataCache() DataCache { return tg.data }
 
 // Tier is the instruction-set tier the Target runs (tier.go).
 func (tg *Target) Tier() Tier { return tg.tier }
