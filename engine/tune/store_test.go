@@ -745,3 +745,17 @@ func TestACardStatingNoMemoryRateIsMeasured(t *testing.T) {
 		t.Fatalf("with measuring off, priced from %q, want the figure standing in to say so", q.Source)
 	}
 }
+
+// TestAHostOnlyStoreProbesNoCard: WithHostOnly measures an unlisted host and
+// leaves a card no row describes on its derivation.
+func TestAHostOnlyStoreProbesNoCard(t *testing.T) {
+	s, n := counted(tune.NewMemory(), "a CPU no table row names", 1e9, tune.WithHostOnly())
+	unknown := card{name: "a card nothing has measured", api: "ptx", uuid: "cc", driver: "cuda13000",
+		arch: "sm_90", units: 47, slots: 47 * 2048, clock: 1.98e9, memClock: 2.619e9, bus: 5120}
+	if err := s.Measure(cpu.New(), []backend.Device{unknown}, false); err != nil || *n != [2]int{1, 0} {
+		t.Fatalf("probed %v (%v), want the host alone", *n, err)
+	}
+	if p, ok := s.Card(unknown); !ok || !p.Derived() {
+		t.Fatalf("the card is priced from %q %v, want its derivation", p.Source, ok)
+	}
+}

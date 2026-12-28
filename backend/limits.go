@@ -45,8 +45,8 @@ type Limits struct {
 	// the registers one thread addresses at most.
 	Shared, Regs, ThreadRegs int
 	// GroupShared is the workgroup memory ONE workgroup may declare, 0 where
-	// the device states no such limit. A device may state it and not the
-	// unit's pool (Vulkan does) or the pool and not it (CUDA, Metal).
+	// the device states no such limit. Every backend states it; Vulkan states
+	// it and not the unit's pool.
 	GroupShared int
 	// L1Bytes is the data cache one unit reads through, as its architecture
 	// documents one (never the workgroup memory a unit holds, which is a

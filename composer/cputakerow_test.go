@@ -21,7 +21,7 @@ func TestComposedCPUTakeRow(t *testing.T) {
 	cpuDev := Device{Kind: DeviceCPU, Slots: 1, Lanes: 8, ISA: uint64(cpu.Probe().ISA()), ExactDiv: true}
 	for _, rows := range []int{1, 2, 5, 64, 512} {
 		if _, _, err := r.Form(Request{Graph: gr, Step: Step{Rows: rows, Page: 64, Keys: 1, ActWindow: 32},
-			Device: Device{Kind: DeviceGPU, Slots: 80 * 2048, Lanes: 32}}); err != nil {
+			Device: Device{Kind: DeviceGPU, GroupShared: 48 << 10, Slots: 80 * 2048, Lanes: 32}}); err != nil {
 			t.Fatalf("%d rows on a card: %v", rows, err)
 		}
 		_, codes, err := r.Form(Request{Graph: gr, Step: Step{Rows: rows, Page: 64, Keys: 1, ActWindow: 32}, Device: cpuDev})

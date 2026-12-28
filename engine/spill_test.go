@@ -102,8 +102,9 @@ func fullCardSpills(t *testing.T, devs []string, card func(testing.TB, *gpu.GPU)
 		}
 		// Fill-first: the proportional plan leaves every card room for the
 		// batched prefill's scratch, far more than this history grows by.
+		// openGPU's step width adds forms and rows the caps have no room for.
 		d, err := openGPU(t, gpu.WithDevices(spec), gpu.WithDeviceTune(gpu.TuneOff),
-			gpu.WithConfig(func(c *gpu.Config) { c.FillFirst = true }))
+			gpu.WithConfig(func(c *gpu.Config) { c.FillFirst = true }), noStepWidth())
 		if err != nil || d == nil || len(d.Placed()) != 2 {
 			if d != nil {
 				d.Close()

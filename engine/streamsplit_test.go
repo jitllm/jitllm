@@ -41,7 +41,9 @@ func TestAPromptOfSeveralStreamsSplitsOnTheCard(t *testing.T) {
 			want := cpuDecode(t, m, ids, toks, opts...)
 			for _, dev := range stepDevices() {
 				t.Run(dev, func(t *testing.T) {
-					got, st, _ := composedDecode(t, m, opts, dev, ids, toks, nn.ComposedBlock, false, false)
+					// A stated step width raises the reserved width to it, past the
+					// prompt this gate splits.
+					got, st, _ := composedDecode(t, m, opts, dev, ids, toks, nn.ComposedBlock, false, false, noStepWidth())
 					if st.PromptSplits == 0 {
 						t.Fatalf("a %d-row prompt over a reserved width of %d was not split (%s)", prompt, st.ReservedPrompt, st.LastErr)
 					}

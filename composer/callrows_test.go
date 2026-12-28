@@ -47,7 +47,7 @@ func blockOf(embd, heads, kv, dim, ffn int) *graph.Graph {
 // nothing. A form of one row is decode's and holds none. A form whose
 // held kernels lose their hold (the pass off) fails.
 func TestCapacityFormsHoldTheCallsRows(t *testing.T) {
-	cuda := composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32, Units: 80, ExactDiv: true, Regs: 32}
+	cuda := composer.Device{Kind: composer.DeviceGPU, GroupShared: 48 << 10, Slots: 80 * 2048, Lanes: 32, Units: 80, ExactDiv: true, Regs: 32}
 	formats := map[jlm.Role]jlm.Type{}
 	for _, r := range []jlm.Role{jlm.RoleAttnQ, jlm.RoleAttnK, jlm.RoleAttnV, jlm.RoleAttnOut, jlm.RoleFFNGate, jlm.RoleFFNUp} {
 		formats[r] = jlm.TypeQ4S
@@ -109,7 +109,7 @@ func TestCapacityFormsHoldTheCallsRows(t *testing.T) {
 		t.Logf("units %d: %d kernels, %d held to the call's rows", d.Units, len(b), held)
 		return nil
 	}
-	for _, d := range []composer.Device{cuda, {Kind: composer.DeviceGPU, Lanes: 32}} {
+	for _, d := range []composer.Device{cuda, {Kind: composer.DeviceGPU, GroupShared: 48 << 10, Lanes: 32}} {
 		for _, float := range []bool{false, true} {
 			reg := composer.Default()
 			if float {

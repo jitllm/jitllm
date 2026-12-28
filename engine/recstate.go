@@ -84,6 +84,16 @@ func (s *Instance) recRowsKept() bool {
 	return s.recRoutes(func(r *route) bool { return r.rowk != nil })
 }
 
+// recRowsKeptBy says every device running a linear block keeps the rows of
+// a call that runs as one rows step (rows) or as a chunk: a device that
+// prepares its keeping (nn.RecKeepPreparer) keeps them only in a rows step.
+func (s *Instance) recRowsKeptBy(rows bool) bool {
+	return s.recRoutes(func(r *route) bool {
+		_, prep := r.rowk.(nn.RecKeepPreparer)
+		return r.rowk != nil && (rows || !prep)
+	})
+}
+
 // recKeepRows has every such device keep the next calls' first rows rows,
 // and recRestoreRow return each to its state after row.
 func (s *Instance) recKeepRows(rows int) {

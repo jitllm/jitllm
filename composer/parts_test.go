@@ -21,7 +21,7 @@ func TestPartsJoinNoCombineAcrossWidths(t *testing.T) {
 	}
 	b.Out(mapn("narrow", b.In("a", 1536), 1536))
 	b.Out(mapn("wide", b.In("b", 4608), 4608))
-	dev := Device{Kind: DeviceGPU, Lanes: 32}
+	dev := Device{Kind: DeviceGPU, GroupShared: 48 << 10, Lanes: 32}
 	c := r.context(b.G, 0, nil, nil, Step{Rows: 1, Page: 64, Keys: 1}, dev)
 	prims, err := r.decomposeOps(c, 0)
 	if err != nil {
