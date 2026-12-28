@@ -259,6 +259,17 @@ func (s *Instance) Reclaim() int {
 	return max(0, s.devCount()-before)
 }
 
+// TrimDeviceHistory gives the device's pages past the session's position
+// back to the device's pool (nn.KVTrimmer), and reports whether any went. A
+// reset session keeps its pages for its next sequence to write over; once
+// none is coming, they are room a block coming back takes (the pool gives
+// them to the budget as it needs them), and the session grows into the
+// pool again when one does.
+func (s *Instance) TrimDeviceHistory() bool {
+	t, ok := s.ld.(nn.KVTrimmer)
+	return ok && t.TrimKV(s.pos)
+}
+
 // Owes is how many blocks relocation sent home that the device has not
 // taken back (Reclaim).
 func (s *Instance) Owes() int {

@@ -20,19 +20,21 @@ import (
 // card's budget (`=MAX`, JITLLM_HISTBACK_MIB, 512) holds some blocks there.
 // JITLLM_HISTBACK_SESSIONS (16) concurrent requests of 512 prompt tokens
 // write more history than fits beside them, and the step sends blocks home
-// to make it room. Once the requests end the history is gone, and the watch
-// brings every block back within two minutes with no request running: the
-// card holds the blocks it held at the load.
+// to make it room. Once the requests end, the watch brings every block back
+// within two minutes with no request running: the card holds the blocks it
+// held at the load.
 //
-// No reading of a card shows that room: the history went home with the
-// blocks, and a stated budget is never grown. The give-back is the news
-// (noteGiveBack), and the policy takes the blocks back once no request of
-// the model runs (DefaultMemoryPolicy.reclaimOwed, engine.Instance.Reclaim).
+// No reading of a card shows that room, and a stated budget is never grown.
+// The requests' sessions are kept for the next request (spareSession), and
+// their history pages with them, for the next request to write over. The
+// give-back is the news (noteGiveBack); once no request of the model runs,
+// the policy gives the spares' pages to the blocks (trimSpares) and takes
+// the blocks back (DefaultMemoryPolicy.reclaimOwed, engine.Instance.Reclaim).
 //
 // VIOLATION SIGNATURE. With no watch (JITLLM_HISTBACK_NOWATCH=1, the server
-// before the watch), without the give-back's note, or with Reclaim waiting
-// for a device's room report as a step does, the blocks stay on the CPU:
-// "N of M blocks back".
+// before the watch), without the give-back's note, without the spares'
+// trim, or with Reclaim waiting for a device's room report as a step does,
+// the blocks stay on the CPU: "N of M blocks back".
 func TestTheWatchBringsBackWhatHistorySentHome(t *testing.T) {
 	for _, def := range []string{"cuda:0", "vulkan:0"} {
 		api, _, _ := strings.Cut(def, ":")
@@ -98,11 +100,15 @@ func historyBack(t *testing.T, spec string) {
 	}
 	// Where a burst's last steps bring its blocks back themselves (a step
 	// reclaims on its card's room news), another burst is run: the gate
-	// needs blocks the requests left at home.
+	// needs blocks the requests left at home. The policy waits (memMu) until
+	// the burst's count is read, so the count is the requests' and not the
+	// watch's.
 	after := was
 	for k := 0; k < 4 && after >= was; k++ {
+		e.memMu.Lock()
 		burst(k)
 		after = instBlocks(lm)
+		e.memMu.Unlock()
 		off, back := moves()
 		t.Logf("%s: %d of %d blocks on the card at the load, %d after burst %d of %d requests (%d moved off, %d brought back); %s", card, was, nl, after, k+1, n, off, back, held())
 	}
@@ -117,6 +123,11 @@ func historyBack(t *testing.T, spec string) {
 	now := instBlocks(lm)
 	off, back := moves()
 	c, counts := e.Memory()
+	if w := e.mem.Load(); w != nil {
+		if p, ok := w.policy.(*DefaultMemoryPolicy); ok {
+			t.Logf("the policy took back %d blocks (reclaimOwed)", p.Reclaimed.Load())
+		}
+	}
 	t.Logf("%v after the requests: %d of %d blocks back (%d moved off, %d brought back); the watch read %d times, heard %d notes and called the policy %d times settled, %d internal, %d again; the card %+v",
 		time.Since(start).Round(time.Second), now, was, off, back, counts.Reads, counts.Notes, counts.Settled, counts.Internal, counts.Again, c.Cards)
 	if now < was {

@@ -31,8 +31,8 @@ import (
 //     model is not promoted onto that card again while it is loaded;
 //   - a model whose requests have all ended takes back the blocks
 //     relocation sent home for their history's room, within the budget it
-//     holds, stated or not (reclaimOwed): no reading of a card shows the
-//     room history gave back;
+//     holds, stated or not, its spare sessions' history pages given to them
+//     (reclaimOwed): no reading of a card shows the room history gave back;
 //   - a model whose load found no room on its card for a context, and runs
 //     on the CPU with no card the readings show, has its load's devices
 //     opened again every reopenEvery until they open (reopen); its blocks
@@ -212,12 +212,15 @@ func (p *DefaultMemoryPolicy) Settle(e *Engine, c MemoryChange) time.Duration {
 // reclaimOwed takes back, for each model none of whose requests is running,
 // the blocks relocation sent home for its history's room, within the budget
 // the model holds (engine.Instance.Reclaim, between steps): its sessions
-// gave that history back, which no reading of a card shows.
+// gave that history back, which no reading of a card shows. The pages its
+// spare sessions keep for their next request go to the blocks first
+// (trimSpares).
 func (p *DefaultMemoryPolicy) reclaimOwed(e *Engine, models []*LoadedModel) {
 	for _, lm := range models {
 		if lm.owes() == 0 || e.generating(lm) {
 			continue
 		}
+		e.trimSpares(lm)
 		n := 0
 		lm.placeAll(lm.inst, func(in *engine.Instance, _ bool) { n += in.Reclaim() })
 		p.Reclaimed.Add(int64(n))
