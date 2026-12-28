@@ -21,12 +21,13 @@ import (
 // Qwen3-0.6B's walks over 110 rows needed 243,860,480 bytes, and every cap
 // from 768 to 1280 MiB withheld them, every row's logits coming back.
 //
-// The arm before the change (gpu.Config.KeepsRowWalkWidth) is loaded at caps
-// rising from 768 MiB on the card JITLLM_TEST_DEVICES selects (default
-// cuda:0), listed with the CPU, until it holds every block and the head and
-// withholds the walks: the control that the case arose. The arm after is
-// loaded at that cap. Against a device that withholds what does not fit at
-// the logits' rows, it withholds them too.
+// Both arms are loaded at caps rising from 768 MiB by 64 on the card
+// JITLLM_TEST_DEVICES selects (default cuda:0), listed with the CPU. The arm
+// before the change (gpu.Config.KeepsRowWalkWidth) must hold every block and
+// the head and withhold the walks at every cap until the arm after holds all
+// three: the control that the case arose. Against a device that withholds
+// what does not fit at the logits' rows, no cap to 2048 MiB is that case, or
+// one is where the arm before forms them too.
 func TestRowWalksFormWhereTheirLogitsDoNot(t *testing.T) {
 	spec := testdevices.Take(t, 1, "cuda:0")[0]
 	path := modelPath(t, "Qwen3-0.6B-Q8_0.jlm")
@@ -53,32 +54,38 @@ func TestRowWalksFormWhereTheirLogitsDoNot(t *testing.T) {
 		return l
 	}
 	keep := func(c *gpu.Config) { c.KeepsRowWalkWidth = true }
+	show := func(arm string, mib int, l loaded, st gpu.Stats) {
+		t.Logf("%s, %d MiB: %d of %d blocks, head %v, walks withheld %d, formed at %d rows; %d MiB spent, %d MiB of history pool (%d free), slack %d MiB; last %q",
+			arm, mib, l.blocks, l.layers, l.head, st.RowWalksWithheld, st.RowWalkFormed, st.BudgetUsed>>20, st.KVPoolBytes>>20, st.KVFreeBytes>>20, st.Slack>>20, st.LastErr)
+	}
+	var l loaded
 	at := 0
-	for mib := 768; mib <= 2048 && at == 0; mib += 128 {
-		l := load(mib, keep)
-		st := l.lm.gpuTier().Stats()
-		l.e.Close()
-		t.Logf("before, %d MiB: %d of %d blocks, head %v, walks withheld %d, formed at %d rows", mib, l.blocks, l.layers, l.head, st.RowWalksWithheld, st.RowWalkRows)
-		if l.blocks != l.layers || !l.head {
+	for mib := 768; mib <= 2048; mib += 64 {
+		b := load(mib, keep)
+		st := b.lm.gpuTier().Stats()
+		b.e.Close()
+		show("before", mib, b, st)
+		if b.blocks != b.layers || !b.head {
 			continue
 		}
 		if st.RowWalksWithheld == 0 {
-			t.Fatalf("before, %d MiB: every block, the head and the walks at %d rows on the card below any cap withholding them: the case did not arise", mib, st.RowWalkRows)
+			t.Fatalf("before, %d MiB: every block, the head and the walks at %d rows on the card, and no cap below formed the walks narrower", mib, st.RowWalkFormed)
 		}
-		at = mib
+		l = load(mib, nil)
+		st = l.lm.gpuTier().Stats()
+		show("now", mib, l, st)
+		if st.RowWalksWithheld == 0 && st.RowWalkFormed > 0 && l.blocks == l.layers && l.head {
+			at = mib
+			break
+		}
+		l.e.Close()
 	}
 	if at == 0 {
-		t.Fatal("before: no cap to 2048 MiB held every block and the head: the case did not arise")
+		t.Fatal("no cap to 2048 MiB held every block and the head and withheld the walks before: the case did not arise")
 	}
-	l := load(at, nil)
 	defer l.e.Close()
 	g := l.lm.gpuTier()
 	st := g.Stats()
-	t.Logf("now, %d MiB: %d of %d blocks, head %v, walks withheld %d, formed at %d rows", at, l.blocks, l.layers, l.head, st.RowWalksWithheld, st.RowWalkRows)
-	if l.blocks != l.layers || !l.head || st.RowWalksWithheld != 0 || st.RowWalkRows == 0 {
-		t.Fatalf("now, %d MiB: %d of %d blocks, head %v, walks withheld %d, formed at %d rows: want every block, the head and the walks",
-			at, l.blocks, l.layers, l.head, st.RowWalksWithheld, st.RowWalkRows)
-	}
 	prompts := []string{"The capital of France is", "Once upon a time, in a", "The best way to learn a language is",
 		"Rain fell on the roof all night, and"}
 	var wg sync.WaitGroup

@@ -525,8 +525,8 @@ func (g *devTier) prepRowWalk(rows int) {
 			switch {
 			case err == nil:
 				formed = true
-				if g.RowWalkRows == 0 || w < g.RowWalkRows {
-					g.RowWalkRows = w
+				if g.RowWalkFormed == 0 || w < g.RowWalkFormed {
+					g.RowWalkFormed = w
 				}
 			case !errors.As(err, new(partRoomError)):
 				g.fail("the composed rows walk: " + err.Error())

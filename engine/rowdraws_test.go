@@ -63,10 +63,10 @@ func TestRowWalksRunAChunkAtATime(t *testing.T) {
 	for _, spec := range stepDevices() {
 		t.Run(spec, func(t *testing.T) {
 			st := rowDraws(t, m, spec, gpu.WithConfig(func(c *gpu.Config) { c.RowWalkRows = walk }))
-			t.Logf("walks at %d rows: %d rows drawn in %d chunks, %d withheld", st.RowWalkRows, st.RowWalkDraws, st.RowWalkChunks, st.RowWalksWithheld)
-			if st.RowWalkRows != walk || st.RowWalksWithheld != 0 || st.RowWalkChunks == 0 {
+			t.Logf("walks at %d rows: %d rows drawn in %d chunks, %d withheld", st.RowWalkFormed, st.RowWalkDraws, st.RowWalkChunks, st.RowWalksWithheld)
+			if st.RowWalkFormed != walk || st.RowWalksWithheld != 0 || st.RowWalkChunks == 0 {
 				t.Fatalf("the walks formed at %d rows, %d withheld, %d chunks run: want them at %d rows, a step's rows in chunks",
-					st.RowWalkRows, st.RowWalksWithheld, st.RowWalkChunks, walk)
+					st.RowWalkFormed, st.RowWalksWithheld, st.RowWalkChunks, walk)
 			}
 		})
 	}

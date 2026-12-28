@@ -725,11 +725,11 @@ type Stats struct {
 	// to a block, its history or the page space (dropOptional): their rows
 	// draw on the host.
 	RowWalksWithheld int
-	// RowWalkRows is the narrowest rows a rows' walk was formed at, 0 for
+	// RowWalkFormed is the narrowest rows a rows' walk was formed at, 0 for
 	// none; RowWalkDraws the joint steps' rows the walks drew, and
 	// RowWalkChunks the chunks they ran a step's rows in where those were
 	// more than a walk was formed at (rowWalk).
-	RowWalkRows, RowWalkDraws, RowWalkChunks int
+	RowWalkFormed, RowWalkDraws, RowWalkChunks int
 	// PickReads counts heads whose label pick ran on the device and read
 	// back the picked logits instead of the vocabulary (nn.Head.Pick).
 	PickReads int
@@ -1349,8 +1349,8 @@ func (s *Stats) add(o Stats) {
 	s.SampleWindowBytes += o.SampleWindowBytes
 	s.RowDrawsBack += o.RowDrawsBack
 	s.RowWalksWithheld += o.RowWalksWithheld
-	if o.RowWalkRows > 0 && (s.RowWalkRows == 0 || o.RowWalkRows < s.RowWalkRows) {
-		s.RowWalkRows = o.RowWalkRows
+	if o.RowWalkFormed > 0 && (s.RowWalkFormed == 0 || o.RowWalkFormed < s.RowWalkFormed) {
+		s.RowWalkFormed = o.RowWalkFormed
 	}
 	s.RowWalkDraws += o.RowWalkDraws
 	s.RowWalkChunks += o.RowWalkChunks
