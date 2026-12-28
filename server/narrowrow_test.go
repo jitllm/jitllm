@@ -32,17 +32,18 @@ import (
 // ones.
 //
 // A round runs, for each count of sessions in JITLLM_NARROWROW_SESSIONS
-// ("1,4,16"), that many generates at once on each arm of a pair, the order
-// alternating, greedy, each a fresh prefill (NoMemCache): TTFT is the mean
-// of the requests' first-token times and tok/s every token generated over
-// the round's wall, each the mean of JITLLM_NARROWROW_REPS (3) runs. The A/A
-// pair runs first, and JITLLM_NARROWROW_PASSES (2) passes of
-// JITLLM_NARROWROW_ROUNDS (20) rounds run, each count its own ratios. A ratio is refused past an IQR/median of 0.10. JITLLM_NARROWROW_LOCK
-// names a lock each round holds, retaken 15 s after its release;
-// JITLLM_NARROWROW_QUIET a command each round waits to succeed;
-// JITLLM_NARROWROW_SOAK (s) a soak inside the lock. The rate is given against
-// the host's read wall (probe.Host) and the card's (probe.GPU), measured
-// after the rounds.
+// ("1,4,16"), the A/A pair and then the A/B pair: that many generates at
+// once on each arm of the pair, the order alternating, greedy, each a fresh
+// prefill (NoMemCache). TTFT is the mean of the requests' first-token times
+// and tok/s every token generated over the run's wall, each the mean of
+// JITLLM_NARROWROW_REPS (3) runs. JITLLM_NARROWROW_PASSES (2) passes of
+// JITLLM_NARROWROW_ROUNDS (20) rounds run, each pair and count its own
+// ratios. A ratio is refused past an IQR/median of 0.10.
+// JITLLM_NARROWROW_LOCK names a lock each round holds once for all its
+// samples, retaken 15 s after its release; JITLLM_NARROWROW_QUIET a command
+// each round waits to succeed; JITLLM_NARROWROW_SOAK (s) a soak inside the
+// lock. The rate is given against the host's read wall (probe.Host) and the
+// card's (probe.GPU), measured after the rounds.
 func TestNarrowWidthRow(t *testing.T) {
 	if os.Getenv("JITLLM_NARROWROW") == "" {
 		t.Skip("JITLLM_NARROWROW is unset: this row measured nothing")
@@ -170,7 +171,8 @@ func TestNarrowWidthRow(t *testing.T) {
 
 	const relock = 15 * time.Second
 	var released time.Time
-	round := func(x, y arm, n int, body func()) {
+	round := func(body func(waited time.Duration)) {
+		start := time.Now()
 		if lockPath != "" {
 			f, err := os.OpenFile(lockPath, os.O_RDWR|os.O_CREATE, 0o644)
 			if err != nil {
@@ -189,51 +191,39 @@ func TestNarrowWidthRow(t *testing.T) {
 		for quiet != "" && exec.Command("sh", "-c", quiet).Run() != nil {
 			time.Sleep(5 * time.Second)
 		}
+		waited := time.Since(start)
 		for start := time.Now(); time.Since(start) < soak; {
-			gen(x, n, -3)
-			gen(y, n, -3)
+			gen(a, 1, -3)
+			gen(c, 1, -3)
+			gen(b, 1, -3)
 		}
-		body()
+		body(waited)
 	}
 
-	pair := func(label string, x, y arm, n int) (rateX, rateY float64) {
-		px, py := placed(x), placed(y)
-		gen(x, n, -2)
-		gen(y, n, -2)
-		var ttft, tps []float64
-		var sx, sy []sample
-		for r := range rounds {
-			var u, v sample
-			round(x, y, n, func() {
-				if r%2 == 0 {
-					u = runs(x, n, r)
-					v = runs(y, n, r)
-				} else {
-					v = runs(y, n, r)
-					u = runs(x, n, r)
-				}
-			})
-			sx, sy = append(sx, u), append(sy, v)
-			ttft = append(ttft, v.ttft/u.ttft)
-			tps = append(tps, v.tps/u.tps)
-		}
-		if placed(x) != px || placed(y) != py {
-			t.Fatalf("%s: the placements moved during the row: %+v -> %+v, %+v -> %+v", label, px, placed(x), py, placed(y))
-		}
+	type series struct {
+		label  string
+		n      int
+		ab     bool
+		x, y   arm
+		px, py place
+		sx, sy []sample
+		ttft   []float64
+		tps    []float64
+	}
+	report := func(s *series) {
 		row := func(what string, r []float64, f func(sample) float64, unit string) bool {
 			med, q1, q3 := ratioMedian(r)
 			ok := med != 0 && (q3-q1)/med <= 0.10
 			t.Logf("%s, %d session(s): %s second/first %.4f IQR %.4f (IQR/median %.4f%s); first %.4g %s, second %.4g %s; %d rounds, %d prompt tokens, %d generated each; blocks on the card %d and %d of %d, widths %d and %d",
-				label, n, what, med, q3-q1, (q3-q1)/med, map[bool]string{true: "", false: ", REFUSED"}[ok],
-				medianOf(sx, f), unit, medianOf(sy, f), unit, rounds, promptLen, genLen, px.blocks, py.blocks, nl, px.width, py.width)
+				s.label, s.n, what, med, q3-q1, (q3-q1)/med, map[bool]string{true: "", false: ", REFUSED"}[ok],
+				medianOf(s.sx, f), unit, medianOf(s.sy, f), unit, rounds, promptLen, genLen, s.px.blocks, s.py.blocks, nl, s.px.width, s.py.width)
 			return ok
 		}
-		ok := row("TTFT", ttft, func(s sample) float64 { return s.ttft * 1000 }, "ms")
-		ok = row("tok/s", tps, func(s sample) float64 { return s.tps }, "tok/s") && ok
+		ok := row("TTFT", s.ttft, func(v sample) float64 { return v.ttft * 1000 }, "ms")
+		ok = row("tok/s", s.tps, func(v sample) float64 { return v.tps }, "tok/s") && ok
 		if !ok {
-			t.Errorf("%s, %d session(s): a ratio's IQR/median is over 0.10: the row is refused", label, n)
+			t.Errorf("%s, %d session(s): a ratio's IQR/median is over 0.10: the row is refused", s.label, s.n)
 		}
-		return medianOf(sx, func(s sample) float64 { return s.tps }), medianOf(sy, func(s sample) float64 { return s.tps })
 	}
 	type rates struct {
 		n    int
@@ -241,10 +231,44 @@ func TestNarrowWidthRow(t *testing.T) {
 	}
 	var got []rates
 	for pass := 1; pass <= passes; pass++ {
+		var ss []*series
 		for _, n := range counts {
-			pair(fmt.Sprintf("pass %d A/A", pass), a, c, n)
-			ra, rb := pair(fmt.Sprintf("pass %d A/B", pass), a, b, n)
-			got = append(got, rates{n, ra, rb})
+			ss = append(ss,
+				&series{label: fmt.Sprintf("pass %d A/A", pass), n: n, x: a, y: c},
+				&series{label: fmt.Sprintf("pass %d A/B", pass), n: n, ab: true, x: a, y: b})
+		}
+		for _, s := range ss {
+			s.px, s.py = placed(s.x), placed(s.y)
+			gen(s.x, s.n, -2)
+			gen(s.y, s.n, -2)
+		}
+		for r := range rounds {
+			round(func(waited time.Duration) {
+				held := time.Now()
+				for _, s := range ss {
+					var u, v sample
+					if r%2 == 0 {
+						u = runs(s.x, s.n, r)
+						v = runs(s.y, s.n, r)
+					} else {
+						v = runs(s.y, s.n, r)
+						u = runs(s.x, s.n, r)
+					}
+					s.sx, s.sy = append(s.sx, u), append(s.sy, v)
+					s.ttft = append(s.ttft, v.ttft/u.ttft)
+					s.tps = append(s.tps, v.tps/u.tps)
+				}
+				t.Logf("pass %d round %d of %d: %s waiting for the lock and the quiet cores, %s of samples", pass, r+1, rounds, waited.Round(time.Second), time.Since(held).Round(time.Second))
+			})
+		}
+		for _, s := range ss {
+			if placed(s.x) != s.px || placed(s.y) != s.py {
+				t.Fatalf("%s: the placements moved during the row: %+v -> %+v, %+v -> %+v", s.label, s.px, placed(s.x), s.py, placed(s.y))
+			}
+			report(s)
+			if s.ab {
+				got = append(got, rates{s.n, medianOf(s.sx, func(v sample) float64 { return v.tps }), medianOf(s.sy, func(v sample) float64 { return v.tps })})
+			}
 		}
 	}
 
