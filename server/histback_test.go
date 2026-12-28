@@ -26,10 +26,10 @@ import (
 // kept for its seats.
 // JITLLM_HISTBACK_SESSIONS (16) concurrent requests of 512 prompt tokens
 // write more history than fits beside them, and the step sends blocks or
-// the output projection home to make it room. Once the requests end, the
-// watch brings everything back within two minutes with no request running:
-// the card holds as many blocks as it held at the load, and the projection
-// where the load placed it.
+// the output projection home to make it room; the burst runs again until it
+// has sent both. Once the requests end, the watch brings everything back
+// within two minutes with no request running: the card holds as many blocks
+// as it held at the load, and the projection where the load placed it.
 //
 // No reading of a card shows that room, and a stated budget is never grown.
 // The requests' sessions are kept for the next request (spareSession), each
@@ -127,23 +127,26 @@ func historyBack(t *testing.T, spec string) {
 		}
 	}
 	// Where a burst's last steps bring back what it sent home themselves (a
-	// step reclaims on its card's room news), another burst is run: the gate
-	// needs blocks or the projection the requests left at home. The policy
-	// waits (memMu) until the burst's count is read, so the count is the
-	// requests' and not the watch's.
-	left := false
-	for k := 0; k < 4 && !left; k++ {
+	// step reclaims on its card's room news), another burst is run, until the
+	// requests have left blocks home and, where the load placed it, the
+	// projection: which one a burst's history takes turns on a few MiB, and
+	// the gate brings back both. The policy waits (memMu) until the burst's
+	// count is read, so the count is the requests' and not the watch's.
+	blocksLeft, headLeft := false, !headWas
+	const bursts = 8
+	for k := 0; k < bursts && !(blocksLeft && headLeft); k++ {
 		e.memMu.Lock()
 		burst(k)
-		left = !back()
 		after, head := instBlocks(lm), headOn()
+		blocksLeft = blocksLeft || after < was
+		headLeft = headLeft || !head
 		e.memMu.Unlock()
 		off, in := moves()
 		t.Logf("%s: %d of %d blocks on the card at the load, the projection there %v; %d and %v after burst %d of %d requests (%d moved off, %d brought back); %s",
 			card, was, nl, headWas, after, head, k+1, n, off, in, held())
 	}
-	if !left {
-		t.Fatalf("4 bursts of %d requests left %d of %d blocks and the projection (%v) on the card: their history sent nothing home, and the gate has nothing to bring back", n, instBlocks(lm), was, headOn())
+	if !blocksLeft || !headLeft {
+		t.Fatalf("%d bursts of %d requests: blocks left home %v, the projection left home %v (on the card at the load %v): the gate has not both to bring back", bursts, n, blocksLeft, headLeft && headWas, headWas)
 	}
 
 	start := time.Now()
