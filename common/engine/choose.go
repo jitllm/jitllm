@@ -53,8 +53,8 @@ type Choice struct {
 }
 
 // Choose decides the engine for a setting. addr empty is the default address
-// (the login service's). It asks the network once, within two seconds; ask it
-// before the front end's own API starts, or Auto finds the app itself.
+// (the login service's). It asks the network once (localserver.Asking); ask
+// it before the front end's own API starts, or Auto finds the app itself.
 //
 // A service on the old default port (localserver.LegacyAddr) is found when
 // the default address answers nothing, and the Choice's Warning says it runs

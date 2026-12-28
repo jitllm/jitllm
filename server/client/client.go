@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
-	"time"
 
 	"connectrpc.com/connect"
 
@@ -60,9 +59,10 @@ func Dial(addr string, opts ...localserver.Option) *Conn {
 	}
 }
 
-// Discover asks addr for its ServerInfo, within two seconds. An error that
-// wraps localserver.ErrIncompatible is a jitllmd that answered and speaks
-// another API version: say so and stop. Any other error is no jitllmd there,
+// Discover asks addr for its ServerInfo (localserver.Asking: a connection
+// within ConnectWait, then the answer within AnswerWait). An error that wraps
+// localserver.ErrIncompatible is a jitllmd that answered and speaks another
+// API version: say so and stop. Any other error is no jitllmd there,
 // and a front end runs embedded. An error wrapping localserver.ErrUnauthorized
 // is one that wants an API key.
 //
@@ -86,7 +86,7 @@ func Discover(ctx context.Context, addr string, opts ...localserver.Option) (*Co
 
 func discoverAt(ctx context.Context, addr string, opts []localserver.Option) (*Conn, error) {
 	c := Dial(addr, opts...)
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	ctx, cancel := localserver.Asking(ctx)
 	defer cancel()
 	r, err := c.Telemetry.GetServerInfo(ctx, connect.NewRequest(&v1.GetServerInfoRequest{}))
 	if err != nil {
