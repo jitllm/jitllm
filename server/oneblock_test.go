@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -25,8 +26,9 @@ import (
 // tier before the decline (gpu.Config.KeepsRowlessBlock) must do so at one L
 // at least, or the sweep never reached the case and proves nothing. With the
 // card listed alone the block has no CPU to go to: the load is refused by
-// name, or it places every block on the card with its prompts in chunks and
-// a prompt runs.
+// name (the card's own refusal, a DeviceError, or the engine's of blocks no
+// listed card takes), or it places every block on the card with its prompts
+// in chunks and a prompt runs.
 //
 // VIOLATION SIGNATURE. Without the decline the shipping tier places a block
 // at chunk rows 1: "takes every prompt a row a call".
@@ -90,8 +92,9 @@ func TestAFullCardRunsNoBlockARowACall(t *testing.T) {
 			t.Errorf("%s: %d of %d blocks on the card, and the device takes every prompt a row a call (%d MiB free at the load): %s", at, p.blocks, p.layers, p.free>>20, p.why)
 		}
 		c := load(leave, []string{spec}, func(*gpu.Config) {}, true)
+		var refused *DeviceError
 		switch {
-		case c.err != nil && c.layers == 0 && strings.Contains(c.err.Error(), "the CPU is not one of the devices listed"):
+		case c.err != nil && c.layers == 0 && (errors.As(c.err, &refused) || strings.Contains(c.err.Error(), "the CPU is not one of the devices listed")):
 			t.Logf("%s, the card listed alone: refused by name: %v", at, c.err)
 		case c.err != nil:
 			t.Errorf("%s, the card listed alone: %v", at, c.err)
