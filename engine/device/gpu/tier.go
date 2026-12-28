@@ -818,9 +818,9 @@ type Stats struct {
 	MissUploads, MissHosted, MissUnoffered [2]int
 	// MissUpBytes and MissUpSecs are the missed expert pages the fills
 	// brought to the card and the time they took, MissHostBytes and
-	// MissHostSecs those the host ran of split steps: the rates the cost
-	// is measured at (missUploads).
-	MissUpBytes, MissUpSecs, MissHostBytes, MissHostSecs float64
+	// MissHostSecs those the host ran of split steps, by phase as
+	// MissUploads: the rates the cost is measured at (missUploads).
+	MissUpBytes, MissUpSecs, MissHostBytes, MissHostSecs [2]float64
 	// MissRatesPrimed says the miss rates started from the tune store's
 	// (primeMissRates), MissRatesFrozen that every step was priced at them.
 	MissRatesPrimed, MissRatesFrozen bool
@@ -1371,10 +1371,12 @@ func (s *Stats) add(o Stats) {
 	s.SplitMisses += o.SplitMisses
 	s.SplitFills += o.SplitFills
 	s.SplitAhead += o.SplitAhead
-	s.MissUpBytes += o.MissUpBytes
-	s.MissUpSecs += o.MissUpSecs
-	s.MissHostBytes += o.MissHostBytes
-	s.MissHostSecs += o.MissHostSecs
+	for ph := range s.MissUpBytes {
+		s.MissUpBytes[ph] += o.MissUpBytes[ph]
+		s.MissUpSecs[ph] += o.MissUpSecs[ph]
+		s.MissHostBytes[ph] += o.MissHostBytes[ph]
+		s.MissHostSecs[ph] += o.MissHostSecs[ph]
+	}
 	s.MissRatesPrimed = s.MissRatesPrimed || o.MissRatesPrimed
 	s.MissRatesFrozen = s.MissRatesFrozen || o.MissRatesFrozen
 	s.MissHostExperts += o.MissHostExperts

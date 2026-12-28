@@ -235,6 +235,7 @@ func speedCmd(procStart time.Time, args []string) error {
 		if g, ok := d.(*gpu.GPU); ok {
 			ps0 = g.Stats()
 		}
+		st.ResetProfile()
 		t0 := time.Now()
 		// The timer stops when Prefill returns: it hands back the last row's
 		// logits read from the device, so the device has finished; that is
@@ -250,6 +251,7 @@ func speedCmd(procStart time.Time, args []string) error {
 		}
 		if timed {
 			stepLine(st)
+			printOpSplit(st, fmt.Sprintf("pp%d", *p))
 		}
 		if *gcStats {
 			gcDelta(fmt.Sprintf("pp%d", *p), g0, readGC(), *p)
@@ -346,6 +348,7 @@ func speedCmd(procStart time.Time, args []string) error {
 			}
 		}
 		g0 = readGC()
+		st2.ResetProfile()
 		var acct0 gpu.Stats
 		dc0 := ctr.DriverCalls()
 		gp, haveGPU := d.(*gpu.GPU)
@@ -393,6 +396,9 @@ func speedCmd(procStart time.Time, args []string) error {
 			kc.print(os.Stdout, *n)
 		}
 		tg = time.Since(t0)
+		if timed {
+			printOpSplit(st2, fmt.Sprintf("tg%d", *n))
+		}
 		if measuring && haveGPU {
 			printTokenAccount(os.Stdout, acct0, gp.Stats(), *n, tg)
 			printVRAM(os.Stdout, gp.VRAM())
@@ -532,12 +538,15 @@ func printPromptStreams(w io.Writer, now, was gpu.Stats, rows int, wall time.Dur
 		float64(now.StreamBytes-was.StreamBytes)/(1<<30)/max((now.TStreamH2D-was.TStreamH2D).Seconds(), 1e-9),
 		now.StreamFills-was.StreamFills, now.MidReads-was.MidReads, now.StreamCacheMisses-was.StreamCacheMisses,
 		now.StreamCacheHits-was.StreamCacheHits, now.SplitSteps-was.SplitSteps, now.SplitHits-was.SplitHits, now.SplitMisses-was.SplitMisses,
-		(now.MissUpBytes-was.MissUpBytes)/(1<<20), (now.MissUpSecs-was.MissUpSecs)*1e3,
-		(now.MissHostBytes-was.MissHostBytes)/(1<<20), (now.MissHostSecs-was.MissHostSecs)*1e3, now.MissHostExperts-was.MissHostExperts)
+		phases(now.MissUpBytes, was.MissUpBytes)/(1<<20), phases(now.MissUpSecs, was.MissUpSecs)*1e3,
+		phases(now.MissHostBytes, was.MissHostBytes)/(1<<20), phases(now.MissHostSecs, was.MissHostSecs)*1e3, now.MissHostExperts-was.MissHostExperts)
 }
 
-// printHostPerToken prints a timed decode's streamed-expert, upload and driver
+// phases is a per-phase counter's growth from was to now, both phases
+// together.
+func phases(now, was [2]float64) float64 { return now[0] + now[1] - was[0] - was[1] }
 
+// printHostPerToken prints a timed decode's streamed-expert, upload and driver
 // counters per token over the decode's n. Where the host thread's wall went --
 // staging, the submit closure with the waits inside it, the read -- is
 // printTokenAccount's.
@@ -549,8 +558,8 @@ func printHostPerToken(w io.Writer, now, was gpu.Stats, dnow, dwas backend.Drive
 		float64(now.StreamCacheHits-was.StreamCacheHits)/fn, float64(now.StreamCacheMisses-was.StreamCacheMisses)/fn,
 		float64(now.StreamFills-was.StreamFills)/fn, float64(now.MidReads-was.MidReads)/fn,
 		float64(now.SplitHits-was.SplitHits)/fn, float64(now.SplitMisses-was.SplitMisses)/fn,
-		(now.MissUpBytes-was.MissUpBytes)/fn/(1<<20), (now.MissUpSecs-was.MissUpSecs)*1e6/fn,
-		(now.MissHostBytes-was.MissHostBytes)/fn/(1<<20), (now.MissHostSecs-was.MissHostSecs)*1e6/fn,
+		phases(now.MissUpBytes, was.MissUpBytes)/fn/(1<<20), phases(now.MissUpSecs, was.MissUpSecs)*1e6/fn,
+		phases(now.MissHostBytes, was.MissHostBytes)/fn/(1<<20), phases(now.MissHostSecs, was.MissHostSecs)*1e6/fn,
 		us(now.TStreamWait, was.TStreamWait), us(now.TStreamRead, was.TStreamRead), us(now.TStreamPut, was.TStreamPut),
 		float64(now.CardBlocks-was.CardBlocks)/fn, float64(now.CardRedone-was.CardRedone)/fn)
 	for a, name := range [2]string{"uploaded", "run on the host"} {
