@@ -18,8 +18,11 @@ import (
 // whose register is the other operand's.
 func sseSave() x86.Mem { return x86.At(x86.RSP, -144) }
 
-// sseSlot is where borrowed vector register j is kept.
+// sseSlot is where borrowed vector register j is kept, j below sseSlots.
 func sseSlot(j int) x86.Mem { return x86.At(x86.RSP, int32(-160-16*j)) }
+
+// sseSlots is the most vector registers borrow keeps at once.
+const sseSlots = 5
 
 // sseNarrow reports whether the lowering emits the legacy SSE encodings: a
 // stated ISA short of the AVX2 tier, as the CPU profile's Narrow passes are
@@ -30,6 +33,9 @@ func sseNarrow(isa x86.ISA) bool { return isa != 0 && isa&x86.ISATierAVX2 != x86
 // giveBack: first those no value of the kernel is bound to, which hold
 // nothing to keep, then others, saved to the stack.
 func (e *x86Lowerer) borrow(n int, avoid ...x86.Reg) []x86.Reg {
+	if n > sseSlots {
+		e.fail("the SSE lowering borrows %d vector registers, and keeps at most %d", n, sseSlots)
+	}
 	idle := e.idleVectors()
 	var out []x86.Reg
 	e.lent = e.lent[:0]
@@ -225,9 +231,9 @@ func (e *x86Lowerer) nodeSSE(i int) {
 		case init.Op == OpConst && init.Imm == 0:
 			r := e.reg(i)
 			a.PXOR(r, r, r)
-		case init.Op == OpLoad && e.gpr(i) && !k.Bufs[init.Buf].Half && (e.home[nd.B] < 0 || !k.within(e.home[nd.B], nd.At)):
+		case init.Op == OpLoad && e.gpr(i) && !k.Bufs[init.Buf].narrow() && (e.home[nd.B] < 0 || !k.within(e.home[nd.B], nd.At)):
 			a.MOVLLoad(e.reg(i), e.addr(init.Buf, init.A, init.Ptr))
-		case init.Op == OpLoad && e.home[nd.B] >= 0 && !k.within(e.home[nd.B], nd.At) && !k.Bufs[init.Buf].Half:
+		case init.Op == OpLoad && e.home[nd.B] >= 0 && !k.within(e.home[nd.B], nd.At) && !k.Bufs[init.Buf].narrow():
 			if init.Imm > 0 || e.lanes(e.home[nd.B]) > 0 {
 				a.MOVDQULoad(e.reg(i), e.addr(init.Buf, init.A, init.Ptr))
 			} else {
@@ -257,6 +263,22 @@ func (e *x86Lowerer) nodeSSE(i int) {
 		}
 		home := e.home[i]
 		m := e.addr(nd.Buf, nd.A, nd.Ptr)
+		if b := k.Bufs[nd.Buf]; b.Byte {
+			r := e.reg(i)
+			switch {
+			case e.gpr(i):
+				a.MOVZXBLoad(r, m)
+			case e.lanes(home) > 0:
+				a.PMOVZXBDLoad(r, m)
+			default:
+				a.PXOR(r, r, r)
+				a.PINSRBLoad(r, r, m, 0)
+				if home < 0 {
+					a.PSHUFD(r, r, 0)
+				}
+			}
+			return
+		}
 		if e.gpr(i) && !k.Bufs[nd.Buf].Half {
 			a.MOVLLoad(e.reg(i), m)
 			return

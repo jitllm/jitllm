@@ -359,6 +359,54 @@ func TestVerifierHoldsAnIterationsRuns(t *testing.T) {
 	}
 }
 
+// TestVerifierHoldsAnElementsRun verifies an iteration whose elements
+// each own a run of wider operands, its trip summing a term over the run,
+// then refuses each way the run can be stated wrong, naming its fault.
+func TestVerifierHoldsAnElementsRun(t *testing.T) {
+	in := func(i int) Arg { return Arg{Kind: ArgIn, Index: i} }
+	k := func(v float64) Arg { return Arg{Kind: ArgConst, Const: v} }
+	st := func(j int) Arg { return Arg{Kind: ArgState, Index: j} }
+	tm := func(j int) Arg { return Arg{Kind: ArgTerm, Index: j} }
+	sum := func(j int) Arg { return Arg{Kind: ArgSum, Index: j} }
+	build := func(edit func(g *Graph, o *Op)) error {
+		b := New()
+		x := b.In("x", 3)
+		a := b.In("a", 12)
+		own := b.In("own", 3)
+		terms := []Term{
+			{Fn: MapAdd, Args: [3]Arg{in(0), k(0)}},
+			{Fn: MapLess, Args: [3]Arg{in(1), st(0)}},
+			{Fn: MapMul, Args: [3]Arg{tm(1), in(1)}},
+			{Fn: MapF32, Args: [3]Arg{sum(2)}},
+			{Fn: MapAdd, Args: [3]Arg{tm(3), in(2)}},
+		}
+		b.Out(b.Emit(OpIterate, []ValueID{x, a, own}, []Result{{Name: "y", Width: 3}}, nil,
+			Attrs{Taps: 1, Span: 4, Expr: terms}, nil, nil)[0])
+		if edit != nil {
+			edit(b.G, &b.G.Ops[len(b.G.Ops)-1])
+		}
+		return Verify(b.G, Facts{})
+	}
+	if err := build(nil); err != nil {
+		t.Fatalf("a sum over runs of four the elements own is refused: %v", err)
+	}
+	for _, c := range []struct {
+		name, want string
+		edit       func(g *Graph, o *Op)
+	}{
+		{"runs of two lengths", "no run of", func(g *Graph, o *Op) { g.Values[o.In[2]].Width = 6 }},
+		{"an operand no run of the elements", "no run of", func(g *Graph, o *Op) { g.Values[o.In[1]].Width = 13 }},
+		{"a value carried out by the run", "which reads the run", func(g *Graph, o *Op) { o.Attr.Expr[4].Args[0] = tm(2) }},
+		{"a value started by the run", "starts a value", func(g *Graph, o *Op) { o.Attr.Expr[0].Args[0] = in(1) }},
+		{"the run reading a sum", "reads a sum", func(g *Graph, o *Op) { o.Attr.Expr[4] = Term{Fn: MapAdd, Args: [3]Arg{sum(2), in(1)}} }},
+		{"a run beside runs of the row", "outside a take", func(g *Graph, o *Op) { o.Attr.Width = 1 }},
+	} {
+		if err := build(c.edit); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: Verify said %v, want an error naming %q", c.name, err, c.want)
+		}
+	}
+}
+
 // TestVerifierHoldsAnIterationsTypes verifies an iteration carrying a word
 // index beside a float sum of a float table's elements, then each way the
 // types can disagree, every one of which must be refused naming its fault.
@@ -405,7 +453,11 @@ func TestVerifierHoldsAnIterationsTypes(t *testing.T) {
 		{"a term of constants alone", "constants alone", func(g *Graph, o *Op) { o.Attr.Expr[4].Args[0] = k(1) }},
 		{"a table of codes", "neither a word nor a float", func(g *Graph, o *Op) { g.Values[o.In[1]].Elem = ElemI8 }},
 		{"an output of another width", "values carried", func(g *Graph, o *Op) { g.Values[o.Out[1]].Width = 16 }},
-		{"a table read outside a take", "outside a take", func(g *Graph, o *Op) { o.Attr.Expr[3].Args[1] = Arg{Kind: ArgIn, Index: 1} }},
+		{"a table read outside a take, carried", "which reads the run", func(g *Graph, o *Op) { o.Attr.Expr[3].Args[1] = Arg{Kind: ArgIn, Index: 1} }},
+		{"a table read outside a take of runs", "outside a take", func(g *Graph, o *Op) {
+			o.Attr.Width = 1
+			o.Attr.Expr[3].Args[1] = Arg{Kind: ArgIn, Index: 1}
+		}},
 	} {
 		if err := build(c.edit); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: Verify said %v, want an error naming %q", c.name, err, c.want)

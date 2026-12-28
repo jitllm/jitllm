@@ -226,9 +226,6 @@ func DecodeWord[V any](a Arith[V], l TypeLayout, rows int, r, c V) (codes V, ok 
 	f, rem := a.Div(e, u(uint32(h))), a.Rem(e, u(uint32(h)))
 	v := a.Word(PlaneQS, a.Add(base, a.Mul(a.Div(rem, u(4)), R)))
 	q := a.And(a.Shr(v, a.Mul(f, u(uint32(bits)))), bytes(uint32(1)<<bits-1))
-	if l.Codes != nil && *l.Codes == mx4Codes() {
-		return e2m1Word(a, q), true
-	}
 	if l.Codes != nil {
 		return a.Bytes(l.Codes, q), true
 	}
@@ -242,11 +239,15 @@ func DecodeWord[V any](a Arith[V], l TypeLayout, rows int, r, c V) (codes V, ok 
 	return q, true
 }
 
-// e2m1Word is mx4Codes' entries of the four codes of q, one a byte,
+// MX4Codes reports whether t is MXFP4's code table, whose entries
+// E2M1Word computes.
+func MX4Codes(t *[16]uint8) bool { return *t == mx4Codes() }
+
+// E2M1Word is mx4Codes' entries of the four codes of q, one a byte,
 // computed: with l the code's two low bits and b2 its third, the doubled
 // magnitude is l + (l if b2) + 4*b2 + 2*(b0 b1 b2), and the entry 12 plus
 // it, or less it where the sign bit is set. No byte passes 24.
-func e2m1Word[V any](a Arith[V], q V) V {
+func E2M1Word[V any](a Arith[V], q V) V {
 	u := a.U
 	ones := u(0x01010101)
 	l := a.And(q, u(0x03030303))

@@ -1,6 +1,7 @@
 package cuda
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -12,14 +13,17 @@ import (
 // TestACardTooFullForAContextIsRefused: on a card another context fills to
 // below what a context takes (contextFloor), OpenDevice is refused by name,
 // the other context's calls still answer, and once the memory comes back the
-// same card opens. Before the refusal, cuCtxCreate on a V100 left 62 MiB free
+// same card opens. The refusal is out of memory (ErrOutOfMemory), so a
+// caller that opens again once the card frees some reads it as a full card
+// rather than as no card. Before the refusal, cuCtxCreate on a V100 left 62 MiB free
 // returned out of memory and faulted the copy engine (Xid 31), and the
 // holder's next call returned CUDA_ERROR_LAUNCH_FAILED (719). The floor is
 // checked against the card too: a fresh context's stack is ctxStackBytes
 // (cuCtxGetLimit), and a context takes at least the floor.
 //
 // Against a check that lets the open through, the open is not refused by
-// name, and where the driver faults, the holder's calls fail.
+// name, and where the driver faults, the holder's calls fail. A refusal that
+// does not wrap ErrOutOfMemory fails as not out of memory.
 func TestACardTooFullForAContextIsRefused(t *testing.T) {
 	drv, err := Load()
 	if err != nil {
@@ -137,6 +141,8 @@ func TestACardTooFullForAContextIsRefused(t *testing.T) {
 	t.Logf("with %d MiB free (NVML states %d MiB): %v", left>>20, stated>>20, o.err)
 	if o.err == nil || !strings.Contains(o.err.Error(), "no context is created there") {
 		t.Errorf("a context on the card with %d MiB free: %v, want the refusal by name", left>>20, o.err)
+	} else if !errors.Is(o.err, ErrOutOfMemory) {
+		t.Errorf("a context on the card with %d MiB free: %v is not out of memory: a caller reads a full card as no card, and opens nothing once it frees", left>>20, o.err)
 	}
 	if _, _, err := h.Mem(); err != nil {
 		t.Fatalf("after the open, the holder's context: %v", err)

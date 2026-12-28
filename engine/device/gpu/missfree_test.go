@@ -12,8 +12,10 @@ func TestAMissWithAFreeSlotUploads(t *testing.T) {
 		cfg := &Config{}
 		cfg.kb.missRates = rates
 		g := &devTier{devShared: &devShared{Config: cfg}, Stats: &Stats{}}
-		g.noteUpload(1, 1, 1)
-		g.noteHost(1, 1e9, 1)
+		for ph := range 2 {
+			g.noteUpload(ph, 1, 1)
+			g.noteHost(ph, 1e9, 1)
+		}
 		return g
 	}
 	sp := newExpSpace(4, spaceAlign)
@@ -62,7 +64,8 @@ func TestAMissWithAFreeSlotUploads(t *testing.T) {
 // uploads.
 func TestAStepIsPricedByItsOwnPhase(t *testing.T) {
 	const gib = 1 << 30
-	g := &devTier{devShared: &devShared{Config: &Config{}}, Stats: &Stats{}}
+	st := Stats{}
+	g := &devTier{devShared: &devShared{Config: &Config{}}, Stats: &st}
 	g.noteUpload(0, 7*gib, 1)
 	g.noteUpload(1, 7*gib, 1)
 	g.noteHost(0, 14*gib, 1)
@@ -72,11 +75,11 @@ func TestAStepIsPricedByItsOwnPhase(t *testing.T) {
 	bank.slotOf, bank.pages = []int32{-1, -1}, slotList{-1, -1}
 	sp.take(0, &bank, 0)
 	if g.missUploads(sp, 1, 1, true) {
-		up, host := g.MissRates(0)
+		up, host := st.MissRates(0)
 		t.Fatalf("a one-row step uploaded its miss: its phase measured upload %.2f GiB/s and host %.2f GiB/s", up/gib, host/gib)
 	}
 	if !g.missUploads(sp, 4, 4, false) {
-		up, host := g.MissRates(1)
+		up, host := st.MissRates(1)
 		t.Fatalf("a prompt step ran its misses on the host: its phase measured upload %.2f GiB/s and host %.2f GiB/s", up/gib, host/gib)
 	}
 }

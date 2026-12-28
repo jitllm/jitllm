@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
-	"time"
 
 	"connectrpc.com/connect"
 
@@ -40,12 +39,13 @@ type Conn struct {
 	Legacy bool
 }
 
-// Dial makes the clients for addr (host:port, :port or a URL; "" is
-// DefaultAddr) without touching the network. localserver.WithAPIKey makes
-// every call carry the service's API key.
+// Dial makes the clients for addr (host:port, :port or a URL; "" is the
+// default address, DefaultAddr unless localserver.WithDefaults moves it)
+// without touching the network. localserver.WithAPIKey makes every call carry
+// the service's API key.
 func Dial(addr string, opts ...localserver.Option) *Conn {
 	if addr == "" {
-		addr = DefaultAddr
+		addr = localserver.Default(opts...)
 	}
 	base := localserver.BaseURL(addr)
 	h := &http.Client{Transport: localserver.KeyTransport(localserver.APIKey(opts...), nil)}
@@ -60,9 +60,10 @@ func Dial(addr string, opts ...localserver.Option) *Conn {
 	}
 }
 
-// Discover asks addr for its ServerInfo, within two seconds. An error that
-// wraps localserver.ErrIncompatible is a jitllmd that answered and speaks
-// another API version: say so and stop. Any other error is no jitllmd there,
+// Discover asks addr for its ServerInfo (localserver.Asking: a connection
+// within ConnectWait, then the answer within AnswerWait). An error that wraps
+// localserver.ErrIncompatible is a jitllmd that answered and speaks another
+// API version: say so and stop. Any other error is no jitllmd there,
 // and a front end runs embedded. An error wrapping localserver.ErrUnauthorized
 // is one that wants an API key.
 //
@@ -86,7 +87,7 @@ func Discover(ctx context.Context, addr string, opts ...localserver.Option) (*Co
 
 func discoverAt(ctx context.Context, addr string, opts []localserver.Option) (*Conn, error) {
 	c := Dial(addr, opts...)
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	ctx, cancel := localserver.Asking(ctx)
 	defer cancel()
 	r, err := c.Telemetry.GetServerInfo(ctx, connect.NewRequest(&v1.GetServerInfoRequest{}))
 	if err != nil {
