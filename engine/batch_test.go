@@ -51,6 +51,15 @@ func batchMatchesForward(t *testing.T, opts ...Option) {
 			})
 		})
 	}
+	// The grid weight types' batch, on the model that stores every one of
+	// them.
+	t.Run("grid/Qwen3-0.6B-UD-IQ1_M.gguf", func(t *testing.T) {
+		path, ok := existingModel(testmodels.Path("Qwen3-0.6B-UD-IQ1_M.gguf"))
+		if !ok {
+			testmodels.Missing(t, "model not present: Qwen3-0.6B-UD-IQ1_M.gguf (nor its container)")
+		}
+		batchVsForward(t, path, false, opts...)
+	})
 	// The mixtures' batches on the composed CPU, each call holding the
 	// experts its rows pick.
 	for _, file := range cpuMixtureRowsModels() {
