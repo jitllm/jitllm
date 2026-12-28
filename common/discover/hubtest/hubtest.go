@@ -70,13 +70,7 @@ func (h *Hub) serve(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(p, "/api/models/"+repo+"/revision/") {
 			continue
 		}
-		type sib struct {
-			Name string `json:"rfilename"`
-		}
-		doc := struct {
-			SHA      string `json:"sha"`
-			Siblings []sib  `json:"siblings"`
-		}{SHA: SHA}
+		doc := serveRow{SHA: SHA}
 		for _, o := range keys {
 			if path.Dir(o) == repo {
 				doc.Siblings = append(doc.Siblings, sib{path.Base(o)})
@@ -121,6 +115,11 @@ func (h *Hub) serve(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotFound)
 }
 
+type serveRow struct {
+	SHA      string `json:"sha"`
+	Siblings []sib  `json:"siblings"`
+}
+
 // byteRange reads a single "bytes=a-b" or "bytes=a-" range over size bytes.
 // No header is the whole file.
 func byteRange(v string, size int64) (lo, hi int64, ranged, ok bool) {
@@ -145,4 +144,8 @@ func byteRange(v string, size int64) (lo, hi int64, ranged, ok bool) {
 		hi = min(e+1, size)
 	}
 	return lo, hi, true, true
+}
+
+type sib struct {
+	Name string `json:"rfilename"`
 }

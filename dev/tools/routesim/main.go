@@ -396,7 +396,7 @@ func replay(w *workload, m *model, c cache, size func(int32) int64, nextUse [][]
 		ev := &w.events[i]
 		measured := i >= w.measure
 		call++
-		if ph, ok := c.(interface{ setPhase(bool) }); ok {
+		if ph, ok := c.(setPhaser); ok {
 			ph.setPhase(ev.decode)
 		}
 		c.begin(ev.li, call)
@@ -718,10 +718,7 @@ func report(w *workload, m *model, budget stepBudget, sizes []float64, nPages in
 			nPrompts++
 		}
 	}
-	for _, mode := range []struct {
-		name string
-		size func(int32) int64
-	}{{"slots", slotOf}, {"bytes", bytesOf}} {
+	for _, mode := range []reportRow{{"slots", slotOf}, {"bytes", bytesOf}} {
 		for _, gb := range sizes {
 			capB := int64(gb * (1 << 30))
 			train := w.events[:w.measure]
@@ -782,6 +779,11 @@ func report(w *workload, m *model, budget stepBudget, sizes []float64, nPages in
 		}
 	}
 	fmt.Println()
+}
+
+type reportRow struct {
+	name string
+	size func(int32) int64
 }
 
 // stepBudget is the budget's terms (the race card's analysis): an all-hit

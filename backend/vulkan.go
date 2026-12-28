@@ -224,6 +224,12 @@ func (v *vkDev) Compile(k *ir.Kernel) (Kernel, error) {
 			return nil, err
 		}
 	}
+	// A module past maxComputeSharedMemorySize is invalid
+	// (VUID-RuntimeSpirv-Workgroup-06530), and a driver may build its
+	// pipeline anyway and lose the device at the first dispatch.
+	if n, most := ir.SharedBytes(k), v.SharedPerWorkgroup(); n > most {
+		return nil, fmt.Errorf("vulkan: %s declares %d bytes of workgroup memory, past the device's maxComputeSharedMemorySize of %d", k.Name, n, most)
+	}
 	mod, err := spirv.Emit(k, v.lower...)
 	if err != nil {
 		return nil, err
@@ -330,6 +336,14 @@ func (v *vkDev) Multiprocessors() int {
 	n, _ := v.c.Cores()
 	return n
 }
+
+// SharedPerWorkgroup is maxComputeSharedMemorySize, the core limit on the
+// bytes one workgroup declares in the Workgroup storage class. The pool a
+// compute unit holds for the workgroups resident on it is stated nowhere in
+// core Vulkan, so this device implements GroupMemoryDevice and not
+// SharedMemoryDevice: a form is held to the one figure the device states, and
+// occupancy to what engine/probe measures.
+func (v *vkDev) SharedPerWorkgroup() int { return int(v.c.MaxShared()) }
 
 // ConcurrentCompile: Compile's Vulkan calls (vkCreateShaderModule,
 // vkCreateDescriptorSetLayout, vkCreatePipelineLayout, vkCreateComputePipelines

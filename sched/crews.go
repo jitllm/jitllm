@@ -15,16 +15,20 @@ import (
 type Crews struct {
 	mu sync.Mutex
 	m  map[string]*Pool
+	// lend is the cores kept for work beside the crews (Lend).
+	lend lending
 
 	// GOMAXPROCS is process state: a save-and-restore per model breaks as soon
 	// as two raised phases overlap, the first to end restoring a width the
 	// second still needs. The crews hold the live requests instead, set the
 	// maximum of them, and put back the value found once the last one ends.
-	procs struct {
-		mu   sync.Mutex
-		base int         // GOMAXPROCS when the first live request arrived
-		live map[int]int // requested width -> live requests at that width
-	}
+	procs CrewsProcs
+}
+
+type CrewsProcs struct {
+	mu   sync.Mutex
+	base int         // GOMAXPROCS when the first live request arrived
+	live map[int]int // requested width -> live requests at that width
 }
 
 // NewCrews is crews running nothing yet.

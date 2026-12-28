@@ -36,14 +36,14 @@ const rowRegs = 2
 
 func (RowTiles) Name() string { return "rowtiles" }
 
-func (p RowTiles) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		t := p.tile(k, d)
-		if t < 2 {
-			return nil, false, nil
-		}
-		return []*Kernel{tileRows(k, t, p.outputs(k, d, t), tileLanes(d), p.Alias)}, true, nil
-	})
+func (p RowTiles) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p RowTiles) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	t := p.tile(k, d)
+	if t < 2 {
+		return nil, false, nil
+	}
+	return []*Kernel{tileRows(k, t, p.outputs(k, d, t), tileLanes(d), p.Alias)}, true, nil
 }
 
 // tile is the rows a tile of k holds, 1 where k is not tiled.

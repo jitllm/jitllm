@@ -173,12 +173,14 @@ func hardware() []Profile {
 		{
 			Name:   "Apple M4",
 			API:    "msl",
+			Arch:   "apple",
 			Source: "probe",
 			Device: Device{
 				Device: composer.Device{
-					Kind:  composer.DeviceGPU,
-					Slots: 16384,
-					Lanes: 32,
+					Kind:        composer.DeviceGPU,
+					Slots:       16384,
+					Lanes:       32,
+					GroupShared: 32768,
 				},
 				Units:     10,
 				Bandwidth: 8.382e+10,
@@ -491,13 +493,15 @@ func hardware() []Profile {
 		{
 			Name:   "NVIDIA A100-SXM4-40GB",
 			API:    "ptx",
+			Arch:   "sm_80",
 			Source: "probe",
 			Device: Device{
 				Device: composer.Device{
-					Kind:     composer.DeviceGPU,
-					Slots:    221184,
-					Lanes:    32,
-					ExactDiv: true,
+					Kind:        composer.DeviceGPU,
+					Slots:       221184,
+					Lanes:       32,
+					GroupShared: 166912,
+					ExactDiv:    true,
 				},
 				Units:     108,
 				Bandwidth: 1.366e+12,
@@ -562,13 +566,15 @@ func hardware() []Profile {
 		{
 			Name:   "NVIDIA GeForce RTX 3050 Ti Laptop GPU",
 			API:    "ptx",
+			Arch:   "sm_86",
 			Source: "probe",
 			Device: Device{
 				Device: composer.Device{
-					Kind:     composer.DeviceGPU,
-					Slots:    30720,
-					Lanes:    32,
-					ExactDiv: true,
+					Kind:        composer.DeviceGPU,
+					Slots:       30720,
+					Lanes:       32,
+					GroupShared: 101376,
+					ExactDiv:    true,
 				},
 				Units:     20,
 				Bandwidth: 1.191e+11,
@@ -633,13 +639,15 @@ func hardware() []Profile {
 		{
 			Name:   "NVIDIA H100 80GB HBM3",
 			API:    "ptx",
+			Arch:   "sm_90",
 			Source: "probe",
 			Device: Device{
 				Device: composer.Device{
-					Kind:     composer.DeviceGPU,
-					Slots:    270336,
-					Lanes:    32,
-					ExactDiv: true,
+					Kind:        composer.DeviceGPU,
+					Slots:       270336,
+					Lanes:       32,
+					GroupShared: 232448,
+					ExactDiv:    true,
 				},
 				Units:     132,
 				Bandwidth: 2.862e+12,
@@ -704,13 +712,15 @@ func hardware() []Profile {
 		{
 			Name:   "NVIDIA L4",
 			API:    "ptx",
+			Arch:   "sm_89",
 			Source: "probe",
 			Device: Device{
 				Device: composer.Device{
-					Kind:     composer.DeviceGPU,
-					Slots:    89088,
-					Lanes:    32,
-					ExactDiv: true,
+					Kind:        composer.DeviceGPU,
+					Slots:       89088,
+					Lanes:       32,
+					GroupShared: 101376,
+					ExactDiv:    true,
 				},
 				Units:     58,
 				Bandwidth: 2.379e+11,
@@ -775,13 +785,15 @@ func hardware() []Profile {
 		{
 			Name:   "Tesla T4",
 			API:    "ptx",
+			Arch:   "sm_75",
 			Source: "probe",
 			Device: Device{
 				Device: composer.Device{
-					Kind:     composer.DeviceGPU,
-					Slots:    40960,
-					Lanes:    32,
-					ExactDiv: true,
+					Kind:        composer.DeviceGPU,
+					Slots:       40960,
+					Lanes:       32,
+					GroupShared: 65536,
+					ExactDiv:    true,
 				},
 				Units:     40,
 				Bandwidth: 2.136e+11,
@@ -846,13 +858,15 @@ func hardware() []Profile {
 		{
 			Name:   "Tesla V100-SXM2-16GB",
 			API:    "ptx",
+			Arch:   "sm_70",
 			Source: "probe",
 			Device: Device{
 				Device: composer.Device{
-					Kind:     composer.DeviceGPU,
-					Slots:    163840,
-					Lanes:    32,
-					ExactDiv: true,
+					Kind:        composer.DeviceGPU,
+					Slots:       163840,
+					Lanes:       32,
+					GroupShared: 98304,
+					ExactDiv:    true,
 				},
 				Units:     80,
 				Bandwidth: 8.711e+11,

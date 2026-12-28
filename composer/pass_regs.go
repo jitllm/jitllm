@@ -153,9 +153,10 @@ type PressureError struct {
 	// every plane in one rows loop.
 	Streamed, Crowded []KernelAt
 	// Unrolled is the refused kernels whose vector loops ran several
-	// vectors a trip (Unroll).
-	Unrolled []KernelAt
-	Err      error
+	// vectors a trip (Unroll); Induced those where a vector word read an
+	// iteration no broadcast was made of (Induction).
+	Unrolled, Induced []KernelAt
+	Err               error
 }
 
 func (e *PressureError) Error() string { return e.Err.Error() }
@@ -164,49 +165,82 @@ func (e *PressureError) Unwrap() error { return e.Err }
 
 func (Regs) Name() string { return "regs" }
 
-func (p Regs) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	var refused *PressureError
-	out, err := eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		ns, changed, err := p.bind(k, d)
-		if errors.Is(err, ErrRegisterPressure) {
-			if refused == nil {
-				refused = &PressureError{Err: err}
-			}
-			refused.Parts = append(refused.Parts, k.Of)
-			if k.Jam > 1 {
-				refused.Jammed = append(refused.Jammed, k.Of)
-			}
-			if k.paired() {
-				refused.Paired = append(refused.Paired, k.Of)
-			}
-			if k.wide() {
-				refused.Wide = append(refused.Wide, k.at())
-			}
-			if k.streamed() && !k.Aparted && !k.Crowded {
-				refused.Crowded = append(refused.Crowded, k.at())
-			} else if k.streamed() {
-				refused.Streamed = append(refused.Streamed, k.at())
-			}
-			if k.cursored() {
-				refused.Cursored = append(refused.Cursored, k.Of)
-			}
-			if k.Split {
-				refused.Split = append(refused.Split, k.Of)
-			}
-			if k.inited() {
-				refused.Inited = append(refused.Inited, k.at())
-			}
-			if k.unrolled() {
-				refused.Unrolled = append(refused.Unrolled, k.at())
-			}
-			return nil, false, nil
+func (p Regs) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+// Kernel is k bound, or a PressureError naming it where its values do not
+// fit the registers: the walk joins those of a run's kernels into one.
+func (p Regs) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	if i := k.iterationInLanes(); i >= 0 {
+		err := fmt.Errorf("node %d (%s) reads an iteration in lanes no broadcast was made of", i, k.Nodes[i].Op)
+		if k.Uninduced {
+			return nil, false, err
 		}
-		return ns, changed, err
-	})
-	if err == nil && refused != nil {
-		return nil, refused
+		return nil, false, &PressureError{Err: err, Parts: []int{k.Of}, Induced: []KernelAt{k.at()}}
 	}
-	return out, err
+	ns, changed, err := p.bind(k, d)
+	if !errors.Is(err, ErrRegisterPressure) {
+		return ns, changed, err
+	}
+	refused := &PressureError{Err: err, Parts: []int{k.Of}}
+	if k.Jam > 1 {
+		refused.Jammed = append(refused.Jammed, k.Of)
+	}
+	if k.paired() {
+		refused.Paired = append(refused.Paired, k.Of)
+	}
+	if k.wide() {
+		refused.Wide = append(refused.Wide, k.at())
+	}
+	if k.streamed() && !k.Aparted && !k.Crowded {
+		refused.Crowded = append(refused.Crowded, k.at())
+	} else if k.streamed() {
+		refused.Streamed = append(refused.Streamed, k.at())
+	}
+	if k.cursored() {
+		refused.Cursored = append(refused.Cursored, k.Of)
+	}
+	if k.Split {
+		refused.Split = append(refused.Split, k.Of)
+	}
+	if k.inited() {
+		refused.Inited = append(refused.Inited, k.at())
+	}
+	if k.unrolled() {
+		refused.Unrolled = append(refused.Unrolled, k.at())
+	}
+	return nil, false, refused
+}
+
+// join is e with o's kernels after its own: one refusal of both.
+func (e *PressureError) join(o *PressureError) *PressureError {
+	return &PressureError{Err: e.Err, Parts: append(slices.Clone(e.Parts), o.Parts...),
+		Jammed: append(slices.Clone(e.Jammed), o.Jammed...), Paired: append(slices.Clone(e.Paired), o.Paired...),
+		Cursored: append(slices.Clone(e.Cursored), o.Cursored...), Wide: append(slices.Clone(e.Wide), o.Wide...),
+		Split: append(slices.Clone(e.Split), o.Split...), Inited: append(slices.Clone(e.Inited), o.Inited...),
+		Streamed: append(slices.Clone(e.Streamed), o.Streamed...), Crowded: append(slices.Clone(e.Crowded), o.Crowded...),
+		Unrolled: append(slices.Clone(e.Unrolled), o.Unrolled...), Induced: append(slices.Clone(e.Induced), o.Induced...)}
+}
+
+// iterationInLanes is a vector word that reads a loop's iteration, an
+// argument word or a length straight from its general register, -1 where
+// none does: a shift's count aside, a word a vector reads is a broadcast.
+func (k *Kernel) iterationInLanes() int {
+	vw := k.VectorWords()
+	var buf [3]int
+	for i, nd := range k.Nodes {
+		if !vw[i] || nd.Op == OpBroadcast || nd.Op == OpLoad || nd.Op == OpFold {
+			continue
+		}
+		for x, a := range k.args(i, &buf) {
+			if x == 1 && (nd.Op == OpShl || nd.Op == OpShr || nd.Op == OpSar) {
+				continue
+			}
+			if op := k.Nodes[a].Op; op == OpIter || op == OpParam || op == OpCoord || op == OpLength {
+				return i
+			}
+		}
+	}
+	return -1
 }
 
 // bind is k bound to the registers, or the reason it cannot be.
@@ -1164,8 +1198,9 @@ func (b *binder86) gprs() error {
 				}
 			}
 		case EntryEnd:
-			for ptr, c := range lastLoop {
-				if c != e.I {
+			// In the pointers' order: the slots are taken last first.
+			for _, ptr := range slices.Sorted(maps.Keys(lastLoop)) {
+				if lastLoop[ptr] != e.I {
 					continue
 				}
 				if sl := k.Ptrs[ptr-1].Spill; sl > 0 {
@@ -2300,8 +2335,9 @@ func (b *binder86) vectors() error {
 }
 
 // zerosPerLoop makes a float zero read or stored in several loops in each of them,
-// where it is first read there.
-func (k *Kernel) zerosPerLoop() {
+// where it is first read there; dry, it reports whether it would and writes
+// nothing (asideKernel).
+func (k *Kernel) zerosPerLoop(dry bool) bool {
 	hs := k.Homes()
 	for z := range k.Nodes {
 		if !k.isZero(z) || !k.needsVector(z) {
@@ -2317,12 +2353,17 @@ func (k *Kernel) zerosPerLoop() {
 				}
 				n, ok := made[c]
 				if !ok {
+					if dry {
+						return true
+					}
 					n = k.add(k.Nodes[z])
 					made[c] = n
 					k.Seq = append(k.Seq[:p], append([]Entry{{Kind: EntryNode, I: n}}, k.Seq[p:]...)...)
 					p++
 				}
-				k.Stores[e.I].Val = n
+				if n != z {
+					k.Stores[e.I].Val = n
+				}
 				continue
 			}
 			if e.Kind != EntryNode || e.I >= len(hs) || hs[e.I] < 0 {
@@ -2338,21 +2379,28 @@ func (k *Kernel) zerosPerLoop() {
 				}
 				n, ok := made[c]
 				if !ok {
+					if dry {
+						return true
+					}
 					n = k.add(k.Nodes[z])
 					made[c] = n
 					k.Seq = append(k.Seq[:p], append([]Entry{{Kind: EntryNode, I: n}}, k.Seq[p:]...)...)
 					p++
 				}
-				setOperand(&k.Nodes[e.I], j, n)
+				if n != z {
+					setOperand(&k.Nodes[e.I], j, n)
+				}
 			}
 		}
 	}
+	return false
 }
 
 // copiesAside copies, for each value that shares a register with a later
 // one and is read after the later one is made, that value where it is
-// made, its readers after the later one reading the copy.
-func (k *Kernel) copiesAside() {
+// made, its readers after the later one reading the copy; dry, it reports
+// whether it would and writes nothing (asideKernel).
+func (k *Kernel) copiesAside(dry bool) bool {
 	for {
 		pos := map[int]int{}
 		for p, e := range k.Seq {
@@ -2372,6 +2420,9 @@ func (k *Kernel) copiesAside() {
 			if !ok || !k.readFrom(t, p+1) {
 				continue
 			}
+			if dry {
+				return true
+			}
 			c := k.add(Node{Op: OpCopy, Type: k.Nodes[t].Type, A: t})
 			for q := p + 1; q < len(k.Seq); q++ {
 				k.mapEntry(k.Seq[q], func(x int) int {
@@ -2388,14 +2439,15 @@ func (k *Kernel) copiesAside() {
 			break
 		}
 		if done {
-			return
+			return false
 		}
 	}
 }
 
 // foldsAside copies each vector fold read in its loop after its step is
-// made where the step is made, those readers reading the copy.
-func (k *Kernel) foldsAside() {
+// made where the step is made, those readers reading the copy; dry, it
+// reports whether it would and writes nothing (asideKernel).
+func (k *Kernel) foldsAside(dry bool) bool {
 	for f := range k.Nodes {
 		nd := k.Nodes[f]
 		if nd.Op != OpFold || nd.A == f || !k.needsVector(f) {
@@ -2414,6 +2466,9 @@ func (k *Kernel) foldsAside() {
 		if pos < 0 || end < 0 || !k.readBetween(f, pos+1, end) {
 			continue
 		}
+		if dry {
+			return true
+		}
 		c := k.add(Node{Op: OpCopy, Type: nd.Type, A: f})
 		for q := pos + 1; q < end; q++ {
 			k.mapEntry(k.Seq[q], func(x int) int {
@@ -2426,6 +2481,7 @@ func (k *Kernel) foldsAside() {
 		k.forgetUses()
 		k.Seq = slices.Insert(k.Seq, pos, Entry{Kind: EntryNode, I: c})
 	}
+	return false
 }
 
 // readBetween reports whether an entry at sequence positions from to end,

@@ -21,7 +21,7 @@ func decideCmd(args []string) error {
 	fs := flag.NewFlagSet("decide", flag.ExitOnError)
 	lines := fs.Bool("lines", false, "answer every line of stdin as one request")
 	maxSeq := fs.Int("max-seq", 8192, "the longest prompt one question may render to, in tokens")
-	dev := fs.String("devices", "auto", "where the blocks run, as run's -devices")
+	dev := fs.String("devices", deviceDefault("decide"), "where the blocks run, as run's -devices")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}

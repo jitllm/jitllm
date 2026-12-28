@@ -16,16 +16,16 @@ type Fit struct{}
 
 func (Fit) Name() string { return "fit" }
 
-func (p Fit) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		w := (max(k.Elements(), 1) + ir.SubgroupLanes - 1) / ir.SubgroupLanes * ir.SubgroupLanes
-		if w >= k.Group || !fits(k) {
-			return nil, false, nil
-		}
-		m := k.clone()
-		m.Group = w
-		return []*Kernel{m}, true, nil
-	})
+func (p Fit) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p Fit) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	w := (max(k.Elements(), 1) + ir.SubgroupLanes - 1) / ir.SubgroupLanes * ir.SubgroupLanes
+	if w >= k.Group || !fits(k) {
+		return nil, false, nil
+	}
+	m := k.clone()
+	m.Group = w
+	return []*Kernel{m}, true, nil
 }
 
 // fits says k's threads are its elements and nothing else: one workgroup's
