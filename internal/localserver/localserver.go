@@ -205,6 +205,10 @@ func WithDefaults(primary, legacy string) Option {
 	return func(o *options) { o.primary, o.legacy = primary, legacy }
 }
 
+// Default is the default address the options carry: DefaultAddr unless
+// WithDefaults moved it.
+func Default(opts ...Option) string { return optionsOf(opts).primary }
+
 // APIKey is the key the options carry.
 func APIKey(opts ...Option) string { return optionsOf(opts).key }
 

@@ -39,12 +39,13 @@ type Conn struct {
 	Legacy bool
 }
 
-// Dial makes the clients for addr (host:port, :port or a URL; "" is
-// DefaultAddr) without touching the network. localserver.WithAPIKey makes
-// every call carry the service's API key.
+// Dial makes the clients for addr (host:port, :port or a URL; "" is the
+// default address, DefaultAddr unless localserver.WithDefaults moves it)
+// without touching the network. localserver.WithAPIKey makes every call carry
+// the service's API key.
 func Dial(addr string, opts ...localserver.Option) *Conn {
 	if addr == "" {
-		addr = DefaultAddr
+		addr = localserver.Default(opts...)
 	}
 	base := localserver.BaseURL(addr)
 	h := &http.Client{Transport: localserver.KeyTransport(localserver.APIKey(opts...), nil)}

@@ -106,6 +106,10 @@ func TestDiscoverFindsAServiceOnTheOldPort(t *testing.T) {
 		_, alone := client.Discover(ctx, a)
 		t.Fatalf("the default answers: legacy %v, %v; asked alone: %v", c != nil && c.Legacy, err, alone)
 	}
+	// No address is the default the options name, not the box's.
+	if c, err := client.Discover(ctx, "", localserver.WithDefaults(a, old.Listener.Addr().String())); err != nil || c.Legacy {
+		t.Fatalf("Discover(\"\") with the default moved: %v, %v", c, err)
+	}
 }
 
 type slowServer struct {
