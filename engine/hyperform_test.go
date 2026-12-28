@@ -27,7 +27,8 @@ func hyperCodes(t *testing.T, name string, confined bool) [][]composer.Code {
 		r.SetProfile(composer.DeviceGPU, p)
 	}
 	dev := composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32, Units: 80, ExactDiv: true, Regs: 32,
-		Shared: 96 << 10, VectorLoads: true, Launch: 1_690_000, Group: 1024}
+		Shared: 96 << 10, GroupShared: 96 << 10,
+		VectorLoads: true, Launch: 1_690_000, Group: 1024}
 	var out [][]composer.Code
 	for li := range m.Cfg.NLayer {
 		g := f.BlockGraph(li)
