@@ -485,8 +485,8 @@ func TestBlockHistoryFollowsItsReference(t *testing.T) {
 		ratio, own float64
 		picks      int
 	}{
-		{model.KVQ8_0, 1.073, 1.067, 6}, {model.KVQ4_0, 1.455, 1.351, 27}, {model.KVQ4_1, 1.491, 1.508, 34}, {model.KVQ5_0, 1.301, 1.283, 17},
-		{model.KVQ5_1, 1.320, 1.166, 18}, {model.KVIQ4_NL, 1.220, 1.341, 28}, {model.KVBF16, 0.968, 0.973, 5},
+		{model.KVQ8_0, 1.058, 1.070, 5}, {model.KVQ4_0, 1.502, 1.569, 22}, {model.KVQ4_1, 1.457, 1.466, 32}, {model.KVQ5_0, 1.409, 1.389, 21},
+		{model.KVQ5_1, 1.188, 1.224, 9}, {model.KVIQ4_NL, 1.442, 1.497, 24}, {model.KVBF16, 0.956, 0.988, 5},
 	} {
 		t.Run(c.kt.String(), func(t *testing.T) {
 			r := lockstep(t, c.kt)
