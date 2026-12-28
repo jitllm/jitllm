@@ -3,27 +3,26 @@ package gpu
 import (
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/format/quant"
-
-	"github.com/jitllm/jitllm/nn"
 )
 
 // blockWeights builds one block's weights for the fake device.
-func blockWeights(p *nn.LayerPlan) *nn.LayerWeights {
-	q4 := func(rows, k int) nn.Weight {
-		return nn.Weight{T: quant.Q4_0, Data: make([]byte, rows*(k/32)*18), Rows: rows, K: k}
+func blockWeights(p *device.LayerPlan) *device.LayerWeights {
+	q4 := func(rows, k int) jlm.Weight {
+		return jlm.Weight{T: quant.Q4_0, Data: make([]byte, rows*(k/32)*18), Rows: rows, K: k}
 	}
 	return denseWeights(p, q4)
 }
 
 // denseWeights is a dense block of p's shape by role: its two norms and its
 // seven matrices, each made by mk.
-func denseWeights(p *nn.LayerPlan, mk func(rows, k int) nn.Weight) *nn.LayerWeights {
+func denseWeights(p *device.LayerPlan, mk func(rows, k int) jlm.Weight) *device.LayerWeights {
 	kv := p.NKVHead * p.HeadDim
-	return &nn.LayerWeights{
-		Vectors: []nn.RoleVector{{Role: jlm.RoleAttnNorm, V: make([]float32, p.NEmbd)}, {Role: jlm.RoleFFNNorm, V: make([]float32, p.NEmbd)}},
-		Mats: []nn.RoleWeight{
+	return &device.LayerWeights{
+		Vectors: []jlm.RoleVector{{Role: jlm.RoleAttnNorm, V: make([]float32, p.NEmbd)}, {Role: jlm.RoleFFNNorm, V: make([]float32, p.NEmbd)}},
+		Mats: []jlm.RoleWeight{
 			{Role: jlm.RoleAttnQ, W: mk(p.NHead*p.HeadDim, p.NEmbd)},
 			{Role: jlm.RoleAttnK, W: mk(kv, p.NEmbd)},
 			{Role: jlm.RoleAttnV, W: mk(kv, p.NEmbd)},

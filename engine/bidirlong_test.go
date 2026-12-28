@@ -5,10 +5,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // longBidirModel is Gemma 3 4B, whose pictures are bidirectional runs.
@@ -33,8 +33,8 @@ func longBidirSpans(t *testing.T, m *model.Model, bidir bool) []model.Span {
 	run := m.Vocab.Encode(strings.Repeat("The ledger lists the parcels by weight, the weights by day, and the days by the "+
 		"van that carried them; a parcel that missed its van waits on the shelf by the door. ", 26), false)
 	post := m.Vocab.Encode(" Which parcels waited on the shelf?", false)
-	if len(run) <= nn.MaxDevicePrefillChunk || len(run) > 2*nn.MaxDevicePrefillChunk {
-		t.Fatalf("the run is %d rows: the gate wants one past a %d-row submission and inside two", len(run), nn.MaxDevicePrefillChunk)
+	if len(run) <= device.MaxPrefillChunk || len(run) > 2*device.MaxPrefillChunk {
+		t.Fatalf("the run is %d rows: the gate wants one past a %d-row submission and inside two", len(run), device.MaxPrefillChunk)
 	}
 	return []model.Span{{Tokens: pre}, {Tokens: run, Bidir: bidir}, {Tokens: post}}
 }

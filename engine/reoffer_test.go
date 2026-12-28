@@ -5,10 +5,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/sched"
 )
 
@@ -260,7 +260,7 @@ func TestASmallerOwedBlockTakesPartialRoom(t *testing.T) {
 	on, _ := probe.DeviceOf(0)
 	for li := range need {
 		before := probe.Bytes()
-		if _, err := rs.MoveBlocks(li, li+1, nn.CPU); err != nil {
+		if _, err := rs.MoveBlocks(li, li+1, device.CPU); err != nil {
 			t.Fatal(err)
 		}
 		need[li] = sat(before, probe.Bytes())

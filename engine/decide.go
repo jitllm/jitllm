@@ -9,7 +9,6 @@ import (
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/tok/jinja"
 )
 
@@ -105,7 +104,7 @@ func (d *Decider) images() jinja.Value {
 func NewDecider(in *Instance) (*Decider, error) {
 	m := in.m
 	cfg := m.Container.Config()
-	const n, g = nn.DecisionOptions, nn.DecisionGroup
+	const n, g = graph.DecisionOptions, graph.DecisionGroup
 	if j := cfg.JointHead; j != nil {
 		src, ok := m.ChatTemplate("systemone")
 		if !ok {
@@ -167,9 +166,9 @@ func (d *Decider) Use(in *Instance) { d.in = in }
 // maxOptions is the most options a question may have.
 func (d *Decider) maxOptions() int {
 	if d.lab == nil {
-		return nn.DecisionOptions
+		return graph.DecisionOptions
 	}
-	return min(int(d.lab.MaxOptions), nn.DecisionOptions)
+	return min(int(d.lab.MaxOptions), graph.DecisionOptions)
 }
 
 // Prepare checks a request's questions against what the readout can ask.
@@ -344,8 +343,8 @@ func (d *Decider) answer(state jinja.Value, q *DecisionQuestion) (DecisionAnswer
 				at = 1 - j
 			}
 			g := groups[at]
-			for x := range nn.DecisionGroup {
-				d.ids[j*nn.DecisionGroup+x] = g[min(x, len(g)-1)]
+			for x := range graph.DecisionGroup {
+				d.ids[j*graph.DecisionGroup+x] = g[min(x, len(g)-1)]
 			}
 		}
 		text, err := d.render(state, q, shown, labels, v)
@@ -415,8 +414,8 @@ func (d *Decider) answerMarked(state jinja.Value, q *DecisionQuestion) (Decision
 	clear(d.vals)
 	for i := range n {
 		d.keep[i], d.params[2+i] = 1, float32(i)
-		for x := range nn.DecisionGroup {
-			d.vals[i*nn.DecisionGroup+x] = d.scores[i]
+		for x := range graph.DecisionGroup {
+			d.vals[i*graph.DecisionGroup+x] = d.scores[i]
 		}
 	}
 	d.params[0], d.params[1] = 1/d.cfg.Temperature(q.Type, n), 0

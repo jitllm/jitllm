@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jitllm/jitllm/backend"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
@@ -194,7 +195,7 @@ func TestAFloorPlacesOnlyWhatItLeaves(t *testing.T) {
 	free := freeOn(t, raw)
 	g.Close()
 	floor := free - (used/2 + 256<<20)
-	got, n, b := run(gpu.WithKeepFree(gpu.KeepFree{Named: map[string]sched.Mem{gpu.DeviceName(spec): sched.Bytes(floor)}}),
+	got, n, b := run(gpu.WithKeepFree(gpu.KeepFree{Named: map[string]sched.Mem{device.Name(spec): sched.Bytes(floor)}}),
 		gpu.WithoutKeepFreeWatch())
 	t.Logf("%.2f GiB free with a tier open, floor %.2f GiB: budget %.2f GiB (%s), %d of %d blocks placed",
 		float64(free)/(1<<30), float64(floor)/(1<<30), float64(b.Limit)/(1<<30), b.Why, n, m.Cfg.NLayer)
@@ -213,7 +214,7 @@ func TestAFloorPlacesOnlyWhatItLeaves(t *testing.T) {
 	// same bytes and places the same blocks; resolved against free memory
 	// instead it keeps less and places more.
 	pct, pb := shareOf(t, raw, floor)
-	_, np, bp := run(gpu.WithKeepFree(gpu.KeepFree{Named: map[string]sched.Mem{gpu.DeviceName(spec): pct}}),
+	_, np, bp := run(gpu.WithKeepFree(gpu.KeepFree{Named: map[string]sched.Mem{device.Name(spec): pct}}),
 		gpu.WithoutKeepFreeWatch())
 	t.Logf("as %v of the card: floor %.2f GiB, budget %.2f GiB (%s), %d of %d blocks placed",
 		pct, float64(bp.Floor)/(1<<30), float64(bp.Limit)/(1<<30), bp.Why, np, m.Cfg.NLayer)
@@ -255,7 +256,7 @@ func TestAFloorMovesBlocksOffTheCardAndBack(t *testing.T) {
 				fig, floor = shareOf(t, raw, floor)
 			}
 			o := []gpu.Option{gpu.WithDevices(spec), gpu.WithKeepFreeEvery(20 * time.Millisecond),
-				gpu.WithKeepFree(gpu.KeepFree{Named: map[string]sched.Mem{gpu.DeviceName(spec): fig}})}
+				gpu.WithKeepFree(gpu.KeepFree{Named: map[string]sched.Mem{device.Name(spec): fig}})}
 			if !watch {
 				o = append(o, gpu.WithoutKeepFreeWatch())
 			}
@@ -496,7 +497,7 @@ func TestABlockComesBackBeforeTheWalks(t *testing.T) {
 	}
 	floor := freeOn(t, raw) - (used + 2<<30)
 	g, err := openGPU(t, relocOpts(gpu.WithDevices(spec), gpu.WithKeepFreeEvery(20*time.Millisecond),
-		gpu.WithKeepFree(gpu.KeepFree{Named: map[string]sched.Mem{gpu.DeviceName(spec): sched.Bytes(floor)}}))...)
+		gpu.WithKeepFree(gpu.KeepFree{Named: map[string]sched.Mem{device.Name(spec): sched.Bytes(floor)}}))...)
 	if err != nil || g == nil {
 		noDevice(t, spec, err)
 	}
@@ -618,7 +619,7 @@ func TestASettledFloorRelocatesWhatCannotPageIn(t *testing.T) {
 			o := []gpu.Option{gpu.WithDevices(spec)}
 			if floored {
 				o = append(o, gpu.WithKeepFreeEvery(20*time.Millisecond),
-					gpu.WithKeepFree(gpu.KeepFree{Named: map[string]sched.Mem{gpu.DeviceName(spec): sched.Bytes(floor)}}))
+					gpu.WithKeepFree(gpu.KeepFree{Named: map[string]sched.Mem{device.Name(spec): sched.Bytes(floor)}}))
 			}
 			g, err := openGPU(t, relocOpts(o...)...)
 			if err != nil || g == nil {
@@ -753,7 +754,7 @@ func twoTiersShareTheFloor(t *testing.T, shared bool, opts ...gpu.Option) (left 
 	for i := range gs {
 		ticks[i] = make(chan time.Time)
 		o := append([]gpu.Option{gpu.WithDevices(spec), gpu.WithKeepFreeTicks(ticks[i]),
-			gpu.WithKeepFree(gpu.KeepFree{Named: map[string]sched.Mem{gpu.DeviceName(spec): sched.Bytes(floor)}})}, opts...)
+			gpu.WithKeepFree(gpu.KeepFree{Named: map[string]sched.Mem{device.Name(spec): sched.Bytes(floor)}})}, opts...)
 		if reg != nil {
 			o = append(o, gpu.WithPoolRegistry(reg))
 		}
@@ -1278,7 +1279,7 @@ func siblingKeepsTheFloor(t *testing.T, opts ...gpu.Option) (fails []string) {
 	defer raw.Close()
 	floor := freeOn(t, raw) - (2*used + 2<<30)
 	o := append([]gpu.Option{gpu.WithDevices(spec), gpu.WithKeepFreeEvery(20 * time.Millisecond),
-		gpu.WithKeepFree(gpu.KeepFree{Named: map[string]sched.Mem{gpu.DeviceName(spec): sched.Bytes(floor)}})}, opts...)
+		gpu.WithKeepFree(gpu.KeepFree{Named: map[string]sched.Mem{device.Name(spec): sched.Bytes(floor)}})}, opts...)
 	g, err := openGPU(t, relocOpts(o...)...)
 	if err != nil || g == nil {
 		noDevice(t, spec, err)

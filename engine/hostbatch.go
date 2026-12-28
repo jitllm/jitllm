@@ -1,6 +1,8 @@
 package engine
 
-import "github.com/jitllm/jitllm/nn"
+import (
+	"github.com/jitllm/jitllm/engine/device"
+)
 
 // stepBuf is a ragged step's scratch across sessions (stepRouted): the
 // residual rows, their rotary tables and the wanted rows' logits. The model
@@ -10,7 +12,7 @@ import "github.com/jitllm/jitllm/nn"
 // its widest.
 type stepBuf struct {
 	bx, blogits []float32
-	bcs         nn.RopeTables
+	bcs         device.RopeTables
 }
 
 func (b *stepBuf) bytes() uint64 {
@@ -18,7 +20,7 @@ func (b *stepBuf) bytes() uint64 {
 }
 
 // tablesCap is the floats t's tables hold.
-func tablesCap(t nn.RopeTables) int {
+func tablesCap(t device.RopeTables) int {
 	n := 0
 	for _, c := range t {
 		n += cap(c)
@@ -51,7 +53,7 @@ func (s *Instance) returnStep() {
 	b := s.stepb
 	s.stepb = nil
 	*b = stepBuf{bx: s.bx, bcs: s.bcs, blogits: s.blogits}
-	s.bx, s.bcs, s.blogits = nil, nn.RopeTables{}, nil
+	s.bx, s.bcs, s.blogits = nil, device.RopeTables{}, nil
 	s.eng.host.mu.Lock()
 	s.eng.host.step = b
 	s.eng.host.mu.Unlock()

@@ -3,6 +3,7 @@ package engine
 import (
 	"testing"
 
+	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
 )
@@ -51,9 +52,9 @@ func TestAHybridsKVCountsOnlyTheLayersThatKeepOne(t *testing.T) {
 			// four bytes AND counted every layer.
 			wide := 0
 			switch k := st.KVType(); k {
-			case model.KVF32:
+			case graph.KVF32:
 				wide = 4
-			case model.KVF16, model.KVBF16:
+			case graph.KVF16, graph.KVBF16:
 				wide = 2
 			default:
 				t.Fatalf("%s holds its history as %v, whose bytes an element this gate does not state: it "+

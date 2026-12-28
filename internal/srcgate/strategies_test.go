@@ -14,7 +14,7 @@ import (
 
 // strategyNames are the placement strategies pages by use rate made
 // redundant. A mixture's experts page because its offer says so
-// (nn.LayerPlan.PageExperts), the instance deciding it from one
+// (device.LayerPlan.PageExperts), the instance deciding it from one
 // page-placement decision; the card's one page space is made from the room
 // placement leaves (makeSpace) or the pages a caller states
 // (Config.SpacePages). The stream trial, which measured a placement that

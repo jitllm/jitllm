@@ -11,8 +11,8 @@ import (
 
 	"connectrpc.com/connect"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
-	"github.com/jitllm/jitllm/nn"
 	v1 "github.com/jitllm/jitllm/server/gen/jitllm/v1"
 )
 
@@ -155,7 +155,7 @@ func relocateBlocks(ctx context.Context, c cli, cn *conn, session, spec, to stri
 		return err
 	}
 	if to == "" {
-		to = nn.CPU
+		to = device.CPU
 	}
 	req := &v1.RelocateBlocksRequest{
 		SessionId: session, FirstBlock: first, LastBlock: last, ToDeviceId: to,
@@ -326,7 +326,7 @@ func printPlacement(w io.Writer, p *v1.Placement) {
 	}
 	var runs []run
 	for _, b := range blocks {
-		where := nn.CPU
+		where := device.CPU
 		if b.GetLocation() == v1.BlockLocation_BLOCK_LOCATION_DEVICE {
 			where = b.GetDeviceId()
 			if where == "" {
@@ -358,7 +358,7 @@ func printPlacement(w io.Writer, p *v1.Placement) {
 		fmt.Fprintf(w, "  blocks %-9s %-10s %-10s %s each   %d of %d page(s) resident on the host\n",
 			span, r.where, r.kind, r.bytes, r.resident, r.total)
 	}
-	head := nn.CPU
+	head := device.CPU
 	if p.GetHeadOnDevice() {
 		head = "device"
 	}

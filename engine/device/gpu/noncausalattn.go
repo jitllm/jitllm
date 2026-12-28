@@ -13,7 +13,7 @@ package gpu
 // accumulate kernels built for the chunk's row count, and their output
 // scattered back -- the same arithmetic per row, only fewer rows at a time.
 // Nothing else in the block changes, and a run whose planes fit runs exactly
-// as before. What selects it is nn.LayerPlan.NonCausal, never what the run
+// as before. What selects it is device.LayerPlan.NonCausal, never what the run
 // reads.
 
 // maxPlaneBudget is the most the two score planes of one non-causal block may

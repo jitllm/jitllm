@@ -6,11 +6,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestSplitSpreadDoesNotChangeTheAnswer decodes teacher-forced with every
@@ -23,7 +23,7 @@ import (
 // check, the shipped arm reaching none and a spread arm some. The violation,
 // the spread arm with every split's last segment dropped, must move them.
 func TestSplitSpreadDoesNotChangeTheAnswer(t *testing.T) {
-	parts := nn.ComposedBlock | nn.ComposedHead
+	parts := device.ComposedBlock | device.ComposedHead
 	narrowed, ran, unitless := 0, 0, 0
 	files := []string{"stories260K.gguf", "Qwen3-0.6B-Q8_0.gguf", "Qwen3.5-0.8B-f16.gguf"}
 	// JITLLM_SPREAD_MODEL names a converted container (a file name in the model
@@ -69,7 +69,7 @@ func TestSplitSpreadDoesNotChangeTheAnswer(t *testing.T) {
 					}
 					for _, n := range []int{32, 64, 128, 256} {
 						got, st, _ := composedDecode(t, m, nil, dev, ids, toks, parts, true, false, gpu.WithSplitSpread(n))
-						if nb, d := st.ServedPart(nn.ComposedBlock); nb < len(toks)*m.Cfg.NLayer || d != 0 {
+						if nb, d := st.ServedPart(device.ComposedBlock); nb < len(toks)*m.Cfg.NLayer || d != 0 {
 							t.Fatalf("spread %d: the composer served %d block steps and declined %d, want %d or more", n, nb, d, len(toks)*m.Cfg.NLayer)
 						}
 						narrowed += st.ComposedSpread

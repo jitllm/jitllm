@@ -7,9 +7,8 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/model"
-
-	"github.com/jitllm/jitllm/nn"
 )
 
 // Phase is the part of a session's turn a lease is for.
@@ -147,12 +146,12 @@ func (pl *Pool) take() []*Instance {
 }
 
 // Serve hands instance in to the pool for phases (every phase when none is
-// named), batching up to width sessions at once (MaxStepRows when width <
+// named), batching up to width sessions at once (device.MaxPrefillChunk when width <
 // 1). The instance was composed when it was made; serving it composes
 // nothing. The model's pool's instances close with the model (Model.Close).
 func (pl *Pool) Serve(in *Instance, width int, phases ...Phase) error {
 	if width < 1 {
-		width = MaxStepRows
+		width = device.MaxPrefillChunk
 	}
 	// Every instance a session leases reads its history in one format: a
 	// later one takes the first's while it holds no history.
@@ -509,10 +508,10 @@ func (s *Session) Close() {
 		s.on.forget(s)
 		s.on = nil
 	}
-	if d, ok := s.ld.(nn.Session); ok {
-		d.Detach()
+	if s.ld != nil {
+		s.ld.Detach()
 	}
-	s.ld, s.tier, s.held = nil, nil, nil
+	s.ld, s.ld, s.tier, s.held = nil, nil, nil, nil
 	if s.kv != nil {
 		s.kv.giveBack()
 		s.kv = nil

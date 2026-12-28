@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/composer"
-	"github.com/jitllm/jitllm/engine/device/cpudev"
 	"github.com/jitllm/jitllm/format/jlm"
 )
 
@@ -39,8 +38,8 @@ func TestBandScratchFollowsTheClassThatRan(t *testing.T) {
 	defer m.Close()
 	s := testInstance(t, m, 64, opts...)
 	defer s.Close()
-	tw, ok := runOf(s, jlm.ReadsPixels).parts.(*cpudev.Statement)
-	if !ok {
+	tw := runOf(s, jlm.ReadsPixels).parts
+	if tw == nil {
 		t.Fatalf("the tower's parts are %T, not the CPU device's", runOf(s, jlm.ReadsPixels).parts)
 	}
 	if n := tw.ScratchWords(); n != 0 {
@@ -98,7 +97,7 @@ func tallPicture(t *testing.T, s *Instance, w, h int) {
 	}
 	var ran int
 	if runOf(s, jlm.ReadsPixels) != nil {
-		if tw, ok := runOf(s, jlm.ReadsPixels).parts.(*cpudev.Statement); ok {
+		if tw := runOf(s, jlm.ReadsPixels).parts; tw != nil {
 			ran = tw.Bands
 		}
 	}
@@ -107,8 +106,8 @@ func tallPicture(t *testing.T, s *Instance, w, h int) {
 		t.Fatalf("a %dx%d picture: %v", w, h, err)
 	}
 	got = slices.Clone(got)
-	tw, ok := runOf(s, jlm.ReadsPixels).parts.(*cpudev.Statement)
-	if !ok {
+	tw := runOf(s, jlm.ReadsPixels).parts
+	if tw == nil {
 		t.Fatalf("the tower's parts are %T, not the CPU device's", runOf(s, jlm.ReadsPixels).parts)
 	}
 	B := composer.PicBandRows(a, sq.Pw)

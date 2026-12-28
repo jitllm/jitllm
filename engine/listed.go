@@ -8,7 +8,6 @@ import (
 
 	"github.com/jitllm/jitllm/engine/device/cpu"
 	"github.com/jitllm/jitllm/engine/device/gpu"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // offCards is the blocks of [lo, hi) the engine was to place and no card
@@ -44,9 +43,9 @@ func (s *Instance) pageOnCards(lo, hi int) error {
 	if len(off) == 0 {
 		return nil
 	}
-	nd, ok := s.ld.(nn.NamedDevice)
-	if !ok {
-		return errCPUUnlisted(fmt.Sprintf("blocks %v fit no card resident and this device cannot page a block", off))
+	nd := s.ld
+	if nd == nil {
+		return errCPUUnlisted(fmt.Sprintf("blocks %v fit no card resident and no card is attached", off))
 	}
 	for li := lo; li < hi; li++ {
 		pl, named := s.placeOf(li)
@@ -69,7 +68,7 @@ func (s *Instance) pageOnCards(lo, hi int) error {
 	why := "the cards refused them"
 	if d := s.declinesSince(was); len(d) > 0 {
 		why = strings.Join(d, "; ")
-	} else if er, ok := s.ld.(nn.ErrReporter); ok && er.Err() != "" {
+	} else if er := s.ld; er != nil && er.Err() != "" {
 		why = er.Err()
 	}
 	return errCPUUnlisted(fmt.Sprintf("blocks %v run on no listed card even paged (%s)", off, why))

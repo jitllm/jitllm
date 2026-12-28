@@ -8,8 +8,8 @@ import (
 
 	"github.com/jitllm/jitllm/model"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // A principle gate's composed arm runs it again with the composer serving
@@ -17,22 +17,31 @@ import (
 // whole, and holds the arm to the gate's own bar and to the composer having
 // served (composedRan).
 
-// composedParts is what a composed arm asks the composer for.
-const composedParts = nn.ComposedStep
+// The parts only the gates select: composedParts is what a composed arm
+// asks the composer for.
+const (
+	composedRows    device.Parts = 1 << device.PartRows
+	convertedHalves device.Parts = 1 << device.PartHalves
+	composedMTP     device.Parts = 1 << device.PartMTP
+	composedPool    device.Parts = 1 << device.PartPool
+	copiedOut       device.Parts = 1 << device.PartCopy
+	composedParts                = device.ComposedEmbed | device.ComposedTable | device.ComposedBlock | device.ComposedPrompt |
+		device.ComposedTower | composedRows | device.ComposedHead | device.ComposedSample
+)
 
 // composedOf is the parts g's composer serves of m: every part where the
 // front end states every block of m as ops, and nothing where it does not.
-func composedOf(m *model.Model, g *gpu.GPU) nn.Parts {
+func composedOf(m *model.Model, g *gpu.GPU) device.Parts {
 	for li := range m.Cfg.NLayer {
 		if m.Uncovered(li) != model.Covered {
 			return 0
 		}
 	}
-	return nn.ComposedStep
+	return composedParts
 }
 
 // composedNoGraph is the reason the tier declines a block the front end
-// states no graph for (gpu.DeclineName).
+// states no graph for (device.Decline).
 const composedNoGraph = "no graph from the front end"
 
 // composedCovers is a composed tier's check of one fixture's decode, by the
@@ -68,7 +77,7 @@ func composedCovers(t *testing.T, m *model.Model, steps, placed int, exact bool,
 		formed += s.UnformedAtStep
 		for i, k := range s.BlockDeclines() {
 			if k > 0 {
-				declined[gpu.DeclineName(i)] += k
+				declined[device.Decline(i).String()] += k
 			}
 		}
 	}
@@ -98,8 +107,8 @@ func composedCovers(t *testing.T, m *model.Model, steps, placed int, exact bool,
 
 // composedRan fails t unless the composer, asked for parts on the tiers gs,
 // served part steps, formed none at a step and declined none for a reason
-// outside allow (gpu.DeclineName).
-func composedRan(t *testing.T, parts nn.Parts, allow []string, gs ...*gpu.GPU) {
+// outside allow (device.Decline).
+func composedRan(t *testing.T, parts device.Parts, allow []string, gs ...*gpu.GPU) {
 	t.Helper()
 	if parts == 0 {
 		return
@@ -117,7 +126,7 @@ func composedRan(t *testing.T, parts nn.Parts, allow []string, gs ...*gpu.GPU) {
 		}
 		for i := range s.BlockDeclines() {
 			if k := s.BlockDeclines()[i]; k > 0 {
-				declined[gpu.DeclineName(i)] += k
+				declined[device.Decline(i).String()] += k
 			}
 		}
 	}
@@ -141,8 +150,8 @@ func composedBlockSteps(gs ...*gpu.GPU) int {
 	n := 0
 	for _, g := range gs {
 		s := g.Stats()
-		b, _ := s.ServedPart(nn.ComposedBlock)
-		n += b + s.ReplayedPart(nn.ComposedBlock)
+		b, _ := s.ServedPart(device.ComposedBlock)
+		n += b + s.ReplayedPart(device.ComposedBlock)
 	}
 	return n
 }
@@ -151,9 +160,9 @@ func composedBlockSteps(gs ...*gpu.GPU) int {
 // tiers gs, ran want block steps past the before already counted
 // (composedBlockSteps) -- every one-row step of every block a decode placed
 // -- formed none at a step and declined none.
-func composedBlocksRan(t *testing.T, parts nn.Parts, before, want int, gs ...*gpu.GPU) {
+func composedBlocksRan(t *testing.T, parts device.Parts, before, want int, gs ...*gpu.GPU) {
 	t.Helper()
-	if parts&nn.ComposedBlock == 0 {
+	if parts&device.ComposedBlock == 0 {
 		return
 	}
 	declined, formed := map[string]int{}, 0
@@ -162,7 +171,7 @@ func composedBlocksRan(t *testing.T, parts nn.Parts, before, want int, gs ...*gp
 		formed += s.UnformedAtStep
 		for i, k := range s.BlockDeclines() {
 			if k > 0 {
-				declined[gpu.DeclineName(i)] += k
+				declined[device.Decline(i).String()] += k
 			}
 		}
 	}

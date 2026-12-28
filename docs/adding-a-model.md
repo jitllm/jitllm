@@ -30,7 +30,7 @@ jitllm now works like this:
   `engine/`, the devices and the composer never see one. The converter uses
   the name a source file gives to pick its statement, and that is all.
   `internal/srcgate.TestNoFamilyCode` enforces this. It fails when code under
-  `model`, `engine`, `nn`, `composer`, `graph` or `backend` imports the
+  `model`, `engine`, `composer`, `graph` or `backend` imports the
   converter or branches on a family's name, or is named for a family, and when
   `format/jlm` declares an architecture. A name is any the converter lists: an
   architecture, a projector's label or a safetensors class.

@@ -72,7 +72,7 @@ func TestTrimAndDetachGiveRoomBack(t *testing.T) {
 	}
 	t.Cleanup(g.Close)
 	ws := blocks(p, 2)
-	a := g.Attach().(*gpuSession)
+	a := g.Attach().(*Session)
 	for li, w := range ws {
 		if !a.PrepLayer(li, p, w) {
 			t.Fatalf("block %d declined: %s", li, g.Err())
@@ -81,7 +81,7 @@ func TestTrimAndDetachGiveRoomBack(t *testing.T) {
 	if !a.ReserveKV(400) {
 		t.Fatalf("400 positions refused: %s", g.Err())
 	}
-	b := g.Attach().(*gpuSession)
+	b := g.Attach().(*Session)
 	for li, w := range ws {
 		if !b.PrepLayer(li, p, w) {
 			t.Fatalf("second session: block %d declined: %s", li, g.Err())

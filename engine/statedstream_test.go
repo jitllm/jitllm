@@ -5,11 +5,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestAStatedStreamPlacementLandsAsStated: the report's mixed placement,
@@ -40,7 +40,7 @@ func TestAStatedStreamPlacementLandsAsStated(t *testing.T) {
 }
 
 func statedStreamPlacement(t *testing.T, path, spec string) {
-	card := nn.DeviceName(spec)
+	card := device.Name(spec)
 	probe, err := model.Open(path)
 	if err != nil {
 		t.Fatal(err)
@@ -56,7 +56,7 @@ func statedStreamPlacement(t *testing.T, path, spec string) {
 		widest = max(widest, n)
 	}
 	probe.Close()
-	cpu := &Place{On: nn.CPU}
+	cpu := &Place{On: device.CPU}
 	attach := func(t *testing.T, budget uint64, pl Placement) (*model.Model, *Instance, *gpu.GPU, error) {
 		t.Helper()
 		ds := spec
@@ -72,7 +72,7 @@ func statedStreamPlacement(t *testing.T, path, spec string) {
 			g.Close()
 			t.Fatal(err)
 		}
-		st := testInstance(t, m, 128, WithKVF16(false), WithDevices(spec, nn.CPU), WithPlacement(pl))
+		st := testInstance(t, m, 128, WithKVF16(false), WithDevices(spec, device.CPU), WithPlacement(pl))
 		err = st.SetDevice(g)
 		t.Cleanup(func() { st.Close(); g.Close(); m.Close() })
 		return m, st, g, err

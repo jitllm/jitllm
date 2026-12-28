@@ -10,7 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/cpudev"
+	"github.com/jitllm/jitllm/graph"
 
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/model"
@@ -19,7 +21,6 @@ import (
 	"github.com/jitllm/jitllm/internal/allocprof"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
-	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/sched"
 )
 
@@ -97,9 +98,9 @@ func TestDecodeDoesNotAllocateAcrossTheCPU(t *testing.T) {
 						}
 					}
 					_, cut := historyCut(t, m)
-					lower, upper := d, nn.CPU
+					lower, upper := d, device.CPU
 					if readersUp {
-						lower, upper = nn.CPU, d
+						lower, upper = device.CPU, d
 					}
 					r0 := g.Stats()
 					decodeAllocs(t, m, g, WithKVF16(c.f16), resident, crossPlace(m.Cfg.NLayer, cut, lower, upper))
@@ -113,8 +114,8 @@ func TestDecodeDoesNotAllocateAcrossTheCPU(t *testing.T) {
 							s.Allocated, s.BudgetUsed, s.ScratchBytes)
 					}
 					t.Logf("after the arm the card holds %d bytes, its ledger charges %d (%d its scratch, %d rounding)", s.Allocated, s.BudgetUsed, s.ScratchBytes, s.RoundingBytes)
-					n0, _ := r0.ServedPart(nn.ConvertedHalves)
-					n1, _ := s.ServedPart(nn.ConvertedHalves)
+					n0, _ := r0.ServedPart(convertedHalves)
+					n1, _ := s.ServedPart(convertedHalves)
 					// A history past the rows' is held at f32 on the card: no
 					// conversion crosses it.
 					if want := c.f16 && !past; want != (n1 > n0) {
@@ -213,7 +214,7 @@ func TestDecodeDoesNotAllocate(t *testing.T) {
 					decodeAllocs(t, m2, g, instOpts...)
 					st := g.Stats()
 					backs := st.EmbedReadBacks - r0.EmbedReadBacks
-					n, _ := st.ServedPart(nn.ComposedEmbed)
+					n, _ := st.ServedPart(device.ComposedEmbed)
 					if backs < 64 || n < 64 {
 						t.Fatalf("%d rows read back and %d composed on %s for blocks on %s: the arm did not cross devices (%s)",
 							backs, n, d[0], d[1], declinesOf(st))
@@ -258,9 +259,9 @@ func TestDecodeDoesNotAllocate(t *testing.T) {
 			// padding and spill space reserved at load, so a warm token
 			// allocates nothing either.
 			t.Run("host-q8", func(t *testing.T) {
-				q8Opts := append(append([]Option(nil), instOpts2...), WithKVType(model.KVQ8_0))
+				q8Opts := append(append([]Option(nil), instOpts2...), WithKVType(graph.KVQ8_0))
 				s := testInstance(t, m, 8, q8Opts...)
-				q8 := s.KVType() == model.KVQ8_0
+				q8 := s.KVType() == graph.KVQ8_0
 				s.Close()
 				if !q8 {
 					t.Fatal("a q8_0 cache was asked for and not selected")
@@ -479,7 +480,7 @@ func TestDecodeDoesNotAllocate(t *testing.T) {
 				// recording runs none of it).
 				if slices.Contains(composedAllocModels(), name) {
 					for _, noGraph := range []bool{false, true} {
-						parts := []nn.Parts{nn.ComposedEmbed, nn.ComposedTable, nn.ComposedBlock, nn.ComposedHead, nn.ComposedSample}
+						parts := []device.Parts{device.ComposedEmbed, device.ComposedTable, device.ComposedBlock, device.ComposedHead, device.ComposedSample}
 						t.Run(fmt.Sprintf("%s/composed step/no graph %v", spec, noGraph), func(t *testing.T) {
 							opts := []gpu.Option{gpu.WithDevices(spec),
 								gpu.WithConfig(func(c *gpu.Config) {
@@ -626,7 +627,7 @@ func stepAllocs(t *testing.T, m *model.Model, g *gpu.GPU, mode stepMode, io ...O
 		if mode == stepDraw {
 			r.Draw = &Sampler{Temp: 0.8, TopK: 40, TopP: 0.95, RepeatPen: 1.1, Seed: int64(1 + i)}
 			if i == 1 {
-				// No top-k: the whole row's walk (nn.RowDraw). A synthetic
+				// No top-k: the whole row's walk (device.RowDraw). A synthetic
 				// model's row is flat enough that top-p's survivors pass the
 				// candidates and every step hands the row back; a low
 				// temperature under min-p's floor keeps them among the
@@ -858,8 +859,8 @@ func decodeAllocs(t *testing.T, m *model.Model, g *gpu.GPU, io ...Option) decode
 	}
 	// Every block the CPU holds ran on the composer, the card's on the card.
 	if want := (warm + n) * (m.Cfg.NLayer - placed); want > 0 {
-		if served, _ := s.Account(nn.CPU).Steps.Of(nn.ComposedBlock); served != want {
-			t.Fatalf("the composed CPU served %d of %d block steps (%v): this arm measured main's decode", served, want, s.Account(nn.CPU).FormErr)
+		if served, _ := s.Account(device.CPU).Steps.Of(device.ComposedBlock); served != want {
+			t.Fatalf("the composed CPU served %d of %d block steps (%v): this arm measured main's decode", served, want, s.Account(device.CPU).FormErr)
 		}
 	}
 	dw := decodeWindow{affine: a1 - a0}

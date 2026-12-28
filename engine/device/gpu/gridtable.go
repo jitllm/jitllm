@@ -5,18 +5,18 @@ import (
 
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/composer"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
-	"github.com/jitllm/jitllm/nn"
 )
 
-// A non-causal call's rotary table on the card (nn.GridCellsDevice): the
+// A non-causal call's rotary table on the card: the
 // plan's grid table (graph.RopeTable over cells, LayerPlan.GridPlanes),
 // formed at the tower set's rows when its blocks are placed and run first in
 // the call's submission, writing cs as the caller's table would, from the
 // rows' cells and the grid's width the session hands it (SetGridCells).
 
 // SetGridCells records the cells and width of the session's non-causal calls
-// that follow, on every device (nn.GridCellsDevice).
+// that follow, on every device.
 func (g *GPU) SetGridCells(cells []uint32, width int) bool {
 	return g.setGridCells(0, cells, width)
 }
@@ -42,7 +42,7 @@ func (d *devTier) setGrid(sid uint64, cells []uint32, width int) {
 }
 
 // SetGridCells forwards to the cards for this session.
-func (s *gpuSession) SetGridCells(cells []uint32, width int) bool {
+func (s *Session) SetGridCells(cells []uint32, width int) bool {
 	defer s.leave(s.step())
 	return s.g.setGridCells(s.sid, cells, width)
 }
@@ -56,9 +56,9 @@ func (g *devTier) gridServes(bs *blockScratch) bool {
 // servedGridTable is bs's grid table at R rows, writing bs.cs from bs's
 // cells, request and planes.
 func (g *devTier) servedGridTable(bs *blockScratch, R int) (*servedPart, error) {
-	sk := servedKey{kind: nn.PartTable, graph: bs.gridGraph, rows: R}
+	sk := servedKey{kind: device.PartTable, graph: bs.gridGraph, rows: R}
 	sv, err := g.servedFor(sk, func() (composedPart, error) {
-		return composedPart{kind: nn.PartTable, part: composer.PartTable, graph: bs.gridGraph, formats: map[jlm.Role]jlm.Type{},
+		return composedPart{kind: device.PartTable, part: composer.PartTable, graph: bs.gridGraph, formats: map[jlm.Role]jlm.Type{},
 			tables: map[composer.TableKey]backend.Buf{{Table: composer.TableAngles}: bs.cs, {Table: composer.TablePlanes}: bs.gridPlanes,
 				tableKey(composer.TablePos): bs.gridPos, tableKey(composer.TableRequest): bs.gridReq}}, nil
 	})

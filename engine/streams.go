@@ -1,11 +1,11 @@
 package engine
 
 import (
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/model"
 
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // A residual of several planes (Config.Streams): a call of n rows holds
@@ -19,7 +19,7 @@ import (
 // runs, the model's past its blocks otherwise -- a card's for the input rows'
 // planes and the head's mix of them. nil where g is, or binds a tensor
 // neither holds.
-func (s *Instance) streamsPart(g *graph.Graph, li int) *nn.RowsPart {
+func (s *Instance) streamsPart(g *graph.Graph, li int) *device.RowsPart {
 	if g == nil {
 		return nil
 	}
@@ -41,7 +41,7 @@ func (s *Instance) streamsPart(g *graph.Graph, li int) *nn.RowsPart {
 		}
 		return s.ws.matrix(-1, nil, r)
 	}
-	p := &nn.RowsPart{Graph: g, Rows: 1, Weights: map[jlm.Role]nn.Weight{}, Vectors: map[jlm.Role][]float32{}, File: s.m.Container}
+	p := &device.RowsPart{Graph: g, Rows: 1, Weights: map[jlm.Role]jlm.Weight{}, Vectors: map[jlm.Role][]float32{}, File: s.m.Container}
 	for _, o := range g.Ops {
 		for _, b := range o.Weight {
 			switch b.Role {

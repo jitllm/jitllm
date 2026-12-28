@@ -3,8 +3,8 @@ package engine
 import (
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // roomFake is a device of room for cap units: each block takes one, the head
@@ -15,6 +15,10 @@ type roomFake struct {
 	headOn    bool
 }
 
+func (d *roomFake) Attach() device.View { return d }
+
+func (d *roomFake) ForModel(uint64) device.Card { return d }
+
 func (d *roomFake) used() int {
 	n := len(d.held)
 	if d.headOn {
@@ -23,7 +27,7 @@ func (d *roomFake) used() int {
 	return n
 }
 
-func (d *roomFake) PrepLayer(li int, p *nn.LayerPlan, w *nn.LayerWeights) bool {
+func (d *roomFake) PrepLayer(li int, p *device.LayerPlan, w *device.LayerWeights) bool {
 	if d.held[li] {
 		return true
 	}
@@ -33,7 +37,7 @@ func (d *roomFake) PrepLayer(li int, p *nn.LayerPlan, w *nn.LayerWeights) bool {
 	return d.unifiedFake.PrepLayer(li, p, w)
 }
 
-func (d *roomFake) PrepHead(*nn.Head) bool {
+func (d *roomFake) PrepHead(*device.Head) bool {
 	if d.headOn || d.used()+d.head <= d.cap {
 		d.headOn = true
 		return true

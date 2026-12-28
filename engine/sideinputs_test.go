@@ -3,10 +3,10 @@ package engine
 import (
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestGatheredSideInputsReachTheOtherDevice: a card that gathers a decode
@@ -38,7 +38,7 @@ func TestGatheredSideInputsReachTheOtherDevice(t *testing.T) {
 		t.Fatal("synth-gemma4-e states no side inputs: the gate selected the wrong model")
 	}
 	for _, dev := range testdevices.Specs("cuda:0", "vulkan:0") {
-		t.Run(dev, func(t *testing.T) { sideInputsReachTheOtherDevice(t, m, io, dev, nn.CPU) })
+		t.Run(dev, func(t *testing.T) { sideInputsReachTheOtherDevice(t, m, io, dev, device.CPU) })
 	}
 	for _, p := range historyCopyPairs(t) {
 		t.Run(p[0]+","+p[1], func(t *testing.T) { sideInputsReachTheOtherDevice(t, m, io, p[0], p[1]) })
@@ -46,7 +46,7 @@ func TestGatheredSideInputsReachTheOtherDevice(t *testing.T) {
 }
 
 // sideInputsReachTheOtherDevice runs m with its blocks below the cut and its
-// projection on card dev and the rest on upper (nn.CPU for the CPU device).
+// projection on card dev and the rest on upper (device.CPU for the CPU device).
 func sideInputsReachTheOtherDevice(t *testing.T, m *model.Model, io []Option, dev, upper string) {
 	nl := m.Cfg.NLayer
 	_, cut := historyCut(t, m)
@@ -85,7 +85,7 @@ func sideInputsReachTheOtherDevice(t *testing.T, m *model.Model, io []Option, de
 		noDevice(t, dev, err)
 	}
 	defer g.Close()
-	if upper != nn.CPU {
+	if upper != device.CPU {
 		distinctCards(t, g)
 	}
 	st := testInstance(t, m, maxSeq, append(append([]Option(nil), io...),
@@ -102,7 +102,7 @@ func sideInputsReachTheOtherDevice(t *testing.T, m *model.Model, io []Option, de
 			to = upper
 		}
 		want := to
-		if want == nn.CPU {
+		if want == device.CPU {
 			want = ""
 		}
 		if at, _ := st.DeviceOf(li); at != want {
@@ -152,7 +152,7 @@ func sideInputsReachTheOtherDevice(t *testing.T, m *model.Model, io []Option, de
 
 // devList is the tier's devices: both cards, or the one beside the CPU.
 func devList(dev, upper string) string {
-	if upper == nn.CPU {
+	if upper == device.CPU {
 		return dev
 	}
 	return dev + "," + upper

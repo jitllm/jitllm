@@ -5,11 +5,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestAFullCardStillAnswers asks a model on a card with no room left for its
@@ -107,8 +107,8 @@ func TestAFullCardStillAnswers(t *testing.T) {
 					t.Fatalf("the squeeze paged %d block(s) out: the arm is not the card it states", before.PageOuts)
 				case before.OptionalBytes != 0:
 					t.Fatalf("the squeeze left the rows' walks %d bytes, room the card gives before a block moves", before.OptionalBytes)
-				case arm == "squeezed" && room < nn.MaxDevicePrefillChunk:
-					t.Fatalf("the squeezed card kept room for %d positions, under a prompt chunk's %d", room, nn.MaxDevicePrefillChunk)
+				case arm == "squeezed" && room < device.MaxPrefillChunk:
+					t.Fatalf("the squeezed card kept room for %d positions, under a prompt chunk's %d", room, device.MaxPrefillChunk)
 				case arm == "taken" && in.Relocations()+in.Spills() == 0 && after.PageOuts == before.PageOuts && after.KVEvictions == before.KVEvictions:
 					t.Fatal("the card made room for the token past the prompt without moving a block, streaming one or sending a page home")
 				}

@@ -4,7 +4,8 @@ import (
 	"fmt"
 	"unsafe"
 
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/engine/device"
+	"github.com/jitllm/jitllm/graph"
 )
 
 // Parts is an instance's parts on the CPU device; a part the plan states
@@ -15,17 +16,17 @@ type Parts struct {
 	Entry  *Entry
 	Inputs *Inputs
 	Tables *Tables
-	KVConv [nn.KVFormats]*KVConv
+	KVConv [graph.KVFormats]*KVConv
 }
 
 // formAhead forms every part p names side by side, ahead of the walk that
 // makes them the parts the instance runs: the walk finds each in the forms'
 // cache, its error among them. The parts are independent of one another.
-func (e *Exec) formAhead(p *PartsPlan) {
+func (e *Exec) formAhead(p *device.PartsPlan) {
 	if !e.comp.Lowers() {
 		return
 	}
-	plans := append([]PartPlan(nil), p.Head[:]...)
+	plans := append([]device.PartPlan(nil), p.Head[:]...)
 	if p.Pool {
 		plans = append(plans, p.PoolPart)
 	}
@@ -52,8 +53,8 @@ func (e *Exec) formAhead(p *PartsPlan) {
 
 // FormPartsAhead starts forming every part p names (formAhead) beside the
 // rest of the placement's composition, the blocks' forms among it, and
-// returns the wait for them (nn.PartsAheadFormer).
-func (e *Exec) FormPartsAhead(p *PartsPlan) func() {
+// returns the wait for them.
+func (e *Exec) FormPartsAhead(p *device.PartsPlan) func() {
 	if e.dev == nil || !e.comp.Lowers() {
 		return func() {}
 	}
@@ -74,7 +75,7 @@ func (e *Exec) FormPartsAhead(p *PartsPlan) func() {
 // PlaceParts composes every part of p and makes it the part the instance
 // runs, each counted served or declined in the execution's steps. Nothing
 // before the execution's first placement.
-func (e *Exec) placeParts(p *PartsPlan) Parts {
+func (e *Exec) placeParts(p *device.PartsPlan) Parts {
 	var out Parts
 	if e.dev == nil {
 		return out
@@ -93,7 +94,7 @@ func (e *Exec) placeParts(p *PartsPlan) Parts {
 		var weights []unsafe.Pointer
 		if f := part.F; f != nil {
 			ws, why := boundWeights{e.b, p.PoolW}.Bind(f)
-			if why != nn.DeclineServes {
+			if why != device.DeclineServes {
 				part.F, part.Why = nil, why
 				part.Err = fmt.Errorf("the readout's weights: %w", e.b.Err())
 			}
@@ -124,9 +125,9 @@ func (e *Exec) placeParts(p *PartsPlan) Parts {
 		for i, k := range plans {
 			conv[i] = KVConvForms{FW: k.FW, HW: k.HW, Narrow: e.FormPart(k.Narrow), Widen: e.FormPart(k.Widen)}
 		}
-		kc := NewKVConv(e.dev, conv, nn.KVFmt(f).Halves())
+		kc := NewKVConv(e.dev, conv, graph.KVType(f).Halves())
 		out.KVConv[f] = kc
-		if nn.KVFmt(f) == p.KVFmt {
+		if graph.KVType(f) == p.KVFmt {
 			e.kvconv = kc
 		}
 	}

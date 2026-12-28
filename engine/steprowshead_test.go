@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
@@ -82,14 +83,14 @@ func TestStepRowsStatesTheRaggedHead(t *testing.T) {
 						return names
 					}
 					none, sNone, vNone := run(t, 0)
-					some, sSome, vSome := run(t, MaxStepRows)
+					some, sSome, vSome := run(t, device.MaxPrefillChunk)
 					if sNone.RowLogitsBytes != 0 || len(ragged(vNone)) > 1 {
 						t.Errorf("0 step rows: %d bytes of per-row logits and the sample forms %v: the ragged head was formed for a step nobody stated",
 							sNone.RowLogitsBytes, ragged(vNone))
 					}
 					if sSome.RowLogitsBytes == 0 || len(ragged(vSome)) == 0 {
 						t.Errorf("%d step rows: %d bytes of per-row logits and the sample forms %v: the ragged head was not formed for the step stated",
-							MaxStepRows, sSome.RowLogitsBytes, vSome.Forms)
+							device.MaxPrefillChunk, sSome.RowLogitsBytes, vSome.Forms)
 					}
 					for _, st := range []gpu.Stats{sNone, sSome} {
 						if st.GraphsOff != 0 {
@@ -98,14 +99,14 @@ func TestStepRowsStatesTheRaggedHead(t *testing.T) {
 					}
 					for i := range none {
 						if !slices.Equal(none[i], some[i]) {
-							t.Fatalf("step %d: the logits differ between 0 and %d step rows", i, MaxStepRows)
+							t.Fatalf("step %d: the logits differ between 0 and %d step rows", i, device.MaxPrefillChunk)
 						}
 					}
 					t.Logf("per-row logits %d bytes at 0 rows, %d at %d; formed parts %d against %d bytes",
-						sNone.RowLogitsBytes, sSome.RowLogitsBytes, MaxStepRows, sNone.ComposedBytes, sSome.ComposedBytes)
+						sNone.RowLogitsBytes, sSome.RowLogitsBytes, device.MaxPrefillChunk, sNone.ComposedBytes, sSome.ComposedBytes)
 					if sNone.ComposedBytes >= sSome.ComposedBytes {
 						t.Errorf("the formed parts hold %d bytes at 0 step rows and %d at %d: stating none freed nothing",
-							sNone.ComposedBytes, sSome.ComposedBytes, MaxStepRows)
+							sNone.ComposedBytes, sSome.ComposedBytes, device.MaxPrefillChunk)
 					}
 				})
 			}

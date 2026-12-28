@@ -15,7 +15,6 @@ import (
 	"github.com/jitllm/jitllm/convert"
 	jcost "github.com/jitllm/jitllm/engine/cost"
 	"github.com/jitllm/jitllm/engine/device/cpu"
-	"github.com/jitllm/jitllm/engine/device/cpudev"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/sched"
@@ -148,17 +147,15 @@ func digestOn(t *testing.T, path string, g *gpu.GPU) ([]uint64, []string) {
 	if g == nil {
 		s := digestInstance(t, m)
 		defer s.Close()
-		for _, d := range s.devices() {
-			if e, ok := d.(*cpudev.Exec); ok && e.Composer() != nil {
-				if w, want := e.Workers(), min(digestWidth, len(sched.DecodeCores())); w != want {
-					t.Fatalf("the CPU device has %d workers, want %d: the digest would compare widths", w, want)
-				}
-				if ds, err = e.Composer().Digests(); err != nil {
-					t.Fatal(err)
-				}
-				rp, wk := e.Composer().Replays()
-				t.Logf("%d kernels replayed, %d walked", rp, wk)
+		if e := execOf(s); e.Composer() != nil {
+			if w, want := e.Workers(), min(digestWidth, len(sched.DecodeCores())); w != want {
+				t.Fatalf("the CPU device has %d workers, want %d: the digest would compare widths", w, want)
 			}
+			if ds, err = e.Composer().Digests(); err != nil {
+				t.Fatal(err)
+			}
+			rp, wk := e.Composer().Replays()
+			t.Logf("%d kernels replayed, %d walked", rp, wk)
 		}
 	} else {
 		s := cardInstance(t, m, g)

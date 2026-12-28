@@ -1,4 +1,4 @@
-package nn
+package device
 
 import "fmt"
 
@@ -34,10 +34,4 @@ func (d Decline) String() string {
 		return "a CPU the composer's CPU lowering does not emit for (x86-64 below SSE4.1 and SSSE3)"
 	}
 	return fmt.Sprintf("decline %d", d)
-}
-
-// DeclineName is the reason a decline count is kept under, by its index in
-// a census array.
-func DeclineName(i int) string {
-	return Decline(i).String()
 }

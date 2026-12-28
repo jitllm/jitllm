@@ -15,10 +15,10 @@ import (
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/sched"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/engine/tune"
 	"github.com/jitllm/jitllm/internal/testmodels"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // pagedExpertModels are the mixtures whose banks the composed block serves
@@ -122,7 +122,7 @@ func TestComposedExpertPagesServe(t *testing.T) {
 							t.Fatal(err)
 						}
 						defer m.Close()
-						got, st, _ := composedDecode(t, m, instOpts, dev, ids, toks, nn.ComposedBlock, false, false, opts...)
+						got, st, _ := composedDecode(t, m, instOpts, dev, ids, toks, device.ComposedBlock, false, false, opts...)
 						// Bytes read from the file, not frames claimed: the card's
 						// staging claims a frame for every page it sends, copied
 						// from the host's frames where they hold it.
@@ -132,8 +132,8 @@ func TestComposedExpertPagesServe(t *testing.T) {
 					// Every step runs every block once: emitted, replayed, or
 					// emitted again from the block a step on the card missed at.
 					blockSteps := func(st gpu.Stats) (served, declined int) {
-						served, declined = st.ServedPart(nn.ComposedBlock)
-						return served + st.ReplayedPart(nn.ComposedBlock) - st.CardRedone, declined
+						served, declined = st.ServedPart(device.ComposedBlock)
+						return served + st.ReplayedPart(device.ComposedBlock) - st.CardRedone, declined
 					}
 					// The arms read each page on demand, no warm read beside
 					// them, so a page-in past the resident arm's is a page read
@@ -147,7 +147,7 @@ func TestComposedExpertPagesServe(t *testing.T) {
 					// rest by default: the reference is then those blocks' banks
 					// in pages, served like the whole ones.
 					want, whole, _ := decode(t, false, false, arms[0])
-					if n, d := whole.ServedPart(nn.ComposedBlock); n == 0 || d != 0 {
+					if n, d := whole.ServedPart(device.ComposedBlock); n == 0 || d != 0 {
 						t.Fatalf("the default placement served %d block steps and declined %d (%s)", n, d, declinesOf(whole))
 					}
 					if whole.StreamBlocks > 0 {
@@ -188,7 +188,7 @@ func TestComposedExpertPagesServe(t *testing.T) {
 								t.Fatalf("the banks in pages are %.3e from the whole banks' logits", worst)
 							}
 							t.Logf("%d block steps served from pages (%d replayed, %d run again), %d fills, %d blocks on the card alone, cache %d hits %d misses, page cache %d hits, %d bytes read from the file: worst NMSE %.3e against the whole banks",
-								served, st.ReplayedPart(nn.ComposedBlock), st.CardRedone, st.StreamFills, st.CardBlocks, st.StreamCacheHits, st.StreamCacheMisses, read[0], read[1], worst)
+								served, st.ReplayedPart(device.ComposedBlock), st.CardRedone, st.StreamFills, st.CardBlocks, st.StreamCacheHits, st.StreamCacheMisses, read[0], read[1], worst)
 							// The page cache's hits where there is one, the file's
 							// bytes where there is none.
 							k := 0
@@ -280,7 +280,7 @@ func TestComposedExpertPagesServe(t *testing.T) {
 // first, would be a chunk with its streamed experts on the host.
 func TestComposedExpertPagesMove(t *testing.T) {
 	for _, name := range []string{"synth-glm4moe-hf" + q8Suffix, "synth-qwen2moe-hf" + q8Suffix, "Qwen3-MOE-4x0.6B-Q4_K_M.gguf"} {
-		for _, parts := range []nn.Parts{nn.ComposedBlock} {
+		for _, parts := range []device.Parts{device.ComposedBlock} {
 			t.Run(name, func(t *testing.T) {
 				path := jlmOf(t, testmodels.Path(name))
 				blocksMoveBetweenDevicesWith(t, path, moveWhole, parts, func(st gpu.Stats) {
@@ -660,7 +660,7 @@ func TestComposedExpertPagesMoveToTheCPU(t *testing.T) {
 				defer m.Close()
 				toks := cpuTokens(t, m, ntok+1, instOpts...)
 				nl := m.Cfg.NLayer
-				run := func(move bool) ([][]float32, int, [nn.NumDeclines]int) {
+				run := func(move bool) ([][]float32, int, [device.NumDeclines]int) {
 					st := testInstance(t, m, ntok+2, instOpts...)
 					defer st.Close()
 					st.SetDeviceFallback(false)
@@ -688,7 +688,7 @@ func TestComposedExpertPagesMoveToTheCPU(t *testing.T) {
 						}
 						out = append(out, slices.Clone(lg))
 					}
-					served, declined := st.Account(nn.CPU).Steps.Of(nn.ComposedBlock)
+					served, declined := st.Account(device.CPU).Steps.Of(device.ComposedBlock)
 					return out, served, declined
 				}
 				want, _, _ := run(false)
@@ -707,7 +707,7 @@ func TestComposedExpertPagesMoveToTheCPU(t *testing.T) {
 				got, served, declined := run(true)
 				for i, n := range declined {
 					if n > 0 {
-						t.Fatalf("the CPU declined %d block steps: %s", n, nn.DeclineName(i))
+						t.Fatalf("the CPU declined %d block steps: %s", n, device.Decline(i))
 					}
 				}
 				if served != (back-toCPU)*nl {
@@ -716,7 +716,7 @@ func TestComposedExpertPagesMoveToTheCPU(t *testing.T) {
 				if fills := g.Stats().StreamFills - f0; fills == 0 {
 					t.Fatal("the card filled no pages: its banks were not in pages")
 				}
-				composedRan(t, nn.ComposedBlock, nil, g)
+				composedRan(t, device.ComposedBlock, nil, g)
 				worst := 0.0
 				for i := range want {
 					e := logitNMSE(want[i], got[i])
@@ -835,7 +835,7 @@ const (
 // table for the arm's page violations to move, and a decode whose misses all
 // run on the host fills no page. The host's side of a miss is
 // TestMissesFollowTheMeasuredCost's.
-func streamOpts(t *testing.T, store *tune.Store, m *model.Model, dev string, a streamArm, parts nn.Parts, noGraph bool, near *uint64, ids, toks []int32, io ...Option) []gpu.Option {
+func streamOpts(t *testing.T, store *tune.Store, m *model.Model, dev string, a streamArm, parts device.Parts, noGraph bool, near *uint64, ids, toks []int32, io ...Option) []gpu.Option {
 	t.Helper()
 	switch a {
 	case streamBudget:
@@ -895,8 +895,8 @@ func streamOpts(t *testing.T, store *tune.Store, m *model.Model, dev string, a s
 			if st.ReservedPrompt != rows {
 				t.Fatalf("%s reserved a prompt of %d rows, not the %d asked", dev, st.ReservedPrompt, rows)
 			}
-			blocks, declined := st.ServedPart(nn.ComposedBlock)
-			stepped := blocks + st.ReplayedPart(nn.ComposedBlock) - st.CardRedone
+			blocks, declined := st.ServedPart(device.ComposedBlock)
+			stepped := blocks + st.ReplayedPart(device.ComposedBlock) - st.CardRedone
 			kept = s.GPULayers() == m.Cfg.NLayer && st.KVEvictions == 0 && stepped == len(toks)*m.Cfg.NLayer
 			if !kept && placed == m.Cfg.NLayer {
 				lost = fmt.Sprintf(" (%d blocks on the card at the end, %d history pages sent home, %d of %d block steps composed, %d declined: %s)",

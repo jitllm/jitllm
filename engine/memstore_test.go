@@ -6,6 +6,7 @@ import (
 	"io"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device/cpudev"
 	"github.com/jitllm/jitllm/model"
 
 	"github.com/jitllm/jitllm/internal/testmodels"
@@ -160,7 +161,7 @@ func TestAnInterruptedPrefillStopsBetweenChunks(t *testing.T) {
 	defer m.Close()
 	s := testInstance(t, m, 2048)
 	defer s.Close()
-	prompt := make([]int32, 0, 3*MaxPrefillChunk)
+	prompt := make([]int32, 0, 3*cpudev.BlockRows)
 	for i := 0; i < cap(prompt); i++ {
 		prompt = append(prompt, int32(300+i%900))
 	}

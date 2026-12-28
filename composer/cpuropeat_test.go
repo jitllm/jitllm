@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/graph"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestComposedCPURopeAtWindow executes a rotary turning each row at its
@@ -48,7 +47,7 @@ func composedCPURopeAtWindow(t *testing.T, H, hd, nrot, span int) {
 		for r := range R {
 			pos = append(pos, uint32(37+5*r))
 		}
-		planes := nn.Rope{NRot: nrot, Base: base}.TabPlanes(nrot / 2)
+		planes := graph.Rope{NRot: nrot, Base: base}.TabPlanes(nrot / 2)
 		out := make([]float32, capRows*H*hd)
 		bufs := map[string][]uint32{"x": f32Words(in), "rows.n": {R}, "q.off": make([]uint32, capRows*4)}
 		for _, c := range codes {

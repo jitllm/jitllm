@@ -27,13 +27,10 @@ func TestReservingKVAcrossDevicesAllocatesNothing(t *testing.T) {
 		t.Fatalf("blocks per device %v: the reservation would ask one device and prove nothing", per)
 	}
 	const pos = 9
-	if !g.ReserveKV(pos) || !g.ReserveKVSeqs([]int{0}, []int{pos}) {
+	if !g.ReserveKV(pos) {
 		t.Fatalf("the warm-up reservation was refused: %s", g.Err())
 	}
 	if n := testing.AllocsPerRun(100, func() { g.ReserveKV(pos) }); n != 0 {
 		t.Errorf("a warm ReserveKV over two devices allocates %.1f times", n)
-	}
-	if n := testing.AllocsPerRun(100, func() { g.ReserveKVSeqs([]int{0}, []int{pos}) }); n != 0 {
-		t.Errorf("a warm ReserveKVSeqs over two devices allocates %.1f times", n)
 	}
 }

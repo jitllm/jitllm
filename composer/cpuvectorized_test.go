@@ -95,7 +95,7 @@ func runsAcrossLanes(c Code, rows int) string {
 	return "is scalar"
 }
 
-// nn512 is a prompt chunk's rows on the CPU (nn.MaxHostPrefillChunk).
+// nn512 is a prompt chunk's rows on the CPU (cpudev.BlockRows).
 const nn512 = 512
 
 // vectorizeRequest is a matvec of a weight of jt, rows by k, or a mixture's

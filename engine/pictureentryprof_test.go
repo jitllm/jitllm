@@ -65,8 +65,8 @@ func TestPictureEntryProfile(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	st, ok := runOf(s, jlm.ReadsPixels).parts.(*cpudev.Statement)
-	if !ok {
+	st := runOf(s, jlm.ReadsPixels).parts
+	if st == nil {
 		t.Fatal("the picture's parts are not on the CPU")
 	}
 	forms := st.EntryForms()

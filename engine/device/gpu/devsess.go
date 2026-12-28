@@ -8,7 +8,7 @@ import (
 	"unsafe"
 
 	"github.com/jitllm/jitllm/backend"
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/engine/device"
 )
 
 // A device serves several sessions at once. What it holds for all of them --
@@ -69,7 +69,7 @@ type devSess struct {
 	returnsTo int
 	returning bool
 	// asking is set while a reservation of the session's asks for history
-	// room (reserveKV, reserveKVSeqs): an ask is answered by growth and
+	// room (reserveKV): an ask is answered by growth and
 	// history sent home, so a caller that relocates can; only a call's own
 	// pages stream blocks (streamForRoom).
 	asking bool
@@ -124,10 +124,7 @@ type devSess struct {
 	// into the tower's set at each of its calls over a tower (setWindows):
 	// the set is the device's, and another session's picture may have been
 	// staged in it since.
-	winRuns []nn.KeyRun
-	// seqRuns is the packed sequences SetSeqRuns gave this session, staged
-	// with the windows at each of its non-causal calls.
-	seqRuns []nn.KeyRun
+	winRuns []device.KeyRun
 	// gridCells and gridReq are the cells and the grid's width SetGridCells
 	// gave this session, staged into the tower's set at each of its calls
 	// over a tower whose set holds a grid table (gridtable.go).
@@ -139,7 +136,7 @@ type devSess struct {
 	// embPend is the prompt chunk EmbedRows promised and the next submission
 	// gathers (embed.go). Guarded by mu.
 	embPend *embPend
-	// stepToks is the step's tokens the engine handed (nn.TokenReader), the
+	// stepToks is the step's tokens the engine handed, the
 	// rows' a block reads where the card does not gather the rows itself.
 	stepToks []int32
 	// embBuf is what embPend points at, kept so a prompt chunk's promise
@@ -147,7 +144,7 @@ type devSess struct {
 	embBuf embPend
 	// bidir is the full key runs the next causal Layers calls honour
 	// (keyruns.go). Guarded by mu.
-	bidir []nn.KeyRun
+	bidir []device.KeyRun
 	// pleHost is the rows' per-layer embedding inputs for the next call
 	// (SetLayerInputs) and pleStage their padded staging.
 	pleHost, pleStage []float32
@@ -157,11 +154,11 @@ type devSess struct {
 	// run (SetForm), 0 for each call's own.
 	formRows int
 	// split is what the session's one-row calls fill as they split a
-	// streamed block's step by where its pages are (nn.SplitDevice), nil
+	// streamed block's step by where its pages are, nil
 	// for no split.
-	split *nn.SplitOut
-	// reqHost is the request words the next call's blocks read
-	// (nn.RequestDevice), reqStage them padded to the call's rows.
+	split *device.SplitOut
+	// reqHost is the request words the next call's blocks read,
+	// reqStage them padded to the call's rows.
 	reqHost, reqStage []uint32
 	// markAt and markRoom are, per slot, where the session's rotary marks
 	// sit in the device's arena and how many words they may take
@@ -219,7 +216,7 @@ type devSess struct {
 	// recSess and rec are recorderOf's cache.
 	recSess backend.Session
 	rec     backend.Recorder
-	// pgSeqs is pagedAppendRows' and ReserveKVSeqs' staging, reused so a
+	// pgSeqs is pagedAppendRows' and pagedHold's staging, reused so a
 	// token allocates nothing.
 	pgSeqs []seqEnd
 	pgRows []pagedRow
@@ -282,9 +279,9 @@ type lane struct {
 	sampleWindow, samplePenalty, sampleWalk backend.Buf
 	sampleN                                 int
 	// winLog and winSeq are the log and change the card's window stands at
-	// (nn.WindowLog), nil where it stands at none: a write that may not
+	// (device.WindowLog), nil where it stands at none: a write that may not
 	// have landed, or a new buffer.
-	winLog *nn.WindowLog
+	winLog *device.WindowLog
 	winSeq uint64
 	// rowHost stages a ragged step's rows' draw words (stageRowDraws).
 	rowHost []byte
@@ -305,7 +302,7 @@ type lane struct {
 	recTick uint64
 	// recParts is the composer's parts each recording holds, by part, which
 	// a replay of it runs again (Stats.PartsReplayed).
-	recParts map[graphKey][nn.NumParts]int
+	recParts map[graphKey][device.NumParts]int
 	// chains is the recordings of chained submissions (chain.go), each
 	// keyed by its segments' keys, bounded per session as recs is.
 	chains []chainRec
@@ -355,7 +352,6 @@ func newDevice(sh *devShared) *devTier {
 	l0 := &lane{bbs: map[int]*blockScratch{}}
 	ds := &devSess{}
 	dv := &devTier{devShared: sh, devSess: ds, lane: l0, Stats: &sh.tot}
-	var _ nn.LayerDevice = dv
 	sh.lane0, sh.dv = l0, dv
 	sh.sess = map[uint64]*devSess{0: ds}
 	sh.idle.L = &sh.mu

@@ -28,7 +28,7 @@ func bitnetDevViolations() []c6Violation {
 		bitnetViolations()[2], // SiLU for relu2
 		bitnetViolations()[3], // NORM rotary
 		// The per-token scale is the session's activation window, which the
-		// device takes from the host's JIT (nn.LayerPlan.ActWin).
+		// device takes from the host's JIT (device.LayerPlan.ActWin).
 		bitnetViolations()[4],
 	}
 }

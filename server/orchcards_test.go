@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/engine/device"
 	v1 "github.com/jitllm/jitllm/server/gen/jitllm/v1"
 )
 
@@ -27,7 +27,7 @@ func newTwoCardOrch(t *testing.T, cardsOnly bool) *twoCardOrch {
 	// on a card a is not on and not beside it.
 	devs := []string{cards[0] + "=1200M", cards[1] + "=1200M"}
 	if !cardsOnly {
-		devs = append(devs, nn.CPU)
+		devs = append(devs, device.CPU)
 	}
 	f := &orchFixture{e: e, c: serveEngine(t, e), ctx: context.Background(), t: t}
 	for _, m := range []struct {
@@ -35,7 +35,7 @@ func newTwoCardOrch(t *testing.T, cardsOnly bool) *twoCardOrch {
 		devs     []string
 	}{
 		{"a", "Qwen3-0.6B-Q8_0.jlm", devs},
-		{"b", "Llama-3.2-1B-Instruct-Q4_K_M.jlm", []string{cards[0] + "=1200M", nn.CPU}},
+		{"b", "Llama-3.2-1B-Instruct-Q4_K_M.jlm", []string{cards[0] + "=1200M", device.CPU}},
 	} {
 		if _, err := e.LoadModel(LoadOptions{Path: modelPath(t, m.file), ModelID: m.id, DeviceIDs: m.devs}); err != nil {
 			t.Fatalf("loading %s onto %v: %v", m.id, m.devs, err)
@@ -44,7 +44,7 @@ func newTwoCardOrch(t *testing.T, cardsOnly bool) *twoCardOrch {
 	return &twoCardOrch{orchFixture: f, cards: cards}
 }
 
-// at is where each of session id's blocks is, by device id, nn.CPU for the
+// at is where each of session id's blocks is, by device id, device.CPU for the
 // blocks on the host.
 func (f *orchFixture) at(id string) []string {
 	f.t.Helper()
@@ -59,7 +59,7 @@ func (f *orchFixture) at(id string) []string {
 			out = append(out, b.GetDeviceId())
 			continue
 		}
-		out = append(out, nn.CPU)
+		out = append(out, device.CPU)
 	}
 	return out
 }
@@ -108,7 +108,7 @@ func (f *orchFixture) budgets(model string) string {
 // names that card. The cards-only arm is a victim whose load lists no CPU
 // device at all.
 //
-// VIOLATION SIGNATURE. With demote's only destination nn.CPU the blocks land
+// VIOLATION SIGNATURE. With demote's only destination device.CPU the blocks land
 // on the host; with demotionVictim's !cpuListed filter the cards-only arm
 // finds no victim at all.
 func TestTheDemotionDestinationIsAnotherCard(t *testing.T) {
@@ -191,7 +191,7 @@ func cardControl(t *testing.T, card, file string, prompts []string) [][]int32 {
 // checkable form of "its rate is the card's".
 //
 // VIOLATION SIGNATURE (today's code, both arms). demote's only destination is
-// nn.CPU: a's blocks land on the host and the move is logged to "cpu", so
+// device.CPU: a's blocks land on the host and the move is logged to "cpu", so
 // "a's blocks did not land on <card 1>" fires. In the cards-only arm
 // demotionVictim's !cpuListed filter leaves a's session out of the victims
 // altogether, so nothing moves at all and b takes nothing of the card.

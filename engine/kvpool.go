@@ -1,7 +1,7 @@
 package engine
 
 import (
-	"github.com/jitllm/jitllm/nn/history"
+	"github.com/jitllm/jitllm/engine/history"
 )
 
 // giveBack hands every page of kc to pool (history.PagePool), for the next

@@ -4,14 +4,14 @@ import (
 	"maps"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // statedPlan is fakePlan with the statement a model's front end gives a
-// device that composes a block from its plan alone (nn.BlockSpec): each
+// device that composes a block from its plan alone (device.BlockSpec): each
 // matrix in the Q4_0 blockWeights holds it in, each vector in float32.
-func statedPlan() *nn.LayerPlan {
+func statedPlan() *device.LayerPlan {
 	p := fakePlan()
 	f := map[jlm.Role]jlm.Type{}
 	for _, o := range p.Graph.Ops {
@@ -23,7 +23,7 @@ func statedPlan() *nn.LayerPlan {
 			}
 		}
 	}
-	p.Spec = &nn.BlockSpec{Graph: p.Graph, Formats: f, Page: 1, Keys: 1, Seqs: 1, Rotaries: p.Rotaries}
+	p.Spec = &device.BlockSpec{Graph: p.Graph, Formats: f, Page: 1, Keys: 1, Seqs: 1, Rotaries: p.Rotaries}
 	return p
 }
 
@@ -39,10 +39,10 @@ const codeOnlyBytes = 4*1024 + 4
 // code composed, charges.
 type cardNoBlock struct {
 	n   int
-	p   *nn.LayerPlan
-	ws  []*nn.LayerWeights
+	p   *device.LayerPlan
+	ws  []*device.LayerWeights
 	lis []int
-	ps  []*nn.LayerPlan
+	ps  []*device.LayerPlan
 	one uint64
 }
 
@@ -162,7 +162,7 @@ func (c *cardNoBlock) backAndRun(t *testing.T, g *GPU, d *devTier) {
 	x := make([]float32, c.p.NEmbd)
 	cs := make([]float32, c.p.NRot)
 	for pos := range 3 {
-		if !d.Layers(1, 2, pos, 1, x, nn.RopeTables{cs}, nil) {
+		if !d.Layers(1, 2, pos, 1, x, device.RopeTables{cs}, nil) {
 			t.Fatalf("block 1 back does not run at position %d: %s", pos, d.LastErr)
 		}
 		if pos == 0 && fd.bufs != bufs {
@@ -311,7 +311,7 @@ func TestAnotherModelTakesAnEmptiedCardsScratch(t *testing.T) {
 	}
 	x := make([]float32, c.p.NEmbd)
 	cs := make([]float32, c.p.NRot)
-	if !db.Layers(1, 2, 0, 1, x, nn.RopeTables{cs}, nil) {
+	if !db.Layers(1, 2, 0, 1, x, device.RopeTables{cs}, nil) {
 		t.Fatalf("the second model's block does not run: %s", db.LastErr)
 	}
 	t.Logf("the second model's block charges %d of the %d-byte pool beside the first's %d (it kept %d)",

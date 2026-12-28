@@ -3,7 +3,7 @@
 // reads a tensor's bytes on demand.
 //
 // Like gguf/, it is a converter input that knows nothing about the engine;
-// nothing here imports jlm, model or nn. A safetensors file carries no
+// nothing here imports jlm, model or engine. A safetensors file carries no
 // hyperparameters or tokenizer (those live in config.json and tokenizer.json
 // beside it), so convert/ takes the directory.
 //

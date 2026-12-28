@@ -3,7 +3,7 @@ package cpudev
 import (
 	"unsafe"
 
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/engine/device"
 )
 
 // KVConvForms is one of a history's conversions: rows of FW floats into rows
@@ -72,7 +72,7 @@ func (k *KVConv) convert(c *KVConvForms, narrow bool, f []float32, h []byte) boo
 		p = &c.Narrow
 	}
 	form, why := p.Form()
-	if why != nn.DeclineServes || len(h)*c.FW != len(f)*4*c.HW {
+	if why != device.DeclineServes || len(h)*c.FW != len(f)*4*c.HW {
 		return false
 	}
 	run := func(fp, hp unsafe.Pointer, n int) {

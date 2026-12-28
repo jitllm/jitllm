@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"unsafe"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // Bindings is where the CPU device's forms read their weights: each form's
@@ -47,7 +47,7 @@ func NewBindings(fr *jlm.Frames) Bindings { return Bindings{fr: fr} }
 type bindKey struct {
 	f  *Form
 	li int
-	t  Tensors
+	t  device.Tensors
 }
 
 // bound is a form's weights where its call reads them, at the frame they
@@ -61,11 +61,11 @@ type bound struct {
 
 // why is the bound weights' decline: a form binding a weight its block does
 // not hold is not formed for it (Bindings.Err).
-func (w *bound) why() nn.Decline {
+func (w *bound) why() device.Decline {
 	if w.err != nil {
-		return nn.DeclineNotFormed
+		return device.DeclineNotFormed
 	}
-	return nn.DeclineServes
+	return device.DeclineServes
 }
 
 // Err is the weight the last form bound without it was missing, nil where
@@ -77,7 +77,7 @@ func (b *Bindings) Err() error { return b.err }
 // when the frame has moved -- a page-in after an eviction binds the block's
 // tensors elsewhere -- never looked up by role on every call. A tensor no
 // page holds is resolved once.
-func (b *Bindings) Bind(f *Form, li int, t Tensors) ([]unsafe.Pointer, nn.Decline) {
+func (b *Bindings) Bind(f *Form, li int, t device.Tensors) ([]unsafe.Pointer, device.Decline) {
 	var frame unsafe.Pointer
 	if li >= 0 && b.fr != nil {
 		frame = unsafe.Pointer(unsafe.SliceData(b.fr.Page(b.fr.File().PageOf(li))))
@@ -107,7 +107,7 @@ func (b *Bindings) Bind(f *Form, li int, t Tensors) ([]unsafe.Pointer, nn.Declin
 
 // Check says every weight f binds for block li is one t holds whole, or
 // names the one it does not.
-func (b *Bindings) Check(f *Form, li int, t Tensors) error {
+func (b *Bindings) Check(f *Form, li int, t device.Tensors) error {
 	for _, x := range f.Weights {
 		switch {
 		case x.Vector:
@@ -134,7 +134,7 @@ func (b *Bindings) Check(f *Form, li int, t Tensors) error {
 
 // at is where block li's weight x is read: a vector's, a plane of a
 // matrix's, a bank's in the expert pages, or a table's row in its view.
-func (b *Bindings) at(li int, t Tensors, x Weight) unsafe.Pointer {
+func (b *Bindings) at(li int, t device.Tensors, x Weight) unsafe.Pointer {
 	switch {
 	case x.Vector:
 		return unsafe.Pointer(unsafe.SliceData(t.Floats(x.Role)))

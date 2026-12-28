@@ -3,10 +3,10 @@ package engine
 import (
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestEveryRunOnOneCardIsOneSubmission holds the grouped submission path
@@ -66,7 +66,7 @@ func TestEveryRunOnOneCardIsOneSubmission(t *testing.T) {
 		}
 		blocks[i] = Place{On: on, Pin: true}
 	}
-	instOpts := []Option{WithPlacement(Placement{Blocks: blocks, Head: &Place{On: nn.CPU}, Strict: true})}
+	instOpts := []Option{WithPlacement(Placement{Blocks: blocks, Head: &Place{On: device.CPU}, Strict: true})}
 
 	run := func(noChain bool) ([]int32, int, int) {
 		t.Helper()
@@ -162,7 +162,7 @@ func TestAChainGrowsItsScratchBeforeReadingIt(t *testing.T) {
 			for i := 0; i < int(m.Cfg.NLayer); i++ {
 				blocks[i] = Place{On: dev, Pin: true}
 			}
-			opts := []Option{WithPlacement(Placement{Blocks: blocks, Head: &Place{On: nn.CPU}, Strict: true})}
+			opts := []Option{WithPlacement(Placement{Blocks: blocks, Head: &Place{On: device.CPU}, Strict: true})}
 			run := func(noChain bool) ([]int32, int) {
 				t.Helper()
 				gopts := []gpu.Option{gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff)}

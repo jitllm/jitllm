@@ -16,9 +16,9 @@ import (
 	"github.com/jitllm/jitllm/composer/ir"
 	"github.com/jitllm/jitllm/dev/bench"
 	"github.com/jitllm/jitllm/engine"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/sched"
 )
 
@@ -54,7 +54,7 @@ func verifyCmd(args []string) error {
 	if fs.NArg() != 1 {
 		return fmt.Errorf("usage: jitllm verify [flags] <model.jlm>")
 	}
-	// The same option set every other command gets: the model and nn packages
+	// The same option set every other command gets: the model and engine packages
 	// read no environment, so JITLLM_* reaches them only through here.
 	hostMax, err := hostBytes("-maxmem", *maxmem)
 	if err != nil {
@@ -126,7 +126,7 @@ func verifyCmd(args []string) error {
 		// "the second took nothing".
 		per := g.DevStats()
 		for i, n := range g.Placed() {
-			served, _ := per[i].ServedPart(nn.EveryPart)
+			served, _ := per[i].ServedPart(device.EveryPart)
 			fmt.Printf("  device %-28s %d block(s), %d composed part step(s), %.2f GiB of KV\n",
 				per[i].Device, n, served, float64(per[i].KVBytes)/(1<<30))
 		}
@@ -137,7 +137,7 @@ func verifyCmd(args []string) error {
 		fmt.Printf("  ! %d tensors the DEVICE refused (out of memory); those matvecs ran on the CPU,\n"+
 			"    so this number is not comparable with a run that had the card to itself\n", st.NoRoom)
 	}
-	served, _ := st.ServedPart(nn.EveryPart)
+	served, _ := st.ServedPart(device.EveryPart)
 	fmt.Printf("  %d composed part step(s) on device, %d block offer(s) over budget\n", served, st.Declined)
 	if st.LastErr != "" {
 		fmt.Printf("  kernel compilation failed: %s\n", st.LastErr)
@@ -146,7 +146,7 @@ func verifyCmd(args []string) error {
 		fn := float64(*n)
 		// Say where the projection is: under a partial seam placeHead gives up
 		// blocks for the head, so the block count alone is misleading.
-		where := nn.CPU
+		where := device.CPU
 		if g.HeadResident() {
 			where = "device"
 		}
@@ -425,7 +425,7 @@ func prefillDiff(m *model.Model, io []engine.Option, g *gpu.GPU, ntok, n int) er
 	// matvecs that read the activation as binary16 (GemmTile, sm_70's twins)
 	// cannot match the int8 per-token path exactly, so there the bar is token
 	// ids and a bounded max|dlogit|.
-	if st := g.Stats(); st.MatrixPart(nn.EveryPart) == 0 && st.AttendPart(nn.EveryPart) == 0 {
+	if st := g.Stats(); st.MatrixPart(device.EveryPart) == 0 && st.AttendPart(device.EveryPart) == 0 {
 		if worst != 0 {
 			return fmt.Errorf("batched prefill is not bit-identical to per-token: max|dlogit| %g, %d/%d argmax flips",
 				worst, bad, len(batched))

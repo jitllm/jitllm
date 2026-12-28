@@ -5,11 +5,11 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestDecodeFollowsACardPrompt: a decode after a prompt the card ran
@@ -110,7 +110,7 @@ func decodeAfterACardPrompt(t *testing.T, m *model.Model, spec string, exact boo
 	}
 	maxSeq := len(prompt) + len(ids) + 8
 	cpuSel := map[[2]int][]uint32{}
-	route := func(r *nn.Routed) {
+	route := func(r *device.Routed) {
 		for row := range r.N {
 			if r.Step {
 				cpuSel[[2]int{int(r.Pos[row]) - len(prompt), r.Li}] = sortedPicks(r.Picks[row*r.K : (row+1)*r.K])

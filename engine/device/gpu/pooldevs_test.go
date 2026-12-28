@@ -3,8 +3,8 @@ package gpu
 import (
 	"testing"
 
+	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/format/quant"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // noPromptReserve builds no prompt width at placement: the paging pairs are
@@ -220,8 +220,8 @@ func TestASwapSlotHoldsTheWidestPage(t *testing.T) {
 	da, db := g.devs[0], g.devs[1]
 	streamBlocks(g, n)
 	ws := pageBlocks(p, n)
-	ws[0] = denseWeights(p, func(rows, k int) nn.Weight {
-		return nn.Weight{T: quant.Q8_0, Data: make([]byte, rows*(k/32)*34), Rows: rows, K: k}
+	ws[0] = denseWeights(p, func(rows, k int) jlm.Weight {
+		return jlm.Weight{T: quant.Q8_0, Data: make([]byte, rows*(k/32)*34), Rows: rows, K: k}
 	})
 	for li := 0; li < n; li++ {
 		if ok, err := g.PrepLayerOn("a", li, p, ws[li]); !ok || err != nil {

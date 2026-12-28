@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/jitllm/jitllm/engine"
+	"github.com/jitllm/jitllm/engine/device"
 )
 
 // Decode groups: a model whose blocks are on several cards runs a joint step
@@ -222,7 +223,7 @@ func (lp *stepLoop) dealByLease(gs []*decGroup) {
 // steps (0 for no limit), then lets every group land.
 func (lp *stepLoop) decodeGrouped(n, limit int) {
 	if lp.landed == nil {
-		lp.landed = make(chan *decGroup, engine.MaxStepRows)
+		lp.landed = make(chan *decGroup, device.MaxPrefillChunk)
 	}
 	for len(lp.groups) < n {
 		g := &decGroup{start: make(chan struct{}, 1)}

@@ -5,7 +5,6 @@ import (
 
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // ropeTabPlanes is one rotary configuration's folded constant planes, or nil
@@ -18,7 +17,7 @@ import (
 // A multi-axis rotary (M-RoPE) has no planes to offer: a device builds a table
 // from a row's CACHE position, and an image moves a row's rotary position off
 // it, so the host's per-row table is what goes up (mrope.go).
-func RopeTabPlanes(r *nn.Rope, nrot int) []float32 {
+func RopeTabPlanes(r *graph.Rope, nrot int) []float32 {
 	if r == nil || nrot <= 0 || len(r.Runs) > 0 {
 		return nil
 	}
@@ -27,9 +26,9 @@ func RopeTabPlanes(r *nn.Rope, nrot int) []float32 {
 
 // RopeAxesPlanes is the folded planes of a rotary over several position
 // axes, nil for any other: the composer's table reads them with each row's
-// positions on the axes (nn.RopeAxesDevice), each of the table's pairs at the
+// positions on the axes, each of the table's pairs at the
 // frequency its run states.
-func RopeAxesPlanes(r *nn.Rope) []float32 {
+func RopeAxesPlanes(r *graph.Rope) []float32 {
 	if r == nil || r.NRot <= 0 || len(r.Runs) == 0 {
 		return nil
 	}
@@ -38,22 +37,22 @@ func RopeAxesPlanes(r *nn.Rope) []float32 {
 
 // Model.splitBank is the Data of a bank that lives in expert pages. It is not
 // the weight's bytes -- there is no one span of them -- and it exists because
-// every consumer of an nn.Weight reads an empty Data as "no weight here".
+// every consumer of an jlm.Weight reads an empty Data as "no weight here".
 // bankWeight is wt for a mixture's bank over fr. A bank in expert pages has no
 // span to hand over, so the device gets Sheet instead: expert x's planes --
 // a raw bank's (a float or a verbatim format's) its rows, in QS -- held in
 // their page of fr until the device has copied them. It builds a Weight each
 // call (its Sheet closure and Packed): the caller keeps it for the frames it
 // was built over.
-func (m *Model) BankWeight(fr *jlm.Frames, t Tensor) nn.Weight {
+func (m *Model) BankWeight(fr *jlm.Frames, t Tensor) jlm.Weight {
 	c := m.Container
 	if c == nil || t.E == nil || !c.ExpertPaged(t.E) {
 		return Wt(t)
 	}
 	sheets := int(t.E.Dims[2])
 	nrow := t.Rows / max(sheets, 1)
-	return nn.Weight{T: t.Typ, Data: m.splitBank[:], Rows: t.Rows, K: t.K,
-		Packed: &nn.Packed{Sheet: func(x int) (nn.Packed, func(), error) { return m.sheetOf(fr, t.E, x, nrow) }, Sheets: sheets}}
+	return jlm.Weight{T: t.Typ, Data: m.splitBank[:], Rows: t.Rows, K: t.K,
+		Packed: &jlm.PackedSpans{Sheet: func(x int) (jlm.PackedSpans, func(), error) { return m.sheetOf(fr, t.E, x, nrow) }, Sheets: sheets}}
 }
 
 // sheetHold is the pins an expert sheet holds until the device has copied it:
@@ -102,11 +101,11 @@ func (m *Model) newHold() *sheetHold {
 
 // sheetOf is expert x of bank e: its planes, held in their page until the
 // returned release runs.
-func (m *Model) sheetOf(fr *jlm.Frames, e *jlm.Entry, x, nrow int) (nn.Packed, func(), error) {
+func (m *Model) sheetOf(fr *jlm.Frames, e *jlm.Entry, x, nrow int) (jlm.PackedSpans, func(), error) {
 	c, cf := m.Container, fr
 	p := c.ExpertPage(e, x)
 	if p < 0 {
-		return nn.Packed{}, noRelease, fmt.Errorf("model: %v expert %d has no expert page", e.Role, x)
+		return jlm.PackedSpans{}, noRelease, fmt.Errorf("model: %v expert %d has no expert page", e.Role, x)
 	}
 	h := m.newHold()
 	// The block's own page is held too: a device assembles a bank one
@@ -133,23 +132,23 @@ func (m *Model) sheetOf(fr *jlm.Frames, e *jlm.Entry, x, nrow int) (nn.Packed, f
 	l, err := cf.Hold(p, rs)
 	if err != nil {
 		h.put()
-		return nn.Packed{}, noRelease, err
+		return jlm.PackedSpans{}, noRelease, err
 	}
 	h.l = l
 	qs, d, sc := cf.Sheet(e, x)
-	return nn.Packed{QS: qs, D: d, SC: sc}, h.release, nil
+	return jlm.PackedSpans{QS: qs, D: d, SC: sc}, h.release, nil
 }
 
 func noRelease() {}
 
 // wt is t for a device: K is the width it was packed at, which is k but for
-// a ragged tower's matrices (tensor.kp; nn.LayerPlan.KPad).
-func Wt(t Tensor) nn.Weight {
+// a ragged tower's matrices (tensor.kp; device.LayerPlan.KPad).
+func Wt(t Tensor) jlm.Weight {
 	k := t.K
 	if t.kp != 0 {
 		k = t.kp
 	}
-	return nn.Weight{T: t.Typ, Data: t.Data, Rows: t.Rows, K: k, Packed: t.Packed, Entry: t.E}
+	return jlm.Weight{T: t.Typ, Data: t.Data, Rows: t.Rows, K: k, Packed: t.Packed, Entry: t.E}
 }
 
 // sinkSlot is 1 when any layer carries attention sinks, and the score rows
@@ -240,7 +239,7 @@ func (m *Model) CpuTablePlanes(i, ctx int) []float32 {
 // (RopeLong) where ctx passes the context the short factors were trained to,
 // chosen once for the instance's context, and the model's rotary otherwise. An
 // instance turns one rotary for its whole history.
-func (m *Model) RopeFor(ctx int) *nn.Rope {
+func (m *Model) RopeFor(ctx int) *graph.Rope {
 	if m.RopeLong != nil && ctx > m.LongCtx {
 		return m.RopeLong
 	}
@@ -271,17 +270,17 @@ func (l *Layer) Held(r jlm.Role) *Tensor {
 
 // Bytes is block l's matrix of role r as a form reads it: its bytes, its
 // planes where it is packed, and its rows; nil for one it does not hold.
-func (l *Layer) Bytes(r jlm.Role) ([]byte, *nn.Packed, int) { return l.Held(r).Bytes() }
+func (l *Layer) Bytes(r jlm.Role) ([]byte, *jlm.PackedSpans, int) { return l.Held(r).Bytes() }
 
 // Floats is block l's vector of role r, nil for one it does not hold.
-func (l *Layer) Floats(r jlm.Role) []float32 { return nn.VectorOf(l.Vecs, r) }
+func (l *Layer) Floats(r jlm.Role) []float32 { return jlm.VectorOf(l.Vecs, r) }
 
 // Vectors is every vector block l holds, by role, appended to out.
-func (l *Layer) Vectors(out []nn.RoleVector) []nn.RoleVector { return append(out, l.Vecs...) }
+func (l *Layer) Vectors(out []jlm.RoleVector) []jlm.RoleVector { return append(out, l.Vecs...) }
 
 // Bytes is t's bytes, its planes where it is packed, and its rows; nil for
 // no tensor.
-func (t *Tensor) Bytes() ([]byte, *nn.Packed, int) {
+func (t *Tensor) Bytes() ([]byte, *jlm.PackedSpans, int) {
 	if t == nil {
 		return nil, nil, 0
 	}

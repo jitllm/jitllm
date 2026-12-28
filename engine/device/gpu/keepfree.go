@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/jitllm/jitllm/backend"
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/sched"
 )
 
@@ -38,7 +38,7 @@ type KeepFree struct {
 
 // For is the floor of the device a placement calls name.
 func (k KeepFree) For(name string) sched.Mem {
-	if n, ok := k.Named[DeviceName(name)]; ok {
+	if n, ok := k.Named[device.Name(name)]; ok {
 		return n
 	}
 	return k.Every
@@ -166,7 +166,7 @@ func floorName(s string) (string, error) {
 	case e.API == "cpu":
 		return "cpu", nil
 	}
-	return DeviceName(e.name(1)), nil
+	return device.Name(e.name(1)), nil
 }
 
 // WithKeepFree sets the memory each device keeps free (see KeepFree). The
@@ -212,7 +212,7 @@ func floorOf(o openOpts, d backend.Device, name string, spec sched.Mem) sched.Me
 		return spec
 	}
 	if name != "" {
-		if n, ok := o.keep.Named[DeviceName(name)]; ok {
+		if n, ok := o.keep.Named[device.Name(name)]; ok {
 			return n
 		}
 	}
@@ -226,9 +226,9 @@ func floorOf(o openOpts, d backend.Device, name string, spec sched.Mem) sched.Me
 // "vulkan:0", "metal"), the backend and name where it reports no ordinal.
 func deviceRef(d backend.Device) string {
 	if o := ordinalOf(d); o >= 0 {
-		return DeviceName(d.API() + ":" + fmt.Sprint(o))
+		return device.Name(d.API() + ":" + fmt.Sprint(o))
 	}
-	return nn.BackendName(d.API()) + ":" + d.Name()
+	return device.BackendName(d.API()) + ":" + d.Name()
 }
 
 // keepWatch is the tier's reading of its floored devices' free memory.
@@ -593,7 +593,7 @@ func (p *Pool) keepLift(opened, free, floor uint64) {
 }
 
 // Squeezed reports that a floor lowered a device's budget below what it
-// holds and its blocks have not left yet (nn.Squeezer).
+// holds and its blocks have not left yet.
 func (g *GPU) Squeezed() bool {
 	for _, d := range g.devs {
 		if d.squeezed.Load() {
@@ -604,7 +604,7 @@ func (g *GPU) Squeezed() bool {
 }
 
 // SettleSqueeze pages every squeezed device's weights out to its budget: the
-// caller had nowhere to move its blocks (nn.Squeezer).
+// caller had nowhere to move its blocks.
 func (g *GPU) SettleSqueeze() {
 	for _, d := range g.devs {
 		if d.squeezed.Load() {

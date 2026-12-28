@@ -6,12 +6,12 @@ import (
 	"math/rand"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/format/quant"
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/oracle"
 	"github.com/jitllm/jitllm/internal/testdevices"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestARowsPartHoldsACallOfFewerRows forms a prediction block's entry -- a
@@ -55,8 +55,8 @@ func TestARowsPartHoldsACallOfFewerRows(t *testing.T) {
 	ne, nx := b.Norm(e, jlm.RolePredictTokenNorm, eps), b.Norm(x, jlm.RolePredictHiddenNorm, eps)
 	eh := b.Emit(graph.OpConcat, []graph.ValueID{ne, nx}, []graph.Result{{Name: "eh", Width: 2 * D}}, nil, graph.Attrs{}, nil, nil)[0]
 	b.Out(b.MatVec(eh, jlm.RolePredictProj, D))
-	p := &nn.RowsPart{Graph: b.G, Rows: R, Part: nn.PartMTP,
-		Weights: map[jlm.Role]nn.Weight{
+	p := &device.RowsPart{Graph: b.G, Rows: R, Part: device.PartMTP,
+		Weights: map[jlm.Role]jlm.Weight{
 			jlm.RolePredictEmbd: {T: quant.Q8_0, Data: emb, Rows: V, K: D},
 			jlm.RolePredictProj: {T: quant.Q8_0, Data: proj, Rows: D, K: 2 * D}},
 		Vectors: map[jlm.Role][]float32{jlm.RolePredictTokenNorm: tn, jlm.RolePredictHiddenNorm: hn}}

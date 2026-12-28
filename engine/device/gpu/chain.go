@@ -4,7 +4,7 @@ import (
 	"time"
 
 	"github.com/jitllm/jitllm/backend"
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/engine/device"
 )
 
 // A chain is one submission over runs of blocks in several scratch sets of
@@ -29,7 +29,7 @@ type chainRec struct {
 	keys  []graphKey
 	rec   backend.Recording
 	used  uint64
-	parts [nn.NumParts]int
+	parts [device.NumParts]int
 }
 
 // layersChain runs session sid's runs rs of this device -- consecutive,
@@ -37,7 +37,7 @@ type chainRec struct {
 // where the head runs apart -- as one submission. taken is false where the
 // chain was declined before anything ran: the caller then submits the runs
 // one by one.
-func (g *devTier) layersChain(sid uint64, rs []run, pos int, x []float32, cs nn.RopeTables, head *nn.Head) (ok, taken bool) {
+func (g *devTier) layersChain(sid uint64, rs []run, pos int, x []float32, cs device.RopeTables, head *device.Head) (ok, taken bool) {
 	v := g.as(sid)
 	if v == nil {
 		return false, false
@@ -97,7 +97,7 @@ func ChainDeclineName(i int) string {
 // chainable reports whether runs rs, the head's pointer head, can be one
 // chained submission, run i in scratch bss[i], and names what declined it.
 // Callers hold g.mu.
-func (g *devTier) chainable(rs []run, bss []*blockScratch, head *nn.Head) int {
+func (g *devTier) chainable(rs []run, bss []*blockScratch, head *device.Head) int {
 	if g.NoChain || g.Persist || g.PerLayerSubmit {
 		return chainOff
 	}
@@ -169,7 +169,7 @@ func (g *devTier) rowCopyFormed(w, rows int) bool {
 	if gr == nil {
 		return false
 	}
-	sv, ok := g.served[servedKey{kind: nn.PartCopy, graph: gr, rows: rows}]
+	sv, ok := g.served[servedKey{kind: device.PartCopy, graph: gr, rows: rows}]
 	return ok && sv != nil
 }
 
@@ -184,7 +184,7 @@ func (g *devTier) setScratch(k geoKey) *blockScratch {
 
 // chainBegin reports whether rs chain as one token, under g.mu, and forces
 // the chain's streamed blocks onto the card when they do.
-func (g *devTier) chainBegin(rs []run, head *nn.Head) bool {
+func (g *devTier) chainBegin(rs []run, head *device.Head) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.chainBS = g.chainBS[:0]
@@ -214,7 +214,7 @@ func (g *devTier) chainBegin(rs []run, head *nn.Head) bool {
 }
 
 // chainCall is layersChain in session sid's view.
-func (g *devTier) chainCall(sid uint64, rs []run, pos int, x []float32, cs nn.RopeTables, head *nn.Head) (ok, taken bool) {
+func (g *devTier) chainCall(sid uint64, rs []run, pos int, x []float32, cs device.RopeTables, head *device.Head) (ok, taken bool) {
 	// Grown first: a set the growth rebuilds is freed, and a chain that took
 	// its sets before would run in the freed ones.
 	if !g.ensureKVCap(sid, pos+1) {
@@ -236,7 +236,7 @@ func (g *devTier) chainCall(sid uint64, rs []run, pos int, x []float32, cs nn.Ro
 
 // chainRun runs the chain of runs rs, run i in scratch g.chainBS[i], once
 // its pages are taken. Callers do not hold g.mu.
-func (g *devTier) chainRun(sid uint64, rs []run, pos int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
+func (g *devTier) chainRun(sid uint64, rs []run, pos int, x []float32, cs device.RopeTables, head *device.Head) bool {
 	lo, hi := rs[0].lo, rs[len(rs)-1].hi
 	if head != nil && !g.headHold(hi, lo, hi, true) {
 		return false
@@ -297,7 +297,7 @@ func (g *devTier) chainRun(sid uint64, rs []run, pos int, x []float32, cs nn.Rop
 	}
 	for i, r := range rs {
 		g.useGeom(r.geo)
-		h := (*nn.Head)(nil)
+		h := (*device.Head)(nil)
 		if i == len(rs)-1 {
 			h = head
 		}
@@ -324,7 +324,7 @@ func (g *devTier) chainRun(sid uint64, rs []run, pos int, x []float32, cs nn.Rop
 // segPrologue is the prologue of the chain's segment i, its staging bytes
 // its own: every segment's are written in the one session, after every
 // prologue. Callers hold g.mu.
-func (g *devTier) segPrologue(i int, sid uint64, lo, hi, pos int, x []float32, cs nn.RopeTables, head *nn.Head, chained bool) bool {
+func (g *devTier) segPrologue(i int, sid uint64, lo, hi, pos int, x []float32, cs device.RopeTables, head *device.Head, chained bool) bool {
 	g.subBytes, g.segBytes[i] = g.segBytes[i], g.subBytes
 	ok := g.prologue(&g.subs[i], sid, g.chainBS[i], lo, hi, pos, x, cs, head, chained)
 	g.subBytes, g.segBytes[i] = g.segBytes[i], g.subBytes
@@ -421,13 +421,13 @@ func (g *devTier) recordingOf(segs []submitArgs) (backend.Recording, bool) {
 }
 
 // keepRecording keeps r, which holds parts, as segs' recording.
-func (g *devTier) keepRecording(segs []submitArgs, r backend.Recording, parts [nn.NumParts]int) {
+func (g *devTier) keepRecording(segs []submitArgs, r backend.Recording, parts [device.NumParts]int) {
 	if len(segs) == 1 {
 		if g.recs == nil {
 			g.recs = make(map[graphKey]backend.Recording)
 		}
 		if g.recParts == nil {
-			g.recParts = map[graphKey][nn.NumParts]int{}
+			g.recParts = map[graphKey][device.NumParts]int{}
 		}
 		g.recs[segs[0].key] = r
 		g.recParts[segs[0].key] = parts
@@ -452,7 +452,7 @@ func (g *devTier) forgetRecording(segs []submitArgs) {
 }
 
 // replayed marks segs' recording used now and returns the parts it holds.
-func (g *devTier) replayed(segs []submitArgs) [nn.NumParts]int {
+func (g *devTier) replayed(segs []submitArgs) [device.NumParts]int {
 	g.recTick++
 	if len(segs) == 1 {
 		if g.recUsed == nil {
@@ -465,7 +465,7 @@ func (g *devTier) replayed(segs []submitArgs) [nn.NumParts]int {
 		g.chains[i].used = g.recTick
 		return g.chains[i].parts
 	}
-	return [nn.NumParts]int{}
+	return [device.NumParts]int{}
 }
 
 // retireChains retires, before a chain of g.subs misses its recording, the
@@ -533,7 +533,7 @@ func (l *lane) dropChains(sid uint64, all bool) {
 }
 
 // gatherRows is submission a's input rows gathered by the composer's form
-// (nn.ComposedEmbed) into its scratch, from the ids staging wrote.
+// (device.ComposedEmbed) into its scratch, from the ids staging wrote.
 func (g *devTier) gatherRows(lc *launcher, a *submitArgs) error {
 	sv, err := g.servedEmbed(a.gbs, a.R)
 	if err != nil {
@@ -548,7 +548,7 @@ func (g *devTier) gatherRows(lc *launcher, a *submitArgs) error {
 
 // rowsChainFits groups st's runs and readies each run's rows, under g.mu:
 // chainTakes when the step chains, failed when grouping failed.
-func (g *devTier) rowsChainFits(rs []run, st *ragStep, head *nn.Head) (why int, failed bool) {
+func (g *devTier) rowsChainFits(rs []run, st *ragStep, head *device.Head) (why int, failed bool) {
 	sid, n := st.self, len(st.pos)
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -569,7 +569,7 @@ func (g *devTier) rowsChainFits(rs []run, st *ragStep, head *nn.Head) (why int, 
 	fit, pad := true, 0
 	for i, r := range rs {
 		g.useGeom(r.geo)
-		h := (*nn.Head)(nil)
+		h := (*device.Head)(nil)
 		if i == len(rs)-1 {
 			h = head
 		}
@@ -580,7 +580,7 @@ func (g *devTier) rowsChainFits(rs []run, st *ragStep, head *nn.Head) (why int, 
 		} else {
 			w = g.rowsWidth(r.lo, n)
 		}
-		if grp < n || w > batchWidth || g.bs == nil || h != nil && (g.bs.head == nil || !g.bs.head.ok) {
+		if grp < n || w > device.MaxPrefillChunk || g.bs == nil || h != nil && (g.bs.head == nil || !g.bs.head.ok) {
 			fit = false
 			break
 		}
@@ -615,7 +615,7 @@ func (g *devTier) rowsChainFits(rs []run, st *ragStep, head *nn.Head) (why int, 
 // rowsChain is layersRows over runs rs of this device, a ragged step's rows
 // st in each, as one chained submission; taken is false where the step was
 // declined before anything ran. Callers hold the view (as) and not g.mu.
-func (g *devTier) rowsChain(rs []run, st *ragStep, x []float32, cs nn.RopeTables, head *nn.Head) (ok, taken bool) {
+func (g *devTier) rowsChain(rs []run, st *ragStep, x []float32, cs device.RopeTables, head *device.Head) (ok, taken bool) {
 	pos, sid := st.pos, st.self
 	n := len(pos)
 	if n < 1 || len(st.slot) != n || g.NoBatch || g.rowsFaulted("noswa") {

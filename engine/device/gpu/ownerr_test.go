@@ -24,7 +24,7 @@ func TestADeclineReportsItsOwnReason(t *testing.T) {
 	if !g.PrepLayer(0, p, ws[0]) {
 		t.Fatalf("block 0 declined: %s", g.Err())
 	}
-	a, b := g.Attach().(*gpuSession), g.Attach().(*gpuSession)
+	a, b := g.Attach().(*Session), g.Attach().(*Session)
 	pa, pb := *p, *p
 	pa.Model, pb.Model = p.Model+1, p.Model+2
 	if a.PrepLayer(1, &pa, ws[1]) {

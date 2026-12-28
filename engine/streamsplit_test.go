@@ -4,9 +4,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestAPromptOfSeveralStreamsSplitsOnTheCard prefills a model of several
@@ -43,7 +43,7 @@ func TestAPromptOfSeveralStreamsSplitsOnTheCard(t *testing.T) {
 				t.Run(dev, func(t *testing.T) {
 					// A stated step width raises the reserved width to it, past the
 					// prompt this gate splits.
-					got, st, _ := composedDecode(t, m, opts, dev, ids, toks, nn.ComposedBlock, false, false, noStepWidth())
+					got, st, _ := composedDecode(t, m, opts, dev, ids, toks, device.ComposedBlock, false, false, noStepWidth())
 					if st.PromptSplits == 0 {
 						t.Fatalf("a %d-row prompt over a reserved width of %d was not split (%s)", prompt, st.ReservedPrompt, st.LastErr)
 					}

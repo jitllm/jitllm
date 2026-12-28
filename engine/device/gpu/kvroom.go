@@ -1,6 +1,8 @@
 package gpu
 
-import "github.com/jitllm/jitllm/nn"
+import (
+	"github.com/jitllm/jitllm/engine/device"
+)
 
 // KVRoom is how many more positions of attention history the devices can take
 // without evicting a page to host memory: in every layer a device's pool holds, the pages
@@ -102,7 +104,7 @@ func (g *GPU) PromiseKV(positions int) {
 	}
 }
 
-// PrewarmKV is nn.KVPrewarmer: every device's pool grows so each of its
+// PrewarmKV is device.Card's: every device's pool grows so each of its
 // layers has positions positions' worth of free pages, where the device's
 // budget has the room as it stands -- nothing is paged out for it, and the
 // pages go to no sequence, so another session can take them as it would
@@ -114,7 +116,7 @@ func (g *GPU) PrewarmKV(positions int) {
 	}
 }
 
-// ExpectKV is nn.KVExpecter for the zero session: a caller that never
+// ExpectKV is device.Card's for the zero session: a caller that never
 // attached.
 func (g *GPU) ExpectKV(positions int) { g.expectKV(0, positions) }
 
@@ -186,7 +188,7 @@ func (g *devTier) aheadPages(kp *kvPool, l *kvLayerPool, pages int) int {
 	if l.win <= 0 || g.KVKeepWindow {
 		return pages
 	}
-	return min(pages, windowHeld(l, kp.p, nn.MaxDevicePrefillChunk))
+	return min(pages, windowHeld(l, kp.p, device.MaxPrefillChunk))
 }
 
 // windowHeld is the most pages windowed layer l holds while a sequence is
@@ -196,7 +198,7 @@ func (g *devTier) aheadPages(kp *kvPool, l *kvLayerPool, pages int) int {
 // and two chunks, and a span of n positions starting anywhere in a page
 // touches (n-1+p-1)/p+1 pages.
 func windowHeld(l *kvLayerPool, p, chunk int) int {
-	n := l.win - 1 + nn.KVWindowSlack + 2*chunk
+	n := l.win - 1 + device.KVWindowSlack + 2*chunk
 	return (n-1+p-1)/p + 1
 }
 

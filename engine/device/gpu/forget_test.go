@@ -5,9 +5,9 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/backend"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/format/quant"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestATierRefusesASecondModel is the router's half of engine.TestATierServesASecondModelOnItsOwnTier
@@ -23,20 +23,20 @@ func TestATierRefusesASecondModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer g.Close()
-	plan := func(model uint64) *nn.LayerPlan {
+	plan := func(model uint64) *device.LayerPlan {
 		p := fakePlan()
 		p.Model = model
 		return p
 	}
-	q4 := func(rows, k int) nn.Weight {
-		return nn.Weight{T: quant.Q4_0, Data: make([]byte, rows*(k/32)*18), Rows: rows, K: k}
+	q4 := func(rows, k int) jlm.Weight {
+		return jlm.Weight{T: quant.Q4_0, Data: make([]byte, rows*(k/32)*18), Rows: rows, K: k}
 	}
-	block := func(p *nn.LayerPlan) *nn.LayerWeights {
+	block := func(p *device.LayerPlan) *device.LayerWeights {
 		return denseWeights(p, q4)
 	}
-	head := func(model uint64) *nn.Head {
+	head := func(model uint64) *device.Head {
 		p := fakePlan()
-		return headGraphs(&nn.Head{Model: model, Vectors: []nn.RoleVector{{Role: jlm.RoleOutputNorm, V: make([]float32, p.NEmbd)}}, W: q4(512, p.NEmbd),
+		return headGraphs(&device.Head{Model: model, Vectors: []jlm.RoleVector{{Role: jlm.RoleOutputNorm, V: make([]float32, p.NEmbd)}}, W: q4(512, p.NEmbd),
 			Logits: make([]float32, 512)}, p, jlm.RoleOutput)
 	}
 	live0 := len(d.liveBufs)

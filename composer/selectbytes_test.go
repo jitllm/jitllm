@@ -9,7 +9,7 @@ import (
 )
 
 // TestTheSelectionHoldsNoBufferAnElement forms the sampler's walk and the
-// whole row's walk (graph.SampleWalk at nn.SampleMaxK, the selection past
+// whole row's walk (graph.SampleWalk at graph.SampleMaxK, the selection past
 // selectMin) over two vocabularies at one row and at the 110 a card's ragged
 // step holds of 151936 logits, on the CPU and on two cards as stated, and
 // holds the widest buffer the selection names to under one byte a

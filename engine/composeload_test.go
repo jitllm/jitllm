@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/cpudev"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestComposeAtLoad measures what making an instance composes on the CPU:
@@ -145,7 +145,7 @@ func measureLoad(t *testing.T, what, prof string, make func()) loadUsage {
 // reportForms logs what st's CPU composition asked and formed.
 func reportForms(t *testing.T, st *Instance, m *model.Model, u loadUsage) {
 	t.Helper()
-	a := st.Account(nn.CPU)
+	a := st.Account(device.CPU)
 	c := execOf(st).Composer()
 	fs := cpuOf(st).Forms(m.Id)
 	ds, err := c.Digests()

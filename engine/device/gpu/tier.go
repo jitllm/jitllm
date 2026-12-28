@@ -1,4 +1,4 @@
-// Package tier is jitllm's GPU decode tier: an nn.LayerDevice backed by the generated device kernels (engine/device/gpu).
+// Package tier is jitllm's GPU decode tier: an device.Card backed by the generated device kernels (engine/device/gpu).
 //
 // gpu.GPU is a router over one devTier per card, each with its own residency
 // map, budget, kernels, staging buffers and lock. It places a model's blocks
@@ -7,8 +7,9 @@
 // several-device ones. See multi.go for which device, and the type comments in
 // this file for which state is per device and which is shared.
 //
-// nn declares the device interface and this package implements it, so the
-// dependency runs from here to nn and never the other way.
+// engine/device declares the card's contract (device.Card) and this package
+// implements it, so the dependency runs from here to engine/device and never
+// the other way.
 package gpu
 
 import (
@@ -30,8 +31,8 @@ import (
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/composer"
 	"github.com/jitllm/jitllm/engine/cost"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/graph"
-	"github.com/jitllm/jitllm/nn"
 )
 
 type resident struct {
@@ -142,7 +143,7 @@ func adhocKey(e *jlm.Entry, w []byte, q layout.Quant, nrows, k int) resKey {
 //	devTier  everything the device owns: residency map, budget, staging
 //	         buffers, kernels, recordings, lock. Nothing here may be shared.
 //
-// A devTier is a complete tier over one card and satisfies nn.LayerDevice on
+// A devTier is a complete tier over one card and satisfies device.Card on
 // its own, which is what makes GPU a router rather than a second
 // implementation.
 
@@ -228,7 +229,7 @@ type Config struct {
 	// positions a page holds, a power of two of at least minKVPage; 0 lets the
 	// pool pick from the context (devTier.kvPage).
 	KVPage int
-	// KVPageOn is KVPage for the devices it names (Slot.Name, as DeviceName
+	// KVPageOn is KVPage for the devices it names (Slot.Name, as device.Name
 	// spells it), in place of KVPage there: one tier's cards paging apart.
 	KVPageOn map[string]int
 	// PerLayerSubmit issues one submission per block instead of one for the
@@ -256,12 +257,12 @@ type Config struct {
 	// planes would fit.
 	PlaneBudget int
 	// PromptRows is the widest prompt chunk the device reserves its batched
-	// scratch for at placement (scratch.go); 0 is nn.MaxDevicePrefillChunk,
+	// scratch for at placement (scratch.go); 0 is device.MaxPrefillChunk,
 	// the chunk the model hands a device. A reservation that does not fit is
 	// halved until it does, and Stats.ReservedPrompt says what was kept.
 	PromptRows int
 	// StepRows is the most rows one ragged step across sessions carries on
-	// this device -- the server's step loop sets engine.MaxStepRows. A device
+	// this device -- the server's step loop sets device.MaxPrefillChunk. A device
 	// that runs such steps reserves their scratch and their per-row logits at
 	// placement too; 0 runs none and reserves nothing for them.
 	StepRows int
@@ -550,16 +551,16 @@ type Stats struct {
 	// for both buffer pairs.
 	KVHostCopies int
 	// Steps is what the card served, part by part, and the steps it
-	// declined, by reason (nn.Steps): the submissions emitted, not those a
+	// declined, by reason (device.Steps): the submissions emitted, not those a
 	// recording replays (PartsReplayed).
-	Steps nn.Steps
+	Steps device.Steps
 	// MatrixLaunches counts the launches of composed kernels formed on the
 	// device's matrix unit (composer.Matrix), by part, emitted as Steps is:
 	// what of a part ran on the unit, not what was formed for it.
-	MatrixLaunches [nn.NumParts]int
+	MatrixLaunches [device.NumParts]int
 	// AttendLaunches counts, as MatrixLaunches, the launches of a part's
 	// attention formed on the matrix unit (composer.Flash).
-	AttendLaunches [nn.NumParts]int
+	AttendLaunches [device.NumParts]int
 	// SplitAttends counts the launches of attentions split past some
 	// history, and of their merges (composer.Flash's split); WholeAttends
 	// those same attentions' whole forms, launched below it. A call
@@ -580,7 +581,7 @@ type Stats struct {
 	// PartsReplayed counts the steps a recording replayed the composer's
 	// parts in, by part: what Steps, counted where a step is emitted,
 	// does not see.
-	PartsReplayed [nn.NumParts]int
+	PartsReplayed [device.NumParts]int
 	// NarrowedGroups counts the times a pipeline refused a form's workgroup
 	// width and the device's workgroups were narrowed under it
 	// (narrowGroups).
@@ -597,7 +598,7 @@ type Stats struct {
 	// nothing.
 	UnformedAtStep int
 	// UnformedAtStepParts is UnformedAtStep by part (FormedPart).
-	UnformedAtStepParts [nn.NumParts]int
+	UnformedAtStepParts [device.NumParts]int
 	// PartsRefilled counts the parts whose buffers a placement made again:
 	// a part's instance is let go once the device holds no block or head it
 	// serves, its form kept compiled (bareServed). RefilledAtStep counts
@@ -661,7 +662,7 @@ type Stats struct {
 	// block, so it is 0.
 	PassesUnheld int
 	// HiddenHeads counts the calls whose head the composer served and whose
-	// normed rows the caller read back (nn.Head.Hidden), HiddenRows those
+	// normed rows the caller read back (device.Head.Hidden), HiddenRows those
 	// rows: a speculation step's verification is one call of several.
 	HiddenHeads, HiddenRows int
 	// Forgotten counts lone-matvec copies dropped because the host said the
@@ -694,13 +695,13 @@ type Stats struct {
 	// last row, alone in wanting the head).
 	RagHeadOne int
 	// SampleReads counts tokens whose sampler ran on the device and read
-	// back k candidates instead of the vocabulary (nn.Head.SampleK).
+	// back k candidates instead of the vocabulary (device.Head.SampleK).
 	SampleReads int
 	// SampleWindowBytes counts the bytes of the sampler's count window
 	// written to the card: the row once, then the counts that changed.
 	SampleWindowBytes int64
 	// RowDrawsBack counts a joint step's rows the whole row's walk handed
-	// back, their survivors past its candidates (nn.RowDraw).
+	// back, their survivors past its candidates (device.RowDraw).
 	RowDrawsBack int
 	// RowWalksWithheld counts the rows' walks a placement did not form for
 	// want of the room the blocks leave (prepRowWalk), and those given back
@@ -708,7 +709,7 @@ type Stats struct {
 	// draw on the host.
 	RowWalksWithheld int
 	// PickReads counts heads whose label pick ran on the device and read
-	// back the picked logits instead of the vocabulary (nn.Head.Pick).
+	// back the picked logits instead of the vocabulary (device.Head.Pick).
 	PickReads int
 	// MatrixTiled counts the composed parts formed at a forced matrix tile
 	// (Config.MatrixTile).
@@ -802,7 +803,7 @@ type Stats struct {
 	// page-ins of those in the space: each reads it again at once.
 	StreamPageOuts, SpaceRejoins int
 	// SplitSteps counts a streamed block's steps split by where its pages
-	// are (nn.SplitOut), SplitRowSteps those of several rows, SplitHits the
+	// are (gpu.SplitOut), SplitRowSteps those of several rows, SplitHits the
 	// selected experts those steps ran on the card from its page space and
 	// SplitMisses those they left to the host; SplitFills counts the steps that would have split and filled
 	// instead, the space holding no page to stand in for a miss.
@@ -994,7 +995,7 @@ type Stats struct {
 	// another, and waited for one (takeLane).
 	LanesWaited int
 	// SessionRows counts rows this device ran in steps across sessions
-	// (gpuSession.LayersSessions).
+	// (Session.LayersSessions).
 	SessionRows int
 	// SessionLinear counts linear blocks those steps ran, every row's
 	// recurrent state in one launch: the selection check that a hybrid's step
@@ -1128,7 +1129,7 @@ type Stats struct {
 	// PageBytes is the device-resident bytes those page-ins brought back.
 	PageBytes uint64
 	// HeadPageIns and HeadPageOuts are a streamed projection
-	// (nn.Head.Stream) uploaded again for a call and freed for a page-in's
+	// (device.Head.Stream) uploaded again for a call and freed for a page-in's
 	// room.
 	HeadPageIns, HeadPageOuts int
 	// HeadsStreamed is the projections placed streamed.
@@ -2009,7 +2010,7 @@ type devShared struct {
 	homed     []homedPage
 	homedRecs []homedRec
 	// exclSess is the session whose call holds the device exclusively
-	// (gpuSession.enter), nil between such calls: the session a reason the
+	// (Session.enter), nil between such calls: the session a reason the
 	// device's own view records is that call's (devTier.fail).
 	exclSess atomic.Pointer[devSess]
 	// histCopies is, per block, the sessions whose history of it this device
@@ -2219,13 +2220,13 @@ type devShared struct {
 	// altVecs are the other sets that head serves (headnorm.go).
 	headEntry   *jlm.Entry
 	headSrc     *byte
-	headVecSrc  []nn.RoleVector
-	headVecHost []nn.RoleVector
+	headVecSrc  []jlm.RoleVector
+	headVecHost []jlm.RoleVector
 	altVecs     []altVecs
 	// busy is the device's call lock: a session's step takes it shared, so
 	// steps of several sessions run at once, and a call that changes what
 	// every step reads (placement, a release, a migration) takes it
-	// exclusively (gpuSession.enter). See .notes/design/device-sessions.md.
+	// exclusively (Session.enter). See .notes/design/device-sessions.md.
 	busy sync.RWMutex
 	// roomGen moves every time this device may have gained room: a refund, or
 	// a budget raised. A caller that gave blocks up reads it to know when
@@ -2234,7 +2235,7 @@ type devShared struct {
 	// squeezed says the watch lowered the budget below what the device
 	// holds and its blocks have not left yet (squeezeRefuses).
 	squeezed atomic.Bool
-	// cause is what kind of refusal the last call was (nn.FailCause), written
+	// cause is what kind of refusal the last call was (device.FailCause), written
 	// by the code that met it and cleared at the head of every call.
 	cause atomic.Uint32
 	// notComposedWhy is composedBlock's reason for each block and width it
@@ -2478,7 +2479,7 @@ type devShared struct {
 	pageBytes uint64 // pageable bytes charged right now, their rounding included: the slots in use
 	pagesIn   int    // blocks whose weights are resident right now
 	// headPg is the output projection where the caller streams it
-	// (nn.Head.Stream), nil where it is resident or on another device.
+	// (device.Head.Stream), nil where it is resident or on another device.
 	headPg *headPage
 	// The device unpack's staging: one buffer holding the widest covered
 	// tensor's raw GGUF bytes while the kernel reads them, charged like any
@@ -2527,11 +2528,11 @@ type GPU struct {
 	// calling into a device, so a Prewarm is not queued behind an upload.
 	mu sync.Mutex
 	// place serialises a whole offer sequence, which mu (taken per PrepLayer)
-	// cannot. See gpuSession.BeginPlacement.
+	// cannot. See Session.BeginPlacement.
 	place sync.Mutex
 	// calls is the tier's call lock: a step takes it shared and the devices
-	// it reaches (gpuSession.step), a call changing the routes exclusively
-	// with every device (gpuSession.enter), so the devices a step picked stay
+	// it reaches (Session.step), a call changing the routes exclusively
+	// with every device (Session.enter), so the devices a step picked stay
 	// the ones it runs on.
 	calls sync.RWMutex
 	// keep is the watch over the devices' free memory (watchFloors), nil
@@ -2542,7 +2543,7 @@ type GPU struct {
 	keepEvery time.Duration
 	keepTicks <-chan time.Time
 	keepOff   bool
-	// model is the model whose blocks this tier holds (nn.ModelOwner), and
+	// model is the model whose blocks this tier holds, and
 	// held says the tier has taken one at all. ownMu is held across a whole
 	// offer, so two models cannot both find the tier free. See owner.go.
 	ownMu sync.Mutex
@@ -2807,7 +2808,7 @@ func (g *GPU) addSlot(i int, s Slot) {
 		pool:       pool,
 		why:        why,
 		ord:        i,
-		name:       DeviceName(s.Name),
+		name:       device.Name(s.Name),
 		canon:      canonicalName(s.Dev),
 		res:        map[resKey]*resident{},
 		limit:      limit,
@@ -2908,7 +2909,7 @@ func (d *devTier) laneParts() (n []int) {
 	d.eachLane(func(l *lane) {
 		seen := map[*graph.Graph]bool{}
 		for sk, sv := range l.served {
-			if sv != nil && (sk.kind == nn.PartBlock || sk.kind == nn.PartHead) {
+			if sv != nil && (sk.kind == device.PartBlock || sk.kind == device.PartHead) {
 				seen[sk.graph] = true
 			}
 		}
@@ -3192,8 +3193,8 @@ func (g *devTier) setRecSteps(sid uint64, n int) {
 }
 
 // setInputs hands session sid's per-layer inputs to this device for its
-// next call (gpuSession.inputsTo).
-func (g *devTier) setInputs(sid uint64, ple []float32, prompt bool, toks []int32, req []uint32, cut []float32, split *nn.SplitOut, form int) {
+// next call (Session.inputsTo).
+func (g *devTier) setInputs(sid uint64, ple []float32, prompt bool, toks []int32, req []uint32, cut []float32, split *device.SplitOut, form int) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	ds := g.sessOf(sid)
@@ -3377,7 +3378,7 @@ func (g *devTier) importPacked(r *resident, p *Packed) bool {
 // (the output projection, an input table, a picture's rows), keyed on e, its
 // container entry (adhocKey). block is also a tag telling the arena which
 // entries to release together.
-func (g *devTier) resident(block, slot int, e *jlm.Entry, q layout.Quant, w []byte, nrows, k int, pre *nn.Packed) *resident {
+func (g *devTier) resident(block, slot int, e *jlm.Entry, q layout.Quant, w []byte, nrows, k int, pre *jlm.PackedSpans) *resident {
 	g.applyForgets()
 	key := resKey{block: block, slot: slot, nrows: nrows, k: k, t: q}
 	if block < 0 {
@@ -3625,7 +3626,7 @@ func (g *devTier) resident(block, slot int, e *jlm.Entry, q layout.Quant, w []by
 // residentSheets allocates a bank's three planes and fills them from its
 // expert pages: sheet x of each plane at x times one sheet's bytes, which is
 // exactly the buffer a contiguous bank would have uploaded.
-func (g *devTier) residentSheets(r *resident, per, lens [3]int, pre *nn.Packed) bool {
+func (g *devTier) residentSheets(r *resident, per, lens [3]int, pre *jlm.PackedSpans) bool {
 	var bufs [3]backend.Buf
 	free := func() {
 		for _, b := range bufs {
@@ -3684,7 +3685,7 @@ func (g *devTier) residentSheets(r *resident, per, lens [3]int, pre *nn.Packed) 
 // rows k wide in pre.Sheets sheets: a raw bank's sheets are its rows,
 // expert-major and end to end at their own bytes -- the one span the kernels
 // index, as it stood in the file.
-func sheetPlanes(q layout.Quant, nrows, k int, pre *nn.Packed) ([3]int, error) {
+func sheetPlanes(q layout.Quant, nrows, k int, pre *jlm.PackedSpans) ([3]int, error) {
 	if pre.Sheets <= 0 || nrows%pre.Sheets != 0 {
 		return [3]int{}, fmt.Errorf("tier: %d rows do not split into %d sheets", nrows, pre.Sheets)
 	}
@@ -3704,19 +3705,19 @@ const sheetsAhead = 16
 
 // sheetRead is one sheet of a bank, read ahead of the upload.
 type sheetRead struct {
-	p       nn.Packed
+	p       jlm.PackedSpans
 	release func()
 	err     error
 }
 
 // sheetReader reads a bank's sheets in order, sheetsAhead in flight.
 type sheetReader struct {
-	pre  *nn.Packed
+	pre  *jlm.PackedSpans
 	ch   []chan sheetRead
 	next int // the first sheet not yet asked for
 }
 
-func newSheetReader(pre *nn.Packed) *sheetReader {
+func newSheetReader(pre *jlm.PackedSpans) *sheetReader {
 	r := &sheetReader{pre: pre, ch: make([]chan sheetRead, pre.Sheets)}
 	for range sheetsAhead {
 		r.launch()
@@ -3902,7 +3903,7 @@ func f32b(v []float32) []byte {
 // only tensors that are not already resident. A block is all-or-nothing, so it
 // is priced whole before any upload; declining on the eighth tensor would
 // strand the seven already uploaded.
-func (g *devTier) blockBytes(ws []nn.Weight) (uint64, bool) {
+func (g *devTier) blockBytes(ws []jlm.Weight) (uint64, bool) {
 	g.applyForgets()
 	// copied is what is uploaded whatever the device, and packable what the
 	// arena may take instead: a container weight is never the arena's

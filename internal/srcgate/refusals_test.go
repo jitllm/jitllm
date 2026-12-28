@@ -18,7 +18,7 @@ import (
 )
 
 // TestNoRefusalButInputsAndLimits holds every error the inference packages
-// -- engine, model, nn, composer, graph, format, sched, backend -- make to
+// -- engine, model, composer, graph, format, sched, backend -- make to
 // the classes testdata/origins.txt gives them, whatever its wording: an
 // error's literal is found by what makes it one (fmt.Errorf, errors.New, a
 // panic, an error type's value or conversion, a helper that makes an error
@@ -46,7 +46,7 @@ func TestNoRefusalButInputsAndLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := filepath.Join("..", "..")
-	found, files, err := errorOrigins(root, []string{"engine", "model", "nn", "composer", "graph", "format", "sched", "backend"})
+	found, files, err := errorOrigins(root, []string{"engine", "model", "composer", "graph", "format", "sched", "backend"})
 	if err != nil {
 		t.Fatal(err)
 	}

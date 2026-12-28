@@ -68,7 +68,7 @@ func (f *Frames) buf(n int) []byte {
 // stop being the ones a reader may have copied: a frame handed to a page (a
 // fresh one or one the pager reuses), a frame or the dense region given back,
 // and everything at Close. A device that keeps copies keyed on a weight's
-// address (nn.Device) has to drop the ones inside that range, or it answers for
+// address has to drop the ones inside that range, or it answers for
 // the next block's bytes from the last block's copy (placement.md 15v).
 //
 // fn runs after f.mu is released, on whichever goroutine paged, and before

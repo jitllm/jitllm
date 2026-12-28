@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/model"
 
 	"github.com/jitllm/jitllm/engine"
@@ -22,8 +23,8 @@ import (
 // whose every block and head are on the host, does not take the gates for
 // itself. It becomes a ROW of the model's step loop: one goroutine that owns
 // every live row's engine.Instance, and each step gathers each row's next token
-// and runs them through engine.StepRuns -- one device step for all of them
-// (nn.SessionStepper), or one host pass over the weights (Instance.RoutedSteppable),
+// and runs them through engine.StepRuns -- one device step for all of them,
+// or one host pass over the weights (Instance.RoutedSteppable),
 // every block's weights read once, each row's history its own session's. Each
 // row then
 // samples its own logits with its own sampler, exactly as the one-at-a-time
@@ -242,13 +243,13 @@ func (unloadedError) Unwrap() error { return ErrNotFound }
 
 // batchWidth is the most requests the loop holds rows for: the configured
 // width, bounded by the widest step a device runs across sessions
-// (engine.MaxStepRows rows, each decoding session taking one). The KV each row
+// (device.MaxPrefillChunk rows, each decoding session taking one). The KV each row
 // needs is not part of it: a session holds its own history from creation, and
 // one the device has no room for is not wholly on the device and never
 // becomes a row.
 func batchWidth(cfg int) int {
-	if cfg <= 0 || cfg > engine.MaxStepRows {
-		return engine.MaxStepRows
+	if cfg <= 0 || cfg > device.MaxPrefillChunk {
+		return device.MaxPrefillChunk
 	}
 	return cfg
 }
@@ -859,7 +860,7 @@ func (lp *stepLoop) iterate() {
 	units := lp.decodeUnits()
 	decoding := len(units)
 	apart := lp.prompting() && lp.promptArm.apart()
-	budget, room := lp.promptChunk, engine.MaxStepRows-decoding
+	budget, room := lp.promptChunk, device.MaxPrefillChunk-decoding
 	if apart {
 		room = lp.promptChunk
 	}
@@ -1134,7 +1135,7 @@ func (lp *stepLoop) decodeUnit(r *row) unit {
 // projection.
 //
 // A row whose instance pipelines its prefill across several cards (chunkOf
-// wider than a joint step, engine.MaxStepRows) takes a pipelined chunk
+// wider than a joint step, device.MaxPrefillChunk) takes a pipelined chunk
 // instead, run alone beside the joint step, so its cards overlap as they
 // would on the prompt alone; the decoding rows wait one pipelined chunk rather than the prompt.
 // One such chunk a step, the oldest.
@@ -1168,7 +1169,7 @@ func (lp *stepLoop) promptUnits(units []unit, budget int, apart bool) []unit {
 		}
 		pipe := lp.chunkOf(r)
 		k := 0
-		if !piped && !r.bySpans && pipe > engine.MaxStepRows && r.total-r.fed > lp.promptChunk {
+		if !piped && !r.bySpans && pipe > device.MaxPrefillChunk && r.total-r.fed > lp.promptChunk {
 			piped = true
 			k = -min(pipe, r.total-r.fed) // a pipelined chunk, marked negative
 		}

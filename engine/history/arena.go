@@ -72,7 +72,8 @@ func MapArena(pp, slots int, latent bool) (*Arena, error) {
 }
 
 // Keys and Values are the arena's two spans, the same one where latent.
-func (a *Arena) Keys() []float32   { return a.k }
+func (a *Arena) Keys() []float32 { return a.k }
+
 func (a *Arena) Values() []float32 { return a.v }
 
 // Slots is how many pages the arena holds.

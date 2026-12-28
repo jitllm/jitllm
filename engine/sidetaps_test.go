@@ -7,12 +7,12 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // sideInputsNMSE is how far the restated model's logits may sit from the
@@ -133,14 +133,14 @@ func sideRowsFollowTheTextHalf(t *testing.T, both, alone *model.Model) {
 			for i := range side {
 				side[i] = float32(math.NaN())
 			}
-			var why nn.Decline
+			var why device.Decline
 			if giv {
 				why = s.inputs.Given(x, side, given, toks, pos, s.plane(n))
 			} else {
 				why = s.inputs.Embed(x, side, toks, pos, s.plane(n))
 			}
-			if why != nn.DeclineServes {
-				t.Fatalf("%d-row call: the input rows declined (%s)", n, nn.DeclineName(int(why)))
+			if why != device.DeclineServes {
+				t.Fatalf("%d-row call: the input rows declined (%s)", n, why)
 			}
 			return x, side
 		}

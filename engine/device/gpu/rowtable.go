@@ -6,9 +6,9 @@ import (
 	"unsafe"
 
 	"github.com/jitllm/jitllm/backend"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // rowTable is a row table (jlm.RowTable) a block gathers from, on the
@@ -126,11 +126,11 @@ func tableCols(gr *graph.Graph, t graph.TableRow) ([]int, error) {
 // openRowTable opens block l's row tables on the card where its graph
 // gathers them, through fr: what the step's codes read is copied in a call
 // at a time (cutRun).
-func (g *devTier) openRowTable(l *layer, p *nn.LayerPlan, fr *jlm.Frames) error {
+func (g *devTier) openRowTable(l *layer, p *device.LayerPlan, fr *jlm.Frames) error {
 	if len(l.rowTabs) > 0 || l.graph == nil || p.Spec == nil || len(p.Spec.Tables) == 0 {
 		return nil
 	}
-	gs, err := rowTableGathers(l.graph, nn.RowTableRoles(p.Spec.Tables))
+	gs, err := rowTableGathers(l.graph, device.RowTableRoles(p.Spec.Tables))
 	if err != nil || len(gs) == 0 {
 		return err
 	}
@@ -138,7 +138,7 @@ func (g *devTier) openRowTable(l *layer, p *nn.LayerPlan, fr *jlm.Frames) error 
 		return fmt.Errorf("a row table offered with no frames to read its rows through")
 	}
 	for _, tg := range gs {
-		i := slices.IndexFunc(p.Spec.Tables, func(t nn.RowTable) bool { return t.Entry.Role == tg.role })
+		i := slices.IndexFunc(p.Spec.Tables, func(t device.RowTable) bool { return t.Entry.Role == tg.role })
 		if i < 0 {
 			continue
 		}

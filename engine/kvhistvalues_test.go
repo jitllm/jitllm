@@ -132,7 +132,7 @@ func historyPastTheRowsHoldsItsValues(t *testing.T, c valuesCase) {
 	// Every arm is fed the host's greedy tokens.
 	var ids []int32
 	run := func(t *testing.T, m *model.Model, g *gpu.GPU, seam, home int) [][]float32 {
-		st := testInstance(t, m, maxSeq, WithKVType(model.KVF32))
+		st := testInstance(t, m, maxSeq, WithKVType(graph.KVF32))
 		t.Cleanup(func() { st.Close() })
 		if g != nil {
 			if err := st.SetDevice(g); err != nil {
@@ -279,7 +279,7 @@ func valuesPaged(t *testing.T, base, mv *model.Model) {
 		t.Fatalf("the prompt is %d tokens, short of %d", len(full), n+decode)
 	}
 	arm := func(m *model.Model, paged bool) [][]float32 {
-		s := testInstance(t, m, n+decode+1, WithKVType(model.KVF32))
+		s := testInstance(t, m, n+decode+1, WithKVType(graph.KVF32))
 		defer s.Close()
 		var planes []int
 		if paged {

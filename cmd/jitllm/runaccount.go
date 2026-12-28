@@ -6,8 +6,8 @@ import (
 	"time"
 
 	"github.com/jitllm/jitllm/backend"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // runAccount is run's account of the prompt and the decode it times, under
@@ -24,7 +24,7 @@ type runAccount struct {
 // newRunAccount arms the kernel clock under JITLLM_CUDA_KERNEL_TIMING=1
 // before the warm-ups, so the decode graphs they capture carry its events; it
 // is nil, and every method a no-op, without JITLLM_ACCOUNT=1 or a card.
-func newRunAccount(dev nn.LayerDevice) *runAccount {
+func newRunAccount(dev device.Card) *runAccount {
 	g, ok := dev.(*gpu.GPU)
 	if !ok || os.Getenv("JITLLM_ACCOUNT") != "1" {
 		return nil

@@ -9,11 +9,11 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/engine/tune"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestPlacementFillsThePageSpaceInRankOrder holds a card's expert page space
@@ -65,7 +65,7 @@ func TestPlacementFillsThePageSpaceInRankOrder(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer m.Close()
-				got, st, _ := composedDecode(t, m, append([]Option{WithTuneStore(store), WithSplitSelection(false)}, opts...), dev, ids, toks, nn.ComposedBlock, false, false, stream)
+				got, st, _ := composedDecode(t, m, append([]Option{WithTuneStore(store), WithSplitSelection(false)}, opts...), dev, ids, toks, device.ComposedBlock, false, false, stream)
 				if st.StreamBlocks < moe {
 					t.Fatalf("%d blocks placed streamed of the %d mixtures: the configuration under test was not selected", st.StreamBlocks, moe)
 				}

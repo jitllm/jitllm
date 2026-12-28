@@ -10,11 +10,11 @@ import (
 
 	"github.com/jitllm/jitllm/model"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
-	"github.com/jitllm/jitllm/nn"
 )
 
 const faultModel = "Llama-3.2-1B-Instruct-Q4_K_M.gguf"
@@ -35,7 +35,7 @@ func faultTier(t *testing.T, extra ...gpu.Option) *gpu.GPU {
 type faultRun struct {
 	placed    int
 	why       string
-	cause     nn.FailCause
+	cause     device.FailCause
 	toks      []int32
 	err       error
 	ev        Evacuations
@@ -100,8 +100,8 @@ func TestBuildFailureMovesNothing(t *testing.T) {
 	if r.placed != 0 || !strings.Contains(r.why, "does not build") {
 		t.Fatalf("a form that does not build: %d blocks placed, the device said %q", r.placed, r.why)
 	}
-	if r.cause != nn.FailBuild {
-		t.Fatalf("a form that does not build is recorded as %v, want %v", r.cause, nn.FailBuild)
+	if r.cause != device.FailBuild {
+		t.Fatalf("a form that does not build is recorded as %v, want %v", r.cause, device.FailBuild)
 	}
 	if r.err != nil || !slices.Equal(r.toks, want) {
 		t.Fatalf("the declined blocks on the CPU device: %v, tokens %v, the CPU's %v", r.err, r.toks, want)
@@ -112,7 +112,7 @@ func TestBuildFailureMovesNothing(t *testing.T) {
 	t.Logf("declined at the placement: %s", r.why)
 
 	v := buildFaultRun(t, m, ids, true, instOpts...)
-	if v.cause == nn.FailBuild {
+	if v.cause == device.FailBuild {
 		t.Fatalf("the violation is recorded as a build failure (%q): the gate cannot tell a build failure from a "+
 			"device fault", v.why)
 	}

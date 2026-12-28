@@ -5,9 +5,8 @@ import (
 	"io"
 	"sync"
 
-	"github.com/jitllm/jitllm/nn/history"
-
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/engine/device"
+	"github.com/jitllm/jitllm/engine/history"
 )
 
 // Prefix sharing: sessions whose prompts share a prefix hold its KV pages
@@ -458,17 +457,13 @@ func (s *Instance) UnshareKV() {
 // the rules). It sets st as the session's store; SetCacheKey must name the
 // namespace first, since a page is named by its tokens only inside one.
 //
-// Refused: no store, no namespace, a session with blocks on a device that
-// names no pages (nn.KVShareDevice), and a sequence past its start.
+// Refused: no store, no namespace, and a sequence past its start.
 func (s *Instance) ShareKV(st *SharedStore) error {
 	switch {
 	case st == nil:
 		return fmt.Errorf("model: ShareKV wants a store")
 	case s.kv.ns == "":
 		return fmt.Errorf("model: ShareKV wants a namespace (SetCacheKey): a page is named by its tokens only inside one")
-	case s.ld != nil && s.devCount() > 0 && !s.kvShareDevice():
-		return fmt.Errorf("model: %d block(s) of this session are on a device that does not name its kv "+
-			"pages (nn.KVShareDevice)", s.devCount())
 	case s.pos > 0:
 		return fmt.Errorf("model: ShareKV wants a fresh sequence, this one is at position %d", s.pos)
 	}
@@ -876,7 +871,7 @@ func (kc *kvCache) mapApart(li, n, cover int) bool {
 // faultShared aliases page n of layer li from the store, or reports a miss.
 func (kc *kvCache) faultShared(li, n int, key string) error {
 	// A block on a device holds its history there: the page key names is
-	// put into the session's table on the card (nn.KVShareDevice.MapKV), no
+	// put into the session's table on the card, no
 	// byte moved.
 	if d := kc.dev(li); d != nil {
 		if kc.cardPage(li) == nil || !d.MapKV(kc.key(li), n, key, kc.mapEnd) && !kc.uploadHome(li, n, key) {
@@ -1008,31 +1003,25 @@ func (kc *kvCache) unshareAll() {
 	}
 }
 
-// kvShareDevice says the session's device names and maps its kv pages.
-func (s *Instance) kvShareDevice() bool {
-	_, ok := s.ld.(nn.KVShareDevice)
-	return ok
-}
-
 // kvCopyAt is the device holding a copy of the history key names
-// (nn.HistoryKey) for a block on it reading it when it names its pages,
+// (device.HistoryKey) for a block on it reading it when it names its pages,
 // where the history's block runs on the CPU device (histcross.go); nil
 // otherwise.
-func (s *Instance) kvCopyAt(key int) nn.KVShareDevice {
-	if src := nn.HistoryBlock(key); s.devAt(src) || !s.cardReads(src, nn.HistoryIndex(key)) {
+func (s *Instance) kvCopyAt(key int) device.Card {
+	if src := device.HistoryBlock(key); s.devAt(src) || !s.cardReads(src, device.HistoryIndex(key)) {
 		return nil
 	}
-	d, _ := s.ld.(nn.KVShareDevice)
+	d := s.ld
 	return d
 }
 
-// kvDevAt is the device holding the history key names (nn.HistoryKey) when
-// it names its pages (nn.KVShareDevice), nil when its block is on the CPU.
-func (s *Instance) kvDevAt(key int) nn.KVShareDevice {
-	if !s.devAt(nn.HistoryBlock(key)) {
+// kvDevAt is the device holding the history key names (device.HistoryKey) when
+// it names its pages, nil when its block is on the CPU.
+func (s *Instance) kvDevAt(key int) device.Card {
+	if !s.devAt(device.HistoryBlock(key)) {
 		return nil
 	}
-	d, _ := s.ld.(nn.KVShareDevice)
+	d := s.ld
 	return d
 }
 
@@ -1041,8 +1030,8 @@ func (s *Instance) kvDevAt(key int) nn.KVShareDevice {
 // into rows, written into the session's page on the card and named there,
 // and the store's copy goes once nothing holds it -- the card holds it now.
 func (kc *kvCache) uploadHome(li, n int, key string) bool {
-	up, ok := kc.dev(li).(nn.KVHomeDevice)
-	if !ok || kc.convAt == nil {
+	up := kc.dev(li)
+	if up == nil || kc.convAt == nil {
 		return false
 	}
 	s := &kc.layers[li]
@@ -1062,7 +1051,7 @@ func (kc *kvCache) uploadHome(li, n int, key string) bool {
 	fk, fv := make([]float32, rows), make([]float32, rows)
 	i, w := s.layout(l).At(0, 0, 0), s.p*l.slots(l.kvDim())
 	conv := kc.convAt(l.fmt)
-	ok = rowsConv(l, false, fk, k[i:i+w], conv) && rowsConv(l, false, fv, v[i:i+w], conv) &&
+	ok := rowsConv(l, false, fk, k[i:i+w], conv) && rowsConv(l, false, fv, v[i:i+w], conv) &&
 		up.UploadKV(kc.key(li), n, key, fk, fv, kc.mapEnd)
 	if ok {
 		kc.share.idle(k)
@@ -1083,15 +1072,14 @@ func (kc *kvCache) uploadHome(li, n int, key string) bool {
 // the host, or on the card again (uploadHome). The card keeps the only copy
 // until then.
 func (s *Instance) releaseHome(lo, hi int) {
-	h, ok := s.ld.(nn.KVHomeDevice)
-	if !ok || s.homeStore == nil {
+	if s.homeStore == nil {
 		s.ld.ReleaseLayers(lo, hi)
 		return
 	}
-	h.ReleaseLayersHome(lo, hi, instHome{s})
+	s.ld.ReleaseLayersHome(lo, hi, instHome{s})
 }
 
-// instHome is the instance's nn.Homer: what a card gives up of the prefix
+// instHome is the instance's device.Homer: what a card gives up of the prefix
 // cache goes into the store its sessions share, a page by kvHome and a
 // restore point by recHome.
 type instHome struct{ s *Instance }

@@ -3,10 +3,10 @@ package engine
 import (
 	"slices"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // kvHalfRow is the floats one call of the binary16 conversion forms converts
@@ -14,7 +14,7 @@ import (
 // call's width, not the answer; the value is this code's choice, unmeasured.
 const kvHalfRow = 256
 
-// partsPlan is what the instance's parts are placed from (nn.PartsPlan),
+// partsPlan is what the instance's parts are placed from (cpudev.PartsPlan),
 // each as the model states it: the head's and the samplers' graphs (graph.Head
 // over the mix of the residual's streams where it holds several -- a
 // prediction block's own mix where the instance runs one -- the norm, the
@@ -27,15 +27,15 @@ const kvHalfRow = 256
 // turns a picture's rows in one call) and a binary16 or quantized history's
 // conversions (a binary16 history's halves in rows of kvHalfRow floats, a q8
 // or block history's rows one a head width its layers hold).
-func (s *Instance) partsPlan() *nn.PartsPlan {
+func (s *Instance) partsPlan() *device.PartsPlan {
 	fg := s.m.FrontGraphs()
-	p := &nn.PartsPlan{D: s.c.NEmbd, NVocab: s.c.NVocab, TopLog: model.MaxTopLogprobs,
-		HeadNorm: fg.OutNorm != nil, HeadW: nn.PartWeights{Block: -1, Of: s.ws.tensors(-1, nil)},
+	p := &device.PartsPlan{D: s.c.NEmbd, NVocab: s.c.NVocab, TopLog: model.MaxTopLogprobs,
+		HeadNorm: fg.OutNorm != nil, HeadW: device.PartWeights{Block: -1, Of: s.ws.tensors(-1, nil)},
 		Planes: s.c.Streams(), InPlanes: s.inPlanes(fg.CpuEmbed)}
-	part := func(g *graph.Graph, rows int) nn.PartPlan { return s.partPlan(g, rows, nil) }
+	part := func(g *graph.Graph, rows int) device.PartPlan { return s.partPlan(g, rows, nil) }
 	head, hidden, li := s.ownHead()
 	if li >= 0 {
-		p.HeadW = nn.PartWeights{Block: li, Of: &blockOver{block: s.ws.tensors(li, s.layer(li)), rest: s.ws.tensors(-1, nil)}}
+		p.HeadW = device.PartWeights{Block: li, Of: &blockOver{block: s.ws.tensors(li, s.layer(li)), rest: s.ws.tensors(-1, nil)}}
 	}
 	p.Head[0] = part(head, 1)
 	p.Head[1] = part(hidden, 1)
@@ -45,13 +45,13 @@ func (s *Instance) partsPlan() *nn.PartsPlan {
 		fg.CpuCutK, fg.CpuCutKProb} {
 		p.Head[4+i] = part(g, 1)
 	}
-	p.Head[12] = nn.PartPlan{Skip: true}
+	p.Head[12] = device.PartPlan{Skip: true}
 	if fg.OutNorm != nil {
 		p.Head[12] = part(fg.OutNorm, cpuRowsCap)
 	}
 	p.Head[13] = part(fg.CpuLogprobs, 1)
 	p.Head[14] = part(fg.CpuMask, 1)
-	p.Head[15] = nn.PartPlan{Skip: true}
+	p.Head[15] = device.PartPlan{Skip: true}
 	if fg.CpuDecide != nil {
 		p.Head[15] = part(fg.CpuDecide, 1)
 	}
@@ -66,7 +66,7 @@ func (s *Instance) partsPlan() *nn.PartsPlan {
 	p.Head[26] = part(fg.CpuKeep, 1)
 
 	if g := fg.Pool; g != nil {
-		p.Pool, p.PoolPart, p.PoolW = true, part(g, s.maxSeq), nn.PartWeights{Block: -1, Of: s.ws.tensors(-1, nil)}
+		p.Pool, p.PoolPart, p.PoolW = true, part(g, s.maxSeq), device.PartWeights{Block: -1, Of: s.ws.tensors(-1, nil)}
 		p.PoolRows, p.PoolWidth, p.PoolRaw = s.maxSeq, s.poolWidth(), len(g.Out) > 1
 		p.PoolNorm = slices.ContainsFunc(g.In, func(v graph.ValueID) bool { return g.Values[v].Name == "embed.norm" })
 	}
@@ -74,13 +74,13 @@ func (s *Instance) partsPlan() *nn.PartsPlan {
 	if i := s.lo - s.c.NLayer; i >= 0 && i < len(fg.MtpEntry) {
 		g := fg.MtpEntry[i]
 		p.Entry, p.EntryWidth = true, s.c.ResidW()
-		p.EntryParts = [2]nn.PartPlan{part(g, 1), part(g, cpuRowsCap)}
-		p.EntryW = nn.PartWeights{Block: s.lo, Of: s.ws.tensors(s.lo, s.layer(s.lo))}
+		p.EntryParts = [2]device.PartPlan{part(g, 1), part(g, cpuRowsCap)}
+		p.EntryW = device.PartWeights{Block: s.lo, Of: s.ws.tensors(s.lo, s.layer(s.lo))}
 	}
 
 	p.Inputs[0] = part(fg.CpuEmbed, 1)
 	p.Inputs[1] = part(fg.CpuEmbed, cpuRowsCap)
-	p.Inputs[2], p.Inputs[3] = nn.PartPlan{Skip: true}, nn.PartPlan{Skip: true}
+	p.Inputs[2], p.Inputs[3] = device.PartPlan{Skip: true}, device.PartPlan{Skip: true}
 	// A tower's rows are its entry's: the text model's given rows' graph
 	// (a position row, per-layer inputs) is not theirs, and run over them it
 	// wrote the text model's rows in their place.
@@ -94,31 +94,31 @@ func (s *Instance) partsPlan() *nn.PartsPlan {
 	}
 	p.PleW = s.inputSideW()
 	p.Given, p.WritesX = given != nil, given != nil && (len(given.Out) > 1 || p.PleW == 0)
-	p.InputsW = nn.PartWeights{Block: cpuInputRows, Of: s.ws.tensors(cpuInputRows, nil)}
+	p.InputsW = device.PartWeights{Block: cpuInputRows, Of: s.ws.tensors(cpuInputRows, nil)}
 
 	tabs := s.tableGraphs()
 	p.TableWidths = s.tabW[:]
-	p.Tables = make([]nn.TablePlan, len(tabs))
+	p.Tables = make([]device.TablePlan, len(tabs))
 	for i, g := range tabs {
 		// The tables are the model's rotaries; an instance whose config has
 		// none (a tower's) composes none.
 		if i < len(p.TableWidths) && p.TableWidths[i] == 0 {
-			p.Tables[i] = nn.TablePlan{One: nn.PartPlan{Skip: true}, Many: nn.PartPlan{Skip: true}}
+			p.Tables[i] = device.TablePlan{One: device.PartPlan{Skip: true}, Many: device.PartPlan{Skip: true}}
 			continue
 		}
 		rows := cpuRowsCap
 		if s.inRun() {
 			rows = s.maxSeq
 		}
-		p.Tables[i] = nn.TablePlan{One: s.tablePlan(g, 1), Many: s.tablePlan(g, rows)}
+		p.Tables[i] = device.TablePlan{One: s.tablePlan(g, 1), Many: s.tablePlan(g, rows)}
 	}
 	p.TablePlanes = make([][]float32, len(tabs))
 	for i := range tabs {
 		p.TablePlanes[i] = s.tablePlanes(i)
 	}
-	p.TablesW = nn.PartWeights{Block: cpuTablesBlock, Of: s.ws.tensors(cpuTablesBlock, nil)}
+	p.TablesW = device.PartWeights{Block: cpuTablesBlock, Of: s.ws.tensors(cpuTablesBlock, nil)}
 
-	for f := nn.KVF16; int(f) < nn.KVFormats; f++ {
+	for f := graph.KVF16; int(f) < graph.KVFormats; f++ {
 		narrow, widen, at := kvConvOps(f)
 		widths := []int{kvHalfRow}
 		if f.Quantized() {
@@ -130,7 +130,7 @@ func (s *Instance) partsPlan() *nn.PartsPlan {
 			}
 		}
 		for _, fw := range widths {
-			c := nn.KVConvPlan{FW: fw, HW: kvRowWords(f, fw)}
+			c := device.KVConvPlan{FW: fw, HW: kvRowWords(f, fw)}
 			nb := graph.New()
 			nb.Out(nb.Emit(narrow, []graph.ValueID{nb.In("kv.f", c.FW)},
 				[]graph.Result{{Name: "kv.h", Width: c.HW, Elem: graph.ElemU32}}, nil, at, nil, nil)...)
@@ -149,29 +149,39 @@ func (s *Instance) partsPlan() *nn.PartsPlan {
 
 // tablePlan is rotary table graph g as a part at rows rows, the most marks a
 // sequence holds the instance's.
-func (s *Instance) tablePlan(g *graph.Graph, rows int) nn.PartPlan {
+func (s *Instance) tablePlan(g *graph.Graph, rows int) device.PartPlan {
 	if g == nil {
-		return nn.PartPlan{Skip: true}
+		return device.PartPlan{Skip: true}
 	}
-	return nn.PartPlan{Graph: g, Rows: rows, Seqs: 1, Marks: s.marksCap(), ActWindow: s.m.ActWindow}
+	return device.PartPlan{Graph: g, Rows: rows, Seqs: 1, Marks: s.marksCap(), ActWindow: s.m.ActWindow}
 }
 
 // placeParts makes the instance's parts on the CPU device from partsPlan.
 func (s *Instance) placeParts() {
-	pp := s.places[routeLanes].(nn.PartsPlacer).PlaceParts(s.partsPlan())
-	s.kvConv, s.kvConvs = nil, [nn.KVFormats]nn.KVConvDevice{}
+	pp := s.exec.PlaceParts(s.partsPlan())
+	s.kvConv, s.kvConvs = nil, [graph.KVFormats]device.KVConv{}
 	if pp.Head == nil {
 		return
 	}
-	s.heads, s.inputs, s.tables = pp.Head, pp.Inputs, pp.Tables
+	s.heads = pp.Head
+	if pp.Inputs != nil {
+		s.inputs = pp.Inputs
+	}
+	if pp.Tables != nil {
+		s.tables = pp.Tables
+	}
 	if pp.Pool != nil {
 		s.readout = pp.Pool
 	}
 	if pp.Entry != nil {
 		s.entry = pp.Entry
 	}
-	s.kvConvs = pp.KVConv
-	s.kvConv = pp.KVConv[s.kvl.fmt]
+	for f, c := range pp.KVConv {
+		if c != nil {
+			s.kvConvs[f] = c
+		}
+	}
+	s.kvConv = s.kvConvs[s.kvl.fmt]
 }
 
 // inPlanes is the residual planes input rows' graph g writes: its leading
@@ -194,10 +204,10 @@ func (s *Instance) inPlanes(g *graph.Graph) int {
 // blockOver is a block's tensors over the model's: a part reading a
 // prediction block's own mix of the streams and the model's head.
 type blockOver struct {
-	block, rest nn.Tensors
+	block, rest device.Tensors
 }
 
-func (t *blockOver) Bytes(r jlm.Role) ([]byte, *nn.Packed, int) {
+func (t *blockOver) Bytes(r jlm.Role) ([]byte, *jlm.PackedSpans, int) {
 	if b, p, n := t.block.Bytes(r); b != nil || p != nil {
 		return b, p, n
 	}

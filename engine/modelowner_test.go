@@ -3,6 +3,7 @@ package engine
 import (
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/model"
 )
 
@@ -13,6 +14,10 @@ type ownerFake struct {
 	holds, gave int
 }
 
+func (d *ownerFake) Attach() device.View { return d }
+
+func (d *ownerFake) ForModel(uint64) device.Card { return d }
+
 func (d *ownerFake) HoldModel(uint64) { d.holds++ }
 
 func (d *ownerFake) ReleaseModel(uint64) {
@@ -21,6 +26,8 @@ func (d *ownerFake) ReleaseModel(uint64) {
 		d.gave++
 	}
 }
+
+func (d *ownerFake) CloseModel(m uint64, _ device.Homer) { d.ReleaseModel(m) }
 
 // TestADeviceKeepsAModelForItsInstances holds the design's shape (instance
 // paging, step 5): a device keeps what a model placed while an instance

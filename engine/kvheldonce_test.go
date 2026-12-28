@@ -6,9 +6,9 @@ import (
 
 	"github.com/jitllm/jitllm/model"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // kvDuplicates counts the pages of st's history held twice: a page the
@@ -141,16 +141,16 @@ func TestKVIsHeldOnce(t *testing.T) {
 			declined := map[string]int{}
 			for i, n := range s.BlockDeclines() {
 				if n > 0 {
-					declined[gpu.DeclineName(i)] = n
+					declined[device.Decline(i).String()] = n
 				}
 			}
 			t.Logf("the composer served %d block steps on the card; declined %v", composedBlockSteps(g), declined)
 			if composedBlockSteps(g) == 0 {
 				t.Error("the composer served no block step on the card")
 			}
-			for _, why := range []nn.Decline{nn.DeclineNoRoom} {
+			for _, why := range []device.Decline{device.DeclineNoRoom} {
 				if n := s.BlockDeclines()[why]; n > 0 {
-					t.Errorf("the composer declined %d block step(s) on the card: %s", n, nn.DeclineName(int(why)))
+					t.Errorf("the composer declined %d block step(s) on the card: %s", n, why)
 				}
 			}
 		}

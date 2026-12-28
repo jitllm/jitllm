@@ -3,7 +3,7 @@ package engine
 import (
 	"math"
 
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/engine/device"
 )
 
 // nmseOf is the NMSE of got against want and the largest absolute difference.
@@ -26,7 +26,7 @@ func nonZero(d []int) map[string]int {
 	out := map[string]int{}
 	for i, n := range d {
 		if n != 0 {
-			out[nn.DeclineName(i)] = n
+			out[device.Decline(i).String()] = n
 		}
 	}
 	return out

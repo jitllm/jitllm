@@ -9,7 +9,7 @@ import (
 	"github.com/jitllm/jitllm/graph"
 )
 
-// A speculation's rows rollback on the card (nn.RecRowKeeper). A step whose
+// A speculation's rows rollback on the card. A step whose
 // calls keep their rows runs each linear block's keep form -- the block's
 // graph with graph.Attrs.Keeps, formed at the placement beside its prompt
 // form (prewarmKeepForm), never when a speculation starts or at a step --
@@ -141,7 +141,7 @@ func (g *devTier) recKeepPrep(sid uint64, rows int) error {
 	}
 	for _, li := range lis {
 		if !g.layers[li].speculates {
-			return fmt.Errorf("tier: block %d was placed by an instance that does not speculate, which forms no keep form (nn.LayerPlan.Speculates)", li)
+			return fmt.Errorf("tier: block %d was placed by an instance that does not speculate, which forms no keep form (device.LayerPlan.Speculates)", li)
 		}
 	}
 	v0 := &devTier{devShared: g.devShared, devSess: g.devSess, lane: g.lane0, Stats: g.Stats}

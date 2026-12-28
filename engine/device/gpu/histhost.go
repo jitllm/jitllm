@@ -4,8 +4,8 @@ import (
 	"fmt"
 
 	"github.com/jitllm/jitllm/composer"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/graph"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // A history read across the CPU and a card. A block placed here reading a
@@ -123,7 +123,7 @@ func (g *devTier) hostType(sid uint64, src int, hs []hostHist) int {
 // A copy d holds already is widened by the histories of hs it lacks, each
 // written from the sequence's start (hostCopyFrom). p is the reading
 // block's plan, nil once it is placed.
-func (g *GPU) makeHostCopy(sid uint64, src int, d *devTier, hs []hostHist, p *nn.LayerPlan) error {
+func (g *GPU) makeHostCopy(sid uint64, src int, d *devTier, hs []hostHist, p *device.LayerPlan) error {
 	dv := d.bareView(sid)
 	dv.mu.Lock()
 	defer dv.mu.Unlock()
@@ -281,7 +281,7 @@ func (dv *devTier) hostRowsHere(d *devTier, s seqID, src, h, from, start, to int
 }
 
 // copyHostRows writes positions [from, to) of session sid's sequence at base
-// of block src's history h, as nn.HistoryCopier lays them out, into every
+// of block src's history h, as CopyRows lays them out, into every
 // copy of it held as the CPU's. start is where the call about to run writes
 // from: the sequence's record on the card comes down to it first.
 func (g *GPU) copyHostRows(sid uint64, src, h, base, from, start, to int, k, v []float32) bool {
@@ -508,7 +508,7 @@ func (g *devTier) copyRows(n int) ([]float32, []float32) {
 // entryFloats is the floats the entries of positions [from, to) of a
 // history past a block's rows of geometry geom cross as: each entry its
 // keys, then its values where they are not its keys
-// (nn.HistoryCopier.CopyEntries). from is at a page's start.
+// . from is at a page's start.
 func entryFloats(geom kvGeom, from, to int) int {
 	per := max(1, geom.period)
 	n := (to/per - from/per) * geom.kvRow
@@ -697,7 +697,7 @@ func (g *devTier) writeEntries(s seqID, key, from, start, to int, e []float32) (
 
 // readHostRows reads positions [from, to) of session sid's sequence at base
 // of block src's history h, which the session runs here, into k and v as
-// nn.HistoryCopier lays them out: a page at a time through the layer's read
+// CopyRows lays them out: a page at a time through the layer's read
 // reserve, a page at home from host memory, one released behind a window as
 // zeros.
 func (g *GPU) readHostRows(sid uint64, src, h, base, from, to int, k, v []float32) bool {
@@ -918,32 +918,32 @@ func (g *devTier) hostScratch(n int) []float32 {
 	return g.hostPage[:n]
 }
 
-// CopyFrom is hostCopyFrom for the zero session (nn.HistoryCopier).
+// CopyFrom is hostCopyFrom for the zero session.
 func (g *GPU) CopyFrom(li, h, base, start int) (int, bool) {
 	return g.hostCopyFrom(0, li, h, base, start)
 }
 
-// CopyRows is copyHostRows for the zero session (nn.HistoryCopier).
+// CopyRows is copyHostRows for the zero session.
 func (g *GPU) CopyRows(li, h, base, from, start, to int, k, v []float32) bool {
 	return g.copyHostRows(0, li, h, base, from, start, to, k, v)
 }
 
-// ReadRows is readHostRows for the zero session (nn.HistoryCopier).
+// ReadRows is readHostRows for the zero session.
 func (g *GPU) ReadRows(li, h, base, from, to int, k, v []float32) bool {
 	return g.readHostRows(0, li, h, base, from, to, k, v)
 }
 
-func (s *gpuSession) CopyFrom(li, h, base, start int) (int, bool) {
+func (s *Session) CopyFrom(li, h, base, start int) (int, bool) {
 	defer s.leave(s.stepFor(nil, true))
 	return s.g.hostCopyFrom(s.sid, li, h, base, start)
 }
 
-func (s *gpuSession) CopyRows(li, h, base, from, start, to int, k, v []float32) bool {
+func (s *Session) CopyRows(li, h, base, from, start, to int, k, v []float32) bool {
 	defer s.leave(s.stepFor(nil, true))
 	return s.g.copyHostRows(s.sid, li, h, base, from, start, to, k, v)
 }
 
-func (s *gpuSession) ReadRows(li, h, base, from, to int, k, v []float32) bool {
+func (s *Session) ReadRows(li, h, base, from, to int, k, v []float32) bool {
 	defer s.leave(s.stepFor(nil, true))
 	return s.g.readHostRows(s.sid, li, h, base, from, to, k, v)
 }

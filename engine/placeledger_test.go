@@ -4,11 +4,11 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/sched"
 )
 
@@ -94,7 +94,7 @@ func TestAFailedPlacementLeavesTheLedgerFlat(t *testing.T) {
 				}
 				n := st.GPULayers()
 				for li := range m.Cfg.NLayer {
-					if err == nil && !cpu && st.WhereIs(li) == nn.CPU {
+					if err == nil && !cpu && st.WhereIs(li) == device.CPU {
 						t.Errorf("the card listed alone under %d bytes: block %d runs on the CPU", budget, li)
 					}
 				}

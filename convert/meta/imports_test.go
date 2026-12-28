@@ -104,7 +104,7 @@ func TestOnlyTheConverterReachesGGUF(t *testing.T) {
 	// it (or ui/catalog's convert.DestFor); ui/mock and ui/stage stand in for
 	// and render those screens. They are listed by exact name so
 	// the stale-exemption check below catches any that stop reaching gguf.
-	// None of the engine packages (jlm, model, tok, nn) is excused.
+	// None of the engine packages (jlm, model, tok, engine) is excused.
 	const uiConverts = "the app's Convert tab runs the converter in process (ui/screen/models_convert.go)"
 	// The front ends' shared logic converts too: common/convertjob runs the
 	// converter in process for both the desktop app and the terminal app, and

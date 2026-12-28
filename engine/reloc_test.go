@@ -6,10 +6,10 @@ import (
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/sched"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestSeamMovesWhileServing moves blocks between host and device mid-sequence
@@ -291,7 +291,7 @@ func TestLayerRelocatesToAnotherDevice(t *testing.T) {
 
 // layerRelocatesToAnotherDevice is TestLayerRelocatesToAnotherDevice on one
 // model, with the composer serving parts.
-func layerRelocatesToAnotherDevice(t *testing.T, path string, parts nn.Parts, w *fuseWatch) {
+func layerRelocatesToAnotherDevice(t *testing.T, path string, parts device.Parts, w *fuseWatch) {
 
 	// Unprobed, so both tiers take the first device listed.
 	a, err := openGPU(t, gpu.WithDeviceTune(gpu.TuneOff))

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jitllm/jitllm/engine"
+	"github.com/jitllm/jitllm/engine/device"
 )
 
 // Embeddings: one vector per input from an embedding model's pooled readout.
@@ -285,7 +286,7 @@ func (x *embedder) embedAll(ctx context.Context, lm *LoadedModel, seqs [][]int32
 	n := min(x.e.StepSessions(x.ms.Lease().Instance, seqs), maxEmbedRows)
 	for len(x.rows) < n-1 {
 		lm.attachMu.RLock()
-		s, err := lm.pool.NewRowSession(min(x.max, engine.MaxStepRows))
+		s, err := lm.pool.NewRowSession(min(x.max, device.MaxPrefillChunk))
 		lm.attachMu.RUnlock()
 		if err != nil {
 			return fmt.Errorf("%w: %v", ErrInvalid, err)

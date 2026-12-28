@@ -3,7 +3,7 @@ package gpu
 import (
 	"testing"
 
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/engine/device"
 )
 
 // TestRecurrentStateIsChargedAndReturned: a linear block's four state buffers
@@ -22,7 +22,7 @@ func TestRecurrentStateIsChargedAndReturned(t *testing.T) {
 	dt := g.devs[0]
 
 	p := pagePlan()
-	p.Recurrent = nn.RecurrentPlan{StateLen: 4 * 8 * 8, ConvState: 3 * 96}
+	p.Recurrent = device.RecurrentPlan{StateLen: 4 * 8 * 8, ConvState: 3 * 96}
 	want := uint64(2 * (p.Recurrent.StateLen + p.Recurrent.ConvState) * 4)
 
 	l := &layer{}

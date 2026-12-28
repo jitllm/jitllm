@@ -7,9 +7,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/jitllm/jitllm/engine/device"
+	"github.com/jitllm/jitllm/engine/device/cpudev"
+	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/model"
-
-	"github.com/jitllm/jitllm/nn"
 )
 
 // Step decodes one token for each instance at once, tokens[i] for states[i], and
@@ -56,7 +57,7 @@ type Run struct {
 	Logits   bool
 	// Argmax says a run that wants its logits takes their largest alone: a
 	// joint step whose every such run says so, on a device whose head sets
-	// each row's greedy token (nn.RowTokens), reads no logits back, hands
+	// each row's greedy token, reads no logits back, hands
 	// back nil for the run and leaves the token in the session
 	// (Session.StepArgmax). A run of one token that steps alone does the
 	// same through Instance.ForwardGreedy.
@@ -65,8 +66,8 @@ type Run struct {
 	// sampler that draws it, in the step, and the token is left as Argmax
 	// leaves it. A run of one token that steps alone draws it through
 	// Instance.ForwardSample; in a joint step a device that sets each row's
-	// token (nn.RowTokens) draws each row by its own sampler
-	// (nn.Head.RowDraws) and reads back only the logits of the rows that
+	// token draws each row by its own sampler
+	// (device.Head.RowDraws) and reads back only the logits of the rows that
 	// want them, and a draw it does not serve is drawn on the host over the
 	// row's logits. Draw takes the call's uniform only where it draws.
 	Draw *Sampler
@@ -82,10 +83,6 @@ type Run struct {
 // logits (Run.Argmax, Run.Draw), false where that step read its logits back.
 func (s *Session) StepArgmax() (int32, bool) { return s.argmax, s.argmaxSet }
 
-// MaxStepRows is the most rows -- every run's tokens together -- one joint
-// step carries; a StepRuns over more goes one instance after another.
-const MaxStepRows = nn.MaxDevicePrefillChunk
-
 // StepRuns runs one step for several instances, each taking its run of tokens at
 // its own next positions, and returns, run by run, the session's logits after
 // the run's last token where the run wants them and nil where it does not. The
@@ -95,7 +92,7 @@ const MaxStepRows = nn.MaxDevicePrefillChunk
 // instances are separate sessions -- separate users -- and by themselves they
 // take the device one after another, each reading every block's weights for
 // its own tokens. When they share a model and a device that holds every block
-// and the head, the runs go as rows of one ragged step (nn.SessionStepper):
+// and the head, the runs go as rows of one ragged step:
 // the weights are read once for every row, each row's history -- its attention
 // pages, and a hybrid's recurrent state -- stays its own instance's, and a
 // session's chunk sees its own earlier rows causally, as its prefill would.
@@ -111,7 +108,7 @@ const MaxStepRows = nn.MaxDevicePrefillChunk
 //
 // An instance appears in at most one run, and every run has at least one token, a
 // span or a picture. Anything that cannot step jointly -- one instance, an instance
-// on the host, a batched instance, more than MaxStepRows rows -- runs one instance
+// on the host, a batched instance, more than device.MaxPrefillChunk rows -- runs one instance
 // after another (Prefill for a chunk, Forward for one token), which is the
 // same answer.
 func StepRuns(runs []Run) ([][]float32, error) {
@@ -248,12 +245,12 @@ func reserveRuns(runs []Run) error {
 }
 
 // roomRuns gives the runs' step room on the card holding their instance's
-// blocks (nn.RowsRoomer): each session's view is asked for the step's rows,
+// blocks: each session's view is asked for the step's rows,
 // its own recurrent seat and, where the step wants logits from the card's
 // head, the per-row head; where one has no room, blocks move to the CPU,
 // every session's history with them, until it has (relocateUntil). A step
 // whose scratch does not build is that step's error. rows is the most the
-// step submits at once: a step of more than MaxStepRows runs one instance
+// step submits at once: a step of more than device.MaxPrefillChunk runs one instance
 // after another, each prefill in chunks of at most that many.
 func roomRuns(runs []Run, rows int) error {
 	in := runs[0].Instance
@@ -283,15 +280,15 @@ func (s *Instance) rowsDone() { s.rowsRuns = nil }
 // whole run) has its rows' room on every session's view, true where none
 // is; a scratch that does not build is rowsErr.
 func (s *Instance) rowsFit() bool {
-	var head *nn.Head
+	var head *device.Head
 	for i := range s.rowsRuns {
 		if s.rowsRuns[i].Logits {
 			head = s.head
 		}
 	}
 	for i := range s.rowsRuns {
-		rr, ok := s.rowsRuns[i].sess().ld.(nn.RowsRoomer)
-		if !ok || s.rowsErr != nil || s.rowsRuns[i].Instance.devCount() == 0 {
+		rr := s.rowsRuns[i].sess().ld
+		if rr == nil || s.rowsErr != nil || s.rowsRuns[i].Instance.devCount() == 0 {
 			continue
 		}
 		ok, err := rr.RowsRoom(s.rowsN, 1, head)
@@ -366,12 +363,12 @@ func stepRunsOn(runs []Run, lone bool) ([][]float32, error) {
 	// A block coming back through the step leaves its rows their room too
 	// (reclaim).
 	in := runs[0].Instance
-	in.rowsRuns, in.rowsN, in.rowsErr = runs, min(rows, MaxStepRows), nil
+	in.rowsRuns, in.rowsN, in.rowsErr = runs, min(rows, device.MaxPrefillChunk), nil
 	defer in.rowsDone()
 	if err := reserveRuns(runs); err != nil {
 		return nil, err
 	}
-	if err := roomRuns(runs, min(rows, MaxStepRows)); err != nil {
+	if err := roomRuns(runs, min(rows, device.MaxPrefillChunk)); err != nil {
 		return nil, err
 	}
 	if pictures {
@@ -380,8 +377,8 @@ func stepRunsOn(runs []Run, lone bool) ([][]float32, error) {
 	if ss, ok := stepper(runs, rows); ok {
 		return stepTogether(runs, rows, ss)
 	}
-	if lone && len(runs) == 1 && rows <= MaxStepRows && runs[0].Instance.Steppable() {
-		return stepTogether(runs, rows, runs[0].Instance.ldStep)
+	if lone && len(runs) == 1 && rows <= device.MaxPrefillChunk && runs[0].Instance.Steppable() {
+		return stepTogether(runs, rows, runs[0].Instance.ld)
 	}
 	if routedStepper(runs, rows) {
 		return stepRouted(runs, rows)
@@ -481,8 +478,8 @@ func stepPictures(runs []Run) ([][]float32, error) {
 
 // stepper is the device that can take the runs as one step, when there is
 // one.
-func stepper(runs []Run, rows int) (nn.SessionStepper, bool) {
-	if len(runs) < 2 || rows > MaxStepRows {
+func stepper(runs []Run, rows int) (device.View, bool) {
+	if len(runs) < 2 || rows > device.MaxPrefillChunk {
 		return nil, false
 	}
 	s0 := runs[0].Instance
@@ -491,7 +488,7 @@ func stepper(runs []Run, rows int) (nn.SessionStepper, bool) {
 			return nil, false
 		}
 	}
-	return s0.ldStep, true
+	return s0.ld, true
 }
 
 // Steppable reports whether this instance can take a run of StepRuns' joint arm:
@@ -510,7 +507,7 @@ func (s *Instance) Steppable() bool { return s.StepRefusal() == nil }
 // Instance.
 func (s *Instance) StepRefusal() error {
 	switch {
-	case s.ldStep == nil:
+	case s.ld == nil:
 		return errStepNoDevice
 	case s.emb != nil:
 		return errStepEmbedder
@@ -520,9 +517,9 @@ func (s *Instance) StepRefusal() error {
 
 // The conditions StepRefusal names.
 const (
-	errStepNoDevice modelError = "model: the instance's device does not step rows of different sessions (no nn.SessionStepper)"
+	errStepNoDevice modelError = "model: the instance's device does not step rows of different sessions"
 	errStepEmbedder modelError = "model: an embedder runs no decode step"
-	errStepNoRows   modelError = "model: the instance's device runs no ragged rows (no nn.RowsDevice)"
+	errStepNoRows   modelError = "model: the instance's device runs no ragged rows"
 	errStepNoHead   modelError = "model: the head is not on a device"
 	errStepSplit    modelError = "model: not every block of the instance is on the device"
 	errStepCut      modelError = "model: a block runs cut, its routed experts on the CPU device: its rows take the routed step"
@@ -534,7 +531,7 @@ const (
 // The step runs every row through each run of blocks on that run's device;
 // instances of different engines run alone, which is the same answer.
 func routedStepper(runs []Run, rows int) bool {
-	if len(runs) < 2 || rows > MaxPrefillChunk {
+	if len(runs) < 2 || rows > cpudev.BlockRows {
 		return false
 	}
 	s0 := runs[0].Instance
@@ -562,7 +559,7 @@ func (s *Instance) RoutedRefusal() error {
 	switch {
 	case s.emb != nil:
 		return errStepEmbedder
-	case (s.devCount() > 0 || s.head != nil) && s.ldStep == nil:
+	case (s.devCount() > 0 || s.head != nil) && s.ld == nil:
 		return errRoutedNoStepper
 	case s.lo != 0 || s.hi != c.NLayer:
 		return errRoutedPartial
@@ -699,8 +696,8 @@ func stepRouted(runs []Run, rows int) ([][]float32, error) {
 // stepTogether is StepRuns' joint arm: each row embedded and rotated at its
 // own position, one device step, and each session's logits and position moved on
 // as Prefill and Forward move them. The rows whose logits are wanted -- each
-// such run's last -- lead, so the head projects only them (nn.Head.LogitRows).
-func stepTogether(runs []Run, rows int, ss nn.SessionStepper) ([][]float32, error) {
+// such run's last -- lead, so the head projects only them (device.Head.LogitRows).
+func stepTogether(runs []Run, rows int, ss device.View) ([][]float32, error) {
 	s0 := runs[0].Instance
 	c := s0.m.Cfg
 	defer s0.fr.Enter()()
@@ -724,24 +721,21 @@ func stepTogether(runs []Run, rows int, ss nn.SessionStepper) ([][]float32, erro
 			return r.full()
 		}
 		s0.rowsFresh = false
-		sess, pos = append(sess, se.ld), append(pos, p)
+		sess, pos = append(sess, se.routes[routeView].run), append(pos, p)
 		s0.stepTok = append(s0.stepTok, tok)
 		return nil
 	}
 	// The wanted rows lead, those whose logits come back first: a row
 	// wanting them, and a draw the device does not serve, which the step
 	// draws on the host. The rows the device leaves a token for follow.
-	rt, ok := ss.(nn.RowTokens)
-	rowToks := ok && rt.RowTokens()
 	nlogit, nhost, argmax, draws := 0, 0, true, false
 	for i := range runs {
 		if r := &runs[i]; r.Logits {
 			nlogit++
 			argmax = argmax && r.Argmax
-			draws = draws || rowToks && !r.Argmax && r.Draw != nil && s0.drawsOnDevice(r.Draw)
+			draws = draws || !r.Argmax && r.Draw != nil && s0.drawsOnDevice(r.Draw)
 		}
 	}
-	argmax = argmax && rowToks
 	s0.stepAt = slices.Grow(s0.stepAt[:0], len(runs))[:len(runs)]
 	if draws {
 		s0.stepDraws = slices.Grow(s0.stepDraws[:0], nlogit)[:nlogit]
@@ -759,15 +753,15 @@ func stepTogether(runs []Run, rows int, ss nn.SessionStepper) ([][]float32, erro
 		}
 	}
 	// The host's rows, then the device's by form, the forms' order with the
-	// walks last (nn.RowDraw).
-	for pass := range int(nn.DrawForms) + 1 {
+	// walks last (device.RowDraw).
+	for pass := range int(device.DrawForms) + 1 {
 		for i := range runs {
 			r := &runs[i]
 			if pass == 0 {
 				s0.stepAt[i] = -1
 			}
 			host := s0.rowComesHome(r, draws)
-			if !r.Logits || host != (pass == 0) || !host && s0.stepRun[i].Form != nn.DrawForm(pass%int(nn.DrawForms)) {
+			if !r.Logits || host != (pass == 0) || !host && s0.stepRun[i].Form != device.DrawForm(pass%int(device.DrawForms)) {
 				continue
 			}
 			k := len(s0.stepTok)
@@ -811,13 +805,13 @@ func stepTogether(runs []Run, rows int, ss nn.SessionStepper) ([][]float32, erro
 	// The rows' input rows, scale, positions and per-layer inputs through the
 	// composed graph (cpuembed.go).
 	bple := s0.inputSide(rows)
-	if why := s0.embedRows(x, bple, s0.stepTok, pos, s0.plane(rows)); why != nn.DeclineServes {
+	if why := s0.embedRows(x, bple, s0.stepTok, pos, s0.plane(rows)); why != device.DeclineServes {
 		return nil, s0.embedDeclined(why)
 	}
 	// The head's Logits is s0's single-sequence destination; the step borrows
 	// it for the wanted rows and hands it back. A step no row wants logits
 	// from runs no head.
-	var h *nn.Head
+	var h *device.Head
 	var logits []float32
 	switch {
 	case nlogit > 0 && argmax:
@@ -844,14 +838,9 @@ func stepTogether(runs []Run, rows int, ss nn.SessionStepper) ([][]float32, erro
 		}()
 	}
 	s0.layerInputs(s0.bple[:rows*c.SideWidth()])
-	if tr, ok := ss.(nn.TokenReader); ok {
-		tr.SetTokens(s0.stepTok)
-	}
+	ss.SetTokens(s0.stepTok)
 	if !ss.LayersSessions(s0.lo, s0.hi, sess, pos, x, cs, h) {
-		why := "no reason given"
-		if e, ok := s0.ld.(nn.ErrReporter); ok {
-			why = e.Err()
-		}
+		why := ss.Err()
 		return nil, fmt.Errorf("model: the device refused a step of %d rows across %d sessions: %s",
 			rows, len(runs), why)
 	}
@@ -912,10 +901,10 @@ func stepTogether(runs []Run, rows int, ss nn.SessionStepper) ([][]float32, erro
 }
 
 // drawsOnDevice reports a draw a joint step's device makes for its row
-// (nn.Head.RowDraws), where WithDeviceSample does not keep it home: the
+// (device.Head.RowDraws), where WithDeviceSample does not keep it home: the
 // largest logit after the penalties, a top-k draw the walk serves, or a
-// draw with no top-k and no cut past top-p and min-p (nn.DrawRow,
-// nn.DrawCut). Top-n-sigma, typical-p, XTC and a dynamic temperature with no
+// draw with no top-k and no cut past top-p and min-p (device.DrawRow,
+// device.DrawCut). Top-n-sigma, typical-p, XTC and a dynamic temperature with no
 // top-k, a top-k past the walk's, Mirostat, infill, adaptive-p, DRY and a
 // chain of the caller's stay home.
 func (s *Instance) drawsOnDevice(smp *Sampler) bool {
@@ -930,7 +919,7 @@ func (s *Instance) drawsOnDevice(smp *Sampler) bool {
 	}
 	n := s.c.NVocab
 	if smp.TopK > 0 && smp.TopK < n {
-		return smp.TopK <= nn.SampleMaxK
+		return smp.TopK <= graph.SampleMaxK
 	}
 	_, xtc := smp.xtc()
 	rng, _ := smp.dyn()
@@ -947,10 +936,10 @@ func (s *Instance) rowComesHome(r *Run, draws bool) bool {
 // rowDraw is r's wanted row's draw in a joint step that draws on the device,
 // and the uniform and XTC chance its sampler gave the step: the largest
 // logit for an argmax row and a host row (whose token is not read), else
-// its form (nn.DrawArgs.Form) and its walk's words, a whole row's walk's
-// at nn.SampleMaxK candidates.
-func (s *Instance) rowDraw(r *Run, host bool) (nn.RowDraw, [2]float32) {
-	d := nn.RowDraw{K: 1, Penalty: nn.NoPenalties(), Walk: greedyWalk()}
+// its form (cpudev.DrawArgs.Form) and its walk's words, a whole row's walk's
+// at graph.SampleMaxK candidates.
+func (s *Instance) rowDraw(r *Run, host bool) (device.RowDraw, [2]float32) {
+	d := device.RowDraw{K: 1, Penalty: device.NoPenalties(), Walk: greedyWalk()}
 	smp := r.Draw
 	if host || r.Argmax {
 		return d, [2]float32{}
@@ -966,9 +955,9 @@ func (s *Instance) rowDraw(r *Run, host bool) (nn.RowDraw, [2]float32) {
 	a := s.drawArgs(smp, xtc, 0)
 	d.Form, _ = a.Form(s.c.NVocab)
 	d.K, d.Walk = smp.TopK, walkArgs(smp, u, xtc)
-	if d.Form != nn.DrawWalk {
+	if d.Form != device.DrawWalk {
 		// The whole row's walk over its best.
-		d.K, d.Walk[0] = nn.SampleMaxK, nn.SampleMaxK
+		d.K, d.Walk[0] = graph.SampleMaxK, graph.SampleMaxK
 	}
 	return d, [2]float32{u, xtc}
 }
@@ -995,7 +984,7 @@ func (s *Instance) stepOut(n int) [][]float32 {
 
 // clearDevs empties a reused list of sessions, so it pins no device the
 // Instance has let go of.
-func clearDevs(ds []nn.LayerRunner) []nn.LayerRunner {
+func clearDevs(ds []device.Runner) []device.Runner {
 	clear(ds)
 	return ds[:0]
 }

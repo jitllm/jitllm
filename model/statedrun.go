@@ -15,7 +15,6 @@ import (
 	"github.com/jitllm/jitllm/composer"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // The vision tower as its container states it (jlm.Statement), lowered into the
@@ -214,7 +213,7 @@ func (m *Model) bindTower(c *jlm.File) error {
 			if err != nil {
 				return err
 			}
-			l.Vecs = append(l.Vecs, nn.RoleVector{Role: e.Role, V: x})
+			l.Vecs = append(l.Vecs, jlm.RoleVector{Role: e.Role, V: x})
 			continue
 		}
 		st, err := entryTensor(e)
@@ -999,10 +998,10 @@ func runEntry(gs *jlm.BlockGraphs, st *jlm.Statement, px uint8, grid, extra, sid
 // its column.
 func runRotary(in jlm.BlockRun) (*graph.Graph, []float32) {
 	rp := in.Rope
-	r := nn.Rope{NRot: int(rp.Dim), Base: float64(rp.Base), Neox: rp.Neox}
+	r := graph.Rope{NRot: int(rp.Dim), Base: float64(rp.Base), Neox: rp.Neox}
 	var axes []float32
 	for _, run := range rp.Runs {
-		r.Runs = append(r.Runs, nn.RopeRun{Pairs: int(run.Pairs), Axis: int(run.Axis), Freq: int(run.Freq)})
+		r.Runs = append(r.Runs, graph.RopeRun{Pairs: int(run.Pairs), Axis: int(run.Axis), Freq: int(run.Freq)})
 		for range run.Pairs {
 			axes = append(axes, float32(run.Axis))
 		}

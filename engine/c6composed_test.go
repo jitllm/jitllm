@@ -5,10 +5,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/model"
-
-	"github.com/jitllm/jitllm/engine/device/gpu"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // classicFixtures are the classic-transformer fixtures (LayerNorm, a
@@ -96,19 +94,19 @@ func servesComposed(t *testing.T, m *model.Model, ids []int32, bound float64, vs
 		if covered != m.Cfg.NLayer {
 			t.Fatalf("the front end states %d of %d blocks: %s %v", covered, m.Cfg.NLayer, m.Uncovered(0), m.UncoveredErr(0))
 		}
-		got, st, _ := composedDecode(t, m, io, dev, prompt, toks, nn.ComposedBlock|nn.ComposedHead, true, false)
-		served, declined := st.ServedPart(nn.ComposedBlock)
+		got, st, _ := composedDecode(t, m, io, dev, prompt, toks, device.ComposedBlock|device.ComposedHead, true, false)
+		served, declined := st.ServedPart(device.ComposedBlock)
 		if want := len(toks) * covered; served != want || declined != 0 {
 			t.Fatalf("%d block steps served and %d declined, where %d steps of %d covered blocks are %d served",
 				served, declined, len(toks), covered, want)
 		}
 		// Every step's head, and the prompt's last row's.
-		if heads, hd := st.ServedPart(nn.ComposedHead); heads != len(toks)+1 || hd != 0 {
+		if heads, hd := st.ServedPart(device.ComposedHead); heads != len(toks)+1 || hd != 0 {
 			t.Fatalf("%d head steps served and %d declined, where the %d steps and the prompt's last row are %d (%s)", heads, hd, len(toks), len(toks)+1, declinesOf(st))
 		}
 		for i, k := range st.BlockDeclines() {
 			if k > 0 {
-				t.Fatalf("%d block step(s) declined because %s", k, gpu.DeclineName(i))
+				t.Fatalf("%d block step(s) declined because %s", k, device.Decline(i))
 			}
 		}
 		if st.UnformedAtStep != 0 {
@@ -163,9 +161,9 @@ func servesComposed(t *testing.T, m *model.Model, ids []int32, bound float64, vs
 func wholeStepC6(t *testing.T, m *model.Model, dev string, prompt, toks []int32, want [][]float32, bound float64, io ...Option) {
 	t.Helper()
 	decode := func(after func(*Instance)) (worst float64, flips int) {
-		got, st, _ := composedDecodeWith(t, m, io, dev, prompt, toks, nn.ComposedStep, true, false, after)
-		ne, de := st.ServedPart(nn.ComposedEmbed)
-		np, dp := st.ServedPart(nn.PromptEmbed)
+		got, st, _ := composedDecodeWith(t, m, io, dev, prompt, toks, composedParts, true, false, after)
+		ne, de := st.ServedPart(device.ComposedEmbed)
+		np, dp := st.ServedPart(device.PromptEmbed)
 		if ne != len(toks) || de != 0 || np == 0 || dp != 0 {
 			t.Fatalf("the composer gathered %d of %d steps' rows (%d declined) and the prompt's %d times (%d declined): %s",
 				ne, len(toks), de, np, dp, declinesOf(st))

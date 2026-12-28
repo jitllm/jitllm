@@ -1,8 +1,8 @@
 package engine
 
 import (
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/jlm"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // Hotness is how often each expert is actually selected, measured while the
@@ -101,17 +101,17 @@ func (h *Hotness) add(li int, sel []int32) {
 }
 
 // endToken is called once per token, after every layer has routed. Every
-// nn.ExpertUseHalf tokens the counts and the token count are halved together,
+// device.ExpertUseHalf tokens the counts and the token count are halved together,
 // so a use rate stays a rate (within the halving's rounding) while the old
 // tokens weigh half: the counts follow a shift in what the prompts route to,
-// which a device's expert cache keeps by (nn.LayerWeights.ExpertUses).
+// which a device's expert cache keeps by (device.LayerWeights.ExpertUses).
 func (h *Hotness) endToken() {
 	if h == nil {
 		return
 	}
 	h.tokens++
 	h.since++
-	halve := h.tokens >= 2*nn.ExpertUseHalf
+	halve := h.tokens >= 2*device.ExpertUseHalf
 	if h.since >= heatEvery || halve {
 		h.feedHeat()
 	}

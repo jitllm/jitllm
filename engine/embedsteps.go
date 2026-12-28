@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/engine/device"
 )
 
 // embedRows is set for the length of one routed step of EmbedSteps: the
@@ -32,12 +32,12 @@ func (e *embedRows) pool(s *Instance, runs []Run) error {
 }
 
 // stepEnd is where the step of EmbedSteps starting at seqs[a] ends, and its
-// rows: as many sequences as fit MaxStepRows rows, at most most of them, and
+// rows: as many sequences as fit device.MaxPrefillChunk rows, at most most of them, and
 // where page is not 0, as many as the device's room holds whole pages of
 // history for -- each sequence its own session's pages.
 func stepEnd(seqs [][]int32, a, most, room, page int) (b, rows int) {
 	hist := 0
-	for b = a; b < len(seqs) && b-a < most && rows+len(seqs[b]) <= MaxStepRows; b++ {
+	for b = a; b < len(seqs) && b-a < most && rows+len(seqs[b]) <= device.MaxPrefillChunk; b++ {
 		if page > 0 {
 			if hist += (len(seqs[b]) + page - 1) / page * page; b > a && hist > room {
 				break
@@ -49,7 +49,7 @@ func stepEnd(seqs [][]int32, a, most, room, page int) (b, rows int) {
 }
 
 // StepSequences is the most of seqs one step of EmbedSteps carries, and so
-// the sessions it can use: the sequences fit a step's MaxStepRows rows.
+// the sessions it can use: the sequences fit a step's device.MaxPrefillChunk rows.
 func StepSequences(seqs [][]int32) int { return stepSequences(seqs, 0, 0) }
 
 // stepSequences is StepSequences within room positions of history in pages
@@ -65,11 +65,11 @@ func stepSequences(seqs [][]int32, room, page int) int {
 }
 
 // histRoom is the history the instance's devices take without evicting a
-// page, and the positions a page holds (nn.KVRoomer); a page of 0 bounds
+// page, and the positions a page holds; a page of 0 bounds
 // nothing. A step's sessions each hold their own pages, so a step past it
 // would send history home or move blocks off the card. s.mu held.
 func (s *Instance) histRoom() (room, page int) {
-	if kr, ok := s.ldCand.(nn.KVRoomer); ok && s.devCount() > 0 {
+	if kr := s.ldCand; kr != nil && s.devCount() > 0 {
 		return kr.KVRoom()
 	}
 	return 0, 0
@@ -94,7 +94,7 @@ func (e *Embedder) StepSessions(in *Instance, seqs [][]int32) int {
 // EmbedSteps embeds seqs[i] into out[i], normalised as EmbedNorm's norm
 // asks, through the sessions sess, which all lease one instance
 // (Session.Acquire). Sequences go as rows of routed steps across the
-// sessions (StepRuns), up to len(sess) sequences and MaxStepRows rows a
+// sessions (StepRuns), up to len(sess) sequences and device.MaxPrefillChunk rows a
 // step, so one pass over the weights carries every sequence of the step,
 // each attending inside its own session's history and pooled from its own
 // rows. A sequence that cannot share a step -- a non-causal model's, a

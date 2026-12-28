@@ -99,7 +99,7 @@ func (m *Model) runAt(li int) *Run {
 }
 
 // RunBaseAt is the first block of the segment block li is one of, which
-// names that segment (nn.LayerPlan.Run), and 0 for a block of the
+// names that segment (device.LayerPlan.Run), and 0 for a block of the
 // model's own block space. A block past the segments' base that no stated
 // segment covers takes that base: it is of the segments' space, and there is
 // no other call it can be of.

@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/internal/testdevices"
-	"github.com/jitllm/jitllm/nn"
 	v1 "github.com/jitllm/jitllm/server/gen/jitllm/v1"
 )
 
@@ -26,7 +26,7 @@ func TestAFullCardKeepsEveryBlock(t *testing.T) {
 	dev := testdevices.Take(t, 1, "cuda:0")[0]
 	e := New(admitConfig(Config{Version: "test", NoMemCache: true, DefaultMaxSeq: 4096}))
 	defer e.Close()
-	lm, err := e.LoadModel(LoadOptions{Path: modelPath(t, name), ModelID: "m", DeviceIDs: []string{dev, nn.CPU}})
+	lm, err := e.LoadModel(LoadOptions{Path: modelPath(t, name), ModelID: "m", DeviceIDs: []string{dev, device.CPU}})
 	if err != nil {
 		t.Fatal(err)
 	}

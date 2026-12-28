@@ -295,7 +295,7 @@ func noQKNorm(m *model.Model) func() {
 
 // hostNormRotary pairs the host's rotary (2i, 2i+1) where the model pairs
 // (i, i+NRot/2). The pairing is read twice: the table built at Open (the
-// model's nn.Rope) and the rotation an instance runs, which takes the segment's
+// model's graph.Rope) and the rotation an instance runs, which takes the segment's
 // config (Instance.c) since the vision runner; both are flipped, or the flip
 // reaches neither path and the violation measures nothing.
 func hostNormRotary(m *model.Model) func() { return hostRotary(m, false) }

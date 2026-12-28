@@ -6,9 +6,9 @@ import (
 	"unsafe"
 
 	"github.com/jitllm/jitllm/backend"
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/format/layout"
 	"github.com/jitllm/jitllm/internal/offheap"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // The zero-copy page-in, at the tier's level: on a device whose heap is host
@@ -268,7 +268,7 @@ func TestImportedBlocksNeverPageOut(t *testing.T) {
 	// One weight set per block: resident() keys on the bytes, so shared
 	// weights would never run out of room.
 	const blocks = 6
-	ws := make([]*nn.LayerWeights, blocks)
+	ws := make([]*device.LayerWeights, blocks)
 	for li := range ws {
 		ws[li] = blockWeights(p)
 		fill(ws[li], uint32(20260913+li))
@@ -347,7 +347,7 @@ func TestImportedBlocksNeverPageOut(t *testing.T) {
 func TestImportingDeviceIsNotDeclinedForWeightsItNeverHolds(t *testing.T) {
 	p := arenaPlan()
 	const blocks = 4
-	ws := make([]*nn.LayerWeights, blocks)
+	ws := make([]*device.LayerWeights, blocks)
 	for li := range ws {
 		ws[li] = blockWeights(p)
 		fill(ws[li], uint32(20260914+li))
@@ -412,7 +412,7 @@ func TestImportingDeviceIsNotDeclinedForWeightsItNeverHolds(t *testing.T) {
 func TestShrinkingTheBudgetDoesNotDemoteImportedBlocks(t *testing.T) {
 	p := arenaPlan()
 	const blocks = 4
-	ws := make([]*nn.LayerWeights, blocks)
+	ws := make([]*device.LayerWeights, blocks)
 	for li := range ws {
 		ws[li] = blockWeights(p)
 		fill(ws[li], uint32(20260915+li))

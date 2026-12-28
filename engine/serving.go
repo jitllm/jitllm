@@ -1,9 +1,5 @@
 package engine
 
-import (
-	"github.com/jitllm/jitllm/nn"
-)
-
 // Serving split: while one session decodes, another session's prefill runs on
 // the E-cores instead of the P-cores the decoder is on.
 //
@@ -15,28 +11,15 @@ import (
 // the E-cores' own pool and lock, its threads at the E-core class (sched.
 // LowerToE) so the OS keeps them there. A prefill with no other session
 // decoding is not split: it keeps the P and E cores, exactly as before, and so
-// does a session alone. See nn.JIT.BeginPrefillE.
+// does a session alone. See cpu.Pool.BeginPrefillE.
 
-// touch records that s is decoding now on each device its routes place
-// blocks on that several instances share (nn.DecodeSharer).
-func (s *Instance) touch() {
-	for _, p := range s.places {
-		if d, ok := p.(nn.DecodeSharer); ok {
-			d.Decoding()
-		}
-	}
-}
+// touch records that s is decoding now on the CPU device, which several
+// instances share.
+func (s *Instance) touch() { s.exec.Decoding() }
 
-// othersDecoding reports whether an instance other than s is decoding on a
-// device s places blocks on.
-func (s *Instance) othersDecoding() bool {
-	for _, p := range s.places {
-		if d, ok := p.(nn.DecodeSharer); ok && d.OthersDecoding() {
-			return true
-		}
-	}
-	return false
-}
+// othersDecoding reports whether an instance other than s is decoding on the
+// CPU device.
+func (s *Instance) othersDecoding() bool { return s.exec.OthersDecoding() }
 
 // splitWanted is whether s's next prefill chunk goes to the E-cores: the model
 // allows it (WithServingSplit) and another session is decoding.
@@ -61,11 +44,7 @@ func (p *prefillPlace) at() {
 	}
 	p.end()
 	p.onE, p.started = false, true
-	for _, d := range p.s.devices() {
-		if ph, ok := d.(nn.PrefillPhases); ok && ph.BeginPrefill(e) {
-			p.onE = true
-		}
-	}
+	p.onE = p.s.exec.BeginPrefill(e)
 	if p.onE {
 		p.s.ServedOnE++
 	}
@@ -76,10 +55,6 @@ func (p *prefillPlace) end() {
 	if !p.started {
 		return
 	}
-	for _, d := range p.s.devices() {
-		if ph, ok := d.(nn.PrefillPhases); ok {
-			ph.EndPrefill()
-		}
-	}
+	p.s.exec.EndPrefill()
 	p.started, p.onE = false, false
 }

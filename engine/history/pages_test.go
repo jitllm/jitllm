@@ -1,6 +1,8 @@
 package history
 
-import "testing"
+import (
+	"testing"
+)
 
 // TestPagesGrowAndGoBack grows a block's pages out of its arena until it is
 // full and then out of the pool, releases them to the arena and the spares,

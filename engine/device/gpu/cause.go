@@ -5,14 +5,14 @@ import (
 
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/composer/ir"
-	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/engine/device"
 )
 
 // noteCause records what kind of refusal the device's last call was. A fault
 // outranks a build failure, which outranks a decline, so a call that met both
 // reports the one that cannot be moved around. A session's view records it as
 // that session's, so two sessions' calls at once each read their own.
-func (g *devTier) noteCause(c nn.FailCause) {
+func (g *devTier) noteCause(c device.FailCause) {
 	at := &g.cause
 	if g != g.dv {
 		at = &g.devSess.sessCause
@@ -49,12 +49,12 @@ func (g *devTier) refuse(why string) {
 }
 
 // failRoom is fail for a call the budget cannot hold, recorded as room
-// (nn.FailRoom): the caller moves blocks off the device, or names room. The
+// (device.FailRoom): the caller moves blocks off the device, or names room. The
 // placement's own tries (prewarming) record no cause: it answers them itself.
 func (g *devTier) failRoom(why string) {
 	g.fail(why)
 	if !g.prewarming {
-		g.noteCause(nn.FailRoom)
+		g.noteCause(device.FailRoom)
 	}
 }
 
@@ -126,14 +126,14 @@ func (g *devTier) ownErr(sid uint64) string {
 // budget does not hold) as one.
 func (g *devTier) noteRoom(err error) {
 	if errors.Is(err, ErrKVCapacity) || errors.As(err, new(partRoomError)) {
-		g.noteCause(nn.FailRoom)
+		g.noteCause(device.FailRoom)
 	}
 }
 
-// ErrCause is what kind of refusal the last call on this device was
-// (nn.CauseReporter), the zero session's included.
-func (g *devTier) ErrCause() nn.FailCause {
-	return nn.FailCause(max(g.cause.Load(), g.devSess.sessCause.Load()))
+// ErrCause is what kind of refusal the last call on this device was,
+// the zero session's included.
+func (g *devTier) ErrCause() device.FailCause {
+	return device.FailCause(max(g.cause.Load(), g.devSess.sessCause.Load()))
 }
 
 // compile is Compile for a kernel the call cannot do without: a failure is a
@@ -146,9 +146,9 @@ func (g *devTier) compile(k *ir.Kernel) (backend.Kernel, error) {
 		// A width the pipeline refused is formed again narrower
 		// (narrowGroups); the call notes a build failure only if that fails.
 		if !errors.Is(err, backend.ErrGroupTooWide) {
-			g.noteCause(nn.FailBuild)
+			g.noteCause(device.FailBuild)
 		}
-		return nil, &nn.BuildError{Layer: -1, Err: err}
+		return nil, &device.BuildError{Layer: -1, Err: err}
 	}
 	return c, nil
 }
@@ -156,9 +156,9 @@ func (g *devTier) compile(k *ir.Kernel) (backend.Kernel, error) {
 // noteFormCause records a form or a lowering that did not build.
 func (g *devTier) noteFormCause() {
 	if g.formFaultedAsDevice() {
-		g.noteCause(nn.FailFault)
+		g.noteCause(device.FailFault)
 	} else {
-		g.noteCause(nn.FailBuild)
+		g.noteCause(device.FailBuild)
 	}
 }
 
@@ -166,8 +166,8 @@ func (g *devTier) noteFormCause() {
 // named.
 func (g *devTier) buildFailed(err error) error {
 	g.noteFormCause()
-	if !nn.IsBuildError(err) {
-		err = &nn.BuildError{Layer: -1, Err: err}
+	if !device.IsBuildError(err) {
+		err = &device.BuildError{Layer: -1, Err: err}
 	}
 	if g.FormErr == nil {
 		g.FormErr = err
@@ -175,22 +175,21 @@ func (g *devTier) buildFailed(err error) error {
 	return err
 }
 
-// ErrCause is the worst refusal kind any device met since the last call began
-// (nn.CauseReporter).
-func (g *GPU) ErrCause() nn.FailCause { return g.errCause(0) }
+// ErrCause is the worst refusal kind any device met since the last call began.
+func (g *GPU) ErrCause() device.FailCause { return g.errCause(0) }
 
 // errCause is ErrCause for session sid: each device's own cause and the one
 // sid's calls met there.
-func (g *GPU) errCause(sid uint64) nn.FailCause {
-	c := nn.FailDecline
+func (g *GPU) errCause(sid uint64) device.FailCause {
+	c := device.FailDecline
 	for i := 0; ; i++ {
 		d := g.dev(i)
 		if d == nil {
 			return c
 		}
-		c = max(c, nn.FailCause(d.cause.Load()))
+		c = max(c, device.FailCause(d.cause.Load()))
 		if ds := d.sessFor(sid); ds != nil {
-			c = max(c, nn.FailCause(ds.sessCause.Load()))
+			c = max(c, device.FailCause(ds.sessCause.Load()))
 		}
 	}
 }
@@ -215,4 +214,4 @@ func (g *GPU) resetCause(sid uint64, shared bool) {
 	}
 }
 
-func (s *gpuSession) ErrCause() nn.FailCause { return s.g.errCause(s.sid) }
+func (s *Session) ErrCause() device.FailCause { return s.g.errCause(s.sid) }

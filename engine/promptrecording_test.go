@@ -4,10 +4,10 @@ import (
 	"os"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestADecodeStepReplaysNoPromptRecording: a prompt one row past the
@@ -73,8 +73,8 @@ func TestADecodeStepReplaysNoPromptRecording(t *testing.T) {
 						}
 					}
 					b := g.Stats()
-					blocks := servedSince(a, b, nn.ComposedBlock) - (b.CardRedone - a.CardRedone)
-					prompts := servedSince(a, b, nn.ComposedPrompt)
+					blocks := servedSince(a, b, device.ComposedBlock) - (b.CardRedone - a.CardRedone)
+					prompts := servedSince(a, b, device.ComposedPrompt)
 					t.Logf("%d prompt rows at a reserved width of %d, %d recording(s) made by the prompt; decoding %d replayed: %d block steps, %d prompt parts at a step, of %d",
 						len(ids), a.ReservedPrompt, a.Captures, b.Replays-a.Replays, blocks, prompts, len(toks)*m.Cfg.NLayer)
 					if a.ReservedPrompt != width || a.Captures == 0 || b.Replays == a.Replays {
