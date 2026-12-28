@@ -163,6 +163,20 @@ func historyBack(t *testing.T, spec string) {
 		lm.placeAll(lm.inst, func(in *engine.Instance, _ bool) { got += in.Reclaim() })
 		t.Logf("before a Reclaim %s", before)
 		t.Logf("after it %s", held())
+		if g := lm.gpuTier(); g != nil {
+			var asked []string
+			lm.inst.With(func(in *engine.Instance) {
+				for li := range nl {
+					if b, ok := g.RoomAsked(li); ok {
+						if _, on := in.DeviceOf(li); on {
+							continue
+						}
+						asked = append(asked, fmt.Sprintf("%d:%.2f", li, float64(b)/(1<<20)))
+					}
+				}
+			})
+			t.Logf("the blocks home asked (MiB): %s; the card's budget %d of %d bytes used", strings.Join(asked, " "), g.Stats().BudgetUsed, c.Cards[0].Granted)
+		}
 		t.Fatalf("2m0s after the requests ended, %d of %d blocks back on the card; the device owes %d, a request running %v; host scratch %d MiB, host step scratch %d MiB, history %d MiB; a Reclaim now takes back %d; %s",
 			now, was, owes, busy, scratch>>20, step>>20, hist>>20, got, held())
 	}
