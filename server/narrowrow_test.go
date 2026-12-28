@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,7 +15,6 @@ import (
 	"github.com/jitllm/jitllm/engine"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/engine/probe"
-	"github.com/jitllm/jitllm/internal/filelock"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/nn"
 )
@@ -45,14 +43,20 @@ import (
 // of 0.10.
 // JITLLM_NARROWROW_LOCK names a lock each round holds once for all its
 // samples, retaken 15 s after its release; JITLLM_NARROWROW_QUIET a command
-// each round waits to succeed; JITLLM_NARROWROW_SOAK (s) a soak inside the
-// lock. The rate is given against the host's read wall (probe.Host) and the
+// asked once under it, the lock given back and the command asked again a
+// minute later while it fails (rowLock); JITLLM_NARROWROW_SOAK (s) a soak
+// inside the lock. On a box where every process doing work on the measured
+// cores must hold the lock, a round is its own process, run inside it:
+// JITLLM_NARROWROW_ROUND names its round (1-based), which sets the arms'
+// order and the prompts, and a runner outside gathers the rounds' ratios.
+// The rate is given against the host's read wall (probe.Host) and the
 // card's (probe.GPU), measured after the rounds.
 func TestNarrowWidthRow(t *testing.T) {
 	if os.Getenv("JITLLM_NARROWROW") == "" {
 		t.Skip("JITLLM_NARROWROW is unset: this row measured nothing")
 	}
 	rounds := envInt("JITLLM_NARROWROW_ROUNDS", 20)
+	first := envInt("JITLLM_NARROWROW_ROUND", 1) - 1
 	passes := envInt("JITLLM_NARROWROW_PASSES", 2)
 	promptLen := envInt("JITLLM_NARROWROW_PROMPT", 512)
 	genLen := envInt("JITLLM_NARROWROW_GEN", 64)
@@ -80,8 +84,16 @@ func TestNarrowWidthRow(t *testing.T) {
 		e  *Engine
 		lm *LoadedModel
 	}
+	// JITLLM_NARROWROW_JOINT=always or never fixes every arm's joint-step
+	// choice (Config.JointSteps), which each engine otherwise measures on
+	// its own.
+	joint := map[string]JointSteps{"": JointMeasured, "always": JointAlways, "never": JointNever}
+	js, ok := joint[os.Getenv("JITLLM_NARROWROW_JOINT")]
+	if !ok {
+		t.Fatalf("JITLLM_NARROWROW_JOINT=%q: always, never or unset", os.Getenv("JITLLM_NARROWROW_JOINT"))
+	}
 	open := func(tc func(*gpu.Config)) arm {
-		e := New(admitConfig(Config{Version: "test", NoMemCache: true}))
+		e := New(admitConfig(Config{Version: "test", NoMemCache: true, JointSteps: js}))
 		lm, err := e.LoadModel(LoadOptions{Path: path, ModelID: "m", DeviceIDs: devs, Sessions: slices.Max(counts) + 1, tierConfig: tc})
 		if err != nil {
 			e.Close()
@@ -163,40 +175,25 @@ func TestNarrowWidthRow(t *testing.T) {
 	// A round's sample is the median of reps runs: how concurrent requests'
 	// arrivals fall against the step loop's steps moves one run's TTFT by up
 	// to a step, and a run now and then reads twice the others.
-	runs := func(x arm, n, r int) sample {
+	// Each run's figures are kept for the round's log, so a cell's spread
+	// can be read run by run.
+	runs := func(x arm, n, r int) (sample, string) {
 		var tt, tp []float64
+		var each strings.Builder
 		for k := range reps {
 			s := gen(x, n, r*reps+k)
 			tt, tp = append(tt, s.ttft), append(tp, s.tps)
+			fmt.Fprintf(&each, " %.1fms/%.1f", s.ttft*1e3, s.tps)
 		}
 		slices.Sort(tt)
 		slices.Sort(tp)
-		return sample{tt[len(tt)/2], tp[len(tp)/2]}
+		return sample{tt[len(tt)/2], tp[len(tp)/2]}, each.String()
 	}
 
-	const relock = 15 * time.Second
-	var released time.Time
+	lk := &rowLock{path: lockPath, quiet: quiet}
 	round := func(body func(waited time.Duration)) {
-		start := time.Now()
-		if lockPath != "" {
-			f, err := os.OpenFile(lockPath, os.O_RDWR|os.O_CREATE, 0o644)
-			if err != nil {
-				t.Fatalf("the measurement lock: %v", err)
-			}
-			defer f.Close()
-			if !released.IsZero() {
-				time.Sleep(relock - time.Since(released))
-			}
-			if err := filelock.Lock(f); err != nil {
-				t.Fatalf("the measurement lock: %v", err)
-			}
-			defer func() { released = time.Now() }()
-			defer filelock.Unlock(f)
-		}
-		for quiet != "" && exec.Command("sh", "-c", quiet).Run() != nil {
-			time.Sleep(5 * time.Second)
-		}
-		waited := time.Since(start)
+		waited, release := lk.take(t)
+		defer release()
 		for start := time.Now(); time.Since(start) < soak; {
 			gen(a, 1, -3)
 			gen(c, 1, -3)
@@ -236,6 +233,21 @@ func TestNarrowWidthRow(t *testing.T) {
 	}
 	var got []rates
 	orders := [6][3]int{{0, 1, 2}, {2, 1, 0}, {1, 2, 0}, {0, 2, 1}, {2, 0, 1}, {1, 0, 2}}
+	// Each arm runs as it ships, its placement included: where history
+	// sends blocks home and room brings them back, those moves are part of
+	// what its rate costs, and the row measures them rather than refusing
+	// them. Each arm's moves in its runs at each count, and the placements
+	// they leave, are tallied over the pass and logged beside its ratios.
+	names := [3]string{"A", "A'", "B"}
+	loadPlace := [3]place{pa, pc, pb}
+	movesOf := func(x arm) (moved, back int) {
+		x.lm.inst.With(func(in *engine.Instance) { moved, back = in.Relocations(), in.Reclaims()+in.Reoffers() })
+		return
+	}
+	type churn struct {
+		off, back int
+		left      map[place]int
+	}
 	for pass := 1; pass <= passes; pass++ {
 		var ss []*series
 		for _, n := range counts {
@@ -243,22 +255,43 @@ func TestNarrowWidthRow(t *testing.T) {
 				&series{label: fmt.Sprintf("pass %d A/A", pass), n: n, x: a, y: c},
 				&series{label: fmt.Sprintf("pass %d A/B", pass), n: n, ab: true, x: a, y: b})
 		}
-		for _, s := range ss {
-			s.px, s.py = placed(s.x), placed(s.y)
-		}
 		for _, n := range counts {
 			for _, x := range []arm{a, c, b} {
 				gen(x, n, -2)
 			}
 		}
-		for r := range rounds {
+		for j, x := range []arm{a, c, b} {
+			if now := placed(x); now != loadPlace[j] {
+				moved, back := movesOf(x)
+				t.Logf("pass %d: %s's warm-ups moved its placement from %+v at the load to %+v (%d blocks moved off the card, %d brought back so far)",
+					pass, names[j], loadPlace[j], now, moved, back)
+			}
+		}
+		moves := make([][3]churn, len(counts))
+		for i := range moves {
+			for j := range moves[i] {
+				moves[i][j].left = map[place]int{}
+			}
+		}
+		for _, s := range ss {
+			s.px, s.py = placed(s.x), placed(s.y)
+		}
+		for r := first; r < first+rounds; r++ {
 			round(func(waited time.Duration) {
 				held := time.Now()
 				for i, n := range counts {
 					var got [3]sample
+					var each [3]string
 					for _, j := range orders[r%len(orders)] {
-						got[j] = runs([]arm{a, c, b}[j], n, r)
+						x := []arm{a, c, b}[j]
+						off0, back0 := movesOf(x)
+						got[j], each[j] = runs(x, n, r)
+						off1, back1 := movesOf(x)
+						m := &moves[i][j]
+						m.off, m.back = m.off+off1-off0, m.back+back1-back0
+						m.left[placed(x)]++
 					}
+					t.Logf("pass %d round %d, %d session(s), TTFT/tok/s of each run: A%s; A'%s; B%s", pass, r+1, n, each[0], each[1], each[2])
 					for k, s := range ss[2*i : 2*i+2] {
 						u, v := got[0], got[1+k]
 						s.sx, s.sy = append(s.sx, u), append(s.sy, v)
@@ -266,13 +299,25 @@ func TestNarrowWidthRow(t *testing.T) {
 						s.tps = append(s.tps, v.tps/u.tps)
 					}
 				}
-				t.Logf("pass %d round %d of %d: %s waiting for the lock and the quiet cores, %s of samples", pass, r+1, rounds, waited.Round(time.Second), time.Since(held).Round(time.Second))
+				t.Logf("pass %d round %d of %d: %s waiting for the lock and the quiet cores, %s of samples", pass, r+1, first+rounds, waited.Round(time.Second), time.Since(held).Round(time.Second))
 			})
 		}
-		for _, s := range ss {
-			if placed(s.x) != s.px || placed(s.y) != s.py {
-				t.Fatalf("%s: the placements moved during the row: %+v -> %+v, %+v -> %+v", s.label, s.px, placed(s.x), s.py, placed(s.y))
+		for j, x := range []arm{a, c, b} {
+			st := x.lm.loop.pb()
+			var ch strings.Builder
+			for _, c := range st.Choices {
+				fmt.Fprintf(&ch, " %d rows: settled %v joint %v, %d probes, joint %.2f ms, separate %.2f ms;", c.Rows, c.Settled, c.Joint, c.Probes, c.JointStepMillis, c.SeparateStepMillis)
 			}
+			t.Logf("pass %d, %s's step loop: %d steps, %d joint, %d separate;%s", pass, names[j], st.Steps, st.JointSteps, st.SeparateSteps, ch.String())
+		}
+		for i, n := range counts {
+			for j := range names {
+				m := moves[i][j]
+				t.Logf("pass %d, %d session(s), %s: %d blocks moved off the card and %d brought back in its runs; the placements its rounds left, with how many rounds left each: %v",
+					pass, n, names[j], m.off, m.back, m.left)
+			}
+		}
+		for _, s := range ss {
 			report(s)
 			if s.ab {
 				got = append(got, rates{s.n, medianOf(s.sx, func(v sample) float64 { return v.tps }), medianOf(s.sy, func(v sample) float64 { return v.tps })})

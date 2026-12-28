@@ -538,6 +538,7 @@ func (g *devTier) prepRowWalk(rows int) {
 			g.walksOwed = true
 		}
 	}
+	g.dropNarrowerWalks()
 }
 
 // formRowWalks forms the rows' walks at every width the head runs rows at
@@ -560,6 +561,85 @@ func (g *devTier) formRowWalks() {
 			}
 		}
 		g.prepRowWalk(w)
+	}
+}
+
+// dropNarrowerWalks lets go the rows' walks no step runs: a form narrower
+// than the widest formed over the same rows, which a step runs in its place
+// (prepRowDraws), and the chunks cut at its rows (walkCutAt). A raise short
+// of the room forms a walk narrow; the room back, the widest forms beside
+// it, at the raise or at the scratch's next build (prepRowWalk's callers).
+// Callers hold g.mu, outside any submission.
+func (g *devTier) dropNarrowerWalks() {
+	bs := g.bs
+	if bs == nil || bs.head == nil {
+		return
+	}
+	run := map[servedKey]bool{}
+	widths := map[int]bool{}
+	runs := func(rows int) {
+		for _, gr := range [...]*graph.Graph{bs.sampleWalk, bs.wholeWalk} {
+			if gr == nil {
+				continue
+			}
+			for w := g.walkRows(rows); w > 0; w = g.narrowerWalk(w) {
+				sk := servedKey{kind: nn.PartSample, graph: gr, rows: w}
+				if sv, ok := g.served[sk]; ok && sv != nil && !sv.bare {
+					run[sk], widths[w] = true, true
+					break
+				}
+			}
+		}
+	}
+	for w, bb := range g.bbs {
+		runs(w)
+		if bb != nil {
+			runs(g.headRows(bb, bs.head.nrows))
+			if bb.ragRows > 0 {
+				runs(bb.ragRows)
+			}
+		}
+	}
+	if bs.ragRows > 0 {
+		runs(bs.ragRows)
+	}
+	var keys []servedKey
+	g.eachLane(func(l *lane) {
+		for sk, sv := range l.served {
+			if sv != nil && sv.optional && (sk.graph == bs.sampleWalk || sk.graph == bs.wholeWalk) && !run[sk] && !slices.Contains(keys, sk) {
+				keys = append(keys, sk)
+			}
+		}
+	})
+	stale := false
+	for _, bb := range g.bbs {
+		if bb != nil && slices.ContainsFunc(bb.walkCuts, func(c walkCut) bool { return !widths[c.w] }) {
+			stale = true
+		}
+	}
+	if len(keys) == 0 && !stale {
+		return
+	}
+	g.dropGraph()
+	for _, sk := range keys {
+		g.eachLane(func(l *lane) {
+			if sv := l.served[sk]; sv != nil {
+				delete(l.served, sk)
+				g.dropPart(sv)
+			}
+		})
+	}
+	for _, bb := range g.bbs {
+		if bb == nil {
+			continue
+		}
+		bb.walkCuts = slices.DeleteFunc(bb.walkCuts, func(c walkCut) bool {
+			if widths[c.w] {
+				return false
+			}
+			c.free()
+			return true
+		})
 	}
 }
 
