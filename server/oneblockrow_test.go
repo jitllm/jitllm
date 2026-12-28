@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -13,7 +12,6 @@ import (
 	"github.com/jitllm/jitllm/engine"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/engine/probe"
-	"github.com/jitllm/jitllm/internal/filelock"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/nn"
 )
@@ -40,10 +38,11 @@ import (
 // JITLLM_ONEROW_PROMPT (prompt tokens, 512) and JITLLM_ONEROW_GEN (generated
 // tokens, 128) set the lengths. On a shared box each round takes the
 // measurement lock JITLLM_ONEROW_LOCK names once for all its samples and
-// gives it back after, taking it again only 15 s later, waits inside the
-// hold for JITLLM_ONEROW_QUIET (a shell command that succeeds when the box
-// is quiet) and soaks JITLLM_ONEROW_SOAK seconds before its samples; the
-// card's lock is the caller's. Each arm's decode is
+// gives it back after, taking it again only 15 s later. Inside the hold it
+// asks JITLLM_ONEROW_QUIET (a shell command that succeeds when the box is
+// quiet) once, giving the lock back and asking again a minute later while the
+// box is busy (rowLock), and soaks JITLLM_ONEROW_SOAK seconds before its
+// samples; the card's lock is the caller's. Each arm's decode is
 // also its bytes a token times its rate, as a fraction of the host's read
 // wall (probe.Host), measured after the rounds in this process: both arms
 // decode on the host, A with one block on the card.
@@ -167,29 +166,10 @@ func TestOneBlockRow(t *testing.T) {
 		return sample{first.Sub(start).Seconds(), float64(n-1) / last.Sub(first).Seconds()}
 	}
 
-	const relock = 15 * time.Second
-	var released time.Time
+	lk := &rowLock{path: lockPath, quiet: quiet}
 	round := func(body func(waited time.Duration)) {
-		start := time.Now()
-		if lockPath != "" {
-			f, err := os.OpenFile(lockPath, os.O_RDWR|os.O_CREATE, 0o644)
-			if err != nil {
-				t.Fatalf("the measurement lock: %v", err)
-			}
-			defer f.Close()
-			if !released.IsZero() {
-				time.Sleep(relock - time.Since(released))
-			}
-			if err := filelock.Lock(f); err != nil {
-				t.Fatalf("the measurement lock: %v", err)
-			}
-			defer func() { released = time.Now() }()
-			defer filelock.Unlock(f)
-		}
-		for quiet != "" && exec.Command("sh", "-c", quiet).Run() != nil {
-			time.Sleep(5 * time.Second)
-		}
-		waited := time.Since(start)
+		waited, release := lk.take(t)
+		defer release()
 		for start := time.Now(); time.Since(start) < soak; {
 			gen(ea, -3)
 			gen(ec, -3)
