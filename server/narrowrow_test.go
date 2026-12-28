@@ -28,15 +28,16 @@ import (
 // with the CPU. JITLLM_NARROWROW_MIB (MiB) gives the card that budget
 // (spec=NM), where the width binds; 0, the default, leaves the card its
 // room, where it does not. A and A' load on the tier and steps before the
-// change (gpu.Config.KeepsStepWidth), B on the shipping ones.
+// change (gpu.Config.KeepsStepWidth, KeepsRowWalkWidth), B on the shipping
+// ones.
 //
 // A round runs, for each count of sessions in JITLLM_NARROWROW_SESSIONS
 // ("1,4,16"), that many generates at once on each arm of a pair, the order
 // alternating, greedy, each a fresh prefill (NoMemCache): TTFT is the mean
 // of the requests' first-token times and tok/s every token generated over
-// the round's wall. The A/A pair runs first, and JITLLM_NARROWROW_PASSES
-// (2) passes of JITLLM_NARROWROW_ROUNDS (20) rounds run, each count its own
-// ratios. A ratio is refused past an IQR/median of 0.10. JITLLM_NARROWROW_LOCK
+// the round's wall, each the mean of JITLLM_NARROWROW_REPS (3) runs. The A/A
+// pair runs first, and JITLLM_NARROWROW_PASSES (2) passes of
+// JITLLM_NARROWROW_ROUNDS (20) rounds run, each count its own ratios. A ratio is refused past an IQR/median of 0.10. JITLLM_NARROWROW_LOCK
 // names a lock each round holds, retaken 15 s after its release;
 // JITLLM_NARROWROW_QUIET a command each round waits to succeed;
 // JITLLM_NARROWROW_SOAK (s) a soak inside the lock. The rate is given against
@@ -52,6 +53,7 @@ func TestNarrowWidthRow(t *testing.T) {
 	genLen := envInt("JITLLM_NARROWROW_GEN", 64)
 	mib := envInt("JITLLM_NARROWROW_MIB", 0)
 	soak := time.Duration(envInt("JITLLM_NARROWROW_SOAK", 0)) * time.Second
+	reps := envInt("JITLLM_NARROWROW_REPS", 3)
 	lockPath, quiet := os.Getenv("JITLLM_NARROWROW_LOCK"), os.Getenv("JITLLM_NARROWROW_QUIET")
 	var counts []int
 	for _, f := range strings.Split(cmp.Or(os.Getenv("JITLLM_NARROWROW_SESSIONS"), "1,4,16"), ",") {
@@ -68,7 +70,7 @@ func TestNarrowWidthRow(t *testing.T) {
 	}
 	devs := []string{card, nn.CPU}
 	path := modelPath(t, "Qwen3-0.6B-Q8_0.jlm")
-	keep := func(c *gpu.Config) { c.KeepsStepWidth = true }
+	keep := func(c *gpu.Config) { c.KeepsStepWidth, c.KeepsRowWalkWidth = true, true }
 	type arm struct {
 		e  *Engine
 		lm *LoadedModel
@@ -153,6 +155,18 @@ func TestNarrowWidthRow(t *testing.T) {
 		}
 		return sample{sum / float64(n), float64(n*genLen) / last.Sub(start).Seconds()}
 	}
+	// A round's sample is the mean of reps runs: how concurrent requests'
+	// arrivals fall against the step loop's steps moves one run's TTFT by up
+	// to a step.
+	runs := func(x arm, n, r int) sample {
+		var m sample
+		for k := range reps {
+			s := gen(x, n, r*reps+k)
+			m.ttft += s.ttft / float64(reps)
+			m.tps += s.tps / float64(reps)
+		}
+		return m
+	}
 
 	const relock = 15 * time.Second
 	var released time.Time
@@ -192,11 +206,11 @@ func TestNarrowWidthRow(t *testing.T) {
 			var u, v sample
 			round(x, y, n, func() {
 				if r%2 == 0 {
-					u = gen(x, n, r)
-					v = gen(y, n, r)
+					u = runs(x, n, r)
+					v = runs(y, n, r)
 				} else {
-					v = gen(y, n, r)
-					u = gen(x, n, r)
+					v = runs(y, n, r)
+					u = runs(x, n, r)
 				}
 			})
 			sx, sy = append(sx, u), append(sy, v)
