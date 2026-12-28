@@ -79,7 +79,11 @@ func (p Workers) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 	if share > 0 {
 		step = m.ShareUnit
 	}
-	base := m.bin(OpMul, ir.U32, m.add(Node{Op: OpCoord, A: at, Type: ir.U32}), m.u32(step))
+	call := m.add(Node{Op: OpCoord, A: at, Type: ir.U32})
+	base := m.bin(OpMul, ir.U32, call, m.u32(step))
+	if m.Rows != 0 {
+		base = m.dealRows(call, base, a, parts, share)
+	}
 	for _, i := range cut {
 		inner := m.add(Node{Op: OpCoord, A: a + 1, Type: ir.U32})
 		m.Nodes[i] = Node{Op: OpAdd, Type: ir.U32, A: inner, B: base}
@@ -102,12 +106,18 @@ func (p Workers) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 
 // free reports whether k is a map or reduction reading no weight whose
 // work gives each of d's workers at least Least: one whose calls no pass
-// has set and whose rows, positions and picks are its whole space's.
+// has set and whose picks are its whole space's, its positions, where it
+// has them, its own loop's alone, each element storing apart from every
+// other where it has them or live rows (Kernel.Rows). A loop of positions
+// counts at its trip, the most it runs.
 func (p Workers) free(k *Kernel, d Device) bool {
 	if p.Least <= 0 || d.Slots <= 1 || k.Kind != PrimMap && k.Kind != PrimReduce || k.Calls > 0 || k.readsWeight() {
 		return false
 	}
-	if k.Positions != nil || k.Pick != nil || k.Quarter != nil || k.Rows > 0 || k.Spans > 0 || k.Capacity > 0 || k.RowsHeld || k.Share > 0 {
+	if k.Positions != nil && k.Positions.Axis >= 0 || k.Pick != nil || k.Quarter != nil || k.Spans > 0 || k.Capacity > 0 || k.RowsHeld || k.Share > 0 {
+		return false
+	}
+	if (k.Positions != nil || k.Rows != 0) && !k.storesApart() {
 		return false
 	}
 	work := k.Elements()
@@ -226,4 +236,41 @@ func (k *Kernel) readsWeight() bool {
 		}
 	}
 	return false
+}
+
+// dealRows deals a kernel's live rows (Kernel.Rows) over the parts calls
+// Workers cut its axis a into, and is the first row of call node call:
+// where the cut is of the leading axis into equal calls, each call holds
+// an equal share of the live rows, the last what is left, and Rows becomes
+// the live rows of the call's share; elsewhere base, every row live.
+func (k *Kernel) dealRows(call, base, a, parts, share int) int {
+	if a != 0 || share > 0 {
+		k.Rows = 0
+		return base
+	}
+	U := ir.U32
+	live := k.Rows - 1
+	per := k.bin(OpDiv, U, k.bin(OpAdd, U, live, k.u32(parts-1)), k.u32(parts))
+	first := k.bin(OpMul, U, call, per)
+	k.Rows = k.bin(OpMin, U, k.bin(OpSub, U, k.bin(OpMax, U, live, first), first), per) + 1
+	return first
+}
+
+// storesApart reports whether no two elements of k store at one place:
+// each store at its element's own place, or at a flat index no two
+// elements share.
+func (k *Kernel) storesApart() bool {
+	for _, s := range k.Stores {
+		switch {
+		case s.Barrier || s.Run:
+			return false
+		case s.Ax == nil && s.At < 0:
+			if !k.injective(s.Ix) {
+				return false
+			}
+		case !k.storesOwn(s):
+			return false
+		}
+	}
+	return true
 }

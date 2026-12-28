@@ -15,7 +15,7 @@ import (
 // (Threads, 128) keeps that width. A fitted code names the pass.
 func TestFitGivesAKernelItsElements(t *testing.T) {
 	const group = 128
-	dev := composer.Device{Kind: composer.DeviceGPU, Slots: 16384, Lanes: 32, Units: 10, Shared: 32 << 10}
+	dev := composer.Device{Kind: composer.DeviceGPU, Slots: 16384, Lanes: 32, Units: 10, Shared: 32 << 10, GroupShared: 32 << 10}
 	for _, c := range []struct{ n, groups, width int }{{1, 1, 32}, {7, 1, 32}, {32, 1, 32}, {33, 1, 64}, {100, 1, group}, {256, 2, group}} {
 		b := graph.New()
 		x := b.In("x", c.n)

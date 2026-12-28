@@ -164,13 +164,7 @@ func stateTowerGraphs(st *jlm.Statement, lt *mjTower, s *source, src jinja.Value
 	}
 	tower := towerGraphFacts(s, geom, src, st)
 	P := int(st.Shape.Patch)
-	for _, part := range []struct {
-		what  string
-		said  *mjGraph
-		width int
-		want  bool
-		into  string
-	}{
+	for _, part := range []stateTowerGraphsRow{
 		{"entry", lt.EntryGraph, 3 * P * P, true, "entry"},
 		{"head", lt.HeadGraph, embd, true, "head"},
 		{"video's entry", videoGraph(lt), 3 * P * P, wantsVideoEntry(lt, st), "video"},
@@ -193,6 +187,9 @@ func stateTowerGraphs(st *jlm.Statement, lt *mjTower, s *source, src jinja.Value
 		if err != nil {
 			return fmt.Errorf("the %s's stated graph: %w", part.what, err)
 		}
+		if err := gathersByTheShape(g, st.Shape); err != nil {
+			return fmt.Errorf("the %s's stated graph: %w", part.what, err)
+		}
 		raw, err := graph.Encode(g)
 		if err != nil {
 			return err
@@ -207,6 +204,31 @@ func stateTowerGraphs(st *jlm.Statement, lt *mjTower, s *source, src jinja.Value
 		}
 	}
 	return nil
+}
+
+// gathersByTheShape refuses a graph whose patch gather lays a picture's rows
+// in other merge windows than the rows' shape states: the blocks' grid
+// rotary and windows read the rows in the shape's order.
+func gathersByTheShape(g *graph.Graph, sh *jlm.RowShape) error {
+	want := max(int(sh.Merge), 1)
+	for _, o := range g.Ops {
+		if o.Kind != graph.OpPatchify && o.Kind != graph.OpPosResample {
+			continue
+		}
+		if got := max(o.Attr.Width, 1); got != want {
+			return fmt.Errorf("its %v lays the rows in merge windows of %d patches a side, and the rows' shape states %d",
+				o.Kind, got, want)
+		}
+	}
+	return nil
+}
+
+type stateTowerGraphsRow struct {
+	what  string
+	said  *mjGraph
+	width int
+	want  bool
+	into  string
 }
 
 // runTable is the one table of graphs the picture run carries, made on
@@ -357,11 +379,7 @@ func chainTowerGraphs(s *source, lt *mjTower, out *jlm.Statement, gs *jlm.BlockG
 			probe = [2]int{side, side}
 		}
 	}
-	for _, part := range []struct {
-		what string
-		said *mjGraph
-		into string
-	}{
+	for _, part := range []chainTowerGraphsRow{
 		{"entry", lt.EntryGraph, "entry"},
 		{"head", lt.HeadGraph, "head"},
 	} {
@@ -386,6 +404,12 @@ func chainTowerGraphs(s *source, lt *mjTower, out *jlm.Statement, gs *jlm.BlockG
 		gs.Set(part.into, string(raw))
 	}
 	return nil
+}
+
+type chainTowerGraphsRow struct {
+	what string
+	said *mjGraph
+	into string
 }
 
 // towerTapFacts is what a tower's tap at index binds: the tensors stored

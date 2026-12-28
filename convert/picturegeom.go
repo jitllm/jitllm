@@ -133,9 +133,7 @@ type picContext struct {
 // pictureLibrary is projectors.json's pictures, checked: every rule reads
 // declared steps, no two read the same ones, and every expression parses.
 func pictureLibrary() (*mjPictures, error) {
-	var lib struct {
-		Pictures mjPictures `json:"pictures"`
-	}
+	var lib pictureLibraryLib
 	if err := json.Unmarshal(projectorsJSON, &lib); err != nil {
 		return nil, fmt.Errorf("convert: projectors.json: %w", err)
 	}
@@ -144,6 +142,10 @@ func pictureLibrary() (*mjPictures, error) {
 		return nil, fmt.Errorf("convert: projectors.json: pictures: %w", err)
 	}
 	return l, nil
+}
+
+type pictureLibraryLib struct {
+	Pictures mjPictures `json:"pictures"`
 }
 
 // PictureStep is the picture step a stater writes under name: the
@@ -520,15 +522,17 @@ func (e *picEnv) state(r *mjPicRule) (*jlm.PictureGeometry, error) {
 		g.Stages = append(g.Stages, st)
 	}
 	b := &g.Bounds
-	for _, f := range []struct {
-		to  *int32
-		src string
-	}{{&b.Unit, r.Bounds.Unit}, {&b.MaxPix, r.Bounds.MaxPix}, {&b.MaxPatches, r.Bounds.MaxPatches}} {
+	for _, f := range []stateRow{{&b.Unit, r.Bounds.Unit}, {&b.MaxPix, r.Bounds.MaxPix}, {&b.MaxPatches, r.Bounds.MaxPatches}} {
 		if *f.to, err = e.whole(f.src); err != nil {
 			return nil, fmt.Errorf("bounds: %w", err)
 		}
 	}
 	return g, nil
+}
+
+type stateRow struct {
+	to  *int32
+	src string
 }
 
 // lower is the container's steps ss states.

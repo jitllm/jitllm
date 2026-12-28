@@ -17,7 +17,7 @@ func TestScratchIsWrittenBeforeItIsRead(t *testing.T) {
 			b := graph.New()
 			n := b.KVAppend(b.In("k", 1024), b.In("v", 1024), 0)
 			b.Out(b.Attend(b.In("q", 2048), n, graph.Attrs{NHead: 16, NKVHead: 8, HeadDim: 128, Scale: 0.088}))
-			req := Request{Graph: b.G, Step: Step{Rows: 1, Page: 64, Keys: keys}, Device: Device{Kind: DeviceGPU, Slots: slots, Lanes: 32},
+			req := Request{Graph: b.G, Step: Step{Rows: 1, Page: 64, Keys: keys}, Device: Device{Kind: DeviceGPU, GroupShared: 48 << 10, Slots: slots, Lanes: 32},
 				History: History{Keys: Pool{ByDim: true}, Values: Pool{Half: true}}}
 			c := r.context(req.Graph, req.Part, req.Formats, req.Rotaries, req.Step, req.Device)
 			c.History = req.History

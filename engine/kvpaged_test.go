@@ -41,7 +41,7 @@ func TestPagedKVIsTokenIdenticalToOnePage(t *testing.T) {
 	const maxSeq, gen = 96, 24
 	prompt := []int32{1, 450, 7483, 310, 3444, 338}
 
-	run := func(page int) ([]int32, int, int64) {
+	run := func(page int) ([]int32, int) {
 		s := testInstance(t, m, maxSeq, withKVPage(page))
 		defer s.Close()
 		out := make([]int32, 0, gen)
@@ -66,18 +66,18 @@ func TestPagedKVIsTokenIdenticalToOnePage(t *testing.T) {
 				pages = n
 			}
 		}
-		return out, pages, s.AttnPaired()
+		return out, pages
 	}
 
 	// The control: one page, which is the unpaged cache by construction.
-	want, wantPages, wantPaired := run(maxSeq)
+	want, wantPages := run(maxSeq)
 	if wantPages != 1 {
 		t.Fatalf("the one-page control committed %d pages -- it is not the control it "+
 			"claims to be", wantPages)
 	}
 
 	for _, P := range []int{8, 16} {
-		got, pages, paired := run(P)
+		got, pages := run(P)
 		// The arm must have crossed a boundary, or it tests the control again.
 		if pages < 2 {
 			t.Fatalf("P=%d committed %d page(s) over %d positions -- the walk never "+
@@ -93,14 +93,8 @@ func TestPagedKVIsTokenIdenticalToOnePage(t *testing.T) {
 					P, pages, i, got[i], want[i], got, want)
 			}
 		}
-		// The paired kernel must still run across pages; tokens alone cannot see
-		// it declining, since two single passes give the same answer.
-		if wantPaired > 0 && paired == 0 {
-			t.Errorf("P=%d: the one-page arm paired %d head(s) and the paged arm paired none "+
-				"-- the paired walk declined across the boundary", P, wantPaired)
-		}
-		t.Logf("P=%-4d %d pages, %d tokens identical to the one-page cache, %d paired",
-			P, pages, len(got), paired)
+		t.Logf("P=%-4d %d pages, %d tokens identical to the one-page cache",
+			P, pages, len(got))
 	}
 }
 

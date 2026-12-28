@@ -362,12 +362,15 @@ func (StreamWords) Name() string { return "streamwords" }
 func (p StreamWords) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
 
 func (p StreamWords) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
-	m := k.clone()
+	var m *Kernel
 	moved := false
 	for c, l := range k.Loops {
 		o := l.Parent
 		if o < 0 || k.hasInner(c) || len(k.foldsOf(o)) > 0 || !k.storesAt(c) {
 			continue
+		}
+		if m == nil {
+			m = k.clone()
 		}
 		moved = m.streamWords(c, o, p.Least) || moved
 	}
