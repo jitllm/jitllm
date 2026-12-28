@@ -735,6 +735,7 @@ bug	composer/lowercpu_sse.go	"node %d: an exchange of lanes %d apart in a vector
 bug	composer/lowercpu_sse.go	"node %d: no SSE form of %s.%s"
 bug	composer/lowercpu_sse.go	"store %d: a half from a general register"
 bug	composer/lowercpu_sse.go	"store %d: a narrowed pair of vectors on four lanes"
+bug	composer/lowercpu_sse.go	"the SSE lowering borrows %d vector registers, and keeps at most %d"	the lowering asks for no more scratch than its slots hold; asking past them is the composer's own defect
 bug	composer/lowergpu.go	"%s holds %d bytes of workgroup memory, and the device states none a workgroup may declare (Device.GroupShared; %s)"
 limit	composer/lowergpu.go	"%s holds %d bytes of workgroup memory, past the device's %d (%s; passes %v)"	a kernel's workgroup memory past the device's: the device's limit
 bug	composer/lowergpu.go	"%s: %s read at %d coordinates of a shape of %d"
