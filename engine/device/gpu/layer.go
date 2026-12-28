@@ -3011,8 +3011,18 @@ func (g *devTier) PrepHead(h *nn.Head) bool {
 		return false
 	}
 	// What was found room for is held until the head's last charge, its
-	// logits included, as a block's admission holds it (prepLayer).
-	hold := foot + rows + g.footprint(h.W.Rows*4) + g.reserved() + g.slack()
+	// logits included, as a block's admission holds it (prepLayer). The
+	// room the last block here was admitted with for its sessions' pages
+	// is kept beside it: a block admitted after the projection asks it, so
+	// a load that placed the projection into it reached a placement no
+	// reclaim rebuilds once history sends that block home. A caller that
+	// did not list the CPU has no home for a block either: its blocks
+	// page on the card.
+	var seats uint64
+	if !h.NoCPU {
+		seats = g.seatRoom()
+	}
+	hold := foot + rows + g.footprint(h.W.Rows*4) + g.reserved() + g.slack() + seats
 	before, held := g.claim(hold)
 	if !held && g.fromPeers(hold-g.reserved()-g.slack(), false, g.streaming()) {
 		before, held = g.claim(hold)

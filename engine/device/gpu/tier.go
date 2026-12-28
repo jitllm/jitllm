@@ -200,6 +200,10 @@ type Config struct {
 	// prompt of each width (prewarmPromptWidths): the violation arm of the
 	// gate that a placed model's prompts compile nothing.
 	NoPromptPrewarm bool
+	// HeadTakesSeats admits the output projection into the room its blocks'
+	// sessions' pages were admitted with (seatRoom): the tier before the
+	// projection kept it, the before arm of the row that measures it.
+	HeadTakesSeats bool
 	// PlacedCode has a card compose a block only where the block is placed,
 	// never from its plan when the instance is made (ComposeCode): what a
 	// card's code costs is measured against it.

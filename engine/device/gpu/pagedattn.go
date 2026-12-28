@@ -711,6 +711,32 @@ func (g *devTier) typedSeats(li int, bl *layer) int {
 	return seats
 }
 
+// seatRoom is the room the highest block placed here asked for its sessions'
+// pages beyond the pages its history layers hold (pagedLayerBytes): what a
+// block admitted now would need beside its weights. 0 under
+// Config.HeadTakesSeats. Callers hold g.mu.
+func (g *devTier) seatRoom() uint64 {
+	if g.HeadTakesSeats || g.kvp == nil {
+		return 0
+	}
+	top := -1
+	for key := range g.kvp.layers {
+		if b := keyBlock(key); b > top && b < len(g.layers) && g.layers[b] != nil && g.layers[b].ok {
+			top = b
+		}
+	}
+	var n uint64
+	for key, l := range g.kvp.layers {
+		if top < 0 || keyBlock(key) != top {
+			continue
+		}
+		if want := int(g.sessions()) + l.first; l.n < want {
+			n += uint64(want-l.n) * uint64(l.geom.kWords(g.kvPage())+l.geom.vWords(g.kvPage())) * 4
+		}
+	}
+	return n
+}
+
 // pagedLayerBytes is what placing another attention block costs: a layer at
 // the working set its sessions bring, one session's first pages among them,
 // its table arena, and the staging of its pages' conversion where no block
