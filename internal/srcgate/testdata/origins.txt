@@ -73,7 +73,7 @@ limit	backend/cuda/api.go	"device out of memory"
 limit	backend/cuda/api.go	"cuda: device %d (%s): cuDeviceGetAttribute states CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR = %d, which names no architecture to emit PTX for"	the driver's own compute capability: a major of 0 names no sm_ target to emit for
 fault	backend/cuda/api.go	"cuda: device %d (%s): cuDeviceGetAttribute(%s): %s; that is the PTX target every kernel on this card is emitted for, and nothing may stand in for it"
 limit	backend/cuda/api.go	"cuda: device %d (%s): this driver has no cuDeviceGetAttribute, so its compute capability cannot be read and there is no architecture to emit PTX for"	the driver exports no attribute read, so the card cannot state the target its kernels are emitted for
-limit	backend/cuda/api.go	"cuda: device %d has %d MiB free, less than the %d MiB its threads' stacks take in a context: no context is created there, where one faults the card's copy engine and poisons every context the process holds on it"	the driver's own free figure (NVML) below the local memory a context takes: the card's SMs times its resident threads per SM, as the driver states them, times a fresh context's stack (CU_LIMIT_STACK_SIZE)
+limit	backend/cuda/api.go	"cuda: device %d has %d MiB free, less than the %d MiB its threads' stacks take in a context: no context is created there, where one faults the card's copy engine and poisons every context the process holds on it: %w"	the driver's own free figure (NVML) below the local memory a context takes: the card's SMs times its resident threads per SM, as the driver states them, times a fresh context's stack (CU_LIMIT_STACK_SIZE)
 context	backend/cuda/batch.go	"cuMemcpyBatchAsync"
 context	backend/cuda/batch.go	"cuMemcpyHtoDAsync"
 bug	backend/cuda/batch.go	"cuda: writing %d bytes at offset %d of a %d-byte buffer"
@@ -735,6 +735,7 @@ bug	composer/lowercpu_sse.go	"node %d: an exchange of lanes %d apart in a vector
 bug	composer/lowercpu_sse.go	"node %d: no SSE form of %s.%s"
 bug	composer/lowercpu_sse.go	"store %d: a half from a general register"
 bug	composer/lowercpu_sse.go	"store %d: a narrowed pair of vectors on four lanes"
+bug	composer/lowercpu_sse.go	"the SSE lowering borrows %d vector registers, and keeps at most %d"	the lowering asks for no more scratch than its slots hold; asking past them is the composer's own defect
 bug	composer/lowergpu.go	"%s holds %d bytes of workgroup memory, and the device states none a workgroup may declare (Device.GroupShared; %s)"
 limit	composer/lowergpu.go	"%s holds %d bytes of workgroup memory, past the device's %d (%s; passes %v)"	a kernel's workgroup memory past the device's: the device's limit
 bug	composer/lowergpu.go	"%s: %s read at %d coordinates of a shape of %d"
@@ -2120,8 +2121,10 @@ input	graph/iterate.go	"term %d reads %v, which is no word"
 input	graph/iterate.go	"term %d reads a float into a word"
 input	graph/iterate.go	"term %d reads carried value %d"
 input	graph/iterate.go	"term %d reads constants alone, which have no type"
+input	graph/iterate.go	"term %d reads operand %d of %d, no run of the %d elements' (runs of %d)"
 input	graph/iterate.go	"term %d reads table %d outside a take"
 input	graph/iterate.go	"term %d reads term %d"
+input	graph/iterate.go	"term %d reads the run and starts a value or reads a sum"
 input	graph/iterate.go	"term %d sums term %d over runs of %d"
 input	graph/iterate.go	"term %d sums term %d, which is no float"
 input	graph/iterate.go	"term %d takes at an index that is no word"
@@ -2129,6 +2132,7 @@ input	graph/iterate.go	"term %d takes from no table"
 input	graph/iterate.go	"term %d's operand %d is of kind %d"
 input	graph/iterate.go	"term %d's operand %d is past its function's"
 input	graph/iterate.go	"value %d is carried out by term %d of %d"
+input	graph/iterate.go	"value %d is carried out by term %d, which reads the run"
 input	graph/iterate.go	"value %d, of type %d, is carried out by term %d, of type %d"
 input	graph/lower.go	"a program of %d inputs over %d"
 input	graph/lower.go	"binds %v, which the container does not hold"

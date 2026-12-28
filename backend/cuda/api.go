@@ -138,8 +138,10 @@ func (drv *Driver) contextFloor(dev CUdevice) uint64 {
 // engine (Xid 31, a write through a page directory entry it had not mapped),
 // and every context the process held on the card returned
 // CUDA_ERROR_LAUNCH_FAILED (719) from then on. Between the floor and what
-// the context takes it returns out of memory alone. Where NVML or the card's
-// threads are not stated, nothing is checked.
+// the context takes it returns out of memory alone. The refusal wraps
+// ErrOutOfMemory, as that one does: the card is full, and the same open may
+// succeed once another program frees some. Where NVML or the card's threads
+// are not stated, nothing is checked.
 func (drv *Driver) roomForContext(d *Device) error {
 	floor := drv.contextFloor(d.dev)
 	if floor == 0 {
@@ -149,8 +151,8 @@ func (drv *Driver) roomForContext(d *Device) error {
 	if !d.stated.freeOK || free >= floor {
 		return nil
 	}
-	return fmt.Errorf("cuda: device %d has %d MiB free, less than the %d MiB its threads' stacks take in a context: no context is created there, where one faults the card's copy engine and poisons every context the process holds on it",
-		d.ord, free>>20, floor>>20)
+	return fmt.Errorf("cuda: device %d has %d MiB free, less than the %d MiB its threads' stacks take in a context: no context is created there, where one faults the card's copy engine and poisons every context the process holds on it: %w",
+		d.ord, free>>20, floor>>20, ErrOutOfMemory)
 }
 
 // Open initialises the driver and creates a context on device 0; it is

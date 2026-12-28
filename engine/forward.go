@@ -34,13 +34,40 @@ const (
 	opAct // SiLU / GELU elementwise
 	opResid
 	// opRouter is the mixture-of-experts gate, split out of opMatVec so its
-	// cost is visible on its own.
+	// cost is visible on its own; opExperts the mixture's expert matvecs.
 	opRouter
+	opExperts
+	// opOther is every composed kernel no other counter names.
+	opOther
 	nOps
 )
 
 func opNames() []string {
-	return []string{"matvec", "rmsnorm", "rope", "attention", "activation", "residual", "router"}
+	return []string{"matvec", "rmsnorm", "rope", "attention", "activation", "residual", "router", "experts", "other"}
+}
+
+// opOf is the counter a composed kernel computing a graph op of kind k adds
+// its time to.
+func opOf(k graph.OpKind) opID {
+	switch k {
+	case graph.OpMatVec:
+		return opMatVec
+	case graph.OpExpertMatVec:
+		return opExperts
+	case graph.OpNorm, graph.OpHeadNorm, graph.OpLayerNorm:
+		return opRMSNorm
+	case graph.OpRope, graph.OpRopeTable, graph.OpRopePos:
+		return opRoPE
+	case graph.OpAttend, graph.OpKVAppend, graph.OpRowsAttend, graph.OpHistoryRows, graph.OpHeadDots:
+		return opAttn
+	case graph.OpExpr, graph.OpMap, graph.OpClamp, graph.OpScale:
+		return opAct
+	case graph.OpAdd:
+		return opResid
+	case graph.OpTopK, graph.OpRank, graph.OpTake, graph.OpPut, graph.OpSelect:
+		return opRouter
+	}
+	return opOther
 }
 
 func (s *Instance) tick() int64 {
@@ -58,10 +85,20 @@ func (s *Instance) tock(op opID, t0 int64) {
 
 // OpProfile returns the model's per-op nanoseconds and their names, largest first is the
 // caller's problem.
+//
+// The CPU device's composed kernels count their own time under WithProfile;
+// each adds to the counter of the graph op it computes (opOf).
 func (s *Instance) OpProfile() ([]string, []int64) {
 	out := make([]int64, nOps)
 	for i := range out {
 		out[i] = s.eng.opNanos[i].Load()
+	}
+	if x, ok := s.eng.dev.(*cpudev.Execs); ok && s.prof {
+		ns := map[graph.OpKind]int64{}
+		x.CPU().OpNanos(s.m.Id, ns)
+		for k, n := range ns {
+			out[opOf(k)] += n
+		}
 	}
 	return opNames(), out
 }
@@ -73,6 +110,9 @@ func (s *Instance) OpProfile() ([]string, []int64) {
 func (s *Instance) ResetProfile() {
 	for i := range s.eng.opNanos {
 		s.eng.opNanos[i].Store(0)
+	}
+	if x, ok := s.eng.dev.(*cpudev.Execs); ok && s.prof {
+		x.CPU().ResetProfile(s.m.Id)
 	}
 }
 
