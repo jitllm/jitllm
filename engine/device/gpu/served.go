@@ -3960,6 +3960,11 @@ func (g *devTier) prewarmComposedBlock(li int, narrow bool) (roomless string) {
 		if err := g.spreadParts(g.lane, o, l.graph); err != nil {
 			g.fail("a lane's composed block: " + err.Error())
 		}
+		if kg := g.keepGraphs[l.graph]; l.speculates && kg != nil {
+			if err := g.spreadParts(g.lane, o, kg); err != nil {
+				g.fail("a lane's composed keep form: " + err.Error())
+			}
+		}
 		for _, gr := range g.copyGraphs {
 			if err := g.spreadParts(g.lane, o, gr); err != nil {
 				g.fail("a lane's composed copy: " + err.Error())
@@ -4135,6 +4140,9 @@ func (g *devTier) promptServed(l *layer, li int, bb *blockScratch) bool {
 		if !g.codeOnly && g.promptInst(bb, sv.f) == nil {
 			return false
 		}
+	}
+	if l.speculates && bb == g.bbs[g.promptW] {
+		g.prewarmKeepForm(bb, li)
 	}
 	if bb.inPasses(l) && !g.streamServed(l, li, bb) {
 		return false
@@ -4559,8 +4567,15 @@ func (g *devTier) servedBlockAs(l *layer, li int, cs backend.Buf, pl *kvLayerPoo
 			t[tableKey(composer.TableRecState)], t[tableKey(composer.TableRecStateOut)], t[tableKey(composer.TableRecConv)], t[tableKey(composer.TableRecConvOut)] = l.pool.s[0], out, l.pool.c[0], l.pool.c[1]
 			t[tableKey(composer.TableRecRows)] = rec
 		}
-		if k := g.kept; g.keeping && l.linear && k != nil {
-			sl.tables[tableKey(composer.TableRecKeep)], sl.tables[tableKey(composer.TableRecConvKeep)] = k.s[l], k.c[l]
+		// A keep form formed at the placement holds the block's state where
+		// a session's slots will be: every step keeping its rows binds the
+		// session's (bindRec).
+		if g.keeping && l.linear {
+			ks, kc := sl.tables[tableKey(composer.TableRecState)], sl.tables[tableKey(composer.TableRecConv)]
+			if k := g.kept; k != nil && k.s[l] != nil {
+				ks, kc = k.s[l], k.c[l]
+			}
+			sl.tables[tableKey(composer.TableRecKeep)], sl.tables[tableKey(composer.TableRecConvKeep)] = ks, kc
 		}
 		for _, o := range l.graph.Ops {
 			for _, w := range o.Weight {
@@ -4702,8 +4717,8 @@ func (g *devTier) blockKey(l *layer, pl *kvLayerPool, maxSeq, page, R, seqs int,
 	}
 	// A step that keeps its rows runs a linear block's keep form.
 	bg := l.graph
-	if k := g.kept; g.keeping && l.linear && k != nil && k.graphs[l] != nil {
-		bg = k.graphs[l]
+	if g.keeping && l.linear {
+		bg = g.keepGraph(l)
 	}
 	return servedKey{kind: kind, graph: bg, rows: R, keys: keyBound(maxSeq), page: page, latent: geom.mla, pool: geom.pool, seqs: seqs,
 		stream: stream, held: l.pagedHeld(), stride: l.spaceStride(), context: context}

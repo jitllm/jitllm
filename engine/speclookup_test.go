@@ -63,7 +63,7 @@ func openLookupModel(t *testing.T, name string, opts ...Option) (*model.Model, [
 }
 
 // lookupGreedy is n tokens through a lookup Speculator, on dev when it is not
-// nil.
+// nil, its instance placed to speculate (WithSpeculation).
 func lookupGreedy(t *testing.T, m *model.Model, io []Option, prompt []int32, n int, dev device.Card, fault specFault,
 	oracle []int32, opts ...SpecOption) ([]int32, SpecStats) {
 	t.Helper()
@@ -71,7 +71,7 @@ func lookupGreedy(t *testing.T, m *model.Model, io []Option, prompt []int32, n i
 	if c := m.Cfg.NCtx; c > 0 {
 		size = min(size, c)
 	}
-	st := testInstance(t, m, size, io...)
+	st := testInstance(t, m, size, append(slices.Clip(io), WithSpeculation(true))...)
 	defer st.Close()
 	if dev != nil {
 		if err := st.SetDevice(dev); err != nil {

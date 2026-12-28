@@ -92,6 +92,8 @@ type modelOpts struct {
 	// noDraftPlace leaves a prediction block to be placed at the
 	// instance's first speculation (WithPredictionPlacement).
 	noDraftPlace bool
+	// speculates and speculatesSet are WithSpeculation's.
+	speculates, speculatesSet bool
 	// noKVPrewarm leaves a device's KV pools at their first frame after
 	// placement (WithKVPrewarm).
 	noKVPrewarm bool
@@ -417,6 +419,16 @@ func WithKVPrewarm(on bool) Option { return func(l *loadOpts) { l.opt.noKVPrewar
 // in what room is left, and keeps that room for the expert pages until then.
 func WithPredictionPlacement(on bool) Option {
 	return func(l *loadOpts) { l.opt.noDraftPlace = !on }
+}
+
+// WithSpeculation sets whether an instance is placed to speculate: each
+// linear block a card takes has its keep form formed beside its prompt form
+// (device.LayerPlan.Speculates), so a speculation there keeps its verified rows
+// (SpecRollbackRows) and composes nothing. On by default for a model with a
+// prediction block. Off, the default for one without, a card forms nothing
+// for it and a speculation rewinds the card's linear blocks by replay.
+func WithSpeculation(on bool) Option {
+	return func(l *loadOpts) { l.opt.speculates, l.opt.speculatesSet = on, true }
 }
 
 // WithReoffer sets whether the blocks a card declined for room when the

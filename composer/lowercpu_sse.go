@@ -18,8 +18,11 @@ import (
 // whose register is the other operand's.
 func sseSave() x86.Mem { return x86.At(x86.RSP, -144) }
 
-// sseSlot is where borrowed vector register j is kept.
+// sseSlot is where borrowed vector register j is kept, j below sseSlots.
 func sseSlot(j int) x86.Mem { return x86.At(x86.RSP, int32(-160-16*j)) }
+
+// sseSlots is the most vector registers borrow keeps at once.
+const sseSlots = 5
 
 // sseNarrow reports whether the lowering emits the legacy SSE encodings: a
 // stated ISA short of the AVX2 tier, as the CPU profile's Narrow passes are
@@ -30,6 +33,9 @@ func sseNarrow(isa x86.ISA) bool { return isa != 0 && isa&x86.ISATierAVX2 != x86
 // giveBack: first those no value of the kernel is bound to, which hold
 // nothing to keep, then others, saved to the stack.
 func (e *x86Lowerer) borrow(n int, avoid ...x86.Reg) []x86.Reg {
+	if n > sseSlots {
+		e.fail("the SSE lowering borrows %d vector registers, and keeps at most %d", n, sseSlots)
+	}
 	idle := e.idleVectors()
 	var out []x86.Reg
 	e.lent = e.lent[:0]

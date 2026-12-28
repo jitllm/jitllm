@@ -653,6 +653,11 @@ type LayerPlan struct {
 	// one. It is offered to the device like any other block so the decision
 	// stays on the device's side of the seam.
 	Recurrent RecurrentPlan
+	// Speculates says the instance may speculate: a linear block's device
+	// forms its keep form when it places the block (RecKeepPrep). A block
+	// placed without it has none, and a speculation over it rewinds by
+	// replay.
+	Speculates bool
 	// NoFFN is a block that is its mixer alone (plain Mamba-2, a Nemotron-H
 	// mixer layer): it ends at the first residual add, and its FFN weights,
 	// norm and kernels are absent.
@@ -1037,11 +1042,11 @@ type Card interface {
 	// row. ResetRecRows zeroes those rows' state for a new occupant.
 	ResetRecRows(rows []int) bool
 
-	// RecKeepPrep prepares before its calls keep
-	// their rows: the forms that store them and room for calls of up to rows
-	// rows (RecKeepPrep), when a speculation starts -- never at a step. It
-	// keeps them only in a call that runs as one rows step (LayersRows), whose
-	// forms those are.
+	// RecKeepPrep prepares before its calls keep their rows: the instances
+	// of the forms that store them, which its placement formed, and room for
+	// calls of up to rows rows, when a speculation starts -- composing
+	// nothing. It keeps them only in a call that runs as one rows step
+	// (LayersRows), whose forms those are.
 	RecKeepPrep(rows int) error
 
 	// A device that runs a RowsPart over live rows: in the graph's input

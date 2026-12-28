@@ -1,6 +1,7 @@
 package gpu
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 
@@ -10,10 +11,11 @@ import (
 
 // A speculation's rows rollback on the card. A step whose
 // calls keep their rows runs each linear block's keep form -- the block's
-// graph with graph.Attrs.Keeps, formed when the speculation prepares
-// (RecKeepPrep), never at a step -- which stores the block's state and
-// window after each of the step's rows to the session's keep slots, a slot
-// a row. Returning to a row copies its slots over the session's seat, both
+// graph with graph.Attrs.Keeps, formed at the placement beside its prompt
+// form (prewarmKeepForm), never when a speculation starts or at a step --
+// which stores the block's state and window after each of the step's rows
+// to the session's keep slots, a slot a row; the speculation prepares the
+// form's instance and the slots (RecKeepPrep). Returning to a row copies its slots over the session's seat, both
 // halves, on the card. The plain forms and every other step are as they
 // were; a keeping step is recorded like any other, keyed by its session and
 // its slots' allocation (graphKey.keep).
@@ -96,10 +98,34 @@ func (g *devTier) linearBlocks() []int {
 	return lis
 }
 
+// prewarmKeepForm forms linear block li's keep form at bb's rows, the
+// reserved prompt width a speculation's verification runs at, as its
+// placement forms its prompt form there: a speculation composes nothing.
+// Only a block an instance that may speculate placed has one
+// (layer.speculates). Its instance and a session's slots are the
+// speculation's (recKeepPrep), so an instance that never speculates holds no
+// buffers for it. A form that does not build is named; the speculation then
+// rewinds by replay. Callers hold g.mu and prewarming.
+func (g *devTier) prewarmKeepForm(bb *blockScratch, li int) {
+	l := g.layers[li]
+	if g.NoPromptPrewarm || l == nil || !l.speculates {
+		return
+	}
+	was := g.keeping
+	g.keeping = true
+	defer func() { g.keeping = was }()
+	_, err := g.servedBlock(l, li, bb.cs, g.kvp.layers[g.viewKey(l.kvSrc)], bb.pkv.pRow, g.windowDesc(bb.pkv, l), bb.roff, bb.calls, bb.dRows,
+		bb.p.MaxSeq, g.kvp.p, bb.rows, 1, bb)
+	if err != nil && !errors.Is(err, errFormedAhead) && !errors.Is(err, errFormedEarlier) {
+		g.fail(fmt.Sprintf("block %d's keep form: %v", li, err))
+	}
+}
+
 // recKeepPrep readies session sid's steps to keep up to rows rows here: each
-// linear block's keep form at the width a verification runs at (the reserved
-// prompt width, rowsComposed), formed on lane0 and given to every lane, and
-// the slots.
+// linear block's keep form, which its placement formed at the width a
+// verification runs at (the reserved prompt width, rowsComposed), held on
+// lane0 and given to every lane, and the slots. A keep form the placement
+// did not form is not formed here: the speculation rewinds by replay.
 func (g *devTier) recKeepPrep(sid uint64, rows int) error {
 	v := g.as(sid)
 	if v == nil {
@@ -113,6 +139,11 @@ func (g *devTier) recKeepPrep(sid uint64, rows int) error {
 	if len(lis) == 0 || rows < 1 {
 		return nil
 	}
+	for _, li := range lis {
+		if !g.layers[li].speculates {
+			return fmt.Errorf("tier: block %d was placed by an instance that does not speculate, which forms no keep form (device.LayerPlan.Speculates)", li)
+		}
+	}
 	v0 := &devTier{devShared: g.devShared, devSess: g.devSess, lane: g.lane0, Stats: g.Stats}
 	bs := v0.bbs[v0.promptW]
 	if bs == nil {
@@ -121,12 +152,11 @@ func (g *devTier) recKeepPrep(sid uint64, rows int) error {
 	if g.kept == nil {
 		g.kept = &recKeep{graphs: map[*layer]*graph.Graph{}, s: map[*layer]backend.Buf{}, c: map[*layer]backend.Buf{}}
 	}
-	// The slots first: a keep form binds them as it forms.
 	if err := g.growKept(rows); err != nil {
 		return err
 	}
 	was := g.prewarming
-	g.prewarming, g.keeping = true, true
+	g.prewarming, g.keeping = g.NoPromptPrewarm, true
 	defer func() { g.prewarming, g.keeping = was, false }()
 	for _, li := range lis {
 		kg := g.keepGraph(g.layers[li])
@@ -143,8 +173,8 @@ func (g *devTier) recKeepPrep(sid uint64, rows int) error {
 	return nil
 }
 
-// keepForm forms block li's keep form in bs's width. Callers hold g.mu,
-// keeping and prewarming.
+// keepForm takes block li's keep form in bs's width and its instance there.
+// Callers hold g.mu and keeping.
 func (g *devTier) keepForm(bs *blockScratch, li int) error {
 	defer g.useGeom(g.enterGeomOf(li))
 	if _, _, _, err := g.servedStep(bs, g.layers[li], li, &bs.p, bs.rows, true); err != nil {
