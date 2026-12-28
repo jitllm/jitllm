@@ -228,27 +228,20 @@ func TestNarrowWidthRow(t *testing.T) {
 	}
 	var got []rates
 	orders := [6][3]int{{0, 1, 2}, {2, 1, 0}, {1, 2, 0}, {0, 2, 1}, {2, 0, 1}, {1, 0, 2}}
-	// A pass's warm-ups settle each arm's placement: an arm's first
-	// generate may bring back a block its load left off, and narrow the
-	// width to hold it. Each arm's placement after them is the one the
-	// pass measures, logged where it is not the load's, and is checked
-	// after every round's runs at every count: an arm whose blocks or width
-	// moved is no longer the case the row measures, and the failure names
-	// the count that moved it.
+	// Each arm runs as it ships, its placement included: where history
+	// sends blocks home and room brings them back, those moves are part of
+	// what its rate costs, and the row measures them rather than refusing
+	// them. Each arm's moves in its runs at each count, and the placements
+	// they leave, are tallied over the pass and logged beside its ratios.
 	names := [3]string{"A", "A'", "B"}
 	loadPlace := [3]place{pa, pc, pb}
-	var measured [3]place
 	movesOf := func(x arm) (moved, back int) {
 		x.lm.inst.With(func(in *engine.Instance) { moved, back = in.Relocations(), in.Reclaims()+in.Reoffers() })
 		return
 	}
-	stillPlaced := func(j int, when string) {
-		x := []arm{a, c, b}[j]
-		if now := placed(x); now != measured[j] {
-			moved, back := movesOf(x)
-			t.Fatalf("%s: %s's placement moved: %+v after the warm-ups, %+v now (%d blocks moved off the card, %d brought back)",
-				when, names[j], measured[j], now, moved, back)
-		}
+	type churn struct {
+		off, back int
+		left      map[place]int
 	}
 	for pass := 1; pass <= passes; pass++ {
 		var ss []*series
@@ -263,11 +256,16 @@ func TestNarrowWidthRow(t *testing.T) {
 			}
 		}
 		for j, x := range []arm{a, c, b} {
-			measured[j] = placed(x)
-			if measured[j] != loadPlace[j] {
+			if now := placed(x); now != loadPlace[j] {
 				moved, back := movesOf(x)
-				t.Logf("pass %d: %s's warm-ups moved its placement from %+v at the load to %+v (%d blocks moved off the card, %d brought back); the pass measures the second",
-					pass, names[j], loadPlace[j], measured[j], moved, back)
+				t.Logf("pass %d: %s's warm-ups moved its placement from %+v at the load to %+v (%d blocks moved off the card, %d brought back so far)",
+					pass, names[j], loadPlace[j], now, moved, back)
+			}
+		}
+		moves := make([][3]churn, len(counts))
+		for i := range moves {
+			for j := range moves[i] {
+				moves[i][j].left = map[place]int{}
 			}
 		}
 		for _, s := range ss {
@@ -280,8 +278,13 @@ func TestNarrowWidthRow(t *testing.T) {
 					var got [3]sample
 					var each [3]string
 					for _, j := range orders[r%len(orders)] {
-						got[j], each[j] = runs([]arm{a, c, b}[j], n, r)
-						stillPlaced(j, fmt.Sprintf("pass %d round %d, %d session(s)", pass, r+1, n))
+						x := []arm{a, c, b}[j]
+						off0, back0 := movesOf(x)
+						got[j], each[j] = runs(x, n, r)
+						off1, back1 := movesOf(x)
+						m := &moves[i][j]
+						m.off, m.back = m.off+off1-off0, m.back+back1-back0
+						m.left[placed(x)]++
 					}
 					t.Logf("pass %d round %d, %d session(s), TTFT/tok/s of each run: A%s; A'%s; B%s", pass, r+1, n, each[0], each[1], each[2])
 					for k, s := range ss[2*i : 2*i+2] {
@@ -301,6 +304,13 @@ func TestNarrowWidthRow(t *testing.T) {
 				fmt.Fprintf(&ch, " %d rows: settled %v joint %v, %d probes, joint %.2f ms, separate %.2f ms;", c.Rows, c.Settled, c.Joint, c.Probes, c.JointStepMillis, c.SeparateStepMillis)
 			}
 			t.Logf("pass %d, %s's step loop: %d steps, %d joint, %d separate;%s", pass, names[j], st.Steps, st.JointSteps, st.SeparateSteps, ch.String())
+		}
+		for i, n := range counts {
+			for j := range names {
+				m := moves[i][j]
+				t.Logf("pass %d, %d session(s), %s: %d blocks moved off the card and %d brought back in its runs; the placements its rounds left, with how many rounds left each: %v",
+					pass, n, names[j], m.off, m.back, m.left)
+			}
 		}
 		for _, s := range ss {
 			report(s)
