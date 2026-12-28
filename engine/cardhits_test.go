@@ -256,3 +256,108 @@ func TestStreamedHitsRunOnTheCard(t *testing.T) {
 		testmodels.Missing(t, "no model of %v ran on any device of %v -- this gate proved nothing", cardHitModels(), stepDevices())
 	}
 }
+
+// TestAPromptsPagesStayInTheSpace prefills mixtures whose routed experts
+// page through the card's page space, the space sized from the card's room
+// and the misses placed by the rates the steps measure, as shipped: every
+// page a prompt chunk misses is uploaded into a slot of the space and is
+// still there when the prompt is through, none run on the host where it
+// is, none evicted, so decode after it misses only experts the prompt never
+// selected. The space's slots are those its classes hold, every block of
+// the model in one.
+//
+// VIOLATION SIGNATURE. A prompt chunk whose misses run on the host leaves
+// their pages off the card (a hosted prompt step). A chunk read through a
+// buffer it does not keep, or a space that gives its pages back after the
+// chunk, holds fewer pages than the prompt missed.
+func TestAPromptsPagesStayInTheSpace(t *testing.T) {
+	ran := 0
+	for _, file := range cardHitModels() {
+		t.Run(file, func(t *testing.T) {
+			path := testmodels.Path(file)
+			if _, err := os.Stat(fixtureSource(path)); err != nil {
+				testmodels.Missing(t, "MODEL MISSING: %s (set JITLLM_MODELS)", path)
+			}
+			m, err := model.Open(jlmOf(t, path))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer m.Close()
+			if int(m.Cfg.NExpert) == 0 || mixtureBlocks(m) == 0 {
+				t.Fatalf("%s holds no routed bank to stream", file)
+			}
+			text, err := os.ReadFile("testdata/prompt-28k.txt")
+			if err != nil {
+				t.Fatal(err)
+			}
+			ids := m.Vocab.Encode(string(text), true)
+			if n := int(m.Cfg.NCtx); n > 0 {
+				ids = ids[:min(len(ids), 512, n-40)]
+			} else {
+				ids = ids[:min(len(ids), 512)]
+			}
+			for _, dev := range stepDevices() {
+				t.Run(dev, func(t *testing.T) {
+					opts := append([]gpu.Option{gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff),
+						gpu.WithConfig(func(c *gpu.Config) { c.PromptRows, c.StreamExperts = 64, true })}, testTierOpts(t)...)
+					g, err := openGPU(t, opts...)
+					if err != nil || g == nil {
+						noDevice(t, dev, err)
+					}
+					defer g.Close()
+					s := testInstance(t, m, len(ids)+40)
+					defer s.Close()
+					s.SetDeviceFallback(false)
+					if err := s.SetDevice(g); err != nil {
+						t.Fatal(err)
+					}
+					if s.GPULayers() != m.Cfg.NLayer {
+						t.Fatalf("%s took %d of %d blocks: %s", dev, s.GPULayers(), m.Cfg.NLayer, g.Err())
+					}
+					a := g.Stats()
+					l, err := s.Prefill(ids)
+					if err != nil {
+						t.Fatal(err)
+					}
+					p := g.Stats()
+					missed := p.StreamCacheMisses - a.StreamCacheMisses
+					t.Logf("the prompt of %d rows: %d pages missed, %d held of %d slots in %d classes; %d prompt steps uploaded, %d hosted, %d split; %d evictions",
+						len(ids), missed, p.SpaceHeld, p.SpaceSlots, p.SpaceClasses, p.MissUploads[1]-a.MissUploads[1], p.MissHosted[1]-a.MissHosted[1],
+						p.SplitRowSteps-a.SplitRowSteps, p.CrossBlockEvictions)
+					switch {
+					case p.StreamBlocks == 0 || p.SpaceBlocks == 0:
+						t.Fatalf("%d blocks streamed, %d of them in the page space: the configuration under test was not selected", p.StreamBlocks, p.SpaceBlocks)
+					case missed == 0:
+						t.Fatal("the prompt missed no page: nothing streamed through the space")
+					case p.MissHosted[1] != a.MissHosted[1] || p.SplitRowSteps != a.SplitRowSteps:
+						t.Fatalf("%d prompt steps ran their misses on the host: their pages are not on the card", p.MissHosted[1]-a.MissHosted[1])
+					case p.SpaceHeld != p.StreamCacheMisses || p.CrossBlockEvictions != 0:
+						t.Fatalf("the space holds %d pages of the %d missed, %d evicted: the prompt's pages did not stay", p.SpaceHeld, p.StreamCacheMisses, p.CrossBlockEvictions)
+					}
+					tok := int32(0)
+					for range 32 {
+						best := float32(math.Inf(-1))
+						for j, v := range l {
+							if v > best {
+								best, tok = v, int32(j)
+							}
+						}
+						if l, err = s.Forward(tok); err != nil {
+							t.Fatal(err)
+						}
+					}
+					d := g.Stats()
+					t.Logf("32 tokens after it: %d hits, %d misses, %d of %d streamed submissions held every selection; %d pages held",
+						d.StreamCacheHits-p.StreamCacheHits, d.StreamCacheMisses-p.StreamCacheMisses, d.CleanSteps-p.CleanSteps, d.StreamSteps-p.StreamSteps, d.SpaceHeld)
+					if d.SpaceHeld != d.StreamCacheMisses || d.CrossBlockEvictions != 0 {
+						t.Fatalf("after decode the space holds %d pages of the %d missed, %d evicted", d.SpaceHeld, d.StreamCacheMisses, d.CrossBlockEvictions)
+					}
+					ran++
+				})
+			}
+		})
+	}
+	if ran == 0 {
+		t.Fatalf("no model of %v ran on any device of %v", cardHitModels(), stepDevices())
+	}
+}

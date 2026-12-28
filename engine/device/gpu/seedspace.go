@@ -27,9 +27,12 @@ func (g *devTier) fillSpaceFromUses() {
 	if sp == nil || !g.SeedSpace || g.dev == nil {
 		return
 	}
-	free := 0
-	for s := sp.free.head; s >= 0 && free < sp.slots(); s = sp.next[s] {
-		free++
+	left, free := make([]int, len(sp.cls)), 0
+	for i, c := range sp.cls {
+		for s := c.free.head; s >= 0 && left[i] < c.n; s = sp.next[s] {
+			left[i]++
+		}
+		free += left[i]
 	}
 	if free == 0 {
 		return
@@ -55,7 +58,14 @@ func (g *devTier) fillSpaceFromUses() {
 		return
 	}
 	slices.SortStableFunc(cs, func(a, b cand) int { return cmp.Compare(b.uses, a.uses) })
-	cs = cs[:min(len(cs), free)]
+	kept := cs[:0]
+	for _, c := range cs {
+		if ci := g.layers[c.li].stream.cls; left[ci] > 0 {
+			left[ci]--
+			kept = append(kept, c)
+		}
+	}
+	cs = kept
 	// Coldest first: the hottest pages are the last taken, so the most
 	// recently used.
 	slices.Reverse(cs)

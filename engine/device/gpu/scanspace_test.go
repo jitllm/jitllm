@@ -22,7 +22,7 @@ func TestAScanDoesNotEvictWhatDecodeUses(t *testing.T) {
 		name := map[bool]string{true: "scan", false: "stamped as decode"}[scan]
 		t.Run(name, func(t *testing.T) {
 			g := &devTier{Stats: &Stats{}}
-			sp := newExpSpace(6, spaceAlign)
+			sp := newExpSpace([]spaceClass{{stride: spaceAlign, n: 6}})
 			dec := scanBank(sp, 0, 8, 0, 1, 2)
 			b := scanBank(sp, 1, 8, 0, 1, 2)
 			c := scanBank(sp, 2, 8, 3, 4, 5)
@@ -62,7 +62,7 @@ func TestAScanDoesNotEvictWhatDecodeUses(t *testing.T) {
 // a page it found and holds: the first of the block's list is the sweep's own.
 func TestAScanTakesAnUnneededPageOfItsOwnBlock(t *testing.T) {
 	g := &devTier{Stats: &Stats{}}
-	sp := newExpSpace(2, spaceAlign)
+	sp := newExpSpace([]spaceClass{{stride: spaceAlign, n: 2}})
 	st := scanBank(sp, 0, 8, 0, 1)
 	st.items = st.items[:0]
 	st.lookup(g)
