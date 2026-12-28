@@ -216,6 +216,19 @@ func TestNarrowWidthRow(t *testing.T) {
 	}
 	var got []rates
 	orders := [6][3]int{{0, 1, 2}, {2, 1, 0}, {1, 2, 0}, {0, 2, 1}, {2, 0, 1}, {1, 0, 2}}
+	// Each arm's placement is checked after its runs at every count: an arm
+	// whose blocks or width moved is no longer the case the row measures,
+	// and the failure names the count that moved it.
+	loadPlace := [3]place{pa, pc, pb}
+	stillPlaced := func(j int, when string) {
+		x := []arm{a, c, b}[j]
+		if now := placed(x); now != loadPlace[j] {
+			var moved, back int
+			x.lm.inst.With(func(in *engine.Instance) { moved, back = in.Relocations(), in.Reclaims()+in.Reoffers() })
+			t.Fatalf("%s: %s's placement moved: %+v at the load, %+v now (%d blocks moved off the card, %d brought back)",
+				when, []string{"A", "A'", "B"}[j], loadPlace[j], now, moved, back)
+		}
+	}
 	for pass := 1; pass <= passes; pass++ {
 		var ss []*series
 		for _, n := range counts {
@@ -227,8 +240,9 @@ func TestNarrowWidthRow(t *testing.T) {
 			s.px, s.py = placed(s.x), placed(s.y)
 		}
 		for _, n := range counts {
-			for _, x := range []arm{a, c, b} {
+			for j, x := range []arm{a, c, b} {
 				gen(x, n, -2)
+				stillPlaced(j, fmt.Sprintf("pass %d warm-up, %d session(s)", pass, n))
 			}
 		}
 		for r := range rounds {
@@ -238,6 +252,7 @@ func TestNarrowWidthRow(t *testing.T) {
 					var got [3]sample
 					for _, j := range orders[r%len(orders)] {
 						got[j] = runs([]arm{a, c, b}[j], n, r)
+						stillPlaced(j, fmt.Sprintf("pass %d round %d, %d session(s)", pass, r+1, n))
 					}
 					for k, s := range ss[2*i : 2*i+2] {
 						u, v := got[0], got[1+k]
@@ -250,9 +265,6 @@ func TestNarrowWidthRow(t *testing.T) {
 			})
 		}
 		for _, s := range ss {
-			if placed(s.x) != s.px || placed(s.y) != s.py {
-				t.Fatalf("%s: the placements moved during the row: %+v -> %+v, %+v -> %+v", s.label, s.px, placed(s.x), s.py, placed(s.y))
-			}
 			report(s)
 			if s.ab {
 				got = append(got, rates{s.n, medianOf(s.sx, func(v sample) float64 { return v.tps }), medianOf(s.sy, func(v sample) float64 { return v.tps })})
