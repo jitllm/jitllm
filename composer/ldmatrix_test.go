@@ -24,7 +24,7 @@ func offlineMatrix(t *testing.T, arch string) composer.Device {
 		t.Fatal(err)
 	}
 	return composer.Device{Kind: composer.DeviceGPU, Slots: off.Slots(), Lanes: 32, Units: 46, Regs: 40, ThreadRegs: 255,
-		Shared: off.SharedPerMultiprocessor(), ExactDiv: true, HalfPairs: true, VectorLoads: true, Matrix: [3]int{16, 16, 16},
+		Shared: off.SharedPerMultiprocessor(), GroupShared: backend.GroupShared(off), ExactDiv: true, HalfPairs: true, VectorLoads: true, Matrix: [3]int{16, 16, 16},
 		Fragment: backend.Fragment(off), LdMatrix: backend.TileLdMatrix(off)}
 }
 

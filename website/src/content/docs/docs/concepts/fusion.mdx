@@ -54,7 +54,6 @@ Consecutive resident blocks on one device run as one unit, with no Go between th
 - **Per-op kernels stay the reference.** Every fused path is gated against them: the CUDA fused writer kernel-to-parts (`TestRoPEQKVPagedMatchesItsParts`) and a whole decode fused against per op, every block placed and on a partial seam (`TestFusedDecodeMatchesPerOp`); the fused host regions, on their branch, to the same logit bits on every principle fixture, resident and paged.
 - **The gates are run against violations.** On the host branch, a phase published before its predecessor finished fails the phase-order gate, and workers dropping chunks fail the model gate at token 0.
 - **Relocation, paging, batching and sessions are untouched.** The principle gates (`TestLayerRelocatesToAnotherDevice`, `TestPagingDoesNotChangeTheAnswer`, `TestDecodeDoesNotAllocate` and the rest in AGENTS.md) run with fusion on. A host crew shared with another session is not fused, by choice, and neither are prefill and the batched step, whose regions carry far more work each.
-- **It is switchable.** `jitllm verify -ab fuse` times CUDA's fused launches against their parts in a paired A/B, on the same captured graphs.
 
 ## Numbers
 

@@ -43,9 +43,13 @@ type formCache struct {
 	// the last, so the memo holds one burst's kernels and no more.
 	flight int
 	memo   atomic.Pointer[walkMemo]
-	// replays is the kernels a run of passes took from the memo, walks
+	// replays is the kernels a run of passes took from the memo, stood
+	// those of them whose names or values were not the walker's, walks
 	// those it walked.
-	replays, walks atomic.Int64
+	replays, stood, walks atomic.Int64
+	// settled is the Simplify passes walks left out of kernels as a
+	// Simplify left them (walkKernel).
+	settled atomic.Int64
 	// forming is the time the formations took, in nanoseconds, summed over
 	// formations made side by side: what took's passes and lowerings are
 	// part of.

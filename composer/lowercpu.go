@@ -1149,13 +1149,16 @@ func (e *x86Lowerer) divConst(op Op, dst, src x86.Reg, c uint32) {
 	}
 }
 
-// divSave is the two words below the red zone that RAX and RDX are kept in
-// across a division by a register, which reads and writes them.
+// divSave is the two words RAX and RDX are kept in across a division by a
+// register, which reads and writes them: below the byte table (tableSlot)
+// and above the spill slots past 15, where no vector slot reaches. At -136
+// and -144 they were inside onesSlot's 32 bytes, and a division in a kernel
+// of byte dots wrote its upper lanes' ones.
 func divSave(i int) x86.Mem {
 	if i == 0 {
-		return x86.At(x86.RSP, -136)
+		return x86.At(x86.RSP, -296)
 	}
-	return x86.At(x86.RSP, -144)
+	return x86.At(x86.RSP, -304)
 }
 
 // divReg is dst = x / y, or x % y, for 32-bit unsigned x and y in

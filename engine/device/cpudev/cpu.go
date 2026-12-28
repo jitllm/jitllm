@@ -29,7 +29,14 @@ type CPU struct {
 	// composition where it holds none; nil prices it from the hardware
 	// table.
 	Tune *tune.Store
-	pool []cpu.PoolOption
+	// Composers, where set, is the composition the models' forms on c are
+	// asked of, shared with every CPU device given it; nil composes each
+	// model's forms on c alone. Set before the first model.
+	Composers *Composers
+	pool      []cpu.PoolOption
+	// crews is the crews pool names, which every instance on c shares with
+	// the other models' instances on them.
+	crews *sched.Crews
 
 	mu     sync.Mutex
 	models map[uint64]*modelOn
@@ -126,7 +133,7 @@ func Open(opts []cpu.Option, pool ...cpu.PoolOption) (*CPU, error) {
 	if cpu.CrewsOf(pool...) == nil {
 		pool = append(pool, cpu.WithSched(sched.WithCrews(sched.NewCrews())))
 	}
-	return &CPU{Target: t, pool: pool}, nil
+	return &CPU{Target: t, pool: pool, crews: cpu.CrewsOf(pool...)}, nil
 }
 
 // PoolOptions is what an instance's workers on c are made with.
@@ -140,7 +147,7 @@ func (c *CPU) of(model uint64) *modelOn {
 	}
 	o := c.models[model]
 	if o == nil {
-		o = &modelOn{forms: Forms{Target: c.Target}}
+		o = &modelOn{forms: Forms{Target: c.Target, fan: c.crews.Fan, shared: c.Composers}}
 		o.arenas.HoldWith(func() { c.HoldModel(model) }, func() { c.ReleaseModel(model) })
 		c.models[model] = o
 	}
