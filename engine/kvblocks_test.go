@@ -172,16 +172,23 @@ func TestPagingDoesNotChangeTheAnswerWithBlockHistories(t *testing.T) {
 //
 // The implementation's error is a step's: before each scored step the
 // reference is given the typed instance's history, and the two steps'
-// distributions are compared, KL at the median step. A trajectory cannot
+// distributions are compared, the mean KL over the steps. A trajectory cannot
 // hold it: a rounding apart in one block's attention moves the next block's
 // row across a quantization step, and two arms one unit in the last place
-// apart drift as far as the type's loss; a mean is that step's too. The
-// steps run on the CPU's float forms, whose history kernels are the typed
-// path's own: the int8 activations of the others turn a unit in the last
-// place into as much as a violation moves. The bound is four times the
-// larger of the reference's own steps given the history a unit in the last
-// place up and down: KL is quadratic in a small difference, so four times
-// is two units in the last place.
+// apart drift as far as the type's loss. Within a step the same crossing
+// happens at some positions and not others, the floor's arms as the typed
+// one's, so the positions' KL is two populations decades apart. With about
+// half the positions in each (q8_0: 45 to 62 of 127 past 1e-7) the median is
+// whichever population holds one position more, and moves with the text; the
+// mean is the crossings' rate times their cost in every arm. The steps run on
+// the CPU's float forms, whose history kernels are the typed path's own: the
+// int8 activations of the others turn a unit in the last place into as much as
+// a violation moves. The bound is four times the larger of the reference's own
+// steps given the history a unit in the last place up and down. A difference in
+// a history crosses a quantization boundary in proportion to its size, and a
+// crossing costs what the type's step costs whatever the difference was, so
+// the mean grows as the difference does: four times it is a typed path four
+// units in the last place from the reference's.
 //
 // The quantization's loss, the free-running reference against the f32 history,
 // is held as a ratio to what the type moves the GGUF oracle's CPU build by
@@ -421,10 +428,8 @@ func TestBlockHistoryFollowsItsReference(t *testing.T) {
 	}
 	// kl is KL(a || b) at each scored position, the logits a and b
 	// normalized at f64 so that the measure does not round a difference
-	// below what it measures, its median and its mean: a step whose history
-	// crossed a quantization step stands out of a mean, and the median is
-	// the step that did not.
-	kl := func(a, b [][]float32) (med, mean float64) {
+	// below what it measures: its mean, which is the bound's, and its median.
+	kl := func(a, b [][]float32) (mean, med float64) {
 		lse := func(v []float32) float64 {
 			top := float64(slices.Max(v))
 			var sum float64
@@ -443,7 +448,7 @@ func TestBlockHistoryFollowsItsReference(t *testing.T) {
 			mean += d[i] / float64(len(a))
 		}
 		slices.Sort(d)
-		return d[len(d)/2], mean
+		return mean, d[len(d)/2]
 	}
 	// lps is rows of logits as log-probabilities.
 	lps := func(rows [][]float32) [][]float32 {
@@ -490,23 +495,23 @@ func TestBlockHistoryFollowsItsReference(t *testing.T) {
 	} {
 		t.Run(c.kt.String(), func(t *testing.T) {
 			r := lockstep(t, c.kt)
-			impl, implMean := kl(r.ref, r.typed)
-			up, upMean := kl(r.ref, r.up)
-			down, downMean := kl(r.ref, r.down)
+			impl, implMed := kl(r.ref, r.typed)
+			up, upMed := kl(r.ref, r.up)
+			down, downMed := kl(r.ref, r.down)
 			floor := max(up, down)
-			t.Logf("%v: a step of the typed instance against its reference's from the same history: KL %.3g at the median, %.3g in the mean, RMS %.3g, %d picks; a unit in the last place up and down: KL %.3g and %.3g, %.3g and %.3g, RMS %.3g and %.3g",
-				c.kt, impl, implMean, gap(lps(r.typed), lps(r.ref)), flips(r.typed, r.ref), up, down, upMean, downMean, gap(lps(r.up), lps(r.ref)), gap(lps(r.down), lps(r.ref)))
+			t.Logf("%v: a step of the typed instance against its reference's from the same history: KL %.3g in the mean, %.3g at the median, RMS %.3g, %d picks; a unit in the last place up and down: KL %.3g and %.3g, %.3g and %.3g, RMS %.3g and %.3g",
+				c.kt, impl, implMed, gap(lps(r.typed), lps(r.ref)), flips(r.typed, r.ref), up, down, upMed, downMed, gap(lps(r.up), lps(r.ref)), gap(lps(r.down), lps(r.ref)))
 			if !(impl <= 4*floor) {
-				t.Errorf("%v: a step of the typed history is KL %.3g from its reference's at the median, past four times the %.3g a unit in the last place moves it", c.kt, impl, floor)
+				t.Errorf("%v: a step of the typed history is KL %.3g from its reference's in the mean, past four times the %.3g a unit in the last place moves it", c.kt, impl, floor)
 			}
 			for _, v := range []struct {
 				what string
 				rows [][]float32
 			}{{"an f32 history attending its newest row unquantized", r.late}, {"the history read through scales a fifth too large", r.bent}} {
-				e, mean := kl(r.ref, v.rows)
-				t.Logf("%v, %s: a step KL %.3g from the reference's at the median, %.3g in the mean, RMS %.3g, %d picks", c.kt, v.what, e, mean, gap(lps(v.rows), lps(r.ref)), flips(v.rows, r.ref))
+				e, med := kl(r.ref, v.rows)
+				t.Logf("%v, %s: a step KL %.3g from the reference's in the mean, %.3g at the median, RMS %.3g, %d picks", c.kt, v.what, e, med, gap(lps(v.rows), lps(r.ref)), flips(v.rows, r.ref))
 				if e <= 4*floor {
-					t.Errorf("%v, %s: a step is KL %.3g from the reference's at the median, inside the bound %.3g: the gate cannot see it", c.kt, v.what, e, 4*floor)
+					t.Errorf("%v, %s: a step is KL %.3g from the reference's in the mean, inside the bound %.3g: the gate cannot see it", c.kt, v.what, e, 4*floor)
 				}
 			}
 			ref, refHist, hd := decode(t, c.kt, true, "")
