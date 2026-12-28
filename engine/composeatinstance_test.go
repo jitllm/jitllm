@@ -351,9 +351,9 @@ func TestSpeculationComposesOnlyWithAnInstanceOnACard(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if st := sp.Stats(); st.Drafted == 0 {
-				t.Fatalf("speculation %v, round %d drafted nothing: no verification of several rows ran", on, round)
-			} else if st.Rollback != want {
+			st := sp.Stats()
+			specRan(t, fmt.Sprintf("speculation %v, round %d on the card", on, round), true, st.Drafted, st.Accepted)
+			if st.Rollback != want {
 				t.Fatalf("speculation %v, round %d rewinds by %v, not %v (%s)", on, round, st.Rollback, want, g.Err())
 			}
 			sp.Close()

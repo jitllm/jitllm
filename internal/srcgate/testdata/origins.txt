@@ -73,6 +73,7 @@ limit	backend/cuda/api.go	"device out of memory"
 limit	backend/cuda/api.go	"cuda: device %d (%s): cuDeviceGetAttribute states CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR = %d, which names no architecture to emit PTX for"	the driver's own compute capability: a major of 0 names no sm_ target to emit for
 fault	backend/cuda/api.go	"cuda: device %d (%s): cuDeviceGetAttribute(%s): %s; that is the PTX target every kernel on this card is emitted for, and nothing may stand in for it"
 limit	backend/cuda/api.go	"cuda: device %d (%s): this driver has no cuDeviceGetAttribute, so its compute capability cannot be read and there is no architecture to emit PTX for"	the driver exports no attribute read, so the card cannot state the target its kernels are emitted for
+limit	backend/cuda/api.go	"cuda: device %d has %d MiB free, less than the %d MiB its threads' stacks take in a context: no context is created there, where one faults the card's copy engine and poisons every context the process holds on it"	the driver's own free figure (NVML) below the local memory a context takes: the card's SMs times its resident threads per SM, as the driver states them, times a fresh context's stack (CU_LIMIT_STACK_SIZE)
 context	backend/cuda/batch.go	"cuMemcpyBatchAsync"
 context	backend/cuda/batch.go	"cuMemcpyHtoDAsync"
 bug	backend/cuda/batch.go	"cuda: writing %d bytes at offset %d of a %d-byte buffer"
@@ -1200,7 +1201,7 @@ limit	engine/device/gpu/multi.go	"block %d's centred convolution reads %d rows p
 limit	engine/device/gpu/multi.go	"the block is above every device's whole budget (the largest %.2f GiB), so it runs on the host"
 limit	engine/device/gpu/multi.go	"the block with its routed experts is above every device's whole budget (the largest %.2f GiB), so it runs on the host unread by the device (a placement that streams it -- JITLLM_GPU_STREAM, -placement N=DEV~ -- puts it on a card)"
 input	engine/device/gpu/multi.go	"tier: %s holds %.2f GiB of pinned blocks, and a %.2f GiB budget would evict them; unpin them or ask for more"
-input	engine/device/gpu/multi.go	"tier: no device named %q is attached (named devices: %v); a placement names the devices -devices named"
+input	engine/device/gpu/multi.go	"tier: no device named %q is attached (named devices: %v); a placement names a device as -devices named it, or by its backend and ordinal"
 limit	engine/device/gpu/multi.go	"the card has no room for a block this size beside the blocks placed (budget %.2f GiB; a refusal for room stands and nothing has been given back since), so its weights were not read, and it runs on the host (a placement that streams it -- model.Place.Stream, -placement N=DEV~ -- swaps it through the device instead)"	the card's room past the blocks already placed: the block does not fit, which is a device's one allowed decline (RULE 8)
 limit	engine/device/gpu/multi.go	"the output projection leaves a block no room for its forms: %v"
 limit	engine/device/gpu/page.go	"block %d needs %d bytes and its pool %s has %d of %d used by its devices"	a card's memory under two backends: one pool both devices spend, sized at the larger of their caps (planSlots), and what the other device holds stays its own
