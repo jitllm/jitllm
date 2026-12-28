@@ -46,7 +46,8 @@ func TestPicturePromptRow(t *testing.T) {
 	}
 	defer m.Close()
 	spec := testdevices.Like(t, "cuda:0")
-	g, err := gpu.OpenWith(gpu.WithAdmit(testdevices.Admit()), gpu.WithDevices(spec), gpu.WithDeviceTune(gpu.TuneOff))
+	g, err := gpu.OpenWith(gpu.WithAdmit(testdevices.Admit()), gpu.WithDevices(spec), gpu.WithDeviceTune(gpu.TuneOff),
+		gpu.WithConfig(func(c *gpu.Config) { c.Sessions, c.StepRows = 2, engine.MaxStepRows }))
 	if err != nil || g == nil {
 		t.Fatalf("NO CARD (%v): this row proved nothing", err)
 	}
