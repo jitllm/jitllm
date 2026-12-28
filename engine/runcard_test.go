@@ -1,9 +1,17 @@
 package engine
 
 import (
+	"image"
+	"image/color"
+	"math"
+	"os"
+	"slices"
 	"testing"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
+	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/internal/testmodels"
+	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
 )
 
@@ -32,5 +40,97 @@ func requirePartsOn(t *testing.T, s *Instance, tr *runState, g *gpu.GPU, on bool
 		t.Fatalf("the card ran %d rows parts over a picture, not its head and %d taps", ran, want-1)
 	case !on && partsOnCard(tr) != 0:
 		t.Fatalf("%d of the run's head and taps are parts of a card its last block is not on", partsOnCard(tr))
+	}
+}
+
+// TestRunPartsShareTheCardsRoom places a picture run whose head and taps,
+// each formed at the run's largest picture, would outgrow the card holding
+// buffers apart -- a real Qwen3-VL-30B tower, its head and three taps at
+// 65536 rows -- on each device, every block there: every one of them is a
+// part of the card, run there, since they share one arena of passing
+// buffers (they run one after another). The picture's rows and taps are
+// held to the same blocks' with the head and taps on the CPU device, so the
+// parts are held to their own error, not the blocks' (a real tower's
+// 27 blocks on CUDA's matrix unit sit near 1e-2 from the CPU device, as
+// they did before the parts went to the card). Each part holding its own is
+// the violation: on CUDA its last tap is declined for room. Vulkan's room
+// holds all four apart, so there the violation passes.
+// JITLLM_RUNPARTS_MODEL names the container.
+func TestRunPartsShareTheCardsRoom(t *testing.T) {
+	path := testmodels.Resolve(envOr("JITLLM_RUNPARTS_MODEL", "Qwen3VL-30B-A3B-Instruct-Q4_K_M-vlm.jlm"))
+	if _, err := os.Stat(path); err != nil {
+		testmodels.Missing(t, "MODEL MISSING: %v (JITLLM_RUNPARTS_MODEL names a picture container with taps) -- this gate proved nothing", err)
+	}
+	m, err := model.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	tg := pixelGraphs(m)
+	if tg == nil || len(tg.Taps) == 0 {
+		t.Fatalf("%s states no picture run with taps: this gate proved nothing", path)
+	}
+	const w, h = 640, 480
+	img := image.NewNRGBA(image.Rect(0, 0, w, h))
+	for y := range h {
+		for x := range w {
+			img.SetNRGBA(x, y, color.NRGBA{uint8(x * 255 / w), uint8(y * 255 / h), uint8((x + y) & 255), 255})
+		}
+	}
+	host := testInstance(t, m, 64)
+	cpu, cpuDeep, err := testEncodePictureTaps(host, img)
+	cpu, cpuDeep = slices.Clone(cpu), slices.Clone(cpuDeep)
+	host.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	nb := len(tg.Blocks)
+	for _, dev := range stepDevices() {
+		t.Run(dev, func(t *testing.T) {
+			d, err := openGPU(t, gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff))
+			if err != nil || d == nil {
+				noDevice(t, dev, err)
+			}
+			defer d.Close()
+			s := testInstance(t, m, 64)
+			defer s.Close()
+			s.SetDeviceFallback(false)
+			if err := readyOf(s, jlm.ReadsPixels); err != nil {
+				t.Fatal(err)
+			}
+			if err := placeRunOn(s, jlm.ReadsPixels, d, nb); err != nil {
+				t.Fatal(err)
+			}
+			tr := runOf(s, jlm.ReadsPixels)
+			if n := runOn(s, tr); n != nb {
+				t.Fatalf("%d of the run's %d blocks placed on %s: %s", n, nb, dev, d.Err())
+			}
+			on := partsOnCard(tr)
+			// The same blocks with the head and taps on the CPU device.
+			held := slices.Clone(tr.cardParts)
+			clear(tr.cardParts)
+			want, wantDeep, err := testEncodePictureTaps(s, img)
+			want, wantDeep = slices.Clone(want), slices.Clone(wantDeep)
+			copy(tr.cardParts, held)
+			if err != nil {
+				t.Fatal(err)
+			}
+			served := d.Stats().Steps.Served[nn.PartRows]
+			got, deep, err := testEncodePictureTaps(s, img)
+			if err != nil {
+				t.Fatal(err)
+			}
+			e, worst := nmseOf(got, want)
+			de, dw := nmseOf(deep, wantDeep)
+			be, _ := nmseOf(want, cpu)
+			bde, _ := nmseOf(wantDeep, cpuDeep)
+			t.Logf("%s: %d of the head and %d taps on the card; rows at NMSE %.3e (max|d| %.3g), taps at %.3e (max|d| %.3g) from the same blocks' with them on the CPU device, which sit at %.3e and %.3e from the CPU device's",
+				dev, on, len(tg.Taps), e, worst, de, dw, be, bde)
+			requirePartsOn(t, s, tr, d, true, served)
+			if len(deep) != len(wantDeep) || len(deep) == 0 || math.IsNaN(e) || math.IsNaN(de) || math.IsNaN(be) || e > 1e-3 || de > 1e-3 {
+				t.Fatalf("on %s the rows sit at NMSE %.3e and %d tap values at %.3e from the %d the same blocks give with the head and taps on the CPU device",
+					dev, e, len(deep), de, len(wantDeep))
+			}
+		})
 	}
 }
