@@ -581,9 +581,15 @@ func (g *devTier) rowsVector(p *nn.RowsPart, r jlm.Role, v []float32) (backend.B
 // releaseRows gives back what the rows hold of the model: their weights'
 // residents, and what closeRows frees. The buffers and vectors were charged
 // as scratch (PrepRows and RunRows run in a scratch window), so they are
-// freed in one too, which refunds them. Callers hold g.mu.
+// freed in one too, which refunds them. Callers hold g.mu and drop the
+// graph (dropServed).
 func (g *devTier) releaseRows() {
 	defer g.scratchWin().close()
+	// A rows part's form binds the weights and vectors freed here: it goes
+	// with them, never kept bare to be refilled over what they were.
+	for gr := range g.rows.held {
+		g.dropServed(gr)
+	}
 	for _, r := range g.rows.w {
 		for k, v := range g.res {
 			if v == r {
