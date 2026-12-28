@@ -2,6 +2,7 @@ package engine
 
 import (
 	"os"
+	"slices"
 	"testing"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
@@ -43,6 +44,34 @@ func TestStepDrawsEachRowsSampler(t *testing.T) {
 	}
 }
 
+// TestRowWalksRunAChunkAtATime is TestStepDrawsEachRowsSampler's step with
+// its rows' walks formed at four rows (gpu.Config.RowWalkRows): the seven
+// drawn rows run the walk in two chunks and the whole row's walk in one,
+// each row's token still the host's draw. The violation: only each walk's
+// first chunk runs, and the rows past it keep no token of their own.
+func TestRowWalksRunAChunkAtATime(t *testing.T) {
+	p := testmodels.Path("Llama-3.2-1B-Instruct-Q4_K_M.gguf")
+	if _, err := os.Stat(p); err != nil {
+		testmodels.Missing(t, "MODEL MISSING: %v (set JITLLM_MODELS to the model directory) -- this gate proved nothing", err)
+	}
+	m, err := model.Open(jlmOf(t, p))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	const walk = 4
+	for _, spec := range stepDevices() {
+		t.Run(spec, func(t *testing.T) {
+			st := rowDraws(t, m, spec, gpu.WithConfig(func(c *gpu.Config) { c.RowWalkRows = walk }))
+			t.Logf("walks at %d rows: %d rows drawn in %d chunks, %d withheld", st.RowWalkFormed, st.RowWalkDraws, st.RowWalkChunks, st.RowWalksWithheld)
+			if st.RowWalkFormed != walk || st.RowWalksWithheld != 0 || st.RowWalkChunks == 0 {
+				t.Fatalf("the walks formed at %d rows, %d withheld, %d chunks run: want them at %d rows, a step's rows in chunks",
+					st.RowWalkFormed, st.RowWalksWithheld, st.RowWalkChunks, walk)
+			}
+		})
+	}
+}
+
 // rowDrawSamplers are the gate's rows: nil for the greedy row and the row
 // wanting its logits, which the gate draws on the host at hostRow's
 // sampler.
@@ -77,9 +106,9 @@ const (
 	lastCutRow  = 9
 )
 
-func rowDraws(t *testing.T, m *model.Model, spec string) {
-	g, err := openGPU(t, append([]gpu.Option{gpu.WithDevices(spec), gpu.WithDeviceTune(gpu.TuneOff)},
-		testTierOpts(t)...)...)
+func rowDraws(t *testing.T, m *model.Model, spec string, tier ...gpu.Option) gpu.Stats {
+	g, err := openGPU(t, slices.Concat([]gpu.Option{gpu.WithDevices(spec), gpu.WithDeviceTune(gpu.TuneOff)},
+		testTierOpts(t), tier)...)
 	if err != nil || g == nil {
 		noDevice(t, spec, err)
 	}
@@ -249,4 +278,5 @@ func rowDraws(t *testing.T, m *model.Model, spec string) {
 			t.Errorf("row %d drawn by another row's sampler drew its own tokens over %d steps: the gate cannot see a row's parameters dropped", i, steps)
 		}
 	}
+	return g.Stats()
 }

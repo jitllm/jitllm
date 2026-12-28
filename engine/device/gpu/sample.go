@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"math"
+	"math/bits"
 	"slices"
 
 	"github.com/jitllm/jitllm/backend"
@@ -109,18 +110,187 @@ func (g *devTier) prepRowDraws(head *nn.Head, bs, hb *blockScratch, n int) uint8
 			return 0
 		}
 	}
-	formed := func(gr, held *graph.Graph) bool {
+	// The widest rows each walk is formed at (prepRowWalk), the rows'
+	// logits' where it fits.
+	formed := func(gr, held *graph.Graph) int {
 		if gr == nil || gr != held {
-			return false
+			return 0
 		}
-		sv, ok := g.served[servedKey{kind: nn.PartSample, graph: gr, rows: bs.ragRows}]
-		return ok && sv != nil && !sv.bare
-	}
-	if forms&drawWalks != 0 && !formed(head.SampleWalk, hb.sampleWalk) ||
-		forms&drawWholes != 0 && !formed(head.Draws[nn.DrawRow], hb.wholeWalk) || !g.rowDrawBufs(bs) {
+		for w := g.walkRows(bs.ragRows); w > 0; w = g.narrowerWalk(w) {
+			if sv, ok := g.served[servedKey{kind: nn.PartSample, graph: gr, rows: w}]; ok && sv != nil && !sv.bare {
+				return w
+			}
+		}
 		return 0
 	}
+	var ws [2]int
+	if forms&drawWalks != 0 {
+		if ws[0] = formed(head.SampleWalk, hb.sampleWalk); ws[0] == 0 {
+			return 0
+		}
+	}
+	if forms&drawWholes != 0 {
+		if ws[1] = formed(head.Draws[nn.DrawRow], hb.wholeWalk); ws[1] == 0 {
+			return 0
+		}
+	}
+	if !g.rowDrawBufs(bs) {
+		return 0
+	}
+	for _, w := range ws {
+		if w > 0 && n > w && g.walkCutAt(bs, w) == nil {
+			return 0
+		}
+	}
+	bs.walkW, bs.wholeCuts = ws, 0
+	if ws[1] > 0 {
+		bs.wholeCuts = (wholeRows(head, n) + ws[1] - 1) / ws[1]
+	}
+	g.RowWalkDraws += n
+	if ws[0] > 0 && n > ws[0] {
+		g.RowWalkChunks += (n + ws[0] - 1) / ws[0]
+	}
+	if ws[1] > 0 && n > ws[1] {
+		g.RowWalkChunks += bs.wholeCuts
+	}
 	return forms
+}
+
+// wholeRows is the rows of a step's n wanted rows the whole row's walk runs
+// through: those to the last that draws by it, which lead the walks'
+// (nn.RowDraw).
+func wholeRows(head *nn.Head, n int) int {
+	whole := 0
+	for r, d := range head.RowDraws[:n] {
+		if d.Form != nn.DrawWalk {
+			whole = r + 1
+		}
+	}
+	return whole
+}
+
+// walkAlign is the rows a rows walk's chunk starts at a multiple of
+// (walkCutAt), so every view of it binds where a backend takes one: four
+// rows of words are 16 bytes, of the penalties 48 and of the walk words
+// 176, and a row of logits is a multiple of 4 bytes.
+const walkAlign = 4
+
+// walkGrain is the fewest rows a rows walk is formed at (narrowerWalk).
+const walkGrain = 8
+
+// walkRows is the rows a rows walk is first formed at over per-row logits
+// of rows rows: theirs, or RowWalkRows where that is fewer.
+func (g *devTier) walkRows(rows int) int {
+	if g.RowWalkRows > 0 && g.RowWalkRows < rows && !g.KeepsRowWalkWidth {
+		return max(walkAlign, g.RowWalkRows/walkAlign*walkAlign)
+	}
+	return rows
+}
+
+// narrowerWalk is the rows a rows walk is formed at where w does not fit:
+// the power of two below w down to walkGrain, 0 past it or where the tier
+// keeps the walks at their logits' rows (KeepsRowWalkWidth).
+func (g *devTier) narrowerWalk(w int) int {
+	if g.KeepsRowWalkWidth || w <= walkGrain {
+		return 0
+	}
+	return max(walkGrain, 1<<(bits.Len(uint(w-1))-1))
+}
+
+// walkCut is a rows walk's chunks at w rows (rowWalk): each chunk's first
+// row, the walk's inputs and the tokens bound there, and the two words of
+// its rows, the walk's and the whole row's walk's, in calls.
+type walkCut struct {
+	w      int
+	calls  backend.Buf
+	chunks []walkChunk
+}
+
+// walkChunk is one chunk of a walkCut.
+type walkChunk struct {
+	at                  int
+	ins                 [5]backend.Buf
+	tok                 [1]backend.Buf
+	walkCall, wholeCall backend.Buf
+}
+
+// walkCallStride is the bytes between a walkCut's call words: 256, the most
+// a backend asks a view's offset to be a multiple of.
+const walkCallStride = 256
+
+// free lets the cut's views and its words go; the views leave the buffers
+// they bind.
+func (c *walkCut) free() {
+	for i := range c.chunks {
+		ch := &c.chunks[i]
+		for _, b := range [...]backend.Buf{ch.ins[0], ch.ins[1], ch.ins[2], ch.ins[3], ch.ins[4], ch.tok[0], ch.walkCall, ch.wholeCall} {
+			if b != nil {
+				b.Free()
+			}
+		}
+	}
+	if c.calls != nil {
+		c.calls.Free()
+	}
+	c.chunks, c.calls = nil, nil
+}
+
+// walkCutAt is scratch bs's chunks of w rows over its rows' logits, made the
+// first time a step draws more rows than a walk formed at w: chunk c starts
+// at c*w, the last where its w rows end with the logits', so every view
+// holds the w rows its walk is formed at. Nil where the words do not fit or
+// a backend refuses a view's offset: the step's rows then read their logits
+// back. Callers hold g.mu, outside any Session.
+func (g *devTier) walkCutAt(bs *blockScratch, w int) *walkCut {
+	for i := range bs.walkCuts {
+		if bs.walkCuts[i].w == w {
+			return &bs.walkCuts[i]
+		}
+	}
+	rows, v := bs.ragRows, bs.ragVocab
+	if w%walkAlign != 0 || w >= rows || (rows-w)%walkAlign != 0 {
+		return nil
+	}
+	np, nw := len(nn.Penalties{}), len(nn.RowDraw{}.Walk)
+	n := (rows + w - 1) / w
+	size := 2 * n * walkCallStride
+	need := g.footprint(size)
+	if !g.room(need) {
+		return nil
+	}
+	defer g.scratchWin().close()
+	if g.winAhead(need) != nil {
+		return nil
+	}
+	calls, err := g.alloc(size)
+	if err != nil {
+		return nil
+	}
+	cut := walkCut{w: w, calls: calls, chunks: make([]walkChunk, n)}
+	view := func(b backend.Buf, off, size int) backend.Buf {
+		if err != nil {
+			return nil
+		}
+		var vb backend.Buf
+		vb, err = backend.View(b, off, size)
+		return vb
+	}
+	for c := range cut.chunks {
+		at := min(c*w, rows-w)
+		ch := &cut.chunks[c]
+		ch.at = at
+		ch.ins = [5]backend.Buf{view(bs.ragOut(), 4*at*v, 4*w*v), view(bs.rowWindow, 4*at*v, 4*w*v),
+			view(bs.rowPenalty, 4*at*np, 4*w*np), view(bs.rowWalk, 4*at*nw, 4*w*nw), view(bs.rowNone, 4*at, 4*w)}
+		ch.tok[0] = view(bs.ragTok, 4*at, 4*w)
+		ch.walkCall = view(calls, 2*c*walkCallStride, 4)
+		ch.wholeCall = view(calls, (2*c+1)*walkCallStride, 4)
+	}
+	if err != nil {
+		cut.free()
+		return nil
+	}
+	bs.walkCuts = append(bs.walkCuts, cut)
+	return &bs.walkCuts[len(bs.walkCuts)-1]
 }
 
 // drawWalks and drawWholes are the walks a ragged step's draw runs
@@ -183,7 +353,7 @@ func (g *devTier) rowDrawBufs(bs *blockScratch) bool {
 func (g *devTier) stageRowDraws(bs *blockScratch, head *nn.Head, n int, w func(backend.Buf, []byte), wAt func(backend.Buf, int, []byte)) {
 	l := g.lane
 	v, np, nw := bs.ragVocab, len(nn.Penalties{}), len(nn.RowDraw{}.Walk)
-	b := slices.Grow(l.rowHost[:0], 4*n*(np+nw)+4)
+	b := slices.Grow(l.rowHost[:0], 4*n*(np+nw)+4+8*len(bs.walkCuts)*n)
 	for _, d := range head.RowDraws[:n] {
 		for _, p := range d.Penalty {
 			b = binary.LittleEndian.AppendUint32(b, math.Float32bits(p))
@@ -203,10 +373,39 @@ func (g *devTier) stageRowDraws(bs *blockScratch, head *nn.Head, n int, w func(b
 		}
 	}
 	b = binary.LittleEndian.AppendUint32(b, uint32(whole))
+	// Each chunk's rows where a walk runs them a chunk at a time (rowWalk):
+	// the walk's, from the chunk's first row to the step's last, and the
+	// whole row's walk's to its last.
+	end := len(b)
+	walk, wholeCut := bs.cutOf(bs.walkW[0], n), bs.cutOf(bs.walkW[1], n)
+	if walk != nil {
+		for c := range (n + walk.w - 1) / walk.w {
+			b = binary.LittleEndian.AppendUint32(b, uint32(min(n, c*walk.w+walk.w)-walk.chunks[c].at))
+		}
+	}
+	if wholeCut != nil {
+		for c := range bs.wholeCuts {
+			at := wholeCut.chunks[c].at
+			b = binary.LittleEndian.AppendUint32(b, uint32(min(n, c*wholeCut.w+wholeCut.w, whole)-at))
+		}
+	}
 	l.rowHost = b
 	w(bs.rowPenalty, b[:4*n*np])
 	w(bs.rowWalk, b[4*n*np:4*n*(np+nw)])
-	w(bs.rowCalls, b[4*n*(np+nw):])
+	w(bs.rowCalls, b[4*n*(np+nw):end])
+	at := end
+	if walk != nil {
+		for c := range (n + walk.w - 1) / walk.w {
+			wAt(walk.calls, 2*c*walkCallStride, b[at:at+4])
+			at += 4
+		}
+	}
+	if wholeCut != nil {
+		for c := range bs.wholeCuts {
+			wAt(wholeCut.calls, (2*c+1)*walkCallStride, b[at:at+4])
+			at += 4
+		}
+	}
 	for r, d := range head.RowDraws[:n] {
 		if d.Penalty.Off() {
 			continue
@@ -235,34 +434,77 @@ func (g *devTier) stageRowDraws(bs *blockScratch, head *nn.Head, n int, w func(b
 // any row draws by it; then the whole row's walk through the last row that
 // draws by it (rowCalls), those rows leading the walks'.
 func (g *devTier) ragDraws(lc *launcher, bs, hb *blockScratch, forms uint8, n int) error {
-	ins := [...]backend.Buf{bs.ragOut(), bs.rowWindow, bs.rowPenalty, bs.rowWalk, bs.rowNone}
 	if forms&drawWalks != 0 {
-		sv, err := g.servedSampleAt(hb.sampleWalk, bs.ragRows)
-		if err != nil {
-			return err
-		}
-		sv.rows, sv.sl.tables[tableKey(composer.TableCall)] = n, bs.headCalls
-		if err := sv.run(g, lc, sv.inst, ins[:4], []backend.Buf{bs.ragTok}); err != nil {
+		if err := g.rowWalk(lc, bs, hb.sampleWalk, bs.walkW[0], n, 0, bs.headCalls); err != nil {
 			return err
 		}
 	}
 	if forms&drawWholes == 0 {
 		return nil
 	}
-	sv, err := g.servedSampleAt(hb.wholeWalk, bs.ragRows)
+	return g.rowWalk(lc, bs, hb.wholeWalk, bs.walkW[1], n, bs.wholeCuts, bs.rowCalls)
+}
+
+// cutOf is bs's chunks of w rows where a step of n rows runs a walk formed
+// at w a chunk at a time, nil where it runs it at once.
+func (bs *blockScratch) cutOf(w, n int) *walkCut {
+	if w == 0 || n <= w {
+		return nil
+	}
+	for i := range bs.walkCuts {
+		if bs.walkCuts[i].w == w {
+			return &bs.walkCuts[i]
+		}
+	}
+	return nil
+}
+
+// rowWalk runs walk gr, formed at w rows, over a step's n wanted rows: at
+// once where they are no more than w, its rows' word calls, else a chunk of
+// w at a time (walkCutAt), each chunk's rows its own word. wholes is the
+// chunks the whole row's walk runs, its rows leading the step's (its five
+// inputs), and 0 for the walk, which runs every chunk over four.
+func (g *devTier) rowWalk(lc *launcher, bs *blockScratch, gr *graph.Graph, w, n, wholes int, calls backend.Buf) error {
+	sv, err := g.servedSampleAt(gr, w)
 	if err != nil {
 		return err
 	}
-	sv.rows, sv.sl.tables[tableKey(composer.TableCall)] = n, bs.rowCalls
-	return sv.run(g, lc, sv.inst, ins[:], []backend.Buf{bs.ragTok})
+	k := 4
+	if wholes > 0 {
+		k = 5
+	}
+	cut := bs.cutOf(w, n)
+	if cut == nil {
+		ins := [...]backend.Buf{bs.ragOut(), bs.rowWindow, bs.rowPenalty, bs.rowWalk, bs.rowNone}
+		sv.rows, sv.sl.tables[tableKey(composer.TableCall)] = n, calls
+		return sv.run(g, lc, sv.inst, ins[:k], []backend.Buf{bs.ragTok})
+	}
+	chunks := (n + w - 1) / w
+	if wholes > 0 {
+		chunks = wholes
+	}
+	for c := range chunks {
+		ch := &cut.chunks[c]
+		call := ch.walkCall
+		if wholes > 0 {
+			call = ch.wholeCall
+		}
+		sv.rows, sv.sl.tables[tableKey(composer.TableCall)] = min(n, c*w+w)-ch.at, call
+		if err := sv.run(g, lc, sv.inst, ch.ins[:k], ch.tok[:]); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-// prepRowWalk forms the walk and the whole row's walk at rows rows
-// (ragDraws), at placement: a step forms nothing, and one whose walk did not
-// form reads its rows' logits back (prepRowDraws). The walks are a lever
-// over the rows' logits, not what runs a block: their buffers take only the
-// room the blocks leave (optional), after the card's page space is sized
-// (formRowWalks), and a card short of it forms none (RowWalksWithheld).
+// prepRowWalk forms the walk and the whole row's walk over per-row logits of
+// rows rows (ragDraws), at placement: a step forms nothing, and one whose
+// walk did not form reads its rows' logits back (prepRowDraws). The walks are
+// a lever over the rows' logits, not what runs a block: their buffers take
+// only the room the blocks leave (optional), after the card's page space is
+// sized (formRowWalks). Each is formed at the widest of rows and narrower
+// that fits (narrowerWalk), a step of more rows running it a chunk at a
+// time, and a card short of the narrowest forms none (RowWalksWithheld).
 // Callers hold g.mu.
 func (g *devTier) prepRowWalk(rows int) {
 	if g.bs == nil || !g.prewarming || g.spaceDue() {
@@ -275,13 +517,25 @@ func (g *devTier) prepRowWalk(rows int) {
 		if gr == nil {
 			continue
 		}
-		if _, err := g.servedSampleAt(gr, rows); err != nil {
-			if errors.As(err, new(partRoomError)) {
-				g.RowWalksWithheld++
-				g.walksOwed = true
-				continue
+		// The widest that fits of the logits' rows and narrower (walkRows,
+		// narrowerWalk): a step drawing more rows runs it a chunk at a time.
+		formed := false
+		for w := g.walkRows(rows); w > 0 && !formed; w = g.narrowerWalk(w) {
+			_, err := g.servedSampleAt(gr, w)
+			switch {
+			case err == nil:
+				formed = true
+				if g.RowWalkFormed == 0 || w < g.RowWalkFormed {
+					g.RowWalkFormed = w
+				}
+			case !errors.As(err, new(partRoomError)):
+				g.fail("the composed rows walk: " + err.Error())
+				formed = true
 			}
-			g.fail("the composed rows walk: " + err.Error())
+		}
+		if !formed {
+			g.RowWalksWithheld++
+			g.walksOwed = true
 		}
 	}
 }
