@@ -17,11 +17,11 @@ const (
 // decomposeUniform is OpUniform in words of 32 bits: Philox2x32-10 over the
 // counter (the key, the position) keyed by the seed, a map a round small
 // enough for a CPU's registers, each round's 32x32 product as four limbs of
-// 16 bits (limbProduct) and its two words kept for the next in one of two
-// scratches, each round reading the other's (a round written over what it
-// reads would race the threads a card clamps onto its last element, RULE
-// 13); then the first word's top 24 bits over 2^24 -- exact in a float, so
-// every device draws the same value.
+// 16 bits (limbProduct) and its two words kept in a scratch for the next,
+// which writes the other of two: a kernel's surplus threads repeat its last
+// key, so a round that wrote what it read could run that key's round twice.
+// Then the first word's top 24 bits over 2^24 -- exact in a float, so every
+// device draws the same value.
 func decomposeUniform(o graph.Op, c *Context) ([]Prim, error) {
 	if len(o.In) != 2 || len(o.Out) != 1 {
 		return nil, fmt.Errorf("a uniform of %d inputs into %d outputs", len(o.In), len(o.Out))
@@ -33,22 +33,24 @@ func decomposeUniform(o graph.Op, c *Context) ([]Prim, error) {
 	U, F, R := ir.U32, ir.F32, c.Step.Rows
 	keys, ctr, out := c.value(o.In[0]), c.value(o.In[1]), c.value(o.Out[0])
 	keys.Elem, ctr.Elem = U, U
-	states := [2]Operand{{Kind: OperandScratch, Name: out.Name + ".philox", Elem: U}, {Kind: OperandScratch, Name: out.Name + ".philox.b", Elem: U}}
+	states := [2]Operand{
+		{Kind: OperandScratch, Name: out.Name + ".philox0", Elem: U},
+		{Kind: OperandScratch, Name: out.Name + ".philox1", Elem: U},
+	}
 	ext := []int{R, 2 * W}
 	var prims []Prim
-	var state Operand
 	for round := range 10 {
-		state = states[round%2]
 		var x exprs
 		r, e := x.coord(0), x.coord(1)
 		e1 := x.op(OpAdd, U, e, x.u(uint32(W)))
 		var x0, x1 int
+		state, next := states[(round+1)%2], states[round%2]
 		in := []Operand{ctr}
 		if round == 0 {
 			in = append(in, keys)
 			x0, x1 = x.at(1, []int{R, W}, r, e), x.at(0, []int{R, 2}, r, x.u(1))
 		} else {
-			in = append(in, states[(round+1)%2])
+			in = append(in, state)
 			x0, x1 = x.at(1, ext, r, e), x.at(1, ext, r, e1)
 		}
 		k := x.op(OpAdd, U, x.at(0, []int{R, 2}, r, x.u(0)), x.u(uint32(round*philoxW)))
@@ -57,15 +59,15 @@ func decomposeUniform(o graph.Op, c *Context) ([]Prim, error) {
 		lo := x.op(OpAdd, U, p[0], x.op(OpShl, U, p[1], x.u(16)))
 		y0 := x.op(OpXor, U, x.op(OpXor, U, hi, k), x1)
 		prims = append(prims, Prim{Kind: PrimMap, Shape: []int{R, W}, In: in, Expr: x.e, Stores: []PrimStore{
-			{Out: state, Ax: []int{r, e}, Ext: ext, Value: y0},
-			{Out: state, Ax: []int{r, e1}, Ext: ext, Value: lo},
+			{Out: next, Ax: []int{r, e}, Ext: ext, Value: y0},
+			{Out: next, Ax: []int{r, e1}, Ext: ext, Value: lo},
 		}})
 	}
 	var x exprs
 	r, e := x.coord(0), x.coord(1)
 	top := x.op(OpShr, U, x.at(0, ext, r, e), x.u(8))
 	x.op(OpMul, F, x.un(OpCvtF32, F, x.un(OpBitcast, ir.I32, top)), x.f(1.0/(1<<24)))
-	return append(prims, Prim{Kind: PrimMap, Shape: []int{R, W}, In: []Operand{state}, Out: out, Expr: x.e}), nil
+	return append(prims, Prim{Kind: PrimMap, Shape: []int{R, W}, In: []Operand{states[1]}, Out: out, Expr: x.e}), nil
 }
 
 const limb16 = 0xFFFF

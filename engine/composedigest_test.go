@@ -46,8 +46,8 @@ func TestComposedCodesDigest(t *testing.T) {
 		defer g.Close()
 	}
 	got, keys := map[string][]uint64{}, map[string][]string{}
-	ran := 0
-	for _, src := range auditModels(t) {
+	ran, hit := 0, map[string]bool{}
+	for _, src := range auditList(t, false, picks != nil || os.Getenv("JITLLM_AUDIT_MODEL") != "") {
 		if picks != nil && !slices.ContainsFunc(picks, func(p string) bool { return strings.Contains(src.path, p) }) {
 			continue
 		}
@@ -79,10 +79,20 @@ func TestComposedCodesDigest(t *testing.T) {
 				}
 			}
 			ran++
+			for _, p := range picks {
+				if strings.Contains(src.path, p) {
+					hit[p] = true
+				}
+			}
 		})
 	}
 	if ran == 0 {
 		t.Fatal("no model was composed: this gate proved nothing")
+	}
+	for _, p := range picks {
+		if !hit[p] {
+			t.Errorf("JITLLM_DIGEST_MODELS picks %q, and no model it names was composed on this box", p)
+		}
 	}
 	if out != "" {
 		f, err := os.Create(out)

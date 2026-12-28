@@ -356,17 +356,36 @@ func requestJoinsWhileOthersDecode(t *testing.T, prompts JointSteps) {
 		got := make([]completion, len(reqs))
 		var wg sync.WaitGroup
 		release := holdGates(t, e, lm)
+		// The loop waits at the second row's first token until the long
+		// prompt is queued, so each of its chunks meets rows with nearly their
+		// whole generation left. Sent after a poll of the step count, it could
+		// reach the loop in the rows' last steps, and they retired under it.
+		in, queued := make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		resume := func() { once.Do(func() { close(queued) }) }
+		t.Cleanup(resume)
+		starts := 0
+		lm.loop.onStarted = func(*row) {
+			if starts++; starts == 2 {
+				close(in)
+				<-queued
+			}
+		}
 		for i := range 2 {
 			wg.Add(1)
 			go func() { defer wg.Done(); got[i] = complete(c, reqs[i]) }()
 		}
 		waitFor(t, "the first two to wait", func() bool { return waitingFor(lm.loop) == 2 })
 		release()
-		waitFor(t, "the first two to decode", func() bool {
-			return batchStats(t, c).GetSteps()-before.GetSteps() >= 2
-		})
+		select {
+		case <-in:
+		case <-time.After(time.Minute):
+			t.Fatal("the first two never began decoding")
+		}
 		wg.Add(1)
 		go func() { defer wg.Done(); got[2] = complete(c, reqs[2]) }()
+		waitFor(t, "the long prompt to wait", func() bool { return waitingFor(lm.loop) == 1 })
+		resume()
 		wg.Wait()
 
 		for i, g := range got {

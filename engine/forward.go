@@ -776,7 +776,7 @@ func OpenCPU(opts ...Option) (*cpudev.CPU, error) {
 	if err != nil {
 		return nil, fmt.Errorf("model: %w", err)
 	}
-	c.Tune = lo.store
+	c.Tune, c.Composers = lo.store, lo.composers
 	return c, nil
 }
 
@@ -789,6 +789,16 @@ func (s *Instance) deviceSeq() int {
 		return min(s.maxSeq+1, c.NCtx)
 	}
 	return s.maxSeq
+}
+
+// speculates is whether the instance is placed to speculate
+// (WithSpeculation): by default where the model drafts with a prediction
+// block.
+func (s *Instance) speculates() bool {
+	if s.opt.speculatesSet {
+		return s.opt.speculates
+	}
+	return s.c.NPredict > 0
 }
 
 // newInstanceOver is an instance over blocks [lo, hi) of a segment whose
@@ -1132,6 +1142,7 @@ func (s *Instance) placePlanned(ld nn.LayerDevice, pl nn.Placer, hi int) {
 	if pp, ok := ld.(nn.PagePlanner); ok {
 		s.streamByRate(pp, s.lo, hi)
 	}
+	s.offerNamed(s.lo, hi)
 	s.offerRuns(s.lo, hi)
 	if s.placeErr == nil {
 		s.rateFirst(hi)
@@ -1257,6 +1268,9 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) (err error) {
 		NFFNShExp: c.NFFNShExp,
 		// The block's own geometry is planFor's.
 		MixedGeom: c.MixedGeom(),
+		// A card forms a linear block's keep form only for an instance
+		// that may speculate.
+		Speculates: s.speculates(),
 	}
 	// A caller that did not list the CPU gives the instance's view none of
 	// the model's pages: a card pages through the process's cache, and
@@ -1306,6 +1320,7 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) (err error) {
 		s.placePlanned(ld, pl, hi)
 	} else {
 		s.placing, s.placeErr = true, nil
+		s.offerNamed(s.lo, hi)
 		s.offerRange(s.lo, hi)
 		if s.placeErr == nil {
 			s.placeErr = s.pageOnCards(s.lo, hi)
@@ -2313,8 +2328,14 @@ func (s *Instance) offerRange(lo, hi int) {
 				return
 			}
 			if !took && !s.opt.place.Strict {
-				s.noteDecline(fmt.Sprintf("%s declined block %d, which the placement names; "+
-					"the engine placed it instead", place.On, li))
+				// The device's own reason: a named block that does not fit
+				// says what did not.
+				why := ""
+				if er, ok := ld.(nn.ErrReporter); ok && er.Err() != "" {
+					why = " (" + er.Err() + ")"
+				}
+				s.noteDecline(fmt.Sprintf("%s declined block %d, which the placement names%s; "+
+					"the engine placed it instead", place.On, li, why))
 				po.Stream(li, place.Stream)
 				took = adm.PrepLayer(li, &plan, &w)
 			}
@@ -2365,6 +2386,35 @@ func (s *Instance) warmCode(d nn.LayerDevice, lo, hi int) {
 	}
 	if len(lis) > 0 {
 		w.WarmCode(lis, ps)
+	}
+}
+
+// offerNamed offers the blocks of [lo, hi) a placement names a device for
+// before any other: they are the caller's, and a block the engine places
+// first takes room a named one needs -- a streamed block's slot taken by
+// resident blocks the engine chose, and the block the caller streamed
+// declined for it.
+func (s *Instance) offerNamed(lo, hi int) {
+	if s.opt.place == nil {
+		return
+	}
+	// In runs, as offerRange offers: a run's first placed block warms the
+	// code of the rest.
+	onDev := func(li int) bool {
+		place, named := s.placeOf(li)
+		return named && !onCPU(place.On)
+	}
+	for li := lo; li < hi && s.placeErr == nil; {
+		if !onDev(li) {
+			li++
+			continue
+		}
+		end := li + 1
+		for end < hi && onDev(end) {
+			end++
+		}
+		s.offerRange(li, end)
+		li = end
 	}
 }
 
