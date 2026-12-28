@@ -278,6 +278,15 @@ type Config struct {
 	// where it is 0: a step wanting more rows than fit runs its head over them
 	// a chunk at a time (headChunk).
 	HeadRowBytes int
+	// RowWalkRows is the most rows the rows' walks (prepRowWalk) are formed
+	// at, the per-row logits' rows where it is 0. A step drawing more rows
+	// than a walk is formed at runs it over them a chunk at a time
+	// (rowWalk).
+	RowWalkRows int
+	// KeepsRowWalkWidth forms the rows' walks at the per-row logits' rows
+	// alone, withholding them where those do not fit, as the tier did
+	// before: the other arm of engine.TestRowWalksFormWhereTheirLogitsDoNot.
+	KeepsRowWalkWidth bool
 	// NoScratchReserve builds the batched scratch at the first prompt, as the
 	// device did before the reservation: the other arm of its gates.
 	NoScratchReserve bool
@@ -716,6 +725,11 @@ type Stats struct {
 	// to a block, its history or the page space (dropOptional): their rows
 	// draw on the host.
 	RowWalksWithheld int
+	// RowWalkRows is the narrowest rows a rows' walk was formed at, 0 for
+	// none; RowWalkDraws the joint steps' rows the walks drew, and
+	// RowWalkChunks the chunks they ran a step's rows in where those were
+	// more than a walk was formed at (rowWalk).
+	RowWalkRows, RowWalkDraws, RowWalkChunks int
 	// PickReads counts heads whose label pick ran on the device and read
 	// back the picked logits instead of the vocabulary (nn.Head.Pick).
 	PickReads int
@@ -1335,6 +1349,11 @@ func (s *Stats) add(o Stats) {
 	s.SampleWindowBytes += o.SampleWindowBytes
 	s.RowDrawsBack += o.RowDrawsBack
 	s.RowWalksWithheld += o.RowWalksWithheld
+	if o.RowWalkRows > 0 && (s.RowWalkRows == 0 || o.RowWalkRows < s.RowWalkRows) {
+		s.RowWalkRows = o.RowWalkRows
+	}
+	s.RowWalkDraws += o.RowWalkDraws
+	s.RowWalkChunks += o.RowWalkChunks
 	s.PickReads += o.PickReads
 	s.RecShared += o.RecShared
 	s.MatrixTiled += o.MatrixTiled

@@ -502,8 +502,13 @@ func (g *devTier) reserveRowsHead(bs *blockScratch, p *nn.LayerPlan) bool {
 // headRows is the rows of vocab logits a ragged step's per-row head holds on
 // scratch bs: its every row, or as many as HeadRowBytes allows.
 func (g *devTier) headRows(bs *blockScratch, vocab int) int {
-	limit := g.headRowLimit()
-	return max(1, min(bs.rows, limit/(4*max(vocab, 1))))
+	n := g.headRowLimit() / (4 * max(vocab, 1))
+	if n < bs.rows && n > walkAlign {
+		// A multiple of walkAlign rows: a rows walk's chunks start at one
+		// (walkCutAt).
+		n = n / walkAlign * walkAlign
+	}
+	return max(1, min(bs.rows, n))
 }
 
 // headRowLimit is the bytes a ragged step's per-row logits may hold:
@@ -576,6 +581,10 @@ func freeRagOut(bs *blockScratch) {
 			*b = nil
 		}
 	}
+	for i := range bs.walkCuts {
+		bs.walkCuts[i].free()
+	}
+	bs.walkCuts, bs.walkW, bs.wholeCuts = nil, [2]int{}, 0
 	bs.ragVocab, bs.ragRows = 0, 0
 	bs.rowWinLog, bs.rowWinSeq = nil, nil
 }
