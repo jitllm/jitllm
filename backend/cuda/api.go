@@ -37,6 +37,9 @@ type Device struct {
 	// uuidOK false is a refusal, never an all-zero UUID: see UUID.
 	uuid   [UUIDSize]byte
 	uuidOK bool
+	// stated is what NVML states of the card, read once at open before the
+	// context exists.
+	stated nvmlCard
 	// maxGrid is CU_DEVICE_ATTRIBUTE_MAX_GRID_DIM_X, the most blocks one
 	// launch may carry along x (2^31-1 from compute capability 3.0), or 0 when
 	// the driver would not say. See MaxGrid.
@@ -142,8 +145,8 @@ func (drv *Driver) roomForContext(d *Device) error {
 	if floor == 0 {
 		return nil
 	}
-	free, ok := drv.nvml.freeBytes(d.uuid, d.uuidOK)
-	if !ok || free >= floor {
+	free := d.stated.free
+	if !d.stated.freeOK || free >= floor {
 		return nil
 	}
 	return fmt.Errorf("cuda: device %d has %d MiB free, less than the %d MiB its threads' stacks take in a context: no context is created there, where one faults the card's copy engine and poisons every context the process holds on it",
@@ -196,6 +199,7 @@ func (drv *Driver) openDevice(ord int) (*Device, error) {
 		return nil, err
 	}
 	d.uuid, d.uuidOK = drv.deviceUUID(d.dev)
+	d.stated = drv.nvml.card(d.uuid, d.uuidOK)
 	if err := drv.roomForContext(d); err != nil {
 		return nil, err
 	}
@@ -251,7 +255,7 @@ func (drv *Driver) openDevice(ord int) (*Device, error) {
 		if drv.cuDeviceGetAttribute(&clk, attrClock, d.dev) == 0 && clk > 0 {
 			d.clockKHz = int(clk)
 		}
-		if k := drv.nvml.maxClockKHz(d.uuid, d.uuidOK); k > 0 {
+		if k := d.stated.clockKHz; k > 0 {
 			d.clockKHz = k
 		}
 		if drv.cuDeviceGetAttribute(&mclk, attrMemClock, d.dev) == 0 && mclk > 0 {

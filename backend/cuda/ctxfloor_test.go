@@ -37,19 +37,20 @@ func TestACardTooFullForAContextIsRefused(t *testing.T) {
 	if floor == 0 {
 		t.Fatal("the driver states no resident threads for the card: the floor checks nothing")
 	}
-	if _, ok := drv.nvml.freeBytes(h.uuid, h.uuidOK); !ok {
+	if !h.stated.freeOK {
 		t.Fatal("NVML states no free memory for the card: the floor checks nothing")
 	}
-	var checks []time.Duration
+	var reads []time.Duration
 	for range 21 {
 		start := time.Now()
-		if err := drv.roomForContext(h); err != nil {
-			t.Fatalf("the check on a card with room: %v", err)
+		c := drv.nvml.card(h.uuid, h.uuidOK)
+		reads = append(reads, time.Since(start))
+		if !c.freeOK || c.clockKHz != h.stated.clockKHz {
+			t.Fatalf("NVML's figures read again: %+v, at open %+v", c, h.stated)
 		}
-		checks = append(checks, time.Since(start))
 	}
-	slices.Sort(checks)
-	t.Logf("the check before a context: median %v, %v to %v over %d calls", checks[len(checks)/2], checks[0], checks[len(checks)-1], len(checks))
+	slices.Sort(reads)
+	t.Logf("NVML's figures for a card, read at open in one session: median %v, %v to %v over %d reads", reads[len(reads)/2], reads[0], reads[len(reads)-1], len(reads))
 	free := func() uint64 {
 		f, _, err := h.Mem()
 		if err != nil {
@@ -131,7 +132,7 @@ func TestACardTooFullForAContextIsRefused(t *testing.T) {
 	if left >= floor {
 		t.Fatalf("the holder left %d MiB free, not below the %d MiB floor: the refusal is untested", left>>20, floor>>20)
 	}
-	stated, _ := drv.nvml.freeBytes(h.uuid, h.uuidOK)
+	stated := drv.nvml.card(h.uuid, h.uuidOK).free
 	o = open(func() {})
 	t.Logf("with %d MiB free (NVML states %d MiB): %v", left>>20, stated>>20, o.err)
 	if o.err == nil || !strings.Contains(o.err.Error(), "no context is created there") {

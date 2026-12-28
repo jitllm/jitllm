@@ -60,39 +60,40 @@ func loadNVML() *nvml {
 	return n
 }
 
-// freeBytes is the memory free on the card uuid names, as NVML states it
-// with no context of this process on it; false where there is no NVML, no
-// UUID, or NVML does not know the card.
-func (n *nvml) freeBytes(uuid [UUIDSize]byte, ok bool) (uint64, bool) {
-	if n == nil || n.memInfo == nil || !ok || n.init() != 0 {
-		return 0, false
-	}
-	defer n.shutdown()
-	s := append([]byte(nvmlUUID(uuid)), 0)
-	var h unsafe.Pointer
-	var m nvmlMemory
-	if n.byUUID(&s[0], &h) != 0 || n.memInfo(h, &m) != 0 {
-		return 0, false
-	}
-	return m.free, true
+// nvmlCard is what NVML states of one card: the memory it has free, counted
+// across every process on it (freeOK false where NVML would not say), and
+// the most its multiprocessors issue at, in kHz (0 where NVML would not say:
+// a MIG instance's UUID names no card NVML clocks).
+type nvmlCard struct {
+	free     uint64
+	freeOK   bool
+	clockKHz int
 }
 
-// maxClockKHz is the most the multiprocessors of the card uuid names issue
-// at, in kHz, as NVML states it; 0 where there is no NVML, no UUID, or NVML
-// does not know the card or will not say (a MIG instance's UUID names no
-// card NVML clocks).
-func (n *nvml) maxClockKHz(uuid [UUIDSize]byte, ok bool) int {
+// card reads what NVML states of the card uuid names in one NVML session,
+// the zero nvmlCard where there is no NVML, no UUID, or NVML does not know
+// the card. A session costs tens of milliseconds (nvmlInit_v2), so an open
+// takes one.
+func (n *nvml) card(uuid [UUIDSize]byte, ok bool) nvmlCard {
+	var c nvmlCard
 	if n == nil || !ok || n.init() != 0 {
-		return 0
+		return c
 	}
 	defer n.shutdown()
 	s := append([]byte(nvmlUUID(uuid)), 0)
 	var h unsafe.Pointer
-	var mhz uint32
-	if n.byUUID(&s[0], &h) != 0 || n.maxClock(h, nvmlClockSM, &mhz) != 0 {
-		return 0
+	if n.byUUID(&s[0], &h) != 0 {
+		return c
 	}
-	return int(mhz) * 1000
+	var m nvmlMemory
+	if n.memInfo != nil && n.memInfo(h, &m) == 0 {
+		c.free, c.freeOK = m.free, true
+	}
+	var mhz uint32
+	if n.maxClock(h, nvmlClockSM, &mhz) == 0 {
+		c.clockKHz = int(mhz) * 1000
+	}
+	return c
 }
 
 // nvmlUUID is a card's UUID as NVML and nvidia-smi spell it.
