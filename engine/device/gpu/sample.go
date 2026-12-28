@@ -606,7 +606,7 @@ func (g *devTier) dropNarrowerWalks() {
 	var keys []servedKey
 	g.eachLane(func(l *lane) {
 		for sk, sv := range l.served {
-			if sv != nil && sv.optional && (sk.graph == bs.sampleWalk || sk.graph == bs.wholeWalk) && !run[sk] && !slices.Contains(keys, sk) {
+			if sv != nil && sv.optional && !sv.bare && (sk.graph == bs.sampleWalk || sk.graph == bs.wholeWalk) && !run[sk] && !slices.Contains(keys, sk) {
 				keys = append(keys, sk)
 			}
 		}
@@ -621,14 +621,7 @@ func (g *devTier) dropNarrowerWalks() {
 		return
 	}
 	g.dropGraph()
-	for _, sk := range keys {
-		g.eachLane(func(l *lane) {
-			if sv := l.served[sk]; sv != nil {
-				delete(l.served, sk)
-				g.dropPart(sv)
-			}
-		})
-	}
+	g.bareServed(func(k servedKey) bool { return slices.Contains(keys, k) })
 	for _, bb := range g.bbs {
 		if bb == nil {
 			continue
