@@ -10,9 +10,9 @@ import (
 	"github.com/jitllm/jitllm/internal/oracle"
 )
 
-// windowWords is hist as the forms read the repeat window (sample.window):
+// WindowWords is hist as the forms read the repeat window (sample.window):
 // each of n tokens' count in it, a float's bits.
-func windowWords(hist []int, n int) []uint32 {
+func WindowWords(hist []int, n int) []uint32 {
 	cnt := make([]float32, n)
 	for _, h := range hist {
 		cnt[h]++
@@ -54,7 +54,7 @@ func TestComposedCPUSampleRow(t *testing.T) {
 		for i, v := range logits {
 			lw[i] = math.Float32bits(v)
 		}
-		win := windowWords(hist, n)
+		win := WindowWords(hist, n)
 		vals := map[graph.ValueID][]uint32{
 			in["logits"]: lw, in["sample.window"]: win, in["sample.penalty"]: {math.Float32bits(pen), 0, 0},
 			in["sample.ids"]: append([]uint32(nil), ids...), in["sample.row"]: {math.Float32bits(invT), math.Float32bits(u)},

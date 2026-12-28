@@ -2,7 +2,6 @@ package engine
 
 import (
 	"errors"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -82,21 +81,15 @@ func censusGaps(t *testing.T, ms []auditModel) (features, projectors []string) {
 		if tpl, ok := censusTemplates()[modelRel(m.path)]; ok {
 			opts = append(opts, convert.WithChatTemplate(testmodels.Path(tpl)))
 		}
+		if m.head != "" {
+			// A head published alone takes its features joined to the trunk
+			// the sweep paired it with, as `jitllm convert -head` converts it.
+			opts = append(opts, convert.WithHead(m.head))
+		}
 		fs, err := convert.FeaturesOf(path, m.mmproj, opts...)
 		if errors.Is(err, convert.ErrPart) {
-			// A part takes its features joined to the trunk it was exported
-			// beside, as `jitllm convert -head` converts it.
-			trunk := trunkOf(m.path)
-			if trunk == "" {
-				t.Errorf("%s is part of a model and no trunk is paired with it (trunkPairs): %v", m.name, err)
-				continue
-			}
-			fs, err = convert.FeaturesOf(trunk, m.mmproj, append(opts, convert.WithHead(m.path))...)
-			if err != nil {
-				t.Errorf("%s joined to %s: %v", m.name, filepath.Base(trunk), err)
-				continue
-			}
-			t.Logf("%s: a part, counted joined to %s", m.name, filepath.Base(trunk))
+			t.Errorf("%s is part of a model and the sweep paired no trunk with it: %v", m.name, err)
+			continue
 		}
 		if err != nil {
 			// A file the converter refuses takes nothing; the gates that run
@@ -151,20 +144,6 @@ func ggufProjector(t *testing.T, p string) string {
 	return ggufKey(t, p, "clip.vision.projector_type")
 }
 
-// trunkOf is the trunk GGUF a prediction head published alone (convert.ErrPart)
-// joins, by trunkPairs; "" where none is paired or the box does not hold it.
-func trunkOf(p string) string {
-	t, ok := trunkPairs()[modelRel(p)]
-	if !ok {
-		return ""
-	}
-	q := testmodels.Path(t)
-	if _, err := os.Stat(q); err != nil {
-		return ""
-	}
-	return q
-}
-
 // modelRel is p relative to the model directory, with forward slashes.
 func modelRel(p string) string {
 	return filepath.ToSlash(strings.TrimPrefix(p, testmodels.Dir()+string(filepath.Separator)))
@@ -179,13 +158,5 @@ func censusTemplates() map[string]string {
 		"Mistral-7B-Instruct-v0.3-Q4_K_M.gguf": "Mistral-7B-Instruct-v0.3/tokenizer_config.json",
 		"synth-kimilinear":                     "Kimi-Linear-48B-A3B-Instruct/chat_template.jinja",
 		"synth-minimaxm2.gguf":                 "MiniMax-M2/chat_template.jinja",
-	}
-}
-
-// trunkPairs are the heads published alone, relative to the model directory,
-// and the trunk each was exported beside.
-func trunkPairs() map[string]string {
-	return map[string]string{
-		"synth-qwen4exp-mtp-head.gguf": "synth-qwen4exp-mtp-trunk.gguf",
 	}
 }
