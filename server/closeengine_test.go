@@ -11,9 +11,9 @@ import (
 )
 
 // closeBound is how long an engine on a card holding 64 requests' history may
-// take to close. jitllmd closes it after its HTTP grace on SIGTERM, and a
-// service manager stops waiting long before minutes.
-const closeBound = 20 * time.Second
+// take to close: jitllmd closes it on SIGTERM after its own 10 s of HTTP
+// grace. The close takes 0.3 s on a V100 here.
+const closeBound = 5 * time.Second
 
 // TestAClosingEngineReadsNothingHome loads Llama 3.2 1B wholly onto gpu:0,
 // answers 64 concurrent completions of their own text, so the card names
@@ -24,9 +24,10 @@ const closeBound = 20 * time.Second
 //
 // VIOLATION SIGNATURE: an Engine.Close that leaves the model's shared store
 // open has the card read every named page back and convert it for the host's
-// cache before freeing it: "the close read N named pages home" and a close
-// several times the bound (Llama 3.1 8B on a V100 after 128 requests at 64
-// concurrent: past two minutes).
+// cache before freeing it: "the close read 8432 named pages home" on a V100,
+// and a close ten times as long (3.4 s). The read grows with the history:
+// jitllmd serving Llama 3.1 8B there took past two minutes to exit after 128
+// requests at 64 concurrent.
 func TestAClosingEngineReadsNothingHome(t *testing.T) {
 	const name = "Llama-3.2-1B-Instruct-Q4_K_M.jlm"
 	requireDevice(t, "gpu:0")
