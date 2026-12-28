@@ -181,6 +181,9 @@ func (ps *prefillStreamer) start(pos int) {
 // does, and clears its stream mark. pos is the history's length.
 func (ps *prefillStreamer) stop(pos int) {
 	s := ps.s
+	// The names the prompt's pages took on the card reach it before the
+	// streamed blocks leave, so that they go home with them (releaseHome).
+	s.kv.flushPublish()
 	for _, li := range ps.streamed {
 		if !s.devAt(li) {
 			// Relocation already took it to the CPU during the prompt, history and
@@ -194,7 +197,7 @@ func (ps *prefillStreamer) stop(pos int) {
 			continue
 		}
 		if s.migrateKV(li, pos, false) && s.migrateRec(li, false) {
-			s.ld.ReleaseLayers(li, li+1)
+			s.releaseHome(li, li+1)
 			s.unmarkOnDev(li)
 		}
 		// A block whose history did not move to the CPU stays on the device,

@@ -2,22 +2,21 @@ package server
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"os"
-	"strconv"
+	"math"
+	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/jitllm/jitllm/engine"
+	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/nn"
 )
 
-// cancelPrefixText is a long prompt of varied sentences, so its tokens do not
-// repeat in a pattern a model would lock onto.
-func cancelPrefixText(n int) string {
+// turnText is a long prompt of varied sentences, so its tokens do not repeat
+// in a pattern a model locks onto.
+func turnText(n int) string {
 	var b strings.Builder
 	for i := 0; b.Len() < n*6; i++ {
 		fmt.Fprintf(&b, "Note %d: the courier left crate %d at dock %d before the %s shift, and the ledger read %d. ",
@@ -26,108 +25,194 @@ func cancelPrefixText(n int) string {
 	return b.String()
 }
 
-type cancelTurn struct {
+// turn is one generate of the gate: its tokens, each token's log-probability
+// and the margin over the runner-up, how it ended, and how much of its prompt
+// came from the store.
+type turn struct {
 	ids              []int32
+	lp, margin       []float64
+	reason           FinishReason
 	restored, prompt int
-	prefill          time.Duration
-	cancelled        bool
 }
 
-func cancelGenerate(t *testing.T, e *Engine, o GenerateOptions, cancelAt int) cancelTurn {
+// takeTurn generates o, cancelling it once it has produced cancelAt tokens
+// when cancelAt is positive.
+func takeTurn(t *testing.T, e *Engine, o GenerateOptions, cancelAt int) turn {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	var r cancelTurn
+	var r turn
 	err := e.Generate(ctx, o, func(ev Event) error {
 		switch ev.Kind {
 		case EventStarted:
-			r.restored, r.prompt, r.prefill = ev.Started.Restored, ev.Started.PromptTokens, ev.Started.Prefill
+			r.restored, r.prompt = ev.Started.Restored, ev.Started.PromptTokens
 		case EventToken:
-			if ev.Token.ID >= 0 {
-				r.ids = append(r.ids, ev.Token.ID)
-				if cancelAt > 0 && len(r.ids) == cancelAt {
-					cancel()
-				}
+			if ev.Token.ID < 0 {
+				return nil
 			}
+			r.ids = append(r.ids, ev.Token.ID)
+			if l := ev.Token.Logprob; l != nil {
+				r.lp = append(r.lp, float64(l.Logprob))
+				m := math.Inf(1)
+				if len(l.Top) > 1 {
+					m = float64(l.Top[0].Logprob - l.Top[1].Logprob)
+				}
+				r.margin = append(r.margin, m)
+			}
+			if cancelAt > 0 && len(r.ids) == cancelAt {
+				cancel()
+			}
+		case EventFinished:
+			r.reason = ev.Finished.Reason
 		}
 		return nil
 	})
-	if errors.Is(err, context.Canceled) {
-		r.cancelled = true
-		err = nil
-	}
-	if err != nil {
+	if err != nil && ctx.Err() == nil {
 		t.Fatalf("generate: %v", err)
+	}
+	if cancelAt > 0 && err == nil && r.reason != FinishCancelled {
+		t.Fatalf("the turn cancelled at token %d ended %v", cancelAt, r.reason)
 	}
 	return r
 }
 
-func TestCancelPrefixRepro(t *testing.T) {
-	models := strings.Split(os.Getenv("JITLLM_CANCELPREFIX_MODELS"), ",")
-	if models[0] == "" {
-		models = []string{"Qwen3-0.6B-Q8_0.jlm", "qwen35/Qwen3.5-0.8B-Q4_K_M.jlm"}
-	}
-	L := 2000
-	if v, err := strconv.Atoi(os.Getenv("JITLLM_CANCELPREFIX_LEN")); err == nil {
-		L = v
-	}
-	capCard := os.Getenv("JITLLM_CANCELPREFIX_CARD")
-	if capCard == "" {
-		capCard = "1200M"
-	}
-	wheres := strings.Split(os.Getenv("JITLLM_CANCELPREFIX_WHERE"), ",")
-	if wheres[0] == "" {
-		wheres = []string{"cpu", "card"}
-	}
-	const diverge = 40
-	for _, name := range models {
-		for _, where := range wheres {
-			for _, cancelAt := range []int{0, 3} {
-				for _, held := range []bool{true, false} {
-					t.Run(fmt.Sprintf("%s/%s/cancel=%d/held=%v", name, where, cancelAt, held), func(t *testing.T) {
-						path := modelPath(t, name)
-						ids := []string{nn.CPU}
-						if where == "card" {
-							devs := testdevices.Take(t, 1, "cuda:0")
-							ids = []string{devs[0] + "=" + capCard, nn.CPU}
-						}
-						e := New(admitConfig(Config{DefaultMaxSeq: L + 256, Version: "test"}))
-						t.Cleanup(e.Close)
-						lm, err := e.LoadModel(LoadOptions{Path: path, ModelID: "m", DeviceIDs: ids})
-						if err != nil {
-							t.Fatal(err)
-						}
-						p1 := lm.m.Vocab.Encode(cancelPrefixText(L), true)[:L]
-						tail := lm.m.Vocab.Encode(" Then the inspector asked which crate had gone missing.", false)
-						p2 := append(append([]int32(nil), p1[:L-diverge]...), tail...)
-						var sid string
-						if held {
-							s, err := e.CreateSession(SessionOptions{ModelID: "m", MaxSeq: L + 256})
-							if err != nil {
-								t.Fatal(err)
-							}
-							sid = s.id
-						}
-						opts := func(p []int32, n int) GenerateOptions {
-							o := GenerateOptions{Prompt: idsPrompt(p), MaxTokens: n, Sampling: &engine.Sampler{}}
-							if held {
-								o.SessionID = sid
-							} else {
-								o.ModelID = "m"
-							}
-							return o
-						}
-						max1 := 16
-						a := cancelGenerate(t, e, opts(p1, max1), cancelAt)
-						st1 := e.MemCacheStats(lm)
-						b := cancelGenerate(t, e, opts(p2, 8), 0)
-						st2 := e.MemCacheStats(lm)
-						t.Logf("REPRO %s %s cancel=%d held=%v: first %d tokens cancelled=%v restored %d/%d prefill %v; second restored %d/%d prefill %v (want ~%d); store after 1: %+v; after 2: %+v",
-							name, where, cancelAt, held, len(a.ids), a.cancelled, a.restored, a.prompt, a.prefill,
-							b.restored, b.prompt, b.prefill, L-diverge, st1.Store, st2.Store)
-					})
+// TestACancelledTurnsPrefixIsRestoredByTheNext is an embedder's conversation:
+// a long turn, cancelled while it generates, then the conversation again with
+// its last few dozen tokens changed. The second turn restores the first
+// one's prompt up to where the two part, less at most one prefill chunk (a
+// hybrid resumes only at a restore point, kept a page apart on the host and
+// at a chunk's end on a card); as much as it does when the first turn was
+// not cancelled, and with the same tokens; and it answers as the turn
+// computed whole on an engine with no store: the same tokens on the host,
+// and on a card the same tokens up to a near-tie, each token's
+// log-probability within the card's band. A dense model and a hybrid, each
+// on the CPU, wholly on a card, and split between a card and the CPU, where
+// a long prompt streams the CPU's blocks through the card
+// (engine.WithPrefillStream) and the history they wrote there comes home
+// with them.
+//
+// VIOLATION SIGNATURE: a streamed block that leaves the card without its
+// pages' names (prefillStreamer.stop releasing them rather than sending them
+// home) leaves the CPU blocks' history in no store, and the split arm's
+// second turn restores 0 of its prompt.
+func TestACancelledTurnsPrefixIsRestoredByTheNext(t *testing.T) {
+	const (
+		L, diverge = 1200, 40
+		// chunk bounds what a hybrid on a card gives back past where the
+		// prompts part: its restore points are kept at a chunk's end.
+		chunk = 512
+		// band is how far apart a token's log-probability may be on a card
+		// between a prompt partly restored and the same prompt computed
+		// whole: two forms of the remainder, summed in other orders (RULE
+		// 11c).
+		band = 1.0
+	)
+	for _, name := range []string{"Qwen3-0.6B-Q8_0.jlm", "qwen35/Qwen3.5-0.8B-Q4_K_M.jlm"} {
+		for _, where := range []string{"cpu", "card", "split"} {
+			t.Run(name+"/"+where, func(t *testing.T) {
+				path := modelPath(t, name)
+				c, err := jlm.Open(path)
+				if err != nil {
+					t.Fatal(err)
 				}
-			}
+				nl := int(c.Config().NLayer)
+				c.Close()
+				load := LoadOptions{Path: path, ModelID: "m", DeviceIDs: []string{nn.CPU}}
+				if where != "cpu" {
+					load.DeviceIDs = []string{testdevices.Take(t, 1, "cuda:0")[0], nn.CPU}
+					load.MaxDeviceBlocks = -1
+					if where == "split" {
+						load.MaxDeviceBlocks = nl / 2
+					}
+				}
+				open := func(cfg Config) *Engine {
+					cfg.DefaultMaxSeq, cfg.Version = L+256, "test"
+					e := New(admitConfig(cfg))
+					t.Cleanup(e.Close)
+					if _, err := e.LoadModel(load); err != nil {
+						t.Fatal(err)
+					}
+					return e
+				}
+				warm := open(Config{MemCacheBytes: 4 << 30})
+				lm, err := warm.resolveModel("m")
+				if err != nil {
+					t.Fatal(err)
+				}
+				p1 := lm.m.Vocab.Encode(turnText(L), true)[:L]
+				p2 := append(slices.Clone(p1[:L-diverge]),
+					lm.m.Vocab.Encode(" Then the inspector asked which crate had gone missing.", false)...)
+				second := func(sid string) GenerateOptions {
+					return GenerateOptions{SessionID: sid, Prompt: idsPrompt(p2), MaxTokens: 8,
+						Sampling: &engine.Sampler{}, Logprobs: true, TopLogprobs: 2}
+				}
+				conversation := func(e *Engine, cancelAt int) turn {
+					s, err := e.CreateSession(SessionOptions{ModelID: "m", MaxSeq: L + 256})
+					if err != nil {
+						t.Fatal(err)
+					}
+					first := takeTurn(t, e, GenerateOptions{SessionID: s.id, Prompt: idsPrompt(p1), MaxTokens: 16,
+						Sampling: &engine.Sampler{}}, cancelAt)
+					if first.restored != 0 {
+						t.Fatalf("the first turn restored %d positions from an empty store", first.restored)
+					}
+					placed := s.in().GPULayers()
+					switch streamed, _ := s.in().PrefillStreams(); {
+					case where == "cpu" && placed != 0, where == "card" && placed != nl:
+						t.Fatalf("PRECONDITION: %d of %d blocks on the card, the arm wants %s", placed, nl, where)
+					case where == "split" && (placed == 0 || placed == nl || streamed == 0):
+						t.Fatalf("PRECONDITION: %d of %d blocks on the card, %d prompts streamed: the split arm "+
+							"never streamed its CPU blocks through the card", placed, nl, streamed)
+					}
+					got := takeTurn(t, e, second(s.id), 0)
+					if err := e.CloseSession(s.id); err != nil {
+						t.Fatal(err)
+					}
+					return got
+				}
+				cancelled := conversation(warm, 3)
+				whole := conversation(open(Config{MemCacheBytes: 4 << 30}), 0)
+				cold := open(Config{NoMemCache: true})
+				s, err := cold.CreateSession(SessionOptions{ModelID: "m", MaxSeq: L + 256})
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := takeTurn(t, cold, second(s.id), 0)
+				t.Logf("%s on %s: the second turn restored %d of %d after a cancelled turn, %d after a whole one, %d with no store; tokens %v, computed whole %v",
+					name, where, cancelled.restored, cancelled.prompt, whole.restored, want.restored, cancelled.ids, want.ids)
+
+				if lo := L - diverge - chunk; cancelled.restored < lo || cancelled.restored > L-diverge {
+					t.Fatalf("the second turn restored %d of its prompt's %d positions, which part from the "+
+						"cancelled turn's at %d: want at least %d", cancelled.restored, cancelled.prompt, L-diverge, lo)
+				}
+				if cancelled.restored != whole.restored || !slices.Equal(cancelled.ids, whole.ids) {
+					t.Fatalf("after a cancelled turn the second restored %d and answered %v; after a whole one %d and %v",
+						cancelled.restored, cancelled.ids, whole.restored, whole.ids)
+				}
+				if want.restored != 0 || len(cancelled.lp) != len(cancelled.ids) || len(want.lp) != len(want.ids) {
+					t.Fatalf("the cold engine restored %d; log-probabilities for %d of %d and %d of %d tokens",
+						want.restored, len(cancelled.lp), len(cancelled.ids), len(want.lp), len(want.ids))
+				}
+				if where == "cpu" {
+					if !slices.Equal(cancelled.ids, want.ids) {
+						t.Fatalf("restored the second turn answered %v, computed whole %v", cancelled.ids, want.ids)
+					}
+					return
+				}
+				for i := range min(len(cancelled.ids), len(want.ids)) {
+					if d := math.Abs(cancelled.lp[i] - want.lp[i]); cancelled.ids[i] == want.ids[i] && d > band {
+						t.Fatalf("token %d: log-probability %.3f restored, %.3f computed whole: %.3f apart, the band is %.1f",
+							i, cancelled.lp[i], want.lp[i], d, band)
+					}
+					if cancelled.ids[i] != want.ids[i] {
+						if m := min(cancelled.margin[i], want.margin[i]); m > band {
+							t.Fatalf("token %d: restored %d, computed whole %d, with a margin of %.3f over the runner-up",
+								i, cancelled.ids[i], want.ids[i], m)
+						}
+						break
+					}
+				}
+			})
 		}
 	}
 }
