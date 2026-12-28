@@ -405,6 +405,32 @@ func (g *devTier) reclaim(n uint64, cur, lo, hi int) bool {
 	return true
 }
 
+// streamFor makes a streamed block's page-in room where no streamed block
+// is left to page out: the highest resident block no one pinned or is
+// reading is streamed too, and goes (reclaim), until n fits. A history, a
+// seat or a scratch that grew into the slot the streamed blocks swapped
+// through leaves them none, and a streamed block takes its room only from
+// the streamed. Callers hold g.mu, between submissions.
+func (g *devTier) streamFor(n uint64, cur, lo, hi int) bool {
+	if !g.stream[cur] {
+		return false
+	}
+	for !g.reclaim(n, cur, lo, hi) {
+		v := -1
+		for li, l := range g.layers {
+			if li > v && li != cur && l != nil && l.pg != nil && l.pg.in && l.pg.bytes > 0 && l.pg.uses == 0 && !g.pinned[li] && !g.stream[li] {
+				v = li
+			}
+		}
+		if v < 0 {
+			return false
+		}
+		g.stream[v] = true
+	}
+	g.Slots = g.slots()
+	return true
+}
+
 // victimHeld reports a block victim would take but for a submission reading
 // it (page.uses). Callers hold g.mu.
 func (g *devTier) victimHeld(cur int, streamed bool) bool {
@@ -899,7 +925,7 @@ func (g *devTier) pageInHold(li, lo, hi int) bool {
 	// already held and is absent only after trim took it. Without room the
 	// page-in proceeds without it and packs on the host. Passing the bytes this
 	// block still owes keeps the staging from taking the page-in's room.
-	if need := l.pg.bytes + l.pg.round; !g.kvCompact(need, nil) && !g.reclaim(need, li, lo, hi) && !g.dropRecSnaps(need) && !g.fromPeers(need, false, true) {
+	if need := l.pg.bytes + l.pg.round; !g.kvCompact(need, nil) && !g.reclaim(need, li, lo, hi) && !g.dropRecSnaps(need) && !g.streamFor(need, li, lo, hi) && !g.fromPeers(need, false, true) {
 		// reclaim's wait for a held victim lets g.mu go: another session may
 		// have paged this block in meanwhile, into the very room asked for.
 		if l.pg.in {
@@ -915,7 +941,7 @@ func (g *devTier) pageInHold(li, lo, hi int) bool {
 	// spend it between the reclaim and the uploads.
 	before, held := g.claim(l.pg.bytes + l.pg.round + g.reserved() + g.slack())
 	if !held {
-		if need := l.pg.bytes + l.pg.round; g.reclaim(need, li, lo, hi) || g.dropRecSnaps(need) || g.fromPeers(need, false, true) {
+		if need := l.pg.bytes + l.pg.round; g.reclaim(need, li, lo, hi) || g.dropRecSnaps(need) || g.streamFor(need, li, lo, hi) || g.fromPeers(need, false, true) {
 			before, held = g.claim(l.pg.bytes + l.pg.round + g.reserved() + g.slack())
 		}
 		if !held {
