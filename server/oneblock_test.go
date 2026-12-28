@@ -16,14 +16,16 @@ import (
 
 // TestABlockLeavingNoPromptRoomIsDeclined is the gate on the device's decline
 // of a block it would hold with no prompt chunk's scratch beside it
-// (JITLLM_TEST_DEVICES, default cuda:0). The card is free, and the tier
-// reserves no prompt width (gpu.Config.NoPromptWidth), as a card with no room
-// for one does: the case on any card and either backend. The tier before the
-// decline (gpu.Config.KeepsRowlessBlock) is the control: it must place blocks
-// there with every prompt a row a call (gpu.GPU.ChunkRows 1), or the arm
-// never selected the case. The shipping tier must place none at chunk rows
-// 1, decline them by name, and run a prompt on the CPU. With the card listed
-// alone there is no CPU to decline to, and the load must be refused by name.
+// (JITLLM_TEST_DEVICES, default cuda:0). The card is free, the placement puts
+// the last block on it and the rest and the head on the CPU, and the tier
+// finds no room for a prompt width (gpu.Config.NoPromptWidth), as a card
+// with no room for one does: the case on any card and either backend. The
+// tier before the decline (gpu.Config.KeepsRowlessBlock) is the control: it
+// must place the block there with every prompt a row a call
+// (gpu.GPU.ChunkRows 1), or the arm never selected the case. The shipping
+// tier must place none at chunk rows 1, decline it by name, and run a prompt
+// on the CPU. With the card listed alone there is no CPU to decline to, and
+// the load must be refused by name.
 //
 // VIOLATION SIGNATURE. Without the decline the shipping tier places the
 // blocks at chunk rows 1: "takes every prompt a row a call".
@@ -31,9 +33,6 @@ func TestABlockLeavingNoPromptRoomIsDeclined(t *testing.T) {
 	spec := testdevices.Take(t, 1, "cuda:0")[0]
 	path := modelPath(t, "Qwen3-0.6B-Q8_0.jlm")
 	listed := []string{spec, nn.CPU}
-	if testdevices.Selected() {
-		listed = []string{"auto"}
-	}
 	noWidth := func(keeps bool) func(*gpu.Config) {
 		return func(c *gpu.Config) { c.NoPromptWidth, c.KeepsRowlessBlock = true, keeps }
 	}
@@ -42,10 +41,10 @@ func TestABlockLeavingNoPromptRoomIsDeclined(t *testing.T) {
 		blocks, layers, rows int
 		why                  string
 	}
-	load := func(devs []string, tc func(*gpu.Config)) (placed, error) {
+	load := func(devs []string, place string, tc func(*gpu.Config)) (placed, error) {
 		e := New(admitConfig(Config{Version: "test", NoMemCache: true}))
 		defer e.Close()
-		lm, err := e.LoadModel(LoadOptions{Path: path, ModelID: "m", DeviceIDs: devs, tierConfig: tc})
+		lm, err := e.LoadModel(LoadOptions{Path: path, ModelID: "m", DeviceIDs: devs, Placement: place, tierConfig: tc})
 		if err != nil {
 			return placed{}, err
 		}
@@ -61,7 +60,10 @@ func TestABlockLeavingNoPromptRoomIsDeclined(t *testing.T) {
 			MaxTokens: 1, IgnoreEOS: true, Sampling: &engine.Sampler{}}, func(Event) error { return nil })
 	}
 
-	k, err := load(listed, noWidth(true))
+	// One block on the card and the rest, head included, on the CPU: the
+	// embedder's placement.
+	one := "27=" + spec + ",*=cpu,head=cpu"
+	k, err := load(listed, one, noWidth(true))
 	if err != nil {
 		t.Fatalf("the tier before the decline, %v: %v", listed, err)
 	}
@@ -70,7 +72,7 @@ func TestABlockLeavingNoPromptRoomIsDeclined(t *testing.T) {
 	}
 	t.Logf("before the decline: %d of %d blocks on %s, every prompt a row a call", k.blocks, k.layers, spec)
 
-	p, err := load(listed, noWidth(false))
+	p, err := load(listed, one, noWidth(false))
 	switch {
 	case err != nil:
 		t.Errorf("the shipping tier, %v: %v", listed, err)
@@ -82,7 +84,7 @@ func TestABlockLeavingNoPromptRoomIsDeclined(t *testing.T) {
 		t.Logf("the shipping tier: %d of %d blocks on %s, chunk rows %d, a prompt ran: %s", p.blocks, p.layers, spec, p.rows, p.why)
 	}
 
-	c, err := load([]string{spec}, noWidth(false))
+	c, err := load([]string{spec}, "", noWidth(false))
 	var de *DeviceError
 	switch {
 	case err != nil && (errors.As(err, &de) || strings.Contains(err.Error(), "the CPU is not one of the devices listed")):
