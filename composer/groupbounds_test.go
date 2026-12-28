@@ -22,7 +22,7 @@ import (
 // workgroup's, or the figure is not load-bearing here.
 func TestPromptFormsAreSizedByTheWorkgroupMemoryTheDeviceStates(t *testing.T) {
 	unit := composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: ir.SubgroupLanes, Units: 80, Regs: 32,
-		ThreadRegs: 255, Shared: 96 << 10, Matrix: [3]int{16, 16, 16}, ScaleAdd: true, Fragment: ir.MMAVolta(),
+		ThreadRegs: 255, Shared: 96 << 10, GroupShared: 96 << 10, Matrix: [3]int{16, 16, 16}, ScaleAdd: true, Fragment: ir.MMAVolta(),
 		ExactDiv: true, HalfPairs: true, VectorLoads: true, Buffers: 32}
 	step := composer.Step{Rows: 512, Page: 64, Keys: 4096, Seqs: 1, ActWindow: 32}
 	attend := func(h, hk, dim int) func(composer.Device) ([]composer.Code, error) {

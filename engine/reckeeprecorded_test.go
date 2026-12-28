@@ -57,7 +57,8 @@ func TestAKeepingStepIsRecordedAndReplayed(t *testing.T) {
 					want := plainGreedy(t, m, prompt, n, g, openOpts...)
 
 					before := g.Stats()
-					got, st, onDev := specGreedyDev(t, m, openOpts, prompt, n, g, oracleFor(name, want),
+					oracle := oracleFor(name, want)
+					got, st, onDev := specGreedyDev(t, m, openOpts, prompt, n, g, oracle,
 						WithSpecDraft(3), WithSpecRollback(SpecRollbackRows))
 					after := g.Stats()
 					replays, kept := after.Replays-before.Replays, after.KeptReplays-before.KeptReplays
@@ -69,6 +70,7 @@ func TestAKeepingStepIsRecordedAndReplayed(t *testing.T) {
 					if st.Rounds == 0 {
 						t.Fatalf("%s on %s: the speculation ran no round, so no step kept its rows", name, spec)
 					}
+					specRan(t, name+" on "+spec, draftsAgree(name, oracle), st.Drafted, st.Accepted)
 					if !slices.Equal(got, want) {
 						t.Errorf("%s on %s: the rows rollback answers %v against the plain decode's %v", name, spec, got, want)
 					}

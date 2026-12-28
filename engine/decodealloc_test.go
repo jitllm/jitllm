@@ -184,7 +184,7 @@ func TestDecodeDoesNotAllocate(t *testing.T) {
 			p := testmodels.Path(name)
 			// The host's tuners pinned: they settle over hundreds of tokens,
 			// allocating as they choose, and the gate cannot tell when that is
-			// done. The device's split tuner runs at load and keeps its default.
+			// done.
 			// The arms that need a model opened their own way run first and close
 			// it before the shared one opens, so one copy is resident at a time:
 			// olmoe twice is 9 GiB, past scripts/cap 8G's MemoryHigh, where the
@@ -456,19 +456,20 @@ func TestDecodeDoesNotAllocate(t *testing.T) {
 				// nothing. A card of its own: a head another arm placed there
 				// resident would be adopted.
 				t.Run(spec+"/decode-streamed-head", func(t *testing.T) {
-					gs, err := openGPU(t, append([]gpu.Option{gpu.WithDevices(spec)}, testTierOpts(t)...)...)
+					on := oneNamed(spec)
+					gs, err := openGPU(t, append([]gpu.Option{gpu.WithDevices(on)}, testTierOpts(t)...)...)
 					if err != nil || gs == nil {
-						noDevice(t, spec, err)
+						noDevice(t, on, err)
 					}
 					defer gs.Close()
 					io := append(append([]Option(nil), instOpts2...),
-						WithPlacement(Placement{Rest: &Place{On: spec}, Head: &Place{On: spec, Stream: true}}))
+						WithPlacement(Placement{Rest: &Place{On: on}, Head: &Place{On: on, Stream: true}}))
 					decodeAllocs(t, m, gs, io...)
 					n := gs.Stats().HeadsStreamed
 					if !m.Cfg.TiedEmbd && n == 0 {
-						t.Fatalf("an untied head placed streamed on %s was not a page: this arm measured a resident head", spec)
+						t.Fatalf("an untied head placed streamed on %s was not a page: this arm measured a resident head", on)
 					}
-					t.Logf("%d streamed projection(s) placed", n)
+					t.Logf("%d streamed projection(s) placed on %s", n, on)
 				})
 				// Every block served whole by the composer, and the head
 				// on a tier of its own, with the prompt's
@@ -503,6 +504,18 @@ func TestDecodeDoesNotAllocate(t *testing.T) {
 			}
 		})
 	}
+}
+
+// oneNamed is a sweep's device spec as one device a placement can name. A
+// bare cuda or vulkan opens every card of its backend, and a tier names none
+// of several (Place.On), so on a host with two cards a placement on "vulkan"
+// finds no device: the first card is named by its ordinal instead.
+func oneNamed(spec string) string {
+	switch spec {
+	case "cuda", "vulkan":
+		return spec + ":0"
+	}
+	return spec
 }
 
 // composedAllocModels are the models whose composed step the gate measures:

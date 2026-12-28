@@ -50,7 +50,7 @@ func TestADeviceCallFromInsideASessionCompletes(t *testing.T) {
 		}
 	case <-time.After(30 * time.Second):
 		t.Fatal("a Free/Alloc/Write issued inside a Session did not return in 30 s: the owner goroutine is " +
-			"waiting on itself (the deadlock that hung gemma-3-27b in the split tuner)")
+			"waiting on itself (the deadlock that hung gemma-3-27b)")
 	}
 	if n := backend.CountersOf(d).OwnerCalls() - before; n < 4 {
 		t.Fatalf("%d owner-thread call(s) counted, want 4: the calls did not take the inline path", n)

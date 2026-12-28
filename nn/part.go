@@ -35,8 +35,9 @@ const (
 	// PartNonCausal is a non-causal call's block whole: a span's rows, one
 	// run (the card's runserve.go).
 	PartNonCausal
-	// PartRows is a span's rows apart from its blocks: a run's entry or
-	// head (the card's picrows.go).
+	// PartRows is rows apart from any block's step: a run's entry or head,
+	// or a chained run's block, a part of its own over its input's rows (the
+	// card's picrows.go).
 	PartRows
 	// PartConv is a convolutional block whole, at its input grid's rows.
 	PartConv
