@@ -714,32 +714,21 @@ func (g *devTier) typedSeats(li int, bl *layer) int {
 // seatsAsked is how many sessions' pages an attention block's admission asks
 // for (pagedLayerBytes). Inside a placement it is every seat
 // (Config.Sessions), the working set the sessions the load plans for bring.
-// Outside one -- a reclaim, a reoffer -- it is the sessions holding history
-// here, one at least: a block an idle model takes back costs what it holds,
-// and a session that attaches later takes pages as it writes rows, sending
-// blocks home where the card has no room for them, as after the load.
-// Callers hold g.mu.
+// Outside one -- a reclaim, a reoffer -- it is the sessions attached here
+// (sess, the zero session aside), one at least: a block an idle model takes
+// back costs what it holds, and a session that attaches later takes pages as
+// it writes rows, sending blocks home where the card has no room for them,
+// as after the load. Callers hold g.mu.
 func (g *devTier) seatsAsked() uint64 {
+	all := g.sessions()
 	if g.placing || g.ReclaimAsksEverySeat {
-		return g.sessions()
+		return all
 	}
-	seen := map[uint64]bool{}
-	for _, bl := range g.layers {
-		if bl == nil || !bl.ok {
-			continue
-		}
-		for sid, kvp := range bl.kv {
-			if kvp.paged {
-				seen[sid] = true
-			}
-		}
+	n := len(g.sess)
+	if g.sess[0] != nil {
+		n--
 	}
-	for _, m := range g.histCopies {
-		for sid := range m {
-			seen[sid] = true
-		}
-	}
-	return uint64(max(1, len(seen)))
+	return min(all, uint64(max(1, n)))
 }
 
 // pagedLayerBytes is what placing another attention block costs: a layer at
