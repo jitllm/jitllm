@@ -370,10 +370,10 @@ type Engine struct {
 	memReader func() MemoryChange
 	// tries are the policy's opens of a card in flight (reopen), which Close
 	// waits for.
-	tries sync.WaitGroup
-	order     []string
-	priority  bool
-	favored   string
+	tries    sync.WaitGroup
+	order    []string
+	priority bool
+	favored  string
 
 	preempt preemptStats
 	// orch is the orchestrator's record of the moves it made.
@@ -3726,7 +3726,7 @@ func (e *Engine) reopenTier(lm *LoadedModel) (bool, error) {
 	if err != nil || g == nil {
 		return false, err
 	}
-	return e.seatTier(lm, g)
+	return e.seatTier(lm, g, nil)
 }
 
 // reopenOpen is reopenTier's open, which takes none of the engine's or the
@@ -3747,19 +3747,22 @@ func (e *Engine) loaded(lm *LoadedModel) bool {
 }
 
 // seatTier sets tier g, which reopenOpen opened, in place as lm's, and places
-// the model's instances on it with no block there. A model that has a tier
-// by then, or is no longer loaded, keeps what it has and g is closed. It
-// reports whether the model has a tier now.
-func (e *Engine) seatTier(lm *LoadedModel, g *gpu.GPU) (bool, error) {
+// the model's instances on it with no block there. With old the tier it
+// replaces (swap), every block and its history comes home from old first
+// (engine.Instance.SetDeviceLayers) and old is closed once none is left on
+// it. A model whose tier is not old by then, or that is no longer loaded,
+// keeps what it has and g is closed. It reports whether g is the model's
+// tier now.
+func (e *Engine) seatTier(lm *LoadedModel, g, old *gpu.GPU) (bool, error) {
 	if !e.loaded(lm) {
 		g.Close()
 		return false, nil
 	}
 	lm.attachMu.Lock()
-	if lm.gpuTier() != nil {
+	if lm.gpuTier() != old {
 		lm.attachMu.Unlock()
 		g.Close()
-		return true, nil
+		return false, nil
 	}
 	held := e.sessionsOf(lm)
 	for _, s := range held {
@@ -3774,13 +3777,16 @@ func (e *Engine) seatTier(lm *LoadedModel, g *gpu.GPU) (bool, error) {
 	if dev == nil {
 		return false, nil
 	}
-	if err := lm.attachInst(dev); err != nil {
+	if err := lm.attachInst(dev, old == nil); err != nil {
 		return true, err
 	}
 	for _, s := range e.sessionsOf(lm) {
 		if err := e.bindSession(s); err != nil {
 			return true, err
 		}
+	}
+	if old != nil {
+		old.Close()
 	}
 	return true, nil
 }
@@ -3882,7 +3888,7 @@ func (e *Engine) bindSessionLocked(s *Session) error {
 	if dev == nil {
 		return nil
 	}
-	if err := s.lm.attachInst(dev); err != nil {
+	if err := s.lm.attachInst(dev, true); err != nil {
 		return err
 	}
 	s.tier.Store(&tierBox{dev})
@@ -3890,20 +3896,21 @@ func (e *Engine) bindSessionLocked(s *Session) error {
 	return nil
 }
 
-// attachInst places lm's instances on dev, the tier's device. The device is
-// the instance's: the first session (or PlaceModel) to see it places the
+// attachInst places lm's instances on dev, the tier's device, as many blocks
+// as each held on its last device where held says so, else none. The device
+// is the instance's: the first session (or PlaceModel) to see it places the
 // instance there, and every other finds it placed.
-func (lm *LoadedModel) attachInst(dev nn.LayerDevice) error {
+func (lm *LoadedModel) attachInst(dev nn.LayerDevice, held bool) error {
 	var err error
 	ierr := lm.inst.Place(func(in *engine.Instance) {
 		if lm.instDev == dev {
 			return
 		}
-		if err = placeOn(in, dev); err != nil {
+		if err = placeOn(in, dev, held); err != nil {
 			return
 		}
 		for _, x := range lm.instances()[1:] {
-			if perr := x.Place(func(x *engine.Instance) { err = placeOn(x, dev) }); perr != nil && err == nil {
+			if perr := x.Place(func(x *engine.Instance) { err = placeOn(x, dev, held) }); perr != nil && err == nil {
 				err = perr
 			}
 			if err != nil {
@@ -3921,13 +3928,14 @@ func (lm *LoadedModel) attachInst(dev nn.LayerDevice) error {
 	return nil
 }
 
-// placeOn places in's blocks on dev, as many as it held on its last device.
-func placeOn(in *engine.Instance, dev nn.LayerDevice) error {
+// placeOn places in's blocks on dev, as many as it held on its last device
+// where held says so, else none.
+func placeOn(in *engine.Instance, dev nn.LayerDevice, held bool) error {
 	prev := in.GPULayers()
 	if err := in.SetDeviceLayers(dev, 0); err != nil {
 		return err
 	}
-	if prev > 0 {
+	if held && prev > 0 {
 		in.SetGPULayers(prev)
 	}
 	return nil

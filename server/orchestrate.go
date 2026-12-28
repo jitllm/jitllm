@@ -218,7 +218,7 @@ func (e *Engine) PlaceModel(id string) (int, error) {
 	if lm.turns != nil {
 		return 0, fmt.Errorf("%w: model %q takes turns on its card with the other models there", ErrPlacement, id)
 	}
-	if err := lm.attachInst(dev); err != nil {
+	if err := lm.attachInst(dev, true); err != nil {
 		return 0, err
 	}
 	limit := lm.m.Cfg.NLayer

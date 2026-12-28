@@ -7,7 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/engine"
+	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/nn"
 )
@@ -169,8 +171,7 @@ func TestAStatedCardBudgetIsNotGrown(t *testing.T) {
 // card is still full opens nothing, and returns while its try of the card
 // is still opening: the watch, and an unload waiting for the policy, wait
 // for no open. Once the program frees 2.5 GiB, a call's try opens the card
-// the load could not, and the next call places every block there with the
-// projection, which the open's attach placed no block to offer it beside
+// the load could not and places every block there with the projection, which the open's attach placed no block to offer it beside
 // (engine.Instance.OfferHead), and a generate runs on it. auto opens every
 // card of its backend, so the gate needs JITLLM_TEST_DEVICES to name the one
 // it fills.
@@ -241,12 +242,11 @@ func reopenOnce(t *testing.T, spec string) {
 	p.Settle(e, MemoryChange{})
 	e.tries.Wait()
 	opened := time.Since(start)
-	p.Settle(e, MemoryChange{})
 	nl, n := lm.m.Cfg.NLayer, instBlocks(lm)
 	text, _ := lm.whyNoDevice()
 	head := headOn(lm)
-	t.Logf("%s: the load found the card full; a call then returned in %v, its try opened nothing in %v; after %d MiB freed, a try opened it in %v, and the next call (%d reopen) placed %d of %d blocks, the projection on the card %v; %s",
-		spec, call.Round(time.Millisecond), tried.Round(time.Millisecond), eagerFreed>>20, opened.Round(time.Millisecond), p.Reopens.Load(), n, nl, head, eagerBudget(lm))
+	t.Logf("%s: the load found the card full; a call then returned in %v, its try opened nothing in %v; after %d MiB freed, a try opened it (%d reopen) and placed %d of %d blocks in %v, the projection on the card %v; %s",
+		spec, call.Round(time.Millisecond), tried.Round(time.Millisecond), eagerFreed>>20, p.Reopens.Load(), n, nl, opened.Round(time.Millisecond), head, eagerBudget(lm))
 	if lm.gpuTier() == nil || p.Reopens.Load() != 1 || n != nl || !head || text != "" {
 		t.Fatalf("after %d MiB freed: tier %v, %d reopen(s), %d of %d blocks on the card, the projection on it %v, no device %q", eagerFreed>>20, lm.gpuTier() != nil, p.Reopens.Load(), n, nl, head, text)
 	}
@@ -257,4 +257,82 @@ func reopenOnce(t *testing.T, spec string) {
 func why(lm *LoadedModel) string {
 	text, _ := lm.whyNoDevice()
 	return text
+}
+
+// TestAFullCardReachedThroughVulkanMovesToCUDA: an auto load on a card
+// another program holds all but a few MiB of, where CUDA's driver refuses a
+// context for memory and Vulkan opens the same card with 2 MiB, runs on a
+// Vulkan tier that says CUDA was passed over (gpu.GPU.PassedForRoom). Once
+// the program frees 2.5 GiB, a call of the policy with the card's reading
+// opens the load's devices again on a try of its own: CUDA opens, its tier
+// replaces the Vulkan one with every block and its history coming home
+// first, and the blocks and the projection land on the CUDA card, measured
+// as a promotion; a generate runs on it. JITLLM_TEST_DEVICES names the card
+// under both backends (cuda:N,vulkan:M, the same card).
+//
+// VIOLATION SIGNATURE. A tier that passed CUDA over is never opened again:
+// the promotion lands the blocks on Vulkan, "the model's tier is vulkan".
+func TestAFullCardReachedThroughVulkanMovesToCUDA(t *testing.T) {
+	if !testdevices.Selected() {
+		t.Skip("JITLLM_TEST_DEVICES names the card under CUDA and Vulkan")
+	}
+	cu, vk := testdevices.Like(t, "cuda:0"), testdevices.Like(t, "vulkan:0")
+	other := otherProgram(t, cu)
+	defer other.Close()
+	v := otherProgram(t, vk)
+	same := backend.IdentityOf(v).Same(backend.IdentityOf(other))
+	v.Close()
+	if !same {
+		t.Skipf("%s and %s are two cards: the gate needs one card under both backends", cu, vk)
+	}
+	h := &holding{d: other}
+	defer h.release(1 << 62)
+	const leave = 32 << 20
+	for h.free() > leave+256<<20 && h.take(256<<20) {
+	}
+	if f := h.free(); f > leave {
+		h.take(f - leave)
+	}
+	e := New(admitConfig(Config{Version: "test", NoMemCache: true, NoMemoryWatch: true}))
+	defer e.Close()
+	lm, err := e.LoadModel(LoadOptions{Path: modelPath(t, "Qwen3-0.6B-Q8_0.jlm"), ModelID: "m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := lm.gpuTier()
+	if g == nil || g.PassedForRoom() == nil || !strings.HasPrefix(refsOf(g)[0], "vulkan") {
+		t.Skipf("with %d MiB of the card free the load opened %v (CUDA passed over: %v): the case is the reopen's or the promotion's", h.free()>>20, refsOf(g), g != nil && g.PassedForRoom() != nil)
+	}
+	ids := lm.m.Vocab.EncodeSpecial("Once upon a time", true)
+	o := GenerateOptions{ModelID: "m", Prompt: idsPrompt(ids), MaxTokens: 4, IgnoreEOS: true}
+	generate(t, e, o)
+	h.release(eagerFreed)
+	c := e.memRead()
+	for i := range c.Cards {
+		c.Cards[i].Stable = c.Cards[i].Free + c.Cards[i].Held
+	}
+	p := &DefaultMemoryPolicy{}
+	start := time.Now()
+	p.Settle(e, c)
+	e.tries.Wait()
+	took := time.Since(start)
+	nl, n := lm.m.Cfg.NLayer, instBlocks(lm)
+	now := lm.gpuTier()
+	t.Logf("the load opened %v with %d MiB free, CUDA passed over; after %d MiB freed a call's try opened %v in %v (%d swap): %d of %d blocks on it, the projection on it %v; %s",
+		refsOf(g), leave>>20, eagerFreed>>20, refsOf(now), took.Round(time.Millisecond), p.Swaps.Load(), n, nl, headOn(lm), eagerBudget(lm))
+	if now == nil || !strings.HasPrefix(refsOf(now)[0], "cuda") {
+		t.Fatalf("the model's tier is %v once the card has room, want the CUDA device the load passed over", refsOf(now))
+	}
+	if p.Swaps.Load() != 1 || n != nl || !headOn(lm) {
+		t.Fatalf("on CUDA: %d swap(s), %d of %d blocks on the card, the projection on it %v: %s; the tier: %s", p.Swaps.Load(), n, nl, headOn(lm), eagerBudget(lm), now.Err())
+	}
+	generate(t, e, o)
+}
+
+// refsOf is the devices tier g holds, none for no tier.
+func refsOf(g *gpu.GPU) []string {
+	if g == nil {
+		return nil
+	}
+	return tierNames(g)
 }

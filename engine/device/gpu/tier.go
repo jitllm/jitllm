@@ -2572,6 +2572,9 @@ type GPU struct {
 	devs []*devTier
 	// counters is what the devices count into; see Counters.
 	counters *backend.Counters
+	// passed is the refusal for memory of a backend auto passed over at the
+	// open (PassedForRoom).
+	passed error
 	// rowsComp is RowsComposed's last answer and what it rested on: the
 	// devices' placement generations, their count and the head's device.
 	// Under mu, as is rowsWalks, the walks it made (Stats.RowsComposedWalks).

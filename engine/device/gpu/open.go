@@ -55,6 +55,9 @@ type openOpts struct {
 	keepNoWatch bool
 	// roomNote is WithRoomNotify's.
 	roomNote chan<- struct{}
+	// passed, where set, takes the refusal for memory of a backend auto
+	// passed over (OpenWith's, for PassedForRoom).
+	passed *error
 	// floors is each opened device's floor and totals its total memory,
 	// read once at open (0 unknown), in planSlots' order.
 	floors, totals []uint64
@@ -154,6 +157,8 @@ func OpenWith(options ...Option) (*GPU, error) {
 	if err != nil {
 		return nil, err
 	}
+	var passed error
+	o.passed = &passed
 	devs, asks, names, floors, err := openEntries(es, o)
 	if err != nil {
 		return nil, err
@@ -175,8 +180,19 @@ func OpenWith(options ...Option) (*GPU, error) {
 	for i := range slots {
 		slots[i].Name = names[i]
 	}
-	return New(slots, options...)
+	g, err := New(slots, options...)
+	if g != nil {
+		g.passed = passed
+	}
+	return g, err
 }
+
+// PassedForRoom is the refusal of a backend auto prefers to the one it
+// opened, where its driver refused the card a context for memory (a card
+// another program held full, opened through a backend that needed less of
+// it), and nil where auto passed none over or the tier was not auto's. The
+// same open, once the card has room, opens the preferred backend.
+func (g *GPU) PassedForRoom() error { return g.passed }
 
 // ParseDevices parses the device spec and reports what is wrong with it. The
 // grammar, one line per form:
@@ -548,6 +564,14 @@ func openEntries(es []Entry, o openOpts) ([]backend.Device, []sched.Mem, []strin
 			devs, refused := b.openEach(do)
 			if len(devs) == 0 {
 				return fail(noneOpened(refused))
+			}
+			if o.passed != nil {
+				for _, err := range refused {
+					if backend.OutOfMemory(err) {
+						*o.passed = fmt.Errorf("%w: %v", ErrNoRoom, err)
+						break
+					}
+				}
 			}
 			if e.HasSel {
 				n, _ := strconv.Atoi(e.Sel) // ParseDevices checked it
