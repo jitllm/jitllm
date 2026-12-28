@@ -182,3 +182,48 @@ func floatFile(typ quant.Type, dims []uint64, data []byte, sd []uint64, vals []f
 	}
 	return f, w, s
 }
+
+// TestGGUFNVFP4WithoutAScaleIsAUnitGlobal: an NVFP4 weight a writer gave no
+// .scale (files from before the reference's converter wrote one) reads as
+// its blocks alone, a global of 1, as the reference read such files before
+// it refused them. Against the publisher's BF16, Qwen3.5-0.8B-Base's file
+// read so sits beside the same model's scaled NVFP4 (mean NMSE 5.0e-2 and
+// 3.0e-2, top-1 74 of 83 for both). A global of 2 is the violation: it must
+// move the weights.
+func TestGGUFNVFP4WithoutAScaleIsAUnitGlobal(t *testing.T) {
+	rng := rand.New(rand.NewPCG(7, 8))
+	const k, rows = 128, 4
+	data := make([]byte, k*rows/64*36)
+	for i := range data {
+		data[i] = byte(rng.Uint32())
+	}
+	f, w, _ := floatFile(gguf.NVFP4, []uint64{k, rows}, data, nil, nil)
+	blocks, qt, err := floatBlockRows(f, w, f.Bytes(w), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make([]float32, k*rows)
+	if err := quant.Dequant32(qt, blocks, got); err != nil {
+		t.Fatal(err)
+	}
+	unit := make([]float32, rows)
+	two := make([]float32, rows)
+	for i := range unit {
+		unit[i], two[i] = 1, 2
+	}
+	want := refFloatBlock(gguf.NVFP4, data, k, rows, unit)
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("element %d of row %d is %v, the blocks alone %v", i%k, i/k, got[i], want[i])
+		}
+	}
+	moved := 0
+	for i, v := range refFloatBlock(gguf.NVFP4, data, k, rows, two) {
+		if v != got[i] {
+			moved++
+		}
+	}
+	if moved < len(got)/2 {
+		t.Fatalf("a global of 2 moves %d of %d weights: the comparison cannot see a stray factor", moved, len(got))
+	}
+}
