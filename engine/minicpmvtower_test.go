@@ -428,11 +428,16 @@ func cutHead(t *testing.T, stored string, n int) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cut, _, err := graph.Cut(g, graph.Region{Lo: 0, Hi: n})
-	if err != nil {
-		t.Fatal(err)
+	// Its first n ops, the last one's output the head's: graph.Cut splits a
+	// graph into the ops before a region and the ops after it, and its first
+	// half of a region at the head's start is every op that does NOT read
+	// the region -- the resampler's queries and its concat, not its first op.
+	if n < 1 || n > len(g.Ops) {
+		t.Fatalf("a head of %d ops cut to %d", len(g.Ops), n)
 	}
-	raw, err := graph.Encode(cut)
+	g.Ops = g.Ops[:n]
+	g.Out = g.Ops[n-1].Out[:1]
+	raw, err := graph.Encode(g)
 	if err != nil {
 		t.Fatal(err)
 	}

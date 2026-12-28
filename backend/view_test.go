@@ -1,6 +1,7 @@
 package backend_test
 
 import (
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"math"
 	"strings"
 	"testing"
@@ -20,7 +21,7 @@ func TestViewBindsAtItsOffset(t *testing.T) {
 	gpuLock(t)
 	devs := backend.OpenForTest()
 	if len(devs) == 0 {
-		t.Skip("no GPU backend on this host")
+		testdevices.NoCard(t, "no GPU backend on this host")
 	}
 	const n, alpha = 1 << 10, float32(0.5)
 	host := make([]float32, 4*n)

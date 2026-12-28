@@ -3,6 +3,7 @@ package composer_test
 import (
 	"encoding/binary"
 	"fmt"
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"math"
 	"math/rand"
 	"slices"
@@ -13,7 +14,6 @@ import (
 	"github.com/jitllm/jitllm/composer"
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testlock"
-	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // concatNormed forms and runs streams rows of d floats joined and normalised
@@ -130,7 +130,7 @@ func TestConcatIsNotMadeForItsHeadNorm(t *testing.T) {
 	testlock.GPU(t)
 	devs := openDevices()
 	if len(devs) == 0 {
-		testmodels.Missing(t, "no GPU backend on this host: the gate runs on one")
+		testdevices.NoCard(t, "no GPU backend on this host: the gate runs on one")
 	}
 	const H, D = 4, 2048
 	rng := rand.New(rand.NewSource(5))

@@ -1,6 +1,10 @@
 package engine
 
-import "github.com/jitllm/jitllm/nn"
+import (
+	"time"
+
+	"github.com/jitllm/jitllm/nn"
+)
 
 // prepErr is the first error a device of the instance's routes met preparing
 // what it was offered (nn.PrepReporter), nil for none.
@@ -34,6 +38,35 @@ func (s *Instance) setSpinning(on bool) {
 	for _, p := range s.places {
 		if sp, ok := p.(nn.Spinner); ok {
 			sp.SetSpinning(on)
+		}
+	}
+}
+
+// crossCall is a call a card makes to the CPU device inside a step starting:
+// the time since the last one returned (crossReturned) is the card's, and the
+// longest of a token's is the wait its workers spin across (spinAcross).
+func (s *Instance) crossCall() {
+	if !s.crossEnd.IsZero() {
+		s.crossGap = max(s.crossGap, time.Since(s.crossEnd))
+	}
+}
+
+// crossReturned is the call crossCall noted returning.
+func (s *Instance) crossReturned() { s.crossEnd = time.Now() }
+
+// spinAcross has each device's idle workers spin across the longest wait
+// this token measured between its card's calls to the CPU device, a quarter
+// over for the next token's tail: a worker that parks there is woken at
+// every call, and the wait uses no core. A token with no such calls leaves
+// the pool's own budget.
+func (s *Instance) spinAcross() {
+	if s.crossGap <= 0 {
+		return
+	}
+	d := s.crossGap + s.crossGap/4
+	for _, p := range s.places {
+		if sp, ok := p.(nn.Spinner); ok {
+			sp.SpinFor(d)
 		}
 	}
 }

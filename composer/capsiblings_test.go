@@ -3,6 +3,7 @@ package composer_test
 import (
 	"encoding/binary"
 	"fmt"
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"maps"
 	"math"
 	"math/rand"
@@ -18,7 +19,6 @@ import (
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/oracle"
 	"github.com/jitllm/jitllm/internal/testlock"
-	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // projectionRoles is the roles of a Llama block's projections.
@@ -66,7 +66,7 @@ func projectionLaunches(codes []composer.Code, rows int, together ...[]jlm.Role)
 // form's calls launch each projection apart, as they do without Siblings.
 func TestCapacitySiblingsLaunchAsOneRow(t *testing.T) {
 	d := composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32, Units: 80, ExactDiv: true, Regs: 32,
-		Matrix: [3]int{16, 16, 16}, Fragment: ir.MMAVolta(), HalfPairs: true, VectorLoads: true, Shared: 96 << 10, Buffers: 32}
+		Matrix: [3]int{16, 16, 16}, Fragment: ir.MMAVolta(), HalfPairs: true, VectorLoads: true, Shared: 96 << 10, GroupShared: 96 << 10, Buffers: 32}
 	formats := map[jlm.Role]jlm.Type{}
 	for _, r := range projectionRoles() {
 		formats[r] = jlm.TypeQ4S
@@ -142,7 +142,7 @@ func TestComposedGPUCapacitySiblings(t *testing.T) {
 	testlock.GPU(t)
 	devs := openDevices()
 	if len(devs) == 0 {
-		testmodels.Missing(t, "no GPU backend on this host: the gate runs on one")
+		testdevices.NoCard(t, "no GPU backend on this host: the gate runs on one")
 	}
 	const guard = 64
 	few, every := []int{1, 2, 3, 4, 5, 8, 9}, make([]int, 64)

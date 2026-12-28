@@ -702,6 +702,23 @@ func TestACardStatingNoMemoryRateIsMeasured(t *testing.T) {
 	if q, ok := s.Card(other); !ok || q.Device.Bandwidth != 4.2e11 || reads != 1 {
 		t.Fatalf("another backend's view is priced at %g B/s after %d reads, want the one measurement", q.Device.Bandwidth, reads)
 	}
+	// The next start over the same store reads the rate it kept: a rate read
+	// at every start prices the card differently run to run.
+	if err := s.Measure(nil, []backend.Device{bare}, false); err == nil {
+		t.Fatal("the failing card probe was not reported")
+	}
+	if reads != 1 {
+		t.Fatalf("a second start read the rate again (%d reads); the store keeps it", reads)
+	}
+	if q, _ := s.Card(bare); q.Device != p.Device {
+		t.Fatalf("the second start prices the card at %+v, the first at %+v", q.Device, p.Device)
+	}
+	if err := s.Measure(nil, []backend.Device{bare}, true); err == nil {
+		t.Fatal("the failing card probe was not reported")
+	}
+	if reads != 2 {
+		t.Fatalf("measuring again read the rate %d times in all, want twice", reads)
+	}
 	// And a card whose own probe DOES run leaves the rate its profile
 	// measured under the same key, for the other backend's view of it.
 	w := tune.NewMemory()
@@ -726,5 +743,19 @@ func TestACardStatingNoMemoryRateIsMeasured(t *testing.T) {
 	}
 	if !strings.Contains(q.Source, "standing in") {
 		t.Fatalf("with measuring off, priced from %q, want the figure standing in to say so", q.Source)
+	}
+}
+
+// TestAHostOnlyStoreProbesNoCard: WithHostOnly measures an unlisted host and
+// leaves a card no row describes on its derivation.
+func TestAHostOnlyStoreProbesNoCard(t *testing.T) {
+	s, n := counted(tune.NewMemory(), "a CPU no table row names", 1e9, tune.WithHostOnly())
+	unknown := card{name: "a card nothing has measured", api: "ptx", uuid: "cc", driver: "cuda13000",
+		arch: "sm_90", units: 47, slots: 47 * 2048, clock: 1.98e9, memClock: 2.619e9, bus: 5120}
+	if err := s.Measure(cpu.New(), []backend.Device{unknown}, false); err != nil || *n != [2]int{1, 0} {
+		t.Fatalf("probed %v (%v), want the host alone", *n, err)
+	}
+	if p, ok := s.Card(unknown); !ok || !p.Derived() {
+		t.Fatalf("the card is priced from %q %v, want its derivation", p.Source, ok)
 	}
 }

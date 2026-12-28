@@ -48,7 +48,7 @@ func TestNarrowSubgroupsShuffleNothing(t *testing.T) {
 			t.Run(fmt.Sprintf("%d lanes/%s", lanes, f.name), func(t *testing.T) {
 				_, codes, err := composer.Default().Form(composer.Request{Graph: f.graph(), Formats: f.formats,
 					Step:    composer.Step{Rows: 1, Page: 128, Keys: 128, ActWindow: 32},
-					Device:  composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: lanes, Units: 80},
+					Device:  composer.Device{Kind: composer.DeviceGPU, GroupShared: 48 << 10, Slots: 80 * 2048, Lanes: lanes, Units: 80},
 					History: composer.History{Keys: composer.Pool{ByDim: true}, Values: composer.Pool{Half: true}}})
 				if err != nil {
 					t.Fatal(err)

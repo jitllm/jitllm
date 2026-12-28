@@ -96,7 +96,7 @@ func TestTheTierResolvesAResidencyNoRuntimeReports(t *testing.T) {
 func TestEveryCardStatesItsResidency(t *testing.T) {
 	devs := backend.OpenWith(backend.Opts{Admit: testdevices.Admit()})
 	if len(devs) == 0 {
-		testmodels.Missing(t, "no GPU backend on this host: the gate runs on one")
+		testdevices.NoCard(t, "no GPU backend on this host: the gate runs on one")
 	}
 	stated := 0
 	for _, d := range devs {

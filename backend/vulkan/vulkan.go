@@ -200,13 +200,9 @@ type Ctx struct {
 	// queues, queues is the count handed out and every queue not closed.
 	rec
 	hw     []*hwQueue
-	queues struct {
-		sync.Mutex
-		n    int
-		live map[*Queue]bool
-	}
-	mem  memProps
-	name string
+	queues CtxQueues
+	mem    memProps
+	name   string
 	// driverVer is VkPhysicalDeviceProperties.driverVersion, vendor-encoded:
 	// compared for equality only (DriverVersion).
 	driverVer uint32
@@ -222,6 +218,9 @@ type Ctx struct {
 	// maxComputeWorkGroupCount[0], or Config.MaxGroups where that is lower.
 	// See dispatch.
 	maxGroups uint32
+	// maxShared is the picked device's maxComputeSharedMemorySize; see
+	// MaxShared.
+	maxShared uint32
 	// storageAlign is the device's minStorageBufferOffsetAlignment (Buf.View).
 	storageAlign uint64
 	// dispatches counts vkCmdDispatch recorded; see Dispatches.
@@ -230,11 +229,7 @@ type Ctx struct {
 	// memq is Mem's budget struct and the properties it chains from, which
 	// the driver fills through a pNext uintptr: on the heap with the Ctx, one
 	// caller at a time, so a read allocates nothing.
-	memq struct {
-		sync.Mutex
-		b  memBudgetEXT
-		p2 memProps2
-	}
+	memq CtxMemq
 	// tiles reports that VK_KHR_cooperative_matrix is present and every feature
 	// the tile kernels' SPIR-V declares was enabled at vkCreateDevice. Both,
 	// because a driver may run the kernel either way and only compute the right
@@ -264,12 +259,26 @@ type Ctx struct {
 	pins            []any // keeps Go-allocated C structs reachable for the device's life
 	// kerns is every Kernel compiled on this context and not yet closed; see
 	// Close.
-	kerns struct {
-		sync.Mutex
-		live map[*Kernel]struct{}
-	}
+	kerns CtxKerns
 	// orphans is every kernel Close found still open, by entry point.
 	orphans []string
+}
+
+type CtxKerns struct {
+	sync.Mutex
+	live map[*Kernel]struct{}
+}
+
+type CtxMemq struct {
+	sync.Mutex
+	b  memBudgetEXT
+	p2 memProps2
+}
+
+type CtxQueues struct {
+	sync.Mutex
+	n    int
+	live map[*Queue]bool
 }
 
 // Orphans is the entry point of every kernel Close found its owner had not
@@ -327,6 +336,7 @@ func OpenDeviceWith(sel string, cfg Config) (*Ctx, error) {
 	c.driverVer = pick.driverVer
 	c.maxStorage = pick.maxStorage
 	c.maxGroups = pick.maxGroups
+	c.maxShared = pick.maxShared
 	c.storageAlign = pick.storageAlign
 	c.apiVer = pick.apiVer
 	if cfg.APIVersion > 0 && cfg.APIVersion < c.apiVer {
@@ -516,10 +526,12 @@ func OpenDeviceWith(sel string, cfg Config) (*Ctx, error) {
 type Driver struct {
 	l    *Loader
 	inst Instance
-	seen struct {
-		sync.Mutex
-		first, shrunk int
-	}
+	seen DriverSeen
+}
+
+type DriverSeen struct {
+	sync.Mutex
+	first, shrunk int
 }
 
 // NewDriver loads the loader and creates an instance on it.
@@ -688,6 +700,14 @@ func (c *Ctx) MaxBuffer() uint64 { return uint64(c.maxStorage) }
 // 2^31-1 on an NVIDIA card), or Config.MaxGroups where that is lower. A launch of more is
 // not refused; dispatch splits it.
 func (c *Ctx) MaxGroups() uint32 { return c.maxGroups }
+
+// MaxShared is the most bytes one workgroup may declare in the Workgroup
+// storage class: the device's maxComputeSharedMemorySize, which the
+// specification floors at 16384 and an NVIDIA card reports as 49152. It
+// bounds ONE workgroup, not what a compute unit holds for the workgroups
+// resident on it -- Vulkan states that nowhere in core (backend.vkDev
+// states none, and engine/probe measures it).
+func (c *Ctx) MaxShared() uint32 { return c.maxShared }
 
 func (c *Ctx) Close() {
 	if c.dev != 0 {

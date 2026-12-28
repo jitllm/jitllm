@@ -34,6 +34,7 @@ limit	backend/cuda.go	"backend: cuda: this driver has no non-blocking streams"
 limit	backend/cuda.go	"backend: cuda: this driver has no stream capture"
 context	backend/cuda.go	"ptx"
 limit	backend/cuda.go	"%d registers a thread"	a pipeline or a register file launching fewer threads than the kernel declares (CU_FUNC_ATTRIBUTE_MAX_THREADS_PER_BLOCK, maxTotalThreadsPerThreadgroup): the device's limit, which the card forms narrower under
+limit	backend/cuda.go	"cuda: %s declares %d bytes of workgroup memory, past the device's opt-in %d a block (CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_BLOCK_OPTIN)"	a kernel's workgroup memory past the device's: the device's limit
 context	backend/cuda/api.go	"cuCtxCreate"
 context	backend/cuda/api.go	"cuCtxDestroy"
 context	backend/cuda/api.go	"cuCtxGetCurrent"
@@ -72,6 +73,7 @@ limit	backend/cuda/api.go	"device out of memory"
 limit	backend/cuda/api.go	"cuda: device %d (%s): cuDeviceGetAttribute states CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR = %d, which names no architecture to emit PTX for"	the driver's own compute capability: a major of 0 names no sm_ target to emit for
 fault	backend/cuda/api.go	"cuda: device %d (%s): cuDeviceGetAttribute(%s): %s; that is the PTX target every kernel on this card is emitted for, and nothing may stand in for it"
 limit	backend/cuda/api.go	"cuda: device %d (%s): this driver has no cuDeviceGetAttribute, so its compute capability cannot be read and there is no architecture to emit PTX for"	the driver exports no attribute read, so the card cannot state the target its kernels are emitted for
+limit	backend/cuda/api.go	"cuda: device %d has %d MiB free, less than the %d MiB its threads' stacks take in a context: no context is created there, where one faults the card's copy engine and poisons every context the process holds on it"	the driver's own free figure (NVML) below the local memory a context takes: the card's SMs times its resident threads per SM, as the driver states them, times a fresh context's stack (CU_LIMIT_STACK_SIZE)
 context	backend/cuda/batch.go	"cuMemcpyBatchAsync"
 context	backend/cuda/batch.go	"cuMemcpyHtoDAsync"
 bug	backend/cuda/batch.go	"cuda: writing %d bytes at offset %d of a %d-byte buffer"
@@ -123,6 +125,7 @@ limit	backend/hip.go	"hip:%d requested but ROCm was not found (searched %s)"
 input	backend/hip.go	"hip:%d requested; %d HIP devices"
 input	backend/hip.go	"hip:%d requested; 0 HIP devices (%s)"
 limit	backend/hip.go	"hip:%d: %s runs %d-lane waves and the lowering targets %d"
+limit	backend/hip.go	"hip: %s declares %d bytes of workgroup memory, past the device's %d a workgroup (hipDeviceAttributeMaxSharedMemoryPerBlock)"	a kernel's workgroup memory past the device's: the device's limit
 context	backend/hip/comgr.go	"%v for %v"
 context	backend/hip/comgr.go	"%w\n%s"
 context	backend/hip/comgr.go	"action_data_count"
@@ -182,6 +185,7 @@ limit	backend/metal.go	"backend: msl: the IORegistry states no gpu-core-count, a
 context	backend/metal.go	"metal"
 limit	backend/metal.go	"metal: %s is written for %d-lane simdgroups and %s runs it at %d"
 bug	backend/metal.go	"metal: writing %d bytes at offset %d of a %d-byte buffer"
+limit	backend/metal.go	"metal: %s declares %d bytes of threadgroup memory, past the device's maxThreadgroupMemoryLength of %d"	a kernel's threadgroup memory past the device's: the device's limit
 context	backend/metal.go	"msl"
 limit	backend/metal.go	"msl: %s is in no GPU family with simdgroup_matrix (MTLGPUFamilyApple7, MTLGPUFamilyMac2)"	the device's GPU family (-supportsFamily:): simdgroup_matrix is Apple7 and Mac2
 limit	backend/metal.go	"its pipeline on %v"	a pipeline or a register file launching fewer threads than the kernel declares (CU_FUNC_ATTRIBUTE_MAX_THREADS_PER_BLOCK, maxTotalThreadsPerThreadgroup): the device's limit, which the card forms narrower under
@@ -247,6 +251,7 @@ limit	backend/vulkan.go	"spirv: %s wants %dx%dx%d %s*%s+%s->%s at subgroup scope
 bug	backend/vulkan.go	"spirv: %s: tile.mma operands are not tiles"
 bug	backend/vulkan.go	"vulkan: the device is closed"
 limit	backend/vulkan.go	"spirv: %s uses the int8 dot product and %s states no shaderIntegerDotProduct (VK_KHR_shader_integer_dot_product, core in Vulkan 1.3; this device reports %d.%d)"	a device's limit: no integer dot product, and the kernel asked has a widening twin
+limit	backend/vulkan.go	"vulkan: %s declares %d bytes of workgroup memory, past the device's maxComputeSharedMemorySize of %d"	a kernel's workgroup memory past the device's: the device's limit (VUID-RuntimeSpirv-Workgroup-06530)
 fault	backend/vulkan/coopmat.go	"vulkan: cooperative matrix count: %v"
 fault	backend/vulkan/coopmat.go	"vulkan: cooperative matrix properties: %v"
 bug	backend/vulkan/device.go	"%s does not support %s, so free memory is unknown (heap %d is %.2f GiB)"	a driver without VK_EXT_memory_budget: free memory unknown and reported, nothing refused
@@ -523,7 +528,7 @@ bug	composer/decompose_scan.go	"a scan's term %d summed before its reduction"
 bug	composer/decompose_selectkeys.go	"a selection of %d heads in %d groups, keys of %d at %d of %d, blocks of %d, window %d"
 bug	composer/decompose_selectkeys.go	"a selection over a history read in passes of %d positions, %d a pass"	the call site states the whole history a form over passes reads (Step.Context)
 bug	composer/decompose_selectkeys.go	"a selection over block %d's history outside a block"
-limit	composer/decompose_selectkeys.go	"a selection over %d blocks, past the %d its tie order counts"	the tie order packs a block's index into 24 bits of its key beside the score: 16,777,216 blocks, past any context a container states
+refusal	composer/decompose_selectkeys.go	"a selection over %d blocks, past the %d its tie order counts"	the tie order packs a block's index into 24 bits of its key beside the score: this code's own packing, not a hardware limit, so a wider key or a split order lifts it
 bug	composer/decompose_selectkeys.go	"a selection's score through %v"
 bug	composer/decompose_selectpool.go	"a pooled selection of blocks of %d over keys kept one each %d positions"
 bug	composer/decompose_selectpool.go	"a selection over block %d's keys outside a block"
@@ -730,6 +735,8 @@ bug	composer/lowercpu_sse.go	"node %d: an exchange of lanes %d apart in a vector
 bug	composer/lowercpu_sse.go	"node %d: no SSE form of %s.%s"
 bug	composer/lowercpu_sse.go	"store %d: a half from a general register"
 bug	composer/lowercpu_sse.go	"store %d: a narrowed pair of vectors on four lanes"
+bug	composer/lowercpu_sse.go	"the SSE lowering borrows %d vector registers, and keeps at most %d"	the lowering asks for no more scratch than its slots hold; asking past them is the composer's own defect
+bug	composer/lowergpu.go	"%s holds %d bytes of workgroup memory, and the device states none a workgroup may declare (Device.GroupShared; %s)"
 limit	composer/lowergpu.go	"%s holds %d bytes of workgroup memory, past the device's %d (%s; passes %v)"	a kernel's workgroup memory past the device's: the device's limit
 bug	composer/lowergpu.go	"%s: %s read at %d coordinates of a shape of %d"
 bug	composer/lowergpu.go	"a launch held to a run-time count sums runs of %d"
@@ -739,6 +746,8 @@ bug	composer/lowergpu.go	"node %d: a byte dot of unsigned bytes, which no device
 bug	composer/lowergpu.go	"node %d: a byte table of %d words"
 bug	composer/lowergpu.go	"node %d: op %d"
 bug	composer/lowergpu.go	"store %d (at loop %d) was never emitted"
+bug	composer/memo.go	"jit: a kernel's %s (%s) has no words"	the walk's key writes every field of the kernel's own types: a field of a kind it has no words for is a type added to the kernel without them
+bug	composer/memo.go	"jit: a kernel's %s is %d bytes"	every scalar of the kernel's own types is 1, 2, 4 or 8 bytes
 limit	composer/msl/msl.go	"msl: no float matrix lowering: simdgroup_matrix exists on this target and is an opaque tile, where %s carries a per-lane fragment layout; it needs a tile-shaped op, not an encoding"
 limit	composer/msl/msl.go	"msl: no integer matrix instruction: simdgroup_matrix is float only, so %s has no lowering"	Metal's simdgroup_matrix types are half, bfloat and float: the composer forms no integer matrix op for Metal
 bug	composer/msl/msl.go	"msl: no lowering for %s"	an op past the lowering's switch: every op the composer forms for Metal is lowered (the census on the M4)
@@ -777,6 +786,7 @@ context	composer/pass_regs.go	"%s: the floats do not fit the vector registers: %
 context	composer/pass_regs.go	"%s: the words do not fit the general registers: %w: %w"
 bug	composer/pass_regs.go	"a constant held across the loops on a register a loop's value is hinted to (node %d, register %d, hint %d)"
 bug	composer/pass_regs.go	"a pair's heads take more vector registers than there are"
+bug	composer/pass_regs.go	"node %d (%s) reads an iteration in lanes no broadcast was made of"	the vectorizer broadcasts every iteration a lane reads; one left unbroadcast is the composer's own defect
 bug	composer/pass_regs.go	"a pair's later head with no twin"
 bug	composer/pass_regs.go	"more floats live at once than the vector registers, at node %d (%s)"
 bug	composer/pass_regs.go	"more values held across the loops than the registers below the body's"
@@ -1043,6 +1053,7 @@ fault	engine/device/gpu/fault.go	"injected device failure (JITLLM_DEVICE_FAIL_AT
 fault	engine/device/gpu/fault.go	"injected form failure (SetFormFault)"	fault injection, under the jitllmfault tag
 fault	engine/device/gpu/fault.go	"injected full card (SetRoomFault \"full\")"	fault injection, under the jitllmfault tag
 fault	engine/device/gpu/fault.go	"injected panic in submission %d (JITLLM_DEVICE_PANIC_AT)"	fault injection, under the jitllmfault tag
+fault	engine/device/gpu/fault.go	"injected panic under the lock at %v (SetLockPanic)"	fault injection, under the jitllmfault tag
 fault	engine/device/gpu/fault.go	"injected read-back failure (SetPagedFault \"nohome\")"	fault injection, under the jitllmfault tag
 fault	engine/device/gpu/fault.go	"injected replay failure (SetFailReplay)"	fault injection, under the jitllmfault tag
 context	engine/device/gpu/frames.go	"gpu: %s: frames over %s: %w"
@@ -1072,6 +1083,7 @@ context	engine/device/gpu/kvevict.go	"%w: block %d has no free page to stream ev
 context	engine/device/gpu/kvevict.go	"block %d: bringing page %d's home copy back for a rewind to %d: %w"
 context	engine/device/gpu/kvevict.go	"evicting block %d's page %d: %w"
 bug	engine/device/gpu/kvhalves.go	"a history page's conversion of %d rows of %d floats into %+v was not formed at placement"
+bug	engine/device/gpu/kvhalves.go	"a history page's conversion of %d rows of %d floats into %+v is not staged: the card holds no block"
 context	engine/device/gpu/kvpool.go	"%w: %d page(s) wanted, %d free once the room was made"
 context	engine/device/gpu/kvpool.go	"%w: %d page(s) wanted, the backend's buffer limit allows %d"
 context	engine/device/gpu/kvpool.go	"%w: a layer's %d more page(s) need %d bytes, %s: %v"
@@ -1191,8 +1203,9 @@ limit	engine/device/gpu/multi.go	"block %d's centred convolution reads %d rows p
 limit	engine/device/gpu/multi.go	"the block is above every device's whole budget (the largest %.2f GiB), so it runs on the host"
 limit	engine/device/gpu/multi.go	"the block with its routed experts is above every device's whole budget (the largest %.2f GiB), so it runs on the host unread by the device (a placement that streams it -- JITLLM_GPU_STREAM, -placement N=DEV~ -- puts it on a card)"
 input	engine/device/gpu/multi.go	"tier: %s holds %.2f GiB of pinned blocks, and a %.2f GiB budget would evict them; unpin them or ask for more"
-input	engine/device/gpu/multi.go	"tier: no device named %q is attached (named devices: %v); a placement names the devices -devices named"
+input	engine/device/gpu/multi.go	"tier: no device named %q is attached (named devices: %v); a placement names a device as -devices named it, or by its backend and ordinal"
 limit	engine/device/gpu/multi.go	"the card has no room for a block this size beside the blocks placed (budget %.2f GiB; a refusal for room stands and nothing has been given back since), so its weights were not read, and it runs on the host (a placement that streams it -- model.Place.Stream, -placement N=DEV~ -- swaps it through the device instead)"	the card's room past the blocks already placed: the block does not fit, which is a device's one allowed decline (RULE 8)
+limit	engine/device/gpu/multi.go	"the output projection leaves a block no room for its forms: %v"
 limit	engine/device/gpu/page.go	"block %d needs %d bytes and its pool %s has %d of %d used by its devices"	a card's memory under two backends: one pool both devices spend, sized at the larger of their caps (planSlots), and what the other device holds stays its own
 context	engine/device/gpu/rowtable.go	"%d rows of the row table: %w"
 bug	engine/device/gpu/rowtable.go	"a form gathering the row table %v's rows on a block that holds no table of its columns"
@@ -1276,6 +1289,8 @@ context	engine/device/gpu/reckeep.go	"tier: block %d's keep form: %w"
 context	engine/device/gpu/reckeep.go	"tier: block %d's kept states: %w"
 context	engine/device/gpu/reckeep.go	"tier: block %d's kept windows: %w"
 bug	engine/device/gpu/reckeep.go	"tier: session %d is not on this device"
+context	engine/device/gpu/reckeep.go	"block %d's keep form: %v"
+bug	engine/device/gpu/reckeep.go	"tier: block %d was placed by an instance that does not speculate, which forms no keep form (nn.LayerPlan.Speculates)"
 bug	engine/device/gpu/recpool.go	"a shared recurrent pool does not go back to two halves while a session holds it"
 fault	engine/device/gpu/recpool.go	"no room for the kept zeros (roomFault)"	fault injection, under the jitllmfault tag
 context	engine/device/gpu/recpool.go	"recurrent mark: %v"
@@ -1304,6 +1319,7 @@ limit	engine/device/gpu/rows.go	"a %d-row step's scratch passes the budget (%d o
 fault	engine/device/gpu/rows.go	"a ragged step's twins do not build (roomFault)"	fault injection, under the jitllmfault tag
 bug	engine/device/gpu/rows.go	"block %d is non-causal"
 bug	engine/device/gpu/rows.go	"block %d is not on this device"
+context	engine/device/gpu/rows.go	"blocks [%d,%d): %s"
 context	engine/device/gpu/rows.go	"rows: %v"
 bug	engine/device/gpu/rows.go	"rows: the composed sample was not asked for the step's tokens"	a step composes nothing: placement forms every shape (check 3)
 context	engine/device/gpu/rows.go	"the composed head over %d rows: %w"
@@ -1412,6 +1428,7 @@ bug	engine/device/gpu/served.go	"tier: a split of %d picks a row over a selectio
 bug	engine/device/gpu/served.go	"tier: a split of %d rows with no host to run its misses or no scratch to write them to"
 context	engine/device/gpu/served.go	"tier: a split's input of %d rows: %w"
 context	engine/device/gpu/served.go	"tier: a split step's input: %w"
+context	engine/device/gpu/served.go	"a lane's composed keep form: %v"
 context	engine/device/gpu/tier.go	"%d bytes: %w"
 limit	engine/device/gpu/tier.go	"%s %dx%d needs %d, %d of %d used (pool %s: %d of %d)"
 limit	engine/device/gpu/tier.go	"%s %dx%d needs %d, %d of %d used"
@@ -1621,7 +1638,7 @@ bug	engine/probe/gpu.go	"probe: %s has no GPU code"
 fault	engine/probe/gpu.go	"probe: %s was not timed"	the host states no figure; the probe measures without it
 fault	engine/probe/gpu.go	"probe: %v chains of %d and %d count %v and took %v seconds"	the host states no figure; the probe measures without it
 bug	engine/probe/gpu.go	"probe: no chain of the %v class"
-fault	engine/probe/gpu.go	"probe: sums over lanes took %v seconds, their adds alone %v"	the host states no figure; the probe measures without it
+fault	engine/probe/gpu.go	"probe: sums over lanes took %v seconds, their %v adds at %v seconds each"	the host states no figure; the probe measures without it
 bug	engine/probe/host.go	"probe: a chase of %d bytes past the walk's %d words"
 limit	engine/probe/host_amd64.go	"probe: the host's measuring kernels need SSE4.1 and SSSE3 at least; this host is %v"
 fault	engine/probe/host_other.go	"probe: no host probe for %s"	the host states no figure; the probe measures without it
@@ -1903,7 +1920,6 @@ input	format/jlm/sections.go	"jlm: attention temperature %g with no floor"
 input	format/jlm/sections.go	"jlm: chunked attention with no chunk size"
 input	format/jlm/sections.go	"jlm: decision temperature %v for %v is not a positive temperature of a question type"
 input	format/jlm/sections.go	"jlm: kv_lora_rank %d with no rotary head width"
-input	format/jlm/sections.go	"jlm: kv_lora_rank %d with no value head width"
 input	format/jlm/sections.go	"jlm: layer %d has compression kind %d, which this format does not define"
 input	format/jlm/sections.go	"jlm: layer %d has kind %d, which this format does not define"
 input	format/jlm/sections.go	"jlm: n-gram %d-grams, %d heads each, rows of %d, %d taps"
@@ -2499,7 +2515,7 @@ input	format/jlm/blockruns.go	"jlm: the run of %d blocks at %d names whole-input
 input	format/jlm/blockruns.go	"jlm: the run of %d blocks at %d chains %d block(s), each a program of its own, and states a repeated block beside them"
 input	format/jlm/statement.go	"jlm: a statement of a picture's geometry and a grid of 0 patches a side"
 input	format/jlm/statement.go	"jlm: a statement chains %d blocks and states taps beside them"
-input	model/runs.go	"model: the run of %d blocks at %d chains %d block(s) over the rows its input brings and states no geometry and no framing, so the input becomes no rows: convert the model again"
+input	model/runs.go	"model: the run of %d blocks at %d chains %d block(s) over the rows its input brings and states no geometry, no framing and no request, so the input becomes no rows: convert the model again"
 
 limit	engine/device/gpu/vram.go	"%s grew %.1f MiB beyond what the tier charged, past the %.1f MiB of headroom its budget left the driver; raise the headroom (WithHeadroom) or lower the budget"	the driver's own allocations beside the tier's ledger: the headroom a budget leaves it is the bound, and it is named here rather than found as a failure elsewhere
 skip	engine/expertprofile.go	"engine: no container"	an instance with no container saves and loads no expert profile, and runs with the uses it measures

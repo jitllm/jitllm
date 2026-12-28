@@ -198,7 +198,7 @@ func aBatchLeavesAnotherSessionAlone(t *testing.T, m *model.Model, parts nn.Part
 	// usedB is what the card charges once B has run beside A and retired:
 	// A, the scratch B's steps built and the pool B's history grew, which
 	// the card keeps, a spare seat's pages among them.
-	var bFull, usedB uint64
+	var bFull, usedB, floor uint64
 	t.Run("room", func(t *testing.T) {
 		g := open(t, "gpu:0")
 		b := run(t, g)
@@ -207,6 +207,9 @@ func aBatchLeavesAnotherSessionAlone(t *testing.T, m *model.Model, parts nn.Part
 		}
 		composedRan(t, parts, nil, g)
 		bFull, usedB = bPeak, g.Budgets()[0].Used
+		st := g.Stats()
+		floor = usedB - st.OptionalBytes - st.KVFreeBytes + st.Slack + 64<<10
+		t.Logf("optional %d, free %d, slack %d: floor %d", st.OptionalBytes, st.KVFreeBytes, st.Slack, floor)
 		t.Logf("A alone charged %d bytes, %d once B ran; B holds %d for %d rows of %d", usedA, usedB, bFull, rows, seq)
 	})
 	if bFull == 0 {
@@ -215,9 +218,11 @@ func aBatchLeavesAnotherSessionAlone(t *testing.T, m *model.Model, parts nn.Part
 
 	// Room for A, the scratch B's steps run in and the pool's spare seat, but
 	// not B's rows: B takes blocks home for itself or the card pages them,
-	// and A keeps every one.
+	// and A keeps every one. The rows' walks (Stats.OptionalBytes) are left out
+	// of the budget: a squeezed card gives them back before it moves a block,
+	// and B's rows grew into the room they held.
 	t.Run("tight", func(t *testing.T) {
-		g := open(t, testdevices.Like(t, "cuda:0")+"="+strconv.FormatUint(usedB-bFull, 10))
+		g := open(t, testdevices.Like(t, "cuda:0")+"="+strconv.FormatUint(floor, 10))
 		b := run(t, g)
 		n, pages := b.devCount(), g.Stats().PageOuts
 		if n == 0 || n == m.Cfg.NLayer && pages == 0 {

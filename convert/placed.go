@@ -72,10 +72,7 @@ type placedCut struct {
 
 func parsePlaced(t mjTensor) (placedCut, error) {
 	c := placedCut{t: t}
-	for _, x := range []struct {
-		src string
-		to  **exprNode
-	}{{t.Each, &c.each}, {t.Where, &c.where}, {t.Block, &c.block}} {
+	for _, x := range []parsePlacedRow{{t.Each, &c.each}, {t.Where, &c.where}, {t.Block, &c.block}} {
 		if x.src == "" {
 			continue
 		}
@@ -86,6 +83,11 @@ func parsePlaced(t mjTensor) (placedCut, error) {
 		*x.to = e
 	}
 	return c, nil
+}
+
+type parsePlacedRow struct {
+	src string
+	to  **exprNode
 }
 
 // cuts calls fn for each target c cuts from a source whose name's index is

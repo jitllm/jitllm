@@ -132,3 +132,22 @@ func TestARunBeginsWhereTheOneBeforeItEnded(t *testing.T) {
 		t.Errorf("VIOLATION: the trunk is %+v, wants the token blocks' first %d", trunk, 0)
 	}
 }
+
+// TestAFrontWithoutAPictureStatesNoPictureRun: a front carrying only a
+// denoiser states no run of picture blocks, which would state no heads and
+// be refused at Open.
+func TestAFrontWithoutAPictureStatesNoPictureRun(t *testing.T) {
+	c := &jlm.Config{NLayer: 4, NEmbd: 64, NFFN: 128,
+		Blocks: jlm.BlockGraphs{Of: make([]uint16, 4), Graphs: []string{"a block"}}}
+	f := &vision{Motion: &denoiser{NLayer: 1, NEmbd: 16, NFFN: 32, Dim: 45,
+		Statement: &jlm.Statement{Asks: &jlm.Asks{}}}}
+	var reads []jlm.BlockRun
+	for _, r := range runsOf(c, f) {
+		if r.Use == jlm.UseReads {
+			reads = append(reads, r)
+		}
+	}
+	if len(reads) != 1 || reads[0].Decodes() != jlm.ReadsRows || reads[0].First != 0 {
+		t.Fatalf("a front with only a denoiser states %d runs: %+v", len(reads), reads)
+	}
+}

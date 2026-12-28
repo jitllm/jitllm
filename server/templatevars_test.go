@@ -42,13 +42,13 @@ func TestTemplateVarsDecodeTheRequestOnce(t *testing.T) {
 	got := testing.AllocsPerRun(200, func() {
 		sink, err = templateVars(kwargs, "chat_template_kwargs", effort)
 	})
-	if err != nil || got > once {
+	if err != nil || got > once && !raceEnabled {
 		t.Errorf("templateVars: %v allocations, one decode and an entry %v (%v)", got, once, err)
 	}
 	var on any = false
 	entry := testing.AllocsPerRun(200, func() { sink = model.TemplateVars{"enable_thinking": on} })
 	think := testing.AllocsPerRun(200, func() { sink, err = apiThink(on) })
-	if err != nil || think > entry {
+	if err != nil || think > entry && !raceEnabled {
 		t.Errorf("apiThink: %v allocations, its entry's %v (%v)", think, entry, err)
 	}
 	t.Logf("templateVars %v allocations (one decode %v), apiThink %v (its entry %v)", got, once, think, entry)

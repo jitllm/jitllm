@@ -289,7 +289,8 @@ func (p Prologue) fits(pr, c *Kernel, d Device) (t int, ok bool) {
 	}
 	// The device's workgroup memory bounds it as the lowering does: Metal's
 	// is 32 KiB, under the profile's words.
-	fits := words <= p.Words && (d.Shared <= 0 || 4*words <= d.Shared)
+	gs := d.groupShared()
+	fits := words <= p.Words && (gs <= 0 || 4*words <= gs)
 	if !read || !fits {
 		return 0, false
 	}

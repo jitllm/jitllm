@@ -1,3 +1,5 @@
+//go:build wallclock
+
 package engine
 
 import (
@@ -12,6 +14,11 @@ import (
 	"github.com/jitllm/jitllm/sched"
 )
 
+// This gate holds a wall-clock bound, which a shared runner cannot keep, so it
+// runs only on a quiet box:
+//
+//	go test ./engine -tags wallclock -run TestDecodeDoesNotHoldTheCollector
+//
 // TestDecodeDoesNotHoldTheCollector times runtime.GC() while another
 // goroutine decodes on the CPU device. A call into generated code is no safe
 // point a signal can preempt, so the collection's stops of the world and

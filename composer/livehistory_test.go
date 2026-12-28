@@ -30,7 +30,7 @@ import (
 // context, whatever the prompt.
 func TestPromptScratchFollowsTheLiveHistory(t *testing.T) {
 	v100 := composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32, Units: 80, ExactDiv: true, Regs: 32,
-		Matrix: [3]int{16, 16, 16}, Fragment: ir.MMAVolta(), HalfPairs: true, VectorLoads: true, Shared: 96 << 10, Buffers: 32}
+		Matrix: [3]int{16, 16, 16}, Fragment: ir.MMAVolta(), HalfPairs: true, VectorLoads: true, Shared: 96 << 10, GroupShared: 96 << 10, Buffers: 32}
 	for _, arm := range []struct {
 		name        string
 		g           *graph.Graph
