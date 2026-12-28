@@ -313,8 +313,8 @@ func (s *standIns) name(x string) string {
 }
 
 // eachOperand calls f on every operand k holds: its buffers', what it
-// writes at its points' own places and reaches of, and its running split's
-// partition.
+// writes at its points' own places and reaches of, its running split's
+// partition and the word counting its live rows.
 func (k *Kernel) eachOperand(f func(o *Operand)) {
 	for i := range k.Bufs {
 		f(&k.Bufs[i].Operand)
@@ -327,6 +327,9 @@ func (k *Kernel) eachOperand(f func(o *Operand)) {
 	}
 	if k.Running != nil {
 		f(&k.Running.Part)
+	}
+	if k.RowsAt != nil {
+		f(&k.RowsAt.Operand)
 	}
 }
 
