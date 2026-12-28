@@ -178,10 +178,10 @@ func TestPagingDoesNotChangeTheAnswerWithBlockHistories(t *testing.T) {
 // apart drift as far as the type's loss. Within a step the same crossing
 // happens at some positions and not others, the floor's arms as the typed
 // one's, so the positions' KL is two populations decades apart. With about
-// half the positions in each (q8_0: 45 to 62 of 127 past 1e-7) the median is
-// whichever population holds one position more, and moves with the text; the
-// mean is the crossings' rate times their cost in every arm. The steps run on
-// the CPU's float forms, whose history kernels are the typed path's own: the
+// half the positions in each (q8_0: 44 to 73 of 127 past 1e-7 over eight
+// texts) the median is whichever population holds one position more, and moves
+// with the text; the mean is the crossings' rate times their cost in every
+// arm. The steps run on the CPU's float forms, whose history kernels are the typed path's own: the
 // int8 activations of the others turn a unit in the last place into as much as
 // a violation moves. The bound is four times the larger of the reference's own
 // steps given the history a unit in the last place up and down. A difference in
