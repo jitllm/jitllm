@@ -38,7 +38,7 @@ func TestFMAFusesOnlyFloatSums(t *testing.T) {
 		ty   ir.Type
 		want bool
 	}{{ir.F32, true}, {ir.I32, false}, {ir.U32, false}} {
-		ks, err := FMA{}.Apply([]*Kernel{sum(c.ty)}, Device{Kind: DeviceGPU})
+		ks, err := FMA{}.Apply([]*Kernel{sum(c.ty)}, Device{Kind: DeviceGPU, GroupShared: 48 << 10})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -69,7 +69,7 @@ func TestFMAFoldsAnAddIntoTheByteDot(t *testing.T) {
 		return k
 	}
 	folded := func(k *Kernel) bool {
-		ks, err := FMA{}.Apply([]*Kernel{k}, Device{Kind: DeviceGPU})
+		ks, err := FMA{}.Apply([]*Kernel{k}, Device{Kind: DeviceGPU, GroupShared: 48 << 10})
 		if err != nil {
 			t.Fatal(err)
 		}

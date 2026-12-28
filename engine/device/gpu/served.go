@@ -2331,8 +2331,7 @@ func (sv *servedPart) pagesIn(g *devTier, s backend.Session, bs *blockScratch, i
 	case g.kb.pageFault != PageFaultStale:
 		err = st.fill(g, s, l, nExpert)
 		if n := len(st.items); err == nil && n > 0 {
-			g.MissUpBytes += float64(n * st.pageBytes())
-			g.MissUpSecs += time.Since(tf).Seconds()
+			g.noteUpload(float64(n*st.pageBytes()), time.Since(tf).Seconds())
 		}
 	case st.cached():
 		st.items = st.items[:0]
@@ -2436,8 +2435,7 @@ func (sv *servedPart) admitSplit(g *devTier, s backend.Session, bs *blockScratch
 	st.filled = len(st.items)
 	if st.filled > 0 {
 		g.MissUploads[ph]++
-		g.MissUpBytes += float64(st.filled * st.pageBytes())
-		g.MissUpSecs += time.Since(tf).Seconds()
+		g.noteUpload(float64(st.filled*st.pageBytes()), time.Since(tf).Seconds())
 		g.StreamFills++
 	}
 	left, _ := st.missed()
@@ -2468,6 +2466,9 @@ func (sv *servedPart) splitIn(g *devTier, s backend.Session, bs *blockScratch, i
 		return false, fmt.Errorf("tier: a split of %d picks a row over a selection of %d", k, len(st.sel))
 	}
 	rows := len(st.sel) / k
+	if g.kb.selTrace != nil {
+		g.kb.selTrace(st.li, rows, st.sel)
+	}
 	stand, misses := int32(-1), false
 	for _, e := range st.sel {
 		if at := st.slotOf[e]; at >= 0 && stand < 0 {
@@ -2580,8 +2581,7 @@ func (sv *servedPart) splitIn(g *devTier, s backend.Session, bs *blockScratch, i
 			ah.ran = ah.hi
 			g.SplitAhead++
 		}
-		g.MissHostBytes += float64((rows*k - hits) * st.pageBytes())
-		g.MissHostSecs += time.Since(th).Seconds()
+		g.noteHost(float64((rows*k-hits)*st.pageBytes()), time.Since(th).Seconds())
 		if rows > 1 {
 			union, _ := st.missed()
 			g.MissHostExperts += union
@@ -4380,6 +4380,15 @@ func (g *devTier) prewarmComposedHead(narrow bool) (roomless string) {
 		for _, f := range bs.heads {
 			if _, err := g.servedHead(bs, f, bs.hVecs, H); err != nil {
 				g.fail("the composed rows head: " + err.Error())
+				return
+			}
+		}
+		// The greedy tokens of those rows (ragTokens). A tier whose steps are
+		// not stated (Config.StepRows) builds the rows' logits at the first
+		// chunk that wants them (prepRowsHead), and forms nothing then.
+		if g.ragSampleServes() {
+			if _, err := g.servedSampleAt(bs.sampleGraph, H); err != nil {
+				g.fail("the composed rows sample: " + err.Error())
 				return
 			}
 		}

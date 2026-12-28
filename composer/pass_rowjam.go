@@ -9,8 +9,9 @@ import "github.com/jitllm/jitllm/composer/ir"
 // weight's values, so a call decodes a tile of the weight once for N rows.
 // A call of rows rows runs the units they reach (Code.LiveUnitsOf); a
 // unit's rows past them read and write rows of the form's capacity no live
-// row reads. A part whose jammed form the registers refused runs half the
-// rows a call for each refusal (Kernel.Unjam).
+// row reads. A kernel whose jammed form the registers refused runs half
+// the rows a call for each refusal (Kernel.Unjam). A kernel whose rows each
+// read a weight of their own is not jammed: there is no reading to share.
 type RowJam struct {
 	N int
 }
@@ -71,7 +72,24 @@ func (p RowJam) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 		}
 		m.compact()
 	}
+	if m.weightLoads() > k.weightLoads() {
+		// A row's weight is its own (a mixture's rows each read the sheet
+		// their selection names): the unit's rows read it apart, and
+		// nothing is decoded once for them.
+		return nil, false, nil
+	}
 	return []*Kernel{m}, true, nil
+}
+
+// weightLoads is how many of k's nodes load a weight.
+func (k *Kernel) weightLoads() int {
+	n := 0
+	for _, nd := range k.Nodes {
+		if nd.Op == OpLoad && k.Bufs[nd.Buf].Operand.Kind == OperandWeight {
+			n++
+		}
+	}
+	return n
 }
 
 // writesWhatItReads reports whether k stores to an operand it loads: a

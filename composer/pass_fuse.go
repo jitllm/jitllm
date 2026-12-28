@@ -25,7 +25,9 @@ type Pair struct {
 // Fuse inlines a consumer into its producer where their pair is allowed, the
 // consumer reads the producer's value at its own element and is that value's
 // one reader, and nothing between them touches what either does. A fused
-// kernel CallRows would refuse is not made.
+// kernel CallRows would refuse is not made, nor, on the CPU, one into a
+// producer held to its live rows (Kernel.Rows), whose loop bound (Serial)
+// would hold the consumer to them too.
 type Fuse struct {
 	Pairs []Pair
 }
@@ -39,7 +41,7 @@ func (f Fuse) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 		for pi := ci - 1; pi >= 0; pi-- {
 			p := out[pi]
 			var m *Kernel
-			if p.Unfused || c.Unfused || p.Folds || p.Sweep != c.Sweep || acrossPages(p, c) {
+			if p.Unfused || c.Unfused || p.Folds || p.Rows != 0 && d.Kind == DeviceCPU || p.Sweep != c.Sweep || acrossPages(p, c) {
 				if conflicts(p, c) {
 					break
 				}
@@ -200,6 +202,7 @@ const unrolledNodes = 4096
 func unrolled(p, c *Kernel, v Operand) *Kernel {
 	m := c.clone()
 	m.Name = p.Name + "+" + c.Name
+	m.Made = madeOf(c, p)
 	f, _ := p.fold()
 	it := p.iterOf(0)
 	for i, nd := range c.Nodes {
@@ -431,6 +434,7 @@ func mergeAlongside(p, c *Kernel, v Operand, st, pl int) *Kernel {
 	m := p.clone()
 	m.Name, m.Kind = p.Name+"+"+c.Name, PrimReduce
 	m.Own = ownApart(p, c)
+	m.Made = madeOf(p, c)
 	coords := map[int]int{}
 	for i, nd := range m.Nodes {
 		if nd.Op == OpCoord {
@@ -502,6 +506,7 @@ func merge(p, c *Kernel, v Operand, st int) *Kernel {
 	m := p.clone()
 	m.Name = p.Name + "+" + c.Name
 	m.Own = ownJoined(p, c)
+	m.Made = madeOf(p, c)
 	val := p.Stores[st].Val
 	m.Stores = append(m.Stores[:st:st], m.Stores[st+1:]...)
 	coords := map[int]int{}
@@ -542,6 +547,7 @@ func mergeAtStores(p, c *Kernel, v Operand) *Kernel {
 	m := p.clone()
 	m.Name = p.Name + "+" + c.Name
 	m.Own = ownApart(p, c)
+	m.Made = madeOf(p, c)
 	var kept, at []Store
 	for _, s := range m.Stores {
 		if !s.Barrier && !s.Run && s.At == -1 && m.Bufs[s.Buf].Operand == v {

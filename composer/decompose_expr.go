@@ -1,11 +1,9 @@
 package composer
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"math"
-	"slices"
 
 	"github.com/jitllm/jitllm/composer/ir"
 	"github.com/jitllm/jitllm/graph"
@@ -96,7 +94,7 @@ func decomposeExpr(o graph.Op, c *Context) ([]Prim, error) {
 		return []Prim{whole}, err
 	}
 	if at := (exprAt{c.Of, o.Out[0]}); !c.split.terms[at] {
-		c.split.whole[c.Of] = append(c.split.whole[c.Of], exprSize{at, len(whole.Expr)})
+		c.split.whole[c.Of] = append(c.split.whole[c.Of], exprSize{at, whole.Out, len(whole.Expr)})
 		return []Prim{whole}, nil
 	}
 	out := c.value(o.Out[0])
@@ -125,24 +123,27 @@ type exprAt struct {
 
 type exprSize struct {
 	at    exprAt
+	out   Operand
 	nodes int
 }
 
 // exprSplit is the expressions of a run formed a map a term, and those the
 // last decomposition formed whole, by part, each with its map's nodes.
+// What a refusal takes from a kernel it takes from the primitives the
+// kernel was made of (MadeAt), not from the rest of their part.
 type exprSplit struct {
 	terms map[exprAt]bool
 	whole map[int][]exprSize
-	// unfused is the parts formed with their kernels joined to none,
-	// unjammed the times a part's jammed form was refused, each halving
-	// its rows a call (RowJam),
+	// unfused is the primitives formed with their kernels joined to none,
+	// unjammed the times a primitive's jammed form was refused, each
+	// halving its rows a call (RowJam),
 	// unpaired those formed with each head a call of its own (HeadPairs),
 	// uncursored those formed indexing their buffers (Cursors), unsplit
 	// those formed with their dots' runs whole (HalfSplit), unvector those
 	// formed with no loop across lanes (Vectorize); unwide the kernels
 	// formed with no loop's rows across lanes (Jam), unstreamed those formed
 	// walking each row group through every sub-block (Streams).
-	unfused, unpaired, uncursored, unsplit, unvector map[int]bool
+	unfused, unpaired, uncursored, unsplit, unvector map[MadeAt]bool
 	unwide, unstreamed, crowded                      map[KernelAt]bool
 	// uninit is the kernels formed with no initializer take (Cursor.Init),
 	// the first a refusal gives up.
@@ -151,14 +152,22 @@ type exprSplit struct {
 	// (Kernel.Copied), what a refusal tries before uninit.
 	copied   map[KernelAt]bool
 	untailed map[KernelAt]bool
-	unjammed map[int]int
+	unjammed map[MadeAt]int
 	// unrolls is the times a kernel's form with its vector loops run
 	// several vectors a trip was refused, each halving them (Unroll).
 	unrolls map[KernelAt]int
 }
 
 func newExprSplit() *exprSplit {
-	return &exprSplit{terms: map[exprAt]bool{}, whole: map[int][]exprSize{}, unfused: map[int]bool{}, unjammed: map[int]int{}, unpaired: map[int]bool{}, unwide: map[KernelAt]bool{}, uninit: map[KernelAt]bool{}, copied: map[KernelAt]bool{}, untailed: map[KernelAt]bool{}, uncursored: map[int]bool{}, unsplit: map[int]bool{}, unvector: map[int]bool{}, unstreamed: map[KernelAt]bool{}, crowded: map[KernelAt]bool{}, unrolls: map[KernelAt]int{}}
+	return &exprSplit{terms: map[exprAt]bool{}, whole: map[int][]exprSize{}, unfused: map[MadeAt]bool{}, unjammed: map[MadeAt]int{}, unpaired: map[MadeAt]bool{}, unwide: map[KernelAt]bool{}, uninit: map[KernelAt]bool{}, copied: map[KernelAt]bool{}, untailed: map[KernelAt]bool{}, uncursored: map[MadeAt]bool{}, unsplit: map[MadeAt]bool{}, unvector: map[MadeAt]bool{}, unstreamed: map[KernelAt]bool{}, crowded: map[KernelAt]bool{}, unrolls: map[KernelAt]int{}}
+}
+
+// mark sets on k, the kernel of a primitive writing out in part of, what
+// the refusals of kernels made of that primitive took from them.
+func (sp *exprSplit) mark(k *Kernel, of int, out Operand) {
+	at := MadeAt{of, out}
+	k.Of, k.Made = of, []Operand{out}
+	k.Unfused, k.Unjam, k.Unpaired, k.Uncursored, k.Unsplit, k.Unvector = sp.unfused[at], sp.unjammed[at], sp.unpaired[at], sp.uncursored[at], sp.unsplit[at], sp.unvector[at]
 }
 
 // splitRefused forms a part whose refused kernel ran several vectors a trip
@@ -171,8 +180,9 @@ func newExprSplit() *exprSplit {
 // whose refused kernel jammed a loop's rows across lanes with none; else one
 // whose refused kernel walked its addresses
 // indexing them; else a map a term the largest expression formed whole
-// in each part of the kernels refused, or a part with none left unfused,
-// reporting whether it changed a part.
+// of each kernel refused, or, none left, the kernel's primitives unfused,
+// reporting whether it changed a part. A refusal changes the primitives
+// the refused kernels were made of (Kernel.Made) and no other kernel.
 func (sp *exprSplit) splitRefused(err error) bool {
 	if err == nil {
 		return false
@@ -222,24 +232,24 @@ func (sp *exprSplit) splitRefused(err error) bool {
 	if more {
 		return true
 	}
-	for _, of := range pe.Split {
-		if !sp.unsplit[of] {
-			sp.unsplit[of], more = true, true
+	for _, at := range pe.Split {
+		if !sp.unsplit[at] {
+			sp.unsplit[at], more = true, true
 		}
 	}
 	if more {
 		return true
 	}
-	for _, of := range pe.Jammed {
-		sp.unjammed[of]++
+	for _, at := range pe.Jammed {
+		sp.unjammed[at]++
 		more = true
 	}
 	if more {
 		return true
 	}
-	for _, of := range pe.Paired {
-		if !sp.unpaired[of] {
-			sp.unpaired[of], more = true, true
+	for _, at := range pe.Paired {
+		if !sp.unpaired[at] {
+			sp.unpaired[at], more = true, true
 		}
 	}
 	if more {
@@ -253,35 +263,44 @@ func (sp *exprSplit) splitRefused(err error) bool {
 	if more {
 		return true
 	}
-	for _, of := range pe.Cursored {
-		if !sp.uncursored[of] {
-			sp.uncursored[of], more = true, true
+	for _, at := range pe.Cursored {
+		if !sp.uncursored[at] {
+			sp.uncursored[at], more = true, true
 		}
 	}
 	if more {
 		return true
 	}
-	for _, of := range pe.Parts {
-		split := false
-		if ws := sp.whole[of]; len(ws) > 0 {
-			big := slices.MaxFunc(ws, func(a, b exprSize) int { return cmp.Compare(a.nodes, b.nodes) })
-			split = !sp.terms[big.at]
-			sp.terms[big.at] = true
+	for _, made := range pe.Made {
+		var big *exprSize
+		for _, at := range made {
+			for i, w := range sp.whole[at.Of] {
+				if w.out == at.Out && (big == nil || w.nodes > big.nodes) {
+					big = &sp.whole[at.Of][i]
+				}
+			}
 		}
-		if !split && !sp.unfused[of] {
-			sp.unfused[of], split = true, true
+		if big != nil && !sp.terms[big.at] {
+			sp.terms[big.at], more = true, true
+			continue
 		}
-		more = more || split
+		for _, at := range made {
+			if !sp.unfused[at] {
+				sp.unfused[at], more = true, true
+			}
+		}
 	}
 	clear(sp.whole)
 	if more {
 		return true
 	}
-	// Nothing left to take apart: the part's kernels formed with no loop
-	// across lanes.
-	for _, of := range pe.Parts {
-		if !sp.unvector[of] {
-			sp.unvector[of], more = true, true
+	// Nothing left to take apart: the refused kernels' primitives formed
+	// with no loop across lanes.
+	for _, made := range pe.Made {
+		for _, at := range made {
+			if !sp.unvector[at] {
+				sp.unvector[at], more = true, true
+			}
 		}
 	}
 	return more

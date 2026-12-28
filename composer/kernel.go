@@ -61,8 +61,13 @@ type Kernel struct {
 	Apart bool
 	// Of is the model's part the kernel belongs to, by its index.
 	Of int
-	// Unfused is a kernel of a part the registers refused fused, with no
-	// expression left to split: Fuse joins it to nothing.
+	// Made is the outputs of the primitives the kernel was generated from,
+	// each kernel a pass joined into it or made it from adding its own: what
+	// a refusal of the kernel names (PressureError.Made), so the form it is
+	// given again changes its primitives and no other kernel of its part.
+	Made []Operand
+	// Unfused is a kernel the registers refused fused, with no expression
+	// of it left to split: Fuse joins it to nothing.
 	Unfused bool
 	// Folds is a kernel folding a pass into the running partial
 	// (foldsAPass): a pass ends at it, so Fuse joins nothing after it into
@@ -72,23 +77,23 @@ type Kernel struct {
 	// that is not, and no launch holds both.
 	Sweep bool
 	// Jam is the rows a call of the kernel runs where RowJam set it;
-	// Unjam is the times a part's jammed form the registers refused, each
+	// Unjam is the times the registers refused its jammed form, each
 	// halving the rows a call RowJam runs.
 	Jam   int
 	Unjam int
-	// Unpaired is a kernel of a part whose form of a pair of heads a call
+	// Unpaired is a kernel whose form of a pair of heads a call
 	// (HeadPairs) the registers refused, Unwide one whose form jamming a
 	// loop's rows across lanes (Jam) they refused, Uncursored one whose
 	// form walking its buffers' addresses (Cursors) they refused.
 	Unpaired, Unwide, Uncursored bool
-	// Unvector is a kernel of a part whose vector form the registers refused
+	// Unvector is a kernel whose vector form the registers refused
 	// with nothing else left to take apart: formed with no loop across lanes.
 	// BitsGPR is one whose float bits a bitcast takes, the words a float
 	// converts to and the words of a constants table go to the general
 	// registers, which spill: an Unvector kernel on an x86 device (Regs).
 	Unvector, BitsGPR bool
-	// Split is a kernel whose byte dots' runs HalfSplit cut, Unsplit one of
-	// a part whose cut form the registers refused.
+	// Split is a kernel whose byte dots' runs HalfSplit cut, Unsplit one
+	// whose cut form the registers refused.
 	Split, Unsplit bool
 	// Unstreamed is a kernel of a part whose form walking a weight's planes
 	// along the rows (Streams) the registers refused. Crowded is one whose
@@ -100,7 +105,10 @@ type Kernel struct {
 	// its vector loops run several vectors a trip (Unroll), each halving
 	// the vectors a trip.
 	Unrolls int
-	// Rows is 1 + the node of how many of the leading axis's rows are live;
+	// Rows is 1 + the node of how many of the leading axis's rows are live
+	// -- once Workers cut that axis into calls, of a call's share of it
+	// (dealRows) -- which a device running a call at a time loops over
+	// (Serial);
 	// Clamp, where a pass set it, 1 + the node of the elements a launch
 	// holds its threads to -- on a workgroup kernel of a split's partitions
 	// (Parts), the workgroups of one partition.
