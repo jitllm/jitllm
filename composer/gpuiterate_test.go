@@ -2,13 +2,13 @@ package composer_test
 
 import (
 	"encoding/binary"
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"testing"
 
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/composer"
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testlock"
-	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // TestComposedGPUIterate holds an iteration on every card to its trips
@@ -20,7 +20,7 @@ func TestComposedGPUIterate(t *testing.T) {
 	testlock.GPU(t)
 	devs := openDevices()
 	if len(devs) == 0 {
-		testmodels.Missing(t, "no GPU backend on this host: the gate proved nothing")
+		testdevices.NoCard(t, "no GPU backend on this host: the gate proved nothing")
 	}
 	for _, d := range devs {
 		defer d.Close()

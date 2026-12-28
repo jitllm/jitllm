@@ -67,6 +67,10 @@ func (d *recDev) API() string  { return "rec" }
 func (d *recDev) Slots() int   { return 0 }
 func (d *recDev) Close()       {}
 
+// SharedPerWorkgroup is the workgroup memory a card states; the forms are
+// sized by it.
+func (d *recDev) SharedPerWorkgroup() int { return 48 << 10 }
+
 // Mem reports nothing: the recording device has no memory to speak of.
 func (d *recDev) Mem() (free, total uint64, err error) {
 	return 0, 0, fmt.Errorf("rec: this device does not report its memory")
@@ -283,7 +287,7 @@ func TestArenaOffRepacksEveryPageIn(t *testing.T) {
 func TestArenaPagesInOnRealHardware(t *testing.T) {
 	devs := backend.OpenWith(backend.Opts{Admit: testdevices.Admit()})
 	if len(devs) == 0 {
-		t.Skip("no GPU backend on this host")
+		testdevices.NoCard(t, "no GPU backend on this host")
 	}
 	for _, dev := range devs[1:] {
 		dev.Close()

@@ -2,6 +2,7 @@ package backend_test
 
 import (
 	"encoding/binary"
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"math"
 	"testing"
 
@@ -21,7 +22,7 @@ func TestRecordReplayMatchesDirect(t *testing.T) {
 	gpuLock(t)
 	devs := backend.OpenForTest()
 	if len(devs) == 0 {
-		t.Skip("no GPU backend on this host")
+		testdevices.NoCard(t, "no GPU backend on this host")
 	}
 	const n = 1024
 	ran := 0

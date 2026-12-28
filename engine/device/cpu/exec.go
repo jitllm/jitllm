@@ -5,6 +5,7 @@ package cpu
 import (
 	"fmt"
 	"runtime"
+	"sync/atomic"
 	"unsafe"
 
 	"github.com/samyfodil/jit"
@@ -18,6 +19,8 @@ type Code struct {
 	// Name is the code's name (Target.MapNamed): the symbol the perf map
 	// reports on Linux, recorded and otherwise unused elsewhere.
 	Name string
+	// live is the Target's count of its live codes (Target.Live).
+	live *atomic.Int64
 }
 
 // mapExec makes code executable in a block of its own: written while the
@@ -62,5 +65,8 @@ func (c *Code) Close() error {
 	blk := c.blk
 	c.blk, c.entry = nil, nil
 	runtime.SetFinalizer(c, nil)
+	if c.live != nil {
+		c.live.Add(-1)
+	}
 	return blk.Free()
 }

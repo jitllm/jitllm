@@ -3,6 +3,7 @@ package composer_test
 import (
 	"encoding/binary"
 	"fmt"
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"math"
 	"testing"
 
@@ -10,7 +11,6 @@ import (
 	"github.com/jitllm/jitllm/composer"
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testlock"
-	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // squaresSummed is a row squared, then summed in spans of span: the
@@ -33,7 +33,7 @@ func squaresSummed(outputs, span int) *graph.Graph {
 // the map's own shape, left them two kernels, every square written and
 // read back. On every card the sums match the host's.
 func TestComposedGPURecomputesThroughAView(t *testing.T) {
-	cuda := composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32, Units: 80, ExactDiv: true, Regs: 32}
+	cuda := composer.Device{Kind: composer.DeviceGPU, GroupShared: 48 << 10, Slots: 80 * 2048, Lanes: 32, Units: 80, ExactDiv: true, Regs: 32}
 	shapes := [][2]int{{37, 7}, {1000, 32}, {3, 4096}, {129, 100}}
 	for _, sh := range shapes {
 		_, codes, err := composer.Default().Form(composer.Request{Graph: squaresSummed(sh[0], sh[1]), Step: composer.Step{Rows: 1, Page: 64, Keys: 1}, Device: cuda, Apart: true})
@@ -52,7 +52,7 @@ func TestComposedGPURecomputesThroughAView(t *testing.T) {
 	testlock.GPU(t)
 	devs := openDevices()
 	if len(devs) == 0 {
-		testmodels.Missing(t, "no GPU backend on this host: the card arm proved nothing")
+		testdevices.NoCard(t, "no GPU backend on this host: the card arm proved nothing")
 	}
 	for _, d := range devs {
 		defer d.Close()

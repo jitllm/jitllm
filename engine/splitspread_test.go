@@ -15,14 +15,16 @@ import (
 
 // TestSplitSpreadDoesNotChangeTheAnswer decodes teacher-forced with every
 // block and the head the composer's on one device, with the workgroup split as
-// it ships and spread at 128 and 256 threads (gpu.WithSplitSpread). A spread
+// it ships and spread at 32, 64, 128 and 256 threads (gpu.WithSplitSpread);
+// 32 is one Apple SIMD group or CUDA warp, narrow enough that stories260K's
+// launches narrow on any card stating its units. A spread
 // narrows the workgroups and keeps the segments, so the logits are the shipped
 // tier's bit for bit at every step; Stats.ComposedSpread is the selection
 // check, the shipped arm reaching none and a spread arm some. The violation,
 // the spread arm with every split's last segment dropped, must move them.
 func TestSplitSpreadDoesNotChangeTheAnswer(t *testing.T) {
 	parts := nn.ComposedBlock | nn.ComposedHead
-	narrowed, ran := 0, 0
+	narrowed, ran, unitless := 0, 0, 0
 	files := []string{"stories260K.gguf", "Qwen3-0.6B-Q8_0.gguf", "Qwen3.5-0.8B-f16.gguf"}
 	// JITLLM_SPREAD_MODEL names a converted container (a file name in the model
 	// directory, or a path): Qwen4-35B-A3B, whose hyper-connection launches
@@ -54,12 +56,18 @@ func TestSplitSpreadDoesNotChangeTheAnswer(t *testing.T) {
 			}
 			for _, dev := range stepDevices() {
 				t.Run(dev, func(t *testing.T) {
+					if !statesItsUnits(t, dev) {
+						unitless++
+						t.Skipf("LOUD SKIP -- NOT A PASS: %s states no multiprocessors (core Vulkan states none; "+
+							"VK_NV_shader_sm_builtins or VK_AMD_shader_core_properties would), so a spread narrows "+
+							"nothing on it and a split that sums wrong cannot be told from one that does not", dev)
+					}
 					want, st0, _ := composedDecode(t, m, nil, dev, ids, toks, parts, true, false)
 					ran++
 					if st0.ComposedSpread != 0 {
 						t.Fatalf("the shipped arm narrowed %d launches", st0.ComposedSpread)
 					}
-					for _, n := range []int{128, 256} {
+					for _, n := range []int{32, 64, 128, 256} {
 						got, st, _ := composedDecode(t, m, nil, dev, ids, toks, parts, true, false, gpu.WithSplitSpread(n))
 						if nb, d := st.ServedPart(nn.ComposedBlock); nb < len(toks)*m.Cfg.NLayer || d != 0 {
 							t.Fatalf("spread %d: the composer served %d block steps and declined %d, want %d or more", n, nb, d, len(toks)*m.Cfg.NLayer)
@@ -72,7 +80,7 @@ func TestSplitSpreadDoesNotChangeTheAnswer(t *testing.T) {
 						}
 						t.Logf("spread %d: %d launches narrowed, %d steps bit for bit", n, st.ComposedSpread, len(want))
 					}
-					cut, _, _ := composedDecode(t, m, nil, dev, ids, toks, parts, true, false, gpu.WithSplitSpread(128), gpu.WithSplitFault(true))
+					cut, _, _ := composedDecode(t, m, nil, dev, ids, toks, parts, true, false, gpu.WithSplitSpread(32), gpu.WithSplitFault(true))
 					moved := 0
 					for i := range want {
 						if !slices.Equal(cut[i], want[i]) {
@@ -87,10 +95,10 @@ func TestSplitSpreadDoesNotChangeTheAnswer(t *testing.T) {
 		})
 	}
 	switch {
+	case ran == 0 && unitless > 0:
+		t.Skip("LOUD SKIP -- NOT A PASS: every device here states no multiprocessors, which a spread narrows nothing on")
 	case ran == 0:
 		nothingRan(t, "no model decoded on any device, so no arm was compared")
-	case !anyStatesItsUnits():
-		testmodels.Missing(t, "every arm ran on a device stating no multiprocessors, which a spread narrows nothing on")
 	case narrowed == 0:
 		t.Fatal("no model narrowed a launch under spread: every arm compared the shipped tier with itself")
 	}

@@ -57,10 +57,7 @@ func ptxasUsage(ptxas, arch, src, entry string) (backend.Usage, error) {
 	if err != nil {
 		return u, fmt.Errorf("ptxas: %v: %s", err, out)
 	}
-	for _, f := range []struct {
-		re *regexp.Regexp
-		to *int
-	}{
+	for _, f := range []ptxasUsageRow{
 		{regexp.MustCompile(`Used (\d+) registers`), &u.Regs},
 		{regexp.MustCompile(`(\d+) bytes smem`), &u.Shared},
 		{regexp.MustCompile(`(\d+) bytes stack frame`), &u.Local},
@@ -70,6 +67,11 @@ func ptxasUsage(ptxas, arch, src, entry string) (backend.Usage, error) {
 		}
 	}
 	return u, nil
+}
+
+type ptxasUsageRow struct {
+	re *regexp.Regexp
+	to *int
 }
 
 // Reading is one kernel as the toolkit compiled it.

@@ -108,8 +108,10 @@ type Asks struct {
 }
 
 // RowShape is what a picture's rows are: the patch a row covers, the rows
-// the entry puts before and after the grid, the merge the rows are grouped by
-// and the window a block attends over in merged rows, the marker rows the head
+// the entry puts before and after the grid, the merge windows the entry lays
+// the rows out in (1 where it writes them in the grid's raster order, whatever
+// the head groups them by) and the window a block attends over in merged
+// rows, the marker rows the head
 // adds, whether it attends across its own rows, and how it breaks the grid's
 // rows into lines (a line after each row of the grid, the grid's width in
 // merged rows, the rows trimmed from the end, and a row at each end).
