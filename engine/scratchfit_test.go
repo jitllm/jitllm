@@ -393,7 +393,7 @@ func TestABlockWithNoPromptRoomRunsOnTheCPU(t *testing.T) {
 func noPromptRoom(t *testing.T, m *model.Model, spec string, io ...Option) {
 	ids := m.Vocab.Encode(strings.Repeat("The clerk counted barrels of salt on the upper floor. ", 12), true)[:64]
 	place := func(limit uint64, prefill bool) (int, int, gpu.Stats) {
-		g := fitTier(t, spec, limit, nil)
+		g := fitTier(t, spec, limit, func(*gpu.Config) {})
 		defer g.Close()
 		in := testInstance(t, m, len(ids)+16, io...)
 		defer in.Close()
