@@ -3,6 +3,7 @@ package cpu
 import (
 	"fmt"
 	"runtime"
+	"sync/atomic"
 	"syscall"
 	"unsafe"
 )
@@ -39,6 +40,8 @@ type Code struct {
 	// Name is the code's name (Target.MapNamed). Windows samplers do not read a
 	// perf-style JIT map, so it is recorded and otherwise unused.
 	Name string
+	// live is the Target's count of its live codes (Target.Live).
+	live *atomic.Int64
 }
 
 func mapExec(code []byte) (*Code, error) {
@@ -77,6 +80,9 @@ func (c *Code) Close() error {
 	addr := c.addr
 	c.addr, c.entry = 0, nil
 	runtime.SetFinalizer(c, nil)
+	if c.live != nil {
+		c.live.Add(-1)
+	}
 	if ok, _, err := kernel32("VirtualFree").Call(addr, 0, memRelease); ok == 0 {
 		return fmt.Errorf("jit: VirtualFree: %w", err)
 	}

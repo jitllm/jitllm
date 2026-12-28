@@ -369,6 +369,25 @@ func decomposePicturePIL(o graph.Op, c *Context) ([]Prim, error) {
 		return &Range{First: lo.e, End: hi.e}
 	}
 	facts := Facts{Extents: map[int]int{0: PictureWords, 1: reqWords}}
+	// liveSums is the leading rows of a pass's sums that are live, at most most
+	// (U32): for the horizontal sums the source rows in the picture -- a
+	// band's, from its first row -- times the output's live width; for the
+	// vertical ones the output's live pixels; each times per. No pass reads
+	// a sum past them (Facts.Rows).
+	liveSums := func(horizontal bool, per, most int) []Expr {
+		var x exprs
+		n := liveH(&x)
+		if horizontal {
+			n = x.op(OpMax, U, x.load(1, x.u(RequestPicH)), x.u(1))
+			if a.PicPass == graph.PicBand || a.PicPass == graph.PicCols {
+				rest := x.op(OpSub, U, n, x.op(OpMin, U, x.load(1, x.u(RequestPicBand)), n))
+				n = x.op(OpMin, U, x.op(OpMax, U, x.load(1, x.u(RequestPicBandRows)), x.u(1)), rest)
+			}
+		}
+		n = x.op(OpMul, U, x.op(OpMul, U, n, liveW(&x)), x.u(uint32(per)))
+		x.op(OpMin, U, n, x.u(uint32(most)))
+		return x.e
+	}
 
 	// The horizontal pass, a reduction a channel: the channel a constant,
 	// sum i the band's source row i / w and output column i % w.
@@ -400,7 +419,7 @@ func decomposePicturePIL(o graph.Op, c *Context) ([]Prim, error) {
 			return x.op(OpAdd, U, x.u(RequestPicTaps), x.op(OpMul, U, x.op(OpRem, U, x.coord(0), liveW(x)), x.u(uint32(E))))
 		})
 		hr.Axis = 1
-		hf := Facts{Extents: facts.Extents, OutExtent: HC * 3, Range: hr}
+		hf := Facts{Extents: facts.Extents, OutExtent: HC * 3, Range: hr, Rows: liveSums(true, 1, HC)}
 		prims = append(prims, Prim{Kind: PrimReduce, Shape: []int{HC, K}, In: []Operand{TablePicture.op(), TableRequest.op()},
 			Out: hsum, Combine: OpAdd, Type: I, Expr: h.e, Index: hi.e, Facts: hf})
 	}
@@ -468,7 +487,7 @@ func decomposePicturePIL(o graph.Op, c *Context) ([]Prim, error) {
 	n := A * 3
 	vext := map[int]int{0: PictureWords, 1: reqWords, 2: HC * 3}
 	vred := Prim{Kind: PrimReduce, Shape: []int{A, 3, K}, In: []Operand{TablePicture.op(), TableRequest.op(), hs},
-		Out: vsum, Combine: OpAdd, Type: I, Expr: v.e, Facts: Facts{Extents: vext, Range: vr}}
+		Out: vsum, Combine: OpAdd, Type: I, Expr: v.e, Facts: Facts{Extents: vext, Range: vr, Rows: liveSums(false, 1, A)}}
 	if a.PicPass == graph.PicBand {
 		// The band's sums added into the accumulator, the first band's
 		// replacing what it held; the op's own value is zeros.
@@ -478,7 +497,7 @@ func decomposePicturePIL(o graph.Op, c *Context) ([]Prim, error) {
 		held := ac.sel(I, first, ac.i(0), ac.un(OpBitcast, I, ac.load(2, i)))
 		ac.un(OpBitcast, U, ac.op(OpAdd, I, held, ac.load(0, i)))
 		acc := Prim{Kind: PrimMap, Shape: []int{n}, In: []Operand{vsum, TableRequest.op(), TablePicAcc.of(accOf(a))}, Expr: ac.e,
-			Facts:  Facts{Extents: map[int]int{0: n, 1: reqWords, 2: n}, Whole: true},
+			Facts:  Facts{Extents: map[int]int{0: n, 1: reqWords, 2: n}, Whole: true, Rows: liveSums(false, 3, n)},
 			Stores: []PrimStore{{Out: TablePicAccOut.of(accOf(a)), Index: i, Value: len(ac.e) - 1, Extent: n}}}
 		var z exprs
 		z.f(0)

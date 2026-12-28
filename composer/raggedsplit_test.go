@@ -18,7 +18,7 @@ import (
 // capacity's form alone.
 func TestRaggedSplitIsABandOfTwoRows(t *testing.T) {
 	r := Default()
-	dev := Device{Kind: DeviceGPU, Slots: 80 * 2048, Lanes: 32, Units: 80}
+	dev := Device{Kind: DeviceGPU, GroupShared: 48 << 10, Slots: 80 * 2048, Lanes: 32, Units: 80}
 	b := graph.New()
 	n := b.KVAppend(b.In("k", 8*128), b.In("v", 8*128), 0)
 	b.Out(b.Attend(b.In("q", 32*128), n, graph.Attrs{NHead: 32, NKVHead: 8, HeadDim: 128, Scale: 0.1}))

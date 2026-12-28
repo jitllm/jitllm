@@ -139,6 +139,56 @@ func TestSplitWaveIsWhatTheCardHolds(t *testing.T) {
 	}
 }
 
+// TestResidentProbeReadsTheDriversOccupancy holds the residency probe to the
+// driver's occupancy of its own walk on every CUDA device, at workgroups
+// bounded by their threads and by their workgroup memory: the probe is the
+// reference where no driver states an occupancy, and a walk that loads the
+// unit with its threads counts a unit's workgroups short.
+func TestResidentProbeReadsTheDriversOccupancy(t *testing.T) {
+	testlock.GPU(t)
+	devs := openDevices()
+	defer func() {
+		for _, d := range devs {
+			d.Close()
+		}
+	}()
+	ran := 0
+	for _, d := range devs {
+		m, ok := d.(backend.MultiprocessorDevice)
+		if d.API() != "ptx" || !ok {
+			continue
+		}
+		for _, threads := range []int{32, 128, 256} {
+			for _, bytes := range []int{8192, 16384, 26624} {
+				w, err := composer.ResidentWalk(gpuDevice(d), threads, bytes/4, 1, threads)
+				if err != nil {
+					t.Fatal(err)
+				}
+				k, err := d.Compile(w)
+				if err != nil {
+					t.Fatal(err)
+				}
+				r, ok := backend.KernelResourcesOf(k)
+				k.Close()
+				if !ok {
+					t.Fatalf("%s: no occupancy of the walk", d.Name())
+				}
+				got, err := probe.Resident(d, threads, bytes)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ran++
+				if want := m.Multiprocessors() * r.Resident; got != want {
+					t.Errorf("%s: %d threads, %d bytes: the probe reads %d workgroups resident, the driver %d", d.Name(), threads, bytes, got, want)
+				}
+			}
+		}
+	}
+	if ran == 0 {
+		t.Skip("no CUDA device: the driver's occupancy is the gate's reference")
+	}
+}
+
 // TestSplitWaveIsMeasuredWhereTheCardStatesNone holds a split's wave on a
 // device whose runtime states its units but not the workgroup memory a unit
 // holds (Vulkan's vendor extensions) to what the card holds, measured: the

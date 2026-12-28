@@ -19,7 +19,9 @@ type Target struct {
 	tier     Tier
 	baseline error
 	mapped   [numTiers]atomic.Int64
-	perf     perfMap
+	// live is the codes mapped and not yet closed.
+	live atomic.Int64
+	perf perfMap
 }
 
 // Option is something New states about the Target it makes.
@@ -141,6 +143,8 @@ func (tg *Target) MapNamed(code []byte, name string) (*Code, error) {
 		t = KernelTier(code)
 	}
 	tg.mapped[t].Add(1)
+	c.live = &tg.live
+	tg.live.Add(1)
 	if name != "" {
 		tg.perf.add(uintptr(unsafe.Pointer(c.entry)), len(code), name)
 	}
@@ -160,6 +164,9 @@ func (tg *Target) MappedByTier() map[Tier]int64 {
 	}
 	return out
 }
+
+// Live is the codes mapped on the Target and not yet closed.
+func (tg *Target) Live() int64 { return tg.live.Load() }
 
 // Close ends the Target's perf map.
 func (tg *Target) Close() error { return tg.perf.close() }

@@ -15,7 +15,7 @@ func TestComposedCPUGridTableForms(t *testing.T) {
 	for _, hd := range []int{64, 72, 80} {
 		gr := TableGraph(graph.Rotary{NRot: hd, Grid: true}, 0)
 		for _, rows := range []int{1, 16, 1024} {
-			for _, d := range []Device{dev, {Kind: DeviceGPU, Slots: 80 * 2048, Lanes: 32}} {
+			for _, d := range []Device{dev, {Kind: DeviceGPU, GroupShared: 48 << 10, Slots: 80 * 2048, Lanes: 32}} {
 				if _, _, err := r.Form(Request{Graph: gr, Part: PartTable, Step: Step{Rows: rows, Page: 1, Keys: 1, ActWindow: 32}, Device: d, Apart: true}); err != nil {
 					t.Errorf("head %d, %d rows on %v: %v", hd, rows, d.Kind, err)
 				}

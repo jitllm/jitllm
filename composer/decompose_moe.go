@@ -958,14 +958,27 @@ func stateConvRuns(o graph.Op, c *Context) ([]Prim, error) {
 		s := x.load(desc, x.op(OpAdd, U, x.op(OpAdd, U, a.run, a.run), x.u(uint32(w))))
 		return x.op(OpAdd, U, x.op(OpMul, U, s, x.u(uint32(cw.stride))), x.u(uint32(cw.off)))
 	}
+	// order is the order list's entry e.
 	order := func(x *exprs, a at, e int) int {
-		return x.load(desc, x.op(OpAdd, U, x.op(OpAdd, U, x.u(1), x.op(OpMul, U, a.n, x.u(4))), x.op(OpAdd, U, a.start, e)))
+		return x.load(desc, x.op(OpAdd, U, x.op(OpAdd, U, x.u(1), x.op(OpMul, U, a.n, x.u(4))), e))
+	}
+	// byPlace is the order list's entry of place p of a's sequence (its
+	// run's start where p is the state's), for a p made with no difference
+	// of two words; byEntry is the same of the place counted from the
+	// list's head, a's start plus p, so the entry is clamped against the
+	// start rather than offset from it.
+	byPlace := func(x *exprs, a at, p int) int {
+		return x.op(OpAdd, U, a.start, x.op(OpSub, U, x.op(OpMax, U, p, x.u(uint32(H))), x.u(uint32(H))))
+	}
+	byEntry := func(x *exprs, a at, abs int) int {
+		return x.op(OpSub, U, x.op(OpMax, U, abs, x.op(OpAdd, U, a.start, x.u(uint32(H)))), x.u(uint32(H)))
 	}
 	// value is the run's window state and rows as one sequence at place p
-	// (p < H the state's row p, else the run's row p-H).
-	value := func(x *exprs, a at, p, ch int) int {
+	// (p < H the state's row p, else the run's row p-H), e the row's entry
+	// (byPlace or byEntry).
+	value := func(x *exprs, a at, p, e, ch int) int {
 		held := x.op(OpLess, ir.Pred, p, x.u(uint32(H)))
-		row := order(x, a, x.sel(U, held, x.u(0), x.op(OpSub, U, p, x.u(uint32(H)))))
+		row := order(x, a, e)
 		st := x.load(1, x.op(OpAdd, U, slot(x, a, 1), x.op(OpAdd, U, x.op(OpMul, U, x.sel(U, held, p, x.u(0)), x.u(uint32(C))), ch)))
 		return x.sel(F, held, st, x.at(0, []int{R, C}, row, ch))
 	}
@@ -984,8 +997,9 @@ func stateConvRuns(o graph.Op, c *Context) ([]Prim, error) {
 		return x.load(desc, x.op(OpAdd, U, x.op(OpAdd, U, x.u(uint32(a)), x.op(OpMul, U, n, x.u(uint32(b)))), j))
 	}
 	a := runOf(&x, word(1, 6, rr))
-	// The row's place in its run's sequence: H past its entry's.
-	p := x.op(OpAdd, U, x.op(OpSub, U, word(1, 5, rr), a.start), x.u(uint32(H)))
+	// The row's entry in the order list; tap t reads the sequence's place
+	// t*D past the entry's own, less H.
+	pos := word(1, 5, rr)
 	acc := -1
 	for t := 0; t < T; t++ {
 		tap, err := weightElement(&x, wo, C, T, &tapIn, &facts, ch, x.u(uint32(t)))
@@ -993,7 +1007,8 @@ func stateConvRuns(o graph.Op, c *Context) ([]Prim, error) {
 			return nil, err
 		}
 		tap = rowTap(&x, tap, gw, R, C, T, rr, ch, t)
-		v := x.op(OpMul, F, value(&x, a, x.op(OpSub, U, p, x.u(uint32((T-1-t)*D))), ch), tap)
+		abs := x.op(OpAdd, U, pos, x.u(uint32(t*D)))
+		v := x.op(OpMul, F, value(&x, a, x.op(OpSub, U, abs, a.start), byEntry(&x, a, abs), ch), tap)
 		if acc < 0 {
 			acc = v
 			continue
@@ -1011,7 +1026,8 @@ func stateConvRuns(o graph.Op, c *Context) ([]Prim, error) {
 	// The window's row wr after the run: place count+wr of its sequence.
 	wv, to := make([]int, H), make([]int, H)
 	for wr := range H {
-		wv[wr] = value(&w, wa, w.op(OpAdd, U, wa.count, w.u(uint32(wr))), wc)
+		at := w.op(OpAdd, U, wa.count, w.u(uint32(wr)))
+		wv[wr] = value(&w, wa, at, byPlace(&w, wa, at), wc)
 		to[wr] = w.op(OpAdd, U, slot(&w, wa, 2), w.op(OpAdd, U, w.u(uint32(wr*C)), wc))
 	}
 	windowStores := func(out Operand, ix []int, extent int) []PrimStore {
@@ -1035,7 +1051,7 @@ func stateConvRuns(o graph.Op, c *Context) ([]Prim, error) {
 		}
 		qa := runOf(&q, qword(1, 6, qword(1, 4, ee)))
 		local := q.op(OpSub, U, ee, qa.start)
-		qv := value(&q, qa, q.op(OpAdd, U, q.op(OpAdd, U, local, q.u(1)), qr), qc)
+		qv := value(&q, qa, q.op(OpAdd, U, q.op(OpAdd, U, local, q.u(1)), qr), byEntry(&q, qa, q.op(OpAdd, U, q.op(OpAdd, U, ee, q.u(1)), qr)), qc)
 		qto := q.op(OpAdd, U, q.op(OpAdd, U, q.op(OpMul, U, ee, q.u(uint32(cw.stride))), q.u(uint32(cw.off))),
 			q.op(OpAdd, U, q.op(OpMul, U, qr, q.u(uint32(C))), qc))
 		ps = append(ps, Prim{Kind: PrimMap, Shape: []int{R, H, C}, In: []Operand{src, cw.in, TableRecRows.op()}, Expr: q.e,

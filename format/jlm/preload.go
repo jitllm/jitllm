@@ -3,6 +3,7 @@ package jlm
 import (
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // Preload reads every page into memory in the background of whatever the
@@ -165,10 +166,32 @@ func (f *File) queueDepth() int {
 func (f *File) ReadConcurrency() int64 { return f.peakIO.Load() }
 func (f *File) ReadBytes() int64       { return f.readBytes.Load() }
 
-// ioStart and ioEnd bracket one ReadAt for ReadConcurrency.
+// ReadBusy is the wall time the file has had at least one read request
+// outstanding: the union of the requests' spans, never their sum. Bytes
+// read over it is the rate the storage delivered while it was being read;
+// a sum of each reader's wait counts the same second once a reader, and on
+// a pager with several readers in flight reads a fraction of the device's
+// rate.
+func (f *File) ReadBusy() time.Duration {
+	f.busyMu.Lock()
+	defer f.busyMu.Unlock()
+	d := f.busyNs
+	if f.inIO > 0 {
+		d += time.Since(f.busySince)
+	}
+	return d
+}
+
+// ioStart and ioEnd bracket one ReadAt for ReadConcurrency and ReadBusy.
 func (f *File) ioStart(n int) {
 	f.readBytes.Add(int64(n))
-	c := f.inIO.Add(1)
+	f.busyMu.Lock()
+	f.inIO++
+	if f.inIO == 1 {
+		f.busySince = time.Now()
+	}
+	c := f.inIO
+	f.busyMu.Unlock()
 	for {
 		p := f.peakIO.Load()
 		if c <= p || f.peakIO.CompareAndSwap(p, c) {
@@ -177,7 +200,14 @@ func (f *File) ioStart(n int) {
 	}
 }
 
-func (f *File) ioEnd() { f.inIO.Add(-1) }
+func (f *File) ioEnd() {
+	f.busyMu.Lock()
+	f.inIO--
+	if f.inIO == 0 {
+		f.busyNs += time.Since(f.busySince)
+	}
+	f.busyMu.Unlock()
+}
 
 // StartPreload runs Preload behind the caller, depth pages in flight.
 // WaitPreload returns its error once it has finished; Close stops it and

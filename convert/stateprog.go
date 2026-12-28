@@ -201,10 +201,7 @@ func (sp *stateProg) run(p *jlm.Program, ops []mjTowerOp, held func(string) bool
 			}
 			op.Bind = append(op.Bind, r)
 		}
-		for _, f := range []struct {
-			src string
-			to  *int32
-		}{{o.Span, &op.Span}, {o.Offset, &op.Offset}, {o.Width, &op.Width}, {o.GridW, &op.GridW}, {o.Stride, &op.Stride}} {
+		for _, f := range []runRow{{o.Span, &op.Span}, {o.Offset, &op.Offset}, {o.Width, &op.Width}, {o.GridW, &op.GridW}, {o.Stride, &op.Stride}} {
 			if o.Op == "untile" || o.Op == "clip_mask" {
 				break
 			}
@@ -254,6 +251,11 @@ func (sp *stateProg) run(p *jlm.Program, ops []mjTowerOp, held func(string) bool
 		}
 	}
 	return nil
+}
+
+type runRow struct {
+	src string
+	to  *int32
 }
 
 // weight is o's weight w by its tensor name -- the running call's where w is
@@ -334,10 +336,7 @@ func (sp *stateProg) name(named map[string]uint16, n string, v uint16) error {
 // expression: a count, or the lists a list.
 func (sp *stateProg) hash(h *mjNGramHash) (*jlm.NGramHash, error) {
 	out := &jlm.NGramHash{}
-	for _, f := range []struct {
-		src string
-		to  *uint32
-	}{{h.EOS, &out.EOS}, {h.Image, &out.Image}, {h.HeadsPer, &out.HeadsPer}} {
+	for _, f := range []hashRow{{h.EOS, &out.EOS}, {h.Image, &out.Image}, {h.HeadsPer, &out.HeadsPer}} {
 		x, err := sp.num(f.src)
 		if err != nil {
 			return nil, err
@@ -347,10 +346,7 @@ func (sp *stateProg) hash(h *mjNGramHash) (*jlm.NGramHash, error) {
 		}
 		*f.to = uint32(x)
 	}
-	for _, f := range []struct {
-		src string
-		to  *[]uint64
-	}{{h.Mul, &out.Mul}, {h.Off, &out.Off}, {h.Voc, &out.Voc}} {
+	for _, f := range []hashRow2{{h.Mul, &out.Mul}, {h.Off, &out.Off}, {h.Voc, &out.Voc}} {
 		v, err := sp.value(f.src)
 		if err != nil {
 			return nil, err
@@ -366,6 +362,16 @@ func (sp *stateProg) hash(h *mjNGramHash) (*jlm.NGramHash, error) {
 		}
 	}
 	return out, nil
+}
+
+type hashRow2 struct {
+	src string
+	to  *[]uint64
+}
+
+type hashRow struct {
+	src string
+	to  *uint32
 }
 
 // progsCheck checks programs' ops: each an op of the tower op language, extra
