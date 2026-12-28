@@ -20,7 +20,7 @@ import (
 // instructions, not the time, which follows the host (0.7 s on the laptop,
 // 2.2 s on the V100's).
 func TestCoarsenLeavesALongChainUnformed(t *testing.T) {
-	dev := composer.Device{Kind: composer.DeviceGPU, Slots: 30720, Lanes: 32, Units: 20, Regs: 42}
+	dev := composer.Device{Kind: composer.DeviceGPU, GroupShared: 48 << 10, Slots: 30720, Lanes: 32, Units: 20, Regs: 42}
 	for _, v := range []int{65536, 131072} {
 		s := graph.SampleTopK{NVocab: v, K: 256}
 		g := s.Build()

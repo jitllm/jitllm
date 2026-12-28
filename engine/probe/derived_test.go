@@ -1,9 +1,13 @@
 package probe
 
 import (
+	"bytes"
 	"math"
+	"os/exec"
 	"runtime"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/jitllm/jitllm/backend"
@@ -15,8 +19,15 @@ import (
 // and a V100's live probe read: a documented peak is a ceiling, and a
 // measurement reaches 0.62 to 0.97 of the memory's; a class's documented
 // ceiling and the documented dependent-issue delay are measured within a few
-// percent either way, and a thermally clamped part reads under its boost
-// clock across every class at once.
+// percent either way.
+//
+// A class's ceiling is a count a clock, and the derivation takes it at the
+// clock the runtime states, which on CUDA is the highest its units reach as
+// NVML gives it, and where no NVML answers the device's typical clock
+// (CU_DEVICE_ATTRIBUTE_CLOCK_RATE): a card runs under the first and boosts
+// past the second, or is clamped under it. So a class's rate and delay are
+// held at the clock the card ran while the probe did, where nvidia-smi reads
+// it.
 //
 // The index class is held to being a FLOOR, which is all the derivation
 // claims of it (archs.json): an estimate counts address arithmetic a
@@ -83,13 +94,36 @@ func TestTheDerivationTracksTheProbe(t *testing.T) {
 			if un := s.Unstated(); len(un) > 0 {
 				t.Logf("its runtime states no %s; the derivation stands in (%s)", strings.Join(un, ", and no "), p.Source)
 			}
-			if p.Device.Slots < 1 || p.Device.Lanes < 1 || !(p.Device.Bandwidth > 0) {
-				t.Fatalf("%s is priced with %d slots, %d lanes and %g B/s: a device must be priced, not refused",
-					dev.API(), p.Device.Slots, p.Device.Lanes, p.Device.Bandwidth)
+			// A memory rate has a source where the device states its own
+			// or a host profile stands in. A card stating no clock and no
+			// bus, on a host the table holds no row of, has neither: its
+			// rate is left at 0, which makes the profile unsound and has
+			// its caller measure (tune.Store.Card).
+			rated := s.MemoryStated() || host != nil
+			if p.Device.Slots < 1 || p.Device.Lanes < 1 || (p.Device.Bandwidth > 0) != rated {
+				t.Fatalf("%s is priced with %d slots, %d lanes and %g B/s, a rate stated or stood in: %v",
+					dev.API(), p.Device.Slots, p.Device.Lanes, p.Device.Bandwidth, rated)
 			}
+			clock := watchClock(t, dev)
 			m, err := GPU(dev)
 			if err != nil {
 				t.Fatal(err)
+			}
+			// ran is the clock the card ran over the clock it states, 1
+			// where the running clock is not read.
+			ran := 1.0
+			if run, most := clock(); run > 0 && s.ClockHz > 0 {
+				ran = run / s.ClockHz
+				t.Logf("ran at %.0f MHz, %.0f at most, stated %.0f", run/1e6, most/1e6, s.ClockHz/1e6)
+				// The stated clock is no higher than the card's maximum,
+				// and above half of it on a card whose figure is in the
+				// right unit; a card under rateLeast of it is clamped.
+				if s.ClockHz > most || s.ClockHz < most/2 {
+					t.Errorf("stated %.0f MHz, the card's maximum %.0f", s.ClockHz/1e6, most/1e6)
+				}
+				if ran < rateLeast {
+					t.Errorf("the card ran at %.3f of its stated clock: it is clamped", ran)
+				}
 			}
 			d := p.Device
 			if d.Slots != m.Slots || d.Units != m.Units || d.Lanes != m.Lanes {
@@ -128,9 +162,9 @@ func TestTheDerivationTracksTheProbe(t *testing.T) {
 				if cost.Class(cl) == cost.ClassIndex {
 					most, delayLow = floorMost, 0
 				}
-				ratio(names[cl]+" a second", d.Rates[cl].Total, m.Rates[cl].Total, rateLeast, most)
-				ratio(names[cl]+" a thread", d.Rates[cl].Thread, m.Rates[cl].Thread, rateLeast, most)
-				ratio(names[cl]+" delay", d.Delay[cl], m.Delay[cl], delayLow, delayMost)
+				ratio(names[cl]+" a second", d.Rates[cl].Total*ran, m.Rates[cl].Total, rateLeast, most)
+				ratio(names[cl]+" a thread", d.Rates[cl].Thread*ran, m.Rates[cl].Thread, rateLeast, most)
+				ratio(names[cl]+" delay", d.Delay[cl]/ran, m.Delay[cl], delayLow, delayMost)
 			}
 			for l := range d.Caches {
 				if d.Caches[l].Bytes > 0 && m.Caches[l].Bytes > 0 {
@@ -141,19 +175,69 @@ func TestTheDerivationTracksTheProbe(t *testing.T) {
 	}
 }
 
-// hostProfile is this host's measured profile, for a device whose memory is
-// the host's; nil where the table holds no row of this CPU and so nothing
-// states the shared memory's rate.
+// hostProfile is this host's profile, which a device whose memory is the
+// host's is priced from and a device that states no memory rate takes the
+// rate of: the table's row of this CPU, else this CPU measured (Host), as
+// the tune store keeps it; nil only where neither answers.
 func hostProfile(t *testing.T) *cost.Device {
 	t.Helper()
 	name, err := HostName()
 	if err != nil {
 		return nil
 	}
-	p, ok := cost.Known(name, runtime.GOARCH)
-	if !ok {
-		t.Logf("no row of this host (%s): a unified device states no memory rate", name)
+	if p, ok := cost.Known(name, runtime.GOARCH); ok {
+		return &p.Device
+	}
+	d, err := Host()
+	if err != nil {
+		t.Logf("no row of this host (%s), and it was not measured: %v", name, err)
 		return nil
 	}
-	return &p.Device
+	t.Logf("no row of this host (%s): measured, memory %.4g B/s", name, d.Bandwidth)
+	return &d
+}
+
+// watchClock samples dev's SM clock through nvidia-smi until the function it
+// returns is called, which gives the highest sample and the card's maximum
+// SM clock, in Hz; 0 and 0 where nvidia-smi does not answer for dev.
+func watchClock(t *testing.T, dev backend.Device) func() (run, most float64) {
+	none := func() (float64, float64) { return 0, 0 }
+	hex, ok := strings.CutPrefix(backend.IdentityOf(dev).Key, "uuid:")
+	if dev.API() != "ptx" || !ok || len(hex) != 32 {
+		return none
+	}
+	id := "--id=GPU-" + hex[:8] + "-" + hex[8:12] + "-" + hex[12:16] + "-" + hex[16:20] + "-" + hex[20:]
+	mhz := func(line string) float64 {
+		v, err := strconv.ParseFloat(strings.TrimSpace(line), 64)
+		if err != nil {
+			return 0
+		}
+		return v * 1e6
+	}
+	out, err := exec.Command("nvidia-smi", id, "--query-gpu=clocks.max.sm", "--format=csv,noheader,nounits").Output()
+	most := mhz(string(out))
+	if err != nil || most == 0 {
+		t.Logf("nvidia-smi reads no maximum clock of %s: %v", dev.Name(), err)
+		return none
+	}
+	var samples bytes.Buffer
+	cmd := exec.Command("nvidia-smi", id, "--query-gpu=clocks.sm", "--format=csv,noheader,nounits", "-lms", "50")
+	cmd.Stdout = &samples
+	if err := cmd.Start(); err != nil {
+		t.Logf("nvidia-smi does not sample %s: %v", dev.Name(), err)
+		return none
+	}
+	stop := sync.OnceFunc(func() {
+		cmd.Process.Kill()
+		cmd.Wait()
+	})
+	t.Cleanup(stop)
+	return func() (float64, float64) {
+		stop()
+		run := 0.0
+		for line := range strings.Lines(samples.String()) {
+			run = max(run, mhz(line))
+		}
+		return run, most
+	}
 }

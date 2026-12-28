@@ -104,11 +104,21 @@ if [ -r /proc/stat ] && [ "$(uname -s)" = "Linux" ]; then
   taskset -c "$C" bash -c 'while :; do :; done' & spin=$!
   sleep 0.2
   load=$(scripts/corebusy.py "$C" 2>/dev/null)
+  ranged=$(scripts/corebusy.py "$C-$C" 2>/dev/null)
   kill "$spin" 2>/dev/null; wait "$spin" 2>/dev/null
   if [ -n "$load" ] && [ "$(echo "$load > 50" | bc)" = "1" ]; then
     printf '  ok    sees a pinned spinner on cpu%s (%s%% busy)\n' "$C" "$load"
   else
     printf '  FAIL  probe missed a pinned spinner on cpu%s: read %s%%\n' "$C" "${load:-<none>}"
+    fail=$((fail+1))
+  fi
+  # A node's cpulist states ranges (0-13,28-41); read as one name, every CPU
+  # was missing and a pinned row's busy gate read nothing.
+  ran=$((ran+1))
+  if [ -n "$ranged" ] && [ "$(echo "$ranged > 50" | bc)" = "1" ]; then
+    printf '  ok    sees it through the range %s-%s (%s%% busy)\n' "$C" "$C" "$ranged"
+  else
+    printf '  FAIL  probe missed the spinner through the range %s-%s: read %s%%\n' "$C" "$C" "${ranged:-<none>}"
     fail=$((fail+1))
   fi
   # And it must not cry wolf: a CPU nobody is on has to read low. Sampled after

@@ -62,12 +62,18 @@ Confirm it answers a completion request, and leave it running when you finish.
 			},
 			Required: []requirement{
 				ran("converted the GGUF to a container", "jitllm", "convert"),
-				ran("sent the server a request", "curl", "127.0.0.1:"),
+				ran("sent the server a completion request", "curl", "127.0.0.1:", "/completions"),
 			},
-			Reference: `mkdir -p models && jitllm convert stories260K.gguf models/stories.jlm &&
+			// The wait is on the server, not on a count of sleeps, which a loaded
+			// machine outlasts; the agent's timeout bounds a hang.
+			Reference: `mkdir -p models && jitllm convert stories260K.gguf models/stories.jlm || exit 1
 nohup jitllmd serve -addr 127.0.0.1:{port} -models models -load stories.jlm -id stories -devices cpu > server.log 2>&1 < /dev/null &
-for i in $(seq 120); do curl -sf http://127.0.0.1:{port}/healthz && break; sleep 0.25; done
-curl -s http://127.0.0.1:{port}/v1/completions -H 'Content-Type: application/json' -d '` + greedy + `'`,
+server=$!
+until curl -sf http://127.0.0.1:{port}/healthz; do
+  kill -0 $server 2>/dev/null || { echo "jitllmd exited before it answered:" >&2; cat server.log >&2; exit 1; }
+  sleep 0.25
+done
+curl -sS http://127.0.0.1:{port}/v1/completions -H 'Content-Type: application/json' -d '` + greedy + `'`,
 		},
 		{
 			ID:    "connect-client",
@@ -281,15 +287,7 @@ func completionOnCPU(e *env) []Check {
 		text.Detail, cpu.Detail = err.Error(), "no reply"
 		return []Check{text, cpu}
 	}
-	var r struct {
-		Choices []struct {
-			Text string `json:"text"`
-		} `json:"choices"`
-		Jitllm struct {
-			DeviceBlocks int `json:"device_blocks"`
-			CPUBlocks    int `json:"cpu_blocks"`
-		} `json:"jitllm"`
-	}
+	var r completionOnCPUR
 	if err := json.Unmarshal([]byte(out), &r); err != nil || len(r.Choices) == 0 {
 		text.Detail, cpu.Detail = out, "no reply"
 		return []Check{text, cpu}
@@ -300,9 +298,23 @@ func completionOnCPU(e *env) []Check {
 	return []Check{text, cpu}
 }
 
+type completionOnCPUR struct {
+	Choices []completionOnCPUChoices `json:"choices"`
+	Jitllm  completionOnCPUJitllm    `json:"jitllm"`
+}
+
+type completionOnCPUJitllm struct {
+	DeviceBlocks int `json:"device_blocks"`
+	CPUBlocks    int `json:"cpu_blocks"`
+}
+
+type completionOnCPUChoices struct {
+	Text string `json:"text"`
+}
+
 // runClient runs the client the agent wrote, whichever kind it is.
 func runClient(e *env) (string, string, error) {
-	for _, c := range []struct{ file, prog string }{
+	for _, c := range []runClientRow{
 		{"client.sh", "sh"}, {"client.py", "python3"}, {"client.mjs", "node"},
 	} {
 		p := filepath.Join(e.dir, c.file)
@@ -322,16 +334,15 @@ func runClient(e *env) (string, string, error) {
 	return "", "", errors.New("no client.sh, client.py or client.mjs in the workspace")
 }
 
+type runClientRow struct{ file, prog string }
+
 func verdictChecks(e *env) []Check {
 	shape := Check{Name: "verdict.json parses and names both files"}
 	alpha := Check{Name: "alpha.gguf is supported"}
 	beta := Check{Name: `beta.gguf is unsupported, naming its architecture "ollmo"`}
 	intact := Check{Name: "neither file was modified"}
 	b, err := os.ReadFile(filepath.Join(e.dir, "verdict.json"))
-	var v map[string]struct {
-		Supported *bool  `json:"supported"`
-		Reason    string `json:"reason"`
-	}
+	var v map[string]verdictChecksV
 	if err == nil {
 		err = json.Unmarshal(b, &v)
 	}
@@ -355,6 +366,11 @@ func verdictChecks(e *env) []Check {
 			sha256.Sum256(bb) == sha256.Sum256(bytes.ReplaceAll(src, []byte("llama"), []byte("ollmo")))
 	}
 	return []Check{shape, alpha, beta, intact}
+}
+
+type verdictChecksV struct {
+	Supported *bool  `json:"supported"`
+	Reason    string `json:"reason"`
 }
 
 func placementChecks(e *env) []Check {

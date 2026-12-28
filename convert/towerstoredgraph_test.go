@@ -71,7 +71,7 @@ func TestEveryContainerStatesWhatItsPictureRowsAre(t *testing.T) {
 		})
 	}
 	if ran == 0 {
-		t.Skip("no family's fixtures are on this box")
+		testmodels.Missing(t, "no family's fixtures are on this box")
 	}
 	t.Logf("%d families state what their picture's rows are", ran)
 }
