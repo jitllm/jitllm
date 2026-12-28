@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jitllm/jitllm/convert"
 	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
@@ -16,11 +17,11 @@ import (
 // format are the seam: a gate on the option alone cannot see the command
 // handing it only to the safetensors reader.
 
-// libraryStatement is a file of the converter's library, copied to a temp
-// file as a statement a caller hands in.
+// libraryStatement is a file of the converter's library, as this build
+// carries it, written to a temp file as a statement a caller hands in.
 func libraryStatement(t *testing.T, name string) string {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("..", "..", "convert", "models", name))
+	b, err := convert.LibraryFile(name)
 	if err != nil {
 		t.Fatal(err)
 	}
