@@ -206,4 +206,9 @@ func (ps *prefillStreamer) stop(pos int) {
 		ps.nd.Stream(li, false)
 	}
 	ps.resident = nil
+	// The stream's own moves are not news. The room they leave is what the
+	// stream took, and the pages of the resident blocks it sent out: offered
+	// a block the placement declined, the card would place it into the room
+	// of a resident block that is out only because the stream swapped it.
+	s.roomSeen = s.roomGen()
 }
