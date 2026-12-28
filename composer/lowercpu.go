@@ -324,11 +324,18 @@ func (e *x86Lowerer) reloaded(i int) bool {
 
 // ElemBytes is the bytes of one of buffer b's elements.
 func ElemBytes(b Buf) int {
-	if b.Half {
+	switch {
+	case b.Byte:
+		return 1
+	case b.Half:
 		return 2
 	}
 	return 4
 }
+
+// narrow reports whether b's elements are narrower than a word: a load
+// widens each (Half, Byte).
+func (b Buf) narrow() bool { return b.Half || b.Byte }
 
 // lanes is how many lanes loop c's code runs, 0 outside any loop.
 // feedsHalves reports whether every reader of node i is made from halves.
@@ -382,10 +389,10 @@ func (e *x86Lowerer) node(i int) {
 		case init.Op == OpConst && init.Imm == 0:
 			r := e.reg(i)
 			a.VPXOR(r, r, r)
-		case init.Op == OpLoad && e.gpr(i) && !k.Bufs[init.Buf].Half && (e.home[nd.B] < 0 || !k.within(e.home[nd.B], nd.At)):
+		case init.Op == OpLoad && e.gpr(i) && !k.Bufs[init.Buf].narrow() && (e.home[nd.B] < 0 || !k.within(e.home[nd.B], nd.At)):
 			// A carried word that starts at a word loaded outside its loop.
 			a.MOVLLoad(e.reg(i), e.addr(init.Buf, init.A, init.Ptr))
-		case init.Op == OpLoad && e.home[nd.B] >= 0 && !k.within(e.home[nd.B], nd.At) && !k.Bufs[init.Buf].Half:
+		case init.Op == OpLoad && e.home[nd.B] >= 0 && !k.within(e.home[nd.B], nd.At) && !k.Bufs[init.Buf].narrow():
 			// A value that starts at one loaded in a loop around its own:
 			// that loop's lanes, or its one element.
 			if init.Imm > 0 || e.lanes(e.home[nd.B]) > 0 {
@@ -419,6 +426,22 @@ func (e *x86Lowerer) node(i int) {
 		}
 		home := e.home[i]
 		m := e.addr(nd.Buf, nd.A, nd.Ptr)
+		if b := k.Bufs[nd.Buf]; b.Byte {
+			r := e.reg(i)
+			switch {
+			case e.gpr(i):
+				a.MOVZXBLoad(r, m)
+			case e.lanes(home) > 0:
+				a.VPMOVZXBD(r, m)
+			default:
+				a.VPXOR(r, r, r)
+				a.VPINSRBLoad(r, r, m, 0)
+				if home < 0 {
+					a.VPBROADCASTDReg(r, r)
+				}
+			}
+			return
+		}
 		if e.gpr(i) && !k.Bufs[nd.Buf].Half {
 			a.MOVLLoad(e.reg(i), m)
 			return

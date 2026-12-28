@@ -386,20 +386,37 @@ func benchmark(path string, topts []tok.Option) error {
 	perTok := m.BytesPerToken()
 	fmt.Println(bench.Report(fmt.Sprintf("decode, %d core(s), %s", threads, engine.CPUForm()), perTok*nTok, el, threads))
 	fmt.Printf("             %.3f tok/s   %d B/token\n", nTok/el.Seconds(), perTok)
-	if names, ns := st.OpProfile(); ns[0] > 0 {
-		var tot int64
-		for _, v := range ns {
-			tot += v
-		}
-		fmt.Printf("             per-op:")
-		for i, n := range names {
-			if ns[i] > 0 {
-				fmt.Printf("  %s %.1f%%", n, 100*float64(ns[i])/float64(tot))
-			}
-		}
-		fmt.Println()
+	if line := opSplit(st); line != "" {
+		fmt.Printf("             per-op:%s\n", line)
 	}
 	return nil
+}
+
+// opSplit is st's per-op time as shares of their sum (Instance.OpProfile),
+// "" where nothing counted any: the profile is off (JITLLM_PROFILE).
+func opSplit(st *engine.Instance) string {
+	names, ns := st.OpProfile()
+	var tot int64
+	for _, v := range ns {
+		tot += v
+	}
+	if tot <= 0 {
+		return ""
+	}
+	var b strings.Builder
+	for i, n := range names {
+		if ns[i] > 0 {
+			fmt.Fprintf(&b, "  %s %.1f%%", n, 100*float64(ns[i])/float64(tot))
+		}
+	}
+	return b.String()
+}
+
+// printOpSplit prints st's per-op split of a phase to stderr, as run does.
+func printOpSplit(st *engine.Instance, phase string) {
+	if line := opSplit(st); line != "" {
+		fmt.Fprintf(os.Stderr, "per-op %s:%s\n", phase, line)
+	}
 }
 
 // chatSpec is -chat and -system together; nil is raw completion, which is the
@@ -1407,18 +1424,8 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 	fmt.Fprintf(os.Stderr, "ids %v\n", append(append([]int32{}, ids...), out...))
 	// The op split, when asked for; useful at long context, where attention is
 	// the one O(S) op.
-	if names, ns := st.OpProfile(); ns[0] > 0 {
-		var tot int64
-		for _, v := range ns {
-			tot += v
-		}
-		fmt.Fprintf(os.Stderr, "per-op:")
-		for i, n := range names {
-			if ns[i] > 0 {
-				fmt.Fprintf(os.Stderr, "  %s %.1f%%", n, 100*float64(ns[i])/float64(tot))
-			}
-		}
-		fmt.Fprintln(os.Stderr)
+	if line := opSplit(st); line != "" {
+		fmt.Fprintf(os.Stderr, "per-op:%s\n", line)
 	}
 	return nil
 }
