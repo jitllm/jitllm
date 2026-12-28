@@ -228,17 +228,26 @@ func TestNarrowWidthRow(t *testing.T) {
 	}
 	var got []rates
 	orders := [6][3]int{{0, 1, 2}, {2, 1, 0}, {1, 2, 0}, {0, 2, 1}, {2, 0, 1}, {1, 0, 2}}
-	// Each arm's placement is checked after its runs at every count: an arm
-	// whose blocks or width moved is no longer the case the row measures,
-	// and the failure names the count that moved it.
+	// A pass's warm-ups settle each arm's placement: an arm's first
+	// generate may bring back a block its load left off, and narrow the
+	// width to hold it. Each arm's placement after them is the one the
+	// pass measures, logged where it is not the load's, and is checked
+	// after every round's runs at every count: an arm whose blocks or width
+	// moved is no longer the case the row measures, and the failure names
+	// the count that moved it.
+	names := [3]string{"A", "A'", "B"}
 	loadPlace := [3]place{pa, pc, pb}
+	var measured [3]place
+	movesOf := func(x arm) (moved, back int) {
+		x.lm.inst.With(func(in *engine.Instance) { moved, back = in.Relocations(), in.Reclaims()+in.Reoffers() })
+		return
+	}
 	stillPlaced := func(j int, when string) {
 		x := []arm{a, c, b}[j]
-		if now := placed(x); now != loadPlace[j] {
-			var moved, back int
-			x.lm.inst.With(func(in *engine.Instance) { moved, back = in.Relocations(), in.Reclaims()+in.Reoffers() })
-			t.Fatalf("%s: %s's placement moved: %+v at the load, %+v now (%d blocks moved off the card, %d brought back)",
-				when, []string{"A", "A'", "B"}[j], loadPlace[j], now, moved, back)
+		if now := placed(x); now != measured[j] {
+			moved, back := movesOf(x)
+			t.Fatalf("%s: %s's placement moved: %+v after the warm-ups, %+v now (%d blocks moved off the card, %d brought back)",
+				when, names[j], measured[j], now, moved, back)
 		}
 	}
 	for pass := 1; pass <= passes; pass++ {
@@ -248,14 +257,21 @@ func TestNarrowWidthRow(t *testing.T) {
 				&series{label: fmt.Sprintf("pass %d A/A", pass), n: n, x: a, y: c},
 				&series{label: fmt.Sprintf("pass %d A/B", pass), n: n, ab: true, x: a, y: b})
 		}
+		for _, n := range counts {
+			for _, x := range []arm{a, c, b} {
+				gen(x, n, -2)
+			}
+		}
+		for j, x := range []arm{a, c, b} {
+			measured[j] = placed(x)
+			if measured[j] != loadPlace[j] {
+				moved, back := movesOf(x)
+				t.Logf("pass %d: %s's warm-ups moved its placement from %+v at the load to %+v (%d blocks moved off the card, %d brought back); the pass measures the second",
+					pass, names[j], loadPlace[j], measured[j], moved, back)
+			}
+		}
 		for _, s := range ss {
 			s.px, s.py = placed(s.x), placed(s.y)
-		}
-		for _, n := range counts {
-			for j, x := range []arm{a, c, b} {
-				gen(x, n, -2)
-				stillPlaced(j, fmt.Sprintf("pass %d warm-up, %d session(s)", pass, n))
-			}
 		}
 		for r := range rounds {
 			round(func(waited time.Duration) {
@@ -284,7 +300,7 @@ func TestNarrowWidthRow(t *testing.T) {
 			for _, c := range st.Choices {
 				fmt.Fprintf(&ch, " %d rows: settled %v joint %v, %d probes, joint %.2f ms, separate %.2f ms;", c.Rows, c.Settled, c.Joint, c.Probes, c.JointStepMillis, c.SeparateStepMillis)
 			}
-			t.Logf("pass %d, %s's step loop: %d steps, %d joint, %d separate;%s", pass, []string{"A", "A'", "B"}[j], st.Steps, st.JointSteps, st.SeparateSteps, ch.String())
+			t.Logf("pass %d, %s's step loop: %d steps, %d joint, %d separate;%s", pass, names[j], st.Steps, st.JointSteps, st.SeparateSteps, ch.String())
 		}
 		for _, s := range ss {
 			report(s)
