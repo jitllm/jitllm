@@ -64,8 +64,10 @@ func (g *devTier) missRates(ph int) (up, host float64, frozen bool) {
 }
 
 // primeMissRates, under g.miss.mu, reads what the tune store holds of the
-// card and its driver, once. Where it holds both rates, every step of the
-// process is priced at them (frozen): which side runs a step's misses, and
+// card and its driver, once, a phase at a time; a rate the store lacks for
+// one phase is the other's, so a store kept before the phases were apart
+// prices both. Where it holds both rates, every step of the phase is
+// priced at them (frozen): which side runs a step's misses, and
 // so its logits, is the same in every process on that store. With
 // WithMissLive the saved rates only start the steps' own estimate, which
 // then follows them. Nothing is read where the caller asks the devices
@@ -77,16 +79,23 @@ func (g *devTier) primeMissRates() {
 	if e == nil || g.dev == nil || g.kb.tune == TuneForce {
 		return
 	}
-	primed := 0
-	for ph := range 2 {
+	var held [2]missRatesV
+	for ph := range held {
 		k, ok := tune.CardKey(g.dev, missRatesTuner, missRatesRev, missShape(ph))
 		if !ok {
 			return
 		}
-		b, ok := e.Load(k)
-		var v missRatesV
-		if !ok || json.Unmarshal(b, &v) != nil {
-			continue
+		if b, ok := e.Load(k); ok && json.Unmarshal(b, &held[ph]) != nil {
+			held[ph] = missRatesV{}
+		}
+	}
+	for ph := range held {
+		v := held[ph]
+		if v.Up <= 0 {
+			v.Up = held[1-ph].Up
+		}
+		if v.Host <= 0 {
+			v.Host = held[1-ph].Host
 		}
 		if g.miss.up[ph].secs == 0 && v.Up > 0 {
 			g.miss.up[ph] = rateEst{bytes: v.Up * missPriorSecs, secs: missPriorSecs}
@@ -95,13 +104,12 @@ func (g *devTier) primeMissRates() {
 			g.miss.host[ph] = rateEst{bytes: v.Host * missPriorSecs, secs: missPriorSecs}
 		}
 		if v.Up > 0 && v.Host > 0 {
-			primed++
+			g.MissRatesPrimed = true
 			if !g.kb.missLive {
 				g.miss.saved[ph], g.miss.frozen[ph] = v, true
 			}
 		}
 	}
-	g.MissRatesPrimed = primed > 0
 	g.MissRatesFrozen = g.miss.frozen == [2]bool{true, true}
 }
 
