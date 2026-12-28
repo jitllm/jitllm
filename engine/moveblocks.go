@@ -1164,6 +1164,7 @@ func (s *Instance) moveRunBlocks(tr *runState, lo, hi int, to string) (BlockMove
 	defer s.seamFrom()
 	s.enterCall(tr)
 	defer s.leaveCall(tr)
+	defer s.placeRunParts(tr)
 	if s.ld == nil {
 		if onCPU(to) {
 			return BlockMove{}, nil

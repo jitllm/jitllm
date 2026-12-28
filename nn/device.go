@@ -52,6 +52,10 @@ type RowsPart struct {
 	// Part is what the device counts a call as (Steps): PartRows where it
 	// is zero.
 	Part Part
+	// Tap is 1+j for a run's tap j, whose graph is no block's and whose
+	// vectors share their roles with every other tap's; 0 for any other
+	// part, whose vectors its graph's block and their roles name.
+	Tap int
 }
 
 // Kind is the part a call of p is counted as.

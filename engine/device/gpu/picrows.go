@@ -251,6 +251,11 @@ func (g *devTier) RunRows(p *nn.RowsPart, live int, req, pos, toks []uint32, out
 	}
 	gr := p.Graph
 	on := outRows(p, live)
+	if gr.Values[gr.Out[0]].Rows > 0 {
+		// A grid's rows read back are the caller's to name, as many as out
+		// holds: those its live rows reach.
+		on = min(on, len(out)/max(gr.Values[gr.Out[0]].Width, 1))
+	}
 	if live > p.Rows || len(in) != len(gr.In) || len(in[0]) > p.Rows*gr.Values[gr.In[0]].Width ||
 		len(out) < on*gr.Values[gr.Out[0]].Width || len(toks) > p.Rows {
 		g.fail(fmt.Sprintf("the composed picture rows: %d live rows of the %d the form holds, in %d values of its %d",
@@ -455,7 +460,7 @@ func (g *devTier) servedRows(p *nn.RowsPart) (*servedPart, error) {
 			if !ok || len(v) == 0 {
 				return nil, fmt.Errorf("the rows read %v, which the model hands no tensor of", b.Role)
 			}
-			buf, err := g.rowsVector(p.Graph.Block, b.Role, v)
+			buf, err := g.rowsVector(p, b.Role, v)
 			if err != nil {
 				return nil, fmt.Errorf("%v: %w", b.Role, err)
 			}
@@ -485,7 +490,7 @@ func (g *devTier) servedRows(p *nn.RowsPart) (*servedPart, error) {
 		h.res = append(h.res, r)
 	}
 	for role := range vectors {
-		h.vec = append(h.vec, rowsVec{p.Graph.Block, role})
+		h.vec = append(h.vec, rowsVec{p.Graph.Block, p.Tap, role})
 	}
 	if rs.held == nil {
 		rs.held = map[*graph.Graph]rowsHeld{}
@@ -546,20 +551,21 @@ func (g *devTier) rowsWeight(f *jlm.File, w nn.Weight) (*resident, error) {
 	return r, nil
 }
 
-// rowsVec names a vector of the model: its block's and its role, the role
-// alone naming one in every block of a chained tower.
+// rowsVec names a vector of the model: its block's, its tap's
+// (nn.RowsPart.Tap) and its role, the role alone naming one in every block
+// of a chained tower and every tap of a run.
 type rowsVec struct {
-	block int
-	role  jlm.Role
+	block, tap int
+	role       jlm.Role
 }
 
-// rowsVector is the model's vector of block li under r, v, uploaded for the
-// rows once while the model holds the card: by its block and role, which
-// name one vector of the model, never by v's address, which a later
-// instance's vector may take once this one's is gone.
-func (g *devTier) rowsVector(li int, r jlm.Role, v []float32) (backend.Buf, error) {
+// rowsVector is part p's vector under r, v, uploaded for the rows once
+// while the model holds the card: by its block, tap and role, which name
+// one vector of the model, never by v's address, which a later instance's
+// vector may take once this one's is gone.
+func (g *devTier) rowsVector(p *nn.RowsPart, r jlm.Role, v []float32) (backend.Buf, error) {
 	rs := &g.rows
-	key := rowsVec{li, r}
+	key := rowsVec{p.Graph.Block, p.Tap, r}
 	if b, ok := rs.v[key]; ok {
 		return b, nil
 	}

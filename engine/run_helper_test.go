@@ -303,6 +303,9 @@ func placeRunOn(s *Instance, k jlm.Reads, d nn.LayerDevice, n int) error {
 	s.runHome(tr)
 	s.enterCall(tr)
 	err := s.offerCall(d, n)
+	if err == nil {
+		s.placeRunParts(tr)
+	}
 	s.leaveCall(tr)
 	s.seamFrom()
 	return err

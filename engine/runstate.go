@@ -132,6 +132,14 @@ type runState struct {
 	passes   []composer.VipsPass
 	vipsTile []float32
 	vipsOut  [2][]uint32
+
+	// partsOn is the device the head and taps run on where it is not the
+	// CPU device, cardParts their parts there -- the head's first, then each
+	// tap's -- nil for one the device declined (placeRunParts); partIn is a
+	// call's input rows.
+	partsOn   nn.RowsRunner
+	cardParts []*nn.RowsPart
+	partIn    [][]float32
 }
 
 // runAt is run i's state, nil where it has none.
@@ -412,6 +420,7 @@ func (tr *runState) windows(tg *model.RunGraphs, gw, gh int) []nn.KeyRun {
 func (tr *runState) close() {
 	if tr != nil {
 		tr.releaseChain()
+		tr.releaseParts()
 		tr.sess.closeCall()
 	}
 }
@@ -807,12 +816,13 @@ func (ts *Instance) towerSquare(tr *runState, sq model.Square, class int, px uin
 	if err := ts.towerBlocks(tr, sq.Gw, wins); err != nil {
 		return fmt.Errorf("model: the tower's blocks: %w", err)
 	}
-	if err := tr.parts.Head(n, tr.req, tr.posTab, tr.blk, dst[at*D:]); err != nil {
+	o := tg.SquareOut(sq) * D
+	if err := ts.runPart(tr, 0, n, tr.blk, dst[at*D:], o); err != nil {
 		return fmt.Errorf("model: %w", err)
 	}
 	// Each tap's rows at the same rows of its plane of deep.
 	for j := range tg.Taps {
-		if err := tr.parts.Tap(j, n, tr.req, tr.posTab, tr.tapRows[j], deep[(j*len(dst)/D+at)*D:]); err != nil {
+		if err := ts.runPart(tr, 1+j, n, tr.tapRows[j], deep[(j*len(dst)/D+at)*D:], o); err != nil {
 			return fmt.Errorf("model: %w", err)
 		}
 	}
