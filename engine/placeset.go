@@ -139,9 +139,7 @@ func (s *Instance) placeOnto(lo, hi int, to string, ahead *PendingMove) ([]int, 
 	// The offers are one placement, ended as an attach's is: the
 	// device forms what a prompt, a step of rows and a picture of each width
 	// read over the blocks it now holds, so no step after the move composes.
-	s.ld.BeginPlacement()
-	s.offerRange(lo, hi)
-	s.ld.EndPlacement()
+	s.offerPlaced(lo, hi)
 	err := s.placeErr
 	s.offerOn, s.placeErr = "", was
 	var placed []int

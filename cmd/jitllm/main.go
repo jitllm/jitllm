@@ -325,10 +325,17 @@ sampling:
 
 verify flags:
   -devices SPEC          which device(s) to verify, in run's grammar (default auto)
-  -n N                   tokens to compare (default 32)
+  -n N                   tokens to generate (default 32)
+  -dlogit F              largest per-logit CPU/device difference accepted; 0 = no check
+  -migrate               move the CPU/GPU seam during the teacher-forced diff
+  -prefill N             gate the batched device prefill over N tokens
+  -registers             report every compiled kernel's registers, spill and occupancy
+  -json                  with -registers, print the report as JSON
   -vram BYTES            device weight budget; 0 asks the device
-  -ab split|submit|head  run a paired A/B instead of verifying
-  -verify                recompute every served matvec on the host`)
+  -maxmem BYTES          host weight residency budget; 0 works it out
+  -ab ARM                run a paired A/B instead of verifying
+  -rounds N              A/B rounds (default 21)
+  -depth N               context depth to run an -ab arm at`)
 	os.Exit(2)
 }
 
@@ -797,7 +804,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 			float64(st.SystemBudget())/(1<<30), float64(hostReserved(dev))/(1<<30))
 	}
 
-	phRead(ph, dev, m, cfr)
+	phRead(ph, m)
 	// Where a cold load went: the container's open, and the instance --
 	// its composition, the devices' placement and their uploads.
 	fmt.Fprintf(os.Stderr, "load     open %.1f s, instance %.1f s, then %.1f s to here",
@@ -904,7 +911,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		return withDeviceErr(err, dev)
 	}
 	prefill := time.Since(start)
-	phRead(ph, dev, m, cfr)
+	phRead(ph, m)
 	ph.Mark("prefill")
 	// So the profile below describes DECODE, not the prompt that preceded it.
 	st.ResetProfile()
@@ -1065,7 +1072,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		<-printing
 	}
 	decode := time.Since(start)
-	phRead(ph, dev, m, cfr)
+	phRead(ph, m)
 	ph.Mark("decode")
 	fmt.Println()
 	if sp != nil {
@@ -1388,6 +1395,12 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 			fmt.Fprintf(os.Stderr, "  experts  %6.2f GiB in %6d request(s) over %d layer-step(s), %s blocked of which %s is I/O\n",
 				float64(by)/(1<<30), rd, calls, w.Round(time.Millisecond), io.Round(time.Millisecond))
 		}
+	} else if pc := st.PageCache(); pc != nil && m.Container != nil {
+		// No block page on the host's own frames (every block on a card, the
+		// CPU unlisted): the cards page through the process's cache, and its
+		// figures are what the file was read for.
+		fmt.Fprintf(os.Stderr, "pages    %.2f GiB read in %d request(s); %s\n",
+			float64(m.Container.ReadBytes())/(1<<30), m.PagerReads(), pc.Stats())
 	}
 	fmt.Fprintf(os.Stderr, "ids %v\n", append(append([]int32{}, ids...), out...))
 	// The op split, when asked for; useful at long context, where attention is
@@ -2021,11 +2034,6 @@ func modelOptions() []engine.Option {
 			os.Exit(2)
 		}
 		o = append(o, engine.WithKVType(t))
-	}
-	if v := os.Getenv("JITLLM_ATTN_PAIR"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil {
-			o = append(o, engine.WithAttnPair(n))
-		}
 	}
 	if os.Getenv("JITLLM_GROW_DEBUG") != "" {
 		o = append(o, engine.WithGrowDebug(true))

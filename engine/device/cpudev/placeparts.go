@@ -44,7 +44,7 @@ func (e *Exec) formAhead(p *device.PartsPlan) {
 	}
 	// The target is probed once, before the forms read it side by side.
 	e.comp.Device()
-	sideBySide(len(plans), func(i int) {
+	sideBySide(e.comp.forms.fan, len(plans), func(i int) {
 		if q := plans[i]; !q.Skip && q.Graph != nil {
 			e.FormGraph(q)
 		}

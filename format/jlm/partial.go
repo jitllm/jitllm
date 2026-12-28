@@ -146,6 +146,16 @@ func (f *Frames) readPlanned(b int, pl *ioPlan, page []byte, base uint64, runs [
 		if f.fromSource(src, b, page, base, rs) {
 			return f.markFilled(b, runs, nil)
 		}
+		// The source holds part of the runs -- an earlier read of the page
+		// cut at another chunk -- so that part is copied and only the rest
+		// is read.
+		if held, miss := src.splitHeld(pl, b, runs, f.chunkSize()); len(held) > 0 && len(miss) > 0 &&
+			f.fromSource(src, b, page, base, f.runRanges(pl, base, psize, held)) {
+			if err := f.markFilled(b, held, nil); err != nil {
+				return err
+			}
+			runs = miss
+		}
 	}
 	errs := f.readRuns(pl, page, base, psize, runs)
 	err := f.markFilled(b, runs, errs)
@@ -356,7 +366,7 @@ func (f *Frames) markFilled(b int, runs []run, errs []error) error {
 			f.chunkIn += nc
 			f.chunksIn += nc
 			f.file.pagedBytes.Add(nc * int64(f.chunkSize()))
-			f.file.noteRead(b, nc*int64(f.chunkSize()))
+			f.file.noteRead(b, runs[ri].lo, runs[ri].hi, len(f.filled[b]), int64(f.chunkSize()))
 		}
 	}
 	return first
@@ -544,23 +554,30 @@ func (f *Frames) CoreChunksIn() int64 {
 	return f.chunkIn
 }
 
-// noteRead counts n bytes of page b read from the file, by any frames
-// over it: a read, and a second one where the process read the page
-// before (ReadAgainBytes).
-func (f *File) noteRead(b int, n int64) {
+// noteRead counts chunks [lo, hi) of page b's nc read from the file, by
+// any frames over it, each chunk size bytes: a read, and bytes read again
+// for every chunk the process read before (ReadAgainBytes). By chunk, not
+// by page: a page read in parts is read once.
+func (f *File) noteRead(b, lo, hi, nc int, size int64) {
 	f.seenMu.Lock()
 	if f.seen == nil {
-		f.seen = make([]bool, f.NPages())
+		f.seen = make([][]bool, f.NPages())
 	}
-	again := b < len(f.seen) && f.seen[b]
+	var again int64
 	if b < len(f.seen) {
-		f.seen[b] = true
+		if len(f.seen[b]) != nc {
+			f.seen[b] = make([]bool, nc)
+		}
+		for k := lo; k < hi && k < nc; k++ {
+			if f.seen[b][k] {
+				again += size
+			}
+			f.seen[b][k] = true
+		}
 	}
 	f.seenMu.Unlock()
 	f.pageReads.Add(1)
-	if again {
-		f.readAgain.Add(n)
-	}
+	f.readAgain.Add(again)
 }
 
 // PageReads is how many page reads the file served, and ReadAgainBytes the

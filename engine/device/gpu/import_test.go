@@ -7,6 +7,7 @@ import (
 
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/engine/device"
+	"github.com/jitllm/jitllm/format/layout"
 	"github.com/jitllm/jitllm/internal/offheap"
 )
 
@@ -499,7 +500,9 @@ func TestDropArenaUnwrapsBeforeItUnmaps(t *testing.T) {
 }
 
 // TestHostReservedCountsTheArena: the packed arena is host memory, so
-// HostReserved must include it.
+// HostReserved includes what it retains -- and only that. Its limit is a cap,
+// not a charge: a streamed container's arena holds no container weight, and
+// charging its limit took every byte the host's pages had to stay in.
 func TestHostReservedCountsTheArena(t *testing.T) {
 	// Both pool shapes: a discrete-only tier has no host pool and returns
 	// early, an integrated one sums the host-heap devices first.
@@ -522,14 +525,24 @@ func TestHostReservedCountsTheArena(t *testing.T) {
 			before := g.HostReserved()
 			const arena = 3 << 30
 			g.SetArena(arena)
-			after := g.HostReserved()
-			if after-before != arena {
-				t.Fatalf("HostReserved moved by %d when the arena took a %d-byte budget: "+
-					"the arena is host RAM and the host is the one that has to stop counting it",
-					after-before, uint64(arena))
+			if got := g.HostReserved(); got != before {
+				t.Fatalf("HostReserved moved by %d when an empty arena took a %d-byte budget: "+
+					"the host is charged for room the arena may grow into, not for what it holds",
+					got-before, uint64(arena))
 			}
-			t.Logf("HostReserved %.2f -> %.2f GiB with a %.2f GiB arena",
-				float64(before)/(1<<30), float64(after)/(1<<30), float64(arena)/(1<<30))
+			src := make([]byte, 64*(4096/32)*18)
+			pk, err := g.Config.arena.Pack(0, layout.Q4_0, src, 64, 4096)
+			if err != nil || pk == nil {
+				t.Fatalf("Pack: %v, %v", pk, err)
+			}
+			after := g.HostReserved()
+			if after-before != pk.Bytes() {
+				t.Fatalf("HostReserved moved by %d when the arena retained %d bytes: "+
+					"the arena is host RAM and the host is the one that has to stop counting it",
+					after-before, pk.Bytes())
+			}
+			t.Logf("HostReserved %d -> %d bytes with %d retained of a %.2f GiB arena",
+				before, after, pk.Bytes(), float64(arena)/(1<<30))
 		})
 	}
 }

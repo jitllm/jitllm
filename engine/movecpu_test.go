@@ -402,14 +402,13 @@ func projectionComesBack(t *testing.T, m *model.Model, a, b, named string) {
 }
 
 // TestAReleasedProjectionLeavesItsCard: a projection that leaves its card
-// leaves its bytes with it, the per-row logits it was admitted with among
-// them. Every block and the projection on one card, a move naming the CPU
+// leaves its bytes with it. Every block and the projection on one card, a move naming the CPU
 // for the projection (MoveHead) gives the card's copy back -- the card's
-// ledger holds none of it (Stats.HeadBytes) and none of the per-row logits
-// (Stats.RowLogitsBytes), and spends at least what both held less
+// ledger holds none of it (Stats.HeadBytes) and spends at least that less
 // (BudgetUsed) -- a move naming the card places both there again, and a seam
-// shrinking off the card gives them back as well (SetGPULayers). The stepped
-// arm reserves a ragged step (Config.StepRows), whose reservation holds its
+// shrinking off the card gives it back as well (SetGPULayers). The alone arm
+// states no ragged step and holds no per-row logits (Stats.RowLogitsBytes).
+// The stepped arm reserves one (Config.StepRows), whose reservation holds its
 // width's per-row logits for every projection to come: they stay through
 // each release, and the projection's own bytes go. Teacher-forced on a CPU
 // control's tokens, each token is counted on the card when the projection is
@@ -418,8 +417,7 @@ func projectionComesBack(t *testing.T, m *model.Model, a, b, named string) {
 //
 // VIOLATION SIGNATURE. Make the tier's release keep the copy on a card that
 // still holds blocks (devTier.dropHead's guard, as it once was) and the card
-// holds the projection's bytes after the move to the CPU; keep the per-row
-// logits (no dropRowsHead) and it holds those.
+// holds the projection's bytes after the move to the CPU.
 func TestAReleasedProjectionLeavesItsCard(t *testing.T) {
 	m, err := model.Open(jlmOf(t, testmodels.Path("Llama-3.2-1B-Instruct-Q4_K_M.gguf")))
 	if err != nil {
@@ -455,8 +453,8 @@ func releasedProjection(t *testing.T, m *model.Model, card string, stepped bool)
 	cpu.Close()
 
 	gopts := []gpu.Option{gpu.WithDevices(card), gpu.WithDeviceTune(gpu.TuneOff)}
-	if stepped {
-		gopts = append(gopts, gpu.WithConfig(func(c *gpu.Config) { c.StepRows = device.MaxPrefillChunk }))
+	if !stepped {
+		gopts = append(gopts, noStepWidth())
 	}
 	g, err := openGPU(t, gopts...)
 	if err != nil || g == nil {
@@ -486,7 +484,8 @@ func releasedProjection(t *testing.T, m *model.Model, card string, stepped bool)
 			if act := acts[i]; moved && act != 0 {
 				ds := g.DevStats()[0]
 				held, rows, used := ds.HeadBytes, ds.RowLogitsBytes, ds.BudgetUsed
-				if on && (held == 0 || rows == 0) {
+				// A card holds per-row logits where it reserved a ragged step.
+				if on && (held == 0 || stepped != (rows > 0)) {
 					t.Fatalf("token %d: %s holds the projection, %d bytes of it and %d of its per-row logits", i, card, held, rows)
 				}
 				if stepped && ds.ReservedStep == 0 {
@@ -512,7 +511,7 @@ func releasedProjection(t *testing.T, m *model.Model, card string, stepped bool)
 				// reservation's where one holds them.
 				kept := ds.RowLogitsBytes
 				switch {
-				case on && (ds.HeadBytes == 0 || kept == 0):
+				case on && (ds.HeadBytes == 0 || stepped != (kept > 0)):
 					t.Fatalf("token %d: the projection is back on %s, which holds %d bytes of it and %d of its per-row logits",
 						i, card, ds.HeadBytes, kept)
 				case !on && (ds.HeadBytes != 0 || stepped != (kept > 0) || kept > rows || used < ds.BudgetUsed+held+rows-kept):

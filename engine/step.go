@@ -355,6 +355,11 @@ func stepRunsOn(runs []Run, lone bool) ([][]float32, error) {
 		rows += len(r.Tokens)
 		pictures = pictures || r.Spans != nil || r.RowLogits != nil
 	}
+	// Every run's instance is decoding now, as a token alone records it
+	// (forward): an instance made beside it lends it its cores.
+	for i := range runs {
+		runs[i].Instance.touch()
+	}
 	// A block coming back through the step leaves its rows their room too
 	// (reclaim).
 	in := runs[0].Instance

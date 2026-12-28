@@ -70,8 +70,7 @@ const relocPage, relocN, relocTail, relocMaxSeq = 1024, 1024 + 80, 16, 2048
 
 // relocOpts is the card the relocation gates run on: one card, the first
 // listed -- the default would take every card of its backend, and a history
-// short of room on one would take the next card's -- the split tuner pinned,
-// at relocPage. An option in o naming the devices takes its place.
+// short of room on one would take the next card's -- unprobed, at relocPage. An option in o naming the devices takes its place.
 func relocOpts(o ...gpu.Option) []gpu.Option {
 	return append([]gpu.Option{gpu.WithDevices("gpu:0"), gpu.WithDeviceTune(gpu.TuneOff),
 		gpu.WithConfig(func(c *gpu.Config) { c.KVPage = relocPage })}, o...)

@@ -12,8 +12,8 @@ names; the rules themselves stay in AGENTS.md.
     go run ./scripts/checks -json ...           # the plan or the results as JSON
 
 A path under several prefixes gets every entry's checks. Each go test runs as
-`./scripts/cap MEM -- taskset -c 0,2,4,6,8,10 go test ... -count=1` (RULE 3,
-RULE 5); a check that needs models reads `JITLLM_MODELS` (`docs/testing.md`).
+`./scripts/cap MEM -- taskset -c 0,2,4,6,8,10 go test ... -count=1 -timeout 45m`
+(RULE 3, RULE 5); a check that needs models reads `JITLLM_MODELS` (`docs/testing.md`).
 
 With `-run` each check reports one of `pass`, `fail`,
 `skipped-missing-model`, `skipped-missing-device`, `skipped-other` or

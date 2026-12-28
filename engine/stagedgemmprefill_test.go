@@ -29,7 +29,7 @@ import (
 // none in the other.
 //
 // The bar is the tile's: NMSE under 2e-2 and an argmax that agrees or is a
-// tie (tieMargin). The split tuner is pinned off (RULE 11c).
+// tie (tieMargin).
 func TestStagedGemmPrefillMatchesTheHost(t *testing.T) {
 	ran := 0
 	for _, name := range []string{"Llama-3.2-1B-Instruct-Q4_K_M.gguf", "Qwen3-0.6B-Q8_0.gguf",

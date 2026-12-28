@@ -18,7 +18,7 @@ import (
 // planes for a row's segments at every row of the capacity.
 func TestAStepsArgmaxIsCutByTheCallsRows(t *testing.T) {
 	const capacity, vocab = 512, 151936
-	dev := composer.Device{Kind: composer.DeviceGPU, Slots: 163840, Lanes: 32, Units: 80, Shared: 96 << 10, Regs: 65536}
+	dev := composer.Device{Kind: composer.DeviceGPU, Slots: 163840, Lanes: 32, Units: 80, Shared: 96 << 10, GroupShared: 96 << 10, Regs: 65536}
 	g := (&graph.Sample{NVocab: vocab}).Build()
 	_, codes, err := composer.Default().Form(composer.Request{Graph: g, Step: composer.Step{Rows: capacity, Page: 64, Keys: 1}, Device: dev})
 	if err != nil {

@@ -522,8 +522,7 @@ and nothing in either app says which one it is talking to.
 ## 23. Fusion found by search: analysis at conversion, timing on the device
 
 **Not started.** Today each fused kernel is written by hand and a small tuner
-picks among a few variants per device (the split tuner, the decode prologue's
-per-card tuner). The kernel composer the project aims at searches instead:
+picks among a few variants per device (the fill tuner). The kernel composer the project aims at searches instead:
 which ops of a block to fuse, and how to tile them, chosen per shape and per
 device. The work splits along what the container can know.
 

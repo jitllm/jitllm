@@ -105,8 +105,7 @@ func TestTwoStatesOnOneTierShareAKVCache(t *testing.T) {
 	t.Logf("greedy: A got %d want %d   B got %d want %d",
 		Greedy(gotA), Greedy(wantA), Greedy(gotB), Greedy(wantB))
 
-	// Bit equality is unavailable (the split is measured per process), but 1e-6
-	// is far below what a shared cache produces (~2e-1).
+	// 1e-6 is far below what a shared cache produces (~2e-1).
 	const bound = 1e-6
 	if na > bound || nb > bound {
 		t.Errorf("TWO STATES ON ONE tier.GPU CORRUPT EACH OTHER: NMSE A=%.3e B=%.3e "+

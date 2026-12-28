@@ -70,9 +70,7 @@ func (g *GPU) RunRows(p *device.RowsPart, live int, req, pos, toks []uint32, out
 
 // runRows is RunRows in session sid's view of the card.
 func (g *GPU) runRows(sid uint64, p *device.RowsPart, live int, req, pos, toks []uint32, out []float32, in ...[]float32) bool {
-	g.mu.Lock()
-	d := g.rowsTier()
-	g.mu.Unlock()
+	d := g.rowsDevice()
 	if d == nil {
 		return false
 	}
@@ -98,9 +96,7 @@ func (g *GPU) PrepRows(p *device.RowsPart) bool {
 
 // prepRows is PrepRows in session sid's view of the card.
 func (g *GPU) prepRows(sid uint64, p *device.RowsPart) bool {
-	g.mu.Lock()
-	d := g.rowsTier()
-	g.mu.Unlock()
+	d := g.rowsDevice()
 	if d == nil {
 		return false
 	}
@@ -618,6 +614,13 @@ func (g *devTier) closeRows() {
 	clear(rs.w)
 	clear(rs.users)
 	clear(rs.held)
+}
+
+// rowsDevice is rowsTier for a caller not holding g.mu.
+func (g *GPU) rowsDevice() *devTier {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.rowsTier()
 }
 
 // rowsTier is the card a rows part runs on: the one holding the highest

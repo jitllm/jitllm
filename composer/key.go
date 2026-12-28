@@ -38,14 +38,21 @@ type formCache struct {
 	// fanned is the passes that walked their kernels side by side
 	// (eachKernelPar).
 	fanned atomic.Int64
+	// fan is how many goroutines a walk side by side runs on (Fan); nil is
+	// the process's GOMAXPROCS.
+	fan Fan
 	// flight is the formations under way, under mu, and memo the walks
 	// they share while any is (walkMemo): made by the first, dropped with
 	// the last, so the memo holds one burst's kernels and no more.
 	flight int
 	memo   atomic.Pointer[walkMemo]
-	// replays is the kernels a run of passes took from the memo, walks
+	// replays is the kernels a run of passes took from the memo, stood
+	// those of them whose names or values were not the walker's, walks
 	// those it walked.
-	replays, walks atomic.Int64
+	replays, stood, walks atomic.Int64
+	// settled is the Simplify passes walks left out of kernels as a
+	// Simplify left them (walkKernel).
+	settled atomic.Int64
 	// forming is the time the formations took, in nanoseconds, summed over
 	// formations made side by side: what took's passes and lowerings are
 	// part of.
@@ -83,6 +90,14 @@ func (r *Registry) Replays() (replays, walks int64) {
 		return 0, 0
 	}
 	return r.cache.replays.Load(), r.cache.walks.Load()
+}
+
+// fanOf is c's Fan, nil for a registry with no cache.
+func (c *formCache) fanOf() Fan {
+	if c == nil {
+		return nil
+	}
+	return c.fan
 }
 
 // ranCount is the count a pass walking its kernels side by side adds to; nil

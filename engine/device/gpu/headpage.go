@@ -196,9 +196,9 @@ func (g *devTier) headHold(cur, lo, hi int, wait bool) bool {
 // room the projection holds.
 func (g *devTier) headLetGo() {
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	if hp := g.headPg; hp != nil && hp.uses > 0 {
 		hp.uses--
 		g.idle.Broadcast()
 	}
-	g.mu.Unlock()
 }

@@ -744,10 +744,12 @@ wrongly. Declining a block is not the answer to a packing choice of the file:
 that dies at conversion.
 
 - **CPU-vs-device token equality is not the bar; coherence is.** Device logits
-  differ from the host's in the f32 reduction-order band (0.2-0.94 of a logit),
-  and the split tuner picks a reduction order per process: pin it
-  (`JITLLM_GPU_TUNE=0`) before comparing anything. An equality gate pins every
-  knob its equality depends on.
+  differ from the host's in the f32 reduction-order band (0.2-0.94 of a logit).
+  A paged mixture's can also differ between runs: a missed expert is uploaded
+  or run on the host by rates measured live, so a gate comparing one across
+  runs pins them (`gpu.WithMissRates`, `JITLLM_GPU_MISS`) or splits nothing
+  (`engine.WithSplitSelection(false)`). An equality gate pins every knob its
+  equality depends on.
 - **The band grows with the blocks below the seam.** An absolute logit
   difference across a deep seam is not evidence of a device bug; the falsifiable
   form is to move the seam and see whether the error tracks the depth below it

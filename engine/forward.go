@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"math"
@@ -18,6 +19,7 @@ import (
 	"github.com/jitllm/jitllm/graph"
 
 	"github.com/jitllm/jitllm/engine/device"
+	"github.com/jitllm/jitllm/engine/device/cpu"
 	"github.com/jitllm/jitllm/engine/device/cpudev"
 )
 
@@ -413,17 +415,6 @@ type Instance struct {
 	// kvl is where this session's KV cache puts things; see kvLayout. It is the
 	// global layers' layout; kvlAt is any layer's.
 	kvl kvLayout
-	// attnChunk is how many query heads one pool task claims in decode
-	// attention. With GQA adjacent heads share a kv head, so a larger chunk
-	// keeps sharing heads on one worker. A field so both arms of an A/B are
-	// live in one process.
-	attnChunk int
-	// attnPair is the paired-kernel selector; see AttnPair.
-	attnPair int
-	// attnPaired counts head pairs actually served by the paired kernels, so a
-	// gate can tell the paired path ran (it silently does not at odd gqa).
-	// Atomic because the pool writes it from every worker.
-	attnPaired atomic.Int64
 
 	blogits []float32 // a step's rows' logits, NVocab each
 	recRow  [1]int    // the row ResetRecurrent zeroes on a device
@@ -680,6 +671,11 @@ func NewInstance(m *model.Model, maxSeq int, opts ...Option) (*Instance, error) 
 			return nil, err
 		}
 		g.ownCPU = true
+	}
+	if n := cmp.Or(lo.opt.composeCores, DefaultComposeCores()); n > 0 {
+		if cr := cpu.CrewsOf(c.PoolOptions()...); cr.RanRecently() {
+			defer cr.Lend(n)()
+		}
 	}
 	if lo.store == nil {
 		lo.store = c.Tune
@@ -1101,6 +1097,26 @@ func (s *Instance) placeRun(d device.Card, tr *runState) error {
 	return nil
 }
 
+// placePlanned offers blocks [s.lo, hi) to the card's view as one placement.
+func (s *Instance) placePlanned(view device.View, hi int) {
+	view.BeginPlacement()
+	defer view.EndPlacement()
+	// The router spreads a model that fits over its devices instead of
+	// filling the first to the brim (gpu.GPU.PlanBlocks).
+	s.headNoRoom = !view.PlanBlocks(hi, s.planHistory(hi), s.planHead())
+	s.placing, s.placeErr = true, nil
+	clear(s.streamedOn)
+	s.streamByRate(view, s.lo, hi)
+	s.offerRuns(s.lo, hi)
+	if s.placeErr == nil {
+		s.rateFirst(hi)
+	}
+	if s.placeErr == nil {
+		s.placeErr = s.pageOnCards(s.lo, hi)
+	}
+	s.placing = false
+}
+
 // SetDeviceLayers is SetDevice with a cap on how many blocks the device is
 // offered. -1 offers all of them and lets the device's own memory decide, which
 // is the useful default; a positive cap is for pinning the split by hand, and
@@ -1257,23 +1273,7 @@ func (s *Instance) SetDeviceLayers(d device.Card, max int) (err error) {
 	defer func() { s.attaching, s.refused = false, nil }()
 	// The whole offer sequence is one decision: bracketed, so two instances
 	// attaching at once do not interleave their offers against one budget.
-	view.BeginPlacement()
-	// The router spreads a model that fits over its devices instead of
-	// filling the first to the brim (gpu.GPU.PlanBlocks).
-	s.headNoRoom = false
-	s.headNoRoom = !view.PlanBlocks(hi, s.planHistory(hi), s.planHead())
-	s.placing, s.placeErr = true, nil
-	clear(s.streamedOn)
-	s.streamByRate(view, s.lo, hi)
-	s.offerRuns(s.lo, hi)
-	if s.placeErr == nil {
-		s.rateFirst(hi)
-	}
-	if s.placeErr == nil {
-		s.placeErr = s.pageOnCards(s.lo, hi)
-	}
-	s.placing = false
-	view.EndPlacement()
+	s.placePlanned(view, hi)
 	if err := s.placeErr; err != nil {
 		s.placeErr = nil
 		s.SetGPULayers(0)
@@ -1455,6 +1455,13 @@ func (s *Instance) finishPlacement() error {
 // giving it more work (see .notes/engineering-history/placement.md).
 const seamCrossBytes = 2 << 20
 
+// offerPlaced offers blocks [lo, hi) to the card's view as one placement.
+func (s *Instance) offerPlaced(lo, hi int) {
+	s.ld.BeginPlacement()
+	defer s.ld.EndPlacement()
+	s.offerRange(lo, hi)
+}
+
 // placeHead puts the vocabulary projection on the device, giving up blocks to
 // make room for it.
 //
@@ -1538,11 +1545,9 @@ func (s *Instance) placeHead() {
 		// Placed again as a placement is: the device forms the blocks'
 		// prompt widths when it closes (EndPlacement), and a block offered
 		// outside one would compose them at the first prompt.
-		s.ld.BeginPlacement()
 		s.placing = true
-		s.offerRange(from, was)
+		s.offerPlaced(from, was)
 		s.placing = false
-		s.ld.EndPlacement()
 		if s.pos == 0 {
 			return
 		}
@@ -2304,6 +2309,22 @@ func (s *Instance) warmCode(w device.View, lo, hi int) {
 	}
 }
 
+// offerHeld offers runs side by side under the hold BeginRuns took, and
+// is what each run left to offer one block at a time.
+func (s *Instance) offerHeld(rp device.View, runs [][2]int) []int {
+	defer rp.EndRuns()
+	left := make([]int, len(runs))
+	for i, r := range runs {
+		left[i] = s.plainUpTo(r[0], r[1])
+	}
+	var wg sync.WaitGroup
+	for i, r := range runs {
+		wg.Go(func() { left[i] = s.offerRun(r[0], left[i]) })
+	}
+	wg.Wait()
+	return left
+}
+
 // offerRuns is offerRange for a placement whose device places the runs its
 // plan steers to each of its cards side by side: the blocks
 // are offered one at a time until the plan exists (the device prices it on
@@ -2331,16 +2352,7 @@ func (s *Instance) offerRuns(lo, hi int) {
 		s.offerRange(li, hi)
 		return
 	}
-	left := make([]int, len(runs))
-	for i, r := range runs {
-		left[i] = s.plainUpTo(r[0], r[1])
-	}
-	var wg sync.WaitGroup
-	for i, r := range runs {
-		wg.Go(func() { left[i] = s.offerRun(r[0], left[i]) })
-	}
-	wg.Wait()
-	rp.EndRuns()
+	left := s.offerHeld(rp, runs)
 	from := hi
 	for i, r := range runs {
 		if left[i] < r[1] {
@@ -3333,19 +3345,6 @@ func (s *Instance) SetHeadOnDevice(on bool) {
 // HeadOnDevice reports whether the device is running the token's tail.
 func (s *Instance) HeadOnDevice() bool { return s.head != nil }
 
-// AttnChunk is how many query heads one pool task claims in decode attention,
-// and SetAttnChunk sets it. Zero means the shipping default of one.
-func (s *Instance) AttnChunk() int {
-	if s.attnChunk < 1 {
-		return 1
-	}
-	return s.attnChunk
-}
-
-// SetAttnChunk sets how many query heads one pool task claims in decode
-// attention (see AttnChunk); below one means the default.
-func (s *Instance) SetAttnChunk(n int) { s.attnChunk = n }
-
 // The KV layout and width are per model (modelOpts), set before the instances
 // that use them are created, since the attention kernels bake the stride.
 
@@ -3354,38 +3353,6 @@ func (s *Instance) SetAttnChunk(n int) { s.attnChunk = n }
 // generated attention kernel and the f32 fallbacks have to be able to read the
 // cache.
 func (s *Instance) KVIsF16() bool { return s.kvFmt == graph.KVF16 }
-
-// attnPairShipped is what ships: share both the K walk and the V walk between
-// each pair of query heads. It is neutral at shallow depth and a win where
-// attention dominates (see .notes/engineering-history/cpu-kernels.md).
-// WithAttnPair overrides it per model, so a scoreboard row can attribute it.
-const attnPairShipped = 3
-
-// AttnPair selects which paired attention kernels decode uses: 1 the scores, 2
-// the accumulation, 3 both. The halves are separable because they walk
-// different arrays (K and V) with different register costs. Zero means unset
-// and takes the default; a negative value means explicitly none.
-func (s *Instance) AttnPair() int {
-	switch {
-	case s.attnPair == 0:
-		return s.opt.attnPair
-	case s.attnPair < 0:
-		return 0
-	default:
-		return s.attnPair
-	}
-}
-
-// AttnPaired is how many head pairs the paired kernels have served. Zero after
-// a decode means the paired path was never taken -- the normal answer for an
-// odd gqa, and a defect for an even one. A test that does not check it passes
-// vacuously on any model whose heads cannot pair.
-func (s *Instance) AttnPaired() int64 { return s.attnPaired.Load() }
-
-// SetAttnPair selects this instance's paired attention kernels, as AttnPair
-// reads them: 1 the scores, 2 the accumulation, 3 both, 0 the model's
-// default, negative none.
-func (s *Instance) SetAttnPair(v int) { s.attnPair = v }
 
 // attStride rounds a score row's stride up to a whole vector, so the padding
 // the generated softmax writes stays inside the row it belongs to.

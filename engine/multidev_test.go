@@ -209,7 +209,7 @@ func TestTheSeamMovesAcrossTwoDevices(t *testing.T) {
 func headBesideHalf(t *testing.T, m *model.Model, devs string, opts []Option) uint64 {
 	t.Helper()
 	charge := func(head bool) (used, scratch uint64) {
-		g, err := openGPU(t, gpu.WithDevices(devs), gpu.WithDeviceTune(gpu.TuneOff))
+		g, err := openGPU(t, gpu.WithDevices(devs), gpu.WithDeviceTune(gpu.TuneOff), noStepWidth())
 		if err != nil || g == nil {
 			noDevice(t, devs, err)
 		}
@@ -265,7 +265,7 @@ func TestTheHeadRidesTheRightDeviceOfTwo(t *testing.T) {
 	devs := a + "," + b
 	cap2 := headBesideHalf(t, m, devs, instOpts)
 	g, err := openGPU(t, gpu.WithDevices(devs), gpu.WithDeviceTune(gpu.TuneOff),
-		gpu.WithBudget(sched.Bytes(cap2)))
+		gpu.WithBudget(sched.Bytes(cap2)), noStepWidth())
 	if err != nil || g == nil {
 		noDevice(t, devs, err)
 	}

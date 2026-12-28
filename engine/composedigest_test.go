@@ -14,8 +14,10 @@ import (
 	"github.com/jitllm/jitllm/composer"
 	"github.com/jitllm/jitllm/convert"
 	jcost "github.com/jitllm/jitllm/engine/cost"
+	"github.com/jitllm/jitllm/engine/device/cpu"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // TestComposedCodesDigest hashes every code the composer forms for each
@@ -43,8 +45,8 @@ func TestComposedCodesDigest(t *testing.T) {
 		defer g.Close()
 	}
 	got, keys := map[string][]uint64{}, map[string][]string{}
-	ran := 0
-	for _, src := range auditModels(t) {
+	ran, hit := 0, map[string]bool{}
+	for _, src := range auditList(t, false, picks != nil || os.Getenv("JITLLM_AUDIT_MODEL") != "") {
 		if picks != nil && !slices.ContainsFunc(picks, func(p string) bool { return strings.Contains(src.path, p) }) {
 			continue
 		}
@@ -76,10 +78,20 @@ func TestComposedCodesDigest(t *testing.T) {
 				}
 			}
 			ran++
+			for _, p := range picks {
+				if strings.Contains(src.path, p) {
+					hit[p] = true
+				}
+			}
 		})
 	}
 	if ran == 0 {
 		t.Fatal("no model was composed: this gate proved nothing")
+	}
+	for _, p := range picks {
+		if !hit[p] {
+			t.Errorf("JITLLM_DIGEST_MODELS picks %q, and no model it names was composed on this box", p)
+		}
 	}
 	if out != "" {
 		f, err := os.Create(out)
@@ -136,6 +148,9 @@ func digestOn(t *testing.T, path string, g *gpu.GPU) ([]uint64, []string) {
 		s := digestInstance(t, m)
 		defer s.Close()
 		if e := execOf(s); e.Composer() != nil {
+			if w, want := e.Workers(), min(digestWidth, len(sched.DecodeCores())); w != want {
+				t.Fatalf("the CPU device has %d workers, want %d: the digest would compare widths", w, want)
+			}
 			if ds, err = e.Composer().Digests(); err != nil {
 				t.Fatal(err)
 			}
@@ -224,22 +239,29 @@ func sortedDigests(ds map[composer.Key]uint64) ([]uint64, []string) {
 // digestInstance is the instance a model runs through on the CPU: its
 // tagger's or embedder's where it tags or embeds.
 func digestInstance(t *testing.T, m *model.Model) *Instance {
+	width := WithPool(cpu.WithSched(sched.WithCores(digestWidth)))
 	switch {
 	case len(m.Cfg.Labels) != 0 && m.Cfg.Head == nil:
-		tg, err := NewTagger(m)
+		tg, err := NewTagger(m, width)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return tg.st
 	case m.IsEmbedding():
-		e, err := NewEmbedder(m)
+		e, err := NewEmbedder(m, width)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return e.st
 	}
-	return testInstance(t, m, 16)
+	return testInstance(t, m, 16, width)
 }
+
+// digestWidth is the CPU workers every digest's instance takes: a CPU form
+// follows the engine's width, so two digests taken at the widths two
+// processes started with compare two configurations. A host with fewer
+// CPUs takes them all, the same in both arms on that host.
+const digestWidth = 8
 
 func readDigests(path string) (map[string][]uint64, error) {
 	b, err := os.ReadFile(path)

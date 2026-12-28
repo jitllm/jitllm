@@ -1039,7 +1039,9 @@ type Card interface {
 
 	// RecKeepPrep prepares before its calls keep
 	// their rows: the forms that store them and room for calls of up to rows
-	// rows (RecKeepPrep), when a speculation starts -- never at a step.
+	// rows (RecKeepPrep), when a speculation starts -- never at a step. It
+	// keeps them only in a call that runs as one rows step (LayersRows), whose
+	// forms those are.
 	RecKeepPrep(rows int) error
 
 	// A device that runs a RowsPart over live rows: in the graph's input
@@ -1455,18 +1457,28 @@ type View interface {
 // one a card runs is at that card's name.
 const CPU = "cpu"
 
-// Name is a device name as a placement compares it: lower case, and the
-// API spellings (ptx, amdgcn, spirv, msl) under the backend ones -devices prints, so
-// "PTX:0" and "cuda:0" are one device.
+// Name is a device name as a placement compares it: the backend's name
+// (BackendName), with a bare backend whose devices go by ordinal its device
+// 0, as -devices names the one card a bare cuda or hip opened -- so "PTX:0",
+// "cuda" and "cuda:0" are one device, as "metal" and "metal:0" are.
 func Name(s string) string {
+	switch s = BackendName(s); s {
+	case "cuda", "hip":
+		return s + ":0"
+	case "metal:0":
+		return "metal"
+	}
+	return s
+}
+
+// BackendName is s lower case, with the API spellings (ptx, amdgcn, spirv,
+// msl) under the backend ones -devices prints.
+func BackendName(s string) string {
 	s = strings.ToLower(strings.TrimSpace(s))
 	for _, r := range [][2]string{{"ptx", "cuda"}, {"amdgcn", "hip"}, {"spirv", "vulkan"}, {"msl", "metal"}} {
 		if s == r[0] || strings.HasPrefix(s, r[0]+":") {
 			s = r[1] + s[len(r[0]):]
 		}
-	}
-	if s == "metal:0" {
-		s = "metal"
 	}
 	return s
 }
