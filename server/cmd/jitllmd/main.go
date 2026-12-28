@@ -38,6 +38,7 @@ import (
 
 	"github.com/jitllm/jitllm/engine"
 	"github.com/jitllm/jitllm/engine/device/gpu"
+	"github.com/jitllm/jitllm/format/kcache"
 	"github.com/jitllm/jitllm/internal/cmd/goheap"
 	"github.com/jitllm/jitllm/internal/localserver"
 	"github.com/jitllm/jitllm/sched"
@@ -251,6 +252,12 @@ func serve(args []string) {
 			"and pricing it ahead of the hardware table, the tuners' answers and each model's observed step scales -- "+
 			"read again at the next start; off keeps nothing on disk and measures only a host CPU the table holds no row of "+
 			"(default: JITLLM_TUNE_STORE, else jitllm under the user's cache directory)")
+	kernelCache := fs.String("kernel-cache", kernelDir(),
+		"directory jitllmd keeps the kernels it composes in, read by the next start of this build for the same "+
+			"device and model rather than composed again; off keeps nothing "+
+			"(default: JITLLM_KERNEL_CACHE, else jitllm/kernels under the user's cache directory)")
+	kernelCacheSize := fs.Int64("kernel-cache-size", kcache.DefaultLimit,
+		"the bytes -kernel-cache keeps, the kernels read longest ago evicted first")
 	noStore := fs.Bool("no-mem-cache", false,
 		"turn off each model's memory cache: every request prefills its whole prompt")
 	storeMax := fs.String("mem-cache-max", "",
@@ -427,6 +434,7 @@ func serve(args []string) {
 		// The ROCm library directory; the server package reads no environment.
 		ROCm:          rocmDir(),
 		TuneStore:     openTuneStore(*tuneStore),
+		KernelCache:   openKernelCache(*kernelCache, *kernelCacheSize),
 		NoMemCache:    *noStore,
 		MemCacheBytes: storeBytes,
 		HostBudget:    hostBudget,

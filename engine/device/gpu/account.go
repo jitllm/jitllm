@@ -11,7 +11,8 @@ func (g *GPU) AccountOn(dev string) (nn.Account, bool) {
 	for _, d := range g.devs {
 		if d.named(dev) {
 			s := d.stats()
-			a := nn.Account{Steps: s.Steps, Forms: s.BlockForms, Asks: int64(s.FormAsks), Composing: s.FormTook, FormErr: s.FormErr}
+			a := nn.Account{Steps: s.Steps, Forms: s.BlockForms, Asks: int64(s.FormAsks), Composing: s.FormTook, FormErr: s.FormErr,
+				Formed: int64(s.ComposerRuns), Loaded: int64(s.ComposerLoads)}
 			d.mu.Lock()
 			r := d.composer
 			d.mu.Unlock()

@@ -54,6 +54,9 @@ type formCache struct {
 	// formations made side by side: what took's passes and lowerings are
 	// part of.
 	forming atomic.Int64
+	// loaded is the requests read from a kernel cache rather than formed,
+	// and unkept those formed that a kernel cache could not keep.
+	loaded, unkept atomic.Int64
 }
 
 // enter is a formation starting: the burst's memo made if it is the first.
@@ -125,6 +128,8 @@ type formed struct {
 	codes []Code
 	err   error
 	done  chan struct{}
+	// loaded is a formation read from the kernel cache.
+	loaded bool
 }
 
 func newFormCache() *formCache {
@@ -339,9 +344,7 @@ func (w *keyWords) walk(v reflect.Value) error {
 			return w.walk(v.Elem())
 		}
 	case reflect.Func:
-		// A function is its code: within the process that holds the
-		// cache, one address is one function.
-		*w = append(*w, uint64(v.Pointer()))
+		*w = append(*w, codeWord(v))
 	case reflect.Struct:
 		for i := range v.NumField() {
 			if err := w.walk(v.Field(i)); err != nil {
@@ -352,6 +355,17 @@ func (w *keyWords) walk(v reflect.Value) error {
 		return fmt.Errorf("jit: a request's %s (%s) has no key", v.Type(), v.Kind())
 	}
 	return nil
+}
+
+// codeWord is function f's word: 0 for nil, else its code's offset from
+// fnvWords' in the binary's text, plus one. The text is loaded whole, at
+// whatever address, so one offset is one function in every process of one
+// build, as one address is in one process.
+func codeWord(f reflect.Value) uint64 {
+	if f.IsNil() {
+		return 0
+	}
+	return 1 + uint64(f.Pointer()) - uint64(reflect.ValueOf(fnvWords).Pointer())
 }
 
 func (w *keyWords) str(s string) {

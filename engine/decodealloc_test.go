@@ -231,7 +231,7 @@ func TestDecodeDoesNotAllocate(t *testing.T) {
 			// One CPU device for every arm's instance below, as a front end
 			// holds one: its parts are composed once, not again for each
 			// arm's device.
-			cd, err := OpenCPU()
+			cd, err := OpenCPU(withEnvKernelCache(t))
 			if err != nil {
 				t.Fatal(err)
 			}

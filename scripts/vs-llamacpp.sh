@@ -369,7 +369,7 @@ if [ "$MODE" = load ] || [ "$MODE" = ttft ]; then
     lprobe="$(lcpp_comp)"
     echo "  llama.cpp probe: backend init $(echo "$lprobe" | lcpp_stamp 'llama backend init') ms, model and context loaded $(echo "$lprobe" | lcpp_stamp 'threadpool init') ms, ready $(echo "$lprobe" | lcpp_stamp ' generate: ') ms (from its logger's start)"
   fi
-  echo "  caches: model file in the page cache (llama.cpp mmaps it; jitllm reads O_DIRECT), jitllm tuning cache as found on this host"
+  echo "  caches: model file in the page cache (llama.cpp mmaps it; jitllm reads O_DIRECT), jitllm tuning cache as found on this host, jitllm kernel cache ${JITLLM_KERNEL_CACHE:-at its default} (a stamped build's probe above fills it, so the rounds read their kernels; off composes every round's)"
   if [ "$MODE" = load ]; then
     echo "  load: process start to model ready, as loads/s (jitllm speed -ttft 'load' vs llama-completion's 'generate:' log stamp)"
     jitllm_run() { jitllm_cold | sed -n 's|^load \([0-9.]*\) ms.*|\1|p' | per_s 1; }

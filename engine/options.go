@@ -13,6 +13,7 @@ import (
 	"github.com/jitllm/jitllm/engine/device/cpu"
 	"github.com/jitllm/jitllm/engine/device/cpudev"
 	"github.com/jitllm/jitllm/engine/tune"
+	"github.com/jitllm/jitllm/format/kcache"
 	"github.com/jitllm/jitllm/nn"
 )
 
@@ -217,6 +218,8 @@ type loadOpts struct {
 	store *tune.Store
 	// composers is WithComposers'.
 	composers *cpudev.Composers
+	// kernels is WithKernelCache's.
+	kernels *kcache.Cache
 }
 
 // WithAttach has NewInstance place the instance's blocks on the device open
@@ -269,6 +272,14 @@ func WithCPU(c *cpudev.CPU) Option { return func(l *loadOpts) { l.cpu = c } }
 // again (cpudev.Composers). nil (the default) composes each model's forms on
 // its CPU device alone.
 func WithComposers(c *cpudev.Composers) Option { return func(l *loadOpts) { l.composers = c } }
+
+// WithKernelCache is the kernel cache of the CPU device an instance opens
+// itself (no WithCPU; OpenCPU): a form the device does not hold is read
+// from it, kept there by an earlier process of this build for this CPU,
+// before it is formed, and each form formed is kept there
+// (cpudev.CPU.KernelCache). nil (the default) keeps nothing. A card's cache is
+// its tier's (gpu.WithKernelCache).
+func WithKernelCache(c *kcache.Cache) Option { return func(l *loadOpts) { l.kernels = c } }
 
 // WithTuneStore is the tune store of an instance and of the CPU device it
 // opens itself (no WithCPU; OpenCPU): the CPU keeps its measured profile

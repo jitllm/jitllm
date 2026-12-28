@@ -203,6 +203,10 @@ type Account struct {
 	// afresh, the passes and lowerings among it: a form found, or waited on
 	// while another ask formed it, takes none.
 	Forming time.Duration
+	// Formed is the forms the device's composer formed afresh, and Loaded
+	// those it read from the kernel cache instead, kept there by an earlier
+	// process for this device: neither counts a form found in the process.
+	Formed, Loaded int64
 	// Passes is where composing went: the time each composer pass took
 	// over every form the device made, by the pass's name, and the
 	// lowerings' as "lower".

@@ -338,6 +338,18 @@ and every other caller of `swaTier`). `JITLLM_TEST_DEVICES` names their device:
 `cmd/jitllm` reads `JITLLM_VK_DEVICE` and `JITLLM_VK_MAXGROUPS` too, as
 `gpu.WithVulkanDevice` and `gpu.WithVulkanMaxGroups`.
 
+`JITLLM_TEST_KERNEL_CACHE=DIR` runs the `engine` gates warm: every instance
+`testInstance` opens, every CPU device `sharedCPU` opens and every tier
+`openGPU` opens reads its kernels from the kernel cache in DIR, and keeps
+there what it composes, under the test binary's own bytes as its build.
+Each logs what its cache did, and fails on an entry it refused. Run a gate
+twice on one directory, the second time with
+`JITLLM_TEST_KERNEL_CACHE_WARM=1`, which also fails any of them whose cache
+missed forms and served none:
+
+    JITLLM_TEST_KERNEL_CACHE=$DIR ./scripts/cap 8G -- go test ./engine -run TestDecodeDoesNotAllocate -count=1
+    JITLLM_TEST_KERNEL_CACHE=$DIR JITLLM_TEST_KERNEL_CACHE_WARM=1 ./scripts/cap 8G -- go test ./engine -run TestDecodeDoesNotAllocate -count=1
+
 ## Running the device gates composed
 
 Every tier serves every part through the composer, and the CPU's blocks are

@@ -85,3 +85,33 @@ In Go, `tune.Open(dir)` is the store, and `engine.WithTuneStore`,
 `gpu.WithTuneStore` and `server.Config.TuneStore` pass it in. A nil store
 keeps nothing, which is the libraries' default. Give each arm of an A/B its
 own directory, so that one arm's answers do not tune the other.
+
+## Composed once, then kept
+
+The kernels jitllm composes for a device are kept for the next process, so
+a model loaded again on the same machine reads its kernels rather than
+composing them again (a first load of a 7B mixture composes for about 25
+CPU-seconds). An entry is named by the build that composed it (the
+toolchain, the module, its dependencies and the build settings, the
+revision among them), the device it was composed for (the CPU's
+architecture, instruction set and model; a card's API, UUID, driver and
+architecture) and everything the kernel was composed from, so another
+build, device or model never reads it. A build that names no revision, or
+was built from a modified tree, keeps nothing. Every entry is checked
+whole -- its name, its length and a checksum -- before it is read, and one
+that is not is removed and composed again. Writes are atomic, and the
+directory is bounded in bytes, the kernels read longest ago going first.
+The entries are code jitllm runs, so a directory another user may write is
+refused and nothing is kept.
+
+| | |
+|---|---|
+| `JITLLM_KERNEL_CACHE=DIR` | where `jitllm` keeps them; unset, `jitllm/kernels` under the user's cache directory |
+| `JITLLM_KERNEL_CACHE=off` | keep nothing: every process composes every kernel |
+| `JITLLM_KERNEL_CACHE_SIZE=BYTES` | the bytes kept (1 GiB unset) |
+| `jitllmd serve -kernel-cache DIR -kernel-cache-size BYTES` | the same for the server |
+
+In Go, `kcache.Open(dir)` is the cache, and `engine.WithKernelCache`,
+`gpu.WithKernelCache` and `server.Config.KernelCache` pass it in; nil keeps
+nothing, the libraries' default. An A/B of the composer gives each arm its
+own directory, or none.

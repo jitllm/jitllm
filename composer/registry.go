@@ -10,6 +10,7 @@ import (
 
 	"github.com/jitllm/jitllm/composer/ir"
 	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/format/kcache"
 	"github.com/jitllm/jitllm/graph"
 )
 
@@ -274,8 +275,14 @@ type Registry struct {
 	// decompositions by device kind, walked once until an edit replaces it.
 	suffix *suffixes
 	// here, where set, counts what this view and its copies formed afresh
-	// of the cache they share with other views (View).
-	here *atomic.Int64
+	// of the cache they share with other views (View), and hereLoaded what
+	// they read from the kernel cache.
+	here, hereLoaded *atomic.Int64
+	// kernels, where set, is where a form missing from cache is looked for
+	// before it is formed, and where one formed is kept, as composed for
+	// the device kernelDevice names (SetKernelCache).
+	kernels      *kcache.Cache
+	kernelDevice string
 	// fan is how many goroutines this registry's walks side by side run on
 	// (SetFan); nil is the process's GOMAXPROCS.
 	fan Fan
@@ -286,8 +293,30 @@ type Registry struct {
 // what one formed the others find.
 func (r *Registry) View() *Registry {
 	v := *r
-	v.here = new(atomic.Int64)
+	v.here, v.hereLoaded = new(atomic.Int64), new(atomic.Int64)
 	return &v
+}
+
+// SetKernelCache has r look for a form its cache does not hold in k, kept
+// there by an earlier process of this build for the device named device,
+// before forming it, and keep there each form it forms: device names the
+// one device r forms for, so another device never reads it. A nil k or an
+// empty device keeps nothing. It is r's and the copies made of it after.
+func (r *Registry) SetKernelCache(k *kcache.Cache, device string) {
+	if k == nil || device == "" {
+		r.kernels, r.kernelDevice = nil, ""
+		return
+	}
+	r.kernels, r.kernelDevice = k, device
+}
+
+// LoadedHere is the requests this view and its copies read from the kernel
+// cache rather than formed; Loaded where r is not a view.
+func (r *Registry) LoadedHere() int64 {
+	if r.hereLoaded == nil {
+		return r.Loaded()
+	}
+	return r.hereLoaded.Load()
 }
 
 // FormedHere is the requests this view and its copies formed afresh; Formed

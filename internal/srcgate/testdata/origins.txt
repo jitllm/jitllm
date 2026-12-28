@@ -2079,6 +2079,12 @@ input	format/jlm/write.go	"jlm: tensor %d has role code %d, which this format do
 input	format/jlm/write.go	"jlm: type %v is neither packed nor verbatim"
 input	format/jlm/write.go	"jlm: a row of %d mx8 elements is not a whole number of 32-wide blocks"
 input	format/jlm/write.go	"jlm: a row of %d nv4 elements is not a whole number of 16-wide blocks"
+skip	format/kcache/kcache.go	"kcache: this build states no revision, or was built from a modified tree"
+input	format/kcache/kcache.go	"kcache: a cache of no bytes keeps nothing"
+input	format/kcache/kcache.go	"kcache: the directory is not this user's alone to write"
+input	format/kcache/kcache.go	"kcache: not an entry"
+skip	format/kcache/kcache.go	"kcache: an entry past a quarter of the cache"
+skip	format/kcache/kcache.go	"kcache: the value does not read back as it is"
 input	format/layout/pack.go	"kernels: MXFP4 block %d has scale 2^%d, which an f32 cannot hold as a normal scale"	an MXFP4 scale below f32's normal range on nonzero codes, which a device flushes to zero: the container's check
 input	format/layout/pack.go	"kernels: PackWeights: %dx%d"
 input	format/layout/pack.go	"kernels: PackWeights: destination too small: qs %d/%d, d %d/%d, sc %d/%d"

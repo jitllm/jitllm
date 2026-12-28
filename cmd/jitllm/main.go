@@ -1985,7 +1985,7 @@ func gcPlan() sched.GCPlan {
 // modelOptions turns the graph tier's environment variables into model.Options.
 // They are read here and nowhere else; see jitOptions.
 func modelOptions() []engine.Option {
-	o := []engine.Option{engine.WithTuneStore(tuneStore())}
+	o := []engine.Option{engine.WithTuneStore(tuneStore()), engine.WithKernelCache(kernelCache())}
 	if os.Getenv("JITLLM_PROFILE") != "" {
 		o = append(o, engine.WithProfile(true))
 	}
