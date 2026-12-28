@@ -224,6 +224,12 @@ func (v *vkDev) Compile(k *ir.Kernel) (Kernel, error) {
 			return nil, err
 		}
 	}
+	// A module past maxComputeSharedMemorySize is invalid
+	// (VUID-RuntimeSpirv-Workgroup-06530), and a driver may build its
+	// pipeline anyway and lose the device at the first dispatch.
+	if n, most := ir.SharedBytes(k), v.SharedPerWorkgroup(); n > most {
+		return nil, fmt.Errorf("vulkan: %s declares %d bytes of workgroup memory, past the device's maxComputeSharedMemorySize of %d", k.Name, n, most)
+	}
 	mod, err := spirv.Emit(k, v.lower...)
 	if err != nil {
 		return nil, err

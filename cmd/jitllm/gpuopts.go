@@ -144,6 +144,11 @@ func gpuOptions() []gpu.Option {
 	// selected twice, alternate takes the two by turns to measure both on one
 	// cache state. JITLLM_GPU_MISS_FROM=n runs a decode step missing n pages
 	// or more on the host.
+	// JITLLM_GPU_MISS_LIVE=1 has the miss rates follow the steps within a
+	// process rather than stay at the tune store's (gpu.WithMissLive).
+	if str("JITLLM_GPU_MISS_LIVE") == "1" {
+		o = append(o, gpu.WithMissLive(true))
+	}
 	if n := num("JITLLM_GPU_MISS_FROM"); n > 0 {
 		o = append(o, gpu.WithMissFrom(n))
 	}
