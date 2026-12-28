@@ -923,6 +923,9 @@ func (e *Engine) LoadModel(o LoadOptions) (*LoadedModel, error) {
 		opts = append(opts, engine.WithKVF16(*kv))
 	}
 	opts = append(opts, engine.WithDeviceSample(o.DeviceSample))
+	// Any generate may speculate (Speculation): a card forms what keeps its
+	// verified rows when it places the blocks.
+	opts = append(opts, engine.WithSpeculation(true))
 	if f, err := gpu.HostFloor(strings.Join(o.DeviceIDs, ","), e.cfg.KeepFree); err == nil && !f.Zero() {
 		opts = append(opts, engine.WithKeepFree(f), engine.WithPageFloor(e.floor))
 	}

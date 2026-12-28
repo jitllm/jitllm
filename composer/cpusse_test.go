@@ -44,6 +44,7 @@ func TestComposedCPUGatesOnSSE(t *testing.T) {
 		{"IndexTakesEveryIntegerForm", gateCPUIndexTakesEveryIntegerForm},
 		{"Iterate", gateComposedCPUIterate},
 		{"IterateSpans", gateComposedCPUIterateSpans},
+		{"IterateRuns", gateComposedCPUIterateRuns},
 		{"Attend", gateComposedCPUAttend},
 		{"AttendRows", gateComposedCPUAttendRows},
 		{"CrossAttend", gateComposedCPUCrossAttend},
@@ -63,11 +64,13 @@ func TestComposedCPUGatesOnSSE(t *testing.T) {
 		{"JamStoresAtAFlatIndex", gateCPUJamStoresAtAFlatIndex},
 		{"JamLooksUpByAWeightWord", gateCPUJamLooksUpByAWeightWord},
 		{"BytesLooksUpEachByte", gateCPUBytesLooksUpEachByte},
+		{"BytesReadEachRowsScale", gateComposedCPUBytesReadEachRowsScale},
 		{"ScalarIterationStaysScalar", gateComposedCPUScalarIterationStaysScalar},
 		{"Trig", gateComposedCPUTrig},
 		{"Diffusion", gateComposedCPUDiffusion},
 		{"CompareFollowsItsType", gateCPUCompareFollowsItsType},
 		{"CompareWords", gateComposedCPUCompareWords},
+		{"StackSlots", gateCPUStackSlotsApart},
 	}
 	for _, g := range gates {
 		t.Run(g.name, func(t *testing.T) {
@@ -92,4 +95,10 @@ func TestComposedCPUGatesOnSSE(t *testing.T) {
 			t.Logf("%d SSE kernels read back", n)
 		})
 	}
+}
+
+// gateCPUStackSlotsApart holds apart the places below the stack pointer the
+// lowering uses for the arm's device, as the lowering reads its ISA.
+func gateCPUStackSlotsApart(t *testing.T, cpuOn cpuArm) {
+	requireStackPlacesApart(t, stackPlaces(sseNarrow(x86.ISA(cpuOn.tg.Features().ISA()))))
 }
