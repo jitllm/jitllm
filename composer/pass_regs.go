@@ -2057,7 +2057,7 @@ func (b *binder86) vectors() error {
 	}
 	var splats []int
 	for _, e := range k.Seq {
-		if e.Kind == EntryNode && k.Nodes[e.I].Op == OpConst && k.needsVector(e.I) {
+		if e.Kind == EntryNode && k.Nodes[e.I].Op == OpConst && k.needsVector(e.I) && !k.isZero(e.I) {
 			splats = append(splats, e.I)
 		}
 	}
