@@ -748,7 +748,7 @@ func (g *devTier) dropKVLayer(kp *kvPool, li int) {
 	if !ok {
 		return
 	}
-	if g.homing && keyHist(li) == 0 && len(l.sh.byKey) > 0 {
+	if g.home != nil && keyHist(li) == 0 && len(l.sh.byKey) > 0 {
 		g.homeNamed(keyBlock(li), l)
 	}
 	g.freeKVLayer(l)

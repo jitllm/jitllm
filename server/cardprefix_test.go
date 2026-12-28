@@ -225,10 +225,11 @@ func unloadDemoted(t *testing.T, e *Engine, sid string, moved bool) {
 		t.Fatal(err)
 	}
 	st := g.Stats()
-	if st.Allocated != 0 || held.Allocated != 0 && st.KVPagesHomed == held.KVPagesHomed {
+	homed := st.KVPagesHomed + st.KVPagesHomeHeld - held.KVPagesHomed - held.KVPagesHomeHeld
+	if st.Allocated != 0 || held.Allocated != 0 && homed == 0 {
 		t.Errorf("moved=%v: unloading the chat model left %d bytes on its card by the backend's count (%d before) "+
-			"and homed %d of the pages the card named", moved, st.Allocated, held.Allocated, st.KVPagesHomed-held.KVPagesHomed)
+			"and homed %d of the pages the card named", moved, st.Allocated, held.Allocated, homed)
 	}
 	t.Logf("moved=%v: unloaded, %d bytes left on the card of %d, %d named pages homed",
-		moved, st.Allocated, held.Allocated, st.KVPagesHomed-held.KVPagesHomed)
+		moved, st.Allocated, held.Allocated, homed)
 }

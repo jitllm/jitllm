@@ -1252,6 +1252,10 @@ type instHome struct{ s *Instance }
 
 func (h instHome) HomeKV(li, n int, key string, k, v []float32) { h.s.kvHome(li, n, key, k, v) }
 
+// HoldsKV is nn.HomeHolder: the instance's own page of block li, brought
+// home with the block, is the one key names (holdsKV).
+func (h instHome) HoldsKV(li, n int, key string) bool { return h.s.holdsKV(li, n, key) }
+
 func (h instHome) HomeRec(li, n int, key string, conv, state []float32) {
 	h.s.recHome(li, n, key, conv, state)
 }
@@ -1274,6 +1278,22 @@ func (s *Instance) recHome(li, n int, key string, conv, state []float32) {
 	}
 }
 
+// holdsKV says the instance's own page n of block li is resident, passed
+// and named key, in the cache that shares the home store: kvHome makes it
+// the store's copy and needs no rows for it. A page the session reads from
+// the store counts only while the store still holds it.
+func (s *Instance) holdsKV(li, n int, key string) bool {
+	kc := s.kv
+	if li < kc.lo || li >= len(kc.layers) || kc.src[li] != li {
+		return false
+	}
+	pg := &kc.layers[li]
+	if pg.p == 0 || kc.share != s.homeStore || kc.pageKey(li, n) != key || !pg.resident(n) || (n+1)*pg.p > s.pos {
+		return false
+	}
+	return !pg.isShared(n) || s.homeStore.HeldKV(li, n, key)
+}
+
 // kvHome puts block li's page n, which a card gave up under key, into the
 // home store as the CPU device holds it: its rows narrowed into a page of
 // the instance's layout. The instance's own page of it, brought home with
@@ -1284,7 +1304,7 @@ func (s *Instance) kvHome(li, n int, key string, k, v []float32) {
 	if pg.p == 0 || kc.src[li] != li || li < kc.lo {
 		return
 	}
-	if kc.share == st && kc.pageKey(li, n) == key && pg.resident(n) && (n+1)*pg.p <= s.pos {
+	if s.holdsKV(li, n, key) {
 		if pg.isShared(n) {
 			st.unidle(pg.mem.K(n))
 			if !pg.latent {

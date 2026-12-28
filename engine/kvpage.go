@@ -1018,6 +1018,15 @@ func (s *Session) restoredTail() bool {
 // each (count them with FileStore.Total).
 func (s *Session) CacheNamespace() string { return s.kv.ns }
 
+// restorable says restore(limit) may find something: a store, a
+// namespace, and for a hybrid a restore point at or under limit.
+func (kc *kvCache) restorable(limit int) bool {
+	if _, ok := kc.store.(NoStore); ok || kc.ns == "" {
+		return false
+	}
+	return !kc.recurrent || kc.recAt == nil || kc.recFloor(limit) > 0
+}
+
 // RestoreKV pulls back every page the store holds under this session's key and
 // returns the number of positions that are now valid to attend over.
 //
@@ -1767,8 +1776,11 @@ func (s *Instance) restoreKV(max int) (int, error) {
 	// A card rewinds a sequence at its next write: what it still holds of
 	// the one before this is let go first, so a page restored here is
 	// written into a run of the new sequence's (UploadKV), and the old
-	// one's named pages are the store's to reclaim.
-	if t, ok := s.ld.(nn.KVTrimmer); ok && s.pos == 0 && s.devCount() > 0 {
+	// one's named pages are the store's to reclaim. A restore that can find
+	// nothing lets nothing go: what the card holds is the room the prompt
+	// reserved before it (relocateFresh), and giving it back would announce
+	// room its first chunk takes again.
+	if t, ok := s.ld.(nn.KVTrimmer); ok && s.pos == 0 && s.devCount() > 0 && s.kv.restorable(max) {
 		t.TrimKV(0)
 	}
 	s.drainHomed()

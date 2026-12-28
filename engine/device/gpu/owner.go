@@ -295,9 +295,9 @@ func (g *devTier) releaseModel(home nn.Homer) {
 		return
 	}
 	if home != nil {
-		g.homing = true
+		g.home = home
 		defer func() {
-			g.homing = false
+			g.home = nil
 			g.sendHome(home)
 		}()
 	}

@@ -1296,6 +1296,14 @@ type Homer interface {
 	HomeRec(li, n int, key string, conv, state []float32)
 }
 
+// HomeHolder is a Homer that holds some of what a device gives up already:
+// HoldsKV says block li's page by key is its own, so HomeKV takes it with no
+// rows and the device need not read it back.
+type HomeHolder interface {
+	Homer
+	HoldsKV(li, page int, key string) bool
+}
+
 // StoreHome is the prefix cache a device's named pages go home to when it
 // reclaims them for room: HeldKV says it holds block li's page by key
 // already, HomeKV takes one by every name in keys as rows, keys and values

@@ -585,12 +585,32 @@ type homedPage struct {
 // homeNamed reads layer l of block li's named pages back as rows before the
 // layer is freed, each under every name it answers to, for the release's
 // home (leaveLayers): what the card gives up of the prefix cache goes to
-// the host's. Pages it cannot read are let go, as they would have been.
-// Callers hold g.mu.
+// the host's. A page the home holds under every name already
+// (nn.HomeHolder) is handed over with no rows and not read. Pages it
+// cannot read are let go, as they would have been. Callers hold g.mu.
 func (g *devTier) homeNamed(li int, l *kvLayerPool) {
 	ids := make([]uint32, 0, len(l.sh.holds))
 	for id := range l.sh.holds {
 		ids = append(ids, id)
+	}
+	if hh, ok := g.home.(nn.HomeHolder); ok && len(ids) > 0 {
+		held := make(map[uint32]bool, len(ids))
+		for _, id := range ids {
+			held[id] = true
+		}
+		for key, id := range l.sh.byKey {
+			if held[id] && !hh.HoldsKV(li, l.sh.page[id], key) {
+				held[id] = false
+			}
+		}
+		for key, id := range l.sh.byKey {
+			if held[id] {
+				g.homed = append(g.homed, homedPage{li: li, page: l.sh.page[id], key: key})
+			}
+		}
+		n := len(ids)
+		ids = slices.DeleteFunc(ids, func(id uint32) bool { return held[id] })
+		g.KVPagesHomeHeld += n - len(ids)
 	}
 	if len(ids) == 0 {
 		return

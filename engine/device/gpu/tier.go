@@ -913,9 +913,11 @@ type Stats struct {
 	// KVPagesCopied the named pages a write copied first.
 	KVPagesMapped, KVPagesCopied int
 	// KVPagesHomed counts the named pages a release read back for the
-	// host's prefix cache (homeNamed), and KVPagesUploaded the pages a
-	// restore wrote here from it and named (uploadKV).
-	KVPagesHomed, KVPagesUploaded int
+	// host's prefix cache (homeNamed), KVPagesHomeHeld those it handed home
+	// unread, the home holding them already (nn.HomeHolder), and
+	// KVPagesUploaded the pages a restore wrote here from it and named
+	// (uploadKV).
+	KVPagesHomed, KVPagesHomeHeld, KVPagesUploaded int
 	// KVPagesReclaimHomed counts the pages read back for a store that held
 	// no copy of them: named pages a reclaim for room took (homeReclaimed),
 	// and pages room took to host memory before they were named
@@ -1435,6 +1437,7 @@ func (s *Stats) add(o Stats) {
 	s.HeadChunks += o.HeadChunks
 	s.KVPagesCopied += o.KVPagesCopied
 	s.KVPagesHomed += o.KVPagesHomed
+	s.KVPagesHomeHeld += o.KVPagesHomeHeld
 	s.KVPagesReclaimHomed += o.KVPagesReclaimHomed
 	s.KVPagesUploaded += o.KVPagesUploaded
 	s.KVPositionsMigrated += o.KVPositionsMigrated
@@ -2006,10 +2009,10 @@ type devShared struct {
 	arenaBytes uint64
 	// tabPend are page-table writes waiting for flushTabs (kvpool.go).
 	tabPend []tabWrite
-	// homing says a release hands the named pages and the restore points it
-	// frees to the host (leaveLayers' home), and homed and homedRecs are
-	// what it read back for it.
-	homing    bool
+	// home is where a release hands the named pages and the restore points
+	// it frees (leaveLayers' home), nil outside one, and homed and homedRecs
+	// are what it read back for it.
+	home      nn.Homer
 	homed     []homedPage
 	homedRecs []homedRec
 	// storeHomes are the stores reclaimed named pages go home to, by the
