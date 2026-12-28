@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jitllm/jitllm/backend"
+	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/sched"
 )
 
@@ -227,7 +228,7 @@ func deviceRef(d backend.Device) string {
 	if o := ordinalOf(d); o >= 0 {
 		return DeviceName(d.API() + ":" + fmt.Sprint(o))
 	}
-	return DeviceName(d.API()) + ":" + d.Name()
+	return nn.BackendName(d.API()) + ":" + d.Name()
 }
 
 // keepWatch is the tier's reading of its floored devices' free memory.
