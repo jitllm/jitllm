@@ -196,24 +196,16 @@ func TestEveryModelRunsOnACard(t *testing.T) {
 			}
 			formed, before := g.Stats().UnformedAtStep, cardDeclines(g)
 			asked := instanceAsks(st)
-			var answer [3]int
-			bits := fnv.New64a()
+			var answer answerLog
 			for i := range 3 {
 				lg, err := st.Forward(int32(1 + i))
 				if err != nil {
 					t.Fatalf("Forward on the card: %v (%s)", err, g.Err())
 				}
 				finite(t, "Forward on the card", lg)
-				for j, v := range lg {
-					if v > lg[answer[i]] {
-						answer[i] = j
-					}
-					binary.Write(bits, binary.LittleEndian, math.Float32bits(v))
-				}
+				answer.add(lg)
 			}
-			// Two runs of one binary answer alike: what a run with a warm
-			// kernel cache is compared against.
-			t.Logf("the card answered %v, logits %016x", answer, bits.Sum64())
+			t.Logf("the card answered %s", &answer)
 			shipped := cardShipped(t, m, g)
 			if img != nil {
 				rows, err := testEncodePicture(st, img)
@@ -765,9 +757,13 @@ func auditRun(t *testing.T, m *model.Model, io ...Option) {
 		t.Fatalf("Forward: %v", err)
 	}
 	finite(t, "Forward", logits)
-	if _, err := s.Prefill(ids); err != nil {
+	var answer answerLog
+	answer.add(logits)
+	if logits, err = s.Prefill(ids); err != nil {
 		t.Fatalf("Prefill: %v", err)
 	}
+	answer.add(logits)
+	t.Logf("answered %s", &answer)
 	s.Close()
 	if pixelGraphs(m) != nil {
 		ps := testInstance(t, m, 256, io...)
@@ -784,6 +780,30 @@ func auditRun(t *testing.T, m *model.Model, io ...Option) {
 	}
 	bs.Close()
 }
+
+// answerLog is what a run answered: each step's greedy token and a hash of
+// every logit's bits. Two runs of one binary answer alike, which is what a
+// run with a warm kernel cache is compared against.
+type answerLog struct {
+	tokens []int
+	bits   uint64
+}
+
+func (a *answerLog) add(logits []float32) {
+	h := fnv.New64a()
+	w := binary.LittleEndian.AppendUint64(make([]byte, 0, 8+4*len(logits)), a.bits)
+	best := 0
+	for j, v := range logits {
+		if v > logits[best] {
+			best = j
+		}
+		w = binary.LittleEndian.AppendUint32(w, math.Float32bits(v))
+	}
+	h.Write(w)
+	a.tokens, a.bits = append(a.tokens, best), h.Sum64()
+}
+
+func (a *answerLog) String() string { return fmt.Sprintf("%v, logits %016x", a.tokens, a.bits) }
 
 // auditComposedCPU is the gate's composed CPU arm: every entry point again
 // with the CPU's blocks on what the composer forms for it, and a decode whose
