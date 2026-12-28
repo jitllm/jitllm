@@ -568,9 +568,7 @@ func (g *devTier) stateHold(n uint64, keep *kvLayerPool) (uint64, error) {
 // first pages are held to the slot by its admission (addKVLayer).
 func (g *devTier) holdFor(n uint64, keep *kvLayerPool, slot bool) (uint64, error) {
 	for g.kvCompact(n, keep) || g.roomOrReclaim(n) || g.fromPeers(n, false, g.streaming()) {
-		// Room alone may leave no slot to swap through: the optional parts
-		// give theirs first, as before a block streams (streamForRoom).
-		if slot && !g.keepsSlot(n) && !g.giveOptional(func() bool { return g.room(n) && g.keepsSlot(n) }) {
+		if slot && !g.keepsSlot(n) {
 			break
 		}
 		if before, ok := g.claim(n); ok {

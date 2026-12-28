@@ -4352,7 +4352,7 @@ func (g *devTier) prewarmComposedHead(narrow bool) (roomless string) {
 	defer func() { g.prewarming = false }()
 	for _, f := range bs.heads {
 		_, err := g.servedHead(bs, f, bs.hVecs, 1)
-		for narrow && err != nil && errors.As(err, new(partRoomError)) && g.narrowReserved("the composed head's buffers") {
+		for narrow && err != nil && errors.As(err, new(partRoomError)) && g.narrowHeadReserved("the composed head's buffers") {
 			_, err = g.servedHead(bs, f, bs.hVecs, 1)
 		}
 		if err != nil {

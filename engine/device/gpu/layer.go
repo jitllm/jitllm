@@ -2908,10 +2908,11 @@ func (g *devTier) PrepHead(h *nn.Head) bool {
 	// admitted with it.
 	spec, _ := headShape(h.Graph, h.Mix)
 	spec.eachVec(func(b graph.Binding, _ bool) { foot += uint64(b.K * 4) })
-	// They shrink with the reserved width. A caller that did not list the CPU
-	// has no other device for the head, so the width gives way first; with
-	// the CPU listed the head goes home and the reservation holds.
-	for h.NoCPU && rows > 0 && !g.room(foot+rows) && g.narrowReserved("the output projection's per-row logits") {
+	// They shrink with the reserved width, down to the step width
+	// (narrowHeadReserved). A caller that did not list the CPU has no other
+	// device for the head, so the width gives way first; with the CPU listed
+	// the head goes home and the reservation holds.
+	for h.NoCPU && rows > 0 && !g.room(foot+rows) && g.narrowHeadReserved("the output projection's per-row logits") {
 		rows = rowsNeed()
 	}
 	// Under paging the projection and a block slot compete for the same bytes,
@@ -2962,7 +2963,7 @@ func (g *devTier) PrepHead(h *nn.Head) bool {
 					continue
 				}
 			}
-			if !(g.promptW > 0 && g.narrowReserved("the output projection and a block slot") ||
+			if !(g.promptW > 0 && g.narrowHeadReserved("the output projection and a block slot") ||
 				rows > 0 && g.narrowHeadRows(h.W.Rows)) {
 				g.fail(fmt.Sprintf("the output projection needs %d bytes and taking them would leave "+
 					"%d block slot(s), %d needed for a swap, or no block can be paged out for them", held, after, minSlots))

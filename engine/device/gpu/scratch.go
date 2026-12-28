@@ -790,6 +790,21 @@ func (g *devTier) narrowReserved(beside string) bool {
 	if g.KeepsStepWidth {
 		floor = max(batchGrain, g.StepRows)
 	}
+	return g.narrowReservedTo(beside, floor)
+}
+
+// narrowHeadReserved is narrowReserved for the output projection, which
+// narrows the width no further than the step width the caller reserves: past
+// it, every prompt chunk pages the streamed blocks through the card again,
+// and the projection held whole leaves the history no room to grow beside
+// the slots a swap needs (TestTwoSessionsStepOnAHalfCard). A projection the
+// card declines runs on the host. Callers hold g.mu.
+func (g *devTier) narrowHeadReserved(beside string) bool {
+	return g.narrowReservedTo(beside, max(batchGrain, g.StepRows))
+}
+
+// narrowReservedTo is narrowReserved halving no further than floor rows.
+func (g *devTier) narrowReservedTo(beside string, floor int) bool {
 	w := g.promptW / 2 / batchGrain * batchGrain
 	if w < floor {
 		g.fail(fmt.Sprintf("the reserved width of %d rows is the narrowest, and %s do not fit beside it", g.promptW, beside))
