@@ -224,7 +224,13 @@ func (v tensorNames) identify(name string) (role jlm.Role, block int32, index in
 func typeOf(t quant.Type) (jlm.Type, error) {
 	ty, ok := jlm.TypeOf(t)
 	if !ok {
-		return 0, fmt.Errorf("convert: weight type %s has no code in this container's vocabulary", t)
+		err := fmt.Errorf("convert: weight type %s has no code in this container's vocabulary", t)
+		// A type nothing here decodes is out of scope (RULE 7); one that
+		// decodes and has no code is a fault.
+		if !quant.Dequantable(t) {
+			err = fmt.Errorf("%w: %w", ErrNotImplemented, err)
+		}
+		return 0, err
 	}
 	return ty, nil
 }

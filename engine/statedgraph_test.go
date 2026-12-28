@@ -231,9 +231,10 @@ func statedFields() map[string]func(c *jlm.Config, mc *model.Config) {
 		},
 
 		"NRot": func(c *jlm.Config, mc *model.Config) { c.NRot = uint32(mc.NRot) },
-		// The prediction blocks are the blocks the statement states past the
-		// trunk.
+		// The prediction blocks are the runs stated for them, or the blocks
+		// stated past the trunk; the converter states the runs afresh.
 		"NPredict": func(c *jlm.Config, mc *model.Config) {
+			c.Runs = nil
 			if n := mc.NLayer + mc.NPredict; n < len(c.Blocks.Of) {
 				c.Blocks.Of = c.Blocks.Of[:n]
 			}

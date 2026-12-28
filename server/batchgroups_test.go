@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	v1 "github.com/jitllm/jitllm/server/gen/jitllm/v1"
 )
@@ -408,10 +409,13 @@ func TestDecodeGroupsHoldUnderLoad(t *testing.T) {
 // names another placement, "auto" the devices' own), every step that can be
 // joint joint, room for conc sessions of maxSeq positions, and requires a
 // session's blocks on both devices.
-func loadUnderLoad(t *testing.T, name string, devs []string, conc, maxSeq int) *groupedLoad {
+func loadUnderLoad(t *testing.T, name string, devs []string, conc, maxSeq int, tier ...func(*gpu.Config)) *groupedLoad {
 	t.Helper()
 	path := modelPath(t, name)
 	o := LoadOptions{Path: path, ModelID: "dev", DeviceIDs: devs, Sessions: conc + 1}
+	for _, f := range tier {
+		o.tierConfig = f
+	}
 	switch p := os.Getenv("JITLLM_SERVER_GROUP_PLACEMENT"); p {
 	case "auto":
 	case "":

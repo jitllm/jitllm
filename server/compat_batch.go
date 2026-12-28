@@ -306,10 +306,7 @@ func (c *compat) openAIFiles(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, out)
 	case rest == "" && r.Method == http.MethodGet:
-		out := struct {
-			Object string    `json:"object"`
-			Data   []*oaFile `json:"data"`
-		}{Object: "list", Data: []*oaFile{}}
+		out := openAIFilesRow{Object: "list", Data: []*oaFile{}}
 		ents, err := os.ReadDir(filepath.Join(b.dir, "files"))
 		if err == nil {
 			for _, en := range ents {
@@ -344,6 +341,11 @@ func (c *compat) openAIFiles(w http.ResponseWriter, r *http.Request) {
 			oaFail(w, http.StatusMethodNotAllowed, "no such operation on a file", "invalid_request_error")
 		}
 	}
+}
+
+type openAIFilesRow struct {
+	Object string    `json:"object"`
+	Data   []*oaFile `json:"data"`
 }
 
 // batchEndpoints are the routes a batch line may name.
