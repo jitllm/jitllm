@@ -30,8 +30,8 @@ import (
 // cycling through its six permutations, and the prompts.
 //
 // Each arm first runs one generate and settles: no request running and its
-// blocks unchanged for 10 s, or none owed, at most JITLLM_SEATROW_SETTLE
-// (120) s. Then three phases, each arm in the round's order:
+// blocks unchanged for 35 s (past the watch's 30 s period), or none owed,
+// at most JITLLM_SEATROW_SETTLE (120) s. Then three phases, each arm in the round's order:
 //   - load: one session, JITLLM_SEATROW_REPS (3) generates, each after a
 //     settle, of a JITLLM_SEATROW_PROMPT (512) token prompt and
 //     JITLLM_SEATROW_GEN (128) greedy tokens: TTFT and decode tok/s, the
@@ -117,7 +117,7 @@ func TestSeatRow(t *testing.T) {
 		return
 	}
 	// settle waits for x's memory watch: no request running and its blocks
-	// unchanged for 10 s, or none owed.
+	// unchanged for 35 s, or none owed.
 	settle := func(x arm) (int, time.Duration) {
 		start := time.Now()
 		last, stable := instBlocks(x.lm), time.Now()
@@ -126,7 +126,7 @@ func TestSeatRow(t *testing.T) {
 			if now := instBlocks(x.lm); now != last {
 				last, stable = now, time.Now()
 			}
-			if !x.e.generating(x.lm) && (x.lm.owes() == 0 || time.Since(stable) >= 10*time.Second) {
+			if !x.e.generating(x.lm) && (x.lm.owes() == 0 || time.Since(stable) >= 35*time.Second) {
 				break
 			}
 		}
