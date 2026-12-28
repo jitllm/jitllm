@@ -318,15 +318,16 @@ func rowsGolden(src string) string {
 	switch filepath.Base(src) {
 	case "synth-deepseek-yarn-af.gguf", "synth-glm4moe-hf", "synth-qwen2moe-hf", "synth-ernie45moe-hf", "synth-hunyuanmoe-hf",
 		"synth-dots1-hf", "synth-deepseek", "synth-deepseek-lite", "synth-deepseek-dense", "synth-kimilinear":
-		return filepath.Join("..", "testdata", "golden", "rows", filepath.Base(src)+".json")
+		return "testdata/golden/rows/" + filepath.Base(src) + ".json"
 	}
 	return ""
 }
 
 // goldenIDs is the text's ids a transformers golden holds (rowsgold.py), the
 // first n.
-func goldenIDs(t *testing.T, path string, n int) []int32 {
+func goldenIDs(t *testing.T, name string, n int) []int32 {
 	t.Helper()
+	path := testmodels.Ref(t, name)
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("the transformers golden: %v -- run scripts/rowsgold.py", err)
@@ -344,8 +345,9 @@ func goldenIDs(t *testing.T, path string, n int) []int32 {
 // the golden's row for seqs and ref's, over the logits the golden keeps
 // (every stride-th), no narrower than floor. A sequence the golden does not
 // hold -- the gate's ids not the golden's -- fails rather than narrowing.
-func hfBand(t *testing.T, path string, floor float64, ref [][]float32, seqs ...lcppSeq) []float64 {
+func hfBand(t *testing.T, name string, floor float64, ref [][]float32, seqs ...lcppSeq) []float64 {
 	t.Helper()
+	path := testmodels.Ref(t, name)
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("the band's transformers golden: %v -- run scripts/rowsgold.py", err)

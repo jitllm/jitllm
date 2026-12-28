@@ -31,10 +31,7 @@ import (
 // reproducible cache: a hand-edited row fails even if it builds. The diff is
 // per field so a one-field drift is not skimmed past.
 func TestGeneratedTableMatchesArtefact(t *testing.T) {
-	files, err := filepath.Glob("testdata/pre/*.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	files := testmodels.RefGlob(t, "tok/testdata/pre/*.json")
 	// The glob cannot also be the expectation: an empty directory would pass.
 	// testdata/pre/README lists six; fewer means artefacts were removed.
 	if len(files) < 6 {
@@ -155,7 +152,7 @@ func composes(t *testing.T, s *src, ops []pretok.Op) bool {
 // loadWith loads f with the pre-tokenizer from a testdata artefact.
 func loadWith(t *testing.T, f *src, artefact string) *tok.Vocab {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("testdata", "pre", artefact+".json"))
+	b, err := os.ReadFile(testmodels.Ref(t, "tok/testdata/pre/"+artefact+".json"))
 	if err != nil {
 		t.Fatalf("RULE 11: %v -- the artefact is checked in, fetch it rather than skipping", err)
 	}

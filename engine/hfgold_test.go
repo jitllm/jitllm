@@ -86,7 +86,7 @@ func TestKimiLinearGGUFMatchesTransformers(t *testing.T) {
 
 // safetensorsMatchTransformers is TestSafetensorsMatchTransformers with opts on every model it opens.
 func safetensorsMatchTransformers(t *testing.T, opts ...Option) {
-	golds, _ := filepath.Glob(filepath.Join("..", "testdata", "golden", "hf", "*.json"))
+	golds := testmodels.RefGlob(t, "testdata/golden/hf/*.json")
 	if len(golds) == 0 {
 		t.Fatal("no goldens -- run scripts/hfgold.py; this gate proved nothing")
 	}

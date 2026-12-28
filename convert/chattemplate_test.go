@@ -18,7 +18,7 @@ import (
 // stories260KGGUF is the committed fixture: a GGUF with a vocabulary and no
 // chat template, so whatever template its container carries came from the
 // option.
-const stories260KGGUF = "../testdata/models/stories260K.gguf"
+func stories260KGGUF() string { return testmodels.RefPath("testdata/models/stories260K.gguf") }
 
 const (
 	tplA = `{% for m in messages %}A {{ m['content'] }}{% endfor %}`
@@ -128,7 +128,7 @@ func TestChatTemplatesFromRefusesABadFile(t *testing.T) {
 	// And the conversion stops before writing anything.
 	dir := writeFiles(t, map[string]string{"t.jinja": "{% if %}"})
 	dst := filepath.Join(dir, "out.jlm")
-	if _, err := FromGGUF(stories260KGGUF, dst, jlm.Fingerprint{}, WithChatTemplate(filepath.Join(dir, "t.jinja"))); err == nil {
+	if _, err := FromGGUF(stories260KGGUF(), dst, jlm.Fingerprint{}, WithChatTemplate(filepath.Join(dir, "t.jinja"))); err == nil {
 		t.Fatal("a GGUF converted with a template that does not compile")
 	}
 	if _, err := os.Stat(dst); err == nil {
@@ -145,7 +145,7 @@ func TestConvertStoresTheChatTemplate(t *testing.T) {
 	read := func(opts ...Option) []jlm.ChatTemplate {
 		t.Helper()
 		dst := filepath.Join(t.TempDir(), "out.jlm")
-		if _, err := FromGGUF(stories260KGGUF, dst, jlm.Fingerprint{}, opts...); err != nil {
+		if _, err := FromGGUF(stories260KGGUF(), dst, jlm.Fingerprint{}, opts...); err != nil {
 			t.Fatal(err)
 		}
 		c, err := jlm.Open(dst)

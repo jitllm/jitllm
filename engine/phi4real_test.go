@@ -79,7 +79,7 @@ func TestPhi4RealMatchesTransformers(t *testing.T) {
 	var photoEmb []float32
 	for _, pic := range []struct{ name, path string }{
 		{"photo896x448", photo},
-		{"quad-and-disc", filepath.Join("testdata", "quad-and-disc.png")},
+		{"quad-and-disc", quadAndDiscPNG(t)},
 	} {
 		t.Run(pic.name, func(t *testing.T) {
 			base := filepath.Join(gold, pic.name)

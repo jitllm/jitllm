@@ -54,7 +54,7 @@ func embedderFolder(t *testing.T) string {
 func TestACardReusesAConversationsPrefixBesideOtherModels(t *testing.T) {
 	dir := embedderFolder(t)
 	devs := testdevices.Take(t, 1, "cuda:0")
-	body, err := os.ReadFile(filepath.Join("..", "engine", "testdata", "decision", "support.json"))
+	body, err := os.ReadFile(testmodels.Ref(t, "engine/testdata/decision/support.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

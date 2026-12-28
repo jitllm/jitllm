@@ -26,7 +26,7 @@ func TestTagPrintsThePipelinesSpans(t *testing.T) {
 			if _, err := convert.FromSafetensors(dir, path, jlm.Fingerprint{Host: "test"}); err != nil {
 				t.Fatal(err)
 			}
-			b, err := os.ReadFile(filepath.Join("..", "..", "testdata", "golden", "tokclass", name+".json"))
+			b, err := os.ReadFile(testmodels.Ref(t, "testdata/golden/tokclass/"+name+".json"))
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -3,7 +3,6 @@ package tok_test
 import (
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -22,7 +21,7 @@ type goldenCase struct {
 
 func models() map[string]string {
 	return map[string]string{
-		"stories260K": "../testdata/models/stories260K.gguf",
+		"stories260K": testmodels.RefPath("testdata/models/stories260K.gguf"),
 		"stories15M":  testmodels.Path("stories15M-q4_0.gguf"),
 		"tinyllama":   testmodels.Path("tinyllama-1.1b-q3_K_M.gguf"),
 	}
@@ -35,7 +34,7 @@ func models() map[string]string {
 func TestGoldens(t *testing.T) {
 	for name, path := range models() {
 		t.Run(name, func(t *testing.T) {
-			raw, err := os.ReadFile(filepath.Join("..", "testdata", "golden", "tokens", name+".json"))
+			raw, err := os.ReadFile(testmodels.Ref(t, "testdata/golden/tokens/"+name+".json"))
 			if err != nil {
 				t.Skipf("no goldens (run scripts/tokgold.py): %v", err)
 			}

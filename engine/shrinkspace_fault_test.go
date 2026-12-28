@@ -39,10 +39,7 @@ func TestAShrunkSpaceKeepsItsBlocksFormed(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer m.Close()
-			text, err := os.ReadFile("testdata/prompt-28k.txt")
-			if err != nil {
-				t.Fatal(err)
-			}
+			text := longDocument(t)
 			ids := m.Vocab.Encode(string(text), true)
 			ids = ids[:min(len(ids), 3*grain+5)]
 			toks, _ := trainedToks(t, m, ids, 4)

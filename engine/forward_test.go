@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -21,7 +23,7 @@ type runCase struct {
 
 func models() map[string]string {
 	return map[string]string{
-		"stories260K": "../testdata/models/stories260K.gguf",
+		"stories260K": testmodels.Path("stories260K.gguf"),
 		"stories15M":  testmodels.Path("stories15M-q4_0.gguf"),
 		"tinyllama":   testmodels.Path("tinyllama-1.1b-q3_K_M.gguf"),
 		// A real mixture of experts, so the tests that iterate this map cover the
@@ -45,20 +47,77 @@ const tieMargin = 0.5
 
 func TestGreedyMatchesLlamaCpp(t *testing.T) { greedyMatchesLlamaCpp(t) }
 
+// runPrompts and runLengths are scripts/rungold.py's: the prompts each model
+// is continued from, and how many tokens.
+func runPrompts() []string {
+	return []string{"Once upon a time", "The capital of France is", "One day, a little"}
+}
+
+func runLengths() map[string]int {
+	return map[string]int{"stories260K": 32, "stories15M": 24, "tinyllama": 12, "qwen3moe": 20, "qwen2vl": 20}
+}
+
+// runCases is the GGUF oracle's greedy continuations of one model: its
+// recorded golden where the tree holds one, else llama-completion run here,
+// the build JITLLM_LCPP names, with scripts/rungold.py's own command, so a box
+// holding no tree runs the comparison the golden records.
+func runCases(t *testing.T, name, path string) []runCase {
+	t.Helper()
+	raw, err := os.ReadFile(testmodels.Ref(t, "testdata/golden/run/"+name+".json"))
+	if err == nil {
+		var cases []runCase
+		if err := json.Unmarshal(raw, &cases); err != nil {
+			t.Fatal(err)
+		}
+		return cases
+	}
+	lib := os.Getenv("JITLLM_LCPP")
+	if lib == "" {
+		testmodels.Missing(t, "GOLDEN MISSING: %v, and JITLLM_LCPP is unset to run the GGUF oracle here -- this gate proved nothing", err)
+	}
+	if !fileExists(path) {
+		testmodels.Missing(t, "MODEL MISSING: %s (set JITLLM_MODELS)", path)
+	}
+	n := runLengths()[name]
+	var cases []runCase
+	for _, p := range runPrompts() {
+		cases = append(cases, runCase{Prompt: p, N: n, Out: oracleContinues(t, lib, path, p, n)})
+	}
+	return cases
+}
+
+// oracleContinues is llama-completion's greedy continuation of prompt, on the
+// CPU, as scripts/rungold.py reads it: the echoed prompt (with or without the
+// tokenizer's leading space) stripped from its output.
+func oracleContinues(t *testing.T, lib, path, prompt string, n int) string {
+	t.Helper()
+	bin := filepath.Join(lib, "llama-completion")
+	cmd := exec.Command(bin, "-m", path, "-p", prompt, "--temp", "0", "--top-k", "1", "-s", "1",
+		"-fa", "off", "-dev", "none", "-n", strconv.Itoa(n), "--no-warmup", "-no-cnv", "-t", "6")
+	cmd.Env = append(os.Environ(), "LD_LIBRARY_PATH="+lib)
+	var log strings.Builder
+	cmd.Stderr = &log
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("llama-completion on %s: %v\n%s", path, err, tail(log.String()))
+	}
+	text, _, _ := strings.Cut(string(out), "\n> EOF by user")
+	for _, lead := range []string{" " + prompt, prompt} {
+		if rest, ok := strings.CutPrefix(text, lead); ok {
+			return rest
+		}
+	}
+	t.Fatalf("llama-completion did not echo %q: %q", prompt, text[:min(len(text), 120)])
+	return ""
+}
+
 // greedyMatchesLlamaCpp is the gate with extra load options for a caller that
 // cannot reach its Open (ssemKVF16 pins the reference's binary16 KV cache on the
 // SSE tier), so no other model in the process inherits them.
 func greedyMatchesLlamaCpp(t *testing.T, loadOpts ...Option) {
 	for name, path := range models() {
 		t.Run(name, func(t *testing.T) {
-			raw, err := os.ReadFile(filepath.Join("..", "testdata", "golden", "run", name+".json"))
-			if err != nil {
-				t.Skipf("no goldens (run scripts/rungold.py): %v", err)
-			}
-			var cases []runCase
-			if err := json.Unmarshal(raw, &cases); err != nil {
-				t.Fatal(err)
-			}
+			cases := runCases(t, name, path)
 			mp, ok := existingModel(path)
 			if !ok {
 				testmodels.Missing(t, "model not present: %s (nor its container) (set JITLLM_MODELS to the model directory)", path)

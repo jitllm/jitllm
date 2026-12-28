@@ -6,13 +6,14 @@ import (
 	"math"
 	"math/rand/v2"
 	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/model"
+
+	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // TestGLM4VVideoMatchesTransformers runs scripts/qwenvlvideogold.py's video
@@ -28,7 +29,7 @@ import (
 // advancing as text, and each pair's frames swapped.
 func TestGLM4VVideoMatchesTransformers(t *testing.T) {
 	const name = "synth-glm4v"
-	raw, err := os.ReadFile(filepath.Join("..", "testdata", "golden", "qwenvl", name+".video.json"))
+	raw, err := os.ReadFile(testmodels.Ref(t, "testdata/golden/qwenvl/"+name+".video.json"))
 	if err != nil {
 		t.Fatalf("GOLDEN MISSING: %v -- run scripts/qwenvlvideogold.py %s", err, name)
 	}

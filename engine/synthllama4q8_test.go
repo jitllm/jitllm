@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"math"
 	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/jitllm/jitllm/model"
@@ -19,7 +18,7 @@ import (
 // weights were dequantized back from the same bytes.
 func openSynthLlama4Q8(t *testing.T) (*model.Model, *synthLlama4, []Option) {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "testdata", "golden", "llama4", "synth-llama4-q8.json"))
+	raw, err := os.ReadFile(testmodels.Ref(t, "testdata/golden/llama4/synth-llama4-q8.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

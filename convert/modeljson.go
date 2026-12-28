@@ -40,6 +40,12 @@ import (
 //go:embed models/*.json models/*.jinja
 var modelLibraryFS embed.FS
 
+// LibraryFile is the named file of the converter's library, as this build
+// carries it.
+func LibraryFile(name string) ([]byte, error) {
+	return modelLibraryFS.ReadFile(path.Join("models", name))
+}
+
 type modelJSON struct {
 	// Describe is the line docs/models.md gives each class and GGUF
 	// architecture the file names: which well-known models it covers.

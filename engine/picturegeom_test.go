@@ -28,7 +28,7 @@ import (
 // frames read as pictures likewise. A geometry rewritten -- its resize's
 // sides swapped -- is the violation.
 func TestPictureGeometryHoldsItsSweep(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("testdata", "picturegeom.sums"))
+	raw, err := os.ReadFile(testmodels.Ref(t, "engine/testdata/picturegeom.sums"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +167,11 @@ func restateIfStated(t *testing.T, m *model.Model, name, step string, edit func(
 			found = true
 		}
 	})
-	text, proj := testmodels.Path(name+".gguf"), testmodels.Path("mmproj-"+name+".gguf")
+	text := testmodels.Path(name + ".gguf")
+	proj := towerOf(text)
+	if proj == "" {
+		testmodels.Missing(t, "MODEL MISSING: %s has no projector beside it (towerOf)", text)
+	}
 	dst := filepath.Join(t.TempDir(), name+jlm.Ext)
 	if _, err := convert.FromGGUFs(text, proj, dst, jlm.Fingerprint{Host: "test", Writer: BuildIDForTest()}, restate); err != nil {
 		t.Fatal(err)

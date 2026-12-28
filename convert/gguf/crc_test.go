@@ -35,7 +35,7 @@ type tensorCRC struct {
 // both sides stream it in 1024-block chunks so neither ever holds a tensor in
 // memory. A single wrong element anywhere changes the checksum.
 func TestWholeTensorCRC(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "golden", "tensor_crc.json"))
+	raw, err := os.ReadFile(testmodels.Ref(t, "testdata/golden/tensor_crc.json"))
 	if err != nil {
 		t.Skipf("no CRC goldens (run scripts/gold.py): %v", err)
 	}

@@ -24,7 +24,7 @@ func tokOptModel() string { return testmodels.Path("tiny-qwen3moe-f32.gguf") }
 
 // The asserted pipeline is one model's own pre_tokenizer object, dumped
 // verbatim by scripts/gentok (see tok/testdata/pre/README).
-const tokOptJSON = "../tok/testdata/pre/gpt-2.json"
+const tokOptJSON = "tok/testdata/pre/gpt-2.json"
 
 // The discriminating input is a case-folded contraction: qwen2's split folds
 // case so "'S" is one chunk, while GPT-2's regex is lower-case only and splits
@@ -38,7 +38,7 @@ func tokOptArtefacts(t *testing.T) []byte {
 	if _, err := os.Stat(tokOptModel()); err != nil {
 		testmodels.Missing(t, "%s is the gate's input, not an optional extra: %v", tokOptModel(), err)
 	}
-	b, err := os.ReadFile(tokOptJSON)
+	b, err := os.ReadFile(testmodels.Ref(t, tokOptJSON))
 	if err != nil {
 		t.Fatalf("%s is the gate's input, not an optional extra: %v", tokOptJSON, err)
 	}

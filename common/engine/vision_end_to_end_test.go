@@ -28,10 +28,7 @@ func TestAnAttachedPictureReachesTheModel(t *testing.T) {
 	if _, err := os.Stat(visionModel); err != nil {
 		testmodels.Missing(t, "MODEL MISSING: %v (set JITLLM_MODELS to the model directory) -- this gate proved nothing", err)
 	}
-	pic := filepath.Join("..", "..", "engine", "testdata", "quad-and-disc.png")
-	if _, err := os.Stat(pic); err != nil {
-		t.Fatalf("IMAGE MISSING: %v", err)
-	}
+	pic := testmodels.QuadAndDiscFile(t)
 	blank := filepath.Join(t.TempDir(), "blank.png")
 	writeGrey(t, blank, 384)
 	// A private cache folder: the prefix cache outlives the process, and pages

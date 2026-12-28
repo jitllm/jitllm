@@ -6,6 +6,8 @@ import (
 	"math"
 	"os"
 	"testing"
+
+	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // TestQ2KMatchesGGUFPy holds the Q2_K decoder to an implementation that is
@@ -20,7 +22,7 @@ import (
 // rounding is the subtraction and anything but equality is a bug -- the
 // nibbles swapped, the shift misread, the sub-blocks misordered.
 func TestQ2KMatchesGGUFPy(t *testing.T) {
-	raw, err := os.ReadFile("testdata/q2_k.json")
+	raw, err := os.ReadFile(testmodels.Ref(t, "format/quant/testdata/q2_k.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

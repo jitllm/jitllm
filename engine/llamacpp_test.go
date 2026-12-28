@@ -92,11 +92,11 @@ func TestGreedyMatchesLlamaCpp(t *testing.T) { greedyMatchesLlamaCpp(t) }
 func greedyMatchesLlamaCpp(t *testing.T, extra ...engine.Option) {
 	lcpp := os.Getenv("JITLLM_LCPP")
 	if lcpp == "" {
-		t.Skip("set JITLLM_LCPP to a GGUF oracle build directory holding llama-completion")
+		testmodels.Missing(t, "JITLLM_LCPP is unset: it names a GGUF oracle build directory holding llama-completion, the reference")
 	}
 	bin := lcppBin(lcpp, "llama-completion")
 	if _, err := os.Stat(bin); err != nil {
-		t.Skipf("llama-completion is not in JITLLM_LCPP (%s)", lcpp)
+		testmodels.Missing(t, "llama-completion is not in JITLLM_LCPP (%s): %v", lcpp, err)
 	}
 	// The oracle (llama-completion) reads GGUF, so a host that keeps only
 	// containers cannot run the comparison; say so once rather than per model.

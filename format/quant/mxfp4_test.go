@@ -6,6 +6,8 @@ import (
 	"math"
 	"os"
 	"testing"
+
+	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // TestMXFP4MatchesGGUFPy holds the decoder to an implementation that is not
@@ -16,7 +18,7 @@ import (
 //
 // Bits, not values: the decoding is exact, so anything but equality is a bug.
 func TestMXFP4MatchesGGUFPy(t *testing.T) {
-	raw, err := os.ReadFile("testdata/mxfp4.json")
+	raw, err := os.ReadFile(testmodels.Ref(t, "format/quant/testdata/mxfp4.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

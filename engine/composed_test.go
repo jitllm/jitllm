@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -432,13 +431,13 @@ func bandFloor(layers int) float64 { return 6 * 4 * float64(layers) / 3 / (1 << 
 func serveGolden(file string) string {
 	switch file {
 	case "synth-llama4-q8.gguf":
-		return filepath.Join("..", "testdata", "golden", "rows", file+".serve.q8.json")
+		return "testdata/golden/rows/" + file + ".serve.q8.json"
 	case "bitnet-b1.58-2B-4T-i2_s.gguf", "synth-deepseek-yarn.gguf", "synth-deepseek-yarn-af.gguf":
-		return filepath.Join("..", "testdata", "golden", "rows", file+".serve.json")
+		return "testdata/golden/rows/" + file + ".serve.json"
 	case "synth-kimilinear@q8":
-		return filepath.Join("..", "testdata", "golden", "rows", file+".serve.q8.json")
+		return "testdata/golden/rows/" + file + ".serve.q8.json"
 	case "synth-ernie45moe.gguf":
-		return filepath.Join("..", "testdata", "golden", "rows", file+".serve.attn16.json")
+		return "testdata/golden/rows/" + file + ".serve.attn16.json"
 	}
 	return ""
 }

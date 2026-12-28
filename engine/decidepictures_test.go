@@ -7,7 +7,6 @@ import (
 	"image"
 	_ "image/png"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -21,7 +20,7 @@ import (
 // encodes (Model.PictureSpan), decoded from the request's data URLs.
 func decisionPictures(t *testing.T, m *model.Model, name string) []model.Span {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("testdata", "decision", name+".json"))
+	b, err := os.ReadFile(testmodels.Ref(t, "engine/testdata/decision/"+name+".json"))
 	if err != nil {
 		t.Fatal(err)
 	}

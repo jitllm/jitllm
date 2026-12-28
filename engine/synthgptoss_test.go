@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"math"
 	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/jitllm/jitllm/model"
@@ -29,7 +28,7 @@ func TestSynthGPTOSSMatchesTransformers(t *testing.T) { synthGPTOSSMatchesTransf
 
 // synthGPTOSSMatchesTransformers is TestSynthGPTOSSMatchesTransformers with opts on every model it opens.
 func synthGPTOSSMatchesTransformers(t *testing.T, opts ...Option) {
-	raw, err := os.ReadFile(filepath.Join("..", "testdata", "golden", "gptoss", "synth-gptoss.json"))
+	raw, err := os.ReadFile(testmodels.Ref(t, "testdata/golden/gptoss/synth-gptoss.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +111,7 @@ func synthGPTOSSMatchesTransformers(t *testing.T, opts ...Option) {
 //
 // Host exactness against transformers is TestSynthGPTOSSMatchesTransformers.
 func TestSynthGPTOSSOnEveryDevice(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "testdata", "golden", "gptoss", "synth-gptoss.json"))
+	raw, err := os.ReadFile(testmodels.Ref(t, "testdata/golden/gptoss/synth-gptoss.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

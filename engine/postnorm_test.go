@@ -30,7 +30,7 @@ func lcppLogProbs(t *testing.T, dir, gguf, text string, nctx int, ngl int, args 
 	t.Helper()
 	bin := filepath.Join(dir, "llama-perplexity")
 	if _, err := os.Stat(bin); err != nil {
-		t.Skipf("ORACLE MISSING: %s (%v) -- this gate proved nothing", bin, err)
+		testmodels.Missing(t, "ORACLE MISSING: %s (%v)", bin, err)
 	}
 	tmp := t.TempDir()
 	in := filepath.Join(tmp, "text.txt")

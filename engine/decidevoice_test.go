@@ -3,12 +3,13 @@ package engine
 import (
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/model"
+
+	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // TestD1OmniDecidesOverItsVoice asks d1-omni the voice request's questions
@@ -36,7 +37,7 @@ func TestD1OmniDecidesOverItsVoice(t *testing.T) {
 		t.Fatal(err)
 	}
 	state, qs := decisionRequest(t, "voice")
-	b, err := os.ReadFile(filepath.Join("testdata", "decision", "d1-omni.voice.reference.json"))
+	b, err := os.ReadFile(testmodels.Ref(t, "engine/testdata/decision/d1-omni.voice.reference.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

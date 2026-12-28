@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"math"
 	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 
@@ -51,7 +50,7 @@ func openC6(t *testing.T, name string) (*model.Model, *c6Golden, []Option) {
 // written by script.
 func openGolden(t *testing.T, dir, script, name string) (*model.Model, *c6Golden, []Option) {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "testdata", "golden", dir, name+".json"))
+	raw, err := os.ReadFile(testmodels.Ref(t, "testdata/golden/"+dir+"/"+name+".json"))
 	if err != nil {
 		t.Fatal(err)
 	}

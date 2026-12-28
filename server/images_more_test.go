@@ -13,6 +13,7 @@ import (
 	"connectrpc.com/connect"
 
 	"github.com/jitllm/jitllm/engine"
+	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
 	v1 "github.com/jitllm/jitllm/server/gen/jitllm/v1"
 )
@@ -52,7 +53,7 @@ func TestImageWithToolsRendersAndForces(t *testing.T) {
 	if !lm.m.SeesPictures() {
 		t.Fatalf("%s carries no vision tower", toolVisionModel)
 	}
-	quad := readTestdata(t, "quad-and-disc.png")
+	quad := testmodels.QuadAndDiscPNG(t)
 	pic, err := lm.m.PictureSpan(decodePic(t, quad))
 	if err != nil {
 		t.Fatal(err)
@@ -116,7 +117,7 @@ func TestImageWithToolsRendersAndForces(t *testing.T) {
 // first restores the prompt -- the picture included -- rather than running it.
 func TestImageChoicesPrefillOnce(t *testing.T) {
 	_, _, c := loadedEngine(t, visionModel, "vlm", LoadOptions{})
-	quad := readTestdata(t, "quad-and-disc.png")
+	quad := testmodels.QuadAndDiscPNG(t)
 	body := func(n, seed int) string {
 		return fmt.Sprintf(`{"model":"vlm","temperature":0.9,"seed":%d,"n":%d,"max_tokens":12,"messages":[{"role":"user","content":[
 			{"type":"image_url","image_url":{"url":"data:image/png;base64,%s"}},{"type":"text","text":%q}]}]}`,
@@ -152,7 +153,7 @@ func TestImageChoicesPrefillOnce(t *testing.T) {
 // appended), and the session's position grows past the first turn's.
 func TestImageContinuesASession(t *testing.T) {
 	e, lm, _ := loadedEngine(t, visionModel, "vlm", LoadOptions{})
-	quad, pink := readTestdata(t, "quad-and-disc.png"), readTestdata(t, "blue-purple-pink.lossy.webp")
+	quad, pink := testmodels.QuadAndDiscPNG(t), readTestdata(t, "blue-purple-pink.lossy.webp")
 	turn := func(sid string, cont bool, pic []byte, text string) string {
 		t.Helper()
 		var out strings.Builder
@@ -214,7 +215,7 @@ func TestImageContinuesASession(t *testing.T) {
 // picture and ApplyChatTemplate with a picture are each InvalidArgument.
 func TestConnectGenerateTakesPictures(t *testing.T) {
 	e, lm, c := loadedEngine(t, visionModel, "vlm", LoadOptions{})
-	quad := readTestdata(t, "quad-and-disc.png")
+	quad := testmodels.QuadAndDiscPNG(t)
 	want, _ := engineRun(t, e, lm, quad)
 	chat := func(model string, img *v1.ChatImage) *v1.GenerateRequest {
 		return &v1.GenerateRequest{ModelId: model, MaxTokens: 12, Prompt: &v1.PromptInput{

@@ -10,6 +10,7 @@ import (
 
 	"github.com/jitllm/jitllm/engine"
 	"github.com/jitllm/jitllm/engine/device/gpu"
+	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/sched"
 )
 
@@ -20,10 +21,7 @@ import (
 // fluently, so the blank is the violation.
 func TestImageRunsThroughTheTower(t *testing.T) {
 	path := modelPath(t, "SmolVLM-256M-Instruct-Q8_0-vlm.jlm")
-	pic := filepath.Join("..", "..", "engine", "testdata", "quad-and-disc.png")
-	if _, err := os.Stat(pic); err != nil {
-		t.Fatalf("IMAGE MISSING: %v", err)
-	}
+	pic := testmodels.QuadAndDiscFile(t)
 	blank := filepath.Join(t.TempDir(), "blank.png")
 	g := image.NewGray(image.Rect(0, 0, 384, 384))
 	for i := range g.Pix {

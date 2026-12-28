@@ -1,18 +1,13 @@
 package jlm
 
 import (
-	_ "embed"
+	"os"
 	"regexp"
 	"strconv"
 	"testing"
-)
 
-// Embedded rather than read from the working directory, so the check runs on
-// hosts that get only the cross-compiled test binary (an arm64 Mac, say):
-// a gate that cannot run on a host does not cover it (RULE 11d).
-//
-//go:embed schema.go
-var schemaSrc string
+	"github.com/jitllm/jitllm/internal/testmodels"
+)
 
 // TestRoleCodesAreUnique is the gate the compiler only half provides.
 //
@@ -73,9 +68,17 @@ func reservedRole(r Role) (string, bool) {
 // It parses the source rather than taking a hand-kept bound, which goes
 // stale as the list grows; and it must not skip unnamed roles, or it only
 // restates Valid()'s definition.
+//
+// It reads the source where the source is: what it checks is text, the same
+// on every host, and a test binary carries no file of the tree.
 func TestEveryDeclaredRoleIsNamedOrReserved(t *testing.T) {
+	testmodels.SourceTree(t)
+	src, err := os.ReadFile("schema.go")
+	if err != nil {
+		t.Fatal(err)
+	}
 	re := regexp.MustCompile(`(?m)^\s*(Role[A-Za-z0-9]*)\s+Role\s*=\s*(\d+)`)
-	ms := re.FindAllStringSubmatch(schemaSrc, -1)
+	ms := re.FindAllStringSubmatch(string(src), -1)
 	if len(ms) < 40 {
 		t.Fatalf("found %d role declarations in schema.go -- this gate parsed nothing", len(ms))
 	}

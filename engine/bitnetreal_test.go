@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"math"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -68,7 +67,7 @@ func TestBitNetRealMatchesReference(t *testing.T) {
 	ran := 0
 	for _, c := range bitnetRealModels() {
 		t.Run(c.file, func(t *testing.T) {
-			raw, err := os.ReadFile(filepath.Join("..", "testdata", "golden", "bitnet", "real-"+c.golden+".json"))
+			raw, err := os.ReadFile(testmodels.Ref(t, "testdata/golden/bitnet/"+"real-"+c.golden+".json"))
 			if err != nil {
 				t.Fatal(err)
 			}

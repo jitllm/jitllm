@@ -4,7 +4,6 @@ import (
 	"image/png"
 	"math"
 	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 
@@ -14,8 +13,8 @@ import (
 )
 
 // TestPaddleOCRVLRealMatchesThePublisher holds the real PaddleOCR-VL-1.8 --
-// the publisher's own GGUF pair (PaddleOCR-VL-1.8-GGUF, BF16), here as
-// PaddleOCR-VL-1.8-bf16.gguf and its mmproj -- to the publisher's
+// the publisher's own GGUF pair (PaddleOCR-VL-1.8-GGUF, BF16), under the
+// names it publishes and the catalog lists -- to the publisher's
 // modeling_paddleocr_vl.py in float32 on testdata/ocr-invoice.png and the
 // "OCR:" task (scripts/paddleocrvlreal.py):
 //
@@ -33,11 +32,12 @@ import (
 //   - the tower on each card, every block and half of them, against the
 //     publisher's rows.
 func TestPaddleOCRVLRealMatchesThePublisher(t *testing.T) {
-	const name = "PaddleOCR-VL-1.8-bf16"
+	const name = "PaddleOCR-VL-1.8-GGUF"
 	g := qvlGoldenOf(t, "real-PaddleOCR-VL-1.8")
-	text, proj := testmodels.Path(name+".gguf"), testmodels.Path("mmproj-"+name+".gguf")
-	if !sourcePresent(text, proj) {
-		testmodels.Missing(t, "MODEL MISSING: %s and %s -- PaddlePaddle/PaddleOCR-VL-1.8-GGUF's pair under these names (RULE 11)", text, proj)
+	text := testmodels.Path(name + ".gguf")
+	proj := towerOf(text)
+	if proj == "" || !sourcePresent(text, proj) {
+		testmodels.Missing(t, "MODEL MISSING: %s and its %s-mmproj.gguf -- PaddlePaddle/PaddleOCR-VL-1.8-GGUF's pair under these names (RULE 11)", text, name)
 	}
 	m, err := model.Open(jlmOfPair(t, text, proj))
 	if err != nil {
@@ -71,7 +71,7 @@ func TestPaddleOCRVLRealMatchesThePublisher(t *testing.T) {
 	pre.Close()
 	restateStep(t, m, name, "smart_resize", func(*jlm.PreStep) {})
 
-	f, err := os.Open(filepath.Join("testdata", "ocr-invoice.png"))
+	f, err := os.Open(testmodels.Ref(t, "engine/testdata/ocr-invoice.png"))
 	if err != nil {
 		t.Fatal(err)
 	}

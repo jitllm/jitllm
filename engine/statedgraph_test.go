@@ -433,7 +433,11 @@ func convertStated(src, dst string, edit func(*jlm.Source)) error {
 		_, err := convert.FromSafetensors(dir, dst, fp, append(dirOptions(q8), stated)...)
 		return err
 	}
-	_, err := convert.FromGGUFs(src, "", dst, fp, append(ggufOptions(src), stated)...)
+	gopts, err := ggufOptions(src)
+	if err != nil {
+		return err
+	}
+	_, err = convert.FromGGUFs(src, "", dst, fp, append(gopts, stated)...)
 	return err
 }
 

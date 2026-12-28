@@ -3,12 +3,13 @@ package convert
 import (
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/model"
+
+	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // TestTileGeometryFollowsTheReference holds the tile geometry to InternVL's
@@ -56,7 +57,7 @@ func TestTileGeometryFollowsTheReference(t *testing.T) {
 // (scripts/phi4visiongold.py --model-free); the count unclamped is the
 // violation.
 func TestNaflexGeometryMatchesProcessor(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join("..", "testdata", "golden", "phi4-naflex.json"))
+	b, err := os.ReadFile(testmodels.Ref(t, "testdata/golden/phi4-naflex.json"))
 	if err != nil {
 		t.Fatalf("GOLDEN MISSING: %v (scripts/phi4visiongold.py --model-free)", err)
 	}

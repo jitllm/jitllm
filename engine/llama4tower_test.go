@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"math"
 	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 
@@ -35,7 +34,7 @@ type llama4Golden struct {
 func openLlama4V(t *testing.T) (*model.Model, *llama4Golden) {
 	t.Helper()
 	const name = "synth-llama4v"
-	raw, err := os.ReadFile(filepath.Join("..", "testdata", "golden", "llama4v", name+".json"))
+	raw, err := os.ReadFile(testmodels.Ref(t, "testdata/golden/llama4v/"+name+".json"))
 	if err != nil {
 		t.Fatalf("GOLDEN MISSING: %v -- run scripts/llama4visiongold.py", err)
 	}

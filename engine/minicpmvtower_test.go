@@ -31,10 +31,10 @@ type mcvGolden struct {
 // mcvPictures are the pictures the goldens were written for: the photo, cut
 // into an overview and two slices, and the repository's 384 square, an
 // overview alone.
-func mcvPictures() []struct{ name, path string } {
+func mcvPictures(t testing.TB) []struct{ name, path string } {
 	return []struct{ name, path string }{
 		{"photo896x448", testmodels.Path("minicpmv/photo896x448.png")},
-		{"quad-and-disc", filepath.Join("testdata", "quad-and-disc.png")},
+		{"quad-and-disc", quadAndDiscPNG(t)},
 	}
 }
 
@@ -113,7 +113,7 @@ func TestMiniCPMVTowerMatchesTransformers(t *testing.T) {
 	m := openMiniCPMV(t)
 	defer m.Close()
 	const vitBound, embBound = 3e-2, 3e-2
-	for _, pic := range mcvPictures() {
+	for _, pic := range mcvPictures(t) {
 		t.Run(pic.name, func(t *testing.T) { miniCPMVPicture(t, m, pic.name, pic.path, vitBound, embBound) })
 	}
 }
@@ -376,7 +376,7 @@ func miniCPMVPicture(t *testing.T, m *model.Model, name, path string, vitBound, 
 func TestMiniCPMVPicturesAreNumbered(t *testing.T) {
 	m := openMiniCPMV(t)
 	defer m.Close()
-	img := decodePNG(t, filepath.Join("testdata", "quad-and-disc.png"))
+	var img image.Image = quadAndDisc()
 	sp, err := m.PictureSpan(img)
 	if err != nil {
 		t.Fatal(err)

@@ -23,7 +23,7 @@ func gemma() string     { return testmodels.Path("gemma-2b.gguf") }
 func minilm() string    { return testmodels.Path("embed/MiniLM-L6-v2.Q8_0.gguf") }
 
 // stories260K is committed (testdata/models), so this one always runs.
-const stories260K = "../../testdata/models/stories260K.gguf"
+func stories260K() string { return testmodels.RefPath("testdata/models/stories260K.gguf") }
 
 // stories15M is fetched by internal/testmodels/fetch.sh into the model directory.
 func stories15M() string { return testmodels.Path("stories15M-q4_0.gguf") }
@@ -52,7 +52,7 @@ func TestHeaders(t *testing.T) {
 		{"tinyllama", tinyllama(), 550819200, 1709440, 549109760, 201, 23, "llama"},
 		{"gemma", gemma(), 1678447520, 6042528, 1672404992, 164, 21, "gemma"},
 		{"minilm", minilm(), 25008064, 755520, 24252528, 101, 24, "bert"},
-		{"stories260K", stories260K, 1185376, 14176, 1171200, 48, 19, "llama"},
+		{"stories260K", stories260K(), 1185376, 14176, 1171200, 48, 19, "llama"},
 		{"stories15M", stories15M(), 19077344, 727136, 18350208, 57, 20, "llama"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -128,7 +128,7 @@ func TestRoleOrder(t *testing.T) {
 			"ffn_gate.weight", "ffn_up.weight", "ffn_down.weight", "attn_norm.weight", "ffn_norm.weight"}},
 		// A third order, from a third converter. Three models, three layouts:
 		// positional indexing into a block is wrong on at least two of them.
-		{"stories260K", stories260K, []string{
+		{"stories260K", stories260K(), []string{
 			"attn_q.weight", "attn_k.weight", "attn_v.weight", "attn_output.weight",
 			"attn_norm.weight", "ffn_gate.weight", "ffn_down.weight", "ffn_up.weight", "ffn_norm.weight"}},
 	} {
@@ -264,7 +264,7 @@ func TestDequantGoldens(t *testing.T) {
 		{"q6_k_tiny", quant.Q6_K},
 	} {
 		t.Run(tc.file, func(t *testing.T) {
-			dir := filepath.Join("..", "..", "testdata", "golden", "dequant")
+			dir := testmodels.RefDir(t, "testdata/golden/dequant")
 			in, err := os.ReadFile(filepath.Join(dir, tc.file+".in"))
 			if err != nil {
 				// Fail, not skip: the fixtures are committed, so their absence

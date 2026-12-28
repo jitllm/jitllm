@@ -3,12 +3,13 @@ package tok
 import (
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/jitllm/jitllm/tok/pretok"
+
+	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // TestHunyuanSplitsAsItsTokenizerDoes runs the hunyuan-dense pre-tokenizer
@@ -56,7 +57,7 @@ func splitsAsItsTokenizerDoes(t *testing.T, name, goldenFile string, want ...pre
 	if err != nil {
 		t.Fatalf("%s does not compose: %v", name, err)
 	}
-	b, err := os.ReadFile(filepath.Join("testdata", goldenFile))
+	b, err := os.ReadFile(testmodels.Ref(t, "tok/testdata/"+goldenFile))
 	if err != nil {
 		t.Fatalf("golden: %v (RULE 11: regenerate it, do not skip)", err)
 	}

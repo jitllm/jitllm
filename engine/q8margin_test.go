@@ -37,7 +37,7 @@ func TestQ8RouterMargins(t *testing.T) {
 	if name == "" {
 		t.Skip("set JITLLM_Q8_ROUTER to a fixture, e.g. synth-glm4moe-hf")
 	}
-	b, err := os.ReadFile(filepath.Join("..", "testdata", "golden", "hf", name+".json"))
+	b, err := os.ReadFile(testmodels.Ref(t, "testdata/golden/hf/"+name+".json"))
 	if err != nil {
 		t.Fatal(err)
 	}

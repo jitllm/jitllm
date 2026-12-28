@@ -77,7 +77,7 @@ func TestJanusTowerMatchesTransformers(t *testing.T) {
 	D := int(outOf(m, jlm.ReadsPixels))
 	for _, pic := range []struct{ name, path string }{
 		{"photo896x448", testmodels.Path("minicpmv/photo896x448.png")},
-		{"quad-and-disc", filepath.Join("testdata", "quad-and-disc.png")},
+		{"quad-and-disc", quadAndDiscPNG(t)},
 	} {
 		t.Run(pic.name, func(t *testing.T) {
 			img := readPNG(pic.path)

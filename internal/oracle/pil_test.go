@@ -6,8 +6,9 @@ import (
 	"encoding/json"
 	"image/png"
 	"os"
-	"path/filepath"
 	"testing"
+
+	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // pilCase is one of scripts/pilgold.py's resizes and its library's answer:
@@ -27,7 +28,7 @@ func pilSource(t *testing.T, c pilCase) []byte {
 	if c.Src == "pattern" {
 		return PILPattern(c.W, c.H)
 	}
-	f, err := os.Open(filepath.Join("..", "..", "engine", "testdata", c.Src))
+	f, err := os.Open(testmodels.Ref(t, "engine/testdata/"+c.Src))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +63,7 @@ func TestPILResizeMatchesPillow(t *testing.T) {
 	filters := map[string]PILFilter{"bilinear": PILBilinear, "bicubic": PILBicubic, "lanczos": PILLanczos}
 	// other is the filter each case's violation resizes by instead.
 	other := map[PILFilter]PILFilter{PILBilinear: PILBicubic, PILBicubic: PILBilinear, PILLanczos: PILBicubic}
-	raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "golden", "pil", "resample.json"))
+	raw, err := os.ReadFile(testmodels.Ref(t, "testdata/golden/pil/resample.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -31,7 +31,7 @@ func TestSystemOnePicturesMatchTheEngine(t *testing.T) {
 	if _, err := os.Stat(path); err != nil {
 		testmodels.Missing(t, "MODEL MISSING: %s (set JITLLM_MODELS to the model directory)", path)
 	}
-	body, err := os.ReadFile(filepath.Join("..", "engine", "testdata", "decision", "pictures.json"))
+	body, err := os.ReadFile(testmodels.Ref(t, "engine/testdata/decision/pictures.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

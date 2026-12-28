@@ -7,7 +7,6 @@ import (
 	"image"
 	"math"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -20,7 +19,7 @@ import (
 // picture decoded.
 func decisionVideo(t *testing.T, name string) []image.Image {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("testdata", "decision", name+".json"))
+	b, err := os.ReadFile(testmodels.Ref(t, "engine/testdata/decision/"+name+".json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +71,7 @@ func TestVideoSpansFollowTheProcessor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := os.ReadFile(filepath.Join("testdata", "decision", "clef-fixture-vl.video.reference.json"))
+	b, err := os.ReadFile(testmodels.Ref(t, "engine/testdata/decision/clef-fixture-vl.video.reference.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

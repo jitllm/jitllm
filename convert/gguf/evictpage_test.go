@@ -15,7 +15,7 @@ import (
 // start, and a GGUF tensor is only 32-byte aligned. The narrowed range must be
 // page-aligned at both ends, inside the original, and the syscall must succeed.
 func TestEvictNarrowsToWholePages(t *testing.T) {
-	f := open(t, stories260K)
+	f := open(t, stories260K())
 	ps := uint64(os.Getpagesize())
 
 	// A deliberately unaligned span in the middle of the mapping, which is what

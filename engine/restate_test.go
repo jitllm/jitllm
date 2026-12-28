@@ -276,22 +276,46 @@ func streamsMut(m *model.Model, f func(s *jlm.Streams)) func() {
 	s.Blocks = slices.Clone(was.Blocks)
 	f(&s)
 	c.Streams = s
-	gone := map[jlm.Role]bool{}
-	for _, r := range streamBinds(&was) {
-		gone[r] = true
-	}
-	for _, r := range streamBinds(&s) {
-		delete(gone, r)
-	}
-	undo := restate(m, func(inv map[jlm.Role]graph.Shape) {
-		for r := range gone {
+	gone := unbound(streamBinds(&was), streamBinds(&s))
+	goneHead := unbound(subBinds(&was.Head), subBinds(&s.Head))
+	fr := &m.Front
+	fr.Mu.Lock()
+	prev := fr.Restate
+	fr.Restate = func(block int32, inv map[jlm.Role]graph.Shape) {
+		if prev != nil {
+			prev(block, inv)
+		}
+		drop := gone
+		if block == jlm.DenseBlock {
+			drop = goneHead
+		}
+		for r := range drop {
 			delete(inv, r)
 		}
-	})
+	}
+	fr.Restated++
+	fr.Mu.Unlock()
+	undoS := statedAgain(m)
 	return func() {
 		c.Streams = was
-		undo()
+		undoS()
+		fr.Mu.Lock()
+		fr.Restate = prev
+		fr.Restated++
+		fr.Mu.Unlock()
 	}
+}
+
+// unbound is the roles was binds and now does not.
+func unbound(was, now []jlm.Role) map[jlm.Role]bool {
+	gone := map[jlm.Role]bool{}
+	for _, r := range was {
+		gone[r] = true
+	}
+	for _, r := range now {
+		delete(gone, r)
+	}
+	return gone
 }
 
 // streamBinds is every role the programs of s's blocks bind.
@@ -299,14 +323,21 @@ func streamBinds(s *jlm.Streams) []jlm.Role {
 	var out []jlm.Role
 	for i := range s.Blocks {
 		b := &s.Blocks[i]
-		for _, u := range []*jlm.SubStreams{&b.Pre, &b.Attn, &b.FFN} {
-			for _, p := range append([]*jlm.Program{u.Read, u.Join, u.Post}, u.Writes...) {
-				if p == nil {
-					continue
-				}
-				for _, op := range p.Ops {
-					out = append(out, op.Bind...)
-				}
+		out = append(out, subBinds(&b.Pre, &b.Attn, &b.FFN)...)
+	}
+	return out
+}
+
+// subBinds is every role the programs of us bind.
+func subBinds(us ...*jlm.SubStreams) []jlm.Role {
+	var out []jlm.Role
+	for _, u := range us {
+		for _, p := range append([]*jlm.Program{u.Read, u.Join, u.Post}, u.Writes...) {
+			if p == nil {
+				continue
+			}
+			for _, op := range p.Ops {
+				out = append(out, op.Bind...)
 			}
 		}
 	}

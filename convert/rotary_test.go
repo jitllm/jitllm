@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/format/jlm"
+
+	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // llama3Freqs is llama3's per-pair factors as a GGUF of the model ships them,
@@ -135,7 +137,7 @@ func f32Bits(f []float32) []uint32 {
 // a second shape, with the correction range truncated and not: the inverse
 // frequency base^(-2p/d)/divisor against transformers' inv_freq.
 func TestRotaryYarnMatchesTransformers(t *testing.T) {
-	raw, err := os.ReadFile("testdata/yarn.json")
+	raw, err := os.ReadFile(testmodels.Ref(t, "convert/testdata/yarn.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

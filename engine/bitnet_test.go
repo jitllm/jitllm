@@ -73,7 +73,7 @@ const (
 // and its golden.
 func openBitNet(t *testing.T, name, golden string, typ quant.Type) (*model.Model, *c6Golden, []Option) {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "testdata", "golden", "bitnet", golden+".json"))
+	raw, err := os.ReadFile(testmodels.Ref(t, "testdata/golden/bitnet/"+golden+".json"))
 	if err != nil {
 		t.Fatal(err)
 	}

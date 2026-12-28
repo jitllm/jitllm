@@ -415,8 +415,8 @@ func q8Golden(t *testing.T, file, src string) string {
 		return ""
 	}
 	q := strings.TrimSuffix(g, ".json") + ".q8.json"
-	if _, err := os.Stat(q); err != nil {
-		t.Fatalf("the numerical reference of %s: %v -- run scripts/rowsgold.py experts q8", file, err)
+	if !testmodels.HasRef(q) {
+		t.Fatalf("the numerical reference of %s: %s is not in the reference set -- run scripts/rowsgold.py experts q8", file, q)
 	}
 	return q
 }
@@ -431,8 +431,9 @@ func goldenApart(t *testing.T, a, b string, seq lcppSeq) []float64 {
 // goldenRows is a golden's rows for seq, spread back to full rows at their
 // stride (the logits between are zero, and hfBand reads only the stride's),
 // and the stride.
-func goldenRows(t *testing.T, path string, seq lcppSeq) ([][]float32, int) {
+func goldenRows(t *testing.T, name string, seq lcppSeq) ([][]float32, int) {
 	t.Helper()
+	path := testmodels.Ref(t, name)
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)

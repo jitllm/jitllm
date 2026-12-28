@@ -52,10 +52,7 @@ func TestHeadroomCoversTheCardsGrowth(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer m.Close()
-			text, err := os.ReadFile("testdata/prompt-28k.txt")
-			if err != nil {
-				t.Fatal(err)
-			}
+			text := longDocument(t)
 			ids := m.Vocab.Encode(string(text), true)
 			if n := int(m.Cfg.NCtx); n > 0 {
 				ctx = min(ctx, n-64)

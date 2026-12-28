@@ -31,10 +31,7 @@ func TestAnInstanceReturnsEveryByteItCharged(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer m.Close()
-			text, err := os.ReadFile("testdata/prompt-28k.txt")
-			if err != nil {
-				t.Fatal(err)
-			}
+			text := longDocument(t)
 			ids := m.Vocab.Encode(string(text), true)
 			// More than one prompt chunk, a tail of another width among them.
 			ids = ids[:min(len(ids), 1100, max(int(m.Cfg.NCtx)-64, 100))]

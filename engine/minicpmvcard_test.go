@@ -2,9 +2,10 @@ package engine
 
 import (
 	"fmt"
-	"github.com/jitllm/jitllm/format/jlm"
 	"path/filepath"
 	"testing"
+
+	"github.com/jitllm/jitllm/format/jlm"
 )
 
 // TestMiniCPMVTowerRunsOnTheCard places MiniCPM-V 4's tower on each device,
@@ -26,5 +27,5 @@ func TestMiniCPMVTowerRunsOnTheCard(t *testing.T) {
 	marks := markerTable(t, m, D)
 	emb := readF32n(t, filepath.Join(dir, fmt.Sprintf("%s.p0.emb", "quad-and-disc")), pixelGraphs(m).Fixed*D)
 	ref := append(append(append([]float32(nil), marks[:D]...), emb...), marks[D:2*D]...)
-	towerRunsOnTheCard(t, m, decodePNG(t, filepath.Join("testdata", "quad-and-disc.png")), ref, 3e-2)
+	towerRunsOnTheCard(t, m, quadAndDisc(), ref, 3e-2)
 }

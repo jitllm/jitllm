@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // TestTestdataPreTokenizersMatchTheGeneratedTable reads every real pre_tokenizer
@@ -30,10 +32,7 @@ func TestTestdataPreTokenizersMatchTheGeneratedTable(t *testing.T) {
 	want := []string{"dbrx", "deepseek-v3", "exaone", "falcon-h1", "falcon3", "gpt-2", "gpt-4o", "hunyuan-dense", "jais", "llama-bpe",
 		"mpt", "qwen2", "qwen4", "seed-coder", "smollm", "spark2_5"}
 
-	found, err := filepath.Glob("testdata/pre/*.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	found := testmodels.RefGlob(t, "tok/testdata/pre/*.json")
 	names := make([]string, 0, len(found))
 	for _, p := range found {
 		names = append(names, strings.TrimSuffix(filepath.Base(p), ".json"))
@@ -45,7 +44,7 @@ func TestTestdataPreTokenizersMatchTheGeneratedTable(t *testing.T) {
 
 	shapes := map[string]string{}
 	for _, name := range want {
-		b, err := os.ReadFile(filepath.Join("testdata", "pre", name+".json"))
+		b, err := os.ReadFile(testmodels.Ref(t, "tok/testdata/pre/"+name+".json"))
 		if err != nil {
 			t.Errorf("%s: %v", name, err)
 			continue

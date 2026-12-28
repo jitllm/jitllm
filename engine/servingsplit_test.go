@@ -322,7 +322,7 @@ func TestServingSplitIsTakenBesideADecoderOnly(t *testing.T) {
 	if !sched.LoadQoS(0).CanSplitE() {
 		t.Skip("no E-cores a thread can be kept on here: the serving split has nothing to place")
 	}
-	p := jlmOf(t, "../testdata/models/stories260K.gguf")
+	p := jlmOf(t, testmodels.Path("stories260K.gguf"))
 	prompt := make([]int32, 48)
 	for i := range prompt {
 		prompt[i] = int32(1 + (i*37)%200)

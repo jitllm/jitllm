@@ -42,10 +42,7 @@ func TestACutBlockRunsInRecordedPieces(t *testing.T) {
 			if e == 0 || mb == 0 {
 				t.Fatalf("%s holds no routed bank to stream", file)
 			}
-			text, err := os.ReadFile("testdata/prompt-28k.txt")
-			if err != nil {
-				t.Fatal(err)
-			}
+			text := longDocument(t)
 			ids := m.Vocab.Encode(string(text), true)
 			ids = ids[:min(len(ids), 512, max(int(m.Cfg.NCtx)-40, 64))]
 			toks, _ := trainedToks(t, m, ids, 32)

@@ -4,13 +4,14 @@ import (
 	"encoding/json"
 	"math/rand/v2"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
 	"github.com/jitllm/jitllm/tok/pretok"
+
+	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // TestSplitPatternSemantics holds the engine to what Oniguruma, under the
@@ -249,12 +250,9 @@ func patternCorpus(t testing.TB) []string {
 		"a\u1C89b", "a\u088Fb", "a\uA7CBb", "ab",
 	}
 	files := []string{"hunyuan_dense_split.json", "kimi_k2_split.json", "spark2_5_split.json", "gemma4_encode.json"}
-	golden, err := filepath.Glob(filepath.Join("..", "testdata", "golden", "tokens", "*.json"))
-	if err != nil || len(golden) == 0 {
-		t.Fatalf("corpus: TestGoldens' texts: %v, %d files", err, len(golden))
-	}
+	golden := testmodels.RefGlob(t, "testdata/golden/tokens/*.json")
 	for _, f := range files {
-		golden = append(golden, filepath.Join("testdata", f))
+		golden = append(golden, testmodels.Ref(t, "tok/testdata/"+f))
 	}
 	for _, f := range golden {
 		b, err := os.ReadFile(f)
@@ -353,7 +351,7 @@ func stagesOf() []pretok.Op {
 // read it.
 func adjudicated(t *testing.T) map[string][]string {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("testdata", "pattern_split.json"))
+	b, err := os.ReadFile(testmodels.Ref(t, "tok/testdata/pattern_split.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -565,7 +563,7 @@ func chainSplit(stages []*splitPattern, text string) []string {
 // and each dumped tokenizer.json's whole pre_tokenizer, run through the engine,
 // splits each text as the tokenizers library did.
 func TestEngineSplitsAsTheLibrary(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join("testdata", "pattern_split.json"))
+	b, err := os.ReadFile(testmodels.Ref(t, "tok/testdata/pattern_split.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -587,7 +585,7 @@ func TestEngineSplitsAsTheLibrary(t *testing.T) {
 		if e.File != "" {
 			stages, ok := files[e.File]
 			if !ok {
-				raw, err := os.ReadFile(filepath.Join("testdata", "pre", e.File))
+				raw, err := os.ReadFile(testmodels.Ref(t, "tok/testdata/pre/"+e.File))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -626,12 +624,12 @@ func TestOwnPatternsMatchTheTokenizersGoldens(t *testing.T) {
 		"hunyuan_dense_split.json": "hunyuan-dense.json",
 		"spark2_5_split.json":      "spark2_5.json",
 	} {
-		b, err := os.ReadFile(filepath.Join("testdata", "pre", pre))
+		b, err := os.ReadFile(testmodels.Ref(t, "tok/testdata/pre/"+pre))
 		if err != nil {
 			t.Fatal(err)
 		}
 		stages := splitsOf(t, b)
-		g, err := os.ReadFile(filepath.Join("testdata", golden))
+		g, err := os.ReadFile(testmodels.Ref(t, "tok/testdata/"+golden))
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -8,9 +8,7 @@ import (
 	"image/color/palette"
 	"image/draw"
 	"image/jpeg"
-	"image/png"
 	"math"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -214,17 +212,7 @@ func openSmolVLM(t *testing.T) (*model.Model, image.Image) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, err := os.Open(filepath.Join("testdata", "quad-and-disc.png"))
-	if err != nil {
-		m.Close()
-		t.Fatal(err)
-	}
-	defer f.Close()
-	img, err := png.Decode(f)
-	if err != nil {
-		m.Close()
-		t.Fatal(err)
-	}
+	var img image.Image = quadAndDisc()
 	return m, img
 }
 
@@ -399,15 +387,7 @@ func TestGemma3TowerSeesThePicture(t *testing.T) {
 	if !m.SeesPictures() || pixelGraphs(m).Out != 256 || len(pixelGraphs(m).Blocks) != 27 {
 		t.Fatalf("the tower writes %d rows over %d blocks, want 256 over 27", pixelGraphs(m).Out, len(pixelGraphs(m).Blocks))
 	}
-	f, err := os.Open(filepath.Join("testdata", "quad-and-disc.png"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	img, err := png.Decode(f)
-	if err != nil {
-		t.Fatal(err)
-	}
+	var img image.Image = quadAndDisc()
 	seesThePicture(t, m, img)
 }
 
@@ -821,15 +801,7 @@ func TestLlavaTowerSeesThePicture(t *testing.T) {
 		t.Fatalf("a 1000x500 picture is resized to %dx%d and cropped to %dx%d; want its shorter side 336 and a 336 crop",
 			sq.Ow, sq.Oh, sq.Pw, sq.Ph)
 	}
-	f, err := os.Open(filepath.Join("testdata", "quad-and-disc.png"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	img, err := png.Decode(f)
-	if err != nil {
-		t.Fatal(err)
-	}
+	var img image.Image = quadAndDisc()
 	seesThePicture(t, m, img)
 }
 
@@ -857,15 +829,7 @@ func TestInternVLTowerSeesThePicture(t *testing.T) {
 	if _, n := squareOf(t, pixelGraphs(m), 13*448, 448, 0); n != 13 {
 		t.Fatalf("a picture 13 tiles wide is %d squares; want 12 tiles at most and the thumbnail", n)
 	}
-	f, err := os.Open(filepath.Join("testdata", "quad-and-disc.png"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	img, err := png.Decode(f)
-	if err != nil {
-		t.Fatal(err)
-	}
+	var img image.Image = quadAndDisc()
 	seesThePicture(t, m, img)
 	b := img.Bounds()
 	wide := image.NewRGBA(image.Rect(0, 0, 2*b.Dx(), b.Dy()))

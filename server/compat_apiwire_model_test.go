@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // apiReply is an /api route's reply on a real server: the text and the
@@ -172,7 +174,7 @@ func TestAPIMatchesTheV1Path(t *testing.T) {
 // picture, and differs from another picture's.
 func TestAPIImageMatchesTheV1Path(t *testing.T) {
 	_, _, c := loadedEngine(t, visionModel, "vlm", LoadOptions{})
-	quad := readTestdata(t, "quad-and-disc.png")
+	quad := testmodels.QuadAndDiscPNG(t)
 	replyText(t, c.url, "/v1/chat/completions", oaImageBody(quad, "image/png", false))
 	want := replyText(t, c.url, "/v1/chat/completions", oaImageBody(quad, "image/png", false))
 	b64 := base64.StdEncoding.EncodeToString(quad)

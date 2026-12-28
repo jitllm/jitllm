@@ -7,12 +7,13 @@ import (
 	"math"
 	"math/rand/v2"
 	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/model"
+
+	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // qvlVideoGolden is scripts/qwenvlvideogold.py's record of a video through a
@@ -68,7 +69,7 @@ func TestQwen2VLVideoMatchesTransformers(t *testing.T) {
 }
 
 func qwen2VLVideoMatchesTransformers(t *testing.T, name string) {
-	raw, err := os.ReadFile(filepath.Join("..", "testdata", "golden", "qwenvl", name+".video.json"))
+	raw, err := os.ReadFile(testmodels.Ref(t, "testdata/golden/qwenvl/"+name+".video.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

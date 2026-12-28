@@ -3,12 +3,13 @@ package tok
 import (
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/jitllm/jitllm/tok/pretok"
+
+	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // TestKimiK2SplitsAsMoonshotDoes runs the kimi-k2 pre-tokenizer against a
@@ -39,7 +40,7 @@ func TestKimiK2SplitsAsMoonshotDoes(t *testing.T) {
 		t.Fatalf("kimi-k2 does not compose: %v", err)
 	}
 
-	b, err := os.ReadFile(filepath.Join("testdata", "kimi_k2_split.json"))
+	b, err := os.ReadFile(testmodels.Ref(t, "tok/testdata/kimi_k2_split.json"))
 	if err != nil {
 		t.Fatalf("golden: %v (RULE 11: regenerate it, do not skip)", err)
 	}

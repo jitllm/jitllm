@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"image/png"
 	"math"
 	"os"
 	"path/filepath"
@@ -1098,7 +1097,7 @@ func auditList(t *testing.T, towers, picked bool) []auditModel {
 		}
 		withTower(filepath.Join(filepath.Base(filepath.Dir(p)), filepath.Base(p)), p)
 	}
-	golds, _ := filepath.Glob(filepath.Join("..", "testdata", "golden", "hf", "*.json"))
+	golds := testmodels.RefGlob(t, "testdata/golden/hf/*.json")
 	for _, g := range golds {
 		name := strings.TrimSuffix(filepath.Base(g), ".json")
 		dir := testmodels.Path(name)
@@ -1113,7 +1112,7 @@ func auditList(t *testing.T, towers, picked bool) []auditModel {
 	}
 	// The token classifiers' fixtures and checkpoints, named by their
 	// goldens (scripts/tokclassgold.py).
-	tagGoldens, _ := filepath.Glob(filepath.Join("..", "testdata", "golden", "tokclass", "*.json"))
+	tagGoldens := testmodels.RefGlob(t, "testdata/golden/tokclass/*.json")
 	for _, g := range tagGoldens {
 		rel := tagGoldDir(g)
 		dir := testmodels.Path(rel)
@@ -1201,6 +1200,7 @@ func towerOf(p string) string {
 func towerPairs() map[string]string {
 	return map[string]string{
 		"gemma-3-4b-it-Q4_K_M.gguf":                           "vlm/mmproj-gemma-3-4b-it-f16.gguf",
+		"PaddleOCR-VL-1.8-GGUF.gguf":                          "PaddleOCR-VL-1.8-GGUF-mmproj.gguf",
 		"llava-phi-3-mini-int4.gguf":                          "llava-phi-3-mini-mmproj-f16.gguf",
 		"minicpmv/MiniCPM-V-4-Q4_K_M.gguf":                    "minicpmv/mmproj-MiniCPM-V-4-f16.gguf",
 		"minicpmv/Janus-Pro-1B-Q4_K_M.gguf":                   "minicpmv/mmproj-Janus-Pro-1B-Q8_0.gguf",
@@ -1222,15 +1222,16 @@ func modelConfigs() map[string]string {
 	}
 }
 
-// keyConfigs are the publisher's config.json files, under testdata, each GGUF
+// keyConfigs are the publisher's config.json files, fetched and pinned
+// (testmodels' artifacts table), each GGUF
 // by its name converts with because it does not state what the converter reads
 // -- a sliding window, the class whose processor prepares its pictures -- and
 // the GGUF oracle's text is what the config states: the same text model as
 // the GGUF oracle's.
 func keyConfigs() map[string]string {
 	return map[string]string{
-		"EXAONE-4.0-1.2B-Q4_K_M.gguf":              "testdata/configs/EXAONE-4.0-1.2B/config.json",
-		"moondream2-text-model-f16_ct-vicuna.gguf": "testdata/configs/moondream2/config.json",
+		"EXAONE-4.0-1.2B-Q4_K_M.gguf":              "configs/EXAONE-4.0-1.2B/config.json",
+		"moondream2-text-model-f16_ct-vicuna.gguf": "configs/moondream2/config.json",
 	}
 }
 
@@ -1238,15 +1239,7 @@ func keyConfigs() map[string]string {
 // tower gates' quadrants and disc.
 func auditPicture(t *testing.T) image.Image {
 	t.Helper()
-	f, err := os.Open(filepath.Join("testdata", "quad-and-disc.png"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	img, err := png.Decode(f)
-	if err != nil {
-		t.Fatal(err)
-	}
+	var img image.Image = quadAndDisc()
 	return img
 }
 

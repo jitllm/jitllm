@@ -6,6 +6,8 @@ import (
 	"math"
 	"os"
 	"testing"
+
+	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // TestTernaryMatchesGGUFPy holds the TQ1_0 and TQ2_0 decoders to an
@@ -19,7 +21,7 @@ import (
 // equality is a bug -- a digit read in the wrong order, TQ1_0's mod-256
 // multiply done wide, or TQ2_0's element order transposed.
 func TestTernaryMatchesGGUFPy(t *testing.T) {
-	raw, err := os.ReadFile("testdata/tq.json")
+	raw, err := os.ReadFile(testmodels.Ref(t, "format/quant/testdata/tq.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

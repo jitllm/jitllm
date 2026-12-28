@@ -20,7 +20,7 @@ import (
 // runs of spaces, control characters and a word past WordPiece's limit. A
 // template special must have an empty range; the library puts (0, 0).
 func TestEncodeOffsetsMatchTheTokenizer(t *testing.T) {
-	goldens, _ := filepath.Glob("testdata/offsets/*.json")
+	goldens := testmodels.RefGlob(t, "tok/testdata/offsets/*.json")
 	if len(goldens) == 0 {
 		t.Fatal("no golden under testdata/offsets: this gate proved nothing")
 	}

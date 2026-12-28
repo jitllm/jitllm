@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"math"
 	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 
@@ -38,7 +37,7 @@ const llama4NMSE = 1e-9
 
 func openSynthLlama4(t *testing.T) (*model.Model, *synthLlama4, []Option) {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "testdata", "golden", "llama4", "synth-llama4.json"))
+	raw, err := os.ReadFile(testmodels.Ref(t, "testdata/golden/llama4/synth-llama4.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

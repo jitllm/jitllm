@@ -8,6 +8,7 @@ commit, all but one: `internal/testmodels/fetch.sh` downloads the rest (see
 | variable | meaning | unset |
 |---|---|---|
 | `JITLLM_MODELS` | the model directory | `models/` at the repository root |
+| `JITLLM_FETCHED` | the directory public artifacts a test reads are kept in once fetched (see "Public artifacts") | `fetched/` inside the model directory |
 | `JITLLM_MODEL_FREE` | `1`: a missing model skips instead of failing (CI only, see "What CI runs") | a missing model fails |
 | `JITLLM_TEST_BINDIR` | a directory holding `jitllmd` and `jitllm` built from this tree, which the tests that run a command take instead of building it (`internal/testbin`): a test binary shipped to a box with no Go toolchain | each test runs `go build` |
 | `JITLLM_RECIPE` | `srcgate.TestRecipesRun` runs only the recipe of this name (`docs/recipes/NAME.md`) | every recipe |
@@ -175,6 +176,60 @@ Made rather than fetched -- the script's header has the commands:
   greedy and engine sweeps:
 
       llama-quantize --allow-requantize --pure Qwen3-0.6B-Q8_0.gguf Qwen3-0.6B-Q4_K-pure.gguf Q4_K
+
+## Public artifacts
+
+A file a publisher serves -- a chat template, a `config.json`, a long public
+text -- is not committed: `internal/testmodels`' artifacts table names its URL,
+pinned to a commit, and its sha256, and `testmodels.Fetched` downloads it into
+`$JITLLM_FETCHED` (or `fetched/` in the model directory) the first time a test
+asks. A copy already there whose sha256 is not the pinned one is refused by
+name; so is a download that serves other bytes. A template that lives inside a
+larger file -- a `tokenizer_config.json`'s `chat_template`, a GGUF's
+`tokenizer.chat_template`, read by range from the header -- is in
+`internal/testmodels/templates`' table, pinned by the template's own sha256.
+A test binary shipped to a box with no source tree reads these the same way,
+so nothing of the repository goes with it; point `JITLLM_FETCHED` at a
+directory a box keeps, or let each run fetch. In the model-free run nothing is
+fetched and the test skips.
+
+    go test ./internal/testmodels/... -run 'Fetches'   # fetch the whole table, checking every pin
+
+Inputs tests used to read from the tree and now build themselves: the
+picture the picture gates read (`testmodels.QuadAndDisc`, drawn, held to the
+sha256 of the pixels the references were taken on by
+`TestQuadAndDiscIsThePicture`; `engine/testdata/quad-and-disc.png` stays for
+the reference scripts, and `TestQuadAndDiscIsTheFile` holds it to the
+drawing), and the long document the engine's card and history gates take their
+prompts from (`longDocument`, the opening of the Go specification at a
+release, from the table).
+
+## The reference set
+
+The goldens the reference scripts write (`scripts/*gold.py` and their kin,
+`testdata/golden/`, each package's `testdata/`) and the inputs we wrote for
+the gates (the decision requests, the run prompts) stay in the tree, which is
+their source of truth; CI reads them there. A test reads one through
+`testmodels.Ref`, `ReadRef`, `RefGlob` or `RefDir`, by its path in the tree.
+`internal/testmodels/refdata_sums.go` is the manifest: every file under a
+`testdata/` directory except the source gate's, the UI modules', `dev/`'s and
+the CPU emitter's dumps, with its sha256 (`internal/refset` says
+which). Every read is held to it, so a stale or edited copy is refused by
+name, and an absent one is a missing artefact.
+
+A test binary running in the tree reads the tree's copy. One running
+elsewhere (`JITLLM_SHIPPED_BINARY`, or no tree above it) reads
+`<JITLLM_MODELS>/refdata/<path>`. The set gets there as data, and only the
+files the manifest names go:
+
+    scripts/refdata-push <ssh-host> <the box's JITLLM_MODELS>   # RSYNC_RSH carries ssh options
+    ./testmodels.test -test.run TestTheReferenceSetIsHere        # on the box: every file, each held to the manifest
+
+After a script rewrites a golden, or a file is added under a `testdata/`
+directory, regenerate the manifest; `TestTheManifestIsTheTree` fails until
+it has:
+
+    go run ./scripts/genrefdata
 
 ## Choosing WHICH model
 

@@ -52,7 +52,7 @@ func TestStreamedGGUFIsTheConvertedFile(t *testing.T) {
 			"run this gate on Linux or macOS")
 	}
 	cases := []struct{ name, src, mmproj string }{
-		{"stories260K", stories260KGGUF, ""},
+		{"stories260K", stories260KGGUF(), ""},
 		{"Qwen3-0.6B", testmodels.Path("Qwen3-0.6B-Q8_0.gguf"), ""},
 		{"Qwen3-MOE", testmodels.Path("Qwen3-MOE-4x0.6B-Q4_K_M.gguf"), ""},
 		{"SmolVLM", testmodels.Path("SmolVLM-256M-Instruct-Q8_0.gguf"),

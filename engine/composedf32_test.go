@@ -9,6 +9,7 @@ import (
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
 
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
@@ -17,28 +18,26 @@ import (
 // CPU arithmetic with a float32 KV cache and no flash attention
 // (JITLLM_LLAMACPP_CPU), teacher-forced over a 2048-token document: at every
 // 64th position of its second half, each prefix prefilled whole by the composer
-// on cuda:0, the log-softmax over the GGUF oracle's top-16-nat window is held
-// to a median and worst NMSE and a mean KL(reference||arm). Each bound is the
-// arm's own reading plus the spread the GGUF oracle's CUDA arms (flash
-// attention on and off) and main's CUDA tier take against the same reference:
-// what a reduction order alone moves. The violation, every position's logits
-// read against the next position's, must fall outside a bound.
+// on the selected card, the log-softmax over the GGUF oracle's top-16-nat
+// window is held to a median and worst NMSE and a mean KL(reference||arm).
+// Each bound is the arm's own reading plus the spread three arms on the card
+// take against the same reference -- the GGUF oracle's CUDA arms with flash
+// attention on and off, and this arm: what the order of a reduction moves.
+// The violation, every position's logits read against the next position's,
+// must fall outside a bound.
 func TestComposedPromptMatchesLlamaCppF32(t *testing.T) {
 	dir := os.Getenv("JITLLM_LLAMACPP_CPU")
 	if dir == "" {
 		testmodels.Missing(t, "JITLLM_LLAMACPP_CPU is unset: it names a GGUF oracle build holding llama-perplexity, the reference")
 	}
-	text, err := os.ReadFile("testdata/prompt-28k.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
+	text := longDocument(t)
 	const nctx, stride = 2048, 64
 	for _, c := range []struct {
 		file              string
 		median, worst, kl float64
 	}{
-		{"Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf", 3.93e-5 + 0.54e-5, 1.04e-4 + 3.85e-5, 0.00267 + 0.00021},
-		{"Qwen3-1.7B-Q4_K_M.gguf", 1.55e-4 + 0.32e-4, 1.80e-3 + 0.32e-3, 0.00751 + 0.00235},
+		{"Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf", 6.43e-5 + 0.95e-5, 3.09e-4 + 1.16e-4, 0.00101 + 0.00006},
+		{"Qwen3-1.7B-Q4_K_M.gguf", 3.08e-4 + 0.38e-4, 2.74e-3 + 0.74e-3, 0.0067 + 0.00221},
 	} {
 		t.Run(c.file, func(t *testing.T) {
 			gguf := testmodels.Path(c.file)
@@ -61,7 +60,7 @@ func TestComposedPromptMatchesLlamaCppF32(t *testing.T) {
 			}
 			got := map[int][]float32{}
 			for _, i := range at {
-				l, st, _ := composedDecode(t, m, nil, "cuda:0", ids[:nctx/2+i+1], nil, nn.ComposedBlock|nn.ComposedPrompt, false, false)
+				l, st, _ := composedDecode(t, m, nil, testdevices.One("cuda:0"), ids[:nctx/2+i+1], nil, nn.ComposedBlock|nn.ComposedPrompt, false, false)
 				if n, d := st.ServedPart(nn.ComposedPrompt); n == 0 || d != 0 {
 					t.Fatalf("position %d: the composer served %d block steps of the prompt and declined %d", nctx/2+i, n, d)
 				}

@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/engine"
+	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
 )
 
@@ -28,7 +29,7 @@ func TestLlamaPictureMatchesTheEngine(t *testing.T) {
 		t.Fatalf("%s carries no vision tower", visionModel)
 	}
 	const text = "<|im_start|>User:<__media__>" + askPicture + "<end_of_utterance>\nAssistant:"
-	quad := readTestdata(t, "quad-and-disc.png")
+	quad := testmodels.QuadAndDiscPNG(t)
 	red := testPNG(t, 384, 384, color.NRGBA{R: 200, G: 30, B: 30, A: 255})
 	ask := func(pic []byte) string {
 		body := fmt.Sprintf(`{"model":"vlm","temperature":0,"n_predict":12,"prompt":{"prompt_string":%q,"multimodal_data":[%q]}}`,

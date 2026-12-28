@@ -46,17 +46,15 @@ func fixtureSource(path string) string {
 // ModelConfigForTest is the publisher's config.json the GGUF at path
 // converts with (modelConfigs), "" for none. It is exported for the external
 // test package's jlmOf.
-func ModelConfigForTest(path string) string {
+func ModelConfigForTest(path string) (string, error) {
 	if c := keyConfigs()[filepath.Base(path)]; c != "" {
-		if abs, err := filepath.Abs(c); err == nil {
-			return abs
-		}
+		return testmodels.FetchedPath(c)
 	}
 	if !DivergesFromLlamaCppForTest(path) {
-		return ""
+		return "", nil
 	}
 	rel, _ := filepath.Rel(testmodels.Dir(), path)
-	return testmodels.Path(modelConfigs()[rel])
+	return testmodels.Path(modelConfigs()[rel]), nil
 }
 
 // DivergesFromLlamaCppForTest is whether the GGUF at path converts with a
@@ -264,7 +262,12 @@ func convertJoined(path, mmproj, head string) (string, error) {
 		return "", err
 	}
 	sweepServedCopies(dst)
-	if _, err := convert.FromGGUFs(path, mmproj, tmp, jlm.Fingerprint{Host: "test", Writer: BuildIDForTest()}, append(ggufOptions(path), opts...)...); err != nil {
+	gopts, err := ggufOptions(path)
+	if err != nil {
+		os.Remove(tmp)
+		return "", err
+	}
+	if _, err := convert.FromGGUFs(path, mmproj, tmp, jlm.Fingerprint{Host: "test", Writer: BuildIDForTest()}, append(gopts, opts...)...); err != nil {
 		os.Remove(tmp)
 		return "", err
 	}
@@ -373,11 +376,12 @@ func convertDir(dir string, q8 bool) (string, error) {
 
 // ggufOptions are what a GGUF fixture converts with: the publisher's
 // config.json where it converts with one (ModelConfigForTest).
-func ggufOptions(path string) []convert.Option {
-	if c := ModelConfigForTest(path); c != "" {
-		return []convert.Option{convert.WithModelConfig(c)}
+func ggufOptions(path string) ([]convert.Option, error) {
+	c, err := ModelConfigForTest(path)
+	if err != nil || c == "" {
+		return nil, err
 	}
-	return nil
+	return []convert.Option{convert.WithModelConfig(c)}, nil
 }
 
 // dirOptions are what a HuggingFace fixture converts with: its matrices in

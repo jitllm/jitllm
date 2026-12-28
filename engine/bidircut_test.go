@@ -1,10 +1,8 @@
 package engine
 
 import (
-	"image/png"
+	"image"
 	"math"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -28,15 +26,7 @@ func TestBidirRunIsNeverCut(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	f, err := os.Open(filepath.Join("testdata", "quad-and-disc.png"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	img, err := png.Decode(f)
-	if err != nil {
-		t.Fatal(err)
-	}
+	var img image.Image = quadAndDisc()
 	pspan, err := m.PictureSpan(img)
 	if err != nil {
 		t.Fatal(err)

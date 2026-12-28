@@ -6,7 +6,6 @@ import (
 	"math"
 	"math/rand/v2"
 	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 
@@ -55,7 +54,7 @@ type smolvlmVideoGolden struct {
 // mtmd's picture markers, the video's text encoded alone, and the frames'
 // rows reversed.
 func TestSmolVLMVideoMatchesTransformers(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "testdata", "golden", "smolvlm2", "synth-smolvlm2.video.json"))
+	raw, err := os.ReadFile(testmodels.Ref(t, "testdata/golden/smolvlm2/synth-smolvlm2.video.json"))
 	if err != nil {
 		t.Fatalf("GOLDEN MISSING: %v -- run scripts/smolvlmvideogold.py", err)
 	}

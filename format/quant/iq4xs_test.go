@@ -6,6 +6,8 @@ import (
 	"math"
 	"os"
 	"testing"
+
+	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // TestIQ4XSMatchesGGUFPy holds the IQ4_XS decoder to an implementation that
@@ -20,7 +22,7 @@ import (
 // f32, so anything but equality is a bug -- the scale's two halves misjoined,
 // the table misread, the nibbles interleaved, the sign dropped.
 func TestIQ4XSMatchesGGUFPy(t *testing.T) {
-	raw, err := os.ReadFile("testdata/iq4_xs.json")
+	raw, err := os.ReadFile(testmodels.Ref(t, "format/quant/testdata/iq4_xs.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

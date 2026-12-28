@@ -1,13 +1,15 @@
 package engine
 
 import (
-	"github.com/jitllm/jitllm/format/jlm"
+	"image"
 	"image/png"
 	"math"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/jitllm/jitllm/format/jlm"
 
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
@@ -188,15 +190,7 @@ func TestQwenVLRealMatchesTransformers(t *testing.T) {
 			if c.mrope && !(before > 10*after) {
 				t.Errorf("VIOLATION: sequential positions read %.3e against %.3e: the gate cannot see M-RoPE", before, after)
 			}
-			f, err := os.Open(filepath.Join("testdata", "quad-and-disc.png"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			img, err := png.Decode(f)
-			f.Close()
-			if err != nil {
-				t.Fatal(err)
-			}
+			var img image.Image = quadAndDisc()
 			picture, err := m.PictureSpan(img)
 			if err != nil {
 				t.Fatal(err)

@@ -85,12 +85,11 @@ func TestTiktokenVocabMatchesLlamaCpp(t *testing.T) {
 // the reference's default encode, which matches them, and Encode against its
 // allow_special_tokens=False, which reads them as characters.
 func TestTiktokenVocabEncodesLikeMoonshot(t *testing.T) {
-	testmodels.SourceTree(t)
 	dir := testmodels.Path("Kimi-Linear-48B-A3B-Instruct")
 	if !fileExists(filepath.Join(dir, "tiktoken.model")) {
 		testmodels.Missing(t, "MODEL MISSING: %s/tiktoken.model (set JITLLM_MODELS to the model directory) -- this gate proved nothing", dir)
 	}
-	b, err := os.ReadFile(filepath.Join("..", "tok", "testdata", "kimi_tiktoken.json"))
+	b, err := os.ReadFile(testmodels.Ref(t, "tok/testdata/kimi_tiktoken.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -6,6 +6,8 @@ import (
 	"math"
 	"os"
 	"testing"
+
+	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // TestQ51MatchesGGUFPy holds the Q5_1 decoder to an implementation that is not
@@ -19,7 +21,7 @@ import (
 // equality is a bug: the fifth bit read from the wrong qh bit, the minimum
 // read from the scale's slot, or the minimum's sign dropped.
 func TestQ51MatchesGGUFPy(t *testing.T) {
-	raw, err := os.ReadFile("testdata/q5_1.json")
+	raw, err := os.ReadFile(testmodels.Ref(t, "format/quant/testdata/q5_1.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

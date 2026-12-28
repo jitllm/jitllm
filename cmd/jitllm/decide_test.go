@@ -11,6 +11,8 @@ import (
 
 	"github.com/jitllm/jitllm/engine"
 	"github.com/jitllm/jitllm/model"
+
+	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // TestDecideRestoresThePrefix runs `jitllm decide -lines` over the same
@@ -21,7 +23,7 @@ import (
 // the second restores more.
 func TestDecideRestoresThePrefix(t *testing.T) {
 	path := modelPath(t, filepath.Join("openjev", "tinyopenjev-for-testing-Q8_0.jlm"))
-	raw, err := os.ReadFile(filepath.Join("..", "..", "engine", "testdata", "decision", "support.json"))
+	raw, err := os.ReadFile(testmodels.Ref(t, "engine/testdata/decision/support.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
