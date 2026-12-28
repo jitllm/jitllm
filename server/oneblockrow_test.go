@@ -25,10 +25,12 @@ import (
 // case on any card. JITLLM_ONEROW_LEAVE (MiB) loads each arm instead with
 // another program holding all but that much of the card, as the embedder's
 // was; a full card meets the case only in a window of a few MiB that one
-// card has and the next lacks. Once the three have loaded, every generate
-// starts on the card with 64 MiB free: room for the history a generate
-// writes beside the block (about 10 MiB), so no arm sends its block home
-// mid-row and the case holds whatever the card. A and A' load on the
+// card has and the next lacks. Once the three have loaded and run a first
+// generate each on the room the loads left, every generate starts on the
+// card with 64 MiB free, or as little as another program's buffers take it
+// to: room for the history a generate writes beside the block (about 10
+// MiB), so no arm sends its block home mid-row and the case holds whatever
+// the card. A and A' load on the
 // tier before the decline (gpu.Config.KeepsRowlessBlock), B on the shipping
 // tier, which leaves the block to the CPU.
 //
@@ -119,9 +121,15 @@ func TestOneBlockRow(t *testing.T) {
 	// the card, and a step that kept a few MiB more, or gave some back,
 	// would otherwise leave the next arm a different card. A card can
 	// report more free than one buffer of it takes, so the holder takes
-	// what it can in halving pieces.
+	// what it can in halving pieces. The first generate on each arm runs on
+	// the room the loads left (cold): what an arm allocates at its first
+	// generate is held before the card is taken down.
 	const settleFree = 64 << 20
+	cold := true
 	settle := func() {
+		if cold {
+			return
+		}
 		if f := h.free(); f < settleFree {
 			h.release(settleFree - f)
 		}
@@ -135,7 +143,6 @@ func TestOneBlockRow(t *testing.T) {
 			}
 		}
 	}
-	settle()
 	nl := la.m.Cfg.NLayer
 	rowsOf := func(lm *LoadedModel) int {
 		if g := lm.gpuTier(); g != nil {
@@ -209,6 +216,13 @@ func TestOneBlockRow(t *testing.T) {
 		stillPlaced(fmt.Sprintf("after %s's generate of prompt %d", names[slices.Index(engines, e)], 1000+r))
 		return sample{first.Sub(start).Seconds(), float64(n-1) / last.Sub(first).Seconds()}
 	}
+
+	for _, e := range engines {
+		gen(e, -4)
+	}
+	cold = false
+	settle()
+	t.Logf("after a first generate on each arm, the card taken down to %d MiB free", h.free()>>20)
 
 	lk := &rowLock{path: lockPath, quiet: quiet}
 	round := func(body func(waited time.Duration)) {
