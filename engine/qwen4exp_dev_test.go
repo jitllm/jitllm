@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/jitllm/jitllm/model"
@@ -249,4 +250,148 @@ func TestQwen4ExpPromptsLastRowEndsInTheHead(t *testing.T) {
 	if ran == 0 {
 		t.Skip("no device on this host")
 	}
+}
+
+// TestQwen4ExpOneSubmissionPerBlock runs gpu.Config.PerLayerSubmit, the other
+// arm of the submission comparison, over the placements that cut a token's
+// submissions: every block and the head on the card; half the blocks with
+// the head, whose call then carries no block; and the mixtures' experts in a
+// page space of one selection a block with their misses priced to the host,
+// a step cut at each block whose picks go there. Each arm is held to the host
+// on decode and on a prompt, and opens a submission for every block of a
+// decode token: a knob no gate ran on such a placement stopped placing one.
+func TestQwen4ExpOneSubmissionPerBlock(t *testing.T) {
+	m, g, openOpts := openQ4E(t, "synth-qwen4exp")
+	defer m.Close()
+	cb, mix := cardBlocks(m), mixtureBlocks(m)
+	if cb < 2 || mix < 1 {
+		t.Fatalf("%d blocks on a card, %d of them mixtures: the gate needs two and one", cb, mix)
+	}
+	host := func(prefill bool) [][]float32 {
+		st := testInstance(t, m, len(g.IDs)+1, openOpts...)
+		defer st.Close()
+		return submitRun(t, st, g.IDs, prefill)
+	}
+	want := map[bool][][]float32{false: host(false), true: host(true)}
+	ran := 0
+	for _, spec := range stepDevices() {
+		probe, err := openGPU(t, gpu.WithDevices(spec), gpu.WithDeviceTune(gpu.TuneOff))
+		if err != nil || probe == nil {
+			t.Logf("%s: not present (%v)", spec, err)
+			continue
+		}
+		probe.Close()
+		ran++
+		for _, arm := range []submitArm{{"whole", cb, false}, {"seam", cb / 2, false}, {"space", cb, true}} {
+			for _, prefill := range []bool{false, true} {
+				name := spec + "/" + arm.name + "/decode"
+				if prefill {
+					name = spec + "/" + arm.name + "/prefill"
+				}
+				t.Run(name, func(t *testing.T) { arm.run(t, m, spec, g.IDs, want[prefill], prefill, openOpts) })
+			}
+		}
+	}
+	if ran == 0 {
+		t.Skip("no device on this host")
+	}
+}
+
+// submitArm is a placement TestQwen4ExpOneSubmissionPerBlock runs one
+// submission a block over: blocks on the card with the head, and whether the
+// mixtures' experts are in a page space whose misses go to the host.
+type submitArm struct {
+	name   string
+	blocks int
+	space  bool
+}
+
+// run places m as the arm states on a tier of spec submitting a block at a
+// time and holds ids' logits through it to want, the host's.
+func (a submitArm) run(t *testing.T, m *model.Model, spec string, ids []int32, want [][]float32, prefill bool, io []Option) {
+	opts := append([]gpu.Option{gpu.WithDevices(spec), gpu.WithDeviceTune(gpu.TuneOff),
+		gpu.WithConfig(func(c *gpu.Config) { c.PerLayerSubmit, c.FlashRemainders = true, true })}, testTierOpts(t)...)
+	if a.space {
+		opts = append(append(opts, hostMisses()), streamedSpace(splitSlots(m))...)
+		io = append(slices.Clip(io), WithMissedPicks(true))
+	}
+	g, err := openGPU(t, opts...)
+	if err != nil || g == nil {
+		noDevice(t, spec, err)
+	}
+	defer g.Close()
+	st := testInstance(t, m, len(ids)+1, io...)
+	defer st.Close()
+	if err := st.SetDeviceLayers(g, a.blocks); err != nil {
+		t.Fatal(err)
+	}
+	mix := mixtureBlocks(m)
+	if st.GPULayers() != a.blocks || !st.HeadOnDevice() {
+		t.Fatalf("placed %d of %d blocks, the head on the card %v: %v %s", st.GPULayers(), a.blocks,
+			st.HeadOnDevice(), st.DeviceDeclines(), g.Err())
+	}
+	if s := g.Stats(); a.space && (s.Streaming != mix || s.SpaceBlocks != mix) {
+		t.Fatalf("%d of %d mixture blocks streaming, %d in the space: the configuration under test was not selected",
+			s.Streaming, mix, s.SpaceBlocks)
+	}
+	s0 := g.Stats()
+	got := submitRun(t, st, ids, prefill)
+	s1 := g.Stats()
+	if st.GPULayers() != a.blocks {
+		t.Fatalf("the run fell to the host (%d blocks left): %s", st.GPULayers(), g.Err())
+	}
+	// The bounds of the host comparisons these placements have elsewhere:
+	// f32's on decode, binary16 tiles' on a prompt (TestQwen4ExpOnEveryDevice),
+	// and the card's band where the host runs the missed picks
+	// (TestSplitSelectionRunsWhereItsPagesAre).
+	bound := 1e-6
+	if prefill {
+		bound = 1e-5
+	}
+	if a.space {
+		bound = cardBand
+	}
+	worst := 0.0
+	for p := range want {
+		e := logitNMSE(got[p], want[p])
+		if !(e <= bound) || Greedy(got[p]) != Greedy(want[p]) {
+			t.Fatalf("row %d: logit NMSE %.3e (bound %.0e), greedy %d against the host's %d",
+				p, e, bound, Greedy(got[p]), Greedy(want[p]))
+		}
+		worst = max(worst, e)
+	}
+	// A decode token is a submission a block and one for the head. Without
+	// the knob the whole card and the seam take fewer; the space's steps are
+	// cut at every block either way.
+	subs := s1.Submits - s0.Submits
+	if !prefill && subs != (a.blocks+1)*len(ids) {
+		t.Fatalf("%d submissions over %d tokens of %d blocks and the head: the knob did not submit a block at a time",
+			subs, len(ids), a.blocks)
+	}
+	if a.space && !prefill && s1.SplitMisses == s0.SplitMisses {
+		t.Fatalf("no pick went to the host: no step was cut at a block")
+	}
+	t.Logf("%d of %d blocks and the head, %d submissions, worst NMSE %.3e", a.blocks, cardBlocks(m), subs, worst)
+}
+
+// submitRun is ids through st: each position's logits, teacher-forced, or
+// the prompt's last row's.
+func submitRun(t *testing.T, st *Instance, ids []int32, prefill bool) [][]float32 {
+	t.Helper()
+	if prefill {
+		lg, err := st.Prefill(ids)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return [][]float32{slices.Clone(lg)}
+	}
+	var out [][]float32
+	for _, id := range ids {
+		lg, err := st.Forward(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, slices.Clone(lg))
+	}
+	return out
 }

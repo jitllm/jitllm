@@ -3,6 +3,7 @@ package engine
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -29,8 +30,8 @@ func cardComposed(g *gpu.GPU) [2]int {
 func composedNothingSince(t testing.TB, g *gpu.GPU, was [2]int, phase string) {
 	t.Helper()
 	if now := cardComposed(g); now != was {
-		t.Errorf("%s: the card's composer formed %d requests and compiled %d parts (%v, %s)", phase,
-			now[0]-was[0], now[1]-was[1], g.Stats().UnformedAtStepParts, g.Err())
+		t.Errorf("%s: the card's composer formed %d requests and compiled %d parts, the last form asked %s (%v, %s)", phase,
+			now[0]-was[0], now[1]-was[1], g.Stats().AskedLast, g.Stats().UnformedAtStepParts, g.Err())
 	}
 }
 
@@ -296,7 +297,12 @@ func TestComposesOnlyWithAnInstanceOnACard(t *testing.T) {
 // and its verifications of a few rows form nothing on the card. The draft
 // asks one position more than the trunk's context (newDraft); a trunk that
 // asked its own context had the card's scratch rebuilt and every block's
-// prompt forms composed again at the draft's first step.
+// prompt forms composed again at the draft's first step. Each round keeps
+// its verified rows on the card (SpecRollbackRows), whose keep forms the
+// placement formed: formed when a speculation started, they were a
+// composition outside the instance's making. An instance placed with
+// WithSpeculation(false) forms fewer parts, none of them a keep form, and
+// its speculation rewinds by replay, forming nothing either.
 func TestSpeculationComposesOnlyWithAnInstanceOnACard(t *testing.T) {
 	src := testmodels.Path("qwen35/Qwen3.5-0.8B-MTP-Q8_0.gguf")
 	path, ok := existingModel(src)
@@ -311,46 +317,59 @@ func TestSpeculationComposesOnlyWithAnInstanceOnACard(t *testing.T) {
 	if m.Cfg.NPredict == 0 {
 		t.Fatalf("%s carries no prediction block", src)
 	}
-	g := swaTierWith(t)
-	defer g.Close()
-	in := testInstance(t, m, 128)
-	defer in.Close()
-	in.SetDevice(g)
-	if in.GPULayers() != m.Cfg.NLayer {
-		t.Fatalf("placed %d of %d blocks: %q", in.GPULayers(), m.Cfg.NLayer, g.Err())
-	}
-	if in.draft == nil || in.draftOn != in.device {
-		t.Fatalf("the placement placed no draft beside the trunk: %v", in.DeviceDeclines())
-	}
-	f0, k0 := g.Stats().UnformedAtStep, cardComposed(g)
-	if k0[0] == 0 || k0[1] == 0 {
-		t.Fatalf("the placement formed %d requests and compiled %d parts: the count sees no composition", k0[0], k0[1])
-	}
-	rows0 := g.Stats().RowsSteps
-	for round := range 2 {
-		sp, err := in.Speculate(WithSpecDrafter(SpecDraftMTP), WithSpecDraft(3))
-		if err != nil {
-			t.Fatal(err)
+	var placed [2]int
+	for arm, on := range []bool{true, false} {
+		want := SpecRollbackRows
+		if !on {
+			want = SpecRollbackReplay
 		}
-		if _, err := sp.Start([]int32{1, 45, 79, 33, 21, 9, 65, 108}, nil); err != nil {
-			t.Fatal(err)
+		g := swaTierWith(t)
+		in := testInstance(t, m, 128, WithSpeculation(on))
+		in.SetDevice(g)
+		if in.GPULayers() != m.Cfg.NLayer {
+			t.Fatalf("placed %d of %d blocks: %q", in.GPULayers(), m.Cfg.NLayer, g.Err())
 		}
-		for range 12 {
-			if _, err := sp.Next(nil); err != nil {
+		if in.draft == nil || in.draftOn != in.device {
+			t.Fatalf("the placement placed no draft beside the trunk: %v", in.DeviceDeclines())
+		}
+		f0, k0 := g.Stats().UnformedAtStep, cardComposed(g)
+		if k0[0] == 0 || k0[1] == 0 {
+			t.Fatalf("the placement formed %d requests and compiled %d parts: the count sees no composition", k0[0], k0[1])
+		}
+		placed[arm] = k0[1]
+		rows0 := g.Stats().RowsSteps
+		for round := range 2 {
+			sp, err := in.Speculate(WithSpecDrafter(SpecDraftMTP), WithSpecDraft(3))
+			if err != nil {
 				t.Fatal(err)
 			}
+			if _, err := sp.Start([]int32{1, 45, 79, 33, 21, 9, 65, 108}, nil); err != nil {
+				t.Fatal(err)
+			}
+			for range 12 {
+				if _, err := sp.Next(nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			st := sp.Stats()
+			specRan(t, fmt.Sprintf("speculation %v, round %d on the card", on, round), true, st.Drafted, st.Accepted)
+			if st.Rollback != want {
+				t.Fatalf("speculation %v, round %d rewinds by %v, not %v (%s)", on, round, st.Rollback, want, g.Err())
+			}
+			sp.Close()
+			in.Reset()
 		}
-		if st := sp.Stats(); st.Drafted == 0 {
-			t.Fatalf("round %d drafted nothing: no verification of several rows ran", round)
+		if g.Stats().RowsSteps == rows0 {
+			t.Fatalf("speculation %v: no step of rows ran on the card", on)
 		}
-		sp.Close()
-		in.Reset()
+		if n := g.Stats().UnformedAtStep - f0; n != 0 {
+			t.Errorf("speculation %v: the card formed %d parts at a step (%v)", on, n, g.Stats().UnformedAtStepParts)
+		}
+		composedNothingSince(t, g, k0, fmt.Sprintf("speculation %v", on))
+		in.Close()
+		g.Close()
 	}
-	if g.Stats().RowsSteps == rows0 {
-		t.Fatalf("no step of rows ran on the card")
+	if placed[1] >= placed[0] {
+		t.Errorf("placed without speculation the card compiled %d parts, with it %d: the keep forms were formed for an instance that does not speculate", placed[1], placed[0])
 	}
-	if n := g.Stats().UnformedAtStep - f0; n != 0 {
-		t.Errorf("the card formed %d parts at a step (%v)", n, g.Stats().UnformedAtStepParts)
-	}
-	composedNothingSince(t, g, k0, "speculation")
 }
