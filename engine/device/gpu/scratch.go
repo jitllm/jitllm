@@ -416,12 +416,15 @@ func roundUp(n, to int) int { return (n + to - 1) / to * to }
 //
 // need is what the block being placed will charge: the reservation leaves room
 // for it, so the first block is never the one the scratch pushes off the card
-// -- on a paging device, the one slot every block swaps through.
+// -- on a paging device, the one slot every block swaps through. It reports
+// whether a prompt chunk's scratch fits beside the block: false where no
+// width does, and a device holding the block would take every prompt a row
+// a call (GPU.ChunkRows), the CPU's blocks with it.
 //
 // Callers hold g.mu and have built g.bs.
-func (g *devTier) reserveScratch(p *nn.LayerPlan, need uint64) {
+func (g *devTier) reserveScratch(p *nn.LayerPlan, need uint64) bool {
 	if g.NoScratchReserve || g.bs == nil || p.NonCausal {
-		return
+		return true
 	}
 	g.reserving = true
 	defer func() { g.reserving = false }()
@@ -452,18 +455,19 @@ func (g *devTier) reserveScratch(p *nn.LayerPlan, need uint64) {
 	// A card that pages its blocks keeps the width placement narrowed it to:
 	// a wider one is bought with the slot they swap through.
 	if g.promptW >= want || g.promptW > 0 && g.streaming() {
-		return
+		return true
 	}
 	for w := want; w >= batchGrain; w = w / 2 / batchGrain * batchGrain {
 		if g.prepBatch(w) && (!rowsHead || g.reserveRowsHead(g.bbs[w], p)) && g.room(need) {
 			g.promptW = w
 			g.placeGen.Add(1)
-			return
+			return true
 		}
 		if w != g.stepW {
 			g.dropBatch(w)
 		}
 	}
+	return g.ComposedWidths || g.promptW >= 2
 }
 
 // reserveRowsHead allocates a ragged step's per-row logits and tokens at

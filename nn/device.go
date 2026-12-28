@@ -686,6 +686,9 @@ type LayerPlan struct {
 	File        *jlm.File
 	FrameBudget uint64
 	HostFrames  *jlm.Frames
+	// HostRuns says the CPU is listed: a block a device declines runs
+	// there.
+	HostRuns bool
 	// Vocab is the output projection's rows. A device that reserves a ragged
 	// step's per-row logits at placement sizes them from it, because the
 	// head is offered after the blocks; 0 leaves them to the first step.

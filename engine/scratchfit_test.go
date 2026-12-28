@@ -369,3 +369,64 @@ func stepFits(t *testing.T, m *model.Model, spec string, io ...Option) {
 			"gate does not discriminate", MaxStepRows, joint2, err)
 	}
 }
+
+// TestABlockWithNoPromptRoomRunsOnTheCPU: a card whose budget holds a block
+// and its decode scratch and no prompt chunk's scratch beside it leaves the
+// block to the CPU, which is listed. The budget is the least that places a
+// block, found by halving: on it a block that took the card would leave the
+// device no prompt width, and the device would take every prompt a row a
+// call (GPU.ChunkRows) -- the CPU's blocks with it, a 512-token prompt then
+// costing 512 decode steps (7.0-7.9 s against 1.2-1.4 s with no block on the
+// card, Qwen3-0.6B on a V100). Every budget that places a block leaves a
+// prompt chunk room, and a prefill on the least of them runs.
+//
+// VIOLATION SIGNATURE. Without the decline in prepLayer the least budget
+// places a block with no prompt width: "the device takes a prompt 1 row a
+// call".
+func TestABlockWithNoPromptRoomRunsOnTheCPU(t *testing.T) {
+	m, openOpts := fitModel(t)
+	for _, spec := range stepDevices() {
+		t.Run(spec, func(t *testing.T) { noPromptRoom(t, m, spec, openOpts...) })
+	}
+}
+
+func noPromptRoom(t *testing.T, m *model.Model, spec string, io ...Option) {
+	ids := m.Vocab.Encode(strings.Repeat("The clerk counted barrels of salt on the upper floor. ", 12), true)[:64]
+	place := func(limit uint64, prefill bool) (int, int, gpu.Stats) {
+		g := fitTier(t, spec, limit, nil)
+		defer g.Close()
+		in := testInstance(t, m, len(ids)+16, io...)
+		defer in.Close()
+		if err := in.SetDevice(g); err != nil {
+			t.Fatalf("a budget of %d: %v", limit, err)
+		}
+		if prefill {
+			if _, err := in.Prefill(ids); err != nil {
+				t.Fatalf("a budget of %d, %d blocks on the card: %v", limit, in.GPULayers(), err)
+			}
+		}
+		return in.GPULayers(), g.ChunkRows(), g.Stats()
+	}
+	n, _, st := place(0, false)
+	if n == 0 {
+		t.Skipf("CARD TOO SMALL: no block on the open card -- this gate proved nothing here (%s)", st.LastErr)
+	}
+	lo, hi := uint64(0), st.BudgetUsed
+	for hi-lo > 1<<20 {
+		mid := lo + (hi-lo)/2
+		if n, _, _ := place(mid, false); n > 0 {
+			hi = mid
+		} else {
+			lo = mid
+		}
+	}
+	n, rows, st := place(hi, true)
+	t.Logf("%s: the least budget that places a block is %d bytes (%d refused): %d of %d blocks, prompt width %d, chunk rows %d, %d split(s): %s",
+		spec, hi, lo, n, m.Cfg.NLayer, st.ReservedPrompt, rows, st.PromptSplits, st.LastErr)
+	if n == 0 {
+		t.Fatalf("a budget of %d placed a block in the search and none on the prefill's open", hi)
+	}
+	if rows == 1 || st.ReservedPrompt < 2 {
+		t.Fatalf("a budget of %d places %d block(s) with a prompt width of %d: the device takes a prompt %d row a call", hi, n, st.ReservedPrompt, rows)
+	}
+}
