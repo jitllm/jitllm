@@ -243,11 +243,12 @@ func (r *Registry) formCodes(req Request) ([]*Kernel, []PartCode, error) {
 	return ks, codes, err
 }
 
-// induced is ks and codes, their lowering, or the request formed again with
-// the kernels that kept a scalar loop's iteration in a general register and
-// spilled carrying it as a vector word (Kernel.Induced), whichever spills
-// less, and the kernels formed so: an iteration a general register holds
-// leaves the kernel's other words one register fewer.
+// induced is ks and codes, their lowering, with each kernel that kept a
+// scalar loop's iteration in a general register and spilled formed again
+// carrying it as a vector word (Kernel.Induced) where that spills less,
+// and the kernels formed so: an iteration a general register holds leaves
+// the kernel's other words one register fewer. The choice is each kernel's
+// own, so no kernel spills more than the form that carries every iteration.
 func (r *Registry) induced(req Request, prof Profile, ks []*Kernel, codes []PartCode) ([]*Kernel, []PartCode, map[KernelAt]bool) {
 	if len(codes) != len(ks) {
 		return ks, codes, nil
@@ -261,18 +262,53 @@ func (r *Registry) induced(req Request, prof Profile, ks []*Kernel, codes []Part
 	if len(spilled) == 0 {
 		return ks, codes, nil
 	}
-	ks2, err := r.formAgain(req, prof, nil, spilled)
-	if err != nil {
+	ks2, codes2, ok := r.lowerAgain(req, prof, spilled)
+	if !ok {
 		return ks, codes, nil
 	}
-	t0 := time.Now()
-	codes2, err := r.Lower(ks2, req.Device)
-	r.cache.clock("lower", time.Since(t0))
-	if err != nil || stackRefs(codes2) >= stackRefs(codes) {
+	kept, again := stacksAt(ks, codes, spilled), stacksAt(ks2, codes2, spilled)
+	less := map[KernelAt]bool{}
+	for at := range spilled {
+		if again[at] < kept[at] {
+			less[at] = true
+		}
+	}
+	switch len(less) {
+	case 0:
 		return ks, codes, nil
+	case len(spilled):
+	default:
+		if ks2, codes2, ok = r.lowerAgain(req, prof, less); !ok {
+			return ks, codes, nil
+		}
 	}
 	r.callWork(ks2, codes2, req)
-	return ks2, codes2, spilled
+	return ks2, codes2, less
+}
+
+// lowerAgain is req formed again with the kernels at induced carrying their
+// scalar loops' iterations (Kernel.Induced), and its lowering.
+func (r *Registry) lowerAgain(req Request, prof Profile, induced map[KernelAt]bool) ([]*Kernel, []PartCode, bool) {
+	ks, err := r.formAgain(req, prof, nil, induced)
+	if err != nil {
+		return nil, nil, false
+	}
+	t0 := time.Now()
+	codes, err := r.Lower(ks, req.Device)
+	r.cache.clock("lower", time.Since(t0))
+	return ks, codes, err == nil && len(codes) == len(ks)
+}
+
+// stacksAt is the stack operands of codes, the lowering of ks, summed by
+// the place of each kernel in at.
+func stacksAt(ks []*Kernel, codes []PartCode, at map[KernelAt]bool) map[KernelAt]int {
+	n := map[KernelAt]int{}
+	for i, k := range ks {
+		if a := k.at(); at[a] {
+			n[a] += codes[i].Code.Regs.Stack
+		}
+	}
+	return n
 }
 
 // callWork marks codes, the lowering of ks, with their calls' work at
