@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jitllm/jitllm/composer/ir"
@@ -34,6 +35,76 @@ type formCache struct {
 	// passes side by side.
 	tmu  sync.Mutex
 	took map[string]time.Duration
+	// fanned is the passes that walked their kernels side by side
+	// (eachKernelPar).
+	fanned atomic.Int64
+	// flight is the formations under way, under mu, and memo the walks
+	// they share while any is (walkMemo): made by the first, dropped with
+	// the last, so the memo holds one burst's kernels and no more.
+	flight int
+	memo   atomic.Pointer[walkMemo]
+	// replays is the kernels a run of passes took from the memo, stood
+	// those of them whose names or values were not the walker's, walks
+	// those it walked.
+	replays, stood, walks atomic.Int64
+	// settled is the Simplify passes walks left out of kernels as a
+	// Simplify left them (walkKernel).
+	settled atomic.Int64
+	// forming is the time the formations took, in nanoseconds, summed over
+	// formations made side by side: what took's passes and lowerings are
+	// part of.
+	forming atomic.Int64
+}
+
+// enter is a formation starting: the burst's memo made if it is the first.
+func (c *formCache) enter() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.flight++
+	if c.flight == 1 {
+		if m, err := newWalkMemo(); err == nil {
+			c.memo.Store(m)
+		}
+	}
+}
+
+// leave is a formation done: the memo dropped if it was the last.
+func (c *formCache) leave() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.flight--
+	if c.flight == 0 {
+		if m := c.memo.Swap(nil); m != nil {
+			m.drop()
+		}
+	}
+}
+
+// Replays is the kernels the registry's runs of passes took from the
+// kernels another walk made, and walks those they walked.
+func (r *Registry) Replays() (replays, walks int64) {
+	if r.cache == nil {
+		return 0, 0
+	}
+	return r.cache.replays.Load(), r.cache.walks.Load()
+}
+
+// ranCount is the count a pass walking its kernels side by side adds to; nil
+// for a registry with no cache.
+func (c *formCache) fannedCount() *atomic.Int64 {
+	if c == nil {
+		return nil
+	}
+	return &c.fanned
+}
+
+// ParallelPasses is how many times a pass walked its kernels side by side
+// over every form r and its copies made: none where r is Serial.
+func (r *Registry) ParallelPasses() int64 {
+	if r.cache == nil {
+		return 0
+	}
+	return r.cache.fanned.Load()
 }
 
 // clock adds d to what the step named took; a registry with no cache
@@ -60,6 +131,17 @@ func newFormCache() *formCache {
 	return &formCache{m: map[Key]*formed{}, took: map[string]time.Duration{}}
 }
 
+// Forming is the time r and the registries sharing its cache took forming
+// requests afresh, summed over formations made side by side: a request
+// found formed, or waited on while another formed it, takes none of it.
+// Zero where r keeps no cache.
+func (r *Registry) Forming() time.Duration {
+	if r.cache == nil {
+		return 0
+	}
+	return time.Duration(r.cache.forming.Load())
+}
+
 // PassTimes is the time each pass took over every form r and its copies
 // made, by the pass's name, and the lowerings' as "lower": where composing
 // went. Nil where r keeps no cache.
@@ -70,6 +152,31 @@ func (r *Registry) PassTimes() map[string]time.Duration {
 	r.cache.tmu.Lock()
 	defer r.cache.tmu.Unlock()
 	return maps.Clone(r.cache.took)
+}
+
+// Digests is each request r and the registries sharing its cache formed, by
+// Key, as a hash of its codes in launch order (KernelKey's walk) or of the
+// error it was refused with: what two builds' forms are compared by. Nil
+// where r keeps no cache.
+func (r *Registry) Digests() (map[Key]uint64, error) {
+	if r.cache == nil {
+		return nil, nil
+	}
+	r.cache.mu.Lock()
+	fs := maps.Clone(r.cache.m)
+	r.cache.mu.Unlock()
+	out := make(map[Key]uint64, len(fs))
+	for key, f := range fs {
+		<-f.done
+		var w keyWords
+		if f.err != nil {
+			w.str(f.err.Error())
+		} else if err := w.walk(reflect.ValueOf(f.codes)); err != nil {
+			return nil, err
+		}
+		out[key] = fnvWords(fnvOffset, w)
+	}
+	return out, nil
 }
 
 // keyOf is req's Key and the words it hashes: the suffix of its device's

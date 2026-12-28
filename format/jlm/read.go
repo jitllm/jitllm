@@ -34,9 +34,16 @@ type File struct {
 	// reads counts readAt calls, the quantity the pager is priced in. Atomic
 	// because EnsureRanges' run goroutines call it unlocked.
 	reads int64
-	// inIO, peakIO and readBytes are ReadConcurrency's and ReadBytes'
-	// counters: requests outstanding now, the most ever, and bytes asked for.
-	inIO, peakIO, readBytes atomic.Int64
+	// peakIO and readBytes are ReadConcurrency's and ReadBytes' counters:
+	// the most requests ever outstanding at once, and the bytes asked for.
+	peakIO, readBytes atomic.Int64
+	// busyMu guards inIO, the requests outstanding now, and the wall the
+	// file has had one outstanding (ReadBusy): busyNs closed stretches, and
+	// busySince when the open one began.
+	busyMu    sync.Mutex
+	inIO      int64
+	busyNs    time.Duration
+	busySince time.Time
 	// pagedBytes and pageFaults are what every frames over the file filled
 	// and faulted (PagedBytes, PageFaults).
 	pagedBytes, pageFaults atomic.Int64
@@ -49,10 +56,15 @@ type File struct {
 	closers []func()
 	// private is Private's value, under closeMu.
 	private any
-	// seen marks the pages read once already, under seenMu; pageReads and
-	// readAgain count the reads and the bytes read again (noteRead).
+	// routerOnce, routerID and routerErr are RouterDigest's.
+	routerOnce sync.Once
+	routerID   string
+	routerErr  error
+	// seen marks, per page, the chunks read once already, under seenMu;
+	// pageReads and readAgain count the reads and the bytes read again
+	// (noteRead).
 	seenMu               sync.Mutex
-	seen                 []bool
+	seen                 [][]bool
 	pageReads, readAgain atomic.Int64
 
 	f *os.File
@@ -306,6 +318,8 @@ type frameCore struct {
 	// those given up while it had room: a block a device copied (DropPage),
 	// a view let go (Release).
 	evicted, dropped int64
+	// expFaults and expEvicted are faults and evictions of expert pages alone.
+	expFaults, expEvicted int64
 }
 
 // Open reads and validates a container's metadata. No page is read.
@@ -542,7 +556,7 @@ func openAt(path string) (*File, error) {
 			}
 			continue
 		}
-		for _, s := range [3]struct{ off, n uint64 }{{e.QSOff, qs}, {e.DOff, d}, {e.SCOff, sc}} {
+		for _, s := range [3]openAtRow{{e.QSOff, qs}, {e.DOff, d}, {e.SCOff, sc}} {
 			if s.n == 0 {
 				continue
 			}
@@ -562,6 +576,8 @@ func openAt(path string) (*File, error) {
 	}
 	return f, nil
 }
+
+type openAtRow struct{ off, n uint64 }
 
 // pageAt is where block li's page starts in the file and how many bytes it
 // occupies. It is the only place that knows about the separate page arrays.
@@ -617,7 +633,7 @@ func (f *File) measureExtents() error {
 		if err != nil {
 			return err
 		}
-		for _, s := range [3]struct{ off, n uint64 }{{e.QSOff, qs}, {e.DOff, d}, {e.SCOff, sc}} {
+		for _, s := range [3]openAtRow{{e.QSOff, qs}, {e.DOff, d}, {e.SCOff, sc}} {
 			if s.n == 0 || s.off < base {
 				continue
 			}
@@ -649,7 +665,7 @@ func (f *File) sheetExtents(e *Entry, ext []uint64, own []int32) error {
 	}
 	base, slot := f.pageSlot(first)
 	var end uint64
-	for _, s := range [3]struct{ off, n uint64 }{{e.QSOff, nq}, {e.DOff, nd}, {e.SCOff, nsc}} {
+	for _, s := range [3]openAtRow{{e.QSOff, nq}, {e.DOff, nd}, {e.SCOff, nsc}} {
 		if s.n > 0 {
 			end = max(end, s.off+s.n-base)
 		}
@@ -940,6 +956,9 @@ func (f *Frames) evictOne() bool {
 	}
 	if gone, cached := f.unretainKept(victim); gone || cached {
 		f.evicted++
+		if f.file.expertPage(victim) {
+			f.expEvicted++
+		}
 	}
 	if f.recent == victim {
 		f.recent = -1
@@ -1211,6 +1230,13 @@ func (f *Frames) RetainedPages() int {
 		}
 	}
 	return n
+}
+
+// ExpertFaults is Faults for expert pages alone.
+func (f *Frames) ExpertFaults() (in, out int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.expFaults, f.expEvicted
 }
 
 // Faults is what the budget has cost: pages read in, pages evicted to make
@@ -1565,6 +1591,27 @@ func (f *Frames) HoldFilled(b int) (Lease, bool) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	return f.holdFilled(b)
+}
+
+// HoldHeld is HoldFilled of a page this view holds already: it takes none
+// from another view, so it evicts nothing. A selection pins the pages its
+// view holds with it before it claims any other, so no claim of the
+// selection's evicts a page the selection is about to read.
+func (f *Frames) HoldHeld(b int) (Lease, bool) {
+	if f == nil || b < 0 || b >= len(f.pages) {
+		return Lease{}, false
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.pages[b] == nil || !f.retains(b) {
+		return Lease{}, false
+	}
+	return f.holdFilled(b)
+}
+
+// holdFilled is HoldFilled under f.mu.
+func (f *Frames) holdFilled(b int) (Lease, bool) {
 	if f.pages[b] == nil || f.filled == nil || f.filled[b] == nil {
 		return Lease{}, false
 	}
@@ -2041,7 +2088,7 @@ func (f *Frames) DropDense(e *Entry) {
 // where the read failed.
 func (f *Frames) denseEntry(e *Entry, nq, nd, nsc uint64) (uint64, []byte) {
 	lo, hi := ^uint64(0), uint64(0)
-	for _, s := range [3]struct{ off, n uint64 }{{e.QSOff, nq}, {e.DOff, nd}, {e.SCOff, nsc}} {
+	for _, s := range [3]openAtRow{{e.QSOff, nq}, {e.DOff, nd}, {e.SCOff, nsc}} {
 		if s.n > 0 {
 			lo, hi = min(lo, s.off), max(hi, s.off+s.n)
 		}
@@ -2130,7 +2177,7 @@ func (h *Header) checkSheets(e *Entry) error {
 	}
 	first := (e.QSOff - h.ExpDataOff) / h.ExpPageSize
 	start := h.ExpDataOff + first*h.ExpPageSize
-	for _, s := range [3]struct{ off, n uint64 }{{e.QSOff, nq}, {e.DOff, nd}, {e.SCOff, nsc}} {
+	for _, s := range [3]openAtRow{{e.QSOff, nq}, {e.DOff, nd}, {e.SCOff, nsc}} {
 		if s.n == 0 {
 			continue
 		}
@@ -2150,14 +2197,22 @@ func (h *Header) checkSheets(e *Entry) error {
 // shares, reading only a page no view holds, and a frame leaves only when
 // no view retains it. Release gives the view's pages up.
 func (f *Frames) View(budget uint64) (*Frames, error) {
-	v, ask, err := f.view(budget)
+	v, ask, err := f.view(budget, true)
 	if ask > 0 {
 		v.StartPreload(ask)
 	}
 	return v, err
 }
 
-func (f *Frames) view(budget uint64) (*Frames, int, error) {
+// QuietView is View for an instance whose host pages nothing of the model,
+// its blocks on cards that read their own: it reads nothing ahead, and a
+// preload asked of f waits for the next View.
+func (f *Frames) QuietView(budget uint64) (*Frames, error) {
+	v, _, err := f.view(budget, false)
+	return v, err
+}
+
+func (f *Frames) view(budget uint64, preload bool) (*Frames, int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.closed {
@@ -2180,6 +2235,9 @@ func (f *Frames) view(budget uint64) (*Frames, int, error) {
 	v := &Frames{frameCore: f.frameCore, bit: bit, asked: budget, budget: f.pageShare(budget), recent: -1, used: make([]uint64, len(f.pages))}
 	f.views = append(f.views, v)
 	f.setCanEvict()
+	if !preload {
+		return v, 0, nil
+	}
 	ask := f.preAsk
 	f.preAsk = 0
 	return v, ask, nil

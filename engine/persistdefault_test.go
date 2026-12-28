@@ -17,6 +17,13 @@ import (
 // counters, for deps): the gate ran the per-op path -- or if a step met
 // launches no placement had composed a plan for: composition happens when a
 // block is placed, never at a step.
+// noStepWidth states no ragged step, for a gate that runs none and sizes a
+// budget or a ledger by what a placement charges: the step's forms and per-row
+// logits are not part of either.
+func noStepWidth() gpu.Option {
+	return gpu.WithConfig(func(c *gpu.Config) { c.StepRows = 0 })
+}
+
 func openGPU(t testing.TB, opts ...gpu.Option) (*gpu.GPU, error) {
 	mode := os.Getenv("JITLLM_TEST_PERSIST")
 	switch mode {
@@ -26,7 +33,12 @@ func openGPU(t testing.TB, opts ...gpu.Option) (*gpu.GPU, error) {
 	default:
 		opts = append([]gpu.Option{gpu.WithPersist(true, 0)}, opts...)
 	}
-	g, err := gpu.OpenWith(append([]gpu.Option{gpu.WithAdmit(testdevices.Admit())}, opts...)...)
+	// The tier forms a ragged step's head only where its caller states a step
+	// width (gpu.Config.StepRows): the gates here run ragged steps, so each
+	// is given the server's width before its own options, which still decide
+	// (TestStepRowsStatesTheRaggedHead states none).
+	g, err := gpu.OpenWith(append([]gpu.Option{gpu.WithAdmit(testdevices.Admit()),
+		gpu.WithConfig(func(c *gpu.Config) { c.StepRows = MaxStepRows })}, opts...)...)
 	if err != nil || g == nil || mode == "" {
 		return g, err
 	}

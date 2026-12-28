@@ -140,8 +140,9 @@ func gemma4EViolations() []c6Violation {
 	return []c6Violation{
 		{"no per-layer embeddings", func(m *model.Model) func() {
 			undoC := cfgMut(m, func(c *model.Config) { c.PLEDim = 0 })
+			undoD := dropDenseStored(m, jlm.RolePLETokEmbd, jlm.RolePLEModelProj, jlm.RolePLEProjNorm)
 			undoR := dropStored(m, jlm.RolePLEGate, jlm.RolePLEProj, jlm.RolePLEPostNorm)
-			return func() { undoR(); undoC() }
+			return func() { undoR(); undoD(); undoC() }
 		}},
 		// The sliding shared layer reads the first sliding layer's history rather
 		// than the last one's (transformers' store_full_length_kv); the global

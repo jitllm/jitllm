@@ -113,7 +113,7 @@ func TestFoldLayerScalesScalesTheRowsTheyFollow(t *testing.T) {
 		return x
 	}
 	gather := func(in []jlm.Tensor) ([]jlm.Tensor, error) {
-		lib, err := projectorLibrary()
+		lib, err := projectorLibrary(nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -170,7 +170,7 @@ func TestFoldLayerScalesScalesTheRowsTheyFollow(t *testing.T) {
 // sizes read off keys.
 func towerTable(t *testing.T, name string, in []jlm.Tensor, keys map[string]any) ([]jlm.Tensor, error) {
 	t.Helper()
-	lib, err := projectorLibrary()
+	lib, err := projectorLibrary(nil)
 	if err != nil {
 		t.Fatal(err)
 	}

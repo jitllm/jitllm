@@ -20,6 +20,8 @@ func (g *devTier) awaitBeside() {}
 
 func (g *devTier) captureDropped() bool { return false }
 
+func (g *devTier) replayFault() error { return nil }
+
 func faultPanicAt() []int { return nil }
 
 func (g *devTier) injectedPanic() {}
@@ -33,6 +35,8 @@ func (*Config) recFaulted(string) bool { return false }
 func (*Config) rowsFaulted(string) bool { return false }
 
 func (*Config) roomFaulted(string) bool { return false }
+
+func (*Config) lockFault(string) {}
 
 func (*Config) floorFaulted(string) bool { return false }
 

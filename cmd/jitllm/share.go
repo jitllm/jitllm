@@ -33,7 +33,7 @@ import (
 // process; the report is the median of the per-round ratios with its IQR.
 func shareCmd(args []string) error {
 	fs := flag.NewFlagSet("share", flag.ExitOnError)
-	dev := fs.String("devices", "cuda:0", "the one device the models share; =BYTES budgets it")
+	dev := fs.String("devices", deviceDefault("share"), "the one device the models share; =BYTES budgets it")
 	armsFlag := fs.String("arms", "0,4", "each arm's lease quantum in tokens: 0 a whole phase, -1 no turns; "+
 		"a :cold suffix prepares no move ahead of its turn")
 	rounds := fs.Int("rounds", 20, "rounds, each replaying one trace through every arm")
@@ -75,7 +75,10 @@ func shareCmd(args []string) error {
 	if err != nil {
 		return err
 	}
-	d, closeDev, name, err := openDevices(*dev, sched.Mem{}, 0, 0, 0)
+	// Each model's sessions decode as one ragged step across them
+	// (engine.NewBatcher below), so the device is told the width of step to
+	// expect, as batchCmd and the server's step loop tell it.
+	d, closeDev, name, err := openDevices(*dev, sched.Mem{}, 0, 0, engine.MaxStepRows)
 	if err != nil {
 		return err
 	}

@@ -256,18 +256,32 @@ func (sp *expSpace) freeFor(n int) bool {
 // the host: union pages at the upload rate cost no more than rows pages at
 // the host's. A prompt chunk's upload serves every row and a decode token's
 // serves one. The rates are WithMissRates' where set, else what the steps
-// measured; a rate nothing measured yet is tried first, the upload's before
-// the host's.
+// measured, recent steps weighing most (rateEst); a rate nothing measured
+// yet is tried first, the upload's before the host's, and a side the
+// measured rates refuse is sent a step now and then to be measured again
+// (missProbeFrom, missProbeEvery). WithMissFrom replaces them for
+// a decode step: it runs on the host from that many pages missed, and
+// uploads fewer.
 //
 // With the rates measured rather than stated, a miss the space has free
 // slots for uploads: it evicts nothing, and the page serves every later
 // step that selects it, which running it on the host does not -- a space
-// whose misses all ran on the host would never fill.
-func (g *devTier) missUploads(sp *expSpace, union, rows int) bool {
-	if g.kb.missRates == [2]float64{} && sp != nil && sp.freeFor(union) {
+// whose misses all ran on the host would never fill. The same holds of the
+// rates over a host half whose step is cheap: they price what one step
+// costs and not what its page is worth to the steps after it, and sent most
+// misses to the host, the space stopped filling and decode ran slower.
+func (g *devTier) missUploads(sp *expSpace, union, rows int, oneRow bool) bool {
+	if from := g.kb.missFrom; from > 0 && oneRow && g.kb.missRates == [2]float64{} && !g.kb.missAlternate {
+		return union < from || sp != nil && sp.freeFor(union)
+	}
+	if (g.kb.missRates == [2]float64{} || g.kb.missAlternate) && sp != nil && sp.freeFor(union) {
 		return true
 	}
-	up, host := g.Stats.MissRates()
+	if g.kb.missAlternate {
+		g.missTurn++
+		return g.missTurn%2 == 0
+	}
+	up, host, frozen := g.missRates()
 	if r := g.kb.missRates[0]; r > 0 {
 		up = r
 	}
@@ -280,7 +294,78 @@ func (g *devTier) missUploads(sp *expSpace, union, rows int) bool {
 	case host <= 0:
 		return false
 	}
-	return float64(union)/up <= float64(rows)/host
+	cheaper := float64(union)/up <= float64(rows)/host
+	if g.kb.missRates == [2]float64{} && !frozen {
+		ph := 0
+		if !oneRow {
+			ph = 1
+		}
+		g.missSteps[ph]++
+		if n := g.missSteps[ph]; n >= missProbeFrom && (n&(n-1) == 0 || n%missProbeEvery == 0) {
+			return !cheaper
+		}
+	}
+	return cheaper
+}
+
+// missProbeFrom is the first of the doubling step counts of a phase at
+// which missUploads sends a step to the side its measured rates refuse, so
+// that side is measured again: a side's first run measures it cold, and
+// priced by that one sample it never ran again (a decode whose one host run
+// read 4.66 GiB/s uploaded every miss after it at 7.34, its host warm at
+// 20). The doubling sends seven of a phase's first thousand steps against
+// the cost, and none where the caller states the rates.
+const missProbeFrom = 16
+
+// missProbeEvery bounds how far apart the probes get past the doubling's
+// first: a side refused on samples taken while it was slow (a host whose
+// cores a tenant held) is measured again within that many steps once it is
+// not, where the doubling alone left it unmeasured for as many steps as had
+// run, the rest of a decode. One step in it runs on the side the rates
+// refuse.
+const missProbeEvery = 128
+
+// rateEst is a rate in bytes a second over the samples added to it, each
+// added after the ones before are weighed down by rateKeep, so the rate is
+// what the side measures now: a sample taken while the side was slow
+// weighs a quarter after five of a side recovered.
+type rateEst struct{ bytes, secs float64 }
+
+// rateKeep is what a rateEst keeps of its samples at each new one.
+const rateKeep = 0.75
+
+func (r *rateEst) add(bytes, secs float64) {
+	r.bytes = r.bytes*rateKeep + bytes
+	r.secs = r.secs*rateKeep + secs
+}
+
+// rate is the samples' rate, 0 with none.
+func (r rateEst) rate() float64 {
+	if r.secs <= 0 {
+		return 0
+	}
+	return r.bytes / r.secs
+}
+
+// noteUpload records a fill that brought bytes of missed pages to the card
+// in secs: the tier's counts (Stats.MissUpBytes) and the rate missUploads
+// prices an upload at.
+func (g *devTier) noteUpload(bytes, secs float64) {
+	g.MissUpBytes += bytes
+	g.MissUpSecs += secs
+	g.miss.mu.Lock()
+	g.miss.up.add(bytes, secs)
+	g.miss.mu.Unlock()
+}
+
+// noteHost records a split step's host run of bytes of missed pages in
+// secs, as noteUpload records a fill.
+func (g *devTier) noteHost(bytes, secs float64) {
+	g.MissHostBytes += bytes
+	g.MissHostSecs += secs
+	g.miss.mu.Lock()
+	g.miss.host.add(bytes, secs)
+	g.miss.mu.Unlock()
 }
 
 // missed is the pages the step's selection misses of the space: union

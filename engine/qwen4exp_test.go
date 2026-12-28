@@ -101,11 +101,12 @@ func TestQwen4ExpMatchesTransformers(t *testing.T) {
 func q4eViolations() []c6Violation {
 	return []c6Violation{
 		{"no n-gram embedding", func(m *model.Model) func() {
-			// The n-gram block and its constants go with its read.
+			// The n-gram block, its constants and its table go with its read.
 			c := m.Container.Config()
 			was := *c
 			c.NGramBlock, c.NGram, c.NGramHeadsPer, c.NGramRowDim, c.NGramConv = 0, 0, 0, 0, 0
 			c.NGramEOS, c.NGramImage, c.NGramMul, c.NGramOff, c.NGramVoc = 0, 0, nil, nil, nil
+			undoD := dropDenseStored(m, jlm.RoleNGramTable)
 			undo := streamsMut(m, func(s *jlm.Streams) {
 				for i := range s.Blocks {
 					s.Blocks[i].Pre = jlm.SubStreams{}
@@ -113,6 +114,7 @@ func q4eViolations() []c6Violation {
 			})
 			return func() {
 				undo()
+				undoD()
 				*c = was
 			}
 		}},

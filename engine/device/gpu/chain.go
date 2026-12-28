@@ -50,39 +50,91 @@ func (g *devTier) layersChain(sid uint64, rs []run, pos int, x []float32, cs nn.
 	return ok, taken
 }
 
+// A chain declined is a token paying a submission per run, which is the cost
+// of a change of device on one card, so which condition declined it is a fact
+// a run has to be able to state: without it "the runs chained" and "the chain
+// was never attempted" are the same zero (RULE 10). First match wins.
+const (
+	chainTakes         = iota // not a decline
+	chainOff                  // asked off: NoChain, Persist or PerLayerSubmit
+	chainPhase                // the call runs in phases a chain cannot carry
+	chainNotAToken            // not a decode token: a ragged step, or rows past one
+	chainSetShape             // a run's scratch set is missing or another shape
+	chainBlockKind            // a block a chain cannot carry whole
+	chainStreamedBlock        // a streamed block not running on the card alone
+	chainRowTables            // a block gathering from row tables
+	chainCopyUnformed         // the segments' input copy was not formed at placement
+	chainRowsUnfit            // a ragged step's rows did not fit the sets
+	numChainDeclines
+)
+
+// ChainDeclineName is the reason a chain decline is counted under, by its
+// index in Stats.ChainDeclines.
+func ChainDeclineName(i int) string {
+	switch i {
+	case chainOff:
+		return "asked off"
+	case chainPhase:
+		return "the call runs in phases"
+	case chainNotAToken:
+		return "not a decode token"
+	case chainSetShape:
+		return "a scratch set of another shape"
+	case chainBlockKind:
+		return "a block a chain cannot carry whole"
+	case chainStreamedBlock:
+		return "a streamed block not running on the card alone"
+	case chainRowTables:
+		return "a block gathering from row tables"
+	case chainCopyUnformed:
+		return "the segments' copy was not formed"
+	case chainRowsUnfit:
+		return "a ragged step's rows did not fit the sets"
+	}
+	return "chainable"
+}
+
 // chainable reports whether runs rs, the head's pointer head, can be one
-// chained submission, run i in scratch bss[i]. Callers hold g.mu.
-func (g *devTier) chainable(rs []run, bss []*blockScratch, head *nn.Head) bool {
-	if g.NoChain || g.Persist || g.PerLayerSubmit || len(g.bidir) > 0 || g.winPerRow ||
-		g.runPhase != 0 || g.ncPhase != 0 || g.headPg != nil && !g.headPg.in {
-		return false
+// chained submission, run i in scratch bss[i], and names what declined it.
+// Callers hold g.mu.
+func (g *devTier) chainable(rs []run, bss []*blockScratch, head *nn.Head) int {
+	if g.NoChain || g.Persist || g.PerLayerSubmit {
+		return chainOff
+	}
+	if len(g.bidir) > 0 || g.winPerRow || g.runPhase != 0 || g.ncPhase != 0 ||
+		g.headPg != nil && !g.headPg.in {
+		return chainPhase
 	}
 	for i, r := range rs {
 		if r.lo == r.hi && (head == nil || i != len(rs)-1 || r.geo != (geoKey{})) {
-			return false
+			return chainSetShape
 		}
 		bs := bss[i]
 		if bs == nil || bs.rows != bss[0].rows || bs.p.ResidW() != bss[0].p.ResidW() ||
 			i > 0 && bs.pleIn != nil && bss[i-1].pleIn == nil {
-			return false
+			return chainSetShape
 		}
 		// A streamed block chains where it runs on the card alone
 		// (cardhits.go): it reads nothing back mid-block.
 		if !g.cardMode() && g.streamsIn(r.lo, r.hi) {
-			return false
+			return chainStreamedBlock
 		}
-		if !g.blocksChain(r) {
-			return false
+		if d := g.blockDecline(r); d != chainTakes {
+			return d
 		}
 		for li := r.lo; li < r.hi; li++ {
 			if l := g.layers[li]; l != nil && l.stream != nil && !g.cardBlock(l, li, bs) {
-				return false
+				return chainStreamedBlock
 			}
 		}
 	}
 	// The copies a segment takes its input by, formed at placement
 	// (prewarmChain): a step forms nothing.
-	return g.rowCopyFormed(bss[0].p.ResidW(), bss[0].rows) && (bss[0].pleIn == nil || g.rowCopyFormed(bss[0].p.SideW, bss[0].rows))
+	if !g.rowCopyFormed(bss[0].p.ResidW(), bss[0].rows) ||
+		bss[0].pleIn != nil && !g.rowCopyFormed(bss[0].p.SideW, bss[0].rows) {
+		return chainCopyUnformed
+	}
+	return chainTakes
 }
 
 // blocksChain reports whether every block of run r may be a chain's segment,
@@ -93,14 +145,21 @@ func (g *devTier) chainable(rs []run, bss []*blockScratch, head *nn.Head) bool {
 // chain rather than give the whole group up. It is therefore conservative in
 // the safe direction: false means the run certainly cannot be a segment, and
 // true leaves chainable the last word.
-func (g *devTier) blocksChain(r run) bool {
+func (g *devTier) blocksChain(r run) bool { return g.blockDecline(r) == chainTakes }
+
+// blockDecline names what declines run r as a segment by its blocks alone,
+// chainTakes where none does.
+func (g *devTier) blockDecline(r run) int {
 	for li := r.lo; li < r.hi; li++ {
 		l := g.layers[li]
-		if l == nil || !l.ok || l.pg != nil && !l.pg.in || l.nonCausal || l.cut != 0 || len(l.rowTabs) > 0 {
-			return false
+		switch {
+		case l == nil || !l.ok || l.pg != nil && !l.pg.in || l.nonCausal || l.cut != 0:
+			return chainBlockKind
+		case len(l.rowTabs) > 0:
+			return chainRowTables
 		}
 	}
-	return true
+	return chainTakes
 }
 
 // rowCopyFormed says the lane holds the copy of rows rows of w floats
@@ -123,16 +182,25 @@ func (g *devTier) setScratch(k geoKey) *blockScratch {
 	return g.geoSets[k].bs
 }
 
-// chainCall is layersChain in session sid's view.
-func (g *devTier) chainCall(sid uint64, rs []run, pos int, x []float32, cs nn.RopeTables, head *nn.Head) (ok, taken bool) {
+// chainBegin reports whether rs chain as one token, under g.mu, and forces
+// the chain's streamed blocks onto the card when they do.
+func (g *devTier) chainBegin(rs []run, head *nn.Head) bool {
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	g.chainBS = g.chainBS[:0]
 	for _, r := range rs {
 		g.chainBS = append(g.chainBS, g.setScratch(r.geo))
 	}
-	if g.rag != nil || g.chainBS[0] == nil || g.chainBS[0].rows != 1 || !g.chainable(rs, g.chainBS, head) {
-		g.mu.Unlock()
-		return false, false
+	why := chainTakes
+	switch {
+	case g.rag != nil || g.chainBS[0] == nil || g.chainBS[0].rows != 1:
+		why = chainNotAToken
+	default:
+		why = g.chainable(rs, g.chainBS, head)
+	}
+	if why != chainTakes {
+		g.ChainDeclines[why]++
+		return false
 	}
 	// The chain's streamed blocks run on the card, as chainable found:
 	// decided once for the call, whatever another session's step settles
@@ -142,12 +210,21 @@ func (g *devTier) chainCall(sid uint64, rs []run, pos int, x []float32, cs nn.Ro
 			g.cardForce = 1
 		}
 	}
-	g.mu.Unlock()
-	defer g.unforceCard()
-	if g.injectedFail() {
+	return true
+}
+
+// chainCall is layersChain in session sid's view.
+func (g *devTier) chainCall(sid uint64, rs []run, pos int, x []float32, cs nn.RopeTables, head *nn.Head) (ok, taken bool) {
+	// Grown first: a set the growth rebuilds is freed, and a chain that took
+	// its sets before would run in the freed ones.
+	if !g.ensureKVCap(sid, pos+1) {
 		return false, true
 	}
-	if !g.ensureKVCap(sid, pos+1) {
+	if !g.chainBegin(rs, head) {
+		return false, false
+	}
+	defer g.unforceCard()
+	if g.injectedFail() {
 		return false, true
 	}
 	g.pgRows = g.pagedRows(sid, g.pgRows, 1, 1, pos, nil)
@@ -469,16 +546,12 @@ func (g *devTier) gatherRows(lc *launcher, a *submitArgs) error {
 	return sv.runAs(g, lc, sv.inst, a.pe.kind, nil, outs)
 }
 
-// rowsChain is layersRows over runs rs of this device, a ragged step's rows
-// st in each, as one chained submission; taken is false where the step was
-// declined before anything ran. Callers hold the view (as) and not g.mu.
-func (g *devTier) rowsChain(rs []run, st *ragStep, x []float32, cs nn.RopeTables, head *nn.Head) (ok, taken bool) {
-	pos, sid := st.pos, st.self
-	n := len(pos)
-	if n < 1 || len(st.slot) != n || g.NoBatch || g.rowsFaulted("noswa") {
-		return false, false
-	}
+// rowsChainFits groups st's runs and readies each run's rows, under g.mu:
+// chainTakes when the step chains, failed when grouping failed.
+func (g *devTier) rowsChainFits(rs []run, st *ragStep, head *nn.Head) (why int, failed bool) {
+	sid, n := st.self, len(st.pos)
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	// The step's runs are grouped before any block's recurrent pools are
 	// readied for them (prepRecRows reads the sessions they name).
 	linear := false
@@ -488,8 +561,7 @@ func (g *devTier) rowsChain(rs []run, st *ragStep, x []float32, cs nn.RopeTables
 	if linear || st.sid != nil {
 		if err := g.groupRuns(sid, st); err != nil {
 			g.fail("rows: " + err.Error())
-			g.mu.Unlock()
-			return false, true
+			return chainTakes, true
 		}
 	}
 	prev := g.geoCur
@@ -527,13 +599,35 @@ func (g *devTier) rowsChain(rs []run, st *ragStep, x []float32, cs nn.RopeTables
 		g.chainBS = append(g.chainBS, g.bbs[w])
 	}
 	g.useGeom(prev)
-	if !fit || !g.chainable(rs, g.chainBS, head) {
-		g.mu.Unlock()
-		return false, false
+	why = chainRowsUnfit
+	if fit {
+		why = g.chainable(rs, g.chainBS, head)
+	}
+	if why != chainTakes {
+		g.ChainDeclines[why]++
+		return why, false
 	}
 	g.RowsSteps += len(rs)
 	g.RowsPadded += pad
-	g.mu.Unlock()
+	return chainTakes, false
+}
+
+// rowsChain is layersRows over runs rs of this device, a ragged step's rows
+// st in each, as one chained submission; taken is false where the step was
+// declined before anything ran. Callers hold the view (as) and not g.mu.
+func (g *devTier) rowsChain(rs []run, st *ragStep, x []float32, cs nn.RopeTables, head *nn.Head) (ok, taken bool) {
+	pos, sid := st.pos, st.self
+	n := len(pos)
+	if n < 1 || len(st.slot) != n || g.NoBatch || g.rowsFaulted("noswa") {
+		return false, false
+	}
+	why, failed := g.rowsChainFits(rs, st, head)
+	if failed {
+		return false, true
+	}
+	if why != chainTakes {
+		return false, false
+	}
 	g.pgRows = g.pagedRows(sid, g.pgRows, n, n, 0, st)
 	if !g.pagedAppendRows(sid, g.pgRows) {
 		return false, true

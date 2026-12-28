@@ -61,7 +61,9 @@ func TestModelsTakeTurnsOnTheCard(t *testing.T) {
 	}
 	// Each model alone on the card under ids: its reply, what the card's
 	// budget spends on it with every block placed, and what it keeps of it
-	// once the blocks have moved to the CPU.
+	// once the blocks have moved to the CPU, each less its rows' walks: a
+	// card short of room forms them in the room the blocks leave, and gives
+	// it back before a block pages (Stats.OptionalBytes).
 	nLayer := make([]int, len(files))
 	alone := func(ids []string) (replies [][]int32, whole, kept []uint64) {
 		t.Helper()
@@ -85,12 +87,14 @@ func TestModelsTakeTurnsOnTheCard(t *testing.T) {
 			if nLayer[i] = lm.m.Cfg.NLayer; g == nil || in.GPULayers() != nLayer[i] {
 				t.Fatalf("PRECONDITION: %s alone on %v placed %d of %d blocks on the card", f, ids, in.GPULayers(), nLayer[i])
 			}
-			whole = append(whole, g.Stats().BudgetUsed)
+			st := g.Stats()
+			whole = append(whole, st.BudgetUsed-st.OptionalBytes)
 			var moveErr error
 			if err := in.Place(func(in *engine.Instance) { _, moveErr = in.MoveBlocks(0, nLayer[i], nn.CPU) }); err != nil || moveErr != nil {
 				t.Fatalf("moving %s's blocks to the CPU: %v %v", f, err, moveErr)
 			}
-			kept = append(kept, g.Stats().BudgetUsed)
+			st = g.Stats()
+			kept = append(kept, st.BudgetUsed-st.OptionalBytes)
 			if _, err := e.UnloadModel(id, true); err != nil {
 				t.Fatal(err)
 			}

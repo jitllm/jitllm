@@ -3,10 +3,9 @@ package cpudev
 import (
 	"cmp"
 	"fmt"
-	"runtime"
 	"slices"
-	"sync"
 	"sync/atomic"
+	"time"
 	"unsafe"
 
 	"github.com/jitllm/jitllm/sched"
@@ -154,6 +153,9 @@ func (e *Exec) formBlock(p nn.BlockSpec) (*Block, [2]error) {
 		return cb, errs
 	}
 	cb.Graph, cb.SideOff, cb.Bidir, cb.Windowed, cb.Rec, cb.Cut = p.Source, p.SideOff, p.Bidir, p.Windowed, p.Rec, p.Cut
+	if p.Cut > 0 {
+		cb.CutReads = cutReads(p.Source)
+	}
 	// The two forms are independent: the rows' forms beside the row's. The
 	// target is probed first, before both read it.
 	e.comp.Device()
@@ -172,7 +174,7 @@ func (e *Exec) formBlock(p nn.BlockSpec) (*Block, [2]error) {
 	}
 	cb.F = f
 	if cb.Rows, err = rows, rowsErr; err != nil {
-		cb.RowsWhy, errs[1] = declineOf(err), err
+		cb.RowsWhy, errs[1], cb.RowsErr = declineOf(err), err, err
 	}
 	return cb, errs
 }
@@ -258,7 +260,7 @@ func (e *Exec) PrepLayers(lis []int, ps []*nn.LayerPlan) {
 	}
 	blocks := make([]*Block, len(lis))
 	errs := make([][2]error, len(lis))
-	sideBySide(len(lis), func(i int) {
+	sideBySide(e.comp.forms.fan, len(lis), func(i int) {
 		if held[i] {
 			blocks[i], errs[i] = e.formBlock(specs[i])
 		}
@@ -270,19 +272,14 @@ func (e *Exec) PrepLayers(lis []int, ps []*nn.LayerPlan) {
 	}
 }
 
-// sideBySide runs f for each of 0 to n-1 on as many goroutines as the
-// process runs, each taking the next.
-func sideBySide(n int, f func(int)) {
-	var next atomic.Int64
-	var wg sync.WaitGroup
-	for range min(runtime.GOMAXPROCS(0), n) {
-		wg.Go(func() {
-			for i := int(next.Add(1)) - 1; i < n; i = int(next.Add(1)) - 1 {
-				f(i)
-			}
-		})
-	}
-	wg.Wait()
+// sideBySide runs f for each of 0 to n-1 on the goroutines fan grants, each
+// taking the next (composer.Fan.Each).
+func sideBySide(fan composer.Fan, n int, f func(int)) {
+	fan.Each(n, func(take func() (int, bool)) {
+		for i, ok := take(); ok; i, ok = take() {
+			f(i)
+		}
+	})
 }
 
 // specOf is what block li is composed from by plan p, its rows' table
@@ -349,6 +346,10 @@ func (e *Exec) NotePrep(err error) { e.comp.Note(err) }
 
 // SetSpinning sets whether the execution's idle workers spin (nn.Spinner).
 func (e *Exec) SetSpinning(on bool) { e.workers.SetSpinning(on) }
+
+// SpinFor has the execution's idle workers spin for d before parking
+// (nn.Spinner).
+func (e *Exec) SpinFor(d time.Duration) { e.workers.SetSpinFor(d) }
 
 // Workers is the execution's worker count (nn.Threaded).
 func (e *Exec) Workers() int { return e.workers.Workers() }
@@ -478,8 +479,14 @@ func (e *Exec) leave() {
 	}
 }
 
-// Decoding records that the instance is decoding now (nn.DecodeSharer).
-func (e *Exec) Decoding() { e.seat.Touch() }
+// Decoding records that the instance is decoding now (nn.DecodeSharer), on
+// its seat and on the crews every model's instances share (sched.Crews.Ran).
+func (e *Exec) Decoding() {
+	e.seat.Touch()
+	if e.cpu != nil {
+		e.cpu.crews.Ran()
+	}
+}
 
 // OthersDecoding reports whether another instance on the CPU device is
 // decoding (nn.DecodeSharer).
@@ -553,7 +560,20 @@ func (e *Exec) AccountOn(dev string) (nn.Account, bool) {
 	if dev != nn.CPU {
 		return nn.Account{}, false
 	}
-	return nn.Account{Steps: e.steps, Forms: e.Composed(), Asks: e.comp.forms.Asks(), Composing: e.comp.forms.Took(), Passes: e.comp.forms.PassTimes(), FormErr: e.comp.Err()}, true
+	return nn.Account{Steps: e.steps, Forms: e.Composed(), Asks: e.comp.forms.Asks(), Composing: e.comp.forms.Took(), Forming: e.comp.forms.Forming(), Passes: e.comp.forms.PassTimes(), FormErr: e.comp.Err(),
+		RowsDeclined: e.rowsDeclined()}, true
+}
+
+// rowsDeclined is every block of the device whose form of several rows was
+// refused.
+func (e *Exec) rowsDeclined() []nn.RowsDecline {
+	var ds []nn.RowsDecline
+	for li, cb := range e.blocks {
+		if cb != nil && cb.F != nil && cb.Rows == nil {
+			ds = append(ds, nn.RowsDecline{Block: li, Why: cb.RowsWhy, Err: cb.RowsErr})
+		}
+	}
+	return ds
 }
 
 // BeginPrefill starts a prompt as a phase of the device's workers, on its
@@ -678,6 +698,8 @@ type Step struct {
 	Tensors           Tensors
 	RecLi, Slot       int
 	RecState, RecConv unsafe.Pointer
+	// Prompt says the row is a prompt's (Row.Prompt).
+	Prompt bool
 }
 
 // Run runs block li's form of one row over st, its weights bound by b, or
@@ -705,7 +727,7 @@ func (e *Exec) Run(li int, st *Step, b *Bindings) (nn.Decline, error) {
 	r := Row{X: st.X, Stride: st.Stride, CS: st.CS, Side: st.Side, Pages: hb.Pages,
 		KeyStart: hb.KeyStart, Pos: st.Pos, PagePos: hb.PagePos, Tok: st.Tok, Toks: st.Toks, RecLi: st.RecLi, Weights: w,
 		Faults: st.Faults, Keys: hb.Keys, Values: hb.Values, RecState: st.RecState, RecConv: st.RecConv, Slot: st.Slot,
-		Hists: hb.Hists, Req: st.Req, Cut: st.Cut}
+		Hists: hb.Hists, Req: st.Req, Cut: st.Cut, Prompt: st.Prompt}
 	if err := e.rows.Row(li, cb, &r); err != nil {
 		return nn.DeclineServes, err
 	}

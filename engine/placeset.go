@@ -82,7 +82,7 @@ func (s *Instance) PlaceBlocks(lo, hi int) (n int, err error) {
 func (s *Instance) placeOntoSet(lo, hi int, devs []string) (placed []int, err error) {
 	defer func() { err = s.settled(err) }()
 	lo, hi = s.groupWhole(lo, hi)
-	if err := s.vacate(lo, hi); err != nil {
+	if _, _, err := s.vacate(lo, hi); err != nil {
 		return nil, err
 	}
 	// "" is the tier's own choice among every device it holds (placeOnto).
@@ -142,9 +142,7 @@ func (s *Instance) placeOnto(lo, hi int, to string, ahead *PendingMove) ([]int, 
 	// device forms what a prompt, a step of rows and a picture of each width
 	// read over the blocks it now holds, so no step after the move composes.
 	if pl, ok := s.ld.(nn.Placer); ok {
-		pl.BeginPlacement()
-		s.offerRange(lo, hi)
-		pl.EndPlacement()
+		s.offerPlaced(pl, lo, hi)
 	} else {
 		s.offerRange(lo, hi)
 	}

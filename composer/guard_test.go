@@ -33,7 +33,7 @@ func TestGuardedPhaseIsTheWarpsOwn(t *testing.T) {
 		_, codes, err := composer.Default().Form(composer.Request{Graph: h.G,
 			Formats: map[jlm.Role]jlm.Type{jlm.RoleOutput: jlm.TypeQ8},
 			Step:    composer.Step{Rows: 1, ActWindow: c.window},
-			Device:  composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32, Units: 80}})
+			Device:  composer.Device{Kind: composer.DeviceGPU, GroupShared: 48 << 10, Slots: 80 * 2048, Lanes: 32, Units: 80}})
 		if err != nil {
 			t.Fatalf("%d wide, window %d: %v", c.width, c.window, err)
 		}

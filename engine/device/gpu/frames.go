@@ -167,28 +167,48 @@ func (g *GPU) FramesOf(dev string, f *jlm.File) *jlm.Frames {
 // sizeFrames sizes this card's frames over f to their staging and the banks
 // of the blocks it streams or has streamed -- a streamed block's experts are
 // read every token, and frames that keep them are what keeps that read off
-// the disk -- capped at the plan's page budget. Frames whose expert pages
-// come from the host's frames (jlm.Frames.SetSource) keep their staging
-// alone: the host holds the banks, once, within its own budget.
+// the disk -- capped at the plan's page budget. Frames with a source
+// (jlm.Frames.SetSource) whose banks all stream out of the host's frames
+// keep their staging alone: the host holds the banks, once, within its own
+// budget. A bank streamed out of the card's own frames is held there
+// whatever their source: a source such as the page cache's view keeps a
+// page by its own policy, and a miss copied out of it every token is a copy
+// the frames that keep the bank do not make. Frames that hold every bank
+// they stream keep the expert pages they read (jlm.Frames.KeepExperts):
+// the host holds no second copy of them.
 func (g *devTier) sizeFrames(f *jlm.File) {
 	if f == nil {
 		return
 	}
-	g.mu.Lock()
-	need, _ := g.streamedBanks()
-	g.mu.Unlock()
-	g.framesMu.Lock()
-	fr := g.frames.by[f]
+	fr, keep, b := g.frameBudget(f, g.banksStreamed(f))
 	if fr == nil {
-		g.framesMu.Unlock()
 		return
 	}
-	if src := fr.Source(); src != nil && src.CacheView() != src {
+	fr.KeepExperts(keep)
+	fr.SetBudget(b)
+}
+
+// banksStreamed is streamedBanks for a caller not holding g.mu.
+func (g *devTier) banksStreamed(f *jlm.File) uint64 {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.streamedBanks(f)
+}
+
+// frameBudget is sizeFrames' budget b for f's frames fr, nil when the card
+// has none, with need bytes of banks streamed: keep says the frames keep
+// their experts.
+func (g *devTier) frameBudget(f *jlm.File, need uint64) (fr *jlm.Frames, keep bool, b uint64) {
+	g.framesMu.Lock()
+	defer g.framesMu.Unlock()
+	g.lockFault("frames")
+	fr = g.frames.by[f]
+	if fr == nil {
+		return nil, false, 0
+	}
+	if src := fr.Source(); src != nil && src.CacheView() != src && need == 0 {
 		g.frames.held[f], g.frames.whole[f] = 0, false
-		b := g.frames.stage[f]
-		g.framesMu.Unlock()
-		fr.SetBudget(b)
-		return
+		return fr, false, g.frames.stage[f]
 	}
 	// A bank no block streams now keeps its frames while the cap allows: the
 	// next instance to stream it would read it from the disk again.
@@ -197,10 +217,50 @@ func (g *devTier) sizeFrames(f *jlm.File) {
 		held = c
 	}
 	g.frames.held[f] = held
-	g.frames.whole[f] = held >= need
-	b := g.frames.stage[f] + held
-	g.framesMu.Unlock()
-	fr.SetBudget(b)
+	whole := held >= need
+	g.frames.whole[f] = whole
+	return fr, whole && need > 0, g.frames.stage[f] + held
+}
+
+// warmBanks is every streamed bank warmStreams may warm, for a caller not
+// holding g.mu.
+func (g *devTier) warmBanks() []warmBank {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.lockFault("warm")
+	var ws []warmBank
+	for _, l := range g.layers {
+		if l == nil || l.stream == nil {
+			continue
+		}
+		if st := l.stream; st.pre != nil && st.fr != nil && st.nExpert > 0 {
+			w := warmBank{pre: st.pre, fr: st.fr, n: st.nExpert}
+			if st.host {
+				w.src, w.first = st.fr, st.fr.File().FirstExpertPage(st.li)
+			}
+			ws = append(ws, w)
+		}
+	}
+	return ws
+}
+
+// wholeBanks keeps at the front of ws the n banks whose frames hold their
+// file whole, or that read from the host's frames, for a caller not holding
+// g.framesMu; fromCache says every one reads through the host's cache.
+func (g *devTier) wholeBanks(ws []warmBank) (n int, fromCache bool) {
+	g.framesMu.Lock()
+	defer g.framesMu.Unlock()
+	fromCache = true
+	for _, w := range ws {
+		if g.frames.whole[w.fr.File()] || w.src != nil && w.first >= 0 {
+			ws[n] = w
+			n++
+			if src := w.fr.Source(); w.src != nil || src == nil || src.CacheView() != src {
+				fromCache = false
+			}
+		}
+	}
+	return n, fromCache
 }
 
 // warmStreams reads every expert of every block this card streams into its
@@ -215,34 +275,8 @@ func (g *devTier) sizeFrames(f *jlm.File) {
 // costs a check. A warm under way stops first.
 func (g *devTier) warmStreams(placing bool) {
 	g.stopWarm()
-	var ws []warmBank
-	g.mu.Lock()
-	for _, l := range g.layers {
-		if l == nil || l.stream == nil {
-			continue
-		}
-		if st := l.stream; st.pre != nil && st.fr != nil && st.nExpert > 0 {
-			w := warmBank{pre: st.pre, fr: st.fr, n: st.nExpert}
-			if st.host {
-				w.src, w.first = st.fr, st.fr.File().FirstExpertPage(st.li)
-			}
-			ws = append(ws, w)
-		}
-	}
-	g.mu.Unlock()
-	g.framesMu.Lock()
-	n := 0
-	fromCache := true
-	for _, w := range ws {
-		if g.frames.whole[w.fr.File()] || w.src != nil && w.first >= 0 {
-			ws[n] = w
-			n++
-			if src := w.fr.Source(); w.src != nil || src == nil || src.CacheView() != src {
-				fromCache = false
-			}
-		}
-	}
-	g.framesMu.Unlock()
+	ws := g.warmBanks()
+	n, fromCache := g.wholeBanks(ws)
 	if n == 0 {
 		return
 	}
@@ -436,8 +470,8 @@ type pinnedSet struct {
 // park keeps what the frames give back while on is set.
 func (s *pinnedSet) park(on bool) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.parking = on
-	s.mu.Unlock()
 }
 
 // keep holds b spare while parking, and reports whether it did.
@@ -546,11 +580,18 @@ func (s *pinnedSet) holds(p []byte) bool {
 func (g *GPU) HostSourcedPages() int64 {
 	var n int64
 	for _, d := range g.devs {
-		d.framesMu.Lock()
-		for _, fr := range d.frames.by {
-			n += fr.SourcedPages()
-		}
-		d.framesMu.Unlock()
+		n += d.sourcedPages()
+	}
+	return n
+}
+
+// sourcedPages is HostSourcedPages on d, for a caller not holding
+// d.framesMu.
+func (d *devTier) sourcedPages() (n int64) {
+	d.framesMu.Lock()
+	defer d.framesMu.Unlock()
+	for _, fr := range d.frames.by {
+		n += fr.SourcedPages()
 	}
 	return n
 }
@@ -562,15 +603,24 @@ func (g *GPU) HostSourced() (copied, handed int64) {
 	var srcs [8]*jlm.Frames
 	seen := srcs[:0]
 	for _, d := range g.devs {
-		d.framesMu.Lock()
-		for _, fr := range d.frames.by {
-			copied += fr.Sourced()
-			if s := fr.Source(); s != nil && !slices.Contains(seen, s) {
-				seen = append(seen, s)
-				handed += s.Adopted()
-			}
-		}
-		d.framesMu.Unlock()
+		var c, h int64
+		c, h, seen = d.sourced(seen)
+		copied, handed = copied+c, handed+h
 	}
 	return copied, handed
+}
+
+// sourced is HostSourced on d, the host's frames in seen counted already,
+// for a caller not holding d.framesMu.
+func (d *devTier) sourced(seen []*jlm.Frames) (copied, handed int64, _ []*jlm.Frames) {
+	d.framesMu.Lock()
+	defer d.framesMu.Unlock()
+	for _, fr := range d.frames.by {
+		copied += fr.Sourced()
+		if s := fr.Source(); s != nil && !slices.Contains(seen, s) {
+			seen = append(seen, s)
+			handed += s.Adopted()
+		}
+	}
+	return copied, handed, seen
 }

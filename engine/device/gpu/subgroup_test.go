@@ -42,6 +42,10 @@ func realDevices(t *testing.T) []backend.Device {
 		if !in.Compute || !testdevices.Has(t, "vulkan", in.Index) {
 			continue
 		}
+		if in.Software {
+			t.Logf("vulkan:%d is %s, a software rasteriser and not a card: left out", in.Index, in.Name)
+			continue
+		}
 		d, err := backend.OpenVulkanWith(strconv.Itoa(in.Index), unpinned())
 		if err != nil {
 			t.Logf("vulkan:%d would not open: %v", in.Index, err)
@@ -103,7 +107,7 @@ func qkWeights(p *nn.LayerPlan) *nn.LayerWeights {
 func TestSubgroupSelectionIsByGuarantee(t *testing.T) {
 	devs := realDevices(t)
 	if len(devs) == 0 {
-		t.Skip("no GPU on this host")
+		testdevices.NoCard(t, "no GPU on this host")
 	}
 	for _, d := range devs {
 		d := d
@@ -160,6 +164,10 @@ func TestSelectionFollowsTheGuaranteeWhenPinningIsOff(t *testing.T) {
 	seen := map[int]int{}
 	for _, in := range infos {
 		if !in.Compute || !testdevices.Has(t, "vulkan", in.Index) {
+			continue
+		}
+		if in.Software {
+			t.Logf("vulkan:%d is %s, a software rasteriser and not a card: left out", in.Index, in.Name)
 			continue
 		}
 		d, err := backend.OpenVulkanWith(strconv.Itoa(in.Index), unpinned())

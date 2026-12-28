@@ -14,8 +14,8 @@ import (
 
 // statedStops is v's stop ids with the pieces the library states for a GGUF
 // of architecture arch (mjStates.Stop) that v's token table holds.
-func statedStops(arch string, v *jlm.Vocab) ([]int32, error) {
-	st, _, err := ggufStates(arch)
+func statedStops(arch string, v *jlm.Vocab, sup ...*modelJSON) ([]int32, error) {
+	st, _, err := ggufStates(arch, sup...)
 	if err != nil || st == nil || len(st.Stop) == 0 {
 		return v.Stop, err
 	}
@@ -58,16 +58,18 @@ func (gf generationFields) over(g jlm.Generation) jlm.Generation {
 	if gf.TopK != nil {
 		g.TopK = *gf.TopK
 	}
-	for _, f := range []struct {
-		from *float64
-		to   *float64
-	}{{gf.Temperature, &g.Temperature}, {gf.TopP, &g.TopP}, {gf.MinP, &g.MinP}, {gf.TypicalP, &g.TypicalP},
+	for _, f := range []overRow{{gf.Temperature, &g.Temperature}, {gf.TopP, &g.TopP}, {gf.MinP, &g.MinP}, {gf.TypicalP, &g.TypicalP},
 		{gf.RepetitionPenalty, &g.RepetitionPenalty}} {
 		if f.from != nil {
 			*f.to = *f.from
 		}
 	}
 	return g
+}
+
+type overRow struct {
+	from *float64
+	to   *float64
 }
 
 // sampling reports whether gf states any field a draw cuts or scales by.
@@ -127,13 +129,15 @@ func hfGeneration(dir hfDir) (*jlm.Generation, error) {
 
 // generationKeys is generation.json: the GGUF key of each sampling field.
 func generationKeys() (map[string]string, error) {
-	var keys struct {
-		GGUF map[string]string `json:"gguf"`
-	}
+	var keys generationKeysKeys
 	if err := json.Unmarshal(generationJSON, &keys); err != nil {
 		return nil, fmt.Errorf("convert: generation.json: %w", err)
 	}
 	return keys.GGUF, nil
+}
+
+type generationKeysKeys struct {
+	GGUF map[string]string `json:"gguf"`
 }
 
 // ggufGeneration is the draw a GGUF states, over GenerationConfig's
@@ -144,12 +148,12 @@ func generationKeys() (map[string]string, error) {
 // field samples at its temperature (0 the greedy draw), one stating none
 // is greedy. Each field the file states is added to taken where that is not
 // nil.
-func ggufGeneration(f *meta.File, taken map[string]bool) (*jlm.Generation, error) {
+func ggufGeneration(f *meta.File, taken map[string]bool, sup ...*modelJSON) (*jlm.Generation, error) {
 	keys, err := generationKeys()
 	if err != nil {
 		return nil, err
 	}
-	st, _, err := ggufStates(f.Arch())
+	st, _, err := ggufStates(f.Arch(), sup...)
 	if err != nil {
 		return nil, err
 	}

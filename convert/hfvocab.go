@@ -27,27 +27,31 @@ import (
 
 // hfTokenizer is the subset of tokenizer.json this converter reads.
 type hfTokenizer struct {
-	AddedTokens []struct {
-		ID         int32  `json:"id"`
-		Content    string `json:"content"`
-		Special    bool   `json:"special"`
-		LStrip     bool   `json:"lstrip"`
-		RStrip     bool   `json:"rstrip"`
-		Normalized bool   `json:"normalized"`
-		SingleWord bool   `json:"single_word"`
-	} `json:"added_tokens"`
-	PostProcessor json.RawMessage `json:"post_processor"`
-	Model         struct {
-		Type         string            `json:"type"`
-		Vocab        map[string]int32  `json:"vocab"`
-		Merges       []json.RawMessage `json:"merges"`
-		IgnoreMerges bool              `json:"ignore_merges"`
-		ByteFallback bool              `json:"byte_fallback"`
-		UnkToken     *string           `json:"unk_token"`
-		// WordPiece's two parameters.
-		ContinuingSubwordPrefix string `json:"continuing_subword_prefix"`
-		MaxInputCharsPerWord    int    `json:"max_input_chars_per_word"`
-	} `json:"model"`
+	AddedTokens   []hfTokenizerAddedTokens `json:"added_tokens"`
+	PostProcessor json.RawMessage          `json:"post_processor"`
+	Model         hfTokenizerModel         `json:"model"`
+}
+
+type hfTokenizerModel struct {
+	Type         string            `json:"type"`
+	Vocab        map[string]int32  `json:"vocab"`
+	Merges       []json.RawMessage `json:"merges"`
+	IgnoreMerges bool              `json:"ignore_merges"`
+	ByteFallback bool              `json:"byte_fallback"`
+	UnkToken     *string           `json:"unk_token"`
+	// WordPiece's two parameters.
+	ContinuingSubwordPrefix string `json:"continuing_subword_prefix"`
+	MaxInputCharsPerWord    int    `json:"max_input_chars_per_word"`
+}
+
+type hfTokenizerAddedTokens struct {
+	ID         int32  `json:"id"`
+	Content    string `json:"content"`
+	Special    bool   `json:"special"`
+	LStrip     bool   `json:"lstrip"`
+	RStrip     bool   `json:"rstrip"`
+	Normalized bool   `json:"normalized"`
+	SingleWord bool   `json:"single_word"`
 }
 
 // hfTokenizerConfig is the subset of tokenizer_config.json this converter
@@ -69,10 +73,12 @@ type hfTokenizerConfig struct {
 	TokenizerClass string `json:"tokenizer_class"`
 	// AddedTokensDecoder is where a tokenizer with no tokenizer.json names
 	// its specials: id -> content (tiktoken.go).
-	AddedTokensDecoder map[string]struct {
-		Content string `json:"content"`
-		Special bool   `json:"special"`
-	} `json:"added_tokens_decoder"`
+	AddedTokensDecoder map[string]hfTokenizerConfigAddedTokensDecoder `json:"added_tokens_decoder"`
+}
+
+type hfTokenizerConfigAddedTokensDecoder struct {
+	Content string `json:"content"`
+	Special bool   `json:"special"`
 }
 
 // hfVocabOf builds the container's tokenizer section out of dir.
@@ -104,30 +110,40 @@ func hfVocabOf(dir hfDir, nvocab uint32) (*jlm.Vocab, error) {
 		return nil, fmt.Errorf("convert: %s: tokenizer model %q is not implemented "+
 			"from a tokenizer.json (BPE and WordPiece are)", p, tj.Model.Type)
 	}
-	var shape struct {
-		Normalizer   json.RawMessage `json:"normalizer"`
-		PreTokenizer json.RawMessage `json:"pre_tokenizer"`
-	}
+	var shape hfVocabOfShape
 	if err := json.Unmarshal(b, &shape); err != nil {
+		return nil, fmt.Errorf("convert: %s: %w", p, err)
+	}
+	// The normalizer is read as data, in the file's order, exactly as the
+	// pre-tokenizer beside it is (pretok.ParseNormalizer): the three readers
+	// below decide which stages their algorithm already says (the WordPiece
+	// stage, the escape to U+2581, a leading NFC) and state the rest in the
+	// container.
+	norms, err := pretok.ParseNormalizerValue(shape.Normalizer)
+	if err != nil {
 		return nil, fmt.Errorf("convert: %s: %w", p, err)
 	}
 	v := &jlm.Vocab{Kind: jlm.VocabBPE, BOS: -1, EOS: -1, Unk: -1, Pad: -1, Sep: -1, Mask: -1}
 	spm := false
+	var lead []pretok.Norm
 	if wpm {
-		wp, err := hfWordPieceShape(&tj, shape.Normalizer, shape.PreTokenizer)
+		wp, err := hfWordPieceShape(&tj, norms, shape.PreTokenizer)
 		if err != nil {
 			return nil, fmt.Errorf("convert: %s: %w", p, err)
 		}
 		v.Kind, v.Pre = jlm.VocabWPM, []jlm.PreOp{wp}
 	} else {
 		var prefix bool
-		if spm, prefix, err = hfSPMShape(tj.Model.ByteFallback, shape.Normalizer, shape.PreTokenizer); err != nil {
+		if spm, prefix, lead, err = hfSPMShape(tj.Model.ByteFallback, norms, shape.PreTokenizer); err != nil {
 			return nil, fmt.Errorf("convert: %s: %w", p, err)
 		}
 		v.IgnoreMerges = tj.Model.IgnoreMerges
 		v.ByteFallback = tj.Model.ByteFallback
 		if spm {
 			v.Kind, v.AddSpacePrefix = jlm.VocabSPM, prefix
+			if v.Norm, err = containerNormOps(lead); err != nil {
+				return nil, fmt.Errorf("convert: %s: %w", p, err)
+			}
 		}
 	}
 
@@ -196,13 +212,14 @@ func hfVocabOf(dir hfDir, nvocab uint32) (*jlm.Vocab, error) {
 		if v.Pre, err = containerPreOps(ops); err != nil {
 			return nil, fmt.Errorf("convert: %s: %w", p, err)
 		}
-		nfc, err := hfByteLevelNormalizer(shape.Normalizer)
+		stages, nfc, err := hfByteLevelNorms(norms)
 		if err != nil {
 			return nil, fmt.Errorf("convert: %s: %w", p, err)
 		}
 		if nfc {
 			v.Pre = append([]jlm.PreOp{{Kind: jlm.PreNFC}}, v.Pre...)
 		}
+		v.Norm = stages
 	}
 	// PreName records provenance only (see format/jlm/vocab.go): here it says the
 	// stages were read off the model's own artefact rather than off a name.
@@ -219,10 +236,7 @@ func hfVocabOf(dir hfDir, nvocab uint32) (*jlm.Vocab, error) {
 			index[s] = int32(i)
 		}
 	}
-	for _, s := range []struct {
-		raw json.RawMessage
-		dst *int32
-	}{
+	for _, s := range []hfVocabOfRow{
 		{tc.BOS, &v.BOS}, {tc.EOS, &v.EOS}, {tc.Unk, &v.Unk},
 		{tc.Pad, &v.Pad}, {tc.Sep, &v.Sep}, {tc.Mask, &v.Mask},
 	} {
@@ -271,12 +285,26 @@ func hfVocabOf(dir hfDir, nvocab uint32) (*jlm.Vocab, error) {
 	return v, nil
 }
 
+type hfVocabOfRow struct {
+	raw json.RawMessage
+	dst *int32
+}
+
+type hfVocabOfShape struct {
+	Normalizer   json.RawMessage `json:"normalizer"`
+	PreTokenizer json.RawMessage `json:"pre_tokenizer"`
+}
+
 // hfWordPieceShape reads a WordPiece tokenizer.json's normalizer and
 // pre-tokenizer as the one stage tok runs for them (jlm.PreWordPiece): a
 // BertNormalizer that cleans the text and splits CJK ideographs, then a
-// BertPreTokenizer. strip_accents absent or null follows lowercase, as in the
-// tokenizers library. Anything else is refused by name.
-func hfWordPieceShape(tj *hfTokenizer, norm, pre json.RawMessage) (jlm.PreOp, error) {
+// BertPreTokenizer. strip_accents absent or null follows lowercase, which
+// pretok resolves at the parse. Anything else is refused by name.
+//
+// It stays one fused stage because tok's WordPiece fuses it: words() cleans,
+// folds, strips and splits in one pass over the runes, so a pipeline of
+// stages before it has nowhere to run.
+func hfWordPieceShape(tj *hfTokenizer, norms []pretok.Norm, pre json.RawMessage) (jlm.PreOp, error) {
 	if tj.Model.ContinuingSubwordPrefix != "##" {
 		return jlm.PreOp{}, fmt.Errorf("WordPiece continuing_subword_prefix %q is not implemented (\"##\" is)",
 			tj.Model.ContinuingSubwordPrefix)
@@ -284,31 +312,24 @@ func hfWordPieceShape(tj *hfTokenizer, norm, pre json.RawMessage) (jlm.PreOp, er
 	if n := tj.Model.MaxInputCharsPerWord; n != 0 && n != 100 {
 		return jlm.PreOp{}, fmt.Errorf("WordPiece max_input_chars_per_word %d is not implemented (100 is)", n)
 	}
-	var p struct {
-		Type string `json:"type"`
-	}
+	var p hfWordPieceShapeP
 	if err := json.Unmarshal(pre, &p); err != nil || p.Type != "BertPreTokenizer" {
 		return jlm.PreOp{}, fmt.Errorf("a WordPiece pre-tokenizer %s is not implemented (BertPreTokenizer is)", pre)
 	}
-	var n struct {
-		Type         string `json:"type"`
-		CleanText    *bool  `json:"clean_text"`
-		ChineseChars *bool  `json:"handle_chinese_chars"`
-		StripAccents *bool  `json:"strip_accents"`
-		Lowercase    *bool  `json:"lowercase"`
+	if len(norms) != 1 || norms[0].Kind != pretok.NormBert {
+		return jlm.PreOp{}, fmt.Errorf("a WordPiece normalizer %s is not implemented (BertNormalizer is): "+
+			"the WordPiece stage cleans, folds, strips and splits in one pass, so a stage of its own "+
+			"before it has nowhere to run", normNames(norms))
 	}
-	if err := json.Unmarshal(norm, &n); err != nil || n.Type != "BertNormalizer" {
-		return jlm.PreOp{}, fmt.Errorf("a WordPiece normalizer %s is not implemented (BertNormalizer is)", norm)
-	}
-	if (n.CleanText != nil && !*n.CleanText) || (n.ChineseChars != nil && !*n.ChineseChars) {
+	n := norms[0]
+	if !n.CleanText || !n.ChineseChars {
 		return jlm.PreOp{}, fmt.Errorf("a BertNormalizer without clean_text or handle_chinese_chars is not implemented")
 	}
-	lower := n.Lowercase == nil || *n.Lowercase
-	strip := lower
-	if n.StripAccents != nil {
-		strip = *n.StripAccents
-	}
-	return jlm.PreOp{Kind: jlm.PreWordPiece, CaseFold: lower, LetterMarks: !strip}, nil
+	return jlm.PreOp{Kind: jlm.PreWordPiece, CaseFold: n.Lowercase, LetterMarks: !n.StripAccents}, nil
+}
+
+type hfWordPieceShapeP struct {
+	Type string `json:"type"`
 }
 
 // wordPieceText writes WordPiece's pieces as tok matches them: a
@@ -323,37 +344,22 @@ func wordPieceText(toks []string) {
 	}
 }
 
-// hfByteLevelNormalizer reads a byte-level BPE tokenizer's normalizer: none,
-// or NFC (alone or the one entry of a Sequence). Any other is refused, since
-// it would tokenize a different string.
-func hfByteLevelNormalizer(norm json.RawMessage) (nfc bool, err error) {
-	if len(norm) == 0 || string(norm) == "null" {
-		return false, nil
+// hfByteLevelNorms states a byte-level BPE tokenizer's normalizer: the stages
+// the container carries, and whether the whole pipeline is the single NFC that
+// a leading jlm.PreNFC already says.
+//
+// NFC alone keeps its old spelling so that every container written before
+// Vocab.Norm existed is byte-for-byte what it was -- the field is a record for
+// what that spelling cannot say, not a second way to say the same thing.
+func hfByteLevelNorms(norms []pretok.Norm) (ops []jlm.NormOp, nfcOnly bool, err error) {
+	switch {
+	case len(norms) == 0:
+		return nil, false, nil
+	case len(norms) == 1 && norms[0].Kind == pretok.NormNFC:
+		return nil, true, nil
 	}
-	var n struct {
-		Type        string            `json:"type"`
-		Normalizers []json.RawMessage `json:"normalizers"`
-	}
-	if err := json.Unmarshal(norm, &n); err != nil {
-		return false, err
-	}
-	nodes := []json.RawMessage{norm}
-	if n.Type == "Sequence" {
-		nodes = n.Normalizers
-	}
-	for _, raw := range nodes {
-		var x struct {
-			Type string `json:"type"`
-		}
-		if err := json.Unmarshal(raw, &x); err != nil {
-			return false, err
-		}
-		if x.Type != "NFC" {
-			return false, fmt.Errorf("a byte-level tokenizer with a %q normalizer is not implemented (NFC is)", x.Type)
-		}
-		nfc = true
-	}
-	return nfc, nil
+	ops, err = containerNormOps(norms)
+	return ops, false, err
 }
 
 // hfSPMShape reports whether a tokenizer.json is sentencepiece BPE in
@@ -364,35 +370,27 @@ func hfByteLevelNormalizer(norm json.RawMessage) (nfc bool, err error) {
 // Replace " " -> "▁") with no pre-tokenizer (llama, gemma), as a Metaspace
 // pre-tokenizer with split false (mixtral), or as that normalizer under a Split
 // the normalizer has already made inert (gemma4). A Metaspace that splits is a
-// different algorithm (no merge crosses a ▁) and any other normalizer
-// tokenizes a different string; both are refused. The prefix is the file's,
-// not the family's: gemma has no Prepend.
-func hfSPMShape(byteFallback bool, norm, pre json.RawMessage) (spm, prefix bool, err error) {
+// different algorithm (no merge crosses a ▁) and is refused. The prefix is the
+// file's, not the family's: gemma has no Prepend.
+//
+// lead is every stage the file states before the escape, which the container
+// carries (Vocab.Norm).
+func hfSPMShape(byteFallback bool, norms []pretok.Norm, pre json.RawMessage) (spm, prefix bool, lead []pretok.Norm, err error) {
 	null := func(r json.RawMessage) bool { return len(r) == 0 || string(r) == "null" }
 	if !byteFallback {
-		return false, false, nil
+		return false, false, nil, nil
 	}
 	escaped := false
 	splitOn := ""
 	if !null(pre) {
-		var m struct {
-			Type           string `json:"type"`
-			Replacement    string `json:"replacement"`
-			PrependScheme  string `json:"prepend_scheme"`
-			AddPrefixSpace *bool  `json:"add_prefix_space"`
-			Split          *bool  `json:"split"`
-			Invert         bool   `json:"invert"`
-			Pattern        struct {
-				String *string `json:"String"`
-			} `json:"pattern"`
-		}
+		var m hfSPMShapeM
 		if err := json.Unmarshal(pre, &m); err != nil {
-			return false, false, err
+			return false, false, nil, err
 		}
 		switch {
 		case m.Type == "Metaspace":
 			if m.Replacement != "\u2581" || m.Split == nil || *m.Split {
-				return false, false, fmt.Errorf("a Metaspace pre-tokenizer that splits, or "+
+				return false, false, nil, fmt.Errorf("a Metaspace pre-tokenizer that splits, or "+
 					"replaces with %q, is not implemented", m.Replacement)
 			}
 			switch {
@@ -402,7 +400,7 @@ func hfSPMShape(byteFallback bool, norm, pre json.RawMessage) (spm, prefix bool,
 			case m.PrependScheme == "" && m.AddPrefixSpace != nil:
 				prefix = *m.AddPrefixSpace
 			default:
-				return false, false, fmt.Errorf("Metaspace prepend_scheme %q", m.PrependScheme)
+				return false, false, nil, fmt.Errorf("Metaspace prepend_scheme %q", m.PrependScheme)
 			}
 			escaped = true
 		case m.Type == "Split" && !m.Invert && m.Pattern.String != nil:
@@ -413,59 +411,57 @@ func hfSPMShape(byteFallback bool, norm, pre json.RawMessage) (spm, prefix bool,
 			// the normalizer replaces is read below.
 			splitOn = *m.Pattern.String
 		default:
-			return false, false, nil
+			return false, false, nil, nil
 		}
 	}
-	if !null(norm) {
-		var n struct {
-			Type        string            `json:"type"`
-			Normalizers []json.RawMessage `json:"normalizers"`
-		}
-		if err := json.Unmarshal(norm, &n); err != nil {
-			return false, false, err
-		}
-		nodes := []json.RawMessage{norm}
-		if n.Type == "Sequence" {
-			nodes = n.Normalizers
-		}
-		for _, raw := range nodes {
-			var x struct {
-				Type    string `json:"type"`
-				Prepend string `json:"prepend"`
-				Content string `json:"content"`
-				Pattern struct {
-					String *string `json:"String"`
-				} `json:"pattern"`
+	// The escape stages are what this encoder does itself (encodeSPMRun), so
+	// they are read off the file rather than stored; everything stated before
+	// them is the leading pipeline the container carries. A stage stated
+	// AFTER one of them would have to run after the escape, which this
+	// encoder cannot do, and is refused rather than quietly reordered.
+	for _, n := range norms {
+		switch {
+		case n.Kind == pretok.NormPrepend && n.Content == "\u2581":
+			prefix = true
+		case n.Kind == pretok.NormReplace && !n.Regex && n.Pattern == " " && n.Content == "\u2581":
+			escaped = true
+			if splitOn == " " {
+				splitOn = ""
 			}
-			if err := json.Unmarshal(raw, &x); err != nil {
-				return false, false, err
+		default:
+			if prefix || escaped {
+				return false, false, nil, fmt.Errorf("a sentencepiece-style tokenizer states a %v "+
+					"normalizer after its escape to \u2581, and the escape runs last here, so the "+
+					"order would not be the file's", n.Kind)
 			}
-			switch {
-			case x.Type == "Prepend" && x.Prepend == "\u2581":
-				prefix = true
-			case x.Type == "Replace" && x.Pattern.String != nil && *x.Pattern.String == " " &&
-				x.Content == "\u2581":
-				escaped = true
-				if splitOn == " " {
-					splitOn = ""
-				}
-			default:
-				return false, false, fmt.Errorf("a sentencepiece-style tokenizer with a %q "+
-					"normalizer is not implemented", x.Type)
-			}
+			lead = append(lead, n)
 		}
 	}
 	if splitOn != "" {
-		return false, false, fmt.Errorf("a Split pre-tokenizer on %q the normalizer does not replace "+
+		return false, false, nil, fmt.Errorf("a Split pre-tokenizer on %q the normalizer does not replace "+
 			"is not implemented", splitOn)
 	}
 	if !escaped {
 		// Byte fallback with nothing that turns a space into ▁ is not a shape
 		// any engine here tokenizes; say so rather than guess which one.
-		return false, false, fmt.Errorf("byte_fallback is set and nothing escapes spaces " +
+		return false, false, nil, fmt.Errorf("byte_fallback is set and nothing escapes spaces " +
 			"to \u2581: neither sentencepiece nor byte-level BPE")
 	}
-	return true, prefix, nil
+	return true, prefix, lead, nil
+}
+
+type hfSPMShapeM struct {
+	Type           string            `json:"type"`
+	Replacement    string            `json:"replacement"`
+	PrependScheme  string            `json:"prepend_scheme"`
+	AddPrefixSpace *bool             `json:"add_prefix_space"`
+	Split          *bool             `json:"split"`
+	Invert         bool              `json:"invert"`
+	Pattern        hfSPMShapePattern `json:"pattern"`
+}
+
+type hfSPMShapePattern struct {
+	String *string `json:"String"`
 }
 
 // hfSPMKinds marks the byte tokens, which is what tok's SPM decoder keys on:
@@ -599,13 +595,15 @@ func hfTokenContent(raw json.RawMessage) (string, bool) {
 	if err := json.Unmarshal(raw, &s); err == nil {
 		return s, s != ""
 	}
-	var o struct {
-		Content string `json:"content"`
-	}
+	var o hfTokenContentO
 	if err := json.Unmarshal(raw, &o); err == nil && o.Content != "" {
 		return o.Content, true
 	}
 	return "", false
+}
+
+type hfTokenContentO struct {
+	Content string `json:"content"`
 }
 
 // hfTemplateAdds reads a post_processor and reports whether it prepends and
@@ -669,21 +667,7 @@ func hfTemplateIDs(raw json.RawMessage, ntok int) (first, last int32, ok bool) {
 	if len(raw) == 0 || string(raw) == "null" {
 		return -1, -1, false
 	}
-	type piece struct {
-		SpecialToken *struct {
-			ID string `json:"id"`
-		} `json:"SpecialToken"`
-	}
-	var node struct {
-		Type          string            `json:"type"`
-		Processors    []json.RawMessage `json:"processors"`
-		Single        []piece           `json:"single"`
-		SpecialTokens map[string]struct {
-			IDs []int32 `json:"ids"`
-		} `json:"special_tokens"`
-		CLS []json.RawMessage `json:"cls"`
-		SEP []json.RawMessage `json:"sep"`
-	}
+	var node hfTemplateIDsNode
 	if err := json.Unmarshal(raw, &node); err != nil {
 		return -1, -1, false
 	}
@@ -724,6 +708,23 @@ func hfTemplateIDs(raw json.RawMessage, ntok int) (first, last int32, ok bool) {
 	return first, last, first >= 0 && last >= 0
 }
 
+type hfTemplateIDsNode struct {
+	Type          string                                `json:"type"`
+	Processors    []json.RawMessage                     `json:"processors"`
+	Single        []piece                               `json:"single"`
+	SpecialTokens map[string]hfTemplateIDsSpecialTokens `json:"special_tokens"`
+	CLS           []json.RawMessage                     `json:"cls"`
+	SEP           []json.RawMessage                     `json:"sep"`
+}
+
+type hfTemplateIDsSpecialTokens struct {
+	IDs []int32 `json:"ids"`
+}
+
+type pieceSpecialToken struct {
+	ID string `json:"id"`
+}
+
 // hfTemplates reads chat_template, which is a string in most files and a list
 // of named templates in the rest.
 //
@@ -744,10 +745,7 @@ func hfTemplates(dir hfDir, raw json.RawMessage) ([]jlm.ChatTemplate, error) {
 		}
 		return []jlm.ChatTemplate{{Body: s}}, nil
 	}
-	var lst []struct {
-		Name     string `json:"name"`
-		Template string `json:"template"`
-	}
+	var lst []hfTemplatesLst
 	if err := json.Unmarshal(raw, &lst); err != nil {
 		return nil, fmt.Errorf("convert: %s: chat_template is neither a string nor a named list", dir)
 	}
@@ -759,6 +757,11 @@ func hfTemplates(dir hfDir, raw json.RawMessage) ([]jlm.ChatTemplate, error) {
 	// one directory produce two different containers.
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
+}
+
+type hfTemplatesLst struct {
+	Name     string `json:"name"`
+	Template string `json:"template"`
 }
 
 // hfStops is the stop set transformers' generate ends on besides the
@@ -776,12 +779,7 @@ func hfStops(dir hfDir, v *jlm.Vocab) ([]int32, error) {
 			return nil, nil
 		}
 	}
-	var c struct {
-		EOS        json.RawMessage `json:"eos_token_id"`
-		TextConfig *struct {
-			EOS json.RawMessage `json:"eos_token_id"`
-		} `json:"text_config"`
-	}
+	var c hfStopsC
 	if err := json.Unmarshal(b, &c); err != nil {
 		return nil, fmt.Errorf("convert: %s: %w", dir.path(name), err)
 	}
@@ -813,6 +811,15 @@ func hfStops(dir hfDir, v *jlm.Vocab) ([]int32, error) {
 	return stop, nil
 }
 
+type hfStopsC struct {
+	EOS        json.RawMessage    `json:"eos_token_id"`
+	TextConfig *hfStopsTextConfig `json:"text_config"`
+}
+
+type hfStopsTextConfig struct {
+	EOS json.RawMessage `json:"eos_token_id"`
+}
+
 // TokenizerOf is the container's tokenizer section for the model directory
 // dir, read from its tokenizer.json and tokenizer_config.json as a conversion
 // reads them. The table holds every added token, the rows a model's embedding
@@ -832,4 +839,8 @@ func TokenizerOf(dir string) (*jlm.Vocab, error) {
 		n = max(n, int(a.ID)+1)
 	}
 	return hfVocabOf(d, uint32(n))
+}
+
+type piece struct {
+	SpecialToken *pieceSpecialToken `json:"SpecialToken"`
 }

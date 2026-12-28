@@ -94,9 +94,15 @@ func Architectures() ([]string, error) {
 // Lists is the library's lists from one read of it: the GGUF architectures
 // (Architectures), the safetensors classes (HFClasses) and the graph each
 // converts to (GraphOf), absent for a name the library states no graph for.
+//
+// Pictures is the projector each class that states a picture side names,
+// which is what the safetensors path reaches of the projectors: a projector
+// no class names converts from a GGUF mmproj, or from a projectors.json a
+// caller supplies (WithProjectors).
 type Lists struct {
 	Architectures, Classes []string
 	Graphs                 map[string]string
+	Pictures               map[string]string
 }
 
 // ReadLists reads the library once for every list a caller describing it
@@ -110,10 +116,16 @@ func ReadLists() (Lists, error) {
 	if err != nil {
 		return Lists{}, err
 	}
-	l := Lists{Architectures: architecturesIn(files), Classes: slices.Sorted(maps.Keys(lib)), Graphs: map[string]string{}}
+	l := Lists{Architectures: architecturesIn(files), Classes: slices.Sorted(maps.Keys(lib)),
+		Graphs: map[string]string{}, Pictures: map[string]string{}}
 	for _, n := range slices.Concat(l.Architectures, l.Classes) {
 		if g, ok := graphIn(files, n); ok {
 			l.Graphs[n] = g
+		}
+	}
+	for _, c := range l.Classes {
+		if ps := lib[c].Pictures; ps != nil {
+			l.Pictures[c] = ps.Projector
 		}
 	}
 	return l, nil
@@ -165,13 +177,13 @@ func graphIn(files []*modelJSON, name string) (string, bool) {
 	return "", false
 }
 
-func configOf(f *meta.File) (*Config, error) { return configOfAs(f, false) }
+func configOf(f *meta.File, sup ...*modelJSON) (*Config, error) { return configOfAs(f, false, sup...) }
 
 // classConfigOf is configOf for a class's statement, whose graph may be a
 // container no GGUF reaches.
 func classConfigOf(f *meta.File) (*Config, error) { return configOfAs(f, true) }
 
-func configOfAs(f *meta.File, class bool) (*Config, error) {
+func configOfAs(f *meta.File, class bool, sup ...*modelJSON) (*Config, error) {
 	name, t, err := trunkOf(f)
 	if err != nil {
 		return nil, err
@@ -180,7 +192,7 @@ func configOfAs(f *meta.File, class bool) (*Config, error) {
 	if t != nil {
 		c, err = t.config(name, f)
 	} else {
-		c, err = configOfFile(f, class)
+		c, err = configOfFile(f, class, sup...)
 	}
 	if err != nil {
 		return nil, err
@@ -334,19 +346,22 @@ func statedQKVRows(f *meta.File, c *Config) (uint64, bool, error) {
 
 // configOfFile is configOf for every file but the ones read through a view
 // (a readout's trunk, trunk.go).
-func configOfFile(f *meta.File, class bool) (*Config, error) {
+func configOfFile(f *meta.File, class bool, sup ...*modelJSON) (*Config, error) {
 	name := f.Arch()
 	if name == towerArch {
 		return nil, fmt.Errorf("convert: %q is a vision tower, not a language model", name)
 	}
-	ok := Supported(name)
-	if st, _, err := ggufStates(name); !ok && class && err == nil && st != nil {
+	ok := Supported(name) || statesArch(sup, name)
+	if st, _, err := ggufStates(name, sup...); !ok && class && err == nil && st != nil {
 		ok = true
 	}
 	if !ok {
 		names, err := Architectures()
 		if err != nil {
 			return nil, err
+		}
+		for _, mj := range sup {
+			names = append(names, mj.GGUF...)
 		}
 		return nil, fmt.Errorf("convert: GGUF architecture %q: its graph is not stated "+
 			"over ops in convert/models (stated: %s): %w",
@@ -423,7 +438,7 @@ func configOfFile(f *meta.File, class bool) (*Config, error) {
 
 	// What the library's file states for the architecture's container, over
 	// the keys (mjStates).
-	if err := stateContainer(f, c); err != nil {
+	if err := stateContainer(f, c, sup...); err != nil {
 		return nil, err
 	}
 
@@ -554,7 +569,7 @@ func configOfFile(f *meta.File, class bool) (*Config, error) {
 
 	// The per-layer kinds are read off the tensors each layer carries, as the
 	// library states them, not off an "every fourth layer" rule.
-	if err := stateLayers(f, c, class); err != nil {
+	if err := stateLayers(f, c, class, sup...); err != nil {
 		return nil, fmt.Errorf("convert: %s: %w", name, err)
 	}
 	if c.Stated.qsa {
@@ -574,10 +589,7 @@ func configOfFile(f *meta.File, class bool) (*Config, error) {
 	// Olmo2Attention). A tensor of another width is refused here, by name, rather
 	// than read past or left short at run time.
 	if c.Flags.Has(jlm.FlagQKNormWide) {
-		for _, nw := range [2]struct {
-			n string
-			w uint64
-		}{{"attn_q_norm", uint64(c.NHead) * uint64(c.HeadDim)}, {"attn_k_norm", uint64(c.NKVHead) * uint64(c.HeadDim)}} {
+		for _, nw := range [2]configOfFileRow{{"attn_q_norm", uint64(c.NHead) * uint64(c.HeadDim)}, {"attn_k_norm", uint64(c.NKVHead) * uint64(c.HeadDim)}} {
 			n, w := nw.n, nw.w
 			if t, ok := f.Get("blk.0." + n + ".weight"); ok && (len(t.Dims) != 1 || t.Dims[0] != w) {
 				return nil, fmt.Errorf("convert: %s: blk.0.%s.weight is %v, a whole-projection norm "+
@@ -727,6 +739,11 @@ func configOfFile(f *meta.File, class bool) (*Config, error) {
 	return c, nil
 }
 
+type configOfFileRow struct {
+	n string
+	w uint64
+}
+
 // ropeScalingOf reads the rotary scaling keys into c: the context the
 // rotary was trained to, and the method rope.scaling.type names by its GGUF
 // statement in rotary.json (ggufRotary), the reads of the convention its
@@ -805,7 +822,7 @@ func ropeSectionsFit(name string, secs []int32, c *Config) error {
 }
 
 // visionOf reads a vision tower's description. A tower is its own container.
-func visionOf(f *meta.File) (*vision, *projStates, error) {
+func visionOf(f *meta.File, supplied []byte) (*vision, *projStates, error) {
 	if f.Arch() != towerArch {
 		return nil, nil, nil
 	}
@@ -826,14 +843,14 @@ func visionOf(f *meta.File) (*vision, *projStates, error) {
 		// A vision-and-audio mmproj (Gemma 4's) names each side's projector.
 		name, _ = f.KV["clip.vision.projector_type"].String()
 	}
-	lib, err := projectorLibrary()
+	lib, err := projectorLibrary(supplied)
 	if err != nil {
 		return nil, nil, err
 	}
 	p, ok := lib[name]
 	if !ok {
-		return nil, nil, fmt.Errorf("convert: projector_type %q: its tower is not stated "+
-			"in convert/projectors.json (stated: %s): %w",
+		return nil, nil, fmt.Errorf("convert: projector_type %q: no statement covers its tower "+
+			"(stated: %s): %w",
 			name, strings.Join(slices.Sorted(maps.Keys(lib)), ", "), ErrUnstated)
 	}
 	if err := p.state(name, ggufKeys(f), shapesOf(f), v); err != nil {

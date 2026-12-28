@@ -33,7 +33,7 @@ func TestDeviceCopyMovesExactlyTheRange(t *testing.T) {
 	gpuLock(t)
 	devs := everyDevice(t)
 	if len(devs) == 0 {
-		t.Skip("no GPU backend on this host")
+		testdevices.NoCard(t, "no GPU backend on this host")
 	}
 	const n = 1<<20 + 4096
 	word := func(seed, i int) uint32 { return uint32(seed*1_000_003+i) * 2654435761 }

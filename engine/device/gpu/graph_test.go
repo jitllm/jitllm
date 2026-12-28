@@ -97,8 +97,9 @@ type fakeDev struct {
 	writeBytes        int
 	copies, copyBytes int
 	// onAlloc and onFree run at every Alloc and Free: another device of a
-	// shared pool spending it at that moment (pooldevs_test.go).
-	onAlloc, onFree func()
+	// shared pool spending it at that moment (pooldevs_test.go). onMem runs
+	// once Mem has read free.
+	onAlloc, onFree, onMem func()
 }
 
 // Identity satisfies backend.Identified. An empty uuid reports unknown rather
@@ -116,7 +117,11 @@ func (d *fakeDev) Mem() (free, total uint64, err error) {
 	if d.total == 0 {
 		return 0, 0, fmt.Errorf("fake: this device does not report its memory")
 	}
-	return d.free, d.total, nil
+	free = d.free
+	if d.onMem != nil {
+		d.onMem()
+	}
+	return free, d.total, nil
 }
 
 // fakeBuf counts its own free, in count and bytes (a free of the wrong buffer
@@ -201,6 +206,10 @@ func (d *fakeDev) API() string {
 func (d *fakeDev) Slots() int          { return 0 }
 func (d *fakeDev) Close()              { d.closed++ }
 func (d *fakeDev) UnifiedMemory() bool { return d.unified }
+
+// SharedPerWorkgroup is the workgroup memory a card states; the forms are
+// sized by it.
+func (d *fakeDev) SharedPerWorkgroup() int { return 48 << 10 }
 
 // Allocated implements backend.AllocCounter: the tier charges what its
 // scratch builds allocate by this count's difference.
@@ -430,7 +439,7 @@ func denseBlockGraph(p *nn.LayerPlan) *graph.Graph {
 // covers the router.
 func fakeTier(t *testing.T) (*devTier, *fakeDev, *nn.LayerPlan) {
 	t.Helper()
-	// No split tuning: timing a fake device would pick widths from noise.
+	// No probe: timing a fake device would order it by noise.
 	d := &fakeDev{}
 	g, err := New([]Slot{{Dev: d, Bytes: 1 << 40}}, WithDeviceTune(TuneOff))
 	if err != nil {

@@ -96,7 +96,7 @@
         {
           "name": "logit_bias",
           "type": "object",
-          "note": "token id to a bias in [-100, 100], added before the penalties; the generate decodes alone"
+          "note": "token id to a bias in [-100, 100], added before the penalties; the generate is a row of the step loop like any other"
         },
         {
           "name": "tools",
@@ -261,7 +261,7 @@
         {
           "name": "logit_bias",
           "type": "object",
-          "note": "token id to a bias in [-100, 100], added before the penalties; the generate decodes alone"
+          "note": "token id to a bias in [-100, 100], added before the penalties; the generate is a row of the step loop like any other"
         },
         {
           "name": "jitllm_session",

@@ -137,21 +137,21 @@ func TestDevicesTakeAFloor(t *testing.T) {
 
 func TestAFloorComesOffFreeMemory(t *testing.T) {
 	const free, total, floor = 16 << 30, 32 << 30, 4 << 30
-	less, _ := budgetFrom(free-floor, total, 0, "", 0)
-	got, why := budgetFrom(free, total, 0, "", floor)
+	less, _ := budgetFrom("cuda", free-floor, total, 0, "", 0, 0)
+	got, why := budgetFrom("cuda", free, total, 0, "", floor, 0)
 	if got != less || !strings.Contains(why, "keeping 4.00 GiB free") {
 		t.Errorf("a 4 GiB floor on 16 GiB free: %d (%s), want %d, the budget of 12 GiB free", got, why, less)
 	}
-	if all, _ := budgetFrom(free, total, 0, "", 0); all <= got {
+	if all, _ := budgetFrom("cuda", free, total, 0, "", 0, 0); all <= got {
 		t.Errorf("no floor gives %d, a floor %d: the floor took nothing", all, got)
 	}
-	if got, why := budgetFrom(free, total, 2<<30, "-devices", floor); got != 2<<30 || !strings.Contains(why, "-devices") {
+	if got, why := budgetFrom("cuda", free, total, 2<<30, "-devices", floor, 0); got != 2<<30 || !strings.Contains(why, "-devices") {
 		t.Errorf("a 2 GiB maximum under the floor's budget: %d (%s)", got, why)
 	}
-	if got, _ := budgetFrom(free, total, 20<<30, "-devices", floor); got != less {
+	if got, _ := budgetFrom("cuda", free, total, 20<<30, "-devices", floor, 0); got != less {
 		t.Errorf("a 20 GiB maximum over the floor's budget: %d, want %d", got, less)
 	}
-	if got, _ := budgetFrom(free, total, 0, "", free); got != minBudget {
+	if got, _ := budgetFrom("cuda", free, total, 0, "", free, 0); got != minBudget {
 		t.Errorf("a floor of all the free memory: %d, want the smallest budget", got)
 	}
 }
@@ -369,6 +369,63 @@ func TestACardKeepsOneFloorAcrossItsTiers(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestACardsFloorPlanReadsWhatASqueezeGaveBack: a plan read while another
+// tier on the card's pool holds its lock -- a squeeze giving its walks and
+// blocks back -- waits for it, and reads the card's free memory after the
+// bytes it gave left the card: they are not asked again, and with them the
+// shortfall is met. The violation, free memory read before the holdings,
+// asks the shortfall a second time; on a card those blocks moved off
+// for nothing, the band passed, and the budgets grew back while the memory
+// was still held (engine.TestASiblingTierKeepsItsParentsFloor).
+func TestACardsFloorPlanReadsWhatASqueezeGaveBack(t *testing.T) {
+	const floor, opened, short = 2 << 30, 4 << 30, 1 << 30
+	fd := &fakeDev{free: floor - short, total: 16 << 30}
+	pool := NewPool("card", 2*opened)
+	var gs [2]*GPU
+	for i := range gs {
+		g, err := New([]Slot{{Dev: fd, Bytes: opened, Floor: floor, Pool: pool}}, WithDeviceTune(TuneOff), WithoutKeepFreeWatch())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer g.Close()
+		setWatched(g.devs, true)
+		d := g.devs[0]
+		d.mu.Lock()
+		d.used = 3 << 30
+		d.mu.Unlock()
+		gs[i] = g
+	}
+	read := make(chan struct{}, 4)
+	fd.onMem = func() { read <- struct{}{} }
+	squeezing := gs[1].devs[0]
+	squeezing.mu.Lock()
+	done := make(chan struct{})
+	var since [2]time.Time
+	go func() {
+		defer close(done)
+		gs[0].keepFloor(gs[0].devs[0], &since[0], time.Now())
+	}()
+	// The plan reads the card, or waits at the squeezing tier's lock.
+	select {
+	case <-read:
+	case <-time.After(200 * time.Millisecond):
+	}
+	gave := uint64(short + keepBand)
+	squeezing.used -= gave
+	fd.free += gave
+	squeezing.mu.Unlock()
+	<-done
+	gs[1].keepFloor(squeezing, &since[1], time.Now())
+	for i, g := range gs {
+		b, st := g.Budgets()[0], g.Stats()
+		t.Logf("tier %d: budget %d, holds %d, %d shrink(s)", i, b.Limit, b.Used, st.KeepFreeShrinks)
+		if b.Limit != opened || st.KeepFreeShrinks != 0 {
+			t.Errorf("tier %d: the squeeze beside it gave the shortfall and the band back while the plan waited, and the plan asked it %d more (%d shrink(s))",
+				i, sat(opened, b.Limit), st.KeepFreeShrinks)
+		}
 	}
 }
 

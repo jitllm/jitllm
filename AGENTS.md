@@ -75,8 +75,17 @@ correctness gates -- a gate that never runs a model does not cover it
 - **Say the generation length.** Short samples flatter jitllm, because
   `llama-bench` discards a warm-up pass while `jitllm run` measures every token
   from process start.
-- **Report tok/s and bytes/token and effective GB/s as a fraction of a wall
-  measured in the same process.** "85 tok/s = 45.3 GB/s = 81% of the 55.7 GB/s
+- **Every row reports TTFT AND tok/s, both, always.** Time to first token is
+  prefill's number and tok/s is decode's; each alone hides the other, and a
+  change that buys decode by spending prefill reads as a win on a row carrying
+  only tok/s. **A count is evidence about a mechanism, not a cost**: page-ins,
+  bytes moved, evictions, hit rates and NMSE say what happened, never what it
+  cost, so a finding stated in them is unfinished until it is converted to TTFT
+  and tok/s, or says in those words that the time is unmeasured and still owed.
+  A change that alters no behaviour has no row to give and answers "unchanged
+  by construction" (RULE 6) rather than inventing one.
+- **Report bytes/token and effective GB/s as a fraction of a wall measured in
+  the same process** beside them. "85 tok/s = 45.3 GB/s = 81% of the 55.7 GB/s
   wall" is checkable with a calculator; "85 tok/s" is not. Above the roofline is
   a harness bug, not a win.
 - **Take Linux rows on a Xeon, not on the laptop.** The laptop is the developer
@@ -413,7 +422,7 @@ Further rules for every entry:
   not the key summary. Find a divergence by bisecting the graph against the
   reference layer by layer and tensor by tensor.
 - **Quant types are a list too.** `quant.Dequantable` is {F32, F16, BF16, Q4_0,
-  Q5_0, Q5_1, Q8_0, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL, IQ4_XS, MXFP4, TQ1_0, TQ2_0,
+  Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL, IQ4_XS, MXFP4, TQ1_0, TQ2_0,
   TQ2_F32} (TQ1_0 and bitnet.cpp's I2_S are re-packed into TQ2_0 or TQ2_F32 at
   conversion, exactly). Adding one is two pieces of
   work and the reference dequantizer in `internal/oracle` comes FIRST, because
@@ -574,7 +583,8 @@ signature. The oracle's matvec (`internal/oracle.MatVec`,
 test-only) is f32 with Neumaier compensation, so the reference stays an
 independent METHOD (compensated scalar) rather than the kernel's arithmetic
 twice. What float64 is left is measurement -- the tuners' statistics
-(`engine/seamtune.go`, `nn/tune.go`), the expert-use accounting
+(`engine/seamtune.go`, `engine/device/gpu/streamtune.go`, `engine/tune/`), the
+expert-use accounting
 (`engine/hotness.go`) and setup scalars before a kernel call.
 
 Why: it makes the elementwise ops emittable with the assembler that already
@@ -731,10 +741,12 @@ wrongly. Declining a block is not the answer to a packing choice of the file:
 that dies at conversion.
 
 - **CPU-vs-device token equality is not the bar; coherence is.** Device logits
-  differ from the host's in the f32 reduction-order band (0.2-0.94 of a logit),
-  and the split tuner picks a reduction order per process: pin it
-  (`JITLLM_GPU_TUNE=0`) before comparing anything. An equality gate pins every
-  knob its equality depends on.
+  differ from the host's in the f32 reduction-order band (0.2-0.94 of a logit).
+  A paged mixture's can also differ between runs: a missed expert is uploaded
+  or run on the host by rates measured live, so a gate comparing one across
+  runs pins them (`gpu.WithMissRates`, `JITLLM_GPU_MISS`) or splits nothing
+  (`engine.WithSplitSelection(false)`). An equality gate pins every knob its
+  equality depends on.
 - **The band grows with the blocks below the seam.** An absolute logit
   difference across a deep seam is not evidence of a device bug; the falsifiable
   form is to move the seam and see whether the error tracks the depth below it
@@ -777,6 +789,39 @@ step.
 
 Evidence: `.notes/engineering-history/scheduling-and-measurement.md` ("RULE 11f's
 cases: a cache that existed, a store that existed").
+
+## RULE 11g: the field is part of the search. Read it, and name what you read.
+
+RULE 11f searches this tree; this rule searches outside it. Before choosing an
+algorithm, declaring that nothing does better, or accepting a limit as the state
+of the art, **find what has been published**. A textbook's set of policies is
+not the field: a decode-cache comparison here tested LRU, a segmented LRU, LFU
+at two decay rates and Belady, concluded "nothing implementable online beats
+LRU", and had read none of the scan-resistant or learned replacement work of
+the last decade (ARC, 2Q, CAR, LIRS, CLOCK-Pro, W-TinyLFU, S3-FIFO, SIEVE, LHD,
+LeCaR, Cacheus), nor the expert-caching work published for mixtures
+specifically. That conclusion may well survive the reading. It was not entitled
+to be stated before it.
+
+- **Awareness is standing, not per-task.** The engines this one is measured
+  against read the same papers. A lever that is ordinary knowledge elsewhere
+  and absent here is a gap, and finding it a year late costs a year. Staying
+  ahead is a reading habit before it is a coding one.
+- **A published result is a CANDIDATE, never an authority.** It enters the way
+  every other claim does: built, gated, and measured on this hardware under
+  RULES 1 and 2. A paper's number is not a row, and "the literature says" is
+  not evidence (RULE 7m's shape -- know which authority you are matching).
+- **Name what was searched and what was rejected, with the reason.** A search
+  nobody wrote down is a search the next session repeats. Each rejected
+  candidate earns one line: the shape of the data it does not fit, the
+  principle it breaks, or the cost measured here.
+- **"We measured X" is not "X is the ceiling."** An eviction order that ties
+  LRU shows that ordering PAST information is exhausted, not that the miss
+  stream is -- which is what Belady's 8x headroom in the same table was saying,
+  and why the answer was lookahead rather than a better order.
+
+Evidence: `.notes/engineering-history/placement.md` ("The policies that were
+compared, and the decade that was not read").
 
 ## RULE 12: a comment explaining why something is NOT done is a claim about the code, and it rots.
 
@@ -904,19 +949,57 @@ on one card is one kernel. That heavy fusion is an option the caller opts
 into, knowing a relocation then either moves the span's blocks together or
 recomposes the span; without it, each block is its own fused kernel.
 
-**What is missing is the PLURAL**: several devices at once rather than one,
-layer migration across devices rather than only to and from the host, and
-device-side paging. Two instances put one block, and the projection, on
-different cards of one tier, each session routed to its own copy
-(`TestTwoInstancesRunABlockOnTwoCards`). How many sessions' history a card
-holds at a context is its room past the instance, measured
-(`TestACardHoldsTheSessionsItsRoomStates`); past it history goes home and is
-streamed back, and a session's state takes a streamed block's page.
+**The PLURAL is built; what is left of it is per-session.** Several devices at
+once is the router: `prepLayer` offers a block to each device in turn and takes
+the first that accepts, so a device's blocks form one contiguous run and the
+host keeps only what every device declined (`engine/device/gpu/multi.go`). Two
+instances put one block, and the projection, on different cards of one tier,
+each session routed to its own copy (`TestTwoInstancesRunABlockOnTwoCards`).
+Migration between two cards is `Instance.MoveBlocks`, or `PrepareMove` and
+`Commit` where the target is prepared while the sequence keeps generating
+(`engine/moveblocks.go`); the history goes card to card where one backend drives
+both and they address each other (`copyPages`, `engine/device/gpu/move.go`) and
+through a host buffer in chunks otherwise, each move reporting which path it
+took (`BlockMove.Path`; `TestBlocksMoveBetweenDevices`, `TestMovePause`). Device-side paging covers
+both arrays: weights page on the card itself, the CPU's frames holding no block
+page (`TestBlocksPageOnTheListedCard`), and a KV pool that cannot grow sends
+pages to host memory and reads them back in passes as wide as the ids nobody
+holds at that moment (`engine/device/gpu/kvevict.go`, `pagedstream.go`). How
+many sessions' history a card holds at a context is its room past the instance,
+measured (`TestACardHoldsTheSessionsItsRoomStates`); past it history goes home
+and is streamed back, and a session's state takes a streamed block's page.
+
+What is not built, each with what shows it:
+
+- **A session does not follow its lease between two cards of one tier.**
+  `Session.held` records which kind of view holds a block, not which card, so
+  `comeBack` compares a bool and skips every block when both instances are the
+  same tier object (`engine/session.go`); the step then runs it on whichever
+  card the tier owns it on. The name to compare against is already beside it
+  (`Instance.ownDeviceOf`). No gate reaches this: the two that look like they
+  do open two separate tiers, or are scoped to instances of one placement.
+- **A card-to-card move brings every other session's history to the CPU
+  first.** `prepareMove` calls `vacate` before the pending move is built, and
+  the peer path is keyed on one session (`copyHistory`), so an instance with K
+  sessions pays the host round trip K-1 times inside a call whose doc says it
+  returns at once. `BlockMove` carries no per-session path or byte count for a
+  gate to assert one.
+- **The server orchestrator's only destination is the CPU**
+  (`server/orchestrate.go`), so a block already on one card never migrates to
+  another, and a load naming cards without the CPU has no eligible victim at
+  all (`demotionVictim`'s `cpuListed` filter) -- the one place in the tree a
+  device is a default, which relocation forbids.
+- **There is no in-kernel fault.** Residency is planned by the host, which
+  evicted the pages and knows which they are, and every attention layer reads
+  its whole history, so nothing sparse is there for a fault to save. A windowed
+  or sparse read is what wants one (`engine/device/gpu/kvevict.go` states it,
+  with its reason).
 
 - **The libraries read no environment.** Every knob is a `With...()` option;
   `cmd/jitllm` reads the `JITLLM_*` names and passes them through. The one file
   that reads an environment variable is device fault injection under the
-  `jitllmfault` build tag (`engine/device/gpu/fault.go`), not in a release build. Count a
+  `jitllmfault` build tag (`engine/device/gpu/fault.go`, the one path
+  `TestOnlyTheCommandReadsTheEnvironment` allows), not in a release build. Count a
   package's knobs by what it READS, not by a literal grep for `os.Getenv`. A
   `t.Setenv` of a migrated name reaches nothing and leaves a gate green on a
   configuration never selected.

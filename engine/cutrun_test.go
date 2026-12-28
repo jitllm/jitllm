@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
+	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
 )
 
@@ -24,10 +25,17 @@ import (
 func TestRoutedExpertsRunOnTheCPUBesideTheCard(t *testing.T) {
 	ids := []int32{1, 5, 9, 13, 2}
 	toks := []int32{3, 7, 11, 4}
-	for _, name := range []string{"synth-qwen2moe", "synth-glm4moe", "synth-phimoe"} {
+	for _, fx := range []struct {
+		name string
+		open func(*testing.T, string) (*model.Model, *c6Golden, []Option)
+	}{
+		{"synth-qwen2moe", openMoE}, {"synth-glm4moe", openMoE}, {"synth-phimoe", openMoE},
+		{"synth-qwen4exp", openQ4E},
+	} {
+		name := fx.name
 		for _, dev := range stepDevices() {
 			t.Run(name+"/"+dev, func(t *testing.T) {
-				m, _, openOpts := openMoE(t, name)
+				m, _, openOpts := fx.open(t, name)
 				defer m.Close()
 				want := cpuDecode(t, m, ids, toks, openOpts...)
 				card, _, _ := composedDecode(t, m, slices.Clip(openOpts), dev, ids, toks, nn.ComposedBlock, false, false)

@@ -57,3 +57,42 @@ func (k RowsKey) Zero() bool { return k == RowsKey{} }
 
 // Rows reports whether the span is rows rather than tokens.
 func (sp Span) Rows() bool { return sp.Embd != nil || sp.Input != nil }
+
+// SpansFrom is spans without their first n rows. A span of rows is never cut:
+// an n that falls inside one reports false, since its grid, its taps and its
+// bidirectional run are the span's, not each row's.
+func SpansFrom(spans []Span, n, nEmbd int) ([]Span, bool) {
+	for i, sp := range spans {
+		r := sp.N(nEmbd)
+		switch {
+		case n <= 0:
+			return spans[i:], true
+		case n >= r:
+			n -= r
+		case sp.Rows():
+			return nil, false
+		default:
+			return append([]Span{{Tokens: sp.Tokens[n:]}}, spans[i+1:]...), true
+		}
+	}
+	return nil, n == 0
+}
+
+// SpansTo is the first n rows of spans, cut only inside a token span.
+func SpansTo(spans []Span, n, nEmbd int) ([]Span, bool) {
+	var out []Span
+	for _, sp := range spans {
+		r := sp.N(nEmbd)
+		switch {
+		case n <= 0:
+			return out, true
+		case n >= r:
+			out, n = append(out, sp), n-r
+		case sp.Rows():
+			return nil, false
+		default:
+			return append(out, Span{Tokens: sp.Tokens[:n]}), true
+		}
+	}
+	return out, n == 0
+}

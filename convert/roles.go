@@ -126,8 +126,8 @@ func indexedRole(name string) (jlm.Role, bool) {
 // marks it, and applies where stored says the source holds it (nil: no
 // source to ask). Resolving them here keeps the source's ambiguity out of
 // the container.
-func retargets(arch string, stored func(string) bool) (map[jlm.Role]jlm.Role, error) {
-	st, _, err := ggufStates(arch)
+func retargets(arch string, stored func(string) bool, sup ...*modelJSON) (map[jlm.Role]jlm.Role, error) {
+	st, _, err := ggufStates(arch, sup...)
 	if err != nil || st == nil || len(st.Retarget) == 0 {
 		return nil, err
 	}
@@ -224,7 +224,13 @@ func (v tensorNames) identify(name string) (role jlm.Role, block int32, index in
 func typeOf(t quant.Type) (jlm.Type, error) {
 	ty, ok := jlm.TypeOf(t)
 	if !ok {
-		return 0, fmt.Errorf("convert: weight type %s has no code in this container's vocabulary", t)
+		err := fmt.Errorf("convert: weight type %s has no code in this container's vocabulary", t)
+		// A type nothing here decodes is out of scope (RULE 7); one that
+		// decodes and has no code is a fault.
+		if !quant.Dequantable(t) {
+			err = fmt.Errorf("%w: %w", ErrNotImplemented, err)
+		}
+		return 0, err
 	}
 	return ty, nil
 }

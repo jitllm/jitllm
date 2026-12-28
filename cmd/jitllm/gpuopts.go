@@ -10,9 +10,7 @@ import (
 
 	"github.com/jitllm/jitllm/engine"
 	"github.com/jitllm/jitllm/engine/device/gpu"
-	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/sched"
 )
 
@@ -129,6 +127,41 @@ func gpuOptions() []gpu.Option {
 	if str("JITLLM_CUDA_INLINE") == "0" {
 		o = append(o, gpu.WithCUDAInline(false))
 	}
+	// JITLLM_HEADROOM is the memory a card's default budget leaves its driver
+	// (gpu.WithHeadroom); JITLLM_GPU_PROMPT_ROWS the widest prompt chunk a
+	// card reserves its scratch for (gpu.Config.PromptRows).
+	if v := str("JITLLM_HEADROOM"); v != "" {
+		if n, err := gpu.ParseBytes(v); err == nil {
+			o = append(o, gpu.WithHeadroom(n))
+		}
+	}
+	if n := num("JITLLM_GPU_PROMPT_ROWS"); n > 0 {
+		o = append(o, gpu.WithConfig(func(c *gpu.Config) { c.PromptRows = n }))
+	}
+	// JITLLM_GPU_MISS pins where a step's missed expert pages run: host runs
+	// them on the CPU, upload sends them to the card; unset, the measured
+	// rates decide. admit sends a miss to the host unless its expert has been
+	// selected twice, alternate takes the two by turns to measure both on one
+	// cache state. JITLLM_GPU_MISS_FROM=n runs a decode step missing n pages
+	// or more on the host.
+	// JITLLM_GPU_MISS_LIVE=1 has the miss rates follow the steps within a
+	// process rather than stay at the tune store's (gpu.WithMissLive).
+	if str("JITLLM_GPU_MISS_LIVE") == "1" {
+		o = append(o, gpu.WithMissLive(true))
+	}
+	if n := num("JITLLM_GPU_MISS_FROM"); n > 0 {
+		o = append(o, gpu.WithMissFrom(n))
+	}
+	switch str("JITLLM_GPU_MISS") {
+	case "host":
+		o = append(o, gpu.WithMissRates(1e3, 1e12))
+	case "upload":
+		o = append(o, gpu.WithMissRates(1e12, 1e3))
+	case "admit":
+		o = append(o, gpu.WithMissAdmit(true))
+	case "alternate":
+		o = append(o, gpu.WithMissAlternate(true))
+	}
 	if v := str("JITLLM_ARENA"); v != "" {
 		if n, err := gpu.ParseBytes(v); err == nil {
 			o = append(o, gpu.WithArena(n))
@@ -144,16 +177,17 @@ func gpuOptions() []gpu.Option {
 	} else if set("JITLLM_GPU_PERSIST") {
 		o = append(o, gpu.WithPersist(true, int(num("JITLLM_GPU_PERSIST_GRID"))))
 	}
+	// JITLLM_SEED_SPACE=1 fills the expert page space at placement from the
+	// seeded expert counts (gpu.Config.SeedSpace).
+	if str("JITLLM_SEED_SPACE") == "1" {
+		o = append(o, gpu.WithConfig(func(c *gpu.Config) { c.SeedSpace = true }))
+	}
 	if page := int(num("JITLLM_GPU_KV_PAGE")); page > 0 {
 		o = append(o, gpu.WithConfig(func(c *gpu.Config) { c.KVPage = page }))
 	}
 	// The A/B arms, which are Config fields. Each already carries the
 	// measurement that set its default; see gpu.WithConfig.
-	flags := []struct {
-		env string
-		on  bool // what the variable's presence means
-		set func(*gpu.Config)
-	}{
+	flags := []gpuOptionsRow{
 		{"JITLLM_GPU_GRAPH", os.Getenv("JITLLM_GPU_GRAPH") == "0", func(c *gpu.Config) { c.NoGraph = true }},
 		{"JITLLM_NO_GPU_BATCH", set("JITLLM_NO_GPU_BATCH"), func(c *gpu.Config) { c.NoBatch = true }},
 		{"JITLLM_GPU_NO_TAIL", set("JITLLM_GPU_NO_TAIL"), func(c *gpu.Config) { c.NoTail = true }},
@@ -179,6 +213,12 @@ func gpuOptions() []gpu.Option {
 	return o
 }
 
+type gpuOptionsRow struct {
+	env string
+	on  bool // what the variable's presence means
+	set func(*gpu.Config)
+}
+
 // pagerChunk is JITLLM_CHUNK_KIB, the pager's fill granularity, in bytes; 0
 // when unset or not a power of two of at least 4 KiB, which keeps the
 // container's own.
@@ -190,20 +230,16 @@ func pagerChunk() uint64 {
 	return uint64(n) << 10
 }
 
-// phRead hands a phase meter the tier's cumulative host-read time, so a phase
-// row's rate is a bandwidth rather than a floor over its wall. The tier's
-// number wins where there is one, because it excludes the parts of the
-// suspension that are not I/O; otherwise jlm.File.ReadWait (the wall decode
-// spent blocked in EnsureRanges) covers host runs.
-func phRead(ph *engine.PhaseMeter, dev nn.LayerDevice, m *model.Model, fr *jlm.Frames) {
+// phRead hands a phase meter the container's read time, so a phase row's
+// rate is a bandwidth rather than a floor over its wall: the wall the file
+// had a read outstanding (jlm.File.ReadBusy), whichever device read it. A sum
+// of the readers' waits counted one second once a reader in flight, and put
+// the CPU pager's cold prefill at a quarter of what the drive delivered.
+func phRead(ph *engine.PhaseMeter, m *model.Model) {
 	if ph == nil {
 		return
 	}
-	if g, ok := dev.(*gpu.GPU); ok {
-		ph.ReadTime(g.Stats().TStreamRead)
-		return
-	}
-	ph.ReadTime(m.PagerReadWait(fr))
+	ph.ReadTime(m.ReadBusy())
 }
 
 // byteCount is a flag holding a byte count: a number with an optional K/M/G/T

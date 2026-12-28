@@ -65,9 +65,7 @@ func FromSafetensors(src, dst string, fp jlm.Fingerprint, opts ...Option) (*jlm.
 // IndexShards is the shard file names a model.safetensors.index.json names,
 // sorted and each once. name is for messages.
 func IndexShards(b []byte, name string) ([]string, error) {
-	var m struct {
-		WeightMap map[string]string `json:"weight_map"`
-	}
+	var m indexShardsM
 	if err := json.Unmarshal(b, &m); err != nil {
 		return nil, fmt.Errorf("convert: %s: %w", name, err)
 	}
@@ -91,6 +89,10 @@ func IndexShards(b []byte, name string) ([]string, error) {
 	return shards, nil
 }
 
+type indexShardsM struct {
+	WeightMap map[string]string `json:"weight_map"`
+}
+
 // FromShards writes a container from shards already open, with meta holding
 // config.json and the tokenizer -- read once, first, into the container's own
 // config and vocabulary. The shards may be local files or, through
@@ -106,7 +108,11 @@ func FromShards(meta fs.FS, name string, open []*safetensors.File, dst string, f
 		return nil, err
 	}
 	defer merge.Close()
-	s, err := hfSourceWith(hfDir{meta, name}, open, o.modelJSON, o.textOnly, nil, o.statedSource, merge)
+	dir := hfDir{meta, name}
+	if o.projectorLib, err = projectorsIn(dir, o.projectors); err != nil {
+		return nil, err
+	}
+	s, err := hfSourceWith(dir, open, o.modelJSON, o.textOnly, o.projectorLib, nil, o.statedSource, merge)
 	if err != nil {
 		return nil, err
 	}
@@ -122,7 +128,7 @@ func FromShards(meta fs.FS, name string, open []*safetensors.File, dst string, f
 		return nil, err
 	}
 	if o.motion != "" {
-		if err := attachMotion(s, o.motion, o.taken); err != nil {
+		if err := attachMotion(s, o.motion, o.taken, o.projectorLib); err != nil {
 			return nil, err
 		}
 	}
@@ -166,8 +172,10 @@ type options struct {
 	pictureStep  func(*jlm.PreStep) // WithPictureStep, GGUF only
 	statedSource func(*jlm.Source)  // WithStatedSource
 	longestEdge  int32              // the processor config's size.longest_edge, 0 for none
-	modelJSON    string             // WithModelJSON, safetensors only
+	modelJSON    string             // WithModelJSON
 	textOnly     bool               // WithTextOnly, safetensors only
+	projectors   string             // WithProjectors
+	projectorLib []byte             // its bytes, or a projectors.json beside the model (projectorsIn)
 	taken        map[string]bool    // the features a conversion takes (FeaturesOf)
 	adapters     []string           // WithAdapters, safetensors only
 	motion       string             // WithMotion, safetensors only
@@ -181,6 +189,37 @@ type options struct {
 // adapters over a base model it names.
 func WithWeights(dir string) Option {
 	return func(o *options) { o.weights = dir }
+}
+
+// WithProjectors converts by the projectors.json at path, its entries merged
+// over the built-in library's: a projector is a statement over the tower's
+// ops, so one this build does not ship is supplied as a file rather than as
+// code. A safetensors model takes one beside it (projectorsFile) where the
+// caller names none.
+func WithProjectors(path string) Option {
+	return func(o *options) { o.projectors = path }
+}
+
+// projectorsFile is the name a projector library takes beside a model, as
+// model.json is a statement beside one.
+const projectorsFile = "projectors.json"
+
+// projectorsIn is the projector library a conversion reads over the built-in
+// one: the caller's (WithProjectors), or the one beside the model, and none
+// where there is neither -- the order hfArchFor reads a model.json in. dir's
+// fs is nil for a GGUF, which is a file rather than a directory of its own.
+func projectorsIn(dir hfDir, caller string) ([]byte, error) {
+	if caller != "" {
+		b, err := os.ReadFile(caller)
+		if err != nil {
+			return nil, fmt.Errorf("convert: the projectors.json asked for: %w", err)
+		}
+		return b, nil
+	}
+	if dir.fs == nil || !dir.has(projectorsFile) {
+		return nil, nil
+	}
+	return dir.read(projectorsFile)
 }
 
 // hfMetaDir is the directory a source's config.json is read from.
@@ -412,18 +451,19 @@ func (d hfDir) String() string                { return d.name }
 
 // hfSourceOf translates a HuggingFace directory into the container's own terms.
 func hfSourceOf(dir hfDir, shards []*safetensors.File) (*source, error) {
-	return hfSourceWith(dir, shards, "", false, nil, nil, nil)
+	return hfSourceWith(dir, shards, "", false, nil, nil, nil, nil)
 }
 
-// hfSourceWith is hfSourceOf by the caller's model.json, where there is one,
-// each feature its blocks take added to taken where that is not nil.
-func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, textOnly bool, taken map[string]bool,
+// hfSourceWith is hfSourceOf by the caller's model.json and projectors.json,
+// where there is one of either, each feature its blocks take added to taken
+// where that is not nil.
+func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, textOnly bool, projectorLib []byte, taken map[string]bool,
 	stated func(*jlm.Source), merge *loraMerge) (*source, error) {
 	hc, err := readHFConfig(dir)
 	if err != nil {
 		return nil, err
 	}
-	ha, err := hfArchFor(dir, hc, modelJSON)
+	ha, err := hfArchFor(dir, hc, modelJSON, projectorLib)
 	if err != nil {
 		return nil, err
 	}
@@ -785,7 +825,10 @@ func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, textO
 		if err != nil {
 			return nil, err
 		}
-		if s.front.Statement, err = statedTower(s, src, options{taken: taken}); err != nil {
+		// The options a GGUF's tower takes (a processor config, a picture
+		// step, a longest edge) are that path's; what reaches this one is the
+		// features being counted and the projector library it converts by.
+		if s.front.Statement, err = statedTower(s, src, options{taken: taken, projectorLib: projectorLib}); err != nil {
 			return nil, err
 		}
 	}
@@ -824,7 +867,7 @@ func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, textO
 		if err := stateBlockGraphs(cfg, s, g, cfg.keys, taken); err != nil {
 			return nil, err
 		}
-		if err := StateFront(s.Config, s.Source, taken); err != nil {
+		if err := stateFront(s.Config, s, taken); err != nil {
 			return nil, err
 		}
 	}
@@ -1156,10 +1199,7 @@ func readHFConfig(dir hfDir) (*hfConfig, error) {
 	// transformers 5 moved rope_theta (and the scaling spec) into
 	// rope_parameters; reading only the old key would default the base.
 	if len(c.RopeParameters) > 0 && string(c.RopeParameters) != "null" {
-		var rp struct {
-			RopeTheta           float64  `json:"rope_theta"`
-			PartialRotaryFactor *float64 `json:"partial_rotary_factor"`
-		}
+		var rp readHFConfigRp
 		if err := json.Unmarshal(c.RopeParameters, &rp); err != nil {
 			return nil, fmt.Errorf("convert: %s: rope_parameters: %w", p, err)
 		}
@@ -1174,6 +1214,11 @@ func readHFConfig(dir hfDir) (*hfConfig, error) {
 		}
 	}
 	return c, nil
+}
+
+type readHFConfigRp struct {
+	RopeTheta           float64  `json:"rope_theta"`
+	PartialRotaryFactor *float64 `json:"partial_rotary_factor"`
 }
 
 // ---------------------------------------------------------------------------

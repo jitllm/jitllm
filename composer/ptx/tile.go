@@ -83,6 +83,18 @@ type ldmKey struct {
 // LdMatrixTiles reports whether target loads an aligned binary16 tile's
 // fragments with ldmatrix: from sm_75, where the instruction starts. sm_70 and
 // sm_72 lay their tiles out in the quad-pair layout and have none.
+//
+// Every requirement the lowering obeys is the instruction's own, stated by the
+// PTX ISA ("Warp-level matrix load instruction: ldmatrix") and not by what this
+// backend happens to do (RULE 11e): the target is sm_75 and up; each matrix is
+// 8 rows of 8 b16 elements, a row being 16 consecutive bytes, so a row address
+// must be 16-byte aligned, which is why the load is offered only over a view
+// the kernel states aligned to eight components; the address is supplied per
+// thread, lane l naming row l%8 of matrix l/8, and the addresses of the lanes a
+// narrower .x2 or .x1 does not use are ignored (clamped here to the run's last
+// matrix, so every lane still names a mapped row); the state space is .shared;
+// and .trans returns each matrix transposed, a thread then holding two elements
+// of a column rather than of a row.
 func LdMatrixTiles(target string) bool { return ldmatrixSM(smOf(target)) }
 
 func ldmatrixSM(sm int) bool { return sm >= 75 }
@@ -100,10 +112,10 @@ type tileLower struct {
 	// ldm is a target that loads aligned shared tiles with ldmatrix; ldmLoad
 	// the loads of the kernel that do, lane8 lane&7, lane3 lane>>3, and ldmAt
 	// each one's lane part of its row and column, made at entry.
-	ldm          bool
-	ldmLoad      map[ir.Value]bool
+	ldm                bool
+	ldmLoad            map[ir.Value]bool
 	lane, lane8, lane3 Reg
-	ldmAt        map[ldmKey][2]Reg
+	ldmAt              map[ldmKey][2]Reg
 	// volta is sm_70's quad-pair layout: q the lane's pair, p its row (A) or
 	// column (B), q4 4q, dr and dc accumulator 0's row and column, qIs[n]
 	// q == n and q2 q < 2.

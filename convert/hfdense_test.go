@@ -254,7 +254,7 @@ func TestDenseHFClassDefaults(t *testing.T) {
 	} {
 		t.Run(tc.class, func(t *testing.T) {
 			c := hfConfigOf(t, fmt.Sprintf(`{"architectures": [%q], %s%s}`, tc.class, base, tc.extra))
-			ha, err := hfArchFor(hfDir{fstest.MapFS{}, "test"}, c, "")
+			ha, err := hfArchFor(hfDir{fstest.MapFS{}, "test"}, c, "", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -283,7 +283,7 @@ func TestGemma4PerLayerInputDefaultsToTheClasss(t *testing.T) {
 		{`, "hidden_size_per_layer_input": 0`, ""},
 	} {
 		c := hfConfigOf(t, fmt.Sprintf(`{"architectures": ["Gemma4ForCausalLM"], %s%s}`, base, tc.extra))
-		a, err := hfArchFor(hfDir{fstest.MapFS{}, "test"}, c, "")
+		a, err := hfArchFor(hfDir{fstest.MapFS{}, "test"}, c, "", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -410,7 +410,7 @@ func TestDenseHFRefusals(t *testing.T) {
 		{"SeedOssForCausalLM", `, "rope_parameters": {"rope_type": "dynamic", "factor": 4.0}`, "dynamic"},
 	} {
 		c := hfConfigOf(t, fmt.Sprintf(`{"architectures": [%q], %s%s}`, tc.class, base, tc.extra))
-		ha, err := hfArchFor(hfDir{fstest.MapFS{}, "test"}, c, "")
+		ha, err := hfArchFor(hfDir{fstest.MapFS{}, "test"}, c, "", nil)
 		if err != nil {
 			t.Fatal(err)
 		}

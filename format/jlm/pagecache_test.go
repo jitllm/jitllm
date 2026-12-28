@@ -447,3 +447,216 @@ func TestAPreloadFillsTheInstanceView(t *testing.T) {
 		t.Fatalf("the preload read the file for %d bytes, its pages are %d", c.PagedBytes(), pages)
 	}
 }
+
+// TestASelectionHoldsItsOwnPagesFirst: of a selection of expert pages, those
+// the view holds are pinned first (HoldHeld), which claims nothing from
+// another view and evicts nothing; the claim of the cache's page after them
+// evicts a page outside the selection. A view of two pages holds x and y, y
+// the least recently used, and the selection is the cache's z, then y.
+//
+// VIOLATION SIGNATURE. Pinning in the selection's order with HoldFilled
+// alone: claiming z evicts y, the selection's own page, which is then
+// claimed back.
+func TestASelectionHoldsItsOwnPagesFirst(t *testing.T) {
+	for _, viol := range []bool{false, true} {
+		fx := newCacheFixture(t, jlm.AutoSize, 0)
+		x, y, z := fx.e0, fx.e0+1, fx.e0+2
+		if err := fx.inst.EnsurePage(z); err != nil {
+			t.Fatal(err)
+		}
+		fx.inst.DropPage(z)
+		// The budget covers the always-resident dense region too, so room for
+		// x and y is that region and the two of them (Frames.pageShare); a
+		// budget of the two pages alone leaves the one-frame floor, and x
+		// pages in over y.
+		fx.inst.SetBudget(fx.c.H.DenseLen + fx.c.PageBytes(x) + fx.c.PageBytes(y))
+		for _, p := range []int{y, x} {
+			if err := fx.inst.EnsurePage(p); err != nil {
+				t.Fatal(err)
+			}
+		}
+		switch {
+		case !fx.cv.Retains(z):
+			t.Fatal("the cache does not hold z, which the view dropped")
+		case fx.inst.Retains(z):
+			t.Fatal("the view still holds z after DropPage")
+		case !fx.inst.Retains(x):
+			t.Fatal("the view does not hold x")
+		case !fx.inst.Retains(y):
+			t.Fatal("the view does not hold y")
+		}
+		in0, out0 := fx.inst.Faults()
+		var held []jlm.Lease
+		if viol {
+			for _, p := range []int{z, y} {
+				if l, ok := fx.inst.HoldFilled(p); ok {
+					held = append(held, l)
+				}
+			}
+		} else {
+			if _, ok := fx.inst.HoldHeld(z); ok {
+				t.Fatal("HoldHeld took the cache's page")
+			}
+			if in, out := fx.inst.Faults(); in != in0 || out != out0 {
+				t.Fatalf("HoldHeld of the cache's page faulted %d and evicted %d", in-in0, out-out0)
+			}
+			l, ok := fx.inst.HoldHeld(y)
+			if !ok {
+				t.Fatal("HoldHeld did not pin the view's own page")
+			}
+			held = append(held, l)
+			if l, ok = fx.inst.HoldFilled(z); !ok {
+				t.Fatal("the cache's page is not resident")
+			}
+			held = append(held, l)
+		}
+		in, _ := fx.inst.Faults()
+		lost := !fx.inst.Retains(y) || in-in0 != 1
+		for i := range held {
+			held[i].Release()
+		}
+		switch {
+		case viol && !lost:
+			t.Fatal("VIOLATION: pinning in the selection's order kept y: the gate cannot tell the orders apart")
+		case viol:
+			t.Logf("violation (selection order): claiming z took y, %d faults for one page not held", in-in0)
+		case lost:
+			t.Fatalf("the selection's own page was evicted, or it faulted %d pages for one not held", in-in0)
+		case fx.inst.Retains(x):
+			t.Fatal("claiming z over a full budget evicted nothing")
+		}
+	}
+}
+
+// TestAPageReadInPartsReachesTheCacheWhole: a card's frames read an expert
+// page in two reads, as a page split across stream groups is read, and hand
+// each to the cache view they page through. The cache ends up holding the
+// page whole, so the next card asking for it copies it and reads nothing
+// from the file.
+//
+// VIOLATION SIGNATURE. A cache view that takes only a reader's first part of
+// a page -- the frame placed, every later part refused because the view
+// holds the page already -- keeps it partial for good, and the next card
+// reads the file again for every page read that way: on gpt-oss-20b
+// streamed through a V100, 63.75 GiB read again for an 11.3 GiB file.
+func TestAPageReadInPartsReachesTheCacheWhole(t *testing.T) {
+	fx := newCacheFixture(t, jlm.AutoSize, 0)
+	p := fx.e0
+	base, n := fx.c.PageBounds(p)
+	first, err := jlm.NewFrames(fx.c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	if err := first.SetSource(fx.cv); err != nil {
+		t.Fatal(err)
+	}
+	cs := first.ChunkBytes()
+	half := n / 2 / cs * cs
+	if half == 0 || half >= n {
+		t.Fatalf("expert page of %d bytes at %d-byte chunks does not split in two", n, cs)
+	}
+	for _, r := range []jlm.Range{{Off: base, N: half}, {Off: base + half, N: n - half}} {
+		if err := first.EnsureRanges(p, []jlm.Range{r}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !bytes.Equal(first.Page(p), fx.want[p]) {
+		t.Fatalf("expert page %d read in two parts is not the file's", p)
+	}
+	if !fx.cv.Filled(p) {
+		t.Fatalf("the cache view holds expert page %d in part after a card read it whole in two parts", p)
+	}
+	// On a file nothing has read, the second part is the page's other
+	// chunks, not the page again.
+	fresh, err := jlm.Open(fx.c.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fresh.Close()
+	parts, err := jlm.NewFrames(fresh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parts.Close()
+	for _, r := range []jlm.Range{{Off: base, N: half}, {Off: base + half, N: n - half}} {
+		if err := parts.EnsureRanges(p, []jlm.Range{r}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if again := fresh.ReadAgainBytes(); again != 0 {
+		t.Fatalf("a page read once, in two parts, counts %d bytes read again", again)
+	}
+	next, err := jlm.NewFrames(fx.c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer next.Close()
+	if err := next.SetSource(fx.cv); err != nil {
+		t.Fatal(err)
+	}
+	reads := fx.c.Reads()
+	if err := next.EnsurePage(p); err != nil {
+		t.Fatal(err)
+	}
+	if got := fx.c.Reads() - reads; got != 0 {
+		t.Fatalf("the next card read the file %d time(s) for expert page %d, which the cache holds", got, p)
+	}
+	if !bytes.Equal(next.Page(p), fx.want[p]) {
+		t.Fatalf("expert page %d copied from the cache is not the file's", p)
+	}
+}
+
+// TestARunTheCacheHoldsInPartReadsOnlyTheRest: a card's frames read the
+// first part of an expert page through the cache view, and a second card's
+// frames then ask for a range from the chunk before that part's end to the
+// page's end. The cache holds the first chunk of that range and not the
+// rest, so the second card copies the chunk it holds and reads only the
+// chunks it lacks from the file.
+//
+// VIOLATION SIGNATURE. A reader that copies from the cache only when it
+// holds every chunk of the run reads the whole run, the held chunk again:
+// gpt-oss-20b streamed through a V100 read 95 MiB of its pages twice, a
+// chunk at the cut of every expert page.
+func TestARunTheCacheHoldsInPartReadsOnlyTheRest(t *testing.T) {
+	fx := newCacheFixture(t, jlm.AutoSize, 0)
+	p := fx.e0
+	base, n := fx.c.PageBounds(p)
+	first, err := jlm.NewFrames(fx.c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	if err := first.SetSource(fx.cv); err != nil {
+		t.Fatal(err)
+	}
+	cs := first.ChunkBytes()
+	half := n / 2 / cs * cs
+	if half < cs || half >= n {
+		t.Fatalf("expert page of %d bytes at %d-byte chunks does not split in two", n, cs)
+	}
+	if err := first.EnsureRanges(p, []jlm.Range{{Off: base, N: half}}); err != nil {
+		t.Fatal(err)
+	}
+	next, err := jlm.NewFrames(fx.c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer next.Close()
+	if err := next.SetSource(fx.cv); err != nil {
+		t.Fatal(err)
+	}
+	read := fx.c.ReadBytes()
+	if err := next.EnsureRanges(p, []jlm.Range{{Off: base + half - cs, N: n - half + cs}}); err != nil {
+		t.Fatal(err)
+	}
+	got := uint64(fx.c.ReadBytes() - read)
+	t.Logf("page of %d bytes, %d-byte chunks: the cache held the first %d; the next card read %d for the range from %d", n, cs, half, got, half-cs)
+	if got > n-half {
+		t.Fatalf("the next card read %d bytes for a range of which the cache held %d: only the %d it lacked were to read",
+			got, cs, n-half)
+	}
+	if !bytes.Equal(next.Page(p)[half-cs:], fx.want[p][half-cs:]) {
+		t.Fatalf("expert page %d, part copied and part read, is not the file's", p)
+	}
+}

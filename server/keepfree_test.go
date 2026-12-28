@@ -21,7 +21,7 @@ func TestDevicesReportTheirFloor(t *testing.T) {
 	e := New(Config{ModelDir: t.TempDir(), KeepFree: keep, Admit: testdevices.Admit(), Probe: func() ([]DeviceInfo, error) { return nil, nil }})
 	t.Cleanup(e.Close)
 	card := e.pbDevice(DeviceInfo{ID: "cuda:0", Backend: "cuda", FreeMemory: 20 << 30, TotalMemory: 32 << 30, Available: true})
-	want, why := gpu.BudgetFrom(20<<30, 32<<30, 4<<30)
+	want, why := gpu.BudgetFrom("cuda", 20<<30, 32<<30, 4<<30)
 	if card.GetKeepFree().GetBytes() != 4<<30 || card.GetBudget().GetBytes() != want || card.GetBudgetWhy() != why {
 		t.Fatalf("cuda:0 keeping 4 GiB: floor %v budget %v (%q), want %d (%q)", card.GetKeepFree(), card.GetBudget(), card.GetBudgetWhy(), want, why)
 	}
@@ -48,7 +48,7 @@ func TestDevicesReportTheShareAsked(t *testing.T) {
 	e := New(Config{ModelDir: t.TempDir(), KeepFree: keep, Admit: testdevices.Admit(), Probe: func() ([]DeviceInfo, error) { return nil, nil }})
 	t.Cleanup(e.Close)
 	card := e.pbDevice(DeviceInfo{ID: "cuda:0", Backend: "cuda", FreeMemory: 20 << 30, TotalMemory: 32 << 30, Available: true})
-	want, why := gpu.BudgetFrom(20<<30, 32<<30, 4<<30)
+	want, why := gpu.BudgetFrom("cuda", 20<<30, 32<<30, 4<<30)
 	if card.GetKeepFree().GetBytes() != 4<<30 || card.GetKeepFreePercent() != 12.5 || card.GetBudget().GetBytes() != want || card.GetBudgetWhy() != why {
 		t.Fatalf("cuda:0 keeping 12.5%% of 32 GiB: floor %v (%v%%) budget %v (%q), want 4 GiB, %d (%q)",
 			card.GetKeepFree(), card.GetKeepFreePercent(), card.GetBudget(), card.GetBudgetWhy(), want, why)

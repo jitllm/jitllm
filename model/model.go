@@ -1451,19 +1451,38 @@ func (m *Model) PageIn(fr *jlm.Frames, li int, l *Layer) error {
 
 // EnsureBlock reads block li's own weights into fr and binds nothing: a
 // read ahead of the block's first run there, beside a device still running
-// it. With experts a bank in expert pages is read whole beside them.
-func (m *Model) EnsureBlock(fr *jlm.Frames, li int, experts bool) error {
+// it. The expert pages of sel, experts of a bank in expert pages, are read
+// beside them, every page fr's own: one another view holds (the page
+// cache's) is claimed without a read, as the block's first run would claim
+// it.
+func (m *Model) EnsureBlock(fr *jlm.Frames, li int, sel []int) error {
 	if m.Container == nil || li >= len(m.Layers) || m.Container.PageOf(li) >= m.Container.NPages() {
 		return nil
 	}
-	if e := m.Layers[li].ExpBank().E; experts && e != nil && m.Container.ExpertPaged(e) {
-		sel := make([]uint32, e.Dims[2])
-		for x := range sel {
-			sel[x] = uint32(x)
+	if e := m.Layers[li].ExpBank().E; len(sel) > 0 && e != nil && m.Container.ExpertPaged(e) {
+		ps := make([]int, len(sel))
+		for i, x := range sel {
+			if ps[i] = m.Container.ExpertPage(e, x); ps[i] < 0 {
+				return fmt.Errorf("model: block %d: expert %d has no expert page", li, x)
+			}
 		}
-		return m.EnsureBlockSelected(fr, li, sel, true)
+		if err := fr.ReadPages(ps); err != nil {
+			return fmt.Errorf("model: block %d: %w", li, err)
+		}
 	}
 	return m.ensureBlock(fr, li)
+}
+
+// PagedExperts is how many experts block li's bank holds in expert pages,
+// 0 where it holds none there.
+func (m *Model) PagedExperts(li int) int {
+	if m.Container == nil || li >= len(m.Layers) {
+		return 0
+	}
+	if e := m.Layers[li].ExpBank().E; e != nil && m.Container.ExpertPaged(e) {
+		return int(e.Dims[2])
+	}
+	return 0
 }
 
 // BindBlock gives block li a frame in fr, claimed and unread, and binds l at
@@ -1864,18 +1883,30 @@ func (m *Model) EnsureExperts(fr *jlm.Frames, li int, sel []int32, h *ExpertHold
 		}
 		h.pages = append(h.pages, p)
 	}
-	// A page already resident is pinned inline. The cold ones are read
-	// together, one on the caller and the rest on the pager's demand
-	// workers (jlm.Frames.ReadPages), then pinned; one evicted again between
-	// its read and its pin is read once more under the pin.
+	// A page already resident is pinned inline: first those this view
+	// holds, so claiming another view's page, which may evict, never takes
+	// one of the selection's. The cold ones are read together, one on the
+	// caller and the rest on the pager's demand workers
+	// (jlm.Frames.ReadPages), then pinned; one evicted again between its
+	// read and its pin is read once more under the pin.
 	h.cold = slices.Grow(h.cold[:0], k)
 	for _, p := range h.pages {
-		if lp, ok := cf.HoldFilled(p); ok {
+		if lp, ok := cf.HoldHeld(p); ok {
 			h.leases = append(h.leases, lp)
 			continue
 		}
 		h.cold = append(h.cold, p)
 	}
+	n := 0
+	for _, p := range h.cold {
+		if lp, ok := cf.HoldFilled(p); ok {
+			h.leases = append(h.leases, lp)
+			continue
+		}
+		h.cold[n] = p
+		n++
+	}
+	h.cold = h.cold[:n]
 	if err := cf.ReadPages(h.cold); err != nil {
 		return err
 	}
@@ -1963,13 +1994,13 @@ func (m *Model) ExpertIO() (wait, io time.Duration, reads, bytes, calls int64) {
 		atomic.LoadInt64(&m.expCalls)
 }
 
-// PagerReadWait is how long callers have been blocked in the pager overall,
-// block page-ins and routed sheets. See jlm.File.ReadWait.
-func (m *Model) PagerReadWait(fr *jlm.Frames) time.Duration {
+// ReadBusy is the wall the container has had a read outstanding
+// (jlm.File.ReadBusy).
+func (m *Model) ReadBusy() time.Duration {
 	if m == nil || m.Container == nil {
 		return 0
 	}
-	return fr.ReadWait()
+	return m.Container.ReadBusy()
 }
 
 // releaseLayer drops a block's host residency: the container's page and every
@@ -2542,10 +2573,7 @@ func buildMTP(c *jlm.File, m *Model,
 		if cfg.ResidStreams() {
 			hw, hn = cfg.ResidW(), len(w.HeadNorm)
 		}
-		for _, v := range []struct {
-			name    string
-			n, want int
-		}{{"token norm", len(enorm), cfg.NEmbd}, {"hidden norm", len(hnorm), hw},
+		for _, v := range []buildMTPRow{{"token norm", len(enorm), cfg.NEmbd}, {"hidden norm", len(hnorm), hw},
 			{"shared_head_norm", len(w.HeadNorm), hn}} {
 			if v.n != v.want {
 				return fmt.Errorf("model: prediction block %d %s is %d wide, want %d", i, v.name, v.n, v.want)
@@ -2573,6 +2601,11 @@ func buildMTP(c *jlm.File, m *Model,
 		m.Layers[i].Mtp = w
 	}
 	return nil
+}
+
+type buildMTPRow struct {
+	name    string
+	n, want int
 }
 
 // bankExpert validates a 3-D expert bank and returns expert e's view of it.

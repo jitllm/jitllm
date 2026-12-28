@@ -192,7 +192,8 @@ func commandOf(c Check) (string, []string) {
 	}
 	argv := []string{capScript, mem, "--", "taskset", "-c", "0,2,4,6,8,10", "go", "test"}
 	argv = append(argv, c.Packages...)
-	argv = append(argv, "-count=1")
+	// go test's default of 10m stops the longer suites partway.
+	argv = append(argv, "-count=1", "-timeout", "45m")
 	if c.Run != "" {
 		argv = append(argv, "-run", c.Run)
 	}
@@ -508,11 +509,7 @@ func run(args []string, w io.Writer) int {
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
 		enc.SetEscapeHTML(false)
-		if err := enc.Encode(struct {
-			Plan    Plan     `json:"plan"`
-			Results []Result `json:"results"`
-			OK      bool     `json:"ok"`
-		}{p, results, ok}); err != nil {
+		if err := enc.Encode(runRow{p, results, ok}); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 2
 		}
@@ -542,6 +539,12 @@ func run(args []string, w io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+type runRow struct {
+	Plan    Plan     `json:"plan"`
+	Results []Result `json:"results"`
+	OK      bool     `json:"ok"`
 }
 
 func countsLine(c map[Status]int) string {

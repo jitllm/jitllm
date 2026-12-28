@@ -31,8 +31,10 @@ type SplitExtreme struct {
 
 func (SplitExtreme) Name() string { return "splitextreme" }
 
-func (s SplitExtreme) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(s.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) { return s.apply(k, d) })
+func (s SplitExtreme) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(s, ks, d) }
+
+func (s SplitExtreme) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	return s.apply(k, d)
 }
 
 func (s SplitExtreme) apply(n *Kernel, d Device) ([]*Kernel, bool, error) {

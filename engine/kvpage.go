@@ -1432,6 +1432,53 @@ func (s *Instance) PrefillCachedMixed(spans ...model.Span) ([]float32, error) {
 	})
 }
 
+// RestoreSpans is RestorePrompt for a prompt of spans, the restore half of
+// PrefillCachedMixed: it restores the longest prefix the store holds under
+// this session's key, as PrefillCachedMixed names the rows (a token's id, an
+// embedding span's key), and where the store holds every row of the prompt and
+// the logits it ended on, it takes them all and returns those logits. The
+// instance is then at the position it returns, with the rotary state the first
+// rows leave, and the caller runs the rest -- model.SpansFrom -- by
+// PrefillMixed or StepRuns' Spans, then calls SealPrompt.
+//
+// A span of rows is restored whole or not at all: the rest of the prompt
+// then starts at a span, and the span's grid, taps and bidirectional run are
+// laid out by the call that runs it. A span with no key stops the naming there.
+func (s *Instance) RestoreSpans(spans ...model.Span) (int, []float32, error) {
+	defer s.fr.Enter()()
+	if s.seqPos(0) != 0 {
+		return 0, nil, fmt.Errorf("model: RestoreSpans wants a fresh sequence, this one is at position %d", s.seqPos(0))
+	}
+	nembd := s.c.NEmbd
+	rows := model.SpanPositions(spans, nembd)
+	if rows == 0 {
+		return 0, nil, errEmptyPrompt{}
+	}
+	p := 0
+	for _, sp := range spans {
+		n := sp.N(nembd)
+		if sp.Rows() && n > 0 {
+			s.bidir = append(s.bidir, nn.KeyRun{Lo: p, Hi: p + n})
+		}
+		p += n
+	}
+	defer func() { s.bidir = s.bidir[:0] }()
+	n, full, err := s.restoreKey(s.spanKey(0, spans), rows, !s.picks(), true)
+	if err != nil || n == 0 {
+		return 0, nil, err
+	}
+	prefix, ok := model.SpansTo(spans, n, nembd)
+	if !ok {
+		return 0, nil, fmt.Errorf("model: a restore of %d rows ended inside a span of rows", n)
+	}
+	next, err := s.spanRope(0, 0, prefix)
+	if err != nil {
+		return 0, nil, err
+	}
+	s.markRope(0, n, next-n)
+	return n, full, nil
+}
+
 // spanKey is the id per row the pages of a mixed prompt starting at position
 // p0 are named by: a token's own id, and for an image row a reference to the
 // row's name in the cache's table (kvCache.nameRow). It stops at the first

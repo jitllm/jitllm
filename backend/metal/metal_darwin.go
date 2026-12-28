@@ -247,9 +247,11 @@ type Ctx struct {
 
 	// unified is -hasUnifiedMemory, read once: it is a property of the
 	// hardware and cannot change under an open device. simdMatrix is
-	// SimdgroupMatrix's answer, read once the same way.
+	// SimdgroupMatrix's answer and appleFam AppleFamily's, read once the
+	// same way.
 	unified    bool
 	simdMatrix bool
+	appleFam   bool
 	// opts is the MTLCompileOptions every library compiles under; see
 	// strictMath.
 	opts ID
@@ -286,6 +288,7 @@ func OpenWith(o Opts) (*Ctx, error) {
 		name:       rt.gostr(rt.send0(d, rt.sel("name"))),
 		unified:    rt.sendBool(d, rt.sel("hasUnifiedMemory")).ok(),
 		simdMatrix: rt.sendBoolU64(d, fam, mtlGPUFamilyApple7).ok() || rt.sendBoolU64(d, fam, mtlGPUFamilyMac2).ok(),
+		appleFam:   rt.sendBoolU64(d, fam, mtlGPUFamilyApple1).ok(),
 		opts:       rt.strictMath(o.FastMath),
 		spin:       o.spin(),
 		concurrent: o.Concurrent,
@@ -363,7 +366,11 @@ func (c *Ctx) UnifiedMemory() bool { return c.unified }
 // The MTLGPUFamily values whose devices run simdgroup_matrix, as Apple's
 // Metal feature set tables list them ("SIMD-scoped matrix multiply"): Apple7
 // and later answer to Apple7, Mac2 is every Mac GPU family that has it.
+// Apple1 is the family every Apple Silicon GPU answers to, a later one
+// answering to each below it, and no Intel or AMD Mac GPU answering to any:
+// it is the one question that asks what the architecture IS.
 const (
+	mtlGPUFamilyApple1 = 1001
 	mtlGPUFamilyApple7 = 1007
 	mtlGPUFamilyMac2   = 2002
 )
@@ -372,6 +379,15 @@ const (
 // simdgroup_matrix (-supportsFamily:), the 8x8 matrix msl lowers a
 // collective tile to.
 func (c *Ctx) SimdgroupMatrix() bool { return c.simdMatrix }
+
+// AppleFamily reports whether the device answers to MTLGPUFamilyApple1, which
+// is what makes it an Apple Silicon GPU and so what archs.json describes as
+// "apple". It is asked instead of -hasUnifiedMemory because that property
+// answers a question about MEMORY: a paravirtual Apple GPU -- the one a
+// virtualised macOS gets, and the one the hosted macOS runners carry --
+// states its cores and answers false to it, which left the architecture
+// unnamed and every split sized against the composer's default.
+func (c *Ctx) AppleFamily() bool { return c.appleFam }
 
 // MaxThreadgroupMemory is -maxThreadgroupMemoryLength: the bytes of
 // threadgroup memory one threadgroup may declare.

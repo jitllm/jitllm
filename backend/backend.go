@@ -121,6 +121,23 @@ type MultiprocessorDevice interface{ Multiprocessors() int }
 // memory one multiprocessor holds for the workgroups resident on it.
 type SharedMemoryDevice interface{ SharedPerMultiprocessor() int }
 
+// GroupMemoryDevice is a Device that can say how many bytes of workgroup
+// memory ONE workgroup may declare. It is not SharedMemoryDevice's figure: a
+// multiprocessor holds several workgroups at once, so its memory is a pool
+// above this and bounds occupancy rather than a form. Vulkan states this one
+// and not the pool (maxComputeSharedMemorySize); CUDA and Metal state the
+// pool. A form past this is refused where the device states it.
+type GroupMemoryDevice interface{ SharedPerWorkgroup() int }
+
+// GroupShared is the bytes of workgroup memory one workgroup on d may
+// declare, 0 where d states no such limit.
+func GroupShared(d Device) int {
+	if g, ok := d.(GroupMemoryDevice); ok {
+		return g.SharedPerWorkgroup()
+	}
+	return 0
+}
+
 // BindingDevice is a Device that can say how many buffers one launch binds
 // at most.
 type BindingDevice interface{ Bindings() int }
@@ -418,7 +435,8 @@ func Record(rec Recorder, f func()) (Recording, error) {
 }
 
 // Open returns every backend that initialises on this host, in the order
-// CUDA, HIP, Vulkan, Metal. Absent hardware is not an error: a machine with no GPU
+// CUDA, HIP, Vulkan, Metal, HIP being left out once a discrete card is open
+// (OpenWith). Absent hardware is not an error: a machine with no GPU
 // returns an empty slice, which is the same shape as a machine with three.
 func Open() []Device { return OpenWith(Opts{}) }
 
@@ -469,12 +487,34 @@ type Opts struct {
 }
 
 // OpenWith is Open with the devices' open choices.
+//
+// HIP is not asked for when a discrete card is already open. hipInit runs
+// libhsakmt, whose double unmap loses a page to any thread mapping memory
+// beside it (see hip.Open), and a host with a CUDA card never auto-picks
+// the AMD part ROCm adds to it: the CUDA card is the faster device and an
+// integrated GPU shares the host's memory. A caller who wants the AMD card
+// names it (hip, hip:N, all).
 func OpenWith(o Opts) []Device {
+	return openBackends(o, []backendStep{{"cuda", openCUDA}, {"hip", openHIP}, {"vulkan", openVulkan}, {"metal", openMetal}})
+}
+
+type backendStep struct {
+	name string
+	open func(Opts) (Device, error)
+}
+
+func openBackends(o Opts, steps []backendStep) []Device {
 	o.Counters = o.counters()
 	var out []Device
-	for _, f := range []func(Opts) (Device, error){openCUDA, openHIP, openVulkan, openMetal} {
+	for _, s := range steps {
+		if s.name == "hip" && hasDiscrete(out) {
+			if o.Verbose {
+				fmt.Fprintf(os.Stderr, "jitllm: open %-6s not initialised: a discrete card is open\n", "amdgcn")
+			}
+			continue
+		}
 		t0 := time.Now()
-		d, err := f(enumerating(o))
+		d, err := s.open(enumerating(o))
 		if o.Verbose {
 			name, api := "-", "-"
 			if d != nil {
@@ -488,4 +528,14 @@ func OpenWith(o Opts) []Device {
 		}
 	}
 	return out
+}
+
+// hasDiscrete is whether any of devs has memory of its own.
+func hasDiscrete(devs []Device) bool {
+	for _, d := range devs {
+		if u, ok := d.(Unified); !ok || !u.UnifiedMemory() {
+			return true
+		}
+	}
+	return false
 }

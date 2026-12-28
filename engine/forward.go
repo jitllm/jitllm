@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"math"
@@ -17,6 +18,7 @@ import (
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
 
+	"github.com/jitllm/jitllm/engine/device/cpu"
 	"github.com/jitllm/jitllm/engine/device/cpudev"
 	"github.com/jitllm/jitllm/nn"
 )
@@ -402,6 +404,7 @@ type Instance struct {
 	roomSeen     uint64
 	devReclaimed int
 	devReoffered int
+	offersRead   int
 
 	// hist is the sessions whose history lives under this instance's
 	// placement: each that ran on it and has not left (use, forget). A move
@@ -411,17 +414,6 @@ type Instance struct {
 	// kvl is where this session's KV cache puts things; see kvLayout. It is the
 	// global layers' layout; kvlAt is any layer's.
 	kvl kvLayout
-	// attnChunk is how many query heads one pool task claims in decode
-	// attention. With GQA adjacent heads share a kv head, so a larger chunk
-	// keeps sharing heads on one worker. A field so both arms of an A/B are
-	// live in one process.
-	attnChunk int
-	// attnPair is the paired-kernel selector; see AttnPair.
-	attnPair int
-	// attnPaired counts head pairs actually served by the paired kernels, so a
-	// gate can tell the paired path ran (it silently does not at odd gqa).
-	// Atomic because the pool writes it from every worker.
-	attnPaired atomic.Int64
 
 	blogits []float32 // a step's rows' logits, NVocab each
 	recRow  [1]int    // the row ResetRecurrent zeroes on a device
@@ -509,6 +501,17 @@ type Instance struct {
 	splits    []splitBlock
 	split     nn.SplitOut
 	splitRest splitRest
+	// splitRow is the row a missed pick's form reads, made over from a
+	// split's row for each pick.
+	splitRow []float32
+	// missedRuns counts the missed picks the host ran one at a time.
+	missedRuns int
+	// crossGap is the longest wait in this token between two calls a card
+	// made to the CPU device (a cut block's second half, a split step's
+	// misses), crossEnd when the last one returned: the card's work, which
+	// the CPU device's workers wait across (spinAcross).
+	crossGap time.Duration
+	crossEnd time.Time
 	// places are the devices of routes, each one's side of a placement, and
 	// fromFrames says which run a block from the instance's frames.
 	places     [2]nn.BlockPlacer
@@ -555,6 +558,9 @@ type Instance struct {
 	// a tail of its rows has the head write every row (stepRowsDevice), the
 	// tail then copied out; rowsTok is where a greedy one's tokens land.
 	rowsLog, rowsHid []float32
+	// runHid is the normed rows a run that wants every row's logits
+	// (Run.RowLogits) has its prefill write beside them.
+	runHid []float32
 	// rowsHeads counts the verifications whose head ran on the device, in
 	// the blocks' call or after them (rowsHead); devHeads a decode token's
 	// projections a device served, folded into its blocks' call or after
@@ -677,6 +683,7 @@ func NewInstance(m *model.Model, maxSeq int, opts ...Option) (*Instance, error) 
 	}
 	lo.opt.noCPU = !listed
 	lo.opt.partsBeside = lo.attach != nil && !listed
+	lo.opt.cardHistory = lo.attach != nil || namesACard(lo.devices)
 	g := &engineState{fuse: lo.opt.fuse}
 	if g.fuse == nil {
 		g.fuse = &fuseCount{}
@@ -687,6 +694,11 @@ func NewInstance(m *model.Model, maxSeq int, opts ...Option) (*Instance, error) 
 			return nil, err
 		}
 		g.ownCPU = true
+	}
+	if n := cmp.Or(lo.opt.composeCores, DefaultComposeCores()); n > 0 {
+		if cr := cpu.CrewsOf(c.PoolOptions()...); cr.RanRecently() {
+			defer cr.Lend(n)()
+		}
 	}
 	if lo.store == nil {
 		lo.store = c.Tune
@@ -715,6 +727,9 @@ func NewInstance(m *model.Model, maxSeq int, opts ...Option) (*Instance, error) 
 	}
 	q := g.dev.NewQuota(m.Id, pq)
 	pc.opening(m)
+	// A caller that did not list the CPU pages nothing on the host: its view
+	// reads nothing ahead, and the cards read their own (SetDeviceLayers).
+	q.Preloads(!lo.opt.noCPU)
 	fr, err := g.dev.Frames(q, m.Id, pc.framesOf(m))
 	if err == nil {
 		var s *Instance
@@ -761,7 +776,7 @@ func OpenCPU(opts ...Option) (*cpudev.CPU, error) {
 	if err != nil {
 		return nil, fmt.Errorf("model: %w", err)
 	}
-	c.Tune = lo.store
+	c.Tune, c.Composers = lo.store, lo.composers
 	return c, nil
 }
 
@@ -774,6 +789,16 @@ func (s *Instance) deviceSeq() int {
 		return min(s.maxSeq+1, c.NCtx)
 	}
 	return s.maxSeq
+}
+
+// speculates is whether the instance is placed to speculate
+// (WithSpeculation): by default where the model drafts with a prediction
+// block.
+func (s *Instance) speculates() bool {
+	if s.opt.speculatesSet {
+		return s.opt.speculates
+	}
+	return s.c.NPredict > 0
 }
 
 // newInstanceOver is an instance over blocks [lo, hi) of a segment whose
@@ -862,6 +887,11 @@ func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOp
 	want := kvFmtOf(opt.kvType)
 	if d, ok := s.places[routeLanes].(nn.KVDefaulter); ok && !opt.kvTypeSet {
 		want = d.DefaultKV()
+		// A history a card holds is binary16, K and V; what the host CPU
+		// narrows in hardware says nothing of the card's.
+		if opt.cardHistory && want == nn.KVF32 {
+			want = nn.KVF16
+		}
 	}
 	// A history a selection reads (graph.OpSelect) is ranked discretely: a
 	// key rounded to binary16 moves a block's best score by ~1e-3, which
@@ -983,6 +1013,9 @@ func (s *Instance) Close() error {
 	s.encoders = nil
 	s.stopPageFloor()
 	if s.root {
+		if s.hot != nil {
+			s.hot.saveErr = s.saveHotness()
+		}
 		defer func() {
 			s.letGo(routeLanes)
 			if s.pc != nil {
@@ -1092,6 +1125,32 @@ func (s *Instance) placeRun(d nn.LayerDevice, tr *runState) error {
 		return fmt.Errorf("model: the chained blocks of the run reading %v: %w", tr.run.Decodes(), err)
 	}
 	return nil
+}
+
+// placePlanned offers blocks [s.lo, hi) to ld as one placement (pl).
+func (s *Instance) placePlanned(ld nn.LayerDevice, pl nn.Placer, hi int) {
+	pl.BeginPlacement()
+	defer pl.EndPlacement()
+	// The router spreads a model that fits over its devices instead of
+	// filling the first to the brim (gpu.GPU.PlanBlocks).
+	s.headNoRoom = false
+	if pb, ok := ld.(nn.BlockPlanner); ok {
+		s.headNoRoom = !pb.PlanBlocks(hi, s.planHistory(hi), s.planHead())
+	}
+	s.placing, s.placeErr = true, nil
+	clear(s.streamedOn)
+	if pp, ok := ld.(nn.PagePlanner); ok {
+		s.streamByRate(pp, s.lo, hi)
+	}
+	s.offerNamed(s.lo, hi)
+	s.offerRuns(s.lo, hi)
+	if s.placeErr == nil {
+		s.rateFirst(hi)
+	}
+	if s.placeErr == nil {
+		s.placeErr = s.pageOnCards(s.lo, hi)
+	}
+	s.placing = false
 }
 
 // SetDeviceLayers is SetDevice with a cap on how many blocks the device is
@@ -1209,6 +1268,9 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) (err error) {
 		NFFNShExp: c.NFFNShExp,
 		// The block's own geometry is planFor's.
 		MixedGeom: c.MixedGeom(),
+		// A card forms a linear block's keep form only for an instance
+		// that may speculate.
+		Speculates: s.speculates(),
 	}
 	// A caller that did not list the CPU gives the instance's view none of
 	// the model's pages: a card pages through the process's cache, and
@@ -1255,29 +1317,10 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) (err error) {
 	// The whole offer sequence is one decision: bracketed, so two instances
 	// attaching at once do not interleave their offers against one budget.
 	if pl, ok := ld.(nn.Placer); ok {
-		pl.BeginPlacement()
-		// The router spreads a model that fits over its devices instead of
-		// filling the first to the brim (gpu.GPU.PlanBlocks).
-		s.headNoRoom = false
-		if pb, ok := ld.(nn.BlockPlanner); ok {
-			s.headNoRoom = !pb.PlanBlocks(hi, s.planHistory(hi), s.planHead())
-		}
-		s.placing, s.placeErr = true, nil
-		clear(s.streamedOn)
-		if pp, ok := ld.(nn.PagePlanner); ok {
-			s.streamByRate(pp, s.lo, hi)
-		}
-		s.offerRuns(s.lo, hi)
-		if s.placeErr == nil {
-			s.rateFirst(hi)
-		}
-		if s.placeErr == nil {
-			s.placeErr = s.pageOnCards(s.lo, hi)
-		}
-		s.placing = false
-		pl.EndPlacement()
+		s.placePlanned(ld, pl, hi)
 	} else {
 		s.placing, s.placeErr = true, nil
+		s.offerNamed(s.lo, hi)
 		s.offerRange(s.lo, hi)
 		if s.placeErr == nil {
 			s.placeErr = s.pageOnCards(s.lo, hi)
@@ -1465,6 +1508,13 @@ func (s *Instance) finishPlacement() error {
 // giving it more work (see .notes/engineering-history/placement.md).
 const seamCrossBytes = 2 << 20
 
+// offerPlaced offers blocks [lo, hi) as one placement (pl).
+func (s *Instance) offerPlaced(pl nn.Placer, lo, hi int) {
+	pl.BeginPlacement()
+	defer pl.EndPlacement()
+	s.offerRange(lo, hi)
+}
+
 // placeHead puts the vocabulary projection on the device, giving up blocks to
 // make room for it.
 //
@@ -1549,11 +1599,9 @@ func (s *Instance) placeHead() {
 		// prompt widths when it closes (EndPlacement), and a block offered
 		// outside one would compose them at the first prompt.
 		if pl, ok := s.ld.(nn.Placer); ok {
-			pl.BeginPlacement()
 			s.placing = true
-			s.offerRange(from, was)
+			s.offerPlaced(pl, from, was)
 			s.placing = false
-			pl.EndPlacement()
 		} else {
 			s.offerRange(from, was)
 		}
@@ -2253,6 +2301,7 @@ func (s *Instance) offerRange(lo, hi int) {
 				continue
 			}
 		}
+		s.offersRead++
 		plan, w, err := s.blockOffer(li)
 		if err != nil {
 			return
@@ -2279,8 +2328,14 @@ func (s *Instance) offerRange(lo, hi int) {
 				return
 			}
 			if !took && !s.opt.place.Strict {
-				s.noteDecline(fmt.Sprintf("%s declined block %d, which the placement names; "+
-					"the engine placed it instead", place.On, li))
+				// The device's own reason: a named block that does not fit
+				// says what did not.
+				why := ""
+				if er, ok := ld.(nn.ErrReporter); ok && er.Err() != "" {
+					why = " (" + er.Err() + ")"
+				}
+				s.noteDecline(fmt.Sprintf("%s declined block %d, which the placement names%s; "+
+					"the engine placed it instead", place.On, li, why))
 				po.Stream(li, place.Stream)
 				took = adm.PrepLayer(li, &plan, &w)
 			}
@@ -2334,6 +2389,51 @@ func (s *Instance) warmCode(d nn.LayerDevice, lo, hi int) {
 	}
 }
 
+// offerNamed offers the blocks of [lo, hi) a placement names a device for
+// before any other: they are the caller's, and a block the engine places
+// first takes room a named one needs -- a streamed block's slot taken by
+// resident blocks the engine chose, and the block the caller streamed
+// declined for it.
+func (s *Instance) offerNamed(lo, hi int) {
+	if s.opt.place == nil {
+		return
+	}
+	// In runs, as offerRange offers: a run's first placed block warms the
+	// code of the rest.
+	onDev := func(li int) bool {
+		place, named := s.placeOf(li)
+		return named && !onCPU(place.On)
+	}
+	for li := lo; li < hi && s.placeErr == nil; {
+		if !onDev(li) {
+			li++
+			continue
+		}
+		end := li + 1
+		for end < hi && onDev(end) {
+			end++
+		}
+		s.offerRange(li, end)
+		li = end
+	}
+}
+
+// offerHeld offers runs side by side under the hold BeginRuns took, and
+// is what each run left to offer one block at a time.
+func (s *Instance) offerHeld(rp nn.RunPlacer, runs [][2]int) []int {
+	defer rp.EndRuns()
+	left := make([]int, len(runs))
+	for i, r := range runs {
+		left[i] = s.plainUpTo(r[0], r[1])
+	}
+	var wg sync.WaitGroup
+	for i, r := range runs {
+		wg.Go(func() { left[i] = s.offerRun(r[0], left[i]) })
+	}
+	wg.Wait()
+	return left
+}
+
 // offerRuns is offerRange for a placement whose device places the runs its
 // plan steers to each of its cards side by side (nn.RunPlacer): the blocks
 // are offered one at a time until the plan exists (the device prices it on
@@ -2361,16 +2461,7 @@ func (s *Instance) offerRuns(lo, hi int) {
 		s.offerRange(li, hi)
 		return
 	}
-	left := make([]int, len(runs))
-	for i, r := range runs {
-		left[i] = s.plainUpTo(r[0], r[1])
-	}
-	var wg sync.WaitGroup
-	for i, r := range runs {
-		wg.Go(func() { left[i] = s.offerRun(r[0], left[i]) })
-	}
-	wg.Wait()
-	rp.EndRuns()
+	left := s.offerHeld(rp, runs)
 	from := hi
 	for i, r := range runs {
 		if left[i] < r[1] {
@@ -2960,6 +3051,11 @@ func (s *Instance) Spills() int { return s.devSpilled }
 // Reclaims is how many of those the device has since taken back.
 func (s *Instance) Reclaims() int { return s.devReclaimed }
 
+// OffersRead is how many blocks placement read from the container to offer
+// them to the device: a block a card has no room for is declined before it
+// is read once an earlier refusal for room stands (nn.SizeDecliner).
+func (s *Instance) OffersRead() int { return s.offersRead }
+
 // Reoffers is how many blocks the device declined for room at the attach and
 // has since taken (WithReoffer).
 func (s *Instance) Reoffers() int { return s.devReoffered }
@@ -3001,9 +3097,7 @@ func (s *Instance) relocateUntil(pos int, fits func() bool) {
 	// What the device owes the CPU comes back first, wherever the CPU is
 	// listed: a block declined at the attach is owed with or without
 	// SetRelocate.
-	if s.listed(routeLanes) {
-		s.reclaim(pos, fits)
-	}
+	s.reclaim(pos, fits)
 	if s.devCount() > 0 && s.askRoom(fits) {
 		return
 	}
@@ -3145,10 +3239,15 @@ func (s *Instance) relocateOff(li int) {
 // detaches, a budget is raised, or a shorter fresh prompt shrinks the history
 // (relocateFresh), not when this session's own relocation frees room. A block
 // that fits but leaves no room for pos is given straight back. For the same
-// read, a block that did not come back stops every offer of a block at least
-// its size until the next report; a smaller one is still offered, since
-// blocks differ in size (a mixture's beside a dense one, a recurrent block's
-// beside an attention block's) and partial room may hold it.
+// read, a block that did not come back stops every offer of a block that
+// takes at least its room until the next report; one that takes less is
+// still offered, since blocks differ in what they take (a mixture's beside a
+// dense one, an attention block's history pages beside a recurrent block's
+// pair) and partial room may hold it. What a block takes is what its last
+// offer asked of the card (nn.RoomAsker), its weights where it was never
+// offered one: an attention block lighter than a linear one can ask more.
+// The optional parts the card gave back for room form again after the
+// blocks, in what they leave (nn.OptionalFormer).
 //
 // A block comes back only where the card has room for it and for a step's
 // history ahead (roomAhead) with nothing sent home (reserveKept), and the
@@ -3156,9 +3255,21 @@ func (s *Instance) relocateOff(li int) {
 // gave way to off the card, or the step's room, would be sent back by the
 // same step, nor the room of the step's rows (rowsFit).
 func (s *Instance) reclaim(pos int, fits func() bool) {
-	if s.moved == nil || s.roomGen() == s.roomSeen {
+	if s.roomGen() == s.roomSeen {
 		return
 	}
+	if s.moved != nil && s.listed(routeLanes) {
+		s.reclaimBlocks(pos, fits)
+		s.headReclaim()
+	}
+	if f, ok := s.ld.(nn.OptionalFormer); ok {
+		f.FormOptional()
+	}
+	s.roomSeen = s.roomGen()
+}
+
+// reclaimBlocks is reclaim's offers of the blocks the device owes.
+func (s *Instance) reclaimBlocks(pos int, fits func() bool) {
 	ahead := s.roomAhead(pos)
 	refused := uint64(math.MaxUint64)
 	for li, was := range s.moved {
@@ -3181,8 +3292,7 @@ func (s *Instance) reclaim(pos int, fits func() bool) {
 		if s.crossable(li) {
 			lo, hi = li, li+1
 		}
-		size := s.offerBytes(lo, hi)
-		if size >= refused {
+		if s.offerRoom(lo, hi) >= refused {
 			continue
 		}
 		was := make([]bool, hi-lo)
@@ -3191,7 +3301,7 @@ func (s *Instance) reclaim(pos int, fits func() bool) {
 		}
 		s.offerRange(lo, hi)
 		if !s.devAt(li) {
-			refused = size
+			refused = s.offerRoom(lo, hi)
 			continue
 		}
 		ok := true
@@ -3209,7 +3319,7 @@ func (s *Instance) reclaim(pos int, fits func() bool) {
 					s.unmarkOnDev(b)
 				}
 			}
-			refused = size
+			refused = s.offerRoom(lo, hi)
 			continue
 		}
 		// A span counts as its block left: relocated, or declined at the
@@ -3229,8 +3339,6 @@ func (s *Instance) reclaim(pos int, fits func() bool) {
 			}
 		}
 	}
-	s.headReclaim()
-	s.roomSeen = s.roomGen()
 }
 
 // headReclaim places the projection a squeeze took home (squeezeHeadHome) on
@@ -3249,6 +3357,23 @@ func (s *Instance) headReclaim() {
 		}
 		return
 	}
+}
+
+// offerRoom is what the blocks [lo, hi) take on a card: what each one's last
+// offer asked of it (nn.RoomAsker), its weights (offerBytes) where none did.
+func (s *Instance) offerRoom(lo, hi int) uint64 {
+	ra, ok := s.ld.(nn.RoomAsker)
+	var n uint64
+	for b := lo; b < hi; b++ {
+		if ok {
+			if asked, was := ra.RoomAsked(b); was {
+				n += asked
+				continue
+			}
+		}
+		n += s.offerBytes(b, b+1)
+	}
+	return n
 }
 
 // offerBytes is what the blocks [lo, hi) keep resident on a card: each
@@ -3351,19 +3476,6 @@ func (s *Instance) SetHeadOnDevice(on bool) {
 // HeadOnDevice reports whether the device is running the token's tail.
 func (s *Instance) HeadOnDevice() bool { return s.head != nil }
 
-// AttnChunk is how many query heads one pool task claims in decode attention,
-// and SetAttnChunk sets it. Zero means the shipping default of one.
-func (s *Instance) AttnChunk() int {
-	if s.attnChunk < 1 {
-		return 1
-	}
-	return s.attnChunk
-}
-
-// SetAttnChunk sets how many query heads one pool task claims in decode
-// attention (see AttnChunk); below one means the default.
-func (s *Instance) SetAttnChunk(n int) { s.attnChunk = n }
-
 // The KV layout and width are per model (modelOpts), set before the instances
 // that use them are created, since the attention kernels bake the stride.
 
@@ -3372,38 +3484,6 @@ func (s *Instance) SetAttnChunk(n int) { s.attnChunk = n }
 // generated attention kernel and the f32 fallbacks have to be able to read the
 // cache.
 func (s *Instance) KVIsF16() bool { return s.kvFmt == nn.KVF16 }
-
-// attnPairShipped is what ships: share both the K walk and the V walk between
-// each pair of query heads. It is neutral at shallow depth and a win where
-// attention dominates (see .notes/engineering-history/cpu-kernels.md).
-// WithAttnPair overrides it per model, so a scoreboard row can attribute it.
-const attnPairShipped = 3
-
-// AttnPair selects which paired attention kernels decode uses: 1 the scores, 2
-// the accumulation, 3 both. The halves are separable because they walk
-// different arrays (K and V) with different register costs. Zero means unset
-// and takes the default; a negative value means explicitly none.
-func (s *Instance) AttnPair() int {
-	switch {
-	case s.attnPair == 0:
-		return s.opt.attnPair
-	case s.attnPair < 0:
-		return 0
-	default:
-		return s.attnPair
-	}
-}
-
-// AttnPaired is how many head pairs the paired kernels have served. Zero after
-// a decode means the paired path was never taken -- the normal answer for an
-// odd gqa, and a defect for an even one. A test that does not check it passes
-// vacuously on any model whose heads cannot pair.
-func (s *Instance) AttnPaired() int64 { return s.attnPaired.Load() }
-
-// SetAttnPair selects this instance's paired attention kernels, as AttnPair
-// reads them: 1 the scores, 2 the accumulation, 3 both, 0 the model's
-// default, negative none.
-func (s *Instance) SetAttnPair(v int) { s.attnPair = v }
 
 // attStride rounds a score row's stride up to a whole vector, so the padding
 // the generated softmax writes stays inside the row it belongs to.
@@ -3936,11 +4016,18 @@ func (s *Instance) forward(fill func() error) ([]float32, error) {
 	// 16 GiB cgroup for a run that read nothing after warm-up, at well under
 	// half the spinning rate (scheduling-and-measurement.md, "What was left:
 	// the pool spinning through a blocking read").
+	// A token whose card called the CPU device waited on the card between
+	// those calls, longer than the pool's budget: parked there, the workers
+	// were woken one by one at every call (spinAcross).
 	if pc := s.fr; pc != nil {
 		in0, _ := pc.Faults()
+		s.crossGap, s.crossEnd = 0, time.Time{}
 		defer func() {
 			in1, _ := pc.Faults()
 			s.setSpinning(in1 == in0)
+			if in1 == in0 {
+				s.spinAcross()
+			}
 		}()
 	}
 

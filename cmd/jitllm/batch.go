@@ -23,7 +23,7 @@ import (
 // end-to-end accounting.
 func batchCmd(args []string) error {
 	fs := flag.NewFlagSet("batch", flag.ExitOnError)
-	dev := fs.String("devices", "gpu:0", "the one device every block and the head go on")
+	dev := fs.String("devices", deviceDefault("batch"), "the one device every block and the head go on")
 	nseq := fs.Int("batch", 16, "sequences decoded together")
 	n := fs.Int("n", 128, "tokens to generate per sequence")
 	cpuProf := fs.String("cpuprofile", "", "write a CPU profile here")
@@ -55,7 +55,11 @@ func batchCmd(args []string) error {
 	}
 	defer m.Close()
 	ids := m.Vocab.EncodeSpecial(strings.Join(fs.Args()[1:], " "), true)
-	d, closeDev, name, err := openDevices(*dev, sched.Mem{}, 0, m.StreamGroups(), 0)
+	// The sessions decode as one ragged step across them, so the device is
+	// told the width of step to expect (gpu.Config.StepRows), as the server's
+	// step loop tells it: a card told none forms no per-row head and declines
+	// the step (devTier.rowsHeld).
+	d, closeDev, name, err := openDevices(*dev, sched.Mem{}, 0, m.StreamGroups(), engine.MaxStepRows)
 	if err != nil {
 		return err
 	}

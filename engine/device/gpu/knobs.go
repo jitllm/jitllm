@@ -40,6 +40,11 @@ type knobs struct {
 	scaleFault    ScaleFault  // drop one of Granite's scales on purpose
 	pageFault     PageFault   // read a routed expert's wrong page on purpose
 	missRates     [2]float64  // a miss's upload and host rates, bytes a second, in place of the measured
+	selTrace      selTracer   // each split step's selection as the card reads it back
+	missAlternate bool        // a full space's missing steps run on the host and upload by turns
+	missAdmit     bool        // a miss runs on the host unless its expert is worth a page
+	missFrom      int         // a decode step missing this many pages or more runs them on the host
+	missLive      bool        // the miss rates follow the steps within a process, the saved ones only starting them
 	store         *tune.Store // the machine's measurements and the tuners' answers; nil keeps none
 }
 
@@ -257,10 +262,28 @@ const (
 	// PageFaultStale maps the step's selection onto pages without reading a
 	// missed expert into the page it takes: an eviction not re-read.
 	PageFaultStale
+	// PageFaultHandBack hands every other split step back as one whose
+	// host selected other experts. It breaks nothing by itself: such a step
+	// fills and runs its codes from the cut again, the ones launched ahead
+	// among them, and a card whose host never selects otherwise would
+	// otherwise run none of that.
+	PageFaultHandBack
 )
 
 // WithPageFault breaks the composed path's expert pages on purpose.
 func WithPageFault(f PageFault) Option { return func(o *openOpts) { o.kb.pageFault = f } }
+
+// selTracer is called with a streamed mixture block's step's selection, its
+// rows' K picks end to end, the slice the card's own.
+type selTracer func(li, rows int, sel []uint32)
+
+// WithSelectionTrace has the card call fn with every streamed mixture
+// block's step's selection as it reads it back, for a gate comparing it with
+// another device's; the slice is valid only during the call. nil (the
+// default) traces nothing.
+func WithSelectionTrace(fn func(li, rows int, sel []uint32)) Option {
+	return func(o *openOpts) { o.kb.selTrace = fn }
+}
 
 // WithMissRates sets the rates a step's missed expert pages are priced at,
 // in place of what the tier measures (devTier.missUploads): upload the bytes
@@ -269,6 +292,30 @@ func WithPageFault(f PageFault) Option { return func(o *openOpts) { o.kb.pageFau
 func WithMissRates(upload, host float64) Option {
 	return func(o *openOpts) { o.kb.missRates = [2]float64{upload, host} }
 }
+
+// WithMissFrom has a decode step missing n pages or more of a full space run
+// them on the host, the steps missing fewer uploading theirs; 0 leaves the
+// choice to the measured rates.
+// A step's wall is a fixed cost and a cost a page for each, the host's fixed
+// cost the larger and its cost a page the smaller, so it is the steps with
+// many pages that it wins; a page it runs is not held for the steps after.
+func WithMissFrom(n int) Option { return func(o *openOpts) { o.kb.missFrom = n } }
+
+// WithMissAdmit has a step's missed pages uploaded only where their expert
+// has been selected twice in the block's count (streamBank.admits) or a slot
+// is free, the host running the rest where they are.
+func WithMissAdmit(on bool) Option { return func(o *openOpts) { o.kb.missAdmit = on } }
+
+// WithMissLive has the miss rates follow what a process's steps measure,
+// recent samples weighing most, the tune store's starting them; by default
+// a process prices every step at the store's rates where it holds them, so
+// processes on one store make the same choices (devTier.missRates).
+func WithMissLive(on bool) Option { return func(o *openOpts) { o.kb.missLive = on } }
+
+// WithMissAlternate has a step missing a full space's pages run them on the
+// host and upload them by turns, so both costs are measured on one cache
+// state.
+func WithMissAlternate(on bool) Option { return func(o *openOpts) { o.kb.missAlternate = on } }
 
 // WithBatchShape sets the batched prefill's tile geometry; see BatchShape.
 func WithBatchShape(b BatchShape) Option { return func(o *openOpts) { o.kb.batch = b } }

@@ -355,8 +355,9 @@ func TestConfigIsPerDevice(t *testing.T) {
 				}
 				defer ctx.Close()
 				sg := ctx.Subgroups()
-				if sg.Off != (c.Subgroup == "off") || sg.Forced != (c.Subgroup == "force") ||
-					(c.Device != "") != (ctx.Index() == last.idx && last.idx != 0) {
+				pinned := c.Device != ""
+				wrongPick := pinned && ctx.Index() != last.idx || !pinned && last.idx != 0 && ctx.Index() == last.idx
+				if sg.Off != (c.Subgroup == "off") || sg.Forced != (c.Subgroup == "force") || wrongPick {
 					errs <- fmt.Sprintf("%s (index %d) opened with %+v reports off=%v forced=%v",
 						ctx.Name(), ctx.Index(), c, sg.Off, sg.Forced)
 				}

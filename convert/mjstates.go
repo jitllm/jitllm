@@ -654,14 +654,15 @@ func (st *mjStates) compile(srcs []string) error {
 	return nil
 }
 
-// ggufStates is what the library states for the container of a GGUF of
-// architecture arch, nil where no file states it.
-func ggufStates(arch string) (*mjStates, string, error) {
+// ggufStates is what is stated for the container of a GGUF of architecture
+// arch, nil where nothing states it: a statement in sup ahead of the
+// library's own files (ggufStatements).
+func ggufStates(arch string, sup ...*modelJSON) (*mjStates, string, error) {
 	files, err := libraryFiles()
 	if err != nil {
 		return nil, "", err
 	}
-	for _, mj := range files {
+	for _, mj := range slices.Concat(sup, files) {
 		if st, ok := mj.Container[arch]; ok {
 			return st, mj.name, nil
 		}
@@ -673,14 +674,14 @@ func ggufStates(arch string) (*mjStates, string, error) {
 // GGUF architecture to c, the head width a file leaves to its projections
 // among it (headsOfProjections), and refuses any other rotary width than the
 // head's where the class turns the whole head.
-func stateContainer(f *meta.File, c *Config) error {
-	st, by, err := ggufStates(f.Arch())
+func stateContainer(f *meta.File, c *Config, sup ...*modelJSON) error {
+	st, by, err := ggufStates(f.Arch(), sup...)
 	c.Stated = &Statement{}
 	if err != nil {
 		return err
 	}
 	if st != nil {
-		if err := st.apply(by, f, c); err != nil {
+		if err := st.apply(by, f, c, sup...); err != nil {
 			return err
 		}
 	}
@@ -731,7 +732,7 @@ func statedTensorsAgree(f *meta.File, c *Config) error {
 }
 
 // apply sets what st states, read off f's keys, in c; by names the file.
-func (st *mjStates) apply(by string, f *meta.File, c *Config) error {
+func (st *mjStates) apply(by string, f *meta.File, c *Config, sup ...*modelJSON) error {
 	arch := f.Arch()
 	var err error
 	vars := map[string]jinja.Value{"src": ggufKeys(f), "layer_tensors": layerTensors(f)}
@@ -787,10 +788,7 @@ func (st *mjStates) apply(by string, f *meta.File, c *Config) error {
 			}
 		}
 	}
-	for _, b := range []struct {
-		what, src string
-		to        *bool
-	}{{"learned_positions", st.LearnedPositions, &c.Stated.learnedPositions}, {"ffn_ungated", st.FFNUngated, &c.Stated.ffnUngated}} {
+	for _, b := range []applyRow{{"learned_positions", st.LearnedPositions, &c.Stated.learnedPositions}, {"ffn_ungated", st.FFNUngated, &c.Stated.ffnUngated}} {
 		if b.src == "" {
 			continue
 		}
@@ -807,10 +805,7 @@ func (st *mjStates) apply(by string, f *meta.File, c *Config) error {
 		if err != nil {
 			return err
 		}
-		for _, x := range []struct {
-			table map[string]mjTargets
-			to    *map[string][]statedCut
-		}{{t.Model, &c.Stated.modelTensors}, {t.Block, &c.Stated.blockTensors}, {t.BlockLinear, &c.Stated.linearTensors}} {
+		for _, x := range []applyRow2{{t.Model, &c.Stated.modelTensors}, {t.Block, &c.Stated.blockTensors}, {t.BlockLinear, &c.Stated.linearTensors}} {
 			*x.to = map[string][]statedCut{}
 			for n, ts := range x.table {
 				if (*x.to)[n], err = statedCuts(names, n, ts); err != nil {
@@ -869,7 +864,7 @@ func (st *mjStates) apply(by string, f *meta.File, c *Config) error {
 	}
 	if st.MergeMixers {
 		c.Stated.mergeMixers = true
-		if err := mergeMixers(f, c); err != nil {
+		if err := mergeMixers(f, c, sup...); err != nil {
 			return fmt.Errorf("convert: %s: %w", arch, err)
 		}
 	}
@@ -880,10 +875,7 @@ func (st *mjStates) apply(by string, f *meta.File, c *Config) error {
 				return err
 			}
 		}
-		for _, b := range []struct {
-			what, src string
-			to        *bool
-		}{{"revision.swa_global_first", r.SWAGlobalFirst, &c.Stated.swaGlobalFirst},
+		for _, b := range []applyRow3{{"revision.swa_global_first", r.SWAGlobalFirst, &c.Stated.swaGlobalFirst},
 			{"revision.picture_bidir_sliding", r.PictureBidirSliding, &c.Stated.pictureBidirSliding}} {
 			if b.src == "" {
 				continue
@@ -920,10 +912,7 @@ func (st *mjStates) apply(by string, f *meta.File, c *Config) error {
 			return err
 		}
 	}
-	for _, s := range []struct {
-		what, src string
-		to        *float32
-	}{{"embd_scale", st.EmbdScale, &c.EmbdScale}, {"attn_softcap", st.AttnSoftcap, &c.AttnSoftcap},
+	for _, s := range []applyRow4{{"embd_scale", st.EmbdScale, &c.EmbdScale}, {"attn_softcap", st.AttnSoftcap, &c.AttnSoftcap},
 		{"final_softcap", st.FinalSoftcap, &c.FinalSoftcap}, {"logit_div", st.LogitDiv, &c.LogitScale},
 		{"clamp_kqv", st.ClampKQV, &c.ClampKQV}} {
 		if s.src == "" {
@@ -936,10 +925,7 @@ func (st *mjStates) apply(by string, f *meta.File, c *Config) error {
 			return fmt.Errorf("convert: %s: %s: %s is %g", by, arch, s.what, x)
 		}
 	}
-	for _, s := range []struct {
-		what, src string
-		to        *float32
-	}{{"residual_scale", st.ResidualScale, &c.ResidualScale}} {
+	for _, s := range []applyRow4{{"residual_scale", st.ResidualScale, &c.ResidualScale}} {
 		if s.src == "" {
 			continue
 		}
@@ -1027,10 +1013,7 @@ func (st *mjStates) apply(by string, f *meta.File, c *Config) error {
 			"indexer.key_width": x.KeyWidth, "indexer.top_k": x.TopK}); err != nil {
 			return err
 		}
-		for _, b := range []struct {
-			what, src string
-			to        *uint32
-		}{{"indexer.block", x.Block, &c.IdxBlock}, {"indexer.local", x.Local, &c.IdxLocal}} {
+		for _, b := range []applyRow5{{"indexer.block", x.Block, &c.IdxBlock}, {"indexer.local", x.Local, &c.IdxLocal}} {
 			if b.src == "" {
 				continue
 			}
@@ -1072,10 +1055,7 @@ func (st *mjStates) apply(by string, f *meta.File, c *Config) error {
 	}
 	if r := st.Recurrent; r != nil {
 		c.SSM = jlm.SSMConfig{}
-		for _, s := range []struct {
-			what, src string
-			to        *uint32
-		}{{"conv_kernel", r.ConvKernel, &c.SSM.ConvKernel}, {"groups", r.Groups, &c.SSM.Groups},
+		for _, s := range []applyRow5{{"conv_kernel", r.ConvKernel, &c.SSM.ConvKernel}, {"groups", r.Groups, &c.SSM.Groups},
 			{"inner", r.Inner, &c.SSM.Inner}, {"state_size", r.StateSize, &c.SSM.StateSize},
 			{"heads_v", r.HeadsV, &c.SSM.NHeadV}} {
 			if s.src == "" {
@@ -1198,10 +1178,7 @@ func (st *mjStates) apply(by string, f *meta.File, c *Config) error {
 	if x := st.Sliding; x != nil {
 		var g jlm.Geom
 		var v uint32
-		for _, b := range []struct {
-			what, src string
-			to        *uint32
-		}{{"sliding.head_dim", x.HeadDim, &g.HeadDim}, {"sliding.value_dim", x.ValueDim, &v}, {"sliding.rotary", x.Rotary, &g.NRot}} {
+		for _, b := range []applyRow5{{"sliding.head_dim", x.HeadDim, &g.HeadDim}, {"sliding.value_dim", x.ValueDim, &v}, {"sliding.rotary", x.Rotary, &g.NRot}} {
 			if *b.to, err = whole(b.what, b.src); err != nil {
 				return err
 			}
@@ -1303,19 +1280,13 @@ func (st *mjStates) apply(by string, f *meta.File, c *Config) error {
 		}
 		if len(bs) > 0 {
 			g := ngramStated{blocks: bs, table: n.Table}
-			for _, x := range []struct {
-				what, src string
-				to        *uint64
-			}{{"ngram.size", n.Size, &g.size}, {"ngram.heads", n.Heads, &g.heads}, {"ngram.conv", n.Conv, &g.conv},
+			for _, x := range []applyRow6{{"ngram.size", n.Size, &g.size}, {"ngram.heads", n.Heads, &g.heads}, {"ngram.conv", n.Conv, &g.conv},
 				{"ngram.width", n.Width, &g.width}, {"ngram.eos", n.EOS, &g.eos}, {"ngram.image", n.Image, &g.image}} {
 				if *x.to, err = count(x.what, x.src); err != nil {
 					return err
 				}
 			}
-			for _, x := range []struct {
-				what, src string
-				to        *[]uint64
-			}{{"ngram.multipliers", n.Multipliers, &g.mul}, {"ngram.offsets", n.Offsets, &g.off},
+			for _, x := range []applyRow7{{"ngram.multipliers", n.Multipliers, &g.mul}, {"ngram.offsets", n.Offsets, &g.off},
 				{"ngram.vocabularies", n.Vocabularies, &g.voc}} {
 				if *x.to, err = uints(x.what, x.src); err != nil {
 					return err
@@ -1372,6 +1343,41 @@ func (st *mjStates) apply(by string, f *meta.File, c *Config) error {
 	c.SWAPeriod = n
 	c.Flags |= jlm.FlagNoPEGlobal
 	return nil
+}
+
+type applyRow7 struct {
+	what, src string
+	to        *[]uint64
+}
+
+type applyRow6 struct {
+	what, src string
+	to        *uint64
+}
+
+type applyRow5 struct {
+	what, src string
+	to        *uint32
+}
+
+type applyRow4 struct {
+	what, src string
+	to        *float32
+}
+
+type applyRow3 struct {
+	what, src string
+	to        *bool
+}
+
+type applyRow2 struct {
+	table map[string]mjTargets
+	to    *map[string][]statedCut
+}
+
+type applyRow struct {
+	what, src string
+	to        *bool
 }
 
 // stateAttnTemp states the queries' temperature tp in c.

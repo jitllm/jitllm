@@ -21,12 +21,16 @@ type gpuLowering struct {
 	Label  bool
 }
 
+func (gpuLowering) lowersAlone() {}
+
 func (g gpuLowering) Lower(n *Kernel, d Device) (Lowered, error) {
 	if n.Group <= 0 {
 		return Lowered{}, fmt.Errorf("no workgroup: the profile binds none")
 	}
-	if s := sharedBytes(n); d.Shared > 0 && s > d.Shared {
-		return Lowered{}, fmt.Errorf("%s holds %d bytes of workgroup memory, past the device's %d (%s; passes %v)", n.Name, s, d.Shared, sharedParts(n), n.Passes)
+	if s, g := sharedBytes(n), d.groupShared(); s > 0 && g <= 0 {
+		return Lowered{}, fmt.Errorf("%s holds %d bytes of workgroup memory, and the device states none a workgroup may declare (Device.GroupShared; %s)", n.Name, s, sharedParts(n))
+	} else if s > g {
+		return Lowered{}, fmt.Errorf("%s holds %d bytes of workgroup memory, past the device's %d (%s; passes %v)", n.Name, s, g, sharedParts(n), n.Passes)
 	}
 	name := n.Name
 	if g.Label {
@@ -114,6 +118,7 @@ func sharedBytes(n *Kernel) int {
 func kernelLabel(n *Kernel) string {
 	var in, out []string
 	seen := map[string]bool{}
+	blockIndex := regexp.MustCompile(`(blk|layers?|blocks?)[._]\d+[._]?`)
 	for _, b := range n.Bufs {
 		o := b.Operand
 		if o.Name == "" || seen[o.Name+fmt.Sprint(b.Kind)] {
@@ -130,8 +135,6 @@ func kernelLabel(n *Kernel) string {
 	}
 	return fmt.Sprintf("%s@%s>%s#%dx%d:%s", n.Name, strings.Join(in, ","), strings.Join(out, ","), n.groups(), n.Group, strings.Join(n.Passes, "."))
 }
-
-var blockIndex = regexp.MustCompile(`(blk|layers?|blocks?)[._]\d+[._]?`)
 
 // entryName is a kernel's name as a backend's entry point can carry it:
 // letters, digits and underscores, every other character an underscore,

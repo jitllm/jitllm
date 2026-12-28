@@ -14,7 +14,7 @@ import (
 // 32, under the units, takes 5, one whole wave of 160; a device stating no
 // units takes none.
 func TestFlashSplitFillsTheWaves(t *testing.T) {
-	v100 := Device{Kind: DeviceGPU, Units: 80, Slots: 80 * 2048, Regs: 32, ThreadRegs: 255, Shared: 96 << 10}
+	v100 := Device{Kind: DeviceGPU, Units: 80, Slots: 80 * 2048, Regs: 32, ThreadRegs: 255, Shared: 96 << 10, GroupShared: 96 << 10}
 	form := func(group, shared int, space ...int) *Kernel {
 		return &Kernel{Work: true, Group: group, Space: space,
 			Bufs:  []Buf{{Kind: BufShared, Elem: ir.U32, Size: shared / 4}},
@@ -30,7 +30,7 @@ func TestFlashSplitFillsTheWaves(t *testing.T) {
 		{"256-wide", form(256, 61440, 8, 16), v100, 3},
 		{"64-wide", form(256, 49004, 8, 16), v100, 1},
 		{"under the units", form(128, 47212, 4, 8), v100, 5},
-		{"no units", form(128, 47212, 16, 16), Device{Kind: DeviceGPU, Slots: 80 * 2048}, 1},
+		{"no units", form(128, 47212, 16, 16), Device{Kind: DeviceGPU, GroupShared: 48 << 10, Slots: 80 * 2048}, 1},
 	} {
 		if got := flashSplit(c.k, c.d); got != c.want {
 			t.Errorf("%s: %d workgroups a tile, want %d", c.name, got, c.want)
@@ -52,7 +52,7 @@ func TestFlashCrossingFollowsTheMerge(t *testing.T) {
 			p = f
 		}
 	}
-	v100 := Device{Kind: DeviceGPU, Units: 80, Slots: 80 * 2048, Regs: 32, ThreadRegs: 255, Shared: 96 << 10}
+	v100 := Device{Kind: DeviceGPU, Units: 80, Slots: 80 * 2048, Regs: 32, ThreadRegs: 255, Shared: 96 << 10, GroupShared: 96 << 10}
 	whole := &Kernel{Work: true, Group: 128, Space: []int{16, 16},
 		Bufs:  []Buf{{Kind: BufShared, Elem: ir.U32, Size: 47212 / 4}},
 		Nodes: []Node{{Op: OpLoad, Buf: 0}}}
@@ -82,12 +82,12 @@ func TestFlashCrossingFollowsTheMerge(t *testing.T) {
 // .maxnreg of 128, and an AMD unit of 64-lane waves at its maxVgprAllocation;
 // a device stating its registers but no limit holds none it can price.
 func TestFlashSlotsFollowTheDevice(t *testing.T) {
-	v100 := Device{Kind: DeviceGPU, Units: 80, Slots: 80 * 2048, Regs: 32, ThreadRegs: 255, Shared: 96 << 10}
+	v100 := Device{Kind: DeviceGPU, Units: 80, Slots: 80 * 2048, Regs: 32, ThreadRegs: 255, Shared: 96 << 10, GroupShared: 96 << 10}
 	capped := v100
 	capped.ThreadRegs = 128
 	unbounded := v100
 	unbounded.ThreadRegs = 0
-	amd := Device{Kind: DeviceGPU, Units: 60, Lanes: 64, Slots: 60 * 4 * 10 * 64, Regs: 512 / 10, ThreadRegs: 256, Shared: 64 << 10}
+	amd := Device{Kind: DeviceGPU, Units: 60, Lanes: 64, Slots: 60 * 4 * 10 * 64, Regs: 512 / 10, ThreadRegs: 256, Shared: 64 << 10, GroupShared: 64 << 10}
 	k := &Kernel{Work: true, Group: 128, Bufs: []Buf{{Kind: BufShared, Elem: ir.U32, Size: 1024}}, Nodes: []Node{{Op: OpLoad, Buf: 0}}}
 	for _, c := range []struct {
 		name string

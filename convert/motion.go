@@ -3,7 +3,6 @@ package convert
 import (
 	"bufio"
 	"encoding/binary"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"math"
@@ -111,10 +110,10 @@ func motionFields(m *denoiser) map[string]*uint32 {
 
 // libraryMotion is the motion statement whose target is target, and its
 // name.
-func libraryMotion(target string) (*motionStates, string, error) {
-	var lib projectorFile
-	if err := json.Unmarshal(projectorsJSON, &lib); err != nil {
-		return nil, "", fmt.Errorf("convert: projectors.json: %w", err)
+func libraryMotion(target string, supplied []byte) (*motionStates, string, error) {
+	lib, err := projectorFileIn(supplied)
+	if err != nil {
+		return nil, "", err
 	}
 	for _, name := range slices.Sorted(maps.Keys(lib.Motion)) {
 		st := lib.Motion[name]
@@ -138,7 +137,7 @@ func libraryMotion(target string) (*motionStates, string, error) {
 
 // attachMotion states the motion denoiser in dir as a tower of s: its
 // blocks after s's tower's and audio's in the tower's page array.
-func attachMotion(s *source, dir string, taken map[string]bool) error {
+func attachMotion(s *source, dir string, taken map[string]bool, supplied []byte) error {
 	src, err := readYAML(filepath.Join(dir, "config.yaml"))
 	if err != nil {
 		return err
@@ -147,7 +146,7 @@ func attachMotion(s *source, dir string, taken map[string]bool) error {
 	if !target.IsString() {
 		return fmt.Errorf("convert: %s: config.yaml names no _target_", dir)
 	}
-	st, name, err := libraryMotion(target.AsString())
+	st, name, err := libraryMotion(target.AsString(), supplied)
 	if err != nil {
 		return err
 	}

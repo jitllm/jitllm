@@ -6,6 +6,7 @@ import (
 	"math"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/jitllm/jitllm/nn/history"
 
@@ -789,6 +790,11 @@ type LayerPlan struct {
 	// one. It is offered to the device like any other block so the decision
 	// stays on the device's side of the seam.
 	Recurrent RecurrentPlan
+	// Speculates says the instance may speculate: a linear block's device
+	// forms its keep form when it places the block (RecKeepPreparer). A
+	// block placed without it has none, and a speculation over it rewinds
+	// by replay.
+	Speculates bool
 	// NoFFN is a block that is its mixer alone (plain Mamba-2, a Nemotron-H
 	// mixer layer): it ends at the first residual add, and its FFN weights,
 	// norm and kernels are absent.
@@ -842,8 +848,13 @@ type PrepNoter interface{ NotePrep(error) }
 
 // Spinner is a device whose idle threads may spin between calls: told after
 // each step whether the step read anything from storage, it spins only when
-// it did not.
-type Spinner interface{ SetSpinning(bool) }
+// it did not. SpinFor has them spin for d before parking, until the next
+// SetSpinning: across a wait longer than their own budget that uses none of
+// them, another device's work between two of this one's calls in a step.
+type Spinner interface {
+	SetSpinning(bool)
+	SpinFor(d time.Duration)
+}
 
 // Threaded is a device that runs its blocks on threads of its own.
 type Threaded interface{ Workers() int }
@@ -853,6 +864,9 @@ type Threaded interface{ Workers() int }
 type Quota interface {
 	Set(bytes, held uint64) uint64
 	Drop()
+	// Preloads says whether the quota's view reads ahead the pages a
+	// preload asks for (model.WithPreload); set before its frames are made.
+	Preloads(on bool)
 }
 
 // ModelScratch keeps a value beside a model on a device for every instance
@@ -1707,6 +1721,17 @@ type Spiller interface{ SpillAfter(li int) bool }
 // RoomReporter moves whenever any device may have gained room.
 type RoomReporter interface{ RoomGen() uint64 }
 
+// RoomAsker says what block li's last offer asked of a card, placed or
+// refused -- its weights, its history or recurrent state, its norms -- and
+// whether it was offered one: what a block takes on a card, which its
+// weights alone do not order.
+type RoomAsker interface{ RoomAsked(li int) (uint64, bool) }
+
+// OptionalFormer forms again the optional parts a device gave back for room
+// (the rows' walks), where the room they take is left past its blocks and
+// the history's next growth, as a placement forms them.
+type OptionalFormer interface{ FormOptional() }
+
 // Squeezer is a device whose budget a floor on its free memory lowered below
 // what it holds: until its blocks leave, Squeezed is true and it refuses the
 // history a step reserves, so the caller relocates them. A caller with
@@ -1841,8 +1866,11 @@ type RecRowKeeper interface {
 }
 
 // RecKeepPreparer is a RecRowKeeper that prepares before its calls keep
-// their rows: the forms that store them and room for calls of up to rows
-// rows (RecKeepPrep), when a speculation starts -- never at a step.
+// their rows: the instances of the forms that store them, which its
+// placement formed, and room for calls of up to rows rows (RecKeepPrep),
+// when a speculation starts -- composing nothing. It keeps them only in a
+// call that runs as one rows step (RowsDevice.LayersRows), whose forms those
+// are.
 type RecKeepPreparer interface {
 	RecKeepPrep(rows int) error
 }
@@ -1861,18 +1889,28 @@ type SizeDecliner interface {
 // one a card runs is at that card's name.
 const CPU = "cpu"
 
-// DeviceName is a device name as a placement compares it: lower case, and the
-// API spellings (ptx, amdgcn, spirv, msl) under the backend ones -devices prints, so
-// "PTX:0" and "cuda:0" are one device.
+// DeviceName is a device name as a placement compares it: the backend's
+// name (BackendName), with a bare backend whose devices go by ordinal its
+// device 0, as -devices names the one card a bare cuda or hip opened -- so
+// "PTX:0", "cuda" and "cuda:0" are one device, as "metal" and "metal:0" are.
 func DeviceName(s string) string {
+	switch s = BackendName(s); s {
+	case "cuda", "hip":
+		return s + ":0"
+	case "metal:0":
+		return "metal"
+	}
+	return s
+}
+
+// BackendName is s lower case, with the API spellings (ptx, amdgcn, spirv,
+// msl) under the backend ones -devices prints.
+func BackendName(s string) string {
 	s = strings.ToLower(strings.TrimSpace(s))
 	for _, r := range [][2]string{{"ptx", "cuda"}, {"amdgcn", "hip"}, {"spirv", "vulkan"}, {"msl", "metal"}} {
 		if s == r[0] || strings.HasPrefix(s, r[0]+":") {
 			s = r[1] + s[len(r[0]):]
 		}
-	}
-	if s == "metal:0" {
-		s = "metal"
 	}
 	return s
 }

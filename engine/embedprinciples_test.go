@@ -641,7 +641,7 @@ func embedBlocksComeBack(t *testing.T, path string) {
 		t.Fatalf("placed %d of %d blocks unconstrained: %v %s", pin.GPULayers(), nb, err, probe.Err())
 	}
 	r.run(t, pin, 0)
-	used := probe.Bytes()
+	used := placedBytes(probe)
 	causal := false
 	for li := 0; li < nb; li++ {
 		causal = causal || !pin.planFor(li).NonCausal

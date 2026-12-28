@@ -24,6 +24,12 @@ func (v *Vocab) EncodeOffsets(text string, addSpecial bool, ids []int32, offs []
 	if v.bpe == nil && v.wpm == nil {
 		return ids, offs, fmt.Errorf("tok: offsets are implemented for byte-level BPE and WordPiece vocabularies")
 	}
+	if v.norm != nil && !v.norm.spans {
+		// A stage that inserts or substitutes text puts bytes in the run that
+		// came from no rune of the original, so there is no range to report.
+		return ids, offs, fmt.Errorf("tok: this vocabulary's normalizer rewrites the text "+
+			"(%v), so its tokens have no range in the text they were encoded from", v.norm.kinds())
+	}
 	if addSpecial && v.AddBOS && v.BOS >= 0 {
 		ids, offs = append(ids, v.BOS), append(offs, Offset{})
 	}
@@ -53,8 +59,8 @@ func (v *Vocab) bpeAt(text string, ids []int32, offs []Offset) ([]int32, []Offse
 			continue
 		}
 		n, norm := run.text, (*normText)(nil)
-		if !nfcStable(n) && (v.nfc || !utf8.ValidString(n)) {
-			sc.norm.normalize(n, pos, v.nfc)
+		if ns := v.normSpanStages(); !nfcStable(n) && (len(ns) > 0 || !utf8.ValidString(n)) {
+			sc.norm.run(n, pos, ns)
 			n, norm = string(sc.norm.out), &sc.norm
 		}
 		base := pos

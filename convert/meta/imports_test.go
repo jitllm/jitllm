@@ -147,6 +147,10 @@ func TestOnlyTheConverterReachesGGUF(t *testing.T) {
 		// suite converts, so a container an earlier build left is
 		// reconverted from the GGUF beside it.
 		modPath + "/internal/testmodels/fresh": "test helper: reconverts a container this build cannot read from its GGUF; tests only",
+		// An offline study under dev/, never built into the engine: it reads
+		// a mixture's expert matrices straight from the GGUF to score their
+		// magnitudes, which is inspecting a file rather than converting one.
+		modPath + "/dev/tools/routesim": "offline study: reads a mixture's expert weights from the GGUF to rank them; converts nothing",
 	}
 	g := pkgGraph(t, filepath.Join("..", ".."))
 	if len(g) < 10 {

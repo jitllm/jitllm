@@ -241,7 +241,7 @@ fi
 #
 # It counts the entries in $CORES rather than asking nproc, because the taskset
 # is the thing both arms are actually confined to.
-LCPP_THREADS=$(awk -F, '{print NF}' <<<"$CORES")
+LCPP_THREADS="${JITLLM_LCPP_THREADS:-$(awk -F, '{print NF}' <<<"$CORES")}"
 PIN=(taskset -c "$CORES")
 if [ "$(uname -s)" = Darwin ]; then PIN=(); LCPP_THREADS=4; fi
 
@@ -274,7 +274,7 @@ case "$TIER" in
 esac
 
 jitllm_run()  { ${PIN[@]+"${PIN[@]}"} "$JITLLM" run -devices "$JITLLM_DEV" ${JITLLM_EXTRA[@]+"${JITLLM_EXTRA[@]}"} -depth "$DEPTH" -n "$N" "$JITLLM_PATH" "Once upon a time in a distant land there" 2>&1 >/dev/null \
-               | sed -n 's|.*decode [0-9]* tok in [^(]*(\([0-9.]*\) tok/s).*|\1|p'; }  # BSD grep has no -P
+               | tee -a "${JITLLM_VS_ENGINE_LOG:-/dev/null}" | sed -n 's|.*decode [0-9]* tok in [^(]*(\([0-9.]*\) tok/s).*|\1|p'; }  # BSD grep has no -P
 lcpp_run() { ${PIN[@]+"${PIN[@]}"} "$LCPP/llama-bench" -m "$MODEL" "${LCPP_ARGS[@]}" -p 0 -n "$N" -d "$DEPTH" -r 1 2>/dev/null \
                | awk -F'|' '/tg'"$N"'/{gsub(/ /,"",$(NF-1)); split($(NF-1),a,"±"); print a[1]}'; }
 

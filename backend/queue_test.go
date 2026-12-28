@@ -2,6 +2,7 @@ package backend_test
 
 import (
 	"encoding/binary"
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"math"
 	"sync"
 	"testing"
@@ -22,7 +23,7 @@ func TestQueuesRunSessionsAtOnce(t *testing.T) {
 	gpuLock(t)
 	devs := backend.OpenForTest()
 	if len(devs) == 0 {
-		t.Skip("no GPU backend on this host")
+		testdevices.NoCard(t, "no GPU backend on this host")
 	}
 	ran := 0
 	for _, d := range devs {

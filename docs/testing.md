@@ -50,8 +50,8 @@ names to excuse it.
 
 ## What CI runs
 
-`.github/workflows/ci.yml` has four jobs, every one with `CGO_ENABLED=0` as
-the release builds:
+`.github/workflows/ci.yml`'s jobs include these, every one but **race** with
+`CGO_ENABLED=0` as the release builds:
 
 - **build** cross-compiles the five modules (root, server, common, ui, tui) for every release target from
   one Linux runner.
@@ -63,6 +63,13 @@ the release builds:
   Go so that one runner serves all four hosts). On Windows it first builds
   the five modules natively, links `jitllm.exe` and `jitllmd.exe`, and runs
   `jitllm hardware`.
+- **race**, on linux/amd64: `go run ./scripts/modelfree -race -part i/3`, the
+  model-free run of only the packages where goroutines meet
+  (`scripts/modelfree`'s `racePkgs` names them) under the race detector,
+  which needs cgo, so this job alone builds with `CGO_ENABLED=1`. A race
+  fails the test it happened in. It is three parallel jobs, so it takes no
+  longer than the test job: each runs a third of the engine's and the
+  server's tests (`raceSplit`), and the first the rest.
 - **ui**, on linux/amd64, darwin/arm64 and windows/amd64: builds the `ui`
   module and the `jitllm-ui` binary, `scripts/vet ui`, and the mock-engine
   tests, `./mock ./stage ./cmd/shots` -- `stage` plays every scenario of
@@ -185,9 +192,12 @@ sweep by name and are never resolved.
 | `JITLLM_BENCH_MODEL` | `model` gates that call `benchModel` (e.g. `TestPrefillMatchesForward`) | one model file | the smallest quantized language model in the directory |
 | | `engine.BenchmarkGemmaDecode` | one model file | `gemma-2b.gguf` |
 | `JITLLM_ROUTE_MODEL` | `engine.TestRoutingLocality`, `TestHotnessIsAProbability` | a mixture-of-experts model file | test skips |
+| `JITLLM_FLUSH_MODEL` | `engine.TestLongPrefillFlushesDecodeExperts` | a `.jlm` mixture-of-experts container with many experts (a 4-expert model cannot discriminate) | test skips |
+| `JITLLM_FLUSH_FRACS` | the same | page budgets as fractions of the container's pages, comma separated (0 is unlimited); take bands where the budget binds | 0, 0.2, 0.35, 0.5, 0.7 |
 | `JITLLM_PAGES_MODEL` | `engine.TestPagesPlacedByUseRate`'s `real` arm, over every CUDA card in `JITLLM_TEST_DEVICES` | a container path: Ergo's first eight blocks in BF16 | `Ergo-cut8-bf16.jlm` in the model directory |
 | `JITLLM_MLA_MODEL` | `engine.TestMLAPrefillMatchesDecode`, `TestMLABatchMatchesDecode` | a real MLA model (name or path) | the synth-deepseek fixtures |
 | `JITLLM_REPLAY_MODEL` | `composer.TestComposedGPUFormsHoldRealRows` | a GGUF name or path; its captured rows sit beside it as `<name>.rows`, written from its container by `go run ./scripts/replayrows -model M.jlm -out <name>.rows` | `Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf` |
+| `JITLLM_FULL_CARD_MODEL` | `server.TestAFullCardKeepsEveryBlock` on the first card in `JITLLM_TEST_DEVICES` | a container name or path whose blocks fill that card (a 16 GB card for the default) | `lfm2/LFM2-24B-A2B-Q4_K_M.jlm` |
 | `JITLLM_DEV_MODEL` | `engine/device/gpu.TestContainerAgreesHostAndDevice` | one file name in the directory | first present of tinyllama, Llama-3.2-1B, Qwen3-MoE, gemma-2b, olmoe |
 | `JITLLM_LABELCOST_MODEL` | `engine.TestRegionLabelCost` | file name in the directory | `tinyllama-1.1b-q3_K_M.gguf` |
 | `JITLLM_LABELRATE_MODEL` | `engine.TestRegionLabelRate` | file name in the directory | `tinyllama-1.1b-q3_K_M.gguf` |
@@ -198,9 +208,12 @@ sweep by name and are never resolved.
 | `JITLLM_CHUNK_PROMPT`, `JITLLM_CHUNK_DEPTH`, `JITLLM_CHUNK_LIST`, `JITLLM_CHUNK_A`, `JITLLM_CHUNK_B`, `JITLLM_CHUNK_ROUNDS` | `engine.TestHostPrefillChunkCost` | the prompt it prefills, how far the decay arm walks, the widths the sweep takes, the paired arm's two widths and its rounds | 4096, 16384, `64,128,256,512`, 256, 512, 20 |
 | `JITLLM_GREEDY_MODEL` | `engine.TestGreedyMatchesLlamaCpp` | substring | every model; over 2 GiB only with `JITLLM_SLOW=1` |
 | `JITLLM_GREEDY_PAIR` | `engine.TestGreedyMatchesLlamaCpp` | `<gguf>=<container>`, each name or path | GGUFs converted by the test |
+| `JITLLM_HEADROOM_MODEL`, `JITLLM_HEADROOM_CTX` | `engine.TestHeadroomCoversTheCardsGrowth` | a container file name in `JITLLM_MODELS`, and the prompt length it is read at | two small mixtures; 4096 for a named model |
+| `JITLLM_CYCLE_MODEL`, `JITLLM_CYCLE_DEPTH` | `engine.TestInstancesOnATierKeepTheirGraphsAndTheirBytes` | a container file name in `JITLLM_MODELS` (a mixture whose history grows at the first decoded token), and the depth it is prefilled to | the probe does not run; 8192 |
 | `JITLLM_KVSWEEP_MODEL` | `engine.TestPagedKVIsTokenIdenticalOnEveryModel` | substring | every model under 2 GiB |
 | `JITLLM_AUDIT_MODEL` | `engine.TestEveryModelRunsGenerated` | substring, any size | every model under 2 GiB (`JITLLM_SLOW=1`: all) in the directory, one level down, and the safetensors fixtures with an `hf` golden |
 | `JITLLM_AUDIT_SHARD` | `engine.TestEveryModelRunsGenerated`, `engine.TestEveryModelRunsOnACard` | `i/n`: the models whose place in the sweep's list is i modulo n, so n runs (one a card) cover it once | the whole list |
+| `JITLLM_DIGEST_MODELS`, `JITLLM_DIGEST_OUT`, `JITLLM_DIGEST_BASE` | `engine.TestComposedCodesDigest` | substrings, comma-separated; the file the build's form hashes are written to; such a file from another build on the same box, held to | every model under 2 GiB (`JITLLM_SLOW=1`: all); the test does not run without `_OUT` or `_BASE` |
 | `JITLLM_TOKMODEL` | `engine.TestTokenizerCost` | substring | its fixed list |
 | `JITLLM_ROLE_MODEL` | `convert.TestEveryTensorHasARole` | substring | every GGUF |
 | `JITLLM_ST_MODEL` | `convert.TestSafetensorsArchCoverage` | substring | every HuggingFace directory |
@@ -209,8 +222,10 @@ sweep by name and are never resolved.
 | `JITLLM_SERVER_MODEL` | `server.TestEndToEndAgainstARealContainer` | a `.jlm` container | test skips |
 | `JITLLM_SERVER_BATCH_MODELS` | `server.TestBatch*` | comma-separated `.jlm` names or paths, each run beside the default | `stories15M-q8_0.jlm` only |
 | `JITLLM_TOOL_MODELS` | `server.TestToolChoiceForcesACall` | comma-separated `.jlm` names, in place of the default | `Qwen3-0.6B-Q8_0.jlm` and `Llama-3.2-1B-Instruct-Q4_K_M.jlm`; also run with Qwen3.5-0.8B-f16, DeepSeek-R1-Distill-Qwen-1.5B-Q4_K_M and gpt-oss-20b-Q4_K_M |
+| `JITLLM_SPAN_VISION_MODELS` | `server.TestPicturePromptsAreRows` | comma-separated `.jlm` names, in place of the default | `synth-gemma4v-vlm.jlm` (bidirectional picture), `synth-qwen2vl-vlm.jlm` (multi-axis rotary) and `synth-qwen3vl-vlm.jlm` (tap rows); also run with SmolVLM-256M-Instruct-Q8_0-vlm.jlm and synth-gemma3nv-vlm.jlm |
 | `JITLLM_STEP_MIXTURE` | `engine.TestStepAcrossSessionsMixture*` | comma-separated names or paths | Qwen3-MoE-4x0.6B and olmoe; a card that cannot place every block skips |
 | `JITLLM_PAGED_EXPERTS` | `engine.TestComposedExpertPagesServe` | comma-separated names or paths, each run beside the default | the router families' Q8_0 fixtures, Qwen3-MoE-4x0.6B and olmoe |
+| `JITLLM_BIG_EXPERT_SPACE` | `engine.TestAnExpertSpacePastTheBufferLimitReadsItsPages` | comma-separated names or paths of mixtures whose experts, all asked of one card's page space, pass what one buffer binds (DeepSeek-V2-Lite on a 4 GiB Vulkan limit) | none: the test fails as proving nothing |
 | `JITLLM_ALLOC_MODELS` | `engine.TestDecodeDoesNotAllocate` | comma-separated names or paths, each run beside the default | Llama-3.2-1B, olmoe and Qwen3.5-0.8B only |
 | `JITLLM_SLOW` | several `model` sweeps | `1` admits models over 2 GiB | small models only |
 | `JITLLM_MOVE_REPLY_MODEL` | `server.TestAMoveLandsBetweenTwoTokensOfAReply` | a `.jlm` whose reply outlasts its move's preparation | `Llama-3.2-1B-Instruct-Q4_K_M.jlm` |
@@ -284,6 +299,9 @@ list a tier places blocks over, `Take(t, n, def)` for n distinct devices,
 The GPU test lock (`internal/testlock`) follows the selection: unset, one file
 for the whole box; set, one file per selected device, taken in sorted order, so
 gates on different cards do not wait for each other and two on one card do.
+A CUDA card's file is named by its UUID, so runs pinned to different cards with
+`CUDA_VISIBLE_DEVICES` do not wait for each other though both select `cuda:0`;
+a Vulkan card's by its ordinal, the loader's, which no pin renumbers.
 `cuda:2` and `vulkan:2` are two names for one card and two lock files; two runs
 that share a card under different names are not serialised, so give them the
 same list.

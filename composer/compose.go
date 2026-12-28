@@ -249,13 +249,17 @@ func (r *Registry) Kernels(f Model, run []PartPlan, first int, s Step) ([]*Kerne
 		return nil, fmt.Errorf("jit: no profile for %s", run[0].Device.Kind)
 	}
 	prof = prof.on(run[0].Device)
+	if r.cache != nil {
+		r.cache.enter()
+		defer r.cache.leave()
+	}
 	sp := newExprSplit()
 	for {
 		ks, errs, err := r.generated(f, run, first, s, sp)
 		if err != nil {
 			return nil, err
 		}
-		ks, err = prof.counted(ks, run[0].Device, r.cache)
+		ks, err = prof.counted(ks, run[0].Device, r.cache, r.fan)
 		if sp.splitRefused(err) {
 			continue
 		}
@@ -286,7 +290,7 @@ func (r *Registry) generated(f Model, run []PartPlan, first int, s Step, sp *exp
 			k.Part, k.Of, k.Unfused, k.Unjam, k.Unpaired, k.Uncursored, k.Unsplit = pp.Part.Kind, first+i, sp.unfused[first+i], sp.unjammed[first+i], sp.unpaired[first+i], sp.uncursored[first+i], sp.unsplit[first+i]
 			k.Unwide, k.Unstreamed, k.Crowded, k.Folds, k.Unvector = sp.unwide[k.at()], sp.unstreamed[k.at()], sp.crowded[k.at()], foldsAPass(p), sp.unvector[first+i]
 			k.Sweep = p.Sweep
-			k.Uninit, k.Copied, k.Unrolls = sp.uninit[k.at()], sp.copied[k.at()], sp.unrolls[k.at()]
+			k.Uninit, k.Copied, k.Unrolls, k.Uninduced = sp.uninit[k.at()], sp.copied[k.at()], sp.unrolls[k.at()], sp.uninduced[k.at()]
 			ks = append(ks, k)
 		}
 	}
@@ -351,6 +355,32 @@ type PartCode struct {
 	Part int
 }
 
+// lowerAll is each kernel lowered by low, side by side where low lowers each
+// kernel from the kernel alone (concurrentLowering) and s is not serial:
+// the same lowerings in the kernels' order either way.
+func lowerAll(low Lowering, ks []*Kernel, d Device, s side) ([]Lowered, []error) {
+	out, errs := make([]Lowered, len(ks)), make([]error, len(ks))
+	if _, ok := low.(concurrentLowering); !ok || len(ks) < 2 || s.serial {
+		for i, k := range ks {
+			out[i], errs[i] = low.Lower(k, d)
+		}
+		return out, errs
+	}
+	s.fan.Each(len(ks), func(take func() (int, bool)) {
+		for i, ok := take(); ok; i, ok = take() {
+			out[i], errs[i] = low.Lower(ks[i], d)
+		}
+	})
+	if s.fanned != nil {
+		s.fanned.Add(1)
+	}
+	return out, errs
+}
+
+// concurrentLowering is a lowering whose Lower reads only its kernel and the
+// device, and writes nothing a lowering of another kernel reads.
+type concurrentLowering interface{ lowersAlone() }
+
 // Lower is a run's final IR on device d as its backend's code.
 func (r *Registry) Lower(ks []*Kernel, d Device) ([]PartCode, error) {
 	low, ok := r.lowerings[d.Kind]
@@ -359,8 +389,9 @@ func (r *Registry) Lower(ks []*Kernel, d Device) ([]PartCode, error) {
 	}
 	var codes []PartCode
 	var errs []error
-	for _, k := range ks {
-		l, err := low.Lower(k, d)
+	lowered, lerrs := lowerAll(low, ks, d, side{serial: r.profiles[d.Kind].Serial, fanned: r.cache.fannedCount(), fan: r.fan})
+	for i, k := range ks {
+		l, err := lowered[i], lerrs[i]
 		if err != nil {
 			errs = append(errs, fmt.Errorf("jit: lowering %s: %w", k.Name, err))
 			continue

@@ -23,6 +23,9 @@ type Arch struct {
 	UnitThreads   int `json:"unitThreads"`
 	UnitGroups    int `json:"unitGroups"`
 	UnitShared    int `json:"unitShared"`
+	// GroupShared is the most workgroup memory one workgroup may declare,
+	// its dynamic memory opted in; 0 where the vendor documents none.
+	GroupShared int `json:"groupShared"`
 	// UnitL1 is the data cache one unit reads through, where the vendor
 	// documents one; 0 where it documents none.
 	UnitL1        int `json:"unitL1"`

@@ -14,7 +14,7 @@ by name. `internal/srcgate.TestModelsDocIsGenerated` fails when the page and the
 - **1** audio projectors (`clip.audio.projector_type`, `convert.AudioProjectors`)
 - **1** motion denoisers (`_target_` in a checkpoint's `config.yaml`, `convert.MotionDenoisers`)
 - **4** embedding encoders, and pooling on any decoder
-- **16** weight types read (`quant.Dequantable`), **12** of them packed quantizations (`quant.PackedTypes()`)
+- **17** weight types read (`quant.Dequantable`), **13** of them packed quantizations (`quant.PackedTypes()`)
 - **89** models in the download catalogue (`jitllm library`), **10** of them with a vision tower
 
 ## Text architectures
@@ -122,6 +122,12 @@ A vision model is one container: the text model's GGUF and its tower's (`clip`, 
 convert together, the text model one of the architectures above. The projector is the tower's
 `clip.projector_type`.
 
+A safetensors checkpoint reaches a projector only through the picture side of the library file
+that states its class, which today is `qwen3vl_merger` (`Qwen3_5ForConditionalGeneration`).
+Every other projector below converts from a GGUF mmproj. A projector none of them states is
+supplied as a file rather than as code: `jitllm convert -projectors <file>`, or a
+`projectors.json` beside a safetensors model, whose entries merge over the ones here.
+
 | Projector | Models |
 |---|---|
 | `d1omni_v` | d1-omni-600M's vision half (LFM2-VL's tower and projector, bilinear tiles; its rows a prefix of the decision prompt) |
@@ -178,9 +184,9 @@ Any decoder above also converts as an embedding model when its GGUF states `pool
 
 ## Weight types
 
-Read: F32, F16, Q4_0, Q5_0, Q5_1, Q8_0, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL, IQ4_XS, BF16, TQ1_0, TQ2_0, MXFP4.
+Read: F32, F16, Q4_0, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL, IQ4_XS, BF16, TQ1_0, TQ2_0, MXFP4.
 
-Packed quantizations: Q4_0, Q5_0, Q5_1, Q8_0, Q3_K, Q4_K, Q5_K, Q6_K, MXFP4, TQ2_0, TQ2_F32, IQ4_XS. A GGUF's quantization is kept; `-q8` stores a float safetensors model's
+Packed quantizations: Q4_0, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, MXFP4, TQ2_0, TQ2_F32, IQ4_XS. A GGUF's quantization is kept; `-q8` stores a float safetensors model's
 matrices as Q8_0.
 
 ## Download catalogue

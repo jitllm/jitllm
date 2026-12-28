@@ -3,6 +3,7 @@ package composer_test
 import (
 	"encoding/binary"
 	"fmt"
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"math"
 	"math/rand"
 	"slices"
@@ -25,7 +26,7 @@ type spreadRun struct {
 }
 
 // spreadRoles are the matvecs a case holds, one role each.
-var spreadRoles = []jlm.Role{jlm.RoleAttnQ, jlm.RoleAttnK, jlm.RoleAttnV}
+func spreadRoles() []jlm.Role { return []jlm.Role{jlm.RoleAttnQ, jlm.RoleAttnK, jlm.RoleAttnV} }
 
 // runMatVecs forms one launch of len(rows) float matvecs over one input of K
 // words on d under r, runs it with every output poisoned, and reads each row
@@ -36,9 +37,10 @@ func runMatVecs(t *testing.T, d backend.Device, r *composer.Registry, rows []int
 	in := b.In("x", K)
 	formats := map[jlm.Role]jlm.Type{}
 	outs := make([]graph.ValueID, len(rows))
+	roles := spreadRoles()
 	for i, n := range rows {
-		outs[i] = b.MatVec(in, spreadRoles[i], n)
-		formats[spreadRoles[i]] = jlm.TypeF32
+		outs[i] = b.MatVec(in, roles[i], n)
+		formats[roles[i]] = jlm.TypeF32
 	}
 	b.Out(outs[0])
 	b.G.Out = append(b.G.Out, outs[1:]...)
@@ -95,7 +97,7 @@ func runMatVecs(t *testing.T, d backend.Device, r *composer.Registry, rows []int
 			bf = up(words(poisoned(int(max(bd.Bytes/4, 1)))))
 			outBuf[o.Value] = bf
 		case o.Kind == composer.OperandWeight:
-			i := slices.Index(spreadRoles, o.Role)
+			i := slices.Index(spreadRoles(), o.Role)
 			qs, dw, sc, err := layout.PackWeights(layout.Float32, w[i], rows[i], K)
 			if err != nil {
 				t.Fatal(err)
@@ -154,26 +156,34 @@ func TestSplitSpreadHoldsTheSum(t *testing.T) {
 	testlock.GPU(t)
 	devs := openDevices()
 	if len(devs) == 0 {
-		testmodels.Missing(t, "no GPU backend on this host: the gate runs on one")
+		testdevices.NoCard(t, "no GPU backend on this host: the gate runs on one")
 	}
 	type shape struct {
 		name string
 		rows []int
 		K    int
 	}
+	// "one workgroup" ships a single workgroup, under a quarter of any card
+	// stating units: an Apple M4's 10 hold every other shape's launch wide,
+	// so without it the gate selected no spread on a card that states its
+	// units and compared the shipped launch with itself.
 	shapes := []shape{
+		{"one workgroup", []int{8}, 4096},
 		{"hc down", []int{256}, 8192},
 		{"few rows", []int{64}, 4096},
 		{"ragged rows", []int{40}, 4096},
 		{"a pair", []int{128, 128}, 4096},
 		{"q k v", []int{4096, 1024, 1024}, 4096},
 	}
-	spreadSel := 0
+	spreadSel, stated := 0, 0
 	for _, d := range devs {
 		defer d.Close()
 		units := 0
 		if m, ok := d.(backend.MultiprocessorDevice); ok {
 			units = m.Multiprocessors()
+		}
+		if units > 0 {
+			stated++
 		}
 		for _, sh := range shapes {
 			t.Run(fmt.Sprintf("%s/%s", d.API(), sh.name), func(t *testing.T) {
@@ -230,7 +240,15 @@ func TestSplitSpreadHoldsTheSum(t *testing.T) {
 			})
 		}
 	}
-	if spreadSel == 0 {
+	switch {
+	case stated == 0:
+		// A spread narrows a launch until it holds a workgroup for a quarter
+		// of the device's units, so no device here can select one: the arms
+		// above still hold every spread launch to the float64 dot and to the
+		// shipped launch bit for bit, and the geometry each is for is the
+		// claim that went unasserted (RULE 11: the device is the task).
+		testmodels.Missing(t, "no device here states its units, so a spread has nothing to narrow")
+	case spreadSel == 0:
 		t.Fatal("no launch changed under spread on any device: the gate compared the shipped launch with itself")
 	}
 }

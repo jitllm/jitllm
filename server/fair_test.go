@@ -27,7 +27,10 @@ func fairLoop(level, width int) *stepLoop {
 	return &stepLoop{fair: level, width: width}
 }
 
-func promptRow(n, fed int) *row { return &row{ids: make([]int32, n), fed: fed} }
+// promptRow is a row with n positions to feed, fed of them already in. total
+// is what prompting() and allot() read; a row left at total 0 is not prompting
+// and its rest is negative.
+func promptRow(n, fed int) *row { return &row{ids: make([]int32, n), total: n, fed: fed} }
 
 // oldAllot is promptUnits' allotment before the fairness level: oldest first,
 // as much of each prompt as the budget has left.
@@ -57,6 +60,7 @@ func allotOf(lp *stepLoop, rows []*row, budget int) []int {
 func TestFairnessZeroIsFirstComeFirstServed(t *testing.T) {
 	rng := rand.New(rand.NewSource(1))
 	lp := fairLoop(0, 64)
+	allotted := 0
 	for range 2000 {
 		rows := make([]*row, 1+rng.Intn(12))
 		for i := range rows {
@@ -64,9 +68,20 @@ func TestFairnessZeroIsFirstComeFirstServed(t *testing.T) {
 			rows[i] = promptRow(n, rng.Intn(n))
 		}
 		budget := rng.Intn(600)
-		if got, want := allotOf(lp, rows, budget), oldAllot(rows, budget); !slices.Equal(got, want) {
+		got, want := allotOf(lp, rows, budget), oldAllot(rows, budget)
+		if !slices.Equal(got, want) {
 			t.Fatalf("budget %d: level 0 allots %v, first come first served %v", budget, got, want)
 		}
+		for _, k := range got {
+			if k < 0 {
+				t.Fatalf("budget %d: level 0 allots %v, a negative rest", budget, got)
+			}
+			allotted += k
+		}
+	}
+	// Two agreeing arms that both allot nothing agree about nothing.
+	if allotted == 0 {
+		t.Fatal("2000 rounds allotted no token: the comparison ran on empty allotments")
 	}
 	t0 := time.Now()
 	lp.waiting = []*row{{since: t0.Add(time.Hour)}, {since: t0, prio: 1}, {since: t0.Add(-time.Hour), parked: true}}
@@ -75,7 +90,7 @@ func TestFairnessZeroIsFirstComeFirstServed(t *testing.T) {
 	if !slices.Equal(lp.waiting, before) {
 		t.Fatal("level 0 reordered the queue")
 	}
-	lp.rows = []*row{{ids: []int32{1}, fed: 1, slice: 1 << 20, maxTokens: 1 << 30, n: 1}}
+	lp.rows = []*row{{ids: []int32{1}, total: 1, fed: 1, slice: 1 << 20, maxTokens: 1 << 30, n: 1}}
 	if v := lp.victims(&row{}, 0, 0, 0); v != nil {
 		t.Fatalf("level 0 time-sliced %d row(s)", len(v))
 	}
@@ -131,6 +146,10 @@ func TestFairFeedingAdvancesTheWindow(t *testing.T) {
 		short, steps, most := run(level)
 		t.Logf("level %d (window %d): %d of %d steps fed fewer than the oldest and its window; at most %d prompts a step",
 			level, fairWindow(level), short, steps, most)
+		// short == 0 over no step at all says the rows never prompted.
+		if steps == 0 {
+			t.Fatalf("level %d: no step fed anything, so the count sees no window", level)
+		}
 		if short != 0 {
 			t.Fatalf("level %d: %d steps left a prompt of the window unfed", level, short)
 		}
@@ -140,6 +159,9 @@ func TestFairFeedingAdvancesTheWindow(t *testing.T) {
 	}
 	short, steps, _ := run(0)
 	t.Logf("violation, level 0: %d of %d steps fed one prompt", short, steps)
+	if steps == 0 {
+		t.Fatal("VIOLATION level 0 fed nothing: the count sees no step")
+	}
 	if short == 0 {
 		t.Fatal("VIOLATION level 0 fed two prompts every step: the count cannot tell")
 	}
@@ -215,9 +237,14 @@ func names(rs, of []*row) string {
 func TestFairVictims(t *testing.T) {
 	q := fairQuantum(100)
 	dec := func(slice, prio int) *row {
-		return &row{ids: []int32{1}, fed: 1, slice: slice, prio: prio, n: 1, maxTokens: 1 << 20}
+		return &row{ids: []int32{1}, total: 1, fed: 1, slice: slice, prio: prio, n: 1, maxTokens: 1 << 20}
 	}
-	young, old, older, vip, prompting := dec(q-1, 0), dec(q, 0), dec(3*q, 0), dec(5*q, 1), &row{ids: []int32{1, 2}, slice: 9 * q}
+	// The prompting row is the longest served and the lowest priority, so
+	// prompting() is the only thing keeping it out of the candidates: left at
+	// total 0 it is excluded as a finished row (n < maxTokens is 0 < 0) and
+	// the gate cannot see the clause it is here to hold.
+	young, old, older, vip, prompting := dec(q-1, 0), dec(q, 0), dec(3*q, 0), dec(5*q, 1),
+		&row{ids: []int32{1, 2}, total: 2, slice: 9 * q, maxTokens: 1 << 20}
 	lp := fairLoop(100, 4)
 	lp.rows = []*row{young, old, older, vip, prompting}
 	lp.width = 5

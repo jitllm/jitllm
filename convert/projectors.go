@@ -33,8 +33,10 @@ type projStates struct {
 	// carried in its place, for the entries that had one; a new entry states
 	// none (NamedProjector).
 	Code uint16 `json:"code"`
-	// name is the entry's key, or the key of the entry an "as" entry takes.
+	// name is the entry's key, or the key of the entry an "as" entry takes,
+	// and from the file stating it, which a message names.
 	name string
+	from string
 	// When is the condition the entry holds under, and States what it
 	// covers; a file outside it is refused.
 	When   string     `json:"when"`
@@ -56,17 +58,11 @@ type projStates struct {
 	Scale     string `json:"scale"`
 	// MergeOf is the matrix that takes Scale*Scale patches at once, so its
 	// k over the tower's width states the merge.
-	MergeOf string           `json:"merge_of"`
-	Tiles   *projStatesRange `json:"tiles"`
-	Pixels  *projStatesRange `json:"pixels"`
-	Tile    *struct {
-		Size      string `json:"size"`
-		Tolerance string `json:"tolerance"`
-	} `json:"tile"`
-	Window *struct {
-		Size    string `json:"size"`
-		Pattern string `json:"pattern"`
-	} `json:"window"`
+	MergeOf string            `json:"merge_of"`
+	Tiles   *projStatesRange  `json:"tiles"`
+	Pixels  *projStatesRange  `json:"pixels"`
+	Tile    *projStatesTile   `json:"tile"`
+	Window  *projStatesWindow `json:"window"`
 	// Resize is the resampling filter by name (projResizes).
 	Resize string `json:"resize"`
 	// Mean and Std replace the file's normalisation, and Activation its
@@ -85,6 +81,16 @@ type projStates struct {
 	// past v.blk.N.), or the model's.
 	Tensors *mjTensors `json:"tensors"`
 	exprs   map[string]*jinja.Expr
+}
+
+type projStatesWindow struct {
+	Size    string `json:"size"`
+	Pattern string `json:"pattern"`
+}
+
+type projStatesTile struct {
+	Size      string `json:"size"`
+	Tolerance string `json:"tolerance"`
 }
 
 // projTextRow is a tower tensor that is a text token's embedding: Token's
@@ -145,10 +151,7 @@ func (p *projStates) statement() (*Statement, error) {
 		return nil, err
 	}
 	st.modelTensors, st.blockTensors = map[string][]statedCut{}, map[string][]statedCut{}
-	for _, x := range []struct {
-		table map[string]mjTargets
-		to    map[string][]statedCut
-	}{{t.Model, st.modelTensors}, {t.Block, st.blockTensors}} {
+	for _, x := range []statementRow{{t.Model, st.modelTensors}, {t.Block, st.blockTensors}} {
 		for _, n := range slices.Sorted(maps.Keys(x.table)) {
 			if x.to[n], err = statedCuts(names, n, x.table[n]); err != nil {
 				return nil, fmt.Errorf("tensors: %w", err)
@@ -193,13 +196,18 @@ func (p *projStates) statement() (*Statement, error) {
 	return st, nil
 }
 
+type statementRow struct {
+	table map[string]mjTargets
+	to    map[string][]statedCut
+}
+
 // projectorFor is what the library states for a container's projector: the
 // entry its label names, or, for a container written before the label, the
 // entry whose legacy code it carries. A label or code no entry states is
 // refused by name: it is a tower nothing can build, and handing back no entry
 // made it a container with no tower at all.
-func projectorFor(p Projector) (*projStates, error) {
-	lib, err := projectorLibrary()
+func projectorFor(p Projector, supplied []byte) (*projStates, error) {
+	lib, err := projectorLibrary(supplied)
 	if err != nil {
 		return nil, err
 	}
@@ -228,12 +236,13 @@ func unstatedProjector(what string, lib map[string]*projStates) error {
 }
 
 // statesProjector is why no library entry states the projector a picture side
-// names, nil when one does.
-func statesProjector(by, name string) error {
+// names, nil when one does: this build's entries and the projectors.json
+// supplied to the conversion, where there is one.
+func statesProjector(by, name string, supplied []byte) error {
 	if name == "" {
 		return fmt.Errorf("convert: %s states a picture side and names no projector", by)
 	}
-	lib, err := projectorLibrary()
+	lib, err := projectorLibrary(supplied)
 	if err != nil {
 		return err
 	}
@@ -249,7 +258,7 @@ func NamedProjector(p Projector) Projector {
 	if p.Name != "" {
 		return p
 	}
-	if e, err := projectorFor(p); err == nil && e != nil {
+	if e, err := projectorFor(p, nil); err == nil && e != nil {
 		p.Name = e.name
 	}
 	return p
@@ -287,12 +296,67 @@ type projectorFile struct {
 	Projectors map[string]*projStates   `json:"projectors"`
 }
 
-// projectorLibrary is projectors.json's vision projectors, each entry checked and its
-// expressions compiled, an "as" entry resolved to the one it names.
-func projectorLibrary() (map[string]*projStates, error) {
+// projectorFileIn is projectors.json with the entries of a file the caller
+// supplied merged over it: a name the build states is replaced by the
+// supplied one, a name it does not state is added, and both go through the
+// checks below. A projector is a statement over the graph's ops, so supplying
+// one is supplying a file and nothing in Go names it.
+func projectorFileIn(supplied []byte) (*projectorFile, error) {
 	var lib projectorFile
 	if err := json.Unmarshal(projectorsJSON, &lib); err != nil {
 		return nil, fmt.Errorf("convert: projectors.json: %w", err)
+	}
+	if len(supplied) == 0 {
+		return &lib, nil
+	}
+	// The keys first: a file states the three lists of entries, and a key
+	// outside them -- the picture steps every tower lowers to, the tower's own
+	// architecture name, a misspelt list -- is a statement nobody would see
+	// dropped.
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(supplied, &keys); err != nil {
+		return nil, fmt.Errorf("convert: the projectors.json supplied: %w", err)
+	}
+	for _, k := range slices.Sorted(maps.Keys(keys)) {
+		if k != "projectors" && k != "audio" && k != "motion" {
+			return nil, fmt.Errorf("convert: the projectors.json supplied states %q: a supplied file states "+
+				"projectors, audio and motion; the picture steps every tower lowers to are this build's", k)
+		}
+	}
+	var in projectorFile
+	if err := json.Unmarshal(supplied, &in); err != nil {
+		return nil, fmt.Errorf("convert: the projectors.json supplied: %w", err)
+	}
+	for _, name := range slices.Sorted(maps.Keys(in.Projectors)) {
+		p := in.Projectors[name]
+		if p.Code != 0 {
+			return nil, fmt.Errorf("convert: the projectors.json supplied states code %d for %s: a code is "+
+				"the number a container written before the projector's label carried in its place, "+
+				"which this build's entries name; a supplied entry states none", p.Code, name)
+		}
+		p.from = "the projectors.json supplied"
+		lib.Projectors[name] = p
+	}
+	for _, name := range slices.Sorted(maps.Keys(in.Audio)) {
+		a := in.Audio[name]
+		if a.Code != 0 {
+			return nil, fmt.Errorf("convert: the projectors.json supplied states code %d for the audio tower %s: "+
+				"a supplied entry states none", a.Code, name)
+		}
+		lib.Audio[name] = a
+	}
+	maps.Copy(lib.Motion, in.Motion)
+	return &lib, nil
+}
+
+// projectorLibrary is the vision projectors a conversion reads -- the
+// embedded ones with a supplied file's merged over them (projectorFileIn) --
+// each entry checked and its expressions compiled, an "as" entry resolved to
+// the one it names.
+func projectorLibrary(supplied []byte) (map[string]*projStates, error) {
+	lib, err := projectorFileIn(supplied)
+	if err != nil {
+		return nil, err
 	}
 	kinds, err := towerSteps()
 	if err != nil {
@@ -301,6 +365,9 @@ func projectorLibrary() (map[string]*projStates, error) {
 	for name, p := range lib.Projectors {
 		if p.As == "" {
 			p.name = name
+		}
+		if p.from == "" {
+			p.from = "convert/projectors.json"
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(lib.Projectors)) {
@@ -597,8 +664,12 @@ func (p *projStates) restate(v *vision) {
 
 // Projectors is every clip.projector_type projectors.json states, sorted;
 // none where the library does not read (TestTheProjectorLibraryReads).
+//
+// It is what this build SHIPS, which is what docs/models.md and
+// docs/capabilities.json state: a projector a caller supplies beside a model
+// is that conversion's and belongs to no list here.
 func Projectors() []string {
-	lib, err := projectorLibrary()
+	lib, err := projectorLibrary(nil)
 	if err != nil {
 		return nil
 	}
@@ -664,10 +735,7 @@ type audioRoles struct {
 func (st *audioStates) roles(name string) (audioRoles, error) {
 	named := rolesByName()
 	out := audioRoles{Block: map[string]jlm.Role{}, Indexed: map[string]jlm.Role{}, Dense: map[string]jlm.Role{}}
-	for _, t := range []struct {
-		from map[string]string
-		to   map[string]jlm.Role
-	}{{st.Names.Block, out.Block}, {st.Names.Indexed, out.Indexed}, {st.Names.Dense, out.Dense}} {
+	for _, t := range []rolesRow{{st.Names.Block, out.Block}, {st.Names.Indexed, out.Indexed}, {st.Names.Dense, out.Dense}} {
 		for n, r := range t.from {
 			role, ok := named[r]
 			if !ok {
@@ -677,6 +745,11 @@ func (st *audioStates) roles(name string) (audioRoles, error) {
 		}
 	}
 	return out, nil
+}
+
+type rolesRow struct {
+	from map[string]string
+	to   map[string]jlm.Role
 }
 
 // audioFields is where each geometry field of an audio statement lands.
@@ -774,10 +847,10 @@ func (st *audioStates) holds(name string, src jinja.Value, a *audioFront, reqs [
 
 // libraryAudio is what the projector library states for the audio tower of
 // clip.audio.projector_type name.
-func libraryAudio(name string) (*audioStates, error) {
-	var lib projectorFile
-	if err := json.Unmarshal(projectorsJSON, &lib); err != nil {
-		return nil, fmt.Errorf("convert: projectors.json: %w", err)
+func libraryAudio(name string, supplied []byte) (*audioStates, error) {
+	lib, err := projectorFileIn(supplied)
+	if err != nil {
+		return nil, err
 	}
 	a := lib.Audio[name]
 	if a == nil || a.Statement == nil {

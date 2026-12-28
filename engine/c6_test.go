@@ -502,6 +502,33 @@ func restateInventory(m *model.Model, f func(inv map[jlm.Role]graph.Shape)) func
 	}
 }
 
+// dropDenseStored has the container the library states again hold none of the
+// model-wide roles, which restateInventory leaves alone: a violation that
+// removes the only read of a table (the n-gram block's) leaves a container
+// the converter refuses while the table is stored. The graphs are stated
+// again by the restate that follows it.
+func dropDenseStored(m *model.Model, roles ...jlm.Role) func() {
+	fr := &m.Front
+	fr.Mu.Lock()
+	was := fr.Restate
+	fr.Restate = func(block int32, inv map[jlm.Role]graph.Shape) {
+		if was != nil {
+			was(block, inv)
+		}
+		if block == jlm.DenseBlock {
+			for _, r := range roles {
+				delete(inv, r)
+			}
+		}
+	}
+	fr.Mu.Unlock()
+	return func() {
+		fr.Mu.Lock()
+		fr.Restate = was
+		fr.Mu.Unlock()
+	}
+}
+
 // dropStored states the blocks without roles to the composer.
 func dropStored(m *model.Model, roles ...jlm.Role) func() {
 	return restate(m, func(inv map[jlm.Role]graph.Shape) {

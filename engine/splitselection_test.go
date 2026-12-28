@@ -1,10 +1,12 @@
 package engine
 
 import (
+	"fmt"
 	"os"
 	"testing"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
+	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
@@ -31,20 +33,30 @@ func splitSlots(m *model.Model) int { return m.Cfg.NExpertUsed * mixtureBlocks(m
 // host's pager made them resident (blockLease.made), no miss uploaded
 // (StreamCacheMisses only at the fills); both are above zero. The logits
 // are within the card's band of the CPU's and the greedy ids equal,
-// teacher-forced, and a warm split token allocates nothing.
+// teacher-forced, and a warm split token allocates nothing. Every step that
+// left experts to the host launched the card's codes past its banks before
+// the host ran them (Stats.SplitAhead against MissHosted), the card running
+// its picks while the host runs the misses.
 //
 // VIOLATION SIGNATURE. Every expert forced to the card
 // (JITLLM_SPLIT_VIOLATION=1, WithSplitSelection(false)): the misses upload,
-// nothing runs on the host, and the counts fail.
+// nothing runs on the host, and the counts fail. The card's codes held back
+// until the host returns (an empty aheadRun in launchCut): "0 of N steps".
 func TestSplitSelectionRunsWhereItsPagesAre(t *testing.T) {
 	name := "synth-hf-ergo"
 	path := jlmOf(t, testmodels.Path(name))
 	for _, spec := range testdevices.Specs("cuda:0") {
-		t.Run(spec, func(t *testing.T) { splitRunsWhereItsPagesAre(t, path, spec) })
+		for _, missed := range []bool{true, false} {
+			name := spec + "/rerun"
+			if missed {
+				name = spec + "/missed"
+			}
+			t.Run(name, func(t *testing.T) { splitRunsWhereItsPagesAre(t, path, spec, missed) })
+		}
 	}
 }
 
-func splitRunsWhereItsPagesAre(t *testing.T, path, spec string) {
+func splitRunsWhereItsPagesAre(t *testing.T, path, spec string, missed bool) {
 	m, err := model.Open(path)
 	if err != nil {
 		t.Fatal(err)
@@ -55,7 +67,7 @@ func splitRunsWhereItsPagesAre(t *testing.T, path, spec string) {
 		t.Fatalf("the fixture routes %d of %d experts over %d mixture blocks; the gate needs a selection of two or more, fewer than the experts, over two blocks", k, e, mix)
 	}
 	ids := []int32{1, 5, 9, 13, 17, 21, 25, 29, 33, 37, 41, 45, 49, 53, 57, 61}
-	io := []Option{WithKVF16(false)}
+	io := []Option{WithKVF16(false), WithMissedPicks(missed)}
 	if os.Getenv("JITLLM_SPLIT_VIOLATION") == "1" {
 		io = append(io, WithSplitSelection(false))
 	}
@@ -113,6 +125,10 @@ func splitRunsWhereItsPagesAre(t *testing.T, path, spec string) {
 		case a.StreamCacheMisses-b.StreamCacheMisses != k*fills:
 			t.Fatalf("pos %d: %d experts uploaded over %d fills of %d: a split step's miss went to the card", p, a.StreamCacheMisses-b.StreamCacheMisses, fills, k)
 		}
+		hosted := a.MissHosted[0] + a.MissHosted[1] - b.MissHosted[0] - b.MissHosted[1]
+		if ahead := a.SplitAhead - b.SplitAhead; ahead != hosted {
+			t.Fatalf("pos %d: %d of %d steps that left experts to the host ran the card's banks ahead of it", p, ahead, hosted)
+		}
 		hits, misses = hits+dh, misses+dm
 		if gid, cid := Greedy(l), Greedy(cpu[p]); gid != cid {
 			t.Fatalf("pos %d: the card's greedy id %d, the CPU's %d", p, gid, cid)
@@ -123,6 +139,16 @@ func splitRunsWhereItsPagesAre(t *testing.T, path, spec string) {
 	}
 	if hits == 0 || misses == 0 {
 		t.Fatalf("%d experts ran on the card and %d on the host: the selection never split both ways", hits, misses)
+	}
+	// Each miss of the cold tokens ran as a form of its own, or none did.
+	if ran := s.missedRuns; missed && ran != misses || !missed && ran != 0 {
+		for li := range m.Cfg.NLayer {
+			if m.Cfg.MoEAt(li) {
+				_, _, _, err := graph.SplitMissed(m.Composing().BlockGraph(li))
+				t.Logf("block %d states one pick: %v", li, err)
+			}
+		}
+		t.Fatalf("%d missed picks ran one at a time of the %d left to the host, with missed picks %v", ran, misses, missed)
 	}
 	// Warm: the host reads an expert page the first time a split leaves
 	// it there, a read a later token of the same selections does not make.
@@ -174,30 +200,42 @@ func splitRunsWhereItsPagesAre(t *testing.T, path, spec string) {
 func TestSplitRunsAtAnyPageBudget(t *testing.T) {
 	path := jlmOf(t, testmodels.Path("synth-hf-ergo"))
 	for _, spec := range testdevices.Specs("cuda:0") {
-		t.Run(spec, func(t *testing.T) { splitAtAnyBudget(t, path, spec) })
+		for _, missed := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/missed-%v", spec, missed), func(t *testing.T) { splitAtAnyBudget(t, path, spec, missed) })
+		}
 	}
 }
 
-func splitAtAnyBudget(t *testing.T, path, spec string) {
-	m, err := model.Open(path)
+func splitAtAnyBudget(t *testing.T, path, spec string, missed bool) {
+	m0, err := model.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer m.Close()
-	f := m.Container
-	nb := int(f.H.NBlocks) + int(f.H.NRunBlocks)
-	if f.NPages() <= nb {
+	f0 := m0.Container
+	nb := int(f0.H.NBlocks) + int(f0.H.NRunBlocks)
+	if f0.NPages() <= nb {
 		t.Fatal("the fixture has no expert pages: the host's share reads nothing it can evict")
 	}
-	_, expPage := f.PageBounds(nb)
+	_, expPage := f0.PageBounds(nb)
+	slots := splitSlots(m0)
+	m0.Close()
 	ids := []int32{1, 5, 9, 13, 17, 21, 25, 29, 33, 37, 41, 45}
+	// Each run opens the model afresh: the frames one run filled would
+	// hold the pages the next reads, and a budget cannot make a run read
+	// what is resident already.
 	run := func(budget uint64) ([][]float32, int, int64) {
-		g, err := openGPU(t, append([]gpu.Option{gpu.WithDevices(spec), hostMisses()}, streamedSpace(splitSlots(m))...)...)
+		m, err := model.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer m.Close()
+		f := m.Container
+		g, err := openGPU(t, append([]gpu.Option{gpu.WithDevices(spec), hostMisses()}, streamedSpace(slots)...)...)
 		if err != nil || g == nil {
 			noDevice(t, spec, err)
 		}
 		defer g.Close()
-		io := []Option{WithKVF16(false)}
+		io := []Option{WithKVF16(false), WithMissedPicks(missed)}
 		if budget > 0 {
 			io = append(io, WithPageBudget(sched.Bytes(budget)))
 		}

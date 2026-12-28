@@ -841,10 +841,7 @@ func (t *mjTower) stateOf(by string, s *source, gs *jlm.BlockGraphs, proj Projec
 		b = mjTowerBlock{}
 	}
 	var heads, kv, hd, eps float64
-	for _, f := range []struct {
-		src string
-		to  *float64
-	}{{b.Heads, &heads}, {b.KVHeads, &kv}, {b.HeadDim, &hd}, {b.Eps, &eps}} {
+	for _, f := range []stateOfRow{{b.Heads, &heads}, {b.KVHeads, &kv}, {b.HeadDim, &hd}, {b.Eps, &eps}} {
 		if *f.to, err = num(f.src); err != nil {
 			return nil, err
 		}
@@ -895,11 +892,7 @@ func (t *mjTower) stateOf(by string, s *source, gs *jlm.BlockGraphs, proj Projec
 			Graphs: blocks.Graphs}
 	}
 	if sh := t.Shape; sh != nil {
-		merge := 1
-		if s.front != nil && s.front.Scale != 0 {
-			merge = int(s.front.Scale)
-		}
-		if out.Shape, err = towerShapeOf(sh, int(blocks.Window), merge, num, value); err != nil {
+		if out.Shape, err = towerShapeOf(sh, int(blocks.Window), num, value); err != nil {
 			return nil, err
 		}
 	}
@@ -930,10 +923,7 @@ func (t *mjTower) stateOf(by string, s *source, gs *jlm.BlockGraphs, proj Projec
 	if r := b.Rope; r != nil {
 		rope := &blocks.Rope
 		var base, dim, origin float64
-		for _, f := range []struct {
-			src string
-			to  *float64
-		}{{r.Base, &base}, {r.Dim, &dim}, {r.Origin, &origin}} {
+		for _, f := range []stateOfRow2{{r.Base, &base}, {r.Dim, &dim}, {r.Origin, &origin}} {
 			if *f.to, err = num(f.src); err != nil {
 				return nil, err
 			}
@@ -994,19 +984,13 @@ func (t *mjTower) stateOf(by string, s *source, gs *jlm.BlockGraphs, proj Projec
 	if vd := t.Video; video {
 		v := &jlm.Video{Once: vd.Once}
 		var fps, most, group float64
-		for _, f := range []struct {
-			src string
-			to  *float64
-		}{{vd.DefaultFps, &fps}, {vd.MaxFrames, &most}, {vd.Group, &group}} {
+		for _, f := range []stateOfRow2{{vd.DefaultFps, &fps}, {vd.MaxFrames, &most}, {vd.Group, &group}} {
 			if *f.to, err = num(f.src); err != nil {
 				return nil, err
 			}
 		}
 		v.DefaultFps, v.MaxFrames, v.Group = float32(fps), int32(most), int32(group)
-		for _, x := range []struct {
-			from mjVideoExpr
-			to   *jlm.Expr
-		}{{vd.Count, &v.Count}, {vd.Index, &v.Index}, {vd.Sized, &v.Sized}} {
+		for _, x := range []stateOfRow3{{vd.Count, &v.Count}, {vd.Index, &v.Index}, {vd.Sized, &v.Sized}} {
 			if *x.to, err = videoExpr(x.from); err != nil {
 				return nil, fmt.Errorf("convert: %s: %v: the video: %w", by, proj, err)
 			}
@@ -1184,6 +1168,21 @@ func (t *mjTower) stateOf(by string, s *source, gs *jlm.BlockGraphs, proj Projec
 	return out, nil
 }
 
+type stateOfRow3 struct {
+	from mjVideoExpr
+	to   *jlm.Expr
+}
+
+type stateOfRow2 struct {
+	src string
+	to  *float64
+}
+
+type stateOfRow struct {
+	src string
+	to  *float64
+}
+
 // graphs is every graph t states: its entry, its head, its readout, each
 // chain kind's, its video's entry and its taps'.
 func (t *mjTower) graphs() []*mjGraph {
@@ -1204,12 +1203,12 @@ func (t *mjTower) graphs() []*mjGraph {
 
 // libraryTower is what the projector library states for projector p's
 // tower, and the file stating it; nil where it states none.
-func libraryTower(p Projector) (*mjTower, string, error) {
-	e, err := projectorFor(p)
+func libraryTower(p Projector, supplied []byte) (*mjTower, string, error) {
+	e, err := projectorFor(p, supplied)
 	if err != nil || e == nil || e.Statement == nil {
 		return nil, "", err
 	}
-	return e.Statement, "convert/projectors.json", nil
+	return e.Statement, e.from, nil
 }
 
 // chain states ch's blocks in out (out.Chain, out.HeadFrom), each block's
@@ -1443,18 +1442,17 @@ func precisionNames() map[string]jlm.Precision {
 // towerShapeOf is sh's numbers over the statement's facts, with the window a
 // block attends over in merged rows read off the block's own window.
 //
-// merge is how many patches a side the front's merger takes, which every
-// picture front states (clip refuses a merge of 0). A statement that names
-// no merge of its own means that one: the head's ops already group by it, so
-// a record defaulting to 1 beside a head that groups by 4 would be a
-// container describing a model it does not hold.
-func towerShapeOf(sh *mjRowShape, window, merge int, num func(string) (float64, error),
+// The merge is the windows the entry's patch gather lays the rows out in
+// (OpPatchify's Width), which the grid rotary turns each row by and the
+// windows are cut from. A statement that names none lays them out in the
+// grid's raster order, a merge of 1, whatever its merger takes: the head's
+// ops state that grouping, over rows in the order the entry wrote them.
+// Read as the merger's, a raster entry's rows turned by the cells of
+// windows they are not in.
+func towerShapeOf(sh *mjRowShape, window int, num func(string) (float64, error),
 	value func(string) (jinja.Value, error)) (*jlm.RowShape, error) {
-	out := jlm.RowShape{Merge: int32(merge)}
-	for _, f := range []struct {
-		src string
-		to  *int32
-	}{{sh.Patch, &out.Patch}, {sh.Lead, &out.Lead}, {sh.Tail, &out.Tail}, {sh.Merge, &out.Merge},
+	out := jlm.RowShape{Merge: 1}
+	for _, f := range []towerShapeOfRow{{sh.Patch, &out.Patch}, {sh.Lead, &out.Lead}, {sh.Tail, &out.Tail}, {sh.Merge, &out.Merge},
 		{sh.Marks, &out.Marks}, {sh.Line, &out.Line}, {sh.Frame, &out.Frame}, {sh.Trim, &out.Trim},
 		{sh.Ends, &out.Ends}} {
 		if f.src == "" {
@@ -1478,4 +1476,9 @@ func towerShapeOf(sh *mjRowShape, window, merge int, num func(string) (float64, 
 	}
 	out.Window = int32(window) / out.Merge
 	return &out, nil
+}
+
+type towerShapeOfRow struct {
+	src string
+	to  *int32
 }

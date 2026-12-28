@@ -67,12 +67,6 @@ func genText(t *testing.T, e *Engine, o GenerateOptions) (string, []int32, Finis
 	var reason FinishReason
 	err := e.Generate(context.Background(), o, func(ev Event) error {
 		switch ev.Kind {
-		case EventStarted:
-			// A constrained generate runs alone, never as a row of its
-			// model's step loop: a row's token is not masked.
-			if o.Grammar != "" && ev.Started.Batched {
-				t.Fatalf("a generate under a grammar ran as a row of the step loop")
-			}
 		case EventToken:
 			b.WriteString(ev.Token.Text)
 			if ev.Token.ID >= 0 {

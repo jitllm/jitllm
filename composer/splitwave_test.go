@@ -9,7 +9,7 @@ import "testing"
 // of twenty partitions over 64 keys cost a card a third of its room.
 func TestSplitWaveLeavesEachPartitionItsKeys(t *testing.T) {
 	w := mainWorkgroups()
-	d := Device{Kind: DeviceGPU, Slots: 163840, Lanes: 32, Units: 80, Shared: 98304, ExactDiv: true, Regs: 32}
+	d := Device{Kind: DeviceGPU, Slots: 163840, Lanes: 32, Units: 80, Shared: 98304, GroupShared: 98304, ExactDiv: true, Regs: 32}
 	h := Heads{Rows: 1, Query: 32, Key: 4, Dim: 64, Seqs: 1}
 	g := w.geometry(h, d)
 	groups := h.Query / g.group

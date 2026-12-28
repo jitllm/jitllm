@@ -11,6 +11,10 @@ type DeadStores struct{}
 func (DeadStores) Name() string { return "deadstores" }
 
 func (p DeadStores) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
+	return p.applySide(ks, d, side{})
+}
+
+func (p DeadStores) applySide(ks []*Kernel, d Device, sd side) ([]*Kernel, error) {
 	read := map[Operand]bool{}
 	for _, k := range ks {
 		for i, ok := range k.Live() {
@@ -24,7 +28,7 @@ func (p DeadStores) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 			}
 		}
 	}
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
+	return eachKernelPar(p.Name(), ks, sd, func(k *Kernel) ([]*Kernel, bool, error) {
 		var keep []Store
 		for _, s := range k.Stores {
 			if !s.Barrier && !s.Run {

@@ -43,6 +43,9 @@ func TestLayoutMatchesThePacker(t *testing.T) {
 		if !biasArray {
 			want.Bias = biasK
 		}
+		if _, b := layout.ScaleFields(q); b != 8 {
+			want.ScaleBits = b
+		}
 		if (l.Codes == nil) != (want.Codes == nil) || (l.Codes != nil && *l.Codes != *want.Codes) {
 			t.Errorf("%s: code table %v on disk, %v in the packer", c, l.Codes, want.Codes)
 		}

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/jitllm/jitllm/backend/vulkan"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/sched"
@@ -13,6 +14,79 @@ import (
 // One binary: importing engine/device/gpu costs only libc and libdl, since the CUDA,
 // Vulkan and Metal drivers are dlopen'd. The no-cgo property is untouched:
 // goffi reaches the drivers through dlopen.
+
+// deviceDefault is the -devices a subcommand runs on when none is given.
+func deviceDefault(cmd string) string {
+	switch cmd {
+	case "batch":
+		return "gpu:0"
+	case "share":
+		return "cuda:0"
+	}
+	return "auto"
+}
+
+// reachesVulkan reports whether the command args name can open a Vulkan
+// device: one that lists every backend's devices, or one whose -devices (its
+// default when the flag is absent) holds auto, all, gpu or a vulkan entry.
+func reachesVulkan(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	switch args[0] {
+	case "hardware", "doctor", "probe":
+		return true
+	case "run", "speed", "batch", "share", "embed", "tag", "redact", "decide", "verify":
+	default:
+		return false
+	}
+	spec := deviceDefault(args[0])
+	for i := 1; i < len(args); i++ {
+		if args[i] == "--" {
+			break
+		}
+		name, val, hasVal := strings.Cut(strings.TrimLeft(args[i], "-"), "=")
+		if !strings.HasPrefix(args[i], "-") || name != "devices" {
+			continue
+		}
+		switch {
+		case hasVal:
+			spec = val
+		case i+1 < len(args):
+			i++
+			spec = args[i]
+		}
+	}
+	es, err := gpu.ParseDevices(spec)
+	if err != nil {
+		return true // the subcommand refuses the spec; until then nothing changes
+	}
+	for _, e := range es {
+		switch e.API {
+		case "auto", "all", "gpu", "spirv":
+			return true
+		}
+	}
+	return false
+}
+
+// vulkanDriver loads the Vulkan driver beside the start, to be held for the
+// process's life (vulkan.Driver), when the command can open a Vulkan device.
+// Loading it brings up every card the driver sees, 0.3 to 5 s on a V100 box of
+// eight, and on NVIDIA an instance holds a context on the box's first card for
+// as long as it lives, so a command that cannot open a Vulkan device makes
+// none. A nil channel is a driver never loaded.
+func vulkanDriver(args []string) chan *vulkan.Driver {
+	if !reachesVulkan(args) {
+		return nil
+	}
+	keep := make(chan *vulkan.Driver, 1)
+	go func() {
+		d, _ := vulkan.NewDriver()
+		keep <- d
+	}()
+	return keep
+}
 
 // openedDevices is what openDevices returned, handed across a goroutine.
 type openedDevices struct {
@@ -129,8 +203,19 @@ func deviceStats(d nn.LayerDevice) string {
 	// "composed" named an ACTION for a BUFFER and read as composition at a
 	// step, which does not happen (composeseal's gates): these are the formed
 	// parts' own buffers, a prompt part's sized at its rows and key bound.
-	s += fmt.Sprintf(" (scratch %.2f, part buffers %.2f, history pool %.2f GiB)",
-		float64(st.ScratchBytes)/gib, float64(st.ComposedBytes)/gib, float64(st.KVPoolBytes)/gib)
+	// The history figure is what the SESSIONS hold of that pool. It is not a
+	// real allocation the moment a block is taken, which is what the clause it
+	// replaces used to say: a card's text history is paged (devTier.pagedPlan;
+	// initKVCap sets it for every text plan), its pages belong to a sequence
+	// and are taken as that sequence's rows are written. So where this line is
+	// printed at placement it reads zero however much history the cards are
+	// about to hold. It is printed at zero all the same -- the clause it
+	// replaces was printed only above zero, and a clause that disappears reads
+	// as "the card holds no history", which is how it was read against a
+	// 40-block model whose every block was on the cards.
+	s += fmt.Sprintf(" (scratch %.2f, part buffers %.2f, history pool %.2f GiB holding %.2f GiB of session history so far)",
+		float64(st.ScratchBytes)/gib, float64(st.ComposedBytes)/gib, float64(st.KVPoolBytes)/gib,
+		float64(st.KVBytes)/gib)
 	// What ran on the matrix unit: "it made no difference" and "it never
 	// ran" are otherwise the same number.
 	if m, a := st.MatrixPart(nn.EveryPart), st.AttendPart(nn.EveryPart); m > 0 || a > 0 {
@@ -155,16 +240,18 @@ func deviceStats(d nn.LayerDevice) string {
 				"comes home and goes out again at each one", c)
 		}
 	}
+	// A set change is not a device change, and reading one as the other sent a
+	// session hunting a 40-block model's "20 device changes" on four cards
+	// that held it in four contiguous runs. It still costs a submission each
+	// unless the runs chain, so it is printed -- for one device too.
+	if c := g.SetChanges(); c > 0 {
+		s += fmt.Sprintf("\n          %d scratch-set change(s) per token: blocks attending at "+
+			"another geometry, a submission each unless the runs chain", c)
+	}
 	if st.NoRoom > 0 {
 		s += fmt.Sprintf("; %d tensors the DEVICE refused (out of memory), so those matvecs "+
 			"ran on the CPU and this rate is not comparable with a run that had the card to itself",
 			st.NoRoom)
-	}
-	// Device KV cache competes with the weights and scales with -n; unlike the
-	// host's, it is a real allocation the moment a block is taken.
-	if st.KVBytes > 0 {
-		s += fmt.Sprintf(" (%.2f GiB of it KV cache, which scales with -n)",
-			float64(st.KVBytes)/(1<<30))
 	}
 	// Device KV paging, which a rate alone cannot show: a history whose oldest
 	// pages are at home is attended in passes of the pool's free ids, through
@@ -205,6 +292,20 @@ func deviceStats(d nn.LayerDevice) string {
 		s += fmt.Sprintf("; %d slot(s), %d page-in(s), %d page-out(s)", st.Slots, st.PageIns, st.PageOuts)
 	}
 	return s
+}
+
+// historyHome names the part of a card's history that is not on the card: the
+// pages HistoryRoom sent to host memory, read back in passes at every step
+// (engine/historyroom.go).
+//
+// Printed at zero too. A clause that disappears when its figure is zero is
+// the very trap this line exists to escape -- "the card holds all of it" and
+// "this was not printed" then read the same, which is how a history figure
+// that only ever printed above zero was taken for a card holding none. It
+// also means every run exercises it, rather than only a run whose history
+// outgrew its card.
+func historyHome(s gpu.Stats) string {
+	return fmt.Sprintf(", %d page(s) of it in host memory", s.KVHomePages)
 }
 
 // hostReserved is how much of the host's weight budget the tier may fill with

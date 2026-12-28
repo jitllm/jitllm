@@ -17,9 +17,17 @@ import (
 // holds compose at their placement, the others from their plan alone when
 // the instance is made (ComposeCode), and a block leaving keeps its composed
 // parts (releaseBlock), as does a card left with no block (dropIfEmpty),
-// until the model is released. A block arriving binds its weights to the
-// parts already here and asks the composer for nothing, unless its bindings
-// ask for another form than its plan did (boundAsFormed).
+// until the model is released. A part holds buffers -- its instance, its
+// scratches' prompt instances and the arena they lie on -- only while the
+// card holds a block or the head it serves: one formed from a plan holds
+// none, and one whose blocks leave lets them go (bareServed). A card holding
+// neither keeps the scratches the code was formed on, so a block coming back
+// lands as it would on a card that never let one go; they are the first
+// room another need takes (giveKept), and a block arriving after that builds
+// them again. A block arriving binds its weights to the parts already here,
+// makes their buffers again (refill) and asks the composer for nothing,
+// unless its bindings ask for another form than its plan did (boundAsFormed)
+// or the room it lands in reserves another width.
 
 // ComposeCode is nn.CodeComposer: every card composes each block of lis
 // from its plan in ps where it holds neither the block nor its code.
@@ -124,28 +132,36 @@ func (g *devTier) keeps(li int, p *nn.LayerPlan) bool {
 
 // keptCode says lane0 holds the part block li of plan p is served under
 // here at a step: at the key its geometry's scratch, its history's type
-// and geometry give it, formed. Callers hold g.mu.
+// and geometry give it, formed. A card that gave its scratches back
+// (giveKept) keeps the forms and none of the scratches: the key is the one
+// a scratch built again gives, at the capacity it was formed for (capped).
+// Callers hold g.mu.
 func (g *devTier) keptCode(li int, p *nn.LayerPlan) bool {
 	l, _ := g.codeLayer(li, p, nil)
 	if l == nil || g.lane0 == nil || g.kvp == nil {
 		return false
 	}
-	if k := geoOf(p); k != g.geoCur {
-		if _, ok := g.geoSets[k]; !ok {
+	maxSeq := g.kvCap
+	if g.bs != nil {
+		if k := geoOf(p); k != g.geoCur {
+			if _, ok := g.geoSets[k]; !ok {
+				return false
+			}
+			defer g.useGeom(g.geoCur)
+			g.useGeom(k)
+		}
+		if g.bs == nil {
 			return false
 		}
-		defer g.useGeom(g.geoCur)
-		g.useGeom(k)
-	}
-	bs := g.bs
-	if bs == nil {
+		maxSeq = g.bs.p.MaxSeq
+	} else if !g.codeHeld || maxSeq == 0 {
 		return false
 	}
 	geom := g.kvGeomOf(p)
 	if pl := g.kvp.layers[typedKey(l.kvSrc, poolCode(geom.pool))]; pl != nil {
 		geom = pl.geom
 	}
-	sk := g.blockKey(l, &kvLayerPool{geom: geom}, bs.p.MaxSeq, g.kvp.p, 1, 0, false, bs)
+	sk := g.blockKey(l, &kvLayerPool{geom: geom}, maxSeq, g.kvp.p, 1, 0, false, g.bs)
 	return g.lane0.served[sk] != nil
 }
 
@@ -160,6 +176,11 @@ func (g *devTier) composeCodes(lis []int, ps []*nn.LayerPlan) {
 			g.composeCode(li, ps[i])
 		}
 	})
+	// A card that took no block keeps the scratches the forms were formed
+	// on, inside its budget only.
+	if g.idleKept() && g.over() {
+		g.giveKept()
+	}
 }
 
 // composeCode forms block li's parts from plan p on this device, holding no
@@ -313,6 +334,7 @@ func (g *devTier) codeLayer(li int, p *nn.LayerPlan, ph backend.Buf) (*layer, st
 	l.share, l.shareK, l.shareW = splitShareOf(p.Graph)
 	l.win, l.chunked = p.Graph.AttendWindow()
 	l.linear = p.Recurrent.Keeps()
+	l.speculates = l.linear && p.Speculates
 	l.recS, l.recC = p.Recurrent.StateLen, p.Recurrent.ConvState
 	l.withAttn = l.linear && graphAttends(p.Graph)
 	l.noRuns = p.Graph.AttendNoRuns()
@@ -511,4 +533,125 @@ func planQuant(p *nn.LayerPlan, r jlm.Role) (layout.Quant, bool) {
 		return 0, false
 	}
 	return q, true
+}
+
+// ownInst says a part of key sk holds an instance of its own: a prompt
+// part's is its scratch's (promptInst), and a form over passes is laid on
+// its scratch's arena (streamPart).
+func ownInst(sk servedKey) bool { return sk.kind != nn.PartPrompt && !sk.stream }
+
+// refill makes bare part sv of key sk its buffers again: its instance here,
+// and its scratches' prompt instances where its placement asks for them
+// (promptInst). Callers hold g.mu.
+func (g *devTier) refill(sk servedKey, sv *servedPart) error {
+	if g.capturing {
+		return errServedCold
+	}
+	if ownInst(sk) {
+		in, err := g.instance(sv.f)
+		if err != nil {
+			err = fmt.Errorf("the composed %s: %w", sk.kind, err)
+			g.fail(err.Error())
+			return err
+		}
+		sv.inst = in
+	}
+	sv.bare = false
+	if g.prewarming {
+		g.PartsRefilled++
+	} else {
+		g.RefilledAtStep++
+	}
+	return nil
+}
+
+// bareServed lets go of the buffers of every lane's parts whose key in
+// says the device holds no block or head they serve, each part's form and
+// bindings kept: a part's instance, and each scratch's prompt instance of a
+// form no part left holding buffers launches, with an arena no prompt
+// instance is laid on any more. Callers hold g.mu and drop the graph.
+func (g *devTier) bareServed(in func(servedKey) bool) {
+	bared := map[*partForm]bool{}
+	g.eachLane(func(l *lane) {
+		for sk, sv := range l.served {
+			if sv == nil || !in(sk) {
+				continue
+			}
+			if i := sv.inst; i != nil {
+				i.free()
+				g.refund(i.bytes)
+				g.instBytes -= i.bytes
+				sv.inst = nil
+			}
+			sv.bare = true
+			bared[sv.f] = true
+		}
+	})
+	if len(bared) == 0 {
+		return
+	}
+	// A form is shared by the parts of every key the composer forms alike.
+	g.eachLane(func(l *lane) {
+		for _, sv := range l.served {
+			if sv != nil && !sv.bare {
+				delete(bared, sv.f)
+			}
+		}
+	})
+	drop := func(bs *blockScratch) {
+		if bs == nil {
+			return
+		}
+		dropped := false
+		for f := range bs.prompt {
+			if bared[f] {
+				g.dropPromptInst(bs, f)
+				dropped = true
+			}
+		}
+		if dropped && len(bs.prompt) == 0 {
+			g.freeArena(bs)
+		}
+	}
+	g.eachLane(func(l *lane) {
+		drop(l.bs)
+		for _, b := range l.bbs {
+			drop(b)
+		}
+		for _, s := range l.geoSets {
+			drop(s.bs)
+			for _, b := range s.bbs {
+				drop(b)
+			}
+		}
+	})
+	g.placeGen.Add(1)
+}
+
+// idleKept says the card holds no block and no head and keeps, beside the
+// model's code, the scratches and staging a block coming back runs on
+// (dropIfEmpty): buffers no step reads, which another need takes before
+// anything that runs (giveKept). Not while the device is in a submission or
+// let its lock go in the middle of its own operation. Callers hold g.mu.
+func (g *devTier) idleKept() bool {
+	bs := g.lane0.bs
+	return g.codeHeld && len(g.layers) == 0 && (bs == nil || bs.head == nil) &&
+		g.scratch+g.instBytes > 0 && !g.inSub && !g.prologueHeld && !g.lentLock
+}
+
+// giveKept lets go of what a card holding no block keeps for the blocks that
+// come back (idleKept): the parts' buffers, every scratch and the staging,
+// and the history conversions' staging. The forms stay, and the marks arena
+// the kept rotary tables read. The next block placed builds them again, as
+// on a card that never held one, and forms its conversions' staging again
+// (formConv). Callers hold g.mu.
+func (g *devTier) giveKept() {
+	d := g.dv
+	d.dropGraph()
+	d.dropHeadParts()
+	d.bareServed(func(servedKey) bool { return true })
+	d.dropAllScratch()
+	d.unstageConvs()
+	d.codeBytes = 0
+	d.KeptGiven++
 }

@@ -13,7 +13,7 @@ import (
 // projector's statement names and goes, and a last block of its own, or one
 // a byte away from the one before it, stays a block.
 func TestAPaddedTowerBlockIsNotABlock(t *testing.T) {
-	lib, err := projectorLibrary()
+	lib, err := projectorLibrary(nil)
 	if err != nil {
 		t.Fatal(err)
 	}

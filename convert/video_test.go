@@ -371,7 +371,7 @@ func TestSmolVLMStatesItsVideo(t *testing.T) {
 	}
 	// SmolVLMProcessor renders a conversation carrying a video by its own
 	// template, the published one writing no video part.
-	lt, _, err := libraryTower(Projector{Name: "idefics3"})
+	lt, _, err := libraryTower(Projector{Name: "idefics3"}, nil)
 	if err != nil || lt == nil || lt.Video == nil || lt.Video.Template == "" {
 		t.Fatalf("the library states no SmolVLM video template: %v", err)
 	}

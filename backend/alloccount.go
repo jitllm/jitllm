@@ -51,10 +51,45 @@ func nonNeg(v int64) uint64 {
 	return 0
 }
 
-// counted is one buffer's share of its device's count, given back once.
+// Count is one owner's part of a device's count: the buffers allocated for
+// it (CountedAlloc) and what they cost the card, each at its own footprint
+// (FootprintOf), a small buffer at its slot. Where several owners spend one
+// device, each reads what it allocated here, the device's count being
+// every owner's.
+type Count struct{ n, foot atomic.Int64 }
+
+// Allocated is the bytes the owner's buffers asked for.
+func (c *Count) Allocated() uint64 { return nonNeg(c.n.Load()) }
+
+// Footprint is what the owner's buffers cost the card.
+func (c *Count) Footprint() uint64 { return nonNeg(c.foot.Load()) }
+
+// CountedAlloc is a device that counts a buffer for an owner beside its own
+// count (AllocCounter), until the buffer's Free.
+type CountedAlloc interface {
+	AllocFor(n int, c *Count) (Buf, error)
+}
+
+// counted is one buffer's share of its device's count and of its owner's,
+// given back once.
 type counted struct {
-	cnt     *allocCount
-	n, foot atomic.Int64
+	cnt           *allocCount
+	n, foot       atomic.Int64
+	own           *Count
+	ownN, ownFoot atomic.Int64
+}
+
+// charge counts the buffer for owner o too, at foot.
+func (c *counted) charge(o *Count, foot uint64) {
+	if c == nil || o == nil {
+		return
+	}
+	n := c.n.Load()
+	c.own = o
+	c.ownN.Store(n)
+	c.ownFoot.Store(int64(foot))
+	o.n.Add(n)
+	o.foot.Add(int64(foot))
 }
 
 // take counts an n-byte buffer that costs the card foot bytes.
@@ -77,6 +112,15 @@ func (c *counted) give() {
 	}
 	if f := c.foot.Swap(0); f > 0 {
 		c.cnt.foot.Add(-f)
+	}
+	if c.own == nil {
+		return
+	}
+	if n := c.ownN.Swap(0); n > 0 {
+		c.own.n.Add(-n)
+	}
+	if f := c.ownFoot.Swap(0); f > 0 {
+		c.own.foot.Add(-f)
 	}
 }
 
@@ -119,6 +163,15 @@ func (c *cudaDev) FootprintOf(n int) uint64 {
 // Slack implements AllocCounter: a new piece a slot class.
 func (c *cudaDev) Slack() uint64 { return smallClasses * smallPage }
 
+// AllocFor implements CountedAlloc.
+func (c *cudaDev) AllocFor(n int, o *Count) (Buf, error) {
+	b, err := c.Alloc(n)
+	if cb, ok := b.(*cudaBuf); ok {
+		cb.acc.charge(o, c.FootprintOf(n))
+	}
+	return b, err
+}
+
 // FootprintOf implements AllocCounter.
 func (v *vkDev) FootprintOf(n int) uint64 {
 	if n > 0 && n <= smallMax {
@@ -130,8 +183,26 @@ func (v *vkDev) FootprintOf(n int) uint64 {
 // Slack implements AllocCounter: a new piece a slot class.
 func (v *vkDev) Slack() uint64 { return smallClasses * smallPage }
 
+// AllocFor implements CountedAlloc.
+func (v *vkDev) AllocFor(n int, o *Count) (Buf, error) {
+	b, err := v.Alloc(n)
+	if cb, ok := b.(*vkBuf); ok {
+		cb.acc.charge(o, v.FootprintOf(n))
+	}
+	return b, err
+}
+
 // FootprintOf implements AllocCounter: counted as asked (see mtlDev.Alloc).
 func (m *mtlDev) FootprintOf(n int) uint64 { return uint64(n) }
 
 // Slack implements AllocCounter: every buffer is its own allocation.
 func (m *mtlDev) Slack() uint64 { return 0 }
+
+// AllocFor implements CountedAlloc.
+func (m *mtlDev) AllocFor(n int, o *Count) (Buf, error) {
+	b, err := m.Alloc(n)
+	if cb, ok := b.(*mtlBuf); ok {
+		cb.acc.charge(o, m.FootprintOf(n))
+	}
+	return b, err
+}

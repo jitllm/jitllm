@@ -30,8 +30,12 @@ import (
 // .notes/design/model-json.md is the design.
 //
 // One is found, in order of authority: the caller's (WithModelJSON), the
-// model directory's own model.json, the library embedded here
-// (convert/models).
+// model's own file beside its weights, the library embedded here
+// (convert/models). A safetensors model is a directory, so its own file is
+// the model.json in it (hfArchFor); a GGUF is one file in a directory that
+// is not the model, so its own file is named for it, src+".model.json"
+// (ggufStatements), and a model.json sitting beside a hundred GGUFs
+// restates none of them.
 
 //go:embed models/*.json models/*.jinja
 var modelLibraryFS embed.FS
@@ -425,11 +429,7 @@ type mjTernary struct {
 // form evaluates the statements over the config that env reads.
 func (t *mjTernary) form(file string, env exprEnv) (ternaryForm, error) {
 	var f ternaryForm
-	for _, s := range []struct {
-		what string
-		n    *exprNode
-		into *bool
-	}{{"latent", t.latent, &f.latent}, {"reciprocal", t.reciprocal, &f.reciprocal}} {
+	for _, s := range []formRow{{"latent", t.latent, &f.latent}, {"reciprocal", t.reciprocal, &f.reciprocal}} {
 		v, err := evalMJ(s.n, env)
 		if err != nil {
 			return f, fmt.Errorf("convert: %s: ternary %s: %w", file, s.what, err)
@@ -441,6 +441,12 @@ func (t *mjTernary) form(file string, env exprEnv) (ternaryForm, error) {
 		*s.into = b
 	}
 	return f, nil
+}
+
+type formRow struct {
+	what string
+	n    *exprNode
+	into *bool
 }
 
 // mjExperts names a mixture's per-expert matrices: the block-relative prefix
@@ -603,13 +609,6 @@ func parseModelJSON(b []byte, name string, names tensorNames) (*modelJSON, error
 				"and not carried or it is unstated, not both", name, u.Prefix)
 		}
 	}
-	// The projector is the picture side's one name out of the projector
-	// library, and a misspelling is one keystroke from a tower that converts.
-	if ps := mj.Pictures; ps != nil {
-		if err := statesProjector(name, ps.Projector); err != nil {
-			return nil, err
-		}
-	}
 	// A file of no class states a GGUF architecture's graph alone, or a
 	// graph other files' blocks use (mjUse).
 	if len(mj.Classes) == 0 && mj.Graph != nil {
@@ -749,6 +748,17 @@ func libraryFiles() ([]*modelJSON, error) {
 		if err != nil {
 			return nil, err
 		}
+		// The projector is the picture side's one name out of the projector
+		// library, and a misspelling is one keystroke from a tower that
+		// converts. A file of the library is held to this build's projectors;
+		// one supplied to a conversion is held to them and to the
+		// projectors.json supplied beside it, where the conversion reads both
+		// (hfSourceWith).
+		if ps := mj.Pictures; ps != nil {
+			if err := statesProjector(mj.name, ps.Projector, nil); err != nil {
+				return nil, err
+			}
+		}
 		out = append(out, mj)
 	}
 	if err := libraryUses(out); err != nil {
@@ -845,10 +855,79 @@ func libraryOf(files []*modelJSON) (map[string]*modelJSON, error) {
 	return lib, nil
 }
 
-// ggufGraph is the graph the library states for a GGUF of architecture
-// arch, or for a class's own container of that name, nil where no file
-// states one.
-func ggufGraph(arch string) (*mjGraph, error) {
+// ggufStatements is what a GGUF of architecture arch, named src, converts by
+// ahead of the library: the statement handed in (WithModelJSON), or the one
+// beside the file (src+".model.json"), parsed and held to the library's own
+// rules over the merged set -- a graph it uses has to be a graph of the set,
+// and a container it states has to be of an architecture it names. Nothing
+// beside the file and nothing asked for is no statement, and the library
+// answers alone.
+//
+// Both tiers are statements about THIS file, so one that does not name its
+// architecture is refused naming both, as a class statement is refused
+// against the config.json beside it (hfArchFor): a file handed in and
+// quietly unused is the failure this path is for.
+func ggufStatements(src, arch string, o options) ([]*modelJSON, error) {
+	names, err := readTensorNames()
+	if err != nil {
+		return nil, err
+	}
+	var sup []*modelJSON
+	for _, p := range []string{o.modelJSON, src + ".model.json"} {
+		if p == "" {
+			continue
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			if p == o.modelJSON {
+				return nil, fmt.Errorf("convert: the model.json asked for: %w", err)
+			}
+			continue
+		}
+		mj, err := parseModelJSON(b, p, names)
+		if err != nil {
+			return nil, err
+		}
+		sup = append(sup, mj)
+		break
+	}
+	if len(sup) == 0 {
+		return nil, nil
+	}
+	if !statesArch(sup, arch) {
+		return nil, fmt.Errorf("convert: %s states the GGUF architectures %v, and %s is %q: %w",
+			sup[0].name, sup[0].GGUF, src, arch, ErrUnstated)
+	}
+	files, err := libraryFiles()
+	if err != nil {
+		return nil, err
+	}
+	merged := slices.Concat(sup, files)
+	if err := libraryUses(merged); err != nil {
+		return nil, err
+	}
+	return sup, libraryContainers(merged)
+}
+
+// statesArch reports whether one of the statements sup names the GGUF
+// architecture arch.
+func statesArch(sup []*modelJSON, arch string) bool {
+	return slices.ContainsFunc(sup, func(mj *modelJSON) bool {
+		_, own := mj.Container[arch]
+		return own || slices.Contains(mj.GGUF, arch)
+	})
+}
+
+// ggufGraph is the graph stated for a GGUF of architecture arch, or for a
+// class's own container of that name, nil where nothing states one. A
+// statement in sup answers for an architecture it names, ahead of the
+// library.
+func ggufGraph(arch string, sup ...*modelJSON) (*mjGraph, error) {
+	for _, mj := range sup {
+		if _, own := mj.Container[arch]; own || slices.Contains(mj.GGUF, arch) {
+			return mj.Graph, nil
+		}
+	}
 	files, err := libraryFiles()
 	if err != nil {
 		return nil, err
@@ -873,8 +952,10 @@ func classGraph(ha *hfArch) (*mjGraph, error) {
 	return ggufGraph(ha.name)
 }
 
-// WithModelJSON converts a safetensors model by the model.json at path,
-// ahead of the model's own and the library's.
+// WithModelJSON converts by the model.json at path, ahead of the model's own
+// and the library's. It holds for either source format: a safetensors model
+// converts by the class it states (hfArchFor), a GGUF by the architecture
+// (ggufStatements).
 func WithModelJSON(path string) Option {
 	return func(o *options) { o.modelJSON = path }
 }
@@ -890,7 +971,7 @@ func WithTextOnly() Option {
 
 // hfArchFor is the entry a model converts by: the caller's model.json, the
 // directory's, or the library's.
-func hfArchFor(dir hfDir, c *hfConfig, caller string) (*hfArch, error) {
+func hfArchFor(dir hfDir, c *hfConfig, caller string, supplied []byte) (*hfArch, error) {
 	var mj *modelJSON
 	names, err := readTensorNames()
 	if err != nil {
@@ -925,6 +1006,17 @@ func hfArchFor(dir hfDir, c *hfConfig, caller string) (*hfArch, error) {
 		}
 		if mj == nil {
 			return nil, classRefusal(c)
+		}
+	}
+	// The projector is the picture side's one name out of the projector
+	// library, and a misspelling is one keystroke from a tower that converts:
+	// refused by what the statement says, before it is compared with the
+	// model it was asked to convert, so the refusal names the typo and not
+	// whatever else the pair disagrees on. The library is this build's and
+	// the projectors.json supplied to this conversion.
+	if ps := mj.Pictures; ps != nil {
+		if err := statesProjector(mj.name, ps.Projector, supplied); err != nil {
+			return nil, err
 		}
 	}
 	if !slices.ContainsFunc(c.Architectures, func(a string) bool { return slices.Contains(mj.Classes, a) }) {
@@ -999,10 +1091,7 @@ func (mj *modelJSON) hfArch() (*hfArch, error) {
 			return nil, fmt.Errorf("convert: %s states a run of blocks with no prefix", mj.name)
 		}
 		rs, ms := map[string]jlm.Role{}, map[string]jlm.Role{}
-		for _, m := range []struct {
-			from map[string]string
-			to   map[string]jlm.Role
-		}{{r.Map, rs}, {r.Model, ms}} {
+		for _, m := range []hfArchRow{{r.Map, rs}, {r.Model, ms}} {
 			for n, role := range m.from {
 				rr, ok := mj.names.roleOf(role)
 				if !ok {
@@ -1249,10 +1338,7 @@ func (mj *modelJSON) hfArch() (*hfArch, error) {
 			if step.f64, err = g.wide(); err != nil {
 				return nil, fmt.Errorf("convert: %s: %w", mj.name, err)
 			}
-			for _, x := range []struct {
-				src string
-				to  **exprNode
-			}{{g.If, &step.cond}, {g.Count, &step.count}} {
+			for _, x := range []hfArchRow2{{g.If, &step.cond}, {g.Count, &step.count}} {
 				if x.src == "" {
 					continue
 				}
@@ -1321,11 +1407,7 @@ func (mj *modelJSON) hfArch() (*hfArch, error) {
 				return uint32(n), nil
 			}
 			v := &vision{Projector: Projector{Name: proj}}
-			for _, f := range []struct {
-				what string
-				src  string
-				to   *uint32
-			}{{"layers", ps.Layers, &v.NLayer}, {"embd", ps.Embd, &v.NEmbd}, {"heads", ps.Heads, &v.NHead},
+			for _, f := range []hfArchRow3{{"layers", ps.Layers, &v.NLayer}, {"embd", ps.Embd, &v.NEmbd}, {"heads", ps.Heads, &v.NHead},
 				{"ffn", ps.FFN, &v.NFFN}, {"patch_size", ps.PatchSize, &v.PatchSize}, {"square", ps.Square, &v.ImageSize},
 				{"proj_dim", ps.ProjDim, &v.ProjDim}, {"scale", ps.Scale, &v.Scale}} {
 				n, err := whole(f.what, f.src)
@@ -1345,11 +1427,7 @@ func (mj *modelJSON) hfArch() (*hfArch, error) {
 				}
 				v.Eps = float32(e)
 			}
-			for _, ch := range []struct {
-				what string
-				srcs []string
-				to   *[3]float32
-			}{{"mean", ps.Mean, &v.Mean}, {"std", ps.Std, &v.Std}} {
+			for _, ch := range []hfArchRow4{{"mean", ps.Mean, &v.Mean}, {"std", ps.Std, &v.Std}} {
 				if len(ch.srcs) == 0 {
 					continue
 				}
@@ -1464,6 +1542,28 @@ func (mj *modelJSON) hfArch() (*hfArch, error) {
 		return cfg, nil
 	}
 	return a, nil
+}
+
+type hfArchRow4 struct {
+	what string
+	srcs []string
+	to   *[3]float32
+}
+
+type hfArchRow3 struct {
+	what string
+	src  string
+	to   *uint32
+}
+
+type hfArchRow2 struct {
+	src string
+	to  **exprNode
+}
+
+type hfArchRow struct {
+	from map[string]string
+	to   map[string]jlm.Role
 }
 
 // config reads config.json through the model.json into the GGUF keys and

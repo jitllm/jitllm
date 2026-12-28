@@ -44,8 +44,8 @@ func recurrentFits(s jlm.SSMConfig) error {
 // tensors it all carries, attention where none. A GGUF no layer of which
 // meets the statement is refused; a class's layers stand in as its config
 // lists their kinds, so a list of attention alone is a model of attention.
-func stateLayers(f *meta.File, c *Config, class bool) error {
-	st, by, err := ggufStates(f.Arch())
+func stateLayers(f *meta.File, c *Config, class bool, sup ...*modelJSON) error {
+	st, by, err := ggufStates(f.Arch(), sup...)
 	if err != nil || st == nil || len(st.Layers) == 0 || c.LayerKinds != nil {
 		return err
 	}
