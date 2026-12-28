@@ -25,8 +25,8 @@ func fp8Scale(rng *rand.Rand) byte {
 // TypeMX8P, from random codes, every scale byte but NaN (subnormal E4M3 and
 // E8M0 0 among them), sheets of their own globals, and ragged widths -- one
 // block, a part of a word, and a checkpoint's 1152. Then the violations:
-// one block's scale changed, or the codes read high nibble first, must move
-// the decoded values.
+// one block's scale changed, the codes read high nibble first, or a row's
+// global dropped must move the decoded values.
 func TestDecodeNV4AndMX8MatchTheOracle(t *testing.T) {
 	rng := rand.New(rand.NewPCG(11, 12))
 	const sheets, rows = 2, 3
@@ -128,13 +128,14 @@ func TestDecodeNV4AndMX8MatchTheOracle(t *testing.T) {
 			mx[i] = byte(100 + rng.IntN(50))
 		}
 		mx[0] = 0
+		mglobal := []float32{0.37109375, 1, 2.0796757 / 448}
 		if k%32 != 0 {
-			if _, err := MX8Blocks(vals[:rows*(k/32*32)], mx, rows, k); err == nil {
+			if _, err := MX8Blocks(vals[:rows*(k/32*32)], mx, mglobal, rows, k); err == nil {
 				t.Fatalf("mx8 k %d: a row of part of a block was laid out", k)
 			}
 			continue
 		}
-		blocks, err := MX8Blocks(vals, mx, rows, k)
+		blocks, err := MX8Blocks(vals, mx, mglobal, rows, k)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -148,7 +149,7 @@ func TestDecodeNV4AndMX8MatchTheOracle(t *testing.T) {
 		l, _ := Layout(TypeMX8P)
 		p := packed(blocks)
 		wantM := make([]float32, rows*k)
-		oracle.DequantMXFP8(wantM, vals, mx, rows, k)
+		oracle.DequantMXFP8(wantM, vals, mx, mglobal, rows, k)
 		for r := range rows {
 			for e := range k {
 				got := DecodeElement[gv](p, l, rows, gv{u: uint32(r)}, gv{u: uint32(e)}).f
@@ -159,9 +160,25 @@ func TestDecodeNV4AndMX8MatchTheOracle(t *testing.T) {
 		}
 		r, e = rows-1, k-1
 		mut = append([]byte(nil), blocks...)
-		mut[(r*(k/32)+e/32)*33] ^= 1
+		mut[(r*(k/32)+e/32)*37+4] ^= 1
 		if got := DecodeElement[gv](packed(mut), l, rows, gv{u: uint32(r)}, gv{u: uint32(e)}).f; got == wantM[r*k+e] && got != 0 {
 			t.Fatalf("mx8 k %d: a block's exponent changed and its element did not", k)
+		}
+		// The row's global dropped: every element of a row whose global is
+		// not one moves.
+		unit, err := MX8Blocks(vals, mx, []float32{1, 1, 1}, rows, k)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pu, moved := packed(unit), 0
+		for e := range k {
+			got := DecodeElement[gv](pu, l, rows, gv{u: 0}, gv{u: uint32(e)}).f
+			if got != wantM[e] {
+				moved++
+			}
+		}
+		if moved < k/2 {
+			t.Fatalf("mx8 k %d: with row 0's global dropped %d of its %d elements move: the decoder does not observe the global", k, moved, k)
 		}
 	}
 }

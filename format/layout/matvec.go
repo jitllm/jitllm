@@ -65,9 +65,9 @@ const (
 	// Q4_0's scales, an f16 d to each 32-wide block and no sub-block scale.
 	IQ4NLP
 	// MXFP8P is quant.MXFP8 packed: Q8_0's byte plane of codes, each an
-	// FP8-E4M3 value rather than an integer (qinfo.e4m3), and MXFP4's E8M0
-	// exponent as the one-byte d, stored as it is: the weight is
-	// 2^(e-127)*E4M3(q).
+	// FP8-E4M3 value rather than an integer (qinfo.e4m3), MXFP4's E8M0
+	// exponent as the one-byte d, stored as it is, and the row's f32 global
+	// its sc word (qinfo.rowScale): the weight is (E4M3(q)*2^(e-127))*global.
 	MXFP8P
 	// NVFP4P is quant.NVFP4 packed: MXFP4's code plane and table at 16
 	// wide, the E4M3 scale the one-byte d (qinfo.e4m3D), and the row's f32
@@ -188,7 +188,7 @@ type qinfo struct {
 	e4m3 bool
 	// e4m3D says the d byte is an FP8-E4M3 scale, four rows to a word, and
 	// rowScale that the sc plane holds each row's f32 scale, one word a row,
-	// multiplying every element of it (NVFP4P).
+	// multiplying every element of it (NVFP4P, MXFP8P).
 	e4m3D, rowScale bool
 	// scBits is a per-sub-block scale's bits, and its minimum's, where they
 	// are not a byte each: Q2_K's four, a scale and its minimum one byte.
@@ -245,7 +245,7 @@ func qtab(q Quant) qinfo {
 	case IQ4NLP:
 		return qinfo{bits: 4, sub: 32, blockB: 18, blockE: 32, perSuper: 1, codes: true}
 	case MXFP8P:
-		return qinfo{bits: 8, sub: 32, blockB: 33, blockE: 32, perSuper: 1, e8m0: true, e4m3: true}
+		return qinfo{bits: 8, sub: 32, blockB: 37, blockE: 32, perSuper: 1, e8m0: true, e4m3: true, rowScale: true}
 	case NVFP4P:
 		return qinfo{bits: 4, sub: 16, biasK: mxfp4Bias, blockB: 13, blockE: 16, perSuper: 1, codes: true, e4m3D: true, rowScale: true}
 	// A "block" of a float format is one 32-element activation block.
@@ -313,8 +313,8 @@ func E8M0(q Quant) bool { return q.info().e8m0 }
 // E4M3 reports whether q's primary codes are FP8-E4M3 values (MXFP8P).
 func E4M3(q Quant) bool { return q.info().e4m3 }
 
-// ScaleE4M3 reports whether q's d byte is an FP8-E4M3 scale, and RowScale
-// whether its sc plane holds each row's f32 scale (NVFP4P).
+// ScaleE4M3 reports whether q's d byte is an FP8-E4M3 scale (NVFP4P), and
+// RowScale whether its sc plane holds each row's f32 scale (NVFP4P, MXFP8P).
 func ScaleE4M3(q Quant) bool { return q.info().e4m3D }
 
 func RowScale(q Quant) bool { return q.info().rowScale }

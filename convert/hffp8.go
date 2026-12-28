@@ -173,7 +173,12 @@ func (l hfLoc) readFP8() ([]byte, error) {
 	k, rows := int(shape[n-1]), int(shape[n-2])
 	sheets := int(volume(shape[:n-2]))
 	if l.q == jlm.TypeMX8P {
-		return jlm.MX8Blocks(p, s, sheets*rows, k)
+		// An MX checkpoint states no global: each row's is one.
+		ones := make([]float32, sheets*rows)
+		for i := range ones {
+			ones[i] = 1
+		}
+		return jlm.MX8Blocks(p, s, ones, sheets*rows, k)
 	}
 	a, err := l.af.ReadTensor(l.at)
 	if err != nil {

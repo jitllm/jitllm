@@ -79,14 +79,18 @@ func fp8Restated(arm int) func(*jlm.Source) {
 				for j := range scales {
 					scales[j] = byte(121 + rng.IntN(3))
 				}
+				global := make([]float32, n)
+				for j := range global {
+					global[j] = []float32{1, 0.37109375, 2.0796757, 0.0625}[j%4]
+				}
 				want := make([]float32, n*k)
-				oracle.DequantMXFP8(want, vals, scales, n, k)
+				oracle.DequantMXFP8(want, vals, scales, global, n, k)
 				if arm == fp8Swapped {
 					for j := range scales {
 						scales[j]++
 					}
 				}
-				raw, err := jlm.MX8Blocks(vals, scales, n, k)
+				raw, err := jlm.MX8Blocks(vals, scales, global, n, k)
 				fp8Set(t, arm, jlm.TypeMX8P, raw, want, err)
 			}
 		}

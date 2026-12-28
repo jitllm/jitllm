@@ -114,7 +114,7 @@ func PackWeightsInto(t Quant, src []byte, nrows, k int, qs, d, sc []uint32) erro
 		}
 	}
 	if qi.rowScale {
-		if err := rowScaleRefuse(src[:nrows*nsuper*qi.blockB], nrows, nsuper*qi.blockB); err != nil {
+		if err := rowScaleRefuse(t, src[:nrows*nsuper*qi.blockB], nrows, nsuper*qi.blockB, qi.blockB); err != nil {
 			return err
 		}
 	}
@@ -193,9 +193,14 @@ func packRows(t Quant, qi qinfo, src []byte, qs, d, sc []uint32, nrows, nsuper, 
 					d[di] |= uint32(dBits) | uint32(dminBits)<<16
 				}
 				if sc != nil && qi.rowScale {
-					// The global halved, so the doubled codes need no scale of
-					// their own: exact, as a global is a normal f32.
-					sc[r] = math.Float32bits(math.Float32frombits(binary.LittleEndian.Uint32(blk)) / 2)
+					// A table of doubled codes takes the global halved, so the
+					// codes need no scale of their own: exact, as a global is a
+					// normal f32.
+					g := math.Float32frombits(binary.LittleEndian.Uint32(blk))
+					if qi.codes {
+						g /= 2
+					}
+					sc[r] = math.Float32bits(g)
 				} else if sc != nil {
 					if ScStream(t) {
 						// The 96-bit stream (scstream.go): OR each field into its
@@ -344,11 +349,12 @@ func extract(t Quant, blk []byte, s int, q []int32) (dBits, dminBits uint16, sc,
 
 	case MXFP8P:
 		// The E8M0 exponent stored as it is: every reader decodes it as
-		// E8M0, 0 the subnormal 2^-127 (qinfo.e4m3).
+		// E8M0, 0 the subnormal 2^-127 (qinfo.e4m3). The global before it
+		// is the row's sc word.
 		for l := 0; l < 32; l++ {
-			q[l] = int32(blk[1+l])
+			q[l] = int32(blk[5+l])
 		}
-		return uint16(blk[0]), 0, 0, 0
+		return uint16(blk[4]), 0, 0, 0
 
 	case IQ4NLP:
 		// Q4_0's block: an f16 d and the nibbles in its order, each a code
@@ -481,14 +487,15 @@ func mxfp4Refuse(src []byte) error {
 	return nil
 }
 
-// rowScaleRefuse refuses an NVFP4 row whose blocks disagree on the global
-// scale each carries: a row's is one word of the sc plane.
-func rowScaleRefuse(src []byte, nrows, rowBytes int) error {
+// rowScaleRefuse refuses a row of t whose blocks of blockB bytes disagree
+// on the global scale each carries first: a row's is one word of the sc
+// plane.
+func rowScaleRefuse(t Quant, src []byte, nrows, rowBytes, blockB int) error {
 	for r := range nrows {
 		row := src[r*rowBytes : (r+1)*rowBytes]
-		for b := 13; b < len(row); b += 13 {
+		for b := blockB; b < len(row); b += blockB {
 			if [4]byte(row[b:b+4]) != [4]byte(row[:4]) {
-				return fmt.Errorf("kernels: NVFP4 row %d's block %d carries another global scale than its first", r, b/13)
+				return fmt.Errorf("kernels: %s row %d's block %d carries another global scale than its first", t, r, b/blockB)
 			}
 		}
 	}

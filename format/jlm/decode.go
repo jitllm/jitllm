@@ -87,7 +87,11 @@ func DecodeElement[V any](a Arith[V], l TypeLayout, rows int, r, c V) V {
 	if l.RowScale {
 		// The reference's order, which rounds once: the code times the
 		// block's scale is exact, and the row's scale multiplies it.
-		return a.FMul(a.FMul(a.FSub(a.Float(code), a.FConst(l.Bias)), part), row)
+		q := a.FSub(a.Float(code), a.FConst(l.Bias))
+		if l.E4M3 {
+			q = decodeE4M3(a, code)
+		}
+		return a.FMul(a.FMul(q, part), row)
 	}
 	q := a.Float(code)
 	switch {
@@ -132,6 +136,10 @@ func decodeParts[V any](a Arith[V], l TypeLayout, rows int, r, c V) (code, scale
 	switch {
 	case n == 4 && l.E4M3:
 		scale = decodeE8M0(a, a.And(a.Shr(dw, a.Mul(slot, u(8))), u(0xff)))
+		if l.RowScale {
+			part, row = scale, a.F32(a.Word(PlaneSC, r))
+			scale = a.FMul(part, row)
+		}
 	case n == 4 && l.ScaleE4M3:
 		part = decodeE4M3(a, a.And(a.Shr(dw, a.Mul(slot, u(8))), u(0xff)))
 		row = a.F32(a.Word(PlaneSC, r))
@@ -432,18 +440,22 @@ func NV4Blocks(codes, scales []byte, global []float32, sheets, rows, k int) ([]b
 }
 
 // MX8Blocks lays rows rows of k MXFP8 weights, as a checkpoint stores them
-// (an E4M3 byte an element, an E8M0 exponent per 32 of a row), into
-// quant.MXFP8's blocks, which the writer packs as TypeMX8P. Every byte is
-// moved, none recomputed.
-func MX8Blocks(vals, scales []byte, rows, k int) ([]byte, error) {
-	if k%32 != 0 || len(vals) != rows*k || len(scales) != rows*k/32 {
-		return nil, fmt.Errorf("jlm: mx8 %dx%d wants %d values and %d scales, have %d and %d",
-			rows, k, rows*k, rows*k/32, len(vals), len(scales))
+// (an E4M3 byte an element, an E8M0 exponent per 32 of a row), and each
+// row's global scale (1 where the source has none) into quant.MXFP8's
+// blocks, which the writer packs as TypeMX8P. Every byte is moved, none
+// recomputed.
+func MX8Blocks(vals, scales []byte, global []float32, rows, k int) ([]byte, error) {
+	if k%32 != 0 || len(vals) != rows*k || len(scales) != rows*k/32 || len(global) != rows {
+		return nil, fmt.Errorf("jlm: mx8 %dx%d wants %d values, %d scales and %d globals, have %d, %d and %d",
+			rows, k, rows*k, rows*k/32, rows, len(vals), len(scales), len(global))
 	}
-	out := make([]byte, rows*k/32*33)
-	for b := range rows * k / 32 {
-		out[b*33] = scales[b]
-		copy(out[b*33+1:b*33+33], vals[b*32:])
+	per := k / 32
+	out := make([]byte, rows*per*37)
+	for b := range rows * per {
+		dst := out[b*37:]
+		binary.LittleEndian.PutUint32(dst, math.Float32bits(global[b/per]))
+		dst[4] = scales[b]
+		copy(dst[5:37], vals[b*32:])
 	}
 	return out, nil
 }

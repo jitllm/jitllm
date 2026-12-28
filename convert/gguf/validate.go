@@ -62,6 +62,12 @@ func sizeTensor(t *meta.Tensor) error {
 	if t.Type == quant.I2_S {
 		return sizeI2S(t)
 	}
+	if FloatBlocks(t.Type) {
+		return sizeFloat(t)
+	}
+	if t.Type == unstated {
+		return fmt.Errorf("type %d is past the format's last type, %d (F8_E4M3): an id another writer gave a layout the format does not state", uint32(t.Type), uint32(F8E4M3))
+	}
 	if t.Type.Engine() {
 		return fmt.Errorf("type %d is one of this engine's own formats, which no GGUF carries", uint32(t.Type))
 	}
@@ -134,18 +140,9 @@ func validateTensorData(f *meta.File) error {
 // tensor, four to a byte in 128-element groups, then a 32-byte tail holding
 // its f32 scale (quant.I2SBytes).
 func sizeI2S(t *meta.Tensor) error {
-	if len(t.Dims) == 0 {
-		return fmt.Errorf("tensor has no dimensions")
-	}
-	elems := uint64(1)
-	for i, d := range t.Dims {
-		if d == 0 {
-			return fmt.Errorf("dimension %d is zero", i)
-		}
-		if elems > ^uint64(0)/d {
-			return fmt.Errorf("shape %v overflows", t.Dims)
-		}
-		elems *= d
+	elems, err := elemsOf(t)
+	if err != nil {
+		return err
 	}
 	if t.Dims[0]%128 != 0 {
 		return fmt.Errorf("ne[0]=%d is not a multiple of I2_S's 128-element groups", t.Dims[0])

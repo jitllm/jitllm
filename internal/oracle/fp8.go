@@ -58,12 +58,12 @@ func DequantNVFP4(dst []float32, codes, scales []byte, global float32, rows, k i
 }
 
 // DequantMXFP8 decodes rows rows of k MXFP8 weights as a checkpoint stores
-// them: an E4M3 byte an element and an E8M0 exponent per 32 elements of a
-// row.
-func DequantMXFP8(dst []float32, vals, scales []byte, rows, k int) {
+// them, an E4M3 byte an element and an E8M0 exponent per 32 elements of a
+// row, times each row's global scale.
+func DequantMXFP8(dst []float32, vals, scales []byte, global []float32, rows, k int) {
 	for r := range rows {
 		for c := range k {
-			dst[r*k+c] = E4M3(vals[r*k+c]) * E8M0(scales[r*(k/32)+c/32])
+			dst[r*k+c] = E4M3(vals[r*k+c]) * E8M0(scales[r*(k/32)+c/32]) * global[r]
 		}
 	}
 }

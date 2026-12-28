@@ -64,8 +64,13 @@ func fp8Bank(t *testing.T, ty jlm.Type, sheets, rows, k int, rng *rand.Rand) ([3
 		for i := range scales {
 			scales[i] = byte(121 + rng.Intn(6))
 		}
-		oracle.DequantMXFP8(want, vals, scales, sheets*rows, k)
-		blocks, err = jlm.MX8Blocks(vals, scales, sheets*rows, k)
+		// Each row its own global, as a per-channel scale gives one.
+		global := make([]float32, sheets*rows)
+		for i := range global {
+			global[i] = []float32{1, 0.37109375, 2.0796757, 1.0 / 448}[i%4]
+		}
+		oracle.DequantMXFP8(want, vals, scales, global, sheets*rows, k)
+		blocks, err = jlm.MX8Blocks(vals, scales, global, sheets*rows, k)
 	}
 	if err != nil {
 		t.Fatal(err)
