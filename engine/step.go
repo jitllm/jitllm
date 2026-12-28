@@ -111,8 +111,8 @@ const MaxStepRows = nn.MaxDevicePrefillChunk
 //
 // An instance appears in at most one run, and every run has at least one token, a
 // span or a picture. Anything that cannot step jointly -- one instance, an instance
-// on the host, a batched instance, more than MaxStepRows rows -- runs one instance
-// after another (Prefill for a chunk, Forward for one token), which is the
+// on the host, a batched instance, more rows than its devices run in one pass
+// (StepRows) -- runs one instance after another (Prefill for a chunk, Forward for one token), which is the
 // same answer.
 func StepRuns(runs []Run) ([][]float32, error) {
 	return stepRuns(runs, false, nil)
@@ -253,8 +253,9 @@ func reserveRuns(runs []Run) error {
 // head, the per-row head; where one has no room, blocks move to the CPU,
 // every session's history with them, until it has (relocateUntil). A step
 // whose scratch does not build is that step's error. rows is the most the
-// step submits at once: a step of more than MaxStepRows runs one instance
-// after another, each prefill in chunks of at most that many.
+// step submits at once: a step of more than its devices run in one pass
+// (stepFit) runs one instance after another, each prefill in chunks of at
+// most that many.
 func roomRuns(runs []Run, rows int) error {
 	in := runs[0].Instance
 	in.rowsN, in.rowsErr = rows, nil
@@ -366,21 +367,24 @@ func stepRunsOn(runs []Run, lone bool) ([][]float32, error) {
 	// A block coming back through the step leaves its rows their room too
 	// (reclaim).
 	in := runs[0].Instance
-	in.rowsRuns, in.rowsN, in.rowsErr = runs, min(rows, MaxStepRows), nil
+	// A step wider than its devices run one in goes one instance after
+	// another, each prefill in the chunks its device takes.
+	fit := in.stepFit(min(rows, MaxStepRows))
+	in.rowsRuns, in.rowsN, in.rowsErr = runs, fit, nil
 	defer in.rowsDone()
 	if err := reserveRuns(runs); err != nil {
 		return nil, err
 	}
-	if err := roomRuns(runs, min(rows, MaxStepRows)); err != nil {
+	if err := roomRuns(runs, fit); err != nil {
 		return nil, err
 	}
 	if pictures {
 		return stepPictures(runs)
 	}
-	if ss, ok := stepper(runs, rows); ok {
+	if ss, ok := stepper(runs, rows, fit); ok {
 		return stepTogether(runs, rows, ss)
 	}
-	if lone && len(runs) == 1 && rows <= MaxStepRows && runs[0].Instance.Steppable() {
+	if lone && len(runs) == 1 && rows <= fit && runs[0].Instance.Steppable() {
 		return stepTogether(runs, rows, runs[0].Instance.ldStep)
 	}
 	if routedStepper(runs, rows) {
@@ -479,10 +483,10 @@ func stepPictures(runs []Run) ([][]float32, error) {
 	return out, nil
 }
 
-// stepper is the device that can take the runs as one step, when there is
-// one.
-func stepper(runs []Run, rows int) (nn.SessionStepper, bool) {
-	if len(runs) < 2 || rows > MaxStepRows {
+// stepper is the device that can take the runs as one step of at most fit
+// rows, when there is one.
+func stepper(runs []Run, rows, fit int) (nn.SessionStepper, bool) {
+	if len(runs) < 2 || rows > fit {
 		return nil, false
 	}
 	s0 := runs[0].Instance
@@ -575,6 +579,29 @@ const (
 	errRoutedNoStepper modelError = "model: a device that steps no rows of different sessions runs some of the instance's blocks or its head"
 	errRoutedPartial   modelError = "model: the instance runs part of the model (a prediction block)"
 )
+
+// StepRows is the most rows one step of this instance's carries in one pass:
+// MaxStepRows, or the narrower width the devices holding its blocks run a
+// step in (nn.RowsWidther), where a card the blocks filled narrowed it. A
+// wider step runs one session after another, each prefill in the chunks its
+// device takes, so a caller filling steps keeps under it.
+func (s *Instance) StepRows() int { return s.stepFit(MaxStepRows) }
+
+// stepFit is how many of a step's rows, at most MaxStepRows, one pass of the
+// instance's devices runs: rows, or fewer where a device holds a narrower
+// width (RowsWidth asked for the rows alone, so a device builds nothing a
+// step of them would not).
+func (s *Instance) stepFit(rows int) int {
+	if s.devCount() == 0 {
+		return rows
+	}
+	if rw, ok := s.ld.(nn.RowsWidther); ok {
+		if w := rw.RowsWidth(rows); w > 0 {
+			return w
+		}
+	}
+	return rows
+}
 
 // PromptChunk is how many prompt tokens this instance's Prefill takes in one
 // chunk: a pipelined chunk when every block is on a device that crosses

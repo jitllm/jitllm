@@ -410,9 +410,8 @@ func roundUp(n, to int) int { return (n + to - 1) / to * to }
 // a ragged step will run in, so the blocks placed after it are budgeted
 // around it. The prompt width is halved until it fits: a narrower chunk is
 // a prompt that takes more submissions, where no scratch at all is one that
-// goes a row at a time. The step's width is the server's and is not halved
-// -- a step of more rows than were reserved is refused whatever this does --
-// so a step that does not fit is reported and reserved for nothing.
+// goes a row at a time. A step of more rows than the width reserved is
+// refused, so the engine keeps its steps under the width (RowsWidth).
 //
 // need is what the block being placed will charge: the reservation leaves room
 // for it, so the first block is never the one the scratch pushes off the card
@@ -765,13 +764,19 @@ func (g *devTier) reservesRowsHead() bool { return !g.ComposedWidths && g.StepRo
 // narrowReserved halves the reserved width, builds the scratch again at it
 // and forms every placed block there, and reports whether it did; beside
 // names what the freed bytes are for. Callers hold g.mu.
+//
+// A step width the caller reserves (Config.StepRows) narrows with it: the
+// alternative is a block declined, and a step of the rows the width holds
+// (RowsWidth, which the engine keeps its steps under) runs in it, where a
+// block on the CPU costs every token.
 func (g *devTier) narrowReserved(beside string) bool {
-	// A step width the caller reserves (Config.StepRows) is never narrowed
-	// away: its ragged steps would build their rows at a step instead.
+	floor := batchGrain
+	if g.KeepsStepWidth {
+		floor = max(batchGrain, g.StepRows)
+	}
 	w := g.promptW / 2 / batchGrain * batchGrain
-	if w < max(batchGrain, g.StepRows) {
-		g.fail(fmt.Sprintf("the reserved width of %d rows is the narrowest (a step of %d rows reserved), and %s do not fit beside it",
-			g.promptW, g.StepRows, beside))
+	if w < floor {
+		g.fail(fmt.Sprintf("the reserved width of %d rows is the narrowest, and %s do not fit beside it", g.promptW, beside))
 		return false
 	}
 	was := g.prewarming
@@ -779,7 +784,7 @@ func (g *devTier) narrowReserved(beside string) bool {
 	defer func() { g.prewarming = was }()
 	// Halved on past a width that does not build: the per-row logits are
 	// capped (headRows), so a width's half may need as many bytes as it did.
-	held, step, floor := g.promptW, g.stepW == g.promptW, max(batchGrain, g.StepRows)
+	held, step := g.promptW, g.stepW == g.promptW
 	g.dropBatch(held)
 	for ; w >= floor; w = w / 2 / batchGrain * batchGrain {
 		if g.prepBatch(w) && (!g.reservesRowsHead() || g.reserveRowsHead(g.bbs[w], &g.bs.p)) {

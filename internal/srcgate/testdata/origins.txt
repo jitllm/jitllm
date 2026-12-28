@@ -1339,7 +1339,7 @@ context	engine/device/gpu/scratch.go	"rows: the logits of %d rows: %v"
 limit	engine/device/gpu/scratch.go	"rows: the logits of %d rows need %d bytes, %d of %d used"
 context	engine/device/gpu/scratch.go	"the composer's buffers"
 context	engine/device/gpu/scratch.go	"the folded head's row take: %v"
-limit	engine/device/gpu/scratch.go	"the reserved width of %d rows is the narrowest (a step of %d rows reserved), and %s do not fit beside it"
+limit	engine/device/gpu/scratch.go	"the reserved width of %d rows is the narrowest, and %s do not fit beside it"
 bug	engine/device/gpu/served.go	"%d rows select %d experts, more than the block's %d pages hold"	a call's experts past the block's slots, which pagedCall holds the call to: an invariant
 bug	engine/device/gpu/served.go	"%s binds %+v, which the part's call site does not provide"
 bug	engine/device/gpu/served.go	"%s has no GPU code"

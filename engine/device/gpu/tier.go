@@ -263,8 +263,15 @@ type Config struct {
 	// StepRows is the most rows one ragged step across sessions carries on
 	// this device -- the server's step loop sets engine.MaxStepRows. A device
 	// that runs such steps reserves their scratch and their per-row logits at
-	// placement too; 0 runs none and reserves nothing for them.
+	// placement too; 0 runs none and reserves nothing for them. A card the
+	// blocks fill narrows it with the prompt width rather than decline a
+	// block (narrowReserved), and RowsWidth states the width it holds.
 	StepRows int
+	// KeepsStepWidth narrows the reserved width no further than StepRows,
+	// declining the block that does not fit beside it, as the device did
+	// before: the other arm of
+	// server.TestANarrowerWidthPlacesWhatTheStepWidthDeclined and its row.
+	KeepsStepWidth bool
 	// HeadRowBytes is what a ragged step's per-row logits may hold, 64 MiB
 	// where it is 0: a step wanting more rows than fit runs its head over them
 	// a chunk at a time (headChunk).

@@ -835,6 +835,14 @@ func (u unit) run() engine.Run {
 	return engine.Run{Session: u.r.s.ms, Tokens: u.tokens, Spans: u.spans, Logits: u.logits, Argmax: u.argmax, Draw: u.draw}
 }
 
+// stepRows is the most rows one step of the loop's model carries in one pass
+// over the weights (engine.Instance.StepRows).
+func (lp *stepLoop) stepRows() int {
+	n := engine.MaxStepRows
+	lp.lm.inst.With(func(in *engine.Instance) { n = in.StepRows() })
+	return n
+}
+
 // iterate runs one step: every decoding row's next token, and as much of the
 // admitted prompts as the step has room for, in one engine.StepRuns.
 func (lp *stepLoop) iterate() {
@@ -862,6 +870,12 @@ func (lp *stepLoop) iterate() {
 	budget, room := lp.promptChunk, engine.MaxStepRows-decoding
 	if apart {
 		room = lp.promptChunk
+	} else if lp.prompting() {
+		// A card the blocks filled runs a narrower step: a chunk past it
+		// would take the step's rows one session after another.
+		if w := lp.stepRows(); decoding < w {
+			room = w - decoding
+		}
 	}
 	if decoding > 0 {
 		bud := lp.budget
