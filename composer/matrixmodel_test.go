@@ -18,7 +18,7 @@ import (
 // tile (Device.Tile) is the one formed whatever the model says, its cut the
 // model's unless it states one.
 func TestMatrixTileFollowsTheModel(t *testing.T) {
-	dev := composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32, Units: 80, Shared: 96 << 10, Matrix: [3]int{16, 16, 16}}
+	dev := composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32, Units: 80, Shared: 96 << 10, GroupShared: 96 << 10, Matrix: [3]int{16, 16, 16}}
 	tiles := gpuMatrixTiles(dev)
 	own, narrow := tiles[0], composer.MatrixTile{Rows: 128, Cols: 32, Depth: 32, Warps: [2]int{4, 1}, Resident: 2}
 	cut := func(t composer.MatrixTile, s int) composer.MatrixTile { t.Split = s; return t }
@@ -82,7 +82,7 @@ func TestMatrixTileFollowsTheModel(t *testing.T) {
 // step's capacity past those; every call of 1 to 512 rows launches exactly
 // one form's projection. A forced tile is the form at every call.
 func TestMatrixBandsFollowTheModel(t *testing.T) {
-	dev := composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32, Units: 80, Shared: 96 << 10, Matrix: [3]int{16, 16, 16}}
+	dev := composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32, Units: 80, Shared: 96 << 10, GroupShared: 96 << 10, Matrix: [3]int{16, 16, 16}}
 	form := func(d composer.Device, n, k int) []composer.Code {
 		b := graph.New()
 		in := b.In("x", k)

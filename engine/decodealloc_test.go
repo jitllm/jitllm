@@ -6,7 +6,6 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -17,6 +16,7 @@ import (
 	"github.com/jitllm/jitllm/model"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
+	"github.com/jitllm/jitllm/internal/allocprof"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/nn"
@@ -184,7 +184,7 @@ func TestDecodeDoesNotAllocate(t *testing.T) {
 			p := testmodels.Path(name)
 			// The host's tuners pinned: they settle over hundreds of tokens,
 			// allocating as they choose, and the gate cannot tell when that is
-			// done. The device's split tuner runs at load and keeps its default.
+			// done.
 			// The arms that need a model opened their own way run first and close
 			// it before the shared one opens, so one copy is resident at a time:
 			// olmoe twice is 9 GiB, past scripts/cap 8G's MemoryHigh, where the
@@ -456,19 +456,20 @@ func TestDecodeDoesNotAllocate(t *testing.T) {
 				// nothing. A card of its own: a head another arm placed there
 				// resident would be adopted.
 				t.Run(spec+"/decode-streamed-head", func(t *testing.T) {
-					gs, err := openGPU(t, append([]gpu.Option{gpu.WithDevices(spec)}, testTierOpts(t)...)...)
+					on := oneNamed(spec)
+					gs, err := openGPU(t, append([]gpu.Option{gpu.WithDevices(on)}, testTierOpts(t)...)...)
 					if err != nil || gs == nil {
-						noDevice(t, spec, err)
+						noDevice(t, on, err)
 					}
 					defer gs.Close()
 					io := append(append([]Option(nil), instOpts2...),
-						WithPlacement(Placement{Rest: &Place{On: spec}, Head: &Place{On: spec, Stream: true}}))
+						WithPlacement(Placement{Rest: &Place{On: on}, Head: &Place{On: on, Stream: true}}))
 					decodeAllocs(t, m, gs, io...)
 					n := gs.Stats().HeadsStreamed
 					if !m.Cfg.TiedEmbd && n == 0 {
-						t.Fatalf("an untied head placed streamed on %s was not a page: this arm measured a resident head", spec)
+						t.Fatalf("an untied head placed streamed on %s was not a page: this arm measured a resident head", on)
 					}
-					t.Logf("%d streamed projection(s) placed", n)
+					t.Logf("%d streamed projection(s) placed on %s", n, on)
 				})
 				// Every block served whole by the composer, and the head
 				// on a tier of its own, with the prompt's
@@ -503,6 +504,18 @@ func TestDecodeDoesNotAllocate(t *testing.T) {
 			}
 		})
 	}
+}
+
+// oneNamed is a sweep's device spec as one device a placement can name. A
+// bare cuda or vulkan opens every card of its backend, and a tier names none
+// of several (Place.On), so on a host with two cards a placement on "vulkan"
+// finds no device: the first card is named by its ordinal instead.
+func oneNamed(spec string) string {
+	switch spec {
+	case "cuda", "vulkan":
+		return spec + ":0"
+	}
+	return spec
 }
 
 // composedAllocModels are the models whose composed step the gate measures:
@@ -922,139 +935,20 @@ func prefaultExperts(ss ...*Instance) error {
 	return nil
 }
 
-// windowAllocs is what countAllocs found.
+// windowAllocs is what countAllocs found: allocprof.Window, whose fields say
+// what each count holds.
 type windowAllocs struct {
-	// engine is every allocation not below a cache of the runtime's or of
-	// goffi's, and where the stacks that made them.
-	engine int64
-	where  string
-	// caches is the allocations below a per-P cache of the runtime's -- a
-	// sync.Pool, the sudog cache, a P's timer heap: refills after a
-	// collection, or a P's first use of one, which a decode that allocates
-	// nothing never triggers again -- and the runtime starting an OS thread
-	// (runtime.allocm: an M, its g0 and profiling stacks), which a woken P
-	// does when no idle thread is parked. That last read seven allocations
-	// over a host decode and failed the gate on stacks with no
-	// engine frame in them. countAllocs collects before the window,
-	// so some are always here.
-	caches int64
-	// unattributed is what MemStats counted beyond the profile. Above zero
-	// it is tiny allocations: under 16 bytes and pointer-free, they share a
-	// block, and only the first in each block is profiled -- engine
-	// allocations, since no runtime cache allocates that small. Below zero is
-	// the profile seeing other goroutines in the moment between its snapshot
-	// and the window's first count, which is harmless: those stacks are
-	// classified with the rest.
+	engine       int64
+	where        string
+	caches       int64
 	unattributed int64
 }
 
 // countAllocs runs f and splits the heap allocations it made by who made
-// them, from an allocation profile at rate 1 taken around it.
-//
-// The split is the point. A process allocates in its runtime's per-P caches at
-// random -- a sync.Pool (goffi's call frames, under every device call), the
-// sudogs a parking pool worker takes, a P's timer heap -- each refilled or
-// grown the first time a P needs it after a collection, and a gate that
-// counted those failed one run in a few for the runtime's reasons. The
-// engine's own allocations are exact either way.
+// them (allocprof.Count).
 func countAllocs(f func()) windowAllocs {
-	was := runtime.MemProfileRate
-	runtime.MemProfileRate = 1
-	defer func() { runtime.MemProfileRate = was }()
-	resample()
-	before := memRecords()
-	var a, b runtime.MemStats
-	runtime.ReadMemStats(&a)
-	f()
-	runtime.ReadMemStats(&b)
-	after := memRecords()
-
-	var w windowAllocs
-	seen := int64(0)
-	for k, n := range after {
-		n -= before[k]
-		if n <= 0 {
-			continue
-		}
-		frames := runtime.CallersFrames(k[:])
-		cache, ours := false, false
-		var top []string
-		for {
-			fr, more := frames.Next()
-			switch {
-			case strings.HasPrefix(fr.Function, "sync.(*Pool)."),
-				strings.HasPrefix(fr.Function, "sync.(*poolChain)."),
-				fr.Function == "runtime.acquireSudog",
-				fr.Function == "runtime.(*timers).addHeap",
-				fr.Function == "runtime.allocm",
-				// A type assertion's per-site cache, grown the first time a
-				// concrete type reaches the site.
-				fr.Function == "runtime.buildTypeAssertCache":
-				cache = true
-			case strings.HasSuffix(fr.Function, ".memRecords"):
-				ours = true
-			}
-			if len(top) < 12 {
-				top = append(top, fr.Function)
-			}
-			if !more {
-				break
-			}
-		}
-		if ours {
-			continue
-		}
-		seen += n
-		if cache {
-			w.caches += n
-			continue
-		}
-		w.engine += n
-		w.where += fmt.Sprintf("  %d at %s\n", n, strings.Join(top, " <- "))
-	}
-	w.unattributed = int64(b.Mallocs-a.Mallocs) - seen
-	return w
-}
-
-// resample makes every P take up a new MemProfileRate. Each P samples its
-// next allocation after a byte count drawn at the old rate -- half a megabyte
-// on average at the default -- so until a P has allocated past it, its
-// allocations go unprofiled, and the window would read as unattributed. More
-// goroutines than Ps, each allocating megabytes at once, take every P past
-// its count.
-func resample() {
-	var wg sync.WaitGroup
-	for range 8 * runtime.GOMAXPROCS(0) {
-		wg.Go(func() {
-			for range 8 {
-				runtime.KeepAlive(make([]byte, 1<<20))
-				runtime.Gosched()
-			}
-		})
-	}
-	wg.Wait()
-}
-
-// memRecords is the allocation profile by stack, complete up to the call: the
-// profile can be two collections behind, so it collects three times first.
-func memRecords() map[[32]uintptr]int64 {
-	for range 3 {
-		runtime.GC()
-	}
-	var rs []runtime.MemProfileRecord
-	n, _ := runtime.MemProfile(nil, true)
-	for {
-		rs = make([]runtime.MemProfileRecord, n+64)
-		var ok bool
-		if n, ok = runtime.MemProfile(rs, true); ok {
-			break
-		}
-	}
-	m := make(map[[32]uintptr]int64, n)
-	for _, r := range rs[:n] {
-		m[r.Stack0] += r.AllocObjects
-	}
-	return m
+	w := allocprof.Count(f)
+	return windowAllocs{engine: w.Engine, where: w.Where, caches: w.Caches, unattributed: w.Unattributed}
 }
 
 // TestOffCardDecodeDoesNotAllocate is TestDecodeDoesNotAllocate's device arms

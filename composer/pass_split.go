@@ -189,7 +189,7 @@ func (s Split) siblingWidths(ks []*Kernel, d Device) map[*Kernel]int {
 	}
 	at := func(k *Kernel, S, G int) int {
 		if s.tilesRows(k) {
-			return rowSegmentsAt(k, S, G)
+			return rowSegmentsAt(k, S, G, d)
 		}
 		return segmentsAt(k, S, G)
 	}
@@ -628,6 +628,15 @@ func elementTrips(n *Kernel) bool {
 // holds its partial sums in: within every device's 48 KiB with room beside.
 const splitShared = 8 << 10
 
+// splitWords is splitShared on d, or the words one workgroup of d may
+// declare where it states fewer (groupShared).
+func splitWords(d Device) int {
+	if gs := d.groupShared(); gs > 0 {
+		return min(splitShared, gs/4)
+	}
+	return splitShared
+}
+
 // groupSplitRows is groupSplit for a form of a capacity whose threads each
 // sum a tile of rows (RowTiles, Kernel.Tile): its stores each a sum over one
 // loop. The segments are those one unit of the leading axis alone would
@@ -652,11 +661,11 @@ func (s Split) groupSplitRows(n *Kernel, d Device, width int) ([]*Kernel, bool) 
 	}
 	if width > 0 && width < G {
 		G = width
-		if S = rowSegmentsAt(n, S, G); S == 0 {
+		if S = rowSegmentsAt(n, S, G, d); S == 0 {
 			return nil, false
 		}
 	}
-	g, ok := splitTile(n, S, G, s.Drop)
+	g, ok := splitTile(n, S, G, s.Drop, d)
 	if !ok {
 		return nil, false
 	}
@@ -704,9 +713,9 @@ func (s Split) rowSegments(n *Kernel, d Device) (S, G int, ok bool) {
 // rowSegmentsAt is the most segments, S or a halving of it, that a tile of
 // rows of n takes in workgroups of G threads, a segment keeping eight rows;
 // 0 where none does.
-func rowSegmentsAt(n *Kernel, S, G int) int {
+func rowSegmentsAt(n *Kernel, S, G int, d Device) int {
 	c, _, _, ok := rowsSplittable(n)
-	if !ok || G*n.Tile*max(n.TileOut, 1) > splitShared {
+	if !ok || G*n.Tile*max(n.TileOut, 1) > splitWords(d) {
 		return 0
 	}
 	K, E := n.Loops[c].Trip, n.Elements()/n.Space[0]
@@ -734,7 +743,7 @@ func (s Split) tileSegments(E, K, cells, outs int, floats bool, d Device) int {
 		most, block, limit = s.Floats, 1, max(limit, s.groupThreads(d))
 	}
 	S := 1
-	for S < most && E*S < limit && K%(block*S*2) == 0 && groupWidth(S*2, d)*cells <= splitShared {
+	for S < most && E*S < limit && K%(block*S*2) == 0 && groupWidth(S*2, d)*cells <= splitWords(d) {
 		S *= 2
 	}
 	return S
@@ -749,7 +758,7 @@ func (s Split) tiles(kind PrimKind) bool {
 // splitTile is n, whose threads each sum a tile of n.Tile rows (one where
 // untiled) by n.TileOut outputs, split in S segments within a workgroup of
 // G threads (groupSplitRows).
-func splitTile(n *Kernel, S, G int, drop bool) (*Kernel, bool) {
+func splitTile(n *Kernel, S, G int, drop bool, d Device) (*Kernel, bool) {
 	T, O := n.Tile, max(n.TileOut, 1)
 	if len(n.Stores) != T*O || n.TileFirst == 0 || n.TileBase == 0 {
 		return nil, false
@@ -760,7 +769,7 @@ func splitTile(n *Kernel, S, G int, drop bool) (*Kernel, bool) {
 	}
 	K, U := n.Loops[c].Trip, n.Space[0]
 	E := n.Elements() / U
-	if S == 1 || G%S != 0 || E%(G/S) != 0 || K%S != 0 || G*T*O > splitShared {
+	if S == 1 || G%S != 0 || E%(G/S) != 0 || K%S != 0 || G*T*O > splitWords(d) {
 		return nil, false
 	}
 	rpg := G / S

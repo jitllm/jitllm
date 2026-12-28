@@ -24,11 +24,14 @@ func TestCountsBeyondTheWordsAreTheKernelsConstants(t *testing.T) {
 	form := func(counts int) ([]composer.Code, error) {
 		reg := composer.Default()
 		p := reg.Profile(composer.DeviceCPU)
-		p.Passes = slices.Clone(p.Passes)
-		for i, ps := range p.Passes {
-			if a, ok := ps.(composer.Args); ok {
-				a.Fields.Counts = a.Fields.Counts[:counts]
-				p.Passes[i] = a
+		// Both lists: an x86 host short of AVX2 forms from the narrow one.
+		p.Passes, p.Narrow = slices.Clone(p.Passes), slices.Clone(p.Narrow)
+		for _, list := range [][]composer.Pass{p.Passes, p.Narrow} {
+			for i, ps := range list {
+				if a, ok := ps.(composer.Args); ok {
+					a.Fields.Counts = a.Fields.Counts[:counts]
+					list[i] = a
+				}
 			}
 		}
 		reg.SetProfile(composer.DeviceCPU, p)

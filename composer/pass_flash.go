@@ -522,8 +522,8 @@ func flashParts() Workgroups { return Workgroups{Pad: 1, Copies: 1} }
 // where none fits the device's workgroup memory.
 func (p Flash) geom(R, H, Hk, Dk, Dv int, vik bool, d Device) (flashGeom, int) {
 	tm, tn, tk := d.Matrix[0], d.Matrix[1], d.Matrix[2]
-	limit := p.Shared
-	if gs := d.groupShared(); gs > 0 {
+	limit, gs := p.Shared, d.groupShared()
+	if gs > 0 {
 		limit = min(limit, gs)
 	}
 	S := flashSlices(Dk/tk, Dv/tn)
@@ -536,8 +536,8 @@ func (p Flash) geom(R, H, Hk, Dk, Dv int, vik bool, d Device) (flashGeom, int) {
 	G := flashGroup(H, Hk)
 	held := d.ScaleRows || d.ScaleAdd
 	g := p.layout(R*G, Dk, Dv, limit, tm, tn, tk, S, vik, held)
-	if g.TR < p.Rows/2 && d.Shared > limit {
-		if w := p.layout(R*G, Dk, Dv, d.Shared, tm, tn, tk, S, vik, held); w.TR > g.TR {
+	if g.TR < p.Rows/2 && gs > limit {
+		if w := p.layout(R*G, Dk, Dv, gs, tm, tn, tk, S, vik, held); w.TR > g.TR {
 			g = w
 		}
 	}

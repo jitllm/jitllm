@@ -82,17 +82,19 @@ func TestPlacement(t *testing.T) {
 		}
 	})
 
-	// A streaming placement runs every block on a card that holds a third of
+	// A streaming placement runs every block on a card that holds a few of
 	// them, paging weights through its slots, and computes the model; the same
 	// card without it keeps the blocks that fit and leaves the rest home, which
 	// is what makes the streamed arm a test of the placement and not of the
-	// budget.
+	// budget. The card is given half the model: the projection goes on it
+	// too, and on a card that charges its own scratch and head beside the
+	// blocks a third left room for none.
 	t.Run("stream", func(t *testing.T) {
 		probe, err := model.Open(path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		spec := "cuda:0=" + strconv.FormatUint(probe.WeightBytes()/3, 10)
+		spec := "cuda:0=" + strconv.FormatUint(probe.WeightBytes()/2, 10)
 		nl := probe.Cfg.NLayer
 		probe.Close()
 		_, ctl, _, err := attach(t, spec, Placement{})
@@ -100,7 +102,7 @@ func TestPlacement(t *testing.T) {
 			t.Fatal(err)
 		}
 		if ctl.devCount() == 0 || ctl.devCount() == nl {
-			t.Fatalf("a third of the model placed %d of %d blocks resident: the budget does not bite, "+
+			t.Fatalf("half the model placed %d of %d blocks resident: the budget does not bite, "+
 				"so the streamed arm would prove nothing", ctl.devCount(), nl)
 		}
 		m, st, g, err := attach(t, spec, Placement{Rest: &Place{On: "cuda:0", Stream: true}})

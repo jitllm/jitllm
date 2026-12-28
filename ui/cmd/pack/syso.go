@@ -64,16 +64,18 @@ func syso(arch, version string) ([]byte, error) {
 		res = append(res, resource{rtIcon, id, p})
 		dim := uint8(s) // 256 is written as 0
 		group.Write([]byte{dim, dim, 0, 0})
-		binary.Write(&group, binary.LittleEndian, struct {
-			Planes, BitCount uint16
-			Bytes            uint32
-			ID               uint16
-		}{1, 32, uint32(len(p)), id})
+		binary.Write(&group, binary.LittleEndian, sysoRow{1, 32, uint32(len(p)), id})
 	}
 	res = append(res, resource{rtGroupIcon, 1, group.Bytes()})
 
 	sec, relocs := rsrcSection(res)
 	return coff(machine, relType, sec, relocs), nil
+}
+
+type sysoRow struct {
+	Planes, BitCount uint16
+	Bytes            uint32
+	ID               uint16
 }
 
 // rsrcSection lays out the three-level resource directory (type, id,

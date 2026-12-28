@@ -57,7 +57,7 @@ func TestTwoModelsTakeTurnsOnACard(t *testing.T) {
 	roundRobin := []TurnOption{WithTurnDeadlines(0, time.Hour), WithTurnLead(1000 * time.Hour), WithTurnMinimum(0)}
 	open := func(budget uint64) *gpu.GPU {
 		t.Helper()
-		opts := []gpu.Option{gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff)}
+		opts := []gpu.Option{gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff), noStepWidth()}
 		if budget > 0 {
 			opts = append(opts, gpu.WithBudget(sched.Bytes(budget)))
 		}
