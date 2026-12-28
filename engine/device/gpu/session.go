@@ -110,13 +110,17 @@ func (s *gpuSession) SizeSpaces() { s.g.SizeSpaces() }
 // sessions placing at once do not interleave their offers and each see a
 // budget the other is spending. The lock is on the router, not a device,
 // because which device takes a block is the decision being serialised.
-func (s *gpuSession) BeginPlacement() { s.g.place.Lock() }
+func (s *gpuSession) BeginPlacement() {
+	s.g.place.Lock()
+	s.g.setPlacing(true)
+}
 func (s *gpuSession) EndPlacement() {
 	defer s.g.place.Unlock()
 	// The blocks paging their experts get the card's page space from the
 	// room placement left (GPU.endPlacement), before another session can
 	// place.
 	s.g.endPlacement()
+	s.g.setPlacing(false)
 }
 
 // enter takes the tier's call lock and every device's exclusively, for a

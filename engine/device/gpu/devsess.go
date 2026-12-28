@@ -332,6 +332,9 @@ type lane struct {
 // writes go to. The device's own view (devShared.dv) is lane0's and the zero
 // session's.
 type devTier struct {
+	// placing says an offer sequence is open (gpuSession.BeginPlacement).
+	// Guarded by mu.
+	placing bool
 	*devShared
 	*devSess
 	*lane

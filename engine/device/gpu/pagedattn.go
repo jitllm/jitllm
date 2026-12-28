@@ -711,6 +711,37 @@ func (g *devTier) typedSeats(li int, bl *layer) int {
 	return seats
 }
 
+// seatsAsked is how many sessions' pages an attention block's admission asks
+// for (pagedLayerBytes). Inside a placement it is every seat
+// (Config.Sessions), the working set the sessions the load plans for bring.
+// Outside one -- a reclaim, a reoffer -- it is the sessions holding history
+// here, one at least: a block an idle model takes back costs what it holds,
+// and a session that attaches later takes pages as it writes rows, sending
+// blocks home where the card has no room for them, as after the load.
+// Callers hold g.mu.
+func (g *devTier) seatsAsked() uint64 {
+	if g.placing || g.ReclaimAsksEverySeat {
+		return g.sessions()
+	}
+	seen := map[uint64]bool{}
+	for _, bl := range g.layers {
+		if bl == nil || !bl.ok {
+			continue
+		}
+		for sid, kvp := range bl.kv {
+			if kvp.paged {
+				seen[sid] = true
+			}
+		}
+	}
+	for _, m := range g.histCopies {
+		for sid := range m {
+			seen[sid] = true
+		}
+	}
+	return uint64(max(1, len(seen)))
+}
+
 // pagedLayerBytes is what placing another attention block costs: a layer at
 // the working set its sessions bring, one session's first pages among them,
 // its table arena, and the staging of its pages' conversion where no block
@@ -721,7 +752,7 @@ func (g *devTier) pagedLayerBytes(p *nn.LayerPlan) uint64 {
 	if g.kvp != nil {
 		words = g.kvp.tabWords
 	}
-	pages := g.sessions() + uint64(g.firstPages(p))
+	pages := g.seatsAsked() + uint64(g.firstPages(p))
 	n := uint64(geom.kWords(g.kvPage())+geom.vWords(g.kvPage()))*4*pages + uint64(words)*4 +
 		kvStageBytes(geom, g.kvPage())
 	if c, ok := geom.convOf(g.kvPage()); ok && g.convs[c] == nil {

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jitllm/jitllm/engine"
+	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/nn"
 )
@@ -34,7 +35,7 @@ import (
 // VIOLATION SIGNATURE. With no watch (JITLLM_HISTBACK_NOWATCH=1, the server
 // before the watch), without the give-back's note, with the spares kept, or
 // with Reclaim waiting for a device's room report as a step does, the
-// blocks stay on the CPU: "N of M blocks back".
+// blocks stay on the CPU: "N of M blocks back". So do they with a reclaim asking a page for every seat (gpu.Config.ReclaimAsksEverySeat, JITLLM_HISTBACK_EVERYSEAT=1), the block the projection took the seat room of stays home.
 func TestTheWatchBringsBackWhatHistorySentHome(t *testing.T) {
 	for _, def := range []string{"cuda:0", "vulkan:0"} {
 		api, _, _ := strings.Cut(def, ":")
@@ -48,7 +49,11 @@ func historyBack(t *testing.T, spec string) {
 	card := spec + "=" + strconv.Itoa(mib<<20)
 	e := New(admitConfig(Config{Version: "test", NoMemCache: true, NoMemoryWatch: os.Getenv("JITLLM_HISTBACK_NOWATCH") != ""}))
 	defer e.Close()
-	lm, err := e.LoadModel(LoadOptions{Path: modelPath(t, "Qwen3-0.6B-Q8_0.jlm"), ModelID: "m", DeviceIDs: []string{card, nn.CPU}, Sessions: n + 1})
+	var tc func(*gpu.Config)
+	if os.Getenv("JITLLM_HISTBACK_EVERYSEAT") != "" {
+		tc = seatBefore
+	}
+	lm, err := e.LoadModel(LoadOptions{Path: modelPath(t, "Qwen3-0.6B-Q8_0.jlm"), ModelID: "m", DeviceIDs: []string{card, nn.CPU}, Sessions: n + 1, tierConfig: tc})
 	if err != nil {
 		t.Fatal(err)
 	}
