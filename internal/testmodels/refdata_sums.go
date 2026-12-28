@@ -2,7 +2,7 @@
 
 package testmodels
 
-// refdataSums is the reference set (internal/testmodels/refset): each file a
+// refdataSums is the reference set (internal/refset): each file a
 // gate reads from a testdata directory, by its path in the tree, and its sha256.
 func refdataSums() map[string]string {
 	return map[string]string{

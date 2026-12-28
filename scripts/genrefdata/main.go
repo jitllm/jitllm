@@ -11,7 +11,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/jitllm/jitllm/internal/testmodels/refset"
+	"github.com/jitllm/jitllm/internal/refset"
 )
 
 func main() {

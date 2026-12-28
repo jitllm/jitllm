@@ -9,7 +9,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/jitllm/jitllm/internal/testmodels/refset"
+	"github.com/jitllm/jitllm/internal/refset"
 )
 
 // TestTheManifestIsTheTree holds the manifest to the tree's files: a golden a

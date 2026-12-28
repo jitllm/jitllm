@@ -213,7 +213,7 @@ their source of truth; CI reads them there. A test reads one through
 `testmodels.Ref`, `ReadRef`, `RefGlob` or `RefDir`, by its path in the tree.
 `internal/testmodels/refdata_sums.go` is the manifest: every file under a
 `testdata/` directory except the source gate's, the UI modules', `dev/`'s and
-the CPU emitter's dumps, with its sha256 (`internal/testmodels/refset` says
+the CPU emitter's dumps, with its sha256 (`internal/refset` says
 which). Every read is held to it, so a stale or edited copy is refused by
 name, and an absent one is a missing artefact.
 
