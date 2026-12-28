@@ -14,9 +14,11 @@ import (
 )
 
 // TestComposedGPUFP8Weights is TestComposedCPUFP8Weights on every GPU
-// device present: a matvec and an expert matvec over NVFP4 and MXFP8 rows,
-// the format's basic decoded kernel, at ragged widths and a checkpoint's
-// 1152, held to the oracle; one sheet's bytes changed must move its picks.
+// device present: a matvec and an expert matvec over packed NVFP4 and
+// MXFP8, the format's decoded kernel with no int8 form, at ragged widths
+// and a checkpoint's 1152, held to the oracle; one sheet's bytes changed
+// must move its picks. NVFP4's int8 form is the matrix, row-tile and expert
+// sweeps'.
 func TestComposedGPUFP8Weights(t *testing.T) {
 	testlock.GPU(t)
 	devs := openDevices()
@@ -41,7 +43,7 @@ func TestComposedGPUFP8Weights(t *testing.T) {
 					x := b.In("x", K)
 					y := b.MatVec(x, jlm.RoleAttnQ, rows)
 					b.Out(y)
-					codes := formWith(t, composer.Default(), b.G, map[jlm.Role]jlm.Type{jlm.RoleAttnQ: ty}, dev)
+					codes := formWith(t, composer.Default().WithoutInt8(composer.DeviceGPU), b.G, map[jlm.Role]jlm.Type{jlm.RoleAttnQ: ty}, dev)
 					xs := make([]float32, K)
 					for i := range xs {
 						xs[i] = float32(rng.NormFloat64())
@@ -64,7 +66,7 @@ func TestComposedGPUFP8Weights(t *testing.T) {
 					y = b.Emit(graph.OpExpertMatVec, []graph.ValueID{x, sel}, []graph.Result{{Name: "y", Width: P * rows}},
 						[]graph.Binding{{Role: jlm.RoleExpGateBank, K: K, Rows: rows, Sheets: E}}, graph.Attrs{}, nil, nil)[0]
 					b.Out(y)
-					codes = formWith(t, composer.Default(), b.G, map[jlm.Role]jlm.Type{jlm.RoleExpGateBank: ty}, dev)
+					codes = formWith(t, composer.Default().WithoutInt8(composer.DeviceGPU), b.G, map[jlm.Role]jlm.Type{jlm.RoleExpGateBank: ty}, dev)
 					xs = make([]float32, P*K)
 					for i := range xs {
 						xs[i] = float32(rng.NormFloat64())

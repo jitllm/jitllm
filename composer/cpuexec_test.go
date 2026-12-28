@@ -93,7 +93,7 @@ func gateComposedCPUMatVec(t *testing.T, cpuOn cpuArm) {
 						x[i] = float32(rng.NormFloat64())
 					}
 					ref := x
-					if _, isFloat := layout.FloatOf(typ); arm.r.Profile(DeviceCPU).Int8 != nil && !isFloat {
+					if arm.r.Profile(DeviceCPU).Int8 != nil && takesInt8(typ) {
 						ref = int8Row(x, win)
 					}
 					want := make([]float32, tokens*rows)
@@ -632,3 +632,14 @@ func gateComposedCPUHonoursTheDevicesISA(t *testing.T, cpuOn cpuArm) {
 	}
 	t.Logf("without BMI2: %d formed and right", right)
 }
+
+// takesInt8 reports whether a weight of type typ runs the int8 dot where
+// the device has one: every packed format but those whose codes are no
+// integers (MXFP8's E4M3 values).
+func takesInt8(typ quant.Type) bool {
+	q, ok := layout.QuantOf(typ)
+	return ok && !layout.E4M3(q)
+}
+
+// TakesInt8 is takesInt8 for the device gates.
+func TakesInt8(typ quant.Type) bool { return takesInt8(typ) }

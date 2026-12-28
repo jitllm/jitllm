@@ -172,15 +172,22 @@ func TestFP8WeightsRunOnEveryDevice(t *testing.T) {
 		}
 		return append([]float32(nil), out...)
 	}
-	want, got, viol := run(f32), run(fp8), run(bad)
-	if !allFinite(want) || !allFinite(got) {
+	want, exact, got, viol := run(f32, withCPUFloat()), run(fp8, withCPUFloat()), run(fp8), run(bad)
+	if !allFinite(want) || !allFinite(exact) || !allFinite(got) {
 		t.Fatal("the logits are not finite")
 	}
-	d, v := maxAbsDiff(got, want), maxAbsDiff(viol, want)
+	d, v := maxAbsDiff(exact, want), maxAbsDiff(viol, want)
 	if d > 1e-3 || v < 100*max(d, 1e-4) {
-		t.Fatalf("CPU: NVFP4/MXFP8 %.3g from the f32 model, the violation %.3g", d, v)
+		t.Fatalf("CPU, float arm: NVFP4/MXFP8 %.3g from the f32 model, the violation %.3g", d, v)
 	}
-	t.Logf("CPU: %d NVFP4 banks and %d MXFP8 matrices %.3g from the f32 model; the violation %.3g", nv4, mx8, d, v)
+	// The shipping arm runs NVFP4's integer codes through the int8 dot, as
+	// every packed format with integer codes runs, against int8 activations;
+	// the f32 model's weights take no int8 form. Its band is theirs.
+	ds := maxAbsDiff(got, want)
+	if ds > 1e-2 || v < 100*ds {
+		t.Fatalf("CPU: NVFP4/MXFP8 %.3g from the f32 model, the violation %.3g", ds, v)
+	}
+	t.Logf("CPU: %d NVFP4 banks and %d MXFP8 matrices %.3g from the f32 model (%.3g with no int8 form); the violation %.3g", nv4, mx8, ds, d, v)
 
 	// One frame: every block and expert page evicted and read again.
 	tight, err := model.Open(fp8Path)

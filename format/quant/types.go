@@ -302,8 +302,11 @@ func PlantScales(t Type, src []byte, seed int) bool {
 	}
 	if t == NVFP4 {
 		// One global for every block, as a sheet's rows share one, and a
-		// sweep of E4M3 scales, normal, subnormal and the top exponent.
-		global := []float32{1, 0.5, 2.0796757, 0.0004213, 61.47, 1.0 / 2688}[seed%6]
+		// sweep of E4M3 scales, normal, subnormal and the top exponent. The
+		// global keeps the largest weight, 6*448 times it, inside binary16,
+		// as a checkpoint's amax/2688 does: a card's matrix unit takes its
+		// tiles in binary16.
+		global := []float32{1, 0.5, 2.0796757, 0.0004213, 0.03125, 1.0 / 2688}[seed%6]
 		e4m3 := []byte{0x38, 0x30, 0x40, 0x28, 0x01, 0x07, 0x7E, 0x44, 0xB8, 0x33}
 		u := math.Float32bits(global)
 		for b := 0; b+13 <= len(src); b += 13 {
@@ -313,10 +316,11 @@ func PlantScales(t Type, src []byte, seed int) bool {
 		return true
 	}
 	if t == MXFP8 {
-		// Its exponent's sweep, 0's subnormal 2^-127 among them and none
-		// that 448 times would overflow, and each value the fn variant's
-		// NaN pattern made finite.
-		e8m0 := []byte{127, 128, 126, 129, 104, 110, 117, 120, 133, 138, 0, 1, 200}
+		// Its exponent's sweep, as MXFP4's, so that a weight stays inside
+		// binary16 and its square inside f32's normals, and each value the
+		// fn variant's NaN pattern made finite. The decoders' gates sweep
+		// the rest of the exponent, 0's subnormal among it.
+		e8m0 := []byte{127, 128, 126, 129, 120, 124, 117, 122, 125}
 		for b := 0; b+33 <= len(src); b += 33 {
 			src[b] = e8m0[(b/33+seed)%len(e8m0)]
 			for j := b + 1; j < b+33; j++ {

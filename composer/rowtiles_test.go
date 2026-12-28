@@ -368,7 +368,7 @@ func TestComposedGPURowTiles(t *testing.T) {
 						r = r.WithoutInt8(composer.DeviceGPU)
 					}
 					want := make([]float32, capacity*n)
-					if float || typ == quant.F32 {
+					if float || !composer.TakesInt8(typ) {
 						if err := oracle.MatMul(want, typ, w, x, capacity, n, k); err != nil {
 							t.Fatal(err)
 						}

@@ -248,7 +248,7 @@ func TestComposedGPUExperts(t *testing.T) {
 							got := run(L)
 							e := min(gpuNMSE(got, ref[:L*P*rows]), gpuNMSE(got, ref8[:L*P*rows]))
 							switch {
-							case bank.grouped && vectorAt(L):
+							case bank.grouped && vectorAt(L) && composer.TakesInt8(typ):
 								e = gpuNMSE(got, ref8[:L*P*rows])
 							case bank.grouped:
 								e = gpuNMSE(got, ref[:L*P*rows])
