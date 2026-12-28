@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
 
 	"github.com/jitllm/jitllm/engine"
@@ -158,7 +159,7 @@ func TestImageRequestsMatchTheEngine(t *testing.T) {
 	if !lm.m.SeesPictures() {
 		t.Fatalf("%s carries no vision tower", visionModel)
 	}
-	quad := readTestdata(t, "quad-and-disc.png")
+	quad := testmodels.QuadAndDiscPNG(t)
 	pink := readTestdata(t, "blue-purple-pink.lossy.webp")
 	red := testPNG(t, 384, 384, color.NRGBA{R: 200, G: 30, B: 30, A: 255})
 	img, _, err := image.Decode(bytes.NewReader(quad))

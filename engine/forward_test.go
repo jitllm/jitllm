@@ -53,7 +53,7 @@ func greedyMatchesLlamaCpp(t *testing.T, loadOpts ...Option) {
 		t.Run(name, func(t *testing.T) {
 			raw, err := os.ReadFile(filepath.Join("..", "testdata", "golden", "run", name+".json"))
 			if err != nil {
-				t.Skipf("no goldens (run scripts/rungold.py): %v", err)
+				testmodels.Missing(t, "GOLDEN MISSING: %v (scripts/rungold.py writes it) -- this gate proved nothing", err)
 			}
 			var cases []runCase
 			if err := json.Unmarshal(raw, &cases); err != nil {

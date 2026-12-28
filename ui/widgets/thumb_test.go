@@ -6,19 +6,18 @@ import (
 
 	"github.com/gogpu/ui/geometry"
 	"github.com/gogpu/ui/uitest"
+	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
-// quadAndDisc() is the engine's own VLM test picture: a yellow disc over four
-// coloured quadrants, 384x384.
-func quadAndDisc() string {
-	return filepath.Join("..", "..", "engine", "testdata", "quad-and-disc.png")
-}
+// quadAndDisc is the engine's own VLM test picture as a file: a yellow disc
+// over four coloured quadrants, 384x384.
+func quadAndDisc(t testing.TB) string { return testmodels.QuadAndDiscFile(t) }
 
 // A thumbnail must reach the canvas as a real DrawImage, scaled into its box and
 // still showing the picture. The pixel is the assertion, not the call: the
 // disc is yellow at the centre, so the thumbnail's centre must be too.
 func TestThumbDrawsTheScaledPicture(t *testing.T) {
-	th := (&Thumbs{}).New(quadAndDisc(), 96)
+	th := (&Thumbs{}).New(quadAndDisc(t), 96)
 	if th.Err() != "" {
 		t.Fatalf("the test picture did not decode: %s", th.Err())
 	}

@@ -188,12 +188,13 @@ fetched and the test skips.
 
     go test ./internal/testmodels/... -run 'Fetches'   # fetch the whole table, checking every pin
 
-Inputs the engine's tests used to read from `engine/testdata` and now build
-themselves: the picture the picture gates read (`quadAndDisc`, drawn, held to
-the sha256 of the pixels the references were taken on by
-`TestQuadAndDiscIsThePicture`), and the long document the card and history
-gates take their prompts from (`longDocument`, a public-domain text from the
-table).
+Inputs tests used to read from the tree and now build themselves: the
+picture the picture gates read (`testmodels.QuadAndDisc`, drawn, held to the
+sha256 of the pixels the references were taken on by
+`TestQuadAndDiscIsThePicture`; `engine/testdata/quad-and-disc.png` stays for
+the reference scripts, and `TestQuadAndDiscIsTheFile` holds it to the
+drawing), and the long document the engine's card and history gates take their
+prompts from (`longDocument`, a public-domain text from the table).
 
 ## Choosing WHICH model
 
