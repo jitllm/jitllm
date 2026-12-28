@@ -75,8 +75,9 @@ func kvStoreHas(kc *kvCache, key string, li, n, pp int) bool {
 // TestKVIsHeldOnce is the principle that a position's history lives in one
 // place: a session's pages and the prefix cache never hold the same page
 // twice, and a block on a device keeps its history on the card, not beside
-// it on the host -- for a chat's turns, on the host and on every device
-// present. The page a session is writing into is the one
+// it on the host -- for a chat's turns, on the host, on every device
+// present, and split between it and the CPU, the prompt streaming the CPU's
+// blocks through the card. The page a session is writing into is the one
 // exception, in flight. The violation is the copying store (MemStore), which
 // the cache was before: the gate must count its copies.
 func TestKVIsHeldOnce(t *testing.T) {
@@ -93,16 +94,26 @@ func TestKVIsHeldOnce(t *testing.T) {
 	for i := range prompt {
 		prompt[i] = int32(1000 + i*7)
 	}
-	chat := func(t *testing.T, g *gpu.GPU, share func(*Instance) error) int {
+	chat := func(t *testing.T, g *gpu.GPU, layers int, share func(*Instance) error) int {
 		dup := 0
 		// Both turns' instances on one CPU device: the second restores the
 		// first's pages, slots of that device's arena.
 		cpu := sharedCPU(t)
 		for turn := range 2 {
-			st := testInstance(t, m, 4096, WithKVF16(false), cpu)
+			opts := []Option{WithKVF16(false), cpu}
+			if layers > 0 {
+				// A split streams its CPU blocks through the card for the
+				// prompt (prefillstream.go), and their history comes home
+				// with them.
+				opts = append(opts, WithPrefillStream(PrefillStreamOn))
+			}
+			st := testInstance(t, m, 4096, opts...)
 			if g != nil {
-				if err := st.SetDeviceLayers(g, -1); err != nil {
+				if err := st.SetDeviceLayers(g, layers); err != nil {
 					t.Fatal(err)
+				}
+				if layers > 0 && (st.GPULayers() == 0 || st.GPULayers() >= m.Cfg.NLayer) {
+					t.Fatalf("the split placed %d of %d blocks on the card", st.GPULayers(), m.Cfg.NLayer)
 				}
 			}
 			if err := st.SetCacheKey("held-once-chat"); err != nil {
@@ -116,6 +127,9 @@ func TestKVIsHeldOnce(t *testing.T) {
 			}
 			if turn == 1 && st.KVRestored() == 0 {
 				t.Fatal("the second turn restored nothing: it measured a cold prompt")
+			}
+			if streamed, _ := st.PrefillStreams(); layers > 0 && streamed == 0 {
+				t.Fatal("the split streamed no prompt through the card")
 			}
 			for range 4 {
 				if _, err := st.Forward(42); err != nil {
@@ -132,10 +146,18 @@ func TestKVIsHeldOnce(t *testing.T) {
 		// device arm's pages under the same names, and count as a copy.
 		shared := NewSharedStore()
 		t.Run("chat", func(t *testing.T) {
-			if dup := chat(t, g, func(st *Instance) error { return st.ShareKV(shared) }); dup != 0 {
+			if dup := chat(t, g, -1, func(st *Instance) error { return st.ShareKV(shared) }); dup != 0 {
 				t.Fatalf("%d page(s) of a chat's history held twice", dup)
 			}
 		})
+		if g != nil {
+			t.Run("split", func(t *testing.T) {
+				split := NewSharedStore()
+				if dup := chat(t, g, m.Cfg.NLayer/2, func(st *Instance) error { return st.ShareKV(split) }); dup != 0 {
+					t.Fatalf("%d page(s) of a split chat's history held twice", dup)
+				}
+			})
+		}
 		if g != nil {
 			s := g.Stats()
 			declined := map[string]int{}
@@ -158,7 +180,7 @@ func TestKVIsHeldOnce(t *testing.T) {
 		// beside the session's.
 		t.Run("violation", func(t *testing.T) {
 			copying := NewMemStore()
-			dup := chat(t, g, func(st *Instance) error { st.SetKVStore(copying); return nil })
+			dup := chat(t, g, -1, func(st *Instance) error { st.SetKVStore(copying); return nil })
 			t.Logf("the copying store: %d page(s) held twice", dup)
 			if dup == 0 {
 				t.Fatal("a copying store held nothing twice: the gate cannot see a copy")

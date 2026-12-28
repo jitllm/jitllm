@@ -350,6 +350,19 @@ func (m *SharedStore) idle(b []float32) {
 	}
 }
 
+// unidle marks the held page b as no card's again: the card that held it
+// gave it up, and the store's is its copy.
+func (m *SharedStore) unidle(b []float32) {
+	if len(b) == 0 {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if e := m.held[&b[0]]; e != nil && !e.gone {
+		e.idle = false
+	}
+}
+
 // alias makes the held page b answer to k as well: the page a prefix ends
 // inside, named by that shorter prefix (a chunk or a fill key, kvpage.go),
 // so a prompt sharing only that much aliases it and copies it on its first
@@ -1131,6 +1144,12 @@ func (s *Instance) kvHome(li, n int, key string, k, v []float32) {
 		return
 	}
 	if kc.share == st && kc.pageKey(li, n) == key && pg.resident(n) && (n+1)*pg.p <= s.pos {
+		if pg.isShared(n) {
+			st.unidle(pg.mem.K(n))
+			if !pg.latent {
+				st.unidle(pg.mem.V(n))
+			}
+		}
 		kc.publishHost(li, n, key)
 		return
 	}

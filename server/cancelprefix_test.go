@@ -86,15 +86,16 @@ func takeTurn(t *testing.T, e *Engine, o GenerateOptions, cancelAt int) turn {
 // computed whole on an engine with no store: the same tokens on the host,
 // and on a card the same tokens up to a near-tie, each token's
 // log-probability within the card's band. A dense model and a hybrid, each
-// on the CPU, wholly on a card, and split between a card and the CPU, where
-// a long prompt streams the CPU's blocks through the card
-// (engine.WithPrefillStream) and the history they wrote there comes home
-// with them.
+// on the CPU, wholly on a card, split between a card and the CPU, and on a
+// card squeezed to about the model's weights, where blocks go to the card
+// and back as the history grows and an offer of one may back out after its
+// history went up.
 //
-// VIOLATION SIGNATURE: a streamed block that leaves the card without its
-// pages' names (prefillStreamer.stop releasing them rather than sending them
-// home) leaves the CPU blocks' history in no store, and the split arm's
-// second turn restores 0 of its prompt.
+// VIOLATION SIGNATURE: a block whose offer backs out released without its
+// pages going home (Instance.reclaimBlocks calling ReleaseLayers), or a page
+// the store holds left marked as the card's when the card gives it up
+// (kvHome not clearing it), leaves that block's history in no store: the
+// squeezed arm's second turn restores 0 of its prompt.
 func TestACancelledTurnsPrefixIsRestoredByTheNext(t *testing.T) {
 	const (
 		L, diverge = 1200, 40
@@ -108,7 +109,7 @@ func TestACancelledTurnsPrefixIsRestoredByTheNext(t *testing.T) {
 		band = 1.0
 	)
 	for _, name := range []string{"Qwen3-0.6B-Q8_0.jlm", "qwen35/Qwen3.5-0.8B-Q4_K_M.jlm"} {
-		for _, where := range []string{"cpu", "card", "split"} {
+		for _, where := range []string{"cpu", "card", "split", "squeezed"} {
 			t.Run(name+"/"+where, func(t *testing.T) {
 				path := modelPath(t, name)
 				c, err := jlm.Open(path)
@@ -123,6 +124,12 @@ func TestACancelledTurnsPrefixIsRestoredByTheNext(t *testing.T) {
 					load.MaxDeviceBlocks = -1
 					if where == "split" {
 						load.MaxDeviceBlocks = nl / 2
+					}
+					if where == "squeezed" {
+						// Room for about the model's weights on the card and
+						// little more: blocks go to it and back as the history
+						// grows, and offers of them back out.
+						load.DeviceIDs[0] += "=600M"
 					}
 				}
 				open := func(cfg Config) *Engine {
@@ -157,12 +164,13 @@ func TestACancelledTurnsPrefixIsRestoredByTheNext(t *testing.T) {
 						t.Fatalf("the first turn restored %d positions from an empty store", first.restored)
 					}
 					placed := s.in().GPULayers()
-					switch streamed, _ := s.in().PrefillStreams(); {
+					switch {
+					case where == "squeezed" && placed == nl:
+						t.Fatalf("PRECONDITION: the squeezed card holds all %d blocks", nl)
 					case where == "cpu" && placed != 0, where == "card" && placed != nl:
 						t.Fatalf("PRECONDITION: %d of %d blocks on the card, the arm wants %s", placed, nl, where)
-					case where == "split" && (placed == 0 || placed == nl || streamed == 0):
-						t.Fatalf("PRECONDITION: %d of %d blocks on the card, %d prompts streamed: the split arm "+
-							"never streamed its CPU blocks through the card", placed, nl, streamed)
+					case where == "split" && (placed == 0 || placed == nl):
+						t.Fatalf("PRECONDITION: %d of %d blocks on the card: the arm wants them split", placed, nl)
 					}
 					got := takeTurn(t, e, second(s.id), 0)
 					if err := e.CloseSession(s.id); err != nil {
@@ -185,7 +193,10 @@ func TestACancelledTurnsPrefixIsRestoredByTheNext(t *testing.T) {
 					t.Fatalf("the second turn restored %d of its prompt's %d positions, which part from the "+
 						"cancelled turn's at %d: want at least %d", cancelled.restored, cancelled.prompt, L-diverge, lo)
 				}
-				if cancelled.restored != whole.restored || !slices.Equal(cancelled.ids, whole.ids) {
+				// On a squeezed card how much is restored follows where the
+				// blocks were when each page was named: the bounds above and
+				// the band below hold it there.
+				if where != "squeezed" && (cancelled.restored != whole.restored || !slices.Equal(cancelled.ids, whole.ids)) {
 					t.Fatalf("after a cancelled turn the second restored %d and answered %v; after a whole one %d and %v",
 						cancelled.restored, cancelled.ids, whole.restored, whole.ids)
 				}

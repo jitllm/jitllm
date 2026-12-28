@@ -3261,11 +3261,12 @@ func (s *Instance) reclaimBlocks(pos int, fits func() bool) {
 			}
 		}
 		if !ok || !s.reserveKept(ahead) || !fits() || !s.rowsFit() {
-			// The blocks' history is still on the host (MigrateKV copies), so
-			// giving them back loses nothing.
+			// The blocks' history is still on the host (MigrateKV copies). The
+			// pages it named on the card go home with them (releaseHome): the
+			// store let its own go as the card took them (nameMoved).
 			for b := lo; b < hi; b++ {
 				if !was[b-lo] && s.devAt(b) {
-					s.ld.ReleaseLayers(b, b+1)
+					s.releaseHome(b, b+1)
 					s.unmarkOnDev(b)
 				}
 			}
