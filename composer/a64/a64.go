@@ -530,6 +530,11 @@ func (a *A64) INSs(vd VReg, to uint8, vn VReg, from uint8) {
 
 func (a *A64) UXTL4s(vd, vn VReg) { a.w(0x2F10A400 | uint32(vn)<<5 | uint32(vd)) }
 
+// UXTL8h is uxtl vd.8h, vn.8b: the low eight bytes zero extended to
+// halves; UXTL2s4 is uxtl2 vd.4s, vn.8h: the high four halves to words.
+func (a *A64) UXTL8h(vd, vn VReg)  { a.w(0x2F08A400 | uint32(vn)<<5 | uint32(vd)) }
+func (a *A64) UXTL2s4(vd, vn VReg) { a.w(0x6F10A400 | uint32(vn)<<5 | uint32(vd)) }
+
 // SCVTF4s is scvtf vd.4s, vn.4s: signed int32 lanes to float32. The last step of
 // an integer dot product, before the scale is applied.
 func (a *A64) SCVTF4s(vd, vn VReg) {

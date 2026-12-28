@@ -22,6 +22,8 @@ const (
 	A64StrS
 	A64LdrH
 	A64StrH
+	// A64LdrB is ldrb: one byte into a general register, zero extended.
+	A64LdrB
 )
 
 // enc is op's unsigned-offset and unscaled encodings and its size in bytes,
@@ -52,6 +54,8 @@ func (op A64Access) enc() (scaled, unscaled, size uint32, ok bool) {
 		return 0x7D400000, 0x7C400000, 2, true
 	case A64StrH:
 		return 0x7D000000, 0x7C000000, 2, true
+	case A64LdrB:
+		return 0x39400000, 0x38400000, 1, true
 	}
 	return 0, 0, 0, false
 }

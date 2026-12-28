@@ -135,6 +135,8 @@ type Code struct {
 	// nanos and runs its time and launches under WithProfile; regs and size
 	// its register facts and its code's bytes.
 	name, label string
+	// op is the kind of the graph op the kernel computes (composer.Code.Op).
+	op          graph.OpKind
 	regs        composer.RegUse
 	size        int
 	desc        string
@@ -337,7 +339,7 @@ func BuildForm(h *cpu.Target, gr *graph.Graph, tables []jlm.Role, codes []compos
 			f.Close()
 			return nil, fmt.Errorf("%s has no CPU code", c.Name)
 		}
-		cc := Code{work: c.CallWork, marked: c.Long, long: c.Long, calls: c.Calls, n: 1, name: c.Name, regs: c.Regs, size: len(c.CPU), share: composer.Code{Share: c.Share, ShareUnit: c.ShareUnit}}
+		cc := Code{work: c.CallWork, marked: c.Long, long: c.Long, calls: c.Calls, n: 1, name: c.Name, op: c.Op, regs: c.Regs, size: len(c.CPU), share: composer.Code{Share: c.Share, ShareUnit: c.ShareUnit}}
 		if c.Share > 0 && len(c.Calls) != 1 {
 			f.Close()
 			return nil, fmt.Errorf("%s: a share of rows over calls %v", c.Name, c.Calls)

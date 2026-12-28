@@ -8,6 +8,7 @@ import (
 	"unsafe"
 
 	"github.com/jitllm/jitllm/engine/device/cpu"
+	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/nn"
 )
 
@@ -431,9 +432,11 @@ func (d *Device) words(a *cpu.Args, b *Call, k *Code, at int) {
 // time, its code's bytes, how many kernels after it its phase joins or
 // chains, and its time and launches, then its calls' count, time, start
 // after the launch's and each launch's last start, and its longest call;
-// a call's work as the composer counted it, and whether it is long.
+// a call's work as the composer counted it, and whether it is long; Op is
+// the kind of the graph op it computes.
 type Profile struct {
 	Name                              string
+	Op                                graph.OpKind
 	Calls                             []int
 	N                                 int
 	Serial                            bool
@@ -448,7 +451,7 @@ type Profile struct {
 
 // Profile is kernel c's launches as Device.Prof counted them.
 func (c *Code) Profile() Profile {
-	return Profile{Name: c.name + c.desc, Calls: c.calls, N: c.n, Serial: c.serial, Bytes: c.code.Size, Join: c.join, Chain: c.chain,
+	return Profile{Name: c.name + c.desc, Op: c.op, Calls: c.calls, N: c.n, Serial: c.serial, Bytes: c.code.Size, Join: c.join, Chain: c.chain,
 		Nanos: c.nanos, Runs: c.runs, CallCount: c.pcalls, CallNs: c.pcallNs, StartNs: c.pstartNs, MaxNs: c.pmaxNs, CallMaxNs: c.pcallMax, Work: c.work, Long: c.long}
 }
 
