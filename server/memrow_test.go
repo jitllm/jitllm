@@ -33,15 +33,16 @@ import (
 //     on it, and nothing moves: the watch reads the card every second in B
 //     and not at all in A.
 //
-// The A/A control runs first: A against the third engine, unwatched too and
-// placed as A is. Each round runs one generate on each arm of a pair, the
-// order alternating, greedy, a fresh prefill each (NoMemCache); the row is
-// the median of the per-round B/A ratios of TTFT and of decode tok/s, with
-// their IQR, refused above 0.10 (RULE 2). JITLLM_MEMROW_ROUNDS (default 20),
-// JITLLM_MEMROW_PROMPT (prompt tokens, 512) and JITLLM_MEMROW_GEN (generated
-// tokens, 128) set the lengths, which the row names. On a shared box each
-// round takes the measurement lock JITLLM_MEMROW_LOCK names and gives it back
-// after, taking it again only 15 s later, waits inside the hold for
+// The A/A control is A against the third engine, unwatched too and placed as
+// A is. Each round runs the A/A pair and then the A/B pair: one generate on
+// each arm of the pair, the order alternating, greedy, a fresh prefill each
+// (NoMemCache); the row is the median of the per-round ratios of TTFT and of
+// decode tok/s, with their IQR, refused above 0.10 (RULE 2).
+// JITLLM_MEMROW_ROUNDS (default 20), JITLLM_MEMROW_PROMPT (prompt tokens,
+// 512) and JITLLM_MEMROW_GEN (generated tokens, 128) set the lengths, which
+// the row names. On a shared box each round takes the measurement lock
+// JITLLM_MEMROW_LOCK names once for all its samples and gives it back after,
+// taking it again only 15 s later, waits inside the hold for
 // JITLLM_MEMROW_QUIET (a shell command that succeeds when the box is quiet)
 // and soaks JITLLM_MEMROW_SOAK seconds before its samples; the card's lock is
 // the caller's, held for the whole row. Each arm's decode is also its bytes a
@@ -135,16 +136,17 @@ func TestMemoryWatchRow(t *testing.T) {
 			time.Since(start).Round(time.Second), eagerFreed>>20, headOn(lb), instBlocks(la), instBlocks(lc))
 	}
 
-	// A round holds the measurement lock (JITLLM_MEMROW_LOCK), released
-	// between rounds so a row elsewhere on the box takes its turn, and taken
-	// again only 15 s after: a release wakes every waiter, and one that
-	// locks at once wins nearly every race. Inside the hold it waits for the
-	// box to be quiet (JITLLM_MEMROW_QUIET, a command that succeeds when it
-	// is) and soaks both arms (JITLLM_MEMROW_SOAK seconds) before the
+	// A round holds the measurement lock (JITLLM_MEMROW_LOCK) once for both
+	// pairs, released between rounds so a row elsewhere on the box takes its
+	// turn, and taken again only 15 s after: a release wakes every waiter, and
+	// one that locks at once wins nearly every race. Inside the hold it waits
+	// for the box to be quiet (JITLLM_MEMROW_QUIET, a command that succeeds
+	// when it is) and soaks every arm (JITLLM_MEMROW_SOAK seconds) before the
 	// round's samples.
 	const relock = 15 * time.Second
 	var released time.Time
-	round := func(a, b *Engine, body func()) {
+	round := func(body func(waited time.Duration)) {
+		start := time.Now()
 		if lockPath != "" {
 			f, err := os.OpenFile(lockPath, os.O_RDWR|os.O_CREATE, 0o644)
 			if err != nil {
@@ -163,54 +165,69 @@ func TestMemoryWatchRow(t *testing.T) {
 		for quiet != "" && exec.Command("sh", "-c", quiet).Run() != nil {
 			time.Sleep(5 * time.Second)
 		}
+		waited := time.Since(start)
 		for start := time.Now(); time.Since(start) < soak; {
-			gen(a, -3)
-			gen(b, -3)
+			gen(ea, -3)
+			gen(ec, -3)
+			gen(eb, -3)
 		}
-		body()
+		body(waited)
 	}
 
-	pair := func(label string, a, b *Engine, la, lb *LoadedModel) (rateA, rateB float64) {
-		at, bt := instBlocks(la), instBlocks(lb)
-		gen(a, -2)
-		gen(b, -2)
-		var ttft, tps []float64
-		var sa, sb []sample
-		for r := range rounds {
-			var x, y sample
-			round(a, b, func() {
+	type series struct {
+		label  string
+		a, b   *Engine
+		la, lb *LoadedModel
+		at, bt int
+		sa, sb []sample
+		ttft   []float64
+		tps    []float64
+	}
+	aa := &series{label: "A/A", a: ea, b: ec, la: la, lb: lc}
+	ab := &series{label: "A/B", a: ea, b: eb, la: la, lb: lb}
+	ss := []*series{aa, ab}
+	for _, s := range ss {
+		s.at, s.bt = instBlocks(s.la), instBlocks(s.lb)
+		gen(s.a, -2)
+		gen(s.b, -2)
+	}
+	for r := range rounds {
+		round(func(waited time.Duration) {
+			held := time.Now()
+			for _, s := range ss {
+				var x, y sample
 				if r%2 == 0 {
-					x = gen(a, r)
-					y = gen(b, r)
+					x = gen(s.a, r)
+					y = gen(s.b, r)
 				} else {
-					y = gen(b, r)
-					x = gen(a, r)
+					y = gen(s.b, r)
+					x = gen(s.a, r)
 				}
-			})
-			sa, sb = append(sa, x), append(sb, y)
-			ttft = append(ttft, y.ttft/x.ttft)
-			tps = append(tps, y.tps/x.tps)
+				s.sa, s.sb = append(s.sa, x), append(s.sb, y)
+				s.ttft = append(s.ttft, y.ttft/x.ttft)
+				s.tps = append(s.tps, y.tps/x.tps)
+			}
+			t.Logf("round %d of %d: %s waiting for the lock and the quiet cores, %s of samples", r+1, rounds, waited.Round(time.Second), time.Since(held).Round(time.Second))
+		})
+	}
+	for _, s := range ss {
+		if instBlocks(s.la) != s.at || instBlocks(s.lb) != s.bt {
+			t.Fatalf("%s: the placements moved during the row: A %d -> %d, B %d -> %d", s.label, s.at, instBlocks(s.la), s.bt, instBlocks(s.lb))
 		}
-		if instBlocks(la) != at || instBlocks(lb) != bt {
-			t.Fatalf("%s: the placements moved during the row: A %d -> %d, B %d -> %d", label, at, instBlocks(la), bt, instBlocks(lb))
-		}
-		row := func(what string, r []float64, a, b func(sample) float64, unit string) bool {
+		row := func(what string, r []float64, f func(sample) float64, unit string) bool {
 			med, q1, q3 := ratioMedian(r)
-			ma, mb := medianOf(sa, a), medianOf(sb, b)
 			ok := med != 0 && (q3-q1)/med <= 0.10
 			t.Logf("%s %s B/A %.4f IQR %.4f (IQR/median %.4f%s); A %.4g %s, B %.4g %s; %d rounds, %d prompt tokens, %d generated; blocks on the card A %d, B %d of %d",
-				label, what, med, q3-q1, (q3-q1)/med, map[bool]string{true: "", false: ", REFUSED"}[ok], ma, unit, mb, unit, rounds, promptLen, genLen, at, bt, nl)
+				s.label, what, med, q3-q1, (q3-q1)/med, map[bool]string{true: "", false: ", REFUSED"}[ok], medianOf(s.sa, f), unit, medianOf(s.sb, f), unit, rounds, promptLen, genLen, s.at, s.bt, nl)
 			return ok
 		}
-		ok := row("TTFT", ttft, func(s sample) float64 { return s.ttft * 1000 }, func(s sample) float64 { return s.ttft * 1000 }, "ms")
-		ok = row("decode", tps, func(s sample) float64 { return s.tps }, func(s sample) float64 { return s.tps }, "tok/s") && ok
+		ok := row("TTFT", s.ttft, func(v sample) float64 { return v.ttft * 1000 }, "ms")
+		ok = row("decode", s.tps, func(v sample) float64 { return v.tps }, "tok/s") && ok
 		if !ok {
-			t.Errorf("%s: a ratio's IQR/median is over 0.10: the row is refused", label)
+			t.Errorf("%s: a ratio's IQR/median is over 0.10: the row is refused", s.label)
 		}
-		return medianOf(sa, func(s sample) float64 { return s.tps }), medianOf(sb, func(s sample) float64 { return s.tps })
 	}
-	pair("A/A", ea, ec, la, lc)
-	rateA, rateB := pair("A/B", ea, eb, la, lb)
+	rateA, rateB := medianOf(ab.sa, func(v sample) float64 { return v.tps }), medianOf(ab.sb, func(v sample) float64 { return v.tps })
 	_, cnt := eb.Memory()
 	t.Logf("B's watch: %+v", cnt)
 
