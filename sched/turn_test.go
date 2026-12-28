@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // TestTurnGrantsEveryWaiter is the turn's liveness and bound gate: views of
@@ -51,9 +52,15 @@ func turnStress(t *testing.T, procs int, busy bool) {
 		worst  int64
 		queued int64
 	)
+	// contended is closed at the first queue: the first region holds its turn
+	// until then, so every run has a view queued behind a holder.
+	contended := make(chan struct{})
 	lk := vs[0].crew.mu
 	lk.onQueue = func(w chan struct{}) {
 		at[w] = grants
+		if queued == 0 {
+			close(contended)
+		}
 		queued++
 	}
 	lk.onGrant = func(w chan struct{}) {
@@ -97,12 +104,18 @@ func turnStress(t *testing.T, procs int, busy bool) {
 		go func() {
 			defer wg.Done()
 			rng := rand.New(rand.NewSource(int64(i)))
-			for range regions {
+			for r := range regions {
 				n := 8 + rng.Intn(120)
 				work := rng.Intn(200)
 				var got atomic.Int64
 				v.Do(n, 1, func(_, lo, hi int) {
 					if lo == 0 {
+						if i == 0 && r == 0 {
+							select {
+							case <-contended:
+							case <-time.After(10 * time.Second):
+							}
+						}
 						// The holder gives its P up mid-region, so on one P
 						// the other views run and queue behind it.
 						runtime.Gosched()
