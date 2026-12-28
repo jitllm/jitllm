@@ -1,11 +1,13 @@
 package server
 
 import (
+	"math"
 	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/jitllm/jitllm/engine"
+	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
@@ -20,25 +22,36 @@ import (
 // were) each answer as an engine with no
 // cache: the same
 // token ids, and every step's logits bit for bit -- on the host and with the
-// model on a card. On the host, Qwen3-0.6B's greedy answer to this prompt has
+// model on a card in its float forms. The card as shipped is held to the bits
+// where nothing is computed after a restore (the first request and the
+// repeated one); a restored tail runs as other rows than the whole prompt did,
+// and a card with a matrix unit forms a count of rows its own way (RULE 8),
+// each rounding its activations to int8 where its sums leave them, so those
+// requests are held to the float forms' distributions on the same request: no
+// further from them than maxSampledTV, or than the computed run itself stands
+// where that is further. On the host, Qwen3-0.6B's greedy answer to this prompt has
 // a near tie at its 26th token (" the" over " you" by 0.005 nats), so a
 // restore that is merely close parts there. Against a step loop that runs a
 // restored prompt's last position again as a row of one, or runs a restored
 // prompt's one remaining row as a decode step -- another form than the
 // prefill that computed it -- the logits part at the prompt's end.
 func TestARestoredPromptAnswersAsTheComputedOne(t *testing.T) {
-	for _, arm := range []string{"host", "card"} {
+	for _, arm := range []string{"host", "card", "card-float"} {
 		t.Run(arm, func(t *testing.T) {
 			devs := []string{"cpu"}
-			if arm == "card" {
+			if arm != "host" {
 				devs = testdevices.Take(t, 1, "cuda:0")
 			}
-			restoredAnswers(t, LoadOptions{DeviceIDs: devs}, arm == "host")
+			lo := LoadOptions{DeviceIDs: devs}
+			if arm == "card-float" {
+				lo.tierConfig = func(c *gpu.Config) { c.ComposedFloat = true }
+			}
+			restoredAnswers(t, lo, arm == "host", arm == "card")
 		})
 	}
 }
 
-func restoredAnswers(t *testing.T, where LoadOptions, host bool) {
+func restoredAnswers(t *testing.T, where LoadOptions, host, shipped bool) {
 	const name, gen = "Qwen3-0.6B-Q8_0.jlm", 40
 	open := func(cfg Config) (*Engine, *LoadedModel) {
 		path := modelPath(t, name)
@@ -83,6 +96,14 @@ func restoredAnswers(t *testing.T, where LoadOptions, host bool) {
 		defer func() { lm.loop.sampleTap = nil }()
 		return generate(t, e, o), lgs
 	}
+	var flt *Engine
+	var flm *LoadedModel
+	if shipped {
+		fw := where
+		where.tierConfig = func(c *gpu.Config) { c.ComposedFloat = true }
+		flt, flm = open(Config{NoMemCache: true})
+		where = fw
+	}
 	var turnAnswer []int32
 	point := 0
 	for i, o := range []GenerateOptions{first, first, turn, {}, {}} {
@@ -110,6 +131,18 @@ func restoredAnswers(t *testing.T, where LoadOptions, host bool) {
 			t.Fatalf("request %d: the tap saw %d and %d steps for %d and %d tokens", i, len(gotLg), len(wantLg), len(got.ids), len(want.ids))
 		}
 		tie := float32(1)
+		banded := shipped && i > 1
+		if banded {
+			ref, refLg := run(flt, flm, o)
+			cf := parting(refLg, wantLg, ref.ids, want.ids)
+			wf := parting(refLg, gotLg, ref.ids, got.ids)
+			t.Logf("request %d: total variation from the float forms: computed %.4f, restored %.4f", i, cf, wf)
+			if wf > max(maxSampledTV, cf) {
+				t.Fatalf("request %d (%d of %d positions restored): the restored run is %.4f from the float forms, the computed one %.4f",
+					i, got.started, got.promptTokens, wf, cf)
+			}
+			wantLg, gotLg = nil, nil
+		}
 		for k := range min(len(wantLg), len(gotLg)) {
 			if !slices.Equal(wantLg[k], gotLg[k]) {
 				worst := float32(0)
@@ -121,7 +154,7 @@ func restoredAnswers(t *testing.T, where LoadOptions, host bool) {
 			}
 			tie = min(tie, margin(wantLg[k]))
 		}
-		if !slices.Equal(want.ids, got.ids) {
+		if !banded && !slices.Equal(want.ids, got.ids) {
 			t.Fatalf("request %d (%d of %d positions restored): with the cache %v, without %v",
 				i, got.started, got.promptTokens, got.ids, want.ids)
 		}
@@ -140,9 +173,31 @@ func restoredAnswers(t *testing.T, where LoadOptions, host bool) {
 		case i == 4 && got.started != got.promptTokens-2:
 			t.Fatalf("the prompt one row past its restore point restored %d of its %d positions, want all but the last two", got.started, got.promptTokens)
 		}
-		t.Logf("request %d: %d of %d positions restored; %d tokens and their logits identical",
-			i, got.started, got.promptTokens, len(got.ids))
+		held := "tokens and their logits identical"
+		if banded {
+			held = "tokens, held to the float forms"
+		}
+		t.Logf("request %d: %d of %d positions restored; %d %s", i, got.started, got.promptTokens, len(got.ids), held)
 	}
+}
+
+// parting is the most the distributions of two replies' steps part by, in
+// total variation, up to the first step their tokens part.
+func parting(a, b [][]float32, ai, bi []int32) (worst float64) {
+	var x, y sampleTrace
+	for s := range min(len(a), len(b), len(ai), len(bi)) {
+		x.add(0, a[s], 0)
+		y.add(0, b[s], 0)
+		tv := 0.0
+		for i := range x.probs[s] {
+			tv += math.Abs(x.probs[s][i] - y.probs[s][i])
+		}
+		worst = max(worst, tv/2)
+		if ai[s] != bi[s] {
+			break
+		}
+	}
+	return worst
 }
 
 func abs32(v float32) float32 { return max(v, -v) }

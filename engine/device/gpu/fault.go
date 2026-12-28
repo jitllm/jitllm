@@ -398,6 +398,9 @@ func (c *Config) formFaultedAsDevice() bool {
 //	          writes its key over an earlier one and attends the keys before
 //	          it alone (a position off by a constant would not show: the
 //	          rotary is relative)
+//	"promptpos" a prompt chunk's last row states the position of the row
+//	          halfway through it: it writes its key over that row's and
+//	          the chunk leaves its own position unwritten
 //	"passclip" a prefill pass reads every key, not its own: each key counts
 //	          once per pass
 //	"winrelease" a windowed layer releases the page its window starts in,

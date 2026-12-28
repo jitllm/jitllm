@@ -157,6 +157,7 @@ func (g *GPU) Close() {
 	g.stopWatch()
 	g.settle()
 	for _, d := range g.devs {
+		d.keepMissRates()
 		d.pool.leave(d.devShared)
 	}
 	for _, d := range g.devs {

@@ -50,11 +50,11 @@ type Device struct {
 	// device (probe.UnitShared). It counts a split's wave alone: it is the
 	// unit's pool, and bounds no single workgroup.
 	UnitShared int
-	// GroupShared, where known, is the bytes of workgroup memory ONE
-	// workgroup may declare (backend.GroupShared). A device states it
-	// (Vulkan's maxComputeSharedMemorySize) or the unit's pool (CUDA, Metal)
-	// or neither; where it states both, a form is held to the smaller.
-	// groupShared is that figure, and a form past it is refused.
+	// GroupShared is the bytes of workgroup memory ONE workgroup may
+	// declare (backend.GroupShared): Vulkan's maxComputeSharedMemorySize,
+	// CUDA's opt-in per-block limit, Metal's maxThreadgroupMemoryLength,
+	// HIP's per-block LDS. groupShared is that figure, and a form past it,
+	// or a form declaring any on a device that states none, is refused.
 	GroupShared int
 	// ISA, on a CPU, is the instruction sets it executes, as engine/device/cpu names
 	// them (cpu.ISA's bits): an x86's, or on arm64 FEAT_DotProd.
@@ -134,17 +134,16 @@ type Device struct {
 }
 
 // groupShared is the bytes of workgroup memory one workgroup formed for d may
-// declare: the cap d states for a workgroup, the pool a unit holds where it
-// states that instead, the smaller where it states both, and 0 where it
-// states neither -- there the profile's own figure is all a form is sized by.
+// declare: the cap d states for a workgroup, held under its unit's pool
+// where it states both. A unit's pool is not a workgroup's cap (a CUDA
+// block's opt-in limit is the pool less its reserve), so a device that
+// states no cap gets 0, and a form that declares workgroup memory is
+// refused on it at lowering.
 func (d Device) groupShared() int {
-	switch {
-	case d.GroupShared > 0 && d.Shared > 0:
+	if d.GroupShared > 0 && d.Shared > 0 {
 		return min(d.GroupShared, d.Shared)
-	case d.GroupShared > 0:
-		return d.GroupShared
 	}
-	return d.Shared
+	return d.GroupShared
 }
 
 // groupMost is the most threads a workgroup formed for d takes: 1024, every

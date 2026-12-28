@@ -20,7 +20,7 @@ func keyRequest() Request {
 		Graph:   graph.MatVec(jlm.RoleOutput, 64, 256),
 		Formats: map[jlm.Role]jlm.Type{jlm.RoleOutput: jlm.TypeQ4},
 		Step:    Step{Rows: 1, Page: 64, Keys: 1, ActWindow: 32},
-		Device:  Device{Kind: DeviceGPU, Slots: 32, Lanes: 32},
+		Device:  Device{Kind: DeviceGPU, GroupShared: 48 << 10, Slots: 32, Lanes: 32},
 	}
 }
 

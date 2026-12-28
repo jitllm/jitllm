@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/jitllm/jitllm/composer/ir"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
 )
@@ -203,4 +204,43 @@ func WithUnformedVectorCounts(r *Registry, kind DeviceKind) *Registry {
 	p.Passes = slices.Insert(slices.Clone(p.Passes), i, Pass(unformedWithoutMatrix{}))
 	fr.SetProfile(kind, p)
 	return &fr
+}
+
+// IndexSubtractsFromAConstant forms, on device d, a map of rows rows that
+// reads a float at 1 - min(word, 1) and stores its bits a row: graph g's
+// values w (a word a row), f (two floats) and o (a word a row). sum writes
+// the index (0 - min(word, 1)) + 1, the x+1 Simplify makes of it, whose x
+// wraps for every word above zero.
+func IndexSubtractsFromAConstant(d Device, rows int, sum bool) (codes []Code, g *graph.Graph, err error) {
+	U, F := ir.U32, ir.F32
+	var x exprs
+	r := x.coord(0)
+	w := x.at(0, []int{rows, 1}, r, x.u(0))
+	ix := x.op(OpSub, U, x.u(1), x.op(OpMin, U, w, x.u(1)))
+	if sum {
+		ix = x.op(OpAdd, U, x.op(OpSub, U, x.u(0), x.op(OpMin, U, w, x.u(1))), x.u(1))
+	}
+	v := x.un(OpBitcast, U, x.load(1, ix))
+	out := Operand{Kind: OperandValue, Value: 2, Name: "o", Elem: U, Out: true}
+	p := Prim{Kind: PrimMap, Shape: []int{rows, 1}, Expr: x.e, Facts: Facts{Extents: map[int]int{1: 2}},
+		In:     []Operand{{Kind: OperandValue, Value: 0, Name: "w", Elem: U}, {Kind: OperandValue, Value: 1, Name: "f", Elem: F}},
+		Stores: []PrimStore{{Out: out, Ax: []int{r, x.u(0)}, Ext: []int{rows, 1}, Value: v}}}
+	k, err := generate(p)
+	if err != nil {
+		return nil, nil, err
+	}
+	reg := Default()
+	ks, err := reg.Profile(d.Kind).on(d).run([]*Kernel{k}, d)
+	if err != nil {
+		return nil, nil, err
+	}
+	pcs, err := reg.Lower(ks, d)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, c := range pcs {
+		codes = append(codes, c.Code)
+	}
+	g = &graph.Graph{Values: []graph.Value{{Name: "w", Width: 1, Elem: graph.ElemU32}, {Name: "f", Width: 2}, {Name: "o", Width: 1, Elem: graph.ElemU32}}}
+	return codes, g, nil
 }

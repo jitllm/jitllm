@@ -53,12 +53,12 @@ func ffnBlock(embd, ffn int) *graph.Graph {
 // held to its rows. With the pass off every row loads the weight itself, at
 // eight times the weight loads a row or more: the gate sees it.
 func TestRowTilesHoldTheOps(t *testing.T) {
-	cuda := composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32, Units: 80, ExactDiv: true}
+	cuda := composer.Device{Kind: composer.DeviceGPU, GroupShared: 48 << 10, Slots: 80 * 2048, Lanes: 32, Units: 80, ExactDiv: true}
 	formats := func(typ jlm.Type) map[jlm.Role]jlm.Type {
 		return map[jlm.Role]jlm.Type{jlm.RoleFFNGate: typ, jlm.RoleFFNUp: typ, jlm.RoleFFNDown: typ, jlm.RoleFFNNorm: jlm.TypeF32}
 	}
 	for _, typ := range []jlm.Type{jlm.TypeQ4S, jlm.TypeQ6S, jlm.TypeQ8} {
-		for _, d := range []composer.Device{cuda, {Kind: composer.DeviceGPU, Lanes: 32}} {
+		for _, d := range []composer.Device{cuda, {Kind: composer.DeviceGPU, GroupShared: 48 << 10, Lanes: 32}} {
 			for _, float := range []bool{false, true} {
 				// Siblings off: a launch of several projections holds the ops
 				// of each (TestCapacitySiblingsLaunchAsOneRow).
@@ -115,7 +115,7 @@ func TestRowTilesHoldTheOps(t *testing.T) {
 	// projections' loads a row grow by the tile's rows: eight times or more.
 	// Siblings off: WeightLoads counts a launch's every thread at each
 	// share's loads.
-	for _, d := range []composer.Device{cuda, {Kind: composer.DeviceGPU, Lanes: 32}} {
+	for _, d := range []composer.Device{cuda, {Kind: composer.DeviceGPU, GroupShared: 48 << 10, Lanes: 32}} {
 		for _, float := range []bool{false, true} {
 			loads := func(off bool) int {
 				reg := without("siblings")
@@ -482,7 +482,7 @@ func TestComposedGPURowTiles(t *testing.T) {
 // so it is not counted here. TestComposedGPURowTiles holds what the rows past a
 // call's write: nothing.
 func TestTiledRowsShareTheirAddresses(t *testing.T) {
-	d := composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32, Units: 80, Regs: 32, Shared: 96 << 10,
+	d := composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32, Units: 80, Regs: 32, Shared: 96 << 10, GroupShared: 96 << 10,
 		ExactDiv: true, Matrix: [3]int{16, 16, 16}, HalfPairs: true, VectorLoads: true}
 	formats := map[jlm.Role]jlm.Type{jlm.RoleFFNGate: jlm.TypeQ4S, jlm.RoleFFNUp: jlm.TypeQ4S, jlm.RoleFFNDown: jlm.TypeQ6S, jlm.RoleFFNNorm: jlm.TypeF32}
 	for _, R := range []int{4, 8, 16} {
