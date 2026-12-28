@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"os"
+	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/jitllm/jitllm/engine"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/engine/probe"
+	"github.com/jitllm/jitllm/internal/filelock"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/nn"
 )
@@ -37,7 +39,12 @@ import (
 // the median of the per-round B/A ratios of TTFT and of decode tok/s, with
 // their IQR, refused above 0.10 (RULE 2). JITLLM_MEMROW_ROUNDS (default 20),
 // JITLLM_MEMROW_PROMPT (prompt tokens, 512) and JITLLM_MEMROW_GEN (generated
-// tokens, 128) set the lengths, which the row names. Each arm's decode is
+// tokens, 128) set the lengths, which the row names. On a shared box each
+// round takes the measurement lock JITLLM_MEMROW_LOCK names and gives it back
+// after, waits inside the hold for JITLLM_MEMROW_QUIET (a shell command that
+// succeeds when the box is quiet) and soaks JITLLM_MEMROW_SOAK seconds before
+// its samples; the card's lock is the caller's, held for the whole row. Each
+// arm's decode is
 // also its bytes a token times its rate, as a fraction of the read wall of
 // where its blocks run, measured after the rounds in this process: the card's
 // (probe.ReadRate), or the host's (probe.Host) for an arm on the CPU.
@@ -49,6 +56,8 @@ func TestMemoryWatchRow(t *testing.T) {
 	rounds := envInt("JITLLM_MEMROW_ROUNDS", 20)
 	promptLen := envInt("JITLLM_MEMROW_PROMPT", 512)
 	genLen := envInt("JITLLM_MEMROW_GEN", 128)
+	soak := time.Duration(envInt("JITLLM_MEMROW_SOAK", 0)) * time.Second
+	lockPath, quiet := os.Getenv("JITLLM_MEMROW_LOCK"), os.Getenv("JITLLM_MEMROW_QUIET")
 	spec := testdevices.Take(t, 1, "cuda:0")[0]
 	other := otherProgram(t, spec)
 	defer other.Close()
@@ -130,6 +139,33 @@ func TestMemoryWatchRow(t *testing.T) {
 			time.Since(start).Round(time.Second), eagerFreed>>20, headOn(lb), instBlocks(la), instBlocks(lc))
 	}
 
+	// A round holds the measurement lock (JITLLM_MEMROW_LOCK), released
+	// between rounds so a row elsewhere on the box takes its turn; inside the
+	// hold it waits for the box to be quiet (JITLLM_MEMROW_QUIET, a command
+	// that succeeds when it is) and soaks both arms (JITLLM_MEMROW_SOAK
+	// seconds) before the round's samples.
+	round := func(a, b *Engine, body func()) {
+		if lockPath != "" {
+			f, err := os.OpenFile(lockPath, os.O_RDWR|os.O_CREATE, 0o644)
+			if err != nil {
+				t.Fatalf("the measurement lock: %v", err)
+			}
+			defer f.Close()
+			if err := filelock.Lock(f); err != nil {
+				t.Fatalf("the measurement lock: %v", err)
+			}
+			defer filelock.Unlock(f)
+		}
+		for quiet != "" && exec.Command("sh", "-c", quiet).Run() != nil {
+			time.Sleep(5 * time.Second)
+		}
+		for start := time.Now(); time.Since(start) < soak; {
+			gen(a, -3)
+			gen(b, -3)
+		}
+		body()
+	}
+
 	pair := func(label string, a, b *Engine, la, lb *LoadedModel) (rateA, rateB float64) {
 		at, bt := instBlocks(la), instBlocks(lb)
 		gen(a, -2)
@@ -138,13 +174,15 @@ func TestMemoryWatchRow(t *testing.T) {
 		var sa, sb []sample
 		for r := range rounds {
 			var x, y sample
-			if r%2 == 0 {
-				x = gen(a, r)
-				y = gen(b, r)
-			} else {
-				y = gen(b, r)
-				x = gen(a, r)
-			}
+			round(a, b, func() {
+				if r%2 == 0 {
+					x = gen(a, r)
+					y = gen(b, r)
+				} else {
+					y = gen(b, r)
+					x = gen(a, r)
+				}
+			})
 			sa, sb = append(sa, x), append(sb, y)
 			ttft = append(ttft, y.ttft/x.ttft)
 			tps = append(tps, y.tps/x.tps)
