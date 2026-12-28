@@ -93,6 +93,7 @@ func TestThePredictionBlockGoesWithTheTrunk(t *testing.T) {
 						t.Fatalf("the entry ran %d times on the CPU and %d on %s; %d drafted, %d draft heads on the card",
 							cpu, dev, spec, s.Drafted, s.DraftDeviceHeads)
 					}
+					specRan(t, "on "+spec, draftsAgree(name, nil), s.Drafted, s.Accepted)
 					// A block whose experts stream reads them from its host page.
 					if d.GPULayers() != 1 || !d.streamedAt(d.lo) && d.fr.Retains(m.Container.PageOf(d.lo)) {
 						t.Fatalf("after speculating, prediction block %d is on the card %v and its host page held %v (streamed %v)",

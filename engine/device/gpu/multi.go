@@ -1784,15 +1784,24 @@ func (g *GPU) device(name string) (*devTier, error) {
 	want := device.Name(name)
 	var have []string
 	for _, d := range g.devs {
-		if d.name != "" && d.name == want {
+		if d.named(want) {
 			return d, nil
 		}
 		if d.name != "" {
 			have = append(have, d.name)
+		} else if d.canon != "" {
+			have = append(have, d.canon)
 		}
 	}
 	return nil, fmt.Errorf("tier: no device named %q is attached (named devices: %v); "+
-		"a placement names the devices -devices named", name, have)
+		"a placement names a device as -devices named it, or by its backend and ordinal", name, have)
+}
+
+// named reports whether name, as DeviceName spells it, names this device:
+// the name -devices gave it, or the one its backend and ordinal give it, so
+// a placement names a device auto, all or a bare backend opened.
+func (g *devTier) named(name string) bool {
+	return g.name == name || g.canon != "" && g.canon == name
 }
 
 // PrepLayerOn is prepLayerOn for the zero session: a caller that never attached.

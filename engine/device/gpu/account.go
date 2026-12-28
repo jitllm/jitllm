@@ -9,7 +9,7 @@ import (
 // which every instance it serves writes.
 func (g *GPU) AccountOn(dev string) (device.Account, bool) {
 	for _, d := range g.devs {
-		if d.name == dev {
+		if d.named(dev) {
 			s := d.stats()
 			a := device.Account{Steps: s.Steps, Forms: s.BlockForms, Asks: int64(s.FormAsks), Composing: s.FormTook, FormErr: s.FormErr}
 			d.mu.Lock()
@@ -28,7 +28,7 @@ func (g *GPU) AccountOn(dev string) (device.Account, bool) {
 // as a hash of its codes (composer.Registry.Digests).
 func (g *GPU) DigestsOn(dev string) (map[composer.Key]uint64, bool, error) {
 	for _, d := range g.devs {
-		if d.name == dev {
+		if d.named(dev) {
 			d.mu.Lock()
 			r := d.composer
 			d.mu.Unlock()

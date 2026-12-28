@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
-	"sync"
 	"sync/atomic"
 	"time"
 	"unsafe"
@@ -279,20 +278,13 @@ func (e *Exec) PrepLayers(lis []int, ps []*device.LayerPlan) {
 }
 
 // sideBySide runs f for each of 0 to n-1 on the goroutines fan grants, each
-// taking the next.
+// taking the next (composer.Fan.Each).
 func sideBySide(fan composer.Fan, n int, f func(int)) {
-	var next atomic.Int64
-	var wg sync.WaitGroup
-	w, done := fan.Of(n)
-	defer done()
-	for range w {
-		wg.Go(func() {
-			for i := int(next.Add(1)) - 1; i < n; i = int(next.Add(1)) - 1 {
-				f(i)
-			}
-		})
-	}
-	wg.Wait()
+	fan.Each(n, func(take func() (int, bool)) {
+		for i, ok := take(); ok; i, ok = take() {
+			f(i)
+		}
+	})
 }
 
 // specOf is what block li is composed from by plan p, its rows' table

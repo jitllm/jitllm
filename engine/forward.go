@@ -753,7 +753,7 @@ func OpenCPU(opts ...Option) (*cpudev.CPU, error) {
 	if err != nil {
 		return nil, fmt.Errorf("model: %w", err)
 	}
-	c.Tune = lo.store
+	c.Tune, c.Composers = lo.store, lo.composers
 	return c, nil
 }
 
@@ -1107,6 +1107,7 @@ func (s *Instance) placePlanned(view device.View, hi int) {
 	s.placing, s.placeErr = true, nil
 	clear(s.streamedOn)
 	s.streamByRate(view, s.lo, hi)
+	s.offerNamed(s.lo, hi)
 	s.offerRuns(s.lo, hi)
 	if s.placeErr == nil {
 		s.rateFirst(hi)
@@ -2255,8 +2256,14 @@ func (s *Instance) offerRange(lo, hi int) {
 				return
 			}
 			if !took && !s.opt.place.Strict {
-				s.noteDecline(fmt.Sprintf("%s declined block %d, which the placement names; "+
-					"the engine placed it instead", place.On, li))
+				// The device's own reason: a named block that does not fit
+				// says what did not.
+				why := ""
+				if e := ld.Err(); e != "" {
+					why = " (" + e + ")"
+				}
+				s.noteDecline(fmt.Sprintf("%s declined block %d, which the placement names%s; "+
+					"the engine placed it instead", place.On, li, why))
 				adm.Stream(li, place.Stream)
 				took = adm.PrepLayer(li, &plan, &w)
 			}
@@ -2306,6 +2313,35 @@ func (s *Instance) warmCode(w device.View, lo, hi int) {
 	}
 	if len(lis) > 0 {
 		w.WarmCode(lis, ps)
+	}
+}
+
+// offerNamed offers the blocks of [lo, hi) a placement names a device for
+// before any other: they are the caller's, and a block the engine places
+// first takes room a named one needs -- a streamed block's slot taken by
+// resident blocks the engine chose, and the block the caller streamed
+// declined for it.
+func (s *Instance) offerNamed(lo, hi int) {
+	if s.opt.place == nil {
+		return
+	}
+	// In runs, as offerRange offers: a run's first placed block warms the
+	// code of the rest.
+	onDev := func(li int) bool {
+		place, named := s.placeOf(li)
+		return named && !onCPU(place.On)
+	}
+	for li := lo; li < hi && s.placeErr == nil; {
+		if !onDev(li) {
+			li++
+			continue
+		}
+		end := li + 1
+		for end < hi && onDev(end) {
+			end++
+		}
+		s.offerRange(li, end)
+		li = end
 	}
 }
 

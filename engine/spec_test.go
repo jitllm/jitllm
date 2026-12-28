@@ -159,6 +159,25 @@ func oracleFor(name string, want []int32) []int32 {
 	return nil
 }
 
+// draftsAgree reports whether a gate's drafts on model name are its trunk's
+// to agree with: forced (oracle), or a real model's own prediction block. A
+// fixture's own block has random weights.
+func draftsAgree(name string, oracle []int32) bool {
+	return oracle != nil || !strings.HasPrefix(name, "synth")
+}
+
+// specRan fails a gate whose speculation never ran as one: nothing drafted,
+// or, where the drafts are the trunk's to agree with (draftsAgree), none
+// accepted. Drafts that are all wrong still answer exactly -- the
+// verification rejects each -- so only the count accepted shows a
+// prediction block computing the wrong rows.
+func specRan(t *testing.T, what string, agree bool, drafted, accepted int64) {
+	t.Helper()
+	if drafted == 0 || agree && accepted == 0 {
+		t.Fatalf("%s: %d drafted and %d accepted -- the speculation never ran", what, drafted, accepted)
+	}
+}
+
 // withSpecSchedule fixes the draft count round by round (specOpts.sched).
 func withSpecSchedule(k []int) SpecOption { return func(o *specOpts) { o.sched = k } }
 

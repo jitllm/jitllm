@@ -214,6 +214,8 @@ type loadOpts struct {
 	attachMax int
 	// store is WithTuneStore's.
 	store *tune.Store
+	// composers is WithComposers'.
+	composers *cpudev.Composers
 }
 
 // WithAttach has NewInstance place the instance's blocks on the device open
@@ -259,6 +261,13 @@ func WithRouteTrace(fn func(*device.Routed)) Option {
 // it an instance opens a CPU device of its own, from WithDevices' cpu spec
 // and WithPool, and closes it with itself.
 func WithCPU(c *cpudev.CPU) Option { return func(l *loadOpts) { l.cpu = c } }
+
+// WithComposers has the CPU device an instance opens itself (OpenCPU) ask its
+// forms of c, shared with every CPU device given it: a form another model or
+// an earlier load formed for the same device is found rather than formed
+// again (cpudev.Composers). nil (the default) composes each model's forms on
+// its CPU device alone.
+func WithComposers(c *cpudev.Composers) Option { return func(l *loadOpts) { l.composers = c } }
 
 // WithTuneStore is the tune store of an instance and of the CPU device it
 // opens itself (no WithCPU; OpenCPU): the CPU keeps its measured profile
@@ -459,8 +468,8 @@ func WithHeadPlacement(on bool) Option { return func(l *loadOpts) { l.opt.headPl
 // Place is where one block, or the output projection, runs.
 type Place struct {
 	// On is "cpu" (device.CPU), or a device as the -devices entry that opened it names it:
-	// "cuda:0", "vulkan:1", "metal", "gpu:0". A device opened by all or auto
-	// has no name a placement can use.
+	// "cuda:0", "vulkan:1", "metal", "gpu:0". A device opened by all, auto or a
+	// bare backend is named by its backend and ordinal ("cuda:1", "vulkan:0").
 	On string
 	// Pin keeps it there. Seam moves, relocation, the seam tuner and
 	// -gpu-grow leave a pinned block where it is, the device pager never

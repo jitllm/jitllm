@@ -655,6 +655,23 @@ func ordinalOf(d backend.Device) int {
 	return -1
 }
 
+// canonicalName is the name a -devices entry naming d alone gives it: its
+// backend and its ordinal, "cuda:1", "vulkan:0", "hip:0", or "metal"; "" for
+// a device whose backend states no ordinal.
+func canonicalName(d backend.Device) string {
+	if d == nil {
+		return ""
+	}
+	if d.API() == "msl" {
+		return "metal"
+	}
+	n := ordinalOf(d)
+	if n < 0 {
+		return ""
+	}
+	return device.Name(d.API() + ":" + strconv.Itoa(n))
+}
+
 // hostBackends is the backends' device constructors, held by the option set
 // so a gate can put a fake host behind a spec and count what the spec
 // resolves to.

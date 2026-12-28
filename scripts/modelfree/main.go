@@ -4,6 +4,12 @@
 // than shell so that one program runs on Linux, macOS and Windows alike.
 //
 //	go run ./scripts/modelfree
+//	go run ./scripts/modelfree -race [-part i/n]
+//
+// -race runs only racePkgs, the packages where goroutines meet, under the
+// race detector (which needs cgo: CGO_ENABLED=1). -part i/n runs the i-th of
+// n parts of them, so CI runs the parts as parallel jobs: the i-th shard of
+// each of raceSplit's packages, and in part 1 the rest.
 //
 // A skip is not a pass. This does not hide skips; it lists each one with the
 // reason the test printed, so a reader of a green run can see what it did not
@@ -36,11 +42,13 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -86,7 +94,25 @@ type testRun struct {
 // shards lists pkg's top-level tests and deals them into n runs (deal), each
 // a -run of the names it holds.
 func shards(dir, pkg string, n int, times map[string]float64) ([]testRun, error) {
-	cmd := exec.Command("go", "test", "-list", ".", pkg)
+	names, err := tests(dir, pkg)
+	if err != nil {
+		return nil, err
+	}
+	parts := deal(names, n, trimPkg(pkg), times)
+	base := pkg[strings.LastIndex(pkg, "/")+1:]
+	var runs []testRun
+	for i, p := range parts {
+		if len(p) == 0 {
+			continue
+		}
+		runs = append(runs, testRun{fmt.Sprintf("%s-%d", base, i+1), dir, []string{"-run", "^(" + strings.Join(p, "|") + ")$", pkg}})
+	}
+	return runs, nil
+}
+
+// tests lists pkg's top-level tests, with flags as the run will build it.
+func tests(dir, pkg string, flags ...string) ([]string, error) {
+	cmd := exec.Command("go", append(append([]string{"test"}, flags...), "-list", ".", pkg)...)
 	cmd.Dir = dir
 	cmd.Stderr = os.Stderr
 	b, err := cmd.Output()
@@ -102,16 +128,7 @@ func shards(dir, pkg string, n int, times map[string]float64) ([]testRun, error)
 	if len(names) == 0 {
 		return nil, fmt.Errorf("go test -list %s: no tests listed", pkg)
 	}
-	parts := deal(names, n, trimPkg(pkg), times)
-	base := pkg[strings.LastIndex(pkg, "/")+1:]
-	var runs []testRun
-	for i, p := range parts {
-		if len(p) == 0 {
-			continue
-		}
-		runs = append(runs, testRun{fmt.Sprintf("%s-%d", base, i+1), dir, []string{"-run", "^(" + strings.Join(p, "|") + ")$", pkg}})
-	}
-	return runs, nil
+	return names, nil
 }
 
 // deal splits package pkg's tests into n parts: longest first onto the part
@@ -150,15 +167,44 @@ func deal(names []string, n int, pkg string, times map[string]float64) [][]strin
 	return parts
 }
 
+// racePkgs is what -race runs, by module directory: the packages where the
+// engine's goroutines meet -- the pool and its crews, the CPU device's
+// executions, the engine's sessions, steps and batches, the server's step
+// loop.
+func racePkgs() map[string][]string {
+	return map[string][]string{
+		".":      {"./sched", "./engine/device/cpudev", "./engine/device/cpu", "./engine"},
+		"server": {"./..."},
+	}
+}
+
+// raceSplit names racePkgs' packages too long under the detector for one CI
+// job beside the rest: each is dealt across -part's parts, so that no part
+// takes longer than the test job.
+func raceSplit() []string {
+	return []string{"github.com/jitllm/jitllm/engine", "github.com/jitllm/jitllm/server"}
+}
+
+// part is -part's i/n.
+type part struct{ i, n int }
+
 func main() {
-	if !modelFree() {
+	race := flag.Bool("race", false, "run racePkgs under the race detector, and nothing else")
+	which := flag.String("part", "1/1", "with -race, run part i/n of racePkgs")
+	flag.Parse()
+	var p part
+	if _, err := fmt.Sscanf(*which, "%d/%d", &p.i, &p.n); err != nil || p.i < 1 || p.i > p.n {
+		fatal(fmt.Errorf("-part %q: want i/n with 1 <= i <= n", *which))
+	}
+	if !modelFree(*race, p) {
 		os.Exit(1)
 	}
 }
 
-// modelFree runs it all and reports whether everything that ran passed; a
-// return rather than an exit, so the temporary directories are removed.
-func modelFree() bool {
+// modelFree runs it all, or under -race racePkgs' part p, and reports whether
+// everything that ran passed; a return rather than an exit, so the temporary
+// directories are removed.
+func modelFree(race bool, p part) bool {
 	root, err := moduleRoot()
 	if err != nil {
 		fatal(err)
@@ -189,11 +235,82 @@ func modelFree() bool {
 	endGroup()
 
 	skip := notRun()
+	timesPath := os.Getenv("JITLLM_TEST_TIMES")
+	var runs []testRun
+	var times map[string]float64
+	if race {
+		// The parts are dealt round-robin, not by the test times: each part is
+		// its own job, and two jobs that restored different times would deal
+		// a test to both or to neither. Times under the detector are not the
+		// test job's, so none are written either.
+		timesPath, skip = "", nil
+		runs = raceRuns(root, p)
+	} else {
+		runs, times = allRuns(root, skip, timesPath)
+	}
+
+	var results []result
+	for _, r := range runs {
+		res, ok := goTest(r.name, r.dir, out, r.args)
+		results = append(results, res)
+		if !ok {
+			fmt.Printf("::error::go test (%s) failed\n", r.name)
+			failed = true
+		}
+	}
+	if timesPath != "" {
+		if err := writeTimes(timesPath, times, results); err != nil {
+			fmt.Printf("::warning::writing the test times: %v\n", err)
+		}
+	}
+	if err := summarize(results, skip, race, p); err != nil {
+		fmt.Printf("::error::writing the summary: %v\n", err)
+		failed = true
+	}
+	return !failed
+}
+
+// raceRuns is part p of racePkgs: the p.i-th of p.n shards of each of
+// raceSplit's packages, and in part 1 every other package.
+func raceRuns(root string, p part) []testRun {
+	pkgs := racePkgs()
+	var runs []testRun
+	for _, dir := range slices.Sorted(maps.Keys(pkgs)) {
+		d := filepath.Join(root, dir)
+		listed, err := list(d, pkgs[dir]...)
+		if err != nil {
+			fatal(err)
+		}
+		var whole []string
+		for _, pkg := range listed {
+			if !slices.Contains(raceSplit(), pkg) {
+				whole = append(whole, pkg)
+				continue
+			}
+			names, err := tests(d, pkg, "-race")
+			if err != nil {
+				fatal(err)
+			}
+			if mine := deal(names, p.n, trimPkg(pkg), nil)[p.i-1]; len(mine) > 0 {
+				name := fmt.Sprintf("race-%s-%d", path.Base(pkg), p.i)
+				runs = append(runs, testRun{name, d, []string{"-race", "-run", "^(" + strings.Join(mine, "|") + ")$", pkg}})
+			}
+		}
+		if p.i == 1 && len(whole) > 0 {
+			name := "race-" + cmp.Or(strings.TrimPrefix(dir, "."), "root")
+			runs = append(runs, testRun{name, d, append([]string{"-race"}, whole...)})
+		}
+	}
+	return runs
+}
+
+// allRuns is every package of the four modules but skip's, the sharded ones
+// dealt by the times at timesPath, and those times.
+func allRuns(root string, skip map[string]string, timesPath string) ([]testRun, map[string]float64) {
 	pkgs, err := list(root)
 	if err != nil {
 		fatal(err)
 	}
-	timesPath := os.Getenv("JITLLM_TEST_TIMES")
 	times, err := readTimes(timesPath)
 	if err != nil {
 		fmt.Printf("::warning::reading the test times: %v; shards are dealt round-robin\n", err)
@@ -229,27 +346,7 @@ func modelFree() bool {
 		fatal(err)
 	}
 	uiPkgs = slices.DeleteFunc(uiPkgs, func(p string) bool { _, ok := skip[p]; return ok })
-	runs = append(runs, testRun{"ui", filepath.Join(root, "ui"), uiPkgs})
-
-	var results []result
-	for _, r := range runs {
-		res, ok := goTest(r.name, r.dir, out, r.args)
-		results = append(results, res)
-		if !ok {
-			fmt.Printf("::error::go test (%s) failed\n", r.name)
-			failed = true
-		}
-	}
-	if timesPath != "" {
-		if err := writeTimes(timesPath, times, results); err != nil {
-			fmt.Printf("::warning::writing the test times: %v\n", err)
-		}
-	}
-	if err := summarize(results, skip); err != nil {
-		fmt.Printf("::error::writing the summary: %v\n", err)
-		failed = true
-	}
-	return !failed
+	return append(runs, testRun{"ui", filepath.Join(root, "ui"), uiPkgs}), times
 }
 
 // event is one line of `go test -json`.
@@ -374,7 +471,7 @@ func reason(lines []string) string {
 
 // summarize writes the counts per run, then every failure and skip with its
 // reason, into the job summary (stdout outside Actions).
-func summarize(results []result, skip map[string]string) error {
+func summarize(results []result, skip map[string]string, race bool, p part) error {
 	w := io.Writer(os.Stdout)
 	if p := os.Getenv("GITHUB_STEP_SUMMARY"); p != "" {
 		f, err := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
@@ -395,7 +492,14 @@ func summarize(results []result, skip map[string]string) error {
 		skips = append(skips, r.skipped...)
 		took = append(took, r.took...)
 	}
-	fmt.Fprintf(w, "## Model-free tests, %s/%s\n\n", runtime.GOOS, runtime.GOARCH)
+	under := ""
+	if race {
+		under = " under -race"
+		if p.n > 1 {
+			under += fmt.Sprintf(", part %d/%d", p.i, p.n)
+		}
+	}
+	fmt.Fprintf(w, "## Model-free tests%s, %s/%s\n\n", under, runtime.GOOS, runtime.GOARCH)
 	fmt.Fprintf(w, "%d passed, %d failed, **%d skipped** (top-level tests)\n\n", pass, fail, skipped)
 	fmt.Fprint(w, "| run | passed | failed | skipped |\n|---|---|---|---|\n")
 	for _, r := range results {
@@ -410,8 +514,22 @@ func summarize(results []result, skip map[string]string) error {
 		left = append(left, fmt.Sprintf("`%s` (%s)", strings.TrimPrefix(p, "github.com/jitllm/jitllm/"), why))
 	}
 	slices.Sort(left)
-	fmt.Fprintf(w, "\nNot run at all: %s. The only model here is the committed stories260K; a test that needs "+
-		"any other skips with MODEL MISSING. No GPU backend is exercised on these runners.\n\n", strings.Join(left, ", "))
+	what := "Not run at all: " + strings.Join(left, ", ")
+	if race {
+		for dir, pkgs := range racePkgs() {
+			for _, p := range pkgs {
+				left = append(left, "`"+path.Join(dir, p)+"`")
+			}
+		}
+		slices.Sort(left)
+		what = "Under the detector: " + strings.Join(left, ", ")
+		if p.n > 1 {
+			what += fmt.Sprintf(" (this part: shard %d of %d of `%s`, and in part 1 the rest)", p.i, p.n, strings.Join(raceSplit(), "`, `"))
+		}
+		what += ". The test job runs every package without it"
+	}
+	fmt.Fprintf(w, "\n%s. The only model here is the committed stories260K; a test that needs "+
+		"any other skips with MODEL MISSING. No GPU backend is exercised on these runners.\n\n", what)
 	for _, s := range []summarizeRow{{"Failed", failed}, {"Skipped -- these proved nothing on this run", skips}} {
 		if len(s.rows) == 0 {
 			continue
@@ -511,9 +629,13 @@ func moduleRoot() (string, error) {
 	return dir, nil
 }
 
-// list is every package of the module in dir.
-func list(dir string) ([]string, error) {
-	cmd := exec.Command("go", "list", "./...")
+// list is the import paths patterns name in the module at dir, ./... when
+// none are given.
+func list(dir string, patterns ...string) ([]string, error) {
+	if len(patterns) == 0 {
+		patterns = []string{"./..."}
+	}
+	cmd := exec.Command("go", append([]string{"list"}, patterns...)...)
 	cmd.Dir = dir
 	cmd.Stderr = os.Stderr
 	b, err := cmd.Output()
