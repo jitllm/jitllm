@@ -23,8 +23,8 @@ import (
 // of rows below a workgroup's chunk of positions and past it, so a row's
 // span takes one partition or several, at a vision tower's head width (72),
 // in the general form (no sequence count) and, where the device states a
-// matrix unit, the single-sequence form, held at sampled rows to the
-// definition: every row, where the call's live elements, counted in 32
+// matrix unit, the single-sequence form on the unit (a 72-wide head staged
+// 80 wide), held at sampled rows to the definition: every row, where the call's live elements, counted in 32
 // bits, once wrapped past a flattened space of 4096 rows of 1152 and left
 // the rows from 455 on unwritten. Two violations must fail: each row's span cut to the rows up
 // to its own (a causal row) and the span's first position moved by one. A
@@ -96,6 +96,9 @@ func gpuAttendBidir(t *testing.T, d backend.Device, R, dim, win, seqs int) {
 	t.Logf("%d kernels, passes %v", len(codes), passes)
 	if R > 2048 && !slices.Contains(passes, "splitrange") && !slices.Contains(passes, "flash") {
 		t.Errorf("%d rows past a workgroup's chunk and the range is not split: the gate did not select the partitions", R)
+	}
+	if seqs == 1 && !slices.Contains(passes, "flash") {
+		t.Errorf("one sequence's %d rows on a device stating its matrix unit, heads %d wide, and the attention is not on the unit", R, dim)
 	}
 
 	rng := rand.New(rand.NewSource(13))

@@ -60,6 +60,11 @@ import (
 // output written), in the same products. A windowed history
 // is not split.
 //
+// A head whose widths the unit's tiles do not divide is formed at the
+// widths rounded up to them (flashWidths): the factors' columns past a
+// head's are staged as zeros, so the dots and weighted sums past them are
+// zeros too, and only the head's own columns are written.
+//
 // Slices, past 0, is the warps a warp's rows are sliced over in place of
 // flashSlices's pick; a form whose head it does not divide is not formed.
 //
@@ -388,16 +393,20 @@ func (p Flash) form(c expChain, d Device) ([]*Kernel, bool) {
 	R, H, Dk, Dv := h.Rows, h.Query, dt.k.Loops[0].Trip, h.Dim
 	// A warp takes tm rows, so a row is two threads of the workgroup
 	// (rowsPhase) where tm is sixteen.
-	if tm != 16 || Dk%tk != 0 || Dk%4 != 0 || Dv%tn != 0 || Dv%4 != 0 || R < tm {
+	if tm != 16 || Dk%4 != 0 || Dv%4 != 0 || R < tm {
 		return nil, false
 	}
 	vik := sameLoad(dt.k, kx, c.vl.k, vx)
+	Kp, Vp := flashWidths(Dk, Dv, tk, tn)
+	if vik && Vp > Kp {
+		return nil, false
+	}
 	keysAdjacent := lastAxis(dt.k, kx, keyed)
 	g, G := p.geom(R, H, h.Key, Dk, Dv, vik, d)
 	if g.TR == 0 {
 		return nil, false
 	}
-	b := flashBuild{c: c, dt: dt, sc: sc, g: g, G: G, Dk: Dk, Dv: Dv, R: R, H: H, tm: tm, tn: tn, tk: tk, qx: qx, kx: kx, vx: vx,
+	b := flashBuild{c: c, dt: dt, sc: sc, g: g, G: G, Dk: Dk, Dv: Dv, Kp: Kp, Vp: Vp, R: R, H: H, tm: tm, tn: tn, tk: tk, qx: qx, kx: kx, vx: vx,
 		tq: map[int]int{}, tr: map[int]int{}, scale: d.ScaleRows, scaleAdd: d.ScaleAdd && !d.ScaleRows, rest: p.Remainders, windowed: windowed, keysAdjacent: keysAdjacent, NC: 1}
 	var k *Kernel
 	nc, past := p.Split, 0
@@ -411,7 +420,7 @@ func (p Flash) form(c expChain, d Device) ([]*Kernel, bool) {
 		if nc == 0 {
 			nc = flashSplit(k, d)
 			if nc > 1 {
-				past = p.crossing(k, g, nc, R*H*Dv, Dk+Dv, d)
+				past = p.crossing(k, g, nc, R*H*Dv, Kp+Vp, d)
 			}
 		}
 		if nc <= 1 || windowed || past < 0 {
@@ -522,6 +531,10 @@ func flashParts() Workgroups { return Workgroups{Pad: 1, Copies: 1} }
 // where none fits the device's workgroup memory.
 func (p Flash) geom(R, H, Hk, Dk, Dv int, vik bool, d Device) (flashGeom, int) {
 	tm, tn, tk := d.Matrix[0], d.Matrix[1], d.Matrix[2]
+	if tk <= 0 || tn <= 0 {
+		return flashGeom{}, 0
+	}
+	Dk, Dv = flashWidths(Dk, Dv, tk, tn)
 	limit, gs := p.Shared, d.groupShared()
 	if gs > 0 {
 		limit = min(limit, gs)
@@ -545,6 +558,12 @@ func (p Flash) geom(R, H, Hk, Dk, Dv int, vik bool, d Device) (flashGeom, int) {
 		g = flashGeom{}
 	}
 	return g, G
+}
+
+// flashWidths is a head's widths dk and dv as the form stages them: rounded
+// up to the unit's tile of k and of n.
+func flashWidths(dk, dv, tk, tn int) (int, int) {
+	return (dk + tk - 1) / tk * tk, (dv + tn - 1) / tn * tn
 }
 
 // layout is the flash form of the most rows a workgroup, then the most
@@ -649,6 +668,9 @@ type flashBuild struct {
 	dt, sc       *member
 	g            flashGeom
 	Dk, Dv, R, H int
+	// Kp and Vp are the widths staged (flashWidths): the columns from Dk
+	// and Dv on hold zeros.
+	Kp, Vp int
 	// G is the query heads a tile's rows take of one position, sharing a
 	// kv head (flashGroup): tile row r is position r/G's head r%G of the
 	// workgroup's G.
@@ -757,6 +779,27 @@ func (b *flashBuild) store(ix, v, at int) {
 	b.m.Stores = append(b.m.Stores, Store{Buf: b.st, Ix: ix, Val: v, At: at})
 }
 
+// within is pair dp of a head w wide, staged staged wide, as the pair the
+// history is read at, clamped to the head's last, and the predicate that it
+// lies past the head (-1 where the staged width is the head's, and no pair
+// does).
+func (b *flashBuild) within(dp, w, staged int) (int, int) {
+	U, m := ir.U32, b.m
+	if staged == w {
+		return dp, -1
+	}
+	pad := m.add(Node{Op: OpLess, Type: ir.Pred, A: m.u32(w/2 - 1), B: dp})
+	return m.bin(OpMin, U, dp, m.u32(w/2-1)), pad
+}
+
+// padded is word w, zero where pad holds: a staged column past the head's.
+func (b *flashBuild) padded(pad, w int) int {
+	if pad < 0 {
+		return w
+	}
+	return b.m.add(Node{Op: OpSelect, Type: ir.U32, A: pad, B: b.m.u32(0), C: w})
+}
+
 // load is the workgroup memory's word ix as type t, read in loop at.
 func (b *flashBuild) load(t ir.Type, ix, at int) int {
 	return b.m.add(Node{Op: OpLoad, Type: t, Buf: b.st, A: ix, At: at + 1})
@@ -848,17 +891,18 @@ func (b *flashBuild) kernel() *Kernel {
 	}
 
 	// The row factor's halves, staged once.
-	half := b.Dk / 2
+	half := b.Kp / 2
 	n := g.TR * half
 	for u := 0; u < (n+m.Group-1)/m.Group; u++ {
 		rloc, dp := b.split(u, n, half)
 		s := b.sideAt(b.dt, b.rowOf(rloc), b.headOf(rloc), 0, 0, nil)
+		in, pad := b.within(dp, b.Dk, b.Kp)
 		q := func(e int) int {
-			s.inner = m.bin(OpAdd, U, m.bin(OpMul, U, dp, m.u32(2)), m.u32(e))
+			s.inner = m.bin(OpAdd, U, m.bin(OpMul, U, in, m.u32(2)), m.u32(e))
 			return s.at(m, b.qx)
 		}
 		ix := m.bin(OpAdd, U, m.bin(OpMul, U, rloc, m.u32(g.sq/2)), dp)
-		b.store(m.bin(OpAdd, U, ix, m.u32(g.aOff)), b.word(q(0), q(1)), -1)
+		b.store(m.bin(OpAdd, U, ix, m.u32(g.aOff)), b.padded(pad, b.word(q(0), q(1))), -1)
 	}
 	m.Stores = append(m.Stores, Store{Barrier: true, At: -1})
 
@@ -917,7 +961,7 @@ func (b *flashBuild) stageBlock() {
 		// The trip before multiplied its block after its last barrier.
 		m.Stores = append(m.Stores, Store{Barrier: true, At: b.P})
 	}
-	half := b.Dk / 2
+	half := b.Kp / 2
 	n := g.KB * half
 	pair, paired := halfWord(b.dt, b.kx)
 	for u := 0; u < (n+m.Group-1)/m.Group; u++ {
@@ -927,21 +971,22 @@ func (b *flashBuild) stageBlock() {
 		}
 		kp := m.bin(OpAdd, U, b.k0, key)
 		s := b.side(b.dt, b.stageRow(kp), kp, 0, nil)
+		in, pad := b.within(dp, b.Dk, b.Kp)
 		k := func(e int) int {
-			s.inner = m.bin(OpAdd, U, m.bin(OpMul, U, dp, m.u32(2)), m.u32(e))
+			s.inner = m.bin(OpAdd, U, m.bin(OpMul, U, in, m.u32(2)), m.u32(e))
 			return s.at(m, b.kx)
 		}
 		var w int
 		if paired {
-			s.inner = m.bin(OpMul, U, dp, m.u32(2))
+			s.inner = m.bin(OpMul, U, in, m.u32(2))
 			w = s.at(m, pair)
 		} else {
 			w = b.word(k(0), k(1))
 		}
 		ix := m.bin(OpAdd, U, m.bin(OpMul, U, key, m.u32(g.sq/2)), dp)
-		b.store(m.bin(OpAdd, U, ix, m.u32(g.kOff)), w, b.P)
+		b.store(m.bin(OpAdd, U, ix, m.u32(g.kOff)), b.padded(pad, w), b.P)
 	}
-	vhalf := b.Dv / 2
+	vhalf := b.Vp / 2
 	n = g.KB * vhalf
 	if g.vOff == g.kOff {
 		n = 0
@@ -955,17 +1000,18 @@ func (b *flashBuild) stageBlock() {
 		if g.vt {
 			key = m.bin(OpMul, U, key, m.u32(2))
 		}
+		in, pad := b.within(dp, b.Dv, b.Vp)
 		v := func(key, e int) int {
 			kp := m.bin(OpAdd, U, b.k0, key)
 			s := b.side(b.c.vl, b.stageRow(kp), kp, 0, nil)
-			s.inner = m.bin(OpAdd, U, m.bin(OpMul, U, dp, m.u32(2)), m.u32(e))
+			s.inner = m.bin(OpAdd, U, m.bin(OpMul, U, in, m.u32(2)), m.u32(e))
 			return s.at(m, b.vx)
 		}
 		// A position's pair of columns as the word the history holds them in.
 		pairOf := func(key int) int {
 			kp := m.bin(OpAdd, U, b.k0, key)
 			s := b.side(b.c.vl, b.stageRow(kp), kp, 0, nil)
-			s.inner = m.bin(OpMul, U, dp, m.u32(2))
+			s.inner = m.bin(OpMul, U, in, m.u32(2))
 			return s.at(m, vpair)
 		}
 		if !g.vt {
@@ -976,7 +1022,7 @@ func (b *flashBuild) stageBlock() {
 				w = b.word(v(key, 0), v(key, 1))
 			}
 			ix := m.bin(OpAdd, U, m.bin(OpMul, U, key, m.u32(g.sv/2)), dp)
-			b.store(m.bin(OpAdd, U, ix, m.u32(g.vOff)), w, b.P)
+			b.store(m.bin(OpAdd, U, ix, m.u32(g.vOff)), b.padded(pad, w), b.P)
 			continue
 		}
 		key1 := m.bin(OpAdd, U, key, m.u32(1))
@@ -992,7 +1038,7 @@ func (b *flashBuild) stageBlock() {
 		for e := range 2 {
 			col := m.bin(OpAdd, U, m.bin(OpMul, U, dp, m.u32(2)), m.u32(e))
 			ix := m.bin(OpAdd, U, m.bin(OpMul, U, col, m.u32(g.sv/2)), m.bin(OpShr, U, key, m.u32(1)))
-			b.store(m.bin(OpAdd, U, ix, m.u32(g.vOff)), cols[e], b.P)
+			b.store(m.bin(OpAdd, U, ix, m.u32(g.vOff)), b.padded(pad, cols[e]), b.P)
 		}
 	}
 	m.Stores = append(m.Stores, Store{Barrier: true, At: b.P})
@@ -1096,7 +1142,7 @@ func (b *flashBuild) dots() {
 	at := func(base, scale, off int) int {
 		return m.bin(OpAdd, U, m.bin(OpMul, U, base, m.u32(scale)), m.u32(off))
 	}
-	steps := b.Dk / b.tk / g.S
+	steps := b.Kp / b.tk / g.S
 	ks := b.sliced(steps * b.tk)
 	qh := make([]int, steps)
 	for s := range steps {
@@ -1202,9 +1248,9 @@ func (b *flashBuild) weighted() {
 	}
 	// A block's products: the exponentials' halves by the second factor,
 	// then, with the remainders, their remainders' halves by it.
-	js := b.sliced(b.Dv / g.S)
-	jt := b.sliced(b.Dv / g.S * g.sv)
-	jv := b.Dv / b.tn / g.S
+	js := b.sliced(b.Vp / g.S)
+	jt := b.sliced(b.Vp / g.S * g.sv)
+	jv := b.Vp / b.tn / g.S
 	products := func(acc, s, j int) int {
 		var v int
 		if g.vt {
@@ -1241,13 +1287,10 @@ func (b *flashBuild) weighted() {
 		}
 		m.Stores = append(m.Stores, Store{Barrier: true, At: -1})
 		for j, f := range sums {
-			m.Stores = append(m.Stores, Store{Buf: b.st, Ix: b.plus(at(b.warpRow, b.Dv, g.aOff+j*b.tn), js), Val: f, At: -1, Tile: true, Stride: m.u32(b.Dv)})
+			m.Stores = append(m.Stores, Store{Buf: b.st, Ix: b.plus(at(b.warpRow, b.Vp, g.aOff+j*b.tn), js), Val: f, At: -1, Tile: true, Stride: m.u32(b.Vp)})
 		}
 		m.Stores = append(m.Stores, Store{Barrier: true, At: -1})
-		for u := 0; u < g.TR*b.Dv/m.Group; u++ {
-			rloc, dd := b.split(u, g.TR*b.Dv, b.Dv)
-			b.sums = append(b.sums, b.load(F, m.bin(OpAdd, U, m.bin(OpMul, U, rloc, m.u32(b.Dv)), m.bin(OpAdd, U, dd, m.u32(g.aOff))), -1))
-		}
+		b.heldSums()
 		return
 	}
 	for j := 0; j < jv; j++ {
@@ -1255,14 +1298,39 @@ func (b *flashBuild) weighted() {
 		for s := range steps {
 			acc = products(acc, s, j)
 		}
-		m.Stores = append(m.Stores, Store{Buf: b.st, Ix: b.plus(at(b.warpRow, b.Dv, g.aOff+j*b.tn), js), Val: acc, At: b.P, Tile: true, Stride: m.u32(b.Dv)})
+		m.Stores = append(m.Stores, Store{Buf: b.st, Ix: b.plus(at(b.warpRow, b.Vp, g.aOff+j*b.tn), js), Val: acc, At: b.P, Tile: true, Stride: m.u32(b.Vp)})
 	}
 	m.Stores = append(m.Stores, Store{Barrier: true, At: b.P})
-	n := g.TR * b.Dv
+	n := g.TR * b.Vp
 	for u := 0; u < n/m.Group; u++ {
 		f := m.add(Node{Op: OpFold, Type: F, At: b.P, B: m.f32(0)})
 		m.Nodes[f].A = b.rescaled(f, u)
 		b.sums = append(b.sums, f)
+	}
+	if b.Vp == b.Dv {
+		return
+	}
+	// The sums are dealt over the staged columns: past the loop they are
+	// laid in workgroup memory and dealt again over the head's own.
+	m.Stores = append(m.Stores, Store{Barrier: true, At: -1})
+	for u, f := range b.sums {
+		rloc, dd := b.split(u, n, b.Vp)
+		b.store(m.bin(OpAdd, U, m.bin(OpMul, U, rloc, m.u32(b.Vp)), m.bin(OpAdd, U, dd, m.u32(g.aOff))), f, -1)
+	}
+	m.Stores = append(m.Stores, Store{Barrier: true, At: -1})
+	b.sums = b.sums[:0]
+	b.heldSums()
+}
+
+// heldSums deals the tile's weighted sums, laid in workgroup memory a row
+// of Vp, over the head's own columns: TR*Dv of them, a surplus thread's the
+// last.
+func (b *flashBuild) heldSums() {
+	U, F, m, g := ir.U32, ir.F32, b.m, b.g
+	n := g.TR * b.Dv
+	for u := 0; u < (n+m.Group-1)/m.Group; u++ {
+		rloc, dd := b.split(u, n, b.Dv)
+		b.sums = append(b.sums, b.load(F, m.bin(OpAdd, U, m.bin(OpMul, U, rloc, m.u32(b.Vp)), m.bin(OpAdd, U, dd, m.u32(g.aOff))), -1))
 	}
 }
 
@@ -1271,8 +1339,8 @@ func (b *flashBuild) weighted() {
 // trip's last barrier (the loop's StepsLast).
 func (b *flashBuild) rescaled(f, u int) int {
 	U, F, m, g := ir.U32, ir.F32, b.m, b.g
-	rloc, dd := b.split(u, g.TR*b.Dv, b.Dv)
-	e := m.bin(OpAdd, U, m.bin(OpMul, U, rloc, m.u32(b.Dv)), dd)
+	rloc, dd := b.split(u, g.TR*b.Vp, b.Vp)
+	e := m.bin(OpAdd, U, m.bin(OpMul, U, rloc, m.u32(b.Vp)), dd)
 	alpha := b.load(F, m.bin(OpAdd, U, rloc, m.u32(g.sOff+2*(g.TR+1))), b.P)
 	return m.add(Node{Op: OpFma, Type: F, A: f, B: alpha, C: b.load(F, m.bin(OpAdd, U, e, m.u32(g.aOff)), b.P)})
 }

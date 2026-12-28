@@ -78,7 +78,10 @@ type attendInputs struct {
 // row's first attended position moved by one, and the sinks zeroed; with
 // a bias, the bias zeroed and the definitions by the wrong distance's sign
 // and clamped past the extent must not be what the form computes, and with
-// a row's sinks, every row's taken as the first's must fail.
+// a row's sinks, every row's taken as the first's must fail. The head
+// widths 8 to 128 are swept, those the unit's tiles do not divide among
+// them, in both pool layouts and split, the output past the call's rows a
+// guard.
 func TestComposedGPUAttendRows(t *testing.T) {
 	testlock.GPU(t)
 	devs := openDevices()
@@ -137,6 +140,16 @@ func TestComposedGPUAttendRows(t *testing.T) {
 		{attendRowsCase{12, 2, 128, 0, true, true}, attendInputs{regs: true}},
 		{attendRowsCase{10, 2, 128, 0, false, false}, attendInputs{ctx: 8192, regs: true}},
 		{attendRowsCase{10, 2, 128, 0, true, true}, attendInputs{regs: true}},
+	}
+	for _, dim := range []int{8, 24, 40, 72, 80, 96, 112, 128} {
+		cases = append(cases, []struct {
+			c  attendRowsCase
+			in attendInputs
+		}{
+			{attendRowsCase{8, 2, dim, 0, false, false}, attendInputs{}},
+			{attendRowsCase{8, 2, dim, 0, true, false}, attendInputs{typed: true}},
+			{attendRowsCase{8, 2, dim, 0, false, false}, attendInputs{ctx: 8192, split: 2}},
+		}...)
 	}
 	matrices, cuda := 0, false
 	for _, d := range devs {
