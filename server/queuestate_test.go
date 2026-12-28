@@ -41,7 +41,7 @@ func heldReportsWait(t *testing.T, admitAll bool) error {
 	e := New(admitConfig(cfg))
 	t.Cleanup(e.Close)
 	lm, err := e.LoadModel(LoadOptions{Path: modelPath(t, deviceModel), ModelID: "dev", DeviceIDs: []string{"gpu:0"},
-		tierConfig: func(c *gpu.Config) { c.KVPage = 16 }})
+		tierConfig: func(c *gpu.Config) { c.KVPage = 64 }})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -930,10 +930,11 @@ type Stats struct {
 	// device writes (histhost.go), each layer's apart.
 	HostCopyPages, HostReadPages int
 	// RecPointsKept and RecPointsLoaded count a linear block's restore
-	// points copied into a snapshot on the card and back (recshare.go), and
+	// points copied into a snapshot on the card and back (recshare.go),
 	// RecPointsHomed those a release read back for the host's prefix cache
-	// (homeRecs).
-	RecPointsKept, RecPointsLoaded, RecPointsHomed int
+	// (homeRecs), and RecPointsDropped those a shortage freed
+	// (dropRecSnaps).
+	RecPointsKept, RecPointsLoaded, RecPointsHomed, RecPointsDropped int
 	// KVStreamPasses counts attention passes over evicted history.
 	KVStreamPasses int
 	// KVStreamWidth is the narrowest pass over evicted history any call ran,
@@ -1439,6 +1440,7 @@ func (s *Stats) add(o Stats) {
 	s.HostReadPages += o.HostReadPages
 	s.RecPointsKept += o.RecPointsKept
 	s.RecPointsHomed += o.RecPointsHomed
+	s.RecPointsDropped += o.RecPointsDropped
 	s.RecPointsLoaded += o.RecPointsLoaded
 	s.KVStreamPasses += o.KVStreamPasses
 	if o.KVStreamWidth > 0 && (s.KVStreamWidth == 0 || o.KVStreamWidth < s.KVStreamWidth) {

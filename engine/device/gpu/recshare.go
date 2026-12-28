@@ -117,8 +117,15 @@ func (g *devTier) recSnapSlot(li int) *recSnap {
 		g.recSnaps[li] = append(ss[:0], ss[1:]...)
 		return sn
 	}
-	before, why := g.stateHold(uint64(max(l.recC, 1)+l.recS)*4, nil)
-	if why != nil {
+	// A snapshot takes free room only: it is a cache, and paging a block
+	// out for it would cost every step what a restore saves once.
+	before, ok := g.roomHold(uint64(max(l.recC, 1)+l.recS) * 4)
+	if !ok {
+		if ss := g.recSnaps[li]; len(ss) > 0 {
+			sn := ss[0]
+			g.recSnaps[li] = append(ss[:0], ss[1:]...)
+			return sn
+		}
 		return nil
 	}
 	defer g.unclaim(before)
@@ -194,6 +201,35 @@ func (g *devTier) homeRecs(li int) {
 		g.homedRecs = append(g.homedRecs, h)
 		g.RecPointsHomed++
 	}
+}
+
+// dropRecSnaps frees restore points until n bytes fit, the oldest of the
+// block keeping the most first, and reports whether they do: the prefix
+// cache's points give way to a block's weights and a history, which a
+// restore that misses one only reads from further back. None goes while
+// snapRecs has copies queued into them. Callers hold g.mu.
+func (g *devTier) dropRecSnaps(n uint64) bool {
+	for !g.room(n) {
+		if len(g.snapList) > 0 {
+			return false
+		}
+		li, most := -1, 0
+		for b, ss := range g.recSnaps {
+			if len(ss) > most || len(ss) == most && most > 0 && b < li {
+				li, most = b, len(ss)
+			}
+		}
+		if li < 0 {
+			return false
+		}
+		ss := g.recSnaps[li]
+		sn := ss[0]
+		g.recSnaps[li] = append(ss[:0], ss[1:]...)
+		freeKV2(sn.c, sn.s)
+		g.refund(sn.bytes)
+		g.RecPointsDropped++
+	}
+	return true
 }
 
 // freeRecSnaps frees block li's snapshots. Callers hold g.mu.

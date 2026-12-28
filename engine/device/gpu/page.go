@@ -899,7 +899,7 @@ func (g *devTier) pageInHold(li, lo, hi int) bool {
 	// already held and is absent only after trim took it. Without room the
 	// page-in proceeds without it and packs on the host. Passing the bytes this
 	// block still owes keeps the staging from taking the page-in's room.
-	if need := l.pg.bytes + l.pg.round; !g.kvCompact(need, nil) && !g.reclaim(need, li, lo, hi) && !g.fromPeers(need, false, true) {
+	if need := l.pg.bytes + l.pg.round; !g.kvCompact(need, nil) && !g.reclaim(need, li, lo, hi) && !g.dropRecSnaps(need) && !g.fromPeers(need, false, true) {
 		// reclaim's wait for a held victim lets g.mu go: another session may
 		// have paged this block in meanwhile, into the very room asked for.
 		if l.pg.in {
@@ -915,7 +915,7 @@ func (g *devTier) pageInHold(li, lo, hi int) bool {
 	// spend it between the reclaim and the uploads.
 	before, held := g.claim(l.pg.bytes + l.pg.round + g.reserved() + g.slack())
 	if !held {
-		if need := l.pg.bytes + l.pg.round; g.reclaim(need, li, lo, hi) || g.fromPeers(need, false, true) {
+		if need := l.pg.bytes + l.pg.round; g.reclaim(need, li, lo, hi) || g.dropRecSnaps(need) || g.fromPeers(need, false, true) {
 			before, held = g.claim(l.pg.bytes + l.pg.round + g.reserved() + g.slack())
 		}
 		if !held {

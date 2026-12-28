@@ -125,7 +125,7 @@ func heldOnDevice(st *Instance) uint64 {
 }
 
 // TestAParkedSessionResumesWhereItsBlockMoved: a session sharing its history,
-// every block on the card, moves one attention block to the CPU device, parks
+// every block on the card but one attention block on the CPU device, parks
 // as a server parks it (that block's pages go out to the store, pinned), and
 // while it is parked the instance moves the block back onto the card -- as
 // the server's orchestrator does while a long prompt beside it outgrows the
@@ -176,7 +176,7 @@ func TestAParkedSessionResumesWhereItsBlockMoved(t *testing.T) {
 			n := min(40, ctx-len(prompt)-4)
 			half := n / 2
 			shared := NewSharedStore()
-			start := func(share bool) *Instance {
+			start := func() *Instance {
 				st := testInstance(t, m, ctx, append(append([]Option(nil), io...), withKVPage(kvKeyTile))...)
 				if err := st.SetDevice(g); err != nil {
 					t.Fatal(err)
@@ -186,17 +186,9 @@ func TestAParkedSessionResumesWhereItsBlockMoved(t *testing.T) {
 					t.Skipf("CARD TOO SMALL: placed %d of %d blocks (%s) -- this gate proved nothing here",
 						st.GPULayers(), m.Cfg.NLayer, g.Err())
 				}
-				if share {
-					if err := st.SetCacheKey("park/moved/" + name); err != nil {
-						t.Fatal(err)
-					}
-					if err := st.ShareKV(shared); err != nil {
-						t.Fatal(err)
-					}
-				}
 				return st
 			}
-			solo := start(false)
+			solo := start()
 			lg, err := solo.Prefill(prompt)
 			if err != nil {
 				t.Fatal(err)
@@ -204,33 +196,65 @@ func TestAParkedSessionResumesWhereItsBlockMoved(t *testing.T) {
 			want, _ := decodeIDs(t, solo, Greedy(lg), n)
 			solo.Close()
 
-			st := start(true)
+			// A session of its own on the instance, as the server opens one,
+			// parked and resumed as no lease (As) while the instance places
+			// as no session in particular (Place).
+			st := start()
 			defer st.Close()
-			if lg, err = st.PrefillCached(prompt); err != nil {
+			sess, err := st.NewSession(ctx)
+			if err != nil {
 				t.Fatal(err)
 			}
-			got, next := decodeIDs(t, st, Greedy(lg), half)
-			if _, err := st.MoveBlocks(moved, moved+1, nn.CPU); err != nil {
-				t.Fatal(err)
+			defer sess.Close()
+			var got, rest []int32
+			var next int32
+			bind := func(f func(in *Instance) error) {
+				t.Helper()
+				var ferr error
+				if err := st.Bind(sess, func(in *Instance) { ferr = f(in) }); err != nil || ferr != nil {
+					t.Fatal(err, ferr)
+				}
 			}
-			ps, err := st.ParkInto(NewMemStore().Pinned())
+			bind(func(in *Instance) error {
+				if err := in.SetCacheKey("park/moved/" + name); err != nil {
+					return err
+				}
+				if err := in.ShareKV(shared); err != nil {
+					return err
+				}
+				if _, err := in.MoveBlocks(moved, moved+1, nn.CPU); err != nil {
+					return err
+				}
+				lg, err := in.PrefillCached(prompt)
+				if err != nil {
+					return err
+				}
+				got, next = decodeIDs(t, in, Greedy(lg), half)
+				return nil
+			})
+			var ps ParkStats
+			st.As(sess, func(in *Instance) { ps, err = in.ParkInto(NewMemStore().Pinned()) })
 			if err != nil {
 				t.Fatal(err)
 			}
 			if ps.PagesOut == 0 {
 				t.Fatalf("block %d on the CPU device sent no page out at the park: the gate resumes nothing from the store", moved)
 			}
-			if _, err := st.MoveBlocks(moved, moved+1, dev); err != nil {
-				t.Fatal(err)
+			if perr := st.Place(func(in *Instance) { _, err = in.MoveBlocks(moved, moved+1, dev) }); perr != nil || err != nil {
+				t.Fatal(perr, err)
 			}
 			if !st.devAt(moved) {
 				t.Fatalf("block %d did not go back onto %s while the session was parked", moved, dev)
 			}
-			in, err := st.Resume()
+			var in int
+			st.As(sess, func(i *Instance) { in, err = i.Resume() })
 			if err != nil {
 				t.Fatal(err)
 			}
-			rest, _ := decodeIDs(t, st, next, n-half)
+			bind(func(i *Instance) error {
+				rest, _ = decodeIDs(t, i, next, n-half)
+				return nil
+			})
 			got = append(got, rest...)
 			if !slices.Equal(got, want) {
 				t.Fatalf("parked with block %d on the CPU, resumed with it on %s: %v\nsolo %v", moved, dev, got, want)
