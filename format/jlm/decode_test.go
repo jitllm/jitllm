@@ -82,7 +82,10 @@ func TestDecodeMatchesThePacker(t *testing.T) {
 		return uint32(rng.IntN(2))<<15 | uint32(8+rng.IntN(15))<<10 | uint32(rng.IntN(1024))
 	}
 	checked := 0
-	for c := TypeNone + 1; c.Valid(); c++ {
+	for c := TypeNone + 1; c <= typeMax; c++ {
+		if !c.Valid() {
+			continue
+		}
 		l, ok := Layout(c)
 		q, packed := packerOf(c)
 		if !ok || !packed {
@@ -208,7 +211,10 @@ func TestDecodeVerbatimMatchesTheDecoders(t *testing.T) {
 func TestDecodeWordIsFourCodes(t *testing.T) {
 	rng := rand.New(rand.NewPCG(3, 4))
 	stated := 0
-	for c := TypeNone + 1; c.Valid(); c++ {
+	for c := TypeNone + 1; c <= typeMax; c++ {
+		if !c.Valid() {
+			continue
+		}
 		l, ok := Layout(c)
 		if !ok {
 			continue

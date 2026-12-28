@@ -106,19 +106,26 @@ const (
 	// sharing a byte of the sc plane, four sub-blocks a word: the weight is
 	// d*sc*q - dmin*m.
 	TypeQ2S Type = 19
+
+	// Codes 20 to 26 are reserved: another build writes them for the
+	// importance-matrix grids (IQ2_XXS to IQ1_M), and this one refuses them
+	// rather than reading a container of one type as another.
+	typeReservedLo Type = 20
+	typeReservedHi Type = 26
+
 	// TypeIQ4 is GGUF's IQ4_NL packed: TypeIQ4S's code plane and table with
 	// TypeQ4's scales, an f16 d to each 32-wide block: the weight is
 	// d*Codes[q], the bias zero.
-	TypeIQ4 Type = 20
+	TypeIQ4 Type = 27
 	// TypeMX8P is MXFP8 packed: a byte plane of FP8-E4M3 codes, 32-wide,
 	// and TypeMX4's E8M0 d, the byte the exponent itself: the weight is
 	// 2^(e-127)*E4M3(q).
-	TypeMX8P Type = 21
+	TypeMX8P Type = 28
 	// TypeNV4P is NVFP4 packed: TypeMX4's code plane and table at 16 wide,
 	// the block's E4M3 scale the one-byte d, four rows to a word, and the
 	// row's f32 global scale, halved, its word of the sc plane: the weight is
 	// ((Codes[q]-12)*E4M3(d))*global/2.
-	TypeNV4P Type = 22
+	TypeNV4P Type = 29
 
 	typeMax = TypeNV4P
 )
@@ -129,7 +136,9 @@ func Retired(t Type) bool { return t == TypeMX8 || t == TypeNV4 }
 
 // Valid reports whether t is a code this format defines. A file carrying
 // anything else is refused rather than guessed at.
-func (t Type) Valid() bool { return t != TypeNone && t <= typeMax }
+func (t Type) Valid() bool {
+	return t != TypeNone && t <= typeMax && (t < typeReservedLo || t > typeReservedHi)
+}
 
 func (t Type) String() string {
 	switch t {

@@ -14,7 +14,10 @@ import (
 // fail nothing without this.
 func TestLayoutMatchesThePacker(t *testing.T) {
 	packed := 0
-	for c := TypeNone + 1; c.Valid(); c++ {
+	for c := TypeNone + 1; c <= typeMax; c++ {
+		if !c.Valid() {
+			continue
+		}
 		if Retired(c) {
 			continue
 		}

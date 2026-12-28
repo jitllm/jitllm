@@ -15,7 +15,10 @@ import (
 // stored verbatim ran 24 times slower than IQ4_XS on the same model.
 func TestEveryWeightTypeIsStoredPacked(t *testing.T) {
 	checked := 0
-	for c := TypeNone + 1; c.Valid(); c++ {
+	for c := TypeNone + 1; c <= typeMax; c++ {
+		if !c.Valid() {
+			continue
+		}
 		src, ok := SourceType(c)
 		if !ok || Verbatim(c) || Retired(c) {
 			continue
