@@ -162,6 +162,10 @@ func (p *Pool) SetSpinFor(d time.Duration) { p.run.SetSpinFor(d) }
 // Spinning reports what SetSpinning last chose.
 func (p *Pool) Spinning() bool { return p.run.Spinning() }
 
+// SpinBudget is how long the workers spin before parking at their next wait
+// (sched.Pool.SpinBudget).
+func (p *Pool) SpinBudget() time.Duration { return p.run.SpinBudget() }
+
 // Regions is how many parallel and serial regions the pool has run.
 func (p *Pool) Regions() (parallel, serial int64) { return p.run.Regions() }
 

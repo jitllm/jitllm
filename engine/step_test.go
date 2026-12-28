@@ -276,6 +276,12 @@ type stepResult struct {
 	// refFinite is every logit of the sessions alone finite: a reference
 	// that is not makes every comparison against it degenerate.
 	refFinite bool
+	// readAlone and readJoint are the bytes the device read back to the
+	// host over each arm's decode; padded is the rows of padding the joint
+	// steps ran beside their own (Stats.RowsPadded), subs their
+	// submissions.
+	readAlone, readJoint uint64
+	padded, subs         int
 }
 
 // stepPrompts is the sessions stepGate steps together, one prompt each.
@@ -333,6 +339,7 @@ func stepGate(t *testing.T, m *model.Model, g *gpu.GPU, apart bool, io ...Option
 	var fed [][]int32
 	var solo int32
 	toks := append([]int32(nil), next...)
+	_, read0 := g.Counters().HostReads()
 	for s := range steps {
 		if apart && s == mid {
 			solo = toks[0]
@@ -353,6 +360,7 @@ func stepGate(t *testing.T, m *model.Model, g *gpu.GPU, apart bool, io ...Option
 			toks[i] = Greedy(lg)
 		}
 	}
+	_, read1 := g.Counters().HostReads()
 	for _, st := range alone {
 		st.Close()
 		closed[st] = true
@@ -378,8 +386,9 @@ func stepGate(t *testing.T, m *model.Model, g *gpu.GPU, apart bool, io ...Option
 		}
 	}
 	s0 := g.Stats()
+	_, read2 := g.Counters().HostReads()
 	var got [][]float32
-	r := stepResult{steps: steps}
+	r := stepResult{steps: steps, readAlone: read1 - read0}
 	for s := range steps {
 		if apart && s == mid {
 			lg, err := together[0].Forward(solo)
@@ -406,6 +415,8 @@ func stepGate(t *testing.T, m *model.Model, g *gpu.GPU, apart bool, io ...Option
 		}
 	}
 	s1 := g.Stats()
+	_, read3 := g.Counters().HostReads()
+	r.readJoint, r.padded, r.subs = read3-read2, s1.RowsPadded-s0.RowsPadded, s1.Submits-s0.Submits
 	if rows := s1.SessionRows - s0.SessionRows; rows != steps*len(prompts) {
 		t.Fatalf("%d rows ran across sessions, want %d: Step went one Forward after another (%s)",
 			rows, steps*len(prompts), g.Err())
