@@ -61,7 +61,7 @@ func refdataSums() map[string]string {
 		"engine/testdata/decision/vllm-d3-edge.video.reference.json":                            "d34645690ffe26edbe8dc437d97be031ca70eddc1df283981b19ad2c1d38286a",
 		"engine/testdata/decision/voice.json":                                                   "cf519a28fd194bf218a920dc50390ece7978d0d25efeb78b9aeb8330100ea9fa",
 		"engine/testdata/ocr-invoice.png":                                                       "e567d2dcb952556c5f09553cf09eab9b4ccff64ac5fc3713fe6b8dc9e2666bbc",
-		"engine/testdata/picturegeom.sums":                                                      "c47db9f30c1c9ba4d3375f81f87ed299762b261f2a307e6380d8ec2e86fbb113",
+		"engine/testdata/picturegeom.sums":                                                      "f4ad4e564f9a023cb5f86144c5730ece5b88bc94c8f2a8d2e8782dc4e3aa0fc3",
 		"engine/testdata/quad-and-disc-392.png":                                                 "30e2d542603e606bff70fd19aab6b8c6e0ee59ab92ae16c01bd8d2b53b4b5d91",
 		"engine/testdata/quad-and-disc.png":                                                     "e073d451aca32185be959538851c1c2d7a00098a40330c548d31b19ec2aa56af",
 		"format/quant/testdata/iq4_nl.json":                                                     "9f25ed30a2fd830179ccde3566d50bda4ee51c698263572398258c978ffae55b",

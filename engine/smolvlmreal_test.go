@@ -14,7 +14,8 @@ import (
 	"github.com/jitllm/jitllm/model"
 )
 
-// TestSmolVLMRealMatchesTransformers holds SmolVLM-256M's stated tower to
+// TestSmolVLMRealMatchesTransformers holds the stated towers of SmolVLM-256M
+// and Granite-Docling (one processor class, each publisher's own config) to
 // transformers' Idefics3ImageProcessor, vision model and connector in
 // float32 on the photo (scripts/smolvlmreal.py), the container converted
 // with the publisher's preprocessor_config.json: the photo cut into the
@@ -26,12 +27,18 @@ import (
 // int8). The tiles read in reverse order and a grey picture of the photo's
 // size are the violations.
 func TestSmolVLMRealMatchesTransformers(t *testing.T) {
-	dir := testmodels.Path("vlmb/hf/SmolVLM-256M-Instruct")
+	for _, name := range []string{"SmolVLM-256M-Instruct", "granite-docling-258M"} {
+		t.Run(name, func(t *testing.T) { idefics3RealMatchesTransformers(t, name) })
+	}
+}
+
+func idefics3RealMatchesTransformers(t *testing.T, name string) {
+	dir := testmodels.Path("vlmb/hf/" + name)
 	gold := filepath.Join(dir, "goldens")
 	if _, err := os.Stat(filepath.Join(gold, "photo.features.f32")); err != nil {
 		testmodels.Missing(t, "GOLDEN MISSING: %v -- run scripts/smolvlmreal.py (RULE 11)", err)
 	}
-	text, proj := testmodels.Path("SmolVLM-256M-Instruct-Q8_0.gguf"), testmodels.Path("mmproj-SmolVLM-256M-Instruct-Q8_0.gguf")
+	text, proj := testmodels.Path(name+"-Q8_0.gguf"), testmodels.Path("mmproj-"+name+"-Q8_0.gguf")
 	if !sourcePresent(text, proj) {
 		testmodels.Missing(t, "MODEL MISSING: %s and %s (RULE 11)", text, proj)
 	}
