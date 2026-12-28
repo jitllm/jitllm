@@ -236,9 +236,43 @@ func (r *Registry) formCodes(req Request) ([]*Kernel, []PartCode, error) {
 	r.cache.clock("lower", time.Since(t0))
 	if err == nil {
 		r.callWork(ks, codes, req)
-		codes, err = r.untailed(req, prof, ks, codes)
+		var induced map[KernelAt]bool
+		ks, codes, induced = r.induced(req, prof, ks, codes)
+		codes, err = r.untailed(req, prof, ks, codes, induced)
 	}
 	return ks, codes, err
+}
+
+// induced is ks and codes, their lowering, or the request formed again with
+// the kernels that kept a scalar loop's iteration in a general register and
+// spilled carrying it as a vector word (Kernel.Induced), whichever spills
+// less, and the kernels formed so: an iteration a general register holds
+// leaves the kernel's other words one register fewer.
+func (r *Registry) induced(req Request, prof Profile, ks []*Kernel, codes []PartCode) ([]*Kernel, []PartCode, map[KernelAt]bool) {
+	if len(codes) != len(ks) {
+		return ks, codes, nil
+	}
+	spilled := map[KernelAt]bool{}
+	for i, k := range ks {
+		if k.Kept && codes[i].Code.Regs.Stack > 0 {
+			spilled[k.at()] = true
+		}
+	}
+	if len(spilled) == 0 {
+		return ks, codes, nil
+	}
+	ks2, err := r.formAgain(req, prof, nil, spilled)
+	if err != nil {
+		return ks, codes, nil
+	}
+	t0 := time.Now()
+	codes2, err := r.Lower(ks2, req.Device)
+	r.cache.clock("lower", time.Since(t0))
+	if err != nil || stackRefs(codes2) >= stackRefs(codes) {
+		return ks, codes, nil
+	}
+	r.callWork(ks2, codes2, req)
+	return ks2, codes2, spilled
 }
 
 // callWork marks codes, the lowering of ks, with their calls' work at
@@ -299,7 +333,7 @@ func (r *Registry) formKernels(req Request) ([]*Kernel, error) {
 // spills less: a base taken past the tails holds a register through the
 // loop around, which pays where it keeps the walk off the stack and costs
 // where the loop had no register to spare.
-func (r *Registry) untailed(req Request, prof Profile, ks []*Kernel, codes []PartCode) ([]PartCode, error) {
+func (r *Registry) untailed(req Request, prof Profile, ks []*Kernel, codes []PartCode, induced map[KernelAt]bool) ([]PartCode, error) {
 	tailed := map[KernelAt]bool{}
 	for _, k := range ks {
 		if k.Tailed {
@@ -309,7 +343,7 @@ func (r *Registry) untailed(req Request, prof Profile, ks []*Kernel, codes []Par
 	if len(tailed) == 0 || stackRefs(codes) == 0 {
 		return codes, nil
 	}
-	ks2, err := r.formWith(req, prof, tailed)
+	ks2, err := r.formAgain(req, prof, tailed, induced)
 	if err != nil {
 		return codes, nil
 	}
@@ -335,6 +369,12 @@ func stackRefs(codes []PartCode) int {
 // formWith is formKernels through the passes of prof, the kernels at
 // untailed formed with their tail accesses counting (Kernel.Untailed).
 func (r *Registry) formWith(req Request, prof Profile, untailed map[KernelAt]bool) ([]*Kernel, error) {
+	return r.formAgain(req, prof, untailed, nil)
+}
+
+// formAgain is formWith with the kernels at induced formed carrying their
+// scalar loops' iterations as vector words (Kernel.Induced).
+func (r *Registry) formAgain(req Request, prof Profile, untailed, induced map[KernelAt]bool) ([]*Kernel, error) {
 	sp := newExprSplit()
 	for at := range untailed {
 		sp.untailed[at] = true
@@ -357,7 +397,7 @@ func (r *Registry) formWith(req Request, prof Profile, untailed map[KernelAt]boo
 			k.Crowded, k.Folds, k.Unvector, k.Uninit = sp.crowded[k.at()], foldsAPass(p), sp.unvector[k.Of], sp.uninit[k.at()]
 			k.Sweep = p.Sweep
 			k.Unrolls, k.Uninduced = sp.unrolls[k.at()], sp.uninduced[k.at()]
-			k.Copied, k.Untailed = sp.copied[k.at()], sp.untailed[k.at()]
+			k.Copied, k.Untailed, k.Induced = sp.copied[k.at()], sp.untailed[k.at()], induced[k.at()]
 			k.Apart = req.Apart
 			k.Own = k.ownWrites()
 			k.Capacity = liveOf(p, req.Step, req.Graph)

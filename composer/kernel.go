@@ -45,8 +45,16 @@ type Kernel struct {
 	Positions *Positions
 	// Uninduced, where set, is a kernel whose carried iterations had a
 	// vector word read an iteration no broadcast was made of: its scalar
-	// loops keep their iterations where scalar code reads them (Induction).
+	// loops keep their iterations where scalar code reads them (Induction),
+	// Induced notwithstanding.
 	Uninduced bool
+	// Induced, where set, is a kernel formed again with its scalar loops'
+	// iterations carried where scalar code reads them, as vector words:
+	// kept in general registers, they spilled (Registry.induced).
+	Induced bool
+	// Kept is a kernel whose scalar loops kept an iteration scalar code
+	// reads (Induction): what a spill of it is formed again for.
+	Kept bool
 	// Uninit, where set, is a kernel whose initializer takes (Cursor.Init)
 	// the registers refused: its cursors take none.
 	Uninit bool

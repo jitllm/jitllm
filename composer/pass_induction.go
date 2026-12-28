@@ -21,19 +21,26 @@ func (Induction) Name() string { return "induction" }
 func (p Induction) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
 
 func (p Induction) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
-	m := p.induce(k, k.Uninduced)
+	m, kept := p.induce(k, k.Uninduced || !k.Induced)
+	if kept {
+		if m == nil {
+			m = k.clone()
+		}
+		m.Kept = true
+	}
 	if m == nil {
 		return nil, false, nil
 	}
 	return []*Kernel{m}, true, nil
 }
 
-// induce is k with its iterations carried, nil where none is. With
-// scalar, a scalar loop's iteration read by scalar code stays the
-// iteration: a fold of it is a vector word, and the code around it would
-// be made vector with it.
-func (p Induction) induce(k *Kernel, scalar bool) *Kernel {
+// induce is k with its iterations carried, nil where none is, and whether
+// a scalar loop kept one. With scalar, a scalar loop's iteration read by
+// scalar code stays the iteration, in its general register: a fold of it
+// is a vector word, and the code around it would be made vector with it.
+func (p Induction) induce(k *Kernel, scalar bool) (*Kernel, bool) {
 	var m *Kernel
+	kept := false
 	live, addr, vw := k.Live(), k.addressNodes(), k.VectorWords()
 	vec := map[int]int{}
 	for c := range k.Loops {
@@ -58,6 +65,7 @@ func (p Induction) induce(k *Kernel, scalar bool) *Kernel {
 			mixed = nil
 		}
 		if scalar && l.Lanes == 0 && from == it && !slices.ContainsFunc(data, func(r int) bool { return vw[r] }) {
+			kept = kept || len(data) > 0
 			continue
 		}
 		if len(data) == 0 && len(mixed) == 0 {
@@ -143,7 +151,7 @@ func (p Induction) induce(k *Kernel, scalar bool) *Kernel {
 			}
 		}
 	}
-	return m
+	return m, kept
 }
 
 // addressNodes is the nodes that feed an index a load or a store reads,
