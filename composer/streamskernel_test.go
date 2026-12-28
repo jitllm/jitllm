@@ -10,20 +10,22 @@ import (
 )
 
 // TestStreamsRefusedPerKernel forms a part of a 2048-row and two 512-row
-// Q4_K matvecs on a CPU of 14 workers. The 512-row kernels' calls are too
-// short to take their planes apart, and the registers refuse their walk of
-// every plane in one rows loop: those kernels alone are formed again, their
-// planes apart (Crowded), and every matvec of the part streams.
+// Q2_K matvecs on a CPU of 14 workers at the SSE tier. The 512-row kernels'
+// calls are too short to take their planes apart, and the registers refuse
+// their walk of every plane in one rows loop: those kernels alone are formed
+// again, their planes apart (Crowded), and every matvec of the part streams.
 func TestStreamsRefusedPerKernel(t *testing.T) {
-	q4k, _ := jlm.TypeOf(quant.Q4_K)
+	q2k, _ := jlm.TypeOf(quant.Q2_K)
+	dev := cpuDevice(cpuArm{tg: cpu.New(cpu.AtTier(cpu.TierSSE))})
+	dev.Slots = 14
 	b := graph.New()
 	x := b.In("x", 2048)
 	b.Out(b.MatVec(x, jlm.RoleAttnQ, 2048), b.MatVec(x, jlm.RoleAttnK, 512), b.MatVec(x, jlm.RoleAttnV, 512))
 	req := Request{
 		Graph:   b.G,
-		Formats: map[jlm.Role]jlm.Type{jlm.RoleAttnQ: q4k, jlm.RoleAttnK: q4k, jlm.RoleAttnV: q4k},
+		Formats: map[jlm.Role]jlm.Type{jlm.RoleAttnQ: q2k, jlm.RoleAttnK: q2k, jlm.RoleAttnV: q2k},
 		Step:    Step{Rows: 1, Page: 64, Keys: 1, ActWindow: 32},
-		Device:  Device{Kind: DeviceCPU, Slots: 14, Lanes: 8, ISA: uint64(cpu.Probe().ISA()), ExactDiv: true},
+		Device:  dev,
 	}
 	reg := Default()
 	ks, err := reg.formKernels(req)
