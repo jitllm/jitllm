@@ -183,8 +183,16 @@ func jlmOfPair(t testing.TB, path, mmproj string) string {
 
 // convertPair is jlmOfPair without a test: the container's path, or why there
 // is none.
-func convertPair(path, mmproj string) (string, error) {
-	if src, suffix, ok := restatedFixture(path); ok && mmproj == "" {
+func convertPair(path, mmproj string) (string, error) { return convertJoined(path, mmproj, "") }
+
+// convertJoined is convertPair for a GGUF joined to its prediction head
+// published alone (convert.WithHead, as `jitllm convert -head` converts it),
+// when head is not "".
+func convertJoined(path, mmproj, head string) (string, error) {
+	if head != "" && (strings.HasSuffix(path, jlm.Ext) || isDir(path)) {
+		return "", fmt.Errorf("%s: a head joins a GGUF trunk, and this is not one", path)
+	}
+	if src, suffix, ok := restatedFixture(path); ok && mmproj == "" && head == "" {
 		return convertTwoState(src, suffix)
 	}
 	if strings.HasSuffix(path, jlm.Ext) {
@@ -192,14 +200,14 @@ func convertPair(path, mmproj string) (string, error) {
 		// beside it; one that opens passes straight through.
 		return path, fresh.Container(path)
 	}
-	if base, ok := strings.CutSuffix(path, readsTwoSuffix); ok && mmproj == "" {
+	if base, ok := strings.CutSuffix(path, readsTwoSuffix); ok && mmproj == "" && head == "" {
 		return readingTwo(base)
 	}
 	// A HuggingFace directory converts through the safetensors path to a
 	// container beside its real files, named for the directory; named with
 	// q8Suffix, its matrices quantized to Q8_0 (convert.WithQ8).
 	dir, q8 := strings.CutSuffix(path, q8Suffix)
-	if fi, err := os.Stat(dir); err == nil && fi.IsDir() && mmproj == "" {
+	if fi, err := os.Stat(dir); err == nil && fi.IsDir() && mmproj == "" && head == "" {
 		real, err := filepath.EvalSymlinks(dir)
 		if err != nil {
 			return "", err
@@ -221,13 +229,19 @@ func convertPair(path, mmproj string) (string, error) {
 	if cfg, ok := modelConfigs()[filepath.Base(path)]; ok {
 		opts = append(opts, convert.WithModelConfig(testmodels.Path(cfg)))
 	}
+	if head != "" {
+		// Named for both files: the joined container is neither the trunk's
+		// nor the head's.
+		tag += "-with-" + strings.TrimSuffix(filepath.Base(head), filepath.Ext(head))
+		opts = append(opts, convert.WithHead(head))
+	}
 	dst := strings.TrimSuffix(path, filepath.Ext(path)) + tag + jlm.Ext
 	if mmproj != "" {
 		// A distinct destination: the merged container is not the text-only one
 		// and must not be served from its cache.
 		dst = strings.TrimSuffix(path, filepath.Ext(path)) + tag + "-vlm" + jlm.Ext
 	}
-	if !sourcePresent(path, mmproj) {
+	if !sourcePresent(path, mmproj, head) {
 		return containerAlone(dst, path)
 	}
 	si, err := os.Stat(path)
@@ -237,8 +251,10 @@ func convertPair(path, mmproj string) (string, error) {
 	// Cached: conversion is deterministic, so a container newer than its
 	// source is the one this would produce, provided this build can still
 	// read it.
-	if mi, err := os.Stat(mmproj); mmproj != "" && err == nil && mi.ModTime().After(si.ModTime()) {
-		si = mi // the newer of the two inputs decides staleness
+	for _, in := range []string{mmproj, head} {
+		if mi, err := os.Stat(in); in != "" && err == nil && mi.ModTime().After(si.ModTime()) {
+			si = mi // the newest input decides staleness
+		}
 	}
 	if writtenByThisBuild(dst, si.ModTime()) {
 		return dst, nil
