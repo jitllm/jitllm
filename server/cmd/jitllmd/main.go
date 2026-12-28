@@ -209,6 +209,9 @@ func serve(args []string) {
 	loadCores := fs.Int("load-cores", 0,
 		"the CPU cores a model loading beside another composes on, every other model's CPU work running on the rest "+
 			"for the composition's length: 0 the engine's default, -1 none lent (the load composes on every core)")
+	composeKeep := fs.Uint64("compose-keep", 0,
+		"the bytes of composed CPU forms kept once no loaded model holds them, so a model loaded again finds them: "+
+			"0 keeps none")
 	turnLeases := fs.Int("turn-leases", 0,
 		"share a load's cards among the models loaded on the same cards a turn at a time: n leases n tokens, handed "+
 			"back between tokens when another model's request nears its deadline; -1 a whole phase; 0 no turns")
@@ -398,6 +401,7 @@ func serve(args []string) {
 		KVF16:            kvWidth,
 		NoReoffer:        !*reoffer,
 		LoadCores:        *loadCores,
+		ComposeKeep:      *composeKeep,
 		KeepFree:         keep,
 		HostPageCache:    &cacheSize,
 		OffHeap:          goheap.OffHeap,
