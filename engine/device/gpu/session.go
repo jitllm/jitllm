@@ -276,31 +276,37 @@ func (g *devTier) awaitRec(sid uint64) {
 }
 
 // claimRecOf is claimRec for a caller not holding g.mu.
-func (g *devTier) claimRecOf(sid uint64) {
+func (g *devTier) claimRecOf(sid uint64) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.claimRec(sid)
+	return g.claimRec(sid)
 }
 
 // RecWaits is nn.RecOnUser.
 func (s *gpuSession) RecWaits() bool { return s.waits }
 
 // claim takes the waiting session's seats before a call that reads or writes
-// its recurrent state, with no other session's call on the devices.
-func (s *gpuSession) claim() {
+// its recurrent state, with no other session's call on the devices. It
+// reports whether every seat was had; one that was not is asked again at
+// the next call.
+func (s *gpuSession) claim() bool {
 	if !s.waits {
-		return
+		return true
 	}
-	s.waits = false
 	ds := s.enter()
 	defer s.leave(ds)
+	ok := true
 	for _, d := range ds {
-		d.claimRecOf(s.sid)
+		ok = d.claimRecOf(s.sid) && ok
 	}
+	s.waits = !ok
+	return ok
 }
 
 func (s *gpuSession) Layers(lo, hi, pos, n int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
-	s.claim()
+	if !s.claim() {
+		return false
+	}
 	ds := s.step()
 	defer s.leave(ds)
 	s.inputsTo(ds)
@@ -367,13 +373,17 @@ func (s *gpuSession) MapKV(li, page int, key string, end int) bool {
 // SnapRec, HasRec and LoadRec are the tier's for this session's state
 // (nn.RecShareDevice, recshare.go).
 func (s *gpuSession) SnapRec(li, n int, key string) bool {
-	s.claim()
+	if !s.claim() {
+		return false
+	}
 	defer s.leave(s.enter())
 	return s.g.recShare(s.sid, li, n, key, 0)
 }
 
 func (s *gpuSession) SnapRecs(lis []int32, n int, key string) bool {
-	s.claim()
+	if !s.claim() {
+		return false
+	}
 	defer s.leave(s.enter())
 	return s.g.snapRecs(s.sid, lis, n, key)
 }
@@ -395,7 +405,9 @@ func (s *gpuSession) HasRec(li int, key string) bool {
 }
 
 func (s *gpuSession) LoadRec(li int, key string) bool {
-	s.claim()
+	if !s.claim() {
+		return false
+	}
 	defer s.leave(s.enter())
 	return s.g.recShare(s.sid, li, 0, key, 2)
 }
@@ -430,7 +442,12 @@ func (s *gpuSession) SettleSqueeze() {
 	s.g.SettleSqueeze()
 }
 
+// A reservation of no positions is a history's move with nothing to move:
+// it claims no seat.
 func (s *gpuSession) ReserveKVSeqs(bases, ends []int) bool {
+	if anyOver(ends, 0) && !s.claim() {
+		return false
+	}
 	defer s.leave(s.step())
 	return s.g.reserveKVSeqs(s.sid, bases, ends)
 }
@@ -455,18 +472,29 @@ func (s *gpuSession) ChunkRows() int { return s.g.ChunkRows() }
 // on (nn.BlockHolder).
 func (s *gpuSession) HoldsBlock(li int) bool { return s.g.holdsBlock(s.sid, li) }
 
+// MigrateRec is the tier's for this session's state. A state going home
+// claims no seat: a block the session holds none in has no state on the
+// card to read.
 func (s *gpuSession) MigrateRec(li int, conv, state []float32, toDevice bool) bool {
-	s.claim()
+	if toDevice && !s.claim() {
+		return false
+	}
 	defer s.leave(s.enter())
 	return s.g.migrateRec(s.sid, li, conv, state, toDevice)
 }
 
 func (s *gpuSession) ReserveKV(pos int) bool {
+	if pos > 0 && !s.claim() {
+		return false
+	}
 	defer s.leave(s.step())
 	return s.g.reserveKV(s.sid, pos, false)
 }
 
 func (s *gpuSession) ReserveKVKept(pos int) bool {
+	if pos > 0 && !s.claim() {
+		return false
+	}
 	defer s.leave(s.step())
 	return s.g.reserveKV(s.sid, pos, true)
 }
@@ -676,4 +704,9 @@ func (s *gpuSession) SetFrameBudget(f *jlm.File, bytes uint64) { s.g.SetFrameBud
 
 func (s *gpuSession) FramesOf(dev string, f *jlm.File) *jlm.Frames {
 	return s.g.FramesOf(dev, f)
+}
+
+// anyOver reports whether any of v is above n.
+func anyOver(v []int, n int) bool {
+	return slices.ContainsFunc(v, func(x int) bool { return x > n })
 }

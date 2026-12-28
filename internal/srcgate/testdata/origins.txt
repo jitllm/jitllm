@@ -1119,7 +1119,7 @@ limit	engine/device/gpu/layer.go	"a bidirectional chunk this device has no batch
 limit	engine/device/gpu/layer.go	"a chunk of a centred convolution this device has no batched scratch for"	the batched scratch does not fit
 bug	engine/device/gpu/layer.go	"a chunked attention of a different shape from the one this tier was built for"	a model's config changed under its placement: a model states one window (Config.SWAWindow, SWAChunked) and offers every causal block it or none (Instance.plan, windowFor), on a tier of one model's blocks
 context	engine/device/gpu/layer.go	"a second session's KV cache does not fit: %v"
-context	engine/device/gpu/layer.go	"a session's recurrent state does not fit: %v"
+context	engine/device/gpu/layer.go	"a session's recurrent state of %d bytes does not fit: %v"
 bug	engine/device/gpu/layer.go	"a sliding window of %d keys on a tier built for %d"	a model's config changed under its placement: a model states one window (Config.SWAWindow, SWAChunked) and offers every causal block it or none (Instance.plan, windowFor), on a tier of one model's blocks
 bug	engine/device/gpu/layer.go	"a submission that must run alone was prepared to run beside others"
 bug	engine/device/gpu/layer.go	"an empty block range [%d,%d) with no head"
