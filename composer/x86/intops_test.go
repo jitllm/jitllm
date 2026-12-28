@@ -42,6 +42,8 @@ func TestGPREncodings(t *testing.T) {
 		{"vpslld -0x80(%rsp),%ymm1,%ymm3", func(a *Buf) { a.VPSLLDMem(Y3, Y1, At(RSP, -128)) }, "c5f5f25c2480"},
 		{"vpsrad -0x80(%rsp),%ymm1,%ymm3", func(a *Buf) { a.VPSRADMem(Y3, Y1, At(RSP, -128)) }, "c5f5e25c2480"},
 		{"movq $0x0,-0x8(%rsp)", func(a *Buf) { a.MOVMemImm(At(RSP, -8), 0) }, "48c74424f800000000"},
+		{"movl $0x2a,-0x8(%rsp)", func(a *Buf) { a.MOVLMemImm(At(RSP, -8), 42) }, "c74424f82a000000"},
+		{"movl $0x80000007,0x4(%r9)", func(a *Buf) { a.MOVLMemImm(At(R9, 4), 0x80000007) }, "41c7410407000080"},
 		{"addq $0x1,-0x10(%rsp)", func(a *Buf) { a.ADDMemImm8(At(RSP, -16), 1) }, "48834424f001"},
 		{"addq $0x400,-0x18(%rsp)", func(a *Buf) { a.ADDMemImm32(At(RSP, -24), 1024) }, "48814424e800040000"},
 		{"mov $0x80808080,%r15d", func(a *Buf) { a.MOVLimm(R15, 0x80808080) }, "41bf80808080"},

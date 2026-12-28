@@ -56,6 +56,8 @@ func TestComposedCPUGatesOnSSE(t *testing.T) {
 		{"SampleGreedy", gateComposedCPUSampleGreedy},
 		{"DeltaRule", gateComposedCPUDeltaRule},
 		{"StateConv", gateComposedCPUStateConv},
+		{"StateWindowConvRows", gateComposedCPUStateWindowConvRows},
+		{"NGramTailRows", gateComposedCPUNGramTailRows},
 		{"LayerNorm", gateComposedCPULayerNorm},
 		{"Head", gateComposedCPUHead},
 		{"HeadStoresItsOutputs", gateCPUHeadStoresItsOutputs},

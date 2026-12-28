@@ -1612,7 +1612,7 @@ func (e *x86Lowerer) store(i int) {
 			e.fail("store %d: a half from a general register", i)
 			return
 		}
-		e.a.MOVLStore(m, e.reg(s.Val))
+		e.storeWord(m, s.Val)
 		return
 	}
 	if e.k.Bufs[s.Buf].Half {
@@ -1641,6 +1641,16 @@ func (e *x86Lowerer) store(i int) {
 		return
 	}
 	e.a.VMOVSSStore(m, e.reg(s.Val))
+}
+
+// storeWord stores word node v at m: a constant, which holds no register,
+// as the store's immediate.
+func (e *x86Lowerer) storeWord(m x86.Mem, v int) {
+	if nd := e.k.Nodes[v]; nd.Op == OpConst {
+		e.a.MOVLMemImm(m, uint32(nd.Imm))
+		return
+	}
+	e.a.MOVLStore(m, e.reg(v))
 }
 
 func (e *x86Lowerer) counter(c int) x86.Reg {

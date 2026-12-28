@@ -252,24 +252,28 @@ func (s *standIns) restore(r walked) walked {
 	}
 	for _, k := range r.out {
 		k.Name = s.name(k.Name)
-		k.eachOperand(func(o *Operand) {
-			if o.Kind == OperandValue && o.Value >= standInValue && int(o.Value-standInValue) < len(s.values) {
-				o.Value = s.values[o.Value-standInValue]
-			}
-			o.Name = s.name(o.Name)
-		})
+		k.eachOperand(func(o *Operand) { *o = s.back(*o) })
 	}
 	return r
 }
 
+// back is o with what s stood for put back.
+func (s *standIns) back(o Operand) Operand {
+	if o.Kind == OperandValue && o.Value >= standInValue && int(o.Value-standInValue) < len(s.values) {
+		o.Value = s.values[o.Value-standInValue]
+	}
+	o.Name = s.name(o.Name)
+	return o
+}
+
 // renamed is err naming what s stood for: a refusal of register pressure
-// keeps its kernels, which name parts and roles, not names, and its
-// message is given back.
+// keeps its kernels, the primitives they were made of given back what the
+// stand-ins stood for, and its message is given back.
 func (s *standIns) renamed(err error) error {
 	if pe, ok := err.(*PressureError); ok {
-		c := *pe
+		c := pe.renamed(s.back)
 		c.Err = s.renamed(pe.Err)
-		return &c
+		return c
 	}
 	msg := err.Error()
 	if strings.IndexByte(msg, 0) < 0 {
@@ -315,14 +319,17 @@ func (s *standIns) name(x string) string {
 }
 
 // eachOperand calls f on every operand k holds: its buffers', what it
-// writes at its points' own places and reaches of, and its running split's
-// partition.
+// writes at its points' own places, what it was made of and reaches of,
+// and its running split's partition.
 func (k *Kernel) eachOperand(f func(o *Operand)) {
 	for i := range k.Bufs {
 		f(&k.Bufs[i].Operand)
 	}
 	for i := range k.Own {
 		f(&k.Own[i])
+	}
+	for i := range k.Made {
+		f(&k.Made[i])
 	}
 	for i := range k.Reach {
 		f(&k.Reach[i].Operand)

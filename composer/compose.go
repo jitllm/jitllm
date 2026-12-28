@@ -289,8 +289,9 @@ func (r *Registry) generated(f Model, run []PartPlan, first int, s Step, sp *exp
 			if err != nil {
 				return nil, nil, fmt.Errorf("%s: %w", pp.Part, err)
 			}
-			k.Part, k.Of, k.Unfused, k.Unjam, k.Unpaired, k.Uncursored, k.Unsplit = pp.Part.Kind, first+i, sp.unfused[first+i], sp.unjammed[first+i], sp.unpaired[first+i], sp.uncursored[first+i], sp.unsplit[first+i]
-			k.Unwide, k.Unstreamed, k.Crowded, k.Folds, k.Unvector = sp.unwide[k.at()], sp.unstreamed[k.at()], sp.crowded[k.at()], foldsAPass(p), sp.unvector[first+i]
+			sp.mark(k, first+i, p.Out)
+			k.Part = pp.Part.Kind
+			k.Unwide, k.Unstreamed, k.Crowded, k.Folds = sp.unwide[k.at()], sp.unstreamed[k.at()], sp.crowded[k.at()], foldsAPass(p)
 			k.Sweep = p.Sweep
 			k.Uninit, k.Copied, k.Unrolls = sp.uninit[k.at()], sp.copied[k.at()], sp.unrolls[k.at()]
 			ks = append(ks, k)

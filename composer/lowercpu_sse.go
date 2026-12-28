@@ -767,7 +767,7 @@ func (e *x86Lowerer) storeSSE(i int) {
 			e.fail("store %d: a half from a general register", i)
 			return
 		}
-		e.a.MOVLStore(m, e.reg(s.Val))
+		e.storeWord(m, s.Val)
 		return
 	}
 	if e.k.Bufs[s.Buf].Half {

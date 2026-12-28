@@ -386,7 +386,8 @@ func settable(v reflect.Value) reflect.Value {
 // a kernel alike but in its names to name that kernel: a run's refusal of a
 // stand-in is held as any walk is (walkMemo.keep), so its message is given
 // back the names the stand-ins stood for, while it stays the refusal it was
-// (a PressureError of the same parts, of register pressure).
+// (a PressureError of register pressure, of the same parts), naming what its
+// kernel was made of as the kernel the memo replays it for.
 func TestARefusalOfAStandInNamesItsKernel(t *testing.T) {
 	m, err := newWalkMemo()
 	if err != nil {
@@ -395,12 +396,20 @@ func TestARefusalOfAStandInNamesItsKernel(t *testing.T) {
 	k := &Kernel{Name: "blk.7.ffn_up", Bufs: []Buf{{Operand: Operand{Kind: OperandWeight, Name: "blk.7.ffn_up.weight"}}}}
 	s := m.standIns(k)
 	c, _ := m.standIn(k, s, nil)
-	refused := &PressureError{Parts: []int{3}, Err: fmt.Errorf("%s: the floats do not fit the vector registers: %w", c.Name, ErrRegisterPressure)}
+	made := []MadeAt{{3, c.Bufs[0].Operand}}
+	refused := &PressureError{Made: [][]MadeAt{made}, Jammed: made, Err: fmt.Errorf("%s: the floats do not fit the vector registers: %w", c.Name, ErrRegisterPressure)}
 	other := fmt.Errorf("%s reads %s past its end", c.Name, c.Bufs[0].Operand.Name)
 	r := s.restore(walked{at: 2, errs: []error{refused, other}})
 	var pe *PressureError
-	if !errors.As(r.errs[0], &pe) || pe != r.errs[0] || !slices.Equal(pe.Parts, refused.Parts) || !errors.Is(pe, ErrRegisterPressure) {
-		t.Fatalf("the refusal replayed is no longer the refusal of parts %v: %v", refused.Parts, r.errs[0])
+	if !errors.As(r.errs[0], &pe) || pe != r.errs[0] || !errors.Is(pe, ErrRegisterPressure) {
+		t.Fatalf("the refusal replayed is no longer a refusal of register pressure: %v", r.errs[0])
+	}
+	want := []MadeAt{{3, k.Bufs[0].Operand}}
+	if len(pe.Made) != 1 || !slices.Equal(pe.Made[0], want) || !slices.Equal(pe.Jammed, want) {
+		t.Fatalf("the refusal replayed names %v (jammed %v), want the kernel's own %v", pe.Made, pe.Jammed, want)
+	}
+	if refused.Made[0][0] == want[0] {
+		t.Fatal("the stand-in's refusal named the kernel's own operand: the gate renamed nothing")
 	}
 	for i, want := range []string{"blk.7.ffn_up: the floats", "blk.7.ffn_up reads blk.7.ffn_up.weight past"} {
 		if got := r.errs[i].Error(); !strings.HasPrefix(got, want) || strings.IndexByte(got, 0) >= 0 {
