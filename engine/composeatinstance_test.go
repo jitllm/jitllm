@@ -343,6 +343,8 @@ func TestSpeculationComposesOnlyWithAnInstanceOnACard(t *testing.T) {
 		if st := sp.Stats(); st.Drafted == 0 {
 			t.Fatalf("round %d drafted nothing: no verification of several rows ran", round)
 		}
+		st := sp.Stats()
+		specRan(t, "a round on the card", true, st.Drafted, st.Accepted)
 		sp.Close()
 		in.Reset()
 	}

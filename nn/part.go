@@ -35,8 +35,8 @@ const (
 	// PartTower is a non-causal call's block whole: a picture's rows, one
 	// run (the card's runserve.go).
 	PartTower
-	// PartRows is a picture's rows apart from its blocks: a tower's entry
-	// or projector (the card's picrows.go).
+	// PartRows is rows apart from any block's step: a chained run's block,
+	// a part of its own over its input's rows (the card's picrows.go).
 	PartRows
 	// PartConv is a convolutional tower's block whole, at its input grid's
 	// rows.
