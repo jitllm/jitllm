@@ -1026,6 +1026,9 @@ type Stats struct {
 	// RecZeroSource counts the bytes of zeros those copies read, uploaded
 	// once a zeroing.
 	RecZeroSource uint64
+	// RecZeroKept is the zeros kept on the device for the next zeroing now,
+	// part of Allocated and of no charge.
+	RecZeroKept uint64
 	// RecZeroHost counts seat zeroings written from the host because the
 	// kept zeros could not be had on the device (recZeroLayers).
 	RecZeroHost int
@@ -1466,6 +1469,7 @@ func (s *Stats) add(o Stats) {
 	s.RecZeroBytes += o.RecZeroBytes
 	s.RecZeroCopies += o.RecZeroCopies
 	s.RecZeroSource += o.RecZeroSource
+	s.RecZeroKept += o.RecZeroKept
 	s.RecZeroHost += o.RecZeroHost
 	s.KVZeroCopies += o.KVZeroCopies
 	s.EmbedLaunches += o.EmbedLaunches
@@ -2178,6 +2182,9 @@ type devShared struct {
 	// of the delta state and of the convolution's window, in floats: what a
 	// buffer every block's state passes through is sized for.
 	recSeats map[uint64]recSeat
+	// recWaits is the sessions whose views take their recurrent state when
+	// they first run (RecOnUse), not when their blocks are offered.
+	recWaits map[uint64]bool
 	// recSnaps are the prefix cache's restore points of the linear blocks,
 	// by block, oldest first (recshare.go).
 	recSnaps map[int][]*recSnap
@@ -3014,6 +3021,7 @@ func (d *devTier) stats() Stats {
 	s.BudgetUsed, s.Slack, s.ResidentPageBytes = d.used, d.slack(), d.pageBytes
 	s.HistoryCopiesHeld = d.copiesHeld()
 	s.ComposedBytes, s.ComposedArena = d.instBytes, d.arenaBytes
+	s.RecZeroKept = d.recZerosBytes
 	d.eachLane(func(l *lane) {
 		for _, sv := range l.served {
 			if sv != nil && sv.optional && sv.inst != nil {

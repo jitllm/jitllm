@@ -33,6 +33,19 @@ import (
 type recPool struct {
 	s, c  [2]backend.Buf
 	slots int
+	// dirty marks the slots a session has held since the pool zeroed them: a
+	// seat on any other is zero already.
+	dirty []bool
+}
+
+func (p *recPool) clean(st recSeat) bool {
+	return !slices.Contains(p.dirty[st.base:st.base+st.rows], true)
+}
+
+func (p *recPool) mark(st recSeat) {
+	for i := range st.rows {
+		p.dirty[st.base+i] = true
+	}
 }
 
 // recSeat is a session's run of slots, one per sequence of its batch.
@@ -106,7 +119,10 @@ func (g *devTier) recEnd() int {
 // between them are zeroed from the host: a resize uploads zeros for the slots
 // that changed hands, not for the whole pool.
 func (g *devTier) newRecPool(l *layer, slots int, shared bool, filled []recSeat) (*recPool, error) {
-	p := &recPool{slots: slots}
+	p := &recPool{slots: slots, dirty: make([]bool, slots)}
+	for _, st := range filled {
+		p.mark(st)
+	}
 	sB, cB := slots*l.recS*4, slots*l.recC*4
 	zs := make([]byte, max(sB, cB))
 	// zero writes zeros to every slot of b outside filled.
@@ -431,9 +447,20 @@ func (g *devTier) growSeat(sid uint64, rows int) bool {
 		return false
 	}
 	g.recSeats[sid] = recSeat{base, rows}
-	if err := g.recZero(nil, base, rows); err != nil {
+	var stale []*layer
+	for _, l := range g.recPools() {
+		if !l.pool.clean(g.recSeats[sid]) {
+			stale = append(stale, l)
+		}
+	}
+	if err := g.recZeroLayers(stale, base, rows); err != nil {
 		g.fail("rows: " + err.Error())
 		return false
+	}
+	for _, l := range g.recPools() {
+		if l.rec[sid] != nil {
+			l.pool.mark(g.recSeats[sid])
+		}
 	}
 	if had && !g.recFaulted("resize") {
 		if err := g.writeSeat(sid, kept, base, old.rows, wasShared); err != nil {
@@ -541,7 +568,7 @@ func (g *devTier) writeSeat(sid uint64, kept seatStates, base, rows int, wasShar
 // rather than only to the pool. Callers hold g.mu, outside a session.
 func (g *devTier) recTidy() {
 	for _, l := range g.layers {
-		if l != nil && l.pool != nil && len(l.rec) == 0 {
+		if l != nil && l.pool != nil && len(l.rec) == 0 && !g.awaited(l) {
 			l.pool.free()
 			l.pool = nil
 			g.refund(l.recBytes)
@@ -572,7 +599,7 @@ func (g *devTier) recTidy() {
 		}
 		return
 	}
-	if end := g.recEnd(); end < g.recSlots {
+	if end := max(g.recEnd(), 1); end < g.recSlots {
 		if err := g.recResize(end, g.recShared); err != nil {
 			// The pools keep their size: room not given back, nothing lost.
 			g.fail("recurrent pools did not shrink: " + err.Error())

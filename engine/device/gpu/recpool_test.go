@@ -136,16 +136,13 @@ func TestRecurrentPoolReturnsEveryByte(t *testing.T) {
 	// Session 2's seat is carried, and the growing seat's own one slot is set
 	// aside on the device and put back at its new place (a seat may grow
 	// while it holds a live state), so three seats' worth moves. The host
-	// zeroes the four slots the carry does not fill, and the new seat once
-	// more as it is taken: seven slots in each pool, not the whole of either.
-	// A seat's zeroing copies from zeros uploaded once a call
-	// (recZeroLayers) where the resize writes its slots from the host: the
-	// two together are the seven slots.
+	// zeroes the four slots the carry does not fill, the new seat among them,
+	// and nothing zeroes it again: four slots in each pool.
 	carried("a batch grown", 5+1+2)
 	host := d.writeBytes - w0 - int(dt.RecZeroSource-s0)
-	if zb, want := host+int(dt.RecZeroBytes-z0), 2*7*int(slot); zb != want {
+	if zb, want := host+int(dt.RecZeroBytes-z0), 2*4*int(slot); zb != want {
 		t.Fatalf("growing a seat to a batch of three zeroed %d bytes (%d from the host, %d on the "+
-			"device), want %d -- the slots no carry fills and the new seat, not the pools",
+			"device), want %d -- the slots no carry fills, the new seat among them once",
 			zb, host, dt.RecZeroBytes-z0, want)
 	}
 	dt.dropSession(4)

@@ -119,7 +119,8 @@ func TestAFullCardStillAnswers(t *testing.T) {
 
 // TestAFullCardSeatsASession asks a hybrid model for a greedy answer from a
 // session that first binds once the card is squeezed as TestAFullCardStillAnswers
-// squeezes it: its recurrent state needs a seat the card has no room for, and
+// squeezes it, after the instance's own session has taken the slot placement
+// charged: its recurrent state needs a seat the card has no room for, and
 // no page sent home makes one. Blocks move to the CPU, each session's history
 // with them (roomFor), and the answer is the CPU's. The violation is the code
 // before: a session's first run (Session.Run) bound it without roomFor, and
@@ -153,6 +154,12 @@ func TestAFullCardSeatsASession(t *testing.T) {
 			}
 			if in.devCount() != m.Cfg.NLayer {
 				t.Fatalf("%d of %d blocks on a card with room: %s", in.devCount(), m.Cfg.NLayer, g.Err())
+			}
+			// The pools' slot placement charged is the first state's to take:
+			// the instance's own session takes it here, so the session asked
+			// below needs a seat of its own.
+			if _, err := in.Prefill(prompt[:1]); err != nil {
+				t.Fatal(err)
 			}
 			var before gpu.Stats
 			squeeze := func() {

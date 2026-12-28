@@ -514,6 +514,7 @@ func (s *Session) Close() {
 	}
 	s.ld, s.tier, s.held = nil, nil, nil
 	if s.kv != nil {
+		s.kv.view.ReleaseRec()
 		s.kv.giveBack()
 		s.kv = nil
 	}

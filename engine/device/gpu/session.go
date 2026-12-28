@@ -60,6 +60,8 @@ type gpuSession struct {
 	// says the call holding it took the call locks exclusively.
 	held []*devTier
 	excl bool
+	// waits says the session has yet to take its recurrent state (RecOnUse).
+	waits bool
 	// sidBuf and slotBuf are LayersSessions' row lists, reused.
 	sidBuf  []uint64
 	slotBuf []int
@@ -252,7 +254,53 @@ func (s *gpuSession) leave(ds []*devTier) {
 	}
 }
 
+// RecOnUse is nn.RecOnUser.
+func (s *gpuSession) RecOnUse() {
+	s.waits = true
+	ds := s.enter()
+	defer s.leave(ds)
+	for _, d := range ds {
+		d.awaitRec(s.sid)
+	}
+}
+
+// awaitRec records session sid as waiting for its recurrent state here, for a
+// caller not holding g.mu.
+func (g *devTier) awaitRec(sid uint64) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.recWaits == nil {
+		g.recWaits = map[uint64]bool{}
+	}
+	g.recWaits[sid] = true
+}
+
+// claimRecOf is claimRec for a caller not holding g.mu.
+func (g *devTier) claimRecOf(sid uint64) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.claimRec(sid)
+}
+
+// RecWaits is nn.RecOnUser.
+func (s *gpuSession) RecWaits() bool { return s.waits }
+
+// claim takes the waiting session's seats before a call that reads or writes
+// its recurrent state, with no other session's call on the devices.
+func (s *gpuSession) claim() {
+	if !s.waits {
+		return
+	}
+	s.waits = false
+	ds := s.enter()
+	defer s.leave(ds)
+	for _, d := range ds {
+		d.claimRecOf(s.sid)
+	}
+}
+
 func (s *gpuSession) Layers(lo, hi, pos, n int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
+	s.claim()
 	ds := s.step()
 	defer s.leave(ds)
 	s.inputsTo(ds)
@@ -319,11 +367,13 @@ func (s *gpuSession) MapKV(li, page int, key string, end int) bool {
 // SnapRec, HasRec and LoadRec are the tier's for this session's state
 // (nn.RecShareDevice, recshare.go).
 func (s *gpuSession) SnapRec(li, n int, key string) bool {
+	s.claim()
 	defer s.leave(s.enter())
 	return s.g.recShare(s.sid, li, n, key, 0)
 }
 
 func (s *gpuSession) SnapRecs(lis []int32, n int, key string) bool {
+	s.claim()
 	defer s.leave(s.enter())
 	return s.g.snapRecs(s.sid, lis, n, key)
 }
@@ -345,6 +395,7 @@ func (s *gpuSession) HasRec(li int, key string) bool {
 }
 
 func (s *gpuSession) LoadRec(li int, key string) bool {
+	s.claim()
 	defer s.leave(s.enter())
 	return s.g.recShare(s.sid, li, 0, key, 2)
 }
@@ -405,6 +456,7 @@ func (s *gpuSession) ChunkRows() int { return s.g.ChunkRows() }
 func (s *gpuSession) HoldsBlock(li int) bool { return s.g.holdsBlock(s.sid, li) }
 
 func (s *gpuSession) MigrateRec(li int, conv, state []float32, toDevice bool) bool {
+	s.claim()
 	defer s.leave(s.enter())
 	return s.g.migrateRec(s.sid, li, conv, state, toDevice)
 }

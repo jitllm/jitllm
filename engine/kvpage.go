@@ -908,9 +908,26 @@ func (s *Instance) migrateRec(li int, toDevice bool) bool {
 // block's predecessors among it, from the device it leaves to the one it
 // goes to, through the instance's buffer.
 func (s *Instance) migrateRecLayer(li int, toDevice bool) bool {
+	// A state the host never held is zero, as the seat the block's offer made
+	// on the device is: nothing crosses, and the host takes no copy of it.
+	if toDevice && !s.kv.view.HoldsRec(li) {
+		return true
+	}
 	from, to := s.moveRoutes(toDevice)
+	// Nor out of a view that has yet to take its state: reading it would
+	// take the seat.
+	if r, ok := from.recmig.(nn.RecOnUser); ok && r.RecWaits() {
+		return true
+	}
 	conv, state := s.recStaged(li)
-	return from.recmig != nil && to.recmig != nil && from.recmig.MigrateRec(li, conv, state, false) && to.recmig.MigrateRec(li, conv, state, true)
+	if from.recmig == nil || to.recmig == nil || !from.recmig.MigrateRec(li, conv, state, false) || !to.recmig.MigrateRec(li, conv, state, true) {
+		return false
+	}
+	// Held once: on the device now, the host's copy goes.
+	if toDevice {
+		s.kv.view.DropRec(li)
+	}
+	return true
 }
 
 // The paged read walk. Every attention read in model/ goes through these four,

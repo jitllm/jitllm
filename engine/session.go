@@ -346,6 +346,9 @@ func (s *Instance) attachTier() error {
 	ld := s.ldCand
 	if a, ok := ld.(nn.Attacher); ok {
 		ld = a.Attach()
+		if r, ok := ld.(nn.RecOnUser); ok && sess == s.own {
+			r.RecOnUse()
+		}
 	}
 	s.setLD(ld)
 	sess.tier, sess.kvRoom = s.ldCand, 0

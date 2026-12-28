@@ -1,5 +1,11 @@
 package history
 
+import (
+	"unsafe"
+
+	"github.com/jitllm/jitllm/internal/offheap"
+)
+
 // View is a session's hold on the CPU device's history, as a card's session
 // view (gpu.GPU.Attach) is on the card's: for each block keeping one, its
 // pages' memory (Pages) and the table its forms read them through
@@ -13,8 +19,15 @@ type View struct {
 }
 
 // recState is a linear block's state and convolution rows, every sequence's
-// back to back.
-type recState struct{ conv, state []float32 }
+// back to back, off the heap. A view holds them only from the first time the
+// CPU device reads or writes them: a block a card runs has its state there
+// alone.
+type recState struct {
+	conv, state []float32
+	mem         []byte
+	nconv, n    int
+	made        bool
+}
 
 // NewView is a view of n blocks' history, holding none yet.
 func NewView(n int) *View { return &View{pages: make([]*Pages, n)} }
@@ -37,31 +50,77 @@ func (v *View) At(li int) *Table {
 }
 
 // MakeRec gives block li a recurrent state of state floats and convolution
-// rows of conv, zeroed, in place of any it held.
+// rows of conv, zero until written, in place of any it held.
 func (v *View) MakeRec(li, conv, state int) {
 	for len(v.rec) <= li {
 		v.rec = append(v.rec, recState{})
 	}
-	v.rec[li] = recState{conv: make([]float32, conv), state: make([]float32, state)}
+	v.DropRec(li)
+	v.rec[li] = recState{nconv: conv, n: conv + state, made: true}
 }
 
 // Recurrent says some block holds a recurrent state.
 func (v *View) Recurrent() bool { return v != nil && len(v.rec) > 0 }
 
-// Conv is block li's convolution rows, nil where it holds none.
-func (v *View) Conv(li int) []float32 {
-	if v == nil || li >= len(v.rec) {
+// held is block li's state, its memory taken on first use; nil where the
+// view keeps none for it.
+func (v *View) held(li int) *recState {
+	if v == nil || li >= len(v.rec) || !v.rec[li].made {
 		return nil
 	}
-	return v.rec[li].conv
+	r := &v.rec[li]
+	if r.conv == nil {
+		var all []float32
+		if mem, _, err := offheap.MapOffHeap(4 * r.n); err == nil && r.n > 0 {
+			r.mem, all = mem, unsafe.Slice((*float32)(unsafe.Pointer(&mem[0])), r.n)
+		} else {
+			all = make([]float32, r.n)
+		}
+		r.conv, r.state = all[:r.nconv:r.nconv], all[r.nconv:]
+	}
+	return r
 }
 
-// State is block li's recurrent state, nil where it holds none.
-func (v *View) State(li int) []float32 {
-	if v == nil || li >= len(v.rec) {
-		return nil
+// Conv is block li's convolution rows, nil where it keeps none.
+func (v *View) Conv(li int) []float32 {
+	if r := v.held(li); r != nil {
+		return r.conv
 	}
-	return v.rec[li].state
+	return nil
+}
+
+// State is block li's recurrent state, nil where it keeps none.
+func (v *View) State(li int) []float32 {
+	if r := v.held(li); r != nil {
+		return r.state
+	}
+	return nil
+}
+
+// HoldsRec says the view holds block li's state in memory: it was read or
+// written on the host since it was last dropped.
+func (v *View) HoldsRec(li int) bool { return v != nil && li < len(v.rec) && v.rec[li].conv != nil }
+
+// DropRec gives block li's state memory back: the state reads zero again.
+func (v *View) DropRec(li int) {
+	if v == nil || li >= len(v.rec) {
+		return
+	}
+	r := &v.rec[li]
+	if r.mem != nil {
+		offheap.UnmapOffHeap(r.mem)
+	}
+	r.mem, r.conv, r.state = nil, nil, nil
+}
+
+// ReleaseRec gives every block's state memory back.
+func (v *View) ReleaseRec() {
+	if v == nil {
+		return
+	}
+	for li := range v.rec {
+		v.DropRec(li)
+	}
 }
 
 // Table is one block's pages in its arena: the slot each page is held in and

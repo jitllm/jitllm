@@ -140,6 +140,9 @@ type layer struct {
 	// recS and recC are one slot of the block's delta state and of its
 	// convolution's window, in floats: its own, as its plan states them.
 	recS, recC int
+	// recPlan is the plan's statement of that state, which claimRec takes a
+	// waiting session's seat by.
+	recPlan nn.RecurrentPlan
 	// auxBytes is everything else charged to the budget for this block (the
 	// norms), so ReleaseLayers refunds it too.
 	auxBytes uint64
@@ -1203,7 +1206,12 @@ func (g *devTier) reserved() uint64 {
 		if l == nil || !l.ok || l.nonCausal || !l.linear {
 			continue
 		}
-		if free := g.Sessions - len(l.rec); free > 0 {
+		held := len(l.rec)
+		if l.pool != nil {
+			// The pool's one slot with no holder is charged already.
+			held = max(held, 1)
+		}
+		if free := g.Sessions - held; free > 0 {
 			n += uint64(free) * l.recHist
 		}
 	}
@@ -1220,18 +1228,21 @@ func (g *devTier) addSessionRec(sid uint64, l *layer, p *nn.LayerPlan) bool {
 	if !r.Keeps() {
 		return true // not a linear block; nothing to carry
 	}
-	l.recS, l.recC = r.StateLen, r.ConvState
+	l.recS, l.recC, l.recPlan = r.StateLen, r.ConvState, r
 	g.recS, g.recC = max(g.recS, r.StateLen), max(g.recC, r.ConvState)
 	need := 2 * uint64(r.StateLen*4+r.ConvState*4)
 	l.recHist = need
 	if g.recSeats == nil {
 		g.recSeats = map[uint64]recSeat{}
 	}
+	// A session that takes its state when it first runs (RecOnUse) has the
+	// pool here and no seat in it.
+	waits := g.recWaits[sid]
 	st, seated := g.recSeats[sid]
-	if !seated {
+	if !seated && !waits {
 		st = recSeat{base: g.seatPlace(sid, 1), rows: 1}
 	}
-	slots := max(g.recSlots, st.base+st.rows)
+	slots := max(g.recSlots, st.base+st.rows, 1)
 	// The device's first pool takes the form Config.SharedRec asks for; a
 	// later one takes the pools' form.
 	shared := g.recShared
@@ -1259,11 +1270,8 @@ func (g *devTier) addSessionRec(sid uint64, l *layer, p *nn.LayerPlan) bool {
 			return fail(err)
 		}
 	}
-	if !seated {
+	if !seated && !waits {
 		g.recSeats[sid] = st
-		if err := g.recZero(nil, st.base, st.rows); err != nil {
-			return fail(err)
-		}
 	}
 	if l.pool == nil {
 		np, err := g.newRecPool(l, g.recSlots, g.recShared, nil)
@@ -1278,10 +1286,16 @@ func (g *devTier) addSessionRec(sid uint64, l *layer, p *nn.LayerPlan) bool {
 		if g.recShared {
 			g.RecShared++
 		}
-	} else if err := g.recZero(l, st.base, st.rows); err != nil {
-		// The seat's slots in a block this session left and came back to
-		// hold its old summary.
-		return fail(err)
+	} else if !waits && !l.pool.clean(st) {
+		// The seat's slots hold an earlier holder's summary, or this
+		// session's from before it left the block.
+		if err := g.recZero(l, st.base, st.rows); err != nil {
+			return fail(err)
+		}
+	}
+	if waits {
+		l.join(sid)
+		return true
 	}
 	if g.recShared && !g.ensureRecNext(st.rows) {
 		return false
@@ -1290,7 +1304,41 @@ func (g *devTier) addSessionRec(sid uint64, l *layer, p *nn.LayerPlan) bool {
 		l.rec = map[uint64]*recPair{}
 	}
 	l.rec[sid] = &recPair{}
+	l.pool.mark(st)
 	return true
+}
+
+// awaited says a session that has yet to take its state runs block l: the
+// pool is kept for it. Callers hold g.mu.
+func (g *devTier) awaited(l *layer) bool {
+	for sid := range g.recWaits {
+		if _, ok := l.runs[sid]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// claimRec gives session sid, which has been waiting (RecOnUse), its seat in
+// every linear block it runs here: its first call that reads or writes a
+// state. Callers hold g.mu, outside a session.
+func (g *devTier) claimRec(sid uint64) {
+	if !g.recWaits[sid] {
+		return
+	}
+	delete(g.recWaits, sid)
+	for _, l := range g.layers {
+		if l == nil || !l.linear || l.rec[sid] != nil {
+			continue
+		}
+		if _, ok := l.runs[sid]; !ok {
+			continue
+		}
+		plan := nn.LayerPlan{Recurrent: l.recPlan}
+		if !g.addSessionRec(sid, l, &plan) {
+			return
+		}
+	}
 }
 
 // ensureRecNext makes the shared form's next-state scratch hold rows
@@ -5615,6 +5663,7 @@ func (g *devTier) dropSession(sid uint64) {
 	defer g.mu.Unlock()
 	delete(g.hostFns, sid)
 	delete(g.askedBy, sid)
+	delete(g.recWaits, sid)
 	freed := false
 	for li, l := range g.layers {
 		freed = g.dropHistory(li, l, sid) || freed

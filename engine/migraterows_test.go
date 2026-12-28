@@ -516,9 +516,11 @@ func batchSeamMovesWith(t *testing.T, p string, bound float64, relocate bool, mo
 				// held exactly outside the scratch and the second exactly
 				// everywhere, the driver's rounding included.
 				// The composed prompt arenas are scratch too: a width's
-				// buffers every prompt form shares, grown to the widest.
+				// buffers every prompt form shares, grown to the widest. So are
+				// the zeros kept from a zeroing, which a placement whose seats
+				// are all zero already never makes.
 				outside := func(s gpu.Stats) (alloc, charged uint64) {
-					return s.Allocated - s.ScratchBytes - s.ComposedArena, s.BudgetUsed - s.RoundingBytes - s.ScratchBytes - s.ComposedArena
+					return s.Allocated - s.ScratchBytes - s.ComposedArena - s.RecZeroKept, s.BudgetUsed - s.RoundingBytes - s.ScratchBytes - s.ComposedArena
 				}
 				a0, c0 := outside(s0)
 				a1, c1 := outside(s1)
