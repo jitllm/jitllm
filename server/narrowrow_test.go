@@ -32,13 +32,17 @@ import (
 // ones.
 //
 // A round runs, for each count of sessions in JITLLM_NARROWROW_SESSIONS
-// ("1,4,16"), the A/A pair and then the A/B pair: that many generates at
-// once on each arm of the pair, the order alternating, greedy, each a fresh
-// prefill (NoMemCache). TTFT is the mean of the requests' first-token times
-// and tok/s every token generated over the run's wall, each the mean of
+// ("1,4,16"), that many generates at once on each of A, A' and B, greedy,
+// each a fresh prefill (NoMemCache), the three arms' order cycling through
+// its six permutations over the rounds. Each arm runs each count once a
+// round: A, running each count twice in a round, once in each pair, read up
+// to 23% faster in its second pair than in its first, and moved the A/B
+// ratio with it. TTFT is the mean of the requests' first-token times and
+// tok/s every token generated over the run's wall, each the median of
 // JITLLM_NARROWROW_REPS (3) runs. JITLLM_NARROWROW_PASSES (2) passes of
-// JITLLM_NARROWROW_ROUNDS (20) rounds run, each pair and count its own
-// ratios. A ratio is refused past an IQR/median of 0.10.
+// JITLLM_NARROWROW_ROUNDS (20) rounds run, the A/A ratio A'/A and the A/B
+// ratio B/A of each round and count. A ratio is refused past an IQR/median
+// of 0.10.
 // JITLLM_NARROWROW_LOCK names a lock each round holds once for all its
 // samples, retaken 15 s after its release; JITLLM_NARROWROW_QUIET a command
 // each round waits to succeed; JITLLM_NARROWROW_SOAK (s) a soak inside the
@@ -156,17 +160,18 @@ func TestNarrowWidthRow(t *testing.T) {
 		}
 		return sample{sum / float64(n), float64(n*genLen) / last.Sub(start).Seconds()}
 	}
-	// A round's sample is the mean of reps runs: how concurrent requests'
+	// A round's sample is the median of reps runs: how concurrent requests'
 	// arrivals fall against the step loop's steps moves one run's TTFT by up
-	// to a step.
+	// to a step, and a run now and then reads twice the others.
 	runs := func(x arm, n, r int) sample {
-		var m sample
+		var tt, tp []float64
 		for k := range reps {
 			s := gen(x, n, r*reps+k)
-			m.ttft += s.ttft / float64(reps)
-			m.tps += s.tps / float64(reps)
+			tt, tp = append(tt, s.ttft), append(tp, s.tps)
 		}
-		return m
+		slices.Sort(tt)
+		slices.Sort(tp)
+		return sample{tt[len(tt)/2], tp[len(tp)/2]}
 	}
 
 	const relock = 15 * time.Second
@@ -230,6 +235,7 @@ func TestNarrowWidthRow(t *testing.T) {
 		a, b float64
 	}
 	var got []rates
+	orders := [6][3]int{{0, 1, 2}, {2, 1, 0}, {1, 2, 0}, {0, 2, 1}, {2, 0, 1}, {1, 0, 2}}
 	for pass := 1; pass <= passes; pass++ {
 		var ss []*series
 		for _, n := range counts {
@@ -239,24 +245,26 @@ func TestNarrowWidthRow(t *testing.T) {
 		}
 		for _, s := range ss {
 			s.px, s.py = placed(s.x), placed(s.y)
-			gen(s.x, s.n, -2)
-			gen(s.y, s.n, -2)
+		}
+		for _, n := range counts {
+			for _, x := range []arm{a, c, b} {
+				gen(x, n, -2)
+			}
 		}
 		for r := range rounds {
 			round(func(waited time.Duration) {
 				held := time.Now()
-				for _, s := range ss {
-					var u, v sample
-					if r%2 == 0 {
-						u = runs(s.x, s.n, r)
-						v = runs(s.y, s.n, r)
-					} else {
-						v = runs(s.y, s.n, r)
-						u = runs(s.x, s.n, r)
+				for i, n := range counts {
+					var got [3]sample
+					for _, j := range orders[r%len(orders)] {
+						got[j] = runs([]arm{a, c, b}[j], n, r)
 					}
-					s.sx, s.sy = append(s.sx, u), append(s.sy, v)
-					s.ttft = append(s.ttft, v.ttft/u.ttft)
-					s.tps = append(s.tps, v.tps/u.tps)
+					for k, s := range ss[2*i : 2*i+2] {
+						u, v := got[0], got[1+k]
+						s.sx, s.sy = append(s.sx, u), append(s.sy, v)
+						s.ttft = append(s.ttft, v.ttft/u.ttft)
+						s.tps = append(s.tps, v.tps/u.tps)
+					}
 				}
 				t.Logf("pass %d round %d of %d: %s waiting for the lock and the quiet cores, %s of samples", pass, r+1, rounds, waited.Round(time.Second), time.Since(held).Round(time.Second))
 			})
