@@ -32,7 +32,7 @@ type g3nvGolden struct {
 
 func readG3nv(t *testing.T) (g3nvGolden, image.Image) {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("..", "testdata", "golden", "gemma3nv", "synth-gemma3nv.json"))
+	b, err := os.ReadFile(testmodels.Ref(t, "testdata/golden/gemma3nv/synth-gemma3nv.json"))
 	if err != nil {
 		t.Fatalf("the golden: %v", err)
 	}

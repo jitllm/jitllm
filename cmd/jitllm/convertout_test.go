@@ -5,13 +5,15 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // TestConvertOutputDirAppliesToALocalFile holds -o to its meaning for a GGUF
 // already on the disk: the container lands in the directory under the
 // derived name, not beside the source.
 func TestConvertOutputDirAppliesToALocalFile(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join("..", "..", "testdata", "models", "stories260K.gguf"))
+	b, err := os.ReadFile(testmodels.Ref(t, "testdata/models/stories260K.gguf"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +38,7 @@ func TestConvertOutputDirAppliesToALocalFile(t *testing.T) {
 // path, the container lands in the per-system models folder (created on
 // first use) that jitllmd and the apps read, never beside the source.
 func TestConvertWithNoOutputWritesTheModelsFolder(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join("..", "..", "testdata", "models", "stories260K.gguf"))
+	b, err := os.ReadFile(testmodels.Ref(t, "testdata/models/stories260K.gguf"))
 	if err != nil {
 		t.Fatal(err)
 	}

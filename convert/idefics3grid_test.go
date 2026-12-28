@@ -150,7 +150,7 @@ func TestIdefics3GridFollowsTheStatedSizes(t *testing.T) {
 // The violation: the publisher's edge cut to 1536 pixels lays out some
 // picture otherwise.
 func TestIdefics3MarkersFollowTheProcessor(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "testdata", "golden", "idefics3", "markers.json"))
+	raw, err := os.ReadFile(testmodels.Ref(t, "testdata/golden/idefics3/markers.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

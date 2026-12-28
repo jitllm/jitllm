@@ -90,7 +90,7 @@ func TestTiktokenVocabEncodesLikeMoonshot(t *testing.T) {
 	if !fileExists(filepath.Join(dir, "tiktoken.model")) {
 		testmodels.Missing(t, "MODEL MISSING: %s/tiktoken.model (set JITLLM_MODELS to the model directory) -- this gate proved nothing", dir)
 	}
-	b, err := os.ReadFile(filepath.Join("..", "tok", "testdata", "kimi_tiktoken.json"))
+	b, err := os.ReadFile(testmodels.Ref(t, "tok/testdata/kimi_tiktoken.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -16,6 +16,8 @@ import (
 
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/model"
+
+	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // The /api wire format's gates against the format's published examples
@@ -42,7 +44,7 @@ func apiOpaque() []string {
 
 func apiGolden(t *testing.T) map[string]any {
 	t.Helper()
-	b, err := os.ReadFile("testdata/apiwire-shapes.json")
+	b, err := os.ReadFile(testmodels.Ref(t, "server/testdata/apiwire-shapes.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

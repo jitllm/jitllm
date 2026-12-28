@@ -22,7 +22,7 @@ import (
 // instead of for float, and a check that the matrices really were quantized
 // (a WithQ8 that quantized nothing would pass the float gate's bound too).
 func TestSafetensorsQ8MatchTransformers(t *testing.T) {
-	golds, _ := filepath.Glob(filepath.Join("..", "testdata", "golden", "hf", "*.json"))
+	golds := testmodels.RefGlob(t, "testdata/golden/hf/*.json")
 	if len(golds) == 0 {
 		t.Fatal("no goldens -- run scripts/hfgold.py; this gate proved nothing")
 	}

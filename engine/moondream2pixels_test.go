@@ -24,7 +24,7 @@ import (
 // alone: the mlp statement's shorter-side resize and centre crop, which
 // keeps the aspect and cuts the sides off.
 func TestMoondream2PreparesItsProcessorsPicture(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "testdata", "golden", "moondream2", "global.json"))
+	raw, err := os.ReadFile(testmodels.Ref(t, "testdata/golden/moondream2/global.json"))
 	if err != nil {
 		t.Fatalf("GOLDEN MISSING: %v -- run scripts/moondream2gold.py", err)
 	}

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"math"
 	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/jitllm/jitllm/format/jlm"
@@ -72,7 +71,7 @@ func openDecision(t *testing.T, c decisionCase) *model.Model {
 
 func decisionRequest(t testing.TB, name string) (jinja.Value, []DecisionQuestion) {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("testdata", "decision", name+".json"))
+	b, err := os.ReadFile(testmodels.Ref(t, "engine/testdata/decision/"+name+".json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +91,7 @@ func decisionRequest(t testing.TB, name string) (jinja.Value, []DecisionQuestion
 func readDecisionGold(t *testing.T, name string) decisionGold {
 	t.Helper()
 	var gold decisionGold
-	b, err := os.ReadFile(filepath.Join("testdata", "decision", name))
+	b, err := os.ReadFile(testmodels.Ref(t, "engine/testdata/decision/"+name))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +235,7 @@ func TestDecisionResponseMatchesLlamaCpp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, err := os.ReadFile(filepath.Join("testdata", "decision", "legend.json"))
+	body, err := os.ReadFile(testmodels.Ref(t, "engine/testdata/decision/legend.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +254,7 @@ func TestDecisionResponseMatchesLlamaCpp(t *testing.T) {
 		} `json:"answers"`
 	}
 	var gold resp
-	b, err := os.ReadFile(filepath.Join("testdata", "decision", c.gold+".legend.llamacpp.json"))
+	b, err := os.ReadFile(testmodels.Ref(t, "engine/testdata/decision/"+c.gold+".legend.llamacpp.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -23,7 +23,7 @@ type kimiK3ChatCase struct {
 
 func kimiK3ChatCases(t *testing.T) []kimiK3ChatCase {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("..", "testdata", "golden", "kimik3_chat.json"))
+	b, err := os.ReadFile(testmodels.Ref(t, "testdata/golden/kimik3_chat.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // soundBand is how far a resampled sample may be from ffmpeg's: the
@@ -152,9 +154,9 @@ func worstFrom(got, want []float32) float64 {
 // count exactly, every sample within soundBand. The violations, a window of
 // the wrong beta and a mix that averages, leave the band.
 func TestSWRMatchesFFmpeg(t *testing.T) {
-	paths, err := filepath.Glob(filepath.Join("..", "testdata", "golden", "sound", "*.wav"))
-	if err != nil || len(paths) < 20 {
-		t.Fatalf("%d golden clips (%v): scripts/soundgold.sh records them", len(paths), err)
+	paths := testmodels.RefGlob(t, "testdata/golden/sound/*.wav")
+	if len(paths) < 20 {
+		t.Fatalf("%d golden clips: scripts/soundgold.sh records them", len(paths))
 	}
 	resampled := 0
 	for _, path := range paths {

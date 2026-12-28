@@ -7,6 +7,8 @@ import (
 	"math"
 	"os"
 	"testing"
+
+	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // TestVipsResizeMatchesLibvips holds VipsResize to pyvips' own resize
@@ -20,7 +22,7 @@ import (
 // box made a rounded mean, which libvips' is for a box of a power of two
 // samples and is not for any other: a case boxing by any other must see it.
 func TestVipsResizeMatchesLibvips(t *testing.T) {
-	b, err := os.ReadFile("testdata/vips.json")
+	b, err := os.ReadFile(testmodels.Ref(t, "internal/oracle/testdata/vips.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

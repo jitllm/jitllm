@@ -2,13 +2,14 @@ package tok
 
 import (
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/jitllm/jitllm/internal/uniprop"
 	"github.com/jitllm/jitllm/tok/pretok"
+
+	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // TestShippedSplitIsPinned drives the anti-revert pins of
@@ -33,7 +34,7 @@ func TestShippedSplitIsPinned(t *testing.T) {
 // point the pinned Unicode leaves unassigned may differ, since the library
 // reads a later Unicode; every assigned one must be classed alike.
 func TestClassesAreTheLibrarys(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join("testdata", "pattern_classes.txt"))
+	b, err := os.ReadFile(testmodels.Ref(t, "tok/testdata/pattern_classes.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}

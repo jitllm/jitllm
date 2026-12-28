@@ -1,0 +1,20 @@
+#!/bin/sh
+# Copies the reference set -- the goldens and inputs the manifest
+# (internal/testmodels/refdata_sums.go) names, and nothing else from the
+# tree -- to a box's model directory, where testmodels.Ref reads it:
+#
+#   scripts/refdata-push <ssh-host> <the box's JITLLM_MODELS>
+#
+# RSYNC_RSH carries ssh options (an identity, a port). Run
+# testmodels.TestTheReferenceSetIsHere on the box after.
+set -eu
+[ $# -eq 2 ] || { echo "usage: $0 <ssh-host> <models dir on the host>" >&2; exit 2; }
+host=$1
+dir=$2
+cd "$(git rev-parse --show-toplevel)"
+list=$(mktemp)
+trap 'rm -f "$list"' EXIT
+sed -n 's/^[[:space:]]*"\([^"]*\)": *"[0-9a-f]\{64\}",$/\1/p' internal/testmodels/refdata_sums.go >"$list"
+[ -s "$list" ] || { echo "$0: the manifest names no file" >&2; exit 1; }
+rsync -a --checksum --files-from="$list" . "$host:$dir/refdata/"
+echo "$(wc -l <"$list") files to $host:$dir/refdata"

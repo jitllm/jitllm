@@ -4,7 +4,6 @@ import (
 	"image/png"
 	"math"
 	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 
@@ -71,7 +70,7 @@ func TestPaddleOCRVLRealMatchesThePublisher(t *testing.T) {
 	pre.Close()
 	restateStep(t, m, name, "smart_resize", func(*jlm.PreStep) {})
 
-	f, err := os.Open(filepath.Join("testdata", "ocr-invoice.png"))
+	f, err := os.Open(testmodels.Ref(t, "engine/testdata/ocr-invoice.png"))
 	if err != nil {
 		t.Fatal(err)
 	}

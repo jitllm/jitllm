@@ -21,7 +21,7 @@ import (
 // classifier fixture name (scripts/tokclassgold.py).
 func tagGoldTexts(t *testing.T, name string) (texts, redacted []string) {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("..", "testdata", "golden", "tokclass", name+".json"))
+	b, err := os.ReadFile(testmodels.Ref(t, "testdata/golden/tokclass/"+name+".json"))
 	if err != nil {
 		t.Fatal(err)
 	}

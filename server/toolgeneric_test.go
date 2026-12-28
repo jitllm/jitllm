@@ -12,6 +12,8 @@ import (
 
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/model"
+
+	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // Models whose chat template reads no tools are served the generic tool
@@ -58,7 +60,7 @@ func compact(t *testing.T, s string) string {
 // refused instead, as a 400 naming the role. The violation is the system
 // message left out of the prompt, or the reply left unconstrained.
 func TestGenericToolsMatchLlamaCpp(t *testing.T) {
-	dir := filepath.Join("testdata", "golden", "generic")
+	dir := testmodels.RefDir(t, "server/testdata/golden/generic")
 	reqs, err := filepath.Glob(filepath.Join(dir, "*.request.json"))
 	if err != nil || len(reqs) < 5 {
 		t.Fatalf("%d requests in %s (%v): the gate covers nothing", len(reqs), dir, err)
@@ -185,7 +187,7 @@ func TestGenericToolsMatchLlamaCpp(t *testing.T) {
 // a tool_use block, and tool_choice none is a plain conversation that is told
 // nothing of its tools.
 func TestGenericToolsStreamAndForbid(t *testing.T) {
-	dir := filepath.Join("testdata", "golden", "generic")
+	dir := testmodels.RefDir(t, "server/testdata/golden/generic")
 	_, lm, c := loadedEngine(t, genericModels()[1]+".jlm", "m", LoadOptions{DeviceIDs: []string{"cpu"}})
 	read := func(name string) string {
 		b, err := os.ReadFile(filepath.Join(dir, name+".request.json"))

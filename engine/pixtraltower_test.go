@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"math"
 	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/jitllm/jitllm/format/jlm"
@@ -34,7 +33,7 @@ type pixtralGolden struct {
 func openPixtral(t *testing.T) (*model.Model, *pixtralGolden) {
 	t.Helper()
 	const name = "synth-pixtral"
-	raw, err := os.ReadFile(filepath.Join("..", "testdata", "golden", "pixtral", name+".json"))
+	raw, err := os.ReadFile(testmodels.Ref(t, "testdata/golden/pixtral/"+name+".json"))
 	if err != nil {
 		t.Fatalf("GOLDEN MISSING: %v -- run scripts/pixtralgold.py", err)
 	}

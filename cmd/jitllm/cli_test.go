@@ -319,7 +319,7 @@ func TestTokenizePrintsEveryPiece(t *testing.T) {
 // TestInfoDescribesTheCommittedGGUF needs no model directory: the file is in
 // the repository.
 func TestInfoDescribesTheCommittedGGUF(t *testing.T) {
-	gguf := filepath.Join("..", "..", "testdata", "models", "stories260K.gguf")
+	gguf := testmodels.Ref(t, "testdata/models/stories260K.gguf")
 	stdout, _, err := capture(t, func() error { return info(gguf, true) })
 	if err != nil {
 		t.Fatal(err)

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -104,7 +103,7 @@ func (g *qvlGolden) grid() model.ImageGrid {
 // qvlGoldenOf is a Qwen2-VL family fixture's golden.
 func qvlGoldenOf(t *testing.T, name string) *qvlGolden {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "testdata", "golden", "qwenvl", name+".json"))
+	raw, err := os.ReadFile(testmodels.Ref(t, "testdata/golden/qwenvl/"+name+".json"))
 	if err != nil {
 		t.Fatal(err)
 	}

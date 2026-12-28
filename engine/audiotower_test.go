@@ -6,7 +6,6 @@ import (
 	"github.com/jitllm/jitllm/format/jlm"
 	"math"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -82,7 +81,7 @@ func voiceClip(t *testing.T) (model.Clip, [][]float64) {
 	var req struct {
 		Files []string `json:"files"`
 	}
-	b, err := os.ReadFile(filepath.Join("testdata", "decision", "voice.json"))
+	b, err := os.ReadFile(testmodels.Ref(t, "engine/testdata/decision/voice.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +103,7 @@ func voiceClip(t *testing.T) (model.Clip, [][]float64) {
 	var g struct {
 		Prefix [][]float64 `json:"prefix_rows"`
 	}
-	b, err = os.ReadFile(filepath.Join("testdata", "decision", "d1-omni.voice.reference.json"))
+	b, err = os.ReadFile(testmodels.Ref(t, "engine/testdata/decision/d1-omni.voice.reference.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

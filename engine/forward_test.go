@@ -63,7 +63,7 @@ func runLengths() map[string]int {
 // holding no tree runs the comparison the golden records.
 func runCases(t *testing.T, name, path string) []runCase {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "testdata", "golden", "run", name+".json"))
+	raw, err := os.ReadFile(testmodels.Ref(t, "testdata/golden/run/"+name+".json"))
 	if err == nil {
 		var cases []runCase
 		if err := json.Unmarshal(raw, &cases); err != nil {

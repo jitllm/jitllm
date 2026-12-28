@@ -135,7 +135,7 @@ func statedTowerEndToEnd(t *testing.T, c towerE2E) {
 	if c.load != nil {
 		g = c.load(t)
 	} else {
-		raw, err := os.ReadFile(filepath.Join("..", "testdata", "golden", c.dir, c.name+".json"))
+		raw, err := os.ReadFile(testmodels.Ref(t, "testdata/golden/"+c.dir+"/"+c.name+".json"))
 		if err != nil {
 			t.Fatalf("GOLDEN MISSING: %v -- run scripts/%s", err, c.script)
 		}

@@ -4,6 +4,8 @@ import (
 	"os"
 	"slices"
 	"testing"
+
+	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // Each statement and expression a variable can be read from, with the read
@@ -55,7 +57,7 @@ func TestTemplateNamesReadTheThinkingVariables(t *testing.T) {
 		{"gpt-oss.jinja", false, true},
 		{"gemma3.jinja", false, false},
 	} {
-		src, err := os.ReadFile("testdata/templates/" + c.file)
+		src, err := os.ReadFile(testmodels.Ref(t, "tok/jinja/testdata/templates/"+c.file))
 		if err != nil {
 			t.Fatal(err)
 		}

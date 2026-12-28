@@ -194,7 +194,35 @@ sha256 of the pixels the references were taken on by
 `TestQuadAndDiscIsThePicture`; `engine/testdata/quad-and-disc.png` stays for
 the reference scripts, and `TestQuadAndDiscIsTheFile` holds it to the
 drawing), and the long document the engine's card and history gates take their
-prompts from (`longDocument`, a public-domain text from the table).
+prompts from (`longDocument`, the opening of the Go specification at a
+release, from the table).
+
+## The reference set
+
+The goldens the reference scripts write (`scripts/*gold.py` and their kin,
+`testdata/golden/`, each package's `testdata/`) and the inputs we wrote for
+the gates (the decision requests, the run prompts) stay in the tree, which is
+their source of truth; CI reads them there. A test reads one through
+`testmodels.Ref`, `ReadRef`, `RefGlob` or `RefDir`, by its path in the tree.
+`internal/testmodels/refdata_sums.go` is the manifest: every file under a
+`testdata/` directory except the source gate's, the UI modules', `dev/`'s and
+the CPU emitter's dumps, with its sha256 (`internal/testmodels/refset` says
+which). Every read is held to it, so a stale or edited copy is refused by
+name, and an absent one is a missing artefact.
+
+A test binary running in the tree reads the tree's copy. One running
+elsewhere (`JITLLM_SHIPPED_BINARY`, or no tree above it) reads
+`<JITLLM_MODELS>/refdata/<path>`. The set gets there as data, and only the
+files the manifest names go:
+
+    scripts/refdata-push <ssh-host> <the box's JITLLM_MODELS>   # RSYNC_RSH carries ssh options
+    ./testmodels.test -test.run TestTheReferenceSetIsHere        # on the box: every file, each held to the manifest
+
+After a script rewrites a golden, or a file is added under a `testdata/`
+directory, regenerate the manifest; `TestTheManifestIsTheTree` fails until
+it has:
+
+    go run ./scripts/genrefdata
 
 ## Choosing WHICH model
 

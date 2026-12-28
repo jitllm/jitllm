@@ -12,7 +12,7 @@ import (
 // The ring calls LayerBytes with derived indices that can leave the block
 // range, so an out-of-range index must give nil, never a panic.
 func TestLayerBytesMatchesLayerRange(t *testing.T) {
-	f := open(t, stories260K)
+	f := open(t, stories260K())
 
 	n := 0
 	for {

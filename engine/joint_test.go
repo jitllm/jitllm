@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"math"
 	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 
@@ -119,7 +118,7 @@ func TestJointDecisionMatchesTheReference(t *testing.T) {
 // run of it.
 func checkJointPrompt(t *testing.T, d *Decider, req, gold string, tol float64) {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("testdata", "decision", gold+"."+req+".reference.json"))
+	b, err := os.ReadFile(testmodels.Ref(t, "engine/testdata/decision/"+gold+"."+req+".reference.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

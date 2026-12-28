@@ -10,6 +10,8 @@ import (
 
 	"github.com/jitllm/jitllm/engine/device/cpu"
 	"github.com/jitllm/jitllm/graph"
+
+	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // goldPCM is a golden clip's PCM as its WAV stores it, and its format.
@@ -69,9 +71,9 @@ func readGoldPCM(t *testing.T, path string) goldPCM {
 // mix that averages the channels are the violations it must see.
 func TestComposedCPUSound(t *testing.T) {
 	const N = 4096
-	paths, err := filepath.Glob(filepath.Join("..", "testdata", "golden", "sound", "*.wav"))
-	if err != nil || len(paths) < 20 {
-		t.Fatalf("%d golden clips (%v): scripts/soundgold.sh records them", len(paths), err)
+	paths := testmodels.RefGlob(t, "testdata/golden/sound/*.wav")
+	if len(paths) < 20 {
+		t.Fatalf("%d golden clips: scripts/soundgold.sh records them", len(paths))
 	}
 	r := Default().WithoutInt8(DeviceCPU)
 	dev := Device{Kind: DeviceCPU, Slots: 1, Lanes: 8, ISA: uint64(cpu.Probe().ISA()), ExactDiv: true}

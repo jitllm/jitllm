@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"math"
 	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/jitllm/jitllm/format/jlm"
@@ -23,7 +22,7 @@ import (
 // and the table's first rows read as a fixed grid's, not resized.
 func TestPhi4TowerMatchesTransformers(t *testing.T) {
 	const name = "synth-phi4v"
-	raw, err := os.ReadFile(filepath.Join("..", "testdata", "golden", "phi4v", name+".json"))
+	raw, err := os.ReadFile(testmodels.Ref(t, "testdata/golden/phi4v/"+name+".json"))
 	if err != nil {
 		t.Fatalf("GOLDEN MISSING: %v -- run scripts/phi4visiongold.py", err)
 	}
@@ -158,7 +157,7 @@ func TestPhi4TowerMatchesTransformers(t *testing.T) {
 // CPU device's.
 func TestPhi4TowerRunsOnTheCard(t *testing.T) {
 	const name = "synth-phi4v"
-	raw, err := os.ReadFile(filepath.Join("..", "testdata", "golden", "phi4v", name+".json"))
+	raw, err := os.ReadFile(testmodels.Ref(t, "testdata/golden/phi4v/"+name+".json"))
 	if err != nil {
 		t.Fatalf("GOLDEN MISSING: %v -- run scripts/phi4visiongold.py", err)
 	}

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // The command's half of the statement lookup. convert's gates hold what a
@@ -33,7 +35,7 @@ func libraryStatement(t *testing.T, name string) string {
 // writes beside it rather than into the tree.
 func fixtureGGUF(t *testing.T) string {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("..", "..", "testdata", "models", "stories260K.gguf"))
+	b, err := os.ReadFile(testmodels.Ref(t, "testdata/models/stories260K.gguf"))
 	if err != nil {
 		t.Fatal(err)
 	}

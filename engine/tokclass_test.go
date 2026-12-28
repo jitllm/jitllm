@@ -63,7 +63,7 @@ const tagTol = 2e-2
 
 func tagGolds(t *testing.T) []string {
 	t.Helper()
-	golds, _ := filepath.Glob(filepath.Join("..", "testdata", "golden", "tokclass", "*.json"))
+	golds := testmodels.RefGlob(t, "testdata/golden/tokclass/*.json")
 	if len(golds) == 0 {
 		t.Fatal("no goldens -- run scripts/tokclassgold.py gold; this gate proved nothing")
 	}
@@ -600,7 +600,7 @@ func noTokenTypes(t *testing.T, m *model.Model) func() {
 func TestTokClassFeaturesAreLoadBearing(t *testing.T) {
 	for _, name := range tagModels() {
 		t.Run(name, func(t *testing.T) {
-			gold := readTagGold(t, filepath.Join("..", "testdata", "golden", "tokclass", name+".json"))
+			gold := readTagGold(t, testmodels.Ref(t, "testdata/golden/tokclass/"+name+".json"))
 			m := openTagModel(t, hfContainer(t, gold.Dir))
 			defer m.Close()
 			L := len(gold.Labels)
@@ -660,7 +660,7 @@ func TestTaggerWindowsOwnTheirTokens(t *testing.T) {
 	const room, stride = 40, 10
 	for _, name := range tagModels() {
 		t.Run(name, func(t *testing.T) {
-			gold := readTagGold(t, filepath.Join("..", "testdata", "golden", "tokclass", name+".json"))
+			gold := readTagGold(t, testmodels.Ref(t, "testdata/golden/tokclass/"+name+".json"))
 			m := openTagModel(t, hfContainer(t, gold.Dir))
 			defer m.Close()
 			text := gold.Texts[len(gold.Texts)-1].Text

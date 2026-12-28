@@ -4,13 +4,14 @@ import (
 	"encoding/json"
 	"math"
 	"os"
-	"path/filepath"
 	"testing"
 	"unsafe"
 
 	"github.com/jitllm/jitllm/engine/device/cpu"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
+
+	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // TestComposedCPUPosResampleAntialias resizes a 16x16 table of a known
@@ -20,7 +21,7 @@ import (
 // where the window widens, so the golden must hold one; plain bilinear on
 // it is the violation.
 func TestComposedCPUPosResampleAntialias(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join("..", "testdata", "golden", "phi4-naflex.json"))
+	b, err := os.ReadFile(testmodels.Ref(t, "testdata/golden/phi4-naflex.json"))
 	if err != nil {
 		t.Fatalf("GOLDEN MISSING: %v (scripts/phi4visiongold.py --model-free)", err)
 	}

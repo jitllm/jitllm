@@ -42,9 +42,11 @@ func artifacts() []fetchable {
 		{"configs/EXAONE-4.0-1.2B/config.json", "https://huggingface.co/LGAI-EXAONE/EXAONE-4.0-1.2B/resolve/3abf2810673c7c0778df64a73c2d52eab32d91c4/config.json", "ad7066d57fbcd93591fa0c6bc96953a58c7b890c25e62f64721cedb023a7de8f"},
 		{"configs/moondream2/config.json", "https://huggingface.co/vikhyatk/moondream2/resolve/adcbcd1a6d27fc19974b18dc128eb51ef6837879/config.json", "0cbd2e8acfcbb01899bc7d506a0ca3d3158645867775d4aa0e6070e0549856ae"},
 
-		// A long document in a public domain's words: the card and history
-		// gates' prompts are its opening tokens.
-		{"text/tinyshakespeare.txt", "https://raw.githubusercontent.com/karpathy/char-rnn/6f9487a6fe5b420b7ca9afb0d7c078e37c1d1b4e/data/tinyshakespeare/input.txt", "86c4e6aa9db7c042ec79f339dcb96d42b0075e16b8fc2e86bf0ca57e2dc565ed"},
+		// A long technical document, prose, markup and code: the card and
+		// history gates' prompts are its opening tokens. A text in one register
+		// routes a mixture through fewer of its experts, which
+		// TestStreamedHitsRunOnTheCard reads.
+		{"text/go_spec.html", "https://raw.githubusercontent.com/golang/go/6e676ab2b809d46623acb5988248d95d1eb7939c/doc/go_spec.html", "42a4ff1c01efe8dc23eca4378b8fb03d76e9f2f079dab01298ffd74d8b0e3149"},
 	}
 }
 

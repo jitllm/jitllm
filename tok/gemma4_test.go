@@ -3,7 +3,6 @@ package tok_test
 import (
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -37,7 +36,7 @@ func TestGemma4EncodesAsItsTokenizerDoes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := os.ReadFile(filepath.Join("testdata", "gemma4_encode.json"))
+	b, err := os.ReadFile(testmodels.Ref(t, "tok/testdata/gemma4_encode.json"))
 	if err != nil {
 		t.Fatalf("golden: %v (RULE 11: regenerate it with scripts/gemma4tokgold.py, do not skip)", err)
 	}

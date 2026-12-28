@@ -28,7 +28,7 @@ import (
 // frames read as pictures likewise. A geometry rewritten -- its resize's
 // sides swapped -- is the violation.
 func TestPictureGeometryHoldsItsSweep(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("testdata", "picturegeom.sums"))
+	raw, err := os.ReadFile(testmodels.Ref(t, "engine/testdata/picturegeom.sums"))
 	if err != nil {
 		t.Fatal(err)
 	}

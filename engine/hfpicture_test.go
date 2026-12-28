@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"math"
 	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/jitllm/jitllm/format/jlm"
@@ -85,7 +84,7 @@ func TestASafetensorsVisionModelEncodesAPicture(t *testing.T) {
 // pass. The grid here is 3 by 5 merged, so none of those is the identity.
 func TestASafetensorsVisionModelMatchesTransformers(t *testing.T) {
 	const name = "synth-hf-qwen35"
-	raw, err := os.ReadFile(filepath.Join("..", "testdata", "golden", "hfvision", name+".json"))
+	raw, err := os.ReadFile(testmodels.Ref(t, "testdata/golden/hfvision/"+name+".json"))
 	if err != nil {
 		t.Fatalf("GOLDEN MISSING: %v -- run scripts/hfvisiongold.py", err)
 	}

@@ -5,13 +5,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jitllm/jitllm/tok/jinja"
+
+	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // chatGoldDate is the date strftime_now prints, pinned as scripts/chatgold.py
@@ -43,7 +44,7 @@ type templateEntry struct {
 }
 
 func loadManifest(t testing.TB) []templateEntry {
-	b, err := os.ReadFile(filepath.Join("testdata", "templates", "manifest.json"))
+	b, err := os.ReadFile(testmodels.Ref(t, "tok/jinja/testdata/templates/manifest.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +56,7 @@ func loadManifest(t testing.TB) []templateEntry {
 }
 
 func readTemplate(t testing.TB, file string) string {
-	b, err := os.ReadFile(filepath.Join("testdata", "templates", file))
+	b, err := os.ReadFile(testmodels.Ref(t, "tok/jinja/testdata/templates/"+file))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +87,7 @@ type chatCase struct {
 }
 
 func loadConversations(t testing.TB) conversations {
-	b, err := os.ReadFile(filepath.Join("testdata", "conversations.json"))
+	b, err := os.ReadFile(testmodels.Ref(t, "tok/jinja/testdata/conversations.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,8 +225,8 @@ func TestChatTemplatesMatchTransformers(t *testing.T) {
 			continue
 		}
 		var golden map[string]goldenCase
-		if b, err := os.ReadFile(filepath.Join("testdata", "golden", strings.TrimSuffix(e.File, ".jinja")+".json")); err == nil {
-			if err := json.Unmarshal(b, &golden); err != nil {
+		if g := "tok/jinja/testdata/golden/" + strings.TrimSuffix(e.File, ".jinja") + ".json"; testmodels.HasRef(g) {
+			if err := json.Unmarshal(testmodels.ReadRef(t, g), &golden); err != nil {
 				t.Fatalf("%s: golden: %v", e.File, err)
 			}
 		}
@@ -287,7 +288,7 @@ func TestChatTemplatesMatchTransformers(t *testing.T) {
 		listed[strings.TrimSuffix(e.File, ".jinja")+".json"] = true
 	}
 	for _, dir := range []string{"templates", "golden"} {
-		files, err := os.ReadDir(filepath.Join("testdata", dir))
+		files, err := os.ReadDir(testmodels.RefDir(t, "tok/jinja/testdata/"+dir))
 		if err != nil {
 			t.Fatal(err)
 		}

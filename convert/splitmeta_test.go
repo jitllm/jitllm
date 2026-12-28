@@ -96,9 +96,9 @@ func splitMetaOnly(t *testing.T, src, dir string) string {
 // the container the whole file converts to.
 func TestSplitWithAMetadataOnlyFirstPart(t *testing.T) {
 	dir := t.TempDir()
-	part := splitMetaOnly(t, stories260KGGUF, dir)
+	part := splitMetaOnly(t, stories260KGGUF(), dir)
 	var out [2][]byte
-	for i, src := range []string{stories260KGGUF, part} {
+	for i, src := range []string{stories260KGGUF(), part} {
 		dst := filepath.Join(dir, filepath.Base(src)+".jlm")
 		if _, err := FromGGUF(src, dst, jlm.Fingerprint{}); err != nil {
 			t.Fatal(err)

@@ -4,11 +4,12 @@ import (
 	"encoding/json"
 	"image"
 	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/jitllm/jitllm/model"
+
+	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // chatVideoGolden is scripts/chatvideogold.py's record: a user turn of a
@@ -48,7 +49,7 @@ func (g *chatVideoGolden) frames() []image.Image {
 // video given to a turn naming none, are refused.
 func TestChatVideoFollowsTheProcessor(t *testing.T) {
 	const name = "synth-qwen2vl"
-	raw, err := os.ReadFile(filepath.Join("..", "testdata", "golden", "qwenvl", name+".chat.json"))
+	raw, err := os.ReadFile(testmodels.Ref(t, "testdata/golden/qwenvl/"+name+".chat.json"))
 	if err != nil {
 		t.Fatalf("GOLDEN MISSING: %v -- run scripts/chatvideogold.py", err)
 	}

@@ -102,7 +102,7 @@ func toolFixtureMessages() []model.ChatMessage {
 func toolGoldDate() time.Time { return time.Date(2024, time.July, 26, 0, 0, 0, 0, time.UTC) }
 
 func TestToolPromptMatchesTransformers(t *testing.T) {
-	dir := filepath.Join("..", "testdata", "golden", "tools")
+	dir := testmodels.RefDir(t, "testdata/golden/tools")
 	dump := os.Getenv("JITLLM_TOOLGOLD") == "dump"
 	ran := 0
 	for _, name := range toolModels() {

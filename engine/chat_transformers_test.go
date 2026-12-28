@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -13,11 +12,13 @@ import (
 	"github.com/jitllm/jitllm/model"
 
 	"github.com/jitllm/jitllm/tok/jinja"
+
+	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // chatGold is tok/jinja's testdata: one chat template per supported family,
 // the conversations they are rendered over, and transformers' renderings.
-func chatGold() string { return filepath.Join("..", "tok", "jinja", "testdata") }
+func chatGold(t testing.TB, name string) string { return testmodels.Ref(t, "tok/jinja/testdata/"+name) }
 
 // TestChatPromptMatchesTransformers is tok/jinja's gate one level up: the
 // same templates and conversations, rendered through renderChatTemplate from
@@ -37,7 +38,7 @@ func chatGold() string { return filepath.Join("..", "tok", "jinja", "testdata") 
 // and the documents case has no field in a request, so neither runs here.
 func TestChatPromptMatchesTransformers(t *testing.T) {
 	read := func(name string, v any) {
-		b, err := os.ReadFile(filepath.Join(chatGold(), name))
+		b, err := os.ReadFile(chatGold(t, name))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -53,7 +54,7 @@ func TestChatPromptMatchesTransformers(t *testing.T) {
 		BOS       string `json:"bos"`
 		EOS       string `json:"eos"`
 	}
-	read(filepath.Join("templates", "manifest.json"), &manifest)
+	read("templates/manifest.json", &manifest)
 	var conv struct {
 		Arguments json.RawMessage            `json:"arguments"`
 		Tools     map[string]json.RawMessage `json:"tools"`
@@ -71,7 +72,7 @@ func TestChatPromptMatchesTransformers(t *testing.T) {
 
 	compared, raised, refused, generic, stringArgs := 0, 0, 0, 0, 0
 	for _, e := range manifest {
-		srcB, err := os.ReadFile(filepath.Join(chatGold(), "templates", e.File))
+		srcB, err := os.ReadFile(chatGold(t, "templates/"+e.File))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -80,7 +81,7 @@ func TestChatPromptMatchesTransformers(t *testing.T) {
 			Out   string `json:"out"`
 			Raise string `json:"raise"`
 		}
-		read(filepath.Join("golden", strings.TrimSuffix(e.File, ".jinja")+".json"), &golden)
+		read("golden/"+strings.TrimSuffix(e.File, ".jinja")+".json", &golden)
 		tpl, err := jinja.Compile(src)
 		if err != nil {
 			t.Fatalf("%s: %v", e.File, err)

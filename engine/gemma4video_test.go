@@ -6,13 +6,14 @@ import (
 	"math"
 	"math/rand/v2"
 	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/model"
+
+	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // gemma4VideoGolden is scripts/gemma4videogold.py's reference for a video
@@ -52,7 +53,7 @@ type gemma4VideoGolden struct {
 // rows reversed, and the frames' rows causal -- which must read as
 // transformers' own causal run does.
 func TestGemma4VideoMatchesTransformers(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "testdata", "golden", "gemma4v", "synth-gemma4v.video.json"))
+	raw, err := os.ReadFile(testmodels.Ref(t, "testdata/golden/gemma4v/synth-gemma4v.video.json"))
 	if err != nil {
 		t.Fatalf("GOLDEN MISSING: %v -- run scripts/gemma4videogold.py", err)
 	}

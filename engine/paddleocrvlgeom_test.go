@@ -3,11 +3,12 @@ package engine
 import (
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/model"
+
+	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // TestPaddleOCRVLGeometryMatchesThePublisher holds PaddleOCR-VL's stated
@@ -18,7 +19,7 @@ import (
 // rounds to nothing) is not one the sweep's sum can be held against: it is
 // counted and the geometry's answer logged.
 func TestPaddleOCRVLGeometryMatchesThePublisher(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "testdata", "golden", "qwenvl", "paddleocrvl.geom.json"))
+	raw, err := os.ReadFile(testmodels.Ref(t, "testdata/golden/qwenvl/paddleocrvl.geom.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

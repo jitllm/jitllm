@@ -27,7 +27,7 @@ func smallContainer(t *testing.T) string {
 	t.Helper()
 	testmodels.SourceTree(t)
 	// The one model the repository commits, so this never misses.
-	src := filepath.Join("..", "..", "testdata", "models", "stories260K.gguf")
+	src := testmodels.Ref(t, "testdata/models/stories260K.gguf")
 	dst := filepath.Join(t.TempDir(), "stories260K.jlm")
 	if _, err := convert.FromGGUF(src, dst, jlm.Fingerprint{Host: "test"}); err != nil {
 		t.Fatal(err)

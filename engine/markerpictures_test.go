@@ -3,7 +3,6 @@ package engine
 import (
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 
@@ -30,7 +29,7 @@ func TestMarkerPromptWithPicturesMatchesItsCode(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	b, err := os.ReadFile(filepath.Join("testdata", "decision", "d1-omni.pictures.reference.json"))
+	b, err := os.ReadFile(testmodels.Ref(t, "engine/testdata/decision/d1-omni.pictures.reference.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

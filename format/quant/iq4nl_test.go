@@ -6,6 +6,8 @@ import (
 	"math"
 	"os"
 	"testing"
+
+	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // TestIQ4NLMatchesGGUFPy holds the IQ4_NL decoder to an implementation that
@@ -16,7 +18,7 @@ import (
 // Bits, not values: d times an int8 is exact in f32, so anything but equality
 // is a bug -- the table misread, the nibbles interleaved, the sign dropped.
 func TestIQ4NLMatchesGGUFPy(t *testing.T) {
-	raw, err := os.ReadFile("testdata/iq4_nl.json")
+	raw, err := os.ReadFile(testmodels.Ref(t, "format/quant/testdata/iq4_nl.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

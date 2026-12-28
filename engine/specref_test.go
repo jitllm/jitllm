@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"math"
 	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/jitllm/jitllm/model"
@@ -51,7 +50,7 @@ func TestMTPMatchesReference(t *testing.T) {
 		{"Qwen3.5-0.8B", "qwen35/Qwen3.5-0.8B-MTP-Q8_0.gguf", false},
 	} {
 		t.Run(tc.golden, func(t *testing.T) {
-			b, err := os.ReadFile(filepath.Join("..", "testdata", "golden", "mtp", tc.golden+".json"))
+			b, err := os.ReadFile(testmodels.Ref(t, "testdata/golden/mtp/"+tc.golden+".json"))
 			if err != nil {
 				t.Fatalf("no golden (run scripts/mtpgold.py %s): %v", tc.golden, err)
 			}

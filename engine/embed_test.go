@@ -50,7 +50,7 @@ type embedGolden struct {
 
 func loadEmbedGoldens(t *testing.T) []embedGolden {
 	t.Helper()
-	paths, _ := filepath.Glob("../testdata/golden/embed/*.json")
+	paths := testmodels.RefGlob(t, "testdata/golden/embed/*.json")
 	if len(paths) == 0 {
 		t.Fatal("no embedding goldens: run scripts/embedgold.py")
 	}

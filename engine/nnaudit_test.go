@@ -1071,7 +1071,7 @@ func auditList(t *testing.T, towers bool) []auditModel {
 		}
 		withTower(filepath.Join(filepath.Base(filepath.Dir(p)), filepath.Base(p)), p)
 	}
-	golds, _ := filepath.Glob(filepath.Join("..", "testdata", "golden", "hf", "*.json"))
+	golds := testmodels.RefGlob(t, "testdata/golden/hf/*.json")
 	for _, g := range golds {
 		name := strings.TrimSuffix(filepath.Base(g), ".json")
 		dir := testmodels.Path(name)
@@ -1086,7 +1086,7 @@ func auditList(t *testing.T, towers bool) []auditModel {
 	}
 	// The token classifiers' fixtures and checkpoints, named by their
 	// goldens (scripts/tokclassgold.py).
-	tagGoldens, _ := filepath.Glob(filepath.Join("..", "testdata", "golden", "tokclass", "*.json"))
+	tagGoldens := testmodels.RefGlob(t, "testdata/golden/tokclass/*.json")
 	for _, g := range tagGoldens {
 		rel := tagGoldDir(g)
 		dir := testmodels.Path(rel)

@@ -3,13 +3,14 @@ package engine
 import (
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/model"
+
+	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // ergoF16History bounds a binary16 history against the int8 run's f32 one:
@@ -215,7 +216,7 @@ func ergoViolations() []inkling2Violation {
 // transformers' own, and its run with the MXFP4 dots on int8 activations.
 func ergoRefs(t *testing.T, golden string) ([]int32, [][]float64, [][]float64) {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("..", "testdata", "golden", "hf", golden+".json"))
+	b, err := os.ReadFile(testmodels.Ref(t, "testdata/golden/hf/"+golden+".json"))
 	if err != nil {
 		t.Fatal(err)
 	}

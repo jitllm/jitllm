@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"math"
 	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/jitllm/jitllm/format/jlm"
@@ -33,7 +32,7 @@ type gemma4vGolden struct {
 func openGemma4V(t *testing.T) (*model.Model, *gemma4vGolden) {
 	t.Helper()
 	const name = "synth-gemma4v"
-	raw, err := os.ReadFile(filepath.Join("..", "testdata", "golden", "gemma4v", name+".json"))
+	raw, err := os.ReadFile(testmodels.Ref(t, "testdata/golden/gemma4v/"+name+".json"))
 	if err != nil {
 		t.Fatalf("GOLDEN MISSING: %v -- run scripts/gemma4visiongold.py", err)
 	}

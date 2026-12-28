@@ -4,12 +4,13 @@ import (
 	"encoding/json"
 	"math"
 	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/model"
+
+	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // hfWorst is m's worst NMSE over the golden's ids against the logits
@@ -43,7 +44,7 @@ func hfWorstOn(t *testing.T, m *model.Model, golden string, place func(*Instance
 // hfGold is the golden's ids and the logits transformers recorded at each.
 func hfGold(t *testing.T, golden string) ([]int32, [][]float64) {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("..", "testdata", "golden", "hf", golden+".json"))
+	b, err := os.ReadFile(testmodels.Ref(t, "testdata/golden/hf/"+golden+".json"))
 	if err != nil {
 		t.Fatal(err)
 	}

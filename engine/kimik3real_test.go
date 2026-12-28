@@ -139,7 +139,7 @@ func TestKimiK3RealMatchesReference(t *testing.T) {
 	ran := 0
 	for _, c := range k3RealModels() {
 		t.Run(filepath.Base(c.file), func(t *testing.T) {
-			raw, err := os.ReadFile(filepath.Join("..", "testdata", "golden", "kimik3", "real-"+c.golden+".json"))
+			raw, err := os.ReadFile(testmodels.Ref(t, "testdata/golden/kimik3/"+"real-"+c.golden+".json"))
 			if err != nil {
 				t.Fatal(err)
 			}

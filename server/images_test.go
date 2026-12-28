@@ -15,12 +15,13 @@ import (
 	"image/png"
 	"io"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 
 	"golang.org/x/image/bmp"
 	"golang.org/x/image/tiff"
+
+	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // The pictures of a chat request, without a model: what each shim accepts,
@@ -44,11 +45,7 @@ func testPNG(t testing.TB, w, h int, c color.Color) []byte {
 
 func readTestdata(t testing.TB, name string) []byte {
 	t.Helper()
-	b, err := os.ReadFile("testdata/" + name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return b
+	return testmodels.ReadRef(t, "server/testdata/"+name)
 }
 
 // hugePNG is a PNG whose header claims w x h and which carries no pixel data:

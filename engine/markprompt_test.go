@@ -95,7 +95,7 @@ func markerPromptArm(t *testing.T, m *model.Model, g *gpu.GPU, base string, tol 
 	ptol := tol + 1e-4
 	asked := 0
 	for _, req := range []string{"support", "ambiguous"} {
-		b, err := os.ReadFile(filepath.Join("testdata", "decision", base+"."+req+".reference.json"))
+		b, err := os.ReadFile(testmodels.Ref(t, "engine/testdata/decision/"+base+"."+req+".reference.json"))
 		if err != nil {
 			t.Fatal(err)
 		}

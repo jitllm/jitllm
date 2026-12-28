@@ -97,7 +97,7 @@ func markerArm(t *testing.T, m *model.Model, g *gpu.GPU, base string, tol float6
 	}
 	asked := 0
 	for _, req := range []string{"support", "ambiguous"} {
-		b, err := os.ReadFile(filepath.Join("testdata", "decision", base+"."+req+".reference.json"))
+		b, err := os.ReadFile(testmodels.Ref(t, "engine/testdata/decision/"+base+"."+req+".reference.json"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -216,7 +216,7 @@ func markerWorst(t *testing.T, m *model.Model, base string, typ func(DecisionQue
 	defer in.Close()
 	worst, asked := 0.0, 0
 	for _, req := range []string{"support", "ambiguous"} {
-		b, err := os.ReadFile(filepath.Join("testdata", "decision", base+"."+req+".reference.json"))
+		b, err := os.ReadFile(testmodels.Ref(t, "engine/testdata/decision/"+base+"."+req+".reference.json"))
 		if err != nil {
 			t.Fatal(err)
 		}
