@@ -35,8 +35,8 @@ const (
 	// PartTower is a non-causal call's block whole: a picture's rows, one
 	// run (the card's runserve.go).
 	PartTower
-	// PartRows is a picture's rows apart from its blocks: a tower's entry
-	// or projector (the card's picrows.go).
+	// PartRows is rows apart from any block's step: a chained run's block,
+	// a part of its own over its input's rows (the card's picrows.go).
 	PartRows
 	// PartConv is a convolutional tower's block whole, at its input grid's
 	// rows.
@@ -199,6 +199,10 @@ type Account struct {
 	// lowering, compiling and mapping its code, a cached form's lookup among
 	// them.
 	Composing time.Duration
+	// Forming is the part of Composing the composer spent forming requests
+	// afresh, the passes and lowerings among it: a form found, or waited on
+	// while another ask formed it, takes none.
+	Forming time.Duration
 	// Passes is where composing went: the time each composer pass took
 	// over every form the device made, by the pass's name, and the
 	// lowerings' as "lower".

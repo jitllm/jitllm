@@ -17,7 +17,7 @@ import (
 func TestEveryStorageStatesWhatItsKernelsReach(t *testing.T) {
 	f := composing(t, composeModel()+".jlm")
 	s := composer.Step{Rows: 1, Page: 64, Keys: 9}
-	for _, d := range []Device{{Device: composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32}}} {
+	for _, d := range []Device{{Device: composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32, GroupShared: 96 << 10}}} {
 		plan, err := composer.Default().Compose(f, s, func(composer.Part) composer.Device { return d.Device })
 		if err != nil {
 			t.Fatal(err)

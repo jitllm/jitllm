@@ -9,29 +9,29 @@ type LoopFuse struct{}
 
 func (LoopFuse) Name() string { return "loopfuse" }
 
-func (p LoopFuse) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		if !k.Work {
-			return nil, false, nil
+func (p LoopFuse) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p LoopFuse) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	if !k.Work {
+		return nil, false, nil
+	}
+	if _, _, ok := k.fusable(); !ok {
+		return nil, false, nil
+	}
+	m := k.clone()
+	changed := false
+	for {
+		a, b, ok := m.fusable()
+		if !ok {
+			break
 		}
-		if _, _, ok := k.fusable(); !ok {
-			return nil, false, nil
-		}
-		m := k.clone()
-		changed := false
-		for {
-			a, b, ok := m.fusable()
-			if !ok {
-				break
-			}
-			m.fuseLoops(a, b)
-			changed = true
-		}
-		if !changed {
-			return nil, false, nil
-		}
-		return []*Kernel{m}, true, nil
-	})
+		m.fuseLoops(a, b)
+		changed = true
+	}
+	if !changed {
+		return nil, false, nil
+	}
+	return []*Kernel{m}, true, nil
 }
 
 // topOrder is the top-level loops in the order the stores reach them, a

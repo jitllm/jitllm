@@ -46,7 +46,22 @@ func pagedExpertModels() []string {
 // hits and the bytes read from the file counted. With a page read from the wrong expert, or
 // an eviction not re-read, it must not. Those arms send every miss; the cache
 // once more with the split on and the measured cost choosing (the default)
-// runs some on the host, each step filled or split, in the card's band.
+// runs some on the host, each step filled or split, in the card's band; and
+// with the host priced the cheaper, the steps that miss split, their
+// card's banks launched ahead of the host's share, in the band too. A
+// block the cache holds every pick of runs on the card alone (cardhits.go),
+// reading no selection back and filling nothing (Stats.CardBlocks), its
+// step's blocks replayed in a recording where one holds them; a step there
+// that missed runs its blocks from the missed one again (Stats.CardRedone),
+// that one's pages filled.
+//
+// VIOLATION SIGNATURE. The codes launched ahead allowed to write over what
+// the cut's codes read (partForm.share's lives not stretched across them):
+// a step the host hands back runs them again over it. A card whose host
+// selects as it does hands none back, so "cache on the host, handed back"
+// hands back every other one (gpu.PageFaultHandBack). "cache on the
+// host" reads "the split steps' logits are 1.296e+00 from the whole banks'"
+// on Qwen3-MOE-4x0.6B's cuda:0.
 func TestComposedExpertPagesServe(t *testing.T) {
 	models := pagedExpertModels()
 	// JITLLM_PAGED_EXPERTS adds checkpoints past one card of 16 GiB,
@@ -114,6 +129,12 @@ func TestComposedExpertPagesServe(t *testing.T) {
 						return got, st, [2]int64{pc.Stats().Counts.Hits, int64(m.Container.PagedBytes())}
 					}
 					arms := pageArms()
+					// Every step runs every block once: emitted, replayed, or
+					// emitted again from the block a step on the card missed at.
+					blockSteps := func(st gpu.Stats) (served, declined int) {
+						served, declined = st.ServedPart(nn.ComposedBlock)
+						return served + st.ReplayedPart(nn.ComposedBlock) - st.CardRedone, declined
+					}
 					// The arms read each page on demand, no warm read beside
 					// them, so a page-in past the resident arm's is a page read
 					// again.
@@ -142,7 +163,7 @@ func TestComposedExpertPagesServe(t *testing.T) {
 						{"cache", slots, false, arms[0]}, {"cache under one page", slots, true, arms[0]}, {"cache under one page " + arms[1].name, slots, true, arms[1]}} {
 						t.Run(arm.name, func(t *testing.T) {
 							got, st, read := decode(t, arm.budget, false, arm.page, stream(arm.slots))
-							served, declined := st.ServedPart(nn.ComposedBlock)
+							served, declined := blockSteps(st)
 							switch {
 							case st.StreamBlocks < moe:
 								t.Fatalf("%d blocks placed streamed of the %d mixtures: the configuration under test was not selected", st.StreamBlocks, moe)
@@ -150,8 +171,8 @@ func TestComposedExpertPagesServe(t *testing.T) {
 								t.Fatalf("%d block steps declined (%s)", declined, declinesOf(st))
 							case served != steps*nLayer:
 								t.Fatalf("%d block steps served of %d", served, steps*nLayer)
-							case st.StreamFills != steps*moe:
-								t.Fatalf("%d fills where %d steps of %d streamed blocks read their selection", st.StreamFills, steps, moe)
+							case st.StreamFills+st.CardBlocks != steps*moe:
+								t.Fatalf("%d fills and %d blocks on the card alone where %d steps of %d streamed blocks read their selection", st.StreamFills, st.CardBlocks, steps, moe)
 							case arm.slots > 0 && (st.StreamCacheMisses == 0 || st.StreamCacheHits == 0):
 								t.Fatalf("the cache of %d slots hit %d and missed %d: it did not evict and keep", arm.slots, st.StreamCacheHits, st.StreamCacheMisses)
 							}
@@ -166,8 +187,8 @@ func TestComposedExpertPagesServe(t *testing.T) {
 							if worst > 1e-10 {
 								t.Fatalf("the banks in pages are %.3e from the whole banks' logits", worst)
 							}
-							t.Logf("%d block steps served from pages, %d fills, cache %d hits %d misses, page cache %d hits, %d bytes read from the file: worst NMSE %.3e against the whole banks",
-								served, st.StreamFills, st.StreamCacheHits, st.StreamCacheMisses, read[0], read[1], worst)
+							t.Logf("%d block steps served from pages (%d replayed, %d run again), %d fills, %d blocks on the card alone, cache %d hits %d misses, page cache %d hits, %d bytes read from the file: worst NMSE %.3e against the whole banks",
+								served, st.ReplayedPart(nn.ComposedBlock), st.CardRedone, st.StreamFills, st.CardBlocks, st.StreamCacheHits, st.StreamCacheMisses, read[0], read[1], worst)
 							// The page cache's hits where there is one, the file's
 							// bytes where there is none.
 							k := 0
@@ -199,19 +220,19 @@ func TestComposedExpertPagesServe(t *testing.T) {
 					// fills its pages or runs its misses on the host, at
 					// least one does the second (a rate nothing measured is
 					// tried), and the logits stay in the card's band.
-					t.Run("cache by cost", func(t *testing.T) {
-						got, st, _ := decode(t, false, true, arms[0], stream(slots))
-						served, declined := st.ServedPart(nn.ComposedBlock)
+					byCost := func(t *testing.T, opts ...gpu.Option) gpu.Stats {
+						got, st, _ := decode(t, false, true, arms[0], append([]gpu.Option{stream(slots)}, opts...)...)
+						served, declined := blockSteps(st)
 						hosted := st.MissHosted[0] + st.MissHosted[1]
 						switch {
 						case st.StreamBlocks < moe:
 							t.Fatalf("%d blocks placed streamed of the %d mixtures: the configuration under test was not selected", st.StreamBlocks, moe)
 						case declined != 0 || served != steps*nLayer:
 							t.Fatalf("%d block steps served of %d, %d declined (%s)", served, steps*nLayer, declined, declinesOf(st))
-						case hosted == 0 || hosted > st.SplitSteps:
-							t.Fatalf("%d steps counted run on the host, %d split: the measured cost never ran a miss on the host", hosted, st.SplitSteps)
-						case st.StreamFills+st.SplitSteps != steps*moe:
-							t.Fatalf("%d fills and %d split steps where %d steps of %d streamed blocks read their selection", st.StreamFills, st.SplitSteps, steps, moe)
+						case hosted == 0 || hosted > st.SplitSteps+st.SplitFills:
+							t.Fatalf("%d steps counted run on the host, %d split: the measured cost never ran a miss on the host", hosted, st.SplitSteps+st.SplitFills)
+						case st.StreamFills+st.SplitSteps+st.CardBlocks != steps*moe:
+							t.Fatalf("%d fills, %d split steps and %d blocks on the card alone where %d steps of %d streamed blocks read their selection", st.StreamFills, st.SplitSteps, st.CardBlocks, steps, moe)
 						}
 						worst := 0.0
 						for i := range want {
@@ -222,10 +243,21 @@ func TestComposedExpertPagesServe(t *testing.T) {
 							worst = max(worst, e)
 						}
 						up, host := st.MissRates()
-						t.Logf("%d fills, %d steps split (%d experts on the host), measured upload %.3g B/s, host %.3g B/s: worst NMSE %.3e against the whole banks",
-							st.StreamFills, st.SplitSteps, st.SplitMisses, up, host, worst)
+						t.Logf("%d fills, %d steps split (%d experts on the host), %d blocks on the card alone, measured upload %.3g B/s, host %.3g B/s: worst NMSE %.3e against the whole banks",
+							st.StreamFills, st.SplitSteps, st.SplitMisses, st.CardBlocks, up, host, worst)
 						if worst > cardBand {
 							t.Fatalf("the split steps' logits are %.3e from the whole banks' (bound %.0e)", worst, cardBand)
+						}
+						return st
+					}
+					t.Run("cache by cost", func(t *testing.T) { byCost(t) })
+					t.Run("cache on the host", func(t *testing.T) { byCost(t, hostMisses()) })
+					// Every other split step handed back, whether or not the
+					// card's host ever selects otherwise on its own.
+					t.Run("cache on the host, handed back", func(t *testing.T) {
+						st := byCost(t, hostMisses(), gpu.WithPageFault(gpu.PageFaultHandBack))
+						if st.SplitFills == 0 || st.SplitAhead == 0 {
+							t.Fatalf("%d split steps handed back and %d launched ahead: no code ran a second time", st.SplitFills, st.SplitAhead)
 						}
 					})
 					ran++
@@ -807,9 +839,10 @@ func streamOpts(t *testing.T, store *tune.Store, m *model.Model, dev string, a s
 	t.Helper()
 	switch a {
 	case streamBudget:
-		// The narrowest width the tier reserves: its row grain. The arm steps
-		// no rows, and a ragged step's width (openGPU states the server's)
-		// is a floor on the prompt's.
+		// The narrowest width the tier reserves: its row grain. No ragged
+		// step is stated: its width is the reserve's floor, and its per-row
+		// logits can be larger than the budgets searched here, which then
+		// reserve no width at all.
 		const rows = 32
 		width := gpu.WithConfig(func(c *gpu.Config) { c.PromptRows, c.StepRows = rows, 0 })
 		// try places the blocks under budget b, none for 0, streamed whole
@@ -818,7 +851,7 @@ func streamOpts(t *testing.T, store *tune.Store, m *model.Model, dev string, a s
 		// placement put on the card, how many were streamed once the run
 		// ended, how many pages its decoded steps filled, and whether every
 		// block stayed there and the composer ran every step's.
-		try := func(b uint64, stream bool) (st gpu.Stats, placed, streamed, decoded int, kept bool) {
+		try := func(b uint64, stream bool) (st gpu.Stats, placed, streamed, decoded int, kept bool, lost string) {
 			opts := []gpu.Option{gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff), gpu.WithTuneStore(store),
 				gpu.WithConfig(func(c *gpu.Config) {
 					c.NoGraph = noGraph
@@ -862,13 +895,18 @@ func streamOpts(t *testing.T, store *tune.Store, m *model.Model, dev string, a s
 			if st.ReservedPrompt != rows {
 				t.Fatalf("%s reserved a prompt of %d rows, not the %d asked", dev, st.ReservedPrompt, rows)
 			}
-			blocks, _ := st.ServedPart(nn.ComposedBlock)
-			kept = s.GPULayers() == m.Cfg.NLayer && st.KVEvictions == 0 && blocks+st.ReplayedPart(nn.ComposedBlock)-st.CardRedone == len(toks)*m.Cfg.NLayer
-			return st, placed, streamed, decoded, kept
+			blocks, declined := st.ServedPart(nn.ComposedBlock)
+			stepped := blocks + st.ReplayedPart(nn.ComposedBlock) - st.CardRedone
+			kept = s.GPULayers() == m.Cfg.NLayer && st.KVEvictions == 0 && stepped == len(toks)*m.Cfg.NLayer
+			if !kept && placed == m.Cfg.NLayer {
+				lost = fmt.Sprintf(" (%d blocks on the card at the end, %d history pages sent home, %d of %d block steps composed, %d declined: %s)",
+					s.GPULayers(), st.KVEvictions, stepped, len(toks)*m.Cfg.NLayer, declined, declinesOf(st))
+			}
+			return st, placed, streamed, decoded, kept, lost
 		}
 		mixed := mixtureBlocks(m)
-		rs, rn, _, _, _ := try(0, false)
-		ss, sn, _, _, _ := try(0, true)
+		rs, rn, _, _, _, _ := try(0, false)
+		ss, sn, _, _, _, _ := try(0, true)
 		if rn != m.Cfg.NLayer || sn != m.Cfg.NLayer || ss.StreamBlocks == 0 {
 			t.Fatalf("%s holds %d of %d blocks resident and %d streamed (%d of them streamed)", dev, rn, m.Cfg.NLayer, sn, ss.StreamBlocks)
 		}
@@ -908,9 +946,9 @@ func streamOpts(t *testing.T, store *tune.Store, m *model.Model, dev string, a s
 		// the prompt, and its decode reads no page table the arm's swap
 		// could move.
 		probe := func(b uint64) bool {
-			st, n, k, dec, kept := try(b, false)
-			tries = append(tries, fmt.Sprintf("%d bytes place %d of %d blocks, %d streamed, %d pages filled decoding, and the run keeps them and its history %v",
-				b, n, m.Cfg.NLayer, k, dec, kept))
+			st, n, k, dec, kept, lost := try(b, false)
+			tries = append(tries, fmt.Sprintf("%d bytes place %d of %d blocks, %d streamed, %d pages filled decoding, and the run keeps them and its history %v%s",
+				b, n, m.Cfg.NLayer, k, dec, kept, lost))
 			switch {
 			case n != m.Cfg.NLayer || !kept:
 				lo = b

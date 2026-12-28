@@ -426,6 +426,9 @@ func greedyMatchesLlamaCpp(t *testing.T, extra ...engine.Option) {
 								"an identical input here and a CONFIDENT disagreement is a wrong "+
 								"answer rather than a chain that parted earlier",
 								i, m.Vocab.Text(bi), best-second, m.Vocab.Text(want[i]))
+						default:
+							t.Logf("teacher-forced position %d: jitllm %q (margin %.3f), the GGUF oracle %q: within the tie margin",
+								i, m.Vocab.Text(bi), best-second, m.Vocab.Text(want[i]))
 						}
 						if fl, ferr = fst.Forward(want[i]); ferr != nil {
 							t.Fatal(ferr)
@@ -507,7 +510,9 @@ func greedyMatchesLlamaCpp(t *testing.T, extra ...engine.Option) {
 					// all 20 on another, with every position teacher-forced in
 					// agreement on both. The length is reported beside it as a
 					// lead, never as a floor.
-					if rec, ok := llamaCppCoverage()[name]; ok && covered != rec {
+					if rec, ok := llamaCppCoverage()[name]; !ok {
+						t.Logf("agreed for %d tokens; the model is not in llamaCppCoverage", covered)
+					} else if covered != rec {
 						t.Logf("agreed for %d tokens; the laptop's record is %d (a different tie, not a gate)",
 							covered, rec)
 					}
@@ -580,6 +585,20 @@ func llamaCppCoverage() map[string]int {
 		"google_gemma-4-E2B-it-Q4_K_M.gguf":     5,
 		"google_gemma-4-E4B-it-Q4_K_M.gguf":     14,
 		"MiniMax-M2-Q3_K_M-00001-of-00003.gguf": 20,
+		// The latent graph under a V3 router (sigmoid scores, a selection
+		// bias, routed scale 2.446, 6 of 64 experts, one group), on the CPU
+		// device of a 56-core x86 host (JITLLM_GREEDY_MODEL): 18 of 20
+		// teacher-forced positions agree, the two others inside the tie margin
+		// (0.131 and 0.013).
+		"Moonlight-16B-A3B-Instruct-Q4_K_M.gguf": 20,
+		// The latent graph with one cached head and a value head as wide as
+		// the key head (256), sigmoid scores, scale 1.8, 4 of 64 experts: 20 of
+		// 20 teacher-forced positions agree, same host.
+		"GLM-4.7-Flash-Q4_K_M.gguf": 20,
+		// A sigmoid-scored mixture with a selection bias, one group, 8 of 128
+		// experts and a next-token-prediction block: 20 of 20 teacher-forced
+		// positions agree, same host (JITLLM_GREEDY_MODEL).
+		"zai-org_GLM-4.5-Air-Q4_K_M-00001-of-00002.gguf": 20,
 		// The dense llama-family fixtures, and the real models of the group.
 		"synth-smollm3.gguf":                       20,
 		"synth-arcee.gguf":                         20,

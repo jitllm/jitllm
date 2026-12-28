@@ -24,7 +24,7 @@ import (
 // the spread arm with every split's last segment dropped, must move them.
 func TestSplitSpreadDoesNotChangeTheAnswer(t *testing.T) {
 	parts := nn.ComposedBlock | nn.ComposedHead
-	narrowed, ran := 0, 0
+	narrowed, ran, unitless := 0, 0, 0
 	files := []string{"stories260K.gguf", "Qwen3-0.6B-Q8_0.gguf", "Qwen3.5-0.8B-f16.gguf"}
 	// JITLLM_SPREAD_MODEL names a converted container (a file name in the model
 	// directory, or a path): Qwen4-35B-A3B, whose hyper-connection launches
@@ -56,6 +56,12 @@ func TestSplitSpreadDoesNotChangeTheAnswer(t *testing.T) {
 			}
 			for _, dev := range stepDevices() {
 				t.Run(dev, func(t *testing.T) {
+					if !statesItsUnits(t, dev) {
+						unitless++
+						t.Skipf("LOUD SKIP -- NOT A PASS: %s states no multiprocessors (core Vulkan states none; "+
+							"VK_NV_shader_sm_builtins or VK_AMD_shader_core_properties would), so a spread narrows "+
+							"nothing on it and a split that sums wrong cannot be told from one that does not", dev)
+					}
 					want, st0, _ := composedDecode(t, m, nil, dev, ids, toks, parts, true, false)
 					ran++
 					if st0.ComposedSpread != 0 {
@@ -89,10 +95,10 @@ func TestSplitSpreadDoesNotChangeTheAnswer(t *testing.T) {
 		})
 	}
 	switch {
+	case ran == 0 && unitless > 0:
+		t.Skip("LOUD SKIP -- NOT A PASS: every device here states no multiprocessors, which a spread narrows nothing on")
 	case ran == 0:
 		nothingRan(t, "no model decoded on any device, so no arm was compared")
-	case !anyStatesItsUnits():
-		testmodels.Missing(t, "every arm ran on a device stating no multiprocessors, which a spread narrows nothing on")
 	case narrowed == 0:
 		t.Fatal("no model narrowed a launch under spread: every arm compared the shipped tier with itself")
 	}

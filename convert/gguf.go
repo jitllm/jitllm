@@ -244,7 +244,7 @@ func buildGGUF(f, vf *meta.File, src, mmproj string, o options) (*source, error)
 		if err := stateBlockGraphs(&Config{Config: s.Config}, s, g, ggufKeys(f), o.taken); err != nil {
 			return nil, err
 		}
-		if err := StateFront(s.Config, s.Source, o.taken); err != nil {
+		if err := stateFront(s.Config, s, o.taken); err != nil {
 			return nil, err
 		}
 	}

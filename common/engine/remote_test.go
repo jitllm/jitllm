@@ -219,3 +219,43 @@ func TestServiceModeWithNoServiceIsLost(t *testing.T) {
 		t.Fatalf("where %+v", w)
 	}
 }
+
+// A model the service says sees pictures enables the app's attach control, as
+// the embedded engine's does, and a text model beside it does not.
+func TestARemoteVisionModelTakesPictures(t *testing.T) {
+	needModel(t)
+	visionModel := testmodels.Path("SmolVLM-256M-Instruct-Q8_0-vlm.jlm")
+	fresh.Must(t, visionModel)
+	if _, err := os.Stat(visionModel); err != nil {
+		testmodels.Missing(t, "MODEL MISSING: %v (set JITLLM_MODELS to the model directory) -- this gate proved nothing", err)
+	}
+	addr := freeAddr(t)
+	startJitllmd(t, addr)
+	ch := Choose(context.Background(), ModeService, addr)
+	if ch.Conn == nil || ch.Conn.Info == nil {
+		t.Fatalf("not connected to the jitllmd at %s: %+v", addr, ch)
+	}
+	sh := newTestShell()
+	st := sh.Store
+	r := NewRemote(sh, sh.state(), ch.Conn, ch.Addr, nil)
+	defer r.Close()
+
+	load := func(path string) {
+		t.Helper()
+		r.Load(path)
+		pump(t, sh, 180*time.Second, "the model to load on the service", func() bool {
+			if p := st.Problem.Get(); p.Seq != 0 {
+				t.Fatalf("%s: %s", p.Title, p.Detail)
+			}
+			return st.Loaded.Get() && st.ModelPath.Get() == path
+		})
+	}
+	load(modelPath())
+	if st.Vision.Get() {
+		t.Fatalf("%s is a text model and Store.Vision is true", modelPath())
+	}
+	load(visionModel)
+	if !st.Vision.Get() {
+		t.Fatalf("%s sees pictures on the service and Store.Vision is false: the attach control stays disabled", visionModel)
+	}
+}

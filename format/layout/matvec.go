@@ -57,11 +57,15 @@ const (
 	// each with a six-bit scale less 32. Its code table's entries are signed
 	// bytes, so its bias is zero.
 	IQ4XS
+	// Q2K is quant.Q2_K: a 2-bit plane of codes, 16-wide, sixteen sub-blocks
+	// to an f16 d and dmin, each with a four-bit scale and a four-bit
+	// minimum, the two one byte of the sc plane as the file stores them.
+	Q2K
 )
 
 func (q Quant) String() string {
 	return [...]string{"Q4_0", "Q8_0", "Q4_K", "Q3_K", "Q5_K", "Q6_K", "Q5_0", "MXFP4",
-		"F32", "F16", "BF16", "Q5_1", "TQ2", "TQ2F", "IQ4_NL", "NVFP4", "MXFP8", "IQ4_XS"}[q]
+		"F32", "F16", "BF16", "Q5_1", "TQ2", "TQ2F", "IQ4_NL", "NVFP4", "MXFP8", "IQ4_XS", "Q2_K"}[q]
 }
 
 // FloatOf maps an unquantized weight type to its device format.
@@ -172,6 +176,9 @@ type qinfo struct {
 	// the scale, as perSuper is its grouping. A reader takes the word's bits
 	// where every other format converts an f16 half.
 	d32 bool
+	// scBits is a per-sub-block scale's bits, and its minimum's, where they
+	// are not a byte each: Q2_K's four, a scale and its minimum one byte.
+	scBits int
 }
 
 // Scales are stored unfolded: one f16 d per super-block plus one integer byte
@@ -219,6 +226,8 @@ func qtab(q Quant) qinfo {
 		return qinfo{bits: 2, sub: 32, biasK: 1, blockB: 68, blockE: 256, perSuper: 1, intAct: true, d32: true}
 	case IQ4XS:
 		return qinfo{bits: 4, sub: 32, blockB: 136, blockE: 256, perSuper: 8, scOff: -32, codes: true}
+	case Q2K:
+		return qinfo{bits: 2, sub: 16, biasArray: true, blockB: 84, blockE: 256, perSuper: 16, scBits: 4}
 	// A "block" of a float format is one 32-element activation block.
 	case Float32:
 		return qinfo{sub: 32, blockB: 128, blockE: 32, perSuper: 1, float: 4}
@@ -290,6 +299,21 @@ func HiPlane(q Quant) int { return q.info().hi }
 func ScaleLayout(q Quant) (perSuper, scOff int) {
 	i := q.info()
 	return i.perSuper, i.scOff
+}
+
+// ScaleFields is how an sc plane outside the scale stream holds the
+// per-sub-block scales: perWord sub-blocks a word, each bits wide, its
+// minimum the next bits above it where the format has one.
+func ScaleFields(q Quant) (perWord, bits int) {
+	i := q.info()
+	bits = 8
+	if i.scBits > 0 {
+		bits = i.scBits
+	}
+	if i.biasArray {
+		return 32 / (2 * bits), bits
+	}
+	return 32 / bits, bits
 }
 
 // SignedPayload reports whether the payload bytes are signed. Only Q8_0 is;

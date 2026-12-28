@@ -243,10 +243,7 @@ func (st *readoutStates) state(name string, f *meta.File, c *Config) error {
 		}
 		head := jinja.NewDict()
 		head.AsDict().Set("blocks", jinja.NewInt(int64(c.DecisionBlocks)))
-		for _, h := range []struct {
-			name, expr string
-			to         *uint32
-		}{{"routing", st.Head.Routing, &c.DecisionRouting}, {"heads", st.Head.Heads, &c.DecisionHeads},
+		for _, h := range []stateRow2{{"routing", st.Head.Routing, &c.DecisionRouting}, {"heads", st.Head.Heads, &c.DecisionHeads},
 			{"tokens", st.Head.Tokens, &c.DecisionHeadTokens}} {
 			x, err := num(h.name, h.expr)
 			if err != nil {
@@ -283,4 +280,9 @@ func (st *readoutStates) state(name string, f *meta.File, c *Config) error {
 		c.Flags2 |= readoutFlags()[fl]
 	}
 	return nil
+}
+
+type stateRow2 struct {
+	name, expr string
+	to         *uint32
 }

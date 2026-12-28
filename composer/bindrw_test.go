@@ -39,7 +39,7 @@ func TestBindingsSayWhatACodeReadsAndWrites(t *testing.T) {
 		return x, y, codes
 	}
 	before, writer := 0, 0
-	for _, dev := range []Device{{Kind: DeviceGPU, Slots: 80 * 2048, Lanes: 32}, {Kind: DeviceGPU, Slots: 80 * 2048, Lanes: 1}} {
+	for _, dev := range []Device{{Kind: DeviceGPU, GroupShared: 48 << 10, Slots: 80 * 2048, Lanes: 32}, {Kind: DeviceGPU, GroupShared: 48 << 10, Slots: 80 * 2048, Lanes: 1}} {
 		for _, sh := range [][2]int{{64, 64}, {768, 1536}, {2048, 512}, {80, 512}} {
 			for _, rows := range []int{1, 8} {
 				for _, ty := range []jlm.Type{jlm.TypeF32, jlm.TypeQ8} {
