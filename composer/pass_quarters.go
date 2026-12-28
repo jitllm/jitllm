@@ -23,46 +23,46 @@ type Quarters struct {
 
 func (Quarters) Name() string { return "quarters" }
 
-func (p Quarters) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
+func (p Quarters) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p Quarters) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 	const magic = 4 << 23
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		q := k.Quarter
-		if q == nil || q.Bound >= magic/2 {
-			return nil, false, nil
+	q := k.Quarter
+	if q == nil || q.Bound >= magic/2 {
+		return nil, false, nil
+	}
+	m := k.clone()
+	F := ir.F32
+	mg := m.add(Node{Op: OpConst, Type: F, Imm: int64(math.Float32bits(magic))})
+	t1 := m.bin(OpAdd, F, q.Sum, mg)
+	t2 := m.bin(OpSub, F, t1, mg)
+	m4 := m.bin(OpSub, F, q.Sum, t2)
+	sr := m.bin(OpAdd, F, m4, q.Rest)
+	turn := m.add(Node{Op: OpRoundI32, Type: ir.I32, A: sr})
+	tf := m.un(OpCvtF32, F, turn)
+	part := m.bin(OpSub, F, m4, tf)
+	m.redirect(q.Turn, turn, -1)
+	m.redirect(q.Part, part, -1)
+	if len(p.Regs) >= 3 {
+		m.Nodes[mg].Hint = p.Regs[0] + 1
+		m.hintMultipliers(part, p.Regs[1:3])
+	}
+	if len(p.Regs) >= 7 {
+		sum, rest, tn, tmp := p.Regs[3]+1, p.Regs[4]+1, p.Regs[5]+1, p.Regs[6]+1
+		m.hintSum(q.Sum, sum, tmp)
+		m.hintSum(q.Rest, rest, tmp)
+		for _, x := range []int{t1, t2, sr, tf} {
+			m.Nodes[x].Hint = tmp
 		}
-		m := k.clone()
-		F := ir.F32
-		mg := m.add(Node{Op: OpConst, Type: F, Imm: int64(math.Float32bits(magic))})
-		t1 := m.bin(OpAdd, F, q.Sum, mg)
-		t2 := m.bin(OpSub, F, t1, mg)
-		m4 := m.bin(OpSub, F, q.Sum, t2)
-		sr := m.bin(OpAdd, F, m4, q.Rest)
-		turn := m.add(Node{Op: OpRoundI32, Type: ir.I32, A: sr})
-		tf := m.un(OpCvtF32, F, turn)
-		part := m.bin(OpSub, F, m4, tf)
-		m.redirect(q.Turn, turn, -1)
-		m.redirect(q.Part, part, -1)
-		if len(p.Regs) >= 3 {
-			m.Nodes[mg].Hint = p.Regs[0] + 1
-			m.hintMultipliers(part, p.Regs[1:3])
-		}
-		if len(p.Regs) >= 7 {
-			sum, rest, tn, tmp := p.Regs[3]+1, p.Regs[4]+1, p.Regs[5]+1, p.Regs[6]+1
-			m.hintSum(q.Sum, sum, tmp)
-			m.hintSum(q.Rest, rest, tmp)
-			for _, x := range []int{t1, t2, sr, tf} {
-				m.Nodes[x].Hint = tmp
-			}
-			m.Nodes[m4].Hint, m.Nodes[part].Hint, m.Nodes[turn].Hint = sum, sum, tn
-			m.hintMultiples(part, tmp)
-		}
-		if len(p.Regs) == 8 {
-			m.hintBits(turn, p.Regs[7]+1)
-		}
-		m.Quarter = nil
-		m.compact()
-		return []*Kernel{m}, true, nil
-	})
+		m.Nodes[m4].Hint, m.Nodes[part].Hint, m.Nodes[turn].Hint = sum, sum, tn
+		m.hintMultiples(part, tmp)
+	}
+	if len(p.Regs) == 8 {
+		m.hintBits(turn, p.Regs[7]+1)
+	}
+	m.Quarter = nil
+	m.compact()
+	return []*Kernel{m}, true, nil
 }
 
 // hintMultipliers gives the multiplier of the fma reading part that is

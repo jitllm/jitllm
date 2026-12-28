@@ -27,7 +27,7 @@ func TestALongReductionIsNotWrittenOutInItsMap(t *testing.T) {
 			}
 			_, codes, err := r.Form(Request{Graph: b.G, Formats: map[jlm.Role]jlm.Type{jlm.RoleOutput: typ},
 				Step:   Step{Rows: 1, Page: 64, Keys: 1, ActWindow: 32},
-				Device: Device{Kind: DeviceGPU, Slots: 80 * 2048, Lanes: 32, Units: 80}})
+				Device: Device{Kind: DeviceGPU, GroupShared: 48 << 10, Slots: 80 * 2048, Lanes: 32, Units: 80}})
 			if err != nil {
 				t.Fatalf("int8 %v, %v: %v", int8, typ, err)
 			}

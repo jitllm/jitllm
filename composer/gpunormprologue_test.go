@@ -1,6 +1,7 @@
 package composer_test
 
 import (
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"math/rand"
 	"slices"
 	"testing"
@@ -12,7 +13,6 @@ import (
 	"github.com/jitllm/jitllm/format/quant"
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testlock"
-	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // normQKV is a row's norm read by q, k and v, each Q4_K, or by q alone
@@ -48,7 +48,7 @@ func prefetches(codes []composer.Code) int {
 // they take several or a thread takes many of its trips. The violation:
 // no touches.
 func TestComposedGPUNormInProjections(t *testing.T) {
-	v100 := composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32, Units: 80, ExactDiv: true, Regs: 32, Shared: 96 << 10, VectorLoads: true}
+	v100 := composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32, Units: 80, ExactDiv: true, Regs: 32, Shared: 96 << 10, GroupShared: 96 << 10, VectorLoads: true}
 	for _, c := range []struct {
 		K, Q, KV, want int
 	}{{1536, 8960, 0, 1}, {2560, 10240, 0, 1}, {4096, 14336, 0, 2}, {4096, 4096, 1024, 2}, {3072, 3072, 3072, 2}} {
@@ -83,7 +83,7 @@ func TestComposedGPUNormPrologueRuns(t *testing.T) {
 	testlock.GPU(t)
 	devs := openDevices()
 	if len(devs) == 0 {
-		testmodels.Missing(t, "no GPU backend on this host: the gate runs on one")
+		testdevices.NoCard(t, "no GPU backend on this host: the gate runs on one")
 	}
 	const K, Q, KV = 2048, 1024, 0
 	rng := rand.New(rand.NewSource(5))

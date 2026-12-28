@@ -83,7 +83,7 @@ func (p *Paragraph) mouse(ctx widget.Context, e *event.MouseEvent) bool {
 		at := e.Position
 		p.sel = selection{active: true, dragging: true, pending: &at, pendingFor: true}
 		if ctx != nil {
-			if f, ok := ctx.(interface{ RequestFocus(widget.Widget) }); ok {
+			if f, ok := ctx.(requestFocuser); ok {
 				f.RequestFocus(p)
 			}
 			// Capture the pointer, as core/slider does: moves and the release
@@ -120,6 +120,8 @@ func (p *Paragraph) mouse(ctx widget.Context, e *event.MouseEvent) bool {
 	}
 	return false
 }
+
+type requestFocuser interface{ RequestFocus(widget.Widget) }
 
 func (p *Paragraph) key(e *event.KeyEvent) bool {
 	if e.KeyType != event.KeyPress || !e.Modifiers().IsCtrl() {

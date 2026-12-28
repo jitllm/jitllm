@@ -133,11 +133,7 @@ func (v *Video) Valid() error {
 		return fmt.Errorf("jlm: the video is read at %v frames a second where unstated, at most %d frames, %d to a picture",
 			v.DefaultFps, v.MaxFrames, v.Group)
 	}
-	for _, e := range []struct {
-		name string
-		x    *Expr
-		in   int
-	}{{"count", &v.Count, VideoK}, {"index", &v.Index, VideoAt + 1}, {"sized count", &v.Sized, 2}} {
+	for _, e := range []validRow2{{"count", &v.Count, VideoK}, {"index", &v.Index, VideoAt + 1}, {"sized count", &v.Sized, 2}} {
 		if err := e.x.ValidOver(e.in); err != nil {
 			return fmt.Errorf("jlm: the video's %s: %w", e.name, err)
 		}
@@ -189,6 +185,12 @@ func (v *Video) Valid() error {
 		return fmt.Errorf("jlm: the video's entry reads a group of %d frames, want two the conv3d's planes are", v.Group)
 	}
 	return nil
+}
+
+type validRow2 struct {
+	name string
+	x    *Expr
+	in   int
 }
 
 // AsPictures reports a video whose frames are each read as a picture is,

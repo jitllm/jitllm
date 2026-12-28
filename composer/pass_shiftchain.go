@@ -16,41 +16,41 @@ type ShiftChain struct {
 
 func (ShiftChain) Name() string { return "shiftchain" }
 
-func (p ShiftChain) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		var m *Kernel
-		vw := k.VectorWords()
-		shiftsOf := map[int][]int{}
-		for i, nd := range k.Nodes {
-			if nd.Op == OpShr && vw[nd.A] && nd.Type == ir.U32 && k.Nodes[nd.B].Op == OpConst {
-				shiftsOf[nd.A] = append(shiftsOf[nd.A], i)
-			}
+func (p ShiftChain) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p ShiftChain) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	var m *Kernel
+	vw := k.VectorWords()
+	shiftsOf := map[int][]int{}
+	for i, nd := range k.Nodes {
+		if nd.Op == OpShr && vw[nd.A] && nd.Type == ir.U32 && k.Nodes[nd.B].Op == OpConst {
+			shiftsOf[nd.A] = append(shiftsOf[nd.A], i)
 		}
-		for x := range k.Nodes {
-			shifts := shiftsOf[x]
-			if len(shifts) < 2 {
-				continue
-			}
-			if m == nil {
-				m = k.clone()
-			}
-			amount := func(i int) int64 { return m.Nodes[m.Nodes[i].B].Imm }
-			slices.SortFunc(shifts, func(a, b int) int { return int(amount(a) - amount(b)) })
-			prev, at := x, int64(0)
-			for _, i := range shifts {
-				a := amount(i)
-				m.Nodes[i].A, m.Nodes[i].B = prev, m.u32(int(a-at))
-				prev, at = i, a
-			}
-			if len(p.Regs) >= 2 {
-				m.chainHints(x, shifts, p.Regs)
-			}
+	}
+	for x := range k.Nodes {
+		shifts := shiftsOf[x]
+		if len(shifts) < 2 {
+			continue
 		}
 		if m == nil {
-			return nil, false, nil
+			m = k.clone()
 		}
-		return []*Kernel{m}, true, nil
-	})
+		amount := func(i int) int64 { return m.Nodes[m.Nodes[i].B].Imm }
+		slices.SortFunc(shifts, func(a, b int) int { return int(amount(a) - amount(b)) })
+		prev, at := x, int64(0)
+		for _, i := range shifts {
+			a := amount(i)
+			m.Nodes[i].A, m.Nodes[i].B = prev, m.u32(int(a-at))
+			prev, at = i, a
+		}
+		if len(p.Regs) >= 2 {
+			m.chainHints(x, shifts, p.Regs)
+		}
+	}
+	if m == nil {
+		return nil, false, nil
+	}
+	return []*Kernel{m}, true, nil
 }
 
 // chainHints gives word x and its shifts one register and the mask each

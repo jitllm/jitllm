@@ -3,6 +3,7 @@ package backend_test
 import (
 	"encoding/binary"
 	"fmt"
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"math"
 	"runtime"
 	"testing"
@@ -34,7 +35,7 @@ func TestComposedRopeTableOverAxes(t *testing.T) {
 	gpuLock(t)
 	devs := backend.OpenForTest()
 	if len(devs) == 0 {
-		t.Skip("no GPU backend on this host")
+		testdevices.NoCard(t, "no GPU backend on this host")
 	}
 	for _, d := range devs {
 		defer d.Close()
@@ -336,7 +337,7 @@ func gpuRope(d backend.Device) ropeRunner {
 		if m, ok := d.(backend.MultiprocessorDevice); ok {
 			units = m.Multiprocessors()
 		}
-		codes, g := composedRopeCodes(t, composer.Device{Kind: composer.DeviceGPU, Slots: d.Slots(), Lanes: lanes, Units: units, ExactDiv: composer.ExactDivOn(d.API())},
+		codes, g := composedRopeCodes(t, composer.Device{Kind: composer.DeviceGPU, Slots: d.Slots(), Lanes: lanes, Units: units, GroupShared: backend.GroupShared(d), ExactDiv: composer.ExactDivOn(d.API())},
 			rope, rows, marks)
 		gg := newGPU(t, d)
 		defer gg.free()

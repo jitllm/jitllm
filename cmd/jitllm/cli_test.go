@@ -455,6 +455,39 @@ func TestSpeedPrintsOneRatePerRepetition(t *testing.T) {
 	}
 }
 
+// TestSpeedTTFTWarmIsASession: speed -ttft's warm request is a fresh session
+// on the first request's instance, as a server's is: it asks the composer
+// nothing, where an instance made for it would compose every block and place
+// the model again. On a card the first request decodes -n tokens after its
+// clock stops, which firstTokenHonest holds to the prompt's rows.
+func TestSpeedTTFTWarmIsASession(t *testing.T) {
+	for _, tc := range []struct{ dev, model string }{{"cpu", "stories260K.jlm"}, {"gpu:0", "stories15M-q8_0.jlm"}} {
+		t.Run(tc.dev, func(t *testing.T) {
+			args := []string{"-devices", tc.dev, "-p", "8", "-n", "6", "-r", "2", "-ttft", modelPath(t, tc.model)}
+			stdout, stderr, err := capture(t, func() error { return speedCmd(time.Now(), args) })
+			if tc.dev != "cpu" && err != nil && !strings.Contains(stdout, "decode tokens 0-5 after the prompt") {
+				t.Skipf("NO DEVICE: speed could not run -devices %s (%v) -- this gate proved nothing", tc.dev, err)
+			}
+			if err != nil {
+				t.Fatalf("speed %v: %v\n%s", args, err, stderr)
+			}
+			asks := regexp.MustCompile(`(?m)^ttft warm composer asks ([0-9.]+) / ([0-9.]+) a request$`).FindStringSubmatch(stdout)
+			if asks == nil {
+				t.Fatalf("speed %v printed no composer asks line:\n%s", args, stdout)
+			}
+			if asks[1] != "0.00" || asks[2] != "0.00" {
+				t.Errorf("the warm requests asked the composer %s and %s times: each made an instance, not a session", asks[1], asks[2])
+			}
+			if !regexp.MustCompile(`(?m)^compose [a-z]+:[0-9]+: [1-9][0-9]* asks|^compose cpu: [1-9][0-9]* asks`).MatchString(stdout) {
+				t.Errorf("the first request's instance composed nothing, so a warm request's zero asks proves nothing:\n%s", stdout)
+			}
+			if tc.dev != "cpu" && !strings.Contains(stdout, "decode tokens 0-5 after the prompt") {
+				t.Errorf("the first request decoded nothing on the card, so its clock's stop proves nothing:\n%s", stdout)
+			}
+		})
+	}
+}
+
 // TestARunTheClockDidNotSeeIsNotARate: a zero duration, which a coarse clock
 // gives a short run, is refused rather than divided into +Inf tok/s.
 func TestARunTheClockDidNotSeeIsNotARate(t *testing.T) {

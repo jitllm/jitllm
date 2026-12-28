@@ -3,6 +3,7 @@ package backend_test
 import (
 	"encoding/binary"
 	"fmt"
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"math"
 	"strings"
 	"testing"
@@ -118,7 +119,7 @@ func TestStagedTileLoadsMatchReference(t *testing.T) {
 	gpuLock(t)
 	devs := backend.OpenForTest()
 	if len(devs) == 0 {
-		t.Skip("no GPU backend on this host")
+		testdevices.NoCard(t, "no GPU backend on this host")
 	}
 	shapes := [][3]int{{16, 8, 16}, {16, 16, 16}, {32, 16, 32}, {16, 24, 16}, {48, 8, 16}, {16, 16, 8}, {16, 8, 8}, {32, 32, 16}, {64, 16, 64}}
 	ran, ldm := 0, 0

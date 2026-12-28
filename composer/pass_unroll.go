@@ -32,68 +32,68 @@ func (k *Kernel) unrolled() bool {
 	return false
 }
 
-func (p Unroll) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		if !k.Work && p.Vectors > 1 {
-			m := k.clone()
-			changed := false
-			for c := 0; c < len(m.Loops); c++ {
-				l := m.Loops[c]
-				sum := len(m.foldsOf(c)) > 0 && !m.storesAt(c)
-				for _, f := range m.foldsOf(c) {
-					sum = sum && m.sumFold(f)
-				}
-				// A sum keeps its vectors, and with them its order of
-				// additions; a loop with no sums runs half as many for
-				// each refusal.
-				v := p.Vectors
-				if !sum {
-					v >>= k.Unrolls
-				}
-				fixed := l.Count == 0 && l.Trip >= v && len(m.foldsOf(c)) == 0
-				stores := len(m.foldsOf(c)) == 0 && m.storesAt(c)
-				if l.Lanes > 0 && l.Copies == 0 && !m.hasInner(c) && (sum || stores) && l.Count == 0 && l.Trip > 1 && l.Trip < v {
-					m.unrollShort(c)
-					changed = true
-					continue
-				}
-				if l.Lanes > 0 && l.Copies == 0 && !m.hasInner(c) && (sum || fixed) && v > 1 {
-					m.unrollVectors(c, v)
-					changed = true
-					c++
-				}
-			}
-			if !changed {
-				return nil, false, nil
-			}
-			return []*Kernel{m}, true, nil
-		}
-		if !k.Work {
-			return nil, false, nil
-		}
+func (p Unroll) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p Unroll) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	if !k.Work && p.Vectors > 1 {
 		m := k.clone()
 		changed := false
-		for c := range m.Loops {
+		for c := 0; c < len(m.Loops); c++ {
 			l := m.Loops[c]
-			folds := m.foldsOf(c)
-			switch {
-			case p.Full > 0 && l.Parent >= 0 && !l.Range && l.Count == 0 && l.Trip > 0 && l.Trip <= p.Full && len(folds) > 0 && !m.storesAt(c) &&
-				!m.hasInner(c) && len(m.itersOf(c)) > 0:
-				for _, f := range folds {
-					m.unrollFull(c, f)
-				}
-				m.Loops[c].Trip = 0
+			sum := len(m.foldsOf(c)) > 0 && !m.storesAt(c)
+			for _, f := range m.foldsOf(c) {
+				sum = sum && m.sumFold(f)
+			}
+			// A sum keeps its vectors, and with them its order of
+			// additions; a loop with no sums runs half as many for
+			// each refusal.
+			v := p.Vectors
+			if !sum {
+				v >>= k.Unrolls
+			}
+			fixed := l.Count == 0 && l.Trip >= v && len(m.foldsOf(c)) == 0
+			stores := len(m.foldsOf(c)) == 0 && m.storesAt(c)
+			if l.Lanes > 0 && l.Copies == 0 && !m.hasInner(c) && (sum || stores) && l.Count == 0 && l.Trip > 1 && l.Trip < v {
+				m.unrollShort(c)
 				changed = true
-			case p.Factor > 1 && l.Bound == p.Over && l.Bound != Unbound && l.Count == 0 && l.Trip > 0 && !m.storesAt(c) && len(folds) > 0:
-				m.unrollBy(c, p.Factor)
+				continue
+			}
+			if l.Lanes > 0 && l.Copies == 0 && !m.hasInner(c) && (sum || fixed) && v > 1 {
+				m.unrollVectors(c, v)
 				changed = true
+				c++
 			}
 		}
 		if !changed {
 			return nil, false, nil
 		}
 		return []*Kernel{m}, true, nil
-	})
+	}
+	if !k.Work {
+		return nil, false, nil
+	}
+	m := k.clone()
+	changed := false
+	for c := range m.Loops {
+		l := m.Loops[c]
+		folds := m.foldsOf(c)
+		switch {
+		case p.Full > 0 && l.Parent >= 0 && !l.Range && l.Count == 0 && l.Trip > 0 && l.Trip <= p.Full && len(folds) > 0 && !m.storesAt(c) &&
+			!m.hasInner(c) && len(m.itersOf(c)) > 0:
+			for _, f := range folds {
+				m.unrollFull(c, f)
+			}
+			m.Loops[c].Trip = 0
+			changed = true
+		case p.Factor > 1 && l.Bound == p.Over && l.Bound != Unbound && l.Count == 0 && l.Trip > 0 && !m.storesAt(c) && len(folds) > 0:
+			m.unrollBy(c, p.Factor)
+			changed = true
+		}
+	}
+	if !changed {
+		return nil, false, nil
+	}
+	return []*Kernel{m}, true, nil
 }
 
 // unrollFull is loop c's fold f as a chain of its trips from the start, the

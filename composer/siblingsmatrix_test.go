@@ -25,7 +25,7 @@ func TestSiblingsCarryTheMatrixTiles(t *testing.T) {
 		t.Fatal("Q4_K has no container type")
 	}
 	const K, N, E, P = 2048, 1024, 64, 8
-	dev := Device{Kind: DeviceGPU, Lanes: 32, Units: 10, Shared: 32 << 10, Matrix: [3]int{16, 16, 16},
+	dev := Device{Kind: DeviceGPU, Lanes: 32, Units: 10, Shared: 32 << 10, GroupShared: 32 << 10, Matrix: [3]int{16, 16, 16},
 		ScaleRows: true, HalfPairs: true, VectorLoads: true}
 	b := graph.New()
 	x := b.In("x", K)
