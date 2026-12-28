@@ -1,10 +1,11 @@
 package srcgate
 
 import (
+	"fmt"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
-	"regexp"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -19,9 +20,9 @@ import (
 // where the source is (testmodels.SourceTree).
 func TestNoTestBinaryCarriesTheTree(t *testing.T) {
 	testmodels.SourceTree(t)
-	embed := regexp.MustCompile(`^\s*//go:embed\s`)
-	if !embed.MatchString("//go:embed testdata/x.json") || embed.MatchString("// a //go:embed in a comment") {
-		t.Fatal("the pattern does not tell a directive from prose")
+	planted := "package p\n\nimport \"embed\"\n\n//go:embed testdata/x.json\nvar x embed.FS\n\nconst s = `\n//go:embed in a string\n`\n\n// a //go:embed in prose\n"
+	if got := embedDirectives(t, "planted_test.go", []byte(planted)); len(got) != 1 || !strings.HasPrefix(got[0], "planted_test.go:5:") {
+		t.Fatalf("the planted file reads as %q: want its one directive, not the string or the prose", got)
 	}
 	root, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
@@ -39,11 +40,7 @@ func TestNoTestBinaryCarriesTheTree(t *testing.T) {
 			continue
 		}
 		read++
-		for i, line := range strings.Split(string(b), "\n") {
-			if embed.MatchString(line) {
-				found = append(found, f+":"+strconv.Itoa(i+1)+": "+strings.TrimSpace(line))
-			}
-		}
+		found = append(found, embedDirectives(t, f, b)...)
 	}
 	if read < 300 {
 		t.Fatalf("read %d test files under %s: the tree was not found, so this gate proved nothing", read, root)
@@ -51,4 +48,25 @@ func TestNoTestBinaryCarriesTheTree(t *testing.T) {
 	if len(found) > 0 {
 		t.Fatalf("%d test file(s) embed a file of the tree into the test binary:\n%s", len(found), strings.Join(found, "\n"))
 	}
+}
+
+// embedDirectives lists the //go:embed directives of a Go file: comments the parser
+// reads as comments, so a directive quoted inside a string is not one.
+func embedDirectives(t *testing.T, name string, src []byte) []string {
+	t.Helper()
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, name, src, parser.ParseComments)
+	if err != nil {
+		t.Errorf("%s: %v", name, err)
+		return nil
+	}
+	var out []string
+	for _, g := range f.Comments {
+		for _, c := range g.List {
+			if strings.HasPrefix(c.Text, "//go:embed ") {
+				out = append(out, fmt.Sprintf("%s: %s", fset.Position(c.Pos()), c.Text))
+			}
+		}
+	}
+	return out
 }
