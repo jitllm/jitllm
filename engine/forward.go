@@ -3820,9 +3820,15 @@ func (s *Instance) lowPos() int {
 //
 // It clears the pages and, on a hybrid, the recurrent summary, not only the
 // positions: either left behind would give the next sequence the previous
-// one's history.
+// one's history. The device's pages of it go back to its pool
+// (nn.KVTrimmer), where the next sequence grows into them and a block coming
+// back takes them as room: held for a reset session, they kept the blocks
+// they had sent home off the card.
 func (s *Instance) Reset() {
 	s.rewound(0)
+	if t, ok := s.ld.(nn.KVTrimmer); ok {
+		t.TrimKV(0)
+	}
 	s.kv.retireTail(s.pos)
 	s.pos = 0
 	for i := range s.bpos {

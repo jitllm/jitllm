@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"slices"
 	"strconv"
@@ -53,6 +54,21 @@ func historyBack(t *testing.T, spec string) {
 	if was == 0 {
 		t.Fatalf("no block on the card under %s: the gate needs blocks history can send home", card)
 	}
+	// held is what the card's budget holds, part by part.
+	held := func() string {
+		g := lm.gpuTier()
+		if g == nil {
+			return "no card tier"
+		}
+		st := g.Stats()
+		e.mu.RLock()
+		live, spare := len(lm.sessions), len(lm.spare)
+		e.mu.RUnlock()
+		return fmt.Sprintf("the budget holds %d MiB: history %d MiB of a %d MiB pool (%d spare), scratch %d, composed %d (arenas %d), head %d, row logits %d MiB; reserved rows %d prompt, %d step; %d sessions, %d spare; declined %d (%q), no room %d, session declines %d, last error %q",
+			st.BudgetUsed>>20, st.KVBytes>>20, st.KVPoolBytes>>20, st.KVFreeBytes>>20, st.ScratchBytes>>20, st.ComposedBytes>>20, st.ComposedArena>>20, st.HeadBytes>>20, st.RowLogitsBytes>>20, st.ReservedPrompt, st.ReservedStep,
+			live, spare, st.Declined, st.DeclineWhy, st.NoRoom, st.SessionDeclines, st.LastErr)
+	}
+	t.Logf("at the load %s", held())
 	moves := func() (off, back int) {
 		lm.inst.With(func(in *engine.Instance) { off, back = in.Relocations(), in.Reclaims()+in.Reoffers() })
 		return
@@ -60,29 +76,38 @@ func historyBack(t *testing.T, spec string) {
 
 	words := strings.Repeat("The history of the printing press began in the workshops of the fifteenth century. ", 512)
 	ids := lm.m.Vocab.Encode(words, true)[:512]
-	var wg sync.WaitGroup
-	errs := make([]error, n)
-	for i := range n {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			p := slices.Clone(ids)
-			p[1] = int32(1000 + i)
-			errs[i] = e.Generate(context.Background(), GenerateOptions{ModelID: "m", Prompt: Prompt{Kind: PromptIDs, IDs: p},
-				MaxTokens: 64, IgnoreEOS: true, Sampling: &engine.Sampler{}}, func(Event) error { return nil })
-		}()
-	}
-	wg.Wait()
-	for i, err := range errs {
-		if err != nil {
-			t.Fatalf("request %d of %d: %v", i+1, n, err)
+	burst := func(k int) {
+		var wg sync.WaitGroup
+		errs := make([]error, n)
+		for i := range n {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				p := slices.Clone(ids)
+				p[1], p[2] = int32(1000+i), int32(2000+k)
+				errs[i] = e.Generate(context.Background(), GenerateOptions{ModelID: "m", Prompt: Prompt{Kind: PromptIDs, IDs: p},
+					MaxTokens: 64, IgnoreEOS: true, Sampling: &engine.Sampler{}}, func(Event) error { return nil })
+			}()
+		}
+		wg.Wait()
+		for i, err := range errs {
+			if err != nil {
+				t.Fatalf("burst %d, request %d of %d: %v", k+1, i+1, n, err)
+			}
 		}
 	}
-	after := instBlocks(lm)
-	off, back := moves()
-	t.Logf("%s: %d of %d blocks on the card at the load, %d after %d requests (%d moved off, %d brought back)", card, was, nl, after, n, off, back)
+	// Where a burst's last steps bring its blocks back themselves (a step
+	// reclaims on its card's room news), another burst is run: the gate
+	// needs blocks the requests left at home.
+	after := was
+	for k := 0; k < 4 && after >= was; k++ {
+		burst(k)
+		after = instBlocks(lm)
+		off, back := moves()
+		t.Logf("%s: %d of %d blocks on the card at the load, %d after burst %d of %d requests (%d moved off, %d brought back); %s", card, was, nl, after, k+1, n, off, back, held())
+	}
 	if after >= was {
-		t.Fatalf("%d requests left %d of %d blocks on the card: their history sent none home, and the gate has nothing to bring back", n, after, was)
+		t.Fatalf("4 bursts of %d requests left %d of %d blocks on the card: their history sent none home, and the gate has nothing to bring back", n, after, was)
 	}
 
 	start := time.Now()
@@ -90,11 +115,20 @@ func historyBack(t *testing.T, spec string) {
 		time.Sleep(time.Second)
 	}
 	now := instBlocks(lm)
-	off, back = moves()
+	off, back := moves()
 	c, counts := e.Memory()
 	t.Logf("%v after the requests: %d of %d blocks back (%d moved off, %d brought back); the watch read %d times, heard %d notes and called the policy %d times settled, %d internal, %d again; the card %+v",
 		time.Since(start).Round(time.Second), now, was, off, back, counts.Reads, counts.Notes, counts.Settled, counts.Internal, counts.Again, c.Cards)
 	if now < was {
-		t.Fatalf("2m0s after the requests ended, %d of %d blocks back on the card", now, was)
+		owes, busy := lm.owes(), e.generating(lm)
+		var scratch, step, hist uint64
+		lm.inst.With(func(in *engine.Instance) { scratch, step, hist = in.ScratchBytes(), in.StepScratchBytes(), in.HistoryBytes() })
+		before := held()
+		got := 0
+		lm.placeAll(lm.inst, func(in *engine.Instance, _ bool) { got += in.Reclaim() })
+		t.Logf("before a Reclaim %s", before)
+		t.Logf("after it %s", held())
+		t.Fatalf("2m0s after the requests ended, %d of %d blocks back on the card; the device owes %d, a request running %v; host scratch %d MiB, host step scratch %d MiB, history %d MiB; a Reclaim now takes back %d; %s",
+			now, was, owes, busy, scratch>>20, step>>20, hist>>20, got, held())
 	}
 }
