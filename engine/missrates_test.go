@@ -94,8 +94,8 @@ func processesAgree(t *testing.T, path, spec string) {
 	first := &keptEntries{m: map[tune.Key][]byte{}}
 	run(first, false)
 	up, host, ok := savedRates(t, first)
-	if !ok || min(up[0], up[1], host[0], host[1]) <= 0 {
-		t.Fatalf("the tier on an empty store kept %v: upload %.3g B/s, host %.3g B/s; want both measured in both phases", ok, up, host)
+	if !ok || up[0] <= 0 || host[0] <= 0 {
+		t.Fatalf("the tier on an empty store kept %v: upload %.3g B/s, host %.3g B/s; want both measured in the one-row phase", ok, up, host)
 	}
 	t.Logf("kept: upload %.3g B/s, host %.3g B/s", up, host)
 	live := os.Getenv("JITLLM_RATES_VIOLATION") == "1"

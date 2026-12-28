@@ -80,6 +80,16 @@ func (g *devTier) primeMissRates() {
 	if !ok || json.Unmarshal(b, &v) != nil {
 		return
 	}
+	// A prompt-phase side the store lacks takes the one-row phase's: a
+	// process whose prompt steps never ran on one side would otherwise
+	// measure them live, apart from the next process. Never the reverse (a
+	// decode priced at a prompt's host rate may never run on the host).
+	if v.Up[1] == 0 {
+		v.Up[1] = v.Up[0]
+	}
+	if v.Host[1] == 0 {
+		v.Host[1] = v.Host[0]
+	}
 	held := 0
 	for ph := range v.Up {
 		if g.miss.up[ph].secs == 0 && v.Up[ph] > 0 {
