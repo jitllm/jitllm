@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"maps"
 	"math"
 	"os"
 	"sync"
@@ -26,7 +27,9 @@ import (
 // 16 tokens and keeps the rates it measured. Then 8 fresh tiers on stores
 // holding those rates run the same: each is frozen at them
 // (Stats.MissRatesFrozen), and their per-side counts and every logit are
-// equal, bit for bit. A frozen tier keeps nothing at Close.
+// equal, bit for bit. A frozen tier keeps nothing at Close. A tier on a
+// store holding a decode token's rates alone (as one kept before the phases
+// were priced apart) is frozen at them for prompts too.
 //
 // VIOLATION SIGNATURE. The 8 tiers following their own measurements
 // (WithMissLive, JITLLM_RATES_VIOLATION=1): "tier N was not frozen at the
@@ -93,11 +96,11 @@ func processesAgree(t *testing.T, path, spec string) {
 	}
 	first := &keptEntries{m: map[tune.Key][]byte{}}
 	run(first, false)
-	up, host, ok := savedRates(t, first)
-	if !ok || up <= 0 || host <= 0 {
-		t.Fatalf("the tier on an empty store kept %v: upload %.3g B/s, host %.3g B/s; want both measured", ok, up, host)
+	kept := savedRates(t, first)
+	if r := kept[""]; r.Up <= 0 || r.Host <= 0 {
+		t.Fatalf("the tier on an empty store kept %v; want a decode token's upload and host rates both measured", kept)
 	}
-	t.Logf("kept: upload %.3g B/s, host %.3g B/s", up, host)
+	t.Logf("kept: %v", kept)
 	live := os.Getenv("JITLLM_RATES_VIOLATION") == "1"
 	var want result
 	for n := range 8 {
@@ -114,9 +117,18 @@ func processesAgree(t *testing.T, path, spec string) {
 		case !bytes.Equal(r.logits, want.logits):
 			t.Fatalf("tier %d's logits differ from tier 0's", n)
 		}
-		if u, h, _ := savedRates(t, e); u != up || h != host {
-			t.Fatalf("frozen tier %d rewrote the store: upload %.3g, host %.3g; it held %.3g, %.3g", n, u, h, up, host)
+		if got := savedRates(t, e); !maps.Equal(got, kept) {
+			t.Fatalf("frozen tier %d rewrote the store: %v; it held %v", n, got, kept)
 		}
+	}
+	one := copyEntries(t, first)
+	for k := range one.m {
+		if k.Tuner == "gpu.miss.rates" && k.Shape != "" {
+			delete(one.m, k)
+		}
+	}
+	if r := run(one, live); !r.frozen {
+		t.Fatalf("a tier on a store holding one phase's rates was not frozen at them in both phases")
 	}
 }
 
@@ -140,21 +152,22 @@ func (e *keptEntries) Save(k tune.Key, b []byte) error {
 	return nil
 }
 
-// savedRates is the miss rates e holds, false for none.
-func savedRates(t *testing.T, e *keptEntries) (up, host float64, ok bool) {
+// missRatesKept is the miss rates a store holds of one phase.
+type missRatesKept struct{ Up, Host float64 }
+
+// savedRates is the miss rates e holds, by the key's shape (a phase).
+func savedRates(t *testing.T, e *keptEntries) map[string]missRatesKept {
 	t.Helper()
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	m := map[string]missRatesKept{}
 	for k, b := range e.m {
-		if k.Tuner != "gpu.miss.rates" {
-			continue
-		}
-		var v struct{ Up, Host float64 }
-		if json.Unmarshal(b, &v) == nil {
-			return v.Up, v.Host, true
+		var v missRatesKept
+		if k.Tuner == "gpu.miss.rates" && json.Unmarshal(b, &v) == nil {
+			m[k.Shape] = v
 		}
 	}
-	return 0, 0, false
+	return m
 }
 
 // copyEntries is a fresh store holding what e holds.
