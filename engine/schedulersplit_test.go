@@ -62,8 +62,13 @@ func schedulerOnSplit(t *testing.T, p string) {
 		ids[i] = m.Vocab.Encode(pr, true)
 	}
 	open := func(t *testing.T, spec string, paging bool) *gpu.GPU {
-		g, err := openGPU(t, append([]gpu.Option{gpu.WithDevices(spec), gpu.WithDeviceTune(gpu.TuneOff)},
-			testTierOpts(t)...)...)
+		opts := append([]gpu.Option{gpu.WithDevices(spec), gpu.WithDeviceTune(gpu.TuneOff)}, testTierOpts(t)...)
+		// openGPU's step width raises the reserved width, which a paging
+		// budget then narrows until every block fits it.
+		if paging {
+			opts = append(opts, noStepWidth())
+		}
+		g, err := openGPU(t, opts...)
 		if err != nil || g == nil {
 			noDevice(t, spec, err)
 		}
@@ -85,7 +90,7 @@ func schedulerOnSplit(t *testing.T, p string) {
 	// left room for every block and the paging arm paged nothing.
 	var sc uint64
 	if g, err := openGPU(t, gpu.WithDevices(testdevices.Like(t, "cuda:0")), gpu.WithDeviceTune(gpu.TuneOff),
-		gpu.WithConfig(func(c *gpu.Config) { c.PromptRows = 8 })); err == nil && g != nil {
+		gpu.WithConfig(func(c *gpu.Config) { c.PromptRows = 8 }), noStepWidth()); err == nil && g != nil {
 		sz := newTestBatcher(m, rows, seq)
 		if err := sz.in.SetDeviceLayers(g, -1); err == nil && g.Stats().BudgetUsed > m.WeightBytes() {
 			sc = g.Stats().BudgetUsed - m.WeightBytes()
