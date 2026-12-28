@@ -5,77 +5,15 @@ import (
 	"fmt"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/engine"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/nn"
 )
-
-// otherProgram opens the card spec names a second time, outside every
-// tier: what another program holding memory on it looks like to the server.
-func otherProgram(t *testing.T, spec string) backend.Device {
-	t.Helper()
-	api, sel, _ := strings.Cut(spec, ":")
-	var d backend.Device
-	var err error
-	switch api {
-	case "cuda":
-		n, aerr := strconv.Atoi(sel)
-		if aerr != nil {
-			t.Fatalf("%s: want cuda:N", spec)
-		}
-		d, err = backend.OpenCUDAWith(n, backend.Opts{Admit: testdevices.Admit()})
-	case "vulkan":
-		d, err = backend.OpenVulkanWith(sel, backend.Opts{Admit: testdevices.Admit()})
-	default:
-		t.Skipf("%s: the other program opens CUDA or Vulkan devices by ordinal", spec)
-	}
-	if err != nil || d == nil {
-		t.Skipf("%s: no device to hold memory on: %v", spec, err)
-	}
-	return d
-}
-
-// holding is memory the other program holds, in 256 MiB buffers.
-type holding struct {
-	d     backend.Device
-	bufs  []backend.Buf
-	sizes []uint64
-}
-
-// take allocates one buffer of n bytes, false when the card refuses it.
-func (h *holding) take(n uint64) bool {
-	b, err := h.d.Alloc(int(n))
-	if err != nil {
-		return false
-	}
-	h.bufs, h.sizes = append(h.bufs, b), append(h.sizes, n)
-	return true
-}
-
-// release frees the last n bytes' worth of buffers.
-func (h *holding) release(n uint64) {
-	for n > 0 && len(h.bufs) > 0 {
-		i := len(h.bufs) - 1
-		h.bufs[i].Free()
-		n = sat(n, h.sizes[i])
-		h.bufs, h.sizes = h.bufs[:i], h.sizes[:i]
-	}
-}
-
-func (h *holding) free() uint64 {
-	f, _, err := h.d.Mem()
-	if err != nil {
-		return 0
-	}
-	return f
-}
 
 // eagerLedger is what a cycle of moves could leave behind: the card's
 // counts (gpu.Stats, each part of its ledger), what the card's pool holds,
@@ -183,14 +121,7 @@ func followFreedCard(t *testing.T, spec string, watched bool) {
 	h := &holding{d: other}
 	defer h.release(1 << 62)
 	const leave = 400 << 20
-	for h.free() > leave+256<<20 {
-		if !h.take(256 << 20) {
-			break
-		}
-	}
-	if f := h.free(); f > leave {
-		h.take(f - leave)
-	}
+	h.leave(leave)
 	ticks := make(chan time.Time)
 	e := New(admitConfig(Config{Version: "test", NoMemCache: true, MemoryTicks: ticks, NoMemoryWatch: !watched}))
 	defer e.Close()

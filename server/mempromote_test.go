@@ -49,11 +49,7 @@ func promoteOnce(t *testing.T, spec, name string) {
 	h := &holding{d: other}
 	defer h.release(1 << 62)
 	const leave = 400 << 20
-	for h.free() > leave+256<<20 && h.take(256<<20) {
-	}
-	if f := h.free(); f > leave {
-		h.take(f - leave)
-	}
+	h.leave(leave)
 	e := New(admitConfig(Config{Version: "test", NoMemCache: true, NoMemoryWatch: true}))
 	defer e.Close()
 	devs := []string{spec, nn.CPU}
@@ -197,11 +193,7 @@ func reopenOnce(t *testing.T, spec string) {
 	h := &holding{d: other}
 	defer h.release(1 << 62)
 	const leave = 32 << 20
-	for h.free() > leave+256<<20 && h.take(256<<20) {
-	}
-	if f := h.free(); f > leave {
-		h.take(f - leave)
-	}
+	h.leave(leave)
 	e := New(admitConfig(Config{Version: "test", NoMemCache: true, NoMemoryWatch: true}))
 	defer e.Close()
 	lm, err := e.LoadModel(LoadOptions{Path: modelPath(t, "Qwen3-0.6B-Q8_0.jlm"), ModelID: "m"})
@@ -288,11 +280,7 @@ func TestAFullCardReachedThroughVulkanMovesToCUDA(t *testing.T) {
 	h := &holding{d: other}
 	defer h.release(1 << 62)
 	const leave = 32 << 20
-	for h.free() > leave+256<<20 && h.take(256<<20) {
-	}
-	if f := h.free(); f > leave {
-		h.take(f - leave)
-	}
+	h.leave(leave)
 	e := New(admitConfig(Config{Version: "test", NoMemCache: true, NoMemoryWatch: true}))
 	defer e.Close()
 	lm, err := e.LoadModel(LoadOptions{Path: modelPath(t, "Qwen3-0.6B-Q8_0.jlm"), ModelID: "m"})
