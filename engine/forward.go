@@ -3820,8 +3820,7 @@ func (s *Instance) lowPos() int {
 //
 // It clears the pages and, on a hybrid, the recurrent summary, not only the
 // positions: either left behind would give the next sequence the previous
-// one's history. The device keeps its pages of it for the next sequence to
-// write over (TrimDeviceHistory gives them back).
+// one's history.
 func (s *Instance) Reset() {
 	s.rewound(0)
 	s.kv.retireTail(s.pos)

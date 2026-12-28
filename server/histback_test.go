@@ -25,16 +25,16 @@ import (
 // held at the load.
 //
 // No reading of a card shows that room, and a stated budget is never grown.
-// The requests' sessions are kept for the next request (spareSession), and
-// their history pages with them, for the next request to write over. The
-// give-back is the news (noteGiveBack); once no request of the model runs,
-// the policy gives the spares' pages to the blocks (trimSpares) and takes
-// the blocks back (DefaultMemoryPolicy.reclaimOwed, engine.Instance.Reclaim).
+// The requests' sessions are kept for the next request (spareSession), each
+// with a seat in every card layer's history pool and the pages its request
+// wrote. The give-back is the news (noteGiveBack); once no request of the
+// model runs, the policy closes the spares (closeSpares) and takes the
+// blocks back (DefaultMemoryPolicy.reclaimOwed, engine.Instance.Reclaim).
 //
 // VIOLATION SIGNATURE. With no watch (JITLLM_HISTBACK_NOWATCH=1, the server
-// before the watch), without the give-back's note, without the spares'
-// trim, or with Reclaim waiting for a device's room report as a step does,
-// the blocks stay on the CPU: "N of M blocks back".
+// before the watch), without the give-back's note, with the spares kept, or
+// with Reclaim waiting for a device's room report as a step does, the
+// blocks stay on the CPU: "N of M blocks back".
 func TestTheWatchBringsBackWhatHistorySentHome(t *testing.T) {
 	for _, def := range []string{"cuda:0", "vulkan:0"} {
 		api, _, _ := strings.Cut(def, ":")

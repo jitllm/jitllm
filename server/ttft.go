@@ -344,37 +344,17 @@ func (e *Engine) spareSession(s *Session) bool {
 	return true
 }
 
-// trimSpares gives the card the history pages lm's spare sessions keep from
-// their last request (engine.Instance.TrimDeviceHistory), for blocks to come
-// back into while none of lm's requests runs (reclaimOwed). Each spare is
-// off the list while it is trimmed, so no request is handed one mid-trim,
-// and goes back where the list still has room for it.
-func (e *Engine) trimSpares(lm *LoadedModel) {
+// closeSpares closes lm's spare sessions (spareSession). A spare keeps its
+// device view for the next request: a seat in every card layer's history
+// pool and the pages its last request wrote, room the load did not plan for
+// it. With none of lm's requests running, that room is the blocks' its
+// history sent home (reclaimOwed), and the next request opens a session.
+func (e *Engine) closeSpares(lm *LoadedModel) {
 	e.mu.Lock()
 	spares := lm.spare
 	lm.spare = nil
 	e.mu.Unlock()
-	ctx := context.Background()
 	for _, s := range spares {
-		s.mu.Lock()
-		if in, err := s.ms.Hold(ctx, engine.PhasePrefill); err == nil {
-			in.TrimDeviceHistory()
-			s.ms.Unhold(in)
-		}
-		s.ms.Release()
-		s.mu.Unlock()
-	}
-	var drop []*Session
-	e.mu.Lock()
-	for _, s := range spares {
-		if e.models[lm.id] == lm && len(lm.sessions)+len(lm.spare) < max(lm.open.Sessions, 1) {
-			lm.spare = append(lm.spare, s)
-		} else {
-			drop = append(drop, s)
-		}
-	}
-	e.mu.Unlock()
-	for _, s := range drop {
 		s.close()
 	}
 }
