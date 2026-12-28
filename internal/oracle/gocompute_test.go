@@ -23,9 +23,10 @@ import (
 func goComputeAllowed() map[string]string {
 	return map[string]string{
 		// Measurement, not model arithmetic: accounting and the rates measured.
-		"engine/hotness.go:ExpertUses":       "expert-use accounting for the report",
-		"engine/device/gpu/choose.go:choose": "each device's measured read rate in GB/s, printed when choosing verbosely",
-		"engine/device/gpu/tier.go:add":      "GPU.Stats sums each device's report: the seconds a one-row step measured, beside its page and step counts",
+		"engine/hotness.go:ExpertUses":                  "expert-use accounting for the report",
+		"engine/device/gpu/choose.go:choose":            "each device's measured read rate in GB/s, printed when choosing verbosely",
+		"engine/device/gpu/missrates.go:primeMissRates": "once a card, at its first priced step: the tune store's measured miss rates weighed as the estimate's first samples",
+		"engine/device/gpu/tier.go:add":                 "GPU.Stats sums each device's report: the seconds a one-row step measured, beside its page and step counts",
 		// Constants built once at load from the config, like the tables a kernel is
 		// compiled with.
 		"nn/ropetable.go:foldRopeTab": "the rotary table's folded constant planes, once per configuration",

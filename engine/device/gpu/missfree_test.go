@@ -12,8 +12,10 @@ func TestAMissWithAFreeSlotUploads(t *testing.T) {
 		cfg := &Config{}
 		cfg.kb.missRates = rates
 		g := &devTier{devShared: &devShared{Config: cfg}, Stats: &Stats{}}
-		g.noteUpload(1, 1)
-		g.noteHost(1e9, 1)
+		for ph := range 2 {
+			g.noteUpload(ph, 1, 1)
+			g.noteHost(ph, 1e9, 1)
+		}
 		return g
 	}
 	sp := newExpSpace(4, spaceAlign)
@@ -48,6 +50,37 @@ func TestAMissWithAFreeSlotUploads(t *testing.T) {
 		if got := from.missUploads(newExpSpace(2, spaceAlign), c.union, c.union, c.oneRow); got != c.up {
 			t.Fatalf("%d pages of a one-row step %v: uploaded %v, want %v", c.union, c.oneRow, got, c.up)
 		}
+	}
+}
+
+// A step's misses are priced at the rates its own phase measured: a
+// prompt's host share running slower than an upload leaves a decode token,
+// whose host ran faster, running its misses on the host, and the prompt
+// uploading. Priced together the prompt's runs pulled the decode's host rate
+// below the upload's, the decode uploaded from then on, and never ran on the
+// host again to be measured there.
+//
+// VIOLATION SIGNATURE. One rate over both phases: the one-row step
+// uploads.
+func TestAStepIsPricedByItsOwnPhase(t *testing.T) {
+	const gib = 1 << 30
+	st := Stats{}
+	g := &devTier{devShared: &devShared{Config: &Config{}}, Stats: &st}
+	g.noteUpload(0, 7*gib, 1)
+	g.noteUpload(1, 7*gib, 1)
+	g.noteHost(0, 14*gib, 1)
+	g.noteHost(1, 40*gib, 10)
+	sp := newExpSpace(1, spaceAlign)
+	var bank streamBank
+	bank.slotOf, bank.pages = []int32{-1, -1}, slotList{-1, -1}
+	sp.take(0, &bank, 0)
+	if g.missUploads(sp, 1, 1, true) {
+		up, host := st.MissRates(0)
+		t.Fatalf("a one-row step uploaded its miss: its phase measured upload %.2f GiB/s and host %.2f GiB/s", up/gib, host/gib)
+	}
+	if !g.missUploads(sp, 4, 4, false) {
+		up, host := st.MissRates(1)
+		t.Fatalf("a prompt step ran its misses on the host: its phase measured upload %.2f GiB/s and host %.2f GiB/s", up/gib, host/gib)
 	}
 }
 
@@ -139,19 +172,19 @@ func missRunEach(t *testing.T, steps int, hostAt func(int) float64, stated [2]fl
 	cfg := &Config{}
 	cfg.kb.missRates = stated
 	g := &devTier{devShared: &devShared{Config: cfg}, Stats: &Stats{}}
-	g.noteUpload(7.34*gib, 1)
-	g.noteHost(page, page/(4.66*gib))
+	g.noteUpload(0, 7.34*gib, 1)
+	g.noteHost(0, page, page/(4.66*gib))
 	sp := newExpSpace(1, spaceAlign)
 	var bank streamBank
 	bank.slotOf, bank.pages = []int32{-1, -1}, slotList{-1, -1}
 	sp.take(0, &bank, 0)
 	for i := range steps {
 		if g.missUploads(sp, 6, 6, true) {
-			g.noteUpload(6*page, 6*page/(7.34*gib))
+			g.noteUpload(0, 6*page, 6*page/(7.34*gib))
 			each(false)
 			continue
 		}
-		g.noteHost(6*page, 6*page/(hostAt(i)*gib))
+		g.noteHost(0, 6*page, 6*page/(hostAt(i)*gib))
 		each(true)
 	}
 }
