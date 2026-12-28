@@ -20,10 +20,11 @@ import (
 // TestTheWatchBringsBackWhatHistorySentHome: a model whose load stated its
 // card's budget (`=MAX`, JITLLM_HISTBACK_MIB, 512) holds some blocks there.
 // JITLLM_HISTBACK_SESSIONS (16) concurrent requests of 512 prompt tokens
-// write more history than fits beside them, and the step sends blocks home
-// to make it room. Once the requests end, the watch brings every block back
-// within two minutes with no request running: the card holds the blocks it
-// held at the load.
+// write more history than fits beside them, and the step sends blocks or
+// the output projection home to make it room. Once the requests end, the
+// watch brings everything back within two minutes with no request running:
+// the card holds as many blocks as it held at the load, and the projection
+// where the load placed it.
 //
 // No reading of a card shows that room, and a stated budget is never grown.
 // The requests' sessions are kept for the next request (spareSession), each
@@ -61,6 +62,14 @@ func historyBack(t *testing.T, spec string) {
 	if was == 0 {
 		t.Fatalf("no block on the card under %s: the gate needs blocks history can send home", card)
 	}
+	headOn := func() (on bool) {
+		lm.inst.With(func(in *engine.Instance) { on = in.HeadOnDevice() })
+		return
+	}
+	headWas := headOn()
+	// back says the card holds what the load placed: as many blocks, and the
+	// projection where the load placed it.
+	back := func() bool { return instBlocks(lm) >= was && (!headWas || headOn()) }
 	// held is what the card's budget holds, part by part.
 	held := func() string {
 		g := lm.gpuTier()
@@ -103,38 +112,40 @@ func historyBack(t *testing.T, spec string) {
 			}
 		}
 	}
-	// Where a burst's last steps bring its blocks back themselves (a step
-	// reclaims on its card's room news), another burst is run: the gate
-	// needs blocks the requests left at home. The policy waits (memMu) until
-	// the burst's count is read, so the count is the requests' and not the
-	// watch's.
-	after := was
-	for k := 0; k < 4 && after >= was; k++ {
+	// Where a burst's last steps bring back what it sent home themselves (a
+	// step reclaims on its card's room news), another burst is run: the gate
+	// needs blocks or the projection the requests left at home. The policy
+	// waits (memMu) until the burst's count is read, so the count is the
+	// requests' and not the watch's.
+	left := false
+	for k := 0; k < 4 && !left; k++ {
 		e.memMu.Lock()
 		burst(k)
-		after = instBlocks(lm)
+		left = !back()
+		after, head := instBlocks(lm), headOn()
 		e.memMu.Unlock()
-		off, back := moves()
-		t.Logf("%s: %d of %d blocks on the card at the load, %d after burst %d of %d requests (%d moved off, %d brought back); %s", card, was, nl, after, k+1, n, off, back, held())
+		off, in := moves()
+		t.Logf("%s: %d of %d blocks on the card at the load, the projection there %v; %d and %v after burst %d of %d requests (%d moved off, %d brought back); %s",
+			card, was, nl, headWas, after, head, k+1, n, off, in, held())
 	}
-	if after >= was {
-		t.Fatalf("4 bursts of %d requests left %d of %d blocks on the card: their history sent none home, and the gate has nothing to bring back", n, after, was)
+	if !left {
+		t.Fatalf("4 bursts of %d requests left %d of %d blocks and the projection (%v) on the card: their history sent nothing home, and the gate has nothing to bring back", n, instBlocks(lm), was, headOn())
 	}
 
 	start := time.Now()
-	for time.Since(start) < 2*time.Minute && instBlocks(lm) < was {
+	for time.Since(start) < 2*time.Minute && !back() {
 		time.Sleep(time.Second)
 	}
-	now := instBlocks(lm)
-	off, back := moves()
+	now, headNow := instBlocks(lm), headOn()
+	off, brought := moves()
 	c, counts := e.Memory()
 	if w := e.mem.Load(); w != nil {
 		if p, ok := w.policy.(*DefaultMemoryPolicy); ok {
 			t.Logf("the policy took back %d blocks (reclaimOwed)", p.Reclaimed.Load())
 		}
 	}
-	t.Logf("%v after the requests: %d of %d blocks back (%d moved off, %d brought back); the watch read %d times, heard %d notes and called the policy %d times settled, %d internal, %d again; the card %+v",
-		time.Since(start).Round(time.Second), now, was, off, back, counts.Reads, counts.Notes, counts.Settled, counts.Internal, counts.Again, c.Cards)
+	t.Logf("%v after the requests: %d of %d blocks back, the projection on the card %v of %v (%d moved off, %d brought back); the watch read %d times, heard %d notes and called the policy %d times settled, %d internal, %d again; the card %+v",
+		time.Since(start).Round(time.Second), now, was, headNow, headWas, off, brought, counts.Reads, counts.Notes, counts.Settled, counts.Internal, counts.Again, c.Cards)
 	// The next request's TTFT and decode rate on what the policy left: the
 	// blocks back, and a session it opens where the spares were closed.
 	for k := range 3 {
@@ -159,7 +170,7 @@ func historyBack(t *testing.T, spec string) {
 		t.Logf("the next request %d: TTFT %.1f ms, decode %.1f tok/s, %d of %d blocks on the card after it",
 			k+1, first.Sub(reqStart).Seconds()*1e3, float64(got-1)/last.Sub(first).Seconds(), instBlocks(lm), nl)
 	}
-	if now < was {
+	if now < was || headWas && !headNow {
 		owes, busy := lm.owes(), e.generating(lm)
 		var scratch, step, hist uint64
 		lm.inst.With(func(in *engine.Instance) { scratch, step, hist = in.ScratchBytes(), in.StepScratchBytes(), in.HistoryBytes() })
@@ -182,7 +193,7 @@ func historyBack(t *testing.T, spec string) {
 			})
 			t.Logf("the blocks home asked (MiB): %s; the card's budget %d of %d bytes used", strings.Join(asked, " "), g.Stats().BudgetUsed, c.Cards[0].Granted)
 		}
-		t.Fatalf("2m0s after the requests ended, %d of %d blocks back on the card; the device owes %d, a request running %v; host scratch %d MiB, host step scratch %d MiB, history %d MiB; a Reclaim now takes back %d; %s",
-			now, was, owes, busy, scratch>>20, step>>20, hist>>20, got, held())
+		t.Fatalf("2m0s after the requests ended, %d of %d blocks back on the card, the projection there %v (at the load %v); the device owes %d, a request running %v; host scratch %d MiB, host step scratch %d MiB, history %d MiB; a Reclaim now takes back %d, the projection then there %v; %s",
+			now, was, headNow, headWas, owes, busy, scratch>>20, step>>20, hist>>20, got, headOn(), held())
 	}
 }
