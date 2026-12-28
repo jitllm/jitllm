@@ -162,15 +162,19 @@ func TestNarrowWidthRow(t *testing.T) {
 	// A round's sample is the median of reps runs: how concurrent requests'
 	// arrivals fall against the step loop's steps moves one run's TTFT by up
 	// to a step, and a run now and then reads twice the others.
-	runs := func(x arm, n, r int) sample {
+	// Each run's figures are kept for the round's log, so a cell's spread
+	// can be read run by run.
+	runs := func(x arm, n, r int) (sample, string) {
 		var tt, tp []float64
+		var each strings.Builder
 		for k := range reps {
 			s := gen(x, n, r*reps+k)
 			tt, tp = append(tt, s.ttft), append(tp, s.tps)
+			fmt.Fprintf(&each, " %.1fms/%.1f", s.ttft*1e3, s.tps)
 		}
 		slices.Sort(tt)
 		slices.Sort(tp)
-		return sample{tt[len(tt)/2], tp[len(tp)/2]}
+		return sample{tt[len(tt)/2], tp[len(tp)/2]}, each.String()
 	}
 
 	lk := &rowLock{path: lockPath, quiet: quiet}
@@ -250,10 +254,12 @@ func TestNarrowWidthRow(t *testing.T) {
 				held := time.Now()
 				for i, n := range counts {
 					var got [3]sample
+					var each [3]string
 					for _, j := range orders[r%len(orders)] {
-						got[j] = runs([]arm{a, c, b}[j], n, r)
+						got[j], each[j] = runs([]arm{a, c, b}[j], n, r)
 						stillPlaced(j, fmt.Sprintf("pass %d round %d, %d session(s)", pass, r+1, n))
 					}
+					t.Logf("pass %d round %d, %d session(s), TTFT/tok/s of each run: A%s; A'%s; B%s", pass, r+1, n, each[0], each[1], each[2])
 					for k, s := range ss[2*i : 2*i+2] {
 						u, v := got[0], got[1+k]
 						s.sx, s.sy = append(s.sx, u), append(s.sy, v)
@@ -263,6 +269,14 @@ func TestNarrowWidthRow(t *testing.T) {
 				}
 				t.Logf("pass %d round %d of %d: %s waiting for the lock and the quiet cores, %s of samples", pass, r+1, rounds, waited.Round(time.Second), time.Since(held).Round(time.Second))
 			})
+		}
+		for j, x := range []arm{a, c, b} {
+			st := x.lm.loop.pb()
+			var ch strings.Builder
+			for _, c := range st.Choices {
+				fmt.Fprintf(&ch, " %d rows: settled %v joint %v, %d probes, joint %.2f ms, separate %.2f ms;", c.Rows, c.Settled, c.Joint, c.Probes, c.JointStepMillis, c.SeparateStepMillis)
+			}
+			t.Logf("pass %d, %s's step loop: %d steps, %d joint, %d separate;%s", pass, []string{"A", "A'", "B"}[j], st.Steps, st.JointSteps, st.SeparateSteps, ch.String())
 		}
 		for _, s := range ss {
 			report(s)
