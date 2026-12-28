@@ -1,0 +1,93 @@
+package server
+
+import (
+	"context"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jitllm/jitllm/engine"
+	"github.com/jitllm/jitllm/internal/testdevices"
+	"github.com/jitllm/jitllm/nn"
+)
+
+// TestTheWatchBringsBackWhatHistorySentHome: a model whose load stated its
+// card's budget (`=MAX`, JITLLM_HISTBACK_MIB, 512) holds some blocks there.
+// JITLLM_HISTBACK_SESSIONS (16) concurrent requests of 512 prompt tokens
+// write more history than fits beside them, and the step sends blocks home
+// to make it room. Once the requests end the history is gone, and the watch
+// brings every block back within two minutes with no request running: the
+// card holds the blocks it held at the load.
+//
+// VIOLATION SIGNATURE. With no watch (JITLLM_HISTBACK_NOWATCH=1, the server
+// before the watch) the blocks stay on the CPU: "N of M blocks back".
+func TestTheWatchBringsBackWhatHistorySentHome(t *testing.T) {
+	for _, def := range []string{"cuda:0", "vulkan:0"} {
+		api, _, _ := strings.Cut(def, ":")
+		t.Run(api, func(t *testing.T) { historyBack(t, testdevices.Like(t, def)) })
+	}
+}
+
+func historyBack(t *testing.T, spec string) {
+	mib := envInt("JITLLM_HISTBACK_MIB", 512)
+	n := envInt("JITLLM_HISTBACK_SESSIONS", 16)
+	card := spec + "=" + strconv.Itoa(mib<<20)
+	e := New(admitConfig(Config{Version: "test", NoMemCache: true, NoMemoryWatch: os.Getenv("JITLLM_HISTBACK_NOWATCH") != ""}))
+	defer e.Close()
+	lm, err := e.LoadModel(LoadOptions{Path: modelPath(t, "Qwen3-0.6B-Q8_0.jlm"), ModelID: "m", DeviceIDs: []string{card, nn.CPU}, Sessions: n + 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	nl, was := lm.m.Cfg.NLayer, instBlocks(lm)
+	if was == 0 {
+		t.Fatalf("no block on the card under %s: the gate needs blocks history can send home", card)
+	}
+	moves := func() (off, back int) {
+		lm.inst.With(func(in *engine.Instance) { off, back = in.Relocations(), in.Reclaims()+in.Reoffers() })
+		return
+	}
+
+	words := strings.Repeat("The history of the printing press began in the workshops of the fifteenth century. ", 512)
+	ids := lm.m.Vocab.Encode(words, true)[:512]
+	var wg sync.WaitGroup
+	errs := make([]error, n)
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			p := slices.Clone(ids)
+			p[1] = int32(1000 + i)
+			errs[i] = e.Generate(context.Background(), GenerateOptions{ModelID: "m", Prompt: Prompt{Kind: PromptIDs, IDs: p},
+				MaxTokens: 64, IgnoreEOS: true, Sampling: &engine.Sampler{}}, func(Event) error { return nil })
+		}()
+	}
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("request %d of %d: %v", i+1, n, err)
+		}
+	}
+	after := instBlocks(lm)
+	off, back := moves()
+	t.Logf("%s: %d of %d blocks on the card at the load, %d after %d requests (%d moved off, %d brought back)", card, was, nl, after, n, off, back)
+	if after >= was {
+		t.Fatalf("%d requests left %d of %d blocks on the card: their history sent none home, and the gate has nothing to bring back", n, after, was)
+	}
+
+	start := time.Now()
+	for time.Since(start) < 2*time.Minute && instBlocks(lm) < was {
+		time.Sleep(time.Second)
+	}
+	now := instBlocks(lm)
+	off, back = moves()
+	c, counts := e.Memory()
+	t.Logf("%v after the requests: %d of %d blocks back (%d moved off, %d brought back); the watch read %d times, heard %d notes and called the policy %d times settled, %d internal, %d again; the card %+v",
+		time.Since(start).Round(time.Second), now, was, off, back, counts.Reads, counts.Notes, counts.Settled, counts.Internal, counts.Again, c.Cards)
+	if now < was {
+		t.Fatalf("2m0s after the requests ended, %d of %d blocks back on the card", now, was)
+	}
+}
