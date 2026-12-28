@@ -3,8 +3,10 @@ package testmodels
 import (
 	"bytes"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/jitllm/jitllm/internal/testmodels/refset"
@@ -54,8 +56,9 @@ func TestTheReferenceSetIsHere(t *testing.T) {
 	if len(sums) < 400 {
 		t.Fatalf("the manifest names %d files", len(sums))
 	}
-	for name := range sums {
-		Ref(t, name)
+	names := slices.Sorted(maps.Keys(sums))
+	for _, name := range names {
+		t.Run(name, func(t *testing.T) { Ref(t, name) })
 	}
 	t.Logf("%d files, each the tree's bytes, read from %s", len(sums), filepath.Dir(refPath("x")))
 }
