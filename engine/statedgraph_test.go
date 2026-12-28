@@ -231,23 +231,13 @@ func statedFields() map[string]func(c *jlm.Config, mc *model.Config) {
 		},
 
 		"NRot": func(c *jlm.Config, mc *model.Config) { c.NRot = uint32(mc.NRot) },
-		// The prediction blocks are the blocks the statement states past the
-		// trunk, as many as the container's prediction run states.
+		// The prediction blocks are the runs stated for them, or the blocks
+		// stated past the trunk; the converter states the runs afresh.
 		"NPredict": func(c *jlm.Config, mc *model.Config) {
+			c.Runs = nil
 			if n := mc.NLayer + mc.NPredict; n < len(c.Blocks.Of) {
 				c.Blocks.Of = c.Blocks.Of[:n]
 			}
-			runs := c.Runs[:0:0]
-			for _, r := range c.Runs {
-				if r.Use == jlm.UsePredict {
-					if mc.NPredict == 0 {
-						continue
-					}
-					r.Blocks = uint32(mc.NPredict)
-				}
-				runs = append(runs, r)
-			}
-			c.Runs = runs
 		},
 		"NFFNShExp":        func(c *jlm.Config, mc *model.Config) { c.NFFNShExp = uint32(mc.NFFNShExp) },
 		"NExpertUsed":      func(c *jlm.Config, mc *model.Config) { c.NExpertUsed = uint32(mc.NExpertUsed) },
@@ -443,11 +433,7 @@ func convertStated(src, dst string, edit func(*jlm.Source)) error {
 		_, err := convert.FromSafetensors(dir, dst, fp, append(dirOptions(q8), stated)...)
 		return err
 	}
-	gopts, err := ggufOptions(src)
-	if err != nil {
-		return err
-	}
-	_, err = convert.FromGGUFs(src, "", dst, fp, append(gopts, stated)...)
+	_, err := convert.FromGGUFs(src, "", dst, fp, append(ggufOptions(src), stated)...)
 	return err
 }
 

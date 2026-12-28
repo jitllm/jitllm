@@ -988,13 +988,15 @@ func auditShard(t *testing.T) (int, int) {
 // is.
 func auditModels(t *testing.T) []auditModel {
 	t.Helper()
-	return auditList(t, false)
+	return auditList(t, false, os.Getenv("JITLLM_AUDIT_MODEL") != "")
 }
 
 // auditList is auditModels' list. With towers set a file the box does not
 // hold fails only where it is a catalog model with a projector: the tower
-// gates read no text model and no safetensors fixture.
-func auditList(t *testing.T, towers bool) []auditModel {
+// gates read no text model and no safetensors fixture. With picked set the
+// gate runs only the models it picks, and holds each pick to a model it ran,
+// so a file the box does not hold is logged.
+func auditList(t *testing.T, towers, picked bool) []auditModel {
 	t.Helper()
 	var out []auditModel
 	add := func(name, p string, hf bool) {
@@ -1018,7 +1020,7 @@ func auditList(t *testing.T, towers bool) []auditModel {
 	// hold fails here rather than leaving the list.
 	listed := map[string]bool{}
 	missing := t.Errorf
-	if os.Getenv("JITLLM_AUDIT_MODEL") != "" || testmodels.Free() {
+	if picked || testmodels.Free() {
 		missing = t.Logf
 	}
 	for _, lm := range library.Models() {
