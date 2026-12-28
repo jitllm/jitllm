@@ -23,7 +23,7 @@ import (
 // one model in each of three engines in one process, on the card
 // JITLLM_TEST_DEVICES selects (default cuda:0). Another program holds all but
 // L bytes of the card at each load, L the middle of the free memories, in
-// 8 MiB steps from 256 to 640 MiB, at which the tier before the decline
+// 8 MiB steps from 32 to 640 MiB, at which the tier before the decline
 // (gpu.Config.KeepsRowlessBlock) places a block with its prompts a row a call;
 // once the three have loaded it takes the card down to 8 MiB free, as the
 // embedder's card was. A and A' load on the tier before the decline, B on the
@@ -78,7 +78,7 @@ func TestOneBlockRow(t *testing.T) {
 		return e, lm
 	}
 	var met []uint64
-	for l := uint64(256 << 20); l <= 640<<20; l += 8 << 20 {
+	for l := uint64(32 << 20); l <= 640<<20; l += 8 << 20 {
 		h.release(1 << 62)
 		h.leave(l)
 		e, lm := open("the search", keep)
@@ -88,7 +88,7 @@ func TestOneBlockRow(t *testing.T) {
 		e.Close()
 	}
 	if len(met) == 0 {
-		t.Fatalf("on %s no free memory from 256 to 640 MiB left the tier before the decline a block with its prompts a row a call: the row measures nothing", spec)
+		t.Fatalf("on %s no free memory from 32 to 640 MiB left the tier before the decline a block with its prompts a row a call: the row measures nothing", spec)
 	}
 	leave := met[len(met)/2]
 	var ea, ec, eb *Engine

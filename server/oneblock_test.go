@@ -20,8 +20,9 @@ import (
 // model loads, and its tier reads its budget from what is left
 // (JITLLM_TEST_DEVICES, default cuda:0).
 //
-// With the CPU listed, L sweeps 256-640 MiB in 8 MiB steps, where a 0.6B
-// model's block, its decode scratch and a prompt chunk's cross. The shipping
+// With the CPU listed, L sweeps 32-640 MiB in 8 MiB steps, where a 0.6B
+// model's block, its decode scratch and a prompt chunk's cross; the tier
+// before the decline's placement is logged wherever it changes. The shipping
 // tier must never place a block whose prompts run a row a call
 // (gpu.GPU.ChunkRows 1). The tier before the decline
 // (gpu.Config.KeepsRowlessBlock) must do so at one L at least, or the sweep
@@ -91,14 +92,19 @@ func TestAFullCardRunsNoBlockARowACall(t *testing.T) {
 		return p.err != nil && p.layers == 0 && (errors.As(p.err, &de) || strings.Contains(p.err.Error(), "the CPU is not one of the devices listed"))
 	}
 
-	met := 0
-	for leave := uint64(256 << 20); leave <= 640<<20; leave += 8 << 20 {
+	met, was := 0, ""
+	for leave := uint64(32 << 20); leave <= 640<<20; leave += 8 << 20 {
 		at := fmt.Sprintf("%d MiB free", leave>>20)
-		if k := load(leave, listed, keep, false); k.err != nil {
-			t.Logf("%s, before the decline: %v", at, k.err)
+		k := load(leave, listed, keep, false)
+		now := fmt.Sprintf("%d of %d blocks on the card at chunk rows %d", k.blocks, k.layers, k.rows)
+		if k.err != nil {
+			now = k.err.Error()
 		} else if k.blocks > 0 && k.rows == 1 {
 			met++
-			t.Logf("%s, before the decline: %d of %d blocks on the card, every prompt a row a call (%d MiB free at the load)", at, k.blocks, k.layers, k.free>>20)
+		}
+		if now != was {
+			t.Logf("%s (%d MiB at the load), before the decline: %s: %s", at, k.free>>20, now, k.why)
+			was = now
 		}
 		p := load(leave, listed, ship, false)
 		switch {
@@ -109,7 +115,7 @@ func TestAFullCardRunsNoBlockARowACall(t *testing.T) {
 		}
 	}
 	if met == 0 {
-		t.Fatalf("on %s no free memory from 256 to 640 MiB left the tier before the decline a block with its prompts a row a call: the sweep never reached the case, and this gate proved nothing", spec)
+		t.Fatalf("on %s no free memory from 32 to 640 MiB left the tier before the decline a block with its prompts a row a call: the sweep never reached the case, and this gate proved nothing", spec)
 	}
 	t.Logf("%s: the tier before the decline met the case at %d level(s) of the CPU-listed sweep", spec, met)
 
