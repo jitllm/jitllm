@@ -449,13 +449,16 @@ func speedCmd(procStart time.Time, args []string) error {
 				moves+st2.Relocations()+st2.Reclaims(), deviceStats(d))
 			// JITLLM_SPEED_WALL=1: the decode as a fraction of the card's read
 			// wall, measured here (RULE 1). The bytes are the resident
-			// weights, each read once a token by a dense decode.
+			// weights, each read once a token by a dense decode: what the card
+			// holds less its scratch, its parts' buffers and its history pool,
+			// whose sizes follow the split and the context, not the model.
 			if g, ok := d.(*gpu.GPU); ok && os.Getenv("JITLLM_SPEED_WALL") == "1" {
 				if wall, wname, werr := deviceReadWall(2048, 21); werr != nil {
 					fmt.Printf("read wall: %v\n", werr)
 				} else {
 					rate := float64(*n) / tg.Seconds()
-					gb := float64(g.Bytes()) / 1e9
+					st := g.Stats()
+					gb := (float64(g.Bytes()) - float64(st.ScratchBytes+st.ComposedBytes+st.KVPoolBytes)) / 1e9
 					fmt.Printf("eta: %s, %.3f GB/token x %.1f tok/s = %.1f GB/s of a %.1f GB/s read wall = %.1f%%\n",
 						wname, gb, rate, gb*rate, wall, 100*gb*rate/wall)
 				}
