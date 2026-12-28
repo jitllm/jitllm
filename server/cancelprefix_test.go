@@ -95,7 +95,10 @@ func takeTurn(t *testing.T, e *Engine, o GenerateOptions, cancelAt int) turn {
 // pages going home (Instance.reclaimBlocks calling ReleaseLayers), or a page
 // the store holds left marked as the card's when the card gives it up
 // (kvHome not clearing it), leaves that block's history in no store: the
-// squeezed arm's second turn restores 0 of its prompt.
+// squeezed arm's second turn restores 0 of its prompt. So does a card short
+// of room that sends a session's view of a named page to host memory and
+// then reclaims the name (evictForRoom), the store having let its own copy
+// go when the card took the page.
 func TestACancelledTurnsPrefixIsRestoredByTheNext(t *testing.T) {
 	const (
 		L, diverge = 1200, 40
