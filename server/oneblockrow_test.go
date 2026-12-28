@@ -208,6 +208,28 @@ func TestOneBlockRow(t *testing.T) {
 			t.Errorf("%s: a ratio's IQR/median is over 0.10: the row is refused", s.label)
 		}
 	}
+	// moves is an arm's blocks on the card, its chunk rows, and how often
+	// its instance moved a block off the card and offered one back, read
+	// after every round: an arm whose placement moved is no longer the case
+	// the row measures, and the round says when and how.
+	type moves struct{ blocks, rows, relocated, reoffered int }
+	movesOf := func(lm *LoadedModel) moves {
+		m := moves{blocks: blocks(lm), rows: rowsOf(lm)}
+		lm.inst.With(func(in *engine.Instance) { m.relocated, m.reoffered = in.Relocations(), in.Reoffers() })
+		return m
+	}
+	arms := []*LoadedModel{la, lc, lb}
+	var placed [3]moves
+	for i, lm := range arms {
+		placed[i] = movesOf(lm)
+	}
+	stillPlaced := func(when string) {
+		for i, lm := range arms {
+			if now := movesOf(lm); now.blocks != placed[i].blocks || now.rows != placed[i].rows {
+				t.Fatalf("%s: %s's placement moved: %+v at the load, %+v now; the card has %d MiB free", when, []string{"A", "A'", "B"}[i], placed[i], now, h.free()>>20)
+			}
+		}
+	}
 	var rates [][2]float64
 	for pass := 1; pass <= passes; pass++ {
 		aa := &series{label: fmt.Sprintf("pass %d A/A", pass), a: ea, b: ec, la: la, lb: lc}
@@ -234,13 +256,11 @@ func TestOneBlockRow(t *testing.T) {
 					s.ttft = append(s.ttft, y.ttft/x.ttft)
 					s.tps = append(s.tps, y.tps/x.tps)
 				}
-				t.Logf("pass %d round %d of %d: %s waiting for the lock and the quiet cores, %s of samples", pass, r+1, rounds, waited.Round(time.Second), time.Since(held).Round(time.Second))
+				t.Logf("pass %d round %d of %d: %s waiting for the lock and the quiet cores, %s of samples; the card %d MiB free", pass, r+1, rounds, waited.Round(time.Second), time.Since(held).Round(time.Second), h.free()>>20)
 			})
+			stillPlaced(fmt.Sprintf("pass %d round %d", pass, r+1))
 		}
 		for _, s := range ss {
-			if blocks(s.la) != s.at || blocks(s.lb) != s.bt || rowsOf(la) != 1 {
-				t.Fatalf("%s: the placements moved during the row: A %d -> %d blocks (chunk rows %d), B %d -> %d", s.label, s.at, blocks(s.la), rowsOf(la), s.bt, blocks(s.lb))
-			}
 			report(s)
 		}
 		rates = append(rates, [2]float64{medianOf(ab.sa, func(v sample) float64 { return v.tps }), medianOf(ab.sb, func(v sample) float64 { return v.tps })})
