@@ -460,3 +460,124 @@ func TestQuantumOutlastsItsSwap(t *testing.T) {
 		t.Fatalf("level 100, four rows of ten-step swaps: quantum %d, want 40", q)
 	}
 }
+
+// TestALongPromptMakesWayForAWaitingRequest: two rows, both reading long
+// prompts in many chunks, and a third request arriving while they read. At
+// level 100 a reading row is parked once its slice ends, between two of its
+// chunks, and the third request's prompt is in within the bound a slice
+// gives -- before either long prompt is -- and every request answers what it
+// answers alone, on a dense model and on a hybrid, whose recurrent state
+// parks and resumes with its history. Before, a row in its prompt was never
+// a victim, so a request behind long prompts waited for one of them to end
+// and then for a slice of its generation: the violation (promptsHold), which
+// must keep the third request out past the bound.
+func TestALongPromptMakesWayForAWaitingRequest(t *testing.T) {
+	for _, name := range []string{deviceModel, "qwen35/Qwen3.5-0.8B-Q4_K_M.jlm"} {
+		t.Run(name, func(t *testing.T) {
+			for _, violate := range []bool{false, true} {
+				waited, bound, firstIn, parks, apart := longPromptMakesWay(t, name, violate)
+				t.Logf("violate=%v: the third request's prompt was in %d steps after it arrived (bound %d); "+
+					"the first long prompt was in at step %d; %d parks; %d request(s) parted from alone",
+					violate, waited, bound, firstIn, parks, apart)
+				if firstIn <= bound {
+					t.Fatalf("a long prompt was in by step %d, within the bound %d: the gate cannot tell", firstIn, bound)
+				}
+				if apart > 0 {
+					t.Fatalf("violate=%v: %d request(s) parted from their runs alone", violate, apart)
+				}
+				if !violate && (waited > bound || parks == 0) {
+					t.Fatalf("the third request waited %d steps behind long prompts, bound %d (%d parks)", waited, bound, parks)
+				}
+				if violate && waited <= bound {
+					t.Fatalf("VIOLATION: with prompts never parked the third request waited %d steps, within the bound %d", waited, bound)
+				}
+			}
+		})
+	}
+}
+
+// longPromptMakesWay runs TestALongPromptMakesWayForAWaitingRequest's load:
+// the steps between the third request's arrival and its prompt being in, the
+// bound a slice gives, the step the first long prompt was in at, the parks,
+// and how many requests parted from their runs alone.
+func longPromptMakesWay(t *testing.T, name string, violate bool) (waited, bound, firstIn, parks int64, apart int) {
+	level := 100
+	_, lm, c := hostBatchEngine(t, name, Config{MaxBatchRows: 2, Fairness: &level, PromptChunk: 4, NoMemCache: true})
+	lm.loop.promptsHold = violate
+	longOf := func(i int) string {
+		ps := hostPrompts()
+		text := strings.Repeat(ps[i]+" "+ps[(i+2)%len(ps)]+" ", 12)
+		// As long as the context leaves room for the answer after it.
+		limit := 160
+		if c := lm.m.Cfg.NCtx; c > 0 {
+			limit = min(limit, c-32)
+		}
+		if ids := lm.m.Vocab.Encode(text, true); len(ids) > limit {
+			text = lm.m.Vocab.Decode(ids[1:limit])
+		}
+		return text
+	}
+	prompts := []string{longOf(0), longOf(1), hostPrompts()[1]}
+	var reqs []*v1.GenerateRequest
+	for _, p := range prompts {
+		reqs = append(reqs, &v1.GenerateRequest{ModelId: "dev", Prompt: text(p), MaxTokens: 8, IgnoreEos: true})
+	}
+	var mu sync.Mutex
+	starts := map[string]int64{}
+	lm.loop.onStarted = func(r *row) {
+		mu.Lock()
+		starts[r.s.id] = r.startStep
+		mu.Unlock()
+	}
+	got := make([]completion, len(reqs))
+	var wg sync.WaitGroup
+	send := func(i int) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			got[i] = complete(c, reqs[i])
+		}()
+	}
+	send(0)
+	send(1)
+	waitFor(t, "both long prompts to be reading", func() bool {
+		lm.loop.mu.Lock()
+		defer lm.loop.mu.Unlock()
+		n := 0
+		for _, r := range lm.loop.rows {
+			if r.prompting() && r.fed > 0 {
+				n++
+			}
+		}
+		return n == 2
+	})
+	arrived := lm.loop.stats.steps.Load()
+	send(2)
+	wg.Wait()
+	for i, g := range got {
+		if g.err != nil {
+			t.Fatalf("request %d: %v", i, g.err)
+		}
+	}
+	lm.loop.mu.Lock()
+	q := int64(max(fairQuantum(level), lm.loop.quantumAt(2)))
+	lm.loop.mu.Unlock()
+	at := func(i int) int64 { return starts[got[i].started.GetSessionId()] }
+	mu.Lock()
+	waited, firstIn = at(2)-arrived, min(at(0), at(1))
+	mu.Unlock()
+	// A slice of the reading row, a step for the park, and the third
+	// prompt's chunks, fed beside the other long prompt.
+	bound = q + 4 + 2*int64(got[2].started.GetPromptTokens()+3)/4
+	parks = lm.loop.stats.parks.Load()
+	for i, r := range reqs {
+		want := complete(c, r)
+		if want.err != nil {
+			t.Fatal(want.err)
+		}
+		if parted(t, lm, prompts[i], got[i].ids, want.ids) >= 0 {
+			apart++
+		}
+	}
+	return waited, bound, firstIn, parks, apart
+}

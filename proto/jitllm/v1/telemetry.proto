@@ -183,6 +183,51 @@ message BatchStats {
   // between a prompt's first token and the step after it.
   int64 seals = 19;
   int64 seal_millis = 20;
+
+  // Admissions put off because the card's room for history was promised to
+  // the rows already admitted, counted at each pass that put one off.
+  int64 kv_waits = 21;
+  // Rows parked because their own step had no room for their history.
+  int64 room_parks = 22;
+  // Time slices: rows parked for a waiting request, and parked rows brought
+  // back; the card's room for history, in positions, the parks gave back.
+  int64 parks = 23;
+  int64 resumes = 24;
+  int64 park_freed_positions = 25;
+  // Time-slice parks the session refused (the row ran on), and resumes the
+  // card took back only in part, parked again to wait.
+  int64 park_refusals = 26;
+  int64 short_resumes = 27;
+}
+
+// QueueState is where a session's request stands in its model's step loop.
+enum QueueState {
+  // No request in the loop: idle, or a model with no step loop.
+  QUEUE_STATE_UNSPECIFIED = 0;
+  // Waiting to be admitted into a row.
+  QUEUE_STATE_WAITING = 1;
+  // In a row: reading its prompt or generating.
+  QUEUE_STATE_ADMITTED = 2;
+  // Parked for another request's time slice: its history off the card,
+  // waiting in the queue to resume.
+  QUEUE_STATE_PARKED = 3;
+}
+
+// WaitReason is why a waiting request was not admitted at the loop's last
+// admission pass.
+enum WaitReason {
+  // Not waiting, or not yet looked at.
+  WAIT_REASON_UNSPECIFIED = 0;
+  // Every row is taken.
+  WAIT_REASON_NO_ROW = 1;
+  // The card's room for history is promised to the admitted rows, and
+  // parking none of them would make enough.
+  WAIT_REASON_NO_ROOM = 2;
+  // Rows that would make way are inside their time slice: the request is
+  // admitted when the slice ends.
+  WAIT_REASON_TIME_SLICE = 3;
+  // A request ahead of it in the queue is admitted first.
+  WAIT_REASON_BEHIND = 4;
 }
 
 // JointChoice is how the step loop runs a decode step of `rows` rows: as one
@@ -208,6 +253,10 @@ message SessionStats {
   int32 queue_position = 7;
   PoolStats pool = 8;
   MixtureStats mixture = 9;
+  // Where the session's request stands in its model's step loop, and while
+  // it waits, why.
+  QueueState queue_state = 10;
+  WaitReason wait_reason = 11;
 }
 
 message GetStatsRequest {

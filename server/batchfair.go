@@ -5,6 +5,8 @@ import (
 	"math"
 	"slices"
 	"time"
+
+	v1 "github.com/jitllm/jitllm/server/gen/jitllm/v1"
 )
 
 // Fairness is the step loop's policy between throughput and the spread of
@@ -172,21 +174,27 @@ func (lp *stepLoop) order() {
 	slices.SortStableFunc(lp.waiting, func(a, b *row) int { return lp.key(a).Compare(lp.key(b)) })
 }
 
-// victims is the decoding rows to park so that r is admitted: those past
-// their quantum, the lowest priority and longest served first, as few as
+// victims is the rows to park so that r is admitted: those past their
+// quantum, the lowest priority and longest served first, as few as
 // free a row and room for need positions. It is nil when they cannot, so a
 // swap that would not admit r parks nobody. lp.mu held.
 func (lp *stepLoop) victims(r *row, need, room, page int) []*row {
-	q := lp.quantum()
-	if q == 0 {
+	return lp.victimsAt(need, room, page, lp.quantum())
+}
+
+// victimsAt is victims at a slice of q steps; a q below 0 asks which rows
+// would make way once their slices end. lp.mu held.
+func (lp *stepLoop) victimsAt(need, room, page, q int) []*row {
+	if q == 0 || lp.fair <= 0 {
 		return nil
 	}
-	var cand []*row
+	cand := lp.cand[:0]
 	for _, x := range lp.rows {
-		if !x.prompting() && !x.cancelled.Load() && x.slice >= q && x.n < x.maxTokens {
+		if lp.preemptible(x) && (q < 0 || x.slice >= q) {
 			cand = append(cand, x)
 		}
 	}
+	lp.cand = cand
 	slices.SortStableFunc(cand, func(a, b *row) int {
 		if a.prio != b.prio {
 			return a.prio - b.prio
@@ -202,6 +210,30 @@ func (lp *stepLoop) victims(r *row, need, room, page int) []*row {
 		}
 	}
 	return nil
+}
+
+// preemptible says a time slice may park row x: a decoding row with tokens
+// still to generate, or a prompt between its chunks -- a row reading a long
+// prompt holds the card as long as one generating, and its history parks and
+// resumes as a generating row's does. A prompt not yet begun, or one whose
+// chunks read back every row's logits, is not parked.
+func (lp *stepLoop) preemptible(x *row) bool {
+	if x.cancelled.Load() {
+		return false
+	}
+	if x.prompting() {
+		return x.begun && x.fed > 0 && x.promptLP == nil && !lp.promptsHold
+	}
+	return x.n < x.maxTokens
+}
+
+// waitWhy is why the queue's head waits: base, unless rows that would
+// make way for it are inside their time slice. lp.mu held.
+func (lp *stepLoop) waitWhy(need, room, page int, base v1.WaitReason) v1.WaitReason {
+	if lp.victimsAt(need, room, page, -1) != nil {
+		return v1.WaitReason_WAIT_REASON_TIME_SLICE
+	}
+	return base
 }
 
 // parkRow takes a decoding row out of the step and parks its session, the
@@ -235,6 +267,7 @@ func (lp *stepLoop) parkRow(r *row) error {
 	}
 	r.parked = true
 	r.since = time.Now()
+	r.s.queued(v1.QueueState_QUEUE_STATE_PARKED, v1.WaitReason_WAIT_REASON_UNSPECIFIED)
 	lp.waiting = append(lp.waiting, r)
 	lp.shape++
 	lp.stats.parks.Add(1)
@@ -260,6 +293,7 @@ func (lp *stepLoop) resumeRow(r *row) error {
 	lp.resumeNs = ewma(lp.resumeNs, float64(time.Since(t0)))
 	r.parked = false
 	r.resumedAt = r.n
+	r.s.queued(v1.QueueState_QUEUE_STATE_ADMITTED, v1.WaitReason_WAIT_REASON_UNSPECIFIED)
 	lp.stats.resumes.Add(1)
 	return nil
 }

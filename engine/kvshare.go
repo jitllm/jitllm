@@ -890,6 +890,25 @@ func (kc *kvCache) faultShared(li, n int, key string) error {
 	return kc.faultHost(li, n, key)
 }
 
+// faultHome is fault for a history held in the CPU device's cache whatever
+// the instance places block li on: a parked session's, as it resumes. A
+// shared page comes from the store into the CPU device's page, never mapped
+// on a card the history is not on.
+func (kc *kvCache) faultHome(li, n int) error {
+	s := &kc.layers[li]
+	if kc.share == nil || n < s.mem.Len() && s.mem.K(n) != nil {
+		return kc.fault(li, n)
+	}
+	s.extend(n)
+	s.setPage(n, nil, nil)
+	key := kc.pageKey(li, n)
+	if key == "" {
+		return ErrNoPage
+	}
+	kc.mapEnd = (n + 1) * s.p
+	return kc.faultHost(li, n, key)
+}
+
 // faultCopy aliases page n of the CPU device's copy of block li's history,
 // which a card holds (histcross.go), from the store, or reports a miss.
 func (kc *kvCache) faultCopy(li, n int, key string) error {
