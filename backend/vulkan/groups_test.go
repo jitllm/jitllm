@@ -37,8 +37,9 @@ func TestWorkGroupCountIsReadFromTheDriver(t *testing.T) {
 		groups, shared := props.maxComputeWorkGroupCount(), props.maxComputeSharedMemorySize()
 		t.Logf("GPU%d %s: maxComputeWorkGroupCount[0] %d, maxComputeSharedMemorySize %d",
 			c.idx, c.name, groups, shared)
-		if c.maxGroups != groups {
-			t.Errorf("GPU%d: enumerate kept %d, the properties say %d", c.idx, c.maxGroups, groups)
+		if c.maxGroups != groups || c.maxShared != shared {
+			t.Errorf("GPU%d: enumerate kept %d groups / %d shared bytes, the properties say %d / %d",
+				c.idx, c.maxGroups, c.maxShared, groups, shared)
 		}
 		if groups < specMinGroupCount || shared < specMinSharedBytes {
 			t.Errorf("GPU%d: %d groups / %d shared bytes is below the specification's floor "+

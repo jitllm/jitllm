@@ -446,6 +446,9 @@ func weightBits(k *Kernel) int {
 			continue
 		}
 		if l, ok := jlm.Layout(o.Format); ok {
+			if g := l.Grid; g != nil {
+				return 16 * (32*g.Words + 16) / jlm.QK
+			}
 			scales, bits := 1, 8
 			if l.HasMin {
 				scales = 2

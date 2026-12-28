@@ -252,12 +252,21 @@ func (e *x86Lowerer) addr(b, ix, ptr int) x86.Mem {
 // laneAddr is the memory operand of buffer b through pointer ptr at the
 // index a vector register's first lane holds: the index scaled to bytes in
 // the reload register, the pointer added from its register or its word.
-func (e *x86Lowerer) laneAddr(b, ix, ptr int) x86.Mem {
+func (e *x86Lowerer) laneAddr(b, ix, ptr int) x86.Mem { return e.laneAddrAt(b, ix, ptr, 0) }
+
+// laneAddrAt is laneAddr at the index lane of a vector register holds,
+// beyond the first only in the legacy encodings (a gather's lanes on SSE).
+func (e *x86Lowerer) laneAddrAt(b, ix, ptr int, lane byte) x86.Mem {
 	k, a := e.k, e.a
 	r := reloadReg
-	if e.sse {
+	switch {
+	case lane > 0 && e.sse:
+		a.PEXTRD(r, e.reg(ix), lane)
+	case lane > 0:
+		e.fail("lane %d of an index outside the legacy encodings", lane)
+	case e.sse:
 		a.MOVDFromX(r, e.reg(ix))
-	} else {
+	default:
 		a.VMOVDFromX(r, e.reg(ix))
 	}
 	a.SHLimm(r, byte(bits.TrailingZeros(uint(ElemBytes(k.Bufs[b])))))
@@ -931,6 +940,14 @@ func (e *x86Lowerer) node(i int) {
 		t := x86.Reg(nd.Tmp - 1)
 		a.VMOVDQULoad(t, tableSlot(0))
 		a.VPSHUFB(e.reg(i), t, e.reg(nd.A))
+	case OpGather:
+		mask, dst, idx := x86.Reg(nd.Tmp-1), e.reg(i), e.reg(nd.A)
+		if e.gpr(i) || nd.Tmp == 0 || dst == idx || ElemBytes(k.Bufs[nd.Buf]) != 4 {
+			e.fail("node %d: a gather outside vector lanes, or into its index's register", i)
+			return
+		}
+		a.VPCMPEQD(mask, mask, mask)
+		a.VPGATHERDD(dst, e.ptrReg(nd.Buf, nd.Ptr), idx, 4, mask)
 	default:
 		e.fail("node %d: no x86 form of %s.%s", i, nd.Op, nd.Type)
 	}

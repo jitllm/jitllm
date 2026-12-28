@@ -44,6 +44,9 @@ func (planes) Bytes(t *[16]uint8, q gv) gv {
 	}
 	return gv{u: w}
 }
+func (planes) Grid(g *Grid, i gv) gv {
+	return gv{u: binary.LittleEndian.Uint32([]byte(g.Entries[4*i.u:]))}
+}
 func (planes) Half(a gv) gv        { return gv{f: float32(quant.DecodeHalf(uint16(a.u)))} }
 func (planes) F32(a gv) gv         { return gv{f: math.Float32frombits(a.u)} }
 func (planes) Int(a gv) gv         { return gv{f: float32(int32(a.u))} }

@@ -121,6 +121,23 @@ func (a *A64) LD1h0(vt VReg, rn XReg) { a.w(0x0D404000 | uint32(rn)<<5 | uint32(
 // UMOVs0 is mov wd, vn.s[0].
 func (a *A64) UMOVs0(rd XReg, vn VReg) { a.w(0x0E043C00 | uint32(vn)<<5 | uint32(rd)) }
 
+// UMOVs is mov wd, vn.s[lane].
+func (a *A64) UMOVs(rd XReg, vn VReg, lane uint8) {
+	if lane > 3 {
+		a.fail("a64: UMOVs lane %d, want 0..3", lane)
+	}
+	a.w(0x0E003C00 | (uint32(lane)<<3|4)<<16 | uint32(vn)<<5 | uint32(rd))
+}
+
+// INSsW is mov vd.s[lane], wn: one lane from a general register, the
+// others kept.
+func (a *A64) INSsW(vd VReg, lane uint8, rn XReg) {
+	if lane > 3 {
+		a.fail("a64: INSsW lane %d, want 0..3", lane)
+	}
+	a.w(0x4E001C00 | (uint32(lane)<<3|4)<<16 | uint32(rn)<<5 | uint32(vd))
+}
+
 // FMOVsW is fmov sd, wn: the word in lane 0, the rest cleared.
 func (a *A64) FMOVsW(vd VReg, rn XReg) { a.w(0x1E270000 | uint32(rn)<<5 | uint32(vd)) }
 
