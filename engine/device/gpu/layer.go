@@ -2931,6 +2931,9 @@ func (g *devTier) PrepHead(h *nn.Head) bool {
 	// admitted with it.
 	spec, _ := headShape(h.Graph, h.Mix)
 	spec.eachVec(func(b graph.Binding, _ bool) { foot += uint64(b.K * 4) })
+	// The KV pools' free pages go first, as for a block (prepLayer): they
+	// hold nothing.
+	g.kvCompact(foot+rows+g.footprint(h.W.Rows*4)+g.reserved()+g.slack(), nil)
 	// They shrink with the reserved width. A caller that did not list the CPU
 	// has no other device for the head, so the width gives way first; with
 	// the CPU listed the head goes home and the reservation holds.
