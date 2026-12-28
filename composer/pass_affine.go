@@ -22,36 +22,36 @@ type Affine struct {
 
 func (Affine) Name() string { return "affine" }
 
-func (p Affine) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernelPar(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
-		m := k.clone()
-		changed := false
-		weights := slices.Contains(p.Weights, k.Kind)
-		for {
-			step := m.cse(weights)
-			step = m.foldConstants() || step
-			step = m.identities() || step
-			step = m.powersOfTwo() || step
-			step = m.headroom() || step
-			if weights {
-				step = m.bounded() || step
-			}
-			step = m.constantsOutward() || step
-			if !step {
-				break
-			}
-			changed = true
-			m.compact()
+func (p Affine) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+func (p Affine) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	m := k.clone()
+	changed := false
+	weights := slices.Contains(p.Weights, k.Kind)
+	for {
+		step := m.cse(weights)
+		step = m.foldConstants() || step
+		step = m.identities() || step
+		step = m.powersOfTwo() || step
+		step = m.headroom() || step
+		if weights {
+			step = m.bounded() || step
 		}
-		if m.immediates() {
-			changed = true
-			m.compact()
+		step = m.constantsOutward() || step
+		if !step {
+			break
 		}
-		if !changed {
-			return nil, false, nil
-		}
-		return []*Kernel{m}, true, nil
-	})
+		changed = true
+		m.compact()
+	}
+	if m.immediates() {
+		changed = true
+		m.compact()
+	}
+	if !changed {
+		return nil, false, nil
+	}
+	return []*Kernel{m}, true, nil
 }
 
 // foldConstants does the u32 arithmetic of two constants.
@@ -610,19 +610,192 @@ func (k *Kernel) dividedBy(i int, m uint32) (int, bool) {
 }
 
 // immediates moves a load's constant term into its offset: a flat index
-// a+c, c below 2^31, read as a at c elements past it.
+// a+c, c below 2^31, read as a at c elements past it. A device may add the
+// offset in an address wider than the index (PTX's 64 bits), where a+c
+// does not wrap as the u32 index does, so a is taken only where its bound
+// keeps a+c under 2^32 or where no wrap made it (counted).
 func (k *Kernel) immediates() bool {
 	changed := false
+	bound := map[int]uint64{}
 	for i, nd := range k.Nodes {
 		if nd.Op != OpLoad || nd.Ax != nil {
 			continue
 		}
 		x, c, ok := k.addConst(nd.A)
-		if !ok || c >= 1<<31 {
+		if !ok || c >= 1<<31 || k.below(x, bound)+uint64(c) > 1<<32-1 && !k.countWalk(x).counted(x) {
 			continue
 		}
 		k.Nodes[i].A, k.Nodes[i].Imm = x, nd.Imm+int64(c)
 		changed = true
 	}
 	return changed
+}
+
+// countWalk reports whether u32 nodes are values no wrap made: counts
+// (iterations, a call's coordinates and parameters, threads, lengths,
+// spans, the launch's index), words a buffer holds and constants under
+// 2^31, by sums, products, shifts, quotients, remainders, masks, minima,
+// maxima, exclusive ors, selects and folds, minima of a count and
+// anything, and differences a - b that cannot wrap -- b's bound no larger
+// than a's floor (1 - min(b', 1), max(a', c) - c), or b a constant the
+// loops the value is read in rule out: they run no trip where a < b
+// (guards). A fold counts where its start does and its step does with the
+// fold counted: by induction every value it takes is one. memo holds the
+// answers; one reached under an open fold's assumption is kept only where
+// it is false, which no assumption made.
+type countWalk struct {
+	k      *Kernel
+	guards [][2]int
+	memo   map[int]bool
+	open   map[int]bool
+	bound  map[int]uint64
+}
+
+func (k *Kernel) countWalk(x int) *countWalk {
+	return &countWalk{k: k, guards: k.guards(x), memo: map[int]bool{}, open: map[int]bool{}, bound: map[int]uint64{}}
+}
+
+func (w *countWalk) counted(i int) bool {
+	if w.open[i] {
+		return true
+	}
+	if v, ok := w.memo[i]; ok {
+		return v
+	}
+	k := w.k
+	nd := k.Nodes[i]
+	v := false
+	if nd.Type == ir.U32 {
+		w.memo[i] = false
+		switch nd.Op {
+		case OpConst:
+			v = uint32(nd.Imm) < 1<<31
+		case OpIter, OpCoord, OpParam, OpThread, OpLength, OpSpan, OpLoad, OpFlat, OpLocal:
+			v = true
+		case OpAdd, OpMul, OpMax, OpOr, OpXor:
+			v = w.counted(nd.A) && w.counted(nd.B)
+		case OpMin:
+			// At most the counted operand, whatever the other holds.
+			v = w.counted(nd.A) || w.counted(nd.B)
+		case OpShl, OpShr, OpDiv, OpRem, OpAnd:
+			// The right operand counts, places or masks: it makes no wrap.
+			v = w.counted(nd.A)
+		case OpSelect:
+			v = w.counted(nd.B) && (w.counted(nd.C) || w.aboveWhenNot(nd.A, nd.C))
+		case OpFold:
+			delete(w.memo, i)
+			w.open[i] = true
+			v = w.counted(nd.B) && w.counted(nd.A)
+			delete(w.open, i)
+		case OpSub:
+			b, ok := k.constU32(nd.B)
+			// b's bound holds of whatever value it takes, so b need not be
+			// counted where the bound decides.
+			v = w.counted(nd.A) && (k.floor(nd.A) >= k.below(nd.B, w.bound) ||
+				ok && slices.ContainsFunc(w.guards, func(g [2]int) bool {
+					return g[0] == nd.A && uint32(k.Nodes[g[1]].Imm) >= b
+				}))
+		}
+	}
+	if v && len(w.open) > 0 {
+		delete(w.memo, i)
+	} else {
+		w.memo[i] = v
+	}
+	return v
+}
+
+// aboveWhenNot reports whether c, a select's arm taken where predicate p
+// fails, is a - b that cannot wrap there: p is a < L, L at least b.
+func (w *countWalk) aboveWhenNot(p, c int) bool {
+	k := w.k
+	pd, cd := k.Nodes[p], k.Nodes[c]
+	if pd.Op != OpLess || cd.Op != OpSub || cd.Type != ir.U32 || pd.A != cd.A {
+		return false
+	}
+	l, ok1 := k.constU32(pd.B)
+	b, ok2 := k.constU32(cd.B)
+	return ok1 && ok2 && l >= b && w.counted(cd.A)
+}
+
+// floor is a lower bound of u32 node i by its structure: a constant's
+// value, a maximum's larger floor, a sum's floors summed, 0 otherwise.
+func (k *Kernel) floor(i int) uint64 {
+	nd := k.Nodes[i]
+	switch nd.Op {
+	case OpConst:
+		return uint64(uint32(nd.Imm))
+	case OpMax:
+		return max(k.floor(nd.A), k.floor(nd.B))
+	case OpAdd:
+		return min(k.floor(nd.A)+k.floor(nd.B), 1<<32-1)
+	}
+	return 0
+}
+
+// constU32 is node i's value where it is a u32 constant.
+func (k *Kernel) constU32(i int) (uint32, bool) {
+	nd := k.Nodes[i]
+	return uint32(nd.Imm), nd.Op == OpConst && nd.Type == ir.U32
+}
+
+// guards are the facts the loops whose iterations node i reads (or whose
+// running folds), and the loops they sit in, state by running no trip
+// otherwise: (a, L) where a
+// trip runs only at a >= L, L a constant node. A loop's count states it
+// where it is zero whenever a < L: a select on a < L taking a zero, or
+// both of whose arms are zero there.
+func (k *Kernel) guards(i int) [][2]int {
+	loops := map[int]bool{}
+	seen := map[int]bool{}
+	var walk func(int)
+	walk = func(j int) {
+		if seen[j] {
+			return
+		}
+		seen[j] = true
+		nd := k.Nodes[j]
+		switch {
+		case nd.Op == OpIter || nd.Op == OpFold && nd.Running:
+			for l := nd.At; l >= 0 && !loops[l]; l = k.Loops[l].Parent {
+				loops[l] = true
+			}
+		case nd.Op == OpFold:
+			// Read after its loop, where the loop may have run no trip.
+		default:
+			var buf [3]int
+			for _, o := range k.args(j, &buf) {
+				walk(o)
+			}
+		}
+	}
+	walk(i)
+	var out [][2]int
+	for l := range loops {
+		if c := k.Loops[l].Count; c > 0 {
+			out = k.zeroBelow(c-1, out)
+		}
+	}
+	return out
+}
+
+// zeroBelow adds to out the facts (a, L) under which u32 node n is zero:
+// n is a select whose predicate a < L takes an arm that is zero, or both
+// of whose arms are zero under the same facts.
+func (k *Kernel) zeroBelow(n int, out [][2]int) [][2]int {
+	nd := k.Nodes[n]
+	if nd.Op != OpSelect {
+		return out
+	}
+	if p := k.Nodes[nd.A]; p.Op == OpLess && p.Type == ir.Pred {
+		if _, ok := k.constU32(p.B); ok {
+			if v, ok := k.constU32(nd.B); ok && v == 0 {
+				out = append(out, [2]int{p.A, p.B})
+			}
+		}
+	}
+	if v, ok := k.constU32(nd.C); ok && v == 0 {
+		return k.zeroBelow(nd.B, out)
+	}
+	return out
 }

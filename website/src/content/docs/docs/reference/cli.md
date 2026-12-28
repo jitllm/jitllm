@@ -96,7 +96,7 @@ Every size, on `jitllm` and `jitllmd` alike, is a byte count or a number with a 
 | `-prefill N` | 0 | also compare the batched prefill of N tokens |
 | `-verify` | off | recompute every served matrix product on the host and report disagreements |
 | `-vram SIZE`, `-maxmem SIZE` | automatic | device and host budgets |
-| `-ab ARM` | | run a paired A/B of one engine choice instead (`split`, `submit`, `head`, `graph`, `softmax`, `fuse`, `ropetab`, `attnchunk`, `attnpair`), with `-rounds N` (default 21) and `-depth N` |
+| `-ab ARM` | | run a paired A/B of one engine choice instead (`submit`, `head`, `graph`, `persist`, `cardhits`, `chain`, `pieces`, `ldmatrix`, `regs`, among others), with `-rounds N` (default 21) and `-depth N` |
 
 ### convert, embed, decide, library, tokenize, capabilities, doctor
 

@@ -116,7 +116,7 @@ func (p *Pool) FuseWith(l Lookahead) bool {
 	c.fz.owner.Store(p)
 	c.fz.ahead = l
 	c.fz.end.Store(false)
-	part := int(p.part.Load())
+	part := c.keeps(int(p.part.Load()))
 	if part < 2 {
 		part = 2
 	}
@@ -265,11 +265,15 @@ func (c *Pool) awaitPhase(id int, seen uint64) uint64 {
 	pid := id - 1 // the parking slot of worker id (participant 0 is the caller)
 	for {
 		var deadline int64
-		for n := 0; ; n++ {
+		lent := c.lentOut(id)
+		for n := 0; !lent; n++ {
 			if w := c.fz.word.Load(); fwTag(w) != seen {
 				return w
 			}
 			if n&1023 == 1023 {
+				if c.lentOut(id) {
+					break
+				}
 				now := time.Now().UnixNano()
 				if deadline == 0 {
 					deadline = now + c.spin.Load()

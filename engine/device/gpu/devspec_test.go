@@ -126,6 +126,47 @@ func TestABareBackendNameIsEveryDeviceOfIt(t *testing.T) {
 	}
 }
 
+// TestAPlacementNamesTheCardDevicesNamed: the one card a bare `cuda` opens is
+// the device a placement naming cuda, CUDA, ptx or cuda:0 finds, as is the
+// card `cuda:0` opens; `vulkan:1`'s is found as vulkan:1 and spirv:1. A name
+// -devices gave no device is refused.
+func TestAPlacementNamesTheCardDevicesNamed(t *testing.T) {
+	for _, tc := range []struct {
+		spec  string
+		names []string
+	}{
+		{"cuda", []string{"cuda", "CUDA", "ptx", "cuda:0", "PTX:0"}},
+		{"cuda:0", []string{"cuda", "cuda:0", "ptx:0"}},
+		{"vulkan:1", []string{"vulkan:1", "spirv:1"}},
+	} {
+		t.Run(tc.spec, func(t *testing.T) {
+			_, b := fakeHost(t)
+			b.cudaCount = func() (int, error) { return 1, nil }
+			g, err := OpenWith(WithAdmit(testdevices.Admit()), WithDevices(tc.spec), WithHostBudget(boxHost), WithDeviceTune(TuneOff), withBackends(b))
+			if err != nil {
+				t.Fatalf("-devices %s: %v", tc.spec, err)
+			}
+			defer g.Close()
+			if len(g.devs) != 1 {
+				t.Fatalf("-devices %s opened %d devices on a host of one CUDA card, want 1", tc.spec, len(g.devs))
+			}
+			for _, n := range tc.names {
+				d, err := g.device(n)
+				switch {
+				case err != nil:
+					t.Fatalf("-devices %s: a placement naming %q: %v", tc.spec, n, err)
+				case d != g.devs[0]:
+					t.Fatalf("-devices %s: a placement naming %q found %q, not the device opened", tc.spec, n, d.name)
+				}
+			}
+			if _, err := g.device("cuda:1"); err == nil {
+				t.Fatalf("-devices %s: a placement naming cuda:1 found a device", tc.spec)
+			}
+			t.Logf("-devices %s: %q found as %q", tc.spec, g.devs[0].name, tc.names)
+		})
+	}
+}
+
 // ordFake is a fake with the ordinal a real CUDA or Vulkan device reports,
 // which is what tells two cards of one name apart (noDuplicates).
 type ordFake struct {
@@ -270,6 +311,53 @@ func TestAutoOffersEveryCardOfItsBackend(t *testing.T) {
 					t.Fatalf("auto: %s [%s] kept=%v closed %d time(s)", d.name, d.api, kept[d], d.closed)
 				}
 			}
+		})
+	}
+}
+
+// TestAPlacementNamesADeviceAutoOpened: a device opened by a bare backend or
+// by auto has no name of its -devices entry, and a placement still names it
+// by its backend and ordinal: a tier opened by `cuda` over three cards finds
+// cuda:0, cuda:1 and cuda:2, and one opened by `auto` finds every card auto
+// kept, by the name -devices cuda:N would have given it. A name no device
+// has is still refused, and the refusal lists the names there are.
+//
+// VIOLATION SIGNATURE. Resolving by the -devices entry's name alone refuses
+// every one: `tier: no device named "cuda:0" is attached (named devices: [])`.
+func TestAPlacementNamesADeviceAutoOpened(t *testing.T) {
+	for _, spec := range []string{"cuda", "auto"} {
+		t.Run(spec, func(t *testing.T) {
+			_, b := fakeHost(t)
+			b.openEach = func(o backend.Opts) []backend.Device {
+				var out []backend.Device
+				if d, err := b.openCUDA(0, o); err == nil {
+					out = append(out, d)
+				}
+				return out
+			}
+			g, err := OpenWith(WithAdmit(testdevices.Admit()), WithDevices(spec), WithHostBudget(boxHost), WithDeviceTune(TuneOff), withBackends(b))
+			if err != nil {
+				t.Fatalf("-devices %s: %v", spec, err)
+			}
+			defer g.Close()
+			if len(g.devs) < 2 {
+				t.Fatalf("-devices %s opened %d device(s); the gate needs several to tell them apart", spec, len(g.devs))
+			}
+			for i, d := range g.devs {
+				want := "cuda:" + strconv.Itoa(ordinalOf(d.dev))
+				got, err := g.device(want)
+				if err != nil {
+					t.Fatalf("device %d of -devices %s: %v", i, spec, err)
+				}
+				if got != d {
+					t.Fatalf("%s resolved to device %d of -devices %s, want %d", want, got.ord, spec, i)
+				}
+			}
+			_, err = g.device("cuda:7")
+			if err == nil || !strings.Contains(err.Error(), "cuda:0") {
+				t.Fatalf("cuda:7 on -devices %s: %v, want a refusal listing the devices there are", spec, err)
+			}
+			t.Logf("-devices %s: %d devices named by backend and ordinal; cuda:7 refused: %v", spec, len(g.devs), err)
 		})
 	}
 }

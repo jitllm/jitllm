@@ -2,6 +2,7 @@ package composer_test
 
 import (
 	"fmt"
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"math"
 	"math/rand"
 	"testing"
@@ -30,7 +31,7 @@ func TestComposedGPUHistoryPool(t *testing.T) {
 		}
 	}()
 	if len(devs) == 0 {
-		t.Skip("no GPU")
+		testdevices.NoCard(t, "no GPU")
 	}
 	for _, d := range devs {
 		for _, sh := range []struct {

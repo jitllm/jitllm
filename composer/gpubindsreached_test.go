@@ -3,6 +3,7 @@ package composer_test
 import (
 	"encoding/binary"
 	"fmt"
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"math/rand"
 	"testing"
 
@@ -10,7 +11,6 @@ import (
 	"github.com/jitllm/jitllm/composer"
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testlock"
-	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // chase is a chain of steps takes through a table of words: each take's
@@ -38,7 +38,7 @@ func chase(words, steps int) *graph.Graph {
 // chain at 64 and 1024 steps lands on the word a walk of the table on the
 // host reaches.
 func TestComposedGPUBindsWhatItReaches(t *testing.T) {
-	cuda := composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32, Units: 80, ExactDiv: true, Regs: 32}
+	cuda := composer.Device{Kind: composer.DeviceGPU, GroupShared: 48 << 10, Slots: 80 * 2048, Lanes: 32, Units: 80, ExactDiv: true, Regs: 32}
 	for _, steps := range []int{4, 1024} {
 		_, codes, err := composer.Default().Form(composer.Request{Graph: chase(256, steps), Step: composer.Step{Rows: 1, Page: 64, Keys: 1}, Device: cuda})
 		if err != nil {
@@ -60,7 +60,7 @@ func TestComposedGPUBindsWhatItReaches(t *testing.T) {
 	testlock.GPU(t)
 	devs := openDevices()
 	if len(devs) == 0 {
-		testmodels.Missing(t, "no GPU backend on this host: the card arm proved nothing")
+		testdevices.NoCard(t, "no GPU backend on this host: the card arm proved nothing")
 	}
 	const lines = 4096
 	rng := rand.New(rand.NewSource(7))

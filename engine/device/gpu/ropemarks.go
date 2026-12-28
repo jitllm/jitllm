@@ -39,14 +39,19 @@ func (s *gpuSession) SetSeqMarks(slot int, block []uint32) error {
 	ds := s.g.devs
 	s.g.mu.Unlock()
 	for _, d := range ds {
-		d.mu.Lock()
-		err := d.placeMarks(s.sid, slot, block)
-		d.mu.Unlock()
+		err := d.markRope(s.sid, slot, block)
 		if err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// markRope is placeMarks for a caller not holding g.mu.
+func (g *devTier) markRope(sid uint64, slot int, block []uint32) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.placeMarks(sid, slot, block)
 }
 
 // placeMarks writes session sid's slot's marks block into the arena: in its

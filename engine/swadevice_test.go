@@ -111,8 +111,7 @@ func swaMedian(a, b [][]float32, from int) float64 {
 	return es[len(es)/2]
 }
 
-// swaTier opens a device with the split tuner pinned; unpinned, it picks a
-// reduction order per process and two tiers disagree with each other.
+// swaTier opens a device unprobed, so two tiers take the same one.
 func swaTier(t *testing.T) *gpu.GPU {
 	t.Helper()
 	return swaTierWith(t)

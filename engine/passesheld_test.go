@@ -45,7 +45,8 @@ func TestAPlacedBlockHoldsItsFormOverPasses(t *testing.T) {
 				if budget > 0 {
 					opts = append(opts, gpu.WithBudget(sched.Bytes(budget)))
 				}
-				g, err := openGPU(t, append(opts, testTierOpts(t)...)...)
+				// openGPU's step width raises the reserved width this gate states.
+				g, err := openGPU(t, append(append(opts, noStepWidth()), testTierOpts(t)...)...)
 				if err != nil || g == nil {
 					noDevice(t, dev, err)
 				}
