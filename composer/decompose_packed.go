@@ -222,6 +222,11 @@ func decomposeMatVecInt8(o graph.Op, c *Context, wo Operand, l jlm.TypeLayout) (
 		return nil, false
 	}
 	codes := c.Graph.Values[v].Elem == graph.ElemI8
+	// A grid type keeps its activations f32: its 1- to 3-bit weights amplify
+	// the int8 rounding of a row into the logits.
+	if l.Grid != nil && !codes {
+		return nil, false
+	}
 	win, nw := 0, 0
 	if !codes {
 		win = c.window(v)
