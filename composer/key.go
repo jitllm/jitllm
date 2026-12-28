@@ -38,9 +38,10 @@ type formCache struct {
 	// fanned is the passes that walked their kernels side by side
 	// (eachKernelPar).
 	fanned atomic.Int64
-	// flight is the formations under way, under mu, and memo the walks
-	// they share while any is (walkMemo): made by the first, dropped with
-	// the last, so the memo holds one burst's kernels and no more.
+	// flight is the formations under way and the bursts held open
+	// (Registry.Burst), under mu, and memo the walks they share while any
+	// is (walkMemo): made by the first formation, dropped with the last of
+	// either, so the memo holds one burst's kernels and no more.
 	flight int
 	memo   atomic.Pointer[walkMemo]
 	// replays is the kernels a run of passes took from the memo, stood
@@ -56,16 +57,23 @@ type formCache struct {
 	forming atomic.Int64
 }
 
-// enter is a formation starting: the burst's memo made if it is the first.
+// enter is a formation starting: the burst's memo made if it has none.
 func (c *formCache) enter() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.flight++
-	if c.flight == 1 {
+	if c.memo.Load() == nil {
 		if m, err := newWalkMemo(); err == nil {
 			c.memo.Store(m)
 		}
 	}
+}
+
+// hold is a burst held open: its memo made by the first formation in it.
+func (c *formCache) hold() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.flight++
 }
 
 // leave is a formation done: the memo dropped if it was the last.
@@ -76,6 +84,24 @@ func (c *formCache) leave() {
 	if c.flight == 0 {
 		if m := c.memo.Swap(nil); m != nil {
 			m.drop()
+		}
+	}
+}
+
+// Burst holds r's burst open until end runs, end safe to call twice: the
+// walks its formations share (walkMemo) are kept across formations made one
+// after another inside it, as across those made side by side. A placement
+// holds one, so a block formed after another takes the walks the other
+// made however few goroutines the fan grants.
+func (r *Registry) Burst() (end func()) {
+	if r.cache == nil {
+		return func() {}
+	}
+	r.cache.hold()
+	var done atomic.Bool
+	return func() {
+		if !done.Swap(true) {
+			r.cache.leave()
 		}
 	}
 }
