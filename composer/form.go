@@ -321,8 +321,9 @@ func (r *Registry) formWith(req Request, prof Profile, untailed map[KernelAt]boo
 			if err != nil {
 				return nil, fmt.Errorf("jit: cannot form %s: %w", slice(req.Graph), err)
 			}
-			k.Part, k.Unfused, k.Unjam, k.Unpaired, k.Unwide, k.Uncursored, k.Unstreamed, k.Unsplit = req.Part, sp.unfused[k.Of], sp.unjammed[k.Of], sp.unpaired[k.Of], sp.unwide[k.at()], sp.uncursored[k.Of], sp.unstreamed[k.at()], sp.unsplit[k.Of]
-			k.Crowded, k.Folds, k.Unvector, k.Uninit = sp.crowded[k.at()], foldsAPass(p), sp.unvector[k.Of], sp.uninit[k.at()]
+			sp.mark(k, k.Of, p.Out)
+			k.Part, k.Unwide, k.Unstreamed = req.Part, sp.unwide[k.at()], sp.unstreamed[k.at()]
+			k.Crowded, k.Folds, k.Uninit = sp.crowded[k.at()], foldsAPass(p), sp.uninit[k.at()]
 			k.Sweep = p.Sweep
 			k.Unrolls = sp.unrolls[k.at()]
 			k.Copied, k.Untailed = sp.copied[k.at()], sp.untailed[k.at()]

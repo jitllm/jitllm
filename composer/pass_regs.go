@@ -131,20 +131,20 @@ type registerError string
 func (e registerError) Error() string { return string(e) }
 
 // PressureError is Regs' refusal of a run's kernels for register pressure:
-// the parts they are of (Kernel.Of), and the first kernel's reason.
+// what each was made of (Kernel.Made), and the first kernel's reason.
 type PressureError struct {
-	Parts []int
-	// Jammed is the parts of Parts a refused kernel ran several rows a
-	// call in (RowJam), Paired those it ran two heads a call in
-	// (HeadPairs), Cursored those whose loops walked its addresses
+	Made [][]MadeAt
+	// Jammed is what the refused kernels that ran several rows a call
+	// (RowJam) were made of, Paired those that ran two heads a call
+	// (HeadPairs), Cursored those whose loops walked their addresses
 	// (Cursors).
-	Jammed, Paired, Cursored []int
+	Jammed, Paired, Cursored []MadeAt
 	// Wide is the refused kernels that jammed a loop's rows across lanes
 	// (Jam).
 	Wide []KernelAt
-	// Split is the parts a refused kernel cut its byte dots' runs in
-	// (HalfSplit).
-	Split []int
+	// Split is what the refused kernels that cut their byte dots' runs
+	// (HalfSplit) were made of.
+	Split []MadeAt
 	// Inited is the refused kernels whose cursors took a copy at an
 	// initializer (Cursor.Init).
 	Inited []KernelAt
@@ -160,6 +160,49 @@ type PressureError struct {
 
 func (e *PressureError) Error() string { return e.Err.Error() }
 
+// MadeAt is an output a kernel was made of (Kernel.Made), in its part.
+type MadeAt struct {
+	Of  int
+	Out Operand
+}
+
+func (k *Kernel) made() []MadeAt {
+	at := make([]MadeAt, len(k.Made))
+	for i, o := range k.Made {
+		at[i] = MadeAt{k.Of, o}
+	}
+	return at
+}
+
+// madeOf is a's outputs, then those of b that a was not made of.
+func madeOf(a, b *Kernel) []Operand {
+	m := slices.Clip(a.Made)
+	for _, o := range b.Made {
+		if !slices.Contains(m, o) {
+			m = append(m, o)
+		}
+	}
+	return m
+}
+
+// renamed is e with each operand it names f's of it.
+func (e *PressureError) renamed(f func(Operand) Operand) *PressureError {
+	c := *e
+	each := func(at []MadeAt) []MadeAt {
+		out := make([]MadeAt, len(at))
+		for i, a := range at {
+			out[i] = MadeAt{a.Of, f(a.Out)}
+		}
+		return out
+	}
+	c.Made = make([][]MadeAt, len(e.Made))
+	for i, at := range e.Made {
+		c.Made[i] = each(at)
+	}
+	c.Jammed, c.Paired, c.Cursored, c.Split = each(e.Jammed), each(e.Paired), each(e.Cursored), each(e.Split)
+	return &c
+}
+
 func (e *PressureError) Unwrap() error { return e.Err }
 
 func (Regs) Name() string { return "regs" }
@@ -173,12 +216,13 @@ func (p Regs) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 	if !errors.Is(err, ErrRegisterPressure) {
 		return ns, changed, err
 	}
-	refused := &PressureError{Err: err, Parts: []int{k.Of}}
+	made := k.made()
+	refused := &PressureError{Err: err, Made: [][]MadeAt{made}}
 	if k.Jam > 1 {
-		refused.Jammed = append(refused.Jammed, k.Of)
+		refused.Jammed = append(refused.Jammed, made...)
 	}
 	if k.paired() {
-		refused.Paired = append(refused.Paired, k.Of)
+		refused.Paired = append(refused.Paired, made...)
 	}
 	if k.wide() {
 		refused.Wide = append(refused.Wide, k.at())
@@ -189,10 +233,10 @@ func (p Regs) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 		refused.Streamed = append(refused.Streamed, k.at())
 	}
 	if k.cursored() {
-		refused.Cursored = append(refused.Cursored, k.Of)
+		refused.Cursored = append(refused.Cursored, made...)
 	}
 	if k.Split {
-		refused.Split = append(refused.Split, k.Of)
+		refused.Split = append(refused.Split, made...)
 	}
 	if k.inited() {
 		refused.Inited = append(refused.Inited, k.at())
@@ -205,7 +249,7 @@ func (p Regs) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 
 // join is e with o's kernels after its own: one refusal of both.
 func (e *PressureError) join(o *PressureError) *PressureError {
-	return &PressureError{Err: e.Err, Parts: append(slices.Clone(e.Parts), o.Parts...),
+	return &PressureError{Err: e.Err, Made: append(slices.Clone(e.Made), o.Made...),
 		Jammed: append(slices.Clone(e.Jammed), o.Jammed...), Paired: append(slices.Clone(e.Paired), o.Paired...),
 		Cursored: append(slices.Clone(e.Cursored), o.Cursored...), Wide: append(slices.Clone(e.Wide), o.Wide...),
 		Split: append(slices.Clone(e.Split), o.Split...), Inited: append(slices.Clone(e.Inited), o.Inited...),

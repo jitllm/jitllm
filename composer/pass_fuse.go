@@ -202,6 +202,7 @@ const unrolledNodes = 4096
 func unrolled(p, c *Kernel, v Operand) *Kernel {
 	m := c.clone()
 	m.Name = p.Name + "+" + c.Name
+	m.Made = madeOf(c, p)
 	f, _ := p.fold()
 	it := p.iterOf(0)
 	for i, nd := range c.Nodes {
@@ -433,6 +434,7 @@ func mergeAlongside(p, c *Kernel, v Operand, st, pl int) *Kernel {
 	m := p.clone()
 	m.Name, m.Kind = p.Name+"+"+c.Name, PrimReduce
 	m.Own = ownApart(p, c)
+	m.Made = madeOf(p, c)
 	coords := map[int]int{}
 	for i, nd := range m.Nodes {
 		if nd.Op == OpCoord {
@@ -504,6 +506,7 @@ func merge(p, c *Kernel, v Operand, st int) *Kernel {
 	m := p.clone()
 	m.Name = p.Name + "+" + c.Name
 	m.Own = ownJoined(p, c)
+	m.Made = madeOf(p, c)
 	val := p.Stores[st].Val
 	m.Stores = append(m.Stores[:st:st], m.Stores[st+1:]...)
 	coords := map[int]int{}
@@ -544,6 +547,7 @@ func mergeAtStores(p, c *Kernel, v Operand) *Kernel {
 	m := p.clone()
 	m.Name = p.Name + "+" + c.Name
 	m.Own = ownApart(p, c)
+	m.Made = madeOf(p, c)
 	var kept, at []Store
 	for _, s := range m.Stores {
 		if !s.Barrier && !s.Run && s.At == -1 && m.Bufs[s.Buf].Operand == v {
