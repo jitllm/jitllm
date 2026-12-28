@@ -227,7 +227,7 @@ func (s *Instance) moveOffCards(lo, hi int, ahead *PendingMove) (mv BlockMove, e
 		if !moved || !s.migrateRec(li, false) {
 			return mv, fmt.Errorf("model: block %d's history would not come home", li)
 		}
-		s.ld.ReleaseLayers(li, li+1)
+		s.releaseHome(li, li+1)
 		s.unmarkOnDev(li)
 		mv.Moved = append(mv.Moved, li)
 		mv.KVBytes += s.blockHistoryAt(li, s.pos)

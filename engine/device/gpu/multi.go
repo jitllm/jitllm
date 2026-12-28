@@ -3888,6 +3888,13 @@ func (g *GPU) ReleaseLayersHome(lo, hi int, home nn.Homer) {
 	g.releaseLayers(0, lo, hi, true, home)
 }
 
+// HomeReclaimed is nn.KVReclaimDevice, for every device of the tier.
+func (g *GPU) HomeReclaimed(prefix string, h nn.StoreHome) {
+	for _, d := range g.devs {
+		d.HomeReclaimed(prefix, h)
+	}
+}
+
 // UploadKV writes the zero session's page of block li from rows and names
 // it there (nn.KVHomeDevice).
 func (g *GPU) UploadKV(li, page int, key string, k, v []float32, end int) bool {

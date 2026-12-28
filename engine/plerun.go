@@ -230,7 +230,7 @@ func (s *Instance) fixKVGroups() {
 			if s.histSrc(b) == b && !s.migrateKV(b, s.pos, false) {
 				continue // the history cannot move; the device keeps the block
 			}
-			s.ld.ReleaseLayers(b, b+1)
+			s.releaseHome(b, b+1)
 			s.unmarkOnDev(b)
 		}
 		s.gpuTarget = min(s.gpuTarget, s.gpuLayers)

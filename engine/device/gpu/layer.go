@@ -5361,9 +5361,9 @@ func (g *devTier) leaveLayers(sid uint64, lo, hi int, keep bool, home nn.Homer) 
 	defer g.mu.Unlock()
 	g.dropGraph()
 	if home != nil {
-		g.homing = true
+		g.home = home
 		defer func() {
-			g.homing = false
+			g.home = nil
 			g.sendHome(home)
 		}()
 	}
@@ -5401,7 +5401,7 @@ func (g *devTier) releaseBlock(li int, keep bool) {
 	g.stopWarm()
 	l := g.layers[li]
 	delete(g.stagedFor, li)
-	if g.homing {
+	if g.home != nil {
 		g.homeRecs(li)
 	}
 	g.freeRecSnaps(li)

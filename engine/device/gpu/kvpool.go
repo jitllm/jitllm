@@ -552,7 +552,7 @@ func (g *devTier) freePages(sid uint64, kp *kvPool, l *kvLayerPool, count int) e
 	// The prefix cache's unheld pages first: they are a cache, and room for
 	// them is the first a sequence takes back (kvshare.go).
 	if len(l.free) < count {
-		l.reclaimNamed(count - len(l.free))
+		g.reclaimNamed(kp, l, count-len(l.free))
 	}
 	if len(l.free) < count {
 		// Growth first -- a page-out of streamed weights or more pool -- and
@@ -1022,7 +1022,7 @@ func (g *devTier) shrinkKVLayer(kp *kvPool, l *kvLayerPool, spare int) error {
 	// Named pages: the unheld ones go first, and a layer whose named pages a
 	// sequence holds is not compacted (an id held twice would be gathered
 	// twice).
-	l.reclaimNamed(l.n)
+	g.reclaimNamed(kp, l, l.n)
 	if l.heldNamed() {
 		return nil
 	}

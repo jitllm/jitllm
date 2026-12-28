@@ -490,6 +490,10 @@ type kvCache struct {
 	// convAt is the conversion between floats and a history's format
 	// (Instance.kvConvs), set with devAt.
 	convAt func(f nn.KVFmt) nn.KVConvDevice
+	// drainAt puts the pages a card reclaimed for this cache's namespace
+	// into the store (Instance.drainHomed), reporting whether there were
+	// any, set with devAt.
+	drainAt func() bool
 	// keys is each slot's name on a device (nn.HistoryKey): a block's its own
 	// index, a history past a block's rows its block's and its index, so it
 	// is named and mapped where its block runs (dev, key).
@@ -1013,6 +1017,15 @@ func (s *Session) restoredTail() bool {
 // off. A content-addressed session has no single key: its pages are one key
 // each (count them with FileStore.Total).
 func (s *Session) CacheNamespace() string { return s.kv.ns }
+
+// restorable says restore(limit) may find something: a store, a
+// namespace, and for a hybrid a restore point at or under limit.
+func (kc *kvCache) restorable(limit int) bool {
+	if _, ok := kc.store.(NoStore); ok || kc.ns == "" {
+		return false
+	}
+	return !kc.recurrent || kc.recAt == nil || kc.recFloor(limit) > 0
+}
 
 // RestoreKV pulls back every page the store holds under this session's key and
 // returns the number of positions that are now valid to attend over.
@@ -1760,6 +1773,17 @@ func (s *Instance) syncKVFromDevice() error {
 // token to actually run: a prompt entirely in cache still has to produce
 // logits, and Prefill of nothing is an error.
 func (s *Instance) restoreKV(max int) (int, error) {
+	// A card rewinds a sequence at its next write: what it still holds of
+	// the one before this is let go first, so a page restored here is
+	// written into a run of the new sequence's (UploadKV), and the old
+	// one's named pages are the store's to reclaim. A restore that can find
+	// nothing lets nothing go: what the card holds is the room the prompt
+	// reserved before it (relocateFresh), and giving it back would announce
+	// room its first chunk takes again.
+	if t, ok := s.ld.(nn.KVTrimmer); ok && s.pos == 0 && s.devCount() > 0 && s.kv.restorable(max) {
+		t.TrimKV(0)
+	}
+	s.drainHomed()
 	n, _, err := s.kv.restore(max)
 	if err != nil {
 		return 0, err
