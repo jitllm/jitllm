@@ -14,20 +14,103 @@ import (
 	"github.com/jitllm/jitllm/nn"
 )
 
-// TestAFullCardRunsNoBlockARowACall is the gate on the device's decline of a
-// block the card holds with no prompt chunk's scratch beside it, met as an
-// embedder meets it: another program holds all but L bytes of the card, a
-// model loads, and its tier reads its budget from what is left
+// TestABlockLeavingNoPromptRoomIsDeclined is the gate on the device's decline
+// of a block it would hold with no prompt chunk's scratch beside it
+// (JITLLM_TEST_DEVICES, default cuda:0). The card is free, and the tier
+// reserves no prompt width (gpu.Config.NoPromptWidth), as a card with no room
+// for one does: the case on any card and either backend. The tier before the
+// decline (gpu.Config.KeepsRowlessBlock) is the control: it must place blocks
+// there with every prompt a row a call (gpu.GPU.ChunkRows 1), or the arm
+// never selected the case. The shipping tier must place none at chunk rows
+// 1, decline them by name, and run a prompt on the CPU. With the card listed
+// alone there is no CPU to decline to, and the load must be refused by name.
+//
+// VIOLATION SIGNATURE. Without the decline the shipping tier places the
+// blocks at chunk rows 1: "takes every prompt a row a call".
+func TestABlockLeavingNoPromptRoomIsDeclined(t *testing.T) {
+	spec := testdevices.Take(t, 1, "cuda:0")[0]
+	path := modelPath(t, "Qwen3-0.6B-Q8_0.jlm")
+	listed := []string{spec, nn.CPU}
+	if testdevices.Selected() {
+		listed = []string{"auto"}
+	}
+	noWidth := func(keeps bool) func(*gpu.Config) {
+		return func(c *gpu.Config) { c.NoPromptWidth, c.KeepsRowlessBlock = true, keeps }
+	}
+	ids := []int32(nil)
+	type placed struct {
+		blocks, layers, rows int
+		why                  string
+	}
+	load := func(devs []string, tc func(*gpu.Config)) (placed, error) {
+		e := New(admitConfig(Config{Version: "test", NoMemCache: true}))
+		defer e.Close()
+		lm, err := e.LoadModel(LoadOptions{Path: path, ModelID: "m", DeviceIDs: devs, tierConfig: tc})
+		if err != nil {
+			return placed{}, err
+		}
+		p := placed{layers: lm.m.Cfg.NLayer}
+		lm.inst.With(func(in *engine.Instance) { p.blocks = in.GPULayers() })
+		if g := lm.gpuTier(); g != nil {
+			p.rows, p.why = g.ChunkRows(), g.Stats().LastErr
+		}
+		if ids == nil {
+			ids = lm.m.Vocab.Encode(strings.Repeat("The history of the printing press began in the workshops of the fifteenth century. ", 64), true)[:64]
+		}
+		return p, e.Generate(context.Background(), GenerateOptions{ModelID: "m", Prompt: Prompt{Kind: PromptIDs, IDs: slices.Clone(ids)},
+			MaxTokens: 1, IgnoreEOS: true, Sampling: &engine.Sampler{}}, func(Event) error { return nil })
+	}
+
+	k, err := load(listed, noWidth(true))
+	if err != nil {
+		t.Fatalf("the tier before the decline, %v: %v", listed, err)
+	}
+	if k.blocks == 0 || k.rows != 1 {
+		t.Fatalf("the tier before the decline placed %d of %d blocks on %s at chunk rows %d with no prompt width reserved: the arm never selected the case (%s)", k.blocks, k.layers, spec, k.rows, k.why)
+	}
+	t.Logf("before the decline: %d of %d blocks on %s, every prompt a row a call", k.blocks, k.layers, spec)
+
+	p, err := load(listed, noWidth(false))
+	switch {
+	case err != nil:
+		t.Errorf("the shipping tier, %v: %v", listed, err)
+	case p.blocks > 0 && p.rows == 1:
+		t.Errorf("%d of %d blocks on %s, and the device takes every prompt a row a call: %s", p.blocks, p.layers, spec, p.why)
+	case !strings.Contains(p.why, "leaves no prompt chunk's scratch room beside it"):
+		t.Errorf("%d of %d blocks on %s at chunk rows %d, and the device names no decline for a prompt chunk's room: %q", p.blocks, p.layers, spec, p.rows, p.why)
+	default:
+		t.Logf("the shipping tier: %d of %d blocks on %s, chunk rows %d, a prompt ran: %s", p.blocks, p.layers, spec, p.rows, p.why)
+	}
+
+	c, err := load([]string{spec}, noWidth(false))
+	var de *DeviceError
+	switch {
+	case err != nil && (errors.As(err, &de) || strings.Contains(err.Error(), "the CPU is not one of the devices listed")):
+		t.Logf("%s listed alone: refused by name: %v", spec, err)
+	case err != nil:
+		t.Errorf("%s listed alone: %v", spec, err)
+	case c.rows == 1:
+		t.Errorf("%s listed alone: %d of %d blocks on the card, and the device takes every prompt a row a call: %s", spec, c.blocks, c.layers, c.why)
+	default:
+		t.Logf("%s listed alone: %d of %d blocks on the card, chunk rows %d, a prompt ran", spec, c.blocks, c.layers, c.rows)
+	}
+}
+
+// TestAFullCardRunsNoBlockARowACall meets the same decline as an embedder
+// meets it: another program holds all but L bytes of the card, a model
+// loads, and its tier reads its budget from what is left
 // (JITLLM_TEST_DEVICES, default cuda:0).
 //
-// With the CPU listed, L sweeps 32-640 MiB in 8 MiB steps, where a 0.6B
-// model's block, its decode scratch and a prompt chunk's cross; the tier
-// before the decline's placement is logged wherever it or its reason
-// changes. The shipping
-// tier must never place a block whose prompts run a row a call
-// (gpu.GPU.ChunkRows 1). The tier before the decline
-// (gpu.Config.KeepsRowlessBlock) must do so at one L at least, or the sweep
-// never reached the case and proves nothing.
+// With the CPU listed, L sweeps 128-640 MiB in 8 MiB steps. The shipping tier
+// must never place a block whose prompts run a row a call (gpu.GPU.ChunkRows
+// 1). The tier before the decline (gpu.Config.KeepsRowlessBlock) runs beside
+// it at each L, its placement logged wherever it or its reason changes, and
+// the levels where it met the case are counted. On a V100 the case lies in
+// a window of a few MiB that one card has (392-400 MiB free, CUDA) and
+// another lacks, and on Vulkan main's check of a block's composed part
+// declines the block first at every L; TestABlockLeavingNoPromptRoomIsDeclined
+// is what meets it on every card. Below 128 MiB a CUDA context created on a
+// V100 faulted the copy engine (Xid 31) and every call after it failed.
 //
 // With the card listed alone the block has no CPU to go to. L sweeps up from
 // 256 MiB in 16 MiB steps until the card has opened the model paged four
@@ -38,7 +121,8 @@ import (
 // The tier before the decline runs at each L beside it, for the record.
 //
 // VIOLATION SIGNATURE. Without the decline the shipping tier places a block
-// at chunk rows 1: "takes every prompt a row a call".
+// at chunk rows 1 where the control meets the case: "takes every prompt a
+// row a call".
 func TestAFullCardRunsNoBlockARowACall(t *testing.T) {
 	spec := testdevices.Take(t, 1, "cuda:0")[0]
 	h := &holding{d: otherProgram(t, spec)}
@@ -94,7 +178,7 @@ func TestAFullCardRunsNoBlockARowACall(t *testing.T) {
 	}
 
 	met, was := 0, ""
-	for leave := uint64(32 << 20); leave <= 640<<20; leave += 8 << 20 {
+	for leave := uint64(128 << 20); leave <= 640<<20; leave += 8 << 20 {
 		at := fmt.Sprintf("%d MiB free", leave>>20)
 		k := load(leave, listed, keep, false)
 		now := fmt.Sprintf("%d of %d blocks on the card at chunk rows %d", k.blocks, k.layers, k.rows)
@@ -109,16 +193,15 @@ func TestAFullCardRunsNoBlockARowACall(t *testing.T) {
 		}
 		p := load(leave, listed, ship, false)
 		switch {
+		case refusedByName(p):
+			t.Logf("%s, the CPU listed: refused by name: %v", at, p.err)
 		case p.err != nil:
 			t.Errorf("%s: the load with the CPU listed: %v", at, p.err)
 		case p.blocks > 0 && p.rows == 1:
 			t.Errorf("%s: %d of %d blocks on the card, and the device takes every prompt a row a call (%d MiB free at the load): %s", at, p.blocks, p.layers, p.free>>20, p.why)
 		}
 	}
-	if met == 0 {
-		t.Fatalf("on %s no free memory from 32 to 640 MiB left the tier before the decline a block with its prompts a row a call: the sweep never reached the case, and this gate proved nothing", spec)
-	}
-	t.Logf("%s: the tier before the decline met the case at %d level(s) of the CPU-listed sweep", spec, met)
+	t.Logf("%s: the tier before the decline met the case at %d level(s) of the CPU-listed sweep (TestABlockLeavingNoPromptRoomIsDeclined meets it on every card)", spec, met)
 
 	refused, paged := 0, 0
 	for leave := uint64(256 << 20); leave <= 2048<<20 && paged < 4; leave += 16 << 20 {

@@ -457,7 +457,7 @@ func (g *devTier) reserveScratch(p *nn.LayerPlan, need uint64) bool {
 	if g.promptW >= want || g.promptW > 0 && g.streaming() {
 		return true
 	}
-	for w := want; w >= batchGrain; w = w / 2 / batchGrain * batchGrain {
+	for w := want; w >= batchGrain && !g.NoPromptWidth; w = w / 2 / batchGrain * batchGrain {
 		if g.prepBatch(w) && (!rowsHead || g.reserveRowsHead(g.bbs[w], p)) && g.room(need) {
 			g.promptW = w
 			g.placeGen.Add(1)

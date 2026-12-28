@@ -22,11 +22,13 @@ import (
 // holds with no prompt chunk's scratch beside it (AGENTS.md RULE 1, RULE 2),
 // one model in each of three engines in one process, on the card
 // JITLLM_TEST_DEVICES selects (default cuda:0). Another program holds all but
-// L bytes of the card at each load, L the middle of the free memories, in
-// 8 MiB steps from 32 to 640 MiB, at which the tier before the decline
-// (gpu.Config.KeepsRowlessBlock) places a block with its prompts a row a call;
-// once the three have loaded it takes the card down to 8 MiB free, as the
-// embedder's card was. A and A' load on the tier before the decline, B on the
+// L bytes of the card at each load, L the middle of the first run of free
+// memories, in 2 MiB steps from 128 to 640 MiB, at which the tier before the
+// decline (gpu.Config.KeepsRowlessBlock) places a block with its prompts a row
+// a call; JITLLM_ONEROW_LEAVE (MiB) names L and the search checks it alone.
+// The window is a few MiB wide and moves from card to card. Once the three
+// have loaded, the row takes the card down to 8 MiB free, as the embedder's
+// card was. A and A' load on the tier before the decline, B on the
 // shipping tier, which leaves the block to the CPU.
 //
 // Each round runs one generate on each arm of a pair, the order alternating,
@@ -77,18 +79,32 @@ func TestOneBlockRow(t *testing.T) {
 		}
 		return e, lm
 	}
-	var met []uint64
-	for l := uint64(32 << 20); l <= 640<<20; l += 8 << 20 {
+	meets := func(l uint64) bool {
 		h.release(1 << 62)
 		h.leave(l)
-		e, lm := open("the search", keep)
-		if g := lm.gpuTier(); g != nil && blocks(lm) > 0 && g.ChunkRows() == 1 {
-			met = append(met, l)
+		e := New(admitConfig(Config{Version: "test", NoMemCache: true}))
+		defer e.Close()
+		lm, err := e.LoadModel(LoadOptions{Path: path, ModelID: "m", DeviceIDs: devs, tierConfig: keep})
+		if err != nil {
+			return false
 		}
-		e.Close()
+		g := lm.gpuTier()
+		return g != nil && blocks(lm) > 0 && g.ChunkRows() == 1
+	}
+	lo, hi, step := uint64(128<<20), uint64(640<<20), uint64(2<<20)
+	if n := envInt("JITLLM_ONEROW_LEAVE", 0); n > 0 {
+		lo, hi = uint64(n)<<20, uint64(n)<<20
+	}
+	var met []uint64
+	for l := lo; l <= hi; l += step {
+		if meets(l) {
+			met = append(met, l)
+		} else if len(met) > 0 {
+			break
+		}
 	}
 	if len(met) == 0 {
-		t.Fatalf("on %s no free memory from 32 to 640 MiB left the tier before the decline a block with its prompts a row a call: the row measures nothing", spec)
+		t.Fatalf("on %s no free memory from %d to %d MiB left the tier before the decline a block with its prompts a row a call: the row measures nothing", spec, lo>>20, hi>>20)
 	}
 	leave := met[len(met)/2]
 	var ea, ec, eb *Engine
