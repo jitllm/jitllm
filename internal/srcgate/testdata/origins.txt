@@ -1287,7 +1287,7 @@ context	engine/device/gpu/reckeep.go	"tier: block %d's kept states: %w"
 context	engine/device/gpu/reckeep.go	"tier: block %d's kept windows: %w"
 bug	engine/device/gpu/reckeep.go	"tier: session %d is not on this device"
 context	engine/device/gpu/reckeep.go	"block %d's keep form: %v"
-bug	engine/device/gpu/reckeep.go	"tier: block %d was placed by an instance that does not speculate, which forms no keep form (nn.LayerPlan.Speculates)"
+bug	engine/device/gpu/reckeep.go	"tier: block %d was placed by an instance that does not speculate, which forms no keep form (device.LayerPlan.Speculates)"
 bug	engine/device/gpu/recpool.go	"a shared recurrent pool does not go back to two halves while a session holds it"
 fault	engine/device/gpu/recpool.go	"no room for the kept zeros (roomFault)"	fault injection, under the jitllmfault tag
 context	engine/device/gpu/recpool.go	"recurrent mark: %v"
