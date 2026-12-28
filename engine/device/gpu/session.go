@@ -442,8 +442,10 @@ func (s *gpuSession) SettleSqueeze() {
 	s.g.SettleSqueeze()
 }
 
+// A reservation of no positions is a history's move with nothing to move:
+// it claims no seat.
 func (s *gpuSession) ReserveKVSeqs(bases, ends []int) bool {
-	if !s.claim() {
+	if anyOver(ends, 0) && !s.claim() {
 		return false
 	}
 	defer s.leave(s.step())
@@ -482,7 +484,7 @@ func (s *gpuSession) MigrateRec(li int, conv, state []float32, toDevice bool) bo
 }
 
 func (s *gpuSession) ReserveKV(pos int) bool {
-	if !s.claim() {
+	if pos > 0 && !s.claim() {
 		return false
 	}
 	defer s.leave(s.step())
@@ -490,7 +492,7 @@ func (s *gpuSession) ReserveKV(pos int) bool {
 }
 
 func (s *gpuSession) ReserveKVKept(pos int) bool {
-	if !s.claim() {
+	if pos > 0 && !s.claim() {
 		return false
 	}
 	defer s.leave(s.step())
@@ -702,4 +704,9 @@ func (s *gpuSession) SetFrameBudget(f *jlm.File, bytes uint64) { s.g.SetFrameBud
 
 func (s *gpuSession) FramesOf(dev string, f *jlm.File) *jlm.Frames {
 	return s.g.FramesOf(dev, f)
+}
+
+// anyOver reports whether any of v is above n.
+func anyOver(v []int, n int) bool {
+	return slices.ContainsFunc(v, func(x int) bool { return x > n })
 }
