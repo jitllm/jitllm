@@ -172,6 +172,8 @@ gemma3n/gemma-3n-E2B-it-Q4_K_M.gguf                unsloth/gemma-3n-E2B-it-GGUF 
 vlmb/gemma-4-E2B-it-Q4_K_M.gguf                    unsloth/gemma-4-E2B-it-GGUF                            gemma-4-E2B-it-Q4_K_M.gguf                                                      3106738272   default
 vlmb/mmproj-gemma-4-E2B-it-BF16.gguf               ggml-org/gemma-4-E2B-it-GGUF                           mmproj-gemma-4-E2B-it-BF16.gguf                                                 986833664    default
 vlmb/mmproj-Ministral-3-3B-BF16.gguf               mistralai/Ministral-3-3B-Instruct-2512-GGUF            Ministral-3-3B-Instruct-2512-BF16-mmproj.gguf                                   841501856    default
+vlmb/LFM2-VL-450M-F16.gguf                         LiquidAI/LFM2-VL-450M-GGUF                             LFM2-VL-450M-F16.gguf                                                           711482784    default
+vlmb/mmproj-LFM2-VL-450M-F16.gguf                  LiquidAI/LFM2-VL-450M-GGUF                             mmproj-LFM2-VL-450M-F16.gguf                                                    193346656    default
 # --- embedding models, in embed/ so no decoder sweep picks them up ---
 # (names and goldens: scripts/embedgold.py, testdata/golden/embed)
 embed/all-minilm-l6.gguf                           second-state/All-MiniLM-L6-v2-Embedding-GGUF           all-MiniLM-L6-v2-ggml-model-f16.gguf                                            45949216     default
