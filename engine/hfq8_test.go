@@ -52,7 +52,7 @@ func TestSafetensorsQ8MatchTransformers(t *testing.T) {
 				t.Fatal(err)
 			}
 			dst := filepath.Join(t.TempDir(), name+jlm.Ext)
-			if _, err := convert.FromSafetensors(dir, dst, jlm.Fingerprint{Host: "test"}, convert.WithQ8()); err != nil {
+			if _, err := convert.FromSafetensors(dir, dst, jlm.Fingerprint{Host: "test"}, convert.WithTextOnly(), convert.WithQ8()); err != nil {
 				t.Fatalf("convert %s: %v", dir, err)
 			}
 			values := readAsValues(t, dst)
@@ -103,7 +103,7 @@ func TestSafetensorsQ8MatchTransformers(t *testing.T) {
 				over++
 				if fSel == nil {
 					fdst := filepath.Join(t.TempDir(), name+"-float"+jlm.Ext)
-					if _, err := convert.FromSafetensors(dir, fdst, jlm.Fingerprint{Host: "test"}); err != nil {
+					if _, err := convert.FromSafetensors(dir, fdst, jlm.Fingerprint{Host: "test"}, convert.WithTextOnly()); err != nil {
 						t.Fatalf("convert %s: %v", dir, err)
 					}
 					_, fSel = runTraced(t, fdst, gold.IDs)
