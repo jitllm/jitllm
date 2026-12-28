@@ -3,10 +3,14 @@ package engine
 import (
 	"math"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/graph"
+	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/nn"
 )
 
 // TestQwen2VLTowerRunsOnTheCard places the Qwen2-VL family's towers on each
@@ -53,6 +57,7 @@ func TestQwen2VLTowerRunsOnTheCard(t *testing.T) {
 							s.Close()
 							t.Fatalf("%d of the tower's %d blocks placed on %s, want %d: %s", n, nb, dev, blocks, d.Err())
 						}
+						attended := d.Stats().AttendPart(nn.EveryPart)
 						got, encTaps, err := testEncodePictureTaps(s, img)
 						got = slices.Clone(got)
 						deep := slices.Clone(encTaps)
@@ -60,6 +65,7 @@ func TestQwen2VLTowerRunsOnTheCard(t *testing.T) {
 						if err != nil {
 							t.Fatalf("%d blocks on %s: %v", blocks, dev, err)
 						}
+						requireAttendsOnTheUnit(t, dev, d, attended, blocks, pictureHeadDim(m))
 						// Every part the picture ran was formed at the placement.
 						if st := d.Stats(); st.UnformedAtStep != 0 {
 							t.Fatalf("%d of the tower's parts formed at a step on %s, not at the placement", st.UnformedAtStep, dev)
@@ -95,5 +101,32 @@ func TestQwen2VLTowerRunsOnTheCard(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+// pictureHeadDim is the head width of the picture run's first attending
+// block.
+func pictureHeadDim(m *model.Model) int {
+	for _, b := range pixelGraphs(m).Blocks {
+		for _, o := range b.Ops {
+			if o.Kind == graph.OpAttend {
+				return o.Attr.HeadDim
+			}
+		}
+	}
+	return 0
+}
+
+// requireAttendsOnTheUnit holds a picture's blocks on a card whose matrix
+// unit takes the composer's tiles (CUDA's) to their attention there, since
+// before: a run's rows are one sequence's, so the composer stages a tile of
+// rows' keys once for every row of it (composer.Flash), a launch at least a
+// block. A head the unit's tiles do not divide stays off it.
+func requireAttendsOnTheUnit(t *testing.T, dev string, d *gpu.GPU, before, blocks, headDim int) {
+	t.Helper()
+	at := d.Stats().AttendPart(nn.EveryPart) - before
+	t.Logf("%s: %d attention launches on the matrix unit over %d blocks, heads %d wide", dev, at, blocks, headDim)
+	if strings.HasPrefix(dev, "cuda") && headDim%16 == 0 && at < blocks {
+		t.Fatalf("%s: the picture's %d blocks on the card ran %d attentions on the matrix unit", dev, blocks, at)
 	}
 }

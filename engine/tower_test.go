@@ -23,6 +23,7 @@ import (
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testmodels"
+	"github.com/jitllm/jitllm/nn"
 )
 
 // TestStatedTowerComposesOnTheCPU opens SmolVLM-256M's container, whose
@@ -732,10 +733,12 @@ func TestStatedTowerRunsOnTheCard(t *testing.T) {
 				t.Fatalf("the picture's rows over a half seam on %s sit at NMSE %.3e from the CPU device's", dev, e)
 			}
 			t.Logf("%s: a half seam (%d tower blocks on the card) at NMSE %.3e", dev, len(pixelGraphs(m).Blocks)/2, hn/hd)
+			attended := g.Stats().AttendPart(nn.EveryPart)
 			got, err := testEncodePicture(s, img)
 			if err != nil {
 				t.Fatal(err)
 			}
+			requireAttendsOnTheUnit(t, dev, g, attended, len(pixelGraphs(m).Blocks), pictureHeadDim(m))
 			if st := g.Stats(); st.UnformedAtStep != 0 {
 				t.Fatalf("%d of the tower's parts formed at a step on %s, not at the placement", st.UnformedAtStep, dev)
 			}
