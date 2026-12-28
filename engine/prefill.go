@@ -421,8 +421,14 @@ func (s *Instance) prefillSrc(slot int, src rowSrc) ([]float32, error) {
 		// chunk ends (recChunkPoint), so on a device a chunk that would step
 		// over the mark ends at it: the prompt after this one resumes where
 		// the two part, as a host block's row loop lets it (recRowPoint).
-		if m := s.recMark - s.seqPos(slot); m > 0 && m < n && slot == 0 && s.devCount() > 0 &&
-			len(s.bidir) == 0 && !whole && !spanAll && s.recPointsOn() {
+		// So does one stepping over the last spaced point before the
+		// prompt's end, the last a host block keeps: a chat's next turn, this
+		// prompt with its newest tokens changed, resumes there.
+		devPoints := slot == 0 && s.devCount() > 0 && len(s.bidir) == 0 && !whole && !spanAll && s.recPointsOn()
+		if m := s.recMark - s.seqPos(slot); m > 0 && m < n && devPoints {
+			n = m
+		}
+		if m := s.lastRecPoint(s.seqPos(slot)+total-base) - s.seqPos(slot); m > 0 && m < n && devPoints {
 			n = m
 		}
 		// A restored prompt's rows run in the chunks the whole prompt's run
@@ -431,8 +437,17 @@ func (s *Instance) prefillSrc(slot int, src rowSrc) ([]float32, error) {
 		form := n
 		if slot == 0 && s.restoredTail() {
 			at := s.seqPos(slot)
-			n = min(n, width-at%width)
-			form = min(width, s.kvPrompt-at/width*width)
+			lo := at / width * width
+			hi := min(lo+width, s.kvPrompt)
+			if lp := s.lastRecPoint(s.kvPrompt); devPoints && lp > lo && lp < hi {
+				if at < lp {
+					hi = lp
+				} else {
+					lo = lp
+				}
+			}
+			n = min(n, hi-at)
+			form = hi - lo
 		}
 		// A block an earlier chunk moved (relocateFor) can widen the
 		// device's chunk past what the prompt was sized for -- a second card
