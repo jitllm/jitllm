@@ -2,8 +2,10 @@ package engine
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"image"
 	"image/png"
 	"math"
@@ -194,13 +196,24 @@ func TestEveryModelRunsOnACard(t *testing.T) {
 			}
 			formed, before := g.Stats().UnformedAtStep, cardDeclines(g)
 			asked := instanceAsks(st)
+			var answer [3]int
+			bits := fnv.New64a()
 			for i := range 3 {
 				lg, err := st.Forward(int32(1 + i))
 				if err != nil {
 					t.Fatalf("Forward on the card: %v (%s)", err, g.Err())
 				}
 				finite(t, "Forward on the card", lg)
+				for j, v := range lg {
+					if v > lg[answer[i]] {
+						answer[i] = j
+					}
+					binary.Write(bits, binary.LittleEndian, math.Float32bits(v))
+				}
 			}
+			// Two runs of one binary answer alike: what a run with a warm
+			// kernel cache is compared against.
+			t.Logf("the card answered %v, logits %016x", answer, bits.Sum64())
 			shipped := cardShipped(t, m, g)
 			if img != nil {
 				rows, err := testEncodePicture(st, img)
