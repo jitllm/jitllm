@@ -46,7 +46,7 @@ func TestAKernelReadingXWhereItWritesIsNotInPlace(t *testing.T) {
 				b.Out(y)
 				_, codes, err := composer.Default().Form(composer.Request{Graph: b.G, Formats: map[jlm.Role]jlm.Type{jlm.RoleAttnOut: ty, jlm.RoleAttnV: ty},
 					Step:   composer.Step{Rows: rows, Page: 64, Keys: 1, ActWindow: 32},
-					Device: composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32}})
+					Device: composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32, GroupShared: 96 << 10}})
 				if err != nil {
 					t.Fatalf("%s: %v", name, err)
 				}
@@ -124,7 +124,7 @@ func TestABandedFormWritesOverXAtItsBand(t *testing.T) {
 		formats[r] = jlm.TypeQ4S
 	}
 	d := composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32, Units: 80, ExactDiv: true, Regs: 32,
-		Matrix: [3]int{16, 16, 16}, Fragment: ir.MMAVolta(), HalfPairs: true, VectorLoads: true, Shared: 96 << 10, Buffers: 32}
+		Matrix: [3]int{16, 16, 16}, Fragment: ir.MMAVolta(), HalfPairs: true, VectorLoads: true, Shared: 96 << 10, GroupShared: 96 << 10, Buffers: 32}
 	_, codes, err := composer.Default().Form(composer.Request{Graph: b.G, Formats: formats,
 		Step: composer.Step{Rows: 512, Page: 64, Keys: 1024, ActWindow: 32}, Device: d,
 		History: composer.History{Keys: composer.Pool{ByDim: true}, Values: composer.Pool{Half: true}}})

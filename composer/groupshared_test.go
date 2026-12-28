@@ -44,28 +44,40 @@ func formAttention(dev composer.Device, sh [3]int, keys int) ([]composer.Code, e
 
 // TestAFormIsSizedByTheWorkgroupMemoryTheDeviceStates holds a decode step's
 // forms to the bytes one workgroup of the device may declare, and runs the
-// violation beside it in the same process: the arm stating nothing is exactly
-// what every Vulkan device was until the backend surfaced
-// maxComputeSharedMemorySize (composer.Device.Shared read 0 there, in
-// production too, so the plane was sized by the profile's own constant
-// whatever the card allowed).
+// violation beside it in the same process: a device stating a unit's 96 KiB
+// declares past what the floor device states.
 //
 // The gate counts, rather than concluding from a successful call: the
 // violation arm must declare more than the floor device allows -- otherwise
 // the profile's figure already fits every device and this proves nothing --
 // and the stated arm must either fit or be refused naming the figure. A
 // device stating a wide workgroup is formed as before, so the bound bites
-// only where the device is small.
+// only where the device is small. A device stating no figure, and a unit's
+// pool alone, is refused by name: a unit's pool bounds no single workgroup
+// (Vulkan's maxComputeSharedMemorySize is 48 KiB on a V100, whose unit holds
+// 96), so it is no stand-in for one.
 func TestAFormIsSizedByTheWorkgroupMemoryTheDeviceStates(t *testing.T) {
 	base := composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32, Units: 80, ExactDiv: true, Regs: 32}
-	floor, wide := base, base
+	unit, floor, wide := base, base, base
+	unit.Shared = 96 << 10
 	floor.GroupShared = vulkanFloorShared
 	wide.GroupShared = 48 << 10
-	over, held, refused, formed := 0, 0, 0, 0
+	roomy := base
+	roomy.GroupShared = 96 << 10
+	over, held, refused, formed, unstated := 0, 0, 0, 0, 0
 	for _, sh := range [][3]int{{16, 8, 128}, {8, 2, 256}} {
-		loose, err := formAttention(base, sh, 40960)
+		for _, d := range []composer.Device{base, unit} {
+			_, err := formAttention(d, sh, 40960)
+			if err == nil || !strings.Contains(err.Error(), "states none a workgroup may declare") {
+				t.Errorf("%dq%dkv%dd: a device stating no workgroup's memory (a unit's %d bytes) formed, or was refused without naming it: %v",
+					sh[0], sh[1], sh[2], d.Shared, err)
+				continue
+			}
+			unstated++
+		}
+		loose, err := formAttention(roomy, sh, 40960)
 		if err != nil {
-			t.Fatalf("%dq%dkv%dd: a device stating nothing would not form: %v", sh[0], sh[1], sh[2], err)
+			t.Fatalf("%dq%dkv%dd: a device stating 96 KiB a workgroup would not form: %v", sh[0], sh[1], sh[2], err)
 		}
 		most := 0
 		for _, c := range loose {
@@ -76,7 +88,7 @@ func TestAFormIsSizedByTheWorkgroupMemoryTheDeviceStates(t *testing.T) {
 				over++
 			}
 		}
-		t.Logf("%dq%dkv%dd: stating nothing, the widest workgroup declares %d bytes", sh[0], sh[1], sh[2], most)
+		t.Logf("%dq%dkv%dd: at 96 KiB, the widest workgroup declares %d bytes", sh[0], sh[1], sh[2], most)
 
 		tight, err := formAttention(floor, sh, 40960)
 		switch {
@@ -102,7 +114,7 @@ func TestAFormIsSizedByTheWorkgroupMemoryTheDeviceStates(t *testing.T) {
 		}
 	}
 	if over == 0 {
-		t.Fatalf("no form of a device stating nothing declared more than %d bytes: the figure is not load-bearing and this gate proved nothing", vulkanFloorShared)
+		t.Fatalf("no form of a device stating 96 KiB declared more than %d bytes: the figure is not load-bearing and this gate proved nothing", vulkanFloorShared)
 	}
 	if held == 0 && refused == 0 {
 		t.Fatal("the stated arm neither held a form nor refused one: this gate proved nothing")
@@ -110,5 +122,8 @@ func TestAFormIsSizedByTheWorkgroupMemoryTheDeviceStates(t *testing.T) {
 	if formed == 0 {
 		t.Fatal("no form was made for a device stating a wide workgroup: this gate proved nothing")
 	}
-	t.Logf("%d form(s) declared past the floor unstated; %d held and %d refused at the floor; %d formed at 48 KiB", over, held, refused, formed)
+	if unstated == 0 {
+		t.Fatal("no device stating no workgroup's memory was refused: this gate proved nothing")
+	}
+	t.Logf("%d refused stating none; %d form(s) declared past the floor at 96 KiB; %d held and %d refused at the floor; %d formed at 48 KiB", unstated, over, held, refused, formed)
 }

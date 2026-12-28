@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync/atomic"
 
 	"github.com/jitllm/jitllm/composer/ir"
 )
@@ -44,6 +43,10 @@ type Kernel struct {
 	// Quarter is the primitive's Facts.Quarter, as nodes.
 	Quarter   *Quarter
 	Positions *Positions
+	// Uninduced, where set, is a kernel whose carried iterations had a
+	// vector word read an iteration no broadcast was made of: its scalar
+	// loops keep their iterations where scalar code reads them (Induction).
+	Uninduced bool
 	// Uninit, where set, is a kernel whose initializer takes (Cursor.Init)
 	// the registers refused: its cursors take none.
 	Uninit bool
@@ -100,7 +103,10 @@ type Kernel struct {
 	// its vector loops run several vectors a trip (Unroll), each halving
 	// the vectors a trip.
 	Unrolls int
-	// Rows is 1 + the node of how many of the leading axis's rows are live;
+	// Rows is 1 + the node of how many of the leading axis's rows are live
+	// -- once Workers cut that axis into calls, of a call's share of it
+	// (dealRows) -- which a device running a call at a time loops over
+	// (Serial);
 	// Clamp, where a pass set it, 1 + the node of the elements a launch
 	// holds its threads to -- on a workgroup kernel of a split's partitions
 	// (Parts), the workgroups of one partition.
@@ -176,11 +182,6 @@ type Kernel struct {
 	Lines []AheadLine
 	// vwords, while a register binding runs, keeps its VectorWords.
 	vwords *vectorMemo
-	// serial and fanned are set at the start of each pass (Profile.counted):
-	// whether the pass walks its kernels one at a time, and the count the
-	// passes that walked them side by side add to (eachKernelPar).
-	serial bool
-	fanned *atomic.Int64
 }
 
 // Arg is the call's argument word at byte offset Field: the address of

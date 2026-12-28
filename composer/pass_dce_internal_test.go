@@ -27,7 +27,7 @@ func (a seenPass) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 // outputs or the part's loads drops a store the reader needs.
 func TestDeadStoresKeepAReadRunningBest(t *testing.T) {
 	const n = 151936
-	dev := Device{Kind: DeviceGPU, Slots: 163840, Lanes: 32, Units: 80, Shared: 96 << 10, Regs: 65536}
+	dev := Device{Kind: DeviceGPU, Slots: 163840, Lanes: 32, Units: 80, Shared: 96 << 10, GroupShared: 96 << 10, Regs: 65536}
 	build := func(use string) *graph.Graph {
 		g := (&graph.Sample{NVocab: n}).Build()
 		best := g.Ops[0].Out[1]

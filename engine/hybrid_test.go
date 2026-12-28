@@ -659,10 +659,7 @@ func hybridDeviceNMSEOn(t *testing.T, o hyOpt, spec string, how hyDev) (float64,
 		want[i] = append([]float32(nil), l...)
 	}
 
-	// Pinned, because every gate here is a comparison: tuneSplit measures a
-	// k-split per placement and a split is the f32 reduction order, so two
-	// unpinned placements disagree in the last bits, which a deep hybrid
-	// amplifies (TestHybridDeviceErrorIsAmplification).
+	// TuneOff: no probe picks or orders the devices.
 	opts := []gpu.Option{gpu.WithDevices(spec), gpu.WithDeviceTune(gpu.TuneOff)}
 	if how.noGraph {
 		opts = append(opts, gpu.WithConfig(func(c *gpu.Config) { c.NoGraph = true }))
