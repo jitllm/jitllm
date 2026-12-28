@@ -18,7 +18,12 @@ import (
 )
 
 // TestTheWatchBringsBackWhatHistorySentHome: a model whose load stated its
-// card's budget (`=MAX`, JITLLM_HISTBACK_MIB, 512) holds some blocks there.
+// card's budget (`=MAX`) holds some blocks there. The budget is what a load
+// under JITLLM_HISTBACK_MIB (512) places -- its blocks, its projection and
+// what they hold -- plus JITLLM_HISTBACK_MARGIN_MIB (4), less than the pages
+// a block's seats ask beside its weights: on every backend the card is as
+// tight as its load, and a block home comes back only into room the load
+// kept for its seats.
 // JITLLM_HISTBACK_SESSIONS (16) concurrent requests of 512 prompt tokens
 // write more history than fits beside them, and the step sends blocks or
 // the output projection home to make it room. Once the requests end, the
@@ -50,15 +55,20 @@ func TestTheWatchBringsBackWhatHistorySentHome(t *testing.T) {
 
 func historyBack(t *testing.T, spec string) {
 	mib := envInt("JITLLM_HISTBACK_MIB", 512)
+	margin := envInt("JITLLM_HISTBACK_MARGIN_MIB", 4)
 	n := envInt("JITLLM_HISTBACK_SESSIONS", 16)
-	card := spec + "=" + strconv.Itoa(mib<<20)
-	e := New(admitConfig(Config{Version: "test", NoMemCache: true, NoMemoryWatch: os.Getenv("JITLLM_HISTBACK_NOWATCH") != ""}))
-	defer e.Close()
 	tc := func(c *gpu.Config) {
 		c.HeadTakesSeats = os.Getenv("JITLLM_HISTBACK_HEADSEATS") != ""
 		c.ReclaimAsksEverySeat = os.Getenv("JITLLM_HISTBACK_EVERYSEAT") != ""
 	}
-	lm, err := e.LoadModel(LoadOptions{Path: modelPath(t, "Qwen3-0.6B-Q8_0.jlm"), ModelID: "m", DeviceIDs: []string{card, nn.CPU}, Sessions: n + 1, tierConfig: tc})
+	opts := LoadOptions{Path: modelPath(t, "Qwen3-0.6B-Q8_0.jlm"), ModelID: "m", Sessions: n + 1, tierConfig: tc}
+	placed := loadPlaces(t, opts, spec+"="+strconv.Itoa(mib<<20))
+	card := spec + "=" + strconv.FormatUint(placed+uint64(margin)<<20, 10)
+	t.Logf("a load under %d MiB placed %d bytes: the budget is %s, %d MiB past it", mib, placed, card, margin)
+	e := New(admitConfig(Config{Version: "test", NoMemCache: true, NoMemoryWatch: os.Getenv("JITLLM_HISTBACK_NOWATCH") != ""}))
+	defer e.Close()
+	opts.DeviceIDs = []string{card, nn.CPU}
+	lm, err := e.LoadModel(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,4 +210,22 @@ func historyBack(t *testing.T, spec string) {
 		t.Fatalf("2m0s after the requests ended, %d of %d blocks back on the card, the projection there %v (at the load %v); the device owes %d, a request running %v; host scratch %d MiB, host step scratch %d MiB, history %d MiB; a Reclaim now takes back %d, the projection then there %v; %s",
 			now, was, headNow, headWas, owes, busy, scratch>>20, step>>20, hist>>20, got, headOn(), held())
 	}
+}
+
+// loadPlaces is the bytes a load of opts places under the card budget card:
+// its blocks, its projection and everything they hold there.
+func loadPlaces(t *testing.T, opts LoadOptions, card string) uint64 {
+	t.Helper()
+	e := New(admitConfig(Config{Version: "test", NoMemCache: true, NoMemoryWatch: true}))
+	defer e.Close()
+	opts.DeviceIDs = []string{card, nn.CPU}
+	lm, err := e.LoadModel(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := lm.gpuTier()
+	if g == nil {
+		t.Fatalf("no card tier under %s", card)
+	}
+	return g.Stats().BudgetUsed
 }
