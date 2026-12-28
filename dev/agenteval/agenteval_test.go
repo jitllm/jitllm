@@ -51,8 +51,12 @@ func TestTasksDiscriminate(t *testing.T) {
 				continue
 			}
 			if r.Completed != arm.want || r.RequiredRan != arm.want {
-				t.Errorf("-agent %s, %s: completed %v, required checks ran %v; want %v\nchecks %+v\nrequired %+v",
-					arm.agent, r.Task, r.Completed, r.RequiredRan, arm.want, r.Checks, r.Required)
+				stderr, err := os.ReadFile(filepath.Join(r.Workspace, ".agenteval", "agent.stderr"))
+				if err != nil {
+					t.Error(err)
+				}
+				t.Errorf("-agent %s, %s: completed %v, required checks ran %v; want %v\nagent exit %d, timed out %v, after %.0fs; stderr:\n%s\nchecks %+v\nrequired %+v",
+					arm.agent, r.Task, r.Completed, r.RequiredRan, arm.want, r.AgentExit, r.TimedOut, r.WallSeconds, lastLines(string(stderr), 15), r.Checks, r.Required)
 			}
 			// Every check fails on the empty workspace, not only one.
 			if !arm.want {

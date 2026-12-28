@@ -65,6 +65,17 @@ func TestARunStatesWhatItsBlocksAre(t *testing.T) {
 		})
 	}
 
+	// A run of no blocks states none of them, and holds: a model whose front
+	// carries a denoiser and no picture writes the picture's run empty. The
+	// same run given a block is refused.
+	empty := BlockRun{Use: UseReads, Owner: OwnerOther}
+	if err := empty.blocksValid(); err != nil {
+		t.Errorf("VIOLATION: a run of no blocks is refused: %v", err)
+	}
+	if empty.Blocks = 1; empty.blocksValid() == nil {
+		t.Error("VIOLATION: a run of one block stating no heads holds")
+	}
+
 	// A chained run states none of them, and holds.
 	chained := BlockRun{Use: UseReads, Owner: OwnerOther, Blocks: 12, NEmbd: 768, NFFN: 3072,
 		Stated: &Statement{Version: StatementVersion, Chain: make([]ChainBlock, 12)}}

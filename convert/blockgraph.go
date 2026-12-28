@@ -2131,11 +2131,6 @@ func scanAxes(v jinja.Value) (graph.ScanAxis, error) {
 	return m, nil
 }
 
-type blockCount struct {
-	x  string
-	to *int
-}
-
 // bindings are an op's stated weights: each tensor at the shape stated, or
 // at the shape it is stored at where none is; a ? name where stored.
 func bindings(o mjBlockOp, bf *blockFacts, num func(string) (float64, error)) ([]graph.Binding, error) {
@@ -2151,7 +2146,7 @@ func bindings(o mjBlockOp, bf *blockFacts, num func(string) (float64, error)) ([
 			continue
 		}
 		bn := graph.Binding{Role: r}
-		for _, f := range []blockCount{{bd.K, &bn.K}, {bd.Rows, &bn.Rows}, {bd.Sheets, &bn.Sheets}} {
+		for _, f := range []bindingsRow{{bd.K, &bn.K}, {bd.Rows, &bn.Rows}, {bd.Sheets, &bn.Sheets}} {
 			if f.x == "" {
 				continue
 			}
@@ -2164,6 +2159,11 @@ func bindings(o mjBlockOp, bf *blockFacts, num func(string) (float64, error)) ([
 		ws = append(ws, bn)
 	}
 	return ws, nil
+}
+
+type bindingsRow struct {
+	x  string
+	to *int
 }
 
 // stated is a stated op's value: the router's score, an expression over

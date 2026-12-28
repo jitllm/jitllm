@@ -8,10 +8,7 @@ package composer
 import (
 	"errors"
 	"fmt"
-	"runtime"
 	"slices"
-	"sync"
-	"sync/atomic"
 
 	"github.com/jitllm/jitllm/graph"
 )
@@ -266,7 +263,7 @@ func (r *Registry) Kernels(f Model, run []PartPlan, first int, s Step) ([]*Kerne
 		if err != nil {
 			return nil, err
 		}
-		ks, err = prof.counted(ks, run[0].Device, r.cache)
+		ks, err = prof.counted(ks, run[0].Device, r.cache, r.fan)
 		if sp.splitRefused(err) {
 			continue
 		}
@@ -297,7 +294,7 @@ func (r *Registry) generated(f Model, run []PartPlan, first int, s Step, sp *exp
 			k.Part, k.Of, k.Unfused, k.Unjam, k.Unpaired, k.Uncursored, k.Unsplit = pp.Part.Kind, first+i, sp.unfused[first+i], sp.unjammed[first+i], sp.unpaired[first+i], sp.uncursored[first+i], sp.unsplit[first+i]
 			k.Unwide, k.Unstreamed, k.Crowded, k.Folds, k.Unvector = sp.unwide[k.at()], sp.unstreamed[k.at()], sp.crowded[k.at()], foldsAPass(p), sp.unvector[first+i]
 			k.Sweep, k.Op = p.Sweep, p.Op
-			k.Uninit, k.Copied, k.Unrolls = sp.uninit[k.at()], sp.copied[k.at()], sp.unrolls[k.at()]
+			k.Uninit, k.Copied, k.Unrolls, k.Uninduced = sp.uninit[k.at()], sp.copied[k.at()], sp.unrolls[k.at()], sp.uninduced[k.at()]
 			ks = append(ks, k)
 		}
 	}
@@ -363,32 +360,23 @@ type PartCode struct {
 }
 
 // lowerAll is each kernel lowered by low, side by side where low lowers each
-// kernel from the kernel alone (concurrentLowering) and the kernels are not
-// Serial: the same lowerings in the kernels' order either way.
-func lowerAll(low Lowering, ks []*Kernel, d Device) ([]Lowered, []error) {
+// kernel from the kernel alone (concurrentLowering) and s is not serial:
+// the same lowerings in the kernels' order either way.
+func lowerAll(low Lowering, ks []*Kernel, d Device, s side) ([]Lowered, []error) {
 	out, errs := make([]Lowered, len(ks)), make([]error, len(ks))
-	if _, ok := low.(concurrentLowering); !ok || len(ks) < 2 || ks[0].serial {
+	if _, ok := low.(concurrentLowering); !ok || len(ks) < 2 || s.serial {
 		for i, k := range ks {
 			out[i], errs[i] = low.Lower(k, d)
 		}
 		return out, errs
 	}
-	var next atomic.Int64
-	var wg sync.WaitGroup
-	for range min(runtime.GOMAXPROCS(0), len(ks)) {
-		wg.Go(func() {
-			for {
-				i := int(next.Add(1)) - 1
-				if i >= len(ks) {
-					return
-				}
-				out[i], errs[i] = low.Lower(ks[i], d)
-			}
-		})
-	}
-	wg.Wait()
-	if ks[0].fanned != nil {
-		ks[0].fanned.Add(1)
+	s.fan.Each(len(ks), func(take func() (int, bool)) {
+		for i, ok := take(); ok; i, ok = take() {
+			out[i], errs[i] = low.Lower(ks[i], d)
+		}
+	})
+	if s.fanned != nil {
+		s.fanned.Add(1)
 	}
 	return out, errs
 }
@@ -405,7 +393,7 @@ func (r *Registry) Lower(ks []*Kernel, d Device) ([]PartCode, error) {
 	}
 	var codes []PartCode
 	var errs []error
-	lowered, lerrs := lowerAll(low, ks, d)
+	lowered, lerrs := lowerAll(low, ks, d, side{serial: r.profiles[d.Kind].Serial, fanned: r.cache.fannedCount(), fan: r.fan})
 	for i, k := range ks {
 		l, err := lowered[i], lerrs[i]
 		if err != nil {

@@ -28,15 +28,13 @@ func TestAheadPrefetchesTheWeightStream(t *testing.T) {
 			for _, rows := range []int{2048, 4096, 16} {
 				count := func(trips int) (int, bool) {
 					r := Default()
-					p := r.Profile(DeviceCPU)
-					p.Passes = slices.Clone(p.Passes)
-					for i, ps := range p.Passes {
+					r.SetProfile(DeviceCPU, r.Profile(DeviceCPU).eachPass(func(ps Pass) Pass {
 						if a, ok := ps.(Ahead); ok {
 							a.Trips = trips
-							p.Passes[i] = a
+							return a
 						}
-					}
-					r.SetProfile(DeviceCPU, p)
+						return ps
+					}))
 					_, codes, err := r.Form(Request{
 						Graph:   graph.MatVec(jlm.RoleOutput, rows, 2048),
 						Formats: map[jlm.Role]jlm.Type{jlm.RoleOutput: jt},

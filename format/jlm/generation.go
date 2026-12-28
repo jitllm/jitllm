@@ -31,10 +31,7 @@ func ReferenceGeneration() Generation {
 // finite, a negative one, a top-p, typical-p or min-p past 1, or a
 // repetition penalty of 0.
 func (g *Generation) Valid() error {
-	for _, f := range []struct {
-		name string
-		v    float64
-	}{{"temperature", g.Temperature}, {"top_p", g.TopP}, {"min_p", g.MinP}, {"typical_p", g.TypicalP},
+	for _, f := range []validRow{{"temperature", g.Temperature}, {"top_p", g.TopP}, {"min_p", g.MinP}, {"typical_p", g.TypicalP},
 		{"repetition_penalty", g.RepetitionPenalty}} {
 		if math.IsNaN(f.v) || math.IsInf(f.v, 0) || f.v < 0 {
 			return fmt.Errorf("jlm: generation %s %v is not a number at least 0", f.name, f.v)
@@ -49,6 +46,11 @@ func (g *Generation) Valid() error {
 		return fmt.Errorf("jlm: generation top_k %d is negative", g.TopK)
 	}
 	return nil
+}
+
+type validRow struct {
+	name string
+	v    float64
 }
 
 func encodeGeneration(w *wbuf, g *Generation) {

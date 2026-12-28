@@ -70,9 +70,9 @@ func decomposeTokenWindow(o graph.Op, c *Context) ([]Prim, error) {
 	word := func(x *exprs, p, q, j int) int {
 		return x.load(desc, x.op(OpAdd, U, x.op(OpAdd, U, x.u(uint32(p)), x.op(OpMul, U, live(x), x.u(uint32(q)))), j))
 	}
-	// run is a run's first entry of the order list, the order list's base
-	// with it, its rows, and its slots read and written past Offset.
-	type run struct{ start, base, count, in, out int }
+	// run is a run's first entry of the order list, the order list's base,
+	// its rows, and its slots read and written past Offset.
+	type run struct{ start, list, count, in, out int }
 	runAt := func(x *exprs, j int) run {
 		j = last(x, j)
 		twoJ := x.op(OpAdd, U, j, j)
@@ -81,19 +81,21 @@ func decomposeTokenWindow(o graph.Op, c *Context) ([]Prim, error) {
 			s := x.load(desc, x.op(OpAdd, U, twoJ, x.u(uint32(w))))
 			return x.op(OpAdd, U, x.op(OpMul, U, s, x.u(uint32(a.Span))), x.u(uint32(a.Offset)))
 		}
-		base := x.op(OpAdd, U, x.op(OpAdd, U, x.u(1), x.op(OpMul, U, live(x), x.u(4))), start)
-		return run{start: start, base: base, count: word(x, 2, 2, twoJ), in: slot(1), out: slot(2)}
+		list := x.op(OpAdd, U, x.u(1), x.op(OpMul, U, live(x), x.u(4)))
+		return run{start: start, list: list, count: word(x, 2, 2, twoJ), in: slot(1), out: slot(2)}
 	}
 	ext := map[int]int{1: a.Span, desc: RunDescWords(R)}
 	in := []Operand{tok, TableRecState.op(), TableRecRows.op()}
 
-	// pred is predecessor k (from 1) of place at of run r: its run's row
-	// at-k where there is one, else the slot's k-at-1. Both indices are
-	// clamped rather than selected, so they stay off the pick's mask.
-	pred := func(x *exprs, r run, at int, k uint32) int {
-		back := x.op(OpSub, U, x.op(OpMax, U, at, x.u(k)), x.u(k))
+	// pred is predecessor k (from 1) of place at of run r, entry pos of the
+	// order list: its run's row at-k where there is one, else the slot's
+	// k-at-1. Both indices are clamped rather than selected, so they stay
+	// off the pick's mask. The row's entry is clamped against the run's
+	// start, not offset from it, so it is no difference of two words.
+	pred := func(x *exprs, r run, at, pos int, k uint32) int {
+		back := x.op(OpSub, U, x.op(OpMax, U, pos, x.op(OpAdd, U, r.start, x.u(k))), x.u(k))
 		slot := x.op(OpSub, U, x.u(k-1), x.op(OpMin, U, at, x.u(k-1)))
-		row := x.load(desc, x.op(OpAdd, U, r.base, back))
+		row := x.load(desc, x.op(OpAdd, U, r.list, back))
 		st := x.un(OpBitcast, U, x.load(1, x.op(OpAdd, U, r.in, slot)))
 		return x.sel(U, x.op(OpLess, ir.Pred, at, x.u(k)), st, x.op(OpAdd, U, id(x, row), x.u(1)))
 	}
@@ -106,7 +108,8 @@ func decomposeTokenWindow(o graph.Op, c *Context) ([]Prim, error) {
 		v := id(&x, r)
 		if k > 0 {
 			xr := runAt(&x, word(&x, 1, 6, r))
-			v = pred(&x, xr, x.op(OpSub, U, word(&x, 1, 5, r), xr.start), uint32(k))
+			pos := word(&x, 1, 5, r)
+			v = pred(&x, xr, x.op(OpSub, U, pos, xr.start), pos, uint32(k))
 		}
 		st := PrimStore{Out: win, Ax: []int{x.coord(0), x.u(uint32(k))}, Ext: []int{R, n}, Value: v}
 		prims = append(prims, Prim{Kind: PrimMap, Shape: []int{R, 1}, In: in, Expr: x.e, Facts: Facts{Extents: maps.Clone(ext)},
@@ -119,7 +122,8 @@ func decomposeTokenWindow(o graph.Op, c *Context) ([]Prim, error) {
 		var q exprs
 		e := last(&q, q.coord(0))
 		qr := runAt(&q, word(&q, 1, 6, word(&q, 1, 4, e)))
-		v := q.un(OpBitcast, F, pred(&q, qr, q.op(OpAdd, U, q.op(OpSub, U, e, qr.start), q.u(1)), uint32(k+1)))
+		pos := q.op(OpAdd, U, e, q.u(1))
+		v := q.un(OpBitcast, F, pred(&q, qr, q.op(OpSub, U, pos, qr.start), pos, uint32(k+1)))
 		at := q.op(OpAdd, U, q.op(OpMul, U, e, q.u(uint32(a.Span))), q.u(uint32(a.Offset+k)))
 		prims = append(prims, Prim{Kind: PrimMap, Shape: []int{R, 1}, In: in, Expr: q.e, Facts: Facts{Extents: maps.Clone(ext)},
 			Stores: []PrimStore{{Out: TableRecKeep.op(), Index: at, Value: v, Extent: R * a.Span}}})
@@ -129,7 +133,7 @@ func decomposeTokenWindow(o graph.Op, c *Context) ([]Prim, error) {
 	for k := 0; k < n-1; k++ {
 		var y exprs
 		yr := runAt(&y, y.coord(0))
-		v := pred(&y, yr, yr.count, uint32(k+1))
+		v := pred(&y, yr, yr.count, y.op(OpAdd, U, yr.start, yr.count), uint32(k+1))
 		st := PrimStore{Out: next, Ax: []int{y.coord(0), y.u(uint32(k))}, Ext: []int{R, n - 1}, Value: v}
 		prims = append(prims, Prim{Kind: PrimMap, Shape: []int{R, 1}, In: in, Expr: y.e, Facts: Facts{Extents: maps.Clone(ext)},
 			Stores: []PrimStore{st}})

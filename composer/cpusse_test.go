@@ -64,6 +64,7 @@ func TestComposedCPUGatesOnSSE(t *testing.T) {
 		{"JamLooksUpByAWeightWord", gateCPUJamLooksUpByAWeightWord},
 		{"BytesLooksUpEachByte", gateCPUBytesLooksUpEachByte},
 		{"BytesReadEachRowsScale", gateComposedCPUBytesReadEachRowsScale},
+		{"ScalarIterationStaysScalar", gateComposedCPUScalarIterationStaysScalar},
 		{"Trig", gateComposedCPUTrig},
 		{"Diffusion", gateComposedCPUDiffusion},
 		{"CompareFollowsItsType", gateCPUCompareFollowsItsType},

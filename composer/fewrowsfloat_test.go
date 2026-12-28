@@ -24,7 +24,7 @@ import (
 // stays its own.
 func TestAFewRowsCallFillsTheCard(t *testing.T) {
 	d := composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32, Units: 80, ExactDiv: true, Regs: 32,
-		Matrix: [3]int{16, 16, 16}, Fragment: ir.MMAVolta(), HalfPairs: true, VectorLoads: true, Shared: 96 << 10, Buffers: 32}
+		Matrix: [3]int{16, 16, 16}, Fragment: ir.MMAVolta(), HalfPairs: true, VectorLoads: true, Shared: 96 << 10, GroupShared: 96 << 10, Buffers: 32}
 	const embd, experts = 2048, 512
 	b := graph.New()
 	x := b.In("x", embd)
@@ -83,7 +83,7 @@ func TestAFewRowsCallFillsTheCard(t *testing.T) {
 // workgroups, 0.7 ms a call of 512 rows on a V100.
 func TestAFewOutputsFillTheCard(t *testing.T) {
 	d := composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32, Units: 80, ExactDiv: true, Regs: 32,
-		Matrix: [3]int{16, 16, 16}, Fragment: ir.MMAVolta(), HalfPairs: true, VectorLoads: true, Shared: 96 << 10, Buffers: 32}
+		Matrix: [3]int{16, 16, 16}, Fragment: ir.MMAVolta(), HalfPairs: true, VectorLoads: true, Shared: 96 << 10, GroupShared: 96 << 10, Buffers: 32}
 	for _, n := range []int{1, 2, 4, 8} {
 		b := graph.New()
 		x := b.In("x", 4*2560)
