@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"os"
-	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,7 +12,6 @@ import (
 	"github.com/jitllm/jitllm/engine"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/engine/probe"
-	"github.com/jitllm/jitllm/internal/filelock"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/nn"
 )
@@ -42,9 +40,10 @@ import (
 // 512) and JITLLM_MEMROW_GEN (generated tokens, 128) set the lengths, which
 // the row names. On a shared box each round takes the measurement lock
 // JITLLM_MEMROW_LOCK names once for all its samples and gives it back after,
-// taking it again only 15 s later, waits inside the hold for
+// taking it again only 15 s later. Inside the hold it asks
 // JITLLM_MEMROW_QUIET (a shell command that succeeds when the box is quiet)
-// and soaks JITLLM_MEMROW_SOAK seconds before its samples; the card's lock is
+// once, giving the lock back and asking again a minute later while the box
+// is busy (rowLock), and soaks JITLLM_MEMROW_SOAK seconds before its samples; the card's lock is
 // the caller's, held for the whole row. Each arm's decode is also its bytes a
 // token times its rate, as a fraction of the read wall of where its blocks
 // run, measured after the rounds in this process: the card's
@@ -136,36 +135,12 @@ func TestMemoryWatchRow(t *testing.T) {
 			time.Since(start).Round(time.Second), eagerFreed>>20, headOn(lb), instBlocks(la), instBlocks(lc))
 	}
 
-	// A round holds the measurement lock (JITLLM_MEMROW_LOCK) once for both
-	// pairs, released between rounds so a row elsewhere on the box takes its
-	// turn, and taken again only 15 s after: a release wakes every waiter, and
-	// one that locks at once wins nearly every race. Inside the hold it waits
-	// for the box to be quiet (JITLLM_MEMROW_QUIET, a command that succeeds
-	// when it is) and soaks every arm (JITLLM_MEMROW_SOAK seconds) before the
-	// round's samples.
-	const relock = 15 * time.Second
-	var released time.Time
+	// A round holds the measurement lock once for both pairs (rowLock) and
+	// soaks every arm (JITLLM_MEMROW_SOAK seconds) before the round's samples.
+	lk := &rowLock{path: lockPath, quiet: quiet}
 	round := func(body func(waited time.Duration)) {
-		start := time.Now()
-		if lockPath != "" {
-			f, err := os.OpenFile(lockPath, os.O_RDWR|os.O_CREATE, 0o644)
-			if err != nil {
-				t.Fatalf("the measurement lock: %v", err)
-			}
-			defer f.Close()
-			if !released.IsZero() {
-				time.Sleep(relock - time.Since(released))
-			}
-			if err := filelock.Lock(f); err != nil {
-				t.Fatalf("the measurement lock: %v", err)
-			}
-			defer func() { released = time.Now() }()
-			defer filelock.Unlock(f)
-		}
-		for quiet != "" && exec.Command("sh", "-c", quiet).Run() != nil {
-			time.Sleep(5 * time.Second)
-		}
-		waited := time.Since(start)
+		waited, release := lk.take(t)
+		defer release()
 		for start := time.Now(); time.Since(start) < soak; {
 			gen(ea, -3)
 			gen(ec, -3)
