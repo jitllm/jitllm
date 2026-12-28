@@ -167,6 +167,12 @@ func TestACardReusesAConversationsPrefixBesideOtherModels(t *testing.T) {
 				} else if !slices.Equal(card.ids, stayed) {
 					t.Errorf("turn 2 after the demotion answered %v, %v without it", card.ids, stayed)
 				}
+				// Held to the CPU's answer and not only to the other card
+				// arm's: both may restore the same way, a demotion having
+				// come before either.
+				if !slices.Equal(card.ids, host.ids) {
+					t.Errorf("moved=%v: turn 2 on the card answered %v, the CPU %v", moved, card.ids, host.ids)
+				}
 				if card.second < host.second {
 					t.Errorf("moved=%v: turn 2 on the card restored %d positions, the CPU %d", moved, card.second, host.second)
 				}
