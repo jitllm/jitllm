@@ -325,8 +325,13 @@ func sourceOf(f *meta.File, taken map[string]bool, supplied []byte, sup ...*mode
 	if err != nil {
 		return nil, err
 	}
+	floatScale, floatSidecar := floatSidecars(f)
 	for i := range f.Tensors {
 		t := &f.Tensors[i]
+		// A float block weight's scales enter with it (floatBlockRows).
+		if floatSidecar[t.Name] {
+			continue
+		}
 		if r, ok := renames[t.Name]; ok {
 			tt := *t
 			tt.Name = r
@@ -403,6 +408,11 @@ func sourceOf(f *meta.File, taken map[string]bool, supplied []byte, sup ...*mode
 			return nil, fmt.Errorf("convert: %s (%s): %w", t.Name, t.Type, terr)
 		} else if ok {
 			data, srcType = b, ty
+		}
+		if gguf.FloatBlocks(t.Type) {
+			if data, srcType, err = floatBlockRows(f, t, data, floatScale[t.Name]); err != nil {
+				return nil, err
+			}
 		}
 		if srcType == quant.Type(26) {
 			if data, err = i32AsF32(t.Name, data); err != nil {
