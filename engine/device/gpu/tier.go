@@ -268,9 +268,11 @@ type Config struct {
 	// block (narrowReserved), and RowsWidth states the width it holds.
 	StepRows int
 	// KeepsStepWidth narrows the reserved width no further than StepRows,
-	// declining the block that does not fit beside it, as the device did
-	// before: the other arm of
-	// server.TestANarrowerWidthPlacesWhatTheStepWidthDeclined and its row.
+	// declining the block that does not fit beside it, and RowsWidth states
+	// the width asked without reading a device, as the tier and the engine's
+	// steps ran before: the other arm of
+	// server.TestANarrowerWidthPlacesWhatTheStepWidthDeclined and of
+	// server.TestNarrowWidthRow.
 	KeepsStepWidth bool
 	// HeadRowBytes is what a ragged step's per-row logits may hold, 64 MiB
 	// where it is 0: a step wanting more rows than fit runs its head over them
