@@ -1,8 +1,10 @@
 package cuda
 
 import (
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/samyfodil/jit/cfunc"
 )
@@ -38,6 +40,16 @@ func TestACardTooFullForAContextIsRefused(t *testing.T) {
 	if _, ok := drv.nvml.freeBytes(h.uuid, h.uuidOK); !ok {
 		t.Fatal("NVML states no free memory for the card: the floor checks nothing")
 	}
+	var checks []time.Duration
+	for range 21 {
+		start := time.Now()
+		if err := drv.roomForContext(h); err != nil {
+			t.Fatalf("the check on a card with room: %v", err)
+		}
+		checks = append(checks, time.Since(start))
+	}
+	slices.Sort(checks)
+	t.Logf("the check before a context: median %v, %v to %v over %d calls", checks[len(checks)/2], checks[0], checks[len(checks)-1], len(checks))
 	free := func() uint64 {
 		f, _, err := h.Mem()
 		if err != nil {
