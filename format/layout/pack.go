@@ -323,6 +323,14 @@ func extract(t Quant, blk []byte, s int, q []int32) (dBits, dminBits uint16, sc,
 		}
 		return uint16(e8m0Store(blk[0])), 0, 0, 0
 
+	case MXFP8P:
+		// The E8M0 exponent stored as it is: every reader decodes it as
+		// E8M0, 0 the subnormal 2^-127 (qinfo.e4m3).
+		for l := 0; l < 32; l++ {
+			q[l] = int32(blk[1+l])
+		}
+		return uint16(blk[0]), 0, 0, 0
+
 	case IQ4NLP:
 		// Q4_0's block: an f16 d and the nibbles in its order, each a code
 		// the kernels translate through qinfo.codes.
@@ -582,7 +590,7 @@ func PackedWords(t Quant, nrows, k int) (qs, d, sc int, err error) {
 
 // blockedRaw reports a verbatim format of blocks, whose "pack" is a copy of
 // its rows' bytes.
-func blockedRaw(t Quant) bool { return t == IQ4NL || t == NVFP4 || t == MXFP8 }
+func blockedRaw(t Quant) bool { return t == IQ4NL || t == NVFP4 }
 
 // rawBlock is a blocked verbatim format's elements a block.
 func rawBlock(t Quant) int {

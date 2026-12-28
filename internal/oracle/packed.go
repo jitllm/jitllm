@@ -18,7 +18,7 @@ import (
 type fmtInfo struct {
 	blockE, sub, bits, hi, perSuper, scOff int
 	biasK                                  float32
-	biasArray, signedQ                     bool
+	biasArray, signedQ, e4m3               bool
 	codes                                  *[16]uint8
 }
 
@@ -28,7 +28,7 @@ func info(q layout.Quant) fmtInfo {
 	return fmtInfo{
 		blockE: q.Elems(), sub: sub, bits: bits, hi: layout.HiPlane(q),
 		perSuper: perSuper, scOff: scOff, biasK: biasK, biasArray: biasArray,
-		signedQ: layout.SignedPayload(q), codes: layout.Codes(q),
+		signedQ: layout.SignedPayload(q), codes: layout.Codes(q), e4m3: layout.E4M3(q),
 	}
 }
 
@@ -69,6 +69,9 @@ func dScale(t layout.Quant, d []byte, super, nrows, r int) (scale, dmin float32)
 	dw := binary.LittleEndian.Uint32(d[di*4:])
 	switch layout.DSlots(t) {
 	case 4:
+		if layout.E4M3(t) {
+			return E8M0(uint8(dw >> (8 * uint(slot)))), 0
+		}
 		return math.Float32frombits(uint32(uint8(dw>>(8*uint(slot)))) << 23), 0
 	case 2:
 		return half(uint16(dw >> (16 * uint(slot)))), 0
@@ -176,8 +179,11 @@ func MatVecPackedRows(out []float32, t layout.Quant, qs, d, sc []byte, x []float
 				for b := 0; b < 4; b++ {
 					by := byte(v >> (8 * uint(b)))
 					q := float32(by)
-					if qi.signedQ {
+					switch {
+					case qi.signedQ:
 						q = float32(int8(by))
+					case qi.e4m3:
+						q = E4M3(by)
 					}
 					acc += (scale*q - bias) * x[e0+w*4+b]
 				}
@@ -264,8 +270,11 @@ func RowPacked(dst []float32, t layout.Quant, qs, d, sc []byte, r, nrows, k int)
 			for b := 0; b < 4; b++ {
 				by := byte(v >> (8 * uint(b)))
 				q := float32(by)
-				if qi.signedQ {
+				switch {
+				case qi.signedQ:
 					q = float32(int8(by))
+				case qi.e4m3:
+					q = E4M3(by)
 				}
 				dst[e0+w*4+b] = scale*q - bias
 			}

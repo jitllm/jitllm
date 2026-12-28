@@ -62,7 +62,7 @@ func seqBytes(n, seed int) []byte {
 // formats to the rows the container holds them in: an NVFP4 bank's codes,
 // E4M3 scales and per-sheet amax over the denominator, and an MXFP8 weight's
 // values and E8M0 scales, merged into one tensor each and laid out by
-// NV4Rows and MX8Rows, every byte as stored. The groups' activation
+// NV4Rows and MX8Blocks, every byte as stored. The groups' activation
 // quantization is the publisher's runtime: the engine runs the stored weights
 // and quantizes nothing, so both of the file's forms convert. A cast group is
 // passed over; an unknown transform, a missing amax and scales that do not
@@ -79,7 +79,7 @@ func TestFP8GroupsConvertAsStored(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(groups) != 2 || groups["e.w13"] != jlm.TypeNV4 || groups["m.w"] != jlm.TypeMX8 {
+	if len(groups) != 2 || groups["e.w13"] != jlm.TypeNV4 || groups["m.w"] != jlm.TypeMX8P {
 		t.Fatalf("groups %v", groups)
 	}
 
@@ -145,7 +145,7 @@ func TestFP8GroupsConvertAsStored(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want, err := jlm.MX8Rows(vals, mscales, rows, 64); err != nil || !bytes.Equal(mx, want) {
+	if want, err := jlm.MX8Blocks(vals, mscales, rows, 64); err != nil || !bytes.Equal(mx, want) {
 		t.Fatalf("the MXFP8 weight's rows are not its planes laid out (%v)", err)
 	}
 
@@ -211,7 +211,7 @@ func TestAVerbatimBankSplitsByRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mx, err := jlm.MX8Rows(vals, mscales, sheets*rows, k)
+	mx, err := jlm.MX8Blocks(vals, mscales, sheets*rows, k)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,11 +231,11 @@ func TestAVerbatimBankSplitsByRows(t *testing.T) {
 		if bytes.Equal(other, want) {
 			t.Fatal("the two halves' rows agree: the gate cannot see which rows a part took")
 		}
-		wantMX, err := jlm.MX8Rows(pick(vals, k, part), pick(mscales, k/32, part), sheets*half, k)
+		wantMX, err := jlm.MX8Blocks(pick(vals, k, part), pick(mscales, k/32, part), sheets*half, k)
 		if err != nil {
 			t.Fatal(err)
 		}
-		v, err = mjRun(t, env, pipe(part), mjVal{shape: []uint64{sheets, uint64(rows), k}, typ: jlm.TypeMX8, data: mx})
+		v, err = mjRun(t, env, pipe(part), mjVal{shape: []uint64{sheets, uint64(rows), k}, typ: jlm.TypeMX8P, data: mx})
 		if err != nil {
 			t.Fatal(err)
 		}

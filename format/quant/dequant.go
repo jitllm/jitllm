@@ -228,6 +228,17 @@ func dequant[T destination](t Type, src []byte, dst []T) error {
 			}
 		}
 
+	case MXFP8:
+		// The E8M0 exponent, then 32 E4M3 values.
+		for b := uint64(0); b < blocks; b++ {
+			blk := src[b*33:]
+			d := math.Ldexp(1, int(blk[0])-127)
+			out := dst[b*32:]
+			for j := 0; j < 32; j++ {
+				out[j] = T(e4m3(blk[1+j]) * d)
+			}
+		}
+
 	case TQ2_F32:
 		// TQ2_0's codes with an f32 d after them: 256 elements in 68 bytes.
 		for b := uint64(0); b < blocks; b++ {
@@ -314,10 +325,25 @@ func codeTable(s string) (t [16]int8) {
 	return t
 }
 
+// e4m3 is an FP8-E4M3 byte's value as the container's readers decode it
+// (jlm's decodeE4M3): a normal (8+m)*2^(e-10), a subnormal m*2^-9, and the
+// fn variant's one NaN pattern, which every reader takes as 480.
+func e4m3(b byte) float64 {
+	e, m := int(b>>3&15), float64(b&7)
+	v := math.Ldexp(m, -9)
+	if e > 0 {
+		v = math.Ldexp(8+m, e-10)
+	}
+	if b&0x80 != 0 {
+		v = -v
+	}
+	return v
+}
+
 // Dequantable reports whether Dequant handles type t.
 func Dequantable(t Type) bool {
 	switch t {
-	case F32, F16, BF16, Q4_0, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, MXFP4, IQ4_NL, IQ4_XS, TQ1_0, TQ2_0, TQ2_F32:
+	case F32, F16, BF16, Q4_0, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, MXFP4, IQ4_NL, IQ4_XS, TQ1_0, TQ2_0, TQ2_F32, MXFP8:
 		return true
 	}
 	return false

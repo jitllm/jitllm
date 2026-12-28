@@ -549,7 +549,7 @@ func cpuTestWeights(t quant.Type, q layout.Quant, rows, k int, rng *rand.Rand) [
 	}
 	f16At := map[layout.Quant][]int{
 		layout.Q4_0: {0}, layout.Q8_0: {0}, layout.Q5_0: {0}, layout.Q5_1: {0, 2},
-		layout.Q4_K: {0, 2}, layout.Q5_K: {0, 2}, layout.Q3_K: {108}, layout.Q6_K: {208}, layout.TQ2: {64}, layout.IQ4XS: {0}, layout.Q2K: {80, 82},
+		layout.Q4_K: {0, 2}, layout.Q5_K: {0, 2}, layout.Q3_K: {108}, layout.Q6_K: {208}, layout.TQ2: {64}, layout.IQ4XS: {0}, layout.Q2K: {80, 82}, layout.IQ4NLP: {0},
 	}
 	nblk, bb := k/q.Elems(), q.BlockBytes()
 	raw := make([]byte, rows*nblk*bb)
@@ -558,6 +558,8 @@ func cpuTestWeights(t quant.Type, q layout.Quant, rows, k int, rng *rand.Rand) [
 		switch {
 		case q == layout.MXFP4:
 			raw[i*bb] = byte(120 + rng.Intn(10))
+		case q == layout.MXFP8P:
+			// quant's sweep, after the loop.
 		case q == layout.TQ2F:
 			bin.LittleEndian.PutUint32(raw[i*bb+64:], math.Float32bits(0.5+rng.Float32()))
 		default:
@@ -565,6 +567,9 @@ func cpuTestWeights(t quant.Type, q layout.Quant, rows, k int, rng *rand.Rand) [
 				bin.LittleEndian.PutUint16(raw[i*bb+off:], uint16(0x2000|rng.Intn(0x0C00)))
 			}
 		}
+	}
+	if q == layout.MXFP8P {
+		quant.PlantScales(t, raw, rng.Intn(16))
 	}
 	return raw
 }

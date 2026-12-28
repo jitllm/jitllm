@@ -59,11 +59,13 @@ const (
 	// 32 e2m1 codes and one E8M0 exponent per block.
 	MXFP4 Type = 39
 	// NVFP4 is e2m1 codes with an FP8-E4M3 scale per 16 and an f32 scale
-	// per sheet: the weight is e2m1 * e4m3 * global. MXFP8 is FP8-E4M3
-	// values with an E8M0 exponent per 32. Neither is a GGUF type nor has a
-	// fixed block: the container lays their rows out (jlm.TypeNV4,
-	// jlm.TypeMX8), and they are decoded only there and by the oracle.
+	// per sheet: the weight is e2m1 * e4m3 * global. It is not a GGUF type
+	// and has no fixed block: the container lays its rows out (jlm.TypeNV4),
+	// and it is decoded only there and by the oracle.
 	NVFP4 Type = EngineTypes + 40
+	// MXFP8 is the engine's block of 32 FP8-E4M3 values and their E8M0
+	// exponent: the exponent byte, then the 32 values, 33 bytes. The weight
+	// is e4m3 * 2^(e-127).
 	MXFP8 Type = EngineTypes + 41
 )
 
@@ -139,6 +141,8 @@ func blockInfoOf(t Type) ([2]uint64, bool) {
 		return [2]uint64{256, 68}, true
 	case MXFP4:
 		return [2]uint64{32, 17}, true
+	case MXFP8:
+		return [2]uint64{32, 33}, true
 	}
 	return [2]uint64{}, false
 }
@@ -270,7 +274,7 @@ func itoa(v uint64) string {
 // A gate that sweeps this cannot miss a newly added format, where hand-written
 // lists in each test once did.
 func PackedTypes() []Type {
-	return []Type{Q4_0, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, MXFP4, TQ2_0, TQ2_F32, IQ4_NL, IQ4_XS}
+	return []Type{Q4_0, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, MXFP4, TQ2_0, TQ2_F32, IQ4_NL, IQ4_XS, MXFP8}
 }
 
 // PlantScales overwrites every block's scale fields in src -- a buffer of whole
@@ -291,6 +295,21 @@ func PlantScales(t Type, src []byte, seed int) bool {
 		e8m0 := []byte{127, 128, 126, 129, 104, 108, 113, 114, 120, 135, 143, 131}
 		for b := 0; b+17 <= len(src); b += 17 {
 			src[b] = e8m0[(b/17+seed)%len(e8m0)]
+		}
+		return true
+	}
+	if t == MXFP8 {
+		// Its exponent's sweep, 0's subnormal 2^-127 among them and none
+		// that 448 times would overflow, and each value the fn variant's
+		// NaN pattern made finite.
+		e8m0 := []byte{127, 128, 126, 129, 104, 110, 117, 120, 133, 138, 0, 1, 200}
+		for b := 0; b+33 <= len(src); b += 33 {
+			src[b] = e8m0[(b/33+seed)%len(e8m0)]
+			for j := b + 1; j < b+33; j++ {
+				if src[j]&0x7F == 0x7F {
+					src[j] ^= 1
+				}
+			}
 		}
 		return true
 	}

@@ -19,7 +19,7 @@ import (
 
 // The arms fp8Restated states.
 const (
-	fp8Verbatim = iota // NVFP4 and MXFP8 rows as stored
+	fp8Verbatim = iota // NVFP4 and MXFP8 blocks as stored
 	fp8Dequant         // the oracle's values of the same codes, in f32
 	fp8Swapped         // NVFP4's codes high nibble first, MXFP8's scales doubled
 )
@@ -86,8 +86,8 @@ func fp8Restated(arm int) func(*jlm.Source) {
 						scales[j]++
 					}
 				}
-				raw, err := jlm.MX8Rows(vals, scales, n, k)
-				fp8Set(t, arm, jlm.TypeMX8, raw, want, err)
+				raw, err := jlm.MX8Blocks(vals, scales, n, k)
+				fp8Set(t, arm, jlm.TypeMX8P, raw, want, err)
 			}
 		}
 	}
@@ -114,11 +114,11 @@ func fp8Set(t *jlm.Tensor, arm int, ty jlm.Type, raw []byte, want []float32, err
 
 // TestFP8WeightsRunOnEveryDevice runs a mixture whose expert banks are
 // NVFP4 rows in expert pages and whose attention projections are MXFP8
-// rows, placed by model.Open, against the same model storing the oracle's
-// values of the same codes in f32: on the CPU device within the reduction
-// band, under a one-frame page budget equal to the resident run, and on a
-// card (the tier's upload of the rows at their RawRowBytes strides) with
-// every block placed and across a seam, against the CPU. The violation
+// packed (jlm.TypeMX8P), placed by model.Open, against the same model
+// storing the oracle's values of the same codes in f32: on the CPU device
+// within the reduction band, under a one-frame page budget equal to the
+// resident run, and on a card with every block placed and across a seam,
+// against the CPU. The violation
 // reads NVFP4's codes high nibble first and MXFP8's scales doubled, and
 // must part from the f32 model on each device.
 func TestFP8WeightsRunOnEveryDevice(t *testing.T) {
@@ -151,7 +151,7 @@ func TestFP8WeightsRunOnEveryDevice(t *testing.T) {
 			if fp8.Container.ExpertPaged(e) {
 				paged++
 			}
-		case jlm.TypeMX8:
+		case jlm.TypeMX8P:
 			mx8++
 		}
 	}

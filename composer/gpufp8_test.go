@@ -29,10 +29,10 @@ func TestComposedGPUFP8Weights(t *testing.T) {
 			dev := gpuDevice(d)
 			rng := rand.New(rand.NewSource(31))
 			ran := 0
-			for _, ty := range []jlm.Type{jlm.TypeNV4, jlm.TypeMX8} {
+			for _, ty := range []jlm.Type{jlm.TypeNV4, jlm.TypeMX8P} {
 				for _, sh := range [][2]int{{16, 5}, {48, 7}, {96, 33}, {1152, 9}} {
 					K, rows := sh[0], sh[1]
-					if ty == jlm.TypeMX8 && K%32 != 0 {
+					if ty == jlm.TypeMX8P && K%32 != 0 {
 						continue
 					}
 					name := fmt.Sprintf("%v/%dx%d", ty, rows, K)
@@ -47,7 +47,7 @@ func TestComposedGPUFP8Weights(t *testing.T) {
 						xs[i] = float32(rng.NormFloat64())
 					}
 					got, err := runRoles(d, codes, map[graph.ValueID][]float32{x: xs},
-						map[jlm.Role][3][]uint32{jlm.RoleAttnQ: {words, {0}, {0}}}, nil, y, rows)
+						map[jlm.Role][3][]uint32{jlm.RoleAttnQ: words}, nil, y, rows)
 					if err != nil {
 						t.Fatalf("%s: %v", name, err)
 					}
@@ -71,9 +71,9 @@ func TestComposedGPUFP8Weights(t *testing.T) {
 					}
 					picks := []uint32{2, 1}
 					selv := []float32{math.Float32frombits(picks[0]), math.Float32frombits(picks[1])}
-					run := func(bank []uint32) []float64 {
+					run := func(bank [3][]uint32) []float64 {
 						got, err := runRoles(d, codes, map[graph.ValueID][]float32{x: xs, sel: selv},
-							map[jlm.Role][3][]uint32{jlm.RoleExpGateBank: {bank, {0}, {0}}}, nil, y, P*rows)
+							map[jlm.Role][3][]uint32{jlm.RoleExpGateBank: bank}, nil, y, P*rows)
 						if err != nil {
 							t.Fatalf("%s: experts: %v", name, err)
 						}
@@ -86,10 +86,11 @@ func TestComposedGPUFP8Weights(t *testing.T) {
 					if e := nmseOf(run(bank), widen(want)); math.IsNaN(e) || !(e < 1e-9) {
 						t.Errorf("%s: experts %.3e from the oracle", name, e)
 					}
-					mut := append([]uint32(nil), bank...)
-					per := len(bank) / E
+					mut := bank
+					mut[0] = append([]uint32(nil), bank[0]...)
+					per := len(bank[0]) / E
 					for i := 2 * per; i < 3*per; i++ {
-						mut[i] ^= 0x01010101
+						mut[0][i] ^= 0x01010101
 					}
 					if e := nmseOf(run(mut), widen(want)); !(e > 1e-6) {
 						t.Errorf("%s: sheet 2's bytes changed reads %.3e: the gate cannot see the sheet", name, e)

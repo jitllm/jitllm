@@ -15,6 +15,9 @@ import (
 func TestLayoutMatchesThePacker(t *testing.T) {
 	packed := 0
 	for c := TypeNone + 1; c.Valid(); c++ {
+		if Retired(c) {
+			continue
+		}
 		src, ok := SourceType(c)
 		if !ok {
 			t.Errorf("%s: a valid code with no source type", c)
@@ -38,7 +41,7 @@ func TestLayoutMatchesThePacker(t *testing.T) {
 		want := TypeLayout{
 			Sub: sub, Planes: [2]int{bits, layout.HiPlane(q)}, SuperSub: perSuper,
 			ScaleOff: scOff, HasMin: biasArray, Signed: layout.SignedPayload(q),
-			Codes: layout.Codes(q), D32: layout.D32(q), E8M0: layout.E8M0(q),
+			Codes: layout.Codes(q), D32: layout.D32(q), E8M0: layout.E8M0(q), E4M3: layout.E4M3(q),
 		}
 		if !biasArray {
 			want.Bias = biasK

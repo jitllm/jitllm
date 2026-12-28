@@ -93,9 +93,8 @@ const (
 	// (NV4RowBytes). The weight is code * scale * global.
 	TypeNV4 Type = 16
 
-	// TypeMX8 is MXFP8 (quant.MXFP8), carried verbatim: each row a block per
-	// 32 elements of an E8M0 exponent and 32 E4M3 values, padded to a word
-	// (MX8RowBytes). The weight is value * 2^(e-127).
+	// TypeMX8 is retired: MXFP8 as converters before TypeMX8P carried it,
+	// each row its blocks verbatim. A file holding it is refused (Retired).
 	TypeMX8 Type = 17
 
 	// TypeIQ4S is GGUF's IQ4_XS: a 4-bit plane of codes, 32-wide, eight
@@ -112,9 +111,17 @@ const (
 	// TypeQ4's scales, an f16 d to each 32-wide block: the weight is
 	// d*Codes[q], the bias zero.
 	TypeIQ4 Type = 20
+	// TypeMX8P is MXFP8 packed: a byte plane of FP8-E4M3 codes, 32-wide,
+	// and TypeMX4's E8M0 d, the byte the exponent itself: the weight is
+	// 2^(e-127)*E4M3(q).
+	TypeMX8P Type = 21
 
-	typeMax = TypeIQ4
+	typeMax = TypeMX8P
 )
+
+// Retired reports a code an older converter wrote and this reader refuses:
+// a blocked type it now packs. Its file is reconverted.
+func Retired(t Type) bool { return t == TypeMX8 }
 
 // Valid reports whether t is a code this format defines. A file carrying
 // anything else is refused rather than guessed at.
@@ -162,6 +169,8 @@ func (t Type) String() string {
 		return "q2s"
 	case TypeIQ4:
 		return "iq4"
+	case TypeMX8P:
+		return "mx8p"
 	}
 	return "type(" + itoa(uint64(t)) + ")"
 }
@@ -191,6 +200,10 @@ type TypeLayout struct {
 	// ScaleBits, where it is set, is a per-sub-block scale's width, and its
 	// minimum's above it, in place of a byte each (TypeQ2S's four).
 	ScaleBits int
+	// E4M3: a primary code is an FP8-E4M3 value, not an integer; the weight
+	// is scale*E4M3(q) (TypeMX8P). Its E8M0 d byte is the exponent as
+	// stored, 2^(b-127), 0 the subnormal 2^-127.
+	E4M3 bool
 }
 
 // Layout returns the on-disk description of a packed type, and ok=false for a
@@ -232,6 +245,8 @@ func Layout(t Type) (TypeLayout, bool) {
 	case TypeIQ4:
 		codes := iq4sCodes()
 		return TypeLayout{Sub: 32, Planes: [2]int{4, 0}, SuperSub: 1, Codes: &codes}, true
+	case TypeMX8P:
+		return TypeLayout{Sub: 32, Planes: [2]int{8, 0}, SuperSub: 1, E8M0: true, E4M3: true}, true
 	}
 	return TypeLayout{}, false
 }
@@ -948,6 +963,8 @@ func SourceType(t Type) (quant.Type, bool) {
 		return quant.Q2_K, true
 	case TypeIQ4:
 		return quant.IQ4_NL, true
+	case TypeMX8P:
+		return quant.MXFP8, true
 	}
 	return 0, false
 }
@@ -999,7 +1016,7 @@ func TypeOf(t quant.Type) (Type, bool) {
 	case quant.NVFP4:
 		return TypeNV4, true
 	case quant.MXFP8:
-		return TypeMX8, true
+		return TypeMX8P, true
 	case quant.IQ4_XS:
 		return TypeIQ4S, true
 	case quant.Q2_K:

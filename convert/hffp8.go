@@ -13,7 +13,8 @@ import (
 
 // A checkpoint's hf_quant_config.json names, per parameter group, how its
 // tensors were quantized. Two transforms are block formats the container
-// holds as stored (jlm.TypeNV4, jlm.TypeMX8); "cast" is a plain dtype.
+// holds as stored (jlm.TypeNV4) or packs (jlm.TypeMX8P); "cast" is a
+// plain dtype.
 //
 //	nvfp4_nearest  X uint8 [.., rows, k/2] e2m1 codes, element 2j low;
 //	               X_scale F8_E4M3 [.., rows, k/16]; weight_scale_format
@@ -71,7 +72,7 @@ func hfQuantGroupsOf(dir hfDir) (map[string]jlm.Type, error) {
 			case g.Transform == "nvfp4_nearest" && slices.Equal(g.Block, []int{1, 16}) && g.ScaleFormat == "amax_denominator":
 				ty = jlm.TypeNV4
 			case g.Transform == "mxfp8_nearest" && slices.Equal(g.Block, []int{32, 32}):
-				ty = jlm.TypeMX8
+				ty = jlm.TypeMX8P
 			default:
 				return nil, fmt.Errorf("convert: %s: %s group %d is %s, block %v, scales %q: %w",
 					dir.path(f), part, i, g.Transform, g.Block, g.ScaleFormat, ErrNotImplemented)
@@ -127,7 +128,7 @@ func mergeFP8(all map[string]hfLoc, groups map[string]jlm.Type) error {
 			loc.af, loc.at, loc.df, loc.dt = a.f, a.t, d.f, d.t
 			delete(all, name+nv4Amax)
 			delete(all, name+nv4Denom)
-		case jlm.TypeMX8:
+		case jlm.TypeMX8P:
 			if p.DType != safetensors.F8E4M3 || s.DType != safetensors.U8 || s.Shape[n-1]*32 != p.Shape[n-1] {
 				return fmt.Errorf("convert: %s is %s%v and its scales %s%v; MXFP8 is E4M3 values and an E8M0 a 32",
 					name, p.DType, p.Shape, s.DType, s.Shape)
@@ -158,7 +159,8 @@ func (l hfLoc) fp8Shape() []uint64 {
 }
 
 // readFP8 reads one weight's planes and lays them out as its container
-// type's rows, every code and scale byte moved as stored.
+// type's rows, or MXFP8's as the blocks its packer reads, every code and
+// scale byte moved as stored.
 func (l hfLoc) readFP8() ([]byte, error) {
 	p, err := l.f.ReadTensor(l.t)
 	if err != nil {
@@ -172,8 +174,8 @@ func (l hfLoc) readFP8() ([]byte, error) {
 	n := len(shape)
 	k, rows := int(shape[n-1]), int(shape[n-2])
 	sheets := int(volume(shape[:n-2]))
-	if l.q == jlm.TypeMX8 {
-		return jlm.MX8Rows(p, s, sheets*rows, k)
+	if l.q == jlm.TypeMX8P {
+		return jlm.MX8Blocks(p, s, sheets*rows, k)
 	}
 	a, err := l.af.ReadTensor(l.at)
 	if err != nil {

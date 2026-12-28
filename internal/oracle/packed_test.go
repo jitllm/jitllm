@@ -189,6 +189,7 @@ func TestPackedPayloadIsNativeWidth(t *testing.T) {
 		quant.IQ4_NL:  4,
 		quant.IQ4_XS:  4,
 		quant.Q2_K:    2,
+		quant.MXFP8:   8,
 	}
 	for _, f := range packedRefFormats() {
 		bits, ok := native[f.g]

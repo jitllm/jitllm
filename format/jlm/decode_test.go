@@ -101,7 +101,7 @@ func TestDecodeMatchesThePacker(t *testing.T) {
 		}
 		p := planes{qs: make([]byte, 4*nq), d: make([]byte, 4*nd), sc: make([]byte, 4*nsc)}
 		for i := 0; i < nq; i++ {
-			binary.LittleEndian.PutUint32(p.qs[4*i:], rng.Uint32())
+			binary.LittleEndian.PutUint32(p.qs[4*i:], finiteE4M3(rng.Uint32(), l.E4M3))
 		}
 		for i := 0; i < nsc; i++ {
 			binary.LittleEndian.PutUint32(p.sc[4*i:], rng.Uint32())
@@ -233,4 +233,19 @@ func TestDecodeWordIsFourCodes(t *testing.T) {
 	if stated < 5 {
 		t.Fatalf("DecodeWord states %d types", stated)
 	}
+}
+
+// finiteE4M3 is w with each byte the FP8-E4M3 fn variant's NaN pattern made
+// finite, where its bytes are E4M3 values: the oracle reads the pattern as
+// the checkpoint's NaN, the container as 480.
+func finiteE4M3(w uint32, e4m3 bool) uint32 {
+	if !e4m3 {
+		return w
+	}
+	for s := 0; s < 32; s += 8 {
+		if w>>s&0x7F == 0x7F {
+			w ^= 1 << s
+		}
+	}
+	return w
 }

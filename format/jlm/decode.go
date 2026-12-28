@@ -85,7 +85,10 @@ func (l TypeLayout) scStream() bool { return l.HasMin && l.SuperSub == 8 }
 func DecodeElement[V any](a Arith[V], l TypeLayout, rows int, r, c V) V {
 	code, scale, bias := DecodeParts(a, l, rows, r, c)
 	q := a.Float(code)
-	if l.Signed || l.negativeCodes() {
+	switch {
+	case l.E4M3:
+		q = decodeE4M3(a, code)
+	case l.Signed || l.negativeCodes():
 		q = a.Int(code)
 	}
 	return a.FSub(a.FMul(scale, q), bias)
@@ -115,6 +118,8 @@ func DecodeParts[V any](a Arith[V], l TypeLayout, rows int, r, c V) (code, scale
 	}
 	dw := a.Word(PlaneD, di)
 	switch {
+	case n == 4 && l.E4M3:
+		scale = decodeE8M0(a, a.And(a.Shr(dw, a.Mul(slot, u(8))), u(0xff)))
 	case n == 4:
 		b := a.And(a.Shr(dw, a.Mul(slot, u(8))), u(0xff))
 		scale = a.F32(a.Shl(b, u(23)))
@@ -276,7 +281,7 @@ func (l TypeLayout) negativeCodes() bool {
 // in one word.
 func (l TypeLayout) WordCodes() bool {
 	bits := l.Planes[0]
-	if l.Codes != nil && (l.Planes[1] != 0 || l.Signed) || l.Sub%4 != 0 || bits > 8 || 8%bits != 0 {
+	if l.E4M3 || l.Codes != nil && (l.Planes[1] != 0 || l.Signed) || l.Sub%4 != 0 || bits > 8 || 8%bits != 0 {
 		return false
 	}
 	return bits == 8 || l.Sub/(8/bits)%4 == 0
@@ -326,8 +331,7 @@ func DecodeVerbatim[V any](a Arith[V], t Type, k int, r, c V) V {
 	byteAt := func(o V) V {
 		return a.Shr(a.Word(PlaneQS, a.Div(o, u(4))), a.Mul(a.Rem(o, u(4)), u(8)))
 	}
-	switch t {
-	case TypeNV4:
+	if t == TypeNV4 {
 		rb := uint32(NV4RowBytes(k))
 		o := a.Add(a.Mul(r, u(rb)), a.Add(u(4), a.Mul(a.Div(c, u(16)), u(9))))
 		j := a.Rem(c, u(16))
@@ -336,10 +340,6 @@ func DecodeVerbatim[V any](a Arith[V], t Type, k int, r, c V) V {
 		code := a.FSub(a.Float(a.Code(&codes, q)), a.FConst(nv4Bias))
 		blk := a.FMul(a.FMul(code, decodeE4M3(a, a.And(byteAt(o), u(255)))), a.FConst(0.5))
 		return a.FMul(blk, a.F32(a.Word(PlaneQS, a.Mul(r, u(rb/4)))))
-	case TypeMX8:
-		o := a.Add(a.Mul(r, u(uint32(MX8RowBytes(k)))), a.Mul(a.Div(c, u(32)), u(33)))
-		v := a.And(byteAt(a.Add(o, a.Add(u(1), a.Rem(c, u(32))))), u(255))
-		return a.FMul(decodeE4M3(a, v), decodeE8M0(a, a.And(byteAt(o), u(255))))
 	}
 	if t == TypeIQ4NL {
 		j := a.Rem(c, u(32))
@@ -366,7 +366,7 @@ func Verbatim(t Type) bool { return t == TypeF32 || t == TypeF16 || t == TypeBF1
 // VerbatimRows reports a type DecodeVerbatim reads, the blocked IQ4_NL with
 // the element types.
 func VerbatimRows(t Type) bool {
-	return Verbatim(t) || t == TypeIQ4NL || t == TypeNV4 || t == TypeMX8
+	return Verbatim(t) || t == TypeIQ4NL || t == TypeNV4
 }
 
 // VerbatimWords is the words rows rows of k columns of verbatim type t take.
@@ -406,10 +406,6 @@ func decodeE8M0[V any](a Arith[V], b V) V {
 // bytes a 16-wide block, padded to a word.
 func NV4RowBytes(k int) uint64 { return uint64(4+k/16*9+3) &^ 3 }
 
-// MX8RowBytes is one TypeMX8 row of k elements: 33 bytes a 32-wide block,
-// padded to a word.
-func MX8RowBytes(k int) uint64 { return uint64(k/32*33+3) &^ 3 }
-
 // nv4Bias lifts the doubled e2m1 values (-12..12) into a table of bytes.
 const nv4Bias = 12
 
@@ -446,22 +442,19 @@ func NV4Rows(codes, scales []byte, global []float32, sheets, rows, k int) ([]byt
 	return out, nil
 }
 
-// MX8Rows lays rows rows of k MXFP8 weights, as a checkpoint stores them (an
-// E4M3 byte an element, an E8M0 exponent per 32 of a row), into TypeMX8
-// rows.
-func MX8Rows(vals, scales []byte, rows, k int) ([]byte, error) {
+// MX8Blocks lays rows rows of k MXFP8 weights, as a checkpoint stores them
+// (an E4M3 byte an element, an E8M0 exponent per 32 of a row), into
+// quant.MXFP8's blocks, which the writer packs as TypeMX8P. Every byte is
+// moved, none recomputed.
+func MX8Blocks(vals, scales []byte, rows, k int) ([]byte, error) {
 	if k%32 != 0 || len(vals) != rows*k || len(scales) != rows*k/32 {
 		return nil, fmt.Errorf("jlm: mx8 %dx%d wants %d values and %d scales, have %d and %d",
 			rows, k, rows*k, rows*k/32, len(vals), len(scales))
 	}
-	rb := int(MX8RowBytes(k))
-	out := make([]byte, rows*rb)
-	for r := range rows {
-		dst := out[r*rb:]
-		for b := range k / 32 {
-			dst[b*33] = scales[r*(k/32)+b]
-			copy(dst[b*33+1:b*33+33], vals[r*k+b*32:])
-		}
+	out := make([]byte, rows*k/32*33)
+	for b := range rows * k / 32 {
+		out[b*33] = scales[b]
+		copy(out[b*33+1:b*33+33], vals[b*32:])
 	}
 	return out, nil
 }

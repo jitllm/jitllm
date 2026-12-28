@@ -1,10 +1,12 @@
 package jlm
 
 import (
+	"encoding/binary"
 	"math"
 	"math/rand/v2"
 	"testing"
 
+	"github.com/jitllm/jitllm/format/layout"
 	"github.com/jitllm/jitllm/internal/oracle"
 )
 
@@ -116,31 +118,49 @@ func TestDecodeNV4AndMX8MatchTheOracle(t *testing.T) {
 			mx[i] = byte(100 + rng.IntN(50))
 		}
 		mx[0] = 0
-		raw, err = MX8Rows(vals, mx, rows, k/32*32)
 		if k%32 != 0 {
-			if err == nil {
+			if _, err := MX8Blocks(vals[:rows*(k/32*32)], mx, rows, k); err == nil {
 				t.Fatalf("mx8 k %d: a row of part of a block was laid out", k)
 			}
 			continue
 		}
+		blocks, err := MX8Blocks(vals, mx, rows, k)
 		if err != nil {
 			t.Fatal(err)
 		}
+		packed := func(blocks []byte) planes {
+			qs, d, sc, err := layout.PackWeights(layout.MXFP8P, blocks, rows, k)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return planes{qs: wordBytes(qs), d: wordBytes(d), sc: wordBytes(sc)}
+		}
+		l, _ := Layout(TypeMX8P)
+		p := packed(blocks)
 		wantM := make([]float32, rows*k)
 		oracle.DequantMXFP8(wantM, vals, mx, rows, k)
 		for r := range rows {
 			for e := range k {
-				got := DecodeVerbatim[gv](planes{qs: raw}, TypeMX8, k, gv{u: uint32(r)}, gv{u: uint32(e)}).f
+				got := DecodeElement[gv](p, l, rows, gv{u: uint32(r)}, gv{u: uint32(e)}).f
 				if got != wantM[r*k+e] && !(math.IsNaN(float64(got)) && math.IsNaN(float64(wantM[r*k+e]))) {
 					t.Fatalf("mx8 k %d: element %d of row %d decodes to %v, the oracle %v", k, e, r, got, wantM[r*k+e])
 				}
 			}
 		}
 		r, e = rows-1, k-1
-		mut = append([]byte(nil), raw...)
-		mut[r*int(MX8RowBytes(k))+(e/32)*33] ^= 1
-		if got := DecodeVerbatim[gv](planes{qs: mut}, TypeMX8, k, gv{u: uint32(r)}, gv{u: uint32(e)}).f; got == wantM[r*k+e] && got != 0 {
+		mut = append([]byte(nil), blocks...)
+		mut[(r*(k/32)+e/32)*33] ^= 1
+		if got := DecodeElement[gv](packed(mut), l, rows, gv{u: uint32(r)}, gv{u: uint32(e)}).f; got == wantM[r*k+e] && got != 0 {
 			t.Fatalf("mx8 k %d: a block's exponent changed and its element did not", k)
 		}
 	}
+}
+
+// wordBytes is a plane's words as the little-endian bytes a file holds.
+func wordBytes(w []uint32) []byte {
+	b := make([]byte, 4*len(w))
+	for i, v := range w {
+		binary.LittleEndian.PutUint32(b[4*i:], v)
+	}
+	return b
 }

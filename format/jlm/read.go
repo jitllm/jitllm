@@ -861,13 +861,17 @@ func (f *File) InDense(e *Entry) bool {
 	return e.QSOff >= f.H.DenseOff && e.QSOff < f.H.DenseOff+f.H.DenseLen
 }
 
-// verbatimBlocksValid refuses an IQ4_NL tensor stored verbatim that is no
-// row table: a weight of that type is packed (TypeIQ4), and an older
-// converter's verbatim one is reconverted rather than read.
+// verbatimBlocksValid refuses a blocked tensor an older converter stored
+// verbatim where this one packs it: an IQ4_NL tensor that is no row table
+// (TypeIQ4), and a Retired type. It is reconverted rather than read.
 func (f *File) verbatimBlocksValid() error {
 	for i := range f.tab {
-		if e := &f.tab[i]; e.Type == TypeIQ4NL && !f.RowTable(e) {
+		e := &f.tab[i]
+		switch {
+		case e.Type == TypeIQ4NL && !f.RowTable(e):
 			return fmt.Errorf("jlm: %v is IQ4_NL stored verbatim outside a row table, as converters before TypeIQ4 wrote it: reconvert the model", e.Role)
+		case Retired(e.Type):
+			return fmt.Errorf("jlm: %v is %v, a type older converters wrote and this reader refuses: reconvert the model", e.Role, e.Type)
 		}
 	}
 	return nil

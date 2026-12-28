@@ -7,39 +7,40 @@ import (
 	"github.com/jitllm/jitllm/format/quant"
 )
 
-// TestEveryWeightTypeIsStoredPacked holds every blocked type the converter
-// takes from a GGUF to a packed container type, the packed types to the list
-// the kernel gates sweep (quant.PackedTypes), and a verbatim blocked type to
-// row tables. A weight left in its source blocks is decoded an element at a
-// time: an IQ4_NL matmul stored verbatim ran 24 times slower than IQ4_XS on
-// the same model.
+// TestEveryWeightTypeIsStoredPacked holds every blocked type code the
+// format defines to a packer, and its source type to the list the kernel
+// gates sweep (quant.PackedTypes); a float is read as it is, and a row
+// table keeps its blocks (RowTableType). A weight left in its source
+// blocks is decoded an element at a time in scalar code: an IQ4_NL matmul
+// stored verbatim ran 24 times slower than IQ4_XS on the same model.
 func TestEveryWeightTypeIsStoredPacked(t *testing.T) {
 	checked := 0
-	for q := quant.Type(0); q < 64; q++ {
-		jt, ok := TypeOf(q)
-		if !ok || !quant.Dequantable(q) || Verbatim(jt) {
+	for c := TypeNone + 1; c.Valid(); c++ {
+		src, ok := SourceType(c)
+		if !ok || Verbatim(c) || Retired(c) {
+			continue
+		}
+		if w, ok := TypeOf(src); ok && w != c && RowTableType(w) == c {
 			continue
 		}
 		checked++
-		if !Packed(jt) {
-			t.Errorf("%v is stored as %v, which no packer takes", q, jt)
+		if !Packed(c) {
+			t.Errorf("%v (%v) is stored in its source blocks, which no packer takes", c, src)
+			continue
 		}
-		if !slices.Contains(quant.PackedTypes(), q) {
-			t.Errorf("%v is packed and missing from quant.PackedTypes, so no kernel gate sweeps it", q)
-		}
-		if src, ok := SourceType(jt); !ok || src != q {
-			t.Errorf("%v stores as %v, which reads back as %v", q, jt, src)
+		if !slices.Contains(quant.PackedTypes(), src) {
+			t.Errorf("%v is packed and missing from quant.PackedTypes, so no kernel gate sweeps it", src)
 		}
 	}
 	for _, q := range quant.PackedTypes() {
-		if jt, ok := TypeOf(q); !ok || !Packed(jt) {
-			t.Errorf("quant.PackedTypes lists %v, which is stored as %v, not packed", q, jt)
+		if c, ok := TypeOf(q); !ok || !Packed(c) {
+			t.Errorf("quant.PackedTypes lists %v, which is stored as %v, not packed", q, c)
 		}
 	}
 	if checked == 0 {
 		t.Fatal("no weight type was checked")
 	}
-	if src, ok := SourceType(TypeIQ4NL); !ok || src != quant.IQ4_NL || Packed(TypeIQ4NL) {
-		t.Errorf("a verbatim IQ4_NL row table reads back as %v, packed %v", src, Packed(TypeIQ4NL))
+	if !VerbatimRows(RowTableType(TypeIQ4)) {
+		t.Errorf("an IQ4_NL row table is stored as %v, which DecodeVerbatim does not read", RowTableType(TypeIQ4))
 	}
 }
