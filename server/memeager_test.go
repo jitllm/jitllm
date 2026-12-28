@@ -149,7 +149,25 @@ func followFreedCard(t *testing.T, spec string, watched bool) {
 		now = now.Add(time.Second)
 		tickAt(e, ticks, now)
 	}
-	ids := lm.m.Vocab.Encode("The history of the printing press began", true)
+	// Each generate on the card is held to the reference's first token, so
+	// that token must lead the next by more than the device band moves a
+	// logit (AGENTS.md RULE 11c).
+	const lead = 2.0
+	ids := lm.m.Vocab.Encode("The capital of France is", true)
+	var top []TopToken
+	err = e.Generate(context.Background(), GenerateOptions{ModelID: "m", Prompt: Prompt{Kind: PromptIDs, IDs: ids},
+		MaxTokens: 1, Sampling: &engine.Sampler{}, Logprobs: true, TopLogprobs: 2}, func(ev Event) error {
+		if ev.Kind == EventToken && ev.Token.Logprob != nil {
+			top = ev.Token.Logprob.Top
+		}
+		return nil
+	})
+	if err != nil || len(top) < 2 {
+		t.Fatalf("the prompt's first token's alternatives: %v, %d of 2", err, len(top))
+	}
+	if top[0].Logprob-top[1].Logprob < lead {
+		t.Fatalf("the prompt's first token %q leads %q by %.3f nats, under %.1f: a device's answer can take either, and the gate would read the band as a fault", top[0].Text, top[1].Text, top[0].Logprob-top[1].Logprob, lead)
+	}
 	gen := func() ([]int32, error) {
 		var out []int32
 		err := e.Generate(context.Background(), GenerateOptions{ModelID: "m", Prompt: Prompt{Kind: PromptIDs, IDs: ids},
