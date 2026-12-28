@@ -8,21 +8,19 @@ import (
 )
 
 // hyperCodes forms every block of m's decode step on a card stated like a
-// V100 under the shipped passes, or under them with the prologue reaching
-// past the kernels between a producer and its readers and running a
-// producer of threads whole in kernels that read a slice of it (reach), and
-// returns each block's launches.
-func hyperCodes(t *testing.T, name string, reach bool) [][]composer.Code {
+// V100 under the shipped passes, or with the prologue confined to the kernels
+// right after its producer (confined), and returns each block's launches.
+func hyperCodes(t *testing.T, name string, confined bool) [][]composer.Code {
 	t.Helper()
 	m, _, _ := openQ4E(t, name)
 	defer m.Close()
 	f := m.Composing()
 	r := composer.Default()
-	if reach {
+	if confined {
 		p := r.Profile(composer.DeviceGPU)
 		for i, ps := range p.Passes {
 			if pr, ok := ps.(composer.Prologue); ok {
-				pr.Reach, pr.Redundant = 8, 16
+				pr.Reach, pr.Redundant = 0, 0
 				p.Passes[i] = pr
 			}
 		}
@@ -67,13 +65,12 @@ func hyperCodes(t *testing.T, name string, reach bool) [][]composer.Code {
 // streams runs in the workgroups of the matvecs that read it, wherever they
 // sit past a kernel that does not touch it, so a block forms in fewer
 // launches than with the prologue confined to the kernels after its
-// producer. No block forms in more. The reach ships off (Prologue.Reach 0):
-// it saves a launch and measured 3% more device time a token on Qwen4.
+// producer. No block forms in more.
 func TestHyperReadSideIsFewerLaunches(t *testing.T) {
 	for _, name := range []string{"synth-qwen4exp", "synth-qwen4exp-fused"} {
 		t.Run(name, func(t *testing.T) {
-			wide := hyperCodes(t, name, true)
-			narrow := hyperCodes(t, name, false)
+			wide := hyperCodes(t, name, false)
+			narrow := hyperCodes(t, name, true)
 			saved := 0
 			for i := range wide {
 				t.Logf("block %d: %d launches, %d with the prologue confined", i, len(wide[i]), len(narrow[i]))
