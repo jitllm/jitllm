@@ -102,6 +102,9 @@ func (d *Offline) L2Bytes() int                 { return d.t.L2 }
 func (d *Offline) ConcurrentCompile() bool      { return true }
 func (d *Offline) Close()                       {}
 
+// SharedPerWorkgroup is the architecture's per-workgroup figure (archs.json).
+func (d *Offline) SharedPerWorkgroup() int { return d.arch.GroupShared }
+
 func (d *Offline) MostThreadRegisters() int {
 	if d.maxRegs > 0 {
 		return min(d.maxRegs, d.arch.ThreadRegs)

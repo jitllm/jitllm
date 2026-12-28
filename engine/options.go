@@ -91,6 +91,8 @@ type modelOpts struct {
 	// noDraftPlace leaves a prediction block to be placed at the
 	// instance's first speculation (WithPredictionPlacement).
 	noDraftPlace bool
+	// speculates and speculatesSet are WithSpeculation's.
+	speculates, speculatesSet bool
 	// noKVPrewarm leaves a device's KV pools at their first frame after
 	// placement (WithKVPrewarm).
 	noKVPrewarm bool
@@ -139,9 +141,6 @@ type modelOpts struct {
 	seamRun     int
 	seamRounds  int
 	seamVerbose bool
-
-	// attnPair is the attention pairing schedule; see WithAttnPair.
-	attnPair int
 
 	// kvPage pins the positions per KV page for every layer that has one, for
 	// the A/B that proves paging changes no answer; 0 is kvPageTarget. At
@@ -216,6 +215,8 @@ type loadOpts struct {
 	attachMax int
 	// store is WithTuneStore's.
 	store *tune.Store
+	// composers is WithComposers'.
+	composers *cpudev.Composers
 }
 
 // WithAttach has NewInstance place the instance's blocks on the device open
@@ -262,6 +263,13 @@ func WithRouteTrace(fn func(*nn.Routed)) Option {
 // and WithPool, and closes it with itself.
 func WithCPU(c *cpudev.CPU) Option { return func(l *loadOpts) { l.cpu = c } }
 
+// WithComposers has the CPU device an instance opens itself (OpenCPU) ask its
+// forms of c, shared with every CPU device given it: a form another model or
+// an earlier load formed for the same device is found rather than formed
+// again (cpudev.Composers). nil (the default) composes each model's forms on
+// its CPU device alone.
+func WithComposers(c *cpudev.Composers) Option { return func(l *loadOpts) { l.composers = c } }
+
 // WithTuneStore is the tune store of an instance and of the CPU device it
 // opens itself (no WithCPU; OpenCPU): the CPU keeps its measured profile
 // there, which prices it ahead of the hardware table's row of its model,
@@ -278,7 +286,6 @@ func defaultOpts() modelOpts {
 		seamWarmup: 32,
 		seamRun:    24,
 		seamRounds: 3,
-		attnPair:   attnPairShipped,
 	}
 }
 
@@ -414,6 +421,16 @@ func WithPredictionPlacement(on bool) Option {
 	return func(l *loadOpts) { l.opt.noDraftPlace = !on }
 }
 
+// WithSpeculation sets whether an instance is placed to speculate: each
+// linear block a card takes has its keep form formed beside its prompt form
+// (nn.LayerPlan.Speculates), so a speculation there keeps its verified rows
+// (SpecRollbackRows) and composes nothing. On by default for a model with a
+// prediction block. Off, the default for one without, a card forms nothing
+// for it and a speculation rewinds the card's linear blocks by replay.
+func WithSpeculation(on bool) Option {
+	return func(l *loadOpts) { l.opt.speculates, l.opt.speculatesSet = on, true }
+}
+
 // WithReoffer sets whether the blocks a card declined for room when the
 // instance attached are offered to it again once it reports room -- a budget
 // raised, another instance or model on the card closed -- as the blocks
@@ -463,8 +480,8 @@ func WithHeadPlacement(on bool) Option { return func(l *loadOpts) { l.opt.headPl
 // Place is where one block, or the output projection, runs.
 type Place struct {
 	// On is "cpu" (nn.CPU), or a device as the -devices entry that opened it names it:
-	// "cuda:0", "vulkan:1", "metal", "gpu:0". A device opened by all or auto
-	// has no name a placement can use.
+	// "cuda:0", "vulkan:1", "metal", "gpu:0". A device opened by all, auto or a
+	// bare backend is named by its backend and ordinal ("cuda:1", "vulkan:0").
 	On string
 	// Pin keeps it there. Seam moves, relocation, the seam tuner and
 	// -gpu-grow leave a pinned block where it is, the device pager never
@@ -601,21 +618,6 @@ func WithKVF16(on bool) Option {
 // afterwards (kvtype.go has the formats and what each refuses).
 func WithKVType(t model.KVType) Option {
 	return func(l *loadOpts) { l.opt.kvType, l.opt.kvTypeSet = t, true }
-}
-
-// WithAttnPair selects the attention pairing schedule: 0 off, 3 (the default)
-// shares both the K walk and the V walk between each pair of query heads, 1 and
-// 2 select the halves.
-//
-// It lets a single-binary board row price the pairing. Values outside 0..3 are
-// ignored: call sites mask with pair&1 / pair&2, so -1 would pair everything
-// while reading as "off".
-func WithAttnPair(n int) Option {
-	return func(l *loadOpts) {
-		if n >= 0 && n <= 3 {
-			l.opt.attnPair = n
-		}
-	}
 }
 
 // WithGrowDebug traces -gpu-grow's per-token adoption decisions to stderr.

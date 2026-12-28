@@ -266,7 +266,11 @@ func spinBudget(c config) time.Duration {
 
 // New starts one worker per cpu beyond the first; the caller is the
 // participant on cpus[0]. The workers live until Close.
-func New(cpus []int, opts ...Option) *Pool {
+func New(cpus []int, opts ...Option) *Pool { return newPool(cpus, nil, "", opts...) }
+
+// newPool is New with a crew's registry and its key in it (Shared), set
+// before the workers start: a worker reads them at its first wait (lentOut).
+func newPool(cpus []int, crews *Crews, key string, opts ...Option) *Pool {
 	cfg := newConfig(opts)
 	if len(cpus) == 0 {
 		cpus = DecodeCores(opts...)
@@ -278,6 +282,8 @@ func New(cpus []int, opts ...Option) *Pool {
 		labels:  cfg.labels,
 		onWake:  cfg.onWake,
 		onPhase: cfg.onPhase,
+		key:     key,
+		crews:   crews,
 	}
 	p.spinDef = spinBudget(cfg)
 	p.part.Store(int64(len(cpus)))

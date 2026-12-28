@@ -25,7 +25,11 @@ import (
 // (LoadedModel.observe not called) leaves the book with no step seen.
 func TestPlacementPricesEveryK(t *testing.T) {
 	card := testdevices.Take(t, 1, "cuda:0")
-	e := New(admitConfig(Config{Version: "test", NoMemCache: true}))
+	store, err := tune.Open(t.TempDir(), tune.WithLog(testLog{t}), tableProbes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := New(admitConfig(Config{Version: "test", NoMemCache: true, TuneStore: store}))
 	t.Cleanup(e.Close)
 	lm := e.mustLoad(t, "a", "Qwen3-0.6B-Q8_0.jlm", card[0])
 	price := func() []float64 {
@@ -49,7 +53,7 @@ func TestPlacementPricesEveryK(t *testing.T) {
 		return out
 	}
 	before := price()
-	err := e.Generate(context.Background(), GenerateOptions{ModelID: "a",
+	err = e.Generate(context.Background(), GenerateOptions{ModelID: "a",
 		Prompt: Prompt{Kind: PromptText, Text: "Once upon a time"}, MaxTokens: 2 * observedTokens},
 		func(Event) error { return nil })
 	if err != nil {
@@ -137,27 +141,34 @@ func (l testLog) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
-// tableProbes measures each device as the hardware table's row of its
-// model: the book's gate needs a profile that is the same at each start,
-// which a probe under the race detector need not measure.
+// tableProbes measures each device as a hardware table row: the price gates
+// need a profile that is the same at each start, which a probe under the
+// race detector need not measure. A model the table holds no row of takes a
+// row of its API, a card of an API with none a CUDA card's: these gates read
+// what the book does with a profile, not the figures in it.
 func tableProbes() tune.Option {
+	row := func(name string, apis ...string) (cost.Device, error) {
+		if p, ok := cost.Known(name, apis[0]); ok {
+			return p.Device, nil
+		}
+		for _, api := range apis {
+			for _, p := range cost.Hardware() {
+				if p.API == api {
+					return p.Device, nil
+				}
+			}
+		}
+		return cost.Device{}, fmt.Errorf("the table holds no row of %s", apis[0])
+	}
 	return tune.WithProbes(
 		func(*cpu.Target) (cost.Device, error) {
 			name, err := probe.HostName()
 			if err != nil {
 				return cost.Device{}, err
 			}
-			p, ok := cost.Known(name, runtime.GOARCH)
-			if !ok {
-				return cost.Device{}, fmt.Errorf("the table holds no row of %s", name)
-			}
-			return p.Device, nil
+			return row(name, runtime.GOARCH)
 		},
 		func(d backend.Device) (cost.Device, error) {
-			p, ok := cost.Known(probe.GPUName(d), d.API())
-			if !ok {
-				return cost.Device{}, fmt.Errorf("the table holds no row of %s", d.Name())
-			}
-			return p.Device, nil
+			return row(probe.GPUName(d), d.API(), "ptx")
 		})
 }

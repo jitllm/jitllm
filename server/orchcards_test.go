@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/nn"
 	v1 "github.com/jitllm/jitllm/server/gen/jitllm/v1"
 )
@@ -21,7 +20,7 @@ type twoCardOrch struct {
 }
 
 func newTwoCardOrch(t *testing.T, cardsOnly bool) *twoCardOrch {
-	cards := testdevices.Take(t, 2, "cuda:0,cuda:1")
+	cards := twoCards(t)
 	e := New(admitConfig(Config{Version: "test", NoMemCache: true}))
 	t.Cleanup(e.Close)
 	// 1200 MiB of each card: a (638 MB) fits on one of them, b (848 MB) fits
@@ -198,7 +197,7 @@ func cardControl(t *testing.T, card, file string, prompts []string) [][]int32 {
 // altogether, so nothing moves at all and b takes nothing of the card.
 func TestADemotedModelGoesToAnotherCard(t *testing.T) {
 	prompts := []string{story, " and then"}
-	cards := testdevices.Take(t, 2, "cuda:0,cuda:1")
+	cards := twoCards(t)
 	ctl := cardControl(t, cards[0], "Qwen3-0.6B-Q8_0.jlm", prompts)
 	for _, arm := range []struct {
 		name      string

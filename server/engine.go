@@ -134,9 +134,13 @@ type Config struct {
 	// TuneStore is where the engine keeps what it measures and tunes on this
 	// machine (tune.Store): each device's profile, measured once and pricing
 	// it ahead of the hardware table, the tuners' answers and each model's
-	// observed step scales. nil keeps nothing and prices every device from
-	// the table. jitllmd fills it from -tune-store.
+	// observed step scales. nil is a store held in this process alone, which
+	// measures only a host CPU the table holds no row of. jitllmd fills it
+	// from -tune-store.
 	TuneStore *tune.Store
+	// tuneOpts are options of the store a nil TuneStore makes: a gate's
+	// other machine.
+	tuneOpts []tune.Option
 
 	// DefaultMaxSeq is the KV capacity a session gets when it asks for none.
 	// Zero takes the model's own context length.
@@ -161,6 +165,13 @@ type Config struct {
 	// for the composition's length (engine.WithComposeCores): zero the
 	// engine's default, negative none lent.
 	LoadCores int
+
+	// ComposeKeep is the bytes of composed CPU forms the server keeps once
+	// no loaded model holds them, so a model loaded again, or another that
+	// forms the same, finds them rather than composing them again
+	// (engine.WithComposers): zero keeps none, a form going with the last
+	// model holding it. Forms a loaded model holds are shared either way.
+	ComposeKeep uint64
 
 	// Outgrow is what makes room for a history that outgrows its card once
 	// no other model gives way: blocks to the CPU, history to host memory,
@@ -276,6 +287,9 @@ func (c *Config) withDefaults() {
 	if c.TagMaxBytes <= 0 {
 		c.TagMaxBytes = DefaultTagMaxBytes
 	}
+	if c.TuneStore == nil {
+		c.TuneStore = tune.New(tune.NewMemory(), append([]tune.Option{tune.WithHostOnly()}, c.tuneOpts...)...)
+	}
 }
 
 // Engine owns every loaded model, every open session, and the gates that
@@ -290,6 +304,9 @@ type Engine struct {
 	// device's pools on, so two models on the same cores run one set of
 	// workers, taking turns, and their prefills' GOMAXPROCS are held together.
 	crews *sched.Crews
+	// composers is the CPU composition every model the server loads asks
+	// its forms of (engine.WithComposers).
+	composers *cpudev.Composers
 	// vk is a Vulkan driver held for the server's life, which keeps the ICDs
 	// loaded while models load and unload their devices (vulkan.Driver); nil
 	// where there is no loader.
@@ -390,6 +407,7 @@ func New(cfg Config) *Engine {
 		floor:      engine.NewPageFloor(),
 		cache:      engine.NewPageCache(cacheSize),
 		crews:      sched.NewCrews(),
+		composers:  cpudev.NewComposers(cfg.ComposeKeep),
 		vk:         vk,
 		cfg:        cfg,
 		started:    time.Now(),
@@ -899,12 +917,15 @@ func (e *Engine) LoadModel(o LoadOptions) (*LoadedModel, error) {
 	mo := []model.Option{model.WithPreload(preloadDepth), model.WithGCPlan(e.cfg.GC)}
 	opts := []engine.Option{engine.WithPageBudget(sched.Bytes(hostBudget)), engine.WithDevices(devs...), engine.WithPool(cpu.WithSched(sched.WithCrews(e.crews))),
 		engine.WithTuneStore(e.cfg.TuneStore), engine.WithPageCache(e.cache), engine.WithHistoryRoom(e.cfg.Outgrow),
-		engine.WithComposeCores(e.cfg.LoadCores)}
+		engine.WithComposeCores(e.cfg.LoadCores), engine.WithComposers(e.composers)}
 	kv := cmp.Or(o.KVF16, e.cfg.KVF16)
 	if kv != nil {
 		opts = append(opts, engine.WithKVF16(*kv))
 	}
 	opts = append(opts, engine.WithDeviceSample(o.DeviceSample))
+	// Any generate may speculate (Speculation): a card forms what keeps its
+	// verified rows when it places the blocks.
+	opts = append(opts, engine.WithSpeculation(true))
 	if f, err := gpu.HostFloor(strings.Join(o.DeviceIDs, ","), e.cfg.KeepFree); err == nil && !f.Zero() {
 		opts = append(opts, engine.WithKeepFree(f), engine.WithPageFloor(e.floor))
 	}
