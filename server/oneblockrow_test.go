@@ -27,8 +27,8 @@ import (
 // case on any card. JITLLM_ONEROW_LEAVE (MiB) loads each arm instead with
 // another program holding all but that much of the card, as the embedder's
 // was; a full card meets the case only in a window of a few MiB that one
-// card has and the next lacks. Once the three have loaded, the row takes the
-// card down to 8 MiB free, as the embedder's card was. A and A' load on the
+// card has and the next lacks. Once the three have loaded, every generate
+// starts on the card with 8 MiB free, as the embedder's card was. A and A' load on the
 // tier before the decline (gpu.Config.KeepsRowlessBlock), B on the shipping
 // tier, which leaves the block to the CPU.
 //
@@ -86,7 +86,10 @@ func TestOneBlockRow(t *testing.T) {
 		// A free card, block 27 placed on it and the rest and the head on
 		// the CPU, no prompt width found room: the case a full card meets
 		// only in a window of a few MiB that one card has and the next lacks.
-		place = "27=" + spec + ",*=cpu,head=cpu"
+		// The rest and the head are pinned to the CPU: unpinned, an arm's
+		// later offer placed block 0 in the room another arm's step gave
+		// back, and the arms no longer held the case.
+		place = "27=" + spec + ",*=cpu!,head=cpu!"
 		keep = func(c *gpu.Config) { c.KeepsRowlessBlock, c.NoPromptWidth = true, true }
 		ship = func(c *gpu.Config) { c.NoPromptWidth = true }
 		setup = "a free card at each load, block 27 placed on it, no prompt width found room (gpu.Config.NoPromptWidth)"
@@ -131,7 +134,17 @@ func TestOneBlockRow(t *testing.T) {
 	words := strings.Repeat("The history of the printing press began in the workshops of the fifteenth century. ", promptLen)
 	ids := la.m.Vocab.Encode(words, true)[:promptLen]
 	type sample struct{ ttft, tps float64 }
+	// Each generate starts on a card with 8 MiB free: the arms share the
+	// card, and a step that kept a few MiB more, or gave some back, would
+	// otherwise leave the next arm a different card.
+	settle := func() {
+		if f := h.free(); f < 8<<20 {
+			h.release(8<<20 - f)
+		}
+		h.leave(8 << 20)
+	}
 	gen := func(e *Engine, r int) sample {
+		settle()
 		p := slices.Clone(ids)
 		p[1] = int32(1000 + r)
 		var first, last time.Time
