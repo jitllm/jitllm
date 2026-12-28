@@ -50,3 +50,6 @@ func tierOfCPU(Features) Tier {
 
 // lowerTo takes nothing away off amd64: there is no lower tier to state.
 func lowerTo(*Features, Tier) {}
+
+// threadCode is 0 off amd64: no instruction cache is read there.
+func threadCode() int { return 0 }

@@ -31,7 +31,7 @@ func TestComposedCPUExpertsGroupedByExpert(t *testing.T) {
 func gateComposedCPUExpertsGroupedByExpert(t *testing.T, cpuOn cpuArm) {
 	const K = 256
 	rng := rand.New(rand.NewSource(17))
-	ran, grouped := 0, 0
+	ran, grouped, fitted := 0, 0, 0
 	for _, sh := range []struct{ E, P, R, rows int }{{4, 2, 16, 13}, {8, 3, 24, 64}, {4, 1, 24, 9}, {8, 2, 32, 128}, {8, 6, 20, 64}} {
 		for _, typ := range []quant.Type{quant.Q4_K, quant.Q8_0, quant.MXFP4, quant.IQ4_XS, quant.Q4_0} {
 			q, _ := layout.QuantOf(typ)
@@ -88,72 +88,117 @@ func gateComposedCPUExpertsGroupedByExpert(t *testing.T, cpuOn cpuArm) {
 			if jammed {
 				grouped++
 			}
-			for _, k := range []int{R, R - 3, 5, 1} {
-				name := fmt.Sprintf("%v/%d experts/%d picks/%d rows/%d of %d step rows", typ, E, P, rows, k, R)
-				xs := make([]float32, R*P*K)
-				for i := range xs {
-					xs[i] = float32(rng.NormFloat64())
+			// Formed for a thread's instruction cache just below the largest
+			// grouped kernel, and for one no kernel fits: no grouped kernel
+			// is past it, and the second forms every row's pairs per row.
+			forms := []groupedForm{{"", codes}}
+			most := 0
+			for _, c := range codes {
+				if c.RowsAt != nil {
+					most = max(most, len(c.CPU))
 				}
-				sels := make([]uint32, R*P)
-				for i := range sels {
-					sels[i] = uint32(rng.Intn(E - 1))
-				}
-				ref := int8Row(xs, 32)
-				want := make([]float32, k*P*rows)
-				for at := range k * P {
-					if err := oracle.MatVec(want[at*rows:(at+1)*rows], typ, sheets[sels[at]], ref[at*K:(at+1)*K], rows, K); err != nil {
-						t.Fatal(err)
-					}
-				}
-				run := func(planes [3][]uint32, sels []uint32) []float32 {
-					out := make([]uint32, R*P*rows+16)
-					nan := math.Float32bits(float32(math.NaN()))
-					for i := range out {
-						out[i] = nan
-					}
-					_, err := runCPUBound(cpuOn, codes, xs, 1, planes, nil, func(o Operand) []uint32 {
-						switch {
-						case o.Kind == OperandValue && o.Value == sel:
-							return sels
-						case o.Kind == OperandValue && o.Value == y[0]:
-							return out
-						case o.Kind == OperandTable && o.Name == TableCall.op().Name:
-							return []uint32{uint32(k)}
-						}
-						return nil
-					})
-					if err != nil {
-						t.Fatalf("%s: %v", name, err)
-					}
-					for i, v := range out[R*P*rows:] {
-						if v != nan {
-							t.Fatalf("%s: the kernels wrote past the output's end, at element %d", name, i)
-						}
-					}
-					return unsafe.Slice((*float32)(unsafe.Pointer(&out[0])), k*P*rows)
-				}
-				got := run(bank, sels)
-				if e := cpuNMSE(got, want); math.IsNaN(e) || !(e < 1e-9) {
-					t.Errorf("%s: NMSE %.3e against the oracle", name, e)
+			}
+			for _, budget := range []int{most - 1, 1} {
+				fq := req
+				fq.Device.Code = budget
+				_, fc, err := Default().Form(fq)
+				if err != nil {
+					t.Errorf("%v %+v at %d bytes of code: %v", typ, sh, budget, err)
 					continue
 				}
-				ran++
-				moved := bank
-				moved[0] = append(bank[0][1:len(bank[0]):len(bank[0])], bank[0][0])
-				if e := cpuNMSE(run(moved, sels), want); !(e > 1e-6) {
-					t.Errorf("%s: with the bank's words moved by one the NMSE is %.3e", name, e)
+				still := false
+				for _, c := range fc {
+					if c.RowsAt == nil {
+						continue
+					}
+					still = true
+					if len(c.CPU) > budget {
+						t.Errorf("%v %+v: %s is %d bytes of code, past the %d the cache holds", typ, sh, c.Name, len(c.CPU), budget)
+					}
 				}
-				other := slices.Clone(sels)
-				other[0] = uint32(E - 1)
-				bad := run(bank, other)
-				if e := cpuNMSE(bad[:rows], want[:rows]); !(e > 1e-6) {
-					t.Errorf("%s: with the first row's first pick another expert its outputs are %.3e from the oracle's", name, e)
+				switch {
+				case budget == 1 && still:
+					t.Errorf("%v %+v: a cache no kernel fits still grouped the pairs", typ, sh)
+				case budget > 1 && still:
+					fitted++
+				}
+				forms = append(forms, groupedForm{fmt.Sprintf("/code %d", budget), fc})
+			}
+			for _, f := range forms {
+				codes := f.codes
+				for _, k := range []int{R, R - 3, 5, 1} {
+					name := fmt.Sprintf("%v/%d experts/%d picks/%d rows/%d of %d step rows%s", typ, E, P, rows, k, R, f.name)
+					xs := make([]float32, R*P*K)
+					for i := range xs {
+						xs[i] = float32(rng.NormFloat64())
+					}
+					sels := make([]uint32, R*P)
+					for i := range sels {
+						sels[i] = uint32(rng.Intn(E - 1))
+					}
+					ref := int8Row(xs, 32)
+					want := make([]float32, k*P*rows)
+					for at := range k * P {
+						if err := oracle.MatVec(want[at*rows:(at+1)*rows], typ, sheets[sels[at]], ref[at*K:(at+1)*K], rows, K); err != nil {
+							t.Fatal(err)
+						}
+					}
+					run := func(planes [3][]uint32, sels []uint32) []float32 {
+						out := make([]uint32, R*P*rows+16)
+						nan := math.Float32bits(float32(math.NaN()))
+						for i := range out {
+							out[i] = nan
+						}
+						_, err := runCPUBound(cpuOn, codes, xs, 1, planes, nil, func(o Operand) []uint32 {
+							switch {
+							case o.Kind == OperandValue && o.Value == sel:
+								return sels
+							case o.Kind == OperandValue && o.Value == y[0]:
+								return out
+							case o.Kind == OperandTable && o.Name == TableCall.op().Name:
+								return []uint32{uint32(k)}
+							}
+							return nil
+						})
+						if err != nil {
+							t.Fatalf("%s: %v", name, err)
+						}
+						for i, v := range out[R*P*rows:] {
+							if v != nan {
+								t.Fatalf("%s: the kernels wrote past the output's end, at element %d", name, i)
+							}
+						}
+						return unsafe.Slice((*float32)(unsafe.Pointer(&out[0])), k*P*rows)
+					}
+					got := run(bank, sels)
+					if e := cpuNMSE(got, want); math.IsNaN(e) || !(e < 1e-9) {
+						t.Errorf("%s: NMSE %.3e against the oracle", name, e)
+						continue
+					}
+					ran++
+					moved := bank
+					moved[0] = append(bank[0][1:len(bank[0]):len(bank[0])], bank[0][0])
+					if e := cpuNMSE(run(moved, sels), want); !(e > 1e-6) {
+						t.Errorf("%s: with the bank's words moved by one the NMSE is %.3e", name, e)
+					}
+					other := slices.Clone(sels)
+					other[0] = uint32(E - 1)
+					bad := run(bank, other)
+					if e := cpuNMSE(bad[:rows], want[:rows]); !(e > 1e-6) {
+						t.Errorf("%s: with the first row's first pick another expert its outputs are %.3e from the oracle's", name, e)
+					}
 				}
 			}
 		}
 	}
-	t.Logf("%d forms grouped and jammed, %d runs right", grouped, ran)
-	if ran == 0 || grouped == 0 {
-		t.Fatal("no grouped expert matvec formed and ran: this gate proved nothing")
+	t.Logf("%d forms grouped and jammed, %d still grouped below their largest kernel's code, %d runs right", grouped, fitted, ran)
+	if ran == 0 || grouped == 0 || fitted == 0 {
+		t.Fatal("no grouped expert matvec formed, fitted and ran: this gate proved nothing")
 	}
+}
+
+// groupedForm is a form's codes, named by what it was formed for.
+type groupedForm struct {
+	name  string
+	codes []Code
 }

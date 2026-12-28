@@ -55,6 +55,10 @@ type Device struct {
 	// or neither; where it states both, a form is held to the smaller.
 	// groupShared is that figure, and a form past it is refused.
 	GroupShared int
+	// Code, where set, is the bytes of instruction cache one hardware
+	// thread of a CPU's core holds, as the CPU reports it: a kernel over a
+	// mixture's grouped pairs past it is formed again (Registry.fitted).
+	Code int
 	// ISA, on a CPU, is the instruction sets it executes, as engine/device/cpu names
 	// them (cpu.ISA's bits): an x86's, or on arm64 FEAT_DotProd.
 	ISA uint64

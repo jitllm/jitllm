@@ -98,6 +98,7 @@ func (c *Composer) Device() composer.Device {
 	}
 	d.Launch = c.launch
 	d.LongCall = c.longCall
+	d.Code = c.target.ThreadCode()
 	return d
 }
 

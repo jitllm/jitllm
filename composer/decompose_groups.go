@@ -167,7 +167,7 @@ func groupPairs(o graph.Op, c *Context, G int) *pairGroups {
 func expertGroupedInt8(o graph.Op, c *Context, wo Operand, l jlm.TypeLayout, out Operand) (prims []Prim, ok bool) {
 	w, q, v := o.Weight[0], c.Int8, o.In[0]
 	G := c.groupPairs
-	if q == nil || G < 2 || len(o.In) != 2 || c.Step.Rows < 2 || q.Word != 4 || l.Sub%q.Sums != 0 || w.K%(l.Sub*l.SuperSub) != 0 {
+	if q == nil || G < 2 || c.split != nil && c.split.ungrouped[c.Of] || len(o.In) != 2 || c.Step.Rows < 2 || q.Word != 4 || l.Sub%q.Sums != 0 || w.K%(l.Sub*l.SuperSub) != 0 {
 		return nil, false
 	}
 	win, stride := c.window(v), pairStride(o)

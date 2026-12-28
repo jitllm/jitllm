@@ -183,3 +183,43 @@ func lowerTo(f *Features, t Tier) {
 	// one above them, so the refuse-by-name path can be exercised.
 	f.SSSE3, f.SSE41, f.SSE42 = false, false, false
 }
+
+// threadCode is the level-1 instruction cache's bytes over the hardware
+// threads sharing it, as CPUID's deterministic cache parameters state them
+// (leaf 4, AMD's 0x8000001D): 0 where neither describes one.
+func threadCode() int {
+	top, _, _, _, ok := cpuid(0, 0)
+	if !ok {
+		return 0
+	}
+	if top >= 4 {
+		if n := codeCacheOf(4); n > 0 {
+			return n
+		}
+	}
+	const amdCaches = 0x8000001D
+	ext, _, _, _, ok := cpuid(int32(-1<<31), 0)
+	if !ok || uint32(ext) < amdCaches {
+		return 0
+	}
+	leaf := uint32(amdCaches)
+	return codeCacheOf(int32(leaf))
+}
+
+// codeCacheOf walks leaf's cache descriptors for the level-1 instruction
+// cache: its ways, partitions, line bytes and sets multiplied, over the
+// threads sharing it.
+func codeCacheOf(leaf int32) int {
+	for sub := int32(0); sub < 16; sub++ {
+		eax, ebx, ecx, _, ok := cpuid(leaf, sub)
+		if !ok || eax&0x1f == 0 {
+			return 0
+		}
+		if eax&0x1f != 2 || eax>>5&7 != 1 {
+			continue
+		}
+		size := int(ebx>>22+1) * int(ebx>>12&0x3ff+1) * int(ebx&0xfff+1) * int(ecx+1)
+		return size / int(eax>>14&0xfff+1)
+	}
+	return 0
+}

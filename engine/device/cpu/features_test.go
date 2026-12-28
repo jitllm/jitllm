@@ -5,6 +5,7 @@ package cpu
 import (
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -103,4 +104,39 @@ func TestFeaturesAgreeWithTheKernel(t *testing.T) {
 		f.AVX2, f.FMA, f.F16C, f.AVXVNNI, f.AVX512VNNI,
 		f.AVX512F, f.AVX512BW, f.AVX512DQ, f.AVX512VL,
 		f.OSAVX, f.OSAVX512, f.UsableAVX2(), f.Unused())
+}
+
+// TestThreadCodeAgreesWithTheKernel holds the CPUID read of the level-1
+// instruction cache to the kernel's own (/sys/devices/system/cpu/cpu0/cache):
+// a whole share of the size it states, among at most four threads.
+func TestThreadCodeAgreesWithTheKernel(t *testing.T) {
+	size := 0
+	for i := 0; ; i++ {
+		dir := "/sys/devices/system/cpu/cpu0/cache/index" + strconv.Itoa(i) + "/"
+		typ, err := os.ReadFile(dir + "type")
+		if err != nil {
+			break
+		}
+		level, err := os.ReadFile(dir + "level")
+		if err != nil || strings.TrimSpace(string(typ)) != "Instruction" || strings.TrimSpace(string(level)) != "1" {
+			continue
+		}
+		b, err := os.ReadFile(dir + "size")
+		if err != nil {
+			t.Fatal(err)
+		}
+		kb, err := strconv.Atoi(strings.TrimSuffix(strings.TrimSpace(string(b)), "K"))
+		if err != nil {
+			t.Fatalf("the cache's size %q: %v", b, err)
+		}
+		size = kb << 10
+	}
+	if size == 0 {
+		t.Skip("the kernel states no level-1 instruction cache") // visible, and the rest still runs
+	}
+	got := New().ThreadCode()
+	if got <= 0 || size%got != 0 || size/got > 4 {
+		t.Fatalf("a thread's instruction cache read %d bytes; the kernel states %d for the core", got, size)
+	}
+	t.Logf("%d bytes of the core's %d", got, size)
 }

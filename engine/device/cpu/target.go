@@ -14,6 +14,7 @@ import (
 // each model's CPU device maps through its own Target.
 type Target struct {
 	f        Features
+	code     int
 	tier     Tier
 	baseline error
 	mapped   [numTiers]atomic.Int64
@@ -66,7 +67,7 @@ func New(opts ...Option) *Target {
 	if o.lower {
 		lowerTo(&f, o.tier)
 	}
-	tg := &Target{f: f, tier: tierOfCPU(f), baseline: baselineOf(f)}
+	tg := &Target{f: f, code: threadCode(), tier: tierOfCPU(f), baseline: baselineOf(f)}
 	if o.perfMap {
 		tg.perf.open()
 	}
@@ -75,6 +76,11 @@ func New(opts ...Option) *Target {
 
 // Features is the Target's capability set.
 func (tg *Target) Features() Features { return tg.f }
+
+// ThreadCode is the bytes of level-1 instruction cache one hardware thread
+// of the Target's core holds, as the CPU reports the cache: its size over
+// the threads that share it. 0 where the CPU reports no such cache.
+func (tg *Target) ThreadCode() int { return tg.code }
 
 // Tier is the instruction-set tier the Target runs (tier.go).
 func (tg *Target) Tier() Tier { return tg.tier }
