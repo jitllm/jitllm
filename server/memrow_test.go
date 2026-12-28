@@ -41,12 +41,12 @@ import (
 // JITLLM_MEMROW_PROMPT (prompt tokens, 512) and JITLLM_MEMROW_GEN (generated
 // tokens, 128) set the lengths, which the row names. On a shared box each
 // round takes the measurement lock JITLLM_MEMROW_LOCK names and gives it back
-// after, waits inside the hold for JITLLM_MEMROW_QUIET (a shell command that
-// succeeds when the box is quiet) and soaks JITLLM_MEMROW_SOAK seconds before
-// its samples; the card's lock is the caller's, held for the whole row. Each
-// arm's decode is
-// also its bytes a token times its rate, as a fraction of the read wall of
-// where its blocks run, measured after the rounds in this process: the card's
+// after, taking it again only 15 s later, waits inside the hold for
+// JITLLM_MEMROW_QUIET (a shell command that succeeds when the box is quiet)
+// and soaks JITLLM_MEMROW_SOAK seconds before its samples; the card's lock is
+// the caller's, held for the whole row. Each arm's decode is also its bytes a
+// token times its rate, as a fraction of the read wall of where its blocks
+// run, measured after the rounds in this process: the card's
 // (probe.ReadRate), or the host's (probe.Host) for an arm on the CPU.
 func TestMemoryWatchRow(t *testing.T) {
 	kind := os.Getenv("JITLLM_MEMROW")
@@ -140,10 +140,14 @@ func TestMemoryWatchRow(t *testing.T) {
 	}
 
 	// A round holds the measurement lock (JITLLM_MEMROW_LOCK), released
-	// between rounds so a row elsewhere on the box takes its turn; inside the
-	// hold it waits for the box to be quiet (JITLLM_MEMROW_QUIET, a command
-	// that succeeds when it is) and soaks both arms (JITLLM_MEMROW_SOAK
-	// seconds) before the round's samples.
+	// between rounds so a row elsewhere on the box takes its turn, and taken
+	// again only 15 s after: a release wakes every waiter, and one that
+	// locks at once wins nearly every race. Inside the hold it waits for the
+	// box to be quiet (JITLLM_MEMROW_QUIET, a command that succeeds when it
+	// is) and soaks both arms (JITLLM_MEMROW_SOAK seconds) before the
+	// round's samples.
+	const relock = 15 * time.Second
+	var released time.Time
 	round := func(a, b *Engine, body func()) {
 		if lockPath != "" {
 			f, err := os.OpenFile(lockPath, os.O_RDWR|os.O_CREATE, 0o644)
@@ -151,9 +155,13 @@ func TestMemoryWatchRow(t *testing.T) {
 				t.Fatalf("the measurement lock: %v", err)
 			}
 			defer f.Close()
+			if !released.IsZero() {
+				time.Sleep(relock - time.Since(released))
+			}
 			if err := filelock.Lock(f); err != nil {
 				t.Fatalf("the measurement lock: %v", err)
 			}
+			defer func() { released = time.Now() }()
 			defer filelock.Unlock(f)
 		}
 		for quiet != "" && exec.Command("sh", "-c", quiet).Run() != nil {
