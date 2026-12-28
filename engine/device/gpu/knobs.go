@@ -44,6 +44,7 @@ type knobs struct {
 	missAlternate bool        // a full space's missing steps run on the host and upload by turns
 	missAdmit     bool        // a miss runs on the host unless its expert is worth a page
 	missFrom      int         // a decode step missing this many pages or more runs them on the host
+	missLive      bool        // the miss rates follow the steps within a process, the saved ones only starting them
 	store         *tune.Store // the machine's measurements and the tuners' answers; nil keeps none
 }
 
@@ -304,6 +305,12 @@ func WithMissFrom(n int) Option { return func(o *openOpts) { o.kb.missFrom = n }
 // has been selected twice in the block's count (streamBank.admits) or a slot
 // is free, the host running the rest where they are.
 func WithMissAdmit(on bool) Option { return func(o *openOpts) { o.kb.missAdmit = on } }
+
+// WithMissLive has the miss rates follow what a process's steps measure,
+// recent samples weighing most, the tune store's starting them; by default
+// a process prices every step at the store's rates where it holds them, so
+// processes on one store make the same choices (devTier.missRates).
+func WithMissLive(on bool) Option { return func(o *openOpts) { o.kb.missLive = on } }
 
 // WithMissAlternate has a step missing a full space's pages run them on the
 // host and upload them by turns, so both costs are measured on one cache

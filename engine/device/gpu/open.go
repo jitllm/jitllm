@@ -1149,7 +1149,7 @@ func whyShare(o openOpts) string {
 // A floor (KeepFree) is memory the device does not have: the rule runs on free
 // less the floor, and a maximum asked caps what it gives.
 func budgetFor(d backend.Device, ask uint64, src string, floor, headroom uint64) (uint64, string) {
-	name := DeviceName(d.API())
+	name := nn.BackendName(d.API())
 	if ask > 0 && floor == 0 {
 		return ask, src
 	}
@@ -1282,12 +1282,19 @@ func specText(s string) string {
 
 // Budget is one device's allowance and where it comes from, so a report can
 // say "out of the card" or "out of the host's memory" beside the figure.
+// Limit and Used count everything the tier holds on the device, not only
+// weights: GPU.VRAM breaks Used down into weights and the buffers beside
+// them, and names the blocks the device runs.
 type Budget struct {
 	Device string // the device label, ordinal included
 	Name   string // the name -devices gave it (cuda:0, vulkan:1), as a placement names it
-	Limit  uint64 // resident weight bytes this device may hold
-	Used   uint64 // what it has charged against Limit
-	Why    string // where Limit came from, in words
+	// Limit is the bytes the tier may charge on this device: the blocks'
+	// weights, the head, the history, the recurrent state, the scratches and
+	// the driver's rounding of them.
+	Limit uint64
+	// Used is what it has charged against Limit now.
+	Used uint64
+	Why  string // where Limit came from, in words
 	// Floor is the memory the device keeps free (KeepFree), 0 none.
 	Floor uint64
 	Pool  string // the heap Limit is spent from
@@ -1338,7 +1345,7 @@ type Hardware struct {
 func (g *GPU) Hardware() []Hardware {
 	out := make([]Hardware, 0, len(g.devs))
 	for _, d := range g.devs {
-		h := Hardware{Ref: DeviceName(d.dev.API()) + ":" + d.dev.Name(), Name: d.name}
+		h := Hardware{Ref: nn.BackendName(d.dev.API()) + ":" + d.dev.Name(), Name: d.name}
 		if o := ordinalOf(d.dev); o >= 0 {
 			h.Ref = DeviceName(d.dev.API() + ":" + strconv.Itoa(o))
 		}

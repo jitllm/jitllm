@@ -3339,11 +3339,13 @@ func (g *devTier) layersCall(sid uint64, lo, hi, pos, n int, x []float32, cs nn.
 		// The other arm of the submission comparison: one Session and one Read
 		// per block. The head becomes one more (empty-range) submission. submit
 		// honours PerLayerSubmit itself, since it is also what pages a block in.
-		if !g.submit(sid, g.bs, lo, hi, pos, x, cs, nil) {
+		// A call of the head alone (a partial seam, or a run cut before it)
+		// has no block to submit.
+		if lo < hi && !g.submit(sid, g.bs, lo, hi, pos, x, cs, nil) {
 			return false
 		}
 		if head != nil {
-			return g.layersOnce(sid, g.bs, hi, hi, pos, x, cs, head)
+			return g.submit(sid, g.bs, hi, hi, pos, x, cs, head)
 		}
 		return true
 	}
@@ -5458,7 +5460,10 @@ func (g *devTier) releaseBlock(li int, keep bool) {
 // again, on the forms the device keeps compiled. A device keeping the
 // model's code (codeHeld, which the model's release gives back) keeps its
 // parts, their buffers let go (bareServed), and the scratches they are
-// formed on, and lets go of the rest. Callers hold g.mu.
+// formed on, and lets go of the rest: a block coming back lands on them as
+// on a card that never let one go. They are the first room another need
+// takes (giveKept), and they go here where the budget does not hold them.
+// Callers hold g.mu.
 func (g *devTier) dropIfEmpty() {
 	if len(g.layers) != 0 || g.bs != nil && g.bs.head != nil {
 		return
@@ -5469,6 +5474,9 @@ func (g *devTier) dropIfEmpty() {
 		g.dropServing()
 		g.dropHeadParts()
 		g.bareServed(func(servedKey) bool { return true })
+		if g.idleKept() && g.over() {
+			g.giveKept()
+		}
 	} else {
 		g.partsDrop()
 		g.dropAllScratch()
