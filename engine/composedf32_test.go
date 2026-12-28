@@ -28,10 +28,7 @@ func TestComposedPromptMatchesLlamaCppF32(t *testing.T) {
 	if dir == "" {
 		testmodels.Missing(t, "JITLLM_LLAMACPP_CPU is unset: it names a GGUF oracle build holding llama-perplexity, the reference")
 	}
-	text, err := os.ReadFile("testdata/prompt-28k.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
+	text := longDocument(t)
 	const nctx, stride = 2048, 64
 	for _, c := range []struct {
 		file              string

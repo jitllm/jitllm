@@ -2,7 +2,6 @@ package engine
 
 import (
 	"image"
-	"path/filepath"
 	"testing"
 
 	"github.com/jitllm/jitllm/internal/oracle"
@@ -39,7 +38,7 @@ func TestWarmImageEncodeDoesNotAllocate(t *testing.T) {
 		if !sourcePresent(text, mm) {
 			testmodels.Missing(t, "MODEL MISSING: %s and %s (see docs/testing.md) -- this arm proved nothing", text, mm)
 		}
-		m, err := model.Open(jlmWithConfig(t, text, mm, filepath.Join("testdata", "configs", "moondream2")))
+		m, err := model.Open(jlmWithConfig(t, text, mm, testmodels.Fetched(t, "configs/moondream2/config.json")))
 		if err != nil {
 			t.Fatal(err)
 		}

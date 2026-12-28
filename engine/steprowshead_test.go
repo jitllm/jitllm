@@ -32,10 +32,7 @@ func TestStepRowsStatesTheRaggedHead(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer m.Close()
-			text, err := os.ReadFile("testdata/prompt-28k.txt")
-			if err != nil {
-				t.Fatal(err)
-			}
+			text := longDocument(t)
 			ids := m.Vocab.Encode(string(text), true)
 			ids = ids[:min(len(ids), 128)]
 			toks, _ := trainedToks(t, m, ids, 8)

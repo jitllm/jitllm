@@ -1,11 +1,10 @@
 package engine
 
 import (
-	"os"
-	"path/filepath"
 	"sync"
 	"testing"
 
+	"github.com/jitllm/jitllm/internal/testmodels/templates"
 	"github.com/jitllm/jitllm/model"
 
 	"github.com/jitllm/jitllm/tok/jinja"
@@ -16,11 +15,7 @@ import (
 // a request used to pay every time -- and the one compiled template renders
 // for every request at once.
 func TestChatTemplateCompilesOncePerModel(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join("..", "tok", "jinja", "testdata", "templates", "qwen3.jinja"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	src := string(b)
+	src := templates.Read(t, "qwen3.jinja")
 	m := &model.Model{}
 	tpl, err := m.CompiledTemplate(src)
 	if err != nil {

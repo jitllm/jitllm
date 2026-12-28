@@ -2,13 +2,12 @@ package engine
 
 import (
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/jitllm/jitllm/convert"
+	"github.com/jitllm/jitllm/internal/testmodels/templates"
 
 	"github.com/jitllm/jitllm/model"
 
@@ -99,19 +98,10 @@ func syntaxCases() []syntaxCase {
 	}
 }
 
-// readSyntaxTemplate finds a template in tok/jinja's set or this package's:
-// testdata/tooltemplates holds, byte for byte, the GGUF oracle's
-// models/templates copies of the families tok/jinja's set does not carry.
-func readSyntaxTemplate(t *testing.T, file string) string {
-	for _, dir := range []string{filepath.Join("..", "tok", "jinja", "testdata", "templates"),
-		filepath.Join("testdata", "tooltemplates")} {
-		if b, err := os.ReadFile(filepath.Join(dir, file)); err == nil {
-			return string(b)
-		}
-	}
-	t.Fatalf("%s: not in either template set", file)
-	return ""
-}
+// readSyntaxTemplate is a template where its publisher serves it, pinned
+// (internal/testmodels/templates): the families tok/jinja's set carries, and
+// the GGUF oracle's models/templates copies of those it does not.
+func readSyntaxTemplate(t *testing.T, file string) string { return templates.Read(t, file) }
 
 // renderedCall is the template's assistant turn that calls get_weather: the
 // conversation with the call, less the same conversation's generation prompt.

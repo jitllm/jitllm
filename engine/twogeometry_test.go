@@ -176,7 +176,11 @@ func twoGeoContainer(t *testing.T, name string, sh twoGeoShape) string {
 	}
 	dst := filepath.Join(t.TempDir(), name+model.Ext)
 	fp := jlm.Fingerprint{Host: "test", Writer: BuildIDForTest()}
-	opts := append(ggufOptions(text), convert.WithStatedSource(twoGeoRestate(sh)))
+	gopts, err := ggufOptions(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := append(gopts, convert.WithStatedSource(twoGeoRestate(sh)))
 	if _, err := convert.FromGGUFs(text, proj, dst, fp, opts...); err != nil {
 		t.Fatalf("converting %s restated as %+v: %v", name, sh, err)
 	}

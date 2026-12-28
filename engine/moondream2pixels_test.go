@@ -75,7 +75,7 @@ func TestMoondream2PreparesItsProcessorsPicture(t *testing.T) {
 		ref.mean /= float64(len(px))
 		return pil, ref
 	}
-	pil, ref := levels(jlmWithConfig(t, text, mm, filepath.Join("testdata", "configs", "moondream2")))
+	pil, ref := levels(jlmWithConfig(t, text, mm, testmodels.Fetched(t, "configs/moondream2/config.json")))
 	t.Logf("a %dx%d picture: %.3f levels of 255 from Pillow's resize on average, %.2f at worst; from image_crops.py's (libvips) %.3f and %.2f",
 		g.W, g.H, pil.mean, pil.worst, ref.mean, ref.worst)
 	if ref.worst > 0.01 {

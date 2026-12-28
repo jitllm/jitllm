@@ -217,10 +217,7 @@ func TestBlockHistoryFollowsItsReference(t *testing.T) {
 		testmodels.Missing(t, "JITLLM_LLAMACPP_CPU and JITLLM_LCPP are unset: one names a GGUF oracle build holding llama-perplexity, the cross-check")
 	}
 	const nctx = 256
-	text, err := os.ReadFile("testdata/prompt-28k.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
+	text := longDocument(t)
 	gguf := testmodels.Path("Llama-3.2-1B-Instruct-Q4_K_M.gguf")
 	if !fileExists(gguf) {
 		testmodels.Missing(t, "MODEL MISSING: %s (set JITLLM_MODELS)", gguf)
@@ -691,10 +688,7 @@ func TestACardHoldsATypedHistorysBytes(t *testing.T) {
 	if !fileExists(gguf) {
 		testmodels.Missing(t, "MODEL MISSING: %s (set JITLLM_MODELS)", gguf)
 	}
-	text, err := os.ReadFile("testdata/prompt-28k.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
+	text := longDocument(t)
 	devs := stepDevices()
 	if len(devs) == 0 {
 		t.Fatal("no card listed (JITLLM_TEST_DEVICES): the gate holds a card's history")
@@ -849,10 +843,7 @@ func twoHistoryTypes(t *testing.T, dev string, kts [2]model.KVType, opts ...gpu.
 	if !fileExists(gguf) {
 		testmodels.Missing(t, "MODEL MISSING: %s (set JITLLM_MODELS)", gguf)
 	}
-	text, err := os.ReadFile("testdata/prompt-28k.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
+	text := longDocument(t)
 	m, err := model.Open(jlmOf(t, gguf))
 	if err != nil {
 		t.Fatal(err)

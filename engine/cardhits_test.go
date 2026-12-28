@@ -63,10 +63,7 @@ func TestStreamedHitsRunOnTheCard(t *testing.T) {
 			// A prompt long enough to route through every expert of every
 			// block, so a space holding every expert holds every selection
 			// the steps after it make rather than filling on first use.
-			text, err := os.ReadFile("testdata/prompt-28k.txt")
-			if err != nil {
-				t.Fatal(err)
-			}
+			text := longDocument(t)
 			ids := m.Vocab.Encode(string(text), true)
 			if n := int(m.Cfg.NCtx); n > 0 {
 				ids = ids[:min(len(ids), 512, n-40)]

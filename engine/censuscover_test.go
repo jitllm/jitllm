@@ -72,7 +72,11 @@ func censusGaps(t *testing.T, ms []auditModel) (features, projectors []string) {
 			path = src
 			opts = append(opts, convert.WithStatedSource(statedSuffixes()[sf]))
 		}
-		if c := ModelConfigForTest(path); c != "" {
+		c, err := ModelConfigForTest(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c != "" {
 			opts = append(opts, convert.WithModelConfig(c))
 		}
 		if tpl, ok := censusTemplates()[modelRel(m.path)]; ok {

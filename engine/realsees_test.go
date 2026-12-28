@@ -1,9 +1,7 @@
 package engine
 
 import (
-	"image/png"
-	"os"
-	"path/filepath"
+	"image"
 	"testing"
 
 	"github.com/jitllm/jitllm/internal/testmodels"
@@ -19,15 +17,7 @@ import (
 // compare a tower's rows; a text model that reads no picture still answers
 // fluently, and only an answer about the picture shows it read one.
 func TestRealTowersSeeThePicture(t *testing.T) {
-	f, err := os.Open(filepath.Join("testdata", "quad-and-disc.png"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	img, err := png.Decode(f)
-	f.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
+	var img image.Image = quadAndDisc()
 	for _, c := range []struct{ name, text, proj, config string }{
 		{"gemma-4-E2B-it", "vlmb/gemma-4-E2B-it-Q4_K_M.gguf", "vlmb/mmproj-gemma-4-E2B-it-BF16.gguf", ""},
 		{"gemma-3n-E2B-it", "gemma3n/gemma-3n-E2B-it-Q4_K_M.gguf", "gemma3n/mmproj-gemma-3n-E2B-it-f16.gguf", ""},

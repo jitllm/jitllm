@@ -43,10 +43,7 @@ func TestInstancesOnATierKeepTheirGraphsAndTheirBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	text, err := os.ReadFile("testdata/prompt-28k.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
+	text := longDocument(t)
 	ids := m.Vocab.Encode(strings.Repeat(string(text), 1+depth*5/len(text)), true)
 	if len(ids) < depth {
 		t.Fatalf("%d tokens of text, the depth asks for %d", len(ids), depth)
