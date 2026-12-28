@@ -60,7 +60,7 @@ jitllm convert stories260K.gguf models/stories260K.jlm
 
 A catalog name downloads and converts in one step (`-o` is where it lands):
 
-<!-- test: skip downloads 640 MB from Hugging Face -->
+<!-- test: when JITLLM_RECIPE_NETWORK downloads 640 MB from Hugging Face -->
 ```sh
 jitllm convert -o models qwen3-0.6b
 ```

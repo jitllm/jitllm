@@ -91,7 +91,7 @@ jitllmd stats -addr 127.0.0.1:4242
 
 `-devices` picks where blocks run; the host runs whatever is not placed.
 
-<!-- test: skip needs a GPU -->
+<!-- test: when JITLLM_TEST_DEVICES needs a GPU -->
 ```sh
 jitllm run -devices all models/model.jlm "Hello"                          # every GPU, fastest first
 jitllm run -devices cuda:0=3G,vulkan:1=8G models/model.jlm "Hello"        # a budget per device
