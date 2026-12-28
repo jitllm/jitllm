@@ -210,7 +210,7 @@ func TestTheSeamMovesAcrossTwoDevices(t *testing.T) {
 func headBesideHalf(t *testing.T, m *model.Model, devs string, opts []Option) uint64 {
 	t.Helper()
 	charge := func(head bool) (used, scratch uint64) {
-		g, err := openGPU(t, gpu.WithDevices(devs), gpu.WithDeviceTune(gpu.TuneOff))
+		g, err := openGPU(t, gpu.WithDevices(devs), gpu.WithDeviceTune(gpu.TuneOff), noStepWidth())
 		if err != nil || g == nil {
 			noDevice(t, devs, err)
 		}
@@ -266,7 +266,7 @@ func TestTheHeadRidesTheRightDeviceOfTwo(t *testing.T) {
 	devs := a + "," + b
 	cap2 := headBesideHalf(t, m, devs, instOpts)
 	g, err := openGPU(t, gpu.WithDevices(devs), gpu.WithDeviceTune(gpu.TuneOff),
-		gpu.WithBudget(sched.Bytes(cap2)))
+		gpu.WithBudget(sched.Bytes(cap2)), noStepWidth())
 	if err != nil || g == nil {
 		noDevice(t, devs, err)
 	}
@@ -438,7 +438,7 @@ func TestAWidePromptPipelinesAcrossTwoDevices(t *testing.T) {
 	// beside the blocks are no flat number of pages. Two cards then hold every
 	// block between them, and neither holds them all.
 	probe, err := openGPU(t, gpu.WithDevices("all"), gpu.WithDeviceTune(gpu.TuneOff),
-		gpu.WithConfig(func(c *gpu.Config) { c.FillFirst = true }))
+		gpu.WithConfig(func(c *gpu.Config) { c.FillFirst = true }), noStepWidth())
 	if err != nil || probe == nil {
 		noDevice(t, "devices", err)
 	}
@@ -453,7 +453,7 @@ func TestAWidePromptPipelinesAcrossTwoDevices(t *testing.T) {
 	pst.Close()
 	probe.Close()
 	cap3 := whole - uint64(m.Cfg.NLayer/2-2)*m.PageSize()
-	g, err := openGPU(t, gpu.WithDevices("all"), gpu.WithDeviceTune(gpu.TuneOff), gpu.WithBudget(sched.Bytes(cap3)))
+	g, err := openGPU(t, gpu.WithDevices("all"), gpu.WithDeviceTune(gpu.TuneOff), gpu.WithBudget(sched.Bytes(cap3)), noStepWidth())
 	if err != nil || g == nil {
 		noDevice(t, "devices", err)
 	}

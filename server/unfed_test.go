@@ -19,8 +19,8 @@ import (
 // is a position short of the Position it reports -- and a continue runs it
 // first, so the continued reply and its log-probabilities are a fresh
 // session's over the whole history, on the CPU and a card, through the step
-// loop and the one-at-a-time path (a prompt of spans, which the loop does not
-// take). A history that lost the token continues differently, or the gate
+// loop (a prompt of ids) and the one-at-a-time path (a server with no loop,
+// MaxBatchRows 1, its prompt of spans). A history that lost the token continues differently, or the gate
 // could not see it lost.
 //
 // The CPU, and the card in its float forms, are held to the fresh session's
@@ -46,11 +46,20 @@ func TestAMaxTokensEndLeavesItsLastTokenUnrun(t *testing.T) {
 			if float {
 				lo.tierConfig = func(c *gpu.Config) { c.ComposedFloat = true }
 			}
-			e, lm, _ := loadedEngine(t, deviceModel, "m", lo)
-			if lm.loop == nil {
-				t.Fatalf("%s: the model has no step loop", arm)
+			cfg := Config{}
+			if !loop {
+				cfg.MaxBatchRows = 1
 			}
-			steps := func() int64 { return lm.loop.stats.steps.Load() }
+			e, lm, _ := loadedEngineWith(t, cfg, deviceModel, "m", lo)
+			if (lm.loop != nil) != loop {
+				t.Fatalf("%s: a step loop %v", arm, lm.loop != nil)
+			}
+			steps := func() int64 {
+				if !loop {
+					return 0
+				}
+				return lm.loop.stats.steps.Load()
+			}
 			run := func(o GenerateOptions) reply {
 				var r reply
 				o.Sampling, o.MaxTokens, o.Logprobs, o.TopLogprobs = &engine.Sampler{Temp: 0}, gen, true, 2

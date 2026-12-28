@@ -18,11 +18,12 @@ type Reaches struct{}
 
 func (Reaches) Name() string { return "reaches" }
 
-func (Reaches) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	for _, k := range ks {
-		k.Reach = k.ownReach()
-	}
-	return ks, nil
+func (p Reaches) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
+
+// Kernel sets k's reach where it stands, unrecorded.
+func (Reaches) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	k.Reach = k.ownReach()
+	return nil, false, nil
 }
 
 func (k *Kernel) ownReach() []Reach {
