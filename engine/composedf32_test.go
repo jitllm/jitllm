@@ -9,6 +9,7 @@ import (
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
 
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
@@ -58,7 +59,7 @@ func TestComposedPromptMatchesLlamaCppF32(t *testing.T) {
 			}
 			got := map[int][]float32{}
 			for _, i := range at {
-				l, st, _ := composedDecode(t, m, nil, "cuda:0", ids[:nctx/2+i+1], nil, nn.ComposedBlock|nn.ComposedPrompt, false, false)
+				l, st, _ := composedDecode(t, m, nil, testdevices.One("cuda:0"), ids[:nctx/2+i+1], nil, nn.ComposedBlock|nn.ComposedPrompt, false, false)
 				if n, d := st.ServedPart(nn.ComposedPrompt); n == 0 || d != 0 {
 					t.Fatalf("position %d: the composer served %d block steps of the prompt and declined %d", nctx/2+i, n, d)
 				}
