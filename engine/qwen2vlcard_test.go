@@ -57,7 +57,7 @@ func TestQwen2VLTowerRunsOnTheCard(t *testing.T) {
 							s.Close()
 							t.Fatalf("%d of the tower's %d blocks placed on %s, want %d: %s", n, nb, dev, blocks, d.Err())
 						}
-						attended := d.Stats().AttendPart(nn.EveryPart)
+						unit, tiled := d.Stats().AttendPart(nn.EveryPart), d.Stats().TiledPart(nn.EveryPart)
 						got, encTaps, err := testEncodePictureTaps(s, img)
 						got = slices.Clone(got)
 						deep := slices.Clone(encTaps)
@@ -65,7 +65,7 @@ func TestQwen2VLTowerRunsOnTheCard(t *testing.T) {
 						if err != nil {
 							t.Fatalf("%d blocks on %s: %v", blocks, dev, err)
 						}
-						requireAttendsOnTheUnit(t, dev, d, attended, blocks, pictureHeadDim(m))
+						requireAttendsInTiles(t, dev, d, unit, tiled, blocks, pictureHeadDim(m))
 						// Every part the picture ran was formed at the placement.
 						if st := d.Stats(); st.UnformedAtStep != 0 {
 							t.Fatalf("%d of the tower's parts formed at a step on %s, not at the placement", st.UnformedAtStep, dev)
@@ -117,16 +117,23 @@ func pictureHeadDim(m *model.Model) int {
 	return 0
 }
 
-// requireAttendsOnTheUnit holds a picture's blocks on a card whose matrix
-// unit takes the composer's tiles (CUDA's) to their attention there, since
-// before: a run's rows are one sequence's, so the composer stages a tile of
-// rows' keys once for every row of it (composer.Flash), a launch at least a
-// block. A head the unit's tiles do not divide stays off it.
-func requireAttendsOnTheUnit(t *testing.T, dev string, d *gpu.GPU, before, blocks, headDim int) {
+// requireAttendsInTiles holds a picture's blocks on a card to an attention
+// that stages a tile of rows' keys once for every row of it (composer.Flash),
+// a launch at least a block, since unit and tiled launches: a run's rows are
+// one sequence's. On a card whose matrix unit takes the composer's tiles
+// (CUDA's) it runs there; on one whose unit the form does not take (Vulkan
+// on a V100, which states no cooperative matrix) it runs in tiles on the
+// float units.
+func requireAttendsInTiles(t *testing.T, dev string, d *gpu.GPU, unit, tiled, blocks, headDim int) {
 	t.Helper()
-	at := d.Stats().AttendPart(nn.EveryPart) - before
-	t.Logf("%s: %d attention launches on the matrix unit over %d blocks, heads %d wide", dev, at, blocks, headDim)
-	if strings.HasPrefix(dev, "cuda") && headDim%16 == 0 && at < blocks {
+	st := d.Stats()
+	at, ti := st.AttendPart(nn.EveryPart)-unit, st.TiledPart(nn.EveryPart)-tiled
+	t.Logf("%s: %d attention launches on the matrix unit and %d in tiles over %d blocks, heads %d wide", dev, at, ti, blocks, headDim)
+	switch {
+	case headDim%4 != 0:
+	case strings.HasPrefix(dev, "cuda") && at < blocks:
 		t.Fatalf("%s: the picture's %d blocks on the card ran %d attentions on the matrix unit", dev, blocks, at)
+	case at+ti < blocks:
+		t.Fatalf("%s: the picture's %d blocks on the card ran %d attentions on the matrix unit and %d in tiles", dev, blocks, at, ti)
 	}
 }

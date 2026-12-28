@@ -69,7 +69,8 @@ type attendInputs struct {
 // running pass) where the rows' and heads' workgroups fill the device's
 // slots, side by side where they do not, or where the device's matrix
 // unit is stated, run on the unit (the flash pass), a window a bound of
-// its loop, every device whose backend lowers a tile in both arms, which a
+// its loop, and without the unit in tiles on the float units where they
+// fit (Flash.Scalar), every device whose backend lowers a tile in both arms, which a
 // CUDA device must; its scratch is counted at a key bound far past the
 // live positions: in order or on the unit no binding a kernel reads or
 // writes may hold more than four words a row, head and dimension, where a
@@ -231,7 +232,7 @@ func gpuAttendRows(t *testing.T, d backend.Device, c attendRowsCase, in attendIn
 	}
 	reg := composer.Default()
 	if in.split > 1 {
-		reg = flashRegistry(composer.Flash{Rows: 128, Keys: 32, Shared: 48 << 10, Half: true, Split: in.split})
+		reg = flashRegistry(composer.Flash{Rows: 128, Keys: 32, Shared: 48 << 10, Half: true, Scalar: true, Split: in.split})
 	}
 	_, codes, err := reg.Form(composer.Request{Graph: g, Step: composer.Step{Rows: capRows, Page: page, Keys: keys, Seqs: 1},
 		Device: dev, History: hist})
@@ -246,9 +247,10 @@ func gpuAttendRows(t *testing.T, d backend.Device, c attendRowsCase, in attendIn
 	// step does: the partial grows with the key bound, held below a [rows,
 	// heads, keys] buffer.
 	fits := matrix && composer.FlashFits(capRows, c.heads, c.kvh, c.dim, c.dim, in.latent, dev)
+	inTiles := !fits && composer.TilesFits(capRows, c.heads, c.kvh, c.dim, c.dim, in.latent, dev)
 	inOrder := composer.PartitionsInOrder(capRows, c.heads, c.kvh, c.dim, dev)
 	var scratch int64
-	running, flash, merged, parts := 0, 0, 0, 0
+	running, flash, tiles, merged, parts := 0, 0, 0, 0, 0
 	for _, cd := range codes {
 		if slices.Contains(cd.Passes, "running") {
 			running++
@@ -256,8 +258,11 @@ func gpuAttendRows(t *testing.T, d backend.Device, c attendRowsCase, in attendIn
 		if slices.ContainsFunc(cd.Binds, func(b composer.Binding) bool { return strings.HasSuffix(b.Operand.Name, ".part") }) {
 			parts++
 		}
-		if slices.Contains(cd.Passes, "flash") && cd.Name != "flash" {
+		if (slices.Contains(cd.Passes, "flash") || slices.Contains(cd.Passes, "tiles")) && cd.Name != "flash" && cd.Name != "tiles" {
 			merged++
+		}
+		if slices.Contains(cd.Passes, "tiles") && cd.Name == "tiles" {
+			tiles++
 		}
 		if slices.Contains(cd.Passes, "flash") && cd.Name == "flash" {
 			flash++
@@ -277,7 +282,7 @@ func gpuAttendRows(t *testing.T, d backend.Device, c attendRowsCase, in attendIn
 			if in.split == 0 {
 				words = 9
 			}
-			if !fits && !inOrder {
+			if !fits && !inTiles && !inOrder {
 				if bd.Bytes >= int64(4*capRows*c.heads*keys) {
 					t.Errorf("%s binds %s of %d bytes: a [rows, heads, keys] buffer at a key bound of %d", cd.Name, bd.Operand.Name, bd.Bytes, keys)
 				}
@@ -295,15 +300,17 @@ func gpuAttendRows(t *testing.T, d backend.Device, c attendRowsCase, in attendIn
 	switch {
 	case fits && (flash != 1 || running != 0):
 		t.Errorf("%d kernels run on the matrix unit and %d the partitions in order: the gate did not select the matrix unit's form", flash, running)
-	case matrix && in.split > 1 && merged != 1:
+	case inTiles && (tiles != 1 || flash != 0 || running != 0):
+		t.Errorf("%d kernels run in tiles, %d on the matrix unit and %d the partitions in order: the gate did not select the tiled form", tiles, flash, running)
+	case (fits || inTiles) && in.split > 1 && merged != 1:
 		t.Errorf("a split of %d left %d merges: the gate did not select the split form", in.split, merged)
-	case !fits && inOrder && (running != 1 || flash != 0):
+	case !fits && !inTiles && inOrder && (running != 1 || flash != 0):
 		t.Errorf("%d kernels run the partitions in order and %d on the matrix unit: the gate did not select the running form", running, flash)
-	case !fits && !inOrder && (running != 0 || flash != 0 || parts < 2):
+	case !fits && !inTiles && !inOrder && (running != 0 || flash != 0 || parts < 2):
 		t.Errorf("%d kernels run the partitions in order, %d on the matrix unit and %d bind a partial: the gate did not select the partitions side by side", running, flash, parts)
 	}
-	t.Logf("%d kernels, the partitions in order %v, the largest scratch the attention reads or writes %d bytes (a [rows, heads, keys] buffer is %d)",
-		len(codes), running == 1, scratch, 4*capRows*c.heads*keys)
+	t.Logf("%d kernels (%d in tiles), the partitions in order %v, the largest scratch the attention reads or writes %d bytes (a [rows, heads, keys] buffer is %d)",
+		len(codes), tiles, running == 1, scratch, 4*capRows*c.heads*keys)
 
 	rng := rand.New(rand.NewSource(11))
 	w, qw := c.kvh*c.dim, c.heads*c.dim

@@ -24,7 +24,8 @@ import (
 // span takes one partition or several, at a vision tower's head width (72),
 // in the general form (no sequence count) and, where the device states a
 // matrix unit, the single-sequence form on the unit (a 72-wide head staged
-// 80 wide), held at sampled rows to the definition: every row, where the call's live elements, counted in 32
+// 80 wide), and without it in tiles on the float units, held at sampled
+// rows to the definition: every row, where the call's live elements, counted in 32
 // bits, once wrapped past a flattened space of 4096 rows of 1152 and left
 // the rows from 455 on unwritten. Two violations must fail: each row's span cut to the rows up
 // to its own (a causal row) and the span's first position moved by one. A
@@ -46,12 +47,17 @@ func TestComposedGPUAttendBidirRows(t *testing.T) {
 	for _, d := range devs {
 		tile, _ := backend.LowersTile(d, backend.TileShape{M: 16, N: 16, K: 16, Elem: ir.TileF16, Acc: ir.TileF32})
 		for _, c := range [][3]int{{1024, 72, 0}, {2100, 72, 0}, {4096, 72, 0}, {2100, 64, 0}, {700, 256, 512}, {2100, 72, 512}} {
-			for _, seqs := range []int{0, 1} {
-				if seqs == 1 && !tile {
+			for _, arm := range []struct {
+				seqs int
+				unit bool
+			}{{0, false}, {1, true}, {1, false}} {
+				if arm.unit && !tile {
 					continue
 				}
 				ran++
-				t.Run(fmt.Sprintf("%s/rows%d/dim%d/win%d/seqs%d", d.API(), c[0], c[1], c[2], seqs), func(t *testing.T) { gpuAttendBidir(t, d, c[0], c[1], c[2], seqs) })
+				t.Run(fmt.Sprintf("%s/rows%d/dim%d/win%d/seqs%d/unit%v", d.API(), c[0], c[1], c[2], arm.seqs, arm.unit), func(t *testing.T) {
+					gpuAttendBidir(t, d, c[0], c[1], c[2], arm.seqs, arm.unit)
+				})
 			}
 		}
 	}
@@ -60,17 +66,19 @@ func TestComposedGPUAttendBidirRows(t *testing.T) {
 	}
 }
 
-// gpuAttendBidir is a run of R rows at head width dim on d, the device's
-// matrix unit stated where seqs is 1, each row within win/2 of it either
-// side where win is a window. Past 2048 rows -- a workgroup's chunk of
-// positions at most (Workgroups.Chunk) -- the form must split the range.
-func gpuAttendBidir(t *testing.T, d backend.Device, R, dim, win, seqs int) {
+// gpuAttendBidir is a run of R rows at head width dim on d, one sequence's
+// where seqs is 1, the device's matrix unit stated where unit is, each row
+// within win/2 of it either side where win is a window. Past 2048 rows -- a
+// workgroup's chunk of positions at most (Workgroups.Chunk) -- the form must
+// split the range; one sequence's runs on the unit where it is stated, in
+// tiles on the float units where it is not and they fit.
+func gpuAttendBidir(t *testing.T, d backend.Device, R, dim, win, seqs int, unit bool) {
 	const heads = 16
 	keys := (R + 127) / 128 * 128
 	page := R + 1
 	scale := float32(1 / math.Sqrt(float64(dim)))
 	dev := gpuDevice(d)
-	if seqs == 1 {
+	if unit {
 		dev.Matrix = [3]int{16, 16, 16}
 	}
 	form := func(win int) (*graph.Graph, []composer.Code) {
@@ -94,11 +102,14 @@ func gpuAttendBidir(t *testing.T, d backend.Device, R, dim, win, seqs int) {
 		}
 	}
 	t.Logf("%d kernels, passes %v", len(codes), passes)
-	if R > 2048 && !slices.Contains(passes, "splitrange") && !slices.Contains(passes, "flash") {
+	if R > 2048 && !slices.Contains(passes, "splitrange") && !slices.Contains(passes, "flash") && !slices.Contains(passes, "tiles") {
 		t.Errorf("%d rows past a workgroup's chunk and the range is not split: the gate did not select the partitions", R)
 	}
-	if seqs == 1 && !slices.Contains(passes, "flash") {
+	if seqs == 1 && unit && !slices.Contains(passes, "flash") {
 		t.Errorf("one sequence's %d rows on a device stating its matrix unit, heads %d wide, and the attention is not on the unit", R, dim)
+	}
+	if seqs == 1 && !unit && composer.TilesFits(R, heads, heads, dim, dim, false, dev) && !slices.Contains(passes, "tiles") {
+		t.Errorf("one sequence's %d rows on a device stating no matrix unit, heads %d wide, and the attention is not in tiles", R, dim)
 	}
 
 	rng := rand.New(rand.NewSource(13))

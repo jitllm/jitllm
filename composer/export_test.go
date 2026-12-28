@@ -130,6 +130,21 @@ func BlockFmts() []graph.BlockFmt { return blockFmts() }
 
 func HalvesWithinAnUlp(a, b uint32) bool { return halvesWithinAnUlp(a, b) }
 
+// TilesFits reports whether the default profile's flash form, on a device
+// whose matrix unit it does not take, holds an attention of rows rows,
+// heads heads over kvh key heads, dk and dv wide (latent: the values its
+// keys' rows) in tiles on the float units (Flash.Scalar) within d's
+// workgroup memory.
+func TilesFits(rows, heads, kvh, dk, dv int, latent bool, d Device) bool {
+	for _, p := range gpuProfile().Passes {
+		if f, ok := p.(Flash); ok {
+			g, _ := f.tilesGeom(rows, heads, kvh, dk, dv, latent, d)
+			return f.Scalar && g.TR > 0 && d.warp() == ir.SubgroupLanes && dk%4 == 0 && dv%4 == 0 && rows >= 16
+		}
+	}
+	return false
+}
+
 // FlashFits reports whether the default profile's flash form holds an
 // attention of rows rows, heads heads over kvh key heads, dk and dv wide
 // (latent: the values its keys' rows), within d's workgroup memory.

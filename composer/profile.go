@@ -19,7 +19,7 @@ func gpuProfile() Profile {
 		// there and past 896 for 256-wide heads, both measured losing at 512
 		// (437 us against 460; 506 against 523) and winning at 1536 (815
 		// against 730; 907 against 873).
-		Flash{Rows: 128, Keys: 32, Shared: 48 << 10, Half: true, Launch: 7 << 19, Plane: 34},
+		Flash{Rows: 128, Keys: 32, Shared: 48 << 10, Half: true, Scalar: true, Launch: 7 << 19, Plane: 34},
 		SplitRange{Work: mainWorkgroups()},
 		WorkFuse{Work: mainWorkgroups()},
 		HeadGroups{Work: mainWorkgroups()},
