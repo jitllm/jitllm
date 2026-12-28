@@ -47,7 +47,6 @@ func TestTheFallbackKeepsTheHubsRefusal(t *testing.T) {
 
 // The download-first path ends as a container with its download removed.
 func TestTheFallbackEndsAsAContainer(t *testing.T) {
-	testmodels.SourceTree(t)
 	b, err := os.ReadFile(testmodels.Ref(t, "testdata/models/stories260K.gguf"))
 	if err != nil {
 		t.Fatal(err)

@@ -25,7 +25,6 @@ func fakeEnv() doctorEnv {
 // container.
 func smallContainer(t *testing.T) string {
 	t.Helper()
-	testmodels.SourceTree(t)
 	// The one model the repository commits, so this never misses.
 	src := testmodels.Ref(t, "testdata/models/stories260K.gguf")
 	dst := filepath.Join(t.TempDir(), "stories260K.jlm")
