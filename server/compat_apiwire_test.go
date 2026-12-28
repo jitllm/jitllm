@@ -511,12 +511,15 @@ func TestAPIKeepAliveUnloads(t *testing.T) {
 	if m := decodeObj(t, lines[0]); m["done_reason"] != "unload" || len(unloaded()) != 2 {
 		t.Errorf("an empty prompt with keep_alive 0: %v, unloaded %v", m, unloaded())
 	}
-	apiDo(t, s, http.MethodPost, "/api/chat", `{"model":"m-1","messages":[],"keep_alive":"50ms"}`)
+	asked := time.Now()
+	apiDo(t, s, http.MethodPost, "/api/chat", `{"model":"m-1","messages":[],"keep_alive":"1h"}`)
 	_, _, ps := apiDo(t, s, http.MethodGet, "/api/ps", "")
 	models := decodeObj(t, ps[0])["models"].([]any)
-	if at, _ := models[0].(map[string]any)["expires_at"].(string); at == "" {
-		t.Errorf("/api/ps does not say when keep_alive unloads: %v", models)
+	at, _ := models[0].(map[string]any)["expires_at"].(string)
+	if when, err := time.Parse(time.RFC3339Nano, at); err != nil || when.Before(asked.Add(time.Hour)) || when.After(time.Now().Add(time.Hour)) {
+		t.Errorf("/api/ps does not say when keep_alive 1h unloads: %v", models)
 	}
+	apiDo(t, s, http.MethodPost, "/api/chat", `{"model":"m-1","messages":[],"keep_alive":"50ms"}`)
 	deadline = time.Now().Add(5 * time.Second)
 	for len(unloaded()) < 3 && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)

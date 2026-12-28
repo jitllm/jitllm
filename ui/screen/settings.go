@@ -179,13 +179,15 @@ func chatSettings(sh *app.Shell) widget.Widget {
 }
 
 // engineModes() are the engine setting's choices, in the order shown.
-func engineModes() []struct{ mode, label string } {
-	return []struct{ mode, label string }{
+func engineModes() []engineModesShape {
+	return []engineModesShape{
 		{core.ModeAuto, "Auto"},
 		{core.ModeEmbedded, "Embedded"},
 		{core.ModeService, "Service"},
 	}
 }
+
+type engineModesShape struct{ mode, label string }
 
 // engineSettings is which engine the window runs: a jitllmd it connects to,
 // or its own. A choice applies with Apply, since switching closes the models

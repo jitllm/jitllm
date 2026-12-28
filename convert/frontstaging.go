@@ -215,7 +215,9 @@ func runsOf(c *jlm.Config, v *vision) []jlm.BlockRun {
 		out = append(out, b)
 		at += blocks
 	}
-	add(v.Blocks, v.NLayer, v.NEmbd, v.NFFN, v.ProjDim, v.Statement)
+	if v.NLayer > 0 || v.Statement != nil {
+		add(v.Blocks, v.NLayer, v.NEmbd, v.NFFN, v.ProjDim, v.Statement)
+	}
 	if a := v.Audio; a != nil {
 		add(jlm.BlockRun{Graphs: a.Graphs}, a.NLayer, a.NEmbd, a.NFFN, a.ProjDim, a.Statement)
 	}

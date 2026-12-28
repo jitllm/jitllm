@@ -22,7 +22,7 @@ func TestTowerChainBlocksFormForACard(t *testing.T) {
 		t.Fatal("synth-gemma3nv holds no chained tower: this gate proved nothing")
 	}
 	// Four lanes a thread, as a card composes, is where the chain formed.
-	dev := composer.Device{Kind: composer.DeviceGPU, Slots: 30720, Lanes: 4, Units: 80, Regs: 255}
+	dev := composer.Device{Kind: composer.DeviceGPU, Slots: 30720, Lanes: 4, Units: 80, Regs: 255, GroupShared: 96 << 10}
 	most, at := 0, ""
 	for i, g := range tg.Blocks {
 		rows := int(rec.Chain[i].Rows)
