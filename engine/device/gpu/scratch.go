@@ -453,10 +453,6 @@ func (g *devTier) reserveScratch(p *nn.LayerPlan, need uint64) {
 	if g.promptW >= want || g.promptW > 0 && g.streaming() {
 		return
 	}
-	// The width held is the one the placed blocks' prompt forms are at: a
-	// block with no room beside it leaves it held, where dropping it left the
-	// card no width and those blocks a row a call. Narrowing it is
-	// narrowReserved's, which forms them again.
 	held := g.promptW
 	for w := want; w >= batchGrain; w = w / 2 / batchGrain * batchGrain {
 		if g.prepBatch(w) && (!rowsHead || g.reserveRowsHead(g.bbs[w], p)) && g.room(need) {
@@ -464,12 +460,15 @@ func (g *devTier) reserveScratch(p *nn.LayerPlan, need uint64) {
 			g.placeGen.Add(1)
 			return
 		}
-		if w == held {
-			return
-		}
 		if w != g.stepW {
 			g.dropBatch(w)
 		}
+	}
+	// No width holds the new block beside it: the placed blocks keep the
+	// width they held, where leaving none ran their prompts a row a call.
+	if held > 0 && g.prepBatch(held) && (!rowsHead || g.reserveRowsHead(g.bbs[held], p)) {
+		g.promptW = held
+		g.placeGen.Add(1)
 	}
 }
 
