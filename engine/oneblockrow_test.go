@@ -47,9 +47,10 @@ import (
 // this process: both arms decode on the host, A with one block on the card.
 //
 // On a shared box each round takes the lock JITLLM_ONEROW_LOCK names and
-// gives it back after, waits inside the hold for the pinned cores to be
-// under 20% busy (coreBusy) and soaks both arms JITLLM_ONEROW_SOAK seconds
-// (10) before its samples. JITLLM_ONEROW_MODEL is the model (Qwen3-0.6B).
+// gives it back after, taking it again only 15 s later, waits inside the hold
+// for the pinned cores to be under 20% busy (coreBusy) and soaks both arms
+// JITLLM_ONEROW_SOAK seconds (10) before its samples. JITLLM_ONEROW_MODEL is
+// the model (Qwen3-0.6B).
 func TestOneBlockRow(t *testing.T) {
 	name := envOr("JITLLM_ONEROW_MODEL", "Qwen3-0.6B-Q8_0.jlm")
 	rounds := envInt("JITLLM_ONEROW_ROUNDS", 20)
@@ -151,6 +152,8 @@ func TestOneBlockRow(t *testing.T) {
 		}
 		return sample{first.Sub(start).Seconds(), float64(genLen-1) / time.Since(first).Seconds()}
 	}
+	const relock = 15 * time.Second
+	var released time.Time
 	round := func(a, b *Instance, body func()) {
 		if lockPath != "" {
 			f, err := os.OpenFile(lockPath, os.O_RDWR|os.O_CREATE, 0o644)
@@ -158,14 +161,18 @@ func TestOneBlockRow(t *testing.T) {
 				t.Fatalf("the measurement lock: %v", err)
 			}
 			defer f.Close()
+			if !released.IsZero() {
+				time.Sleep(relock - time.Since(released))
+			}
 			if err := filelock.Lock(f); err != nil {
 				t.Fatalf("the measurement lock: %v", err)
 			}
+			defer func() { released = time.Now() }()
 			defer filelock.Unlock(f)
 		}
 		for {
-			b, err := coreBusy(3 * time.Second)
-			if err != nil || b < 20 {
+			busy, err := coreBusy(3 * time.Second)
+			if err != nil || busy < 20 {
 				break
 			}
 			time.Sleep(5 * time.Second)
