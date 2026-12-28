@@ -14,7 +14,7 @@ import (
 // every source a slice without attention reads appears.
 func TestPlanStatesEverySource(t *testing.T) {
 	f := newSynth(t, jlm.TypeQ8)
-	d := composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32}
+	d := composer.Device{Kind: composer.DeviceGPU, GroupShared: 48 << 10, Slots: 80 * 2048, Lanes: 32}
 	plan, err := composer.Default().Compose(f, composer.Step{Rows: 1, Page: 64, Keys: 5}, func(composer.Part) composer.Device { return d })
 	if err != nil {
 		t.Fatal(err)

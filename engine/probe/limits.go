@@ -19,7 +19,7 @@ func Stated(d backend.Device, host *cost.Device) cost.Stated {
 	s := cost.Stated{
 		API: l.API, Arch: l.Arch, Name: GPUName(d), Kind: composer.DeviceGPU,
 		Units: l.Units, Slots: l.Slots, UnitThreads: l.UnitThreads, Lanes: l.Lanes,
-		Partitions: l.Partitions, Shared: l.Shared, Regs: l.Regs, ThreadRegs: l.ThreadRegs,
+		Partitions: l.Partitions, Shared: l.Shared, GroupShared: l.GroupShared, Regs: l.Regs, ThreadRegs: l.ThreadRegs,
 		L1Bytes: l.L1Bytes, L2Bytes: l.L2Bytes,
 		ClockHz: l.ClockHz, MemClockHz: l.MemClockHz, MemBusBits: l.MemBusBits,
 		Unified: l.Unified, Host: host,

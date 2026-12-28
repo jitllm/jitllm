@@ -57,7 +57,7 @@ func composedEmbedBound(t *testing.T, d backend.Device, positional bool) {
 	}
 	_, codes, err := composer.Default().Form(composer.Request{Graph: g, Formats: map[jlm.Role]jlm.Type{role: jlm.TypeF32},
 		Step:   composer.Step{Rows: R, Page: 1, Keys: 1},
-		Device: composer.Device{Kind: composer.DeviceGPU, Slots: d.Slots(), Lanes: lanes, ExactDiv: composer.ExactDivOn(d.API())}})
+		Device: composer.Device{Kind: composer.DeviceGPU, Slots: d.Slots(), Lanes: lanes, GroupShared: backend.GroupShared(d), ExactDiv: composer.ExactDivOn(d.API())}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/jitllm/jitllm/engine"
-	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/nn"
 )
 
@@ -48,7 +47,7 @@ func cardsOf(t *testing.T, e *Engine, id string, into map[string]int) {
 // turns' card holds part of a model, the other card is not theirs, and the
 // blocks past the first card's room are declined onto the host.
 func TestATwoCardLoadTakesTurns(t *testing.T) {
-	devs := testdevices.Take(t, 2, "cuda:0,cuda:1")
+	devs := twoCards(t)
 	files := []string{"Qwen3-4B-Q4_K_M.jlm", "gemma-3-4b-it-Q4_K_M.jlm"}
 	const n = 16
 	gen := func(e *Engine, id string, started chan<- struct{}) []int32 {

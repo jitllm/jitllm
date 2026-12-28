@@ -1360,28 +1360,9 @@ func (g *devTier) compileCodes(codes []composer.Code) ([]backend.Kernel, error) 
 	}
 	kerns := make([]backend.Kernel, len(codes))
 	errs := make([]error, len(codes))
-	// A code the device holds is taken; of the rest, one of each kernel
-	// compiles and its equals in this form take it after.
-	var todo []int
 	same := make([]int, len(codes))
 	c := &g.kerns
-	c.mu.Lock()
-	for i, cd := range codes {
-		same[i] = i
-		if kerns[i] = c.find(keys[i], cd.GPU); kerns[i] != nil {
-			continue
-		}
-		for _, j := range todo {
-			if keys[j] == keys[i] && reflect.DeepEqual(codes[j].GPU, cd.GPU) {
-				same[i] = j
-				break
-			}
-		}
-		if same[i] == i {
-			todo = append(todo, i)
-		}
-	}
-	c.mu.Unlock()
+	todo := c.findCodes(codes, keys, kerns, same)
 	workers := 1
 	if cc, ok := g.dev.(backend.ConcurrentCompiler); ok && cc.ConcurrentCompile() {
 		workers = min(runtime.GOMAXPROCS(0), len(todo))
@@ -1424,7 +1405,39 @@ func (g *devTier) compileCodes(codes []composer.Code) ([]backend.Kernel, error) 
 		return nil, fmt.Errorf("compiling %s: %w", codes[i].Name, errs[i])
 	}
 	g.KernelsShared += len(codes) - len(todo)
+	c.holdCodes(codes, keys, kerns, same, todo)
+	return kerns, nil
+}
+
+// findCodes takes into kerns each of codes the cache holds, for a caller
+// not holding c.mu; of the rest, one of each kernel is to compile (todo),
+// and same names the code each one's equal in codes is.
+func (c *kernCache) findCodes(codes []composer.Code, keys []uint64, kerns []backend.Kernel, same []int) (todo []int) {
 	c.mu.Lock()
+	defer c.mu.Unlock()
+	for i, cd := range codes {
+		same[i] = i
+		if kerns[i] = c.find(keys[i], cd.GPU); kerns[i] != nil {
+			continue
+		}
+		for _, j := range todo {
+			if keys[j] == keys[i] && reflect.DeepEqual(codes[j].GPU, cd.GPU) {
+				same[i] = j
+				break
+			}
+		}
+		if same[i] == i {
+			todo = append(todo, i)
+		}
+	}
+	return todo
+}
+
+// holdCodes keys the kernels compiled for todo in the cache, and hands
+// each of their equals (same) the one held, for a caller not holding c.mu.
+func (c *kernCache) holdCodes(codes []composer.Code, keys []uint64, kerns []backend.Kernel, same, todo []int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	for _, i := range todo {
 		kerns[i] = c.hold(keys[i], codes[i].GPU, kerns[i])
 	}
@@ -1433,8 +1446,6 @@ func (g *devTier) compileCodes(codes []composer.Code) ([]backend.Kernel, error) 
 			kerns[i] = c.find(keys[j], codes[j].GPU)
 		}
 	}
-	c.mu.Unlock()
-	return kerns, nil
 }
 
 func (f *partForm) close() {
@@ -2320,8 +2331,7 @@ func (sv *servedPart) pagesIn(g *devTier, s backend.Session, bs *blockScratch, i
 	case g.kb.pageFault != PageFaultStale:
 		err = st.fill(g, s, l, nExpert)
 		if n := len(st.items); err == nil && n > 0 {
-			g.MissUpBytes += float64(n * st.pageBytes())
-			g.MissUpSecs += time.Since(tf).Seconds()
+			g.noteUpload(float64(n*st.pageBytes()), time.Since(tf).Seconds())
 		}
 	case st.cached():
 		st.items = st.items[:0]
@@ -2425,8 +2435,7 @@ func (sv *servedPart) admitSplit(g *devTier, s backend.Session, bs *blockScratch
 	st.filled = len(st.items)
 	if st.filled > 0 {
 		g.MissUploads[ph]++
-		g.MissUpBytes += float64(st.filled * st.pageBytes())
-		g.MissUpSecs += time.Since(tf).Seconds()
+		g.noteUpload(float64(st.filled*st.pageBytes()), time.Since(tf).Seconds())
 		g.StreamFills++
 	}
 	left, _ := st.missed()
@@ -2457,6 +2466,9 @@ func (sv *servedPart) splitIn(g *devTier, s backend.Session, bs *blockScratch, i
 		return false, fmt.Errorf("tier: a split of %d picks a row over a selection of %d", k, len(st.sel))
 	}
 	rows := len(st.sel) / k
+	if g.kb.selTrace != nil {
+		g.kb.selTrace(st.li, rows, st.sel)
+	}
 	stand, misses := int32(-1), false
 	for _, e := range st.sel {
 		if at := st.slotOf[e]; at >= 0 && stand < 0 {
@@ -2569,8 +2581,13 @@ func (sv *servedPart) splitIn(g *devTier, s backend.Session, bs *blockScratch, i
 			ah.ran = ah.hi
 			g.SplitAhead++
 		}
-		g.MissHostBytes += float64((rows*k - hits) * st.pageBytes())
-		g.MissHostSecs += time.Since(th).Seconds()
+		g.noteHost(float64((rows*k-hits)*st.pageBytes()), time.Since(th).Seconds())
+		if rows > 1 {
+			union, _ := st.missed()
+			g.MissHostExperts += union
+		} else {
+			g.MissHostExperts += k - hits
+		}
 		sk := w - k
 		for r := range rows {
 			if out.Ran[r] {
@@ -4363,6 +4380,15 @@ func (g *devTier) prewarmComposedHead(narrow bool) (roomless string) {
 		for _, f := range bs.heads {
 			if _, err := g.servedHead(bs, f, bs.hVecs, H); err != nil {
 				g.fail("the composed rows head: " + err.Error())
+				return
+			}
+		}
+		// The greedy tokens of those rows (ragTokens). A tier whose steps are
+		// not stated (Config.StepRows) builds the rows' logits at the first
+		// chunk that wants them (prepRowsHead), and forms nothing then.
+		if g.ragSampleServes() {
+			if _, err := g.servedSampleAt(bs.sampleGraph, H); err != nil {
+				g.fail("the composed rows sample: " + err.Error())
 				return
 			}
 		}

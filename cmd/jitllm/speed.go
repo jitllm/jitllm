@@ -5,6 +5,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"runtime"
@@ -241,7 +242,7 @@ func speedCmd(procStart time.Time, args []string) error {
 		lg, err := st.Prefill(prompt)
 		pp = time.Since(t0)
 		if g, ok := d.(*gpu.GPU); ok && timed {
-			printPromptStreams(g.Stats(), ps0, *p, pp)
+			printPromptStreams(os.Stdout, g.Stats(), ps0, *p, pp)
 		}
 		if err == nil {
 			err = warmHonest(st, len(prompt), lg, m.Cfg.NVocab)
@@ -261,7 +262,7 @@ func speedCmd(procStart time.Time, args []string) error {
 			pprof.StopCPUProfile()
 		}
 		if timed && err == nil {
-			printKernelTimes(ctr, "a prompt", 1)
+			printKernelTimes(os.Stdout, ctr, "a prompt", 1)
 		}
 		if g, ok := d.(*gpu.GPU); ok && measuring {
 			fmt.Fprintln(os.Stdout, "vram with the prompt's instance:")
@@ -396,7 +397,7 @@ func speedCmd(procStart time.Time, args []string) error {
 			printVRAM(os.Stdout, gp.VRAM())
 		}
 		if haveGPU && timed {
-			printHostPerToken(gp.Stats(), acct0, ctr.DriverCalls(), dc0, *n)
+			printHostPerToken(os.Stdout, gp.Stats(), acct0, ctr.DriverCalls(), dc0, *n)
 		}
 		if sp != nil && timed {
 			printSpec(os.Stdout, sp)
@@ -410,7 +411,7 @@ func speedCmd(procStart time.Time, args []string) error {
 			}
 		}
 		if timed {
-			printKernelTimes(ctr, "a token", *n)
+			printKernelTimes(os.Stdout, ctr, "a token", *n)
 		} else {
 			ctr.CUDAKernelTimes()
 		}
@@ -448,13 +449,16 @@ func speedCmd(procStart time.Time, args []string) error {
 				moves+st2.Relocations()+st2.Reclaims(), deviceStats(d))
 			// JITLLM_SPEED_WALL=1: the decode as a fraction of the card's read
 			// wall, measured here (RULE 1). The bytes are the resident
-			// weights, each read once a token by a dense decode.
+			// weights, each read once a token by a dense decode: what the card
+			// holds less its scratch, its parts' buffers and its history pool,
+			// whose sizes follow the split and the context, not the model.
 			if g, ok := d.(*gpu.GPU); ok && os.Getenv("JITLLM_SPEED_WALL") == "1" {
 				if wall, wname, werr := deviceReadWall(2048, 21); werr != nil {
 					fmt.Printf("read wall: %v\n", werr)
 				} else {
 					rate := float64(*n) / tg.Seconds()
-					gb := float64(g.Bytes()) / 1e9
+					st := g.Stats()
+					gb := (float64(g.Bytes()) - float64(st.ScratchBytes+st.ComposedBytes+st.KVPoolBytes)) / 1e9
 					fmt.Printf("eta: %s, %.3f GB/token x %.1f tok/s = %.1f GB/s of a %.1f GB/s read wall = %.1f%%\n",
 						wname, gb, rate, gb*rate, wall, 100*gb*rate/wall)
 				}
@@ -517,15 +521,18 @@ func speedCmd(procStart time.Time, args []string) error {
 // printPromptStreams is what a timed prompt's streamed blocks cost the wall:
 // the drain before each selection read, the fills' reads and puts, the bytes
 // brought to the card and what the space found.
-func printPromptStreams(now, was gpu.Stats, rows int, wall time.Duration) {
+func printPromptStreams(w io.Writer, now, was gpu.Stats, rows int, wall time.Duration) {
 	ms := func(a, b time.Duration) float64 { return float64((a - b).Microseconds()) / 1e3 }
-	fmt.Printf("prompt of %d rows, wall %.0f ms: streamed blocks drain %.0f ms, fill read %.0f ms, put %.0f ms (host-to-device %.0f ms for %.0f MiB, %.2f GiB/s); "+
-		"%d fills, %d mid-block reads, %d missed pages, %d found, %d split steps\n",
+	fmt.Fprintf(w, "prompt of %d rows, wall %.0f ms: streamed blocks drain %.0f ms, fill read %.0f ms, put %.0f ms (host-to-device %.0f ms for %.0f MiB, %.2f GiB/s); "+
+		"%d fills, %d mid-block reads, %d missed pages, %d found, %d split steps (%d hit, %d missed); "+
+		"missed experts uploaded %.1f MiB in %.1f ms, run on the host %.1f MiB in %.1f ms (an expert read once for every row that picked it: %d distinct experts)\n",
 		rows, float64(wall.Microseconds())/1e3, ms(now.TStreamWait, was.TStreamWait), ms(now.TStreamRead, was.TStreamRead), ms(now.TStreamPut, was.TStreamPut),
 		ms(now.TStreamH2D, was.TStreamH2D), float64(now.StreamBytes-was.StreamBytes)/(1<<20),
 		float64(now.StreamBytes-was.StreamBytes)/(1<<30)/max((now.TStreamH2D-was.TStreamH2D).Seconds(), 1e-9),
 		now.StreamFills-was.StreamFills, now.MidReads-was.MidReads, now.StreamCacheMisses-was.StreamCacheMisses,
-		now.StreamCacheHits-was.StreamCacheHits, now.SplitSteps-was.SplitSteps)
+		now.StreamCacheHits-was.StreamCacheHits, now.SplitSteps-was.SplitSteps, now.SplitHits-was.SplitHits, now.SplitMisses-was.SplitMisses,
+		(now.MissUpBytes-was.MissUpBytes)/(1<<20), (now.MissUpSecs-was.MissUpSecs)*1e3,
+		(now.MissHostBytes-was.MissHostBytes)/(1<<20), (now.MissHostSecs-was.MissHostSecs)*1e3, now.MissHostExperts-was.MissHostExperts)
 }
 
 // printHostPerToken prints a timed decode's streamed-expert, upload and driver
@@ -533,10 +540,10 @@ func printPromptStreams(now, was gpu.Stats, rows int, wall time.Duration) {
 // counters per token over the decode's n. Where the host thread's wall went --
 // staging, the submit closure with the waits inside it, the read -- is
 // printTokenAccount's.
-func printHostPerToken(now, was gpu.Stats, dnow, dwas backend.DriverCalls, n int) {
+func printHostPerToken(w io.Writer, now, was gpu.Stats, dnow, dwas backend.DriverCalls, n int) {
 	us := func(a, b time.Duration) float64 { return float64((a - b).Microseconds()) / float64(n) }
 	fn := float64(n)
-	fmt.Printf("streamed experts per token: %.1f selected found, %.1f missed; %.1f fills; %.1f mid-block reads; split %.1f hit %.1f missed; "+
+	fmt.Fprintf(w, "streamed experts per token: %.1f selected found, %.1f missed; %.1f fills; %.1f mid-block reads; split %.1f hit %.1f missed; "+
 		"uploaded %.2f MiB in %.0f us, run on the host %.2f MiB in %.0f us; wait %.0f us, host read %.0f us, put %.0f us; %.1f card blocks, %.1f redone\n",
 		float64(now.StreamCacheHits-was.StreamCacheHits)/fn, float64(now.StreamCacheMisses-was.StreamCacheMisses)/fn,
 		float64(now.StreamFills-was.StreamFills)/fn, float64(now.MidReads-was.MidReads)/fn,
@@ -549,30 +556,30 @@ func printHostPerToken(now, was gpu.Stats, dnow, dwas backend.DriverCalls, n int
 		if steps := now.MissArmSteps[a] - was.MissArmSteps[a]; steps > 0 {
 			pages := now.MissArmPages[a] - was.MissArmPages[a]
 			secs := now.MissArmSecs[a] - was.MissArmSecs[a]
-			fmt.Printf("missing one-row steps %s: %.1f a token, %d pages, %.1f us a step, %.1f us a page, %.0f us a token\n",
+			fmt.Fprintf(w, "missing one-row steps %s: %.1f a token, %d pages, %.1f us a step, %.1f us a page, %.0f us a token\n",
 				name, float64(steps)/fn, pages, secs*1e6/float64(steps), secs*1e6/float64(pages), secs*1e6/fn)
 		}
 	}
 	for a, name := range [2]string{"uploaded", "run on the host"} {
 		for m := 1; m < len(now.MissByN[a]); m++ {
 			if c := now.MissByN[a][m] - was.MissByN[a][m]; c > 0 {
-				fmt.Printf("  %s, %d page(s) a step: %d steps, %.1f us a step\n", name, m, c, (now.MissBySecs[a][m]-was.MissBySecs[a][m])*1e6/float64(c))
+				fmt.Fprintf(w, "  %s, %d page(s) a step: %d steps, %.1f us a step\n", name, m, c, (now.MissBySecs[a][m]-was.MissBySecs[a][m])*1e6/float64(c))
 			}
 		}
 	}
-	fmt.Printf("expert upload per token: sheet lookup %.0f us, gather %.0f us, host-to-device %.0f us for %.2f MiB (%.2f GiB/s); %.1f plane(s) direct, %.1f from frames, %.1f pinned, %.1f gathered, %.1f staged\n",
+	fmt.Fprintf(w, "expert upload per token: sheet lookup %.0f us, gather %.0f us, host-to-device %.0f us for %.2f MiB (%.2f GiB/s); %.1f plane(s) direct, %.1f from frames, %.1f pinned, %.1f gathered, %.1f staged\n",
 		us(now.TStreamSheet, was.TStreamSheet), us(now.TStreamCopy, was.TStreamCopy), us(now.TStreamH2D, was.TStreamH2D),
 		float64(now.StreamBytes-was.StreamBytes)/fn/(1<<20),
 		float64(now.StreamBytes-was.StreamBytes)/(1<<30)/max((now.TStreamH2D-was.TStreamH2D).Seconds(), 1e-9),
 		float64(now.StreamDirect-was.StreamDirect)/fn, float64(now.StreamFromFrame-was.StreamFromFrame)/fn,
 		float64(now.StreamPinned-was.StreamPinned)/fn, float64(now.StreamGathered-was.StreamGathered)/fn, float64(now.StreamStaged-was.StreamStaged)/fn)
-	fmt.Printf("space so far: %d slots, %d shrink(s), %d cache(s) dropped, %d space(s) made, %d yield(s), %d cross-block eviction(s), %d hits, %d misses\n",
+	fmt.Fprintf(w, "space so far: %d slots, %d shrink(s), %d cache(s) dropped, %d space(s) made, %d yield(s), %d cross-block eviction(s), %d hits, %d misses\n",
 		now.StreamCacheSize, now.SpaceShrinks, now.CachesDropped, now.SpacesMade, now.SpaceYields, now.CrossBlockEvictions, now.StreamCacheHits, now.StreamCacheMisses)
-	fmt.Printf("scan so far: %d lookups of %d selected\n", now.ScanLookups, now.ScanPages)
-	fmt.Printf("pieces per token: %.1f replayed, %.2f captured, %.2f declined\n",
+	fmt.Fprintf(w, "scan so far: %d lookups of %d selected\n", now.ScanLookups, now.ScanPages)
+	fmt.Fprintf(w, "pieces per token: %.1f replayed, %.2f captured, %.2f declined\n",
 		float64(now.PieceReplays-was.PieceReplays)/fn, float64(now.PieceCaptures-was.PieceCaptures)/fn, float64(now.PieceDeclined-was.PieceDeclined)/fn)
 	per := func(a, b int64) float64 { return float64(a-b) / float64(n) }
-	fmt.Printf("driver per token: %.1f launches issued one by one, %.1f replays, %.1f writes (%.1f copies), %.1f waits\n",
+	fmt.Fprintf(w, "driver per token: %.1f launches issued one by one, %.1f replays, %.1f writes (%.1f copies), %.1f waits\n",
 		per(dnow.Launches, dwas.Launches), per(dnow.Replays, dwas.Replays), per(dnow.Writes, dwas.Writes),
 		per(dnow.Copies, dwas.Copies), per(dnow.Syncs, dwas.Syncs))
 }
@@ -659,9 +666,9 @@ func sessionsRun(attach func(int) (*engine.Instance, error), prompt []int32, k, 
 			return err
 		}
 		if joint {
-			printKernelTimes(ctr, fmt.Sprintf("a step of %d sessions together", k), n)
+			printKernelTimes(os.Stdout, ctr, fmt.Sprintf("a step of %d sessions together", k), n)
 		} else {
-			printKernelTimes(ctr, fmt.Sprintf("a step of %d sessions one after another", k), n)
+			printKernelTimes(os.Stdout, ctr, fmt.Sprintf("a step of %d sessions one after another", k), n)
 		}
 		if joint {
 			together = append(together, rate)
@@ -694,7 +701,7 @@ func tierCounters(d nn.LayerDevice) *backend.Counters {
 // captured graph; a prompt's are an event pair around each launch, since a
 // prompt chunk is not captured (scripts/kshim.c with KSHIM_DIRECT=1 takes the
 // same of the baseline's prompt).
-func printKernelTimes(ctr *backend.Counters, unit string, steps int) {
+func printKernelTimes(w io.Writer, ctr *backend.Counters, unit string, steps int) {
 	us, cnt := ctr.CUDAKernelTimes()
 	if len(us) == 0 {
 		return
@@ -710,20 +717,20 @@ func printKernelTimes(ctr *backend.Counters, unit string, steps int) {
 		}
 	}
 	if trialN > 0 {
-		fmt.Printf("cuda kernel timing: %.1f us in %d tuner-trial launches beside the work, not counted below\n", trialUS, trialN)
+		fmt.Fprintf(w, "cuda kernel timing: %.1f us in %d tuner-trial launches beside the work, not counted below\n", trialUS, trialN)
 	}
 	names := slices.SortedFunc(maps.Keys(us), func(a, b string) int { return cmp.Compare(us[b], us[a]) })
 	tot := 0.0
 	for _, k := range names {
 		tot += us[k]
 	}
-	fmt.Printf("cuda kernel timing: %.1f us of kernels %s\n", tot/float64(steps), unit)
+	fmt.Fprintf(w, "cuda kernel timing: %.1f us of kernels %s\n", tot/float64(steps), unit)
 	rows := 25
 	if v, err := strconv.Atoi(os.Getenv("JITLLM_CUDA_KERNEL_ROWS")); err == nil && v > 0 {
 		rows = v
 	}
 	for _, k := range names[:min(rows, len(names))] {
-		fmt.Printf("  %9.1f us %6.1f  %s\n", us[k]/float64(steps), float64(cnt[k])/float64(steps), k)
+		fmt.Fprintf(w, "  %9.1f us %6.1f  %s\n", us[k]/float64(steps), float64(cnt[k])/float64(steps), k)
 	}
 }
 

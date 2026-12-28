@@ -50,6 +50,9 @@ type ioPlan struct {
 	// chunks its source takes in (fromSource, adopt).
 	ranges []Range
 	adopt  []run
+	// held and miss are a page-in's runs split by what its source holds
+	// (splitHeld).
+	held, miss []run
 }
 
 func (f *Frames) getPlan() *ioPlan {

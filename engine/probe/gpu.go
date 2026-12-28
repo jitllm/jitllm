@@ -58,6 +58,7 @@ func GPU(d backend.Device) (cost.Device, error) {
 	if u, ok := d.(backend.MultiprocessorDevice); ok {
 		out.Units = u.Multiprocessors()
 	}
+	out.GroupShared = backend.GroupShared(d)
 	p, err := newGPUProbe(d)
 	if err != nil {
 		return out, err

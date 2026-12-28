@@ -11,9 +11,8 @@ import (
 
 // TestTwoInstancesKeepTheirOwnOptions checks two instances of one model each
 // keep their own options, rather than the second NewInstance reconfiguring
-// the first through shared state (a silent failure). The two knobs are read
-// back through the instance APIs that consume them, and the arms must
-// disagree on every one.
+// the first through shared state (a silent failure). The knob is read back
+// through the instance API that consumes it, and the arms must disagree.
 func TestTwoInstancesKeepTheirOwnOptions(t *testing.T) {
 	m, err := model.Open(jlmOf(t, testmodels.Path("tinyllama-1.1b-q3_K_M.gguf")))
 	if err != nil {
@@ -24,16 +23,14 @@ func TestTwoInstancesKeepTheirOwnOptions(t *testing.T) {
 	type arm struct {
 		name  string
 		opts  []Option
-		pair  int
 		kvF16 bool
 	}
 	arms := []arm{
-		{"A", []Option{WithAttnPair(0), WithKVF16(false)}, 0, false},
-		{"B", []Option{WithAttnPair(3), WithKVF16(true)}, 3, true},
+		{"A", []Option{WithKVF16(false)}, false},
+		{"B", []Option{WithKVF16(true)}, true},
 	}
-	// The arms must differ in every axis, or an axis proves nothing.
-	if arms[0].pair == arms[1].pair || arms[0].kvF16 == arms[1].kvF16 {
-		t.Fatal("the two arms must disagree on every knob; this gate would prove nothing")
+	if arms[0].kvF16 == arms[1].kvF16 {
+		t.Fatal("the two arms must disagree; this gate would prove nothing")
 	}
 
 	// Make both before observing either: a clobber happens at the second.
@@ -44,10 +41,6 @@ func TestTwoInstancesKeepTheirOwnOptions(t *testing.T) {
 	}
 	for i, a := range arms {
 		s := ins[i]
-		if got := s.AttnPair(); got != a.pair {
-			t.Errorf("%s: AttnPair() = %d, want %d -- it read the other instance's option",
-				a.name, got, a.pair)
-		}
 		if got := s.KVIsF16(); got != a.kvF16 {
 			t.Errorf("%s: KVIsF16() = %v, want %v -- it read the other instance's option",
 				a.name, got, a.kvF16)
@@ -117,7 +110,7 @@ func TestConcurrentInstancesKeepTheirOptions(t *testing.T) {
 			defer wg.Done()
 			// Alternating arms, so a clobber lands on a neighbour rather than
 			// on an identical value.
-			ins[i], errs[i] = NewInstance(m, 32, WithAttnPair(3*(i%2)), WithKVF16(i%2 == 1))
+			ins[i], errs[i] = NewInstance(m, 32, WithKVF16(i%2 == 1))
 		}(i)
 	}
 	wg.Wait()
@@ -134,9 +127,6 @@ func TestConcurrentInstancesKeepTheirOptions(t *testing.T) {
 		}
 	}
 	for i, s := range ins {
-		if got, want := s.AttnPair(), 3*(i%2); got != want {
-			t.Errorf("instance %d: AttnPair() = %d, want %d", i, got, want)
-		}
 		if got, want := s.KVIsF16(), i%2 == 1; got != want {
 			t.Errorf("instance %d: KVIsF16() = %v, want %v", i, got, want)
 		}
