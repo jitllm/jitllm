@@ -1648,6 +1648,19 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 			g.rememberNoRoom()
 		}
 	}()
+	// A stream mark this offer set (a block that would take the slot the
+	// streamed blocks swap through) goes with a decline, a decline by its
+	// forms included. Left behind, a later offer of the block skips the
+	// question and admits it streamed beside a resident block it may never
+	// page out, and its first page-in finds no victim.
+	selfMarked := false
+	defer func() {
+		if selfMarked && !placed {
+			g.mu.Lock()
+			defer g.mu.Unlock()
+			delete(g.stream, li)
+		}
+	}()
 	g.knowLinks()
 	fr, pin, ferr := g.offerFrames(li, p, w)
 	if ferr != nil {
@@ -1993,6 +2006,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 			return false
 		}
 		g.stream[li] = true
+		selfMarked = true
 	}
 	// A streamed block is admitted into the swap slot (openSlot).
 	if g.stream[li] {
