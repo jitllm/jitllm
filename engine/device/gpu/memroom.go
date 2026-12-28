@@ -139,9 +139,9 @@ func (g *GPU) Shrink(i int, to uint64) {
 // Trim lowers device i's budget, and its pool's limit by as much, to what
 // the device charges and reserves now plus keep, where that is below the
 // budget: the part of a growth a placement did not take. It lowers neither
-// below its limit at the device's opening, and a device trimmed is never over
-// (what it charges is under the budget it leaves). It reports the budget it
-// left.
+// below its limit at the device's opening, nor the pool below what its
+// devices charge plus keep, and a device trimmed is never over (what it
+// charges is under the budget it leaves). It reports the budget it left.
 func (g *GPU) Trim(i int, keep uint64) uint64 {
 	d := g.devs[i]
 	var limit uint64
@@ -156,7 +156,7 @@ func (g *GPU) Trim(i int, keep uint64) uint64 {
 		}
 		if p := d.pool; p != nil && !p.Host() {
 			p.mu.Lock()
-			if pt := max(sat(p.limit, limit-to), d.keepPool, p.used, 1); p.limit != 0 && pt < p.limit {
+			if pt := max(sat(p.limit, limit-to), d.keepPool, p.used+keep, 1); p.limit != 0 && pt < p.limit {
 				p.setLimit(pt)
 			}
 			p.mu.Unlock()

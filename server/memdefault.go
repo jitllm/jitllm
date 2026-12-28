@@ -250,7 +250,8 @@ func (p *DefaultMemoryPolicy) reopen(e *Engine, models []*LoadedModel, c MemoryC
 		if _, full := lm.whyNoDevice(); g == nil && !full {
 			continue
 		}
-		if g != nil && (g.PassedForRoom() == nil || !roomOn(g, c)) {
+		room := roomOn(g, c)
+		if g != nil && (g.PassedForRoom() == nil || room < memBand) {
 			continue
 		}
 		waiting = true
@@ -260,32 +261,38 @@ func (p *DefaultMemoryPolicy) reopen(e *Engine, models []*LoadedModel, c MemoryC
 		p.tried[lm] = time.Now()
 		p.trying[lm] = true
 		e.tries.Add(1)
-		go p.try(e, lm, g)
+		go p.try(e, lm, g, room)
 	}
 	return waiting
 }
 
-// roomOn reports whether a card of tier g has a band of room in c.
-func roomOn(g *gpu.GPU, c MemoryChange) bool {
+// roomOn is the most room a card of tier g has in c, none for no tier.
+func roomOn(g *gpu.GPU, c MemoryChange) uint64 {
+	var most uint64
+	if g == nil {
+		return 0
+	}
 	for _, r := range g.Rooms() {
 		for _, d := range c.Cards {
-			if d.Key == r.Key && d.Room() >= memBand {
-				return true
+			if d.Key == r.Key {
+				most = max(most, d.Room())
 			}
 		}
 	}
-	return false
+	return most
 }
 
 // try is one of reopen's opens of lm's devices, old the tier it replaces
-// (nil: the model has none). The open takes no lock; a tier that opens --
-// for old, one that passed no backend over -- is set in place between the
-// policy's calls (Engine.memMu, which an unload holds, and the policy's own
-// lock), every block coming home from old first (Engine.seatTier), and its
-// blocks placed onto the budget the card opens with as the load would have
-// placed them, measured as a promotion from the rate before the open
-// (place). The watch is told, as of a load that ended.
-func (p *DefaultMemoryPolicy) try(e *Engine, lm *LoadedModel, old *gpu.GPU) {
+// (nil: the model has none) and room the card's room at the call. The open
+// takes no lock; a tier that opens -- for old, one that passed no backend
+// over -- is set in place between the policy's calls (Engine.memMu, which an
+// unload holds, and the policy's own lock), every block coming home from old
+// first (Engine.seatTier), and its blocks placed, measured as a promotion
+// from the rate before the open (place): a reopened card's onto the budget
+// it opens with, as the load would have placed them, and a replacing one's
+// onto room past it too, since the card's pool is the one old sized on a
+// full card. The watch is told, as of a load that ended.
+func (p *DefaultMemoryPolicy) try(e *Engine, lm *LoadedModel, old *gpu.GPU, room uint64) {
 	defer e.tries.Done()
 	g, err := e.reopenOpen(lm)
 	e.memMu.Lock()
@@ -308,10 +315,11 @@ func (p *DefaultMemoryPolicy) try(e *Engine, lm *LoadedModel, old *gpu.GPU) {
 		p.Swaps.Add(1)
 	} else {
 		p.Reopens.Add(1)
+		room = 0
 	}
 	for _, d := range e.memRead().Cards {
 		if g, i := cardOf(lm, d.Key); g != nil && !d.Unified && !g.Rooms()[i].Stated {
-			p.placeFrom(e, lm, g, i, d, 0, at)
+			p.placeFrom(e, lm, g, i, d, room, at)
 			break
 		}
 	}
@@ -463,7 +471,8 @@ func (p *DefaultMemoryPolicy) placeFrom(e *Engine, lm *LoadedModel, g *gpu.GPU, 
 // own forming sizes -- so the growth is the room, and landed trims what the
 // placement left of it (gpu.GPU.Trim): the blocks land in one growth, and
 // the budget keeps what they took and their history's room. A model whose
-// estimate (want) the card's budget already covers takes no growth.
+// estimate (want) the card's budget and its pool already cover takes no
+// growth.
 func (p *DefaultMemoryPolicy) offer(e *Engine, lm *LoadedModel, g *gpu.GPU, i int, pg *pendingGrow, room uint64) {
 	k := growKey{lm, pg.card.Key}
 	limit := lm.m.Cfg.NLayer
@@ -476,7 +485,7 @@ func (p *DefaultMemoryPolicy) offer(e *Engine, lm *LoadedModel, g *gpu.GPU, i in
 	}
 	r := g.Rooms()[i]
 	pg.used = r.Used
-	if room > 0 && r.Used+need > r.Limit {
+	if room > 0 && (r.Used+need > r.Limit || r.PoolLimit > 0 && r.PoolUsed+need > r.PoolLimit) {
 		g.Grow(i, room)
 		p.grown[k] += room
 		pg.grant += room
