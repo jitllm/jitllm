@@ -41,8 +41,12 @@ func prefillMatchesForward(t *testing.T, opts ...Option) {
 	t.Run("exact-gemm", func(t *testing.T) {
 		prefillVsForwardOpts(t, path, true, append([]Option{withCPUFloat()}, opts...)...)
 	})
+	// The int8 forms, one model per packed type, each side held to the
+	// float forms within its type's band (shippedTypes).
 	t.Run("shipped", func(t *testing.T) {
-		prefillVsForward(t, path, false, opts...)
+		for _, s := range shippedTypes() {
+			t.Run(s.typ.String(), func(t *testing.T) { shippedVsFloat(t, s, opts...) })
+		}
 	})
 	// The prompt and the forward loop both on the composed CPU's blocks --
 	// the prompt's rows through its form of several rows -- held to the
@@ -219,11 +223,7 @@ func prefillVsForwardModel(t *testing.T, m *model.Model, exact bool, minTok int,
 		return s
 	}
 
-	// A prompt longer than one chunk, so the cross-chunk causal bound is
-	// exercised rather than assumed.
-	text := "The capital of France is Paris, and the capital of " +
-		"Germany is Berlin, and the capital of Italy is Rome, and the capital " +
-		"of Spain is Madrid, and the capital of Portugal is"
+	text := prefillText
 	full := m.Vocab.Encode(text, true)
 	if minTok > 0 {
 		if full = m.Vocab.Encode(strings.Repeat(text+" Lisbon. ", minTok/len(full)+1), true); len(full) < minTok {
@@ -292,9 +292,21 @@ func prefillVsForwardModel(t *testing.T, m *model.Model, exact bool, minTok int,
 		t.Logf("last-token logits NMSE %.3e", nmse)
 	}
 
-	// The KV cache is the real product of prefill: decode from both sessions
-	// and require identical token ids. A wrong cache diverges at step 0 or 1;
-	// 16 steps stays short of where rounding-level gaps flip greedy argmaxes.
+	decodeAgrees(t, ref, batch, want, got)
+}
+
+// prefillText is the prompt the prefill gates read: longer than one chunk,
+// so the cross-chunk causal bound is exercised rather than assumed.
+const prefillText = "The capital of France is Paris, and the capital of " +
+	"Germany is Berlin, and the capital of Italy is Rome, and the capital " +
+	"of Spain is Madrid, and the capital of Portugal is"
+
+// decodeAgrees decodes from session ref, at logits want, and session batch,
+// at got, and requires the same ids: the KV cache is the real product of
+// prefill. A wrong cache diverges at step 0 or 1; 16 steps stays short of
+// where rounding-level gaps flip greedy argmaxes.
+func decodeAgrees(t *testing.T, ref, batch *Instance, want, got []float32) {
+	var err error
 	const steps = 16
 	for i := 0; i < steps; i++ {
 		a, b := Greedy(want), Greedy(got)

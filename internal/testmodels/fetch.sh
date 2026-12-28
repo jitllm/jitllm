@@ -104,6 +104,14 @@
 #         llama-quantize --allow-requantize --pure Qwen3-0.6B-Q8_0.gguf \
 #             Qwen3-0.6B-Q4_K-pure.gguf Q4_K
 #
+#   Qwen3-0.6B-<T>-pure.gguf for T in Q3_K Q4_0 Q5_0 Q5_1 Q5_K Q6_K -- the
+#     same, one file per packed type, for the shipped prefill gate (build
+#     12608; sha256 Q3_K 857edcacf7dd3a09, Q4_0 d79e900e878d819e, Q5_0
+#     eb44208853303a30, Q5_1 6f71d46bd3db0a96, Q5_K 080bf2af0c3b3438, Q6_K
+#     fe457e1c2490c7c5):
+#         llama-quantize --allow-requantize --pure Qwen3-0.6B-Q8_0.gguf \
+#             Qwen3-0.6B-<T>-pure.gguf <T>
+#
 #   Fixtures a test writes into its own temp dir (a.gguf, broken.gguf,
 #   model.gguf, m.jlm, out.jlm and the like).
 set -eu
