@@ -290,6 +290,12 @@ type Config struct {
 	// NoScratchReserve builds the batched scratch at the first prompt, as the
 	// device did before the reservation: the other arm of its gates.
 	NoScratchReserve bool
+	// PromptBesideStepLogits reserves a prompt width only beside a ragged
+	// step's per-row logits where the caller states a step (StepRows), as
+	// the device did before a prompt kept a width they do not fit beside
+	// (reserveScratch): the violation arm of the gate that it keeps one, and
+	// the other arm of its measurement.
+	PromptBesideStepLogits bool
 	// StreamExperts places a mixture's blocks without their routed bank: gate,
 	// up and down hold NExpertUsed sheets each and are refilled every token
 	// from the host, out of the selection the router produced. See streamBank.
@@ -2483,8 +2489,10 @@ type devShared struct {
 	readsOnce sync.Once
 	reads     chan streamJob
 	readsQuit chan struct{}
-	// name is Slot.Name.
-	name string
+	// name is Slot.Name, and canon the name the device's backend and
+	// ordinal give it (canonicalName): a device opened by auto, all or a
+	// bare backend has no Slot.Name, and a placement names it by canon.
+	name, canon string
 	// borrowed says dev is another tier's (a sibling's, owner.go): Close
 	// leaves it open.
 	borrowed bool
@@ -2832,6 +2840,7 @@ func (g *GPU) addSlot(i int, s Slot) {
 		why:        why,
 		ord:        i,
 		name:       DeviceName(s.Name),
+		canon:      canonicalName(s.Dev),
 		res:        map[resKey]*resident{},
 		limit:      limit,
 		floor:      s.Floor,

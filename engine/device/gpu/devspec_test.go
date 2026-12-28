@@ -314,3 +314,50 @@ func TestAutoOffersEveryCardOfItsBackend(t *testing.T) {
 		})
 	}
 }
+
+// TestAPlacementNamesADeviceAutoOpened: a device opened by a bare backend or
+// by auto has no name of its -devices entry, and a placement still names it
+// by its backend and ordinal: a tier opened by `cuda` over three cards finds
+// cuda:0, cuda:1 and cuda:2, and one opened by `auto` finds every card auto
+// kept, by the name -devices cuda:N would have given it. A name no device
+// has is still refused, and the refusal lists the names there are.
+//
+// VIOLATION SIGNATURE. Resolving by the -devices entry's name alone refuses
+// every one: `tier: no device named "cuda:0" is attached (named devices: [])`.
+func TestAPlacementNamesADeviceAutoOpened(t *testing.T) {
+	for _, spec := range []string{"cuda", "auto"} {
+		t.Run(spec, func(t *testing.T) {
+			_, b := fakeHost(t)
+			b.openEach = func(o backend.Opts) []backend.Device {
+				var out []backend.Device
+				if d, err := b.openCUDA(0, o); err == nil {
+					out = append(out, d)
+				}
+				return out
+			}
+			g, err := OpenWith(WithAdmit(testdevices.Admit()), WithDevices(spec), WithHostBudget(boxHost), WithDeviceTune(TuneOff), withBackends(b))
+			if err != nil {
+				t.Fatalf("-devices %s: %v", spec, err)
+			}
+			defer g.Close()
+			if len(g.devs) < 2 {
+				t.Fatalf("-devices %s opened %d device(s); the gate needs several to tell them apart", spec, len(g.devs))
+			}
+			for i, d := range g.devs {
+				want := "cuda:" + strconv.Itoa(ordinalOf(d.dev))
+				got, err := g.device(want)
+				if err != nil {
+					t.Fatalf("device %d of -devices %s: %v", i, spec, err)
+				}
+				if got != d {
+					t.Fatalf("%s resolved to device %d of -devices %s, want %d", want, got.ord, spec, i)
+				}
+			}
+			_, err = g.device("cuda:7")
+			if err == nil || !strings.Contains(err.Error(), "cuda:0") {
+				t.Fatalf("cuda:7 on -devices %s: %v, want a refusal listing the devices there are", spec, err)
+			}
+			t.Logf("-devices %s: %d devices named by backend and ordinal; cuda:7 refused: %v", spec, len(g.devs), err)
+		})
+	}
+}

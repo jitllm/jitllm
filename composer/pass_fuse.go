@@ -103,26 +103,27 @@ func (f Fuse) joinsThen(p, c *Kernel, ks []*Kernel) (Operand, int, bool) {
 	if !allowed || p.Work || c.Work || p.Group > 0 || c.Group > 0 || !sameSpace(p, c) || len(p.Loops) == 0 {
 		return Operand{}, 0, false
 	}
+	// c's own reads come first: soleReader reads every kernel's nodes.
+	var hs []int
 	for i, s := range p.Stores {
 		if s.Barrier || s.Run || s.At != -1 {
 			continue
 		}
 		o := p.Bufs[s.Buf].Operand
-		if !soleReader(ks, c, o) {
-			continue
-		}
 		fixed := true
 		any := false
-		hs := c.Homes()
 		for j, nd := range c.Nodes {
 			if nd.Op == OpLoad && c.Bufs[nd.Buf].Operand == o {
 				any = true
+				if hs == nil {
+					hs = c.Homes()
+				}
 				if hs[j] >= 0 {
 					fixed = false
 				}
 			}
 		}
-		if any && fixed {
+		if any && fixed && soleReader(ks, c, o) {
 			return o, i, true
 		}
 	}

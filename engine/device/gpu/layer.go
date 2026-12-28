@@ -80,6 +80,9 @@ type layer struct {
 	// linear says this block runs a recurrent mixer instead of attention. It
 	// is set from the plan, not inferred from a nil weight.
 	linear bool
+	// speculates is a linear block an instance that may speculate placed
+	// (nn.LayerPlan.Speculates): its placement forms its keep form.
+	speculates bool
 	// withAttn is a block that runs attention beside its mixer (its graph
 	// appends to a history or reads another block's, graphAttends): it reads
 	// a KV history and keeps a recurrent state both.
@@ -1572,6 +1575,10 @@ type blockScratch struct {
 	// instNoRoom says a composed instance at the scratch's rows did not fit
 	// the budget (promptInst): the reserved width narrows (fitReserved).
 	instNoRoom bool
+	// stepless says the scratch was reserved without a ragged step's per-row
+	// logits beside it, none fitting (reserveScratch): it narrows as a card
+	// stating no step does.
+	stepless bool
 	// csAt is the model's rotary table i for i past the first (cs is the
 	// first), allocated for each table the plan carries (LayerPlan.RopeTabs).
 	csAt [nn.MaxRopeTables]backend.Buf
@@ -1795,6 +1802,10 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 			g.fail(fmt.Sprintf("block %d: offered with a graph other than the one this device holds for it", li))
 			return false
 		}
+		// An instance that may speculate has the block's keep form formed
+		// by this placement (promptServed), where the block's first holder
+		// formed none.
+		l.speculates = l.speculates || l.linear && p.Speculates
 		defer func() {
 			if placed {
 				l.join(sid)
@@ -2250,6 +2261,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 	// the plan's NKVHead/HeadDim are the model-wide attention shape.
 	linear := p.Recurrent.Keeps()
 	l.linear = linear
+	l.speculates = linear && p.Speculates
 	l.recS, l.recC = p.Recurrent.StateLen, p.Recurrent.ConvState
 	l.withAttn = linear && graphAttends(p.Graph)
 	l.noRuns = p.Graph.AttendNoRuns()

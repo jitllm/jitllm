@@ -53,13 +53,25 @@ func TestClientSendsItsKey(t *testing.T) {
 	}
 }
 
+// unused is an address no service answers on: a listener that closes every
+// connection it takes, held until the test ends. A port picked and let go
+// can be bound by another package's server before the probe reaches it.
 func unused(t *testing.T) string {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
+	t.Cleanup(func() { l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
 	return l.Addr().String()
 }
 

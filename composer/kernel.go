@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync/atomic"
 
 	"github.com/jitllm/jitllm/composer/ir"
 )
@@ -44,6 +43,10 @@ type Kernel struct {
 	// Quarter is the primitive's Facts.Quarter, as nodes.
 	Quarter   *Quarter
 	Positions *Positions
+	// Uninduced, where set, is a kernel whose carried iterations had a
+	// vector word read an iteration no broadcast was made of: its scalar
+	// loops keep their iterations where scalar code reads them (Induction).
+	Uninduced bool
 	// Uninit, where set, is a kernel whose initializer takes (Cursor.Init)
 	// the registers refused: its cursors take none.
 	Uninit bool
@@ -179,13 +182,6 @@ type Kernel struct {
 	Lines []AheadLine
 	// vwords, while a register binding runs, keeps its VectorWords.
 	vwords *vectorMemo
-	// serial and fanned are set at the start of each pass (Profile.counted):
-	// whether the pass walks its kernels one at a time, and the count the
-	// passes that walked them side by side add to (eachKernelPar).
-	serial bool
-	fanned *atomic.Int64
-	// fan is the registry's Fan, set with them.
-	fan Fan
 }
 
 // Arg is the call's argument word at byte offset Field: the address of

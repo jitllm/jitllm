@@ -46,7 +46,10 @@ func TestAHistoryOutgrowsItsCard(t *testing.T) {
 	}{{"measured", HistoryMeasured}, {"cpu", HistoryToCPU}, {"home", HistoryHome}, {"ample", HistoryMeasured}} {
 		for _, way := range []string{"alone", "stepped"} {
 			t.Run(arm.name+"/"+way, func(t *testing.T) {
-				g, err := openGPU(t, gpu.WithDevices(spec), gpu.WithDeviceTune(gpu.TuneOff), gpu.WithConfig(func(c *gpu.Config) {
+				// No step width: the rows' walks it forms are optional parts
+				// the card gives back before any history moves, and their
+				// room would take the history's next page.
+				g, err := openGPU(t, gpu.WithDevices(spec), gpu.WithDeviceTune(gpu.TuneOff), noStepWidth(), gpu.WithConfig(func(c *gpu.Config) {
 					c.KVPage = 64 // a page every 64 positions: the history grows several times
 				}))
 				if err != nil || g == nil {

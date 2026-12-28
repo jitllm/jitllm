@@ -206,7 +206,7 @@ func TestEveryKernelFieldIsInItsWords(t *testing.T) {
 			for i := range v.NumField() {
 				f := v.Type().Field(i)
 				fv := settable(v.Field(i))
-				if top && (f.Name == "vwords" || f.Name == "serial" || f.Name == "fanned" || f.Name == "fan") {
+				if top && f.Name == "vwords" {
 					continue
 				}
 				visit(fv, path+"."+f.Name, false)
@@ -343,7 +343,7 @@ func fill(v reflect.Value, top bool) {
 		case reflect.Struct:
 			for i := range v.NumField() {
 				name := v.Type().Field(i).Name
-				if top && (name == "vwords" || name == "serial" || name == "fanned" || name == "fan") {
+				if top && name == "vwords" {
 					continue
 				}
 				at(settable(v.Field(i)), false)

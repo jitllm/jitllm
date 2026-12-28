@@ -1,6 +1,10 @@
 package composer
 
-import "github.com/jitllm/jitllm/composer/ir"
+import (
+	"slices"
+
+	"github.com/jitllm/jitllm/composer/ir"
+)
 
 // Induction carries a loop's iteration as a value where the code reads it
 // as data rather than as an address: a sum of the loop from 0, one more
@@ -17,8 +21,20 @@ func (Induction) Name() string { return "induction" }
 func (p Induction) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKernels(p, ks, d) }
 
 func (p Induction) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	m := p.induce(k, k.Uninduced)
+	if m == nil {
+		return nil, false, nil
+	}
+	return []*Kernel{m}, true, nil
+}
+
+// induce is k with its iterations carried, nil where none is. With
+// scalar, a scalar loop's iteration read by scalar code stays the
+// iteration: a fold of it is a vector word, and the code around it would
+// be made vector with it.
+func (p Induction) induce(k *Kernel, scalar bool) *Kernel {
 	var m *Kernel
-	live, addr := k.Live(), k.addressNodes()
+	live, addr, vw := k.Live(), k.addressNodes(), k.VectorWords()
 	vec := map[int]int{}
 	for c := range k.Loops {
 		it := k.iterOf(c)
@@ -40,6 +56,9 @@ func (p Induction) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 		}
 		if l.Lanes == 0 || from != it {
 			mixed = nil
+		}
+		if scalar && l.Lanes == 0 && from == it && !slices.ContainsFunc(data, func(r int) bool { return vw[r] }) {
+			continue
 		}
 		if len(data) == 0 && len(mixed) == 0 {
 			continue
@@ -124,10 +143,7 @@ func (p Induction) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 			}
 		}
 	}
-	if m == nil {
-		return nil, false, nil
-	}
-	return []*Kernel{m}, true, nil
+	return m
 }
 
 // addressNodes is the nodes that feed an index a load or a store reads,
