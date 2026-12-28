@@ -181,6 +181,7 @@ func warmSplit(t *testing.T, r *twoSessionRig, g *gpu.GPU) {
 	}
 	fmt.Printf("ACCT split decode %.1f ms\n", ms(time.Since(t0)))
 	dst := make([]float32, in.Rows*r.m.Cfg.NEmbd)
+	deep := make([]float32, in.Rows*r.m.Cfg.TapsWidth())
 	s := r.session()
 	defer s.Close()
 	run := func(name string, f func(*engine.Instance) error) {
@@ -195,10 +196,13 @@ func warmSplit(t *testing.T, r *twoSessionRig, g *gpu.GPU) {
 			ms(s1.TLayer-s0.TLayer), s1.Submits-s0.Submits, ms(s1.TSubStage-s0.TSubStage), ms(s1.TSubLaunch-s0.TSubLaunch), ms(s1.TSubRead-s0.TSubRead))
 	}
 	for k := range 2 {
-		run(fmt.Sprintf("encode%d", k), func(i *engine.Instance) error { return i.Encode(*in, dst, nil) })
+		run(fmt.Sprintf("encode%d", k), func(i *engine.Instance) error { return i.Encode(*in, dst, deep) })
 	}
 	given := append([]model.Span(nil), spans...)
 	given[at].Embd, given[at].Input = dst, nil
+	if len(deep) > 0 {
+		given[at].Deep = deep
+	}
 	run("prompt-over-rows", func(i *engine.Instance) error {
 		_, err := i.PrefillMixed(given...)
 		return err
