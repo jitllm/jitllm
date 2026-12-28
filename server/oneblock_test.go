@@ -22,7 +22,8 @@ import (
 //
 // With the CPU listed, L sweeps 32-640 MiB in 8 MiB steps, where a 0.6B
 // model's block, its decode scratch and a prompt chunk's cross; the tier
-// before the decline's placement is logged wherever it changes. The shipping
+// before the decline's placement is logged wherever it or its reason
+// changes. The shipping
 // tier must never place a block whose prompts run a row a call
 // (gpu.GPU.ChunkRows 1). The tier before the decline
 // (gpu.Config.KeepsRowlessBlock) must do so at one L at least, or the sweep
@@ -102,9 +103,9 @@ func TestAFullCardRunsNoBlockARowACall(t *testing.T) {
 		} else if k.blocks > 0 && k.rows == 1 {
 			met++
 		}
-		if now != was {
+		if key := now + strings.Map(noDigits, k.why); key != was {
 			t.Logf("%s (%d MiB at the load), before the decline: %s: %s", at, k.free>>20, now, k.why)
-			was = now
+			was = key
 		}
 		p := load(leave, listed, ship, false)
 		switch {
@@ -148,4 +149,11 @@ func TestAFullCardRunsNoBlockARowACall(t *testing.T) {
 	if paged == 0 {
 		t.Fatalf("with %s listed alone no free memory up to 2 GiB opened the model paged (%d level(s) refused by name): the arm never ran a paged prompt and proves only the refusal", spec, refused)
 	}
+}
+
+func noDigits(r rune) rune {
+	if r >= '0' && r <= '9' {
+		return -1
+	}
+	return r
 }
