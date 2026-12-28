@@ -7,8 +7,9 @@ import (
 	"github.com/samyfodil/jit/cfunc"
 )
 
-// nvml is the NVIDIA Management Library, bound for the one figure the CUDA
-// driver does not state: the clock a card's multiprocessors reach.
+// nvml is the NVIDIA Management Library, bound for two figures the CUDA
+// driver does not state: the clock a card's multiprocessors reach, and the
+// memory a card has free before this process holds a context on it.
 // CU_DEVICE_ATTRIBUTE_CLOCK_RATE is the card's rated boost clock, which GPU
 // Boost runs past where power and temperature allow: an RTX 4070 states
 // 2490 MHz there, runs its units at 2820 under a probe and reaches 3120,
@@ -18,7 +19,13 @@ type nvml struct {
 	shutdown func() int32
 	byUUID   func(*byte, *unsafe.Pointer) int32
 	maxClock func(unsafe.Pointer, uint32, *uint32) int32
+	// memInfo is nvmlDeviceGetMemoryInfo, nil where NVML lacks it.
+	memInfo func(unsafe.Pointer, *nvmlMemory) int32
 }
+
+// nvmlMemory is nvmlMemory_t: a card's memory in bytes, counted across every
+// process on it.
+type nvmlMemory struct{ total, free, used uint64 }
 
 // nvmlClockSM is NVML_CLOCK_SM, the multiprocessors' clock.
 const nvmlClockSM = 1
@@ -41,12 +48,33 @@ func loadNVML() *nvml {
 			return nil
 		}
 	}
-	return &nvml{
+	n := &nvml{
 		init:     cfunc.Fn0[int32](lib, "nvmlInit_v2"),
 		shutdown: cfunc.Fn0[int32](lib, "nvmlShutdown"),
 		byUUID:   cfunc.Fn2[int32, *byte, *unsafe.Pointer](lib, "nvmlDeviceGetHandleByUUID"),
 		maxClock: cfunc.Fn3[int32, unsafe.Pointer, uint32, *uint32](lib, "nvmlDeviceGetMaxClockInfo"),
 	}
+	if lib.Has("nvmlDeviceGetMemoryInfo") {
+		n.memInfo = cfunc.Fn2[int32, unsafe.Pointer, *nvmlMemory](lib, "nvmlDeviceGetMemoryInfo")
+	}
+	return n
+}
+
+// freeBytes is the memory free on the card uuid names, as NVML states it
+// with no context of this process on it; false where there is no NVML, no
+// UUID, or NVML does not know the card.
+func (n *nvml) freeBytes(uuid [UUIDSize]byte, ok bool) (uint64, bool) {
+	if n == nil || n.memInfo == nil || !ok || n.init() != 0 {
+		return 0, false
+	}
+	defer n.shutdown()
+	s := append([]byte(nvmlUUID(uuid)), 0)
+	var h unsafe.Pointer
+	var m nvmlMemory
+	if n.byUUID(&s[0], &h) != 0 || n.memInfo(h, &m) != 0 {
+		return 0, false
+	}
+	return m.free, true
 }
 
 // maxClockKHz is the most the multiprocessors of the card uuid names issue
