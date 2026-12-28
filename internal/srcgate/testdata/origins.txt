@@ -785,6 +785,7 @@ context	composer/pass_regs.go	"%s: the floats do not fit the vector registers: %
 context	composer/pass_regs.go	"%s: the words do not fit the general registers: %w: %w"
 bug	composer/pass_regs.go	"a constant held across the loops on a register a loop's value is hinted to (node %d, register %d, hint %d)"
 bug	composer/pass_regs.go	"a pair's heads take more vector registers than there are"
+bug	composer/pass_regs.go	"node %d (%s) reads an iteration in lanes no broadcast was made of"	the vectorizer broadcasts every iteration a lane reads; one left unbroadcast is the composer's own defect
 bug	composer/pass_regs.go	"a pair's later head with no twin"
 bug	composer/pass_regs.go	"more floats live at once than the vector registers, at node %d (%s)"
 bug	composer/pass_regs.go	"more values held across the loops than the registers below the body's"
