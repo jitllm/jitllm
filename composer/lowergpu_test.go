@@ -15,7 +15,7 @@ func TestGPUEntryNamesAreIdentifiers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32}
+	d := composer.Device{Kind: composer.DeviceGPU, GroupShared: 48 << 10, Slots: 80 * 2048, Lanes: 32}
 	var run []composer.PartPlan
 	for _, p := range parts {
 		run = append(run, composer.PartPlan{Part: p, Device: d})

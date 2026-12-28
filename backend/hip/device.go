@@ -82,9 +82,12 @@ type Device struct {
 	// which is exactly what comgr is told to generate for.
 	Arch string
 	// Wave is the wavefront width the device runs kernels at by default.
-	Wave       int
-	slots      int
-	maxGrid    int
+	Wave    int
+	slots   int
+	maxGrid int
+	// shared is hipDeviceAttributeMaxSharedMemoryPerBlock, 0 where the
+	// runtime would not say.
+	shared     int
 	integrated bool
 	// pci is (domain, bus, device), the location identity is derived from.
 	pci   [3]int32
@@ -144,6 +147,7 @@ func (d *Device) describe() error {
 		}
 	}
 	d.maxGrid, _ = attr(attrMaxGridDimX)
+	d.shared, _ = attr(attrMaxSharedPerBlok)
 	in, _ := attr(attrIntegrated)
 	d.integrated = in != 0
 	dom, ok1 := attr(attrPCIDomainID)
@@ -191,6 +195,9 @@ func (d *Device) Slots() int { return d.slots }
 
 // MaxGrid is the most workgroups one launch may carry along x, or 0.
 func (d *Device) MaxGrid() int { return d.maxGrid }
+
+// SharedPerBlock is the most LDS one workgroup may declare, or 0.
+func (d *Device) SharedPerBlock() int { return d.shared }
 
 // Integrated reports an APU: its memory is the host's.
 func (d *Device) Integrated() bool { return d.integrated }

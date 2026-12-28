@@ -18,7 +18,7 @@ import (
 func TestMMATileForcesTheFormedKernel(t *testing.T) {
 	r := composer.Default()
 	base := composer.Device{Kind: composer.DeviceGPU, Slots: 46 * 1536, Lanes: 32, Units: 46, Regs: 40, ThreadRegs: 255,
-		Shared: 100 << 10, ExactDiv: true, HalfPairs: true, VectorLoads: true, Matrix: [3]int{16, 16, 16}}
+		Shared: 100 << 10, GroupShared: 100 << 10, ExactDiv: true, HalfPairs: true, VectorLoads: true, Matrix: [3]int{16, 16, 16}}
 	var forms []composer.MatrixTile
 	for _, p := range r.Profile(composer.DeviceGPU).Passes {
 		if m, ok := p.(composer.Matrix); ok {

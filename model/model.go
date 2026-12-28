@@ -2010,13 +2010,13 @@ func (m *Model) ExpertIO() (wait, io time.Duration, reads, bytes, calls int64) {
 		atomic.LoadInt64(&m.expCalls)
 }
 
-// PagerReadWait is how long callers have been blocked in the pager overall,
-// block page-ins and routed sheets. See jlm.File.ReadWait.
-func (m *Model) PagerReadWait(fr *jlm.Frames) time.Duration {
+// ReadBusy is the wall the container has had a read outstanding
+// (jlm.File.ReadBusy).
+func (m *Model) ReadBusy() time.Duration {
 	if m == nil || m.Container == nil {
 		return 0
 	}
-	return fr.ReadWait()
+	return m.Container.ReadBusy()
 }
 
 // releaseLayer drops a block's host residency: the container's page and every

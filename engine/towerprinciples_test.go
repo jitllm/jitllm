@@ -5,6 +5,7 @@ import (
 	"image/color"
 	"image/draw"
 	"math"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -23,7 +24,7 @@ import (
 // the box does not hold fails none of them.
 func towerSources(t *testing.T) []auditModel {
 	var out []auditModel
-	for _, src := range auditList(t, true) {
+	for _, src := range auditList(t, true, os.Getenv("JITLLM_AUDIT_MODEL") != "") {
 		if !src.hf && src.mmproj != "" && src.size <= 3<<30 {
 			out = append(out, src)
 		}

@@ -652,6 +652,13 @@ func (g *devTier) reservedFor(part nn.Parts) *blockScratch {
 	return bb
 }
 
+// reservesHead is headReserved for a caller not holding g.mu.
+func (g *devTier) reservesHead() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.headReserved()
+}
+
 // headReserved reports whether the composer serves a head over rows in the
 // reserved width, formed there at placement (prewarmComposedHead).
 func (g *devTier) headReserved() bool {
@@ -955,10 +962,15 @@ func (g *devTier) composedInSet(li int) bool {
 // switched off, has nothing to warm.
 func (g *GPU) prewarmPromptWidths() {
 	for _, d := range g.devs {
-		d.mu.Lock()
-		d.prewarmPromptWidths()
-		d.mu.Unlock()
+		d.prewarmWidths()
 	}
+}
+
+// prewarmWidths is prewarmPromptWidths for a caller not holding g.mu.
+func (g *devTier) prewarmWidths() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.prewarmPromptWidths()
 }
 
 // prewarmPromptWidths is GPU.prewarmPromptWidths for one device. Callers hold
