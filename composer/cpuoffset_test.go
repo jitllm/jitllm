@@ -17,7 +17,7 @@ import (
 // lowering adds it in the access, so o[r] = w[r+1]. Every word is held to
 // w's, and the words after the output to what they held; a lowering that
 // made the address from the index alone reads w[r]. Displace itself is
-// held to taking the offsets of IQ2_S's decode matvec.
+// held to taking the offsets of IQ4_XS's decode matvec.
 func TestCPUReadsALoadAtItsOffset(t *testing.T) {
 	U := ir.U32
 	arms := []namedArm{{"host", hostArm()}}
@@ -87,8 +87,8 @@ func TestCPUReadsALoadAtItsOffset(t *testing.T) {
 		if displaced == 0 {
 			t.Fatalf("%s: no load of w: the gate proved nothing", arm.name)
 		}
-		iq2s, _ := jlm.TypeOf(quant.IQ2_S)
-		req := Request{Graph: graph.MatVec(jlm.RoleOutput, 1024, 2048), Formats: map[jlm.Role]jlm.Type{jlm.RoleOutput: iq2s}, Step: Step{Rows: 1, Page: 64, Keys: 1, ActWindow: 32}, Device: cpuDevice(arm.on)}
+		iq4xs, _ := jlm.TypeOf(quant.IQ4_XS)
+		req := Request{Graph: graph.MatVec(jlm.RoleOutput, 1024, 2048), Formats: map[jlm.Role]jlm.Type{jlm.RoleOutput: iq4xs}, Step: Step{Rows: 1, Page: 64, Keys: 1, ActWindow: 32}, Device: cpuDevice(arm.on)}
 		ks, _, err := Default().FormKernels(req)
 		if err != nil {
 			t.Fatal(err)
@@ -102,9 +102,9 @@ func TestCPUReadsALoadAtItsOffset(t *testing.T) {
 			}
 		}
 		if offsets == 0 {
-			t.Errorf("%s: IQ2_S's decode matvec reads no weight word at an offset: Displace was not taken", arm.name)
+			t.Errorf("%s: IQ4_XS's decode matvec reads no weight word at an offset: Displace was not taken", arm.name)
 		}
-		t.Logf("%s: IQ2_S's decode matvec reads %d weight words at an offset", arm.name, offsets)
+		t.Logf("%s: IQ4_XS's decode matvec reads %d weight words at an offset", arm.name, offsets)
 	}
 }
 
