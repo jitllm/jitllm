@@ -21,15 +21,16 @@ import (
 // TestOneBlockRow is the row for the device's decline of a block the card
 // holds with no prompt chunk's scratch beside it (AGENTS.md RULE 1, RULE 2),
 // one model in each of three engines in one process, on the card
-// JITLLM_TEST_DEVICES selects (default cuda:0). Another program holds all but
-// L bytes of the card at each load, L the middle of the first run of free
-// memories, in 2 MiB steps from 128 to 640 MiB, at which the tier before the
-// decline (gpu.Config.KeepsRowlessBlock) places a block with its prompts a row
-// a call; JITLLM_ONEROW_LEAVE (MiB) names L and the search checks it alone.
-// The window is a few MiB wide and moves from card to card. Once the three
-// have loaded, the row takes the card down to 8 MiB free, as the embedder's
-// card was. A and A' load on the tier before the decline, B on the
-// shipping tier, which leaves the block to the CPU.
+// JITLLM_TEST_DEVICES selects (default cuda:0). Each arm loads on a free
+// card with block 27 placed on it and the rest and the head on the CPU, and
+// the tier finds no room for a prompt width (gpu.Config.NoPromptWidth): the
+// case on any card. JITLLM_ONEROW_LEAVE (MiB) loads each arm instead with
+// another program holding all but that much of the card, as the embedder's
+// was; a full card meets the case only in a window of a few MiB that one
+// card has and the next lacks. Once the three have loaded, the row takes the
+// card down to 8 MiB free, as the embedder's card was. A and A' load on the
+// tier before the decline (gpu.Config.KeepsRowlessBlock), B on the shipping
+// tier, which leaves the block to the CPU.
 //
 // Each round runs one generate on each arm of a pair, the order alternating,
 // greedy, a fresh prefill each (NoMemCache); the A/A pair runs first, and
@@ -61,52 +62,34 @@ func TestOneBlockRow(t *testing.T) {
 	defer h.release(1 << 62)
 	path := modelPath(t, "Qwen3-0.6B-Q8_0.jlm")
 	devs := []string{spec, nn.CPU}
-	if testdevices.Selected() {
-		devs = []string{"auto"}
-	}
 	keep := func(c *gpu.Config) { c.KeepsRowlessBlock = true }
+	ship := func(*gpu.Config) {}
 	blocks := func(lm *LoadedModel) int {
 		n := 0
 		lm.inst.With(func(in *engine.Instance) { n = in.GPULayers() })
 		return n
 	}
-	open := func(name string, tc func(*gpu.Config)) (*Engine, *LoadedModel) {
+	place := ""
+	open := func(name string, tc func(*gpu.Config)) (*Engine, *LoadedModel, error) {
 		e := New(admitConfig(Config{Version: "test", NoMemCache: true}))
-		lm, err := e.LoadModel(LoadOptions{Path: path, ModelID: "m", DeviceIDs: devs, tierConfig: tc})
+		lm, err := e.LoadModel(LoadOptions{Path: path, ModelID: "m", DeviceIDs: devs, Placement: place, tierConfig: tc})
 		if err != nil {
 			e.Close()
-			t.Fatalf("%s: loading onto %v: %v", name, devs, err)
+			return nil, nil, fmt.Errorf("%s: loading onto %v: %w", name, devs, err)
 		}
-		return e, lm
+		return e, lm, nil
 	}
-	meets := func(l uint64) bool {
-		h.release(1 << 62)
-		h.leave(l)
-		e := New(admitConfig(Config{Version: "test", NoMemCache: true}))
-		defer e.Close()
-		lm, err := e.LoadModel(LoadOptions{Path: path, ModelID: "m", DeviceIDs: devs, tierConfig: keep})
-		if err != nil {
-			return false
-		}
-		g := lm.gpuTier()
-		return g != nil && blocks(lm) > 0 && g.ChunkRows() == 1
+	leave := uint64(envInt("JITLLM_ONEROW_LEAVE", 0)) << 20
+	setup := fmt.Sprintf("the card %d MiB free at each load", leave>>20)
+	if leave == 0 {
+		// A free card, block 27 placed on it and the rest and the head on
+		// the CPU, no prompt width found room: the case a full card meets
+		// only in a window of a few MiB that one card has and the next lacks.
+		place = "27=" + spec + ",*=cpu,head=cpu"
+		keep = func(c *gpu.Config) { c.KeepsRowlessBlock, c.NoPromptWidth = true, true }
+		ship = func(c *gpu.Config) { c.NoPromptWidth = true }
+		setup = "a free card at each load, block 27 placed on it, no prompt width found room (gpu.Config.NoPromptWidth)"
 	}
-	lo, hi, step := uint64(128<<20), uint64(640<<20), uint64(2<<20)
-	if n := envInt("JITLLM_ONEROW_LEAVE", 0); n > 0 {
-		lo, hi = uint64(n)<<20, uint64(n)<<20
-	}
-	var met []uint64
-	for l := lo; l <= hi; l += step {
-		if meets(l) {
-			met = append(met, l)
-		} else if len(met) > 0 {
-			break
-		}
-	}
-	if len(met) == 0 {
-		t.Fatalf("on %s no free memory from %d to %d MiB left the tier before the decline a block with its prompts a row a call: the row measures nothing", spec, lo>>20, hi>>20)
-	}
-	leave := met[len(met)/2]
 	var ea, ec, eb *Engine
 	var la, lc, lb *LoadedModel
 	for _, arm := range []struct {
@@ -114,11 +97,17 @@ func TestOneBlockRow(t *testing.T) {
 		e    **Engine
 		lm   **LoadedModel
 		tc   func(*gpu.Config)
-	}{{"A", &ea, &la, keep}, {"A'", &ec, &lc, keep}, {"B", &eb, &lb, func(*gpu.Config) {}}} {
+	}{{"A", &ea, &la, keep}, {"A'", &ec, &lc, keep}, {"B", &eb, &lb, ship}} {
 		h.release(1 << 62)
-		h.leave(leave)
-		*arm.e, *arm.lm = open(arm.name, arm.tc)
-		defer (*arm.e).Close()
+		if leave > 0 {
+			h.leave(leave)
+		}
+		e, lm, err := open(arm.name, arm.tc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		*arm.e, *arm.lm = e, lm
+		defer e.Close()
 	}
 	h.leave(8 << 20)
 	nl := la.m.Cfg.NLayer
@@ -128,8 +117,8 @@ func TestOneBlockRow(t *testing.T) {
 		}
 		return 0
 	}
-	t.Logf("%s: each arm loaded with %d MiB of the card free, %d MiB free after; blocks on the card A %d, A' %d, B %d of %d; chunk rows A %d, A' %d, B %d",
-		spec, leave>>20, h.free()>>20, blocks(la), blocks(lc), blocks(lb), nl, rowsOf(la), rowsOf(lc), rowsOf(lb))
+	t.Logf("%s: %s, %d MiB free after; blocks on the card A %d, A' %d, B %d of %d; chunk rows A %d, A' %d, B %d",
+		spec, setup, h.free()>>20, blocks(la), blocks(lc), blocks(lb), nl, rowsOf(la), rowsOf(lc), rowsOf(lb))
 	if blocks(la) == 0 || rowsOf(la) != 1 || blocks(lc) != blocks(la) || rowsOf(lc) != 1 {
 		t.Fatalf("A and A' do not both hold the case: the A/A is no control, and the row is refused")
 	}
