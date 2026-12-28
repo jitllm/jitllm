@@ -94,9 +94,41 @@ func (r *Registry) Form(req Request) (Key, []Code, error) {
 	return key, f.codes, f.err
 }
 
+// Forget drops the formations of keys from r's cache, each one that has
+// finished: a later request of one forms it afresh. A formation still
+// under way stays.
+func (r *Registry) Forget(keys ...Key) {
+	if r.cache == nil {
+		return
+	}
+	r.cache.mu.Lock()
+	defer r.cache.mu.Unlock()
+	for _, k := range keys {
+		f, ok := r.cache.m[k]
+		if !ok {
+			continue
+		}
+		select {
+		case <-f.done:
+			delete(r.cache.m, k)
+		default:
+		}
+	}
+}
+
 // Formed is the requests r and the registries sharing its cache formed
 // afresh rather than found: the composer's runs. A phase that must compose
 // nothing holds it unchanged.
+// Cached is the forms r's cache holds, those under way among them.
+func (r *Registry) Cached() int {
+	if r.cache == nil {
+		return 0
+	}
+	r.cache.mu.Lock()
+	defer r.cache.mu.Unlock()
+	return len(r.cache.m)
+}
+
 func (r *Registry) Formed() int64 {
 	if r.cache == nil {
 		return 0
@@ -331,7 +363,7 @@ func (r *Registry) formWith(req Request, prof Profile, untailed map[KernelAt]boo
 			k.Capacity = liveOf(p, req.Step, req.Graph)
 			ks = append(ks, k)
 		}
-		ks, err = prof.counted(ks, req.Device, r.cache)
+		ks, err = prof.counted(ks, req.Device, r.cache, r.fan)
 		if sp.splitRefused(err) {
 			continue
 		}

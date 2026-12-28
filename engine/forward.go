@@ -776,7 +776,7 @@ func OpenCPU(opts ...Option) (*cpudev.CPU, error) {
 	if err != nil {
 		return nil, fmt.Errorf("model: %w", err)
 	}
-	c.Tune = lo.store
+	c.Tune, c.Composers = lo.store, lo.composers
 	return c, nil
 }
 

@@ -213,6 +213,8 @@ type loadOpts struct {
 	attachMax int
 	// store is WithTuneStore's.
 	store *tune.Store
+	// composers is WithComposers'.
+	composers *cpudev.Composers
 }
 
 // WithAttach has NewInstance place the instance's blocks on the device open
@@ -258,6 +260,13 @@ func WithRouteTrace(fn func(*nn.Routed)) Option {
 // it an instance opens a CPU device of its own, from WithDevices' cpu spec
 // and WithPool, and closes it with itself.
 func WithCPU(c *cpudev.CPU) Option { return func(l *loadOpts) { l.cpu = c } }
+
+// WithComposers has the CPU device an instance opens itself (OpenCPU) ask its
+// forms of c, shared with every CPU device given it: a form another model or
+// an earlier load formed for the same device is found rather than formed
+// again (cpudev.Composers). nil (the default) composes each model's forms on
+// its CPU device alone.
+func WithComposers(c *cpudev.Composers) Option { return func(l *loadOpts) { l.composers = c } }
 
 // WithTuneStore is the tune store of an instance and of the CPU device it
 // opens itself (no WithCPU; OpenCPU): the CPU keeps its measured profile
