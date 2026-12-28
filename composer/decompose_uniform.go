@@ -17,9 +17,11 @@ const (
 // decomposeUniform is OpUniform in words of 32 bits: Philox2x32-10 over the
 // counter (the key, the position) keyed by the seed, a map a round small
 // enough for a CPU's registers, each round's 32x32 product as four limbs of
-// 16 bits (limbProduct) and its two words kept in a scratch for the next;
-// then the first word's top 24 bits over 2^24 -- exact in a float, so every
-// device draws the same value.
+// 16 bits (limbProduct) and its two words kept for the next in one of two
+// scratches, each round reading the other's (a round written over what it
+// reads would race the threads a card clamps onto its last element, RULE
+// 13); then the first word's top 24 bits over 2^24 -- exact in a float, so
+// every device draws the same value.
 func decomposeUniform(o graph.Op, c *Context) ([]Prim, error) {
 	if len(o.In) != 2 || len(o.Out) != 1 {
 		return nil, fmt.Errorf("a uniform of %d inputs into %d outputs", len(o.In), len(o.Out))
@@ -31,10 +33,12 @@ func decomposeUniform(o graph.Op, c *Context) ([]Prim, error) {
 	U, F, R := ir.U32, ir.F32, c.Step.Rows
 	keys, ctr, out := c.value(o.In[0]), c.value(o.In[1]), c.value(o.Out[0])
 	keys.Elem, ctr.Elem = U, U
-	state := Operand{Kind: OperandScratch, Name: out.Name + ".philox", Elem: U}
+	states := [2]Operand{{Kind: OperandScratch, Name: out.Name + ".philox", Elem: U}, {Kind: OperandScratch, Name: out.Name + ".philox.b", Elem: U}}
 	ext := []int{R, 2 * W}
 	var prims []Prim
+	var state Operand
 	for round := range 10 {
+		state = states[round%2]
 		var x exprs
 		r, e := x.coord(0), x.coord(1)
 		e1 := x.op(OpAdd, U, e, x.u(uint32(W)))
@@ -44,7 +48,7 @@ func decomposeUniform(o graph.Op, c *Context) ([]Prim, error) {
 			in = append(in, keys)
 			x0, x1 = x.at(1, []int{R, W}, r, e), x.at(0, []int{R, 2}, r, x.u(1))
 		} else {
-			in = append(in, state)
+			in = append(in, states[(round+1)%2])
 			x0, x1 = x.at(1, ext, r, e), x.at(1, ext, r, e1)
 		}
 		k := x.op(OpAdd, U, x.at(0, []int{R, 2}, r, x.u(0)), x.u(uint32(round*philoxW)))
