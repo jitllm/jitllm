@@ -145,7 +145,7 @@ func TestFP8GroupsConvertAsStored(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want, err := jlm.MX8Blocks(vals, mscales, rows, 64); err != nil || !bytes.Equal(mx, want) {
+	if want, err := jlm.MX8Blocks(vals, mscales, unitGlobals(rows), rows, 64); err != nil || !bytes.Equal(mx, want) {
 		t.Fatalf("the MXFP8 weight's rows are not its planes laid out (%v)", err)
 	}
 
@@ -211,7 +211,13 @@ func TestAVerbatimBankSplitsByRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mx, err := jlm.MX8Blocks(vals, mscales, sheets*rows, k)
+	// Each row its own global, so a part that took another row's reads
+	// another global too.
+	mglobal := make([]float32, sheets*rows)
+	for i := range mglobal {
+		mglobal[i] = 0.25 + 0.125*float32(i)
+	}
+	mx, err := jlm.MX8Blocks(vals, mscales, mglobal, sheets*rows, k)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +237,13 @@ func TestAVerbatimBankSplitsByRows(t *testing.T) {
 		if bytes.Equal(other, want) {
 			t.Fatal("the two halves' rows agree: the gate cannot see which rows a part took")
 		}
-		wantMX, err := jlm.MX8Blocks(pick(vals, k, part), pick(mscales, k/32, part), sheets*half, k)
+		var pg []float32
+		for r, g := range mglobal {
+			if r%2 == part {
+				pg = append(pg, g)
+			}
+		}
+		wantMX, err := jlm.MX8Blocks(pick(vals, k, part), pick(mscales, k/32, part), pg, sheets*half, k)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -246,4 +258,13 @@ func TestAVerbatimBankSplitsByRows(t *testing.T) {
 	if _, err := mjRun(t, env, `[{"slice": [2, 0, 16]}]`, mjVal{shape: []uint64{sheets, uint64(rows), k}, typ: jlm.TypeNV4P, data: nv}); err == nil {
 		t.Fatal("a cut along an NVFP4 row was taken")
 	}
+}
+
+// unitGlobals is n rows' globals of an MX checkpoint, which states none.
+func unitGlobals(n int) []float32 {
+	g := make([]float32, n)
+	for i := range g {
+		g[i] = 1
+	}
+	return g
 }

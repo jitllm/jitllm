@@ -242,13 +242,14 @@ func dequant[T destination](t Type, src []byte, dst []T) error {
 		}
 
 	case MXFP8:
-		// The E8M0 exponent, then 32 E4M3 values.
+		// The f32 global, the E8M0 exponent, then 32 E4M3 values.
 		for b := uint64(0); b < blocks; b++ {
-			blk := src[b*33:]
-			d := math.Ldexp(1, int(blk[0])-127)
+			blk := src[b*37:]
+			g := float64(math.Float32frombits(binary.LittleEndian.Uint32(blk)))
+			d := math.Ldexp(1, int(blk[4])-127)
 			out := dst[b*32:]
 			for j := 0; j < 32; j++ {
-				out[j] = T(e4m3(blk[1+j]) * d)
+				out[j] = T(e4m3(blk[5+j]) * d * g)
 			}
 		}
 

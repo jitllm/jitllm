@@ -2083,7 +2083,7 @@ input	format/layout/pack.go	"kernels: PackedWords: k=%d is not a multiple of %d"
 input	format/layout/pack.go	"kernels: PackedWords: k=%d"
 input	format/layout/pack.go	"kernels: PackWeights: %s %dx%d from %d bytes into %d words"
 input	format/layout/pack.go	"kernels: PackedWords: %s k=%d is not a multiple of %d"
-input	format/layout/pack.go	"kernels: NVFP4 row %d's block %d carries another global scale than its first"	a row whose global scale changes inside it: the weight's own bytes
+input	format/layout/pack.go	"kernels: %s row %d's block %d carries another global scale than its first"	a row whose global scale changes inside it: the weight's own bytes
 input	format/quant/dequant.go	"gguf: dequant %s: %d elements is not a multiple of %d per block"
 input	format/quant/dequant.go	"gguf: dequant %s: need %d bytes for %d elements, have %d"
 input	format/quant/dequant.go	"gguf: dequant %s: not implemented yet"	a type off quant.Dequantable, which the converter refuses

@@ -61,16 +61,17 @@ func TestDequantFP8Blocks(t *testing.T) {
 
 	vals := make([]byte, 2*64)
 	mx := []byte{127, 120, 130, 113}
+	global := []float32{1, 0.37109375}
 	wantM := make([]float32, len(vals))
 	for i := range vals {
 		vals[i] = byte(i*37 + 5)
 		if vals[i]&0x7F == 0x7F {
 			vals[i] = 0x38
 		}
-		wantM[i] = E4M3(vals[i]) * float32(math.Ldexp(1, int(mx[i/32])-127))
+		wantM[i] = E4M3(vals[i]) * float32(math.Ldexp(1, int(mx[i/32])-127)) * global[i/64]
 	}
 	gotM := make([]float32, len(vals))
-	DequantMXFP8(gotM, vals, mx, 2, 64)
+	DequantMXFP8(gotM, vals, mx, global, 2, 64)
 	for i := range wantM {
 		if gotM[i] != wantM[i] {
 			t.Fatalf("MXFP8 element %d: %v, want %v", i, gotM[i], wantM[i])

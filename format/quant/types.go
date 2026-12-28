@@ -63,9 +63,10 @@ const (
 	// eight code bytes, element 2j the low nibble, 13 bytes. The weight is
 	// e2m1 * e4m3 * global.
 	NVFP4 Type = EngineTypes + 40
-	// MXFP8 is the engine's block of 32 FP8-E4M3 values and their E8M0
-	// exponent: the exponent byte, then the 32 values, 33 bytes. The weight
-	// is e4m3 * 2^(e-127).
+	// MXFP8 is the engine's block of 32 FP8-E4M3 values with their E8M0
+	// exponent and their row's f32 global scale: the global, the exponent
+	// byte, then the 32 values, 37 bytes. The weight is
+	// e4m3 * 2^(e-127) * global, the global 1 where the source has none.
 	MXFP8 Type = EngineTypes + 41
 )
 
@@ -142,7 +143,7 @@ func blockInfoOf(t Type) ([2]uint64, bool) {
 	case MXFP4:
 		return [2]uint64{32, 17}, true
 	case MXFP8:
-		return [2]uint64{32, 33}, true
+		return [2]uint64{32, 37}, true
 	case NVFP4:
 		return [2]uint64{16, 13}, true
 	}
@@ -316,14 +317,18 @@ func PlantScales(t Type, src []byte, seed int) bool {
 		return true
 	}
 	if t == MXFP8 {
-		// Its exponent's sweep, as MXFP4's, so that a weight stays inside
-		// binary16 and its square inside f32's normals, and each value the
-		// fn variant's NaN pattern made finite. The decoders' gates sweep
-		// the rest of the exponent, 0's subnormal among it.
+		// One global for every block, as NVFP4's, and its exponent's sweep,
+		// as MXFP4's, so that a weight stays inside binary16 and its square
+		// inside f32's normals, and each value the fn variant's NaN pattern
+		// made finite. The decoders' gates sweep the rest of the exponent,
+		// 0's subnormal among it.
+		global := []float32{1, 0.5, 2.0796757, 0.0004213, 0.03125, 1.0 / 448}[seed%6]
 		e8m0 := []byte{127, 128, 126, 129, 120, 124, 117, 122, 125}
-		for b := 0; b+33 <= len(src); b += 33 {
-			src[b] = e8m0[(b/33+seed)%len(e8m0)]
-			for j := b + 1; j < b+33; j++ {
+		u := math.Float32bits(global)
+		for b := 0; b+37 <= len(src); b += 37 {
+			src[b], src[b+1], src[b+2], src[b+3] = byte(u), byte(u>>8), byte(u>>16), byte(u>>24)
+			src[b+4] = e8m0[(b/37+seed)%len(e8m0)]
+			for j := b + 5; j < b+37; j++ {
 				if src[j]&0x7F == 0x7F {
 					src[j] ^= 1
 				}
