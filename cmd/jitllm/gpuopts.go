@@ -129,7 +129,8 @@ func gpuOptions() []gpu.Option {
 	}
 	// JITLLM_HEADROOM is the memory a card's default budget leaves its driver
 	// (gpu.WithHeadroom); JITLLM_GPU_PROMPT_ROWS the widest prompt chunk a
-	// card reserves its scratch for (gpu.Config.PromptRows).
+	// card reserves its scratch for, and the widest piece of a non-causal
+	// run (gpu.Config.PromptRows).
 	if v := str("JITLLM_HEADROOM"); v != "" {
 		if n, err := gpu.ParseBytes(v); err == nil {
 			o = append(o, gpu.WithHeadroom(n))
