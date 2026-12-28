@@ -87,10 +87,9 @@ const (
 	// rounded.
 	TypeTQ2F Type = 15
 
-	// TypeNV4 is NVFP4 (quant.NVFP4), carried verbatim: each row its sheet's
-	// f32 global scale, then a block per 16 elements of an E4M3 scale and
-	// eight bytes of e2m1 codes (element 2j the low nibble), padded to a word
-	// (NV4RowBytes). The weight is code * scale * global.
+	// TypeNV4 is retired: NVFP4 as converters before TypeNV4P carried it,
+	// each row its global and blocks verbatim. A file holding it is refused
+	// (Retired).
 	TypeNV4 Type = 16
 
 	// TypeMX8 is retired: MXFP8 as converters before TypeMX8P carried it,
@@ -115,13 +114,18 @@ const (
 	// and TypeMX4's E8M0 d, the byte the exponent itself: the weight is
 	// 2^(e-127)*E4M3(q).
 	TypeMX8P Type = 21
+	// TypeNV4P is NVFP4 packed: TypeMX4's code plane and table at 16 wide,
+	// the block's E4M3 scale the one-byte d, four rows to a word, and the
+	// row's f32 global scale, halved, its word of the sc plane: the weight is
+	// ((Codes[q]-12)*E4M3(d))*global/2.
+	TypeNV4P Type = 22
 
-	typeMax = TypeMX8P
+	typeMax = TypeNV4P
 )
 
 // Retired reports a code an older converter wrote and this reader refuses:
 // a blocked type it now packs. Its file is reconverted.
-func Retired(t Type) bool { return t == TypeMX8 }
+func Retired(t Type) bool { return t == TypeMX8 || t == TypeNV4 }
 
 // Valid reports whether t is a code this format defines. A file carrying
 // anything else is refused rather than guessed at.
@@ -171,6 +175,8 @@ func (t Type) String() string {
 		return "iq4"
 	case TypeMX8P:
 		return "mx8p"
+	case TypeNV4P:
+		return "nv4p"
 	}
 	return "type(" + itoa(uint64(t)) + ")"
 }
@@ -204,6 +210,10 @@ type TypeLayout struct {
 	// is scale*E4M3(q) (TypeMX8P). Its E8M0 d byte is the exponent as
 	// stored, 2^(b-127), 0 the subnormal 2^-127.
 	E4M3 bool
+	// ScaleE4M3: the d byte is an FP8-E4M3 scale, four rows to a word, and
+	// RowScale: each row's f32 scale is its word of the sc plane, multiplying
+	// every element (TypeNV4P).
+	ScaleE4M3, RowScale bool
 }
 
 // Layout returns the on-disk description of a packed type, and ok=false for a
@@ -247,6 +257,9 @@ func Layout(t Type) (TypeLayout, bool) {
 		return TypeLayout{Sub: 32, Planes: [2]int{4, 0}, SuperSub: 1, Codes: &codes}, true
 	case TypeMX8P:
 		return TypeLayout{Sub: 32, Planes: [2]int{8, 0}, SuperSub: 1, E8M0: true, E4M3: true}, true
+	case TypeNV4P:
+		codes := mx4Codes()
+		return TypeLayout{Sub: 16, Planes: [2]int{4, 0}, SuperSub: 1, Bias: 12, Codes: &codes, ScaleE4M3: true, RowScale: true}, true
 	}
 	return TypeLayout{}, false
 }
@@ -965,6 +978,8 @@ func SourceType(t Type) (quant.Type, bool) {
 		return quant.IQ4_NL, true
 	case TypeMX8P:
 		return quant.MXFP8, true
+	case TypeNV4P:
+		return quant.NVFP4, true
 	}
 	return 0, false
 }
@@ -1014,7 +1029,7 @@ func TypeOf(t quant.Type) (Type, bool) {
 	case quant.TQ2_F32:
 		return TypeTQ2F, true
 	case quant.NVFP4:
-		return TypeNV4, true
+		return TypeNV4P, true
 	case quant.MXFP8:
 		return TypeMX8P, true
 	case quant.IQ4_XS:

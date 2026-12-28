@@ -228,6 +228,19 @@ func dequant[T destination](t Type, src []byte, dst []T) error {
 			}
 		}
 
+	case NVFP4:
+		// The f32 global, the E4M3 scale, then 16 e2m1 codes two a byte,
+		// element 2j low. mxfp4Value is the code doubled.
+		for b := uint64(0); b < blocks; b++ {
+			blk := src[b*13:]
+			s := e4m3(blk[4]) * float64(math.Float32frombits(binary.LittleEndian.Uint32(blk))) / 2
+			out := dst[b*16:]
+			for j := 0; j < 8; j++ {
+				out[2*j] = T(float64(mxfp4Value(blk[5+j])) * s)
+				out[2*j+1] = T(float64(mxfp4Value(blk[5+j]>>4)) * s)
+			}
+		}
+
 	case MXFP8:
 		// The E8M0 exponent, then 32 E4M3 values.
 		for b := uint64(0); b < blocks; b++ {
@@ -343,7 +356,7 @@ func e4m3(b byte) float64 {
 // Dequantable reports whether Dequant handles type t.
 func Dequantable(t Type) bool {
 	switch t {
-	case F32, F16, BF16, Q4_0, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, MXFP4, IQ4_NL, IQ4_XS, TQ1_0, TQ2_0, TQ2_F32, MXFP8:
+	case F32, F16, BF16, Q4_0, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, MXFP4, IQ4_NL, IQ4_XS, TQ1_0, TQ2_0, TQ2_F32, MXFP8, NVFP4:
 		return true
 	}
 	return false

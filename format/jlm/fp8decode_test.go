@@ -19,13 +19,14 @@ func fp8Scale(rng *rand.Rand) byte {
 	return b
 }
 
-// TestDecodeNV4AndMX8MatchTheOracle holds DecodeVerbatim, evaluated in Go,
+// TestDecodeNV4AndMX8MatchTheOracle holds DecodeElement, evaluated in Go,
 // to the oracle's dequantizers of the checkpoint's own planes, element by
-// element: rows laid out by NV4Rows and MX8Rows from random codes, every
-// scale byte but NaN (subnormal E4M3 and E8M0 0 among them), sheets of
-// their own globals, and ragged widths -- one block, a padded row, and a
-// checkpoint's 1152. Then the violations: one block's scale changed, or the
-// codes read high nibble first, must move the decoded values.
+// element: NV4Blocks' and MX8Blocks' blocks, packed as TypeNV4P and
+// TypeMX8P, from random codes, every scale byte but NaN (subnormal E4M3 and
+// E8M0 0 among them), sheets of their own globals, and ragged widths -- one
+// block, a part of a word, and a checkpoint's 1152. Then the violations:
+// one block's scale changed, or the codes read high nibble first, must move
+// the decoded values.
 func TestDecodeNV4AndMX8MatchTheOracle(t *testing.T) {
 	rng := rand.New(rand.NewPCG(11, 12))
 	const sheets, rows = 2, 3
@@ -40,25 +41,36 @@ func TestDecodeNV4AndMX8MatchTheOracle(t *testing.T) {
 		}
 		scales[0], scales[len(scales)-1] = 0x01, 0x7E
 		global := []float32{0.33105251 / 2688, 1.0 / 3}
-		raw, err := NV4Rows(codes, scales, global, sheets, rows, k)
-		if err != nil {
-			t.Fatal(err)
-		}
-		words, err := VerbatimWords(TypeNV4, sheets*rows, k)
-		if err != nil || words*4 != len(raw) {
-			t.Fatalf("nv4 k %d: %d words for %d bytes (%v)", k, words, len(raw), err)
-		}
 		want := make([]float32, sheets*rows*k)
 		for s := range sheets {
 			oracle.DequantNVFP4(want[s*rows*k:], codes[s*rows*k/2:], scales[s*rows*k/16:], global[s], rows, k)
 		}
-		dec := func(raw []byte, r, e int) float32 {
-			return DecodeVerbatim[gv](planes{qs: raw}, TypeNV4, k, gv{u: uint32(r)}, gv{u: uint32(e)}).f
+		ln, _ := Layout(TypeNV4P)
+		// Each sheet packed alone, as the writer packs a bank.
+		packNV4 := func(codes []byte) [sheets]planes {
+			blocks, err := NV4Blocks(codes, scales, global, sheets, rows, k)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var ps [sheets]planes
+			per := len(blocks) / sheets
+			for s := range sheets {
+				qs, d, sc, err := layout.PackWeights(layout.NVFP4P, blocks[s*per:(s+1)*per], rows, k)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ps[s] = planes{qs: wordBytes(qs), d: wordBytes(d), sc: wordBytes(sc)}
+			}
+			return ps
 		}
+		dec := func(ps [sheets]planes, r, e int) float32 {
+			return DecodeElement[gv](ps[r/rows], ln, rows, gv{u: uint32(r % rows)}, gv{u: uint32(e)}).f
+		}
+		ps := packNV4(codes)
 		nonzero := 0
 		for r := range sheets * rows {
 			for e := range k {
-				got := dec(raw, r, e)
+				got := dec(ps, r, e)
 				if got != want[r*k+e] {
 					t.Fatalf("nv4 k %d: element %d of row %d decodes to %v, the oracle %v", k, e, r, got, want[r*k+e])
 				}
@@ -73,11 +85,12 @@ func TestDecodeNV4AndMX8MatchTheOracle(t *testing.T) {
 
 		// The violations, past the first row and block.
 		r, e := sheets*rows-1, k-1
-		mut := append([]byte(nil), raw...)
-		mut[r*int(NV4RowBytes(k))+4+(e/16)*9] ^= 0x08
-		if dec(mut, r, e) == want[r*k+e] && want[r*k+e] != 0 {
+		mut := append([]byte(nil), scales...)
+		scales[(r*k+e)/16] ^= 0x08
+		if dec(packNV4(codes), r, e) == want[r*k+e] && want[r*k+e] != 0 {
 			t.Fatalf("nv4 k %d: a block's scale changed and its element did not", k)
 		}
+		scales = mut
 		// The codes laid out high nibble first decode as the oracle reads
 		// those codes, which are another row's values: a decoder reading the
 		// nibbles in the other order would answer as the unswapped codes do.
@@ -89,14 +102,11 @@ func TestDecodeNV4AndMX8MatchTheOracle(t *testing.T) {
 		for s := range sheets {
 			oracle.DequantNVFP4(bad[s*rows*k:], swapped[s*rows*k/2:], scales[s*rows*k/16:], global[s], rows, k)
 		}
-		rawSw, err := NV4Rows(swapped, scales, global, sheets, rows, k)
-		if err != nil {
-			t.Fatal(err)
-		}
+		psSw := packNV4(swapped)
 		differ := 0
 		for r := range sheets * rows {
 			for e := range k {
-				got := dec(rawSw, r, e)
+				got := dec(psSw, r, e)
 				if got != bad[r*k+e] {
 					t.Fatalf("nv4 k %d: swapped element %d of row %d decodes to %v, the oracle %v", k, e, r, got, bad[r*k+e])
 				}

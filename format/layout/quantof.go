@@ -41,6 +41,8 @@ func QuantOf(t quant.Type) (Quant, bool) {
 		return IQ4NLP, true
 	case quant.MXFP8:
 		return MXFP8P, true
+	case quant.NVFP4:
+		return NVFP4P, true
 	}
 	return 0, false
 }

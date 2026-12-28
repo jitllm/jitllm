@@ -23,7 +23,7 @@ import (
 // tiledFormats are the weight formats the row-tile gates form a projection
 // over: a float matrix and the packed types of the served models.
 func tiledFormats() []quant.Type {
-	return []quant.Type{quant.F32, quant.Q8_0, quant.Q3_K, quant.Q4_K, quant.Q5_K, quant.Q6_K, quant.IQ4_NL, quant.IQ4_XS, quant.Q2_K, quant.MXFP8}
+	return []quant.Type{quant.F32, quant.Q8_0, quant.Q3_K, quant.Q4_K, quant.Q5_K, quant.Q6_K, quant.IQ4_NL, quant.IQ4_XS, quant.Q2_K, quant.MXFP8, quant.NVFP4}
 }
 
 // ffnBlock is a Llama-shaped block's MLP at the model's widths: a norm, gate
@@ -293,7 +293,7 @@ func tiledWeights(t quant.Type, q layout.Quant, rows, k int, rng *rand.Rand) []b
 			binary.LittleEndian.PutUint16(raw[i*bb+off:], uint16(0x2000|rng.Intn(0x0C00)))
 		}
 	}
-	if t == quant.MXFP8 {
+	if t == quant.MXFP8 || t == quant.NVFP4 {
 		quant.PlantScales(t, raw, rng.Intn(16))
 	}
 	return raw

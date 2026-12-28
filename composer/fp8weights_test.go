@@ -1,7 +1,6 @@
 package composer
 
 import (
-	bin "encoding/binary"
 	"fmt"
 	"math"
 	"math/rand"
@@ -15,7 +14,7 @@ import (
 )
 
 // fp8Bank is sheets sheets of rows rows of k random weights of NVFP4
-// (jlm.TypeNV4) or MXFP8 (jlm.TypeMX8P) as the container lays them out, its
+// (jlm.TypeNV4P) or MXFP8 (jlm.TypeMX8P) as the container packs them, its
 // planes' words (a bank packed a sheet at a time), and the oracle's
 // dequantized values. Each sheet's global differs, so a kernel that reads
 // one sheet's global for another's rows parts from the oracle.
@@ -24,7 +23,9 @@ func fp8Bank(t *testing.T, ty jlm.Type, sheets, rows, k int, rng *rand.Rand) ([3
 	want := make([]float32, sheets*rows*k)
 	var blocks []byte
 	var err error
-	if ty == jlm.TypeNV4 {
+	q := layout.MXFP8P
+	if ty == jlm.TypeNV4P {
+		q = layout.NVFP4P
 		codes := make([]byte, sheets*rows*k/2)
 		for i := range codes {
 			codes[i] = byte(rng.Uint32())
@@ -50,17 +51,7 @@ func fp8Bank(t *testing.T, ty jlm.Type, sheets, rows, k int, rng *rand.Rand) ([3
 			global[s] = g * float32(0.1+rng.Float64()) / 2688 * 448
 			oracle.DequantNVFP4(want[s*rows*k:], codes[s*rows*k/2:], scales[s*rows*k/16:], global[s], rows, k)
 		}
-		raw, err := jlm.NV4Rows(codes, scales, global, sheets, rows, k)
-		if err != nil {
-			t.Fatal(err)
-		}
-		words := make([]uint32, (len(raw)+3)/4)
-		for i := range words {
-			var b [4]byte
-			copy(b[:], raw[4*i:])
-			words[i] = bin.LittleEndian.Uint32(b[:])
-		}
-		return [3][]uint32{words, {0}, {0}}, want
+		blocks, err = jlm.NV4Blocks(codes, scales, global, sheets, rows, k)
 	} else {
 		vals := make([]byte, sheets*rows*k)
 		for i := range vals {
@@ -82,7 +73,7 @@ func fp8Bank(t *testing.T, ty jlm.Type, sheets, rows, k int, rng *rand.Rand) ([3
 	var planes [3][]uint32
 	per := len(blocks) / sheets
 	for s := range sheets {
-		qs, d, sc, err := layout.PackWeights(layout.MXFP8P, blocks[s*per:(s+1)*per], rows, k)
+		qs, d, sc, err := layout.PackWeights(q, blocks[s*per:(s+1)*per], rows, k)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -116,7 +107,7 @@ func fp8Ref(w, x []float32, rows, k int) []float32 {
 func TestComposedCPUFP8Weights(t *testing.T) {
 	rng := rand.New(rand.NewSource(29))
 	ran := 0
-	for _, ty := range []jlm.Type{jlm.TypeNV4, jlm.TypeMX8P} {
+	for _, ty := range []jlm.Type{jlm.TypeNV4P, jlm.TypeMX8P} {
 		for _, sh := range [][2]int{{16, 5}, {48, 7}, {96, 33}, {1152, 9}} {
 			K, rows := sh[0], sh[1]
 			if ty == jlm.TypeMX8P && K%32 != 0 {

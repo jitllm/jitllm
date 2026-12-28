@@ -29,7 +29,7 @@ func TestComposedGPUFP8Weights(t *testing.T) {
 			dev := gpuDevice(d)
 			rng := rand.New(rand.NewSource(31))
 			ran := 0
-			for _, ty := range []jlm.Type{jlm.TypeNV4, jlm.TypeMX8P} {
+			for _, ty := range []jlm.Type{jlm.TypeNV4P, jlm.TypeMX8P} {
 				for _, sh := range [][2]int{{16, 5}, {48, 7}, {96, 33}, {1152, 9}} {
 					K, rows := sh[0], sh[1]
 					if ty == jlm.TypeMX8P && K%32 != 0 {

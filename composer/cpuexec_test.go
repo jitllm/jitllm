@@ -558,8 +558,8 @@ func cpuTestWeights(t quant.Type, q layout.Quant, rows, k int, rng *rand.Rand) [
 		switch {
 		case q == layout.MXFP4:
 			raw[i*bb] = byte(120 + rng.Intn(10))
-		case q == layout.MXFP8P:
-			// quant's sweep, after the loop.
+		case q == layout.MXFP8P, q == layout.NVFP4P:
+			// quant's sweep, after the loop: NVFP4's rows share a global.
 		case q == layout.TQ2F:
 			bin.LittleEndian.PutUint32(raw[i*bb+64:], math.Float32bits(0.5+rng.Float32()))
 		default:
@@ -568,7 +568,7 @@ func cpuTestWeights(t quant.Type, q layout.Quant, rows, k int, rng *rand.Rand) [
 			}
 		}
 	}
-	if q == layout.MXFP8P {
+	if q == layout.MXFP8P || q == layout.NVFP4P {
 		quant.PlantScales(t, raw, rng.Intn(16))
 	}
 	return raw

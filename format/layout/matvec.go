@@ -47,10 +47,9 @@ const (
 	// Its "pack" is a copy of the blocks, read through jlm.DecodeVerbatim.
 	// QuantOf never returns it; a weight is IQ4NLP.
 	IQ4NL
-	// NVFP4 is quant.NVFP4 as the container lays its rows out
-	// (jlm.TypeNV4): verbatim like IQ4NL, read through jlm.DecodeVerbatim.
-	// MXFP8 is retired (jlm.Retired): the verbatim rows of converters
-	// before MXFP8P. Its value stays only because the list is appended.
+	// NVFP4 and MXFP8 are retired (jlm.Retired): the verbatim rows of
+	// converters before NVFP4P and MXFP8P. The values stay only because the
+	// list is appended.
 	NVFP4
 	MXFP8
 	// IQ4XS is quant.IQ4_XS: a 4-bit plane of codes indexing
@@ -70,11 +69,16 @@ const (
 	// exponent as the one-byte d, stored as it is: the weight is
 	// 2^(e-127)*E4M3(q).
 	MXFP8P
+	// NVFP4P is quant.NVFP4 packed: MXFP4's code plane and table at 16
+	// wide, the E4M3 scale the one-byte d (qinfo.e4m3D), and the row's f32
+	// global, halved, its sc word (qinfo.rowScale): the weight is
+	// ((Codes[q]-12)*E4M3(d))*(global/2).
+	NVFP4P
 )
 
 func (q Quant) String() string {
 	return [...]string{"Q4_0", "Q8_0", "Q4_K", "Q3_K", "Q5_K", "Q6_K", "Q5_0", "MXFP4",
-		"F32", "F16", "BF16", "Q5_1", "TQ2", "TQ2F", "IQ4_NL", "NVFP4", "MXFP8", "IQ4_XS", "Q2_K", "IQ4_NLP", "MXFP8P"}[q]
+		"F32", "F16", "BF16", "Q5_1", "TQ2", "TQ2F", "IQ4_NL", "NVFP4", "MXFP8", "IQ4_XS", "Q2_K", "IQ4_NLP", "MXFP8P", "NVFP4P"}[q]
 }
 
 // FloatOf maps an unquantized weight type to its device format.
@@ -96,8 +100,6 @@ func VerbatimOf(t quant.Type) (Quant, bool) {
 	switch t {
 	case quant.IQ4_NL:
 		return IQ4NL, true
-	case quant.NVFP4:
-		return NVFP4, true
 	}
 	return 0, false
 }
@@ -108,17 +110,15 @@ func IsFloat(q Quant) bool { return q.info().float > 0 }
 
 // IsRaw reports whether q's device form is the container's own bytes, a row
 // a run of them: a float format's rows, or a verbatim format's blocks.
-func IsRaw(q Quant) bool { return IsFloat(q) || q == IQ4NL || q == NVFP4 }
+func IsRaw(q Quant) bool { return IsFloat(q) || q == IQ4NL }
 
 // RawRowBytes is a row of k elements' bytes in raw format q (IsRaw): a
 // float format's elements, a verbatim format's blocks (IQ4NL's 18 bytes a
-// 32; NVFP4's f32 global and 9 bytes a 16, padded to a word).
+// 32).
 func RawRowBytes(q Quant, k int) int {
 	switch q {
 	case IQ4NL:
 		return k / 32 * 18
-	case NVFP4:
-		return (4 + k/16*9 + 3) &^ 3
 	}
 	return k * q.info().float
 }
@@ -186,6 +186,10 @@ type qinfo struct {
 	// infinity), where MXFP4's is biased so that the byte shifted left 23
 	// is the f32.
 	e4m3 bool
+	// e4m3D says the d byte is an FP8-E4M3 scale, four rows to a word, and
+	// rowScale that the sc plane holds each row's f32 scale, one word a row,
+	// multiplying every element of it (NVFP4P).
+	e4m3D, rowScale bool
 	// scBits is a per-sub-block scale's bits, and its minimum's, where they
 	// are not a byte each: Q2_K's four, a scale and its minimum one byte.
 	scBits int
@@ -242,6 +246,8 @@ func qtab(q Quant) qinfo {
 		return qinfo{bits: 4, sub: 32, blockB: 18, blockE: 32, perSuper: 1, codes: true}
 	case MXFP8P:
 		return qinfo{bits: 8, sub: 32, blockB: 33, blockE: 32, perSuper: 1, e8m0: true, e4m3: true}
+	case NVFP4P:
+		return qinfo{bits: 4, sub: 16, biasK: mxfp4Bias, blockB: 13, blockE: 16, perSuper: 1, codes: true, e4m3D: true, rowScale: true}
 	// A "block" of a float format is one 32-element activation block.
 	case Float32:
 		return qinfo{sub: 32, blockB: 128, blockE: 32, perSuper: 1, float: 4}
@@ -306,6 +312,12 @@ func E8M0(q Quant) bool { return q.info().e8m0 }
 
 // E4M3 reports whether q's primary codes are FP8-E4M3 values (MXFP8P).
 func E4M3(q Quant) bool { return q.info().e4m3 }
+
+// ScaleE4M3 reports whether q's d byte is an FP8-E4M3 scale, and RowScale
+// whether its sc plane holds each row's f32 scale (NVFP4P).
+func ScaleE4M3(q Quant) bool { return q.info().e4m3D }
+
+func RowScale(q Quant) bool { return q.info().rowScale }
 
 // HiPlane is the secondary payload plane's width, or 0 when the quants fit the
 // primary one. A weight is primary | hi<<bits; see qinfo.hi and packSub.

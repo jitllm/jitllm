@@ -584,7 +584,8 @@
       "TQ2_0",
       "MXFP4",
       "TQ2_F32",
-      "MXFP8"
+      "MXFP8",
+      "NVFP4"
     ],
     "packed": [
       "Q4_0",
@@ -601,7 +602,8 @@
       "TQ2_F32",
       "IQ4_NL",
       "IQ4_XS",
-      "MXFP8"
+      "MXFP8",
+      "NVFP4"
     ]
   },
   "backends": [

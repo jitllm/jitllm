@@ -66,7 +66,7 @@ const scStreamWords = 3
 // takes it.
 func (l TypeLayout) dSlots() int {
 	switch {
-	case l.E8M0:
+	case l.E8M0, l.ScaleE4M3:
 		return 4
 	case l.HasMin || l.D32:
 		return 1
@@ -83,7 +83,12 @@ func (l TypeLayout) scStream() bool { return l.HasMin && l.SuperSub == 8 }
 // DecodeElement is element c of row r of a packed tensor of rows rows: its
 // code, scaled, less its bias.
 func DecodeElement[V any](a Arith[V], l TypeLayout, rows int, r, c V) V {
-	code, scale, bias := DecodeParts(a, l, rows, r, c)
+	code, scale, bias, part, row := decodeParts(a, l, rows, r, c)
+	if l.RowScale {
+		// The reference's order, which rounds once: the code times the
+		// block's scale is exact, and the row's scale multiplies it.
+		return a.FMul(a.FMul(a.FSub(a.Float(code), a.FConst(l.Bias)), part), row)
+	}
 	q := a.Float(code)
 	switch {
 	case l.E4M3:
@@ -100,6 +105,13 @@ func DecodeElement[V any](a Arith[V], l TypeLayout, rows int, r, c V) V {
 // matvec over int8 activations dots the codes and applies the scale and
 // the bias once a sub-block.
 func DecodeParts[V any](a Arith[V], l TypeLayout, rows int, r, c V) (code, scale, bias V) {
+	code, scale, bias, _, _ = decodeParts(a, l, rows, r, c)
+	return code, scale, bias
+}
+
+// decodeParts is DecodeParts, and for a RowScale format the scale's two
+// factors: the block's (part) and the row's (row).
+func decodeParts[V any](a Arith[V], l TypeLayout, rows int, r, c V) (code, scale, bias, part, row V) {
 	u := a.U
 	R := u(uint32(rows))
 	sub, bits, hi := l.Sub, l.Planes[0], l.Planes[1]
@@ -120,6 +132,10 @@ func DecodeParts[V any](a Arith[V], l TypeLayout, rows int, r, c V) (code, scale
 	switch {
 	case n == 4 && l.E4M3:
 		scale = decodeE8M0(a, a.And(a.Shr(dw, a.Mul(slot, u(8))), u(0xff)))
+	case n == 4 && l.ScaleE4M3:
+		part = decodeE4M3(a, a.And(a.Shr(dw, a.Mul(slot, u(8))), u(0xff)))
+		row = a.F32(a.Word(PlaneSC, r))
+		scale = a.FMul(part, row)
 	case n == 4:
 		b := a.And(a.Shr(dw, a.Mul(slot, u(8))), u(0xff))
 		scale = a.F32(a.Shl(b, u(23)))
@@ -194,15 +210,15 @@ func DecodeParts[V any](a Arith[V], l TypeLayout, rows int, r, c V) (code, scale
 			hb := a.And(a.Shr(hv, hsh), u(uint32(1)<<hi-1))
 			q = a.Add(q, a.Shl(hb, u(uint32(bits))))
 		}
-		return q, scale, bias
+		return q, scale, bias, part, row
 	}
 	v := a.Word(PlaneQS, a.Add(base, a.Mul(a.Div(e, u(4)), R)))
 	by := a.And(a.Shr(v, a.Mul(a.Rem(e, u(4)), u(8))), u(0xff))
 	if l.Signed {
 		// The byte's sign extended: its top bit flipped, 128 taken away.
-		return a.Sub(a.Xor(by, u(0x80)), u(0x80)), scale, bias
+		return a.Sub(a.Xor(by, u(0x80)), u(0x80)), scale, bias, part, row
 	}
-	return by, scale, bias
+	return by, scale, bias, part, row
 }
 
 // DecodeWord is the codes of elements c to c+3 of row r, c a multiple of
@@ -304,6 +320,8 @@ func (l TypeLayout) Words(rows, k int) (qs, d, sc int) {
 	case l.SuperSub > 1:
 		per, _ := l.scaleFields()
 		sc = rows * ((nsub + per - 1) / per)
+	case l.RowScale:
+		sc = rows
 	}
 	return qs, d, sc
 }
@@ -331,16 +349,6 @@ func DecodeVerbatim[V any](a Arith[V], t Type, k int, r, c V) V {
 	byteAt := func(o V) V {
 		return a.Shr(a.Word(PlaneQS, a.Div(o, u(4))), a.Mul(a.Rem(o, u(4)), u(8)))
 	}
-	if t == TypeNV4 {
-		rb := uint32(NV4RowBytes(k))
-		o := a.Add(a.Mul(r, u(rb)), a.Add(u(4), a.Mul(a.Div(c, u(16)), u(9))))
-		j := a.Rem(c, u(16))
-		q := a.And(a.Shr(byteAt(a.Add(o, a.Add(u(1), a.Div(j, u(2))))), a.Mul(a.Rem(j, u(2)), u(4))), u(15))
-		codes := nv4Codes()
-		code := a.FSub(a.Float(a.Code(&codes, q)), a.FConst(nv4Bias))
-		blk := a.FMul(a.FMul(code, decodeE4M3(a, a.And(byteAt(o), u(255)))), a.FConst(0.5))
-		return a.FMul(blk, a.F32(a.Word(PlaneQS, a.Mul(r, u(rb/4)))))
-	}
 	if t == TypeIQ4NL {
 		j := a.Rem(c, u(32))
 		o := a.Add(a.Mul(r, u(uint32(k/32*18))), a.Mul(a.Div(c, u(32)), u(18)))
@@ -366,7 +374,7 @@ func Verbatim(t Type) bool { return t == TypeF32 || t == TypeF16 || t == TypeBF1
 // VerbatimRows reports a type DecodeVerbatim reads, the blocked IQ4_NL with
 // the element types.
 func VerbatimRows(t Type) bool {
-	return Verbatim(t) || t == TypeIQ4NL || t == TypeNV4
+	return Verbatim(t) || t == TypeIQ4NL
 }
 
 // VerbatimWords is the words rows rows of k columns of verbatim type t take.
@@ -402,42 +410,23 @@ func decodeE8M0[V any](a Arith[V], b V) V {
 	return a.F32(a.Add(a.Shl(b, u(23)), a.Shl(a.Sub(u(1), a.Min(b, u(1))), u(22))))
 }
 
-// NV4RowBytes is one TypeNV4 row of k elements: the f32 global scale, nine
-// bytes a 16-wide block, padded to a word.
-func NV4RowBytes(k int) uint64 { return uint64(4+k/16*9+3) &^ 3 }
-
-// nv4Bias lifts the doubled e2m1 values (-12..12) into a table of bytes.
-const nv4Bias = 12
-
-// nv4Codes is the e2m1 code table, its values doubled and biased.
-func nv4Codes() (t [16]uint8) {
-	for i, v := range quant.MXFP4Values() {
-		t[i] = uint8(int(v) + nv4Bias)
-	}
-	return t
-}
-
-// NV4Rows lays sheets sheets of rows rows of k NVFP4 weights, as a
+// NV4Blocks lays sheets sheets of rows rows of k NVFP4 weights, as a
 // checkpoint stores them (codes two a byte, element 2j low; an E4M3 scale
-// per 16 of a row; one global scale a sheet), into TypeNV4 rows. Every byte
-// is moved, none recomputed.
-func NV4Rows(codes, scales []byte, global []float32, sheets, rows, k int) ([]byte, error) {
+// per 16 of a row; one global scale a sheet), into quant.NVFP4's blocks,
+// each carrying its sheet's global, which the writer packs as TypeNV4P.
+// Every byte is moved, none recomputed.
+func NV4Blocks(codes, scales []byte, global []float32, sheets, rows, k int) ([]byte, error) {
 	if k%16 != 0 || len(codes) != sheets*rows*k/2 || len(scales) != sheets*rows*k/16 || len(global) != sheets {
 		return nil, fmt.Errorf("jlm: nv4 %dx%dx%d wants %d code bytes, %d scales and %d globals, have %d, %d and %d",
 			sheets, rows, k, sheets*rows*k/2, sheets*rows*k/16, sheets, len(codes), len(scales), len(global))
 	}
-	rb := int(NV4RowBytes(k))
-	out := make([]byte, sheets*rows*rb)
-	for s := range sheets {
-		for r := range rows {
-			i := s*rows + r
-			dst := out[i*rb:]
-			binary.LittleEndian.PutUint32(dst, math.Float32bits(global[s]))
-			for b := range k / 16 {
-				dst[4+b*9] = scales[i*(k/16)+b]
-				copy(dst[5+b*9:5+b*9+8], codes[i*k/2+b*8:])
-			}
-		}
+	per := rows * k / 16
+	out := make([]byte, sheets*per*13)
+	for b := range sheets * per {
+		dst := out[b*13:]
+		binary.LittleEndian.PutUint32(dst, math.Float32bits(global[b/per]))
+		dst[4] = scales[b]
+		copy(dst[5:13], codes[b*8:])
 	}
 	return out, nil
 }

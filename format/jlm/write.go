@@ -113,6 +113,8 @@ func packerOf(t Type) (layout.Quant, bool) {
 		return layout.IQ4NLP, true
 	case TypeMX8P:
 		return layout.MXFP8P, true
+	case TypeNV4P:
+		return layout.NVFP4P, true
 	}
 	return 0, false
 }
@@ -140,11 +142,6 @@ func verbatimBytes(t Type, rows, k uint64) (uint64, error) {
 			return 0, fmt.Errorf("jlm: %d iq4nl elements is not a whole number of 32-wide blocks", n)
 		}
 		return n / 32 * 18, nil
-	case TypeNV4:
-		if k%16 != 0 {
-			return 0, fmt.Errorf("jlm: a row of %d nv4 elements is not a whole number of 16-wide blocks", k)
-		}
-		return rows * NV4RowBytes(int(k)), nil
 	}
 	return 0, fmt.Errorf("jlm: type %v is neither packed nor verbatim", t)
 }

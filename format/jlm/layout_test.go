@@ -41,7 +41,7 @@ func TestLayoutMatchesThePacker(t *testing.T) {
 		want := TypeLayout{
 			Sub: sub, Planes: [2]int{bits, layout.HiPlane(q)}, SuperSub: perSuper,
 			ScaleOff: scOff, HasMin: biasArray, Signed: layout.SignedPayload(q),
-			Codes: layout.Codes(q), D32: layout.D32(q), E8M0: layout.E8M0(q), E4M3: layout.E4M3(q),
+			Codes: layout.Codes(q), D32: layout.D32(q), E8M0: layout.E8M0(q), E4M3: layout.E4M3(q), ScaleE4M3: layout.ScaleE4M3(q), RowScale: layout.RowScale(q),
 		}
 		if !biasArray {
 			want.Bias = biasK

@@ -58,10 +58,10 @@ const (
 	// MXFP4 is the OCP microscaling format gpt-oss ships its expert banks in:
 	// 32 e2m1 codes and one E8M0 exponent per block.
 	MXFP4 Type = 39
-	// NVFP4 is e2m1 codes with an FP8-E4M3 scale per 16 and an f32 scale
-	// per sheet: the weight is e2m1 * e4m3 * global. It is not a GGUF type
-	// and has no fixed block: the container lays its rows out (jlm.TypeNV4),
-	// and it is decoded only there and by the oracle.
+	// NVFP4 is the engine's block of 16 e2m1 codes with their FP8-E4M3
+	// scale and their sheet's f32 global scale: the global, the scale, then
+	// eight code bytes, element 2j the low nibble, 13 bytes. The weight is
+	// e2m1 * e4m3 * global.
 	NVFP4 Type = EngineTypes + 40
 	// MXFP8 is the engine's block of 32 FP8-E4M3 values and their E8M0
 	// exponent: the exponent byte, then the 32 values, 33 bytes. The weight
@@ -143,6 +143,8 @@ func blockInfoOf(t Type) ([2]uint64, bool) {
 		return [2]uint64{32, 17}, true
 	case MXFP8:
 		return [2]uint64{32, 33}, true
+	case NVFP4:
+		return [2]uint64{16, 13}, true
 	}
 	return [2]uint64{}, false
 }
@@ -274,7 +276,7 @@ func itoa(v uint64) string {
 // A gate that sweeps this cannot miss a newly added format, where hand-written
 // lists in each test once did.
 func PackedTypes() []Type {
-	return []Type{Q4_0, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, MXFP4, TQ2_0, TQ2_F32, IQ4_NL, IQ4_XS, MXFP8}
+	return []Type{Q4_0, Q5_0, Q5_1, Q8_0, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, MXFP4, TQ2_0, TQ2_F32, IQ4_NL, IQ4_XS, MXFP8, NVFP4}
 }
 
 // PlantScales overwrites every block's scale fields in src -- a buffer of whole
@@ -295,6 +297,18 @@ func PlantScales(t Type, src []byte, seed int) bool {
 		e8m0 := []byte{127, 128, 126, 129, 104, 108, 113, 114, 120, 135, 143, 131}
 		for b := 0; b+17 <= len(src); b += 17 {
 			src[b] = e8m0[(b/17+seed)%len(e8m0)]
+		}
+		return true
+	}
+	if t == NVFP4 {
+		// One global for every block, as a sheet's rows share one, and a
+		// sweep of E4M3 scales, normal, subnormal and the top exponent.
+		global := []float32{1, 0.5, 2.0796757, 0.0004213, 61.47, 1.0 / 2688}[seed%6]
+		e4m3 := []byte{0x38, 0x30, 0x40, 0x28, 0x01, 0x07, 0x7E, 0x44, 0xB8, 0x33}
+		u := math.Float32bits(global)
+		for b := 0; b+13 <= len(src); b += 13 {
+			src[b], src[b+1], src[b+2], src[b+3] = byte(u), byte(u>>8), byte(u>>16), byte(u>>24)
+			src[b+4] = e4m3[(b/13+seed)%len(e4m3)]
 		}
 		return true
 	}

@@ -104,11 +104,17 @@ func TestDecodeMatchesThePacker(t *testing.T) {
 			binary.LittleEndian.PutUint32(p.qs[4*i:], finiteE4M3(rng.Uint32(), l.E4M3))
 		}
 		for i := 0; i < nsc; i++ {
-			binary.LittleEndian.PutUint32(p.sc[4*i:], rng.Uint32())
+			v := rng.Uint32()
+			if l.RowScale {
+				v = math.Float32bits(float32(0.25 + rng.Float64()))
+			}
+			binary.LittleEndian.PutUint32(p.sc[4*i:], v)
 		}
 		for i := 0; i < nd; i++ {
 			var w uint32
 			switch {
+			case l.ScaleE4M3:
+				w = finiteE4M3(rng.Uint32(), true)
 			case l.E8M0:
 				for s := 0; s < 4; s++ {
 					w |= uint32(110+rng.IntN(30)) << (8 * s)

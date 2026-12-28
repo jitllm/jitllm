@@ -62,7 +62,7 @@ func seqBytes(n, seed int) []byte {
 // formats to the rows the container holds them in: an NVFP4 bank's codes,
 // E4M3 scales and per-sheet amax over the denominator, and an MXFP8 weight's
 // values and E8M0 scales, merged into one tensor each and laid out by
-// NV4Rows and MX8Blocks, every byte as stored. The groups' activation
+// NV4Blocks and MX8Blocks, every byte as stored. The groups' activation
 // quantization is the publisher's runtime: the engine runs the stored weights
 // and quantizes nothing, so both of the file's forms convert. A cast group is
 // passed over; an unknown transform, a missing amax and scales that do not
@@ -79,7 +79,7 @@ func TestFP8GroupsConvertAsStored(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(groups) != 2 || groups["e.w13"] != jlm.TypeNV4 || groups["m.w"] != jlm.TypeMX8P {
+	if len(groups) != 2 || groups["e.w13"] != jlm.TypeNV4P || groups["m.w"] != jlm.TypeMX8P {
 		t.Fatalf("groups %v", groups)
 	}
 
@@ -124,14 +124,14 @@ func TestFP8GroupsConvertAsStored(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, err := jlm.NV4Rows(codes, scales, []float32{5.5 / 2688, 0.5}, sheets, rows, k)
+	want, err := jlm.NV4Blocks(codes, scales, []float32{5.5 / 2688, 0.5}, sheets, rows, k)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(nv, want) {
 		t.Fatal("the NVFP4 bank's rows are not its planes laid out with amax / denominator a sheet")
 	}
-	other, err := jlm.NV4Rows(codes, scales, []float32{5.5 / 2688, 5.5 / 2688}, sheets, rows, k)
+	other, err := jlm.NV4Blocks(codes, scales, []float32{5.5 / 2688, 5.5 / 2688}, sheets, rows, k)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +207,7 @@ func TestAVerbatimBankSplitsByRows(t *testing.T) {
 	codes, scales := seqBytes(sheets*rows*k/2, 5), seqBytes(sheets*rows*k/16, 6)
 	vals, mscales := seqBytes(sheets*rows*k, 7), seqBytes(sheets*rows*k/32, 8)
 	global := []float32{0.25, 0.75}
-	nv, err := jlm.NV4Rows(codes, scales, global, sheets, rows, k)
+	nv, err := jlm.NV4Blocks(codes, scales, global, sheets, rows, k)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,18 +216,18 @@ func TestAVerbatimBankSplitsByRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	for part := range 2 {
-		want, err := jlm.NV4Rows(pick(codes, k/2, part), pick(scales, k/16, part), global, sheets, half, k)
+		want, err := jlm.NV4Blocks(pick(codes, k/2, part), pick(scales, k/16, part), global, sheets, half, k)
 		if err != nil {
 			t.Fatal(err)
 		}
-		v, err := mjRun(t, env, pipe(part), mjVal{shape: []uint64{sheets, uint64(rows), k}, typ: jlm.TypeNV4, data: nv})
+		v, err := mjRun(t, env, pipe(part), mjVal{shape: []uint64{sheets, uint64(rows), k}, typ: jlm.TypeNV4P, data: nv})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if !bytes.Equal(v.data, want) || v.shape[1] != half {
 			t.Fatalf("NVFP4 part %d: %v, not the planes' rows %d of 2", part, v.shape, part)
 		}
-		other, _ := jlm.NV4Rows(pick(codes, k/2, 1-part), pick(scales, k/16, 1-part), global, sheets, half, k)
+		other, _ := jlm.NV4Blocks(pick(codes, k/2, 1-part), pick(scales, k/16, 1-part), global, sheets, half, k)
 		if bytes.Equal(other, want) {
 			t.Fatal("the two halves' rows agree: the gate cannot see which rows a part took")
 		}
@@ -243,7 +243,7 @@ func TestAVerbatimBankSplitsByRows(t *testing.T) {
 			t.Fatalf("MXFP8 part %d is not the planes' rows %d of 2", part, part)
 		}
 	}
-	if _, err := mjRun(t, env, `[{"slice": [2, 0, 16]}]`, mjVal{shape: []uint64{sheets, uint64(rows), k}, typ: jlm.TypeNV4, data: nv}); err == nil {
+	if _, err := mjRun(t, env, `[{"slice": [2, 0, 16]}]`, mjVal{shape: []uint64{sheets, uint64(rows), k}, typ: jlm.TypeNV4P, data: nv}); err == nil {
 		t.Fatal("a cut along an NVFP4 row was taken")
 	}
 }

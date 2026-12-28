@@ -13,8 +13,7 @@ import (
 
 // A checkpoint's hf_quant_config.json names, per parameter group, how its
 // tensors were quantized. Two transforms are block formats the container
-// holds as stored (jlm.TypeNV4) or packs (jlm.TypeMX8P); "cast" is a
-// plain dtype.
+// packs (jlm.TypeNV4P, jlm.TypeMX8P); "cast" is a plain dtype.
 //
 //	nvfp4_nearest  X uint8 [.., rows, k/2] e2m1 codes, element 2j low;
 //	               X_scale F8_E4M3 [.., rows, k/16]; weight_scale_format
@@ -70,7 +69,7 @@ func hfQuantGroupsOf(dir hfDir) (map[string]jlm.Type, error) {
 			case g.Transform == "cast":
 				continue
 			case g.Transform == "nvfp4_nearest" && slices.Equal(g.Block, []int{1, 16}) && g.ScaleFormat == "amax_denominator":
-				ty = jlm.TypeNV4
+				ty = jlm.TypeNV4P
 			case g.Transform == "mxfp8_nearest" && slices.Equal(g.Block, []int{32, 32}):
 				ty = jlm.TypeMX8P
 			default:
@@ -110,7 +109,7 @@ func mergeFP8(all map[string]hfLoc, groups map[string]jlm.Type) error {
 		}
 		loc := hfLoc{f: w.f, t: p, sf: sc.f, st: s, q: ty}
 		switch ty {
-		case jlm.TypeNV4:
+		case jlm.TypeNV4P:
 			k := 2 * p.Shape[n-1]
 			if p.DType != safetensors.U8 || s.DType != safetensors.F8E4M3 || s.Shape[n-1]*16 != k {
 				return fmt.Errorf("convert: %s is %s%v and its scales %s%v; NVFP4 is uint8 codes and an E4M3 a 16",
@@ -152,15 +151,14 @@ func volume(s []uint64) uint64 {
 // byte.
 func (l hfLoc) fp8Shape() []uint64 {
 	s := slices.Clone(l.t.Shape)
-	if l.q == jlm.TypeNV4 {
+	if l.q == jlm.TypeNV4P {
 		s[len(s)-1] *= 2
 	}
 	return s
 }
 
-// readFP8 reads one weight's planes and lays them out as its container
-// type's rows, or MXFP8's as the blocks its packer reads, every code and
-// scale byte moved as stored.
+// readFP8 reads one weight's planes and lays them out as the blocks its
+// container type's packer reads, every code and scale byte moved as stored.
 func (l hfLoc) readFP8() ([]byte, error) {
 	p, err := l.f.ReadTensor(l.t)
 	if err != nil {
@@ -190,5 +188,5 @@ func (l hfLoc) readFP8() ([]byte, error) {
 	for i := range global {
 		global[i] = math.Float32frombits(binary.LittleEndian.Uint32(a[4*i:])) / denom
 	}
-	return jlm.NV4Rows(p, s, global, sheets, rows, k)
+	return jlm.NV4Blocks(p, s, global, sheets, rows, k)
 }
