@@ -1094,6 +1094,7 @@ limit	engine/device/gpu/kvpool.go	"tier: no room for another page of attention h
 bug	engine/device/gpu/kvshare.go	"MapKV: block %d: %v"
 bug	engine/device/gpu/kvshare.go	"UploadKV: block %d: %v"
 limit	engine/device/gpu/layer.go	"block %d needs %d bytes and its pool %s has %d of %d used by its devices"	a card's memory under two backends: one pool both devices spend, sized at the larger of their caps (planSlots), and what the other device holds stays its own
+limit	engine/device/gpu/layer.go	"block %d needs %d bytes and leaves no prompt chunk's scratch room beside it (%d of %d bytes charged): its prompts would run a row a call"	the card's free memory holds the block and its decode scratch and no prompt chunk's beside them: placed, it would take every prompt a row a call, so another listed device runs it
 bug	engine/device/gpu/layer.go	"%d ragged rows for %d rows of x"
 bug	engine/device/gpu/layer.go	"%d rows at position %d on a scratch of %d rows and capacity %d"
 fault	engine/device/gpu/layer.go	"%d rows on a device holding only 64-row scratch (roomFault)"	fault injection, under the jitllmfault tag
