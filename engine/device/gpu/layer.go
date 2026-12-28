@@ -1504,6 +1504,13 @@ type blockScratch struct {
 	// rowNone is ragRows words of ragVocab, the token a whole row's walk
 	// hands its row back with, and rowCalls the rows that walk runs.
 	rowNone, rowCalls backend.Buf
+	// walkCuts is the chunks the rows' walks run a step's rows in, at each
+	// rows a walk was formed at narrower than ragRows (walkCutAt); walkW the
+	// rows the step's walk and whole row's walk run at and wholeCuts the
+	// chunks the whole row's walk runs (prepRowDraws).
+	walkCuts  []walkCut
+	walkW     [2]int
+	wholeCuts int
 	// headInPlanes is headIn as the head's inputs, a plane each
 	// (stagedIns).
 	headInPlanes []backend.Buf
@@ -3589,6 +3596,10 @@ type graphKey struct {
 	// it runs (drawWalks, drawWholes).
 	rowDraw  bool
 	rowForms uint8
+	// rowWalks is the rows the walks run at and the whole row's walk's
+	// chunks (blockScratch.walkW, wholeCuts): a recording runs the chunks it
+	// was recorded with.
+	rowWalks [3]int
 	// pick says the head ends in the label pick (nn.Head.Pick).
 	pick bool
 	// rag is a LayersRows step's sequence count, 0 for any other call: ragged
@@ -4205,11 +4216,15 @@ func (g *devTier) prologue(a *submitArgs, sid uint64, bs *blockScratch, lo, hi, 
 		rowForms = g.prepRowDraws(head, bs, hb, ragHead)
 		rowDraw = rowForms != 0
 	}
+	var rowWalks [3]int
+	if rowDraw {
+		rowWalks = [3]int{bs.walkW[0], bs.walkW[1], bs.wholeCuts}
+	}
 	keys := 0
 	if bs.pkv != nil {
 		keys = bs.pkv.keys
 	}
-	key := graphKey{lo: lo, hi: hi, scoreN: nCap, rows: R, part: g.rowsKind(R, rag != nil), head: head != nil, argmax: argmax, sampleK: sampleK, rowDraw: rowDraw, rowForms: rowForms, pick: pick,
+	key := graphKey{lo: lo, hi: hi, scoreN: nCap, rows: R, part: g.rowsKind(R, rag != nil), head: head != nil, argmax: argmax, sampleK: sampleK, rowDraw: rowDraw, rowForms: rowForms, rowWalks: rowWalks, pick: pick,
 		rag: ragN, ragRuns: ragRuns, recParity: par, keys: keys, ragHead: ragHead, hnorm: hVecsID,
 		persist: persistOn, persistDeps: persistOn && g.PersistDeps, sid: sid, keep: g.keepKey(rag),
 		headSrv: headSrv, tableSrv: tableSrv, gridSrv: gridSrv, sampleSrv: sampleSrv, embedSrv: embedSrv, pickHeadSrv: pickHeadSrv, pickSrv: pickSrv}

@@ -32,12 +32,12 @@ func (e *embedRows) pool(s *Instance, runs []Run) error {
 }
 
 // stepEnd is where the step of EmbedSteps starting at seqs[a] ends, and its
-// rows: as many sequences as fit MaxStepRows rows, at most most of them, and
-// where page is not 0, as many as the device's room holds whole pages of
-// history for -- each sequence its own session's pages.
-func stepEnd(seqs [][]int32, a, most, room, page int) (b, rows int) {
+// rows: as many sequences as fit width rows (the instance's StepRows), at
+// most most of them, and where page is not 0, as many as the device's room
+// holds whole pages of history for -- each sequence its own session's pages.
+func stepEnd(seqs [][]int32, a, most, room, page, width int) (b, rows int) {
 	hist := 0
-	for b = a; b < len(seqs) && b-a < most && rows+len(seqs[b]) <= MaxStepRows; b++ {
+	for b = a; b < len(seqs) && b-a < most && rows+len(seqs[b]) <= width; b++ {
 		if page > 0 {
 			if hist += (len(seqs[b]) + page - 1) / page * page; b > a && hist > room {
 				break
@@ -50,14 +50,14 @@ func stepEnd(seqs [][]int32, a, most, room, page int) (b, rows int) {
 
 // StepSequences is the most of seqs one step of EmbedSteps carries, and so
 // the sessions it can use: the sequences fit a step's MaxStepRows rows.
-func StepSequences(seqs [][]int32) int { return stepSequences(seqs, 0, 0) }
+func StepSequences(seqs [][]int32) int { return stepSequences(seqs, 0, 0, MaxStepRows) }
 
 // stepSequences is StepSequences within room positions of history in pages
-// of page positions; a page of 0 bounds nothing.
-func stepSequences(seqs [][]int32, room, page int) int {
+// of page positions, a page of 0 bounding nothing, and steps of width rows.
+func stepSequences(seqs [][]int32, room, page, width int) int {
 	most := min(len(seqs), 1)
 	for a := 0; a < len(seqs); {
-		b, _ := stepEnd(seqs, a, len(seqs), room, page)
+		b, _ := stepEnd(seqs, a, len(seqs), room, page, width)
 		most = max(most, b-a)
 		a = max(b, a+1)
 	}
@@ -88,7 +88,7 @@ func (e *Embedder) StepSessions(in *Instance, seqs [][]int32) int {
 		return 1
 	}
 	room, page := in.histRoom()
-	return max(stepSequences(seqs, room, page), 1)
+	return max(stepSequences(seqs, room, page, in.StepRows()), 1)
 }
 
 // EmbedSteps embeds seqs[i] into out[i], normalised as EmbedNorm's norm
@@ -143,10 +143,14 @@ func (e *Embedder) EmbedSteps(sess []*Session, seqs [][]int32, norm int, out [][
 	}
 	rowsOK := len(sess) > 1 && !e.skipDense && in.embedsAsRows()
 	room, page := in.histRoom()
+	step := 0
+	if rowsOK {
+		step = in.StepRows()
+	}
 	for a := 0; a < len(seqs); {
 		b, rows := a, 0
 		if rowsOK {
-			b, rows = stepEnd(seqs, a, len(sess), room, page)
+			b, rows = stepEnd(seqs, a, len(sess), room, page, step)
 		}
 		if b-a >= 2 && in.embCost.stepWins(b-a, rows) {
 			t0 := time.Now()
