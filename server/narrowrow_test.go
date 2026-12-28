@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,7 +15,6 @@ import (
 	"github.com/jitllm/jitllm/engine"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/engine/probe"
-	"github.com/jitllm/jitllm/internal/filelock"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/nn"
 )
@@ -45,8 +43,9 @@ import (
 // of 0.10.
 // JITLLM_NARROWROW_LOCK names a lock each round holds once for all its
 // samples, retaken 15 s after its release; JITLLM_NARROWROW_QUIET a command
-// each round waits to succeed; JITLLM_NARROWROW_SOAK (s) a soak inside the
-// lock. The rate is given against the host's read wall (probe.Host) and the
+// asked once under it, the lock given back and the command asked again a
+// minute later while it fails (rowLock); JITLLM_NARROWROW_SOAK (s) a soak
+// inside the lock. The rate is given against the host's read wall (probe.Host) and the
 // card's (probe.GPU), measured after the rounds.
 func TestNarrowWidthRow(t *testing.T) {
 	if os.Getenv("JITLLM_NARROWROW") == "" {
@@ -174,29 +173,10 @@ func TestNarrowWidthRow(t *testing.T) {
 		return sample{tt[len(tt)/2], tp[len(tp)/2]}
 	}
 
-	const relock = 15 * time.Second
-	var released time.Time
+	lk := &rowLock{path: lockPath, quiet: quiet}
 	round := func(body func(waited time.Duration)) {
-		start := time.Now()
-		if lockPath != "" {
-			f, err := os.OpenFile(lockPath, os.O_RDWR|os.O_CREATE, 0o644)
-			if err != nil {
-				t.Fatalf("the measurement lock: %v", err)
-			}
-			defer f.Close()
-			if !released.IsZero() {
-				time.Sleep(relock - time.Since(released))
-			}
-			if err := filelock.Lock(f); err != nil {
-				t.Fatalf("the measurement lock: %v", err)
-			}
-			defer func() { released = time.Now() }()
-			defer filelock.Unlock(f)
-		}
-		for quiet != "" && exec.Command("sh", "-c", quiet).Run() != nil {
-			time.Sleep(5 * time.Second)
-		}
-		waited := time.Since(start)
+		waited, release := lk.take(t)
+		defer release()
 		for start := time.Now(); time.Since(start) < soak; {
 			gen(a, 1, -3)
 			gen(c, 1, -3)
