@@ -1028,116 +1028,103 @@ func (e sampleEmitter) firstOf(key, id, active, m ValueID, K int, name string) V
 // never negative -- reaches target in w's mass: with reach false the first
 // whose w up to and including it passes target, with reach true the first
 // at which it is at least target; the order's last active candidate where
-// none does. Its output is the candidates left active: that one alone. Each
-// pass partitions the active ones and keeps
-// the earlier part where the target is within its mass, else the later with
-// the target less that mass: 8 over the exponents [-126, 129], 24 within
-// the binade found (or [0, 2^-125) below the first), then one an id bit.
+// none does. Its output is the candidates left active: that one alone.
+//
+// It is a bisection of the order, its trips an iteration whose element is
+// the row's target, each reading the row once: a trip splits the
+// candidates in play and keeps the earlier part where the mass before the
+// split -- every active candidate's before it in the order, summed --
+// passes the target, else the later. 8 trips over the exponents [-126,
+// 129], 24 within the binade found (or [0, 2^-125) below the first), which
+// leave one key in play, then one an id bit among the candidates of that
+// key. A trip carries the lower bound of what is in play and its step.
+// Where the target is past every active candidate's mass the bisection
+// keeps no candidate, and the last active one is taken.
 func (e sampleEmitter) selection(key, id, w, active, target ValueID, reach bool) ValueID {
 	n := e.b.G.Values[key].Width
-	// The scalars' zero, from the 0/1 mask: the target may be +Inf (top-p off).
-	zero := e.one(OpReduce, "sample.sel.zero", 1, Attrs{Fn: MapMin}, e.mapc(MapLess, -1, "sample.sel.none", n, active))
-	one := func(name string, c float64) ValueID {
-		return e.mapc(MapAdd, c, name, 1, zero)
+	if n == 1 {
+		// The one candidate, where it is active, is the first and the last.
+		return active
 	}
 	in := func(i int) Arg { return Arg{Kind: ArgIn, Index: i} }
 	term := func(i int) Arg { return Arg{Kind: ArgTerm, Index: i} }
+	st := func(j int) Arg { return Arg{Kind: ArgState, Index: j} }
 	cst := func(c float64) Arg { return Arg{Kind: ArgConst, Const: c} }
-	expr := func(name string, w int, ins []ValueID, terms ...Term) ValueID {
-		return e.b.Emit(OpExpr, ins, []Result{{Name: name, Width: w}}, nil, Attrs{Expr: terms}, nil, nil)[0]
+	fn := func(f MapFn, a ...Arg) Term {
+		t := Term{Fn: f}
+		copy(t.Args[:], a)
+		return t
 	}
-	// A pass is nine ops whatever the partition: each step is one
-	// expression, its terms in the order of the maps it stands for, so the
-	// words are theirs. pref is active*cond, rest active - pref; the earlier
-	// part is kept where the target is within its mass (reach: its mass is
-	// not below the target) or nothing is left past it.
-	pass := func(cond ValueID) ValueID {
-		mass := e.one(OpReduce, "sample.sel.mass", 1, Attrs{Fn: MapAdd}, expr("sample.sel.w", n, []ValueID{active, cond, w},
-			Term{Fn: MapMul, Args: [3]Arg{in(0), in(1)}}, Term{Fn: MapMul, Args: [3]Arg{term(0), in(2)}}))
-		left := e.one(OpReduce, "sample.sel.left", 1, Attrs{Fn: MapAdd}, expr("sample.sel.rest", n, []ValueID{active, cond},
-			Term{Fn: MapMul, Args: [3]Arg{in(0), in(1)}}, Term{Fn: MapSub, Args: [3]Arg{in(0), term(0)}}))
-		within := []Term{{Fn: MapLess, Args: [3]Arg{in(0), in(1)}}}
+	// A bisection's operands are the target, the order's key (below every
+	// split where the candidate is not active), w, then those its terms
+	// name; it carries the bound and the step. A trip's step terms end in
+	// the split, their carry'th the step it carries on. The earlier part is
+	// the key at least the split (up), else below it; the bound moves to
+	// the split where the trip keeps the earlier part (up), else the later.
+	bisect := func(name string, ins []ValueID, init [2]Term, trips int, step []Term, carry int, up bool) []ValueID {
+		ts := append(init[:], step...)
+		split := len(ts) - 1
+		k := len(ts)
+		ts = append(ts, fn(MapLess, in(1), term(split)), fn(MapMul, term(k), in(2)))
+		if up {
+			ts = append(ts, fn(MapSub, in(2), term(k+1)))
+		}
+		ts = append(ts, fn(MapF32, Arg{Kind: ArgSum, Index: len(ts) - 1}))
+		mass := len(ts) - 1
 		if reach {
-			within = []Term{{Fn: MapLess, Args: [3]Arg{in(1), in(0)}}, {Fn: MapMul, Args: [3]Arg{term(0), cst(-1)}},
-				{Fn: MapAdd, Args: [3]Arg{term(1), cst(1)}}}
+			ts = append(ts, fn(MapLess, term(mass), in(0)), fn(MapMul, term(mass+1), cst(-1)), fn(MapAdd, term(mass+2), cst(1)))
+		} else {
+			ts = append(ts, fn(MapLess, in(0), term(mass)))
 		}
-		nw := len(within)
-		choose := expr("sample.sel.choose", 1, []ValueID{target, mass, left}, append(within,
-			Term{Fn: MapLess, Args: [3]Arg{in(2), cst(0.5)}}, Term{Fn: MapMax, Args: [3]Arg{term(nw - 1), term(nw)}})...)
-		active = expr("sample.sel.active", n, []ValueID{active, cond, choose},
-			Term{Fn: MapMul, Args: [3]Arg{in(0), in(1)}}, Term{Fn: MapSub, Args: [3]Arg{in(0), term(0)}},
-			Term{Fn: MapSub, Args: [3]Arg{term(0), term(1)}}, Term{Fn: MapMul, Args: [3]Arg{term(2), in(2)}},
-			Term{Fn: MapAdd, Args: [3]Arg{term(1), term(3)}})
-		target = expr("sample.sel.target", 1, []ValueID{target, choose, mass},
-			Term{Fn: MapMul, Args: [3]Arg{in(1), cst(-1)}}, Term{Fn: MapAdd, Args: [3]Arg{term(0), cst(1)}},
-			Term{Fn: MapMul, Args: [3]Arg{term(1), in(2)}}, Term{Fn: MapSub, Args: [3]Arg{in(0), term(2)}})
-		return choose
-	}
-	// atLeast is the candidates whose key is at least the split the terms
-	// over ins make (their last), and moved lo where the pass keeps them.
-	atLeast := func(ins []ValueID, split []Term) ValueID {
-		s := len(split) - 1
-		return expr("sample.sel.atleast", n, append([]ValueID{key}, ins...), append(shiftIns(split, 1),
-			Term{Fn: MapLess, Args: [3]Arg{in(0), term(s)}}, Term{Fn: MapMul, Args: [3]Arg{term(s + 1), cst(-1)}},
-			Term{Fn: MapAdd, Args: [3]Arg{term(s + 2), cst(1)}})...)
-	}
-	moved := func(choose ValueID, lo ValueID, ins []ValueID, split []Term) ValueID {
-		s := len(split) - 1
-		return expr("sample.sel.lo", 1, append([]ValueID{choose, lo}, ins...), append(shiftIns(split, 2),
-			Term{Fn: MapWhere, Args: [3]Arg{in(0), term(s), in(1)}})...)
-	}
-	// The binade: lo is 2^e of the exponents [e, e+2^k) still in play, the
-	// split the upper half's first, a power of two times lo.
-	lo := one("sample.sel.lo", math.Ldexp(1, -126))
-	for k := 8; k >= 1; k-- {
-		var split []Term
-		for r := 1 << (k - 1); r > 0; r -= min(r, 64) {
-			x := in(0)
-			if len(split) > 0 {
-				x = term(len(split) - 1)
-			}
-			split = append(split, Term{Fn: MapMul, Args: [3]Arg{x, cst(math.Ldexp(1, min(r, 64)))}})
+		choose := len(ts) - 1
+		bound := fn(MapWhere, term(choose), term(split), st(0))
+		if !up {
+			bound = fn(MapWhere, term(choose), st(0), term(split))
 		}
-		lo = moved(pass(atLeast([]ValueID{lo}, split)), lo, []ValueID{lo}, split)
+		ts = append(ts, bound)
+		return e.b.Emit(OpIterate, ins, []Result{{Name: name + ".lo", Width: 1}, {Name: name + ".step", Width: 1}}, nil,
+			Attrs{Taps: 2, Span: trips, Expr: ts, Words: []uint64{uint64(choose + 1), uint64(2 + carry)}}, nil, nil)
 	}
-	// Within it by halves, from lo (0 below the first binade): the j-th
-	// split is lo plus the first half-width over 2^j, a power of two halved
-	// as the halvings it stands for round it.
-	bottom := e.mapc(MapLess, math.Ldexp(1, -125), "sample.sel.bottom", 1, lo)
-	step := e.where("sample.sel.step", 1, bottom, one("sample.sel.sub", math.Ldexp(1, -126)), e.mapc(MapMul, 0.5, "sample.sel.half", 1, lo))
-	lo = e.where("sample.sel.from", 1, bottom, one("sample.sel.zero", 0), lo)
-	for j := range 24 {
-		split := []Term{{Fn: MapMul, Args: [3]Arg{in(1), cst(math.Ldexp(1, -j))}}, {Fn: MapAdd, Args: [3]Arg{in(0), term(0)}}}
-		lo = moved(pass(atLeast([]ValueID{lo, step}, split)), lo, []ValueID{lo, step}, split)
-	}
-	// Equal keys, the lower id first.
+	ranked := e.mapc(MapWhere, -1, "sample.sel.key", n, active, key)
+	// The binade: the split the upper half's first of the exponents
+	// [lo, lo*2M) in play (lo 2^-126 at a bound of 0), M halving the
+	// exponents a trip from 2^127.
+	b := bisect("sample.sel.binade", []ValueID{target, ranked, w},
+		[2]Term{fn(MapF32, cst(0)), fn(MapF32, cst(math.Ldexp(1, 127)))}, 8,
+		[]Term{fn(MapMul, st(1), cst(0.5)), fn(MapSqrt, term(2)), fn(MapMax, st(0), cst(math.Ldexp(1, -126))),
+			fn(MapMul, term(4), cst(2)), fn(MapMul, term(5), st(1))}, 1, true)
+	// Within it by halves from its first (0 below the first binade): the
+	// split the bound plus half the step, the step the binade's width at
+	// the first (2^-125 below it), halved a trip.
+	d := bisect("sample.sel.within", []ValueID{target, ranked, w, b[0]},
+		[2]Term{fn(MapF32, in(3)), fn(MapMax, in(3), cst(math.Ldexp(1, -125)))}, 24,
+		[]Term{fn(MapMul, st(1), cst(0.5)), fn(MapAdd, st(0), term(2))}, 0, true)
 	bits := 0
 	for 1<<bits < n {
 		bits++
 	}
-	base := one("sample.sel.idlo", 0)
-	for k := bits - 1; k >= 0; k-- {
-		choose := pass(expr("sample.sel.idbelow", n, []ValueID{id, base},
-			Term{Fn: MapAdd, Args: [3]Arg{in(1), cst(math.Ldexp(1, k))}}, Term{Fn: MapLess, Args: [3]Arg{in(0), term(0)}}))
-		base = expr("sample.sel.idlo", 1, []ValueID{base, choose},
-			Term{Fn: MapMul, Args: [3]Arg{in(1), cst(-1)}}, Term{Fn: MapAdd, Args: [3]Arg{term(0), cst(1)}},
-			Term{Fn: MapMul, Args: [3]Arg{term(1), cst(math.Ldexp(1, k))}}, Term{Fn: MapAdd, Args: [3]Arg{in(0), term(2)}})
-	}
-	return active
-}
-
-// shiftIns is terms with every operand In[j] made In[j+by]: terms written
-// over their own inputs, placed after by others.
-func shiftIns(terms []Term, by int) []Term {
-	out := append([]Term(nil), terms...)
-	for i := range out {
-		for a := range out[i].Args {
-			if out[i].Args[a].Kind == ArgIn {
-				out[i].Args[a].Index += by
-			}
-		}
-	}
-	return out
+	// The key left in play's candidates by id, the lower first: the place
+	// in the order every candidate of a larger key before them (-1), every
+	// one of a smaller, and every one not active, after them (2^bits). The
+	// split the bound plus a power of two.
+	top := math.Ldexp(1, bits)
+	z := e.b.Emit(OpExpr, []ValueID{ranked, id, d[0]}, []Result{{Name: "sample.sel.place", Width: n}}, nil, Attrs{Expr: []Term{
+		fn(MapLess, in(2), in(0)), fn(MapEqual, in(0), in(2)), fn(MapMul, term(1), in(1)), fn(MapAdd, term(0), term(1)),
+		fn(MapMul, term(3), cst(-top)), fn(MapAdd, term(4), cst(top)), fn(MapSub, term(5), term(0)), fn(MapAdd, term(6), term(2)),
+	}}, nil, nil)[0]
+	r := bisect("sample.sel.id", []ValueID{target, z, w},
+		[2]Term{fn(MapF32, cst(0)), fn(MapF32, cst(top/2))}, bits,
+		[]Term{fn(MapMul, st(1), cst(0.5)), fn(MapAdd, st(0), st(1))}, 0, false)
+	found := e.b.Emit(OpExpr, []ValueID{z, r[0]}, []Result{{Name: "sample.sel.found", Width: n}}, nil, Attrs{Expr: []Term{
+		fn(MapEqual, in(0), in(1)),
+	}}, nil, nil)[0]
+	// The last active candidate: the least key, the higher id of two equal.
+	least := e.one(OpReduce, "sample.sel.least", 1, Attrs{Fn: MapMin}, e.mapc(MapWhere, math.Inf(1), "sample.sel.keys", n, active, key))
+	atLeast := e.mapc(MapMul, 0, "sample.sel.atleast", n, active, e.mapc(MapEqual, 0, "sample.sel.isleast", n, key, least))
+	lastID := e.one(OpReduce, "sample.sel.lastid", 1, Attrs{Fn: MapMax}, e.mapc(MapWhere, -1, "sample.sel.ids", n, atLeast, id))
+	last := e.mapc(MapMul, 0, "sample.sel.last", n, atLeast, e.mapc(MapEqual, 0, "sample.sel.islast", n, id, lastID))
+	none := e.mapc(MapAdd, 1, "sample.sel.none", 1, e.mapc(MapMul, -1, "sample.sel.anyneg", 1, e.one(OpReduce, "sample.sel.any", 1, Attrs{Fn: MapMax}, found)))
+	return e.mapc(MapAdd, 0, "sample.sel", n, found, e.mapc(MapMul, 0, "sample.sel.fallback", n, last, none))
 }
 
 // token is the id of the largest of score.

@@ -36,9 +36,15 @@ type Composer struct {
 }
 
 // Place opens the composer for one placement call, and its result closes it.
+// The call is one burst of the forms' registry (Forms.Burst): the forms it
+// makes one after another share their walks as forms made side by side do.
 func (c *Composer) Place() func() {
 	c.placing.Add(1)
-	return func() { c.placing.Add(-1) }
+	end := c.forms.Burst()
+	return func() {
+		end()
+		c.placing.Add(-1)
+	}
 }
 
 // NewComposer is a composition through forms for the CPU t states and

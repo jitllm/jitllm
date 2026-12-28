@@ -17,16 +17,36 @@ import (
 // selected.
 const selectMin = 1024
 
-// selectBlock is the block the selection's prefix counts run over, for a
-// group of S: a power of two near the cube root of 2S, where the counts
-// before an element (S times the block) and those before a block (the
-// blocks squared) cost about the same.
+// selectBlock is the block a sort's and the selection's counts run over,
+// for a group of S: a power of two near the cube root of 2S, where a sort's
+// counts before an element (S times the block) and those before a block
+// (the blocks squared) cost about the same. The selection counts an
+// element's place by words (selectWord), a sixteenth of that, but its
+// threshold rounds count over the blocks too, and a block four times as
+// wide measured slower on the CPU.
 func selectBlock(S int) int {
 	b := 16
 	for b*b*b < 2*S {
 		b *= 2
 	}
 	return b
+}
+
+// selectWord is the elements a word of the selection's masks holds, their
+// bits above the threshold in its low half and at it in its high half, so
+// that a word's counts are one word packed as the block counts are.
+const (
+	selectWord      = 16
+	selectWordShift = 4
+)
+
+// wordCounts is the count of the bits set in each half of m, in that half.
+func (x *exprs) wordCounts(m int) int {
+	U := ir.U32
+	m = x.op(OpSub, U, m, x.op(OpAnd, U, x.op(OpShr, U, m, x.u(1)), x.u(0x55555555)))
+	m = x.op(OpAdd, U, x.op(OpAnd, U, m, x.u(0x33333333)), x.op(OpAnd, U, x.op(OpShr, U, m, x.u(2)), x.u(0x33333333)))
+	m = x.op(OpAnd, U, x.op(OpAdd, U, m, x.op(OpShr, U, m, x.u(4))), x.u(0x0f0f0f0f))
+	return x.op(OpAnd, U, x.op(OpAdd, U, m, x.op(OpShr, U, m, x.u(8))), x.u(0x00ff00ff))
 }
 
 // orderKey is x's float order as an unsigned order: the sign bit flipped on
@@ -64,6 +84,8 @@ func decomposeTopKSelect(c *Context, in, sel, val Operand, S, K int) []Prim {
 	B := selectBlock(S)
 	sh := bits.TrailingZeros(uint(B))
 	nb := (S + B - 1) / B
+	nw, wpb := (S+selectWord-1)/selectWord, B/selectWord
+	wsh := bits.TrailingZeros(uint(wpb))
 	name := val.Name
 	// Not Temp: a count is read past the kernel after its producer (the
 	// prefix counts by the scatter, the kept by the ranking), which a chain
@@ -71,7 +93,6 @@ func decomposeTopKSelect(c *Context, in, sel, val Operand, S, K int) []Prim {
 	scratch := func(s string, t ir.Type) Operand {
 		return Operand{Kind: OperandScratch, Name: name + "." + s, Elem: t}
 	}
-	keyAt := func(x *exprs, r, i int) int { return x.orderKey(x.at(0, []int{R, S}, r, i)) }
 	keyLoad := func(x *exprs, r, j int) int {
 		return x.orderKey(x.load(0, x.op(OpAdd, U, x.op(OpMul, U, r, x.u(uint32(S))), j)))
 	}
@@ -151,14 +172,51 @@ func decomposeTopKSelect(c *Context, in, sel, val Operand, S, K int) []Prim {
 		t = next
 	}
 
-	// Each block's counts above and at the threshold, packed.
-	blk := scratch("blocks", U)
-	var bx exprs
-	r, b, u := bx.coord(0), bx.coord(1), bx.coord(2)
-	j, jc := blockAt(&bx, b, u)
-	inRow(&bx, j, U, bx.countsAt(keyLoad(&bx, r, jc), bx.at(1, []int{R}, r)))
-	prims = append(prims, Prim{Kind: PrimReduce, Shape: []int{R, nb, B}, In: []Operand{in, t}, Out: blk, Combine: OpAdd, Type: U,
-		Expr: bx.e, Facts: Facts{Extents: ext}})
+	// Each word of the row's elements, a word's bits theirs: bit u where
+	// element u of the word is above the threshold, bit 16+u where it is at
+	// it. The counts the scatter places an element by are counted from
+	// these, a word for a word's elements, rather than held an element each.
+	mask := scratch("mask", U)
+	var mx exprs
+	r, w, u := mx.coord(0), mx.coord(1), mx.coord(2)
+	j := mx.op(OpAdd, U, mx.op(OpShl, U, w, mx.u(selectWordShift)), u)
+	jc := j
+	if S%selectWord != 0 {
+		jc = mx.op(OpMin, U, j, mx.u(uint32(S-1)))
+	}
+	k := keyLoad(&mx, r, jc)
+	tt := mx.at(1, []int{R}, r)
+	bit := mx.sel(U, mx.op(OpLess, ir.Pred, tt, k), mx.op(OpShl, U, mx.u(1), u),
+		mx.sel(U, mx.op(OpLess, ir.Pred, k, tt), mx.u(0), mx.op(OpShl, U, mx.u(1<<16), u)))
+	if S%selectWord != 0 {
+		mx.sel(U, mx.op(OpLess, ir.Pred, j, mx.u(uint32(S))), bit, mx.u(0))
+	}
+	prims = append(prims, Prim{Kind: PrimReduce, Shape: []int{R, nw, selectWord}, In: []Operand{in, t}, Out: mask, Combine: OpAdd, Type: U,
+		Expr: mx.e, Facts: Facts{Extents: ext}})
+
+	// The counts above and at the threshold, packed (wordCounts), of each
+	// block's words, and of the words before each word in its block.
+	wordSums := func(name string, block bool) Operand {
+		out := scratch(name, U)
+		var x exprs
+		r, o, q := x.coord(0), x.coord(1), x.coord(2)
+		first := x.op(OpShl, U, o, x.u(uint32(wsh)))
+		if !block {
+			first = x.op(OpShl, U, x.op(OpShr, U, o, x.u(uint32(wsh))), x.u(uint32(wsh)))
+		}
+		at := x.op(OpAdd, U, first, q)
+		c := x.wordCounts(x.at(0, []int{R, nw}, r, x.op(OpMin, U, at, x.u(uint32(nw-1)))))
+		live := x.op(OpLess, ir.Pred, at, x.u(uint32(nw)))
+		shape := []int{R, nb, wpb}
+		if !block {
+			live = x.op(OpLess, ir.Pred, q, x.op(OpAnd, U, o, x.u(uint32(wpb-1))))
+			shape = []int{R, nw, wpb}
+		}
+		x.sel(U, live, c, x.u(0))
+		prims = append(prims, Prim{Kind: PrimReduce, Shape: shape, In: []Operand{mask}, Out: out, Combine: OpAdd, Type: U, Expr: x.e})
+		return out
+	}
+	blk, wordBefore := wordSums("blocks", true), wordSums("word.before", false)
 
 	// The keys above the threshold: the blocks' counts above it summed.
 	above := scratch("above", U)
@@ -181,53 +239,31 @@ func decomposeTopKSelect(c *Context, in, sel, val Operand, S, K int) []Prim {
 		prims = append(prims, Prim{Kind: PrimReduce, Shape: []int{R, nb, nb}, In: []Operand{blk}, Out: p, Combine: OpAdd, Type: U, Expr: px.e})
 	}
 
-	// The counts before each element within its block, packed: above the
-	// threshold plus 2^16 times at it, each below B, a sum of floats made
-	// words. A row whose blocks are whole reads no element past it.
-	wf, within := scratch("within.f", F), scratch("within", U)
-	var wx exprs
-	r, i, u := wx.coord(0), wx.coord(1), wx.coord(2)
-	j = wx.op(OpAdd, U, wx.op(OpShl, U, wx.op(OpShr, U, i, wx.u(uint32(sh))), wx.u(uint32(sh))), u)
-	jc = j
-	if S%B != 0 {
-		jc = wx.op(OpMin, U, j, wx.u(uint32(S-1)))
-	}
-	k := keyLoad(&wx, r, jc)
-	tt := wx.at(1, []int{R}, r)
-	w := wx.sel(F, wx.op(OpLess, ir.Pred, tt, k), wx.f(1), wx.sel(F, wx.op(OpLess, ir.Pred, k, tt), wx.f(0), wx.f(1<<16)))
-	wx.sel(F, wx.op(OpLess, ir.Pred, j, i), w, wx.f(0))
-	prims = append(prims, Prim{Kind: PrimReduce, Shape: []int{R, S, B}, In: []Operand{in, t}, Out: wf, Combine: OpAdd, Type: F,
-		Expr: wx.e, Facts: Facts{Extents: ext}}, words(wf, within, S))
-
-	// Each element against the threshold: 2 above it, 1 at it, 0 below. A
-	// map of its own, so that the scatter after it holds the prefix counts
-	// and not the key's order as well: the two at once outgrow a CPU's
-	// vector registers past one row.
-	cls := scratch("class", U)
-	var cx exprs
-	r, i = cx.coord(0), cx.coord(1)
-	k = keyAt(&cx, r, i)
-	tt = cx.at(1, []int{R}, r)
-	cx.sel(U, cx.op(OpLess, ir.Pred, tt, k), cx.u(2), cx.sel(U, cx.op(OpLess, ir.Pred, k, tt), cx.u(0), cx.u(1)))
-	prims = append(prims, Prim{Kind: PrimMap, Shape: []int{R, S}, In: []Operand{in, t}, Out: cls, Expr: cx.e})
-
 	// Every kept element written at its place among its row's kept, in
-	// index order; the others at the place after them, a row K+1 wide.
+	// index order; the others at the place after them, a row K+1 wide. An
+	// element's counts before it are its block's, its word's within the
+	// block and its word's bits below its own; its class is its bits.
 	ids, vals := scratch("kept", U), scratch("kept.v", F)
 	var sx exprs
-	r, i = sx.coord(0), sx.coord(1)
+	r, i := sx.coord(0), sx.coord(1)
 	v := sx.at(0, []int{R, S}, r, i)
-	cl := sx.at(6, []int{R, S}, r, i)
+	wi := sx.op(OpShr, U, i, sx.u(selectWordShift))
+	sb := sx.op(OpAnd, U, i, sx.u(selectWord-1))
+	m := sx.at(4, []int{R, nw}, r, wi)
+	low := sx.op(OpSub, U, sx.op(OpShl, U, sx.u(1), sb), sx.u(1))
+	below := sx.op(OpAdd, U, sx.at(5, []int{R, nw}, r, wi), sx.wordCounts(sx.op(OpAnd, U, m, sx.op(OpOr, U, low, sx.op(OpShl, U, low, sx.u(16))))))
 	bi := sx.op(OpShr, U, i, sx.u(uint32(sh)))
-	w = sx.at(5, []int{R, S}, r, i)
-	ab := sx.op(OpAdd, U, sx.at(3, []int{R, nb}, r, bi), sx.op(OpAnd, U, w, sx.u(0xffff)))
-	eb := sx.op(OpAdd, U, sx.at(4, []int{R, nb}, r, bi), sx.op(OpShr, U, w, sx.u(16)))
-	need := sx.op(OpSub, U, sx.u(uint32(K)), sx.at(2, []int{R}, r))
-	kept := sx.sel(U, sx.op(OpLess, ir.Pred, sx.u(1), cl), sx.u(1), sx.sel(U, sx.op(OpLess, ir.Pred, cl, sx.u(1)), sx.u(0), sx.sel(U, sx.op(OpLess, ir.Pred, eb, need), sx.u(1), sx.u(0))))
+	ab := sx.op(OpAdd, U, sx.at(2, []int{R, nb}, r, bi), sx.op(OpAnd, U, below, sx.u(0xffff)))
+	eb := sx.op(OpAdd, U, sx.at(3, []int{R, nb}, r, bi), sx.op(OpShr, U, below, sx.u(16)))
+	isAbove := sx.op(OpAnd, U, sx.op(OpShr, U, m, sb), sx.u(1))
+	isAt := sx.op(OpAnd, U, sx.op(OpShr, U, m, sx.op(OpAdd, U, sb, sx.u(16))), sx.u(1))
+	need := sx.op(OpSub, U, sx.u(uint32(K)), sx.at(1, []int{R}, r))
+	kept := sx.sel(U, sx.op(OpLess, ir.Pred, sx.u(0), isAbove), sx.u(1),
+		sx.sel(U, sx.op(OpLess, ir.Pred, sx.u(0), isAt), sx.sel(U, sx.op(OpLess, ir.Pred, eb, need), sx.u(1), sx.u(0)), sx.u(0)))
 	row := sx.op(OpMul, U, r, sx.u(uint32(K+1)))
 	place := sx.op(OpAdd, U, row, sx.op(OpAdd, U, ab, sx.op(OpMin, U, eb, need)))
 	dest := sx.sel(U, sx.op(OpLess, ir.Pred, sx.u(0), kept), place, sx.op(OpAdd, U, row, sx.u(uint32(K))))
-	prims = append(prims, Prim{Kind: PrimMap, Shape: []int{R, S}, In: []Operand{in, t, above, pre[0], pre[1], within, cls}, Out: ids, Expr: sx.e,
+	prims = append(prims, Prim{Kind: PrimMap, Shape: []int{R, S}, In: []Operand{in, above, pre[0], pre[1], mask, wordBefore}, Out: ids, Expr: sx.e,
 		Stores: []PrimStore{
 			{Out: ids, Index: dest, Value: i, Extent: R * (K + 1)},
 			{Out: vals, Index: dest, Value: v, Extent: R * (K + 1)},
