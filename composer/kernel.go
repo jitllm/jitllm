@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jitllm/jitllm/composer/ir"
 )
@@ -610,6 +611,12 @@ type Store struct {
 	// Touch writes nothing: it asks the cache for the word at Ix of Buf,
 	// which the kernel reads later.
 	Touch bool
+	// Gate writes nothing to Buf: it raises word Flag of buffer Bell with
+	// Val and, where Val is 1, waits for the host to move Buf's word 0, at
+	// most Bound (ir.OpGate).
+	Gate       bool
+	Bell, Flag int
+	Bound      time.Duration
 }
 
 func (n *Kernel) add(nd Node) int {

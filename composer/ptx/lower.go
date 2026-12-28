@@ -150,6 +150,9 @@ func Lower(k *ir.Kernel, target string, opts ...Option) (string, error) {
 		case ir.OpDepExit:
 			depExit(&b, reg[a0], o.Imm, sm)
 
+		case ir.OpGate:
+			gate(&b, reg[a0], reg[a1], reg[a2], o, sm)
+
 		case ir.OpParam:
 			r := b.Reg(class(o.Type))
 			b.Op("ld.param.u64 %v,[%s];", r, k.Params[o.Imm].Name)

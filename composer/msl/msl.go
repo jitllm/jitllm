@@ -399,6 +399,8 @@ func (l *lowerer) block(lo, hi int) error {
 			l.line("threadgroup_barrier(mem_flags::mem_threadgroup | mem_flags::mem_device);")
 		case ir.OpGridBarrier:
 			l.line("jitllm_grid_barrier((device atomic_uint*)%s, jitllm_tid, jitllm_ngroups);", l.n(o.Args[0]))
+		case ir.OpGate:
+			return fmt.Errorf("msl: op %d: a page gate is not lowered for Metal: it has no wait on a word the host's copies move yet", i)
 		case ir.OpDepTask, ir.OpDepEpoch, ir.OpDepWait, ir.OpDepSignal, ir.OpDepExit:
 			// Metal states no forward progress between threadgroups
 			// (.notes/design/dep-block.md).

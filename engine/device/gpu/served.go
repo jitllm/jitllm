@@ -2332,6 +2332,7 @@ func (sv *servedPart) pagesIn(g *devTier, s backend.Session, bs *blockScratch, i
 		err = st.fill(g, s, l, nExpert)
 		if n := len(st.items); err == nil && n > 0 {
 			g.noteUpload(float64(n*st.pageBytes()), time.Since(tf).Seconds())
+			g.MissUpBlocks++
 		}
 	case st.cached():
 		st.items = st.items[:0]

@@ -495,6 +495,8 @@ func (l *lowerer) block(lo, hi int) error {
 				l.u32c(semAcqRel|semUniform|semWorkgroupMem))
 		case ir.OpGridBarrier:
 			l.gridBarrier(l.val[o.Args[0]])
+		case ir.OpGate:
+			return fmt.Errorf("spirv: op %d: a page gate is not lowered for SPIR-V: it has no wait on a word the host's copies move yet", i)
 		case ir.OpDepTask, ir.OpDepEpoch, ir.OpDepWait, ir.OpDepSignal, ir.OpDepExit:
 			// A workgroup spinning on another's counter needs that one to
 			// run, and Vulkan promises no forward progress between

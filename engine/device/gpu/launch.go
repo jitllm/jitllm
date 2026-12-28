@@ -50,6 +50,22 @@ func (l *launcher) issue(k backend.Kernel, groups, width int, bufs ...backend.Bu
 	return err
 }
 
+// direct launches a kernel no persistent kernel may hold (a page gate,
+// doorbell.go): what the persistent path holds goes first.
+func (l *launcher) direct(k backend.Kernel, groups, width int, bufs ...backend.Buf) error {
+	t := l.to
+	if ps := t.ps; ps != nil && ps.on {
+		l.persistDrain()
+		if *l.err != nil {
+			return *l.err
+		}
+	}
+	t.bufs = append(t.bufs[:0], bufs...)
+	err := t.s.Launch(k, groups, width, t.bufs...)
+	clear(t.bufs)
+	return err
+}
+
 // launchTo is where a launcher sends its launches: the submission's session
 // and the buffer list reused across submissions.
 type launchTo struct {

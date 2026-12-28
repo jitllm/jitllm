@@ -233,8 +233,8 @@ func spaceLayout(sh [3][3]int) (off [3][3]int, size int) {
 // in bytes a second: brought to the card by its fills, and run by the
 // host of split steps; 0 for one nothing measured.
 func (s Stats) MissRates() (upload, host float64) {
-	if s.MissUpSecs > 0 {
-		upload = s.MissUpBytes / s.MissUpSecs
+	if secs := s.MissUpSecs + s.GateSecs; secs > 0 {
+		upload = (s.MissUpBytes + s.GateBytes) / secs
 	}
 	if s.MissHostSecs > 0 {
 		host = s.MissHostBytes / s.MissHostSecs
@@ -281,20 +281,10 @@ func (g *devTier) missUploads(sp *expSpace, union, rows int, oneRow bool) bool {
 		g.missTurn++
 		return g.missTurn%2 == 0
 	}
-	up, host, frozen := g.missRates()
-	if r := g.kb.missRates[0]; r > 0 {
-		up = r
+	cheaper, known, frozen := g.missCheaper(union, rows)
+	if !known {
+		return cheaper
 	}
-	if r := g.kb.missRates[1]; r > 0 {
-		host = r
-	}
-	switch {
-	case up <= 0:
-		return true
-	case host <= 0:
-		return false
-	}
-	cheaper := float64(union)/up <= float64(rows)/host
 	if g.kb.missRates == [2]float64{} && !frozen {
 		ph := 0
 		if !oneRow {
@@ -306,6 +296,27 @@ func (g *devTier) missUploads(sp *expSpace, union, rows int, oneRow bool) bool {
 		}
 	}
 	return cheaper
+}
+
+// missCheaper says the stated or measured rates price union pages uploaded no
+// dearer than rows pages run on the host; known is false where a rate was
+// never measured, which is tried first, the upload's before the host's. It
+// counts no step, so asking it leaves the probes where they were.
+func (g *devTier) missCheaper(union, rows int) (cheaper, known, frozen bool) {
+	up, host, frozen := g.missRates()
+	if r := g.kb.missRates[0]; r > 0 {
+		up = r
+	}
+	if r := g.kb.missRates[1]; r > 0 {
+		host = r
+	}
+	switch {
+	case up <= 0:
+		return true, false, frozen
+	case host <= 0:
+		return false, false, frozen
+	}
+	return float64(union)/up <= float64(rows)/host, true, frozen
 }
 
 // missProbeFrom is the first of the doubling step counts of a phase at

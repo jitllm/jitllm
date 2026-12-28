@@ -229,6 +229,36 @@ type HostPinner interface {
 	UnpinHost(p []byte)
 }
 
+// SyncSchedule is how a thread waiting for a device waits: the driver's
+// choice, polling, polling and yielding the processor between polls, or
+// sleeping until the driver wakes it.
+type SyncSchedule uint8
+
+const (
+	SyncAuto SyncSchedule = iota
+	SyncSpin
+	SyncYield
+	SyncBlock
+)
+
+func (m SyncSchedule) String() string {
+	switch m {
+	case SyncSpin:
+		return "spin"
+	case SyncYield:
+		return "yield"
+	case SyncBlock:
+		return "blocking"
+	}
+	return "auto"
+}
+
+// SyncScheduler is an optional Device whose waits for its work can be set
+// while it runs. CUDA implements it (cuCtxSetFlags, CUDA 12.1).
+type SyncScheduler interface {
+	SetSyncSchedule(SyncSchedule) error
+}
+
 // PinnedWriter is an optional Session that copies from page-locked host
 // memory the caller holds (HostPinner's) straight onto the session's queue,
 // with no staging copy: WriteAtPinned returns once the copy is queued, and p
@@ -457,6 +487,9 @@ type Opts struct {
 	// kernel's policy puts it, instead of on the NUMA node the card's link
 	// hangs off.
 	CUDAHostAnyNode bool
+	// CUDASync is how a thread waiting for a CUDA device waits, the driver's
+	// choice where zero (cuCtxSetFlags after the context is made).
+	CUDASync SyncSchedule
 	// BreakGridBarrier and BreakDepWait make the lowering let every grid
 	// barrier waiter, or every dependency-counter wait, through without
 	// waiting: the violations the barrier and dep gates must fail under.

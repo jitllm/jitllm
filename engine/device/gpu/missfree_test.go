@@ -1,6 +1,11 @@
 package gpu
 
-import "testing"
+import (
+	"slices"
+	"testing"
+
+	"github.com/jitllm/jitllm/nn"
+)
 
 // A miss the page space has a free slot for uploads while the rates are the
 // steps' own, however much cheaper the host measured: the host's run of a
@@ -173,5 +178,62 @@ func TestAMissIsAdmittedOnceSelectedTwice(t *testing.T) {
 	}
 	if st.admits(1, 1) {
 		t.Fatal("an expert selected once took a page")
+	}
+}
+
+// A session with no host to run a miss on gates its misses only while the
+// card waits no longer a byte on a gate's fill than on a mid-block read, and
+// tries each path before choosing.
+func TestAGateIsKeptWhereItBeatsTheRead(t *testing.T) {
+	gate := func(st Stats) bool {
+		g := &devTier{devShared: &devShared{Config: &Config{}}, devSess: &devSess{}, Stats: &st}
+		g.door = &doorbell{}
+		return g.gateOn()
+	}
+	for _, c := range []struct {
+		name string
+		st   Stats
+		on   bool
+	}{
+		{"nothing measured", Stats{}, true},
+		{"gates measured, reads not", Stats{GateBytes: 1e9, GateSecs: 1}, false},
+		{"gates faster", Stats{GateBytes: 2e9, GateSecs: 1, MissUpBytes: 1e9, MissUpSecs: 1}, true},
+		{"gates slower", Stats{GateBytes: 1e9, GateSecs: 1.1, MissUpBytes: 1e9, MissUpSecs: 1}, false},
+	} {
+		if got := gate(c.st); got != c.on {
+			t.Fatalf("%s: gates %v, want %v", c.name, got, c.on)
+		}
+	}
+	g := &devTier{devShared: &devShared{Config: &Config{NoCardGate: true}}, devSess: &devSess{}, Stats: &Stats{}}
+	g.door = &doorbell{}
+	if g.gateOn() {
+		t.Fatal("gates on with NoCardGate")
+	}
+}
+
+// gateOn asks where a step's misses would go without counting a step: a gate
+// asked between steps leaves the probes of the refused side where they were.
+func TestAskingAGateLeavesTheProbeSchedule(t *testing.T) {
+	run := func(ask int) (up []bool) {
+		g := &devTier{devShared: &devShared{Config: &Config{}}, devSess: &devSess{}, Stats: &Stats{}}
+		g.door, g.split = &doorbell{}, &nn.SplitOut{}
+		g.noteUpload(1, 1)
+		g.noteHost(1e9, 1)
+		for range 3 * missProbeEvery {
+			for range ask {
+				if g.gateOn() {
+					t.Fatal("gates on though the host measured cheaper")
+				}
+			}
+			up = append(up, g.missUploads(nil, 1, 1, true))
+		}
+		return up
+	}
+	want := run(0)
+	if !slices.Contains(want, true) {
+		t.Fatal("no step was sent to the refused side: there is no schedule to move")
+	}
+	if got := run(3); !slices.Equal(got, want) {
+		t.Fatal("asking the gate moved the steps the refused side is measured at")
 	}
 }
