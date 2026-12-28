@@ -737,6 +737,26 @@ func (g *devTier) seatRoom() uint64 {
 	return n
 }
 
+// seatsAsked is how many sessions' pages an attention block's admission asks
+// for (pagedLayerBytes). Inside a placement it is every seat
+// (Config.Sessions), the working set the sessions the load plans for bring.
+// Outside one -- a reclaim, a reoffer -- it is the sessions attached here
+// (sess, the zero session aside), one at least: a block an idle model takes
+// back costs what it holds, and a session that attaches later takes pages as
+// it writes rows, sending blocks home where the card has no room for them,
+// as after the load. Callers hold g.mu.
+func (g *devTier) seatsAsked() uint64 {
+	all := g.sessions()
+	if g.placing || g.ReclaimAsksEverySeat {
+		return all
+	}
+	n := len(g.sess)
+	if g.sess[0] != nil {
+		n--
+	}
+	return min(all, uint64(max(1, n)))
+}
+
 // pagedLayerBytes is what placing another attention block costs: a layer at
 // the working set its sessions bring, one session's first pages among them,
 // its table arena, and the staging of its pages' conversion where no block
@@ -747,7 +767,7 @@ func (g *devTier) pagedLayerBytes(p *nn.LayerPlan) uint64 {
 	if g.kvp != nil {
 		words = g.kvp.tabWords
 	}
-	pages := g.sessions() + uint64(g.firstPages(p))
+	pages := g.seatsAsked() + uint64(g.firstPages(p))
 	n := uint64(geom.kWords(g.kvPage())+geom.vWords(g.kvPage()))*4*pages + uint64(words)*4 +
 		kvStageBytes(geom, g.kvPage())
 	if c, ok := geom.convOf(g.kvPage()); ok && g.convs[c] == nil {

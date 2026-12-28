@@ -19,15 +19,19 @@ import (
 	"github.com/jitllm/jitllm/nn"
 )
 
-// TestSeatRow is one round of the row that prices where a card keeps the
-// room its blocks' sessions' pages were admitted with (AGENTS.md RULE 1,
-// RULE 2): three engines in one process, each Qwen3-0.6B Q8_0 under
-// JITLLM_SEATROW_MIB (512) on the card JITLLM_SEATROW_DEVICE (cuda:0)
-// selects, the CPU beside it, loaded for JITLLM_SEATROW_SESSIONS+1 (17)
-// sessions with the memory watch on. A and A' run seatBefore's tier, B the
-// shipping one. A round is its own process (the harness runs it inside the
-// measurement lock); JITLLM_SEATROW_ROUND (1-based) sets the arms' order,
-// cycling through its six permutations, and the prompts.
+// TestSeatRow is one round of the row that weighs two ways for the card to
+// rebuild the placement its load reached (AGENTS.md RULE 1, RULE 2): four
+// engines in one process, each Qwen3-0.6B Q8_0 under JITLLM_SEATROW_MIB (512)
+// on the card JITLLM_SEATROW_DEVICE (cuda:0) selects, the CPU beside it,
+// loaded for JITLLM_SEATROW_SESSIONS+1 (17) sessions with the memory watch
+// on. 0 and 0' run the tier before either (gpu.Config.HeadTakesSeats and
+// ReclaimAsksEverySeat), A the projection keeping its blocks' seat room
+// (ReclaimAsksEverySeat alone: fix/head-keeps-seats's tier), B a reclaim
+// asking pages for the sessions holding history (HeadTakesSeats alone:
+// fix/reclaim-attached-seats's tier). A round is its own process (the
+// harness runs it inside the measurement lock); JITLLM_SEATROW_ROUND
+// (1-based) sets the arms' order, through a balanced Latin square of four,
+// and the prompts.
 //
 // Each arm first runs one generate and settles: no request running and its
 // blocks unchanged for 10 s, or none owed, at most JITLLM_SEATROW_SETTLE
@@ -41,7 +45,7 @@ import (
 //     and the blocks moved off the card and back during it;
 //   - settled: after the burst's settle, the load phase again.
 //
-// Each phase's A/A ratio A'/A and A/B ratio B/A are logged; a runner
+// Each phase's ratios 0'/0 (the self-control), A/0 and B/0 are logged; a runner
 // gathers the rounds' (rowagg.py). Decode is also its bytes a token times
 // its rate, as a fraction of the host's read wall (probe.Host), measured
 // after the phases.
@@ -75,17 +79,20 @@ func TestSeatRow(t *testing.T) {
 		}
 		return arm{name, e, lm}
 	}
-	arms := [3]arm{open("A", seatBefore), open("A'", seatBefore), open("B", nil)}
+	before := func(c *gpu.Config) { c.HeadTakesSeats, c.ReclaimAsksEverySeat = true, true }
+	arms := [4]arm{open("0", before), open("0'", before),
+		open("A", func(c *gpu.Config) { c.ReclaimAsksEverySeat = true }),
+		open("B", func(c *gpu.Config) { c.HeadTakesSeats = true })}
 	for _, x := range arms {
 		defer x.e.Close()
 	}
 	nl := arms[0].lm.m.Cfg.NLayer
-	loaded := [3]int{}
+	loaded := [4]int{}
 	for j, x := range arms {
 		loaded[j] = instBlocks(x.lm)
 	}
-	t.Logf("seatrow round %d at the load: blocks on the card A %d, A' %d, B %d of %d; %s, %d sessions",
-		r+1, loaded[0], loaded[1], loaded[2], nl, card, n+1)
+	t.Logf("seatrow round %d at the load: blocks on the card 0 %d, 0' %d, A %d, B %d of %d; %s, %d sessions",
+		r+1, loaded[0], loaded[1], loaded[2], loaded[3], nl, card, n+1)
 
 	words := strings.Repeat("The history of the printing press began in the workshops of the fifteenth century. ", 512)
 	ids := arms[0].lm.m.Vocab.Encode(words, true)[:promptLen]
@@ -178,12 +185,12 @@ func TestSeatRow(t *testing.T) {
 		b, took := settle(x)
 		t.Logf("seatrow round %d %s: a first generate, then %d blocks on the card after %v", r+1, x.name, b, took.Round(time.Second))
 	}
-	orders := [6][3]int{{0, 1, 2}, {2, 1, 0}, {1, 2, 0}, {0, 2, 1}, {2, 0, 1}, {1, 0, 2}}
+	orders := [4][4]int{{0, 1, 3, 2}, {1, 2, 0, 3}, {2, 3, 1, 0}, {3, 0, 2, 1}}
 	order := orders[r%len(orders)]
 	phases := []string{"load", "burst", "settled"}
-	got := map[string]*[3]sample{}
+	got := map[string]*[4]sample{}
 	for _, ph := range phases {
-		got[ph] = &[3]sample{}
+		got[ph] = &[4]sample{}
 		for _, j := range order {
 			x := arms[j]
 			switch ph {
@@ -205,13 +212,13 @@ func TestSeatRow(t *testing.T) {
 			}
 		}
 	}
-	at := [3]int{}
+	at := [4]int{}
 	for j, x := range arms {
 		at[j] = instBlocks(x.lm)
 	}
 	for _, ph := range phases {
 		s := got[ph]
-		for k, pair := range []string{"A/A", "A/B"} {
+		for k, pair := range []string{"0'/0", "A/0", "B/0"} {
 			u, v := s[0], s[1+k]
 			for _, m := range []struct {
 				what, unit string
@@ -228,15 +235,11 @@ func TestSeatRow(t *testing.T) {
 	}
 	perTok := float64(arms[0].lm.m.BytesPerToken())
 	for _, ph := range []string{"load", "settled"} {
-		for j, name := range []string{"A", "B"} {
-			rate := got[ph][[]int{0, 2}[j]].tps
+		for j, name := range []string{"0", "A", "B"} {
+			rate := got[ph][[]int{0, 2, 3}[j]].tps
 			gbs := perTok * rate / 1e9
 			t.Logf("seatrow round %d %s %s decode: %.4f GB/token x %.2f tok/s = %.2f GB/s = %.1f%% of the %.2f GB/s host read wall (probe.Host)",
 				r+1, ph, name, perTok/1e9, rate, gbs, 100*gbs/(hd.Bandwidth/1e9), hd.Bandwidth/1e9)
 		}
 	}
 }
-
-// seatBefore is the tier before the output projection kept the room its
-// blocks' sessions' pages were admitted with (gpu.Config.HeadTakesSeats).
-func seatBefore(c *gpu.Config) { c.HeadTakesSeats = true }

@@ -1120,6 +1120,16 @@ func (g *GPU) mixturePages(li int, p *nn.LayerPlan) bool {
 	return !d.stream[li]
 }
 
+// setPlacing marks every device's offer sequence open or closed, for a
+// caller not holding a device's mu.
+func (g *GPU) setPlacing(on bool) {
+	for _, d := range g.devs {
+		d.mu.Lock()
+		d.placing = on
+		d.mu.Unlock()
+	}
+}
+
 // endPlacement closes a placement on every card: its streams warmed into
 // the host's frames, and its expert page space sized (sizeSpace). A card
 // whose space waits for a head the placement has yet to place leaves it at

@@ -204,6 +204,12 @@ type Config struct {
 	// sessions' pages were admitted with (seatRoom): the tier before the
 	// projection kept it, the before arm of the row that measures it.
 	HeadTakesSeats bool
+	// ReclaimAsksEverySeat has a block offered outside a placement (a
+	// reclaim, a reoffer) ask a page for every seat, as one offered inside
+	// a placement does (seatsAsked): the tier before a reclaim asked only
+	// for the sessions holding history, the before arm of the row that
+	// measures it.
+	ReclaimAsksEverySeat bool
 	// PlacedCode has a card compose a block only where the block is placed,
 	// never from its plan when the instance is made (ComposeCode): what a
 	// card's code costs is measured against it.
