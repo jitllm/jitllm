@@ -46,7 +46,11 @@ import (
 // asks JITLLM_ONEROW_QUIET (a shell command that succeeds when the box is
 // quiet) once, giving the lock back and asking again a minute later while the
 // box is busy (rowLock), and soaks JITLLM_ONEROW_SOAK seconds before its
-// samples; the card's lock is the caller's. Each arm's decode is
+// samples; the card's lock is the caller's. On a box where every process
+// doing work on the measured cores must hold the lock, a round is its own
+// process, run inside it: JITLLM_ONEROW_ROUND names its round (1-based),
+// which sets the pair's order and the prompt, and a runner outside gathers
+// the rounds' ratios. Each arm's decode is
 // also its bytes a token times its rate, as a fraction of the host's read
 // wall (probe.Host), measured after the rounds in this process: both arms
 // decode on the host, A with one block on the card.
@@ -55,6 +59,7 @@ func TestOneBlockRow(t *testing.T) {
 		t.Skip("JITLLM_ONEROW is unset: this row measured nothing")
 	}
 	rounds := envInt("JITLLM_ONEROW_ROUNDS", 20)
+	first := envInt("JITLLM_ONEROW_ROUND", 1) - 1
 	passes := envInt("JITLLM_ONEROW_PASSES", 2)
 	promptLen := envInt("JITLLM_ONEROW_PROMPT", 512)
 	genLen := envInt("JITLLM_ONEROW_GEN", 128)
@@ -269,7 +274,7 @@ func TestOneBlockRow(t *testing.T) {
 			gen(s.a, -2)
 			gen(s.b, -2)
 		}
-		for r := range rounds {
+		for r := first; r < first+rounds; r++ {
 			round(func(waited time.Duration) {
 				held := time.Now()
 				for _, s := range ss {
@@ -285,7 +290,7 @@ func TestOneBlockRow(t *testing.T) {
 					s.ttft = append(s.ttft, y.ttft/x.ttft)
 					s.tps = append(s.tps, y.tps/x.tps)
 				}
-				t.Logf("pass %d round %d of %d: %s waiting for the lock and the quiet cores, %s of samples; the card %d MiB free", pass, r+1, rounds, waited.Round(time.Second), time.Since(held).Round(time.Second), h.free()>>20)
+				t.Logf("pass %d round %d of %d: %s waiting for the lock and the quiet cores, %s of samples; the card %d MiB free", pass, r+1, first+rounds, waited.Round(time.Second), time.Since(held).Round(time.Second), h.free()>>20)
 			})
 		}
 		for _, s := range ss {
