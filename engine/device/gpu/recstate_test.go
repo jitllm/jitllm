@@ -41,9 +41,10 @@ func TestRecurrentStateIsChargedAndReturned(t *testing.T) {
 			t.Fatalf("half %d is incomplete: a swap would read a nil buffer", i)
 		}
 	}
-	if d.bufs-bufs0 != 4 {
-		t.Fatalf("%d buffer(s) allocated, want 4 -- two halves of the delta state and "+
-			"two of the conv window", d.bufs-bufs0)
+	if dt.recZeros == nil || d.bufs-bufs0 != 4+1 {
+		t.Fatalf("%d buffer(s) allocated, want 4 and the kept zeros the pool's slots are "+
+			"zeroed from (kept: %v) -- two halves of the delta state and two of the conv window",
+			d.bufs-bufs0, dt.recZeros != nil)
 	}
 	if dt.used-used0 != want {
 		t.Fatalf("charged %d bytes, want %d", dt.used-used0, want)

@@ -77,26 +77,30 @@ func TestRoomShortagesAreSurvived(t *testing.T) {
 	}
 
 	t.Run("reset-zeros-from-host", func(t *testing.T) {
-		// Each arm on a fresh device: a kept zeros buffer from an earlier
-		// reset would serve the next without asking for one.
+		// Each arm on a fresh device, short of the room from placement on: the
+		// pools' first zeroing makes the kept zeros, which would serve the
+		// reset without asking for room. Only the reset's host writes count.
 		run := func(fault string) (error, int) {
 			var f gpu.Faults
 			g := swaTierWith(t, gpu.WithFaults(&f))
 			defer g.Close()
 			st := testInstance(t, m, 300, openOpts...)
 			defer st.Close()
+			f.SetRoomFault(fault)
 			if err := st.SetDeviceLayers(g, -1); err != nil || st.GPULayers() == 0 {
 				t.Fatalf("placement: %v, %d blocks: %s", err, st.GPULayers(), g.Err())
 			}
+			f.SetRoomFault("")
 			prompt := linPrompt(40, min(m.Cfg.NVocab, 1000))
 			if _, err := st.Prefill(prompt); err != nil {
 				t.Fatal(err)
 			}
+			host := g.Stats().RecZeroHost
 			f.SetRoomFault(fault)
 			st.Reset()
 			f.SetRoomFault("")
 			_, err := st.Prefill(prompt)
-			return err, g.Stats().RecZeroHost
+			return err, g.Stats().RecZeroHost - host
 		}
 		err, host := run("nozeros")
 		if err != nil {
