@@ -15,9 +15,9 @@ func TestForeignIsOtherProcessesShareOfTheProcesssCores(t *testing.T) {
 		}
 		return c
 	}
-	was := at("0", "0", "0", "0", "0", "0", "0")
+	was := at("1000", "1000", "1000", "1000", "0", "300", "100")
 	// 200 ticks on cpu0 and cpu1, 100 of them busy, 60 of those the process's.
-	now := at("100", "0", "0", "100", "500", "50", "10")
+	now := at("1100", "1000", "1000", "1100", "500", "350", "110")
 	if got := now.foreign(was); got != 20 {
 		t.Errorf("foreign share %v%%, want 20%%", got)
 	}
