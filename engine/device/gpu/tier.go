@@ -258,9 +258,7 @@ type Config struct {
 	// PromptRows is the widest prompt chunk the device reserves its batched
 	// scratch for at placement (scratch.go); 0 is nn.MaxDevicePrefillChunk,
 	// the chunk the model hands a device. A reservation that does not fit is
-	// halved until it does, and Stats.ReservedPrompt says what was kept. It
-	// caps a non-causal run's submissions too (wholeRows): that set reserves
-	// no width, so a run wider than PromptRows goes in pieces of it.
+	// halved until it does, and Stats.ReservedPrompt says what was kept.
 	PromptRows int
 	// StepRows is the most rows one ragged step across sessions carries on
 	// this device -- the server's step loop sets engine.MaxStepRows. A device

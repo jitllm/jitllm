@@ -2604,9 +2604,7 @@ func (d *devTier) haloAt(li int) int {
 // the device runs in one submission (devTier.layersCall), in the lane the
 // session's calls run in: the reserved width, cut to what a streamed
 // block's pages hold, where the composer serves the call, and the batch
-// width where it does not. A non-causal block reserves no width
-// (reserveScratch), so Config.PromptRows caps its submissions here as it
-// caps the causal one's.
+// width where it does not.
 func (d *devTier) wholeRows(sid uint64, lo, hi int) int {
 	v := d.as(sid)
 	if v == nil {
@@ -2620,15 +2618,8 @@ func (d *devTier) wholeRows(sid uint64, lo, hi int) int {
 		v.useGeom(v.geomFor(lo, hi))
 	}
 	defer v.restoreErr(v.markErr())
-	most := batchWidth
-	if v.PromptRows > 0 && lo < hi && v.layers[lo] != nil && v.layers[lo].nonCausal {
-		most = roundUp(min(v.PromptRows, batchWidth), batchGrain)
-	}
 	if w := v.pagedCall(lo, hi, v.promptW); w > 0 && v.promptComposed(lo, hi) {
-		return min(w, most)
-	}
-	if most < batchWidth {
-		return v.pagedCall(lo, hi, most)
+		return min(w, batchWidth)
 	}
 	return batchWidth
 }

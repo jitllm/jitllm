@@ -226,8 +226,7 @@ run flags:
                          category the budget went to, and the memory the driver took
                          beyond it, is the "vram" lines printed after a run.
                          JITLLM_GPU_PROMPT_ROWS=<rows> narrows the prompt chunk a card
-                         reserves its scratch for, and a non-causal run's pieces: more
-                         expert slots, a slower prefill.
+                         reserves its scratch for: more expert slots, a slower prefill.
                          a block that does not fit runs on the host unless -placement streams
                          it (N=DEV~): a page-in crosses the link at 3.19 GB/s where the host
                          reads DRAM at ~37, so streaming a decode pays only when the model does

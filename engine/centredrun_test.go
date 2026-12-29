@@ -153,12 +153,14 @@ func newCentredArm(t *testing.T, m *model.Model) *centredArm {
 }
 
 // openCentredCard is spec's tier, its reserved width rows where rows is
-// past 0 (Config.PromptRows).
+// past 0 (Config.PromptRows), its ragged step no wider: a step's rows run
+// in the reserved width, which the step's width floors (reserveScratch), so
+// the server's step openGPU states would hold the width at its own.
 func openCentredCard(t *testing.T, spec string, rows int, extra ...gpu.Option) *gpu.GPU {
 	t.Helper()
 	opts := append([]gpu.Option{gpu.WithDevices(spec), gpu.WithDeviceTune(gpu.TuneOff)}, testTierOpts(t)...)
 	if rows > 0 {
-		opts = append(opts, gpu.WithConfig(func(c *gpu.Config) { c.PromptRows = rows }))
+		opts = append(opts, gpu.WithConfig(func(c *gpu.Config) { c.PromptRows, c.StepRows = rows, min(c.StepRows, rows) }))
 	}
 	g, err := openGPU(t, append(opts, extra...)...)
 	if err != nil || g == nil {
