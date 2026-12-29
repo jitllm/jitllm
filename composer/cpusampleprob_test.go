@@ -57,7 +57,7 @@ func TestComposedCPUSampleProb(t *testing.T) {
 				for i, v := range l {
 					lw[i] = f(v)
 				}
-				win := windowWords(hist, n)
+				win := WindowWords(hist, n)
 				vals := map[graph.ValueID][]uint32{
 					in["logits"]: lw, in["sample.window"]: win, in["sample.penalty"]: {f(pen), 0, 0},
 				}

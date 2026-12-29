@@ -21,7 +21,7 @@ func (p RowJam) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyK
 
 func (p RowJam) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 	n := p.N >> k.Unjam
-	if n < 2 || !k.TileMajor || k.Calls != 2 || len(k.Space) < 3 || k.Capacity != k.Space[0] || k.Space[0]%n != 0 || k.writesWhatItReads() {
+	if n < 2 || !k.TileMajor || k.Calls != 2 || len(k.Space) < 3 || k.Capacity != k.Space[0] || k.Space[0]%n != 0 || k.writesWhatItReads() || !k.sharesAWeightRead() {
 		return nil, false, nil
 	}
 	m := k.clone()
@@ -85,6 +85,21 @@ func (k *Kernel) writesWhatItReads() bool {
 	}
 	for _, s := range k.Stores {
 		if !s.Barrier && !s.Run && read[k.Bufs[s.Buf].Operand] {
+			return true
+		}
+	}
+	return false
+}
+
+// sharesAWeightRead reports whether some load of a weight does not follow
+// the step's row: the read a unit's rows share. Where every one does -- a
+// mixture's rows each reading the sheet their own selection names -- a copy
+// a row is that row's own decode beside the others', and jamming them buys
+// nothing but the registers they hold.
+func (k *Kernel) sharesAWeightRead() bool {
+	row := k.dependsOn(func(nd Node) bool { return nd.Op == OpCoord && nd.A == 0 })
+	for i, nd := range k.Nodes {
+		if nd.Op == OpLoad && k.Bufs[nd.Buf].Operand.Kind == OperandWeight && !row[i] {
 			return true
 		}
 	}

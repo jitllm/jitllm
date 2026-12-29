@@ -174,3 +174,29 @@ func mustOpen(t *testing.T, p string) *meta.File {
 	t.Cleanup(func() { f.Close() })
 	return f
 }
+
+// TestTrunkOfIsTheJoinTheConverterTakes: among the GGUFs beside a head
+// published alone, the trunk is the one file WithHead joins it to -- not the
+// model that carries its block already, nor another checkpoint of the same
+// shapes -- and a file that is not a head alone has none.
+func TestTrunkOfIsTheJoinTheConverterTakes(t *testing.T) {
+	full := testmodels.Path("synth-qwen4exp-mtp.gguf")
+	trunk := testmodels.Path("synth-qwen4exp-mtp-trunk.gguf")
+	head := testmodels.Path("synth-qwen4exp-mtp-head.gguf")
+	other := testmodels.Path("synth-qwen4exp.gguf")
+	for _, p := range []string{full, trunk, head, other} {
+		if _, err := os.Stat(p); err != nil {
+			testmodels.Missing(t, "%s (scripts/qwen4expgold.py)", p)
+		}
+	}
+	all := []string{full, other, head, trunk}
+	if got, err := TrunkOf(head, all); err != nil || got != trunk {
+		t.Fatalf("TrunkOf: %q, %v; want %s", got, err, trunk)
+	}
+	if got, err := TrunkOf(head, []string{full, other, head}); !errors.Is(err, ErrPart) {
+		t.Fatalf("no trunk beside it: %q, %v; want ErrPart", got, err)
+	}
+	if got, err := TrunkOf(trunk, all); err != nil || got != "" {
+		t.Fatalf("a trunk is no head: %q, %v", got, err)
+	}
+}

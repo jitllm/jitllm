@@ -195,7 +195,7 @@ func checkPack(t *testing.T, q layout.Quant, g quant.Type, name string, w []byte
 						}
 						qv = mag + 12
 					}
-					if g == quant.IQ4_XS {
+					if g == quant.IQ4_XS || g == quant.IQ4_NL {
 						// The non-linear table, restated from the GGUF
 						// type's definition.
 						qv = [16]int32{-127, -104, -83, -65, -49, -35, -22, -10, 1, 13, 25, 38, 53, 69, 89, 113}[qv]
