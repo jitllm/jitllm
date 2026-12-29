@@ -25,9 +25,9 @@ import (
 // rowsCard is one of the instance's parts over rows as a card runs it: the
 // block it feeds, reads or is (self when it is that block, blockAt the part
 // that block is where it runs as one, -1 otherwise), its graph, its rows and
-// the tensors it reads, its tap (1+j for tap j, 0 otherwise), why the CPU
-// device did not compose it, and its part on the card at the card named at
-// where that card formed it.
+// the tensors it reads, its tap (1+j for tap j, 0 otherwise), whether it is
+// a run's head, why the CPU device did not compose it, and its part on the
+// card at the card named at where that card formed it.
 type rowsCard struct {
 	block   int
 	self    bool
@@ -36,6 +36,7 @@ type rowsCard struct {
 	rows    int
 	of      *model.Layer
 	tap     int
+	head    bool
 	err     error
 	on      nn.RowsRunner
 	part    *nn.RowsPart
@@ -92,7 +93,7 @@ func (s *Instance) rowsPlans() []nn.RowsPlan {
 					rowsCard{self: true, of: &s.m.Layers[li]}))
 			}
 		}
-		tr.headAt = add(nn.RowsPlan{Part: s.partPlan(tg.Head, tr.headN, nil), Block: last, Of: dense}, rowsCard{of: &s.m.RunsDense})
+		tr.headAt = add(nn.RowsPlan{Part: s.partPlan(tg.Head, tr.headN, nil), Block: last, Of: dense}, rowsCard{of: &s.m.RunsDense, head: true})
 		tr.tapAt = make([]int, len(tg.Taps))
 		for j, g := range tg.Taps {
 			tr.tapAt[j] = add(nn.RowsPlan{Part: s.partPlan(g, tg.Rows, s.m.RunTapFormats(int32(tg.TapBlocks[j]), g)),
@@ -159,6 +160,20 @@ func (s *Instance) cardAt(c *rowsCard) (string, bool) {
 	return s.DeviceOf(c.block)
 }
 
+// name is what c is in a decline: the block it is, or the role it has over
+// the rows of the block it feeds or reads.
+func (c *rowsCard) name() string {
+	switch {
+	case c.self:
+		return fmt.Sprintf("block %d's form over its rows", c.block)
+	case c.head:
+		return fmt.Sprintf("the head over the rows of block %d", c.block)
+	case c.tap > 0:
+		return fmt.Sprintf("tap %d over the rows of block %d", c.tap-1, c.block)
+	}
+	return fmt.Sprintf("the part over rows feeding block %d", c.block)
+}
+
 // formRows forms part k on rd's card named at ("" for the card holding its
 // block), and notes why where the card does not.
 func (s *Instance) formRows(k int, rd nn.RowsRunner, at string) bool {
@@ -174,7 +189,7 @@ func (s *Instance) formRows(k int, rd nn.RowsRunner, at string) bool {
 		}
 	}
 	if why != "" {
-		s.noteDecline(fmt.Sprintf("the part over rows of block %d runs on the CPU device: %s", c.block, why))
+		s.noteDecline(fmt.Sprintf("%s runs on the CPU device: %s", c.name(), why))
 		return false
 	}
 	// A form is on the card it was formed on; a part feeding or reading a

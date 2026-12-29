@@ -74,17 +74,17 @@ func requirePartsOn(t *testing.T, s *Instance, tr *runState, g *gpu.GPU, on bool
 		switch {
 		case carded && !blockOn:
 			t.Fatalf("the part over rows reading block %d is a part of a card the block is not on", li)
-		case blockOn && !carded && !declinedPart(s, li):
-			t.Fatalf("block %d is on a card, and the part over rows reading it is neither a part of that card nor declined there (declined %v)", li, s.declines)
+		case blockOn && !carded && !declinedPart(s, k):
+			t.Fatalf("block %d is on a card, and %s is neither a part of that card nor declined there (declined %v)", li, s.rowParts[k].name(), s.declines)
 		}
 	}
-	t.Logf("%d of the run's head and %d taps are parts of a card, each with the block it reads", held, len(tr.tapAt))
+	t.Logf("%d of the run's head and its %d taps are parts of a card, each with the block it reads", held, len(tr.tapAt))
 }
 
-// declinedPart is whether the card declined the part over rows reading
-// block li by name.
-func declinedPart(s *Instance, li int) bool {
-	prefix := fmt.Sprintf("the part over rows of block %d runs on the CPU device", li)
+// declinedPart is whether the card declined part k by its name, not only
+// another part over the rows of the same block.
+func declinedPart(s *Instance, k int) bool {
+	prefix := s.rowParts[k].name() + " runs on the CPU device"
 	for why := range s.declines {
 		if strings.HasPrefix(why, prefix) {
 			return true
