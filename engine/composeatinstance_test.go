@@ -373,8 +373,8 @@ func TestComposesOnlyWithAnInstanceOnACard(t *testing.T) {
 // tuned and may form; the session after it is counted by the caller's asks.
 func squeezedWalksComeBack(t *testing.T, ctx context.Context, g *gpu.GPU, pool *Pool, in *Instance, sess []*Session, limit, walks uint64, s0 gpu.Stats) {
 	t.Helper()
-	if g.Stats().RowWalksWithheld == s0.RowWalksWithheld {
-		t.Fatalf("no rows' walk was given back or found no room during the sessions (%d bytes held): the arm squeezes nothing", walksOf(g))
+	if g.Stats().RowWalksWithheld == 0 || walksOf(g) >= walks {
+		t.Fatalf("the sessions ran with every rows' walk (%d of %d bytes held): the arm squeezes nothing", walksOf(g), walks)
 	}
 	for _, s := range sess {
 		s.Close()
