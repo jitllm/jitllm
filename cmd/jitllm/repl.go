@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -84,7 +85,7 @@ func readTurn(r *bufio.Reader, w io.Writer) (string, error) {
 
 // repl runs the conversation on st until /bye or end of input. n caps each
 // reply; the session's context caps the conversation.
-func repl(m *model.Model, st *engine.Instance, sm *engine.Sampler, system string, n int, cached bool, in io.Reader, out io.Writer) error {
+func repl(m *model.Model, sess *engine.Session, sm *engine.Sampler, system string, n int, cached bool, in io.Reader, out io.Writer) error {
 	if !m.HasChatTemplate() {
 		return fmt.Errorf("the model carries no chat template, so there is no conversation to hold; " +
 			"give a prompt and it completes it instead")
@@ -92,8 +93,8 @@ func repl(m *model.Model, st *engine.Instance, sm *engine.Sampler, system string
 	// The history's pages are restored from here at every turn. A cache key
 	// of its own, so nothing outside this process names these pages.
 	if !cached {
-		st.SetKVStore(engine.NewMemStore())
-		if err := st.SetCacheKey("repl"); err != nil {
+		sess.SetKVStore(engine.NewMemStore())
+		if err := sess.SetCacheKey("repl"); err != nil {
 			return err
 		}
 	}
@@ -148,14 +149,14 @@ func repl(m *model.Model, st *engine.Instance, sm *engine.Sampler, system string
 		if err != nil {
 			return systemErr(err)
 		}
-		if len(ids) >= st.MaxSeq() {
+		if len(ids) >= sess.Limit() {
 			fmt.Fprintf(out, "The conversation is %d positions and fills the context of %d; /clear starts again.\n",
-				len(ids), st.MaxSeq())
+				len(ids), sess.Limit())
 			continue
 		}
 		stop.Store(false)
 		generating.Store(true)
-		reply, err := replyTo(m, st, sm, ids, n, &stop, out)
+		reply, err := replyTo(m, sess, sm, ids, n, &stop, out)
 		generating.Store(false)
 		if err != nil {
 			return err
@@ -175,14 +176,24 @@ func repl(m *model.Model, st *engine.Instance, sm *engine.Sampler, system string
 
 // replyTo prefills ids onto a reset session and streams the reply to out until
 // the model ends it, n tokens, the context, or stop.
-func replyTo(m *model.Model, st *engine.Instance, sm *engine.Sampler, ids []int32, n int, stop *atomic.Bool, out io.Writer) (string, error) {
-	st.Reset()
-	sm.Prime(ids)
-	logits, err := st.PrefillCached(ids)
+func replyTo(m *model.Model, sess *engine.Session, sm *engine.Sampler, ids []int32, n int, stop *atomic.Bool, out io.Writer) (string, error) {
+	ctx := context.Background()
+	st, err := sess.Hold(ctx, engine.PhasePrefill)
 	if err != nil {
 		return "", err
 	}
-	room := st.MaxSeq() - len(ids) - 1
+	st.Reset()
+	sm.Prime(ids)
+	logits, err := st.PrefillCached(ids)
+	sess.Unhold(st)
+	if err != nil {
+		return "", err
+	}
+	if st, err = sess.Hold(ctx, engine.PhaseGenerate); err != nil {
+		return "", err
+	}
+	defer sess.Unhold(st)
+	room := sess.Limit() - len(ids) - 1
 	if n <= 0 || n > room {
 		n = room
 	}

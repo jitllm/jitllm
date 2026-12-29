@@ -666,6 +666,19 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		return err
 	}
 	defer st.Close()
+	// run leases its instance as every entry point does: a pool serves it,
+	// and the prompt and its tokens are a session's, which leases it for
+	// the prompt and again for the generation.
+	leases := engine.NewPool()
+	if err := leases.Serve(st, 1); err != nil {
+		return err
+	}
+	defer leases.Unserve(st)
+	sess, err := leases.NewSession(st.MaxSeq())
+	if err != nil {
+		return err
+	}
+	defer sess.Close()
 	made := time.Since(t1)
 	// The CPU device's frames exist from the instance on: what they map is
 	// off the Go heap, and the preload, when asked, reads into them.
@@ -692,7 +705,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		if err != nil {
 			return err
 		}
-		st.SetKVStore(fsStore)
+		sess.SetKVStore(fsStore)
 		kvStore = fsStore
 		// Not the basename alone: many containers are named model.jlm, and the
 		// geometry hash cannot separate two fine-tunes of one architecture.
@@ -701,14 +714,14 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		if fi, err := os.Stat(path); err == nil {
 			ns = fmt.Sprintf("jlm/%s/%d-%d", filepath.Base(path), fi.Size(), fi.ModTime().UnixNano())
 		}
-		if err := st.SetCacheKey(ns); err != nil {
+		if err := sess.SetCacheKey(ns); err != nil {
 			return err
 		}
 	}
 	// A resident KV cap spills the oldest pages into the store and fetches them
 	// back on use; without a store it would drop history, so it is refused.
 	if kvBudget > 0 {
-		if err := st.SetKVBudget(kvBudget); err != nil {
+		if err := sess.SetKVBudget(kvBudget); err != nil {
 			return fmt.Errorf("-kv-budget needs -kv-cache: %w", err)
 		}
 	}
@@ -836,12 +849,23 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 	if replying {
 		// The conversation waits on its first turn.
 		idle()
-		if err := repl(m, st, sm, chat.system, replyCap, kvCacheDir != "", os.Stdin, os.Stdout); err != nil {
+		if err := repl(m, sess, sm, chat.system, replyCap, kvCacheDir != "", os.Stdin, os.Stdout); err != nil {
 			return withDeviceErr(err, dev)
 		}
 		return nil
 	}
 
+	ctx := context.Background()
+	in, err := sess.Hold(ctx, engine.PhasePrefill)
+	if err != nil {
+		return withDeviceErr(err, dev)
+	}
+	leased := in
+	defer func() {
+		if leased != nil {
+			sess.Unhold(leased)
+		}
+	}()
 	// -spec drafts with the model's own prediction block and verifies the
 	// drafts in one pass. The draft session attaches to the device the trunk
 	// is on. An image arrives as embeddings and a cached prefix skips the
@@ -853,7 +877,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 				"reads the trunk's hidden state at every prompt position, which an image's embeddings " +
 				"and a restored prefix do not produce")
 		}
-		if sp, err = st.Speculate(specOpts...); err != nil {
+		if sp, err = in.Speculate(specOpts...); err != nil {
 			return err
 		}
 		defer sp.Close()
@@ -872,7 +896,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 			wids = ids
 		}
 		for i := 0; i < k; i++ {
-			lg, err := st.Prefill(wids)
+			lg, err := in.Prefill(wids)
 			if err != nil {
 				return withDeviceErr(err, dev)
 			}
@@ -883,11 +907,11 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 				}
 			}
 			for j := 1; j < n; j++ {
-				if tok, err = st.ForwardGreedy(tok); err != nil {
+				if tok, err = in.ForwardGreedy(tok); err != nil {
 					return withDeviceErr(err, dev)
 				}
 			}
-			st.Reset()
+			in.Reset()
 		}
 		fmt.Fprintf(os.Stderr, "warm-up  %d untimed run(s) of the prompt and %d tokens in %.1fs, then reset\n",
 			k, n, time.Since(t0).Seconds())
@@ -907,15 +931,15 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 	}
 	switch {
 	case spans != nil && kvCacheDir != "":
-		logits, err = st.PrefillCachedMixed(spans...)
-		restored = st.KVRestored()
+		logits, err = in.PrefillCachedMixed(spans...)
+		restored = sess.KVRestored()
 	case spans != nil:
-		logits, err = st.PrefillMixed(spans...)
+		logits, err = in.PrefillMixed(spans...)
 	case kvCacheDir != "":
-		logits, err = st.PrefillCached(ids)
+		logits, err = in.PrefillCached(ids)
 		// A hybrid's recurrent summaries are stored beside its KV pages under
 		// the same key, so every architecture reuses a prefix.
-		restored = st.KVRestored()
+		restored = sess.KVRestored()
 	case sp != nil:
 		// The prompt through the trunk and the prediction block; the first
 		// token comes back decided, so the loop below starts from it.
@@ -924,7 +948,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 			specFirst = first
 		}
 	default:
-		logits, err = st.Prefill(ids)
+		logits, err = in.Prefill(ids)
 	}
 	if err != nil {
 		return withDeviceErr(err, dev)
@@ -1008,6 +1032,12 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 	pending := int32(-1)
 	acct.decodeStarts(os.Stderr, len(ids)+extra, prefill)
 	start = time.Now()
+	sess.Unhold(leased)
+	leased = nil
+	if in, err = sess.Hold(ctx, engine.PhaseGenerate); err != nil {
+		return withDeviceErr(err, dev)
+	}
+	leased = in
 	if sp != nil {
 		// A round decides several tokens; the Speculator observes each into
 		// the sampler itself.
@@ -1034,10 +1064,18 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 	for i := 0; i < n; i++ {
 		if shrink > 0 && i == 1 {
 			if g, ok := dev.(*gpu.GPU); ok {
+				// The budget moves blocks off the card under no session's
+				// lease, as a server's watch moves them between steps.
+				sess.Unhold(leased)
+				leased = nil
 				kept, err := g.SetBudget(shrink)
 				if err != nil {
 					return err
 				}
+				if in, err = sess.Hold(ctx, engine.PhaseGenerate); err != nil {
+					return withDeviceErr(err, dev)
+				}
+				leased = in
 				fmt.Fprintf(os.Stderr, "\n★ shrinking every device budget to %d bytes mid-generation; %d block(s) keep their weights\n",
 					shrink, kept)
 			}
@@ -1045,7 +1083,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		}
 		next := pending
 		if next < 0 {
-			if next, err = st.Sample(sm, logits); err != nil {
+			if next, err = in.Sample(sm, logits); err != nil {
 				return err
 			}
 		}
@@ -1074,16 +1112,16 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		out = append(out, next)
 		emit()
 		if greedy {
-			if pending, err = st.ForwardGreedy(next); err != nil {
+			if pending, err = in.ForwardGreedy(next); err != nil {
 				return withDeviceErr(err, dev)
 			}
 		} else if top == 0 {
 			// No logits are printed, so the token alone is wanted: a device
 			// holding the head selects the sampler's candidates.
-			if pending, err = st.ForwardSample(next, sm); err != nil {
+			if pending, err = in.ForwardSample(next, sm); err != nil {
 				return withDeviceErr(err, dev)
 			}
-		} else if logits, err = st.Forward(next); err != nil {
+		} else if logits, err = in.Forward(next); err != nil {
 			return withDeviceErr(err, dev)
 		}
 	}
@@ -1091,6 +1129,8 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		<-printing
 	}
 	decode := time.Since(start)
+	sess.Unhold(leased)
+	leased = nil
 	phRead(ph, m)
 	ph.Mark("decode")
 	fmt.Println()
