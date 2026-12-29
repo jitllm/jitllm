@@ -21,6 +21,128 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// QueueState is where a session's request stands in its model's step loop.
+type QueueState int32
+
+const (
+	// No request in the loop: idle, or a model with no step loop.
+	QueueState_QUEUE_STATE_UNSPECIFIED QueueState = 0
+	// Waiting to be admitted into a row.
+	QueueState_QUEUE_STATE_WAITING QueueState = 1
+	// In a row: reading its prompt or generating.
+	QueueState_QUEUE_STATE_ADMITTED QueueState = 2
+	// Parked for another request's time slice: its history off the card,
+	// waiting in the queue to resume.
+	QueueState_QUEUE_STATE_PARKED QueueState = 3
+)
+
+// Enum value maps for QueueState.
+var (
+	QueueState_name = map[int32]string{
+		0: "QUEUE_STATE_UNSPECIFIED",
+		1: "QUEUE_STATE_WAITING",
+		2: "QUEUE_STATE_ADMITTED",
+		3: "QUEUE_STATE_PARKED",
+	}
+	QueueState_value = map[string]int32{
+		"QUEUE_STATE_UNSPECIFIED": 0,
+		"QUEUE_STATE_WAITING":     1,
+		"QUEUE_STATE_ADMITTED":    2,
+		"QUEUE_STATE_PARKED":      3,
+	}
+)
+
+func (x QueueState) Enum() *QueueState {
+	p := new(QueueState)
+	*p = x
+	return p
+}
+
+func (x QueueState) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (QueueState) Descriptor() protoreflect.EnumDescriptor {
+	return file_jitllm_v1_telemetry_proto_enumTypes[0].Descriptor()
+}
+
+func (QueueState) Type() protoreflect.EnumType {
+	return &file_jitllm_v1_telemetry_proto_enumTypes[0]
+}
+
+func (x QueueState) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use QueueState.Descriptor instead.
+func (QueueState) EnumDescriptor() ([]byte, []int) {
+	return file_jitllm_v1_telemetry_proto_rawDescGZIP(), []int{0}
+}
+
+// WaitReason is why a waiting request was not admitted at the loop's last
+// admission pass.
+type WaitReason int32
+
+const (
+	// Not waiting, or not yet looked at.
+	WaitReason_WAIT_REASON_UNSPECIFIED WaitReason = 0
+	// Every row is taken.
+	WaitReason_WAIT_REASON_NO_ROW WaitReason = 1
+	// The card's room for history is promised to the admitted rows, and
+	// parking none of them would make enough.
+	WaitReason_WAIT_REASON_NO_ROOM WaitReason = 2
+	// Rows that would make way are inside their time slice: the request is
+	// admitted when the slice ends.
+	WaitReason_WAIT_REASON_TIME_SLICE WaitReason = 3
+	// A request ahead of it in the queue is admitted first.
+	WaitReason_WAIT_REASON_BEHIND WaitReason = 4
+)
+
+// Enum value maps for WaitReason.
+var (
+	WaitReason_name = map[int32]string{
+		0: "WAIT_REASON_UNSPECIFIED",
+		1: "WAIT_REASON_NO_ROW",
+		2: "WAIT_REASON_NO_ROOM",
+		3: "WAIT_REASON_TIME_SLICE",
+		4: "WAIT_REASON_BEHIND",
+	}
+	WaitReason_value = map[string]int32{
+		"WAIT_REASON_UNSPECIFIED": 0,
+		"WAIT_REASON_NO_ROW":      1,
+		"WAIT_REASON_NO_ROOM":     2,
+		"WAIT_REASON_TIME_SLICE":  3,
+		"WAIT_REASON_BEHIND":      4,
+	}
+)
+
+func (x WaitReason) Enum() *WaitReason {
+	p := new(WaitReason)
+	*p = x
+	return p
+}
+
+func (x WaitReason) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (WaitReason) Descriptor() protoreflect.EnumDescriptor {
+	return file_jitllm_v1_telemetry_proto_enumTypes[1].Descriptor()
+}
+
+func (WaitReason) Type() protoreflect.EnumType {
+	return &file_jitllm_v1_telemetry_proto_enumTypes[1]
+}
+
+func (x WaitReason) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use WaitReason.Descriptor instead.
+func (WaitReason) EnumDescriptor() ([]byte, []int) {
+	return file_jitllm_v1_telemetry_proto_rawDescGZIP(), []int{1}
+}
+
 type ServerInfo struct {
 	state             protoimpl.MessageState `protogen:"open.v1"`
 	Version           string                 `protobuf:"bytes,1,opt,name=version,proto3" json:"version,omitempty"`
@@ -712,8 +834,22 @@ type BatchStats struct {
 	Choices []*JointChoice `protobuf:"bytes,18,rep,name=choices,proto3" json:"choices,omitempty"`
 	// Completed prompts offered to the memory cache, and the time that took,
 	// between a prompt's first token and the step after it.
-	Seals         int64 `protobuf:"varint,19,opt,name=seals,proto3" json:"seals,omitempty"`
-	SealMillis    int64 `protobuf:"varint,20,opt,name=seal_millis,json=sealMillis,proto3" json:"seal_millis,omitempty"`
+	Seals      int64 `protobuf:"varint,19,opt,name=seals,proto3" json:"seals,omitempty"`
+	SealMillis int64 `protobuf:"varint,20,opt,name=seal_millis,json=sealMillis,proto3" json:"seal_millis,omitempty"`
+	// Admissions put off because the card's room for history was promised to
+	// the rows already admitted, counted at each pass that put one off.
+	KvWaits int64 `protobuf:"varint,21,opt,name=kv_waits,json=kvWaits,proto3" json:"kv_waits,omitempty"`
+	// Rows parked because their own step had no room for their history.
+	RoomParks int64 `protobuf:"varint,22,opt,name=room_parks,json=roomParks,proto3" json:"room_parks,omitempty"`
+	// Time slices: rows parked for a waiting request, and parked rows brought
+	// back; the card's room for history, in positions, the parks gave back.
+	Parks              int64 `protobuf:"varint,23,opt,name=parks,proto3" json:"parks,omitempty"`
+	Resumes            int64 `protobuf:"varint,24,opt,name=resumes,proto3" json:"resumes,omitempty"`
+	ParkFreedPositions int64 `protobuf:"varint,25,opt,name=park_freed_positions,json=parkFreedPositions,proto3" json:"park_freed_positions,omitempty"`
+	// Time-slice parks the session refused (the row ran on), and resumes the
+	// card took back only in part, parked again to wait.
+	ParkRefusals  int64 `protobuf:"varint,26,opt,name=park_refusals,json=parkRefusals,proto3" json:"park_refusals,omitempty"`
+	ShortResumes  int64 `protobuf:"varint,27,opt,name=short_resumes,json=shortResumes,proto3" json:"short_resumes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -888,6 +1024,55 @@ func (x *BatchStats) GetSealMillis() int64 {
 	return 0
 }
 
+func (x *BatchStats) GetKvWaits() int64 {
+	if x != nil {
+		return x.KvWaits
+	}
+	return 0
+}
+
+func (x *BatchStats) GetRoomParks() int64 {
+	if x != nil {
+		return x.RoomParks
+	}
+	return 0
+}
+
+func (x *BatchStats) GetParks() int64 {
+	if x != nil {
+		return x.Parks
+	}
+	return 0
+}
+
+func (x *BatchStats) GetResumes() int64 {
+	if x != nil {
+		return x.Resumes
+	}
+	return 0
+}
+
+func (x *BatchStats) GetParkFreedPositions() int64 {
+	if x != nil {
+		return x.ParkFreedPositions
+	}
+	return 0
+}
+
+func (x *BatchStats) GetParkRefusals() int64 {
+	if x != nil {
+		return x.ParkRefusals
+	}
+	return 0
+}
+
+func (x *BatchStats) GetShortResumes() int64 {
+	if x != nil {
+		return x.ShortResumes
+	}
+	return 0
+}
+
 // JointChoice is how the step loop runs a decode step of `rows` rows: as one
 // joint step or one session after another, decided by timing both in situ.
 type JointChoice struct {
@@ -987,8 +1172,12 @@ type SessionStats struct {
 	QueuePosition   int32                  `protobuf:"varint,7,opt,name=queue_position,json=queuePosition,proto3" json:"queue_position,omitempty"`
 	Pool            *PoolStats             `protobuf:"bytes,8,opt,name=pool,proto3" json:"pool,omitempty"`
 	Mixture         *MixtureStats          `protobuf:"bytes,9,opt,name=mixture,proto3" json:"mixture,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Where the session's request stands in its model's step loop, and while
+	// it waits, why.
+	QueueState    QueueState `protobuf:"varint,10,opt,name=queue_state,json=queueState,proto3,enum=jitllm.v1.QueueState" json:"queue_state,omitempty"`
+	WaitReason    WaitReason `protobuf:"varint,11,opt,name=wait_reason,json=waitReason,proto3,enum=jitllm.v1.WaitReason" json:"wait_reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SessionStats) Reset() {
@@ -1082,6 +1271,20 @@ func (x *SessionStats) GetMixture() *MixtureStats {
 		return x.Mixture
 	}
 	return nil
+}
+
+func (x *SessionStats) GetQueueState() QueueState {
+	if x != nil {
+		return x.QueueState
+	}
+	return QueueState_QUEUE_STATE_UNSPECIFIED
+}
+
+func (x *SessionStats) GetWaitReason() WaitReason {
+	if x != nil {
+		return x.WaitReason
+	}
+	return WaitReason_WAIT_REASON_UNSPECIFIED
 }
 
 type GetStatsRequest struct {
@@ -1624,7 +1827,7 @@ const file_jitllm_v1_telemetry_proto_rawDesc = "" +
 	"\x11peer_expert_bytes\x18\t \x01(\v2\x13.jitllm.v1.ByteSizeR\x0fpeerExpertBytes\x12\x1b\n" +
 	"\tpeer_busy\x18\n" +
 	" \x01(\x03R\bpeerBusy\x12(\n" +
-	"\x10peer_lock_micros\x18\v \x01(\x03R\x0epeerLockMicros\"\xc3\x05\n" +
+	"\x10peer_lock_micros\x18\v \x01(\x03R\x0epeerLockMicros\"\xa9\a\n" +
 	"\n" +
 	"BatchStats\x12\x14\n" +
 	"\x05width\x18\x01 \x01(\x05R\x05width\x12\x1b\n" +
@@ -1652,14 +1855,22 @@ const file_jitllm_v1_telemetry_proto_rawDesc = "" +
 	"\achoices\x18\x12 \x03(\v2\x16.jitllm.v1.JointChoiceR\achoices\x12\x14\n" +
 	"\x05seals\x18\x13 \x01(\x03R\x05seals\x12\x1f\n" +
 	"\vseal_millis\x18\x14 \x01(\x03R\n" +
-	"sealMillis\"\xc7\x01\n" +
+	"sealMillis\x12\x19\n" +
+	"\bkv_waits\x18\x15 \x01(\x03R\akvWaits\x12\x1d\n" +
+	"\n" +
+	"room_parks\x18\x16 \x01(\x03R\troomParks\x12\x14\n" +
+	"\x05parks\x18\x17 \x01(\x03R\x05parks\x12\x18\n" +
+	"\aresumes\x18\x18 \x01(\x03R\aresumes\x120\n" +
+	"\x14park_freed_positions\x18\x19 \x01(\x03R\x12parkFreedPositions\x12#\n" +
+	"\rpark_refusals\x18\x1a \x01(\x03R\fparkRefusals\x12#\n" +
+	"\rshort_resumes\x18\x1b \x01(\x03R\fshortResumes\"\xc7\x01\n" +
 	"\vJointChoice\x12\x12\n" +
 	"\x04rows\x18\x01 \x01(\x05R\x04rows\x12\x18\n" +
 	"\asettled\x18\x02 \x01(\bR\asettled\x12\x14\n" +
 	"\x05joint\x18\x03 \x01(\bR\x05joint\x12*\n" +
 	"\x11joint_step_millis\x18\x04 \x01(\x01R\x0fjointStepMillis\x120\n" +
 	"\x14separate_step_millis\x18\x05 \x01(\x01R\x12separateStepMillis\x12\x16\n" +
-	"\x06probes\x18\x06 \x01(\x05R\x06probes\"\xde\x02\n" +
+	"\x06probes\x18\x06 \x01(\x05R\x06probes\"\xce\x03\n" +
 	"\fSessionStats\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x19\n" +
@@ -1672,7 +1883,12 @@ const file_jitllm_v1_telemetry_proto_rawDesc = "" +
 	"generating\x12%\n" +
 	"\x0equeue_position\x18\a \x01(\x05R\rqueuePosition\x12(\n" +
 	"\x04pool\x18\b \x01(\v2\x14.jitllm.v1.PoolStatsR\x04pool\x121\n" +
-	"\amixture\x18\t \x01(\v2\x17.jitllm.v1.MixtureStatsR\amixture\"K\n" +
+	"\amixture\x18\t \x01(\v2\x17.jitllm.v1.MixtureStatsR\amixture\x126\n" +
+	"\vqueue_state\x18\n" +
+	" \x01(\x0e2\x15.jitllm.v1.QueueStateR\n" +
+	"queueState\x126\n" +
+	"\vwait_reason\x18\v \x01(\x0e2\x15.jitllm.v1.WaitReasonR\n" +
+	"waitReason\"K\n" +
 	"\x0fGetStatsRequest\x12\x19\n" +
 	"\bmodel_id\x18\x01 \x01(\tR\amodelId\x12\x1d\n" +
 	"\n" +
@@ -1712,7 +1928,20 @@ const file_jitllm_v1_telemetry_proto_rawDesc = "" +
 	"\x0finterval_millis\x18\x03 \x01(\x05R\x0eintervalMillis\"\x16\n" +
 	"\x14GetServerInfoRequest\"B\n" +
 	"\x15GetServerInfoResponse\x12)\n" +
-	"\x04info\x18\x01 \x01(\v2\x15.jitllm.v1.ServerInfoR\x04info2\xfc\x01\n" +
+	"\x04info\x18\x01 \x01(\v2\x15.jitllm.v1.ServerInfoR\x04info*t\n" +
+	"\n" +
+	"QueueState\x12\x1b\n" +
+	"\x17QUEUE_STATE_UNSPECIFIED\x10\x00\x12\x17\n" +
+	"\x13QUEUE_STATE_WAITING\x10\x01\x12\x18\n" +
+	"\x14QUEUE_STATE_ADMITTED\x10\x02\x12\x16\n" +
+	"\x12QUEUE_STATE_PARKED\x10\x03*\x8e\x01\n" +
+	"\n" +
+	"WaitReason\x12\x1b\n" +
+	"\x17WAIT_REASON_UNSPECIFIED\x10\x00\x12\x16\n" +
+	"\x12WAIT_REASON_NO_ROW\x10\x01\x12\x17\n" +
+	"\x13WAIT_REASON_NO_ROOM\x10\x02\x12\x1a\n" +
+	"\x16WAIT_REASON_TIME_SLICE\x10\x03\x12\x16\n" +
+	"\x12WAIT_REASON_BEHIND\x10\x042\xfc\x01\n" +
 	"\x10TelemetryService\x12E\n" +
 	"\bGetStats\x12\x1a.jitllm.v1.GetStatsRequest\x1a\x1b.jitllm.v1.GetStatsResponse\"\x00\x12K\n" +
 	"\n" +
@@ -1733,61 +1962,66 @@ func file_jitllm_v1_telemetry_proto_rawDescGZIP() []byte {
 	return file_jitllm_v1_telemetry_proto_rawDescData
 }
 
+var file_jitllm_v1_telemetry_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
 var file_jitllm_v1_telemetry_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
 var file_jitllm_v1_telemetry_proto_goTypes = []any{
-	(*ServerInfo)(nil),            // 0: jitllm.v1.ServerInfo
-	(*PoolStats)(nil),             // 1: jitllm.v1.PoolStats
-	(*MixtureStats)(nil),          // 2: jitllm.v1.MixtureStats
-	(*ModelStats)(nil),            // 3: jitllm.v1.ModelStats
-	(*StreamedHistory)(nil),       // 4: jitllm.v1.StreamedHistory
-	(*PageSources)(nil),           // 5: jitllm.v1.PageSources
-	(*BatchStats)(nil),            // 6: jitllm.v1.BatchStats
-	(*JointChoice)(nil),           // 7: jitllm.v1.JointChoice
-	(*SessionStats)(nil),          // 8: jitllm.v1.SessionStats
-	(*GetStatsRequest)(nil),       // 9: jitllm.v1.GetStatsRequest
-	(*GetStatsResponse)(nil),      // 10: jitllm.v1.GetStatsResponse
-	(*OrchestratorStats)(nil),     // 11: jitllm.v1.OrchestratorStats
-	(*OrchestratorMove)(nil),      // 12: jitllm.v1.OrchestratorMove
-	(*WatchStatsRequest)(nil),     // 13: jitllm.v1.WatchStatsRequest
-	(*GetServerInfoRequest)(nil),  // 14: jitllm.v1.GetServerInfoRequest
-	(*GetServerInfoResponse)(nil), // 15: jitllm.v1.GetServerInfoResponse
-	(*Device)(nil),                // 16: jitllm.v1.Device
-	(*Residency)(nil),             // 17: jitllm.v1.Residency
-	(*ByteSize)(nil),              // 18: jitllm.v1.ByteSize
-	(*HostMemory)(nil),            // 19: jitllm.v1.HostMemory
-	(*HostPageCache)(nil),         // 20: jitllm.v1.HostPageCache
+	(QueueState)(0),               // 0: jitllm.v1.QueueState
+	(WaitReason)(0),               // 1: jitllm.v1.WaitReason
+	(*ServerInfo)(nil),            // 2: jitllm.v1.ServerInfo
+	(*PoolStats)(nil),             // 3: jitllm.v1.PoolStats
+	(*MixtureStats)(nil),          // 4: jitllm.v1.MixtureStats
+	(*ModelStats)(nil),            // 5: jitllm.v1.ModelStats
+	(*StreamedHistory)(nil),       // 6: jitllm.v1.StreamedHistory
+	(*PageSources)(nil),           // 7: jitllm.v1.PageSources
+	(*BatchStats)(nil),            // 8: jitllm.v1.BatchStats
+	(*JointChoice)(nil),           // 9: jitllm.v1.JointChoice
+	(*SessionStats)(nil),          // 10: jitllm.v1.SessionStats
+	(*GetStatsRequest)(nil),       // 11: jitllm.v1.GetStatsRequest
+	(*GetStatsResponse)(nil),      // 12: jitllm.v1.GetStatsResponse
+	(*OrchestratorStats)(nil),     // 13: jitllm.v1.OrchestratorStats
+	(*OrchestratorMove)(nil),      // 14: jitllm.v1.OrchestratorMove
+	(*WatchStatsRequest)(nil),     // 15: jitllm.v1.WatchStatsRequest
+	(*GetServerInfoRequest)(nil),  // 16: jitllm.v1.GetServerInfoRequest
+	(*GetServerInfoResponse)(nil), // 17: jitllm.v1.GetServerInfoResponse
+	(*Device)(nil),                // 18: jitllm.v1.Device
+	(*Residency)(nil),             // 19: jitllm.v1.Residency
+	(*ByteSize)(nil),              // 20: jitllm.v1.ByteSize
+	(*HostMemory)(nil),            // 21: jitllm.v1.HostMemory
+	(*HostPageCache)(nil),         // 22: jitllm.v1.HostPageCache
 }
 var file_jitllm_v1_telemetry_proto_depIdxs = []int32{
-	16, // 0: jitllm.v1.ServerInfo.devices:type_name -> jitllm.v1.Device
-	17, // 1: jitllm.v1.ModelStats.residency:type_name -> jitllm.v1.Residency
-	6,  // 2: jitllm.v1.ModelStats.batch:type_name -> jitllm.v1.BatchStats
-	5,  // 3: jitllm.v1.ModelStats.page_sources:type_name -> jitllm.v1.PageSources
-	4,  // 4: jitllm.v1.ModelStats.streamed_history:type_name -> jitllm.v1.StreamedHistory
-	18, // 5: jitllm.v1.PageSources.host_tensor_bytes:type_name -> jitllm.v1.ByteSize
-	18, // 6: jitllm.v1.PageSources.peer_tensor_bytes:type_name -> jitllm.v1.ByteSize
-	18, // 7: jitllm.v1.PageSources.peer_expert_bytes:type_name -> jitllm.v1.ByteSize
-	7,  // 8: jitllm.v1.BatchStats.choices:type_name -> jitllm.v1.JointChoice
-	1,  // 9: jitllm.v1.SessionStats.pool:type_name -> jitllm.v1.PoolStats
-	2,  // 10: jitllm.v1.SessionStats.mixture:type_name -> jitllm.v1.MixtureStats
-	3,  // 11: jitllm.v1.GetStatsResponse.models:type_name -> jitllm.v1.ModelStats
-	8,  // 12: jitllm.v1.GetStatsResponse.sessions:type_name -> jitllm.v1.SessionStats
-	16, // 13: jitllm.v1.GetStatsResponse.devices:type_name -> jitllm.v1.Device
-	19, // 14: jitllm.v1.GetStatsResponse.host:type_name -> jitllm.v1.HostMemory
-	11, // 15: jitllm.v1.GetStatsResponse.orchestrator:type_name -> jitllm.v1.OrchestratorStats
-	20, // 16: jitllm.v1.GetStatsResponse.host_page_cache:type_name -> jitllm.v1.HostPageCache
-	12, // 17: jitllm.v1.OrchestratorStats.moves:type_name -> jitllm.v1.OrchestratorMove
-	0,  // 18: jitllm.v1.GetServerInfoResponse.info:type_name -> jitllm.v1.ServerInfo
-	9,  // 19: jitllm.v1.TelemetryService.GetStats:input_type -> jitllm.v1.GetStatsRequest
-	13, // 20: jitllm.v1.TelemetryService.WatchStats:input_type -> jitllm.v1.WatchStatsRequest
-	14, // 21: jitllm.v1.TelemetryService.GetServerInfo:input_type -> jitllm.v1.GetServerInfoRequest
-	10, // 22: jitllm.v1.TelemetryService.GetStats:output_type -> jitllm.v1.GetStatsResponse
-	10, // 23: jitllm.v1.TelemetryService.WatchStats:output_type -> jitllm.v1.GetStatsResponse
-	15, // 24: jitllm.v1.TelemetryService.GetServerInfo:output_type -> jitllm.v1.GetServerInfoResponse
-	22, // [22:25] is the sub-list for method output_type
-	19, // [19:22] is the sub-list for method input_type
-	19, // [19:19] is the sub-list for extension type_name
-	19, // [19:19] is the sub-list for extension extendee
-	0,  // [0:19] is the sub-list for field type_name
+	18, // 0: jitllm.v1.ServerInfo.devices:type_name -> jitllm.v1.Device
+	19, // 1: jitllm.v1.ModelStats.residency:type_name -> jitllm.v1.Residency
+	8,  // 2: jitllm.v1.ModelStats.batch:type_name -> jitllm.v1.BatchStats
+	7,  // 3: jitllm.v1.ModelStats.page_sources:type_name -> jitllm.v1.PageSources
+	6,  // 4: jitllm.v1.ModelStats.streamed_history:type_name -> jitllm.v1.StreamedHistory
+	20, // 5: jitllm.v1.PageSources.host_tensor_bytes:type_name -> jitllm.v1.ByteSize
+	20, // 6: jitllm.v1.PageSources.peer_tensor_bytes:type_name -> jitllm.v1.ByteSize
+	20, // 7: jitllm.v1.PageSources.peer_expert_bytes:type_name -> jitllm.v1.ByteSize
+	9,  // 8: jitllm.v1.BatchStats.choices:type_name -> jitllm.v1.JointChoice
+	3,  // 9: jitllm.v1.SessionStats.pool:type_name -> jitllm.v1.PoolStats
+	4,  // 10: jitllm.v1.SessionStats.mixture:type_name -> jitllm.v1.MixtureStats
+	0,  // 11: jitllm.v1.SessionStats.queue_state:type_name -> jitllm.v1.QueueState
+	1,  // 12: jitllm.v1.SessionStats.wait_reason:type_name -> jitllm.v1.WaitReason
+	5,  // 13: jitllm.v1.GetStatsResponse.models:type_name -> jitllm.v1.ModelStats
+	10, // 14: jitllm.v1.GetStatsResponse.sessions:type_name -> jitllm.v1.SessionStats
+	18, // 15: jitllm.v1.GetStatsResponse.devices:type_name -> jitllm.v1.Device
+	21, // 16: jitllm.v1.GetStatsResponse.host:type_name -> jitllm.v1.HostMemory
+	13, // 17: jitllm.v1.GetStatsResponse.orchestrator:type_name -> jitllm.v1.OrchestratorStats
+	22, // 18: jitllm.v1.GetStatsResponse.host_page_cache:type_name -> jitllm.v1.HostPageCache
+	14, // 19: jitllm.v1.OrchestratorStats.moves:type_name -> jitllm.v1.OrchestratorMove
+	2,  // 20: jitllm.v1.GetServerInfoResponse.info:type_name -> jitllm.v1.ServerInfo
+	11, // 21: jitllm.v1.TelemetryService.GetStats:input_type -> jitllm.v1.GetStatsRequest
+	15, // 22: jitllm.v1.TelemetryService.WatchStats:input_type -> jitllm.v1.WatchStatsRequest
+	16, // 23: jitllm.v1.TelemetryService.GetServerInfo:input_type -> jitllm.v1.GetServerInfoRequest
+	12, // 24: jitllm.v1.TelemetryService.GetStats:output_type -> jitllm.v1.GetStatsResponse
+	12, // 25: jitllm.v1.TelemetryService.WatchStats:output_type -> jitllm.v1.GetStatsResponse
+	17, // 26: jitllm.v1.TelemetryService.GetServerInfo:output_type -> jitllm.v1.GetServerInfoResponse
+	24, // [24:27] is the sub-list for method output_type
+	21, // [21:24] is the sub-list for method input_type
+	21, // [21:21] is the sub-list for extension type_name
+	21, // [21:21] is the sub-list for extension extendee
+	0,  // [0:21] is the sub-list for field type_name
 }
 
 func init() { file_jitllm_v1_telemetry_proto_init() }
@@ -1803,13 +2037,14 @@ func file_jitllm_v1_telemetry_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_jitllm_v1_telemetry_proto_rawDesc), len(file_jitllm_v1_telemetry_proto_rawDesc)),
-			NumEnums:      0,
+			NumEnums:      2,
 			NumMessages:   16,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
 		GoTypes:           file_jitllm_v1_telemetry_proto_goTypes,
 		DependencyIndexes: file_jitllm_v1_telemetry_proto_depIdxs,
+		EnumInfos:         file_jitllm_v1_telemetry_proto_enumTypes,
 		MessageInfos:      file_jitllm_v1_telemetry_proto_msgTypes,
 	}.Build()
 	File_jitllm_v1_telemetry_proto = out.File

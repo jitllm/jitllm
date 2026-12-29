@@ -2082,7 +2082,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 		// At load the scan ascends from here, so the victim is the block just
 		// behind this one and a resident prefix remains: the set the run-time
 		// policy settles on, so the first token starts warm. See victim().
-		if !g.room(need) && !g.reclaim(need, li, 0, li+1) && !g.fromPeers(need, false, true) {
+		if !g.room(need) && !g.reclaim(need, li, 0, li+1) && !g.dropRecSnaps(need) && !g.fromPeers(need, false, true) {
 			g.Declined++
 			g.fail(fmt.Sprintf("block %d needs %d bytes and nothing can be paged out (%d of %d used; pool %s: %d of %d)",
 				li, need, g.used, g.limit, g.pool.Name(), g.pool.Used(), g.pool.Limit()))

@@ -2,8 +2,8 @@
 // @generated from file jitllm/v1/telemetry.proto (package jitllm.v1, syntax proto3)
 /* eslint-disable */
 
-import type { GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
-import { fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
+import type { GenEnum, GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
+import { enumDesc, fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
 import type { ByteSize } from "./common_pb";
 import { file_jitllm_v1_common } from "./common_pb";
 import type { Device, HostMemory } from "./device_pb";
@@ -16,7 +16,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file jitllm/v1/telemetry.proto.
  */
 export const file_jitllm_v1_telemetry: GenFile = /*@__PURE__*/
-  fileDesc("ChlqaXRsbG0vdjEvdGVsZW1ldHJ5LnByb3RvEglqaXRsbG0udjEi2AIKClNlcnZlckluZm8SDwoHdmVyc2lvbhgBIAEoCRIXCg9tb2RlbF9kaXJlY3RvcnkYAiABKAkSGwoTc3RhcnRlZF91bml4X21pbGxpcxgDIAEoAxIVCg11cHRpbWVfbWlsbGlzGAQgASgDEhoKEmF2YWlsYWJsZV9iYWNrZW5kcxgFIAMoCRIVCg1sb2FkZWRfbW9kZWxzGAYgASgFEhUKDW9wZW5fc2Vzc2lvbnMYByABKAUSEAoIcmV2aXNpb24YCCABKAkSEAoIbW9kaWZpZWQYCSABKAgSEwoLYXBpX3ZlcnNpb24YCiABKAUSCgoCb3MYCyABKAkSDAoEYXJjaBgMIAEoCRIiCgdkZXZpY2VzGA0gAygLMhEuaml0bGxtLnYxLkRldmljZRIZChFjYXBhYmlsaXRpZXNfanNvbhgOIAEoCRIQCghmZWF0dXJlcxgPIAMoCSJOCglQb29sU3RhdHMSGAoQcGFyYWxsZWxfcmVnaW9ucxgBIAEoAxIWCg5pbmxpbmVfcmVnaW9ucxgCIAEoAxIPCgd3b3JrZXJzGAMgASgFIn4KDE1peHR1cmVTdGF0cxIYChBiYXRjaGVkX2Rpc3BhdGNoGAEgASgDEhcKD2xvb3BlZF9kaXNwYXRjaBgCIAEoAxIdChViYXRjaGVkX2Rvd25fZGlzcGF0Y2gYAyABKAMSHAoUbG9vcGVkX2Rvd25fZGlzcGF0Y2gYBCABKAMilwIKCk1vZGVsU3RhdHMSEAoIbW9kZWxfaWQYASABKAkSJwoJcmVzaWRlbmN5GAIgASgLMhQuaml0bGxtLnYxLlJlc2lkZW5jeRIQCghzZXNzaW9ucxgDIAEoBRIYChB0b2tlbnNfZ2VuZXJhdGVkGAQgASgDEhgKEHRva2Vuc19wcmVmaWxsZWQYBSABKAMSJAoFYmF0Y2gYBiABKAsyFS5qaXRsbG0udjEuQmF0Y2hTdGF0cxIsCgxwYWdlX3NvdXJjZXMYByABKAsyFi5qaXRsbG0udjEuUGFnZVNvdXJjZXMSNAoQc3RyZWFtZWRfaGlzdG9yeRgIIAEoCzIaLmppdGxsbS52MS5TdHJlYW1lZEhpc3RvcnkisgEKD1N0cmVhbWVkSGlzdG9yeRIRCglldmljdGlvbnMYASABKAMSEgoKcGFnZXNfYmFjaxgCIAEoAxIVCg1wYWdlc19hdF9ob21lGAMgASgDEg4KBnBhc3NlcxgEIAEoAxIcChRuYXJyb3dlc3RfcGFzc19wYWdlcxgFIAEoBRIdChVkZWVwZXN0X3ByZWZpeF9wYXNzZXMYBiABKAUSFAoMcGFzc19yZXNlcnZlGAcgASgFItgCCgtQYWdlU291cmNlcxIUCgxob3N0X3RlbnNvcnMYASABKAMSFAoMcGVlcl90ZW5zb3JzGAIgASgDEi4KEWhvc3RfdGVuc29yX2J5dGVzGAMgASgLMhMuaml0bGxtLnYxLkJ5dGVTaXplEi4KEXBlZXJfdGVuc29yX2J5dGVzGAQgASgLMhMuaml0bGxtLnYxLkJ5dGVTaXplEhMKC2V4cGVydF9oaXRzGAUgASgDEhUKDWV4cGVydF9taXNzZXMYBiABKAMSGQoRaG9zdF9leHBlcnRfcGFnZXMYByABKAMSGQoRcGVlcl9leHBlcnRfcGFnZXMYCCABKAMSLgoRcGVlcl9leHBlcnRfYnl0ZXMYCSABKAsyEy5qaXRsbG0udjEuQnl0ZVNpemUSEQoJcGVlcl9idXN5GAogASgDEhgKEHBlZXJfbG9ja19taWNyb3MYCyABKAMizQMKCkJhdGNoU3RhdHMSDQoFd2lkdGgYASABKAUSEQoJbGl2ZV9yb3dzGAIgASgFEg8KB3dhaXRpbmcYAyABKAUSDQoFc3RlcHMYBCABKAMSFAoMcm93c19zdGVwcGVkGAUgASgDEhMKC2pvaW50X3N0ZXBzGAYgASgDEhIKCmpvaW50X3Jvd3MYByABKAMSEQoJc29sb19yb3dzGAggASgDEhkKEW1heF9yb3dzX3Blcl9zdGVwGAkgASgFEh0KFW1heF9zZXNzaW9uc19wZXJfc3RlcBgQIAEoBRIVCg1wcm9tcHRfY2h1bmtzGAogASgDEhQKDHByb21wdF9zdGVwcxgLIAEoAxISCgphZG1pc3Npb25zGAwgASgDEh0KFWFkbWlzc2lvbl93YWl0X21pbGxpcxgNIAEoAxIWCg5qb2ludF9yZWZ1c2FscxgOIAEoAxIUCgxsYXN0X3JlZnVzYWwYDyABKAkSFgoOc2VwYXJhdGVfc3RlcHMYESABKAMSJwoHY2hvaWNlcxgSIAMoCzIWLmppdGxsbS52MS5Kb2ludENob2ljZRINCgVzZWFscxgTIAEoAxITCgtzZWFsX21pbGxpcxgUIAEoAyKEAQoLSm9pbnRDaG9pY2USDAoEcm93cxgBIAEoBRIPCgdzZXR0bGVkGAIgASgIEg0KBWpvaW50GAMgASgIEhkKEWpvaW50X3N0ZXBfbWlsbGlzGAQgASgBEhwKFHNlcGFyYXRlX3N0ZXBfbWlsbGlzGAUgASgBEg4KBnByb2JlcxgGIAEoBSL0AQoMU2Vzc2lvblN0YXRzEhIKCnNlc3Npb25faWQYASABKAkSEAoIbW9kZWxfaWQYAiABKAkSGAoQdG9rZW5zX2dlbmVyYXRlZBgDIAEoAxIYChB0b2tlbnNfcHJlZmlsbGVkGAQgASgDEhAKCHBvc2l0aW9uGAUgASgFEhIKCmdlbmVyYXRpbmcYBiABKAgSFgoOcXVldWVfcG9zaXRpb24YByABKAUSIgoEcG9vbBgIIAEoCzIULmppdGxsbS52MS5Qb29sU3RhdHMSKAoHbWl4dHVyZRgJIAEoCzIXLmppdGxsbS52MS5NaXh0dXJlU3RhdHMiNwoPR2V0U3RhdHNSZXF1ZXN0EhAKCG1vZGVsX2lkGAEgASgJEhIKCnNlc3Npb25faWQYAiABKAkiqQIKEEdldFN0YXRzUmVzcG9uc2USEwoLdW5peF9taWxsaXMYASABKAMSJQoGbW9kZWxzGAIgAygLMhUuaml0bGxtLnYxLk1vZGVsU3RhdHMSKQoIc2Vzc2lvbnMYAyADKAsyFy5qaXRsbG0udjEuU2Vzc2lvblN0YXRzEiIKB2RldmljZXMYBCADKAsyES5qaXRsbG0udjEuRGV2aWNlEiMKBGhvc3QYBSABKAsyFS5qaXRsbG0udjEuSG9zdE1lbW9yeRIyCgxvcmNoZXN0cmF0b3IYBiABKAsyHC5qaXRsbG0udjEuT3JjaGVzdHJhdG9yU3RhdHMSMQoPaG9zdF9wYWdlX2NhY2hlGAcgASgLMhguaml0bGxtLnYxLkhvc3RQYWdlQ2FjaGUipwEKEU9yY2hlc3RyYXRvclN0YXRzEg8KB2VuYWJsZWQYASABKAgSEgoKcHJvbW90aW9ucxgCIAEoAxIRCglkZW1vdGlvbnMYAyABKAMSFwoPYmxvY2tzX3RvX2NhcmRzGAQgASgDEhUKDWJsb2Nrc190b19jcHUYBSABKAMSKgoFbW92ZXMYBiADKAsyGy5qaXRsbG0udjEuT3JjaGVzdHJhdG9yTW92ZSKGAQoQT3JjaGVzdHJhdG9yTW92ZRITCgt1bml4X21pbGxpcxgBIAEoAxISCgpzZXNzaW9uX2lkGAIgASgJEhAKCG1vZGVsX2lkGAMgASgJEg4KBmJsb2NrcxgEIAEoBRIKCgJ0bxgFIAEoCRILCgN3aHkYBiABKAkSDgoGbWlsbGlzGAcgASgBIlIKEVdhdGNoU3RhdHNSZXF1ZXN0EhAKCG1vZGVsX2lkGAEgASgJEhIKCnNlc3Npb25faWQYAiABKAkSFwoPaW50ZXJ2YWxfbWlsbGlzGAMgASgFIhYKFEdldFNlcnZlckluZm9SZXF1ZXN0IjwKFUdldFNlcnZlckluZm9SZXNwb25zZRIjCgRpbmZvGAEgASgLMhUuaml0bGxtLnYxLlNlcnZlckluZm8y/AEKEFRlbGVtZXRyeVNlcnZpY2USRQoIR2V0U3RhdHMSGi5qaXRsbG0udjEuR2V0U3RhdHNSZXF1ZXN0Ghsuaml0bGxtLnYxLkdldFN0YXRzUmVzcG9uc2UiABJLCgpXYXRjaFN0YXRzEhwuaml0bGxtLnYxLldhdGNoU3RhdHNSZXF1ZXN0Ghsuaml0bGxtLnYxLkdldFN0YXRzUmVzcG9uc2UiADABElQKDUdldFNlcnZlckluZm8SHy5qaXRsbG0udjEuR2V0U2VydmVySW5mb1JlcXVlc3QaIC5qaXRsbG0udjEuR2V0U2VydmVySW5mb1Jlc3BvbnNlIgBCnAEKDWNvbS5qaXRsbG0udjFCDlRlbGVtZXRyeVByb3RvUAFaNmdpdGh1Yi5jb20vaml0bGxtL2ppdGxsbS9zZXJ2ZXIvZ2VuL2ppdGxsbS92MTtqaXRsbG12MaICA0pYWKoCCUppdGxsbS5WMcoCCUppdGxsbVxWMeICFUppdGxsbVxWMVxHUEJNZXRhZGF0YeoCCkppdGxsbTo6VjFiBnByb3RvMw", [file_jitllm_v1_common, file_jitllm_v1_device, file_jitllm_v1_placement]);
+  fileDesc("ChlqaXRsbG0vdjEvdGVsZW1ldHJ5LnByb3RvEglqaXRsbG0udjEi2AIKClNlcnZlckluZm8SDwoHdmVyc2lvbhgBIAEoCRIXCg9tb2RlbF9kaXJlY3RvcnkYAiABKAkSGwoTc3RhcnRlZF91bml4X21pbGxpcxgDIAEoAxIVCg11cHRpbWVfbWlsbGlzGAQgASgDEhoKEmF2YWlsYWJsZV9iYWNrZW5kcxgFIAMoCRIVCg1sb2FkZWRfbW9kZWxzGAYgASgFEhUKDW9wZW5fc2Vzc2lvbnMYByABKAUSEAoIcmV2aXNpb24YCCABKAkSEAoIbW9kaWZpZWQYCSABKAgSEwoLYXBpX3ZlcnNpb24YCiABKAUSCgoCb3MYCyABKAkSDAoEYXJjaBgMIAEoCRIiCgdkZXZpY2VzGA0gAygLMhEuaml0bGxtLnYxLkRldmljZRIZChFjYXBhYmlsaXRpZXNfanNvbhgOIAEoCRIQCghmZWF0dXJlcxgPIAMoCSJOCglQb29sU3RhdHMSGAoQcGFyYWxsZWxfcmVnaW9ucxgBIAEoAxIWCg5pbmxpbmVfcmVnaW9ucxgCIAEoAxIPCgd3b3JrZXJzGAMgASgFIn4KDE1peHR1cmVTdGF0cxIYChBiYXRjaGVkX2Rpc3BhdGNoGAEgASgDEhcKD2xvb3BlZF9kaXNwYXRjaBgCIAEoAxIdChViYXRjaGVkX2Rvd25fZGlzcGF0Y2gYAyABKAMSHAoUbG9vcGVkX2Rvd25fZGlzcGF0Y2gYBCABKAMilwIKCk1vZGVsU3RhdHMSEAoIbW9kZWxfaWQYASABKAkSJwoJcmVzaWRlbmN5GAIgASgLMhQuaml0bGxtLnYxLlJlc2lkZW5jeRIQCghzZXNzaW9ucxgDIAEoBRIYChB0b2tlbnNfZ2VuZXJhdGVkGAQgASgDEhgKEHRva2Vuc19wcmVmaWxsZWQYBSABKAMSJAoFYmF0Y2gYBiABKAsyFS5qaXRsbG0udjEuQmF0Y2hTdGF0cxIsCgxwYWdlX3NvdXJjZXMYByABKAsyFi5qaXRsbG0udjEuUGFnZVNvdXJjZXMSNAoQc3RyZWFtZWRfaGlzdG9yeRgIIAEoCzIaLmppdGxsbS52MS5TdHJlYW1lZEhpc3RvcnkisgEKD1N0cmVhbWVkSGlzdG9yeRIRCglldmljdGlvbnMYASABKAMSEgoKcGFnZXNfYmFjaxgCIAEoAxIVCg1wYWdlc19hdF9ob21lGAMgASgDEg4KBnBhc3NlcxgEIAEoAxIcChRuYXJyb3dlc3RfcGFzc19wYWdlcxgFIAEoBRIdChVkZWVwZXN0X3ByZWZpeF9wYXNzZXMYBiABKAUSFAoMcGFzc19yZXNlcnZlGAcgASgFItgCCgtQYWdlU291cmNlcxIUCgxob3N0X3RlbnNvcnMYASABKAMSFAoMcGVlcl90ZW5zb3JzGAIgASgDEi4KEWhvc3RfdGVuc29yX2J5dGVzGAMgASgLMhMuaml0bGxtLnYxLkJ5dGVTaXplEi4KEXBlZXJfdGVuc29yX2J5dGVzGAQgASgLMhMuaml0bGxtLnYxLkJ5dGVTaXplEhMKC2V4cGVydF9oaXRzGAUgASgDEhUKDWV4cGVydF9taXNzZXMYBiABKAMSGQoRaG9zdF9leHBlcnRfcGFnZXMYByABKAMSGQoRcGVlcl9leHBlcnRfcGFnZXMYCCABKAMSLgoRcGVlcl9leHBlcnRfYnl0ZXMYCSABKAsyEy5qaXRsbG0udjEuQnl0ZVNpemUSEQoJcGVlcl9idXN5GAogASgDEhgKEHBlZXJfbG9ja19taWNyb3MYCyABKAMi3wQKCkJhdGNoU3RhdHMSDQoFd2lkdGgYASABKAUSEQoJbGl2ZV9yb3dzGAIgASgFEg8KB3dhaXRpbmcYAyABKAUSDQoFc3RlcHMYBCABKAMSFAoMcm93c19zdGVwcGVkGAUgASgDEhMKC2pvaW50X3N0ZXBzGAYgASgDEhIKCmpvaW50X3Jvd3MYByABKAMSEQoJc29sb19yb3dzGAggASgDEhkKEW1heF9yb3dzX3Blcl9zdGVwGAkgASgFEh0KFW1heF9zZXNzaW9uc19wZXJfc3RlcBgQIAEoBRIVCg1wcm9tcHRfY2h1bmtzGAogASgDEhQKDHByb21wdF9zdGVwcxgLIAEoAxISCgphZG1pc3Npb25zGAwgASgDEh0KFWFkbWlzc2lvbl93YWl0X21pbGxpcxgNIAEoAxIWCg5qb2ludF9yZWZ1c2FscxgOIAEoAxIUCgxsYXN0X3JlZnVzYWwYDyABKAkSFgoOc2VwYXJhdGVfc3RlcHMYESABKAMSJwoHY2hvaWNlcxgSIAMoCzIWLmppdGxsbS52MS5Kb2ludENob2ljZRINCgVzZWFscxgTIAEoAxITCgtzZWFsX21pbGxpcxgUIAEoAxIQCghrdl93YWl0cxgVIAEoAxISCgpyb29tX3BhcmtzGBYgASgDEg0KBXBhcmtzGBcgASgDEg8KB3Jlc3VtZXMYGCABKAMSHAoUcGFya19mcmVlZF9wb3NpdGlvbnMYGSABKAMSFQoNcGFya19yZWZ1c2FscxgaIAEoAxIVCg1zaG9ydF9yZXN1bWVzGBsgASgDIoQBCgtKb2ludENob2ljZRIMCgRyb3dzGAEgASgFEg8KB3NldHRsZWQYAiABKAgSDQoFam9pbnQYAyABKAgSGQoRam9pbnRfc3RlcF9taWxsaXMYBCABKAESHAoUc2VwYXJhdGVfc3RlcF9taWxsaXMYBSABKAESDgoGcHJvYmVzGAYgASgFIswCCgxTZXNzaW9uU3RhdHMSEgoKc2Vzc2lvbl9pZBgBIAEoCRIQCghtb2RlbF9pZBgCIAEoCRIYChB0b2tlbnNfZ2VuZXJhdGVkGAMgASgDEhgKEHRva2Vuc19wcmVmaWxsZWQYBCABKAMSEAoIcG9zaXRpb24YBSABKAUSEgoKZ2VuZXJhdGluZxgGIAEoCBIWCg5xdWV1ZV9wb3NpdGlvbhgHIAEoBRIiCgRwb29sGAggASgLMhQuaml0bGxtLnYxLlBvb2xTdGF0cxIoCgdtaXh0dXJlGAkgASgLMhcuaml0bGxtLnYxLk1peHR1cmVTdGF0cxIqCgtxdWV1ZV9zdGF0ZRgKIAEoDjIVLmppdGxsbS52MS5RdWV1ZVN0YXRlEioKC3dhaXRfcmVhc29uGAsgASgOMhUuaml0bGxtLnYxLldhaXRSZWFzb24iNwoPR2V0U3RhdHNSZXF1ZXN0EhAKCG1vZGVsX2lkGAEgASgJEhIKCnNlc3Npb25faWQYAiABKAkiqQIKEEdldFN0YXRzUmVzcG9uc2USEwoLdW5peF9taWxsaXMYASABKAMSJQoGbW9kZWxzGAIgAygLMhUuaml0bGxtLnYxLk1vZGVsU3RhdHMSKQoIc2Vzc2lvbnMYAyADKAsyFy5qaXRsbG0udjEuU2Vzc2lvblN0YXRzEiIKB2RldmljZXMYBCADKAsyES5qaXRsbG0udjEuRGV2aWNlEiMKBGhvc3QYBSABKAsyFS5qaXRsbG0udjEuSG9zdE1lbW9yeRIyCgxvcmNoZXN0cmF0b3IYBiABKAsyHC5qaXRsbG0udjEuT3JjaGVzdHJhdG9yU3RhdHMSMQoPaG9zdF9wYWdlX2NhY2hlGAcgASgLMhguaml0bGxtLnYxLkhvc3RQYWdlQ2FjaGUipwEKEU9yY2hlc3RyYXRvclN0YXRzEg8KB2VuYWJsZWQYASABKAgSEgoKcHJvbW90aW9ucxgCIAEoAxIRCglkZW1vdGlvbnMYAyABKAMSFwoPYmxvY2tzX3RvX2NhcmRzGAQgASgDEhUKDWJsb2Nrc190b19jcHUYBSABKAMSKgoFbW92ZXMYBiADKAsyGy5qaXRsbG0udjEuT3JjaGVzdHJhdG9yTW92ZSKGAQoQT3JjaGVzdHJhdG9yTW92ZRITCgt1bml4X21pbGxpcxgBIAEoAxISCgpzZXNzaW9uX2lkGAIgASgJEhAKCG1vZGVsX2lkGAMgASgJEg4KBmJsb2NrcxgEIAEoBRIKCgJ0bxgFIAEoCRILCgN3aHkYBiABKAkSDgoGbWlsbGlzGAcgASgBIlIKEVdhdGNoU3RhdHNSZXF1ZXN0EhAKCG1vZGVsX2lkGAEgASgJEhIKCnNlc3Npb25faWQYAiABKAkSFwoPaW50ZXJ2YWxfbWlsbGlzGAMgASgFIhYKFEdldFNlcnZlckluZm9SZXF1ZXN0IjwKFUdldFNlcnZlckluZm9SZXNwb25zZRIjCgRpbmZvGAEgASgLMhUuaml0bGxtLnYxLlNlcnZlckluZm8qdAoKUXVldWVTdGF0ZRIbChdRVUVVRV9TVEFURV9VTlNQRUNJRklFRBAAEhcKE1FVRVVFX1NUQVRFX1dBSVRJTkcQARIYChRRVUVVRV9TVEFURV9BRE1JVFRFRBACEhYKElFVRVVFX1NUQVRFX1BBUktFRBADKo4BCgpXYWl0UmVhc29uEhsKF1dBSVRfUkVBU09OX1VOU1BFQ0lGSUVEEAASFgoSV0FJVF9SRUFTT05fTk9fUk9XEAESFwoTV0FJVF9SRUFTT05fTk9fUk9PTRACEhoKFldBSVRfUkVBU09OX1RJTUVfU0xJQ0UQAxIWChJXQUlUX1JFQVNPTl9CRUhJTkQQBDL8AQoQVGVsZW1ldHJ5U2VydmljZRJFCghHZXRTdGF0cxIaLmppdGxsbS52MS5HZXRTdGF0c1JlcXVlc3QaGy5qaXRsbG0udjEuR2V0U3RhdHNSZXNwb25zZSIAEksKCldhdGNoU3RhdHMSHC5qaXRsbG0udjEuV2F0Y2hTdGF0c1JlcXVlc3QaGy5qaXRsbG0udjEuR2V0U3RhdHNSZXNwb25zZSIAMAESVAoNR2V0U2VydmVySW5mbxIfLmppdGxsbS52MS5HZXRTZXJ2ZXJJbmZvUmVxdWVzdBogLmppdGxsbS52MS5HZXRTZXJ2ZXJJbmZvUmVzcG9uc2UiAEKcAQoNY29tLmppdGxsbS52MUIOVGVsZW1ldHJ5UHJvdG9QAVo2Z2l0aHViLmNvbS9qaXRsbG0vaml0bGxtL3NlcnZlci9nZW4vaml0bGxtL3YxO2ppdGxsbXYxogIDSlhYqgIJSml0bGxtLlYxygIJSml0bGxtXFYx4gIVSml0bGxtXFYxXEdQQk1ldGFkYXRh6gIKSml0bGxtOjpWMWIGcHJvdG8z", [file_jitllm_v1_common, file_jitllm_v1_device, file_jitllm_v1_placement]);
 
 /**
  * @generated from message jitllm.v1.ServerInfo
@@ -536,6 +536,52 @@ export type BatchStats = Message<"jitllm.v1.BatchStats"> & {
    * @generated from field: int64 seal_millis = 20;
    */
   sealMillis: bigint;
+
+  /**
+   * Admissions put off because the card's room for history was promised to
+   * the rows already admitted, counted at each pass that put one off.
+   *
+   * @generated from field: int64 kv_waits = 21;
+   */
+  kvWaits: bigint;
+
+  /**
+   * Rows parked because their own step had no room for their history.
+   *
+   * @generated from field: int64 room_parks = 22;
+   */
+  roomParks: bigint;
+
+  /**
+   * Time slices: rows parked for a waiting request, and parked rows brought
+   * back; the card's room for history, in positions, the parks gave back.
+   *
+   * @generated from field: int64 parks = 23;
+   */
+  parks: bigint;
+
+  /**
+   * @generated from field: int64 resumes = 24;
+   */
+  resumes: bigint;
+
+  /**
+   * @generated from field: int64 park_freed_positions = 25;
+   */
+  parkFreedPositions: bigint;
+
+  /**
+   * Time-slice parks the session refused (the row ran on), and resumes the
+   * card took back only in part, parked again to wait.
+   *
+   * @generated from field: int64 park_refusals = 26;
+   */
+  parkRefusals: bigint;
+
+  /**
+   * @generated from field: int64 short_resumes = 27;
+   */
+  shortResumes: bigint;
 };
 
 /**
@@ -642,6 +688,19 @@ export type SessionStats = Message<"jitllm.v1.SessionStats"> & {
    * @generated from field: jitllm.v1.MixtureStats mixture = 9;
    */
   mixture?: MixtureStats | undefined;
+
+  /**
+   * Where the session's request stands in its model's step loop, and while
+   * it waits, why.
+   *
+   * @generated from field: jitllm.v1.QueueState queue_state = 10;
+   */
+  queueState: QueueState;
+
+  /**
+   * @generated from field: jitllm.v1.WaitReason wait_reason = 11;
+   */
+  waitReason: WaitReason;
 };
 
 /**
@@ -889,6 +948,99 @@ export type GetServerInfoResponse = Message<"jitllm.v1.GetServerInfoResponse"> &
  */
 export const GetServerInfoResponseSchema: GenMessage<GetServerInfoResponse> = /*@__PURE__*/
   messageDesc(file_jitllm_v1_telemetry, 15);
+
+/**
+ * QueueState is where a session's request stands in its model's step loop.
+ *
+ * @generated from enum jitllm.v1.QueueState
+ */
+export enum QueueState {
+  /**
+   * No request in the loop: idle, or a model with no step loop.
+   *
+   * @generated from enum value: QUEUE_STATE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * Waiting to be admitted into a row.
+   *
+   * @generated from enum value: QUEUE_STATE_WAITING = 1;
+   */
+  WAITING = 1,
+
+  /**
+   * In a row: reading its prompt or generating.
+   *
+   * @generated from enum value: QUEUE_STATE_ADMITTED = 2;
+   */
+  ADMITTED = 2,
+
+  /**
+   * Parked for another request's time slice: its history off the card,
+   * waiting in the queue to resume.
+   *
+   * @generated from enum value: QUEUE_STATE_PARKED = 3;
+   */
+  PARKED = 3,
+}
+
+/**
+ * Describes the enum jitllm.v1.QueueState.
+ */
+export const QueueStateSchema: GenEnum<QueueState> = /*@__PURE__*/
+  enumDesc(file_jitllm_v1_telemetry, 0);
+
+/**
+ * WaitReason is why a waiting request was not admitted at the loop's last
+ * admission pass.
+ *
+ * @generated from enum jitllm.v1.WaitReason
+ */
+export enum WaitReason {
+  /**
+   * Not waiting, or not yet looked at.
+   *
+   * @generated from enum value: WAIT_REASON_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * Every row is taken.
+   *
+   * @generated from enum value: WAIT_REASON_NO_ROW = 1;
+   */
+  NO_ROW = 1,
+
+  /**
+   * The card's room for history is promised to the admitted rows, and
+   * parking none of them would make enough.
+   *
+   * @generated from enum value: WAIT_REASON_NO_ROOM = 2;
+   */
+  NO_ROOM = 2,
+
+  /**
+   * Rows that would make way are inside their time slice: the request is
+   * admitted when the slice ends.
+   *
+   * @generated from enum value: WAIT_REASON_TIME_SLICE = 3;
+   */
+  TIME_SLICE = 3,
+
+  /**
+   * A request ahead of it in the queue is admitted first.
+   *
+   * @generated from enum value: WAIT_REASON_BEHIND = 4;
+   */
+  BEHIND = 4,
+}
+
+/**
+ * Describes the enum jitllm.v1.WaitReason.
+ */
+export const WaitReasonSchema: GenEnum<WaitReason> = /*@__PURE__*/
+  enumDesc(file_jitllm_v1_telemetry, 1);
 
 /**
  * @generated from service jitllm.v1.TelemetryService

@@ -685,6 +685,80 @@ func TestABlockThatWouldTakeTheSwapSlotJoinsTheStreamed(t *testing.T) {
 	}
 }
 
+// TestAStreamedBlockPagesInWhenTheSlotIsTaken: a streamed block's page-in
+// on a card where something held for good grew into the slot the streamed
+// blocks swap through, and every one of them is out, streams another
+// resident block and pages it out, rather than failing the call with
+// "nothing can be paged out". A hybrid's second request on a nearly full
+// card failed so, its prompt half run. The violation is the page-in's room
+// asked of the streamed blocks alone (reclaim).
+func TestAStreamedBlockPagesInWhenTheSlotIsTaken(t *testing.T) {
+	const n, fit = 6, 4
+	p := pagePlan()
+	g, err := New([]Slot{{Dev: &fakeDev{}, Bytes: cardFor(t, p, fit)}}, WithDeviceTune(TuneOff))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(g.Close)
+	g.Stream(4, true)
+	g.Stream(5, true)
+	ws := pageBlocks(p, n)
+	for _, li := range []int{4, 5, 0, 1, 2, 3} {
+		if !g.PrepLayer(li, p, ws[li]) {
+			t.Fatalf("block %d declined: %s", li, g.Err())
+		}
+	}
+	if !token(t, g, p, n, 0) {
+		t.Fatalf("token: %s", g.Err())
+	}
+	d := g.devs[0]
+	d.mu.Lock()
+	for li := range d.stream {
+		if l := d.layers[li]; l != nil && l.pg != nil && l.pg.in {
+			d.pageOut(li)
+		}
+	}
+	l := d.layers[4]
+	need := l.pg.bytes + l.pg.round
+	d.settleRounding()
+	free := d.limit - d.used - d.reserved() - d.slack()
+	if free < need {
+		d.mu.Unlock()
+		t.Fatalf("%d bytes free with both streamed blocks out, under the %d one needs: no slot to take", free, need)
+	}
+	taken := free - need/2
+	d.charge(taken)
+	if d.reclaim(need, 4, 0, n) {
+		d.mu.Unlock()
+		t.Fatal("THE GATE IS NOT A GATE: the streamed blocks alone made the page-in's room")
+	}
+	t.Log("violation seen to fail as required: no streamed block is left to page out")
+	before := d.PageOuts
+	d.mu.Unlock()
+	if !d.pageIn(4, 0, n) {
+		t.Fatalf("a streamed block's page-in with its slot taken: %s", d.LastErr)
+	}
+	d.mu.Lock()
+	marked, outs := 0, d.PageOuts-before
+	for li := 0; li < 3; li++ {
+		if d.stream[li] {
+			marked++
+		}
+	}
+	d.mu.Unlock()
+	if marked == 0 || outs == 0 {
+		t.Fatalf("%d blocks streamed, %d paged out for the page-in", marked, outs)
+	}
+	for tok := 1; tok < 3; tok++ {
+		if !token(t, g, p, n, tok) {
+			t.Fatalf("token %d with the slot taken: %s", tok, g.Err())
+		}
+	}
+	d.mu.Lock()
+	d.refund(taken)
+	d.mu.Unlock()
+}
+
 // wideBlock is a block of p's shape at Q8_0, which costs about twice what
 // pageBlocks' Q4_0 blocks cost: the widest block on a card that also holds
 // narrow ones.

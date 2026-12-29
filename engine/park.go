@@ -116,13 +116,24 @@ func (s *Instance) Resume() (int, error) {
 		return 0, nil
 	}
 	in := 0
+	sess := s.Session
 	for li := s.kv.lo; li < len(s.kv.layers); li++ {
 		pg := &s.kv.layers[li]
+		// The history Park brought home is still home here, whatever device
+		// the instance places the block on now: its pages come back to the
+		// CPU device's cache, and go up with the rest of it below.
+		home := sess.away && (li >= len(sess.held) || sess.held[li].route != routeView)
 		for n := range pg.out {
 			if !pg.out[n] {
 				continue
 			}
-			if err := s.kv.fault(li, n); err != nil {
+			var err error
+			if home {
+				err = s.kv.faultHome(li, n)
+			} else {
+				err = s.kv.fault(li, n)
+			}
+			if err != nil {
 				return in, fmt.Errorf("model: resume: layer %d page %d: %w", li, n, err)
 			}
 			in += 2

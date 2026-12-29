@@ -1390,7 +1390,7 @@ func (g *devTier) spaceLayers() []*layer {
 // cannot make: where n does not fit with it gone, nothing goes. It reports
 // whether n fits. Callers hold g.mu, outside a submission.
 func (g *devTier) dropCaches(n uint64) bool {
-	if g.dropOptional(n) {
+	if g.dropOptional(n) || g.dropRecSnaps(n) {
 		return true
 	}
 	sp := g.space

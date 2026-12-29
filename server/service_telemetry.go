@@ -77,6 +77,8 @@ func (s *TelemetryService) snapshot(modelID, sessionID string) *v1.GetStatsRespo
 			Position:        sess.snapPos.Load(),
 			Generating:      sess.running.Load(),
 			QueuePosition:   sess.queuePos.Load(),
+			QueueState:      v1.QueueState(sess.queueState.Load()),
+			WaitReason:      v1.WaitReason(sess.waitReason.Load()),
 		}
 		// The pool's counters are written by the decode loop, so
 		// they are read only when the session is idle; a busy session

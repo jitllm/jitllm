@@ -242,7 +242,13 @@ func (s *Instance) comeBack() error {
 			s.heldAt(sess, li, routeLanes)
 		}
 		if err := s.moveHistory(li, want); err != nil {
-			return err
+			// A history the card has no room for stays home and the block
+			// comes home to it, where the CPU is a destination: the
+			// refusal is answered as relocation answers a step's.
+			if !want || !errors.Is(err, ErrNoRoom) || !s.relocate || !s.listed(routeLanes) {
+				return err
+			}
+			s.relocateOff(li)
 		}
 		s.heldAt(sess, li, s.blockRoutes[li])
 	}
@@ -390,9 +396,13 @@ func (s *Instance) moveHistory(li int, dev bool) error {
 		took = s.ld.PrepLayer(li, &plan, &w)
 	}
 	if !took {
-		return fmt.Errorf("model: the device holding block %d has no room for this session's history of it%s%s", li, s.devWhy(), s.roomAdvice())
+		return fmt.Errorf("model: the device holding block %d has no room for this session's history of it%s%s: %w", li, s.devWhy(), s.roomAdvice(), ErrNoRoom)
 	}
-	if !s.ld.ReserveKV(s.pos) || !s.migrateKV(li, s.pos, true) || !s.migrateRec(li, true) {
+	if !s.ld.ReserveKV(s.pos) {
+		s.ld.ReleaseLayers(li, li+1)
+		return fmt.Errorf("model: block %d's history of %d positions has no room on its device: %w", li, s.pos, ErrNoRoom)
+	}
+	if !s.migrateKV(li, s.pos, true) || !s.migrateRec(li, true) {
 		s.ld.ReleaseLayers(li, li+1)
 		return fmt.Errorf("model: block %d's history would not move to its device", li)
 	}

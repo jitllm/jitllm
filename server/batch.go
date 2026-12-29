@@ -105,8 +105,9 @@ type stepLoop struct {
 	// events while the step runs.
 	post *stepPost
 	// The lists an iteration reuses: the rows it walks (finish changes
-	// lp.rows) and the units it steps.
-	walk         []*row
+	// lp.rows), the rows a time slice may park (victimsAt) and the units it
+	// steps.
+	walk, cand   []*row
 	units, joint []unit
 	solo         []unit
 	runs         []engine.Run
@@ -129,9 +130,10 @@ type stepLoop struct {
 	// waiting request whatever the card has room for.
 	feedNext, dropMaxTokens, admitAll bool
 	// parkDropsLogits zeroes the logits a parked row holds, a violation of
-	// the time slice's answer; onStarted, when set, sees each row as its
-	// prompt is in.
-	parkDropsLogits bool
+	// the time slice's answer; promptsHold never parks a row in its prompt
+	// for a time slice; onStarted, when set, sees each row as its prompt is
+	// in.
+	parkDropsLogits, promptsHold bool
 	// sampleTap, when a test sets it, sees the logits a row sampled from and
 	// the token that came out, for every row of the step loop. It exists so a
 	// gate can compare two engines' distributions where their sampled tokens
@@ -491,6 +493,7 @@ func (lp *stepLoop) submit(r *row) error {
 	lp.waiting = append(lp.waiting, r)
 	r.depth = int32(len(lp.waiting) - 1)
 	r.s.queuePos.Store(r.depth + 1)
+	r.s.queued(v1.QueueState_QUEUE_STATE_WAITING, v1.WaitReason_WAIT_REASON_UNSPECIFIED)
 	lp.mu.Unlock()
 	select {
 	case lp.wake <- struct{}{}:
@@ -518,6 +521,33 @@ func (lp *stepLoop) withdraw(r *row) bool {
 func (lp *stepLoop) renumber() {
 	for i, w := range lp.waiting {
 		w.s.queuePos.Store(int32(i + 1))
+	}
+}
+
+// queued publishes where s's request stands in the loop and why it waits.
+func (s *Session) queued(st v1.QueueState, why v1.WaitReason) {
+	s.queueState.Store(int32(st))
+	s.waitReason.Store(int32(why))
+}
+
+// leftQueue is queued for a request the loop let go of.
+func (s *Session) leftQueue() {
+	s.queuePos.Store(0)
+	s.queued(v1.QueueState_QUEUE_STATE_UNSPECIFIED, v1.WaitReason_WAIT_REASON_UNSPECIFIED)
+}
+
+// held publishes why the queue's head r was not admitted, and that every
+// request behind it waits on it. lp.mu held.
+func (lp *stepLoop) held(why v1.WaitReason) {
+	for i, w := range lp.waiting {
+		st := v1.QueueState_QUEUE_STATE_WAITING
+		if w.parked {
+			st = v1.QueueState_QUEUE_STATE_PARKED
+		}
+		if i > 0 {
+			why = v1.WaitReason_WAIT_REASON_BEHIND
+		}
+		w.s.queued(st, why)
 	}
 }
 
@@ -601,6 +631,7 @@ func (lp *stepLoop) admit() {
 		return len(lp.rows) >= lp.width || page > 0 && len(lp.rows) > 0 && need > room && !lp.admitAll
 	}
 	if len(lp.waiting) > 0 {
+		why := v1.WaitReason_WAIT_REASON_UNSPECIFIED
 		for len(lp.waiting) > 0 {
 			r := lp.waiting[0]
 			need := rowPages(r, 0, page) * page
@@ -624,14 +655,17 @@ func (lp *stepLoop) admit() {
 				}
 			}
 			if len(lp.rows) >= lp.width {
+				why = lp.waitWhy(need, room, page, v1.WaitReason_WAIT_REASON_NO_ROW)
 				break
 			}
 			if blocked(need) {
 				lp.stats.kvWaits.Add(1)
+				why = lp.waitWhy(need, room, page, v1.WaitReason_WAIT_REASON_NO_ROOM)
 				break
 			}
 			lp.waiting = lp.waiting[1:]
 			r.s.queuePos.Store(0)
+			r.s.queued(v1.QueueState_QUEUE_STATE_ADMITTED, v1.WaitReason_WAIT_REASON_UNSPECIFIED)
 			if r.parked {
 				if err := lp.resumeRow(r); err != nil {
 					lp.mu.Unlock()
@@ -649,6 +683,7 @@ func (lp *stepLoop) admit() {
 						r.parked = true
 						lp.stats.shortResumes.Add(1)
 						lp.waiting = append([]*row{r}, lp.waiting...)
+						why = v1.WaitReason_WAIT_REASON_NO_ROOM
 						break
 					}
 					// Refused, it runs split rather than fail.
@@ -672,6 +707,7 @@ func (lp *stepLoop) admit() {
 			lp.shape++
 		}
 		lp.renumber()
+		lp.held(why)
 	}
 	if page > 0 {
 		lp.lm.gpuTier().PromiseKV(promised)
@@ -1498,10 +1534,10 @@ func (lp *stepLoop) ran(u unit, logits []float32) {
 			lp.stats.tokenSteps.Add(1)
 		}
 	}
+	r.slice++
 	if !u.prompt {
 		r.logits = logits
 		r.n++
-		r.slice++
 		return
 	}
 	if u.rows != nil {
@@ -1719,7 +1755,7 @@ func (e *Engine) generateBatched(ctx context.Context, lp *stepLoop, s *Session, 
 	if err := lp.submit(r); err != nil {
 		return err
 	}
-	defer s.queuePos.Store(0)
+	defer s.leftQueue()
 	if lp.beforeQueueWait != nil {
 		lp.beforeQueueWait(r)
 	}
@@ -1914,6 +1950,13 @@ func (lp *stepLoop) pb() *v1.BatchStats {
 		SeparateSteps:       c.separateSteps.Load(),
 		Seals:               c.seals.Load(),
 		SealMillis:          time.Duration(c.sealNs.Load()).Milliseconds(),
+		KvWaits:             c.kvWaits.Load(),
+		RoomParks:           c.roomParks.Load(),
+		Parks:               c.parks.Load(),
+		Resumes:             c.resumes.Load(),
+		ParkFreedPositions:  c.parkFreed.Load(),
+		ParkRefusals:        c.parkRefusals.Load(),
+		ShortResumes:        c.shortResumes.Load(),
 	}
 	for _, ch := range lp.choice.snapshot() {
 		out.Choices = append(out.Choices, &v1.JointChoice{

@@ -1473,6 +1473,9 @@ type Session struct {
 	prefilled atomic.Int64
 	running   atomic.Bool
 	queuePos  atomic.Int32
+	// queueState and waitReason are where the session's request stands in
+	// its model's step loop and why it waits (v1.QueueState, v1.WaitReason).
+	queueState, waitReason atomic.Int32
 
 	// Every reported figure is a snapshot taken under s.mu. engine.Instance's
 	// fields are written by Forward with no lock, so reading them from a stats
