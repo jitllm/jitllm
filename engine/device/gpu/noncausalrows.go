@@ -848,5 +848,8 @@ func (s *gpuSession) LayersPhase(lo, hi, pos, n, keys, phase int, x []float32, c
 	ds := s.step()
 	defer s.leave(ds)
 	s.inputsTo(ds)
+	s.g.mu.Lock()
+	s.rows.err = ""
+	s.g.mu.Unlock()
 	return s.g.layersPhase(s.sid, lo, hi, pos, n, keys, phase, x, cs)
 }

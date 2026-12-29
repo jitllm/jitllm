@@ -2107,6 +2107,18 @@ func (g *GPU) runsInto(sid uint64, out []run, lo, hi int) ([]run, bool) {
 	return out, true
 }
 
+// unrouted is the first block of [lo, hi) on no device for session sid.
+func (g *GPU) unrouted(sid uint64, lo, hi int) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for li := lo; li < hi; li++ {
+		if g.at(sid, li) == nil {
+			return li
+		}
+	}
+	return hi
+}
+
 // Layers is layersFor for the zero session: a caller that never attached.
 func (g *GPU) Layers(lo, hi, pos, n int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
 	return g.layersFor(0, lo, hi, pos, n, x, cs, head)
@@ -2121,7 +2133,17 @@ func (g *GPU) Layers(lo, hi, pos, n int, x []float32, cs nn.RopeTables, head *nn
 // more crossing and still worth it for the densest unit of a large model.
 func (g *GPU) layersFor(sid uint64, lo, hi, pos, n int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
 	g.resetCause(sid, true)
+	if sid == 0 {
+		g.mu.Lock()
+		g.rows.err = ""
+		g.mu.Unlock()
+	}
 	ok := g.layersCall(sid, lo, hi, pos, n, x, cs, head)
+	if !ok && !g.callReason(sid) {
+		// A refusal is named by the call that refused, never by the last
+		// reason an earlier one left.
+		g.refuseCall(sid, fmt.Sprintf("blocks [%d,%d) at position %d over %d rows: refused, and the refusing step recorded no reason", lo, hi, pos, n))
+	}
 	// A refusal before any device ran leaves the head device's promise
 	// unconsumed; it lives for one call (devTier.layersCall).
 	hd := g.headFor(sid)
@@ -2800,9 +2822,11 @@ func (g *GPU) layersCall(sid uint64, lo, hi, pos, n int, x []float32, cs nn.Rope
 	// A closure: a chain grows rs by the head's run, which the pool keeps.
 	defer func() { g.putRuns(rs) }()
 	if !ok {
+		g.refuseCall(sid, fmt.Sprintf("block %d of [%d,%d) is on no device", g.unrouted(sid, lo, hi), lo, hi))
 		return false
 	}
 	if head != nil && hd == nil {
+		g.refuseCall(sid, "no device holds the head")
 		return false
 	}
 	if len(rs) == 0 {

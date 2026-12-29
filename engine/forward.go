@@ -1206,10 +1206,9 @@ func (s *Instance) seamFrom() {
 	s.gpuLayers = n
 }
 
-// placePlanned offers blocks [s.lo, hi) to ld as one placement (pl).
-func (s *Instance) placePlanned(ld nn.LayerDevice, pl nn.Placer, hi int) {
-	pl.BeginPlacement()
-	defer pl.EndPlacement()
+// placePlanned offers blocks [s.lo, hi) to ld, a device placing them as
+// one placement (nn.Placer), inside the placement its caller opened.
+func (s *Instance) placePlanned(ld nn.LayerDevice, hi int) {
 	s.stateOrder(ld)
 	// The router spreads a model that fits over its devices instead of
 	// filling the first to the brim (gpu.GPU.PlanBlocks).
@@ -1276,6 +1275,11 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) (err error) {
 			return fmt.Errorf("model: %d block(s) stay on the device attached now "+
 				"(pinned, or its history would not come home)", len(s.placedFrom(s.lo)))
 		}
+	}
+	// The blocks past the seam keep no history to bring home: they leave
+	// the device with the placement.
+	if top := s.blockTop(); s.ld != nil && top > s.hi {
+		s.ld.ReleaseLayers(s.hi, top)
 	}
 	// Another session's history the device still holds keeps it attached
 	// too: letting the device go gives back every session's history on it.
@@ -1369,8 +1373,51 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) (err error) {
 	defer func() { s.attaching, s.refused = false, nil }()
 	// The whole offer sequence is one decision: bracketed, so two instances
 	// attaching at once do not interleave their offers against one budget.
-	if pl, ok := ld.(nn.Placer); ok {
-		s.placePlanned(ld, pl, hi)
+	// The head is settled inside it, and the blocks it displaces go home in
+	// the same placement.
+	pl, _ := ld.(nn.Placer)
+	if pl != nil {
+		pl.BeginPlacement()
+	}
+	err = s.placeAttach(ld, pl != nil, hi)
+	if pl != nil {
+		pl.EndPlacement()
+	}
+	if err != nil {
+		s.SetGPULayers(0)
+		return err
+	}
+	s.placeRows()
+	if err := s.finishPlacement(); err != nil {
+		return err
+	}
+	s.placeDraft()
+	// After the blocks and the head have taken their room: the code of the
+	// blocks a card does not hold takes what they leave.
+	s.composeOnCards(s.lo, hi)
+	s.composeSplits(s.lo, hi)
+	// Last, so the blocks, the head and the prompt's scratch have taken their
+	// room first: the pool grows ahead into what is left, one prompt chunk's
+	// worth at most.
+	if pw, ok := d.(nn.KVPrewarmer); ok && s.devCount() > 0 && !s.opt.noKVPrewarm && !s.beside {
+		pw.PrewarmKV(min(s.maxSeq, nn.MaxDevicePrefillChunk))
+	}
+	// The experts' pages have the lowest use rate a byte: their space takes
+	// what all of that left.
+	if ss, ok := d.(nn.SpaceSizer); ok && s.devCount() > 0 && !s.beside {
+		ss.SizeSpaces()
+	}
+	s.settleDeclined(hi)
+	return nil
+}
+
+// placeAttach is an attach's one placement of blocks [s.lo, hi) on ld,
+// inside the placement its caller opened where ld places as one (placer):
+// the offers, the history written so far sent up to the blocks placed, and
+// the head.
+func (s *Instance) placeAttach(ld nn.LayerDevice, placer bool, hi int) error {
+	if placer {
+		s.placePlanned(ld, hi)
 	} else {
 		s.placing, s.placeErr = true, nil
 		s.offerNamed(s.lo, hi)
@@ -1382,7 +1429,6 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) (err error) {
 	}
 	if err := s.placeErr; err != nil {
 		s.placeErr = nil
-		s.SetGPULayers(0)
 		return err
 	}
 	// The history written so far goes up to the newly placed blocks, as
@@ -1415,27 +1461,6 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) (err error) {
 	// full every token, so moving it saves bytes whether or not the residual
 	// travels. PrepHead needs g.bs, which PrepLayer creates.
 	s.placeHead()
-	s.placeRows()
-	if err := s.finishPlacement(); err != nil {
-		return err
-	}
-	s.placeDraft()
-	// After the blocks and the head have taken their room: the code of the
-	// blocks a card does not hold takes what they leave.
-	s.composeOnCards(s.lo, hi)
-	s.composeSplits(s.lo, hi)
-	// Last, so the blocks, the head and the prompt's scratch have taken their
-	// room first: the pool grows ahead into what is left, one prompt chunk's
-	// worth at most.
-	if pw, ok := d.(nn.KVPrewarmer); ok && s.devCount() > 0 && !s.opt.noKVPrewarm && !s.beside {
-		pw.PrewarmKV(min(s.maxSeq, nn.MaxDevicePrefillChunk))
-	}
-	// The experts' pages have the lowest use rate a byte: their space takes
-	// what all of that left.
-	if ss, ok := d.(nn.SpaceSizer); ok && s.devCount() > 0 && !s.beside {
-		ss.SizeSpaces()
-	}
-	s.settleDeclined(hi)
 	return nil
 }
 
@@ -1636,7 +1661,10 @@ func (s *Instance) placeHead() {
 		}
 		return
 	}
-	was := s.gpuLayers
+	// The head is bought with the blocks under the seam, the ones keeping a
+	// history; the blocks past them stay where the placement put them.
+	seam := func() int { return min(s.gpuLayers, s.hi) }
+	was := seam()
 	var streamed []int
 	// A block given back mid-sequence takes its history home first, and one
 	// restored takes it up again, as SetDeviceLayers' placement does:
@@ -1645,20 +1673,15 @@ func (s *Instance) placeHead() {
 	// the head does not fit).
 	restore := func() {
 		s.residentAgain(streamed)
-		if s.gpuLayers >= was {
+		from := seam()
+		if from >= was {
 			return
 		}
-		from := s.gpuLayers
-		// Placed again as a placement is: the device forms the blocks'
-		// prompt widths when it closes (EndPlacement), and a block offered
-		// outside one would compose them at the first prompt.
-		if pl, ok := s.ld.(nn.Placer); ok {
-			s.placing = true
-			s.offerPlaced(pl, from, was)
-			s.placing = false
-		} else {
-			s.offerRange(from, was)
-		}
+		// Inside the placement the head is settled in: the device forms the
+		// blocks' prompt widths when it closes (EndPlacement).
+		s.placing = true
+		s.offerRange(from, was)
+		s.placing = false
 		if s.pos == 0 {
 			return
 		}
@@ -1679,7 +1702,8 @@ func (s *Instance) placeHead() {
 		// the last resident mixture blocks: each stays on the card, its routed
 		// experts sent per token. Past them it is bought with the last blocks,
 		// as on a partial device, once the seam that opens is paid for.
-		if s.gpuLayers >= s.hi {
+		n := seam()
+		if n >= s.hi {
 			if li, ok := s.streamForHead(&budget); ok {
 				streamed = append(streamed, li)
 				continue
@@ -1692,28 +1716,28 @@ func (s *Instance) placeHead() {
 		}
 		// A block given up for the head runs on the CPU, which only a caller
 		// that listed it lets the engine choose.
-		if s.gpuLayers == s.lo+1 || !s.listed(routeLanes) {
+		if n == s.lo+1 || !s.listed(routeLanes) {
 			restore()
 			return
 		}
-		cost := s.m.BlockReadBytes(s.gpuLayers - 1)
+		li := n - 1
+		cost := s.m.BlockReadBytes(li)
 		if cost > budget {
 			restore()
 			return // the next block is worth more than what is left to gain
 		}
 		// A pinned block is not room to buy.
-		if s.pinnedOnDev(s.gpuLayers - 1) {
+		if s.pinnedOnDev(li) {
 			restore()
 			return
 		}
-		li := s.gpuLayers - 1
 		if s.pos > 0 && (!s.migrateKV(li, s.pos, false) || !s.migrateRec(li, false)) {
 			restore()
 			return
 		}
 		budget -= cost
 		s.shrinkOnDev(li)
-		s.ld.ReleaseLayers(s.gpuLayers, s.gpuLayers+1)
+		s.ld.ReleaseLayers(li, li+1)
 	}
 }
 
@@ -3123,16 +3147,40 @@ func (s *Instance) devCount() int {
 // one placement, ended as an attach's is (nn.Placer): the device forms what
 // a prompt and a step of rows read over the blocks it now holds, so no step
 // after the move composes.
-func (s *Instance) prepDeviceRange(lo, n int) {
+func (s *Instance) prepDeviceRange(lo, n int, fresh []int) {
 	if pl, ok := s.ld.(nn.Placer); ok {
-		s.offerPlaced(pl, lo, n)
-	} else {
-		s.offerRange(lo, n)
+		pl.BeginPlacement()
+		defer pl.EndPlacement()
 	}
-	// Outside the blocks' placement, as at an attach: a head that does not fit
-	// takes its blocks back in a placement of its own, and one cannot open
-	// inside another.
+	s.offerRange(lo, n)
+	// The history goes up before the head is settled: a block the head
+	// displaces takes its history home.
+	s.historyUp(fresh)
 	s.placeHead()
+}
+
+// historyUp sends the history written so far up to the blocks of fresh the
+// device took. A block whose history does not move is given straight back,
+// with every block after it, whose history has not moved either: resident
+// weights with no history would attend over an empty cache.
+func (s *Instance) historyUp(fresh []int) {
+	for i, li := range fresh {
+		if !s.devAt(li) {
+			continue
+		}
+		if !s.migrateKV(li, s.pos, true) || !s.migrateRec(li, true) {
+			if s.opt.growDebug {
+				fmt.Fprintf(os.Stderr, "grow: MigrateKV(%d) failed at pos %d\n", li, s.pos)
+			}
+			for _, lj := range fresh[i:] {
+				if s.devAt(lj) {
+					s.ld.ReleaseLayers(lj, lj+1)
+					s.unmarkOnDev(lj)
+				}
+			}
+			return
+		}
+	}
 }
 
 // embed writes the token's embedding into the residual stream: the input
@@ -3824,7 +3872,10 @@ func (s *Instance) SetGPULayers(n int) int {
 	defer s.followSystem()
 	// The parts over rows go with their blocks.
 	defer s.placeRows()
-	total := s.blockTop()
+	// The seam is over the blocks keeping a history. The blocks past them
+	// read an input and keep none: the placement puts them, and they stay
+	// where it put them as the seam moves.
+	total := s.hi
 	if n < s.lo {
 		n = s.lo
 	}
@@ -3850,11 +3901,11 @@ func (s *Instance) SetGPULayers(n int) int {
 				return s.gpuLayers // refuse rather than lose the history
 			}
 		}
-		s.releaseHome(n, s.blockTop())
+		s.releaseHome(n, total)
 		s.shrinkOnDev(n)
 	}
 	for k := range s.rowParts {
-		if c := &s.rowParts[k]; c.self && c.block >= n {
+		if c := &s.rowParts[k]; c.self && c.block >= n && c.block < total {
 			s.releaseRows(k)
 		}
 	}
@@ -3869,29 +3920,9 @@ func (s *Instance) SetGPULayers(n int) int {
 				fresh = append(fresh, li)
 			}
 		}
-		s.prepDeviceRange(was, n)
+		s.prepDeviceRange(was, n, fresh)
 		if s.opt.growDebug && s.gpuLayers == was {
 			fmt.Fprintf(os.Stderr, "grow: PrepLayer(%d) declined\n", was)
-		}
-		for i, li := range fresh {
-			if !s.devAt(li) {
-				continue
-			}
-			if !s.migrateKV(li, s.pos, true) || !s.migrateRec(li, true) {
-				if s.opt.growDebug {
-					fmt.Fprintf(os.Stderr, "grow: MigrateKV(%d) failed at pos %d\n", li, s.pos)
-				}
-				// The block is resident but its history is not, so it would
-				// attend over an empty cache. Give it straight back, and every
-				// block placed after it, whose history has not moved either.
-				for _, lj := range fresh[i:] {
-					if s.devAt(lj) {
-						s.ld.ReleaseLayers(lj, lj+1)
-						s.unmarkOnDev(lj)
-					}
-				}
-				break
-			}
 		}
 	}
 	return s.gpuLayers

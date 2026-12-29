@@ -13,9 +13,10 @@ import (
 )
 
 // placeRecorder is a device that takes every block and every part over rows
-// it is offered, and records each offer: the placements (BeginPlacement)
-// and the blocks offered in and out of one, each form of a block over its
-// own rows as that block, and the block each other part was offered with.
+// it is offered, and the head unless it refuses heads, and records each
+// offer: the placements (BeginPlacement) and the blocks offered in and out
+// of one, each form of a block over its own rows as that block, the block
+// each other part was offered with, and the heads asked in and out of one.
 type placeRecorder struct {
 	unifiedFake
 	forms            map[*graph.Graph]bool
@@ -23,6 +24,8 @@ type placeRecorder struct {
 	offers, outside  map[int]int
 	parts            map[*graph.Graph]int
 	formed, released int
+	refuseHead       bool
+	heads, headsOut  int
 }
 
 func newPlaceRecorder(m *model.Model) *placeRecorder {
@@ -53,6 +56,14 @@ func (d *placeRecorder) PrepLayer(li int, p *nn.LayerPlan, w *nn.LayerWeights) b
 	return d.unifiedFake.PrepLayer(li, p, w)
 }
 
+func (d *placeRecorder) PrepHead(*nn.Head) bool {
+	d.heads++
+	if d.open == 0 {
+		d.headsOut++
+	}
+	return !d.refuseHead
+}
+
 func (d *placeRecorder) PrepRows(p *nn.RowsPart) bool {
 	if d.forms[p.Graph] {
 		d.offer(p.Block)
@@ -71,18 +82,36 @@ func (d *placeRecorder) RunRows(*nn.RowsPart, int, []uint32, []uint32, []uint32,
 func (d *placeRecorder) ReleaseRows(*nn.RowsPart) { d.released++ }
 
 // onePlacement is why d's record is not one placement offering every one
-// of the model's n blocks once, nil where it is.
-func onePlacement(d *placeRecorder, n int) error {
+// of the model's n blocks once, and the head inside it, nil where it is.
+func onePlacement(d *placeRecorder, n int, head bool) error {
+	if err := inOnePlacement(d, n, head); err != nil {
+		return err
+	}
+	for li := range n {
+		if d.offers[li] != 1 {
+			return fmt.Errorf("block %d was offered %d times", li, d.offers[li])
+		}
+	}
+	return nil
+}
+
+// inOnePlacement is why d's record is not one placement offering each of
+// the model's n blocks and asking the head where it has one, nothing
+// outside it, nil where it is.
+func inOnePlacement(d *placeRecorder, n int, head bool) error {
 	if d.placements != 1 {
 		return fmt.Errorf("the attach made %d placements", d.placements)
 	}
 	for li := range n {
-		if d.offers[li] != 1 || d.outside[li] != 0 {
+		if d.offers[li] == 0 || d.outside[li] != 0 {
 			return fmt.Errorf("block %d was offered %d time(s), %d outside the placement", li, d.offers[li], d.outside[li])
 		}
 	}
 	if len(d.offers) != n {
 		return fmt.Errorf("%d blocks offered of the model's %d", len(d.offers), n)
+	}
+	if head && d.heads == 0 || d.headsOut != 0 {
+		return fmt.Errorf("the head was asked %d time(s), %d outside the placement", d.heads, d.headsOut)
 	}
 	return nil
 }
@@ -121,9 +150,11 @@ func placementModels() []struct {
 // past its own to a device that takes everything, and holds the attach to
 // one placement offering every block of the model once: its own, a
 // picture's, a clip's and a denoiser's, each chained block as the form it
-// runs as. The violation is a second placement for some of the blocks --
-// the model's own placed first and the rest after, as a run's blocks once
-// were -- which the gate must refuse.
+// runs as, and the head inside it. A head the device refuses is settled in
+// the same placement, the blocks it displaced offered again there. The
+// violation is a second placement -- the model's own blocks placed first
+// and every block after, as a run's blocks once were placed apart -- which
+// the gate must refuse.
 func TestEveryBlockIsPlacedOnce(t *testing.T) {
 	for _, a := range placementModels() {
 		t.Run(a.name, func(t *testing.T) {
@@ -139,10 +170,40 @@ func TestEveryBlockIsPlacedOnce(t *testing.T) {
 			if err := s.SetDeviceLayers(d, -1); err != nil {
 				t.Fatal(err)
 			}
-			if err := onePlacement(d, n); err != nil {
+			head := s.outW.Data != nil
+			if err := onePlacement(d, n, head); err != nil {
 				t.Fatal(err)
 			}
-			t.Logf("one placement offered each of %d blocks once (%d forms over their own rows)", n, len(d.forms))
+			t.Logf("one placement offered each of %d blocks once (%d forms over their own rows) and the head", n, len(d.forms))
+
+			if head {
+				// A head the device refuses is settled inside the placement: the
+				// blocks it displaces go home and are offered again in it, and
+				// every block ends on the device.
+				h := testInstance(t, m, 64, opts...)
+				defer h.Close()
+				dh := newPlaceRecorder(m)
+				dh.refuseHead = true
+				if err := h.SetDeviceLayers(dh, -1); err != nil {
+					t.Fatal(err)
+				}
+				if err := inOnePlacement(dh, n, true); err != nil {
+					t.Fatalf("a refused head: %v", err)
+				}
+				for li := h.lo; li < h.blockTop(); li++ {
+					if !onDevice(h, li) {
+						t.Fatalf("a refused head left block %d off the device", li)
+					}
+				}
+				again := 0
+				for li := range n {
+					again += dh.offers[li] - 1
+				}
+				if again == 0 {
+					t.Fatal("a refused head displaced no block: the trade inside the placement never ran")
+				}
+				t.Logf("a refused head asked %d time(s) in the one placement, %d offers of the blocks it displaced", dh.heads, again)
+			}
 
 			v := testInstance(t, m, 64, opts...)
 			defer v.Close()
@@ -150,8 +211,10 @@ func TestEveryBlockIsPlacedOnce(t *testing.T) {
 			if err := v.SetDeviceLayers(dv, m.Cfg.NLayer); err != nil {
 				t.Fatal(err)
 			}
-			v.SetGPULayers(v.blockTop())
-			if err := onePlacement(dv, n); err == nil {
+			if err := v.SetDeviceLayers(dv, -1); err != nil {
+				t.Fatal(err)
+			}
+			if err := onePlacement(dv, n, head); err == nil {
 				t.Fatalf("the violation's %d placements passed the gate", dv.placements)
 			} else {
 				t.Logf("violation: %v", err)
@@ -227,9 +290,11 @@ func TestAPartGoesWithTheBlockItReads(t *testing.T) {
 				t.Fatal("no part over rows went to the device: the gate proves nothing")
 			}
 			last := lastRunBlock(s)
-			s.SetGPULayers(last)
+			if err := s.SetDeviceLayers(d, last-s.lo); err != nil {
+				t.Fatal(err)
+			}
 			if onDevice(s, last) {
-				t.Fatalf("block %d stayed on the device past the seam", last)
+				t.Fatalf("block %d stayed on the device past the placement's last", last)
 			}
 			off, err := partsWithTheirBlocks(s, all)
 			if err != nil {
@@ -238,13 +303,21 @@ func TestAPartGoesWithTheBlockItReads(t *testing.T) {
 			if off >= on {
 				t.Fatalf("%d parts on the device with block %d moved off it, %d with it there: none followed it", off, last, on)
 			}
-			s.SetGPULayers(s.blockTop())
+			if err := s.SetDeviceLayers(d, -1); err != nil {
+				t.Fatal(err)
+			}
 			if back, err := partsWithTheirBlocks(s, all); err != nil || back != on {
 				t.Fatalf("block %d back on the device: %d parts on it, %d before (%v)", last, back, on, err)
 			}
 			t.Logf("%d parts over rows on the device with every block, %d with block %d on the CPU device", on, off, last)
 
-			s.releaseAllRows()
+			// The parts let go to the CPU device's lanes, every block staying
+			// on the card: a chained block's own form is the block, and stays.
+			for k := range s.rowParts {
+				if !s.rowParts[k].self {
+					s.releaseRows(k)
+				}
+			}
 			if _, err := partsWithTheirBlocks(s, all); err == nil {
 				t.Fatal("the violation's parts on the CPU device's lanes passed the gate")
 			} else {
@@ -313,9 +386,14 @@ func TestAPartGoesWithTheBlockItReads(t *testing.T) {
 					}
 				}
 				encode("every block on the card", every)
-				s.SetGPULayers(last)
+				at, _ := s.DeviceOf(last)
+				if _, err := s.MoveBlocks(last, last+1, nn.CPU); err != nil {
+					t.Fatal(err)
+				}
 				encode(fmt.Sprintf("block %d on the CPU device", last), left)
-				s.SetGPULayers(s.blockTop())
+				if mv, err := s.MoveBlocks(last, last+1, at); err != nil || !s.devAt(last) {
+					t.Fatalf("block %d back to %s: %v (declined %v)", last, at, err, mv.Declined)
+				}
 				encode("every block back on the card", every)
 				s.releaseAllRows()
 				if _, err := partsWithTheirBlocks(s, rows); err == nil {
