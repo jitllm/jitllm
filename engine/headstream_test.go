@@ -4,6 +4,7 @@ import (
 	"math"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/jitllm/jitllm/model"
@@ -103,19 +104,22 @@ func TestTheHeadStreams(t *testing.T) {
 			}
 			spec := card + "=" + strconv.FormatUint(budget, 10)
 			str, ss := run(t, card, spec, Placement{Strict: true, Rest: &Place{On: card, Stream: true}, Head: &Place{On: card, Stream: true}})
-			t.Logf("streamed on %s: %d slot(s), %d head page-in(s) and %d page-out(s), %d block page-in(s) over %d tokens",
-				spec, ss.Slots, ss.HeadPageIns, ss.HeadPageOuts, ss.PageIns, len(ids))
+			t.Logf("streamed on %s: %d slot(s), %d head page-in(s) and %d page-out(s), %d block page-in(s) (%d bytes) over %d tokens, %d bytes from the host",
+				spec, ss.Slots, ss.HeadPageIns, ss.HeadPageOuts, ss.PageIns, ss.PageBytes, len(ids), ss.HostPageBytes)
 			if ss.HeadsStreamed == 0 {
 				t.Fatal("the head placed streamed is not a page: this arm ran a resident head")
 			}
-			// The first token finds it in from placement. The victim is the page
-			// whose next use is furthest in the stated run order, so a token may
-			// keep the head where a block is read later than it, and how many
-			// slots the budget makes is the backend's page sizes'; it must still
-			// leave and come back, or the arm measured a head that never left.
-			if ss.HeadPageIns < 1 || ss.HeadPageOuts < 1 {
-				t.Errorf("%d head page-in(s) and %d page-out(s) over %d tokens: the budget did not make it stream",
-					ss.HeadPageIns, ss.HeadPageOuts, len(ids))
+			kind, _, _ := strings.Cut(card, ":")
+			slots, head, blocks, ok := streamCounts(kind)
+			switch {
+			case !ok:
+				t.Errorf("no count is stated for %s: this budget made %d slot(s), %d head page-in(s) and %d block page-in(s) (streamCounts)",
+					kind, ss.Slots, ss.HeadPageIns, ss.PageIns)
+			case ss.Slots != slots:
+				t.Errorf("the budget made %d slot(s) on %s, where its stated count is for %d", ss.Slots, kind, slots)
+			case ss.HeadPageIns != head || ss.HeadPageOuts != head || ss.PageIns != blocks:
+				t.Errorf("%d head page-in(s), %d page-out(s) and %d block page-in(s) over %d tokens on %s: the stated run order pages %d, %d and %d",
+					ss.HeadPageIns, ss.HeadPageOuts, ss.PageIns, len(ids), kind, head, head, blocks)
 			}
 			nmse := func(a, b []float32) float64 {
 				var num, den float64
@@ -152,4 +156,24 @@ func TestTheHeadStreams(t *testing.T) {
 			}
 		})
 	}
+}
+
+// streamCounts is what TestTheHeadStreams' budget pages over its ten
+// tokens on a backend: the slots its page sizes make, the projection's
+// page-ins and the blocks'. The victim is the page read furthest ahead in
+// the stated run order, and the head reads at a token's end, so it goes
+// only at a page-in for the token's first block: a token that starts with
+// that block resident pages in first at the second, where the first block,
+// read again after the head, goes instead. How often a token starts with
+// it out is the slots' turnover, so the head pages on fewer tokens than
+// every one, and the blocks page about as often as when it went every
+// token: 200 either way on two slots, 173 against 171 on three.
+func streamCounts(kind string) (slots, head, blocks int, ok bool) {
+	switch kind {
+	case "cuda":
+		return 2, 6, 200, true
+	case "vulkan":
+		return 3, 4, 173, true
+	}
+	return 0, 0, 0, false
 }
