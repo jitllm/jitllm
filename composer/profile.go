@@ -102,7 +102,7 @@ func gpuProfile() Profile {
 		FMA{},
 		Fuse{Pairs: []Pair{{From: PrimReduce, To: PrimMap, Unrolled: true}}},
 		Siblings{},
-		Prologue{Words: 12 << 10, Lead: 8, Trips: 8},
+		Prologue{Words: 12 << 10, Lead: 8, Trips: 8, Reach: 8, Redundant: 16},
 		CallRows{},
 		Affine{Weights: []PrimKind{PrimMatrix, PrimReduce}},
 		Prefetch{Staged: []PrimKind{PrimMatrix}},
