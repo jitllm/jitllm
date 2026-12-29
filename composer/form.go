@@ -227,7 +227,8 @@ func (r *Registry) formCodes(req Request) ([]*Kernel, []PartCode, error) {
 		return nil, nil, fmt.Errorf("jit: no profile for %s", req.Device.Kind)
 	}
 	prof = prof.on(req.Device)
-	ks, err := r.formWith(req, prof, nil)
+	var pre []*Kernel
+	ks, err := r.formAgain(req, prof, nil, nil, &pre)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -237,7 +238,7 @@ func (r *Registry) formCodes(req Request) ([]*Kernel, []PartCode, error) {
 	if err == nil {
 		r.callWork(ks, codes, req)
 		var induced map[KernelAt]bool
-		ks, codes, induced = r.induced(req, prof, ks, codes)
+		ks, codes, induced = r.induced(req, prof, pre, ks, codes)
 		codes, err = r.untailed(req, prof, ks, codes, induced)
 	}
 	return ks, codes, err
@@ -249,7 +250,11 @@ func (r *Registry) formCodes(req Request) ([]*Kernel, []PartCode, error) {
 // and the kernels formed so: an iteration a general register holds leaves
 // the kernel's other words one register fewer. The choice is each kernel's
 // own, so no kernel spills more than the form that carries every iteration.
-func (r *Registry) induced(req Request, prof Profile, ks []*Kernel, codes []PartCode) ([]*Kernel, []PartCode, map[KernelAt]bool) {
+// pre is ks before the passes from Induction on (Profile.fromInduction):
+// where it is, only the spilled kernels walk those passes again, each run
+// of them alone, and are spliced in where they spill less; elsewhere the
+// request is formed again.
+func (r *Registry) induced(req Request, prof Profile, pre, ks []*Kernel, codes []PartCode) ([]*Kernel, []PartCode, map[KernelAt]bool) {
 	if len(codes) != len(ks) {
 		return ks, codes, nil
 	}
@@ -261,6 +266,14 @@ func (r *Registry) induced(req Request, prof Profile, ks []*Kernel, codes []Part
 	}
 	if len(spilled) == 0 {
 		return ks, codes, nil
+	}
+	if _, tail, ok := prof.fromInduction(); ok && pre != nil {
+		if ks2, codes2, less, ok := r.rewalked(req, tail, pre, ks, codes, spilled); ok {
+			if len(less) > 0 {
+				r.callWork(ks2, codes2, req)
+			}
+			return ks2, codes2, less
+		}
 	}
 	ks2, codes2, ok := r.lowerAgain(req, prof, spilled)
 	if !ok {
@@ -286,10 +299,97 @@ func (r *Registry) induced(req Request, prof Profile, ks []*Kernel, codes []Part
 	return ks2, codes2, less
 }
 
+// rewalked is ks and codes with the kernels at spilled walked again from
+// pre, ks before tail's passes, carrying their iterations (Kernel.Induced),
+// lowered, and spliced in at each place whose kernels spill less so, and
+// those places; false where a place's runs of kernels in pre and in ks do
+// not pair up, or a walk or a lowering fails. Each run walks alone: the
+// kernels tail makes of a run are the run's place's, in order.
+func (r *Registry) rewalked(req Request, tail Profile, pre, ks []*Kernel, codes []PartCode, spilled map[KernelAt]bool) ([]*Kernel, []PartCode, map[KernelAt]bool, bool) {
+	from, to := placeRuns(pre, spilled), placeRuns(ks, spilled)
+	if len(from) != len(to) {
+		return nil, nil, nil, false
+	}
+	walkedKs := make([][]*Kernel, len(from))
+	walkedCodes := make([][]PartCode, len(from))
+	again := map[KernelAt]int{}
+	for i, run := range from {
+		if run.at != to[i].at {
+			return nil, nil, nil, false
+		}
+		var in []*Kernel
+		for _, k := range pre[run.lo:run.hi] {
+			c := k.clone()
+			c.Induced = true
+			in = append(in, c)
+		}
+		out, err := tail.counted(in, req.Device, r.cache, r.fan)
+		if err != nil {
+			return nil, nil, nil, false
+		}
+		t0 := time.Now()
+		cs, err := r.Lower(out, req.Device)
+		r.cache.clock("lower", time.Since(t0))
+		if err != nil || len(cs) != len(out) {
+			return nil, nil, nil, false
+		}
+		walkedKs[i], walkedCodes[i] = out, cs
+		for _, c := range cs {
+			again[run.at] += c.Code.Regs.Stack
+		}
+	}
+	kept := stacksAt(ks, codes, spilled)
+	less := map[KernelAt]bool{}
+	for at := range spilled {
+		if again[at] < kept[at] {
+			less[at] = true
+		}
+	}
+	if len(less) == 0 {
+		return ks, codes, nil, true
+	}
+	var ks2 []*Kernel
+	var codes2 []PartCode
+	at := 0
+	for i, run := range to {
+		if !less[run.at] {
+			continue
+		}
+		ks2, codes2 = append(ks2, ks[at:run.lo]...), append(codes2, codes[at:run.lo]...)
+		ks2, codes2 = append(ks2, walkedKs[i]...), append(codes2, walkedCodes[i]...)
+		at = run.hi
+	}
+	ks2, codes2 = append(ks2, ks[at:]...), append(codes2, codes[at:]...)
+	return ks2, codes2, less, true
+}
+
+// placeRun is a run of consecutive kernels at one place, ks[lo:hi].
+type placeRun struct {
+	at     KernelAt
+	lo, hi int
+}
+
+// placeRuns is ks's runs of consecutive kernels at a place of at, in order.
+func placeRuns(ks []*Kernel, at map[KernelAt]bool) []placeRun {
+	var runs []placeRun
+	for i, k := range ks {
+		a := k.at()
+		if !at[a] {
+			continue
+		}
+		if n := len(runs); n > 0 && runs[n-1].at == a && runs[n-1].hi == i {
+			runs[n-1].hi = i + 1
+			continue
+		}
+		runs = append(runs, placeRun{at: a, lo: i, hi: i + 1})
+	}
+	return runs
+}
+
 // lowerAgain is req formed again with the kernels at induced carrying their
 // scalar loops' iterations (Kernel.Induced), and its lowering.
 func (r *Registry) lowerAgain(req Request, prof Profile, induced map[KernelAt]bool) ([]*Kernel, []PartCode, bool) {
-	ks, err := r.formAgain(req, prof, nil, induced)
+	ks, err := r.formAgain(req, prof, nil, induced, nil)
 	if err != nil {
 		return nil, nil, false
 	}
@@ -379,7 +479,7 @@ func (r *Registry) untailed(req Request, prof Profile, ks []*Kernel, codes []Par
 	if len(tailed) == 0 || stackRefs(codes) == 0 {
 		return codes, nil
 	}
-	ks2, err := r.formAgain(req, prof, tailed, induced)
+	ks2, err := r.formAgain(req, prof, tailed, induced, nil)
 	if err != nil {
 		return codes, nil
 	}
@@ -405,12 +505,16 @@ func stackRefs(codes []PartCode) int {
 // formWith is formKernels through the passes of prof, the kernels at
 // untailed formed with their tail accesses counting (Kernel.Untailed).
 func (r *Registry) formWith(req Request, prof Profile, untailed map[KernelAt]bool) ([]*Kernel, error) {
-	return r.formAgain(req, prof, untailed, nil)
+	return r.formAgain(req, prof, untailed, nil, nil)
 }
 
 // formAgain is formWith with the kernels at induced formed carrying their
-// scalar loops' iterations as vector words (Kernel.Induced).
-func (r *Registry) formAgain(req Request, prof Profile, untailed, induced map[KernelAt]bool) ([]*Kernel, error) {
+// scalar loops' iterations as vector words (Kernel.Induced). Where pre is
+// set and prof's passes from Induction on each walk a kernel alone, *pre is
+// a copy of the kernels before those passes (Registry.induced).
+func (r *Registry) formAgain(req Request, prof Profile, untailed, induced map[KernelAt]bool, pre *[]*Kernel) ([]*Kernel, error) {
+	head, tail, split := prof.fromInduction()
+	split = split && pre != nil
 	sp := newExprSplit()
 	for at := range untailed {
 		sp.untailed[at] = true
@@ -439,7 +543,18 @@ func (r *Registry) formAgain(req Request, prof Profile, untailed, induced map[Ke
 			k.Capacity = liveOf(p, req.Step, req.Graph)
 			ks = append(ks, k)
 		}
-		ks, err = prof.counted(ks, req.Device, r.cache, r.fan)
+		if split {
+			ks, err = head.counted(ks, req.Device, r.cache, r.fan)
+			if err == nil {
+				*pre = make([]*Kernel, len(ks))
+				for i, k := range ks {
+					(*pre)[i] = k.clone()
+				}
+				ks, err = tail.counted(ks, req.Device, r.cache, r.fan)
+			}
+		} else {
+			ks, err = prof.counted(ks, req.Device, r.cache, r.fan)
+		}
 		if sp.splitRefused(err) {
 			continue
 		}
