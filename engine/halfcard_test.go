@@ -14,7 +14,8 @@ import (
 
 // TestTwoSessionsStepOnAHalfCard places Llama-3.2-1B on a card whose budget
 // holds half its weights and then some, at eight sizes a quarter of a block
-// apart: the card is listed alone and pages the blocks it cannot hold. At
+// apart, on a CUDA card and on a Vulkan one: the card is listed alone and
+// pages the blocks it cannot hold. At
 // each size it keeps every block through three tokens and through two
 // sessions stepped together (stepsTogetherOnCard: nothing formed at the
 // step, every block served on the card).
@@ -36,10 +37,16 @@ func TestTwoSessionsStepOnAHalfCard(t *testing.T) {
 	}
 	total, layers := probe.WeightBytes(), uint64(probe.Cfg.NLayer)
 	probe.Close()
+	for _, api := range []string{"cuda", "vulkan"} {
+		t.Run(api, func(t *testing.T) { twoSessionsStepOnAHalfCard(t, path, api+":0", total, layers) })
+	}
+}
+
+func twoSessionsStepOnAHalfCard(t *testing.T, path, like string, total, layers uint64) {
 	for k := range uint64(8) {
 		budget := total/2 + k*total/layers/4
 		t.Run(fmt.Sprintf("budget %d", budget), func(t *testing.T) {
-			spec := testdevices.Like(t, "cuda:0") + "=" + strconv.FormatUint(budget, 10)
+			spec := testdevices.Like(t, like) + "=" + strconv.FormatUint(budget, 10)
 			g, err := openGPU(t, gpu.WithDevices(spec), gpu.WithDeviceTune(gpu.TuneOff))
 			if err != nil || g == nil {
 				noDevice(t, spec, err)

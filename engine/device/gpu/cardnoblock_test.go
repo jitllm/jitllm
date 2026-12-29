@@ -62,6 +62,22 @@ func newCardNoBlock(t *testing.T) *cardNoBlock {
 	return c
 }
 
+// least is the smallest card a block is placed on, to 64 KiB: the tier
+// narrows its width and withholds what is optional to fit one.
+func (c *cardNoBlock) least(t *testing.T) uint64 {
+	t.Helper()
+	lo, hi := uint64(0), c.one
+	for hi-lo > 64<<10 {
+		mid := lo + (hi-lo)/2
+		if g, _ := c.open(t, mid, nil); g.PrepLayer(1, c.p, c.ws[1]) {
+			hi = mid
+		} else {
+			lo = mid
+		}
+	}
+	return hi
+}
+
 // open is a tier on one fake card of budget bytes, spending pool where it
 // is given (another model's tier on the same card, as a registry hands it).
 func (c *cardNoBlock) open(t *testing.T, budget uint64, pool *Pool) (*GPU, *devTier) {
@@ -187,9 +203,9 @@ func (c *cardNoBlock) backAndRun(t *testing.T, g *GPU, d *devTier) {
 // laptop card that had 164 MiB free, for a model all of whose blocks ran on
 // the CPU.
 //
-//   - A card whose budget is below one block takes none, keeps every block's
-//     code, and charges at most codeOnlyBytes: its budget does not hold the
-//     scratches, so they go.
+//   - A card whose budget is half the least a block is placed on takes none,
+//     keeps every block's code, and charges at most codeOnlyBytes: its
+//     budget does not hold the scratches, so they go.
 //   - A card emptied of every block keeps them, reports them Kept, and gives
 //     none back; block 1 moved back builds none, asks for no form, charges
 //     what it charged placed alone, and runs.
@@ -199,17 +215,19 @@ func (c *cardNoBlock) backAndRun(t *testing.T, g *GPU, d *devTier) {
 //     no form, charges the same and runs, its first step making no buffer.
 //
 // The violations: with nothing given back (giveKept a no-op) the first and
-// third arms hold the scratch, 1,576,836 and 1,568,636 bytes here; with
+// third arms hold the scratch, 845,700 and 1,568,636 bytes here; with
 // the scratches dropped with the last block, the second arm keeps nothing.
 func TestACardWithNoBlockGivesItsScratchBack(t *testing.T) {
 	c := newCardNoBlock(t)
 
 	t.Run("no room for a block", func(t *testing.T) {
-		budget := c.one / 8
+		least := c.least(t)
+		budget := least / 2
+		t.Logf("the least card a block is placed on is %d bytes (%d with room); this one has %d", least, c.one, budget)
 		g, d := c.open(t, budget, nil)
 		for li := range c.n {
 			if g.PrepLayer(li, c.p, c.ws[li]) {
-				t.Fatalf("block %d placed on a card of %d bytes, where one block and its buffers charge %d", li, budget, c.one)
+				t.Fatalf("block %d placed on a card of %d bytes, half the least card a block was placed on (%d)", li, budget, least)
 			}
 		}
 		g.composeCode(c.lis, c.ps)

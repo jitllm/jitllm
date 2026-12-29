@@ -6,8 +6,6 @@ import (
 	"slices"
 
 	"github.com/jitllm/jitllm/model"
-
-	"github.com/jitllm/jitllm/nn"
 )
 
 // Batcher is continuous batching over a model's served instances (Serve).
@@ -318,14 +316,7 @@ func (b *Batcher) promptBudget(g *batchGroup) int {
 	// composed for.
 	width := in.chunkOn(routeLanes)
 	if in.devCount() > 0 {
-		width = nn.MaxDevicePrefillChunk
-		// A device whose budget held a narrower batched scratch refuses a
-		// wider step rather than splitting it: keep under what it holds.
-		if rw, ok := in.ld.(nn.RowsWidther); ok {
-			if w := rw.RowsWidth(width); w > 0 {
-				width = w
-			}
-		}
+		width = in.StepRows()
 	}
 	return max(width-g.decoding, 1)
 }

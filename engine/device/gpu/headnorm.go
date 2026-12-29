@@ -109,14 +109,14 @@ func (g *devTier) joinHead(h *nn.Head) bool {
 		return false
 	}
 	g.headGraphs(h)
-	return g.adoptHead(h) && g.formHeads()
+	return g.adoptHead(h) && g.formHeads(h)
 }
 
 // formHeads forms every head the tier holds (prewarmComposedHead), an
 // adopted head's own among them, so its step composes nothing. Callers hold
 // g.mu.
-func (g *devTier) formHeads() bool {
-	if why := g.prewarmComposedHead(true); why != "" {
+func (g *devTier) formHeads(h *nn.Head) bool {
+	if why := g.prewarmComposedHead(g.headNarrower(h)); why != "" {
 		g.fail(why)
 		return false
 	}

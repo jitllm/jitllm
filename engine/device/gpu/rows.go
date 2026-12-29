@@ -986,6 +986,9 @@ func (d *devTier) rowsWidthUpTo(w int) int {
 // (rowsReserved). 0 when none does, or no device holds a block.
 func (g *GPU) RowsWidth(want int) int {
 	w := min(want, batchWidth)
+	if d := g.dev(0); d != nil && d.KeepsStepWidth {
+		return w
+	}
 	if g.roomFaulted("narrow-lie") {
 		return w
 	}
