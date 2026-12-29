@@ -478,6 +478,10 @@ type LoadedModel struct {
 	decodeMu     sync.Mutex
 	decode       []*engine.Instance
 	decodeServed int
+	// gen is the model's generation instance (makeGenInstance), nil where
+	// inst's card declined no block for its prompts: made at the load and
+	// served for generation for the model's life.
+	gen *engine.Instance
 	// cpu is the CPU device the model's instances run on, and io the options
 	// every instance of it is made with (WithCPU(cpu) among them).
 	cpu *cpudev.CPU
@@ -1052,6 +1056,46 @@ func (e *Engine) makeInstance(lm *LoadedModel) error {
 	lm.inst, lm.instDev = in, lm.device()
 	lm.embMax = e.instanceMaxSeq(lm)
 	e.applyPageBudget(lm, in)
+	return e.makeGenInstance(lm)
+}
+
+// makeGenInstance makes the model's generation instance where inst's card
+// declined a block for its prompts, no prompt chunk's scratch fitting beside
+// it (gpu.Stats.PromptRoomDeclines): of the load's placement, formed for
+// generation alone (engine.ForGeneration), so the card holds that block for
+// decode while inst prefills it on the CPU in chunks. The pool leases it for
+// generation, and a session's history of the block moves between the two at
+// the phase. One that places no more blocks on the card than inst is closed.
+func (e *Engine) makeGenInstance(lm *LoadedModel) error {
+	g, dev := lm.gpuTier(), lm.device()
+	if g == nil || dev == nil || g.Stats().PromptRoomDeclines == 0 {
+		return nil
+	}
+	in, err := engine.NewInstance(lm.m, e.instanceMaxSeq(lm), append(slices.Clone(lm.io), engine.ForGeneration())...)
+	if err != nil {
+		return err
+	}
+	max := lm.maxBlocks
+	if max == 0 {
+		max = -1
+	}
+	if err := in.SetDeviceLayers(dev, max); err != nil {
+		in.Close()
+		return err
+	}
+	var on, was int
+	in.With(func(in *engine.Instance) { on = in.GPULayers() })
+	lm.inst.With(func(in *engine.Instance) { was = in.GPULayers() })
+	if on <= was {
+		in.Close()
+		return nil
+	}
+	if err := lm.pool.Serve(in, math.MaxInt32, engine.PhaseGenerate); err != nil {
+		in.Close()
+		return err
+	}
+	lm.gen = in
+	e.applyPageBudget(lm, in)
 	return nil
 }
 
@@ -1062,16 +1106,24 @@ func (e *Engine) makeInstance(lm *LoadedModel) error {
 // owns the weights and a session its history, so an instance more is its
 // composition, made here and not in a step, and its step scratch; a session
 // leasing one or another moves nothing between instances of one placement.
+//
+// A model with a generation instance (makeGenInstance) steps its first group
+// on it, and the others on instances of its placement formed as it was.
 func (e *Engine) makeDecodeInstances(lm *LoadedModel, n int) error {
 	lm.decodeMu.Lock()
 	defer lm.decodeMu.Unlock()
+	n = lm.groupsBeside(n)
 	if len(lm.decode) >= n {
 		return nil
 	}
+	tmpl, io := lm.inst, lm.io
+	if lm.gen != nil {
+		tmpl, io = lm.gen, append(slices.Clone(lm.io), engine.ForGeneration())
+	}
 	var at []string
-	lm.inst.With(func(in *engine.Instance) { at = in.Locations() })
+	tmpl.With(func(in *engine.Instance) { at = in.Locations() })
 	for len(lm.decode) < n {
-		in, err := engine.NewInstance(lm.m, e.instanceMaxSeq(lm), lm.io...)
+		in, err := engine.NewInstance(lm.m, e.instanceMaxSeq(lm), io...)
 		if err != nil {
 			return err
 		}
@@ -1112,7 +1164,7 @@ func (e *Engine) makeDecodeInstances(lm *LoadedModel, n int) error {
 func (lm *LoadedModel) serveDecode(n int) error {
 	lm.decodeMu.Lock()
 	defer lm.decodeMu.Unlock()
-	n = min(n, len(lm.decode))
+	n = min(lm.groupsBeside(n), len(lm.decode))
 	was := lm.decodeServed
 	for i := was; i < n; i++ {
 		if err := lm.pool.Serve(lm.decode[i], math.MaxInt32, engine.PhaseGenerate); err != nil {
@@ -1134,6 +1186,15 @@ func (lm *LoadedModel) serveDecode(n int) error {
 	return nil
 }
 
+// groupsBeside is how many decode instances n groups step on beside the
+// generation instance, which steps one of them where the model has one.
+func (lm *LoadedModel) groupsBeside(n int) int {
+	if lm.gen != nil {
+		return max(n-1, 0)
+	}
+	return n
+}
+
 // isDecode reports whether in is one of the model's decode instances.
 func (lm *LoadedModel) isDecode(in *engine.Instance) bool {
 	lm.decodeMu.Lock()
@@ -1141,11 +1202,16 @@ func (lm *LoadedModel) isDecode(in *engine.Instance) bool {
 	return slices.Contains(lm.decode, in)
 }
 
-// instances is every instance of the model's: inst, then its decode groups'.
+// instances is every instance of the model's: inst, its generation
+// instance, then its decode groups'.
 func (lm *LoadedModel) instances() []*engine.Instance {
 	lm.decodeMu.Lock()
 	defer lm.decodeMu.Unlock()
-	return append([]*engine.Instance{lm.inst}, lm.decode...)
+	out := []*engine.Instance{lm.inst}
+	if lm.gen != nil {
+		out = append(out, lm.gen)
+	}
+	return append(out, lm.decode...)
 }
 
 // placeAll runs f on in under Place, then on every other instance of the

@@ -23,12 +23,17 @@ import (
 // tier before the decline (gpu.Config.KeepsRowlessBlock) is the control: it
 // must place the block there with every prompt a row a call
 // (gpu.GPU.ChunkRows 1), or the arm never selected the case. The shipping
-// tier must place none at chunk rows 1, decline it by name, and run a prompt
-// on the CPU. With the card listed alone there is no CPU to decline to, and
-// the load must be refused by name.
+// tier must place none at chunk rows 1 for the instance that prefills,
+// decline it by name, and run a prompt on the CPU; the model's generation
+// instance (makeGenInstance) must hold the block on the card, the card must
+// step the generation, and its 8 greedy tokens must be the CPU's. With the
+// card listed alone there is no CPU to decline to, and the load must be
+// refused by name.
 //
-// VIOLATION SIGNATURE. Without the decline the shipping tier places the
-// blocks at chunk rows 1: "takes every prompt a row a call".
+// VIOLATION SIGNATURES. Without the decline the shipping tier places the
+// blocks at chunk rows 1: "takes every prompt a row a call". With the tier
+// declining the block to the generation instance too (NoPrompts unread), no
+// generation instance is made: "no generation instance holds it".
 func TestABlockLeavingNoPromptRoomIsDeclined(t *testing.T) {
 	spec := testdevices.Take(t, 1, "cuda:0")[0]
 	path := modelPath(t, "Qwen3-0.6B-Q8_0.jlm")
@@ -38,8 +43,16 @@ func TestABlockLeavingNoPromptRoomIsDeclined(t *testing.T) {
 	}
 	ids := []int32(nil)
 	type placed struct {
-		blocks, layers, rows int
-		why                  string
+		blocks, gen, layers, rows, steps int
+		why                              string
+		toks                             []int32
+	}
+	served := func(g *gpu.GPU) int {
+		n := 0
+		for _, k := range g.Stats().Steps.Served {
+			n += k
+		}
+		return n
 	}
 	load := func(devs []string, place string, tc func(*gpu.Config)) (placed, error) {
 		e := New(admitConfig(Config{Version: "test", NoMemCache: true}))
@@ -50,14 +63,31 @@ func TestABlockLeavingNoPromptRoomIsDeclined(t *testing.T) {
 		}
 		p := placed{layers: lm.m.Cfg.NLayer}
 		lm.inst.With(func(in *engine.Instance) { p.blocks = in.GPULayers() })
-		if g := lm.gpuTier(); g != nil {
-			p.rows, p.why = g.ChunkRows(), g.Stats().LastErr
+		if lm.gen != nil {
+			lm.gen.With(func(in *engine.Instance) { p.gen = in.GPULayers() })
+		}
+		g := lm.gpuTier()
+		if g != nil {
+			p.rows, p.why, p.steps = g.ChunkRows(), g.Stats().LastErr, served(g)
 		}
 		if ids == nil {
 			ids = lm.m.Vocab.Encode(strings.Repeat("The history of the printing press began in the workshops of the fifteenth century. ", 64), true)[:64]
 		}
-		return p, e.Generate(context.Background(), GenerateOptions{ModelID: "m", Prompt: Prompt{Kind: PromptIDs, IDs: slices.Clone(ids)},
-			MaxTokens: 1, IgnoreEOS: true, Sampling: &engine.Sampler{}}, func(Event) error { return nil })
+		err = e.Generate(context.Background(), GenerateOptions{ModelID: "m", Prompt: Prompt{Kind: PromptIDs, IDs: slices.Clone(ids)},
+			MaxTokens: 8, IgnoreEOS: true, Sampling: &engine.Sampler{}}, func(ev Event) error {
+			if ev.Kind == EventToken && ev.Token.ID >= 0 {
+				p.toks = append(p.toks, ev.Token.ID)
+			}
+			return nil
+		})
+		if g != nil {
+			p.steps = served(g) - p.steps
+		}
+		return p, err
+	}
+	host, err := load([]string{nn.CPU}, "", nil)
+	if err != nil {
+		t.Fatalf("the CPU alone: %v", err)
 	}
 
 	// One block on the card and the rest, head included, on the CPU: the
@@ -80,8 +110,14 @@ func TestABlockLeavingNoPromptRoomIsDeclined(t *testing.T) {
 		t.Errorf("%d of %d blocks on %s, and the device takes every prompt a row a call: %s", p.blocks, p.layers, spec, p.why)
 	case !strings.Contains(p.why, "leaves no prompt chunk's scratch room beside it"):
 		t.Errorf("%d of %d blocks on %s at chunk rows %d, and the device names no decline for a prompt chunk's room: %q", p.blocks, p.layers, spec, p.rows, p.why)
+	case p.gen != k.blocks:
+		t.Errorf("the instance that prefills holds %d of %d blocks on %s, and the generation instance %d where the tier before the decline held %d: no generation instance holds it", p.blocks, p.layers, spec, p.gen, k.blocks)
+	case p.steps == 0:
+		t.Errorf("the generation instance holds %d block(s) on %s, and the card stepped nothing in the generate", p.gen, spec)
+	case !slices.Equal(p.toks, host.toks):
+		t.Errorf("the generate's tokens %v, the CPU's %v", p.toks, host.toks)
 	default:
-		t.Logf("the shipping tier: %d of %d blocks on %s, chunk rows %d, a prompt ran: %s", p.blocks, p.layers, spec, p.rows, p.why)
+		t.Logf("the shipping tier: %d of %d blocks on %s for the prompt, chunk rows %d, %d for generation, %d steps served on the card, tokens %v the CPU's: %s", p.blocks, p.layers, spec, p.rows, p.gen, p.steps, p.toks, p.why)
 	}
 
 	c, err := load([]string{spec}, "", noWidth(false))

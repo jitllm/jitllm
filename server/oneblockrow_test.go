@@ -32,7 +32,8 @@ import (
 // MiB), so no arm sends its block home mid-row and the case holds whatever
 // the card. A and A' load on the
 // tier before the decline (gpu.Config.KeepsRowlessBlock), B on the shipping
-// tier, which leaves the block to the CPU.
+// tier: B's prompts run the block on the CPU, and its generation instance
+// (makeGenInstance) holds the block on the card for decode.
 //
 // Each round runs the A/A pair and then the A/B pair: one generate on each
 // arm of the pair, the order alternating, greedy, a fresh prefill each
@@ -53,7 +54,7 @@ import (
 // the rounds' ratios. Each arm's decode is
 // also its bytes a token times its rate, as a fraction of the host's read
 // wall (probe.Host), measured after the rounds in this process: both arms
-// decode on the host, A with one block on the card.
+// decode on the host with one block on the card.
 func TestOneBlockRow(t *testing.T) {
 	if os.Getenv("JITLLM_ONEROW") == "" {
 		t.Skip("JITLLM_ONEROW is unset: this row measured nothing")
@@ -76,6 +77,13 @@ func TestOneBlockRow(t *testing.T) {
 	blocks := func(lm *LoadedModel) int {
 		n := 0
 		lm.inst.With(func(in *engine.Instance) { n = in.GPULayers() })
+		return n
+	}
+	genBlocks := func(lm *LoadedModel) int {
+		n := 0
+		if lm.gen != nil {
+			lm.gen.With(func(in *engine.Instance) { n = in.GPULayers() })
+		}
 		return n
 	}
 	place := ""
@@ -155,13 +163,16 @@ func TestOneBlockRow(t *testing.T) {
 		}
 		return 0
 	}
-	t.Logf("%s: %s, %d MiB free after; blocks on the card A %d, A' %d, B %d of %d; chunk rows A %d, A' %d, B %d",
-		spec, setup, h.free()>>20, blocks(la), blocks(lc), blocks(lb), nl, rowsOf(la), rowsOf(lc), rowsOf(lb))
+	t.Logf("%s: %s, %d MiB free after; blocks on the card A %d, A' %d, B %d of %d; chunk rows A %d, A' %d, B %d; B generates with %d",
+		spec, setup, h.free()>>20, blocks(la), blocks(lc), blocks(lb), nl, rowsOf(la), rowsOf(lc), rowsOf(lb), genBlocks(lb))
 	if blocks(la) == 0 || rowsOf(la) != 1 || blocks(lc) != blocks(la) || rowsOf(lc) != 1 {
 		t.Fatalf("A and A' do not both hold the case: the A/A is no control, and the row is refused")
 	}
 	if blocks(lb) != 0 {
 		t.Fatalf("B holds %d block(s) at the free memory A holds its block with no prompt width at: the decline did not run", blocks(lb))
+	}
+	if genBlocks(lb) != blocks(la) || rowsOf(lb) == 1 {
+		t.Fatalf("B's generation instance holds %d block(s) on the card where A holds %d, at chunk rows %d: the split did not run", genBlocks(lb), blocks(la), rowsOf(lb))
 	}
 
 	words := strings.Repeat("The history of the printing press began in the workshops of the fifteenth century. ", promptLen)
@@ -171,9 +182,9 @@ func TestOneBlockRow(t *testing.T) {
 	// after every generate: an arm whose placement moved is no longer the
 	// case the row measures, and the failure names the generate that moved
 	// it.
-	type moves struct{ blocks, rows, relocated, reoffered int }
+	type moves struct{ blocks, gen, rows, relocated, reoffered int }
 	movesOf := func(lm *LoadedModel) moves {
-		m := moves{blocks: blocks(lm), rows: rowsOf(lm)}
+		m := moves{blocks: blocks(lm), gen: genBlocks(lm), rows: rowsOf(lm)}
 		lm.inst.With(func(in *engine.Instance) { m.relocated, m.reoffered = in.Relocations(), in.Reoffers() })
 		return m
 	}
@@ -185,7 +196,7 @@ func TestOneBlockRow(t *testing.T) {
 	}
 	stillPlaced := func(when string) {
 		for i, lm := range arms {
-			if now := movesOf(lm); now.blocks != placed[i].blocks || now.rows != placed[i].rows {
+			if now := movesOf(lm); now.blocks != placed[i].blocks || now.gen != placed[i].gen || now.rows != placed[i].rows {
 				t.Fatalf("%s: %s's placement moved: %+v at the load, %+v now; the card has %d MiB free", when, names[i], placed[i], now, h.free()>>20)
 			}
 		}
@@ -254,8 +265,8 @@ func TestOneBlockRow(t *testing.T) {
 		row := func(what string, r []float64, f func(sample) float64, unit string) bool {
 			med, q1, q3 := ratioMedian(r)
 			ok := med != 0 && (q3-q1)/med <= 0.10
-			t.Logf("%s %s B/A %.4f IQR %.4f (IQR/median %.4f%s); A %.4g %s, B %.4g %s; %d rounds, %d prompt tokens, %d generated; blocks on the card A %d, B %d of %d",
-				s.label, what, med, q3-q1, (q3-q1)/med, map[bool]string{true: "", false: ", REFUSED"}[ok], medianOf(s.sa, f), unit, medianOf(s.sb, f), unit, rounds, promptLen, genLen, s.at, s.bt, nl)
+			t.Logf("%s %s B/A %.4f IQR %.4f (IQR/median %.4f%s); A %.4g %s, B %.4g %s; %d rounds, %d prompt tokens, %d generated; blocks on the card A %d, B %d of %d; B generates with %d",
+				s.label, what, med, q3-q1, (q3-q1)/med, map[bool]string{true: "", false: ", REFUSED"}[ok], medianOf(s.sa, f), unit, medianOf(s.sb, f), unit, rounds, promptLen, genLen, s.at, s.bt, nl, genBlocks(lb))
 			return ok
 		}
 		ok := row("TTFT", s.ttft, func(v sample) float64 { return v.ttft * 1000 }, "ms")
@@ -308,7 +319,7 @@ func TestOneBlockRow(t *testing.T) {
 		for j, name := range []string{"A", "B"} {
 			gbs := perTok * r[j] / 1e9
 			t.Logf("pass %d %s: %.4f GB/token x %.2f tok/s = %.2f GB/s = %.1f%% of the %.2f GB/s host read wall (probe.Host), %d of %d blocks on the card",
-				i+1, name, perTok/1e9, r[j], gbs, 100*gbs/(hd.Bandwidth/1e9), hd.Bandwidth/1e9, []int{blocks(la), blocks(lb)}[j], nl)
+				i+1, name, perTok/1e9, r[j], gbs, 100*gbs/(hd.Bandwidth/1e9), hd.Bandwidth/1e9, []int{blocks(la), genBlocks(lb)}[j], nl)
 		}
 	}
 }

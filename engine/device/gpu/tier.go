@@ -478,6 +478,10 @@ type Stats struct {
 	// SessionDeclines is blocks a session could not take because its history
 	// did not fit beside the sessions already there (see Config.Sessions).
 	SessionDeclines int
+	// PromptRoomDeclines is blocks declined to an instance that prefills
+	// because no prompt chunk's scratch fits beside them: an instance served
+	// for generation alone (nn.LayerPlan.NoPrompts) may hold them.
+	PromptRoomDeclines int
 	KVBytes         uint64 // attention history held: the contiguous caches and the pages sequences own
 	// KVPoolBytes is the paged pool's charge: every layer's buffers, the
 	// dummy and the free pages included -- what competes with weights for the
@@ -1280,6 +1284,7 @@ func (s *Stats) add(o Stats) {
 	s.PeerLetGo += o.PeerLetGo
 	s.KeptGiven += o.KeptGiven
 	s.SessionDeclines += o.SessionDeclines
+	s.PromptRoomDeclines += o.PromptRoomDeclines
 	s.RopeTableUploads += o.RopeTableUploads
 	s.Prepacked += o.Prepacked
 	s.PrepackedBytes += o.PrepackedBytes
