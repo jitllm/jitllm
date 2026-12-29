@@ -3877,7 +3877,7 @@ func (g *devTier) prewarmComposed() {
 	for li := range g.layers {
 		g.eachHistType(li, func() { g.prewarmComposedBlock(li, false) })
 	}
-	g.prewarmComposedHead(false)
+	g.prewarmComposedHead(nil)
 	g.prepRowsReserved()
 }
 
@@ -4274,8 +4274,10 @@ func keyBound(maxSeq int) int { return (maxSeq + scoreGrain - 1) / scoreGrain * 
 
 // prewarmComposedHead forms the head's part where the composer serves it,
 // at placement and again at PrepHead, which a model calls after placing its
-// blocks: a head met first at a token formed inside it. Callers hold g.mu.
-func (g *devTier) prewarmComposedHead(narrow bool) (roomless string) {
+// blocks: a head met first at a token formed inside it. Where its buffers do
+// not fit, narrow gives the reserved width way (headNarrower); nil keeps it.
+// Callers hold g.mu.
+func (g *devTier) prewarmComposedHead(narrow func(beside string) bool) (roomless string) {
 	bs := g.bs
 	// The sampler's parts are the head's: a scratch the head left keeps its
 	// graphs, and a block placed there forms none of them.
@@ -4352,7 +4354,7 @@ func (g *devTier) prewarmComposedHead(narrow bool) (roomless string) {
 	defer func() { g.prewarming = false }()
 	for _, f := range bs.heads {
 		_, err := g.servedHead(bs, f, bs.hVecs, 1)
-		for narrow && err != nil && errors.As(err, new(partRoomError)) && g.narrowHeadReserved("the composed head's buffers") {
+		for narrow != nil && err != nil && errors.As(err, new(partRoomError)) && narrow("the composed head's buffers") {
 			_, err = g.servedHead(bs, f, bs.hVecs, 1)
 		}
 		if err != nil {

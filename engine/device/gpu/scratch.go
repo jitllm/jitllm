@@ -793,14 +793,25 @@ func (g *devTier) narrowReserved(beside string) bool {
 	return g.narrowReservedTo(beside, floor)
 }
 
-// narrowHeadReserved is narrowReserved for the output projection, which
-// narrows the width no further than the step width the caller reserves: past
-// it, every prompt chunk pages the streamed blocks through the card again,
-// and the projection held whole leaves the history no room to grow beside
-// the slots a swap needs (TestTwoSessionsStepOnAHalfCard). A projection the
-// card declines runs on the host. Callers hold g.mu.
+// narrowHeadReserved is narrowReserved for an output projection whose caller
+// listed no CPU (nn.Head.NoCPU), which narrows the width no further than the
+// step width the caller reserves: past it, every prompt chunk pages the
+// streamed blocks through the card again, and the projection held whole
+// leaves the history no room to grow beside the slots a swap needs
+// (TestTwoSessionsStepOnAHalfCard). A projection the card declines runs on
+// the host. Callers hold g.mu.
 func (g *devTier) narrowHeadReserved(beside string) bool {
 	return g.narrowReservedTo(beside, max(batchGrain, g.StepRows))
+}
+
+// headNarrower is how h's composed buffers give the reserved width way: as a
+// block's do (narrowReserved), or down to the step width where its caller
+// listed no CPU (narrowHeadReserved).
+func (g *devTier) headNarrower(h *nn.Head) func(beside string) bool {
+	if h.NoCPU {
+		return g.narrowHeadReserved
+	}
+	return g.narrowReserved
 }
 
 // narrowReservedTo is narrowReserved halving no further than floor rows.

@@ -2878,7 +2878,7 @@ func (g *devTier) PrepHead(h *nn.Head) bool {
 	// Building it again allocated a second norm and logits buffer over the
 	// first ones, leaking both and charging the budget twice.
 	if g.headPlaced(bs) && bs.mvHead.rows == h.W.Rows {
-		return g.adoptHead(h) && g.formHeads()
+		return g.adoptHead(h) && g.formHeads(h)
 	}
 	g.dropHeadScratch(bs)
 	q, ok := quantOf(h.W.T)
@@ -3075,7 +3075,7 @@ func (g *devTier) PrepHead(h *nn.Head) bool {
 	// A head whose composed part has no room beside the blocks placed stays
 	// home, as such a block does (prepLayer), rather than met by its first
 	// step.
-	if why := g.prewarmComposedHead(true); why != "" {
+	if why := g.prewarmComposedHead(g.headNarrower(h)); why != "" {
 		g.giveBackHead(bs)
 		g.Declined++
 		g.fail(why)
