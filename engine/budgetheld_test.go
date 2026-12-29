@@ -55,7 +55,9 @@ func runAtBudget(t *testing.T, m *model.Model, opts []Option, spans []model.Span
 		noDevice(t, dev, err)
 	}
 	defer g.Close()
-	s := testInstance(t, m, model.SpanPositions(spans, m.Cfg.NEmbd)+n+1, opts...)
+	// The card alone is listed, so every block is on it, paged where the
+	// budget does not hold it (TestBlocksPageOnTheListedCard).
+	s := testInstance(t, m, model.SpanPositions(spans, m.Cfg.NEmbd)+n+1, append(append([]Option(nil), opts...), WithDevices(dev))...)
 	defer s.Close()
 	s.SetDeviceFallback(false)
 	if err := s.SetDeviceLayers(g, -1); err != nil {
@@ -63,7 +65,8 @@ func runAtBudget(t *testing.T, m *model.Model, opts []Option, spans []model.Span
 	}
 	tr := runOf(s, jlm.ReadsPixels)
 	if s.GPULayers() != m.Cfg.NLayer || placedBlocks(s, tr) != len(tr.run.Graphs.Blocks) {
-		t.Fatalf("at a budget of %d: %d of %d text blocks on %s, the picture's not all there: %s", budget, s.GPULayers(), m.Cfg.NLayer, dev, g.Err())
+		t.Fatalf("at a budget of %d: %d of %d text blocks and %d of the picture's %d on %s (declined %v): %s",
+			budget, s.GPULayers(), m.Cfg.NLayer, placedBlocks(s, tr), len(tr.run.Graphs.Blocks), dev, s.DeviceDeclines(), g.Err())
 	}
 	var r budgetRun
 	r.placed = placedBytes(g)
@@ -89,12 +92,12 @@ func runAtBudget(t *testing.T, m *model.Model, opts []Option, spans []model.Span
 }
 
 // TestTheBudgetHoldsThroughAPicturePrompt is a picture model on a card whose
-// budget is half its blocks' weights below what its placement spends, so
-// its blocks page: through placement, a picture prompt's prefill and the
-// tokens after it, the card never spends past its budget (Budget.Peak), it
-// pages, it forms the picture's parts over rows in the room paging leaves,
-// and its answer is the unbudgeted card's. Real checkpoints, whose blocks
-// outweigh what a card holds beside them.
+// budget is three quarters of its blocks' weights below what its placement
+// spends, so its blocks page: through placement, a picture prompt's
+// prefill and the tokens after it, the card never spends past its budget
+// (Budget.Peak), it pages, it forms the picture's parts over rows in the
+// room paging leaves, and its answer is the unbudgeted card's. Real
+// checkpoints, whose blocks outweigh what a card holds beside them.
 func TestTheBudgetHoldsThroughAPicturePrompt(t *testing.T) {
 	const n = 8
 	for _, pair := range budgetPictureModels {
@@ -108,10 +111,10 @@ func TestTheBudgetHoldsThroughAPicturePrompt(t *testing.T) {
 					if whole.stats.PageIns != 0 || whole.parts == 0 || whole.blocks == 0 {
 						t.Fatalf("unbudgeted: %d page-ins, %d of the picture's parts on the card, %d bytes of blocks", whole.stats.PageIns, whole.parts, whole.blocks)
 					}
-					budget := whole.placed - whole.blocks/2
+					budget := whole.placed - whole.blocks*3/4
 					capped := runAtBudget(t, m, nil, spans, n, dev, budget)
 					b := capped.budget
-					t.Logf("%s on %s: budget %d, the placement's %d less half its %d of blocks; peak %d, %d page-ins, %d of %d parts on the card",
+					t.Logf("%s on %s: budget %d, the placement's %d less three quarters of its %d of blocks; peak %d, %d page-ins, %d of %d parts on the card",
 						pair[0], dev, b.Limit, whole.placed, whole.blocks, b.Peak, capped.stats.PageIns, capped.parts, whole.parts)
 					if b.Limit != budget || b.Peak > b.Limit {
 						t.Errorf("the card spent %d at its peak against a budget of %d", b.Peak, b.Limit)
@@ -151,14 +154,13 @@ func openBudgetPictureModel(t *testing.T, pair [2]string) *model.Model {
 }
 
 // TestAPictureStepsBesideDecodeUnderABudget is batching under a budget: on a
-// card whose budget is half the blocks' weights below what one instance's
-// placement spends, a session's prompt carrying a picture prefills in a
-// StepRuns step beside two sessions decoding, and then all three decode
-// together.
-// Every token row runs in a step across the sessions, as on an unbudgeted
-// card (the decoding session is not held back a step), the card pages and
-// never spends past its budget, and each session's logits are its own on
-// the unbudgeted card, run alone.
+// card whose budget is three quarters of the blocks' weights below what one
+// instance's placement spends, a session's prompt carrying a picture
+// prefills in a StepRuns step beside two sessions decoding, and then all
+// three decode together. Every token row runs in a step across the
+// sessions, as on an unbudgeted card (the decoding session is not held back
+// a step), the card pages and never spends past its budget, and each
+// session's logits are its own on the unbudgeted card, run alone.
 func TestAPictureStepsBesideDecodeUnderABudget(t *testing.T) {
 	for _, pair := range budgetPictureModels {
 		t.Run(pair[0], func(t *testing.T) {
@@ -183,13 +185,13 @@ func TestAPictureStepsBesideDecodeUnderABudget(t *testing.T) {
 					if blocks == 0 {
 						t.Fatal("no block weights on the unbudgeted card")
 					}
-					budget := placed - blocks/2
+					budget := placed - blocks*3/4
 					g := stepTier(t, m, dev, false, gpu.WithBudget(sched.Bytes(budget)))
 					defer g.Close()
 					s0 := g.Stats()
 					got, rows, _ := p.together(t, m, g, img)
 					s1, b := g.Stats(), g.Budgets()[0]
-					t.Logf("%s on %s: budget %d (placement %d less half its %d of blocks); peak %d, %d page-ins, %d of %d token rows across sessions",
+					t.Logf("%s on %s: budget %d (placement %d less three quarters of its %d of blocks); peak %d, %d page-ins, %d of %d token rows across sessions",
 						pair[0], dev, b.Limit, placed, blocks, b.Peak, s1.PageIns-s0.PageIns, s1.SessionRows-s0.SessionRows, rows)
 					if b.Peak > b.Limit {
 						t.Errorf("the card spent %d at its peak against a budget of %d", b.Peak, b.Limit)

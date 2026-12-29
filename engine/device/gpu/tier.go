@@ -1676,7 +1676,7 @@ func (g *devTier) room(n uint64) bool {
 	g.settleRounding()
 	g.winTrim()
 	n += g.reserved() + g.slack()
-	return g.used+n <= g.limit && g.pool.room(n-min(n, g.claimed))
+	return g.used+g.winMade()+n <= g.limit && g.pool.room(n-min(n, g.claimed))
 }
 
 // roomGiving is room(n) as if b bytes this device holds were given back
@@ -1689,7 +1689,7 @@ func (g *devTier) roomGiving(n, b uint64) bool {
 	g.settleRounding()
 	g.winTrim()
 	n += g.reserved() + g.slack()
-	return g.used+n <= g.limit+b && g.pool.roomGiving(n-min(n, g.claimed), b)
+	return g.used+g.winMade()+n <= g.limit+b && g.pool.roomGiving(n-min(n, g.claimed), b)
 }
 
 // roomGiving is room(n) with b bytes of what the pool holds given back first.
@@ -1780,12 +1780,27 @@ func (g *devTier) footIdle() int64 {
 	return int64(g.cnt.Footprint()) - int64(g.cnt.Idle())
 }
 
-// winOwed is what the open window owes the pool: what it allocated since
-// it opened less what was charged explicitly and the rounding settled, and
-// its slack once held. A buffer it freed counts against it, so a window that
-// frees and grows owes the growth alone.
+// winSpent is what the open window allocated since it opened less what was
+// charged explicitly and the rounding settled. A buffer it freed counts
+// against it, so a window that frees and grows has spent the growth alone.
+func (g *devTier) winSpent() int64 {
+	return g.footIdle() - g.winFoot - (g.explicit - g.winX) - (int64(g.rounding) - int64(g.winRound))
+}
+
+// winMade is what the open window spent that its close will charge, 0 with
+// no window open: the budget's room counts it, or a buffer the window makes
+// after a room check takes the room another check found.
+func (g *devTier) winMade() uint64 {
+	if g.winDepth == 0 {
+		return 0
+	}
+	return uint64(max(g.winSpent(), 0))
+}
+
+// winOwed is what the open window owes the pool: what it spent (winSpent),
+// and its slack once held.
 func (g *devTier) winOwed() int64 {
-	w := g.footIdle() - g.winFoot - (g.explicit - g.winX) - (int64(g.rounding) - int64(g.winRound))
+	w := g.winSpent()
 	if g.winSlack {
 		w += int64(g.slack())
 	}
@@ -1890,7 +1905,7 @@ func (g *devTier) roomSeat(need uint64, live int, hist uint64) bool {
 		credit := min(hist, res)
 		need += g.slack()
 		n := res - credit + need
-		return g.used+n <= g.limit && g.pool.room(n-min(n, g.claimed))
+		return g.used+g.winMade()+n <= g.limit && g.pool.room(n-min(n, g.claimed))
 	}
 	return g.room(need)
 }

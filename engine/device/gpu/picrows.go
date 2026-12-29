@@ -156,26 +156,29 @@ func (g *devTier) PrepRows(p *nn.RowsPart) bool {
 	if !g.rowsRoom(g.partNeed(p) + g.rowsGrowth(in, out, req, pos, tok)) {
 		return false
 	}
-	was := g.prewarming
-	g.prewarming = true
-	defer func() { g.prewarming = was }()
-	sv, err := g.servedRows(p)
-	if err == nil {
-		_, err = g.rowsInst(sv.f)
-	}
-	if err != nil {
-		g.fail("the composed picture rows: " + err.Error())
-		return false
-	}
-	if err := g.rowsBufs(in, out, req, pos, tok); err != nil {
-		g.fail("the composed picture rows: " + err.Error())
-		return false
-	}
 	rs := &g.rows
 	if rs.users == nil {
 		rs.users = map[*graph.Graph]int{}
 	}
 	rs.users[gr]++
+	was := g.prewarming
+	g.prewarming = true
+	defer func() { g.prewarming = was }()
+	// The buffers are made where their room was found: the instance's
+	// arena checks its own room after them, and counts them there.
+	err := g.rowsBufs(in, out, req, pos, tok)
+	if err == nil {
+		var sv *servedPart
+		if sv, err = g.servedRows(p); err == nil {
+			_, err = g.rowsInst(sv.f)
+		}
+	}
+	if err != nil {
+		// What the part made before the refusal goes with it.
+		g.letRowsGo(p)
+		g.fail("the composed picture rows: " + err.Error())
+		return false
+	}
 	return true
 }
 
@@ -193,6 +196,11 @@ type rowsHeld struct {
 func (g *devTier) ReleaseRows(p *nn.RowsPart) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.letRowsGo(p)
+}
+
+// letRowsGo is ReleaseRows. Callers hold g.mu.
+func (g *devTier) letRowsGo(p *nn.RowsPart) {
 	rs := &g.rows
 	gr := p.Graph
 	if rs.users[gr] == 0 {

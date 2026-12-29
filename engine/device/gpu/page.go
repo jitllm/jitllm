@@ -524,7 +524,7 @@ func (g *devTier) swapRoom(n uint64) bool {
 	if widest == 0 {
 		return true
 	}
-	held := g.used - min(g.used, in) + g.reserved() + g.slack()
+	held := g.used - min(g.used, in) + g.winMade() + g.reserved() + g.slack()
 	return held+n+widest <= g.limit
 }
 
