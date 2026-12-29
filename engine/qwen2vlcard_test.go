@@ -126,8 +126,10 @@ func pictureHeadDim(m *model.Model) int {
 // composer's tiles (CUDA's) the form holds the unit's codes beside the tiled
 // ones and the call's rows pick between them (composer.Band); on one whose
 // unit the form does not take (Vulkan on a V100, which states no cooperative
-// matrix) it runs in tiles on the float units. A block in neither runs the
-// partitions.
+// matrix) it runs in tiles on the float units. An attention the form splits
+// past some history launches its partials and their merge
+// (Stats.SplitAttends), two launches of the one form. A block in neither
+// form runs the partitions.
 func requireAttendsInTiles(t *testing.T, dev string, d *gpu.GPU, m *model.Model, before gpu.Stats, blocks int) {
 	t.Helper()
 	attends, windowed := 0, 0
@@ -149,6 +151,7 @@ func requireAttendsInTiles(t *testing.T, dev string, d *gpu.GPU, m *model.Model,
 	st := d.Stats()
 	at := st.AttendPart(nn.ComposedTower) - before.AttendPart(nn.ComposedTower)
 	ti := st.TiledPart(nn.ComposedTower) - before.TiledPart(nn.ComposedTower)
+	split := st.SplitAttends - before.SplitAttends
 	steps, _ := st.ServedPart(nn.ComposedTower)
 	was, _ := before.ServedPart(nn.ComposedTower)
 	steps -= was
@@ -156,11 +159,12 @@ func requireAttendsInTiles(t *testing.T, dev string, d *gpu.GPU, m *model.Model,
 		t.Fatalf("%s: the picture's %d blocks on the card served %d steps, not a whole number of calls", dev, blocks, steps)
 	}
 	calls := steps / blocks
-	t.Logf("%s: of the picture's %d blocks on the card %d attend, %d of them in row windows, over %d calls: %d launches on the matrix unit, %d in tiles, %d in the partitions; heads %d wide",
-		dev, blocks, attends, windowed, calls, at, ti, calls*attends-at-ti, headDim)
+	runs := at + ti - split/2
+	t.Logf("%s: of the picture's %d blocks on the card %d attend, %d of them in row windows, over %d calls: %d launches on the matrix unit, %d in tiles (%d of them a split's partials and merges), %d attentions in the partitions; heads %d wide",
+		dev, blocks, attends, windowed, calls, at, ti, split, calls*attends-runs, headDim)
 	switch {
 	case headDim%4 != 0:
-	case at+ti != calls*attends:
-		t.Fatalf("%s: the picture's %d attending blocks on the card ran %d attentions on the matrix unit and %d in tiles over %d calls, not one each a call", dev, attends, at, ti, calls)
+	case split%2 != 0 || runs != calls*attends:
+		t.Fatalf("%s: the picture's %d attending blocks on the card ran %d launches on the matrix unit and %d in tiles, %d of them a split's, over %d calls: not one attention each a call", dev, attends, at, ti, split, calls)
 	}
 }
