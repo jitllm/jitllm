@@ -577,6 +577,7 @@ func (sv *servedPart) streamRun(g *devTier, lc *launcher, s backend.Session, ins
 	g.Steps.Serve(kind)
 	g.MatrixLaunches[kind] += m0.matrix + m.matrix
 	g.AttendLaunches[kind] += m0.attend + m.attend
+	g.TiledLaunches[kind] += m0.tiled + m.tiled
 	g.SplitAttends += m0.split + m.split
 	g.WholeAttends += m0.whole + m.whole
 	g.SplitGroups += m0.parts + m.parts

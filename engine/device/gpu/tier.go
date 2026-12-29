@@ -560,6 +560,10 @@ type Stats struct {
 	// AttendLaunches counts, as MatrixLaunches, the launches of a part's
 	// attention formed on the matrix unit (composer.Flash).
 	AttendLaunches [nn.NumParts]int
+	// TiledLaunches counts, as AttendLaunches, those of a part's attention
+	// formed in tiles on the float units (composer.Flash.Scalar): a device
+	// whose matrix unit the form does not take.
+	TiledLaunches [nn.NumParts]int
 	// SplitAttends counts the launches of attentions split past some
 	// history, and of their merges (composer.Flash's split); WholeAttends
 	// those same attentions' whole forms, launched below it. A call
@@ -1198,6 +1202,7 @@ func (s *Stats) add(o Stats) {
 	for i := range s.MatrixLaunches {
 		s.MatrixLaunches[i] += o.MatrixLaunches[i]
 		s.AttendLaunches[i] += o.AttendLaunches[i]
+		s.TiledLaunches[i] += o.TiledLaunches[i]
 		s.PartsReplayed[i] += o.PartsReplayed[i]
 	}
 	s.KeepFreeReads += o.KeepFreeReads

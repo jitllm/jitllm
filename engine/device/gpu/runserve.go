@@ -89,7 +89,11 @@ func rotates(gr *graph.Graph) bool {
 }
 
 // runStep is non-causal block li's served part at a call of R rows and
-// the scratch's instance it launches in (servedStep).
+// the scratch's instance it launches in (servedStep). The call's rows are
+// one run's, every row's keys and values in the one transient pair, each
+// row's span named by its descriptor: one sequence (composer.Step.Seqs), so
+// the composer may stage a tile of rows' keys once for every row of it
+// (composer.Flash).
 func (g *devTier) runStep(bs *blockScratch, l *layer, li int, p *nn.LayerPlan, R int) (sv *servedPart, inst *partInst, cp *servedPart, err error) {
 	cpl := g.capped(p)
 	// The pair holds MaxSeq+1 positions of the block's row, at least a
@@ -98,7 +102,7 @@ func (g *devTier) runStep(bs *blockScratch, l *layer, li int, p *nn.LayerPlan, R
 	pl := &l.picPool
 	tkv := g.rowSetOf(l.geo).tkv
 	pl.geom, pl.k, pl.v, pl.tab = g.kvGeomOf(p), tkv.kc, tkv.vc, bs.zero
-	sv, err = g.servedBlock(l, li, bs.cs, pl, bs.pics, bs.picsW, bs.roff, bs.calls, nil, cpl.MaxSeq, page, R, 0, bs)
+	sv, err = g.servedBlock(l, li, bs.cs, pl, bs.pics, bs.picsW, bs.roff, bs.calls, nil, cpl.MaxSeq, page, R, 1, bs)
 	if err != nil {
 		return nil, nil, nil, err
 	}

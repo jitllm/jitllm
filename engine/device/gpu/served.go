@@ -167,8 +167,9 @@ type partCode struct {
 	geom          composer.Code
 	// matrix is a kernel formed on the device's matrix unit: one the
 	// matrix pass formed whose tiles it multiplies, not the kernel that
-	// writes its rows' factor for it. attend is an attention formed there.
-	matrix, attend bool
+	// writes its rows' factor for it. attend is an attention formed there,
+	// tiled one formed in tiles on the float units (composer.Flash.Scalar).
+	matrix, attend, tiled bool
 	// split marks an attention dealt over workgroups past some history
 	// (composer.Code.Keys), its merge among them; whole the same attention
 	// formed whole, launched at the histories below.
@@ -567,7 +568,7 @@ func (g *devTier) compilePart(sl *composedPart, codes []composer.Code, rows int)
 			LiveGroup: c.LiveGroup, Work: c.Work, Band: c.Band, Cut: c.Cut, Keys: c.Keys, Parts: c.Parts}
 		f.codes = append(f.codes, partCode{k: kerns[ci], groups: c.Groups, width: c.GPU.Group[0], geom: geom,
 			matrix: slices.Contains(c.Passes, "matrix") && slices.ContainsFunc(c.GPU.Ops, func(o ir.Op) bool { return o.Kind == ir.OpTileMMA || o.Kind == ir.OpMMA }),
-			attend: slices.Contains(c.Passes, "flash"), split: c.Keys.Past > 0, whole: c.Keys.Upto > 0, sweep: c.Sweep})
+			attend: slices.Contains(c.Passes, "flash"), tiled: slices.Contains(c.Passes, "tiles"), split: c.Keys.Past > 0, whole: c.Keys.Upto > 0, sweep: c.Sweep})
 		var args []partArg
 		for _, bd := range c.Binds {
 			o := bd.Operand
@@ -1281,11 +1282,11 @@ func (sv *servedPart) launch(lc *launcher, inst *partInst, in, out []backend.Buf
 // its matrices, of its attentions, and of those its split's and its whole
 // form's where it has both; and the workgroups launched of splits whose
 // partitions follow the call's history (composer.Partitions).
-type unitLaunches struct{ matrix, attend, split, whole, parts int }
+type unitLaunches struct{ matrix, attend, tiled, split, whole, parts int }
 
 func (u *unitLaunches) add(m unitLaunches) {
 	u.matrix, u.attend, u.split, u.whole = u.matrix+m.matrix, u.attend+m.attend, u.split+m.split, u.whole+m.whole
-	u.parts += m.parts
+	u.parts, u.tiled = u.parts+m.parts, u.tiled+m.tiled
 }
 
 // bindCode binds code i of the form to the caller's inputs and outputs, the
@@ -1355,6 +1356,9 @@ func (m *unitLaunches) counted(fc *partCode, groups int) {
 	}
 	if fc.attend {
 		m.attend++
+	}
+	if fc.tiled {
+		m.tiled++
 	}
 	if fc.split {
 		m.split++
@@ -1743,6 +1747,18 @@ func (s Stats) AttendPart(k nn.Parts) int {
 	for i := range s.AttendLaunches {
 		if k&(1<<i) != 0 {
 			n += s.AttendLaunches[i]
+		}
+	}
+	return n
+}
+
+// TiledPart is how many launches of the parts of k ran an attention formed
+// in tiles on the float units (Stats.TiledLaunches).
+func (s Stats) TiledPart(k nn.Parts) int {
+	n := 0
+	for i := range s.TiledLaunches {
+		if k&(1<<i) != 0 {
+			n += s.TiledLaunches[i]
 		}
 	}
 	return n
@@ -2156,6 +2172,7 @@ func (sv *servedPart) runAs(g *devTier, lc *launcher, inst *partInst, kind nn.Pa
 	g.Steps.Serve(kind)
 	g.MatrixLaunches[kind] += matrix.matrix
 	g.AttendLaunches[kind] += matrix.attend
+	g.TiledLaunches[kind] += matrix.tiled
 	g.SplitAttends += matrix.split
 	g.WholeAttends += matrix.whole
 	g.SplitGroups += matrix.parts
@@ -2225,6 +2242,7 @@ func (sv *servedPart) cutRun(g *devTier, lc *launcher, s backend.Session, bs *bl
 	g.Steps.Serve(kind)
 	g.MatrixLaunches[kind] += ran.matrix
 	g.AttendLaunches[kind] += ran.attend
+	g.TiledLaunches[kind] += ran.tiled
 	g.SplitAttends += ran.split
 	g.WholeAttends += ran.whole
 	g.SplitGroups += ran.parts

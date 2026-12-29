@@ -732,10 +732,12 @@ func TestStatedTowerRunsOnTheCard(t *testing.T) {
 				t.Fatalf("the picture's rows over a half seam on %s sit at NMSE %.3e from the CPU device's", dev, e)
 			}
 			t.Logf("%s: a half seam (%d tower blocks on the card) at NMSE %.3e", dev, len(pixelGraphs(m).Blocks)/2, hn/hd)
+			before := g.Stats()
 			got, err := testEncodePicture(s, img)
 			if err != nil {
 				t.Fatal(err)
 			}
+			requireAttendsInTiles(t, dev, g, m, before, len(pixelGraphs(m).Blocks))
 			if st := g.Stats(); st.UnformedAtStep != 0 {
 				t.Fatalf("%d of the tower's parts formed at a step on %s, not at the placement", st.UnformedAtStep, dev)
 			}

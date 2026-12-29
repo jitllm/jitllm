@@ -263,6 +263,7 @@ func (sv *servedPart) cardRun(g *devTier, lc *launcher, bs *blockScratch, inst *
 	g.Steps.Serve(kind)
 	g.MatrixLaunches[kind] += ran.matrix
 	g.AttendLaunches[kind] += ran.attend
+	g.TiledLaunches[kind] += ran.tiled
 	g.SplitAttends += ran.split
 	g.WholeAttends += ran.whole
 	g.SplitGroups += ran.parts
