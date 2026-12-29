@@ -3,6 +3,7 @@
 package probe
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"math/rand/v2"
@@ -274,6 +275,13 @@ func chaseLatencies(w *walk, sets []int64) ([]float64, error) {
 		runtime.UnlockOSThread()
 	}
 	runtime.KeepAlive(cycles)
+	for _, c := range cycles {
+		for _, b := range c.runs {
+			if b.err != nil {
+				return nil, b.err
+			}
+		}
+	}
 	out := make([]float64, len(sets))
 	for s, t := range least {
 		if t[1] > t[0] {
@@ -313,6 +321,9 @@ func retention(r *reader, c cost.Cache, rate, start float64, evict []byte) (floa
 		times = append(times, clk.since(t0)-clock)
 	}
 	runtime.KeepAlive(buf)
+	if err := errors.Join(at.err, out.err); err != nil {
+		return 0, err
+	}
 	slices.Sort(times)
 	hit := float64(n)/c.Rate.Thread + c.Start
 	miss := float64(n)/rate + start
@@ -338,6 +349,9 @@ func cycling(r *reader, c cost.Cache, rate float64, evict []byte) (float64, erro
 		times = append(times, r.fm.clk.since(t0))
 	}
 	runtime.KeepAlive(evict)
+	if at.err != nil {
+		return 0, at.err
+	}
 	slices.Sort(times)
 	hit, miss := float64(n)/c.Rate.Thread, float64(n)/rate
 	if miss <= hit {
@@ -391,6 +405,9 @@ func streamStart(r *reader, rate float64, evict []byte) (float64, error) {
 	}
 	runtime.KeepAlive(buf)
 	runtime.KeepAlive(evict)
+	if err := errors.Join(at.err, out.err); err != nil {
+		return 0, err
+	}
 	slices.Sort(times)
 	return max(0, times[len(times)/2]-n/rate), nil
 }
@@ -420,6 +437,11 @@ func readRate(r *reader, set int64, threads int) (float64, error) {
 		runtime.KeepAlive(bufs[t])
 	}
 	secs := r.fm.clk.parallel(threads, run)
+	for _, b := range runs {
+		if b.err != nil {
+			return 0, b.err
+		}
+	}
 	return float64(set) * float64(reps) * float64(threads) / secs, nil
 }
 

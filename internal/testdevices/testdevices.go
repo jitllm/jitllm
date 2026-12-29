@@ -69,9 +69,30 @@ func current() ([]device, bool) {
 	}
 	ds, err := parse(v)
 	if err != nil {
-		panic(fmt.Sprintf("%s=%q: %v", Var, v, err))
+		return nil, true
 	}
 	return ds, true
+}
+
+// Err is why JITLLM_TEST_DEVICES cannot be read, nil when it is unset or
+// parses. A value that does not parse selects no device, and the helpers
+// that hold a test fail it with this.
+func Err() error {
+	v := strings.TrimSpace(os.Getenv(Var))
+	if v == "" {
+		return nil
+	}
+	if _, err := parse(v); err != nil {
+		return fmt.Errorf("%s=%q: %w", Var, v, err)
+	}
+	return nil
+}
+
+func requireReadable(t testing.TB) {
+	t.Helper()
+	if err := Err(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func isSelected() bool {

@@ -80,6 +80,9 @@ func TestBlockFusionAB(t *testing.T) {
 	a, aRuns := arm(fa, true)
 	b, bRuns := arm(fb, true)
 	aa := bench.AB(a, b, rounds, run)
+	if aa.Err != nil {
+		t.Fatal(aa.Err)
+	}
 	t.Logf("A/A, fused against fused, depth %d+, %d tokens a turn: %s", depth, run, aa)
 	if *aRuns == 0 || *bRuns == 0 {
 		t.Fatalf("the A/A's arms opened %d and %d fused runs: it controlled nothing", *aRuns, *bRuns)
@@ -88,6 +91,9 @@ func TestBlockFusionAB(t *testing.T) {
 		per, perRuns := arm("per-op", false)
 		fu, fuRuns := arm("fused", true)
 		r := bench.AB(per, fu, rounds, run)
+		if r.Err != nil {
+			t.Fatal(r.Err)
+		}
 		t.Logf("pass %d, depth %d+, %d tokens a turn: %s -- %s", pass, depth, run, r, rate(r))
 		if *perRuns != 0 || *fuRuns == 0 {
 			t.Fatalf("the per-op arm opened %d fused runs and the fused arm %d: the arms are not the paths they name",

@@ -86,6 +86,9 @@ type bound struct {
 	f      *formed
 	blocks [][]argWords
 	keep   [][]uint32
+	// err is the first call that failed: a run does not stop for it, the
+	// reader of the measurement asks.
+	err error
 }
 
 // bind is f's argument blocks, value v of its graph at vals[v]: each call's
@@ -180,7 +183,9 @@ func coordOf(calls []int, rows, at, ax int) int {
 func (b *bound) run() {
 	for ci, m := range b.f.mapped {
 		for i := range b.blocks[ci] {
-			m.Call((*cpu.Args)(unsafe.Pointer(&b.blocks[ci][i])))
+			if err := m.Call((*cpu.Args)(unsafe.Pointer(&b.blocks[ci][i]))); err != nil && b.err == nil {
+				b.err = err
+			}
 		}
 	}
 }

@@ -25,6 +25,8 @@ import (
 // inline with the context bound (see do and inline).
 type cudaDev struct {
 	allocCount
+	// fault is the first panic a posted request ended in, as an error.
+	fault atomic.Pointer[error]
 	// small is the pieces buffers of smallMax or less are carved from.
 	small smallPool[*cuda.Buffer]
 	// ctr is what the device counts into (Opts.Counters).
@@ -917,8 +919,8 @@ const errCUDAClosed backendError = "backend: cuda: the device is closed"
 // inline, because posting it would wait on itself forever. Such calls are
 // counted (OwnerCalls) so gates can hold the tier to issuing none.
 //
-// A panic inside a posted request is re-raised on the caller, so it names the
-// caller's stack and does not kill the owner.
+// A panic inside a posted request does not kill the owner: the first is held
+// as an error (PostedFault) and the call returns as a dropped one does.
 func (c *cudaDev) do(f func()) {
 	tid := threadID()
 	if tid >= 0 && (tid == c.owner || tid == c.in.Load() || c.inQueue(tid)) {
@@ -960,8 +962,18 @@ func (c *cudaDev) do(f func()) {
 	}
 	spinWait(done, callerSpin)
 	if pv != nil {
-		panic(pv)
+		err := fmt.Errorf("backend: cuda: a posted request panicked: %v", pv)
+		c.fault.CompareAndSwap(nil, &err)
 	}
+}
+
+// PostedFault is the first panic a posted request ended in, nil while none
+// has.
+func (c *cudaDev) PostedFault() error {
+	if e := c.fault.Load(); e != nil {
+		return *e
+	}
+	return nil
 }
 
 // inline runs f on the calling thread with the device's context made current

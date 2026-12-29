@@ -18,7 +18,9 @@ var webuiFS embed.FS
 func WithWebUI(next http.Handler) http.Handler {
 	dist, err := fs.Sub(webuiFS, "webui/dist")
 	if err != nil {
-		panic(err) // the embed pattern names this directory
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "web UI unavailable: "+err.Error(), http.StatusInternalServerError)
+		})
 	}
 	files := http.StripPrefix("/ui/", http.FileServerFS(dist))
 	mux := http.NewServeMux()

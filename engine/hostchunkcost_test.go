@@ -188,9 +188,15 @@ func TestHostPrefillChunkCost(t *testing.T) {
 		// width from itself cannot tell two widths apart.
 		aa := ca
 		aa.Name = ca.Name + "'"
-		fmt.Printf("A/A self-control: %v\n", bench.AB(ca, aa, rounds, 1))
+		self := bench.AB(ca, aa, rounds, 1)
 		one := bench.AB(ca, cb, rounds, 1)
 		two := bench.AB(ca, cb, rounds, 1)
+		for _, r := range []bench.Result{self, one, two} {
+			if r.Err != nil {
+				t.Fatal(r.Err)
+			}
+		}
+		fmt.Printf("A/A self-control: %v\n", self)
 		fmt.Printf("A/B pass 1: %v\nA/B pass 2: %v\n", one, two)
 		if d := one.Median - two.Median; d > 0.01 || d < -0.01 {
 			fmt.Printf("A/B: the two passes differ by %.4f -- a bias common to both arms, "+

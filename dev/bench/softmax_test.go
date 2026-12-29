@@ -45,6 +45,9 @@ func TestSoftmaxOnline(t *testing.T) {
 					Case{Name: "3-pass", Fn: run(oracle.Softmax)},
 					Case{Name: "online", Fn: run(oracle.SoftmaxOnline)},
 					21, 200)
+				if r.Err != nil {
+					t.Fatal(r.Err)
+				}
 				t.Log(r)
 				if !r.Stable() {
 					t.Logf("  UNSTABLE (IQR/median %.1f%%) -- reporting, not concluding",

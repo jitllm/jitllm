@@ -486,17 +486,17 @@ func (s *Instance) rowsHead(rd nn.RowsDevice, pos, slot []int, n int, logits []f
 // page store's seal mark and the noted token ids fall with it. A recurrent
 // state has no position to rewind: the caller restores it (loadRec,
 // nn.RecRewinder) before or after, which is why this is not public.
-func (s *Instance) rewind(p int) {
+func (s *Instance) rewind(p int) error {
 	if p > s.bpos[0] {
-		panic(fmt.Sprintf("model: rewind forward from %d to %d", s.bpos[0], p))
+		return fmt.Errorf("model: rewind forward from %d to %d", s.bpos[0], p)
 	}
 	// A windowed layer keeps nn.KVWindowSlack positions behind its window and
 	// releases the rest: a rewind further back would read released pages.
 	for li := s.kv.lo; li < len(s.kv.layers); li++ {
 		if pg := &s.kv.layers[li]; pg.win > 0 {
 			if j := pg.keyStart(p) / pg.p; j < pg.gone && !pg.resident(j) {
-				panic(fmt.Sprintf("model: rewind from %d to %d reaches block %d's page %d, released behind "+
-					"its window", s.bpos[0], p, li, j))
+				return fmt.Errorf("model: rewind from %d to %d reaches block %d's page %d, released behind "+
+					"its window", s.bpos[0], p, li, j)
 			}
 		}
 	}
@@ -505,4 +505,5 @@ func (s *Instance) rewind(p int) {
 	s.rewindRope(0, p)
 	s.kv.seal(p)
 	s.kv.note(p)
+	return nil
 }

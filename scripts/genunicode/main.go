@@ -456,7 +456,8 @@ func optHex(s string) uint32 {
 
 func must(err error) {
 	if err != nil {
-		panic(err)
+		fmt.Fprintln(os.Stderr, "genunicode:", err)
+		os.Exit(1)
 	}
 }
 

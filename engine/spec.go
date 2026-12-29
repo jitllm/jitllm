@@ -1055,14 +1055,20 @@ func (sp *Speculator) Next(sm *Sampler) ([]int32, error) {
 	} else if a < kd {
 		switch {
 		case !t.recurrent():
-			t.rewind(keep)
+			if err := t.rewind(keep); err != nil {
+				return nil, err
+			}
 		case sp.fault == faultKeepRejectedRec:
-			t.rewind(keep)
+			if err := t.rewind(keep); err != nil {
+				return nil, err
+			}
 		case keepRows:
 			if !t.recRestoreRow(r + a) {
 				return nil, fmt.Errorf("model: a device kept no recurrent state after row %d of the verification", r+a)
 			}
-			t.rewind(keep)
+			if err := t.rewind(keep); err != nil {
+				return nil, err
+			}
 			sp.stats.Restored++
 		default:
 			// Back to the state before this pass, and the accepted rows go
@@ -1074,7 +1080,9 @@ func (sp *Speculator) Next(sm *Sampler) ([]int32, error) {
 				}
 				return nil, fmt.Errorf("model: the device could not rewind its recurrent state: %s", why)
 			}
-			t.rewind(P)
+			if err := t.rewind(P); err != nil {
+				return nil, err
+			}
 			nextReplay = rows[:r+1+a]
 			sp.stats.Replayed += int64(len(nextReplay))
 			// A pass that carried owed rows and rejected again owes them all
@@ -1105,7 +1113,9 @@ func (sp *Speculator) Next(sm *Sampler) ([]int32, error) {
 		if sp.fault == faultKeepRejectedKV {
 			back = min(back, d.bpos[0]) // the trunk ran ahead of what it emitted
 		}
-		d.rewind(back)
+		if err := d.rewind(back); err != nil {
+			return nil, err
+		}
 		sp.owedTok = append(append(sp.owedTok, drafts[:a]...), y)
 		for j := 0; j <= a; j++ {
 			sp.owedHid = append(sp.owedHid, hid(j)...)

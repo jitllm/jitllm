@@ -240,6 +240,11 @@ func hostWork(fm former, graphAt func(size int) *graph.Graph, v uint32, short, l
 					runs[i][t].run()
 				}
 			})
+			for _, b := range runs[i] {
+				if b.err != nil {
+					return 0, 0, b.err
+				}
+			}
 			if turn == 0 || s < secs[i] {
 				secs[i] = s
 			}
@@ -486,5 +491,8 @@ func callCost(fm former) (float64, error) {
 		}
 	})
 	runtime.KeepAlive(b)
+	if b.err != nil {
+		return 0, b.err
+	}
 	return secs / calls, nil
 }
