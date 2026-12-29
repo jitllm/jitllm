@@ -36,6 +36,9 @@ func TestRunGeneratesWhereThePromptCannot(t *testing.T) {
 			return run(path, prompt, 8, 0, devs, -1, sched.Mem{}, 0, gpu.KeepFree{}, false, false, false, false,
 				&engine.Sampler{}, mediaSpec{}, nil, nil, "", 0, 0, pl, nil)
 		})
+		if err != nil && strings.Contains(err.Error(), "-devices") {
+			testdevices.NoCard(t, "run could not open -devices %s: %v", devs, err)
+		}
 		if err != nil {
 			t.Fatalf("run on %s: %v\n%s", devs, err, stderr)
 		}
