@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -134,10 +135,18 @@ func TestOneBlockRow(t *testing.T) {
 		if leave > 0 {
 			h.leave(leave)
 		}
+		rss, at := residentKiB(), time.Now()
 		e, lm, err := open(arm.name, arm.tc)
 		if err != nil {
 			t.Fatal(err)
 		}
+		took := time.Since(at)
+		var gs, gss uint64
+		if lm.gen != nil {
+			gs, gss = lm.gen.ScratchBytes(), lm.gen.StepScratchBytes()
+		}
+		t.Logf("load %s: %.2f s, the process's resident memory %+d MiB; host scratch %d KiB and step scratch %d KiB, its generation instance's %d and %d KiB",
+			arm.name, took.Seconds(), (residentKiB()-rss)>>10, lm.inst.ScratchBytes()>>10, lm.inst.StepScratchBytes()>>10, gs>>10, gss>>10)
 		*arm.e, *arm.lm = e, lm
 		defer e.Close()
 	}
@@ -402,4 +411,20 @@ func TestOneBlockRow(t *testing.T) {
 				i+1, name, perTok/1e9, r[j], gbs, 100*gbs/(hd.Bandwidth/1e9), hd.Bandwidth/1e9, []int{blocks(la), genBlocks(lb)}[j], nl)
 		}
 	}
+}
+
+// residentKiB is the process's resident memory (VmRSS), 0 where
+// /proc/self/status does not say.
+func residentKiB() int64 {
+	b, err := os.ReadFile("/proc/self/status")
+	if err != nil {
+		return 0
+	}
+	for _, ln := range strings.Split(string(b), "\n") {
+		if f := strings.Fields(ln); len(f) > 1 && f[0] == "VmRSS:" {
+			n, _ := strconv.ParseInt(f[1], 10, 64)
+			return n
+		}
+	}
+	return 0
 }
