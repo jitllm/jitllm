@@ -364,8 +364,8 @@ func decodeHeader(b []byte, size uint64, want uint32) (*Header, error) {
 	}
 	// Refused rather than repaired: a chunk that is not a power of two of at
 	// least Align makes unaligned reads, which O_DIRECT answers with EINVAL. The
-	// ceiling is the largest page array, not PageSize: a tower-only container has
-	// a degenerate PageSize of Align and megabyte vision pages.
+	// ceiling is the largest page array, not PageSize: a run's or an expert's
+	// pages may be larger than a block's.
 	page := h.PageSize
 	page = max(page, h.RunPageSize, h.ExpPageSize)
 	if h.Chunk < Align || h.Chunk&(h.Chunk-1) != 0 || (page > 0 && h.Chunk > page) {

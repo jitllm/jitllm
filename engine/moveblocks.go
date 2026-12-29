@@ -139,10 +139,22 @@ type PendingMove struct {
 // between two cards every one of them goes card to card: mv.Carried counts
 // them and mv.Homed the ones the tier would not carry, which come to host
 // memory and go up to the target at the settle.
+// heldRange is why blocks [lo, hi) are not all blocks the instance holds,
+// nil when they are.
+func (s *Instance) heldRange(lo, hi int) error {
+	if lo >= hi || !s.holdsBlock(lo) || !s.holdsBlock(hi-1) {
+		return fmt.Errorf("model: blocks %d..%d are outside this instance's %d..%d", lo, hi-1, s.heldLo, s.heldLo+len(s.layers)-1)
+	}
+	return nil
+}
+
 func (s *Instance) MoveBlocks(lo, hi int, to string) (mv BlockMove, err error) {
+	if tr := s.runOver(lo, hi); tr != nil {
+		return s.moveRunBlocks(tr, lo, hi, to)
+	}
 	defer func() { err = s.settled(err) }()
-	if lo < s.lo || hi > s.hi || lo >= hi {
-		return BlockMove{}, fmt.Errorf("model: blocks %d..%d are outside this instance's %d..%d", lo, hi-1, s.lo, s.hi-1)
+	if err := s.heldRange(lo, hi); err != nil {
+		return BlockMove{}, err
 	}
 	if s.pending != nil {
 		return BlockMove{}, fmt.Errorf("model: a move of blocks %d..%d to %s is pending",
@@ -250,8 +262,8 @@ func (s *Instance) PrepareMove(lo, hi int, to string) (*PendingMove, error) {
 	if !onCPU(to) {
 		return s.prepareMove(lo, hi, to, true)
 	}
-	if lo < s.lo || hi > s.hi || lo >= hi {
-		return nil, fmt.Errorf("model: blocks %d..%d are outside this instance's %d..%d", lo, hi-1, s.lo, s.hi-1)
+	if err := s.heldRange(lo, hi); err != nil {
+		return nil, err
 	}
 	if s.pending != nil {
 		return nil, fmt.Errorf("model: a move of blocks %d..%d to %s is pending",
@@ -527,8 +539,8 @@ func (s *Instance) prepareMove(lo, hi int, to string, place bool) (*PendingMove,
 		return nil, fmt.Errorf("model: a move of blocks %d..%d to %s is pending",
 			s.pending.lo, s.pending.hi-1, s.pending.to)
 	}
-	if lo < s.lo || hi > s.hi || lo >= hi {
-		return nil, fmt.Errorf("model: blocks %d..%d are outside this instance's %d..%d", lo, hi-1, s.lo, s.hi-1)
+	if err := s.heldRange(lo, hi); err != nil {
+		return nil, err
 	}
 	lo, hi = s.groupWhole(lo, hi)
 	var cpu []int
@@ -1127,4 +1139,41 @@ func (s *Instance) BlockHistory(li int) (perPos uint64, window int, state uint64
 		window = pg.win + pg.p
 	}
 	return perPos, window, state
+}
+
+// runOver is the run whose call blocks [lo, hi) lie in, nil when the
+// instance runs it in its own call or they lie in none.
+func (s *Instance) runOver(lo, hi int) *runState {
+	for i := range s.encoders {
+		tr := s.encoders[i].run
+		if tr == nil || tr.frame == nil || tr.frame == s.callFrame {
+			continue
+		}
+		if lo >= tr.frame.lo && hi <= tr.frame.hi {
+			return tr
+		}
+	}
+	return nil
+}
+
+// moveRunBlocks is MoveBlocks for blocks of run tr, made in its call through
+// the call's own view of the device, which it attaches on a first move to
+// a card.
+func (s *Instance) moveRunBlocks(tr *runState, lo, hi int, to string) (BlockMove, error) {
+	d := s.ldCand
+	defer s.seamFrom()
+	s.enterCall(tr)
+	defer s.leaveCall(tr)
+	if s.ld == nil {
+		if onCPU(to) {
+			return BlockMove{}, nil
+		}
+		if d == nil {
+			return BlockMove{}, fmt.Errorf("model: no device attached (SetDevice first)")
+		}
+		if err := s.offerCall(d, 0); err != nil {
+			return BlockMove{}, err
+		}
+	}
+	return s.MoveBlocks(lo, hi, to)
 }

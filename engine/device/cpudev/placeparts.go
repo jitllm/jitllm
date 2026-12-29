@@ -104,17 +104,7 @@ func (e *Exec) placeParts(p *PartsPlan) Parts {
 	if p.Entry {
 		out.Entry = NewEntry(e.dev, &e.steps, e.FormPart(p.EntryParts[0]), e.FormPart(p.EntryParts[1]), boundWeights{e.b, p.EntryW}, p.EntryWidth)
 	}
-	var in [4]Part
-	for i := range in {
-		in[i] = e.FormPart(p.Inputs[i])
-	}
-	out.Inputs = NewInputs(e.dev, &e.steps, in[0], in[1], in[2], in[3], p.Given, p.WritesX, boundWeights{e.b, p.InputsW}, p.D, p.PleW, max(p.InPlanes, 1))
-	out.Inputs.PlaneFault = e.PlaneFault
-	one, many := make([]Part, len(p.Tables)), make([]Part, len(p.Tables))
-	for i, t := range p.Tables {
-		one[i], many[i] = e.FormPart(t.One), e.FormPart(t.Many)
-	}
-	out.Tables = NewTables(e.dev, one, many, p.TablePlanes, p.TableWidths, boundWeights{e.b, p.TablesW})
+	out.Inputs, out.Tables = e.callParts(p)
 	e.kvconv = nil
 	for f, plans := range p.KV {
 		if len(plans) == 0 {
@@ -131,4 +121,19 @@ func (e *Exec) placeParts(p *PartsPlan) Parts {
 		}
 	}
 	return out
+}
+
+// callParts is a call's input rows and rotary tables, as p states them.
+func (e *Exec) callParts(p *PartsPlan) (*Inputs, *Tables) {
+	var in [4]Part
+	for i := range in {
+		in[i] = e.FormPart(p.Inputs[i])
+	}
+	inputs := NewInputs(e.dev, &e.steps, in[0], in[1], in[2], in[3], p.Given, p.WritesX, boundWeights{e.b, p.InputsW}, p.D, p.PleW, max(p.InPlanes, 1))
+	inputs.PlaneFault = e.PlaneFault
+	one, many := make([]Part, len(p.Tables)), make([]Part, len(p.Tables))
+	for i, t := range p.Tables {
+		one[i], many[i] = e.FormPart(t.One), e.FormPart(t.Many)
+	}
+	return inputs, NewTables(e.dev, one, many, p.TablePlanes, p.TableWidths, boundWeights{e.b, p.TablesW})
 }

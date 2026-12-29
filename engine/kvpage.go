@@ -545,12 +545,10 @@ type kvCache struct {
 	// share is the store this session's sealed pages are held once in
 	// (Instance.ShareKV), nil when it shares nothing.
 	share *SharedStore
-	// spent says no call reads a block's history past its own: each
-	// block's pages go when its call is done (Spent). With measure set,
-	// peak is the most the history held as a block's call ended; it walks
-	// every page, so a gate sets it and nothing else does.
-	spent, measure bool
-	peak           uint64
+	// With measure set, peak is the most the history held as a block's call
+	// ended; it walks every page, so a gate sets it and nothing else does.
+	measure bool
+	peak    uint64
 }
 
 // View is the session's view of the CPU device's history (cpudev.History).
@@ -835,8 +833,9 @@ func (s *Instance) nextCacheID() string {
 // device reading it (histcross.go).
 func (s *Instance) migrateKV(li, pos int, toDevice bool) bool {
 	// A block reading another's history has none of its own: it reads its
-	// source's, or a copy of it on its own side (histcross.go).
-	if s.ld == nil || s.readsOther(li) {
+	// source's, or a copy of it on its own side (histcross.go). A block whose
+	// keys no later call reads keeps none.
+	if s.ld == nil || s.readsOther(li) || s.callOnly(li) {
 		return true
 	}
 	defer s.migrated(li, pos, toDevice)
@@ -3497,14 +3496,14 @@ func (kv *kvCache) Rows(li, nseq int) (cpudev.HistoryBinding, error) {
 // start.
 func (kv *kvCache) KeyStart(li, pos int) int { return kv.layers[kv.src[li]].keyStart(pos) }
 
-// Spent is cpudev.History's: a history that is its run's alone (spent) lets
-// block li's pages go once its call is done, so a run holds one block's
-// keys at a time.
+// Spent is cpudev.History's: a block whose keys no later call reads
+// (kvLayout.callOnly) lets its pages go once its call is done, so a call
+// over such blocks holds one block's keys at a time.
 func (kv *kvCache) Spent(li int) {
 	if kv.measure {
 		kv.peak = max(kv.peak, kv.Bytes())
 	}
-	if !kv.spent || kv.src[li] != li {
+	if li >= len(kv.kvl.callOnly) || !kv.kvl.callOnly[li] || kv.src[li] != li {
 		return
 	}
 	pg := &kv.layers[li]

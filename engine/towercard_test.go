@@ -85,11 +85,11 @@ func towerRunsOnTheCard(t *testing.T, m *model.Model, img image.Image, ref []flo
 						t.Fatalf("%d of the chain's %d blocks on %s: %v (%s)", blocks, nb, dev, err, g.Err())
 					}
 				} else {
-					if err := runOf(s, jlm.ReadsPixels).s.SetDeviceLayers(g, blocks); err != nil {
+					if err := placeRunOn(s, jlm.ReadsPixels, g, blocks); err != nil {
 						s.Close()
 						t.Fatal(err)
 					}
-					if n := runOf(s, jlm.ReadsPixels).s.GPULayers(); n != blocks {
+					if n := runOn(s, runOf(s, jlm.ReadsPixels)); n != blocks {
 						s.Close()
 						t.Fatalf("%d of the tower's %d blocks placed on %s, want %d: %s", n, nb, dev, blocks, g.Err())
 					}

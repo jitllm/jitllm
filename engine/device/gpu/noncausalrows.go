@@ -22,8 +22,8 @@ import (
 // the budget (2.3 GB on an integrated GPU, host RAM there) was asked, and every
 // call ran all 65536 rows for a picture of a thousand.
 //
-// Placement builds the set for setStartRows rows, or the tower's MaxSeq when that
-// is smaller (a fixed-grid tower's picture). ReserveRows -- before a
+// Placement builds the set for setStartRows rows, or the run's MaxSeq when that
+// is smaller (a fixed-grid run's span). ReserveRows -- before a
 // picture's blocks run, outside any submission, as ReserveKV is for a
 // history -- moves it to the picture's rows rounded up to an eighth of the
 // power of two above them (setRowsFor): up when the picture has more rows than the set, after asking the
@@ -32,12 +32,12 @@ import (
 // large picture once does not make every later one run its rows, and calls
 // whose sizes alternate (an encoder's questions, short and long) do not
 // rebuild the set -- and compile its kernels -- at every call. A picture the budget cannot hold is
-// refused with nothing allocated, and the instance takes tower blocks to the CPU until
+// refused with nothing allocated, and the instance takes non-causal blocks to the CPU until
 // it fits (engine.Instance.reserveRows): the picture encodes on the host,
-// never out of memory. The last tower block to leave takes the set with it
-// (dropIdleTower), and so does a first block the budget refused.
+// never out of memory. The last non-causal block to leave takes the set with it
+// (dropIdleNonCausal), and so does a first block the budget refused.
 
-// setStartRows is the rows a tower's set is built for at placement, before a
+// setStartRows is the rows a non-causal set is built for at placement, before a
 // picture's size is known, and the narrowest width widthFor doubles from. It
 // is this code's choice, unmeasured.
 const setStartRows = 1024
@@ -119,17 +119,17 @@ func (g *devTier) holdsSet(k geoKey) bool {
 	return false
 }
 
-// setGrain is the finest step a tower's rows move in: a multiple of
+// setGrain is the finest step a run's rows move in: a multiple of
 // batchGrain, which every batched kernel the set runs divides. The second
 // factor of two is this code's choice, halving the widths a small picture can
 // take, each its own set of batched twins.
 const setGrain = 2 * batchGrain
 
-// setRowsFor is the rows a tower's set is built for to take a call of n rows:
+// setRowsFor is the rows a non-causal set is built for to take a call of n rows:
 // n rounded up to an eighth of the power of two at or above it, at least
 // setGrain -- at most a quarter more rows than the picture has, and a few
 // widths an octave, each its own set of batched twins -- and never past most,
-// the tower's largest grid.
+// the run's largest grid.
 func setRowsFor(n, most int) int {
 	step := setGrain
 	for step*8 < n {
@@ -170,16 +170,16 @@ func (g *devTier) prewarmSetWidths(k geoKey) {
 	if g.NoPromptPrewarm || g.vs().first == 0 {
 		return
 	}
-	towers := 0
+	runs := 0
 	for _, l := range g.layers {
 		if l != nil && l.geo == k {
-			towers++
+			runs++
 		}
 	}
-	if g.vs().warm == [2]int{g.vs().max, towers} {
+	if g.vs().warm == [2]int{g.vs().max, runs} {
 		return
 	}
-	g.vs().warm = [2]int{g.vs().max, towers}
+	g.vs().warm = [2]int{g.vs().max, runs}
 	if g.bs == nil {
 		return
 	}
@@ -211,7 +211,7 @@ func (g *devTier) prewarmSetWidths(k geoKey) {
 		}
 	}
 	if (g.vs().cap != first || g.vs().keys != 0) && !back() {
-		g.fail(fmt.Sprintf("%s; and the tower's set at its first %d rows could not be rebuilt after its widths formed: %s",
+		g.fail(fmt.Sprintf("%s; and the non-causal set at its first %d rows could not be rebuilt after its widths formed: %s",
 			why, first, g.LastErr))
 		return
 	}
@@ -266,7 +266,7 @@ func planeBytes(bs *blockScratch) int64 {
 	return n * int64(bs.arows*bs.p.NHead*bs.sstride*4)
 }
 
-// runKV is every tower k/v pair of the non-causal set in use: the shared
+// runKV is every non-causal k/v pair of the non-causal set in use: the shared
 // one (the encoder's set's) and any a block holds of its own (transientKV
 // could not share). Callers hold g.mu.
 func (g *devTier) runKV() []*kvPair {
@@ -309,7 +309,7 @@ func (g *devTier) runGrowthAt(old *blockScratch, rows, keys int) int64 {
 	for _, kvp := range g.runKV() {
 		need += int64(cache+vcache) - int64(kvp.bytes)
 	}
-	// The tower blocks' composed parts the set holds scale with its rows as
+	// The non-causal blocks' composed parts the set holds scale with its rows as
 	// its scratch does.
 	if parts := old.partBytes(); parts > 0 {
 		need += parts*int64(rc)/int64(max(old.rows, 1)) - parts
@@ -382,7 +382,7 @@ func (g *devTier) segmentSplit(k geoKey) bool {
 // reserveSetRows is ReserveRows for the set in use. Callers hold g.mu.
 func (g *devTier) reserveSetRows(n int) bool {
 	if n > g.vs().max {
-		g.fail(fmt.Sprintf("a call of %d rows on a tower whose largest grid is %d", n, g.vs().max))
+		g.fail(fmt.Sprintf("a call of %d rows on a run whose largest grid is %d", n, g.vs().max))
 		return false
 	}
 	want := g.vs().widthFor(n)
@@ -414,7 +414,7 @@ func (g *devTier) reserveSetRows(n int) bool {
 	return g.chunkRun(n, want)
 }
 
-// RowsChunk is the rows a row-chunked tower set takes a call (LayersPhase),
+// RowsChunk is the rows a row-chunked non-causal set takes a call (LayersPhase),
 // 0 when the set takes a picture whole. Read after ReserveRows.
 func (g *devTier) RowsChunk() int {
 	g.mu.Lock()
@@ -425,8 +425,8 @@ func (g *devTier) RowsChunk() int {
 	return 0
 }
 
-// runKeep is the room a streamed tower's set must leave: minSlots of the
-// widest block to swap through, 0 for a resident tower. Callers hold g.mu.
+// runKeep is the room a streamed run's set must leave: minSlots of the
+// widest block to swap through, 0 for a resident run. Callers hold g.mu.
 func (g *devTier) runKeep() int64 {
 	for li, l := range g.layers {
 		if l != nil && l.geo == g.geoCur && g.stream[li] {
@@ -436,7 +436,7 @@ func (g *devTier) runKeep() int64 {
 	return 0
 }
 
-// runWindowed reports a tower block that masks keys by row windows, which
+// runWindowed reports a non-causal block that masks keys by row windows, which
 // a row-chunked call cannot: the windows are rows of the whole picture.
 // Callers hold g.mu.
 func (g *devTier) runWindowed() bool {
@@ -451,14 +451,14 @@ func (g *devTier) runWindowed() bool {
 // chunkRun builds the non-causal set row-chunked when no whole set for a
 // picture of n rows fits: k/v pairs and score rows for want keys, the rest
 // of the scratch for a chunk of rows, the widest chunk that fits, halving
-// down to setGrain. The tower then runs a picture block by block in two
-// phases a chunk at a time (LayersPhase). Refused for windowed towers, a
+// down to setGrain. The run then runs a span block by block in two
+// phases a chunk at a time (LayersPhase). Refused for windowed runs, a
 // trunk whose decision head holds a set resized with it (geoNCTrunk), a call
 // of more than one geometry (each set would have to take the one chunk
 // RowsChunk reports), and where even the narrowest chunk does not fit.
 // Callers hold g.mu with the set in use.
 func (g *devTier) chunkRun(n, want int) bool {
-	if g.NoTowerChunks || g.runWindowed() || g.geoCur.flags&geoNCTrunk != 0 && g.hasHeadSet() ||
+	if g.NoNonCausalChunks || g.runWindowed() || g.geoCur.flags&geoNCTrunk != 0 && g.hasHeadSet() ||
 		g.segmentSplit(g.geoCur) {
 		return false
 	}
@@ -522,10 +522,10 @@ func (g *devTier) chunkRun(n, want int) bool {
 func (g *devTier) resizeRun(n, want int) bool {
 	old := g.bs
 	if old == nil {
-		g.fail("a tower block with no scratch set")
+		g.fail("a non-causal block with no scratch set")
 		return false
 	}
-	// A streamed tower swaps its blocks through the device's slots, so
+	// A streamed run swaps its blocks through the device's slots, so
 	// the set may take the room the resident ones hold but must leave
 	// minSlots of the widest block to swap through; a set that leaves
 	// fewer is refused as before, and the blocks run on the CPU.
@@ -549,7 +549,7 @@ func (g *devTier) resizeRun(n, want int) bool {
 			g.reclaim(uint64(need), -1, 0, 0)
 		}
 		if !g.room(uint64(max(need, 0))) {
-			g.failRoom(fmt.Sprintf("a picture of %d rows: the tower's set at %d rows needs about %d bytes "+
+			g.failRoom(fmt.Sprintf("a picture of %d rows: the non-causal set at %d rows needs about %d bytes "+
 				"more than it holds, and %d of %d are used", n, want, need, g.used, g.limit))
 			return false
 		}
@@ -561,12 +561,12 @@ func (g *devTier) resizeRun(n, want int) bool {
 	g.vs().keys = 0 // a whole set
 	if g.setComposedAt(&plan, want) {
 		// The estimate is an estimate: what the set really charged must
-		// still leave a streamed tower its slot, or the first page-in of
+		// still leave a streamed run its slot, or the first page-in of
 		// the call fails the device mid-picture.
 		if keep == 0 || g.slots() >= minSlots {
 			return g.headSetAt(want)
 		}
-		g.failRoom(fmt.Sprintf("a picture of %d rows: the tower's set at %d rows leaves %d block slot(s), "+
+		g.failRoom(fmt.Sprintf("a picture of %d rows: the non-causal set at %d rows leaves %d block slot(s), "+
 			"below the %d a swap needs", n, want, g.slots(), minSlots))
 	}
 	why := g.LastErr
@@ -582,8 +582,8 @@ func (g *devTier) resizeRun(n, want int) bool {
 }
 
 // runAt rebuilds the non-causal set, which is in use, at rows rows from plan
-// p (its MaxSeq the tower's largest grid): the scratch, the k/v pairs and
-// every tower block's batched twins. The old set is freed first, so a tight
+// p (its MaxSeq the run's largest grid): the scratch, the k/v pairs and
+// every non-causal block's batched twins. The old set is freed first, so a tight
 // budget can hold the new one where it could not hold both; a build the
 // budget does not hold is freed again. Callers hold g.mu and dropped the graph.
 func (g *devTier) runAt(p *nn.LayerPlan, rows int) bool {
@@ -600,7 +600,7 @@ func (g *devTier) runAt(p *nn.LayerPlan, rows int) bool {
 		return g.buildRunScratch(p) && g.setKVAt(p)
 	}()
 	if ok && g.overBudget() {
-		g.failRoom(fmt.Sprintf("the tower's set at %d rows passes the budget: %d of %d used", rows, g.used, g.limit))
+		g.failRoom(fmt.Sprintf("the non-causal set at %d rows passes the budget: %d of %d used", rows, g.used, g.limit))
 		ok = false
 	}
 	if !ok && g.bs != nil {
@@ -610,12 +610,12 @@ func (g *devTier) runAt(p *nn.LayerPlan, rows int) bool {
 	return ok
 }
 
-// runHeld reports that every tower block's composed part and its
-// instance at the set's rows are held (prewarmTower), forming them where they
+// runHeld reports that every non-causal block's composed part and its
+// instance at the set's rows are held (prewarmNonCausal), forming them where they
 // fit. Callers hold g.mu.
 func (g *devTier) runHeld() bool {
 	for li, l := range g.layers {
-		if l != nil && l.nonCausal && g.heldWith(l.geo) && g.prewarmTower(li) != "" {
+		if l != nil && l.nonCausal && g.heldWith(l.geo) && g.prewarmNonCausal(li) != "" {
 			return false
 		}
 	}
@@ -629,8 +629,8 @@ func (g *devTier) heldWith(k geoKey) bool {
 	return k == g.geoCur || g.geoCur.flags&geoNCTrunk != 0 && k.flags&geoNCHead != 0
 }
 
-// setComposedAt is runAt holding every tower block's composed part at
-// the set's rows too, as their placement does (prewarmTower): a set whose
+// setComposedAt is runAt holding every non-causal block's composed part at
+// the set's rows too, as their placement does (prewarmNonCausal): a set whose
 // parts the budget does not hold is refused here, so a picture takes a
 // chunked set rather than meeting no room at its call. Callers hold g.mu
 // and dropped the graph.
@@ -646,7 +646,7 @@ func (g *devTier) setComposedAt(p *nn.LayerPlan, rows int) bool {
 	return true
 }
 
-// setKVAt reallocates every tower k/v pair for runRowCap rows, moving its
+// setKVAt reallocates every non-causal k/v pair for runRowCap rows, moving its
 // charge by the difference. Callers hold g.mu.
 func (g *devTier) setKVAt(p *nn.LayerPlan) bool {
 	cp := g.capped(p)
@@ -667,7 +667,7 @@ func (g *devTier) setKVAt(p *nn.LayerPlan) bool {
 		kvp.bytes = 0
 		if _, held := g.claim(before + uint64(cache+vcache)); !held {
 			g.unclaim(before)
-			g.fail(fmt.Sprintf("the tower's k/v pair at %d rows: %v", cp.MaxSeq, g.shortOf(uint64(cache+vcache))))
+			g.fail(fmt.Sprintf("the non-causal k/v pair at %d rows: %v", cp.MaxSeq, g.shortOf(uint64(cache+vcache))))
 			return false
 		}
 		var err error
@@ -676,7 +676,7 @@ func (g *devTier) setKVAt(p *nn.LayerPlan) bool {
 		}
 		if err != nil {
 			g.unclaim(before)
-			g.fail(fmt.Sprintf("the tower's k/v pair at %d rows: %v", cp.MaxSeq, err))
+			g.fail(fmt.Sprintf("the non-causal k/v pair at %d rows: %v", cp.MaxSeq, err))
 			return false
 		}
 		kvp.bytes = uint64(cache + vcache)
@@ -692,10 +692,10 @@ func (g *devTier) setKVAt(p *nn.LayerPlan) bool {
 	return true
 }
 
-// dropIdleTower frees each non-causal set no block is left in: its last one
+// dropIdleNonCausal frees each non-causal set no block is left in: its last one
 // released, or a first one the budget refused after its set was built.
 // Callers hold g.mu.
-func (g *devTier) dropIdleTower() {
+func (g *devTier) dropIdleNonCausal() {
 	home := g.geoCur
 	for k, v := range g.vis {
 		if k.flags&geoNonCausal == 0 || v.cap == 0 || g.holdsSet(k) {
@@ -782,7 +782,7 @@ func (s *gpuSession) ReserveRows(li, n int) bool {
 	return s.g.ReserveRows(li, n)
 }
 
-// RowsChunk is the rows every device's row-chunked tower set takes a call,
+// RowsChunk is the rows every device's row-chunked non-causal set takes a call,
 // 0 when every set takes a picture whole (nn.RowChunker). Devices that
 // disagree report the narrowest: a phase call is cut to it on all of them.
 func (g *GPU) RowsChunk() int {

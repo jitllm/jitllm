@@ -50,6 +50,7 @@ block steers it:
 | `<!-- test: instead COMMAND -->` | before a block: run COMMAND in its place. Only for downloads: COMMAND copies the same file from the repository (`$JITLLM_REPO`) or the test model directory (`$JITLLM_TEST_MODELS`) |
 | `<!-- test: needs FILE -->` | every later block needs FILE in the test model directory (`JITLLM_MODELS`); without it they are reported missing, which fails the test except in the model-free run, where it is a named skip |
 | `<!-- test: skip REASON -->` | before a block: not run, and the reason is logged |
+| `<!-- test: when VAR REASON -->` | before a block: run only where VAR is set (`JITLLM_TEST_DEVICES` for a block that needs a GPU, `JITLLM_RECIPE_NETWORK` for one that downloads); elsewhere skipped with REASON |
 
 Run them:
 

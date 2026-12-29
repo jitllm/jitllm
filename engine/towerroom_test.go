@@ -79,10 +79,10 @@ func TestATowerPictureTheCardCannotHoldRuns(t *testing.T) {
 				if err := readyOf(s, jlm.ReadsPixels); err != nil {
 					t.Fatal(err)
 				}
-				if err := runOf(s, jlm.ReadsPixels).s.SetDeviceLayers(d, nb); err != nil {
+				if err := placeRunOn(s, jlm.ReadsPixels, d, nb); err != nil {
 					t.Fatal(err)
 				}
-				if n := runOf(s, jlm.ReadsPixels).s.GPULayers(); n != nb {
+				if n := runOn(s, runOf(s, jlm.ReadsPixels)); n != nb {
 					t.Fatalf("%d of the tower's %d blocks placed on %s with a budget of %d: %s", n, nb, dev, budget, d.Err())
 				}
 				return d, s
@@ -127,9 +127,9 @@ func TestATowerPictureTheCardCannotHoldRuns(t *testing.T) {
 				t.Fatalf("half the set's growth on %s: %v", dev, err)
 			}
 			held("row-chunked", got)
-			if st := d.Stats(); st.ChunkedSets == 0 || st.ChunkedPhases == 0 || runOf(s, jlm.ReadsPixels).s.GPULayers() != nb {
+			if st := d.Stats(); st.ChunkedSets == 0 || st.ChunkedPhases == 0 || runOn(s, runOf(s, jlm.ReadsPixels)) != nb {
 				t.Fatalf("half the set's growth on %s: %d chunked sets, %d phase calls, %d of %d blocks on the card; "+
-					"want the picture row-chunked with every block on the card", dev, st.ChunkedSets, st.ChunkedPhases, runOf(s, jlm.ReadsPixels).s.GPULayers(), nb)
+					"want the picture row-chunked with every block on the card", dev, st.ChunkedSets, st.ChunkedPhases, runOn(s, runOf(s, jlm.ReadsPixels)), nb)
 			}
 			s.Close()
 			d.Close()
@@ -141,12 +141,12 @@ func TestATowerPictureTheCardCannotHoldRuns(t *testing.T) {
 				t.Fatalf("no room for the set's growth on %s: %v", dev, err)
 			}
 			held("blocks moved to the CPU device", got)
-			ts := runOf(s, jlm.ReadsPixels).s
-			if on := ts.GPULayers(); on == nb || on == 0 || ts.Relocations() == 0 || ts.Evacuations().Declined != 0 {
+			rt := runOf(s, jlm.ReadsPixels)
+			if on := runOn(s, rt); on == nb || on == 0 || s.Relocations() == 0 || s.Evacuations().Declined != 0 {
 				t.Fatalf("no room for the set's growth on %s: %d of %d blocks on the card, %d relocated, %d declined; "+
-					"want some moved to the CPU device before the picture and none declined", dev, on, nb, ts.Relocations(), ts.Evacuations().Declined)
+					"want some moved to the CPU device before the picture and none declined", dev, on, nb, s.Relocations(), s.Evacuations().Declined)
 			}
-			t.Logf("%s: %d of %d tower blocks moved to the CPU device for the picture's room", dev, ts.Relocations(), nb)
+			t.Logf("%s: %d of %d tower blocks moved to the CPU device for the picture's room", dev, s.Relocations(), nb)
 			s.Close()
 			d.Close()
 
@@ -154,7 +154,7 @@ func TestATowerPictureTheCardCannotHoldRuns(t *testing.T) {
 			tight(d)
 			defer d.Close()
 			defer s.Close()
-			runOf(s, jlm.ReadsPixels).s.SetRelocate(false)
+			s.SetRelocate(false)
 			_, err = testEncodePicture(s, img)
 			switch {
 			case err == nil:

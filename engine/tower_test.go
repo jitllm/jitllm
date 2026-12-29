@@ -658,7 +658,7 @@ func TestANarrowTowerRunsOnTheCard(t *testing.T) {
 			if err := s.SetDevice(g); err != nil {
 				t.Fatal(err)
 			}
-			if n := runOf(s, jlm.ReadsPixels).s.GPULayers(); n != len(pixelGraphs(m).Blocks) {
+			if n := runOn(s, runOf(s, jlm.ReadsPixels)); n != len(pixelGraphs(m).Blocks) {
 				t.Fatalf("%d of the tower's %d blocks placed on %s: %s", n, len(pixelGraphs(m).Blocks), dev, g.Err())
 			}
 			for range 3 {
@@ -706,17 +706,17 @@ func TestStatedTowerRunsOnTheCard(t *testing.T) {
 			if err := s.SetDevice(g); err != nil {
 				t.Fatal(err)
 			}
-			ts := runOf(s, jlm.ReadsPixels).s
-			if n := ts.GPULayers(); n != len(pixelGraphs(m).Blocks) {
+			rt := runOf(s, jlm.ReadsPixels)
+			if n := runOn(s, rt); n != len(pixelGraphs(m).Blocks) {
 				t.Fatalf("%d of the tower's %d blocks placed on %s: %s", n, len(pixelGraphs(m).Blocks), dev, g.Err())
 			}
 			half := testInstance(t, m, 256)
 			defer half.Close()
 			half.SetDeviceFallback(false)
-			if err := runOf(half, jlm.ReadsPixels).s.SetDeviceLayers(g, len(pixelGraphs(m).Blocks)/2); err != nil {
+			if err := placeRunOn(half, jlm.ReadsPixels, g, len(pixelGraphs(m).Blocks)/2); err != nil {
 				t.Fatal(err)
 			}
-			if n := runOf(half, jlm.ReadsPixels).s.GPULayers(); n != len(pixelGraphs(m).Blocks)/2 {
+			if n := runOn(half, runOf(half, jlm.ReadsPixels)); n != len(pixelGraphs(m).Blocks)/2 {
 				t.Fatalf("%d of the tower's %d blocks placed on %s for a half seam", n, len(pixelGraphs(m).Blocks), dev)
 			}
 			hgot, err := testEncodePicture(half, img)
@@ -784,7 +784,7 @@ func TestStatedTowerRunsOnTheCard(t *testing.T) {
 				grey.Pix[i] = 128
 			}
 			pic, none := ask(img), ask(grey)
-			t.Logf("%s: %d tower blocks placed; NMSE %.3e from the CPU device's rows", dev, ts.GPULayers(), num/den)
+			t.Logf("%s: %d tower blocks placed; NMSE %.3e from the CPU device's rows", dev, runOn(s, rt), num/den)
 			t.Logf("picture %q", pic)
 			t.Logf("blank   %q", none)
 			if !strings.Contains(pic, "yellow") {
@@ -924,10 +924,10 @@ func TestTinyOpenJevTowerRunsOnTheCard(t *testing.T) {
 			for _, on := range []int{n, n / 2} {
 				s := testInstance(t, m, 2048)
 				s.SetDeviceFallback(false)
-				if err := runOf(s, jlm.ReadsPixels).s.SetDeviceLayers(g, on); err != nil {
+				if err := placeRunOn(s, jlm.ReadsPixels, g, on); err != nil {
 					t.Fatal(err)
 				}
-				if got := runOf(s, jlm.ReadsPixels).s.GPULayers(); got != on {
+				if got := runOn(s, runOf(s, jlm.ReadsPixels)); got != on {
 					t.Fatalf("%d of the tower's %d blocks placed on %s, want %d: %s", got, n, dev, on, g.Err())
 				}
 				got, err := testEncodePicture(s, img)

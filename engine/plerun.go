@@ -47,13 +47,17 @@ func (s *Instance) growPLE() {
 	s.ple = make([]float32, c.SideWidth())
 }
 
-// historySources is, for each block below hi, the block whose histories it
-// binds at their indices as its graph reads them: its own, or the block its
-// attention names (graph.Graph.ReadsHistoryOf); and the other blocks'
-// histories it reads past them (graph.Graph.ReadsMore).
+// historySources is, for each of the model's blocks, the block whose
+// histories it binds at their indices as its graph reads them: its own, or,
+// below hi, the block its attention names (graph.Graph.ReadsHistoryOf); and
+// the other blocks' histories it reads past them (graph.Graph.ReadsMore).
 func historySources(m *model.Model, hi int) ([]int, [][]graph.HistoryRead) {
-	src, more := make([]int, max(hi, 0)), make([][]graph.HistoryRead, max(hi, 0))
+	src, more := make([]int, len(m.Layers)), make([][]graph.HistoryRead, len(m.Layers))
 	for li := range src {
+		src[li] = li
+		if li >= hi {
+			continue
+		}
 		g := m.Composing().BlockGraph(li)
 		src[li], more[li] = li, g.ReadsMore()
 		if n := g.ReadsHistoryOf(); n >= 0 {
@@ -105,11 +109,12 @@ type blockWindow struct {
 	chunked bool
 }
 
-// attendWindows is each block's window in [lo, hi), as its graph states it. A
-// segment's blocks (a tower's, after the text's) attend over their own rows and slide over none.
+// attendWindows is each of the model's blocks' window, as its graph states
+// it for one in [lo, hi), none for any other. A run's blocks attend over
+// their own rows and slide over none.
 func attendWindows(m *model.Model, lo, hi int) []blockWindow {
-	out := make([]blockWindow, max(hi, 0))
-	for li := max(lo, 0); li < len(out); li++ {
+	out := make([]blockWindow, max(hi, len(m.Layers)))
+	for li := max(lo, 0); li < hi; li++ {
 		if li >= m.RunBase() {
 			continue
 		}
