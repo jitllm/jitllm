@@ -105,7 +105,7 @@ func historyBack(t *testing.T, spec string) {
 
 	words := strings.Repeat("The history of the printing press began in the workshops of the fifteenth century. ", 512)
 	ids := lm.m.Vocab.Encode(words, true)[:512]
-	burst := func(k int) {
+	burst := func(k int) error {
 		var wg sync.WaitGroup
 		errs := make([]error, n)
 		for i := range n {
@@ -121,9 +121,10 @@ func historyBack(t *testing.T, spec string) {
 		wg.Wait()
 		for i, err := range errs {
 			if err != nil {
-				t.Fatalf("burst %d, request %d of %d: %v", k+1, i+1, n, err)
+				return fmt.Errorf("burst %d, request %d of %d: %w", k+1, i+1, n, err)
 			}
 		}
+		return nil
 	}
 	// Where a burst's last steps bring back what it sent home themselves (a
 	// step reclaims on its card's room news), another burst is run, until the
@@ -135,11 +136,14 @@ func historyBack(t *testing.T, spec string) {
 	const bursts = 8
 	for k := 0; k < bursts && !(blocksLeft && headLeft); k++ {
 		e.memMu.Lock()
-		burst(k)
+		err := burst(k)
 		after, head := instBlocks(lm), headOn()
 		blocksLeft = blocksLeft || after < was
 		headLeft = headLeft || !head
 		e.memMu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
 		off, in := moves()
 		t.Logf("%s: %d of %d blocks on the card at the load, the projection there %v; %d and %v after burst %d of %d requests (%d moved off, %d brought back); %s",
 			card, was, nl, headWas, after, head, k+1, n, off, in, held())
@@ -189,7 +193,9 @@ func historyBack(t *testing.T, spec string) {
 	if now < was || headWas && !headNow {
 		owes, busy := lm.owes(), e.generating(lm)
 		var scratch, step, hist uint64
-		lm.inst.With(func(in *engine.Instance) { scratch, step, hist = in.ScratchBytes(), in.StepScratchBytes(), in.HistoryBytes() })
+		lm.inst.With(func(in *engine.Instance) {
+			scratch, step, hist = in.ScratchBytes(), in.StepScratchBytes(), in.HistoryBytes()
+		})
 		before := held()
 		got := 0
 		lm.placeAll(lm.inst, func(in *engine.Instance, _ bool) { got += in.Reclaim() })
