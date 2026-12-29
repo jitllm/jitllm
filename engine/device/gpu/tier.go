@@ -2489,13 +2489,18 @@ type devShared struct {
 	// kvCap is the scratch's position capacity: what every kernel in g.bs
 	// bakes as its stride and score-row width. Every session shares the one
 	// scratch, so it grows toward the longest context any session asked for
-	// (maxSeqAsked), at the first call of a session that asked past it
-	// (askedBy); the histories themselves are paged and are each session's
-	// own.
+	// (maxSeqAsked), at the placement that asks past it (growKVCap); the
+	// histories themselves are paged and are each session's own.
 	kvCap int
 	// maxSeqAsked is the longest context any session asked for: the ceiling
 	// kvCap grows toward and never past.
 	maxSeqAsked int
+	// kvRefused is the longest context a placement asked for whose scratch
+	// the device could not build, at roomGen kvRefusedRoom, and why: a later
+	// block asking as long is declined with it until room comes back.
+	kvRefused     int
+	kvRefusedRoom uint64
+	kvRefusedWhy  string
 	// askedBy is the longest context each session asked for on this
 	// device's blocks: a session's step grows the scratch only past its own
 	// ask, never to one a block given back left behind (Instance.reclaim).

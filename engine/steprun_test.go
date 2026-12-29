@@ -236,6 +236,22 @@ func (p *runsPlan) together(t *testing.T, m *model.Model, g *gpu.GPU) ([][]float
 // or the gate skips naming the card; with g nil, an instance on the host.
 func (p *runsPlan) placed(t *testing.T, m *model.Model, g *gpu.GPU, maxSeq int) *Instance {
 	t.Helper()
+	st := p.placedAsGiven(t, m, g, maxSeq)
+	if g == nil {
+		return st
+	}
+	if st.GPULayers() != m.Cfg.NLayer || !st.HeadOnDevice() {
+		st.Close()
+		t.Skipf("CARD TOO SMALL: %d of %d blocks, head %v -- this gate proved nothing here (%s)",
+			st.GPULayers(), m.Cfg.NLayer, st.HeadOnDevice(), g.Err())
+	}
+	return st
+}
+
+// placedAsGiven is an instance of maxSeq positions offered to g, placed
+// wherever g took it; with g nil, an instance on the host.
+func (p *runsPlan) placedAsGiven(t *testing.T, m *model.Model, g *gpu.GPU, maxSeq int) *Instance {
+	t.Helper()
 	if p.cpu == nil {
 		p.cpu = sharedCPU(t, p.opts...)
 	}
@@ -246,11 +262,6 @@ func (p *runsPlan) placed(t *testing.T, m *model.Model, g *gpu.GPU, maxSeq int) 
 	}
 	if err := st.SetDevice(g); err != nil {
 		t.Fatal(err)
-	}
-	if st.GPULayers() != m.Cfg.NLayer || !st.HeadOnDevice() {
-		st.Close()
-		t.Skipf("CARD TOO SMALL: %d of %d blocks, head %v -- this gate proved nothing here (%s)",
-			st.GPULayers(), m.Cfg.NLayer, st.HeadOnDevice(), g.Err())
 	}
 	return st
 }
