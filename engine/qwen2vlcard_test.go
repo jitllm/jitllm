@@ -3,7 +3,6 @@ package engine
 import (
 	"math"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
@@ -122,10 +121,11 @@ func pictureHeadDim(m *model.Model) int {
 // tile of rows' keys once for every row of it (composer.Flash), since unit
 // and tiled launches: a run's rows are one sequence's, and a block reading
 // its rows' windows (graph.Attrs.RowWindows) reads them in the same chain.
-// On a card whose matrix unit takes the composer's tiles (CUDA's) it runs
-// there; on one whose unit the form does not take (Vulkan on a V100, which
-// states no cooperative matrix) it runs in tiles on the float units. A block
-// in neither runs the partitions.
+// On a card whose matrix unit takes the composer's tiles (CUDA's) the form
+// holds the unit's codes beside the tiled ones and the call's rows pick
+// between them (composer.Band); on one whose unit the form does not take
+// (Vulkan on a V100, which states no cooperative matrix) it runs in tiles on
+// the float units. A block in neither runs the partitions.
 func requireAttendsInTiles(t *testing.T, dev string, d *gpu.GPU, m *model.Model, unit, tiled, blocks int) {
 	t.Helper()
 	attends, windowed := 0, 0
@@ -150,8 +150,6 @@ func requireAttendsInTiles(t *testing.T, dev string, d *gpu.GPU, m *model.Model,
 		dev, blocks, attends, windowed, at, ti, attends-at-ti, headDim)
 	switch {
 	case headDim%4 != 0:
-	case strings.HasPrefix(dev, "cuda") && (at != attends || ti != 0):
-		t.Fatalf("%s: the picture's %d attending blocks on the card ran %d attentions on the matrix unit and %d in tiles, not one each on the unit", dev, attends, at, ti)
 	case at+ti != attends:
 		t.Fatalf("%s: the picture's %d attending blocks on the card ran %d attentions on the matrix unit and %d in tiles, not one each", dev, attends, at, ti)
 	}
