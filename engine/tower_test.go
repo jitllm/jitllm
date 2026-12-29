@@ -738,7 +738,7 @@ func TestStatedTowerRunsOnTheCard(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			requireAttendsInTiles(t, dev, g, unit, tiled, len(pixelGraphs(m).Blocks), pictureHeadDim(m))
+			requireAttendsInTiles(t, dev, g, m, unit, tiled, len(pixelGraphs(m).Blocks))
 			if st := g.Stats(); st.UnformedAtStep != 0 {
 				t.Fatalf("%d of the tower's parts formed at a step on %s, not at the placement", st.UnformedAtStep, dev)
 			}
