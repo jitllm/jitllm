@@ -2758,6 +2758,7 @@ func (s *Instance) planFor(li int) *nn.LayerPlan {
 	plan.HeadDim, plan.NKVHead, plan.NRot = c.HeadDimAt(li), c.NKVHeadAt(li), c.NRotAt(li)
 	plan.NHead = c.NHeadAt(li)
 	plan.PageExperts = s.pagesExpertsAt(li)
+	plan.NoPrompts = s.opt.genOnly
 	// The block as ops, from the container: what a device serving it whole
 	// forms (front.go), nil where the front end states none. Its history's
 	// type is the pool's (Spec's KVRow, KVBlock and KVBF16), not the graph's.

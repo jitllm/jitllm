@@ -2173,7 +2173,7 @@ func (g *devTier) promptOneRow() bool {
 		return false
 	}
 	for _, l := range g.layers {
-		if l != nil && l.ok && !l.nonCausal && g.setPromptW(l.geo) < 2 {
+		if l != nil && l.ok && !l.nonCausal && !l.noPrompts && g.setPromptW(l.geo) < 2 {
 			return true
 		}
 	}

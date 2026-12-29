@@ -193,6 +193,19 @@ type Config struct {
 	// (promptComposed): the violation arm of the gate that a placement
 	// composes once.
 	ComposedWidths bool
+	// KeepsRowlessBlock places a block that leaves no prompt chunk's scratch
+	// beside it, as the tier did before such a block went to the CPU: every
+	// prompt then runs a row a call. The A arm of that decline's row and the
+	// control of its gates (server.TestOneBlockRow,
+	// server.TestABlockLeavingNoPromptRoomIsDeclined,
+	// server.TestAFullCardRunsNoBlockARowACall).
+	KeepsRowlessBlock bool
+	// NoPromptWidth finds no prompt chunk's scratch room beside a block at
+	// any width, as a card with no room for one does: the arm that meets
+	// that decline on any card (server.TestABlockLeavingNoPromptRoomIsDeclined),
+	// where a full card meets it only in a window that moves with the card
+	// and the backend.
+	NoPromptWidth bool
 	// NoPromptPrewarm leaves the exact prompt widths' kernels to the first
 	// prompt of each width (prewarmPromptWidths): the violation arm of the
 	// gate that a placed model's prompts compile nothing.
@@ -465,7 +478,11 @@ type Stats struct {
 	// SessionDeclines is blocks a session could not take because its history
 	// did not fit beside the sessions already there (see Config.Sessions).
 	SessionDeclines int
-	KVBytes         uint64 // attention history held: the contiguous caches and the pages sequences own
+	// PromptRoomDeclines is blocks declined to an instance that prefills
+	// because no prompt chunk's scratch fits beside them: an instance served
+	// for generation alone (nn.LayerPlan.NoPrompts) may hold them.
+	PromptRoomDeclines int
+	KVBytes            uint64 // attention history held: the contiguous caches and the pages sequences own
 	// KVPoolBytes is the paged pool's charge: every layer's buffers, the
 	// dummy and the free pages included -- what competes with weights for the
 	// budget, where KVBytes is what sequences hold of it.
@@ -1267,6 +1284,7 @@ func (s *Stats) add(o Stats) {
 	s.PeerLetGo += o.PeerLetGo
 	s.KeptGiven += o.KeptGiven
 	s.SessionDeclines += o.SessionDeclines
+	s.PromptRoomDeclines += o.PromptRoomDeclines
 	s.RopeTableUploads += o.RopeTableUploads
 	s.Prepacked += o.Prepacked
 	s.PrepackedBytes += o.PrepackedBytes

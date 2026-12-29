@@ -34,6 +34,8 @@ type modelOpts struct {
 	historyRoom HistoryRoom
 	// sched is WithScheduler's.
 	sched Scheduler
+	// genOnly is ForGeneration's.
+	genOnly bool
 	// pageBudget and pageBudgetSet are WithPageBudget's.
 	pageBudget    sched.Mem
 	pageBudgetSet bool

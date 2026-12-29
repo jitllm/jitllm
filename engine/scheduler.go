@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -59,6 +60,14 @@ type forgetter interface {
 // WithScheduler makes sc the scheduler that leases the sessions an instance
 // opens (Instance.NewSession); a Pool's sessions are its own.
 func WithScheduler(sc Scheduler) Option { return func(l *loadOpts) { l.opt.sched = sc } }
+
+// ForGeneration makes an instance served for generation alone: it runs no
+// prompt, so a device may hold its blocks with no prompt chunk's scratch
+// beside them (nn.LayerPlan.NoPrompts), where an instance that prefills
+// runs such a block elsewhere. A session prefills on another instance and
+// leases this one to generate, its history of the blocks placed differently
+// moving between the two. A Pool serves it for PhaseGenerate only.
+func ForGeneration() Option { return func(l *loadOpts) { l.opt.genOnly = true } }
 
 // Pool is the default Scheduler over a set of instances (Serve): it leases
 // the instance for the phase with the fewest leases that has room for the
@@ -170,6 +179,9 @@ func (pl *Pool) Serve(in *Instance, width int, phases ...Phase) error {
 		if err != nil {
 			return err
 		}
+	}
+	if in.opt.genOnly && (len(phases) == 0 || slices.Contains(phases, PhasePrefill)) {
+		return fmt.Errorf("model: an instance formed for generation (ForGeneration) serves no prefill")
 	}
 	sv := &served{in: in, width: width}
 	if len(phases) == 0 {

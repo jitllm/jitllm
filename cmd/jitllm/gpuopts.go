@@ -195,6 +195,8 @@ func gpuOptions() []gpu.Option {
 		{"JITLLM_NO_GPU_MMA", set("JITLLM_NO_GPU_MMA"), func(c *gpu.Config) { c.NoMMA = true }},
 		{"JITLLM_FLASH_REMAINDERS", os.Getenv("JITLLM_FLASH_REMAINDERS") == "1", func(c *gpu.Config) { c.FlashRemainders = true }},
 		{"JITLLM_GPU_NO_EXACT_PROMPT", set("JITLLM_GPU_NO_EXACT_PROMPT"), func(c *gpu.Config) { c.NoExactPrompt = true }},
+		{"JITLLM_GPU_NO_PROMPT_WIDTH", set("JITLLM_GPU_NO_PROMPT_WIDTH"), func(c *gpu.Config) { c.NoPromptWidth = true }},
+		{"JITLLM_GPU_KEEPS_ROWLESS", set("JITLLM_GPU_KEEPS_ROWLESS"), func(c *gpu.Config) { c.KeepsRowlessBlock = true }},
 		{"JITLLM_GPU_STREAM", set("JITLLM_GPU_STREAM"), func(c *gpu.Config) { c.StreamExperts = true }},
 		{"JITLLM_GPU_SPACE_PAGES", num("JITLLM_GPU_SPACE_PAGES") != 0,
 			func(c *gpu.Config) { c.SpacePages = num("JITLLM_GPU_SPACE_PAGES") }},

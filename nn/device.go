@@ -646,6 +646,10 @@ type LayerPlan struct {
 	// instance sets it from its page placement (pages by use rate, or a
 	// placement that names the experts' place); false holds a mixture whole.
 	PageExperts bool
+	// NoPrompts says the instance placing the block runs no prompt through
+	// it, being served for generation alone (engine.ForGeneration): a
+	// device may hold it with no prompt chunk's scratch beside it.
+	NoPrompts bool
 	// Tables are the step's rotary tables as the front end states them (the
 	// model's rotaries in order, graph.Attrs.Rotary; nil for none): what a
 	// device serving the tables forms, writing a call's RopeTables.

@@ -123,6 +123,10 @@ type layer struct {
 	// keep no history (nn.LayerPlan.NonCausal): a call over it is one whole
 	// run, submitted in its geometry's scratch set (geoNonCausal).
 	nonCausal bool
+	// noPrompts says the block was placed for an instance that runs no
+	// prompt through it (nn.LayerPlan.NoPrompts) with no prompt chunk's
+	// scratch beside it: an instance that prefills is not given it.
+	noPrompts bool
 	// windowed says the block attends inside the windowed runs its call was
 	// handed (nn.LayerPlan.Windowed, SetKeyRuns). Per block: the scratch's
 	// plan is its first block's, and Qwen2.5-VL's blocks alternate.
@@ -1824,6 +1828,16 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 				}
 			}
 		}
+		// A block held for generation alone is given to an instance that
+		// prefills once a prompt chunk's scratch fits beside it.
+		if l.noPrompts && !p.NoPrompts {
+			if !g.reserveScratch(sp, 0) {
+				g.PromptRoomDeclines++
+				g.fail(fmt.Sprintf("block %d is held for generation with no prompt chunk's scratch room beside it: its prompts would run a row a call", li))
+				return false
+			}
+			l.noPrompts = false
+		}
 		// A linear block's history is a recurrent pair, not a KV cache; a
 		// block that attends as well keeps both.
 		if l.linear {
@@ -2000,8 +2014,22 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 	// Before the block's weights: the prompt's and the step's scratch are
 	// budgeted first, with room left for this block, so a card that cannot
 	// hold both takes a block fewer -- or a narrower chunk -- rather than
-	// refusing the prompt later (scratch.go).
-	g.reserveScratch(sp, need)
+	// refusing the prompt later (scratch.go). With no chunk's scratch beside
+	// it, the block holding the card would take every prompt a row a call,
+	// the other devices' blocks with it -- and on a card that pages, every
+	// block paged in again for every row. It is declined for room: another
+	// listed device runs it, and a caller who listed none (WithCPU(false))
+	// is refused by name, as a budget below the slot a swap needs is.
+	// An instance served for generation alone runs no prompt through it,
+	// and holds it here with none.
+	rowless := !g.reserveScratch(sp, need) && !g.KeepsRowlessBlock
+	if rowless && !p.NoPrompts {
+		g.PromptRoomDeclines++
+		g.fail(fmt.Sprintf("block %d needs %d bytes and leaves no prompt chunk's scratch room beside it (%d of %d bytes charged): "+
+			"its prompts would run a row a call", li, need, g.used, g.limit))
+		noRoom = true
+		return false
+	}
 	// On a card that streams, a block that would take the slot the streamed
 	// blocks swap through joins them: one coming back from a relocation, or
 	// placed after the projection streamed others for its room.
@@ -2375,6 +2403,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 	}
 	g.charge(l.auxBytes + l.kvBytes)
 	g.KVBytes += l.kvBytes
+	l.noPrompts = rowless
 	l.ok = true
 	// The page record is built for every block, including on a model that fits,
 	// so a later demotion is expressible; the budget decides whether anything
