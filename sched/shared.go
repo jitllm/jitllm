@@ -2,6 +2,7 @@ package sched
 
 import (
 	"fmt"
+	"slices"
 )
 
 // Shared returns a view of the process's pool for cpus: one set of workers per
@@ -80,6 +81,7 @@ func SharedBeside(cpus []int, of *Pool, opts ...Option) *Pool {
 	v.beside = of != nil && of.crew != nil && of.crew.mu == c.mu
 	if !v.beside {
 		c.mu.users++
+		c.mu.views = append(c.mu.views, v)
 	}
 	v.part.Store(int64(len(c.cpus)))
 	return v
@@ -94,6 +96,9 @@ func (c *Pool) release(v *Pool) {
 		return // this view was already closed
 	}
 	c.views--
+	if !v.beside {
+		c.mu.views = slices.DeleteFunc(c.mu.views, func(o *Pool) bool { return o == v })
+	}
 	switch {
 	case v.away:
 		c.idle--

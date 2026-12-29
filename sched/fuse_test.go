@@ -101,25 +101,44 @@ func TestFusedPhaseOrder(t *testing.T) {
 	}
 }
 
-// TestFuseRefusesASharedCrew: a crew with two users never fuses, since one
-// user would hold the cores across the other's regions.
-func TestFuseRefusesASharedCrew(t *testing.T) {
+// TestFuseRefusesACrewAnotherViewRuns: a crew another view runs regions on
+// never fuses, since one user would hold the cores across the other's
+// regions; a view left idle -- a model loaded and not used -- is not such a
+// user, and a region on it refuses the next fused region.
+func TestFuseRefusesACrewAnotherViewRuns(t *testing.T) {
 	crews := NewCrews()
 	a := Shared([]int{0, 1, 2}, WithCrews(crews))
 	b := Shared([]int{0, 1, 2}, WithCrews(crews))
 	defer a.Close()
 	defer b.Close()
+	run := func(p *Pool) { p.Do(64, 1, func(int, int, int) {}) }
+	run(b)
 	if a.Fuse() {
 		a.Unfuse()
-		t.Fatal("Fuse opened a region on a crew with two views")
+		t.Fatal("Fuse opened a region on a crew another view had just run a region on")
 	}
+	if !a.Fuse() {
+		t.Fatal("Fuse refused beside a view that ran no region since the last look")
+	}
+	run(a)
+	a.Unfuse()
+	run(b)
+	if a.Fuse() {
+		a.Unfuse()
+		t.Fatal("Fuse opened a region after the other view ran one again")
+	}
+	if !a.Fuse() {
+		t.Fatal("Fuse refused once the other view was idle again")
+	}
+	a.Unfuse()
 }
 
 // TestFuseBesideItsOwnWideView: a caller's prefill view on a wider core set
 // (SharedBeside) takes turns with its decode view and leaves the decode view
 // free to fuse -- which a host whose prefill set is wider than its decode set
 // (the M4's P and E cores) never did -- while another caller's view on the
-// wider set still refuses it, and closing that view gives fusion back.
+// wider set that runs a region still refuses it, and closing that view gives
+// fusion back.
 func TestFuseBesideItsOwnWideView(t *testing.T) {
 	crews := NewCrews()
 	narrow := Shared([]int{0, 1}, WithCrews(crews))
@@ -134,6 +153,7 @@ func TestFuseBesideItsOwnWideView(t *testing.T) {
 	}
 	narrow.Unfuse()
 	other := Shared([]int{0, 1, 2, 3}, WithCrews(crews))
+	other.Do(64, 1, func(int, int, int) {})
 	if narrow.Fuse() {
 		narrow.Unfuse()
 		other.Close()

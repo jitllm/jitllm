@@ -78,14 +78,15 @@ func (p *Pool) Moved(tag uint64) bool {
 // Fuse opens a fused region on p and reports whether it did. It does not when
 // p is nil, stopped, NUMA-aware (a phase drains flat, and DoNodes' placement
 // is what such a pool is for), already fused, or a view whose cores another
-// user may want -- another view on its crew, or another caller's view on a
-// crew it takes turns with; the caller's own view beside it (SharedBeside)
-// is not one: a fused region holds the crew for its whole length, and a
-// caller holding it while waiting on a lock another session's region holds
-// would never get it back. Nor with region labels on: a profile attributes
-// generated code by the region's pprof label, which a phase does not carry, so
-// a profiled run is the per-op one. Every Fuse that returns true is paired
-// with Unfuse.
+// user may want: another view on its crew, or another caller's view on a crew
+// it takes turns with, that ran a region since a fused region last looked
+// (quiet). A fused region holds the crew for its whole length, and a caller
+// holding it while waiting on a lock another session's region holds would
+// never get it back. The caller's own view beside it (SharedBeside) is not
+// such a user, and neither is a view left idle. Nor with region labels on: a
+// profile attributes generated code by the region's pprof label, which a
+// phase does not carry, so a profiled run is the per-op one. Every Fuse that
+// returns true is paired with Unfuse.
 func (p *Pool) Fuse() bool { return p.FuseWith(nil) }
 
 // FuseWith is Fuse with l as the region's idle work (Lookahead): set once the
@@ -102,7 +103,8 @@ func (p *Pool) FuseWith(l Lookahead) bool {
 		// The crew's only user, under the registry's lock: a view opened
 		// after this point waits for the crew's turn like any region does.
 		c.crews.mu.Lock()
-		alone := c.views-c.idle == 1 && c.mu.users == 1
+		here, all := c.quiet(p)
+		alone := c.views-c.idle-here == 1 && c.mu.users-all == 1
 		c.crews.mu.Unlock()
 		if !alone {
 			return false
@@ -296,4 +298,29 @@ func (c *Pool) awaitPhase(id int, seen uint64) uint64 {
 			return c.fz.word.Load()
 		}
 	}
+}
+
+// quiet counts the views other than p, among those that are users of c's
+// turn, that ran no region since a fused region last looked at them -- a
+// model loaded and left idle -- on c itself and on every crew taking turns
+// with it, and marks what it saw. Such a view is not a user of the cores to
+// Fuse: if it runs a region again, it waits for the fused region's end, as a
+// view opened after Fuse does, and its count then refuses the next one.
+// Under crews.mu.
+func (c *Pool) quiet(p *Pool) (here, all int) {
+	for _, v := range c.mu.views {
+		if v == p || v.away {
+			continue
+		}
+		n := v.nParallel.Load()
+		if n != v.seen {
+			v.seen = n
+			continue
+		}
+		all++
+		if v.crew == c {
+			here++
+		}
+	}
+	return here, all
 }
