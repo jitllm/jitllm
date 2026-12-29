@@ -126,6 +126,16 @@ func (s *Instance) recPoint(pos int) bool {
 	return r > 0 && pos > 0 && (pos%r == 0 || pos == s.recMark)
 }
 
+// lastRecPoint is the last spaced restore point at or below end, 0 on a
+// model that keeps none.
+func (s *Instance) lastRecPoint(end int) int {
+	r := s.recEvery()
+	if r <= 0 {
+		return 0
+	}
+	return end / r * r
+}
+
 // markParting sets recMark for a cached prompt named by key: where it parts
 // from the last one, when that is inside it. The key is kept for the next.
 func (s *Instance) markParting(key []int32) {
