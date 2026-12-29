@@ -229,7 +229,10 @@ func (r *Registry) bands(ks []*Kernel, req Request) ([]band, error) {
 		}
 		return c
 	}
-	return walkBands(opts, R, own, price), nil
+	padded := func(o band) bool {
+		return o.vec == 0 && slices.ContainsFunc(ms, func(k *Kernel) bool { return k.Matrix[0] < o.tile.Cols })
+	}
+	return walkBands(opts, R, own, price, padded), nil
 }
 
 // bandForm is one form the bands take: the rows from the band below its
@@ -263,13 +266,22 @@ func formIndex(fs []bandForm, b band) int {
 // walkBands is bands' walk of the live rows 1 to R: each row's least costly
 // of opts under price, one band a run of rows of one form, and past the last
 // band own. The first row own is the least costly at ends them. A form that
-// is least costly again after another starts a band of its own.
-func walkBands(opts []band, R int, own func(rows int) int, price func(o band, rows int) int) []band {
+// is least costly again after another starts a band of its own, and from that
+// band on the walk takes only forms it has taken: the bands past a return
+// cost no form of their own to compose. A return to a padded form, a matrix
+// tile wider than a projection's outputs, ends the bands instead: measured
+// on a V100, such a band past the first run is slower than own, which price
+// does not show.
+func walkBands(opts []band, R int, own func(rows int) int, price func(o band, rows int) int, padded func(o band) bool) []band {
 	var out []band
-	cur := -1
+	cur, returned := -1, false
+	taken := make([]bool, len(opts))
 	for rows := 1; rows <= R; rows++ {
 		b, c := -1, own(rows)
 		for i, o := range opts {
+			if returned && !taken[i] {
+				continue
+			}
 			if x := price(o, rows); x < c {
 				b, c = i, x
 			}
@@ -281,7 +293,11 @@ func walkBands(opts []band, R int, own func(rows int) int, price func(o band, ro
 			out[len(out)-1].upto = rows
 			continue
 		}
-		cur = b
+		if taken[b] && padded(opts[b]) {
+			break
+		}
+		returned = returned || taken[b]
+		cur, taken[b] = b, true
 		o := opts[b]
 		o.upto = rows
 		out = append(out, o)

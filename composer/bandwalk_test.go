@@ -29,7 +29,8 @@ func TestBandWalkKeepsEveryBand(t *testing.T) {
 		o.upto = n
 		return o
 	}
-	got := walkBands([]band{a, b}, 512, own, price)
+	none := func(band) bool { return false }
+	got := walkBands([]band{a, b}, 512, own, price, none)
 	if want := []band{upto(a, 5), upto(b, 8), upto(a, 32)}; !slices.Equal(got, want) {
 		t.Fatalf("bands %+v, want %+v", got, want)
 	}
@@ -45,5 +46,56 @@ func TestBandFormsOnce(t *testing.T) {
 		{band{tile: MatrixTile{Rows: 64}, upto: 64}, 16, 2}}
 	if !slices.Equal(got, want) {
 		t.Fatalf("forms %+v, want %+v", got, want)
+	}
+}
+
+// Past a return the walk takes no form it had not taken, so no band past it
+// costs a form to compose: A, B, A, then C least costly, stays A.
+func TestBandWalkTakesNoNewFormPastAReturn(t *testing.T) {
+	a, b, c := band{tile: MatrixTile{Rows: 16}}, band{vec: 8, out: 1}, band{tile: MatrixTile{Rows: 64}}
+	price := func(o band, rows int) int {
+		switch {
+		case o.vec != 0:
+			if rows > 5 && rows <= 8 {
+				return 1
+			}
+		case o.tile.Rows == 64:
+			if rows > 16 {
+				return 0
+			}
+		default:
+			return 2
+		}
+		return 3
+	}
+	got := walkBands([]band{a, b, c}, 512, func(int) int { return 5 }, price, func(band) bool { return false })
+	a5, b8 := a, b
+	a5.upto, b8.upto = 5, 8
+	if want := []band{a5, b8}; !slices.Equal(got, want) {
+		t.Fatalf("bands %+v, want %+v", got, want)
+	}
+}
+
+// A return to a padded form ends the bands: the tile A, the vector form B,
+// then A again, where A is wider than a projection's outputs.
+func TestBandWalkStopsAtAPaddedReturn(t *testing.T) {
+	a, b := band{tile: MatrixTile{Rows: 16, Cols: 128}}, band{vec: 8, out: 1}
+	price := func(o band, rows int) int {
+		if (o.vec != 0) == (rows > 5 && rows <= 8) {
+			return 1
+		}
+		return 3
+	}
+	own := func(rows int) int {
+		if rows > 32 {
+			return 0
+		}
+		return 2
+	}
+	got := walkBands([]band{a, b}, 512, own, price, func(o band) bool { return o == a })
+	a5, b8 := a, b
+	a5.upto, b8.upto = 5, 8
+	if want := []band{a5, b8}; !slices.Equal(got, want) {
+		t.Fatalf("bands %+v, want %+v", got, want)
 	}
 }
