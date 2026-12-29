@@ -908,36 +908,8 @@ func (k *Kernel) Validate() error {
 				k.Name, i+1, k.Params[p].Elem, k.Params[p].Name, t)
 		}
 	}
-	// Per phase: a grid barrier orders a write before every later read, so
-	// the sets start again after one (gridsync.go); per task, likewise, where
-	// validateDeps has already required the wait that orders them
-	// (depsync.go).
-	var loaded, stored [maxParams]bool
-	for _, o := range k.Ops {
-		switch o.Kind {
-		case OpGridBarrier, OpDepTask:
-			for i := range loaded {
-				if loaded[i] && stored[i] {
-					return fmt.Errorf("ir: param %d is both read and written; surplus threads clamp to "+
-						"the last item and would apply the update twice -- make the kernel out of place", i)
-				}
-			}
-			loaded, stored = [maxParams]bool{}, [maxParams]bool{}
-		case OpLoad, OpLoadV:
-			if p := k.paramOf(o.Args[0]); p >= 0 {
-				loaded[p] = true
-			}
-		case OpStore, OpStoreV:
-			if p := k.paramOf(o.Args[0]); p >= 0 {
-				stored[p] = true
-			}
-		}
-	}
-	for i := range loaded {
-		if loaded[i] && stored[i] {
-			return fmt.Errorf("ir: param %d is both read and written; surplus threads clamp to "+
-				"the last item and would apply the update twice -- make the kernel out of place", i)
-		}
+	if err := k.phaseHazard(nil, false); err != nil {
+		return err
 	}
 
 	// The declared width must match the ops, in both directions: a missing
@@ -967,6 +939,87 @@ func (k *Kernel) Validate() error {
 		return fmt.Errorf("ir: %d loop(s) left open", depth)
 	}
 	return nil
+}
+
+// BindingError is a phase of a kernel writing one buffer through parameter
+// Write and reading it through parameter Other (Kernel.ValidateBinding).
+type BindingError struct {
+	Kernel       string
+	Write, Other int
+}
+
+func (e *BindingError) Error() string {
+	return fmt.Sprintf("ir: %s: params %d and %d are bound to one buffer, which a phase writes "+
+		"through %d and reads through %d; its workgroups race -- bind them apart", e.Kernel, e.Write, e.Other, e.Write, e.Other)
+}
+
+// ValidateBinding is Validate's rule that no phase reads a buffer it writes,
+// over the buffers a launch binds rather than over parameters: same reports
+// whether parameters a and b are bound to one buffer. Two parameters on one
+// buffer, a phase writing one and reading the other, race between
+// workgroups, which Validate cannot see by parameter. A buffer a phase only
+// writes, through any number of parameters, is no more refused than one
+// parameter it only writes. Where one, the kernel
+// is launched as a single workgroup, and a workgroup barrier outside any
+// loop orders every thread of the launch: it ends a phase too.
+func (k *Kernel) ValidateBinding(same func(a, b int) bool, one bool) error {
+	return k.phaseHazard(same, one)
+}
+
+// phaseHazard is a parameter a phase both reads and writes, or with same a
+// buffer it writes through one parameter and reads through another. Per phase: a grid barrier orders a write before every later read,
+// so the sets start again after one (gridsync.go); per task, likewise, where
+// validateDeps has already required the wait that orders them (depsync.go);
+// and where one, a workgroup barrier outside any loop.
+func (k *Kernel) phaseHazard(same func(a, b int) bool, one bool) error {
+	var loaded, stored [maxParams]bool
+	end := func() error {
+		for w := range stored {
+			if !stored[w] {
+				continue
+			}
+			if loaded[w] {
+				return fmt.Errorf("ir: param %d is both read and written; surplus threads clamp to "+
+					"the last item and would apply the update twice -- make the kernel out of place", w)
+			}
+			for r := range loaded {
+				if r == w || !loaded[r] || same == nil || !same(w, r) {
+					continue
+				}
+				return &BindingError{Kernel: k.Name, Write: w, Other: r}
+			}
+		}
+		loaded, stored = [maxParams]bool{}, [maxParams]bool{}
+		return nil
+	}
+	depth := 0
+	for _, o := range k.Ops {
+		switch o.Kind {
+		case OpLoop:
+			depth++
+		case OpEndLoop:
+			depth--
+		case OpBarrier:
+			if one && depth == 0 {
+				if err := end(); err != nil {
+					return err
+				}
+			}
+		case OpGridBarrier, OpDepTask:
+			if err := end(); err != nil {
+				return err
+			}
+		case OpLoad, OpLoadV, OpTileLoad:
+			if p := k.paramOf(o.Args[0]); p >= 0 {
+				loaded[p] = true
+			}
+		case OpStore, OpStoreV, OpTileStore:
+			if p := k.paramOf(o.Args[0]); p >= 0 {
+				stored[p] = true
+			}
+		}
+	}
+	return end()
 }
 
 // maxParams bounds the alias check's bookkeeping. Kernels here take a handful
