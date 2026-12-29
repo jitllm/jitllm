@@ -1792,11 +1792,6 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 			g.fail(fmt.Sprintf("block %d: offered with a graph other than the one this device holds for it", li))
 			return false
 		}
-		if l.noPrompts && !p.NoPrompts {
-			g.PromptRoomDeclines++
-			g.fail(fmt.Sprintf("block %d is held for generation with no prompt chunk's scratch room beside it: its prompts would run a row a call", li))
-			return false
-		}
 		defer func() {
 			if placed {
 				l.join(sid)
@@ -1812,6 +1807,16 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 					return false
 				}
 			}
+		}
+		// A block held for generation alone is given to an instance that
+		// prefills once a prompt chunk's scratch fits beside it.
+		if l.noPrompts && !p.NoPrompts {
+			if !g.reserveScratch(sp, 0) {
+				g.PromptRoomDeclines++
+				g.fail(fmt.Sprintf("block %d is held for generation with no prompt chunk's scratch room beside it: its prompts would run a row a call", li))
+				return false
+			}
+			l.noPrompts = false
 		}
 		// A linear block's history is a recurrent pair, not a KV cache; a
 		// block that attends as well keeps both.
