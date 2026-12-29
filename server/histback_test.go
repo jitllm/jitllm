@@ -188,7 +188,9 @@ func historyBack(t *testing.T, spec string) {
 	if now < was || headWas && !headNow {
 		owes, busy := lm.owes(), e.generating(lm)
 		var scratch, step, hist uint64
-		lm.inst.With(func(in *engine.Instance) { scratch, step, hist = in.ScratchBytes(), in.StepScratchBytes(), in.HistoryBytes() })
+		lm.inst.With(func(in *engine.Instance) {
+			scratch, step, hist = in.ScratchBytes(), in.StepScratchBytes(), in.HistoryBytes()
+		})
 		before := held()
 		got := 0
 		lm.placeAll(lm.inst, func(in *engine.Instance, _ bool) { got += in.Reclaim() })
