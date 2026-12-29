@@ -1,7 +1,6 @@
 package composer
 
 import (
-	bin "encoding/binary"
 	"fmt"
 	"math"
 	"math/rand"
@@ -9,21 +8,24 @@ import (
 	"unsafe"
 
 	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/format/layout"
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/oracle"
 )
 
 // fp8Bank is sheets sheets of rows rows of k random weights of NVFP4
-// (jlm.TypeNV4) or MXFP8 (jlm.TypeMX8) as the container lays them out, its
-// words, and the oracle's dequantized values. Each sheet's global differs,
-// so a kernel that reads one sheet's global for another's rows parts from
-// the oracle.
-func fp8Bank(t *testing.T, ty jlm.Type, sheets, rows, k int, rng *rand.Rand) ([]uint32, []float32) {
+// (jlm.TypeNV4P) or MXFP8 (jlm.TypeMX8P) as the container packs them, its
+// planes' words (a bank packed a sheet at a time), and the oracle's
+// dequantized values. Each sheet's global differs, so a kernel that reads
+// one sheet's global for another's rows parts from the oracle.
+func fp8Bank(t *testing.T, ty jlm.Type, sheets, rows, k int, rng *rand.Rand) ([3][]uint32, []float32) {
 	t.Helper()
 	want := make([]float32, sheets*rows*k)
-	var raw []byte
+	var blocks []byte
 	var err error
-	if ty == jlm.TypeNV4 {
+	q := layout.MXFP8P
+	if ty == jlm.TypeNV4P {
+		q = layout.NVFP4P
 		codes := make([]byte, sheets*rows*k/2)
 		for i := range codes {
 			codes[i] = byte(rng.Uint32())
@@ -49,7 +51,7 @@ func fp8Bank(t *testing.T, ty jlm.Type, sheets, rows, k int, rng *rand.Rand) ([]
 			global[s] = g * float32(0.1+rng.Float64()) / 2688 * 448
 			oracle.DequantNVFP4(want[s*rows*k:], codes[s*rows*k/2:], scales[s*rows*k/16:], global[s], rows, k)
 		}
-		raw, err = jlm.NV4Rows(codes, scales, global, sheets, rows, k)
+		blocks, err = jlm.NV4Blocks(codes, scales, global, sheets, rows, k)
 	} else {
 		vals := make([]byte, sheets*rows*k)
 		for i := range vals {
@@ -63,18 +65,24 @@ func fp8Bank(t *testing.T, ty jlm.Type, sheets, rows, k int, rng *rand.Rand) ([]
 			scales[i] = byte(121 + rng.Intn(6))
 		}
 		oracle.DequantMXFP8(want, vals, scales, sheets*rows, k)
-		raw, err = jlm.MX8Rows(vals, scales, sheets*rows, k)
+		blocks, err = jlm.MX8Blocks(vals, scales, sheets*rows, k)
 	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	words := make([]uint32, (len(raw)+3)/4)
-	for i := range words {
-		var b [4]byte
-		copy(b[:], raw[4*i:])
-		words[i] = bin.LittleEndian.Uint32(b[:])
+	var planes [3][]uint32
+	per := len(blocks) / sheets
+	for s := range sheets {
+		qs, d, sc, err := layout.PackWeights(q, blocks[s*per:(s+1)*per], rows, k)
+		if err != nil {
+			t.Fatal(err)
+		}
+		planes[0], planes[1], planes[2] = append(planes[0], qs...), append(planes[1], d...), append(planes[2], sc...)
 	}
-	return words, want
+	if len(planes[2]) == 0 {
+		planes[2] = []uint32{0}
+	}
+	return planes, want
 }
 
 // fp8Ref is each of rows output rows' dot of the dequantized weights w
@@ -99,10 +107,10 @@ func fp8Ref(w, x []float32, rows, k int) []float32 {
 func TestComposedCPUFP8Weights(t *testing.T) {
 	rng := rand.New(rand.NewSource(29))
 	ran := 0
-	for _, ty := range []jlm.Type{jlm.TypeNV4, jlm.TypeMX8} {
+	for _, ty := range []jlm.Type{jlm.TypeNV4P, jlm.TypeMX8P} {
 		for _, sh := range [][2]int{{16, 5}, {48, 7}, {96, 33}, {1152, 9}} {
 			K, rows := sh[0], sh[1]
-			if ty == jlm.TypeMX8 && K%32 != 0 {
+			if ty == jlm.TypeMX8P && K%32 != 0 {
 				continue
 			}
 			for _, slots := range []int{1, 14} {
@@ -125,7 +133,7 @@ func TestComposedCPUFP8Weights(t *testing.T) {
 					xs[i] = float32(rng.NormFloat64())
 				}
 				vals := map[graph.ValueID][]uint32{x: unsafe.Slice((*uint32)(unsafe.Pointer(&xs[0])), K)}
-				if err := runCPUValues(hostArm(), codes, b.G, vals, [3][]uint32{words, {0}, {0}}); err != nil {
+				if err := runCPUValues(hostArm(), codes, b.G, vals, words); err != nil {
 					t.Fatalf("%s: %v", name, err)
 				}
 				got := unsafe.Slice((*float32)(unsafe.Pointer(&vals[y][0])), rows)
@@ -152,9 +160,9 @@ func TestComposedCPUFP8Weights(t *testing.T) {
 					xs[i] = float32(rng.NormFloat64())
 				}
 				picks := []uint32{2, 1}
-				run := func(bank []uint32) []float32 {
+				run := func(bank [3][]uint32) []float32 {
 					vals := map[graph.ValueID][]uint32{x: unsafe.Slice((*uint32)(unsafe.Pointer(&xs[0])), P*K), sel: picks}
-					if err := runCPUValues(hostArm(), codes, b.G, vals, [3][]uint32{bank, {0}, {0}}); err != nil {
+					if err := runCPUValues(hostArm(), codes, b.G, vals, bank); err != nil {
 						t.Fatalf("%s: experts: %v", name, err)
 					}
 					return append([]float32(nil), unsafe.Slice((*float32)(unsafe.Pointer(&vals[y][0])), P*rows)...)
@@ -166,10 +174,11 @@ func TestComposedCPUFP8Weights(t *testing.T) {
 				if e := cpuNMSE(run(bank), want); math.IsNaN(e) || !(e < 1e-9) {
 					t.Errorf("%s: experts %.3e from the oracle", name, e)
 				}
-				mut := append([]uint32(nil), bank...)
-				per := len(bank) / E
+				mut := bank
+				mut[0] = append([]uint32(nil), bank[0]...)
+				per := len(bank[0]) / E
 				for i := 2 * per; i < 3*per; i++ {
-					mut[i] ^= 0x01010101
+					mut[0][i] ^= 0x01010101
 				}
 				if e := cpuNMSE(run(mut), want); !(e > 1e-6) {
 					t.Errorf("%s: sheet 2's bytes changed reads %.3e: the gate cannot see the sheet", name, e)
@@ -184,7 +193,7 @@ func TestComposedCPUFP8Weights(t *testing.T) {
 }
 
 // FP8Bank and FP8Ref are fp8Bank and fp8Ref for the device gates.
-func FP8Bank(t *testing.T, ty jlm.Type, sheets, rows, k int, rng *rand.Rand) ([]uint32, []float32) {
+func FP8Bank(t *testing.T, ty jlm.Type, sheets, rows, k int, rng *rand.Rand) ([3][]uint32, []float32) {
 	return fp8Bank(t, ty, sheets, rows, k, rng)
 }
 

@@ -68,8 +68,9 @@ const (
 
 	// TypeIQ4NL is GGUF's IQ4_NL, carried verbatim in its own 18-byte blocks
 	// (an f16 scale and 32 nibbles indexing quant.IQ4NLValues()). It is not
-	// packed: the only tensor that may be this type is a row table
-	// (RoleNGramTable), read a row at a time and gathered, never multiplied.
+	// packed: the only tensor that may be this type is a row table, read a
+	// row at a time and gathered, never multiplied. Every other IQ4_NL
+	// tensor is TypeIQ4.
 	TypeIQ4NL Type = 13
 
 	// TypeTQ2 is a ternary weight (GGUF's TQ2_0, into which TQ1_0 and
@@ -86,15 +87,13 @@ const (
 	// rounded.
 	TypeTQ2F Type = 15
 
-	// TypeNV4 is NVFP4 (quant.NVFP4), carried verbatim: each row its sheet's
-	// f32 global scale, then a block per 16 elements of an E4M3 scale and
-	// eight bytes of e2m1 codes (element 2j the low nibble), padded to a word
-	// (NV4RowBytes). The weight is code * scale * global.
+	// TypeNV4 is retired: NVFP4 as converters before TypeNV4P carried it,
+	// each row its global and blocks verbatim. A file holding it is refused
+	// (Retired).
 	TypeNV4 Type = 16
 
-	// TypeMX8 is MXFP8 (quant.MXFP8), carried verbatim: each row a block per
-	// 32 elements of an E8M0 exponent and 32 E4M3 values, padded to a word
-	// (MX8RowBytes). The weight is value * 2^(e-127).
+	// TypeMX8 is retired: MXFP8 as converters before TypeMX8P carried it,
+	// each row its blocks verbatim. A file holding it is refused (Retired).
 	TypeMX8 Type = 17
 
 	// TypeIQ4S is GGUF's IQ4_XS: a 4-bit plane of codes, 32-wide, eight
@@ -108,12 +107,38 @@ const (
 	// d*sc*q - dmin*m.
 	TypeQ2S Type = 19
 
-	typeMax = TypeQ2S
+	// Codes 20 to 26 are reserved: another build writes them for the
+	// importance-matrix grids (IQ2_XXS to IQ1_M), and this one refuses them
+	// rather than reading a container of one type as another.
+	typeReservedLo Type = 20
+	typeReservedHi Type = 26
+
+	// TypeIQ4 is GGUF's IQ4_NL packed: TypeIQ4S's code plane and table with
+	// TypeQ4's scales, an f16 d to each 32-wide block: the weight is
+	// d*Codes[q], the bias zero.
+	TypeIQ4 Type = 27
+	// TypeMX8P is MXFP8 packed: a byte plane of FP8-E4M3 codes, 32-wide,
+	// and TypeMX4's E8M0 d, the byte the exponent itself: the weight is
+	// 2^(e-127)*E4M3(q).
+	TypeMX8P Type = 28
+	// TypeNV4P is NVFP4 packed: TypeMX4's code plane and table at 16 wide,
+	// the block's E4M3 scale the one-byte d, four rows to a word, and the
+	// row's f32 global scale, halved, its word of the sc plane: the weight is
+	// ((Codes[q]-12)*E4M3(d))*global/2.
+	TypeNV4P Type = 29
+
+	typeMax = TypeNV4P
 )
+
+// Retired reports a code an older converter wrote and this reader refuses:
+// a blocked type it now packs. Its file is reconverted.
+func Retired(t Type) bool { return t == TypeMX8 || t == TypeNV4 }
 
 // Valid reports whether t is a code this format defines. A file carrying
 // anything else is refused rather than guessed at.
-func (t Type) Valid() bool { return t != TypeNone && t <= typeMax }
+func (t Type) Valid() bool {
+	return t != TypeNone && t <= typeMax && (t < typeReservedLo || t > typeReservedHi)
+}
 
 func (t Type) String() string {
 	switch t {
@@ -155,6 +180,12 @@ func (t Type) String() string {
 		return "iq4s"
 	case TypeQ2S:
 		return "q2s"
+	case TypeIQ4:
+		return "iq4"
+	case TypeMX8P:
+		return "mx8p"
+	case TypeNV4P:
+		return "nv4p"
 	}
 	return "type(" + itoa(uint64(t)) + ")"
 }
@@ -184,6 +215,14 @@ type TypeLayout struct {
 	// ScaleBits, where it is set, is a per-sub-block scale's width, and its
 	// minimum's above it, in place of a byte each (TypeQ2S's four).
 	ScaleBits int
+	// E4M3: a primary code is an FP8-E4M3 value, not an integer; the weight
+	// is scale*E4M3(q) (TypeMX8P). Its E8M0 d byte is the exponent as
+	// stored, 2^(b-127), 0 the subnormal 2^-127.
+	E4M3 bool
+	// ScaleE4M3: the d byte is an FP8-E4M3 scale, four rows to a word, and
+	// RowScale: each row's f32 scale is its word of the sc plane, multiplying
+	// every element (TypeNV4P).
+	ScaleE4M3, RowScale bool
 }
 
 // Layout returns the on-disk description of a packed type, and ok=false for a
@@ -222,6 +261,14 @@ func Layout(t Type) (TypeLayout, bool) {
 		return TypeLayout{Sub: 32, Planes: [2]int{4, 0}, SuperSub: 8, ScaleOff: -32, Codes: &codes}, true
 	case TypeQ2S:
 		return TypeLayout{Sub: 16, Planes: [2]int{2, 0}, SuperSub: 16, HasMin: true, ScaleBits: 4}, true
+	case TypeIQ4:
+		codes := iq4sCodes()
+		return TypeLayout{Sub: 32, Planes: [2]int{4, 0}, SuperSub: 1, Codes: &codes}, true
+	case TypeMX8P:
+		return TypeLayout{Sub: 32, Planes: [2]int{8, 0}, SuperSub: 1, E8M0: true, E4M3: true}, true
+	case TypeNV4P:
+		codes := mx4Codes()
+		return TypeLayout{Sub: 16, Planes: [2]int{4, 0}, SuperSub: 1, Bias: 12, Codes: &codes, ScaleE4M3: true, RowScale: true}, true
 	}
 	return TypeLayout{}, false
 }
@@ -936,11 +983,28 @@ func SourceType(t Type) (quant.Type, bool) {
 		return quant.IQ4_XS, true
 	case TypeQ2S:
 		return quant.Q2_K, true
+	case TypeIQ4:
+		return quant.IQ4_NL, true
+	case TypeMX8P:
+		return quant.MXFP8, true
+	case TypeNV4P:
+		return quant.NVFP4, true
 	}
 	return 0, false
 }
 
-// TypeOf is SourceType's inverse, for a converter.
+// RowTableType is the type a row table of t's elements is stored as: a row
+// table is verbatim (File.RowTable), so a packed IQ4_NL keeps its source
+// blocks; every other type is itself.
+func RowTableType(t Type) Type {
+	if t == TypeIQ4 {
+		return TypeIQ4NL
+	}
+	return t
+}
+
+// TypeOf is SourceType's inverse, for a converter; a row table takes
+// RowTableType of it.
 func TypeOf(t quant.Type) (Type, bool) {
 	switch t {
 	case quant.F32:
@@ -968,15 +1032,15 @@ func TypeOf(t quant.Type) (Type, bool) {
 	case quant.Q6_K:
 		return TypeQ6S, true
 	case quant.IQ4_NL:
-		return TypeIQ4NL, true
+		return TypeIQ4, true
 	case quant.TQ2_0:
 		return TypeTQ2, true
 	case quant.TQ2_F32:
 		return TypeTQ2F, true
 	case quant.NVFP4:
-		return TypeNV4, true
+		return TypeNV4P, true
 	case quant.MXFP8:
-		return TypeMX8, true
+		return TypeMX8P, true
 	case quant.IQ4_XS:
 		return TypeIQ4S, true
 	case quant.Q2_K:
