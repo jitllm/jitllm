@@ -818,9 +818,9 @@ type Stats struct {
 	MissUploads, MissHosted, MissUnoffered [2]int
 	// MissUpBytes and MissUpSecs are the missed expert pages the fills
 	// brought to the card and the time they took, MissHostBytes and
-	// MissHostSecs those the host ran of split steps: the rates the cost
-	// is measured at (missUploads).
-	MissUpBytes, MissUpSecs, MissHostBytes, MissHostSecs float64
+	// MissHostSecs those the host ran of split steps, by phase as
+	// MissUploads: the rates the cost is measured at (missUploads).
+	MissUpBytes, MissUpSecs, MissHostBytes, MissHostSecs [2]float64
 	// MissRatesPrimed says the miss rates started from the tune store's
 	// (primeMissRates), MissRatesFrozen that every step was priced at them.
 	MissRatesPrimed, MissRatesFrozen bool
@@ -1371,10 +1371,12 @@ func (s *Stats) add(o Stats) {
 	s.SplitMisses += o.SplitMisses
 	s.SplitFills += o.SplitFills
 	s.SplitAhead += o.SplitAhead
-	s.MissUpBytes += o.MissUpBytes
-	s.MissUpSecs += o.MissUpSecs
-	s.MissHostBytes += o.MissHostBytes
-	s.MissHostSecs += o.MissHostSecs
+	for ph := range s.MissUpBytes {
+		s.MissUpBytes[ph] += o.MissUpBytes[ph]
+		s.MissUpSecs[ph] += o.MissUpSecs[ph]
+		s.MissHostBytes[ph] += o.MissHostBytes[ph]
+		s.MissHostSecs[ph] += o.MissHostSecs[ph]
+	}
 	s.MissRatesPrimed = s.MissRatesPrimed || o.MissRatesPrimed
 	s.MissRatesFrozen = s.MissRatesFrozen || o.MissRatesFrozen
 	s.MissHostExperts += o.MissHostExperts
@@ -2455,8 +2457,10 @@ type devShared struct {
 	readsOnce sync.Once
 	reads     chan streamJob
 	readsQuit chan struct{}
-	// name is Slot.Name.
-	name string
+	// name is Slot.Name, and canon the name the device's backend and
+	// ordinal give it (canonicalName): a device opened by auto, all or a
+	// bare backend has no Slot.Name, and a placement names it by canon.
+	name, canon string
 	// borrowed says dev is another tier's (a sibling's, owner.go): Close
 	// leaves it open.
 	borrowed bool
@@ -2804,6 +2808,7 @@ func (g *GPU) addSlot(i int, s Slot) {
 		why:        why,
 		ord:        i,
 		name:       DeviceName(s.Name),
+		canon:      canonicalName(s.Dev),
 		res:        map[resKey]*resident{},
 		limit:      limit,
 		floor:      s.Floor,
@@ -3300,15 +3305,17 @@ func (g *devTier) freeStale() { freeStaleOf(g.lane) }
 
 // quantOf forwards to layout.QuantOf rather than keeping a second per-format
 // list, which went stale when a format was added. A float weight (F32, F16,
-// BF16) is served too; the device reads its raw rows (layout.FloatOf).
+// BF16) is served too; the device reads its raw rows (layout.FloatOf), and a
+// blocked type no packer takes its blocks (layout.VerbatimOf). An IQ4_NL
+// weight is packed; only a row table keeps its blocks.
 func quantOf(t quant.Type) (layout.Quant, bool) {
 	if q, ok := layout.FloatOf(t); ok {
 		return q, true
 	}
-	if q, ok := layout.VerbatimOf(t); ok {
+	if q, ok := layout.QuantOf(t); ok {
 		return q, true
 	}
-	return layout.QuantOf(t)
+	return layout.VerbatimOf(t)
 }
 
 // importing reports that a page-in on this device is a descriptor update rather

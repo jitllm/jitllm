@@ -222,7 +222,7 @@ func (Siblings) share(k, m *Kernel, g, local, lead int) {
 		}
 		bufOf[i] = -1
 		for j, x := range k.Bufs {
-			if x.Kind == BufShared && !taken[j] && x.Shape == nil && b.Shape == nil && x.Elem == b.Elem && x.Half == b.Half && x.Plane == b.Plane {
+			if x.Kind == BufShared && !taken[j] && x.Shape == nil && b.Shape == nil && x.Elem == b.Elem && x.Half == b.Half && x.Byte == b.Byte && x.Plane == b.Plane {
 				k.Bufs[j].Size, k.Bufs[j].Extent = max(x.Size, b.Size), max(x.Extent, b.Extent)
 				bufOf[i] = j
 				break

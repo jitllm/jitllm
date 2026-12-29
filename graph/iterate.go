@@ -13,12 +13,20 @@ import (
 // word read by a float term is its integer's float. A float is never read
 // as a word, a take's index is a word, a term of constants alone has no
 // type, a sum over a run is a trip's read of a float term before it, and a
-// value is carried out by a term of its own type.
+// value is carried out by a term of its own type. A run's term (IterateRun)
+// reads no sum, only a sum reads it, and no value starts or is carried out
+// by it.
 func IterateElems(g *Graph, o Op) ([]Elem, error) {
 	n := o.Attr.Taps
 	if n < 1 || len(o.In) < 1 || len(o.Out) != 1 && len(o.Out) != n || len(o.Attr.Expr) < 2*n {
 		return nil, fmt.Errorf("%d values from %d terms into %d outputs", n, len(o.Attr.Expr), len(o.Out))
 	}
+	m, err := IterateRun(g, o)
+	if err != nil {
+		return nil, err
+	}
+	w0 := g.Values[o.In[0]].Width
+	run := make([]bool, len(o.Attr.Expr))
 	val := func(j int) Elem {
 		if len(o.Out) == n {
 			return g.Values[o.Out[j]].Elem
@@ -48,14 +56,16 @@ func IterateElems(g *Graph, o Op) ([]Elem, error) {
 			}
 			switch a.Kind {
 			case ArgIn:
-				if a.Index != 0 {
+				if a.Index < 0 || a.Index >= len(o.In) || a.Index != 0 && o.Attr.Width != 0 {
 					return nil, fmt.Errorf("term %d reads table %d outside a take", k, a.Index)
 				}
-				ops = append(ops, g.Values[o.In[0]].Elem)
+				run[k] = run[k] || g.Values[o.In[a.Index]].Width != w0
+				ops = append(ops, g.Values[o.In[a.Index]].Elem)
 			case ArgTerm:
 				if a.Index < 0 || a.Index >= k {
 					return nil, fmt.Errorf("term %d reads term %d", k, a.Index)
 				}
+				run[k] = run[k] || run[a.Index]
 				ops = append(ops, es[a.Index])
 			case ArgState:
 				if k < n || a.Index < 0 || a.Index >= n {
@@ -63,8 +73,8 @@ func IterateElems(g *Graph, o Op) ([]Elem, error) {
 				}
 				ops = append(ops, val(a.Index))
 			case ArgSum:
-				if k < n || o.Attr.Width < 1 || a.Index < 0 || a.Index >= k {
-					return nil, fmt.Errorf("term %d sums term %d over runs of %d", k, a.Index, o.Attr.Width)
+				if k < n || o.Attr.Width < 1 && m < 2 || a.Index < 0 || a.Index >= k {
+					return nil, fmt.Errorf("term %d sums term %d over runs of %d", k, a.Index, max(o.Attr.Width, m))
 				}
 				if es[a.Index] != ElemF32 {
 					return nil, fmt.Errorf("term %d sums term %d, which is no float", k, a.Index)
@@ -75,6 +85,9 @@ func IterateElems(g *Graph, o Op) ([]Elem, error) {
 			default:
 				return nil, fmt.Errorf("term %d's operand %d is of kind %d", k, j, a.Kind)
 			}
+		}
+		if run[k] && (k < n || slices.ContainsFunc(tm.Args[:ar], func(a Arg) bool { return a.Kind == ArgSum })) {
+			return nil, fmt.Errorf("term %d reads the run and starts a value or reads a sum", k)
 		}
 		e := ElemU32
 		switch {
@@ -115,9 +128,39 @@ func IterateElems(g *Graph, o Op) ([]Elem, error) {
 		if next < n || next >= len(es) {
 			return nil, fmt.Errorf("value %d is carried out by term %d of %d", j, next, len(es))
 		}
+		if run[next] {
+			return nil, fmt.Errorf("value %d is carried out by term %d, which reads the run", j, next)
+		}
 		if es[next] != val(j) {
 			return nil, fmt.Errorf("value %d, of type %d, is carried out by term %d, of type %d", j, val(j), next, es[next])
 		}
 	}
 	return es, nil
+}
+
+// IterateRun is the length of the run each element of an OpIterate owns:
+// m where Width is not set and an operand past In[0] read outside a take
+// is m times In[0]'s width (m at least two), else 0. Where Width is set,
+// only In[0] is read outside a take.
+func IterateRun(g *Graph, o Op) (int, error) {
+	w0 := g.Values[o.In[0]].Width
+	m := 0
+	for k, tm := range o.Attr.Expr {
+		for j, a := range tm.Args[:min(tm.Fn.Arity(), len(tm.Args))] {
+			if a.Kind != ArgIn || a.Index < 1 || a.Index >= len(o.In) || tm.Fn == MapTake && j == 0 {
+				continue
+			}
+			w := g.Values[o.In[a.Index]].Width
+			switch {
+			case o.Attr.Width != 0:
+				return 0, fmt.Errorf("term %d reads table %d outside a take", k, a.Index)
+			case w == w0:
+			case w0 < 1 || w%w0 != 0 || m != 0 && w/w0 != m:
+				return 0, fmt.Errorf("term %d reads operand %d of %d, no run of the %d elements' (runs of %d)", k, a.Index, w, w0, m)
+			default:
+				m = w / w0
+			}
+		}
+	}
+	return m, nil
 }
