@@ -482,7 +482,7 @@ type Stats struct {
 	// because no prompt chunk's scratch fits beside them: an instance served
 	// for generation alone (nn.LayerPlan.NoPrompts) may hold them.
 	PromptRoomDeclines int
-	KVBytes         uint64 // attention history held: the contiguous caches and the pages sequences own
+	KVBytes            uint64 // attention history held: the contiguous caches and the pages sequences own
 	// KVPoolBytes is the paged pool's charge: every layer's buffers, the
 	// dummy and the free pages included -- what competes with weights for the
 	// budget, where KVBytes is what sequences hold of it.
