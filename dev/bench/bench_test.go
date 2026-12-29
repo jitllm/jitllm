@@ -51,6 +51,9 @@ func TestPhysicsGuard(t *testing.T) {
 	if err == nil {
 		t.Fatal("an impossible bandwidth claim was not refused")
 	}
+	if check(impossible, 0, 1) == nil {
+		t.Error("a claim timed at 0, under the clock's step, was not refused")
+	}
 	for _, want := range []string{"implies", "GB/s", "exceeds", "ceiling"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q is missing %q", err, want)

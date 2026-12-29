@@ -117,9 +117,11 @@ func time_(fn func(int), iters int) time.Duration {
 // cache, or a loop the compiler deleted). Panicking is correct: an impossible
 // number that is silently returned gets quoted, so the refusal is the result.
 func check(c Case, fastest time.Duration, iters int) error {
-	if c.BytesPerIter == 0 || fastest <= 0 {
+	if c.BytesPerIter == 0 {
 		return nil
 	}
+	// A run shorter than the clock's step reads 0.
+	fastest = max(fastest, time.Nanosecond)
 	threads := max(c.Threads, 1)
 	implied := float64(c.BytesPerIter) * float64(iters) / fastest.Seconds()
 	if raceEnabled {
