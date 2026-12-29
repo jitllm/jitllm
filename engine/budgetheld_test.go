@@ -100,7 +100,7 @@ func runAtBudget(t *testing.T, m *model.Model, opts []Option, spans []model.Span
 // checkpoints, whose blocks outweigh what a card holds beside them.
 func TestTheBudgetHoldsThroughAPicturePrompt(t *testing.T) {
 	const n = 8
-	for _, pair := range budgetPictureModels {
+	for _, pair := range budgetPictureModels() {
 		t.Run(pair[0], func(t *testing.T) {
 			m := openBudgetPictureModel(t, pair)
 			defer m.Close()
@@ -134,9 +134,11 @@ func TestTheBudgetHoldsThroughAPicturePrompt(t *testing.T) {
 }
 
 // budgetPictureModels are the real picture models the budget gates run.
-var budgetPictureModels = [][2]string{
-	{"SmolVLM-256M-Instruct-Q8_0.gguf", "mmproj-SmolVLM-256M-Instruct-Q8_0.gguf"},
-	{"Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf", "mmproj-Qwen2.5-VL-3B-Instruct-Q8_0.gguf"},
+func budgetPictureModels() [][2]string {
+	return [][2]string{
+		{"SmolVLM-256M-Instruct-Q8_0.gguf", "mmproj-SmolVLM-256M-Instruct-Q8_0.gguf"},
+		{"Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf", "mmproj-Qwen2.5-VL-3B-Instruct-Q8_0.gguf"},
+	}
 }
 
 // openBudgetPictureModel opens pair's text model and projector as one model.
@@ -162,7 +164,7 @@ func openBudgetPictureModel(t *testing.T, pair [2]string) *model.Model {
 // a step), the card pages and never spends past its budget, and each
 // session's logits are its own on the unbudgeted card, run alone.
 func TestAPictureStepsBesideDecodeUnderABudget(t *testing.T) {
-	for _, pair := range budgetPictureModels {
+	for _, pair := range budgetPictureModels() {
 		t.Run(pair[0], func(t *testing.T) {
 			m := openBudgetPictureModel(t, pair)
 			defer m.Close()
