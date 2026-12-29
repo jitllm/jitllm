@@ -2483,8 +2483,10 @@ type devShared struct {
 	readsOnce sync.Once
 	reads     chan streamJob
 	readsQuit chan struct{}
-	// name is Slot.Name.
-	name string
+	// name is Slot.Name, and canon the name the device's backend and
+	// ordinal give it (canonicalName): a device opened by auto, all or a
+	// bare backend has no Slot.Name, and a placement names it by canon.
+	name, canon string
 	// borrowed says dev is another tier's (a sibling's, owner.go): Close
 	// leaves it open.
 	borrowed bool
@@ -2832,6 +2834,7 @@ func (g *GPU) addSlot(i int, s Slot) {
 		why:        why,
 		ord:        i,
 		name:       DeviceName(s.Name),
+		canon:      canonicalName(s.Dev),
 		res:        map[resKey]*resident{},
 		limit:      limit,
 		floor:      s.Floor,

@@ -13,16 +13,15 @@ import (
 	"github.com/jitllm/jitllm/nn"
 )
 
-// Rows apart from any block (nn.ComposedRows, nn.RowsPart): the tower's
-// entry over a picture and its projector over its last block's rows, a
-// prediction block's entry over its tokens and the trunk's hidden rows
-// (nn.ComposedMTP), graphs of generic ops the model states, formed by the
-// composer and run on the card holding the highest block, in a submission
-// of their own, the rows uploaded and read back. The weights are held for
-// the model as the head is, at no block's slot; a call forms nothing past
-// the first.
+// Rows apart from any block's step (nn.ComposedRows, nn.RowsPart): a
+// chained run's block over its input's rows, a prediction block's entry
+// over its tokens and the trunk's hidden rows (nn.ComposedMTP), graphs of
+// generic ops the model states, formed by the composer and run on the card
+// holding the highest block, in a submission of their own, the rows
+// uploaded and read back. The weights are held for the model as the head
+// is, at no block's slot; a call forms nothing past the first.
 
-// rowsState is a card's picture rows: the weights and vectors it holds of
+// rowsState is a card's rows parts: the weights and vectors it holds of
 // them, the buffers a call binds, and the call a submission runs.
 type rowsState struct {
 	w map[resKey]*resident
@@ -269,6 +268,9 @@ func (g *devTier) RunRows(p *nn.RowsPart, live int, req, pos, toks []uint32, out
 		return false
 	}
 	rs.bindTables(sv)
+	// The call's rows choose its codes and size their launches: a code
+	// combining across threads is held to them by its launch alone.
+	sv.rows = live
 	rs.sv, rs.kind = sv, kind
 	rs.inB, rs.outB = f32b(in[0]), f32b(out[:on*outW])
 	for j, x := range in[1:] {

@@ -790,6 +790,11 @@ type LayerPlan struct {
 	// one. It is offered to the device like any other block so the decision
 	// stays on the device's side of the seam.
 	Recurrent RecurrentPlan
+	// Speculates says the instance may speculate: a linear block's device
+	// forms its keep form when it places the block (RecKeepPreparer). A
+	// block placed without it has none, and a speculation over it rewinds
+	// by replay.
+	Speculates bool
 	// NoFFN is a block that is its mixer alone (plain Mamba-2, a Nemotron-H
 	// mixer layer): it ends at the first residual add, and its FFN weights,
 	// norm and kernels are absent.
@@ -1861,10 +1866,11 @@ type RecRowKeeper interface {
 }
 
 // RecKeepPreparer is a RecRowKeeper that prepares before its calls keep
-// their rows: the forms that store them and room for calls of up to rows
-// rows (RecKeepPrep), when a speculation starts -- never at a step. It keeps
-// them only in a call that runs as one rows step (RowsDevice.LayersRows),
-// whose forms those are.
+// their rows: the instances of the forms that store them, which its
+// placement formed, and room for calls of up to rows rows (RecKeepPrep),
+// when a speculation starts -- composing nothing. It keeps them only in a
+// call that runs as one rows step (RowsDevice.LayersRows), whose forms those
+// are.
 type RecKeepPreparer interface {
 	RecKeepPrep(rows int) error
 }

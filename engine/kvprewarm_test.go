@@ -10,6 +10,7 @@ import (
 	"github.com/jitllm/jitllm/sched"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/nn"
 )
@@ -203,9 +204,12 @@ func TestALongPromptGrowsEachPoolOnce(t *testing.T) {
 // card's budget grows each KV pool to what the room holds, every layer alike,
 // and then evicts, without carrying the layers through host memory for one
 // another chunk after chunk: Stats.KVHostCopies across the Prefill is at most
-// the blocks placed, and the answer is the unbounded run's. The budget is the
-// unbounded run's less three eighths of its pools, so the prompt must evict or
-// the gate proves nothing.
+// the blocks placed, and the answer is that of a run whose history fits. A
+// budget is cut once the blocks are placed, to what they hold without their optional parts
+// (which go before any history does) and five eighths of what the unbounded
+// run's pools grew by, so the prompt must evict or the gate proves nothing. A
+// budget stated at open is placed under instead, and narrows what it reserves.
+// One card: a budget is each card's, and the counters are their sum.
 func TestANearLimitPromptCopiesEachPoolOnce(t *testing.T) {
 	p := testmodels.Path("Llama-3.2-1B-Instruct-Q4_K_M.jlm")
 	if src := testmodels.Path("Llama-3.2-1B-Instruct-Q4_K_M.gguf"); fileExists(src) {
@@ -224,14 +228,10 @@ func TestANearLimitPromptCopiesEachPoolOnce(t *testing.T) {
 		logits             []float32
 		placed             int
 		copies, grows, evs int
-		after, pool        uint64
+		after, pool, grown uint64
 	}
-	run := func(budget uint64) arm {
-		opts := []gpu.Option{gpu.WithDeviceTune(gpu.TuneOff)}
-		if budget > 0 {
-			opts = append(opts, gpu.WithBudget(sched.Bytes(budget)))
-		}
-		g, err := openGPU(t, opts...)
+	run := func(growth uint64) arm {
+		g, err := openGPU(t, gpu.WithDevices(testdevices.One("gpu:0")), gpu.WithDeviceTune(gpu.TuneOff))
 		if err != nil || g == nil {
 			noDevice(t, "device", err)
 		}
@@ -239,6 +239,12 @@ func TestANearLimitPromptCopiesEachPoolOnce(t *testing.T) {
 		st := testInstance(t, m, len(in)+2*nn.MaxDevicePrefillChunk, WithKVF16(false))
 		defer st.Close()
 		st.SetDevice(g)
+		if growth > 0 {
+			st := g.Stats()
+			if _, err := g.SetBudget(st.BudgetUsed - st.OptionalBytes + growth); err != nil {
+				t.Fatal(err)
+			}
+		}
 		s0 := g.Stats()
 		lg, err := st.Prefill(in)
 		if err != nil {
@@ -246,15 +252,23 @@ func TestANearLimitPromptCopiesEachPoolOnce(t *testing.T) {
 		}
 		s1 := g.Stats()
 		return arm{append([]float32(nil), lg...), st.GPULayers(), s1.KVHostCopies - s0.KVHostCopies,
-			s1.KVGrows - s0.KVGrows, s1.KVEvictions - s0.KVEvictions, g.Bytes(), s1.KVPoolBytes}
+			s1.KVGrows - s0.KVGrows, s1.KVEvictions - s0.KVEvictions, g.Bytes(), s1.KVPoolBytes,
+			s1.KVPoolBytes - s0.KVPoolBytes}
 	}
 	free := run(0)
 	if free.placed != m.Cfg.NLayer || free.pool == 0 {
 		t.Skipf("CARD TOO SMALL: %d of %d blocks placed, pools %d bytes -- this gate proved nothing", free.placed, m.Cfg.NLayer, free.pool)
 	}
-	tight := run(free.after - free.pool*3/8)
-	t.Logf("a %d-row prompt %d bytes short of the unbounded run (pools %d): %d host copies, %d growths, %d evictions, %d blocks placed (unbounded: %d host copies, %d growths)",
-		len(in), free.pool*3/8, free.pool, tight.copies, tight.grows, tight.evs, tight.placed, free.copies, free.grows)
+	// The answer is held to a run cut the same way with room for the whole
+	// history: without the optional parts a card runs other forms, whose
+	// sums are another order's.
+	whole := run(free.grown + free.grown/4)
+	if whole.evs != 0 || whole.placed != free.placed {
+		t.Fatalf("with room for the history: %d eviction(s), %d blocks placed of %d", whole.evs, whole.placed, free.placed)
+	}
+	tight := run(free.grown * 5 / 8)
+	t.Logf("a %d-row prompt %d bytes of pool growth short of the unbounded run (pools %d): %d host copies, %d growths, %d evictions, %d blocks placed (unbounded: %d host copies, %d growths)",
+		len(in), free.grown-free.grown*5/8, free.pool, tight.copies, tight.grows, tight.evs, tight.placed, free.copies, free.grows)
 	if tight.placed != free.placed {
 		t.Fatalf("%d blocks placed at the tight budget, %d unbounded", tight.placed, free.placed)
 	}
@@ -264,10 +278,12 @@ func TestANearLimitPromptCopiesEachPoolOnce(t *testing.T) {
 	if tight.copies > tight.placed {
 		t.Errorf("the prompt carried pools through host memory %d time(s) over %d blocks", tight.copies, tight.placed)
 	}
-	if a, b := argmax(tight.logits), argmax(free.logits); a != b {
-		t.Errorf("the next token is %d, the unbounded run's %d", a, b)
+	if a, b := argmax(tight.logits), argmax(whole.logits); a != b {
+		t.Errorf("the next token is %d, %d where the history fits", a, b)
 	}
-	if e, worst := nmseOf(tight.logits, free.logits); !(e < 1e-4) {
-		t.Errorf("logits against the unbounded run's NMSE %.2e (worst %.2e)", e, worst)
+	// A card reads an evicted history in another order of sums, within its
+	// band; a page that came home wrong reads tenths.
+	if e, worst := nmseOf(tight.logits, whole.logits); !(e < mlaDeviceNMSE) {
+		t.Errorf("logits against the run whose history fits: NMSE %.2e (worst %.2e)", e, worst)
 	}
 }

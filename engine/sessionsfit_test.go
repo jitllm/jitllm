@@ -39,7 +39,10 @@ func TestACardHoldsTheSessionsItsRoomStates(t *testing.T) {
 	ids = ids[:ctxLen]
 	run := func(t *testing.T, room int) (held int, perSession uint64) {
 		t.Helper()
-		g, err := openGPU(t, gpu.WithDevices(testdevices.One("cuda:0")), gpu.WithDeviceTune(gpu.TuneOff))
+		// No step width: the rows' walks it forms are optional parts the card
+		// gives back before any history goes home, and their room would hold
+		// sessions the budget never stated.
+		g, err := openGPU(t, gpu.WithDevices(testdevices.One("cuda:0")), gpu.WithDeviceTune(gpu.TuneOff), noStepWidth())
 		if err != nil || g == nil {
 			noDevice(t, "device", err)
 		}
@@ -94,6 +97,9 @@ func TestACardHoldsTheSessionsItsRoomStates(t *testing.T) {
 			t.Fatal(err)
 		}
 		st = g.Stats()
+		if st.OptionalBytes != 0 {
+			t.Fatalf("the card holds %d bytes of optional parts it would give back before any history: the room is not the history's", st.OptionalBytes)
+		}
 		perSession = st.KVBytes
 		if _, err := g.SetBudget(st.BudgetUsed + uint64(room)*perSession + perSession/2); err != nil {
 			t.Fatal(err)
