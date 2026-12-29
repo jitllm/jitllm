@@ -49,9 +49,9 @@ func onTheCPU(s *Instance, ks []int, f func()) {
 // requirePartsOn holds run tr's head and taps to the blocks they read.
 // Where on, every block is on card g: every one is a part of g, each run
 // there by the encode that moved g's served rows from served. Where not,
-// each goes with its own block: a part of a card only where the block it
-// reads is on one, and where that block is, a part of the card or declined
-// there by name.
+// each goes with its own block: formed on a card only where the block it
+// reads is on one (a form left behind on a card counts), and where that
+// block is, a part of the card or declined there by name.
 func requirePartsOn(t *testing.T, s *Instance, tr *runState, g *gpu.GPU, on bool, served int) {
 	t.Helper()
 	want, ran := 1+len(tr.run.Graphs.Taps), g.Stats().Steps.Served[nn.PartRows]-served
@@ -67,7 +67,7 @@ func requirePartsOn(t *testing.T, s *Instance, tr *runState, g *gpu.GPU, on bool
 	held := 0
 	for _, k := range headAndTaps(tr) {
 		li := s.rowParts[k].block
-		carded, blockOn := s.rowsCardOf(k) != nil, onDevice(s, li)
+		carded, blockOn := s.rowParts[k].part != nil, onDevice(s, li)
 		if carded {
 			held++
 		}
