@@ -206,6 +206,15 @@ func serve(args []string) {
 	reoffer := fs.Bool("reoffer", true,
 		"offer a card the blocks it declined for room at a load again once it has room: a budget raised, "+
 			"another model or session on it closed")
+	memWatch := fs.Bool("memory-watch", true,
+		"watch every card's free memory and the host's, and once a change holds for -memory-window move the "+
+			"hottest models' blocks onto a card's room and grow the host's page budgets; memory taken below a "+
+			"card's floor moves what was grown back off (.notes/design/memory-watch-policy.md)")
+	memWindow := fs.Duration("memory-window", server.DefaultMemoryWindow,
+		"how long another program's change in free memory must hold before -memory-watch acts on it")
+	memFloor := fs.String("memory-floor", "512M",
+		"what -memory-watch keeps free on a card -keep-free gives no floor: room past it is grown into, and "+
+			"memory taken below it gives the growth back")
 	loadCores := fs.Int("load-cores", 0,
 		"the CPU cores a model loading beside another composes on, every other model's CPU work running on the rest "+
 			"for the composition's length: 0 the engine's default, -1 none lent (the load composes on every core)")
@@ -304,6 +313,10 @@ func serve(args []string) {
 		budget = b
 	}
 
+	memFloorBytes, err := gpu.ParseBytes(*memFloor)
+	if err != nil {
+		fatal("-memory-floor: %v", err)
+	}
 	keep, err := gpu.ParseKeepFree(*keepFree)
 	if err != nil {
 		fatal("-keep-free: %v", err)
@@ -400,6 +413,9 @@ func serve(args []string) {
 		Stores:           stores,
 		KVF16:            kvWidth,
 		NoReoffer:        !*reoffer,
+		NoMemoryWatch:    !*memWatch,
+		MemoryWindow:     *memWindow,
+		MemoryFloor:      memFloorBytes,
 		LoadCores:        *loadCores,
 		ComposeKeep:      *composeKeep,
 		KeepFree:         keep,

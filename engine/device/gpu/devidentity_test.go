@@ -216,7 +216,12 @@ func TestTheRealEnumerationCountsEachCardOnce(t *testing.T) {
 // TestAllDevicesOffersEachCardOnce runs the default set (`-devices all`)
 // through the real enumeration. backend.Open returns one device per backend,
 // while allDevices enumerates every ordinal and Vulkan index, so both lists
-// are gated.
+// are gated. A card CUDA counts and offers through Vulkan is one whose CUDA
+// context the driver refused for memory (another program holding it full):
+// CUDA is asked for it again, and must refuse it for memory.
+//
+// VIOLATION SIGNATURE. allDevices without its CUDA devices offers every card
+// through Vulkan: "is offered through Vulkan while CUDA opens the same card".
 func TestAllDevicesOffersEachCardOnce(t *testing.T) {
 	devs, err := realBackends().allDevices(backend.Opts{})
 	if err != nil {
@@ -246,18 +251,29 @@ func TestAllDevicesOffersEachCardOnce(t *testing.T) {
 	if err != nil {
 		return
 	}
-	cuIDs := map[string]bool{}
+	cuIDs := map[string]int{}
 	for i := 0; i < cu; i++ {
 		if u, ok := cudaUUIDForTest(i); ok {
-			cuIDs[u] = true
+			cuIDs[u] = i
 		}
 	}
 	for _, d := range devs {
 		id := backend.IdentityOf(d)
-		if d.API() == "spirv" && id.Known() && cuIDs[id.Key] {
-			t.Fatalf("%s is offered through Vulkan while CUDA holds the same card (%s): "+
-				"CUDA is the preferred backend", d.Name(), id.Key)
+		ord, counted := cuIDs[id.Key]
+		if d.API() != "spirv" || !id.Known() || !counted {
+			continue
 		}
+		c, err := backend.OpenCUDAWith(ord, backend.Opts{Enumerating: true})
+		if err == nil {
+			c.Close()
+			t.Fatalf("%s is offered through Vulkan while CUDA opens the same card (%s, cuda:%d): "+
+				"CUDA is the preferred backend", d.Name(), id.Key, ord)
+		}
+		if !backend.OutOfMemory(err) {
+			t.Fatalf("%s is offered through Vulkan and CUDA refuses the same card (%s, cuda:%d) for no lack of memory: %v",
+				d.Name(), id.Key, ord, err)
+		}
+		t.Logf("%s through Vulkan: CUDA refuses cuda:%d for memory (%v)", d.Name(), ord, err)
 	}
 }
 

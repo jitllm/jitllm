@@ -284,6 +284,7 @@ func (e *Engine) releaseEphemeral(s *Session) {
 	if e.spareSession(s) {
 		// Its history went with the reset: the pager takes the room back.
 		e.applyPageBudget(s.lm, nil)
+		e.noteGiveBack(s.lm)
 		return
 	}
 	if s.closed.Swap(true) {
@@ -299,6 +300,7 @@ func (e *Engine) releaseEphemeral(s *Session) {
 	s.mu.Unlock()
 	s.lm.ttft.sessionsClosed.Add(1)
 	e.applyPageBudget(s.lm, nil)
+	e.noteGiveBack(s.lm)
 }
 
 // spareSession keeps a model_id request's session for the next one
@@ -340,6 +342,21 @@ func (e *Engine) spareSession(s *Session) bool {
 	}
 	lm.spare = append(lm.spare, s)
 	return true
+}
+
+// closeSpares closes lm's spare sessions (spareSession). A spare keeps its
+// device view for the next request: a seat in every card layer's history
+// pool and the pages its last request wrote, room the load did not plan for
+// it. With none of lm's requests running, that room is the blocks' its
+// history sent home (reclaimOwed), and the next request opens a session.
+func (e *Engine) closeSpares(lm *LoadedModel) {
+	e.mu.Lock()
+	spares := lm.spare
+	lm.spare = nil
+	e.mu.Unlock()
+	for _, s := range spares {
+		s.close()
+	}
 }
 
 // takeSpare is a spare session of the model o names (spareSession),

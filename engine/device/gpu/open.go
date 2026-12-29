@@ -53,6 +53,11 @@ type openOpts struct {
 	keepEvery   time.Duration
 	keepTicks   <-chan time.Time
 	keepNoWatch bool
+	// roomNote is WithRoomNotify's.
+	roomNote chan<- struct{}
+	// passed, where set, takes the refusal for memory of a backend auto
+	// passed over (OpenWith's, for PassedForRoom).
+	passed *error
 	// floors is each opened device's floor and totals its total memory,
 	// read once at open (0 unknown), in planSlots' order.
 	floors, totals []uint64
@@ -152,6 +157,8 @@ func OpenWith(options ...Option) (*GPU, error) {
 	if err != nil {
 		return nil, err
 	}
+	var passed error
+	o.passed = &passed
 	devs, asks, names, floors, err := openEntries(es, o)
 	if err != nil {
 		return nil, err
@@ -173,8 +180,19 @@ func OpenWith(options ...Option) (*GPU, error) {
 	for i := range slots {
 		slots[i].Name = names[i]
 	}
-	return New(slots, options...)
+	g, err := New(slots, options...)
+	if g != nil {
+		g.passed = passed
+	}
+	return g, err
 }
+
+// PassedForRoom is the refusal of a backend auto prefers to the one it
+// opened, where its driver refused the card a context for memory (a card
+// another program held full, opened through a backend that needed less of
+// it), and nil where auto passed none over or the tier was not auto's. The
+// same open, once the card has room, opens the preferred backend.
+func (g *GPU) PassedForRoom() error { return g.passed }
 
 // ParseDevices parses the device spec and reports what is wrong with it. The
 // grammar, one line per form:
@@ -543,9 +561,17 @@ func openEntries(es []Entry, o openOpts) ([]backend.Device, []sched.Mem, []strin
 		case "cpu":
 			continue
 		case "auto", "gpu":
-			devs := b.openEach(do)
+			devs, refused := b.openEach(do)
 			if len(devs) == 0 {
-				return fail(fmt.Errorf("tier: no GPU backend on this host"))
+				return fail(noneOpened(refused))
+			}
+			if o.passed != nil {
+				for _, err := range refused {
+					if backend.OutOfMemory(err) {
+						*o.passed = fmt.Errorf("%w: %v", ErrNoRoom, err)
+						break
+					}
+				}
 			}
 			if e.HasSel {
 				n, _ := strconv.Atoi(e.Sel) // ParseDevices checked it
@@ -686,8 +712,9 @@ type hostBackends struct {
 	openMetal     func(backend.Opts) (backend.Device, error)
 	hipCount      func(backend.HIPConfig) int
 	openHIP       func(int, backend.Opts) (backend.Device, error)
-	// openEach is one device of every backend that opens, auto's candidates.
-	openEach func(backend.Opts) []backend.Device
+	// openEach is one device of every backend that opens, auto's
+	// candidates, and the error of every one that did not.
+	openEach func(backend.Opts) ([]backend.Device, []error)
 }
 
 func realBackends() hostBackends {
@@ -699,7 +726,7 @@ func realBackends() hostBackends {
 		openMetal:     backend.OpenMetalWith,
 		hipCount:      backend.HIPCount,
 		openHIP:       backend.OpenHIPWith,
-		openEach:      backend.OpenWith,
+		openEach:      backend.OpenEach,
 	}
 }
 
@@ -756,6 +783,23 @@ func (b hostBackends) cardsBeside(first backend.Device, do backend.Opts) []backe
 		}
 	}
 	return out
+}
+
+// ErrNoRoom is auto finding a card whose driver refused it a context for
+// memory: the card is there and full, so the same open may succeed once
+// another program frees some.
+const ErrNoRoom tierError = "tier: a card is there with no room for a context"
+
+// noneOpened is why auto opened no device, from what each backend's open
+// refused: ErrNoRoom where a card's driver refused it a context for memory,
+// else no backend at all.
+func noneOpened(refused []error) error {
+	for _, err := range refused {
+		if backend.OutOfMemory(err) {
+			return fmt.Errorf("%w: %v", ErrNoRoom, err)
+		}
+	}
+	return fmt.Errorf("tier: no GPU backend on this host")
 }
 
 // allDevices opens every distinct device on this host. It enumerates rather
@@ -1006,6 +1050,7 @@ func planSlots(devs []backend.Device, asks []sched.Mem, o openOpts) []Slot {
 		if i < len(asks) && !asks[i].Zero() {
 			fig, src = asks[i], "the spec"
 		}
+		stated := fig.Bytes > 0 || fig.Share()
 		ask := fig.Of(total)
 		if fig.Share() {
 			src = fmt.Sprintf("%s's %s of %.2f GiB", src, fig, float64(total)/(1<<30))
@@ -1021,7 +1066,7 @@ func planSlots(devs []backend.Device, asks []sched.Mem, o openOpts) []Slot {
 			// of the machine.
 			limit, why = share, whyShare(o)
 		}
-		slots[i] = Slot{Dev: d, Bytes: limit, Why: why, Floor: floor}
+		slots[i] = Slot{Dev: d, Bytes: limit, Why: why, Floor: floor, Stated: stated}
 	}
 	// One pool per heap, in two passes: group the devices that share bytes
 	// (every unified device shares the host's; devices reporting the same

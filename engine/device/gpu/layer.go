@@ -2851,9 +2851,39 @@ func (g *devTier) dropHeadScratch(bs *blockScratch) {
 		bs.logits.Free()
 		bs.logits = nil
 	}
+	g.dropFoldReq(bs)
 	bs.head = nil
 	g.placeGen.Add(1)
 	g.freeAltVecs()
+}
+
+// dropFoldReq frees bs's request for the folded head's row take
+// (foldReqBuf), which only a head on bs reads, and lets go of the takes'
+// instances bound to it: the next head placed there holds both again
+// (prewarmHeadKernels). Callers hold g.mu.
+func (g *devTier) dropFoldReq(bs *blockScratch) {
+	if bs.foldReq == nil {
+		return
+	}
+	g.dropGraph()
+	g.bareServed(g.foldsTake)
+	w := g.scratchWin()
+	bs.foldReq.Free()
+	bs.foldReq = nil
+	w.close()
+}
+
+// foldsTake says sk is a folded head's row take (servedRowTake).
+func (g *devTier) foldsTake(sk servedKey) bool {
+	if sk.kind != nn.PartCopy {
+		return false
+	}
+	for _, gr := range g.takeGraphs {
+		if gr == sk.graph {
+			return true
+		}
+	}
+	return false
 }
 
 // headGraphs records the head as ops from the model's front end, what the
@@ -2923,6 +2953,9 @@ func (g *devTier) PrepHead(h *nn.Head) bool {
 	// admitted with it.
 	spec, _ := headShape(h.Graph, h.Mix)
 	spec.eachVec(func(b graph.Binding, _ bool) { foot += uint64(b.K * 4) })
+	// The KV pools' free pages go first, as for a block (prepLayer): they
+	// hold nothing.
+	g.kvCompact(foot+rows+g.footprint(h.W.Rows*4)+g.reserved()+g.slack(), nil)
 	// They shrink with the reserved width. A caller that did not list the CPU
 	// has no other device for the head, so the width gives way first; with
 	// the CPU listed the head goes home and the reservation holds.
@@ -5618,7 +5651,7 @@ func (g *devTier) trimKV(sid uint64, pos int) bool {
 	if g.kvp == nil || !g.kvp.trimSeq(seqID{sid, 0}, pos) {
 		return false
 	}
-	g.roomGen.Add(1)
+	g.roomMoved()
 	return true
 }
 

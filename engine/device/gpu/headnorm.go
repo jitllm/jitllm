@@ -212,6 +212,7 @@ func (g *devTier) giveBackHead(bs *blockScratch) {
 	r := bs.head
 	g.dropGraph()
 	g.dropHeadScratch(bs)
+	g.dropHeadWords()
 	if r != nil && r.ok && !r.shared {
 		for k, v := range g.res {
 			if v == r {
@@ -225,4 +226,20 @@ func (g *devTier) giveBackHead(bs *blockScratch) {
 		g.freeResident(r)
 	}
 	g.headEntry, g.headSrc, g.headVecSrc, g.headVecHost = nil, nil, nil, nil
+}
+
+// dropHeadWords frees what only the head's sample and pick write -- the
+// argmax's word, the sampler's and the pick's buffers -- charged as scratch,
+// as a model's release frees them: the next head placed here allocates them
+// again (PrepHead, the first draw and pick). Callers hold g.mu, the
+// recordings dropped.
+func (g *devTier) dropHeadWords() {
+	w := g.scratchWin()
+	if g.argmaxOut != nil {
+		g.argmaxOut.Free()
+		g.argmaxOut = nil
+	}
+	g.lane0.freeSample()
+	g.lane0.freePick()
+	w.close()
 }

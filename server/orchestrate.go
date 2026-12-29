@@ -53,6 +53,9 @@ const (
 	whyAsked                     // promote: PlaceModel
 	whyDetach                    // demote: DetachModel
 	whyHistory                   // demote: room for the history of the model named in For
+	whyMemory                    // promote: a card's room held for the memory watch's window
+	whyPressure                  // demote: a card's free memory fell under its floor
+	whyMeasured                  // demote: a promotion decoded slower than before it
 )
 
 func (w orchWhy) String() string {
@@ -69,6 +72,12 @@ func (w orchWhy) String() string {
 		return "detach: asked"
 	case whyHistory:
 		return "make room: history"
+	case whyMemory:
+		return "promote: memory freed"
+	case whyPressure:
+		return "demote: memory taken"
+	case whyMeasured:
+		return "demote: measured slower"
 	}
 	return ""
 }
@@ -79,7 +88,7 @@ func (w orchWhy) String() string {
 // off its destination.
 func (w orchWhy) demotion() bool {
 	switch w {
-	case whyMakeRoom, whyDetach, whyHistory:
+	case whyMakeRoom, whyDetach, whyHistory, whyPressure, whyMeasured:
 		return true
 	}
 	return false
@@ -209,7 +218,7 @@ func (e *Engine) PlaceModel(id string) (int, error) {
 	if lm.turns != nil {
 		return 0, fmt.Errorf("%w: model %q takes turns on its card with the other models there", ErrPlacement, id)
 	}
-	if err := lm.attachInst(dev); err != nil {
+	if err := lm.attachInst(dev, true); err != nil {
 		return 0, err
 	}
 	limit := lm.m.Cfg.NLayer

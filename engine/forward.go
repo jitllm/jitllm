@@ -439,9 +439,13 @@ type Instance struct {
 	// attaching is SetDeviceLayers' placement under way, and refused the
 	// blocks a device declined in it for a reason room does not answer: what
 	// the card does not take then, past those, is owed it (settleDeclined).
-	attaching    bool
-	refused      []bool
-	roomSeen     uint64
+	attaching bool
+	refused   []bool
+	roomSeen  uint64
+	// reclaimAsked is a caller's ask for the blocks owed (Reclaim): news
+	// as a device's room report is, since the room may be history its
+	// sessions gave back, which no device reports.
+	reclaimAsked bool
 	devReclaimed int
 	devReoffered int
 	offersRead   int
@@ -3131,6 +3135,7 @@ func (s *Instance) relocateUntil(pos int, fits func() bool) {
 	// Before and after: a block a relocation takes home may part a KV-sharing
 	// group (fixKVGroups).
 	s.fixKVGroups()
+	defer s.headFollows(s.headBeside())
 	defer s.fixKVGroups()
 	sp := s.ldSpill
 	// The CPU is a destination only where the caller listed it.
@@ -3202,6 +3207,7 @@ func (s *Instance) relocateUntil(pos int, fits func() bool) {
 			}
 			s.spilling = 0
 			if spilled && s.migrateKV(li, s.pos, true) && s.migrateRec(li, true) {
+				s.heldFollows(li)
 				s.devSpilled++
 				continue
 			}
@@ -3217,6 +3223,40 @@ func (s *Instance) relocateUntil(pos int, fits func() bool) {
 	}
 	if s.devCount() == 0 {
 		s.squeezeHeadHome()
+	}
+}
+
+// headBeside is the device holding the projection the engine placed, and
+// whether a block runs beside it there.
+func (s *Instance) headBeside() (string, bool) {
+	if s.head == nil || s.headNamed {
+		return "", false
+	}
+	nd, named := s.ld.(nn.NamedDevice)
+	if !named {
+		return "", s.devCount() > 0
+	}
+	at, on := nd.HeadDeviceName()
+	return at, on && s.anyBlockOn(nd, at)
+}
+
+// headFollows takes the projection the engine placed home once the blocks
+// that ran beside it on device at have left it, as a move of blocks does
+// (MoveBlocks): the next block a card takes brings it back (headBack). A
+// projection the caller named stays.
+func (s *Instance) headFollows(at string, beside bool) {
+	if !beside || s.head == nil || s.headNamed {
+		return
+	}
+	if nd, named := s.ld.(nn.NamedDevice); named && s.anyBlockOn(nd, at) || !named && s.devCount() > 0 {
+		return
+	}
+	// The room it gives back is this move's own, not news for reclaim.
+	seen := s.roomSeen == s.roomGen()
+	s.releaseHead()
+	s.headHome = true
+	if seen {
+		s.roomSeen = s.roomGen()
 	}
 }
 
@@ -3257,11 +3297,7 @@ func (s *Instance) squeezeHeadHome() {
 func (s *Instance) relocateOff(li int) {
 	s.ld.ReleaseLayers(li, li+1)
 	s.unmarkOnDev(li)
-	// A session bound away keeps where its history is in held, not in the
-	// instance's routes: its history of li came home above.
-	if sess := s.Session; sess != nil && sess.away && li < len(sess.held) {
-		sess.held[li] = heldBlock{route: routeLanes}
-	}
+	s.heldFollows(li)
 	// -gpu-grow would adopt the block straight back next token.
 	s.gpuTarget = min(s.gpuTarget, s.gpuLayers)
 	s.markMoved(li)
@@ -3296,10 +3332,14 @@ func (s *Instance) relocateOff(li int) {
 // gave way to off the card, or the step's room, would be sent back by the
 // same step, nor the room of the step's rows (rowsFit).
 func (s *Instance) reclaim(pos int, fits func() bool) {
-	if s.roomGen() == s.roomSeen {
+	if s.roomGen() == s.roomSeen && !s.reclaimAsked {
 		return
 	}
+	s.reclaimAsked = false
 	if s.moved != nil && s.listed(routeLanes) {
+		// The projection first, as the load places it (placeHead): it is read
+		// every token, and the blocks take what it leaves.
+		s.headReclaim()
 		s.reclaimBlocks(pos, fits)
 		s.headReclaim()
 	}
@@ -3369,6 +3409,7 @@ func (s *Instance) reclaimBlocks(pos int, fits func() bool) {
 		for b := lo; b < hi; b++ {
 			if !was[b-lo] && s.devAt(b) {
 				s.moved[b] = false
+				s.heldFollows(b)
 				if s.declinedAt != nil {
 					s.declinedAt[b] = false
 				}
@@ -3394,9 +3435,33 @@ func (s *Instance) headReclaim() {
 			continue
 		}
 		if to, on := nd.DeviceOf(li); on {
-			s.headBack(to)
+			if took, _ := s.headBack(to); !took {
+				s.headBuysBack()
+			}
 		}
 		return
+	}
+}
+
+// headBuysBack places the projection a card declined as the load does
+// (placeHead), giving up the last blocks while the projection's read is
+// worth more than theirs; the device owes the blocks it gave up, and the
+// projection stays owed where it still does not fit.
+func (s *Instance) headBuysBack() {
+	on := make([]bool, s.hi)
+	for li := s.lo; li < s.hi; li++ {
+		on[li] = s.devAt(li)
+	}
+	s.placeHead()
+	if s.head == nil {
+		s.headHome = true
+		return
+	}
+	for li := s.lo; li < s.hi; li++ {
+		if on[li] && !s.devAt(li) {
+			s.markMoved(li)
+			s.devRelocated++
+		}
 	}
 }
 

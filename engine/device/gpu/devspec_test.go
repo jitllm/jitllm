@@ -272,7 +272,7 @@ func TestAutoOffersEveryCardOfItsBackend(t *testing.T) {
 				return d, err
 			}
 			tc.host(b)
-			b.openEach = func(o backend.Opts) []backend.Device {
+			b.openEach = func(o backend.Opts) ([]backend.Device, []error) {
 				var out []backend.Device
 				if d, err := b.openCUDA(0, o); err == nil {
 					out = append(out, d)
@@ -280,7 +280,7 @@ func TestAutoOffersEveryCardOfItsBackend(t *testing.T) {
 				if d, err := b.openVulkan("", o); err == nil {
 					out = append(out, d)
 				}
-				return out
+				return out, nil
 			}
 			es, err := ParseDevices("auto")
 			if err != nil {
@@ -328,12 +328,12 @@ func TestAPlacementNamesADeviceAutoOpened(t *testing.T) {
 	for _, spec := range []string{"cuda", "auto"} {
 		t.Run(spec, func(t *testing.T) {
 			_, b := fakeHost(t)
-			b.openEach = func(o backend.Opts) []backend.Device {
-				var out []backend.Device
-				if d, err := b.openCUDA(0, o); err == nil {
-					out = append(out, d)
+			b.openEach = func(o backend.Opts) ([]backend.Device, []error) {
+				d, err := b.openCUDA(0, o)
+				if err != nil {
+					return nil, []error{err}
 				}
-				return out
+				return []backend.Device{d}, nil
 			}
 			g, err := OpenWith(WithAdmit(testdevices.Admit()), WithDevices(spec), WithHostBudget(boxHost), WithDeviceTune(TuneOff), withBackends(b))
 			if err != nil {

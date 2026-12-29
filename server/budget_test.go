@@ -1,8 +1,11 @@
 package server
 
 import (
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/sched"
 )
 
@@ -91,5 +94,54 @@ func TestAPinIsHonouredExactly(t *testing.T) {
 	}
 	if got["a"]+got["b"] > total {
 		t.Errorf("the pin was not taken off the top: %d + %d > %d", got["a"], got["b"], total)
+	}
+}
+
+// TestARebudgetBesideAGenerateTakesTheLocksInOrder: a rebudget takes each
+// model's lm.mu under e.mu, and the page budget a generate applies after it
+// (applyPageBudget) reads the sessions under e.mu before it takes lm.mu.
+// The memory watch re-divides the host while generates run, so the two run
+// side by side here, many times, and finish.
+//
+// VIOLATION SIGNATURE. The sessions read under lm.mu: "a rebudget and a page
+// budget waited on each other", the server package's hang on CUDA, a
+// generate's page budget against the watch's re-division.
+func TestARebudgetBesideAGenerateTakesTheLocksInOrder(t *testing.T) {
+	e := New(admitConfig(Config{Version: "test", NoMemCache: true, NoMemoryWatch: true}))
+	lm, err := e.LoadModel(LoadOptions{Path: modelPath(t, smallModel), ModelID: "m", DeviceIDs: []string{nn.CPU}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lm.mu.Lock()
+	page, budget := lm.m.PageSize(), lm.budget
+	lm.mu.Unlock()
+	if page == 0 || budget == 0 {
+		t.Fatalf("page size %d, budget %d: the gate needs a model with a page budget", page, budget)
+	}
+	const n = 2000
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			for range n {
+				e.rebudget()
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for range n {
+				e.applyPageBudget(lm, nil)
+			}
+		}()
+		wg.Wait()
+	}()
+	select {
+	case <-done:
+		e.Close()
+	case <-time.After(60 * time.Second):
+		t.Fatalf("a rebudget and a page budget waited on each other: %d of each did not finish in 60 s", n)
 	}
 }
