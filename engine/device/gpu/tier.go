@@ -1202,6 +1202,7 @@ func (s *Stats) add(o Stats) {
 	for i := range s.MatrixLaunches {
 		s.MatrixLaunches[i] += o.MatrixLaunches[i]
 		s.AttendLaunches[i] += o.AttendLaunches[i]
+		s.TiledLaunches[i] += o.TiledLaunches[i]
 		s.PartsReplayed[i] += o.PartsReplayed[i]
 	}
 	s.KeepFreeReads += o.KeepFreeReads
