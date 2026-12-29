@@ -259,6 +259,9 @@ type Config struct {
 	// scratch for at placement (scratch.go); 0 is nn.MaxDevicePrefillChunk,
 	// the chunk the model hands a device. A reservation that does not fit is
 	// halved until it does, and Stats.ReservedPrompt says what was kept.
+	// A ragged step's rows run in this width, so where the device reserves
+	// one (StepRows) the width is at least the step's: a PromptRows below
+	// StepRows takes StepRows.
 	PromptRows int
 	// StepRows is the most rows one ragged step across sessions carries on
 	// this device -- the server's step loop sets engine.MaxStepRows. A device
@@ -818,9 +821,9 @@ type Stats struct {
 	MissUploads, MissHosted, MissUnoffered [2]int
 	// MissUpBytes and MissUpSecs are the missed expert pages the fills
 	// brought to the card and the time they took, MissHostBytes and
-	// MissHostSecs those the host ran of split steps: the rates the cost
-	// is measured at (missUploads).
-	MissUpBytes, MissUpSecs, MissHostBytes, MissHostSecs float64
+	// MissHostSecs those the host ran of split steps, by phase as
+	// MissUploads: the rates the cost is measured at (missUploads).
+	MissUpBytes, MissUpSecs, MissHostBytes, MissHostSecs [2]float64
 	// MissRatesPrimed says the miss rates started from the tune store's
 	// (primeMissRates), MissRatesFrozen that every step was priced at them.
 	MissRatesPrimed, MissRatesFrozen bool
@@ -1371,10 +1374,12 @@ func (s *Stats) add(o Stats) {
 	s.SplitMisses += o.SplitMisses
 	s.SplitFills += o.SplitFills
 	s.SplitAhead += o.SplitAhead
-	s.MissUpBytes += o.MissUpBytes
-	s.MissUpSecs += o.MissUpSecs
-	s.MissHostBytes += o.MissHostBytes
-	s.MissHostSecs += o.MissHostSecs
+	for ph := range s.MissUpBytes {
+		s.MissUpBytes[ph] += o.MissUpBytes[ph]
+		s.MissUpSecs[ph] += o.MissUpSecs[ph]
+		s.MissHostBytes[ph] += o.MissHostBytes[ph]
+		s.MissHostSecs[ph] += o.MissHostSecs[ph]
+	}
 	s.MissRatesPrimed = s.MissRatesPrimed || o.MissRatesPrimed
 	s.MissRatesFrozen = s.MissRatesFrozen || o.MissRatesFrozen
 	s.MissHostExperts += o.MissHostExperts
@@ -2510,13 +2515,18 @@ type devShared struct {
 	// kvCap is the scratch's position capacity: what every kernel in g.bs
 	// bakes as its stride and score-row width. Every session shares the one
 	// scratch, so it grows toward the longest context any session asked for
-	// (maxSeqAsked), at the first call of a session that asked past it
-	// (askedBy); the histories themselves are paged and are each session's
-	// own.
+	// (maxSeqAsked), at the placement that asks past it (growKVCap); the
+	// histories themselves are paged and are each session's own.
 	kvCap int
 	// maxSeqAsked is the longest context any session asked for: the ceiling
 	// kvCap grows toward and never past.
 	maxSeqAsked int
+	// kvRefused is the longest context a placement asked for whose scratch
+	// the device could not build, at roomGen kvRefusedRoom, and why: a later
+	// block asking as long is declined with it until room comes back.
+	kvRefused     int
+	kvRefusedRoom uint64
+	kvRefusedWhy  string
 	// askedBy is the longest context each session asked for on this
 	// device's blocks: a session's step grows the scratch only past its own
 	// ask, never to one a block given back left behind (Instance.reclaim).
@@ -3329,15 +3339,17 @@ func (g *devTier) freeStale() { freeStaleOf(g.lane) }
 
 // quantOf forwards to layout.QuantOf rather than keeping a second per-format
 // list, which went stale when a format was added. A float weight (F32, F16,
-// BF16) is served too; the device reads its raw rows (layout.FloatOf).
+// BF16) is served too; the device reads its raw rows (layout.FloatOf), and a
+// blocked type no packer takes its blocks (layout.VerbatimOf). An IQ4_NL
+// weight is packed; only a row table keeps its blocks.
 func quantOf(t quant.Type) (layout.Quant, bool) {
 	if q, ok := layout.FloatOf(t); ok {
 		return q, true
 	}
-	if q, ok := layout.VerbatimOf(t); ok {
+	if q, ok := layout.QuantOf(t); ok {
 		return q, true
 	}
-	return layout.QuantOf(t)
+	return layout.VerbatimOf(t)
 }
 
 // importing reports that a page-in on this device is a descriptor update rather

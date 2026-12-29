@@ -431,7 +431,7 @@ func sameShapeRead(k *Kernel, b Buf) bool {
 		if nd.Op != OpLoad || x.Operand != b.Operand {
 			continue
 		}
-		if x.Half != b.Half || x.BF16 != b.BF16 || nd.Ax != nil && !slices.Equal(x.Shape, b.Shape) {
+		if x.Half != b.Half || x.BF16 != b.BF16 || x.Byte != b.Byte || nd.Ax != nil && !slices.Equal(x.Shape, b.Shape) {
 			return false
 		}
 	}

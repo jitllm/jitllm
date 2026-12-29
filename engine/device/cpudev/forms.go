@@ -90,6 +90,31 @@ func (c *Forms) PassTimes() map[string]time.Duration {
 	return reg.PassTimes()
 }
 
+// registry is c's registry, made at its first use, under c.mu.
+func (c *Forms) registry() *composer.Registry {
+	if c.reg == nil {
+		if c.shared != nil {
+			c.reg = c.shared.registry(c.fan)
+		} else {
+			c.reg = newCPURegistry(c.fan)
+		}
+		c.reg32 = c.reg.WithoutHalves(composer.DeviceCPU)
+		for i, r := range []*composer.Registry{c.reg, c.reg32} {
+			c.float[i] = r.WithoutInt8(composer.DeviceCPU).WithoutSplits(composer.DeviceCPU)
+		}
+	}
+	return c.reg
+}
+
+// Burst holds the burst of c's registry open until end runs
+// (composer.Registry.Burst).
+func (c *Forms) Burst() (end func()) {
+	c.mu.Lock()
+	reg := c.registry()
+	c.mu.Unlock()
+	return reg.Burst()
+}
+
 // Replays is the kernels c's runs of passes took from another walk, and
 // those they walked (composer.Registry.Replays).
 func (c *Forms) Replays() (replays, walks int64) {
@@ -131,17 +156,7 @@ func (c *Forms) Of(req composer.Request, gr *graph.Graph, rows int, apart, whole
 	t0 := time.Now()
 	defer func() { c.took.Add(int64(time.Since(t0))) }()
 	c.mu.Lock()
-	if c.reg == nil {
-		if c.shared != nil {
-			c.reg = c.shared.registry(c.fan)
-		} else {
-			c.reg = newCPURegistry(c.fan)
-		}
-		c.reg32 = c.reg.WithoutHalves(composer.DeviceCPU)
-		for i, r := range []*composer.Registry{c.reg, c.reg32} {
-			c.float[i] = r.WithoutInt8(composer.DeviceCPU).WithoutSplits(composer.DeviceCPU)
-		}
-	}
+	c.registry()
 	if c.m == nil {
 		c.m = map[composer.Key]*built{}
 	}

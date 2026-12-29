@@ -1651,6 +1651,19 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 			g.rememberNoRoom()
 		}
 	}()
+	// A stream mark this offer set (a block that would take the slot the
+	// streamed blocks swap through) goes with a decline, a decline by its
+	// forms included. Left behind, a later offer of the block skips the
+	// question and admits it streamed beside a resident block it may never
+	// page out, and its first page-in finds no victim.
+	selfMarked := false
+	defer func() {
+		if selfMarked && !placed {
+			g.mu.Lock()
+			defer g.mu.Unlock()
+			delete(g.stream, li)
+		}
+	}()
 	g.knowLinks()
 	fr, pin, ferr := g.offerFrames(li, p, w)
 	if ferr != nil {
@@ -1766,8 +1779,19 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 
 	// The KV ceiling is the largest context any session asked for, not the
 	// first's, or a longer second session is refused at its next position.
+	// The placement asking for it builds it: every scratch set at the new
+	// bound and the placed blocks' parts over it, so no step grows one or
+	// composes. Where the card cannot hold it, the instance asking is
+	// declined and every other keeps what it was placed with.
 	if !p.NonCausal && g.kvCap != 0 && p.MaxSeq > g.maxSeqAsked {
+		was := g.maxSeqAsked
 		g.maxSeqAsked = p.MaxSeq
+		if why := g.growKVCap(was); why != "" {
+			noRoom = true
+			g.fail(fmt.Sprintf("block %d: %s", li, why))
+			g.noteCause(nn.FailRoom)
+			return false
+		}
 	}
 	if !p.NonCausal && p.MaxSeq > g.askedBy[sid] {
 		if g.askedBy == nil {
@@ -2000,6 +2024,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 			return false
 		}
 		g.stream[li] = true
+		selfMarked = true
 	}
 	// A streamed block is admitted into the swap slot (openSlot).
 	if g.stream[li] {
@@ -6239,12 +6264,13 @@ func (g *devTier) capped(p *nn.LayerPlan) nn.LayerPlan {
 	return q
 }
 
-// ensureKVCap makes the scratch cover the longest context session sid has
-// asked for, growing it to the longest any session has (prepLayer raises
-// maxSeqAsked). The history has no capacity -- it is paged -- so only the
-// scratch's bound moves, and rebuilding it drops the graph, which cannot
-// happen inside a Session (a CUDA deadlock): Layers calls this before
-// entering one. Callers must NOT hold g.mu.
+// ensureKVCap makes the lane's scratch cover the longest context session
+// sid has asked for, growing it to the longest any session has where the
+// placement did not (growKVCap: a lane it did not build). The history has
+// no capacity -- it is paged -- so only the scratch's bound moves, and
+// rebuilding it drops the graph, which cannot happen inside a Session (a
+// CUDA deadlock): Layers calls this before entering one. Callers must NOT
+// hold g.mu.
 func (g *devTier) ensureKVCap(sid uint64, pos int) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -6259,12 +6285,68 @@ func (g *devTier) ensureKVCap(sid uint64, pos int) bool {
 	if !g.paged || g.bs == nil || g.kvCap >= g.maxSeqAsked && g.bs.p.MaxSeq >= g.maxSeqAsked || g.bs.p.MaxSeq >= want {
 		return true
 	}
+	if g.rescratch() != "" {
+		return false
+	}
+	// The composer's parts follow the scratch: formed here, at the bound the
+	// rebuild took, as a placement forms them, not inside the step.
+	g.prewarmComposed()
+	return true
+}
+
+// growKVCap builds this lane's every scratch set at the longest context a
+// session has asked (maxSeqAsked), up from was, and forms the placed
+// blocks' parts and the head's over it, the reserved widths giving way
+// first, as a placement forms them. The room it reclaims first: the clones
+// of the old shape no call holds, then the optional parts. Where the card
+// still cannot hold them, the scratch goes back to was, its parts formed
+// over it again, and the reason is returned; a later ask as long is refused
+// with it until the card has room back. Callers hold g.mu.
+func (g *devTier) growKVCap(was int) string {
+	if !g.paged || g.bs == nil || g.kvCap >= g.maxSeqAsked {
+		return ""
+	}
+	if g.kvRefused > 0 && g.maxSeqAsked >= g.kvRefused && g.roomGen.Load() == g.kvRefusedRoom {
+		g.maxSeqAsked = was
+		return g.kvRefusedWhy
+	}
+	g.shapeChanged()
+	g.tidyLanes()
+	why := g.buildAsked()
+	if why != "" {
+		g.giveOptional(func() bool { return false })
+		why = g.buildAsked()
+	}
+	if why == "" {
+		return ""
+	}
+	asked := g.maxSeqAsked
+	g.maxSeqAsked = was
+	if r := g.rescratch(); r != "" {
+		why = fmt.Sprintf("%s, and the scratch does not build again at %d positions: %s", why, was, r)
+	}
+	g.prewarmComposed()
+	g.kvRefused, g.kvRefusedRoom, g.kvRefusedWhy = asked, g.roomGen.Load(), why
+	return why
+}
+
+// buildAsked builds every scratch set at maxSeqAsked and forms the placed parts
+// over it, returning why either did not. Callers hold g.mu.
+func (g *devTier) buildAsked() string {
+	if why := g.rescratch(); why != "" {
+		return why
+	}
+	return g.formPlaced()
+}
+
+// rescratch builds every scratch set (geomsets.go) at maxSeqAsked, not only
+// the one in use: a set left at the old bound refuses the next position. It
+// returns why a set did not build, "" where each did. Callers hold g.mu.
+func (g *devTier) rescratch() string {
 	g.kvCap = g.maxSeqAsked
 	// The recordings made in this lane name the scratch about to go; no
 	// other lane's changes.
 	g.dropLaneGraph()
-	// Every scratch set (geomsets.go) is built at the capacity, not only the
-	// one in use: a set left at the old bound refuses the next position.
 	home := g.geoCur
 	defer g.useGeom(home)
 	for _, k := range append([]geoKey{home}, g.geoKeys()...) {
@@ -6276,14 +6358,29 @@ func (g *devTier) ensureKVCap(sid uint64, pos int) bool {
 		plan := g.bs.p
 		plan.MaxSeq = g.maxSeqAsked
 		if !g.rebuildScratch(&plan) {
-			return false
+			return fmt.Sprintf("the scratch for a context of %d positions does not fit beside what the card holds", g.maxSeqAsked)
 		}
 	}
-	// The composer's parts follow the scratch: formed here, at the bound the
-	// rebuild took, as a placement forms them, not inside the step.
-	g.useGeom(home)
-	g.prewarmComposed()
-	return true
+	return ""
+}
+
+// formPlaced forms every placed block's part and the head's, as
+// prewarmComposed does, the reserved widths giving way first, and returns
+// the first reason one did not form. Callers hold g.mu.
+func (g *devTier) formPlaced() (why string) {
+	g.prewarmComposedTables()
+	for li := range g.layers {
+		g.eachHistType(li, func() {
+			if r := g.prewarmComposedBlock(li, true); why == "" {
+				why = r
+			}
+		})
+	}
+	if r := g.prewarmComposedHead(true); why == "" {
+		why = r
+	}
+	g.prepRowsReserved()
+	return why
 }
 
 // rebuildScratch replaces every scratch with one built for plan, carrying the

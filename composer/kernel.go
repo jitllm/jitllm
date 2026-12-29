@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/jitllm/jitllm/composer/ir"
+	"github.com/jitllm/jitllm/graph"
 )
 
 // Kernel is one kernel's computation: an element space, sequential loops in
@@ -62,8 +63,11 @@ type Kernel struct {
 	// Apart is Request.Apart: the graph's inputs and outputs are buffers
 	// of their own.
 	Apart bool
-	// Of is the model's part the kernel belongs to, by its index.
+	// Of is the model's part the kernel belongs to, by its index, and Op
+	// the kind of the graph op it decomposes (Prim.Op), a fused kernel's
+	// first.
 	Of int
+	Op graph.OpKind
 	// Unfused is a kernel of a part the registers refused fused, with no
 	// expression left to split: Fuse joins it to nothing.
 	Unfused bool
@@ -103,6 +107,10 @@ type Kernel struct {
 	// its vector loops run several vectors a trip (Unroll), each halving
 	// the vectors a trip.
 	Unrolls int
+	// JamVectors is the vectors a trip of the loop Jam jammed runs, where
+	// it set it; JamHalves is how many times the registers refused a part's
+	// jammed form at several vectors a trip, each halving them.
+	JamVectors, JamHalves int
 	// Rows is 1 + the node of how many of the leading axis's rows are live
 	// -- once Workers cut that axis into calls, of a call's share of it
 	// (dealRows) -- which a device running a call at a time loops over
@@ -365,6 +373,9 @@ type Buf struct {
 	// BF16, with Half, reads its elements as bfloat16: a load widens one by
 	// its bits shifted up sixteen. Nothing stores to one.
 	BF16 bool
+	// Byte is a buffer of bytes: a load widens one to a word, zero
+	// extended. Nothing stores to one.
+	Byte bool
 	// Shared is the device's constant block, the same words in every
 	// kernel that reads it.
 	Shared bool

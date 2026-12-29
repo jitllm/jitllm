@@ -79,6 +79,13 @@ type pictureStep struct {
 	early []string
 	steps int
 	plan  runsPlan
+	// mayDecline lets the card decline the picture's instance, the last
+	// placed and the one asking for the longest context: it runs where it
+	// was placed, and every early instance must keep the card whole.
+	mayDecline bool
+	// declined is the blocks of the picture's instance the card declined in
+	// the last together.
+	declined int
 	// The teacher: each session's tokens alone, which both arms feed.
 	earlyToks [][]int32
 	lateToks  []int32
@@ -165,7 +172,27 @@ func (p *pictureStep) together(t *testing.T, m *model.Model, g *gpu.GPU, img ima
 		sts = append(sts, st)
 	}
 	spans := p.spans(t, m, img)
-	ls := p.plan.placed(t, m, g, model.SpanPositions(spans, m.Cfg.NEmbd)+p.steps+2)
+	lseq := model.SpanPositions(spans, m.Cfg.NEmbd) + p.steps + 2
+	var ls *Instance
+	if p.mayDecline {
+		var had []int
+		for i, st := range sts {
+			had = append(had, st.GPULayers())
+			if had[i] != m.Cfg.NLayer {
+				t.Logf("early instance %d holds %d of %d blocks on the card after its prompt", i, had[i], m.Cfg.NLayer)
+			}
+		}
+		ls = p.plan.placedAsGiven(t, m, g, lseq)
+		p.declined = m.Cfg.NLayer - ls.GPULayers()
+		for i, st := range sts {
+			if st.GPULayers() != had[i] {
+				t.Fatalf("placing the picture's instance took blocks from early instance %d: %d of %d before it, %d after (%s)",
+					i, had[i], m.Cfg.NLayer, st.GPULayers(), g.Err())
+			}
+		}
+	} else {
+		ls = p.plan.placed(t, m, g, lseq)
+	}
 	defer ls.Close()
 	var got [][]float32
 	rows := 0

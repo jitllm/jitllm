@@ -474,6 +474,70 @@ func appendRunning(out []PartCode, c PartCode) []PartCode {
 	return append(out, c)
 }
 
+// joinKey is a digest of the fields the join's comparison reads that tell
+// codes apart: equal codes have equal keys, so only codes of one key are
+// compared in full.
+type joinKey struct {
+	name   string
+	part   int
+	digest uint64
+}
+
+func joinKeyOf(c *PartCode) joinKey {
+	h := uint64(14695981039346656037)
+	mix := func(vs ...int) {
+		for _, v := range vs {
+			h = (h ^ uint64(v)) * 1099511628211
+		}
+	}
+	mix(c.Groups, c.Live, c.LiveUnits, c.LiveInner, c.LiveGroup, c.LiveTile, len(c.CPU),
+		c.Band.Upto, c.Band.Past, c.Keys.Upto, c.Keys.Past, c.Cut.Most, c.Cut.Units, c.Cut.Live, c.Cut.Tile)
+	for _, b := range c.Binds {
+		o := b.Operand
+		mix(int(b.Bytes), b.Storage, int(o.Kind), int(o.Value), int(o.Role))
+		for _, w := range b.Words {
+			mix(int(w))
+		}
+	}
+	if k := c.GPU; k != nil {
+		mix(k.Group[0], k.Group[1], k.Group[2], k.Lanes, k.Resident, len(k.Params))
+		for i := range k.Ops {
+			op := &k.Ops[i]
+			mix(int(op.Kind), int(op.Type), int(op.Args[0]), int(op.Args[1]), int(op.Args[2]), int(op.Imm))
+			for _, v := range op.Vargs {
+				mix(int(v))
+			}
+		}
+	}
+	return joinKey{name: c.Name, part: c.Part, digest: h}
+}
+
+// classes numbers vec's and mat's codes so that two have one number where
+// they are deeply equal.
+func classes(vec, mat []PartCode) (v, m []int) {
+	var reps []*PartCode
+	byKey := map[joinKey][]int{}
+	number := func(codes []PartCode) []int {
+		out := make([]int, len(codes))
+	code:
+		for i := range codes {
+			c := &codes[i]
+			k := joinKeyOf(c)
+			for _, n := range byKey[k] {
+				if reflect.DeepEqual(reps[n], c) {
+					out[i] = n
+					continue code
+				}
+			}
+			out[i] = len(reps)
+			byKey[k] = append(byKey[k], len(reps))
+			reps = append(reps, c)
+		}
+		return out
+	}
+	return number(vec), number(mat)
+}
+
 // alternatives is one form of a request formed two ways at one capacity:
 // vec (the vector form, or a narrower band's tile) and mat. The codes the
 // two share, in order, run at every call; between them, vec's run at calls
@@ -481,6 +545,7 @@ func appendRunning(out []PartCode, c PartCode) []PartCode {
 // had.
 func alternatives(vec, mat []PartCode, r int) []PartCode {
 	n, m := len(vec), len(mat)
+	v, w := classes(vec, mat)
 	lcs := make([][]int, n+1)
 	for i := range lcs {
 		lcs[i] = make([]int, m+1)
@@ -488,7 +553,7 @@ func alternatives(vec, mat []PartCode, r int) []PartCode {
 	for i := n - 1; i >= 0; i-- {
 		for j := m - 1; j >= 0; j-- {
 			switch {
-			case reflect.DeepEqual(vec[i], mat[j]):
+			case v[i] == w[j]:
 				lcs[i][j] = lcs[i+1][j+1] + 1
 			case lcs[i+1][j] >= lcs[i][j+1]:
 				lcs[i][j] = lcs[i+1][j]
@@ -515,7 +580,7 @@ func alternatives(vec, mat []PartCode, r int) []PartCode {
 	i, j := 0, 0
 	for i < n || j < m {
 		switch {
-		case i < n && j < m && reflect.DeepEqual(vec[i], mat[j]):
+		case i < n && j < m && v[i] == w[j]:
 			flush()
 			out = append(out, vec[i])
 			i, j = i+1, j+1

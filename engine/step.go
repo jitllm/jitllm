@@ -530,16 +530,30 @@ const (
 
 // routedStepper reports whether the runs can go as one routed step across
 // their sessions (stepRouted): two or more instances of one model on one
-// engine's devices, each RoutedSteppable, the rows within the widest batch.
-// The step runs every row through each run of blocks on that run's device;
-// instances of different engines run alone, which is the same answer.
+// engine's devices, each RoutedSteppable and placing every block where the
+// first does, the rows within the widest batch. The step runs every row
+// through each run of the first instance's blocks on that run's device, so
+// a row whose history is on another device would read none there; instances
+// placed apart, and of different engines, run alone, which is the same
+// answer.
 func routedStepper(runs []Run, rows int) bool {
 	if len(runs) < 2 || rows > MaxPrefillChunk {
 		return false
 	}
 	s0 := runs[0].Instance
 	for _, r := range runs {
-		if !r.Instance.RoutedSteppable() || r.Instance.m != s0.m || r.Instance.eng.dev != s0.eng.dev {
+		if !r.Instance.RoutedSteppable() || r.Instance.m != s0.m || r.Instance.eng.dev != s0.eng.dev || !r.Instance.placedAs(s0) {
+			return false
+		}
+	}
+	return true
+}
+
+// placedAs reports that every block of the model runs on the route it runs
+// on in o, its history there with it.
+func (s *Instance) placedAs(o *Instance) bool {
+	for li := range s.c.NLayer {
+		if s.slotAt(li) != o.slotAt(li) {
 			return false
 		}
 	}
