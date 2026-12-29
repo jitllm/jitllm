@@ -79,8 +79,9 @@ func measuredDecode(t *testing.T, st *engine.Instance, prompt []int32, warm, n i
 			t.Fatal(err)
 		}
 		if p := now.foreign(was); p > coreBusyLimit {
-			t.Skipf("CORES BUSY: other processes took %.0f%% of this process's cores while the step was measured (limit %d%%); the %.3f ms measured is not judged",
-				p, coreBusyLimit, ds[len(ds)/2]*1e3)
+			t.Skipf("NOT JUDGED, CORES BUSY: other processes took %.0f%% of this process's cores while the step was measured (limit %d%%), "+
+				"so its %.3f ms passes and fails nothing; to judge it, run where they take %d%% or less (scripts/corebusy.py on the taskset list)",
+				p, coreBusyLimit, ds[len(ds)/2]*1e3, coreBusyLimit)
 		}
 	}
 	return ds[len(ds)/2]
