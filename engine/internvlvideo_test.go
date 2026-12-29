@@ -186,7 +186,7 @@ func TestInternVLVideoMatchesTransformers(t *testing.T) {
 			s := testInstance(t, m, 64)
 			defer s.Close()
 			s.SetDeviceFallback(false)
-			if err := placeRunOn(s, jlm.ReadsPixels, gd, nb); err != nil {
+			if err := placeRunOn(s, jlm.ReadsPixels, gd, devName(dev), nb); err != nil {
 				t.Fatal(err)
 			}
 			if p := runOn(s, runOf(s, jlm.ReadsPixels)); p != nb {

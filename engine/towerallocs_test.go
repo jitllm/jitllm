@@ -113,7 +113,7 @@ func TestWarmImageEncodeDoesNotAllocate(t *testing.T) {
 		})
 	}
 	// Every block of a tower with taps on a card, its head and taps there
-	// with them (placeRunParts): a warm encode allocates nothing there either.
+	// with them (placeRows): a warm encode allocates nothing there either.
 	for _, dev := range stepDevices() {
 		t.Run("qwen3vl-card/"+dev, func(t *testing.T) {
 			m, g, io := openQVLTower(t, "synth-qwen3vl")
@@ -131,7 +131,7 @@ func TestWarmImageEncodeDoesNotAllocate(t *testing.T) {
 				t.Fatal(err)
 			}
 			nb := len(pixelGraphs(m).Blocks)
-			if err := placeRunOn(s, jlm.ReadsPixels, d, nb); err != nil {
+			if err := placeRunOn(s, jlm.ReadsPixels, d, devName(dev), nb); err != nil {
 				t.Fatal(err)
 			}
 			e := &inputEncoder{s: s}

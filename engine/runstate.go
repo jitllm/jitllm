@@ -15,15 +15,22 @@ import (
 
 // runState is an instance's run of one of its model's segments: the call
 // its blocks run in -- its frame and a session of the call's own, which
-// holds one input's rows at a time and no history past the call -- and the
-// entry's forms (one a sample format) and the head's, all composed when the
-// instance is made. The instance runs the call (enterCall): it places,
-// pages and accounts the run's blocks as it does its own.
+// holds one input's rows at a time and no history past the call, on the
+// instance's device view -- and where its parts over rows are among the
+// instance's. The instance places, pages and accounts the run's blocks as
+// it does its own, in its one placement.
 type runState struct {
-	// parts is the entry, the head and the taps on the device that runs
-	// them (nn.SpanParts), placed by the instance the run is of with the
-	// rest of its parts (Instance.placeParts); nil until they are.
-	parts nn.SpanParts
+	// cpuRows runs the instance's parts over rows on the CPU device
+	// (nn.RowsParts); entryAt is each class's entry by sample format,
+	// bandAt its bands by key, headAt the head's, headN the rows it runs
+	// over, tapAt each tap's and chainAt each chained block's: their indices
+	// among them (Instance.rowParts), which inst holds.
+	cpuRows        nn.RowsParts
+	inst           *Instance
+	entryAt        []map[uint8]int
+	bandAt         []map[uint8]int
+	headAt, headN  int
+	tapAt, chainAt []int
 	// cols says the square squareRequest wrote runs in column bands, its
 	// windows outrunning its taps, and colsPl, colsSq and colsPic are its
 	// picture, square and class's picture op (columnEntry).
@@ -37,7 +44,6 @@ type runState struct {
 	sess      *Session
 	prevFrame *callFrame
 	prevSess  *Session
-	prevView  nn.BlockPlacer
 	// tok and given are the picture's rows as a prompt's source (prefillSrc).
 	tok   []int32
 	given [1]givenRun
@@ -93,16 +99,11 @@ type runState struct {
 	// by lease (chainRun); act the two buffers the blocks write their rows
 	// in by turns, kept the rows the head reads beside the last block's,
 	// and headIn the head's inputs.
-	chain []model.Layer
-	lease blockLease
-	// chainOn is the device each chained block runs on where it is not the
-	// CPU device, chainParts its part there (nn.RowsPart), both nil for a
-	// block on the CPU device.
-	chainOn    []nn.RowsRunner
-	chainParts []*nn.RowsPart
-	act        [2][]float32
-	kept       [][]float32
-	headIn     [][]float32
+	chain  []model.Layer
+	lease  blockLease
+	act    [2][]float32
+	kept   [][]float32
+	headIn [][]float32
 	// keepAt is the buffer of kept that holds chained block i's rows for a
 	// later block or the head to read, -1 for a block nothing reads again:
 	// a skip's rows, which live for the whole forward and not one block.
@@ -133,13 +134,10 @@ type runState struct {
 	vipsTile []float32
 	vipsOut  [2][]uint32
 
-	// partsOn is the device the head and taps run on where it is not the
-	// CPU device, cardParts their parts there -- the head's first, then each
-	// tap's -- nil for one the device declined (placeRunParts); partIn is a
-	// call's input rows.
-	partsOn   nn.RowsRunner
-	cardParts []*nn.RowsPart
-	partIn    [][]float32
+	// partIn is a card part's input rows and io a part's inputs and
+	// outputs on the CPU device, held from one run to the next.
+	partIn [1][]float32
+	io     [][]float32
 }
 
 // runAt is run i's state, nil where it has none.
@@ -183,7 +181,7 @@ func (in *Instance) newRunFrame(i int) (*runState, error) {
 		return nil, fmt.Errorf("model: the run of %d blocks at %d states nothing to run it: convert the model again", run.Blocks, run.First)
 	}
 	v := runView(in.m, i)
-	tr := &runState{run: run, base: run.Base,
+	tr := &runState{run: run, base: run.Base, inst: in,
 		frame: &callFrame{c: v.c, lo: v.lo, hi: v.hi, maxSeq: v.maxSeq, reqSeq: run.Graphs.Rows, run: run},
 		sess:  &Session{model: in.m}}
 	in.enterCall(tr)
@@ -197,14 +195,13 @@ func (in *Instance) newRunFrame(i int) (*runState, error) {
 }
 
 // enterCall makes tr's call the one the instance runs: its frame and its
-// session in place of the instance's, kept to come back to (leaveCall). It
-// allocates nothing.
+// session in place of the instance's, kept to come back to (leaveCall), the
+// session running on the instance's session's view of the device
+// (Session.borrow). It allocates nothing.
 func (in *Instance) enterCall(tr *runState) {
-	tr.prevFrame, tr.prevSess, tr.prevView = in.callFrame, in.Session, in.places[routeView]
+	tr.prevFrame, tr.prevSess = in.callFrame, in.Session
+	tr.sess.borrow(in.Session)
 	in.callFrame, in.Session = tr.frame, tr.sess
-	if tr.sess.ld != nil {
-		in.setPlace(routeView, tr.sess.ld)
-	}
 }
 
 // endCall is leaveCall at a call's every exit, but for the gate's
@@ -215,13 +212,10 @@ func (in *Instance) endCall(tr *runState) {
 	}
 }
 
-// leaveCall gives the instance its own frame, session and view back.
+// leaveCall gives the instance its own frame and session back.
 func (in *Instance) leaveCall(tr *runState) {
-	if in.places[routeView] != tr.prevView {
-		in.setPlace(routeView, tr.prevView)
-	}
 	in.callFrame, in.Session = tr.prevFrame, tr.prevSess
-	tr.prevFrame, tr.prevSess, tr.prevView = nil, nil, nil
+	tr.prevFrame, tr.prevSess = nil, nil
 }
 
 // newRunState fills run i's state past its call: the entry's request and
@@ -250,11 +244,11 @@ func (in *Instance) newRunState(i int, tr *runState) error {
 	if tg.Vips != nil {
 		tr.vipsTile = make([]float32, tg.Vips.Rows*model.StageWidth)
 	}
-	if i < len(in.spanParts) {
-		if err := in.spanErr[i]; err != nil {
-			return fmt.Errorf("model: %w", err)
-		}
-		tr.parts = in.spanParts[i]
+	if tr.cpuRows == nil {
+		return fmt.Errorf("model: the run reading %v has no parts placed", run.Decodes())
+	}
+	if err := in.partsErr(tr); err != nil {
+		return fmt.Errorf("model: %w", err)
 	}
 	if tg.Chain {
 		if err := tr.chainSetup(in.m, in, tg); err != nil {
@@ -273,60 +267,6 @@ func (in *Instance) newRunState(i int, tr *runState) error {
 		}
 	}
 	return nil
-}
-
-// spanPlans is the parts plan of each of the model's runs, in its order:
-// what the instance's PlaceParts composes them from beside its other parts.
-func (s *Instance) spanPlans() []nn.SpanPlan {
-	out := make([]nn.SpanPlan, len(s.m.Runs))
-	for i := range s.m.Runs {
-		tg := s.m.Runs[i].Graphs
-		if tg == nil {
-			continue
-		}
-		n, hn := tg.Rows, tg.Rows
-		p := &out[i]
-		if tg.Chain {
-			hn = tg.Head.Values[tg.Head.In[0]].Rows
-			for _, g := range tg.Blocks {
-				p.Chain = append(p.Chain, s.partPlan(g, g.Values[g.In[0]].Rows, s.m.RunFormats(g)))
-			}
-		}
-		p.Head = s.partPlan(tg.Head, hn, nil)
-		// The classes in newRunState's order: the parts' class indices.
-		classes := append(append(tg.Classes[:len(tg.Classes):len(tg.Classes)], tg.Videos...), tg.Stages...)
-		if tg.Vips != nil {
-			classes = append(classes, *tg.Vips)
-		}
-		for _, cl := range classes {
-			e := map[uint8]nn.PartPlan{}
-			for px, g := range cl.Entry {
-				e[px] = s.partPlan(g, cl.Rows, nil)
-			}
-			p.Entry = append(p.Entry, e)
-			var band map[uint8]nn.PartPlan
-			for px, g := range cl.Band {
-				if band == nil {
-					band = map[uint8]nn.PartPlan{}
-				}
-				band[px] = s.partPlan(g, cl.Rows, nil)
-			}
-			p.Band, p.Scratch = append(p.Band, band), append(p.Scratch, bandScratch(cl.Pic, cl.Rows, band != nil))
-		}
-		p.Dense = &s.dense.RunsDense
-		// The run's call's input rows and rotary tables, planned in its
-		// frame.
-		if tr := s.runAt(i); tr != nil && tr.frame.hi > tr.frame.lo {
-			s.enterCall(tr)
-			p.Call = s.partsPlan()
-			s.leaveCall(tr)
-		}
-		for j, g := range tg.Taps {
-			p.Taps = append(p.Taps, s.partPlan(g, n, s.m.RunTapFormats(int32(tg.TapBlocks[j]), g)))
-			p.TapsW = append(p.TapsW, &s.dense.TapTensors[j])
-		}
-	}
-	return out
 }
 
 // bandScratch is the words a picture class of resize a and rows rows runs
@@ -416,11 +356,9 @@ func (tr *runState) windows(tg *model.RunGraphs, gw, gh int) []nn.KeyRun {
 	return tr.wins
 }
 
-// close lets the run's chained parts and its call's history go.
+// close lets the run's call's history go.
 func (tr *runState) close() {
 	if tr != nil {
-		tr.releaseChain()
-		tr.releaseParts()
 		tr.sess.closeCall()
 	}
 }
@@ -443,10 +381,6 @@ func (s *Instance) ready(i int) error {
 	switch {
 	case i < 0 || i >= len(s.encoders):
 		return fmt.Errorf("model: the model has no run %d", i)
-	case s.encoders[i].run != nil && s.encoders[i].run.parts == nil && i < len(s.spanErr) && s.spanErr[i] != nil:
-		return fmt.Errorf("model: the run reading %v did not compose: %w", s.m.Runs[i].Decodes(), s.spanErr[i])
-	case s.encoders[i].run != nil && s.encoders[i].run.parts == nil:
-		return fmt.Errorf("model: the run reading %v has no parts placed", s.m.Runs[i].Decodes())
 	case s.encoders[i].run != nil:
 		return nil
 	case s.encoders[i].err != nil:
@@ -614,12 +548,32 @@ func (tr *runState) entry(runs []uint8, class int, px uint8, words []uint32, n i
 	for _, k := range runs {
 		for b := 0; b == 0 || b < h; b += side {
 			tr.req[composer.RequestPicBand] = uint32(b)
-			if err := tr.parts.Band(class, k, words, tr.req, tr.posTab, n); err != nil {
+			if err := tr.band(class, k, words, n); err != nil {
 				return err
 			}
 		}
 	}
-	return tr.parts.Entry(class, px, words, tr.req, tr.posTab, n, rows)
+	return tr.entryRows(class, px, words, n, rows)
+}
+
+// band runs class class's band form key over the band the request names,
+// into its accumulator.
+func (tr *runState) band(class int, key uint8, words []uint32, n int) error {
+	k, ok := tr.bandAt[class][key]
+	if !ok {
+		return fmt.Errorf("model: class %d has no band form %d", class, key)
+	}
+	return tr.inst.runRows(tr, k, -1, n, nil, words, nil, 0, nil)
+}
+
+// entryRows runs class class's entry of sample format px over the input's
+// words into n rows.
+func (tr *runState) entryRows(class int, px uint8, words []uint32, n int, rows []float32) error {
+	k, ok := tr.entryAt[class][px]
+	if !ok {
+		return fmt.Errorf("model: class %d has no entry for samples of format %d", class, px)
+	}
+	return tr.inst.runRows(tr, k, -1, n, nil, words, rows, 0, nil)
 }
 
 // columnEntry is entry for a picture whose windows outrun its taps
@@ -641,16 +595,16 @@ func (tr *runState) columnEntry(runs []uint8, class int, px uint8, words []uint3
 			for cb := 0; cb < pl.W; cb += K {
 				tr.req[composer.RequestPicCol] = uint32(cb)
 				composer.PILChunk(a.Filter, colPrec, pl.W, sq.Ow, sq.X0, sq.Pw, K, cb, min(cb+K, pl.W), colTaps)
-				if err := tr.parts.Band(class, model.ColsKey(k), words, tr.req, tr.posTab, n); err != nil {
+				if err := tr.band(class, model.ColsKey(k), words, n); err != nil {
 					return err
 				}
 			}
-			if err := tr.parts.Band(class, model.ColBandKey(k), words, tr.req, tr.posTab, n); err != nil {
+			if err := tr.band(class, model.ColBandKey(k), words, n); err != nil {
 				return err
 			}
 		}
 	}
-	return tr.parts.Entry(class, px, words, tr.req, tr.posTab, n, rows)
+	return tr.entryRows(class, px, words, n, rows)
 }
 
 // stages runs the bound picture's whole-picture resizes (ps.Stages) over its
@@ -1109,7 +1063,6 @@ func (tr *runState) chainValues(tg *model.RunGraphs, i int, cur []float32) [][]f
 // coarse geometry run over the groups of the live fine rows, not over
 // blockLive.
 func (tr *runState) chainRun(tg *model.RunGraphs, words []uint32, px uint8, dst []float32, live, blockLive int) error {
-	ch := tr.parts
 	cl := tg.Classes[0]
 	tr.size(cl.Rows, 0)
 	tr.posTab[0] = uint32(live)
@@ -1130,19 +1083,15 @@ func (tr *runState) chainRun(tg *model.RunGraphs, words []uint32, px uint8, dst 
 		in := tr.chainValues(tg, i, cur)
 		n := tr.chainLive(tg, g.Values[g.In[0]].Rows, live, blockLive)
 		tr.posTab[0] = uint32(n)
-		if dev := tr.chainDev(i); dev != nil {
-			rows := g.Values[g.In[0]].Rows
-			if !dev.RunRows(tr.chainParts[i], rows, tr.req[:tr.blockReq], tr.posTab[:rows+1], nil, out, in...) {
-				return fmt.Errorf("the tower's block %d did not run on its device", i)
-			}
-		} else {
-			w, err := tr.lease.Ensure(li)
-			if err != nil {
+		var w nn.Tensors
+		if tr.inst.rowsCardOf(tr.chainAt[i]) == nil {
+			var err error
+			if w, err = tr.lease.Ensure(li); err != nil {
 				return err
 			}
-			if err := ch.ChainBlock(i, li, w, tr.req, tr.posTab, in, out); err != nil {
-				return err
-			}
+		}
+		if err := tr.inst.runRows(tr, tr.chainAt[i], li, g.Values[g.In[0]].Rows, w, nil, out, 0, in); err != nil {
+			return err
 		}
 		if at := tr.keepAt[i]; at >= 0 {
 			copy(tr.kept[at], out)
@@ -1158,96 +1107,5 @@ func (tr *runState) chainRun(tg *model.RunGraphs, words []uint32, px uint8, dst 
 		}
 		tr.headIn[1+j] = tr.kept[tr.keepAt[from]]
 	}
-	return ch.ChainHead(tr.req, tr.posTab, words, tr.headIn, dst)
-}
-
-// chainDev is the device chained block i runs on, nil for the CPU device.
-func (tr *runState) chainDev(i int) nn.RowsRunner {
-	if i < len(tr.chainOn) {
-		return tr.chainOn[i]
-	}
-	return nil
-}
-
-// PlaceChain puts the first n chained blocks of the run reading k on dev and
-// the rest on the CPU device: each placed block's part formed and its tensors
-// held there now, so no input forms one. n 0 brings every block back.
-//
-// One entry point, taking the run to place. The caller names which run it
-// means -- that is its choice to make -- and the engine keeps no per-kind
-// door, so a run of a kind this build has never heard of is placed by the
-// same call as any other.
-func (s *Instance) PlaceChain(k jlm.Reads, dev nn.RowsRunner, n int) error {
-	i, err := s.readyFor(k)
-	if err != nil {
-		return err
-	}
-	return s.placeChain(s.encoders[i].run, dev, n)
-}
-
-// placeChain puts the first n of the chained blocks tr runs on dev and the
-// rest on the CPU device.
-func (s *Instance) placeChain(tr *runState, dev nn.RowsRunner, n int) error {
-	tg := tr.run.Graphs
-	if !tg.Chain || n < 0 || n > len(tg.Blocks) {
-		return fmt.Errorf("model: %d of a tower's %d chained blocks (chained %v)", n, len(tg.Blocks), tg.Chain)
-	}
-	if tr.chainOn == nil {
-		tr.chainOn, tr.chainParts = make([]nn.RowsRunner, len(tg.Blocks)), make([]*nn.RowsPart, len(tg.Blocks))
-	}
-	for i, g := range tg.Blocks {
-		was, wp := tr.chainOn[i], tr.chainParts[i]
-		tr.chainOn[i], tr.chainParts[i] = nil, nil
-		if i < n {
-			p, err := chainPart(s.m, tr.base+i, g)
-			if err == nil && !dev.PrepRows(p) {
-				err = fmt.Errorf("model: the tower's block %d does not form on the device", i)
-			}
-			if err != nil {
-				if was != nil {
-					was.ReleaseRows(wp)
-				}
-				return err
-			}
-			tr.chainOn[i], tr.chainParts[i] = dev, p
-		}
-		if was != nil {
-			was.ReleaseRows(wp)
-		}
-	}
-	return nil
-}
-
-// releaseChain lets every chained block's part go on its device.
-func (tr *runState) releaseChain() {
-	for i, d := range tr.chainOn {
-		if d != nil {
-			d.ReleaseRows(tr.chainParts[i])
-			tr.chainOn[i], tr.chainParts[i] = nil, nil
-		}
-	}
-}
-
-// chainPart is the model's block li, a chained tower's, as a part of a
-// device of its own: its graph over its input's rows, its matrices the
-// container's entries, which the device reads into frames of its own, and
-// its vectors.
-func chainPart(m *model.Model, li int, g *graph.Graph) (*nn.RowsPart, error) {
-	l := &m.Layers[li]
-	p := &nn.RowsPart{Graph: g, Rows: g.Values[g.In[0]].Rows, Weights: map[jlm.Role]nn.Weight{}, Vectors: map[jlm.Role][]float32{},
-		File: m.Container}
-	for _, o := range g.Ops {
-		for _, b := range o.Weight {
-			if v := l.Vector(b.Role); len(v) > 0 {
-				p.Vectors[b.Role] = v
-				continue
-			}
-			st := l.Matrix(b.Role)
-			if st == nil || st.E == nil {
-				return nil, fmt.Errorf("model: block %d binds %v, which it does not hold", li, b.Role)
-			}
-			p.Weights[b.Role] = model.Wt(*st)
-		}
-	}
-	return p, nil
+	return tr.inst.runRows(tr, tr.headAt, -1, tr.headN, nil, words, dst, 0, tr.headIn)
 }

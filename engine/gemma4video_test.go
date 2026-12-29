@@ -147,8 +147,8 @@ func TestGemma4VideoMatchesTransformers(t *testing.T) {
 				if s.GPULayers() != m.Cfg.NLayer {
 					t.Fatalf("the card took %d of %d blocks: %s", s.GPULayers(), m.Cfg.NLayer, dev.Err())
 				}
-				if err := placeRunOn(s, jlm.ReadsPixels, dev, nb); err != nil {
-					t.Fatal(err)
+				if n := runOn(s, runOf(s, jlm.ReadsPixels)); n != nb {
+					t.Fatalf("the card took %d of the picture's %d blocks with the model's: %s", n, nb, dev.Err())
 				}
 				if p := runOn(s, runOf(s, jlm.ReadsPixels)); p != nb {
 					t.Fatalf("the card took %d of the tower's %d blocks: %s", p, nb, dev.Err())

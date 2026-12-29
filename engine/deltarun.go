@@ -66,7 +66,7 @@ func (s *Instance) linearIn() bool {
 func (s *Instance) ResetRecurrent(row int) {
 	var zeroed [len(s.routes)]bool
 	s.recRow[0] = row
-	for li := range s.c.NLayer {
+	for li := s.lo; li < s.hi; li++ {
 		if !s.keepsRec(li) {
 			continue
 		}

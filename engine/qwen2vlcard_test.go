@@ -47,7 +47,7 @@ func TestQwen2VLTowerRunsOnTheCard(t *testing.T) {
 						if err := readyOf(s, jlm.ReadsPixels); err != nil {
 							t.Fatal(err)
 						}
-						if err := placeRunOn(s, jlm.ReadsPixels, d, blocks); err != nil {
+						if err := placeRunOn(s, jlm.ReadsPixels, d, devName(dev), blocks); err != nil {
 							t.Fatal(err)
 						}
 						if n := runOn(s, runOf(s, jlm.ReadsPixels)); n != blocks {

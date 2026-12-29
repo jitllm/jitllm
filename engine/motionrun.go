@@ -107,7 +107,7 @@ func (s *Instance) motionRun() (*motionRun, error) {
 // GenerateMotion makes req's motion: its text rendered through the
 // container's prompt template and embedded by the instance's blocks, then
 // each denoising step through the denoiser's entry, its chained blocks
-// (each on the device PlaceChain put it on) and its head, then the
+// (each on the device it was placed or moved to) and its head, then the
 // readout of the last step's frames on the CPU device. The rows are the
 // instance's until its next motion.
 func (s *Instance) GenerateMotion(req MotionRequest) (SteppedRows, error) {

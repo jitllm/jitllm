@@ -228,11 +228,10 @@ type Instance struct {
 	// inputs' rows in place (encodeSpans).
 	encoders []encoderRun
 	encSpans []model.Span
-	// spanParts is each run's parts on the CPU device, placed with the
-	// instance's other parts the first time they are placed (placeParts),
-	// spanErr why a run's did not compose.
-	spanParts []nn.SpanParts
-	spanErr   []error
+	// rowParts is each of the instance's parts over rows as a card runs it
+	// (rowsCard), planned with its other parts the first time they are
+	// placed (placeParts).
+	rowParts []rowsCard
 	// bidirAll makes a mixed prompt's every row one bidirectional run
 	// (bidirRuns): a non-causal decoder's prompt with pictures in it.
 	bidirAll bool
@@ -1112,6 +1111,7 @@ func (s *Instance) Close() error {
 		s.draft.Close()
 		s.draft = nil
 	}
+	s.releaseAllRows()
 	for i := range s.encoders {
 		s.encoders[i].run.close()
 	}
@@ -1193,144 +1193,14 @@ func (s *Instance) attachBeside(open func() (nn.LayerDevice, error), max int) er
 	return err
 }
 
-// runsHome brings every run's blocks off the device they are on: each
-// let go on its call's view of it, and the view with them. A run's call
-// keeps no history past it, so nothing travels.
-func (s *Instance) runsHome() {
-	for i := range s.encoders {
-		s.runHome(s.encoders[i].run)
-	}
-	s.seamFrom()
-}
-
-// runHome is runsHome for run tr.
-func (s *Instance) runHome(tr *runState) {
-	if tr == nil || tr.sess.ld == nil {
-		return
-	}
-	tr.releaseParts()
-	s.enterCall(tr)
-	for li := s.lo; li < s.hi; li++ {
-		if s.devAt(li) {
-			s.ld.ReleaseLayers(li, li+1)
-			s.unmarkOnDev(li)
-		}
-	}
-	if v, ok := s.ld.(nn.Session); ok {
-		v.Detach()
-	}
-	s.ld, s.Session.tier = nil, nil
-	s.leaveCall(tr)
-}
-
-// placeRuns offers the blocks of each of the instance's runs to d, like any
-// other block, each in its call's frame through its call's view of d: no
-// cap of their own, the device's own memory deciding and WithPlacement
-// honoured. A chained run's blocks are offered as parts of the device's
-// rows beside that, because each is a form over its own grid rather than
-// the repeating unit PrepLayer names.
-func (s *Instance) placeRuns(d nn.LayerDevice) error {
-	for i := range s.encoders {
-		if err := s.placeRun(d, s.encoders[i].run); err != nil {
-			return err
-		}
-	}
-	s.seamFrom()
-	return nil
-}
-
 // seamFrom recounts the device's prefix of the call the instance runs from
-// its blocks' routes: after a block moves, and after a run's call, whose
-// offers counted from the run's first block.
+// its blocks' routes, after a block moves.
 func (s *Instance) seamFrom() {
 	n := s.lo
 	for n < len(s.blockRoutes) && s.blockRoutes[n] == routeView {
 		n++
 	}
 	s.gpuLayers = n
-}
-
-func (s *Instance) placeRun(d nn.LayerDevice, tr *runState) error {
-	if tr == nil {
-		return nil
-	}
-	tg := tr.run.Graphs
-	if tr.frame.hi > tr.frame.lo {
-		s.enterCall(tr)
-		err := s.offerCall(d, -1)
-		if err == nil {
-			s.placeRunParts(tr)
-		}
-		s.leaveCall(tr)
-		if err != nil {
-			return fmt.Errorf("model: the blocks of the run reading %v: %w", tr.run.Decodes(), err)
-		}
-	}
-	if !tg.Chain {
-		return nil
-	}
-	dev, ok := d.(nn.RowsRunner)
-	n := len(tg.Blocks)
-	if !ok {
-		n = 0
-	}
-	if err := s.placeChain(tr, dev, n); err != nil {
-		return fmt.Errorf("model: the chained blocks of the run reading %v: %w", tr.run.Decodes(), err)
-	}
-	return nil
-}
-
-// offerCall offers the blocks of the call the instance runs (a run's,
-// enterCall) to d through the call's own view of it, in one placement of
-// their own: the first max of them, every one for -1, the device's memory
-// deciding.
-func (s *Instance) offerCall(d nn.LayerDevice, max int) error {
-	hi := s.hi
-	if max >= 0 && s.lo+max < hi {
-		hi = s.lo + max
-	}
-	ld := d
-	if a, ok := d.(nn.Attacher); ok {
-		ld = a.Attach()
-	}
-	rows, k := s.m.MaxMatVec()
-	ld.Reserve(rows, k)
-	s.setLD(ld)
-	s.Session.tier, s.Session.kvRoom = s.ldCand, 0
-	noRoom := s.headNoRoom
-	defer func() { s.headNoRoom = noRoom }()
-	s.placing, s.placeErr = true, nil
-	if pl, ok := ld.(nn.Placer); ok {
-		pl.BeginPlacement()
-		if pb, ok := ld.(nn.BlockPlanner); ok {
-			pb.PlanBlocks(hi, s.planHistory(hi), 0)
-		}
-		s.offerRuns(s.lo, hi)
-		if s.placeErr == nil {
-			s.placeErr = s.pageOnCards(s.lo, hi)
-		}
-		pl.EndPlacement()
-	} else {
-		s.offerRange(s.lo, hi)
-		if s.placeErr == nil {
-			s.placeErr = s.pageOnCards(s.lo, hi)
-		}
-	}
-	s.placing = false
-	if err := s.placeErr; err != nil {
-		s.placeErr = nil
-		return err
-	}
-	s.composeOnCards(s.lo, hi)
-	if pw, ok := d.(nn.KVPrewarmer); ok && !s.opt.noKVPrewarm {
-		for li := s.lo; li < s.hi; li++ {
-			if s.devAt(li) {
-				pw.PrewarmKV(min(s.maxSeq, nn.MaxDevicePrefillChunk))
-				break
-			}
-		}
-	}
-	return nil
 }
 
 // placePlanned offers blocks [s.lo, hi) to ld as one placement (pl).
@@ -1383,10 +1253,9 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) (err error) {
 	if later {
 		defer s.prepLeft()
 	}
-	// Every run's blocks come off the device they are on; they go where the
-	// text's do (placeRuns), and a chain's as parts of the device that
-	// serves its rows.
-	s.runsHome()
+	// The parts over rows go with their blocks (placeRows): off the device
+	// they are on, as the blocks come off it below.
+	s.releaseAllRows()
 	// MigrateKV moves float32: a binary16 or q8_0 history travels converted
 	// (Instance.moveKV).
 	// A binary16 cache keeps its format on every device, a card's pages
@@ -1395,13 +1264,13 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) (err error) {
 	// The history comes home before the device changes (or detaches), or the
 	// next tier would attend over empty buffers. SetGPULayers(0) is that walk
 	// in the right order, reused rather than restated.
-	if s.ld != nil && s.devCount() > 0 {
-		if s.SetGPULayers(0); s.devCount() != 0 {
+	if s.ld != nil && len(s.placedFrom(s.lo)) > 0 {
+		if s.SetGPULayers(0); len(s.placedFrom(s.lo)) != 0 {
 			// The old tier refused to give the history back, or a block is
 			// pinned there. Keeping it is the only correct answer -- moving on
 			// would silently discard it.
 			return fmt.Errorf("model: %d block(s) stay on the device attached now "+
-				"(pinned, or its history would not come home)", s.devCount())
+				"(pinned, or its history would not come home)", len(s.placedFrom(s.lo)))
 		}
 	}
 	// Another session's history the device still holds keeps it attached
@@ -1457,13 +1326,9 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) (err error) {
 		p.HostFrames = s.fr.CacheView()
 	}
 	s.plan, s.ldCand = p, ld
-	// The runs' blocks are offered first, each in its call, as every block
-	// of the model is: they compete for the device's budget, count in the
-	// decline counters and relocate like any block.
-	if err := s.placeRuns(ld); err != nil {
-		return err
-	}
-	hi := s.hi
+	// Every block the instance holds is offered in the one placement below,
+	// the first max of them where a cap is set.
+	hi := s.blockTop()
 	if max >= 0 && s.lo+max < hi {
 		hi = s.lo + max
 	}
@@ -1546,6 +1411,7 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) (err error) {
 	// full every token, so moving it saves bytes whether or not the residual
 	// travels. PrepHead needs g.bs, which PrepLayer creates.
 	s.placeHead()
+	s.placeRows()
 	if err := s.finishPlacement(); err != nil {
 		return err
 	}
@@ -2407,6 +2273,12 @@ func (s *Instance) offerRange(lo, hi int) {
 		if s.devAt(li) {
 			continue
 		}
+		// A block that runs as one form over its own rows is offered as that
+		// form (offerForm).
+		if s.formOf(li) >= 0 {
+			s.offerForm(li, adm)
+			continue
+		}
 		// A block of a KV-sharing group is offered only with the rest of its
 		// group: a source and its readers share one history, so they are
 		// placed together or not at all (fixKVGroups).
@@ -2627,6 +2499,13 @@ func (s *Instance) offerHeld(rp nn.RunPlacer, runs [][2]int) []int {
 // Offered one card after another, each card's placement waited for the
 // last's, though nothing a card does at a placement reads another's.
 func (s *Instance) offerRuns(lo, hi int) {
+	// The blocks that run as one form over their rows are offered one at a
+	// time after the runs before them (offerForm).
+	if f := s.formsFrom(lo, hi); f < hi {
+		s.offerRuns(lo, f)
+		s.offerRange(f, hi)
+		return
+	}
 	rp, ok := s.ld.(nn.RunPlacer)
 	if !ok || s.opt.oneCardAtATime || s.opt.place != nil || s.offerOn != "" || s.spilling != 0 || s.readsAcross ||
 		expertsOnCPU(s.opt.experts) || s.pos > 0 {
@@ -2852,7 +2731,7 @@ func (s *Instance) planHistory(hi int) uint64 {
 	}
 	var n uint64
 	for li := 0; li < hi; li++ {
-		if c.LayerKind(li).Attends() {
+		if c.LayerKind(li).Attends() && !s.callOnly(li) {
 			n++
 		}
 	}
@@ -3023,12 +2902,31 @@ func (s *Instance) planFor(li int) *nn.LayerPlan {
 		plan.Windowed = readsRowWindows(plan.Graph)
 		plan.SWAWindow = 0
 	}
-	// What the block is composed from, for a device that composes it so.
-	if s.kv != nil && li < len(s.kv.layers) {
+	// What the block is composed from, for a device that composes it so:
+	// a block of a run's call as that call lays its rows out.
+	if tr := s.callAt(li); tr != nil {
+		s.enterCall(tr)
+		defer s.leaveCall(tr)
+	}
+	if s.kv != nil && li >= s.lo && li < s.hi {
 		spec := s.blockSpec(li)
 		plan.Spec = &spec
 	}
 	return &plan
+}
+
+// callAt is the run whose call block li runs in where the instance runs
+// another call, nil otherwise.
+func (s *Instance) callAt(li int) *runState {
+	if li >= s.lo && li < s.hi {
+		return nil
+	}
+	for i := range s.encoders {
+		if tr := s.encoders[i].run; tr != nil && tr.frame != s.callFrame && li >= tr.frame.lo && li < tr.frame.hi {
+			return tr
+		}
+	}
+	return nil
 }
 
 // runsWhole says block li runs as a non-causal block (nn.LayerPlan.NonCausal):
@@ -3049,6 +2947,11 @@ func (s *Instance) runsWhole(li int) bool {
 // callOnly says no later call reads block li's keys: its rows are a span's,
 // written by the call that encodes the span and read by that call alone.
 func (s *Instance) callOnly(li int) bool { return s.runBlock(li) }
+
+// callKeeps says the call's blocks keep a history a later call reads:
+// they are not blocks whose keys their call alone reads (callOnly), so the
+// device's history room is theirs to ask for.
+func (s *Instance) callKeeps() bool { return !s.callOnly(s.lo) }
 
 // place puts block li on route to, handing it over from the route it was on,
 // and recomputes gpuLayers as the contiguous prefix on the card's route (with
@@ -3151,6 +3054,9 @@ func (s *Instance) layer(li int) *model.Layer { return &s.layers[li-s.heldLo] }
 
 // holdsBlock reports that block li is one of the blocks the instance holds.
 func (s *Instance) holdsBlock(li int) bool { return li >= s.heldLo && li < s.heldLo+len(s.layers) }
+
+// blockTop is past the last block the instance holds.
+func (s *Instance) blockTop() int { return s.heldLo + len(s.layers) }
 
 // heldErr is why block li is not one the instance holds, nil when it is.
 func (s *Instance) heldErr(li int) error {
@@ -3340,7 +3246,7 @@ func (s *Instance) Reoffers() int { return s.devReoffered }
 // (devTier.kvFit), so an ask is cheap and a block moves only when not even one
 // more page fits.
 func (s *Instance) relocateFor(pos int) {
-	if s.ld == nil {
+	if s.ld == nil || !s.callKeeps() {
 		return
 	}
 	s.relocateHistory(pos, func() bool { return s.reserveKV(s.Session, pos) })
@@ -3669,7 +3575,7 @@ func (s *Instance) offerBytes(lo, hi int) uint64 {
 // Only a prompt that needs less gives room back, so a chat turn (which
 // re-prefills the whole conversation) does not bounce blocks.
 func (s *Instance) relocateFresh(total int) {
-	if !s.relocate || s.ld == nil || s.pos != 0 || !slices.Contains(s.moved, true) {
+	if !s.relocate || s.ld == nil || s.pos != 0 || !slices.Contains(s.moved, true) || !s.callKeeps() {
 		return
 	}
 	if t, ok := s.ld.(nn.KVTrimmer); ok {
@@ -3908,7 +3814,9 @@ func (s *Instance) SetGPULayers(n int) int {
 	defer s.settleHist()
 	// What an integrated GPU holds moved with the seam.
 	defer s.followSystem()
-	total := s.hi
+	// The parts over rows go with their blocks.
+	defer s.placeRows()
+	total := s.blockTop()
 	if n < s.lo {
 		n = s.lo
 	}
@@ -3934,8 +3842,13 @@ func (s *Instance) SetGPULayers(n int) int {
 				return s.gpuLayers // refuse rather than lose the history
 			}
 		}
-		s.releaseHome(n, total)
+		s.releaseHome(n, s.blockTop())
 		s.shrinkOnDev(n)
+	}
+	for k := range s.rowParts {
+		if c := &s.rowParts[k]; c.self && c.block >= n {
+			s.releaseRows(k)
+		}
 	}
 	if n > s.gpuLayers {
 		was := s.gpuLayers
@@ -4721,7 +4634,9 @@ func (s *Instance) composeOnCards(lo, hi int) {
 	lis := make([]int, 0, hi-lo)
 	ps := make([]*nn.LayerPlan, 0, hi-lo)
 	for li := lo; li < hi; li++ {
-		lis, ps = append(lis, li), append(ps, s.planFor(li))
+		if s.formOf(li) < 0 {
+			lis, ps = append(lis, li), append(ps, s.planFor(li))
+		}
 	}
 	cc.ComposeCode(lis, ps)
 }

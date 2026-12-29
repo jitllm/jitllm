@@ -160,7 +160,6 @@ func motionRootStage(t *testing.T, s *Instance, c *kimodoMotionCase) [][]float32
 	tr, tg := mr.tr, rowsGraphs(s.m)
 	mr.stepWords(c.Steps - 1)
 	defer s.fr.Enter()()
-	ch := tr.parts
 	cl := tg.Classes[0]
 	tr.posTab[0] = uint32(mr.live)
 	e := cl.Entry[0]
@@ -182,7 +181,7 @@ func motionRootStage(t *testing.T, s *Instance, c *kimodoMotionCase) [][]float32
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := ch.ChainBlock(b, tr.base+b, w, tr.req, tr.posTab, [][]float32{cur}, out); err != nil {
+		if err := chainBlock(tr, b, w, cur, out); err != nil {
 			t.Fatal(err)
 		}
 		cur, width = out, o.Width
@@ -408,7 +407,7 @@ func TestKimodoPromptMatchesThePublisher(t *testing.T) {
 }
 
 // TestKimodoMotionRunsOnTheCard places the denoiser's blocks on each device,
-// every block and the first half of them (PlaceChain), and holds a
+// every block and the first half of them (MoveBlocks), and holds a
 // motion's last x and decoded arrays to the publisher's within three times
 // the CPU device's distance from them, or 1e-5, in both forms of a step;
 // with every block placed it moves them to the CPU device halfway through a
@@ -439,7 +438,7 @@ func TestKimodoMotionRunsOnTheCard(t *testing.T) {
 			defer gd.Close()
 			for _, blocks := range []int{nb, nb / 2} {
 				s := testInstance(t, m, 256)
-				if err := s.PlaceChain(jlm.ReadsRows, gd, blocks); err != nil {
+				if err := placeRunOn(s, jlm.ReadsRows, gd, devName(dev), blocks); err != nil {
 					s.Close()
 					t.Fatalf("%d of %d blocks on %s: %v (%s)", blocks, nb, dev, err, gd.Err())
 				}
@@ -468,7 +467,7 @@ func TestKimodoMotionRunsOnTheCard(t *testing.T) {
 					runKimodoMotion(t, s, c, false, nil, func(k int, x []float32) {
 						if k == half {
 							moved = true
-							if err := s.PlaceChain(jlm.ReadsRows, gd, 0); err != nil {
+							if err := placeRunOn(s, jlm.ReadsRows, gd, devName(dev), 0); err != nil {
 								t.Fatal(err)
 							}
 						}
@@ -482,7 +481,7 @@ func TestKimodoMotionRunsOnTheCard(t *testing.T) {
 				if st := gd.Stats(); st.UnformedAtStep != formed {
 					t.Fatalf("%d of the denoiser's parts formed at a step on %s, not at the placement", st.UnformedAtStep-formed, dev)
 				}
-				if err := s.PlaceChain(jlm.ReadsRows, gd, 0); err != nil {
+				if err := placeRunOn(s, jlm.ReadsRows, gd, devName(dev), 0); err != nil {
 					s.Close()
 					t.Fatal(err)
 				}

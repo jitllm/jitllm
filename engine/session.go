@@ -123,6 +123,15 @@ type Session struct {
 	recPrefill bool
 }
 
+// borrow runs s's calls on o's view of the device: the view, its faces and
+// the route over it. A call's session holds no history past the call, so
+// on the view it writes none another call reads.
+func (s *Session) borrow(o *Session) {
+	s.ld, s.tier, s.routes[routeView] = o.ld, o.tier, o.routes[routeView]
+	s.ldRoom, s.ldSpill, s.ldKeep, s.ldStep, s.ldRows = o.ldRoom, o.ldSpill, o.ldKeep, o.ldStep, o.ldRows
+	s.ldInputs, s.ldMarks, s.ldEmbed, s.ldPrompt = o.ldInputs, o.ldMarks, o.ldEmbed, o.ldPrompt
+}
+
 // heldBlock is where a session's history of one block is while the session is
 // not the one its instance runs (Session.held): the route it is on, and the
 // name of the device holding it where that route is a device's. The route

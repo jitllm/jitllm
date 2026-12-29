@@ -74,7 +74,7 @@ func (g *GPU) RunRows(p *nn.RowsPart, live int, req, pos, toks []uint32, out []f
 
 // runRows is RunRows in session sid's view of the card.
 func (g *GPU) runRows(sid uint64, p *nn.RowsPart, live int, req, pos, toks []uint32, out []float32, in ...[]float32) bool {
-	d := g.rowsDevice()
+	d := g.rowsDevice(sid, p)
 	if d == nil {
 		return false
 	}
@@ -92,15 +92,16 @@ func (s *gpuSession) RunRows(p *nn.RowsPart, live int, req, pos, toks []uint32, 
 	return s.g.runRows(s.sid, p, live, req, pos, toks, out, in...)
 }
 
-// PrepRows forms p on the card holding the highest block, its tensors and
-// a call's buffers held: at a placement, so no picture forms it.
+// PrepRows forms p on the card it names, else the card holding its block
+// (rowsDevice), naming that card in p.On, its tensors and a call's buffers
+// held: at a placement, so no call forms it.
 func (g *GPU) PrepRows(p *nn.RowsPart) bool {
 	return g.prepRows(0, p)
 }
 
 // prepRows is PrepRows in session sid's view of the card.
 func (g *GPU) prepRows(sid uint64, p *nn.RowsPart) bool {
-	d := g.rowsDevice()
+	d := g.rowsDevice(sid, p)
 	if d == nil {
 		return false
 	}
@@ -109,7 +110,13 @@ func (g *GPU) prepRows(sid uint64, p *nn.RowsPart) bool {
 		return false
 	}
 	defer v.done()
-	return v.PrepRows(p)
+	if !v.PrepRows(p) {
+		return false
+	}
+	if p.On == "" {
+		p.On = d.label()
+	}
+	return true
 }
 
 // ReleaseRows lets one PrepRows of p go on every card holding it.
@@ -139,6 +146,10 @@ func (g *devTier) PrepRows(p *nn.RowsPart) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	defer g.scratchWin().close()
+	if len(p.Graph.In) == 0 {
+		g.fail("the rows part reads no rows a call hands the card, only the call's words")
+		return false
+	}
 	was := g.prewarming
 	g.prewarming = true
 	defer func() { g.prewarming = was }()
@@ -691,16 +702,40 @@ func (g *devTier) dropRowsInsts(all bool) {
 	}
 }
 
-// rowsDevice is rowsTier for a caller not holding g.mu.
-func (g *GPU) rowsDevice() *devTier {
+// rowsDevice is the card p names, nil where none attached has that name;
+// where it names none, the card session sid runs p's block on, rowsTier
+// where that is -1 or on no card. For a caller not holding g.mu.
+func (g *GPU) rowsDevice(sid uint64, p *nn.RowsPart) *devTier {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if p.On != "" {
+		d, err := g.device(p.On)
+		if err != nil {
+			g.rows.err = err.Error()
+			return nil
+		}
+		return d
+	}
+	if p.Block >= 0 {
+		if d := g.at(sid, p.Block); d != nil {
+			return d
+		}
+	}
 	return g.rowsTier()
 }
 
+// label is the name a placement names d by: the one -devices gave it, else
+// its backend's and ordinal's.
+func (d *devTier) label() string {
+	if d.name != "" {
+		return d.name
+	}
+	return d.canon
+}
+
 // rowsTier is the card a rows part runs on: the one holding the highest
-// block, or the first the GPU holds where no block is placed (a chained
-// tower's blocks run as parts). Callers hold g.mu.
+// block, or the first the GPU holds where no block is placed (where the
+// blocks run as forms over their rows). Callers hold g.mu.
 func (g *GPU) rowsTier() *devTier {
 	if d := g.tail(); d != nil {
 		return d

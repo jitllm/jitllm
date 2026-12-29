@@ -296,7 +296,7 @@ func TestTowersMoveWithTheirRows(t *testing.T) {
 					defer s.Close()
 					s.SetDeviceFallback(false)
 					rt := runOf(s, jlm.ReadsPixels)
-					if err := placeRunOn(s, jlm.ReadsPixels, g, nb); err != nil {
+					if err := placeRunOn(s, jlm.ReadsPixels, g, devName(dev), nb); err != nil {
 						t.Fatal(err)
 					}
 					if n := runOn(s, rt); n != nb {

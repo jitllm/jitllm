@@ -714,7 +714,7 @@ func TestStatedTowerRunsOnTheCard(t *testing.T) {
 			half := testInstance(t, m, 256)
 			defer half.Close()
 			half.SetDeviceFallback(false)
-			if err := placeRunOn(half, jlm.ReadsPixels, g, len(pixelGraphs(m).Blocks)/2); err != nil {
+			if err := placeRunOn(half, jlm.ReadsPixels, g, devName(dev), len(pixelGraphs(m).Blocks)/2); err != nil {
 				t.Fatal(err)
 			}
 			if n := runOn(half, runOf(half, jlm.ReadsPixels)); n != len(pixelGraphs(m).Blocks)/2 {
@@ -928,7 +928,7 @@ func TestTinyOpenJevTowerRunsOnTheCard(t *testing.T) {
 			for _, on := range []int{n, n / 2} {
 				s := testInstance(t, m, 2048)
 				s.SetDeviceFallback(false)
-				if err := placeRunOn(s, jlm.ReadsPixels, g, on); err != nil {
+				if err := placeRunOn(s, jlm.ReadsPixels, g, devName(dev), on); err != nil {
 					t.Fatal(err)
 				}
 				if got := runOn(s, runOf(s, jlm.ReadsPixels)); got != on {

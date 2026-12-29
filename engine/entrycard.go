@@ -62,7 +62,7 @@ func (s *Instance) entryPart(li int) *nn.RowsPart {
 		return nil
 	}
 	g, l := fg.MtpEntry[i], s.layer(li)
-	p := &nn.RowsPart{Graph: g, Rows: cpuRowsCap, Weights: map[jlm.Role]nn.Weight{}, Vectors: map[jlm.Role][]float32{},
+	p := &nn.RowsPart{Graph: g, Rows: cpuRowsCap, Block: -1, Weights: map[jlm.Role]nn.Weight{}, Vectors: map[jlm.Role][]float32{},
 		File: s.m.Container, Part: nn.PartMTP}
 	for _, o := range g.Ops {
 		for _, b := range o.Weight {

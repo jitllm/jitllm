@@ -100,10 +100,9 @@ type PartsPlan struct {
 	// none): the instance's own, KVFmt, and every one a session may bring.
 	KV    [KVFormats][]KVConvPlan
 	KVFmt KVFmt
-	// Spans is the parts of each of the model's runs that read an input
-	// of the prompt and write a span's rows (SpanPlan), in the model's
-	// order; none for a model whose prompt carries only tokens.
-	Spans []SpanPlan
+	// Rows is every part over rows apart from a block's residual (RowsPlan),
+	// part k at k.
+	Rows []RowsPlan
 }
 
 // TablePlan is a rotary's table: a row's and a call's rows'.
@@ -116,26 +115,17 @@ type KVConvPlan struct {
 	Narrow, Widen PartPlan
 }
 
-// SpanPlan is what the parts that make a span's rows are composed from:
-// each class's entry by sample format, the head and each tap, their weights
-// read in Dense and each tap's in Taps.
-type SpanPlan struct {
-	Entry []map[uint8]PartPlan
-	// Band is each class's band forms, nil where its resize runs whole
-	// (graph.Attrs.PicPass), and Scratch each class's words they need.
-	Band    []map[uint8]PartPlan
-	Scratch []BandScratch
-	Head    PartPlan
-	Taps    []PartPlan
-	// Chain is a chained run's blocks' plans in order (jlm.Statement.Chain),
-	// each over its block's own grid, its weights the block's tensors.
-	Chain []PartPlan
-	Dense Tensors
-	TapsW []Tensors
-	// Call is the run's call's own input rows and rotary tables (its Inputs
-	// and Tables; nothing else of it is read), nil for a run whose blocks
-	// run as no call of the instance's (a chain's).
-	Call *PartsPlan
+// RowsPlan is a part over rows apart from a block's residual: an entry
+// over an input's words, a band of a resize, a head or a tap over the rows a
+// block leaves, or a block that runs as one form over its own rows. Block is
+// the block it feeds, reads or is, on whose device it runs; Of is the
+// tensors it reads, nil for a block's own, which the caller hands each run;
+// Scratch is the words its runs need beside their inputs and outputs.
+type RowsPlan struct {
+	Part    PartPlan
+	Block   int
+	Of      Tensors
+	Scratch BandScratch
 }
 
 // BandScratch is the words a class's bands run in: each of the bands'
@@ -154,8 +144,8 @@ type PartWeights struct {
 }
 
 // PlacedParts is an instance's parts on a device; a part the plan states
-// none of is nil. Spans is each SpanPlan's parts, nil with SpanErr why where
-// they did not compose.
+// none of is nil. Rows runs the plan's Rows, RowsErr[k] why part k did not
+// compose (nil where it did).
 type PlacedParts struct {
 	Head    HeadDevice
 	Pool    PoolDevice
@@ -163,12 +153,8 @@ type PlacedParts struct {
 	Inputs  InputsDevice
 	Tables  TablesDevice
 	KVConv  [KVFormats]KVConvDevice
-	Spans   []SpanParts
-	SpanErr []error
-	// SpanInputs and SpanTables are each SpanPlan's call's input rows and
-	// rotary tables, nil where it states no call.
-	SpanInputs []InputsDevice
-	SpanTables []TablesDevice
+	Rows    RowsParts
+	RowsErr []error
 }
 
 // BlockSetPlacer is a device that prepares several blocks in one call,

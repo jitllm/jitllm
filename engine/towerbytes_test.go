@@ -7,7 +7,6 @@ import (
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 )
 
 // TestTowerBlocksGiveTheCardItsBytesBack holds a chained tower -- Gemma 3n's
@@ -27,7 +26,7 @@ func TestTowerBlocksGiveTheCardItsBytesBack(t *testing.T) {
 		defer m.Close()
 		_, img := readG3nv(t)
 		chainGivesItsBytesBack(t, m, len(pixelGraphs(m).Blocks), 64,
-			func(s *Instance, d nn.RowsRunner, n int) error { return s.PlaceChain(jlm.ReadsPixels, d, n) },
+			func(s *Instance, d *gpu.GPU, at string, n int) error { return placeRunOn(s, jlm.ReadsPixels, d, at, n) },
 			func(s *Instance) ([]float32, error) { return testEncodePicture(s, img) })
 	})
 	t.Run("d1-omni-audio", func(t *testing.T) {
@@ -35,7 +34,9 @@ func TestTowerBlocksGiveTheCardItsBytesBack(t *testing.T) {
 		defer m.Close()
 		clip, _ := voiceClip(t)
 		chainGivesItsBytesBack(t, m, len(pcmGraphs(m).Blocks), 256,
-			func(s *Instance, d nn.RowsRunner, n int) error { return s.PlaceChain(jlm.ReadsSamples, d, n) },
+			func(s *Instance, d *gpu.GPU, at string, n int) error {
+				return placeRunOn(s, jlm.ReadsSamples, d, at, n)
+			},
 			func(s *Instance) ([]float32, error) { return testEncodeClip(s, clip) })
 	})
 }
@@ -44,7 +45,7 @@ func TestTowerBlocksGiveTheCardItsBytesBack(t *testing.T) {
 // puts on a card, encode running one of its inputs through an instance of
 // seq rows.
 func chainGivesItsBytesBack(t *testing.T, m *model.Model, nb, seq int,
-	place func(*Instance, nn.RowsRunner, int) error, encode func(*Instance) ([]float32, error)) {
+	place func(*Instance, *gpu.GPU, string, int) error, encode func(*Instance) ([]float32, error)) {
 	t.Helper()
 	if nb == 0 {
 		t.Fatal("the segment states no chained blocks: the gate has nothing to place")
@@ -56,9 +57,18 @@ func chainGivesItsBytesBack(t *testing.T, m *model.Model, nb, seq int,
 				noDevice(t, dev, err)
 			}
 			defer gd.Close()
-			start := gd.Bytes()
+			// The blocks' bytes are counted from the instance attached with
+			// none of them; what the attach itself holds (att) is the
+			// instance's, given back at its close.
+			bare := gd.Bytes()
 			s := testInstance(t, m, seq)
-			if err := place(s, gd, nb); err != nil {
+			if err := place(s, gd, devName(dev), 0); err != nil {
+				s.Close()
+				t.Fatalf("attaching to %s: %v (%s)", dev, err, gd.Err())
+			}
+			start := gd.Bytes()
+			att := start - bare
+			if err := place(s, gd, devName(dev), nb); err != nil {
 				s.Close()
 				t.Fatalf("%d blocks on %s: %v (%s)", nb, dev, err, gd.Err())
 			}
@@ -78,7 +88,7 @@ func chainGivesItsBytesBack(t *testing.T, m *model.Model, nb, seq int,
 				t.Fatalf("the tower's rows on %s are every one zero: the gate ran no block", dev)
 			}
 			t.Logf("%s: %d blocks placed take %d bytes (%d before them, %d with the call's buffers)", dev, nb, placed-start, start, gd.Bytes())
-			if err := place(s, gd, 0); err != nil {
+			if err := place(s, gd, devName(dev), 0); err != nil {
 				s.Close()
 				t.Fatalf("%v (%s)", err, gd.Err())
 			}
@@ -87,7 +97,7 @@ func chainGivesItsBytesBack(t *testing.T, m *model.Model, nb, seq int,
 				t.Fatalf("%s holds %d bytes after the tower's %d blocks moved off, %d before they came: %d never came back", dev, b, nb, start, b-start)
 			}
 			// The blocks come back and the instance closes holding them.
-			if err := place(s, gd, nb); err != nil {
+			if err := place(s, gd, devName(dev), nb); err != nil {
 				s.Close()
 				t.Fatalf("%v (%s)", err, gd.Err())
 			}
@@ -96,13 +106,13 @@ func chainGivesItsBytesBack(t *testing.T, m *model.Model, nb, seq int,
 				t.Fatalf("%s holds %d bytes with the %d blocks back on it, %d the first time they were placed", dev, b, nb, placed)
 			}
 			s.Close()
-			if b := gd.Bytes(); b != start {
-				t.Fatalf("%s holds %d bytes after the instance closed, %d before it came: %d never came back", dev, b, start, b-start)
+			if b := gd.Bytes(); b != bare {
+				t.Fatalf("%s holds %d bytes after the instance closed, %d before it came: %d never came back", dev, b, bare, b-bare)
 			}
 			// A second placement finds the card empty of the first's blocks:
 			// it takes the same bytes again and reads the same rows.
 			s2 := testInstance(t, m, seq)
-			if err := place(s2, gd, nb); err != nil {
+			if err := place(s2, gd, devName(dev), nb); err != nil {
 				s2.Close()
 				t.Fatalf("%v (%s)", err, gd.Err())
 			}
@@ -122,22 +132,22 @@ func chainGivesItsBytesBack(t *testing.T, m *model.Model, nb, seq int,
 			// Two instances holding the same blocks: one letting them go
 			// leaves them on the card for the other, which still reads them.
 			s3 := testInstance(t, m, seq)
-			if err := place(s3, gd, nb); err != nil {
+			if err := place(s3, gd, devName(dev), nb); err != nil {
 				s2.Close()
 				s3.Close()
 				t.Fatalf("%v (%s)", err, gd.Err())
 			}
 			two := gd.Bytes()
-			if two-start >= 2*(placed-start) {
+			if two-bare-2*att >= 2*(placed-start) {
 				s2.Close()
 				s3.Close()
 				t.Fatalf("two instances holding the %d blocks take %s to %d bytes, one instance's %d: the parts are copied per instance, not shared", nb, dev, two, placed)
 			}
-			t.Logf("%s: two instances holding the %d blocks take %d bytes, one %d", dev, nb, two-start, placed-start)
+			t.Logf("%s: two instances holding the %d blocks take %d bytes, one %d (each attach %d)", dev, nb, two-bare-2*att, placed-start, att)
 			s2.Close()
-			if b := gd.Bytes(); b != two {
+			if b := gd.Bytes(); b != two-att {
 				s3.Close()
-				t.Fatalf("%s holds %d bytes after one of two instances holding the %d blocks closed, %d while both held them", dev, b, nb, two)
+				t.Fatalf("%s holds %d bytes after one of two instances holding the %d blocks closed, %d while both held them and %d its attach", dev, b, nb, two, att)
 			}
 			held, err := encode(s3)
 			if err != nil {
@@ -149,8 +159,8 @@ func chainGivesItsBytesBack(t *testing.T, m *model.Model, nb, seq int,
 				t.Fatalf("with the other instance closed, the rows on %s are not the first's bit for bit", dev)
 			}
 			s3.Close()
-			if b := gd.Bytes(); b != start {
-				t.Fatalf("%s holds %d bytes after the last of two instances closed, %d before either came: %d never came back", dev, b, start, b-start)
+			if b := gd.Bytes(); b != bare {
+				t.Fatalf("%s holds %d bytes after the last of two instances closed, %d before either came: %d never came back", dev, b, bare, b-bare)
 			}
 			t.Logf("%s: %d blocks' %d bytes came back at a move off, at a close, and at the last of two instances sharing them", dev, nb, placed-start)
 		})

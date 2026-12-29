@@ -833,8 +833,9 @@ func (s *Instance) nextCacheID() string {
 // device reading it (histcross.go).
 func (s *Instance) migrateKV(li, pos int, toDevice bool) bool {
 	// A block reading another's history has none of its own: it reads its
-	// source's, or a copy of it on its own side (histcross.go).
-	if s.ld == nil || s.readsOther(li) {
+	// source's, or a copy of it on its own side (histcross.go). A block whose
+	// keys no later call reads keeps none.
+	if s.ld == nil || s.readsOther(li) || s.callOnly(li) {
 		return true
 	}
 	defer s.migrated(li, pos, toDevice)

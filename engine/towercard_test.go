@@ -78,14 +78,14 @@ func towerRunsOnTheCard(t *testing.T, m *model.Model, img image.Image, ref []flo
 				s := testInstance(t, m, 64, opts...)
 				s.SetDeviceFallback(false)
 				if pixelGraphs(m).Chain {
-					// A chain's blocks are forms over their own grids, placed
-					// as the chain (PlaceChain), not as instance blocks.
-					if err := s.PlaceChain(jlm.ReadsPixels, g, blocks); err != nil {
+					// A chain's blocks are forms over their own grids, moved
+					// as any block is (MoveBlocks).
+					if err := placeRunOn(s, jlm.ReadsPixels, g, devName(dev), blocks); err != nil {
 						s.Close()
 						t.Fatalf("%d of the chain's %d blocks on %s: %v (%s)", blocks, nb, dev, err, g.Err())
 					}
 				} else {
-					if err := placeRunOn(s, jlm.ReadsPixels, g, blocks); err != nil {
+					if err := placeRunOn(s, jlm.ReadsPixels, g, devName(dev), blocks); err != nil {
 						s.Close()
 						t.Fatal(err)
 					}

@@ -15,15 +15,33 @@ import (
 	"github.com/jitllm/jitllm/nn"
 )
 
+// headAndTaps is run tr's head's and taps' parts.
+func headAndTaps(tr *runState) []int { return append([]int{tr.headAt}, tr.tapAt...) }
+
 // partsOnCard is how many of run tr's head and taps are parts of a device.
-func partsOnCard(tr *runState) int {
+func partsOnCard(s *Instance, tr *runState) int {
 	n := 0
-	for _, p := range tr.cardParts {
-		if p != nil {
+	for _, k := range headAndTaps(tr) {
+		if s.rowsCardOf(k) != nil {
 			n++
 		}
 	}
 	return n
+}
+
+// onTheCPU runs f with the parts ks, wherever a card formed them, run on
+// the CPU device.
+func onTheCPU(s *Instance, ks []int, f func()) {
+	held := make([]*nn.RowsPart, len(ks))
+	for i, k := range ks {
+		held[i], s.rowParts[k].part = s.rowParts[k].part, nil
+	}
+	defer func() {
+		for i, k := range ks {
+			s.rowParts[k].part = held[i]
+		}
+	}()
+	f()
 }
 
 // requirePartsOn holds run tr's head and taps to where its last block is:
@@ -33,13 +51,13 @@ func requirePartsOn(t *testing.T, s *Instance, tr *runState, g *gpu.GPU, on bool
 	t.Helper()
 	want, ran := 1+len(tr.run.Graphs.Taps), g.Stats().Steps.Served[nn.PartRows]-served
 	switch {
-	case on && partsOnCard(tr) != want:
+	case on && partsOnCard(s, tr) != want:
 		t.Fatalf("%d of the run's head and %d taps are parts of the card its last block is on (declined %v)",
-			partsOnCard(tr), want-1, s.declines)
+			partsOnCard(s, tr), want-1, s.declines)
 	case on && ran < want:
 		t.Fatalf("the card ran %d rows parts over a picture, not its head and %d taps", ran, want-1)
-	case !on && partsOnCard(tr) != 0:
-		t.Fatalf("%d of the run's head and taps are parts of a card its last block is not on", partsOnCard(tr))
+	case !on && partsOnCard(s, tr) != 0:
+		t.Fatalf("%d of the run's head and taps are parts of a card its last block is not on", partsOnCard(s, tr))
 	}
 }
 
@@ -98,20 +116,20 @@ func TestRunPartsShareTheCardsRoom(t *testing.T) {
 			if err := readyOf(s, jlm.ReadsPixels); err != nil {
 				t.Fatal(err)
 			}
-			if err := placeRunOn(s, jlm.ReadsPixels, d, nb); err != nil {
+			if err := placeRunOn(s, jlm.ReadsPixels, d, devName(dev), nb); err != nil {
 				t.Fatal(err)
 			}
 			tr := runOf(s, jlm.ReadsPixels)
 			if n := runOn(s, tr); n != nb {
 				t.Fatalf("%d of the run's %d blocks placed on %s: %s", n, nb, dev, d.Err())
 			}
-			on := partsOnCard(tr)
+			on := partsOnCard(s, tr)
 			// The same blocks with the head and taps on the CPU device.
-			held := slices.Clone(tr.cardParts)
-			clear(tr.cardParts)
-			want, wantDeep, err := testEncodePictureTaps(s, img)
-			want, wantDeep = slices.Clone(want), slices.Clone(wantDeep)
-			copy(tr.cardParts, held)
+			var want, wantDeep []float32
+			onTheCPU(s, headAndTaps(tr), func() {
+				want, wantDeep, err = testEncodePictureTaps(s, img)
+				want, wantDeep = slices.Clone(want), slices.Clone(wantDeep)
+			})
 			if err != nil {
 				t.Fatal(err)
 			}

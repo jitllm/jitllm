@@ -79,7 +79,7 @@ func TestATowerPictureTheCardCannotHoldRuns(t *testing.T) {
 				if err := readyOf(s, jlm.ReadsPixels); err != nil {
 					t.Fatal(err)
 				}
-				if err := placeRunOn(s, jlm.ReadsPixels, d, nb); err != nil {
+				if err := placeRunOn(s, jlm.ReadsPixels, d, devName(dev), nb); err != nil {
 					t.Fatal(err)
 				}
 				if n := runOn(s, runOf(s, jlm.ReadsPixels)); n != nb {
