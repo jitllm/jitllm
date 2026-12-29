@@ -8,9 +8,9 @@ import (
 // TestABlockHeldForGenerationTakesNoPrompt: on a card with no room for a
 // prompt chunk's scratch beside a block (Config.NoPromptWidth), the block
 // is declined to an instance that prefills, by name and counted at each of
-// the offer's passes (Stats.PromptRoomDeclines), and placed for one served for generation
-// alone (nn.LayerPlan.NoPrompts), the card's prompts not taken a row a call
-// for it (GPU.ChunkRows). An instance that prefills offering the block the
+// the offer's passes (Stats.PromptRoomDeclines), and placed for one served
+// for generation alone (nn.LayerPlan.NoPrompts), the card's prompts not
+// taken a row a call for it (GPU.ChunkRows). An instance that prefills offering the block the
 // card holds for generation is declined while no prompt chunk fits, and
 // given it once one does.
 //
