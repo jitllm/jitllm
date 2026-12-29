@@ -967,7 +967,8 @@ func (e *Engine) promptIDs(r session.ChatRequest) ([]int32, error) {
 func chatMessages(r session.ChatRequest) []model.ChatMessage {
 	msgs := make([]model.ChatMessage, 0, len(r.Messages))
 	for _, m := range r.Messages {
-		msgs = append(msgs, model.ChatMessage{Role: m.Role, Content: m.Content, Images: len(m.Images)})
+		msgs = append(msgs, model.ChatMessage{Role: m.Role, Content: m.Content, Reasoning: m.Reasoning,
+			Images: len(m.Images)})
 	}
 	return msgs
 }

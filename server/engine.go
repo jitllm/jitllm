@@ -2256,6 +2256,11 @@ type Finished struct {
 	Position         int
 	// Restored is how many of PromptTokens came from the memory cache or a prompt store.
 	Restored int
+	// RestoreStop says why the restore ended short where the session held
+	// the sequence before this prompt, and RestorePartedAt at which prompt
+	// position the two part (engine.Session.KVRestoreStop).
+	RestoreStop     engine.RestoreStop
+	RestorePartedAt int
 	// Truncated says the reply stopped at the end of the session's context
 	// (/completion's truncated).
 	Truncated bool
@@ -2691,6 +2696,10 @@ func (e *Engine) Generate(ctx context.Context, o GenerateOptions, emit func(Even
 		s.ms.Unhold(st)
 		return context.Cause(ctx)
 	}
+	parted, stopped := 0, engine.RestoreUnstated
+	if !o.Continue { // else the stat is an earlier prompt's
+		parted, stopped = s.ms.KVRestoreStop()
+	}
 	devBlocks := st.GPULayers()
 	s.ms.Unhold(st)
 	if err != nil {
@@ -2934,6 +2943,8 @@ func (e *Engine) Generate(ctx context.Context, o GenerateOptions, emit func(Even
 		rate = float64(n) / decode.Seconds()
 	}
 	return emit(Event{Kind: EventFinished, Finished: &Finished{
+		RestoreStop:      stopped,
+		RestorePartedAt:  max(parted-o.from, 0),
 		Reason:           reason,
 		StopMatched:      stopMatched,
 		PromptTokens:     prompted,

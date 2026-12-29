@@ -728,7 +728,7 @@ func (c *compat) apiChat(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		cm.Images, cm.Name = len(m.Images), m.ToolName
+		cm.Images, cm.Name, cm.Reasoning = len(m.Images), m.ToolName, m.Thinking
 		for _, tc := range m.ToolCalls {
 			args := string(tc.Function.Arguments)
 			if args == "" || args == "null" {

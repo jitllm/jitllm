@@ -50,6 +50,8 @@ type ChatRequest struct {
 type ChatMessage struct {
 	Role    string
 	Content string
+	// Reasoning is what an assistant turn thought before Content.
+	Reasoning string
 	// Images are the pictures this turn carries, as paths, placed before
 	// Content. No tower runs them yet: the engine refuses a turn with one.
 	Images []string
@@ -95,7 +97,7 @@ func ChatMessages(system string, turns []Turn, prompt string, images ...string) 
 				out = append(out, *asked)
 				asked = nil
 			}
-			out = append(out, ChatMessage{Role: "assistant", Content: t.Text})
+			out = append(out, ChatMessage{Role: "assistant", Content: t.Text, Reasoning: t.Think})
 		}
 	}
 	if p := strings.TrimSpace(prompt); p != "" || len(images) > 0 {

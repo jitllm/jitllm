@@ -60,6 +60,12 @@ type Session struct {
 	// kvSkipped is what the last PrefillCached restored rather than computed,
 	// and kvPrompt the rows of the prompt it restored them for.
 	kvSkipped, kvPrompt int
+	// kvMatched is how many leading rows of that prompt the sequence the
+	// session held before it agreed with, 0 where it held none.
+	kvMatched int
+	// kvGrain is how far short of a parting that restore may end by the
+	// spacing of the points it can take.
+	kvGrain int
 	// promptRows counts the prompt rows this session ran through its blocks,
 	// over its life (PrefillRows): what a benchmark checks to show a prompt
 	// was computed, not restored.
@@ -479,7 +485,7 @@ func (s *Instance) forget(sess *Session) {
 // places its blocks (parked, or moved since) keeps it: the names would go
 // to the wrong device.
 func (s *Instance) retire(sess *Session) {
-	if sess.kv == nil || sess.kv.share == nil || sess.pos == 0 {
+	if sess.kv == nil || sess.kv.ns == "" || sess.pos == 0 {
 		return
 	}
 	s.As(sess, func(in *Instance) {
@@ -489,6 +495,7 @@ func (s *Instance) retire(sess *Session) {
 			return
 		}
 		in.rewound(0)
+		in.sealReply()
 		in.kv.retireTail(in.pos)
 		in.pos = 0
 	})

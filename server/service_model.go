@@ -399,7 +399,7 @@ func (s *ModelService) ApplyChatTemplate(ctx context.Context, req *connect.Reque
 				fmt.Errorf("messages[%d] carries a picture, which ApplyChatTemplate does not render; "+
 					"Generate takes it", i))
 		}
-		msgs = append(msgs, model.ChatMessage{Role: m.Role, Content: m.Content})
+		msgs = append(msgs, pbMessage(m))
 	}
 	vars, err := wireVars(req.Msg.GetTemplateVars(), req.Msg.GetThink())
 	if err != nil {

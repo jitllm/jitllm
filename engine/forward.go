@@ -1074,6 +1074,7 @@ func (s *Instance) Close() error {
 	// A sharing session hands the page it was writing to the store as it
 	// lets the sequence go, as Reset does; once, since a second Close finds
 	// nothing at position 0.
+	s.sealReply()
 	s.kv.retireTail(s.pos)
 	s.pos = 0
 	// The session's history on the device goes back to the tier, which keeps
@@ -3839,6 +3840,7 @@ func (s *Instance) lowPos() int {
 // one's history.
 func (s *Instance) Reset() {
 	s.rewound(0)
+	s.sealReply()
 	s.kv.retireTail(s.pos)
 	s.pos = 0
 	for i := range s.bpos {
@@ -3850,7 +3852,7 @@ func (s *Instance) Reset() {
 	s.kv.reset()
 	s.kv.err.Store(nil)
 	s.kvRoom = 0
-	s.kvSkipped, s.kvPrompt = 0, 0
+	s.kvSkipped, s.kvPrompt, s.kvMatched = 0, 0, 0
 }
 
 // ForwardEmbd is Forward with the token's embedding supplied rather than looked

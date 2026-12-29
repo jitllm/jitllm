@@ -256,11 +256,7 @@ func chatInput(ctx context.Context, in *v1.ChatPrompt, p ImagePolicy) (*ChatInpu
 	}
 	pics := newPictures(p)
 	for i, msg := range in.GetMessages() {
-		cm := chatMessage(msg.GetRole(), msg.GetContent())
-		cm.ToolCallID, cm.Name = msg.GetToolCallId(), msg.GetName()
-		for _, tc := range msg.GetToolCalls() {
-			cm.ToolCalls = append(cm.ToolCalls, pbToolCall(tc))
-		}
+		cm := pbMessage(msg)
 		for j, img := range msg.GetImages() {
 			part := fmt.Sprintf("prompt.chat.messages[%d].images[%d]", i, j)
 			err := pics.add(part, func() (image.Image, error) {
@@ -480,4 +476,14 @@ type responseFormatSchema struct {
 	Name   string          `json:"name,omitempty"`
 	Schema json.RawMessage `json:"schema,omitempty"`
 	Strict *bool           `json:"strict,omitempty"`
+}
+
+// pbMessage is msg without its pictures.
+func pbMessage(msg *v1.ChatMessage) model.ChatMessage {
+	cm := chatMessage(msg.GetRole(), msg.GetContent())
+	cm.ToolCallID, cm.Name, cm.Reasoning = msg.GetToolCallId(), msg.GetName(), msg.GetReasoning()
+	for _, tc := range msg.GetToolCalls() {
+		cm.ToolCalls = append(cm.ToolCalls, pbToolCall(tc))
+	}
+	return cm
 }

@@ -307,6 +307,10 @@ message ChatMessage {
   repeated ToolCall tool_calls = 4;
   string tool_call_id = 5;
   string name = 6;
+
+  // An assistant turn's reasoning, as GenerateToken.reasoning streamed it:
+  // the template writes it back where the model wrote it.
+  string reasoning = 7;
 }
 
 // ToolCall is one call a model made, or one an earlier assistant turn carries.

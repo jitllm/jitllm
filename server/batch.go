@@ -341,7 +341,11 @@ type row struct {
 	// it was queued (Instance.RestorePrompt); its prompt is fed from there. seal
 	// has the row's prompt offered to the store once it has run.
 	restored int
-	seal     bool
+	// parted and stopped are the restore's stat (engine.Session.KVRestoreStop),
+	// read as it ends: a row that restored nothing resets its instance.
+	parted  int
+	stopped engine.RestoreStop
+	seal    bool
 	// history is how many of ids open the prompt as the history's unfed
 	// token (Session.unfed), not the request's; unfed says the row ended
 	// keeping its last token unrun.
@@ -1638,6 +1642,7 @@ func (e *Engine) generateBatched(ctx context.Context, lp *stepLoop, s *Session, 
 	restored := 0
 	var whole []float32
 	restoreStart := time.Now()
+	parted, stopped := 0, engine.RestoreUnstated
 	if store {
 		in, err := s.ms.Hold(ctx, engine.PhasePrefill)
 		if err != nil {
@@ -1651,6 +1656,7 @@ func (e *Engine) generateBatched(ctx context.Context, lp *stepLoop, s *Session, 
 			n, lg, err = in.RestorePrompt(ids)
 		}
 		whole = slices.Clone(lg)
+		parted, stopped = s.ms.KVRestoreStop()
 		s.ms.Unhold(in)
 		if err != nil {
 			return err
@@ -1686,6 +1692,8 @@ func (e *Engine) generateBatched(ctx context.Context, lp *stepLoop, s *Session, 
 		history:     held,
 		from:        o.from,
 		restored:    restored,
+		parted:      max(parted-o.from, 0),
+		stopped:     stopped,
 		fed:         restored,
 		seal:        store && whole == nil,
 		logits:      whole,
@@ -1820,6 +1828,8 @@ func (e *Engine) generateBatched(ctx context.Context, lp *stepLoop, s *Session, 
 		rate = float64(res.n) / res.decode.Seconds()
 	}
 	return emit(Event{Kind: EventFinished, Finished: &Finished{
+		RestoreStop:      r.stopped,
+		RestorePartedAt:  r.parted,
 		Reason:           res.reason,
 		StopMatched:      res.stop,
 		PromptTokens:     total - held - o.from,

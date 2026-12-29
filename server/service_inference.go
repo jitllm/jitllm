@@ -166,6 +166,9 @@ func pbFinished(f *Finished) *v1.GenerateFinished {
 		BytesPerToken:         f.BytesPerToken,
 		Position:              int32(f.Position),
 		CachedTokens:          int32(f.Restored),
+		// engine.RestoreStop's values are the enum's.
+		RestoreStop:     v1.RestoreStop(f.RestoreStop),
+		RestorePartedAt: int32(f.RestorePartedAt),
 	}
 }
 

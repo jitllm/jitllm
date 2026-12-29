@@ -24,6 +24,10 @@ type ChatMessage struct {
 	Images int
 	// Videos is how many videos it carries, after its pictures.
 	Videos int
+	// Reasoning is what an assistant turn thought before Content, as a
+	// generate streams it (Token.Think): the template writes it back where
+	// the model wrote it.
+	Reasoning string
 	// ToolCalls are the calls an assistant turn made (see tools.go).
 	ToolCalls []ToolCall
 	// ToolCallID and Name identify a "tool" turn's result: which call it
@@ -351,7 +355,7 @@ func RenderCompiled(c *CompiledChat, src, bos, eos string, clock func() time.Tim
 		c.lacksSystemRole(ctx, len(tools) == 0 && len(o.Vars) == 0) {
 		return "", &SystemRoleError{Message: i}
 	}
-	messages := func(stringArgs bool) ([]any, error) {
+	messages := func(stringArgs, reasoning bool) ([]any, error) {
 		ms := make([]any, len(msgs))
 		for i, x := range msgs {
 			if x.Images+x.Videos > 0 && !pics {
@@ -371,6 +375,10 @@ func RenderCompiled(c *CompiledChat, src, bos, eos string, clock func() time.Tim
 				content = strings.Repeat(mark, x.Images) + x.Content
 			}
 			mm := map[string]any{"role": x.Role, "content": content}
+			if reasoning && x.Reasoning != "" {
+				// The names templates read a turn's reasoning by.
+				mm["reasoning_content"], mm["reasoning"], mm["thinking"] = x.Reasoning, x.Reasoning, x.Reasoning
+			}
 			if err := toolFields(mm, x, stringArgs); err != nil {
 				return nil, fmt.Errorf("model: message %d: %w", i, err)
 			}
@@ -378,22 +386,35 @@ func RenderCompiled(c *CompiledChat, src, bos, eos string, clock func() time.Tim
 		}
 		return ms, nil
 	}
-	ms, err := messages(false)
+	ms, err := messages(false, true)
 	if err != nil {
 		return "", err
 	}
 	ctx["messages"] = ms
 	out, err := c.tpl.Render(ctx)
+	// retry renders the messages in another form, keeping the first error.
+	retry := func(stringArgs, reasoning bool) {
+		if ms, merr := messages(stringArgs, reasoning); err != nil && merr == nil {
+			ctx["messages"] = ms
+			if o, rerr := c.tpl.Render(ctx); rerr == nil {
+				out, err = o, nil
+			}
+		}
+	}
 	if err != nil && CarriesToolCalls(msgs) {
 		// A template that concatenates a call's arguments as text --
 		// DeepSeek-V3's and V3.2's write them between ```json fences -- fails
 		// on the mapping transformers recommends, and renders only from the
 		// JSON string the OpenAI API carries. Hand it that string.
-		if sm, serr := messages(true); serr == nil {
-			ctx["messages"] = sm
-			if o, rerr := c.tpl.Render(ctx); rerr == nil {
-				out, err = o, nil
-			}
+		retry(true, true)
+	}
+	if err != nil && slices.ContainsFunc(msgs, func(x ChatMessage) bool { return x.Reasoning != "" }) {
+		// gpt-oss's template refuses a turn that calls a tool and holds both
+		// content and reasoning, which a reply can: render without the
+		// reasoning rather than refuse the conversation.
+		retry(false, false)
+		if CarriesToolCalls(msgs) {
+			retry(true, false)
 		}
 	}
 	if err != nil {
