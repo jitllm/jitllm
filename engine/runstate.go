@@ -594,7 +594,7 @@ func (s *Instance) encodePicture(tr *runState, whole bool, dst, deep []float32) 
 			}
 		}
 		tr.squareRequest(pl, sq, tg.Classes[sq.Class].Pic, squares)
-		if err := s.towerSquare(tr, sq, sq.Class, pl.Px, words, dst, deep, at); err != nil {
+		if err := s.runSquare(tr, sq, sq.Class, pl.Px, words, dst, deep, at); err != nil {
 			return err
 		}
 		at += tg.SquareOut(sq)
@@ -792,10 +792,10 @@ func squareFits(sq model.Square, a graph.Attrs) error {
 	return nil
 }
 
-// towerSquare runs square sq, its request written, through the tower: the
-// entry's class class over the step's picture words, the blocks, the head
+// runSquare runs square sq, its request written, through the model's
+// picture blocks: the entry's class class over the step's picture words, the blocks, the head
 // into dst's rows from at, and each tap into deep's.
-func (ts *Instance) towerSquare(tr *runState, sq model.Square, class int, px uint8, words []uint32, dst, deep []float32, at int) error {
+func (ts *Instance) runSquare(tr *runState, sq model.Square, class int, px uint8, words []uint32, dst, deep []float32, at int) error {
 	tg := tr.run.Graphs
 	D, E := tr.run.Dims().Out, tr.run.Dims().NEmbd
 	n := tg.Lead + sq.Gw*sq.Gh + tg.Tail
@@ -849,7 +849,7 @@ func (s *Instance) encodePair(tr *runState, sq model.Square, dst, deep []float32
 		return err
 	}
 	tr.squareRequest(pl, sq, a, 1)
-	return s.towerSquare(tr, sq, len(tg.Classes)+sq.Class, tr.in.Px, words, dst, deep, 0)
+	return s.runSquare(tr, sq, len(tg.Classes)+sq.Class, tr.in.Px, words, dst, deep, 0)
 }
 
 // towerBlocks runs the tower's blocks over the patch rows of a gw x gh grid,

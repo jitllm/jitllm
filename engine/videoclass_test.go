@@ -17,7 +17,7 @@ func TestEveryVideoPairHasAClassThatHoldsIt(t *testing.T) {
 	past := 0
 	for _, name := range []string{"synth-qwen2vl", "synth-qwen25vl", "synth-glm4v"} {
 		t.Run(name, func(t *testing.T) {
-			m, _, _ := openQVLTower(t, name)
+			m, _, _ := openQVLWithPicture(t, name)
 			defer m.Close()
 			tg := pixelGraphs(m)
 			if tg.Video == nil || tg.Video.AsPictures() {

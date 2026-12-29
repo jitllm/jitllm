@@ -873,7 +873,7 @@ func relocLeakPrefix(t *testing.T, px *Instance, prefix []int32, devs []string, 
 func relocLeakTower(t *testing.T, cards int) {
 	const name = "synth-qwen2vl"
 	relocLeakRounds(t, cards, nil, func(g *gpu.GPU, devs []string, sl relocSlack, watch relocWatch) {
-		m, gold, opts := openQVLTower(t, name)
+		m, gold, opts := openQVLWithPicture(t, name)
 		defer m.Close()
 		watch("the model", goneOnce(m))
 		img := rgbPicture(gold.Image.RGB, gold.Image.W, gold.Image.H)

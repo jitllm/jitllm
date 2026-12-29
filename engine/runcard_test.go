@@ -45,13 +45,13 @@ func requirePartsOn(t *testing.T, s *Instance, tr *runState, g *gpu.GPU, on bool
 
 // TestRunPartsShareTheCardsRoom places a picture run whose head and taps,
 // each formed at the run's largest picture, would outgrow the card holding
-// buffers apart -- a real Qwen3-VL-30B tower, its head and three taps at
+// buffers apart -- a real Qwen3-VL-30B's picture blocks, their head and three taps at
 // 65536 rows -- on each device, every block there: every one of them is a
 // part of the card, run there, since they share one arena of passing
 // buffers (they run one after another). The picture's rows and taps are
 // held to the same blocks' with the head and taps on the CPU device, so the
-// parts are held to their own error, not the blocks' (a real tower's
-// 27 blocks on CUDA's matrix unit sit near 1e-2 from the CPU device, as
+// parts are held to their own error, not the blocks' (a real model's
+// 27 picture blocks on CUDA's matrix unit sit near 1e-2 from the CPU device, as
 // they did before the parts went to the card). Each part holding its own is
 // the violation: on CUDA its last tap is declined for room. Vulkan's room
 // holds all four apart, so there the violation passes.

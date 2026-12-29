@@ -39,7 +39,7 @@ func TestGLM4VVideoMatchesTransformers(t *testing.T) {
 	if len(g.IDs) == 0 || len(g.Video.Frames) == 0 {
 		t.Fatal("the golden holds no processor prompt or sampled frames: it proves nothing of the plan")
 	}
-	m, _, openOpts := openQVLTower(t, name)
+	m, _, openOpts := openQVLWithPicture(t, name)
 	defer m.Close()
 	sz := g.Video.H * g.Video.W * 3
 	frames := make([]image.Image, g.Video.N)

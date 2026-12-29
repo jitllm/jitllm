@@ -19,7 +19,7 @@ import (
 // held to the whole pass and to Pillow by composer's
 // TestComposedCPUPicturePILBands.
 func TestATallPictureRunsInBands(t *testing.T) {
-	m, _, opts := openQVLTower(t, "synth-qwen2vl")
+	m, _, opts := openQVLWithPicture(t, "synth-qwen2vl")
 	defer m.Close()
 	s := testInstance(t, m, 64, opts...)
 	defer s.Close()
@@ -35,7 +35,7 @@ func TestATallPictureRunsInBands(t *testing.T) {
 // carry the scratch of its largest class -- a video's frames, far past any
 // picture's -- whether or not one ever runs.
 func TestBandScratchFollowsTheClassThatRan(t *testing.T) {
-	m, _, opts := openQVLTower(t, "synth-qwen2vl")
+	m, _, opts := openQVLWithPicture(t, "synth-qwen2vl")
 	defer m.Close()
 	s := testInstance(t, m, 64, opts...)
 	defer s.Close()

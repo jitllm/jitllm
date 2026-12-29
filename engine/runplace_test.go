@@ -40,7 +40,7 @@ func TestEveryRunsBlocksMoveWithTheInstance(t *testing.T) {
 	}
 	arms := []arm{
 		{"synth-qwen2vl", func(t *testing.T) (*model.Model, []Option) {
-			m, _, opts := openQVLTower(t, "synth-qwen2vl")
+			m, _, opts := openQVLWithPicture(t, "synth-qwen2vl")
 			return m, opts
 		}},
 		{"d1-omni", func(t *testing.T) (*model.Model, []Option) { return d1OmniOpen(t), nil }},
@@ -151,7 +151,7 @@ func TestARunReadsItsOwnStatement(t *testing.T) {
 // segment that states no rotary and no table, in a model whose vision tower
 // states both: it composes none.
 func TestARunTurnsByItsOwnRotary(t *testing.T) {
-	m, _, opts := openQVLTower(t, "synth-qwen2vl")
+	m, _, opts := openQVLWithPicture(t, "synth-qwen2vl")
 	defer m.Close()
 	s := testInstance(t, m, 64, opts...)
 	if err := readyOf(s, jlm.ReadsPixels); err != nil {
@@ -237,7 +237,7 @@ func TestARunsPlansAreTheParents(t *testing.T) {
 		open func(*testing.T) *model.Model
 	}
 	arms := []arm{
-		{"synth-qwen2vl", func(t *testing.T) *model.Model { m, _, _ := openQVLTower(t, "synth-qwen2vl"); return m }},
+		{"synth-qwen2vl", func(t *testing.T) *model.Model { m, _, _ := openQVLWithPicture(t, "synth-qwen2vl"); return m }},
 		{"d1-omni", d1OmniOpen},
 	}
 	for _, a := range arms {

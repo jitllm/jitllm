@@ -24,7 +24,7 @@ func TestTowerBlocksMoveBetweenDevices(t *testing.T) {
 	t.Run("d1-omni-audio", towerAudioBlocksMoveBetweenDevices)
 	for _, name := range []string{"synth-qwen2vl", "synth-qwen25vl", "synth-qwen3vl", "synth-paddleocrvl"} {
 		t.Run(name, func(t *testing.T) {
-			m, g, opts := openQVLTower(t, name)
+			m, g, opts := openQVLWithPicture(t, name)
 			defer m.Close()
 			img := rgbPicture(g.Image.RGB, g.Image.W, g.Image.H)
 			host := testInstance(t, m, 64, opts...)

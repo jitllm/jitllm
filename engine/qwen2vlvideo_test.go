@@ -76,7 +76,7 @@ func qwen2VLVideoMatchesTransformers(t *testing.T, name string) {
 	if err := json.Unmarshal(raw, g); err != nil {
 		t.Fatal(err)
 	}
-	m, _, openOpts := openQVLTower(t, name)
+	m, _, openOpts := openQVLWithPicture(t, name)
 	defer m.Close()
 	sz := g.Video.H * g.Video.W * 3
 	frames := make([]image.Image, g.Video.N)

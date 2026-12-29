@@ -21,7 +21,7 @@ import (
 func TestQwen2VLTowerRunsOnTheCard(t *testing.T) {
 	for _, name := range append(qvlTowers(), "synth-kimivl", "synth-hunyuanvl", "synth-paddleocrvl") {
 		t.Run(name, func(t *testing.T) {
-			m, g, openOpts := openQVLTower(t, name)
+			m, g, openOpts := openQVLWithPicture(t, name)
 			defer m.Close()
 			img := rgbPicture(g.Image.RGB, g.Image.W, g.Image.H)
 			host := testInstance(t, m, 64, openOpts...)

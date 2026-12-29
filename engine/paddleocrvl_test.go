@@ -24,7 +24,7 @@ import (
 // adjacent pairs.
 func TestPaddleOCRVLTowerMatchesThePublisher(t *testing.T) {
 	const name = "synth-paddleocrvl"
-	m, g, openOpts := openQVLTower(t, name)
+	m, g, openOpts := openQVLWithPicture(t, name)
 	defer m.Close()
 	tg := pixelGraphs(m)
 	if tg == nil || tg.GridDiv != 2 || tg.Geometry.Bounds.Unit != int32(2*tg.Patch) {

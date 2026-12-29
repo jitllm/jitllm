@@ -16,7 +16,7 @@ import (
 // violation: the limit doubled, which keeps the picture's own size, and the
 // rotary's column and row pairs swapped.
 func TestKimiVLTowerMatchesTransformers(t *testing.T) {
-	m, g, openOpts := openQVLTower(t, "synth-kimivl")
+	m, g, openOpts := openQVLWithPicture(t, "synth-kimivl")
 	defer m.Close()
 	tg := pixelGraphs(m)
 	if tg == nil || tg.GridDiv != 0 || tg.Geometry.Bounds.Unit != int32(2*tg.Patch) || len(tg.Classes) < 2 {

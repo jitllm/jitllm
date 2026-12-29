@@ -18,7 +18,7 @@ import (
 // (embd_a8). Each part has its violation: a resize with no bound on the
 // area, and the begin and end rows swapped.
 func TestHunyuanVLTowerMatchesTransformers(t *testing.T) {
-	m, g, openOpts := openQVLTower(t, "synth-hunyuanvl")
+	m, g, openOpts := openQVLWithPicture(t, "synth-hunyuanvl")
 	defer m.Close()
 	tg := pixelGraphs(m)
 	if tg == nil || tg.GridDiv != 2 || tg.Line != 1 || tg.Ends != 1 || tg.Frame != 2 || tg.Geometry.Bounds.Unit != int32(2*tg.Patch) {

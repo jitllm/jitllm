@@ -19,7 +19,7 @@ import (
 func TestTowerHoldsOneBlocksHistory(t *testing.T) {
 	for _, name := range []string{"synth-qwen2vl", "synth-qwen25vl", "synth-qwen3vl", "synth-paddleocrvl"} {
 		t.Run(name, func(t *testing.T) {
-			m, g, opts := openQVLTower(t, name)
+			m, g, opts := openQVLWithPicture(t, name)
 			t.Cleanup(func() { m.Close() })
 			img := rgbPicture(g.Image.RGB, g.Image.W, g.Image.H)
 			encode := func(spent bool) ([]float32, *kvCache) {
@@ -69,7 +69,7 @@ func TestTowerHoldsOneBlocksHistory(t *testing.T) {
 // the run reading pixels attends both ways and runs whole, and one whose
 // attention is stated causal does not.
 func TestARunsBlocksAttendAsTheirGraphsState(t *testing.T) {
-	m, _, opts := openQVLTower(t, "synth-qwen2vl")
+	m, _, opts := openQVLWithPicture(t, "synth-qwen2vl")
 	defer m.Close()
 	s := testInstance(t, m, 64, opts...)
 	defer s.Close()

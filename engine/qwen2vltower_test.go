@@ -18,9 +18,9 @@ import (
 	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
-// openQVLTower opens a Qwen2-VL family fixture -- the text GGUF and its
+// openQVLWithPicture opens a Qwen2-VL family fixture -- the text GGUF and its
 // mmproj, one container -- and its golden.
-func openQVLTower(t *testing.T, name string) (*model.Model, *qvlGolden, []Option) {
+func openQVLWithPicture(t *testing.T, name string) (*model.Model, *qvlGolden, []Option) {
 	t.Helper()
 	g := qvlGoldenOf(t, name)
 	text, proj := testmodels.Path(name+".gguf"), testmodels.Path("mmproj-"+name+".gguf")
@@ -138,7 +138,7 @@ func qvlEndToEnd() []string {
 }
 
 func qwen2VLTowerMatchesTransformers(t *testing.T, name string) {
-	m, g, openOpts := openQVLTower(t, name)
+	m, g, openOpts := openQVLWithPicture(t, name)
 	defer m.Close()
 	tg := pixelGraphs(m)
 	if tg == nil || tg.GridDiv != 2 || tg.Geometry.Bounds.Unit != int32(2*tg.Patch) || tg.Table == nil || len(tg.Classes) < 2 {
@@ -270,7 +270,7 @@ func TestQwen2VLMatchesTransformers(t *testing.T) {
 }
 
 func qwen2VLMatchesTransformers(t *testing.T, name string) {
-	m, g, openOpts := openQVLTower(t, name)
+	m, g, openOpts := openQVLWithPicture(t, name)
 	defer m.Close()
 	img := rgbPicture(g.Image.RGB, g.Image.W, g.Image.H)
 	// The golden encodes the picture at its own size (do_resize=False), which

@@ -84,8 +84,8 @@ func (s *Instance) ResetProfile() {
 // pages, binds and accounts is the instance's own, never a frame's.
 type callFrame struct {
 	// c is the configuration of the segment this instance runs: the text model's
-	// (m.Cfg) for every session a caller makes, the vision tower's for the
-	// Instance an image is encoded in (vision.go). The blocks are the model's
+	// (m.Cfg) for every session a caller makes, the picture blocks' for the
+	// Instance a picture is encoded in (encodePicture). The blocks are the model's
 	// either way; only their geometry differs.
 	c *model.Config
 	// tables is the device writing a call's rotary tables, tabDesc the

@@ -21,7 +21,7 @@ import (
 // stated tower's fixture over a picture of no tower's square, and on
 // moondream2's, whose processor resizes by libvips' passes
 // (model.RunGraphs.Vips) -- a box, a reduce and strips of columns for a
-// picture this size -- and with every block of a tower with taps
+// picture this size -- and with every picture block of a model with taps
 // (synth-qwen3vl's) on each card, its head and taps there too. The counter
 // must see an allocation where there is one: the first encode, which grows
 // the tower's buffers and its forms' own.
@@ -33,7 +33,7 @@ func TestWarmImageEncodeDoesNotAllocate(t *testing.T) {
 	arms := []encodeArm{
 		{"smolvlm", func(t *testing.T) (*model.Model, image.Image, []Option) { m, img := openSmolVLM(t); return m, img, nil }},
 		{"qwen2vl", func(t *testing.T) (*model.Model, image.Image, []Option) {
-			m, g, openOpts := openQVLTower(t, "synth-qwen2vl")
+			m, g, openOpts := openQVLWithPicture(t, "synth-qwen2vl")
 			return m, rgbPicture(g.Image.RGB, g.Image.W, g.Image.H), openOpts
 		}},
 	}
@@ -112,11 +112,11 @@ func TestWarmImageEncodeDoesNotAllocate(t *testing.T) {
 			t.Logf("cold %d engine allocations, warm %d (%d in the runtime's caches)", cold.engine, warm.engine, warm.caches)
 		})
 	}
-	// Every block of a tower with taps on a card, its head and taps there
+	// Every picture block of a model with taps on a card, its head and taps there
 	// with them (placeRunParts): a warm encode allocates nothing there either.
 	for _, dev := range stepDevices() {
 		t.Run("qwen3vl-card/"+dev, func(t *testing.T) {
-			m, g, io := openQVLTower(t, "synth-qwen3vl")
+			m, g, io := openQVLWithPicture(t, "synth-qwen3vl")
 			defer m.Close()
 			img := rgbPicture(g.Image.RGB, g.Image.W, g.Image.H)
 			d, err := openGPU(t, gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff))
