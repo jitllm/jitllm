@@ -1,6 +1,11 @@
 package composer
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+
+	"github.com/jitllm/jitllm/composer/ir"
+)
 
 // TestWorkersDealsAWeightlessKernel holds the cut Workers makes of a map or
 // reduction reading no weight: one giving each worker Least or more is cut
@@ -78,5 +83,84 @@ func TestWorkersDealsAWeightlessKernel(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestWorkersCutsRowsOwnSheetsByTheirCost holds the tiles Workers cuts a
+// kernel held to a call's rows into. Where a weight's address follows the
+// step's row (each row reads a sheet picked for it), every row is a call of
+// every tile, and the tiles are the cut, from Tile's up, whose busiest
+// worker costs the fewest words at the launch the device measured
+// (sheetParts); where the address does not follow the row, or the device
+// measured no launch, the tiles stay at most Tile rows. Each weight height
+// is swept, ragged ones among them, at a step of one row, of eight and of
+// sixty-four, and at a launch of a few words and of many. Every cut divides
+// the height in whole units and costs no more than any other admissible
+// one. A step of sixty-four rows already gives each of fourteen workers its
+// calls, and keeps Tile's tiles at either launch; a step of one row of 512
+// on a few words' launch is cut into 32, where Tile's 8 leave six workers
+// idle. The violation: the cut sized for the workers
+// whatever the rows (workerParts), which cuts the sixty-four-row step.
+func TestWorkersCutsRowsOwnSheetsByTheirCost(t *testing.T) {
+	const slots = 14
+	p := Workers{Rows: 16, Tile: 64}
+	for _, launch := range []int{0, 64, 1 << 16} {
+		dev := Device{Kind: DeviceCPU, Slots: slots, Lanes: 8, ExactDiv: true, Launch: launch}
+		for _, steps := range []int{1, 8, 64} {
+			for _, rows := range []int{16, 48, 64, 128, 208, 512, 768, 1024, 2048} {
+				for _, picked := range []bool{false, true} {
+					axis := 1
+					if picked {
+						axis = 0
+					}
+					k := Kernel{Kind: PrimReduce, Space: []int{steps, rows}, Calls: 1, RowsHeld: true, Loops: []Loop{{Trip: 64, Parent: -1}},
+						Bufs:  []Buf{{Operand: Operand{Kind: OperandWeight}}},
+						Nodes: []Node{{Op: OpCoord, A: axis, Type: ir.U32}, {Op: OpLoad, Buf: 0, A: 0, Type: ir.U32}}}
+					if got := k.sheetPerRow(); got != picked {
+						t.Fatalf("%d rows: sheetPerRow %v for a weight addressed by axis %d", rows, got, axis)
+					}
+					words := k.weightWords() * float64(k.Elements())
+					out, err := p.Apply([]*Kernel{&k}, dev)
+					if err != nil {
+						t.Fatal(err)
+					}
+					tiles := 1
+					if m := out[0]; m.Calls == 2 {
+						tiles = m.Space[1]
+						if !m.TileMajor || tiles*m.Space[2] != rows || m.Space[2]%p.Rows != 0 {
+							t.Fatalf("launch %d, %d steps, %d rows, picked %v: cut %v", launch, steps, rows, picked, m.Space)
+						}
+					}
+					at := tileParts(rows, p.Rows, p.Tile)
+					name := func() string {
+						return fmt.Sprintf("launch %d, a step of %d rows, %d weight rows, picked %v", launch, steps, rows, picked)
+					}
+					if !picked || launch == 0 {
+						if tiles != at {
+							t.Fatalf("%s: %d tiles, want Tile's %d", name(), tiles, at)
+						}
+						continue
+					}
+					cost := func(n int) float64 {
+						calls := steps * n
+						return float64((calls+slots-1)/slots) * (float64(launch)/slots + words/float64(calls))
+					}
+					if tiles < at {
+						t.Fatalf("%s: %d tiles, fewer than Tile's %d", name(), tiles, at)
+					}
+					for n := at; n*p.Rows <= rows; n++ {
+						if rows%n == 0 && (rows/n)%p.Rows == 0 && cost(n) < cost(tiles) {
+							t.Fatalf("%s: %d tiles cost %.0f words, %d cost %.0f", name(), tiles, cost(tiles), n, cost(n))
+						}
+					}
+					if steps == 64 && tiles != at {
+						t.Fatalf("%s: %d tiles; the step's rows give every worker its calls, want Tile's %d", name(), tiles, at)
+					}
+					if steps == 1 && launch == 64 && rows == 512 && tiles != 32 {
+						t.Fatalf("%s: %d tiles, want 32: Tile's 8 leave six of %d workers idle", name(), tiles, slots)
+					}
+				}
+			}
+		}
 	}
 }

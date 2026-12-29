@@ -44,6 +44,9 @@ func (p Workers) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 		a, parts = p.freeCut(k, d.Slots)
 	case rows:
 		parts = tileParts(k.Space[a], max(p.Rows, 1), p.Tile)
+		if d.Slots > 1 && d.Launch > 0 && k.sheetPerRow() {
+			parts = k.sheetParts(parts, d, max(p.Rows, 1))
+		}
 	case k.Kind == PrimScan:
 		// A scan's state row a call: its rows' steps are the call's
 		// loops, with no loop over state rows around them.
@@ -227,6 +230,67 @@ func shareParts(rows, workers, unit int) (int, int) {
 // callsAWorker is the most calls a worker's share of a weight is cut into
 // where the cut costs the busiest worker no rows.
 const callsAWorker = 4
+
+// sheetParts is the tiles a kernel whose rows read sheets of their own cuts
+// its weight's rows into on d, from tileParts' parts up: the cut whose
+// busiest worker costs the fewest words. Each of the step's rows reads its
+// own sheet, so every row is a call of every tile: a step runs its rows
+// times the tiles. A call costs a worker its share of the launch d
+// measured (Device.Launch) beside the weight words its tile reads, so a
+// finer cut is taken only where it lowers that cost: with rows enough to
+// give every worker calls, it adds launches and balances nothing. Launch
+// is a whole launch's price, which a call within one pays less of, so the
+// cost leans to fewer tiles.
+func (k *Kernel) sheetParts(parts int, d Device, unit int) int {
+	a := len(k.Space) - 1
+	rows, steps := k.Space[a], max(k.Space[0], 1)
+	words := k.weightWords() * float64(k.Elements())
+	launch := float64(d.Launch) / float64(d.Slots)
+	cost := func(p int) float64 {
+		calls := steps * p
+		return float64((calls+d.Slots-1)/d.Slots) * (launch + words/float64(calls))
+	}
+	best, c := parts, cost(parts)
+	for n := parts + 1; n*unit <= rows; n++ {
+		if rows%n != 0 || (rows/n)%unit != 0 {
+			continue
+		}
+		if x := cost(n); x < c {
+			best, c = n, x
+		}
+	}
+	return best
+}
+
+// weightWords is the words of weight an element of k's space reads: each
+// load of a weight times the trips of the loops around it.
+func (k *Kernel) weightWords() float64 {
+	hs := k.Homes()
+	var w float64
+	for i, nd := range k.Nodes {
+		if !nd.Op.readsBuf() || k.Bufs[nd.Buf].Operand.Kind != OperandWeight {
+			continue
+		}
+		t := float64(ElemBytes(k.Bufs[nd.Buf])) / 4
+		for l, n := hs[i], 0; l >= 0 && n < len(k.Loops); l, n = k.Loops[l].Parent, n+1 {
+			t *= float64(max(k.Loops[l].Trip, 1))
+		}
+		w += t
+	}
+	return w
+}
+
+// sheetPerRow reports whether a weight k reads is addressed by the step's
+// row: each row reads a sheet picked for it, so the rows share no weight.
+func (k *Kernel) sheetPerRow() bool {
+	row := k.dependsOn(func(nd Node) bool { return nd.Op == OpCoord && nd.A == 0 })
+	for i, nd := range k.Nodes {
+		if nd.Op.readsBuf() && row[i] && k.Bufs[nd.Buf].Operand.Kind == OperandWeight {
+			return true
+		}
+	}
+	return false
+}
 
 // readsWeight reports whether the kernel reads a matrix weight.
 func (k *Kernel) readsWeight() bool {
