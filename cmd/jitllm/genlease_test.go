@@ -41,23 +41,26 @@ func TestRunGeneratesWhereThePromptCannot(t *testing.T) {
 		}
 		return stdout, stderr
 	}
+	genLine := func(stderr string) string {
+		for _, l := range strings.Split(stderr, "\n") {
+			if strings.HasPrefix(l, "generation ") {
+				return l
+			}
+		}
+		return ""
+	}
 	host, _ := runOn("cpu", nil)
 
 	t.Setenv("JITLLM_GPU_NO_PROMPT_WIDTH", "1")
 	t.Setenv("JITLLM_GPU_KEEPS_ROWLESS", "1")
-	_, kerr := runOn(spec+",cpu", place)
-	if strings.Contains(kerr, "generation ") || !strings.Contains(kerr, "1/28 blocks") {
+	_, kerr := runOn(spec+",cpu", &place)
+	if genLine(kerr) != "" || !strings.Contains(kerr, "1/28 blocks") {
 		t.Fatalf("the tier before the decline on %s does not hold block 27 for the prompt with no generation instance: the arm never met the case\n%s", spec, kerr)
 	}
 
 	t.Setenv("JITLLM_GPU_KEEPS_ROWLESS", "")
-	out, serr := runOn(spec+",cpu", place)
-	line := ""
-	for _, l := range strings.Split(serr, "\n") {
-		if strings.HasPrefix(l, "generation ") {
-			line = l
-		}
-	}
+	out, serr := runOn(spec+",cpu", &place)
+	line := genLine(serr)
 	switch {
 	case !strings.HasPrefix(line, "generation 1/28 blocks on "):
 		t.Errorf("block 27 declined for the prompt on %s, and run made no generation instance holding it (%q)\n%s", spec, line, serr)
