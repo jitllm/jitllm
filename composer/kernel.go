@@ -107,6 +107,10 @@ type Kernel struct {
 	// its vector loops run several vectors a trip (Unroll), each halving
 	// the vectors a trip.
 	Unrolls int
+	// JamVectors is the vectors a trip of the loop Jam jammed runs, where
+	// it set it; JamHalves is how many times the registers refused a part's
+	// jammed form at several vectors a trip, each halving them.
+	JamVectors, JamHalves int
 	// Rows is 1 + the node of how many of the leading axis's rows are live
 	// -- once Workers cut that axis into calls, of a call's share of it
 	// (dealRows) -- which a device running a call at a time loops over

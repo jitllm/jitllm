@@ -155,13 +155,16 @@ type exprSplit struct {
 	// unrolls is the times a kernel's form with its vector loops run
 	// several vectors a trip was refused, each halving them (Unroll).
 	unrolls map[KernelAt]int
+	// jamHalves is the times a kernel's jammed form at several vectors a
+	// trip was refused, each halving them (Jam).
+	jamHalves map[KernelAt]int
 	// uninduced is the kernels formed with their scalar loops' iterations
 	// kept (Kernel.Uninduced), what a refusal tries first.
 	uninduced map[KernelAt]bool
 }
 
 func newExprSplit() *exprSplit {
-	return &exprSplit{terms: map[exprAt]bool{}, whole: map[int][]exprSize{}, unfused: map[int]bool{}, unjammed: map[int]int{}, unpaired: map[int]bool{}, unwide: map[KernelAt]bool{}, uninit: map[KernelAt]bool{}, copied: map[KernelAt]bool{}, untailed: map[KernelAt]bool{}, uncursored: map[int]bool{}, unsplit: map[int]bool{}, unvector: map[int]bool{}, unstreamed: map[KernelAt]bool{}, crowded: map[KernelAt]bool{}, unrolls: map[KernelAt]int{}, uninduced: map[KernelAt]bool{}}
+	return &exprSplit{terms: map[exprAt]bool{}, whole: map[int][]exprSize{}, unfused: map[int]bool{}, unjammed: map[int]int{}, unpaired: map[int]bool{}, unwide: map[KernelAt]bool{}, uninit: map[KernelAt]bool{}, copied: map[KernelAt]bool{}, untailed: map[KernelAt]bool{}, uncursored: map[int]bool{}, unsplit: map[int]bool{}, unvector: map[int]bool{}, unstreamed: map[KernelAt]bool{}, crowded: map[KernelAt]bool{}, unrolls: map[KernelAt]int{}, jamHalves: map[KernelAt]int{}, uninduced: map[KernelAt]bool{}}
 }
 
 // splitRefused forms a part whose refused kernel read an iteration in lanes
@@ -173,7 +176,9 @@ func newExprSplit() *exprSplit {
 // along the rows (Streams) without that walk; else one whose refused kernel
 // ran several rows a call with half the rows a call, and nothing else; else
 // one whose refused kernel ran two heads a call with a head a call; else one
-// whose refused kernel jammed a loop's rows across lanes with none; else one
+// whose refused kernel jammed several vectors of a loop's rows a trip with
+// half as many; else one whose refused kernel jammed a loop's rows across
+// lanes with none; else one
 // whose refused kernel walked its addresses
 // indexing them; else a map a term the largest expression formed whole
 // in each part of the kernels refused, or a part with none left unfused,
@@ -254,6 +259,13 @@ func (sp *exprSplit) splitRefused(err error) bool {
 		if !sp.unpaired[of] {
 			sp.unpaired[of], more = true, true
 		}
+	}
+	if more {
+		return true
+	}
+	for _, at := range pe.Vectors {
+		sp.jamHalves[at]++
+		more = true
 	}
 	if more {
 		return true
