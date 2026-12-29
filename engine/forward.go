@@ -3003,10 +3003,10 @@ func (s *Instance) markOnDev(li int) { s.place(li, routeView) }
 // unmarkOnDev records that block li left the card for the CPU device.
 func (s *Instance) unmarkOnDev(li int) { s.place(li, routeLanes) }
 
-// placedFrom lists the placed blocks at index lo and above.
+// placedFrom lists the call's placed blocks at index lo and above.
 func (s *Instance) placedFrom(lo int) []int {
 	var out []int
-	for li := lo; li < len(s.blockRoutes); li++ {
+	for li := lo; li < min(s.hi, len(s.blockRoutes)); li++ {
 		if s.blockRoutes[li] == routeView {
 			out = append(out, li)
 		}
@@ -3028,11 +3028,12 @@ func (s *Instance) clearOnDev() {
 	s.declines = nil
 }
 
-// shrinkOnDev gives every block from n up back to the host, and is what a
-// caller that writes `s.gpuLayers = n` means: the seam moved down, so
-// the blocks above it are no longer placed anywhere.
+// shrinkOnDev gives every block of the call from n up back to the host, and
+// is what a caller that writes `s.gpuLayers = n` means: the seam moved down,
+// so the blocks above it are no longer placed anywhere. A block at s.hi or
+// past it is not under the seam and stays where it is.
 func (s *Instance) shrinkOnDev(n int) {
-	for i := n; i < len(s.blockRoutes); i++ {
+	for i := n; i < min(s.hi, len(s.blockRoutes)); i++ {
 		if s.blockRoutes[i] == routeView {
 			s.place(i, routeLanes)
 		}
@@ -3124,10 +3125,13 @@ func (s *Instance) devCount() int {
 // after the move composes.
 func (s *Instance) prepDeviceRange(lo, n int) {
 	if pl, ok := s.ld.(nn.Placer); ok {
-		pl.BeginPlacement()
-		defer pl.EndPlacement()
+		s.offerPlaced(pl, lo, n)
+	} else {
+		s.offerRange(lo, n)
 	}
-	s.offerRange(lo, n)
+	// Outside the blocks' placement, as at an attach: a head that does not fit
+	// takes its blocks back in a placement of its own, and one cannot open
+	// inside another.
 	s.placeHead()
 }
 
