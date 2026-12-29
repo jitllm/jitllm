@@ -150,6 +150,12 @@ func (g *devTier) PrepRows(p *nn.RowsPart) bool {
 		g.fail("the rows part reads no rows a call hands the card, only the call's words")
 		return false
 	}
+	gr := p.Graph
+	inW, outW := gr.Values[gr.In[0]].Width, gr.Values[gr.Out[0]].Width
+	in, out, req, pos, tok := 4*p.Rows*inW, 4*max(p.Rows, outRows(p, p.Rows))*outW, 4*(composer.RequestRows+p.Rows), 4*(p.Rows+1), 4*p.Rows
+	if !g.rowsRoom(g.partNeed(p) + g.rowsGrowth(in, out, req, pos, tok)) {
+		return false
+	}
 	was := g.prewarming
 	g.prewarming = true
 	defer func() { g.prewarming = was }()
@@ -161,9 +167,7 @@ func (g *devTier) PrepRows(p *nn.RowsPart) bool {
 		g.fail("the composed picture rows: " + err.Error())
 		return false
 	}
-	gr := p.Graph
-	inW, outW := gr.Values[gr.In[0]].Width, gr.Values[gr.Out[0]].Width
-	if err := g.rowsBufs(4*p.Rows*inW, 4*max(p.Rows, outRows(p, p.Rows))*outW, 4*(composer.RequestRows+p.Rows), 4*(p.Rows+1), 4*p.Rows); err != nil {
+	if err := g.rowsBufs(in, out, req, pos, tok); err != nil {
 		g.fail("the composed picture rows: " + err.Error())
 		return false
 	}
@@ -283,7 +287,12 @@ func (g *devTier) RunRows(p *nn.RowsPart, live int, req, pos, toks []uint32, out
 	inW, outW := gr.Values[gr.In[0]].Width, gr.Values[gr.Out[0]].Width
 	// The request is as long as the call hands it: a chained block reads
 	// each live row's key range past a word a row (OpRowsAttend's Offset).
-	if err := g.rowsBufs(4*p.Rows*inW, 4*max(p.Rows, on)*outW, 4*max(composer.RequestRows+p.Rows, len(req)), 4*(p.Rows+1), 4*p.Rows); err != nil {
+	bin, bout, breq, bpos, btok := 4*p.Rows*inW, 4*max(p.Rows, on)*outW, 4*max(composer.RequestRows+p.Rows, len(req)), 4*(p.Rows+1), 4*p.Rows
+	if !g.rowsRoom(g.rowsGrowth(bin, bout, breq, bpos, btok) + g.moreGrowth(p, in)) {
+		g.Steps.Decline(kind, partNoRoom)
+		return false
+	}
+	if err := g.rowsBufs(bin, bout, breq, bpos, btok); err != nil {
 		g.fail("the composed picture rows: " + err.Error())
 		g.Steps.Decline(kind, partNoRoom)
 		return false
@@ -399,15 +408,8 @@ func (g *devTier) moreBufs(p *nn.RowsPart, in [][]float32) error {
 	for len(rs.ins) < n+1 {
 		rs.ins = append(rs.ins, nil)
 	}
-	gr := p.Graph
 	for j, x := range in[1:] {
-		want := 4 * len(x)
-		if v := gr.Values[gr.In[1+j]]; v.Rows > 0 {
-			want = 4 * v.Rows * v.Width
-		}
-		if want < 4 {
-			want = 4
-		}
+		want := moreWant(p, j, x)
 		if rs.more[j] != nil && rs.moreN[j] >= want {
 			continue
 		}
@@ -427,9 +429,7 @@ func (g *devTier) moreBufs(p *nn.RowsPart, in [][]float32) error {
 // rowsBufs holds the call's buffers at the sizes given, each grown where
 // it is short.
 func (g *devTier) rowsBufs(in, out, req, pos, tok int) error {
-	rs := &g.rows
-	for _, b := range [...]rowsBufsRow{{&rs.in, &rs.inN, in}, {&rs.out, &rs.outN, out}, {&rs.req, &rs.reqN, req}, {&rs.pos, &rs.posN, pos}, {&rs.tok, &rs.tokN, max(tok, 4)},
-		{&rs.call, &rs.callN, 4}} {
+	for _, b := range g.rows.bufRows(in, out, req, pos, tok) {
 		if *b.buf != nil && *b.n >= b.want {
 			continue
 		}
@@ -450,6 +450,132 @@ type rowsBufsRow struct {
 	buf  *backend.Buf
 	n    *int
 	want int
+}
+
+// bufRows is each of the call's buffers beside the size asked of it.
+func (rs *rowsState) bufRows(in, out, req, pos, tok int) [6]rowsBufsRow {
+	return [...]rowsBufsRow{{&rs.in, &rs.inN, in}, {&rs.out, &rs.outN, out}, {&rs.req, &rs.reqN, req}, {&rs.pos, &rs.posN, pos}, {&rs.tok, &rs.tokN, max(tok, 4)},
+		{&rs.call, &rs.callN, 4}}
+}
+
+// moreWant is the bytes the buffer of p's value 1+j holds for x: the
+// value's stated grid where it has one.
+func moreWant(p *nn.RowsPart, j int, x []float32) int {
+	want := 4 * len(x)
+	if v := p.Graph.Values[p.Graph.In[1+j]]; v.Rows > 0 {
+		want = 4 * v.Rows * v.Width
+	}
+	return max(want, 4)
+}
+
+// grown is what making a buffer of want bytes in place of one of have
+// adds to the card, the driver's rounding included.
+func (g *devTier) grown(have, want int) uint64 {
+	if have >= want {
+		return 0
+	}
+	n := g.footprint(want)
+	if have > 0 {
+		n -= min(n, g.footprint(have))
+	}
+	return n
+}
+
+// rowsGrowth is what rowsBufs adds to the card at these sizes. Callers
+// hold g.mu.
+func (g *devTier) rowsGrowth(in, out, req, pos, tok int) uint64 {
+	var n uint64
+	for _, b := range g.rows.bufRows(in, out, req, pos, tok) {
+		have := 0
+		if *b.buf != nil {
+			have = *b.n
+		}
+		n += g.grown(have, b.want)
+	}
+	return n
+}
+
+// moreGrowth is what moreBufs adds to the card for in. Callers hold g.mu.
+func (g *devTier) moreGrowth(p *nn.RowsPart, in [][]float32) uint64 {
+	rs := &g.rows
+	var n uint64
+	for j, x := range in[1:] {
+		have := 0
+		if j < len(rs.more) && rs.more[j] != nil {
+			have = rs.moreN[j]
+		}
+		n += g.grown(have, moreWant(p, j, x))
+	}
+	return n
+}
+
+// partNeed is what forming p uploads that the rows do not hold yet: its
+// weights and its vectors, at the driver's footprint. Callers hold g.mu.
+func (g *devTier) partNeed(p *nn.RowsPart) uint64 {
+	rs := &g.rows
+	var n uint64
+	seen := map[jlm.Role]bool{}
+	for _, o := range p.Graph.Ops {
+		for _, b := range o.Weight {
+			if seen[b.Role] {
+				continue
+			}
+			seen[b.Role] = true
+			if w, ok := p.Weights[b.Role]; ok {
+				n += g.rowsWeightNeed(w)
+				continue
+			}
+			v := p.Vectors[b.Role]
+			if _, held := rs.v[rowsVec{p.Graph.Block, p.Tap, b.Role}]; held || len(v) == 0 {
+				continue
+			}
+			n += g.footprint(4 * len(v))
+			if b.Rows > 1 && b.K > 0 && len(v) == b.Rows*b.K {
+				n += g.rowsWeightNeed(nn.Weight{T: quant.F32, Data: f32b(v), Rows: b.Rows, K: b.K})
+			}
+		}
+	}
+	return n
+}
+
+// rowsWeightNeed is what holding w for the rows uploads, zero where they
+// hold it. Callers hold g.mu.
+func (g *devTier) rowsWeightNeed(w nn.Weight) uint64 {
+	q, ok := quantOf(w.T)
+	if !ok {
+		return 0
+	}
+	data := w.Data
+	if len(data) == 0 && w.Packed != nil {
+		data = w.Packed.QS
+	}
+	if r, ok := g.rows.w[adhocKey(w.Entry, data, q, w.Rows, w.K)]; ok && r.ok {
+		return 0
+	}
+	n, err := g.planesFootprint(q, w.Rows, w.K)
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+// rowsRoom makes room for the n bytes the rows are about to allocate,
+// paging blocks out for it as a history's room is made, and holds it for
+// the window's buffers; where there is none, the part does not fit and the
+// CPU runs it. Callers hold g.mu, inside the window.
+func (g *devTier) rowsRoom(n uint64) bool {
+	if n == 0 {
+		return true
+	}
+	if !g.roomOrReclaim(n) {
+		g.fail(fmt.Sprintf("the rows part needs %d bytes on the card, %d of %d used", n, g.used, g.limit))
+		return false
+	}
+	if err := g.winAhead(n); err != nil {
+		g.fail("the composed picture rows: " + err.Error())
+		return false
+	}
+	return true
 }
 
 // bindTables points sv's tables at the call's buffers, which a buffer

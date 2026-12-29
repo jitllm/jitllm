@@ -1270,6 +1270,7 @@ bug	engine/device/gpu/picrows.go	"not held: %s"
 fault	engine/device/gpu/picrows.go	"reading the block's entry into the card's frames failed"
 bug	engine/device/gpu/picrows.go	"the composed picture rows: %d live rows of the %d the form holds, in %d values of its %d"	a picture's live rows past its form's, or a call of other than the values the form reads, both of which the tower forms at placement: an invariant
 context	engine/device/gpu/picrows.go	"the composed picture rows: %v"
+limit	engine/device/gpu/picrows.go	"the rows part needs %d bytes on the card, %d of %d used"
 refusal	engine/device/gpu/picrows.go	"the rows part reads no rows a call hands the card, only the call's words"	a card's rows parts read the rows a call hands it and no table of an input's words: an entry over those words runs composed on the CPU device
 bug	engine/device/gpu/picrows.go	"the rows read %v, which the model hands no tensor of"
 context	engine/device/gpu/reckeep.go	"recurrent restore: %v"

@@ -1157,6 +1157,7 @@ func (g *devTier) setBudget(bytes uint64, pageOut bool) int {
 	}
 	lowered := bytes < g.limit
 	g.limit = bytes
+	g.peak = g.used
 	g.kvTight = false
 	// A lowered budget is paid from the KV pools' free pages first: every
 	// layer gives back what its sequences do not hold (shrinkKVLayer), so a

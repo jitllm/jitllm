@@ -117,6 +117,7 @@ func (g *devTier) settleRounding() {
 	case d > 0:
 		g.rounding += uint64(d)
 		g.used += uint64(d)
+		g.peak = max(g.peak, g.used)
 		g.poolTake(uint64(d))
 	case d < 0:
 		n := min(uint64(-d), g.rounding, g.used)
@@ -169,6 +170,7 @@ func (g *devTier) settleScratch(d int64) {
 	case d > 0:
 		g.scratch += uint64(d)
 		g.used += uint64(d)
+		g.peak = max(g.peak, g.used)
 		w := min(uint64(d), g.winHeld)
 		g.winSpend(w)
 		if !g.pool.take(uint64(d)-w) && uint64(d) > w {

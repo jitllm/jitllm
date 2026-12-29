@@ -1898,6 +1898,7 @@ func (g *devTier) roomSeat(need uint64, live int, hist uint64) bool {
 // charge records n bytes of resident weights against both accounts.
 func (g *devTier) charge(n uint64) {
 	g.used += n
+	g.peak = max(g.peak, g.used)
 	g.explicit += int64(n)
 	g.poolTake(n)
 	g.settleRounding()
@@ -2332,6 +2333,8 @@ type devShared struct {
 	mvPartCap int
 	used      uint64
 	limit     uint64
+	// peak is the most used has been since the budget was last set.
+	peak uint64
 	// floor is the memory this device keeps free (Slot.Floor); keepCap is
 	// the budget it opened with and keepPool its pool's limit then, the most
 	// a raise of the watch gives back (keepFloor).
