@@ -6,6 +6,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -41,7 +42,15 @@ import (
 // rounds run. A row is the median of the per-round ratios of TTFT and of
 // decode tok/s, with their IQR, refused above 0.10 (RULE 2).
 // JITLLM_ONEROW_PROMPT (prompt tokens, 512) and JITLLM_ONEROW_GEN (generated
-// tokens, 128) set the lengths. On a shared box each round takes the
+// tokens, 128) set the lengths.
+//
+// A second cell runs in the same rounds: JITLLM_ONEROW_MIXED (4) sessions
+// on each arm arriving JITLLM_ONEROW_STAGGER (1000) ms apart, so a later
+// session's prompt chunks step beside the earlier ones' decode rows, which
+// on B is a step leasing both its instances. Its TTFT is the sessions' mean
+// from each one's arrival, its decode their mean tokens after the first
+// over the time from first to last, and its throughput every token over
+// the run's wall. 0 sessions leaves the cell out. On a shared box each round takes the
 // measurement lock JITLLM_ONEROW_LOCK names once for all its samples and
 // gives it back after, taking it again only 15 s later. Inside the hold it
 // asks JITLLM_ONEROW_QUIET (a shell command that succeeds when the box is
@@ -65,6 +74,8 @@ func TestOneBlockRow(t *testing.T) {
 	promptLen := envInt("JITLLM_ONEROW_PROMPT", 512)
 	genLen := envInt("JITLLM_ONEROW_GEN", 128)
 	soak := time.Duration(envInt("JITLLM_ONEROW_SOAK", 0)) * time.Second
+	mixed := envInt("JITLLM_ONEROW_MIXED", 4)
+	stagger := time.Duration(envInt("JITLLM_ONEROW_STAGGER", 1000)) * time.Millisecond
 	lockPath, quiet := os.Getenv("JITLLM_ONEROW_LOCK"), os.Getenv("JITLLM_ONEROW_QUIET")
 	spec := testdevices.Take(t, 1, "cuda:0")[0]
 	h := &holding{d: otherProgram(t, spec)}
@@ -201,7 +212,7 @@ func TestOneBlockRow(t *testing.T) {
 			}
 		}
 	}
-	type sample struct{ ttft, tps float64 }
+	type sample struct{ ttft, tps, thru float64 }
 	trace := os.Getenv("JITLLM_ONEROW_TRACE") != ""
 	gen := func(e *Engine, r int) sample {
 		settle()
@@ -230,7 +241,63 @@ func TestOneBlockRow(t *testing.T) {
 				names[slices.Index(engines, e)], 1000+r, before>>20, h.free()>>20, movesOf(la), movesOf(lc), movesOf(lb))
 		}
 		stillPlaced(fmt.Sprintf("after %s's generate of prompt %d", names[slices.Index(engines, e)], 1000+r))
-		return sample{first.Sub(start).Seconds(), float64(n-1) / last.Sub(first).Seconds()}
+		return sample{first.Sub(start).Seconds(), float64(n-1) / last.Sub(first).Seconds(), 0}
+	}
+	genMixed := func(e *Engine, r int) sample {
+		settle()
+		var wg sync.WaitGroup
+		ttft, tps := make([]float64, mixed), make([]float64, mixed)
+		errs := make([]error, mixed)
+		var mu sync.Mutex
+		var end time.Time
+		start := time.Now()
+		for i := range mixed {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				time.Sleep(time.Until(start.Add(time.Duration(i) * stagger)))
+				p := slices.Clone(ids)
+				p[1], p[2] = int32(1000+r), int32(2000+i)
+				var first, last time.Time
+				n := 0
+				at := time.Now()
+				errs[i] = e.Generate(context.Background(), GenerateOptions{ModelID: "m", Prompt: Prompt{Kind: PromptIDs, IDs: p},
+					MaxTokens: genLen, IgnoreEOS: true, Sampling: &engine.Sampler{}}, func(ev Event) error {
+					if ev.Kind == EventToken && ev.Token.ID >= 0 {
+						now := time.Now()
+						if n == 0 {
+							first = now
+						}
+						last = now
+						n++
+					}
+					return nil
+				})
+				if errs[i] == nil && n != genLen {
+					errs[i] = fmt.Errorf("%d of %d tokens", n, genLen)
+				}
+				if n > 1 {
+					ttft[i], tps[i] = first.Sub(at).Seconds(), float64(n-1)/last.Sub(first).Seconds()
+				}
+				mu.Lock()
+				if last.After(end) {
+					end = last
+				}
+				mu.Unlock()
+			}()
+		}
+		wg.Wait()
+		for i, err := range errs {
+			if err != nil {
+				t.Fatalf("session %d of %d of a staggered run: %v", i, mixed, err)
+			}
+		}
+		stillPlaced(fmt.Sprintf("after %s's staggered run of prompt %d", names[slices.Index(engines, e)], 1000+r))
+		var tt, tp float64
+		for i := range mixed {
+			tt, tp = tt+ttft[i], tp+tps[i]
+		}
+		return sample{tt / float64(mixed), tp / float64(mixed), float64(mixed*genLen) / end.Sub(start).Seconds()}
 	}
 
 	for _, e := range engines {
@@ -260,6 +327,8 @@ func TestOneBlockRow(t *testing.T) {
 		sa, sb []sample
 		ttft   []float64
 		tps    []float64
+		thru   []float64
+		run    func(*Engine, int) sample
 	}
 	report := func(s *series) {
 		row := func(what string, r []float64, f func(sample) float64, unit string) bool {
@@ -271,19 +340,27 @@ func TestOneBlockRow(t *testing.T) {
 		}
 		ok := row("TTFT", s.ttft, func(v sample) float64 { return v.ttft * 1000 }, "ms")
 		ok = row("decode", s.tps, func(v sample) float64 { return v.tps }, "tok/s") && ok
+		if len(s.thru) > 0 {
+			ok = row("throughput", s.thru, func(v sample) float64 { return v.thru }, "tok/s") && ok
+		}
 		if !ok {
 			t.Errorf("%s: a ratio's IQR/median is over 0.10: the row is refused", s.label)
 		}
 	}
 	var rates [][2]float64
 	for pass := 1; pass <= passes; pass++ {
-		aa := &series{label: fmt.Sprintf("pass %d A/A", pass), a: ea, b: ec, la: la, lb: lc}
-		ab := &series{label: fmt.Sprintf("pass %d A/B", pass), a: ea, b: eb, la: la, lb: lb}
+		aa := &series{label: fmt.Sprintf("pass %d A/A", pass), a: ea, b: ec, la: la, lb: lc, run: gen}
+		ab := &series{label: fmt.Sprintf("pass %d A/B", pass), a: ea, b: eb, la: la, lb: lb, run: gen}
 		ss := []*series{aa, ab}
+		if mixed > 0 {
+			cell := fmt.Sprintf(", %d sessions staggered %d ms", mixed, stagger.Milliseconds())
+			ss = append(ss, &series{label: aa.label + cell, a: ea, b: ec, la: la, lb: lc, run: genMixed},
+				&series{label: ab.label + cell, a: ea, b: eb, la: la, lb: lb, run: genMixed})
+		}
 		for _, s := range ss {
 			s.at, s.bt = blocks(s.la), blocks(s.lb)
-			gen(s.a, -2)
-			gen(s.b, -2)
+			s.run(s.a, -2)
+			s.run(s.b, -2)
 		}
 		for r := first; r < first+rounds; r++ {
 			round(func(waited time.Duration) {
@@ -291,15 +368,18 @@ func TestOneBlockRow(t *testing.T) {
 				for _, s := range ss {
 					var x, y sample
 					if r%2 == 0 {
-						x = gen(s.a, r)
-						y = gen(s.b, r)
+						x = s.run(s.a, r)
+						y = s.run(s.b, r)
 					} else {
-						y = gen(s.b, r)
-						x = gen(s.a, r)
+						y = s.run(s.b, r)
+						x = s.run(s.a, r)
 					}
 					s.sa, s.sb = append(s.sa, x), append(s.sb, y)
 					s.ttft = append(s.ttft, y.ttft/x.ttft)
 					s.tps = append(s.tps, y.tps/x.tps)
+					if x.thru > 0 {
+						s.thru = append(s.thru, y.thru/x.thru)
+					}
 				}
 				t.Logf("pass %d round %d of %d: %s waiting for the lock and the quiet cores, %s of samples; the card %d MiB free", pass, r+1, first+rounds, waited.Round(time.Second), time.Since(held).Round(time.Second), h.free()>>20)
 			})
