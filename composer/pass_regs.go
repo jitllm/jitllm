@@ -140,8 +140,8 @@ type PressureError struct {
 	// (Cursors).
 	Jammed, Paired, Cursored []int
 	// Wide is the refused kernels that jammed a loop's rows across lanes
-	// (Jam).
-	Wide []KernelAt
+	// (Jam) a vector a trip, Vectors those that jammed several.
+	Wide, Vectors []KernelAt
 	// Split is the parts a refused kernel cut its byte dots' runs in
 	// (HalfSplit).
 	Split []int
@@ -188,7 +188,10 @@ func (p Regs) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 	if k.paired() {
 		refused.Paired = append(refused.Paired, k.Of)
 	}
-	if k.wide() {
+	switch {
+	case k.wide() && k.JamVectors > 1:
+		refused.Vectors = append(refused.Vectors, k.at())
+	case k.wide():
 		refused.Wide = append(refused.Wide, k.at())
 	}
 	if k.streamed() && !k.Aparted && !k.Crowded {
@@ -217,6 +220,7 @@ func (e *PressureError) join(o *PressureError) *PressureError {
 		Jammed: append(slices.Clone(e.Jammed), o.Jammed...), Paired: append(slices.Clone(e.Paired), o.Paired...),
 		Cursored: append(slices.Clone(e.Cursored), o.Cursored...), Wide: append(slices.Clone(e.Wide), o.Wide...),
 		Split: append(slices.Clone(e.Split), o.Split...), Inited: append(slices.Clone(e.Inited), o.Inited...),
+		Vectors:  append(slices.Clone(e.Vectors), o.Vectors...),
 		Streamed: append(slices.Clone(e.Streamed), o.Streamed...), Crowded: append(slices.Clone(e.Crowded), o.Crowded...),
 		Unrolled: append(slices.Clone(e.Unrolled), o.Unrolled...), Induced: append(slices.Clone(e.Induced), o.Induced...)}
 }
