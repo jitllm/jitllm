@@ -4,9 +4,11 @@ import (
 	"fmt"
 	"math"
 	"math/rand"
+	"runtime"
 	"testing"
 	"unsafe"
 
+	"github.com/jitllm/jitllm/engine/device/cpu"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
 )
@@ -16,19 +18,30 @@ import (
 // ragged widths, rows and tokens, held to the oracle. A step of rows deals
 // an MXFP8 bank's rows to calls a fixed tile at a time, and a jam of the
 // tile's every vector of rows does not fit the vector registers beside the
-// E4M3 decode: its jam runs fewer a trip (Kernel.JamHalves), and one arm at
-// least must form it so. The violation: the picked sheet's second strip of rows
-// (the vectors a jammed trip runs) in its first strip's place, as a jam
-// reading the wrong strip would see it, must part from the oracle.
+// E4M3 decode: its jam runs fewer a trip (Kernel.JamHalves), and on each tier
+// (the host's, and on amd64 the SSE tier's) one arm at least must form it so.
+// The violation: the picked sheet's second strip of rows (the vectors a jammed
+// trip runs) in its first strip's place, as a jam reading the wrong strip
+// would see it, must part from the oracle.
 func TestComposedCPUFP8ExpertsAtAPrefillStep(t *testing.T) {
+	arms := []namedCPUArm{{"host", hostArm()}}
+	if runtime.GOARCH == "amd64" {
+		arms = append(arms, namedCPUArm{"sse", cpuArm{tg: cpu.New(cpu.AtTier(cpu.TierSSE))}})
+	}
+	for _, arm := range arms {
+		gateFP8ExpertsAtAPrefillStep(t, arm.name, arm.on)
+	}
+}
+
+func gateFP8ExpertsAtAPrefillStep(t *testing.T, tier string, cpuOn cpuArm) {
 	const E, P = 4, 2
 	rng := rand.New(rand.NewSource(37))
 	ran, halved := 0, 0
 	for _, ty := range []jlm.Type{jlm.TypeMX8P, jlm.TypeNV4P} {
 		for _, sh := range []struct{ K, rows, tokens int }{{96, 128, 3}, {160, 256, 5}, {32, 128, 7}, {2048, 512, 2}, {96, 64, 3}, {160, 200, 5}, {64, 72, 7}} {
 			K, rows, tokens := sh.K, sh.rows, sh.tokens
-			name := fmt.Sprintf("%v/%dx%d/%d tokens", ty, rows, K, tokens)
-			dev := cpuDevice(hostArm())
+			name := fmt.Sprintf("%s/%v/%dx%d/%d tokens", tier, ty, rows, K, tokens)
+			dev := cpuDevice(cpuOn)
 			b := graph.New()
 			x := b.In("x", P*K)
 			sel := b.In("sel", P)
@@ -78,7 +91,7 @@ func TestComposedCPUFP8ExpertsAtAPrefillStep(t *testing.T) {
 				for i := range out {
 					out[i] = nan
 				}
-				_, err := runCPUBound(hostArm(), codes, xs, 1, planes, nil, func(o Operand) []uint32 {
+				_, err := runCPUBound(cpuOn, codes, xs, 1, planes, nil, func(o Operand) []uint32 {
 					switch {
 					case o.Kind == OperandValue && o.Value == sel:
 						return sels
@@ -122,10 +135,10 @@ func TestComposedCPUFP8ExpertsAtAPrefillStep(t *testing.T) {
 		}
 	}
 	if ran != 14 {
-		t.Fatalf("%d arms ran, want 14", ran)
+		t.Fatalf("%s: %d arms ran, want 14", tier, ran)
 	}
 	if halved == 0 {
-		t.Fatal("no arm formed a jam of fewer vectors a trip than its tile holds: the gate ran nothing it is for")
+		t.Fatalf("%s: no arm formed a jam of fewer vectors a trip than its tile holds: the gate ran nothing it is for", tier)
 	}
-	t.Logf("%d arms, %d of them a halved jam", ran, halved)
+	t.Logf("%s: %d arms, %d of them a halved jam", tier, ran, halved)
 }
