@@ -19,7 +19,7 @@ import (
 
 // The arms fp8Restated states.
 const (
-	fp8Verbatim = iota // NVFP4 and MXFP8 rows as stored
+	fp8Verbatim = iota // NVFP4 and MXFP8 blocks as stored
 	fp8Dequant         // the oracle's values of the same codes, in f32
 	fp8Swapped         // NVFP4's codes high nibble first, MXFP8's scales doubled
 )
@@ -67,8 +67,8 @@ func fp8Restated(arm int) func(*jlm.Source) {
 						codes[j] = codes[j]<<4 | codes[j]>>4
 					}
 				}
-				raw, err := jlm.NV4Rows(codes, scales, global, sheets, rows, k)
-				fp8Set(t, arm, jlm.TypeNV4, raw, want, err)
+				raw, err := jlm.NV4Blocks(codes, scales, global, sheets, rows, k)
+				fp8Set(t, arm, jlm.TypeNV4P, raw, want, err)
 			case (t.Role == jlm.RoleAttnQ || t.Role == jlm.RoleAttnK || t.Role == jlm.RoleAttnV || t.Role == jlm.RoleAttnOut) && k%32 == 0:
 				n := sheets * rows
 				vals := make([]byte, n*k)
@@ -86,8 +86,8 @@ func fp8Restated(arm int) func(*jlm.Source) {
 						scales[j]++
 					}
 				}
-				raw, err := jlm.MX8Rows(vals, scales, n, k)
-				fp8Set(t, arm, jlm.TypeMX8, raw, want, err)
+				raw, err := jlm.MX8Blocks(vals, scales, n, k)
+				fp8Set(t, arm, jlm.TypeMX8P, raw, want, err)
 			}
 		}
 	}
@@ -113,12 +113,12 @@ func fp8Set(t *jlm.Tensor, arm int, ty jlm.Type, raw []byte, want []float32, err
 }
 
 // TestFP8WeightsRunOnEveryDevice runs a mixture whose expert banks are
-// NVFP4 rows in expert pages and whose attention projections are MXFP8
-// rows, placed by model.Open, against the same model storing the oracle's
-// values of the same codes in f32: on the CPU device within the reduction
-// band, under a one-frame page budget equal to the resident run, and on a
-// card (the tier's upload of the rows at their RawRowBytes strides) with
-// every block placed and across a seam, against the CPU. The violation
+// NVFP4 packed (jlm.TypeNV4P) in expert pages and whose attention
+// projections are MXFP8 packed (jlm.TypeMX8P), placed by model.Open,
+// against the same model storing the oracle's values of the same codes in
+// f32: on the CPU device within the reduction band, under a one-frame page
+// budget equal to the resident run, and on a card with every block placed
+// and across a seam, against the CPU. The violation
 // reads NVFP4's codes high nibble first and MXFP8's scales doubled, and
 // must part from the f32 model on each device.
 func TestFP8WeightsRunOnEveryDevice(t *testing.T) {
@@ -146,12 +146,12 @@ func TestFP8WeightsRunOnEveryDevice(t *testing.T) {
 	for i := range fp8.Container.Entries() {
 		e := &fp8.Container.Entries()[i]
 		switch e.Type {
-		case jlm.TypeNV4:
+		case jlm.TypeNV4P:
 			nv4++
 			if fp8.Container.ExpertPaged(e) {
 				paged++
 			}
-		case jlm.TypeMX8:
+		case jlm.TypeMX8P:
 			mx8++
 		}
 	}
@@ -172,15 +172,22 @@ func TestFP8WeightsRunOnEveryDevice(t *testing.T) {
 		}
 		return append([]float32(nil), out...)
 	}
-	want, got, viol := run(f32), run(fp8), run(bad)
-	if !allFinite(want) || !allFinite(got) {
+	want, exact, got, viol := run(f32, withCPUFloat()), run(fp8, withCPUFloat()), run(fp8), run(bad)
+	if !allFinite(want) || !allFinite(exact) || !allFinite(got) {
 		t.Fatal("the logits are not finite")
 	}
-	d, v := maxAbsDiff(got, want), maxAbsDiff(viol, want)
+	d, v := maxAbsDiff(exact, want), maxAbsDiff(viol, want)
 	if d > 1e-3 || v < 100*max(d, 1e-4) {
-		t.Fatalf("CPU: NVFP4/MXFP8 %.3g from the f32 model, the violation %.3g", d, v)
+		t.Fatalf("CPU, float arm: NVFP4/MXFP8 %.3g from the f32 model, the violation %.3g", d, v)
 	}
-	t.Logf("CPU: %d NVFP4 banks and %d MXFP8 matrices %.3g from the f32 model; the violation %.3g", nv4, mx8, d, v)
+	// The shipping arm runs NVFP4's integer codes through the int8 dot, as
+	// every packed format with integer codes runs, against int8 activations;
+	// the f32 model's weights take no int8 form. Its band is theirs.
+	ds := maxAbsDiff(got, want)
+	if ds > 1e-2 || v < 100*ds {
+		t.Fatalf("CPU: NVFP4/MXFP8 %.3g from the f32 model, the violation %.3g", ds, v)
+	}
+	t.Logf("CPU: %d NVFP4 banks and %d MXFP8 matrices %.3g from the f32 model (%.3g with no int8 form); the violation %.3g", nv4, mx8, ds, d, v)
 
 	// One frame: every block and expert page evicted and read again.
 	tight, err := model.Open(fp8Path)

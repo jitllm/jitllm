@@ -966,6 +966,7 @@ bug	engine/device/cpudev/form.go	"the block reads its residual after writing its
 bug	engine/device/cpudev/forms.go	"the form's building did not finish"
 bug	engine/device/cpudev/lanes.go	"block %d: a bidirectional chunk of %d rows runs whole on its rows' form, one sequence in order with no rewind mark, and these rows are not one"
 bug	engine/device/cpudev/lanes.go	"cpudev: a run of %d rows with a head is the rows' call"
+bug	engine/device/cpudev/lanes.go	"cpudev: block %d's %d missed rows over %d and %d floats"
 bug	engine/device/cpudev/lanes.go	"cpudev: row %d's session has no calls on the CPU device"
 bug	engine/device/cpudev/lanes.go	"cpudev: rows with a head are the head's call"
 bug	engine/device/cpudev/lanes.go	"model: block %d reads its rows' tokens, which the step gives none of"
@@ -1897,6 +1898,8 @@ context	format/jlm/read.go	"jlm: reading the metadata of %s: %w"
 bug	format/jlm/read.go	"jlm: the frames of %s are closed"
 input	format/jlm/read.go	"plane [%d,%d) leaves its expert page [%d,%d)"
 input	format/jlm/read.go	"sheet at %d is before the expert pages at %d"
+input	format/jlm/read.go	"jlm: %v is %v, a type older converters wrote and this reader refuses: reconvert the model"	a container from before the packed types: the file's own type, which this reader no longer runs
+input	format/jlm/read.go	"jlm: %v is IQ4_NL stored verbatim outside a row table, as converters before TypeIQ4 wrote it: reconvert the model"	a container from before TypeIQ4: the file's own layout
 input	format/jlm/readsvc.go	"jlm: expert %d has no expert page"
 input	format/jlm/readsvc.go	"jlm: speculative occupancy is full"
 input	format/jlm/rowview.go	"jlm: %s is not a row table"
@@ -2078,8 +2081,6 @@ context	format/jlm/write.go	"jlm: publishing %s: %w"
 context	format/jlm/write.go	"jlm: sizing %s to %d: %w"
 input	format/jlm/write.go	"jlm: tensor %d has role code %d, which this format does not define"
 input	format/jlm/write.go	"jlm: type %v is neither packed nor verbatim"
-input	format/jlm/write.go	"jlm: a row of %d mx8 elements is not a whole number of 32-wide blocks"
-input	format/jlm/write.go	"jlm: a row of %d nv4 elements is not a whole number of 16-wide blocks"
 input	format/layout/pack.go	"kernels: MXFP4 block %d has scale 2^%d, which an f32 cannot hold as a normal scale"	an MXFP4 scale below f32's normal range on nonzero codes, which a device flushes to zero: the container's check
 input	format/layout/pack.go	"kernels: PackWeights: %dx%d"
 input	format/layout/pack.go	"kernels: PackWeights: destination too small: qs %d/%d, d %d/%d, sc %d/%d"
@@ -2089,6 +2090,7 @@ input	format/layout/pack.go	"kernels: PackedWords: k=%d is not a multiple of %d"
 input	format/layout/pack.go	"kernels: PackedWords: k=%d"
 input	format/layout/pack.go	"kernels: PackWeights: %s %dx%d from %d bytes into %d words"
 input	format/layout/pack.go	"kernels: PackedWords: %s k=%d is not a multiple of %d"
+input	format/layout/pack.go	"kernels: NVFP4 row %d's block %d carries another global scale than its first"	a row whose global scale changes inside it: the weight's own bytes
 input	format/quant/dequant.go	"gguf: dequant %s: %d elements is not a multiple of %d per block"
 input	format/quant/dequant.go	"gguf: dequant %s: need %d bytes for %d elements, have %d"
 input	format/quant/dequant.go	"gguf: dequant %s: not implemented yet"	a type off quant.Dequantable, which the converter refuses

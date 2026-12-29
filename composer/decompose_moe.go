@@ -707,7 +707,7 @@ func expertGrouped(o graph.Op, c *Context, wo Operand, out Operand) ([]Prim, err
 // input's int8 form against the codes of the sheet the selection names.
 func expertInt8(o graph.Op, c *Context, wo Operand, l jlm.TypeLayout, out Operand) (prims []Prim, ok bool) {
 	w, q, v := o.Weight[0], c.Int8, o.In[0]
-	if q == nil || q.Word != 4 || l.Sub%q.Sums != 0 || w.K%(l.Sub*l.SuperSub) != 0 {
+	if q == nil || q.Word != 4 || l.E4M3 || l.Sub%q.Sums != 0 || w.K%(l.Sub*l.SuperSub) != 0 {
 		return nil, false
 	}
 	win := c.window(v)

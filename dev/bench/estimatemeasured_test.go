@@ -39,10 +39,17 @@ func measuredModels() []string {
 // host's dispatch between them, sampling's copy of the logits).
 const stepLow, stepHigh = 0.5, 2.0
 
+// coreBusyLimit is the share of the process's cores, in percent, that other
+// processes may take while a step is measured.
+const coreBusyLimit = 20
+
 // measuredDecode is the median seconds of a decode token of model m on
-// instance st, its prompt the first positions, n tokens timed after warm.
+// instance st, its prompt the first positions, n tokens timed after warm. It
+// skips the test where other processes took over coreBusyLimit of the cores
+// meanwhile: a step timed on shared cores passes and fails nothing.
 func measuredDecode(t *testing.T, st *engine.Instance, prompt []int32, warm, n int) float64 {
 	t.Helper()
+	was, busyErr := readCoreTicks()
 	lg, err := st.Prefill(prompt)
 	if err != nil {
 		t.Fatal(err)
@@ -66,6 +73,17 @@ func measuredDecode(t *testing.T, st *engine.Instance, prompt []int32, warm, n i
 		}
 	}
 	slices.Sort(ds)
+	if busyErr == nil {
+		now, err := readCoreTicks()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p := now.foreign(was); p > coreBusyLimit {
+			t.Skipf("NOT JUDGED, CORES BUSY: other processes took %.0f%% of this process's cores while the step was measured (limit %d%%), "+
+				"so its %.3f ms passes and fails nothing; to judge it, run where they take %d%% or less (scripts/corebusy.py on the taskset list)",
+				p, coreBusyLimit, ds[len(ds)/2]*1e3, coreBusyLimit)
+		}
+	}
 	return ds[len(ds)/2]
 }
 
