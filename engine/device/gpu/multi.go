@@ -3628,6 +3628,10 @@ func (g *GPU) owners(sid uint64, buf []*devTier) []*devTier {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for li := range g.own {
+		// Every device is in buf: no block names another.
+		if len(buf) == len(g.devs) {
+			break
+		}
 		if d := g.at(sid, li); d != nil && !slices.Contains(buf, d) {
 			buf = append(buf, d)
 		}
