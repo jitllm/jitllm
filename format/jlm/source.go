@@ -26,6 +26,10 @@ type sourceCore struct {
 	// the file; adopted the bytes these frames took in from frames that read
 	// them (adopt).
 	sourced, adopted atomic.Int64
+	// lent is the bytes of sheets read straight from the source's frame
+	// (LendFromSource), copied nowhere; expSourced the part of pageSourced
+	// copied into an expert page.
+	lent, expSourced atomic.Int64
 	// pageSourced is the part of sourced that came through a page, the rest
 	// being the dense region (denseSpan). They answer different questions: a
 	// page belongs to one block and so to one card, while a dense entry is
@@ -57,6 +61,37 @@ func (f *Frames) Source() *Frames { return f.source.Load() }
 // source they are.
 func (f *Frames) Sourced() int64 { return f.sourced.Load() }
 func (f *Frames) Adopted() int64 { return f.adopted.Load() }
+
+// ExpertsSourced is the part of SourcedPages copied into expert pages.
+func (f *Frames) ExpertsSourced() int64 { return f.expSourced.Load() }
+
+// Lent is the bytes sheets were read straight out of the source's frames
+// (LendFromSource) rather than copied into these.
+func (f *Frames) Lent() int64 { return f.lent.Load() }
+
+// LendFromSource pins page b in the frames these copy from (SetSource),
+// where those hold every chunk of rs and a copy from them is how these
+// would get it, and returns those frames with the pin: the reader reads rs
+// out of the source's frame and copies it into nothing -- a card sends a
+// sheet from the process's cache's frame, which it page-locks (FrameLocker),
+// rather than copying it into a staging frame of its own first. It reads
+// nothing and places nothing: ok false is "read through these frames". n is
+// the bytes the reader takes, counted in Lent. A use counts in the cache's
+// heat as a copy would.
+func (f *Frames) LendFromSource(b int, rs []Range, n int64) (src *Frames, l Lease, ok bool) {
+	if f == nil || b < 0 || b >= len(f.pages) {
+		return nil, Lease{}, false
+	}
+	src = f.source.Load()
+	if src == nil || src.cache != nil && src.cache.Source(f.file, b, f.loc).Copy != CopyHost {
+		return nil, Lease{}, false
+	}
+	if src.lend(b, rs) == nil {
+		return nil, Lease{}, false
+	}
+	f.lent.Add(n)
+	return src, Lease{f: src, b: b}, true
+}
 
 // SourcedPages is the part of Sourced that came through a page rather than
 // the dense region.
@@ -111,6 +146,9 @@ func (f *Frames) fromSource(src *Frames, b int, page []byte, base uint64, rs []R
 	}
 	f.sourced.Add(n)
 	f.pageSourced.Add(n)
+	if f.file.expertPage(b) {
+		f.expSourced.Add(n)
+	}
 	return true
 }
 

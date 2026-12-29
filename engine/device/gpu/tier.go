@@ -782,8 +782,9 @@ type Stats struct {
 	// halves. A sheet in a page-locked frame -- the card's own, or the
 	// host's it has registered -- is sent as it lies, with no copy.
 	// HostLocked is the host memory a card has page-locked for its sends
-	// (hostlock.go).
+	// (hostlock.go), and HostLockTime the wall its registrations took.
 	StreamStaged, HostLocked int64
+	HostLockTime             time.Duration
 	// StreamCacheHits and StreamCacheMisses count selected experts found in
 	// and missing from a block's expert cache; StreamCacheShort counts blocks
 	// given the plain bank for want of room.
@@ -1357,6 +1358,7 @@ func (s *Stats) add(o Stats) {
 	s.StreamFromFrame += o.StreamFromFrame
 	s.StreamStaged += o.StreamStaged
 	s.HostLocked += o.HostLocked
+	s.HostLockTime += o.HostLockTime
 	s.StreamCacheHits += o.StreamCacheHits
 	s.StreamCacheMisses += o.StreamCacheMisses
 	s.StreamCacheShort += o.StreamCacheShort
@@ -2957,7 +2959,7 @@ func (d *devTier) stats() Stats {
 	s := d.tot
 	s.RanBeside = int(d.ranBeside.Load())
 	s.StreamWarmed = int(d.warmed.Load())
-	s.HostLocked = d.hostLocked()
+	s.HostLocked, s.HostLockTime = d.hostLocked()
 	var formats [][3]layout.Quant
 	for _, l := range d.layers {
 		if l == nil || l.stream == nil {
