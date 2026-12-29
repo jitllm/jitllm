@@ -249,8 +249,9 @@ func (p *runsPlan) placed(t *testing.T, m *model.Model, g *gpu.GPU, maxSeq int) 
 	}
 	if st.GPULayers() != m.Cfg.NLayer || !st.HeadOnDevice() {
 		st.Close()
-		t.Skipf("CARD TOO SMALL: %d of %d blocks, head %v -- this gate proved nothing here (%s)",
-			st.GPULayers(), m.Cfg.NLayer, st.HeadOnDevice(), g.Err())
+		b := g.Budgets()[0]
+		t.Skipf("CARD TOO SMALL: %d of %d blocks, head %v, declined %v, %d of %d bytes used -- this gate proved nothing here (%s)",
+			st.GPULayers(), m.Cfg.NLayer, st.HeadOnDevice(), st.DeviceDeclines(), b.Used, b.Limit, g.Err())
 	}
 	return st
 }
