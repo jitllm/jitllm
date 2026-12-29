@@ -259,6 +259,9 @@ type Config struct {
 	// scratch for at placement (scratch.go); 0 is nn.MaxDevicePrefillChunk,
 	// the chunk the model hands a device. A reservation that does not fit is
 	// halved until it does, and Stats.ReservedPrompt says what was kept.
+	// A ragged step's rows run in this width, so where the device reserves
+	// one (StepRows) the width is at least the step's: a PromptRows below
+	// StepRows takes StepRows.
 	PromptRows int
 	// StepRows is the most rows one ragged step across sessions carries on
 	// this device -- the server's step loop sets engine.MaxStepRows. A device
