@@ -43,6 +43,9 @@ type Profile struct {
 	// that read nothing across kernels walk them side by side
 	// (eachKernelPar): the same kernels either way.
 	Serial bool
+	// resumed is the passes from Induction on (fromInduction): its kernels
+	// were set up by the half before, which counted saw first.
+	resumed bool
 }
 
 // on is the profile p forms by on device d.
@@ -51,6 +54,30 @@ func (p Profile) on(d Device) Profile {
 		p.Passes, p.Narrow = p.Narrow, nil
 	}
 	return p
+}
+
+// fromInduction is p's passes before its Induction and from it on, each
+// half a profile of its own, where every pass from Induction on walks a
+// kernel alone (KernelPass): the two halves run in turn form what p forms,
+// and a kernel's half from Induction on can be walked again by itself.
+func (p Profile) fromInduction() (head, tail Profile, ok bool) {
+	at := slices.IndexFunc(p.Passes, func(ps Pass) bool {
+		_, ok := ps.(Induction)
+		return ok
+	})
+	if at < 0 {
+		return p, Profile{}, false
+	}
+	for _, ps := range p.Passes[at:] {
+		if _, ok := ps.(KernelPass); !ok {
+			return p, Profile{}, false
+		}
+	}
+	head, tail = p, p
+	head.Passes, tail.Passes = p.Passes[:at:at], p.Passes[at:]
+	head.Narrow, tail.Narrow = nil, nil
+	tail.resumed = true
+	return head, tail, true
 }
 
 // clone is p holding none of its passes, switches or int8 form with
@@ -142,10 +169,9 @@ type sidePass interface {
 	applySide(ks []*Kernel, d Device, s side) ([]*Kernel, error)
 }
 
-// counted is run with each pass's time counted into c, its walks side by
-// side on what fan grants.
-func (p Profile) counted(ks []*Kernel, d Device, c *formCache, fan Fan) ([]*Kernel, error) {
-	s := side{serial: p.Serial, fanned: c.fannedCount(), fan: fan}
+// setUp marks ks for p's passes before the first: unvectored where p turns
+// Vectorize off.
+func (p Profile) setUp(ks []*Kernel, d Device) {
 	if p.Off[Vectorize{}.Name()] {
 		// No loop across lanes: the form the registers' refusal leaves.
 		for _, k := range ks {
@@ -157,6 +183,15 @@ func (p Profile) counted(ks []*Kernel, d Device, c *formCache, fan Fan) ([]*Kern
 	// first pass, not only the binding's.
 	for _, k := range ks {
 		k.BitsGPR = k.Unvector && d.ISA&uint64(x86.ISASSE2) != 0
+	}
+}
+
+// counted is run with each pass's time counted into c, its walks side by
+// side on what fan grants.
+func (p Profile) counted(ks []*Kernel, d Device, c *formCache, fan Fan) ([]*Kernel, error) {
+	s := side{serial: p.Serial, fanned: c.fannedCount(), fan: fan}
+	if !p.resumed {
+		p.setUp(ks, d)
 	}
 	for i := 0; i < len(p.Passes); {
 		ps := p.Passes[i]

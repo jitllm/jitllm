@@ -66,38 +66,42 @@ func gateComposedCPUScalarIterationStaysScalar(t *testing.T, cpuOn cpuArm) {
 			In:    []Operand{{Kind: OperandValue, Value: 0, Name: "k", Elem: U}, {Kind: OperandValue, Value: 1, Name: "before", Elem: U}, TableCall.op()},
 			Out:   Operand{Kind: OperandValue, Value: 2, Name: "o", Elem: U, Out: true},
 			Facts: Facts{Extents: map[int]int{0: Q, 1: nb * E, 2: 1}}}
-		got := make([]uint32, Q+guard)
-		for j := range got {
-			got[j] = 0xdeadbeef
-		}
-		if runRefusedPrim(t, cpuOn, p, g, map[string][]uint32{"k": keys, "before": before, "o": got, TableCall.op().Name: {uint32(live)}}) {
-			kept++
-		}
-		name := fmt.Sprintf("%d words, %d live", Q, live)
-		for j := range live {
-			if got[j] != want[j] {
-				t.Errorf("%s: word %d's rank is %d, want %d", name, j, got[j], want[j])
-				break
+		for _, induced := range []bool{false, true} {
+			got := make([]uint32, Q+guard)
+			for j := range got {
+				got[j] = 0xdeadbeef
 			}
-		}
-		for j, w := range got[Q:] {
-			if w != 0xdeadbeef {
-				t.Errorf("%s: guard word %d past the output is %#x", name, j, w)
-				break
+			if runRefusedPrim(t, cpuOn, p, g, map[string][]uint32{"k": keys, "before": before, "o": got, TableCall.op().Name: {uint32(live)}}, induced) {
+				kept++
 			}
+			name := fmt.Sprintf("%d words, %d live, induced %v", Q, live, induced)
+			for j := range live {
+				if got[j] != want[j] {
+					t.Errorf("%s: word %d's rank is %d, want %d", name, j, got[j], want[j])
+					break
+				}
+			}
+			for j, w := range got[Q:] {
+				if w != 0xdeadbeef {
+					t.Errorf("%s: guard word %d past the output is %#x", name, j, w)
+					break
+				}
+			}
+			ran++
 		}
-		ran++
 	}
 	if kept == 0 {
-		t.Fatal("no width's kernel was refused for an iteration in lanes: the gate does not reach the shape it is for")
+		t.Fatal("no width's induced kernel was refused for an iteration in lanes: the gate does not reach the shape it is for")
 	}
-	t.Logf("%d widths ranked, %d formed again with their iterations kept", ran, kept)
+	t.Logf("%d widths and forms ranked, %d formed again with their iterations kept", ran, kept)
 }
 
 // runRefusedPrim is runCPUPrim with a refusal answered as the registry
-// answers it (exprSplit.splitRefused), reporting whether a kernel was
-// formed with its scalar loops' iterations kept.
-func runRefusedPrim(t *testing.T, cpuOn cpuArm, p Prim, g *graph.Graph, bufs map[string][]uint32) bool {
+// answers it (exprSplit.splitRefused), its kernel formed with its scalar
+// loops' iterations induced where induced (Kernel.Induced, the form a spill
+// is formed again in), reporting whether the refusal formed it again with
+// them kept.
+func runRefusedPrim(t *testing.T, cpuOn cpuArm, p Prim, g *graph.Graph, bufs map[string][]uint32, induced bool) bool {
 	t.Helper()
 	dev := Device{Kind: DeviceCPU, Slots: 6, Lanes: 8, ISA: uint64(cpuOn.tg.Features().ISA()), ExactDiv: true}
 	reg, sp := Default(), newExprSplit()
@@ -106,7 +110,7 @@ func runRefusedPrim(t *testing.T, cpuOn cpuArm, p Prim, g *graph.Graph, bufs map
 		if err != nil {
 			t.Fatal(err)
 		}
-		k.Apart, k.Uninduced = true, sp.uninduced[k.at()]
+		k.Apart, k.Uninduced, k.Induced = true, sp.uninduced[k.at()], induced
 		ks, err := reg.Profile(DeviceCPU).on(dev).run([]*Kernel{k}, dev)
 		if sp.splitRefused(err) {
 			continue
