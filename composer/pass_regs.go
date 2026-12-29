@@ -140,8 +140,8 @@ type PressureError struct {
 	// (Cursors).
 	Jammed, Paired, Cursored []int
 	// Wide is the refused kernels that jammed a loop's rows across lanes
-	// (Jam).
-	Wide []KernelAt
+	// (Jam) a vector a trip, Vectors those that jammed several.
+	Wide, Vectors []KernelAt
 	// Split is the parts a refused kernel cut its byte dots' runs in
 	// (HalfSplit).
 	Split []int
@@ -153,9 +153,10 @@ type PressureError struct {
 	// every plane in one rows loop.
 	Streamed, Crowded []KernelAt
 	// Unrolled is the refused kernels whose vector loops ran several
-	// vectors a trip (Unroll).
-	Unrolled []KernelAt
-	Err      error
+	// vectors a trip (Unroll); Induced those where a vector word read an
+	// iteration no broadcast was made of (Induction).
+	Unrolled, Induced []KernelAt
+	Err               error
 }
 
 func (e *PressureError) Error() string { return e.Err.Error() }
@@ -169,6 +170,13 @@ func (p Regs) Apply(ks []*Kernel, d Device) ([]*Kernel, error) { return applyKer
 // Kernel is k bound, or a PressureError naming it where its values do not
 // fit the registers: the walk joins those of a run's kernels into one.
 func (p Regs) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
+	if i := k.iterationInLanes(); i >= 0 {
+		err := fmt.Errorf("node %d (%s) reads an iteration in lanes no broadcast was made of", i, k.Nodes[i].Op)
+		if k.Uninduced {
+			return nil, false, err
+		}
+		return nil, false, &PressureError{Err: err, Parts: []int{k.Of}, Induced: []KernelAt{k.at()}}
+	}
 	ns, changed, err := p.bind(k, d)
 	if !errors.Is(err, ErrRegisterPressure) {
 		return ns, changed, err
@@ -180,7 +188,10 @@ func (p Regs) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 	if k.paired() {
 		refused.Paired = append(refused.Paired, k.Of)
 	}
-	if k.wide() {
+	switch {
+	case k.wide() && k.JamVectors > 1:
+		refused.Vectors = append(refused.Vectors, k.at())
+	case k.wide():
 		refused.Wide = append(refused.Wide, k.at())
 	}
 	if k.streamed() && !k.Aparted && !k.Crowded {
@@ -209,8 +220,31 @@ func (e *PressureError) join(o *PressureError) *PressureError {
 		Jammed: append(slices.Clone(e.Jammed), o.Jammed...), Paired: append(slices.Clone(e.Paired), o.Paired...),
 		Cursored: append(slices.Clone(e.Cursored), o.Cursored...), Wide: append(slices.Clone(e.Wide), o.Wide...),
 		Split: append(slices.Clone(e.Split), o.Split...), Inited: append(slices.Clone(e.Inited), o.Inited...),
+		Vectors:  append(slices.Clone(e.Vectors), o.Vectors...),
 		Streamed: append(slices.Clone(e.Streamed), o.Streamed...), Crowded: append(slices.Clone(e.Crowded), o.Crowded...),
-		Unrolled: append(slices.Clone(e.Unrolled), o.Unrolled...)}
+		Unrolled: append(slices.Clone(e.Unrolled), o.Unrolled...), Induced: append(slices.Clone(e.Induced), o.Induced...)}
+}
+
+// iterationInLanes is a vector word that reads a loop's iteration, an
+// argument word or a length straight from its general register, -1 where
+// none does: a shift's count aside, a word a vector reads is a broadcast.
+func (k *Kernel) iterationInLanes() int {
+	vw := k.VectorWords()
+	var buf [3]int
+	for i, nd := range k.Nodes {
+		if !vw[i] || nd.Op == OpBroadcast || nd.Op == OpLoad || nd.Op == OpFold {
+			continue
+		}
+		for x, a := range k.args(i, &buf) {
+			if x == 1 && (nd.Op == OpShl || nd.Op == OpShr || nd.Op == OpSar) {
+				continue
+			}
+			if op := k.Nodes[a].Op; op == OpIter || op == OpParam || op == OpCoord || op == OpLength {
+				return i
+			}
+		}
+	}
+	return -1
 }
 
 // bind is k bound to the registers, or the reason it cannot be.

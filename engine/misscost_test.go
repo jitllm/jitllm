@@ -103,7 +103,7 @@ func missesFollowTheCost(t *testing.T, path, spec string) {
 					t.Fatalf("%s, the host the cheaper: %d steps ran on the host, %d uploaded of which %d for want of a page to stand in", name, hosted, ups, unoff)
 				}
 			}
-			upRate, hostRate := a.MissRates()
+			upRate, hostRate := a.MissRates(1)
 			t.Logf("measured beside the rates given: upload %.3g B/s, host %.3g B/s", upRate, hostRate)
 			if gid, cid := Greedy(got.pre), Greedy(cpu.pre); gid != cid {
 				t.Fatalf("the prompt: the card's greedy id %d, the CPU's %d", gid, cid)

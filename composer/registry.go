@@ -5,6 +5,7 @@ import (
 	"maps"
 	"runtime"
 	"slices"
+	"sync"
 	"sync/atomic"
 
 	"github.com/jitllm/jitllm/composer/ir"
@@ -199,8 +200,9 @@ type Context struct {
 	// operand (Int8Form.UnsignedDot), exactDiv whether its division is
 	// correctly rounded (Device.ExactDiv).
 	unsignedDot, exactDiv bool
-	// scanLoops is Profile.ScanLoops, byteTable Profile.ByteTable.
-	scanLoops, byteTable bool
+	// scanLoops is Profile.ScanLoops, byteTable Profile.ByteTable or
+	// Device.BytePerm, permutes the second alone.
+	scanLoops, byteTable, permutes bool
 	// split is the run's expressions formed a map a term.
 	split *exprSplit
 	// matrix is a step of rows the device's matrix unit runs a projection
@@ -275,6 +277,9 @@ type Registry struct {
 	// here, where set, counts what this view and its copies formed afresh
 	// of the cache they share with other views (View).
 	here *atomic.Int64
+	// fan is how many goroutines this registry's walks side by side run on
+	// (SetFan); nil is the process's GOMAXPROCS.
+	fan Fan
 }
 
 // View is r with a count of its own of what it forms (FormedHere), over r's
@@ -503,7 +508,8 @@ func (r *Registry) decompose(f Model, part Part, of int, s Step, d Device, sp *e
 func (r *Registry) context(g *graph.Graph, k PartKind, f map[jlm.Role]jlm.Type, rots []graph.Rotary, s Step, d Device) *Context {
 	c := &Context{Graph: g, Part: k, Formats: f, Step: s, Int8: r.profiles[d.Kind].Int8, Rotaries: rots, exactDiv: d.ExactDiv,
 		formed: map[graph.ValueID]bool{}, grouped: map[string]bool{}, matrix: d.Matrix[0] > 0 && s.Rows >= d.Matrix[0],
-		tileRows: d.Matrix[0], scanLoops: r.profiles[d.Kind].ScanLoops, byteTable: r.profiles[d.Kind].ByteTable || d.BytePerm}
+		tileRows: d.Matrix[0], scanLoops: r.profiles[d.Kind].ScanLoops, byteTable: r.profiles[d.Kind].ByteTable || d.BytePerm,
+		permutes: d.BytePerm && !r.profiles[d.Kind].ByteTable}
 	if q := c.Int8; q != nil && s.ActWindow > 0 && s.ActWindow != q.Window {
 		w := *q
 		w.Window = s.ActWindow
@@ -600,6 +606,7 @@ func (r *Registry) decomposeOps(c *Context, of int) ([]Prim, error) {
 		}
 		for j := range ps {
 			ps[j].own(of)
+			ps[j].Op = o.Kind
 		}
 		prims = append(prims, ps...)
 	}
@@ -632,8 +639,8 @@ func (p *Prim) own(of int) {
 
 // Fan is how many goroutines a walk of kernels side by side runs on, of the
 // want it could use, and the release that gives them back once they are
-// done: the caller's goroutine waits while they run, so the answer is at
-// least 1. A process composing beside a model it runs hands its scheduler's
+// done: the caller's goroutine is one of them, so the answer is at least 1.
+// A process composing beside a model it runs hands its scheduler's
 // (sched.Crews.Fan), so a formation takes the cores lent to it and no more.
 // A nil Fan is the process's GOMAXPROCS.
 type Fan func(want int) (n int, release func())
@@ -646,10 +653,30 @@ func (f Fan) Of(want int) (int, func()) {
 	return f(min(runtime.GOMAXPROCS(0), want))
 }
 
-// SetFan has every formation r and its copies make walk side by side on what
-// f grants. It is set before r forms anything.
-func (r *Registry) SetFan(f Fan) {
-	if r.cache != nil {
-		r.cache.fan = f
+// Each runs work on the caller's goroutine and on the goroutines past it
+// that f grants, asked once for the walk's whole length: each work takes
+// indices 0 to n-1 from its take until it is out, and the grant goes back
+// once every one is. A walk started inside a walk holding every grant runs
+// on its caller alone. Widening onto the grants other walks give back was
+// measured: on two lent cores it loaded no sooner and delayed the decoding
+// model's answers during the load.
+func (f Fan) Each(n int, work func(take func() (int, bool))) {
+	var next atomic.Int64
+	take := func() (int, bool) {
+		i := int(next.Add(1)) - 1
+		return i, i < n
 	}
+	g, done := f.Of(n)
+	defer done()
+	var wg sync.WaitGroup
+	for range g - 1 {
+		wg.Go(func() { work(take) })
+	}
+	work(take)
+	wg.Wait()
 }
+
+// SetFan has every formation r and its copies make walk side by side on what
+// f grants. It is set before r forms anything; a view of r made after
+// takes it, and a view may set its own.
+func (r *Registry) SetFan(f Fan) { r.fan = f }

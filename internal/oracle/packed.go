@@ -18,7 +18,7 @@ import (
 type fmtInfo struct {
 	blockE, sub, bits, hi, perSuper, scOff int
 	biasK                                  float32
-	biasArray, signedQ                     bool
+	biasArray, signedQ, e4m3, rowScale     bool
 	codes                                  *[16]uint8
 }
 
@@ -28,7 +28,7 @@ func info(q layout.Quant) fmtInfo {
 	return fmtInfo{
 		blockE: q.Elems(), sub: sub, bits: bits, hi: layout.HiPlane(q),
 		perSuper: perSuper, scOff: scOff, biasK: biasK, biasArray: biasArray,
-		signedQ: layout.SignedPayload(q), codes: layout.Codes(q),
+		signedQ: layout.SignedPayload(q), codes: layout.Codes(q), e4m3: layout.E4M3(q), rowScale: layout.RowScale(q),
 	}
 }
 
@@ -58,6 +58,25 @@ func code(qi fmtInfo, q uint32) int32 {
 	return int32(int8(qi.codes[q]))
 }
 
+// rowScale is a RowScale format's two factors of a scale: the block's, as
+// dScale read it, and row r's f32 from the sc plane.
+func rowScale(qi fmtInfo, block float32, sc []byte, r int) (part, row float32) {
+	if !qi.rowScale {
+		return 0, 0
+	}
+	return block, math.Float32frombits(binary.LittleEndian.Uint32(sc[r*4:]))
+}
+
+// element is code q's weight: scale*q - bias, and for a RowScale format in
+// the reference's order, the code's product with the block's scale (exact)
+// times the row's.
+func element(qi fmtInfo, q int32, scale, bias, part, row float32) float32 {
+	if qi.rowScale {
+		return (float32(q) - qi.biasK) * part * row
+	}
+	return scale*float32(q) - bias
+}
+
 // dScale reads row r's super-scale (and its minimum, where the format has one)
 // out of the d plane.
 //
@@ -69,6 +88,12 @@ func dScale(t layout.Quant, d []byte, super, nrows, r int) (scale, dmin float32)
 	dw := binary.LittleEndian.Uint32(d[di*4:])
 	switch layout.DSlots(t) {
 	case 4:
+		if layout.E4M3(t) {
+			return E8M0(uint8(dw >> (8 * uint(slot)))), 0
+		}
+		if layout.ScaleE4M3(t) {
+			return E4M3(uint8(dw >> (8 * uint(slot)))), 0
+		}
 		return math.Float32frombits(uint32(uint8(dw>>(8*uint(slot)))) << 23), 0
 	case 2:
 		return half(uint16(dw >> (16 * uint(slot)))), 0
@@ -125,6 +150,10 @@ func MatVecPackedRows(out []float32, t layout.Quant, qs, d, sc []byte, x []float
 			// One word per super-block per row: d low, dmin high (zero for a
 			// format that carries no minimum array).
 			scale, dmin := dScale(t, d, super, nrows, r)
+			part, row := rowScale(qi, scale, sc, r)
+			if qi.rowScale {
+				scale = part * row
+			}
 			// bias is subtracted from every dequantised value, and the two
 			// families reach it differently: a k-quant with a minimum array
 			// stores it per sub-block, everything else folds a constant into
@@ -165,7 +194,7 @@ func MatVecPackedRows(out []float32, t layout.Quant, qs, d, sc []byte, x []float
 						for f := 0; f < fields; f++ {
 							l := w*4 + b + f*h
 							q := code(qi, (by>>uint(qi.bits*f))&mask) | int32(hiPlane(qs, qi, base, nrows, pw, l)<<4)
-							acc += (scale*float32(q) - bias) * x[e0+l]
+							acc += element(qi, q, scale, bias, part, row) * x[e0+l]
 						}
 					}
 				}
@@ -176,8 +205,11 @@ func MatVecPackedRows(out []float32, t layout.Quant, qs, d, sc []byte, x []float
 				for b := 0; b < 4; b++ {
 					by := byte(v >> (8 * uint(b)))
 					q := float32(by)
-					if qi.signedQ {
+					switch {
+					case qi.signedQ:
 						q = float32(int8(by))
+					case qi.e4m3:
+						q = E4M3(by)
 					}
 					acc += (scale*q - bias) * x[e0+w*4+b]
 				}
@@ -222,6 +254,10 @@ func RowPacked(dst []float32, t layout.Quant, qs, d, sc []byte, r, nrows, k int)
 	for si := 0; si < nsub; si++ {
 		super := si / qi.perSuper
 		scale, dmin := dScale(t, d, super, nrows, r)
+		part, row := rowScale(qi, scale, sc, r)
+		if qi.rowScale {
+			scale = part * row
+		}
 		var bias float32
 		if layout.ScStream(t) {
 			scv, mv := scStream(sc, si, nrows, r)
@@ -253,7 +289,7 @@ func RowPacked(dst []float32, t layout.Quant, qs, d, sc []byte, r, nrows, k int)
 					for f := 0; f < fields; f++ {
 						l := w*4 + b + f*h
 						q := code(qi, (by>>uint(qi.bits*f))&mask) | int32(hiPlane(qs, qi, base, nrows, pw, l)<<4)
-						dst[e0+l] = scale*float32(q) - bias
+						dst[e0+l] = element(qi, q, scale, bias, part, row)
 					}
 				}
 			}
@@ -264,8 +300,11 @@ func RowPacked(dst []float32, t layout.Quant, qs, d, sc []byte, r, nrows, k int)
 			for b := 0; b < 4; b++ {
 				by := byte(v >> (8 * uint(b)))
 				q := float32(by)
-				if qi.signedQ {
+				switch {
+				case qi.signedQ:
 					q = float32(int8(by))
+				case qi.e4m3:
+					q = E4M3(by)
 				}
 				dst[e0+w*4+b] = scale*q - bias
 			}

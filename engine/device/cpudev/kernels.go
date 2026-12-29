@@ -3,6 +3,8 @@ package cpudev
 import (
 	"slices"
 	"strings"
+
+	"github.com/jitllm/jitllm/graph"
 )
 
 // Kernel is one composed kernel's register facts on the CPU, the worst over
@@ -41,4 +43,25 @@ func (c *CPU) Kernels(model uint64) []Kernel {
 	}
 	slices.SortFunc(out, func(a, b Kernel) int { return strings.Compare(a.Name, b.Name) })
 	return out
+}
+
+// OpNanos adds to each kind's entry of ns the time WithProfile counted in
+// the kernels of model's composed forms on c computing a graph op of that
+// kind (Code.Profile's Op).
+func (c *CPU) OpNanos(model uint64, ns map[graph.OpKind]int64) {
+	for _, f := range c.Forms(model).All() {
+		for i := range f.Codes {
+			if cc := &f.Codes[i]; cc.nanos > 0 {
+				ns[cc.op] += cc.nanos
+			}
+		}
+	}
+}
+
+// ResetProfile zeroes the counters of every kernel of model's composed
+// forms on c.
+func (c *CPU) ResetProfile(model uint64) {
+	for _, f := range c.Forms(model).All() {
+		f.ResetProfile()
+	}
 }

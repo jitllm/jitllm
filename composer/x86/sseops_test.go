@@ -124,6 +124,7 @@ func TestSSEOpsMatchObjdump(t *testing.T) {
 	add("pinsrd xmm3,edx,0x2", func(a *Buf) { a.PINSRD(XMM3, XMM3, RDX, 2) })
 	add("pinsrd xmm13,r9d,0x1", func(a *Buf) { a.PINSRD(XMM13, XMM13, R9, 1) })
 	add("pinsrd xmm4,DWORD PTR [rsi+0x8],0x3", func(a *Buf) { a.PINSRDLoad(XMM4, XMM4, At(RSI, 8), 3) })
+	add("pinsrb xmm4,BYTE PTR [rsi+0x8],0x0", func(a *Buf) { a.PINSRBLoad(XMM4, XMM4, At(RSI, 8), 0) })
 	add("pextrb eax,xmm5,0xf", func(a *Buf) { a.PEXTRB(RAX, XMM5, 15) })
 	add("pextrd ecx,xmm6,0x2", func(a *Buf) { a.PEXTRD(RCX, XMM6, 2) })
 	add("pextrd r14d,xmm15,0x3", func(a *Buf) { a.PEXTRD(R14, XMM15, 3) })

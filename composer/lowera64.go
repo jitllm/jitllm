@@ -418,6 +418,34 @@ func (e *a64Lowerer) splat(r x86.Reg, m a64Mem) {
 	e.a.MOVvec(hi(r), lo(r))
 }
 
+// loadBytes is node i, a load of a buffer of bytes at m, each element
+// zero extended to a word: into a general register, a vector loop's
+// lanes, its first lane, or every lane where it is loaded outside the
+// loops (home < 0).
+func (e *a64Lowerer) loadBytes(i, home int, m a64Mem) {
+	a, x := e.a, e.x
+	if x.gpr(i) {
+		e.access(a64.A64LdrB, uint8(e.xr(i)), m)
+		return
+	}
+	r := e.reg(i)
+	if x.lanes(home) > 0 {
+		e.vaccess(a64.A64LdrD, lo(r), m)
+		a.UXTL8h(lo(r), lo(r))
+		a.UXTL2s4(hi(r), lo(r))
+		a.UXTL4s(lo(r), lo(r))
+		return
+	}
+	a.MOVIzero(lo(r))
+	a.LD1b(lo(r), 0, e.bare(m))
+	if home < 0 {
+		a.DUPs4lane(lo(r), lo(r), 0)
+		a.MOVvec(hi(r), lo(r))
+		return
+	}
+	a.MOVIzero(hi(r))
+}
+
 // withMem runs f on each half h of the operation, node b's half in v: its
 // register's, or, for a folded load, a temporary none of avoid is that the
 // half is loaded into.

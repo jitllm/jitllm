@@ -7,7 +7,6 @@ import (
 	"maps"
 	"reflect"
 	"slices"
-	"sync"
 	"sync/atomic"
 	"time"
 	"unsafe"
@@ -123,10 +122,30 @@ type Int8Form struct {
 }
 
 // run applies p's passes to ks in order.
-func (p Profile) run(ks []*Kernel, d Device) ([]*Kernel, error) { return p.counted(ks, d, nil) }
+func (p Profile) run(ks []*Kernel, d Device) ([]*Kernel, error) { return p.counted(ks, d, nil, nil) }
 
-// counted is run with each pass's time counted into c.
-func (p Profile) counted(ks []*Kernel, d Device, c *formCache) ([]*Kernel, error) {
+// side is how a pass walks its kernels: one at a time where serial (the
+// profile's Serial), else side by side on what fan grants, each walk side
+// by side counted into fanned where it is set. The zero side walks side by
+// side on GOMAXPROCS and counts nothing.
+type side struct {
+	serial bool
+	fanned *atomic.Int64
+	fan    Fan
+}
+
+// sidePass is a pass that is not a KernelPass and walks its kernels side by
+// side (eachKernelPar): counted hands it the run's side, where its Apply
+// walks on the zero one.
+type sidePass interface {
+	Pass
+	applySide(ks []*Kernel, d Device, s side) ([]*Kernel, error)
+}
+
+// counted is run with each pass's time counted into c, its walks side by
+// side on what fan grants.
+func (p Profile) counted(ks []*Kernel, d Device, c *formCache, fan Fan) ([]*Kernel, error) {
+	s := side{serial: p.Serial, fanned: c.fannedCount(), fan: fan}
 	if p.Off[Vectorize{}.Name()] {
 		// No loop across lanes: the form the registers' refusal leaves.
 		for _, k := range ks {
@@ -145,9 +164,6 @@ func (p Profile) counted(ks []*Kernel, d Device, c *formCache) ([]*Kernel, error
 			i++
 			continue
 		}
-		for _, k := range ks {
-			k.serial, k.fanned, k.fan = p.Serial, c.fannedCount(), c.fanOf()
-		}
 		if _, ok := ps.(KernelPass); ok {
 			var run []KernelPass
 			for ; i < len(p.Passes); i++ {
@@ -159,7 +175,7 @@ func (p Profile) counted(ks []*Kernel, d Device, c *formCache) ([]*Kernel, error
 					run = append(run, kp)
 				}
 			}
-			out, err := walkKernels(run, ks, d, c)
+			out, err := walkKernels(run, ks, d, c, s)
 			if err != nil {
 				return nil, err
 			}
@@ -168,7 +184,13 @@ func (p Profile) counted(ks []*Kernel, d Device, c *formCache) ([]*Kernel, error
 		}
 		i++
 		t0 := time.Now()
-		out, err := ps.Apply(ks, d)
+		var out []*Kernel
+		var err error
+		if sp, ok := ps.(sidePass); ok {
+			out, err = sp.applySide(ks, d, s)
+		} else {
+			out, err = ps.Apply(ks, d)
+		}
 		c.clock(ps.Name(), time.Since(t0))
 		if err != nil {
 			return nil, fmt.Errorf("jit: pass %s: %w", ps.Name(), err)
@@ -191,13 +213,13 @@ type KernelPass interface {
 
 // applyKernels is p over ks: a run of one pass.
 func applyKernels(p KernelPass, ks []*Kernel, d Device) ([]*Kernel, error) {
-	out, _, err := walkKernelRun([]KernelPass{p}, ks, d, nil)
+	out, _, err := walkKernelRun([]KernelPass{p}, ks, d, nil, side{})
 	return out, err
 }
 
 // walkKernels is run over ks, an error named by the pass it came from.
-func walkKernels(run []KernelPass, ks []*Kernel, d Device, c *formCache) ([]*Kernel, error) {
-	out, at, err := walkKernelRun(run, ks, d, c)
+func walkKernels(run []KernelPass, ks []*Kernel, d Device, c *formCache, s side) ([]*Kernel, error) {
+	out, at, err := walkKernelRun(run, ks, d, c, s)
 	if err != nil {
 		return nil, fmt.Errorf("jit: pass %s: %w", run[at].Name(), err)
 	}
@@ -217,12 +239,12 @@ type walked struct {
 
 // walkKernelRun is run over ks: each kernel walked through every pass of the
 // run in turn, the kernels it becomes taken by the next, the walks side by
-// side unless the profile is Serial and their kernels kept in order. The
+// side unless s is serial and their kernels kept in order. The
 // kernels are the same as each pass over every kernel in turn gives (each
 // pass reads its kernel alone), and so is the error: the earliest pass any
 // kernel was refused at (at), its first error in the kernels' order, or
 // where every one is register pressure (Regs), one refusal of all of them.
-func walkKernelRun(run []KernelPass, ks []*Kernel, d Device, c *formCache) (out []*Kernel, at int, err error) {
+func walkKernelRun(run []KernelPass, ks []*Kernel, d Device, c *formCache, s side) (out []*Kernel, at int, err error) {
 	if len(run) == 0 {
 		return ks, 0, nil
 	}
@@ -266,33 +288,22 @@ func walkKernelRun(run []KernelPass, ks []*Kernel, d Device, c *formCache) (out 
 		}
 		return w, b
 	}
-	if len(ks) < 2 || ks[0].serial {
+	if len(ks) < 2 || s.serial {
 		var w []uint64
 		var b []byte
 		for i := range ks {
 			w, b = walk(i, w, b)
 		}
 	} else {
-		var next atomic.Int64
-		var wg sync.WaitGroup
-		n, done := ks[0].fan.Of(len(ks))
-		for range n {
-			wg.Go(func() {
-				var w []uint64
-				var b []byte
-				for {
-					i := int(next.Add(1)) - 1
-					if i >= len(ks) {
-						return
-					}
-					w, b = walk(i, w, b)
-				}
-			})
-		}
-		wg.Wait()
-		done()
-		if ks[0].fanned != nil {
-			ks[0].fanned.Add(1)
+		s.fan.Each(len(ks), func(take func() (int, bool)) {
+			var w []uint64
+			var b []byte
+			for i, ok := take(); ok; i, ok = take() {
+				w, b = walk(i, w, b)
+			}
+		})
+		if s.fanned != nil {
+			s.fanned.Add(1)
 		}
 	}
 	wall := time.Since(t0)
@@ -417,9 +428,9 @@ func walkKernel(run []KernelPass, k *Kernel, d Device) walked {
 // and writes only the kernel it forms: the kernels run side by side on as
 // many goroutines as the process runs threads, their results taken in the
 // kernels' order, so the same kernels and the first error come out as one
-// at a time gives. A profile that is Serial runs them one at a time.
-func eachKernelPar(name string, ks []*Kernel, f func(k *Kernel) ([]*Kernel, bool, error)) ([]*Kernel, error) {
-	if len(ks) < 2 || ks[0].serial {
+// at a time gives. A serial side runs them one at a time.
+func eachKernelPar(name string, ks []*Kernel, s side, f func(k *Kernel) ([]*Kernel, bool, error)) ([]*Kernel, error) {
+	if len(ks) < 2 || s.serial {
 		return eachKernel(name, ks, f)
 	}
 	type result struct {
@@ -428,24 +439,13 @@ func eachKernelPar(name string, ks []*Kernel, f func(k *Kernel) ([]*Kernel, bool
 		err     error
 	}
 	rs := make([]result, len(ks))
-	var next atomic.Int64
-	var wg sync.WaitGroup
-	n, done := ks[0].fan.Of(len(ks))
-	for range n {
-		wg.Go(func() {
-			for {
-				i := int(next.Add(1)) - 1
-				if i >= len(ks) {
-					return
-				}
-				rs[i].ns, rs[i].changed, rs[i].err = f(ks[i])
-			}
-		})
-	}
-	wg.Wait()
-	done()
-	if ks[0].fanned != nil {
-		ks[0].fanned.Add(1)
+	s.fan.Each(len(ks), func(take func() (int, bool)) {
+		for i, ok := take(); ok; i, ok = take() {
+			rs[i].ns, rs[i].changed, rs[i].err = f(ks[i])
+		}
+	})
+	if s.fanned != nil {
+		s.fanned.Add(1)
 	}
 	at := 0
 	return eachKernel(name, ks, func(k *Kernel) ([]*Kernel, bool, error) {

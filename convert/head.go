@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/jitllm/jitllm/convert/gguf"
 	"github.com/jitllm/jitllm/convert/meta"
 )
 
@@ -32,6 +33,44 @@ func headAlone(f *meta.File, src string) error {
 	}
 	return fmt.Errorf("convert: %s is a prediction head alone, its %d trunk blocks in the model's own GGUF: "+
 		"convert that one with -head %s: %w", src, n-k, src, ErrPart)
+}
+
+// TrunkOf is the GGUF among candidates that the prediction head published
+// alone at head was exported beside: the one WithHead(head) joins it to, by
+// withHead's checks. "" and no error when head is not a head alone; an error
+// wrapping ErrPart when it is and no candidate, or more than one, takes it.
+func TrunkOf(head string, candidates []string) (string, error) {
+	h, err := gguf.Open(head)
+	if err != nil {
+		return "", err
+	}
+	defer h.Close()
+	if headAlone(h, head) == nil {
+		return "", nil
+	}
+	var takes []string
+	for _, c := range candidates {
+		if c == head {
+			continue
+		}
+		f, err := gguf.Open(c)
+		if err != nil {
+			continue
+		}
+		if f.Arch() == h.Arch() {
+			if _, err := withHead(f, h, c, head); err == nil {
+				takes = append(takes, c)
+			}
+		}
+		f.Close()
+	}
+	switch len(takes) {
+	case 1:
+		return takes[0], nil
+	case 0:
+		return "", fmt.Errorf("convert: no file beside %s is the trunk it was exported beside: %w", head, ErrPart)
+	}
+	return "", fmt.Errorf("convert: the head %s joins %s alike: %w", head, strings.Join(takes, " and "), ErrPart)
 }
 
 // withHead is trunk f with head h's prediction blocks appended: block_count
