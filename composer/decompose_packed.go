@@ -18,8 +18,9 @@ type packed struct {
 	facts  *Facts
 	codes  int
 	// byteTable is a device whose lowering looks a word's bytes up in a
-	// code table at once (OpBytes).
-	byteTable bool
+	// code table at once (OpBytes); permutes is one whose lookup is a
+	// byte permutation (Device.BytePerm) rather than the host's table.
+	byteTable, permutes bool
 	// sheet, where it is set (not -1), is the node of a bank's sheet the
 	// words are read from, words each plane's count a sheet.
 	sheet int
@@ -124,8 +125,12 @@ func (p *packed) Code(t *[16]uint8, q int) int {
 
 // Bytes is each of q's four bytes' entries of the code table: one lookup
 // (OpBytes) where the device's lowering states it (Profile.ByteTable),
-// else each byte's own Code.
+// MXFP4's computed (jlm.E2M1Word) where it does not or the lookup is a
+// card's byte permutation, else each byte's own Code.
 func (p *packed) Bytes(t *[16]uint8, q int) int {
+	if jlm.MX4Codes(t) && (!p.byteTable || p.permutes) {
+		return jlm.E2M1Word[int](p, q)
+	}
 	if p.byteTable {
 		return p.x.add(Expr{Op: OpBytes, Type: ir.U32, A: q, In: p.table(t)})
 	}
@@ -204,10 +209,11 @@ func decomposeMatVecDecoded(rows, k int, wo Operand, x, out Operand, R int) (Pri
 // weight's bias times the input's codes' sum over the sub-block. An input
 // the graph states as codes (graph.ElemI8) is its own int8 form, of no
 // window and no scale: the sum is the codes' product with the weight. ok is
-// false where the format's sub-blocks do not sit in the form's windows.
+// false where the format's sub-blocks do not sit in the form's windows,
+// and where its codes are no integers (TypeLayout.E4M3).
 func decomposeMatVecInt8(o graph.Op, c *Context, wo Operand, l jlm.TypeLayout) (prims []Prim, ok bool) {
 	w, q, v := o.Weight[0], c.Int8, o.In[0]
-	if q == nil || q.Word != 4 || l.Sub%q.Sums != 0 || w.K%(l.Sub*l.SuperSub) != 0 {
+	if q == nil || q.Word != 4 || l.E4M3 || l.Sub%q.Sums != 0 || w.K%(l.Sub*l.SuperSub) != 0 {
 		return nil, false
 	}
 	codes := c.Graph.Values[v].Elem == graph.ElemI8
@@ -247,7 +253,7 @@ func decomposeMatVecInt8(o graph.Op, c *Context, wo Operand, l jlm.TypeLayout) (
 	if l.WordCodes() {
 		per = l.Sub / 4
 		col := d.op(OpAdd, U, d.op(OpMul, U, s, d.u(uint32(l.Sub))), d.op(OpMul, U, j, d.u(4)))
-		p.byteTable = c.byteTable
+		p.byteTable, p.permutes = c.byteTable, c.permutes
 		w, _ := jlm.DecodeWord[int](p, l, rows, row, col)
 		wcol := d.op(OpAdd, U, d.op(OpMul, U, s, d.u(uint32(l.Sub/4))), j)
 		xw := d.load(0, d.op(OpAdd, U, d.op(OpMul, U, r, d.u(uint32(nwd))), wcol))

@@ -48,6 +48,8 @@ func speedCmd(procStart time.Time, args []string) error {
 		"first prompt's first token) and warm (a fresh session tokenizing a -p token prompt, prefilling it and "+
 		"sampling, -r times)")
 	textFile := fs.String("text", "", "-ttft's prompt from this file (all of it; -p only sizes the default prose)")
+	image := fs.String("image", "", "-ttft's request carries this picture beside its prompt, through the chat template: "+
+		"each request reads and decodes the file, encodes the picture and prefills the prompt around it")
 	sessions := fs.Int("sessions", 0, "decode N sessions -n tokens, one after another and together "+
 		"(model.Step), interleaved over -r rounds")
 	depth := fs.Int("depth", 0, "prefill this many tokens into the decoding session first, so decode is timed at that context length")
@@ -74,6 +76,9 @@ func speedCmd(procStart time.Time, args []string) error {
 	}
 	if fs.NArg() != 1 {
 		return fmt.Errorf("usage: jitllm speed [-devices SPEC] [-p N] [-n N] [-r N] [-vram B] <model.jlm>")
+	}
+	if *image != "" && !*ttft {
+		return fmt.Errorf("speed: -image times a request's first token, so it needs -ttft")
 	}
 	if *memProf != "" {
 		runtime.MemProfileRate = 1
@@ -235,6 +240,7 @@ func speedCmd(procStart time.Time, args []string) error {
 		if g, ok := d.(*gpu.GPU); ok {
 			ps0 = g.Stats()
 		}
+		st.ResetProfile()
 		t0 := time.Now()
 		// The timer stops when Prefill returns: it hands back the last row's
 		// logits read from the device, so the device has finished; that is
@@ -250,6 +256,7 @@ func speedCmd(procStart time.Time, args []string) error {
 		}
 		if timed {
 			stepLine(st)
+			printOpSplit(st, fmt.Sprintf("pp%d", *p))
 		}
 		if *gcStats {
 			gcDelta(fmt.Sprintf("pp%d", *p), g0, readGC(), *p)
@@ -346,6 +353,7 @@ func speedCmd(procStart time.Time, args []string) error {
 			}
 		}
 		g0 = readGC()
+		st2.ResetProfile()
 		var acct0 gpu.Stats
 		dc0 := ctr.DriverCalls()
 		gp, haveGPU := d.(*gpu.GPU)
@@ -393,6 +401,9 @@ func speedCmd(procStart time.Time, args []string) error {
 			kc.print(os.Stdout, *n)
 		}
 		tg = time.Since(t0)
+		if timed {
+			printOpSplit(st2, fmt.Sprintf("tg%d", *n))
+		}
 		if measuring && haveGPU {
 			printTokenAccount(os.Stdout, acct0, gp.Stats(), *n, tg)
 			printVRAM(os.Stdout, gp.VRAM())
@@ -477,7 +488,7 @@ func speedCmd(procStart time.Time, args []string) error {
 		return pp, tg, nil
 	}
 	if *ttft {
-		return ttftRun(m, attach, *p, *n, *textFile, *reps, procStart, t00, tOpen, tDev, func() *backend.Counters { return ctr }, func() nn.LayerDevice { return d })
+		return ttftRun(m, attach, *p, *n, *textFile, *image, *reps, procStart, t00, tOpen, tDev, func() *backend.Counters { return ctr }, func() nn.LayerDevice { return d })
 	}
 	if *sessions > 0 {
 		return sessionsRun(attach, prompt, *sessions, *n, *reps, ctr)
@@ -532,12 +543,15 @@ func printPromptStreams(w io.Writer, now, was gpu.Stats, rows int, wall time.Dur
 		float64(now.StreamBytes-was.StreamBytes)/(1<<30)/max((now.TStreamH2D-was.TStreamH2D).Seconds(), 1e-9),
 		now.StreamFills-was.StreamFills, now.MidReads-was.MidReads, now.StreamCacheMisses-was.StreamCacheMisses,
 		now.StreamCacheHits-was.StreamCacheHits, now.SplitSteps-was.SplitSteps, now.SplitHits-was.SplitHits, now.SplitMisses-was.SplitMisses,
-		(now.MissUpBytes-was.MissUpBytes)/(1<<20), (now.MissUpSecs-was.MissUpSecs)*1e3,
-		(now.MissHostBytes-was.MissHostBytes)/(1<<20), (now.MissHostSecs-was.MissHostSecs)*1e3, now.MissHostExperts-was.MissHostExperts)
+		phases(now.MissUpBytes, was.MissUpBytes)/(1<<20), phases(now.MissUpSecs, was.MissUpSecs)*1e3,
+		phases(now.MissHostBytes, was.MissHostBytes)/(1<<20), phases(now.MissHostSecs, was.MissHostSecs)*1e3, now.MissHostExperts-was.MissHostExperts)
 }
 
-// printHostPerToken prints a timed decode's streamed-expert, upload and driver
+// phases is a per-phase counter's growth from was to now, both phases
+// together.
+func phases(now, was [2]float64) float64 { return now[0] + now[1] - was[0] - was[1] }
 
+// printHostPerToken prints a timed decode's streamed-expert, upload and driver
 // counters per token over the decode's n. Where the host thread's wall went --
 // staging, the submit closure with the waits inside it, the read -- is
 // printTokenAccount's.
@@ -549,8 +563,8 @@ func printHostPerToken(w io.Writer, now, was gpu.Stats, dnow, dwas backend.Drive
 		float64(now.StreamCacheHits-was.StreamCacheHits)/fn, float64(now.StreamCacheMisses-was.StreamCacheMisses)/fn,
 		float64(now.StreamFills-was.StreamFills)/fn, float64(now.MidReads-was.MidReads)/fn,
 		float64(now.SplitHits-was.SplitHits)/fn, float64(now.SplitMisses-was.SplitMisses)/fn,
-		(now.MissUpBytes-was.MissUpBytes)/fn/(1<<20), (now.MissUpSecs-was.MissUpSecs)*1e6/fn,
-		(now.MissHostBytes-was.MissHostBytes)/fn/(1<<20), (now.MissHostSecs-was.MissHostSecs)*1e6/fn,
+		phases(now.MissUpBytes, was.MissUpBytes)/fn/(1<<20), phases(now.MissUpSecs, was.MissUpSecs)*1e6/fn,
+		phases(now.MissHostBytes, was.MissHostBytes)/fn/(1<<20), phases(now.MissHostSecs, was.MissHostSecs)*1e6/fn,
 		us(now.TStreamWait, was.TStreamWait), us(now.TStreamRead, was.TStreamRead), us(now.TStreamPut, was.TStreamPut),
 		float64(now.CardBlocks-was.CardBlocks)/fn, float64(now.CardRedone-was.CardRedone)/fn)
 	for a, name := range [2]string{"uploaded", "run on the host"} {
@@ -776,12 +790,13 @@ func ttftText(m *model.Model, p int) string {
 	return t
 }
 
-// ttftRun is speed -ttft: a request is text in and one token out. The first is
-// the process's -- the container opened, the blocks placed and uploaded, the
-// kernels compiled -- and each after it is a fresh session on the loaded
-// model's instance, as a server's request is: tokenize, take pages, prefill,
-// sample.
-func ttftRun(m *model.Model, attach func(int) (*engine.Instance, error), p, decode int, textFile string, reps int, procStart, t00 time.Time,
+// ttftRun is speed -ttft: a request is text in, a picture beside it when
+// image names one, and one token out. The first is the process's -- the
+// container opened, the blocks placed and uploaded, the kernels compiled --
+// and each after it is a fresh session on the loaded model's instance, as a
+// server's request is: tokenize (and read, decode and encode the picture),
+// take pages, prefill, sample.
+func ttftRun(m *model.Model, attach func(int) (*engine.Instance, error), p, decode int, textFile, image string, reps int, procStart, t00 time.Time,
 	tOpen, tDev time.Duration, counters func() *backend.Counters, card func() nn.LayerDevice) error {
 	text := ttftText(m, p)
 	if textFile != "" {
@@ -802,15 +817,34 @@ func ttftRun(m *model.Model, attach func(int) (*engine.Instance, error), p, deco
 	}()
 	var tAttach time.Duration
 	var compiled, asked int64
+	pictureRows := 0
 	request := func() (time.Duration, int, error) {
 		t0 := time.Now()
-		ids := m.Vocab.Encode(text, true)
+		var ids []int32
+		var spans []model.Span
+		rows := 0
+		if image != "" {
+			sp, err := mediaSpans(m, mediaSpec{image: image}, text, nil)
+			if err != nil {
+				return 0, 0, err
+			}
+			spans, rows = sp, model.SpanPositions(sp, m.Cfg.NEmbd)
+			pictureRows = 0
+			for _, s := range sp {
+				if s.Input != nil || s.Embd != nil {
+					pictureRows += s.N(m.Cfg.NEmbd)
+				}
+			}
+		} else {
+			ids = m.Vocab.Encode(text, true)
+			rows = len(ids)
+		}
 		cold := in == nil
 		var a0 int64
 		if !cold {
 			a0 = composerAsks(in)
 		} else {
-			st, err := attach(len(ids) + 1 + decode)
+			st, err := attach(rows + 1 + decode)
 			if err != nil {
 				return 0, 0, err
 			}
@@ -824,14 +858,19 @@ func ttftRun(m *model.Model, attach func(int) (*engine.Instance, error), p, deco
 		// Ready: the blocks are placed, every kernel compiled and the tuners
 		// done. What follows, to the first token, must do none of either.
 		c0 := counters().Compiles()
-		sess, err := pool.NewSession(len(ids) + 1 + decode)
+		sess, err := pool.NewSession(rows + 1 + decode)
 		if err != nil {
 			return 0, 0, err
 		}
 		defer sess.Close()
 		var lg []float32
 		if err := sess.Run(ctx, engine.PhasePrefill, func(in *engine.Instance) error {
-			if lg, err = in.Prefill(ids); err != nil {
+			if spans != nil {
+				lg, err = in.PrefillMixed(spans...)
+			} else {
+				lg, err = in.Prefill(ids)
+			}
+			if err != nil {
 				return err
 			}
 			_, err = in.Sample(nil, lg)
@@ -840,7 +879,7 @@ func ttftRun(m *model.Model, attach func(int) (*engine.Instance, error), p, deco
 			return 0, 0, err
 		}
 		el := time.Since(t0)
-		if err := firstTokenHonest(sess, len(ids)); err != nil {
+		if err := firstTokenHonest(sess, rows); err != nil {
 			return 0, 0, err
 		}
 		if !cold {
@@ -859,7 +898,7 @@ func ttftRun(m *model.Model, attach func(int) (*engine.Instance, error), p, deco
 				}
 			}
 		}
-		return el, len(ids), nil
+		return el, rows, nil
 	}
 	el, _, err := request()
 	if err != nil {
@@ -900,6 +939,9 @@ func ttftRun(m *model.Model, attach func(int) (*engine.Instance, error), p, deco
 	fmt.Printf("ttft %d tok   cold %.1f ms (open to the first prompt's token)   warm %s ms (median %.2f, a fresh session)\n",
 		ntok, float64(cold.Microseconds())/1e3, rates(warm), warm[len(warm)/2])
 	fmt.Printf("ttft warm file reads %s MiB a request\n", rates(read))
+	if image != "" {
+		fmt.Printf("ttft picture %s: %d of the %d positions are its rows\n", image, pictureRows, ntok)
+	}
 	fmt.Printf("ttft warm composer asks %s a request\n", rates(asks))
 	return nil
 }

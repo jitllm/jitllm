@@ -419,8 +419,16 @@ const (
 	// may read ArgSum term Index, a float, summed over the run of Width
 	// elements of In[0]'s row the element is in (elements i-i%Width
 	// onward): the run's elements take each trip together. Width is a power
-	// of two dividing In[0]'s width. Its operands past In[0] are tables, read
-	// whole and only by a MapTake term's first operand. A primitive.
+	// of two dividing In[0]'s width. Where Width is not set, an element owns
+	// a run of its own: an operand past In[0] read outside a MapTake term's
+	// first operand is read at the element where it is In[0]'s width, and
+	// along the element's run where it is m times it (element i's run its
+	// elements i*m onward, one m for every such operand of the op). A term
+	// reading such an operand, or such a term, is the run's: it reads no
+	// sum, only a sum reads it, and no value starts or is carried out by
+	// it; ArgSum term Index is the term summed over the run, in its order.
+	// Operands past In[0] read only by a MapTake term's first operand are
+	// tables, read whole. A primitive.
 	OpIterate
 	// OpPicFloats is the step's picture table's words read as floats:
 	// Out[0]'s row r element e the word Offset + r*W + e, W its width. It

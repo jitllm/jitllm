@@ -104,6 +104,9 @@ func greedyMatchesLlamaCpp(t *testing.T, extra ...engine.Option) {
 		t.Skip("no GGUF on this host and llama-completion reads GGUF: the oracle " +
 			"comparison belongs on a box that keeps the converter's input (RULE 7m)")
 	}
+	if pick := os.Getenv("JITLLM_GREEDY_MODEL"); pick != "" && os.Getenv("JITLLM_GREEDY_PAIR") == "" {
+		pickedGGUFOpens(t, "JITLLM_GREEDY_MODEL", pick)
+	}
 	paths := languageModels(t)
 	// JITLLM_GREEDY_PAIR=<gguf>=<container> holds a container converted from
 	// safetensors against a GGUF used only as the oracle.
@@ -526,6 +529,29 @@ func greedyMatchesLlamaCpp(t *testing.T, extra ...engine.Option) {
 	if ran == 0 {
 		t.Fatal("GGUFs are present and not one model reached the GGUF oracle; this gate " +
 			"proved nothing and a skip here would hide that (RULE 10)")
+	}
+}
+
+// pickedGGUFOpens fails naming each GGUF on this box that the pick (env's
+// value, a substring of its name) names and that does not open: a model asked
+// for by name that cannot run is a failure, not a sweep that skips it.
+func pickedGGUFOpens(t *testing.T, env, pick string) {
+	t.Helper()
+	bad := false
+	for _, p := range testmodels.Glob("*.gguf") {
+		if !strings.Contains(filepath.Base(p), pick) {
+			continue
+		}
+		f, err := gguf.Open(p)
+		if err != nil {
+			t.Errorf("%s picks %s, which does not open: %v", env, filepath.Base(p), err)
+			bad = true
+			continue
+		}
+		f.Close()
+	}
+	if bad {
+		t.FailNow()
 	}
 }
 

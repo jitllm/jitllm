@@ -30,9 +30,9 @@ func (e *a64Lowerer) node(i int) {
 			a.MOVreg(e.xr(i), a64.XZR)
 		case init.Op == OpConst && init.Imm == 0:
 			e.zero(e.reg(i))
-		case init.Op == OpLoad && x.gpr(i) && !k.Bufs[init.Buf].Half && (x.home[nd.B] < 0 || !k.within(x.home[nd.B], nd.At)):
+		case init.Op == OpLoad && x.gpr(i) && !k.Bufs[init.Buf].narrow() && (x.home[nd.B] < 0 || !k.within(x.home[nd.B], nd.At)):
 			e.access(a64.A64LdrW, uint8(e.xr(i)), e.addr(init.Buf, init.A, init.Ptr))
-		case init.Op == OpLoad && x.home[nd.B] >= 0 && !k.within(x.home[nd.B], nd.At) && !k.Bufs[init.Buf].Half:
+		case init.Op == OpLoad && x.home[nd.B] >= 0 && !k.within(x.home[nd.B], nd.At) && !k.Bufs[init.Buf].narrow():
 			r := e.reg(i)
 			if init.Imm > 0 || x.lanes(x.home[nd.B]) > 0 {
 				e.load8(r, e.addr(init.Buf, init.A, init.Ptr))
@@ -72,6 +72,10 @@ func (e *a64Lowerer) node(i int) {
 			return
 		}
 		m := e.addr(nd.Buf, nd.A, nd.Ptr)
+		if k.Bufs[nd.Buf].Byte {
+			e.loadBytes(i, home, m)
+			return
+		}
 		if x.gpr(i) && !k.Bufs[nd.Buf].Half {
 			e.access(a64.A64LdrW, uint8(e.xr(i)), m)
 			return

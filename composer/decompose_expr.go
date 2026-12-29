@@ -155,13 +155,16 @@ type exprSplit struct {
 	// unrolls is the times a kernel's form with its vector loops run
 	// several vectors a trip was refused, each halving them (Unroll).
 	unrolls map[KernelAt]int
+	// jamHalves is the times a kernel's jammed form at several vectors a
+	// trip was refused, each halving them (Jam).
+	jamHalves map[KernelAt]int
 	// uninduced is the kernels formed with their scalar loops' iterations
 	// kept (Kernel.Uninduced), what a refusal tries first.
 	uninduced map[KernelAt]bool
 }
 
 func newExprSplit() *exprSplit {
-	return &exprSplit{terms: map[exprAt]bool{}, whole: map[int][]exprSize{}, unfused: map[int]bool{}, unjammed: map[int]int{}, unpaired: map[int]bool{}, unwide: map[KernelAt]bool{}, uninit: map[KernelAt]bool{}, copied: map[KernelAt]bool{}, untailed: map[KernelAt]bool{}, uncursored: map[int]bool{}, unsplit: map[int]bool{}, unvector: map[int]bool{}, unstreamed: map[KernelAt]bool{}, crowded: map[KernelAt]bool{}, unrolls: map[KernelAt]int{}, uninduced: map[KernelAt]bool{}}
+	return &exprSplit{terms: map[exprAt]bool{}, whole: map[int][]exprSize{}, unfused: map[int]bool{}, unjammed: map[int]int{}, unpaired: map[int]bool{}, unwide: map[KernelAt]bool{}, uninit: map[KernelAt]bool{}, copied: map[KernelAt]bool{}, untailed: map[KernelAt]bool{}, uncursored: map[int]bool{}, unsplit: map[int]bool{}, unvector: map[int]bool{}, unstreamed: map[KernelAt]bool{}, crowded: map[KernelAt]bool{}, unrolls: map[KernelAt]int{}, jamHalves: map[KernelAt]int{}, uninduced: map[KernelAt]bool{}}
 }
 
 // splitRefused forms a part whose refused kernel read an iteration in lanes
@@ -173,7 +176,9 @@ func newExprSplit() *exprSplit {
 // along the rows (Streams) without that walk; else one whose refused kernel
 // ran several rows a call with half the rows a call, and nothing else; else
 // one whose refused kernel ran two heads a call with a head a call; else one
-// whose refused kernel jammed a loop's rows across lanes with none; else one
+// whose refused kernel jammed several vectors of a loop's rows a trip with
+// half as many; else one whose refused kernel jammed a loop's rows across
+// lanes with none; else one
 // whose refused kernel walked its addresses
 // indexing them; else a map a term the largest expression formed whole
 // in each part of the kernels refused, or a part with none left unfused,
@@ -258,6 +263,13 @@ func (sp *exprSplit) splitRefused(err error) bool {
 	if more {
 		return true
 	}
+	for _, at := range pe.Vectors {
+		sp.jamHalves[at]++
+		more = true
+	}
+	if more {
+		return true
+	}
 	for _, at := range pe.Wide {
 		if !sp.unwide[at] {
 			sp.unwide[at], more = true, true
@@ -315,14 +327,19 @@ func exprPrim(o graph.Op, c *Context, ks []int, rows []Operand) (Prim, error) {
 // decomposeIterate is an iteration over its input's elements: its terms
 // one primitive, the first Taps the values before the first trip, the last
 // Taps the values after a trip, a carried value ExprState, a term summed
-// over a run of the row OpSpanSum, each term of its own type. Where each value has an output of its own, they are the
-// primitive's Stores.
+// over a run of the row OpSpanSum and over the run an element owns
+// ExprRunSum, each term of its own type. Where each value has an output of
+// its own, they are the primitive's Stores.
 func decomposeIterate(o graph.Op, c *Context) ([]Prim, error) {
 	n := o.Attr.Taps
 	if len(o.In) < 1 || len(o.Out) != 1 && len(o.Out) != n || n < 1 || o.Attr.Span < 1 || len(o.Attr.Expr) < 2*n {
 		return nil, fmt.Errorf("%d values carried through %d trips by %d terms", n, o.Attr.Span, len(o.Attr.Expr))
 	}
 	elems, err := graph.IterateElems(c.Graph, o)
+	if err != nil {
+		return nil, err
+	}
+	run, err := graph.IterateRun(c.Graph, o)
 	if err != nil {
 		return nil, err
 	}
@@ -335,7 +352,7 @@ func decomposeIterate(o graph.Op, c *Context) ([]Prim, error) {
 	if err != nil {
 		return nil, err
 	}
-	it := &Iterate{Trips: o.Attr.Span}
+	it := &Iterate{Trips: o.Attr.Span, Run: run}
 	for j := range n {
 		next := len(ks) - n + j
 		if len(o.Attr.Words) == n {
@@ -395,7 +412,11 @@ func exprTerms(o graph.Op, c *Context, ks []int, rows []Operand, sh []int, elems
 		switch {
 		case n == 1:
 			e = x.u(0)
-		case n != W:
+		case n == W:
+		case elems != nil && n > W:
+			// An iteration's run: the element's own elements of it.
+			e = x.op(OpAdd, ir.U32, x.op(OpMul, ir.U32, i, x.u(uint32(n/W))), x.coord(2))
+		default:
 			e = x.op(OpDiv, ir.U32, i, x.u(uint32(W/n)))
 		}
 		a := x.at(use(c.value(v)), []int{R, n}, r, e)
@@ -477,8 +498,12 @@ func exprTerms(o graph.Op, c *Context, ks []int, rows []Operand, sh []int, elems
 				args[j] = typed(x.add(Expr{Op: ExprState, In: a.Index, Type: x.e[v].Type}))
 			case graph.ArgSum:
 				v, ok := vals[a.Index]
-				if elems == nil || !ok || o.Attr.Width < 1 || x.e[v].Type != ir.F32 {
+				if elems == nil || !ok || x.e[v].Type != ir.F32 {
 					return nil, nil, nil, fmt.Errorf("term %d reads term %d summed over runs of %d, which only an iteration's float terms are", k, a.Index, o.Attr.Width)
+				}
+				if o.Attr.Width < 1 {
+					args[j] = x.add(Expr{Op: ExprRunSum, Type: ir.F32, A: v})
+					break
 				}
 				args[j] = x.add(Expr{Op: OpSpanSum, Type: ir.F32, A: v, Imm: int64(o.Attr.Width)})
 			default:

@@ -42,14 +42,14 @@ const (
 	// TQ2F is TQ2 with its scale an f32 (quant.TQ2_F32): the d word is the
 	// scale's bits, one row a word (DSlots 1). See qinfo.d32.
 	TQ2F
-	// IQ4NL is quant.IQ4_NL as the container carries it: its own 18-byte
+	// IQ4NL is quant.IQ4_NL as a row table carries it: its own 18-byte
 	// blocks of 32, an f16 scale and 32 nibbles indexing quant.IQ4NLValues().
 	// Its "pack" is a copy of the blocks, read through jlm.DecodeVerbatim.
-	// QuantOf never returns it; only the device tier asks, via VerbatimOf.
+	// QuantOf never returns it; a weight is IQ4NLP.
 	IQ4NL
-	// NVFP4 and MXFP8 are quant.NVFP4 and quant.MXFP8 as the container lays
-	// their rows out (jlm.TypeNV4, jlm.TypeMX8): verbatim like IQ4NL, read
-	// through jlm.DecodeVerbatim.
+	// NVFP4 and MXFP8 are retired (jlm.Retired): the verbatim rows of
+	// converters before NVFP4P and MXFP8P. The values stay only because the
+	// list is appended.
 	NVFP4
 	MXFP8
 	// IQ4XS is quant.IQ4_XS: a 4-bit plane of codes indexing
@@ -61,11 +61,24 @@ const (
 	// to an f16 d and dmin, each with a four-bit scale and a four-bit
 	// minimum, the two one byte of the sc plane as the file stores them.
 	Q2K
+	// IQ4NLP is quant.IQ4_NL packed: IQ4XS's code plane and table with
+	// Q4_0's scales, an f16 d to each 32-wide block and no sub-block scale.
+	IQ4NLP
+	// MXFP8P is quant.MXFP8 packed: Q8_0's byte plane of codes, each an
+	// FP8-E4M3 value rather than an integer (qinfo.e4m3), and MXFP4's E8M0
+	// exponent as the one-byte d, stored as it is: the weight is
+	// 2^(e-127)*E4M3(q).
+	MXFP8P
+	// NVFP4P is quant.NVFP4 packed: MXFP4's code plane and table at 16
+	// wide, the E4M3 scale the one-byte d (qinfo.e4m3D), and the row's f32
+	// global, halved, its sc word (qinfo.rowScale): the weight is
+	// ((Codes[q]-12)*E4M3(d))*(global/2).
+	NVFP4P
 )
 
 func (q Quant) String() string {
 	return [...]string{"Q4_0", "Q8_0", "Q4_K", "Q3_K", "Q5_K", "Q6_K", "Q5_0", "MXFP4",
-		"F32", "F16", "BF16", "Q5_1", "TQ2", "TQ2F", "IQ4_NL", "NVFP4", "MXFP8", "IQ4_XS", "Q2_K"}[q]
+		"F32", "F16", "BF16", "Q5_1", "TQ2", "TQ2F", "IQ4_NL", "NVFP4", "MXFP8", "IQ4_XS", "Q2_K", "IQ4_NLP", "MXFP8P", "NVFP4P"}[q]
 }
 
 // FloatOf maps an unquantized weight type to its device format.
@@ -87,10 +100,6 @@ func VerbatimOf(t quant.Type) (Quant, bool) {
 	switch t {
 	case quant.IQ4_NL:
 		return IQ4NL, true
-	case quant.NVFP4:
-		return NVFP4, true
-	case quant.MXFP8:
-		return MXFP8, true
 	}
 	return 0, false
 }
@@ -101,20 +110,15 @@ func IsFloat(q Quant) bool { return q.info().float > 0 }
 
 // IsRaw reports whether q's device form is the container's own bytes, a row
 // a run of them: a float format's rows, or a verbatim format's blocks.
-func IsRaw(q Quant) bool { return IsFloat(q) || q == IQ4NL || q == NVFP4 || q == MXFP8 }
+func IsRaw(q Quant) bool { return IsFloat(q) || q == IQ4NL }
 
 // RawRowBytes is a row of k elements' bytes in raw format q (IsRaw): a
 // float format's elements, a verbatim format's blocks (IQ4NL's 18 bytes a
-// 32; NVFP4's f32 global and 9 bytes a 16, and MXFP8's 33 bytes a 32, each
-// padded to a word).
+// 32).
 func RawRowBytes(q Quant, k int) int {
 	switch q {
 	case IQ4NL:
 		return k / 32 * 18
-	case NVFP4:
-		return (4 + k/16*9 + 3) &^ 3
-	case MXFP8:
-		return (k/32*33 + 3) &^ 3
 	}
 	return k * q.info().float
 }
@@ -176,6 +180,16 @@ type qinfo struct {
 	// the scale, as perSuper is its grouping. A reader takes the word's bits
 	// where every other format converts an f16 half.
 	d32 bool
+	// e4m3 says a primary code is an FP8-E4M3 value, not an integer: the
+	// weight is scale*E4M3(q), and no integer dot takes it. Its E8M0 d is
+	// the exponent as stored, read as E8M0 (0 the subnormal 2^-127, 255
+	// infinity), where MXFP4's is biased so that the byte shifted left 23
+	// is the f32.
+	e4m3 bool
+	// e4m3D says the d byte is an FP8-E4M3 scale, four rows to a word, and
+	// rowScale that the sc plane holds each row's f32 scale, one word a row,
+	// multiplying every element of it (NVFP4P).
+	e4m3D, rowScale bool
 	// scBits is a per-sub-block scale's bits, and its minimum's, where they
 	// are not a byte each: Q2_K's four, a scale and its minimum one byte.
 	scBits int
@@ -228,6 +242,12 @@ func qtab(q Quant) qinfo {
 		return qinfo{bits: 4, sub: 32, blockB: 136, blockE: 256, perSuper: 8, scOff: -32, codes: true}
 	case Q2K:
 		return qinfo{bits: 2, sub: 16, biasArray: true, blockB: 84, blockE: 256, perSuper: 16, scBits: 4}
+	case IQ4NLP:
+		return qinfo{bits: 4, sub: 32, blockB: 18, blockE: 32, perSuper: 1, codes: true}
+	case MXFP8P:
+		return qinfo{bits: 8, sub: 32, blockB: 33, blockE: 32, perSuper: 1, e8m0: true, e4m3: true}
+	case NVFP4P:
+		return qinfo{bits: 4, sub: 16, biasK: mxfp4Bias, blockB: 13, blockE: 16, perSuper: 1, codes: true, e4m3D: true, rowScale: true}
 	// A "block" of a float format is one 32-element activation block.
 	case Float32:
 		return qinfo{sub: 32, blockB: 128, blockE: 32, perSuper: 1, float: 4}
@@ -258,7 +278,7 @@ func Codes(q Quant) *[16]uint8 {
 		return nil
 	}
 	c := mxfp4Codes()
-	if q == IQ4XS {
+	if q == IQ4XS || q == IQ4NLP {
 		c = iq4Codes()
 	}
 	return &c
@@ -289,6 +309,15 @@ func D32(q Quant) bool { return q.info().d32 }
 // E8M0 reports whether q's d word holds E8M0 exponents, one byte a block
 // (MXFP4).
 func E8M0(q Quant) bool { return q.info().e8m0 }
+
+// E4M3 reports whether q's primary codes are FP8-E4M3 values (MXFP8P).
+func E4M3(q Quant) bool { return q.info().e4m3 }
+
+// ScaleE4M3 reports whether q's d byte is an FP8-E4M3 scale, and RowScale
+// whether its sc plane holds each row's f32 scale (NVFP4P).
+func ScaleE4M3(q Quant) bool { return q.info().e4m3D }
+
+func RowScale(q Quant) bool { return q.info().rowScale }
 
 // HiPlane is the secondary payload plane's width, or 0 when the quants fit the
 // primary one. A weight is primary | hi<<bits; see qinfo.hi and packSub.

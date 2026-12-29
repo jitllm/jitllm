@@ -69,6 +69,28 @@ func centredModelAs(t *testing.T, flags2 jlm.Flags2) *model.Model {
 // inside three.
 const centredRunRows = 2*nn.MaxDevicePrefillChunk + 126
 
+// centredPieces is the pieces with a halo a run of n rows over m's first
+// layers blocks takes in submissions of w rows (gpu.GPU.phased): each block
+// with a centred convolution runs in pieces of w rows less its halo either
+// side, the rows its convolutions read past a row (taps/2 each), and every
+// block of the run runs two phases, its keys and then its rows.
+func centredPieces(m *model.Model, layers, n, w int) int {
+	pieces := 0
+	for _, g := range m.FrontGraphs().Blocks[:layers] {
+		h := 0
+		for _, o := range g.Ops {
+			if o.Kind == graph.OpRowConv {
+				h += o.Attr.Taps / 2
+			}
+		}
+		if h > 0 {
+			own := w - 2*h
+			pieces += 2 * ((n + own - 1) / own)
+		}
+	}
+	return pieces
+}
+
 // centredPrompt is one bidirectional run of centredRunRows rows (a
 // non-causal decoder's prompt, as engine.Decider asks one) and of its first
 // rows that one submission holds.
@@ -131,12 +153,14 @@ func newCentredArm(t *testing.T, m *model.Model) *centredArm {
 }
 
 // openCentredCard is spec's tier, its reserved width rows where rows is
-// past 0 (Config.PromptRows).
+// past 0 (Config.PromptRows), its ragged step no wider: a step's rows run
+// in the reserved width, which the step's width floors (reserveScratch), so
+// the server's step openGPU states would hold the width at its own.
 func openCentredCard(t *testing.T, spec string, rows int, extra ...gpu.Option) *gpu.GPU {
 	t.Helper()
 	opts := append([]gpu.Option{gpu.WithDevices(spec), gpu.WithDeviceTune(gpu.TuneOff)}, testTierOpts(t)...)
 	if rows > 0 {
-		opts = append(opts, gpu.WithConfig(func(c *gpu.Config) { c.PromptRows = rows }))
+		opts = append(opts, gpu.WithConfig(func(c *gpu.Config) { c.PromptRows, c.StepRows = rows, min(c.StepRows, rows) }))
 	}
 	g, err := openGPU(t, append(opts, extra...)...)
 	if err != nil || g == nil {
@@ -206,8 +230,11 @@ func formBands(t *testing.T, spec string, measure func(*gpu.GPU) float64) map[st
 // with half the blocks there, the rest on the CPU. The card's logits are
 // held to the CPU's within three times the band a run one submission holds
 // reads on the same card in the same forms (formBands), as shipped and
-// float; pieces with a halo ran. The violation, a halo of
-// no rows, is TestCentredRunHaloIsSeen, under jitllmfault.
+// float; pieces with a halo ran, as many as the width cuts (centredPieces):
+// the reserved width cuts the long run narrower than the card's own, and the
+// run of 400 rows, which the card's own holds whole, in pieces at all. The
+// violation, a halo of no rows, is TestCentredRunHaloIsSeen, under
+// jitllmfault.
 func TestCentredRunMatchesTheCPU(t *testing.T) {
 	m := centredModel(t)
 	defer m.Close()
@@ -225,8 +252,13 @@ func TestCentredRunMatchesTheCPU(t *testing.T) {
 			}
 			for _, f := range windowForms() {
 				band := bands[f.name]
+				own := map[[2]int]int{}
 				for _, rows := range []int{0, 64} {
 					g := openCentredCard(t, spec, rows, f.opts()...)
+					w := nn.MaxDevicePrefillChunk
+					if rows > 0 {
+						w = min(rows, w)
+					}
 					arms := []arm{{a.long, a.cpuLong, m.Cfg.NLayer}, {a.long, a.cpuLong, m.Cfg.NLayer / 2}}
 					if rows > 0 {
 						arms = append(arms, arm{a.short, a.cpuShort, m.Cfg.NLayer})
@@ -241,6 +273,23 @@ func TestCentredRunMatchesTheCPU(t *testing.T) {
 							spec, f.name, rows, n, c.layers, m.Cfg.NLayer, nm, worst, band, phases, halos)
 						if halos == 0 || phases == 0 {
 							t.Fatalf("%d phase calls and %d pieces with a halo: the run did not go in pieces", phases, halos)
+						}
+						if want := centredPieces(m, c.layers, n, w); halos != want || phases != 2*c.layers {
+							t.Fatalf("%d phase calls and %d pieces with a halo, where %d-row submissions cut a run of %d rows over %d blocks in %d and %d: the card did not cut the run at its width",
+								phases, halos, w, n, c.layers, 2*c.layers, want)
+						}
+						if st := g.Stats(); st.UnformedAtStep != 0 {
+							t.Fatalf("%d of the run's parts formed at a step, not at the placement", st.UnformedAtStep)
+						}
+						k := [2]int{n, c.layers}
+						switch was, ok := own[k]; {
+						case rows == 0:
+							own[k] = halos
+						case ok && halos <= was:
+							t.Fatalf("reserved %d, a run of %d rows over %d blocks went in %d pieces with a halo, as many as the card's own width cut it in (%d): the reserved width did not narrow the run",
+								rows, n, c.layers, halos, was)
+						case !ok && n > nn.MaxDevicePrefillChunk:
+							t.Fatalf("reserved %d, a run of %d rows over %d blocks has no arm at the card's own width to be narrower than", rows, n, c.layers)
 						}
 						if math.IsNaN(nm) || nm > centredBound*max(band, 1e-6) {
 							t.Errorf("a run of %d rows on %s %s, reserved %d, %d blocks, reads NMSE %.3e against the CPU's, past %gx the band %.3e",

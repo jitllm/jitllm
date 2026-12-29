@@ -386,20 +386,37 @@ func benchmark(path string, topts []tok.Option) error {
 	perTok := m.BytesPerToken()
 	fmt.Println(bench.Report(fmt.Sprintf("decode, %d core(s), %s", threads, engine.CPUForm()), perTok*nTok, el, threads))
 	fmt.Printf("             %.3f tok/s   %d B/token\n", nTok/el.Seconds(), perTok)
-	if names, ns := st.OpProfile(); ns[0] > 0 {
-		var tot int64
-		for _, v := range ns {
-			tot += v
-		}
-		fmt.Printf("             per-op:")
-		for i, n := range names {
-			if ns[i] > 0 {
-				fmt.Printf("  %s %.1f%%", n, 100*float64(ns[i])/float64(tot))
-			}
-		}
-		fmt.Println()
+	if line := opSplit(st); line != "" {
+		fmt.Printf("             per-op:%s\n", line)
 	}
 	return nil
+}
+
+// opSplit is st's per-op time as shares of their sum (Instance.OpProfile),
+// "" where nothing counted any: the profile is off (JITLLM_PROFILE).
+func opSplit(st *engine.Instance) string {
+	names, ns := st.OpProfile()
+	var tot int64
+	for _, v := range ns {
+		tot += v
+	}
+	if tot <= 0 {
+		return ""
+	}
+	var b strings.Builder
+	for i, n := range names {
+		if ns[i] > 0 {
+			fmt.Fprintf(&b, "  %s %.1f%%", n, 100*float64(ns[i])/float64(tot))
+		}
+	}
+	return b.String()
+}
+
+// printOpSplit prints st's per-op split of a phase to stderr, as run does.
+func printOpSplit(st *engine.Instance, phase string) {
+	if line := opSplit(st); line != "" {
+		fmt.Fprintf(os.Stderr, "per-op %s:%s\n", phase, line)
+	}
 }
 
 // chatSpec is -chat and -system together; nil is raw completion, which is the
@@ -1217,12 +1234,13 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 				fmt.Fprintf(os.Stderr, "wide chunks: %d piece(s) of prompt chunks wider than a submission ran a block at a time\n", ds.BlockPieces)
 			}
 			if ds.MissUploads[0]+ds.MissUploads[1]+ds.MissHosted[0]+ds.MissHosted[1] > 0 {
-				up, host := ds.MissRates()
+				up1, host1 := ds.MissRates(0)
+				upN, hostN := ds.MissRates(1)
 				fmt.Fprintf(os.Stderr, "missed experts: steps uploaded %d one-row, %d prompt; run on the host %d one-row, %d prompt "+
 					"(%d would have run on the host and uploaded: split not offered); %d step(s) split, %d expert(s) kept on the card, %d run on the host, "+
-					"%d step(s) running the card's banks while the host ran its share; measured upload %.2f GiB/s, host %.2f GiB/s\n",
+					"%d step(s) running the card's banks while the host ran its share; measured one-row upload %.2f GiB/s, host %.2f GiB/s; prompt upload %.2f GiB/s, host %.2f GiB/s\n",
 					ds.MissUploads[0], ds.MissUploads[1], ds.MissHosted[0], ds.MissHosted[1], ds.MissUnoffered[0]+ds.MissUnoffered[1],
-					ds.SplitSteps, ds.SplitHits, ds.SplitMisses, ds.SplitAhead, up/(1<<30), host/(1<<30))
+					ds.SplitSteps, ds.SplitHits, ds.SplitMisses, ds.SplitAhead, up1/(1<<30), host1/(1<<30), upN/(1<<30), hostN/(1<<30))
 			}
 			if ds.PeerPages+ds.PeerExpertPages+ds.PeerBusy > 0 {
 				fmt.Fprintf(os.Stderr, "page sources: tensors %d from the host, %d from a card; experts %d from the host, %d from a card; "+
@@ -1407,18 +1425,8 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 	fmt.Fprintf(os.Stderr, "ids %v\n", append(append([]int32{}, ids...), out...))
 	// The op split, when asked for; useful at long context, where attention is
 	// the one O(S) op.
-	if names, ns := st.OpProfile(); ns[0] > 0 {
-		var tot int64
-		for _, v := range ns {
-			tot += v
-		}
-		fmt.Fprintf(os.Stderr, "per-op:")
-		for i, n := range names {
-			if ns[i] > 0 {
-				fmt.Fprintf(os.Stderr, "  %s %.1f%%", n, 100*float64(ns[i])/float64(tot))
-			}
-		}
-		fmt.Fprintln(os.Stderr)
+	if line := opSplit(st); line != "" {
+		fmt.Fprintf(os.Stderr, "per-op:%s\n", line)
 	}
 	return nil
 }

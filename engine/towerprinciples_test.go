@@ -35,7 +35,7 @@ func towerSources(t *testing.T) []auditModel {
 // pairContainer is src's text model and projector in one container.
 func pairContainer(t *testing.T, src auditModel) string {
 	t.Helper()
-	path, err := convertPair(src.path, src.mmproj)
+	path, err := convertJoined(src.path, src.mmproj, src.head)
 	if err != nil {
 		t.Fatalf("convert: %v", err)
 	}

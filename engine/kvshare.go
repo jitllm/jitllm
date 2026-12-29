@@ -60,6 +60,9 @@ type SharedStore struct {
 	// The counters Stats reports, and the bound the last Trim held it to.
 	hits, misses, sets, evicted int64
 	limit                       uint64
+	// closed means the store's owner closed it (Close): nothing will read
+	// it again, so a card released onto it is not read home.
+	closed bool
 }
 
 // sharedPage is one page's single copy: refs sessions alias it. key is the
@@ -176,6 +179,25 @@ func (m *SharedStore) Prune() {
 			m.evicted++
 		}
 	}
+}
+
+// Close ends the store with its owner. Every page goes, a page a session
+// still holds when that session lets it go. Nothing reads the store
+// again, so an instance that releases a card onto it has the card free the
+// pages it names instead of reading them home (Instance.home).
+func (m *SharedStore) Close() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.closed = true
+	for _, e := range m.pages {
+		m.retire(e)
+	}
+}
+
+func (m *SharedStore) open() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return !m.closed
 }
 
 // Bytes is what the store holds: every page once, however many sessions
@@ -1084,11 +1106,22 @@ func (kc *kvCache) uploadHome(li, n int, key string) bool {
 // until then.
 func (s *Instance) releaseHome(lo, hi int) {
 	h, ok := s.ld.(nn.KVHomeDevice)
-	if !ok || s.homeStore == nil {
+	home := s.home()
+	if !ok || home == nil {
 		s.ld.ReleaseLayers(lo, hi)
 		return
 	}
-	h.ReleaseLayersHome(lo, hi, instHome{s})
+	h.ReleaseLayersHome(lo, hi, home)
+}
+
+// home is where a card the instance releases sends the pages it names for
+// the prefix cache: the store the sessions share, or nowhere once that
+// store is closed.
+func (s *Instance) home() nn.Homer {
+	if s.homeStore == nil || !s.homeStore.open() {
+		return nil
+	}
+	return instHome{s}
 }
 
 // instHome is the instance's nn.Homer: what a card gives up of the prefix
