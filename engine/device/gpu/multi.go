@@ -2619,11 +2619,15 @@ func (d *devTier) wholeRows(sid uint64, lo, hi int) int {
 		v.useGeom(v.geomFor(lo, hi))
 	}
 	defer v.restoreErr(v.markErr())
-	if w := v.pagedCall(lo, hi, v.promptW); w > 0 && v.promptComposed(lo, hi) {
-		return min(w, batchWidth)
-	}
+	most := batchWidth
 	if v.PromptRows > 0 && v.geomFor(lo, hi).flags&geoNonCausal != 0 {
-		return v.pagedCall(lo, hi, roundUp(min(v.PromptRows, batchWidth), batchGrain))
+		most = roundUp(min(v.PromptRows, batchWidth), batchGrain)
+	}
+	if w := v.pagedCall(lo, hi, v.promptW); w > 0 && v.promptComposed(lo, hi) {
+		return min(w, most)
+	}
+	if most < batchWidth {
+		return v.pagedCall(lo, hi, most)
 	}
 	return batchWidth
 }
