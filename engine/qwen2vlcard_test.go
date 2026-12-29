@@ -56,7 +56,7 @@ func TestQwen2VLTowerRunsOnTheCard(t *testing.T) {
 							s.Close()
 							t.Fatalf("%d of the tower's %d blocks placed on %s, want %d: %s", n, nb, dev, blocks, d.Err())
 						}
-						unit, tiled := d.Stats().AttendPart(nn.EveryPart), d.Stats().TiledPart(nn.EveryPart)
+						before := d.Stats()
 						got, encTaps, err := testEncodePictureTaps(s, img)
 						got = slices.Clone(got)
 						deep := slices.Clone(encTaps)
@@ -64,7 +64,7 @@ func TestQwen2VLTowerRunsOnTheCard(t *testing.T) {
 						if err != nil {
 							t.Fatalf("%d blocks on %s: %v", blocks, dev, err)
 						}
-						requireAttendsInTiles(t, dev, d, m, unit, tiled, blocks)
+						requireAttendsInTiles(t, dev, d, m, before, blocks)
 						// Every part the picture ran was formed at the placement.
 						if st := d.Stats(); st.UnformedAtStep != 0 {
 							t.Fatalf("%d of the tower's parts formed at a step on %s, not at the placement", st.UnformedAtStep, dev)
@@ -117,16 +117,18 @@ func pictureHeadDim(m *model.Model) int {
 }
 
 // requireAttendsInTiles holds the attention of each of a picture's first
-// blocks blocks, placed on a card, to one launch of a form that stages a
-// tile of rows' keys once for every row of it (composer.Flash), since unit
-// and tiled launches: a run's rows are one sequence's, and a block reading
-// its rows' windows (graph.Attrs.RowWindows) reads them in the same chain.
-// On a card whose matrix unit takes the composer's tiles (CUDA's) the form
-// holds the unit's codes beside the tiled ones and the call's rows pick
-// between them (composer.Band); on one whose unit the form does not take
-// (Vulkan on a V100, which states no cooperative matrix) it runs in tiles on
-// the float units. A block in neither runs the partitions.
-func requireAttendsInTiles(t *testing.T, dev string, d *gpu.GPU, m *model.Model, unit, tiled, blocks int) {
+// blocks blocks, placed on a card, to one launch a call of a form that
+// stages a tile of rows' keys once for every row of it (composer.Flash),
+// since before: a run's rows are one sequence's, and a block reading its
+// rows' windows (graph.Attrs.RowWindows) reads them in the same chain. A
+// picture may be several calls (a tiled picture's squares), each a step of
+// every block (nn.ComposedTower). On a card whose matrix unit takes the
+// composer's tiles (CUDA's) the form holds the unit's codes beside the tiled
+// ones and the call's rows pick between them (composer.Band); on one whose
+// unit the form does not take (Vulkan on a V100, which states no cooperative
+// matrix) it runs in tiles on the float units. A block in neither runs the
+// partitions.
+func requireAttendsInTiles(t *testing.T, dev string, d *gpu.GPU, m *model.Model, before gpu.Stats, blocks int) {
 	t.Helper()
 	attends, windowed := 0, 0
 	for _, g := range pixelGraphs(m).Blocks[:blocks] {
@@ -145,12 +147,20 @@ func requireAttendsInTiles(t *testing.T, dev string, d *gpu.GPU, m *model.Model,
 	}
 	headDim := pictureHeadDim(m)
 	st := d.Stats()
-	at, ti := st.AttendPart(nn.EveryPart)-unit, st.TiledPart(nn.EveryPart)-tiled
-	t.Logf("%s: of the picture's %d blocks on the card %d attend, %d of them in row windows: %d on the matrix unit, %d in tiles, %d in the partitions; heads %d wide",
-		dev, blocks, attends, windowed, at, ti, attends-at-ti, headDim)
+	at := st.AttendPart(nn.ComposedTower) - before.AttendPart(nn.ComposedTower)
+	ti := st.TiledPart(nn.ComposedTower) - before.TiledPart(nn.ComposedTower)
+	steps, _ := st.ServedPart(nn.ComposedTower)
+	was, _ := before.ServedPart(nn.ComposedTower)
+	steps -= was
+	if steps == 0 || steps%blocks != 0 {
+		t.Fatalf("%s: the picture's %d blocks on the card served %d steps, not a whole number of calls", dev, blocks, steps)
+	}
+	calls := steps / blocks
+	t.Logf("%s: of the picture's %d blocks on the card %d attend, %d of them in row windows, over %d calls: %d launches on the matrix unit, %d in tiles, %d in the partitions; heads %d wide",
+		dev, blocks, attends, windowed, calls, at, ti, calls*attends-at-ti, headDim)
 	switch {
 	case headDim%4 != 0:
-	case at+ti != attends:
-		t.Fatalf("%s: the picture's %d attending blocks on the card ran %d attentions on the matrix unit and %d in tiles, not one each", dev, attends, at, ti)
+	case at+ti != calls*attends:
+		t.Fatalf("%s: the picture's %d attending blocks on the card ran %d attentions on the matrix unit and %d in tiles over %d calls, not one each a call", dev, attends, at, ti, calls)
 	}
 }
