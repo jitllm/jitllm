@@ -1956,6 +1956,14 @@ type devShared struct {
 	// miss is the rates missUploads prices a miss at, the card's: every
 	// session's steps measure them.
 	miss missEst
+	// order is the order a prompt runs the model's blocks in, as the
+	// placement states it (GPU.SetBlockOrder): what a block's next use is
+	// read from (victim). Empty until stated.
+	order sched.Order
+	// order1 holds the one range of a card no placement stated an order to,
+	// over every block it was given: [0, layersHi).
+	order1   [1]sched.Range
+	layersHi int
 	// kerns is the card's compiled kernels, which every view's forms share:
 	// two sessions or two instances on one card compile a kernel once. Under
 	// kerns.mu, not mu: forms compile side by side (compileCodes), and a

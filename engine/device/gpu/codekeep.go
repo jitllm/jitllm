@@ -290,6 +290,7 @@ func (g *devTier) composePlan(li int, p *nn.LayerPlan) string {
 		g.layers = map[int]*layer{}
 	}
 	g.layers[li] = l
+	g.layersHi = max(g.layersHi, li+1)
 	defer delete(g.layers, li)
 	g.codeOnly = true
 	defer func() { g.codeOnly = false }()

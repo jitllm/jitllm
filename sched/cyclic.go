@@ -42,8 +42,8 @@ func NextUse(li, cur, lo, hi int) int {
 // next instruction.
 //
 // The scan is ordered rather than over a map, so the choice never depends on
-// hash order. Inside [lo, hi) distances are distinct; blocks outside tie at
-// Never, and engine/device/gpu breaks those ties on the lowest index.
+// hash order. Inside [lo, hi) distances are distinct. A card's pager reads
+// the same distance from a stated order of several ranges (Order.NextUse).
 func CyclicVictim(cur, lo, hi int, held func(int) bool) int {
 	best, bestD := -1, -1
 	for li := lo; li < hi; li++ {

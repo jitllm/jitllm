@@ -483,7 +483,7 @@ func (g *devTier) chunkRun(n, want int) bool {
 	for c := top; c >= setGrain; c = roundUp(c/2, setGrain) {
 		need := g.runGrowthAt(old, c, want) + keep
 		if need > 0 && !g.room(uint64(need)) {
-			g.reclaim(uint64(need), -1, 0, 0)
+			g.reclaim(uint64(need), -1, g.place())
 		}
 		if !g.room(uint64(max(need, 0))) {
 			if c == setGrain {
@@ -546,7 +546,7 @@ func (g *devTier) resizeRun(n, want int) bool {
 		// again when its turn in the call comes (paging is the design). A
 		// resident placement's blocks are not victims (victim, streamed).
 		if need > 0 && !g.room(uint64(need)) {
-			g.reclaim(uint64(need), -1, 0, 0)
+			g.reclaim(uint64(need), -1, g.place())
 		}
 		if !g.room(uint64(max(need, 0))) {
 			g.failRoom(fmt.Sprintf("a picture of %d rows: the non-causal set at %d rows needs about %d bytes "+

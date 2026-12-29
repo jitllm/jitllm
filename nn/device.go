@@ -13,6 +13,7 @@ import (
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/format/quant"
 	"github.com/jitllm/jitllm/graph"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // Weight is one matvec's operand: the raw GGUF bytes plus the shape that reads
@@ -1676,6 +1677,11 @@ type Placer interface {
 	BeginPlacement()
 	EndPlacement()
 }
+
+// BlockOrderer is told, at each placement, the order a prompt runs the
+// model's blocks in (sched.Order): what its pager reads a block's next use
+// from, so the block it gives up is the one the run reaches furthest ahead.
+type BlockOrderer interface{ SetBlockOrder(sched.Order) }
 
 // BlockPlanner is told how many blocks a placement will offer, so a model that
 // fits is spread across the devices rather than filling the first.

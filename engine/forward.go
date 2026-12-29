@@ -21,6 +21,7 @@ import (
 	"github.com/jitllm/jitllm/engine/device/cpu"
 	"github.com/jitllm/jitllm/engine/device/cpudev"
 	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // Per-op timing, armed by WithProfile: each model keeps its own counters.
@@ -298,6 +299,8 @@ type Instance struct {
 	layers []model.Layer
 	heldLo int
 	bind   sync.Mutex
+	// order is the run order the instance states its devices (blockOrder).
+	order sched.Order
 	// owners are the devices this instance holds the model on, by route
 	// (holdOn): the attached device, and the CPU device for a root instance;
 	// each goes at Close.
@@ -1207,6 +1210,7 @@ func (s *Instance) seamFrom() {
 func (s *Instance) placePlanned(ld nn.LayerDevice, pl nn.Placer, hi int) {
 	pl.BeginPlacement()
 	defer pl.EndPlacement()
+	s.stateOrder(ld)
 	// The router spreads a model that fits over its devices instead of
 	// filling the first to the brim (gpu.GPU.PlanBlocks).
 	s.headNoRoom = false

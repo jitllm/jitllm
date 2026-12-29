@@ -9,6 +9,7 @@ import (
 
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // A device serves several sessions at once. What it holds for all of them --
@@ -77,6 +78,11 @@ type devSess struct {
 	// (ReserveKVKept): it is answered by growth alone, and the caller
 	// moves blocks for the rest.
 	noHome bool
+	// at is the session's place in the stated block order (devShared.order)
+	// once a call of it has run, set at each call and each block it pages
+	// in, under g.mu (devTier.place).
+	at    sched.At
+	atSet bool
 	// kept is the session's kept rows of a call (reckeep.go), and keeping
 	// is set while a step that keeps them forms and binds a linear block.
 	kept    *recKeep

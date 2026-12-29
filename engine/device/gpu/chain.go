@@ -238,7 +238,8 @@ func (g *devTier) chainCall(sid uint64, rs []run, pos int, x []float32, cs nn.Ro
 // its pages are taken. Callers do not hold g.mu.
 func (g *devTier) chainRun(sid uint64, rs []run, pos int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
 	lo, hi := rs[0].lo, rs[len(rs)-1].hi
-	if head != nil && !g.headHold(hi, lo, hi, true) {
+	g.enter(lo)
+	if head != nil && !g.headHold(hi, true) {
 		return false
 	}
 	if head != nil {
