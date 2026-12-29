@@ -38,10 +38,9 @@ type Prologue struct {
 	// a gate's violation, and a finite wrong answer rather than a
 	// non-finite one, so a gate comparing against the oracle can see it.
 	FirstRows bool
-	// Reach is how many kernels past a producer its readers may sit: a
-	// kernel between that neither reads nor writes what the producer reads
-	// or writes stays where it is and the readers run the producer in their
-	// workgroups. 0 takes the kernels right after it only.
+	// Reach is how many kernels that read nothing a producer writes may be
+	// passed over to find its readers: one that writes nothing the producer
+	// reads stays where it is. 0 takes the run of readers right after it.
 	Reach int
 	// Redundant is the most workgroups of a kernel that may each run a
 	// producer of threads whole where each reads only a slice of what it
@@ -105,23 +104,24 @@ func joinsTheEdge(pr *Kernel, cs []*Kernel, made map[Operand]bool) bool {
 	return false
 }
 
-// readers is the kernels right after producer i that read what it writes,
-// each one it runs in -- every reader of its outputs among them, nothing
-// between it and them writing what it reads -- by the rows of a form's
+// readers is the kernels after producer i that read what it writes, past at
+// most Reach that do not, each one it runs in -- every reader of its outputs
+// among them, nothing between it and them writing what it reads -- by the rows of a form's
 // capacity each one's workgroups make of it (rowSlice, 0 for all of it);
 // none where they do not.
 func (p Prologue) readers(ks []*Kernel, i int, d Device) (at, ts []int) {
 	pr := ks[i]
-	last := i
-	for j := i + 1; j < len(ks) && j <= i+1+p.Reach; j++ {
+	last, passed := i, 0
+	for j := i + 1; j < len(ks); j++ {
 		reads := false
 		for _, b := range pr.Bufs {
 			reads = reads || b.Kind == BufOut && readsOperand(ks[j], b.Operand)
 		}
 		if !reads {
-			if p.Reach == 0 || writesInto(ks[j], pr) {
+			if passed == p.Reach || writesInto(ks[j], pr) {
 				break
 			}
+			passed++
 			continue
 		}
 		t, ok := p.fits(pr, ks[j], d)
