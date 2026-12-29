@@ -437,10 +437,7 @@ Further rules for every entry:
   the converter -- not the container, not `model/`, `engine/`, the devices or
   the composer -- holds one (`srcgate.TestNoFamilyCode` over the trees that
   run a model, `srcgate.TestTheContainerNamesNoFamily` over `format/jlm`,
-  where a name reaches a string literal as well as an identifier). A container written
-  before v31 carries its old code as an opaque number, which the migration
-  reads from a table of numbers (`jlm.Stating`, `convert.LegacyStated`); the
-  numbers must not move, since a pre-v31 container's code is read by number.
+  where a name reaches a string literal as well as an identifier).
 - **A projector is a label, written as data**: the container carries the
   name its `convert/projectors.json` entry is keyed by (`jlm.Projector`), and
   `format/jlm` holds no projector's name or constant

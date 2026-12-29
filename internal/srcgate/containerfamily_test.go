@@ -39,17 +39,10 @@ import (
 // familyNames reads all of them, so this gate and TestNoFamilyCode reach
 // exactly as far as each other.
 //
-// COMMENTS ARE OUT OF SCOPE, deliberately and by the user's decision of
-// 2026-12-16 ("don't care about comments"): a field's comment names the
-// family whose reference the field came from, which is how a reader learns
-// why the field exists. Do not widen this gate to comments.
-//
-// The one name-shaped thing that stays is not a name: a container written
-// before v31 carries its old architecture as an OPAQUE NUMBER, which the
-// migration hands the converter's check (jlm.Stating, convert.LegacyStated).
-// AGENTS.md states those numbers must not move, because a pre-v31
-// container's code is read by number. A number is not a name and this gate
-// does not look at one.
+// COMMENTS ARE OUT OF SCOPE, deliberately and by the user's decision: a
+// field's comment names the family whose reference the field came from, which
+// is how a reader learns why the field exists. Do not widen this gate to
+// comments.
 //
 // This gate is the whole of the container's half of RULE 7's "the
 // architecture is the converter's alone". TestNoFamilyCode is the other

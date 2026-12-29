@@ -73,11 +73,6 @@ flowchart LR
    happens when an instance is made, relocated or tuned, never during a token
    (see the JIT principle in [the runtime overview](runtime.md#the-five-principles)).
 
-A container written before format v31 stores an architecture code. When it is
-opened, that code is read as an opaque number and mapped to the statement it
-stands for (`jlm.Stating`, `convert.LegacyStated`). Nothing after that step
-uses the number.
-
 ## The statement files
 
 Every file is embedded in the binary, so the built-in library needs no files
