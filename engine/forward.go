@@ -399,9 +399,9 @@ type Instance struct {
 	// attaching is SetDeviceLayers' placement under way, and refused the
 	// blocks a device declined in it for a reason room does not answer: what
 	// the card does not take then, past those, is owed it (settleDeclined).
-	attaching    bool
-	refused      []bool
-	roomSeen     uint64
+	attaching bool
+	refused   []bool
+	roomSeen  uint64
 	// reclaimAsked is a caller's ask for the blocks owed (Reclaim): news
 	// as a device's room report is, since the room may be history its
 	// sessions gave back, which no device reports.
