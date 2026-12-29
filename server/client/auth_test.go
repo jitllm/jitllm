@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 
@@ -14,6 +16,7 @@ import (
 	"github.com/jitllm/jitllm/server"
 	"github.com/jitllm/jitllm/server/client"
 	v1 "github.com/jitllm/jitllm/server/gen/jitllm/v1"
+	"github.com/jitllm/jitllm/server/gen/jitllm/v1/jitllmv1connect"
 )
 
 func guarded(t *testing.T, key string) *httptest.Server {
@@ -53,13 +56,25 @@ func TestClientSendsItsKey(t *testing.T) {
 	}
 }
 
+// unused is an address no service answers on: a listener that closes every
+// connection it takes, held until the test ends. A port picked and let go
+// can be bound by another package's server before the probe reaches it.
 func unused(t *testing.T) string {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
+	t.Cleanup(func() { l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
 	return l.Addr().String()
 }
 
@@ -90,5 +105,35 @@ func TestDiscoverFindsAServiceOnTheOldPort(t *testing.T) {
 		// error, or an answer that came too late the first time.
 		_, alone := client.Discover(ctx, a)
 		t.Fatalf("the default answers: legacy %v, %v; asked alone: %v", c != nil && c.Legacy, err, alone)
+	}
+	// No address is the default the options name, not the box's.
+	if c, err := client.Discover(ctx, "", localserver.WithDefaults(a, old.Listener.Addr().String())); err != nil || c.Legacy {
+		t.Fatalf("Discover(\"\") with the default moved: %v, %v", c, err)
+	}
+}
+
+type slowServer struct {
+	jitllmv1connect.UnimplementedTelemetryServiceHandler
+}
+
+func (slowServer) GetServerInfo(context.Context, *connect.Request[v1.GetServerInfoRequest]) (*connect.Response[v1.GetServerInfoResponse], error) {
+	time.Sleep(localserver.ConnectWait + time.Second)
+	return connect.NewResponse(&v1.GetServerInfoResponse{Info: &v1.ServerInfo{ApiVersion: localserver.APIVersion, Version: "slow"}}), nil
+}
+
+// TestDiscoverWaitsForASlowDefault: a jitllmd on the default address that
+// takes the connection and answers after ConnectWait (a first answer probes
+// the devices and builds the manifest) is the one used, not the old port's.
+func TestDiscoverWaitsForASlowDefault(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.Handle(jitllmv1connect.NewTelemetryServiceHandler(slowServer{}))
+	s := httptest.NewServer(mux)
+	defer s.Close()
+	a := s.Listener.Addr().String()
+	old := guarded(t, "")
+
+	c, err := client.Discover(context.Background(), a, localserver.WithDefaults(a, old.Listener.Addr().String()))
+	if err != nil || c.Legacy || c.Info.GetVersion() != "slow" {
+		t.Fatalf("Discover: %v, %v; want the default's slow answer", c, err)
 	}
 }

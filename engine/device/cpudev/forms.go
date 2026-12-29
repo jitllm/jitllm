@@ -2,12 +2,13 @@ package cpudev
 
 import (
 	"errors"
+	"maps"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/jitllm/jitllm/composer"
-	"github.com/jitllm/jitllm/engine/cost"
 	"github.com/jitllm/jitllm/engine/device/cpu"
 	"github.com/jitllm/jitllm/graph"
 )
@@ -28,6 +29,11 @@ type Forms struct {
 	m     map[composer.Key]*built
 	// fan is what the forms' walks side by side run on (composer.Fan).
 	fan composer.Fan
+	// shared, where set, is the composition the forms are asked of, shared
+	// with the other CPU devices given it; keys is every form asked of c,
+	// which c holds there until Close.
+	shared *Composers
+	keys   map[composer.Key]bool
 	// asks counts Of's calls, a cached form's among them, and took their
 	// time in nanoseconds, summed over calls made side by side.
 	asks, took atomic.Int64
@@ -39,6 +45,18 @@ type built struct {
 	f    *Form
 	err  error
 	done chan struct{}
+}
+
+// FormedHere is the forms asked of c that its composer formed afresh rather
+// than found, in the shared composition or its own (composer.Registry.FormedHere).
+func (c *Forms) FormedHere() int64 {
+	c.mu.Lock()
+	reg := c.reg
+	c.mu.Unlock()
+	if reg == nil {
+		return 0
+	}
+	return reg.FormedHere()
 }
 
 // Asks is how many times a form was asked of c, a cached one among them.
@@ -72,6 +90,31 @@ func (c *Forms) PassTimes() map[string]time.Duration {
 	return reg.PassTimes()
 }
 
+// registry is c's registry, made at its first use, under c.mu.
+func (c *Forms) registry() *composer.Registry {
+	if c.reg == nil {
+		if c.shared != nil {
+			c.reg = c.shared.registry(c.fan)
+		} else {
+			c.reg = newCPURegistry(c.fan)
+		}
+		c.reg32 = c.reg.WithoutHalves(composer.DeviceCPU)
+		for i, r := range []*composer.Registry{c.reg, c.reg32} {
+			c.float[i] = r.WithoutInt8(composer.DeviceCPU).WithoutSplits(composer.DeviceCPU)
+		}
+	}
+	return c.reg
+}
+
+// Burst holds the burst of c's registry open until end runs
+// (composer.Registry.Burst).
+func (c *Forms) Burst() (end func()) {
+	c.mu.Lock()
+	reg := c.registry()
+	c.mu.Unlock()
+	return reg.Burst()
+}
+
 // Replays is the kernels c's runs of passes took from another walk, and
 // those they walked (composer.Registry.Replays).
 func (c *Forms) Replays() (replays, walks int64) {
@@ -93,7 +136,14 @@ func (c *Forms) Digests() (map[composer.Key]uint64, error) {
 	if reg == nil {
 		return nil, nil
 	}
-	return reg.Digests()
+	ds, err := reg.Digests()
+	if err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	maps.DeleteFunc(ds, func(k composer.Key, _ uint64) bool { return !c.keys[k] })
+	return ds, nil
 }
 
 // Of is request req's form, its graph gr at rows rows (BuildForm's apart
@@ -106,15 +156,7 @@ func (c *Forms) Of(req composer.Request, gr *graph.Graph, rows int, apart, whole
 	t0 := time.Now()
 	defer func() { c.took.Add(int64(time.Since(t0))) }()
 	c.mu.Lock()
-	if c.reg == nil {
-		c.reg = composer.Default()
-		c.reg.CallWork = cost.CallIssued
-		c.reg.SetFan(c.fan)
-		c.reg32 = c.reg.WithoutHalves(composer.DeviceCPU)
-		for i, r := range []*composer.Registry{c.reg, c.reg32} {
-			c.float[i] = r.WithoutInt8(composer.DeviceCPU).WithoutSplits(composer.DeviceCPU)
-		}
-	}
+	c.registry()
 	if c.m == nil {
 		c.m = map[composer.Key]*built{}
 	}
@@ -128,6 +170,19 @@ func (c *Forms) Of(req composer.Request, gr *graph.Graph, rows int, apart, whole
 	}
 	c.mu.Unlock()
 	key, codes, err := reg.Form(req)
+	if key != 0 {
+		c.mu.Lock()
+		if !c.keys[key] {
+			if c.keys == nil {
+				c.keys = map[composer.Key]bool{}
+			}
+			c.keys[key] = true
+			if c.shared != nil {
+				c.shared.hold(key, codes)
+			}
+		}
+		c.mu.Unlock()
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -180,7 +235,8 @@ func (c *Forms) Count() int {
 	return len(c.m)
 }
 
-// Close unmaps every form c holds.
+// Close unmaps every form c holds and lets its forms in the shared
+// composition go.
 func (c *Forms) Close() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -191,4 +247,8 @@ func (c *Forms) Close() {
 		}
 	}
 	c.m = nil
+	if c.shared != nil {
+		c.shared.release(slices.Collect(maps.Keys(c.keys)))
+	}
+	c.keys = nil
 }

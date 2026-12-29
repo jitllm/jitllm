@@ -229,15 +229,16 @@ func spaceLayout(sh [3][3]int) (off [3][3]int, size int) {
 	return off, size
 }
 
-// MissRates is the rates the steps measured their missed expert pages at,
-// in bytes a second: brought to the card by its fills, and run by the
-// host of split steps; 0 for one nothing measured.
-func (s Stats) MissRates() (upload, host float64) {
-	if s.MissUpSecs > 0 {
-		upload = s.MissUpBytes / s.MissUpSecs
+// MissRates is the rates the steps of phase ph (0 one-row, 1 several
+// rows) measured their missed expert pages at, in bytes a second: brought
+// to the card by its fills, and run by the host of split steps; 0 for one
+// nothing measured.
+func (s Stats) MissRates(ph int) (upload, host float64) {
+	if s.MissUpSecs[ph] > 0 {
+		upload = s.MissUpBytes[ph] / s.MissUpSecs[ph]
 	}
-	if s.MissHostSecs > 0 {
-		host = s.MissHostBytes / s.MissHostSecs
+	if s.MissHostSecs[ph] > 0 {
+		host = s.MissHostBytes[ph] / s.MissHostSecs[ph]
 	}
 	return upload, host
 }
@@ -256,12 +257,15 @@ func (sp *expSpace) freeFor(n int) bool {
 // the host: union pages at the upload rate cost no more than rows pages at
 // the host's. A prompt chunk's upload serves every row and a decode token's
 // serves one. The rates are WithMissRates' where set, else what the steps
-// measured, recent steps weighing most (rateEst); a rate nothing measured
-// yet is tried first, the upload's before the host's, and a side the
-// measured rates refuse is sent a step now and then to be measured again
-// (missProbeFrom, missProbeEvery). WithMissFrom replaces them for
-// a decode step: it runs on the host from that many pages missed, and
-// uploads fewer.
+// of its phase measured, recent steps weighing most (rateEst), a decode
+// token's apart from a prompt chunk's: a prompt's host share runs over its
+// rows at a rate of its own, and priced by it a decode token whose host ran
+// faster uploads, never to run on the host again and be measured there. A
+// rate nothing measured yet is tried first, the upload's before the host's,
+// and a side the measured rates refuse is sent a step now and then to be
+// measured again (missProbeFrom, missProbeEvery). WithMissFrom replaces
+// them for a decode step: it runs on the host from that many pages missed,
+// and uploads fewer.
 //
 // With the rates measured rather than stated, a miss the space has free
 // slots for uploads: it evicts nothing, and the page serves every later
@@ -281,7 +285,11 @@ func (g *devTier) missUploads(sp *expSpace, union, rows int, oneRow bool) bool {
 		g.missTurn++
 		return g.missTurn%2 == 0
 	}
-	up, host, frozen := g.missRates()
+	ph := 0
+	if !oneRow {
+		ph = 1
+	}
+	up, host, frozen := g.missRates(ph)
 	if r := g.kb.missRates[0]; r > 0 {
 		up = r
 	}
@@ -296,10 +304,6 @@ func (g *devTier) missUploads(sp *expSpace, union, rows int, oneRow bool) bool {
 	}
 	cheaper := float64(union)/up <= float64(rows)/host
 	if g.kb.missRates == [2]float64{} && !frozen {
-		ph := 0
-		if !oneRow {
-			ph = 1
-		}
 		g.missSteps[ph]++
 		if n := g.missSteps[ph]; n >= missProbeFrom && (n&(n-1) == 0 || n%missProbeEvery == 0) {
 			return !cheaper
@@ -347,24 +351,24 @@ func (r rateEst) rate() float64 {
 	return r.bytes / r.secs
 }
 
-// noteUpload records a fill that brought bytes of missed pages to the card
-// in secs: the tier's counts (Stats.MissUpBytes) and the rate missUploads
-// prices an upload at.
-func (g *devTier) noteUpload(bytes, secs float64) {
-	g.MissUpBytes += bytes
-	g.MissUpSecs += secs
+// noteUpload records a fill of phase ph that brought bytes of missed pages
+// to the card in secs: the tier's counts (Stats.MissUpBytes) and the rate
+// missUploads prices that phase's upload at.
+func (g *devTier) noteUpload(ph int, bytes, secs float64) {
+	g.MissUpBytes[ph] += bytes
+	g.MissUpSecs[ph] += secs
 	g.miss.mu.Lock()
-	g.miss.up.add(bytes, secs)
+	g.miss.up[ph].add(bytes, secs)
 	g.miss.mu.Unlock()
 }
 
 // noteHost records a split step's host run of bytes of missed pages in
 // secs, as noteUpload records a fill.
-func (g *devTier) noteHost(bytes, secs float64) {
-	g.MissHostBytes += bytes
-	g.MissHostSecs += secs
+func (g *devTier) noteHost(ph int, bytes, secs float64) {
+	g.MissHostBytes[ph] += bytes
+	g.MissHostSecs[ph] += secs
 	g.miss.mu.Lock()
-	g.miss.host.add(bytes, secs)
+	g.miss.host[ph].add(bytes, secs)
 	g.miss.mu.Unlock()
 }
 

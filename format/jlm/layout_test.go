@@ -14,13 +14,19 @@ import (
 // fail nothing without this.
 func TestLayoutMatchesThePacker(t *testing.T) {
 	packed := 0
-	for c := TypeNone + 1; c.Valid(); c++ {
+	for c := TypeNone + 1; c <= typeMax; c++ {
+		if !c.Valid() {
+			continue
+		}
+		if Retired(c) {
+			continue
+		}
 		src, ok := SourceType(c)
 		if !ok {
 			t.Errorf("%s: a valid code with no source type", c)
 			continue
 		}
-		if back, ok := TypeOf(src); !ok || back != c {
+		if back, ok := TypeOf(src); !ok || back != c && RowTableType(back) != c {
 			t.Errorf("%s: SourceType %s maps back to %s", c, src, back)
 		}
 		l, hasLayout := Layout(c)
@@ -38,7 +44,7 @@ func TestLayoutMatchesThePacker(t *testing.T) {
 		want := TypeLayout{
 			Sub: sub, Planes: [2]int{bits, layout.HiPlane(q)}, SuperSub: perSuper,
 			ScaleOff: scOff, HasMin: biasArray, Signed: layout.SignedPayload(q),
-			Codes: layout.Codes(q), D32: layout.D32(q), E8M0: layout.E8M0(q),
+			Codes: layout.Codes(q), D32: layout.D32(q), E8M0: layout.E8M0(q), E4M3: layout.E4M3(q), ScaleE4M3: layout.ScaleE4M3(q), RowScale: layout.RowScale(q),
 		}
 		if !biasArray {
 			want.Bias = biasK

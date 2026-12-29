@@ -142,3 +142,63 @@ func TestFanSharesTheLentCores(t *testing.T) {
 		done()
 	}
 }
+
+// TestFanNeverGrantsPastTheLentCores: callers asking at once share the lent
+// cores, and none of them is granted a core another holds. In the rounds
+// every caller holds its grant until all of them have asked, so each round
+// fills the lend whatever the host's core count; then callers ask and give
+// back at once, the race a grant read and added in two steps loses.
+func TestFanNeverGrantsPastTheLentCores(t *testing.T) {
+	crews := NewCrews()
+	release := crews.Lend(4)
+	defer release()
+	// A session decoding for the test's whole length, however slowly the
+	// host runs it.
+	crews.lend.ranAt.Store(time.Now().Add(time.Hour).UnixNano())
+	const lent, callers = 4 - 1, 16
+	for r := range 200 {
+		var asked, done sync.WaitGroup
+		var held atomic.Int64
+		start, free := make(chan struct{}), make(chan struct{})
+		asked.Add(callers)
+		for range callers {
+			done.Go(func() {
+				<-start
+				n, give := crews.Fan(3)
+				held.Add(int64(n - 1))
+				asked.Done()
+				<-free
+				give()
+			})
+		}
+		close(start)
+		asked.Wait()
+		h := held.Load()
+		close(free)
+		done.Wait()
+		if h != lent {
+			t.Fatalf("round %d: %d callers asking at once held %d goroutines past their own, %d lent past the holder's", r, callers, h, lent)
+		}
+	}
+	var held, most atomic.Int64
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for range callers {
+		wg.Go(func() {
+			<-start
+			for range 100000 {
+				n, give := crews.Fan(3)
+				h := held.Add(int64(n - 1))
+				for m := most.Load(); h > m && !most.CompareAndSwap(m, h); m = most.Load() {
+				}
+				held.Add(-int64(n - 1))
+				give()
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
+	if m := most.Load(); m > lent {
+		t.Fatalf("callers asking and giving back at once held %d goroutines past their own, %d lent past the holder's", m, lent)
+	}
+}

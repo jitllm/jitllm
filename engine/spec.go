@@ -34,8 +34,9 @@ type SpecRollback int
 const (
 	// SpecRollbackAuto keeps a copy per verified row where every device
 	// running a linear block keeps them (nn.RecRowKeeper), a card preparing
-	// its keep forms and slots when the speculation starts, and replays
-	// where one does not or a card has no room for the slots. On a card the
+	// the instances of the keep forms its placement formed, and the slots,
+	// when the speculation starts, and replays where one does not, a card
+	// holds no keep form or has no room for the slots. On a card the
 	// rows rollback measured faster: a replay's rows run again in the next
 	// verification.
 	SpecRollbackAuto SpecRollback = iota
@@ -446,7 +447,7 @@ func (s *Instance) Speculate(opts ...SpecOption) (*Speculator, error) {
 				sp.Close()
 				return nil, err
 			}
-			// A card with no room for the keep slots rewinds by replay.
+			// A card with no keep form or no room for the slots rewinds by replay.
 			sp.mode = SpecRollbackReplay
 		}
 	}

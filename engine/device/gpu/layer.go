@@ -80,6 +80,9 @@ type layer struct {
 	// linear says this block runs a recurrent mixer instead of attention. It
 	// is set from the plan, not inferred from a nil weight.
 	linear bool
+	// speculates is a linear block an instance that may speculate placed
+	// (nn.LayerPlan.Speculates): its placement forms its keep form.
+	speculates bool
 	// withAttn is a block that runs attention beside its mixer (its graph
 	// appends to a history or reads another block's, graphAttends): it reads
 	// a KV history and keeps a recurrent state both.
@@ -1652,6 +1655,19 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 			g.rememberNoRoom()
 		}
 	}()
+	// A stream mark this offer set (a block that would take the slot the
+	// streamed blocks swap through) goes with a decline, a decline by its
+	// forms included. Left behind, a later offer of the block skips the
+	// question and admits it streamed beside a resident block it may never
+	// page out, and its first page-in finds no victim.
+	selfMarked := false
+	defer func() {
+		if selfMarked && !placed {
+			g.mu.Lock()
+			defer g.mu.Unlock()
+			delete(g.stream, li)
+		}
+	}()
 	g.knowLinks()
 	fr, pin, ferr := g.offerFrames(li, p, w)
 	if ferr != nil {
@@ -1792,6 +1808,10 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 			g.fail(fmt.Sprintf("block %d: offered with a graph other than the one this device holds for it", li))
 			return false
 		}
+		// An instance that may speculate has the block's keep form formed
+		// by this placement (promptServed), where the block's first holder
+		// formed none.
+		l.speculates = l.speculates || l.linear && p.Speculates
 		defer func() {
 			if placed {
 				l.join(sid)
@@ -2021,6 +2041,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 			return false
 		}
 		g.stream[li] = true
+		selfMarked = true
 	}
 	// A streamed block is admitted into the swap slot (openSlot).
 	if g.stream[li] {
@@ -2271,6 +2292,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 	// the plan's NKVHead/HeadDim are the model-wide attention shape.
 	linear := p.Recurrent.Keeps()
 	l.linear = linear
+	l.speculates = linear && p.Speculates
 	l.recS, l.recC = p.Recurrent.StateLen, p.Recurrent.ConvState
 	l.withAttn = linear && graphAttends(p.Graph)
 	l.noRuns = p.Graph.AttendNoRuns()

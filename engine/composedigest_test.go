@@ -46,9 +46,9 @@ func TestComposedCodesDigest(t *testing.T) {
 		defer g.Close()
 	}
 	got, keys := map[string][]uint64{}, map[string][]string{}
-	ran := 0
-	for _, src := range auditModels(t) {
-		if picks != nil && !slices.ContainsFunc(picks, func(p string) bool { return strings.Contains(src.path, p) }) {
+	ran, hit := 0, map[string]bool{}
+	for _, src := range auditList(t, false, picks != nil || os.Getenv("JITLLM_AUDIT_MODEL") != "") {
+		if picks != nil && !slices.ContainsFunc(picks, func(p string) bool { return src.named(p) }) {
 			continue
 		}
 		if picks == nil && src.size > 2<<30 && os.Getenv("JITLLM_SLOW") == "" {
@@ -59,7 +59,7 @@ func TestComposedCodesDigest(t *testing.T) {
 			if src.hf {
 				path = jlmOfSafetensors(t, src.path)
 			} else {
-				p, err := convertPair(src.path, src.mmproj)
+				p, err := convertJoined(src.path, src.mmproj, src.head)
 				if errors.Is(err, convert.ErrNotImplemented) || errors.Is(err, convert.ErrPart) || errors.Is(err, convert.ErrBadInput) {
 					t.Skipf("not converted: %v", err)
 				}
@@ -79,10 +79,20 @@ func TestComposedCodesDigest(t *testing.T) {
 				}
 			}
 			ran++
+			for _, p := range picks {
+				if src.named(p) {
+					hit[p] = true
+				}
+			}
 		})
 	}
 	if ran == 0 {
 		t.Fatal("no model was composed: this gate proved nothing")
+	}
+	for _, p := range picks {
+		if !hit[p] {
+			t.Errorf("JITLLM_DIGEST_MODELS picks %q, and no model it names was composed on this box", p)
+		}
 	}
 	if out != "" {
 		f, err := os.Create(out)

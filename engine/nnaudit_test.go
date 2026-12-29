@@ -66,7 +66,7 @@ func TestEveryModelRunsOnACard(t *testing.T) {
 	defer func() { heldAfter(t, g, last, &held) }()
 	shard, shards := auditShard(t)
 	for k, src := range auditModels(t) {
-		if pick != "" && !strings.Contains(src.path, pick) || k%shards != shard {
+		if pick != "" && !src.named(pick) || k%shards != shard {
 			continue
 		}
 		if pick == "" && (!slow && src.size > 2<<30 || only && src.size <= 2<<30) {
@@ -81,7 +81,7 @@ func TestEveryModelRunsOnACard(t *testing.T) {
 			if src.hf {
 				path = jlmOfSafetensors(t, src.path)
 			} else {
-				p, err := convertPair(src.path, src.mmproj)
+				p, err := convertJoined(src.path, src.mmproj, src.head)
 				if errors.Is(err, convert.ErrNotImplemented) {
 					t.Skipf("NOT IMPLEMENTED (RULE 7 scope): %v", err)
 				}
@@ -101,6 +101,7 @@ func TestEveryModelRunsOnACard(t *testing.T) {
 				t.Fatalf("the converter accepted it and Open refused it: %v", err)
 			}
 			defer m.Close()
+			joinedHead(t, src, m)
 			if len(m.Cfg.Labels) != 0 {
 				tg, err := NewTagger(m, WithKVF16(false))
 				if err != nil {
@@ -629,7 +630,7 @@ func everyModelRunsGenerated(t *testing.T, opts ...Option) {
 	shard, shards := auditShard(t)
 	for k, src := range auditModels(t) {
 		name := src.name
-		if pick != "" && !strings.Contains(src.path, pick) || k%shards != shard {
+		if pick != "" && !src.named(pick) || k%shards != shard {
 			continue
 		}
 		if pick == "" && only && src.size <= 2<<30 {
@@ -646,7 +647,7 @@ func everyModelRunsGenerated(t *testing.T, opts ...Option) {
 			if src.hf {
 				path = jlmOfSafetensors(t, src.path)
 			} else {
-				p, err := convertPair(src.path, src.mmproj)
+				p, err := convertJoined(src.path, src.mmproj, src.head)
 				if errors.Is(err, convert.ErrNotImplemented) {
 					why = err
 					t.Skipf("NOT IMPLEMENTED (RULE 7 scope): %v", err)
@@ -668,6 +669,7 @@ func everyModelRunsGenerated(t *testing.T, opts ...Option) {
 				t.Fatalf("the converter accepted it and Open refused it: %v", err)
 			}
 			defer m.Close()
+			joinedHead(t, src, m)
 			auditRun(t, m, instOpts...)
 			done = true
 			t.Run("composed-cpu", func(t *testing.T) { auditComposedCPU(t, name, path, opts...) })
@@ -935,8 +937,30 @@ type auditModel struct {
 	// mmproj is the catalog's projector for a vision model, converted with
 	// it into one container.
 	mmproj string
-	size   int64
-	hf     bool // a safetensors directory
+	// head is a prediction head published alone, joined to the trunk at
+	// path into one container (convert.WithHead).
+	head string
+	size int64
+	hf   bool // a safetensors directory
+}
+
+// joinedHead holds a head the sweep joined to its trunk to the container
+// carrying its prediction blocks past the trunk's.
+func joinedHead(t *testing.T, src auditModel, m *model.Model) {
+	t.Helper()
+	if src.head == "" {
+		return
+	}
+	if m.Cfg.NPredict == 0 {
+		t.Fatalf("%s joined to %s carries no prediction block", filepath.Base(src.head), filepath.Base(src.path))
+	}
+	t.Logf("%s joined to %s: %d trunk blocks and %d prediction block(s)",
+		filepath.Base(src.head), filepath.Base(src.path), m.Cfg.NLayer, m.Cfg.NPredict)
+}
+
+// named says whether the model's path, or its head's, contains s.
+func (m auditModel) named(s string) bool {
+	return strings.Contains(m.path, s) || m.head != "" && strings.Contains(m.head, s)
 }
 
 // libraryPath is where the model directory holds a catalog file: at its top,
@@ -989,13 +1013,15 @@ func auditShard(t *testing.T) (int, int) {
 // is.
 func auditModels(t *testing.T) []auditModel {
 	t.Helper()
-	return auditList(t, false)
+	return auditList(t, false, os.Getenv("JITLLM_AUDIT_MODEL") != "")
 }
 
 // auditList is auditModels' list. With towers set a file the box does not
 // hold fails only where it is a catalog model with a projector: the tower
-// gates read no text model and no safetensors fixture.
-func auditList(t *testing.T, towers bool) []auditModel {
+// gates read no text model and no safetensors fixture. With picked set the
+// gate runs only the models it picks, and holds each pick to a model it ran,
+// so a file the box does not hold is logged.
+func auditList(t *testing.T, towers, picked bool) []auditModel {
 	t.Helper()
 	var out []auditModel
 	add := func(name, p string, hf bool) {
@@ -1019,7 +1045,7 @@ func auditList(t *testing.T, towers bool) []auditModel {
 	// hold fails here rather than leaving the list.
 	listed := map[string]bool{}
 	missing := t.Errorf
-	if os.Getenv("JITLLM_AUDIT_MODEL") != "" || testmodels.Free() {
+	if picked || testmodels.Free() {
 		missing = t.Logf
 	}
 	for _, lm := range library.Models() {
@@ -1129,6 +1155,26 @@ func auditList(t *testing.T, towers bool) []auditModel {
 			}
 			src, _, _ := statedSource(p)
 			out = append(out, auditModel{name: rel, path: p, size: size, mmproj: towerOf(src)})
+		}
+	}
+	// A prediction head published alone runs joined to the trunk the
+	// converter says it was exported beside (convert.TrunkOf), as `jitllm
+	// convert -head` joins them.
+	for i := range out {
+		m := &out[i]
+		if m.hf || !strings.HasSuffix(m.path, ".gguf") {
+			continue
+		}
+		beside, _ := filepath.Glob(filepath.Join(filepath.Dir(m.path), "*.gguf"))
+		trunk, err := convert.TrunkOf(m.path, beside)
+		switch {
+		case err != nil:
+			missing("%s: MODEL MISSING: %v", m.name, err)
+		case trunk != "":
+			m.head, m.path = m.path, trunk
+			if fi, err := os.Stat(trunk); err == nil {
+				m.size += fi.Size()
+			}
 		}
 	}
 	return out

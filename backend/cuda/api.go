@@ -37,6 +37,9 @@ type Device struct {
 	// uuidOK false is a refusal, never an all-zero UUID: see UUID.
 	uuid   [UUIDSize]byte
 	uuidOK bool
+	// stated is what NVML states of the card, read once at open before the
+	// context exists.
+	stated nvmlCard
 	// maxGrid is CU_DEVICE_ATTRIBUTE_MAX_GRID_DIM_X, the most blocks one
 	// launch may carry along x (2^31-1 from compute capability 3.0), or 0 when
 	// the driver would not say. See MaxGrid.
@@ -57,8 +60,8 @@ type Device struct {
 	// would not say.
 	l2 int
 	// clockKHz, memClockKHz and memBusBits are the clocks and the memory bus
-	// the driver states (ClockHz, MemoryClockHz, MemoryBusBits), 0 where it
-	// states none.
+	// the driver and NVML state (ClockHz, MemoryClockHz, MemoryBusBits), 0
+	// where they state none.
 	clockKHz, memClockKHz, memBusBits int
 	// mapHost is whether the device can address registered host memory
 	// (CU_DEVICE_ATTRIBUTE_CAN_MAP_HOST_MEMORY and HOST_REGISTER_SUPPORTED),
@@ -110,6 +113,48 @@ func (drv *Driver) count() (int, error) {
 	return int(n), nil
 }
 
+// ctxStackBytes is the stack each thread of a fresh context has,
+// CU_LIMIT_STACK_SIZE as cuCtxGetLimit reads it before anything raises it
+// (TestACardTooFullForAContextIsRefused reads it on the card in front of it).
+const ctxStackBytes = 1 << 10
+
+// contextFloor is the least memory a context on dev takes when it is made:
+// the local memory of every thread the card holds resident, each at a fresh
+// context's stack (ctxStackBytes). 0 where the driver does not state the
+// card's threads.
+func (drv *Driver) contextFloor(dev CUdevice) uint64 {
+	var sm, tpm int32
+	if drv.cuDeviceGetAttribute == nil || drv.cuDeviceGetAttribute(&sm, attrSMCount, dev) != 0 ||
+		drv.cuDeviceGetAttribute(&tpm, attrMaxTPM, dev) != 0 || sm <= 0 || tpm <= 0 {
+		return 0
+	}
+	return uint64(sm) * uint64(tpm) * ctxStackBytes
+}
+
+// roomForContext refuses by name a context on d's card with less memory free
+// than one takes (contextFloor), as NVML states it before the context
+// exists. With almost nothing free, cuCtxCreate does not fail cleanly: on a
+// V100 with 62 MiB free it returned out of memory and faulted the copy
+// engine (Xid 31, a write through a page directory entry it had not mapped),
+// and every context the process held on the card returned
+// CUDA_ERROR_LAUNCH_FAILED (719) from then on. Between the floor and what
+// the context takes it returns out of memory alone. The refusal wraps
+// ErrOutOfMemory, as that one does: the card is full, and the same open may
+// succeed once another program frees some. Where NVML or the card's threads
+// are not stated, nothing is checked.
+func (drv *Driver) roomForContext(d *Device) error {
+	floor := drv.contextFloor(d.dev)
+	if floor == 0 {
+		return nil
+	}
+	free := d.stated.free
+	if !d.stated.freeOK || free >= floor {
+		return nil
+	}
+	return fmt.Errorf("cuda: device %d has %d MiB free, less than the %d MiB its threads' stacks take in a context: no context is created there, where one faults the card's copy engine and poisons every context the process holds on it: %w",
+		d.ord, free>>20, floor>>20, ErrOutOfMemory)
+}
+
 // Open initialises the driver and creates a context on device 0; it is
 // OpenDevice(0).
 func (drv *Driver) Open() (*Device, error) { return drv.OpenDevice(0) }
@@ -155,11 +200,15 @@ func (drv *Driver) openDevice(ord int) (*Device, error) {
 	if err := drv.call(drv.cuDeviceGet(&d.dev, int32(ord)), "cuDeviceGet"); err != nil {
 		return nil, err
 	}
+	d.uuid, d.uuidOK = drv.deviceUUID(d.dev)
+	d.stated = drv.nvml.card(d.uuid, d.uuidOK)
+	if err := drv.roomForContext(d); err != nil {
+		return nil, err
+	}
 	if err := drv.call(drv.cuCtxCreate(&d.ctx, 0, d.dev), "cuCtxCreate"); err != nil {
 		return nil, err
 	}
 	d.name = drv.deviceName(d.dev, ord)
-	d.uuid, d.uuidOK = drv.deviceUUID(d.dev)
 	if err := drv.readTarget(d); err != nil {
 		// The context is already created, and Close cannot be used here: it
 		// unlocks the OS thread that OpenDevice's error path unlocks too.
@@ -207,6 +256,9 @@ func (drv *Driver) openDevice(ord int) (*Device, error) {
 		var clk, mclk, bus int32
 		if drv.cuDeviceGetAttribute(&clk, attrClock, d.dev) == 0 && clk > 0 {
 			d.clockKHz = int(clk)
+		}
+		if k := d.stated.clockKHz; k > 0 {
+			d.clockKHz = k
 		}
 		if drv.cuDeviceGetAttribute(&mclk, attrMemClock, d.dev) == 0 && mclk > 0 {
 			d.memClockKHz = int(mclk)
@@ -324,9 +376,9 @@ func (d *Device) ThreadRegisters() int { return d.threadRegs }
 // Guide's technical specifications state it.
 func (d *Device) MostThreadRegisters() int { return 255 }
 
-// ClockHz is the clock its multiprocessors issue at
-// (CU_DEVICE_ATTRIBUTE_CLOCK_RATE, which the driver reports in kHz as the
-// boost clock), 0 where the driver would not say.
+// ClockHz is the most its multiprocessors issue at: NVML's (nvml), else
+// CU_DEVICE_ATTRIBUTE_CLOCK_RATE, the rated boost clock a GeForce card runs
+// past; 0 where neither would say.
 func (d *Device) ClockHz() float64 { return float64(d.clockKHz) * 1e3 }
 
 // MemoryClockHz is its memory's clock (CU_DEVICE_ATTRIBUTE_MEMORY_CLOCK_RATE,

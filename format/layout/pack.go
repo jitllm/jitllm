@@ -3,6 +3,7 @@ package layout
 import (
 	"encoding/binary"
 	"fmt"
+	"math"
 	"runtime"
 	"sync"
 	"unsafe"
@@ -112,6 +113,11 @@ func PackWeightsInto(t Quant, src []byte, nrows, k int, qs, d, sc []uint32) erro
 			return err
 		}
 	}
+	if qi.rowScale {
+		if err := rowScaleRefuse(src[:nrows*nsuper*qi.blockB], nrows, nsuper*qi.blockB); err != nil {
+			return err
+		}
+	}
 
 	// Row-parallel: every payload write is indexed [... * nrows + r] and every
 	// read comes from row r's own source bytes. Rows are not fully disjoint in
@@ -186,7 +192,11 @@ func packRows(t Quant, qi qinfo, src []byte, qs, d, sc []uint32, nrows, nsuper, 
 				default:
 					d[di] |= uint32(dBits) | uint32(dminBits)<<16
 				}
-				if sc != nil {
+				if sc != nil && qi.rowScale {
+					// The global halved, so the doubled codes need no scale of
+					// their own: exact, as a global is a normal f32.
+					sc[r] = math.Float32bits(math.Float32frombits(binary.LittleEndian.Uint32(blk)) / 2)
+				} else if sc != nil {
 					if ScStream(t) {
 						// The 96-bit stream (scstream.go): OR each field into its
 						// word, and a straddling one into the next word too.
@@ -323,6 +333,32 @@ func extract(t Quant, blk []byte, s int, q []int32) (dBits, dminBits uint16, sc,
 		}
 		return uint16(e8m0Store(blk[0])), 0, 0, 0
 
+	case NVFP4P:
+		// The E4M3 scale as the d byte; the codes element 2j low, which
+		// packSub lays out as every other 4-bit format's.
+		for j := 0; j < 8; j++ {
+			q[2*j] = int32(blk[5+j] & 0xF)
+			q[2*j+1] = int32(blk[5+j] >> 4)
+		}
+		return uint16(blk[4]), 0, 0, 0
+
+	case MXFP8P:
+		// The E8M0 exponent stored as it is: every reader decodes it as
+		// E8M0, 0 the subnormal 2^-127 (qinfo.e4m3).
+		for l := 0; l < 32; l++ {
+			q[l] = int32(blk[1+l])
+		}
+		return uint16(blk[0]), 0, 0, 0
+
+	case IQ4NLP:
+		// Q4_0's block: an f16 d and the nibbles in its order, each a code
+		// the kernels translate through qinfo.codes.
+		for l := 0; l < 16; l++ {
+			q[l] = int32(blk[2+l] & 0xF)
+			q[l+16] = int32(blk[2+l] >> 4)
+		}
+		return binary.LittleEndian.Uint16(blk), 0, 0, 0
+
 	case IQ4XS:
 		// Sub-block s: Q4_0's nibble order in qs[16s:], and its six-bit
 		// scale (0..63, the -32 lives in scOff) from scales_l and scales_h.
@@ -445,6 +481,20 @@ func mxfp4Refuse(src []byte) error {
 	return nil
 }
 
+// rowScaleRefuse refuses an NVFP4 row whose blocks disagree on the global
+// scale each carries: a row's is one word of the sc plane.
+func rowScaleRefuse(src []byte, nrows, rowBytes int) error {
+	for r := range nrows {
+		row := src[r*rowBytes : (r+1)*rowBytes]
+		for b := 13; b < len(row); b += 13 {
+			if [4]byte(row[b:b+4]) != [4]byte(row[:4]) {
+				return fmt.Errorf("kernels: NVFP4 row %d's block %d carries another global scale than its first", r, b/13)
+			}
+		}
+	}
+	return nil
+}
+
 // scaleMinK4 unpacks Q4_K's and Q5_K's 6-bit scale/min pair for sub-block j.
 func scaleMinK4(j int, q []byte) (sc, m uint8) {
 	if j < 4 {
@@ -491,7 +541,7 @@ func NarrowScales(q Quant) bool { return qtab(q).perSuper == 1 }
 // block 17 bytes, the GGUF's own size).
 func DSlots(q Quant) int {
 	switch {
-	case qtab(q).e8m0:
+	case qtab(q).e8m0, qtab(q).e4m3D:
 		return 4
 	case qtab(q).biasArray, qtab(q).d32:
 		// A minimum beside the scale needs the whole word, whatever perSuper
@@ -567,18 +617,17 @@ func PackedWords(t Quant, nrows, k int) (qs, d, sc int, err error) {
 	case qi.perSuper > 1:
 		per, _ := ScaleFields(t)
 		sc = nrows * ((nsub + per - 1) / per)
+	case qi.rowScale:
+		sc = nrows
 	}
 	return qs, d, sc, nil
 }
 
 // blockedRaw reports a verbatim format of blocks, whose "pack" is a copy of
 // its rows' bytes.
-func blockedRaw(t Quant) bool { return t == IQ4NL || t == NVFP4 || t == MXFP8 }
+func blockedRaw(t Quant) bool { return t == IQ4NL }
 
 // rawBlock is a blocked verbatim format's elements a block.
 func rawBlock(t Quant) int {
-	if t == NVFP4 {
-		return 16
-	}
 	return 32
 }

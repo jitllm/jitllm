@@ -94,8 +94,8 @@ func processesAgree(t *testing.T, path, spec string) {
 	first := &keptEntries{m: map[tune.Key][]byte{}}
 	run(first, false)
 	up, host, ok := savedRates(t, first)
-	if !ok || up <= 0 || host <= 0 {
-		t.Fatalf("the tier on an empty store kept %v: upload %.3g B/s, host %.3g B/s; want both measured", ok, up, host)
+	if !ok || up[0] <= 0 || host[0] <= 0 {
+		t.Fatalf("the tier on an empty store kept %v: upload %.3g B/s, host %.3g B/s; want both measured in the one-row phase", ok, up, host)
 	}
 	t.Logf("kept: upload %.3g B/s, host %.3g B/s", up, host)
 	live := os.Getenv("JITLLM_RATES_VIOLATION") == "1"
@@ -140,8 +140,8 @@ func (e *keptEntries) Save(k tune.Key, b []byte) error {
 	return nil
 }
 
-// savedRates is the miss rates e holds, false for none.
-func savedRates(t *testing.T, e *keptEntries) (up, host float64, ok bool) {
+// savedRates is the miss rates of each phase e holds, false for none.
+func savedRates(t *testing.T, e *keptEntries) (up, host [2]float64, ok bool) {
 	t.Helper()
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -149,12 +149,12 @@ func savedRates(t *testing.T, e *keptEntries) (up, host float64, ok bool) {
 		if k.Tuner != "gpu.miss.rates" {
 			continue
 		}
-		var v struct{ Up, Host float64 }
+		var v struct{ Up, Host [2]float64 }
 		if json.Unmarshal(b, &v) == nil {
 			return v.Up, v.Host, true
 		}
 	}
-	return 0, 0, false
+	return up, host, false
 }
 
 // copyEntries is a fresh store holding what e holds.

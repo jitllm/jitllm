@@ -128,8 +128,46 @@ func TestPaddleOCRVLTowerMatchesThePublisher(t *testing.T) {
 			rec.Rope.Runs[i].Axis = 1 - rec.Rope.Runs[i].Axis
 		}
 	}, func() { copy(rec.Rope.Runs, runs) })
+	// The pairing is each stored block graph's rope layout; the run's record
+	// of it feeds only the table's planes.
+	gs := tableOf(m, jlm.ReadsPixels)
+	stored := slices.Clone(gs.Graphs)
 	violate("the rotary's halves read as adjacent pairs",
-		func() { rec.Rope.Neox = false }, func() { rec.Rope.Neox = true })
+		func() { adjacentRope(t, gs) }, func() { copy(gs.Graphs, stored) })
+}
+
+// adjacentRope rewrites every rotary op of the run's stored block graphs to
+// turn adjacent pairs.
+func adjacentRope(t *testing.T, gs *jlm.BlockGraphs) {
+	t.Helper()
+	done := map[uint16]bool{}
+	for _, at := range gs.Of {
+		if done[at] {
+			continue
+		}
+		done[at] = true
+		g, err := graph.DecodeUnverified([]byte(gs.Graphs[at]), -1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for i := range g.Ops {
+			if o := &g.Ops[i]; o.Kind == graph.OpRope && o.Attr.Layout == graph.RopeNeox {
+				o.Attr.Layout, n = graph.RopeNorm, n+1
+			}
+		}
+		if n == 0 {
+			t.Fatal("VIOLATION: a stored block graph turns no halves, so this violation would land nowhere")
+		}
+		raw, err := graph.Encode(g)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gs.Graphs[at] = string(raw)
+	}
+	if len(done) == 0 {
+		t.Fatal("VIOLATION: the run stores no block graphs")
+	}
 }
 
 // samePixels fails t unless every sample of got is want's within 2e-4: the
