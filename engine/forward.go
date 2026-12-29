@@ -1239,8 +1239,9 @@ func (s *Instance) placeRuns(d nn.LayerDevice) error {
 	return nil
 }
 
-// seamFrom recounts the device's prefix of the instance's own call, which
-// a run's offers counted from the run's first block.
+// seamFrom recounts the device's prefix of the call the instance runs from
+// its blocks' routes: after a block moves, and after a run's call, whose
+// offers counted from the run's first block.
 func (s *Instance) seamFrom() {
 	n := s.lo
 	for n < len(s.blockRoutes) && s.blockRoutes[n] == routeView {
@@ -3060,11 +3061,7 @@ func (s *Instance) place(li int, to int8) {
 		s.handOver(li, int(from), int(to))
 	}
 	s.blockRoutes[li] = to
-	n := s.lo
-	for n < len(s.blockRoutes) && s.blockRoutes[n] == routeView {
-		n++
-	}
-	s.gpuLayers = n
+	s.seamFrom()
 }
 
 // placeRange puts every block of the instance's range on route r, where it
@@ -3082,11 +3079,7 @@ func (s *Instance) placeRange(r int8) {
 			s.blockRoutes[li] = r
 		}
 	}
-	n := s.lo
-	for n < len(s.blockRoutes) && s.blockRoutes[n] == routeView {
-		n++
-	}
-	s.gpuLayers = n
+	s.seamFrom()
 }
 
 // slotAt is the route block li runs on, slotNone for one not placed.
