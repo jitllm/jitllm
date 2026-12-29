@@ -597,9 +597,7 @@ func anDocument(b anInBlock) (string, error) {
 // anTools converts the Anthropic tool list to the OpenAI shape a chat
 // template reads, keeping input_schema's bytes (and so its key order).
 func anTools(tools []anTool, choice json.RawMessage) ([]byte, error) {
-	var c struct {
-		Type string `json:"type"`
-	}
+	var c anToolsC
 	if len(tools) == 0 || (json.Unmarshal(choice, &c) == nil && c.Type == "none") {
 		return nil, nil
 	}
@@ -624,6 +622,10 @@ func anTools(tools []anTool, choice json.RawMessage) ([]byte, error) {
 		out[i] = tool{"function", fn{t.Name, t.Description, schema}}
 	}
 	return json.Marshal(out)
+}
+
+type anToolsC struct {
+	Type string `json:"type"`
 }
 
 // anImage decodes an image block's source: base64 data of a declared media

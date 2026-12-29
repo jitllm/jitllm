@@ -620,6 +620,10 @@ type BlockSpec struct {
 	Bidir, Windowed bool
 	Rec             bool
 	Run             int
+	// Rows, past 0, is the rows the block's form of several rows is
+	// composed for where its source states them: a split's missed picks, as
+	// many as a selection holds. 0 is the device's chunk.
+	Rows int
 }
 
 type LayerPlan struct {
@@ -790,6 +794,11 @@ type LayerPlan struct {
 	// one. It is offered to the device like any other block so the decision
 	// stays on the device's side of the seam.
 	Recurrent RecurrentPlan
+	// Speculates says the instance may speculate: a linear block's device
+	// forms its keep form when it places the block (RecKeepPreparer). A
+	// block placed without it has none, and a speculation over it rewinds
+	// by replay.
+	Speculates bool
 	// NoFFN is a block that is its mixer alone (plain Mamba-2, a Nemotron-H
 	// mixer layer): it ends at the first residual add, and its FFN weights,
 	// norm and kernels are absent.
@@ -1542,8 +1551,13 @@ type SplitPlacer interface {
 // they read, sum what it writes their weighted sum to, picks the experts
 // it runs in place of the selection the block makes, which must be want:
 // agreed is false, having written nothing, where it is not.
+//
+// RunSplitRows runs n rows of a block's missed picks (graph.SplitMissed) in
+// one call of its form of several rows: rows n of what a pick reads, sum
+// each one's output; false where that form was not composed or did not run.
 type SplitRunner interface {
 	RunSplit(li, pos int, sum, row []float32, want, picks []uint32) (agreed, ok bool)
+	RunSplitRows(li, pos, n int, sum, rows []float32) bool
 }
 
 // TokenReader takes the tokens of the rows the next call runs, for the
@@ -1861,8 +1875,11 @@ type RecRowKeeper interface {
 }
 
 // RecKeepPreparer is a RecRowKeeper that prepares before its calls keep
-// their rows: the forms that store them and room for calls of up to rows
-// rows (RecKeepPrep), when a speculation starts -- never at a step.
+// their rows: the instances of the forms that store them, which its
+// placement formed, and room for calls of up to rows rows (RecKeepPrep),
+// when a speculation starts -- composing nothing. It keeps them only in a
+// call that runs as one rows step (RowsDevice.LayersRows), whose forms those
+// are.
 type RecKeepPreparer interface {
 	RecKeepPrep(rows int) error
 }
@@ -1881,18 +1898,28 @@ type SizeDecliner interface {
 // one a card runs is at that card's name.
 const CPU = "cpu"
 
-// DeviceName is a device name as a placement compares it: lower case, and the
-// API spellings (ptx, amdgcn, spirv, msl) under the backend ones -devices prints, so
-// "PTX:0" and "cuda:0" are one device.
+// DeviceName is a device name as a placement compares it: the backend's
+// name (BackendName), with a bare backend whose devices go by ordinal its
+// device 0, as -devices names the one card a bare cuda or hip opened -- so
+// "PTX:0", "cuda" and "cuda:0" are one device, as "metal" and "metal:0" are.
 func DeviceName(s string) string {
+	switch s = BackendName(s); s {
+	case "cuda", "hip":
+		return s + ":0"
+	case "metal:0":
+		return "metal"
+	}
+	return s
+}
+
+// BackendName is s lower case, with the API spellings (ptx, amdgcn, spirv,
+// msl) under the backend ones -devices prints.
+func BackendName(s string) string {
 	s = strings.ToLower(strings.TrimSpace(s))
 	for _, r := range [][2]string{{"ptx", "cuda"}, {"amdgcn", "hip"}, {"spirv", "vulkan"}, {"msl", "metal"}} {
 		if s == r[0] || strings.HasPrefix(s, r[0]+":") {
 			s = r[1] + s[len(r[0]):]
 		}
-	}
-	if s == "metal:0" {
-		s = "metal"
 	}
 	return s
 }

@@ -35,7 +35,6 @@ import (
 
 	"github.com/jitllm/jitllm/engine/device/cpudev"
 
-	"github.com/jitllm/jitllm/backend/vulkan"
 	"github.com/jitllm/jitllm/internal/cmd/goheap"
 	"github.com/jitllm/jitllm/internal/localserver"
 	"github.com/jitllm/jitllm/sched"
@@ -103,14 +102,12 @@ func main() {
 	procStart := time.Now()
 	// A Vulkan driver held for the process's life keeps the ICDs loaded while
 	// devices open and close (vulkan.Driver); nil where there is no loader.
-	// Loading the ICDs brings up every card the driver sees, 0.3 to 5 s on a
-	// V100 box of eight, so it loads beside the start rather than before it.
-	keep := make(chan *vulkan.Driver, 1)
-	go func() {
-		d, _ := vulkan.NewDriver()
-		keep <- d
+	keep := vulkanDriver(os.Args[1:])
+	defer func() {
+		if keep != nil {
+			(<-keep).Close()
+		}
 	}()
-	defer func() { (<-keep).Close() }()
 	alignGOMAXPROCS()
 	// Page frames and the dense region live off the Go heap; JITLLM_OFFHEAP=0
 	// puts them back on it (gcPlan).
@@ -328,10 +325,17 @@ sampling:
 
 verify flags:
   -devices SPEC          which device(s) to verify, in run's grammar (default auto)
-  -n N                   tokens to compare (default 32)
+  -n N                   tokens to generate (default 32)
+  -dlogit F              largest per-logit CPU/device difference accepted; 0 = no check
+  -migrate               move the CPU/GPU seam during the teacher-forced diff
+  -prefill N             gate the batched device prefill over N tokens
+  -registers             report every compiled kernel's registers, spill and occupancy
+  -json                  with -registers, print the report as JSON
   -vram BYTES            device weight budget; 0 asks the device
-  -ab split|submit|head  run a paired A/B instead of verifying
-  -verify                recompute every served matvec on the host`)
+  -maxmem BYTES          host weight residency budget; 0 works it out
+  -ab ARM                run a paired A/B instead of verifying
+  -rounds N              A/B rounds (default 21)
+  -depth N               context depth to run an -ab arm at`)
 	os.Exit(2)
 }
 
@@ -382,20 +386,37 @@ func benchmark(path string, topts []tok.Option) error {
 	perTok := m.BytesPerToken()
 	fmt.Println(bench.Report(fmt.Sprintf("decode, %d core(s), %s", threads, engine.CPUForm()), perTok*nTok, el, threads))
 	fmt.Printf("             %.3f tok/s   %d B/token\n", nTok/el.Seconds(), perTok)
-	if names, ns := st.OpProfile(); ns[0] > 0 {
-		var tot int64
-		for _, v := range ns {
-			tot += v
-		}
-		fmt.Printf("             per-op:")
-		for i, n := range names {
-			if ns[i] > 0 {
-				fmt.Printf("  %s %.1f%%", n, 100*float64(ns[i])/float64(tot))
-			}
-		}
-		fmt.Println()
+	if line := opSplit(st); line != "" {
+		fmt.Printf("             per-op:%s\n", line)
 	}
 	return nil
+}
+
+// opSplit is st's per-op time as shares of their sum (Instance.OpProfile),
+// "" where nothing counted any: the profile is off (JITLLM_PROFILE).
+func opSplit(st *engine.Instance) string {
+	names, ns := st.OpProfile()
+	var tot int64
+	for _, v := range ns {
+		tot += v
+	}
+	if tot <= 0 {
+		return ""
+	}
+	var b strings.Builder
+	for i, n := range names {
+		if ns[i] > 0 {
+			fmt.Fprintf(&b, "  %s %.1f%%", n, 100*float64(ns[i])/float64(tot))
+		}
+	}
+	return b.String()
+}
+
+// printOpSplit prints st's per-op split of a phase to stderr, as run does.
+func printOpSplit(st *engine.Instance, phase string) {
+	if line := opSplit(st); line != "" {
+		fmt.Fprintf(os.Stderr, "per-op %s:%s\n", phase, line)
+	}
 }
 
 // chatSpec is -chat and -system together; nil is raw completion, which is the
@@ -461,6 +482,8 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 	// A -devices list without cpu (or auto) keeps every block on its devices,
 	// paging where they do not hold the model.
 	opts = append(opts, engine.WithDevices(perfMapSpec(devSpec)))
+	// A run without -spec has its cards form nothing a speculation needs.
+	opts = append(opts, engine.WithSpeculation(specOpts != nil))
 	opts = append(opts, open...)
 	t0 := time.Now()
 	m, err := model.Open(path, mo...)
@@ -800,7 +823,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 			float64(st.SystemBudget())/(1<<30), float64(hostReserved(dev))/(1<<30))
 	}
 
-	phRead(ph, dev, m, cfr)
+	phRead(ph, m)
 	// Where a cold load went: the container's open, and the instance --
 	// its composition, the devices' placement and their uploads.
 	fmt.Fprintf(os.Stderr, "load     open %.1f s, instance %.1f s, then %.1f s to here",
@@ -836,6 +859,9 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		defer sp.Close()
 	}
 
+	// JITLLM_ACCOUNT=1 prints where the timed prompt's and decode's time
+	// went, from the card's counters around each (runaccount.go).
+	acct := newRunAccount(dev)
 	// JITLLM_WARMUP=k runs the prompt and -n greedy tokens k times on this
 	// Instance, untimed, and resets it before the run that is measured: the
 	// expert caches fill and the tuners settle as a server's would. The
@@ -866,6 +892,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		fmt.Fprintf(os.Stderr, "warm-up  %d untimed run(s) of the prompt and %d tokens in %.1fs, then reset\n",
 			k, n, time.Since(t0).Seconds())
 	}
+	acct.promptStarts()
 	start := time.Now()
 	// Batched: the prompt is processed PrefillChunk tokens at a time, so the
 	// weights are read once per chunk instead of once per token. Prefill falls
@@ -903,7 +930,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		return withDeviceErr(err, dev)
 	}
 	prefill := time.Since(start)
-	phRead(ph, dev, m, cfr)
+	phRead(ph, m)
 	ph.Mark("prefill")
 	// So the profile below describes DECODE, not the prompt that preceded it.
 	st.ResetProfile()
@@ -979,6 +1006,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 	// logits, so it keeps the other path.
 	greedy := sm.Temp <= 0 && top == 0
 	pending := int32(-1)
+	acct.decodeStarts(os.Stderr, len(ids)+extra, prefill)
 	start = time.Now()
 	if sp != nil {
 		// A round decides several tokens; the Speculator observes each into
@@ -1063,7 +1091,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		<-printing
 	}
 	decode := time.Since(start)
-	phRead(ph, dev, m, cfr)
+	phRead(ph, m)
 	ph.Mark("decode")
 	fmt.Println()
 	if sp != nil {
@@ -1206,12 +1234,13 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 				fmt.Fprintf(os.Stderr, "wide chunks: %d piece(s) of prompt chunks wider than a submission ran a block at a time\n", ds.BlockPieces)
 			}
 			if ds.MissUploads[0]+ds.MissUploads[1]+ds.MissHosted[0]+ds.MissHosted[1] > 0 {
-				up, host := ds.MissRates()
+				up1, host1 := ds.MissRates(0)
+				upN, hostN := ds.MissRates(1)
 				fmt.Fprintf(os.Stderr, "missed experts: steps uploaded %d one-row, %d prompt; run on the host %d one-row, %d prompt "+
 					"(%d would have run on the host and uploaded: split not offered); %d step(s) split, %d expert(s) kept on the card, %d run on the host, "+
-					"%d step(s) running the card's banks while the host ran its share; measured upload %.2f GiB/s, host %.2f GiB/s\n",
+					"%d step(s) running the card's banks while the host ran its share; measured one-row upload %.2f GiB/s, host %.2f GiB/s; prompt upload %.2f GiB/s, host %.2f GiB/s\n",
 					ds.MissUploads[0], ds.MissUploads[1], ds.MissHosted[0], ds.MissHosted[1], ds.MissUnoffered[0]+ds.MissUnoffered[1],
-					ds.SplitSteps, ds.SplitHits, ds.SplitMisses, ds.SplitAhead, up/(1<<30), host/(1<<30))
+					ds.SplitSteps, ds.SplitHits, ds.SplitMisses, ds.SplitAhead, up1/(1<<30), host1/(1<<30), upN/(1<<30), hostN/(1<<30))
 			}
 			if ds.PeerPages+ds.PeerExpertPages+ds.PeerBusy > 0 {
 				fmt.Fprintf(os.Stderr, "page sources: tensors %d from the host, %d from a card; experts %d from the host, %d from a card; "+
@@ -1293,6 +1322,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 	fmt.Fprintf(os.Stderr, "\nprompt %d tok in %v (%s)   decode %d tok in %v (%s)\n",
 		ptok, prefill.Round(time.Millisecond), rateOf(ptok, prefill),
 		len(out), decode.Round(time.Millisecond), rateOf(len(out), decode))
+	acct.decodeEnds(os.Stderr, len(out), decode)
 	if pool != nil && len(out) > 0 {
 		par, ser := pool.Regions()
 		fmt.Fprintf(os.Stderr, "cpu pool %.1f parallel and %.1f serial region(s) a decoded token\n",
@@ -1385,22 +1415,18 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 			fmt.Fprintf(os.Stderr, "  experts  %6.2f GiB in %6d request(s) over %d layer-step(s), %s blocked of which %s is I/O\n",
 				float64(by)/(1<<30), rd, calls, w.Round(time.Millisecond), io.Round(time.Millisecond))
 		}
+	} else if pc := st.PageCache(); pc != nil && m.Container != nil {
+		// No block page on the host's own frames (every block on a card, the
+		// CPU unlisted): the cards page through the process's cache, and its
+		// figures are what the file was read for.
+		fmt.Fprintf(os.Stderr, "pages    %.2f GiB read in %d request(s); %s\n",
+			float64(m.Container.ReadBytes())/(1<<30), m.PagerReads(), pc.Stats())
 	}
 	fmt.Fprintf(os.Stderr, "ids %v\n", append(append([]int32{}, ids...), out...))
 	// The op split, when asked for; useful at long context, where attention is
 	// the one O(S) op.
-	if names, ns := st.OpProfile(); ns[0] > 0 {
-		var tot int64
-		for _, v := range ns {
-			tot += v
-		}
-		fmt.Fprintf(os.Stderr, "per-op:")
-		for i, n := range names {
-			if ns[i] > 0 {
-				fmt.Fprintf(os.Stderr, "  %s %.1f%%", n, 100*float64(ns[i])/float64(tot))
-			}
-		}
-		fmt.Fprintln(os.Stderr)
+	if line := opSplit(st); line != "" {
+		fmt.Fprintf(os.Stderr, "per-op:%s\n", line)
 	}
 	return nil
 }
@@ -1606,7 +1632,7 @@ func commas(v uint64) string {
 // than in a second binary; see the package comment.
 func runCmd(args []string) error {
 	fs := flag.NewFlagSet("run", flag.ExitOnError)
-	dev := fs.String("devices", "auto", "auto|all|cpu|gpu[:N]|(cuda|vulkan|metal)[:DEVICE][=BYTES], comma-separated")
+	dev := fs.String("devices", deviceDefault("run"), "auto|all|cpu|gpu[:N]|(cuda|vulkan|metal)[:DEVICE][=BYTES], comma-separated")
 	layers := fs.Int("gpu-layers", -1, "cap the blocks offered to the device; -1 fits as many as the card holds")
 	grow := fs.Bool("gpu-grow", false, "start on the CPU and migrate blocks to the device while serving")
 	tuneSeam := fs.Bool("tune-seam", false, "measure whether fewer device blocks are faster, and relocate")
@@ -2018,11 +2044,6 @@ func modelOptions() []engine.Option {
 			os.Exit(2)
 		}
 		o = append(o, engine.WithKVType(t))
-	}
-	if v := os.Getenv("JITLLM_ATTN_PAIR"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil {
-			o = append(o, engine.WithAttnPair(n))
-		}
 	}
 	if os.Getenv("JITLLM_GROW_DEBUG") != "" {
 		o = append(o, engine.WithGrowDebug(true))

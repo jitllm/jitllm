@@ -13,6 +13,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
@@ -65,7 +66,7 @@ func TestEveryModelRunsOnACard(t *testing.T) {
 	defer func() { heldAfter(t, g, last, &held) }()
 	shard, shards := auditShard(t)
 	for k, src := range auditModels(t) {
-		if pick != "" && !strings.Contains(src.path, pick) || k%shards != shard {
+		if pick != "" && !src.named(pick) || k%shards != shard {
 			continue
 		}
 		if pick == "" && (!slow && src.size > 2<<30 || only && src.size <= 2<<30) {
@@ -80,7 +81,7 @@ func TestEveryModelRunsOnACard(t *testing.T) {
 			if src.hf {
 				path = jlmOfSafetensors(t, src.path)
 			} else {
-				p, err := convertPair(src.path, src.mmproj)
+				p, err := convertJoined(src.path, src.mmproj, src.head)
 				if errors.Is(err, convert.ErrNotImplemented) {
 					t.Skipf("NOT IMPLEMENTED (RULE 7 scope): %v", err)
 				}
@@ -100,6 +101,7 @@ func TestEveryModelRunsOnACard(t *testing.T) {
 				t.Fatalf("the converter accepted it and Open refused it: %v", err)
 			}
 			defer m.Close()
+			joinedHead(t, src, m)
 			if len(m.Cfg.Labels) != 0 {
 				tg, err := NewTagger(m, WithKVF16(false))
 				if err != nil {
@@ -158,7 +160,8 @@ func TestEveryModelRunsOnACard(t *testing.T) {
 				return
 			}
 			st := cardInstance(t, m, g)
-			defer st.Close()
+			closeSt := sync.OnceFunc(func() { st.Close() })
+			defer closeSt()
 			if m.Cfg.Head != nil {
 				formed, before := g.Stats().UnformedAtStep, cardDeclines(g)
 				for i := range 3 {
@@ -199,7 +202,7 @@ func TestEveryModelRunsOnACard(t *testing.T) {
 				}
 				finite(t, "Forward on the card", lg)
 			}
-			cardAgrees(t, m, g)
+			shipped := cardShipped(t, m, g)
 			if img != nil {
 				rows, err := testEncodePicture(st, img)
 				if err != nil {
@@ -221,6 +224,8 @@ func TestEveryModelRunsOnACard(t *testing.T) {
 			if !seen {
 				seen = composedOnTheCPU(st)
 			}
+			closeSt()
+			cardFloatAgrees(t, m, shipped)
 		})
 	}
 	if ran == 0 {
@@ -330,10 +335,10 @@ const cardFloatBand = 1e-4
 // model's every point to cardFloatBand.
 const cardWorst = 1.0
 
-// cardAgrees holds model m's logits on card g -- a prompt of text through
-// Prefill, then two decode steps of the text -- to the composed CPU's: the
-// forms as shipped to the CPU's as shipped within cardBand over a binary16
-// history, and the card's float forms to the CPU's float reference within
+// cardShipped and cardFloatAgrees hold model m's logits on card g -- a
+// prompt of text through Prefill, then two decode steps of the text -- to
+// the composed CPU's: the forms as shipped to the CPU's as shipped within
+// cardBand over a binary16 history, and the card's float forms to the CPU's float reference within
 // cardFloatBand over a float32 one. Where the shipped forms read past
 // cardFloatBand the float forms must read below them: the card ran float
 // activations. A model whose graph quantizes its rows (bitnet-b1.58's
@@ -341,24 +346,31 @@ const cardWorst = 1.0
 // both arms (2.2e-03 on bitnet-b1.58-2B-4T, the CPU's two arms 8.8e-04
 // apart; 2.8e-12 with the rounding taken out), and its float arm is held to
 // cardBand.
-func cardAgrees(t *testing.T, m *model.Model, g *gpu.GPU) {
+//
+// cardShipped is the shipped half, run while the caller's instance holds
+// g; it returns the series cardFloatAgrees reads. cardFloatAgrees opens a
+// tier of its own over the card for the float forms, so the caller runs it
+// once nothing of its own holds g: a model the card cannot hold whole has
+// filled it, and the second tier would open on what is left (a 138 MiB
+// budget on a 16 GiB card) or not open at all.
+func cardShipped(t *testing.T, m *model.Model, g *gpu.GPU) []float64 {
 	t.Helper()
-	toks := m.Vocab.Encode("The capital of France is Paris, and the river that runs through it is", true)
-	if len(toks) > 14 {
-		toks = toks[:14]
-	}
-	if len(toks) < 4 {
-		t.Fatalf("the text is %d tokens", len(toks))
-	}
-	shipped := cardSeries(t, m, g, toks, []Option{WithKVF16(true)})
+	shipped := cardSeries(t, m, g, cardText(t, m), []Option{WithKVF16(true)})
+	cardWithin(t, m, "as shipped", shipped, cardBand, false)
+	return shipped
+}
+
+// cardFloatAgrees is the float half, shipped the series cardShipped
+// returned.
+func cardFloatAgrees(t *testing.T, m *model.Model, shipped []float64) {
+	t.Helper()
 	fg, err := openGPU(t, gpu.WithConfig(func(c *gpu.Config) { c.ComposedFloat = true }))
 	if err != nil || fg == nil {
 		t.Fatalf("the card with float forms: %v", err)
 	}
 	defer fg.Close()
-	float := cardSeries(t, m, fg, toks, []Option{WithKVF16(false)}, withCPUFloat())
+	float := cardSeries(t, m, fg, cardText(t, m), []Option{WithKVF16(false)}, withCPUFloat())
 	t.Logf("the card against the CPU at each point: %.3e as shipped, %.3e float", shipped, float)
-	cardWithin(t, m, "as shipped", shipped, cardBand, false)
 	if quantizesRows(m) {
 		cardWithin(t, m, "float", float, cardBand, false)
 		return
@@ -367,6 +379,20 @@ func cardAgrees(t *testing.T, m *model.Model, g *gpu.GPU) {
 	if slices.Max(shipped) > cardFloatBand && !(slices.Max(float) < slices.Max(shipped)) {
 		t.Errorf("the float forms read %.3e, the shipped ones %.3e: the card did not run float activations", slices.Max(float), slices.Max(shipped))
 	}
+}
+
+// cardText is the prompt and steps cardShipped and cardFloatAgrees run: at most 14 tokens of
+// one sentence.
+func cardText(t *testing.T, m *model.Model) []int32 {
+	t.Helper()
+	toks := m.Vocab.Encode("The capital of France is Paris, and the river that runs through it is", true)
+	if len(toks) > 14 {
+		toks = toks[:14]
+	}
+	if len(toks) < 4 {
+		t.Fatalf("the text is %d tokens", len(toks))
+	}
+	return toks
 }
 
 // cardSeries is the NMSE at each point of toks's prompt and steps between
@@ -432,7 +458,8 @@ func heldAfter(t *testing.T, g *gpu.GPU, name string, held *[2]uint64) {
 	s := g.Stats()
 	now := [2]uint64{uint64(s.BudgetUsed), uint64(s.Allocated)}
 	if name != "" && (now[0] > held[0] || now[1] > held[1]) {
-		t.Errorf("after %s the card holds %d bytes charged and %d allocated, %d and %d before it", name, now[0], now[1], held[0], held[1])
+		t.Errorf("after %s the card holds %d bytes charged and %d allocated, %d and %d before it (KV %d, KV pool %d, recurrent %d, head %d, scratch %d, composed %d, banks %d, rounding %d)",
+			name, now[0], now[1], held[0], held[1], s.KVBytes, s.KVPoolBytes, s.RecBytes, s.HeadBytes, s.ScratchBytes, s.ComposedBytes, s.SharedBankBytes, s.RoundingBytes)
 	}
 	*held = now
 }
@@ -603,7 +630,7 @@ func everyModelRunsGenerated(t *testing.T, opts ...Option) {
 	shard, shards := auditShard(t)
 	for k, src := range auditModels(t) {
 		name := src.name
-		if pick != "" && !strings.Contains(src.path, pick) || k%shards != shard {
+		if pick != "" && !src.named(pick) || k%shards != shard {
 			continue
 		}
 		if pick == "" && only && src.size <= 2<<30 {
@@ -620,7 +647,7 @@ func everyModelRunsGenerated(t *testing.T, opts ...Option) {
 			if src.hf {
 				path = jlmOfSafetensors(t, src.path)
 			} else {
-				p, err := convertPair(src.path, src.mmproj)
+				p, err := convertJoined(src.path, src.mmproj, src.head)
 				if errors.Is(err, convert.ErrNotImplemented) {
 					why = err
 					t.Skipf("NOT IMPLEMENTED (RULE 7 scope): %v", err)
@@ -642,6 +669,7 @@ func everyModelRunsGenerated(t *testing.T, opts ...Option) {
 				t.Fatalf("the converter accepted it and Open refused it: %v", err)
 			}
 			defer m.Close()
+			joinedHead(t, src, m)
 			auditRun(t, m, instOpts...)
 			done = true
 			t.Run("composed-cpu", func(t *testing.T) { auditComposedCPU(t, name, path, opts...) })
@@ -909,8 +937,30 @@ type auditModel struct {
 	// mmproj is the catalog's projector for a vision model, converted with
 	// it into one container.
 	mmproj string
-	size   int64
-	hf     bool // a safetensors directory
+	// head is a prediction head published alone, joined to the trunk at
+	// path into one container (convert.WithHead).
+	head string
+	size int64
+	hf   bool // a safetensors directory
+}
+
+// joinedHead holds a head the sweep joined to its trunk to the container
+// carrying its prediction blocks past the trunk's.
+func joinedHead(t *testing.T, src auditModel, m *model.Model) {
+	t.Helper()
+	if src.head == "" {
+		return
+	}
+	if m.Cfg.NPredict == 0 {
+		t.Fatalf("%s joined to %s carries no prediction block", filepath.Base(src.head), filepath.Base(src.path))
+	}
+	t.Logf("%s joined to %s: %d trunk blocks and %d prediction block(s)",
+		filepath.Base(src.head), filepath.Base(src.path), m.Cfg.NLayer, m.Cfg.NPredict)
+}
+
+// named says whether the model's path, or its head's, contains s.
+func (m auditModel) named(s string) bool {
+	return strings.Contains(m.path, s) || m.head != "" && strings.Contains(m.head, s)
 }
 
 // libraryPath is where the model directory holds a catalog file: at its top,
@@ -963,13 +1013,15 @@ func auditShard(t *testing.T) (int, int) {
 // is.
 func auditModels(t *testing.T) []auditModel {
 	t.Helper()
-	return auditList(t, false)
+	return auditList(t, false, os.Getenv("JITLLM_AUDIT_MODEL") != "")
 }
 
 // auditList is auditModels' list. With towers set a file the box does not
 // hold fails only where it is a catalog model with a projector: the tower
-// gates read no text model and no safetensors fixture.
-func auditList(t *testing.T, towers bool) []auditModel {
+// gates read no text model and no safetensors fixture. With picked set the
+// gate runs only the models it picks, and holds each pick to a model it ran,
+// so a file the box does not hold is logged.
+func auditList(t *testing.T, towers, picked bool) []auditModel {
 	t.Helper()
 	var out []auditModel
 	add := func(name, p string, hf bool) {
@@ -993,7 +1045,7 @@ func auditList(t *testing.T, towers bool) []auditModel {
 	// hold fails here rather than leaving the list.
 	listed := map[string]bool{}
 	missing := t.Errorf
-	if os.Getenv("JITLLM_AUDIT_MODEL") != "" || testmodels.Free() {
+	if picked || testmodels.Free() {
 		missing = t.Logf
 	}
 	for _, lm := range library.Models() {
@@ -1103,6 +1155,26 @@ func auditList(t *testing.T, towers bool) []auditModel {
 			}
 			src, _, _ := statedSource(p)
 			out = append(out, auditModel{name: rel, path: p, size: size, mmproj: towerOf(src)})
+		}
+	}
+	// A prediction head published alone runs joined to the trunk the
+	// converter says it was exported beside (convert.TrunkOf), as `jitllm
+	// convert -head` joins them.
+	for i := range out {
+		m := &out[i]
+		if m.hf || !strings.HasSuffix(m.path, ".gguf") {
+			continue
+		}
+		beside, _ := filepath.Glob(filepath.Join(filepath.Dir(m.path), "*.gguf"))
+		trunk, err := convert.TrunkOf(m.path, beside)
+		switch {
+		case err != nil:
+			missing("%s: MODEL MISSING: %v", m.name, err)
+		case trunk != "":
+			m.head, m.path = m.path, trunk
+			if fi, err := os.Stat(trunk); err == nil {
+				m.size += fi.Size()
+			}
 		}
 	}
 	return out

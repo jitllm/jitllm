@@ -51,7 +51,7 @@ func TestPrefillStreamsCPUBlocks(t *testing.T) {
 	// block. The gate takes the least room, in blocks, at which the prompt
 	// streams.
 	specFor := func(room uint64) string {
-		return testdevices.Like(t, "cuda:0") + "=" +
+		return testdevices.One("cuda:0") + "=" +
 			strconv.FormatUint(probe.WeightBytes()/2+room*probe.WeightBytes()/uint64(probeLayers), 10)
 	}
 	spec := specFor(0)

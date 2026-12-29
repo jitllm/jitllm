@@ -548,10 +548,7 @@ func (m *matcher) nvalue(pos int, b *strings.Builder) (int, mstate) {
 			}
 		}
 	}
-	for _, w := range [3]struct {
-		words []string
-		json  string
-	}{{n.True, "true"}, {n.False, "false"}, {n.None, "null"}} {
+	for _, w := range [3]nvalueRow{{n.True, "true"}, {n.False, "false"}, {n.None, "null"}} {
 		for _, x := range w.words {
 			if strings.HasPrefix(t[pos:], x) {
 				b.WriteString(w.json)
@@ -579,6 +576,11 @@ func (m *matcher) nvalue(pos int, b *strings.Builder) (int, mstate) {
 		b.WriteString(strconv.FormatFloat(f, 'g', -1, 64))
 	}
 	return e, mOK
+}
+
+type nvalueRow struct {
+	words []string
+	json  string
 }
 
 // nstring reads a string at pos between one of the notation's quotes.

@@ -17,7 +17,7 @@ import (
 // word a lane and the gate fails.
 func TestDecodeAttentionReadsHistoryRuns(t *testing.T) {
 	r := Default()
-	dev := Device{Kind: DeviceGPU, Slots: 80 * 2048, Lanes: 32, Units: 80, Regs: 32, Shared: 96 << 10, ExactDiv: true,
+	dev := Device{Kind: DeviceGPU, Slots: 80 * 2048, Lanes: 32, Units: 80, Regs: 32, Shared: 96 << 10, GroupShared: 96 << 10, ExactDiv: true,
 		HalfPairs: true, VectorLoads: true}
 	form := func(off map[string]bool) (*Kernel, string) {
 		b := graph.New()

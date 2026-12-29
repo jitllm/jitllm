@@ -23,7 +23,7 @@ import (
 // tiledFormats are the weight formats the row-tile gates form a projection
 // over: a float matrix and the packed types of the served models.
 func tiledFormats() []quant.Type {
-	return []quant.Type{quant.F32, quant.Q8_0, quant.Q3_K, quant.Q4_K, quant.Q5_K, quant.Q6_K, quant.IQ4_XS, quant.Q2_K}
+	return []quant.Type{quant.F32, quant.Q8_0, quant.Q3_K, quant.Q4_K, quant.Q5_K, quant.Q6_K, quant.IQ4_NL, quant.IQ4_XS, quant.Q2_K, quant.MXFP8, quant.NVFP4}
 }
 
 // ffnBlock is a Llama-shaped block's MLP at the model's widths: a norm, gate
@@ -53,12 +53,12 @@ func ffnBlock(embd, ffn int) *graph.Graph {
 // held to its rows. With the pass off every row loads the weight itself, at
 // eight times the weight loads a row or more: the gate sees it.
 func TestRowTilesHoldTheOps(t *testing.T) {
-	cuda := composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32, Units: 80, ExactDiv: true}
+	cuda := composer.Device{Kind: composer.DeviceGPU, GroupShared: 48 << 10, Slots: 80 * 2048, Lanes: 32, Units: 80, ExactDiv: true}
 	formats := func(typ jlm.Type) map[jlm.Role]jlm.Type {
 		return map[jlm.Role]jlm.Type{jlm.RoleFFNGate: typ, jlm.RoleFFNUp: typ, jlm.RoleFFNDown: typ, jlm.RoleFFNNorm: jlm.TypeF32}
 	}
 	for _, typ := range []jlm.Type{jlm.TypeQ4S, jlm.TypeQ6S, jlm.TypeQ8} {
-		for _, d := range []composer.Device{cuda, {Kind: composer.DeviceGPU, Lanes: 32}} {
+		for _, d := range []composer.Device{cuda, {Kind: composer.DeviceGPU, GroupShared: 48 << 10, Lanes: 32}} {
 			for _, float := range []bool{false, true} {
 				// Siblings off: a launch of several projections holds the ops
 				// of each (TestCapacitySiblingsLaunchAsOneRow).
@@ -115,7 +115,7 @@ func TestRowTilesHoldTheOps(t *testing.T) {
 	// projections' loads a row grow by the tile's rows: eight times or more.
 	// Siblings off: WeightLoads counts a launch's every thread at each
 	// share's loads.
-	for _, d := range []composer.Device{cuda, {Kind: composer.DeviceGPU, Lanes: 32}} {
+	for _, d := range []composer.Device{cuda, {Kind: composer.DeviceGPU, GroupShared: 48 << 10, Lanes: 32}} {
 		for _, float := range []bool{false, true} {
 			loads := func(off bool) int {
 				reg := without("siblings")
@@ -284,7 +284,7 @@ func tiledWeights(t quant.Type, q layout.Quant, rows, k int, rng *rand.Rand) []b
 		}
 		return b
 	}
-	f16At := map[layout.Quant][]int{layout.Q8_0: {0}, layout.Q4_K: {0, 2}, layout.Q5_K: {0, 2}, layout.Q3_K: {108}, layout.Q6_K: {208}, layout.IQ4XS: {0}, layout.Q2K: {80, 82}}
+	f16At := map[layout.Quant][]int{layout.Q8_0: {0}, layout.Q4_K: {0, 2}, layout.Q5_K: {0, 2}, layout.Q3_K: {108}, layout.Q6_K: {208}, layout.IQ4XS: {0}, layout.Q2K: {80, 82}, layout.IQ4NLP: {0}}
 	nblk, bb := k/q.Elems(), q.BlockBytes()
 	raw := make([]byte, rows*nblk*bb)
 	rng.Read(raw)
@@ -292,6 +292,9 @@ func tiledWeights(t quant.Type, q layout.Quant, rows, k int, rng *rand.Rand) []b
 		for _, off := range f16At[q] {
 			binary.LittleEndian.PutUint16(raw[i*bb+off:], uint16(0x2000|rng.Intn(0x0C00)))
 		}
+	}
+	if t == quant.MXFP8 || t == quant.NVFP4 {
+		quant.PlantScales(t, raw, rng.Intn(16))
 	}
 	return raw
 }
@@ -365,7 +368,7 @@ func TestComposedGPURowTiles(t *testing.T) {
 						r = r.WithoutInt8(composer.DeviceGPU)
 					}
 					want := make([]float32, capacity*n)
-					if float || typ == quant.F32 {
+					if float || !composer.TakesInt8(typ) {
 						if err := oracle.MatMul(want, typ, w, x, capacity, n, k); err != nil {
 							t.Fatal(err)
 						}
@@ -482,7 +485,7 @@ func TestComposedGPURowTiles(t *testing.T) {
 // so it is not counted here. TestComposedGPURowTiles holds what the rows past a
 // call's write: nothing.
 func TestTiledRowsShareTheirAddresses(t *testing.T) {
-	d := composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32, Units: 80, Regs: 32, Shared: 96 << 10,
+	d := composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32, Units: 80, Regs: 32, Shared: 96 << 10, GroupShared: 96 << 10,
 		ExactDiv: true, Matrix: [3]int{16, 16, 16}, HalfPairs: true, VectorLoads: true}
 	formats := map[jlm.Role]jlm.Type{jlm.RoleFFNGate: jlm.TypeQ4S, jlm.RoleFFNUp: jlm.TypeQ4S, jlm.RoleFFNDown: jlm.TypeQ6S, jlm.RoleFFNNorm: jlm.TypeF32}
 	for _, R := range []int{4, 8, 16} {

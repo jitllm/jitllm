@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"os"
 	"path"
 	"path/filepath"
@@ -204,6 +205,10 @@ func WithDefaults(primary, legacy string) Option {
 	return func(o *options) { o.primary, o.legacy = primary, legacy }
 }
 
+// Default is the default address the options carry: DefaultAddr unless
+// WithDefaults moved it.
+func Default(opts ...Option) string { return optionsOf(opts).primary }
+
 // APIKey is the key the options carry.
 func APIKey(opts ...Option) string { return optionsOf(opts).key }
 
@@ -267,12 +272,34 @@ func BaseURL(addr string) string {
 	return "http://" + addr
 }
 
+// ConnectWait is how long a client waits for a connection: nothing taking
+// one by then is no jitllmd there.
+const ConnectWait = 2 * time.Second
+
+// AnswerWait is how long a jitllmd that took the connection has to answer.
+// Its first answer probes the devices and builds the capability manifest, so
+// it can take far longer than a later one, and a busy service is not an
+// absent one.
+const AnswerWait = 30 * time.Second
+
+// Asking bounds one question to a service: ConnectWait for a connection,
+// then AnswerWait for the answer.
+func Asking(ctx context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithTimeout(ctx, AnswerWait)
+	t := time.AfterFunc(ConnectWait, cancel)
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { t.Stop() }})
+	return ctx, func() {
+		t.Stop()
+		cancel()
+	}
+}
+
 // Probe asks addr whether a jitllmd answers there, through its capability
 // manifest (GET /v1/capabilities, which carries the build's version). A
 // refused connection, a timeout, or anything that is not that manifest is an
 // error, and the caller runs embedded.
 func Probe(ctx context.Context, addr string, opts ...Option) (Info, error) {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	ctx, cancel := Asking(ctx)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, BaseURL(addr)+"/v1/capabilities", nil)
 	if err != nil {
@@ -292,13 +319,7 @@ func Probe(ctx context.Context, addr string, opts ...Option) (Info, error) {
 	if resp.StatusCode != http.StatusOK {
 		return Info{}, fmt.Errorf("%s: /v1/capabilities answered %s, not a jitllmd", addr, resp.Status)
 	}
-	var m struct {
-		Schema    int `json:"schema"`
-		ServerAPI int `json:"server_api"`
-		Build     *struct {
-			Version string `json:"version"`
-		} `json:"build"`
-	}
+	var m probeM
 	if err := json.NewDecoder(resp.Body).Decode(&m); err != nil || m.Schema == 0 {
 		return Info{}, fmt.Errorf("%s: /v1/capabilities is not a jitllm manifest", addr)
 	}
@@ -307,6 +328,16 @@ func Probe(ctx context.Context, addr string, opts ...Option) (Info, error) {
 		in.Version = m.Build.Version
 	}
 	return in, Compatible(m.ServerAPI)
+}
+
+type probeM struct {
+	Schema    int         `json:"schema"`
+	ServerAPI int         `json:"server_api"`
+	Build     *probeBuild `json:"build"`
+}
+
+type probeBuild struct {
+	Version string `json:"version"`
 }
 
 // Locate is Probe that looks further when addr is DefaultAddr: a service

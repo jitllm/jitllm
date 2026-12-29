@@ -38,10 +38,81 @@ type formCache struct {
 	// fanned is the passes that walked their kernels side by side
 	// (eachKernelPar).
 	fanned atomic.Int64
+	// flight is the formations under way and the bursts held open
+	// (Registry.Burst), under mu, and memo the walks they share while any
+	// is (walkMemo): made by the first formation, dropped with the last of
+	// either, so the memo holds one burst's kernels and no more.
+	flight int
+	memo   atomic.Pointer[walkMemo]
+	// replays is the kernels a run of passes took from the memo, stood
+	// those of them whose names or values were not the walker's, walks
+	// those it walked.
+	replays, stood, walks atomic.Int64
+	// settled is the Simplify passes walks left out of kernels as a
+	// Simplify left them (walkKernel).
+	settled atomic.Int64
 	// forming is the time the formations took, in nanoseconds, summed over
 	// formations made side by side: what took's passes and lowerings are
 	// part of.
 	forming atomic.Int64
+}
+
+// enter is a formation starting: the burst's memo made if it has none.
+func (c *formCache) enter() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.flight++
+	if c.memo.Load() == nil {
+		if m, err := newWalkMemo(); err == nil {
+			c.memo.Store(m)
+		}
+	}
+}
+
+// hold is a burst held open: its memo made by the first formation in it.
+func (c *formCache) hold() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.flight++
+}
+
+// leave is a formation done: the memo dropped if it was the last.
+func (c *formCache) leave() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.flight--
+	if c.flight == 0 {
+		if m := c.memo.Swap(nil); m != nil {
+			m.drop()
+		}
+	}
+}
+
+// Burst holds r's burst open until end runs, end safe to call twice: the
+// walks its formations share (walkMemo) are kept across formations made one
+// after another inside it, as across those made side by side. A placement
+// holds one, so a block formed after another takes the walks the other
+// made however few goroutines the fan grants.
+func (r *Registry) Burst() (end func()) {
+	if r.cache == nil {
+		return func() {}
+	}
+	r.cache.hold()
+	var done atomic.Bool
+	return func() {
+		if !done.Swap(true) {
+			r.cache.leave()
+		}
+	}
+}
+
+// Replays is the kernels the registry's runs of passes took from the
+// kernels another walk made, and walks those they walked.
+func (r *Registry) Replays() (replays, walks int64) {
+	if r.cache == nil {
+		return 0, 0
+	}
+	return r.cache.replays.Load(), r.cache.walks.Load()
 }
 
 // ranCount is the count a pass walking its kernels side by side adds to; nil

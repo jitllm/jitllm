@@ -43,7 +43,7 @@ func TestPromptFormsFitTheWorkgroupsMemory(t *testing.T) {
 					for _, lanes := range []int{32, 1} {
 						_, codes, err := composer.Default().Form(composer.Request{Graph: &gr, Formats: formats,
 							Step:   composer.Step{Rows: rows, Page: 64, Keys: 2048, ActWindow: 32},
-							Device: composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: lanes}})
+							Device: composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: lanes, GroupShared: 48 << 10}})
 						if err != nil {
 							t.Fatalf("block %d at %d rows, %d lanes: %v", li, rows, lanes, err)
 						}

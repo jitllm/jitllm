@@ -68,7 +68,7 @@ func TestComposedGPUExperts(t *testing.T) {
 				dev.Matrix = [3]int{matrixTile().M, matrixTile().N, matrixTile().K}
 				rng := rand.New(rand.NewSource(71))
 				ran := 0
-				for _, typ := range []quant.Type{quant.Q8_0, quant.Q4_K, quant.Q6_K, quant.MXFP4, quant.IQ4_XS, quant.Q2_K} {
+				for _, typ := range []quant.Type{quant.Q8_0, quant.Q4_K, quant.Q6_K, quant.MXFP4, quant.IQ4_NL, quant.IQ4_XS, quant.Q2_K, quant.MXFP8, quant.NVFP4} {
 					if K%256 != 0 && typ != quant.Q8_0 {
 						continue
 					}
@@ -248,7 +248,7 @@ func TestComposedGPUExperts(t *testing.T) {
 							got := run(L)
 							e := min(gpuNMSE(got, ref[:L*P*rows]), gpuNMSE(got, ref8[:L*P*rows]))
 							switch {
-							case bank.grouped && vectorAt(L):
+							case bank.grouped && vectorAt(L) && composer.TakesInt8(typ):
 								e = gpuNMSE(got, ref8[:L*P*rows])
 							case bank.grouped:
 								e = gpuNMSE(got, ref[:L*P*rows])
