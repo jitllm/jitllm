@@ -30,3 +30,17 @@ func ActWindow(types []quant.Type) int {
 	}
 	return super
 }
+
+// CPUActWindow is the CPU device's window: ActWindow's, but 32 for a model
+// holding 2- or 3-bit weights (Q2_K, IQ1, IQ2, IQ3), whose int8 error at 256
+// is several times that at 32. The cards keep ActWindow, so the CPU and a
+// card agree on such a model within the coherence band, not token for token.
+func CPUActWindow(types []quant.Type) int {
+	for _, t := range types {
+		switch t {
+		case quant.Q2_K, quant.IQ1_S, quant.IQ1_M, quant.IQ2_XXS, quant.IQ2_XS, quant.IQ2_S, quant.IQ3_XXS, quant.IQ3_S:
+			return 32
+		}
+	}
+	return ActWindow(types)
+}

@@ -153,7 +153,7 @@ func (s *Instance) tablePlan(g *graph.Graph, rows int) nn.PartPlan {
 	if g == nil {
 		return nn.PartPlan{Skip: true}
 	}
-	return nn.PartPlan{Graph: g, Rows: rows, Seqs: 1, Marks: s.marksCap(), ActWindow: s.m.ActWindow}
+	return nn.PartPlan{Graph: g, Rows: rows, Seqs: 1, Marks: s.marksCap(), ActWindow: s.m.CPUActWindow}
 }
 
 // placeParts makes the instance's parts on the CPU device from partsPlan.

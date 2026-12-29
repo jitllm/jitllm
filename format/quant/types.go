@@ -28,6 +28,15 @@ const (
 	Q5_K Type = 13
 	Q6_K Type = 14
 	Q8_K Type = 15
+	// IQ2_XXS through IQ1_M are llama.cpp's 1- to 3-bit codebook formats, at
+	// its numbers.
+	IQ2_XXS Type = 16
+	IQ2_XS  Type = 17
+	IQ3_XXS Type = 18
+	IQ1_S   Type = 19
+	IQ3_S   Type = 21
+	IQ2_S   Type = 22
+	IQ1_M   Type = 29
 	// IQ4_NL is Q4_0's block with the nibble an index into a fixed
 	// non-linear table (IQ4NLValues). Qwen3.8-Flash-Next's n-gram table ships
 	// in it, read only by a row gather.
@@ -173,19 +182,19 @@ func typeName(t Type) (string, bool) {
 		return "Q6_K", true
 	case Q8_K:
 		return "Q8_K", true
-	case 16:
+	case IQ2_XXS:
 		return "IQ2_XXS", true
-	case 17:
+	case IQ2_XS:
 		return "IQ2_XS", true
-	case 18:
+	case IQ3_XXS:
 		return "IQ3_XXS", true
-	case 19:
+	case IQ1_S:
 		return "IQ1_S", true
 	case 20:
 		return "IQ4_NL", true
-	case 21:
+	case IQ3_S:
 		return "IQ3_S", true
-	case 22:
+	case IQ2_S:
 		return "IQ2_S", true
 	case IQ4_XS:
 		return "IQ4_XS", true
@@ -199,7 +208,7 @@ func typeName(t Type) (string, bool) {
 		return "I64", true
 	case 28:
 		return "F64", true
-	case 29:
+	case IQ1_M:
 		return "IQ1_M", true
 	case BF16:
 		return "BF16", true

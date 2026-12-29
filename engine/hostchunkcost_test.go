@@ -96,7 +96,7 @@ func TestHostPrefillChunkCost(t *testing.T) {
 	for i := 0; i < m.Cfg.NLayer; i++ {
 		kinds[fmt.Sprintf("%s/window=%d", m.Cfg.LayerKind(i), m.Container.Config().WindowAt(i))]++
 	}
-	fmt.Printf("layer kinds %v, int8 activation window %d\n", kinds, m.ActWindowOf())
+	fmt.Printf("layer kinds %v, int8 activation window %d\n", kinds, m.CPUActWindow)
 
 	total := chunkEnvInt("JITLLM_CHUNK_PROMPT", 4096)
 	depth := chunkEnvInt("JITLLM_CHUNK_DEPTH", 16384)

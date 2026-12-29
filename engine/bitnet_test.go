@@ -194,9 +194,9 @@ func bitnetViolations() []c6Violation {
 			// The window a projection's activations are quantized over is
 			// the model's, fixed at Open from its graphs: it moves with them.
 			undo := jlmMut(m, func(c *jlm.Config) { c.ActQuant = jlm.ActQuantNone })
-			was := m.ActWindow
-			m.ActWindow = m.ActWindowOf()
-			return func() { m.ActWindow = was; undo() }
+			was, wasCPU := m.ActWindow, m.CPUActWindow
+			m.ActWindow, m.CPUActWindow = m.ActWindowsOf()
+			return func() { m.ActWindow, m.CPUActWindow = was, wasCPU; undo() }
 		}},
 	}
 }

@@ -30,7 +30,7 @@ func (s *Instance) partPlan(g *graph.Graph, rows int, over map[jlm.Role]jlm.Type
 	if g == nil {
 		return nn.PartPlan{Skip: true}
 	}
-	p := nn.PartPlan{Graph: g, Rows: rows, ActWindow: s.m.ActWindow}
+	p := nn.PartPlan{Graph: g, Rows: rows, ActWindow: s.m.CPUActWindow}
 	p.Formats = map[jlm.Role]jlm.Type{}
 	f := s.m.Composing()
 	var l *model.Layer

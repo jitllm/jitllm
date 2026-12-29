@@ -892,9 +892,9 @@ type Model struct {
 	PosEmbd Tensor
 	Output  Tensor
 	Layers  []Layer
-	// actWindow is how many activation elements share one int8 scale, the
-	// same on every device (actWindowOf).
-	ActWindow int
+	// ActWindow is how many activation elements share one int8 scale on a
+	// card, CPUActWindow on the CPU (ActWindowsOf).
+	ActWindow, CPUActWindow int
 	// gc is where the weights live and what their budget leaves the
 	// collector (WithGCPlan).
 	Gc sched.GCPlan
@@ -1134,7 +1134,7 @@ func openContainer(path string, options ...Option) (*Model, error) {
 		return nil, err
 	}
 	m.Gc, m.chatClock = lo.gc, lo.ChatClock
-	m.ActWindow = m.ActWindowOf()
+	m.ActWindow, m.CPUActWindow = m.ActWindowsOf()
 	m.Id = newModelID()
 	m.runBase = len(m.Layers)
 	if otherRunBlocks(c) > 0 {
@@ -2910,11 +2910,12 @@ func containerShape(e *jlm.Entry) (Tensor, bool) {
 	return Tensor{E: e, Typ: typ, Rows: rows, K: int(e.Dims[0])}, true
 }
 
-// actWindowOf is the model's activation window (composer.ActWindow) over the
-// types of its matrices: for a model whose blocks quantize each row per
-// token (quantizesRows), one window over its widest row, so each 32-wide
-// block of a row carries the row's one scale.
-func (m *Model) ActWindowOf() int {
+// ActWindowsOf is the model's activation windows (composer.ActWindow, the
+// CPU's composer.CPUActWindow) over the types of its matrices: for a model
+// whose blocks quantize each row per token (quantizesRows), one window over
+// its widest row on every device, so each 32-wide block of a row carries the
+// row's one scale.
+func (m *Model) ActWindowsOf() (card, cpu int) {
 	maxK := 0
 	var types []quant.Type
 	for i := range m.Container.Entries() {
@@ -2924,9 +2925,10 @@ func (m *Model) ActWindowOf() int {
 		}
 	}
 	if m.quantizesRows() {
-		return (maxK + 31) / 32 * 32
+		w := (maxK + 31) / 32 * 32
+		return w, w
 	}
-	return composer.ActWindow(types)
+	return composer.ActWindow(types), composer.CPUActWindow(types)
 }
 
 // quantizesRows reports that a block's stated graph projects its rows' int8
