@@ -23,7 +23,7 @@ func (p *spinPlace) SpinFor(d time.Duration) { p.d = d }
 func TestSpinAcrossCoversTheCardsWait(t *testing.T) {
 	sp := &spinPlace{}
 	s := &Instance{}
-	s.places[routeLanes] = sp
+	s.setPlace(routeLanes, sp)
 	const wait = 3 * time.Millisecond
 	s.crossCall()
 	s.crossReturned()
