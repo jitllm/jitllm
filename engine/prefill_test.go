@@ -112,17 +112,19 @@ func prefillMatchesForward(t *testing.T, opts ...Option) {
 // to its own Forward loop on a card: its prompt past its sliding window
 // where windows, of at least least tokens, cut to rows tokens where rows is
 // not 0, and its whole prompt's attention on the matrix unit where it
-// attends.
+// attends. Its calls are of at most chunk rows, 64 where chunk is 0;
+// vector says its projections at that width are the vector band's on an
+// sm_70 card.
 type prefillArm struct {
-	name, path       string
-	windows, attends bool
-	rows, least      int
+	name, path               string
+	windows, attends, vector bool
+	rows, least, chunk       int
 }
 
-// recurrentPromptRows is the recurrent arm's least prompt: mamba-130m's
-// projections are narrow enough that the composer's model prices a prompt
-// of its 37 tokens below the matrix unit's tiles, every call in the vector
-// band, and 256 on it.
+// recurrentPromptRows is the recurrent arm's least prompt. mamba-130m's
+// projections are narrow: an sm_70 card's composer prices its calls of 64
+// rows below the matrix unit's tiles and runs them in the vector band, and
+// a call of 256 rows is past that band.
 const recurrentPromptRows = 256
 
 // prefillCardArms is the device arm's models.
@@ -130,7 +132,8 @@ func prefillCardArms() []prefillArm {
 	llama, gemma := testmodels.Path("Llama-3.2-1B-Instruct-Q4_K_M.gguf"), testmodels.Path("gemma-3-1b-it-Q4_K_M.gguf")
 	tiny, mamba := testmodels.Path("tinyllama-1.1b-q3_K_M.gguf"), testmodels.Path("mamba/mamba-130m-hf.Q8_0.gguf")
 	arms := []prefillArm{{name: "composed", path: llama, attends: true}, {name: "windowed", path: gemma, windows: true, attends: true},
-		{name: "tinyllama composed", path: tiny, attends: true}, {name: "recurrent", path: mamba, least: recurrentPromptRows}}
+		{name: "tinyllama composed", path: tiny, attends: true}, {name: "recurrent", path: mamba, least: recurrentPromptRows, vector: true},
+		{name: "recurrent/256-row calls", path: mamba, least: recurrentPromptRows, chunk: 256}}
 	for _, rows := range []int{2, 5, 9} {
 		arms = append(arms, prefillArm{name: fmt.Sprintf("recurrent/%d rows", rows), path: mamba, rows: rows})
 	}
@@ -159,16 +162,20 @@ func prefillOnCard(t *testing.T, dev string, arm prefillArm, opts ...gpu.Option)
 	if k, err := strconv.Atoi(os.Getenv("JITLLM_TEST_MINTOK")); err == nil && k > minTok {
 		minTok = k
 	}
-	// The prompt goes in chunks of at most 64 rows: the device reserves and
-	// warms the widths up to 64, each a form of the composer's.
+	// The prompt goes in chunks of at most chunk rows: the device reserves
+	// and warms the widths up to it, each a form of the composer's.
+	chunk := 64
+	if arm.chunk > 0 {
+		chunk = arm.chunk
+	}
 	opts = append([]gpu.Option{gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff),
-		gpu.WithConfig(func(c *gpu.Config) { c.PromptRows = 64 })}, opts...)
+		gpu.WithConfig(func(c *gpu.Config) { c.PromptRows = chunk })}, opts...)
 	g, err := openGPU(t, append(opts, testTierOpts(t)...)...)
 	if err != nil || g == nil {
 		noDevice(t, dev, err)
 	}
 	t.Cleanup(func() { g.Close() })
-	r := measurePrefill(t, m, minTok, arm.rows, func(s *Instance) {
+	r := measurePrefill(t, m, minTok, arm.rows, chunk, func(s *Instance) {
 		// A device that fails is an error here, never a sequence finished at home.
 		s.SetDeviceFallback(false)
 		if err := s.SetDevice(g); err != nil {
@@ -197,10 +204,15 @@ func prefillOnDevice(t *testing.T, dev string, arm prefillArm) {
 		t.Fatalf("the composer served the head %d times and declined it %d (%s)", hs, hd, declinesOf(st))
 	}
 	// A device whose matrix unit takes the composer's tiles runs the whole
-	// prompt's projections there; a call of a few rows runs in the band
-	// below the tiles.
+	// prompt's projections there; a call of a few rows, or of a width the
+	// card's band prices below the tiles, runs in the vector band. Another
+	// architecture's band ends at a width of its own.
 	mx := st.MatrixPart(nn.ComposedPrompt)
-	if arm.rows == 0 && strings.HasPrefix(dev, "cuda") && mx == 0 {
+	if arm.vector && strings.Contains(g.Name(), "(sm_70)") && mx != 0 {
+		t.Fatalf("%s: the prompt's %d composed block steps ran %d kernels on the matrix unit, "+
+			"where the card's band runs calls of this width in the vector form", dev, np, mx)
+	}
+	if arm.rows == 0 && !arm.vector && strings.HasPrefix(dev, "cuda") && mx == 0 {
 		t.Fatalf("%s: the prompt's %d composed block steps ran no kernel on the matrix unit", dev, np)
 	}
 	// And the prompt's attention, where a block's rows share their first
@@ -245,7 +257,7 @@ func prefillVsForwardOpts(t *testing.T, path string, exact bool, extra ...Option
 // least minTok tokens where minTok is not 0 (measurePrefill), and holds it
 // to the bar (prefillReading.hold).
 func prefillVsForwardModel(t *testing.T, m *model.Model, exact bool, minTok int, attach func(*Instance), io ...Option) {
-	measurePrefill(t, m, minTok, 0, attach, io...).hold(t, exact)
+	measurePrefill(t, m, minTok, 0, 64, attach, io...).hold(t, exact)
 }
 
 // prefillReading is how far a session fed its prompt by Prefill reads from
@@ -305,7 +317,7 @@ func (r prefillReading) hold(t *testing.T, exact bool) {
 // session given to attach first where it is not nil, over a prompt of at
 // least minTok tokens where minTok is not 0, cut to rows tokens where rows
 // is not 0.
-func measurePrefill(t *testing.T, m *model.Model, minTok, rows int, attach func(*Instance), io ...Option) prefillReading {
+func measurePrefill(t *testing.T, m *model.Model, minTok, rows, width int, attach func(*Instance), io ...Option) prefillReading {
 	t.Helper()
 	var err error
 	newState := func(n int) *Instance {
@@ -350,11 +362,11 @@ func measurePrefill(t *testing.T, m *model.Model, minTok, rows int, attach func(
 	}
 	batch := newState(len(ids) + 40)
 	defer batch.Close()
-	// A long prompt goes in prompts of 64 tokens, each a chunk of a width
+	// A long prompt goes in prompts of width tokens, each a chunk of a width
 	// the device warmed; one lengthened by JITLLM_TEST_MINTOK goes whole.
 	chunk := len(ids)
 	if minTok > 0 && os.Getenv("JITLLM_TEST_MINTOK") == "" {
-		chunk = 64
+		chunk = width
 	}
 	var got []float32
 	for off := 0; off < len(ids); off += chunk {
