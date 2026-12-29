@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"fmt"
 	"image"
 	"image/color"
 	"math"
