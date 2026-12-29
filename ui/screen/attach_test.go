@@ -32,7 +32,7 @@ func TestDropFilesRoutesPicturesToTheSession(t *testing.T) {
 	}
 }
 
-// Without a vision tower a picture is refused by name rather than attached to
+// For a model that accepts no images a picture is refused by name rather than attached to
 // a message that will then fail.
 func TestDropFilesRefusesAPictureWithoutAVisionModel(t *testing.T) {
 	sh := dropShell(t)

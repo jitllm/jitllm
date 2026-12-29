@@ -297,8 +297,6 @@ func kindName(k v1.BlockKind) string {
 		return "attention"
 	case v1.BlockKind_BLOCK_KIND_LINEAR:
 		return "linear"
-	case v1.BlockKind_BLOCK_KIND_VISION:
-		return "vision"
 	}
 	return "block"
 }

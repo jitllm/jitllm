@@ -93,6 +93,7 @@ message ModelInfo {
   // The container names no architecture: the model is its stated graph.
   reserved 4;
   reserved "architecture";
+  // Every block of the model, those a picture or a clip reaches included.
   int32 block_count = 5;
   int32 embedding_dim = 6;
   int32 context_length = 7;
@@ -106,20 +107,18 @@ message ModelInfo {
   int32 attention_blocks = 11;
   int32 linear_blocks = 12;
 
-  // Vision tower, when the container carries one. There is ONE container and
-  // one model; the tower is not a second model.
-  bool has_vision_tower = 13;
-  int32 vision_block_count = 14;
+  reserved 13, 14, 18;
+  reserved "has_vision_tower", "vision_block_count", "vision_page_size";
 
   // Chat template presence. A caller that asks for chat on a model with no
   // template gets a refusal, not a raw completion.
   bool chat_capable = 15;
   repeated string chat_template_names = 16;
 
-  // Pager geometry. `page_size` is fixed at conversion and a page holds a
-  // whole block, which is why residency is counted in whole blocks.
+  // Pager geometry. A page holds a whole block and its size is fixed at
+  // conversion, which is why residency is counted in whole blocks.
+  // `page_size` is the largest block page.
   ByteSize page_size = 17;
-  ByteSize vision_page_size = 18;
   ByteSize weight_bytes = 19;
 
   // How many sessions currently hold this model.
@@ -158,7 +157,7 @@ message ModelInfo {
   //                  MEDIUM or HIGH
   //   "json_schema"  response_format / json_schema constrained output
   //   "logprobs"     per-token log-probabilities
-  //   "vision"       chat pictures (the container carries a vision tower)
+  //   "vision"       chat pictures: the model accepts images
   //   "embeddings"   Embed (the container states a pooling)
   // An encoder has "embeddings" and nothing else.
   repeated string capabilities = 26;
@@ -247,8 +246,8 @@ message UnloadModelResponse {
 message ConvertRequest {
   // The GGUF to convert.
   string source_path = 1;
-  // An optional mmproj GGUF. The two-file contract dies at conversion: one
-  // container carries text and vision.
+  // An optional mmproj file. The two-file contract dies at conversion: one
+  // container holds both.
   string mmproj_path = 2;
   // Destination `.jlm`. Empty derives it from `source_path`.
   string output_path = 3;
@@ -295,8 +294,8 @@ message ChatMessage {
   string role = 1;
   string content = 2;
   // Pictures of this turn, in order, placed where the model's chat template
-  // puts its image markers (before the turn's text). Only a model whose
-  // container carries a vision tower takes them; any other refuses the
+  // puts its image markers (before the turn's text). Only a model that
+  // accepts images takes them; any other refuses the
   // request. Generate reads them; ApplyChatTemplate refuses them, since a
   // picture is rows of the prompt and not token ids.
   repeated ChatImage images = 3;

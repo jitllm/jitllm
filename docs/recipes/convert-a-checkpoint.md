@@ -11,7 +11,7 @@ Support is decided by the architecture, not the model's name. Three sources say
 which architectures convert, from the same lists in the converter:
 
 - [docs/models.md](../models.md): every GGUF architecture, Hugging Face class
-  and vision projector, and the models each covers (generated from the code).
+  and picture projector, and the models each covers (generated from the code).
 - `jitllm capabilities` and `docs/capabilities.json`, where the build has them:
   the same, machine-readable, with the API and backend facts beside it.
 - `jitllm library`: the catalog `convert` fetches by name, each one known to
@@ -68,7 +68,7 @@ jitllm convert -o models qwen3-0.6b
 Other sources (each downloads):
 
 ```text
-jitllm convert model.gguf mmproj.gguf out.jlm        # a GGUF and its vision projector: one container
+jitllm convert model.gguf mmproj.gguf out.jlm        # a GGUF and its picture projector: one container
 jitllm convert ./hf-checkpoint-dir out.jlm            # a Hugging Face directory (safetensors)
 jitllm convert -q8 ./hf-checkpoint-dir out.jlm        # the same, every matrix stored as Q8_0
 jitllm convert hf://Qwen/Qwen3-0.6B out.jlm           # a repository, read by range, no full download
@@ -112,7 +112,7 @@ jitllm run stories260K.gguf "Once upon a time"
 |---|---|---|
 | `GGUF architecture "X": its graph is not stated` | no library file states the architecture | choose a checkpoint of a stated architecture |
 | `missing block_count/embedding_length/head_count` | the GGUF's metadata is incomplete or for another architecture | re-download; a hand-edited GGUF is not a model |
-| `ErrNotImplemented` naming a projector | a vision projector outside the list | convert the text model alone |
+| `ErrNotImplemented` naming a projector | a picture projector outside the list | convert the text model alone |
 | a key spelled two ways that disagree is refused | the config contradicts itself | fix the config, or use the publisher's GGUF |
 | `no model directory here, so it lands beside the source` | a local file with no output path | give the output path or `-o DIR`, or set `JITLLM_MODELS` |
 | the download stops | network or Hugging Face rate limits | rerun the same command; it resumes |

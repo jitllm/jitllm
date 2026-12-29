@@ -336,7 +336,7 @@ func (s *ModelService) Convert(ctx context.Context, req *connect.Request[v1.Conv
 				OutputPath: dst,
 				OutputSize: pbBytes(size),
 				Detail: fmt.Sprintf("container v%d, %d block(s), page %s",
-					jlm.Version, r.h.NBlocks, humanBytes(r.h.PageSize)),
+					jlm.Version, r.h.NBlocks+r.h.NRunBlocks, humanBytes(max(r.h.PageSize, r.h.RunPageSize))),
 			})
 		}
 	}

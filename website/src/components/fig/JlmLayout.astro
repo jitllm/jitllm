@@ -7,8 +7,7 @@ const parts = [
   { id: 'vocab', name: 'vocab', w: 1, text: 'The tokenizer (vocabulary, merges, pre-tokenizer stages) and the chat templates.' },
   { id: 'table', name: 'tensors', w: 1, text: 'Every tensor\'s role, block, format, shape and span. Each span is 4096-byte aligned.' },
   { id: 'dense', name: 'dense', w: 1.4, text: 'Tensors that belong to no block: the embedding table, the output projection, the final norm. Read every token, so always resident.' },
-  { id: 'text', name: 'text pages', w: 3.4, pages: 8, cls: 'gpu', text: 'One page per block, each exactly PageSize bytes, padded at conversion. Block i is at DataOff + i × PageSize: an index, not a lookup.' },
-  { id: 'vis', name: 'vision', w: 2, pages: 3, cls: 'gpu2', text: 'The vision tower\'s blocks, in a page array of their own size: VisDataOff + i × VisPageSize.' },
+  { id: 'text', name: 'block pages', w: 3.4, pages: 8, cls: 'gpu', text: 'One page per block, padded at conversion, in up to two arrays of one page size each. Block i of an array is at its offset + i × its page size: an index, not a lookup.' },
   { id: 'exp', name: 'expert pages', w: 3, pages: 10, cls: 'disk', text: 'One page per (mixture block, expert), holding that expert\'s sheet of every bank: ExpDataOff + p × ExpPageSize. Evicted least recently used.' },
   { id: 'fp', name: 'fingerprint', w: 1, text: 'The host, device and build that wrote the file. Compared on load, never enforced.' },
 ]
@@ -45,14 +44,12 @@ const parts = [
     text-align: left; color: var(--text-2); background: var(--surface); border: 1px solid var(--line-strong); cursor: pointer;
   }
   .jlm-part.gpu { border-color: var(--gpu); background: color-mix(in srgb, var(--gpu) 14%, var(--surface)); }
-  .jlm-part.gpu2 { border-color: var(--gpu2); background: color-mix(in srgb, var(--gpu2) 14%, var(--surface)); }
   .jlm-part.disk { border-color: var(--disk); background: color-mix(in srgb, var(--disk) 14%, var(--surface)); }
   .jlm-part[aria-current='true'] { outline: 2px solid var(--text); outline-offset: -2px; color: var(--text); }
   .jlm-name { flex: 0 0 auto; font-size: 12px; }
   .jlm-pages { flex: 1; align-self: stretch; display: flex; gap: 2px; padding: 0.2rem 0; }
   .jlm-pages i { flex: 1; background: color-mix(in srgb, currentColor 18%, transparent); border: 1px solid color-mix(in srgb, currentColor 45%, transparent); }
   .jlm-part.gpu .jlm-pages i { color: var(--gpu); }
-  .jlm-part.gpu2 .jlm-pages i { color: var(--gpu2); }
   .jlm-part.disk .jlm-pages i { color: var(--disk); }
   .jlm-pages i:hover, .jlm-pages i.on { background: currentColor; }
   .jlm-desc { position: sticky; top: 5rem; margin: 1.2rem 0 0; font: 0.95rem/1.55 var(--sl-font); color: var(--text-2); }
@@ -62,8 +59,7 @@ const parts = [
 
 <script>
   const formula: Record<string, (i: number) => string> = {
-    text: (i) => `block ${i} lives at DataOff + ${i} × PageSize`,
-    vis: (i) => `vision block ${i} lives at VisDataOff + ${i} × VisPageSize`,
+    text: (i) => `block ${i} of its array lives at the array offset + ${i} × its page size`,
     exp: (i) => `expert page ${i} lives at ExpDataOff + ${i} × ExpPageSize`,
   }
   for (const fig of document.querySelectorAll<HTMLElement>('[data-fig="jlm"]')) {
