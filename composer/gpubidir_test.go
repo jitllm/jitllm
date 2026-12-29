@@ -70,8 +70,10 @@ func TestComposedGPUAttendBidirRows(t *testing.T) {
 // where seqs is 1, the device's matrix unit stated where unit is, each row
 // within win/2 of it either side where win is a window. Past 2048 rows -- a
 // workgroup's chunk of positions at most (Workgroups.Chunk) -- the form must
-// split the range; one sequence's runs on the unit where it is stated, in
-// tiles on the float units where it is not and they fit.
+// split the range; one sequence's runs on the unit where it is stated and
+// the form fits, in tiles on the float units where it is not and they fit.
+// A window the rows' positions bound (win past 0) is neither form's chain:
+// it runs the partitions.
 func gpuAttendBidir(t *testing.T, d backend.Device, R, dim, win, seqs int, unit bool) {
 	const heads = 16
 	keys := (R + 127) / 128 * 128
@@ -105,10 +107,10 @@ func gpuAttendBidir(t *testing.T, d backend.Device, R, dim, win, seqs int, unit 
 	if R > 2048 && !slices.Contains(passes, "splitrange") && !slices.Contains(passes, "flash") && !slices.Contains(passes, "tiles") {
 		t.Errorf("%d rows past a workgroup's chunk and the range is not split: the gate did not select the partitions", R)
 	}
-	if seqs == 1 && unit && !slices.Contains(passes, "flash") {
+	if seqs == 1 && win == 0 && unit && composer.FlashFits(R, heads, heads, dim, dim, false, dev) && !slices.Contains(passes, "flash") {
 		t.Errorf("one sequence's %d rows on a device stating its matrix unit, heads %d wide, and the attention is not on the unit", R, dim)
 	}
-	if seqs == 1 && !unit && composer.TilesFits(R, heads, heads, dim, dim, false, dev) && !slices.Contains(passes, "tiles") {
+	if seqs == 1 && win == 0 && !unit && composer.TilesFits(R, heads, heads, dim, dim, false, dev) && !slices.Contains(passes, "tiles") {
 		t.Errorf("one sequence's %d rows on a device stating no matrix unit, heads %d wide, and the attention is not in tiles", R, dim)
 	}
 
