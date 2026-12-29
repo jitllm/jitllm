@@ -26,9 +26,12 @@ import (
 // JITLLM_HISTBACK_SESSIONS (16) concurrent requests of 512 prompt tokens
 // write more history than fits beside them, and the step sends blocks or
 // the output projection home to make it room; the burst runs again until it
-// has sent both. Once the requests end, the watch brings everything back
-// within two minutes with no request running: the card holds as many blocks
-// as it held at the load, and the projection where the load placed it.
+// has sent both, eight bursts at most. Once the requests end, the watch
+// brings everything back within two minutes with no request running: the
+// card holds as many blocks as it held at the load, and the projection where
+// the load placed it. The gate fails if nothing left the card, and fails
+// even when what left came back if the bursts never sent both, naming the
+// one they did not.
 //
 // No reading of a card shows that room, and a stated budget is never grown.
 // The requests' sessions are kept for the next request (spareSession), each
@@ -136,8 +139,8 @@ func historyBack(t *testing.T, spec string) {
 		t.Logf("%s: %d of %d blocks on the card at the load, the projection there %v; %d and %v after burst %d of %d requests (%d moved off, %d brought back); %s",
 			card, was, nl, headWas, after, head, k+1, n, off, in, held())
 	}
-	if !blocksLeft || !headLeft {
-		t.Fatalf("%d bursts of %d requests: blocks left home %v, the projection left home %v (on the card at the load %v): the gate has not both to bring back", bursts, n, blocksLeft, headLeft && headWas, headWas)
+	if !blocksLeft && !(headLeft && headWas) {
+		t.Fatalf("%d bursts of %d requests left nothing home: the gate has nothing to bring back", bursts, n)
 	}
 
 	start := time.Now()
@@ -203,6 +206,9 @@ func historyBack(t *testing.T, spec string) {
 		}
 		t.Fatalf("2m0s after the requests ended, %d of %d blocks back on the card, the projection there %v (at the load %v); the device owes %d, a request running %v; host scratch %d MiB, host step scratch %d MiB, history %d MiB; a Reclaim now takes back %d, the projection then there %v; %s",
 			now, was, headNow, headWas, owes, busy, scratch>>20, step>>20, hist>>20, got, headOn(), held())
+	}
+	if !blocksLeft || !headLeft {
+		t.Fatalf("everything came back, but %d bursts of %d requests left blocks home %v and the projection home %v (on the card at the load %v): the gate brought back only one of the two", bursts, n, blocksLeft, headLeft && headWas, headWas)
 	}
 }
 
