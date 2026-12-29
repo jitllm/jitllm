@@ -20,8 +20,8 @@ import (
 // on a card with room and as the CPU.
 //
 // The streamed projection is a page: in for the call that reads it, and a
-// victim when a block's page-in wants its room, so on this budget every token
-// pages it in again (Stats.HeadPageIns). Its logits are the resident head's
+// victim when a block's page-in wants its room and no resident block is read
+// later, so on this budget it leaves and comes back (Stats.HeadPageIns). Its logits are the resident head's
 // (the same forms over the same bytes, so the same greedy token everywhere),
 // and against the CPU it stays in the band the resident head reads.
 // tinyllama ties nothing: its projection is no input row's table.
@@ -106,9 +106,11 @@ func TestTheHeadStreams(t *testing.T) {
 	if ss.HeadsStreamed == 0 {
 		t.Fatal("the head placed streamed is not a page: this arm ran a resident head")
 	}
-	// The first token finds it in from placement; every later one pages it
-	// in again, or the arm measured a head that never left.
-	if ss.HeadPageIns < len(ids)-1 || ss.HeadPageOuts < len(ids)-1 {
+	// The first token finds it in from placement. The victim is the page
+	// whose next use is furthest in the stated run order, so a token may
+	// keep the head where a block is read later than it; it must still
+	// leave and come back, or the arm measured a head that never left.
+	if ss.HeadPageIns < 1 || ss.HeadPageOuts < 1 {
 		t.Errorf("%d head page-in(s) and %d page-out(s) over %d tokens: the budget did not make it stream",
 			ss.HeadPageIns, ss.HeadPageOuts, len(ids))
 	}
