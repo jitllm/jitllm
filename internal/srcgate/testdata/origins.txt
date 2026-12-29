@@ -361,6 +361,8 @@ bug	composer/amdgpu/lower.go	"amdgpu: unmatched loop at op %d"
 limit	composer/amdgpu/target.go	"amdgpu: %q is not a gfx target"
 limit	composer/amdgpu/target.go	"amdgpu: %s predates the generations this lowering targets (gfx9 and later)"
 context	composer/compose.go	"%s: %w"
+bug	composer/compose.go	"it reads %s through parameter %d and writes it through parameter %d in one phase"	a pass bound one operand to two parameters a phase reads and writes: surplus threads clamp onto the last element, so the code races (RULE 13), and forming refuses it naming the kernel and the operand
+context	composer/compose.go	"jit: %s: %w"
 context	composer/compose.go	"jit: lowering %s: %w"
 bug	composer/compose.go	"jit: no lowering for %s"	a device kind the registry holds no lowering for: every device the backends open has one
 bug	composer/compose.go	"jit: no profile for %s"
