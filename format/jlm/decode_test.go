@@ -82,7 +82,10 @@ func TestDecodeMatchesThePacker(t *testing.T) {
 		return uint32(rng.IntN(2))<<15 | uint32(8+rng.IntN(15))<<10 | uint32(rng.IntN(1024))
 	}
 	checked := 0
-	for c := TypeNone + 1; c.Valid(); c++ {
+	for c := TypeNone + 1; c <= typeMax; c++ {
+		if !c.Valid() {
+			continue
+		}
 		l, ok := Layout(c)
 		q, packed := packerOf(c)
 		if !ok || !packed {
@@ -101,14 +104,20 @@ func TestDecodeMatchesThePacker(t *testing.T) {
 		}
 		p := planes{qs: make([]byte, 4*nq), d: make([]byte, 4*nd), sc: make([]byte, 4*nsc)}
 		for i := 0; i < nq; i++ {
-			binary.LittleEndian.PutUint32(p.qs[4*i:], rng.Uint32())
+			binary.LittleEndian.PutUint32(p.qs[4*i:], finiteE4M3(rng.Uint32(), l.E4M3))
 		}
 		for i := 0; i < nsc; i++ {
-			binary.LittleEndian.PutUint32(p.sc[4*i:], rng.Uint32())
+			v := rng.Uint32()
+			if l.RowScale {
+				v = math.Float32bits(float32(0.25 + rng.Float64()))
+			}
+			binary.LittleEndian.PutUint32(p.sc[4*i:], v)
 		}
 		for i := 0; i < nd; i++ {
 			var w uint32
 			switch {
+			case l.ScaleE4M3:
+				w = finiteE4M3(rng.Uint32(), true)
 			case l.E8M0:
 				for s := 0; s < 4; s++ {
 					w |= uint32(110+rng.IntN(30)) << (8 * s)
@@ -202,7 +211,10 @@ func TestDecodeVerbatimMatchesTheDecoders(t *testing.T) {
 func TestDecodeWordIsFourCodes(t *testing.T) {
 	rng := rand.New(rand.NewPCG(3, 4))
 	stated := 0
-	for c := TypeNone + 1; c.Valid(); c++ {
+	for c := TypeNone + 1; c <= typeMax; c++ {
+		if !c.Valid() {
+			continue
+		}
 		l, ok := Layout(c)
 		if !ok {
 			continue
@@ -233,4 +245,19 @@ func TestDecodeWordIsFourCodes(t *testing.T) {
 	if stated < 5 {
 		t.Fatalf("DecodeWord states %d types", stated)
 	}
+}
+
+// finiteE4M3 is w with each byte the FP8-E4M3 fn variant's NaN pattern made
+// finite, where its bytes are E4M3 values: the oracle reads the pattern as
+// the checkpoint's NaN, the container as 480.
+func finiteE4M3(w uint32, e4m3 bool) uint32 {
+	if !e4m3 {
+		return w
+	}
+	for s := 0; s < 32; s += 8 {
+		if w>>s&0x7F == 0x7F {
+			w ^= 1 << s
+		}
+	}
+	return w
 }

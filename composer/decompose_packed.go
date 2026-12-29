@@ -209,10 +209,11 @@ func decomposeMatVecDecoded(rows, k int, wo Operand, x, out Operand, R int) (Pri
 // weight's bias times the input's codes' sum over the sub-block. An input
 // the graph states as codes (graph.ElemI8) is its own int8 form, of no
 // window and no scale: the sum is the codes' product with the weight. ok is
-// false where the format's sub-blocks do not sit in the form's windows.
+// false where the format's sub-blocks do not sit in the form's windows,
+// and where its codes are no integers (TypeLayout.E4M3).
 func decomposeMatVecInt8(o graph.Op, c *Context, wo Operand, l jlm.TypeLayout) (prims []Prim, ok bool) {
 	w, q, v := o.Weight[0], c.Int8, o.In[0]
-	if q == nil || q.Word != 4 || l.Sub%q.Sums != 0 || w.K%(l.Sub*l.SuperSub) != 0 {
+	if q == nil || q.Word != 4 || l.E4M3 || l.Sub%q.Sums != 0 || w.K%(l.Sub*l.SuperSub) != 0 {
 		return nil, false
 	}
 	codes := c.Graph.Values[v].Elem == graph.ElemI8

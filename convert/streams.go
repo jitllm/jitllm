@@ -7,12 +7,14 @@ import (
 )
 
 // storeRowTables stores as row tables the model-level tensors of s that c's
-// statements gather a row at a time (jlm.Streams.RowsGathered).
+// statements gather a row at a time (jlm.Streams.RowsGathered), each as
+// jlm.RowTableType of its type.
 func storeRowTables(c *jlm.Config, s *source) {
 	rs := c.Streams.RowsGathered()
 	for i := range s.Tensors {
 		if t := &s.Tensors[i]; t.Block == jlm.DenseBlock && slices.Contains(rs, t.Role) {
 			t.RowTable = true
+			t.Type = jlm.RowTableType(t.Type)
 		}
 	}
 }
