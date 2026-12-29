@@ -43,7 +43,7 @@ func TestDropFilesRefusesAPictureWithoutAVisionModel(t *testing.T) {
 	if got := sh.Store.Attach.Get(); len(got) != 0 {
 		t.Errorf("attached %v to a model that cannot see", got)
 	}
-	if got := sh.Store.Status.Get(); !strings.Contains(got, "vision") {
+	if got := sh.Store.Status.Get(); !strings.Contains(got, "does not accept images") {
 		t.Errorf("status = %q; the refusal must say why", got)
 	}
 }
