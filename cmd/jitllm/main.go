@@ -652,6 +652,15 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 	// to be attached before the device is chosen or the blocks grow in while
 	// serving.
 	attached := !grow && kvCacheDir == "" && kvBudget == 0
+	t1 := time.Now()
+	// run's instances share one CPU device, so a generation instance
+	// (generationInstance) takes the model's forms and frames st formed.
+	cd, err := engine.OpenCPU(opts...)
+	if err != nil {
+		return err
+	}
+	defer cd.Close()
+	opts = append(opts, engine.WithCPU(cd))
 	iopts := opts
 	if attached {
 		open := func() (nn.LayerDevice, error) {
@@ -660,7 +669,6 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		}
 		iopts = append(slices.Clip(opts), engine.WithAttach(open, gpuLayers))
 	}
-	t1 := time.Now()
 	st, err := engine.NewInstance(m, max(len(ids)+extra, len(wids))+n+1, iopts...)
 	if err != nil {
 		return err
@@ -674,6 +682,15 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		return err
 	}
 	defer leases.Unserve(st)
+	// The generation instance, where one is made, closes after the session
+	// whose history it holds and before st.
+	var gen *engine.Instance
+	defer func() {
+		if gen != nil {
+			leases.Unserve(gen)
+			gen.Close()
+		}
+	}()
 	sess, err := leases.NewSession(st.MaxSeq())
 	if err != nil {
 		return err
@@ -791,6 +808,17 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		st.SetSeamTuning(tuneSeam)
 		st.SetDeviceFallback(!noFallback)
 		st.SetRelocate(relocate)
+		if !grow && specOpts == nil {
+			if gen, err = generationInstance(m, st, dev, gpuLayers, maxmem, leases, opts); err != nil {
+				return err
+			}
+			if gen != nil {
+				gen.SetDeviceFallback(!noFallback)
+				gen.SetRelocate(relocate)
+				fmt.Fprintf(os.Stderr, "generation %d/%d blocks on %s, an instance of its own: the prompt's instance holds %d with room for a prompt chunk\n",
+					gen.GPULayers(), c.NLayer, devName, st.GPULayers())
+			}
+		}
 		fmt.Fprintf(os.Stderr, "device %s: %d/%d blocks", devName, st.GPULayers(), c.NLayer)
 		// With no block placed, print the tier's own reason, so a capability
 		// gap does not read as a memory gap.
