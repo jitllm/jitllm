@@ -20,12 +20,18 @@ import (
 // one sheet's global for another's rows parts from the oracle.
 func fp8Bank(t *testing.T, ty jlm.Type, sheets, rows, k int, rng *rand.Rand) ([3][]uint32, []float32) {
 	t.Helper()
+	blocks, want := fp8Blocks(t, ty, sheets, rows, k, rng)
+	return fp8Pack(t, ty, blocks, sheets, rows, k), want
+}
+
+// fp8Blocks is fp8Bank's weights as the container stores them, a row's
+// blocks after the row before, and the oracle's values.
+func fp8Blocks(t *testing.T, ty jlm.Type, sheets, rows, k int, rng *rand.Rand) ([]byte, []float32) {
+	t.Helper()
 	want := make([]float32, sheets*rows*k)
 	var blocks []byte
 	var err error
-	q := layout.MXFP8P
 	if ty == jlm.TypeNV4P {
-		q = layout.NVFP4P
 		codes := make([]byte, sheets*rows*k/2)
 		for i := range codes {
 			codes[i] = byte(rng.Uint32())
@@ -70,6 +76,16 @@ func fp8Bank(t *testing.T, ty jlm.Type, sheets, rows, k int, rng *rand.Rand) ([3
 	if err != nil {
 		t.Fatal(err)
 	}
+	return blocks, want
+}
+
+// fp8Pack is a bank's container blocks in the planes the device reads.
+func fp8Pack(t *testing.T, ty jlm.Type, blocks []byte, sheets, rows, k int) [3][]uint32 {
+	t.Helper()
+	q := layout.MXFP8P
+	if ty == jlm.TypeNV4P {
+		q = layout.NVFP4P
+	}
 	var planes [3][]uint32
 	per := len(blocks) / sheets
 	for s := range sheets {
@@ -82,7 +98,7 @@ func fp8Bank(t *testing.T, ty jlm.Type, sheets, rows, k int, rng *rand.Rand) ([3
 	if len(planes[2]) == 0 {
 		planes[2] = []uint32{0}
 	}
-	return planes, want
+	return planes
 }
 
 // fp8Ref is each of rows output rows' dot of the dequantized weights w
