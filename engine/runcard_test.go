@@ -1,11 +1,13 @@
 package engine
 
 import (
+	"fmt"
 	"image"
 	"image/color"
 	"math"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
@@ -44,9 +46,12 @@ func onTheCPU(s *Instance, ks []int, f func()) {
 	f()
 }
 
-// requirePartsOn holds run tr's head and taps to where its last block is:
-// every one a part of card g, each run there by the encode that moved
-// g's served rows from served, where on; none where not.
+// requirePartsOn holds run tr's head and taps to the blocks they read.
+// Where on, every block is on card g: every one is a part of g, each run
+// there by the encode that moved g's served rows from served. Where not,
+// each goes with its own block: a part of a card only where the block it
+// reads is on one, and where that block is, a part of the card or declined
+// there by name.
 func requirePartsOn(t *testing.T, s *Instance, tr *runState, g *gpu.GPU, on bool, served int) {
 	t.Helper()
 	want, ran := 1+len(tr.run.Graphs.Taps), g.Stats().Steps.Served[nn.PartRows]-served
@@ -56,9 +61,36 @@ func requirePartsOn(t *testing.T, s *Instance, tr *runState, g *gpu.GPU, on bool
 			partsOnCard(s, tr), want-1, s.declines)
 	case on && ran < want:
 		t.Fatalf("the card ran %d rows parts over a picture, not its head and %d taps", ran, want-1)
-	case !on && partsOnCard(s, tr) != 0:
-		t.Fatalf("%d of the run's head and taps are parts of a card its last block is not on", partsOnCard(s, tr))
+	case on:
+		return
 	}
+	held := 0
+	for _, k := range headAndTaps(tr) {
+		li := s.rowParts[k].block
+		carded, blockOn := s.rowsCardOf(k) != nil, onDevice(s, li)
+		if carded {
+			held++
+		}
+		switch {
+		case carded && !blockOn:
+			t.Fatalf("the part over rows reading block %d is a part of a card the block is not on", li)
+		case blockOn && !carded && !declinedPart(s, li):
+			t.Fatalf("block %d is on a card, and the part over rows reading it is neither a part of that card nor declined there (declined %v)", li, s.declines)
+		}
+	}
+	t.Logf("%d of the run's head and %d taps are parts of a card, each with the block it reads", held, len(tr.tapAt))
+}
+
+// declinedPart is whether the card declined the part over rows reading
+// block li by name.
+func declinedPart(s *Instance, li int) bool {
+	prefix := fmt.Sprintf("the part over rows of block %d runs on the CPU device", li)
+	for why := range s.declines {
+		if strings.HasPrefix(why, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // TestRunPartsShareTheCardsRoom places a picture run whose head and taps,
