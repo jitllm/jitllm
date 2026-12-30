@@ -3,17 +3,20 @@ package engine
 import (
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/nn"
 )
 
 // TestAPictureUnderACardBudget runs a picture prompt with the card's budget
-// below the model, so that some of the picture's blocks are on the card and
-// some of the model's own are not, and moves the seam under it. The
+// below the model and above it, and moves the seam under it, so that the
+// picture's blocks are on the card and the model's own are not: the budget
+// does it where the placement leaves them off, the seam at 0 everywhere. The
 // picture's blocks keep no history and are not under the seam: a placement
 // that fails or shrinks leaves them where they are, and the answer is the
 // CPU's. Without that,
@@ -29,16 +32,29 @@ func TestAPictureUnderACardBudget(t *testing.T) {
 			t.Fatal(err)
 		}
 		s.Reset()
+		// A refusal names the call that refused: never the reason the
+		// device held from an earlier call, a placement's among them.
+		before := ""
+		if e, ok := s.ld.(nn.ErrReporter); ok {
+			before = e.Err()
+		}
+		refused := func(err error) {
+			t.Helper()
+			if before != "" && strings.Contains(err.Error(), before) {
+				t.Fatalf("the refusal names the reason an earlier call left (%q), not its own: %v", before, err)
+			}
+			t.Fatal(err)
+		}
 		// Past a cache chunk of text before the picture, so a store has a
 		// prefix to give back.
 		head := slices.Repeat([]int32{1, 7, 3, 11}, 10)
 		lg, err := s.PrefillCachedMixed(model.Span{Tokens: head}, sp, model.Span{Tokens: []int32{3, 11}})
 		if err != nil {
-			t.Fatal(err)
+			refused(err)
 		}
 		out := [][]float32{slices.Clone(lg)}
 		if lg, err = s.Forward(5); err != nil {
-			t.Fatal(err)
+			refused(err)
 		}
 		return append(out, slices.Clone(lg))
 	}
@@ -70,7 +86,7 @@ func TestAPictureUnderACardBudget(t *testing.T) {
 				same(t, spec+" placed", ask(t, s))
 				run, own := placedBlocks(s, runOf(s, jlm.ReadsPixels)), s.GPULayers()
 				t.Logf("%s: %d of the picture's blocks and %d of %d others on the card", spec, run, own, nl)
-				below = below || own < nl
+				below = below || own < nl && run > 0
 				if run > 0 {
 					placed++
 					// The seam goes to nothing and back with the picture's
@@ -81,6 +97,10 @@ func TestAPictureUnderACardBudget(t *testing.T) {
 					if now := placedBlocks(s, runOf(s, jlm.ReadsPixels)); now != run {
 						t.Fatalf("%s: a seam move changed the picture's blocks on the card from %d to %d", spec, run, now)
 					}
+					if n := s.GPULayers(); n != 0 {
+						t.Fatalf("%s: the seam at 0 left %d of the model's own blocks on the card", spec, n)
+					}
+					below = true
 					s.SetGPULayers(nl)
 					same(t, spec+" seam back", ask(t, s))
 					if err := s.SetDevice(nil); err != nil {
@@ -109,7 +129,7 @@ func TestAPictureUnderACardBudget(t *testing.T) {
 				gd.Close()
 			}
 			if !below || placed == 0 || restored == 0 {
-				t.Fatalf("no budget left the model short of the card (%t) with a picture block on it (%d arms) and restored a prefix onto it (%d): the gate proved nothing", below, placed, restored)
+				t.Fatalf("no arm held the picture's blocks on the card with the model's own off it (%t), placed a picture block (%d arms) and restored a prefix onto it (%d): the gate proved nothing", below, placed, restored)
 			}
 		})
 	}

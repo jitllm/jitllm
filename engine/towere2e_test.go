@@ -255,20 +255,10 @@ func (x *e2eArm) run(m *model.Model, sp model.Span) [][]float32 {
 	return out
 }
 
-// towerOnCard is how many of s's tower blocks run on a card: the tower's
-// placed blocks, or a chain's blocks each a part of the device serving
-// picture rows (placeChain).
+// towerOnCard is how many of the blocks reading s's pictures run on a card:
+// placed there, or formed there as forms over their own rows.
 func towerOnCard(s *Instance) int {
-	if !pixelGraphs(s.m).Chain {
-		return runOn(s, runOf(s, jlm.ReadsPixels))
-	}
-	n := 0
-	for i := range pixelGraphs(s.m).Blocks {
-		if runOf(s, jlm.ReadsPixels).chainDev(i) != nil {
-			n++
-		}
-	}
-	return n
+	return placedBlocks(s, runOf(s, jlm.ReadsPixels))
 }
 
 // worstAgainst is the worst row's NMSE against ref's heads and the argmaxes

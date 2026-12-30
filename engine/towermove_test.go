@@ -50,7 +50,7 @@ func TestTowerBlocksMoveBetweenDevices(t *testing.T) {
 						t.Fatal(err)
 					}
 					rt := runOf(s, jlm.ReadsPixels)
-					if err := placeRunOn(s, jlm.ReadsPixels, d, nb); err != nil {
+					if err := placeRunOn(s, jlm.ReadsPixels, d, devName(dev), nb); err != nil {
 						t.Fatal(err)
 					}
 					if n := runOn(s, rt); n != nb {
@@ -65,7 +65,9 @@ func TestTowerBlocksMoveBetweenDevices(t *testing.T) {
 						}
 						return slices.Clone(rows), slices.Clone(encTaps)
 					}
+					served := d.Stats().Steps.Served[nn.PartRows]
 					card, cardDeep := encode("every block on " + dev)
+					requirePartsOn(t, s, rt, d, true, served)
 					if e, _ := nmseOf(card, want); math.IsNaN(e) || e > 1e-3 {
 						t.Fatalf("the tower on %s sits at NMSE %.3e from the CPU device's rows", dev, e)
 					}
@@ -79,6 +81,7 @@ func TestTowerBlocksMoveBetweenDevices(t *testing.T) {
 						t.Fatalf("%d of the tower's blocks are left on %s after a move to the CPU", n, dev)
 					}
 					cpu, cpuDeep := encode("moved to the CPU")
+					requirePartsOn(t, s, rt, d, false, 0)
 					if !slices.Equal(cpu, want) || !slices.Equal(cpuDeep, wantDeep) {
 						e, _ := nmseOf(cpu, want)
 						t.Fatalf("moved off %s to the CPU device, the rows sit at NMSE %.3e from a CPU instance's", dev, e)
@@ -90,7 +93,9 @@ func TestTowerBlocksMoveBetweenDevices(t *testing.T) {
 					if n := runOn(s, rt); n != nb {
 						t.Fatalf("%d of the tower's %d blocks came back to %s (declined %v)", n, nb, at, mv.Declined)
 					}
+					served = d.Stats().Steps.Served[nn.PartRows]
 					back, backDeep := encode("moved back to " + dev)
+					requirePartsOn(t, s, rt, d, true, served)
 					if !slices.Equal(back, card) || !slices.Equal(backDeep, cardDeep) {
 						e, _ := nmseOf(back, card)
 						t.Fatalf("back on %s, the rows sit at NMSE %.3e from the card's first rows", dev, e)
@@ -152,7 +157,7 @@ func towerAudioBlocksMoveBetweenDevices(t *testing.T) {
 			if slices.Equal(card, want) {
 				t.Fatalf("the audio rows on %s are the CPU device's to the bit: the gate cannot tell them apart", dev)
 			}
-			if err := s.PlaceChain(jlm.ReadsSamples, d, 0); err != nil {
+			if err := placeRunOn(s, jlm.ReadsSamples, d, devName(dev), 0); err != nil {
 				t.Fatal(err)
 			}
 			if n := placedBlocks(s, runOf(s, jlm.ReadsSamples)); n != 0 {
@@ -162,7 +167,7 @@ func towerAudioBlocksMoveBetweenDevices(t *testing.T) {
 				e, _ := nmseOf(cpu, want)
 				t.Fatalf("moved off %s to the CPU device, the rows sit at NMSE %.3e from a CPU instance's", dev, e)
 			}
-			if err := s.PlaceChain(jlm.ReadsSamples, d, nb); err != nil {
+			if err := placeRunOn(s, jlm.ReadsSamples, d, devName(dev), nb); err != nil {
 				t.Fatal(err)
 			}
 			if back := encode("moved back to " + dev); !slices.Equal(back, card) {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/jitllm/jitllm/format/jlm"
 )
@@ -659,4 +660,64 @@ func TestARunTheCacheHoldsInPartReadsOnlyTheRest(t *testing.T) {
 	if !bytes.Equal(next.Page(p)[half-cs:], fx.want[p][half-cs:]) {
 		t.Fatalf("expert page %d, part copied and part read, is not the file's", p)
 	}
+}
+
+// TestAReadAheadEndsBeforeItsFileCloses: a read ahead running when the last
+// instance lets its file go finishes the page it is reading before the cache
+// lets the file's frames go. Each round starts a read ahead over every expert
+// page and releases the file a little later than the last, so some rounds
+// release it while the read ahead is between pages.
+//
+// VIOLATION SIGNATURE. Without the cache waiting for the read ahead, the read
+// ahead marks its page filled in frames the release has emptied, and the
+// process dies of an index out of range in markFilled.
+func TestAReadAheadEndsBeforeItsFileCloses(t *testing.T) {
+	src, _ := mixedExpertSource(t)
+	path := filepath.Join(t.TempDir(), "m.jlm")
+	if _, err := jlm.Write(path, src, jlm.Fingerprint{Host: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	cut, whole := 0, 0
+	for r := range 400 {
+		pc := jlm.NewPageCache(jlm.AutoSize)
+		c, err := jlm.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pc.SetCeiling(1<<40, 0)
+		cv, err := pc.Frames(c, func(o ...jlm.FramesOption) (*jlm.Frames, error) { return jlm.NewFrames(c, o...) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		inst, err := cv.View(0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pages := c.NPages() - c.FirstExpertPage(0)
+		for p := c.FirstExpertPage(0); p < c.NPages(); p++ {
+			inst.UseExpertN(p, 4)
+		}
+		pc.SetReadAhead(true)
+		started := make(chan struct{})
+		read := make(chan int)
+		go func() {
+			close(started)
+			read <- pc.ReadAhead()
+		}()
+		<-started
+		time.Sleep(time.Duration(r%40) * time.Microsecond)
+		inst.Release()
+		c.Close()
+		switch n := <-read; {
+		case n > 0 && n < pages:
+			cut++
+		case n == pages:
+			whole++
+		}
+		pc.Close()
+	}
+	if cut == 0 {
+		t.Fatalf("no round released the file between two pages of its read ahead (%d read every page): this gate proved nothing", whole)
+	}
+	t.Logf("%d round(s) released the file between two pages of its read ahead, %d read every page first", cut, whole)
 }

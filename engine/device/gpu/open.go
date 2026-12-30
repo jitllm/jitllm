@@ -1309,9 +1309,10 @@ type Budget struct {
 	// weights, the head, the history, the recurrent state, the scratches and
 	// the driver's rounding of them.
 	Limit uint64
-	// Used is what it has charged against Limit now.
-	Used uint64
-	Why  string // where Limit came from, in words
+	// Used is what it has charged against Limit now, and Peak the most it
+	// has charged since Limit was set.
+	Used, Peak uint64
+	Why        string // where Limit came from, in words
 	// Floor is the memory the device keeps free (KeepFree), 0 none.
 	Floor uint64
 	Pool  string // the heap Limit is spent from
@@ -1397,7 +1398,7 @@ func (g *GPU) Budgets() []Budget {
 	out := make([]Budget, 0, len(g.devs))
 	for _, d := range g.devs {
 		d.mu.Lock()
-		b := Budget{Device: d.Stats.Device, Name: d.name, Limit: d.limit, Used: d.used, Why: d.why, Floor: d.floor}
+		b := Budget{Device: d.Stats.Device, Name: d.name, Limit: d.limit, Used: d.used, Peak: d.peak, Why: d.why, Floor: d.floor}
 		d.mu.Unlock()
 		if d.pool != nil {
 			b.Pool, b.PoolLimit, b.PoolUsed, b.Host = d.pool.Name(), d.pool.Limit(), d.pool.Used(), d.pool.Host()

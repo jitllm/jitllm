@@ -33,6 +33,14 @@ func (s *Instance) partsPlan() *nn.PartsPlan {
 		HeadNorm: fg.OutNorm != nil, HeadW: nn.PartWeights{Block: -1, Of: s.ws.tensors(-1, nil)},
 		Planes: s.c.Streams(), InPlanes: s.inPlanes(fg.CpuEmbed)}
 	part := func(g *graph.Graph, rows int) nn.PartPlan { return s.partPlan(g, rows, nil) }
+	if s.inRun() {
+		// A run's call reads its input rows and its rotary tables alone.
+		for i := range p.Head {
+			p.Head[i] = nn.PartPlan{Skip: true}
+		}
+		s.inputsPlan(p)
+		return p
+	}
 	head, hidden, li := s.ownHead()
 	if li >= 0 {
 		p.HeadW = nn.PartWeights{Block: li, Of: &blockOver{block: s.ws.tensors(li, s.layer(li)), rest: s.ws.tensors(-1, nil)}}
@@ -78,45 +86,7 @@ func (s *Instance) partsPlan() *nn.PartsPlan {
 		p.EntryW = nn.PartWeights{Block: s.lo, Of: s.ws.tensors(s.lo, s.layer(s.lo))}
 	}
 
-	p.Inputs[0] = part(fg.CpuEmbed, 1)
-	p.Inputs[1] = part(fg.CpuEmbed, cpuRowsCap)
-	p.Inputs[2], p.Inputs[3] = nn.PartPlan{Skip: true}, nn.PartPlan{Skip: true}
-	// A tower's rows are its entry's: the text model's given rows' graph
-	// (a position row, per-layer inputs) is not theirs, and run over them it
-	// wrote the text model's rows in their place.
-	given := fg.Given
-	if s.inRun() {
-		given = nil
-	}
-	if given != nil {
-		p.Inputs[2] = part(given, 1)
-		p.Inputs[3] = part(given, cpuRowsCap)
-	}
-	p.PleW = s.inputSideW()
-	p.Given, p.WritesX = given != nil, given != nil && (len(given.Out) > 1 || p.PleW == 0)
-	p.InputsW = nn.PartWeights{Block: cpuInputRows, Of: s.ws.tensors(cpuInputRows, nil)}
-
-	tabs := s.tableGraphs()
-	p.TableWidths = s.tabW[:]
-	p.Tables = make([]nn.TablePlan, len(tabs))
-	for i, g := range tabs {
-		// The tables are the model's rotaries; an instance whose config has
-		// none (a tower's) composes none.
-		if i < len(p.TableWidths) && p.TableWidths[i] == 0 {
-			p.Tables[i] = nn.TablePlan{One: nn.PartPlan{Skip: true}, Many: nn.PartPlan{Skip: true}}
-			continue
-		}
-		rows := cpuRowsCap
-		if s.inRun() {
-			rows = s.maxSeq
-		}
-		p.Tables[i] = nn.TablePlan{One: s.tablePlan(g, 1), Many: s.tablePlan(g, rows)}
-	}
-	p.TablePlanes = make([][]float32, len(tabs))
-	for i := range tabs {
-		p.TablePlanes[i] = s.tablePlanes(i)
-	}
-	p.TablesW = nn.PartWeights{Block: cpuTablesBlock, Of: s.ws.tensors(cpuTablesBlock, nil)}
+	s.inputsPlan(p)
 
 	for f := nn.KVF16; int(f) < nn.KVFormats; f++ {
 		narrow, widen, at := kvConvOps(f)
@@ -147,6 +117,52 @@ func (s *Instance) partsPlan() *nn.PartsPlan {
 	return p
 }
 
+// inputsPlan states p's input rows' parts and its rotary tables': the token
+// rows' and an embedding span's given rows' (a run's rows are its entry's,
+// copied in), and each rotary's table, one row's and a call's rows'.
+func (s *Instance) inputsPlan(p *nn.PartsPlan) {
+	fg := s.m.FrontGraphs()
+	p.Inputs[0] = s.partPlan(fg.CpuEmbed, 1, nil)
+	p.Inputs[1] = s.partPlan(fg.CpuEmbed, cpuRowsCap, nil)
+	p.Inputs[2], p.Inputs[3] = nn.PartPlan{Skip: true}, nn.PartPlan{Skip: true}
+	// A run's rows are its entry's: the model's given rows' graph (a
+	// position row, per-layer inputs) is not theirs, and run over them it
+	// wrote the model's rows in their place.
+	given := fg.Given
+	if s.inRun() {
+		given = nil
+	}
+	if given != nil {
+		p.Inputs[2] = s.partPlan(given, 1, nil)
+		p.Inputs[3] = s.partPlan(given, cpuRowsCap, nil)
+	}
+	p.PleW = s.inputSideW()
+	p.Given, p.WritesX = given != nil, given != nil && (len(given.Out) > 1 || p.PleW == 0)
+	p.InputsW = nn.PartWeights{Block: cpuInputRows, Of: s.ws.tensors(cpuInputRows, nil)}
+
+	tabs := s.tableGraphs()
+	p.TableWidths = s.tabW[:]
+	p.Tables = make([]nn.TablePlan, len(tabs))
+	for i, g := range tabs {
+		// The tables are the model's rotaries; a call whose blocks turn by
+		// none composes none.
+		if i < len(p.TableWidths) && p.TableWidths[i] == 0 {
+			p.Tables[i] = nn.TablePlan{One: nn.PartPlan{Skip: true}, Many: nn.PartPlan{Skip: true}}
+			continue
+		}
+		rows := cpuRowsCap
+		if s.inRun() {
+			rows = s.maxSeq
+		}
+		p.Tables[i] = nn.TablePlan{One: s.tablePlan(g, 1), Many: s.tablePlan(g, rows)}
+	}
+	p.TablePlanes = make([][]float32, len(tabs))
+	for i := range tabs {
+		p.TablePlanes[i] = s.tablePlanes(i)
+	}
+	p.TablesW = nn.PartWeights{Block: cpuTablesBlock, Of: s.ws.tensors(cpuTablesBlock, nil)}
+}
+
 // tablePlan is rotary table graph g as a part at rows rows, the most marks a
 // sequence holds the instance's.
 func (s *Instance) tablePlan(g *graph.Graph, rows int) nn.PartPlan {
@@ -157,25 +173,28 @@ func (s *Instance) tablePlan(g *graph.Graph, rows int) nn.PartPlan {
 }
 
 // placeParts makes the instance's parts on the CPU device from partsPlan.
-// The parts of its model's runs are placed with them the first time, and
-// kept: a run's forms and scratch are the instance's for its life.
+// Its parts over rows are placed with them the first time, and kept: their
+// forms and scratch are the instance's for its life. Each run's call is
+// placed its own input rows and rotary tables the same first time: the
+// call's frame reads them (callParts).
 func (s *Instance) placeParts() {
 	p := s.partsPlan()
-	if s.ownsRuns() && s.spanParts == nil {
-		p.Spans = s.spanPlans()
+	first := s.ownsRuns() && len(s.rowParts) == 0
+	if first {
+		p.Rows = s.rowsPlans()
 	}
-	pp := s.places[routeLanes].(nn.PartsPlacer).PlaceParts(p)
-	if p.Spans != nil {
-		s.spanParts, s.spanErr = pp.Spans, pp.SpanErr
-		for i := range s.encoders {
-			r := s.encoders[i].run
-			if r == nil || i >= len(pp.Spans) {
-				continue
+	pl := s.places[routeLanes].(nn.PartsPlacer)
+	pp := pl.PlaceParts(p)
+	if first {
+		for k := range s.rowParts {
+			if k < len(pp.RowsErr) {
+				s.rowParts[k].err = pp.RowsErr[k]
 			}
-			r.parts = pp.Spans[i]
-			// The run's call writes its own input rows and rotary tables.
-			if i < len(pp.SpanInputs) && pp.SpanInputs[i] != nil {
-				r.frame.inputs, r.frame.tables = pp.SpanInputs[i], pp.SpanTables[i]
+		}
+		for i := range s.encoders {
+			if tr := s.encoders[i].run; tr != nil {
+				tr.cpuRows = pp.Rows
+				s.callParts(tr, pl)
 			}
 		}
 	}
@@ -192,6 +211,20 @@ func (s *Instance) placeParts() {
 	}
 	s.kvConvs = pp.KVConv
 	s.kvConv = pp.KVConv[s.kvl.fmt]
+}
+
+// callParts places run tr's call its own input rows and rotary tables on
+// pl, planned in its frame (partsPlan): the frame reads them in place of
+// the instance's.
+func (s *Instance) callParts(tr *runState, pl nn.PartsPlacer) {
+	if tr.frame.hi <= tr.frame.lo {
+		return
+	}
+	s.enterCall(tr)
+	p := s.partsPlan()
+	s.leaveCall(tr)
+	pp := pl.PlaceParts(p)
+	tr.frame.inputs, tr.frame.tables = pp.Inputs, pp.Tables
 }
 
 // ownsRuns says the instance runs its model's runs (the encoders): the

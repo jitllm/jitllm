@@ -14,6 +14,7 @@ import (
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/nn"
 )
 
 // TestKimodoMotionSpeed times the golden's longest motion (300 frames) from
@@ -53,7 +54,7 @@ func TestKimodoMotionSpeed(t *testing.T) {
 			t.Fatalf("%s: %v", dev, err)
 		}
 		defer gd.Close()
-		if err := s.PlaceChain(jlm.ReadsRows, gd, len(rowsGraphs(m).Blocks)); err != nil {
+		if err := placeRunOn(s, jlm.ReadsRows, gd, devName(dev), len(rowsGraphs(m).Blocks)); err != nil {
 			t.Fatalf("%s: %v (%s)", dev, err, gd.Err())
 		}
 		where = dev
@@ -68,7 +69,6 @@ func TestKimodoMotionSpeed(t *testing.T) {
 	mr := runOf(s, jlm.ReadsRows).steps
 	tr := mr.tr
 	tg := rowsGraphs(s.m)
-	ch := tr.parts
 	nl := int(blocksOf(s.m, jlm.ReadsRows)) / 2
 	var entry, head time.Duration
 	stage := make([]time.Duration, 2)
@@ -98,19 +98,15 @@ func TestKimodoMotionSpeed(t *testing.T) {
 			li := tr.base + b
 			o := g.Values[g.Out[0]]
 			out := tr.act[(b+1)%2][:o.Rows*o.Width]
-			if dev := tr.chainDev(b); dev != nil {
-				n := g.Values[g.In[0]].Rows
-				if !dev.RunRows(tr.chainParts[b], n, tr.req[:tr.blockReq], tr.posTab[:n+1], nil, cur, out) {
-					t.Fatalf("block %d did not run on its device: %s", b, gd.Err())
-				}
-			} else {
-				w, err := tr.lease.Ensure(li)
-				if err != nil {
+			var w nn.Tensors
+			if s.rowsCardOf(tr.chainAt[b]) == nil {
+				var err error
+				if w, err = tr.lease.Ensure(li); err != nil {
 					t.Fatal(err)
 				}
-				if err := ch.ChainBlock(b, li, w, tr.req, tr.posTab, [][]float32{cur}, out); err != nil {
-					t.Fatal(err)
-				}
+			}
+			if err := chainBlock(tr, b, w, cur, out); err != nil {
+				t.Fatal(err)
 			}
 			if k < len(tg.HeadFrom) && tg.HeadFrom[k] == b {
 				copy(tr.kept[k], out)
@@ -122,7 +118,7 @@ func TestKimodoMotionSpeed(t *testing.T) {
 		th := time.Now()
 		tr.headIn[0] = cur
 		copy(tr.headIn[1:], tr.kept)
-		if err := ch.ChainHead(tr.req, tr.posTab, mr.words, tr.headIn, mr.out); err != nil {
+		if err := s.runRows(tr, tr.headAt, -1, tr.headN, nil, mr.words, mr.out, 0, tr.headIn); err != nil {
 			t.Fatal(err)
 		}
 		n := mr.frames * int(outOf(s.m, jlm.ReadsRows))
@@ -155,7 +151,7 @@ func TestKimodoMotionSpeed(t *testing.T) {
 		fmt.Fprintf(&b, "  stage %d: a block %.2f ms, %.1f GFLOP/s of its %.2f GFLOP\n", i, float64(d.Microseconds())/1e3/fs/float64(nl),
 			flops*fs*float64(nl)/d.Seconds()/1e9, flops/1e9)
 	}
-	if ct, ok := tr.parts.(*cpudev.SpanParts); ok && prof {
+	if ct, ok := tr.cpuRows.(*cpudev.RowParts); ok && prof {
 		type row struct {
 			name        string
 			calls       []int
@@ -163,7 +159,8 @@ func TestKimodoMotionSpeed(t *testing.T) {
 		}
 		by := map[string]*row{}
 		var tot int64
-		for _, f := range ct.ChainForms() {
+		for _, k := range tr.chainAt {
+			f := ct.Form(k)
 			for i := range f.Codes {
 				p := f.Codes[i].Profile()
 				r := by[p.Name]

@@ -21,6 +21,7 @@ import (
 	"github.com/jitllm/jitllm/engine/device/cpu"
 	"github.com/jitllm/jitllm/engine/device/cpudev"
 	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // Per-op timing, armed by WithProfile: each model keeps its own counters.
@@ -268,11 +269,10 @@ type Instance struct {
 	// inputs' rows in place (encodeSpans).
 	encoders []encoderRun
 	encSpans []model.Span
-	// spanParts is each run's parts on the CPU device, placed with the
-	// instance's other parts the first time they are placed (placeParts),
-	// spanErr why a run's did not compose.
-	spanParts []nn.SpanParts
-	spanErr   []error
+	// rowParts is each of the instance's parts over rows as a card runs it
+	// (rowsCard), planned with its other parts the first time they are
+	// placed (placeParts).
+	rowParts []rowsCard
 	// bidirAll makes a mixed prompt's every row one bidirectional run
 	// (bidirRuns): a non-causal decoder's prompt with pictures in it.
 	bidirAll bool
@@ -339,6 +339,8 @@ type Instance struct {
 	layers []model.Layer
 	heldLo int
 	bind   sync.Mutex
+	// order is the run order the instance states its devices (blockOrder).
+	order sched.Order
 	// owners are the devices this instance holds the model on, by route
 	// (holdOn): the attached device, and the CPU device for a root instance;
 	// each goes at Close.
@@ -1153,6 +1155,7 @@ func (s *Instance) Close() error {
 		s.draft.Close()
 		s.draft = nil
 	}
+	s.releaseAllRows()
 	for i := range s.encoders {
 		s.encoders[i].run.close()
 	}
@@ -1234,54 +1237,8 @@ func (s *Instance) attachBeside(open func() (nn.LayerDevice, error), max int) er
 	return err
 }
 
-// runsHome brings every run's blocks off the device they are on: each
-// let go on its call's view of it, and the view with them. A run's call
-// keeps no history past it, so nothing travels.
-func (s *Instance) runsHome() {
-	for i := range s.encoders {
-		s.runHome(s.encoders[i].run)
-	}
-	s.seamFrom()
-}
-
-// runHome is runsHome for run tr.
-func (s *Instance) runHome(tr *runState) {
-	if tr == nil || tr.sess.ld == nil {
-		return
-	}
-	s.enterCall(tr)
-	for li := s.lo; li < s.hi; li++ {
-		if s.devAt(li) {
-			s.ld.ReleaseLayers(li, li+1)
-			s.unmarkOnDev(li)
-		}
-	}
-	if v, ok := s.ld.(nn.Session); ok {
-		v.Detach()
-	}
-	s.ld, s.Session.tier = nil, nil
-	s.leaveCall(tr)
-}
-
-// placeRuns offers the blocks of each of the instance's runs to d, like any
-// other block, each in its call's frame through its call's view of d: no
-// cap of their own, the device's own memory deciding and WithPlacement
-// honoured. A chained run's blocks are offered as parts of the device's
-// rows beside that, because each is a form over its own grid rather than
-// the repeating unit PrepLayer names.
-func (s *Instance) placeRuns(d nn.LayerDevice) error {
-	for i := range s.encoders {
-		if err := s.placeRun(d, s.encoders[i].run); err != nil {
-			return err
-		}
-	}
-	s.seamFrom()
-	return nil
-}
-
 // seamFrom recounts the device's prefix of the call the instance runs from
-// its blocks' routes: after a block moves, and after a run's call, whose
-// offers counted from the run's first block.
+// its blocks' routes, after a block moves.
 func (s *Instance) seamFrom() {
 	n := s.lo
 	for n < len(s.blockRoutes) && s.blockRoutes[n] == routeView {
@@ -1290,90 +1247,10 @@ func (s *Instance) seamFrom() {
 	s.gpuLayers = n
 }
 
-func (s *Instance) placeRun(d nn.LayerDevice, tr *runState) error {
-	if tr == nil {
-		return nil
-	}
-	tg := tr.run.Graphs
-	if tr.frame.hi > tr.frame.lo {
-		s.enterCall(tr)
-		err := s.offerCall(d, -1)
-		s.leaveCall(tr)
-		if err != nil {
-			return fmt.Errorf("model: the blocks of the run reading %v: %w", tr.run.Decodes(), err)
-		}
-	}
-	if !tg.Chain {
-		return nil
-	}
-	dev, ok := d.(nn.RowsRunner)
-	n := len(tg.Blocks)
-	if !ok {
-		n = 0
-	}
-	if err := s.placeChain(tr, dev, n); err != nil {
-		return fmt.Errorf("model: the chained blocks of the run reading %v: %w", tr.run.Decodes(), err)
-	}
-	return nil
-}
-
-// offerCall offers the blocks of the call the instance runs (a run's,
-// enterCall) to d through the call's own view of it, in one placement of
-// their own: the first max of them, every one for -1, the device's memory
-// deciding.
-func (s *Instance) offerCall(d nn.LayerDevice, max int) error {
-	hi := s.hi
-	if max >= 0 && s.lo+max < hi {
-		hi = s.lo + max
-	}
-	ld := d
-	if a, ok := d.(nn.Attacher); ok {
-		ld = a.Attach()
-	}
-	rows, k := s.m.MaxMatVec()
-	ld.Reserve(rows, k)
-	s.setLD(ld)
-	s.Session.tier, s.Session.kvRoom = s.ldCand, 0
-	noRoom := s.headNoRoom
-	defer func() { s.headNoRoom = noRoom }()
-	s.placing, s.placeErr = true, nil
-	if pl, ok := ld.(nn.Placer); ok {
-		pl.BeginPlacement()
-		if pb, ok := ld.(nn.BlockPlanner); ok {
-			pb.PlanBlocks(hi, s.planHistory(hi), 0)
-		}
-		s.offerRuns(s.lo, hi)
-		if s.placeErr == nil {
-			s.placeErr = s.pageOnCards(s.lo, hi)
-		}
-		pl.EndPlacement()
-	} else {
-		s.offerRange(s.lo, hi)
-		if s.placeErr == nil {
-			s.placeErr = s.pageOnCards(s.lo, hi)
-		}
-	}
-	s.placing = false
-	if err := s.placeErr; err != nil {
-		s.placeErr = nil
-		return err
-	}
-	s.composeOnCards(s.lo, hi)
-	if pw, ok := d.(nn.KVPrewarmer); ok && !s.opt.noKVPrewarm {
-		for li := s.lo; li < s.hi; li++ {
-			if s.devAt(li) {
-				pw.PrewarmKV(min(s.maxSeq, nn.MaxDevicePrefillChunk))
-				break
-			}
-		}
-	}
-	return nil
-}
-
-// placePlanned offers blocks [s.lo, hi) to ld as one placement (pl).
-func (s *Instance) placePlanned(ld nn.LayerDevice, pl nn.Placer, hi int) {
-	pl.BeginPlacement()
-	defer pl.EndPlacement()
+// placePlanned offers blocks [s.lo, hi) to ld, a device placing them as
+// one placement (nn.Placer), inside the placement its caller opened.
+func (s *Instance) placePlanned(ld nn.LayerDevice, hi int) {
+	s.stateOrder(ld)
 	// The router spreads a model that fits over its devices instead of
 	// filling the first to the brim (gpu.GPU.PlanBlocks).
 	s.headNoRoom = false
@@ -1420,10 +1297,9 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) (err error) {
 	if later {
 		defer s.prepLeft()
 	}
-	// Every run's blocks come off the device they are on; they go where the
-	// text's do (placeRuns), and a chain's as parts of the device that
-	// serves its rows.
-	s.runsHome()
+	// The parts over rows go with their blocks (placeRows): off the device
+	// they are on, as the blocks come off it below.
+	s.releaseAllRows()
 	// MigrateKV moves float32: a binary16 or q8_0 history travels converted
 	// (Instance.moveKV).
 	// A binary16 cache keeps its format on every device, a card's pages
@@ -1432,14 +1308,19 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) (err error) {
 	// The history comes home before the device changes (or detaches), or the
 	// next tier would attend over empty buffers. SetGPULayers(0) is that walk
 	// in the right order, reused rather than restated.
-	if s.ld != nil && s.devCount() > 0 {
-		if s.SetGPULayers(0); s.devCount() != 0 {
+	if s.ld != nil && len(s.placedFrom(s.lo)) > 0 {
+		if s.SetGPULayers(0); len(s.placedFrom(s.lo)) != 0 {
 			// The old tier refused to give the history back, or a block is
 			// pinned there. Keeping it is the only correct answer -- moving on
 			// would silently discard it.
 			return fmt.Errorf("model: %d block(s) stay on the device attached now "+
-				"(pinned, or its history would not come home)", s.devCount())
+				"(pinned, or its history would not come home)", len(s.placedFrom(s.lo)))
 		}
+	}
+	// The blocks past the seam keep no history to bring home: they leave
+	// the device with the placement.
+	if top := s.blockTop(); s.ld != nil && top > s.hi {
+		s.ld.ReleaseLayers(s.hi, top)
 	}
 	// Another session's history the device still holds keeps it attached
 	// too: letting the device go gives back every session's history on it.
@@ -1494,13 +1375,9 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) (err error) {
 		p.HostFrames = s.fr.CacheView()
 	}
 	s.plan, s.ldCand = p, ld
-	// The runs' blocks are offered first, each in its call, as every block
-	// of the model is: they compete for the device's budget, count in the
-	// decline counters and relocate like any block.
-	if err := s.placeRuns(ld); err != nil {
-		return err
-	}
-	hi := s.hi
+	// Every block the instance holds is offered in the one placement below,
+	// the first max of them where a cap is set.
+	hi := s.blockTop()
 	if max >= 0 && s.lo+max < hi {
 		hi = s.lo + max
 	}
@@ -1537,8 +1414,56 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) (err error) {
 	defer func() { s.attaching, s.refused = false, nil }()
 	// The whole offer sequence is one decision: bracketed, so two instances
 	// attaching at once do not interleave their offers against one budget.
-	if pl, ok := ld.(nn.Placer); ok {
-		s.placePlanned(ld, pl, hi)
+	// The head is settled inside it, and the blocks it displaces go home in
+	// the same placement.
+	pl, _ := ld.(nn.Placer)
+	if pl != nil {
+		pl.BeginPlacement()
+	}
+	err = s.placeAttach(ld, pl != nil, hi)
+	if err == nil {
+		// The parts over rows take their room inside the placement, before
+		// the device forms the widths of what it holds past them.
+		s.placeRows()
+	}
+	if pl != nil {
+		pl.EndPlacement()
+	}
+	if err != nil {
+		s.SetGPULayers(0)
+		return err
+	}
+	s.placeRows()
+	if err := s.finishPlacement(); err != nil {
+		return err
+	}
+	s.placeDraft()
+	// After the blocks and the head have taken their room: the code of the
+	// blocks a card does not hold takes what they leave.
+	s.composeOnCards(s.lo, hi)
+	s.composeSplits(s.lo, hi)
+	// Last, so the blocks, the head and the prompt's scratch have taken their
+	// room first: the pool grows ahead into what is left, one prompt chunk's
+	// worth at most.
+	if pw, ok := d.(nn.KVPrewarmer); ok && s.devCount() > 0 && !s.opt.noKVPrewarm && !s.beside {
+		pw.PrewarmKV(min(s.maxSeq, nn.MaxDevicePrefillChunk))
+	}
+	// The experts' pages have the lowest use rate a byte: their space takes
+	// what all of that left.
+	if ss, ok := d.(nn.SpaceSizer); ok && s.devCount() > 0 && !s.beside {
+		ss.SizeSpaces()
+	}
+	s.settleDeclined(hi)
+	return nil
+}
+
+// placeAttach is an attach's one placement of blocks [s.lo, hi) on ld,
+// inside the placement its caller opened where ld places as one (placer):
+// the offers, the history written so far sent up to the blocks placed, and
+// the head.
+func (s *Instance) placeAttach(ld nn.LayerDevice, placer bool, hi int) error {
+	if placer {
+		s.placePlanned(ld, hi)
 	} else {
 		s.placing, s.placeErr = true, nil
 		s.offerNamed(s.lo, hi)
@@ -1550,7 +1475,6 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) (err error) {
 	}
 	if err := s.placeErr; err != nil {
 		s.placeErr = nil
-		s.SetGPULayers(0)
 		return err
 	}
 	// The history written so far goes up to the newly placed blocks, as
@@ -1583,26 +1507,6 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) (err error) {
 	// full every token, so moving it saves bytes whether or not the residual
 	// travels. PrepHead needs g.bs, which PrepLayer creates.
 	s.placeHead()
-	if err := s.finishPlacement(); err != nil {
-		return err
-	}
-	s.placeDraft()
-	// After the blocks and the head have taken their room: the code of the
-	// blocks a card does not hold takes what they leave.
-	s.composeOnCards(s.lo, hi)
-	s.composeSplits(s.lo, hi)
-	// Last, so the blocks, the head and the prompt's scratch have taken their
-	// room first: the pool grows ahead into what is left, one prompt chunk's
-	// worth at most.
-	if pw, ok := d.(nn.KVPrewarmer); ok && s.devCount() > 0 && !s.opt.noKVPrewarm && !s.beside {
-		pw.PrewarmKV(min(s.maxSeq, nn.MaxDevicePrefillChunk))
-	}
-	// The experts' pages have the lowest use rate a byte: their space takes
-	// what all of that left.
-	if ss, ok := d.(nn.SpaceSizer); ok && s.devCount() > 0 && !s.beside {
-		ss.SizeSpaces()
-	}
-	s.settleDeclined(hi)
 	return nil
 }
 
@@ -1734,6 +1638,7 @@ func (s *Instance) offerPlaced(pl nn.Placer, lo, hi int) {
 	pl.BeginPlacement()
 	defer pl.EndPlacement()
 	s.offerRange(lo, hi)
+	s.placeRows()
 }
 
 // placeHead puts the vocabulary projection on the device, giving up blocks to
@@ -1803,7 +1708,10 @@ func (s *Instance) placeHead() {
 		}
 		return
 	}
-	was := s.gpuLayers
+	// The head is bought with the blocks under the seam, the ones keeping a
+	// history; the blocks past them stay where the placement put them.
+	seam := func() int { return min(s.gpuLayers, s.hi) }
+	was := seam()
 	var streamed []int
 	// A block given back mid-sequence takes its history home first, and one
 	// restored takes it up again, as SetDeviceLayers' placement does:
@@ -1812,20 +1720,15 @@ func (s *Instance) placeHead() {
 	// the head does not fit).
 	restore := func() {
 		s.residentAgain(streamed)
-		if s.gpuLayers >= was {
+		from := seam()
+		if from >= was {
 			return
 		}
-		from := s.gpuLayers
-		// Placed again as a placement is: the device forms the blocks'
-		// prompt widths when it closes (EndPlacement), and a block offered
-		// outside one would compose them at the first prompt.
-		if pl, ok := s.ld.(nn.Placer); ok {
-			s.placing = true
-			s.offerPlaced(pl, from, was)
-			s.placing = false
-		} else {
-			s.offerRange(from, was)
-		}
+		// Inside the placement the head is settled in: the device forms the
+		// blocks' prompt widths when it closes (EndPlacement).
+		s.placing = true
+		s.offerRange(from, was)
+		s.placing = false
 		if s.pos == 0 {
 			return
 		}
@@ -1846,7 +1749,8 @@ func (s *Instance) placeHead() {
 		// the last resident mixture blocks: each stays on the card, its routed
 		// experts sent per token. Past them it is bought with the last blocks,
 		// as on a partial device, once the seam that opens is paid for.
-		if s.gpuLayers >= s.hi {
+		n := seam()
+		if n >= s.hi {
 			if li, ok := s.streamForHead(&budget); ok {
 				streamed = append(streamed, li)
 				continue
@@ -1859,28 +1763,28 @@ func (s *Instance) placeHead() {
 		}
 		// A block given up for the head runs on the CPU, which only a caller
 		// that listed it lets the engine choose.
-		if s.gpuLayers == s.lo+1 || !s.listed(routeLanes) {
+		if n == s.lo+1 || !s.listed(routeLanes) {
 			restore()
 			return
 		}
-		cost := s.m.BlockReadBytes(s.gpuLayers - 1)
+		li := n - 1
+		cost := s.m.BlockReadBytes(li)
 		if cost > budget {
 			restore()
 			return // the next block is worth more than what is left to gain
 		}
 		// A pinned block is not room to buy.
-		if s.pinnedOnDev(s.gpuLayers - 1) {
+		if s.pinnedOnDev(li) {
 			restore()
 			return
 		}
-		li := s.gpuLayers - 1
 		if s.pos > 0 && (!s.migrateKV(li, s.pos, false) || !s.migrateRec(li, false)) {
 			restore()
 			return
 		}
 		budget -= cost
 		s.shrinkOnDev(li)
-		s.ld.ReleaseLayers(s.gpuLayers, s.gpuLayers+1)
+		s.ld.ReleaseLayers(li, li+1)
 	}
 }
 
@@ -2444,6 +2348,12 @@ func (s *Instance) offerRange(lo, hi int) {
 		if s.devAt(li) {
 			continue
 		}
+		// A block that runs as one form over its own rows is offered as that
+		// form (offerForm).
+		if s.formOf(li) >= 0 {
+			s.offerForm(li, adm)
+			continue
+		}
 		// A block of a KV-sharing group is offered only with the rest of its
 		// group: a source and its readers share one history, so they are
 		// placed together or not at all (fixKVGroups).
@@ -2664,6 +2574,13 @@ func (s *Instance) offerHeld(rp nn.RunPlacer, runs [][2]int) []int {
 // Offered one card after another, each card's placement waited for the
 // last's, though nothing a card does at a placement reads another's.
 func (s *Instance) offerRuns(lo, hi int) {
+	// The blocks that run as one form over their rows are offered one at a
+	// time after the runs before them (offerForm).
+	if f := s.formsFrom(lo, hi); f < hi {
+		s.offerRuns(lo, f)
+		s.offerRange(f, hi)
+		return
+	}
 	rp, ok := s.ld.(nn.RunPlacer)
 	if !ok || s.opt.oneCardAtATime || s.opt.place != nil || s.offerOn != "" || s.spilling != 0 || s.readsAcross ||
 		expertsOnCPU(s.opt.experts) || s.pos > 0 {
@@ -2889,7 +2806,7 @@ func (s *Instance) planHistory(hi int) uint64 {
 	}
 	var n uint64
 	for li := 0; li < hi; li++ {
-		if c.LayerKind(li).Attends() {
+		if c.LayerKind(li).Attends() && !s.callOnly(li) {
 			n++
 		}
 	}
@@ -3060,12 +2977,31 @@ func (s *Instance) planFor(li int) *nn.LayerPlan {
 		plan.Windowed = readsRowWindows(plan.Graph)
 		plan.SWAWindow = 0
 	}
-	// What the block is composed from, for a device that composes it so.
-	if s.kv != nil && li < len(s.kv.layers) {
+	// What the block is composed from, for a device that composes it so:
+	// a block of a run's call as that call lays its rows out.
+	if tr := s.callAt(li); tr != nil {
+		s.enterCall(tr)
+		defer s.leaveCall(tr)
+	}
+	if s.kv != nil && li >= s.lo && li < s.hi {
 		spec := s.blockSpec(li)
 		plan.Spec = &spec
 	}
 	return &plan
+}
+
+// callAt is the run whose call block li runs in where the instance runs
+// another call, nil otherwise.
+func (s *Instance) callAt(li int) *runState {
+	if li >= s.lo && li < s.hi {
+		return nil
+	}
+	for i := range s.encoders {
+		if tr := s.encoders[i].run; tr != nil && tr.frame != s.callFrame && li >= tr.frame.lo && li < tr.frame.hi {
+			return tr
+		}
+	}
+	return nil
 }
 
 // runsWhole says block li runs as a non-causal block (nn.LayerPlan.NonCausal):
@@ -3086,6 +3022,11 @@ func (s *Instance) runsWhole(li int) bool {
 // callOnly says no later call reads block li's keys: its rows are a span's,
 // written by the call that encodes the span and read by that call alone.
 func (s *Instance) callOnly(li int) bool { return s.runBlock(li) }
+
+// callKeeps says the call's blocks keep a history a later call reads:
+// they are not blocks whose keys their call alone reads (callOnly), so the
+// device's history room is theirs to ask for.
+func (s *Instance) callKeeps() bool { return !s.callOnly(s.lo) }
 
 // place puts block li on route to, handing it over from the route it was on,
 // and recomputes gpuLayers as the contiguous prefix on the card's route (with
@@ -3190,6 +3131,9 @@ func (s *Instance) layer(li int) *model.Layer { return &s.layers[li-s.heldLo] }
 // holdsBlock reports that block li is one of the blocks the instance holds.
 func (s *Instance) holdsBlock(li int) bool { return li >= s.heldLo && li < s.heldLo+len(s.layers) }
 
+// blockTop is past the last block the instance holds.
+func (s *Instance) blockTop() int { return s.heldLo + len(s.layers) }
+
 // heldErr is why block li is not one the instance holds, nil when it is.
 func (s *Instance) heldErr(li int) error {
 	if !s.holdsBlock(li) {
@@ -3250,16 +3194,41 @@ func (s *Instance) devCount() int {
 // one placement, ended as an attach's is (nn.Placer): the device forms what
 // a prompt and a step of rows read over the blocks it now holds, so no step
 // after the move composes.
-func (s *Instance) prepDeviceRange(lo, n int) {
+func (s *Instance) prepDeviceRange(lo, n int, fresh []int) {
 	if pl, ok := s.ld.(nn.Placer); ok {
-		s.offerPlaced(pl, lo, n)
-	} else {
-		s.offerRange(lo, n)
+		pl.BeginPlacement()
+		defer pl.EndPlacement()
 	}
-	// Outside the blocks' placement, as at an attach: a head that does not fit
-	// takes its blocks back in a placement of its own, and one cannot open
-	// inside another.
+	s.offerRange(lo, n)
+	// The history goes up before the head is settled: a block the head
+	// displaces takes its history home.
+	s.historyUp(fresh)
 	s.placeHead()
+	s.placeRows()
+}
+
+// historyUp sends the history written so far up to the blocks of fresh the
+// device took. A block whose history does not move is given straight back,
+// with every block after it, whose history has not moved either: resident
+// weights with no history would attend over an empty cache.
+func (s *Instance) historyUp(fresh []int) {
+	for i, li := range fresh {
+		if !s.devAt(li) {
+			continue
+		}
+		if !s.migrateKV(li, s.pos, true) || !s.migrateRec(li, true) {
+			if s.opt.growDebug {
+				fmt.Fprintf(os.Stderr, "grow: MigrateKV(%d) failed at pos %d\n", li, s.pos)
+			}
+			for _, lj := range fresh[i:] {
+				if s.devAt(lj) {
+					s.ld.ReleaseLayers(lj, lj+1)
+					s.unmarkOnDev(lj)
+				}
+			}
+			return
+		}
+	}
 }
 
 // embed writes the token's embedding into the residual stream: the input
@@ -3381,7 +3350,7 @@ func (s *Instance) Reoffers() int { return s.devReoffered }
 // (devTier.kvFit), so an ask is cheap and a block moves only when not even one
 // more page fits.
 func (s *Instance) relocateFor(pos int) {
-	if s.ld == nil {
+	if s.ld == nil || !s.callKeeps() {
 		return
 	}
 	s.relocateHistory(pos, func() bool { return s.reserveKV(s.Session, pos) })
@@ -3710,7 +3679,7 @@ func (s *Instance) offerBytes(lo, hi int) uint64 {
 // Only a prompt that needs less gives room back, so a chat turn (which
 // re-prefills the whole conversation) does not bounce blocks.
 func (s *Instance) relocateFresh(total int) {
-	if !s.relocate || s.ld == nil || s.pos != 0 || !slices.Contains(s.moved, true) {
+	if !s.relocate || s.ld == nil || s.pos != 0 || !slices.Contains(s.moved, true) || !s.callKeeps() {
 		return
 	}
 	if t, ok := s.ld.(nn.KVTrimmer); ok {
@@ -3949,6 +3918,11 @@ func (s *Instance) SetGPULayers(n int) int {
 	defer s.settleHist()
 	// What an integrated GPU holds moved with the seam.
 	defer s.followSystem()
+	// The parts over rows go with their blocks.
+	defer s.placeRows()
+	// The seam is over the blocks keeping a history. The blocks past them
+	// read an input and keep none: the placement puts them, and they stay
+	// where it put them as the seam moves.
 	total := s.hi
 	if n < s.lo {
 		n = s.lo
@@ -3978,6 +3952,11 @@ func (s *Instance) SetGPULayers(n int) int {
 		s.releaseHome(n, total)
 		s.shrinkOnDev(n)
 	}
+	for k := range s.rowParts {
+		if c := &s.rowParts[k]; c.self && c.block >= n && c.block < total {
+			s.releaseRows(k)
+		}
+	}
 	if n > s.gpuLayers {
 		was := s.gpuLayers
 		// Only the blocks this call places get their history sent up: one
@@ -3989,29 +3968,9 @@ func (s *Instance) SetGPULayers(n int) int {
 				fresh = append(fresh, li)
 			}
 		}
-		s.prepDeviceRange(was, n)
+		s.prepDeviceRange(was, n, fresh)
 		if s.opt.growDebug && s.gpuLayers == was {
 			fmt.Fprintf(os.Stderr, "grow: PrepLayer(%d) declined\n", was)
-		}
-		for i, li := range fresh {
-			if !s.devAt(li) {
-				continue
-			}
-			if !s.migrateKV(li, s.pos, true) || !s.migrateRec(li, true) {
-				if s.opt.growDebug {
-					fmt.Fprintf(os.Stderr, "grow: MigrateKV(%d) failed at pos %d\n", li, s.pos)
-				}
-				// The block is resident but its history is not, so it would
-				// attend over an empty cache. Give it straight back, and every
-				// block placed after it, whose history has not moved either.
-				for _, lj := range fresh[i:] {
-					if s.devAt(lj) {
-						s.ld.ReleaseLayers(lj, lj+1)
-						s.unmarkOnDev(lj)
-					}
-				}
-				break
-			}
 		}
 	}
 	return s.gpuLayers
@@ -4762,7 +4721,9 @@ func (s *Instance) composeOnCards(lo, hi int) {
 	lis := make([]int, 0, hi-lo)
 	ps := make([]*nn.LayerPlan, 0, hi-lo)
 	for li := lo; li < hi; li++ {
-		lis, ps = append(lis, li), append(ps, s.planFor(li))
+		if s.formOf(li) < 0 {
+			lis, ps = append(lis, li), append(ps, s.planFor(li))
+		}
 	}
 	cc.ComposeCode(lis, ps)
 }

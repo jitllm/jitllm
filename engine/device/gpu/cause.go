@@ -195,11 +195,11 @@ func (g *GPU) errCause(sid uint64) nn.FailCause {
 	}
 }
 
-// resetCause forgets every device's last refusal kind, and session sid's, at
-// the head of a call, as resetRecSteps does for its count: a call that
-// refuses reads its own cause, not the one an earlier call left. A rows call
-// beside another (shared false) forgets only its session's: the device's own
-// may be the other call's.
+// resetCause forgets every device's last refusal kind, and session sid's
+// kind and reason, at the head of a call, as resetRecSteps does for its
+// count: a call that refuses reads its own cause and reason, not the ones an
+// earlier call left. A rows call beside another (shared false) forgets only
+// its session's: the device's own may be the other call's.
 func (g *GPU) resetCause(sid uint64, shared bool) {
 	for i := 0; ; i++ {
 		d := g.dev(i)
@@ -211,6 +211,49 @@ func (g *GPU) resetCause(sid uint64, shared bool) {
 		}
 		if ds := d.sessFor(sid); ds != nil {
 			ds.sessCause.Store(0)
+			ds.setOwn("")
+		}
+	}
+}
+
+// refuseCall records why session sid's call refused, where that session's
+// Err reads it: the zero session's rows call, or its own reason on the first
+// device.
+func (g *GPU) refuseCall(sid uint64, why string) {
+	if sid == 0 {
+		g.mu.Lock()
+		g.rows.err = why
+		g.mu.Unlock()
+		return
+	}
+	d := g.dev(0)
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	ds := d.sessOf(sid)
+	d.mu.Unlock()
+	ds.setOwn(why)
+}
+
+// callReason is whether session sid's call recorded a reason anywhere its
+// Err reads one.
+func (g *GPU) callReason(sid uint64) bool {
+	if sid == 0 {
+		g.mu.Lock()
+		e := g.rows.err
+		g.mu.Unlock()
+		if e != "" {
+			return true
+		}
+	}
+	for i := 0; ; i++ {
+		d := g.dev(i)
+		if d == nil {
+			return false
+		}
+		if ds := d.sessFor(sid); ds != nil && ds.ownErr() != "" {
+			return true
 		}
 	}
 }

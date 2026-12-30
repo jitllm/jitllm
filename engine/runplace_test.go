@@ -9,15 +9,15 @@ import (
 	"github.com/jitllm/jitllm/model"
 )
 
-// placedBlocks is how many of a tower run's blocks sit on a device: the
-// instance's own blocks, or a chain's parts.
+// placedBlocks is how many of run tr's blocks sit on a device.
 func placedBlocks(s *Instance, tr *runState) int {
 	if tr == nil {
 		return -1
 	}
-	n := runOn(s, tr)
-	for _, d := range tr.chainOn {
-		if d != nil {
+	lo, hi := runBlocks(s, tr)
+	n := 0
+	for li := lo; li < hi; li++ {
+		if onDevice(s, li) {
 			n++
 		}
 	}

@@ -271,20 +271,41 @@ func runBlockGraphSet(s *jlm.Source, r jlm.Reads, j int, enc string) {
 	}
 }
 
+// runBlocks is run tr's blocks: its call's, or the blocks it runs as forms
+// over their own rows.
+func runBlocks(s *Instance, tr *runState) (int, int) {
+	if len(tr.chainAt) > 0 {
+		lo := s.rowParts[tr.chainAt[0]].block
+		return lo, lo + len(tr.chainAt)
+	}
+	return tr.frame.lo, tr.frame.hi
+}
+
+// onDevice says block li runs on a device: placed there, or formed there
+// as one form over its own rows.
+func onDevice(s *Instance, li int) bool {
+	if k := s.formOf(li); k >= 0 {
+		return s.rowParts[k].part != nil
+	}
+	return s.devAt(li)
+}
+
 // runOn is how many of run tr's blocks a device holds, from its first on:
 // the run's seam.
 func runOn(s *Instance, tr *runState) int {
+	lo, hi := runBlocks(s, tr)
 	n := 0
-	for li := tr.frame.lo; li < tr.frame.hi && s.devAt(li); li++ {
+	for li := lo; li < hi && onDevice(s, li); li++ {
 		n++
 	}
 	return n
 }
 
-// placeRunOn puts the first n blocks of the run reading k on d and the rest
-// on the CPU device, the instance attached to d first where it is not: every
-// run's blocks go with it, the instance's own none.
-func placeRunOn(s *Instance, k jlm.Reads, d nn.LayerDevice, n int) error {
+// placeRunOn puts the first n blocks of the run reading k on the card d
+// names name and the rest on the CPU device, the instance attached to d
+// with none of its blocks first where it is not: the blocks move as any
+// block does (MoveBlocks).
+func placeRunOn(s *Instance, k jlm.Reads, d nn.LayerDevice, name string, n int) error {
 	if mt, ok := d.(nn.ModelTier); ok {
 		d = mt.ForModel(s.m.Id)
 	}
@@ -297,15 +318,30 @@ func placeRunOn(s *Instance, k jlm.Reads, d nn.LayerDevice, n int) error {
 	if tr == nil {
 		return fmt.Errorf("the instance runs no run reading %v", k)
 	}
-	if runOn(s, tr) == n {
-		return nil
+	lo, hi := runBlocks(s, tr)
+	if n > 0 {
+		mv, err := s.MoveBlocks(lo, lo+n, name)
+		if err != nil {
+			return err
+		}
+		if len(mv.Declined) > 0 {
+			return fmt.Errorf("%s declined blocks %v", name, mv.Declined)
+		}
 	}
-	s.runHome(tr)
-	s.enterCall(tr)
-	err := s.offerCall(d, n)
-	s.leaveCall(tr)
-	s.seamFrom()
-	return err
+	if lo+n < hi {
+		if _, err := s.MoveBlocks(lo+n, hi, nn.CPU); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// chainBlock runs block j of run tr, which runs as one form over its own
+// rows, from in into out where it is placed, its tensors w on the CPU
+// device.
+func chainBlock(tr *runState, j int, w nn.Tensors, in, out []float32) error {
+	g := tr.run.Graphs.Blocks[j]
+	return tr.inst.runRows(tr, tr.chainAt[j], tr.base+j, g.Values[g.In[0]].Rows, w, nil, out, 0, [][]float32{in})
 }
 
 // inCall runs the instance in run tr's call until the function it returns.

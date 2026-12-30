@@ -178,17 +178,7 @@ func TestEveryModelRunsOnACard(t *testing.T) {
 			var img image.Image
 			if pixelGraphs(m) != nil {
 				img = auditPicture(t)
-				// A chain's blocks run as parts over their own grids, each on
-				// the device chainOn names (nil: the CPU device).
-				n := runOn(st, runOf(st, jlm.ReadsPixels))
-				if pixelGraphs(m).Chain {
-					n = 0
-					for _, d := range runOf(st, jlm.ReadsPixels).chainOn {
-						if d != nil {
-							n++
-						}
-					}
-				}
+				n := placedBlocks(st, runOf(st, jlm.ReadsPixels))
 				if n != len(pixelGraphs(m).Blocks) {
 					t.Fatalf("the card took %d of the tower's %d blocks: %v (%s)", n, len(pixelGraphs(m).Blocks), st.DeviceDeclines(), g.Err())
 				}

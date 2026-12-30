@@ -54,7 +54,7 @@ func (g *devTier) mixParts(p *nn.RowsPart) (composedPart, error) {
 		if headRole(r) || len(v) == 0 {
 			continue
 		}
-		buf, err := g.rowsVector(p.Graph.Block, r, v)
+		buf, err := g.rowsVector(p, r, v)
 		if err != nil {
 			return composedPart{}, fmt.Errorf("the head's mix: %v: %w", r, err)
 		}

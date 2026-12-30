@@ -540,6 +540,7 @@ bug	composer/decompose_uniform.go	"a uniform of %d inputs into %d outputs"
 bug	composer/decompose_uniform.go	"a uniform of %d keys under a counter of %d"
 bug	composer/form.go	"jit: %d kernels lowered to %d codes"
 bug	composer/form.go	"jit: a request with no graph"
+bug	composer/form.go	"jit: block %d formed at %d rows feeds the grid %%%s of %d rows, which reads %d of the step's"	a form at fewer rows than a grid it makes reads; a part whose graph states a grid is formed at its stated rows (gpu rowsWidths), so asking fewer is an invariant broken
 context	composer/form.go	"jit: cannot form %s at %d rows on %s: %w"	names the part whose composition failed; the failure is the wrapped error's, under its own phrase
 context	composer/form.go	"jit: cannot form %s: %w"	names the part whose composition failed; the failure is the wrapped error's, under its own phrase
 bug	composer/form.go	"jit: no profile for %s"
@@ -973,20 +974,11 @@ bug	engine/device/cpudev/lanes.go	"cpudev: row %d's session has no calls on the 
 bug	engine/device/cpudev/lanes.go	"cpudev: rows with a head are the head's call"
 bug	engine/device/cpudev/lanes.go	"model: block %d reads its rows' tokens, which the step gives none of"
 context	engine/device/cpudev/placeparts.go	"the readout's weights: %w"
+bug	engine/device/cpudev/rowparts.go	"the CPU device has no part over rows %d of %d"	the caller runs only the parts it planned
+context	engine/device/cpudev/rowparts.go	"the part over rows %d's weights: %w"
+context	engine/device/cpudev/rowparts.go	"the part over rows of block %d: %w"
 bug	engine/device/cpudev/runner.go	"cpudev: block %d's form takes no selection of %d given in place of its own"
 skip	engine/device/cpudev/runner.go	"cpudev: the block's selection differs from the one given in place of it"	the card runs the step whole, every miss filled
-context	engine/device/cpudev/spanparts.go	"its weights: %w"
-bug	engine/device/cpudev/spanparts.go	"the span has no chained block %d"
-bug	engine/device/cpudev/spanparts.go	"the span has no tap %d"
-bug	engine/device/cpudev/spanparts.go	"the span's %d classes state %d classes' band scratch"
-bug	engine/device/cpudev/spanparts.go	"the span's %d taps read %d tensors"
-context	engine/device/cpudev/spanparts.go	"the span's block %d: %w"
-context	engine/device/cpudev/spanparts.go	"the span's entry band: %w"
-bug	engine/device/cpudev/spanparts.go	"the span's entry has no band form %d for class %d"
-bug	engine/device/cpudev/spanparts.go	"the span's entry has no form for class %d's samples of format %d"	the span's parts form an entry for every class its geometry states and every sample format at placement: an index past them is the caller's check
-context	engine/device/cpudev/spanparts.go	"the span's entry: %w"
-context	engine/device/cpudev/spanparts.go	"the span's head: %w"
-context	engine/device/cpudev/spanparts.go	"the span's tap %d: %w"
 bug	engine/device/cpudev/tables.go	"model: the grid table on the CPU turns %d rows, a picture's %d"
 bug	engine/device/cpudev/tables.go	"model: the rotary table %d on the CPU: %d values for %d rows of %d"
 context	engine/device/cpudev/tables.go	"model: the rotary table %d on the CPU: %s: %w"
@@ -1282,6 +1274,8 @@ bug	engine/device/gpu/picrows.go	"not held: %s"
 fault	engine/device/gpu/picrows.go	"reading the block's entry into the card's frames failed"
 bug	engine/device/gpu/picrows.go	"the composed picture rows: %d live rows of the %d the form holds, in %d values of its %d"	a picture's live rows past its form's, or a call of other than the values the form reads, both of which the tower forms at placement: an invariant
 context	engine/device/gpu/picrows.go	"the composed picture rows: %v"
+limit	engine/device/gpu/picrows.go	"the rows part needs %d bytes on the card, %d of %d used"
+refusal	engine/device/gpu/picrows.go	"the rows part reads no rows a call hands the card, only the call's words"	a card's rows parts read the rows a call hands it and no table of an input's words: an entry over those words runs composed on the CPU device
 bug	engine/device/gpu/picrows.go	"the rows read %v, which the model hands no tensor of"
 context	engine/device/gpu/reckeep.go	"recurrent restore: %v"
 bug	engine/device/gpu/reckeep.go	"recurrent restore: block %d kept no row %d"
@@ -1495,8 +1489,6 @@ input	engine/forward.go	"model: the placement names block %d of %d"
 context	engine/forward.go	"the draw"
 context	engine/forward.go	"the greedy token"
 bug	engine/forward.go	"model: %d rotary tables, past the %d a call carries"	the front end states at most nn.MaxRopeTables rotaries; one more is a front end the call's array was not grown for
-context	engine/forward.go	"model: the blocks of the run reading %v: %w"
-context	engine/forward.go	"model: the chained blocks of the run reading %v: %w"
 bug	engine/histcross.go	"model: block %d's history is read across the CPU and a card, and the device keeps no copy of a history"
 context	engine/histcross.go	"model: block %d's positions %d..%d would not come from its card to the CPU device's copy: %s"
 bug	engine/histcross.go	"model: block %d's positions %d..%d would not go into the CPU device's copy"
@@ -1656,6 +1648,9 @@ bug	engine/probe/resident.go	"probe: %s states no units to count its residency o
 context	engine/route.go	" across sessions"
 input	engine/route.go	"model: row %d is of another model's session"
 context	engine/route.go	"model: the device refused blocks [%d,%d) for %d rows%s: %s"	the device's reason, recorded where it declines
+fault	engine/runcard.go	"model: block %d did not run on its device"	the card formed the block at placement and refused its call: the device's fault, its reason recorded
+bug	engine/runstate.go	"model: class %d has no band form %d"	the instance's parts over rows form every band each class states at placement: an index past them is the caller's check
+bug	engine/runstate.go	"model: class %d has no entry for samples of format %d"	the instance's parts over rows form an entry for every class its geometry states and every sample format at placement: an index past them is the caller's check
 input	engine/scheduler.go	"model: %d session(s) still lease the instance"
 input	engine/scheduler.go	"model: no instance is served (Serve)"
 input	engine/scheduler.go	"model: no served instance holds a session of %d positions for phase %d"
@@ -1733,21 +1728,17 @@ context	engine/tagrun.go	"model: the readout has no composed form on the CPU: %w
 context	engine/tagrun.go	"model: the readout's graph: %w"
 input	engine/tagrun.go	"model: the container states no token labels"
 bug	engine/tagrun.go	"model: the tag readout has no composed form on this instance: %v"	a step composes nothing: placement forms every shape (check 3)
-bug	engine/runstate.go	"model: %d of %d chained blocks (chained %v)"
 bug	engine/runstate.go	"model: %d values and %d for its taps' for a picture's %d rows of %d"
 input	engine/runstate.go	"model: %d values for a video pair's %d"
 context	engine/runstate.go	"model: %w"
 bug	engine/runstate.go	"model: a picture of %dx%d at (%d, %d) on a canvas of %dx%d, the class's at most %dx%d of %d pixels"	the same resize holds the canvas to its class
 bug	engine/runstate.go	"model: a picture resized to %dx%d is past what the largest stated class holds, %d pixels at most %dx%d"	the resize is held to the classes the tower forms from its stated geometry
-bug	engine/runstate.go	"model: block %d binds %v, which it does not hold"
 bug	engine/runstate.go	"model: picture stage %d resizes to %dx%d, past every stage class"
 context	engine/runstate.go	"model: picture stage %d: %w"
 context	engine/runstate.go	"model: span %d: %w"
-limit	engine/runstate.go	"model: stated block %d does not form on the device"	the device declines for room, its reason recorded
 bug	engine/runstate.go	"model: the run's block %d does not run on the CPU: %v"
 input	engine/runstate.go	"model: stated block %d reads its rows' windows and the container states none"
 context	engine/runstate.go	"model: forming the stated blocks: %w"
-fault	engine/runstate.go	"stated block %d did not run on its device"
 limit	engine/runstate.go	"the stated blocks turn by the picture's grid on a device that holds no grid table"	the grid table does not fit the card
 bug	engine/runstate.go	"model: libvips resizes a %dx%d picture to %dx%d, not the square's %dx%d"	the passes end at the size they are asked for
 bug	engine/runstate.go	"model: libvips' pass %d writes %d rows of %d taps, past the class's %d of %d"	the class is formed for the passes of the largest picture

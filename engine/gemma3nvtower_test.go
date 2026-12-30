@@ -133,7 +133,6 @@ func TestGemma3nTowerMatchesTransformers(t *testing.T) {
 	}
 
 	tr := runOf(s, jlm.ReadsPixels)
-	ch := tr.parts
 	words, pl, err := decodePicture(tr, img)
 	if err != nil {
 		t.Fatal(err)
@@ -164,7 +163,7 @@ func TestGemma3nTowerMatchesTransformers(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := ch.ChainBlock(i, m.RunBase()+i, w, tr.req, tr.posTab, [][]float32{prev}, out); err != nil {
+		if err := chainBlock(tr, i, w, prev, out); err != nil {
 			t.Fatal(err)
 		}
 		ref := g3nvTap(t, name+".a8", len(out))

@@ -1873,11 +1873,13 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 		// for the run's rows -- the rows the set is built for (runRowCap), which
 		// capped hands the plan as its MaxSeq: there is no decode width.
 		if !g.buildRunScratch(sp) {
+			g.fail(fmt.Sprintf("block %d: %s", li, g.LastErr))
 			return false
 		}
 	} else if g.bs == nil {
 		g.shapeChanged()
 		if g.bs = g.initScratch(sp, 1); g.bs == nil {
+			g.fail(fmt.Sprintf("block %d: %s", li, g.LastErr))
 			return false
 		}
 	} else if want := g.bs.p; p.NonCausal && sp.Recurrent.Keeps() && !want.Recurrent.Keeps() {
@@ -2093,7 +2095,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 		// At load the scan ascends from here, so the victim is the block just
 		// behind this one and a resident prefix remains: the set the run-time
 		// policy settles on, so the first token starts warm. See victim().
-		if !g.room(need) && !g.reclaim(need, li, 0, li+1) && !g.fromPeers(need, false, true) {
+		if !g.room(need) && !g.reclaim(need, li, g.blockOrder().Locate(li)) && !g.fromPeers(need, false, true) {
 			g.Declined++
 			g.fail(fmt.Sprintf("block %d needs %d bytes and nothing can be paged out (%d of %d used; pool %s: %d of %d)",
 				li, need, g.used, g.limit, g.pool.Name(), g.pool.Used(), g.pool.Limit()))
@@ -2416,6 +2418,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 		g.dropLayerLocal(old)
 	}
 	g.layers[li] = l
+	g.layersHi = max(g.layersHi, li+1)
 	l.join(sid)
 	g.layerGen++
 	g.placeGen.Add(1)
@@ -2548,8 +2551,11 @@ func (g *devTier) initRowPos(bs *blockScratch, rows int) error {
 // picture's rows or a paged history are read through, and the host's
 // staging. Every block's intermediate values are its composed part's own.
 func (g *devTier) initScratch(p *nn.LayerPlan, rows int) (out *blockScratch) {
-	// Everything the build allocates is the scratch's, charged (scratch.go).
+	// Everything the build allocates is the scratch's, charged (scratch.go),
+	// each buffer in the budget's room as it is made.
 	defer g.scratchWin().close()
+	defer func(was bool) { g.winRoom = was }(g.winRoom)
+	g.winRoom = true
 	if rows < 1 {
 		rows = 1
 	}
@@ -2959,7 +2965,7 @@ func (g *devTier) PrepHead(h *nn.Head) bool {
 				"would leave %d block slot(s), below the %d a swap needs", foot+rows, n, minSlots+1))
 			return false
 		}
-		if !g.room(foot+rows) && (len(g.stream) == 0 || !g.reclaim(foot+rows, -1, 0, 0)) && !(h.NoCPU && g.fromPeers(foot+rows, false, true)) {
+		if !g.room(foot+rows) && (len(g.stream) == 0 || !g.reclaim(foot+rows, -1, g.place())) && !(h.NoCPU && g.fromPeers(foot+rows, false, true)) {
 			g.fail(fmt.Sprintf("the output projection needs %d bytes and no streamed block "+
 				"can be paged out for it", foot+rows))
 			return false
@@ -2979,7 +2985,7 @@ func (g *devTier) PrepHead(h *nn.Head) bool {
 		for {
 			held := want + g.footprint(h.W.Rows*4) + tables
 			after := g.slotsIfPerm(held)
-			if after >= minSlots && (g.keepsSlot(held) && g.reclaim(held, -1, 0, 0) || g.streamForRoom(held)) {
+			if after >= minSlots && (g.keepsSlot(held) && g.reclaim(held, -1, g.place()) || g.streamForRoom(held)) {
 				break
 			}
 			if !asked {
@@ -5486,7 +5492,8 @@ func (g *devTier) releaseBlock(li int, keep bool) {
 	g.placeGen.Add(1)
 }
 
-// dropIfEmpty empties a device left with no block and no head: it holds
+// dropIfEmpty empties a device left with no block, no head and no part over
+// rows (a block that runs as one form over its rows is one): it holds
 // nothing of its own, so the composed parts (the tables', the row copy's),
 // the scratches and the staging go, refunded -- and the marks arena, unless
 // a session's marks are in it. The next placement builds and reserves them
@@ -5498,7 +5505,7 @@ func (g *devTier) releaseBlock(li int, keep bool) {
 // takes (giveKept), and they go here where the budget does not hold them.
 // Callers hold g.mu.
 func (g *devTier) dropIfEmpty() {
-	if len(g.layers) != 0 || g.bs != nil && g.bs.head != nil {
+	if len(g.layers) != 0 || g.bs != nil && g.bs.head != nil || len(g.rows.users) != 0 {
 		return
 	}
 	g.dropGraph()

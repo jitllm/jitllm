@@ -105,7 +105,15 @@ func (e *Exec) placeParts(p *PartsPlan) Parts {
 		out.Entry = NewEntry(e.dev, &e.steps, e.FormPart(p.EntryParts[0]), e.FormPart(p.EntryParts[1]), boundWeights{e.b, p.EntryW}, p.EntryWidth)
 	}
 	out.Inputs, out.Tables = e.callParts(p)
-	e.kvconv = nil
+	// A plan stating no history's conversions (a call's whose blocks keep
+	// none) leaves the execution's as they are.
+	kv := false
+	for _, plans := range p.KV {
+		kv = kv || len(plans) > 0
+	}
+	if kv {
+		e.kvconv = nil
+	}
 	for f, plans := range p.KV {
 		if len(plans) == 0 {
 			continue

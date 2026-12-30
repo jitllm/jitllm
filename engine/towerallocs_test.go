@@ -5,9 +5,12 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device/gpu"
+	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/oracle"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/nn"
 )
 
 // TestWarmImageEncodeDoesNotAllocate encodes a picture twice and then a
@@ -18,7 +21,8 @@ import (
 // stated tower's fixture over a picture of no tower's square, and on
 // moondream2's, whose processor resizes by libvips' passes
 // (model.RunGraphs.Vips) -- a box, a reduce and strips of columns for a
-// picture this size. The counter
+// picture this size -- and with every block of a tower with taps
+// (synth-qwen3vl's) on each card, its head and taps there too. The counter
 // must see an allocation where there is one: the first encode, which grows
 // the tower's buffers and its forms' own.
 func TestWarmImageEncodeDoesNotAllocate(t *testing.T) {
@@ -106,6 +110,45 @@ func TestWarmImageEncodeDoesNotAllocate(t *testing.T) {
 				t.Fatalf("a warm encode made %d engine allocations:\n%s", warm.engine, warm.where)
 			}
 			t.Logf("cold %d engine allocations, warm %d (%d in the runtime's caches)", cold.engine, warm.engine, warm.caches)
+		})
+	}
+	// Every block of a tower with taps on a card, its head and taps there
+	// with them (placeRows): a warm encode allocates nothing there either.
+	for _, dev := range stepDevices() {
+		t.Run("qwen3vl-card/"+dev, func(t *testing.T) {
+			m, g, io := openQVLTower(t, "synth-qwen3vl")
+			defer m.Close()
+			img := rgbPicture(g.Image.RGB, g.Image.W, g.Image.H)
+			d, err := openGPU(t, gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff))
+			if err != nil || d == nil {
+				noDevice(t, dev, err)
+			}
+			defer d.Close()
+			s := testInstance(t, m, 64, io...)
+			defer s.Close()
+			s.SetDeviceFallback(false)
+			if err := readyOf(s, jlm.ReadsPixels); err != nil {
+				t.Fatal(err)
+			}
+			nb := len(pixelGraphs(m).Blocks)
+			if err := placeRunOn(s, jlm.ReadsPixels, d, devName(dev), nb); err != nil {
+				t.Fatal(err)
+			}
+			e := &inputEncoder{s: s}
+			encode := func() {
+				if _, _, err := e.picture(img); err != nil {
+					t.Fatal(err)
+				}
+			}
+			encode()
+			served := d.Stats().Steps.Served[nn.PartRows]
+			encode()
+			requirePartsOn(t, s, runOf(s, jlm.ReadsPixels), d, true, served)
+			warm := countAllocs(encode)
+			if warm.engine != 0 {
+				t.Fatalf("a warm encode on %s made %d engine allocations:\n%s", dev, warm.engine, warm.where)
+			}
+			t.Logf("%s: warm %d engine allocations (%d in the runtime's caches)", dev, warm.engine, warm.caches)
 		})
 	}
 }

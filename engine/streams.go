@@ -41,7 +41,7 @@ func (s *Instance) streamsPart(g *graph.Graph, li int) *nn.RowsPart {
 		}
 		return s.ws.matrix(-1, nil, r)
 	}
-	p := &nn.RowsPart{Graph: g, Rows: 1, Weights: map[jlm.Role]nn.Weight{}, Vectors: map[jlm.Role][]float32{}, File: s.m.Container}
+	p := &nn.RowsPart{Graph: g, Rows: 1, Block: -1, Weights: map[jlm.Role]nn.Weight{}, Vectors: map[jlm.Role][]float32{}, File: s.m.Container}
 	for _, o := range g.Ops {
 		for _, b := range o.Weight {
 			switch b.Role {

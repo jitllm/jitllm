@@ -13,10 +13,12 @@ import (
 
 // offCards is the blocks of [lo, hi) the engine was to place and no card
 // holds: what is left on the CPU, less the blocks a placement keeps there.
+// A block that runs as one form over its rows is no page a card streams:
+// it is formed where the device forms it (offerForm), or runs on the CPU.
 func (s *Instance) offCards(lo, hi int) []int {
 	var off []int
 	for li := lo; li < hi; li++ {
-		if s.devAt(li) {
+		if s.devAt(li) || s.formOf(li) >= 0 {
 			continue
 		}
 		if pl, named := s.placeOf(li); named && onCPU(pl.On) {

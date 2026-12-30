@@ -290,6 +290,7 @@ func (g *devTier) composePlan(li int, p *nn.LayerPlan) string {
 		g.layers = map[int]*layer{}
 	}
 	g.layers[li] = l
+	g.layersHi = max(g.layersHi, li+1)
 	defer delete(g.layers, li)
 	g.codeOnly = true
 	defer func() { g.codeOnly = false }()
@@ -536,9 +537,10 @@ func planQuant(p *nn.LayerPlan, r jlm.Role) (layout.Quant, bool) {
 }
 
 // ownInst says a part of key sk holds an instance of its own: a prompt
-// part's is its scratch's (promptInst), and a form over passes is laid on
-// its scratch's arena (streamPart).
-func ownInst(sk servedKey) bool { return sk.kind != nn.PartPrompt && !sk.stream }
+// part's is its scratch's (promptInst), a form over passes is laid on its
+// scratch's arena (streamPart), and a part the rows calls run takes theirs
+// (rowsInst).
+func ownInst(sk servedKey) bool { return sk.kind != nn.PartPrompt && !sk.stream && !sk.onRows }
 
 // refill makes bare part sv of key sk its buffers again: its instance here,
 // and its scratches' prompt instances where its placement asks for them

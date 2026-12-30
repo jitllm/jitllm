@@ -261,7 +261,10 @@ func decomposeBiased(o graph.Op, c *Context) ([]Prim, error) {
 	raw := Operand{Kind: OperandScratch, Name: out.Name + ".raw"}
 	for i := range prims {
 		if prims[i].Out == out {
+			// The product's rows are still the output's: a grid's, which a
+			// call's rows reach in proportion (liveOf), scratch or not.
 			prims[i].Out = raw
+			prims[i].Facts.From = append(prims[i].Facts.From, o.Out[0])
 		}
 	}
 	sh := c.rows(o.Out[0])

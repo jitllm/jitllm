@@ -317,6 +317,7 @@ func (c *PageCache) forget(k *frameCore) {
 	c.mu.Lock()
 	k.closing = true
 	c.mu.Unlock()
+	k.ahead.Wait()
 	k.cacheView.Close()
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -851,6 +852,7 @@ func (c *PageCache) idle(k *frameCore) {
 		c.mu.Unlock()
 		return
 	}
+	k.ahead.Wait()
 	k.cacheView.Close()
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -932,22 +934,27 @@ func (c *PageCache) ReadAhead() int {
 	slices.SortFunc(cs, func(a, b cand) int { return cmp.Compare(b.heat, a.heat) })
 	n := 0
 	for _, x := range cs {
-		c.mu.Lock()
-		on := c.readAhead && c.running && !x.k.closing
-		c.mu.Unlock()
-		if !on {
-			break
-		}
 		if elsewhere != nil && elsewhere(x.k.file, x.p) {
 			c.mu.Lock()
 			c.st.ReadAheadElsewhere++
 			c.mu.Unlock()
 			continue
 		}
-		if ok, err := x.k.cacheView.Admit(x.p); err != nil || !ok {
+		c.mu.Lock()
+		on := c.readAhead && c.running && !x.k.closing
+		if on {
+			x.k.ahead.Add(1)
+		}
+		c.mu.Unlock()
+		if !on {
 			break
 		}
+		ok, err := x.k.cacheView.Admit(x.p)
 		_, size := x.k.file.PageBounds(x.p)
+		x.k.ahead.Done()
+		if err != nil || !ok {
+			break
+		}
 		c.mu.Lock()
 		c.st.ReadAhead++
 		c.st.ReadAheadBytes += int64(size)

@@ -13,6 +13,7 @@ import (
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/format/quant"
 	"github.com/jitllm/jitllm/graph"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // Weight is one matvec's operand: the raw GGUF bytes plus the shape that reads
@@ -36,14 +37,26 @@ type Weight struct {
 	Packed *Packed
 }
 
-// RowsPart is a graph over rows apart from any block's residual -- a
-// vision tower's entry over the picture, its projector over its last
-// block's rows, a prediction block's entry over its tokens and the trunk's
-// hidden rows -- formed for Rows rows, and the tensors it binds by role:
-// matrices in Weights, vectors in Vectors.
+// RowsPart is a graph over rows apart from any block's residual -- an
+// entry over an input's words, a head over the rows a block leaves, a block
+// that runs as one form over its own rows, a prediction block's entry over
+// its tokens and the trunk's hidden rows -- formed for Rows rows, and the
+// tensors it binds by role: matrices in Weights, vectors in Vectors. On
+// names the card it is formed and run on; where it is empty, the device runs
+// it on the card holding Block, the block it feeds, reads or is (-1, or a
+// block no card holds, on the card holding the highest block), and names
+// that card in On when it forms it.
 type RowsPart struct {
-	Graph   *graph.Graph
-	Rows    int
+	Graph *graph.Graph
+	Rows  int
+	// First is the fewest rows a call takes where a call's rows vary (a
+	// picture's): a card makes the call's buffers at the call, at the
+	// width it takes, and forms the part at each width from First, doubled,
+	// to Rows where the graph states no grid of its own (at Rows alone
+	// where it does). 0 forms it at Rows, its buffers made at placement.
+	First   int
+	On      string
+	Block   int
 	Weights map[jlm.Role]Weight
 	Vectors map[jlm.Role][]float32
 	// File is the file the weights are entries of, which a device reads
@@ -52,6 +65,10 @@ type RowsPart struct {
 	// Part is what the device counts a call as (Steps): PartRows where it
 	// is zero.
 	Part Part
+	// Tap is 1+j for a run's tap j, whose graph is no block's and whose
+	// vectors share their roles with every other tap's; 0 for any other
+	// part, whose vectors its graph's block and their roles name.
+	Tap int
 }
 
 // Kind is the part a call of p is counted as.
@@ -1676,6 +1693,11 @@ type Placer interface {
 	EndPlacement()
 }
 
+// BlockOrderer is told, at each placement, the order a prompt runs the
+// model's blocks in (sched.Order): what its pager reads a block's next use
+// from, so the block it gives up is the one the run reaches furthest ahead.
+type BlockOrderer interface{ SetBlockOrder(sched.Order) }
+
 // BlockPlanner is told how many blocks a placement will offer, so a model that
 // fits is spread across the devices rather than filling the first.
 type BlockPlanner interface {
@@ -1844,34 +1866,21 @@ type RecRowsDevice interface {
 	ResetRecRows(rows []int) bool
 }
 
+// RowsParts is a device running a plan's parts over rows (PartsPlan.Rows):
+// part k over n rows, its request words req, its live rows and positions
+// pos and an input's words pic (each nil where the part reads none), io its
+// graph's inputs in order and then its outputs, its tensors block li's w
+// where the part is a block's own (li -1 and w nil otherwise).
+type RowsParts interface {
+	RunPart(k, li, n int, w Tensors, req, pos, pic []uint32, io [][]float32) error
+}
+
 // RecRewinder is a device whose linear blocks can take back one step of a
 // session's recurrent state: a speculative verification steps the summary
 // over drafted tokens a rejection must undo, and a recurrence cannot be
 // rewound by position as attention can. RecMark records where the session's
 // state is; RecRewind returns it there, and is honest about when it cannot --
 // more than one step since the mark, or a state the device keeps in one copy.
-// SpanParts is a device running the parts that make a span's rows, apart
-// from the blocks between them: a square's entry, class class's of sample
-// format px, over the input's words into its n rows; a banded entry's band,
-// its band form key over the band the request names, added into its
-// accumulator, every band before the entry; the head over the rows the last
-// block left into the span's rows; and tap j over the rows its block left.
-// req is the square's request words and pos its live rows and positions.
-//
-// A chained run's blocks run here too: block i over the rows in -- the rows
-// the block before it left, then the earlier blocks' and the grouping bounds
-// it reads beside them -- into out, its weights block li's tensors w as the
-// instance's pager holds them; and the head over the last block's rows and
-// the earlier blocks' it reads beside them, into out, the input's words pic.
-type SpanParts interface {
-	Entry(class int, px uint8, pic, req, pos []uint32, n int, rows []float32) error
-	Band(class int, key uint8, pic, req, pos []uint32, n int) error
-	Head(n int, req, pos []uint32, in, out []float32) error
-	Tap(j, n int, req, pos []uint32, in, out []float32) error
-	ChainBlock(i, li int, w Tensors, req, pos []uint32, in [][]float32, out []float32) error
-	ChainHead(req, pos, pic []uint32, in [][]float32, out []float32) error
-}
-
 type RecRewinder interface {
 	RecMark()
 	RecRewind() bool

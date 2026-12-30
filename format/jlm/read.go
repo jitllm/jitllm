@@ -132,8 +132,11 @@ type frameCore struct {
 	// (CacheStats.RereadBytes), under mu. inCache, cUsed and cLeaving are
 	// the cache's books on this file's pages -- which it retains, in its
 	// use order, and which are marked to go at their unpin -- and closing
-	// that the file is closing; under cache.mu. instHeld is the bytes the
-	// instance views retain, published for the cache's arithmetic.
+	// that the file is closing; under cache.mu. ahead is the read aheads
+	// admitting a page into cacheView, each added under cache.mu while the
+	// file is not closing, so a close waits for them before the view goes.
+	// instHeld is the bytes the instance views retain, published for the
+	// cache's arithmetic.
 	cache     *PageCache
 	cacheView *Frames
 	// loc is where these frames are (At).
@@ -149,6 +152,7 @@ type frameCore struct {
 	cUsed                  []uint64
 	cLeaving               []bool
 	closing                bool
+	ahead                  sync.WaitGroup
 	instHeld               atomic.Uint64
 	// use is the readers' lock (Enter): shared while the frames fit, held
 	// alone while they evict. leave and leaveShared are the releases, bound

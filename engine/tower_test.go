@@ -23,6 +23,7 @@ import (
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testmodels"
+	"github.com/jitllm/jitllm/nn"
 )
 
 // TestStatedTowerComposesOnTheCPU opens SmolVLM-256M's container, whose
@@ -713,7 +714,7 @@ func TestStatedTowerRunsOnTheCard(t *testing.T) {
 			half := testInstance(t, m, 256)
 			defer half.Close()
 			half.SetDeviceFallback(false)
-			if err := placeRunOn(half, jlm.ReadsPixels, g, len(pixelGraphs(m).Blocks)/2); err != nil {
+			if err := placeRunOn(half, jlm.ReadsPixels, g, devName(dev), len(pixelGraphs(m).Blocks)/2); err != nil {
 				t.Fatal(err)
 			}
 			if n := runOn(half, runOf(half, jlm.ReadsPixels)); n != len(pixelGraphs(m).Blocks)/2 {
@@ -723,6 +724,7 @@ func TestStatedTowerRunsOnTheCard(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			requirePartsOn(t, half, runOf(half, jlm.ReadsPixels), g, false, 0)
 			var hn, hd float64
 			for i := range want {
 				d := float64(hgot[i] - want[i])
@@ -732,10 +734,12 @@ func TestStatedTowerRunsOnTheCard(t *testing.T) {
 				t.Fatalf("the picture's rows over a half seam on %s sit at NMSE %.3e from the CPU device's", dev, e)
 			}
 			t.Logf("%s: a half seam (%d tower blocks on the card) at NMSE %.3e", dev, len(pixelGraphs(m).Blocks)/2, hn/hd)
+			served := g.Stats().Steps.Served[nn.PartRows]
 			got, err := testEncodePicture(s, img)
 			if err != nil {
 				t.Fatal(err)
 			}
+			requirePartsOn(t, s, rt, g, true, served)
 			if st := g.Stats(); st.UnformedAtStep != 0 {
 				t.Fatalf("%d of the tower's parts formed at a step on %s, not at the placement", st.UnformedAtStep, dev)
 			}
@@ -924,7 +928,7 @@ func TestTinyOpenJevTowerRunsOnTheCard(t *testing.T) {
 			for _, on := range []int{n, n / 2} {
 				s := testInstance(t, m, 2048)
 				s.SetDeviceFallback(false)
-				if err := placeRunOn(s, jlm.ReadsPixels, g, on); err != nil {
+				if err := placeRunOn(s, jlm.ReadsPixels, g, devName(dev), on); err != nil {
 					t.Fatal(err)
 				}
 				if got := runOn(s, runOf(s, jlm.ReadsPixels)); got != on {

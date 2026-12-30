@@ -2,6 +2,7 @@ package composer
 
 import (
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/jitllm/jitllm/engine/device/cpu"
@@ -84,5 +85,52 @@ func TestComposedCPUFoldFollowsTheCall(t *testing.T) {
 	}
 	if _, past := run(8, true); past == 0 {
 		t.Fatal("VIOLATION: every call run for 8 live rows wrote nothing past their 2 folded rows")
+	}
+}
+
+// TestAFormShortOfItsGridIsRefused asks for a fold of each k rows of a step
+// into a grid stated at R/k rows at R rows, then at fewer: the grid's ops
+// read R of the step's rows whatever the step's, so a form at fewer holds
+// the rows feeding it short, and the composer refuses it naming the grid. A
+// regroup's grid is held the same way.
+func TestAFormShortOfItsGridIsRefused(t *testing.T) {
+	r := Default().WithoutInt8(DeviceCPU)
+	dev := Device{Kind: DeviceCPU, Slots: 1, Lanes: 8, ISA: uint64(cpu.Probe().ISA()), ExactDiv: true}
+	const R, E, k = 64, 6, 4
+	fold := graph.NewBlock(-1)
+	x := fold.In("rows", E)
+	fold.Out(fold.Emit(graph.OpFold, []graph.ValueID{x}, []graph.Result{{Name: "folded", Width: k * E, Rows: R / k}},
+		nil, graph.Attrs{Span: k}, nil, nil)[0])
+	group := graph.NewBlock(-1)
+	y := group.In("rows", E)
+	group.Out(group.Emit(graph.OpRegroup, []graph.ValueID{y}, []graph.Result{{Name: "grouped", Width: 4 * E, Rows: R / 4}},
+		nil, graph.Attrs{Span: 2}, nil, nil)[0])
+	for _, c := range []struct {
+		name string
+		b    *graph.Builder
+		grid string
+	}{{"fold", fold, "folded"}, {"regroup", group, "grouped"}} {
+		if err := graph.Verify(c.b.G, graph.Facts{}); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if n, v := graph.StepRowsRead(c.b.G); n != R || !strings.HasPrefix(c.b.G.Values[v].Name, c.grid) {
+			t.Fatalf("%s: the grid reads %d rows of the step's into %%%s, want %d into %%%s", c.name, n, c.b.G.Values[v].Name, R, c.grid)
+		}
+		form := func(rows int) error {
+			_, _, err := r.Form(Request{Graph: c.b.G, Step: Step{Rows: rows, Page: 64, Keys: 1, ActWindow: 32}, Device: dev, Apart: true})
+			return err
+		}
+		if err := form(R); err != nil {
+			t.Fatalf("%s at its grid's %d rows: %v", c.name, R, err)
+		}
+		for _, rows := range []int{R / 2, 1} {
+			err := form(rows)
+			if err == nil || !strings.Contains(err.Error(), "feeds the grid %"+c.grid) {
+				t.Fatalf("%s at %d rows of its grid's %d: %v, want the grid %%%s named in a refusal", c.name, rows, R, err, c.grid)
+			}
+			if _, _, err := r.FormKernels(Request{Graph: c.b.G, Step: Step{Rows: rows, Page: 64, Keys: 1, ActWindow: 32}, Device: dev, Apart: true}); err == nil {
+				t.Fatalf("%s's kernels at %d rows of its grid's %d were formed", c.name, rows, R)
+			}
+		}
 	}
 }

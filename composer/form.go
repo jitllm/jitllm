@@ -60,6 +60,9 @@ func (r *Registry) Form(req Request) (Key, []Code, error) {
 	if req.Graph == nil {
 		return 0, nil, fmt.Errorf("jit: a request with no graph")
 	}
+	if err := holdsItsGrids(req); err != nil {
+		return 0, nil, err
+	}
 	key, words, err := r.keyOf(req)
 	if err != nil {
 		return 0, nil, err
@@ -266,6 +269,9 @@ func (r *Registry) FormKernels(req Request) ([]*Kernel, []Code, error) {
 	if req.Graph == nil {
 		return nil, nil, fmt.Errorf("jit: a request with no graph")
 	}
+	if err := holdsItsGrids(req); err != nil {
+		return nil, nil, err
+	}
 	ks, err := r.formKernels(req)
 	if err != nil {
 		return nil, nil, err
@@ -425,4 +431,17 @@ func rowGrid(p Prim, rows int, g *graph.Graph) bool {
 		}
 	}
 	return false
+}
+
+// holdsItsGrids refuses a step of fewer rows than a grid the graph makes
+// of them reads (graph.StepRowsRead): the grid's rows are stated, and an op
+// over them reads its rows whatever the step's, past the rows the form
+// holds.
+func holdsItsGrids(req Request) error {
+	n, v := graph.StepRowsRead(req.Graph)
+	if req.Step.Rows >= n {
+		return nil
+	}
+	g := req.Graph
+	return fmt.Errorf("jit: block %d formed at %d rows feeds the grid %%%s of %d rows, which reads %d of the step's", g.Block, req.Step.Rows, g.Values[v].Name, g.Values[v].Rows, n)
 }

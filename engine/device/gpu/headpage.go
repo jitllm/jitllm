@@ -63,19 +63,15 @@ func (g *devTier) unstreamHead(bs *blockScratch) {
 }
 
 // headVictim says victim takes the projection over best, the block whose
-// next use is bestD away with the scan at cur in [lo, hi). The head runs
-// after the scan's last block, so inside the scan its next use is hi-cur
-// away and a tie is block lo's, read after it; outside the scan it is read
-// after every block, so it goes first. Callers hold g.mu.
-func (g *devTier) headVictim(cur, lo, hi, best, bestD int) bool {
+// next use is bestD away, the head's own next use end away: it reads the
+// last block of the run order's last range (sched.Order.EndUse), and a tie
+// is the block's, read before it. Callers hold g.mu.
+func (g *devTier) headVictim(cur, end, best, bestD int) bool {
 	hp := g.headPg
 	if hp == nil || cur == headSlot || !hp.in || hp.uses > 0 || hp.foot == 0 {
 		return false
 	}
-	if lo <= cur && cur < hi {
-		return best < 0 || hi-cur > bestD
-	}
-	return true
+	return best < 0 || end > bestD
 }
 
 // pageOutHead frees the streamed projection's planes, leaving the head
@@ -130,13 +126,14 @@ func (g *devTier) pageInHead(hp *headPage) bool {
 	return true
 }
 
-// headRoom pages streamed blocks out until the projection fits, the scan at
-// cur, and reports whether it does. wait lets a submission reading the only
-// victims finish first; a caller holding pages of its own does not wait, so
-// no submission waits holding a page another waits for. Callers hold g.mu.
-func (g *devTier) headRoom(hp *headPage, cur, lo, hi int, wait bool) bool {
+// headRoom pages streamed blocks out until the projection fits, the
+// session's place in the run order at cur, and reports whether it does. wait
+// lets a submission reading the only victims finish first; a caller holding
+// pages of its own does not wait, so no submission waits holding a page
+// another waits for. Callers hold g.mu.
+func (g *devTier) headRoom(hp *headPage, cur int, wait bool) bool {
 	for !g.room(hp.foot) && !g.kvCompact(hp.foot, nil) {
-		if v := g.victim(cur, lo, hi, true); v >= 0 {
+		if v := g.victim(cur, g.place(), true); v >= 0 {
 			g.pageOut(v)
 			continue
 		}
@@ -152,10 +149,10 @@ func (g *devTier) headRoom(hp *headPage, cur, lo, hi int, wait bool) bool {
 }
 
 // headHold pages the streamed projection in for a submission about to read
-// it, the scan at cur, and holds it there until headLetGo. True at once
-// where the head does not stream. wait is headRoom's. Callers do not hold
-// g.mu.
-func (g *devTier) headHold(cur, lo, hi int, wait bool) bool {
+// it, the block at cur being run, and holds it there until headLetGo. True
+// at once where the head does not stream. wait is headRoom's. Callers do not
+// hold g.mu.
+func (g *devTier) headHold(cur int, wait bool) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	hp := g.headPg
@@ -167,7 +164,7 @@ func (g *devTier) headHold(cur, lo, hi int, wait bool) bool {
 	}
 	if !hp.in {
 		defer g.closeSlot(g.openSlot(hp.foot))
-		if !g.headRoom(hp, cur, lo, hi, wait) {
+		if !g.headRoom(hp, cur, wait) {
 			if wait {
 				g.fail(fmt.Sprintf("the output projection needs %d bytes and no streamed block "+
 					"can be paged out for it", hp.foot))

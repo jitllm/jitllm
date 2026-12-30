@@ -492,6 +492,12 @@ type Stats struct {
 	// HeadBytes is the part of BudgetUsed the output projection holds: its
 	// weights, where no other holder shares them, its vectors and its logits.
 	HeadBytes uint64
+	// RowsBytes is what the parts over rows' calls hold: their rows, request
+	// and tables, and their forms' instances and arena (rowsState).
+	RowsBytes uint64
+	// RowsCallsGiven counts the times the rows calls gave their buffers back
+	// for room (giveRowsCalls), each remade at the call after.
+	RowsCallsGiven int
 	// RowLogitsBytes is the part of BudgetUsed the per-row logits and tokens
 	// a head over rows writes hold, every lane's and width's: the
 	// projection's while it is on the device, and the ragged step's
@@ -1290,6 +1296,8 @@ func (s *Stats) add(o Stats) {
 	s.ScratchBytes += o.ScratchBytes
 	s.ComposedBytes += o.ComposedBytes
 	s.ComposedArena += o.ComposedArena
+	s.RowsBytes += o.RowsBytes
+	s.RowsCallsGiven += o.RowsCallsGiven
 	s.OptionalBytes += o.OptionalBytes
 	s.HeadBytes += o.HeadBytes
 	s.RowLogitsBytes += o.RowLogitsBytes
@@ -1681,7 +1689,7 @@ func (g *devTier) room(n uint64) bool {
 	g.settleRounding()
 	g.winTrim()
 	n += g.reserved() + g.slack()
-	return g.used+n <= g.limit && g.pool.room(n-min(n, g.claimed))
+	return g.used+g.winMade()+n <= g.limit && g.pool.room(n-min(n, g.claimed))
 }
 
 // roomGiving is room(n) as if b bytes this device holds were given back
@@ -1694,7 +1702,7 @@ func (g *devTier) roomGiving(n, b uint64) bool {
 	g.settleRounding()
 	g.winTrim()
 	n += g.reserved() + g.slack()
-	return g.used+n <= g.limit+b && g.pool.roomGiving(n-min(n, g.claimed), b)
+	return g.used+g.winMade()+n <= g.limit+b && g.pool.roomGiving(n-min(n, g.claimed), b)
 }
 
 // roomGiving is room(n) with b bytes of what the pool holds given back first.
@@ -1762,6 +1770,11 @@ func (g *devTier) alloc(n int) (backend.Buf, error) {
 	if err := g.allocFault(); err != nil {
 		return nil, err
 	}
+	if g.winRoom && g.limit > 0 {
+		if fp := g.footprint(n); !g.roomOrReclaim(fp) {
+			return nil, fmt.Errorf("%d bytes: %w", n, partRoomError{fp})
+		}
+	}
 	if g.winDepth > 0 && g.shared() {
 		if err := g.winTake(g.footprint(n)); err != nil {
 			return nil, fmt.Errorf("%d bytes: %w", n, err)
@@ -1785,12 +1798,27 @@ func (g *devTier) footIdle() int64 {
 	return int64(g.cnt.Footprint()) - int64(g.cnt.Idle())
 }
 
-// winOwed is what the open window owes the pool: what it allocated since
-// it opened less what was charged explicitly and the rounding settled, and
-// its slack once held. A buffer it freed counts against it, so a window that
-// frees and grows owes the growth alone.
+// winSpent is what the open window allocated since it opened less what was
+// charged explicitly and the rounding settled. A buffer it freed counts
+// against it, so a window that frees and grows has spent the growth alone.
+func (g *devTier) winSpent() int64 {
+	return g.footIdle() - g.winFoot - (g.explicit - g.winX) - (int64(g.rounding) - int64(g.winRound))
+}
+
+// winMade is what the open window spent that its close will charge, 0 with
+// no window open: the budget's room counts it, or a buffer the window makes
+// after a room check takes the room another check found.
+func (g *devTier) winMade() uint64 {
+	if g.winDepth == 0 {
+		return 0
+	}
+	return uint64(max(g.winSpent(), 0))
+}
+
+// winOwed is what the open window owes the pool: what it spent (winSpent),
+// and its slack once held.
 func (g *devTier) winOwed() int64 {
-	w := g.footIdle() - g.winFoot - (g.explicit - g.winX) - (int64(g.rounding) - int64(g.winRound))
+	w := g.winSpent()
 	if g.winSlack {
 		w += int64(g.slack())
 	}
@@ -1895,7 +1923,7 @@ func (g *devTier) roomSeat(need uint64, live int, hist uint64) bool {
 		credit := min(hist, res)
 		need += g.slack()
 		n := res - credit + need
-		return g.used+n <= g.limit && g.pool.room(n-min(n, g.claimed))
+		return g.used+g.winMade()+n <= g.limit && g.pool.room(n-min(n, g.claimed))
 	}
 	return g.room(need)
 }
@@ -1903,6 +1931,7 @@ func (g *devTier) roomSeat(need uint64, live int, hist uint64) bool {
 // charge records n bytes of resident weights against both accounts.
 func (g *devTier) charge(n uint64) {
 	g.used += n
+	g.peak = max(g.peak, g.used)
 	g.explicit += int64(n)
 	g.poolTake(n)
 	g.settleRounding()
@@ -1960,6 +1989,14 @@ type devShared struct {
 	// miss is the rates missUploads prices a miss at, the card's: every
 	// session's steps measure them.
 	miss missEst
+	// order is the order a prompt runs the model's blocks in, as the
+	// placement states it (GPU.SetBlockOrder): what a block's next use is
+	// read from (victim). Empty until stated.
+	order sched.Order
+	// order1 holds the one range of a card no placement stated an order to,
+	// over every block it was given: [0, layersHi).
+	order1   [1]sched.Range
+	layersHi int
 	// kerns is the card's compiled kernels, which every view's forms share:
 	// two sessions or two instances on one card compile a kernel once. Under
 	// kerns.mu, not mu: forms compile side by side (compileCodes), and a
@@ -2337,6 +2374,8 @@ type devShared struct {
 	mvPartCap int
 	used      uint64
 	limit     uint64
+	// peak is the most used has been since the budget was last set.
+	peak uint64
 	// floor is the memory this device keeps free (Slot.Floor); keepCap is
 	// the budget it opened with and keepPool its pool's limit then, the most
 	// a raise of the watch gives back (keepFloor).
@@ -2374,9 +2413,13 @@ type devShared struct {
 	// the hold it came from is open: the claim stood above winOpAt.
 	winHeld, winUp uint64
 	winOp, winOpAt uint64
-	winFoot, winX  int64
-	winRound       uint64
-	winSlack       bool
+	// winRoom says a scratch's buffers make their room under the budget as
+	// they are made (alloc, roomOrReclaim), counting what the window made
+	// before them: a set's scratch built after the blocks filled the budget.
+	winRoom       bool
+	winFoot, winX int64
+	winRound      uint64
+	winSlack      bool
 	// peers are the other devices of this tier spending this device's pool
 	// (fromPeers); the pool's members are every tier's.
 	peers []*devShared
@@ -3024,6 +3067,7 @@ func (d *devTier) stats() Stats {
 	s.BudgetUsed, s.Slack, s.ResidentPageBytes = d.used, d.slack(), d.pageBytes
 	s.HistoryCopiesHeld = d.copiesHeld()
 	s.ComposedBytes, s.ComposedArena = d.instBytes, d.arenaBytes
+	s.RowsBytes = d.rows.bytes()
 	d.eachLane(func(l *lane) {
 		for _, sv := range l.served {
 			if sv != nil && sv.optional && sv.inst != nil {

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -44,7 +45,7 @@ func TestPictureEntryProfile(t *testing.T) {
 		}
 		defer g.Close()
 		nb := len(pixelGraphs(m).Blocks)
-		if err := placeRunOn(s, jlm.ReadsPixels, g, nb); err != nil {
+		if err := placeRunOn(s, jlm.ReadsPixels, g, devName(dev), nb); err != nil {
 			t.Fatal(err)
 		}
 		if n := runOn(s, runOf(s, jlm.ReadsPixels)); n != nb {
@@ -64,11 +65,20 @@ func TestPictureEntryProfile(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	st, ok := runOf(s, jlm.ReadsPixels).parts.(*cpudev.SpanParts)
+	tr := runOf(s, jlm.ReadsPixels)
+	st, ok := tr.cpuRows.(*cpudev.RowParts)
 	if !ok {
 		t.Fatal("the picture's parts are not on the CPU")
 	}
-	forms := st.EntryForms()
+	var forms []*cpudev.Form
+	for _, m := range append(slices.Clone(tr.entryAt), tr.bandAt...) {
+		for _, k := range slices.Sorted(maps.Keys(m)) {
+			forms = append(forms, st.Form(m[k]))
+		}
+	}
+	for _, k := range headAndTaps(tr) {
+		forms = append(forms, st.Form(k))
+	}
 	for _, f := range forms {
 		f.ResetProfile()
 	}
@@ -100,7 +110,7 @@ func TestPictureEntryProfile(t *testing.T) {
 	var b strings.Builder
 	var entry int64
 	for i, ns := range byForm {
-		if forms[i] != st.HeadForm() {
+		if forms[i] != st.Form(tr.headAt) {
 			entry += ns
 		}
 	}

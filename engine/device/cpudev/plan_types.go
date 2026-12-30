@@ -17,7 +17,7 @@ type (
 	PartsPlan   = nn.PartsPlan
 	TablePlan   = nn.TablePlan
 	KVConvPlan  = nn.KVConvPlan
-	SpanPlan    = nn.SpanPlan
+	RowsPlan    = nn.RowsPlan
 )
 
 // Weights is where a part's form reads its weights, resolved for the block
@@ -67,19 +67,9 @@ func (e *Exec) PlaceParts(p *nn.PartsPlan) nn.PlacedParts {
 			out.KVConv[f] = c
 		}
 	}
-	for _, sp := range p.Spans {
-		var parts nn.SpanParts
-		t, err := newSpanParts(e, sp)
-		if err == nil {
-			parts = t
-		}
-		out.Spans, out.SpanErr = append(out.Spans, parts), append(out.SpanErr, err)
-		var in nn.InputsDevice
-		var tab nn.TablesDevice
-		if sp.Call != nil && e.dev != nil {
-			in, tab = e.callParts(sp.Call)
-		}
-		out.SpanInputs, out.SpanTables = append(out.SpanInputs, in), append(out.SpanTables, tab)
+	if len(p.Rows) > 0 {
+		rp, errs := newRowParts(e, p.Rows)
+		out.Rows, out.RowsErr = rp, errs
 	}
 	return out
 }

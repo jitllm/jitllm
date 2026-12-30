@@ -256,6 +256,10 @@ func (s *gpuSession) Layers(lo, hi, pos, n int, x []float32, cs nn.RopeTables, h
 	ds := s.step()
 	defer s.leave(ds)
 	s.inputsTo(ds)
+	// Err reads the rows call's reason first: this call's starts empty.
+	s.g.mu.Lock()
+	s.rows.err = ""
+	s.g.mu.Unlock()
 	return s.g.layersFor(s.sid, lo, hi, pos, n, x, cs, head)
 }
 

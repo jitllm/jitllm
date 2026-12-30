@@ -729,3 +729,34 @@ func selectReads(a Attrs) int {
 	}
 	return 1
 }
+
+// StepRowsRead is the most of the step's rows an op making a grid of them
+// reads -- a regroup's Span*Span to a row, a fold's Span, a split's rows
+// over the parts of a row -- and the grid that op makes; 0 where no op
+// states what it reads of the step's rows.
+func StepRowsRead(g *Graph) (int, ValueID) {
+	most, at := 0, ValueID(0)
+	for _, o := range g.Ops {
+		if len(o.In) == 0 || len(o.Out) == 0 || g.Values[o.In[0]].Rows > 0 {
+			continue
+		}
+		out, n := g.Values[o.Out[0]].Rows, 0
+		if out <= 0 {
+			continue
+		}
+		switch o.Kind {
+		case OpRegroup:
+			n = out * max(o.Attr.Span*o.Attr.Span, 1)
+		case OpFold:
+			n = out * max(o.Attr.Span, 1)
+		case OpSplitRows:
+			if w, in := o.Attr.Width, g.Values[o.In[0]].Width; w > 0 && in >= w {
+				n = (out + in/w - 1) / (in / w)
+			}
+		}
+		if n > most {
+			most, at = n, o.Out[0]
+		}
+	}
+	return most, at
+}

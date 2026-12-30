@@ -4,6 +4,7 @@ import (
 	"math"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/jitllm/jitllm/model"
@@ -20,10 +21,11 @@ import (
 // as the projection resident on a card with room and as the CPU.
 //
 // The streamed projection is a page: in for the call that reads it, and a
-// victim when a block's page-in wants its room, so on this budget it is paged
-// in again token after token (Stats.HeadPageIns). Its logits are the resident
-// head's (the same forms over the same bytes, so the same greedy token
-// everywhere), and against the CPU it stays in the band the resident head reads.
+// victim when a block's page-in wants its room and no resident block is read
+// later, so on this budget it leaves and comes back (Stats.HeadPageIns). Its
+// logits are the resident head's (the same forms over the same bytes, so the
+// same greedy token everywhere), and against the CPU it stays in the band the
+// resident head reads.
 // tinyllama ties nothing: its projection is no input row's table.
 func TestTheHeadStreams(t *testing.T) {
 	p := testmodels.Path("tinyllama-1.1b-q3_K_M.gguf")
@@ -102,17 +104,22 @@ func TestTheHeadStreams(t *testing.T) {
 			}
 			spec := card + "=" + strconv.FormatUint(budget, 10)
 			str, ss := run(t, card, spec, Placement{Strict: true, Rest: &Place{On: card, Stream: true}, Head: &Place{On: card, Stream: true}})
-			t.Logf("streamed on %s: %d slot(s), %d head page-in(s) and %d page-out(s), %d block page-in(s) over %d tokens",
-				spec, ss.Slots, ss.HeadPageIns, ss.HeadPageOuts, ss.PageIns, len(ids))
+			t.Logf("streamed on %s: %d slot(s), %d head page-in(s) and %d page-out(s), %d block page-in(s) (%d bytes) over %d tokens, %d bytes from the host",
+				spec, ss.Slots, ss.HeadPageIns, ss.HeadPageOuts, ss.PageIns, ss.PageBytes, len(ids), ss.HostPageBytes)
 			if ss.HeadsStreamed == 0 {
 				t.Fatal("the head placed streamed is not a page: this arm ran a resident head")
 			}
-			// The head has to leave and come back token after token, or the arm
-			// measured a head that stayed. Not on every token: how many slots the
-			// budget makes is the backend's page sizes', and a spare one keeps it.
-			if ss.HeadPageIns < len(ids)/2 || ss.HeadPageOuts < len(ids)/2 {
-				t.Errorf("%d head page-in(s) and %d page-out(s) over %d tokens: the budget did not make it stream",
-					ss.HeadPageIns, ss.HeadPageOuts, len(ids))
+			kind, _, _ := strings.Cut(card, ":")
+			slots, head, blocks, ok := streamCounts(kind)
+			switch {
+			case !ok:
+				t.Errorf("no count is stated for %s: this budget made %d slot(s), %d head page-in(s) and %d block page-in(s) (streamCounts)",
+					kind, ss.Slots, ss.HeadPageIns, ss.PageIns)
+			case ss.Slots != slots:
+				t.Errorf("the budget made %d slot(s) on %s, where its stated count is for %d", ss.Slots, kind, slots)
+			case ss.HeadPageIns != head || ss.HeadPageOuts != head || ss.PageIns != blocks:
+				t.Errorf("%d head page-in(s), %d page-out(s) and %d block page-in(s) over %d tokens on %s: the stated run order pages %d, %d and %d",
+					ss.HeadPageIns, ss.HeadPageOuts, ss.PageIns, len(ids), kind, head, head, blocks)
 			}
 			nmse := func(a, b []float32) float64 {
 				var num, den float64
@@ -149,4 +156,24 @@ func TestTheHeadStreams(t *testing.T) {
 			}
 		})
 	}
+}
+
+// streamCounts is what TestTheHeadStreams' budget pages over its ten
+// tokens on a backend: the slots its page sizes make, the projection's
+// page-ins and the blocks'. The victim is the page read furthest ahead in
+// the stated run order, and the head reads at a token's end, so it goes
+// only at a page-in for the token's first block: a token that starts with
+// that block resident pages in first at the second, where the first block,
+// read again after the head, goes instead. How often a token starts with
+// it out is the slots' turnover, so the head pages on fewer tokens than
+// every one, and the blocks page about as often as when it went every
+// token: 200 either way on two slots, 173 against 171 on three.
+func streamCounts(kind string) (slots, head, blocks int, ok bool) {
+	switch kind {
+	case "cuda":
+		return 2, 6, 200, true
+	case "vulkan":
+		return 3, 4, 173, true
+	}
+	return 0, 0, 0, false
 }

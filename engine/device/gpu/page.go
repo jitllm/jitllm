@@ -204,21 +204,22 @@ func (g *devTier) slotsIfPerm(n uint64) int {
 	return int(avail / g.widest)
 }
 
-// victim is the resident block whose next use is furthest away, or -1. On the
-// cyclic layer scan that is Belady's optimum and it is computable
-// (sched.NextUse, shared with the host ring; see sched/cyclic.go): LRU is
-// pessimal there, while this pins a prefix of slots-1 blocks and thrashes only
-// the last slot.
-//
-// A block outside the scan is never used again in it, so it goes first. Ties
-// break on the lowest index, so the choice does not depend on map iteration
-// order. Callers hold g.mu.
+// victim is the resident block whose next use in the stated run order is
+// furthest away from at, ties to the highest index, or -1. The order is
+// what a prompt runs (sched.Order): its inputs' blocks, then the text's, which
+// every token runs again, so on a text model it is the cyclic scan, where
+// this is Belady's optimum and computable: LRU is pessimal there, while this
+// pins a prefix of slots-1 blocks and thrashes only the last slot. A block the
+// rest of the order does not reach -- an input's block already run, a block
+// of no stated range -- goes first, the highest first: the one run last, which
+// a second pass over its range reads last. Callers hold g.mu.
 //
 // streamed limits the candidates to streamed blocks (devTier.stream): making
 // room for a streamed block, or for history, never evicts a resident one. Only
 // the budget's owner (trim) and a demoted block coming back take any unpinned
 // block.
-func (g *devTier) victim(cur, lo, hi int, streamed bool) int {
+func (g *devTier) victim(cur int, at sched.At, streamed bool) int {
+	o := g.blockOrder()
 	best, bestD := -1, -1
 	for li, l := range g.layers {
 		if l == nil || l.pg == nil || !l.pg.in || li == cur || g.pinned[li] || streamed && !g.stream[li] ||
@@ -232,15 +233,11 @@ func (g *devTier) victim(cur, lo, hi int, streamed bool) int {
 		if l.pg.bytes == 0 {
 			continue
 		}
-		// The map is walked rather than the range (so this is not
-		// sched.CyclicVictim): a device's blocks need not be contiguous, and
-		// one outside the scan reports sched.Never and goes first.
-		c := jlm.Evictable{Far: sched.NextUse(li, cur, lo, hi), ID: li}
-		if best < 0 || jlm.EvictsBefore(c, jlm.Evictable{Far: bestD, ID: best}) {
-			best, bestD = li, c.Far
+		if d := o.NextUse(li, at); best < 0 || d > bestD || d == bestD && li > best {
+			best, bestD = li, d
 		}
 	}
-	if g.headVictim(cur, lo, hi, best, bestD) {
+	if g.headVictim(cur, o.EndUse(at), best, bestD) {
 		return headSlot
 	}
 	return best
@@ -379,23 +376,26 @@ func (g *devTier) pageOut(li int) uint64 {
 }
 
 // reclaim pages blocks out until n bytes fit, and reports whether they do.
-// cur is the block being loaded, which is never a candidate; [lo, hi) is the
-// scan the victim policy is reading. The victims are streamed blocks, unless
-// cur is a block that is not (one trim demoted, coming back), which may take
-// any unpinned one as it always could. Callers hold g.mu.
-func (g *devTier) reclaim(n uint64, cur, lo, hi int) bool {
-	if g.dropOptional(n) {
+// cur is the block being loaded, which is never a candidate, -1 for none;
+// at is the place in the run order the victims' next uses are read from.
+// The victims are streamed blocks, unless cur is a block that is not (one
+// trim demoted, coming back), which may take any unpinned one as it always
+// could. Callers hold g.mu.
+func (g *devTier) reclaim(n uint64, cur int, at sched.At) bool {
+	fits := func() bool { return g.room(n) }
+	if g.giveParts(fits) {
 		return true
 	}
 	streamed := cur < 0 || g.stream[cur]
 	for !g.room(n) {
-		v := g.victim(cur, lo, hi, streamed)
+		v := g.victim(cur, at, streamed)
 		if v < 0 {
 			// Every candidate is read by another session's submission: it
 			// gives them back when it completes (submit), so wait for that
-			// rather than refuse. The caller holds none itself here.
+			// rather than refuse. The caller holds none itself here. The
+			// rows calls' buffers go once no block can page out for the room.
 			if !g.victimHeld(cur, streamed) {
-				return false
+				return g.giveRowsCallsFor(fits)
 			}
 			g.idle.Wait()
 			continue
@@ -454,7 +454,7 @@ func (g *devTier) roomOrReclaim(n uint64) bool {
 	if g.room(n) || g.dropCaches(n) {
 		return true
 	}
-	if len(g.stream) == 0 || g.slotsIfPerm(n+g.reserved()) < minSlots || !g.reclaim(n, -1, 0, 0) {
+	if len(g.stream) == 0 || g.slotsIfPerm(n+g.reserved()) < minSlots || !g.reclaim(n, -1, g.place()) {
 		return false
 	}
 	g.Slots = g.slots()
@@ -491,7 +491,7 @@ func (g *devTier) streamForRoom(n uint64) bool {
 		g.stream[li] = true
 		marked = append(marked, li)
 	}
-	if len(marked) < 2 || !g.swapRoom(n) || !g.reclaim(n, -1, 0, 0) {
+	if len(marked) < 2 || !g.swapRoom(n) || !g.reclaim(n, -1, g.place()) {
 		for _, li := range marked {
 			if l := g.layers[li]; l != nil && l.pg != nil && l.pg.in {
 				delete(g.stream, li)
@@ -526,7 +526,7 @@ func (g *devTier) swapRoom(n uint64) bool {
 	if widest == 0 {
 		return true
 	}
-	held := g.used - min(g.used, in) + g.reserved() + g.slack()
+	held := g.used - min(g.used, in) + g.winMade() + g.reserved() + g.slack()
 	return held+n+widest <= g.limit
 }
 
@@ -711,7 +711,7 @@ func (g *devTier) fromPeer(p *devShared, after bool, n uint64, pool, streamed bo
 		}
 	}
 	for !g.fitsFor(n, pool) {
-		v := pd.victim(-1, 0, 0, streamed)
+		v := pd.victim(-1, pd.blockOrder().Start(), streamed)
 		if v < 0 || v == headSlot || pd.keepOf(v) > 0 {
 			break
 		}
@@ -850,7 +850,7 @@ func (g *devTier) trim() {
 		g.giveKept()
 	}
 	for g.over() && g.pagesIn > 0 {
-		v := g.victim(-1, 0, 0, false)
+		v := g.victim(-1, g.place(), false)
 		if v < 0 {
 			break
 		}
@@ -860,14 +860,13 @@ func (g *devTier) trim() {
 }
 
 // pageIn brings block li's weights back onto the card, evicting by the policy in
-// victim. [lo, hi) is the scan in progress, which is what makes the eviction
-// choice optimal rather than a guess.
+// victim from the session's place in the run order (place), at li.
 //
 // The upload goes through resident(), the one path that asks the arena first:
 // a retained block is a DMA of bytes already in the device layout, and one the
 // arena declined is repacked and counted in Stats.Packs.
-func (g *devTier) pageIn(li, lo, hi int) bool {
-	if !g.pageInHold(li, lo, hi) {
+func (g *devTier) pageIn(li int) bool {
+	if !g.pageInHold(li) {
 		return false
 	}
 	g.mu.Lock()
@@ -880,9 +879,10 @@ func (g *devTier) pageIn(li, lo, hi int) bool {
 // back held (holdPages), and the caller lets it go. Every wait on the way -- for the submissions in
 // flight, for one reading the victims -- lets g.mu go, so another session may
 // page the block in meanwhile, and the residency is asked again after them.
-func (g *devTier) pageInHold(li, lo, hi int) bool {
+func (g *devTier) pageInHold(li int) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	at := g.runs(li)
 	l := g.layers[li]
 	if l == nil || !l.ok {
 		return false
@@ -899,7 +899,7 @@ func (g *devTier) pageInHold(li, lo, hi int) bool {
 	// already held and is absent only after trim took it. Without room the
 	// page-in proceeds without it and packs on the host. Passing the bytes this
 	// block still owes keeps the staging from taking the page-in's room.
-	if need := l.pg.bytes + l.pg.round; !g.kvCompact(need, nil) && !g.reclaim(need, li, lo, hi) && !g.fromPeers(need, false, true) {
+	if need := l.pg.bytes + l.pg.round; !g.kvCompact(need, nil) && !g.reclaim(need, li, at) && !g.fromPeers(need, false, true) {
 		// reclaim's wait for a held victim lets g.mu go: another session may
 		// have paged this block in meanwhile, into the very room asked for.
 		if l.pg.in {
@@ -915,7 +915,7 @@ func (g *devTier) pageInHold(li, lo, hi int) bool {
 	// spend it between the reclaim and the uploads.
 	before, held := g.claim(l.pg.bytes + l.pg.round + g.reserved() + g.slack())
 	if !held {
-		if need := l.pg.bytes + l.pg.round; g.reclaim(need, li, lo, hi) || g.fromPeers(need, false, true) {
+		if need := l.pg.bytes + l.pg.round; g.reclaim(need, li, at) || g.fromPeers(need, false, true) {
 			before, held = g.claim(l.pg.bytes + l.pg.round + g.reserved() + g.slack())
 		}
 		if !held {
@@ -1055,9 +1055,10 @@ func (g *devTier) submitted(li, end, rows int, ok bool, t0 time.Time) {
 // under the MRU policy that is one submission for the pinned prefix and one
 // per streamed block, each one host/device crossing.
 func (g *devTier) submit(sid uint64, bs *blockScratch, lo, hi, pos int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
+	g.enter(lo)
 	if lo >= hi {
 		// An empty range, with or without a head: layersOnce owns that rule.
-		if head != nil && !g.headHold(hi, lo, hi, true) {
+		if head != nil && !g.headHold(hi, true) {
 			return false
 		}
 		ok := g.layersOnce(sid, bs, lo, hi, pos, x, cs, head)
@@ -1077,7 +1078,7 @@ func (g *devTier) submit(sid uint64, bs *blockScratch, lo, hi, pos int, x []floa
 	// A marked block's second step writes its marked half: copied first.
 	g.keepMarks(sid, lo, hi)
 	for li := lo; li < hi; {
-		if !g.pageInHold(li, lo, hi) {
+		if !g.pageInHold(li) {
 			return false
 		}
 		end := li + 1
@@ -1095,7 +1096,7 @@ func (g *devTier) submit(sid uint64, bs *blockScratch, lo, hi, pos int, x []floa
 		if end >= hi {
 			h = head
 		}
-		if h != nil && !g.headHold(li, lo, hi, false) {
+		if h != nil && !g.headHold(li, false) {
 			h, apart = nil, true
 		}
 		// Look-ahead belongs here and is not built: the next blocks' host reads
@@ -1157,6 +1158,7 @@ func (g *devTier) setBudget(bytes uint64, pageOut bool) int {
 	}
 	lowered := bytes < g.limit
 	g.limit = bytes
+	g.peak = g.used
 	g.kvTight = false
 	// A lowered budget is paid from the KV pools' free pages first: every
 	// layer gives back what its sequences do not hold (shrinkKVLayer), so a
@@ -1195,7 +1197,7 @@ func (g *devTier) pageToBudget() {
 	// nothing to swap through: the next reservation refuses for room
 	// (pagesStarve) and the caller moves blocks off the card.
 	for g.slots() < minSlots && g.pagesIn > 0 {
-		v := g.victim(-1, 0, 0, false)
+		v := g.victim(-1, g.place(), false)
 		if v < 0 {
 			break
 		}

@@ -7,6 +7,7 @@ import (
 	"github.com/jitllm/jitllm/format/quant"
 
 	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // Block paging, at the tier's level: a device that cannot hold a model must
@@ -352,7 +353,7 @@ func TestPagedBlockGetsTheSameBytesBack(t *testing.T) {
 	if one.layers[0].pg.in {
 		t.Fatal("pageOut left the page marked resident")
 	}
-	if !one.pageIn(0, 0, 1) {
+	if !one.pageIn(0) {
 		t.Fatalf("pageIn: %s", one.LastErr)
 	}
 	// Different buffers, or nothing paged: byte equality against the same
@@ -506,43 +507,44 @@ func TestASlotIsCountedAtTheFootprint(t *testing.T) {
 // its next use: Belady's optimum is most-recently-used, the opposite of LRU.
 // Page-in counts could not tell the two apart on a small model.
 func TestVictimIsTheBlockJustComputed(t *testing.T) {
-	g := newDevice(&devShared{layers: map[int]*layer{}})
+	g := newDevice(&devShared{layers: map[int]*layer{}, order: sched.Order{{Lo: 0, Hi: 5}}})
 	for li := 0; li < 5; li++ {
 		// bytes is what a page-out would reclaim; a block that frees nothing
 		// is not a candidate (see below).
 		g.layers[li] = &layer{ok: true, pg: &page{in: true, bytes: 1 << 20}}
 	}
-	if got := g.victim(2, 0, 5, false); got != 1 {
+	if got := g.victim(2, sched.At{Cur: 2}, false); got != 1 {
 		t.Fatalf("victim at block 2 of a 0..4 scan is %d, want 1 (the block just computed). "+
 			"0 is LRU's answer and is the block needed soonest after the wrap", got)
 	}
-	if got := g.victim(0, 0, 5, false); got != 4 {
+	if got := g.victim(0, sched.At{}, false); got != 4 {
 		t.Fatalf("victim at block 0 is %d, want 4: the scan wraps, so the block just before "+
 			"the cursor is still the furthest from its next use", got)
 	}
-	// A block outside the scan is never used again in it, so it goes first.
+	// A block the order does not state is never used again in it, so it
+	// goes first.
 	g.layers[9] = &layer{ok: true, pg: &page{in: true, bytes: 1 << 20}}
-	if got := g.victim(2, 0, 5, false); got != 9 {
+	if got := g.victim(2, sched.At{Cur: 2}, false); got != 9 {
 		t.Fatalf("victim is %d with block 9 resident and outside the scan [0,5): a block the "+
 			"token will not visit must go before any block it will", got)
 	}
 	// A page already out is not a candidate (no double eviction).
 	g.layers[9].pg.in = false
-	if got := g.victim(2, 0, 5, false); got != 1 {
+	if got := g.victim(2, sched.At{Cur: 2}, false); got != 1 {
 		t.Fatalf("victim is %d after block 9 was paged out; it must not be a candidate twice", got)
 	}
 	// A block whose page-out would reclaim nothing is not a candidate either:
 	// on a device that imports the packed arena, evicting frees zero bytes,
 	// and trim() would otherwise walk the whole resident set.
 	g.layers[1].pg.bytes = 0
-	if got := g.victim(2, 0, 5, false); got != 0 {
+	if got := g.victim(2, sched.At{Cur: 2}, false); got != 0 {
 		t.Fatalf("victim is %d with block 1 holding no reclaimable bytes; the choice must "+
 			"move on to the next furthest block, which is 0", got)
 	}
 	for li := range g.layers {
 		g.layers[li].pg.bytes = 0
 	}
-	if got := g.victim(2, 0, 5, false); got != -1 {
+	if got := g.victim(2, sched.At{Cur: 2}, false); got != -1 {
 		t.Fatalf("victim is %d when no resident block holds a reclaimable byte, want -1: "+
 			"there is nothing to page out and saying so is what stops the loop", got)
 	}
@@ -553,20 +555,20 @@ func TestVictimIsTheBlockJustComputed(t *testing.T) {
 // its place whatever streams beside it; the budget's owner (trim) may still
 // take any unpinned one.
 func TestOnlyAStreamedBlockIsAStreamedVictim(t *testing.T) {
-	g := newDevice(&devShared{layers: map[int]*layer{}, stream: map[int]bool{3: true}})
+	g := newDevice(&devShared{layers: map[int]*layer{}, stream: map[int]bool{3: true}, order: sched.Order{{Lo: 0, Hi: 5}}})
 	for li := 0; li < 5; li++ {
 		g.layers[li] = &layer{ok: true, pg: &page{in: true, bytes: 1 << 20}}
 	}
-	if got := g.victim(2, 0, 5, true); got != 3 {
+	if got := g.victim(2, sched.At{Cur: 2}, true); got != 3 {
 		t.Fatalf("the streamed victim at block 2 is %d, want 3: the one streamed block, "+
 			"though 1 is further from its next use", got)
 	}
-	if got := g.victim(2, 0, 5, false); got != 1 {
+	if got := g.victim(2, sched.At{Cur: 2}, false); got != 1 {
 		t.Fatalf("trim's victim at block 2 is %d, want 1: the budget's owner takes any "+
 			"unpinned block", got)
 	}
 	delete(g.stream, 3)
-	if got := g.victim(2, 0, 5, true); got != -1 {
+	if got := g.victim(2, sched.At{Cur: 2}, true); got != -1 {
 		t.Fatalf("with nothing streamed the streamed victim is %d, want -1: no resident "+
 			"block is evicted for a streamed one", got)
 	}
@@ -784,7 +786,7 @@ func TestAReleasedBlocksPinGoesWithIt(t *testing.T) {
 	}
 	d := g.devs[0]
 	d.mu.Lock()
-	landed, pinnedV := d.pinned[li], d.victim(0, 0, n, true)
+	landed, pinnedV := d.pinned[li], d.victim(0, sched.Order{{Lo: 0, Hi: n}}.Locate(0), true)
 	d.mu.Unlock()
 	if !landed || pinnedV == li {
 		t.Fatalf("the pin did not land (pinned %v, victim %d): the gate proves nothing", landed, pinnedV)
@@ -795,7 +797,7 @@ func TestAReleasedBlocksPinGoesWithIt(t *testing.T) {
 		t.Fatalf("block %d was declined after its release: %s", li, g.Err())
 	}
 	d.mu.Lock()
-	still, v := d.pinned[li], d.victim(0, 0, n, true)
+	still, v := d.pinned[li], d.victim(0, sched.Order{{Lo: 0, Hi: n}}.Locate(0), true)
 	d.mu.Unlock()
 	if still {
 		t.Errorf("block %d is pinned after the pinned block was released and another took its place", li)
