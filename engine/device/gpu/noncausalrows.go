@@ -229,10 +229,8 @@ func (g *devTier) buildRunScratch(p *nn.LayerPlan) bool {
 	if g.vs().keys > 0 {
 		rows = g.vs().cap // a row-chunked set: chunk rows, every key's width
 	}
-	if g.bs = g.initScratch(&cp, rows); g.bs == nil {
-		return false
-	}
-	return true
+	g.bs = g.initScratch(&cp, rows)
+	return g.bs != nil
 }
 
 // runPlanesAt is setPlanes for a set of rows rows whose score rows are

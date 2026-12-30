@@ -2549,8 +2549,11 @@ func (g *devTier) initRowPos(bs *blockScratch, rows int) error {
 // picture's rows or a paged history are read through, and the host's
 // staging. Every block's intermediate values are its composed part's own.
 func (g *devTier) initScratch(p *nn.LayerPlan, rows int) (out *blockScratch) {
-	// Everything the build allocates is the scratch's, charged (scratch.go).
+	// Everything the build allocates is the scratch's, charged (scratch.go),
+	// each buffer in the budget's room as it is made.
 	defer g.scratchWin().close()
+	defer func(was bool) { g.winRoom = was }(g.winRoom)
+	g.winRoom = true
 	if rows < 1 {
 		rows = 1
 	}
