@@ -176,6 +176,13 @@ Made rather than fetched -- the script's header has the commands:
 
       llama-quantize --allow-requantize --pure Qwen3-0.6B-Q8_0.gguf Qwen3-0.6B-Q4_K-pure.gguf Q4_K
 
+- `Qwen3-0.6B-<T>-pure.gguf` for T in Q3_K, Q4_0, Q5_0, Q5_1, Q5_K and Q6_K:
+  the same requantization, one packed type per file, for
+  `TestPrefillMatchesForward/shipped` (`engine.shippedTypes` names each
+  type's model):
+
+      llama-quantize --allow-requantize --pure Qwen3-0.6B-Q8_0.gguf Qwen3-0.6B-<T>-pure.gguf <T>
+
 ## Choosing WHICH model
 
 `JITLLM_MODELS` says WHERE. The variables below say WHICH, per test. A value
@@ -191,6 +198,7 @@ sweep by name and are never resolved.
 | | `engine.TestDeviceDecodeRate` | one model file | test skips |
 | `JITLLM_BENCH_MODEL` | `model` gates that call `benchModel` (e.g. `TestPrefillMatchesForward`) | one model file | the smallest quantized language model in the directory |
 | | `engine.BenchmarkGemmaDecode` | one model file | `gemma-2b.gguf` |
+| `JITLLM_SHIPPED_MXFP4` | `engine.TestPrefillMatchesForward/shipped/MXFP4` (`gpt-oss-20b-MXFP4.gguf`, 12 GB) | `1` | the arm skips, saying it proved nothing |
 | `JITLLM_ROUTE_MODEL` | `engine.TestRoutingLocality`, `TestHotnessIsAProbability` | a mixture-of-experts model file | test skips |
 | `JITLLM_FLUSH_MODEL` | `engine.TestLongPrefillFlushesDecodeExperts` | a `.jlm` mixture-of-experts container with many experts (a 4-expert model cannot discriminate) | test skips |
 | `JITLLM_FLUSH_FRACS` | the same | page budgets as fractions of the container's pages, comma separated (0 is unlimited); take bands where the budget binds | 0, 0.2, 0.35, 0.5, 0.7 |
