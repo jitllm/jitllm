@@ -322,16 +322,36 @@ func (g *devTier) dropOptional(n uint64) bool {
 
 // giveOptional is dropOptional until fits holds: a peer's optional parts
 // give their room to another model's block before any of its blocks page
-// out (fromPeer). Callers hold g.mu.
+// out (fromPeer), the rows calls' buffers last (giveRowsCallsFor). Callers
+// hold g.mu.
 func (g *devTier) giveOptional(fits func() bool) bool {
+	return g.giveParts(fits) || g.giveRowsCallsFor(fits)
+}
+
+// giveRowsCallsFor gives the rows calls' buffers back (giveRowsCalls) where
+// fits does not hold, and says whether it does after. They are remade at the
+// next call, so they go only where the room is short past what else gives
+// it: a streamed block's page-in pages its victims first (reclaim). Callers
+// hold g.mu.
+func (g *devTier) giveRowsCallsFor(fits func() bool) bool {
 	if fits() {
 		return true
 	}
 	if g.inSub {
 		return false
 	}
-	if g.giveRowsCalls(); fits() {
+	g.giveRowsCalls()
+	return fits()
+}
+
+// giveParts is giveOptional over the optional served parts alone. Callers
+// hold g.mu.
+func (g *devTier) giveParts(fits func() bool) bool {
+	if fits() {
 		return true
+	}
+	if g.inSub {
+		return false
 	}
 	var keys []servedKey
 	g.eachLane(func(l *lane) {

@@ -46,7 +46,7 @@ func TestATowerPagesOnTheCard(t *testing.T) {
 				if budget > 0 {
 					ds += "=" + strconv.FormatUint(budget, 10)
 				}
-				g, err := openGPU(t, gpu.WithDevices(ds), gpu.WithDeviceTune(gpu.TuneOff))
+				g, err := openGPU(t, gpu.WithDevices(ds), gpu.WithDeviceTune(gpu.TuneOff), gpu.WithPoisonScratch(true), gpu.WithPoisonKV(true))
 				if err != nil || g == nil {
 					noDevice(t, ds, err)
 				}
@@ -101,6 +101,9 @@ func TestATowerPagesOnTheCard(t *testing.T) {
 			if want.st.PageOuts != 0 {
 				t.Fatalf("the unbudgeted card paged %d blocks out", want.st.PageOuts)
 			}
+			if want.st.RowsCallsGiven != 0 {
+				t.Fatalf("the unbudgeted card gave the rows calls' buffers back %d times over two pictures", want.st.RowsCallsGiven)
+			}
 			// A card spends elastically -- its reserved widths and history shrink
 			// before a block pages -- so the budget steps down by half the
 			// tower until the streamed tower pages; an encode that fails
@@ -126,8 +129,8 @@ func TestATowerPagesOnTheCard(t *testing.T) {
 			if math.IsNaN(e) || math.IsNaN(e2) || e > 1e-6 || e2 > 1e-6 {
 				t.Fatalf("paged on %s: NMSE %.3e and %.3e from the resident card's rows", dev, e, e2)
 			}
-			t.Logf("%s streamed at %d bytes (%d resident, the tower %d): %d slots, %d page-ins, %d page-outs, rows %.3e and %.3e from the resident card's (bit for bit: %v)",
-				dev, budget, want.st.BudgetUsed, want.tower, got.st.Slots, got.st.PageIns, got.st.PageOuts, e, e2, slices.Equal(got.rows, want.rows))
+			t.Logf("%s streamed at %d bytes (%d resident, the tower %d): %d slots, %d page-ins, %d page-outs, the rows calls' buffers given back %d times, rows %.3e and %.3e from the resident card's (bit for bit: %v)",
+				dev, budget, want.st.BudgetUsed, want.tower, got.st.Slots, got.st.PageIns, got.st.PageOuts, got.st.RowsCallsGiven, e, e2, slices.Equal(got.rows, want.rows))
 		})
 	}
 }

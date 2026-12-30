@@ -5487,7 +5487,8 @@ func (g *devTier) releaseBlock(li int, keep bool) {
 	g.placeGen.Add(1)
 }
 
-// dropIfEmpty empties a device left with no block and no head: it holds
+// dropIfEmpty empties a device left with no block, no head and no part over
+// rows (a block that runs as one form over its rows is one): it holds
 // nothing of its own, so the composed parts (the tables', the row copy's),
 // the scratches and the staging go, refunded -- and the marks arena, unless
 // a session's marks are in it. The next placement builds and reserves them
@@ -5499,7 +5500,7 @@ func (g *devTier) releaseBlock(li int, keep bool) {
 // takes (giveKept), and they go here where the budget does not hold them.
 // Callers hold g.mu.
 func (g *devTier) dropIfEmpty() {
-	if len(g.layers) != 0 || g.bs != nil && g.bs.head != nil {
+	if len(g.layers) != 0 || g.bs != nil && g.bs.head != nil || len(g.rows.users) != 0 {
 		return
 	}
 	g.dropGraph()

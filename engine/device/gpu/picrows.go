@@ -305,6 +305,9 @@ func (g *devTier) giveRowsCalls() {
 	if rs.busy {
 		return
 	}
+	if rs.bytes() > uint64(rs.reqN+rs.posN+rs.tokN+rs.callN) {
+		g.RowsCallsGiven++
+	}
 	g.dropRowsInsts(true)
 	for _, b := range [...]*backend.Buf{&rs.in, &rs.out} {
 		if *b != nil {
@@ -540,6 +543,7 @@ func (g *devTier) moreBufs(p *nn.RowsPart, in [][]float32) error {
 		if err != nil {
 			return err
 		}
+		g.poisonBuf(b, want)
 		rs.more[j], rs.moreN[j] = b, want
 	}
 	return nil
@@ -560,6 +564,7 @@ func (g *devTier) rowsBufs(in, out, req, pos, tok int) error {
 		if err != nil {
 			return err
 		}
+		g.poisonBuf(nb, b.want)
 		*b.buf, *b.n = nb, b.want
 	}
 	return nil
@@ -882,11 +887,12 @@ func (g *devTier) releaseRows() {
 func (g *devTier) closeRows() {
 	g.dropRowsInsts(true)
 	rs := &g.rows
-	for _, b := range [...]*backend.Buf{&rs.in, &rs.out, &rs.req, &rs.pos, &rs.tok, &rs.call} {
-		if *b != nil {
-			(*b).Free()
-			*b = nil
+	for _, b := range rs.bufRows(0, 0, 0, 0, 0) {
+		if *b.buf != nil {
+			(*b.buf).Free()
+			*b.buf = nil
 		}
+		*b.n = 0
 	}
 	for j := range rs.more {
 		if rs.more[j] != nil {
