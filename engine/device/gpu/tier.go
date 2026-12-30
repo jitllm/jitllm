@@ -2416,10 +2416,10 @@ type devShared struct {
 	// winRoom says a scratch's buffers make their room under the budget as
 	// they are made (alloc, roomOrReclaim), counting what the window made
 	// before them: a set's scratch built after the blocks filled the budget.
-	winRoom bool
-	winFoot, winX  int64
-	winRound       uint64
-	winSlack       bool
+	winRoom       bool
+	winFoot, winX int64
+	winRound      uint64
+	winSlack      bool
 	// peers are the other devices of this tier spending this device's pool
 	// (fromPeers); the pool's members are every tier's.
 	peers []*devShared
