@@ -1873,11 +1873,13 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 		// for the run's rows -- the rows the set is built for (runRowCap), which
 		// capped hands the plan as its MaxSeq: there is no decode width.
 		if !g.buildRunScratch(sp) {
+			g.fail(fmt.Sprintf("block %d: %s", li, g.LastErr))
 			return false
 		}
 	} else if g.bs == nil {
 		g.shapeChanged()
 		if g.bs = g.initScratch(sp, 1); g.bs == nil {
+			g.fail(fmt.Sprintf("block %d: %s", li, g.LastErr))
 			return false
 		}
 	} else if want := g.bs.p; p.NonCausal && sp.Recurrent.Keeps() && !want.Recurrent.Keeps() {
