@@ -305,6 +305,7 @@ type pictureAtStep struct {
 	m     *model.Model
 	spans []model.Span
 	nb    int
+	chain bool
 	dev   string
 }
 
@@ -328,7 +329,7 @@ func eachPictureOnACard(t *testing.T, f func(*testing.T, pictureAtStep)) {
 			spans := []model.Span{{Tokens: m.Vocab.Encode("Look at this picture:", true)}, sp, {Tokens: m.Vocab.Encode(" What is in it?", false)}}
 			for _, dev := range stepDevices() {
 				t.Run(dev, func(t *testing.T) {
-					f(t, pictureAtStep{t: t, m: m, spans: spans, nb: len(pixelGraphs(m).Blocks), dev: dev})
+					f(t, pictureAtStep{t: t, m: m, spans: spans, nb: len(pixelGraphs(m).Blocks), chain: pixelGraphs(m).Chain, dev: dev})
 				})
 			}
 		})
@@ -380,7 +381,7 @@ func (at pictureAtStep) run(arm func(*gpu.GPU), opts ...gpu.Option) error {
 	}
 	// A picture whose blocks are chained runs each as its own rows form,
 	// and no key run.
-	if at.nb > 0 && s.ops.keyRuns == 0 {
+	if !at.chain && s.ops.keyRuns == 0 {
 		t.Fatal("no pass ran over the picture's rows: the gate saw no picture")
 	}
 	var errs []error
