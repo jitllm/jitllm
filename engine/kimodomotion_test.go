@@ -580,11 +580,12 @@ func TestKimodoMotionStepDoesNotAllocate(t *testing.T) {
 		t.Fatal("VIOLATION: the motion's start, which tokenizes its text, counted no allocation")
 	}
 	defer s.fr.Enter()()
+	mr := runOf(s, jlm.ReadsRows).steps
 	step := func() {
-		if err := runOf(s, jlm.ReadsRows).steps.step(c.Steps - 1); err != nil {
+		if err := mr.step(c.Steps - 1); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := runOf(s, jlm.ReadsRows).steps.readout(); err != nil {
+		if _, err := mr.readout(); err != nil {
 			t.Fatal(err)
 		}
 	}

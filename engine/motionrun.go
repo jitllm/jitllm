@@ -222,7 +222,8 @@ func (mr *motionRun) promptOf(text string) (string, error) {
 // entry, the chained blocks and the head over the step input, the head's
 // frames the next step's.
 func (mr *motionRun) step(i int) error {
-	defer mr.enter()()
+	mr.enter()
+	defer mr.leave()
 	mr.stepWords(i)
 	if err := mr.s.formsRows(mr.seg, mr.words, 0, mr.out, mr.live, mr.live); err != nil {
 		return fmt.Errorf("model: the motion denoiser's step %d: %w", i, err)
@@ -233,11 +234,16 @@ func (mr *motionRun) step(i int) error {
 }
 
 // enter makes the frame's rows the loop's: their places in their windows
-// and the request words its blocks read; the frame's again on return.
-func (mr *motionRun) enter() func() {
+// and the request words its blocks read.
+func (mr *motionRun) enter() {
 	ops := &mr.s.ops
 	ops.posOwn, ops.tapsOf, ops.tapsW, ops.blockReq = mr.pos, -1, 0, mr.blockReq
-	return func() { ops.posOwn, ops.blockReq = nil, composer.RequestPicTaps }
+}
+
+// leave gives the frame's rows back (enter).
+func (mr *motionRun) leave() {
+	ops := &mr.s.ops
+	ops.posOwn, ops.blockReq = nil, composer.RequestPicTaps
 }
 
 // stepWords writes step i's request words: the schedule's rows of its
@@ -263,7 +269,8 @@ func (mr *motionRun) timestep(i int) int {
 // readout is the motion of the request's last step: the readout's
 // rows on the CPU device, the request's frames of them.
 func (mr *motionRun) readout() (SteppedRows, error) {
-	defer mr.enter()()
+	mr.enter()
+	defer mr.leave()
 	ops := &mr.s.ops
 	ops.posTab = mr.pos
 	ops.posTab[0], ops.cols = uint32(mr.frames), false
