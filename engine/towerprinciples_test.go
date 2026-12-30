@@ -35,7 +35,7 @@ func towerSources(t *testing.T) []auditModel {
 // pairContainer is src's text model and projector in one container.
 func pairContainer(t *testing.T, src auditModel) string {
 	t.Helper()
-	path, err := convertPair(src.path, src.mmproj)
+	path, err := convertJoined(src.path, src.mmproj, src.head)
 	if err != nil {
 		t.Fatalf("convert: %v", err)
 	}
@@ -295,11 +295,11 @@ func TestTowersMoveWithTheirRows(t *testing.T) {
 					s := testInstance(t, m, 64)
 					defer s.Close()
 					s.SetDeviceFallback(false)
-					ts := runOf(s, jlm.ReadsPixels).s
-					if err := ts.SetDeviceLayers(g, nb); err != nil {
+					rt := runOf(s, jlm.ReadsPixels)
+					if err := placeRunOn(s, jlm.ReadsPixels, g, nb); err != nil {
 						t.Fatal(err)
 					}
-					if n := ts.GPULayers(); n != nb {
+					if n := runOn(s, rt); n != nb {
 						t.Fatalf("%d of the tower's %d blocks placed on %s: %s", n, nb, dev, g.Err())
 					}
 					card, err := testEncodePicture(s, img)
@@ -311,12 +311,12 @@ func TestTowersMoveWithTheirRows(t *testing.T) {
 						t.Fatalf("the tower on %s: NMSE %.3e from the CPU device's rows (bound %.0e)", dev, e, bound)
 					}
 					base := m.RunBase()
-					mv, err := ts.MoveBlocks(base, base+nb, nn.CPU)
+					mv, err := s.MoveBlocks(base, base+nb, nn.CPU)
 					if err != nil {
 						t.Fatal(err)
 					}
-					if len(mv.Moved) != nb || ts.GPULayers() != 0 {
-						t.Fatalf("%d of the tower's %d blocks moved to the CPU, %d left on %s", len(mv.Moved), nb, ts.GPULayers(), dev)
+					if len(mv.Moved) != nb || runOn(s, rt) != 0 {
+						t.Fatalf("%d of the tower's %d blocks moved to the CPU, %d left on %s", len(mv.Moved), nb, runOn(s, rt), dev)
 					}
 					back, err := testEncodePicture(s, img)
 					if err != nil {
@@ -328,11 +328,11 @@ func TestTowersMoveWithTheirRows(t *testing.T) {
 					if slices.Equal(back, card) {
 						t.Fatal("the rows after the move to the CPU are the card's bit for bit: no block ran on the CPU")
 					}
-					if mv, err = ts.MoveBlocks(base, base+nb, dev); err != nil {
+					if mv, err = s.MoveBlocks(base, base+nb, dev); err != nil {
 						t.Fatal(err)
 					}
-					if len(mv.Moved) != nb || ts.GPULayers() != nb {
-						t.Fatalf("%d of the tower's %d blocks moved back to %s, %d on it", len(mv.Moved), nb, dev, ts.GPULayers())
+					if len(mv.Moved) != nb || runOn(s, rt) != nb {
+						t.Fatalf("%d of the tower's %d blocks moved back to %s, %d on it", len(mv.Moved), nb, dev, runOn(s, rt))
 					}
 					again, err := testEncodePicture(s, img)
 					if err != nil {

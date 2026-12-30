@@ -24,7 +24,7 @@ func (s *Instance) encodeChained(tr *runState, dst []float32) error {
 		tr.out = make([]float32, tg.Out*D)
 	}
 	out := tr.out[:tg.Out*D]
-	if err := tr.s.chainRun(tr, tg, tr.in.Words, tr.in.Px, out, frames, rows); err != nil {
+	if err := tr.chainRun(tg, tr.in.Words, tr.in.Px, out, frames, rows); err != nil {
 		return fmt.Errorf("model: the chained run: %w", err)
 	}
 	if len(dst) != rows*D {

@@ -10,7 +10,7 @@ import (
 	"github.com/jitllm/jitllm/nn"
 )
 
-// A non-causal block -- a vision tower's -- served whole by the composer:
+// A non-causal block served whole by the composer:
 // its graph (nn.LayerPlan.Graph) formed at the call's rows and launched in
 // place of the tier's kernels for it, as a prompt chunk's block is. Its
 // rows are one run attending both ways, each row's descriptor naming the
@@ -23,7 +23,7 @@ import (
 // descriptors and, where the block rotates, the rows' rotary table; the
 // device holds its transient pair; the block attends over the whole run or
 // the windows the call staged (SetKeyRuns, SetRowWindows: none staged
-// there is every row over its call, which a tower's windowed block is never
+// there is every row over its call, which a run's windowed block is never
 // handed, runSquare) -- a window its graph states with Bidir is the form's
 // own (composer's history.start/end); and the composer forms it at the
 // scratch's rows. The pair and the windows are each call's
@@ -40,17 +40,17 @@ func (g *devTier) runServes(l *layer, li int, p *nn.LayerPlan, bs *blockScratch)
 		return fmt.Errorf("%w: a windowed block with no windows staged", errStepCond)
 	}
 	if _, _, _, err := g.runStep(bs, l, li, p, bs.rows); err != nil {
-		return fmt.Errorf("the composed tower block: %w", err)
+		return fmt.Errorf("the composed non-causal block: %w", err)
 	}
 	return nil
 }
 
-// prewarmTower forms non-causal block li's part at its set's rows and holds
+// prewarmNonCausal forms non-causal block li's part at its set's rows and holds
 // its buffers, at the block's placement: under a budget the pager would
 // otherwise give the room to the blocks it turns over, and the part meet none
 // at its first call. It reports why the part does not fit, "" where it fits
 // or the set does not hold the call's feeds yet. Callers hold g.mu.
-func (g *devTier) prewarmTower(li int) (roomless string) {
+func (g *devTier) prewarmNonCausal(li int) (roomless string) {
 	if g.NoPromptPrewarm {
 		return ""
 	}
@@ -65,15 +65,15 @@ func (g *devTier) prewarmTower(li int) (roomless string) {
 	}
 	_, inst, _, err := g.runStep(bs, l, li, &bs.p, bs.rows)
 	if err != nil {
-		g.fail("the composed tower block: " + err.Error())
+		g.fail("the composed non-causal block: " + err.Error())
 		if errors.As(err, new(partRoomError)) {
-			return fmt.Sprintf("tower block %d: its composed part does not fit beside the blocks placed (%s)", li, err)
+			return fmt.Sprintf("non-causal block %d: its composed part does not fit beside the blocks placed (%s)", li, err)
 		}
 		return ""
 	}
 	if inst == nil {
 		// The scratch's instance the budget did not hold (promptInst named it).
-		return fmt.Sprintf("tower block %d: its composed part does not fit beside the blocks placed (%s)", li, g.LastErr)
+		return fmt.Sprintf("non-causal block %d: its composed part does not fit beside the blocks placed (%s)", li, g.LastErr)
 	}
 	return ""
 }

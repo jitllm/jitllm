@@ -82,7 +82,7 @@ func TestATowerPagesOnTheCard(t *testing.T) {
 					return a, err
 				}
 				a.again = slices.Clone(rows)
-				if nb, on := len(pixelGraphs(m).Blocks), runOf(s, jlm.ReadsPixels).s.GPULayers(); on != nb {
+				if nb, on := len(pixelGraphs(m).Blocks), runOn(s, runOf(s, jlm.ReadsPixels)); on != nb {
 					t.Fatalf("budget %d: %d of the tower's %d blocks on %s, the CPU not listed (%s)", budget, on, nb, dev, g.Err())
 				}
 				if n, held := s.fr.ChunksIn(), s.fr.RetainedPages(); n != 0 || held != 0 {

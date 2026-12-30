@@ -132,6 +132,7 @@ type recipeBlock struct {
 	exit       int
 	instead    string
 	skip       string
+	when       string
 	needs      []string
 	expects    []string
 }
@@ -193,6 +194,12 @@ func parseRecipe(md string) ([]recipeBlock, error) {
 				return nil, fmt.Errorf("line %d: a skip names its reason", n)
 			}
 			pending.skip = arg
+		case "when":
+			v, why, ok := strings.Cut(arg, " ")
+			if !ok || v == "" || why == "" {
+				return nil, fmt.Errorf("line %d: a when names its variable and the reason it is needed", n)
+			}
+			pending.when, pending.skip = v, why
 		case "needs":
 			needs = append(needs, arg)
 		case "expect":
@@ -236,7 +243,9 @@ func runRecipe(t *testing.T, blocks []recipeBlock, env []string) int {
 			}
 		}
 		ok := t.Run(fmt.Sprintf("line%d", b.line), func(t *testing.T) {
-			if b.skip != "" {
+			if b.when != "" && os.Getenv(b.when) == "" {
+				t.Skipf("skipped by the recipe: %s (set %s to run it)", b.skip, b.when)
+			} else if b.when == "" && b.skip != "" {
 				t.Skipf("skipped by the recipe: %s", b.skip)
 			}
 			if reason := interpreterMissing(b.lang, work); reason != "" {

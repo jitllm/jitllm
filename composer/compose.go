@@ -294,7 +294,7 @@ func (r *Registry) generated(f Model, run []PartPlan, first int, s Step, sp *exp
 			k.Part, k.Of, k.Unfused, k.Unjam, k.Unpaired, k.Uncursored, k.Unsplit = pp.Part.Kind, first+i, sp.unfused[first+i], sp.unjammed[first+i], sp.unpaired[first+i], sp.uncursored[first+i], sp.unsplit[first+i]
 			k.Unwide, k.Unstreamed, k.Crowded, k.Folds, k.Unvector = sp.unwide[k.at()], sp.unstreamed[k.at()], sp.crowded[k.at()], foldsAPass(p), sp.unvector[first+i]
 			k.Sweep, k.Op = p.Sweep, p.Op
-			k.Uninit, k.Copied, k.Unrolls, k.Uninduced = sp.uninit[k.at()], sp.copied[k.at()], sp.unrolls[k.at()], sp.uninduced[k.at()]
+			k.Uninit, k.Copied, k.Unrolls, k.Uninduced, k.JamHalves = sp.uninit[k.at()], sp.copied[k.at()], sp.unrolls[k.at()], sp.uninduced[k.at()], sp.jamHalves[k.at()]
 			ks = append(ks, k)
 		}
 	}
@@ -479,9 +479,33 @@ func (r *Registry) Lower(ks []*Kernel, d Device) ([]PartCode, error) {
 				c.Binds = append(c.Binds, Binding{Operand: b.Operand, Writes: b.Kind == BufOut && written[bi], Bytes: b.bytes(), Words: b.Words, Read: read[bi], Own: own})
 			}
 		}
+		if err := c.inPlace(); err != nil {
+			errs = append(errs, fmt.Errorf("jit: %s: %w", k.Name, err))
+			continue
+		}
 		codes = append(codes, PartCode{Code: c, Part: k.Of})
 	}
 	return codes, errors.Join(errs...)
+}
+
+// inPlace refuses a GPU code that reads and writes one operand through two of
+// its parameters in one phase. A device lays an operand on one buffer, so the
+// kernel would read what its other threads are writing: the race
+// ir.Validate refuses within one parameter (RULE 13), which two parameters
+// hide from it. A host code's calls each take their own elements, with no
+// surplus threads clamped onto another's.
+func (c *Code) inPlace() error {
+	if c.GPU == nil {
+		return nil
+	}
+	buf := make([]int, len(c.Binds))
+	for i, b := range c.Binds {
+		buf[i] = slices.IndexFunc(c.Binds, func(o Binding) bool { return o.Operand == b.Operand })
+	}
+	if r, w, ok := c.GPU.SharedInPlace(buf, c.Groups <= 1); ok {
+		return fmt.Errorf("it reads %s through parameter %d and writes it through parameter %d in one phase", c.Binds[r].Operand.Name, r, w)
+	}
+	return nil
 }
 
 // ShareRows is a call's rows of a Share code whose calls run on workers

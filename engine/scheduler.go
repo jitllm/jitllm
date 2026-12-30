@@ -499,6 +499,20 @@ func (s *Session) Lease() *Lease { return s.lease }
 
 // Close hands the lease back and frees the session's history wherever it
 // is: its pages to the model's pool, its device history to the device.
+// closeCall lets a run's call's session go: its view of a device and its
+// history. No scheduler leases it and no instance holds it as a leasing
+// session's.
+func (s *Session) closeCall() {
+	if d, ok := s.ld.(nn.Session); ok {
+		d.Detach()
+	}
+	s.ld, s.tier, s.held, s.on = nil, nil, nil, nil
+	if s.kv != nil {
+		s.kv.giveBack()
+		s.kv = nil
+	}
+}
+
 func (s *Session) Close() {
 	s.Release()
 	if f, ok := s.sched.(forgetter); ok {

@@ -43,12 +43,11 @@ func TestPictureEntryProfile(t *testing.T) {
 			noDevice(t, dev, err)
 		}
 		defer g.Close()
-		ps := runOf(s, jlm.ReadsPixels).s
 		nb := len(pixelGraphs(m).Blocks)
-		if err := ps.SetDeviceLayers(g, nb); err != nil {
+		if err := placeRunOn(s, jlm.ReadsPixels, g, nb); err != nil {
 			t.Fatal(err)
 		}
-		if n := ps.GPULayers(); n != nb {
+		if n := runOn(s, runOf(s, jlm.ReadsPixels)); n != nb {
 			t.Fatalf("%d of the picture's %d blocks placed on %s: %s", n, nb, dev, g.Err())
 		}
 		where = fmt.Sprintf("%s, the picture's %d blocks on %s", where, nb, dev)
@@ -65,7 +64,7 @@ func TestPictureEntryProfile(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	st, ok := runOf(s, jlm.ReadsPixels).parts.(*cpudev.Statement)
+	st, ok := runOf(s, jlm.ReadsPixels).parts.(*cpudev.SpanParts)
 	if !ok {
 		t.Fatal("the picture's parts are not on the CPU")
 	}

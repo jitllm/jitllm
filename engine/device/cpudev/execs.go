@@ -60,6 +60,6 @@ func (x *Execs) Close() { x.c.Close() }
 func (x *Execs) AttachExecution(st nn.ExecutionSetup) nn.BlockPlacer {
 	q, _ := st.Quota.(*Quota)
 	return x.c.Attach(Setup{Model: st.Model, Frames: st.Frames, Float: x.float, Split: x.split, NoFuse: st.NoFuse,
-		Chunk: st.Chunk, Tries: st.Tries, Runs: st.Runs, Quota: q, Width: st.Width, Seqs: st.Seqs,
-		Streams: st.Streams, ConvLens: st.ConvLens, Trace: st.Trace, Route: st.Route, LongCall: st.LongCall})
+		Chunk: st.Chunk, Tries: st.Tries, Runs: st.Runs, Quota: q, Seqs: st.Seqs,
+		Residuals: st.Residuals, ConvLens: st.ConvLens, Trace: st.Trace, Route: st.Route, LongCall: st.LongCall})
 }

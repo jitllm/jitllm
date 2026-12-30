@@ -212,7 +212,7 @@ func (mr *motionRun) promptOf(text string) (string, error) {
 func (mr *motionRun) step(i int) error {
 	tr := mr.tr
 	mr.stepWords(i)
-	if err := tr.s.chainRun(tr, tr.run.Graphs, mr.words, 0, mr.out, mr.live, mr.live); err != nil {
+	if err := tr.chainRun(tr.run.Graphs, mr.words, 0, mr.out, mr.live, mr.live); err != nil {
 		return fmt.Errorf("model: the motion denoiser's step %d: %w", i, err)
 	}
 	n := mr.frames * mr.outw

@@ -15,13 +15,13 @@ import (
 // TestBlockLocationIsWrittenByItsSetters keeps a block's location in one set
 // of hands: Instance.blockRoutes (the route each block runs on) and Instance.gpuLayers
 // (the card's prefix) are written only by the setters that keep the two in
-// step and hand a block over between its routes (place, placeRange, clearOnDev, shrinkOnDev). A write
+// step and hand a block over between its routes (place, placeRange, clearOnDev, shrinkOnDev, and seamFrom, which recounts the prefix from the routes). A write
 // anywhere else -- an assignment, an increment, a composite literal's key --
 // is a placement that skips the hand-over.
 func TestBlockLocationIsWrittenByItsSetters(t *testing.T) {
 	testmodels.SourceTree(t)
 	dir := filepath.Join("..", "..", "engine")
-	setters := map[string]bool{"place": true, "placeRange": true, "clearOnDev": true, "shrinkOnDev": true}
+	setters := map[string]bool{"place": true, "placeRange": true, "clearOnDev": true, "shrinkOnDev": true, "seamFrom": true}
 	fields := map[string]bool{"blockRoutes": true, "gpuLayers": true}
 	ents, err := os.ReadDir(dir)
 	if err != nil {

@@ -29,12 +29,12 @@ import (
 // any group parts where the device copies (nn.HistoryCopier); without one a
 // group comes home whole (fixKVGroups).
 
-// crossReadsOf is, per block below hi, every history of another block its
-// graph reads -- its block and index -- each once: the ones it binds in
-// place of its own and the ones it reads past them.
+// crossReadsOf is, per block of the model, every history of another block
+// its graph reads below hi -- its block and index -- each once: the ones it
+// binds in place of its own and the ones it reads past them.
 func crossReadsOf(m *model.Model, hi int) [][]graph.HistoryRead {
-	out := make([][]graph.HistoryRead, max(hi, 0))
-	for li := range out {
+	out := make([][]graph.HistoryRead, len(m.Layers))
+	for li := range min(hi, len(out)) {
 		g := m.Composing().BlockGraph(li)
 		if g == nil {
 			continue

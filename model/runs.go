@@ -160,7 +160,9 @@ func (m *Model) buildRuns() error {
 		if err != nil {
 			return err
 		}
-		m.Runs = append(m.Runs, Run{BlockRun: in, Base: m.runBase + at, Graphs: g})
+		r := Run{BlockRun: in, Base: m.runBase + at, Graphs: g}
+		m.Runs = append(m.Runs, r)
+		m.Cfg.Runs = append(m.Cfg.Runs, RunConfig(r.Base, g.Rows, r.Dims(), in))
 	}
 	return nil
 }

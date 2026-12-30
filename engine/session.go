@@ -530,7 +530,9 @@ func (s *Instance) headTo(sess *Session) {
 // move.
 func (s *Instance) settleHist() error {
 	cur := s.Session
-	if s.settling || s.own == nil {
+	// A run's call keeps no history, and the sessions holding the
+	// instance's are not its to move.
+	if s.settling || s.own == nil || s.run != nil {
 		return nil
 	}
 	s.settling = true

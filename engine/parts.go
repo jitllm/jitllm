@@ -157,8 +157,28 @@ func (s *Instance) tablePlan(g *graph.Graph, rows int) nn.PartPlan {
 }
 
 // placeParts makes the instance's parts on the CPU device from partsPlan.
+// The parts of its model's runs are placed with them the first time, and
+// kept: a run's forms and scratch are the instance's for its life.
 func (s *Instance) placeParts() {
-	pp := s.places[routeLanes].(nn.PartsPlacer).PlaceParts(s.partsPlan())
+	p := s.partsPlan()
+	if s.ownsRuns() && s.spanParts == nil {
+		p.Spans = s.spanPlans()
+	}
+	pp := s.places[routeLanes].(nn.PartsPlacer).PlaceParts(p)
+	if p.Spans != nil {
+		s.spanParts, s.spanErr = pp.Spans, pp.SpanErr
+		for i := range s.encoders {
+			r := s.encoders[i].run
+			if r == nil || i >= len(pp.Spans) {
+				continue
+			}
+			r.parts = pp.Spans[i]
+			// The run's call writes its own input rows and rotary tables.
+			if i < len(pp.SpanInputs) && pp.SpanInputs[i] != nil {
+				r.frame.inputs, r.frame.tables = pp.SpanInputs[i], pp.SpanTables[i]
+			}
+		}
+	}
 	s.kvConv, s.kvConvs = nil, [nn.KVFormats]nn.KVConvDevice{}
 	if pp.Head == nil {
 		return
@@ -173,6 +193,10 @@ func (s *Instance) placeParts() {
 	s.kvConvs = pp.KVConv
 	s.kvConv = pp.KVConv[s.kvl.fmt]
 }
+
+// ownsRuns says the instance runs its model's runs (the encoders): the
+// model's own configuration, not a run's.
+func (s *Instance) ownsRuns() bool { return s.c == s.m.Cfg && len(s.m.Runs) > 0 }
 
 // inPlanes is the residual planes input rows' graph g writes: its leading
 // outputs a residual row wide, before any side rows, at most the residual's

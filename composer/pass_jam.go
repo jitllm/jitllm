@@ -64,6 +64,9 @@ func (p Jam) Kernel(k *Kernel, d Device) ([]*Kernel, bool, error) {
 				n *= 2
 			}
 		}
+		if k.JamHalves > 0 {
+			n, strip = max(1, 1<<(bits.Len(uint(n))-1)>>k.JamHalves), true
+		}
 		if n*len(folds) > budget || len(k.foldsOf(o)) > 0 || !k.jammable(o, i) {
 			continue
 		}
@@ -414,6 +417,7 @@ func (k *Kernel) jam(o, i int, p Jam, runtime bool, n int) *Kernel {
 		m.Loops[o].Trip, m.Loops[o].Wide = 1, L
 	}
 	m.Loops[i].Wide, m.Loops[i].Walk = L, p.Walk
+	m.JamVectors = n
 	m.compact()
 	return m
 }

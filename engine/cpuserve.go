@@ -79,16 +79,21 @@ func (s *Instance) unmapOwn() {
 // placeLanes composes a new instance's blocks on the CPU: each block of the
 // instance's range no device holds, once, at its placement (cpuCompose).
 func (s *Instance) placeLanes() {
-	// A segment's blocks are past the text model's in the one block space.
-	n := max(s.c.NLayer, s.hi)
+	// A run's blocks are past the text model's in the one block space.
+	n := max(s.c.NLayer, s.hi, s.heldLo+len(s.layers))
 	var planes [nn.MaxRopeTables][]float32
 	for i := range len(s.tableGraphs()) {
 		planes[i] = s.tablePlanes(i)
 	}
 	s.lease = blockLease{m: s.m, fr: s.fr, mu: &s.bind, hold: &s.expHold, res: s.res, hot: s.hot, layers: s.layers,
-		lo: s.lo, trace: &s.opt.tracer, cut: &s.cutPlans}
+		lo: s.heldLo, trace: &s.opt.tracer, cut: &s.cutPlans}
 	s.places[routeLanes].(nn.LanePlacer).PlaceLanes(n, &s.lease, planes, s.c.NExpert, s.prof)
 	s.bindLanes(s.Session)
+	for i := range s.encoders {
+		if tr := s.encoders[i].run; tr != nil {
+			s.bindLanes(tr.sess)
+		}
+	}
 	switch {
 	case s.prepLater:
 	case !s.listed(routeLanes):
@@ -120,15 +125,23 @@ func (s *Instance) placeLanes() {
 // markUnprepped records every block prepFrames would have prepared as not
 // prepared yet (prepLeft).
 func (s *Instance) markUnprepped() {
-	n := max(s.c.NLayer, s.hi)
+	n := max(s.c.NLayer, s.hi, s.heldLo+len(s.layers))
 	if len(s.unprepped) < n {
 		s.unprepped = make([]bool, n)
 	}
-	for li := s.lo; li < min(s.hi, n); li++ {
-		if r := s.slotAt(li); r != slotNone && s.fromFrames[r] {
-			s.unprepped[li] = true
+	for _, rr := range s.placedRanges() {
+		for li := rr[0]; li < min(rr[1], n); li++ {
+			if r := s.slotAt(li); r != slotNone && s.fromFrames[r] {
+				s.unprepped[li] = true
+			}
 		}
 	}
+}
+
+// placedRanges is the blocks the instance places: its call's, then each
+// of its runs'.
+func (s *Instance) placedRanges() [][2]int {
+	return append([][2]int{{s.lo, s.hi}}, s.runSpans...)
 }
 
 // prepLeft prepares, on its route's device, each block markUnprepped left
@@ -154,16 +167,18 @@ func (s *Instance) prepLeft() {
 // device that keeps a block's code (nn.CodeKeeper) composes every block of
 // the range, wherever it runs, so a block moving there composes nothing.
 func (s *Instance) prepFrames() {
-	n := max(s.c.NLayer, s.hi)
+	n := max(s.c.NLayer, s.hi, s.heldLo+len(s.layers))
 	var lis [len(s.places)][]int
-	for li := s.lo; li < min(s.hi, n); li++ {
-		r := s.slotAt(li)
-		if r == slotNone {
-			continue
-		}
-		for q := range s.places {
-			if q == int(r) && s.fromFrames[q] || q != int(r) && s.keepsAll(q) {
-				lis[q] = append(lis[q], li)
+	for _, rr := range s.placedRanges() {
+		for li := rr[0]; li < min(rr[1], n); li++ {
+			r := s.slotAt(li)
+			if r == slotNone {
+				continue
+			}
+			for q := range s.places {
+				if q == int(r) && s.fromFrames[q] || q != int(r) && s.keepsAll(q) {
+					lis[q] = append(lis[q], li)
+				}
 			}
 		}
 	}
@@ -183,6 +198,42 @@ func (s *Instance) keepsAll(r int) bool {
 // device composes several blocks at once (nn.BlockSetPlacer), one by one
 // where it does not.
 func (s *Instance) prepOn(r int, lis []int) {
+	if len(lis) == 0 {
+		return
+	}
+	// A run's blocks are prepared in its call: their plans read its frame
+	// and its history's layout.
+	own := lis
+	for i := range s.encoders {
+		tr := s.encoders[i].run
+		if tr == nil || tr.frame == s.callFrame {
+			continue
+		}
+		var in []int
+		own, in = splitIn(own, tr.frame.lo, tr.frame.hi)
+		if len(in) > 0 {
+			s.enterCall(tr)
+			s.prepHere(r, in)
+			s.leaveCall(tr)
+		}
+	}
+	s.prepHere(r, own)
+}
+
+// splitIn is lis outside [lo, hi), then those inside it.
+func splitIn(lis []int, lo, hi int) (out, in []int) {
+	for _, li := range lis {
+		if li >= lo && li < hi {
+			in = append(in, li)
+		} else {
+			out = append(out, li)
+		}
+	}
+	return out, in
+}
+
+// prepHere is prepOn in the call the instance runs.
+func (s *Instance) prepHere(r int, lis []int) {
 	if len(lis) == 0 {
 		return
 	}

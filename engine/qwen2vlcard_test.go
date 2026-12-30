@@ -46,10 +46,10 @@ func TestQwen2VLTowerRunsOnTheCard(t *testing.T) {
 						if err := readyOf(s, jlm.ReadsPixels); err != nil {
 							t.Fatal(err)
 						}
-						if err := runOf(s, jlm.ReadsPixels).s.SetDeviceLayers(d, blocks); err != nil {
+						if err := placeRunOn(s, jlm.ReadsPixels, d, blocks); err != nil {
 							t.Fatal(err)
 						}
-						if n := runOf(s, jlm.ReadsPixels).s.GPULayers(); n != blocks {
+						if n := runOn(s, runOf(s, jlm.ReadsPixels)); n != blocks {
 							s.Close()
 							t.Fatalf("%d of the tower's %d blocks placed on %s, want %d: %s", n, nb, dev, blocks, d.Err())
 						}

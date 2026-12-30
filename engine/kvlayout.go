@@ -18,6 +18,10 @@ type kvLayout struct {
 	// offset handed out is a whole number of head rows, and a row of any
 	// format fills whole float32 slots (nn.KVRowBytes).
 	fmt nn.KVFmt
+	// callOnly says which blocks' keys no later call reads (Instance.callOnly):
+	// each such block's pages go once its call is done (kvCache.Spent). nil
+	// for an instance whose every block keeps its history.
+	callOnly []bool
 }
 
 // quantized is whether the layout's rows are quantized whole (q8 rows or

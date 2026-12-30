@@ -19,8 +19,8 @@ func (l *Layer) CloneTo(dst *Layer) {
 	}
 	dst.Experts = slices.Clone(l.Experts)
 	// A matrix is recorded by the field that holds it, and the field moves
-	// with the copy; one held by no field (a tower matrix with no slot of its
-	// own) is the copy's own tensor.
+	// with the copy; one held by no field (bound by its role alone) is the
+	// copy's own tensor.
 	moved := func(t *Tensor) *Tensor {
 		at := func(base unsafe.Pointer, size uintptr, to unsafe.Pointer) (*Tensor, bool) {
 			p, b := uintptr(unsafe.Pointer(t)), uintptr(base)
