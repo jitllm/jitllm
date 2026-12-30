@@ -1770,6 +1770,11 @@ func (g *devTier) alloc(n int) (backend.Buf, error) {
 	if err := g.allocFault(); err != nil {
 		return nil, err
 	}
+	if g.winRoom && g.limit > 0 {
+		if fp := g.footprint(n); !g.roomOrReclaim(fp) {
+			return nil, fmt.Errorf("%d bytes: %w", n, partRoomError{fp})
+		}
+	}
 	if g.winDepth > 0 && g.shared() {
 		if err := g.winTake(g.footprint(n)); err != nil {
 			return nil, fmt.Errorf("%d bytes: %w", n, err)
@@ -2408,6 +2413,10 @@ type devShared struct {
 	// the hold it came from is open: the claim stood above winOpAt.
 	winHeld, winUp uint64
 	winOp, winOpAt uint64
+	// winRoom says a scratch's buffers make their room under the budget as
+	// they are made (alloc, roomOrReclaim), counting what the window made
+	// before them: a set's scratch built after the blocks filled the budget.
+	winRoom bool
 	winFoot, winX  int64
 	winRound       uint64
 	winSlack       bool
