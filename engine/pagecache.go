@@ -208,18 +208,16 @@ func (s *Instance) holdsPage(f *jlm.File, p int) bool {
 		return false
 	}
 	readers := 0
-	for _, rr := range s.placedRanges() {
-		for li := rr[0]; li < rr[1]; li++ {
-			if f.PageOf(li) != wp {
-				continue
-			}
-			readers++
-			if !s.devAt(li) || !rel.ReleasesHostPage(li) {
-				return false
-			}
-			if wp != p && !eh.HoldsExperts(li) {
-				return false
-			}
+	for li := range len(s.m.Layers) {
+		if !s.placedBlock(li) || f.PageOf(li) != wp {
+			continue
+		}
+		readers++
+		if !s.devAt(li) || !rel.ReleasesHostPage(li) {
+			return false
+		}
+		if wp != p && !eh.HoldsExperts(li) {
+			return false
 		}
 	}
 	return readers > 0

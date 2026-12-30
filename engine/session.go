@@ -49,6 +49,11 @@ type Session struct {
 	// kv is the paged KV history (see engine/model/kvpage.go). Pages are committed as
 	// the sequence reaches them rather than reserved for the whole context.
 	kv *kvCache
+	// transient is, for each of the model's inputs whose rows run through
+	// blocks, those blocks' k and v while a pass over the rows runs: one key
+	// run read by the pass alone, its pages dropped as each block finishes
+	// (kvCache.Spent), none of it history.
+	transient []*kvCache
 	// spanTok is every row's token of the mixed prompt being prefilled, -1
 	// for a row that has none (tokensOf): what a model with per-layer
 	// embeddings, or DeepSeek V4's hash blocks, read where the prefill has no
@@ -121,15 +126,6 @@ type Session struct {
 	// recPrefill says a chunked prefill is running, which keeps its restore
 	// points itself (recRowPoint).
 	recPrefill bool
-}
-
-// borrow runs s's calls on o's view of the device: the view, its faces and
-// the route over it. A call's session holds no history past the call, so
-// on the view it writes none another call reads.
-func (s *Session) borrow(o *Session) {
-	s.ld, s.tier, s.routes[routeView] = o.ld, o.tier, o.routes[routeView]
-	s.ldRoom, s.ldSpill, s.ldKeep, s.ldStep, s.ldRows = o.ldRoom, o.ldSpill, o.ldKeep, o.ldStep, o.ldRows
-	s.ldInputs, s.ldMarks, s.ldEmbed, s.ldPrompt = o.ldInputs, o.ldMarks, o.ldEmbed, o.ldPrompt
 }
 
 // heldBlock is where a session's history of one block is while the session is
@@ -539,9 +535,7 @@ func (s *Instance) headTo(sess *Session) {
 // move.
 func (s *Instance) settleHist() error {
 	cur := s.Session
-	// A run's call keeps no history, and the sessions holding the
-	// instance's are not its to move.
-	if s.settling || s.own == nil || s.run != nil {
+	if s.settling || s.own == nil {
 		return nil
 	}
 	s.settling = true

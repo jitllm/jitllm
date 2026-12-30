@@ -518,7 +518,7 @@ func (s *Instance) specDraft() (*Instance, error) {
 // placing it inside its own placement.
 func (s *Instance) newDraft(beside bool) (*Instance, error) {
 	m, c := s.m, s.c
-	d, err := newInstanceOver(m, s.eng, s.fr, s.opt, m.Cfg, s.maxSeq+1, c.NLayer, c.NLayer+1, nil, nil)
+	d, err := newInstanceOver(m, s.eng, s.fr, s.opt, m.Cfg, s.maxSeq+1, c.NLayer, c.NLayer+1, nil)
 	if err != nil {
 		return nil, err
 	}

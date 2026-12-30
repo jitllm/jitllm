@@ -547,7 +547,7 @@ func setFault(s *Instance, f cpuFault) {
 		ln.RecFault = f == cpuFaultRec
 		ln.ChunkFault = f == cpuFaultChunk
 	}
-	if in, ok := s.inputs.(*cpudev.Inputs); ok {
+	if in, ok := s.parts[0].inputs.(*cpudev.Inputs); ok {
 		in.PlaneFault = f == cpuFaultStreams
 	}
 	if r := execOf(s).Blocks(); r != nil {

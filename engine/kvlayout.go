@@ -75,7 +75,12 @@ func (l kvLayout) At(slot, pos, kvHead int) int {
 // kvlAt is layer li's layout: the instance's own at the layer's geometry, which
 // differs from kvl only where a block attends at its own head width and kv
 // heads (Config.MixedGeom). MLA's one cached row is the same on every layer.
-func (s *Instance) kvlAt(li int) kvLayout { return s.kvl.atLayer(s.c, li) }
+func (s *Instance) kvlAt(li int) kvLayout {
+	if s.runBlock(li) {
+		return s.kvOf(li).kvl.atLayer(s.cfgAt(li), li)
+	}
+	return s.kvl.atLayer(s.c, li)
+}
 
 // atLayer is l at layer li's geometry; kvlAt has the cases. The page sizes
 // (newKVCacheRange) read it too, since a q8 row's bytes depend on the layer's

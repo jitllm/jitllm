@@ -33,19 +33,21 @@ func (st *inputScratch) positions(n int) []int {
 // per-layer inputs into the rows of ple on the device the instance places
 // them on (nn.InputsDevice.Embed), or says why not.
 func (s *Instance) embedRows(x, ple []float32, toks []int32, pos []int, plane int) nn.Decline {
-	if s.inputs == nil {
+	in := s.part().inputs
+	if in == nil {
 		return nn.DeclineCaller
 	}
-	return s.inputs.Embed(x, ple, toks, pos, plane)
+	return in.Embed(x, ple, toks, pos, plane)
 }
 
 // givenRows writes an embedding span's given rows into the rows of x
 // (nn.InputsDevice.Given), or says why not.
 func (s *Instance) givenRows(x, ple, rows []float32, toks []int32, pos []int, plane int) nn.Decline {
-	if s.inputs == nil {
+	in := s.part().inputs
+	if in == nil {
 		return nn.DeclineCaller
 	}
-	return s.inputs.Given(x, ple, rows, toks, pos, plane)
+	return in.Given(x, ple, rows, toks, pos, plane)
 }
 
 // embedDeclined is the error of input rows no composed form serves.
@@ -107,7 +109,7 @@ func (r rowSrc) givenAt(i, d int) []float32 {
 // rows through the composed input rows (cpuEmbed), a given run through the
 // composed given rows (cpuGiven).
 func (s *Instance) fillRows(src rowSrc, base, n int, x, ple []float32, pos []int, plane int) error {
-	d, pw := s.c.NEmbd, s.inputSideW()
+	d, pw := s.geoC().NEmbd, s.inputSideW()
 	st := &s.inScr
 	if len(st.toks) < n {
 		st.toks = make([]int32, n)

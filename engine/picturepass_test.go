@@ -1,0 +1,275 @@
+package engine
+
+import (
+	"fmt"
+	"image"
+	"image/color"
+	"math"
+	"reflect"
+	"slices"
+	"testing"
+
+	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/model"
+)
+
+// passPicture is a w x h picture whose colours run with seed, so two seeds
+// are two pictures.
+func passPicture(w, h, seed int) image.Image {
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := range h {
+		for x := range w {
+			img.Set(x, y, color.RGBA{uint8((x*255/w + seed*71) % 256), uint8((y*255/h + seed*29) % 256), uint8((x + y + seed*13) % 256), 255})
+		}
+	}
+	return img
+}
+
+// pictureSquares is how many squares, each a pass of its own, the input
+// reading pixels cuts img into.
+func pictureSquares(t *testing.T, m *model.Model, img image.Image) int {
+	t.Helper()
+	var ps model.PictureSquares
+	b := img.Bounds()
+	n, err := ps.Of(pixelGraphs(m), b.Dx(), b.Dy())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// TestAPictureIsItsSessionsPrefill runs a picture prompt through each stated
+// picture fixture on the CPU device and holds the picture's ops to the
+// prompt's own prefill: the session and the frame the instance runs are the
+// same before, during and after the picture's blocks run; the blocks are
+// counted in that session's own transient k and v, one each a pass; and the
+// prompt's logits are those of the same prompt over the picture's rows
+// given. The violation runs each pass in a session of its own, as a call
+// did: its rows and logits are the same, and the gate sees the session.
+func TestAPictureIsItsSessionsPrefill(t *testing.T) {
+	img := principlePicture()
+	ran := 0
+	for _, src := range towerFixtures(t) {
+		t.Run(src.name, func(t *testing.T) {
+			m, err := model.Open(pairContainer(t, src))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer m.Close()
+			i := m.RunOf(jlm.ReadsPixels)
+			if i < 0 || pixelGraphs(m).Chain {
+				t.Skip("the fixture's picture runs as forms, not through a pass of the prefill")
+			}
+			nb := len(pixelGraphs(m).Blocks)
+			sp, err := m.PictureSpan(img)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pre := m.Vocab.Encode("Look at this picture:", true)
+			post := m.Vocab.Encode(" What is in it?", false)
+			spans := []model.Span{{Tokens: pre}, sp, {Tokens: post}}
+			ctl := testInstance(t, m, 1024)
+			rows, err := testEncodePicture(ctl, img)
+			if err != nil {
+				t.Fatal(err)
+			}
+			given := testInstance(t, m, 1024)
+			want, err := given.PrefillMixed(model.Span{Tokens: pre}, model.Span{Embd: slices.Clone(rows)}, model.Span{Tokens: post})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want = slices.Clone(want)
+			check := func(apart bool) error {
+				s := testInstance(t, m, 1024)
+				defer s.Close()
+				s.passApart = apart
+				kv := s.transientKV(1 + i)
+				kv.measure = true
+				sess, frame, runs := s.Session, s.callFrame, s.ops.keyRuns
+				lg, err := s.PrefillMixed(spans...)
+				if err != nil {
+					return err
+				}
+				passes := s.ops.keyRuns - runs
+				switch {
+				case passes != pictureSquares(t, m, img):
+					return fmt.Errorf("%d passes over the picture's rows, want its %d squares'", passes, pictureSquares(t, m, img))
+				case s.Session != sess || s.callFrame != frame:
+					return fmt.Errorf("the instance runs another session or frame after the picture")
+				case s.ops.passSess != sess || s.ops.passFrame != frame:
+					return fmt.Errorf("the picture's blocks ran in a session or frame not the prompt's")
+				case kv.spent != nb*passes || kv.peak == 0:
+					return fmt.Errorf("the session's k and v counted %d blocks (held %d bytes), want its %d blocks over %d passes",
+						kv.spent, kv.peak, nb, passes)
+				case s.Pos() != model.SpanPositions(spans, m.Cfg.NEmbd):
+					return fmt.Errorf("the session is at %d after a prompt of %d positions", s.Pos(), model.SpanPositions(spans, m.Cfg.NEmbd))
+				}
+				for k := range want {
+					if math.Float32bits(lg[k]) != math.Float32bits(want[k]) {
+						return fmt.Errorf("logit %d is %v, the prompt over the picture's rows given %v", k, lg[k], want[k])
+					}
+				}
+				return nil
+			}
+			if err := check(false); err != nil {
+				t.Fatal(err)
+			}
+			if err := check(true); err == nil {
+				t.Fatal("VIOLATION: the picture's passes ran in a session of their own and the gate saw nothing")
+			} else {
+				t.Logf("the violation: %v", err)
+			}
+			ran++
+		})
+	}
+	if ran == 0 {
+		t.Fatal("no fixture's picture ran through a pass of the prefill: the gate proved nothing")
+	}
+}
+
+// TestTwoPicturesAreTwoKeyRuns runs a prompt of two pictures through each
+// stated picture fixture on the CPU device: each square of each picture is
+// a key run of its own -- the last pass's run is its last square's rows --
+// and each picture's rows are the rows it has alone. The violation runs the
+// prompt's passes as one key run, each over every pass's rows before it:
+// where the two pictures' rows fit one pass, the second picture's rows are
+// other rows and the last key run spans both.
+func TestTwoPicturesAreTwoKeyRuns(t *testing.T) {
+	a, b := passPicture(64, 48, 1), passPicture(48, 64, 2)
+	ran, violated := 0, 0
+	for _, src := range towerFixtures(t) {
+		t.Run(src.name, func(t *testing.T) {
+			m, err := model.Open(pairContainer(t, src))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer m.Close()
+			i := m.RunOf(jlm.ReadsPixels)
+			tg := pixelGraphs(m)
+			if i < 0 || tg.Chain {
+				t.Skip("the fixture's picture runs as forms, not through a pass of the prefill")
+			}
+			alone := func(img image.Image) []float32 {
+				s := testInstance(t, m, 2048)
+				rows, err := testEncodePicture(s, img)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return slices.Clone(rows)
+			}
+			wantA, wantB := alone(a), alone(b)
+			spA, err := m.PictureSpan(a)
+			if err != nil {
+				t.Fatal(err)
+			}
+			spB, err := m.PictureSpan(b)
+			if err != nil {
+				t.Fatal(err)
+			}
+			spans := []model.Span{{Tokens: m.Vocab.Encode("One:", true)}, spA, {Tokens: m.Vocab.Encode(" and two:", false)}, spB,
+				{Tokens: m.Vocab.Encode(" Which is brighter?", false)}}
+			lastRows := func(img image.Image) int {
+				var ps model.PictureSquares
+				bd := img.Bounds()
+				n, err := ps.Of(tg, bd.Dx(), bd.Dy())
+				if err != nil {
+					t.Fatal(err)
+				}
+				sq, err := ps.At(n - 1)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return tg.Lead + sq.Gw*sq.Gh + tg.Tail
+			}
+			check := func(join bool) error {
+				s := testInstance(t, m, 2048)
+				defer s.Close()
+				s.joinPasses = join
+				runs := s.ops.keyRuns
+				if _, err := s.PrefillMixed(spans...); err != nil {
+					return err
+				}
+				passes, want := s.ops.keyRuns-runs, pictureSquares(t, m, a)+pictureSquares(t, m, b)
+				if passes != want {
+					return fmt.Errorf("%d passes over the pictures' rows, want their %d squares'", passes, want)
+				}
+				if kr := s.ops.keyRun[0]; kr.Lo != 0 || kr.Hi != lastRows(b) {
+					return fmt.Errorf("the last pass's key run is [%d, %d), want its %d rows", kr.Lo, kr.Hi, lastRows(b))
+				}
+				for k, want := range [][]float32{wantA, wantB} {
+					got := s.encSpans[1+2*k].Embd
+					if !slices.Equal(got, want) {
+						return fmt.Errorf("picture %d's rows in the prompt are not its rows alone", k)
+					}
+				}
+				return nil
+			}
+			if err := check(false); err != nil {
+				t.Fatal(err)
+			}
+			ran++
+			// The violation joins the passes' rows into one: only where the
+			// pictures' rows fit one pass, and where the blocks read nothing
+			// laid out over a pass's own rows (a grid table, windows, taps).
+			g := inputGeom(m, i)
+			if tg.Table != nil || tg.Window > 0 || len(tg.Taps) > 0 || len(wantA)+len(wantB) > g.maxSeq*int(outOf(m, jlm.ReadsPixels)) {
+				t.Logf("the violation does not fit this fixture's passes")
+				return
+			}
+			if err := check(true); err == nil {
+				t.Fatal("VIOLATION: the two pictures ran as one key run and the gate saw nothing")
+			} else {
+				t.Logf("the violation: %v", err)
+			}
+			violated++
+		})
+	}
+	if ran == 0 || violated == 0 {
+		t.Fatalf("%d fixtures ran two pictures and %d carried the violation: the gate proved nothing", ran, violated)
+	}
+}
+
+// TestARunsPlansAreTheParents holds every block of every input's pass to a
+// plan made from the model's config and the block's own facts, not from the
+// instance asking: two instances of different contexts plan each such block
+// field for field alike. The history's pool (Spec) is left out. A text
+// block's plan is the control: the two instances' differ, by their
+// contexts, so the comparison sees a plan taken from the instance.
+func TestARunsPlansAreTheParents(t *testing.T) {
+	type arm struct {
+		name string
+		open func(*testing.T) *model.Model
+	}
+	arms := []arm{
+		{"synth-qwen2vl", func(t *testing.T) *model.Model { m, _, _ := openQVLTower(t, "synth-qwen2vl"); return m }},
+		{"d1-omni", d1OmniOpen},
+	}
+	for _, a := range arms {
+		t.Run(a.name, func(t *testing.T) {
+			m := a.open(t)
+			defer m.Close()
+			short, long := testInstance(t, m, 32), testInstance(t, m, 64)
+			ts, tl := *short.planFor(0), *long.planFor(0)
+			ts.Spec, tl.Spec = nil, nil
+			if reflect.DeepEqual(ts, tl) {
+				t.Fatal("two contexts plan a text block alike: the arm cannot see a plan taken from the instance")
+			}
+			compared := 0
+			for i := range m.Runs {
+				g := inputGeom(m, i)
+				for li := g.lo; li < g.hi; li++ {
+					got, want := *short.planFor(li), *long.planFor(li)
+					got.Spec, want.Spec = nil, nil
+					if !reflect.DeepEqual(got, want) {
+						t.Fatalf("input %d block %d plans as %+v on one instance and %+v on another", i, li, got, want)
+					}
+					compared++
+				}
+			}
+			if compared == 0 {
+				t.Fatal("no input's block was compared: the gate proved nothing")
+			}
+			t.Logf("%d blocks over %d inputs plan alike from two instances", compared, len(m.Runs))
+		})
+	}
+}

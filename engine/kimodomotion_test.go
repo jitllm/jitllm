@@ -157,7 +157,7 @@ func runKimodoMotion(t *testing.T, s *Instance, c *kimodoMotionCase, every bool,
 func motionRootStage(t *testing.T, s *Instance, c *kimodoMotionCase) [][]float32 {
 	t.Helper()
 	mr := runOf(s, jlm.ReadsRows).steps
-	tr, tg := mr.tr, rowsGraphs(s.m)
+	tr, tg := runOf(s, jlm.ReadsRows), rowsGraphs(s.m)
 	mr.stepWords(c.Steps - 1)
 	defer s.fr.Enter()()
 	cl := tg.Classes[0]

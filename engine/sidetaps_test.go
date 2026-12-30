@@ -126,7 +126,7 @@ func sideRowsFollowTheTextHalf(t *testing.T, both, alone *model.Model) {
 			t.Helper()
 			s := testInstance(t, m, 64)
 			defer s.Close()
-			if s.inputs == nil {
+			if s.parts[0].inputs == nil {
 				t.Fatalf("%d-row call: the instance has no input rows", n)
 			}
 			x, side = make([]float32, n*E), make([]float32, n*w)
@@ -135,9 +135,9 @@ func sideRowsFollowTheTextHalf(t *testing.T, both, alone *model.Model) {
 			}
 			var why nn.Decline
 			if giv {
-				why = s.inputs.Given(x, side, given, toks, pos, s.plane(n))
+				why = s.parts[0].inputs.Given(x, side, given, toks, pos, s.plane(n))
 			} else {
-				why = s.inputs.Embed(x, side, toks, pos, s.plane(n))
+				why = s.parts[0].inputs.Embed(x, side, toks, pos, s.plane(n))
 			}
 			if why != nn.DeclineServes {
 				t.Fatalf("%d-row call: the input rows declined (%s)", n, nn.DeclineName(int(why)))

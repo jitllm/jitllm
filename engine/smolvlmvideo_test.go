@@ -243,7 +243,7 @@ func TestSmolVLMVideoMatchesTransformers(t *testing.T) {
 			return out
 		}
 		s := mk(64)
-		encd, err := s.encodeSpans(slices.Clone(full), 0)
+		encd, err := s.spanRows(slices.Clone(full), 0)
 		if err != nil {
 			s.Close()
 			t.Fatal(err)

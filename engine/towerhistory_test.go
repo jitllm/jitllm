@@ -25,11 +25,11 @@ func TestTowerHoldsOneBlocksHistory(t *testing.T) {
 			encode := func(spent bool) ([]float32, *kvCache) {
 				s := testInstance(t, m, 64, opts...)
 				t.Cleanup(func() { s.Close() })
-				if runOf(s, jlm.ReadsPixels) == nil || runOf(s, jlm.ReadsPixels).sess.kv == nil {
+				if runOf(s, jlm.ReadsPixels) == nil || runOf(s, jlm.ReadsPixels).kv == nil {
 					t.Fatalf("the instance holds no tower run: %v", readyOf(s, jlm.ReadsPixels))
 				}
 				rt := runOf(s, jlm.ReadsPixels)
-				kv := rt.sess.kv
+				kv := rt.kv
 				for li := rt.frame.lo; li < rt.frame.hi; li++ {
 					if li >= len(kv.kvl.callOnly) || !kv.kvl.callOnly[li] {
 						t.Fatalf("the run's block %d keeps its keys past its call", li-rt.frame.lo)

@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"reflect"
 	"testing"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
@@ -10,7 +9,7 @@ import (
 )
 
 // placedBlocks is how many of run tr's blocks sit on a device.
-func placedBlocks(s *Instance, tr *runState) int {
+func placedBlocks(s *Instance, tr *inputRun) int {
 	if tr == nil {
 		return -1
 	}
@@ -93,7 +92,7 @@ func TestEveryRunsBlocksMoveWithTheInstance(t *testing.T) {
 								n, dev, own, m.Cfg.NLayer, s.lo, s.hi, len(s.blockRoutes), gd.Err())
 						}
 						if r := runOf(s, jlm.ReadsRows); r != nil && r.steps != nil {
-							got["motion"] = placedBlocks(s, r.steps.tr)
+							got["motion"] = placedBlocks(s, r)
 						}
 						s.Close()
 						ran := 0
@@ -157,12 +156,11 @@ func TestARunTurnsByItsOwnRotary(t *testing.T) {
 	if err := readyOf(s, jlm.ReadsPixels); err != nil {
 		t.Fatal(err)
 	}
-	defer inCall(s, runOf(s, jlm.ReadsPixels))()
-	vis := s
+	vis := runOf(s, jlm.ReadsPixels).frame
 	if len(vis.rotaries()) == 0 || len(vis.tableGraphs()) == 0 || len(vis.gridPlanes()) == 0 || len(vis.tablePlanes(0)) == 0 {
 		t.Fatal("the vision tower states no rotary or table: the arm cannot tell the segments apart")
 	}
-	bare := &Instance{callFrame: &callFrame{lo: m.RunBase(), run: &model.Run{Graphs: &model.RunGraphs{}, Stated: &jlm.Statement{}}}, m: m}
+	bare := blockGeom{m: m, c: vis.c, lo: m.RunBase(), run: &model.Run{Graphs: &model.RunGraphs{}, Stated: &jlm.Statement{}}}
 	if got := bare.rotaries(); len(got) != 0 {
 		t.Fatalf("a segment that states no rotary turns by %d of the vision tower's", len(got))
 	}
@@ -220,65 +218,5 @@ func TestAClipSpanNamesItsRows(t *testing.T) {
 	}
 	if same {
 		t.Fatal("two clips make one key")
-	}
-}
-
-// TestARunsPlansAreTheParents asks the parent instance the plan of every
-// block of every run and holds it to the plan the instance over the run's
-// blocks makes, field for field: a run's block is planned from the model's
-// config and the block's own facts, not from the instance asking. The
-// history's pool (Spec) is left out: the instance holding the block's
-// history states it. The parent's plan of a text block is the arm's
-// control: it must differ, or the comparison could not see a plan taken
-// from the wrong call.
-func TestARunsPlansAreTheParents(t *testing.T) {
-	type arm struct {
-		name string
-		open func(*testing.T) *model.Model
-	}
-	arms := []arm{
-		{"synth-qwen2vl", func(t *testing.T) *model.Model { m, _, _ := openQVLTower(t, "synth-qwen2vl"); return m }},
-		{"d1-omni", d1OmniOpen},
-	}
-	for _, a := range arms {
-		t.Run(a.name, func(t *testing.T) {
-			m := a.open(t)
-			defer m.Close()
-			s := testInstance(t, m, 64)
-			compared := 0
-			for i := range m.Runs {
-				r := &m.Runs[i]
-				if err := readyOf(s, r.Decodes()); err != nil {
-					t.Fatal(err)
-				}
-				rs := runOf(s, r.Decodes())
-				if rs == nil || rs.frame == nil {
-					t.Fatalf("run %d has no call of its own", i)
-				}
-				if r.Graphs.Chain {
-					continue
-				}
-				text := *s.planFor(0)
-				for li := r.Base; li < r.Base+len(r.Graphs.Blocks); li++ {
-					got := *s.planFor(li)
-					leave := inCall(s, rs)
-					want := *s.planFor(li)
-					leave()
-					got.Spec, want.Spec = nil, nil
-					if !reflect.DeepEqual(got, want) {
-						t.Fatalf("run %d block %d: the parent plans it %+v, the run's call %+v", i, li, got, want)
-					}
-					text.Spec, text.Graph, text.Run = nil, got.Graph, got.Run
-					if reflect.DeepEqual(text, got) {
-						t.Fatalf("run %d block %d plans as the text's first block: the arm cannot tell the calls apart", i, li)
-					}
-					compared++
-				}
-			}
-			if compared == 0 {
-				t.Fatal("no run block was compared: the gate proved nothing")
-			}
-			t.Logf("%d run blocks over %d runs plan alike from the parent and the run's instance", compared, len(m.Runs))
-		})
 	}
 }

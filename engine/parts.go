@@ -33,14 +33,6 @@ func (s *Instance) partsPlan() *nn.PartsPlan {
 		HeadNorm: fg.OutNorm != nil, HeadW: nn.PartWeights{Block: -1, Of: s.ws.tensors(-1, nil)},
 		Planes: s.c.Streams(), InPlanes: s.inPlanes(fg.CpuEmbed)}
 	part := func(g *graph.Graph, rows int) nn.PartPlan { return s.partPlan(g, rows, nil) }
-	if s.inRun() {
-		// A run's call reads its input rows and its rotary tables alone.
-		for i := range p.Head {
-			p.Head[i] = nn.PartPlan{Skip: true}
-		}
-		s.inputsPlan(p)
-		return p
-	}
 	head, hidden, li := s.ownHead()
 	if li >= 0 {
 		p.HeadW = nn.PartWeights{Block: li, Of: &blockOver{block: s.ws.tensors(li, s.layer(li)), rest: s.ws.tensors(-1, nil)}}
@@ -117,19 +109,37 @@ func (s *Instance) partsPlan() *nn.PartsPlan {
 	return p
 }
 
-// inputsPlan states p's input rows' parts and its rotary tables': the token
-// rows' and an embedding span's given rows' (a run's rows are its entry's,
-// copied in), and each rotary's table, one row's and a call's rows'.
+// geoPlan is what geometry k's blocks read on the CPU device beside their
+// own forms, as parts (nn.PartsPlan): the input rows' and the rotary
+// tables' (inputsPlan), at the geometry's width and rows, no head.
+func (s *Instance) geoPlan(k int) *nn.PartsPlan {
+	s.geo = k
+	defer func() { s.geo = 0 }()
+	c := s.geoC()
+	p := &nn.PartsPlan{D: c.NEmbd, NVocab: c.NVocab, TopLog: model.MaxTopLogprobs,
+		HeadW: nn.PartWeights{Block: -1, Of: s.ws.tensors(-1, nil)}, Planes: c.Streams(), InPlanes: 1}
+	for i := range p.Head {
+		p.Head[i] = nn.PartPlan{Skip: true}
+	}
+	s.inputsPlan(p)
+	return p
+}
+
+// inputsPlan states p's input rows' parts and its rotary tables' for the
+// geometry the forward runs (geo): the token rows' and an embedding span's
+// given rows' (an input's rows are its entry's, copied in), and each
+// rotary's table, one row's and a call's rows'.
 func (s *Instance) inputsPlan(p *nn.PartsPlan) {
 	fg := s.m.FrontGraphs()
+	g := s.geomOf(s.geo)
 	p.Inputs[0] = s.partPlan(fg.CpuEmbed, 1, nil)
 	p.Inputs[1] = s.partPlan(fg.CpuEmbed, cpuRowsCap, nil)
 	p.Inputs[2], p.Inputs[3] = nn.PartPlan{Skip: true}, nn.PartPlan{Skip: true}
-	// A run's rows are its entry's: the model's given rows' graph (a
+	// An input's rows are its entry's: the model's given rows' graph (a
 	// position row, per-layer inputs) is not theirs, and run over them it
 	// wrote the model's rows in their place.
 	given := fg.Given
-	if s.inRun() {
+	if g.inRun() {
 		given = nil
 	}
 	if given != nil {
@@ -140,25 +150,25 @@ func (s *Instance) inputsPlan(p *nn.PartsPlan) {
 	p.Given, p.WritesX = given != nil, given != nil && (len(given.Out) > 1 || p.PleW == 0)
 	p.InputsW = nn.PartWeights{Block: cpuInputRows, Of: s.ws.tensors(cpuInputRows, nil)}
 
-	tabs := s.tableGraphs()
-	p.TableWidths = s.tabW[:]
+	tabs := g.tableGraphs()
+	p.TableWidths = s.part().tabW[:]
 	p.Tables = make([]nn.TablePlan, len(tabs))
-	for i, g := range tabs {
-		// The tables are the model's rotaries; a call whose blocks turn by
-		// none composes none.
+	for i, tg := range tabs {
+		// The tables are the model's rotaries; blocks that turn by none
+		// compose none.
 		if i < len(p.TableWidths) && p.TableWidths[i] == 0 {
 			p.Tables[i] = nn.TablePlan{One: nn.PartPlan{Skip: true}, Many: nn.PartPlan{Skip: true}}
 			continue
 		}
 		rows := cpuRowsCap
-		if s.inRun() {
-			rows = s.maxSeq
+		if g.inRun() {
+			rows = g.maxSeq
 		}
-		p.Tables[i] = nn.TablePlan{One: s.tablePlan(g, 1), Many: s.tablePlan(g, rows)}
+		p.Tables[i] = nn.TablePlan{One: s.tablePlan(tg, 1), Many: s.tablePlan(tg, rows)}
 	}
 	p.TablePlanes = make([][]float32, len(tabs))
 	for i := range tabs {
-		p.TablePlanes[i] = s.tablePlanes(i)
+		p.TablePlanes[i] = g.tablePlanes(i)
 	}
 	p.TablesW = nn.PartWeights{Block: cpuTablesBlock, Of: s.ws.tensors(cpuTablesBlock, nil)}
 }
@@ -174,12 +184,12 @@ func (s *Instance) tablePlan(g *graph.Graph, rows int) nn.PartPlan {
 
 // placeParts makes the instance's parts on the CPU device from partsPlan.
 // Its parts over rows are placed with them the first time, and kept: their
-// forms and scratch are the instance's for its life. Each run's call is
-// placed its own input rows and rotary tables the same first time: the
-// call's frame reads them (callParts).
+// forms and scratch are the instance's for its life. The input rows and
+// rotary tables of each geometry its inputs' rows run at are placed the same
+// first time (geoPlan).
 func (s *Instance) placeParts() {
 	p := s.partsPlan()
-	first := s.ownsRuns() && len(s.rowParts) == 0
+	first := s.inputCount() > 0 && len(s.rowParts) == 0
 	if first {
 		p.Rows = s.rowsPlans()
 	}
@@ -191,10 +201,11 @@ func (s *Instance) placeParts() {
 				s.rowParts[k].err = pp.RowsErr[k]
 			}
 		}
-		for i := range s.encoders {
-			if tr := s.encoders[i].run; tr != nil {
-				tr.cpuRows = pp.Rows
-				s.callParts(tr, pl)
+		s.rowsCPU = pp.Rows
+		for k := 1; k < len(s.parts); k++ {
+			if g := s.geomOf(k); g.hi > g.lo {
+				gp := pl.PlaceParts(s.geoPlan(k))
+				s.parts[k].inputs, s.parts[k].tables = gp.Inputs, gp.Tables
 			}
 		}
 	}
@@ -202,7 +213,7 @@ func (s *Instance) placeParts() {
 	if pp.Head == nil {
 		return
 	}
-	s.heads, s.inputs, s.tables = pp.Head, pp.Inputs, pp.Tables
+	s.heads, s.parts[0].inputs, s.parts[0].tables = pp.Head, pp.Inputs, pp.Tables
 	if pp.Pool != nil {
 		s.readout = pp.Pool
 	}
@@ -212,24 +223,6 @@ func (s *Instance) placeParts() {
 	s.kvConvs = pp.KVConv
 	s.kvConv = pp.KVConv[s.kvl.fmt]
 }
-
-// callParts places run tr's call its own input rows and rotary tables on
-// pl, planned in its frame (partsPlan): the frame reads them in place of
-// the instance's.
-func (s *Instance) callParts(tr *runState, pl nn.PartsPlacer) {
-	if tr.frame.hi <= tr.frame.lo {
-		return
-	}
-	s.enterCall(tr)
-	p := s.partsPlan()
-	s.leaveCall(tr)
-	pp := pl.PlaceParts(p)
-	tr.frame.inputs, tr.frame.tables = pp.Inputs, pp.Tables
-}
-
-// ownsRuns says the instance runs its model's runs (the encoders): the
-// model's own configuration, not a run's.
-func (s *Instance) ownsRuns() bool { return s.c == s.m.Cfg && len(s.m.Runs) > 0 }
 
 // inPlanes is the residual planes input rows' graph g writes: its leading
 // outputs a residual row wide, before any side rows, at most the residual's

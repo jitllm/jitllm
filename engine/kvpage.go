@@ -546,9 +546,11 @@ type kvCache struct {
 	// (Instance.ShareKV), nil when it shares nothing.
 	share *SharedStore
 	// With measure set, peak is the most the history held as a block's call
-	// ended; it walks every page, so a gate sets it and nothing else does.
+	// ended, and spent counts the blocks whose call ended keeping none of
+	// it; it walks every page, so a gate sets it and nothing else does.
 	measure bool
 	peak    uint64
+	spent   int
 }
 
 // View is the session's view of the CPU device's history (cpudev.History).
@@ -1417,7 +1419,7 @@ func (s *Instance) PrefillCachedMixed(spans ...model.Span) ([]float32, error) {
 	key := s.spanKey(0, spans)
 	s.markRope(0, rows, next-rows)
 	return s.prefillCachedKey(key, rows, func(n int) ([]float32, error) {
-		enc, err := s.encodeSpans(spans, n)
+		enc, err := s.spanRows(spans, n)
 		if err != nil {
 			return nil, err
 		}
@@ -2875,6 +2877,14 @@ func (kv *kvCache) window(li, w0, want int) {
 // reach the system memory's budgets (followSystem).
 func (s *Instance) kvCheck() error {
 	s.followSystem()
+	for _, kv := range s.transient {
+		if kv == nil {
+			continue
+		}
+		if p := kv.err.Swap(nil); p != nil {
+			return *p
+		}
+	}
 	if s.kv == nil {
 		return nil
 	}
@@ -3505,6 +3515,9 @@ func (kv *kvCache) Spent(li int) {
 	}
 	if li >= len(kv.kvl.callOnly) || !kv.kvl.callOnly[li] || kv.src[li] != li {
 		return
+	}
+	if kv.measure {
+		kv.spent++
 	}
 	pg := &kv.layers[li]
 	pg.dropResident()

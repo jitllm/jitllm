@@ -17,10 +17,10 @@ import (
 )
 
 // headAndTaps is run tr's head's and taps' parts.
-func headAndTaps(tr *runState) []int { return append([]int{tr.headAt}, tr.tapAt...) }
+func headAndTaps(tr *inputRun) []int { return append([]int{tr.headAt}, tr.tapAt...) }
 
 // partsOnCard is how many of run tr's head and taps are parts of a device.
-func partsOnCard(s *Instance, tr *runState) int {
+func partsOnCard(s *Instance, tr *inputRun) int {
 	n := 0
 	for _, k := range headAndTaps(tr) {
 		if s.rowsCardOf(k) != nil {
@@ -51,7 +51,7 @@ func onTheCPU(s *Instance, ks []int, f func()) {
 // each goes with its own block: formed on a card only where the block it
 // reads is on one (a form left behind on a card counts), and where that
 // block is, a part of the card or declined there by name.
-func requirePartsOn(t *testing.T, s *Instance, tr *runState, g *gpu.GPU, on bool, served int) {
+func requirePartsOn(t *testing.T, s *Instance, tr *inputRun, g *gpu.GPU, on bool, served int) {
 	t.Helper()
 	want, ran := 1+len(tr.run.Graphs.Taps), g.Stats().Steps.Served[nn.PartRows]-served
 	switch {

@@ -72,7 +72,7 @@ func (s *SessionLanes) RecRewind() bool {
 	if !k.marked {
 		return false
 	}
-	v := s.of.History().View()
+	v := s.of.History(0).View()
 	for li, d := range k.dirty {
 		if d {
 			copy(v.Conv(li), k.conv[li])
@@ -100,7 +100,7 @@ func (s *SessionLanes) RecRestoreRow(row int) bool {
 	if row < 0 || row >= k.rows || row >= len(k.kept) {
 		return false
 	}
-	v := s.of.History().View()
+	v := s.of.History(0).View()
 	for li, ok := range k.kept[row] {
 		if ok {
 			copy(v.Conv(li), k.rconv[row][li])
