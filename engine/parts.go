@@ -201,7 +201,7 @@ func (s *Instance) placeParts() {
 				s.rowParts[k].err = pp.RowsErr[k]
 			}
 		}
-		s.rowsCPU = pp.Rows
+		s.rowsRunner = pp.Rows
 		for k := 1; k < len(s.parts); k++ {
 			if g := s.geomOf(k); g.hi > g.lo {
 				gp := pl.PlaceParts(s.geoPlan(k))

@@ -350,7 +350,7 @@ func (s *Instance) runRows(k, li, n int, w nn.Tensors, pic []uint32, out []float
 	if len(out) > 0 {
 		ops.io = append(ops.io, out)
 	}
-	return s.rowsCPU.RunPart(k, li, n, w, ops.req, ops.posTab, pic, ops.io)
+	return s.rowsRunner.RunPart(k, li, n, w, ops.req, ops.posTab, pic, ops.io)
 }
 
 // runPart runs part k, a head or a tap, over the n rows in leaves into out,

@@ -271,15 +271,15 @@ type Instance struct {
 	readout nn.PoolDevice
 	// inputErrs is why the instance cannot run each of its model's inputs,
 	// indexed like Model.Runs, nil for one it runs; none on an instance that
-	// runs no inputs (inputCount). rowsCPU runs its parts over rows on the
+	// runs no inputs (inputCount). rowsRunner runs its parts over rows on the
 	// CPU device (nn.RowsParts), and encSpans is a prompt's spans with its
 	// inputs' rows in place (spanRows).
 	inputErrs []error
 	// geoms is the geometry of each input's blocks, made at the first ask
 	// (geomOf).
-	geoms    []blockGeom
-	rowsCPU  nn.RowsParts
-	encSpans []model.Span
+	geoms      []blockGeom
+	rowsRunner nn.RowsParts
+	encSpans   []model.Span
 	// rowParts is each of the instance's parts over rows as a card runs it
 	// (rowsCard), planned with its other parts the first time they are
 	// placed (placeParts).

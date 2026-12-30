@@ -218,7 +218,7 @@ func (s *Instance) sizeInputOps() {
 // block of its that runs nowhere.
 func (s *Instance) inputPlaced(i int) error {
 	r := &s.m.Runs[i]
-	if s.rowsCPU == nil {
+	if s.rowsRunner == nil {
 		return fmt.Errorf("model: the input reading %v has no parts placed", r.Decodes())
 	}
 	for k := range s.rowParts {

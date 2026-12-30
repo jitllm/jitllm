@@ -105,7 +105,7 @@ func runOf(s *Instance, k jlm.Reads) *inputRun {
 		return nil
 	}
 	r := &s.m.Runs[i]
-	tr := &inputRun{inputOps: &s.ops, s: s, i: i, run: r, base: r.Base, frame: inputGeom(s.m, i), cpuRows: s.rowsCPU,
+	tr := &inputRun{inputOps: &s.ops, s: s, i: i, run: r, base: r.Base, frame: inputGeom(s.m, i), cpuRows: s.rowsRunner,
 		steps: s.ops.motion, lease: &s.lease, encodes: s.ops.ran, headAt: s.headPart(i)}
 	if tr.frame.hi > tr.frame.lo {
 		tr.kv = s.transientKV(1 + i)
