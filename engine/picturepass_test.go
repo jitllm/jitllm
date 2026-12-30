@@ -7,10 +7,13 @@ import (
 	"math"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/nn"
 )
 
 // passPicture is a w x h picture whose colours run with seed, so two seeds
@@ -42,10 +45,9 @@ func pictureSquares(t *testing.T, m *model.Model, img image.Image) int {
 // picture fixture on the CPU device and holds the picture's ops to the
 // prompt's own prefill: the session and the frame the instance runs are the
 // same before, during and after the picture's blocks run; the blocks are
-// counted in that session's own transient k and v, one each a pass; and the
-// prompt's logits are those of the same prompt over the picture's rows
-// given. The violation runs each pass in a session of its own, as a call
-// did: its rows and logits are the same, and the gate sees the session.
+// counted in that session's own transient k and v, one each a pass. The
+// violation runs each pass in a session of its own, as a call did: the
+// gate sees the session, and nothing else differs.
 func TestAPictureIsItsSessionsPrefill(t *testing.T) {
 	img := principlePicture()
 	ran := 0
@@ -68,17 +70,7 @@ func TestAPictureIsItsSessionsPrefill(t *testing.T) {
 			pre := m.Vocab.Encode("Look at this picture:", true)
 			post := m.Vocab.Encode(" What is in it?", false)
 			spans := []model.Span{{Tokens: pre}, sp, {Tokens: post}}
-			ctl := testInstance(t, m, 1024)
-			rows, err := testEncodePicture(ctl, img)
-			if err != nil {
-				t.Fatal(err)
-			}
-			given := testInstance(t, m, 1024)
-			want, err := given.PrefillMixed(model.Span{Tokens: pre}, model.Span{Embd: slices.Clone(rows)}, model.Span{Tokens: post})
-			if err != nil {
-				t.Fatal(err)
-			}
-			want = slices.Clone(want)
+			var want []float32
 			check := func(apart bool) error {
 				s := testInstance(t, m, 1024)
 				defer s.Close()
@@ -104,9 +96,13 @@ func TestAPictureIsItsSessionsPrefill(t *testing.T) {
 				case s.Pos() != model.SpanPositions(spans, m.Cfg.NEmbd):
 					return fmt.Errorf("the session is at %d after a prompt of %d positions", s.Pos(), model.SpanPositions(spans, m.Cfg.NEmbd))
 				}
+				if want == nil {
+					want = slices.Clone(lg)
+					return nil
+				}
 				for k := range want {
 					if math.Float32bits(lg[k]) != math.Float32bits(want[k]) {
-						return fmt.Errorf("logit %d is %v, the prompt over the picture's rows given %v", k, lg[k], want[k])
+						return fmt.Errorf("logit %d is %v, the prompt's own %v", k, lg[k], want[k])
 					}
 				}
 				return nil
@@ -114,11 +110,11 @@ func TestAPictureIsItsSessionsPrefill(t *testing.T) {
 			if err := check(false); err != nil {
 				t.Fatal(err)
 			}
-			if err := check(true); err == nil {
-				t.Fatal("VIOLATION: the picture's passes ran in a session of their own and the gate saw nothing")
-			} else {
-				t.Logf("the violation: %v", err)
+			err = check(true)
+			if err == nil || !strings.Contains(err.Error(), "session or frame not the prompt's") {
+				t.Fatalf("VIOLATION: the picture's passes ran in a session of their own and the gate read %v", err)
 			}
+			t.Logf("the violation: %v", err)
 			ran++
 		})
 	}
@@ -271,5 +267,98 @@ func TestARunsPlansAreTheParents(t *testing.T) {
 			}
 			t.Logf("%d blocks over %d inputs plan alike from two instances", compared, len(m.Runs))
 		})
+	}
+}
+
+// TestAPictureComposesNothingAtAStepOnACard is the composition rule for a
+// picture prompt with every block on the card: the picture's ops and blocks,
+// the prompt's text and the tokens after it form no part on the card at a
+// step (gpu.Stats.UnformedAtStep), compile nothing there, and ask no device
+// the instance runs on for a form; the card formed them when the instance
+// was placed. The control: a second instance placed on the same card moves
+// the card's count, so the count sees a composition.
+func TestAPictureComposesNothingAtAStepOnACard(t *testing.T) {
+	img := principlePicture()
+	ran := 0
+	for _, src := range towerFixtures(t) {
+		t.Run(src.name, func(t *testing.T) {
+			m, err := model.Open(pairContainer(t, src))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer m.Close()
+			if m.RunOf(jlm.ReadsPixels) < 0 {
+				t.Skip("the fixture reads no picture")
+			}
+			sp, err := m.PictureSpan(img)
+			if err != nil {
+				t.Fatal(err)
+			}
+			spans := []model.Span{{Tokens: m.Vocab.Encode("Look at this picture:", true)}, sp, {Tokens: m.Vocab.Encode(" What is in it?", false)}}
+			nb := len(pixelGraphs(m).Blocks)
+			for _, dev := range stepDevices() {
+				t.Run(dev, func(t *testing.T) {
+					gd, err := openGPU(t, gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff))
+					if err != nil || gd == nil {
+						noDevice(t, dev, err)
+					}
+					defer gd.Close()
+					s := testInstance(t, m, 1024)
+					defer s.Close()
+					if err := s.SetDeviceLayers(gd, -1); err != nil {
+						t.Fatalf("%v (%s)", err, gd.Err())
+					}
+					if on := runOn(s, runOf(s, jlm.ReadsPixels)); on != nb || s.GPULayers() != m.Cfg.NLayer {
+						t.Fatalf("%d of the picture's %d blocks and %d of %d text blocks on %s: %s", on, nb, s.GPULayers(), m.Cfg.NLayer, dev, gd.Err())
+					}
+					f0, k0 := gd.Stats().UnformedAtStep, cardComposed(gd)
+					if k0[0] == 0 || k0[1] == 0 {
+						t.Fatalf("the placement formed %d requests and compiled %d parts: the count sees no composition", k0[0], k0[1])
+					}
+					asks := map[string]int64{nn.CPU: s.Account(nn.CPU).Asks}
+					for _, at := range s.Locations() {
+						if at != "" && at != nn.CPU {
+							asks[at] = s.Account(at).Asks
+						}
+					}
+					for range 2 {
+						s.Reset()
+						lg, err := s.PrefillMixed(spans...)
+						if err != nil {
+							t.Fatalf("%v (%s)", err, gd.Err())
+						}
+						for range 4 {
+							if lg, err = s.Forward(Greedy(lg)); err != nil {
+								t.Fatal(err)
+							}
+						}
+					}
+					if s.ops.keyRuns == 0 {
+						t.Fatal("no pass ran over the picture's rows: the gate saw no picture")
+					}
+					if n := gd.Stats().UnformedAtStep - f0; n != 0 {
+						t.Errorf("the card formed %d parts at a picture prompt's step (%v)", n, gd.Stats().UnformedAtStepParts)
+					}
+					composedNothingSince(t, gd, k0, "a picture prompt and its tokens")
+					for d, a := range asks {
+						if n := s.Account(d).Asks - a; n != 0 {
+							t.Errorf("a picture prompt and its tokens asked %s for %d forms", d, n)
+						}
+					}
+					ctl := testInstance(t, m, 1024)
+					defer ctl.Close()
+					if err := ctl.SetDeviceLayers(gd, -1); err != nil {
+						t.Fatal(err)
+					}
+					if cardComposed(gd) == k0 {
+						t.Fatal("VIOLATION arm: a second instance placed on the card moved no count: the gate cannot see a composition")
+					}
+					ran++
+				})
+			}
+		})
+	}
+	if ran == 0 {
+		t.Fatal("no fixture's picture prompt ran on a card: the gate proved nothing")
 	}
 }

@@ -283,7 +283,7 @@ func (s *Instance) prefillSrc(slot int, src rowSrc, from, to int) ([]float32, er
 		}
 		if s.passApart {
 			prev := s.Session
-			apart := &Session{model: s.m, ld: prev.ld, tier: prev.tier}
+			apart := &Session{model: s.m, ld: prev.ld, tier: prev.tier, kv: prev.kv}
 			apart.routes[routeView] = prev.routes[routeView]
 			s.bindLanes(apart)
 			s.Session = apart
@@ -428,7 +428,7 @@ func (s *Instance) prefillSrc(slot int, src rowSrc, from, to int) ([]float32, er
 		// speculation step's rows are its own and may be rolled back, so it
 		// seals no summary mid-step (the boundary is sealed when the position
 		// next passes it).
-		if s.recurrent() && s.kv.ns != "" && !spanAll && !keyless {
+		if !keyless && s.recurrent() && s.kv.ns != "" && !spanAll {
 			if pb := s.recurrentBoundary(); pb > 0 {
 				if next := ((at() / pb) + 1) * pb; next > at() {
 					width = min(width, next-at())
