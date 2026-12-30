@@ -214,16 +214,17 @@ func pbHost(h HostInfo) *v1.HostMemory {
 
 func (e *Engine) pbModelInfo(lm *LoadedModel) *v1.ModelInfo {
 	c := lm.m.Cfg
-	attn, lin := c.NLayer, 0
+	blocks, lin := lm.m.Blocks(), 0
 	if c.Hybrid() {
-		attn, lin = 0, 0
 		for i := 0; i < c.NLayer; i++ {
 			if c.LayerKind(i).Recurrent() {
 				lin++
-			} else {
-				attn++
 			}
 		}
+	}
+	var page uint64
+	for i := range blocks {
+		page = max(page, lm.m.PageBytes(i))
 	}
 	thinking, effort := lm.m.Thinking()
 	var names []string
@@ -246,17 +247,17 @@ func (e *Engine) pbModelInfo(lm *LoadedModel) *v1.ModelInfo {
 		ModelId:           lm.id,
 		Path:              lm.path,
 		Name:              lm.name,
-		BlockCount:        int32(c.NLayer),
+		BlockCount:        int32(blocks),
 		EmbeddingDim:      int32(c.NEmbd),
 		ContextLength:     int32(c.NCtx),
 		VocabSize:         int32(c.NVocab),
 		ExpertCount:       int32(c.NExpert),
 		ExpertsUsed:       int32(c.NExpertUsed),
-		AttentionBlocks:   int32(attn),
+		AttentionBlocks:   int32(blocks - lin),
 		LinearBlocks:      int32(lin),
 		ChatCapable:       lm.m.ChatCapable(),
 		ChatTemplateNames: names,
-		PageSize:          pbBytes(lm.m.PageSize()),
+		PageSize:          pbBytes(page),
 		WeightBytes:       pbBytes(lm.m.WeightBytes()),
 		SessionCount:      int32(sessions),
 		DefaultDeviceIds:  lm.devIDs(),

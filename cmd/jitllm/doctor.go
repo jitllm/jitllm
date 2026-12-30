@@ -323,7 +323,7 @@ func checkContainer(path string) (*doctorContainer, []doctorProblem, error) {
 			Next: "re-run jitllm convert on the model this container was made from; the file is damaged or truncated"}}, nil
 	}
 	defer f.Close()
-	c.Vision = f.H.NRunBlocks > 0
+	c.Vision = f.StatesAPicture()
 	c.Runs = true
 	return c, nil, nil
 }

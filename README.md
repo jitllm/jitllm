@@ -90,7 +90,7 @@ mean starting over.
   mixture is its own page so a token reads only the experts it routes to, and
   KV history pages and streams through the card.
 - **Broad coverage, held to the reference.** 57 graphs (65 GGUF architecture names, 30 Hugging Face classes) and 17
-  vision projectors: dense, mixture-of-experts, MLA, gated-delta and
+  picture projectors: dense, mixture-of-experts, MLA, gated-delta and
   state-space hybrids, vision-language, embeddings and decision models, each
   gated against llama.cpp or the model's own transformers class.
 - **No garbage on the hot path.** A warm decode token allocates nothing on the
@@ -275,7 +275,7 @@ Add `--gpus all` (with the NVIDIA Container Toolkit) to run on an NVIDIA GPU. Th
 ## Supported models
 
 `convert` reads 65 GGUF architecture names (57 graphs), 30 Hugging Face safetensors
-classes and 17 vision projectors; anything else is refused at conversion, by name.
+classes and 17 picture projectors; anything else is refused at conversion, by name.
 
 | Kind | Families |
 |---|---|

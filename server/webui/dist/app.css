@@ -168,7 +168,7 @@ body.drop::after{content:"Drop pictures to attach";position:fixed;inset:12px;bor
 .seam{font-size:13px;color:var(--muted);margin-bottom:.5rem}.seam b{font:700 1.3rem var(--mono);color:var(--brand);margin-right:.3rem}
 .blocks{display:flex;flex-wrap:wrap;gap:3px}
 .blk{display:inline-block;width:14px;height:14px;border-radius:3px;background:var(--blue);opacity:.85}
-.blk.dev{background:var(--brand);box-shadow:0 0 6px #9ece6a66}.blk.lin{border:2px solid var(--magenta)}.blk.vis{background:var(--cyan)}.blk.cold{opacity:.3}
+.blk.dev{background:var(--brand);box-shadow:0 0 6px #9ece6a66}.blk.lin{border:2px solid var(--magenta)}.blk.cold{opacity:.3}
 .legend{display:flex;gap:1rem;font-size:11px;color:var(--muted);margin-top:.5rem}.legend .blk{width:9px;height:9px;vertical-align:-1px}
 .ctl{display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.6rem}.ctl:empty{display:none}
 .row{display:flex;align-items:center;gap:.5rem;padding:.5rem .5rem;border-radius:8px;border:1px solid transparent;cursor:default}

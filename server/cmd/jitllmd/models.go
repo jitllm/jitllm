@@ -273,11 +273,7 @@ func describeModel(w io.Writer, m *v1.ModelInfo) {
 		fmt.Fprintf(w, "  hybrid       %d attention + %d linear (recurrent)\n",
 			m.GetAttentionBlocks(), m.GetLinearBlocks())
 	}
-	if m.GetHasVisionTower() {
-		fmt.Fprintf(w, "  vision       %d block(s), page %s\n",
-			m.GetVisionBlockCount(), bytesOf(m.GetVisionPageSize()))
-	}
-	fmt.Fprintf(w, "  pager        page %s, weights %s\n",
+	fmt.Fprintf(w, "  pager        pages up to %s, weights %s\n",
 		bytesOf(m.GetPageSize()), bytesOf(m.GetWeightBytes()))
 	if m.GetChatCapable() {
 		fmt.Fprintf(w, "  chat         yes%s\n", templateNames(m.GetChatTemplateNames()))

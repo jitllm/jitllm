@@ -43,7 +43,7 @@ func convertCmd(args []string) error {
 	modelJSON := fs.String("model-json", "", "convert by this model.json, ahead of the model's own "+
 		"(its directory's for a safetensors model, <file>.model.json for a GGUF) and the built-in library's")
 	textOnly := fs.Bool("text-only", false, "safetensors only: convert the text model of a release "+
-		"published with a tower no statement covers, leaving the tower behind; without it such a "+
+		"published with a part no statement covers, leaving that part behind; without it such a "+
 		"model is refused, naming the subtree and the statement it lacks")
 	projectors := fs.String("projectors", "", "convert by this projectors.json, its entries merged over "+
 		"the built-in library's: a projector this build does not state is supplied as a file, beside a "+
@@ -67,8 +67,8 @@ func convertCmd(args []string) error {
 	if err := misplacedFlag(fs); err != nil {
 		return err
 	}
-	// The tower is an input, not a second output: one container holds the
-	// text and vision blocks. See convert.FromGGUFs.
+	// The mmproj is an input, not a second output: one container holds both.
+	// See convert.FromGGUFs.
 	src, mmproj, dst, err := convertArgs(libraryArgs(fs.Args()))
 	if err != nil {
 		return err
@@ -101,15 +101,15 @@ func convertCmd(args []string) error {
 	// and a remote reference is not a directory until it is on the disk.
 	st := sm != nil || convert.IsSafetensors(src)
 	// An mmproj is a GGUF-only contract, refused rather than ignored: a
-	// HuggingFace vision model carries its tower in the same directory.
+	// HuggingFace model keeps those weights in its own directory.
 	motion := ""
 	if st && mmproj != "" && convert.IsMotion(mmproj) {
 		motion, mmproj = mmproj, ""
 	}
 	if st && mmproj != "" {
 		return fmt.Errorf("jitllm convert: %s is a safetensors model and %s is an "+
-			"mmproj: the two-file contract is GGUF's, and a HuggingFace tower "+
-			"lives in the model directory", src, mmproj)
+			"mmproj: the two-file contract is GGUF's, and a HuggingFace model "+
+			"keeps those weights in its own directory", src, mmproj)
 	}
 	// The default output is derived AFTER the fetch (see defaultDest).
 	if dst == "" {
@@ -214,15 +214,16 @@ func convertCmd(args []string) error {
 		gib(srcBytes), gib(di.Size()),
 		100*(float64(di.Size())/float64(srcBytes)-1), el.Round(time.Millisecond),
 		float64(srcBytes)/el.Seconds()/1e9)
-	fmt.Fprintf(os.Stderr, "         %d blocks of %.2f MiB, %d tensors; page i is at %d + i*%d\n",
-		h.NBlocks, float64(h.PageSize)/(1<<20), h.NTensors, h.DataOff, h.PageSize)
+	fmt.Fprintf(os.Stderr, "         %d blocks in pages of up to %.2f MiB, %d tensors\n",
+		h.NBlocks+h.NRunBlocks, float64(max(h.PageSize, h.RunPageSize))/(1<<20), h.NTensors)
+	fmt.Fprintf(os.Stderr, "         block i < %d is at %d + i*%d\n", h.NBlocks, h.DataOff, h.PageSize)
 	if h.NExpPages > 0 {
 		fmt.Fprintf(os.Stderr, "         %d expert pages of %.2f MiB; expert page i is at %d + i*%d\n",
 			h.NExpPages, float64(h.ExpPageSize)/(1<<20), h.ExpDataOff, h.ExpPageSize)
 	}
 	if h.NRunBlocks > 0 {
-		fmt.Fprintf(os.Stderr, "         %d vision blocks of %.2f MiB; vision page i is at %d + i*%d\n",
-			h.NRunBlocks, float64(h.RunPageSize)/(1<<20), h.RunDataOff, h.RunPageSize)
+		fmt.Fprintf(os.Stderr, "         block i >= %d is at %d + (i-%d)*%d\n",
+			h.NBlocks, h.RunDataOff, h.NBlocks, h.RunPageSize)
 	}
 	// Which build wrote it: a stale converter's container has a current
 	// format version, so only this identifies it.

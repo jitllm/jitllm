@@ -147,8 +147,8 @@ func sessionSend(sh *app.Shell, o SessionOptions) {
 	}
 	if len(imgs) > 0 && !st.Vision.Get() {
 		sh.Alert("This model cannot see pictures",
-			"The loaded model has no vision tower. Load a vision model (one converted "+
-				"with its mmproj), or remove the attached picture.")
+			"The loaded model does not accept images. Load one that does, or remove "+
+				"the attached picture.")
 		return
 	}
 

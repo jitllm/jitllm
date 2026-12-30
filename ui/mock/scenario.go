@@ -295,7 +295,7 @@ func Scenarios() []Scenario {
 		}},
 		{Name: "convert", Tab: app.TabConvert, Steps: []Step{
 			{Name: "listed", Until: func(sh *app.Shell) bool { return sh.Store.SourcesRows.Get() == len(Sources()) },
-				Shows: []string{"Not converted", "Converted", "Goes with its model"}},
+				Shows: []string{"Not converted", "Converted"}},
 			{Name: "picked", Do: func(sh *app.Shell, _ *Engine) { screen.OfferConvert(sh, Sources()[0].Path) },
 				Want: func(sh *app.Shell) string {
 					if e, ok := sh.Store.SelectedSource(); !ok || e.Path != Sources()[0].Path {

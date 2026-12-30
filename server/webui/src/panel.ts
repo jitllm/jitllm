@@ -268,7 +268,7 @@ function drawPlacement() {
       h("p", { class: "plain" }, `A model is a stack of ${nb} layers. Each layer runs either on the CPU or on a graphics card; a card is faster when it has room.`),
       h("div", { class: "seam" }, h("b", { text: String(nb) }), ` layers: ${sentence}`),
       h("div", { class: "blocks pick", attrs: { role: "group", "aria-label": "Layers: click, shift-click or drag to select" } }, ...p.blocks.map((b) => h("i", {
-        class: "blk " + (b.location === BlockLocation.DEVICE ? "dev" : "host") + (b.kind === BlockKind.LINEAR ? " lin" : "") + (b.kind === BlockKind.VISION ? " vis" : "") + (b.location !== BlockLocation.DEVICE && !b.cpuResident ? " cold" : "") + (inSel(b.index) ? " sel" : ""),
+        class: "blk " + (b.location === BlockLocation.DEVICE ? "dev" : "host") + (b.kind === BlockKind.LINEAR ? " lin" : "") + (b.location !== BlockLocation.DEVICE && !b.cpuResident ? " cold" : "") + (inSel(b.index) ? " sel" : ""),
         title: `layer ${b.index} · ${BlockKind[b.kind].toLowerCase()} · ${b.location === BlockLocation.DEVICE ? b.deviceId : "CPU"} · ${b.bytes?.human ?? ""}`,
         attrs: { "data-i": String(b.index) },
         on: {

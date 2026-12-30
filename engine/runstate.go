@@ -773,7 +773,7 @@ func (tr *runState) vips(tg *model.RunGraphs, words []uint32, pl model.PictureLa
 // (graph.Attrs.Holds).
 func squareFits(sq model.Square, a graph.Attrs) error {
 	if !a.Holds(sq.Pw, sq.Ph) {
-		return fmt.Errorf("model: a picture resized to %dx%d is past what the tower's largest class holds, %d pixels at most %dx%d",
+		return fmt.Errorf("model: a picture resized to %dx%d is past what the largest stated class holds, %d pixels at most %dx%d",
 			sq.Pw, sq.Ph, a.Area(), a.PicW, a.PicH)
 	}
 	if a.PicCanvas && (!a.Holds(sq.Cw, sq.Ch) || sq.Cx+sq.Pw > sq.Cw || sq.Cy+sq.Ph > sq.Ch) {
@@ -800,12 +800,12 @@ func (ts *Instance) towerSquare(tr *runState, sq model.Square, class int, px uin
 		// is every row over the whole call (nn.RowWindowDevice).
 		for i, g := range tg.Blocks {
 			if readsRowWindows(g) {
-				return fmt.Errorf("model: the tower's block %d reads its rows' windows and the tower states none", i)
+				return fmt.Errorf("model: stated block %d reads its rows' windows and the container states none", i)
 			}
 		}
 	}
 	if err := ts.towerBlocks(tr, sq.Gw, wins); err != nil {
-		return fmt.Errorf("model: the tower's blocks: %w", err)
+		return fmt.Errorf("model: forming the stated blocks: %w", err)
 	}
 	if err := tr.parts.Head(n, tr.req, tr.posTab, tr.blk, dst[at*D:]); err != nil {
 		return fmt.Errorf("model: %w", err)
@@ -861,7 +861,7 @@ func (ts *Instance) towerBlocks(tr *runState, gw int, wins []nn.KeyRun) error {
 	if tr.run.Graphs.Table != nil && ts.devCount() > 0 {
 		gc, ok := ts.ld.(nn.GridCellsDevice)
 		if !ok || !gc.SetGridCells(tr.posTab, gw) {
-			return fmt.Errorf("the tower's blocks turn by the picture's grid on a device that holds no grid table")
+			return fmt.Errorf("the stated blocks turn by the picture's grid on a device that holds no grid table")
 		}
 	}
 	tr.mode = embedMode{bidir: true, rows: true, total: n, out: tr.blk}
@@ -992,7 +992,7 @@ func (tr *runState) rowsCheck(in *model.Input) error {
 		return err
 	}
 	if in.Rows != want {
-		return fmt.Errorf("a picture of %d rows and the tower writes %d", in.Rows, want)
+		return fmt.Errorf("a picture of %d rows where its program writes %d", in.Rows, want)
 	}
 	return nil
 }
@@ -1123,7 +1123,7 @@ func (tr *runState) chainRun(tg *model.RunGraphs, words []uint32, px uint8, dst 
 		if dev := tr.chainDev(i); dev != nil {
 			rows := g.Values[g.In[0]].Rows
 			if !dev.RunRows(tr.chainParts[i], rows, tr.req[:tr.blockReq], tr.posTab[:rows+1], nil, out, in...) {
-				return fmt.Errorf("the tower's block %d did not run on its device", i)
+				return fmt.Errorf("stated block %d did not run on its device", i)
 			}
 		} else {
 			w, err := tr.lease.Ensure(li)
@@ -1180,7 +1180,7 @@ func (s *Instance) PlaceChain(k jlm.Reads, dev nn.RowsRunner, n int) error {
 func (s *Instance) placeChain(tr *runState, dev nn.RowsRunner, n int) error {
 	tg := tr.run.Graphs
 	if !tg.Chain || n < 0 || n > len(tg.Blocks) {
-		return fmt.Errorf("model: %d of a tower's %d chained blocks (chained %v)", n, len(tg.Blocks), tg.Chain)
+		return fmt.Errorf("model: %d of %d chained blocks (chained %v)", n, len(tg.Blocks), tg.Chain)
 	}
 	if tr.chainOn == nil {
 		tr.chainOn, tr.chainParts = make([]nn.RowsRunner, len(tg.Blocks)), make([]*nn.RowsPart, len(tg.Blocks))
@@ -1191,7 +1191,7 @@ func (s *Instance) placeChain(tr *runState, dev nn.RowsRunner, n int) error {
 		if i < n {
 			p, err := chainPart(s.m, tr.base+i, g)
 			if err == nil && !dev.PrepRows(p) {
-				err = fmt.Errorf("model: the tower's block %d does not form on the device", i)
+				err = fmt.Errorf("model: stated block %d does not form on the device", i)
 			}
 			if err != nil {
 				if was != nil {

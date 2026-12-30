@@ -2,6 +2,7 @@ package screen
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/gogpu/ui/core/button"
@@ -29,7 +30,6 @@ type convertScreen struct {
 	store *app.Store
 
 	src        state.Signal[string]
-	mmproj     state.Signal[string]
 	dst        state.Signal[string]
 	converting state.Signal[bool]
 	// note is one sentence under the form about what it holds. Empty takes no
@@ -47,7 +47,6 @@ func convertFor(sh *app.Shell) *convertScreen {
 			sh:         sh,
 			store:      sh.Store,
 			src:        state.NewSignal(""),
-			mmproj:     state.NewSignal(""),
 			dst:        state.NewSignal(""),
 			converting: state.NewSignal(false),
 			note:       state.NewSignal(""),
@@ -112,9 +111,6 @@ func (c *convertScreen) list() widget.Widget {
 			text(convertjob.SourceFacts),
 			text(convertjob.SourceState),
 			text(func(e catalog.Entry) string {
-				if e.Statement {
-					return ""
-				}
 				return discover.FitWordsOf(discover.EntryFits(e, st.Machine.Get()))
 			}),
 			sel, func() {
@@ -133,9 +129,9 @@ func (c *convertScreen) list() widget.Widget {
 
 // publishSources hands the Convert list a copy sorted by name, keeping the
 // selection on the same file, for the reason [modelsScreen.publish] gives.
+// An mmproj file is not a source and is not listed.
 func publishSources(st *app.Store, found []catalog.Entry) {
-	out := make([]catalog.Entry, len(found))
-	copy(out, found)
+	out := slices.DeleteFunc(slices.Clone(found), func(e catalog.Entry) bool { return e.Statement })
 	SortModels(out, "name", true)
 	sel := ""
 	if e, ok := st.SelectedSource(); ok {
@@ -147,20 +143,14 @@ func publishSources(st *app.Store, found []catalog.Entry) {
 	}
 }
 
-// pick puts the chosen row in the form: a model as the source, a vision tower
-// as the tower. Nothing moves while a conversion runs.
+// pick puts the chosen row in the form as the source. Nothing moves while a
+// conversion runs.
 func (c *convertScreen) pick(row int) {
 	all := c.store.Sources.Get()
 	if row < 0 || row >= len(all) || c.converting.Get() {
 		return
 	}
-	e := all[row]
-	if e.Statement {
-		c.mmproj.Set(e.Path)
-		c.note.Set("")
-		return
-	}
-	c.fillSource(e.Path)
+	c.fillSource(all[row].Path)
 }
 
 // --- the form ---------------------------------------------------------------
@@ -174,9 +164,8 @@ func (c *convertScreen) formSide() widget.Widget {
 	)))
 	return panel(c.sh,
 		p.Role(primitives.Text("Convert a model").Color(p.Text()), p.Type.TitleLarge).Bold(),
-		wrapped(c.sh, state.NewSignal("Pick a file in the list or browse for one. For a vision model, add its mmproj file as the vision tower.").AsReadonly()),
+		wrapped(c.sh, state.NewSignal("Pick a file in the list or browse for one.").AsReadonly()),
 		c.pathRow("Source", c.src, placeholderSource, true),
-		c.pathRow("Vision tower", c.mmproj, placeholderTower, false),
 		c.pathRow("Destination", c.dst, placeholderDest, false),
 		hintBox(p, c.note.AsReadonly()),
 		primitives.Box().Height(p.Space.XS),
@@ -202,15 +191,13 @@ func (c *convertScreen) formSide() widget.Widget {
 // TestConvertPlaceholdersFitTheirFields measures them against the field.
 const (
 	placeholderSource = "GGUF or folder"
-	placeholderTower  = "optional mmproj"
 	placeholderDest   = "same name, .jlm"
 )
 
 // pathRow is one path in the form: the file's name, its folder under it, and
 // Browse. It shows the path rather than editing it, because a text field here
 // paints a long path straight past the card (UPSTREAM.md #8); the list, Browse
-// and a drop onto the window are how a path gets in. An optional path gets a
-// way back out.
+// and a drop onto the window are how a path gets in.
 func (c *convertScreen) pathRow(label string, sig state.Signal[string], hint string, alsoDest bool) widget.Widget {
 	p := c.sh.P
 	set := state.NewComputed(func() bool { return sig.Get() != "" }, sig.AsReadonly())
@@ -226,10 +213,6 @@ func (c *convertScreen) pathRow(label string, sig state.Signal[string], hint str
 			Color(p.Muted()).MaxLines(1).Font(p.Prose())),
 	).Gap(2).CrossAlign(primitives.CrossAxisStretch)
 	row := []widget.Widget{primitives.Expanded(shown)}
-	if label == "Vision tower" {
-		row = append(row, widgets.Hide(set, widgets.NewIconButton(widgets.IconTrash(), "No vision tower",
-			func() { sig.Set("") }, iconColors(c.sh))))
-	}
 	row = append(row, button.New(
 		button.TextOpt("Browse"),
 		button.VariantOpt(button.Outlined),
@@ -250,7 +233,6 @@ func (c *convertScreen) pathRow(label string, sig state.Signal[string], hint str
 // what converting it would replace.
 func (c *convertScreen) fillSource(path string) {
 	c.src.Set(path)
-	c.mmproj.Set("")
 	dst := DestFor(path, primaryDir(c.sh.Cfg.ModelDirs))
 	c.dst.Set(dst)
 	c.note.Set(convertjob.ReplaceNote(dst))
@@ -284,7 +266,7 @@ func (c *convertScreen) browse(title string, into state.Signal[string], alsoDest
 }
 
 func (c *convertScreen) convert() {
-	req := ConvertRequest{Src: c.src.Get(), MMProj: c.mmproj.Get(), Dst: c.dst.Get(),
+	req := ConvertRequest{Src: c.src.Get(), Dst: c.dst.Get(),
 		Dir: primaryDir(c.sh.Cfg.ModelDirs)}
 	plan, err := PlanConvert(req)
 	if err != nil {
@@ -323,7 +305,6 @@ func (c *convertScreen) convert() {
 func (c *convertScreen) reconvertPath(path string) {
 	r := convertjob.PlanReconvert(path, c.converting.Get())
 	c.src.Set(r.Req.Src)
-	c.mmproj.Set("")
 	c.dst.Set(r.Req.Dst)
 	c.note.Set(r.Note)
 	c.selectSource(r.Req.Src)

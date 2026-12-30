@@ -251,8 +251,8 @@ run flags:
                          the host and keep the rest, rather than failing or demoting every
                          block. On by default wherever -devices admits the host (auto, or
                          a list with cpu); -relocate=false turns it off
-  -image FILE            image to place in the prompt; the container must carry a
-                         vision tower (jitllm convert model.gguf mmproj.gguf out.jlm)
+  -image FILE            image to place in the prompt; the model must accept images
+                         (jitllm convert model.gguf mmproj.gguf out.jlm)
   -tokenizer FILE        a HuggingFace tokenizer.json whose pre-tokenizer replaces the one
                          tokenizer.ggml.pre names -- the GGUF still supplies the vocabulary
   -kv-cache DIR          keep the prompt's KV cache in DIR and reuse it when a later prompt
@@ -283,8 +283,8 @@ weights are where the rest of the model is, and sharded models come through
 model.safetensors.index.json:
   jitllm convert models/SmolLM2-360M-Instruct out.jlm     a HuggingFace model directory
   jitllm convert model.safetensors                        a single-shard model
-An mmproj is GGUF's two-file contract and is refused for a safetensors model, whose
-vision tower lives in the same directory.
+An mmproj is GGUF's two-file contract and is refused for a safetensors model, which
+keeps those weights in its own directory.
 
 A GGUF's chat template is whatever its converter copied, and a publisher's own is
 often newer (Mistral-7B-Instruct-v0.3's GGUF has no system role; Mistral's current
@@ -596,7 +596,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		}
 	}
 	// A picture is a span of the prompt where the chat template puts its image
-	// part, which the prefill encodes through the model's tower.
+	// part, which the prefill encodes as rows of the prompt.
 	var spans []model.Span
 	extra := 0
 	if media.any() {
@@ -1524,7 +1524,7 @@ func info(path string, showKV bool) error {
 		nLayer, embd, f.UintKey(kp+"feed_forward_length", 0), heads, kvHeads, headDim,
 		f.UintKey("rope.dimension_count", headDim))
 	if arch == "clip" {
-		// A vision tower has no rope and no context; the projector decides
+		// An mmproj has no rope and no context; the projector decides
 		// whether jitllm can run it.
 		proj, _ := f.KV["clip.projector_type"].String()
 		img := f.UintKey(kp+"image_size", 0)
@@ -1660,9 +1660,9 @@ func runCmd(args []string) error {
 	repPen := fs.Float64("repeat-penalty", 1, "penalise recently seen tokens; 1 = off")
 	repN := fs.Int("repeat-last-n", 64, "how far back repeat-penalty looks")
 	seed := fs.Int64("seed", 0, "RNG seed for sampling")
-	// No -mmproj: the vision tower is in the container.
-	imgPath := fs.String("image", "", "image to place in the prompt; the container must carry a vision tower")
-	videoDir := fs.String("video", "", "a directory of a video's frames, in name order, to place in the prompt after -image; the model's tower must read a video")
+	// No -mmproj: the projector is in the container.
+	imgPath := fs.String("image", "", "image to place in the prompt; the model must accept images")
+	videoDir := fs.String("video", "", "a directory of a video's frames, in name order, to place in the prompt after -image; the model must read video")
 	videoFps := fs.Float64("video-fps", 0, "-video's frames a second; 0 is the model's default")
 	tokJSON := fs.String("tokenizer", "", "a HuggingFace tokenizer.json whose pre-tokenizer replaces the one tokenizer.ggml.pre names")
 	// The cache namespace is not a flag: the engine hashes the geometry into
@@ -2137,9 +2137,9 @@ func setPageBudget(m *model.Model, st *engine.Instance, dev nn.LayerDevice, maxm
 		return // not a container; nothing is paged
 	}
 	// What the host may spend on WEIGHTS: the budget, less the KV cache this
-	// run will commit, less the dense weights, which never page. The vision
-	// tower needs no term of its own: its pages are pages of this container and
-	// come out of this budget like any other. What a device living in host
+	// run will commit, less the dense weights, which never page. The blocks a
+	// picture reaches need no term of their own: their pages are pages of this
+	// container and come out of this budget like any other. What a device living in host
 	// memory holds is not subtracted here: the instance takes it off its quota,
 	// and again whenever placement moves it (Instance.SetPageBudget).
 	avail := maxmem
@@ -2252,11 +2252,11 @@ func rateOf(n int, d time.Duration) string {
 // mediaSpans is -image's and -video's prompt: the picture and the video's
 // frames where the chat template writes its image and video parts in a user
 // turn of prompt (after chat's system prompt when it gives one), which the
-// prefill encodes through the tower. A completion prompt has no place for a
+// prefill encodes as its rows. A completion prompt has no place for a
 // picture, so -image and -video take the template.
 func mediaSpans(m *model.Model, media mediaSpec, prompt string, chat *chatSpec) ([]model.Span, error) {
 	if !m.SeesPictures() {
-		return nil, fmt.Errorf("-image and -video: the model carries no vision tower")
+		return nil, fmt.Errorf("-image and -video: the model does not accept images")
 	}
 	if !m.HasChatTemplate() {
 		return nil, fmt.Errorf("-image and -video: the model carries no chat template, so a picture has no place in the prompt")

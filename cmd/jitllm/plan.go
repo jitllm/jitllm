@@ -36,8 +36,8 @@ func planConvert(sm *streamed, src, dst string, opts []convert.Option) error {
 	h := p.Header
 	fmt.Fprintf(os.Stderr, "plan     %s -> %s: nothing refused\n", src, dst)
 	fmt.Fprintf(os.Stderr, "         source %s; container %s, %d bytes\n", gb(uint64(srcBytes)), gb(p.Size), p.Size)
-	fmt.Fprintf(os.Stderr, "         %d tensors; %d blocks of %.2f MiB", h.NTensors, h.NBlocks,
-		float64(h.PageSize)/(1<<20))
+	fmt.Fprintf(os.Stderr, "         %d tensors; %d blocks in pages of up to %.2f MiB", h.NTensors, h.NBlocks+h.NRunBlocks,
+		float64(max(h.PageSize, h.RunPageSize))/(1<<20))
 	if h.NExpPages > 0 {
 		fmt.Fprintf(os.Stderr, ", %d expert pages of %.2f MiB", h.NExpPages, float64(h.ExpPageSize)/(1<<20))
 	}

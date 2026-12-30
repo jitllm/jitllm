@@ -23,9 +23,9 @@ import (
 	"github.com/jitllm/jitllm/format/jlm"
 )
 
-// Request is one conversion: a source model, optionally its vision tower, and
-// the container to write. The tower is an input; one container carries both
-// text and vision blocks.
+// Request is one conversion: a source model, optionally its mmproj file, and
+// the container to write. The mmproj is an input; the one container holds
+// both.
 type Request struct {
 	Src    string
 	MMProj string
@@ -53,7 +53,7 @@ func PrimaryDir(dirs []string) string {
 // Plan resolves a request and refuses the ones that cannot work, with the
 // reason a person can act on. It is separate from [Run] so the refusals
 // (missing source, destination equal to source, an mmproj handed to a
-// HuggingFace directory, which carries its own tower) are testable without
+// HuggingFace directory, which needs none) are testable without
 // converting anything.
 func Plan(req Request) (Request, error) {
 	out := Request{
@@ -74,7 +74,7 @@ func Plan(req Request) (Request, error) {
 	if st && out.MMProj != "" {
 		return out, fmt.Errorf(
 			"%s is a safetensors model and %s is an mmproj: the two-file contract "+
-				"is GGUF's, and a HuggingFace tower lives in the model directory",
+				"is GGUF's, and a HuggingFace model keeps those weights in its own directory",
 			out.Src, out.MMProj)
 	}
 	if !st && fi.IsDir() {
@@ -82,7 +82,7 @@ func Plan(req Request) (Request, error) {
 	}
 	if out.MMProj != "" {
 		if _, err := os.Stat(out.MMProj); err != nil {
-			return out, fmt.Errorf("vision tower: %w", err)
+			return out, fmt.Errorf("mmproj file: %w", err)
 		}
 	}
 
@@ -93,7 +93,7 @@ func Plan(req Request) (Request, error) {
 		return out, fmt.Errorf("refusing to write %s over itself", out.Src)
 	}
 	if out.MMProj != "" && out.Dst == out.MMProj {
-		return out, fmt.Errorf("refusing to write %s over the vision tower", out.Dst)
+		return out, fmt.Errorf("refusing to write %s over the mmproj file", out.Dst)
 	}
 	return out, nil
 }
@@ -156,12 +156,12 @@ func Summary(h *jlm.Header, dst string, srcBytes, dstBytes int64, el time.Durati
 		filepath.Base(dst), session.Bytes(uint64(srcBytes)), session.Bytes(uint64(dstBytes)),
 		grew, session.Dur(el), rate)
 	if h != nil {
-		line += fmt.Sprintf("; %d block(s) of %s, %d tensors",
-			h.NBlocks, session.Bytes(h.PageSize), h.NTensors)
-		if h.NRunBlocks > 0 {
-			line += fmt.Sprintf("; %d vision block(s) of %s",
-				h.NRunBlocks, session.Bytes(h.RunPageSize))
+		size := "of " + session.Bytes(h.PageSize)
+		if h.NRunBlocks > 0 && h.RunPageSize != h.PageSize {
+			size = "of up to " + session.Bytes(max(h.PageSize, h.RunPageSize))
 		}
+		line += fmt.Sprintf("; %d block(s) %s, %d tensors",
+			h.NBlocks+h.NRunBlocks, size, h.NTensors)
 	}
 	return line + "; written by " + jlm.WriterID()
 }
@@ -310,7 +310,7 @@ func ReplaceNote(dst string) string {
 
 // Reconvert is what rebuilding a container takes.
 type Reconvert struct {
-	// Req is the form, filled: the guessed source, no tower, the container as
+	// Req is the form, filled: the guessed source, no mmproj, the container as
 	// the destination.
 	Req Request
 	// Note is the sentence that says what is missing, or "" when Start.
@@ -335,8 +335,8 @@ func PlanReconvert(path string, busy bool) Reconvert {
 
 	if _, err := os.Stat(guess); err != nil {
 		r.Note = filepath.Base(guess) + " is not beside this model. Pick the GGUF it was made from, then press Convert."
-		if tower, _, _ := catalog.HasStatedRun(path); tower {
-			r.Note += " Add its mmproj file as the vision tower too."
+		if images, _, _ := catalog.HasStatedRun(path); images {
+			r.Note += " That rebuilds it without images: to keep them, run jitllm convert with its mmproj file."
 		}
 		r.Status = "pick the source for " + base
 		return r
@@ -355,14 +355,15 @@ func PlanReconvert(path string, busy bool) Reconvert {
 		r.Note = base + " was made by a newer version of the app. Update the app to load it, or press Convert to rebuild it for this one."
 		return r
 	}
-	// Nor a vision model rebuilt without its tower: nothing records which
-	// mmproj a container came from, so a one-step rebuild would be text-only.
-	switch tower, known, _ := catalog.HasStatedRun(path); {
+	// Nor a model that accepts images rebuilt without them: nothing records
+	// which mmproj a container came from, so a one-step rebuild would be
+	// text-only.
+	switch images, known, _ := catalog.HasStatedRun(path); {
 	case !known:
-		r.Note = "If " + base + " could see pictures, add its mmproj file as the vision tower. Then press Convert."
+		r.Note = "If " + base + " accepted images, run jitllm convert with its mmproj file: converting here rebuilds it without them."
 		return r
-	case tower:
-		r.Note = base + " can see pictures: add its mmproj file as the vision tower, then press Convert."
+	case images:
+		r.Note = base + " accepts images: to keep them, run jitllm convert with its mmproj file."
 		return r
 	}
 	r.Start = true
@@ -370,7 +371,7 @@ func PlanReconvert(path string, busy bool) Reconvert {
 }
 
 // SourceFacts is a source file's line of facts: its format, quantization,
-// size, and whether it is a vision tower.
+// size, and whether it is an mmproj file.
 func SourceFacts(e catalog.Entry) string {
 	kind := "GGUF"
 	if e.Kind == catalog.KindSafetensors {
@@ -382,13 +383,13 @@ func SourceFacts(e catalog.Entry) string {
 	}
 	parts = append(parts, session.Bytes(uint64(max(e.Size, 0))))
 	if e.Statement {
-		parts = append(parts, "a vision tower")
+		parts = append(parts, "an mmproj file")
 	}
 	return strings.Join(parts, " · ")
 }
 
 // SourceState is a source file's state in words: whether its container exists
-// and loads, or where a vision tower goes.
+// and loads, or where an mmproj file goes.
 func SourceState(e catalog.Entry) string {
 	switch SourceContainer(e) {
 	case "--":
@@ -404,11 +405,11 @@ func SourceState(e catalog.Entry) string {
 }
 
 // SourceContainer says whether the file's container exists and loads: "--"
-// for a tower, "none", "converted", "newer" or "outdated".
+// for an mmproj, "none", "converted", "newer" or "outdated".
 func SourceContainer(e catalog.Entry) string {
 	switch {
 	case e.Statement:
-		return "--" // a tower goes inside its model's container
+		return "--" // an mmproj goes inside its model's container
 	case e.TargetVersion == 0:
 		return "none"
 	case e.TargetVersion == catalog.CurrentVersion:

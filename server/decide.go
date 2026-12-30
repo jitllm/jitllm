@@ -27,14 +27,14 @@ type DecideOptions struct {
 	// Questions are the request's questions in its order.
 	Questions []engine.DecisionQuestion
 	// Images are the request's pictures, in the order the template shows
-	// them, each encoded through the model's tower.
+	// them, each encoded by the model.
 	Images []image.Image
 	// Clips are the request's voice clips as their files store them
-	// (engine.ReadWAV), each encoded through the audio tower after the
+	// (engine.ReadWAV), each encoded by the model after the
 	// pictures.
 	Clips []model.Clip
 	// Videos are the request's videos, shown after the pictures, each its
-	// frames read through the model's tower as it reads a video
+	// frames read by the model as it reads a video
 	// (Model.VideoSpans).
 	Videos []Video
 }
@@ -70,13 +70,13 @@ func (e *Engine) Decide(ctx context.Context, o DecideOptions) (*DecideResult, er
 			ErrInvalid, lm.id)
 	}
 	if len(o.Images) > 0 && !lm.m.SeesPictures() {
-		return nil, fmt.Errorf("%w: model %q does not accept images: it carries no vision tower", ErrInvalid, lm.id)
+		return nil, fmt.Errorf("%w: model %q does not accept images", ErrInvalid, lm.id)
 	}
 	if len(o.Clips) > 0 && !lm.m.Accepts(jlm.ReadsSamples) {
-		return nil, fmt.Errorf("%w: model %q does not accept audio: it carries no audio tower", ErrInvalid, lm.id)
+		return nil, fmt.Errorf("%w: model %q does not accept audio", ErrInvalid, lm.id)
 	}
 	if len(o.Videos) > 0 && !lm.m.Accepts(jlm.ReadsPixels) {
-		return nil, fmt.Errorf("%w: model %q does not accept video: its container states no tower that reads one", ErrInvalid, lm.id)
+		return nil, fmt.Errorf("%w: model %q does not accept video", ErrInvalid, lm.id)
 	}
 	videos := make([][]model.Span, len(o.Videos))
 	for i, v := range o.Videos {

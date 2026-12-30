@@ -435,7 +435,7 @@ type PromptSpan struct {
 // the container's to say (ValidAgainst).
 func (st *Statement) Valid() error {
 	if st.Version != StatementVersion {
-		return fmt.Errorf("jlm: the stated tower is revision %d and this build reads %d", st.Version, StatementVersion)
+		return fmt.Errorf("jlm: the picture statement is revision %d and this build reads %d", st.Version, StatementVersion)
 	}
 	// A guided step reads its rows in windows, of which the ones under no
 	// constraint are a subset and at least the two a guidance scale is
@@ -458,37 +458,37 @@ func (st *Statement) Valid() error {
 		switch s.Kind {
 		case PreResize:
 			if len(s.Ints) != 4 || s.Ints[0] <= 0 || s.Ints[1] <= 0 || !resizes(Filter(s.Ints[2]), Precision(s.Ints[3])) {
-				return fmt.Errorf("jlm: the tower's step %d resizes with %v", i, s.Ints)
+				return fmt.Errorf("jlm: the stated step %d resizes with %v", i, s.Ints)
 			}
 		case PreResizeLive:
 			if len(s.Ints) != 2 || !resizes(Filter(s.Ints[0]), Precision(s.Ints[1])) {
-				return fmt.Errorf("jlm: the tower's step %d resizes to each square's size with %v", i, s.Ints)
+				return fmt.Errorf("jlm: the stated step %d resizes to each square's size with %v", i, s.Ints)
 			}
 		case PreCanvas:
 			if len(s.Ints) != 5 || s.Ints[0]&^255 != 0 || s.Ints[1]&^255 != 0 || s.Ints[2]&^255 != 0 ||
 				s.Ints[3] < 0 || s.Ints[4] < 0 || (s.Ints[3] == 0) != (s.Ints[4] == 0) || i == 0 || st.Pre[i-1].Kind != PreResizeLive {
-				return fmt.Errorf("jlm: the tower's step %d lays the picture on a canvas with %v, not after a resize to its own size", i, s.Ints)
+				return fmt.Errorf("jlm: the stated step %d lays the picture on a canvas with %v, not after a resize to its own size", i, s.Ints)
 			}
 		case PreNormalizeBF16:
 			if len(s.Floats) != 6 {
-				return fmt.Errorf("jlm: the tower's step %d normalizes with %d numbers, want 6", i, len(s.Floats))
+				return fmt.Errorf("jlm: the stated step %d normalizes with %d numbers, want 6", i, len(s.Floats))
 			}
 		case PreNormalize:
 			if len(s.Floats) != 6 {
-				return fmt.Errorf("jlm: the tower's step %d normalizes with %d numbers, want 6", i, len(s.Floats))
+				return fmt.Errorf("jlm: the stated step %d normalizes with %d numbers, want 6", i, len(s.Floats))
 			}
 			for c := range 3 {
 				if s.Floats[3+c] == 0 {
-					return fmt.Errorf("jlm: the tower's step %d divides channel %d by a std of 0", i, c)
+					return fmt.Errorf("jlm: the stated step %d divides channel %d by a std of 0", i, c)
 				}
 			}
 		default:
-			return fmt.Errorf("jlm: the tower's step %d is kind %d, which this build does not know", i, s.Kind)
+			return fmt.Errorf("jlm: the stated step %d is kind %d, which this build does not know", i, s.Kind)
 		}
 	}
 	for i, tp := range st.Taps {
 		if tp.Block < 0 || i > 0 && tp.Block <= st.Taps[i-1].Block {
-			return fmt.Errorf("jlm: the tower's tap %d reads block %d, not after the tap before it", i, tp.Block)
+			return fmt.Errorf("jlm: the stated tap %d reads block %d, not after the tap before it", i, tp.Block)
 		}
 	}
 	switch {
@@ -497,12 +497,12 @@ func (st *Statement) Valid() error {
 			return err
 		}
 	case len(st.HeadFrom) > 0:
-		return fmt.Errorf("jlm: the tower's head reads %d blocks' rows and the tower has no chain", len(st.HeadFrom))
+		return fmt.Errorf("jlm: the stated head reads %d blocks' rows and states no chain", len(st.HeadFrom))
 	case st.ChainGroup != 0:
-		return fmt.Errorf("jlm: the tower groups its chain's rows %d a group and has no chain", st.ChainGroup)
+		return fmt.Errorf("jlm: the statement groups its chain's rows %d a group and has no chain", st.ChainGroup)
 	}
 	if st.Span.GridDiv < 0 {
-		return fmt.Errorf("jlm: the tower's rows are a grid divided by %d", st.Span.GridDiv)
+		return fmt.Errorf("jlm: the stated rows are a grid divided by %d", st.Span.GridDiv)
 	}
 	if st.Geometry != nil {
 		if err := st.Geometry.Valid(); err != nil {
@@ -526,10 +526,10 @@ func (st *Statement) videoReadable() error {
 	v, g := st.Video, st.Geometry
 	switch {
 	case len(st.Chain) > 0:
-		return fmt.Errorf("jlm: the tower's video is read by a chain's pictures, which are not each of a size of their own")
+		return fmt.Errorf("jlm: the stated video is read by a chain's pictures, which are not each of a size of their own")
 	case g == nil || !v.AsPictures() || v.Frames == nil:
 	case v.Frames.Bounds.MaxPix > g.Bounds.MaxPix || v.Frames.Bounds.MaxPatches > g.Bounds.MaxPatches:
-		return fmt.Errorf("jlm: the tower's video frames reach %d pixels and %d patches, past its pictures' %d and %d",
+		return fmt.Errorf("jlm: the stated video frames reach %d pixels and %d patches, past the pictures' %d and %d",
 			v.Frames.Bounds.MaxPix, v.Frames.Bounds.MaxPatches, g.Bounds.MaxPix, g.Bounds.MaxPatches)
 	}
 	return nil
@@ -551,59 +551,59 @@ func resizes(f Filter, p Precision) bool {
 
 func (p *Program) valid(name string) error {
 	if len(p.Ops) == 0 || p.NIn == 0 {
-		return fmt.Errorf("jlm: the tower's %s has %d inputs and %d ops", name, p.NIn, len(p.Ops))
+		return fmt.Errorf("jlm: the stated %s has %d inputs and %d ops", name, p.NIn, len(p.Ops))
 	}
 	for i, op := range p.Ops {
 		made := int(p.NIn) + i
 		for _, v := range op.In {
 			if int(v) >= made {
-				return fmt.Errorf("jlm: the tower's %s op %d reads value %d before it is made", name, i, v)
+				return fmt.Errorf("jlm: the stated %s op %d reads value %d before it is made", name, i, v)
 			}
 		}
 		in, bind, known := op.arity()
 		switch {
 		case !known:
-			return fmt.Errorf("jlm: the tower's %s op %d is code %d, which a tower's own program once named and this build reads as a graph: convert the model again",
+			return fmt.Errorf("jlm: the stated %s op %d is code %d, which an older program named and this build reads as a graph: convert the model again",
 				name, i, op.Code)
 		case in >= 0 && len(op.In) != in:
-			return fmt.Errorf("jlm: the tower's %s op %d (code %d) reads %d values, want %d", name, i, op.Code, len(op.In), in)
+			return fmt.Errorf("jlm: the stated %s op %d (code %d) reads %d values, want %d", name, i, op.Code, len(op.In), in)
 		case len(op.Bind) < bind[0] || len(op.Bind) > bind[1]:
-			return fmt.Errorf("jlm: the tower's %s op %d (code %d) binds %d weights, want %d to %d", name, i, op.Code, len(op.Bind), bind[0], bind[1])
+			return fmt.Errorf("jlm: the stated %s op %d (code %d) binds %d weights, want %d to %d", name, i, op.Code, len(op.Bind), bind[0], bind[1])
 		case (op.Code == TOpLayerNorm || op.Code == TOpRMSNorm) && op.Eps <= 0:
-			return fmt.Errorf("jlm: the tower's %s op %d has an epsilon of %v", name, i, op.Eps)
+			return fmt.Errorf("jlm: the stated %s op %d has an epsilon of %v", name, i, op.Eps)
 		case op.Code == TOpNGramRows && (op.Span < 2 || op.Width <= 0 || !op.Hash.fits(op.Span, op.Width)):
-			return fmt.Errorf("jlm: the tower's %s op %d gathers %d-grams %d wide by a hash of %+v", name, i, op.Span, op.Width, op.Hash)
+			return fmt.Errorf("jlm: the stated %s op %d gathers %d-grams %d wide by a hash of %+v", name, i, op.Span, op.Width, op.Hash)
 		case op.Code != TOpNGramRows && op.Hash != nil:
-			return fmt.Errorf("jlm: the tower's %s op %d (code %d) states a hash", name, i, op.Code)
+			return fmt.Errorf("jlm: the stated %s op %d (code %d) states a hash", name, i, op.Code)
 		case op.Code == TOpTailConv && (op.Span < 1 || op.Offset < 1 || op.Width <= 0):
-			return fmt.Errorf("jlm: the tower's %s op %d convolves %d taps %d apart over %d channels", name, i,
+			return fmt.Errorf("jlm: the stated %s op %d convolves %d taps %d apart over %d channels", name, i,
 				op.Span, op.Offset, op.Width)
 		case op.Code == TOpRope && (op.Span <= 0 || op.Chain > RopeNeox):
-			return fmt.Errorf("jlm: the tower's %s op %d turns heads of %d laid out as %d", name, i, op.Span, op.Chain)
+			return fmt.Errorf("jlm: the stated %s op %d turns heads of %d laid out as %d", name, i, op.Span, op.Chain)
 		case op.Code == TOpSlice && op.Width <= 0:
-			return fmt.Errorf("jlm: the tower's %s op %d slices %d elements", name, i, op.Width)
+			return fmt.Errorf("jlm: the stated %s op %d slices %d elements", name, i, op.Width)
 		case op.Code == TOpStated && (op.Expr == nil || op.Width < 0 || op.Width == 0 && len(op.In) == 0):
-			return fmt.Errorf("jlm: the tower's %s op %d states no expression or no width", name, i)
+			return fmt.Errorf("jlm: the stated %s op %d states no expression or no width", name, i)
 		case op.Offset < 0:
-			return fmt.Errorf("jlm: the tower's %s op %d offsets by %d", name, i, op.Offset)
+			return fmt.Errorf("jlm: the stated %s op %d offsets by %d", name, i, op.Offset)
 		case op.Chain != 0 && op.Code != TOpRope || op.Filter != 0:
-			return fmt.Errorf("jlm: the tower's %s op %d (code %d) states a resample", name, i, op.Code)
+			return fmt.Errorf("jlm: the stated %s op %d (code %d) states a resample", name, i, op.Code)
 		case op.GridW != 0:
-			return fmt.Errorf("jlm: the tower's %s op %d (code %d) states a grid %d wide", name, i, op.Code, op.GridW)
+			return fmt.Errorf("jlm: the stated %s op %d (code %d) states a grid %d wide", name, i, op.Code, op.GridW)
 		case op.Stride != 0:
-			return fmt.Errorf("jlm: the tower's %s op %d (code %d) states a stride of %d", name, i, op.Code, op.Stride)
+			return fmt.Errorf("jlm: the stated %s op %d (code %d) states a stride of %d", name, i, op.Code, op.Stride)
 		}
 		if op.Expr != nil {
 			if err := op.Expr.Valid(); err != nil {
-				return fmt.Errorf("jlm: the tower's %s op %d: %w", name, i, err)
+				return fmt.Errorf("jlm: the stated %s op %d: %w", name, i, err)
 			}
 			if n := op.Expr.Reads(); n != len(op.In) {
-				return fmt.Errorf("jlm: the tower's %s op %d states an expression of %d operands over %d", name, i, n, len(op.In))
+				return fmt.Errorf("jlm: the stated %s op %d states an expression of %d operands over %d", name, i, n, len(op.In))
 			}
 		}
 	}
 	if int(p.Out) >= int(p.NIn)+len(p.Ops) {
-		return fmt.Errorf("jlm: the tower's %s returns value %d, past its last", name, p.Out)
+		return fmt.Errorf("jlm: the stated %s returns value %d, past its last", name, p.Out)
 	}
 	return nil
 }
@@ -910,12 +910,12 @@ func (st *Statement) chainValid() error {
 		return fmt.Errorf("jlm: a statement chains %d blocks and states taps beside them", len(st.Chain))
 	}
 	if st.ChainGroup < 0 {
-		return fmt.Errorf("jlm: the tower's chain groups %d rows a group", st.ChainGroup)
+		return fmt.Errorf("jlm: the stated chain groups %d rows a group", st.ChainGroup)
 	}
 	for i := range st.Chain {
 		cb := &st.Chain[i]
 		if cb.Rows < 1 || cb.Width < 1 {
-			return fmt.Errorf("jlm: the tower's chained block %d reads %d rows of %d", i, cb.Rows, cb.Width)
+			return fmt.Errorf("jlm: the stated chained block %d reads %d rows of %d", i, cb.Rows, cb.Width)
 		}
 		if err := st.sourcesValid(cb.From, i, fmt.Sprintf("chained block %d", i)); err != nil {
 			return err
@@ -933,12 +933,12 @@ func (st *Statement) sourcesValid(from []int32, at int, what string) error {
 	for _, b := range from {
 		if b == ChainBounds {
 			if st.ChainGroup == 0 {
-				return fmt.Errorf("jlm: the tower's %s reads the chain's grouping bounds and the chain groups no rows", what)
+				return fmt.Errorf("jlm: the stated %s reads the chain's grouping bounds and the chain groups no rows", what)
 			}
 			continue
 		}
 		if b < 0 || int(b) >= at || b <= last {
-			return fmt.Errorf("jlm: the tower's %s reads block %d's rows of a chain of %d", what, b, len(st.Chain))
+			return fmt.Errorf("jlm: the stated %s reads block %d's rows of a chain of %d", what, b, len(st.Chain))
 		}
 		last = b
 	}

@@ -275,33 +275,30 @@ func (x *ModelFile) GetContextLength() int32 {
 // ModelInfo describes a LOADED model. Every field here needs the container
 // open to answer.
 type ModelInfo struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	ModelId       string                 `protobuf:"bytes,1,opt,name=model_id,json=modelId,proto3" json:"model_id,omitempty"`
-	Path          string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
-	Name          string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
-	BlockCount    int32                  `protobuf:"varint,5,opt,name=block_count,json=blockCount,proto3" json:"block_count,omitempty"`
-	EmbeddingDim  int32                  `protobuf:"varint,6,opt,name=embedding_dim,json=embeddingDim,proto3" json:"embedding_dim,omitempty"`
-	ContextLength int32                  `protobuf:"varint,7,opt,name=context_length,json=contextLength,proto3" json:"context_length,omitempty"`
-	VocabSize     int32                  `protobuf:"varint,8,opt,name=vocab_size,json=vocabSize,proto3" json:"vocab_size,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	ModelId string                 `protobuf:"bytes,1,opt,name=model_id,json=modelId,proto3" json:"model_id,omitempty"`
+	Path    string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	Name    string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	// Every block of the model, those a picture or a clip reaches included.
+	BlockCount    int32 `protobuf:"varint,5,opt,name=block_count,json=blockCount,proto3" json:"block_count,omitempty"`
+	EmbeddingDim  int32 `protobuf:"varint,6,opt,name=embedding_dim,json=embeddingDim,proto3" json:"embedding_dim,omitempty"`
+	ContextLength int32 `protobuf:"varint,7,opt,name=context_length,json=contextLength,proto3" json:"context_length,omitempty"`
+	VocabSize     int32 `protobuf:"varint,8,opt,name=vocab_size,json=vocabSize,proto3" json:"vocab_size,omitempty"`
 	// Mixture geometry. Zero on a dense model.
 	ExpertCount int32 `protobuf:"varint,9,opt,name=expert_count,json=expertCount,proto3" json:"expert_count,omitempty"`
 	ExpertsUsed int32 `protobuf:"varint,10,opt,name=experts_used,json=expertsUsed,proto3" json:"experts_used,omitempty"`
 	// A hybrid alternates block kinds. Counts sum to `block_count`.
 	AttentionBlocks int32 `protobuf:"varint,11,opt,name=attention_blocks,json=attentionBlocks,proto3" json:"attention_blocks,omitempty"`
 	LinearBlocks    int32 `protobuf:"varint,12,opt,name=linear_blocks,json=linearBlocks,proto3" json:"linear_blocks,omitempty"`
-	// Vision tower, when the container carries one. There is ONE container and
-	// one model; the tower is not a second model.
-	HasVisionTower   bool  `protobuf:"varint,13,opt,name=has_vision_tower,json=hasVisionTower,proto3" json:"has_vision_tower,omitempty"`
-	VisionBlockCount int32 `protobuf:"varint,14,opt,name=vision_block_count,json=visionBlockCount,proto3" json:"vision_block_count,omitempty"`
 	// Chat template presence. A caller that asks for chat on a model with no
 	// template gets a refusal, not a raw completion.
 	ChatCapable       bool     `protobuf:"varint,15,opt,name=chat_capable,json=chatCapable,proto3" json:"chat_capable,omitempty"`
 	ChatTemplateNames []string `protobuf:"bytes,16,rep,name=chat_template_names,json=chatTemplateNames,proto3" json:"chat_template_names,omitempty"`
-	// Pager geometry. `page_size` is fixed at conversion and a page holds a
-	// whole block, which is why residency is counted in whole blocks.
-	PageSize       *ByteSize `protobuf:"bytes,17,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
-	VisionPageSize *ByteSize `protobuf:"bytes,18,opt,name=vision_page_size,json=visionPageSize,proto3" json:"vision_page_size,omitempty"`
-	WeightBytes    *ByteSize `protobuf:"bytes,19,opt,name=weight_bytes,json=weightBytes,proto3" json:"weight_bytes,omitempty"`
+	// Pager geometry. A page holds a whole block and its size is fixed at
+	// conversion, which is why residency is counted in whole blocks.
+	// `page_size` is the largest block page.
+	PageSize    *ByteSize `protobuf:"bytes,17,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	WeightBytes *ByteSize `protobuf:"bytes,19,opt,name=weight_bytes,json=weightBytes,proto3" json:"weight_bytes,omitempty"`
 	// How many sessions currently hold this model.
 	SessionCount int32 `protobuf:"varint,20,opt,name=session_count,json=sessionCount,proto3" json:"session_count,omitempty"`
 	// The model's own draw, the one its container states, at the default
@@ -332,7 +329,7 @@ type ModelInfo struct {
 	//                  MEDIUM or HIGH
 	//   "json_schema"  response_format / json_schema constrained output
 	//   "logprobs"     per-token log-probabilities
-	//   "vision"       chat pictures (the container carries a vision tower)
+	//   "vision"       chat pictures: the model accepts images
 	//   "embeddings"   Embed (the container states a pooling)
 	// An encoder has "embeddings" and nothing else.
 	Capabilities []string `protobuf:"bytes,26,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
@@ -453,20 +450,6 @@ func (x *ModelInfo) GetLinearBlocks() int32 {
 	return 0
 }
 
-func (x *ModelInfo) GetHasVisionTower() bool {
-	if x != nil {
-		return x.HasVisionTower
-	}
-	return false
-}
-
-func (x *ModelInfo) GetVisionBlockCount() int32 {
-	if x != nil {
-		return x.VisionBlockCount
-	}
-	return 0
-}
-
 func (x *ModelInfo) GetChatCapable() bool {
 	if x != nil {
 		return x.ChatCapable
@@ -484,13 +467,6 @@ func (x *ModelInfo) GetChatTemplateNames() []string {
 func (x *ModelInfo) GetPageSize() *ByteSize {
 	if x != nil {
 		return x.PageSize
-	}
-	return nil
-}
-
-func (x *ModelInfo) GetVisionPageSize() *ByteSize {
-	if x != nil {
-		return x.VisionPageSize
 	}
 	return nil
 }
@@ -1047,8 +1023,8 @@ type ConvertRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The GGUF to convert.
 	SourcePath string `protobuf:"bytes,1,opt,name=source_path,json=sourcePath,proto3" json:"source_path,omitempty"`
-	// An optional mmproj GGUF. The two-file contract dies at conversion: one
-	// container carries text and vision.
+	// An optional mmproj file. The two-file contract dies at conversion: one
+	// container holds both.
 	MmprojPath string `protobuf:"bytes,2,opt,name=mmproj_path,json=mmprojPath,proto3" json:"mmproj_path,omitempty"`
 	// Destination `.jlm`. Empty derives it from `source_path`.
 	OutputPath string `protobuf:"bytes,3,opt,name=output_path,json=outputPath,proto3" json:"output_path,omitempty"`
@@ -1419,8 +1395,8 @@ type ChatMessage struct {
 	Role    string                 `protobuf:"bytes,1,opt,name=role,proto3" json:"role,omitempty"`
 	Content string                 `protobuf:"bytes,2,opt,name=content,proto3" json:"content,omitempty"`
 	// Pictures of this turn, in order, placed where the model's chat template
-	// puts its image markers (before the turn's text). Only a model whose
-	// container carries a vision tower takes them; any other refuses the
+	// puts its image markers (before the turn's text). Only a model that
+	// accepts images takes them; any other refuses the
 	// request. Generate reads them; ApplyChatTemplate refuses them, since a
 	// picture is rows of the prompt and not token ids.
 	Images []*ChatImage `protobuf:"bytes,3,rep,name=images,proto3" json:"images,omitempty"`
@@ -1805,7 +1781,7 @@ const file_jitllm_v1_model_proto_rawDesc = "" +
 	"\bmodel_id\x18\t \x01(\tR\amodelId\x12\"\n" +
 	"\fcapabilities\x18\n" +
 	" \x03(\tR\fcapabilities\x12%\n" +
-	"\x0econtext_length\x18\v \x01(\x05R\rcontextLength\"\xd7\b\n" +
+	"\x0econtext_length\x18\v \x01(\x05R\rcontextLength\"\x8a\b\n" +
 	"\tModelInfo\x12\x19\n" +
 	"\bmodel_id\x18\x01 \x01(\tR\amodelId\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x12\n" +
@@ -1820,13 +1796,10 @@ const file_jitllm_v1_model_proto_rawDesc = "" +
 	"\fexperts_used\x18\n" +
 	" \x01(\x05R\vexpertsUsed\x12)\n" +
 	"\x10attention_blocks\x18\v \x01(\x05R\x0fattentionBlocks\x12#\n" +
-	"\rlinear_blocks\x18\f \x01(\x05R\flinearBlocks\x12(\n" +
-	"\x10has_vision_tower\x18\r \x01(\bR\x0ehasVisionTower\x12,\n" +
-	"\x12vision_block_count\x18\x0e \x01(\x05R\x10visionBlockCount\x12!\n" +
+	"\rlinear_blocks\x18\f \x01(\x05R\flinearBlocks\x12!\n" +
 	"\fchat_capable\x18\x0f \x01(\bR\vchatCapable\x12.\n" +
 	"\x13chat_template_names\x18\x10 \x03(\tR\x11chatTemplateNames\x120\n" +
-	"\tpage_size\x18\x11 \x01(\v2\x13.jitllm.v1.ByteSizeR\bpageSize\x12=\n" +
-	"\x10vision_page_size\x18\x12 \x01(\v2\x13.jitllm.v1.ByteSizeR\x0evisionPageSize\x126\n" +
+	"\tpage_size\x18\x11 \x01(\v2\x13.jitllm.v1.ByteSizeR\bpageSize\x126\n" +
 	"\fweight_bytes\x18\x13 \x01(\v2\x13.jitllm.v1.ByteSizeR\vweightBytes\x12#\n" +
 	"\rsession_count\x18\x14 \x01(\x05R\fsessionCount\x12B\n" +
 	"\x0fstated_sampling\x18\x1b \x01(\v2\x19.jitllm.v1.SamplingParamsR\x0estatedSampling\x12,\n" +
@@ -1837,7 +1810,7 @@ const file_jitllm_v1_model_proto_rawDesc = "" +
 	"\x0fdefault_max_seq\x18\x19 \x01(\x05R\rdefaultMaxSeq\x12\"\n" +
 	"\fcapabilities\x18\x1a \x03(\tR\fcapabilities\x12\x12\n" +
 	"\x04keep\x18\x1c \x01(\bR\x04keep\x128\n" +
-	"\fdevice_costs\x18\x1d \x03(\v2\x15.jitllm.v1.DeviceCostR\vdeviceCostsJ\x04\b\x04\x10\x05R\farchitecture\"R\n" +
+	"\fdevice_costs\x18\x1d \x03(\v2\x15.jitllm.v1.DeviceCostR\vdeviceCostsJ\x04\b\x04\x10\x05J\x04\b\r\x10\x0eJ\x04\b\x0e\x10\x0fJ\x04\b\x12\x10\x13R\farchitectureR\x10has_vision_towerR\x12vision_block_countR\x10vision_page_size\"R\n" +
 	"\x11ListModelsRequest\x12\x1c\n" +
 	"\tdirectory\x18\x01 \x01(\tR\tdirectory\x12\x1f\n" +
 	"\vloaded_only\x18\x02 \x01(\bR\n" +
@@ -1996,44 +1969,43 @@ var file_jitllm_v1_model_proto_depIdxs = []int32{
 	2,  // 0: jitllm.v1.SetModelOptionsResponse.file:type_name -> jitllm.v1.ModelFile
 	24, // 1: jitllm.v1.ModelFile.size:type_name -> jitllm.v1.ByteSize
 	24, // 2: jitllm.v1.ModelInfo.page_size:type_name -> jitllm.v1.ByteSize
-	24, // 3: jitllm.v1.ModelInfo.vision_page_size:type_name -> jitllm.v1.ByteSize
-	24, // 4: jitllm.v1.ModelInfo.weight_bytes:type_name -> jitllm.v1.ByteSize
-	25, // 5: jitllm.v1.ModelInfo.stated_sampling:type_name -> jitllm.v1.SamplingParams
-	26, // 6: jitllm.v1.ModelInfo.device_costs:type_name -> jitllm.v1.DeviceCost
-	2,  // 7: jitllm.v1.ListModelsResponse.files:type_name -> jitllm.v1.ModelFile
-	3,  // 8: jitllm.v1.ListModelsResponse.loaded:type_name -> jitllm.v1.ModelInfo
-	3,  // 9: jitllm.v1.GetModelResponse.model:type_name -> jitllm.v1.ModelInfo
-	3,  // 10: jitllm.v1.LoadModelResponse.model:type_name -> jitllm.v1.ModelInfo
-	24, // 11: jitllm.v1.ConvertResponse.output_size:type_name -> jitllm.v1.ByteSize
-	20, // 12: jitllm.v1.ChatMessage.images:type_name -> jitllm.v1.ChatImage
-	19, // 13: jitllm.v1.ChatMessage.tool_calls:type_name -> jitllm.v1.ToolCall
-	18, // 14: jitllm.v1.ApplyChatTemplateRequest.messages:type_name -> jitllm.v1.ChatMessage
-	23, // 15: jitllm.v1.ApplyChatTemplateRequest.template_vars:type_name -> jitllm.v1.ApplyChatTemplateRequest.TemplateVarsEntry
-	27, // 16: jitllm.v1.ApplyChatTemplateRequest.think:type_name -> jitllm.v1.Think
-	28, // 17: jitllm.v1.ApplyChatTemplateRequest.TemplateVarsEntry.value:type_name -> jitllm.v1.TemplateValue
-	4,  // 18: jitllm.v1.ModelService.ListModels:input_type -> jitllm.v1.ListModelsRequest
-	6,  // 19: jitllm.v1.ModelService.GetModel:input_type -> jitllm.v1.GetModelRequest
-	8,  // 20: jitllm.v1.ModelService.LoadModel:input_type -> jitllm.v1.LoadModelRequest
-	10, // 21: jitllm.v1.ModelService.UnloadModel:input_type -> jitllm.v1.UnloadModelRequest
-	12, // 22: jitllm.v1.ModelService.Convert:input_type -> jitllm.v1.ConvertRequest
-	14, // 23: jitllm.v1.ModelService.Tokenize:input_type -> jitllm.v1.TokenizeRequest
-	16, // 24: jitllm.v1.ModelService.Detokenize:input_type -> jitllm.v1.DetokenizeRequest
-	21, // 25: jitllm.v1.ModelService.ApplyChatTemplate:input_type -> jitllm.v1.ApplyChatTemplateRequest
-	0,  // 26: jitllm.v1.ModelService.SetModelOptions:input_type -> jitllm.v1.SetModelOptionsRequest
-	5,  // 27: jitllm.v1.ModelService.ListModels:output_type -> jitllm.v1.ListModelsResponse
-	7,  // 28: jitllm.v1.ModelService.GetModel:output_type -> jitllm.v1.GetModelResponse
-	9,  // 29: jitllm.v1.ModelService.LoadModel:output_type -> jitllm.v1.LoadModelResponse
-	11, // 30: jitllm.v1.ModelService.UnloadModel:output_type -> jitllm.v1.UnloadModelResponse
-	13, // 31: jitllm.v1.ModelService.Convert:output_type -> jitllm.v1.ConvertResponse
-	15, // 32: jitllm.v1.ModelService.Tokenize:output_type -> jitllm.v1.TokenizeResponse
-	17, // 33: jitllm.v1.ModelService.Detokenize:output_type -> jitllm.v1.DetokenizeResponse
-	22, // 34: jitllm.v1.ModelService.ApplyChatTemplate:output_type -> jitllm.v1.ApplyChatTemplateResponse
-	1,  // 35: jitllm.v1.ModelService.SetModelOptions:output_type -> jitllm.v1.SetModelOptionsResponse
-	27, // [27:36] is the sub-list for method output_type
-	18, // [18:27] is the sub-list for method input_type
-	18, // [18:18] is the sub-list for extension type_name
-	18, // [18:18] is the sub-list for extension extendee
-	0,  // [0:18] is the sub-list for field type_name
+	24, // 3: jitllm.v1.ModelInfo.weight_bytes:type_name -> jitllm.v1.ByteSize
+	25, // 4: jitllm.v1.ModelInfo.stated_sampling:type_name -> jitllm.v1.SamplingParams
+	26, // 5: jitllm.v1.ModelInfo.device_costs:type_name -> jitllm.v1.DeviceCost
+	2,  // 6: jitllm.v1.ListModelsResponse.files:type_name -> jitllm.v1.ModelFile
+	3,  // 7: jitllm.v1.ListModelsResponse.loaded:type_name -> jitllm.v1.ModelInfo
+	3,  // 8: jitllm.v1.GetModelResponse.model:type_name -> jitllm.v1.ModelInfo
+	3,  // 9: jitllm.v1.LoadModelResponse.model:type_name -> jitllm.v1.ModelInfo
+	24, // 10: jitllm.v1.ConvertResponse.output_size:type_name -> jitllm.v1.ByteSize
+	20, // 11: jitllm.v1.ChatMessage.images:type_name -> jitllm.v1.ChatImage
+	19, // 12: jitllm.v1.ChatMessage.tool_calls:type_name -> jitllm.v1.ToolCall
+	18, // 13: jitllm.v1.ApplyChatTemplateRequest.messages:type_name -> jitllm.v1.ChatMessage
+	23, // 14: jitllm.v1.ApplyChatTemplateRequest.template_vars:type_name -> jitllm.v1.ApplyChatTemplateRequest.TemplateVarsEntry
+	27, // 15: jitllm.v1.ApplyChatTemplateRequest.think:type_name -> jitllm.v1.Think
+	28, // 16: jitllm.v1.ApplyChatTemplateRequest.TemplateVarsEntry.value:type_name -> jitllm.v1.TemplateValue
+	4,  // 17: jitllm.v1.ModelService.ListModels:input_type -> jitllm.v1.ListModelsRequest
+	6,  // 18: jitllm.v1.ModelService.GetModel:input_type -> jitllm.v1.GetModelRequest
+	8,  // 19: jitllm.v1.ModelService.LoadModel:input_type -> jitllm.v1.LoadModelRequest
+	10, // 20: jitllm.v1.ModelService.UnloadModel:input_type -> jitllm.v1.UnloadModelRequest
+	12, // 21: jitllm.v1.ModelService.Convert:input_type -> jitllm.v1.ConvertRequest
+	14, // 22: jitllm.v1.ModelService.Tokenize:input_type -> jitllm.v1.TokenizeRequest
+	16, // 23: jitllm.v1.ModelService.Detokenize:input_type -> jitllm.v1.DetokenizeRequest
+	21, // 24: jitllm.v1.ModelService.ApplyChatTemplate:input_type -> jitllm.v1.ApplyChatTemplateRequest
+	0,  // 25: jitllm.v1.ModelService.SetModelOptions:input_type -> jitllm.v1.SetModelOptionsRequest
+	5,  // 26: jitllm.v1.ModelService.ListModels:output_type -> jitllm.v1.ListModelsResponse
+	7,  // 27: jitllm.v1.ModelService.GetModel:output_type -> jitllm.v1.GetModelResponse
+	9,  // 28: jitllm.v1.ModelService.LoadModel:output_type -> jitllm.v1.LoadModelResponse
+	11, // 29: jitllm.v1.ModelService.UnloadModel:output_type -> jitllm.v1.UnloadModelResponse
+	13, // 30: jitllm.v1.ModelService.Convert:output_type -> jitllm.v1.ConvertResponse
+	15, // 31: jitllm.v1.ModelService.Tokenize:output_type -> jitllm.v1.TokenizeResponse
+	17, // 32: jitllm.v1.ModelService.Detokenize:output_type -> jitllm.v1.DetokenizeResponse
+	22, // 33: jitllm.v1.ModelService.ApplyChatTemplate:output_type -> jitllm.v1.ApplyChatTemplateResponse
+	1,  // 34: jitllm.v1.ModelService.SetModelOptions:output_type -> jitllm.v1.SetModelOptionsResponse
+	26, // [26:35] is the sub-list for method output_type
+	17, // [17:26] is the sub-list for method input_type
+	17, // [17:17] is the sub-list for extension type_name
+	17, // [17:17] is the sub-list for extension extendee
+	0,  // [0:17] is the sub-list for field type_name
 }
 
 func init() { file_jitllm_v1_model_proto_init() }

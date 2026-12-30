@@ -110,12 +110,12 @@ func press(w *uiapp.Window, b *button.Widget) {
 }
 
 // modelsRows is one of each kind of row the table shows.
-func modelsRows(dir string) (ready, stale, tower, gguf catalog.Entry) {
+func modelsRows(dir string) (ready, stale, mmproj, gguf catalog.Entry) {
 	ready = catalog.Entry{Path: filepath.Join(dir, "ready.jlm"), Name: "ready.jlm",
 		Kind: catalog.KindContainer, Probed: true, Version: catalog.CurrentVersion, NLayer: 16, NVocab: 32000}
 	stale = catalog.Entry{Path: filepath.Join(dir, "old.jlm"), Name: "old.jlm",
 		Kind: catalog.KindContainer, Probed: true, Stale: true, Version: 17, ProbeErr: "container is v17"}
-	tower = catalog.Entry{Path: filepath.Join(dir, "mmproj-x.jlm"), Name: "mmproj-x.jlm",
+	mmproj = catalog.Entry{Path: filepath.Join(dir, "mmproj-x.jlm"), Name: "mmproj-x.jlm",
 		Kind: catalog.KindContainer, Probed: true, Version: catalog.CurrentVersion, HasVision: true}
 	gguf = catalog.Entry{Path: filepath.Join(dir, "weights.gguf"), Name: "weights.gguf", Kind: catalog.KindGGUF}
 	return
@@ -141,11 +141,11 @@ func selectRow(t *testing.T, m *modelsScreen, e catalog.Entry) {
 // --- Load ---------------------------------------------------------------------
 
 // Pressing Load must hand the model to the engine and take you to the
-// Session, and the rows that cannot load (a stale file, a lone vision tower,
+// Session, and the rows that cannot load (a stale file, a lone mmproj file,
 // a GGUF) must not load from the same button.
 func TestLoadTakesYouToTheSession(t *testing.T) {
-	ready, stale, tower, gguf := modelsRows(t.TempDir())
-	sh, m := modelsReady(t, ready, stale, tower, gguf)
+	ready, stale, mmproj, gguf := modelsRows(t.TempDir())
+	sh, m := modelsReady(t, ready, stale, mmproj, gguf)
 	var loaded []string
 	Attach(sh, Deps{Engine: &fakeEngine{load: func(p string) { loaded = append(loaded, p) }}})
 
@@ -159,7 +159,7 @@ func TestLoadTakesYouToTheSession(t *testing.T) {
 	if rowOf(sh.Store.Sources.Get(), gguf.Path) < 0 {
 		t.Fatalf("%s is not on the Convert tab's list", gguf.Name)
 	}
-	for _, e := range []catalog.Entry{stale, tower} {
+	for _, e := range []catalog.Entry{stale, mmproj} {
 		selectRow(t, m, e)
 		sh.Store.Tab.Set(app.TabModels)
 		press(w, load)
@@ -184,12 +184,12 @@ func TestLoadTakesYouToTheSession(t *testing.T) {
 
 // --- Reconvert's enabled state and the pane's one-sentence reason --------------
 
-// Reconvert is for containers, and a lone vision tower is not one worth
+// Reconvert is for containers, and a lone mmproj file is not one worth
 // rebuilding. With nothing selected it must be off too. IsFocusable reads the
 // button's bound disabled state, so this fails if the binding is dropped.
 func TestReconvertIsOffWithoutAContainer(t *testing.T) {
-	ready, stale, tower, gguf := modelsRows(t.TempDir())
-	sh, m := modelsReady(t, ready, stale, tower, gguf)
+	ready, stale, mmproj, gguf := modelsRows(t.TempDir())
+	sh, m := modelsReady(t, ready, stale, mmproj, gguf)
 	w := paneWindow(m, 560)
 	rc := buttonLabelled(t, w.Root(), "Reconvert")
 
@@ -201,7 +201,7 @@ func TestReconvertIsOffWithoutAContainer(t *testing.T) {
 	if c := convertFor(sh); c.src.Get() != "" || c.dst.Get() != "" {
 		t.Errorf("pressing Reconvert with nothing selected filled the form: src %q dst %q", c.src.Get(), c.dst.Get())
 	}
-	for _, e := range []catalog.Entry{tower} {
+	for _, e := range []catalog.Entry{mmproj} {
 		selectRow(t, m, e)
 		if rc.IsFocusable() {
 			t.Errorf("Reconvert is on for %s", e.Name)
@@ -218,10 +218,10 @@ func TestReconvertIsOffWithoutAContainer(t *testing.T) {
 // The pane must say, in one sentence, why a row will not load -- and say
 // nothing for one that will.
 func TestThePaneSaysWhyARowWillNotLoad(t *testing.T) {
-	ready, stale, tower, gguf := modelsRows(t.TempDir())
-	_, m := modelsReady(t, ready, stale, tower, gguf)
+	ready, stale, mmproj, gguf := modelsRows(t.TempDir())
+	_, m := modelsReady(t, ready, stale, mmproj, gguf)
 
-	for _, e := range []catalog.Entry{stale, tower} {
+	for _, e := range []catalog.Entry{stale, mmproj} {
 		selectRow(t, m, e)
 		got := paneText(m)
 		if want := entryHint(e); want == "" || !strings.Contains(got, want) {
@@ -230,7 +230,7 @@ func TestThePaneSaysWhyARowWillNotLoad(t *testing.T) {
 	}
 	selectRow(t, m, ready)
 	got := paneText(m)
-	for _, e := range []catalog.Entry{stale, tower} {
+	for _, e := range []catalog.Entry{stale, mmproj} {
 		if strings.Contains(got, entryHint(e)) {
 			t.Errorf("a loadable row still shows %q", entryHint(e))
 		}
@@ -295,7 +295,7 @@ func TestReconvertSaysWhatIsMissing(t *testing.T) {
 	dir := t.TempDir()
 	vlm := catalog.Entry{Path: filepath.Join(dir, "qwen2vl-vlm.jlm"), Name: "qwen2vl-vlm.jlm",
 		Kind: catalog.KindContainer, Probed: true, Stale: true, Version: 17}
-	writeHeader(t, vlm.Path, 17, true) // its header says it carries a tower
+	writeHeader(t, vlm.Path, 17, true) // its header says it accepts images
 	sh, m := modelsReady(t, vlm)
 	jobs := queueRuns(sh)
 
@@ -363,8 +363,8 @@ func TestOfferConvertFillsTheFormOnTheConvertTab(t *testing.T) {
 	if e, ok := sh.Store.SelectedSource(); !ok || e.Path != gguf.Path {
 		t.Errorf("selected %+v, want %s", e, gguf.Name)
 	}
-	if c.src.Get() != gguf.Path || c.dst.Get() != DestFor(gguf.Path, primaryDir(sh.Cfg.ModelDirs)) || c.mmproj.Get() != "" {
-		t.Errorf("form src %q mmproj %q dst %q", c.src.Get(), c.mmproj.Get(), c.dst.Get())
+	if c.src.Get() != gguf.Path || c.dst.Get() != DestFor(gguf.Path, primaryDir(sh.Cfg.ModelDirs)) {
+		t.Errorf("form src %q dst %q", c.src.Get(), c.dst.Get())
 	}
 	if c.note.Get() != "" {
 		t.Errorf("a filled form kept an old note: %q", c.note.Get())
@@ -415,7 +415,7 @@ func TestConvertPlaceholdersFitTheirFields(t *testing.T) {
 	c := formDraw(convertFor(sh), paneW)
 
 	fits := 0
-	for _, ph := range []string{placeholderSource, placeholderTower, placeholderDest} {
+	for _, ph := range []string{placeholderSource, placeholderDest} {
 		var call *uitest.DrawTextCall
 		for i := range c.Texts {
 			if c.Texts[i].Text == ph {
@@ -437,20 +437,20 @@ func TestConvertPlaceholdersFitTheirFields(t *testing.T) {
 		}
 		fits++
 	}
-	if fits != 3 {
-		t.Fatalf("%d of 3 placeholders fit", fits)
+	if fits != 2 {
+		t.Fatalf("%d of 2 placeholders fit", fits)
 	}
 }
 
 // Every word on the right of a model row fits that column.
 func TestEveryRowStateFitsItsColumn(t *testing.T) {
-	ready, stale, tower, gguf := modelsRows(t.TempDir())
-	sh, m := modelsReady(t, ready, stale, tower, gguf)
+	ready, stale, mmproj, gguf := modelsRows(t.TempDir())
+	sh, m := modelsReady(t, ready, stale, mmproj, gguf)
 	size := sh.P.Type.BodySmall.FontSize
 	unprobed := catalog.Entry{Kind: catalog.KindContainer}
 	broken := catalog.Entry{Kind: catalog.KindContainer, Probed: true, ProbeErr: "truncated"}
 	words := []string{"Loading\u2026", "Loaded"}
-	for _, e := range []catalog.Entry{ready, stale, tower, gguf, unprobed, broken} {
+	for _, e := range []catalog.Entry{ready, stale, mmproj, gguf, unprobed, broken} {
 		words = append(words, m.rowState(e))
 	}
 	for _, f := range []string{"GPU", "RAM", "paged"} {
@@ -508,10 +508,10 @@ func TestAConversionTheEngineDroppedDoesNotStickTheScreen(t *testing.T) {
 	}
 }
 
-// A stale vision model must not be rebuilt without its tower in one click:
-// nothing records which mmproj a container came from, so the stale header's
-// tower flag is what holds the click back.
-func TestReconvertKeepsAVisionModelsTower(t *testing.T) {
+// A stale model that accepts images must not be rebuilt without them in one
+// click: nothing records which mmproj a container came from, so the stale
+// header is what holds the click back.
+func TestReconvertKeepsAVisionModelsPictures(t *testing.T) {
 	dir := t.TempDir()
 	_, stale, _, _ := modelsRows(dir)
 	writeHeader(t, stale.Path, 17, true)
@@ -522,10 +522,10 @@ func TestReconvertKeepsAVisionModelsTower(t *testing.T) {
 
 	c.reconvertPath(stale.Path)
 	if len(*jobs) != 0 {
-		t.Fatalf("one click started a text-only rebuild of a model with a vision tower")
+		t.Fatalf("one click started a text-only rebuild of a model that accepts images")
 	}
 	if !strings.Contains(c.note.Get(), "mmproj") {
-		t.Errorf("the note does not ask for the tower: %q", c.note.Get())
+		t.Errorf("the note does not ask for the mmproj: %q", c.note.Get())
 	}
 }
 

@@ -80,7 +80,7 @@ func HubFetch(cl *hf.Client, r hf.Ref, dir string) (string, error) { return cl.F
 
 // Fetched is what a download put in the folder.
 type Fetched struct {
-	// Paths is the model's GGUF, then its vision tower when it has one.
+	// Paths is the model's GGUF, then its mmproj file when it has one.
 	Paths []string
 	// Had says which of Paths were there before the download: those are the
 	// user's, kept whatever happens.
@@ -107,7 +107,7 @@ func (f Fetched) Cleanup() {
 	}
 }
 
-// Download fetches m and its vision tower into dir. progress, which may be
+// Download fetches m and its mmproj file into dir. progress, which may be
 // nil, hears the share of m's bytes fetched so far, below 1, from the
 // downloading goroutine. fetch nil is [HubFetch]; token is the Hub token
 // (hf.FindToken), "" for none. An interrupted download resumes on the next

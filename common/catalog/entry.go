@@ -53,8 +53,8 @@ type Entry struct {
 
 	// For a source (GGUF or safetensors): Target is the container it converts
 	// to, and TargetVersion that container's version word -- zero when it does
-	// not exist or cannot be read. Statement is a vision tower by its name
-	// ("mmproj"), which goes in the converter's second field, not its first.
+	// not exist or cannot be read. Statement is an mmproj file by its name,
+	// which goes in the converter's second field, not its first.
 	Target        string
 	TargetVersion uint32
 	Statement     bool
@@ -82,17 +82,18 @@ type Entry struct {
 	NExpert     uint32
 	NExpertUsed uint32
 
-	HasVision    bool
-	VisionBlocks uint32
-	HasChat      bool
+	HasVision bool
+	HasChat   bool
 
-	PageSize     uint64
-	RunPageSize  uint64
-	NBlocks      uint32
-	DenseBytes   uint64
-	ChunkBytes   uint64
-	StreamGroups uint32
-	Writer       string
+	// NBlocks counts every block, PageSize is the largest block page and
+	// BlockPageBytes the block pages' total.
+	PageSize       uint64
+	NBlocks        uint32
+	BlockPageBytes uint64
+	DenseBytes     uint64
+	ChunkBytes     uint64
+	StreamGroups   uint32
+	Writer         string
 }
 
 // CurrentVersion is the container version this build writes. An entry whose
