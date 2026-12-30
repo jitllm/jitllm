@@ -3123,8 +3123,15 @@ func (s *Instance) devRuns() [][2]int {
 }
 
 // devCount is how many blocks a device took, which is what a caller asking
-// "how much of this model is on the card" means.
-func (s *Instance) devCount() int { return s.devIn(s.lo, s.hi) }
+// "how much of this model is on the card" means: in an input's pass, of the
+// blocks the pass runs (geo).
+func (s *Instance) devCount() int {
+	if s.geo != 0 {
+		g := s.geomOf(s.geo)
+		return s.devIn(g.lo, g.hi)
+	}
+	return s.devIn(s.lo, s.hi)
+}
 
 // devIn is how many of blocks [lo, hi) the card runs.
 func (s *Instance) devIn(lo, hi int) int {
@@ -3403,7 +3410,7 @@ func (s *Instance) relocateUntil(pos int, fits func() bool) {
 		}
 		s.relocateOff(li)
 	}
-	if s.devCount() == 0 {
+	if s.geo == 0 && s.devCount() == 0 {
 		s.squeezeHeadHome()
 	}
 }
