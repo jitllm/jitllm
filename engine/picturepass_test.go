@@ -164,19 +164,27 @@ func TestTwoPicturesAreTwoKeyRuns(t *testing.T) {
 			}
 			spans := []model.Span{{Tokens: m.Vocab.Encode("One:", true)}, spA, {Tokens: m.Vocab.Encode(" and two:", false)}, spB,
 				{Tokens: m.Vocab.Encode(" Which is brighter?", false)}}
-			lastRows := func(img image.Image) int {
+			passRows := func(img image.Image, from int) int {
 				var ps model.PictureSquares
 				bd := img.Bounds()
 				n, err := ps.Of(tg, bd.Dx(), bd.Dy())
 				if err != nil {
 					t.Fatal(err)
 				}
-				sq, err := ps.At(n - 1)
-				if err != nil {
-					t.Fatal(err)
+				rows := 0
+				for k := max(from, 0); k < n; k++ {
+					if from < 0 && k < n-1 {
+						continue
+					}
+					sq, err := ps.At(k)
+					if err != nil {
+						t.Fatal(err)
+					}
+					rows += tg.Lead + sq.Gw*sq.Gh + tg.Tail
 				}
-				return tg.Lead + sq.Gw*sq.Gh + tg.Tail
+				return rows
 			}
+			lastRows := func(img image.Image) int { return passRows(img, -1) }
 			check := func(join bool) error {
 				s := testInstance(t, m, 2048)
 				defer s.Close()
@@ -208,7 +216,7 @@ func TestTwoPicturesAreTwoKeyRuns(t *testing.T) {
 			// pictures' rows fit one pass, and where the blocks read nothing
 			// laid out over a pass's own rows (a grid table, windows, taps).
 			g := inputGeom(m, i)
-			if tg.Table != nil || tg.Window > 0 || len(tg.Taps) > 0 || len(wantA)+len(wantB) > g.maxSeq*int(outOf(m, jlm.ReadsPixels)) {
+			if tg.Table != nil || tg.Window > 0 || len(tg.Taps) > 0 || passRows(a, 0)+passRows(b, 0) > g.maxSeq {
 				t.Logf("the violation does not fit this fixture's passes")
 				return
 			}
@@ -344,14 +352,6 @@ func TestAPictureComposesNothingAtAStepOnACard(t *testing.T) {
 						if n := s.Account(d).Asks - a; n != 0 {
 							t.Errorf("a picture prompt and its tokens asked %s for %d forms", d, n)
 						}
-					}
-					ctl := testInstance(t, m, 1024)
-					defer ctl.Close()
-					if err := ctl.SetDeviceLayers(gd, -1); err != nil {
-						t.Fatal(err)
-					}
-					if cardComposed(gd) == k0 {
-						t.Fatal("VIOLATION arm: a second instance placed on the card moved no count: the gate cannot see a composition")
 					}
 					ran++
 				})

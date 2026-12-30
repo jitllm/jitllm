@@ -125,7 +125,7 @@ func (s *Instance) routeOf(li int) int { return int(s.slotAt(li)) }
 // tables; and closes the region another device holds open.
 func (s *Instance) openRun(r *route) error {
 	s.closeRuns(r)
-	if r.inputs != nil && s.c.SideWidth() != 0 {
+	if r.inputs != nil && s.geoC().SideWidth() != 0 {
 		r.inputs.SetLayerInputs(s.ple)
 	}
 	if r.toks != nil {
@@ -172,8 +172,8 @@ func (s *Instance) runRefusal(r *route, li int) error {
 func (s *Instance) openRows(r *route, seq, pos []int, tokens []int32) error {
 	s.closeRuns(r)
 	n := len(pos)
-	if r.inputs != nil && s.c.SideWidth() != 0 {
-		r.inputs.SetLayerInputs(s.bple[:n*s.c.SideWidth()])
+	if w := s.geoC().SideWidth(); r.inputs != nil && w != 0 {
+		r.inputs.SetLayerInputs(s.bple[:n*w])
 	}
 	if r.toks != nil {
 		r.toks.SetTokens(rowsOf(tokens, 0, n))
@@ -266,8 +266,8 @@ func (s *Instance) rowsRefused(r *route, lo, hi, n int, across string) error {
 // its host rows, grown to the chunk's size first.
 func (s *Instance) openPrompt(r *route, slot, base, p0, n, chunkRows int, bidir bool) error {
 	s.closeRuns(r)
-	if r.inputs != nil && s.geoC().SideWidth() != 0 {
-		r.inputs.SetLayerInputs(s.bple[:n*s.c.SideWidth()])
+	if w := s.geoC().SideWidth(); r.inputs != nil && w != 0 {
+		r.inputs.SetLayerInputs(s.bple[:n*w])
 	}
 	if r.toks != nil {
 		r.toks.SetTokens(s.chunkTok[:n])
@@ -366,7 +366,7 @@ func (s *Instance) rowChunk(r *route, n int) int {
 // over every row's keys, and the rest of the block). Phase 1 reads a copy of
 // the chunk's rows, so the run's rows are as they were for phase 2.
 func (s *Instance) layersPhased(r *route, li, hi, n, k int) bool {
-	w := s.c.ResidW()
+	w := s.geoC().ResidW()
 	x, cs := s.bx[:n*w], s.batchTables(n)
 	for b := li; b < hi; b++ {
 		for phase := 1; phase <= 2; phase++ {

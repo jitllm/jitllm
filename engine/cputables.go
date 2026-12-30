@@ -33,7 +33,13 @@ func (s *Instance) geomOf(k int) blockGeom {
 	if k == 0 {
 		return blockGeom{m: s.m, c: s.c, maxSeq: s.maxSeq, lo: s.lo, hi: s.hi, wins: s.winOf}
 	}
-	return inputGeom(s.m, k-1)
+	if s.geoms == nil {
+		s.geoms = make([]blockGeom, len(s.m.Runs))
+		for i := range s.geoms {
+			s.geoms[i] = inputGeom(s.m, i)
+		}
+	}
+	return s.geoms[k-1]
 }
 
 // geomAt is the geometry block li runs at.

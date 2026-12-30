@@ -226,7 +226,7 @@ func (s *Instance) inputPlaced(i int) error {
 			return fmt.Errorf("model: %w", c.err)
 		}
 	}
-	g := inputGeom(s.m, i)
+	g := s.geomOf(1 + i)
 	for li := g.lo; li < g.hi; li++ {
 		if li < len(s.unprepped) && s.unprepped[li] {
 			continue
@@ -598,7 +598,7 @@ func (s *Instance) squareRows(i int, sq model.Square, class int, px uint8, words
 func (s *Instance) squareBlocks(i, gw int, wins []nn.KeyRun) error {
 	ops := &s.ops
 	tg := s.m.Runs[i].Graphs
-	g := inputGeom(s.m, i)
+	g := s.geomOf(1 + i)
 	n := len(ops.pos)
 	if t := s.parts[1+i].tables; t != nil {
 		t.SetGrid(ops.req, ops.posTab)

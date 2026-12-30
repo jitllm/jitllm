@@ -294,7 +294,8 @@ func (s *Instance) prefillSrc(slot int, src rowSrc, from, to int) ([]float32, er
 		s.ops.passSess, s.ops.passFrame = s.Session, s.callFrame
 		was := s.bidir
 		s.ops.keyRun[0] = nn.KeyRun{Lo: 0, Hi: total}
-		s.geo, s.bidir, c = k, s.ops.keyRun[:], s.geoC()
+		s.geo, s.bidir = k, s.ops.keyRun[:]
+		c = s.geoC()
 		defer func() { s.geo, s.bidir, s.rowsFresh = 0, was, false }()
 	}
 	// Every row's token for what reads it past the embedding (per-layer
