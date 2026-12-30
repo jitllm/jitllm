@@ -162,6 +162,15 @@ func TestATowerPictureTheCardCannotHoldRuns(t *testing.T) {
 				t.Fatalf("%s: the parts over rows hold %d bytes at the placement and %d after a %d-row picture: "+
 					"the placement made their buffers at the largest width, not the picture's", dev, st.RowsBytes, called.RowsBytes, rows)
 			}
+			// A card that holds the head and the blocks keeps the call's
+			// buffers from one picture to the next: none is given back to be
+			// remade.
+			if _, err := testEncodePicture(s, img); err != nil {
+				t.Fatal(err)
+			}
+			if n := d.Stats().RowsCallsGiven; n != 0 {
+				t.Fatalf("%s: a card holding the head and the blocks gave the rows calls' buffers back %d times over two pictures", dev, n)
+			}
 			grown := called.BudgetUsed - used
 			s.Close()
 			d.Close()

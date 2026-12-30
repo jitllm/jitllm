@@ -495,6 +495,9 @@ type Stats struct {
 	// RowsBytes is what the parts over rows' calls hold: their rows, request
 	// and tables, and their forms' instances and arena (rowsState).
 	RowsBytes uint64
+	// RowsCallsGiven counts the times the rows calls gave their buffers back
+	// for room (giveRowsCalls), each remade at the call after.
+	RowsCallsGiven int
 	// RowLogitsBytes is the part of BudgetUsed the per-row logits and tokens
 	// a head over rows writes hold, every lane's and width's: the
 	// projection's while it is on the device, and the ragged step's
@@ -1294,6 +1297,7 @@ func (s *Stats) add(o Stats) {
 	s.ComposedBytes += o.ComposedBytes
 	s.ComposedArena += o.ComposedArena
 	s.RowsBytes += o.RowsBytes
+	s.RowsCallsGiven += o.RowsCallsGiven
 	s.OptionalBytes += o.OptionalBytes
 	s.HeadBytes += o.HeadBytes
 	s.RowLogitsBytes += o.RowLogitsBytes

@@ -131,6 +131,12 @@ func chainGivesItsBytesBack(t *testing.T, m *model.Model, nb, seq int,
 			}
 			// Two instances holding the same blocks: one letting them go
 			// leaves them on the card for the other, which still reads them.
+			// What the second adds is its own: the blocks are shared, and the
+			// card's scratch, which the first's attach made, serves both (an
+			// instance's call runs through its own session's view, with no
+			// attach of its own), so each instance's own bytes are what the
+			// second adds, and the first's close gives back as much.
+			one := gd.Bytes()
 			s3 := testInstance(t, m, seq)
 			if err := place(s3, gd, devName(dev), nb); err != nil {
 				s2.Close()
@@ -138,16 +144,17 @@ func chainGivesItsBytesBack(t *testing.T, m *model.Model, nb, seq int,
 				t.Fatalf("%v (%s)", err, gd.Err())
 			}
 			two := gd.Bytes()
-			if two-bare-2*att >= 2*(placed-start) {
+			own := two - one
+			if own >= placed-start {
 				s2.Close()
 				s3.Close()
-				t.Fatalf("two instances holding the %d blocks take %s to %d bytes, one instance's %d: the parts are copied per instance, not shared", nb, dev, two, placed)
+				t.Fatalf("a second instance holding the %d blocks takes %s from %d to %d bytes, one instance's blocks %d: the parts are copied per instance, not shared", nb, dev, one, two, placed-start)
 			}
-			t.Logf("%s: two instances holding the %d blocks take %d bytes, one %d (each attach %d)", dev, nb, two-bare-2*att, placed-start, att)
+			t.Logf("%s: a second instance holding the %d blocks adds %d bytes to one's %d (its attach %d)", dev, nb, own, one, att)
 			s2.Close()
-			if b := gd.Bytes(); b != two-att {
+			if b := gd.Bytes(); b != two-own {
 				s3.Close()
-				t.Fatalf("%s holds %d bytes after one of two instances holding the %d blocks closed, %d while both held them and %d its attach", dev, b, nb, two, att)
+				t.Fatalf("%s holds %d bytes after one of two instances holding the %d blocks closed, %d while both held them and %d each one's own", dev, b, nb, two, own)
 			}
 			held, err := encode(s3)
 			if err != nil {

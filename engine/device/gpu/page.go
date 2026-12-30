@@ -382,7 +382,8 @@ func (g *devTier) pageOut(li int) uint64 {
 // trim demoted, coming back), which may take any unpinned one as it always
 // could. Callers hold g.mu.
 func (g *devTier) reclaim(n uint64, cur int, at sched.At) bool {
-	if g.dropOptional(n) {
+	fits := func() bool { return g.room(n) }
+	if g.giveParts(fits) {
 		return true
 	}
 	streamed := cur < 0 || g.stream[cur]
@@ -391,9 +392,10 @@ func (g *devTier) reclaim(n uint64, cur int, at sched.At) bool {
 		if v < 0 {
 			// Every candidate is read by another session's submission: it
 			// gives them back when it completes (submit), so wait for that
-			// rather than refuse. The caller holds none itself here.
+			// rather than refuse. The caller holds none itself here. The
+			// rows calls' buffers go once no block can page out for the room.
 			if !g.victimHeld(cur, streamed) {
-				return false
+				return g.giveRowsCallsFor(fits)
 			}
 			g.idle.Wait()
 			continue

@@ -46,7 +46,7 @@ type budgetRun struct {
 
 func runAtBudget(t *testing.T, m *model.Model, opts []Option, spans []model.Span, n int, dev string, budget uint64) budgetRun {
 	t.Helper()
-	gopts := []gpu.Option{gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff)}
+	gopts := []gpu.Option{gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff), gpu.WithPoisonScratch(true), gpu.WithPoisonKV(true)}
 	if budget > 0 {
 		gopts = append(gopts, gpu.WithBudget(sched.Bytes(budget)))
 	}
