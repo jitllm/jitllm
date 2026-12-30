@@ -712,7 +712,7 @@ func (sp *Speculator) trunkPrompt(prompt []int32) ([]float32, []float32, error) 
 		}
 	}
 	t.noHeadFold = true
-	lg, err := t.prefillSrc(0, tokenRows(prompt))
+	lg, err := t.prefillSrc(0, tokenRows(prompt), t.lo, t.hi)
 	t.rowTap, t.noHeadFold = nil, false
 	if err != nil {
 		return nil, nil, err

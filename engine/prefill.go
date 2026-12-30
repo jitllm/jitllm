@@ -103,7 +103,7 @@ func (s *Instance) prefillSpans(slot int, spans ...model.Span) ([]float32, error
 		s.kv.note(p0, s.spanKey(p0, spans)...)
 	}
 	defer s.tokensOf(spans)()
-	return s.prefillSrc(slot, src)
+	return s.prefillSrc(slot, src, s.lo, s.hi)
 }
 
 // bidirRuns records the bidirectional runs of a mixed prompt, at the positions
@@ -222,7 +222,7 @@ func (s *Instance) prefillInto(slot int, tokens []int32) ([]float32, error) {
 	if slot == 0 {
 		s.kv.note(s.seqPos(0), tokens...)
 	}
-	return s.prefillSrc(slot, tokenRows(tokens))
+	return s.prefillSrc(slot, tokenRows(tokens), s.lo, s.hi)
 }
 
 // ErrPrefillInterrupted is a prefill stopped between chunks because its
@@ -255,7 +255,7 @@ func (s *Instance) promptCalls(on bool) {
 // the tied embedding gather the rows itself (nn.EmbedDevice). rp, when not
 // nil, is every row's multi-axis rotary position (spanRope); nil rows advance
 // like text (ropeOf).
-func (s *Instance) prefillSrc(slot int, src rowSrc) ([]float32, error) {
+func (s *Instance) prefillSrc(slot int, src rowSrc, from, to int) ([]float32, error) {
 	if err := s.marksHeld(); err != nil {
 		return nil, err
 	}
@@ -264,10 +264,22 @@ func (s *Instance) prefillSrc(slot int, src rowSrc) ([]float32, error) {
 	if total == 0 {
 		return nil, errEmptyPrompt{}
 	}
+	// Blocks that keep no history run their rows as one key run of their
+	// own, from position 0: the session's position does not move.
+	keyless := from < to && s.callOnly(from)
+	ran := 0
+	at := func() int {
+		if keyless {
+			return ran
+		}
+		return s.seqPos(slot)
+	}
 	// Every row's token for what reads it past the embedding (per-layer
 	// embeddings, DeepSeek V4's hash blocks): -1 where a row has none.
 	rowIDs := src.tok
-	s.relocateFresh(total)
+	if !keyless {
+		s.relocateFresh(total)
+	}
 	if s.emb != nil && s.emb.bidir {
 		s.reserveRows(total)
 	}
@@ -278,7 +290,7 @@ func (s *Instance) prefillSrc(slot int, src rowSrc) ([]float32, error) {
 	// restored prompt's tail may be a row or two. Nor is a restored prompt's
 	// row decode: the run that stored the prompt computed it in the prompt's
 	// form, and a restore answers as that run did.
-	if (total == 1 || total <= s.forwardRowsFor() && len(src.given) == 0) && s.emb == nil && !s.picks() &&
+	if (total == 1 || total <= s.forwardRowsFor() && len(src.given) == 0) && s.emb == nil && !keyless && !s.picks() &&
 		(slot != 0 || !s.restoredTail()) {
 		var lg []float32
 		var err error
@@ -315,7 +327,7 @@ func (s *Instance) prefillSrc(slot int, src rowSrc) ([]float32, error) {
 		}
 		return lg, nil
 	}
-	if s.seqPos(slot)+total > s.maxSeq {
+	if at()+total > s.maxSeq {
 		return nil, errFull{s.maxSeq, s.reqSeq}
 	}
 	s.recPrefill = true
@@ -346,7 +358,7 @@ func (s *Instance) prefillSrc(slot int, src rowSrc) ([]float32, error) {
 	// after, where the room is free: grown a chunk at a time, a pool doubles
 	// several times inside the prompt, each a copy of every layer's history.
 	if e, ok := s.ld.(nn.KVExpecter); ok && total > chunkRows && s.devCount() > 0 && !s.opt.noKVPrewarm {
-		e.ExpectKV(min(total+nn.MaxDevicePrefillChunk, s.maxSeq-s.seqPos(slot)))
+		e.ExpectKV(min(total+nn.MaxDevicePrefillChunk, s.maxSeq-at()))
 	}
 
 	// A prompt's chunks are placed beside any session decoding (serving.go);
@@ -370,14 +382,14 @@ func (s *Instance) prefillSrc(slot int, src rowSrc) ([]float32, error) {
 	// Not with a bidirectional run either: a streamed block runs on the device
 	// without being told of it.
 	ps := s.newPrefillStreamer(chunks, bidir || len(s.bidir) > 0)
-	defer func() { ps.finish(s.seqPos(slot)) }()
+	defer func() { ps.finish(at()) }()
 	var fold headFold
 	defer fold.undo()
 	for base := 0; base < total; {
-		if s.interrupt != nil && s.interrupt(s.seqPos(slot)) {
+		if s.interrupt != nil && !keyless && s.interrupt(at()) {
 			return nil, ErrPrefillInterrupted
 		}
-		ps.before(s.seqPos(slot))
+		ps.before(at())
 		if place != nil {
 			place.at()
 		}
@@ -391,10 +403,10 @@ func (s *Instance) prefillSrc(slot int, src rowSrc) ([]float32, error) {
 		// speculation step's rows are its own and may be rolled back, so it
 		// seals no summary mid-step (the boundary is sealed when the position
 		// next passes it).
-		if s.recurrent() && s.kv.ns != "" && !spanAll {
+		if s.recurrent() && s.kv.ns != "" && !spanAll && !keyless {
 			if pb := s.recurrentBoundary(); pb > 0 {
-				if next := ((s.seqPos(slot) / pb) + 1) * pb; next > s.seqPos(slot) {
-					width = min(width, next-s.seqPos(slot))
+				if next := ((at() / pb) + 1) * pb; next > at() {
+					width = min(width, next-at())
 				}
 			}
 		}
@@ -415,13 +427,13 @@ func (s *Instance) prefillSrc(slot int, src rowSrc) ([]float32, error) {
 		// A bidirectional run is never cut (bidir.go): a chunk that starts
 		// in one ends where it does, past the chunk's width if it must.
 		if len(s.bidir) > 0 && !s.bidirCutFault {
-			n = min(s.bidirChunk(s.seqPos(slot), n), total-base)
+			n = min(s.bidirChunk(at(), n), total-base)
 		}
 		// A placed linear block's summary is a restore point only where a
 		// chunk ends (recChunkPoint), so on a device a chunk that would step
 		// over the mark ends at it: the prompt after this one resumes where
 		// the two part, as a host block's row loop lets it (recRowPoint).
-		if m := s.recMark - s.seqPos(slot); m > 0 && m < n && slot == 0 && s.devCount() > 0 &&
+		if m := s.recMark - at(); m > 0 && m < n && slot == 0 && s.devCount() > 0 &&
 			len(s.bidir) == 0 && !whole && !spanAll && s.recPointsOn() {
 			n = m
 		}
@@ -429,8 +441,8 @@ func (s *Instance) prefillSrc(slot int, src rowSrc) ([]float32, error) {
 		// gave them: cut where those end, each in the form of the chunk it
 		// was (form), so a restore answers as that run did.
 		form := n
-		if slot == 0 && s.restoredTail() {
-			at := s.seqPos(slot)
+		if slot == 0 && !keyless && s.restoredTail() {
+			at := at()
 			n = min(n, width-at%width)
 			form = min(width, s.kvPrompt-at/width*width)
 		}
@@ -441,10 +453,12 @@ func (s *Instance) prefillSrc(slot int, src rowSrc) ([]float32, error) {
 			chunkRows = n
 			sizeFor(n)
 		}
-		chunkBidir := bidir || s.bidirIn(s.seqPos(slot), n)
+		chunkBidir := bidir || s.bidirIn(at(), n)
 		lastBase = base
-		p0 := s.seqPos(slot)
-		s.relocateFor(p0 + n)
+		p0 := at()
+		if !keyless {
+			s.relocateFor(p0 + n)
+		}
 		chunkStart := time.Now()
 
 		// A closure, as forward.go's fill is: a device call may write part of
@@ -458,7 +472,7 @@ func (s *Instance) prefillSrc(slot int, src rowSrc) ([]float32, error) {
 			// A model of per-layer embeddings gathers on the card only with
 			// every block there: a CPU block reads the per-layer inputs the
 			// CPU's input rows write.
-			if len(src.given) == 0 && s.head != nil && s.devAt(s.lo) && (!s.inputsSide() || s.allOnDevice() && !s.givenSide()) &&
+			if len(src.given) == 0 && s.head != nil && s.devAt(from) && (!s.inputsSide() || s.allOnDevice() && !s.givenSide()) &&
 				(s.head.GatherRow || s.c.TiedEmbd && !s.inputsSide() && m.PosEmbd.E == nil) {
 				// The card reads the per-layer inputs it writes back into the
 				// chunk's own, handed before it runs.
@@ -516,11 +530,11 @@ func (s *Instance) prefillSrc(slot int, src rowSrc) ([]float32, error) {
 		// one batch so the weights are read once for n tokens.
 		// A run of blocks on one device is one call, whichever device: the
 		// chunk's n rows go to it and come back once.
-		for li := s.lo; li < s.hi; li++ {
+		for li := from; li < to; li++ {
 			r := s.routeAt(li)
 			hi := li + 1
 			// A tower's run ends where a tap keeps the rows a block leaves.
-			for hi < s.hi && s.routeAt(hi) == r && !s.tapsAfter(hi-1) {
+			for hi < to && s.routeAt(hi) == r && !s.tapsAfter(hi-1) {
 				hi++
 			}
 			hi = s.runEnd(li, hi)
@@ -536,7 +550,7 @@ func (s *Instance) prefillSrc(slot int, src rowSrc) ([]float32, error) {
 			var fh *nn.Head
 			// A tap reads every chunk's residual, which a folded head keeps
 			// on the device.
-			if li == s.lo && hi == s.hi && base+n == total && s.emb == nil && s.head != nil && !s.noHeadFold && s.rowTap == nil &&
+			if li == s.lo && hi == s.hi && !keyless && base+n == total && s.emb == nil && s.head != nil && !s.noHeadFold && s.rowTap == nil &&
 				!s.wantsResidual() && r.run == nn.LayerRunner(s.ld) && !s.cutAt(hi-1) {
 				fh = s.head
 				// A speculation step folds the head only over the rows it
@@ -551,7 +565,7 @@ func (s *Instance) prefillSrc(slot int, src rowSrc) ([]float32, error) {
 			// grain. The head is the tail call after the loop. A decline is
 			// the prompt's error (refusal); a fault falls through to the
 			// chunk, whose call takes the fault's path.
-			if !s.opt.noTailRows && form >= 2 && form <= tailRowsMax && li == s.lo && hi == s.hi && !chunkBidir && s.rows == nil && r.run == nn.LayerRunner(s.ld) &&
+			if !s.opt.noTailRows && form >= 2 && form <= tailRowsMax && li == s.lo && hi == s.hi && !keyless && !chunkBidir && s.rows == nil && r.run == nn.LayerRunner(s.ld) &&
 				!s.recurrent() && s.rowsRefusal() == nil {
 				pos := s.tailPos[:0]
 				for j := 0; j < n; j++ {
@@ -637,7 +651,7 @@ func (s *Instance) prefillSrc(slot int, src rowSrc) ([]float32, error) {
 			if err := refill(); err != nil {
 				return nil, err
 			}
-			li = s.lo - 1
+			li = from - 1
 			continue
 		}
 		if s.emb != nil {
@@ -647,6 +661,11 @@ func (s *Instance) prefillSrc(slot int, src rowSrc) ([]float32, error) {
 		}
 		if s.rowTap != nil {
 			s.rowTap(p0, s.bx[:n*c.ResidW()])
+		}
+		if keyless {
+			ran += n
+			base += n
+			continue
 		}
 		s.recChunkPoint(slot, p0+n)
 		s.advance(slot, n)
@@ -659,7 +678,7 @@ func (s *Instance) prefillSrc(slot int, src rowSrc) ([]float32, error) {
 		for k := range c.Streams() {
 			copy(c.Stream(s.resid(), k, 1, 0), c.Stream(s.bx, k, n, n-1))
 		}
-		ps.after(n, time.Since(chunkStart).Seconds(), s.seqPos(slot))
+		ps.after(n, time.Since(chunkStart).Seconds(), at())
 		s.promptRows += n
 		base += n
 	}
@@ -671,7 +690,7 @@ func (s *Instance) prefillSrc(slot int, src rowSrc) ([]float32, error) {
 	// the KV cache. The head runs on the device where the device holds it, as
 	// forward.go's partial-seam tail does (an empty block range with a head).
 	// An embedding run stops at the residual.
-	if s.emb != nil {
+	if s.emb != nil || keyless {
 		return nil, s.kvCheck()
 	}
 	if headDone {
@@ -681,7 +700,7 @@ func (s *Instance) prefillSrc(slot int, src rowSrc) ([]float32, error) {
 		return s.logits, nil
 	}
 	if s.head != nil && s.devCount() > 0 {
-		if s.ld.Layers(s.gpuLayers, s.gpuLayers, s.seqPos(slot)-1, 1, s.resid(), s.cs, s.head) {
+		if s.ld.Layers(s.gpuLayers, s.gpuLayers, at()-1, 1, s.resid(), s.cs, s.head) {
 			// A page the store could not return fails the request. See kvCache.faultIn.
 			if err := s.kvCheck(); err != nil {
 				return nil, err

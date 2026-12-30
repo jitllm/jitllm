@@ -856,7 +856,7 @@ func (ts *Instance) towerBlocks(tr *runState, gw int, wins []nn.KeyRun) error {
 		tr.tok[i] = -1
 	}
 	tr.given[0] = givenRun{rows: tr.rows[:n*ts.c.NEmbd], n: n}
-	_, err := ts.prefillSrc(0, rowSrc{tok: tr.tok, given: tr.given[:]})
+	_, err := ts.prefillSrc(0, rowSrc{tok: tr.tok, given: tr.given[:]}, ts.lo, ts.hi)
 	// No call reads the run's history past it: the instance holds none, so
 	// a move of its blocks between pictures carries nothing.
 	ts.Reset()

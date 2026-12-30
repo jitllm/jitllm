@@ -1427,7 +1427,7 @@ func (s *Instance) PrefillCachedMixed(spans ...model.Span) ([]float32, error) {
 		}
 		defer s.tokensOf(enc)()
 		s.spanTok = s.spanTok[min(n, len(s.spanTok)):]
-		return s.prefillSrc(0, src.from(n, s.c.NEmbd))
+		return s.prefillSrc(0, src.from(n, s.c.NEmbd), s.lo, s.hi)
 	})
 }
 

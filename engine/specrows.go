@@ -157,7 +157,7 @@ func (s *Instance) stepRows(src rowSrc, out *rowsOut) error {
 		h.ArgmaxOnly, h.Token = true, -1
 		defer func() { h.ArgmaxOnly = false }()
 	}
-	lg, err := s.prefillSrc(0, src)
+	lg, err := s.prefillSrc(0, src, s.lo, s.hi)
 	if err != nil {
 		return err
 	}
