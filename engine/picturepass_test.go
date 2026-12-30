@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -283,11 +284,33 @@ func TestARunsPlansAreTheParents(t *testing.T) {
 // the prompt's text and the tokens after it form no part on the card at a
 // step (gpu.Stats.UnformedAtStep), compile nothing there, and ask no device
 // the instance runs on for a form; the card formed them when the instance
-// was placed. The control: a second instance placed on the same card moves
-// the card's count, so the count sees a composition.
+// was placed. The violation, in a jitllmfault build, is a part formed again
+// at a step (TestAPictureFormedAtAStepIsSeen).
 func TestAPictureComposesNothingAtAStepOnACard(t *testing.T) {
-	img := principlePicture()
 	ran := 0
+	eachPictureOnACard(t, func(t *testing.T, at pictureAtStep) {
+		if err := at.run(nil); err != nil {
+			t.Error(err)
+		}
+		ran++
+	})
+	if ran == 0 {
+		t.Fatal("no fixture's picture prompt ran on a card: the gate proved nothing")
+	}
+}
+
+// pictureAtStep is one fixture's picture prompt with every block on one card.
+type pictureAtStep struct {
+	t     *testing.T
+	m     *model.Model
+	spans []model.Span
+	nb    int
+	dev   string
+}
+
+// eachPictureOnACard calls f for each stated picture fixture on each card.
+func eachPictureOnACard(t *testing.T, f func(*testing.T, pictureAtStep)) {
+	img := principlePicture()
 	for _, src := range towerFixtures(t) {
 		t.Run(src.name, func(t *testing.T) {
 			m, err := model.Open(pairContainer(t, src))
@@ -303,64 +326,74 @@ func TestAPictureComposesNothingAtAStepOnACard(t *testing.T) {
 				t.Fatal(err)
 			}
 			spans := []model.Span{{Tokens: m.Vocab.Encode("Look at this picture:", true)}, sp, {Tokens: m.Vocab.Encode(" What is in it?", false)}}
-			nb := len(pixelGraphs(m).Blocks)
 			for _, dev := range stepDevices() {
 				t.Run(dev, func(t *testing.T) {
-					gd, err := openGPU(t, gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff))
-					if err != nil || gd == nil {
-						noDevice(t, dev, err)
-					}
-					defer gd.Close()
-					s := testInstance(t, m, 1024)
-					defer s.Close()
-					if err := s.SetDeviceLayers(gd, -1); err != nil {
-						t.Fatalf("%v (%s)", err, gd.Err())
-					}
-					if on := runOn(s, runOf(s, jlm.ReadsPixels)); on != nb || s.GPULayers() != m.Cfg.NLayer {
-						t.Fatalf("%d of the picture's %d blocks and %d of %d text blocks on %s: %s", on, nb, s.GPULayers(), m.Cfg.NLayer, dev, gd.Err())
-					}
-					f0, k0 := gd.Stats().UnformedAtStep, cardComposed(gd)
-					if k0[0] == 0 || k0[1] == 0 {
-						t.Fatalf("the placement formed %d requests and compiled %d parts: the count sees no composition", k0[0], k0[1])
-					}
-					asks := map[string]int64{nn.CPU: s.Account(nn.CPU).Asks}
-					for _, at := range s.Locations() {
-						if at != "" && at != nn.CPU {
-							asks[at] = s.Account(at).Asks
-						}
-					}
-					for range 2 {
-						s.Reset()
-						lg, err := s.PrefillMixed(spans...)
-						if err != nil {
-							t.Fatalf("%v (%s)", err, gd.Err())
-						}
-						for range 4 {
-							if lg, err = s.Forward(Greedy(lg)); err != nil {
-								t.Fatal(err)
-							}
-						}
-					}
-					// A picture whose blocks are chained runs each as its own
-					// rows form, and no key run.
-					if nb > 0 && s.ops.keyRuns == 0 {
-						t.Fatal("no pass ran over the picture's rows: the gate saw no picture")
-					}
-					if n := gd.Stats().UnformedAtStep - f0; n != 0 {
-						t.Errorf("the card formed %d parts at a picture prompt's step (%v)", n, gd.Stats().UnformedAtStepParts)
-					}
-					composedNothingSince(t, gd, k0, "a picture prompt and its tokens")
-					for d, a := range asks {
-						if n := s.Account(d).Asks - a; n != 0 {
-							t.Errorf("a picture prompt and its tokens asked %s for %d forms", d, n)
-						}
-					}
-					ran++
+					f(t, pictureAtStep{t: t, m: m, spans: spans, nb: len(pixelGraphs(m).Blocks), dev: dev})
 				})
 			}
 		})
 	}
-	if ran == 0 {
-		t.Fatal("no fixture's picture prompt ran on a card: the gate proved nothing")
+}
+
+// run places the prompt's instance on the card opened with opts, calls arm
+// (when not nil) with the card, runs the prompt and four tokens twice, and
+// says what the card or a device formed or was asked to form at a step.
+func (at pictureAtStep) run(arm func(*gpu.GPU), opts ...gpu.Option) error {
+	t, m := at.t, at.m
+	gd, err := openGPU(t, append([]gpu.Option{gpu.WithDevices(at.dev), gpu.WithDeviceTune(gpu.TuneOff)}, opts...)...)
+	if err != nil || gd == nil {
+		noDevice(t, at.dev, err)
 	}
+	defer gd.Close()
+	s := testInstance(t, m, 1024)
+	defer s.Close()
+	if err := s.SetDeviceLayers(gd, -1); err != nil {
+		t.Fatalf("%v (%s)", err, gd.Err())
+	}
+	if on := runOn(s, runOf(s, jlm.ReadsPixels)); on != at.nb || s.GPULayers() != m.Cfg.NLayer {
+		t.Fatalf("%d of the picture's %d blocks and %d of %d text blocks on %s: %s", on, at.nb, s.GPULayers(), m.Cfg.NLayer, at.dev, gd.Err())
+	}
+	f0, k0 := gd.Stats().UnformedAtStep, cardComposed(gd)
+	if k0[0] == 0 || k0[1] == 0 {
+		t.Fatalf("the placement formed %d requests and compiled %d parts: the count sees no composition", k0[0], k0[1])
+	}
+	asks := map[string]int64{nn.CPU: s.Account(nn.CPU).Asks}
+	for _, d := range s.Locations() {
+		if d != "" && d != nn.CPU {
+			asks[d] = s.Account(d).Asks
+		}
+	}
+	if arm != nil {
+		arm(gd)
+	}
+	for range 2 {
+		s.Reset()
+		lg, err := s.PrefillMixed(at.spans...)
+		if err != nil {
+			t.Fatalf("%v (%s)", err, gd.Err())
+		}
+		for range 4 {
+			if lg, err = s.Forward(Greedy(lg)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// A picture whose blocks are chained runs each as its own rows form,
+	// and no key run.
+	if at.nb > 0 && s.ops.keyRuns == 0 {
+		t.Fatal("no pass ran over the picture's rows: the gate saw no picture")
+	}
+	var errs []error
+	if n := gd.Stats().UnformedAtStep - f0; n != 0 {
+		errs = append(errs, fmt.Errorf("the card formed %d parts at a picture prompt's step (%v)", n, gd.Stats().UnformedAtStepParts))
+	}
+	if now := cardComposed(gd); now != k0 {
+		errs = append(errs, fmt.Errorf("a picture prompt and its tokens: the card's composer formed %d requests and compiled %d parts (%s)", now[0]-k0[0], now[1]-k0[1], gd.Err()))
+	}
+	for d, a := range asks {
+		if n := s.Account(d).Asks - a; n != 0 {
+			errs = append(errs, fmt.Errorf("a picture prompt and its tokens asked %s for %d forms", d, n))
+		}
+	}
+	return errors.Join(errs...)
 }
