@@ -341,7 +341,9 @@ func TestAPictureComposesNothingAtAStepOnACard(t *testing.T) {
 							}
 						}
 					}
-					if s.ops.keyRuns == 0 {
+					// A picture whose blocks are chained runs each as its own
+					// rows form, and no key run.
+					if nb > 0 && s.ops.keyRuns == 0 {
 						t.Fatal("no pass ran over the picture's rows: the gate saw no picture")
 					}
 					if n := gd.Stats().UnformedAtStep - f0; n != 0 {
