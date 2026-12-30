@@ -3124,9 +3124,12 @@ func (s *Instance) devRuns() [][2]int {
 
 // devCount is how many blocks a device took, which is what a caller asking
 // "how much of this model is on the card" means.
-func (s *Instance) devCount() int {
+func (s *Instance) devCount() int { return s.devIn(s.lo, s.hi) }
+
+// devIn is how many of blocks [lo, hi) the card runs.
+func (s *Instance) devIn(lo, hi int) int {
 	n := 0
-	for _, r := range s.blockRoutes[s.lo:min(s.hi, len(s.blockRoutes))] {
+	for _, r := range s.blockRoutes[min(lo, len(s.blockRoutes)):min(hi, len(s.blockRoutes))] {
 		if r == routeView {
 			n++
 		}

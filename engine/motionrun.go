@@ -65,6 +65,8 @@ type motionRun struct {
 	// frames, steps and live are the request's: its frames, its denoising
 	// steps, and the rows of a step, windows windows of them each.
 	frames, steps, live, windows int
+	// blockReq is the request words a step's blocks read.
+	blockReq int
 }
 
 // newMotionRun is the step loop of input i, the model's motion denoiser.
@@ -126,10 +128,6 @@ func (s *Instance) GenerateMotion(req MotionRequest) (SteppedRows, error) {
 		return SteppedRows{}, err
 	}
 	defer s.fr.Enter()()
-	// The step's rows' places are the loop's own, and its request's rows
-	// the blocks read: the frame's again once the motion is made.
-	s.ops.posOwn, s.ops.tapsOf, s.ops.tapsW = mr.pos, -1, 0
-	defer func() { s.ops.posOwn, s.ops.blockReq = nil, composer.RequestPicTaps }()
 	for i := mr.steps - 1; i >= 0; i-- {
 		if err := mr.step(i); err != nil {
 			return SteppedRows{}, err
@@ -199,7 +197,7 @@ func (s *Instance) motionBegin(req *MotionRequest) (*motionRun, error) {
 	mr.frames, mr.steps, mr.live = T, steps, mr.windows*R
 	ops := &s.ops
 	ops.req[composer.RequestWindow] = uint32(R)
-	ops.blockReq = composer.RequestRows + 3*mr.live
+	mr.blockReq = composer.RequestRows + 3*mr.live
 	for r := range mr.live {
 		w := r / R
 		mr.pos[1+r] = uint32(r - w*R)
@@ -224,6 +222,7 @@ func (mr *motionRun) promptOf(text string) (string, error) {
 // entry, the chained blocks and the head over the step input, the head's
 // frames the next step's.
 func (mr *motionRun) step(i int) error {
+	defer mr.enter()()
 	mr.stepWords(i)
 	if err := mr.s.formsRows(mr.seg, mr.words, 0, mr.out, mr.live, mr.live); err != nil {
 		return fmt.Errorf("model: the motion denoiser's step %d: %w", i, err)
@@ -231,6 +230,14 @@ func (mr *motionRun) step(i int) error {
 	n := mr.frames * mr.outw
 	copy(mr.in[:n], mr.out[:n])
 	return nil
+}
+
+// enter makes the frame's rows the loop's: their places in their windows
+// and the request words its blocks read; the frame's again on return.
+func (mr *motionRun) enter() func() {
+	ops := &mr.s.ops
+	ops.posOwn, ops.tapsOf, ops.tapsW, ops.blockReq = mr.pos, -1, 0, mr.blockReq
+	return func() { ops.posOwn, ops.blockReq = nil, composer.RequestPicTaps }
 }
 
 // stepWords writes step i's request words: the schedule's rows of its
@@ -256,7 +263,9 @@ func (mr *motionRun) timestep(i int) int {
 // readout is the motion of the request's last step: the readout's
 // rows on the CPU device, the request's frames of them.
 func (mr *motionRun) readout() (SteppedRows, error) {
+	defer mr.enter()()
 	ops := &mr.s.ops
+	ops.posTab = mr.pos
 	ops.posTab[0], ops.cols = uint32(mr.frames), false
 	if err := mr.s.inputEntry(mr.seg, nil, model.StatedReadout, 0, mr.words, int(mr.mo.ReadoutRows), mr.rows); err != nil {
 		return SteppedRows{}, fmt.Errorf("model: the motion's readout: %w", err)

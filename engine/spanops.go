@@ -603,7 +603,7 @@ func (s *Instance) squareBlocks(i, gw int, wins []nn.KeyRun) error {
 	if t := s.parts[1+i].tables; t != nil {
 		t.SetGrid(ops.req, ops.posTab)
 	}
-	if tg.Table != nil && s.devCount() > 0 {
+	if tg.Table != nil && s.devIn(g.lo, g.hi) > 0 {
 		gc, ok := s.ld.(nn.GridCellsDevice)
 		if !ok || !gc.SetGridCells(ops.posTab, gw) {
 			return fmt.Errorf("the input's blocks turn by the picture's grid on a device that holds no grid table")
