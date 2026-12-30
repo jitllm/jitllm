@@ -329,7 +329,7 @@ func (g *devTier) codeLayer(li int, p *nn.LayerPlan, ph backend.Buf) (*layer, st
 	case s == nil || p.Graph == nil:
 		return nil, "no stated block"
 	case p.NonCausal:
-		return nil, "a tower's block: its set is built for its pictures' rows when it is placed"
+		return nil, "a non-causal block: its set is built for its pictures' rows when it is placed"
 	}
 	l := &layer{windowed: p.Windowed, geo: geoOf(p), vFromK: p.VFromK, graph: p.Graph, cut: p.Cut, ok: true, kvSrc: li}
 	l.share, l.shareK, l.shareW = splitShareOf(p.Graph)

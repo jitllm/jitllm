@@ -88,8 +88,7 @@ message BlockPlacement {
   // much of it a move carries at any position: `state_bytes` (a recurrent
   // summary, fixed) plus `history_per_position` for each position the block
   // keeps. A windowed block keeps the last `history_window` positions only;
-  // zero is every position. All three are zero for a block with no history
-  // (a vision block).
+  // zero is every position. All three are zero for a block with no history.
   ByteSize history_per_position = 7;
   int32 history_window = 8;
   ByteSize state_bytes = 9;

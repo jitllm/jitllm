@@ -659,7 +659,7 @@ func (m *Model) ChatSpans(msgs []ChatMessage, pics []Span, videos []VideoParts, 
 	}
 	tg := m.pixels()
 	if tg == nil {
-		return nil, fmt.Errorf("model: %d image(s), %d video(s) and this model has no vision tower", n, nv)
+		return nil, fmt.Errorf("model: %d image(s), %d video(s) and this model does not accept images", n, nv)
 	}
 	if m.Vocab == nil {
 		return nil, fmt.Errorf("model: no tokenizer: %v", m.TokErr)
@@ -673,7 +673,7 @@ func (m *Model) ChatSpans(msgs []ChatMessage, pics []Span, videos []VideoParts, 
 				return nil, fmt.Errorf("model: picture %d: %w", i, err)
 			}
 			if p.Input.Rows != want {
-				return nil, fmt.Errorf("model: picture %d takes %d rows and the tower writes %d",
+				return nil, fmt.Errorf("model: picture %d takes %d rows where its program writes %d",
 					i, p.Input.Rows, want)
 			}
 		case len(p.Embd) == 0 || len(p.Embd)%m.Cfg.NEmbd != 0:
@@ -724,7 +724,7 @@ func (m *Model) PromptSpans(text, ph string, pics []Span) ([]Span, error) {
 // expands its placeholder into a string before tokenizing it.
 func (m *Model) PromptSpansMedia(text, ph, vph string, pics []Span, videos []VideoParts) ([]Span, error) {
 	if m.pixels() == nil {
-		return nil, fmt.Errorf("model: %d picture(s), %d video(s) and this model has no vision tower", len(pics), len(videos))
+		return nil, fmt.Errorf("model: %d picture(s), %d video(s) and this model does not accept images", len(pics), len(videos))
 	}
 	if m.Vocab == nil {
 		return nil, fmt.Errorf("model: no tokenizer: %v", m.TokErr)

@@ -260,7 +260,7 @@ func details(e catalog.Entry, probed bool, w int) string {
 			caps = append(caps, chip("chat template", cBrand))
 		}
 		if e.HasVision {
-			caps = append(caps, chip(fmt.Sprintf("vision · %d blocks", e.VisionBlocks), cCyan))
+			caps = append(caps, chip("vision", cCyan))
 		}
 		if e.Stale {
 			caps = append(caps, chip("outdated container", cRed))

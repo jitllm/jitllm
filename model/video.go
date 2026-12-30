@@ -132,7 +132,7 @@ type VideoPlan struct {
 func (tg *RunGraphs) VideoPlan(n, w, h int, fps float64) (VideoPlan, error) {
 	v := tg.Video
 	if v == nil {
-		return VideoPlan{}, fmt.Errorf("model: the tower reads no video")
+		return VideoPlan{}, fmt.Errorf("model: the model reads no video")
 	}
 	if n < 1 || w < 1 || h < 1 {
 		return VideoPlan{}, fmt.Errorf("model: a video of %d frames of %dx%d", n, w, h)
@@ -334,7 +334,7 @@ func videoEntry(st *jlm.Statement, enc string, px0, px1 uint8, grid, extra, side
 		a.PicPass = graph.PicFinish
 	}
 	if st.Shape == nil {
-		return nil, fmt.Errorf("the container states no shape for its tower's picture rows: convert it again")
+		return nil, fmt.Errorf("the container states no shape for its picture rows: convert it again")
 	}
 	P := int(st.Shape.Patch)
 	b := graph.NewBlock(-1)

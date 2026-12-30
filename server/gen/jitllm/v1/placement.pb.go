@@ -94,8 +94,7 @@ type BlockPlacement struct {
 	// much of it a move carries at any position: `state_bytes` (a recurrent
 	// summary, fixed) plus `history_per_position` for each position the block
 	// keeps. A windowed block keeps the last `history_window` positions only;
-	// zero is every position. All three are zero for a block with no history
-	// (a vision block).
+	// zero is every position. All three are zero for a block with no history.
 	HistoryPerPosition *ByteSize `protobuf:"bytes,7,opt,name=history_per_position,json=historyPerPosition,proto3" json:"history_per_position,omitempty"`
 	HistoryWindow      int32     `protobuf:"varint,8,opt,name=history_window,json=historyWindow,proto3" json:"history_window,omitempty"`
 	StateBytes         *ByteSize `protobuf:"bytes,9,opt,name=state_bytes,json=stateBytes,proto3" json:"state_bytes,omitempty"`

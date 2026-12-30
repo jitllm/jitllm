@@ -56,7 +56,7 @@ type modelsScreen struct {
 
 	// Derived, so the detail pane repaints when the selection moves.
 	dPath, dStatus, dLayers, dGeom, dMixture state.ReadonlySignal[string]
-	dVision, dChat, dPages, dChunk, dStream  state.ReadonlySignal[string]
+	dChat, dPages, dChunk, dStream           state.ReadonlySignal[string]
 	dDense, dWriter, dQuant                  state.ReadonlySignal[string]
 	// dHint says in one sentence why a row cannot be loaded; empty when it can.
 	dHint                           state.ReadonlySignal[string]
@@ -102,7 +102,6 @@ func newModelsScreen(sh *app.Shell) *modelsScreen {
 	m.dLayers = m.field(entryLayers)
 	m.dGeom = m.field(entryGeometry)
 	m.dMixture = m.field(entryMixture)
-	m.dVision = m.field(entryVision)
 	m.dChat = m.field(entryChat)
 	m.dPages = m.field(entryPages)
 	m.dChunk = m.field(entryChunk)
@@ -538,7 +537,6 @@ func (m *modelsScreen) detailSide() widget.Widget {
 		kv("Status", m.dStatus),
 		kv("Geometry", m.dGeom),
 		kv("Mixture", m.dMixture),
-		kv("Vision tower", m.dVision),
 		kv("Pages", m.dPages),
 		kv("Chunk", m.dChunk),
 		kv("Stream groups", m.dStream),
@@ -697,16 +695,6 @@ func entryMixture(e catalog.Entry) string {
 	return fmt.Sprintf("%d experts, %d routed per token", e.NExpert, e.NExpertUsed)
 }
 
-func entryVision(e catalog.Entry) string {
-	if !e.HasVision {
-		if entryRead(e) {
-			return "none"
-		}
-		return "--"
-	}
-	return fmt.Sprintf("%d block(s) of %s", e.VisionBlocks, app.Bytes(e.RunPageSize))
-}
-
 func entryChat(e catalog.Entry) string {
 	if !entryRead(e) {
 		return "--"
@@ -724,8 +712,8 @@ func entryPages(e catalog.Entry) string {
 	if e.NBlocks == 0 {
 		return "--"
 	}
-	return fmt.Sprintf("%d block(s) of %s = %s resident when it all fits",
-		e.NBlocks, app.Bytes(e.PageSize), app.Bytes(uint64(e.NBlocks)*e.PageSize))
+	return fmt.Sprintf("%d block(s), pages up to %s = %s resident when it all fits",
+		e.NBlocks, app.Bytes(e.PageSize), app.Bytes(e.BlockPageBytes))
 }
 
 // entryChunk is the pager's read granularity, which is not its page size: a

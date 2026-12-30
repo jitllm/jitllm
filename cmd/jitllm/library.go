@@ -10,7 +10,7 @@ import (
 )
 
 // libraryArgs lets convert take a library name: `jitllm convert qwen3-8b`
-// becomes the model's pinned hf:// reference and its vision tower's, and every
+// becomes the model's pinned hf:// reference and its mmproj file's, and every
 // other argument passes through.
 //
 // A name only when it is nothing else. A path that exists, anything with a

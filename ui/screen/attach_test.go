@@ -32,7 +32,7 @@ func TestDropFilesRoutesPicturesToTheSession(t *testing.T) {
 	}
 }
 
-// Without a vision tower a picture is refused by name rather than attached to
+// For a model that accepts no images a picture is refused by name rather than attached to
 // a message that will then fail.
 func TestDropFilesRefusesAPictureWithoutAVisionModel(t *testing.T) {
 	sh := dropShell(t)
@@ -43,7 +43,7 @@ func TestDropFilesRefusesAPictureWithoutAVisionModel(t *testing.T) {
 	if got := sh.Store.Attach.Get(); len(got) != 0 {
 		t.Errorf("attached %v to a model that cannot see", got)
 	}
-	if got := sh.Store.Status.Get(); !strings.Contains(got, "vision") {
+	if got := sh.Store.Status.Get(); !strings.Contains(got, "does not accept images") {
 		t.Errorf("status = %q; the refusal must say why", got)
 	}
 }

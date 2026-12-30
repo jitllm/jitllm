@@ -60,8 +60,7 @@ export type BlockPlacement = Message<"jitllm.v1.BlockPlacement"> & {
    * much of it a move carries at any position: `state_bytes` (a recurrent
    * summary, fixed) plus `history_per_position` for each position the block
    * keeps. A windowed block keeps the last `history_window` positions only;
-   * zero is every position. All three are zero for a block with no history
-   * (a vision block).
+   * zero is every position. All three are zero for a block with no history.
    *
    * @generated from field: jitllm.v1.ByteSize history_per_position = 7;
    */

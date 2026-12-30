@@ -736,7 +736,7 @@ func (tr *runState) vips(tg *model.RunGraphs, words []uint32, pl model.PictureLa
 // (graph.Attrs.Holds).
 func squareFits(sq model.Square, a graph.Attrs) error {
 	if !a.Holds(sq.Pw, sq.Ph) {
-		return fmt.Errorf("model: a picture resized to %dx%d is past what the tower's largest class holds, %d pixels at most %dx%d",
+		return fmt.Errorf("model: a picture resized to %dx%d is past what the largest stated class holds, %d pixels at most %dx%d",
 			sq.Pw, sq.Ph, a.Area(), a.PicW, a.PicH)
 	}
 	if a.PicCanvas && (!a.Holds(sq.Cw, sq.Ch) || sq.Cx+sq.Pw > sq.Cw || sq.Cy+sq.Ph > sq.Ch) {
@@ -763,12 +763,12 @@ func (ts *Instance) towerSquare(tr *runState, sq model.Square, class int, px uin
 		// is every row over the whole call (nn.RowWindowDevice).
 		for i, g := range tg.Blocks {
 			if readsRowWindows(g) {
-				return fmt.Errorf("model: the tower's block %d reads its rows' windows and the tower states none", i)
+				return fmt.Errorf("model: stated block %d reads its rows' windows and the container states none", i)
 			}
 		}
 	}
 	if err := ts.towerBlocks(tr, sq.Gw, wins); err != nil {
-		return fmt.Errorf("model: the tower's blocks: %w", err)
+		return fmt.Errorf("model: forming the stated blocks: %w", err)
 	}
 	o := tg.SquareOut(sq) * D
 	if err := ts.runPart(tr, 0, n, tr.blk, dst[at*D:], o); err != nil {
@@ -825,7 +825,7 @@ func (ts *Instance) towerBlocks(tr *runState, gw int, wins []nn.KeyRun) error {
 	if tr.run.Graphs.Table != nil && ts.devCount() > 0 {
 		gc, ok := ts.ld.(nn.GridCellsDevice)
 		if !ok || !gc.SetGridCells(tr.posTab, gw) {
-			return fmt.Errorf("the tower's blocks turn by the picture's grid on a device that holds no grid table")
+			return fmt.Errorf("the stated blocks turn by the picture's grid on a device that holds no grid table")
 		}
 	}
 	tr.mode = embedMode{bidir: true, rows: true, total: n, out: tr.blk}
@@ -956,7 +956,7 @@ func (tr *runState) rowsCheck(in *model.Input) error {
 		return err
 	}
 	if in.Rows != want {
-		return fmt.Errorf("a picture of %d rows and the tower writes %d", in.Rows, want)
+		return fmt.Errorf("a picture of %d rows where its program writes %d", in.Rows, want)
 	}
 	return nil
 }

@@ -72,8 +72,8 @@ func Probe(e *Entry) {
 	defer f.Close()
 
 	h := f.H
-	e.PageSize, e.NBlocks = h.PageSize, h.NBlocks
-	e.RunPageSize, e.VisionBlocks = h.RunPageSize, h.NRunBlocks
+	e.PageSize, e.NBlocks = max(h.PageSize, h.RunPageSize), h.NBlocks+h.NRunBlocks
+	e.BlockPageBytes = uint64(h.NBlocks)*h.PageSize + uint64(h.NRunBlocks)*h.RunPageSize
 	e.DenseBytes = h.DenseLen
 	e.ChunkBytes = f.ChunkBytes()
 	e.StreamGroups = uint32(f.StreamGroups())

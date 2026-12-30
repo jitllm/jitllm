@@ -118,7 +118,7 @@ on:
 
 A file already present at the table's size is skipped, and a partial download
 resumes. The default set is what a normal `go test ./...` reads: GGUFs and
-their vision projectors, the embedding models under `embed/`, and the
+their picture projectors, the embedding models under `embed/`, and the
 HuggingFace directories the safetensors converter is gated on
 (`tiny-random-*`, `qwen3`, `SmolLM2-360M-Instruct`, ...). `--large` adds the
 files over ~10 GB and the ones only an override variable reaches (the 80B,

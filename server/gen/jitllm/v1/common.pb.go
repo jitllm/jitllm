@@ -205,9 +205,6 @@ const (
 	// A recurrent block that keeps a summary of the whole history instead of a
 	// KV cache. Relocating one of these has to move the summary, not a cache.
 	BlockKind_BLOCK_KIND_LINEAR BlockKind = 2
-	// A vision tower block. It shares the pager's block space with the text
-	// model's blocks and competes for a page exactly as a text block does.
-	BlockKind_BLOCK_KIND_VISION BlockKind = 3
 )
 
 // Enum value maps for BlockKind.
@@ -216,13 +213,11 @@ var (
 		0: "BLOCK_KIND_UNSPECIFIED",
 		1: "BLOCK_KIND_ATTENTION",
 		2: "BLOCK_KIND_LINEAR",
-		3: "BLOCK_KIND_VISION",
 	}
 	BlockKind_value = map[string]int32{
 		"BLOCK_KIND_UNSPECIFIED": 0,
 		"BLOCK_KIND_ATTENTION":   1,
 		"BLOCK_KIND_LINEAR":      2,
-		"BLOCK_KIND_VISION":      3,
 	}
 )
 
@@ -1544,12 +1539,11 @@ const file_jitllm_v1_common_proto_rawDesc = "" +
 	"\rBlockLocation\x12\x1e\n" +
 	"\x1aBLOCK_LOCATION_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12BLOCK_LOCATION_CPU\x10\x01\x12\x19\n" +
-	"\x15BLOCK_LOCATION_DEVICE\x10\x02*o\n" +
+	"\x15BLOCK_LOCATION_DEVICE\x10\x02*q\n" +
 	"\tBlockKind\x12\x1a\n" +
 	"\x16BLOCK_KIND_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14BLOCK_KIND_ATTENTION\x10\x01\x12\x15\n" +
-	"\x11BLOCK_KIND_LINEAR\x10\x02\x12\x15\n" +
-	"\x11BLOCK_KIND_VISION\x10\x03*k\n" +
+	"\x11BLOCK_KIND_LINEAR\x10\x02\"\x04\b\x03\x10\x03*\x11BLOCK_KIND_VISION*k\n" +
 	"\rExecutionMode\x12\x1e\n" +
 	"\x1aEXECUTION_MODE_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17EXECUTION_MODE_PARALLEL\x10\x01\x12\x1d\n" +

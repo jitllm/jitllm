@@ -431,7 +431,7 @@ and model set in the way that agent reads them (its OpenAI- or
 Anthropic-compatible endpoint, environment or config), without touching the
 agent's own settings files. `jitllm agents` lists which it found installed and
 which can run against the loaded model, naming what is missing (tool calling,
-context, a vision projector) when one cannot.
+context, a picture projector) when one cannot.
 
 ## 20. Relieving memory pressure across models
 

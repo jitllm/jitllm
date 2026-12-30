@@ -212,7 +212,7 @@ func (ps *PictureSquares) FrameOf(tg *RunGraphs, w, h int) (int, error) {
 func (ps *PictureSquares) of(tg *RunGraphs, g *jlm.PictureGeometry, w, h int) (int, error) {
 	ps.tg, ps.e.g, ps.n = tg, g, 0
 	if g == nil {
-		return 0, fmt.Errorf("model: the tower states no picture geometry")
+		return 0, fmt.Errorf("model: the container states no picture geometry")
 	}
 	if err := ps.e.bind(w, h, 1); err != nil {
 		return 0, err
