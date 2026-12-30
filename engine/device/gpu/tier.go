@@ -492,6 +492,9 @@ type Stats struct {
 	// HeadBytes is the part of BudgetUsed the output projection holds: its
 	// weights, where no other holder shares them, its vectors and its logits.
 	HeadBytes uint64
+	// RowsBytes is what the parts over rows' calls hold: their rows, request
+	// and tables, and their forms' instances and arena (rowsState).
+	RowsBytes uint64
 	// RowLogitsBytes is the part of BudgetUsed the per-row logits and tokens
 	// a head over rows writes hold, every lane's and width's: the
 	// projection's while it is on the device, and the ragged step's
@@ -1290,6 +1293,7 @@ func (s *Stats) add(o Stats) {
 	s.ScratchBytes += o.ScratchBytes
 	s.ComposedBytes += o.ComposedBytes
 	s.ComposedArena += o.ComposedArena
+	s.RowsBytes += o.RowsBytes
 	s.OptionalBytes += o.OptionalBytes
 	s.HeadBytes += o.HeadBytes
 	s.RowLogitsBytes += o.RowLogitsBytes
@@ -3050,6 +3054,7 @@ func (d *devTier) stats() Stats {
 	s.BudgetUsed, s.Slack, s.ResidentPageBytes = d.used, d.slack(), d.pageBytes
 	s.HistoryCopiesHeld = d.copiesHeld()
 	s.ComposedBytes, s.ComposedArena = d.instBytes, d.arenaBytes
+	s.RowsBytes = d.rows.bytes()
 	d.eachLane(func(l *lane) {
 		for _, sv := range l.served {
 			if sv != nil && sv.optional && sv.inst != nil {

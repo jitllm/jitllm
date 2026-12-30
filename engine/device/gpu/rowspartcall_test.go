@@ -134,3 +134,114 @@ func rowsNMSE(got, want []float32) float64 {
 	}
 	return num / den
 }
+
+// TestARowsPartOfManyWidthsHoldsItsCallsWidth forms a rows part of 64 rows
+// whose calls take from 4 (nn.RowsPart.First), as a picture's head is, and
+// holds the card to three things. The placement forms every width and
+// makes no call's buffers: they are made at the call, at the smallest width
+// that holds it, so a call of 3 rows holds 4 rows' and one of 17 holds 32's.
+// What the calls hold goes back where the card wants room (giveRowsCalls,
+// on the path a step's history takes, stepFits), and a call after it makes
+// them again and composes nothing. Each call's rows are held to the host's
+// reference. A placement making the buffers at 64 rows, or a card keeping
+// them past a want of room, fails it.
+func TestARowsPartOfManyWidthsHoldsItsCallsWidth(t *testing.T) {
+	const D, R, First, eps = 512, 64, 4, 1e-6
+	rng := rand.New(rand.NewSource(12))
+	vec := func(n int, base, sd float64) []float32 {
+		v := make([]float32, n)
+		for i := range v {
+			v[i] = float32(base + sd*rng.NormFloat64())
+		}
+		return v
+	}
+	nv := vec(D, 1, 0.3)
+	b := graph.New()
+	b.Out(b.Norm(b.In("x", D), jlm.RolePredictHiddenNorm, eps))
+	p := &nn.RowsPart{Graph: b.G, Rows: R, First: First, Part: nn.PartMTP,
+		Weights: map[jlm.Role]nn.Weight{}, Vectors: map[jlm.Role][]float32{jlm.RolePredictHiddenNorm: nv}}
+	hid := vec(R*D, 0, 1)
+	want := make([]float32, R*D)
+	for r := range R {
+		oracle.RMSNorm32(want[r*D:(r+1)*D], hid[r*D:(r+1)*D], nv, eps)
+	}
+
+	ran := 0
+	for _, spec := range testdevices.Specs("cuda:0", "vulkan:0", "metal") {
+		g, err := OpenWith(WithAdmit(testdevices.Admit()), WithDevices(spec), WithDeviceTune(TuneOff))
+		if err != nil || g == nil {
+			t.Logf("%s: %v", spec, err)
+			continue
+		}
+		ran++
+		t.Run(spec, func(t *testing.T) {
+			defer g.Close()
+			d := g.devs[0]
+			call := func(k int) {
+				t.Helper()
+				out := make([]float32, k*D)
+				if !g.RunRows(p, k, nil, nil, nil, out, hid[:k*D]) {
+					t.Fatalf("a call of %d rows declined: %s", k, g.Err())
+				}
+				for r := range k {
+					if n := rowsNMSE(out[r*D:(r+1)*D], want[r*D:(r+1)*D]); !(n < 1e-6) {
+						t.Fatalf("a call of %d rows: row %d is %.3g from the reference (NMSE)", k, r, n)
+					}
+				}
+			}
+			inOf := func() int {
+				d.mu.Lock()
+				defer d.mu.Unlock()
+				return d.rows.inN
+			}
+			if !g.PrepRows(p) {
+				t.Fatalf("the card did not form the part: %s", g.Err())
+			}
+			defer g.ReleaseRows(p)
+			formed := 0
+			d.mu.Lock()
+			for _, w := range rowsWidths(p) {
+				if d.served[servedKey{kind: p.Kind(), graph: p.Graph, rows: w, onRows: true}] != nil {
+					formed++
+				}
+			}
+			d.mu.Unlock()
+			if want := len(rowsWidths(p)); formed != want || want != 5 {
+				t.Fatalf("the placement formed %d of the part's %d widths, want 5 (4 to 64)", formed, want)
+			}
+			if n := inOf(); n > 4 {
+				t.Fatalf("the placement made the call's rows buffer of %d bytes, before any call", n)
+			}
+			placed := g.Stats().RowsBytes
+			call(3)
+			if n := inOf(); n != 4*First*D {
+				t.Fatalf("a call of 3 rows holds a rows buffer of %d bytes, want %d (4 rows)", n, 4*First*D)
+			}
+			call(17)
+			if n := inOf(); n != 4*32*D {
+				t.Fatalf("a call of 17 rows holds a rows buffer of %d bytes, want %d (32 rows)", n, 4*32*D)
+			}
+			called := g.Stats().RowsBytes
+			if called <= placed {
+				t.Fatalf("the rows parts hold %d bytes after two calls and %d placed", called, placed)
+			}
+			d.mu.Lock()
+			fit := d.stepFits(d.limit - min(d.limit, d.used) + called/2)
+			d.mu.Unlock()
+			left := g.Stats().RowsBytes
+			t.Logf("%s: rows parts hold %d bytes placed, %d after calls of 3 and 17 rows, %d after a step wanted the room (fit %v)",
+				spec, placed, called, left, fit)
+			if left > placed || inOf() != 0 {
+				t.Fatalf("a step wanting the room left the rows calls %d bytes (%d placed, rows buffer %d)", left, placed, inOf())
+			}
+			before := g.Stats().UnformedAtStep
+			call(17)
+			if s := g.Stats(); s.UnformedAtStep != before {
+				t.Fatalf("a call after the room went back asked for %d unformed parts", s.UnformedAtStep-before)
+			}
+		})
+	}
+	if ran == 0 {
+		testdevices.NoCard(t, "no card opened -- this gate proved nothing")
+	}
+}

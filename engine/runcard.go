@@ -25,7 +25,8 @@ import (
 // rowsCard is one of the instance's parts over rows as a card runs it: the
 // block it feeds, reads or is (self when it is that block, blockAt the part
 // that block is where it runs as one, -1 otherwise), its graph, its rows and
-// the tensors it reads, its tap (1+j for tap j, 0 otherwise), whether it is
+// the tensors it reads, the fewest rows a call of it takes where they vary
+// (nn.RowsPart.First), its tap (1+j for tap j, 0 otherwise), whether it is
 // a run's head, why the CPU device did not compose it, and its part on the
 // card at the card named at where that card formed it.
 type rowsCard struct {
@@ -35,6 +36,7 @@ type rowsCard struct {
 	graph   *graph.Graph
 	rows    int
 	of      *model.Layer
+	first   int
 	tap     int
 	head    bool
 	err     error
@@ -84,8 +86,18 @@ func (s *Instance) rowsPlans() []nn.RowsPlan {
 					rowsCard{of: &s.m.RunsDense})
 			}
 		}
+		// A head and taps over the blocks' rows take a picture's rows, from
+		// the smallest class's up.
+		first := 0
+		for _, cl := range classes {
+			if cl.Rows > 0 && (first == 0 || cl.Rows < first) {
+				first = cl.Rows
+			}
+		}
 		tr.headN, tr.chainAt = tg.Rows, nil
+		headFirst := first
 		if tg.Chain {
+			headFirst = 0
 			tr.headN = tg.Head.Values[tg.Head.In[0]].Rows
 			for j, g := range tg.Blocks {
 				li := base + j
@@ -93,11 +105,11 @@ func (s *Instance) rowsPlans() []nn.RowsPlan {
 					rowsCard{self: true, of: &s.m.Layers[li]}))
 			}
 		}
-		tr.headAt = add(nn.RowsPlan{Part: s.partPlan(tg.Head, tr.headN, nil), Block: last, Of: dense}, rowsCard{of: &s.m.RunsDense, head: true})
+		tr.headAt = add(nn.RowsPlan{Part: s.partPlan(tg.Head, tr.headN, nil), Block: last, Of: dense}, rowsCard{of: &s.m.RunsDense, head: true, first: headFirst})
 		tr.tapAt = make([]int, len(tg.Taps))
 		for j, g := range tg.Taps {
 			tr.tapAt[j] = add(nn.RowsPlan{Part: s.partPlan(g, tg.Rows, s.m.RunTapFormats(int32(tg.TapBlocks[j]), g)),
-				Block: base + tg.TapBlocks[j], Of: &s.dense.TapTensors[j]}, rowsCard{of: &s.m.TapTensors[j], tap: 1 + j})
+				Block: base + tg.TapBlocks[j], Of: &s.dense.TapTensors[j]}, rowsCard{of: &s.m.TapTensors[j], tap: 1 + j, first: first})
 		}
 	}
 	for k := range s.rowParts {
@@ -180,7 +192,7 @@ func (s *Instance) formRows(k int, rd nn.RowsRunner, at string) bool {
 	c := &s.rowParts[k]
 	p, why := rowsPartOf(s.m.Container, c.of, c.graph, c.rows)
 	if p != nil {
-		p.On, p.Block, p.Tap = at, c.block, c.tap
+		p.On, p.Block, p.Tap, p.First = at, c.block, c.tap, c.first
 	}
 	if why == "" && !rd.PrepRows(p) {
 		why = "the device does not form it"

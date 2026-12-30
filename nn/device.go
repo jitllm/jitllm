@@ -47,8 +47,13 @@ type Weight struct {
 // block no card holds, on the card holding the highest block), and names
 // that card in On when it forms it.
 type RowsPart struct {
-	Graph   *graph.Graph
-	Rows    int
+	Graph *graph.Graph
+	Rows  int
+	// First is the fewest rows a call takes where a call's rows vary (a
+	// picture's): a card forms the part at each width from First, doubled,
+	// to Rows, and a call takes the smallest that holds it, its buffers
+	// made at that width. 0 forms it at Rows alone.
+	First   int
 	On      string
 	Block   int
 	Weights map[jlm.Role]Weight

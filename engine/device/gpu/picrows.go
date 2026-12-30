@@ -43,6 +43,9 @@ type rowsState struct {
 	call  backend.Buf
 	callN int
 	callW [1]uint32
+	// busy is a rows part being formed or called, whose buffers its room
+	// was counted beside (giveRowsCalls).
+	busy bool
 	// scr holds the rows parts' instances, one a form, their passing
 	// buffers laid on its one arena (partArena): the calls run one after
 	// another, so every part's share them (rowsInst).
@@ -141,7 +144,11 @@ func (s *gpuSession) PrepRows(p *nn.RowsPart) bool {
 	return s.g.prepRows(s.sid, p)
 }
 
-// PrepRows is GPU.PrepRows on this card.
+// PrepRows is GPU.PrepRows on this card. A part formed at one width makes
+// its call's buffers and instance here, where its room is found; one formed
+// at several (RowsPart.First) makes them at a call, at the width the call
+// takes, so the card holds a picture's buffers at its own width and not at
+// the largest's.
 func (g *devTier) PrepRows(p *nn.RowsPart) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -150,9 +157,15 @@ func (g *devTier) PrepRows(p *nn.RowsPart) bool {
 		g.fail("the rows part reads no rows a call hands the card, only the call's words")
 		return false
 	}
+	g.rows.busy = true
+	defer g.rows.idle()
 	gr := p.Graph
+	ws := rowsWidths(p)
 	inW, outW := gr.Values[gr.In[0]].Width, gr.Values[gr.Out[0]].Width
 	in, out, req, pos, tok := 4*p.Rows*inW, 4*max(p.Rows, outRows(p, p.Rows))*outW, 4*(composer.RequestRows+p.Rows), 4*(p.Rows+1), 4*p.Rows
+	if len(ws) > 1 {
+		in, out = 4, 4
+	}
 	if !g.rowsRoom(g.partNeed(p) + g.rowsGrowth(in, out, req, pos, tok)) {
 		return false
 	}
@@ -167,9 +180,12 @@ func (g *devTier) PrepRows(p *nn.RowsPart) bool {
 	// The buffers are made where their room was found: the instance's
 	// arena checks its own room after them, and counts them there.
 	err := g.rowsBufs(in, out, req, pos, tok)
-	if err == nil {
+	for _, w := range ws {
+		if err != nil {
+			break
+		}
 		var sv *servedPart
-		if sv, err = g.servedRows(p); err == nil {
+		if sv, err = g.servedRows(p, w); err == nil && len(ws) == 1 {
 			_, err = g.rowsInst(sv.f)
 		}
 	}
@@ -179,7 +195,25 @@ func (g *devTier) PrepRows(p *nn.RowsPart) bool {
 		g.fail("the composed picture rows: " + err.Error())
 		return false
 	}
+	if len(ws) > 1 {
+		g.rewarmRuns()
+	}
 	return true
+}
+
+// rewarmRuns forms the run sets' widths again (prewarmRunWidths) beside a
+// part over their rows that took its room after they were formed: a width
+// whose whole set fitted before it may not now, and a picture of it takes
+// the row-chunked set only where the placement formed one. Callers hold
+// g.mu.
+func (g *devTier) rewarmRuns() {
+	home := g.geoCur
+	for _, k := range g.runSets() {
+		g.useGeom(k)
+		g.vs().warm = [2]int{}
+	}
+	g.useGeom(home)
+	g.prewarmRunWidths()
 }
 
 // rowsHeld is what a formed rows part holds on the card: its tensors'
@@ -256,6 +290,84 @@ func (g *devTier) letRowsGo(p *nn.RowsPart) {
 	}
 }
 
+// bytes is what the rows calls hold on the card: their buffers, and their
+// forms' instances and arena.
+func (rs *rowsState) bytes() uint64 {
+	n := uint64(rs.inN + rs.outN + rs.reqN + rs.posN + rs.tokN + rs.callN)
+	for _, m := range rs.moreN {
+		n += uint64(m)
+	}
+	if bs := rs.scr; bs != nil {
+		for _, in := range bs.prompt {
+			n += in.bytes
+		}
+		if bs.arena != nil {
+			for _, m := range bs.arena.n {
+				n += uint64(m)
+			}
+		}
+	}
+	return n
+}
+
+func (rs *rowsState) idle() { rs.busy = false }
+
+// giveRowsCalls gives back what the rows calls hold between calls -- their
+// rows' buffers and their forms' instances and arena -- where room is
+// wanted: the next call makes them again at its width, composing nothing.
+// The request's, positions' and tokens' buffers stay, bound in the forms'
+// tables. Nothing goes while a rows part is formed or called. Callers hold
+// g.mu, outside a submission.
+func (g *devTier) giveRowsCalls() {
+	rs := &g.rows
+	if rs.busy {
+		return
+	}
+	g.dropRowsInsts(true)
+	for _, b := range [...]*backend.Buf{&rs.in, &rs.out} {
+		if *b != nil {
+			(*b).Free()
+			*b = nil
+		}
+	}
+	rs.inN, rs.outN = 0, 0
+	for j := range rs.more {
+		if rs.more[j] != nil {
+			rs.more[j].Free()
+			rs.more[j] = nil
+		}
+		rs.moreN[j] = 0
+	}
+}
+
+// rowsWidths is each width p is formed at: First, doubled, to Rows, or Rows
+// alone.
+func rowsWidths(p *nn.RowsPart) []int {
+	if p.First <= 0 || p.First >= p.Rows {
+		return []int{p.Rows}
+	}
+	var ws []int
+	for w := p.First; ; w = min(2*w, p.Rows) {
+		ws = append(ws, w)
+		if w >= p.Rows {
+			return ws
+		}
+	}
+}
+
+// rowsWidth is the width a call of live rows of p takes: the smallest it is
+// formed at that holds them.
+func rowsWidth(p *nn.RowsPart, live int) int {
+	if p.First <= 0 || p.First >= p.Rows {
+		return p.Rows
+	}
+	w := p.First
+	for w < live && w < p.Rows {
+		w = min(2*w, p.Rows)
+	}
+	return w
+}
+
 // outRows is the rows p writes over live rows: its output's own where the
 // graph states a grid of them, else live.
 func outRows(p *nn.RowsPart, live int) int {
@@ -270,8 +382,11 @@ func (g *devTier) RunRows(p *nn.RowsPart, live int, req, pos, toks []uint32, out
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	defer g.scratchWin().close()
+	g.rows.busy = true
+	defer g.rows.idle()
 	kind := p.Kind()
-	sv, err := g.servedRows(p)
+	wd := rowsWidth(p, live)
+	sv, err := g.servedRows(p, wd)
 	if err != nil {
 		g.fail("the composed picture rows: " + err.Error())
 		g.Steps.Decline(kind, partNotFormed)
@@ -295,7 +410,7 @@ func (g *devTier) RunRows(p *nn.RowsPart, live int, req, pos, toks []uint32, out
 	inW, outW := gr.Values[gr.In[0]].Width, gr.Values[gr.Out[0]].Width
 	// The request is as long as the call hands it: a chained block reads
 	// each live row's key range past a word a row (OpRowsAttend's Offset).
-	bin, bout, breq, bpos, btok := 4*p.Rows*inW, 4*max(p.Rows, on)*outW, 4*max(composer.RequestRows+p.Rows, len(req)), 4*(p.Rows+1), 4*p.Rows
+	bin, bout, breq, bpos, btok := 4*wd*inW, 4*max(wd, on)*outW, 4*max(composer.RequestRows+p.Rows, len(req)), 4*(p.Rows+1), 4*p.Rows
 	if !g.rowsRoom(g.rowsGrowth(bin, bout, breq, bpos, btok) + g.moreGrowth(p, in)) {
 		g.Steps.Decline(kind, partNoRoom)
 		return false
@@ -593,10 +708,11 @@ func (rs *rowsState) bindTables(sv *servedPart) {
 	sv.sl.tables[tableKey(composer.TableCall)], sv.sl.tables[tableKey(composer.TableTokens)] = rs.call, rs.tok
 }
 
-// servedRows is p's form on the card, its weights and vectors held.
-func (g *devTier) servedRows(p *nn.RowsPart) (*servedPart, error) {
+// servedRows is p's form on the card at rows rows, its weights and vectors
+// held.
+func (g *devTier) servedRows(p *nn.RowsPart, rows int) (*servedPart, error) {
 	rs := &g.rows
-	sk := servedKey{kind: p.Kind(), graph: p.Graph, rows: p.Rows, onRows: true}
+	sk := servedKey{kind: p.Kind(), graph: p.Graph, rows: rows, onRows: true}
 	if sv := g.served[sk]; sv != nil && rs.req != nil {
 		rs.bindTables(sv)
 		return sv, nil

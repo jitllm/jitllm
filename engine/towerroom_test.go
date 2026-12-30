@@ -21,8 +21,18 @@ import (
 //
 //   - room for every block and the set's growth: the picture runs whole on
 //     the card (the control);
-//   - room for every block and half the growth: the set takes the picture in
-//     row chunks (nn.RowChunker), every block still on the card;
+//   - room for every block and half the blocks' growth: the set takes the
+//     picture in row chunks (nn.RowChunker), every block still on the card.
+//     The half is of the blocks' own growth, the picture's less what the head
+//     over the blocks' rows makes at its call (most of it its output's grid,
+//     stated at the most rows a picture merges to, whatever the picture).
+//     Warming the head first would reserve nothing: what the rows calls hold
+//     between calls goes back to the card when a block wants the room
+//     (giveRowsCalls), so the blocks would find the head's buffers too and
+//     run whole. The head runs after them and, finding no room, declines to
+//     the CPU device; the rows are held either way;
+//   - the same room past a head warmed by a smaller picture: the blocks find
+//     the head's buffers given back and run the picture whole;
 //   - room for every block and no more once the placement has formed the
 //     picture's widths whole (another model or process took the rest): tower
 //     blocks go to the CPU device before the picture's first block runs, and
@@ -45,6 +55,8 @@ func TestATowerPictureTheCardCannotHoldRuns(t *testing.T) {
 		rgb[i] = byte(i*37 + i/97*11)
 	}
 	img := rgbPicture(rgb, w, h)
+	const sw, sh = 320, 320
+	small := rgbPicture(rgb[:3*sw*sh], sw, sh)
 	host := testInstance(t, m, 64)
 	want, err := testEncodePicture(host, img)
 	if err != nil {
@@ -60,6 +72,8 @@ func TestATowerPictureTheCardCannotHoldRuns(t *testing.T) {
 	}
 	sq, _ := squareOf(t, pixelGraphs(m), w, h, 0)
 	rows := pixelGraphs(m).Lead + sq.Gw*sq.Gh + pixelGraphs(m).Tail
+	ssq, _ := squareOf(t, pixelGraphs(m), sw, sh, 0)
+	smallRows := pixelGraphs(m).Lead + ssq.Gw*ssq.Gh + pixelGraphs(m).Tail
 	for _, dev := range stepDevices() {
 		t.Run(dev, func(t *testing.T) {
 			// place opens dev with budget bytes (0: the card's) and places
@@ -107,12 +121,25 @@ func TestATowerPictureTheCardCannotHoldRuns(t *testing.T) {
 			d, s := place(0)
 			st := d.Stats()
 			used, first := st.BudgetUsed, st.RowsBuilt
+			if c := &s.rowParts[runOf(s, jlm.ReadsPixels).headAt]; c.part == nil {
+				t.Fatalf("%s: the head over the blocks' rows is not formed on the card its last block is on: %s", dev, d.Err())
+			}
 			got, err := testEncodePicture(s, img)
 			if err != nil {
 				t.Fatal(err)
 			}
 			held("whole on the card", got)
-			grown := d.Stats().BudgetUsed - used
+			// The parts over rows make their calls' buffers at the width a
+			// picture takes, at its call: the placement holds none at the
+			// largest width a picture could take.
+			called := d.Stats()
+			t.Logf("%s: the parts over rows hold %d bytes placed and %d after the picture; scratch %d, arena %d placed",
+				dev, st.RowsBytes, called.RowsBytes, st.ScratchBytes, st.ComposedArena)
+			if 4*st.RowsBytes > called.RowsBytes {
+				t.Fatalf("%s: the parts over rows hold %d bytes at the placement and %d after a %d-row picture: "+
+					"the placement made their buffers at the largest width, not the picture's", dev, st.RowsBytes, called.RowsBytes, rows)
+			}
+			grown := called.BudgetUsed - used
 			s.Close()
 			d.Close()
 			if rows <= first || grown == 0 {
@@ -121,7 +148,9 @@ func TestATowerPictureTheCardCannotHoldRuns(t *testing.T) {
 			}
 			t.Logf("%s: %d tower blocks, a set of %d rows placed in %d bytes, a %d-row picture grows it by %d", dev, nb, first, used, rows, grown)
 
-			d, s = place(used + grown/2)
+			blocks := grown - (called.RowsBytes - st.RowsBytes)
+			t.Logf("%s: the head's call holds %d bytes; the blocks' growth is %d", dev, called.RowsBytes-st.RowsBytes, blocks)
+			d, s = place(used + blocks/2)
 			got, err = testEncodePicture(s, img)
 			if err != nil {
 				t.Fatalf("half the set's growth on %s: %v", dev, err)
@@ -130,6 +159,32 @@ func TestATowerPictureTheCardCannotHoldRuns(t *testing.T) {
 			if st := d.Stats(); st.ChunkedSets == 0 || st.ChunkedPhases == 0 || runOn(s, runOf(s, jlm.ReadsPixels)) != nb {
 				t.Fatalf("half the set's growth on %s: %d chunked sets, %d phase calls, %d of %d blocks on the card; "+
 					"want the picture row-chunked with every block on the card", dev, st.ChunkedSets, st.ChunkedPhases, runOn(s, runOf(s, jlm.ReadsPixels)), nb)
+			}
+			s.Close()
+			d.Close()
+
+			if smallRows > first {
+				t.Fatalf("the warming picture is %d rows, past the set's %d", smallRows, first)
+			}
+			d, s = place(0)
+			if _, err := testEncodePicture(s, small); err != nil {
+				t.Fatal(err)
+			}
+			warm := d.Stats()
+			if _, err := d.SetBudget(warm.BudgetUsed + blocks/2); err != nil {
+				t.Fatal(err)
+			}
+			got, err = testEncodePicture(s, img)
+			if err != nil {
+				t.Fatalf("a warm head and half the blocks' growth on %s: %v", dev, err)
+			}
+			held("past a warm head", got)
+			st = d.Stats()
+			t.Logf("%s: a warm head held %d bytes of call buffers; past it the picture ran in %d chunked sets, the rows calls holding %d after",
+				dev, warm.RowsBytes, st.ChunkedSets, st.RowsBytes)
+			if warm.RowsBytes < blocks || st.ChunkedSets != 0 || runOn(s, runOf(s, jlm.ReadsPixels)) != nb {
+				t.Fatalf("a warm head of %d bytes and half the blocks' growth on %s: %d chunked sets, %d of %d blocks on the card; "+
+					"want the head's buffers given to the blocks and the picture whole", warm.RowsBytes, dev, st.ChunkedSets, runOn(s, runOf(s, jlm.ReadsPixels)), nb)
 			}
 			s.Close()
 			d.Close()

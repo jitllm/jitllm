@@ -330,6 +330,9 @@ func (g *devTier) giveOptional(fits func() bool) bool {
 	if g.inSub {
 		return false
 	}
+	if g.giveRowsCalls(); fits() {
+		return true
+	}
 	var keys []servedKey
 	g.eachLane(func(l *lane) {
 		for sk, sv := range l.served {
