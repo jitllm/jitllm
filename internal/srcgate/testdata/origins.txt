@@ -540,6 +540,7 @@ bug	composer/decompose_uniform.go	"a uniform of %d inputs into %d outputs"
 bug	composer/decompose_uniform.go	"a uniform of %d keys under a counter of %d"
 bug	composer/form.go	"jit: %d kernels lowered to %d codes"
 bug	composer/form.go	"jit: a request with no graph"
+bug	composer/form.go	"jit: block %d formed at %d rows feeds the grid %%%s of %d rows, which reads %d of the step's"	a form at fewer rows than a grid it makes reads; a part whose graph states a grid is formed at its stated rows (gpu rowsWidths), so asking fewer is an invariant broken
 context	composer/form.go	"jit: cannot form %s at %d rows on %s: %w"	names the part whose composition failed; the failure is the wrapped error's, under its own phrase
 context	composer/form.go	"jit: cannot form %s: %w"	names the part whose composition failed; the failure is the wrapped error's, under its own phrase
 bug	composer/form.go	"jit: no profile for %s"

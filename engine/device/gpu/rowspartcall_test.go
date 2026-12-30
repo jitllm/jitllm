@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"math"
 	"math/rand"
+	"strings"
 	"testing"
 
 	"github.com/jitllm/jitllm/format/jlm"
@@ -90,6 +91,9 @@ func TestARowsPartHoldsACallOfFewerRows(t *testing.T) {
 		ran++
 		t.Run(spec, func(t *testing.T) {
 			defer g.Close()
+			// A part names the card it was formed on (GPU.PrepRows): each
+			// card's arm forms it afresh.
+			p.On = ""
 			if !g.PrepRows(p) {
 				t.Fatalf("the card did not form the entry: %s", g.Err())
 			}
@@ -142,7 +146,9 @@ func rowsNMSE(got, want []float32) float64 {
 // that holds it, so a call of 3 rows holds 4 rows' and one of 17 holds 32's.
 // What the calls hold goes back where the card wants room (giveRowsCalls,
 // on the path a step's history takes, stepFits), and a call after it makes
-// them again and composes nothing. Each call's rows are held to the host's
+// them again; no call composes anything (the card asks its form cache
+// nothing past the placement, its composer forms nothing, and no part is
+// asked unformed). Each call's rows are held to the host's
 // reference. A placement making the buffers at 64 rows, or a card keeping
 // them past a want of room, fails it.
 func TestARowsPartOfManyWidthsHoldsItsCallsWidth(t *testing.T) {
@@ -176,6 +182,9 @@ func TestARowsPartOfManyWidthsHoldsItsCallsWidth(t *testing.T) {
 		ran++
 		t.Run(spec, func(t *testing.T) {
 			defer g.Close()
+			// A part names the card it was formed on (GPU.PrepRows): each
+			// card's arm forms it afresh.
+			p.On = ""
 			d := g.devs[0]
 			call := func(k int) {
 				t.Helper()
@@ -213,6 +222,10 @@ func TestARowsPartOfManyWidthsHoldsItsCallsWidth(t *testing.T) {
 				t.Fatalf("the placement made the call's rows buffer of %d bytes, before any call", n)
 			}
 			placed := g.Stats().RowsBytes
+			d.mu.Lock()
+			formed0 := d.composer.Formed()
+			d.mu.Unlock()
+			asks0 := g.Stats().FormAsks
 			call(3)
 			if n := inOf(); n != 4*First*D {
 				t.Fatalf("a call of 3 rows holds a rows buffer of %d bytes, want %d (4 rows)", n, 4*First*D)
@@ -234,11 +247,64 @@ func TestARowsPartOfManyWidthsHoldsItsCallsWidth(t *testing.T) {
 			if left > placed || inOf() != 0 {
 				t.Fatalf("a step wanting the room left the rows calls %d bytes (%d placed, rows buffer %d)", left, placed, inOf())
 			}
-			before := g.Stats().UnformedAtStep
 			call(17)
-			if s := g.Stats(); s.UnformedAtStep != before {
-				t.Fatalf("a call after the room went back asked for %d unformed parts", s.UnformedAtStep-before)
+			d.mu.Lock()
+			composed := d.composer.Formed() - formed0
+			d.mu.Unlock()
+			if s := g.Stats(); s.UnformedAtStep != 0 || composed != 0 || s.FormAsks != asks0 {
+				t.Fatalf("the calls formed %d parts, asked the form cache %d times and asked for %d unformed ones",
+					composed, s.FormAsks-asks0, s.UnformedAtStep)
 			}
+		})
+	}
+	if ran == 0 {
+		testdevices.NoCard(t, "no card opened -- this gate proved nothing")
+	}
+}
+
+// TestAGriddedPartIsFormedAtItsGridsRows forms a part whose graph folds each
+// four of a call's rows into a grid stated at its 64 rows' quarter as a
+// picture's head, its calls of rows of their own (RowsPart.First): the card
+// forms it at the 64 rows the grid reads and no fewer (rowsWidths), and a
+// form asked at First's rows is refused naming the part and the grid, where
+// it would otherwise hold the rows feeding the grid short and the grid's
+// codes write past them.
+func TestAGriddedPartIsFormedAtItsGridsRows(t *testing.T) {
+	const D, R, First, k = 64, 64, 4, 4
+	b := graph.NewBlock(-1)
+	x := b.In("x", D)
+	b.Out(b.Emit(graph.OpFold, []graph.ValueID{x}, []graph.Result{{Name: "folded", Width: k * D, Rows: R / k}},
+		nil, graph.Attrs{Span: k}, nil, nil)[0])
+	p := &nn.RowsPart{Graph: b.G, Rows: R, First: First, Part: nn.PartMTP,
+		Weights: map[jlm.Role]nn.Weight{}, Vectors: map[jlm.Role][]float32{}}
+	if ws := rowsWidths(p); len(ws) != 1 || ws[0] != R {
+		t.Fatalf("a gridded part's widths are %v, want its grid's %d rows alone", ws, R)
+	}
+	ran := 0
+	for _, spec := range testdevices.Specs("cuda:0", "vulkan:0", "metal") {
+		g, err := OpenWith(WithAdmit(testdevices.Admit()), WithDevices(spec), WithDeviceTune(TuneOff))
+		if err != nil || g == nil {
+			t.Logf("%s: %v", spec, err)
+			continue
+		}
+		ran++
+		t.Run(spec, func(t *testing.T) {
+			defer g.Close()
+			p.On = ""
+			d := g.devs[0]
+			if !g.PrepRows(p) {
+				t.Fatalf("the card did not form the part: %s", g.Err())
+			}
+			defer g.ReleaseRows(p)
+			d.mu.Lock()
+			d.prewarming = true
+			_, err := d.servedRows(p, First)
+			d.prewarming = false
+			d.mu.Unlock()
+			if err == nil || !strings.Contains(err.Error(), "feeds the grid %folded") || !strings.Contains(err.Error(), p.Kind().String()) {
+				t.Fatalf("a %d-row form of a part whose grid reads %d rows: %v, want a refusal naming the part (%v) and the grid", First, R, err, p.Kind())
+			}
+			t.Logf("%s: %v", spec, err)
 		})
 	}
 	if ran == 0 {

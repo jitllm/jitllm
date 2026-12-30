@@ -144,11 +144,11 @@ func (s *gpuSession) PrepRows(p *nn.RowsPart) bool {
 	return s.g.prepRows(s.sid, p)
 }
 
-// PrepRows is GPU.PrepRows on this card. A part formed at one width makes
-// its call's buffers and instance here, where its room is found; one formed
-// at several (RowsPart.First) makes them at a call, at the width the call
-// takes, so the card holds a picture's buffers at its own width and not at
-// the largest's.
+// PrepRows is GPU.PrepRows on this card. A part whose calls take rows of
+// their own (RowsPart.First) makes its call's buffers and instance at a
+// call, at the width the call takes, and gives them back where the card
+// wants room (giveRowsCalls): the placement holds none of them. Any other
+// part makes them here, where its room is found.
 func (g *devTier) PrepRows(p *nn.RowsPart) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -163,7 +163,7 @@ func (g *devTier) PrepRows(p *nn.RowsPart) bool {
 	ws := rowsWidths(p)
 	inW, outW := gr.Values[gr.In[0]].Width, gr.Values[gr.Out[0]].Width
 	in, out, req, pos, tok := 4*p.Rows*inW, 4*max(p.Rows, outRows(p, p.Rows))*outW, 4*(composer.RequestRows+p.Rows), 4*(p.Rows+1), 4*p.Rows
-	if len(ws) > 1 {
+	if p.First > 0 {
 		in, out = 4, 4
 	}
 	if !g.rowsRoom(g.partNeed(p) + g.rowsGrowth(in, out, req, pos, tok)) {
@@ -185,7 +185,7 @@ func (g *devTier) PrepRows(p *nn.RowsPart) bool {
 			break
 		}
 		var sv *servedPart
-		if sv, err = g.servedRows(p, w); err == nil && len(ws) == 1 {
+		if sv, err = g.servedRows(p, w); err == nil && p.First == 0 {
 			_, err = g.rowsInst(sv.f)
 		}
 	}
@@ -195,25 +195,7 @@ func (g *devTier) PrepRows(p *nn.RowsPart) bool {
 		g.fail("the composed picture rows: " + err.Error())
 		return false
 	}
-	if len(ws) > 1 {
-		g.rewarmRuns()
-	}
 	return true
-}
-
-// rewarmRuns forms the run sets' widths again (prewarmRunWidths) beside a
-// part over their rows that took its room after they were formed: a width
-// whose whole set fitted before it may not now, and a picture of it takes
-// the row-chunked set only where the placement formed one. Callers hold
-// g.mu.
-func (g *devTier) rewarmRuns() {
-	home := g.geoCur
-	for _, k := range g.runSets() {
-		g.useGeom(k)
-		g.vs().warm = [2]int{}
-	}
-	g.useGeom(home)
-	g.prewarmRunWidths()
 }
 
 // rowsHeld is what a formed rows part holds on the card: its tensors'
@@ -341,9 +323,13 @@ func (g *devTier) giveRowsCalls() {
 }
 
 // rowsWidths is each width p is formed at: First, doubled, to Rows, or Rows
-// alone.
+// alone. A graph stating a grid of its own (graph.Value.Rows) is formed at
+// Rows alone: the grid was stated at the most rows a call takes, and an op
+// over it reads and writes its rows whatever the step's (a fold of 120000
+// rows into 30000), so a form at fewer rows would hold the rows feeding it
+// short.
 func rowsWidths(p *nn.RowsPart) []int {
-	if p.First <= 0 || p.First >= p.Rows {
+	if p.First <= 0 || p.First >= p.Rows || statesGrid(p.Graph) {
 		return []int{p.Rows}
 	}
 	var ws []int
@@ -355,10 +341,20 @@ func rowsWidths(p *nn.RowsPart) []int {
 	}
 }
 
+// statesGrid says a value of g has rows of its own.
+func statesGrid(g *graph.Graph) bool {
+	for _, v := range g.Values {
+		if v.Rows > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // rowsWidth is the width a call of live rows of p takes: the smallest it is
 // formed at that holds them.
 func rowsWidth(p *nn.RowsPart, live int) int {
-	if p.First <= 0 || p.First >= p.Rows {
+	if p.First <= 0 || p.First >= p.Rows || statesGrid(p.Graph) {
 		return p.Rows
 	}
 	w := p.First
@@ -758,7 +754,7 @@ func (g *devTier) servedRows(p *nn.RowsPart, rows int) (*servedPart, error) {
 				tableKey(composer.TableCall): rs.call, tableKey(composer.TableTokens): rs.tok}}, nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%v: %w", p.Kind(), err)
 	}
 	var h rowsHeld
 	for _, r := range weights {

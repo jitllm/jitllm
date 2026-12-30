@@ -1421,6 +1421,11 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) (err error) {
 		pl.BeginPlacement()
 	}
 	err = s.placeAttach(ld, pl != nil, hi)
+	if err == nil {
+		// The parts over rows take their room inside the placement, before
+		// the device forms the widths of what it holds past them.
+		s.placeRows()
+	}
 	if pl != nil {
 		pl.EndPlacement()
 	}
@@ -1633,6 +1638,7 @@ func (s *Instance) offerPlaced(pl nn.Placer, lo, hi int) {
 	pl.BeginPlacement()
 	defer pl.EndPlacement()
 	s.offerRange(lo, hi)
+	s.placeRows()
 }
 
 // placeHead puts the vocabulary projection on the device, giving up blocks to
@@ -3198,6 +3204,7 @@ func (s *Instance) prepDeviceRange(lo, n int, fresh []int) {
 	// displaces takes its history home.
 	s.historyUp(fresh)
 	s.placeHead()
+	s.placeRows()
 }
 
 // historyUp sends the history written so far up to the blocks of fresh the

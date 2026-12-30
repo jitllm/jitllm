@@ -1,7 +1,9 @@
 package engine
 
 import (
+	"context"
 	"errors"
+	"image"
 	"math"
 	"slices"
 	"strings"
@@ -33,6 +35,13 @@ import (
 //     the CPU device; the rows are held either way;
 //   - the same room past a head warmed by a smaller picture: the blocks find
 //     the head's buffers given back and run the picture whole;
+//   - the text blocks on the card too, the budget at what the card holds past
+//     a picture: a second session's prompt takes its history's room from the
+//     head's call buffers, and no block leaves the card or pages out.
+//
+// A picture's call under the room arms composes nothing: the card's asks
+// (Instance.Account) and its parts asked unformed at a step stay as the
+// placement left them.
 //   - room for every block and no more once the placement has formed the
 //     picture's widths whole (another model or process took the rest): tower
 //     blocks go to the CPU device before the picture's first block runs, and
@@ -111,6 +120,20 @@ func TestATowerPictureTheCardCannotHoldRuns(t *testing.T) {
 				}
 			}
 
+			// sealed is the card's asks and parts asked unformed at a step,
+			// read again by the func it returns: a call that moves either
+			// composed.
+			sealed := func(d *gpu.GPU, s *Instance) func(string) {
+				a0, u0 := s.Account(devName(dev)).Asks, d.Stats().UnformedAtStep
+				return func(arm string) {
+					t.Helper()
+					a, u := s.Account(devName(dev)).Asks, d.Stats().UnformedAtStep
+					t.Logf("%s, %s: the picture's call asked %d forms, %d parts unformed at a step (%d placed)", dev, arm, a-a0, u, u0)
+					if a != a0 || u != 0 {
+						t.Fatalf("%s on %s: the picture's call asked %d forms and %d parts unformed at a step; want none", arm, dev, a-a0, u)
+					}
+				}
+			}
 			// tight leaves d a megabyte past what it holds.
 			tight := func(d *gpu.GPU) {
 				t.Helper()
@@ -151,7 +174,9 @@ func TestATowerPictureTheCardCannotHoldRuns(t *testing.T) {
 			blocks := grown - (called.RowsBytes - st.RowsBytes)
 			t.Logf("%s: the head's call holds %d bytes; the blocks' growth is %d", dev, called.RowsBytes-st.RowsBytes, blocks)
 			d, s = place(used + blocks/2)
+			asked := sealed(d, s)
 			got, err = testEncodePicture(s, img)
+			asked("half the blocks' growth")
 			if err != nil {
 				t.Fatalf("half the set's growth on %s: %v", dev, err)
 			}
@@ -174,7 +199,9 @@ func TestATowerPictureTheCardCannotHoldRuns(t *testing.T) {
 			if _, err := d.SetBudget(warm.BudgetUsed + blocks/2); err != nil {
 				t.Fatal(err)
 			}
+			asked = sealed(d, s)
 			got, err = testEncodePicture(s, img)
+			asked("past a warm head")
 			if err != nil {
 				t.Fatalf("a warm head and half the blocks' growth on %s: %v", dev, err)
 			}
@@ -188,6 +215,8 @@ func TestATowerPictureTheCardCannotHoldRuns(t *testing.T) {
 			}
 			s.Close()
 			d.Close()
+
+			kvGivesTheHeadsRoom(t, m, dev, img, nb)
 
 			d, s = place(0)
 			tight(d)
@@ -221,5 +250,88 @@ func TestATowerPictureTheCardCannotHoldRuns(t *testing.T) {
 			}
 			t.Logf("%s, relocation off: %v", dev, err)
 		})
+	}
+}
+
+// kvGivesTheHeadsRoom places every block of m on dev, encodes img, and
+// leaves the card a megabyte past what it then holds: sessions' prompts,
+// opened one after another and each holding its history, take the room the
+// head's call buffers hold once the instance's own pages are used, and no
+// block leaves the card or pages out.
+func kvGivesTheHeadsRoom(t *testing.T, m *model.Model, dev string, img image.Image, nb int) {
+	t.Helper()
+	d, err := openGPU(t, gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff))
+	if err != nil || d == nil {
+		noDevice(t, dev, err)
+	}
+	defer d.Close()
+	const ctxLen = 1024
+	s := testInstance(t, m, ctxLen)
+	defer s.Close()
+	s.SetDeviceFallback(false)
+	if err := readyOf(s, jlm.ReadsPixels); err != nil {
+		t.Fatal(err)
+	}
+	if err := placeRunOn(s, jlm.ReadsPixels, d, devName(dev), nb); err != nil {
+		t.Fatal(err)
+	}
+	text := m.RunBase()
+	s.SetGPULayers(text)
+	on := func() int {
+		k := 0
+		for li := range text {
+			if _, ok := s.DeviceOf(li); ok {
+				k++
+			}
+		}
+		return k + runOn(s, runOf(s, jlm.ReadsPixels))
+	}
+	if n := on(); n != text+nb {
+		t.Fatalf("%d of the model's %d blocks placed on %s: %s", n, text+nb, dev, d.Err())
+	}
+	if _, err := testEncodePicture(s, img); err != nil {
+		t.Fatal(err)
+	}
+	pic := d.Stats()
+	if pic.RowsBytes < 64<<20 {
+		t.Fatalf("%s: the head's call holds %d bytes after the picture; this arm needs its room to matter", dev, pic.RowsBytes)
+	}
+	if _, err := d.SetBudget(pic.BudgetUsed + 1<<20); err != nil {
+		t.Fatal(err)
+	}
+	pool := NewPool()
+	if err := pool.Serve(s, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Unserve(s)
+	ids := m.Vocab.Encode("The river runs past the old mill, under the stone bridge and on to the sea. ", true)
+	prompt := make([]int32, 0, ctxLen-8)
+	for len(prompt)+len(ids) < ctxLen-8 {
+		prompt = append(prompt, ids...)
+	}
+	// Sessions open one after another, each holding its history, until one
+	// takes the head's room: the instance's own pages hold the first few.
+	st := pic
+	n := 0
+	for ; n < 12 && st.RowsBytes >= pic.RowsBytes; n++ {
+		sess, err := pool.NewSession(ctxLen)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer sess.Close()
+		if err := sess.Run(context.Background(), PhasePrefill, func(in *Instance) error {
+			_, err := in.Prefill(prompt)
+			return err
+		}); err != nil {
+			t.Fatalf("%s: session %d's %d-token prompt past a picture: %v", dev, n+1, len(prompt), err)
+		}
+		st = d.Stats()
+	}
+	t.Logf("%s: past the picture the head's call held %d bytes and the history %d; after %d sessions of %d tokens %d and %d, %d of %d blocks on the card, %d page-outs",
+		dev, pic.RowsBytes, pic.KVBytes, n, len(prompt), st.RowsBytes, st.KVBytes, on(), text+nb, st.PageOuts-pic.PageOuts)
+	if st.KVBytes <= pic.KVBytes+1<<20 || st.RowsBytes >= pic.RowsBytes || on() != text+nb || st.PageOuts != pic.PageOuts || s.Relocations() != 0 {
+		t.Fatalf("%s: %d sessions' history past a picture: %d bytes of it on the card (%d before), the head's call %d (%d before), "+
+			"%d of %d blocks on the card, %d page-outs, %d relocations; want a session's history in the head's room and every block where it was",
+			dev, n, st.KVBytes, pic.KVBytes, st.RowsBytes, pic.RowsBytes, on(), text+nb, st.PageOuts-pic.PageOuts, s.Relocations())
 	}
 }

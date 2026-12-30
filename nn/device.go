@@ -50,9 +50,10 @@ type RowsPart struct {
 	Graph *graph.Graph
 	Rows  int
 	// First is the fewest rows a call takes where a call's rows vary (a
-	// picture's): a card forms the part at each width from First, doubled,
-	// to Rows, and a call takes the smallest that holds it, its buffers
-	// made at that width. 0 forms it at Rows alone.
+	// picture's): a card makes the call's buffers at the call, at the
+	// width it takes, and forms the part at each width from First, doubled,
+	// to Rows where the graph states no grid of its own (at Rows alone
+	// where it does). 0 forms it at Rows, its buffers made at placement.
 	First   int
 	On      string
 	Block   int
