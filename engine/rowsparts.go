@@ -89,7 +89,8 @@ func (s *Instance) rowsPlans() []nn.RowsPlan {
 			}
 		}
 		// A head and taps over the blocks' rows take a picture's rows, from
-		// the smallest class's up.
+		// the smallest class's up; a head bound per class takes its class's
+		// rows, its buffers made at its first call as the head's are.
 		first := 0
 		for _, cl := range classes {
 			if cl.Rows > 0 && (first == 0 || cl.Rows < first) {
@@ -109,7 +110,7 @@ func (s *Instance) rowsPlans() []nn.RowsPlan {
 		if len(tg.ClassHeads) > 0 {
 			for c, h := range tg.ClassHeads {
 				add(nn.RowsPlan{Part: s.partPlan(h, classes[c].Rows, nil), Block: last, Of: dense},
-					rowsCard{input: i, of: &s.m.ProgramDense, head: true, class: c})
+					rowsCard{input: i, of: &s.m.ProgramDense, head: true, class: c, first: classes[c].Rows})
 			}
 		} else {
 			add(nn.RowsPlan{Part: s.partPlan(tg.Head, headN, nil), Block: last, Of: dense},

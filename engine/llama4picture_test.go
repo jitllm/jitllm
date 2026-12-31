@@ -192,24 +192,24 @@ func TestLlama4PictureInputMatchesTransformers(t *testing.T) {
 
 	// The violation: a cell's positions counted from zero, in the run's
 	// rotary as the instance reads it and in the table its graphs turn by.
-	// BuildRun reads the container's run, which the model's copy does not
-	// reach, so the table is restated from the model's.
+	// BuildInput reads the container's run, which the model's copy does not
+	// reach, so both are restated on the built input.
 	seg := inputRecOf(m, jlm.FrontInputPixels)
-	if seg.Rope.Origin != 1 {
-		t.Fatalf("VIOLATION: the run counts a cell's positions from %d, not one, so this arm proves nothing", seg.Rope.Origin)
+	if seg.Rope.Origin != 1 || seg.Rotary.Origin != 1 {
+		t.Fatalf("VIOLATION: the run counts a cell's positions from %d (the model's table from %d), not one, so this arm proves nothing",
+			seg.Rope.Origin, seg.Rotary.Origin)
 	}
 	bad, err := m.BuildInput(jlm.FrontInputPixels)
 	if err != nil {
 		t.Fatal(err)
 	}
-	seg.Rope.Origin = 0
-	bad.Table = composer.TableGraph(seg.Rotary, 0)
+	bad.Rotary.Origin = 0
+	bad.Table = composer.TableGraph(bad.Rotary, 0)
 	setPixelGraphs(m, bad)
 	bs := testInstance(t, m, 64, WithKVF16(false))
 	brows, err := testEncodePicture(bs, img)
 	bs.Close()
 	setPixelGraphs(m, tg)
-	seg.Rope.Origin = 1
 	if err != nil {
 		t.Fatal(err)
 	}

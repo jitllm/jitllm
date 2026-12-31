@@ -33,8 +33,9 @@ import (
 //     (giveRowsCalls), so the blocks would find the head's buffers too and
 //     run whole. The head runs after them and, finding no room, declines to
 //     the CPU device; the rows are held either way;
-//   - the same room past a head warmed by a smaller picture: the blocks find
-//     the head's buffers given back and run the picture whole;
+//   - the same room past a head warmed by a smaller picture, its own class's
+//     head holding more than the half the room lacks: the blocks find the
+//     head's buffers given back and run the picture whole;
 //   - the text blocks on the card too, the budget at what the card holds past
 //     a picture: a second session's prompt takes its history's room from the
 //     head's call buffers, and no block leaves the card or pages out.
@@ -218,7 +219,14 @@ func TestAPictureTheCardCannotHoldRuns(t *testing.T) {
 			st = d.Stats()
 			t.Logf("%s: a warm head held %d bytes of call buffers; past it the picture ran in %d chunked sets, the rows calls holding %d after",
 				dev, warm.RowsBytes, st.ChunkedSets, st.RowsBytes)
-			if warm.RowsBytes < blocks || st.ChunkedSets != 0 || rangeOn(s, inputOf(s, jlm.FrontInputPixels)) != nb {
+			// The smaller picture warms its own class's head (one form per
+			// class), so what it holds need only cover the half of the
+			// blocks' growth the room lacks.
+			if 2*warm.RowsBytes < blocks {
+				t.Fatalf("VIOLATION: a warm head of %d bytes covers less than half the blocks' growth of %d on %s, so this arm proves nothing",
+					warm.RowsBytes, blocks, dev)
+			}
+			if st.ChunkedSets != 0 || rangeOn(s, inputOf(s, jlm.FrontInputPixels)) != nb {
 				t.Fatalf("a warm head of %d bytes and half the blocks' growth on %s: %d chunked sets, %d of %d blocks on the card; "+
 					"want the head's buffers given to the blocks and the picture whole", warm.RowsBytes, dev, st.ChunkedSets, rangeOn(s, inputOf(s, jlm.FrontInputPixels)), nb)
 			}

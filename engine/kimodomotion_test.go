@@ -186,7 +186,13 @@ func motionRootStage(t *testing.T, s *Instance, c *kimodoMotionCase) [][]float32
 		}
 		cur, width = out, o.Width
 	}
-	R, E, RD := int(mr.mo.CondRows)+2+c.Frames, int(embdOf(s.m, jlm.FrontInputRows)), len(c.RootPred)/(3*c.Frames)
+	// The root stage's last block leaves each row's hidden columns and the
+	// root after them: the root is its last RD columns.
+	R, RD := int(mr.mo.CondRows)+2+c.Frames, len(c.RootPred)/(3*c.Frames)
+	if RD <= 0 || width <= RD {
+		t.Fatalf("the root stage leaves rows of %d columns, the golden's root %d", width, RD)
+	}
+	E := width - RD
 	var wins [][]float32
 	for w := range mr.windows {
 		var p []float32

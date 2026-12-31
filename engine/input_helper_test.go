@@ -70,6 +70,21 @@ func storedOps(enc string) (in graph.Input, out graph.Output) {
 	return in, out
 }
 
+// restatedInput is the stored program enc with what its input op states
+// edited.
+func restatedInput(enc string, edit func(*graph.Input)) string {
+	g, err := graph.DecodeUnverified([]byte(enc), -1)
+	if err != nil {
+		return enc
+	}
+	o := g.InputOp()
+	if o == nil || o.Attr.Input == nil {
+		return enc
+	}
+	edit(o.Attr.Input)
+	return mustEncode(g)
+}
+
 // inputRecOf is the model's input reading inputs of kind k, nil for none.
 func inputRecOf(m *model.Model, k string) *inputRec {
 	i := m.InputOf(k)

@@ -9,6 +9,8 @@ import (
 
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
+	"github.com/jitllm/jitllm/internal/testmodels"
+	"github.com/jitllm/jitllm/model"
 )
 
 // TestARowsProgramStatingAGridIsBoundPerClass holds the rows program of a
@@ -16,9 +18,17 @@ import (
 // class, each at that class's rows: one form at the largest class sized
 // every call's buffers at it, which on a card was 646 MB at HunyuanOCR's
 // 8194 rows. A picture of the smallest class then encodes through its own
-// class's form.
+// class's form. The real checkpoint, because the synthetic fixture bounds
+// every class at the same 256 patches, where one form is every form.
 func TestARowsProgramStatingAGridIsBoundPerClass(t *testing.T) {
-	m, _, opts := openQVLPictures(t, "synth-hunyuanvl")
+	text, proj := testmodels.Path("hunyuanvl/HunyuanOCR-Q8_0.gguf"), testmodels.Path("hunyuanvl/mmproj-HunyuanOCR-Q8_0.gguf")
+	if !sourcePresent(text, proj) {
+		testmodels.Missing(t, "MODEL MISSING: %s and %s (see docs/testing.md) -- this gate proved nothing", text, proj)
+	}
+	m, err := model.Open(jlmOfPair(t, text, proj))
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer m.Close()
 	tg := pixelGraphs(m)
 	grid := func(g *graph.Graph) bool {
@@ -34,7 +44,7 @@ func TestARowsProgramStatingAGridIsBoundPerClass(t *testing.T) {
 	if len(tg.ClassHeads) != len(classes) {
 		t.Fatalf("%d rows programs bound for %d classes", len(tg.ClassHeads), len(classes))
 	}
-	s := testInstance(t, m, 64, opts...)
+	s := testInstance(t, m, 64)
 	defer s.Close()
 	i := m.InputOf(jlm.FrontInputPixels)
 	var rows []int
@@ -50,7 +60,7 @@ func TestARowsProgramStatingAGridIsBoundPerClass(t *testing.T) {
 		t.Fatalf("%d rows programs formed for %d classes", len(rows), len(classes))
 	}
 	if slices.Min(rows) >= tg.Rows {
-		t.Fatalf("VIOLATION: every class's rows program is formed at the largest's %d rows", tg.Rows)
+		t.Fatalf("VIOLATION: every class's rows program is formed at the largest's %d rows (%v)", tg.Rows, rows)
 	}
 	small := image.NewNRGBA(image.Rect(0, 0, 32, 32))
 	for y := range 32 {

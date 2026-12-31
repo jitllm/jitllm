@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
 )
@@ -108,17 +109,25 @@ func TestJanusPictureInputMatchesTransformers(t *testing.T) {
 			}
 		})
 	}
-	// The violation: a black box.
-	rec := v
-	ci := slices.IndexFunc(rec.Pre, func(s jlm.PreStep) bool { return s.Kind == jlm.PreCanvas })
-	if ci < 0 {
-		t.Fatalf("the picture input's steps %+v lay the picture on no canvas", rec.Pre)
+	// The violation: a black box, stated in the container's front table,
+	// which BuildInput reads.
+	cfg := m.Container.Config()
+	at := slices.Index(cfg.Front.Names, jlm.FrontInputPixels)
+	if at < 0 {
+		t.Fatal("the container states no picture input")
 	}
-	fill := rec.Pre[ci].Ints[:3]
-	keep := [3]int32{fill[0], fill[1], fill[2]}
-	fill[0], fill[1], fill[2] = 0, 0, 0
+	kept, canvas := cfg.Front.Graphs[at], false
+	cfg.Front.Graphs[at] = restatedInput(kept, func(in *graph.Input) {
+		if ci := slices.IndexFunc(in.Steps, func(s jlm.PreStep) bool { return s.Kind == jlm.PreCanvas }); ci >= 0 {
+			in.Steps[ci].Ints[0], in.Steps[ci].Ints[1], in.Steps[ci].Ints[2] = 0, 0, 0
+			canvas = true
+		}
+	})
 	black, err := m.BuildInput(jlm.FrontInputPixels)
-	fill[0], fill[1], fill[2] = keep[0], keep[1], keep[2]
+	cfg.Front.Graphs[at] = kept
+	if !canvas {
+		t.Fatalf("the picture input's steps %+v lay the picture on no canvas", v.Pre)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

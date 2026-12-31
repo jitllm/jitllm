@@ -546,7 +546,7 @@ func TestTwoGeometryBlocksMoveBetweenDevices(t *testing.T) {
 				}
 				got, err := testEncodePicture(s, img)
 				if err != nil {
-					t.Fatal(err)
+					t.Fatalf("%d of the chain's %d blocks on %s: %v (%s)", blocks, nb, dev, err, g.Err())
 				}
 				e, _ := nmseOf(got, want)
 				if math.IsNaN(e) || e > 1e-3 {

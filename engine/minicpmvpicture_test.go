@@ -180,12 +180,13 @@ func miniCPMVPicture(t *testing.T, m *model.Model, name, path string, vitBound, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The encode lays each piece's rows at the projection's width apart.
-	at := 0
+	// The encode lays each piece's rows at the input's width apart: the
+	// cut head's, whose rows are the vision blocks'.
+	at, vw := 0, int(vt.Width)
 	for i, gp := range g.Pieces {
 		k := gp.GW * gp.GH
 		wantVit := readF32n(t, filepath.Join(dir, fmt.Sprintf("%s.p%d.vit", name, i)), k*E)
-		nv, _ := nmseOf(vrows[at*D:at*D+k*E], wantVit)
+		nv, _ := nmseOf(vrows[at*vw:at*vw+k*E], wantVit)
 		at += k
 		t.Logf("piece %d (%dx%d patches): the picture input's rows NMSE %.3e", i, gp.GW, gp.GH, nv)
 		if math.IsNaN(nv) || nv > vitBound {

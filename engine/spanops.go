@@ -1012,18 +1012,29 @@ func (s *Instance) formBounds(tg *model.InputGraphs, live int) {
 // grouping's bounds.
 func (s *Instance) formValues(tg *model.InputGraphs, j int, cur []float32) [][]float32 {
 	ops := &s.ops
+	g := tg.Blocks[j]
 	in := append(ops.formIn[:0], cur)
 	if j < len(tg.ChainFrom) {
-		for _, k := range tg.ChainFrom[j] {
+		for n, k := range tg.ChainFrom[j] {
 			if k == jlm.ChainBounds {
-				in = append(in, ops.bounds)
+				in = append(in, valueRows(g, 1+n, ops.bounds))
 				continue
 			}
-			in = append(in, ops.kept[ops.keepAt[k]])
+			in = append(in, valueRows(g, 1+n, ops.kept[ops.keepAt[k]]))
 		}
 	}
 	ops.formIn = in
 	return in
+}
+
+// valueRows is x cut to the rows g's input at states, where it states a
+// grid: the kept buffers are sized for the widest value any input keeps,
+// and a card writes what it is handed.
+func valueRows(g *graph.Graph, at int, x []float32) []float32 {
+	if v := g.Values[g.In[at]]; v.Rows > 0 && len(x) > v.Rows*v.Width {
+		return x[:v.Rows*v.Width]
+	}
+	return x
 }
 
 // formsRows runs input i's blocks that run as forms over their own rows,
@@ -1096,10 +1107,10 @@ func (s *Instance) formsRows(i int, words []uint32, px uint8, dst []float32, liv
 	ops.headIn[0] = cur
 	for j, from := range tg.HeadFrom {
 		if from == jlm.ChainBounds {
-			ops.headIn[1+j] = ops.bounds
+			ops.headIn[1+j] = valueRows(tg.Head, 1+j, ops.bounds)
 			continue
 		}
-		ops.headIn[1+j] = ops.kept[keepAt[from]]
+		ops.headIn[1+j] = valueRows(tg.Head, 1+j, ops.kept[keepAt[from]])
 	}
 	head := s.headPart(i, -1)
 	if head < 0 {
