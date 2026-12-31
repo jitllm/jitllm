@@ -64,7 +64,7 @@ func (u Uncovered) String() string {
 			"and runs once its source is converted again (jitllm convert)"
 	case UncoveredUnstatedPart:
 		return "a part outside the blocks the container states no graph for: it was written before the converter " +
-			"stated them, and runs once jitllm upgrade states them over what it holds"
+			"stated them, and runs once its source is converted again (jitllm convert)"
 	}
 	return fmt.Sprintf("uncovered(%d)", uint8(u))
 }
@@ -606,12 +606,12 @@ func (m *Model) shortVector(li int, g *graph.Graph) error {
 }
 
 // statedPart is the graph the container states for the part named name,
-// decoded as block li's over f, and why it has none: a part a container
-// written before v34 lacks until jitllm upgrade states it.
+// decoded as block li's over f, and why it has none: a part an older
+// writer did not state.
 func (m *Model) statedPart(name string, li int, f graph.Facts) (*graph.Graph, Uncovered, error) {
 	s := m.Container.Config().Front.Graph(name)
 	if s == "" {
-		return nil, UncoveredUnstatedPart, fmt.Errorf("model: the container states no %s: jitllm upgrade states it", name)
+		return nil, UncoveredUnstatedPart, fmt.Errorf("model: the container states no %s: convert the model again (jitllm convert)", name)
 	}
 	g, err := graph.Decode([]byte(s), li, f)
 	if err != nil {

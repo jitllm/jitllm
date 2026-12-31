@@ -104,8 +104,8 @@ func TestEveryStatedRunCarriesItsOwnTable(t *testing.T) {
 			}
 			defer f.Close()
 			ran := 0
-			for _, run := range f.BlockRuns() {
-				if run.Use != jlm.UseReads || run.Stated == nil {
+			for _, run := range stagedIn(f) {
+				if run.Stated == nil {
 					continue
 				}
 				ran++
@@ -123,7 +123,7 @@ func TestEveryStatedRunCarriesItsOwnTable(t *testing.T) {
 				// Each of its blocks names a graph: a chained run states one
 				// per block, a repeating run one for all of them.
 				for i := range int(run.Blocks) {
-					if g.Graph(i) == "" && len(g.Of) > i {
+					if g.Block(i) == "" && len(g.Of) > i {
 						t.Errorf("the run at %d: block %d names no graph", run.First, i)
 					}
 				}

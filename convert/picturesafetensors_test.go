@@ -39,10 +39,10 @@ func TestPictureBlocksConvertFromSafetensors(t *testing.T) {
 	}
 	defer f.Close()
 
-	runs := f.BlockRuns()
+	runs := stagedIn(f)
 	var pic *blockRun
 	for i := range runs {
-		if runs[i].Decodes() == readsPixels {
+		if runs[i].decodes() == readsPixels {
 			pic = &runs[i]
 		}
 	}
@@ -249,13 +249,13 @@ func readSTFloats(t *testing.T, path string) (map[string][]float32, error) {
 	return out, nil
 }
 
-// TestTwoInventoriesShareBlockNumbers holds that a model's two inventories of
-// weights -- the blocks a token runs and the blocks a picture runs -- both use
-// block 0, and that what tells them apart is the inventory that binds them,
-// not what their weights are called. A reader that asks the second question
-// resolves one of the two to the other's bytes: same block, same shapes, and
-// an answer from the wrong weights.
-func TestTwoInventoriesShareBlockNumbers(t *testing.T) {
+// TestThePictureBlocksTakeBlocksOfTheirOwn holds that the blocks a picture
+// runs are blocks of the one block space, after the blocks that keep a
+// history: the picture's first block is never block 0, its weights are its
+// own page's, and a tensor of the picture's blocks and one of the token
+// blocks of the same role are told apart by the block they name, never by
+// what their weights are called.
+func TestThePictureBlocksTakeBlocksOfTheirOwn(t *testing.T) {
 	dir := testmodels.Path("synth-hf-qwen35")
 	if _, err := dirFiles(dir).read("config.json"); err != nil {
 		testmodels.Missing(t, "MODEL MISSING: %v -- this gate proved nothing", err)
@@ -269,38 +269,28 @@ func TestTwoInventoriesShareBlockNumbers(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-
-	var tokens, other []*jlm.Entry
+	pic := runFor(f, readsPixels)
+	hist := f.Config().HistoryBlocks()
+	if pic.Blocks == 0 || int(pic.First) < hist {
+		t.Fatalf("VIOLATION: the picture's %d blocks begin at %d, inside the %d blocks keeping a history",
+			pic.Blocks, pic.First, hist)
+	}
+	tok, ok := f.Find(jlm.RoleAttnQ, 0, -1)
+	if !ok {
+		t.Fatal("block 0 has no query")
+	}
+	own, ok := f.Find(jlm.RoleAttnQ, int32(pic.First), -1)
+	if !ok {
+		t.Fatalf("the picture's first block %d has no query: its weights bind another role", pic.First)
+	}
+	if f.BlockOf(tok) == f.BlockOf(own) {
+		t.Fatalf("VIOLATION: block 0's query and the picture's are both page %d", f.BlockOf(tok))
+	}
 	for i := range f.Entries() {
 		e := &f.Entries()[i]
-		if e.Block != 0 {
-			continue
+		if e.Block >= 0 && !e.Role.Expanded() && f.BlockOf(e) != f.PageOf(int(e.Block)) {
+			t.Errorf("VIOLATION: %v of block %d is on page %d, not its block's %d", e.Role, e.Block, f.BlockOf(e), f.PageOf(int(e.Block)))
 		}
-		switch ownerOf(e.Role) {
-		case ownTokens:
-			tokens = append(tokens, e)
-		case ownOther:
-			other = append(other, e)
-		}
-	}
-	if len(tokens) == 0 || len(other) == 0 {
-		t.Fatalf("VIOLATION: block 0 is held by %d of the token blocks' tensors and %d of the others'; "+
-			"this gate needs both inventories to prove they are told apart", len(tokens), len(other))
-	}
-	t.Logf("block 0 holds %d of the token blocks' tensors and %d of the other blocks'", len(tokens), len(other))
-
-	// Their pages are different, which is what the inventory decides: the
-	// second array's follow the first's.
-	for _, a := range tokens {
-		for _, b := range other {
-			if f.BlockOf(a) == f.BlockOf(b) {
-				t.Fatalf("VIOLATION: %v and %v are both page %d; the two inventories' block 0 is one page",
-					a.Role, b.Role, f.BlockOf(a))
-			}
-		}
-	}
-	if got, want := f.BlockOf(other[0]), f.TextPages(); got < want {
-		t.Errorf("VIOLATION: the other blocks' page %d is inside the token blocks' %d pages", got, want)
 	}
 }
 
@@ -326,8 +316,8 @@ func TestThePictureRunCarriesItsBlocksGraphs(t *testing.T) {
 	defer f.Close()
 
 	var pic *blockRun
-	for _, r := range f.BlockRuns() {
-		if r.Use == jlm.UseReads && r.Decodes() == readsPixels {
+	for _, r := range stagedIn(f) {
+		if r.decodes() == readsPixels {
 			pic = &r
 		}
 	}
@@ -344,11 +334,11 @@ func TestThePictureRunCarriesItsBlocksGraphs(t *testing.T) {
 		t.Fatal("VIOLATION: the picture's run names graphs and holds none")
 	}
 	for j := range pic.Graphs.Of {
-		enc := pic.Graphs.Graph(j)
+		enc := pic.Graphs.Block(j)
 		if enc == "" {
 			t.Fatalf("VIOLATION: the picture's block %d names a graph the run does not hold", j)
 		}
-		at := f.TextSpace() + int(pic.First) + j
+		at := int(pic.First) + j
 		g, err := graph.DecodeUnverified([]byte(enc), at)
 		if err != nil {
 			t.Fatalf("the picture's block %d: %v", j, err)

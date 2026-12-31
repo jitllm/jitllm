@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 	"image"
+	"slices"
 
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
@@ -10,12 +11,122 @@ import (
 	"github.com/jitllm/jitllm/nn"
 )
 
-// segOf is the model's segment reading inputs of kind k, nil for none.
-func segOf(m *model.Model, k string) *model.Run {
-	if i := m.InputOf(k); i >= 0 {
-		return m.Inputs[i]
+// inputRec is what a test reads about the model's input reading one kind:
+// its programs as Open lowered them, what its front programs state, the
+// blocks its rows run through and the rotary they turn by.
+type inputRec struct {
+	Graphs                   *model.InputGraphs
+	Stated                   *inputStated
+	First                    int
+	Blocks, NEmbd, NFFN, Out uint32
+	Rope                     jlm.StatedRope
+	Rotary                   graph.Rotary
+}
+
+// inputStated is what the input's front programs' input and output ops
+// state, as a test reads it.
+type inputStated struct {
+	Pre                    []jlm.PreStep
+	Side                   uint32
+	Geometry               *jlm.PictureGeometry
+	Video                  *jlm.Video
+	Rate, Hop, MostSamples uint32
+	EntryDrop              int32
+	Asks                   *jlm.Asks
+	CondWidth, CondRows    uint32
+	ReadoutRows, RowParts  uint32
+	Span                   jlm.PromptSpan
+	Shape                  *jlm.RowShape
+	Chain                  []chainRec
+	Taps                   []tapRec
+	HeadFrom               []int32
+	ChainGroup             int32
+}
+
+// chainRec is one block over rows a program of its own: the rows and width
+// of the grid it reads and the blocks (or jlm.ChainBounds) it reads beside
+// the one before it, counted from the input's first block.
+type chainRec struct {
+	Rows, Width int32
+	From        []int32
+}
+
+// tapRec is a program over the rows the input's block Block leaves.
+type tapRec struct{ Block int32 }
+
+// storedOps is a stored front program's input op's and output op's
+// attributes.
+func storedOps(enc string) (in, out graph.Attrs) {
+	g, err := graph.DecodeUnverified([]byte(enc), -1)
+	if err != nil {
+		return in, out
 	}
-	return nil
+	if o := g.InputOp(); o != nil {
+		in = o.Attr
+	}
+	if o := g.WriteOp(); o != nil {
+		out = o.Attr
+	}
+	return in, out
+}
+
+// segOf is the model's input reading inputs of kind k, nil for none.
+func segOf(m *model.Model, k string) *inputRec {
+	i := m.InputOf(k)
+	if i < 0 {
+		return nil
+	}
+	ig := m.Inputs[i]
+	c := m.Container.Config()
+	first, end := ig.First, ig.First+ig.NBlocks
+	local := func(b int32) int32 {
+		if b == jlm.ChainBounds {
+			return b
+		}
+		return b - int32(first)
+	}
+	mine := func(b int) bool { return b >= first && b < end }
+	st := &inputStated{}
+	for at, n := range c.Front.Names {
+		in, out := storedOps(c.Front.Graphs[at])
+		switch {
+		case n == k && out.Of == first:
+			st.Pre, st.Side, st.Geometry, st.Video = in.Steps, uint32(in.Side), in.Geometry, in.Video
+			st.Rate, st.Hop, st.MostSamples, st.EntryDrop = uint32(in.Rate), uint32(in.Hop), uint32(in.MostSamples), int32(in.EntryDrop)
+			st.Asks, st.CondWidth, st.CondRows, st.ChainGroup = in.Asks, uint32(in.CondWidth), uint32(in.CondRows), int32(out.Group)
+		case n == jlm.FrontRows && len(out.From) > 0 && mine(int(out.From[0])):
+			if out.Prompt != nil {
+				st.Span = *out.Prompt
+			}
+			st.Shape = out.Shape
+			for _, b := range out.From[1:] {
+				st.HeadFrom = append(st.HeadFrom, local(b))
+			}
+		case n == jlm.FrontReadout && mine(out.Of):
+			st.ReadoutRows, st.RowParts = uint32(out.ReadoutRows), uint32(out.RowParts)
+		case n == jlm.FrontTap && len(out.From) == 1 && mine(int(out.From[0])):
+			st.Taps = append(st.Taps, tapRec{Block: local(out.From[0])})
+		}
+	}
+	r := &inputRec{Graphs: ig, Stated: st, First: first, Blocks: uint32(ig.NBlocks), NEmbd: uint32(ig.NEmbd),
+		Out: uint32(ig.Width), Rotary: ig.Rotary}
+	if first < len(c.Geoms) {
+		ge := c.Geoms[first]
+		r.NFFN = ge.NFFN
+		if ge.Rotary > 0 && int(ge.Rotary) <= len(c.Rotaries) {
+			r.Rope = c.Rotaries[ge.Rotary-1]
+		}
+	}
+	for li := first; li < end && li < len(c.Geoms); li++ {
+		if ge := c.Geoms[li]; ge.Rows > 0 {
+			cr := chainRec{Rows: ge.Rows, Width: int32(ge.NEmbd)}
+			for _, b := range ge.From {
+				cr.From = append(cr.From, local(b))
+			}
+			st.Chain = append(st.Chain, cr)
+		}
+	}
+	return r
 }
 
 func graphsOf(m *model.Model, k string) *model.InputGraphs {
@@ -25,11 +136,9 @@ func graphsOf(m *model.Model, k string) *model.InputGraphs {
 	return nil
 }
 
-// What a run IS, asked of the run: the statement it carries and the counts
-// beside it. Until version 36 these came from a record named for one kind of
-// input; a container holds no such record now, and a test that reads one
-// reads nil.
-func statedOf(m *model.Model, k string) *jlm.Statement {
+// statedOf is what the input reading k's front programs state, nil for no
+// such input.
+func statedOf(m *model.Model, k string) *inputStated {
 	if sg := segOf(m, k); sg != nil {
 		return sg.Stated
 	}
@@ -68,7 +177,7 @@ func pixelSquare(m *model.Model) uint32 {
 	return uint32(tg.Side * tg.Patch)
 }
 
-func pixelSeg(m *model.Model) *model.Run            { return segOf(m, jlm.FrontInputPixels) }
+func pixelSeg(m *model.Model) *inputRec             { return segOf(m, jlm.FrontInputPixels) }
 func pixelGraphs(m *model.Model) *model.InputGraphs { return graphsOf(m, jlm.FrontInputPixels) }
 func pcmGraphs(m *model.Model) *model.InputGraphs   { return graphsOf(m, jlm.FrontInputSamples) }
 func rowsGraphs(m *model.Model) *model.InputGraphs  { return graphsOf(m, jlm.FrontInputRows) }
@@ -81,7 +190,7 @@ type inputRun struct {
 	*inputOps
 	s       *Instance
 	i       int
-	run     *model.Run
+	run     *model.InputGraphs
 	base    int
 	frame   blockGeom
 	cpuRows nn.RowsParts
@@ -105,7 +214,7 @@ func runOf(s *Instance, k string) *inputRun {
 		return nil
 	}
 	r := s.m.Inputs[i]
-	tr := &inputRun{inputOps: &s.ops, s: s, i: i, run: r, base: r.Base, frame: inputGeom(s.m, i), cpuRows: s.rowsRunner,
+	tr := &inputRun{inputOps: &s.ops, s: s, i: i, run: r, base: r.First, frame: inputGeom(s.m, i), cpuRows: s.rowsRunner,
 		steps: s.ops.motion, lease: &s.lease, encodes: s.ops.ran, headAt: s.headPart(i)}
 	if tr.frame.hi > tr.frame.lo {
 		tr.kv = s.transientKV(1 + i)
@@ -138,7 +247,7 @@ func runOf(s *Instance, k string) *inputRun {
 	return tr
 }
 
-func (tr *inputRun) size(n, e int) { tr.s.sizeRows(len(tr.run.Graphs.Taps), n, e) }
+func (tr *inputRun) size(n, e int) { tr.s.sizeRows(len(tr.run.Taps), n, e) }
 
 func (tr *inputRun) entry(runs []uint8, class int, px uint8, words []uint32, n int, rows []float32) error {
 	return tr.s.inputEntry(tr.i, runs, class, px, words, n, rows)
@@ -224,10 +333,7 @@ func (e *inputEncoder) encode(in model.Input) ([]float32, []float32, error) {
 	}
 	run := e.s.m.Inputs[in.Of]
 	n := in.Rows * run.Width
-	k := 0
-	if run.Graphs != nil {
-		k = len(run.Graphs.Taps) * n
-	}
+	k := len(run.Taps) * n
 	if cap(e.dst) < n {
 		e.dst = make([]float32, n)
 	}
@@ -291,60 +397,75 @@ func decodePicture(tr *inputRun, img image.Image) ([]uint32, model.PictureLayout
 	return tr.in.Words, tr.in.Layout, nil
 }
 
-// statedRun is the statement the run reading r carries on a source being
-// restated, nil where it states none; runBlocksSet puts the blocks that run
-// covers back. A restate reaches the runs, since the record it used to reach
-// is not written from version 36 on.
-func statedRun(s *jlm.Source, r string) *jlm.Statement {
-	if s.Config == nil {
+// inputTable is the stored programs of the model's input reading one kind,
+// in the container's front table and its block graphs: what a violation
+// rewrites before the input is built again (Model.BuildInput).
+type inputTable struct {
+	c        *jlm.Config
+	name     string
+	first, n int
+}
+
+// tableOf is the stored programs the input reading k runs.
+func tableOf(m *model.Model, k string) *inputTable {
+	sg := segOf(m, k)
+	if sg == nil {
 		return nil
 	}
-	for i := range s.Config.Runs {
-		if s.Config.Inputs[i].Use == jlm.UseReads && s.Config.Inputs[i].Reads == r {
-			return s.Config.Inputs[i].Stated
-		}
-	}
-	return nil
+	return &inputTable{c: m.Container.Config(), name: k, first: sg.First, n: int(sg.Blocks)}
 }
 
-func runBlocksSet(s *jlm.Source, r string, n uint32) {
-	if s.Config == nil {
-		return
-	}
-	for i := range s.Config.Runs {
-		if s.Config.Inputs[i].Use == jlm.UseReads && s.Config.Inputs[i].Reads == r {
-			s.Config.Inputs[i].Blocks = n
+// at is the place in the front table of the input's program named name: the
+// input program itself, the rows program reading its last block, its
+// readout or a video's entry.
+func (t *inputTable) at(name string) int {
+	for i, n := range t.c.Front.Names {
+		_, out := storedOps(t.c.Front.Graphs[i])
+		switch {
+		case n != name:
+		case name == jlm.FrontRows:
+			if len(out.From) > 0 && int(out.From[0]) >= t.first && int(out.From[0]) < t.first+t.n {
+				return i
+			}
+		case out.Of >= t.first && out.Of < t.first+t.n:
+			return i
 		}
+	}
+	return -1
+}
+
+func (t *inputTable) get(name string) string {
+	if i := t.at(name); i >= 0 {
+		return t.c.Front.Graphs[i]
+	}
+	return ""
+}
+
+func (t *inputTable) set(name, s string) {
+	if i := t.at(name); i >= 0 {
+		t.c.Front.Graphs[i] = s
 	}
 }
 
-// tableOf is the one table of graphs the run reading k carries: every program
-// it runs -- its entry, its head, its readout, a video's own entry, its
-// blocks' graphs and its taps'.
-func tableOf(m *model.Model, k string) *jlm.BlockGraphs {
-	if sg := segOf(m, k); sg != nil {
-		return sg.BlockRun.Graphs
-	}
-	return nil
-}
+func (t *inputTable) Entry() string            { return t.get(t.name) }
+func (t *inputTable) SetEntry(s string)        { t.set(t.name, s) }
+func (t *inputTable) Head() string             { return t.get(jlm.FrontRows) }
+func (t *inputTable) SetHead(s string)         { t.set(jlm.FrontRows, s) }
+func (t *inputTable) Readout() string          { return t.get(jlm.FrontReadout) }
+func (t *inputTable) SetReadout(s string)      { t.set(jlm.FrontReadout, s) }
+func (t *inputTable) Video() string            { return t.get(jlm.FrontInputFrames) }
+func (t *inputTable) SetVideo(s string)        { t.set(jlm.FrontInputFrames, s) }
+func (t *inputTable) Block(j int) string       { return t.c.Blocks.Graph(t.first + j) }
+func (t *inputTable) SetBlock(j int, s string) { t.c.Blocks.SetBlock(t.first+j, s) }
 
-// runBlockGraphSet states the program the run's jth block runs, in that run's
-// one table: a restatement that builds a block's ops has to put them where a
-// reader looks for them, which is the run's table and not the chain record.
-func runBlockGraphSet(s *jlm.Source, r string, j int, enc string) {
-	if s.Config == nil {
-		return
-	}
-	for i := range s.Config.Runs {
-		run := s.Config.Inputs[i]
-		if run.Use != jlm.UseReads || run.Reads != r {
-			continue
-		}
-		if run.Graphs == nil {
-			run.Graphs = &jlm.BlockGraphs{}
-		}
-		run.Graphs.SetBlock(j, enc)
-	}
+// Blocks is how many blocks the input's rows run through.
+func (t *inputTable) Blocks() int { return t.n }
+
+// Kept is a function putting back every stored program the input runs as
+// it is now.
+func (t *inputTable) Kept() func() {
+	front, of, gs := slices.Clone(t.c.Front.Graphs), slices.Clone(t.c.Blocks.Of), slices.Clone(t.c.Blocks.Graphs)
+	return func() { t.c.Front.Graphs, t.c.Blocks.Of, t.c.Blocks.Graphs = front, of, gs }
 }
 
 // runBlocks is input tr's blocks: those its rows run through in a prefill,
@@ -416,7 +537,7 @@ func placeRunOn(s *Instance, k string, d nn.LayerDevice, name string, n int) err
 // rows, from in into out where it is placed, its tensors w on the CPU
 // device.
 func chainBlock(tr *inputRun, j int, w nn.Tensors, in, out []float32) error {
-	g := tr.run.Graphs.Blocks[j]
+	g := tr.run.Blocks[j]
 	return tr.s.runRows(tr.chainAt[j], tr.base+j, g.Values[g.In[0]].Rows, w, nil, out, 0, [][]float32{in})
 }
 

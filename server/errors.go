@@ -17,8 +17,8 @@ import (
 // yields a *model.NotConvertedError carrying the convert command; it becomes
 // FailedPrecondition, with the command repeated in an error detail so a
 // client can show it as an action. A container of another version
-// (*jlm.VersionError) is FailedPrecondition too, its fix -- upgrade or
-// convert -- in the metadata.
+// (*jlm.VersionError) is FailedPrecondition too, its fix -- convert -- in
+// the metadata.
 func connectErr(err error) error {
 	if err == nil {
 		return nil

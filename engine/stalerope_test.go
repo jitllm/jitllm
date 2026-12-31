@@ -9,7 +9,6 @@ import (
 
 	"github.com/jitllm/jitllm/model"
 
-	"github.com/jitllm/jitllm/convert"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/testmodels"
 )
@@ -45,24 +44,14 @@ func TestOpenRefusesARotaryLayoutItDoesNotState(t *testing.T) {
 		t.Fatalf("writing the container at revision 2: changed %v, %v", changed, err)
 	}
 	m, err := model.Open(old)
-	var up *model.UpgradeRequiredError
+	var up *jlm.OlderWriterError
 	if !errors.As(err, &up) {
 		if m != nil {
 			m.Close()
 		}
 		t.Fatalf("a container with sections and no stated layout opened (err %v)", err)
 	}
-	if !strings.Contains(err.Error(), "jitllm upgrade "+old) {
-		t.Fatalf("the refusal names no upgrade command: %v", err)
-	}
-	if changed, err := jlm.Restate(old, convert.StateStored); err == nil || changed {
-		t.Fatalf("restating a layout no record states: changed %v, %v", changed, err)
-	}
-	m, err = model.Open(old)
-	if !errors.As(err, &up) {
-		if m != nil {
-			m.Close()
-		}
-		t.Fatalf("the container opened after a restatement that stated nothing (err %v)", err)
+	if !strings.Contains(err.Error(), "convert") {
+		t.Fatalf("the refusal names no conversion: %v", err)
 	}
 }

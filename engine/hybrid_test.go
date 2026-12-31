@@ -1207,7 +1207,7 @@ func TestMoEDeviceUploadReadsTheWholeBank(t *testing.T) {
 	// Three frames for eight blocks, sized from the container's own page: a
 	// budget that holds every block allocates no pool and never evicts.
 	probe, _ := hybridModelOpt(t, hyOpt{moe: true, layers: 8, manyExp: true})
-	page := probe.Container.H.PageSize
+	page := probe.Container.LargestPage()
 	probe.Close()
 	m, openOpts2 := hybridModelOpt(t, hyOpt{moe: true, layers: 8, manyExp: true, budget: 3 * page})
 	defer m.Close()

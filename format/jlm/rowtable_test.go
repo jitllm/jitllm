@@ -19,17 +19,24 @@ import (
 func TestRowTableIsReadARowAtATime(t *testing.T) {
 	dst, h, table, rows := rowTableModel(t)
 	without, _ := expertSource(t)
-	hw, err := jlm.Write(filepath.Join(t.TempDir(), "plain.jlm"), without, jlm.Fingerprint{})
+	plain := filepath.Join(t.TempDir(), "plain.jlm")
+	hw, err := jlm.Write(plain, without, jlm.Fingerprint{})
 	if err != nil {
 		t.Fatal(err)
-	}
-	if h.PageSize != hw.PageSize || h.DenseLen != hw.DenseLen {
-		t.Fatalf("the table moved the pages (%d, want %d) or the dense region (%d, want %d)",
-			h.PageSize, hw.PageSize, h.DenseLen, hw.DenseLen)
 	}
 	c, err := jlm.Open(dst)
 	if err != nil {
 		t.Fatal(err)
+	}
+	cw, err := jlm.Open(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages, pagesW := c.BlockPageBytes(), cw.BlockPageBytes()
+	cw.Close()
+	if pages != pagesW || h.DenseLen != hw.DenseLen {
+		t.Fatalf("the table moved the pages (%d bytes, want %d) or the dense region (%d, want %d)",
+			pages, pagesW, h.DenseLen, hw.DenseLen)
 	}
 	cf := framesOf(t, c)
 	defer c.Close()

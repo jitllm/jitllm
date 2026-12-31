@@ -46,7 +46,7 @@ func sourceOfFile(f *jlm.File) *source {
 	for i := range f.Entries() {
 		e := &f.Entries()[i]
 		s.Tensors = append(s.Tensors, jlm.Tensor{Role: e.Role, Block: e.Block, Index: e.Index,
-			Owner: ownerOf(e.Role), Type: e.Type, NDim: e.NDim, Dims: e.Dims})
+			Type: e.Type, NDim: e.NDim, Dims: e.Dims})
 	}
 	return s
 }

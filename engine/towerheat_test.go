@@ -29,7 +29,7 @@ func TestAnEntrysBlocksHeatAlone(t *testing.T) {
 		}
 		li := make([]int, sg.NBlocks)
 		for j := range li {
-			li[j] = sg.Base + j
+			li[j] = sg.First + j
 		}
 		return li
 	}

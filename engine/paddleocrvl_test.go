@@ -131,22 +131,19 @@ func TestPaddleOCRVLTowerMatchesThePublisher(t *testing.T) {
 	// The pairing is each stored block graph's rope layout; the run's record
 	// of it feeds only the table's planes.
 	gs := tableOf(m, jlm.FrontInputPixels)
-	stored := slices.Clone(gs.Graphs)
+	keep := gs.Kept()
 	violate("the rotary's halves read as adjacent pairs",
-		func() { adjacentRope(t, gs) }, func() { copy(gs.Graphs, stored) })
+		func() { adjacentRope(t, gs) }, keep)
 }
 
 // adjacentRope rewrites every rotary op of the run's stored block graphs to
 // turn adjacent pairs.
-func adjacentRope(t *testing.T, gs *jlm.BlockGraphs) {
+func adjacentRope(t *testing.T, gs *inputTable) {
 	t.Helper()
-	done := map[uint16]bool{}
-	for _, at := range gs.Of {
-		if done[at] {
-			continue
-		}
-		done[at] = true
-		g, err := graph.DecodeUnverified([]byte(gs.Graphs[at]), -1)
+	done := 0
+	for j := range gs.Blocks() {
+		done++
+		g, err := graph.DecodeUnverified([]byte(gs.Block(j)), -1)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -163,9 +160,9 @@ func adjacentRope(t *testing.T, gs *jlm.BlockGraphs) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		gs.Graphs[at] = string(raw)
+		gs.SetBlock(j, string(raw))
 	}
-	if len(done) == 0 {
+	if done == 0 {
 		t.Fatal("VIOLATION: the run stores no block graphs")
 	}
 }

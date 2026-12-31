@@ -3,7 +3,6 @@ package convert
 import (
 	"testing"
 
-	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/testmodels"
 )
 

@@ -25,7 +25,7 @@ func TestWeightsPageNamesAPagesBlock(t *testing.T) {
 	// The forward map: each bank's first expert page, by the block page its
 	// blocks read.
 	firsts := map[int]int{}
-	for li := 0; li < c.TextSpace(); li++ {
+	for li := 0; li < c.Blocks(); li++ {
 		if p := c.FirstExpertPage(li); p >= 0 {
 			firsts[p] = c.PageOf(li)
 		}
@@ -36,7 +36,7 @@ func TestWeightsPageNamesAPagesBlock(t *testing.T) {
 	blocks, expert := 0, 0
 	for p := 0; p < c.NPages(); p++ {
 		want := p
-		if p >= c.TextPages() {
+		if p >= int(c.H.NBlocks) {
 			// An expert page belongs to the bank whose pages start last at
 			// or before it.
 			want, start := -1, -1

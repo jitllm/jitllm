@@ -289,10 +289,10 @@ func miniCPMVPicture(t *testing.T, m *model.Model, name, path string, vitBound, 
 	// through the whole tower, the resampler's through the resampler alone.
 	for _, f := range []struct {
 		name  string
-		edit  func(g2 *jlm.BlockGraphs) func()
+		edit  func(g2 *inputTable) func()
 		alone bool
 	}{
-		{"positions unbucketed", func(g2 *jlm.BlockGraphs) func() {
+		{"positions unbucketed", func(g2 *inputTable) func() {
 			return storedEdit(t, g2.Entry, g2.SetEntry, func(g *graph.Graph) int {
 				n := 0
 				for i := range g.Ops {
@@ -306,7 +306,7 @@ func miniCPMVPicture(t *testing.T, m *model.Model, name, path string, vitBound, 
 				return n
 			})
 		}, false},
-		{"keys without their position", func(g2 *jlm.BlockGraphs) func() {
+		{"keys without their position", func(g2 *inputTable) func() {
 			// The keys read the rows the positions were added to; without it
 			// they read the rows before that add.
 			return storedEdit(t, g2.Head, g2.SetHead, func(g *graph.Graph) int {
@@ -323,7 +323,7 @@ func miniCPMVPicture(t *testing.T, m *model.Model, name, path string, vitBound, 
 				return 0
 			})
 		}, true},
-		{"queries without their LayerNorm", func(g2 *jlm.BlockGraphs) func() {
+		{"queries without their LayerNorm", func(g2 *inputTable) func() {
 			// The query matrix reads the normed table rows; without the norm
 			// it reads the table itself.
 			return storedEdit(t, g2.Head, g2.SetHead, func(g *graph.Graph) int {

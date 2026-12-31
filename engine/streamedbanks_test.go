@@ -201,7 +201,7 @@ func keptBanksArm(t *testing.T, path, spec string, size sched.Mem, prompt []int3
 	tokens := n - settle
 	h := m.Container.H
 	onHost := 0
-	for p := int(h.NBlocks) + int(h.NRunBlocks); p < m.Container.NPages(); p++ {
+	for p := int(h.NBlocks); p < m.Container.NPages(); p++ {
 		if s.fr.Resident(p) {
 			onHost++
 		}

@@ -221,7 +221,7 @@ func TestGemma3nTowerMatchesTransformers(t *testing.T) {
 	// The violations, each a rewrite of the stated graph.
 	uir := -1
 	for i := range rec.Chain {
-		cg, err := graph.DecodeUnverified([]byte(gsOf.Graph(i)), -1)
+		cg, err := graph.DecodeUnverified([]byte(gsOf.Block(i)), -1)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -259,7 +259,7 @@ func TestGemma3nTowerMatchesTransformers(t *testing.T) {
 			})
 		}},
 		{fmt.Sprintf("block %d's skip dropped", uir), func() func() {
-			return storedEdit(t, func() string { return gsOf.Graph(uir) },
+			return storedEdit(t, func() string { return gsOf.Block(uir) },
 				func(v string) { gsOf.SetBlock(uir, v) }, func(g *graph.Graph) int {
 					for i := len(g.Ops) - 1; i >= 0; i-- {
 						if o := &g.Ops[i]; o.Kind == graph.OpAdd && len(o.In) == 2 {

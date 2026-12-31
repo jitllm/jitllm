@@ -26,7 +26,7 @@ func TestStreamedExpertBankMatchesTheResidentOne(t *testing.T) {
 	// (nn.LayerWeights.EnsureExperts), and on a fully resident container
 	// nothing is read, so a wrong sheet offset would be invisible.
 	probe, _ := hybridModelOpt(t, hyOpt{moe: true, wideMoE: true})
-	page := probe.Container.H.PageSize
+	page := probe.Container.LargestPage()
 	probe.Close()
 	m, openOpts2 := hybridModelOpt(t, hyOpt{moe: true, wideMoE: true, budget: 2 * page})
 	defer m.Close()
@@ -251,7 +251,7 @@ func pinsHost(t *testing.T) bool {
 // card.
 func TestRatePagesWhatCannotFit(t *testing.T) {
 	probe, _ := hybridModelOpt(t, hyOpt{moe: true, wideMoE: true})
-	page := probe.Container.H.PageSize
+	page := probe.Container.LargestPage()
 	probe.Close()
 	m, openOpts2 := hybridModelOpt(t, hyOpt{moe: true, wideMoE: true, budget: 2 * page})
 	defer m.Close()

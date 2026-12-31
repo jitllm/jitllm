@@ -320,6 +320,10 @@ func shortInput(f *fed) error {
 		return fmt.Errorf("model: the input entering block %d chains %d block(s) over the rows it "+
 			"brings and states no geometry, no framing and no request, so it becomes no rows: "+
 			"convert the model again", f.first, len(f.chain))
+	case f.in.Video != nil && len(f.chain) != 0:
+		return fmt.Errorf("model: the input entering block %d states a video, and its %d block(s) run "+
+			"over rows a program of their own, not each picture's of a size of its own: convert the model again",
+			f.first, len(f.chain))
 	}
 	return nil
 }

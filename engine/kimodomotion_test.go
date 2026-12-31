@@ -127,7 +127,7 @@ func runKimodoMotion(t *testing.T, s *Instance, c *kimodoMotionCase, every bool,
 		t.Fatal(err)
 	}
 	mr := runOf(s, jlm.FrontInputRows).steps
-	at := int(mr.mo.ReadoutRows * uint32(mr.outw))
+	at := mr.mo.ReadoutRows * mr.outw
 	copy(mr.in[at:at+int(mr.mo.CondWidth)], c.Feat)
 	for i, ts := range c.Timesteps {
 		if got := mr.timestep(i); got != ts {

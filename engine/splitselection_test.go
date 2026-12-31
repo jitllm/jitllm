@@ -216,7 +216,7 @@ func splitAtAnyBudget(t *testing.T, path, spec string, missed bool) {
 		t.Fatal(err)
 	}
 	f0 := m0.Container
-	nb := int(f0.H.NBlocks) + int(f0.H.NRunBlocks)
+	nb := int(f0.H.NBlocks)
 	if f0.NPages() <= nb {
 		t.Fatal("the fixture has no expert pages: the host's share reads nothing it can evict")
 	}

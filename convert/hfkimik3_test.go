@@ -525,7 +525,7 @@ func TestPlanIsTheWrite(t *testing.T) {
 			if uint64(fi.Size()) != p.Size {
 				t.Errorf("planned %d bytes, wrote %d", p.Size, fi.Size())
 			}
-			if h.NTensors != p.Header.NTensors || h.NBlocks != p.Header.NBlocks || h.PageSize != p.Header.PageSize ||
+			if h.NTensors != p.Header.NTensors || h.NBlocks != p.Header.NBlocks ||
 				h.NExpPages != p.Header.NExpPages || h.ExpPageSize != p.Header.ExpPageSize {
 				t.Errorf("planned %+v, wrote %+v", *p.Header, *h)
 			}

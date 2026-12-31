@@ -352,8 +352,8 @@ func TestAPartGoesWithTheBlockItReads(t *testing.T) {
 					t.Fatalf("%v (%s)", err, g.Err())
 				}
 				tr := runOf(s, jlm.FrontInputPixels)
-				if n := placedBlocks(s, tr); n != len(tr.run.Graphs.Blocks) {
-					t.Fatalf("%d of the picture's %d blocks on %s: %s", n, len(tr.run.Graphs.Blocks), dev, g.Err())
+				if n := placedBlocks(s, tr); n != len(tr.run.Blocks) {
+					t.Fatalf("%d of the picture's %d blocks on %s: %s", n, len(tr.run.Blocks), dev, g.Err())
 				}
 				encode := func(when string, onCard int) {
 					t.Helper()

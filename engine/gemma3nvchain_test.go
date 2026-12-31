@@ -76,7 +76,7 @@ func TestGemma3nStatesItsChain(t *testing.T) {
 		if o.Rows != s[1]*s[2] || o.Width != s[0] {
 			t.Fatalf("block %d writes %d rows of %d, the reference %dx%d of %d", i, o.Rows, o.Width, s[1], s[2], s[0])
 		}
-		cg, err := graph.DecodeUnverified([]byte(gsOf.Graph(i)), -1)
+		cg, err := graph.DecodeUnverified([]byte(gsOf.Block(i)), -1)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -110,7 +110,7 @@ func TestGemma3nStatesItsChain(t *testing.T) {
 	// The violation: the first block stated without its downsample, in the
 	// artefact the engine RUNS -- the stored graph. Perturbing the opcode
 	// program beside it changes nothing.
-	undo := storedEdit(t, func() string { return gsOf.Graph(0) },
+	undo := storedEdit(t, func() string { return gsOf.Block(0) },
 		func(v string) { gsOf.SetBlock(0, v) }, func(g *graph.Graph) int {
 			for i := range g.Ops {
 				o := &g.Ops[i]

@@ -178,7 +178,7 @@ type Config struct {
 	// YarnBetaFast, YarnBetaSlow and RopeLinear are a scaling stated by its
 	// method, which an older writer kept: the correction range and a linear
 	// factor dividing every angle. A container carrying either is refused
-	// (UpgradeError) and converted again, since the rotary's per-pair
+	// (OlderWriterError) and converted again, since the rotary's per-pair
 	// factors it carries do not include them.
 	YarnFactor   float32
 	YarnOrigCtx  uint32
@@ -886,8 +886,8 @@ func (c *Config) GLU() GLU {
 }
 
 // StatementRevision is the revision of what this converter states: a
-// container written at an older one is upgraded (jitllm upgrade) where the
-// later statements matter to it. Revision 4 states a marker head's block
+// container written at an older one is converted again where the later
+// statements matter to it. Revision 4 states a marker head's block
 // activations after the trunk's, revision 5 a period whose global layer is
 // its first, revision 6 a marker head's blocks' graphs (HeadGraphsRevision).
 const StatementRevision = HeadGraphsRevision
@@ -947,12 +947,12 @@ type RopePair struct{ Axis, Freq int }
 // RopePairs is the text rotary's table as the container states it
 // (RopeTable), none for a rotary of one position. A container with rotary
 // sections that states no table was written before the converter stated
-// it: refused, for the upgrade that states it (convert.StateStored).
+// it: refused, for the conversion that states it.
 func (c *Config) RopePairs() ([]RopePair, error) {
 	if c.RopeSections == [4]uint32{} || len(c.RopeTable) != 0 {
 		return c.RopeTable, nil
 	}
-	return nil, &UpgradeError{What: "its rotary table"}
+	return nil, &OlderWriterError{What: "its rotary table"}
 }
 
 // PictureRope is how a picture's grid rows place themselves on the text

@@ -39,7 +39,7 @@ func TestRopeTableRoundTrips(t *testing.T) {
 	}
 	bare := base()
 	bare.RopeSections = c.RopeSections
-	if _, err := bare.RopePairs(); !errors.As(err, new(*UpgradeError)) || !strings.Contains(err.Error(), "rotary table") {
+	if _, err := bare.RopePairs(); !errors.As(err, new(*OlderWriterError)) || !strings.Contains(err.Error(), "rotary table") {
 		t.Fatalf("sections without a table: %v", err)
 	}
 	for _, bad := range [][]RopePair{{{4, 0}}, {{0, 4}}, {{0, -1}}, make([]RopePair, 9)} {

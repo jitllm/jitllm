@@ -1636,7 +1636,7 @@ func pagedKVIsTokenIdenticalOnEveryModel(t *testing.T, opts ...Option) {
 			continue
 		}
 		m, err := model.Open(p)
-		var older *model.UpgradeRequiredError
+		var older *jlm.OlderWriterError
 		if err != nil && (strings.Contains(err.Error(), "this build reads") || errors.As(err, &older)) {
 			// A stale container whose GGUF remains is converted again, as
 			// every other gate's jlmOf does: excluding it ran the sweep on

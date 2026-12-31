@@ -64,9 +64,9 @@ func runAtBudget(t *testing.T, m *model.Model, opts []Option, spans []model.Span
 		t.Fatalf("%v (%s)", err, g.Err())
 	}
 	tr := runOf(s, jlm.FrontInputPixels)
-	if s.GPULayers() != m.Cfg.NLayer || placedBlocks(s, tr) != len(tr.run.Graphs.Blocks) {
+	if s.GPULayers() != m.Cfg.NLayer || placedBlocks(s, tr) != len(tr.run.Blocks) {
 		t.Fatalf("at a budget of %d: %d of %d text blocks and %d of the picture's %d on %s (declined %v): %s",
-			budget, s.GPULayers(), m.Cfg.NLayer, placedBlocks(s, tr), len(tr.run.Graphs.Blocks), dev, s.DeviceDeclines(), g.Err())
+			budget, s.GPULayers(), m.Cfg.NLayer, placedBlocks(s, tr), len(tr.run.Blocks), dev, s.DeviceDeclines(), g.Err())
 	}
 	var r budgetRun
 	r.placed = placedBytes(g)

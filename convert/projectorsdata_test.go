@@ -85,9 +85,9 @@ func statedPictureRun(t *testing.T, path string) blockRun {
 		t.Fatalf("opening %s: %v", path, err)
 	}
 	defer f.Close()
-	runs := f.BlockRuns()
+	runs := stagedIn(f)
 	for i := range runs {
-		if runs[i].Decodes() == readsPixels {
+		if runs[i].decodes() == readsPixels {
 			if runs[i].Stated == nil {
 				t.Fatal("VIOLATION: the picture's blocks are held and no statement says what runs them")
 			}

@@ -74,7 +74,7 @@ func TestD1OmniStatesItsAudio(t *testing.T) {
 	}
 	stored := []string{gs.Entry(), gs.Head()}
 	for i := range tw.Chain {
-		stored = append(stored, gs.Graph(i))
+		stored = append(stored, gs.Block(i))
 	}
 	for _, raw := range stored {
 		g, err := graph.DecodeUnverified([]byte(raw), -1)

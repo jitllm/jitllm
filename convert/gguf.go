@@ -44,6 +44,9 @@ func FromGGUFs(src, mmproj, dst string, fp jlm.Fingerprint, opts ...Option) (*jl
 		if err != nil {
 			return err
 		}
+		if o.writtenSource != nil {
+			o.writtenSource(st)
+		}
 		h, err = jlm.Write(dst, st, fp)
 		return err
 	})

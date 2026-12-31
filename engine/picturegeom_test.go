@@ -180,12 +180,7 @@ func restateIfStated(t *testing.T, m *model.Model, name, step string, edit func(
 		t.Fatal(err)
 	}
 	defer f.Close()
-	stated := jlm.Statement{}
-	for _, run := range f.BlockRuns() {
-		if run.Use == jlm.UseReads && run.Reads == jlm.FrontInputPixels && run.Stated != nil {
-			stated = *run.Stated
-		}
-	}
-	pixelGraphs(m).Geometry = stated.Geometry
+	in, _ := storedOps(f.Config().Front.Graph(jlm.FrontInputPixels))
+	pixelGraphs(m).Geometry = in.Geometry
 	return true
 }

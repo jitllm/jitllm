@@ -53,7 +53,7 @@ func onTheCPU(s *Instance, ks []int, f func()) {
 // block is, a part of the card or declined there by name.
 func requirePartsOn(t *testing.T, s *Instance, tr *inputRun, g *gpu.GPU, on bool, served int) {
 	t.Helper()
-	want, ran := 1+len(tr.run.Graphs.Taps), g.Stats().Steps.Served[nn.PartRows]-served
+	want, ran := 1+len(tr.run.Taps), g.Stats().Steps.Served[nn.PartRows]-served
 	switch {
 	case on && partsOnCard(s, tr) != want:
 		t.Fatalf("%d of the run's head and %d taps are parts of the card its last block is on (declined %v)",

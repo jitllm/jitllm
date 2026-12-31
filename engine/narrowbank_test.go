@@ -17,7 +17,7 @@ import (
 // resident bank's bit for bit, and the streamed arm filled banks.
 func TestANarrowStreamedBankMatchesTheResidentOne(t *testing.T) {
 	probe, _ := hybridModelOpt(t, hyOpt{moe: true})
-	page := probe.Container.H.PageSize
+	page := probe.Container.LargestPage()
 	probe.Close()
 	m, opts := hybridModelOpt(t, hyOpt{moe: true, budget: 2 * page})
 	defer m.Close()

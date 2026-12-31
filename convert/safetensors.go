@@ -147,6 +147,9 @@ func FromShards(meta fs.FS, name string, open []*safetensors.File, dst string, f
 	if err != nil {
 		return nil, err
 	}
+	if o.writtenSource != nil {
+		o.writtenSource(st)
+	}
 	return jlm.Write(dst, st, fp)
 }
 
@@ -169,23 +172,24 @@ func originOf(name string, open []*safetensors.File) string {
 type Option func(*options)
 
 type options struct {
-	q8           bool               // WithQ8, safetensors only
-	chatTemplate string             // WithChatTemplate
-	head         string             // WithHead, GGUF only
-	modelConfig  string             // WithModelConfig, GGUF only
-	pictureStep  func(*jlm.PreStep) // WithPictureStep, GGUF only
-	statedSource func(*jlm.Source)  // WithStatedSource
-	longestEdge  int32              // the processor config's size.longest_edge, 0 for none
-	modelJSON    string             // WithModelJSON
-	textOnly     bool               // WithTextOnly, safetensors only
-	projectors   string             // WithProjectors
-	projectorLib []byte             // its bytes, or a projectors.json beside the model (projectorsIn)
-	taken        map[string]bool    // the features a conversion takes (FeaturesOf)
-	adapters     []string           // WithAdapters, safetensors only
-	motion       string             // WithMotion, safetensors only
-	weights      string             // WithWeights, safetensors only
-	sampling     map[string]float64 // WithSampling
-	stopPieces   []string           // WithStopPieces
+	q8            bool               // WithQ8, safetensors only
+	chatTemplate  string             // WithChatTemplate
+	head          string             // WithHead, GGUF only
+	modelConfig   string             // WithModelConfig, GGUF only
+	pictureStep   func(*jlm.PreStep) // WithPictureStep, GGUF only
+	statedSource  func(*jlm.Source)  // WithStatedSource
+	writtenSource func(*jlm.Source)  // WithWrittenSource
+	longestEdge   int32              // the processor config's size.longest_edge, 0 for none
+	modelJSON     string             // WithModelJSON
+	textOnly      bool               // WithTextOnly, safetensors only
+	projectors    string             // WithProjectors
+	projectorLib  []byte             // its bytes, or a projectors.json beside the model (projectorsIn)
+	taken         map[string]bool    // the features a conversion takes (FeaturesOf)
+	adapters      []string           // WithAdapters, safetensors only
+	motion        string             // WithMotion, safetensors only
+	weights       string             // WithWeights, safetensors only
+	sampling      map[string]float64 // WithSampling
+	stopPieces    []string           // WithStopPieces
 }
 
 // WithWeights reads a safetensors model's weights from dir's shards, its
@@ -252,6 +256,14 @@ func WithPictureStep(edit func(*jlm.PreStep)) Option {
 // away, as a gate restates one to see the model it answers for follow it.
 func WithStatedSource(edit func(*jlm.Source)) Option {
 	return func(o *options) { o.statedSource = edit }
+}
+
+// WithWrittenSource edits the source as the container states it, in the
+// one block space, just before it is written: a block added after an
+// input's last, or what an input's programs state restated, as a gate
+// restates one to see the model it answers for follow it.
+func WithWrittenSource(edit func(*jlm.Source)) Option {
+	return func(o *options) { o.writtenSource = edit }
 }
 
 // WithModelConfig reads what a GGUF dropped from the publisher's config.json

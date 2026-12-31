@@ -407,7 +407,7 @@ func (s *Instance) inputRows(in *model.Input, dst, deep []float32) error {
 		return s.clipRows(in.Of, dst)
 	}
 	return fmt.Errorf("model: the input of %d blocks at %d states neither a grid nor forms "+
-		"over the rows it brings", r.Blocks, r.First)
+		"over the rows it brings", r.NBlocks, r.First)
 }
 
 // clipRows writes the rows an input run through forms puts in the prompt

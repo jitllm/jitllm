@@ -74,32 +74,42 @@ func twoGeoVecs(width int) [3][]float32 {
 	return vs
 }
 
-// twoGeoRestate states a two-geometry forward after a chained tower's own
-// blocks: the pool of their last block's rows into the groups the shape
-// states, a trunk over the coarse rows, and the spread back onto the fine
-// ones with the last family block's rows added where the shape keeps the
-// skip. The head reads the spread's rows, which are the shape the family's
-// last block left, so the head and every earlier block are untouched.
+// twoGeoRestate states a two-geometry forward after a picture's own blocks,
+// each over rows a program of its own: the pool of their last block's rows
+// into the groups the shape states, a trunk over the coarse rows, and the
+// spread back onto the fine ones with the last such block's rows added
+// where the shape keeps the skip. The rows program reads the spread's rows,
+// which are the shape the picture's last block left, so it and every
+// earlier block are untouched but for the block it reads.
 func twoGeoRestate(sh twoGeoShape) func(*jlm.Source) {
 	return func(s *jlm.Source) {
-		t := statedRun(s, jlm.FrontInputPixels)
-		if t == nil || len(t.Chain) == 0 {
+		c := s.Config
+		in := slices.Index(c.Front.Names, jlm.FrontInputPixels)
+		if in < 0 {
 			return
 		}
-		n := len(t.Chain)
-		last := t.Chain[n-1]
-		// The rows and width the family's last block leaves: the next block's
-		// stated grid is the one before it left, so the head's grid is the
-		// last block's own program's -- which the restatement keeps by
-		// spreading back onto it.
-		rows, width := int(last.Rows), int(last.Width)
-		vs := twoGeoVecs(width)
-		add := func(cb jlm.ChainBlock, enc string) {
-			runBlockGraphSet(s, jlm.FrontInputPixels, len(t.Chain), enc)
-			t.Chain = append(t.Chain, cb)
+		_, enter := storedOps(c.Front.Graphs[in])
+		end := len(c.Geoms)
+		if end == 0 || enter.Of >= end || c.Geoms[end-1].Rows == 0 {
+			return
 		}
-		// The blocks are graphs, as every chained block is: the gate builds
-		// the ops a grouping runs rather than a statement of them.
+		lastAt := end - 1
+		last := c.Geoms[lastAt]
+		// The rows and width the picture's last block leaves: the next
+		// block's stated grid is the one before it left, so the rows
+		// program's grid is the last block's own program's -- which the
+		// restatement keeps by spreading back onto it.
+		rows, width := int(last.Rows), int(last.NEmbd)
+		vs := twoGeoVecs(width)
+		add := func(rows int32, from []int32, enc string) {
+			g := last
+			g.Rows, g.From = rows, from
+			c.Blocks.SetBlock(len(c.Geoms), enc)
+			c.Geoms = append(c.Geoms, g)
+		}
+		group := int32(0)
+		// The blocks are graphs, as every block over rows of its own is: the
+		// gate builds the ops a grouping runs rather than a statement of them.
 		gain := func(b *graph.Builder, x graph.ValueID) graph.ValueID {
 			return b.Map("gain", graph.Attrs{Fn: graph.MapMul},
 				[]graph.Binding{{Role: jlm.RoleFFNNorm, K: width}}, width, x)
@@ -112,11 +122,10 @@ func twoGeoRestate(sh twoGeoShape) func(*jlm.Source) {
 			x := b.In("x", width)
 			b.G.Values[x].Rows = rows
 			b.Out(gain(b, x))
-			add(jlm.ChainBlock{Rows: int32(rows), Width: int32(width)}, mustEncode(b.G))
-			t.ChainGroup = 0
+			add(int32(rows), nil, mustEncode(b.G))
 		default:
 			groups := (rows + int(sh.Group) - 1) / int(sh.Group)
-			t.ChainGroup = sh.Group
+			group = sh.Group
 			// The pool: the fine rows into one row a group, then the pool's
 			// own gain.
 			pb := graph.NewBlock(-1)
@@ -125,14 +134,13 @@ func twoGeoRestate(sh twoGeoShape) func(*jlm.Source) {
 			pbounds := pb.In("bounds", groups+1)
 			pb.G.Values[pbounds].Rows, pb.G.Values[pbounds].Elem = 1, graph.ElemU32
 			pb.Out(gain(pb, pb.RowGroupPool(px, pbounds, groups, int(sh.Group), true)))
-			add(jlm.ChainBlock{Rows: int32(rows), Width: int32(width), From: []int32{jlm.ChainBounds}},
-				mustEncode(pb.G))
+			add(int32(rows), []int32{jlm.ChainBounds}, mustEncode(pb.G))
 			// The trunk over the coarse rows.
 			tb := graph.NewBlock(-1)
 			tx := tb.In("x", width)
 			tb.G.Values[tx].Rows = groups
 			tb.Out(gain(tb, tx))
-			add(jlm.ChainBlock{Rows: int32(groups), Width: int32(width)}, mustEncode(tb.G))
+			add(int32(groups), nil, mustEncode(tb.G))
 			// The spread back onto the fine rows, the skip added after it.
 			sb := graph.NewBlock(-1)
 			sx := sb.In("x", width)
@@ -140,30 +148,57 @@ func twoGeoRestate(sh twoGeoShape) func(*jlm.Source) {
 			sbounds := sb.In("bounds", groups+1)
 			sb.G.Values[sbounds].Rows, sb.G.Values[sbounds].Elem = 1, graph.ElemU32
 			out := sb.RowGroupSpread(sx, sbounds, rows)
-			sp := jlm.ChainBlock{Rows: int32(groups), Width: int32(width), From: []int32{jlm.ChainBounds}}
+			from := []int32{jlm.ChainBounds}
 			if sh.Skip {
-				sp.From = append(sp.From, int32(n-1))
+				from = append(from, int32(lastAt))
 				skip := sb.In("skip", width)
 				sb.G.Values[skip].Rows = rows
 				out = sb.Add(out, skip)
 			}
 			sb.Out(out)
-			add(sp, mustEncode(sb.G))
+			add(int32(groups), from, mustEncode(sb.G))
+		}
+		// The input's grouping, and the rows program reading the new last
+		// block.
+		c.Front.Graphs[in] = restatedWrite(c.Front.Graphs[in], func(a *graph.Attrs) { a.Group = int(group) })
+		for i, n := range c.Front.Names {
+			if _, out := storedOps(c.Front.Graphs[i]); n == jlm.FrontRows && len(out.From) > 0 && int(out.From[0]) == lastAt {
+				c.Front.Graphs[i] = restatedWrite(c.Front.Graphs[i], func(a *graph.Attrs) { a.From[0] = int32(len(c.Geoms) - 1) })
+			}
 		}
 		// Every appended block is a page of its own: its vector, so the
 		// block is a weighted op rather than a shape, and so the writer
 		// gives it a page the pager reads in.
-		for i := n; i < len(t.Chain); i++ {
-			tn := jlm.Tensor{Role: jlm.RoleFFNNorm, Block: int32(i), Index: -1, Type: jlm.TypeF32,
+		for li := end; li < len(c.Geoms); li++ {
+			page := int32(li)
+			if len(c.WeightsOf) != 0 {
+				page = int32(slices.Max(c.WeightsOf) + 1)
+				c.WeightsOf = append(c.WeightsOf, uint32(page))
+			}
+			tn := jlm.Tensor{Role: jlm.RoleFFNNorm, Block: page, Index: -1, Type: jlm.TypeF32,
 				NDim: 1, Dims: [4]uint64{uint64(width)}, Name: "v.blk.twogeo.norm"}
 			tn.Data = make([]byte, 4*width)
-			for j, x := range vs[(i-n)%len(vs)] {
+			for j, x := range vs[(li-end)%len(vs)] {
 				binary.LittleEndian.PutUint32(tn.Data[4*j:], math.Float32bits(x))
 			}
 			s.Tensors = append(s.Tensors, tn)
 		}
-		runBlocksSet(s, jlm.FrontInputPixels, uint32(len(t.Chain)))
 	}
+}
+
+// restatedWrite is the stored program enc with its output op's attributes
+// edited.
+func restatedWrite(enc string, edit func(*graph.Attrs)) string {
+	g, err := graph.DecodeUnverified([]byte(enc), -1)
+	if err != nil {
+		return enc
+	}
+	o := g.WriteOp()
+	if o == nil {
+		return enc
+	}
+	edit(&o.Attr)
+	return mustEncode(g)
 }
 
 // twoGeoContainer is the synth-gemma3nv fixture converted with its tower
@@ -176,7 +211,7 @@ func twoGeoContainer(t *testing.T, name string, sh twoGeoShape) string {
 	}
 	dst := filepath.Join(t.TempDir(), name+model.Ext)
 	fp := jlm.Fingerprint{Host: "test", Writer: BuildIDForTest()}
-	opts := append(ggufOptions(text), convert.WithStatedSource(twoGeoRestate(sh)))
+	opts := append(ggufOptions(text), convert.WithWrittenSource(twoGeoRestate(sh)))
 	if _, err := convert.FromGGUFs(text, proj, dst, fp, opts...); err != nil {
 		t.Fatalf("converting %s restated as %+v: %v", name, sh, err)
 	}
@@ -224,7 +259,7 @@ func twoGeoRun(t *testing.T, s *Instance, img image.Image) (head, fine, skip []f
 	if tr == nil {
 		t.Fatal("the instance runs no segment over pixels")
 	}
-	tg := tr.run.Graphs
+	tg := tr.run
 	nb := len(tg.Blocks)
 	g := tg.Blocks[nb-1]
 	o := g.Values[g.Out[0]]
