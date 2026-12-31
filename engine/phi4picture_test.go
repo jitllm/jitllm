@@ -77,7 +77,7 @@ func TestPhi4PictureInputMatchesTransformers(t *testing.T) {
 		t.Fatalf("the rows are NMSE %.3e from transformers' (bound 2e-3)", clean)
 	}
 
-	rec, gsOf := statedOf(m, jlm.FrontInputPixels), tableOf(m, jlm.FrontInputPixels)
+	gsOf := tableOf(m, jlm.FrontInputPixels)
 	rebuilt := func(edit func()) *Instance {
 		t.Helper()
 		edit()
@@ -90,25 +90,33 @@ func TestPhi4PictureInputMatchesTransformers(t *testing.T) {
 		return testInstance(t, m, 64, WithKVF16(false))
 	}
 	// The violations: BICUBIC in place of BILINEAR, and the table not
-	// resized.
+	// resized. The filter is a step the entry's input op states.
+	entry := gsOf.Entry()
+	eg, err := graph.DecodeUnverified([]byte(entry), -1)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var filter *int32
-	for i := 0; i < len(rec.Pre) && filter == nil; i++ {
-		switch st := &rec.Pre[i]; st.Kind {
-		case jlm.PreResize:
-			filter = &st.Ints[2]
-		case jlm.PreResizeLive:
-			filter = &st.Ints[0]
+	if in := eg.InputOp(); in != nil {
+		for i := 0; i < len(in.Attr.Steps) && filter == nil; i++ {
+			switch st := &in.Attr.Steps[i]; st.Kind {
+			case jlm.PreResize:
+				filter = &st.Ints[2]
+			case jlm.PreResizeLive:
+				filter = &st.Ints[0]
+			}
 		}
 	}
 	if filter == nil {
 		t.Fatal("the picture input resizes in no step: the filter violation has nothing to change")
 	}
-	was := *filter
+	*filter = int32(jlm.FilterPILBicubic)
+	bicubic := mustEncode(eg)
 	bs := rebuilt(func() {
-		if *filter == was {
-			*filter = int32(jlm.FilterPILBicubic)
+		if gsOf.Entry() == entry {
+			gsOf.SetEntry(bicubic)
 		} else {
-			*filter = was
+			gsOf.SetEntry(entry)
 		}
 	})
 	bad, _ := inputPixels(t, bs, img)

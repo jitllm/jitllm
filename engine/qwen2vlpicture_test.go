@@ -222,12 +222,15 @@ func qwen2VLPictureInputMatchesTransformers(t *testing.T, name string) {
 	// The rows a patchify lays out in raster order are the rows the shape
 	// states too: the engine reads the statement, so it is restated beside
 	// the graph the gate rewrote.
-	rec.Shape = &jlm.RowShape{Patch: shape.Patch, Lead: shape.Lead, Tail: shape.Tail, Merge: 1,
-		Window: shape.Window, Marks: shape.Marks, Line: shape.Line, Frame: shape.Frame,
-		Trim: shape.Trim, Ends: shape.Ends, RowsAttend: shape.RowsAttend}
+	head := gsOf.Head()
+	gsOf.SetHead(restatedWrite(head, func(a *graph.Attrs) {
+		a.Shape = &jlm.RowShape{Patch: shape.Patch, Lead: shape.Lead, Tail: shape.Tail, Merge: 1,
+			Window: shape.Window, Marks: shape.Marks, Line: shape.Line, Frame: shape.Frame,
+			Trim: shape.Trim, Ends: shape.Ends, RowsAttend: shape.RowsAttend}
+	}))
 	raster, err := m.BuildInput(jlm.FrontInputPixels)
 	undo()
-	rec.Shape = shape
+	gsOf.SetHead(head)
 	if err != nil {
 		t.Fatal(err)
 	}

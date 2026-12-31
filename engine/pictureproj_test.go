@@ -63,10 +63,11 @@ func projectorFrom(t *testing.T, s *Instance, from, to int, rows []float32, gw, 
 	// The head the container STORES, bound to this grid and sliced to the ops
 	// asked for: the graph is the artefact, so a gate that runs part of the
 	// head runs part of that.
-	full, err := graph.DecodeUnverified([]byte(tableOf(m, jlm.FrontInputPixels).Head()), -1)
+	stored, err := graph.DecodeUnverified([]byte(tableOf(m, jlm.FrontInputPixels).Head()), -1)
 	if err != nil {
 		t.Fatal(err)
 	}
+	full := stored.Stripped()
 	if err := full.Bind(gw, gh); err != nil {
 		t.Fatal(err)
 	}

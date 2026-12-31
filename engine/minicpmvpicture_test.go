@@ -166,15 +166,9 @@ func miniCPMVPicture(t *testing.T, m *model.Model, name, path string, vitBound, 
 	// every piece after the first.
 	rec, gsOf := statedOf(m, jlm.FrontInputPixels), tableOf(m, jlm.FrontInputPixels)
 	stored, shape := gsOf.Head(), rec.Shape
-	gsOf.SetHead(cutHead(t, stored, 1))
-	// What a picture's rows are is STATED beside the head, so a head cut back
-	// to one op states the rows of THAT head: a shape describing the markers
-	// and the fixed count of a resampler the run no longer reaches shifts
-	// every piece after the first.
-	rec.Shape = &jlm.RowShape{Patch: shape.Patch, Merge: shape.Merge, Window: shape.Window}
+	gsOf.SetHead(cutHead(t, stored, 1, &jlm.RowShape{Patch: shape.Patch, Merge: shape.Merge, Window: shape.Window}))
 	vt, err := m.BuildInput(jlm.FrontInputPixels)
 	gsOf.SetHead(stored)
-	rec.Shape = shape
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -407,7 +401,7 @@ func TestMiniCPMVPicturesAreNumbered(t *testing.T) {
 		}
 	}
 	t.Logf("two pictures, each after its number's ids")
-	span := &statedOf(m, jlm.FrontInputPixels).Span
+	span := &pixelGraphs(m).Prompt
 	ib, ia := span.IndexBefore, span.IndexAfter
 	span.IndexBefore, span.IndexAfter = "", ""
 	bad := before()
@@ -421,22 +415,30 @@ func TestMiniCPMVPicturesAreNumbered(t *testing.T) {
 }
 
 // cutHead is a stored head cut to its first n ops, as a gate that runs the
-// picture input without its projector needs it.
-func cutHead(t *testing.T, stored string, n int) string {
+// picture input without its projector needs it, its output op writing the
+// last one's rows and stating them as shape.
+func cutHead(t *testing.T, stored string, n int, shape *jlm.RowShape) string {
 	t.Helper()
 	g, err := graph.DecodeUnverified([]byte(stored), -1)
 	if err != nil {
 		t.Fatal(err)
 	}
+	w := g.WriteOp()
+	if w == nil {
+		t.Fatal("the stored head states no output op")
+	}
 	// Its first n ops, the last one's output the head's: graph.Cut splits a
 	// graph into the ops before a region and the ops after it, and its first
 	// half of a region at the head's start is every op that does NOT read
 	// the region -- the resampler's queries and its concat, not its first op.
-	if n < 1 || n > len(g.Ops) {
-		t.Fatalf("a head of %d ops cut to %d", len(g.Ops), n)
+	ops := g.Ops[:len(g.Ops)-1]
+	if n < 1 || n > len(ops) {
+		t.Fatalf("a head of %d ops cut to %d", len(ops), n)
 	}
-	g.Ops = g.Ops[:n]
-	g.Out = g.Ops[n-1].Out[:1]
+	cut := *w
+	cut.In = ops[n-1].Out[:1]
+	cut.Attr.Shape = shape
+	g.Ops = append(ops[:n:n], cut)
 	raw, err := graph.Encode(g)
 	if err != nil {
 		t.Fatal(err)
@@ -447,10 +449,11 @@ func cutHead(t *testing.T, stored string, n int) string {
 // storedHeadKinds is the ops a stored head holds, by name.
 func storedHeadKinds(t *testing.T, stored string) []string {
 	t.Helper()
-	g, err := graph.DecodeUnverified([]byte(stored), -1)
+	sg, err := graph.DecodeUnverified([]byte(stored), -1)
 	if err != nil {
 		t.Fatal(err)
 	}
+	g := sg.Stripped()
 	out := make([]string, len(g.Ops))
 	for i := range g.Ops {
 		out[i] = g.Ops[i].Kind.String()
