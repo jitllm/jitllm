@@ -507,6 +507,7 @@ func (s *Session) Close() {
 	if s.on != nil {
 		s.on.retire(s)
 		s.on.forget(s)
+		s.on.keepTransient(s)
 		s.on = nil
 	}
 	if d, ok := s.ld.(nn.Session); ok {

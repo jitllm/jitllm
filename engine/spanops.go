@@ -1160,6 +1160,10 @@ func (s *Instance) transientKV(k int) *kvCache {
 	if kv != nil {
 		kv.giveBack()
 	}
+	if kv = s.takeTransient(k); kv != nil {
+		sess.transient[k-1] = kv
+		return kv
+	}
 	g := s.geomOf(k)
 	c := g.c
 	l := kvLayout{maxSeq: g.maxSeq, nKV: c.NKVHead, headDim: c.HeadDim, fmt: s.kvl.fmt, callOnly: make([]bool, g.hi)}
@@ -1177,6 +1181,58 @@ func (s *Instance) transientKV(k int) *kvCache {
 	}
 	sess.transient[k-1] = kv
 	return kv
+}
+
+// takeTransient is the transient k and v of input k a closed session left
+// the instance (keepTransient), in the history's format, or nil.
+func (s *Instance) takeTransient(k int) *kvCache {
+	s.spareMu.Lock()
+	defer s.spareMu.Unlock()
+	if k > len(s.spare) {
+		return nil
+	}
+	kv := s.spare[k-1]
+	if kv == nil || kv.kvl.fmt != s.kvl.fmt {
+		return nil
+	}
+	s.spare[k-1] = nil
+	return kv
+}
+
+// keepTransient keeps a closing session's transient k and v of each input
+// on its pool for the next session's first pass (takeTransient), one per
+// input: their pages went back as each block finished (kvCache.Spent), and
+// what is kept is their layout, which a session laid out again cost a
+// picture prompt 283 allocations.
+func (s *Instance) keepTransient(sess *Session) {
+	s.spareMu.Lock()
+	defer s.spareMu.Unlock()
+	if s.shut || s.keepNone || sess == s.own {
+		return
+	}
+	if n := len(sess.transient); len(s.spare) < n {
+		s.spare = append(s.spare, make([]*kvCache, n-len(s.spare))...)
+	}
+	pool := s.storage().PagePool()
+	for i, kv := range sess.transient {
+		if kv != nil && s.spare[i] == nil && kv.pool == pool && kv.kvl.fmt == s.kvl.fmt {
+			s.spare[i], sess.transient[i] = kv, nil
+		}
+	}
+}
+
+// giveSpare gives the k and v closed sessions left back to the pool as the
+// instance closes; a session closing after it keeps its own.
+func (s *Instance) giveSpare() {
+	s.spareMu.Lock()
+	defer s.spareMu.Unlock()
+	for i, kv := range s.spare {
+		if kv != nil {
+			kv.giveBack()
+		}
+		s.spare[i] = nil
+	}
+	s.shut = true
 }
 
 // inputsReady readies the instance's inputs once its blocks and parts are

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"image"
@@ -114,6 +115,79 @@ func TestAPictureIsItsSessionsPrefill(t *testing.T) {
 			err = check(true)
 			if err == nil || !strings.Contains(err.Error(), "session or frame not the prompt's") {
 				t.Fatalf("VIOLATION: the picture's passes ran in a session of their own and the gate read %v", err)
+			}
+			t.Logf("the violation: %v", err)
+			ran++
+		})
+	}
+	if ran == 0 {
+		t.Fatal("no fixture's picture ran through a pass of the prefill: the gate proved nothing")
+	}
+}
+
+// TestASessionTakesAClosedOnesPictureKV runs a picture prompt in two
+// sessions of one instance, the second opened once the first closed: the
+// second's pass takes the transient k and v the first left, laid out once
+// for the instance as its passes' one at a time need. The violation gives
+// them back at Close, and the second lays its own out.
+func TestASessionTakesAClosedOnesPictureKV(t *testing.T) {
+	img := principlePicture()
+	ran := 0
+	for _, src := range towerFixtures(t) {
+		t.Run(src.name, func(t *testing.T) {
+			m, err := model.Open(pairContainer(t, src))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer m.Close()
+			i := m.RunOf(jlm.ReadsPixels)
+			if i < 0 || pixelGraphs(m).Chain {
+				t.Skip("the fixture's picture runs as forms, not through a pass of the prefill")
+			}
+			sp, err := m.PictureSpan(img)
+			if err != nil {
+				t.Fatal(err)
+			}
+			spans := []model.Span{{Tokens: m.Vocab.Encode("Look at this picture:", true)}, sp}
+			check := func(keepNone bool) error {
+				in := testInstance(t, m, 1024)
+				defer in.Close()
+				in.keepNone = keepNone
+				pool := NewPool()
+				if err := pool.Serve(in, 0); err != nil {
+					return err
+				}
+				defer pool.Unserve(in)
+				var kvs [2]*kvCache
+				for j := range kvs {
+					sess, err := pool.NewSession(1024)
+					if err != nil {
+						return err
+					}
+					err = sess.Run(context.Background(), PhasePrefill, func(in *Instance) error {
+						_, err := in.PrefillMixed(spans...)
+						kvs[j] = sess.transient[i]
+						return err
+					})
+					sess.Close()
+					if err != nil {
+						return err
+					}
+				}
+				switch {
+				case kvs[0] == nil:
+					return fmt.Errorf("the first session's picture ran with no transient k and v")
+				case kvs[1] != kvs[0]:
+					return fmt.Errorf("the second session laid its picture's k and v out again")
+				}
+				return nil
+			}
+			if err := check(false); err != nil {
+				t.Fatal(err)
+			}
+			err = check(true)
+			if err == nil || !strings.Contains(err.Error(), "laid its picture's k and v out again") {
+				t.Fatalf("VIOLATION: a closing session gave its picture's k and v back and the gate read %v", err)
 			}
 			t.Logf("the violation: %v", err)
 			ran++

@@ -252,6 +252,15 @@ type Instance struct {
 	// inputs' rows run as one key run, each over every pass's rows before
 	// it.
 	passApart, joinPasses bool
+	// spare is a closed session's transient k and v of each input, kept for
+	// the next session's first pass to take (keepTransient); spareMu guards
+	// it apart from mu, which a session's Close waits on, and shut says the
+	// instance closed and keeps none. keepNone is
+	// TestASessionTakesAClosedOnesPictureKV's violation: a closing session
+	// gives them back.
+	spareMu        sync.Mutex
+	spare          []*kvCache
+	shut, keepNone bool
 	// mu is held by a call running on the instance: sessions leasing it run
 	// one call at a time, or together as one step's rows (StepRuns).
 	mu sync.Mutex
@@ -1174,6 +1183,7 @@ func (s *Instance) Close() error {
 	s.watchSystem(nil)
 	s.kv.giveBack()
 	s.giveTransient()
+	s.giveSpare()
 	s.unmapOwn()
 	// The blocks a device ran from the frames no longer need their pages for
 	// it. Close may be called twice; framesHeld makes the second a no-op.
