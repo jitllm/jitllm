@@ -71,7 +71,7 @@ func GridAttendData(g GridAttendCase, rng *rand.Rand) (map[jlm.Role][]float32, [
 		jlm.RoleAttnNorm: RandRow(rng, g.C, 1), jlm.RoleAttnQ: RandRow(rng, qd*g.C, 1/math.Sqrt(float64(g.C))),
 		jlm.RoleAttnK: RandRow(rng, g.KD*g.C, 1/math.Sqrt(float64(g.C))), jlm.RoleAttnV: RandRow(rng, g.KD*g.C, 1/math.Sqrt(float64(g.C))),
 		jlm.RoleAttnOut: RandRow(rng, g.C*qd, 1/math.Sqrt(float64(qd))),
-		jlm.RoleKeyDown:   RandRow(rng, g.K*g.K*g.C, 0.5), jlm.RoleValueDown: RandRow(rng, g.K*g.K*g.C, 0.5),
+		jlm.RoleKeyDown: RandRow(rng, g.K*g.K*g.C, 0.5), jlm.RoleValueDown: RandRow(rng, g.K*g.K*g.C, 0.5),
 		jlm.RoleKeyDownNorm: RandRow(rng, g.C, 1), jlm.RoleValueDownNorm: RandRow(rng, g.C, 1),
 	}
 	if g.S == 1 {
