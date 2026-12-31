@@ -91,7 +91,9 @@ func TestAPictureInputMatchesTransformersEndToEnd(t *testing.T) {
 		return append(slices.Clone(g.Pre), g.BOI), append([]int32{g.EOI}, g.Post...)
 	}
 	asIs := func(g *pictureE2EGolden) ([]int32, []int32) { return g.Pre, g.Post }
-	same := func(_ *testing.T, _ *model.Model, _ *pictureE2EGolden, rows []float32, _ []int) []float32 { return rows }
+	same := func(_ *testing.T, _ *model.Model, _ *pictureE2EGolden, rows []float32, _ []int) []float32 {
+		return rows
+	}
 	for _, c := range []pictureE2E{
 		{name: "synth-gemma4v", dir: "gemma4v", script: "gemma4visiongold.py", around: gemma, lay: same, violations: gemma4MaskViolations},
 		{name: "synth-gemma3nv", dir: "gemma3nv", script: "gemma3nvisiongold.py", lay: gemma3nLay,
