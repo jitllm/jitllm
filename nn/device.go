@@ -94,6 +94,13 @@ type RowsRunner interface {
 	ReleaseRows(p *RowsPart)
 }
 
+// RowsAsker composes the forms of several parts side by side, holding
+// nothing, ahead of the PrepRows that hold them: a placement forming its
+// parts one at a time would compose each in turn.
+type RowsAsker interface {
+	AskRows(ps []*RowsPart)
+}
+
 // Packed is a weight already in the device layout: three spans of a jlm
 // container, read by every tier. SC is empty for formats with no per-sub-block
 // scale table (Q4_0, Q8_0).

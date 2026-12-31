@@ -170,6 +170,7 @@ func (s *Instance) rowsPart(is func(c *rowsCard) bool) int {
 // blocks (offerForm).
 func (s *Instance) placeRows() {
 	rd, _ := s.ld.(nn.RowsRunner)
+	s.askRows(rd)
 	for k := range s.rowParts {
 		c := &s.rowParts[k]
 		if c.self {
@@ -183,6 +184,33 @@ func (s *Instance) placeRows() {
 		if on && rd != nil && c.err == nil {
 			s.formRows(k, rd, at)
 		}
+	}
+}
+
+// askRows asks rd's device for the forms of every part placeRows is about to
+// form, side by side, where the device composes ahead (nn.RowsAsker): formed
+// one at a time, each part's composition waited on the one before.
+func (s *Instance) askRows(rd nn.RowsRunner) {
+	ra, ok := s.ld.(nn.RowsAsker)
+	if !ok || rd == nil {
+		return
+	}
+	var ps []*nn.RowsPart
+	for k := range s.rowParts {
+		c := &s.rowParts[k]
+		if c.self || c.err != nil {
+			continue
+		}
+		at, on := s.cardAt(c)
+		if !on || (c.on == rd && c.at == at) {
+			continue
+		}
+		if p, why := s.rowsPartAt(k, at); why == "" {
+			ps = append(ps, p)
+		}
+	}
+	if len(ps) > 1 {
+		ra.AskRows(ps)
 	}
 }
 
@@ -212,14 +240,22 @@ func (c *rowsCard) name() string {
 	return fmt.Sprintf("the part over rows feeding block %d", c.block)
 }
 
-// formRows forms part k on rd's card named at ("" for the card holding its
-// block), and notes why where the card does not.
-func (s *Instance) formRows(k int, rd nn.RowsRunner, at string) bool {
+// rowsPartAt is part k as the device forms it on the card named at; nil and
+// why where the model does not hold a tensor it binds.
+func (s *Instance) rowsPartAt(k int, at string) (*nn.RowsPart, string) {
 	c := &s.rowParts[k]
 	p, why := rowsPartOf(s.m.Container, c.of, c.graph, c.rows)
 	if p != nil {
 		p.On, p.Block, p.Tap, p.First = at, c.block, c.tap, c.first
 	}
+	return p, why
+}
+
+// formRows forms part k on rd's card named at ("" for the card holding its
+// block), and notes why where the card does not.
+func (s *Instance) formRows(k int, rd nn.RowsRunner, at string) bool {
+	c := &s.rowParts[k]
+	p, why := s.rowsPartAt(k, at)
 	if why == "" && !rd.PrepRows(p) {
 		why = "the device does not form it"
 		if er, ok := s.ld.(nn.ErrReporter); ok && er.Err() != "" {

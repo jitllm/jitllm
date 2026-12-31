@@ -132,6 +132,108 @@ func (g *GPU) ReleaseRows(p *nn.RowsPart) {
 	}
 }
 
+// AskRows asks each card the parts of ps run on for their forms side by side,
+// holding nothing (nn.RowsAsker): the PrepRows after find them made.
+func (g *GPU) AskRows(ps []*nn.RowsPart) {
+	g.askRows(0, ps)
+}
+
+// AskRows is GPU.AskRows under this session's device locks.
+func (s *gpuSession) AskRows(ps []*nn.RowsPart) {
+	defer s.leave(s.enter())
+	s.g.askRows(s.sid, ps)
+}
+
+// askRows is AskRows in session sid's view of the cards.
+func (g *GPU) askRows(sid uint64, ps []*nn.RowsPart) {
+	var ds []*devTier
+	var on [][]*nn.RowsPart
+	for _, p := range ps {
+		d := g.rowsDevice(sid, p)
+		if d == nil {
+			continue
+		}
+		i := slices.Index(ds, d)
+		if i < 0 {
+			ds, on, i = append(ds, d), append(on, nil), len(ds)
+		}
+		on[i] = append(on[i], p)
+	}
+	for i, d := range ds {
+		if v := d.as(sid); v != nil {
+			v.askRows(on[i])
+			v.done()
+		}
+	}
+}
+
+// askRows asks the composer for each width of each of ps side by side,
+// holding nothing: their tensors are not on the card yet, so each form is
+// asked by the formats servedRows binds them in (rowsFormats).
+func (g *devTier) askRows(ps []*nn.RowsPart) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	was := g.prewarming
+	g.prewarming = true
+	defer func() { g.prewarming = was }()
+	n0 := g.composerRuns()
+	g.askAhead(func() {
+		for _, p := range ps {
+			if rowsRefused(p) != "" {
+				continue
+			}
+			formats, ok := rowsFormats(p)
+			if !ok {
+				continue
+			}
+			for _, w := range rowsWidths(p) {
+				sk := servedKey{kind: p.Kind(), graph: p.Graph, rows: w, onRows: true}
+				if g.served[sk] != nil {
+					continue
+				}
+				g.servedFor(sk, func() (composedPart, error) {
+					return composedPart{kind: sk.kind, graph: p.Graph, formats: formats, apart: true}, nil
+				})
+			}
+		}
+	})
+	g.FormedAhead += g.composerRuns() - n0
+}
+
+// rowsRefused is why a card forms no part p, which PrepRows states; "" for
+// none.
+func rowsRefused(p *nn.RowsPart) string {
+	if len(p.Graph.In) == 0 {
+		return "the rows part reads no rows a call hands the card, only the call's words"
+	}
+	return ""
+}
+
+// rowsFormats is the format servedRows binds each tensor of p in, read from
+// p alone; false where one has none, which PrepRows states.
+func rowsFormats(p *nn.RowsPart) (map[jlm.Role]jlm.Type, bool) {
+	fs := map[jlm.Role]jlm.Type{}
+	for _, o := range p.Graph.Ops {
+		for _, b := range o.Weight {
+			if w, ok := p.Weights[b.Role]; ok {
+				q, ok := quantOf(w.T)
+				if !ok {
+					return nil, false
+				}
+				if fs[b.Role], ok = jlmType(q); !ok {
+					return nil, false
+				}
+				continue
+			}
+			if len(p.Vectors[b.Role]) == 0 {
+				return nil, false
+			}
+			fs[b.Role] = jlm.TypeF32
+		}
+	}
+	return fs, true
+}
+
 // ReleaseRows is GPU.ReleaseRows under this session's device locks.
 func (s *gpuSession) ReleaseRows(p *nn.RowsPart) {
 	defer s.leave(s.enter())
@@ -153,8 +255,8 @@ func (g *devTier) PrepRows(p *nn.RowsPart) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	defer g.scratchWin().close()
-	if len(p.Graph.In) == 0 {
-		g.fail("the rows part reads no rows a call hands the card, only the call's words")
+	if why := rowsRefused(p); why != "" {
+		g.fail(why)
 		return false
 	}
 	g.rows.busy = true
