@@ -76,9 +76,10 @@ type File struct {
 	direct *os.File
 	meta   []byte // header through fingerprint; decodeKV slices Raw out of it
 	// extent[i] is how much of page i its tensors use, rounded up to Align:
-	// what a frame for it holds and what the budget is charged. A page on
-	// disk is the largest block's size, so a smaller block's tail is padding
-	// nothing reads. Nil means every page is its array's full size.
+	// what a frame for it holds and what the budget is charged. A block
+	// page's slot is its own block's already; an expert page's is the widest
+	// bank's, so a narrower bank's tail is padding nothing reads. Nil means
+	// every page is its slot.
 	extent []uint64
 	// expOwner[i] is the block page whose routed bank expert page i holds,
 	// -1 for an expert page no bank reaches (WeightsPage). Filled beside
@@ -635,8 +636,8 @@ func (f *File) LargestPage() uint64 {
 // measureExtents fills f.extent from the tensor table: for each page, the
 // furthest byte any of its tensors reaches, rounded up to Align so a page-in
 // stays a direct read. Every expert page of a block holds that block's
-// sheets, so its extent is the block's; the page size is the widest block's,
-// and a block of narrower formats leaves the rest of its pages unread.
+// sheets, so its extent is the block's; the expert page size is the widest
+// bank's, and a block of narrower formats leaves the rest of its pages unread.
 func (f *File) measureExtents() error {
 	ext := make([]uint64, f.NPages())
 	own := make([]int32, f.H.NExpPages)
