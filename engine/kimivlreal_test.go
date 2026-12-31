@@ -66,9 +66,9 @@ func TestKimiVLRealMatchesMoonshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pixelRec(m).Graphs = swapped
+	setPixelGraphs(m, swapped)
 	bad := encode()
-	pixelRec(m).Graphs = tg
+	setPixelGraphs(m, tg)
 	nb, _ := nmseOf(bad, g.Image.EmbdA8)
 	if !(nb > 10*5e-3) {
 		t.Fatalf("VIOLATION: the rotary's axes swapped read NMSE %.3e against a clean %.3e", nb, a8)

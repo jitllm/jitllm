@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path/filepath"
 	"sort"
 	"unsafe"
 
@@ -109,6 +110,10 @@ func withGGUF(src, mmproj string, o options, use func(*meta.File, *source) error
 func buildGGUF(f, vf *meta.File, src, mmproj string, o options) (*source, error) {
 	if err := headAlone(f, src); err != nil {
 		return nil, err
+	}
+	if vf == nil && f.Arch() == towerArch {
+		return nil, fmt.Errorf("convert: %s is a projector, converted with the model its rows enter "+
+			"(jitllm convert MODEL.gguf %s OUT): %w", src, filepath.Base(src), ErrPart)
 	}
 	// What this file converts by: the statement handed in or the one beside
 	// it, ahead of the library (ggufStatements). A tower reads the library

@@ -90,9 +90,9 @@ func TestPaddleOCRVLPictureInputMatchesThePublisher(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", what, err)
 		}
-		pixelRec(m).Graphs = bad
+		setPixelGraphs(m, bad)
 		got := encode()
-		pixelRec(m).Graphs = tg
+		setPixelGraphs(m, tg)
 		nb, _ := nmseOf(got, g.Image.EmbdA8)
 		if !(nb > 10*2e-3) {
 			t.Fatalf("VIOLATION: %s reads NMSE %.3e against a clean %.3e", what, nb, nmse)

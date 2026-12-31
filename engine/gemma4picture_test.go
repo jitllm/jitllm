@@ -127,11 +127,11 @@ func TestGemma4PictureInputMatchesTransformers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pixelRec(m).Graphs = bad
+	setPixelGraphs(m, bad)
 	bs := testInstance(t, m, 64, WithKVF16(false))
 	brows, err := testEncodePicture(bs, img)
 	bs.Close()
-	pixelRec(m).Graphs = tg
+	setPixelGraphs(m, tg)
 	if err != nil {
 		t.Fatal(err)
 	}

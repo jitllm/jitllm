@@ -277,9 +277,9 @@ func TestGemma3nPictureInputMatchesTransformers(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", f.name, err)
 		}
-		pixelRec(m).Graphs = bad
+		setPixelGraphs(m, bad)
 		br := encode()
-		pixelRec(m).Graphs = tg
+		setPixelGraphs(m, tg)
 		nb, _ := nmseOf(br[:soft*D], g.Image.EmbdA8)
 		t.Logf("violation (%s): NMSE %.3e", f.name, nb)
 		if !(nb > 100*clean) || !(nb > 1e-3) {

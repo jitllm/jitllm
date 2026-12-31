@@ -82,11 +82,11 @@ func TestKimiVLPictureInputMatchesTransformers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pixelRec(m).Graphs = swapped
+	setPixelGraphs(m, swapped)
 	rs := testInstance(t, m, 64, openOpts...)
 	bad, err := testEncodePicture(rs, img)
 	rs.Close()
-	pixelRec(m).Graphs = tg
+	setPixelGraphs(m, tg)
 	if err != nil {
 		t.Fatal(err)
 	}

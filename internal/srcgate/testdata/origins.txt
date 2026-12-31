@@ -887,6 +887,7 @@ bug	engine/cpuserve.go	"block %d: its graph reads %d inputs and writes %d stream
 refusal	engine/cpuserve.go	"block %d reads block %d's history of %d positions a page in %d, beside its history's %d in %d"	a CPU form reads every history of rows it binds at one page geometry (composer.Step's Page and Keys, its history block's): another window's history, paged at its window, needs its own page in its layout (composer.History)
 input	engine/cpuserve.go	"block %d: the front end states no graph for it"	a block of a container the converter did not write: the census runs every one it writes
 bug	engine/cpuserve.go	"model: the composer does not serve the head on the CPU: %s"
+bug	engine/cpuserve.go	"model: the composer does not serve the head on the CPU: %s: %w"
 bug	engine/cputables.go	"model: the rotary tables have no device on this instance"
 fault	engine/cut.go	"engine: block %d's routed experts failed on the CPU device"
 context	engine/cut.go	"engine: block %d's routed experts: %w"

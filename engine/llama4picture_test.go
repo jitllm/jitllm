@@ -204,11 +204,11 @@ func TestLlama4PictureInputMatchesTransformers(t *testing.T) {
 	}
 	seg.Rope.Origin = 0
 	bad.Table = composer.TableGraph(seg.Rotary, 0)
-	pixelRec(m).Graphs = bad
+	setPixelGraphs(m, bad)
 	bs := testInstance(t, m, 64, WithKVF16(false))
 	brows, err := testEncodePicture(bs, img)
 	bs.Close()
-	pixelRec(m).Graphs = tg
+	setPixelGraphs(m, tg)
 	seg.Rope.Origin = 1
 	if err != nil {
 		t.Fatal(err)

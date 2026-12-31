@@ -86,7 +86,7 @@ func TestPhi4PictureInputMatchesTransformers(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		pixelRec(m).Graphs = bad
+		setPixelGraphs(m, bad)
 		return testInstance(t, m, 64, WithKVF16(false))
 	}
 	// The violations: BICUBIC in place of BILINEAR, and the table not
@@ -113,7 +113,7 @@ func TestPhi4PictureInputMatchesTransformers(t *testing.T) {
 	})
 	bad, _ := inputPixels(t, bs, img)
 	bs.Close()
-	pixelRec(m).Graphs = tg
+	setPixelGraphs(m, tg)
 	nb, _ := nmseOf(bad, g.Image.PX)
 	t.Logf("violation (BICUBIC): NMSE %.3e", nb)
 	if !(nb > 1e-6) {
@@ -138,7 +138,7 @@ func TestPhi4PictureInputMatchesTransformers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pixelRec(m).Graphs = flat
+	setPixelGraphs(m, flat)
 	ts := testInstance(t, m, 64, WithKVF16(false))
 	brows, err := testEncodePicture(ts, img)
 	if err != nil {
@@ -146,7 +146,7 @@ func TestPhi4PictureInputMatchesTransformers(t *testing.T) {
 	}
 	nt, _ := nmseOf(brows, g.Image.EmbdA8)
 	ts.Close()
-	pixelRec(m).Graphs = tg
+	setPixelGraphs(m, tg)
 	t.Logf("violation (the table not resized): NMSE %.3e", nt)
 	if !(nt > 10*clean && nt > 2e-3) {
 		t.Fatalf("VIOLATION: the table not resized reads NMSE %.3e against a clean %.3e", nt, clean)

@@ -65,6 +65,11 @@ func frontInput(n string) bool {
 	return false
 }
 
+// OverRequestRows says the program named n runs over rows a request brings:
+// an input, the rows a span writes, or a readout. Its dense tensors are
+// its own; no token block and no head reads them.
+func OverRequestRows(n string) bool { return frontInput(n) || n == FrontRows || n == FrontReadout }
+
 // frontRepeated says a model may state the program named n more than once.
 func frontRepeated(n string) bool { return n == FrontRows || n == FrontReadout || n == FrontTap }
 

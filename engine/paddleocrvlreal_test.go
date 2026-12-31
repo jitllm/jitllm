@@ -109,9 +109,9 @@ func TestPaddleOCRVLRealMatchesThePublisher(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pixelRec(m).Graphs = swapped
+	setPixelGraphs(m, swapped)
 	bad := encode()
-	pixelRec(m).Graphs = tg
+	setPixelGraphs(m, tg)
 	if nb, _ := nmseOf(bad, g.Image.Embd); !(nb > 10*picIn) {
 		t.Fatalf("VIOLATION: the rotary's axes swapped read NMSE %.3e against a clean %.3e", nb, picIn)
 	} else {

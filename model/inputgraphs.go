@@ -243,12 +243,13 @@ func (m *Model) bindInputBlocks(c *jlm.File) error {
 }
 
 // programRoles is the roles of the dense tensors the front table's programs
-// outside the taps bind: what no token block reads.
+// over a request's rows bind (jlm.OverRequestRows): what no token block and
+// no head reads.
 func programRoles(c *jlm.File) map[jlm.Role]bool {
 	out := map[jlm.Role]bool{}
 	f := &c.Config().Front
 	for i, name := range f.Names {
-		if name == jlm.FrontTap {
+		if !jlm.OverRequestRows(name) {
 			continue
 		}
 		g, err := graph.DecodeUnverified([]byte(f.Graphs[i]), -1)

@@ -4413,7 +4413,7 @@ func (s *Instance) forward(fill func() error) ([]float32, error) {
 			hidden = s.rows.hidden
 		}
 		if why := s.headRow(s.resid(), s.logits, hidden); why != nn.DeclineServes {
-			return nil, cpuHeadRefused(why)
+			return nil, s.cpuHeadRefused(why)
 		}
 	}
 	s.closeRuns(nil)

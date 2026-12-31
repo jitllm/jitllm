@@ -177,7 +177,13 @@ func pixelSquare(m *model.Model) uint32 {
 	return uint32(tg.Side * tg.Patch)
 }
 
-func pixelRec(m *model.Model) *inputRec             { return inputRecOf(m, jlm.FrontInputPixels) }
+func pixelRec(m *model.Model) *inputRec { return inputRecOf(m, jlm.FrontInputPixels) }
+
+// setPixelGraphs makes g the graphs the model's picture input runs, as a
+// violation plants them; the model's own go back the same way.
+func setPixelGraphs(m *model.Model, g *model.InputGraphs) {
+	m.Inputs[m.InputOf(jlm.FrontInputPixels)] = g
+}
 func pixelGraphs(m *model.Model) *model.InputGraphs { return graphsOf(m, jlm.FrontInputPixels) }
 func pcmGraphs(m *model.Model) *model.InputGraphs   { return graphsOf(m, jlm.FrontInputSamples) }
 func rowsGraphs(m *model.Model) *model.InputGraphs  { return graphsOf(m, jlm.FrontInputRows) }

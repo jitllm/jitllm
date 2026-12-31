@@ -40,7 +40,7 @@ func TestHowAnInputBecomesRowsIsStated(t *testing.T) {
 		{"a framing of the input's own rows", graph.Attrs{Hop: 160, MostSamples: 480000}, chain, "", ""},
 		{"a stepped input whose request names its frames", graph.Attrs{Asks: &jlm.Asks{Steps: 50, DefaultSteps: 50}}, chain, "", ""},
 		{"blocks of their own and no way to say how many rows", graph.Attrs{}, chain, "", "becomes no rows"},
-		{"a framing that bounds nothing", graph.Attrs{Hop: 160}, chain, "", "bounds it at none"},
+		{"a framing that bounds nothing", graph.Attrs{Hop: 160}, chain, "", "bounds them at none"},
 		{"a geometry and a readout, which are two answers", pic(graph.Attrs{}), nil, "x", "states both"},
 		{"a video read by repeating blocks", pic(graph.Attrs{Video: video}), nil, "", ""},
 		{"a video read by blocks of their own", pic(graph.Attrs{Video: video}), chain, "", "video"},

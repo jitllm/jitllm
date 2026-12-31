@@ -70,13 +70,18 @@ func (c *Config) ModelGeom() Geom {
 		NFFN: c.NFFN, Norm: norm, Eps: c.RMSEps, AttnScale: c.AttnScale, KeepsHistory: true}
 }
 
-// historyBlocks is HistoryBlocks for a config that may state neither
-// records nor graphs: then every block that shares a page (WeightsOf), or
-// a block for every page, keeps a history.
+// historyBlocks is the blocks keeping a history that read a page of the
+// pages there are: every block that shares a page (WeightsOf), or else
+// those HistoryBlocks states up to the pages, or a block for every page in
+// a config that states neither records nor graphs. A block past the pages
+// is refused where its graph is bound.
 func (c *Config) historyBlocks(pages int) int {
+	stated := len(c.Geoms) != 0 || len(c.Blocks.Of) != 0
 	switch {
-	case len(c.Geoms) != 0 || len(c.Blocks.Of) != 0:
+	case stated && len(c.WeightsOf) != 0:
 		return c.HistoryBlocks()
+	case stated:
+		return min(c.HistoryBlocks(), pages)
 	case len(c.WeightsOf) != 0:
 		return len(c.WeightsOf)
 	}

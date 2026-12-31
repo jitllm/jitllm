@@ -122,11 +122,11 @@ func TestJanusPictureInputMatchesTransformers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pixelRec(m).Graphs = black
+	setPixelGraphs(m, black)
 	bs := testInstance(t, m, 64, WithKVF16(false))
 	bad, _ := inputPixels(t, bs, readPNG(testmodels.Path("minicpmv/photo896x448.png")))
 	bs.Close()
-	pixelRec(m).Graphs = tg
+	setPixelGraphs(m, tg)
 	want := readF32(filepath.Join(gold, "photo896x448.px"), 384*384*3)
 	off := 0
 	for i, w := range want {

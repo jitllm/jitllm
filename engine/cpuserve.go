@@ -26,9 +26,19 @@ import (
 // over the instance's pool. Every block step on the CPU is counted served or
 // declined by name (CPUBlockSteps), as the tier counts a card's.
 
+// headComposerErr is a head device that keeps the composer's error for a
+// head it formed none of.
+type headComposerErr interface {
+	ComposerErr() error
+}
+
 // cpuHeadRefused is the composer's decline of the head on the CPU as the
-// step's error, as blockRefusal is a block's.
-func cpuHeadRefused(why nn.Decline) error {
+// step's error, as blockRefusal is a block's, with the composer's own error
+// where the head kept one.
+func (s *Instance) cpuHeadRefused(why nn.Decline) error {
+	if h, ok := s.heads.(headComposerErr); ok && h.ComposerErr() != nil {
+		return fmt.Errorf("model: the composer does not serve the head on the CPU: %s: %w", nn.DeclineName(int(why)), h.ComposerErr())
+	}
 	return fmt.Errorf("model: the composer does not serve the head on the CPU: %s", nn.DeclineName(int(why)))
 }
 

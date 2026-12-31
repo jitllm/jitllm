@@ -749,7 +749,7 @@ func (s *Instance) prefillSrc(slot int, src rowSrc, from, to int) ([]float32, er
 		why = s.headRow(s.resid(), s.logits, nil)
 	}
 	if why != nn.DeclineServes {
-		return nil, cpuHeadRefused(why)
+		return nil, s.cpuHeadRefused(why)
 	}
 	// A page the store could not return fails the request. See kvCache.faultIn.
 	if err := s.kvCheck(); err != nil {
