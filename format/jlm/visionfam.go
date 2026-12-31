@@ -4,183 +4,171 @@ package jlm
 // count up from below: a role number is the container's forever, and the two
 // sets cannot meet by accident.
 const (
-	// RoleVMerge is a learned patch merger: one matrix, NEmbd*Scale^2 ->
+	// RolePatchMerger is a learned patch merger: one matrix, NEmbd*Scale^2 ->
 	// NEmbd, no bias, over the Scale x Scale patches the shuffle groups. The
 	// source reads them channel-major (torch's unfold); the converter permutes
 	// its columns into the shuffle's order, patch-major, dy outer and dx inner.
-	RoleVMerge Role = 65535
-	// RoleVImgBreak is the [IMG_BREAK] token's embedding, one text-width row
+	RolePatchMerger Role = 65535
+	// RoleImgBreak is the [IMG_BREAK] token's embedding, one text-width row
 	// the head writes after every merged grid row but the last. A GGUF's
 	// mmproj carries a copy of the text model's row, unquantized, which
 	// is the row the reference looks up.
-	RoleVImgBreak Role = 65534
-	// RoleVProj3 is a projector's third matrix, after RoleVProj and
-	// RoleVProj2: a projector after an adapter's two matrices.
-	RoleVProj3 Role = 65533
+	RoleImgBreak Role = 65534
+	// RoleProj3 is a projector's third matrix, after RoleProj and
+	// RoleProj2: a projector after an adapter's two matrices.
+	RoleProj3 Role = 65533
 	// A sandwich-normed tower block: the norms after the attention and
 	// after the MLP, and the per-head q and k norms, one HeadDim vector each.
-	RoleVPostAttnNorm Role = 65532
-	RoleVPostFFNNorm  Role = 65531
-	RoleVAttnQNorm    Role = 65530
-	RoleVAttnKNorm    Role = 65529
-	// RoleVClamp is a block's clipped linears' bounds, 28 floats: for q, k,
+	// RoleClamp is a block's clipped linears' bounds, 28 floats: for q, k,
 	// v, the attention output, the MLP's gate, up and down in that order,
 	// the input's minimum and maximum and the output's. A bound the file
 	// does not state is infinite.
-	RoleVClamp Role = 65528
-	// RoleVStdBias and RoleVStdScale standardise the pooled rows,
+	RoleClamp Role = 65528
+	// RoleStdBias and RoleStdScale standardise the pooled rows,
 	// (x - bias) * scale.
-	RoleVStdBias  Role = 65527
-	RoleVStdScale Role = 65526
+	RoleStdBias  Role = 65527
+	RoleStdScale Role = 65526
 
 	// A convolutional tower's blocks (Statement.Chain). Each convolution's
 	// weight is tap-major: a full or pointwise one a matrix whose k is (ky,
 	// kx, c), a depthwise filter K*K rows of channels. Every norm is an
 	// RMSNorm over a position's channels; a block's layer scale is folded
 	// into the norm or matrix it follows.
-	RoleVConvStem     Role = 65525 // the stem's 3x3 stride-2 convolution
-	RoleVConvStemBias Role = 65524
-	RoleVConvStemNorm Role = 65523
+	RoleConvStem     Role = 65525 // the stem's 3x3 stride-2 convolution
+	RoleConvStemBias Role = 65524
+	RoleConvStemNorm Role = 65523
 	// An edge residual: a full convolution, a norm and GELU, a pointwise
 	// one, a norm.
-	RoleVEdgeExp   Role = 65522
-	RoleVEdgeNorm1 Role = 65521
-	RoleVEdgePwl   Role = 65520
-	RoleVEdgeNorm2 Role = 65519
+	RoleEdgeExp   Role = 65522
+	RoleEdgeNorm1 Role = 65521
+	RoleEdgePwl   Role = 65520
+	RoleEdgeNorm2 Role = 65519
 	// A universal inverted residual: an optional depthwise start and its
 	// norm, a pointwise expansion, a norm and GELU, an optional depthwise
 	// middle with its norm and GELU, a pointwise projection and its norm.
-	RoleVInvDwStart     Role = 65518
-	RoleVInvDwStartNorm Role = 65517
-	RoleVInvPwExp       Role = 65516
-	RoleVInvPwExpNorm   Role = 65515
-	RoleVInvDwMid       Role = 65514
-	RoleVInvDwMidNorm   Role = 65513
-	RoleVInvPwProj      Role = 65512
-	RoleVInvPwProjNorm  Role = 65511
+	RoleInvDwStart     Role = 65518
+	RoleInvDwStartNorm Role = 65517
+	RoleInvPwExp       Role = 65516
+	RoleInvPwExpNorm   Role = 65515
+	RoleInvDwMid       Role = 65514
+	RoleInvDwMidNorm   Role = 65513
+	RoleInvPwProj      Role = 65512
+	RoleInvPwProjNorm  Role = 65511
 	// Multi-query attention's key and value downsample, a depthwise filter
-	// and a norm each; its projections are RoleVAttnQ/K/V/Out and its block
-	// norm RoleVAttnNorm.
-	RoleVKDown     Role = 65510
-	RoleVKDownNorm Role = 65509
-	RoleVVDown     Role = 65508
-	RoleVVDownNorm Role = 65507
-	// RoleVStagePlace is a block's place, {stage, index in the stage}: the
+	// and a norm each; its projections are RoleAttnQ/K/V/Out and its block
+	// norm RoleAttnNorm.
+	RoleKeyDown     Role = 65510
+	RoleKeyDownNorm Role = 65509
+	RoleValueDown     Role = 65508
+	RoleValueDownNorm Role = 65507
+	// RoleStagePlace is a block's place, {stage, index in the stage}: the
 	// first block of a stage downsamples, and the fusion adapter reads the
 	// last blocks of the last two stages.
-	RoleVStagePlace Role = 65506
+	RoleStagePlace Role = 65506
 	// The fusion adapter's FFN and its closing norm. The embedder's norm
-	// before its matrix is RoleVProjNorm, then RoleVProj.
-	RoleVFusionExp      Role = 65505
-	RoleVFusionExpNorm  Role = 65504
-	RoleVFusionProj     Role = 65503
-	RoleVFusionProjNorm Role = 65502
-	RoleVFusionNorm     Role = 65501
-	// RoleVMarkerEmbd is the text embedding of a tower's marker tokens (an
+	// before its matrix is RoleProjNorm, then RoleProj.
+	RoleFusionExp      Role = 65505
+	RoleFusionExpNorm  Role = 65504
+	RoleFusionProj     Role = 65503
+	RoleFusionProjNorm Role = 65502
+	RoleFusionNorm     Role = 65501
+	// RoleMarkerEmbd is the text embedding of a tower's marker tokens (an
 	// end-of-image marker and the image placeholder), [128][text width]:
 	// the embedder's own table through its norm, its matrix and its
 	// unweighted norm, which transformers puts in place of the text table's
-	// rows for every id from RoleVMarkerOffset on. The converter computes it
+	// rows for every id from RoleMarkerOffset on. The converter computes it
 	// once; the reader takes those ids' rows from it, unscaled.
-	RoleVMarkerEmbd   Role = 65499
-	RoleVMarkerOffset Role = 65498
-	// RoleVTileMarks is a tiled picture's marker rows, [rows][text width]:
+	RoleMarkerEmbd   Role = 65499
+	RoleMarkerOffset Role = 65498
+	// RoleTileMarks is a tiled picture's marker rows, [rows][text width]:
 	// the text table's rows of the tokens that stand before each tile and
 	// before its thumbnail (a marker gather), copied at conversion.
-	RoleVTileMarks Role = 65495
-	// RoleVRsPosAxes is the resampler's key positions as two tables of the
+	RoleTileMarks Role = 65495
+	// RoleResamplerPosAxes is the resampler's key positions as two tables of the
 	// same length, [2*length][D]: row x of the first the column's sin and
 	// cos over the first half, row y of the second the row's over the
 	// second (two axis gathers added), written at conversion (resampler.py's
 	// get_2d_sincos_pos_embed, for any grid a picture's piece reaches).
-	RoleVRsPosAxes Role = 65494
-	// RoleVPatchEmbd2 is a two-frame patch embedding's second plane, in
-	// RoleVPatchEmbd's layout, which holds the planes' sum: a video's pair of
+	RoleResamplerPosAxes Role = 65494
+	// RolePatchEmbd2 is a two-frame patch embedding's second plane, in
+	// RolePatchEmbd's layout, which holds the planes' sum: a video's pair of
 	// frames x0, x1 runs as x0*(W0+W1) + (x1-x0)*W1 (Video.Entry).
-	RoleVPatchEmbd2 Role = 65493
+	RolePatchEmbd2 Role = 65493
 )
 
 func visionFamRoleName(r Role) (string, bool) {
 	switch r {
-	case RoleVMerge:
+	case RolePatchMerger:
 		return "mm.patch_merger", true
-	case RoleVImgBreak:
+	case RoleImgBreak:
 		return "v.token_embd.img_break", true
-	case RoleVTileMarks:
+	case RoleTileMarks:
 		return "v.token_embd.tile_marks", true
-	case RoleVRsPosAxes:
+	case RoleResamplerPosAxes:
 		return "resampler.pos_axes", true
-	case RoleVPatchEmbd2:
+	case RolePatchEmbd2:
 		return "v.patch_embd.weight.1", true
-	case RoleVProj3:
+	case RoleProj3:
 		return "mm.model.fc", true
-	case RoleVPostAttnNorm:
-		return "v.attn_post_norm", true
-	case RoleVPostFFNNorm:
-		return "v.ffn_post_norm", true
-	case RoleVAttnQNorm:
-		return "v.attn_q_norm", true
-	case RoleVAttnKNorm:
-		return "v.attn_k_norm", true
-	case RoleVClamp:
+	case RoleClamp:
 		return "v.clamp", true
-	case RoleVStdBias:
+	case RoleStdBias:
 		return "v.std_bias", true
-	case RoleVStdScale:
+	case RoleStdScale:
 		return "v.std_scale", true
-	case RoleVConvStem:
+	case RoleConvStem:
 		return "v.conv_stem.conv", true
-	case RoleVConvStemBias:
+	case RoleConvStemBias:
 		return "v.conv_stem.conv.bias", true
-	case RoleVConvStemNorm:
+	case RoleConvStemNorm:
 		return "v.conv_stem.bn", true
-	case RoleVEdgeExp:
+	case RoleEdgeExp:
 		return "v.conv_exp", true
-	case RoleVEdgeNorm1:
+	case RoleEdgeNorm1:
 		return "v.bn1", true
-	case RoleVEdgePwl:
+	case RoleEdgePwl:
 		return "v.conv_pwl", true
-	case RoleVEdgeNorm2:
+	case RoleEdgeNorm2:
 		return "v.bn2", true
-	case RoleVInvDwStart:
+	case RoleInvDwStart:
 		return "v.dw_start.conv", true
-	case RoleVInvDwStartNorm:
+	case RoleInvDwStartNorm:
 		return "v.dw_start.bn", true
-	case RoleVInvPwExp:
+	case RoleInvPwExp:
 		return "v.pw_exp.conv", true
-	case RoleVInvPwExpNorm:
+	case RoleInvPwExpNorm:
 		return "v.pw_exp.bn", true
-	case RoleVInvDwMid:
+	case RoleInvDwMid:
 		return "v.dw_mid.conv", true
-	case RoleVInvDwMidNorm:
+	case RoleInvDwMidNorm:
 		return "v.dw_mid.bn", true
-	case RoleVInvPwProj:
+	case RoleInvPwProj:
 		return "v.pw_proj.conv", true
-	case RoleVInvPwProjNorm:
+	case RoleInvPwProjNorm:
 		return "v.pw_proj.bn", true
-	case RoleVKDown:
+	case RoleKeyDown:
 		return "v.attn.key.down_conv", true
-	case RoleVKDownNorm:
+	case RoleKeyDownNorm:
 		return "v.attn.key.norm", true
-	case RoleVVDown:
+	case RoleValueDown:
 		return "v.attn.value.down_conv", true
-	case RoleVVDownNorm:
+	case RoleValueDownNorm:
 		return "v.attn.value.norm", true
-	case RoleVStagePlace:
+	case RoleStagePlace:
 		return "v.mn_geom", true
-	case RoleVFusionExp:
+	case RoleFusionExp:
 		return "v.msfa.ffn.pw_exp.conv", true
-	case RoleVFusionExpNorm:
+	case RoleFusionExpNorm:
 		return "v.msfa.ffn.pw_exp.bn", true
-	case RoleVFusionProj:
+	case RoleFusionProj:
 		return "v.msfa.ffn.pw_proj.conv", true
-	case RoleVFusionProjNorm:
+	case RoleFusionProjNorm:
 		return "v.msfa.ffn.pw_proj.bn", true
-	case RoleVFusionNorm:
+	case RoleFusionNorm:
 		return "v.msfa.norm", true
-	case RoleVMarkerEmbd:
+	case RoleMarkerEmbd:
 		return "mm.hard_embd", true
-	case RoleVMarkerOffset:
+	case RoleMarkerOffset:
 		return "mm.hard_offset", true
 	}
 	return "", false
@@ -197,12 +185,11 @@ func visionFamRole(r Role) bool {
 // reader copies out at load.
 func visionFamExpanded(r Role) bool {
 	switch r {
-	case RoleVImgBreak, RoleVPostAttnNorm, RoleVPostFFNNorm, RoleVAttnQNorm, RoleVAttnKNorm,
-		RoleVClamp, RoleVStdBias, RoleVStdScale,
-		RoleVConvStemBias, RoleVConvStemNorm, RoleVEdgeNorm1, RoleVEdgeNorm2, RoleVInvDwStart, RoleVInvDwStartNorm,
-		RoleVInvPwExpNorm, RoleVInvDwMid, RoleVInvDwMidNorm, RoleVInvPwProjNorm, RoleVKDown,
-		RoleVKDownNorm, RoleVVDown, RoleVVDownNorm, RoleVStagePlace, RoleVFusionExpNorm,
-		RoleVFusionProjNorm, RoleVFusionNorm, RoleVMarkerEmbd, RoleVMarkerOffset:
+	case RoleImgBreak, RoleClamp, RoleStdBias, RoleStdScale,
+		RoleConvStemBias, RoleConvStemNorm, RoleEdgeNorm1, RoleEdgeNorm2, RoleInvDwStart, RoleInvDwStartNorm,
+		RoleInvPwExpNorm, RoleInvDwMid, RoleInvDwMidNorm, RoleInvPwProjNorm, RoleKeyDown,
+		RoleKeyDownNorm, RoleValueDown, RoleValueDownNorm, RoleStagePlace, RoleFusionExpNorm,
+		RoleFusionProjNorm, RoleFusionNorm, RoleMarkerEmbd, RoleMarkerOffset:
 		return true
 	}
 	return false

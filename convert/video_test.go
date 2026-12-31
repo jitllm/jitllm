@@ -40,7 +40,7 @@ func TestQwen3VLStatesItsVideo(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	v, gs := statedFor(f, jlm.ReadsPixels), tableFor(f, jlm.ReadsPixels)
+	v, gs := statedFor(f, readsPixels), tableFor(f, readsPixels)
 	if v == nil || v.Video == nil {
 		t.Fatal("the container states no video")
 	}
@@ -81,11 +81,11 @@ func TestQwen3VLStatesItsVideo(t *testing.T) {
 		}
 	}
 	binds := graphRoles(t, gs.Video())
-	if !slices.Contains(binds, jlm.RoleVPatchEmbd2) || !slices.Contains(binds, jlm.RoleVPatchEmbd) {
+	if !slices.Contains(binds, jlm.RolePatchEmbd2) || !slices.Contains(binds, jlm.RolePatchEmbd) {
 		t.Fatalf("the video's entry binds %v", binds)
 	}
-	sum, ok1 := f.Find(jlm.RoleVPatchEmbd, jlm.DenseBlock, -1)
-	second, ok2 := f.Find(jlm.RoleVPatchEmbd2, jlm.DenseBlock, -1)
+	sum, ok1 := f.Find(jlm.RolePatchEmbd, jlm.DenseBlock, -1)
+	second, ok2 := f.Find(jlm.RolePatchEmbd2, jlm.DenseBlock, -1)
 	if !ok1 || !ok2 {
 		t.Fatalf("the container holds the sum %v and the second plane %v", ok1, ok2)
 	}
@@ -103,7 +103,7 @@ func TestQwen3VLStatesItsVideo(t *testing.T) {
 	if bytes.Equal(a, b) {
 		t.Fatal("the second plane holds the sum")
 	}
-	if _, ok := f.Find(jlm.RoleVPatchEmbd, jlm.DenseBlock, 1); ok {
+	if _, ok := f.Find(jlm.RolePatchEmbd, jlm.DenseBlock, 1); ok {
 		t.Fatal("the second plane is held twice")
 	}
 }
@@ -150,7 +150,7 @@ func TestQwen2VLStatesItsVideo(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer f.Close()
-			v, gs := statedFor(f, jlm.ReadsPixels), tableFor(f, jlm.ReadsPixels)
+			v, gs := statedFor(f, readsPixels), tableFor(f, readsPixels)
 			if v == nil || v.Video == nil {
 				t.Fatal("the container states no video")
 			}
@@ -166,10 +166,10 @@ func TestQwen2VLStatesItsVideo(t *testing.T) {
 				holdVideo(t, vid, []videoCase{vc}, wholeSeconds)
 			}
 			binds := graphRoles(t, gs.Video())
-			if !slices.Contains(binds, jlm.RoleVPatchEmbd2) || !slices.Contains(binds, jlm.RoleVPatchEmbd) {
+			if !slices.Contains(binds, jlm.RolePatchEmbd2) || !slices.Contains(binds, jlm.RolePatchEmbd) {
 				t.Fatalf("the video's entry binds %v", binds)
 			}
-			if _, ok := f.Find(jlm.RoleVPatchEmbd2, jlm.DenseBlock, -1); !ok {
+			if _, ok := f.Find(jlm.RolePatchEmbd2, jlm.DenseBlock, -1); !ok {
 				t.Fatal("the container holds no second plane")
 			}
 		})
@@ -203,7 +203,7 @@ func TestGLM4VStatesItsVideo(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer f.Close()
-			v, gs := statedFor(f, jlm.ReadsPixels), tableFor(f, jlm.ReadsPixels)
+			v, gs := statedFor(f, readsPixels), tableFor(f, readsPixels)
 			if v == nil || v.Video == nil {
 				t.Fatal("the container states no video")
 			}
@@ -249,7 +249,7 @@ func TestGLM4VStatesItsVideo(t *testing.T) {
 			}
 			binds := graphRoles(t, gs.Video())
 			resampled := slices.Contains(storedKinds(t, gs.Video()), "pos_resample")
-			if !slices.Contains(binds, jlm.RoleVPatchEmbd2) || !slices.Contains(binds, jlm.RoleVEmbdNorm) || !resampled {
+			if !slices.Contains(binds, jlm.RolePatchEmbd2) || !slices.Contains(binds, jlm.RolePatchEmbdNorm) || !resampled {
 				t.Fatalf("the video's entry binds %v, its table resampled %v", binds, resampled)
 			}
 			voc, err := tok.New(f.Vocab())
@@ -301,7 +301,7 @@ func TestGemma4StatesItsVideo(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	v := statedFor(f, jlm.ReadsPixels)
+	v := statedFor(f, readsPixels)
 	if v == nil || v.Video == nil {
 		t.Fatal("the container states no video")
 	}
@@ -361,7 +361,7 @@ func TestSmolVLMStatesItsVideo(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	v := statedFor(f, jlm.ReadsPixels)
+	v := statedFor(f, readsPixels)
 	if v == nil || v.Video == nil {
 		t.Fatal("the container states no video")
 	}

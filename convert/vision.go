@@ -24,9 +24,9 @@ import (
 // lookup, cheap to keep exact).
 func towerMatrix(r jlm.Role) bool {
 	switch r {
-	case jlm.RoleVConvStem, jlm.RoleVEdgeExp, jlm.RoleVEdgePwl, jlm.RoleVInvPwExp,
-		jlm.RoleVInvPwProj, jlm.RoleVFusionExp, jlm.RoleVFusionProj,
-		jlm.RoleVPatchEmbd, jlm.RoleVPatchEmbd2, jlm.RoleVAttnQ, jlm.RoleVAttnK, jlm.RoleVAttnV, jlm.RoleVAttnOut, jlm.RoleVFC1, jlm.RoleVFC2, jlm.RoleVFFNGate, jlm.RoleVProj, jlm.RoleVProj2, jlm.RoleVProj3, jlm.RoleVMerge, jlm.RoleVRsKV, jlm.RoleVRsQ, jlm.RoleVRsK, jlm.RoleVRsV, jlm.RoleVRsOut, jlm.RoleVRsProj, jlm.RoleVDsFC1, jlm.RoleVDsFC2, jlm.RoleVMergeConv, jlm.RoleVProjGate, jlm.RoleVProjUp, jlm.RoleVProjDown:
+	case jlm.RoleConvStem, jlm.RoleEdgeExp, jlm.RoleEdgePwl, jlm.RoleInvPwExp,
+		jlm.RoleInvPwProj, jlm.RoleFusionExp, jlm.RoleFusionProj,
+		jlm.RolePatchEmbd, jlm.RolePatchEmbd2, roleVAttnQ, roleVAttnK, roleVAttnV, roleVAttnOut, roleVFC1, roleVFC2, roleVFFNGate, jlm.RoleProj, jlm.RoleProj2, jlm.RoleProj3, jlm.RolePatchMerger, jlm.RoleResamplerKV, jlm.RoleResamplerQ, jlm.RoleResamplerK, jlm.RoleResamplerV, jlm.RoleResamplerOut, jlm.RoleResamplerProj, jlm.RoleDownsampleUp, jlm.RoleDownsampleDown, jlm.RoleMergeConv, jlm.RoleProjGate, jlm.RoleProjUp, jlm.RoleProjDown:
 		return true
 	}
 	return false
@@ -235,7 +235,7 @@ func f32ToF16(f float32) uint16 {
 func foldPatchPlanes(s *source) error {
 	var base *jlm.Tensor
 	for i := range s.Tensors {
-		if s.Tensors[i].Role == jlm.RoleVPatchEmbd && s.Tensors[i].Index < 0 {
+		if s.Tensors[i].Role == jlm.RolePatchEmbd && s.Tensors[i].Index < 0 {
 			base = &s.Tensors[i]
 			break
 		}
@@ -244,7 +244,7 @@ func foldPatchPlanes(s *source) error {
 	var folded int
 	for i := range s.Tensors {
 		t := &s.Tensors[i]
-		if t.Role != jlm.RoleVPatchEmbd || t.Index < 0 {
+		if t.Role != jlm.RolePatchEmbd || t.Index < 0 {
 			keep = append(keep, *t)
 			continue
 		}
@@ -261,7 +261,7 @@ func foldPatchPlanes(s *source) error {
 			return fmt.Errorf("convert: %s + %s: %w", base.Name, t.Name, err)
 		}
 		base.Data = sum
-		t.Role, t.Index = jlm.RoleVPatchEmbd2, -1
+		t.Role, t.Index = jlm.RolePatchEmbd2, -1
 		keep = append(keep, *t)
 		folded++
 	}

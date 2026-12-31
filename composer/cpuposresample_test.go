@@ -79,9 +79,9 @@ func TestComposedCPUPosResampleFollowsTheReference(t *testing.T) {
 		b := graph.NewBlock(-1)
 		b.In("x", e)
 		b.Out(b.Emit(graph.OpPosResample, nil, []graph.Result{{Name: "pos", Width: e}},
-			[]graph.Binding{{Role: jlm.RoleVPosEmbd, K: e, Rows: S * S}},
+			[]graph.Binding{{Role: jlm.RolePatchPosEmbd, K: e, Rows: S * S}},
 			graph.Attrs{Span: S, Width: c.m, Window: c.win, Chain: graph.ChainAligned, Filter: graph.FilterLinear}, nil, nil)[0])
-		_, codes, err := r.Form(Request{Graph: b.G, Formats: map[jlm.Role]jlm.Type{jlm.RoleVPosEmbd: jlm.TypeF32},
+		_, codes, err := r.Form(Request{Graph: b.G, Formats: map[jlm.Role]jlm.Type{jlm.RolePatchPosEmbd: jlm.TypeF32},
 			Step: Step{Rows: n, Page: 64, Keys: 1, ActWindow: 32}, Device: dev, Apart: true})
 		if err != nil {
 			t.Fatalf("%+v: %v", c, err)
@@ -205,9 +205,9 @@ func TestComposedCPUPosResampleCubic(t *testing.T) {
 		b := graph.NewBlock(-1)
 		b.In("x", e)
 		b.Out(b.Emit(graph.OpPosResample, nil, []graph.Result{{Name: "pos", Width: e}},
-			[]graph.Binding{{Role: jlm.RoleVPosEmbd, K: e, Rows: S * S}},
+			[]graph.Binding{{Role: jlm.RolePatchPosEmbd, K: e, Rows: S * S}},
 			graph.Attrs{Span: S, Width: c.m, Chain: graph.ChainHalfPixel, Filter: graph.FilterCubic}, nil, nil)[0])
-		_, codes, err := r.Form(Request{Graph: b.G, Formats: map[jlm.Role]jlm.Type{jlm.RoleVPosEmbd: jlm.TypeF32},
+		_, codes, err := r.Form(Request{Graph: b.G, Formats: map[jlm.Role]jlm.Type{jlm.RolePatchPosEmbd: jlm.TypeF32},
 			Step: Step{Rows: n, Page: 64, Keys: 1, ActWindow: 32}, Device: dev, Apart: true})
 		if err != nil {
 			t.Fatalf("%+v: %v", c, err)

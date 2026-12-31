@@ -85,19 +85,19 @@ func programValid(g *Graph) error {
 	}
 	a := &w.Attr
 	switch a.To {
-	case WriteBlock, WriteAdd:
+	case WriteBlock, WriteAdd, WriteOut:
 		if a.Of < 0 {
-			return fmt.Errorf("graph: a program writes block %d", a.Of)
+			return fmt.Errorf("graph: a program writes its rows at block %d", a.Of)
 		}
-	case WritePrompt, WriteOut:
+	case WritePrompt:
 	default:
 		return fmt.Errorf("graph: a program writes its rows to place %d", a.To)
 	}
 	if len(w.In) != 1 || len(w.Out) != 0 {
 		return fmt.Errorf("graph: a program's output op reads %d values and writes %d", len(w.In), len(w.Out))
 	}
-	if len(a.From) != len(g.In) {
-		return fmt.Errorf("graph: a program reads %d inputs and names %d sources", len(g.In), len(a.From))
+	if len(a.From) != 0 && (len(a.From) != len(g.In) || g.InputOp() != nil) {
+		return fmt.Errorf("graph: a program reads %d inputs and names %d blocks' rows for them", len(g.In), len(a.From))
 	}
 	for _, f := range a.From {
 		if f < jlm.ChainBounds {

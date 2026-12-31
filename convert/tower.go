@@ -13,7 +13,7 @@ import (
 )
 
 // statedTower is the tower s carries written down as its reference runs it
-// (jlm.Statement), as the projector library states it (libraryTower), so the
+// (inputStatement), as the projector library states it (libraryTower), so the
 // engine knows no family.
 //
 // A projector no entry states is REFUSED here, naming what it lacks: a
@@ -21,7 +21,7 @@ import (
 // build nor a file beside the model states, and converting it wrote a
 // container whose picture blocks state nothing -- a model that fails to open,
 // hours later, on the absence rather than on the name.
-func statedTower(s *source, src jinja.Value, o options) (*jlm.Statement, error) {
+func statedTower(s *source, src jinja.Value, o options) (*inputStatement, error) {
 	if s.front == nil {
 		return nil, nil
 	}
@@ -57,7 +57,7 @@ func statedTower(s *source, src jinja.Value, o options) (*jlm.Statement, error) 
 	// valid: whether a video takes a group of frames together is whether it
 	// states an entry of its own (jlm.Video.AsPictures), which is a question
 	// about the graph this writes.
-	if err := stateTowerGraphs(t, lt, s, src, visionGeom(s.front, 0), jlm.OwnerOther, int(s.front.NEmbd),
+	if err := stateTowerGraphs(t, lt, s, src, visionGeom(s.front, 0), ownOther, int(s.front.NEmbd),
 		took); err != nil {
 		return nil, fmt.Errorf("convert: %v's tower: %w", s.front.Projector, err)
 	}
@@ -146,7 +146,7 @@ func statePictureRun(g *mjGraph, s *source, src jinja.Value, o options) error {
 	if err != nil {
 		return err
 	}
-	s.Config.Runs = jlm.WithRunGraphs(runsOf(s.Config, s.front), jlm.ReadsPixels, gs)
+	runTable(s.front).mergeBlocks(gs)
 	return nil
 }
 
@@ -212,7 +212,7 @@ func towerFFNByShape(s *source) error {
 	blocks := map[int32]*pair{}
 	for i := range s.Tensors {
 		t := &s.Tensors[i]
-		if t.Block == jlm.DenseBlock || t.Owner != jlm.OwnerOther {
+		if t.Block == jlm.DenseBlock || ownerOf(t.Role) != ownOther {
 			continue
 		}
 		p := blocks[t.Block]
@@ -221,13 +221,13 @@ func towerFFNByShape(s *source) error {
 			blocks[t.Block] = p
 		}
 		switch t.Role {
-		case jlm.RoleVFC1:
+		case roleVFC1:
 			p.up = t
-		case jlm.RoleVFC2:
+		case roleVFC2:
 			p.down = t
-		case jlm.RoleVFC1Bias:
+		case roleVFC1Bias:
 			p.upB = t
-		case jlm.RoleVFC2Bias:
+		case roleVFC2Bias:
 			p.downB = t
 		}
 	}
@@ -245,12 +245,12 @@ func towerFFNByShape(s *source) error {
 		case over(upK) && downRows == d && upRows == downK:
 			// As named, or as wide as the tower and so as named.
 		case upRows == d && over(downK) && upK == downRows:
-			p.up.Role, p.down.Role = jlm.RoleVFC2, jlm.RoleVFC1
+			p.up.Role, p.down.Role = roleVFC2, roleVFC1
 			if p.upB != nil {
-				p.upB.Role = jlm.RoleVFC2Bias
+				p.upB.Role = roleVFC2Bias
 			}
 			if p.downB != nil {
-				p.downB.Role = jlm.RoleVFC1Bias
+				p.downB.Role = roleVFC1Bias
 			}
 		default:
 			return fmt.Errorf("convert: the tower's block %d has MLP matrices of %dx%d and %dx%d over a width of %d: "+
@@ -282,7 +282,7 @@ func markerIDs(s *source, pieces ...string) ([]int32, error) {
 const widestPicture = 4096
 
 // sincosAxes writes the resampler's key positions as two tables of length
-// rows each (jlm.RoleVRsPosAxes): row x of the first sin(x*w_i) then
+// rows each (jlm.RoleResamplerPosAxes): row x of the first sin(x*w_i) then
 // cos(x*w_i) over the first half, row y of the second the same of y over
 // the second, w_i = 10000^(-i/(d/4)) for i < d/4 -- resampler.py's
 // get_2d_sincos_pos_embed, whose first half is the column's (it meshgrids
@@ -303,8 +303,8 @@ func sincosAxes(s *source, d, length int) error {
 			y[2*q+i], y[3*q+i] = sn, cs
 		}
 	}
-	e := jlm.Tensor{Role: jlm.RoleVRsPosAxes, Block: jlm.DenseBlock, Index: -1,
-		Owner: jlm.OwnerOther, Name: "resampler.pos_axes"}
+	e := jlm.Tensor{Role: jlm.RoleResamplerPosAxes, Block: jlm.DenseBlock, Index: -1,
+		Name: "resampler.pos_axes"}
 	setF32Dims(&e, table, uint64(d), uint64(2*length))
 	s.Tensors = append(s.Tensors, e)
 	return nil

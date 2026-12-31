@@ -38,9 +38,9 @@ func promptNullary() map[string]jlm.PromptOp {
 // promptInputKinds are the statement's words for a count of inputs, each the
 // thing a run reads (jlm.PromptInputs). A word here is the library's; the
 // format carries one operation whatever the kind.
-func promptInputKinds() map[string]jlm.Reads {
-	return map[string]jlm.Reads{"pictures": jlm.ReadsPixels, "clips": jlm.ReadsSamples,
-		"rows": jlm.ReadsRows}
+func promptInputKinds() map[string]reads {
+	return map[string]reads{"pictures": readsPixels, "clips": readsSamples,
+		"rows": readsRows}
 }
 
 // promptOperands are the prompt operations over values, by name, with how

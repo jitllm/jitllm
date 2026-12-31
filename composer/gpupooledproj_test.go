@@ -49,13 +49,13 @@ func TestComposedGPUPooledProjection(t *testing.T) {
 	acc = b.Emit(graph.OpMap, []graph.ValueID{acc}, []graph.Result{{Name: "pooled", Width: E}}, nil,
 		graph.Attrs{Fn: graph.MapMul, Const: 1 / float64(S*S)}, nil, nil)[0]
 	const eps = 1e-6
-	out := b.MatVec(b.Norm(acc, jlm.RoleVProjNorm, eps), jlm.RoleVProj, N)
+	out := b.MatVec(b.Norm(acc, jlm.RoleProjNorm, eps), jlm.RoleProj, N)
 	b.Out(out)
 	q8, ok := jlm.TypeOf(quant.Q8_0)
 	if !ok {
 		t.Fatal("Q8_0 has no container type")
 	}
-	formats := map[jlm.Role]jlm.Type{jlm.RoleVProj: q8, jlm.RoleVProjNorm: jlm.TypeF32}
+	formats := map[jlm.Role]jlm.Type{jlm.RoleProj: q8, jlm.RoleProjNorm: jlm.TypeF32}
 
 	rng := rand.New(rand.NewSource(37))
 	wq := tiledWeights(quant.Q8_0, layout.Q8_0, N, E, rng)
@@ -63,7 +63,7 @@ func TestComposedGPUPooledProjection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	weights := map[jlm.Role][3][]uint32{jlm.RoleVProj: {qs, dw, sc}}
+	weights := map[jlm.Role][3][]uint32{jlm.RoleProj: {qs, dw, sc}}
 	nw := make([]float32, E)
 	for i := range nw {
 		nw[i] = float32(1 + 0.3*rng.NormFloat64())
@@ -148,7 +148,7 @@ func TestComposedGPUPooledProjection(t *testing.T) {
 							ragged++
 						}
 					}
-					got, err := runPooled(d, codes, in, x[:rows*E*S*S], R*E*S*S, weights, map[jlm.Role][]float32{jlm.RoleVProjNorm: nw}, out, rows, N)
+					got, err := runPooled(d, codes, in, x[:rows*E*S*S], R*E*S*S, weights, map[jlm.Role][]float32{jlm.RoleProjNorm: nw}, out, rows, N)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -165,7 +165,7 @@ func TestComposedGPUPooledProjection(t *testing.T) {
 				for i := range scaled {
 					scaled[i] *= 1 + 0.5*float32(i%3)
 				}
-				got, err := runPooled(d, codes, in, x, R*E*S*S, weights, map[jlm.Role][]float32{jlm.RoleVProjNorm: scaled}, out, R, N)
+				got, err := runPooled(d, codes, in, x, R*E*S*S, weights, map[jlm.Role][]float32{jlm.RoleProjNorm: scaled}, out, R, N)
 				if err != nil {
 					t.Fatal(err)
 				}

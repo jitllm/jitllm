@@ -22,12 +22,12 @@ import (
 func TestComposedCPURowFrame(t *testing.T) {
 	r := Default().WithoutInt8(DeviceCPU)
 	dev := Device{Kind: DeviceCPU, Slots: 1, Lanes: 8, ISA: uint64(cpu.Probe().ISA()), ExactDiv: true}
-	f32 := map[jlm.Role]jlm.Type{jlm.RoleVImgNewline: jlm.TypeF32, jlm.RoleVImgBegin: jlm.TypeF32, jlm.RoleVImgEnd: jlm.TypeF32}
+	f32 := map[jlm.Role]jlm.Type{jlm.RoleImgNewline: jlm.TypeF32, jlm.RoleImgBegin: jlm.TypeF32, jlm.RoleImgEnd: jlm.TypeF32}
 	for _, c := range []struct{ gw, gh, S, E int }{{6, 4, 2, 8}, {10, 6, 2, 5}, {9, 6, 3, 16}} {
 		W, H := c.gw/c.S, c.gh/c.S
 		M, L := W*H, H*(W+1)
 		vec := graph.Shape{K: c.E}
-		inv := map[jlm.Role]graph.Shape{jlm.RoleVImgNewline: vec, jlm.RoleVImgBegin: vec, jlm.RoleVImgEnd: vec}
+		inv := map[jlm.Role]graph.Shape{jlm.RoleImgNewline: vec, jlm.RoleImgBegin: vec, jlm.RoleImgEnd: vec}
 		row := func(v float32) []float32 {
 			out := make([]float32, c.E)
 			for i := range out {
@@ -36,7 +36,7 @@ func TestComposedCPURowFrame(t *testing.T) {
 			return out
 		}
 		nl, begin, end := row(-1), row(-1000), row(-2000)
-		vecs := map[jlm.Role][]float32{jlm.RoleVImgNewline: nl, jlm.RoleVImgBegin: begin, jlm.RoleVImgEnd: end}
+		vecs := map[jlm.Role][]float32{jlm.RoleImgNewline: nl, jlm.RoleImgBegin: begin, jlm.RoleImgEnd: end}
 		// form composes op over an input of in rows into out rows; run runs
 		// it at a request grid gw x gh.
 		form := func(ws []graph.Binding, a graph.Attrs, in, out int) func(x []float32, gw, gh int) []float32 {
@@ -92,7 +92,7 @@ func TestComposedCPURowFrame(t *testing.T) {
 		for i := range in {
 			in[i] = float32(i) + 0.25
 		}
-		brk := form([]graph.Binding{{Role: jlm.RoleVImgNewline, K: c.E}}, graph.RowBreakRows(c.S, 0), M, 2*M)
+		brk := form([]graph.Binding{{Role: jlm.RoleImgNewline, K: c.E}}, graph.RowBreakRows(c.S, 0), M, 2*M)
 		lines := brk(in, c.gw, c.gh)
 		check("row break", lines, func(r int) []float32 {
 			if k := r % (W + 1); k < W {
@@ -105,7 +105,7 @@ func TestComposedCPURowFrame(t *testing.T) {
 			t.Fatalf("%+v: a row break over a grid a window wider writes the same rows", c)
 		}
 
-		trim := form([]graph.Binding{{Role: jlm.RoleVImgNewline, K: c.E}}, graph.RowBreakRows(c.S, 1), M, 2*M)
+		trim := form([]graph.Binding{{Role: jlm.RoleImgNewline, K: c.E}}, graph.RowBreakRows(c.S, 1), M, 2*M)
 		trimmed := trim(in, c.gw, c.gh)
 		if !same(trimmed, lines, (L-1)*c.E) {
 			t.Fatalf("%+v: a break after each row but the last does not write the break's rows", c)
@@ -116,7 +116,7 @@ func TestComposedCPURowFrame(t *testing.T) {
 			}
 		}
 
-		wrap := form([]graph.Binding{{Role: jlm.RoleVImgBegin, K: c.E}, {Role: jlm.RoleVImgEnd, K: c.E}},
+		wrap := form([]graph.Binding{{Role: jlm.RoleImgBegin, K: c.E}, {Role: jlm.RoleImgEnd, K: c.E}},
 			graph.WrapRows(c.S, 1), 2*M, 2*M+2)
 		framed := wrap(lines, c.gw, c.gh)
 		check("row wrap", framed, func(r int) []float32 {

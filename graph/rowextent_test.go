@@ -179,14 +179,14 @@ func TestAnExtentFlowsToTheStepsPastIt(t *testing.T) {
 	folded := b.Emit(OpFold, []ValueID{x}, []Result{{Name: "folded", Width: 4 * d,
 		Extent: RowExpr{WDiv: 2, HDiv: 2, Mul: 1, Div: 1}}}, nil, Attrs{Span: 4}, nil, nil)[0]
 	// The projection past it states no rows of its own.
-	y := b.MatVec(folded, jlm.RoleVProj, d)
+	y := b.MatVec(folded, jlm.RoleProj, d)
 	b.Out(y)
 	if got := b.G.Values[y].Extent; got != b.G.Values[folded].Extent {
 		t.Fatalf("VIOLATION: the merge states the extent %+v and the step reading it %+v",
 			b.G.Values[folded].Extent, got)
 	}
 
-	f := Facts{Inventory: map[jlm.Role]Shape{jlm.RoleVProj: {K: 4 * d, Rows: d}}}
+	f := Facts{Inventory: map[jlm.Role]Shape{jlm.RoleProj: {K: 4 * d, Rows: d}}}
 	if err := b.G.Bind(6, 4); err != nil {
 		t.Fatalf("binding a 6 by 4 grid: %v", err)
 	}

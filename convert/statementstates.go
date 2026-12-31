@@ -52,7 +52,7 @@ type mjTower struct {
 	// the picture table, run once the last step has written it.
 	ReadoutGraph *mjGraph `json:"readout_graph"`
 	// EntryDrop is the rows a clip front's entry leaves out of its live rows,
-	// an expression (jlm.Statement.EntryDrop).
+	// an expression (inputStatement.EntryDrop).
 	EntryDrop string `json:"clip_drop"`
 	// ReadoutRows is how many rows the readout works over, an expression.
 	ReadoutRows string `json:"readout_rows"`
@@ -86,7 +86,7 @@ type mjRowShape struct {
 }
 
 // mjChain is a tower whose blocks are each a program of its own
-// (jlm.Statement.Chain): Count blocks, block i reading the grid the block before
+// (inputStatement.Chain): Count blocks, block i reading the grid the block before
 // it left (Start's for the first: h, w and c), Let's values evaluated for
 // it, its kind the first of Kinds whose If holds, the kind's Next the grid
 // it leaves, and Stage its stage. Its expressions read blk (the block's
@@ -137,7 +137,7 @@ type mjKind struct {
 	Graph *mjGraph `json:"graph"`
 }
 
-// mjTaps is a tower's taps (jlm.StatedTap): one program for each index the
+// mjTaps is a tower's taps (stagedTap): one program for each index the
 // tensors of role Of are stored at, the tapped block's, its expressions
 // reading tap (the block, and dims, the tensor's shape there).
 type mjTaps struct {
@@ -163,7 +163,7 @@ type mjTable struct {
 	Length string `json:"length"`
 }
 
-// mjMarks is a picture's marker rows (jlm.RoleVTileMarks): the text table's
+// mjMarks is a picture's marker rows (jlm.RoleTileMarks): the text table's
 // rows of the tokens Names names (markTable), or of the token ids IDs'
 // expressions give, each an id or a list of them (markRows); then Grid's --
 // a side x side grid whose cell r, c (from 0) is the token Name names where
@@ -613,15 +613,15 @@ func towerFacts(s *source, geom, src jinja.Value) map[string]jinja.Value {
 	has, dims := jinja.NewDict(), jinja.NewDict()
 	for i := range s.Tensors {
 		t := &s.Tensors[i]
-		if t.Block != jlm.DenseBlock || t.Owner != jlm.OwnerOther {
+		if t.Block != jlm.DenseBlock || ownerOf(t.Role) != ownOther {
 			continue
 		}
-		has.AsDict().Set(t.Role.String(), jinja.NewBool(true))
+		has.AsDict().Set(roleString(t.Role), jinja.NewBool(true))
 		ds := make([]jinja.Value, t.NDim)
 		for d := range ds {
 			ds[d] = jinja.NewInt(int64(t.Dims[d]))
 		}
-		dims.AsDict().Set(t.Role.String(), jinja.NewList(ds))
+		dims.AsDict().Set(roleString(t.Role), jinja.NewList(ds))
 	}
 	filter, prec := jinja.NewDict(), jinja.NewDict()
 	for k, f := range filterNames() {
@@ -632,8 +632,8 @@ func towerFacts(s *source, geom, src jinja.Value) map[string]jinja.Value {
 	}
 	kr := jinja.NewDict()
 	for i := range s.Tensors {
-		if t := &s.Tensors[i]; t.Block == jlm.DenseBlock && t.Owner == jlm.OwnerOther {
-			kr.AsDict().Set(t.Role.String(), krOf(t))
+		if t := &s.Tensors[i]; t.Block == jlm.DenseBlock && ownerOf(t.Role) == ownOther {
+			kr.AsDict().Set(roleString(t.Role), krOf(t))
 		}
 	}
 	vec := jinja.NewCallable("vec", func(args []jinja.Value, _ map[string]jinja.Value) (jinja.Value, error) {
@@ -700,7 +700,7 @@ func towerFacts(s *source, geom, src jinja.Value) map[string]jinja.Value {
 // state is the picture tower t states for s, its pictures' longest edge
 // longestEdge (visionGeom), refused where s lacks a tensor it requires or its
 // facts fail a requirement.
-func (t *mjTower) state(by string, s *source, src jinja.Value, longestEdge int32, took map[string]bool) (*jlm.Statement, error) {
+func (t *mjTower) state(by string, s *source, src jinja.Value, longestEdge int32, took map[string]bool) (*inputStatement, error) {
 	return t.stateOf(by, s, runTable(s.front), s.front.Projector, visionGeom(s.front, longestEdge), src, took, false, runConfig(s.front), 0)
 }
 
@@ -712,8 +712,8 @@ func (t *mjTower) state(by string, s *source, src jinja.Value, longestEdge int32
 // caller's because only the caller knows which run the statement belongs to --
 // a clip's and a denoiser's are stated from a source of their own, whose front
 // is not the picture's.
-func (t *mjTower) stateOf(by string, s *source, gs *jlm.BlockGraphs, proj Projector, geom, src jinja.Value, took map[string]bool,
-	readout bool, rc *jlm.Config, base int) (*jlm.Statement, error) {
+func (t *mjTower) stateOf(by string, s *source, gs *runGraphs, proj Projector, geom, src jinja.Value, took map[string]bool,
+	readout bool, rc *jlm.Config, base int) (*inputStatement, error) {
 	facts := towerFacts(s, geom, src)
 	has := facts["has"].AsDict()
 	held := func(n string) bool {
@@ -806,13 +806,13 @@ func (t *mjTower) stateOf(by string, s *source, gs *jlm.BlockGraphs, proj Projec
 		}
 		return out, nil
 	}
-	out := &jlm.Statement{Version: jlm.StatementVersion}
+	out := &inputStatement{}
 	if out.Pre, err = steps(t.Pre); err != nil {
 		return nil, err
 	}
 	var chainShapes [][2]int
 	if ch := t.Chain; ch != nil {
-		if chainShapes, err = t.chain(s, ch, out, gs, rc, base, facts, src, jlm.OwnerOther, value, num, require, let,
+		if chainShapes, err = t.chain(s, ch, out, gs, rc, base, facts, src, ownOther, value, num, require, let,
 			took); err != nil {
 			return nil, err
 		}
@@ -829,7 +829,7 @@ func (t *mjTower) stateOf(by string, s *source, gs *jlm.BlockGraphs, proj Projec
 		if err != nil {
 			return nil, fmt.Errorf("convert: %s: %v: the readout's rows: %w", by, proj, err)
 		}
-		g, err := towerReadoutGraph(rc, s, jlm.OwnerOther, t.ReadoutGraph, src, facts, names, int(n), took)
+		g, err := towerReadoutGraph(rc, s, ownOther, t.ReadoutGraph, src, facts, names, int(n), took)
 		if err != nil {
 			return nil, fmt.Errorf("convert: %s: %v: the readout: %w", by, proj, err)
 		}
@@ -876,18 +876,18 @@ func (t *mjTower) stateOf(by string, s *source, gs *jlm.BlockGraphs, proj Projec
 	// A front that is not the picture's -- a clip's, a denoiser's -- chains
 	// its blocks, each a program of its own, so it states none of them and
 	// writes into a scratch that goes nowhere.
-	blocks := &jlm.BlockRun{}
+	blocks := &blockRun{}
 	if s.front != nil {
 		blocks = &s.front.Blocks
 	}
 	if gs == nil {
-		gs = &jlm.BlockGraphs{}
+		gs = &runGraphs{}
 	}
 	if t.Chain == nil {
 		// The run's table of programs is kept: this states the run's SIZES,
 		// and rebuilding the whole record from a literal dropped the table
 		// the statement's graphs had already been written into.
-		*blocks = jlm.BlockRun{NHead: uint32(heads), NKVHead: uint32(kv), HeadDim: uint32(hd), Norm: towerNorms()[b.Norm],
+		*blocks = blockRun{NHead: uint32(heads), NKVHead: uint32(kv), HeadDim: uint32(hd), Norm: towerNorms()[b.Norm],
 			Eps: float32(eps), AttnScale: float32(attn), Act: act, VNorm: b.VNorm, Window: int32(window),
 			Graphs: blocks.Graphs}
 	}
@@ -1043,12 +1043,12 @@ func (t *mjTower) stateOf(by string, s *source, gs *jlm.BlockGraphs, proj Projec
 			if tp.Graph == nil {
 				return nil, fmt.Errorf("convert: %s: %v: states no graph for its taps", by, proj)
 			}
-			g, err := towerTapGraph(rc, s, jlm.OwnerOther, tp.Graph, src, facts, names, b, tapProbe, tapRows, took)
+			g, err := towerTapGraph(rc, s, ownOther, tp.Graph, src, facts, names, b, tapProbe, tapRows, took)
 			if err != nil {
 				return nil, fmt.Errorf("convert: %s: %v: tap %d: %w", by, proj, b, err)
 			}
 			gs.AddTap(g)
-			out.Taps = append(out.Taps, jlm.StatedTap{Block: b})
+			out.Taps = append(out.Taps, stagedTap{Block: b})
 		}
 		delete(facts, "tap")
 	}
@@ -1161,7 +1161,7 @@ func (t *mjTower) stateOf(by string, s *source, gs *jlm.BlockGraphs, proj Projec
 	// A chained tower states its entry and its head here, where the chain's
 	// own values are still in hand and its shape is already stated.
 	if t.Chain != nil {
-		if err := chainTowerGraphs(s, t, out, gs, rc, src, facts, jlm.OwnerOther, chainShapes, num, took); err != nil {
+		if err := chainTowerGraphs(s, t, out, gs, rc, src, facts, ownOther, chainShapes, num, took); err != nil {
 			return nil, fmt.Errorf("convert: %s: %v: %w", by, proj, err)
 		}
 	}
@@ -1213,8 +1213,8 @@ func libraryTower(p Projector, supplied []byte) (*mjTower, string, error) {
 
 // chain states ch's blocks in out (out.Chain, out.HeadFrom), each block's
 // facts set while its kind and program are read.
-func (t *mjTower) chain(s *source, ch *mjChain, out *jlm.Statement, gs *jlm.BlockGraphs, rc *jlm.Config, base int, facts map[string]jinja.Value,
-	src jinja.Value, own jlm.Owner, value func(string) (jinja.Value, error), num func(string) (float64, error),
+func (t *mjTower) chain(s *source, ch *mjChain, out *inputStatement, gs *runGraphs, rc *jlm.Config, base int, facts map[string]jinja.Value,
+	src jinja.Value, own owner, value func(string) (jinja.Value, error), num func(string) (float64, error),
 	require func([]mjRequire) error, let func([][2]string) error, took map[string]bool) ([][2]int, error) {
 	names, err := readTensorNames()
 	if err != nil {
@@ -1289,7 +1289,7 @@ func (t *mjTower) chain(s *source, ch *mjChain, out *jlm.Statement, gs *jlm.Bloc
 		if err != nil {
 			return nil, err
 		}
-		cb := jlm.ChainBlock{Rows: int32(grid[0] * grid[1]), Width: int32(grid[2]), From: from}
+		cb := chainBlock{Rows: int32(grid[0] * grid[1]), Width: int32(grid[2]), From: from}
 		if kind.Graph == nil {
 			return nil, fmt.Errorf("convert: block %d states no graph", i)
 		}
@@ -1411,8 +1411,8 @@ func chainBlockFacts(s *source, b int32) (jinja.Value, map[string]bool) {
 	has, kr := jinja.NewDict(), jinja.NewDict()
 	held := map[string]bool{}
 	for i := range s.Tensors {
-		if t := &s.Tensors[i]; t.Block == b && t.Owner == jlm.OwnerOther {
-			n := t.Role.String()
+		if t := &s.Tensors[i]; t.Block == b && ownerOf(t.Role) == ownOther {
+			n := roleString(t.Role)
 			has.AsDict().Set(n, jinja.NewBool(true))
 			kr.AsDict().Set(n, krOf(t))
 			held[n] = true

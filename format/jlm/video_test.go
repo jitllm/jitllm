@@ -156,7 +156,7 @@ func TestVideoRefusesWhatItCannotRead(t *testing.T) {
 		"an index of a group":        func(v *Video) { v.Index = in(VideoGroup) },
 		"a sized count of three":     func(v *Video) { v.Sized = in(2) },
 		"a stride of the count":      func(v *Video) { s := in(VideoK); v.Stride = &s },
-		"a count of a stored vector": func(v *Video) { v.Count.Terms[0].Args[0] = Arg{Kind: ArgStored, Role: RoleVPosEmbd} },
+		"a count of a stored vector": func(v *Video) { v.Count.Terms[0].Args[0] = Arg{Kind: ArgStored, Role: RolePatchPosEmbd} },
 		"a count reduced":            func(v *Video) { v.Count.Terms[0].Reduce = true },
 		"no resize":                  func(v *Video) { v.Pre = v.Pre[1:] },
 		"unknown filter":             func(v *Video) { v.Pre[0].Ints[0] = 99 },

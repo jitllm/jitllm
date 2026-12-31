@@ -33,7 +33,7 @@ func (bf *blockFacts) markerEps() float64 {
 // block's stated graph: the scorer's norm shares it.
 func markerEpsOf(c *jlm.Config, s *source, names tensorNames) (float64, error) {
 	li := int(c.NLayer)
-	g, err := graph.Decode([]byte(c.Blocks.Graph(li)), li, blockFactsOf(c, s, li, jlm.OwnerTokens, names).facts)
+	g, err := graph.Decode([]byte(c.Blocks.Graph(li)), li, blockFactsOf(c, s, li, ownTokens, names).facts)
 	if err != nil {
 		return 0, fmt.Errorf("convert: the marker head's first block: %w", err)
 	}
@@ -49,10 +49,10 @@ func markerEpsOf(c *jlm.Config, s *source, names tensorNames) (float64, error) {
 // facts as a block's graph reads them, the tensors the container stores
 // model-wide in place of a block's, the part's own (frontPart).
 func frontFacts(c *jlm.Config, s *source, names tensorNames, p frontPart) *blockFacts {
-	bf := blockFactsOf(c, s, 0, jlm.OwnerTokens, names)
+	bf := blockFactsOf(c, s, 0, ownTokens, names)
 	bf.facts = graph.Facts{Inventory: map[jlm.Role]graph.Shape{}}
 	for _, t := range s.Tensors {
-		if t.Block != jlm.DenseBlock || t.Owner == jlm.OwnerOther || predictRole(t.Role) || t.Index >= 0 {
+		if t.Block != jlm.DenseBlock || ownerOf(t.Role) == ownOther || predictRole(t.Role) || t.Index >= 0 {
 			continue
 		}
 		sh := graph.Shape{K: int(t.Dims[0])}
@@ -256,7 +256,7 @@ func readsEveryStated(c *jlm.Config, s *source, names tensorNames, bound map[jlm
 			continue
 		}
 		seen[bg.Of[li]] = true
-		g, err := graph.Decode([]byte(bg.Graph(li)), li, blockFactsOf(c, s, li, jlm.OwnerTokens, names).facts)
+		g, err := graph.Decode([]byte(bg.Graph(li)), li, blockFactsOf(c, s, li, ownTokens, names).facts)
 		if err != nil {
 			return nil
 		}
@@ -267,7 +267,7 @@ func readsEveryStated(c *jlm.Config, s *source, names tensorNames, bound map[jlm
 		}
 	}
 	for _, t := range s.Tensors {
-		if t.Block != jlm.DenseBlock || t.Owner == jlm.OwnerOther || bound[t.Role] {
+		if t.Block != jlm.DenseBlock || ownerOf(t.Role) == ownOther || bound[t.Role] {
 			continue
 		}
 		switch t.Role {
@@ -298,7 +298,7 @@ func readsEveryStated(c *jlm.Config, s *source, names tensorNames, bound map[jlm
 func predictHeadFacts(c *jlm.Config, s *source, names tensorNames, p frontPart, li int) *blockFacts {
 	bf := frontFacts(c, s, names, p)
 	for _, t := range s.Tensors {
-		if int(t.Block) != c.PageOf(li) || t.Owner == jlm.OwnerOther || predictRole(t.Role) || t.Index >= 0 {
+		if int(t.Block) != c.PageOf(li) || ownerOf(t.Role) == ownOther || predictRole(t.Role) || t.Index >= 0 {
 			continue
 		}
 		sh := graph.Shape{K: int(t.Dims[0])}

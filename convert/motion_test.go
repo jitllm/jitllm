@@ -70,19 +70,19 @@ func TestKimodoStatesItsMotion(t *testing.T) {
 		block int32
 		dims  []uint64
 	}{
-		{jlm.RoleMQ, 3, []uint64{1024, 1024}},
-		{jlm.RoleMVB, 3 + 31, []uint64{1024}},
-		{jlm.RoleMUp, 3 + 16, []uint64{1024, 2048}},
-		{jlm.RoleMRootOut, 3 + 16, []uint64{1024, 5}},
-		{jlm.RoleMLocalIn, 3 + 16, []uint64{4, 1024}},
-		{jlm.RoleMLocalStd, 3 + 16, []uint64{4}},
-		{jlm.RoleMRIn, jlm.DenseBlock, []uint64{369, 1024}},
-		{jlm.RoleMBIn, jlm.DenseBlock, []uint64{364, 1024}},
-		{jlm.RoleMBOut, jlm.DenseBlock, []uint64{1024, 364}},
-		{jlm.RoleMPos, jlm.DenseBlock, []uint64{1024, 5000}},
-		{jlm.RoleMSchedule, jlm.DenseBlock, []uint64{1, 1001}},
-		{jlm.RoleMMean, jlm.DenseBlock, []uint64{369}},
-		{jlm.RoleMBones, jlm.DenseBlock, []uint64{270}},
+		{roleMQ, 3, []uint64{1024, 1024}},
+		{roleMVB, 3 + 31, []uint64{1024}},
+		{roleMUp, 3 + 16, []uint64{1024, 2048}},
+		{jlm.RoleRootOut, 3 + 16, []uint64{1024, 5}},
+		{jlm.RoleLocalIn, 3 + 16, []uint64{4, 1024}},
+		{jlm.RoleLocalStd, 3 + 16, []uint64{4}},
+		{jlm.RoleRootIn, jlm.DenseBlock, []uint64{369, 1024}},
+		{jlm.RoleBodyIn, jlm.DenseBlock, []uint64{364, 1024}},
+		{jlm.RoleBodyOut, jlm.DenseBlock, []uint64{1024, 364}},
+		{jlm.RoleFramePos, jlm.DenseBlock, []uint64{1024, 5000}},
+		{jlm.RoleNoiseSchedule, jlm.DenseBlock, []uint64{1, 1001}},
+		{jlm.RoleFrameMean, jlm.DenseBlock, []uint64{369}},
+		{jlm.RoleBones, jlm.DenseBlock, []uint64{270}},
 	} {
 		got, ok := at[c.r][c.block]
 		if !ok || len(got) != len(c.dims) || got[0] != c.dims[0] || len(got) == 2 && got[1] != c.dims[1] {

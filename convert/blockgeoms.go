@@ -67,7 +67,7 @@ func stateKindGeoms(f *meta.File, c *Config) error {
 			}
 		}
 	}
-	model := jlm.Geom{NKVHead: c.NKVHead, HeadDim: c.HeadDim, NRot: c.NRot, NFFN: c.NFFN}
+	model := c.ModelGeom()
 	gs := make([]jlm.Geom, c.NLayer)
 	differ := false
 	for i := range gs {
@@ -85,7 +85,7 @@ func stateKindGeoms(f *meta.File, c *Config) error {
 			g.NFFN = uint32(ffns[i])
 		}
 		gs[i] = g
-		differ = differ || g != model
+		differ = differ || g.NKVHead != model.NKVHead || g.HeadDim != model.HeadDim || g.NRot != model.NRot || g.NFFN != model.NFFN
 	}
 	if differ {
 		c.Geoms = gs

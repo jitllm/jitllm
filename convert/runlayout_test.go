@@ -23,12 +23,12 @@ import (
 func TestARunBeginsWhereTheOneBeforeItEnded(t *testing.T) {
 	cfg := func() *jlm.Config {
 		return &jlm.Config{NLayer: 24, NEmbd: 64, NFFN: 128,
-			Blocks: jlm.BlockGraphs{Of: make([]uint16, 24), Graphs: []string{"a block"}}}
+			Blocks: runGraphs{Of: make([]uint16, 24), Graphs: []string{"a block"}}}
 	}
 	// A picture of 2 blocks, a clip of 3, and a denoiser of one layer a stage
 	// -- StepBlocks is both stages', so 2 blocks. The picture states no
 	// tower at all: it must still take its place.
-	// What a run reads is its statement's to say (jlm.BlockRun.Decodes), so
+	// What a run reads is its statement's to say (blockRun.Decodes), so
 	// the clip's statement bounds the samples it takes and the denoiser's
 	// says what a request may ask. The picture's states nothing at all, on
 	// purpose: it reads nothing and must still take its place, which is the
@@ -36,26 +36,26 @@ func TestARunBeginsWhereTheOneBeforeItEnded(t *testing.T) {
 	front := func() *vision {
 		return &vision{NLayer: 2, NEmbd: 32, NFFN: 64, ProjDim: 64,
 			Audio: &audioFront{NLayer: 3, NEmbd: 16, NFFN: 32, ProjDim: 64,
-				Statement: &jlm.Statement{MostSamples: 480000, Rate: 16000}},
+				Statement: &inputStatement{MostSamples: 480000, Rate: 16000}},
 			Motion: &denoiser{NLayer: 1, NEmbd: 16, NFFN: 32, Dim: 45,
-				Statement: &jlm.Statement{Asks: &jlm.Asks{}}}}
+				Statement: &inputStatement{Asks: &jlm.Asks{}}}}
 	}
 
 	runs := runsOf(cfg(), front())
-	var reads []jlm.BlockRun
+	var reads []blockRun
 	for _, r := range runs {
 		if r.Use == jlm.UseReads {
 			reads = append(reads, r)
 		}
 	}
 	want := []struct {
-		reads  jlm.Reads
+		reads  reads
 		first  uint32
 		blocks uint32
 	}{
-		{jlm.ReadsNothing, 0, 2},
-		{jlm.ReadsSamples, 2, 3},
-		{jlm.ReadsRows, 5, 2},
+		{readsNothing, 0, 2},
+		{readsSamples, 2, 3},
+		{readsRows, 5, 2},
 	}
 	if len(reads) != len(want) {
 		t.Fatalf("VIOLATION: %d runs for the prompt's inputs, want %d: %+v", len(reads), len(want), reads)
@@ -70,9 +70,9 @@ func TestARunBeginsWhereTheOneBeforeItEnded(t *testing.T) {
 		case r.Blocks != w.blocks:
 			t.Errorf("VIOLATION: the run reading %v covers %d blocks, wants %d", r.Decodes(), r.Blocks, w.blocks)
 		}
-		if r.Owner != jlm.OwnerOther {
+		if ownerOf(r.Role) != ownOther {
 			t.Errorf("VIOLATION: the run reading %v reads %v weights, wants the second inventory",
-				r.Decodes(), r.Owner)
+				r.Decodes(), ownerOf(r.Role))
 		}
 	}
 
@@ -101,7 +101,7 @@ func TestARunBeginsWhereTheOneBeforeItEnded(t *testing.T) {
 	f := front()
 	f.NLayer = 7
 	moved := runsOf(cfg(), f)
-	var after []jlm.BlockRun
+	var after []blockRun
 	for _, r := range moved {
 		if r.Use == jlm.UseReads {
 			after = append(after, r)
@@ -128,7 +128,7 @@ func TestARunBeginsWhereTheOneBeforeItEnded(t *testing.T) {
 	// by anything the prompt's inputs state: a trunk that began past a
 	// picture would read the picture's pages.
 	trunk := runs[0]
-	if trunk.Use != jlm.UseTrunk || trunk.First != 0 || trunk.Owner != jlm.OwnerTokens {
+	if trunk.Use != jlm.UseTrunk || trunk.First != 0 || ownerOf(trunk.Role) != ownTokens {
 		t.Errorf("VIOLATION: the trunk is %+v, wants the token blocks' first %d", trunk, 0)
 	}
 }
@@ -138,16 +138,16 @@ func TestARunBeginsWhereTheOneBeforeItEnded(t *testing.T) {
 // be refused at Open.
 func TestAFrontWithoutAPictureStatesNoPictureRun(t *testing.T) {
 	c := &jlm.Config{NLayer: 4, NEmbd: 64, NFFN: 128,
-		Blocks: jlm.BlockGraphs{Of: make([]uint16, 4), Graphs: []string{"a block"}}}
+		Blocks: runGraphs{Of: make([]uint16, 4), Graphs: []string{"a block"}}}
 	f := &vision{Motion: &denoiser{NLayer: 1, NEmbd: 16, NFFN: 32, Dim: 45,
-		Statement: &jlm.Statement{Asks: &jlm.Asks{}}}}
-	var reads []jlm.BlockRun
+		Statement: &inputStatement{Asks: &jlm.Asks{}}}}
+	var reads []blockRun
 	for _, r := range runsOf(c, f) {
 		if r.Use == jlm.UseReads {
 			reads = append(reads, r)
 		}
 	}
-	if len(reads) != 1 || reads[0].Decodes() != jlm.ReadsRows || reads[0].First != 0 {
+	if len(reads) != 1 || reads[0].Decodes() != readsRows || reads[0].First != 0 {
 		t.Fatalf("a front with only a denoiser states %d runs: %+v", len(reads), reads)
 	}
 }

@@ -40,7 +40,7 @@ func TestEveryFixtureGathersInItsShapesOrder(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer f.Close()
-			st, gs := statedFor(f, jlm.ReadsPixels), tableFor(f, jlm.ReadsPixels)
+			st, gs := statedFor(f, readsPixels), tableFor(f, readsPixels)
 			if st == nil || st.Shape == nil || gs == nil || gs.Entry() == "" {
 				t.Fatal("VIOLATION: the run reading pixels states no shape or no entry, so this gate proved nothing")
 			}

@@ -103,7 +103,7 @@ func TestStatedTowerComposesOnTheCPU(t *testing.T) {
 	undo := storedEdit(t, gsOf.Head, gsOf.SetHead, func(g *graph.Graph) int {
 		for i := range g.Ops {
 			if o := &g.Ops[i]; o.Kind == graph.OpMatVec && len(o.Weight) > 0 {
-				o.Weight[0].Role = jlm.RoleVProj2
+				o.Weight[0].Role = jlm.RoleProj2
 				return 1
 			}
 		}

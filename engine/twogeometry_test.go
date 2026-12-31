@@ -102,7 +102,7 @@ func twoGeoRestate(sh twoGeoShape) func(*jlm.Source) {
 		// the ops a grouping runs rather than a statement of them.
 		gain := func(b *graph.Builder, x graph.ValueID) graph.ValueID {
 			return b.Map("gain", graph.Attrs{Fn: graph.MapMul},
-				[]graph.Binding{{Role: jlm.RoleVFFNNorm, K: width}}, width, x)
+				[]graph.Binding{{Role: jlm.RoleFFNNorm, K: width}}, width, x)
 		}
 		switch {
 		case sh.Flat:
@@ -154,7 +154,7 @@ func twoGeoRestate(sh twoGeoShape) func(*jlm.Source) {
 		// block is a weighted op rather than a shape, and so the writer
 		// gives it a page the pager reads in.
 		for i := n; i < len(t.Chain); i++ {
-			tn := jlm.Tensor{Role: jlm.RoleVFFNNorm, Block: int32(i), Index: -1, Type: jlm.TypeF32,
+			tn := jlm.Tensor{Role: jlm.RoleFFNNorm, Block: int32(i), Index: -1, Type: jlm.TypeF32,
 				NDim: 1, Dims: [4]uint64{uint64(width)}, Name: "v.blk.twogeo.norm"}
 			tn.Data = make([]byte, 4*width)
 			for j, x := range vs[(i-n)%len(vs)] {

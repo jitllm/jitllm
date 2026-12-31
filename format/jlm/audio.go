@@ -4,228 +4,192 @@ package jlm
 // second page array like any other (BlockRun.First names where they begin),
 // and the tables its entry reads sit in the dense region.
 const (
-	RoleASubOut  Role = 1002 // the linear after the subsampling
-	RoleASubOutB Role = 1003
+	RoleSubsampleOut  Role = 1002 // the linear after the subsampling
+	RoleSubsampleOutBias Role = 1003
 
 	// The front end's tables, F32: the DFT bases with the window folded in
 	// (NFFT/2+1 rows of NFFT) and the Slaney filterbank (MelBins rows of
 	// NFFT/2+1).
-	RoleADFTCos  Role = 1004
-	RoleADFTSin  Role = 1005
-	RoleAMelBank Role = 1006
+	RoleDFTCos  Role = 1004
+	RoleDFTSin  Role = 1005
+	RoleMelBank Role = 1006
 
 	// A conformer block.
-	RoleAFF1Norm   Role = 1010
-	RoleAFF1NormB  Role = 1011
-	RoleAFF1Up     Role = 1012
-	RoleAFF1UpB    Role = 1013
-	RoleAFF1Down   Role = 1014
-	RoleAFF1DownB  Role = 1015
-	RoleAAttnNorm  Role = 1016
-	RoleAAttnNormB Role = 1017
-	RoleAQ         Role = 1018
-	RoleAQB        Role = 1019
-	RoleAK         Role = 1020
-	RoleAKB        Role = 1021
-	RoleAV         Role = 1022
-	RoleAVB        Role = 1023
-	RoleAOut       Role = 1024
-	RoleAOutB      Role = 1025
-	// RoleAPos is linear_pos times the sinusoids of every position the
+	RoleFFN1Norm   Role = 1010
+	RoleFFN1NormBias  Role = 1011
+	RoleFFN1Up     Role = 1012
+	RoleFFN1UpBias    Role = 1013
+	RoleFFN1Down   Role = 1014
+	RoleFFN1DownBias  Role = 1015
+	// RoleRelPosTable is linear_pos times the sinusoids of every position the
 	// block's rows reach, F32: graph.OpRowsAttend's table, row k the
 	// position (rows+1)/2-1-k.
-	RoleAPos       Role = 1026
-	RoleAPosU      Role = 1027 // pos_bias_u, NHead x head width
-	RoleAPosV      Role = 1028
-	RoleAConvNorm  Role = 1029 // the LayerNorm before the convolution module
-	RoleAConvNormB Role = 1030
-	RoleAGLUVal    Role = 1031 // pointwise_conv1's first half, the GLU's value
-	RoleAGLUValB   Role = 1032
-	RoleAGLUGate   Role = 1033 // its second half, the GLU's gate
-	RoleAGLUGateB  Role = 1034
-	RoleADW        Role = 1035 // the depthwise convolution, channel-major [chan][tap] (graph.OpRowConv's)
-	// RoleADWB is the depthwise convolution's bias as the converter reads
-	// it: folded into RoleABNShift since version 30 and written by no
+	RoleRelPosTable       Role = 1026
+	RoleRelPosBiasU      Role = 1027 // pos_bias_u, NHead x head width
+	RoleRelPosBiasV      Role = 1028
+	RoleConvNorm  Role = 1029 // the LayerNorm before the convolution module
+	RoleConvNormBias Role = 1030
+	RoleGLUValue    Role = 1031 // pointwise_conv1's first half, the GLU's value
+	RoleGLUValueBias   Role = 1032
+	RoleGLUGate   Role = 1033 // its second half, the GLU's gate
+	RoleGLUGateBias  Role = 1034
+	RoleConvDW        Role = 1035 // the depthwise convolution, channel-major [chan][tap] (graph.OpRowConv's)
+	// RoleConvDWBias is the depthwise convolution's bias as the converter reads
+	// it: folded into RoleConvBNShift since version 30 and written by no
 	// converter since; a version 29 container carries it, which migrate29
 	// folds.
-	RoleADWB     Role = 1036
-	RoleABNScale Role = 1037 // BatchNorm folded: x*scale + shift
-	// RoleABNShift is the BatchNorm's shift with the depthwise bias folded
+	RoleConvDWBias     Role = 1036
+	RoleConvBNScale Role = 1037 // BatchNorm folded: x*scale + shift
+	// RoleConvBNShift is the BatchNorm's shift with the depthwise bias folded
 	// in at conversion, dwB*scale + shift, so the module is one affine.
-	RoleABNShift  Role = 1038
-	RoleAPW2      Role = 1039
-	RoleAPW2B     Role = 1040
-	RoleAFF2Norm  Role = 1041
-	RoleAFF2NormB Role = 1042
-	RoleAFF2Up    Role = 1043
-	RoleAFF2UpB   Role = 1044
-	RoleAFF2Down  Role = 1045
-	RoleAFF2DownB Role = 1046
-	RoleAOutNorm  Role = 1047
-	RoleAOutNormB Role = 1048
+	RoleConvBNShift  Role = 1038
+	RoleConvPW2      Role = 1039
+	RoleConvPW2Bias     Role = 1040
+	RoleFFN2Norm  Role = 1041
+	RoleFFN2NormBias Role = 1042
+	RoleFFN2Up    Role = 1043
+	RoleFFN2UpBias   Role = 1044
+	RoleFFN2Down  Role = 1045
+	RoleFFN2DownBias Role = 1046
 
 	// The subsampling, F32: the first convolution a matrix of its 9 taps (one
 	// input channel), the depthwise ones tap-major (ky, kx) rows of the
 	// channels, the pointwise ones out x in; a bias each.
-	RoleASub0    Role = 1049
-	RoleASub0B   Role = 1050
-	RoleASubDW1  Role = 1051
-	RoleASubDW1B Role = 1052
-	RoleASubPW1  Role = 1053
-	RoleASubPW1B Role = 1054
-	RoleASubDW2  Role = 1055
-	RoleASubDW2B Role = 1056
-	RoleASubPW2  Role = 1057
-	RoleASubPW2B Role = 1058
+	RoleSubsampleConv0    Role = 1049
+	RoleSubsampleConv0Bias   Role = 1050
+	RoleSubsampleDW1  Role = 1051
+	RoleSubsampleDW1Bias Role = 1052
+	RoleSubsamplePW1  Role = 1053
+	RoleSubsamplePW1Bias Role = 1054
+	RoleSubsampleDW2  Role = 1055
+	RoleSubsampleDW2Bias Role = 1056
+	RoleSubsamplePW2  Role = 1057
+	RoleSubsamplePW2Bias Role = 1058
 
 	// The adapter and the residual correction (dense).
-	RoleAAdNorm  Role = 1060
-	RoleAAdNormB Role = 1061
-	RoleAAd1     Role = 1062
-	RoleAAd1B    Role = 1063
-	RoleAAd2     Role = 1064
-	RoleAAd2B    Role = 1065
-	RoleAResNorm Role = 1066
-	RoleAResNrmB Role = 1067
-	RoleAResDown Role = 1068
-	RoleAResDnB  Role = 1069
-	RoleAResUp   Role = 1070
-	RoleAResUpB  Role = 1071
+	RoleAdapterNorm  Role = 1060
+	RoleAdapterNormBias Role = 1061
+	RoleAdapter1     Role = 1062
+	RoleAdapter1Bias    Role = 1063
+	RoleAdapter2     Role = 1064
+	RoleAdapter2Bias    Role = 1065
+	RoleResidualNorm Role = 1066
+	RoleResidualNormBias Role = 1067
+	RoleResidualDown Role = 1068
+	RoleResidualDownBias  Role = 1069
+	RoleResidualUp   Role = 1070
+	RoleResidualUpBias  Role = 1071
 )
 
 func audioRoleName(r Role) (string, bool) {
 	switch r {
-	case RoleADFTCos:
+	case RoleDFTCos:
 		return "a.dft.cos", true
-	case RoleADFTSin:
+	case RoleDFTSin:
 		return "a.dft.sin", true
-	case RoleAMelBank:
+	case RoleMelBank:
 		return "a.mel", true
-	case RoleASub0:
+	case RoleSubsampleConv0:
 		return "a.conv1d.0", true
-	case RoleASub0B:
+	case RoleSubsampleConv0Bias:
 		return "a.conv1d.0.bias", true
-	case RoleASubDW1:
+	case RoleSubsampleDW1:
 		return "a.conv1d.2", true
-	case RoleASubDW1B:
+	case RoleSubsampleDW1Bias:
 		return "a.conv1d.2.bias", true
-	case RoleASubPW1:
+	case RoleSubsamplePW1:
 		return "a.conv1d.3", true
-	case RoleASubPW1B:
+	case RoleSubsamplePW1Bias:
 		return "a.conv1d.3.bias", true
-	case RoleASubDW2:
+	case RoleSubsampleDW2:
 		return "a.conv1d.5", true
-	case RoleASubDW2B:
+	case RoleSubsampleDW2Bias:
 		return "a.conv1d.5.bias", true
-	case RoleASubPW2:
+	case RoleSubsamplePW2:
 		return "a.conv1d.6", true
-	case RoleASubPW2B:
+	case RoleSubsamplePW2Bias:
 		return "a.conv1d.6.bias", true
-	case RoleASubOut:
+	case RoleSubsampleOut:
 		return "a.pre_encode.out", true
-	case RoleASubOutB:
+	case RoleSubsampleOutBias:
 		return "a.pre_encode.out.bias", true
-	case RoleAFF1Norm:
+	case RoleFFN1Norm:
 		return "a.ffn_norm", true
-	case RoleAFF1NormB:
+	case RoleFFN1NormBias:
 		return "a.ffn_norm.bias", true
-	case RoleAFF1Up:
+	case RoleFFN1Up:
 		return "a.ffn_up", true
-	case RoleAFF1UpB:
+	case RoleFFN1UpBias:
 		return "a.ffn_up.bias", true
-	case RoleAFF1Down:
+	case RoleFFN1Down:
 		return "a.ffn_down", true
-	case RoleAFF1DownB:
+	case RoleFFN1DownBias:
 		return "a.ffn_down.bias", true
-	case RoleAAttnNorm:
-		return "a.ln1", true
-	case RoleAAttnNormB:
-		return "a.ln1.bias", true
-	case RoleAQ:
-		return "a.attn_q", true
-	case RoleAQB:
-		return "a.attn_q.bias", true
-	case RoleAK:
-		return "a.attn_k", true
-	case RoleAKB:
-		return "a.attn_k.bias", true
-	case RoleAV:
-		return "a.attn_v", true
-	case RoleAVB:
-		return "a.attn_v.bias", true
-	case RoleAOut:
-		return "a.attn_out", true
-	case RoleAOutB:
-		return "a.attn_out.bias", true
-	case RoleAPos:
+	case RoleRelPosTable:
 		return "a.linear_pos.table", true
-	case RoleAPosU:
+	case RoleRelPosBiasU:
 		return "a.pos_bias_u", true
-	case RoleAPosV:
+	case RoleRelPosBiasV:
 		return "a.pos_bias_v", true
-	case RoleAConvNorm:
+	case RoleConvNorm:
 		return "a.norm_conv", true
-	case RoleAConvNormB:
+	case RoleConvNormBias:
 		return "a.norm_conv.bias", true
-	case RoleAGLUVal:
+	case RoleGLUValue:
 		return "a.conv_pw1.value", true
-	case RoleAGLUValB:
+	case RoleGLUValueBias:
 		return "a.conv_pw1.value.bias", true
-	case RoleAGLUGate:
+	case RoleGLUGate:
 		return "a.conv_pw1.gate", true
-	case RoleAGLUGateB:
+	case RoleGLUGateBias:
 		return "a.conv_pw1.gate.bias", true
-	case RoleADW:
+	case RoleConvDW:
 		return "a.conv_dw", true
-	case RoleADWB:
+	case RoleConvDWBias:
 		return "a.conv_dw.bias", true
-	case RoleABNScale:
+	case RoleConvBNScale:
 		return "a.conv_norm", true
-	case RoleABNShift:
+	case RoleConvBNShift:
 		return "a.conv_norm.bias+conv_dw.bias", true
-	case RoleAPW2:
+	case RoleConvPW2:
 		return "a.conv_pw2", true
-	case RoleAPW2B:
+	case RoleConvPW2Bias:
 		return "a.conv_pw2.bias", true
-	case RoleAFF2Norm:
+	case RoleFFN2Norm:
 		return "a.ffn_norm_1", true
-	case RoleAFF2NormB:
+	case RoleFFN2NormBias:
 		return "a.ffn_norm_1.bias", true
-	case RoleAFF2Up:
+	case RoleFFN2Up:
 		return "a.ffn_up_1", true
-	case RoleAFF2UpB:
+	case RoleFFN2UpBias:
 		return "a.ffn_up_1.bias", true
-	case RoleAFF2Down:
+	case RoleFFN2Down:
 		return "a.ffn_down_1", true
-	case RoleAFF2DownB:
+	case RoleFFN2DownBias:
 		return "a.ffn_down_1.bias", true
-	case RoleAOutNorm:
-		return "a.ln2", true
-	case RoleAOutNormB:
-		return "a.ln2.bias", true
-	case RoleAAdNorm:
+	case RoleAdapterNorm:
 		return "mm.a.mlp.0", true
-	case RoleAAdNormB:
+	case RoleAdapterNormBias:
 		return "mm.a.mlp.0.bias", true
-	case RoleAAd1:
+	case RoleAdapter1:
 		return "mm.a.mlp.1", true
-	case RoleAAd1B:
+	case RoleAdapter1Bias:
 		return "mm.a.mlp.1.bias", true
-	case RoleAAd2:
+	case RoleAdapter2:
 		return "mm.a.mlp.3", true
-	case RoleAAd2B:
+	case RoleAdapter2Bias:
 		return "mm.a.mlp.3.bias", true
-	case RoleAResNorm:
+	case RoleResidualNorm:
 		return "mm.a.mlp.4", true
-	case RoleAResNrmB:
+	case RoleResidualNormBias:
 		return "mm.a.mlp.4.bias", true
-	case RoleAResDown:
+	case RoleResidualDown:
 		return "mm.a.mlp.5", true
-	case RoleAResDnB:
+	case RoleResidualDownBias:
 		return "mm.a.mlp.5.bias", true
-	case RoleAResUp:
+	case RoleResidualUp:
 		return "mm.a.mlp.6", true
-	case RoleAResUpB:
+	case RoleResidualUpBias:
 		return "mm.a.mlp.6.bias", true
 	}
 	return "", false
@@ -235,7 +199,7 @@ func audioRoleName(r Role) (string, bool) {
 // vector read once at load (Role.Expanded) or a convolution's taps.
 func audioMatrix(r Role) bool {
 	switch r {
-	case RoleASubOut, RoleAFF1Up, RoleAFF1Down, RoleAQ, RoleAK, RoleAV, RoleAOut, RoleAGLUVal, RoleAGLUGate, RoleAPW2, RoleAFF2Up, RoleAFF2Down, RoleAAd1, RoleAAd2, RoleAResDown, RoleAResUp:
+	case RoleSubsampleOut, RoleFFN1Up, RoleFFN1Down, RoleGLUValue, RoleGLUGate, RoleConvPW2, RoleFFN2Up, RoleFFN2Down, RoleAdapter1, RoleAdapter2, RoleResidualDown, RoleResidualUp:
 		return true
 	}
 	return false
@@ -250,7 +214,7 @@ func AudioMatrix(r Role) bool { return audioMatrix(r) }
 // blocks' position tables, whose error every later block carries.
 func audioTable(r Role) bool {
 	switch r {
-	case RoleADFTCos, RoleADFTSin, RoleAMelBank, RoleAPos, RoleASub0, RoleASubPW1, RoleASubPW2:
+	case RoleDFTCos, RoleDFTSin, RoleMelBank, RoleRelPosTable, RoleSubsampleConv0, RoleSubsamplePW1, RoleSubsamplePW2:
 		return true
 	}
 	return false

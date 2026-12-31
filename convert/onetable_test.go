@@ -37,7 +37,7 @@ func TestAConvertedRunHasOneTableOfGraphs(t *testing.T) {
 	}
 	defer f.Close()
 
-	run := runFor(f, jlm.ReadsPixels)
+	run := runFor(f, readsPixels)
 	st := run.Stated
 	if st == nil {
 		t.Fatal("VIOLATION: the converted picture run carries no statement")

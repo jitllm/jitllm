@@ -207,7 +207,7 @@ func TestGemma3nTowerMatchesTransformers(t *testing.T) {
 	row := appendedRow(t, gsOf.Head())
 	var hard []float32
 	for _, x := range m.RunsDense.Vecs {
-		if x.Role == jlm.RoleVMarkerEmbd {
+		if x.Role == jlm.RoleMarkerEmbd {
 			hard = x.V
 		}
 	}

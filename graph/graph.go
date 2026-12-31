@@ -1354,8 +1354,9 @@ type Attrs struct {
 	CondWidth, CondRows    int
 
 	// Where a program's rows go, stated on its last op (OpWrite): To the
-	// place, Of the block it names, From the blocks whose rows it reads
-	// (jlm.ChainBounds for the grouping bounds), Group the fine rows one
+	// place, Of the block it names, From the blocks whose rows its inputs
+	// are, in order (jlm.ChainBounds for the grouping bounds; none for a
+	// program whose input is its input op's), Group the fine rows one
 	// group of the rows' grouping holds; for rows written into a prompt, the
 	// span they stand in and what they are; for rows handed back, the rows
 	// the readout works over and the parts a row is laid out over.
@@ -1382,7 +1383,7 @@ const (
 	WritePrompt
 	// WriteAdd adds them into the rows block Of leaves.
 	WriteAdd
-	// WriteOut hands them back to the caller.
+	// WriteOut hands them back to the caller once block Of has run.
 	WriteOut
 )
 

@@ -74,7 +74,7 @@ func idefics3Source(t *testing.T, text, proj string, edge uint64, longest int) (
 	}
 	rows := 0
 	for i := range s.Tensors {
-		if e := &s.Tensors[i]; e.Role == jlm.RoleVTileMarks {
+		if e := &s.Tensors[i]; e.Role == jlm.RoleTileMarks {
 			rows = int(e.Dims[1])
 		}
 	}

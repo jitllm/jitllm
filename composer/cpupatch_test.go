@@ -104,8 +104,8 @@ func TestComposedCPULeadRow(t *testing.T) {
 		b := graph.NewBlock(-1)
 		x := b.In("x", e)
 		b.Out(b.Emit(graph.OpGatherRows, []graph.ValueID{x}, []graph.Result{{Name: "class", Width: e}},
-			[]graph.Binding{{Role: jlm.RoleVClassEmbd, K: e}}, graph.LeadRows(1), nil, nil)[0])
-		_, codes, err := r.Form(Request{Graph: b.G, Formats: map[jlm.Role]jlm.Type{jlm.RoleVClassEmbd: jlm.TypeF32},
+			[]graph.Binding{{Role: jlm.RoleClassEmbd, K: e}}, graph.LeadRows(1), nil, nil)[0])
+		_, codes, err := r.Form(Request{Graph: b.G, Formats: map[jlm.Role]jlm.Type{jlm.RoleClassEmbd: jlm.TypeF32},
 			Step: Step{Rows: rows, Page: 64, Keys: 1, ActWindow: 32}, Device: dev, Apart: true})
 		if err != nil {
 			t.Fatalf("%dx%d: %v", rows, e, err)
@@ -117,7 +117,7 @@ func TestComposedCPULeadRow(t *testing.T) {
 		for i := range cls {
 			cls[i] = -float32(i) - 0.5
 		}
-		got, err := runCPUVectors(hostArm(), codes, in, rows*e, [3][]uint32{}, map[jlm.Role][]float32{jlm.RoleVClassEmbd: cls})
+		got, err := runCPUVectors(hostArm(), codes, in, rows*e, [3][]uint32{}, map[jlm.Role][]float32{jlm.RoleClassEmbd: cls})
 		if err != nil {
 			t.Fatalf("%dx%d: %v", rows, e, err)
 		}
@@ -146,8 +146,8 @@ func TestComposedCPUTailRow(t *testing.T) {
 		b := graph.NewBlock(-1)
 		x := b.In("x", e)
 		b.Out(b.Emit(graph.OpGatherRows, []graph.ValueID{x}, []graph.Result{{Name: "class", Width: e}},
-			[]graph.Binding{{Role: jlm.RoleVClassEmbd, K: e}}, graph.TailRow(), nil, nil)[0])
-		_, codes, err := r.Form(Request{Graph: b.G, Formats: map[jlm.Role]jlm.Type{jlm.RoleVClassEmbd: jlm.TypeF32},
+			[]graph.Binding{{Role: jlm.RoleClassEmbd, K: e}}, graph.TailRow(), nil, nil)[0])
+		_, codes, err := r.Form(Request{Graph: b.G, Formats: map[jlm.Role]jlm.Type{jlm.RoleClassEmbd: jlm.TypeF32},
 			Step: Step{Rows: rows, Page: 64, Keys: 1, ActWindow: 32}, Device: dev, Apart: true})
 		if err != nil {
 			t.Fatalf("%dx%d: %v", rows, e, err)
@@ -162,7 +162,7 @@ func TestComposedCPUTailRow(t *testing.T) {
 		run := func(live int) []float32 {
 			pos := make([]uint32, rows+1)
 			pos[0] = uint32(live)
-			got, err := runCPUBound(hostArm(), codes, in, rows*e, [3][]uint32{}, map[jlm.Role][]float32{jlm.RoleVClassEmbd: cls}, func(o Operand) []uint32 {
+			got, err := runCPUBound(hostArm(), codes, in, rows*e, [3][]uint32{}, map[jlm.Role][]float32{jlm.RoleClassEmbd: cls}, func(o Operand) []uint32 {
 				if o.Name == "rope.pos" {
 					return pos
 				}
@@ -209,11 +209,11 @@ func TestComposedCPUPosAxes(t *testing.T) {
 		rows := gh*gw + lead
 		b := graph.NewBlock(-1)
 		b.In("x", e)
-		bind := []graph.Binding{{Role: jlm.RoleVPosEmbd, K: e, Rows: 2 * S}}
+		bind := []graph.Binding{{Role: jlm.RolePatchPosEmbd, K: e, Rows: 2 * S}}
 		cols := b.Emit(graph.OpGatherRows, nil, []graph.Result{{Name: "cols", Width: e}}, bind, graph.PosAxis(S, lead, 0), nil, nil)[0]
 		rws := b.Emit(graph.OpGatherRows, nil, []graph.Result{{Name: "rows", Width: e}}, bind, graph.PosAxis(S, lead, 1), nil, nil)[0]
 		b.Out(b.Add(cols, rws))
-		_, codes, err := r.Form(Request{Graph: b.G, Formats: map[jlm.Role]jlm.Type{jlm.RoleVPosEmbd: jlm.TypeF32},
+		_, codes, err := r.Form(Request{Graph: b.G, Formats: map[jlm.Role]jlm.Type{jlm.RolePatchPosEmbd: jlm.TypeF32},
 			Step: Step{Rows: rows, Page: 64, Keys: 1, ActWindow: 32}, Device: dev, Apart: true})
 		if err != nil {
 			t.Fatalf("%dx%d: %v", gh, gw, err)
@@ -293,8 +293,8 @@ func TestComposedCPUPosResample(t *testing.T) {
 		b := graph.NewBlock(-1)
 		x := b.In("x", e)
 		b.Out(b.Add(x, b.Emit(graph.OpPosResample, nil, []graph.Result{{Name: "pos", Width: e}},
-			[]graph.Binding{{Role: jlm.RoleVPosEmbd, K: e, Rows: S * S}}, graph.Attrs{Span: S, Chain: c.chain, Filter: c.filter}, nil, nil)[0]))
-		_, _, err := r.Form(Request{Graph: b.G, Formats: map[jlm.Role]jlm.Type{jlm.RoleVPosEmbd: jlm.TypeF32},
+			[]graph.Binding{{Role: jlm.RolePatchPosEmbd, K: e, Rows: S * S}}, graph.Attrs{Span: S, Chain: c.chain, Filter: c.filter}, nil, nil)[0]))
+		_, _, err := r.Form(Request{Graph: b.G, Formats: map[jlm.Role]jlm.Type{jlm.RolePatchPosEmbd: jlm.TypeF32},
 			Step: Step{Rows: 1024, Page: 64, Keys: 1, ActWindow: 32}, Device: dev, Apart: true})
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)

@@ -5,98 +5,94 @@ package jlm
 // a static page size it would set every vision page's size (a 2x2 merger can
 // be three times a tower block), so it lives with the main merger.
 const (
-	RoleVDsNorm     Role = 700 // [4*NEmbd], over the shuffled row
-	RoleVDsNormBias Role = 701
-	RoleVDsFC1      Role = 702 // [k=4*NEmbd, rows=4*NEmbd]
-	RoleVDsFC1Bias  Role = 703
-	RoleVDsFC2      Role = 704 // [k=4*NEmbd, rows=ProjDim]
-	RoleVDsFC2Bias  Role = 705
+	RoleDownsampleNorm     Role = 700 // [4*NEmbd], over the shuffled row
+	RoleDownsampleNormBias Role = 701
+	RoleDownsampleUp      Role = 702 // [k=4*NEmbd, rows=4*NEmbd]
+	RoleDownsampleUpBias  Role = 703
+	RoleDownsampleDown      Role = 704 // [k=4*NEmbd, rows=ProjDim]
+	RoleDownsampleDownBias  Role = 705
 
-	// A merging convolution's tower. RoleVEmbdNorm is the RMSNorm after the
-	// patch embedding (v.norm_embd); RoleVMergeConv the 2x2 merging convolution as a
+	// A merging convolution's tower. RolePatchEmbdNorm is the RMSNorm after the
+	// patch embedding (v.norm_embd); RoleMergeConv the 2x2 merging convolution as a
 	// matrix [k=Scale^2*NEmbd over (dy, dx, channel), rows=ProjDim];
-	// RoleVProjGate/Up/Down the projector's gated MLP, ProjDim to its
+	// RoleProjGate/Up/Down the projector's gated MLP, ProjDim to its
 	// context width and back.
-	RoleVEmbdNorm      Role = 706
-	RoleVMergeConv     Role = 707
-	RoleVMergeConvBias Role = 708
-	RoleVProjGate      Role = 709
-	RoleVProjGateBias  Role = 710
-	RoleVProjUp        Role = 711
-	RoleVProjUpBias    Role = 712
-	RoleVProjDown      Role = 713
-	RoleVProjDownBias  Role = 714
+	RolePatchEmbdNorm      Role = 706
+	RoleMergeConv     Role = 707
+	RoleMergeConvBias Role = 708
+	RoleProjGate      Role = 709
+	RoleProjGateBias  Role = 710
+	RoleProjUp        Role = 711
+	RoleProjUpBias    Role = 712
+	RoleProjDown      Role = 713
+	RoleProjDownBias  Role = 714
 
 	// A projector LayerNorm over each patch's NEmbd before the shuffle
-	// (RoleVProjNorm is over the shuffled row).
-	RoleVProjInNorm     Role = 715
-	RoleVProjInNormBias Role = 716
+	// (RoleProjNorm is over the shuffled row).
+	RoleProjInNorm     Role = 715
+	RoleProjInNormBias Role = 716
 
 	// A merger's own rows: the newline after each merged row (the 1x1
 	// convolution's width), and the begin and end rows around the picture
 	// (the text model's width).
-	RoleVImgNewline Role = 717
-	RoleVImgBegin   Role = 718
-	RoleVImgEnd     Role = 719
+	RoleImgNewline Role = 717
+	RoleImgBegin   Role = 718
+	RoleImgEnd     Role = 719
 )
 
 func visionRoleName(r Role) (string, bool) {
 	switch r {
-	case RoleVDsNorm:
+	case RoleDownsampleNorm:
 		return "v_ds_norm", true
-	case RoleVDsNormBias:
+	case RoleDownsampleNormBias:
 		return "v_ds_norm.bias", true
-	case RoleVDsFC1:
+	case RoleDownsampleUp:
 		return "v_ds_fc1", true
-	case RoleVDsFC1Bias:
+	case RoleDownsampleUpBias:
 		return "v_ds_fc1.bias", true
-	case RoleVDsFC2:
+	case RoleDownsampleDown:
 		return "v_ds_fc2", true
-	case RoleVDsFC2Bias:
+	case RoleDownsampleDownBias:
 		return "v_ds_fc2.bias", true
-	case RoleVEmbdNorm:
+	case RolePatchEmbdNorm:
 		return "v_embd_norm", true
-	case RoleVMergeConv:
+	case RoleMergeConv:
 		return "v_merge_conv", true
-	case RoleVMergeConvBias:
+	case RoleMergeConvBias:
 		return "v_merge_conv.bias", true
-	case RoleVProjGate:
+	case RoleProjGate:
 		return "v_proj_gate", true
-	case RoleVProjGateBias:
+	case RoleProjGateBias:
 		return "v_proj_gate.bias", true
-	case RoleVProjUp:
+	case RoleProjUp:
 		return "v_proj_up", true
-	case RoleVProjUpBias:
+	case RoleProjUpBias:
 		return "v_proj_up.bias", true
-	case RoleVProjDown:
+	case RoleProjDown:
 		return "v_proj_down", true
-	case RoleVProjDownBias:
+	case RoleProjDownBias:
 		return "v_proj_down.bias", true
-	case RoleVProjInNorm:
+	case RoleProjInNorm:
 		return "v_proj_in_norm", true
-	case RoleVProjInNormBias:
+	case RoleProjInNormBias:
 		return "v_proj_in_norm.bias", true
-	case RoleVImgNewline:
+	case RoleImgNewline:
 		return "v_img_newline", true
-	case RoleVImgBegin:
+	case RoleImgBegin:
 		return "v_img_begin", true
-	case RoleVImgEnd:
+	case RoleImgEnd:
 		return "v_img_end", true
 	}
 	return "", false
 }
 
-// visionFamilyRole is Role.Vision for the group's roles: every one is a
-// tower's.
-func visionFamilyRole(r Role) bool { return r >= RoleVDsNorm && r <= RoleVImgEnd }
-
 // visionFamilyExpanded is Role.Expanded for the group's roles: the vectors a
 // reader copies out at load.
 func visionFamilyExpanded(r Role) bool {
 	switch r {
-	case RoleVDsNorm, RoleVDsNormBias, RoleVDsFC1Bias, RoleVDsFC2Bias,
-		RoleVEmbdNorm, RoleVMergeConvBias, RoleVProjGateBias, RoleVProjUpBias, RoleVProjDownBias,
-		RoleVProjInNorm, RoleVProjInNormBias, RoleVImgNewline, RoleVImgBegin, RoleVImgEnd:
+	case RoleDownsampleNorm, RoleDownsampleNormBias, RoleDownsampleUpBias, RoleDownsampleDownBias,
+		RolePatchEmbdNorm, RoleMergeConvBias, RoleProjGateBias, RoleProjUpBias, RoleProjDownBias,
+		RoleProjInNorm, RoleProjInNormBias, RoleImgNewline, RoleImgBegin, RoleImgEnd:
 		return true
 	}
 	return false

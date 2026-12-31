@@ -162,7 +162,11 @@ func StreamGGUFs(src, mmproj Remote, dst string, fp jlm.Fingerprint, opts ...Opt
 	if fp.Writer == "" {
 		fp.Writer = jlm.WriterID()
 	}
-	return jlm.Write(dst, s.stated(), fp)
+	st, err := s.stated()
+	if err != nil {
+		return nil, err
+	}
+	return jlm.Write(dst, st, fp)
 }
 
 // ErrStreamHolds is StreamGGUFs refusing a model whose conversion reads more

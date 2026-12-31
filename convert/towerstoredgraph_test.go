@@ -40,7 +40,7 @@ func TestEveryContainerStatesWhatItsPictureRowsAre(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer f.Close()
-			v, gs := statedFor(f, jlm.ReadsPixels), tableFor(f, jlm.ReadsPixels)
+			v, gs := statedFor(f, readsPixels), tableFor(f, readsPixels)
 			if v == nil {
 				t.Fatal("VIOLATION: the run reading pixels states nothing, so this gate proved nothing")
 			}

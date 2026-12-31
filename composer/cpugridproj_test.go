@@ -24,9 +24,9 @@ func gridProjGraph(R, c, e int, biased bool) *graph.Graph {
 		nil, graph.Attrs{Span: k}, nil, nil)[0]
 	var y graph.ValueID
 	if biased {
-		y = b.MatVec(f, jlm.RoleVProj, e, jlm.RoleVProjBias)
+		y = b.MatVec(f, jlm.RoleProj, e, jlm.RoleProjBias)
 	} else {
-		y = b.MatVec(f, jlm.RoleVProj, e)
+		y = b.MatVec(f, jlm.RoleProj, e)
 	}
 	b.Out(y)
 	return b.G
@@ -41,7 +41,7 @@ func unheldProjection(codes []Code, R int, cpu bool, n *int) string {
 	for _, c := range codes {
 		reads := false
 		for _, b := range c.Binds {
-			if b.Operand.Kind == OperandWeight && b.Operand.Role == jlm.RoleVProj {
+			if b.Operand.Kind == OperandWeight && b.Operand.Role == jlm.RoleProj {
 				reads = true
 			}
 		}
@@ -91,7 +91,7 @@ func TestComposedCPUProjectionOverAGridFollowsTheCall(t *testing.T) {
 		bias := RandRow(rng, e, 0.5)
 		for _, biased := range []bool{false, true} {
 			g := gridProjGraph(R, c, e, biased)
-			formats := map[jlm.Role]jlm.Type{jlm.RoleVProj: jt, jlm.RoleVProjBias: jlm.TypeF32}
+			formats := map[jlm.Role]jlm.Type{jlm.RoleProj: jt, jlm.RoleProjBias: jlm.TypeF32}
 			step := Step{Rows: R, Page: 1, Keys: 1, ActWindow: 32}
 			for _, arm := range []struct {
 				name string
@@ -175,7 +175,7 @@ func gridProjRun(codes []Code, g *graph.Graph, R, live int, x, bias []float32, p
 	vals := map[graph.ValueID][]uint32{g.In[0]: f32Words(x)}
 	byRole := map[jlm.Role][]uint32{}
 	if biased {
-		byRole[jlm.RoleVProjBias] = f32Words(bias)
+		byRole[jlm.RoleProjBias] = f32Words(bias)
 	}
 	rows := func(v graph.ValueID) int {
 		if r := g.Values[v].Rows; r > 0 {

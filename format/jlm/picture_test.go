@@ -51,7 +51,7 @@ func TestGeometryRefusesWhatItCannotRead(t *testing.T) {
 		"a cost of an empty expression": func(g *PictureGeometry) { g.Bind[1].Choice.Cost[0] = Expr{} },
 		"a binding reading a later one": func(g *PictureGeometry) { g.Bind[0].Value.Terms[0].Args[0] = Operand(PicBound) },
 		"a count past the operands":     func(g *PictureGeometry) { g.Count.Terms[0].Args[0] = Operand(PicBound + 3) },
-		"a field of a stored vector":    func(g *PictureGeometry) { g.Square[0].Terms[0].Args[0] = Arg{Kind: ArgStored, Role: RoleVPosEmbd} },
+		"a field of a stored vector":    func(g *PictureGeometry) { g.Square[0].Terms[0].Args[0] = Arg{Kind: ArgStored, Role: RolePatchPosEmbd} },
 		"a field reduced":               func(g *PictureGeometry) { g.Square[0].Terms[0].Reduce = true },
 		"a unit below none":             func(g *PictureGeometry) { g.Bounds.Unit = -1 },
 		"an area under a unit":          func(g *PictureGeometry) { g.Bounds.MaxPix = 1 },

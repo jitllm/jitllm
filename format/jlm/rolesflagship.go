@@ -1,7 +1,7 @@
 package jlm
 
-// The roles numbered from 300: 200 and 201 are a tower's gate
-// (RoleVFFNGate), and a concurrent addition counting up from the last core
+// The roles numbered from 300: 201 is a gated MLP's gate bias
+// (RoleFFNGateBias), and a concurrent addition counting up from the last core
 // role does not reach this far.
 const (
 	// RoleLayerOutScale is a per-block output scalar (layer_scalar):

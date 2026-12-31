@@ -527,7 +527,7 @@ func sameSource(t *testing.T, what string, want, got *source) {
 		block, index int32
 	}
 	type shape struct {
-		owner jlm.Owner
+		owner owner
 		typ   jlm.Type
 		ndim  uint8
 		dims  [4]uint64
@@ -536,7 +536,7 @@ func sameSource(t *testing.T, what string, want, got *source) {
 	a := map[key]shape{}
 	for i := range want.Tensors {
 		e := &want.Tensors[i]
-		a[key{e.Role, e.Block, e.Index}] = shape{e.Owner, e.Type, e.NDim, e.Dims, e.Name}
+		a[key{e.Role, e.Block, e.Index}] = shape{ownerOf(e.Role), e.Type, e.NDim, e.Dims, e.Name}
 	}
 	same := 0
 	for i := range got.Tensors {
@@ -548,9 +548,9 @@ func sameSource(t *testing.T, what string, want, got *source) {
 			continue
 		}
 		delete(a, k)
-		if s != (shape{e.Owner, e.Type, e.NDim, e.Dims, e.Name}) {
+		if s != (shape{ownerOf(e.Role), e.Type, e.NDim, e.Dims, e.Name}) {
 			t.Errorf("%s: %v block %d: the library %+v, this %+v", what, e.Role, e.Block, s,
-				shape{e.Owner, e.Type, e.NDim, e.Dims, e.Name})
+				shape{ownerOf(e.Role), e.Type, e.NDim, e.Dims, e.Name})
 			continue
 		}
 		same++

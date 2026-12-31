@@ -93,7 +93,7 @@ func padFFN(s *source) error {
 	for i := range s.Tensors {
 		t := &s.Tensors[i]
 		switch t.Role {
-		case jlm.RoleVFC1, jlm.RoleVFC2, jlm.RoleVFFNGate:
+		case roleVFC1, roleVFC2, roleVFFNGate:
 			vals, k, rows, err := floatRows(t)
 			if err != nil {
 				return err
@@ -115,7 +115,7 @@ func padFFN(s *source) error {
 				return fmt.Errorf("convert: %s is %dx%d, neither NEmbd %d -> NFFN %d nor back",
 					t.Name, k, rows, v.NEmbd, v.NFFN)
 			}
-		case jlm.RoleVFC1Bias, jlm.RoleVFC2Bias, jlm.RoleVFFNGateBias:
+		case roleVFC1Bias, roleVFC2Bias, jlm.RoleFFNGateBias:
 			bv, err := vecOf(t)
 			if err != nil {
 				return err
@@ -162,7 +162,7 @@ func tokenRow(s *source, id int) ([]float32, error) {
 	return nil, fmt.Errorf("convert: no text token table to take token %d's row from", id)
 }
 
-// markTable writes a picture's marker rows (jlm.RoleVTileMarks): the text
+// markTable writes a picture's marker rows (jlm.RoleTileMarks): the text
 // table's row of each named token in order, a zero row where a name is
 // empty.
 func markTable(s *source, names []string) error {
@@ -196,7 +196,7 @@ func markTable(s *source, names []string) error {
 	return markRows(s, rows)
 }
 
-// markRows writes a picture's marker rows (jlm.RoleVTileMarks): the text
+// markRows writes a picture's marker rows (jlm.RoleTileMarks): the text
 // table's row of each token in order, a zero row for -1.
 func markRows(s *source, ids []int32) error {
 	var table []float32
@@ -218,8 +218,8 @@ func markRows(s *source, ids []int32) error {
 	if table == nil {
 		return fmt.Errorf("convert: a marker table of no markers")
 	}
-	e := jlm.Tensor{Role: jlm.RoleVTileMarks, Block: jlm.DenseBlock, Index: -1,
-		Owner: jlm.OwnerOther, Name: "v.token_embd.tile_marks"}
+	e := jlm.Tensor{Role: jlm.RoleTileMarks, Block: jlm.DenseBlock, Index: -1,
+		Name: "v.token_embd.tile_marks"}
 	setF32Dims(&e, table, uint64(k), uint64(len(ids)))
 	s.Tensors = append(s.Tensors, e)
 	return nil

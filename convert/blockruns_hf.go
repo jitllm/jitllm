@@ -137,43 +137,27 @@ type processorNormalisationP struct {
 // ownerOf is the inventory the statement that names tensor name binds it to:
 // a run's, where a run states it, and the token blocks' otherwise. It is the
 // statement that decides, never what the tensor is called.
-func (a *hfArch) ownerOf(name string) jlm.Owner {
+func (a *hfArch) ownerOf(name string) owner {
 	for _, run := range a.blockRuns {
 		if _, ok := run.model[name]; ok {
-			return jlm.OwnerOther
+			return ownOther
 		}
 		if strings.HasPrefix(name, run.prefix) {
-			return jlm.OwnerOther
+			return ownOther
 		}
 	}
-	return jlm.OwnerTokens
+	return ownTokens
 }
 
 // pageIn is the page block li of inventory own reads its weights from. The
 // token blocks may share pages, which their statement says (Config.WeightsOf);
 // another inventory's blocks read the page of their own index, counted within
 // their own array.
-func pageIn(c *jlm.Config, li int, own jlm.Owner) int {
-	if own == jlm.OwnerTokens {
+func pageIn(c *jlm.Config, li int, own owner) int {
+	if own == ownTokens {
 		return c.PageOf(li)
 	}
 	return li
-}
-
-// ownTensors says which inventory binds each of a source's tensors. It is
-// idempotent and is run again wherever a statement has added tensors of its
-// own, so no producer has to remember. Until a
-// container states it, the only thing that says so for a tensor read from a
-// picture's own file is what its role is called, so this is the one place on
-// the writing side that reads the role for it -- as Open is the one place on
-// the reading side. Every filter past here asks the tensor.
-func ownTensors(s *source) {
-	for i := range s.Tensors {
-		t := &s.Tensors[i]
-		if t.Role.InRun() {
-			t.Owner = jlm.OwnerOther
-		}
-	}
 }
 
 // runConfig is the configuration a run's blocks are stated under: their
@@ -233,7 +217,7 @@ func runConfig(v *vision) *jlm.Config {
 // are two numbers (blockGraphOf). A run that states a graph language states
 // one for every block it covers.
 func stateRunGraphs(run hfBlockRun, rc *jlm.Config, s *source, blocks, base int, src jinja.Value,
-	names tensorNames, taken map[string]bool) (*jlm.BlockGraphs, error) {
+	names tensorNames, taken map[string]bool) (*runGraphs, error) {
 	if run.graph == nil {
 		return nil, nil
 	}
@@ -241,10 +225,10 @@ func stateRunGraphs(run hfBlockRun, rc *jlm.Config, s *source, blocks, base int,
 	if err != nil {
 		return nil, err
 	}
-	out := &jlm.BlockGraphs{}
+	out := &runGraphs{}
 	at := map[string]uint16{}
 	for j := range blocks {
-		bg, _, err := blockGraphOf(rc, s, j, base+j, jlm.OwnerOther, run.graph, used, src, names, taken)
+		bg, _, err := blockGraphOf(rc, s, j, base+j, ownOther, run.graph, used, src, names, taken)
 		if err != nil {
 			return nil, fmt.Errorf("convert: the run at %q: block %d: %w", run.prefix, j, err)
 		}

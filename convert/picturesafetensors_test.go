@@ -40,9 +40,9 @@ func TestPictureBlocksConvertFromSafetensors(t *testing.T) {
 	defer f.Close()
 
 	runs := f.BlockRuns()
-	var pic *jlm.BlockRun
+	var pic *blockRun
 	for i := range runs {
-		if runs[i].Decodes() == jlm.ReadsPixels {
+		if runs[i].Decodes() == readsPixels {
 			pic = &runs[i]
 		}
 	}
@@ -74,9 +74,9 @@ func TestPictureBlocksConvertFromSafetensors(t *testing.T) {
 	for _, want := range []struct {
 		role    jlm.Role
 		ofBlock bool
-	}{{jlm.RoleVPatchEmbd, false}, {jlm.RoleVPosEmbd, false}, {jlm.RoleVAttnQ, true}, {jlm.RoleVAttnK, true},
-		{jlm.RoleVAttnV, true}, {jlm.RoleVAttnOut, true}, {jlm.RoleVFC1, true}, {jlm.RoleVFC2, true},
-		{jlm.RoleVPostNorm, false}, {jlm.RoleVProj, false}} {
+	}{{jlm.RolePatchEmbd, false}, {jlm.RolePatchPosEmbd, false}, {roleVAttnQ, true}, {roleVAttnK, true},
+		{roleVAttnV, true}, {roleVAttnOut, true}, {roleVFC1, true}, {roleVFC2, true},
+		{jlm.RolePatchOutNorm, false}, {jlm.RoleProj, false}} {
 		var e *jlm.Entry
 		for i := range f.Entries() {
 			if f.Entries()[i].Role == want.role {
@@ -161,7 +161,7 @@ func TestTheFusedProjectionIsCutAsTheSourceHoldsIt(t *testing.T) {
 	for i, c := range []struct {
 		role jlm.Role
 		from int
-	}{{jlm.RoleVAttnQ, 0}, {jlm.RoleVAttnK, w}, {jlm.RoleVAttnV, 2 * w}} {
+	}{{roleVAttnQ, 0}, {roleVAttnK, w}, {roleVAttnV, 2 * w}} {
 		got := held(c.role)
 		if len(got) != w {
 			t.Errorf("VIOLATION: %v holds %d floats and the source's third is %d", c.role, len(got), w)
@@ -182,7 +182,7 @@ func TestTheFusedProjectionIsCutAsTheSourceHoldsIt(t *testing.T) {
 	// of the two the source gives. Concatenating them instead leaves a matrix
 	// twice as wide as the patch gather's row, which the engine zero-pads --
 	// every picture then runs through plane 0 alone.
-	pe, got := src["model.visual.patch_embed.proj.weight"], held(jlm.RoleVPatchEmbd)
+	pe, got := src["model.visual.patch_embed.proj.weight"], held(jlm.RolePatchEmbd)
 	if 2*len(got) != len(pe) {
 		t.Fatalf("VIOLATION: the patch convolution holds %d floats and the source's two planes %d",
 			len(got), len(pe))
@@ -190,12 +190,12 @@ func TestTheFusedProjectionIsCutAsTheSourceHoldsIt(t *testing.T) {
 	// The source is [out, channels, temporal, py, px] and the container
 	// [out, channels*py*px], so element (o, c, k) of the matrix is the sum of
 	// the source's (o, c, 0, k) and (o, c, 1, k).
-	v := statedFor(f, jlm.ReadsPixels)
+	v := statedFor(f, readsPixels)
 	p2 := int(uint32(v.Shape.Patch)) * int(uint32(v.Shape.Patch))
-	perOut := len(got) / int(embdFor(f, jlm.ReadsPixels))
+	perOut := len(got) / int(embdFor(f, readsPixels))
 	if p2 == 0 || perOut == 0 || perOut%p2 != 0 {
 		t.Fatalf("the patch convolution is %d floats over %d rows of patches of %d",
-			len(got), embdFor(f, jlm.ReadsPixels), uint32(v.Shape.Patch))
+			len(got), embdFor(f, readsPixels), uint32(v.Shape.Patch))
 	}
 	for g := range got {
 		o, rest := g/perOut, g%perOut
@@ -276,10 +276,10 @@ func TestTwoInventoriesShareBlockNumbers(t *testing.T) {
 		if e.Block != 0 {
 			continue
 		}
-		switch e.Owner {
-		case jlm.OwnerTokens:
+		switch ownerOf(e.Role) {
+		case ownTokens:
 			tokens = append(tokens, e)
-		case jlm.OwnerOther:
+		case ownOther:
 			other = append(other, e)
 		}
 	}
@@ -325,9 +325,9 @@ func TestThePictureRunCarriesItsBlocksGraphs(t *testing.T) {
 	}
 	defer f.Close()
 
-	var pic *jlm.BlockRun
+	var pic *blockRun
 	for _, r := range f.BlockRuns() {
-		if r.Use == jlm.UseReads && r.Decodes() == jlm.ReadsPixels {
+		if r.Use == jlm.UseReads && r.Decodes() == readsPixels {
 			pic = &r
 		}
 	}

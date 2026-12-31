@@ -54,12 +54,12 @@ func openLlama4V(t *testing.T) (*model.Model, *llama4Golden) {
 	return m, g
 }
 
-// markerTable is the container's marker rows (jlm.RoleVTileMarks), D wide.
+// markerTable is the container's marker rows (jlm.RoleTileMarks), D wide.
 func markerTable(t *testing.T, m *model.Model, D int) []float32 {
 	t.Helper()
 	for i := range m.Container.Entries() {
 		e := &m.Container.Entries()[i]
-		if e.Role != jlm.RoleVTileMarks {
+		if e.Role != jlm.RoleTileMarks {
 			continue
 		}
 		typ, ok := jlm.SourceType(e.Type)

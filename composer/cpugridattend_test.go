@@ -37,8 +37,8 @@ func GridAttendCases() []GridAttendCase {
 func GridAttendGraph(g GridAttendCase) (*graph.Graph, error) {
 	b := graph.New()
 	x := b.In("x", g.C)
-	xn := b.Norm(x, jlm.RoleVAttnNorm, 1e-6)
-	q := b.MatVec(xn, jlm.RoleVAttnQ, g.Heads*g.KD)
+	xn := b.Norm(x, jlm.RoleAttnNorm, 1e-6)
+	q := b.MatVec(xn, jlm.RoleAttnQ, g.Heads*g.KD)
 	side := func(r, down, norm jlm.Role) graph.ValueID {
 		in := xn
 		if g.S > 1 {
@@ -48,17 +48,17 @@ func GridAttendGraph(g GridAttendCase) (*graph.Graph, error) {
 		}
 		return b.MatVec(in, r, g.KD)
 	}
-	k := side(jlm.RoleVAttnK, jlm.RoleVKDown, jlm.RoleVKDownNorm)
-	v := side(jlm.RoleVAttnV, jlm.RoleVVDown, jlm.RoleVVDownNorm)
+	k := side(jlm.RoleAttnK, jlm.RoleKeyDown, jlm.RoleKeyDownNorm)
+	v := side(jlm.RoleAttnV, jlm.RoleValueDown, jlm.RoleValueDownNorm)
 	a := b.Attend(q, b.KVAppend(k, v, 0), graph.Attrs{NHead: g.Heads, NKVHead: 1, HeadDim: g.KD, Scale: 1 / math.Sqrt(float64(g.KD)), Bidir: true})
-	b.Out(b.Add(b.MatVec(a, jlm.RoleVAttnOut, g.C), x))
-	inv := map[jlm.Role]graph.Shape{jlm.RoleVAttnNorm: {K: g.C}, jlm.RoleVAttnQ: {K: g.C, Rows: g.Heads * g.KD},
-		jlm.RoleVAttnK: {K: g.C, Rows: g.KD}, jlm.RoleVAttnV: {K: g.C, Rows: g.KD}, jlm.RoleVAttnOut: {K: g.Heads * g.KD, Rows: g.C}}
+	b.Out(b.Add(b.MatVec(a, jlm.RoleAttnOut, g.C), x))
+	inv := map[jlm.Role]graph.Shape{jlm.RoleAttnNorm: {K: g.C}, jlm.RoleAttnQ: {K: g.C, Rows: g.Heads * g.KD},
+		jlm.RoleAttnK: {K: g.C, Rows: g.KD}, jlm.RoleAttnV: {K: g.C, Rows: g.KD}, jlm.RoleAttnOut: {K: g.Heads * g.KD, Rows: g.C}}
 	if g.S > 1 {
-		for _, r := range []jlm.Role{jlm.RoleVKDown, jlm.RoleVVDown} {
+		for _, r := range []jlm.Role{jlm.RoleKeyDown, jlm.RoleValueDown} {
 			inv[r] = graph.Shape{K: g.C, Rows: g.K * g.K}
 		}
-		inv[jlm.RoleVKDownNorm], inv[jlm.RoleVVDownNorm] = graph.Shape{K: g.C}, graph.Shape{K: g.C}
+		inv[jlm.RoleKeyDownNorm], inv[jlm.RoleValueDownNorm] = graph.Shape{K: g.C}, graph.Shape{K: g.C}
 	}
 	return b.G, graph.Verify(b.G, graph.Facts{Inventory: inv})
 }
@@ -68,11 +68,11 @@ func GridAttendGraph(g GridAttendCase) (*graph.Graph, error) {
 func GridAttendData(g GridAttendCase, rng *rand.Rand) (map[jlm.Role][]float32, []float32, []float32) {
 	n, m, qd := g.H*g.W, g.Out(), g.Heads*g.KD
 	roles := map[jlm.Role][]float32{
-		jlm.RoleVAttnNorm: RandRow(rng, g.C, 1), jlm.RoleVAttnQ: RandRow(rng, qd*g.C, 1/math.Sqrt(float64(g.C))),
-		jlm.RoleVAttnK: RandRow(rng, g.KD*g.C, 1/math.Sqrt(float64(g.C))), jlm.RoleVAttnV: RandRow(rng, g.KD*g.C, 1/math.Sqrt(float64(g.C))),
-		jlm.RoleVAttnOut: RandRow(rng, g.C*qd, 1/math.Sqrt(float64(qd))),
-		jlm.RoleVKDown:   RandRow(rng, g.K*g.K*g.C, 0.5), jlm.RoleVVDown: RandRow(rng, g.K*g.K*g.C, 0.5),
-		jlm.RoleVKDownNorm: RandRow(rng, g.C, 1), jlm.RoleVVDownNorm: RandRow(rng, g.C, 1),
+		jlm.RoleAttnNorm: RandRow(rng, g.C, 1), jlm.RoleAttnQ: RandRow(rng, qd*g.C, 1/math.Sqrt(float64(g.C))),
+		jlm.RoleAttnK: RandRow(rng, g.KD*g.C, 1/math.Sqrt(float64(g.C))), jlm.RoleAttnV: RandRow(rng, g.KD*g.C, 1/math.Sqrt(float64(g.C))),
+		jlm.RoleAttnOut: RandRow(rng, g.C*qd, 1/math.Sqrt(float64(qd))),
+		jlm.RoleKeyDown:   RandRow(rng, g.K*g.K*g.C, 0.5), jlm.RoleValueDown: RandRow(rng, g.K*g.K*g.C, 0.5),
+		jlm.RoleKeyDownNorm: RandRow(rng, g.C, 1), jlm.RoleValueDownNorm: RandRow(rng, g.C, 1),
 	}
 	if g.S == 1 {
 		m = n
@@ -80,7 +80,7 @@ func GridAttendData(g GridAttendCase, rng *rand.Rand) (map[jlm.Role][]float32, [
 	x := RandRow(rng, n*g.C, 1)
 	xn := make([]float32, n*g.C)
 	for r := range n {
-		oracle.RMSNorm32(xn[r*g.C:(r+1)*g.C], x[r*g.C:(r+1)*g.C], roles[jlm.RoleVAttnNorm], 1e-6)
+		oracle.RMSNorm32(xn[r*g.C:(r+1)*g.C], x[r*g.C:(r+1)*g.C], roles[jlm.RoleAttnNorm], 1e-6)
 	}
 	side := func(r, down, norm jlm.Role) []float32 {
 		in := xn
@@ -97,13 +97,13 @@ func GridAttendData(g GridAttendCase, rng *rand.Rand) (map[jlm.Role][]float32, [
 		}
 		return out
 	}
-	k := side(jlm.RoleVAttnK, jlm.RoleVKDown, jlm.RoleVKDownNorm)
-	v := side(jlm.RoleVAttnV, jlm.RoleVVDown, jlm.RoleVVDownNorm)
+	k := side(jlm.RoleAttnK, jlm.RoleKeyDown, jlm.RoleKeyDownNorm)
+	v := side(jlm.RoleAttnV, jlm.RoleValueDown, jlm.RoleValueDownNorm)
 	want := make([]float32, n*g.C)
 	q, att, p := make([]float32, qd), make([]float32, qd), make([]float64, m)
 	o := make([]float32, g.C)
 	for r := range n {
-		oracle.MatVec(q, quant.F32, F32Bytes(roles[jlm.RoleVAttnQ]), xn[r*g.C:(r+1)*g.C], qd, g.C)
+		oracle.MatVec(q, quant.F32, F32Bytes(roles[jlm.RoleAttnQ]), xn[r*g.C:(r+1)*g.C], qd, g.C)
 		for h := range g.Heads {
 			mx := math.Inf(-1)
 			for j := range m {
@@ -127,7 +127,7 @@ func GridAttendData(g GridAttendCase, rng *rand.Rand) (map[jlm.Role][]float32, [
 				att[h*g.KD+d] = float32(a / sum)
 			}
 		}
-		oracle.MatVec(o, quant.F32, F32Bytes(roles[jlm.RoleVAttnOut]), att, g.C, qd)
+		oracle.MatVec(o, quant.F32, F32Bytes(roles[jlm.RoleAttnOut]), att, g.C, qd)
 		for i := range o {
 			want[r*g.C+i] = o[i] + x[r*g.C+i]
 		}
@@ -168,8 +168,8 @@ func GridAttendTables(g GridAttendCase, page, keyRows int) map[string][]uint32 {
 // GridAttendFormats is the case's formats: every weight F32.
 func GridAttendFormats() map[jlm.Role]jlm.Type {
 	f := map[jlm.Role]jlm.Type{}
-	for _, r := range []jlm.Role{jlm.RoleVAttnNorm, jlm.RoleVAttnQ, jlm.RoleVAttnK, jlm.RoleVAttnV, jlm.RoleVAttnOut,
-		jlm.RoleVKDown, jlm.RoleVVDown, jlm.RoleVKDownNorm, jlm.RoleVVDownNorm} {
+	for _, r := range []jlm.Role{jlm.RoleAttnNorm, jlm.RoleAttnQ, jlm.RoleAttnK, jlm.RoleAttnV, jlm.RoleAttnOut,
+		jlm.RoleKeyDown, jlm.RoleValueDown, jlm.RoleKeyDownNorm, jlm.RoleValueDownNorm} {
 		f[r] = jlm.TypeF32
 	}
 	return f

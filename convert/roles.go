@@ -146,8 +146,8 @@ func retargets(arch string, stored func(string) bool, sup ...*modelJSON) (map[jl
 func rolesByName() map[string]jlm.Role {
 	named := map[string]jlm.Role{}
 	for i := 1; i <= math.MaxUint16; i++ {
-		if r := jlm.Role(i); r.Valid() {
-			named[r.String()] = r
+		if r := jlm.Role(i); roleValid(r) {
+			named[roleString(r)] = r
 		}
 	}
 	return named
@@ -202,7 +202,7 @@ func (v tensorNames) identify(name string) (role jlm.Role, block int32, index in
 	// index -1 by prepareTower (the sum a still image reads), and kept as
 	// RoleVPatchEmbd2 for a video's second frame (foldPatchPlanes).
 	if rest == "v.patch_embd.weight.1" {
-		return jlm.RoleVPatchEmbd, block, 1, nil
+		return jlm.RolePatchEmbd, block, 1, nil
 	}
 	// The indexed per-expert form.
 	if f := strings.Split(rest, "."); len(f) == 3 && f[2] == "weight" {

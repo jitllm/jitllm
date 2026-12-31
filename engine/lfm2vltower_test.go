@@ -171,7 +171,7 @@ func tileMarks(t *testing.T, m *model.Model) []float32 {
 	D := int(outOf(m, jlm.ReadsPixels))
 	for i := range m.Container.Entries() {
 		e := &m.Container.Entries()[i]
-		if e.Role != jlm.RoleVTileMarks {
+		if e.Role != jlm.RoleTileMarks {
 			continue
 		}
 		typ, ok := jlm.SourceType(e.Type)

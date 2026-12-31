@@ -17,7 +17,7 @@ import (
 )
 
 // TestSmolVLMStatesItsTower converts SmolVLM-256M's two files and holds the
-// container's stated tower (jlm.Statement) to what the converter knows of
+// container's stated tower (inputStatement) to what the converter knows of
 // idefics3: it validates, every weight its programs bind is a tensor of the
 // container, its square and patch grid are the tower's, its shuffle the
 // file's; the picture cut as Idefics3's processor cuts it (long_tiles, the
@@ -50,11 +50,11 @@ func TestSmolVLMStatesItsTower(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	v := statedFor(f, jlm.ReadsPixels)
+	v := statedFor(f, readsPixels)
 	if v == nil {
 		t.Fatal("the container states no tower")
 	}
-	tw, gs := v, tableFor(f, jlm.ReadsPixels)
+	tw, gs := v, tableFor(f, readsPixels)
 	if err := tw.Valid(); err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestSmolVLMStatesItsTower(t *testing.T) {
 	}
 	var table []float32
 	for i := range s.Tensors {
-		if e := &s.Tensors[i]; e.Role == jlm.RoleVTileMarks {
+		if e := &s.Tensors[i]; e.Role == jlm.RoleTileMarks {
 			b, err := e.Bytes()
 			if err != nil {
 				t.Fatal(err)
@@ -182,11 +182,11 @@ func TestGemma3StatesItsTower(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	v := statedFor(f, jlm.ReadsPixels)
+	v := statedFor(f, readsPixels)
 	if v == nil {
 		t.Fatal("the container states no tower")
 	}
-	tw, gs := v, tableFor(f, jlm.ReadsPixels)
+	tw, gs := v, tableFor(f, readsPixels)
 	if err := tw.Valid(); err != nil {
 		t.Fatal(err)
 	}
@@ -214,8 +214,8 @@ func TestGemma3StatesItsTower(t *testing.T) {
 		len(s.Before) != 0 || len(s.After) != 0 {
 		t.Errorf("the picture's span is %+v, want Gemma3Processor's text and rows attending both ways", s)
 	}
-	if (v.Side*uint32(v.Shape.Patch)) != 896 || uint32(v.Shape.Patch) != 14 || outFor(f, jlm.ReadsPixels) != 2560 {
-		t.Errorf("a %d square of %d patches into %d, want 896, 14 and 2560", (v.Side * uint32(v.Shape.Patch)), uint32(v.Shape.Patch), outFor(f, jlm.ReadsPixels))
+	if (v.Side*uint32(v.Shape.Patch)) != 896 || uint32(v.Shape.Patch) != 14 || outFor(f, readsPixels) != 2560 {
+		t.Errorf("a %d square of %d patches into %d, want 896, 14 and 2560", (v.Side * uint32(v.Shape.Patch)), uint32(v.Shape.Patch), outFor(f, readsPixels))
 	}
 }
 
@@ -244,11 +244,11 @@ func TestLlavaStatesItsTower(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	v := statedFor(f, jlm.ReadsPixels)
+	v := statedFor(f, readsPixels)
 	if v == nil {
 		t.Fatal("the container states no tower")
 	}
-	tw, gs := v, tableFor(f, jlm.ReadsPixels)
+	tw, gs := v, tableFor(f, readsPixels)
 	if err := tw.Valid(); err != nil {
 		t.Fatal(err)
 	}
@@ -281,9 +281,9 @@ func TestLlavaStatesItsTower(t *testing.T) {
 	// The activation is what the block STATES, so the gate compares the
 	// stated expression against quick-GELU's, not a flag beside it.
 	quick, qerr := jlm.FlaggedActivation(jlm.FlagQuickGELU, false)
-	if blocksFor(f, jlm.ReadsPixels) != 23 || qerr != nil || !reflect.DeepEqual(runFor(f, jlm.ReadsPixels).Act, quick) {
+	if blocksFor(f, readsPixels) != 23 || qerr != nil || !reflect.DeepEqual(runFor(f, readsPixels).Act, quick) {
 		t.Errorf("%d blocks, the activation %+v; want the file's 23 under CLIP's quick-GELU %+v",
-			blocksFor(f, jlm.ReadsPixels), runFor(f, jlm.ReadsPixels).Act, quick)
+			blocksFor(f, readsPixels), runFor(f, readsPixels).Act, quick)
 	}
 	if s := tw.Span; s.Mark != "<image>\n" || s.AfterText != "\n" || s.Bidir {
 		t.Errorf("the picture's span is %+v, want the processor's \"<image>\" and its newline", s)
@@ -355,11 +355,11 @@ func TestInternVLStatesItsTower(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	v := statedFor(f, jlm.ReadsPixels)
+	v := statedFor(f, readsPixels)
 	if v == nil {
 		t.Fatal("the container states no tower")
 	}
-	tw, gs := v, tableFor(f, jlm.ReadsPixels)
+	tw, gs := v, tableFor(f, readsPixels)
 	if err := tw.Valid(); err != nil {
 		t.Fatal(err)
 	}
@@ -387,8 +387,8 @@ func TestInternVLStatesItsTower(t *testing.T) {
 	}
 	var erf jlm.ExprBuilder
 	erf.GELUErf(jlm.Operand(0))
-	if !reflect.DeepEqual(runFor(f, jlm.ReadsPixels).Act.Terms, erf.T) {
-		t.Errorf("the blocks' activation is %+v, want the exact GELU", runFor(f, jlm.ReadsPixels).Act)
+	if !reflect.DeepEqual(runFor(f, readsPixels).Act.Terms, erf.T) {
+		t.Errorf("the blocks' activation is %+v, want the exact GELU", runFor(f, readsPixels).Act)
 	}
 	voc, err := tok.New(f.Vocab())
 	if err != nil {
@@ -440,11 +440,11 @@ func TestQwen2VLStatesItsTower(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	v := statedFor(f, jlm.ReadsPixels)
+	v := statedFor(f, readsPixels)
 	if v == nil {
 		t.Fatal("the container states no tower")
 	}
-	tw, gs := v, tableFor(f, jlm.ReadsPixels)
+	tw, gs := v, tableFor(f, readsPixels)
 	if err := tw.Valid(); err != nil {
 		t.Fatal(err)
 	}
@@ -464,8 +464,8 @@ func TestQwen2VLStatesItsTower(t *testing.T) {
 	if op := storedAttrs(t, gs.Entry(), "patchify"); op.Span != 14 || op.Width != 2 || op.Offset != 0 {
 		t.Errorf("the patches are %+v, want 14 a side in 2x2 windows' order", op)
 	}
-	hd := embdFor(f, jlm.ReadsPixels) / runFor(f, jlm.ReadsPixels).NHead
-	if r := runFor(f, jlm.ReadsPixels).Rope; r.Base != 10000 || r.Dim != int32(hd/2) || !r.Neox ||
+	hd := embdFor(f, readsPixels) / runFor(f, readsPixels).NHead
+	if r := runFor(f, readsPixels).Rope; r.Base != 10000 || r.Dim != int32(hd/2) || !r.Neox ||
 		!reflect.DeepEqual(r.Runs, []jlm.StatedRopeRun{{Pairs: int32(hd / 4)}, {Pairs: int32(hd / 4), Axis: 1}}) {
 		t.Errorf("the blocks' rotary is %+v, want NEOX at 10000 over %d, %d pairs the row's and %d the column's", r, hd/2, hd/4, hd/4)
 	}
@@ -478,8 +478,8 @@ func TestQwen2VLStatesItsTower(t *testing.T) {
 	}
 	var quick jlm.ExprBuilder
 	quick.QuickGELU(jlm.Operand(0))
-	if !reflect.DeepEqual(runFor(f, jlm.ReadsPixels).Act.Terms, quick.T) {
-		t.Errorf("the blocks' activation is %+v, want quick_gelu", runFor(f, jlm.ReadsPixels).Act)
+	if !reflect.DeepEqual(runFor(f, readsPixels).Act.Terms, quick.T) {
+		t.Errorf("the blocks' activation is %+v, want quick_gelu", runFor(f, readsPixels).Act)
 	}
 	voc, err := tok.New(f.Vocab())
 	if err != nil {
@@ -515,11 +515,11 @@ func TestQwen25VLStatesItsTower(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	v := statedFor(f, jlm.ReadsPixels)
+	v := statedFor(f, readsPixels)
 	if v == nil {
 		t.Fatal("the container states no tower")
 	}
-	tw, gs := v, tableFor(f, jlm.ReadsPixels)
+	tw, gs := v, tableFor(f, readsPixels)
 	if err := tw.Valid(); err != nil {
 		t.Fatal(err)
 	}
@@ -528,13 +528,13 @@ func TestQwen25VLStatesItsTower(t *testing.T) {
 			t.Errorf("the tower binds %v, which the container does not hold", r)
 		}
 	}
-	if b := runFor(f, jlm.ReadsPixels); b.Norm != jlm.NormRMS || b.Window != 8 || !reflect.DeepEqual(b.Full, []int32{1, 3}) {
+	if b := runFor(f, readsPixels); b.Norm != jlm.NormRMS || b.Window != 8 || !reflect.DeepEqual(b.Full, []int32{1, 3}) {
 		t.Errorf("the blocks are norm %v, windows of %d, whole-picture blocks %v; want RMSNorm, 8 and [1 3]", b.Norm, b.Window, b.Full)
 	}
 	var silu jlm.ExprBuilder
 	silu.Fn(jlm.FnMul, silu.SiLU(jlm.Operand(0)), jlm.Operand(1))
-	if !reflect.DeepEqual(runFor(f, jlm.ReadsPixels).Act.Terms, silu.T) {
-		t.Errorf("the blocks' activation is %+v, want the gated SiLU", runFor(f, jlm.ReadsPixels).Act)
+	if !reflect.DeepEqual(runFor(f, readsPixels).Act.Terms, silu.T) {
+		t.Errorf("the blocks' activation is %+v, want the gated SiLU", runFor(f, readsPixels).Act)
 	}
 	head := storedKinds(t, gs.Head())
 	if want := []string{"norm", "fold", "matvec", "expr", "matvec", "gather_rows"}; !reflect.DeepEqual(head, want) {
@@ -571,11 +571,11 @@ func TestQwen35VLStatesItsTower(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	v := statedFor(f, jlm.ReadsPixels)
+	v := statedFor(f, readsPixels)
 	if v == nil {
 		t.Fatal("the container states no tower")
 	}
-	tw, gs := v, tableFor(f, jlm.ReadsPixels)
+	tw, gs := v, tableFor(f, readsPixels)
 	if err := tw.Valid(); err != nil {
 		t.Fatal(err)
 	}
@@ -603,7 +603,7 @@ func TestQwen35VLStatesItsTower(t *testing.T) {
 	}
 	var gelu jlm.ExprBuilder
 	gelu.GELUTanh(jlm.Operand(0))
-	if b := runFor(f, jlm.ReadsPixels); b.Norm != jlm.NormLayer || b.Window != 0 || !reflect.DeepEqual(b.Act.Terms, gelu.T) {
+	if b := runFor(f, readsPixels); b.Norm != jlm.NormLayer || b.Window != 0 || !reflect.DeepEqual(b.Act.Terms, gelu.T) {
 		t.Errorf("the blocks are norm %v, windows of %d, activation %+v; want LayerNorm, none, the ungated GELU-tanh", b.Norm, b.Window, b.Act)
 	}
 	head := storedKinds(t, gs.Head())
@@ -635,11 +635,11 @@ func TestQwen3VLStatesItsTaps(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	v := statedFor(f, jlm.ReadsPixels)
+	v := statedFor(f, readsPixels)
 	if v == nil {
 		t.Fatal("the container states no tower")
 	}
-	tw, gs := v, tableFor(f, jlm.ReadsPixels)
+	tw, gs := v, tableFor(f, readsPixels)
 	if err := tw.Valid(); err != nil {
 		t.Fatal(err)
 	}
@@ -704,10 +704,10 @@ func TestGELUTowersStateTheExactForm(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		v := statedFor(f, jlm.ReadsPixels)
-		if v == nil || !reflect.DeepEqual(runFor(f, jlm.ReadsPixels).Act, want) {
+		v := statedFor(f, readsPixels)
+		if v == nil || !reflect.DeepEqual(runFor(f, readsPixels).Act, want) {
 			f.Close()
-			t.Fatalf("%s's tower blocks run %+v, the exact GELU is %+v", c.mmproj, runFor(f, jlm.ReadsPixels).Act, want)
+			t.Fatalf("%s's tower blocks run %+v, the exact GELU is %+v", c.mmproj, runFor(f, readsPixels).Act, want)
 		}
 		f.Close()
 	}
@@ -762,7 +762,7 @@ func storedAttrs(t *testing.T, stored, k string) graph.Attrs {
 
 // storedRoles is every role a tower's stored graphs bind, each once, in the
 // order its entry, its head and its taps bind them.
-func storedRoles(t *testing.T, tw *jlm.Statement, gs *jlm.BlockGraphs) []jlm.Role {
+func storedRoles(t *testing.T, tw *inputStatement, gs *runGraphs) []jlm.Role {
 	t.Helper()
 	var out []jlm.Role
 	seen := map[jlm.Role]bool{}
@@ -844,7 +844,7 @@ func fileScale(t *testing.T, path string, def int) int {
 // grid's raster order states its rows unmerged: the merge is the windows the
 // entry lays the rows out in, which the grid rotary turns each row by, and
 // the head groups them by its own ops.
-func rasterRows(t *testing.T, st *jlm.Statement) {
+func rasterRows(t *testing.T, st *inputStatement) {
 	t.Helper()
 	if st.Shape == nil || st.Shape.Merge != 1 {
 		t.Errorf("the rows are stated in merge windows (%+v): the entry gathers them in raster order", st.Shape)

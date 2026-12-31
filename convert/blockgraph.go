@@ -20,7 +20,7 @@ import (
 // language, its operands values named by earlier ops, its weights tensors by
 // their container names, its numbers expressions over the block's facts
 // (blockFacts). The converter evaluates it for every block and the container
-// carries each block's graph (jlm.BlockGraphs), which the engine decodes
+// carries each block's graph (runGraphs), which the engine decodes
 // rather than builds.
 type mjGraph struct {
 	// Use are the blocks another file's graph states: a block takes the
@@ -964,7 +964,7 @@ func (v tensorNames) blockRole(name string) (jlm.Role, bool) {
 	// reachable only here.
 	for _, rng := range [2][2]jlm.Role{{1, 2048}, {65024, 65535}} {
 		for r := rng[0]; r <= rng[1]; r++ {
-			if r.Valid() && r.String() == name {
+			if roleValid(r) && roleString(r) == name {
 				return r, true
 			}
 		}
@@ -1007,7 +1007,7 @@ func stateBlockGraphs(c *Config, s *source, g *mjGraph, src jinja.Value, taken m
 	// layer's later passes may read what its first does not.
 	unbound := map[int][]jlm.Role{}
 	for li := range n {
-		bg, u, err := blockGraphOf(c.Config, s, li, li, jlm.OwnerTokens, g, used, src, names, taken)
+		bg, u, err := blockGraphOf(c.Config, s, li, li, ownTokens, g, used, src, names, taken)
 		if err != nil {
 			return fmt.Errorf("convert: block %d's stated graph: %w", li, err)
 		}
@@ -1090,7 +1090,7 @@ func usedGraphs(g *mjGraph) ([]*mjGraph, error) {
 // block space, which is the graph's identity and the number a reference to
 // another block's history is read by. They differ for every inventory but the
 // token blocks', whose base is zero.
-func blockGraphOf(c *jlm.Config, s *source, local, global int, own jlm.Owner, g *mjGraph, used []*mjGraph,
+func blockGraphOf(c *jlm.Config, s *source, local, global int, own owner, g *mjGraph, used []*mjGraph,
 	src jinja.Value, names tensorNames, taken map[string]bool) (*graph.Graph, []jlm.Role, error) {
 	bf := blockFactsOf(c, s, local, own, names)
 	bf.src = src
@@ -2344,14 +2344,14 @@ type blockFacts struct {
 	// own is the inventory these facts are of: a window over rows that each
 	// read every other means one thing to the blocks something other than a
 	// token runs and another to a token's.
-	own jlm.Owner
+	own owner
 }
 
 // blockFactsOf is what the container stores for block li of the inventory
 // own, as a graph of that block binds it. Which inventory is the caller's to
 // say: two inventories hold a block li, and a graph built from the other
 // one's tensors binds the same roles at the same shapes.
-func blockFactsOf(c *jlm.Config, s *source, li int, own jlm.Owner, names tensorNames) *blockFacts {
+func blockFactsOf(c *jlm.Config, s *source, li int, own owner, names tensorNames) *blockFacts {
 	bf := &blockFacts{c: c, li: li, facts: graph.Facts{Inventory: map[jlm.Role]graph.Shape{}}, dense: map[jlm.Role]bool{},
 		headDim: int(c.HeadDimAt(li)), eps: float64(c.RMSEps), names: names, own: own}
 	if s.front != nil && s.front.Statement != nil {
@@ -2364,7 +2364,7 @@ func blockFactsOf(c *jlm.Config, s *source, li int, own jlm.Owner, names tensorN
 			// its blocks among them. A picture's blocks that saw the token
 			// model's would turn by its rope frequencies -- a table of the
 			// wrong model, read because both are dense.
-			if t.Owner == own {
+			if ownerOf(t.Role) == own {
 				bf.dense[t.Role] = true
 				if t.RowTable && t.NDim >= 2 {
 					tables[t.Role] = graph.Shape{K: int(t.Dims[0]), Rows: int(t.Dims[1])}
@@ -2372,7 +2372,7 @@ func blockFactsOf(c *jlm.Config, s *source, li int, own jlm.Owner, names tensorN
 			}
 			continue
 		}
-		if int(t.Block) != pageIn(c, li, own) || t.Owner != own || predictRole(t.Role) || t.Index >= 0 {
+		if int(t.Block) != pageIn(c, li, own) || ownerOf(t.Role) != own || predictRole(t.Role) || t.Index >= 0 {
 			continue
 		}
 		sh := graph.Shape{K: int(t.Dims[0])}
@@ -2675,7 +2675,7 @@ func (bf *blockFacts) attend() graph.Attrs {
 		Softcap: float64(c.AttnSoftcap), Bidir: bidir, RowWindows: bidir && c.Flags2.Has(jlm.Flag2MediaPrefix),
 		NoRuns: bf.li < len(c.BidirLayers) && !c.BidirLayers[bf.li]}
 	if w := bf.c.WindowAt(bf.li); w != 0 {
-		if bidir && bf.own == jlm.OwnerOther {
+		if bidir && bf.own == ownOther {
 			// Over a PICTURE's rows, which each read every other, a window is
 			// the ROW's own -- the rows it attends within, read from the
 			// step's window table -- and not a count of positions behind it.

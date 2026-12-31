@@ -35,7 +35,7 @@ func clampGraph(w, k, off int, bound float64) *graph.Graph {
 	x := b.In("x", w)
 	var bind []graph.Binding
 	if k > 0 {
-		bind = []graph.Binding{{Role: jlm.RoleVClamp, K: k}}
+		bind = []graph.Binding{{Role: jlm.RoleClamp, K: k}}
 	}
 	b.Out(b.Emit(graph.OpClamp, []graph.ValueID{x}, []graph.Result{{Name: "x.clamp", Width: w}}, bind,
 		graph.Attrs{Offset: off, Bound: bound}, nil, nil)[0])
@@ -43,7 +43,7 @@ func clampGraph(w, k, off int, bound float64) *graph.Graph {
 }
 
 // TestComposedCPUClamp executes the composer's clamp on the CPU, bounded by
-// a table's pair (a clipped linear's, jlm.RoleVClamp) at every pair of a
+// a table's pair (a clipped linear's, jlm.RoleClamp) at every pair of a
 // block's 28 words and by a symmetric bound, at ragged widths and several
 // rows, each held to the oracle's clamp exactly with a guard of poisoned
 // words after the result. The violation reads the pair one word over: the
@@ -66,7 +66,7 @@ func gateComposedCPUClamp(t *testing.T, cpuOn cpuArm) {
 					k, at, bound = 0, 0, 0.75
 				}
 				_, codes, err := r.Form(Request{Graph: clampGraph(w, k, at, bound),
-					Formats: map[jlm.Role]jlm.Type{jlm.RoleVClamp: jlm.TypeF32},
+					Formats: map[jlm.Role]jlm.Type{jlm.RoleClamp: jlm.TypeF32},
 					Step:    Step{Rows: rows, Page: 64, Keys: 1, ActWindow: 32}, Device: dev})
 				if err != nil {
 					t.Errorf("%s: %v", name, err)
@@ -87,7 +87,7 @@ func gateComposedCPUClamp(t *testing.T, cpuOn cpuArm) {
 					for i := len(x); i < len(in); i++ {
 						in[i] = nan
 					}
-					out, err := runCPUVectors(cpuOn, codes, in, len(x)+guard, [3][]uint32{}, map[jlm.Role][]float32{jlm.RoleVClamp: tab})
+					out, err := runCPUVectors(cpuOn, codes, in, len(x)+guard, [3][]uint32{}, map[jlm.Role][]float32{jlm.RoleClamp: tab})
 					if err != nil {
 						return nil, err
 					}

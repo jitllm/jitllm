@@ -103,7 +103,7 @@ func TestGemma3nStatesItsChain(t *testing.T) {
 	if kinds[graph.OpUnfold] == 0 || kinds[graph.OpRowsAttend] == 0 {
 		t.Fatal("the chain states no edge residual or no attention block")
 	}
-	if c := m.Container; c.Has(jlm.RoleVStagePlace, 0, -1) || c.Has(jlm.RoleVMarkerOffset, jlm.DenseBlock, -1) {
+	if c := m.Container; c.Has(jlm.RoleStagePlace, 0, -1) || c.Has(jlm.RoleMarkerOffset, jlm.DenseBlock, -1) {
 		t.Fatal("the container keeps the blocks' places or the hard tokens' offset, which the stated tower holds")
 	}
 

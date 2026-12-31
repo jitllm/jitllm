@@ -188,18 +188,18 @@ func TestAStoredGraphRunsAfterWhatItsReaderBuilt(t *testing.T) {
 	// What was stored: a projection of a row of k into a row of d.
 	sb := NewBlock(-1)
 	x := sb.In("rows", k)
-	sb.Out(sb.MatVec(x, jlm.RoleVProj, d))
+	sb.Out(sb.MatVec(x, jlm.RoleProj, d))
 	raw, err := Encode(sb.G)
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := Facts{Inventory: map[jlm.Role]Shape{jlm.RoleVProj: {K: k, Rows: d}, jlm.RoleVPatchEmbd: {K: 3, Rows: k}}}
+	f := Facts{Inventory: map[jlm.Role]Shape{jlm.RoleProj: {K: k, Rows: d}, jlm.RolePatchEmbd: {K: 3, Rows: k}}}
 
 	// What the reader builds: a row of 3 through the patch matrix, making the
 	// rows the stored graph reads.
 	rb := NewBlock(-1)
 	px := rb.In("pixels", 3)
-	rows := rb.MatVec(px, jlm.RoleVPatchEmbd, k)
+	rows := rb.MatVec(px, jlm.RolePatchEmbd, k)
 	stored, err := DecodeUnverified(raw, -1)
 	if err != nil {
 		t.Fatal(err)

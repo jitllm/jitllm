@@ -167,7 +167,7 @@ func TestAnUnstatedSubtreeIsRefusedByName(t *testing.T) {
 	}
 	defer f.Close()
 	for _, r := range f.BlockRuns() {
-		if r.Decodes() == jlm.ReadsPixels {
+		if r.Decodes() == readsPixels {
 			t.Error("VIOLATION: the text-only conversion states a run that reads a picture")
 		}
 	}

@@ -81,6 +81,11 @@ func (c *Config) HistoryBlocks() int {
 	for n < len(c.Geoms) && c.Geoms[n].KeepsHistory {
 		n++
 	}
+	// A record stating only the trunk's blocks states the blocks after it
+	// as the model's own.
+	if n == len(c.Geoms) {
+		return max(n, len(c.Blocks.Of))
+	}
 	return n
 }
 
@@ -102,6 +107,18 @@ func (c *Config) geomsValid() error {
 	}
 	for b := range c.Geoms {
 		g := &c.Geoms[b]
+		// A block over a grid of its own shape is a program of its own:
+		// what it computes is its graph's, and it states no repeated
+		// block's widths beside it.
+		if g.Rows > 0 && !g.KeepsHistory {
+			if g.NEmbd == 0 || g.NHead != 0 || g.NKVHead != 0 || g.HeadDim != 0 || g.Rotary != 0 || g.Window != 0 {
+				return fmt.Errorf("jlm: block %d runs a program of its own over %d rows and states a repeated block's facts", b, g.Rows)
+			}
+			if err := fromValid(b, g.From); err != nil {
+				return err
+			}
+			continue
+		}
 		switch {
 		case g.KeepsHistory && b >= kept:
 			return fmt.Errorf("jlm: block %d keeps a history after block %d, which keeps none", b, kept)
@@ -118,10 +135,8 @@ func (c *Config) geomsValid() error {
 		case g.Rows < 0:
 			return fmt.Errorf("jlm: block %d runs over %d rows", b, g.Rows)
 		}
-		for _, f := range g.From {
-			if f != ChainBounds && (f < 0 || int(f) >= b) {
-				return fmt.Errorf("jlm: block %d reads block %d, which is not before it", b, f)
-			}
+		if err := fromValid(b, g.From); err != nil {
+			return err
 		}
 		if g.KeepsHistory {
 			if g.NEmbd != own.NEmbd || g.NHead != own.NHead || g.Norm != own.Norm || g.Eps != own.Eps ||
@@ -157,7 +172,7 @@ func (c *Config) geomsValid() error {
 	}
 	for b := range c.Geoms {
 		g := &c.Geoms[b]
-		if g.Rotary == 0 || g.KeepsHistory {
+		if g.Rotary == 0 || g.KeepsHistory || g.Rows > 0 {
 			continue
 		}
 		pairs := int32(0)
@@ -166,6 +181,16 @@ func (c *Config) geomsValid() error {
 		}
 		if 2*pairs > int32(g.HeadDim) {
 			return fmt.Errorf("jlm: block %d turns %d pairs of a %d-wide head", b, pairs, g.HeadDim)
+		}
+	}
+	return nil
+}
+
+// fromValid refuses a source block b reads that is not a block before it.
+func fromValid(b int, from []int32) error {
+	for _, f := range from {
+		if f != ChainBounds && (f < 0 || int(f) >= b) {
+			return fmt.Errorf("jlm: block %d reads block %d, which is not before it", b, f)
 		}
 	}
 	return nil

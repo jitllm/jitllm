@@ -6,7 +6,7 @@ import "github.com/jitllm/jitllm/format/jlm"
 // itself. Until version 36 these came from a record named for one kind of
 // input; a container holds no such record now.
 
-func statedFor(f *jlm.File, r jlm.Reads) *jlm.Statement {
+func statedFor(f *jlm.File, r reads) *inputStatement {
 	for _, run := range f.BlockRuns() {
 		if run.Use == jlm.UseReads && run.Decodes() == r {
 			return run.Stated
@@ -15,22 +15,22 @@ func statedFor(f *jlm.File, r jlm.Reads) *jlm.Statement {
 	return nil
 }
 
-func runFor(f *jlm.File, r jlm.Reads) jlm.BlockRun {
+func runFor(f *jlm.File, r reads) blockRun {
 	for _, run := range f.BlockRuns() {
 		if run.Use == jlm.UseReads && run.Decodes() == r {
 			return run
 		}
 	}
-	return jlm.BlockRun{}
+	return blockRun{}
 }
 
-func blocksFor(f *jlm.File, r jlm.Reads) uint32 { return runFor(f, r).Blocks }
-func embdFor(f *jlm.File, r jlm.Reads) uint32   { return runFor(f, r).NEmbd }
-func outFor(f *jlm.File, r jlm.Reads) uint32    { return runFor(f, r).Out }
+func blocksFor(f *jlm.File, r reads) uint32 { return runFor(f, r).Blocks }
+func embdFor(f *jlm.File, r reads) uint32   { return runFor(f, r).NEmbd }
+func outFor(f *jlm.File, r reads) uint32    { return runFor(f, r).Out }
 
 // tableFor is the one table of graphs the run that reads r carries: every
 // program it runs, which is where the entry, the head, the readout, a video's
 // own entry, the blocks' graphs and the taps' all live.
-func tableFor(f *jlm.File, r jlm.Reads) *jlm.BlockGraphs {
+func tableFor(f *jlm.File, r reads) *runGraphs {
 	return runFor(f, r).Graphs
 }

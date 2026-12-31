@@ -236,7 +236,7 @@ func encodeConfig(c *Config) []byte {
 	tokenLabels := poolFrom || len(c.TokenLabels) != 0
 	windows := tokenLabels || len(c.Windows) != 0
 	shared := windows || len(c.WeightsOf) != 0
-	front := shared || c.Front.Stated()
+	front := shared || len(c.Front.Names) != 0
 	gen := front || c.Generation != nil
 	rope := gen || len(c.RopeTable) != 0 || c.PictureRope != (PictureRope{})
 	graphs := rope || len(c.Blocks.Graphs) != 0 || len(c.Blocks.Of) != 0
