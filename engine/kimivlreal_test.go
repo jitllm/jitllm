@@ -21,7 +21,7 @@ import (
 // markers; nothing past the picture input is read. The violation: the rotary's column
 // and row pairs swapped.
 func TestKimiVLRealMatchesMoonshot(t *testing.T) {
-	g := qvlGoldenOf(t, "real-Kimi-VL-A3B-Instruct-picture input")
+	g := qvlGoldenOf(t, "real-Kimi-VL-A3B-Instruct-tower")
 	text, proj := testmodels.Path("Kimi-VL-A3B-Thinking-2506-Q4_K_M.gguf"), testmodels.Path("mmproj-Kimi-VL-A3B-Instruct-f16.gguf")
 	if !sourcePresent(text, proj) {
 		testmodels.Missing(t, "MODEL MISSING: %s and %s -- scripts/kimivlreal.py writes the mmproj (RULE 11)", text, proj)
