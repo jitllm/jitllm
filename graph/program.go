@@ -118,9 +118,6 @@ func programValid(g *Graph) error {
 	}
 	in := g.InputOp()
 	if in == nil {
-		if len(g.Ops) > 0 && g.Ops[0].Kind == OpRowsIn {
-			return fmt.Errorf("graph: a program's first op states rows handed in and reads them as a value")
-		}
 		return nil
 	}
 	ia := &in.Attr

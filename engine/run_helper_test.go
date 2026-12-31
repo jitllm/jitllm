@@ -215,7 +215,7 @@ func runOf(s *Instance, k string) *inputRun {
 	}
 	r := s.m.Inputs[i]
 	tr := &inputRun{inputOps: &s.ops, s: s, i: i, run: r, base: r.First, frame: inputGeom(s.m, i), cpuRows: s.rowsRunner,
-		steps: s.ops.motion, lease: &s.lease, encodes: s.ops.ran, headAt: s.headPart(i)}
+		steps: s.ops.motion, lease: &s.lease, encodes: s.ops.ran, headAt: s.headPart(i, -1)}
 	if tr.frame.hi > tr.frame.lo {
 		tr.kv = s.transientKV(1 + i)
 	}

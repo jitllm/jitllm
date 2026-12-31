@@ -56,6 +56,12 @@ type InputGraphs struct {
 	Classes []runClass
 	Blocks  []*graph.Graph
 	Head    *graph.Graph
+	// ClassHeads is the rows program bound to each class's rows, the
+	// pictures' classes then the video's, where it states a grid of its
+	// own (graph.Value.Rows): a grid stated at the most rows a call takes
+	// would size every call's buffers at the largest class. None where the
+	// program states no grid, whose one form takes any class's rows.
+	ClassHeads []*graph.Graph
 	// Chain says the blocks each run a program of their own (jlm.Geom.Rows), each a
 	// graph over a grid of its own run after the one before it; HeadFrom
 	// the blocks whose rows the head reads beside the last's.
@@ -698,6 +704,15 @@ func (m *Model) buildPictureGraphs(f *fed) (*InputGraphs, error) {
 		}
 		tg.Head, tg.Out = h, out
 	}
+	if len(f.chain) == 0 && statesGrid(tg.Head) {
+		for _, cl := range append(tg.Classes[:len(tg.Classes):len(tg.Classes)], tg.Videos...) {
+			h, _, err := runHead(embd, cl.Rows, dense, f.rows, cl.Rows-tg.Lead-tg.Tail)
+			if err != nil {
+				return nil, fmt.Errorf("model: the rows program at %d rows: %w", cl.Rows, err)
+			}
+			tg.ClassHeads = append(tg.ClassHeads, h)
+		}
+	}
 	tg.Marks = int(sh.Marks)
 	tg.Line, tg.Frame, tg.Trim, tg.Ends = int(sh.Line), int(sh.Frame), int(sh.Trim), int(sh.Ends)
 	// A head whose rows attend writes a count of its own, fixed whatever the
@@ -1100,6 +1115,16 @@ func runTap(embd, rows int, f graph.Facts, stored string, patches int) (*graph.G
 	}
 	b.Out(out)
 	return b.G, rowsOrLive(b.G, out, rows), graph.Verify(b.G, f)
+}
+
+// statesGrid says a value of g has rows of its own.
+func statesGrid(g *graph.Graph) bool {
+	for _, v := range g.Values {
+		if v.Rows > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // rowsOrLive is the rows v writes: its own where it states a capacity, else

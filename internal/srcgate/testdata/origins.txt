@@ -2482,7 +2482,6 @@ input	graph/program.go	"graph: a program states its input or output at op %d of 
 input	graph/program.go	"graph: a program states no place its rows go"
 input	graph/program.go	"graph: a program writes its rows at block %d"
 input	graph/program.go	"graph: a program writes its rows to place %d"
-input	graph/program.go	"graph: a program's first op states rows handed in and reads them as a value"
 input	graph/program.go	"graph: a program's input op reads %d values and writes %d"
 input	graph/program.go	"graph: a program's output op reads %d values and writes %d"
 input	graph/program.go	"graph: rows handed in conditioned by %d rows of %d"
@@ -2525,3 +2524,4 @@ input	model/statedrun.go	"model: the program writing a picture's rows states no 
 context	model/statedrun.go	"model: the readout: %w"
 context	model/statedrun.go	"model: the rows program: %w"
 input	model/statedrun.go	"the container states no graph for block %d: convert the model again"
+context	model/statedrun.go	"model: the rows program at %d rows: %w"

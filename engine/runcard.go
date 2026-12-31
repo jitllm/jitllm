@@ -106,7 +106,15 @@ func (s *Instance) rowsPlans() []nn.RowsPlan {
 					rowsCard{input: i, self: true, of: &s.m.Layers[li]})
 			}
 		}
-		add(nn.RowsPlan{Part: s.partPlan(tg.Head, headN, nil), Block: last, Of: dense}, rowsCard{input: i, of: &s.m.ProgramDense, head: true, first: headFirst})
+		if len(tg.ClassHeads) > 0 {
+			for c, h := range tg.ClassHeads {
+				add(nn.RowsPlan{Part: s.partPlan(h, classes[c].Rows, nil), Block: last, Of: dense},
+					rowsCard{input: i, of: &s.m.ProgramDense, head: true, class: c})
+			}
+		} else {
+			add(nn.RowsPlan{Part: s.partPlan(tg.Head, headN, nil), Block: last, Of: dense},
+				rowsCard{input: i, of: &s.m.ProgramDense, head: true, class: -1, first: headFirst})
+		}
 		for j, g := range tg.Taps {
 			add(nn.RowsPlan{Part: s.partPlan(g, tg.Rows, s.m.TapFormats(int32(tg.First+tg.TapBlocks[j]), g)),
 				Block: base + tg.TapBlocks[j], Of: &s.dense.TapTensors[j]}, rowsCard{input: i, of: &s.m.TapTensors[j], tap: 1 + j, first: first})
@@ -122,7 +130,8 @@ func (s *Instance) rowsPlans() []nn.RowsPlan {
 
 // inputEntryPart is input i's class class's entry for samples of format px
 // among the instance's parts over rows, -1 where it has none; bandPart its
-// band form key, headPart its head and tapPart its tap j.
+// band form key, headPart its rows program at class class (any class's for
+// class -1) and tapPart its tap j.
 func (s *Instance) inputEntryPart(i, class int, px uint8) int {
 	return s.rowsPart(func(c *rowsCard) bool {
 		return c.input == i && !c.self && !c.head && c.tap == 0 && !c.band && c.class == class && c.key == px
@@ -133,8 +142,10 @@ func (s *Instance) bandPart(i, class int, key uint8) int {
 	return s.rowsPart(func(c *rowsCard) bool { return c.input == i && c.band && c.class == class && c.key == key })
 }
 
-func (s *Instance) headPart(i int) int {
-	return s.rowsPart(func(c *rowsCard) bool { return c.input == i && c.head })
+func (s *Instance) headPart(i, class int) int {
+	return s.rowsPart(func(c *rowsCard) bool {
+		return c.input == i && c.head && (c.class < 0 || class < 0 || c.class == class)
+	})
 }
 
 func (s *Instance) tapPart(i, j int) int {

@@ -570,7 +570,7 @@ func (s *Instance) squareRows(i int, sq model.Square, class int, px uint8, words
 		return fmt.Errorf("model: running the input's blocks: %w", err)
 	}
 	o := tg.SquareOut(sq) * D
-	if err := s.runPart(s.headPart(i), n, ops.blk, dst[at*D:], o); err != nil {
+	if err := s.runPart(s.headPart(i, class), n, ops.blk, dst[at*D:], o); err != nil {
 		return fmt.Errorf("model: %w", err)
 	}
 	// Each tap's rows at the same rows of its plane of deep.
@@ -1101,7 +1101,7 @@ func (s *Instance) formsRows(i int, words []uint32, px uint8, dst []float32, liv
 		}
 		ops.headIn[1+j] = ops.kept[keepAt[from]]
 	}
-	head := s.headPart(i)
+	head := s.headPart(i, -1)
 	if head < 0 {
 		return fmt.Errorf("model: the input has no head")
 	}
