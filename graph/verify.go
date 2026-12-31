@@ -427,9 +427,13 @@ func Verify(g *Graph, f Facts) error {
 			case !pool && o.Attr.Span != 0:
 				bad("%s: a row group spread bounded at %d, a bound only a pool reads", at, o.Attr.Span)
 			}
+		case OpRowsIn, OpWrite:
+			bad("%s: a program's statement of its input or output, which it runs without (Stripped)", at)
 		case OpPicture:
 			a := o.Attr
 			switch {
+			case a.statesInput():
+				bad("%s: a program's statement of its input, which it runs without (Stripped)", at)
 			case len(o.In) != 0 || len(o.Out) != 1 || len(o.Weight) != 0:
 				bad("%s: a picture reads the step's and writes one value", at)
 			case a.Pixels < PixRGBA8 || a.Pixels >= PixFormats:

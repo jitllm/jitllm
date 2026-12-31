@@ -31,6 +31,8 @@ type File struct {
 	Path string
 	H    *Header
 	FP   Fingerprint
+	// pages are the block pages' offsets and slots (Header.PagesOff).
+	pages []pageEntry
 	// reads counts readAt calls, the quantity the pager is priced in. Atomic
 	// because EnsureRanges' run goroutines call it unlocked.
 	reads int64
@@ -126,8 +128,8 @@ type frameCore struct {
 	// cache is the process's page cache these frames are its core of, and
 	// cacheView its view, the pages no instance retains that it keeps
 	// (PageCache.Frames); nil for frames no cache serves. heat is each
-	// expert page's uses and uses the block pages' by class (text, tower,
-	// prediction), class each page's; all of them atomic, so a token
+	// expert page's uses and uses the block pages' by class (every token's,
+	// their own uses, prediction), class each page's; all of them atomic, so a token
 	// counts without a lock. seen marks the pages read once already
 	// (CacheStats.RereadBytes), under mu. inCache, cUsed and cLeaving are
 	// the cache's books on this file's pages -- which it retains, in its
@@ -297,9 +299,9 @@ type frameCore struct {
 	// reallocated so the resident set is this budget's, not the allocator's, and
 	// the GC is not handed a page of garbage per fault.
 	//
-	// The budget is bytes, not a frame count, because the trunk's, the runs'
-	// and the expert page arrays have different page sizes (see Role.InRun):
-	// each view's, and the frames' bound their sum (bound).
+	// The budget is bytes, not a frame count, because pages differ in size
+	// (the page table states each): each view's, and the frames' bound their
+	// sum (bound).
 	//
 	// pageTotal is every page's size added up, computed once: page sizes are
 	// fixed at conversion, so CanEvict does not re-walk them per token.
@@ -395,9 +397,9 @@ func NewFrames(f *File, opts ...FramesOption) (*Frames, error) {
 			return nil, fmt.Errorf("jlm: reading the dense region of %s: %w", f.Path, err)
 		}
 	}
-	// One block space over all the arrays: text blocks are 0..NBlocks-1, vision
-	// blocks follow, then expert pages, so the pager, residency map, chunk
-	// bitmap and eviction policy are written once. Only pageAt knows.
+	// One page space: the block pages 0..NBlocks-1, then the expert pages,
+	// so the pager, residency map, chunk bitmap and eviction policy are
+	// written once. Only pageAt knows.
 	fr.pages = make([][]byte, f.NPages())
 	fr.holders = make([]uint64, len(fr.pages))
 	fr.used = make([]uint64, len(fr.pages))
@@ -472,6 +474,11 @@ func openAt(path string) (*File, error) {
 			return nil, fmt.Errorf("jlm: reading the metadata of %s: %w", path, err)
 		}
 	}
+	if f.pages, err = decodePages(f.meta[h.PagesOff:h.PagesOff+pageTableBytes(h.NBlocks)], h, size); err != nil {
+		fh.Close()
+		closeDirect(direct)
+		return nil, err
+	}
 	if f.cfg, err = decodeConfig(f.meta[h.CfgOff : h.CfgOff+h.CfgLen]); err != nil {
 		fh.Close()
 		closeDirect(direct)
@@ -509,12 +516,6 @@ func openAt(path string) (*File, error) {
 	f.byID = make(map[tensorID]int, len(f.tab))
 	for i := range f.tab {
 		e := &f.tab[i]
-		// Which inventory binds it. A container states this from v35 on; one
-		// written before it says so only in the role's number, so this is
-		// the one place that reads the number for it.
-		if e.Role.InRun() {
-			e.Owner = OwnerOther
-		}
 		id := tensorID{e.Role, e.Block, e.Index}
 		if j, dup := f.byID[id]; dup {
 			fh.Close()
@@ -525,7 +526,7 @@ func openAt(path string) (*File, error) {
 		f.byID[id] = i
 	}
 	if f.cfg != nil {
-		if err := f.cfg.CheckQKNorm(f.TextSpace(), func(r Role, b int32) bool {
+		if err := f.cfg.CheckQKNorm(f.cfg.HistoryBlocks(), func(r Role, b int32) bool {
 			return f.Has(r, int32(f.cfg.PageOf(int(b))), -1)
 		}); err != nil {
 			fh.Close()
@@ -589,7 +590,7 @@ func openAt(path string) (*File, error) {
 type openAtRow struct{ off, n uint64 }
 
 // pageAt is where block li's page starts in the file and how many bytes it
-// occupies. It is the only place that knows about the separate page arrays.
+// occupies: the bytes its tensors reach, at most its slot.
 func (f *File) pageAt(li int) (off, size uint64) {
 	off, size = f.pageSlot(li)
 	if f.extent != nil && li < len(f.extent) && f.extent[li] > 0 {
@@ -598,17 +599,28 @@ func (f *File) pageAt(li int) (off, size uint64) {
 	return off, size
 }
 
-// pageSlot is page li's offset in the file and its slot there: the array's
-// fixed page size, padding included.
+// pageSlot is page li's offset in the file and its slot there, padding
+// included: a block page's as the page table states it, an expert page's at
+// the expert array's size.
 func (f *File) pageSlot(li int) (off, size uint64) {
-	nb, nv := int(f.H.NBlocks), int(f.H.NRunBlocks)
-	switch {
-	case li >= nb+nv:
-		return f.H.ExpDataOff + uint64(li-nb-nv)*f.H.ExpPageSize, f.H.ExpPageSize
-	case li >= nb:
-		return f.H.RunDataOff + uint64(li-nb)*f.H.RunPageSize, f.H.RunPageSize
+	if nb := int(f.H.NBlocks); li >= nb {
+		return f.H.ExpDataOff + uint64(li-nb)*f.H.ExpPageSize, f.H.ExpPageSize
 	}
-	return f.H.DataOff + uint64(li)*f.H.PageSize, f.H.PageSize
+	return f.pages[li].off, f.pages[li].size
+}
+
+// PageOff and PageSize are block page b's offset in the file and its slot
+// there, padding included.
+func (f *File) PageOff(b int) uint64  { return f.pages[b].off }
+func (f *File) PageSize(b int) uint64 { return f.pages[b].size }
+
+// LargestPage is the largest block page's slot, 0 for none.
+func (f *File) LargestPage() uint64 {
+	n := uint64(0)
+	for _, p := range f.pages {
+		n = max(n, p.size)
+	}
+	return n
 }
 
 // measureExtents fills f.extent from the tensor table: for each page, the
@@ -634,7 +646,7 @@ func (f *File) measureExtents() error {
 			continue
 		}
 		li := f.BlockOf(e)
-		if li < 0 || li >= int(f.H.NBlocks)+int(f.H.NRunBlocks) {
+		if li < 0 || li >= int(f.H.NBlocks) {
 			continue
 		}
 		base, slot := f.pageSlot(li)
@@ -682,10 +694,10 @@ func (f *File) sheetExtents(e *Entry, ext []uint64, own []int32) error {
 	if end > slot {
 		return fmt.Errorf("%s ends %d bytes into a %d-byte expert page", e.Name, end, slot)
 	}
-	nb, nv := int(f.H.NBlocks), int(f.H.NRunBlocks)
+	nb := int(f.H.NBlocks)
 	for x := range int(sheets) {
 		ext[first+x] = max(ext[first+x], end)
-		own[first+x-nb-nv] = int32(f.BlockOf(e))
+		own[first+x-nb] = int32(f.BlockOf(e))
 	}
 	return nil
 }
@@ -706,7 +718,7 @@ func (f *File) FirstExpertPage(li int) int {
 	b := f.PageOf(li)
 	for i := range f.tab {
 		e := &f.tab[i]
-		if int(e.Block) != b || e.Owner != OwnerTokens {
+		if int(e.Block) != b {
 			continue
 		}
 		if p := f.ExpertPage(e, 0); p >= 0 {
@@ -717,7 +729,7 @@ func (f *File) FirstExpertPage(li int) int {
 }
 
 // expertPage reports whether page index li is in the expert array.
-func (f *File) expertPage(li int) bool { return li >= int(f.H.NBlocks)+int(f.H.NRunBlocks) }
+func (f *File) expertPage(li int) bool { return li >= int(f.H.NBlocks) }
 
 // ExpertPage is the page index holding expert x's sheet of bank entry e, or
 // -1 when e is not split into expert pages or x is out of range. Pass it to
@@ -734,7 +746,7 @@ func (f *File) ExpertPage(e *Entry, x int) int {
 	if p >= int(f.H.NExpPages) {
 		return -1
 	}
-	return int(f.H.NBlocks) + int(f.H.NRunBlocks) + p
+	return int(f.H.NBlocks) + p
 }
 
 // WeightsPage is the block page whose blocks read page p: p itself where p
@@ -753,7 +765,7 @@ func (f *File) WeightsPage(p int) int {
 	if !f.expertPage(p) {
 		return p
 	}
-	x := p - int(f.H.NBlocks) - int(f.H.NRunBlocks)
+	x := p - int(f.H.NBlocks)
 	if x >= len(f.expOwner) {
 		return -1
 	}
@@ -842,21 +854,9 @@ func (f *File) StreamGroups() int {
 	return int(f.H.StreamGroups)
 }
 
-// BlockOf is the page an entry's bytes live in, counted across the arrays:
-// the inventory that binds it says which array, and the second one's pages
-// follow the first's. An entry of no page is DenseBlock, whichever inventory
-// binds it: adding the first array's count to it would name the first array's
-// last page, which is a page, and a caller holding it would read another
-// block's bytes with nothing to tell it so.
-func (f *File) BlockOf(e *Entry) int {
-	if e.Block == DenseBlock {
-		return DenseBlock
-	}
-	if e.Owner == OwnerOther {
-		return int(f.H.NBlocks) + int(e.Block)
-	}
-	return int(e.Block)
-}
+// BlockOf is the page an entry's bytes live in, DenseBlock for an entry of
+// no page.
+func (f *File) BlockOf(e *Entry) int { return int(e.Block) }
 
 // InDense reports whether e's bytes are in the dense region, which is read once
 // and stays at one address until Close. Every other span is in a page frame,
@@ -892,7 +892,7 @@ func (f *File) RowTable(e *Entry) bool { return e.Block == DenseBlock && !f.InDe
 
 // NPages is how many block pages this container has, both arrays together, and
 // PageBytes how big one of them is.
-func (f *File) NPages() int { return int(f.H.NBlocks) + int(f.H.NRunBlocks) + int(f.H.NExpPages) }
+func (f *File) NPages() int { return int(f.H.NBlocks) + int(f.H.NExpPages) }
 func (f *File) PageBytes(li int) uint64 {
 	if li < 0 || li >= f.NPages() {
 		return 0
@@ -910,11 +910,6 @@ func (f *File) ChunkBytes() uint64 {
 	}
 	return f.H.Chunk
 }
-
-// RunBlocks is how many of them are the prompt's runs': the second page
-// array's, which exists because one page size is wrong in both directions
-// and not because of what those blocks read.
-func (f *File) RunBlocks() int { return int(f.H.NRunBlocks) }
 
 // take reuses a buffer of exactly this size, or allocates one. Aligned, because
 // an unaligned frame silently demotes its page-in to buffered I/O.
@@ -1012,9 +1007,8 @@ func (f *Frames) blockVictim() int {
 	return victim
 }
 
-// nBlockPages is the pages before the first expert page: the text blocks'
-// and the vision blocks'.
-func (o *frameCore) nBlockPages() int { return int(o.file.H.NBlocks) + int(o.file.H.NRunBlocks) }
+// nBlockPages is the pages before the first expert page: every block page.
+func (o *frameCore) nBlockPages() int { return int(o.file.H.NBlocks) }
 
 // heldExpert puts page i, now retained by view v, in v's victims where it
 // is an expert page. Callers hold f.mu.
@@ -1699,7 +1693,7 @@ func (f *Frames) CanEvict() bool { return f != nil && f.canEvict.Load() }
 // compute, which f.mu does not cover. Readers of frames that hold every page
 // share the lock and run at once; readers of evicting frames hold it alone,
 // one coarse lock over every such window (the CPU device's loop, a device's
-// upload from them, a streamed expert's fill, a tower). While any reader is
+// upload from them, a streamed expert's fill, a block's pass). While any reader is
 // in, a budget change evicts nothing (SetBudget), and a shared reader's
 // page-in never evicts: the last reader to leave fits the frames to the
 // budget. Readers of different frames -- instances on two CPU devices --
@@ -1987,18 +1981,9 @@ func (f *Frames) Close() {
 // caller needs to know what this model is, in no other format's vocabulary.
 func (f *File) Config() *Config { return f.cfg }
 
-// StatesAPicture reports whether the container states a run that reads a
-// picture. A run of no statement reads nothing (BlockRun.Decodes), so it
-// advertises nothing: there is no run whose label says picture and whose
-// statement is absent, because the label IS the statement.
-func (f *File) StatesAPicture() bool {
-	for _, r := range f.BlockRuns() {
-		if r.Decodes() == ReadsPixels {
-			return true
-		}
-	}
-	return false
-}
+// TakesPictures reports whether a program of the container's front table
+// reads a picture's pixels.
+func (f *File) TakesPictures() bool { return f.cfg.Front.Reads(FrontInputPixels) }
 
 func (f *File) Vocab() *Vocab { return f.voc }
 

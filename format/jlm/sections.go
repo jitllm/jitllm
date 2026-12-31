@@ -228,9 +228,10 @@ func encodeConfig(c *Config) []byte {
 	// none; an older reader drops it and pools every row.
 	// The thirty-sixth, the instruction a text is embedded in, implies the
 	// first thirty-five, a pool of every row standing for none; an older
-	// reader drops it and embeds the bare text.
-	runs := len(c.Runs) != 0
-	wrap := runs || c.EmbedWrap != [2]string{}
+	// reader drops it and embeds the bare text. The thirty-seventh, the
+	// rotaries a block's record names, implies the first thirty-six.
+	rotaries := len(c.Rotaries) != 0
+	wrap := rotaries || c.EmbedWrap != [2]string{}
 	poolFrom := wrap || c.PoolFrom != 0
 	tokenLabels := poolFrom || len(c.TokenLabels) != 0
 	windows := tokenLabels || len(c.Windows) != 0
@@ -392,13 +393,7 @@ func encodeConfig(c *Config) []byte {
 		encodeStreamPosts(w, &c.Streams)
 	}
 	if geoms {
-		w.u32(uint32(len(c.Geoms)))
-		for _, g := range c.Geoms {
-			w.u32(g.NKVHead)
-			w.u32(g.HeadDim)
-			w.u32(g.NRot)
-			w.u32(g.NFFN)
-		}
+		encodeGeoms(w, c.Geoms)
 	}
 	if delta {
 		encodePrograms(w, []*Program{c.DeltaDecay, c.DeltaGate})
@@ -475,8 +470,8 @@ func encodeConfig(c *Config) []byte {
 		w.str(c.EmbedWrap[0])
 		w.str(c.EmbedWrap[1])
 	}
-	if runs {
-		encodeBlockRuns(w, c.Runs)
+	if rotaries {
+		encodeRotaries(w, c.Rotaries)
 	}
 	return w.b
 }
@@ -539,11 +534,9 @@ func decodeConfig(b []byte) (*Config, error) {
 	if r.err == nil && len(r.b) > 0 {
 		c.ClampKQV = r.f32()
 	}
-	var swa Geom
+	var swa geomSlots
 	if r.err == nil && len(r.b) > 0 {
-		swa.HeadDim = r.u32()
-		swa.NKVHead = r.u32()
-		swa.NRot = r.u32()
+		swa = geomSlots{r.u32(), r.u32(), r.u32()}
 		c.Flags2 = Flags2(r.u32())
 		c.NKVShared = r.u32()
 		c.PLEDim = r.u32()
@@ -655,9 +648,7 @@ func decodeConfig(b []byte) (*Config, error) {
 		decodeStreamPosts(r, &c.Streams)
 	}
 	if r.err == nil && len(r.b) > 0 {
-		for range r.count(16) {
-			c.Geoms = append(c.Geoms, Geom{NKVHead: r.u32(), HeadDim: r.u32(), NRot: r.u32(), NFFN: r.u32()})
-		}
+		c.Geoms = decodeGeoms(r)
 	}
 	if r.err == nil && len(r.b) > 0 {
 		ps := decodePrograms(r)
@@ -727,7 +718,7 @@ func decodeConfig(b []byte) (*Config, error) {
 		c.EmbedWrap = [2]string{r.str(), r.str()}
 	}
 	if r.err == nil && len(r.b) > 0 {
-		c.Runs = decodeBlockRuns(r)
+		c.Rotaries = decodeRotaries(r)
 	}
 	if r.err != nil {
 		return nil, r.err
@@ -737,8 +728,8 @@ func decodeConfig(b []byte) (*Config, error) {
 			return nil, err
 		}
 	}
-	if err := c.olderGeoms(swa); err != nil {
-		return nil, err
+	if swa != (geomSlots{}) || c.Flags2.Has(Flag2DoubleFFN) {
+		return nil, fmt.Errorf("jlm: the record states its blocks' widths in an older writer's fields: convert the model again")
 	}
 	if err := c.ropeTableValid(); err != nil {
 		return nil, err
@@ -864,44 +855,12 @@ func decodeConfig(b []byte) (*Config, error) {
 	if c.Flags.Has(FlagSWAChunked) && c.SWAWindow == 0 {
 		return nil, fmt.Errorf("jlm: chunked attention with no chunk size")
 	}
-	if err := runsValid(c.Runs); err != nil {
-		return nil, err
-	}
 	return c, nil
 }
 
-// runsValid refuses a run whose statement does not describe the blocks the
-// container holds for it. A run states its extent and its statement states
-// what runs over it, and the two are written by different stages of a
-// conversion: a statement chaining a number of blocks other than the run's
-// would run a block the container has no page for, or leave one unrun.
-//
-// Only a chaining statement is held to this. A run whose blocks are selected
-// per block (BlockRun.Graphs) chains nothing and states no chain.
-func runsValid(rs []BlockRun) error {
-	for i := range rs {
-		// What its blocks are built from is the run's own, so it is held
-		// whether or not the run carries a statement.
-		if err := rs[i].blocksValid(); err != nil {
-			return err
-		}
-		t := rs[i].Stated
-		if t == nil {
-			continue
-		}
-		// The statement is checked where it is read, so a container stating
-		// something this build cannot run is refused at Open rather than at
-		// the block that trips over it.
-		if err := t.Valid(); err != nil {
-			return fmt.Errorf("the run of %d blocks at %d: %w", rs[i].Blocks, rs[i].First, err)
-		}
-		if len(t.Chain) != 0 && uint32(len(t.Chain)) != rs[i].Blocks {
-			return fmt.Errorf("jlm: the run of %d blocks at %d states a chain of %d",
-				rs[i].Blocks, rs[i].First, len(t.Chain))
-		}
-	}
-	return nil
-}
+// geomSlots are three slots of the record an older writer filled with the
+// sliding blocks' widths; this writer leaves them zero.
+type geomSlots struct{ headDim, kvHeads, rot uint32 }
 
 func bitsSet(f Flags) int {
 	n := 0

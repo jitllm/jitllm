@@ -455,6 +455,17 @@ const (
 	// the coarse ones. A primitive: a coarse stage's rows back onto the fine
 	// ones.
 	OpRowGroupSpread
+	// OpRowsIn is the rows a request hands a program (a denoiser's step
+	// input), stated as the first op of the program that reads them: what a
+	// request may ask (Attrs.Asks) and the conditioning it brings
+	// (Attrs.CondWidth, Attrs.CondRows). A statement op: a program is
+	// lowered without it (Stripped), and no composed graph holds one.
+	OpRowsIn
+	// OpWrite is where a program's rows go, stated as its last op over the
+	// rows it writes (In[0]): Attrs.To names the place, Attrs.Of the block
+	// and Attrs.From the blocks whose rows the program reads, value j of its
+	// inputs being From[j]'s. A statement op, like OpRowsIn.
+	OpWrite
 	numOps
 )
 
@@ -566,6 +577,10 @@ func (k OpKind) String() string {
 		return "row_group_pool"
 	case OpRowGroupSpread:
 		return "row_group_spread"
+	case OpRowsIn:
+		return "rows_in"
+	case OpWrite:
+		return "write"
 	case OpUniform:
 		return "uniform"
 	case OpPut:
@@ -1320,7 +1335,56 @@ type Attrs struct {
 	// rounded to bfloat16 (composer's normalized).
 	PicBF16   bool
 	Mean, Std [3]float64
+
+	// What a program's input op reads, stated on the program's first op
+	// (Stripped). A picture's (OpPicture): the steps it passes through, the
+	// patches a side of a fixed square is read as, how it becomes squares
+	// and how a video's frames are read. A clip's (OpSound): the rate its
+	// samples are read at, the samples a frame advances, the most samples
+	// read, and the rows the entry leaves out of its live rows. The rows a
+	// request hands in (OpRowsIn): what a request may ask, and the
+	// conditioning's width and the rows of it one window reads.
+	Steps                  []jlm.PreStep
+	Side                   int
+	Geometry               *jlm.PictureGeometry
+	Video                  *jlm.Video
+	Rate, Hop, MostSamples int
+	EntryDrop              int
+	Asks                   *jlm.Asks
+	CondWidth, CondRows    int
+
+	// Where a program's rows go, stated on its last op (OpWrite): To the
+	// place, Of the block it names, From the blocks whose rows it reads
+	// (jlm.ChainBounds for the grouping bounds), Group the fine rows one
+	// group of the rows' grouping holds; for rows written into a prompt, the
+	// span they stand in and what they are; for rows handed back, the rows
+	// the readout works over and the parts a row is laid out over.
+	To          WriteTo
+	Of          int
+	From        []int32
+	Group       int
+	Prompt      *jlm.PromptSpan
+	Shape       *jlm.RowShape
+	ReadoutRows int
+	RowParts    int
 }
+
+// WriteTo is where a program's rows go (OpWrite).
+type WriteTo uint8
+
+const (
+	// WriteNone is no place: a program that states none is refused.
+	WriteNone WriteTo = iota
+	// WriteBlock is the rows block Of runs over.
+	WriteBlock
+	// WritePrompt is the prompt's rows at the span of the input that brought
+	// them.
+	WritePrompt
+	// WriteAdd adds them into the rows block Of leaves.
+	WriteAdd
+	// WriteOut hands them back to the caller.
+	WriteOut
+)
 
 // Area is the most pixels a picture op's output holds: PicArea where set,
 // PicW x PicH where not.

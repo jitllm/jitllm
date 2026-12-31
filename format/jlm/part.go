@@ -21,20 +21,32 @@ func Written(dst string) (written, size int64, ok bool) {
 	return allocated(fi), fi.Size(), true
 }
 
-// runFieldsSince is the first container version whose header carries the
-// run fields where this build reads them: OldRunsLen at 128 and NRunBlocks
-// at 152, since a run's blocks moved into the container (v12).
-const runFieldsSince = 12
+// takesPicturesBefore is the first version whose header no longer says
+// whether a container reads more than tokens: from it on the front table
+// does (File.TakesPictures).
+const takesPicturesBefore = 40
 
-// HasStatedRun reports whether the container at path carries a run beside
-// the trunk, reading two header fields rather than opening it, so it answers
-// for a container of another version too, which Open refuses. known is false
-// for a file from before runFieldsSince. A rebuild from the source reads it
-// so a model that reads more than tokens does not come back text-only.
-func HasStatedRun(path string) (runs, known bool, err error) {
+// oldInputsSince is the first older version whose header carries the fields
+// that said a container reads more than tokens: a length at 128 and a block
+// count at 152.
+const oldInputsSince = 12
+
+// TakesPictures reports whether the container at path reads more than
+// tokens, for a container of another version too, which Open refuses: a
+// rebuild from the source reads it so a model that reads pictures does not
+// come back text-only. known is false for a file from before oldInputsSince.
+func TakesPictures(path string) (pictures, known bool, err error) {
 	v, err := ReadVersion(path)
-	if err != nil || v < runFieldsSince {
+	if err != nil || v < oldInputsSince {
 		return false, false, err
+	}
+	if v >= takesPicturesBefore {
+		f, err := openAt(path)
+		if err != nil {
+			return false, false, err
+		}
+		defer f.Close()
+		return f.TakesPictures(), true, nil
 	}
 	f, err := os.Open(path)
 	if err != nil {
@@ -45,7 +57,7 @@ func HasStatedRun(path string) (runs, known bool, err error) {
 	if _, err := f.ReadAt(b[:], 0); err != nil {
 		return false, false, err
 	}
-	visLen := binary.LittleEndian.Uint64(b[128:136])
-	nVis := binary.LittleEndian.Uint32(b[152:156])
-	return visLen != 0 || nVis != 0, true, nil
+	n := binary.LittleEndian.Uint64(b[128:136])
+	blocks := binary.LittleEndian.Uint32(b[152:156])
+	return n != 0 || blocks != 0, true, nil
 }

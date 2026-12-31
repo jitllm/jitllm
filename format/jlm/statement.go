@@ -2,100 +2,9 @@ package jlm
 
 import "fmt"
 
-// StatementVersion is the stated tower's revision. A record of a later one is
-// refused, not read as this one.
-const StatementVersion = 14
-
-// Statement is a vision tower as the converter states it: what the engine builds
-// the tower from, with no family's name in it. The converter knows a family
-// (RULE 7) and writes down what its reference does: the steps a picture
-// passes through, the program that turns its pixels into the first block's
-// rows (Entry), the repeated block (Block), the program that turns the last
-// block's rows into the language model's (Head), and where the picture's rows
-// stand in a prompt (Span). It carries no name of the family it came from:
-// what a reader needs is the statement, and a run that states nothing is
-// refused by what it lacks rather than by what it is called.
-type Statement struct {
-	Version uint16
-	Pre     []PreStep
-	// EntryDrop is the rows a clip front's entry leaves out of its live rows
-	// -- its feature norm reads all but the last EntryDrop -- which a clip's
-	// row count is counted from (model.Model.ClipRows). A graph states the
-	// rows it writes, not the rows it leaves out, so the fact is stated here.
-	EntryDrop int32
-	// Rate, Hop and MostSamples are what an entry reading samples needs of
-	// the samples themselves: the rate it reads them at, the samples a frame
-	// advances, and the most it reads of a clip. They sit on the run's own
-	// statement, beside EntryDrop, so a reader asks the run rather than a
-	// record named for one kind of input. Zero for a run that reads no
-	// samples.
-	Rate, Hop, MostSamples uint32
-	// ReadoutRows is the rows the readout graph works over: the bound on the
-	// rows a run of this statement writes out, stated rather than re-derived
-	// downstream from a record named for one kind of input. 0 for a run with
-	// no readout.
-	ReadoutRows uint32
-	// Side is the width of the patch grid a fixed square is read as, in
-	// patches: the picture's size over the patch its entry reads, RESOLVED
-	// at conversion -- a chained tower reads the picture's every patch of its
-	// stated patch rather than the container's, and which of the two applies
-	// is the converter's to know, not a branch downstream. 0 for a run whose
-	// entry reads no picture.
-	Side uint32
-	// CondWidth and CondRows are the conditioning input's width and the rows
-	// of it one window reads: the shape a reader sizes its buffers by, not
-	// the shape of any one kind of conditioning. 0 where a run is
-	// conditioned by nothing.
-	CondWidth, CondRows uint32
-	// RowParts is the parts one output row is laid out over
-	// (RowArrays.Offset), 0 where a run's rows have no parts.
-	RowParts uint32
-	// Asks is what a request may name and what it is held to. It is named
-	// for WHO consumes it -- the caller -- so every run states its asks the
-	// same way whatever it reads.
-	Asks *Asks
-	Span PromptSpan
-	// Taps are rows of the picture beside the head's, each from the rows a
-	// block leaves, in their blocks' order: text block i adds tap i's rows
-	// into the picture's after it runs (Qwen3-VL's deepstack).
-	Taps []StatedTap
-	// Chain, where set, is the tower's blocks each a program of its own in
-	// place of the repeated Block: block i runs Chain[i] over the rows the
-	// block before it left (the entry's, for the first), a grid of its own
-	// shape, its binds reading block i's tensors.
-	Chain []ChainBlock
-	// HeadFrom is the chained blocks whose rows the head reads beside the
-	// last block's: block HeadFrom[j]'s are the head's value 1+j, and
-	// ChainBounds the chain's grouping bounds.
-	HeadFrom []int32
-	// ChainGroup is the fine rows one group of the chain's grouping holds,
-	// 0 for a chain that groups no rows. Where it is set the chain's rows
-	// have two geometries -- the fine ones the entry writes, and one row a
-	// group of ChainGroup of them, the last group short where the rows do
-	// not divide -- and a block or the head may read the grouping's bounds
-	// (ChainBounds) beside the rows of the block before it. It is written
-	// in the statement's tail, so a container stating no grouping is
-	// the bytes it was.
-	ChainGroup int32
-	// Video is how the tower reads a video, nil for none. It is written
-	// after the record, in the statement's tail.
-	Video *Video
-	// Geometry is how a picture becomes the tower's squares, nil where the
-	// steps say it (.notes/design/picture-statement.md). It is written after
-	// the video, in the tail.
-	Geometry *PictureGeometry
-	// Shape is what a picture's rows ARE, stated beside the graphs, nil for a
-	// tower that states none. Every one of its numbers is read off the ops
-	// today by whoever needs it -- the patch and the class rows from the
-	// entry's first op, the merge and the window from it and the block, the
-	// markers and the line breaks by scanning the head -- and those scans are
-	// the last readers of the ops. Stated, they are not.
-	Shape *RowShape
-}
-
 // Asks is a request's room: the value a request takes when it names none,
 // and the bound past which it is refused. A reader holds a request to these
-// without knowing what the run computes.
+// without knowing what the blocks compute.
 type Asks struct {
 	// Steps is the most steps a request may ask for and DefaultSteps what it
 	// takes when it names none.
@@ -122,30 +31,6 @@ type RowShape struct {
 	Line, Frame, Trim int32
 	Ends              int32
 	RowsAttend        bool
-}
-
-// ChainBounds, as a chained block's or the head's source, is the chain's
-// grouping bounds in place of a block's rows: the index row the grouping's
-// pools and spreads read (Statement.ChainGroup).
-const ChainBounds = -1
-
-// ChainBlock is one block of a chained tower: the rows and width of the
-// grid it reads, and its program over them (value 0).
-type ChainBlock struct {
-	Rows, Width int32
-	// From names where each value the block reads past its first comes
-	// from: block From[j]'s rows are value 1+j, an earlier block's, and
-	// ChainBounds the chain's grouping bounds. A block source is a skip
-	// across the blocks between, which the run holds for the whole forward
-	// (HeadFrom is the same source read by the head).
-	From []int32
-}
-
-// StatedTap is a graph over the rows tower block Block leaves (value 0),
-// whose result is as many rows as the head's at the text model's width. Its
-// binds read the tensors stored at index Block of the dense region.
-type StatedTap struct {
-	Block int32
 }
 
 // PreKind is one preprocessing step: an algorithm with its parameters, never
@@ -384,7 +269,7 @@ const (
 	NormRMS   NormKind = 2
 )
 
-// StatedRope is a run's repeated block's rotary over the run's grid: each head's
+// StatedRope is a rotary over a grid of rows (Config.Rotaries): each head's
 // pairs -- an element and the one half the turned width on (NEOX) where
 // Neox, adjacent elements where not -- turned in runs, run i's Pairs pairs
 // by the row's position on axis Axis (0 its grid row, 1 its column), pair j
@@ -400,7 +285,7 @@ type StatedRope struct {
 	Origin int32
 }
 
-// StatedRopeRun is one run of a tower's rotary.
+// StatedRopeRun is one run of pairs of a grid's rotary.
 type StatedRopeRun struct {
 	Pairs, Axis, Freq int32
 }
@@ -429,32 +314,29 @@ type PromptSpan struct {
 	GridDiv int32
 }
 
-// Valid says the record is one this build can read: a known version, known
-// steps and op codes, every value read after it is made, every op's
-// required weights and attributes stated. Whether the bound tensors exist is
-// the container's to say (ValidAgainst).
-func (st *Statement) Valid() error {
-	if st.Version != StatementVersion {
-		return fmt.Errorf("jlm: the picture statement is revision %d and this build reads %d", st.Version, StatementVersion)
-	}
-	// A guided step reads its rows in windows, of which the ones under no
-	// constraint are a subset and at least the two a guidance scale is
-	// measured between. A statement asking for more free windows than it
-	// runs, or for fewer than two, describes a step that cannot be guided.
-	// The pre-36 record carried this refusal; the statement carries it now.
-	if a := st.Asks; a != nil && a.Windows != 0 && (a.FreeWindows < 2 || a.FreeWindows > a.Windows) {
+// AsksValid refuses a request's room a guided step cannot be run in: it
+// reads its rows in windows, of which the ones under no constraint are a
+// subset and at least the two a guidance scale is measured between.
+func AsksValid(a *Asks) error {
+	if a != nil && a.Windows != 0 && (a.FreeWindows < 2 || a.FreeWindows > a.Windows) {
 		return fmt.Errorf("jlm: a statement of %d guidance windows, %d of them under no constraint",
 			a.Windows, a.FreeWindows)
 	}
-	// A picture's geometry says how a picture becomes squares; Side says how
-	// many patches a square is read as. With the geometry and no side the
-	// entry is asked for a grid of nothing, which surfaces as a picture of the
-	// wrong size rather than as a statement that is short, so it is refused
-	// where the statement is read.
-	if st.Geometry != nil && st.Side == 0 {
+	return nil
+}
+
+// PicturesValid refuses what a picture's input states and this build cannot
+// read: its steps, the grid a square is read as, its geometry and its video.
+// A geometry with no side asks the input for a grid of nothing, which would
+// surface as a picture of the wrong size rather than as a statement that is
+// short. chained says the rows run through blocks each a program of its own
+// over a grid of one shape, whose pictures are not each of a size of their
+// own.
+func PicturesValid(pre []PreStep, side int32, g *PictureGeometry, v *Video, chained bool) error {
+	if g != nil && side == 0 {
 		return fmt.Errorf("jlm: a statement of a picture's geometry and a grid of 0 patches a side")
 	}
-	for i, s := range st.Pre {
+	for i, s := range pre {
 		switch s.Kind {
 		case PreResize:
 			if len(s.Ints) != 4 || s.Ints[0] <= 0 || s.Ints[1] <= 0 || !resizes(Filter(s.Ints[2]), Precision(s.Ints[3])) {
@@ -466,7 +348,7 @@ func (st *Statement) Valid() error {
 			}
 		case PreCanvas:
 			if len(s.Ints) != 5 || s.Ints[0]&^255 != 0 || s.Ints[1]&^255 != 0 || s.Ints[2]&^255 != 0 ||
-				s.Ints[3] < 0 || s.Ints[4] < 0 || (s.Ints[3] == 0) != (s.Ints[4] == 0) || i == 0 || st.Pre[i-1].Kind != PreResizeLive {
+				s.Ints[3] < 0 || s.Ints[4] < 0 || (s.Ints[3] == 0) != (s.Ints[4] == 0) || i == 0 || pre[i-1].Kind != PreResizeLive {
 				return fmt.Errorf("jlm: the stated step %d lays the picture on a canvas with %v, not after a resize to its own size", i, s.Ints)
 			}
 		case PreNormalizeBF16:
@@ -486,53 +368,23 @@ func (st *Statement) Valid() error {
 			return fmt.Errorf("jlm: the stated step %d is kind %d, which this build does not know", i, s.Kind)
 		}
 	}
-	for i, tp := range st.Taps {
-		if tp.Block < 0 || i > 0 && tp.Block <= st.Taps[i-1].Block {
-			return fmt.Errorf("jlm: the stated tap %d reads block %d, not after the tap before it", i, tp.Block)
+	if g != nil {
+		if err := g.Valid(); err != nil {
+			return err
 		}
+	}
+	if v == nil {
+		return nil
 	}
 	switch {
-	case len(st.Chain) > 0:
-		if err := st.chainValid(); err != nil {
-			return err
-		}
-	case len(st.HeadFrom) > 0:
-		return fmt.Errorf("jlm: the stated head reads %d blocks' rows and states no chain", len(st.HeadFrom))
-	case st.ChainGroup != 0:
-		return fmt.Errorf("jlm: the statement groups its chain's rows %d a group and has no chain", st.ChainGroup)
-	}
-	if st.Span.GridDiv < 0 {
-		return fmt.Errorf("jlm: the stated rows are a grid divided by %d", st.Span.GridDiv)
-	}
-	if st.Geometry != nil {
-		if err := st.Geometry.Valid(); err != nil {
-			return err
-		}
-	}
-	if v := st.Video; v != nil {
-		if err := st.videoReadable(); err != nil {
-			return err
-		}
-		return v.Valid()
-	}
-	return nil
-}
-
-// videoReadable is why the tower's pictures cannot read its video: a
-// chain's pictures are not each of a size of their own, and frames read as
-// pictures go through the pictures' classes, so their resize reaches no
-// more than the pictures' does. A pair's classes are its frames' own.
-func (st *Statement) videoReadable() error {
-	v, g := st.Video, st.Geometry
-	switch {
-	case len(st.Chain) > 0:
+	case chained:
 		return fmt.Errorf("jlm: the stated video is read by a chain's pictures, which are not each of a size of their own")
 	case g == nil || !v.AsPictures() || v.Frames == nil:
 	case v.Frames.Bounds.MaxPix > g.Bounds.MaxPix || v.Frames.Bounds.MaxPatches > g.Bounds.MaxPatches:
 		return fmt.Errorf("jlm: the stated video frames reach %d pixels and %d patches, past the pictures' %d and %d",
 			v.Frames.Bounds.MaxPix, v.Frames.Bounds.MaxPatches, g.Bounds.MaxPix, g.Bounds.MaxPatches)
 	}
-	return nil
+	return v.Valid()
 }
 
 // resizes says filter f is run in arithmetic p: the two-tap filter in float,
@@ -609,9 +461,9 @@ func (p *Program) valid(name string) error {
 }
 
 // arity is the values op reads (-1 for any number), the least and most
-// weights it binds, and whether this build knows the code at all: the codes a
-// tower's own programs once used are holes in the numbering now, and a
-// container carrying one states a tower this build reads as graphs.
+// weights it binds, and whether this build knows the code at all: the codes
+// programs outside the blocks once used are holes in the numbering now, and
+// those programs are graphs (FrontGraphs).
 func (op *StatedOp) arity() (in int, bind [2]int, ok bool) {
 	switch op.Code {
 	case TOpLinear, TOpLayerNorm:
@@ -634,140 +486,8 @@ func (op *StatedOp) arity() (in int, bind [2]int, ok bool) {
 	return -1, [2]int{0, 0}, false
 }
 
-// encodeTowerWhole writes st and everything hanging off it -- its video, its
-// picture geometry and that video's frame geometry -- as one self-contained
-// record. The record this replaced wrote those four pieces as separate appends,
-// each read back by position and by sniffing the next tag, which is why a
-// reader there has to know which piece belongs to which kind of input. A run
-// carries its statement whole instead, so nothing has to be told apart.
-func encodeTowerWhole(w *wbuf, st *Statement) {
-	encodeTower(w, st)
-	// Every program the run runs -- its entry, its head, its readout, a
-	// video's own entry, its blocks' graphs and its taps' -- is in the RUN's
-	// one table (BlockGraphs), not here: the statement says what the run
-	// reads and what shape its rows are, and the table says what it runs.
-	w.i32(st.ChainGroup)
-	for i := range st.Chain {
-		w.u32(uint32(len(st.Chain[i].From)))
-		for _, b := range st.Chain[i].From {
-			w.i32(b)
-		}
-	}
-	w.bool(st.Shape != nil)
-	if sh := st.Shape; sh != nil {
-		for _, n := range [...]int32{sh.Patch, sh.Lead, sh.Tail, sh.Merge, sh.Window,
-			sh.Marks, sh.Line, sh.Frame, sh.Trim, sh.Ends} {
-			w.i32(n)
-		}
-		w.bool(sh.RowsAttend)
-	}
-	w.bool(st.Video != nil)
-	if st.Video != nil {
-		encodeVideo(w, st.Video)
-		w.bool(st.Video.Frames != nil)
-		if st.Video.Frames != nil {
-			encodeGeometry(w, st.Video.Frames)
-		}
-	}
-	w.bool(st.Geometry != nil)
-	if st.Geometry != nil {
-		encodeGeometry(w, st.Geometry)
-	}
-}
 
-// decodeTowerWhole reads what encodeTowerWhole wrote.
-func decodeTowerWhole(r *rbuf) *Statement {
-	st := decodeTower(r)
-	if st == nil {
-		return nil
-	}
-	st.ChainGroup = r.i32()
-	for i := range st.Chain {
-		st.Chain[i].From = nil
-		for range r.count(4) {
-			st.Chain[i].From = append(st.Chain[i].From, r.i32())
-		}
-	}
-	if r.bool() {
-		sh := &RowShape{}
-		for _, f := range [...]*int32{&sh.Patch, &sh.Lead, &sh.Tail, &sh.Merge, &sh.Window,
-			&sh.Marks, &sh.Line, &sh.Frame, &sh.Trim, &sh.Ends} {
-			*f = r.i32()
-		}
-		sh.RowsAttend = r.bool()
-		st.Shape = sh
-	}
-	if r.bool() {
-		st.Video = decodeVideo(r)
-		if r.bool() && st.Video != nil {
-			st.Video.Frames = decodeGeometry(r)
-		}
-	}
-	if r.bool() {
-		st.Geometry = decodeGeometry(r)
-	}
-	return st
-}
 
-func encodeTower(w *wbuf, st *Statement) {
-	w.u16(st.Version)
-	w.u32(uint32(len(st.Pre)))
-	for _, s := range st.Pre {
-		w.u16(uint16(s.Kind))
-		w.u32(uint32(len(s.Ints)))
-		for _, v := range s.Ints {
-			w.i32(v)
-		}
-		w.u32(uint32(len(s.Floats)))
-		for _, v := range s.Floats {
-			w.f32(v)
-		}
-	}
-	for _, ids := range [][]int32{st.Span.Before, st.Span.After} {
-		w.u32(uint32(len(ids)))
-		for _, id := range ids {
-			w.i32(id)
-		}
-	}
-	w.str(st.Span.BeforeText)
-	w.str(st.Span.IndexBefore)
-	w.str(st.Span.IndexAfter)
-	w.str(st.Span.AfterText)
-	w.bool(st.Span.Bidir)
-	w.str(st.Span.Mark)
-	w.i32(st.Span.GridDiv)
-	w.i32(st.EntryDrop)
-	w.u32(st.Rate)
-	w.u32(st.Hop)
-	w.u32(st.MostSamples)
-	w.u32(st.ReadoutRows)
-	w.u32(st.Side)
-	w.u32(st.CondWidth)
-	w.u32(st.CondRows)
-	w.u32(st.RowParts)
-	w.bool(st.Asks != nil)
-	if a := st.Asks; a != nil {
-		w.u32(a.Steps)
-		w.u32(a.DefaultSteps)
-		w.f32(a.Guidance[0])
-		w.f32(a.Guidance[1])
-		w.u32(a.Windows)
-		w.u32(a.FreeWindows)
-	}
-	w.u32(uint32(len(st.Taps)))
-	for i := range st.Taps {
-		w.i32(st.Taps[i].Block)
-	}
-	w.u32(uint32(len(st.Chain)))
-	for i := range st.Chain {
-		w.i32(st.Chain[i].Rows)
-		w.i32(st.Chain[i].Width)
-	}
-	w.u32(uint32(len(st.HeadFrom)))
-	for _, b := range st.HeadFrom {
-		w.i32(b)
-	}
-}
 
 func encodeProgram(w *wbuf, p *Program) {
 	w.u16(p.NIn)
@@ -802,60 +522,6 @@ func encodeProgram(w *wbuf, p *Program) {
 	w.u16(p.Out)
 }
 
-func decodeTower(r *rbuf) *Statement {
-	st := &Statement{Version: r.u16()}
-	// The record is the section's last: another revision's is left unread
-	// and refused by Valid by its number.
-	if st.Version != StatementVersion {
-		r.b = nil
-		return st
-	}
-	// Each count is bounded by its element's least size in what is left, so
-	// a corrupt record cannot size an allocation (RULE 9).
-	for range r.count(10) {
-		s := PreStep{Kind: PreKind(r.u16())}
-		for range r.count(4) {
-			s.Ints = append(s.Ints, r.i32())
-		}
-		for range r.count(4) {
-			s.Floats = append(s.Floats, r.f32())
-		}
-		st.Pre = append(st.Pre, s)
-	}
-	for _, ids := range []*[]int32{&st.Span.Before, &st.Span.After} {
-		for range r.count(4) {
-			*ids = append(*ids, r.i32())
-		}
-	}
-	st.Span.BeforeText, st.Span.IndexBefore, st.Span.IndexAfter, st.Span.AfterText = r.str(), r.str(), r.str(), r.str()
-	st.Span.Bidir = r.bool()
-	st.Span.Mark = r.str()
-	st.Span.GridDiv = r.i32()
-	st.EntryDrop = r.i32()
-	st.Rate, st.Hop, st.MostSamples = r.u32(), r.u32(), r.u32()
-	st.ReadoutRows = r.u32()
-	st.Side = r.u32()
-	st.CondWidth, st.CondRows, st.RowParts = r.u32(), r.u32(), r.u32()
-	if r.bool() {
-		a := &Asks{}
-		a.Steps, a.DefaultSteps = r.u32(), r.u32()
-		a.Guidance[0], a.Guidance[1] = r.f32(), r.f32()
-		a.Windows, a.FreeWindows = r.u32(), r.u32()
-		st.Asks = a
-	}
-	// A tap is its block.
-	for range r.count(4) {
-		st.Taps = append(st.Taps, StatedTap{Block: r.i32()})
-	}
-	// A chained block is its rows and its width.
-	for range r.count(8) {
-		st.Chain = append(st.Chain, ChainBlock{Rows: r.i32(), Width: r.i32()})
-	}
-	for range r.count(4) {
-		st.HeadFrom = append(st.HeadFrom, r.i32())
-	}
-	return st
-}
 
 func decodeProgram(r *rbuf, p *Program) {
 	p.NIn = r.u16()
@@ -902,62 +568,5 @@ func (p *Program) Tail() int {
 	return st
 }
 
-// chainValid holds a chained tower to its shape: every block a program over
-// one grid of rows, no repeated block or taps beside the chain, and the head
-// reading the last block's rows and each HeadFrom block's, earlier ones.
-func (st *Statement) chainValid() error {
-	if len(st.Taps) > 0 {
-		return fmt.Errorf("jlm: a statement chains %d blocks and states taps beside them", len(st.Chain))
-	}
-	if st.ChainGroup < 0 {
-		return fmt.Errorf("jlm: the stated chain groups %d rows a group", st.ChainGroup)
-	}
-	for i := range st.Chain {
-		cb := &st.Chain[i]
-		if cb.Rows < 1 || cb.Width < 1 {
-			return fmt.Errorf("jlm: the stated chained block %d reads %d rows of %d", i, cb.Rows, cb.Width)
-		}
-		if err := st.sourcesValid(cb.From, i, fmt.Sprintf("chained block %d", i)); err != nil {
-			return err
-		}
-	}
-	return st.sourcesValid(st.HeadFrom, len(st.Chain)-1, "head")
-}
 
-// sourcesValid holds from, the sources a chained block or the head reads
-// beside the rows the one before it left, to the chain: each an earlier
-// block than at, in ascending order, or the grouping's bounds, which only a
-// chain that groups rows has.
-func (st *Statement) sourcesValid(from []int32, at int, what string) error {
-	last := int32(-1)
-	for _, b := range from {
-		if b == ChainBounds {
-			if st.ChainGroup == 0 {
-				return fmt.Errorf("jlm: the stated %s reads the chain's grouping bounds and the chain groups no rows", what)
-			}
-			continue
-		}
-		if b < 0 || int(b) >= at || b <= last {
-			return fmt.Errorf("jlm: the stated %s reads block %d's rows of a chain of %d", what, b, len(st.Chain))
-		}
-		last = b
-	}
-	return nil
-}
 
-// groups says st's chain states a grouping or any block source, so a record
-// is written for it: a tower with neither is the bytes it was.
-func (st *Statement) groups() bool {
-	if st == nil {
-		return false
-	}
-	if st.ChainGroup != 0 {
-		return true
-	}
-	for i := range st.Chain {
-		if len(st.Chain[i].From) > 0 {
-			return true
-		}
-	}
-	return false
-}

@@ -275,13 +275,10 @@ func (c *PageCache) Frames(f *File, mk func(...FramesOption) (*Frames, error)) (
 	k.cache, k.cacheView = c, fr
 	k.heat = make([]atomic.Uint32, len(fr.pages))
 	k.class = make([]uint8, len(fr.pages))
-	nb, nv := int(f.H.NBlocks), int(f.H.NRunBlocks)
+	nb := int(f.H.NBlocks)
 	for i := range k.class {
-		switch {
-		case i >= nb+nv:
+		if i >= nb {
 			k.class[i] = classExpert
-		case i >= nb:
-			k.class[i] = classTower
 		}
 	}
 	k.mu.Unlock()
@@ -387,12 +384,13 @@ func (c *PageCache) wake() {
 	}
 }
 
-// Page classes, for heat: a text block page is used once a token, a tower's
-// once a picture, a prediction block's once a draft step, and an expert page
-// once each selection of it.
+// Page classes, for heat: a block page every token runs is used once a
+// token, one whose block runs only for rows a request brings (MarkOwnUses)
+// once each time it runs, a prediction block's once a draft step, and an
+// expert page once each selection of it.
 const (
 	classText uint8 = iota
-	classTower
+	classOwn
 	classPredict
 	classExpert
 )
@@ -406,7 +404,7 @@ func (k *frameCore) heatOf(i int) uint64 {
 	switch k.class[i] {
 	case classExpert:
 		return uint64(k.heat[i].Load())
-	case classTower:
+	case classOwn:
 		return uint64(k.heat[i].Load())
 	case classPredict:
 		return k.uses[2].Load()
@@ -423,14 +421,13 @@ func (f *Frames) Tokens(n int) { f.addUses(0, n) }
 func (f *Frames) Drafts(n int) { f.addUses(2, n) }
 
 // UsePage counts one use of page p, n of them. A class whose pages are all
-// used together counts per class, which a token's every text block is; the
-// second block array is not such a class -- it holds the blocks each stated
-// entry runs, and a model states several -- so its pages count one by one.
-// A class counter there would heat every entry's blocks whenever any one of
-// them ran, and leave them all cold when the only entry that ran was not the
-// one a class counter was bumped for.
+// used together counts per class, which a token's every block is; a page
+// whose block runs only for rows a request brings is not such a class -- a
+// model states several inputs, each reaching its own blocks -- so its pages
+// count one by one. A class counter there would heat every input's blocks
+// whenever any one of them ran.
 func (f *Frames) UsePage(p int, n uint32) {
-	if f == nil || f.heat == nil || n == 0 || p < 0 || p >= len(f.heat) || f.class[p] != classTower {
+	if f == nil || f.heat == nil || n == 0 || p < 0 || p >= len(f.heat) || f.class[p] != classOwn {
 		return
 	}
 	f.heat[p].Add(n)
@@ -451,6 +448,21 @@ func (f *Frames) UseExpertN(p int, n uint32) {
 	}
 	if h := &f.heat[p]; h.Load() < ^uint32(0)-n {
 		h.Add(n)
+	}
+}
+
+// MarkOwnUses says pages [lo, hi) are read by blocks no token runs, only the
+// rows a request brings: each counts its own uses (UsePage).
+func (f *Frames) MarkOwnUses(lo, hi int) {
+	if f == nil || f.class == nil {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for p := max(lo, 0); p < min(hi, len(f.class)); p++ {
+		if f.class[p] == classText {
+			f.class[p] = classOwn
+		}
 	}
 }
 

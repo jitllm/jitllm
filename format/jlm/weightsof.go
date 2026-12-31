@@ -2,8 +2,8 @@ package jlm
 
 import "fmt"
 
-// PageOf is the text page block li of the text's block space reads its
-// weights from: WeightsOf's, or its own.
+// PageOf is the page block li reads its weights from: WeightsOf's, or its
+// own.
 func (c *Config) PageOf(li int) int {
 	if li >= 0 && li < len(c.WeightsOf) {
 		return int(c.WeightsOf[li])
@@ -36,26 +36,17 @@ func (c *Config) weightsOfValid() error {
 	return nil
 }
 
-// TextPages is how many pages of the text page array the blocks read
-// (NBlocks), and TextSpace how many blocks the text's block space has:
-// more than its pages where blocks share them (Config.WeightsOf). The
-// tower's blocks follow the text's in the block space.
-func (f *File) TextPages() int { return int(f.H.NBlocks) }
-func (f *File) TextSpace() int {
+// Blocks is how many blocks the block space has: more than its pages where
+// blocks share them (Config.WeightsOf).
+func (f *File) Blocks() int {
 	if n := len(f.cfg.WeightsOf); n != 0 {
 		return n
 	}
 	return int(f.H.NBlocks)
 }
 
-// PageOf is the page block li of the block space reads its weights from: a
-// text block's (Config.PageOf), the tower's own page past the text's.
-func (f *File) PageOf(li int) int {
-	if n := f.TextSpace(); li >= n {
-		return int(f.H.NBlocks) + li - n
-	}
-	return f.cfg.PageOf(li)
-}
+// PageOf is the page block li of the block space reads its weights from.
+func (f *File) PageOf(li int) int { return f.cfg.PageOf(li) }
 
 // weightPagesValid holds the pages the blocks read to the page array.
 func (f *File) weightPagesValid() error {
