@@ -10,6 +10,7 @@ import (
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/nn/history"
 )
 
 // An input span of a prompt -- a picture, a pair of video frames, a clip, a
@@ -1201,9 +1202,12 @@ func (s *Instance) takeTransient(k int) *kvCache {
 
 // keepTransient keeps a closing session's transient k and v of each input
 // on its pool for the next session's first pass (takeTransient), one per
-// input: their pages went back as each block finished (kvCache.Spent), and
-// what is kept is their layout, which a session laid out again cost a
-// picture prompt 283 allocations.
+// input. What is kept is their layout, which a session laid out again cost a
+// picture prompt 283 allocations, and no memory: their pages' buffers go to
+// the pool as giveBack's do (emptied), so the instance holds no room for a
+// session that is not there, on the host or on a card (a card's copy of
+// them is the session's view's, gone at its Detach). The take is exclusive:
+// a slot is emptied under spareMu as it is taken.
 func (s *Instance) keepTransient(sess *Session) {
 	s.spareMu.Lock()
 	defer s.spareMu.Unlock()
@@ -1216,9 +1220,25 @@ func (s *Instance) keepTransient(sess *Session) {
 	pool := s.storage().PagePool()
 	for i, kv := range sess.transient {
 		if kv != nil && s.spare[i] == nil && kv.pool == pool && kv.kvl.fmt == s.kvl.fmt {
+			if !s.keepHeld {
+				kv.emptied()
+			}
 			s.spare[i], sess.transient[i] = kv, nil
 		}
 	}
+}
+
+// emptied lets every page of kc go and hands its buffers to its pool, as
+// giveBack does, keeping its layout and its arenas' tables.
+func (kc *kvCache) emptied() {
+	kc.unshareAll()
+	pages := make([]*history.Pages, 0, len(kc.layers)-kc.lo)
+	for li := kc.lo; li < len(kc.layers); li++ {
+		pg := &kc.layers[li]
+		pg.dropResident()
+		pages = append(pages, pg.mem)
+	}
+	kc.pool.Put(pages...)
 }
 
 // giveSpare gives the k and v closed sessions left back to the pool as the

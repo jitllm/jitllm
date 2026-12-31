@@ -255,12 +255,12 @@ type Instance struct {
 	// spare is a closed session's transient k and v of each input, kept for
 	// the next session's first pass to take (keepTransient); spareMu guards
 	// it apart from mu, which a session's Close waits on, and shut says the
-	// instance closed and keeps none. keepNone is
-	// TestASessionTakesAClosedOnesPictureKV's violation: a closing session
-	// gives them back.
-	spareMu        sync.Mutex
-	spare          []*kvCache
-	shut, keepNone bool
+	// instance closed and keeps none. keepNone and keepHeld are
+	// TestASessionTakesAClosedOnesPictureKV's violations: a closing session
+	// gives them back, or leaves them holding their pages' memory.
+	spareMu                  sync.Mutex
+	spare                    []*kvCache
+	shut, keepNone, keepHeld bool
 	// mu is held by a call running on the instance: sessions leasing it run
 	// one call at a time, or together as one step's rows (StepRuns).
 	mu sync.Mutex

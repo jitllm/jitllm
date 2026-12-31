@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
@@ -125,11 +126,15 @@ func TestAPictureIsItsSessionsPrefill(t *testing.T) {
 	}
 }
 
-// TestASessionTakesAClosedOnesPictureKV runs a picture prompt in two
-// sessions of one instance, the second opened once the first closed: the
-// second's pass takes the transient k and v the first left, laid out once
-// for the instance as its passes' one at a time need. The violation gives
-// them back at Close, and the second lays its own out.
+// TestASessionTakesAClosedOnesPictureKV runs a picture prompt in sessions of
+// one instance. A session opened once another closed takes the transient k
+// and v the closed one left, laid out once, and what the instance kept holds
+// no memory: the first session closes holding a page of its first block, as
+// a pass cut short leaves one, and the page's buffers go to the pool at
+// Close. Two sessions open
+// at once, on two goroutines, each run with k and v of their own, one of
+// them the kept one. The violations give them back at Close (the second
+// session lays its own out) and keep them holding their buffers.
 func TestASessionTakesAClosedOnesPictureKV(t *testing.T) {
 	img := principlePicture()
 	ran := 0
@@ -149,29 +154,47 @@ func TestASessionTakesAClosedOnesPictureKV(t *testing.T) {
 				t.Fatal(err)
 			}
 			spans := []model.Span{{Tokens: m.Vocab.Encode("Look at this picture:", true)}, sp}
-			check := func(keepNone bool) error {
+			check := func(keepNone, keepHeld bool) error {
 				in := testInstance(t, m, 1024)
 				defer in.Close()
-				in.keepNone = keepNone
+				in.keepNone, in.keepHeld = keepNone, keepHeld
 				pool := NewPool()
 				if err := pool.Serve(in, 0); err != nil {
 					return err
 				}
 				defer pool.Unserve(in)
+				ctx := context.Background()
+				prefill := func(sess *Session, kv **kvCache) error {
+					return sess.Run(ctx, PhasePrefill, func(in *Instance) error {
+						_, err := in.PrefillMixed(spans...)
+						*kv = sess.transient[i]
+						return err
+					})
+				}
 				var kvs [2]*kvCache
 				for j := range kvs {
 					sess, err := pool.NewSession(1024)
 					if err != nil {
 						return err
 					}
-					err = sess.Run(context.Background(), PhasePrefill, func(in *Instance) error {
-						_, err := in.PrefillMixed(spans...)
-						kvs[j] = sess.transient[i]
-						return err
-					})
+					err = prefill(sess, &kvs[j])
+					if err == nil && j == 0 && kvs[0] != nil {
+						err = sess.Run(ctx, PhasePrefill, func(*Instance) error {
+							kvs[0].layers[kvs[0].lo].mem.Grow(0)
+							if kvs[0].Bytes() == 0 {
+								return fmt.Errorf("a page of the picture's first block made resident holds no bytes")
+							}
+							return nil
+						})
+					}
 					sess.Close()
 					if err != nil {
 						return err
+					}
+					if j == 0 && kvs[0] != nil {
+						if n := keptBytes(kvs[0]); n != 0 {
+							return fmt.Errorf("the instance keeps %d bytes of k and v for a session that closed", n)
+						}
 					}
 				}
 				switch {
@@ -180,22 +203,64 @@ func TestASessionTakesAClosedOnesPictureKV(t *testing.T) {
 				case kvs[1] != kvs[0]:
 					return fmt.Errorf("the second session laid its picture's k and v out again")
 				}
+				var both [2]*Session
+				var at [2]*kvCache
+				var errs [2]error
+				var wg sync.WaitGroup
+				for j := range both {
+					if both[j], err = pool.NewSession(1024); err != nil {
+						return err
+					}
+				}
+				for j := range both {
+					wg.Go(func() { errs[j] = prefill(both[j], &at[j]) })
+				}
+				wg.Wait()
+				if err := errors.Join(errs[:]...); err != nil {
+					return err
+				}
+				switch {
+				case at[0] == nil || at[0] == at[1]:
+					return fmt.Errorf("two sessions open at once ran their pictures on one transient k and v")
+				case at[0] != kvs[0] && at[1] != kvs[0]:
+					return fmt.Errorf("neither of two sessions took the k and v the closed ones left")
+				}
+				for j := range both {
+					wg.Go(both[j].Close)
+				}
+				wg.Wait()
 				return nil
 			}
-			if err := check(false); err != nil {
+			if err := check(false, false); err != nil {
 				t.Fatal(err)
 			}
-			err = check(true)
-			if err == nil || !strings.Contains(err.Error(), "laid its picture's k and v out again") {
-				t.Fatalf("VIOLATION: a closing session gave its picture's k and v back and the gate read %v", err)
+			for _, v := range []struct {
+				none, held bool
+				want       string
+			}{{true, false, "laid its picture's k and v out again"}, {false, true, "keeps"}} {
+				err := check(v.none, v.held)
+				if err == nil || !strings.Contains(err.Error(), v.want) {
+					t.Fatalf("VIOLATION (give back %v, keep held %v): the gate read %v", v.none, v.held, err)
+				}
+				t.Logf("the violation: %v", err)
 			}
-			t.Logf("the violation: %v", err)
 			ran++
 		})
 	}
 	if ran == 0 {
 		t.Fatal("no fixture's picture ran through a pass of the prefill: the gate proved nothing")
 	}
+}
+
+// keptBytes is the memory kv holds: its resident pages and the buffers its
+// blocks keep for their next pages.
+func keptBytes(kv *kvCache) uint64 {
+	n := kv.Bytes()
+	for li := kv.lo; li < len(kv.layers); li++ {
+		pg := &kv.layers[li]
+		n += uint64(pg.mem.Spares()) * 4 * uint64(pg.pp)
+	}
+	return n
 }
 
 // TestTwoPicturesAreTwoKeyRuns runs a prompt of two pictures through each

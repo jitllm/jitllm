@@ -124,6 +124,9 @@ func (p *Pages) Zeroed() []float32 {
 // the next page to grow into.
 func (p *Pages) Keep(b []float32) { p.spare = append(p.spare, b) }
 
+// Spares is how many released buffers the block keeps for its next pages.
+func (p *Pages) Spares() int { return len(p.spare) }
+
 // Alloc is a fresh buffer of a page, for a read that fills it whole.
 func (p *Pages) Alloc() []float32 { return make([]float32, p.pp) }
 
