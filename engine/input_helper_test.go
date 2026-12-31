@@ -423,17 +423,19 @@ func tableOf(m *model.Model, k string) *inputTable {
 
 // at is the place in the front table of the input's program named name: the
 // input program itself, the rows program reading its last block, its
-// readout or a video's entry.
+// readout or a video's entry. A program reads the first block it names
+// rows from, or the block it is of where it names none (model.Inputs).
 func (t *inputTable) at(name string) int {
 	for i, n := range t.c.Front.Names {
+		if n != name {
+			continue
+		}
 		_, out := storedOps(t.c.Front.Graphs[i])
-		switch {
-		case n != name:
-		case name == jlm.FrontRows:
-			if len(out.From) > 0 && int(out.From[0]) >= t.first && int(out.From[0]) < t.first+t.n {
-				return i
-			}
-		case out.Of >= t.first && out.Of < t.first+t.n:
+		read := out.Of
+		if len(out.From) > 0 && name != t.name {
+			read = int(out.From[0])
+		}
+		if read >= t.first && read < t.first+t.n {
 			return i
 		}
 	}
