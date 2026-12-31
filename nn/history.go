@@ -75,8 +75,10 @@ type History interface {
 }
 
 // HistoryOf is what a session's calls read their history from: the
-// session's history as it is at the call, which a relayout replaces.
-type HistoryOf interface{ History() History }
+// history block li reads as it is at the call, which a relayout replaces --
+// the session's, or the k/v of its own a block that keeps no history
+// writes and reads within its call.
+type HistoryOf interface{ History(li int) History }
 
 // Prompt is a session's say over a linear block's summary as its prompt's
 // rows run on the CPU device: whether a speculation step keeps each row's

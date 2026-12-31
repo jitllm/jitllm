@@ -499,17 +499,6 @@ func (s *Session) Lease() *Lease { return s.lease }
 
 // Close hands the lease back and frees the session's history wherever it
 // is: its pages to the model's pool, its device history to the device.
-// closeCall lets a run's call's session go: its history, and the view of
-// the device it borrows (borrow), which stays its instance's. No scheduler
-// leases it and no instance holds it as a leasing session's.
-func (s *Session) closeCall() {
-	s.ld, s.tier, s.held, s.on = nil, nil, nil, nil
-	if s.kv != nil {
-		s.kv.giveBack()
-		s.kv = nil
-	}
-}
-
 func (s *Session) Close() {
 	s.Release()
 	if f, ok := s.sched.(forgetter); ok {
@@ -518,6 +507,7 @@ func (s *Session) Close() {
 	if s.on != nil {
 		s.on.retire(s)
 		s.on.forget(s)
+		s.on.keepTransient(s)
 		s.on = nil
 	}
 	if d, ok := s.ld.(nn.Session); ok {
@@ -527,5 +517,16 @@ func (s *Session) Close() {
 	if s.kv != nil {
 		s.kv.giveBack()
 		s.kv = nil
+	}
+	s.giveTransient()
+}
+
+// giveTransient gives the session's transient k and v back to the pool.
+func (s *Session) giveTransient() {
+	for i, kv := range s.transient {
+		if kv != nil {
+			kv.giveBack()
+		}
+		s.transient[i] = nil
 	}
 }

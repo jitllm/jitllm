@@ -5,6 +5,7 @@ import (
 	"image"
 
 	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
 )
@@ -72,24 +73,98 @@ func pixelGraphs(m *model.Model) *model.RunGraphs { return graphsOf(m, jlm.Reads
 func pcmGraphs(m *model.Model) *model.RunGraphs   { return graphsOf(m, jlm.ReadsSamples) }
 func rowsGraphs(m *model.Model) *model.RunGraphs  { return graphsOf(m, jlm.ReadsRows) }
 
-// runOf is the instance's run of the segment reading inputs of kind k, nil
-// for none.
-func runOf(s *Instance, k jlm.Reads) *runState {
-	if i := s.m.RunOf(k); i >= 0 && i < len(s.encoders) {
-		return s.encoders[i].run
-	}
-	return nil
+// inputRun is the instance's input reading one kind as a test reads it: the
+// input, its blocks' geometry, its parts' indices among the instance's parts
+// over rows, the CPU device's parts over rows, the transient k and v of its
+// blocks in the bound session, and the frame's scratch its ops run in.
+type inputRun struct {
+	*inputOps
+	s       *Instance
+	i       int
+	run     *model.Run
+	base    int
+	frame   blockGeom
+	cpuRows nn.RowsParts
+	steps   *motionRun
+	lease   *blockLease
+	kv      *kvCache
+	encodes int
+	headAt  int
+	headN   int
+	tapAt   []int
+	chainAt []int
+	entryAt []map[uint8]int
+	bandAt  []map[uint8]int
 }
 
-// readyOf is why the instance cannot run the segment reading inputs of kind
+// runOf is the instance's input reading inputs of kind k, nil where it has
+// none or cannot run it.
+func runOf(s *Instance, k jlm.Reads) *inputRun {
+	i := s.m.RunOf(k)
+	if i < 0 || i >= len(s.inputErrs) || s.inputErrs[i] != nil {
+		return nil
+	}
+	r := &s.m.Runs[i]
+	tr := &inputRun{inputOps: &s.ops, s: s, i: i, run: r, base: r.Base, frame: inputGeom(s.m, i), cpuRows: s.rowsRunner,
+		steps: s.ops.motion, lease: &s.lease, encodes: s.ops.ran, headAt: s.headPart(i)}
+	if tr.frame.hi > tr.frame.lo {
+		tr.kv = s.transientKV(1 + i)
+	}
+	if tr.headAt >= 0 {
+		tr.headN = s.rowParts[tr.headAt].rows
+	}
+	for k := range s.rowParts {
+		c := &s.rowParts[k]
+		if c.input != i {
+			continue
+		}
+		switch {
+		case c.self:
+			tr.chainAt = append(tr.chainAt, k)
+		case c.tap > 0:
+			tr.tapAt = append(tr.tapAt, k)
+		case c.head:
+		default:
+			at := &tr.entryAt
+			if c.band {
+				at = &tr.bandAt
+			}
+			for len(*at) <= c.class {
+				*at = append(*at, map[uint8]int{})
+			}
+			(*at)[c.class][c.key] = k
+		}
+	}
+	return tr
+}
+
+func (tr *inputRun) size(n, e int) { tr.s.sizeRows(len(tr.run.Graphs.Taps), n, e) }
+
+func (tr *inputRun) entry(runs []uint8, class int, px uint8, words []uint32, n int, rows []float32) error {
+	return tr.s.inputEntry(tr.i, runs, class, px, words, n, rows)
+}
+
+func (tr *inputRun) squareRequest(pl model.PictureLayout, sq model.Square, a graph.Attrs, squares int) {
+	tr.s.squareRequest(pl, sq, a, squares)
+}
+
+func (tr *inputRun) stages(_ *model.RunGraphs, ps *model.PictureSquares, words []uint32, pl model.PictureLayout) ([]uint32, model.PictureLayout, error) {
+	return tr.s.stages(tr.i, ps, words, pl)
+}
+
+func (tr *inputRun) resized(_ *model.RunGraphs, words []uint32, pl model.PictureLayout, sq model.Square) ([]uint32, model.PictureLayout, error) {
+	return tr.s.resized(tr.i, words, pl, sq)
+}
+
+// readyOf is why the instance cannot run the input reading inputs of kind
 // k, nil when it can.
 func readyOf(s *Instance, k jlm.Reads) error {
-	_, err := s.readyFor(k)
+	_, err := s.inputOf(k)
 	return err
 }
 
-// testEncodePicture is img's rows through the instance's segment reading
-// pixels (Instance.Encode), into buffers of their own.
+// testEncodePicture is img's rows through the instance's input reading
+// pixels, into buffers of their own.
 func testEncodePicture(s *Instance, img image.Image) ([]float32, error) {
 	rows, _, err := testEncodePictureTaps(s, img)
 	return rows, err
@@ -101,8 +176,8 @@ func testEncodePictureTaps(s *Instance, img image.Image) ([]float32, []float32, 
 	return (&inputEncoder{s: s}).picture(img)
 }
 
-// testEncodeClip is clip's rows through the instance's segment reading PCM
-// (Instance.Encode), into a buffer of its own.
+// testEncodeClip is clip's rows through the instance's input reading PCM,
+// into a buffer of its own.
 func testEncodeClip(s *Instance, clip model.Clip) ([]float32, error) {
 	sp, err := s.m.ClipSpan(clip)
 	if err != nil {
@@ -112,9 +187,9 @@ func testEncodeClip(s *Instance, clip model.Clip) ([]float32, error) {
 	return rows, err
 }
 
-// inputEncoder encodes inputs through an instance's segments into buffers
-// it keeps from one encode to the next, as the prefill keeps its own
-// (runState.buffers): a warm encode's allocations are the engine's.
+// inputEncoder runs inputs' ops through an instance into buffers it keeps
+// from one input to the next, as the prefill keeps its own (spanBuffers): a
+// warm input's allocations are the engine's.
 type inputEncoder struct {
 	s         *Instance
 	pic       model.PictureInput
@@ -122,18 +197,18 @@ type inputEncoder struct {
 }
 
 // picture is img's rows and its taps' rows, the encoder's until its next
-// encode.
+// input.
 func (e *inputEncoder) picture(img image.Image) ([]float32, []float32, error) {
-	i, err := e.s.readyFor(jlm.ReadsPixels)
+	i, err := e.s.inputOf(jlm.ReadsPixels)
 	if err != nil {
 		return nil, nil, err
 	}
-	tr := e.s.encoders[i].run
+	ps := &e.s.ops.squares
 	b := img.Bounds()
-	if _, err := tr.squares.Of(tr.run.Graphs, b.Dx(), b.Dy()); err != nil {
+	if _, err := ps.Of(e.s.m.Runs[i].Graphs, b.Dx(), b.Dy()); err != nil {
 		return nil, nil, err
 	}
-	rows, err := tr.squares.Rows()
+	rows, err := ps.Rows()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -142,9 +217,9 @@ func (e *inputEncoder) picture(img image.Image) ([]float32, []float32, error) {
 }
 
 // encode is in's rows and its taps' rows, the encoder's until its next
-// encode.
+// input: its ops run as a prefill runs them, under the pager.
 func (e *inputEncoder) encode(in model.Input) ([]float32, []float32, error) {
-	if err := e.s.ready(in.Seg); err != nil {
+	if err := e.s.inputErr(in.Seg); err != nil {
 		return nil, nil, err
 	}
 	run := &e.s.m.Runs[in.Seg]
@@ -159,7 +234,8 @@ func (e *inputEncoder) encode(in model.Input) ([]float32, []float32, error) {
 	if cap(e.deep) < k {
 		e.deep = make([]float32, k)
 	}
-	if err := e.s.Encode(in, e.dst[:n], e.deep[:k]); err != nil {
+	defer e.s.fr.Enter()()
+	if err := e.s.inputRows(&in, e.dst[:n], e.deep[:k]); err != nil {
 		return nil, nil, err
 	}
 	return e.dst[:n], e.deep[:k], nil
@@ -207,8 +283,8 @@ func setPair(sp *model.Span, a, b image.Image) {
 	sp.Input = &in
 }
 
-// decodePicture is img's words and layout in tr's scratch.
-func decodePicture(tr *runState, img image.Image) ([]uint32, model.PictureLayout, error) {
+// decodePicture is img's words and layout in the frame's scratch.
+func decodePicture(tr *inputRun, img image.Image) ([]uint32, model.PictureLayout, error) {
 	if err := (&model.PictureInput{Img: img}).Decode(&tr.in); err != nil {
 		return nil, model.PictureLayout{}, err
 	}
@@ -271,9 +347,9 @@ func runBlockGraphSet(s *jlm.Source, r jlm.Reads, j int, enc string) {
 	}
 }
 
-// runBlocks is run tr's blocks: its call's, or the blocks it runs as forms
-// over their own rows.
-func runBlocks(s *Instance, tr *runState) (int, int) {
+// runBlocks is input tr's blocks: those its rows run through in a prefill,
+// or the blocks it runs as forms over their own rows.
+func runBlocks(s *Instance, tr *inputRun) (int, int) {
 	if len(tr.chainAt) > 0 {
 		lo := s.rowParts[tr.chainAt[0]].block
 		return lo, lo + len(tr.chainAt)
@@ -292,7 +368,7 @@ func onDevice(s *Instance, li int) bool {
 
 // runOn is how many of run tr's blocks a device holds, from its first on:
 // the run's seam.
-func runOn(s *Instance, tr *runState) int {
+func runOn(s *Instance, tr *inputRun) int {
 	lo, hi := runBlocks(s, tr)
 	n := 0
 	for li := lo; li < hi && onDevice(s, li); li++ {
@@ -336,16 +412,17 @@ func placeRunOn(s *Instance, k jlm.Reads, d nn.LayerDevice, name string, n int) 
 	return nil
 }
 
-// chainBlock runs block j of run tr, which runs as one form over its own
+// chainBlock runs block j of input tr, which runs as one form over its own
 // rows, from in into out where it is placed, its tensors w on the CPU
 // device.
-func chainBlock(tr *runState, j int, w nn.Tensors, in, out []float32) error {
+func chainBlock(tr *inputRun, j int, w nn.Tensors, in, out []float32) error {
 	g := tr.run.Graphs.Blocks[j]
-	return tr.inst.runRows(tr, tr.chainAt[j], tr.base+j, g.Values[g.In[0]].Rows, w, nil, out, 0, [][]float32{in})
+	return tr.s.runRows(tr.chainAt[j], tr.base+j, g.Values[g.In[0]].Rows, w, nil, out, 0, [][]float32{in})
 }
 
-// inCall runs the instance in run tr's call until the function it returns.
-func inCall(s *Instance, tr *runState) func() {
-	s.enterCall(tr)
-	return func() { s.leaveCall(tr) }
+// inCall runs the instance at input tr's geometry, as its prefill runs the
+// input's blocks, until the function it returns.
+func inCall(s *Instance, tr *inputRun) func() {
+	s.geo = 1 + tr.i
+	return func() { s.geo = 0 }
 }

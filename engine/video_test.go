@@ -110,7 +110,7 @@ func TestVideoSpansFollowTheProcessor(t *testing.T) {
 	}
 	s := testInstance(t, m, 4096)
 	defer s.Close()
-	enc, err := s.encodeSpans(spans, 0)
+	enc, err := s.spanRows(spans, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ func TestVideoSpansFollowTheProcessor(t *testing.T) {
 			break
 		}
 	}
-	enc, err = s.encodeSpans(still, 0)
+	enc, err = s.spanRows(still, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

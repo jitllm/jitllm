@@ -38,30 +38,31 @@ type embedMode struct {
 	// rowWins is each row's window where the run states them (a windowed
 	// tower's, StatedBlock.Window); nil where the blocks read none.
 	rowWins []nn.KeyRun
-	// rows keeps every row of the last block's, unnormed, in out (a tower's
-	// run: its head reads them), in place of a pooled readout.
+	// rows keeps every row of the last block's, unnormed, in out (a token
+	// classifier's run: its head reads them), in place of a pooled readout.
 	rows bool
-	// taps keeps the rows blocks leave where a tower's taps read them
-	// (jlm.StatedTap): a device's run ends at such a block (tapsAfter).
-	taps []embedTap
-	// reserved is a run whose rows every device set already holds
-	// (Instance.reserveRows).
-	reserved bool
 }
 
-// embedTap is the rows block li (the instance's) leaves, kept for a tower's
-// tap.
+// embedTap is the rows block li leaves in a pass over an input's rows, kept
+// for the input's tap that reads them (jlm.StatedTap): a device's run of
+// blocks ends at such a block (tapsAfter).
 type embedTap struct {
 	li   int
 	rows []float32
 }
 
+// taps is the taps keeping the rows of the pass the forward runs: an
+// input's over its rows (inputOps.taps), none on any other.
+func (s *Instance) taps() []embedTap {
+	if s.geo != 0 {
+		return s.ops.taps
+	}
+	return nil
+}
+
 // tapsAfter says a tap keeps the rows block li leaves.
 func (s *Instance) tapsAfter(li int) bool {
-	if s.emb == nil {
-		return false
-	}
-	for _, tp := range s.emb.taps {
+	for _, tp := range s.taps() {
 		if tp.li == li {
 			return true
 		}
@@ -71,12 +72,10 @@ func (s *Instance) tapsAfter(li int) bool {
 
 // keepTaps copies the n rows block li left into each tap that keeps them.
 func (s *Instance) keepTaps(li, n int) {
-	if s.emb == nil {
-		return
-	}
-	for _, tp := range s.emb.taps {
+	w := s.geoC().NEmbd
+	for _, tp := range s.taps() {
 		if tp.li == li {
-			copy(tp.rows[:n*s.c.NEmbd], s.bx[:n*s.c.NEmbd])
+			copy(tp.rows[:n*w], s.bx[:n*w])
 		}
 	}
 }

@@ -78,7 +78,7 @@ func (s *Instance) allocStreams() {
 }
 
 // plane is the floats between two planes of a residual of n rows.
-func (s *Instance) plane(n int) int { return n * s.c.NEmbd }
+func (s *Instance) plane(n int) int { return n * s.geoC().NEmbd }
 
 // layDraft lays a prediction block's draft rows, which arrive with every
 // plane (s.draftIn, row-major), into a chunk of rows whose first is row base

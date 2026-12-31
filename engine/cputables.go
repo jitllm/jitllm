@@ -3,7 +3,6 @@ package engine
 import (
 	"fmt"
 
-	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
 
@@ -15,11 +14,11 @@ import (
 // planes it reads are its rotary's (cpuTablePlanes), no block's.
 const cpuTablesBlock = -3
 
-// callView is what a call's blocks are planned and their tables made
-// from: the config they run at, the run they are of (nil for the model's
-// own blocks), the positions the call holds, its blocks [lo, hi) and their
-// windows.
-type callView struct {
+// blockGeom is the geometry block li runs at, as the blocks that share it
+// share it (geomAt): their config, the rows a pass over them holds, the
+// blocks [lo, hi) of that geometry and their windows, and the model's input
+// whose rows they run (nil for the model's own blocks).
+type blockGeom struct {
 	m      *model.Model
 	c      *model.Config
 	run    *model.Run
@@ -28,31 +27,40 @@ type callView struct {
 	wins   []blockWindow
 }
 
-// view is the instance's own call's view.
-func (s *Instance) view() callView {
-	return callView{m: s.m, c: s.c, run: s.run, maxSeq: s.maxSeq, lo: s.lo, hi: s.hi, wins: s.winOf}
+// geomOf is geometry k (callOf): the instance's own blocks' for k 0, the
+// blocks of the model's input k-1 otherwise.
+func (s *Instance) geomOf(k int) blockGeom {
+	if k == 0 {
+		return blockGeom{m: s.m, c: s.c, maxSeq: s.maxSeq, lo: s.lo, hi: s.hi, wins: s.winOf}
+	}
+	if s.geoms == nil {
+		s.geoms = make([]blockGeom, len(s.m.Runs))
+		for i := range s.geoms {
+			s.geoms[i] = inputGeom(s.m, i)
+		}
+	}
+	return s.geoms[k-1]
 }
 
-// runView is the view of run i's call, as an instance over the run's
-// blocks holds it (newRunState).
-func runView(m *model.Model, i int) callView {
+// geomAt is the geometry block li runs at.
+func (s *Instance) geomAt(li int) blockGeom { return s.geomOf(s.callOf(li)) }
+
+// inputGeom is the geometry of the blocks input i's rows run through.
+func inputGeom(m *model.Model, i int) blockGeom {
 	r, c := &m.Runs[i], m.Cfg.Runs[i]
 	lo, hi := r.Base, r.Base+len(r.Graphs.Blocks)
 	if r.Graphs.Chain {
 		hi = lo
 	}
-	return callView{m: m, c: c, run: r, maxSeq: min(r.Graphs.Rows, c.NCtx), lo: lo, hi: hi, wins: attendWindows(m, lo, hi)}
+	return blockGeom{m: m, c: c, run: r, maxSeq: min(r.Graphs.Rows, c.NCtx), lo: lo, hi: hi, wins: attendWindows(m, lo, hi)}
 }
 
-// inRun says the call's blocks are one of the model's runs', not the
-// trunk's.
-func (v callView) inRun() bool { return runBlockOf(v.m, v.lo) }
+// inRun says the geometry's blocks keep no history: they run an input's
+// rows, not the model's own.
+func (v blockGeom) inRun() bool { return runBlockOf(v.m, v.lo) }
 
-// inRun says the instance's blocks are one of the model's runs'.
-func (s *Instance) inRun() bool { return s.view().inRun() }
-
-// runBlock says block li is a run's: past the trunk's block space, whatever
-// that run reads.
+// runBlock says block li is a block an input's rows run through: past the
+// trunk's block space, whatever that input is.
 func (s *Instance) runBlock(li int) bool { return runBlockOf(s.m, li) }
 
 func runBlockOf(m *model.Model, li int) bool {
@@ -60,26 +68,17 @@ func runBlockOf(m *model.Model, li int) bool {
 	return li >= b && b < len(m.Layers)
 }
 
-func (v callView) runGraphs() *model.RunGraphs {
+func (v blockGeom) runGraphs() *model.RunGraphs {
 	if v.run == nil {
 		return nil
 	}
 	return v.run.Graphs
 }
 
-func (s *Instance) runGraphs() *model.RunGraphs { return s.view().runGraphs() }
-
-func (s *Instance) runStated() *jlm.Statement {
-	if s.run == nil {
-		return nil
-	}
-	return s.run.Stated
-}
-
-// tableGraphs is the rotary tables' graphs the call's blocks read: its
-// run's own (runRotary), none for a run that turns nothing, the model's
-// for the model's own blocks.
-func (v callView) tableGraphs() []*graph.Graph {
+// tableGraphs is the rotary tables' graphs the geometry's blocks read: its
+// input's own (runRotary), none for an input whose blocks turn nothing, the
+// model's for the model's own blocks.
+func (v blockGeom) tableGraphs() []*graph.Graph {
 	if !v.inRun() {
 		return v.m.FrontGraphs().Tables
 	}
@@ -89,51 +88,45 @@ func (v callView) tableGraphs() []*graph.Graph {
 	return nil
 }
 
-func (s *Instance) tableGraphs() []*graph.Graph { return s.view().tableGraphs() }
-
-// axesPlanes is the planes of the call's rotary over several position
-// axes, its first table's (nn.LayerPlan.RopeTabs): the model's, none on a
-// run's, whose rotary is a grid table (gridPlanes), nor on a rotary of one
-// position.
-func (v callView) axesPlanes() []float32 {
+// axesPlanes is the planes of the geometry's rotary over several position
+// axes, its first table's (nn.LayerPlan.RopeTabs): the model's, none on an
+// input's blocks, whose rotary is a grid table (gridPlanes), nor on a rotary
+// of one position.
+func (v blockGeom) axesPlanes() []float32 {
 	if v.inRun() {
 		return nil
 	}
 	return model.RopeAxesPlanes(&v.m.Rope)
 }
 
-// gridPlanes is a run's grid table's planes for a device
+// gridPlanes is an input's grid table's planes for a device
 // (nn.LayerPlan.GridPlanes), each pair's axis after them; nil on the
-// model's own blocks and on a run that turns nothing.
-func (v callView) gridPlanes() []float32 {
+// model's own blocks and on an input's that turn nothing.
+func (v blockGeom) gridPlanes() []float32 {
 	if st := v.runGraphs(); v.inRun() && st != nil {
 		return st.Planes
 	}
 	return nil
 }
 
-func (s *Instance) gridPlanes() []float32 { return s.view().gridPlanes() }
-
-// rotaries is every rotary the call's blocks turn by: its run's own, none
-// for a run that turns nothing, the model's for the model's own blocks
-// (composing.Rotaries).
-func (v callView) rotaries() []graph.Rotary {
+// rotaries is every rotary the geometry's blocks turn by: their input's
+// own, none for blocks that turn nothing, the model's for the model's own
+// blocks (composing.Rotaries).
+func (v blockGeom) rotaries() []graph.Rotary {
 	if !v.inRun() {
 		return v.m.Composing().Rotaries()
 	}
-	// The run's own rotary, read off the run: its blocks state it as the
-	// trunk's state theirs.
 	if v.run != nil && len(v.run.Rope.Runs) > 0 {
 		return []graph.Rotary{model.RunRotaryOf(v.run.BlockRun)}
 	}
 	return nil
 }
 
-func (s *Instance) rotaries() []graph.Rotary { return s.view().rotaries() }
+func (s *Instance) rotaries() []graph.Rotary { return s.geomOf(0).rotaries() }
 
-// tablePlanes is rotary table i's planes as the call's composed tables read
-// them: its run's, or the model's (cpuTablePlanes).
-func (v callView) tablePlanes(i int) []float32 {
+// tablePlanes is rotary table i's planes as the geometry's composed tables
+// read them: its input's, or the model's (cpuTablePlanes).
+func (v blockGeom) tablePlanes(i int) []float32 {
 	if !v.inRun() {
 		return v.m.CpuTablePlanes(i, v.maxSeq)
 	}
@@ -143,26 +136,58 @@ func (v callView) tablePlanes(i int) []float32 {
 	return nil
 }
 
-func (s *Instance) tablePlanes(i int) []float32 { return s.view().tablePlanes(i) }
-
-// marksCap is the most rotary marks a sequence of the call holds: none on
-// a run's, whose table reads its rows' cells (runRotary), the model's on
-// the model's own blocks (ropeMarksCap).
-func (v callView) marksCap() int {
+// marksCap is the most rotary marks a sequence holds for the geometry's
+// blocks: none on an input's, whose table reads its rows' cells
+// (runRotary), the model's on the model's own blocks (ropeMarksCap).
+func (v blockGeom) marksCap() int {
 	if v.inRun() {
 		return 0
 	}
 	return v.m.RopeMarksCap(v.maxSeq)
 }
 
-func (s *Instance) marksCap() int { return s.view().marksCap() }
+func (s *Instance) marksCap() int { return s.geomOf(s.geo).marksCap() }
+
+// tableWidths is a row's floats of each of the geometry's rotary tables:
+// the first its rotary width, each further one its own (graph.Rotary.NRot).
+func (v blockGeom) tableWidths() [nn.MaxRopeTables]int {
+	var w [nn.MaxRopeTables]int
+	rs := v.rotaries()
+	w[0] = v.c.RopeW()
+	for i := 1; i < len(rs) && i < len(w); i++ {
+		w[i] = rs[i].NRot
+	}
+	return w
+}
+
+// geoParts is what the blocks of one geometry read on the CPU device beside
+// their own forms: their input rows' parts and their rotary tables', and a
+// row's floats of each table.
+type geoParts struct {
+	inputs nn.InputsDevice
+	tables nn.TablesDevice
+	tabW   [nn.MaxRopeTables]int
+}
+
+// part is the parts of the geometry the forward runs now (geo).
+func (s *Instance) part() *geoParts { return &s.parts[s.geo] }
+
+// geoC is the config of the blocks the forward runs now: the instance's
+// own, or over an input's rows the config of the blocks they run through.
+func (s *Instance) geoC() *model.Config {
+	if s.geo == 0 {
+		return s.c
+	}
+	return s.m.Cfg.Runs[s.geo-1]
+}
 
 // ropeTables writes the rotary tables of rows rows -- row i at cache
 // position pos[i] of slot seq[i] (slot 0 where seq is nil) of the session
 // whose marks are marks -- into each of cs's tables, on the device the
 // instance places them on (nn.TablesDevice).
 func (s *Instance) ropeTables(marks *model.RopeMarks, seq, pos []int, cs nn.RopeTables) error {
-	if s.tables == nil {
+	tables := s.part().tables
+	if tables == nil {
 		return fmt.Errorf("model: the rotary tables have no device on this instance")
 	}
 	n := len(pos)
@@ -182,10 +207,10 @@ func (s *Instance) ropeTables(marks *model.RopeMarks, seq, pos []int, cs nn.Rope
 		}
 	}
 	var buf []uint32
-	if marks != nil {
+	if marks != nil && (s.geo == 0 || marked) {
 		buf = marks.Buf
 	}
-	return s.tables.Tables(desc, buf, cs)
+	return tables.Tables(desc, buf, cs)
 }
 
 // oneTable makes a decode row's rotary tables in s.cs, which
@@ -227,9 +252,10 @@ func (s *Instance) rowTables(seq, pos []int) error {
 			slots[j] = sj
 		}
 		var at nn.RopeTables
+		tabW := &s.part().tabW
 		for st, b := range s.bcs {
-			if b != nil {
-				at[st] = b[i*s.tabW[st]:]
+			if b != nil && tabW[st] > 0 {
+				at[st] = b[i*tabW[st]:]
 			}
 		}
 		if err := s.ropeTables(&o.rmarks, slots[i:j], pos[i:j], at); err != nil {

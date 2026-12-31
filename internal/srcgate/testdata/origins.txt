@@ -1649,8 +1649,6 @@ context	engine/route.go	" across sessions"
 input	engine/route.go	"model: row %d is of another model's session"
 context	engine/route.go	"model: the device refused blocks [%d,%d) for %d rows%s: %s"	the device's reason, recorded where it declines
 fault	engine/runcard.go	"model: block %d did not run on its device"	the card formed the block at placement and refused its call: the device's fault, its reason recorded
-bug	engine/runstate.go	"model: class %d has no band form %d"	the instance's parts over rows form every band each class states at placement: an index past them is the caller's check
-bug	engine/runstate.go	"model: class %d has no entry for samples of format %d"	the instance's parts over rows form an entry for every class its geometry states and every sample format at placement: an index past them is the caller's check
 input	engine/scheduler.go	"model: %d session(s) still lease the instance"
 input	engine/scheduler.go	"model: no instance is served (Serve)"
 input	engine/scheduler.go	"model: no served instance holds a session of %d positions for phase %d"
@@ -1665,6 +1663,35 @@ input	engine/session.go	"model: position %d holds a picture's rows, and no span 
 input	engine/session.go	"model: positions %d to %d hold rows other than the given picture's"
 limit	engine/session.go	"model: the device holding block %d has no room for this session's history of it%s%s"	a device's memory: a session's history of a block coming back to a full card, which roomFor meets by moving blocks to the CPU until it settles; it reaches a caller only where the instance may not relocate (SetRelocate) or nothing can move
 input	engine/session.go	"model: the history names %d of its %d positions; the rest are rows nothing named"
+bug	engine/spanops.go	"model: class %d has no band form %d"	the instance's parts over rows form every band each class states at placement: an index past them is the caller's check
+bug	engine/spanops.go	"model: class %d has no entry for samples of format %d"	the instance's parts over rows form an entry for every class its geometry states and every sample format at placement: an index past them is the caller's check
+bug	engine/spanops.go	"model: %d values and %d for its taps' for a picture's %d rows of %d"
+input	engine/spanops.go	"model: %d values for a video pair's %d"
+context	engine/spanops.go	"model: %w"
+bug	engine/spanops.go	"model: a picture of %dx%d at (%d, %d) on a canvas of %dx%d, the class's at most %dx%d of %d pixels"	the same resize holds the canvas to its class
+bug	engine/spanops.go	"model: a picture resized to %dx%d is past what the largest stated class holds, %d pixels at most %dx%d"	the resize is held to the classes the input's ops form from its stated geometry
+bug	engine/spanops.go	"model: picture stage %d resizes to %dx%d, past every stage class"
+context	engine/spanops.go	"model: picture stage %d: %w"
+context	engine/spanops.go	"model: span %d: %w"
+bug	engine/spanops.go	"model: the input's block %d does not run on the CPU: %v"
+input	engine/spanops.go	"model: stated block %d reads its rows' windows and the container states none"
+context	engine/spanops.go	"model: running the input's blocks: %w"
+limit	engine/spanops.go	"the input's blocks turn by the picture's grid on a device that holds no grid table"	the grid table does not fit the card
+bug	engine/spanops.go	"model: libvips resizes a %dx%d picture to %dx%d, not the square's %dx%d"	the passes end at the size they are asked for
+bug	engine/spanops.go	"model: libvips' pass %d writes %d rows of %d taps, past the class's %d of %d"	the class is formed for the passes of the largest picture
+context	engine/spanops.go	"model: libvips' pass %d: %w"
+input	engine/spanops.go	"a picture of %d rows where its ops write %d"
+input	engine/spanops.go	"model: no input of the model reads %v"
+input	engine/spanops.go	"model: the model has no input %d"
+context	engine/spanops.go	"model: the input reading %v did not compose: %w"
+input	engine/spanops.go	"model: the input of %d blocks at %d states neither a grid nor forms over the rows it brings"
+input	engine/spanops.go	"model: the input of %d blocks at %d states nothing to run it: convert the model again"
+bug	engine/spanops.go	"model: the input reading %v has no parts placed"	every input of a model's instance holds its parts, or why they did not compose
+bug	engine/spanops.go	"an input of %d rows and its ops write %d"
+context	engine/spanops.go	"model: the input's forms: %w"
+bug	engine/spanops.go	"model: the input has no head"	every input the converter states carries a head, which its parts plan forms
+bug	engine/runcard.go	"model: the input has no part to read its blocks' rows"	every input the converter states carries a head and its taps, which its parts plan forms
+input	engine/motionrun.go	"model: the input reading %v states no steps a request asks"
 input	engine/spec.go	"model: Next before Start"
 input	engine/spec.go	"model: a Speculator starts once"
 bug	engine/spec.go	"model: a device kept no recurrent state after row %d of the verification"	every card keeps a call's rows (nn.RecRowKeeper)
@@ -1728,29 +1755,6 @@ context	engine/tagrun.go	"model: the readout has no composed form on the CPU: %w
 context	engine/tagrun.go	"model: the readout's graph: %w"
 input	engine/tagrun.go	"model: the container states no token labels"
 bug	engine/tagrun.go	"model: the tag readout has no composed form on this instance: %v"	a step composes nothing: placement forms every shape (check 3)
-bug	engine/runstate.go	"model: %d values and %d for its taps' for a picture's %d rows of %d"
-input	engine/runstate.go	"model: %d values for a video pair's %d"
-context	engine/runstate.go	"model: %w"
-bug	engine/runstate.go	"model: a picture of %dx%d at (%d, %d) on a canvas of %dx%d, the class's at most %dx%d of %d pixels"	the same resize holds the canvas to its class
-bug	engine/runstate.go	"model: a picture resized to %dx%d is past what the largest stated class holds, %d pixels at most %dx%d"	the resize is held to the classes the tower forms from its stated geometry
-bug	engine/runstate.go	"model: picture stage %d resizes to %dx%d, past every stage class"
-context	engine/runstate.go	"model: picture stage %d: %w"
-context	engine/runstate.go	"model: span %d: %w"
-bug	engine/runstate.go	"model: the run's block %d does not run on the CPU: %v"
-input	engine/runstate.go	"model: stated block %d reads its rows' windows and the container states none"
-context	engine/runstate.go	"model: forming the stated blocks: %w"
-limit	engine/runstate.go	"the stated blocks turn by the picture's grid on a device that holds no grid table"	the grid table does not fit the card
-bug	engine/runstate.go	"model: libvips resizes a %dx%d picture to %dx%d, not the square's %dx%d"	the passes end at the size they are asked for
-bug	engine/runstate.go	"model: libvips' pass %d writes %d rows of %d taps, past the class's %d of %d"	the class is formed for the passes of the largest picture
-context	engine/runstate.go	"model: libvips' pass %d: %w"
-input	engine/runstate.go	"a picture of %d rows where its program writes %d"
-input	engine/runstate.go	"model: no run of the model reads %v"
-input	engine/runstate.go	"model: the model has no run %d"
-context	engine/runstate.go	"model: the run reading %v did not compose: %w"
-bug	engine/runstate.go	"model: the run reading %v has no instance"	every run of a model's instance holds its instance or why it did not compose
-input	engine/runstate.go	"model: the run of %d blocks at %d states neither a grid nor a chain over the rows its input brings"
-input	engine/runstate.go	"model: the run of %d blocks at %d states nothing to run it: convert the model again"
-bug	engine/runstate.go	"model: the run reading %v has no parts placed"	every run of a model's instance holds its parts, or why they did not compose
 input	engine/tune/entries.go	"tune: an entry's key names no tuner or device, or a field longer than 512 bytes"
 input	engine/tune/entries.go	"tune: an entry's value is not JSON of at most 64 KiB"
 input	engine/tune/file.go	"tune: the file is longer than 4 MiB or of another version"
@@ -2486,8 +2490,6 @@ skip	nn/device.go	"the block's history cannot move between the devices directly"
 fault	nn/failcause.go	"block %d: a kernel did not build on the device: %v"
 bug	sched/fuse.go	"sched: Unfuse without a matching Fuse"
 
-bug	engine/chainedrun.go	"an input of %d rows and the run writes %d"
-context	engine/chainedrun.go	"model: the chained run: %w"
 input	graph/graph.go	"graph: a grid of %d by %d gives %d, which is not a whole number of %d"
 input	graph/graph.go	"graph: a grid of %d by %d gives an extent of %d"
 input	graph/graph.go	"graph: a grid of %d by %d"

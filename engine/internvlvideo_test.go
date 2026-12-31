@@ -122,7 +122,7 @@ func TestInternVLVideoMatchesTransformers(t *testing.T) {
 	n := pixelGraphs(m).SquareOut(frame) * D
 	encode := func(s *Instance) []float32 {
 		t.Helper()
-		enc, err := s.encodeSpans(slices.Clone(video), 0)
+		enc, err := s.spanRows(slices.Clone(video), 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -145,7 +145,7 @@ func TestInternVLVideoMatchesTransformers(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		enc, err := host.encodeSpans([]model.Span{sp}, 0)
+		enc, err := host.spanRows([]model.Span{sp}, 0)
 		if err != nil {
 			t.Fatal(err)
 		}

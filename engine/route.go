@@ -85,8 +85,17 @@ const (
 	routeLanes
 )
 
-// History is the session's history as it is now (nn.HistoryOf).
-func (s *Session) History() nn.History { return s.kv }
+// History is the history block li reads as it is now (nn.HistoryOf): the
+// session's, or for a block an input's rows run through, the k and v its
+// pass writes and reads alone (transient).
+func (s *Session) History(li int) nn.History {
+	for _, kv := range s.transient {
+		if kv != nil && li >= kv.lo && li < len(kv.hs) {
+			return kv
+		}
+	}
+	return s.kv
+}
 
 // bindLanes makes sess's calls on the lanes' device run for s: its view there
 // is made once and bound again in place when it leases another instance, so
@@ -116,7 +125,7 @@ func (s *Instance) routeOf(li int) int { return int(s.slotAt(li)) }
 // tables; and closes the region another device holds open.
 func (s *Instance) openRun(r *route) error {
 	s.closeRuns(r)
-	if r.inputs != nil && s.c.SideWidth() != 0 {
+	if r.inputs != nil && s.geoC().SideWidth() != 0 {
 		r.inputs.SetLayerInputs(s.ple)
 	}
 	if r.toks != nil {
@@ -163,8 +172,8 @@ func (s *Instance) runRefusal(r *route, li int) error {
 func (s *Instance) openRows(r *route, seq, pos []int, tokens []int32) error {
 	s.closeRuns(r)
 	n := len(pos)
-	if r.inputs != nil && s.c.SideWidth() != 0 {
-		r.inputs.SetLayerInputs(s.bple[:n*s.c.SideWidth()])
+	if w := s.geoC().SideWidth(); r.inputs != nil && w != 0 {
+		r.inputs.SetLayerInputs(s.bple[:n*w])
 	}
 	if r.toks != nil {
 		r.toks.SetTokens(rowsOf(tokens, 0, n))
@@ -257,8 +266,8 @@ func (s *Instance) rowsRefused(r *route, lo, hi, n int, across string) error {
 // its host rows, grown to the chunk's size first.
 func (s *Instance) openPrompt(r *route, slot, base, p0, n, chunkRows int, bidir bool) error {
 	s.closeRuns(r)
-	if r.inputs != nil && s.c.SideWidth() != 0 {
-		r.inputs.SetLayerInputs(s.bple[:n*s.c.SideWidth()])
+	if w := s.geoC().SideWidth(); r.inputs != nil && w != 0 {
+		r.inputs.SetLayerInputs(s.bple[:n*w])
 	}
 	if r.toks != nil {
 		r.toks.SetTokens(s.chunkTok[:n])
@@ -278,7 +287,7 @@ func (s *Instance) openPrompt(r *route, slot, base, p0, n, chunkRows int, bidir 
 // a non-causal prompt's rows (embedTellOn), else the prompt's key runs in
 // the chunk (bidirTellOn). false is a device that cannot honour them.
 func (s *Instance) callTellOn(r *route, li, p0, n int) bool {
-	if s.emb != nil && s.emb.bidir {
+	if s.wholeRun() {
 		return s.embedTellOn(r, li, p0, n)
 	}
 	return s.bidirTellOn(r, p0, n)
@@ -307,7 +316,7 @@ func (s *Instance) bidirTellOn(r *route, p0, n int) bool {
 // states no windows reads as the CPU device's does.
 func (s *Instance) embedTellOn(r *route, li, p0, n int) bool {
 	if r.prompt == nil {
-		if r.resv != nil && !s.emb.reserved && !r.resv.ReserveRows(li, n) {
+		if r.resv != nil && !s.rowsHeld && !r.resv.ReserveRows(li, n) {
 			return false
 		}
 		if !s.runsWhole(li) {
@@ -321,15 +330,28 @@ func (s *Instance) embedTellOn(r *route, li, p0, n int) bool {
 	if r.wins == nil {
 		return r.prompt != nil
 	}
-	r.wins.SetRowWindows(s.emb.rowWins)
+	r.wins.SetRowWindows(s.rowWins())
 	return true
+}
+
+// wholeRun says the pass the forward runs is one run of rows attending both
+// ways: an input's rows through its blocks, or a non-causal embedding run.
+func (s *Instance) wholeRun() bool { return s.geo != 0 || s.emb != nil && s.emb.bidir }
+
+// rowWins is each row's window in the pass the forward runs, none where its
+// blocks state no windows.
+func (s *Instance) rowWins() []nn.KeyRun {
+	if s.geo != 0 {
+		return s.ops.rowWins
+	}
+	return s.emb.rowWins
 }
 
 // rowChunk is the rows a call of a non-causal run of n rows takes on route
 // r's device where its set took the run in row chunks (nn.RowChunker), 0
 // where the run goes whole.
 func (s *Instance) rowChunk(r *route, n int) int {
-	if s.emb == nil || !s.emb.bidir || r.chunk == nil {
+	if !s.wholeRun() || r.chunk == nil {
 		return 0
 	}
 	if k := r.chunk.RowsChunk(); k > 0 && k < n {
@@ -344,7 +366,7 @@ func (s *Instance) rowChunk(r *route, n int) int {
 // over every row's keys, and the rest of the block). Phase 1 reads a copy of
 // the chunk's rows, so the run's rows are as they were for phase 2.
 func (s *Instance) layersPhased(r *route, li, hi, n, k int) bool {
-	w := s.c.ResidW()
+	w := s.geoC().ResidW()
 	x, cs := s.bx[:n*w], s.batchTables(n)
 	for b := li; b < hi; b++ {
 		for phase := 1; phase <= 2; phase++ {

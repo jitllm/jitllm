@@ -157,7 +157,7 @@ func runKimodoMotion(t *testing.T, s *Instance, c *kimodoMotionCase, every bool,
 func motionRootStage(t *testing.T, s *Instance, c *kimodoMotionCase) [][]float32 {
 	t.Helper()
 	mr := runOf(s, jlm.ReadsRows).steps
-	tr, tg := mr.tr, rowsGraphs(s.m)
+	tr, tg := runOf(s, jlm.ReadsRows), rowsGraphs(s.m)
 	mr.stepWords(c.Steps - 1)
 	defer s.fr.Enter()()
 	cl := tg.Classes[0]
@@ -580,11 +580,12 @@ func TestKimodoMotionStepDoesNotAllocate(t *testing.T) {
 		t.Fatal("VIOLATION: the motion's start, which tokenizes its text, counted no allocation")
 	}
 	defer s.fr.Enter()()
+	mr := runOf(s, jlm.ReadsRows).steps
 	step := func() {
-		if err := runOf(s, jlm.ReadsRows).steps.step(c.Steps - 1); err != nil {
+		if err := mr.step(c.Steps - 1); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := runOf(s, jlm.ReadsRows).steps.readout(); err != nil {
+		if _, err := mr.readout(); err != nil {
 			t.Fatal(err)
 		}
 	}

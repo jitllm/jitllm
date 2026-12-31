@@ -67,7 +67,7 @@ func TestKimodoMotionSpeed(t *testing.T) {
 	}
 	begin := time.Since(t0)
 	mr := runOf(s, jlm.ReadsRows).steps
-	tr := mr.tr
+	tr := runOf(s, jlm.ReadsRows)
 	tg := rowsGraphs(s.m)
 	nl := int(blocksOf(s.m, jlm.ReadsRows)) / 2
 	var entry, head time.Duration
@@ -118,7 +118,7 @@ func TestKimodoMotionSpeed(t *testing.T) {
 		th := time.Now()
 		tr.headIn[0] = cur
 		copy(tr.headIn[1:], tr.kept)
-		if err := s.runRows(tr, tr.headAt, -1, tr.headN, nil, mr.words, mr.out, 0, tr.headIn); err != nil {
+		if err := s.runRows(tr.headAt, -1, tr.headN, nil, mr.words, mr.out, 0, tr.headIn); err != nil {
 			t.Fatal(err)
 		}
 		n := mr.frames * int(outOf(s.m, jlm.ReadsRows))

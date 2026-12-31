@@ -74,7 +74,7 @@ func TestAVideoPairMixesLayouts(t *testing.T) {
 	rows := func(a, b image.Image) []float32 {
 		sp := slices.Clone(spans)
 		setPair(&sp[at], a, b)
-		enc, err := s.encodeSpans(sp, 0)
+		enc, err := s.spanRows(sp, 0)
 		if err != nil {
 			t.Fatalf("%T beside %T: %v", a, b, err)
 		}

@@ -1954,6 +1954,11 @@ func (g *devTier) composerRuns() int {
 // takes the device's lock for the build (subLock); callers otherwise hold
 // g.mu.
 func (g *devTier) servedFor(sk servedKey, build func() (composedPart, error)) (*servedPart, error) {
+	forced := false
+	if sv, ok := g.served[sk]; ok && sv != nil && !g.prewarming && !g.capturing && g.stepFormFaulted() {
+		g.dropServed(sk.graph)
+		forced = true
+	}
 	if sv, ok := g.served[sk]; ok {
 		if sv == nil {
 			// Asked again every step: the error stated once, at the failure.
@@ -1970,7 +1975,7 @@ func (g *devTier) servedFor(sk servedKey, build func() (composedPart, error)) (*
 	if g.capturing {
 		return nil, errServedCold
 	}
-	if !g.prewarming {
+	if !g.prewarming && !forced {
 		g.UnformedAtStep++
 		g.UnformedAtStepParts[sk.kind]++
 		g.fail(fmt.Sprintf("the composed %s at %d rows was not formed at placement (keys %d, seqs %d, stream %v, held %d, clone lane %v): a step composes nothing",

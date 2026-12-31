@@ -518,7 +518,7 @@ func (s *Instance) specDraft() (*Instance, error) {
 // placing it inside its own placement.
 func (s *Instance) newDraft(beside bool) (*Instance, error) {
 	m, c := s.m, s.c
-	d, err := newInstanceOver(m, s.eng, s.fr, s.opt, m.Cfg, s.maxSeq+1, c.NLayer, c.NLayer+1, nil, nil)
+	d, err := newInstanceOver(m, s.eng, s.fr, s.opt, m.Cfg, s.maxSeq+1, c.NLayer, c.NLayer+1, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -712,7 +712,7 @@ func (sp *Speculator) trunkPrompt(prompt []int32) ([]float32, []float32, error) 
 		}
 	}
 	t.noHeadFold = true
-	lg, err := t.prefillSrc(0, tokenRows(prompt))
+	lg, err := t.prefillSrc(0, tokenRows(prompt), t.lo, t.hi)
 	t.rowTap, t.noHeadFold = nil, false
 	if err != nil {
 		return nil, nil, err

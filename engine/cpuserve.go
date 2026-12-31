@@ -82,18 +82,14 @@ func (s *Instance) placeLanes() {
 	// A run's blocks are past the text model's in the one block space.
 	n := max(s.c.NLayer, s.hi, s.heldLo+len(s.layers))
 	var planes [nn.MaxRopeTables][]float32
-	for i := range len(s.tableGraphs()) {
-		planes[i] = s.tablePlanes(i)
+	g := s.geomOf(0)
+	for i := range len(g.tableGraphs()) {
+		planes[i] = g.tablePlanes(i)
 	}
 	s.lease = blockLease{m: s.m, fr: s.fr, mu: &s.bind, hold: &s.expHold, res: s.res, hot: s.hot, layers: s.layers,
 		lo: s.heldLo, trace: &s.opt.tracer, cut: &s.cutPlans}
 	s.places[routeLanes].(nn.LanePlacer).PlaceLanes(n, &s.lease, planes, s.c.NExpert, s.prof)
 	s.bindLanes(s.Session)
-	for i := range s.encoders {
-		if tr := s.encoders[i].run; tr != nil {
-			s.bindLanes(tr.sess)
-		}
-	}
 	switch {
 	case s.prepLater:
 	case !s.listed(routeLanes):
@@ -129,20 +125,19 @@ func (s *Instance) markUnprepped() {
 	if len(s.unprepped) < n {
 		s.unprepped = make([]bool, n)
 	}
-	for _, rr := range s.placedRanges() {
-		for li := rr[0]; li < min(rr[1], n); li++ {
-			if r := s.slotAt(li); r != slotNone && s.fromFrames[r] {
-				s.unprepped[li] = true
-			}
+	for li := range n {
+		if !s.placedBlock(li) {
+			continue
+		}
+		if r := s.slotAt(li); r != slotNone && s.fromFrames[r] {
+			s.unprepped[li] = true
 		}
 	}
 }
 
-// placedRanges is the blocks the instance places: its call's, then each
-// of its runs'.
-func (s *Instance) placedRanges() [][2]int {
-	return append([][2]int{{s.lo, s.hi}}, s.runSpans...)
-}
+// placedBlock says block li is one the instance places: one of its own, or
+// one an input's rows run through in its sessions' prefills (spanBlock).
+func (s *Instance) placedBlock(li int) bool { return li >= s.lo && li < s.hi || s.spanBlock(li) }
 
 // prepLeft prepares, on its route's device, each block markUnprepped left
 // that is still there.
@@ -169,16 +164,14 @@ func (s *Instance) prepLeft() {
 func (s *Instance) prepFrames() {
 	n := max(s.c.NLayer, s.hi, s.heldLo+len(s.layers))
 	var lis [len(s.places)][]int
-	for _, rr := range s.placedRanges() {
-		for li := rr[0]; li < min(rr[1], n); li++ {
-			r := s.slotAt(li)
-			if r == slotNone {
-				continue
-			}
-			for q := range s.places {
-				if q == int(r) && s.fromFrames[q] || q != int(r) && s.keepsAll(q) {
-					lis[q] = append(lis[q], li)
-				}
+	for li := range n {
+		r := s.slotAt(li)
+		if !s.placedBlock(li) || r == slotNone {
+			continue
+		}
+		for q := range s.places {
+			if q == int(r) && s.fromFrames[q] || q != int(r) && s.keepsAll(q) {
+				lis[q] = append(lis[q], li)
 			}
 		}
 	}
@@ -198,42 +191,6 @@ func (s *Instance) keepsAll(r int) bool {
 // device composes several blocks at once (nn.BlockSetPlacer), one by one
 // where it does not.
 func (s *Instance) prepOn(r int, lis []int) {
-	if len(lis) == 0 {
-		return
-	}
-	// A run's blocks are prepared in its call: their plans read its frame
-	// and its history's layout.
-	own := lis
-	for i := range s.encoders {
-		tr := s.encoders[i].run
-		if tr == nil || tr.frame == s.callFrame {
-			continue
-		}
-		var in []int
-		own, in = splitIn(own, tr.frame.lo, tr.frame.hi)
-		if len(in) > 0 {
-			s.enterCall(tr)
-			s.prepHere(r, in)
-			s.leaveCall(tr)
-		}
-	}
-	s.prepHere(r, own)
-}
-
-// splitIn is lis outside [lo, hi), then those inside it.
-func splitIn(lis []int, lo, hi int) (out, in []int) {
-	for _, li := range lis {
-		if li >= lo && li < hi {
-			in = append(in, li)
-		} else {
-			out = append(out, li)
-		}
-	}
-	return out, in
-}
-
-// prepHere is prepOn in the call the instance runs.
-func (s *Instance) prepHere(r int, lis []int) {
 	if len(lis) == 0 {
 		return
 	}
@@ -294,7 +251,9 @@ func (s *Instance) blockSpec(li int) nn.BlockSpec {
 // specOf is blockSpec over g: block li's graph, or a half of it cut at its
 // routed experts (cutBlock).
 func (s *Instance) specOf(li int, g *graph.Graph) nn.BlockSpec {
-	p := nn.BlockSpec{Rec: s.c.LayerKind(li).Recurrent()}
+	geo := s.geomAt(li)
+	c, kv := geo.c, s.kvOf(li)
+	p := nn.BlockSpec{Rec: c.LayerKind(li).Recurrent()}
 	// The history's pool, which a card's pages hold too whether or not the
 	// CPU device composes the block.
 	p.F32 = s.kvl.fmt != nn.KVF16
@@ -338,22 +297,22 @@ func (s *Instance) specOf(li int, g *graph.Graph) nn.BlockSpec {
 			}
 		}
 	}
-	pg := &s.kv.layers[s.histSrc(li)]
+	pg := &kv.layers[s.histSrc(li)]
 	page := max(pg.p, 1)
 	p.Formats, p.Strides = formats, s.m.CpuStrides(s.fr, li, g)
 	p.Page, p.Keys, p.ActWindow, p.Seqs = page, max(pg.arenaSlots(), 1)*page, s.m.ActWindow, 1
 	p.ValuesInKeys = pg.latent
 	p.Hists = s.m.Composing().BlockGraph(s.histSrc(li)).KeptHistories()
 	p.Bound = s.boundHistories(li)
-	// A block turns by the rotary its rope ops state, of the
-	// instance's (rotaries): each its own table, bound by instance.
-	p.Rotaries = s.rotaries()
+	// A block turns by the rotary its rope ops state, of its geometry's
+	// (rotaries): each its own table, bound by instance.
+	p.Rotaries = geo.rotaries()
 	// A non-causal model's recurrent block reads both ways too: its
 	// convolution is centred over the whole run.
-	k := s.c.LayerKind(li)
-	p.Bidir = k.Attends() && !s.m.Composing().BlockGraph(li).AttendNoRuns() || k.Recurrent() && s.c.NonCausal
-	if k.Recurrent() && s.c.NonCausal {
-		p.Run = s.maxSeq
+	k := c.LayerKind(li)
+	p.Bidir = k.Attends() && !s.m.Composing().BlockGraph(li).AttendNoRuns() || k.Recurrent() && c.NonCausal
+	if k.Recurrent() && c.NonCausal {
+		p.Run = geo.maxSeq
 	}
 	p.Windowed = g.ReadsRowWindows()
 	return p
@@ -392,10 +351,10 @@ func (s *kvPages) arenaSlots() int {
 // instance's statement broken, named -- or a paged history with no arena,
 // one with no room for its pages (DeclineNoRoom).
 func (s *Instance) blockErr(li int) (nn.Decline, error) {
-	c := s.c
+	c, kv := s.cfgAt(li), s.kvOf(li)
 	g := s.m.Composing().BlockGraph(li)
 	// A block sharing another's history reads its source's pages.
-	pg := &s.kv.layers[s.histSrc(li)]
+	pg := &kv.layers[s.histSrc(li)]
 	l := &s.m.Layers[li]
 	switch {
 	case g == nil:
@@ -419,7 +378,7 @@ func (s *Instance) blockErr(li int) (nn.Decline, error) {
 			}
 			// A form reads every history of rows it binds at its own
 			// history's page and capacity.
-			if o := &s.kv.layers[r.Block]; o.p != pg.p || o.arenaSlots() != pg.arenaSlots() {
+			if o := &kv.layers[r.Block]; o.p != pg.p || o.arenaSlots() != pg.arenaSlots() {
 				return nn.DeclineNotFormed, fmt.Errorf("block %d reads block %d's history of %d positions a page in %d, beside its history's %d in %d",
 					li, r.Block, o.p, o.arenaSlots(), pg.p, pg.arenaSlots())
 			}
@@ -436,7 +395,7 @@ func (s *Instance) boundHistories(li int) []graph.KeptHistory {
 	}
 	out := make([]graph.KeptHistory, 0, len(s.histMore[li]))
 	for _, r := range s.histMore[li] {
-		k := graph.KeptHistory{Hist: r.Hist, Width: s.c.KVRowAt(r.Block)}
+		k := graph.KeptHistory{Hist: r.Hist, Width: s.cfgAt(li).KVRowAt(r.Block)}
 		if r.Hist > 0 {
 			for _, h := range s.m.Composing().BlockGraph(r.Block).KeptHistories() {
 				if h.Hist == r.Hist {

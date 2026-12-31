@@ -175,7 +175,7 @@ func TestGemma4VideoMatchesTransformers(t *testing.T) {
 			return out
 		}
 		s := mk(64)
-		enc, err := s.encodeSpans(slices.Clone(video), 0)
+		enc, err := s.spanRows(slices.Clone(video), 0)
 		if err != nil {
 			s.Close()
 			t.Fatal(err)

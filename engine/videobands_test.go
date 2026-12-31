@@ -49,7 +49,7 @@ func TestATallVideoRunsInBands(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		enc, err := s.encodeSpans(spans, 0)
+		enc, err := s.spanRows(spans, 0)
 		if err != nil {
 			t.Fatalf("a video of %dx%d frames: %v", w, h, err)
 		}

@@ -22,11 +22,11 @@ func (s *Instance) readSide() error {
 
 // inputsSide says the input rows write each row's side inputs (their graph's
 // output past the residual streams), which the blocks read their slices of.
-func (s *Instance) inputsSide() bool { return s.sideIn }
+func (s *Instance) inputsSide() bool { return s.sideIn && s.geo == 0 }
 
 // inputSideW is the side row the input rows write: the whole row, or none.
 func (s *Instance) inputSideW() int {
-	if !s.sideIn {
+	if !s.inputsSide() {
 		return 0
 	}
 	return s.c.SideWidth()
@@ -35,7 +35,7 @@ func (s *Instance) inputSideW() int {
 // givenSide says given rows carry the head of each row's side inputs: the
 // rows the tower's taps write (jlm.StatedTap), over the input rows' zeros
 // (fillGivenSide).
-func (s *Instance) givenSide() bool { return s.c.TapsWidth() != 0 }
+func (s *Instance) givenSide() bool { return s.geo == 0 && s.c.TapsWidth() != 0 }
 
 // growPLE sizes a decode row's side inputs. A model without them gets none.
 func (s *Instance) growPLE() {

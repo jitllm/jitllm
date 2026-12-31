@@ -153,10 +153,11 @@ func warmAccount(t *testing.T, g *gpu.GPU) func() {
 	}
 }
 
-// warmSplit times a warm picture prompt's three parts apart: the picture's
-// decode into words (Go), its encode into rows (Instance.Encode: the
-// stages, entry, blocks and head, each on the device holding it), and the
-// prompt's prefill over the encoded rows, with the card's work in each.
+// warmSplit times a warm picture prompt's parts apart: the picture's decode
+// into words (Go), the whole prompt -- the picture's ops (its stages, entry,
+// blocks and head, each on the device holding it) then the text's blocks --
+// and the prompt's prefill over rows given in the picture's place, with the
+// card's work in each. The picture's ops are the difference of the two.
 func warmSplit(t *testing.T, r *twoSessionRig, g *gpu.GPU) {
 	spans := r.pictureSpans(2)
 	at := -1
@@ -196,7 +197,11 @@ func warmSplit(t *testing.T, r *twoSessionRig, g *gpu.GPU) {
 			ms(s1.TLayer-s0.TLayer), s1.Submits-s0.Submits, ms(s1.TSubStage-s0.TSubStage), ms(s1.TSubLaunch-s0.TSubLaunch), ms(s1.TSubRead-s0.TSubRead))
 	}
 	for k := range 2 {
-		run(fmt.Sprintf("encode%d", k), func(i *engine.Instance) error { return i.Encode(*in, dst, deep) })
+		run(fmt.Sprintf("prompt%d", k), func(i *engine.Instance) error {
+			i.Reset()
+			_, err := i.PrefillMixed(spans...)
+			return err
+		})
 	}
 	given := append([]model.Span(nil), spans...)
 	given[at].Embd, given[at].Input = dst, nil
@@ -204,6 +209,7 @@ func warmSplit(t *testing.T, r *twoSessionRig, g *gpu.GPU) {
 		given[at].Deep = deep
 	}
 	run("prompt-over-rows", func(i *engine.Instance) error {
+		i.Reset()
 		_, err := i.PrefillMixed(given...)
 		return err
 	})

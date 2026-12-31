@@ -23,13 +23,17 @@ import (
 // while its block is on the CPU device.
 
 // rowsCard is one of the instance's parts over rows as a card runs it: the
-// block it feeds, reads or is (self when it is that block, blockAt the part
-// that block is where it runs as one, -1 otherwise), its graph, its rows and
-// the tensors it reads, the fewest rows a call of it takes where they vary
-// (nn.RowsPart.First), its tap (1+j for tap j, 0 otherwise), whether it is
-// a run's head, why the CPU device did not compose it, and its part on the
-// card at the card named at where that card formed it.
+// input of the model it is one of, the block it feeds, reads or is (self
+// when it is that block, blockAt the part that block is where it runs as
+// one, -1 otherwise), its graph, its rows and the tensors it reads, the
+// fewest rows a call of it takes where they vary (nn.RowsPart.First), its
+// tap (1+j for tap j, 0 otherwise), whether it is an input's head, for an
+// entry or a band the class it is of, its key (an entry's sample format, a
+// band's form) and whether it is a band, why the CPU device did not compose
+// it, and its part on the card at the card named at where that card formed
+// it.
 type rowsCard struct {
+	input   int
 	block   int
 	self    bool
 	blockAt int
@@ -39,6 +43,9 @@ type rowsCard struct {
 	first   int
 	tap     int
 	head    bool
+	class   int
+	key     uint8
+	band    bool
 	err     error
 	on      nn.RowsRunner
 	part    *nn.RowsPart
@@ -46,44 +53,39 @@ type rowsCard struct {
 }
 
 // rowsPlans is every part over rows of the instance's model, in order
-// (nn.RowsPlan), with what a card forms each from in s.rowParts and each
-// run's indices into them in its state: each class's entries and bands,
-// which feed its first block; a chain's blocks, each its own; its head,
-// which reads its last block; and each tap, which reads its tapped block.
+// (nn.RowsPlan), with what a card forms each from in s.rowParts, each
+// naming the input and the role it has there: each class's entries and
+// bands, which feed its first block; the blocks that run as forms over
+// their own rows, each its own; the head, which reads its last block; and
+// each tap, which reads its tapped block.
 func (s *Instance) rowsPlans() []nn.RowsPlan {
 	var out []nn.RowsPlan
 	s.rowParts = s.rowParts[:0]
-	add := func(p nn.RowsPlan, c rowsCard) int {
+	add := func(p nn.RowsPlan, c rowsCard) {
 		c.block, c.blockAt, c.graph, c.rows = p.Block, -1, p.Part.Graph, p.Part.Rows
 		out, s.rowParts = append(out, p), append(s.rowParts, c)
-		return len(out) - 1
 	}
-	for i := range s.m.Runs {
+	for i := range s.inputCount() {
 		r := &s.m.Runs[i]
-		tg, tr := r.Graphs, s.runAt(i)
-		if tg == nil || tr == nil {
+		tg := r.Graphs
+		if tg == nil {
 			continue
 		}
 		dense, base, last := &s.dense.RunsDense, r.Base, r.Base+len(tg.Blocks)-1
-		// The classes in newRunState's order: the parts' class indices.
+		// The classes in the input ops' order: the parts' class indices.
 		classes := append(append(tg.Classes[:len(tg.Classes):len(tg.Classes)], tg.Videos...), tg.Stages...)
 		if tg.Vips != nil {
 			classes = append(classes, *tg.Vips)
 		}
-		tr.entryAt, tr.bandAt = make([]map[uint8]int, len(classes)), make([]map[uint8]int, len(classes))
 		for c, cl := range classes {
 			sc := bandScratch(cl.Pic, cl.Rows, len(cl.Band) > 0)
-			tr.entryAt[c] = map[uint8]int{}
 			for _, px := range slices.Sorted(maps.Keys(cl.Entry)) {
-				tr.entryAt[c][px] = add(nn.RowsPlan{Part: s.partPlan(cl.Entry[px], cl.Rows, nil), Block: base, Of: dense, Scratch: sc},
-					rowsCard{of: &s.m.RunsDense})
-			}
-			if len(cl.Band) > 0 {
-				tr.bandAt[c] = map[uint8]int{}
+				add(nn.RowsPlan{Part: s.partPlan(cl.Entry[px], cl.Rows, nil), Block: base, Of: dense, Scratch: sc},
+					rowsCard{input: i, of: &s.m.RunsDense, class: c, key: px})
 			}
 			for _, key := range slices.Sorted(maps.Keys(cl.Band)) {
-				tr.bandAt[c][key] = add(nn.RowsPlan{Part: s.partPlan(cl.Band[key], cl.Rows, nil), Block: base, Of: dense, Scratch: sc},
-					rowsCard{of: &s.m.RunsDense})
+				add(nn.RowsPlan{Part: s.partPlan(cl.Band[key], cl.Rows, nil), Block: base, Of: dense, Scratch: sc},
+					rowsCard{input: i, of: &s.m.RunsDense, class: c, key: key, band: true})
 			}
 		}
 		// A head and taps over the blocks' rows take a picture's rows, from
@@ -94,22 +96,20 @@ func (s *Instance) rowsPlans() []nn.RowsPlan {
 				first = cl.Rows
 			}
 		}
-		tr.headN, tr.chainAt = tg.Rows, nil
-		headFirst := first
+		headN, headFirst := tg.Rows, first
 		if tg.Chain {
 			headFirst = 0
-			tr.headN = tg.Head.Values[tg.Head.In[0]].Rows
+			headN = tg.Head.Values[tg.Head.In[0]].Rows
 			for j, g := range tg.Blocks {
 				li := base + j
-				tr.chainAt = append(tr.chainAt, add(nn.RowsPlan{Part: s.partPlan(g, g.Values[g.In[0]].Rows, s.m.RunFormats(g)), Block: li},
-					rowsCard{self: true, of: &s.m.Layers[li]}))
+				add(nn.RowsPlan{Part: s.partPlan(g, g.Values[g.In[0]].Rows, s.m.RunFormats(g)), Block: li},
+					rowsCard{input: i, self: true, of: &s.m.Layers[li]})
 			}
 		}
-		tr.headAt = add(nn.RowsPlan{Part: s.partPlan(tg.Head, tr.headN, nil), Block: last, Of: dense}, rowsCard{of: &s.m.RunsDense, head: true, first: headFirst})
-		tr.tapAt = make([]int, len(tg.Taps))
+		add(nn.RowsPlan{Part: s.partPlan(tg.Head, headN, nil), Block: last, Of: dense}, rowsCard{input: i, of: &s.m.RunsDense, head: true, first: headFirst})
 		for j, g := range tg.Taps {
-			tr.tapAt[j] = add(nn.RowsPlan{Part: s.partPlan(g, tg.Rows, s.m.RunTapFormats(int32(tg.TapBlocks[j]), g)),
-				Block: base + tg.TapBlocks[j], Of: &s.dense.TapTensors[j]}, rowsCard{of: &s.m.TapTensors[j], tap: 1 + j, first: first})
+			add(nn.RowsPlan{Part: s.partPlan(g, tg.Rows, s.m.RunTapFormats(int32(tg.TapBlocks[j]), g)),
+				Block: base + tg.TapBlocks[j], Of: &s.dense.TapTensors[j]}, rowsCard{input: i, of: &s.m.TapTensors[j], tap: 1 + j, first: first})
 		}
 	}
 	for k := range s.rowParts {
@@ -120,21 +120,36 @@ func (s *Instance) rowsPlans() []nn.RowsPlan {
 	return out
 }
 
-// partsErr is why one of tr's parts over rows did not compose on the CPU
-// device, nil where every one did.
-func (s *Instance) partsErr(tr *runState) error {
-	ks := append(append([]int{tr.headAt}, tr.tapAt...), tr.chainAt...)
-	for _, m := range append(slices.Clone(tr.entryAt), tr.bandAt...) {
-		for _, k := range m {
-			ks = append(ks, k)
+// inputEntryPart is input i's class class's entry for samples of format px
+// among the instance's parts over rows, -1 where it has none; bandPart its
+// band form key, headPart its head and tapPart its tap j.
+func (s *Instance) inputEntryPart(i, class int, px uint8) int {
+	return s.rowsPart(func(c *rowsCard) bool {
+		return c.input == i && !c.self && !c.head && c.tap == 0 && !c.band && c.class == class && c.key == px
+	})
+}
+
+func (s *Instance) bandPart(i, class int, key uint8) int {
+	return s.rowsPart(func(c *rowsCard) bool { return c.input == i && c.band && c.class == class && c.key == key })
+}
+
+func (s *Instance) headPart(i int) int {
+	return s.rowsPart(func(c *rowsCard) bool { return c.input == i && c.head })
+}
+
+func (s *Instance) tapPart(i, j int) int {
+	return s.rowsPart(func(c *rowsCard) bool { return c.input == i && c.tap == 1+j })
+}
+
+// rowsPart is the first of the instance's parts over rows that is, -1 for
+// none.
+func (s *Instance) rowsPart(is func(c *rowsCard) bool) int {
+	for k := range s.rowParts {
+		if is(&s.rowParts[k]) {
+			return k
 		}
 	}
-	for _, k := range ks {
-		if k < len(s.rowParts) && s.rowParts[k].err != nil {
-			return s.rowParts[k].err
-		}
-	}
-	return nil
+	return -1
 }
 
 // placeRows puts each of the instance's parts over rows on the card holding
@@ -290,7 +305,7 @@ func (s *Instance) releaseAllRows() {
 // rowsCardOf is part k as the card holding its block formed it, nil where it
 // runs on the CPU device: none formed, or its block not on that card now.
 func (s *Instance) rowsCardOf(k int) *rowsCard {
-	if k >= len(s.rowParts) {
+	if k < 0 || k >= len(s.rowParts) {
 		return nil
 	}
 	c := &s.rowParts[k]
@@ -306,15 +321,17 @@ func (s *Instance) rowsCardOf(k int) *rowsCard {
 	return nil
 }
 
-// runRows runs part k of run tr over n rows -- in its graph's input rows,
-// out its output, of which a card's call writes the first o words (all of
-// it for o 0), its tensors block li's w where the part is that block (li
-// -1 otherwise) -- on the card holding its block where that card formed it,
-// else, or where the card declines the call (counted there), on the CPU
-// device. A part over n rows on a card reads the call's rows to n.
-func (s *Instance) runRows(tr *runState, k, li, n int, w nn.Tensors, pic []uint32, out []float32, o int, in [][]float32) error {
+// runRows runs part k over n rows -- in its graph's input rows, out its
+// output, of which a card's call writes the first o words (all of it for o
+// 0), its tensors block li's w where the part is that block (li -1
+// otherwise), its request and positions the frame's (inputOps) -- on the
+// card holding its block where that card formed it, else, or where the card
+// declines the call (counted there), on the CPU device. A part over n rows
+// on a card reads the call's rows to n.
+func (s *Instance) runRows(k, li, n int, w nn.Tensors, pic []uint32, out []float32, o int, in [][]float32) error {
+	ops := &s.ops
 	if c := s.rowsCardOf(k); c != nil {
-		pos := tr.posTab
+		pos := ops.posTab
 		if len(pos) > n+1 {
 			pos = pos[:n+1]
 		}
@@ -322,32 +339,32 @@ func (s *Instance) runRows(tr *runState, k, li, n int, w nn.Tensors, pic []uint3
 		if o > 0 {
 			at = out[:o]
 		}
-		if c.on.RunRows(c.part, n, tr.req[:tr.blockReq], pos, nil, at, in...) {
+		if c.on.RunRows(c.part, n, ops.req[:ops.blockReq], pos, nil, at, in...) {
 			return nil
 		}
 		if c.self {
 			return fmt.Errorf("model: block %d did not run on its device", li)
 		}
 	}
-	tr.io = append(tr.io[:0], in...)
+	ops.io = append(ops.io[:0], in...)
 	if len(out) > 0 {
-		tr.io = append(tr.io, out)
+		ops.io = append(ops.io, out)
 	}
-	return tr.cpuRows.RunPart(k, li, n, w, tr.req, tr.posTab, pic, tr.io)
+	return s.rowsRunner.RunPart(k, li, n, w, ops.req, ops.posTab, pic, ops.io)
 }
 
-// runPart runs tr's head (k 0) or its tap k-1 over the n rows in leaves
-// into out, whose first o words are its square's (runRows).
-func (s *Instance) runPart(tr *runState, k, n int, in, out []float32, o int) error {
-	at := tr.headAt
-	if k > 0 {
-		at = tr.tapAt[k-1]
+// runPart runs part k, a head or a tap, over the n rows in leaves into out,
+// whose first o words are its square's (runRows).
+func (s *Instance) runPart(k, n int, in, out []float32, o int) error {
+	if k < 0 {
+		return fmt.Errorf("model: the input has no part to read its blocks' rows")
 	}
-	tr.partIn[0] = in
-	if c := s.rowsCardOf(at); c != nil {
-		tr.partIn[0] = in[:n*c.graph.Values[c.graph.In[0]].Width]
+	ops := &s.ops
+	ops.partIn[0] = in
+	if c := s.rowsCardOf(k); c != nil {
+		ops.partIn[0] = in[:n*c.graph.Values[c.graph.In[0]].Width]
 	}
-	return s.runRows(tr, at, -1, n, nil, nil, out, o, tr.partIn[:])
+	return s.runRows(k, -1, n, nil, nil, out, o, ops.partIn[:])
 }
 
 // rowsPartOf is graph g over rows rows, its weights l's, as a part of a

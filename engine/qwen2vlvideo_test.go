@@ -195,7 +195,7 @@ func qwen2VLVideoMatchesTransformers(t *testing.T, name string) {
 			t.Helper()
 			s := mk(64)
 			defer s.Close()
-			enc, err := s.encodeSpans(slices.Clone(vid), 0)
+			enc, err := s.spanRows(slices.Clone(vid), 0)
 			if err != nil {
 				t.Fatal(err)
 			}

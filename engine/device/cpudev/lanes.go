@@ -466,7 +466,7 @@ func (s *SessionLanes) Bind(l *Lanes, of HistoryOf, pr Prompt) { s.l, s.of, s.pr
 // Layers runs blocks [lo, hi) for the row at pos (nn.LayerRunner) over the
 // session's history.
 func (s *SessionLanes) Layers(lo, hi, pos, n int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
-	s.attach()
+	s.attach(lo)
 	return s.l.Layers(lo, hi, pos, n, x, cs, head)
 }
 
@@ -608,7 +608,7 @@ func (l *Lanes) rows(li int, t Tensors, x []float32, cs nn.RopeTables, seq, pos 
 func (l *Lanes) sessionRows(li int, t Tensors, x []float32, cs nn.RopeTables, pos []int, own []*SessionLanes) (nn.Decline, error) {
 	n := len(pos)
 	for a := range n {
-		own[a].of.History().Own(li, pos[a])
+		own[a].of.History(li).Own(li, pos[a])
 	}
 	l.oruns = l.oruns[:0]
 	for a := 0; a < n; {
@@ -628,7 +628,7 @@ func (l *Lanes) sessionRows(li int, t Tensors, x []float32, cs nn.RopeTables, po
 		if why != nn.DeclineServes {
 			return why, nil
 		}
-		o.attach()
+		o.attach(li)
 		if why, err := o.l.ReadyRows(li, f, pos[r.a:r.b]); err != nil || why != nn.DeclineServes {
 			return why, err
 		}
@@ -636,7 +636,7 @@ func (l *Lanes) sessionRows(li int, t Tensors, x []float32, cs nn.RopeTables, po
 	for _, r := range l.oruns {
 		o := own[r.a]
 		f, _ := o.l.RowsForm(li, t)
-		o.attach()
+		o.attach(li)
 		c := l.call(li, x, cs, l.zeros, pos, r.a, r.b, n)
 		if err := o.l.Rows(li, f, t, &c); err != nil {
 			return nn.DeclineServes, err
@@ -712,7 +712,7 @@ func (l *Lanes) recRows(li int, cb *Block, t Tensors, x []float32, cs nn.RopeTab
 		}
 		st := Step{X: x[r*d:], Stride: stride, Pos: pos[r], Tensors: t, Prompt: base >= 0}
 		if own != nil {
-			hr := own[r].of.History()
+			hr := own[r].of.History(li)
 			l.Attach(hr, hr.View())
 		} else {
 			st.Slot = seq[r]
@@ -799,9 +799,9 @@ func (l *Lanes) recWhole(li int, t Tensors, cb *Block, seq, pos []int) *Form {
 	return nil
 }
 
-// attach binds the session's history to its lanes.
-func (s *SessionLanes) attach() {
-	h := s.of.History()
+// attach binds the history block lo reads to the session's lanes.
+func (s *SessionLanes) attach(lo int) {
+	h := s.of.History(lo)
 	s.l.Attach(h, h.View())
 	s.l.prompt = s.pr
 	s.l.keep = &s.keep
@@ -815,7 +815,7 @@ func (s *SessionLanes) SetPromptRows(slot, base int, bidir bool) {
 
 // LayersRows runs blocks [lo, hi) over the session's rows (nn.RowsDevice).
 func (s *SessionLanes) LayersRows(lo, hi int, pos, slot []int, seqLen int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
-	s.attach()
+	s.attach(lo)
 	return s.l.LayersRows(lo, hi, pos, slot, seqLen, x, cs, head)
 }
 
@@ -838,7 +838,7 @@ func (s *SessionLanes) LayersSessions(lo, hi int, sess []nn.LayerRunner, pos []i
 		}
 		l.own = append(l.own, o)
 	}
-	defer s.attach()
+	defer s.attach(lo)
 	ok := l.blocksRows(lo, hi, x, cs, nil, pos, l.own)
 	clear(l.own)
 	return ok
@@ -865,7 +865,7 @@ func (s *SessionLanes) MigrateKVRange(li, from, pos int, k, v []float32, toDevic
 	if c := s.l.e.kvconv; c != nil {
 		conv = c
 	}
-	return s.of.History().MigrateKVRange(li, from, pos, k, v, toDevice, conv)
+	return s.of.History(li).MigrateKVRange(li, from, pos, k, v, toDevice, conv)
 }
 
 // MigrateHistory is the CPU's half of moving block li's history h past its
@@ -875,14 +875,14 @@ func (s *SessionLanes) MigrateHistory(li, h int, e []float32, pos int, toDevice 
 	if c := s.l.e.kvconv; c != nil {
 		conv = c
 	}
-	return s.of.History().MigrateHistory(li, h, e, pos, toDevice, conv)
+	return s.of.History(li).MigrateHistory(li, h, e, pos, toDevice, conv)
 }
 
 // MigrateRec is the CPU's half of moving block li's recurrent state
 // (nn.RecMigrator): out of the session's view into conv and state, or into
 // it.
 func (s *SessionLanes) MigrateRec(li int, conv, state []float32, toDevice bool) bool {
-	v := s.of.History().View()
+	v := s.of.History(li).View()
 	c, st := v.Conv(li), v.State(li)
 	if c == nil || st == nil || len(conv) != len(c) || len(state) != len(st) {
 		return false

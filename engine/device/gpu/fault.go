@@ -136,6 +136,9 @@ type Faults struct {
 	paged, rec, rows, room, floor string
 	// refused counts the allocations the "full" room fault refused.
 	refused atomic.Int64
+	// stepForms is how many parts a step forms again, the guard off
+	// (SetStepForms); stepFormed counts those it formed.
+	stepForms, stepFormed atomic.Int64
 	// leaked is what the floor's "leak" kept.
 	leakMu sync.Mutex
 	leaked []backend.Buf
@@ -505,6 +508,24 @@ func (c *Config) rowsFaulted(f string) bool { return c.fault != nil && c.fault.r
 func (f *Faults) SetRoomFault(v string) { f.room = v }
 
 func (c *Config) roomFaulted(f string) bool { return c.fault != nil && c.fault.room == f }
+
+// SetStepForms makes the next n parts a step asks for form again at the
+// step, as a card that composed at a step would.
+func (f *Faults) SetStepForms(n int64) { f.stepForms.Store(n) }
+
+// StepFormed is how many parts SetStepForms' steps formed.
+func (f *Faults) StepFormed() int64 { return f.stepFormed.Load() }
+
+// stepFormFaulted says the step forms this part again: it takes one of
+// SetStepForms' count.
+func (c *Config) stepFormFaulted() bool {
+	if c.fault == nil || c.fault.stepForms.Load() <= 0 {
+		return false
+	}
+	c.fault.stepForms.Add(-1)
+	c.fault.stepFormed.Add(1)
+	return true
+}
 
 // AllocsRefused is how many allocations the "full" room fault refused.
 func (f *Faults) AllocsRefused() int64 { return f.refused.Load() }

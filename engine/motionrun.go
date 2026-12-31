@@ -44,13 +44,17 @@ func (r SteppedRows) Of(o jlm.RowArray, f int) []float32 {
 	return r.Rows[at : at+o.Width(r.RowParts)]
 }
 
-// motionRun is an instance's motion denoiser: a tower run over its chained
-// blocks, and a request's step input as the picture table holds it -- the
-// noisy frames, the text feature, the first heading and the guidance
-// weights, a float a word -- with the head's rows and the readout's, and
-// the template a request's text is rendered through (jlm.StepPromptTemplate).
+// motionRun is an instance's motion denoiser: the input seg whose blocks
+// run as forms over a step's rows, and a request's step input as the
+// picture table holds it -- the noisy frames, the text feature, the first
+// heading and the guidance weights, a float a word -- with the head's rows
+// and the readout's, each row's place in its window (pos, as a part reads
+// it), and the template a request's text is rendered through
+// (jlm.StepPromptTemplate).
 type motionRun struct {
-	tr     *runState
+	s      *Instance
+	seg    int
+	pos    []uint32
 	prompt *jinja.Template
 	mo     *jlm.Statement
 	outw   int
@@ -61,16 +65,18 @@ type motionRun struct {
 	// frames, steps and live are the request's: its frames, its denoising
 	// steps, and the rows of a step, windows windows of them each.
 	frames, steps, live, windows int
+	// blockReq is the request words a step's blocks read.
+	blockReq int
 }
 
-// newMotionRun is the step loop of tr, the instance's run of its model's
-// motion denoiser.
-func (s *Instance) newMotionRun(tr *runState) (*motionRun, error) {
-	// Everything this loop needs of the run is on the run's own statement:
-	// the rows it writes, the width it writes them at, the parts a row is
-	// laid out over, and what a request may name (jlm.Statement.Asks).
-	mo := tr.run.Stated
-	out := int(tr.run.Out)
+// newMotionRun is the step loop of input i, the model's motion denoiser.
+func (s *Instance) newMotionRun(i int) (*motionRun, error) {
+	// Everything this loop needs of the input is on its own statement: the
+	// rows it writes, the width it writes them at, the parts a row is laid
+	// out over, and what a request may name (jlm.Statement.Asks).
+	run := &s.m.Runs[i]
+	mo := run.Stated
+	out := int(run.Out)
 	src, ok := s.m.ChatTemplate(jlm.StepPromptTemplate)
 	if !ok {
 		return nil, fmt.Errorf("model: the container states no template for the motion's prompt; convert the model again")
@@ -79,15 +85,19 @@ func (s *Instance) newMotionRun(tr *runState) (*motionRun, error) {
 	if err != nil {
 		return nil, fmt.Errorf("model: the motion's prompt template: %w", err)
 	}
-	tg := tr.run.Graphs
+	tg := run.Graphs
 	n := tg.Classes[0].Rows
-	tr.size(n, 0)
 	// The blocks' attention reads each row's key range from request slots
 	// 1 and 2 (OpRowsAttend's Offset).
-	tr.req = make([]uint32, max(len(tr.req), composer.RequestRows+3*n))
+	if len(s.ops.req) < composer.RequestRows+3*n {
+		s.ops.req = append(s.ops.req, make([]uint32, composer.RequestRows+3*n-len(s.ops.req))...)
+	}
 	F, D := int(mo.ReadoutRows), int(uint32(out))
-	mr := &motionRun{tr: tr, prompt: prompt, mo: mo, outw: out, in: make([]float32, F*D+int(mo.CondWidth)+3), out: make([]float32, tg.Out*D),
+	mr := &motionRun{s: s, seg: i, pos: make([]uint32, 1+n), prompt: prompt, mo: mo, outw: out, in: make([]float32, F*D+int(mo.CondWidth)+3), out: make([]float32, tg.Out*D),
 		rows: make([]float32, F*jlm.RowArrays.Offset(int(mo.RowParts)))}
+	for k := range n {
+		mr.pos[1+k] = uint32(k)
+	}
 	mr.words = unsafe.Slice((*uint32)(unsafe.Pointer(&mr.in[0])), len(mr.in))
 	if tg.Out < F {
 		return nil, fmt.Errorf("model: the motion denoiser's head writes %d frames of %d", tg.Out, F)
@@ -97,11 +107,13 @@ func (s *Instance) newMotionRun(tr *runState) (*motionRun, error) {
 
 // motionRun is the instance's motion run, or why it cannot make a motion.
 func (s *Instance) motionRun() (*motionRun, error) {
-	i, err := s.readyFor(jlm.ReadsRows)
-	if err != nil {
+	if _, err := s.inputOf(jlm.ReadsRows); err != nil {
 		return nil, err
 	}
-	return s.encoders[i].run.steps, nil
+	if s.ops.motion == nil {
+		return nil, fmt.Errorf("model: the input reading %v states no steps a request asks", jlm.ReadsRows)
+	}
+	return s.ops.motion, nil
 }
 
 // GenerateMotion makes req's motion: its text rendered through the
@@ -183,14 +195,14 @@ func (s *Instance) motionBegin(req *MotionRequest) (*motionRun, error) {
 	}
 	R := int(mo.CondRows) + 2 + T
 	mr.frames, mr.steps, mr.live = T, steps, mr.windows*R
-	tr := mr.tr
-	tr.req[composer.RequestWindow] = uint32(R)
-	tr.blockReq = composer.RequestRows + 3*mr.live
+	ops := &s.ops
+	ops.req[composer.RequestWindow] = uint32(R)
+	mr.blockReq = composer.RequestRows + 3*mr.live
 	for r := range mr.live {
 		w := r / R
-		tr.posTab[1+r] = uint32(r - w*R)
-		tr.req[composer.RequestRows+mr.live+r] = uint32(w * R)
-		tr.req[composer.RequestRows+2*mr.live+r] = uint32((w + 1) * R)
+		mr.pos[1+r] = uint32(r - w*R)
+		ops.req[composer.RequestRows+mr.live+r] = uint32(w * R)
+		ops.req[composer.RequestRows+2*mr.live+r] = uint32((w + 1) * R)
 	}
 	return mr, nil
 }
@@ -210,9 +222,10 @@ func (mr *motionRun) promptOf(text string) (string, error) {
 // entry, the chained blocks and the head over the step input, the head's
 // frames the next step's.
 func (mr *motionRun) step(i int) error {
-	tr := mr.tr
+	mr.enter()
+	defer mr.leave()
 	mr.stepWords(i)
-	if err := tr.chainRun(tr.run.Graphs, mr.words, 0, mr.out, mr.live, mr.live); err != nil {
+	if err := mr.s.formsRows(mr.seg, mr.words, 0, mr.out, mr.live, mr.live); err != nil {
 		return fmt.Errorf("model: the motion denoiser's step %d: %w", i, err)
 	}
 	n := mr.frames * mr.outw
@@ -220,10 +233,23 @@ func (mr *motionRun) step(i int) error {
 	return nil
 }
 
+// enter makes the frame's rows the loop's: their places in their windows
+// and the request words its blocks read.
+func (mr *motionRun) enter() {
+	ops := &mr.s.ops
+	ops.posOwn, ops.tapsOf, ops.tapsW, ops.blockReq = mr.pos, -1, 0, mr.blockReq
+}
+
+// leave gives the frame's rows back (enter).
+func (mr *motionRun) leave() {
+	ops := &mr.s.ops
+	ops.posOwn, ops.blockReq = nil, composer.RequestPicTaps
+}
+
 // stepWords writes step i's request words: the schedule's rows of its
 // timestep and of the step before it, the first row (one) before step 0.
 func (mr *motionRun) stepWords(i int) {
-	req := mr.tr.req
+	req := mr.s.ops.req
 	req[composer.RequestStep] = uint32(mr.timestep(i)) + 1
 	req[composer.RequestStepPrev] = 0
 	if i > 0 {
@@ -243,9 +269,12 @@ func (mr *motionRun) timestep(i int) int {
 // readout is the motion of the request's last step: the readout's
 // rows on the CPU device, the request's frames of them.
 func (mr *motionRun) readout() (SteppedRows, error) {
-	tr := mr.tr
-	tr.posTab[0] = uint32(mr.frames)
-	if err := tr.entry(nil, model.StatedReadout, 0, mr.words, int(mr.mo.ReadoutRows), mr.rows); err != nil {
+	mr.enter()
+	defer mr.leave()
+	ops := &mr.s.ops
+	ops.posTab = mr.pos
+	ops.posTab[0], ops.cols = uint32(mr.frames), false
+	if err := mr.s.inputEntry(mr.seg, nil, model.StatedReadout, 0, mr.words, int(mr.mo.ReadoutRows), mr.rows); err != nil {
 		return SteppedRows{}, fmt.Errorf("model: the motion's readout: %w", err)
 	}
 	J := int(mr.mo.RowParts)
