@@ -65,9 +65,9 @@ func TestATallVideoRunsInBands(t *testing.T) {
 		return rows
 	}
 	got := encode(false)
-	tw, ok := runOf(s, jlm.FrontInputPixels).cpuRows.(*cpudev.RowParts)
+	tw, ok := inputOf(s, jlm.FrontInputPixels).cpuRows.(*cpudev.RowParts)
 	if !ok {
-		t.Fatalf("the picture input's parts are %T, not the CPU device's", runOf(s, jlm.FrontInputPixels).cpuRows)
+		t.Fatalf("the picture input's parts are %T, not the CPU device's", inputOf(s, jlm.FrontInputPixels).cpuRows)
 	}
 	bands := 2 * ((h + composer.PictureSide - 1) / composer.PictureSide)
 	if tw.Bands < bands {

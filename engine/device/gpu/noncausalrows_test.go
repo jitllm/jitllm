@@ -17,11 +17,11 @@ import (
 // behind either. Built for the grid, as it was, the set is the card several
 // times over and no block is placed.
 func TestAPictureInputIsBuiltForItsPicture(t *testing.T) {
-	p := visionPlan()
+	p := vitPlan()
 	p.MaxSeq = 65536
 	const budget = 256 << 20
 	const blocks = 4
-	ws := visionBlocks(p, blocks)
+	ws := vitBlocks(p, blocks)
 	// open is a card of card bytes with a budget of bytes.
 	open := func(bytes, card int) (*GPU, *fakeDev) {
 		d := &fakeDev{capBytes: card}

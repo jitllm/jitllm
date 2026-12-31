@@ -25,10 +25,10 @@ func TestPictureInputHoldsOneBlocksHistory(t *testing.T) {
 			encode := func(spent bool) ([]float32, *kvCache) {
 				s := testInstance(t, m, 64, opts...)
 				t.Cleanup(func() { s.Close() })
-				if runOf(s, jlm.FrontInputPixels) == nil || runOf(s, jlm.FrontInputPixels).kv == nil {
+				if inputOf(s, jlm.FrontInputPixels) == nil || inputOf(s, jlm.FrontInputPixels).kv == nil {
 					t.Fatalf("the instance holds no picture input: %v", readyOf(s, jlm.FrontInputPixels))
 				}
-				rt := runOf(s, jlm.FrontInputPixels)
+				rt := inputOf(s, jlm.FrontInputPixels)
 				kv := rt.kv
 				for li := rt.frame.lo; li < rt.frame.hi; li++ {
 					if li >= len(kv.kvl.callOnly) || !kv.kvl.callOnly[li] {
@@ -73,7 +73,7 @@ func TestAnInputsBlocksAttendAsTheirGraphsState(t *testing.T) {
 	defer m.Close()
 	s := testInstance(t, m, 64, opts...)
 	defer s.Close()
-	r := runOf(s, jlm.FrontInputPixels)
+	r := inputOf(s, jlm.FrontInputPixels)
 	if r == nil || r.frame.hi <= r.frame.lo {
 		t.Fatalf("the instance holds no run of blocks: %v", readyOf(s, jlm.FrontInputPixels))
 	}

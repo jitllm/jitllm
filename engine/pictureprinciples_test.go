@@ -200,7 +200,7 @@ func clipInputPagesWithItsRows(t *testing.T) {
 		}
 		first = slices.Clone(rows)
 		if spoil {
-			l := &m.Layers[runOf(s, jlm.FrontInputSamples).base]
+			l := &m.Layers[inputOf(s, jlm.FrontInputSamples).base]
 			if len(l.Mats) == 0 {
 				t.Fatal("the clip input's first block holds no matrix")
 			}
@@ -295,11 +295,11 @@ func TestPictureInputsMoveWithTheirRows(t *testing.T) {
 					s := testInstance(t, m, 64)
 					defer s.Close()
 					s.SetDeviceFallback(false)
-					rt := runOf(s, jlm.FrontInputPixels)
-					if err := placeRunOn(s, jlm.FrontInputPixels, g, devName(dev), nb); err != nil {
+					rt := inputOf(s, jlm.FrontInputPixels)
+					if err := placeInputOn(s, jlm.FrontInputPixels, g, devName(dev), nb); err != nil {
 						t.Fatal(err)
 					}
-					if n := runOn(s, rt); n != nb {
+					if n := inputOn(s, rt); n != nb {
 						t.Fatalf("%d of the picture input's %d blocks placed on %s: %s", n, nb, dev, g.Err())
 					}
 					card, err := testEncodePicture(s, img)
@@ -315,8 +315,8 @@ func TestPictureInputsMoveWithTheirRows(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					if len(mv.Moved) != nb || runOn(s, rt) != 0 {
-						t.Fatalf("%d of the picture input's %d blocks moved to the CPU, %d left on %s", len(mv.Moved), nb, runOn(s, rt), dev)
+					if len(mv.Moved) != nb || inputOn(s, rt) != 0 {
+						t.Fatalf("%d of the picture input's %d blocks moved to the CPU, %d left on %s", len(mv.Moved), nb, inputOn(s, rt), dev)
 					}
 					back, err := testEncodePicture(s, img)
 					if err != nil {
@@ -331,8 +331,8 @@ func TestPictureInputsMoveWithTheirRows(t *testing.T) {
 					if mv, err = s.MoveBlocks(base, base+nb, dev); err != nil {
 						t.Fatal(err)
 					}
-					if len(mv.Moved) != nb || runOn(s, rt) != nb {
-						t.Fatalf("%d of the picture input's %d blocks moved back to %s, %d on it", len(mv.Moved), nb, dev, runOn(s, rt))
+					if len(mv.Moved) != nb || inputOn(s, rt) != nb {
+						t.Fatalf("%d of the picture input's %d blocks moved back to %s, %d on it", len(mv.Moved), nb, dev, inputOn(s, rt))
 					}
 					again, err := testEncodePicture(s, img)
 					if err != nil {
@@ -384,7 +384,7 @@ func TestEveryPictureInputRestoresPastThePicture(t *testing.T) {
 				t.Helper()
 				st := testInstance(t, m, 1024)
 				defer st.Close()
-				if runOf(st, jlm.FrontInputPixels) == nil {
+				if inputOf(st, jlm.FrontInputPixels) == nil {
 					t.Fatal("the instance runs no picture input")
 				}
 				st.SetKVStore(store)
@@ -406,12 +406,12 @@ func TestEveryPictureInputRestoresPastThePicture(t *testing.T) {
 				}
 				r := result{imgAt: len(pre)}
 				r.imgEnd = r.imgAt + sp.N(m.Cfg.NEmbd)
-				before := runOf(st, jlm.FrontInputPixels).encodes
+				before := inputOf(st, jlm.FrontInputPixels).encodes
 				lg, err := st.PrefillCachedMixed(spans...)
 				if err != nil {
 					t.Fatal(err)
 				}
-				r.encodes = runOf(st, jlm.FrontInputPixels).encodes - before
+				r.encodes = inputOf(st, jlm.FrontInputPixels).encodes - before
 				r.restored, r.n = st.KVRestored(), model.SpanPositions(spans, m.Cfg.NEmbd)
 				for range 8 {
 					id := Greedy(lg)

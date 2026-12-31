@@ -490,7 +490,7 @@ func (at pictureAtStep) run(arm func(*gpu.GPU), opts ...gpu.Option) error {
 	if err := s.SetDeviceLayers(gd, -1); err != nil {
 		t.Fatalf("%v (%s)", err, gd.Err())
 	}
-	if on := runOn(s, runOf(s, jlm.FrontInputPixels)); on != at.nb || s.GPULayers() != m.Cfg.NLayer {
+	if on := inputOn(s, inputOf(s, jlm.FrontInputPixels)); on != at.nb || s.GPULayers() != m.Cfg.NLayer {
 		t.Fatalf("%d of the picture's %d blocks and %d of %d text blocks on %s: %s", on, at.nb, s.GPULayers(), m.Cfg.NLayer, at.dev, gd.Err())
 	}
 	f0, k0 := gd.Stats().UnformedAtStep, cardComposed(gd)

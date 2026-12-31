@@ -255,11 +255,11 @@ func twoGeoRun(t *testing.T, s *Instance, img image.Image) (head, fine, skip []f
 	if err != nil {
 		t.Fatal(err)
 	}
-	tr := runOf(s, jlm.FrontInputPixels)
+	tr := inputOf(s, jlm.FrontInputPixels)
 	if tr == nil {
 		t.Fatal("the instance runs no segment over pixels")
 	}
-	tg := tr.run
+	tg := tr.graphs
 	nb := len(tg.Blocks)
 	g := tg.Blocks[nb-1]
 	o := g.Values[g.Out[0]]
@@ -484,11 +484,11 @@ func TestTwoGeometryForwardRunsOnTheCard(t *testing.T) {
 			for _, blocks := range []int{nb, nb - 1, nb - 2, nb - twoGeoBlocks} {
 				s := testInstance(t, m, 64)
 				s.SetDeviceFallback(false)
-				if err := placeRunOn(s, jlm.FrontInputPixels, g, devName(dev), blocks); err != nil {
+				if err := placeInputOn(s, jlm.FrontInputPixels, g, devName(dev), blocks); err != nil {
 					s.Close()
 					t.Fatalf("%d of the chain's %d blocks on %s: %v (%s)", blocks, nb, dev, err, g.Err())
 				}
-				if n := placedBlocks(s, runOf(s, jlm.FrontInputPixels)); n != blocks {
+				if n := placedBlocks(s, inputOf(s, jlm.FrontInputPixels)); n != blocks {
 					s.Close()
 					t.Fatalf("%d of the chain's %d blocks placed on %s, want %d: %s", n, nb, dev, blocks, g.Err())
 				}
@@ -538,10 +538,10 @@ func TestTwoGeometryBlocksMoveBetweenDevices(t *testing.T) {
 			defer s.Close()
 			s.SetDeviceFallback(false)
 			for _, blocks := range []int{nb, 0, nb - twoGeoBlocks, nb, 0} {
-				if err := placeRunOn(s, jlm.FrontInputPixels, g, devName(dev), blocks); err != nil {
+				if err := placeInputOn(s, jlm.FrontInputPixels, g, devName(dev), blocks); err != nil {
 					t.Fatalf("moving %d of the chain's %d blocks to %s: %v (%s)", blocks, nb, dev, err, g.Err())
 				}
-				if n := placedBlocks(s, runOf(s, jlm.FrontInputPixels)); n != blocks {
+				if n := placedBlocks(s, inputOf(s, jlm.FrontInputPixels)); n != blocks {
 					t.Fatalf("%d of the chain's %d blocks on %s after the move, want %d", n, nb, dev, blocks)
 				}
 				got, err := testEncodePicture(s, img)

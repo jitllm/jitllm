@@ -260,7 +260,7 @@ func (x *e2eArm) run(m *model.Model, sp model.Span) [][]float32 {
 // pictureInputOnCard is how many of the blocks reading s's pictures run on a card:
 // placed there, or formed there as forms over their own rows.
 func pictureInputOnCard(s *Instance) int {
-	return placedBlocks(s, runOf(s, jlm.FrontInputPixels))
+	return placedBlocks(s, inputOf(s, jlm.FrontInputPixels))
 }
 
 // worstAgainst is the worst row's NMSE against ref's heads and the argmaxes

@@ -202,11 +202,11 @@ func TestASafetensorsVisionModelMatchesTransformers(t *testing.T) {
 		t.Fatalf("VIOLATION: the rebuilt entry patches a grid merging by %d, so the stored graph "+
 			"is not what the engine runs", merged)
 	}
-	pixelSeg(m).Graphs = raster
+	pixelRec(m).Graphs = raster
 	rs := testInstance(t, m, 64, WithKVF16(false))
 	bad, err := testEncodePicture(rs, img)
 	rs.Close()
-	pixelSeg(m).Graphs = tg
+	pixelRec(m).Graphs = tg
 	if err != nil {
 		t.Fatal(err)
 	}

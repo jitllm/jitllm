@@ -99,7 +99,7 @@ func TestPaddleOCRVLRealMatchesThePublisher(t *testing.T) {
 	if math.IsNaN(picIn) || picIn > 1e-2 {
 		t.Fatalf("the real picture input reads %.3e against the publisher's (bound 1e-2)", picIn)
 	}
-	rec := segOf(m, jlm.FrontInputPixels)
+	rec := inputRecOf(m, jlm.FrontInputPixels)
 	runs := slices.Clone(rec.Rope.Runs)
 	for i := range rec.Rope.Runs {
 		rec.Rope.Runs[i].Axis = 1 - rec.Rope.Runs[i].Axis
@@ -109,9 +109,9 @@ func TestPaddleOCRVLRealMatchesThePublisher(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pixelSeg(m).Graphs = swapped
+	pixelRec(m).Graphs = swapped
 	bad := encode()
-	pixelSeg(m).Graphs = tg
+	pixelRec(m).Graphs = tg
 	if nb, _ := nmseOf(bad, g.Image.Embd); !(nb > 10*picIn) {
 		t.Fatalf("VIOLATION: the rotary's axes swapped read NMSE %.3e against a clean %.3e", nb, picIn)
 	} else {

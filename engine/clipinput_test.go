@@ -39,7 +39,7 @@ func TestD1OmniStatesItsClipInput(t *testing.T) {
 	case pixelGraphs(m) == nil:
 		t.Fatal("Open lowered no input reading pixels")
 	case a == nil:
-		t.Fatal("the run reading samples states nothing")
+		t.Fatal("the input reading samples states nothing")
 	case gsOf.Entry() == "" || len(a.Chain) != nclip || a.MostSamples != 30*a.Rate:
 		t.Fatalf("an entry graph of %d bytes, %d chained blocks of %d, clips of %d samples",
 			len(gsOf.Entry()), len(a.Chain), nclip, a.MostSamples)
@@ -196,7 +196,7 @@ func TestD1OmniHearsOnTheCard(t *testing.T) {
 			defer gd.Close()
 			for _, blocks := range []int{nb, nb / 2} {
 				s := testInstance(t, m, 256)
-				if err := placeRunOn(s, jlm.FrontInputSamples, gd, devName(dev), blocks); err != nil {
+				if err := placeInputOn(s, jlm.FrontInputSamples, gd, devName(dev), blocks); err != nil {
 					s.Close()
 					t.Fatalf("%d of %d blocks on %s: %v (%s)", blocks, nb, dev, err, gd.Err())
 				}
@@ -207,7 +207,7 @@ func TestD1OmniHearsOnTheCard(t *testing.T) {
 					t.Fatalf("%v (%s)", err, gd.Err())
 				}
 				got = append([]float32(nil), got...)
-				if err := placeRunOn(s, jlm.FrontInputSamples, gd, devName(dev), 0); err != nil {
+				if err := placeInputOn(s, jlm.FrontInputSamples, gd, devName(dev), 0); err != nil {
 					s.Close()
 					t.Fatal(err)
 				}

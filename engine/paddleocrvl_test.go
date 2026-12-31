@@ -81,7 +81,7 @@ func TestPaddleOCRVLPictureInputMatchesThePublisher(t *testing.T) {
 		t.Fatalf("the picture input's rows are NMSE %.3e from the publisher's (bound 2e-3)", nmse)
 	}
 
-	rec, gsOf := segOf(m, jlm.FrontInputPixels), tableOf(m, jlm.FrontInputPixels)
+	rec, gsOf := inputRecOf(m, jlm.FrontInputPixels), tableOf(m, jlm.FrontInputPixels)
 	violate := func(what string, edit, undo func()) {
 		t.Helper()
 		edit()
@@ -90,9 +90,9 @@ func TestPaddleOCRVLPictureInputMatchesThePublisher(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", what, err)
 		}
-		pixelSeg(m).Graphs = bad
+		pixelRec(m).Graphs = bad
 		got := encode()
-		pixelSeg(m).Graphs = tg
+		pixelRec(m).Graphs = tg
 		nb, _ := nmseOf(got, g.Image.EmbdA8)
 		if !(nb > 10*2e-3) {
 			t.Fatalf("VIOLATION: %s reads NMSE %.3e against a clean %.3e", what, nb, nmse)

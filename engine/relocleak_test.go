@@ -886,12 +886,12 @@ func relocLeakPictureInput(t *testing.T, cards int) {
 		if err := readyOf(s, jlm.FrontInputPixels); err != nil {
 			t.Fatal(err)
 		}
-		rt := runOf(s, jlm.FrontInputPixels)
+		rt := inputOf(s, jlm.FrontInputPixels)
 		nb := len(pixelGraphs(m).Blocks)
-		if err := placeRunOn(s, jlm.FrontInputPixels, g, devName(devs[0]), nb); err != nil {
+		if err := placeInputOn(s, jlm.FrontInputPixels, g, devName(devs[0]), nb); err != nil {
 			t.Fatal(err)
 		}
-		if n := runOn(s, rt); n != nb {
+		if n := inputOn(s, rt); n != nb {
 			t.Fatalf("%d of the picture input's %d blocks placed: %s", n, nb, g.Err())
 		}
 		at, _ := s.DeviceOf(rt.frame.lo)
@@ -921,7 +921,7 @@ func relocLeakPictureInput(t *testing.T, cards int) {
 				move(c, other, "the picture input to the other card")
 				move(c, at, "the picture input back to the first card")
 			}
-			if n := runOn(s, rt); n != nb {
+			if n := inputOn(s, rt); n != nb {
 				t.Fatalf("cycle %d ends with %d of the picture input's %d blocks on the card", c, n, nb)
 			}
 			relocLeakCheck(t, g, sl, &base, c)

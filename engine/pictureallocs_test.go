@@ -131,7 +131,7 @@ func TestWarmImageEncodeDoesNotAllocate(t *testing.T) {
 				t.Fatal(err)
 			}
 			nb := len(pixelGraphs(m).Blocks)
-			if err := placeRunOn(s, jlm.FrontInputPixels, d, devName(dev), nb); err != nil {
+			if err := placeInputOn(s, jlm.FrontInputPixels, d, devName(dev), nb); err != nil {
 				t.Fatal(err)
 			}
 			e := &inputEncoder{s: s}
@@ -143,7 +143,7 @@ func TestWarmImageEncodeDoesNotAllocate(t *testing.T) {
 			encode()
 			served := d.Stats().Steps.Served[nn.PartRows]
 			encode()
-			requirePartsOn(t, s, runOf(s, jlm.FrontInputPixels), d, true, served)
+			requirePartsOn(t, s, inputOf(s, jlm.FrontInputPixels), d, true, served)
 			warm := countAllocs(encode)
 			if warm.engine != 0 {
 				t.Fatalf("a warm encode on %s made %d engine allocations:\n%s", dev, warm.engine, warm.where)

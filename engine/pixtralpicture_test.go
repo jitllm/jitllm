@@ -118,7 +118,7 @@ func TestPixtralPictureInputMatchesTransformers(t *testing.T) {
 	}
 
 	// The violation: the rotary's axes swapped.
-	runs := segOf(m, jlm.FrontInputPixels).Rope.Runs
+	runs := inputRecOf(m, jlm.FrontInputPixels).Rope.Runs
 	swap := func() {
 		for i := range runs {
 			runs[i].Axis = 1 - runs[i].Axis
@@ -130,11 +130,11 @@ func TestPixtralPictureInputMatchesTransformers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pixelSeg(m).Graphs = bad
+	pixelRec(m).Graphs = bad
 	bs := testInstance(t, m, 64, WithKVF16(false))
 	brows, err := testEncodePicture(bs, img)
 	bs.Close()
-	pixelSeg(m).Graphs = tg
+	pixelRec(m).Graphs = tg
 	if err != nil {
 		t.Fatal(err)
 	}

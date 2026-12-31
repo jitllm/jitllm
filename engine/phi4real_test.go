@@ -120,11 +120,11 @@ func TestPhi4RealMatchesTransformers(t *testing.T) {
 			if len(rows) != len(emb) || math.IsNaN(ne) || ne > 1e-2 {
 				t.Fatalf("%d values at NMSE %.3e from transformers' %d (bound 1e-2)", len(rows), ne, len(emb))
 			}
-			pixelSeg(m).Graphs = aligned
+			pixelRec(m).Graphs = aligned
 			bs := testInstance(t, m, 64, opts...)
 			bad, err := testEncodePicture(bs, img)
 			bs.Close()
-			pixelSeg(m).Graphs = tg
+			pixelRec(m).Graphs = tg
 			if err != nil {
 				t.Fatal(err)
 			}

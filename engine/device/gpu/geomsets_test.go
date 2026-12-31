@@ -15,14 +15,14 @@ import (
 // changes and runs, and the card holds nothing once it closes. Declined by
 // name, as the second geometry's blocks were, they would run on the CPU.
 func TestNonCausalBlocksOfTwoGeometriesRunOnOneCard(t *testing.T) {
-	a := visionPlan()
+	a := vitPlan()
 	a.MaxSeq = 4096
-	b := visionPlan()
+	b := vitPlan()
 	b.MaxSeq = 4096
 	b.NHead, b.NKVHead, b.HeadDim = 2, 2, 128
-	b.Graph = visionBlockGraph(b)
+	b.Graph = vitBlockGraph(b)
 	plans := []*nn.LayerPlan{a, a, b, b}
-	ws := append(visionBlocks(a, 2), visionBlocks(b, 2)...)
+	ws := append(vitBlocks(a, 2), vitBlocks(b, 2)...)
 	d := &fakeDev{}
 	g, err := New([]Slot{{Dev: d, Bytes: 1 << 30}}, WithDeviceTune(TuneOff))
 	if err != nil {
@@ -74,9 +74,9 @@ func TestNonCausalBlocksOfTwoGeometriesRunOnOneCard(t *testing.T) {
 //
 // The violation is in the test: one input's blocks, which do share a set.
 func TestTwoCallsOfOneGeometryHoldTheirOwnSets(t *testing.T) {
-	a := visionPlan()
+	a := vitPlan()
 	a.MaxSeq, a.Enters = 4096, 24
-	b := visionPlan()
+	b := vitPlan()
 	b.MaxSeq, b.Enters = 4096, 48
 	if geoOf(a) == geoOf(b) || sameCall(geoOf(a), geoOf(b)) {
 		t.Fatalf("two inputs' blocks at one geometry key one call's set %v", geoOf(a))
@@ -87,7 +87,7 @@ func TestTwoCallsOfOneGeometryHoldTheirOwnSets(t *testing.T) {
 		t.Fatalf("one input's blocks at one geometry key two sets, %v and %v", geoOf(a), geoOf(&one))
 	}
 	plans := []*nn.LayerPlan{a, a, b, b}
-	ws := append(visionBlocks(a, 2), visionBlocks(b, 2)...)
+	ws := append(vitBlocks(a, 2), vitBlocks(b, 2)...)
 	d := &fakeDev{}
 	g, err := New([]Slot{{Dev: d, Bytes: 1 << 30}}, WithDeviceTune(TuneOff))
 	if err != nil {

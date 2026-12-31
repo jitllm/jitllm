@@ -178,7 +178,7 @@ func TestEveryModelRunsOnACard(t *testing.T) {
 			var img image.Image
 			if pixelGraphs(m) != nil {
 				img = auditPicture(t)
-				n := placedBlocks(st, runOf(st, jlm.FrontInputPixels))
+				n := placedBlocks(st, inputOf(st, jlm.FrontInputPixels))
 				if n != len(pixelGraphs(m).Blocks) {
 					t.Fatalf("the card took %d of the picture input's %d blocks: %v (%s)", n, len(pixelGraphs(m).Blocks), st.DeviceDeclines(), g.Err())
 				}

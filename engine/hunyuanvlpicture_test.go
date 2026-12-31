@@ -106,11 +106,11 @@ func TestHunyuanVLPictureInputMatchesTransformers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pixelSeg(m).Graphs = swapped
+	pixelRec(m).Graphs = swapped
 	rs := testInstance(t, m, 64, openOpts...)
 	bad, err := testEncodePicture(rs, img)
 	rs.Close()
-	pixelSeg(m).Graphs = tg
+	pixelRec(m).Graphs = tg
 	if err != nil {
 		t.Fatal(err)
 	}

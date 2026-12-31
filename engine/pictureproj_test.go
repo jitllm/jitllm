@@ -55,7 +55,7 @@ func projectorFrom(t *testing.T, s *Instance, from, to int, rows []float32, gw, 
 	if err := readyOf(s, jlm.FrontInputPixels); err != nil {
 		t.Fatal(err)
 	}
-	m, tr := s.m, runOf(s, jlm.FrontInputPixels)
+	m, tr := s.m, inputOf(s, jlm.FrontInputPixels)
 	ts := s
 	defer inCall(s, tr)()
 	E := int(embdOf(m, jlm.FrontInputPixels))

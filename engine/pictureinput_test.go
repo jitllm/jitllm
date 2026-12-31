@@ -659,7 +659,7 @@ func TestANarrowPictureInputRunsOnTheCard(t *testing.T) {
 			if err := s.SetDevice(g); err != nil {
 				t.Fatal(err)
 			}
-			if n := runOn(s, runOf(s, jlm.FrontInputPixels)); n != len(pixelGraphs(m).Blocks) {
+			if n := inputOn(s, inputOf(s, jlm.FrontInputPixels)); n != len(pixelGraphs(m).Blocks) {
 				t.Fatalf("%d of the picture input's %d blocks placed on %s: %s", n, len(pixelGraphs(m).Blocks), dev, g.Err())
 			}
 			for range 3 {
@@ -707,24 +707,24 @@ func TestAPictureInputRunsOnTheCard(t *testing.T) {
 			if err := s.SetDevice(g); err != nil {
 				t.Fatal(err)
 			}
-			rt := runOf(s, jlm.FrontInputPixels)
-			if n := runOn(s, rt); n != len(pixelGraphs(m).Blocks) {
+			rt := inputOf(s, jlm.FrontInputPixels)
+			if n := inputOn(s, rt); n != len(pixelGraphs(m).Blocks) {
 				t.Fatalf("%d of the picture input's %d blocks placed on %s: %s", n, len(pixelGraphs(m).Blocks), dev, g.Err())
 			}
 			half := testInstance(t, m, 256)
 			defer half.Close()
 			half.SetDeviceFallback(false)
-			if err := placeRunOn(half, jlm.FrontInputPixels, g, devName(dev), len(pixelGraphs(m).Blocks)/2); err != nil {
+			if err := placeInputOn(half, jlm.FrontInputPixels, g, devName(dev), len(pixelGraphs(m).Blocks)/2); err != nil {
 				t.Fatal(err)
 			}
-			if n := runOn(half, runOf(half, jlm.FrontInputPixels)); n != len(pixelGraphs(m).Blocks)/2 {
+			if n := inputOn(half, inputOf(half, jlm.FrontInputPixels)); n != len(pixelGraphs(m).Blocks)/2 {
 				t.Fatalf("%d of the picture input's %d blocks placed on %s for a half seam", n, len(pixelGraphs(m).Blocks), dev)
 			}
 			hgot, err := testEncodePicture(half, img)
 			if err != nil {
 				t.Fatal(err)
 			}
-			requirePartsOn(t, half, runOf(half, jlm.FrontInputPixels), g, false, 0)
+			requirePartsOn(t, half, inputOf(half, jlm.FrontInputPixels), g, false, 0)
 			var hn, hd float64
 			for i := range want {
 				d := float64(hgot[i] - want[i])
@@ -788,7 +788,7 @@ func TestAPictureInputRunsOnTheCard(t *testing.T) {
 				grey.Pix[i] = 128
 			}
 			pic, none := ask(img), ask(grey)
-			t.Logf("%s: %d blocks a picture runs through placed; NMSE %.3e from the CPU device's rows", dev, runOn(s, rt), num/den)
+			t.Logf("%s: %d blocks a picture runs through placed; NMSE %.3e from the CPU device's rows", dev, inputOn(s, rt), num/den)
 			t.Logf("picture %q", pic)
 			t.Logf("blank   %q", none)
 			if !strings.Contains(pic, "yellow") {
@@ -928,10 +928,10 @@ func TestTinyOpenJevPictureInputRunsOnTheCard(t *testing.T) {
 			for _, on := range []int{n, n / 2} {
 				s := testInstance(t, m, 2048)
 				s.SetDeviceFallback(false)
-				if err := placeRunOn(s, jlm.FrontInputPixels, g, devName(dev), on); err != nil {
+				if err := placeInputOn(s, jlm.FrontInputPixels, g, devName(dev), on); err != nil {
 					t.Fatal(err)
 				}
-				if got := runOn(s, runOf(s, jlm.FrontInputPixels)); got != on {
+				if got := inputOn(s, inputOf(s, jlm.FrontInputPixels)); got != on {
 					t.Fatalf("%d of the picture input's %d blocks placed on %s, want %d: %s", got, n, dev, on, g.Err())
 				}
 				got, err := testEncodePicture(s, img)

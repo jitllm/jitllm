@@ -72,7 +72,7 @@ func TestKimiVLPictureInputMatchesTransformers(t *testing.T) {
 	clean := append([]float32(nil), rows...)
 	// The violation: each column pair turned by the row and each row pair by
 	// the column.
-	rec := segOf(m, jlm.FrontInputPixels)
+	rec := inputRecOf(m, jlm.FrontInputPixels)
 	runs := append(rec.Rope.Runs[:0:0], rec.Rope.Runs...)
 	for i := range rec.Rope.Runs {
 		rec.Rope.Runs[i].Axis = 1 - rec.Rope.Runs[i].Axis
@@ -82,11 +82,11 @@ func TestKimiVLPictureInputMatchesTransformers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pixelSeg(m).Graphs = swapped
+	pixelRec(m).Graphs = swapped
 	rs := testInstance(t, m, 64, openOpts...)
 	bad, err := testEncodePicture(rs, img)
 	rs.Close()
-	pixelSeg(m).Graphs = tg
+	pixelRec(m).Graphs = tg
 	if err != nil {
 		t.Fatal(err)
 	}

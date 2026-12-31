@@ -27,7 +27,7 @@ func TestPictureInputBlocksGiveTheCardItsBytesBack(t *testing.T) {
 		_, img := readG3nv(t)
 		chainGivesItsBytesBack(t, m, len(pixelGraphs(m).Blocks), 64,
 			func(s *Instance, d *gpu.GPU, at string, n int) error {
-				return placeRunOn(s, jlm.FrontInputPixels, d, at, n)
+				return placeInputOn(s, jlm.FrontInputPixels, d, at, n)
 			},
 			func(s *Instance) ([]float32, error) { return testEncodePicture(s, img) })
 	})
@@ -37,7 +37,7 @@ func TestPictureInputBlocksGiveTheCardItsBytesBack(t *testing.T) {
 		clip, _ := voiceClip(t)
 		chainGivesItsBytesBack(t, m, len(pcmGraphs(m).Blocks), 256,
 			func(s *Instance, d *gpu.GPU, at string, n int) error {
-				return placeRunOn(s, jlm.FrontInputSamples, d, at, n)
+				return placeInputOn(s, jlm.FrontInputSamples, d, at, n)
 			},
 			func(s *Instance) ([]float32, error) { return testEncodeClip(s, clip) })
 	})

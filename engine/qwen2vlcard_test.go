@@ -47,10 +47,10 @@ func TestQwen2VLPictureInputRunsOnTheCard(t *testing.T) {
 						if err := readyOf(s, jlm.FrontInputPixels); err != nil {
 							t.Fatal(err)
 						}
-						if err := placeRunOn(s, jlm.FrontInputPixels, d, devName(dev), blocks); err != nil {
+						if err := placeInputOn(s, jlm.FrontInputPixels, d, devName(dev), blocks); err != nil {
 							t.Fatal(err)
 						}
-						if n := runOn(s, runOf(s, jlm.FrontInputPixels)); n != blocks {
+						if n := inputOn(s, inputOf(s, jlm.FrontInputPixels)); n != blocks {
 							s.Close()
 							t.Fatalf("%d of the picture input's %d blocks placed on %s, want %d: %s", n, nb, dev, blocks, d.Err())
 						}
@@ -60,7 +60,7 @@ func TestQwen2VLPictureInputRunsOnTheCard(t *testing.T) {
 						deep := slices.Clone(encTaps)
 						if err == nil {
 							// The head and taps run where the last block does.
-							requirePartsOn(t, s, runOf(s, jlm.FrontInputPixels), d, blocks == nb, served)
+							requirePartsOn(t, s, inputOf(s, jlm.FrontInputPixels), d, blocks == nb, served)
 						}
 						s.Close()
 						if err != nil {

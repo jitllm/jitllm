@@ -12,24 +12,24 @@ import (
 // actdecline_test.go uses it, and keeping it in the linux-only
 // picturemem_test.go broke the whole package's build on arm64.
 
-// visionPlan is a ViT block: LayerNorm with biases, biased q/k/v/o, an ungated
+// vitPlan is a ViT block: LayerNorm with biases, biased q/k/v/o, an ungated
 // MLP with biases, non-causal attention over the call's rows and no rotary.
 // NRot is zero, so initScratch emits no RoPE kernel and the copy path carries
 // k into the cache.
-func visionPlan() *nn.LayerPlan {
+func vitPlan() *nn.LayerPlan {
 	p := &nn.LayerPlan{
 		NonCausal: true, UngatedFFN: true,
 		NEmbd: 256, NHead: 4, NKVHead: 4, HeadDim: 64, NRot: 0, NFFN: 1024,
 		MaxSeq: 64, RMSEps: 1e-5,
 	}
-	p.Graph = visionBlockGraph(p)
+	p.Graph = vitBlockGraph(p)
 	return p
 }
 
-// visionBlockGraph is p's block as the front end states a ViT's: biased
+// vitBlockGraph is p's block as the front end states a ViT's: biased
 // LayerNorms and projections, attention both ways over the call's rows, and
-// an ungated GELU MLP with its biases. The roles are visionBlocks'.
-func visionBlockGraph(p *nn.LayerPlan) *graph.Graph {
+// an ungated GELU MLP with its biases. The roles are vitBlocks'.
+func vitBlockGraph(p *nn.LayerPlan) *graph.Graph {
 	b := graph.NewBlock(0)
 	qd := p.NHead * p.HeadDim
 	mapc := func(name string, f graph.MapFn, k float64, in ...graph.ValueID) graph.ValueID {

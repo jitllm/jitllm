@@ -17,10 +17,10 @@ import (
 )
 
 // headAndTaps is run tr's head's and taps' parts.
-func headAndTaps(tr *inputRun) []int { return append([]int{tr.headAt}, tr.tapAt...) }
+func headAndTaps(tr *inputCall) []int { return append([]int{tr.headAt}, tr.tapAt...) }
 
 // partsOnCard is how many of run tr's head and taps are parts of a device.
-func partsOnCard(s *Instance, tr *inputRun) int {
+func partsOnCard(s *Instance, tr *inputCall) int {
 	n := 0
 	for _, k := range headAndTaps(tr) {
 		if s.rowsCardOf(k) != nil {
@@ -51,9 +51,9 @@ func onTheCPU(s *Instance, ks []int, f func()) {
 // each goes with its own block: formed on a card only where the block it
 // reads is on one (a form left behind on a card counts), and where that
 // block is, a part of the card or declined there by name.
-func requirePartsOn(t *testing.T, s *Instance, tr *inputRun, g *gpu.GPU, on bool, served int) {
+func requirePartsOn(t *testing.T, s *Instance, tr *inputCall, g *gpu.GPU, on bool, served int) {
 	t.Helper()
-	want, ran := 1+len(tr.run.Taps), g.Stats().Steps.Served[nn.PartRows]-served
+	want, ran := 1+len(tr.graphs.Taps), g.Stats().Steps.Served[nn.PartRows]-served
 	switch {
 	case on && partsOnCard(s, tr) != want:
 		t.Fatalf("%d of the input's head and %d taps are parts of the card its last block is on (declined %v)",
@@ -147,11 +147,11 @@ func TestRowsPartsShareTheCardsRoom(t *testing.T) {
 			if err := readyOf(s, jlm.FrontInputPixels); err != nil {
 				t.Fatal(err)
 			}
-			if err := placeRunOn(s, jlm.FrontInputPixels, d, devName(dev), nb); err != nil {
+			if err := placeInputOn(s, jlm.FrontInputPixels, d, devName(dev), nb); err != nil {
 				t.Fatal(err)
 			}
-			tr := runOf(s, jlm.FrontInputPixels)
-			if n := runOn(s, tr); n != nb {
+			tr := inputOf(s, jlm.FrontInputPixels)
+			if n := inputOn(s, tr); n != nb {
 				t.Fatalf("%d of the run's %d blocks placed on %s: %s", n, nb, dev, d.Err())
 			}
 			on := partsOnCard(s, tr)

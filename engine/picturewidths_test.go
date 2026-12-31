@@ -46,11 +46,11 @@ func TestAPictureInputMovedBackFormsItsWidths(t *testing.T) {
 			s := testInstance(t, m, 64)
 			defer s.Close()
 			s.SetDeviceFallback(false)
-			rt := runOf(s, jlm.FrontInputPixels)
-			if err := placeRunOn(s, jlm.FrontInputPixels, g, devName(dev), nb); err != nil {
+			rt := inputOf(s, jlm.FrontInputPixels)
+			if err := placeInputOn(s, jlm.FrontInputPixels, g, devName(dev), nb); err != nil {
 				t.Fatal(err)
 			}
-			if n := runOn(s, rt); n != nb {
+			if n := inputOn(s, rt); n != nb {
 				t.Fatalf("%d of the picture input's %d blocks placed on %s: %s", n, nb, dev, g.Err())
 			}
 			card, err := testEncodePicture(s, img)
@@ -61,8 +61,8 @@ func TestAPictureInputMovedBackFormsItsWidths(t *testing.T) {
 			if mv, err := s.MoveBlocks(base, base+nb, nn.CPU); err != nil || len(mv.Moved) != nb {
 				t.Fatalf("%d of the picture input's %d blocks moved to the CPU: %v", len(mv.Moved), nb, err)
 			}
-			if mv, err := s.MoveBlocks(base, base+nb, dev); err != nil || len(mv.Moved) != nb || runOn(s, rt) != nb {
-				t.Fatalf("%d of the picture input's %d blocks moved back to %s, %d on it: %v", len(mv.Moved), nb, dev, runOn(s, rt), err)
+			if mv, err := s.MoveBlocks(base, base+nb, dev); err != nil || len(mv.Moved) != nb || inputOn(s, rt) != nb {
+				t.Fatalf("%d of the picture input's %d blocks moved back to %s, %d on it: %v", len(mv.Moved), nb, dev, inputOn(s, rt), err)
 			}
 			again, err := testEncodePicture(s, img)
 			if err != nil {

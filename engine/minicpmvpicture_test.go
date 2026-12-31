@@ -178,11 +178,11 @@ func miniCPMVPicture(t *testing.T, m *model.Model, name, path string, vitBound, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	pixelSeg(m).Graphs = vt
+	pixelRec(m).Graphs = vt
 	vs := testInstance(t, m, 64, WithKVF16(false))
 	vrows, err := testEncodePicture(vs, img)
 	vs.Close()
-	pixelSeg(m).Graphs = tg
+	pixelRec(m).Graphs = tg
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -358,9 +358,9 @@ func miniCPMVPicture(t *testing.T, m *model.Model, name, path string, vitBound, 
 		if err != nil {
 			t.Fatalf("%s: %v", f.name, err)
 		}
-		pixelSeg(m).Graphs = bad
+		pixelRec(m).Graphs = bad
 		bp, _ := encode()
-		pixelSeg(m).Graphs = tg
+		pixelRec(m).Graphs = tg
 		nb := reading(bp)
 		t.Logf("violation (%s): NMSE %.3e", f.name, nb)
 		if !(nb > 10*embBound) {

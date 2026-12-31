@@ -186,10 +186,10 @@ func TestInternVLVideoMatchesTransformers(t *testing.T) {
 			s := testInstance(t, m, 64)
 			defer s.Close()
 			s.SetDeviceFallback(false)
-			if err := placeRunOn(s, jlm.FrontInputPixels, gd, devName(dev), nb); err != nil {
+			if err := placeInputOn(s, jlm.FrontInputPixels, gd, devName(dev), nb); err != nil {
 				t.Fatal(err)
 			}
-			if p := runOn(s, runOf(s, jlm.FrontInputPixels)); p != nb {
+			if p := inputOn(s, inputOf(s, jlm.FrontInputPixels)); p != nb {
 				t.Fatalf("%d of the picture input's %d blocks placed on %s: %s", p, nb, dev, gd.Err())
 			}
 			rows := encode(s)

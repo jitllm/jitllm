@@ -65,7 +65,7 @@ func chainPixels(t *testing.T, s *Instance, img image.Image) []float32 {
 	if err := readyOf(s, jlm.FrontInputPixels); err != nil {
 		t.Fatal(err)
 	}
-	tr, tg := runOf(s, jlm.FrontInputPixels), pixelGraphs(s.m)
+	tr, tg := inputOf(s, jlm.FrontInputPixels), pixelGraphs(s.m)
 	ts := s
 	defer inCall(s, tr)()
 	words, pl, err := decodePicture(tr, img)
@@ -132,7 +132,7 @@ func TestGemma3nPictureInputMatchesTransformers(t *testing.T) {
 		t.Fatal("the preprocessing is not the processor's")
 	}
 
-	tr := runOf(s, jlm.FrontInputPixels)
+	tr := inputOf(s, jlm.FrontInputPixels)
 	words, pl, err := decodePicture(tr, img)
 	if err != nil {
 		t.Fatal(err)
@@ -277,9 +277,9 @@ func TestGemma3nPictureInputMatchesTransformers(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", f.name, err)
 		}
-		pixelSeg(m).Graphs = bad
+		pixelRec(m).Graphs = bad
 		br := encode()
-		pixelSeg(m).Graphs = tg
+		pixelRec(m).Graphs = tg
 		nb, _ := nmseOf(br[:soft*D], g.Image.EmbdA8)
 		t.Logf("violation (%s): NMSE %.3e", f.name, nb)
 		if !(nb > 100*clean) || !(nb > 1e-3) {

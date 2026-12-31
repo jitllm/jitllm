@@ -60,14 +60,14 @@ func TestTwoTurnImageChatRestoresPastThePicture(t *testing.T) {
 			r.imgAt += s.N(m.Cfg.NEmbd)
 		}
 		before := 0
-		if runOf(st, jlm.FrontInputPixels) != nil {
-			before = runOf(st, jlm.FrontInputPixels).encodes
+		if inputOf(st, jlm.FrontInputPixels) != nil {
+			before = inputOf(st, jlm.FrontInputPixels).encodes
 		}
 		lg, err := st.PrefillCachedMixed(spans...)
 		if err != nil {
 			t.Fatal(err)
 		}
-		r.encodes = runOf(st, jlm.FrontInputPixels).encodes - before
+		r.encodes = inputOf(st, jlm.FrontInputPixels).encodes - before
 		r.restored, r.n = st.KVRestored(), model.SpanPositions(spans, m.Cfg.NEmbd)
 		for range 8 {
 			id := Greedy(lg)

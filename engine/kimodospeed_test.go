@@ -54,7 +54,7 @@ func TestKimodoMotionSpeed(t *testing.T) {
 			t.Fatalf("%s: %v", dev, err)
 		}
 		defer gd.Close()
-		if err := placeRunOn(s, jlm.FrontInputRows, gd, devName(dev), len(rowsGraphs(m).Blocks)); err != nil {
+		if err := placeInputOn(s, jlm.FrontInputRows, gd, devName(dev), len(rowsGraphs(m).Blocks)); err != nil {
 			t.Fatalf("%s: %v (%s)", dev, err, gd.Err())
 		}
 		where = dev
@@ -66,8 +66,8 @@ func TestKimodoMotionSpeed(t *testing.T) {
 		t.Fatal(err)
 	}
 	begin := time.Since(t0)
-	mr := runOf(s, jlm.FrontInputRows).steps
-	tr := runOf(s, jlm.FrontInputRows)
+	mr := inputOf(s, jlm.FrontInputRows).steps
+	tr := inputOf(s, jlm.FrontInputRows)
 	tg := rowsGraphs(s.m)
 	nl := int(blocksOf(s.m, jlm.FrontInputRows)) / 2
 	var entry, head time.Duration
@@ -129,7 +129,7 @@ func TestKimodoMotionSpeed(t *testing.T) {
 		}
 	}
 	tr0 := time.Now()
-	if _, err := runOf(s, jlm.FrontInputRows).steps.readout(); err != nil {
+	if _, err := inputOf(s, jlm.FrontInputRows).steps.readout(); err != nil {
 		t.Fatal(err)
 	}
 	readout := time.Since(tr0)
@@ -138,7 +138,7 @@ func TestKimodoMotionSpeed(t *testing.T) {
 	// A block's matrix products over its live rows: q, k, v and the output
 	// (4 E^2), the two feed-forward matrices (2 E F), and attention's scores
 	// and values over each window's rows (2 R E a row).
-	E, F, R, live := float64(embdOf(s.m, jlm.FrontInputRows)), float64(segOf(s.m, jlm.FrontInputRows).NFFN), float64(int(mo.CondRows)+2+c.Frames), float64(mr.live)
+	E, F, R, live := float64(embdOf(s.m, jlm.FrontInputRows)), float64(inputRecOf(s.m, jlm.FrontInputRows).NFFN), float64(int(mo.CondRows)+2+c.Frames), float64(mr.live)
 	flops := 2 * live * (4*E*E + 2*E*F + 2*R*E)
 	fs := float64(steps)
 	var b strings.Builder

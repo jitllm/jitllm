@@ -10,9 +10,9 @@ import (
 	"github.com/jitllm/jitllm/nn"
 )
 
-// visionBlocks builds n distinct ViT blocks (resident() keys on the weight
+// vitBlocks builds n distinct ViT blocks (resident() keys on the weight
 // bytes, so shared weights would balance the ledger for the wrong reason).
-func visionBlocks(p *nn.LayerPlan, n int) []*nn.LayerWeights {
+func vitBlocks(p *nn.LayerPlan, n int) []*nn.LayerWeights {
 	out := make([]*nn.LayerWeights, n)
 	for i := range out {
 		q4 := func(rows, k int) nn.Weight {
@@ -50,7 +50,7 @@ func visionBlocks(p *nn.LayerPlan, n int) []*nn.LayerWeights {
 // block lacks; that scratch is the tier's largest single allocation and once
 // had no free path at all.
 func TestPictureInputReturnsEveryDeviceBuffer(t *testing.T) {
-	p := visionPlan()
+	p := vitPlan()
 	d := &fakeDev{}
 	g, err := New([]Slot{{Dev: d, Bytes: 1 << 30}}, WithDeviceTune(TuneOff))
 	if err != nil {
@@ -58,7 +58,7 @@ func TestPictureInputReturnsEveryDeviceBuffer(t *testing.T) {
 	}
 
 	const blocks = 4
-	ws := visionBlocks(p, blocks)
+	ws := vitBlocks(p, blocks)
 	for li := 0; li < blocks; li++ {
 		if !g.PrepLayer(li, p, ws[li]) {
 			t.Fatalf("block %d, one a picture runs through, declined: %s", li, g.Err())

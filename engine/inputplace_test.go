@@ -9,11 +9,11 @@ import (
 )
 
 // placedBlocks is how many of run tr's blocks sit on a device.
-func placedBlocks(s *Instance, tr *inputRun) int {
+func placedBlocks(s *Instance, tr *inputCall) int {
 	if tr == nil {
 		return -1
 	}
-	lo, hi := runBlocks(s, tr)
+	lo, hi := inputBlocks(s, tr)
 	n := 0
 	for li := lo; li < hi; li++ {
 		if onDevice(s, li) {
@@ -78,7 +78,7 @@ func TestEveryInputsBlocksMoveWithTheInstance(t *testing.T) {
 							s.Close()
 							t.Fatalf("%v (%s)", err, gd.Err())
 						}
-						got := map[string]int{"picture input": placedBlocks(s, runOf(s, jlm.FrontInputPixels)), "audio": placedBlocks(s, runOf(s, jlm.FrontInputSamples))}
+						got := map[string]int{"picture input": placedBlocks(s, inputOf(s, jlm.FrontInputPixels)), "audio": placedBlocks(s, inputOf(s, jlm.FrontInputSamples))}
 						got["motion"] = -1
 						own := 0
 						for _, r := range s.blockRoutes[:m.Cfg.NLayer] {
@@ -91,7 +91,7 @@ func TestEveryInputsBlocksMoveWithTheInstance(t *testing.T) {
 							t.Fatalf("the instance counts %d blocks on %s, and %d of its own %d are there: an input's blocks are counted in its call (frame [%d, %d) of %d routes; %v)",
 								n, dev, own, m.Cfg.NLayer, s.lo, s.hi, len(s.blockRoutes), gd.Err())
 						}
-						if r := runOf(s, jlm.FrontInputRows); r != nil && r.steps != nil {
+						if r := inputOf(s, jlm.FrontInputRows); r != nil && r.steps != nil {
 							got["motion"] = placedBlocks(s, r)
 						}
 						s.Close()
@@ -125,13 +125,13 @@ func TestAnInputReadsItsOwnStatement(t *testing.T) {
 	if err := readyOf(s, jlm.FrontInputSamples); err != nil {
 		t.Fatal(err)
 	}
-	a := runOf(s, jlm.FrontInputSamples).frame
+	a := inputOf(s, jlm.FrontInputSamples).frame
 	pe, pf := embdOf(m, jlm.FrontInputPixels), 0
-	if sg := pixelSeg(m); sg != nil {
+	if sg := pixelRec(m); sg != nil {
 		pf = int(sg.NFFN)
 	}
 	ae, af, an := embdOf(m, jlm.FrontInputSamples), int(outOf(m, jlm.FrontInputSamples)), int(blocksOf(m, jlm.FrontInputSamples))
-	if sg := segOf(m, jlm.FrontInputSamples); sg != nil {
+	if sg := inputRecOf(m, jlm.FrontInputSamples); sg != nil {
 		af = int(sg.NFFN)
 	}
 	if a.in == nil || a.in != pcmGraphs(m) {
@@ -140,9 +140,9 @@ func TestAnInputReadsItsOwnStatement(t *testing.T) {
 	if pe == ae && pf == af {
 		t.Fatal("the two runs share their sizes: the arm cannot tell them apart")
 	}
-	if a.c.NEmbd != int(ae) || a.c.NFFN != af || a.c.NLayer != runOf(s, jlm.FrontInputSamples).base+an {
+	if a.c.NEmbd != int(ae) || a.c.NFFN != af || a.c.NLayer != inputOf(s, jlm.FrontInputSamples).base+an {
 		t.Fatalf("the clip run's config is %d wide, %d ffn, %d layers; the run states %d, %d, %d",
-			a.c.NEmbd, a.c.NFFN, a.c.NLayer, ae, af, runOf(s, jlm.FrontInputSamples).base+an)
+			a.c.NEmbd, a.c.NFFN, a.c.NLayer, ae, af, inputOf(s, jlm.FrontInputSamples).base+an)
 	}
 }
 
@@ -156,7 +156,7 @@ func TestAnInputsBlocksTurnByTheirOwnRotary(t *testing.T) {
 	if err := readyOf(s, jlm.FrontInputPixels); err != nil {
 		t.Fatal(err)
 	}
-	vis := runOf(s, jlm.FrontInputPixels).frame
+	vis := inputOf(s, jlm.FrontInputPixels).frame
 	if len(vis.rotaries()) == 0 || len(vis.tableGraphs()) == 0 || len(vis.gridPlanes()) == 0 || len(vis.tablePlanes(0)) == 0 {
 		t.Fatal("the picture input states no rotary or table: the arm cannot tell the inputs apart")
 	}
