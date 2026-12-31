@@ -578,6 +578,10 @@ func (m *Model) buildPictureGraphs(f *fed) (*InputGraphs, error) {
 	if bounds.Unit > 0 {
 		sides = classSides(bounds)
 	}
+	entry, err := graph.DecodeUnverified([]byte(f.entry), -1)
+	if err != nil {
+		return nil, fmt.Errorf("model: the stated entry: %w", err)
+	}
 	for _, sd := range sides {
 		grid := tg.Side * tg.Side
 		if sd > 0 {
@@ -585,7 +589,7 @@ func (m *Model) buildPictureGraphs(f *fed) (*InputGraphs, error) {
 		}
 		cl := inputClass{Entry: map[uint8]*graph.Graph{}, Rows: grid + tg.Lead + tg.Tail}
 		for px := graph.PixRGBA8; px < graph.PixFormats; px++ {
-			g, band, err := runEntry(f.entry, f.in.Steps, P, px, grid, tg.Lead+tg.Tail, sd, int(bounds.MaxPix), dense)
+			g, band, err := runEntry(entry, f.in.Steps, P, px, grid, tg.Lead+tg.Tail, sd, int(bounds.MaxPix), dense)
 			if err != nil {
 				return nil, fmt.Errorf("model: the stated entry: %w", err)
 			}
@@ -640,12 +644,20 @@ func (m *Model) buildPictureGraphs(f *fed) (*InputGraphs, error) {
 		// A pair's classes are its frames' own: the squares their resize
 		// reaches, which may be past the picture's, and the rows they hold.
 		fb := v.Frames.Bounds
+		var frames *graph.Graph
+		if f.frames != "" {
+			g, err := graph.DecodeUnverified([]byte(f.frames), -1)
+			if err != nil {
+				return nil, fmt.Errorf("model: the stated video entry: %w", err)
+			}
+			frames = g
+		}
 		for _, sd := range classSides(fb) {
 			cl := inputClass{Entry: map[uint8]*graph.Graph{}, Rows: min((sd/P)*(sd/P), int(fb.MaxPatches)) + tg.Lead + tg.Tail}
 			tg.Rows = max(tg.Rows, cl.Rows)
 			for px0 := graph.PixRGBA8; px0 < graph.PixFormats; px0++ {
 				for px1 := graph.PixRGBA8; px1 < graph.PixFormats; px1++ {
-					g, err := videoEntry(v, P, f.frames, px0, px1, cl.Rows-tg.Lead-tg.Tail, tg.Lead+tg.Tail, sd, dense)
+					g, err := videoEntry(v, P, frames, px0, px1, cl.Rows-tg.Lead-tg.Tail, tg.Lead+tg.Tail, sd, dense)
 					if err != nil {
 						return nil, fmt.Errorf("model: the stated video entry: %w", err)
 					}
@@ -856,7 +868,7 @@ func vipsClass(w, h int, f graph.Facts) (inputClass, error) {
 // preprocessing as one op (graph.OpPicture), then its entry program over
 // the grid's patch rows and extra rows beside them (a class row's, before
 // or after); for a picture of a size of its own, at most side pixels a side.
-func runEntry(entry string, steps []jlm.PreStep, P int, px uint8, grid, extra, side, maxPix int, f graph.Facts) (*graph.Graph, *graph.Graph, error) {
+func runEntry(entry *graph.Graph, steps []jlm.PreStep, P int, px uint8, grid, extra, side, maxPix int, f graph.Facts) (*graph.Graph, *graph.Graph, error) {
 	a := graph.Attrs{Pixels: px, Std: [3]float64{1, 1, 1}}
 	for _, s := range steps {
 		switch s.Kind {
@@ -932,7 +944,7 @@ func runEntry(entry string, steps []jlm.PreStep, P int, px uint8, grid, extra, s
 	// format's -- its canvas, its resize's taps, its bytes -- and nothing a
 	// statement says, which is why the stored graph begins at the picture's
 	// ROWS and the reader builds what makes them.
-	out, err := runStored(b, entry, []graph.ValueID{pix}, grid)
+	out, err := runDecoded(b, entry, []graph.ValueID{pix}, grid)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1573,7 +1585,14 @@ func runStored(b *graph.Builder, stored string, in []graph.ValueID, patches int)
 	if err != nil {
 		return 0, err
 	}
-	g = g.Stripped()
+	return runDecoded(b, g, in, patches)
+}
+
+// runDecoded is runStored over a program already decoded, which it leaves
+// as it was: a program read for many classes is decoded once.
+func runDecoded(b *graph.Builder, stored *graph.Graph, in []graph.ValueID, patches int) (graph.ValueID, error) {
+	g := stored.Stripped()
+	g.Values = slices.Clone(g.Values)
 	gw, gh := classGrid(patches, g)
 	if err := g.Bind(gw, gh); err != nil {
 		return 0, fmt.Errorf("binding a class of %d patches as %d by %d: %w", patches, gw, gh, err)

@@ -314,7 +314,7 @@ func (tg *InputGraphs) VideoSquare(ow, oh int) Square {
 // frames' rows, grid patch rows and extra rows beside them, for frames at
 // most side pixels a side, sized as the frames' geometry says
 // (jlm.Video.Frames) and tapped as a picture of its own size is.
-func videoEntry(v *jlm.Video, P int, enc string, px0, px1 uint8, grid, extra, side int, f graph.Facts) (*graph.Graph, error) {
+func videoEntry(v *jlm.Video, P int, stored *graph.Graph, px0, px1 uint8, grid, extra, side int, f graph.Facts) (*graph.Graph, error) {
 	r := v.Pre[0].Ints
 	a := graph.Attrs{Pixels: px0, PicW: composer.PictureMaxSide, PicH: composer.PictureMaxSide, PicArea: side * side, PicLive: true}
 	if err := resizeChain(&a, jlm.Filter(r[0])); err != nil {
@@ -338,10 +338,10 @@ func videoEntry(v *jlm.Video, P int, enc string, px0, px1 uint8, grid, extra, si
 	f1 := b.Emit(graph.OpPicture, nil, []graph.Result{{Name: "frame.next", Width: 3 * P * P}}, nil, a, nil, nil)[0]
 	// The entry the family STATES, bound to this class; the opcode program it
 	// was held to at conversion is not read here.
-	if enc == "" {
+	if stored == nil {
 		return nil, fmt.Errorf("the container stores no graph for the video's entry: convert it again")
 	}
-	out, err := runStored(b, enc, []graph.ValueID{f0, f1}, grid)
+	out, err := runDecoded(b, stored, []graph.ValueID{f0, f1}, grid)
 	if err != nil {
 		return nil, err
 	}
