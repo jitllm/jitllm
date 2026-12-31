@@ -124,7 +124,9 @@ func oneBlockSpaceSource() *Source {
 	add(RoleAttnNorm, 2, f32Vec(32, 1), 32)
 	add(RoleAttnQ, 3, f32Vec(32*256, 0.25), 32, 256)
 	own := c.ModelGeom()
-	in := Geom{NEmbd: 32, NHead: 2, NKVHead: 2, HeadDim: 16, NFFN: 64, Norm: NormLayer, Eps: 1e-6, NonCausal: true}
+	var act ExprBuilder
+	act.GELUTanh(Operand(0))
+	in := Geom{NEmbd: 32, NHead: 2, NKVHead: 2, HeadDim: 16, NFFN: 64, Norm: NormLayer, Eps: 1e-6, NonCausal: true, Act: Expr{Terms: act.T}}
 	c.Geoms = []Geom{own, own, in, in}
 	for b := range 4 {
 		c.Blocks.SetBlock(b, "block")
@@ -152,20 +154,20 @@ func TestOneBlockSpace(t *testing.T) {
 		t.Fatalf("VIOLATION: %d blocks over %d pages, %d records, %d graphs, %d keeping a history; want 4, 4, 4, 4 and 2",
 			f.Blocks(), f.H.NBlocks, len(c.Geoms), len(c.Blocks.Of), c.HistoryBlocks())
 	}
-	// Each page is its own block's tensors' planes and no more: mixed sizes,
-	// none the widest block's.
+	// Each page is its own block's paged tensors' planes and no more: mixed
+	// sizes, none the widest block's.
 	want := make([]uint64, 4)
 	for i := range f.Entries() {
 		e := &f.Entries()[i]
-		if e.Block < 0 {
+		if e.Block < 0 || f.InDense(e) {
 			continue
 		}
 		qs, d, sc := f.SpanLen(e)
-		want[e.Block] += alignUp(qs) + alignUp(d) + alignUp(sc)
+		want[e.Block] += qs + d + sc
 	}
 	sizes := []uint64{f.PageSize(0), f.PageSize(1), f.PageSize(2), f.PageSize(3)}
 	for b := range want {
-		want[b] = max(want[b], Align)
+		want[b] = max(alignUp(want[b]), Align)
 	}
 	if !equalU64(sizes, want) || sizes[3] <= sizes[2] || sizes[1] <= sizes[0] {
 		t.Errorf("VIOLATION: the pages are %v bytes, want each its own block's, %v", sizes, want)

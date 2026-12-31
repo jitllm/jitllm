@@ -40,7 +40,9 @@ func TestGeomsRoundTrip(t *testing.T) {
 	// grid, reading the one before it.
 	mixed := base()
 	mixed.Rotaries = []StatedRope{{Dim: 16, Base: 1e4, Runs: []StatedRopeRun{{Pairs: 4}}}}
-	in := Geom{NEmbd: 32, NHead: 2, NKVHead: 2, HeadDim: 16, NFFN: 64, Norm: NormLayer, Eps: 1e-6, Rotary: 1, NonCausal: true}
+	var act ExprBuilder
+	act.GELUTanh(Operand(0))
+	in := Geom{NEmbd: 32, NHead: 2, NKVHead: 2, HeadDim: 16, NFFN: 64, Norm: NormLayer, Eps: 1e-6, Rotary: 1, NonCausal: true, Act: Expr{Terms: act.T}}
 	chained := Geom{NEmbd: 32, Rows: 16, NonCausal: true, From: []int32{4, ChainBounds}}
 	mixed.Geoms = append(slices.Clone(c.Geoms), in, chained)
 	got, err = decodeConfig(encodeConfig(mixed))

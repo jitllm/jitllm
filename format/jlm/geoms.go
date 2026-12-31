@@ -70,6 +70,22 @@ func (c *Config) ModelGeom() Geom {
 		NFFN: c.NFFN, Norm: norm, Eps: c.RMSEps, AttnScale: c.AttnScale, KeepsHistory: true}
 }
 
+// historyBlocks is HistoryBlocks for a config that may state neither
+// records nor graphs: then every block that shares a page (WeightsOf), or
+// a block for every page, keeps a history.
+func (c *Config) historyBlocks(pages int) int {
+	switch {
+	case len(c.Geoms) != 0 || len(c.Blocks.Of) != 0:
+		return c.HistoryBlocks()
+	case len(c.WeightsOf) != 0:
+		return len(c.WeightsOf)
+	}
+	return pages
+}
+
+// historyBlocks is the config's for this file's pages.
+func (f *File) historyBlocks() int { return f.cfg.historyBlocks(int(f.H.NBlocks)) }
+
 // HistoryBlocks is how many blocks keep a history: the blocks a token's rows
 // run through, which come first in the block space. The blocks after them
 // run over the rows a request brings.

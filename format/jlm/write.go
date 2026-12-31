@@ -444,14 +444,7 @@ func layoutOf(src *Source, fp Fingerprint) (*fileLayout, error) {
 	for i := range es {
 		present[roleAt{es[i].Role, es[i].Block}] = true
 	}
-	blocks := int(maxBlock + 1)
-	if n := len(src.Config.WeightsOf); n != 0 {
-		blocks = n
-	}
-	if len(src.Config.Geoms) != 0 || len(src.Config.Blocks.Of) != 0 {
-		blocks = src.Config.HistoryBlocks()
-	}
-	if err := src.Config.CheckQKNorm(blocks, func(r Role, b int32) bool {
+	if err := src.Config.CheckQKNorm(src.Config.historyBlocks(int(maxBlock+1)), func(r Role, b int32) bool {
 		return present[roleAt{r, int32(src.Config.PageOf(int(b)))}]
 	}); err != nil {
 		return nil, err

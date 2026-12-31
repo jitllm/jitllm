@@ -527,7 +527,7 @@ func openAt(path string) (*File, error) {
 		f.byID[id] = i
 	}
 	if f.cfg != nil {
-		if err := f.cfg.CheckQKNorm(f.cfg.HistoryBlocks(), func(r Role, b int32) bool {
+		if err := f.cfg.CheckQKNorm(f.historyBlocks(), func(r Role, b int32) bool {
 			return f.Has(r, int32(f.cfg.PageOf(int(b))), -1)
 		}); err != nil {
 			fh.Close()
