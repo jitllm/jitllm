@@ -46,10 +46,10 @@ func BenchmarkFrame(b *testing.B) {
 		b.Run("reuse/"+mib(size), func(b *testing.B) {
 			b.SetBytes(int64(size))
 			f := newFake(1, uint64(size), 0, Align)
-			p := f.take(uint64(size), uint64(size))
+			p := f.take(uint64(size))
 			for i := 0; i < b.N; i++ {
 				f.free[uint64(size)] = append(f.free[uint64(size)], p)
-				p = f.take(uint64(size), uint64(size))
+				p = f.take(uint64(size))
 				touch(p)
 			}
 		})

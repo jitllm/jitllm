@@ -259,11 +259,11 @@ func (f *Frames) placeAdopted(pl *ioPlan, b int, rs []Range) ([]byte, []run) {
 	base, psize := f.file.pageAt(b)
 	held := f.pages[b] != nil
 	if !held {
-		if n := f.frameFor(b, psize); f.isCache() {
-			if !f.cache.admits(f.frameCore, b, n) {
+		if f.isCache() {
+			if !f.cache.admits(f.frameCore, b, psize) {
 				return nil, nil
 			}
-		} else if !f.roomFor(n) {
+		} else if !f.roomFor(psize) {
 			return nil, nil
 		}
 	}

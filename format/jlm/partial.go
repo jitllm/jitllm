@@ -434,8 +434,6 @@ func (f *Frames) claimFor(b int, kind claimKind) error {
 		_, size := f.file.pageAt(b)
 		if f.pages[b] != nil {
 			size = uint64(cap(f.pages[b]))
-		} else {
-			size = f.frameFor(b, size)
 		}
 		if f.isCache() {
 			if f.pages[b] != nil || !f.cache.admits(f.frameCore, b, size) {
@@ -477,7 +475,7 @@ func (f *Frames) claimFor(b int, kind claimKind) error {
 	}
 	f.file.pageFaults.Add(1)
 	_, size := f.file.pageAt(b)
-	f.makeRoom(b, f.frameFor(b, size))
+	f.makeRoom(b, size)
 	return f.place(b, size)
 }
 
@@ -498,7 +496,7 @@ func (f *Frames) place(b int, size uint64) error {
 		f.filled = make([][]bool, len(f.pages))
 	}
 	f.pages[b] = nil
-	f.yield(f.frameFor(b, size))
+	f.yield(size)
 	if f.file.expertPage(b) {
 		fr, err := f.expFrame(b, size)
 		if err != nil {
@@ -515,7 +513,7 @@ func (f *Frames) place(b int, size uint64) error {
 		}
 	}
 	if f.pages[b] == nil {
-		f.pages[b] = f.take(size, f.frameFor(b, size))
+		f.pages[b] = f.take(size)
 	}
 	// An expert page whole on one node, the experts alternating over the
 	// nodes, so a host computing an expert where its page lives reads only
