@@ -434,7 +434,7 @@ func TestAPictureComposesNothingAtAStepOnACard(t *testing.T) {
 		ran++
 	})
 	if ran == 0 {
-		t.Fatal("no fixture's picture prompt ran on a card: the gate proved nothing")
+		nothingRan(t, "no fixture's picture prompt ran on a card: the gate proved nothing")
 	}
 }
 

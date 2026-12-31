@@ -27,6 +27,6 @@ func TestAPictureFormedAtAStepIsSeen(t *testing.T) {
 		seen++
 	})
 	if seen == 0 {
-		t.Fatal("no fixture's picture prompt ran on a card: the violation proved nothing")
+		nothingRan(t, "no fixture's picture prompt ran on a card: the violation proved nothing")
 	}
 }
