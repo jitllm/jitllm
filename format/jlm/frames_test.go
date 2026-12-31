@@ -34,8 +34,8 @@ func (f *Frames) fakeIn(i int, mark byte) {
 		return
 	}
 	_, size := f.file.pageAt(i)
-	f.makeRoom(i, size)
-	b := f.take(size)
+	f.makeRoom(i, f.frameFor(i, size))
+	b := f.take(size, f.frameFor(i, size))
 	b[0] = mark
 	f.pages[i], f.recent = b, i
 	f.resident += uint64(cap(b))
@@ -69,12 +69,14 @@ func TestBudgetReusesItsBuffers(t *testing.T) {
 	}
 }
 
-// And the free list must not hand a vision buffer to a text page: a pool that
-// ignored size would return a short buffer, a bounds panic at best.
+// And the free list must not hand a small page's frame to a large page: a
+// pool that ignored size would return a short buffer, a bounds panic at best.
+// Under a budget below the pages a small page takes its size class's frame
+// (frameFor), so the budget holds two of those.
 func TestBudgetKeepsTheTwoPageSizesApart(t *testing.T) {
 	const large, small = 8192, 4096
 	f := newFake(4, large, 3, small)
-	f.SetBudget(large + small)
+	f.SetBudget(2 * large)
 
 	f.fakeIn(0, 1) // a large page
 	f.fakeIn(4, 2) // a small page

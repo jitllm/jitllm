@@ -3,6 +3,7 @@ package jlm
 import (
 	"fmt"
 	"os"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -307,6 +308,13 @@ type frameCore struct {
 	// pageTotal is every page's size added up, computed once: page sizes are
 	// fixed at conversion, so CanEvict does not re-walk them per token.
 	pageTotal uint64
+	// frameOf is the frame each block page takes while the budget is below
+	// the pages (frameFor), computed with pageTotal: the largest page of its
+	// size class, the block pages within half of that class's largest.
+	// classFrames is one frame of each class added up, and topFrame the
+	// largest.
+	frameOf               []uint64
+	classFrames, topFrame uint64
 	// canEvict is "the budget is smaller than the pages", published so a caller
 	// can ask once per token without taking f.mu. Written under it.
 	canEvict atomic.Bool
@@ -921,48 +929,94 @@ func (f *File) ChunkBytes() uint64 {
 	return f.H.Chunk
 }
 
-// take reuses a buffer of exactly this size, or allocates one. Aligned, because
-// an unaligned frame silently demotes its page-in to buffered I/O.
-func (f *Frames) take(size uint64) []byte {
+// frameFor is the frame block page b of size bytes takes, and what a page-in
+// of it is charged: its own size where the budget holds every page, its size
+// class's largest page while it is below them. Blocks differ in size (a
+// Q4_K_M mixes Q6_K into some, a mixture's first blocks are dense, a
+// picture's blocks are narrower than the text's), and a page-in under a
+// budget takes the frame its victim left: frames of one size per class are
+// what let every page-in reuse one rather than map a fresh frame and unmap
+// another. An expert page takes its own size, from the expert arena where it
+// has one. Callers hold f.mu.
+//
+// A budget too small to hold a frame of every class at once takes one class,
+// the largest page's: a page-in of one class would otherwise evict the frame
+// of another and map its own, on every page-in that crosses classes.
+func (f *Frames) frameFor(b int, size uint64) uint64 {
+	if f.file.expertPage(b) || !f.canEvict.Load() || b >= len(f.frameOf) {
+		return size
+	}
+	if bd := f.bound(); bd > 0 && bd < f.classFrames {
+		return max(size, f.topFrame)
+	}
+	return max(size, f.frameOf[b])
+}
+
+// sizeClasses is each block page's frame under a budget below the pages.
+// The sizes from the largest down open a class wherever one is under half
+// the last class opened, and a page's frame is its class's largest: at most
+// twice the page, every page of a class in one frame size.
+func sizeClasses(sizes []uint64) (class, tops []uint64) {
+	desc := slices.Clone(sizes)
+	slices.Sort(desc)
+	desc = slices.Compact(desc)
+	slices.Reverse(desc)
+	for _, n := range desc {
+		if len(tops) == 0 || n*2 < tops[len(tops)-1] {
+			tops = append(tops, n)
+		}
+	}
+	class = make([]uint64, len(sizes))
+	for i, n := range sizes {
+		for _, t := range tops {
+			if t >= n {
+				class[i] = t
+			}
+		}
+	}
+	return class, tops
+}
+
+// take is a frame of at least frame bytes for a page of size, cut to size: a
+// free one of exactly size, else the smallest free one up to frame, else the
+// smallest larger one the budget has room for, else a fresh one of frame
+// bytes. Aligned, because an unaligned frame silently demotes its page-in to
+// buffered I/O. Callers hold f.mu and made room for frame bytes.
+func (f *Frames) take(size, frame uint64) []byte {
 	if l := f.free[size]; len(l) > 0 {
 		b := l[len(l)-1]
 		f.free[size] = l[:len(l)-1]
 		f.freeBytes -= size
 		return b
 	}
-	// Blocks of a model come in a few sizes (a Q4_K_M mixes Q6_K into some).
-	// A page takes a frame of its own size wherever the budget lets it: while
-	// there is room for a fresh one beside the free frames, and whenever the
-	// budget holds every page. Only a budget below the pages with no room
-	// left lends it a free frame up to a quarter larger: reusing that costs
-	// its slack, a fresh one costs page faults and an unmap to make room, on
-	// every page-in of a paged decode. The slack stays only while the budget
-	// is below the pages (dropSlack). A size-classed pool if the sizes of one
-	// model ever spread wider.
-	if bd := f.bound(); bd > 0 && f.resident+f.freeBytes+size > bd {
+	bd := f.bound()
+	if frame > size {
 		best := uint64(0)
 		for n, l := range f.free {
-			if len(l) > 0 && n > size && n <= size+size/4 && (best == 0 || n < best) && f.resident+n <= bd {
+			if len(l) == 0 || n <= size || best != 0 && n >= best {
+				continue
+			}
+			if n <= frame || (f.budget == 0 || f.held+n <= f.budget) && (bd == 0 || f.resident+n <= bd) {
 				best = n
 			}
 		}
-		if best > 0 && f.canEvict.Load() {
+		if best > 0 {
 			l := f.free[best]
 			b := l[len(l)-1]
 			f.free[best] = l[:len(l)-1]
 			f.freeBytes -= best
 			return b[:size]
 		}
-		// Free frames of other sizes give way first, so a mixture evicting
-		// expert pages to fit a block page does not hold both.
-		if f.resident+size <= bd {
-			f.trimFree(bd - f.resident - size)
-		}
+	}
+	// Free frames no page-in can take give way first, so a mixture evicting
+	// expert pages to fit a block page does not hold both.
+	if bd > 0 && f.resident+f.freeBytes+frame > bd && f.resident+frame <= bd {
+		f.trimFree(bd - f.resident - frame)
 	}
 	f.fresh++
-	b := f.buf(int(size))
+	b := f.buf(int(frame))
 	placeMemory(b, f.noHuge, f.nodeMask)
-	return b
+	return b[:size]
 }
 
 // FreshFrames is how many frames page-ins allocated rather than reused.
@@ -1816,6 +1870,16 @@ func (f *Frames) setCanEvict() {
 		for i := range f.pages {
 			_, size := f.file.pageAt(i)
 			f.pageTotal += size
+		}
+		sizes := make([]uint64, min(len(f.pages), int(f.file.H.NBlocks)))
+		for i := range sizes {
+			_, sizes[i] = f.file.pageAt(i)
+		}
+		var tops []uint64
+		f.frameOf, tops = sizeClasses(sizes)
+		for _, t := range tops {
+			f.classFrames += t
+			f.topFrame = max(f.topFrame, t)
 		}
 	}
 	evicts := false
