@@ -1,9 +1,9 @@
 package jlm
 
 // The merger group's roles. A deepstack merger is DenseBlock with Index the
-// block over an input's rows it taps: the block page would be the right home for it, but at
-// a static page size it would set every vision page's size (a 2x2 merger can
-// be three times a block over an input's rows), so it lives with the main merger.
+// block it taps: the block's page would be the right home for it, but it
+// would set that page's size past its block's (a 2x2 merger can be three
+// times a block), so it lives with the main merger.
 const (
 	RoleDownsampleNorm     Role = 700 // [4*NEmbd], over the shuffled row
 	RoleDownsampleNormBias Role = 701

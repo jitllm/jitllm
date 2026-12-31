@@ -76,7 +76,7 @@ func (l kvLayout) At(slot, pos, kvHead int) int {
 // differs from kvl only where a block attends at its own head width and kv
 // heads (Config.MixedGeom). MLA's one cached row is the same on every layer.
 func (s *Instance) kvlAt(li int) kvLayout {
-	if s.inputBlock(li) {
+	if s.noHistory(li) {
 		return s.kvOf(li).kvl.atLayer(s.cfgAt(li), li)
 	}
 	return s.kvl.atLayer(s.c, li)

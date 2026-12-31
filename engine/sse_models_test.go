@@ -310,6 +310,7 @@ func ssemEmbeds(t *testing.T, path string, ids []int32) bool {
 // prefill against the SSE tier's own decode, and greedy agreement up to the
 // first step whose AVX2 margin is inside twice the observed difference.
 func TestEveryModelRunsSSE(t *testing.T) {
+	t.Run("pictures", picturesRunSSE)
 	// First, before converting or opening anything: on an incomplete tier
 	// every model would be refused, and the conversions would be wasted.
 	models := ssemSmallModels(t)

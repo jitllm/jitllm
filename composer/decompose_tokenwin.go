@@ -73,7 +73,7 @@ func decomposeTokenWindow(o graph.Op, c *Context) ([]Prim, error) {
 	// run is a run's first entry of the order list, the order list's base,
 	// its rows, and its slots read and written past Offset.
 	type run struct{ start, list, count, in, out int }
-	runAt := func(x *exprs, j int) run {
+	rowRunAt := func(x *exprs, j int) run {
 		j = last(x, j)
 		twoJ := x.op(OpAdd, U, j, j)
 		start := word(x, 1, 2, twoJ)
@@ -107,7 +107,7 @@ func decomposeTokenWindow(o graph.Op, c *Context) ([]Prim, error) {
 		r := last(&x, x.coord(0))
 		v := id(&x, r)
 		if k > 0 {
-			xr := runAt(&x, word(&x, 1, 6, r))
+			xr := rowRunAt(&x, word(&x, 1, 6, r))
 			pos := word(&x, 1, 5, r)
 			v = pred(&x, xr, x.op(OpSub, U, pos, xr.start), pos, uint32(k))
 		}
@@ -121,7 +121,7 @@ func decomposeTokenWindow(o graph.Op, c *Context) ([]Prim, error) {
 	for k := 0; a.Keeps && k < n-1; k++ {
 		var q exprs
 		e := last(&q, q.coord(0))
-		qr := runAt(&q, word(&q, 1, 6, word(&q, 1, 4, e)))
+		qr := rowRunAt(&q, word(&q, 1, 6, word(&q, 1, 4, e)))
 		pos := q.op(OpAdd, U, e, q.u(1))
 		v := q.un(OpBitcast, F, pred(&q, qr, q.op(OpSub, U, pos, qr.start), pos, uint32(k+1)))
 		at := q.op(OpAdd, U, q.op(OpMul, U, e, q.u(uint32(a.Span))), q.u(uint32(a.Offset+k)))
@@ -132,7 +132,7 @@ func decomposeTokenWindow(o graph.Op, c *Context) ([]Prim, error) {
 	// a scratch; then from it to the run's slot written.
 	for k := 0; k < n-1; k++ {
 		var y exprs
-		yr := runAt(&y, y.coord(0))
+		yr := rowRunAt(&y, y.coord(0))
 		v := pred(&y, yr, yr.count, y.op(OpAdd, U, yr.start, yr.count), uint32(k+1))
 		st := PrimStore{Out: next, Ax: []int{y.coord(0), y.u(uint32(k))}, Ext: []int{R, n - 1}, Value: v}
 		prims = append(prims, Prim{Kind: PrimMap, Shape: []int{R, 1}, In: in, Expr: y.e, Facts: Facts{Extents: maps.Clone(ext)},
@@ -140,7 +140,7 @@ func decomposeTokenWindow(o graph.Op, c *Context) ([]Prim, error) {
 	}
 	for k := 0; k < n-1; k++ {
 		var z exprs
-		zr := runAt(&z, z.coord(0))
+		zr := rowRunAt(&z, z.coord(0))
 		v := z.un(OpBitcast, F, z.at(3, []int{R, n - 1}, z.coord(0), z.u(uint32(k))))
 		st := PrimStore{Out: TableRecStateOut.op(), Index: z.op(OpAdd, U, zr.out, z.u(uint32(k))), Value: v, Extent: a.Span}
 		prims = append(prims, Prim{Kind: PrimMap, Shape: []int{R, 1}, In: append(slices.Clone(in), next), Expr: z.e,

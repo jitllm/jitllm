@@ -17,10 +17,10 @@ import (
 )
 
 // headAndTaps is run tr's head's and taps' parts.
-func headAndTaps(tr *inputCall) []int { return append([]int{tr.headAt}, tr.tapAt...) }
+func headAndTaps(tr *rowsEntry) []int { return append([]int{tr.headAt}, tr.tapAt...) }
 
 // partsOnCard is how many of run tr's head and taps are parts of a device.
-func partsOnCard(s *Instance, tr *inputCall) int {
+func partsOnCard(s *Instance, tr *rowsEntry) int {
 	n := 0
 	for _, k := range headAndTaps(tr) {
 		if s.rowsCardOf(k) != nil {
@@ -51,7 +51,7 @@ func onTheCPU(s *Instance, ks []int, f func()) {
 // each goes with its own block: formed on a card only where the block it
 // reads is on one (a form left behind on a card counts), and where that
 // block is, a part of the card or declined there by name.
-func requirePartsOn(t *testing.T, s *Instance, tr *inputCall, g *gpu.GPU, on bool, served int) {
+func requirePartsOn(t *testing.T, s *Instance, tr *rowsEntry, g *gpu.GPU, on bool, served int) {
 	t.Helper()
 	want, ran := 1+len(tr.graphs.Taps), g.Stats().Steps.Served[nn.PartRows]-served
 	switch {
@@ -117,7 +117,7 @@ func TestRowsPartsShareTheCardsRoom(t *testing.T) {
 	defer m.Close()
 	tg := pixelGraphs(m)
 	if tg == nil || len(tg.Taps) == 0 {
-		t.Fatalf("%s states no picture run with taps: this gate proved nothing", path)
+		t.Fatalf("%s states no picture input with taps: this gate proved nothing", path)
 	}
 	const w, h = 640, 480
 	img := image.NewNRGBA(image.Rect(0, 0, w, h))
@@ -147,11 +147,11 @@ func TestRowsPartsShareTheCardsRoom(t *testing.T) {
 			if err := readyOf(s, jlm.FrontInputPixels); err != nil {
 				t.Fatal(err)
 			}
-			if err := placeInputOn(s, jlm.FrontInputPixels, d, devName(dev), nb); err != nil {
+			if err := placeRangeOn(s, jlm.FrontInputPixels, d, devName(dev), nb); err != nil {
 				t.Fatal(err)
 			}
 			tr := inputOf(s, jlm.FrontInputPixels)
-			if n := inputOn(s, tr); n != nb {
+			if n := rangeOn(s, tr); n != nb {
 				t.Fatalf("%d of the run's %d blocks placed on %s: %s", n, nb, dev, d.Err())
 			}
 			on := partsOnCard(s, tr)

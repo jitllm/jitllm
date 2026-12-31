@@ -484,7 +484,7 @@ func TestTwoGeometryForwardRunsOnTheCard(t *testing.T) {
 			for _, blocks := range []int{nb, nb - 1, nb - 2, nb - twoGeoBlocks} {
 				s := testInstance(t, m, 64)
 				s.SetDeviceFallback(false)
-				if err := placeInputOn(s, jlm.FrontInputPixels, g, devName(dev), blocks); err != nil {
+				if err := placeRangeOn(s, jlm.FrontInputPixels, g, devName(dev), blocks); err != nil {
 					s.Close()
 					t.Fatalf("%d of the chain's %d blocks on %s: %v (%s)", blocks, nb, dev, err, g.Err())
 				}
@@ -538,7 +538,7 @@ func TestTwoGeometryBlocksMoveBetweenDevices(t *testing.T) {
 			defer s.Close()
 			s.SetDeviceFallback(false)
 			for _, blocks := range []int{nb, 0, nb - twoGeoBlocks, nb, 0} {
-				if err := placeInputOn(s, jlm.FrontInputPixels, g, devName(dev), blocks); err != nil {
+				if err := placeRangeOn(s, jlm.FrontInputPixels, g, devName(dev), blocks); err != nil {
 					t.Fatalf("moving %d of the chain's %d blocks to %s: %v (%s)", blocks, nb, dev, err, g.Err())
 				}
 				if n := placedBlocks(s, inputOf(s, jlm.FrontInputPixels)); n != blocks {

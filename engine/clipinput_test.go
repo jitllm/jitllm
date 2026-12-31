@@ -196,7 +196,7 @@ func TestD1OmniHearsOnTheCard(t *testing.T) {
 			defer gd.Close()
 			for _, blocks := range []int{nb, nb / 2} {
 				s := testInstance(t, m, 256)
-				if err := placeInputOn(s, jlm.FrontInputSamples, gd, devName(dev), blocks); err != nil {
+				if err := placeRangeOn(s, jlm.FrontInputSamples, gd, devName(dev), blocks); err != nil {
 					s.Close()
 					t.Fatalf("%d of %d blocks on %s: %v (%s)", blocks, nb, dev, err, gd.Err())
 				}
@@ -207,7 +207,7 @@ func TestD1OmniHearsOnTheCard(t *testing.T) {
 					t.Fatalf("%v (%s)", err, gd.Err())
 				}
 				got = append([]float32(nil), got...)
-				if err := placeInputOn(s, jlm.FrontInputSamples, gd, devName(dev), 0); err != nil {
+				if err := placeRangeOn(s, jlm.FrontInputSamples, gd, devName(dev), 0); err != nil {
 					s.Close()
 					t.Fatal(err)
 				}

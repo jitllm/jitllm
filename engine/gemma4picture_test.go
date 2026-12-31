@@ -142,10 +142,10 @@ func TestGemma4PictureInputMatchesTransformers(t *testing.T) {
 	}
 }
 
-// TestGemma4PictureInputRunsOnTheCard places synth-gemma4v's picture input on each
+// TestGemma4PictureRunsOnTheCard places synth-gemma4v's picture input on each
 // device, every block and then half of them, and holds the head's rows to
 // the CPU device's.
-func TestGemma4PictureInputRunsOnTheCard(t *testing.T) {
+func TestGemma4PictureRunsOnTheCard(t *testing.T) {
 	m, g := openGemma4V(t)
 	defer m.Close()
 	pictureInputRunsOnTheCard(t, m, rgbPicture(g.Image.RGB, g.Image.W, g.Image.H), nil, 0, WithKVF16(false))

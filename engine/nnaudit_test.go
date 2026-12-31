@@ -1224,7 +1224,7 @@ func keyConfigs() map[string]string {
 	}
 }
 
-// auditPicture is the picture a inRun model encodes in the census: the
+// auditPicture is the picture a picture model encodes in the census: the
 // picture input gates' quadrants and disc.
 func auditPicture(t *testing.T) image.Image {
 	t.Helper()

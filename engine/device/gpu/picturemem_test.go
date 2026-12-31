@@ -43,13 +43,13 @@ func vitBlocks(p *nn.LayerPlan, n int) []*nn.LayerWeights {
 	return out
 }
 
-// TestPictureInputReturnsEveryDeviceBuffer is the device-memory ledger for the
-// vision path, which the text ledger cannot reach. A picture input's blocks run in a
+// TestNonCausalBlocksReturnEveryDeviceBuffer is the device-memory ledger for the
+// vision path, which the text ledger cannot reach. The blocks a picture's rows cross run in a
 // scratch set of their own (the non-causal geometry's, sized for the whole
 // image because the picture is one run) plus LayerNorm and MLP biases a text
 // block lacks; that scratch is the tier's largest single allocation and once
 // had no free path at all.
-func TestPictureInputReturnsEveryDeviceBuffer(t *testing.T) {
+func TestNonCausalBlocksReturnEveryDeviceBuffer(t *testing.T) {
 	p := vitPlan()
 	d := &fakeDev{}
 	g, err := New([]Slot{{Dev: d, Bytes: 1 << 30}}, WithDeviceTune(TuneOff))

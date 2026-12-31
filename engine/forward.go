@@ -284,7 +284,7 @@ type Instance struct {
 	// CPU device (nn.RowsParts), and encSpans is a prompt's spans with its
 	// inputs' rows in place (spanRows).
 	inputErrs []error
-	// geoms is the geometry of each input's blocks, made at the first ask
+	// geoms is the geometry of the blocks each input's rows cross, made at the first ask
 	// (geomOf).
 	geoms      []blockGeom
 	rowsRunner nn.RowsParts
@@ -935,7 +935,7 @@ func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOp
 		return nil, err
 	}
 	s.outW = &s.dense.Output
-	// An instance over the model's own blocks holds its inputs' blocks too:
+	// An instance over the model's own blocks holds the blocks its inputs' rows cross too:
 	// it places, pages and binds them as its own.
 	held := hi
 	if c == m.Cfg && len(m.Inputs) > 0 {
@@ -993,7 +993,7 @@ func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOp
 	}
 	s.kvFmt = want
 	s.layoutHistory(want)
-	// The transient k and v of each input's blocks, on the instance's own
+	// The transient k and v of the blocks each input's rows cross, on the instance's own
 	// session: the blocks' plans read their pages' geometry.
 	for k := 1; k <= s.inputCount(); k++ {
 		if g := s.geomOf(k); g.hi > g.lo {
@@ -1638,7 +1638,7 @@ func (s *Instance) placeHead() {
 	s.headHome = false
 	// WithHeadPlacement(false) leaves the projection on the host -- the other
 	// arm of the placement comparison, and the way to bisect a divergence to it.
-	// An input's blocks have no output head: the projection is the text model's,
+	// The blocks an input's rows cross have no output head: the projection is the text model's,
 	// placed by the text instance.
 	if s.ld == nil || s.head != nil || !s.opt.headPlace || s.c != s.m.Cfg {
 		return
@@ -2981,7 +2981,7 @@ func (s *Instance) runsWhole(li int) bool {
 
 // callOnly says no later call reads block li's keys: its rows are a span's,
 // written by the call that encodes the span and read by that call alone.
-func (s *Instance) callOnly(li int) bool { return s.inputBlock(li) }
+func (s *Instance) callOnly(li int) bool { return s.noHistory(li) }
 
 // callKeeps says the call's blocks keep a history a later call reads:
 // they are not blocks whose keys their call alone reads (callOnly), so the
@@ -4298,7 +4298,7 @@ func (s *Instance) forward(fill func() error) ([]float32, error) {
 		s.rows.unhide(hidden)
 	}()
 	for li := s.lo; li < s.hi; li++ {
-		// A run of blocks on one device is one call, whichever device: the
+		// A placement run on one device is one call, whichever device: the
 		// residual crosses to it and back once.
 		r := s.routeAt(li)
 		hi := li + 1

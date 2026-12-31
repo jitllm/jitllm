@@ -10,7 +10,7 @@ import (
 	"github.com/jitllm/jitllm/nn"
 )
 
-// TestQwen2VLPictureInputRunsOnTheCard places the Qwen2-VL family's picture inputs on each
+// TestQwen2VLPictureRunsOnTheCard places the Qwen2-VL family's picture inputs on each
 // device -- every block, then half of them with the rest on the CPU device --
 // and holds the picture's rows to the CPU device's: the blocks' grid rotary
 // read from the card's own table and, on Qwen2.5-VL's, the windowed blocks'
@@ -18,7 +18,7 @@ import (
 // Kimi-VL's, its 2-D rotary in complex pairs; and HunyuanVL's, blocks with
 // no rotary under a head that frames the merged rows; and PaddleOCR-VL's,
 // its table resampled half-pixel and its raster patches merged 2x2.
-func TestQwen2VLPictureInputRunsOnTheCard(t *testing.T) {
+func TestQwen2VLPictureRunsOnTheCard(t *testing.T) {
 	for _, name := range append(qvlPictureInputs(), "synth-kimivl", "synth-hunyuanvl", "synth-paddleocrvl") {
 		t.Run(name, func(t *testing.T) {
 			m, g, openOpts := openQVLPictures(t, name)
@@ -47,10 +47,10 @@ func TestQwen2VLPictureInputRunsOnTheCard(t *testing.T) {
 						if err := readyOf(s, jlm.FrontInputPixels); err != nil {
 							t.Fatal(err)
 						}
-						if err := placeInputOn(s, jlm.FrontInputPixels, d, devName(dev), blocks); err != nil {
+						if err := placeRangeOn(s, jlm.FrontInputPixels, d, devName(dev), blocks); err != nil {
 							t.Fatal(err)
 						}
-						if n := inputOn(s, inputOf(s, jlm.FrontInputPixels)); n != blocks {
+						if n := rangeOn(s, inputOf(s, jlm.FrontInputPixels)); n != blocks {
 							s.Close()
 							t.Fatalf("%d of the picture input's %d blocks placed on %s, want %d: %s", n, nb, dev, blocks, d.Err())
 						}
@@ -73,7 +73,7 @@ func TestQwen2VLPictureInputRunsOnTheCard(t *testing.T) {
 						e, worst := nmseOf(got, want)
 						t.Logf("%s, %d of %d blocks a picture runs through: NMSE %.3e, max|d| %.3g from the CPU device's rows", dev, blocks, nb, e, worst)
 						if math.IsNaN(e) || e > 1e-3 {
-							t.Fatalf("%d of the picture input's blocks on %s sit at NMSE %.3e from the CPU device's rows", blocks, dev, e)
+							t.Fatalf("%d of the blocks a picture's rows cross on %s sit at NMSE %.3e from the CPU device's rows", blocks, dev, e)
 						}
 						// Qwen3-VL's taps are the rows the blocks before them left on the card.
 						if len(deep) != len(wantDeep) {
@@ -83,7 +83,7 @@ func TestQwen2VLPictureInputRunsOnTheCard(t *testing.T) {
 							de, dw := nmseOf(deep, wantDeep)
 							t.Logf("%s, %d of %d blocks a picture runs through: taps at NMSE %.3e, max|d| %.3g", dev, blocks, nb, de, dw)
 							if math.IsNaN(de) || de > 1e-3 {
-								t.Fatalf("the taps over %d of the picture input's blocks on %s sit at NMSE %.3e from the CPU device's", blocks, dev, de)
+								t.Fatalf("the taps over %d of the blocks a picture's rows cross on %s sit at NMSE %.3e from the CPU device's", blocks, dev, de)
 							}
 						}
 						if whole == nil {

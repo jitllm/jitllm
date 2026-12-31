@@ -19,12 +19,12 @@ const cpuTablesBlock = -3
 // blocks [lo, hi) of that geometry and their windows, and the model's input
 // whose rows they run (nil for the model's own blocks).
 type blockGeom struct {
-	m      *model.Model
-	c      *model.Config
-	in     *model.InputGraphs
-	maxSeq int
-	lo, hi int
-	wins   []blockWindow
+	m       *model.Model
+	c       *model.Config
+	entered *model.InputGraphs
+	maxSeq  int
+	lo, hi  int
+	wins    []blockWindow
 }
 
 // geomOf is geometry k (callOf): the instance's own blocks' for k 0, the
@@ -52,48 +52,50 @@ func inputGeom(m *model.Model, i int) blockGeom {
 	if r.Chain {
 		hi = lo
 	}
-	return blockGeom{m: m, c: c, in: r, maxSeq: min(r.Rows, c.NCtx), lo: lo, hi: hi, wins: attendWindows(m, lo, hi)}
+	return blockGeom{m: m, c: c, entered: r, maxSeq: min(r.Rows, c.NCtx), lo: lo, hi: hi, wins: attendWindows(m, lo, hi)}
 }
 
-// overInput says the geometry's blocks keep no history: they run an
-// input's rows, not the model's own.
-func (v blockGeom) overInput() bool { return inputBlockOf(v.m, v.lo) }
+// noHistory says the geometry's blocks keep no history: they run rows an
+// input's program wrote, not the prompt's own.
+func (v blockGeom) noHistory() bool { return noHistoryAt(v.m, v.lo) }
 
-// inputBlock says block li is a block an input's rows run through: past the
-// blocks that keep a history, whatever that input is.
-func (s *Instance) inputBlock(li int) bool { return inputBlockOf(s.m, li) }
+// noHistory says block li keeps no history: past the blocks that do, the
+// rows it runs entered by an input's program.
+func (s *Instance) noHistory(li int) bool { return noHistoryAt(s.m, li) }
 
-func inputBlockOf(m *model.Model, li int) bool {
+func noHistoryAt(m *model.Model, li int) bool {
 	b := m.HistoryBlocks()
 	return li >= b && b < len(m.Layers)
 }
 
-func (v blockGeom) inputGraphs() *model.InputGraphs {
-	if v.in == nil {
+// rowsEnter is the program the geometry's rows entered by, nil for blocks
+// that keep a history.
+func (v blockGeom) rowsEnter() *model.InputGraphs {
+	if v.entered == nil {
 		return nil
 	}
-	return v.in
+	return v.entered
 }
 
 // tableGraphs is the rotary tables' graphs the geometry's blocks read: its
-// input's own (runRotary), none for an input whose blocks turn nothing, the
-// model's for the model's own blocks.
+// rows' program's own (runRotary), none where those blocks turn nothing, the
+// model's for blocks that keep a history.
 func (v blockGeom) tableGraphs() []*graph.Graph {
-	if !v.overInput() {
+	if !v.noHistory() {
 		return v.m.FrontGraphs().Tables
 	}
-	if st := v.inputGraphs(); st != nil && st.Table != nil {
+	if st := v.rowsEnter(); st != nil && st.Table != nil {
 		return []*graph.Graph{st.Table}
 	}
 	return nil
 }
 
 // axesPlanes is the planes of the geometry's rotary over several position
-// axes, its first table's (nn.LayerPlan.RopeTabs): the model's, none on an
-// input's blocks, whose rotary is a grid table (gridPlanes), nor on a rotary
+// axes, its first table's (nn.LayerPlan.RopeTabs): the model's, none on
+// blocks past the history, whose rotary is a grid table (gridPlanes), nor on a rotary
 // of one position.
 func (v blockGeom) axesPlanes() []float32 {
-	if v.overInput() {
+	if v.noHistory() {
 		return nil
 	}
 	return model.RopeAxesPlanes(&v.m.Rope)
@@ -103,7 +105,7 @@ func (v blockGeom) axesPlanes() []float32 {
 // (nn.LayerPlan.GridPlanes), each pair's axis after them; nil on the
 // model's own blocks and on an input's that turn nothing.
 func (v blockGeom) gridPlanes() []float32 {
-	if st := v.inputGraphs(); v.overInput() && st != nil {
+	if st := v.rowsEnter(); v.noHistory() && st != nil {
 		return st.Planes
 	}
 	return nil
@@ -113,11 +115,11 @@ func (v blockGeom) gridPlanes() []float32 {
 // own, none for blocks that turn nothing, the model's for the model's own
 // blocks (composing.Rotaries).
 func (v blockGeom) rotaries() []graph.Rotary {
-	if !v.overInput() {
+	if !v.noHistory() {
 		return v.m.Composing().Rotaries()
 	}
-	if v.in != nil && v.in.Rotary.NRot > 0 {
-		return []graph.Rotary{v.in.Rotary}
+	if v.entered != nil && v.entered.Rotary.NRot > 0 {
+		return []graph.Rotary{v.entered.Rotary}
 	}
 	return nil
 }
@@ -127,10 +129,10 @@ func (s *Instance) rotaries() []graph.Rotary { return s.geomOf(0).rotaries() }
 // tablePlanes is rotary table i's planes as the geometry's composed tables
 // read them: its input's, or the model's (cpuTablePlanes).
 func (v blockGeom) tablePlanes(i int) []float32 {
-	if !v.overInput() {
+	if !v.noHistory() {
 		return v.m.CpuTablePlanes(i, v.maxSeq)
 	}
-	if st := v.inputGraphs(); i == 0 && st != nil {
+	if st := v.rowsEnter(); i == 0 && st != nil {
 		return st.Planes
 	}
 	return nil
@@ -140,7 +142,7 @@ func (v blockGeom) tablePlanes(i int) []float32 {
 // blocks: none on an input's, whose table reads its rows' cells
 // (runRotary), the model's on the model's own blocks (ropeMarksCap).
 func (v blockGeom) marksCap() int {
-	if v.overInput() {
+	if v.noHistory() {
 		return 0
 	}
 	return v.m.RopeMarksCap(v.maxSeq)

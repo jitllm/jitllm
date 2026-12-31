@@ -1022,7 +1022,7 @@ func (r Role) Expanded() bool {
 		RoleAttnQANorm, RoleAttnKVANorm,
 		// One float per expert, read once at load like every other bias here.
 		RoleExpProbsB,
-		// An input's blocks' vectors too: Open reads every norm and
+		// Non-causal blocks' vectors too: Open reads every norm and
 		// bias at load, so leaving them in the pages forced the whole
 		// container to be read before one LayerNorm.
 		RoleFFNGateBias,

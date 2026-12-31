@@ -29,7 +29,7 @@ const (
 	RoleStdBias  Role = 65527
 	RoleStdScale Role = 65526
 
-	// A convolutional input's blocks (Geom.Rows). Each convolution's
+	// Convolutional blocks over a grid of their own (Geom.Rows). Each convolution's
 	// weight is tap-major: a full or pointwise one a matrix whose k is (ky,
 	// kx, c), a depthwise filter K*K rows of channels. Every norm is an
 	// RMSNorm over a position's channels; a block's layer scale is folded

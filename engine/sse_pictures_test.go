@@ -11,12 +11,12 @@ import (
 	"github.com/jitllm/jitllm/model"
 )
 
-// TestEveryPictureInputRunsSSE encodes a picture through every picture input on the
+// picturesRunSSE, an arm of TestEveryModelRunsSSE, encodes a picture through every picture input on the
 // forced SSE tier (cpu:sse, the instance asserted to run there) and holds its
 // rows to the AVX2 tier's in the same process, within the CPU device's band:
 // the two tiers are two transcriptions, not one (RULE 11d). A grey picture's
 // rows on the SSE tier, past ten times the band, are the violation.
-func TestEveryPictureInputRunsSSE(t *testing.T) {
+func picturesRunSSE(t *testing.T) {
 	img := principlePicture()
 	grey := image.NewGray(img.Bounds())
 	for i := range grey.Pix {

@@ -125,7 +125,7 @@ func (s *Instance) clearCut(li int) {
 	}
 }
 
-// runEnd is the end of a run of blocks [li, hi) on one route: the block
+// runEnd is the end of a placement run [li, hi) on one route: the block
 // after the first that runs cut, whose second half is another device's.
 func (s *Instance) runEnd(li, hi int) int {
 	for k := li; k < hi; k++ {

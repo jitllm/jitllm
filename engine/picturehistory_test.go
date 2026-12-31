@@ -8,7 +8,7 @@ import (
 	"github.com/jitllm/jitllm/graph"
 )
 
-// TestPictureInputHoldsOneBlocksHistory encodes a picture through picture inputs on
+// picturesHoldOneBlocksHistory, an arm of TestKVIsHeldOnce, encodes a picture through picture inputs on
 // the CPU device -- Qwen2-VL's, Qwen2.5-VL's windowed blocks, Qwen3-VL's
 // tapped ones and PaddleOCR-VL's -- and holds the run to one block's history at a time: each
 // block's pages go once its call is done (kvCache.Spent), so the most the
@@ -16,7 +16,7 @@ import (
 // is one whose keys no later call reads (kvLayout.callOnly), and the control
 // states none, keeping every block's pages; the rows of the two arms are the
 // same bits.
-func TestPictureInputHoldsOneBlocksHistory(t *testing.T) {
+func picturesHoldOneBlocksHistory(t *testing.T) {
 	for _, name := range []string{"synth-qwen2vl", "synth-qwen25vl", "synth-qwen3vl", "synth-paddleocrvl"} {
 		t.Run(name, func(t *testing.T) {
 			m, g, opts := openQVLPictures(t, name)
@@ -64,18 +64,18 @@ func TestPictureInputHoldsOneBlocksHistory(t *testing.T) {
 	}
 }
 
-// TestAnInputsBlocksAttendAsTheirGraphsState: whether a block whose rows are a
+// TestBlocksAttendAsTheirGraphsState: whether a block whose rows are a
 // span's runs whole (nn.LayerPlan.NonCausal) is its graph's: every block of
 // the input reading pixels attends both ways and runs whole, and one whose
 // attention is stated causal does not.
-func TestAnInputsBlocksAttendAsTheirGraphsState(t *testing.T) {
+func TestBlocksAttendAsTheirGraphsState(t *testing.T) {
 	m, _, opts := openQVLPictures(t, "synth-qwen2vl")
 	defer m.Close()
 	s := testInstance(t, m, 64, opts...)
 	defer s.Close()
 	r := inputOf(s, jlm.FrontInputPixels)
 	if r == nil || r.frame.hi <= r.frame.lo {
-		t.Fatalf("the instance holds no run of blocks: %v", readyOf(s, jlm.FrontInputPixels))
+		t.Fatalf("the instance holds no blocks past the history: %v", readyOf(s, jlm.FrontInputPixels))
 	}
 	for li := r.frame.lo; li < r.frame.hi; li++ {
 		if !s.planFor(li).NonCausal {

@@ -147,10 +147,10 @@ func TestGemma4VideoMatchesTransformers(t *testing.T) {
 				if s.GPULayers() != m.Cfg.NLayer {
 					t.Fatalf("the card took %d of %d blocks: %s", s.GPULayers(), m.Cfg.NLayer, dev.Err())
 				}
-				if n := inputOn(s, inputOf(s, jlm.FrontInputPixels)); n != nb {
+				if n := rangeOn(s, inputOf(s, jlm.FrontInputPixels)); n != nb {
 					t.Fatalf("the card took %d of the picture's %d blocks with the model's: %s", n, nb, dev.Err())
 				}
-				if p := inputOn(s, inputOf(s, jlm.FrontInputPixels)); p != nb {
+				if p := rangeOn(s, inputOf(s, jlm.FrontInputPixels)); p != nb {
 					t.Fatalf("the card took %d of the picture input's %d blocks: %s", p, nb, dev.Err())
 				}
 			}

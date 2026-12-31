@@ -120,13 +120,13 @@ func TestTwoInstancesReadAPageOnce(t *testing.T) {
 	}
 }
 
-// TestTwoInstancesReadAPictureInputsPagesOnce is the held-once transition over a
+// TestTwoInstancesReadEachPageOnce is the held-once transition over a
 // picture input's pages: two instances of a picture model on one CPU device
-// encode a picture at once -- the picture input's blocks are pages of the model's
+// encode a picture at once -- the blocks a picture's rows cross are pages of the model's
 // file like the text's -- each as one alone does, bit for bit, and between
 // them read the pages one encode reads, with the page cache at size 0. At
 // auto the pair reads none: the cache kept what the one alone let go.
-func TestTwoInstancesReadAPictureInputsPagesOnce(t *testing.T) {
+func TestTwoInstancesReadEachPageOnce(t *testing.T) {
 	m, img := openSmolVLM(t)
 	defer m.Close()
 	encode := func(in *Instance) []float32 {

@@ -49,7 +49,7 @@ func (s *Instance) rowsRouted(tokens []int32, seq, pos []int, nlogit, seqs int) 
 	if len(s.rowOwn) == 0 {
 		slot = s.flatSlots(seq, pos)
 	}
-	// A run of blocks on one device is one call, whichever device: the
+	// A placement run on one device is one call, whichever device: the
 	// rows' call, or across sessions every row through its own session's
 	// view of the device.
 	for li := s.lo; li < s.hi; li++ {

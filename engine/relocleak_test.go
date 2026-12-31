@@ -301,7 +301,7 @@ func relocLeakArms() []leakArm {
 // straight between the cards and one cancelled, and a second instance running
 // a block on the other card, closed after its moves. The arms that share a
 // prefix run a cached prompt each cycle whose card pages go home with their
-// blocks and come back. The picture input arm moves a picture input's blocks between
+// blocks and come back. The picture input arm moves the blocks a picture's rows cross between
 // pictures.
 //
 // VIOLATION SIGNATURE: a free skipped on a move path fails the cycle after
@@ -868,7 +868,7 @@ func relocLeakPrefix(t *testing.T, px *Instance, prefix []int32, devs []string, 
 	px.Reset()
 }
 
-// relocLeakPictureInput moves a picture input's blocks between the card and the CPU,
+// relocLeakPictureInput moves the blocks a picture's rows cross between the card and the CPU,
 // and between the cards, a picture encoded after each move.
 func relocLeakPictureInput(t *testing.T, cards int) {
 	const name = "synth-qwen2vl"
@@ -888,10 +888,10 @@ func relocLeakPictureInput(t *testing.T, cards int) {
 		}
 		rt := inputOf(s, jlm.FrontInputPixels)
 		nb := len(pixelGraphs(m).Blocks)
-		if err := placeInputOn(s, jlm.FrontInputPixels, g, devName(devs[0]), nb); err != nil {
+		if err := placeRangeOn(s, jlm.FrontInputPixels, g, devName(devs[0]), nb); err != nil {
 			t.Fatal(err)
 		}
-		if n := inputOn(s, rt); n != nb {
+		if n := rangeOn(s, rt); n != nb {
 			t.Fatalf("%d of the picture input's %d blocks placed: %s", n, nb, g.Err())
 		}
 		at, _ := s.DeviceOf(rt.frame.lo)
@@ -921,7 +921,7 @@ func relocLeakPictureInput(t *testing.T, cards int) {
 				move(c, other, "the picture input to the other card")
 				move(c, at, "the picture input back to the first card")
 			}
-			if n := inputOn(s, rt); n != nb {
+			if n := rangeOn(s, rt); n != nb {
 				t.Fatalf("cycle %d ends with %d of the picture input's %d blocks on the card", c, n, nb)
 			}
 			relocLeakCheck(t, g, sl, &base, c)

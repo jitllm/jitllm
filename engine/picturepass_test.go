@@ -373,13 +373,13 @@ func TestTwoPicturesAreTwoKeyRuns(t *testing.T) {
 	}
 }
 
-// TestAnInputsBlockPlansAreTheParents holds every block of every input's pass to a
+// TestBlockPlansAreTheModels holds every block of every input's pass to a
 // plan made from the model's config and the block's own facts, not from the
 // instance asking: two instances of different contexts plan each such block
 // field for field alike. The history's pool (Spec) is left out. A text
 // block's plan is the control: the two instances' differ, by their
 // contexts, so the comparison sees a plan taken from the instance.
-func TestAnInputsBlockPlansAreTheParents(t *testing.T) {
+func TestBlockPlansAreTheModels(t *testing.T) {
 	type arm struct {
 		name string
 		open func(*testing.T) *model.Model
@@ -411,7 +411,7 @@ func TestAnInputsBlockPlansAreTheParents(t *testing.T) {
 				}
 			}
 			if compared == 0 {
-				t.Fatal("no input's block was compared: the gate proved nothing")
+				t.Fatal("no block past the history was compared: the gate proved nothing")
 			}
 			t.Logf("%d blocks over %d inputs plan alike from two instances", compared, len(m.Inputs))
 		})
@@ -490,7 +490,7 @@ func (at pictureAtStep) run(arm func(*gpu.GPU), opts ...gpu.Option) error {
 	if err := s.SetDeviceLayers(gd, -1); err != nil {
 		t.Fatalf("%v (%s)", err, gd.Err())
 	}
-	if on := inputOn(s, inputOf(s, jlm.FrontInputPixels)); on != at.nb || s.GPULayers() != m.Cfg.NLayer {
+	if on := rangeOn(s, inputOf(s, jlm.FrontInputPixels)); on != at.nb || s.GPULayers() != m.Cfg.NLayer {
 		t.Fatalf("%d of the picture's %d blocks and %d of %d text blocks on %s: %s", on, at.nb, s.GPULayers(), m.Cfg.NLayer, at.dev, gd.Err())
 	}
 	f0, k0 := gd.Stats().UnformedAtStep, cardComposed(gd)

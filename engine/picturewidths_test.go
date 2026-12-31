@@ -13,13 +13,13 @@ import (
 	"github.com/jitllm/jitllm/nn"
 )
 
-// TestAPictureInputMovedBackFormsItsWidths: synth-gemma4v's blocks a picture runs through placed on
+// TestABlockMovedBackFormsItsWidths: synth-gemma4v's blocks a picture runs through placed on
 // a card, moved to the CPU and back (MoveBlocks), encode a picture as they
 // did before the move, bit for bit, and nothing is formed at a step. The move
 // back is a placement, and the card forms what a picture of each width reads
 // when it ends; it did not, and the picture's step met the grid table at its
 // 3232 rows unformed and declined the block.
-func TestAPictureInputMovedBackFormsItsWidths(t *testing.T) {
+func TestABlockMovedBackFormsItsWidths(t *testing.T) {
 	text, mm := testmodels.Path("synth-gemma4v.gguf"), testmodels.Path("mmproj-synth-gemma4v.gguf")
 	if !sourcePresent(text, mm) {
 		testmodels.Missing(t, "MODEL MISSING: %s and %s (see docs/testing.md) -- this gate proved nothing", text, mm)
@@ -47,10 +47,10 @@ func TestAPictureInputMovedBackFormsItsWidths(t *testing.T) {
 			defer s.Close()
 			s.SetDeviceFallback(false)
 			rt := inputOf(s, jlm.FrontInputPixels)
-			if err := placeInputOn(s, jlm.FrontInputPixels, g, devName(dev), nb); err != nil {
+			if err := placeRangeOn(s, jlm.FrontInputPixels, g, devName(dev), nb); err != nil {
 				t.Fatal(err)
 			}
-			if n := inputOn(s, rt); n != nb {
+			if n := rangeOn(s, rt); n != nb {
 				t.Fatalf("%d of the picture input's %d blocks placed on %s: %s", n, nb, dev, g.Err())
 			}
 			card, err := testEncodePicture(s, img)
@@ -61,8 +61,8 @@ func TestAPictureInputMovedBackFormsItsWidths(t *testing.T) {
 			if mv, err := s.MoveBlocks(base, base+nb, nn.CPU); err != nil || len(mv.Moved) != nb {
 				t.Fatalf("%d of the picture input's %d blocks moved to the CPU: %v", len(mv.Moved), nb, err)
 			}
-			if mv, err := s.MoveBlocks(base, base+nb, dev); err != nil || len(mv.Moved) != nb || inputOn(s, rt) != nb {
-				t.Fatalf("%d of the picture input's %d blocks moved back to %s, %d on it: %v", len(mv.Moved), nb, dev, inputOn(s, rt), err)
+			if mv, err := s.MoveBlocks(base, base+nb, dev); err != nil || len(mv.Moved) != nb || rangeOn(s, rt) != nb {
+				t.Fatalf("%d of the picture input's %d blocks moved back to %s, %d on it: %v", len(mv.Moved), nb, dev, rangeOn(s, rt), err)
 			}
 			again, err := testEncodePicture(s, img)
 			if err != nil {

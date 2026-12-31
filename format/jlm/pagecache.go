@@ -424,7 +424,7 @@ func (f *Frames) Drafts(n int) { f.addUses(2, n) }
 // used together counts per class, which a token's every block is; a page
 // whose block runs only for rows a request brings is not such a class -- a
 // model states several inputs, each reaching its own blocks -- so its pages
-// count one by one. A class counter there would heat every input's blocks
+// count one by one. A class counter there would heat the blocks every input's rows cross
 // whenever any one of them ran.
 func (f *Frames) UsePage(p int, n uint32) {
 	if f == nil || f.heat == nil || n == 0 || p < 0 || p >= len(f.heat) || f.class[p] != classOwn {

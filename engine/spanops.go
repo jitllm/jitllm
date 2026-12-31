@@ -233,7 +233,7 @@ func (s *Instance) inputPlaced(i int) error {
 			continue
 		}
 		if why := s.places[routeLanes].(nn.BlockRows).RowsServed(li); why != nn.DeclineServes {
-			return fmt.Errorf("model: the input's block %d does not run on the CPU: %v", li-r.First, why)
+			return fmt.Errorf("model: block %d of those the input's rows cross does not run on the CPU: %v", li-r.First, why)
 		}
 	}
 	return nil
@@ -519,7 +519,7 @@ func (s *Instance) pictureRows(i int, whole bool, dst, deep []float32) error {
 
 // pairRows is a decoded video pair's rows into dst and its taps' into deep:
 // both frames resized to sq's size, the video class's entry over the two,
-// then the input's blocks and head as a picture's square runs them.
+// then the blocks the input's rows cross and head as a picture's square runs them.
 func (s *Instance) pairRows(i int, sq model.Square, dst, deep []float32) error {
 	ops := &s.ops
 	r := s.m.Inputs[i]
@@ -543,7 +543,7 @@ func (s *Instance) pairRows(i int, sq model.Square, dst, deep []float32) error {
 }
 
 // squareRows runs square sq of input i, its request written: the entry's
-// class class over the picture's words, the input's blocks over the
+// class class over the picture's words, the blocks the input's rows cross over the
 // square's rows, the head into dst's rows from at, and each tap into
 // deep's.
 func (s *Instance) squareRows(i int, sq model.Square, class int, px uint8, words []uint32, dst, deep []float32, at int) error {
@@ -567,7 +567,7 @@ func (s *Instance) squareRows(i int, sq model.Square, class int, px uint8, words
 		}
 	}
 	if err := s.squareBlocks(i, sq.Gw, wins); err != nil {
-		return fmt.Errorf("model: running the input's blocks: %w", err)
+		return fmt.Errorf("model: running the blocks the input's rows cross: %w", err)
 	}
 	o := tg.SquareOut(sq) * D
 	if err := s.runPart(s.headPart(i, class), n, ops.blk, dst[at*D:], o); err != nil {
@@ -585,7 +585,7 @@ func (s *Instance) squareRows(i int, sq model.Square, class int, px uint8, words
 // squareBlocks runs input i's blocks over the rows of a gw x gh grid of
 // patches, the session's prefill over their block range: one key run in
 // which every row's keys are every row's, keeping no history, leaving the
-// last block's rows in blk, each run of blocks on the device that holds it.
+// last block's rows in blk, each placement run on the device that holds it.
 // Blocks that turn q and k read each row's cell of the grid from its
 // position and the request (the input's grid table, on a card the card's
 // own from the rows' cells and the grid's width gw); a windowed block
@@ -602,10 +602,10 @@ func (s *Instance) squareBlocks(i, gw int, wins []nn.KeyRun) error {
 	if tg.Table != nil && s.devIn(g.lo, g.hi) > 0 {
 		gc, ok := s.ld.(nn.GridCellsDevice)
 		if !ok || !gc.SetGridCells(ops.posTab, gw) {
-			return fmt.Errorf("the input's blocks turn by the picture's grid on a device that holds no grid table")
+			return fmt.Errorf("the blocks the input's rows cross turn by the picture's grid on a device that holds no grid table")
 		}
 	}
-	// The rows each tapped block leaves, which a run of blocks ending at
+	// The rows each tapped block leaves, which a placement run ending at
 	// that block writes back.
 	ops.taps = ops.taps[:0]
 	for j, blk := range tg.TapBlocks {
@@ -697,8 +697,8 @@ func (s *Instance) sizeRows(taps, n, e int) {
 }
 
 // windows is a gw x gh patch grid's windows as runs of its rows in their
-// nested order: the lead rows one run, then window by window; nil for an
-// input whose blocks attend the whole picture.
+// nested order: the lead rows one run, then window by window; nil where the
+// blocks attend the whole picture.
 func (s *Instance) windows(tg *model.InputGraphs, gw, gh int) []nn.KeyRun {
 	if tg.Window < 1 {
 		return nil
@@ -1109,10 +1109,10 @@ func (s *Instance) formsRows(i int, words []uint32, px uint8, dst []float32, liv
 }
 
 // spanBlock says block li is one an input's rows run through in a session's
-// prefill (squareBlocks): past the model's own, of an input whose blocks
-// the prefill runs over its rows, not as forms of their own.
+// prefill (squareBlocks): past the history, where the prefill runs the
+// blocks over the input's rows, not as forms of their own.
 func (s *Instance) spanBlock(li int) bool {
-	if s.inputCount() == 0 || !s.inputBlock(li) {
+	if s.inputCount() == 0 || !s.noHistory(li) {
 		return false
 	}
 	k := s.callOf(li)
@@ -1121,7 +1121,7 @@ func (s *Instance) spanBlock(li int) bool {
 
 // cfgAt is the configuration block li runs at: its geometry's.
 func (s *Instance) cfgAt(li int) *model.Config {
-	if s.inputBlock(li) {
+	if s.noHistory(li) {
 		if k := s.callOf(li); k > 0 {
 			return s.m.Cfg.Inputs[k-1]
 		}
@@ -1130,9 +1130,9 @@ func (s *Instance) cfgAt(li int) *model.Config {
 }
 
 // kvOf is the k and v block li writes and reads in the bound session: the
-// transient ones of an input's block, the session's history for any other.
+// transient ones of a block an input's rows cross, the session's history for any other.
 func (s *Instance) kvOf(li int) *kvCache {
-	if s.inputBlock(li) {
+	if s.noHistory(li) {
 		if k := s.callOf(li); k > 0 && s.inputCount() > 0 {
 			return s.transientKV(k)
 		}

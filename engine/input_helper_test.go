@@ -51,7 +51,7 @@ type chainRec struct {
 	From        []int32
 }
 
-// tapRec is a program over the rows the input's block Block leaves.
+// tapRec is a program over the rows the block the input's rows cross Block leaves.
 type tapRec struct{ Block int32 }
 
 // storedOps is a stored front program's input op's and output op's
@@ -182,11 +182,11 @@ func pixelGraphs(m *model.Model) *model.InputGraphs { return graphsOf(m, jlm.Fro
 func pcmGraphs(m *model.Model) *model.InputGraphs   { return graphsOf(m, jlm.FrontInputSamples) }
 func rowsGraphs(m *model.Model) *model.InputGraphs  { return graphsOf(m, jlm.FrontInputRows) }
 
-// inputCall is the instance's input reading one kind as a test reads it: the
+// rowsEntry is the instance's input reading one kind as a test reads it: the
 // input, its blocks' geometry, its parts' indices among the instance's parts
 // over rows, the CPU device's parts over rows, the transient k and v of its
 // blocks in the bound session, and the frame's scratch its ops run in.
-type inputCall struct {
+type rowsEntry struct {
 	*inputOps
 	s       *Instance
 	i       int
@@ -208,13 +208,13 @@ type inputCall struct {
 
 // inputOf is the instance's input reading inputs of kind k, nil where it has
 // none or cannot run it.
-func inputOf(s *Instance, k string) *inputCall {
+func inputOf(s *Instance, k string) *rowsEntry {
 	i := s.m.InputOf(k)
 	if i < 0 || i >= len(s.inputErrs) || s.inputErrs[i] != nil {
 		return nil
 	}
 	r := s.m.Inputs[i]
-	tr := &inputCall{inputOps: &s.ops, s: s, i: i, graphs: r, base: r.First, frame: inputGeom(s.m, i), cpuRows: s.rowsRunner,
+	tr := &rowsEntry{inputOps: &s.ops, s: s, i: i, graphs: r, base: r.First, frame: inputGeom(s.m, i), cpuRows: s.rowsRunner,
 		steps: s.ops.motion, lease: &s.lease, encodes: s.ops.ran, headAt: s.headPart(i, -1)}
 	if tr.frame.hi > tr.frame.lo {
 		tr.kv = s.transientKV(1 + i)
@@ -247,21 +247,21 @@ func inputOf(s *Instance, k string) *inputCall {
 	return tr
 }
 
-func (tr *inputCall) size(n, e int) { tr.s.sizeRows(len(tr.graphs.Taps), n, e) }
+func (tr *rowsEntry) size(n, e int) { tr.s.sizeRows(len(tr.graphs.Taps), n, e) }
 
-func (tr *inputCall) entry(runs []uint8, class int, px uint8, words []uint32, n int, rows []float32) error {
+func (tr *rowsEntry) entry(runs []uint8, class int, px uint8, words []uint32, n int, rows []float32) error {
 	return tr.s.inputEntry(tr.i, runs, class, px, words, n, rows)
 }
 
-func (tr *inputCall) squareRequest(pl model.PictureLayout, sq model.Square, a graph.Attrs, squares int) {
+func (tr *rowsEntry) squareRequest(pl model.PictureLayout, sq model.Square, a graph.Attrs, squares int) {
 	tr.s.squareRequest(pl, sq, a, squares)
 }
 
-func (tr *inputCall) stages(_ *model.InputGraphs, ps *model.PictureSquares, words []uint32, pl model.PictureLayout) ([]uint32, model.PictureLayout, error) {
+func (tr *rowsEntry) stages(_ *model.InputGraphs, ps *model.PictureSquares, words []uint32, pl model.PictureLayout) ([]uint32, model.PictureLayout, error) {
 	return tr.s.stages(tr.i, ps, words, pl)
 }
 
-func (tr *inputCall) resized(_ *model.InputGraphs, words []uint32, pl model.PictureLayout, sq model.Square) ([]uint32, model.PictureLayout, error) {
+func (tr *rowsEntry) resized(_ *model.InputGraphs, words []uint32, pl model.PictureLayout, sq model.Square) ([]uint32, model.PictureLayout, error) {
 	return tr.s.resized(tr.i, words, pl, sq)
 }
 
@@ -390,7 +390,7 @@ func setPair(sp *model.Span, a, b image.Image) {
 }
 
 // decodePicture is img's words and layout in the frame's scratch.
-func decodePicture(tr *inputCall, img image.Image) ([]uint32, model.PictureLayout, error) {
+func decodePicture(tr *rowsEntry, img image.Image) ([]uint32, model.PictureLayout, error) {
 	if err := (&model.PictureInput{Img: img}).Decode(&tr.in); err != nil {
 		return nil, model.PictureLayout{}, err
 	}
@@ -468,9 +468,9 @@ func (t *inputTable) Kept() func() {
 	return func() { t.c.Front.Graphs, t.c.Blocks.Of, t.c.Blocks.Graphs = front, of, gs }
 }
 
-// inputBlocks is input tr's blocks: those its rows run through in a prefill,
+// spanRange is input tr's blocks: those its rows run through in a prefill,
 // or the blocks it runs as forms over their own rows.
-func inputBlocks(s *Instance, tr *inputCall) (int, int) {
+func spanRange(s *Instance, tr *rowsEntry) (int, int) {
 	if len(tr.chainAt) > 0 {
 		lo := s.rowParts[tr.chainAt[0]].block
 		return lo, lo + len(tr.chainAt)
@@ -487,10 +487,10 @@ func onDevice(s *Instance, li int) bool {
 	return s.devAt(li)
 }
 
-// inputOn is how many of input tr's blocks a device holds, from its first on:
+// rangeOn is how many of input tr's blocks a device holds, from its first on:
 // the input's seam.
-func inputOn(s *Instance, tr *inputCall) int {
-	lo, hi := inputBlocks(s, tr)
+func rangeOn(s *Instance, tr *rowsEntry) int {
+	lo, hi := spanRange(s, tr)
 	n := 0
 	for li := lo; li < hi && onDevice(s, li); li++ {
 		n++
@@ -498,11 +498,12 @@ func inputOn(s *Instance, tr *inputCall) int {
 	return n
 }
 
-// placeInputOn puts the first n blocks of the input reading k on the card d
+// placeRangeOn puts the first n blocks the rows of the input reading k cross
+// on the card d
 // names name and the rest on the CPU device, the instance attached to d
 // with none of its blocks first where it is not: the blocks move as any
 // block does (MoveBlocks).
-func placeInputOn(s *Instance, k string, d nn.LayerDevice, name string, n int) error {
+func placeRangeOn(s *Instance, k string, d nn.LayerDevice, name string, n int) error {
 	if mt, ok := d.(nn.ModelTier); ok {
 		d = mt.ForModel(s.m.Id)
 	}
@@ -515,7 +516,7 @@ func placeInputOn(s *Instance, k string, d nn.LayerDevice, name string, n int) e
 	if tr == nil {
 		return fmt.Errorf("the instance runs no input reading %v", k)
 	}
-	lo, hi := inputBlocks(s, tr)
+	lo, hi := spanRange(s, tr)
 	if n > 0 {
 		mv, err := s.MoveBlocks(lo, lo+n, name)
 		if err != nil {
@@ -536,14 +537,14 @@ func placeInputOn(s *Instance, k string, d nn.LayerDevice, name string, n int) e
 // chainBlock runs block j of input tr, which runs as one form over its own
 // rows, from in into out where it is placed, its tensors w on the CPU
 // device.
-func chainBlock(tr *inputCall, j int, w nn.Tensors, in, out []float32) error {
+func chainBlock(tr *rowsEntry, j int, w nn.Tensors, in, out []float32) error {
 	g := tr.graphs.Blocks[j]
 	return tr.s.runRows(tr.chainAt[j], tr.base+j, g.Values[g.In[0]].Rows, w, nil, out, 0, [][]float32{in})
 }
 
 // inCall runs the instance at input tr's geometry, as its prefill runs the
-// input's blocks, until the function it returns.
-func inCall(s *Instance, tr *inputCall) func() {
+// blocks its rows cross, until the function it returns.
+func inCall(s *Instance, tr *rowsEntry) func() {
 	s.geo = 1 + tr.i
 	return func() { s.geo = 0 }
 }

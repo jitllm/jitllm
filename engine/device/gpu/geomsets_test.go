@@ -8,8 +8,8 @@ import (
 	"github.com/jitllm/jitllm/nn"
 )
 
-// TestNonCausalBlocksOfTwoGeometriesRunOnOneCard places a picture input whose blocks
-// attend at two geometries -- 4 heads of 64 and 2 heads of 128 over one
+// TestNonCausalBlocksOfTwoGeometriesRunOnOneCard places blocks a picture's rows
+// cross that attend at two geometries -- 4 heads of 64 and 2 heads of 128 over one
 // residual -- on one card. Each block runs in its geometry's set, a picture's
 // rows are reserved in both, a call over every block is cut where the set
 // changes and runs, and the card holds nothing once it closes. Declined by
@@ -64,27 +64,27 @@ func TestNonCausalBlocksOfTwoGeometriesRunOnOneCard(t *testing.T) {
 	}
 }
 
-// TestTwoCallsOfOneGeometryHoldTheirOwnSets places the blocks two inputs'
-// rows run through -- the same attention geometry, entered by different
-// blocks (nn.LayerPlan.Enters) -- on one card. Each input's call is one
-// whole call and sizes its own scratch set: a picture reserved in one does
-// not resize the other, and each runs. Keyed by the kind of input instead,
-// the two carried one flag between them, shared one set, and sized it to
-// whichever call came last.
+// TestBlocksEnteredApartHoldTheirOwnSets places two pairs of blocks -- the
+// same attention geometry, their rows entered by different blocks
+// (nn.LayerPlan.Enters) -- on one card. Each pair sizes its own scratch set:
+// a picture reserved in one does not resize the other, and each runs. Keyed
+// by the kind of input instead, the two carried one flag between them,
+// shared one set, and sized it to whichever pair ran last.
 //
-// The violation is in the test: one input's blocks, which do share a set.
-func TestTwoCallsOfOneGeometryHoldTheirOwnSets(t *testing.T) {
+// The violation is in the test: blocks entered by one block, which do share
+// a set.
+func TestBlocksEnteredApartHoldTheirOwnSets(t *testing.T) {
 	a := vitPlan()
 	a.MaxSeq, a.Enters = 4096, 24
 	b := vitPlan()
 	b.MaxSeq, b.Enters = 4096, 48
-	if geoOf(a) == geoOf(b) || sameCall(geoOf(a), geoOf(b)) {
-		t.Fatalf("two inputs' blocks at one geometry key one call's set %v", geoOf(a))
+	if geoOf(a) == geoOf(b) || sameEnters(geoOf(a), geoOf(b)) {
+		t.Fatalf("blocks entered apart at one geometry key one set %v", geoOf(a))
 	}
 	one := *b
 	one.Enters = a.Enters
-	if geoOf(a) != geoOf(&one) || !sameCall(geoOf(a), geoOf(&one)) {
-		t.Fatalf("one input's blocks at one geometry key two sets, %v and %v", geoOf(a), geoOf(&one))
+	if geoOf(a) != geoOf(&one) || !sameEnters(geoOf(a), geoOf(&one)) {
+		t.Fatalf("blocks entered by one block at one geometry key two sets, %v and %v", geoOf(a), geoOf(&one))
 	}
 	plans := []*nn.LayerPlan{a, a, b, b}
 	ws := append(vitBlocks(a, 2), vitBlocks(b, 2)...)
@@ -101,7 +101,7 @@ func TestTwoCallsOfOneGeometryHoldTheirOwnSets(t *testing.T) {
 	}
 	ka, kb := dt.layers[0].geo, dt.layers[2].geo
 	if ka == kb || dt.layers[1].geo != ka || dt.layers[3].geo != kb {
-		t.Fatalf("two inputs' blocks run in sets %v %v %v %v", ka, dt.layers[1].geo, kb, dt.layers[3].geo)
+		t.Fatalf("blocks entered apart run in sets %v %v %v %v", ka, dt.layers[1].geo, kb, dt.layers[3].geo)
 	}
 	g.prewarmPromptWidths()
 	const n = 3000
@@ -109,16 +109,16 @@ func TestTwoCallsOfOneGeometryHoldTheirOwnSets(t *testing.T) {
 		t.Fatalf("a picture of %d rows refused: %s", n, g.Err())
 	}
 	if c := dt.rowSetOf(ka).cap; c < n {
-		t.Fatalf("the first input's set holds %d rows for a call of %d", c, n)
+		t.Fatalf("the first pair's set holds %d rows for a call of %d", c, n)
 	}
 	if c := dt.rowSetOf(kb).cap; c >= n {
-		t.Fatalf("the second input's set grew to %d rows with the first's", c)
+		t.Fatalf("the second pair's set grew to %d rows with the first's", c)
 	}
 	if !g.ReserveRows(2, n) {
-		t.Fatalf("the second input's %d rows refused: %s", n, g.Err())
+		t.Fatalf("the second pair's %d rows refused: %s", n, g.Err())
 	}
 	if c := dt.rowSetOf(kb).cap; c < n {
-		t.Fatalf("the second input's set holds %d rows for a call of %d", c, n)
+		t.Fatalf("the second pair's set holds %d rows for a call of %d", c, n)
 	}
 	cs := make([]float32, a.NEmbd)
 	for _, r := range [][2]int{{0, 2}, {2, 4}} {

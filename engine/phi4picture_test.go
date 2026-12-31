@@ -153,10 +153,10 @@ func TestPhi4PictureInputMatchesTransformers(t *testing.T) {
 	}
 }
 
-// TestPhi4PictureInputRunsOnTheCard places synth-phi4v's picture input on each device,
+// TestPhi4PictureRunsOnTheCard places synth-phi4v's picture input on each device,
 // every block and then half of them, and holds the picture's rows to the
 // CPU device's.
-func TestPhi4PictureInputRunsOnTheCard(t *testing.T) {
+func TestPhi4PictureRunsOnTheCard(t *testing.T) {
 	const name = "synth-phi4v"
 	raw, err := os.ReadFile(filepath.Join("..", "testdata", "golden", "phi4v", name+".json"))
 	if err != nil {

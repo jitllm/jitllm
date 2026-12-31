@@ -145,10 +145,10 @@ func TestPixtralPictureInputMatchesTransformers(t *testing.T) {
 	}
 }
 
-// TestPixtralPictureInputRunsOnTheCard places synth-pixtral's picture input on each device,
+// TestPixtralPictureRunsOnTheCard places synth-pixtral's picture input on each device,
 // every block and then half of them, and holds the picture's rows, breaks
 // and all, to the CPU device's.
-func TestPixtralPictureInputRunsOnTheCard(t *testing.T) {
+func TestPixtralPictureRunsOnTheCard(t *testing.T) {
 	m, g := openPixtral(t)
 	defer m.Close()
 	pictureInputRunsOnTheCard(t, m, rgbPicture(g.Image.RGB, g.Image.W, g.Image.H), nil, 0, WithKVF16(false))

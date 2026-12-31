@@ -15,14 +15,14 @@ import (
 	"github.com/jitllm/jitllm/model"
 )
 
-// TestAPictureInputPagesOnTheCard is the paging principle for a picture input on a card
+// aPicturePagesOnTheListedCard, an arm of TestBlocksPageOnTheListedCard, is the paging principle for a picture input on a card
 // listed alone (WithDevices(card), the CPU not listed): its blocks placed
 // streamed on the card (Place.Stream) page through the card's slots under a
 // budget half the picture input below what the resident card spends, and two
 // encodes give the resident card's rows; the CPU's frames read no page and
 // hold none. SmolVLM-256M's picture input is real: a fixture's is a few hundred
 // kilobytes, which the card's slack absorbs.
-func TestAPictureInputPagesOnTheCard(t *testing.T) {
+func aPicturePagesOnTheListedCard(t *testing.T) {
 	text, mm := testmodels.Path("SmolVLM-256M-Instruct-Q8_0.gguf"), testmodels.Path("mmproj-SmolVLM-256M-Instruct-Q8_0.gguf")
 	if !sourcePresent(text, mm) {
 		testmodels.Missing(t, "MODEL MISSING: %s and %s (see docs/testing.md) -- this gate proved nothing", text, mm)
@@ -82,7 +82,7 @@ func TestAPictureInputPagesOnTheCard(t *testing.T) {
 					return a, err
 				}
 				a.again = slices.Clone(rows)
-				if nb, on := len(pixelGraphs(m).Blocks), inputOn(s, inputOf(s, jlm.FrontInputPixels)); on != nb {
+				if nb, on := len(pixelGraphs(m).Blocks), rangeOn(s, inputOf(s, jlm.FrontInputPixels)); on != nb {
 					t.Fatalf("budget %d: %d of the picture input's %d blocks on %s, the CPU not listed (%s)", budget, on, nb, dev, g.Err())
 				}
 				if n, held := s.fr.ChunksIn(), s.fr.RetainedPages(); n != 0 || held != 0 {

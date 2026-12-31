@@ -231,7 +231,7 @@ func (k *Kernel) fuseLoops(a, b int) {
 	}
 	var keep []Store
 	for _, s := range k.Stores {
-		if !(s.Run && s.At == a && len(keep) > 0 && runOf(keep, a)) {
+		if !(s.Run && s.At == a && len(keep) > 0 && runsLoop(keep, a)) {
 			keep = append(keep, s)
 		}
 	}
@@ -253,8 +253,8 @@ func (k *Kernel) fuseLoops(a, b int) {
 	}
 }
 
-// runOf reports whether stores already run loop a.
-func runOf(ss []Store, a int) bool {
+// runsLoop reports whether stores already run loop a.
+func runsLoop(ss []Store, a int) bool {
 	for _, s := range ss {
 		if s.At == a && !s.Barrier {
 			return true

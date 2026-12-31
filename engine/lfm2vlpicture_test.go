@@ -271,10 +271,10 @@ func lfm2Lay(t *testing.T, m *model.Model, g *pictureE2EGolden, rows []float32, 
 	return out
 }
 
-// TestLFM2VLPictureInputRunsOnTheCard places synth-lfm2vl's picture input on each device,
+// TestLFM2VLPictureRunsOnTheCard places synth-lfm2vl's picture input on each device,
 // every block and then half of them, and holds the tiled picture's rows,
 // markers and all, to the CPU device's.
-func TestLFM2VLPictureInputRunsOnTheCard(t *testing.T) {
+func TestLFM2VLPictureRunsOnTheCard(t *testing.T) {
 	m, _, base := openLFM2VL(t)
 	defer m.Close()
 	f, err := os.Open(base + ".png")

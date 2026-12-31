@@ -116,13 +116,13 @@ func TestAPictureInputComposesOnTheCPU(t *testing.T) {
 	}
 }
 
-// TestAPictureInputBlocksArePagedBlocks: the picture input's blocks are blocks
+// smolVLMPagesItsBlocks, an arm of TestPagingDoesNotChangeTheAnswer: the blocks a picture's rows cross are blocks
 // of the model's space after its text blocks, each paged in from its own page
 // of the container's vision array with its matrices bound to the frame it
 // landed in. Under a budget of one block, paging a second block evicts the
 // first, and paging the first back binds its matrices again. The text half of
 // the container answers a prompt as the text model alone does, bit for bit.
-func TestAPictureInputBlocksArePagedBlocks(t *testing.T) {
+func smolVLMPagesItsBlocks(t *testing.T) {
 	path := testmodels.Path("SmolVLM-256M-Instruct-Q8_0.gguf")
 	mm := testmodels.Path("mmproj-SmolVLM-256M-Instruct-Q8_0.gguf")
 	if !sourcePresent(path, mm) {
@@ -615,13 +615,13 @@ func (d *ycbcrDst) Set(x, y int, c color.Color) {
 	d.Y[d.YOffset(x, y)], d.Cb[d.COffset(x, y)], d.Cr[d.COffset(x, y)] = yy, cb, cr
 }
 
-// TestANarrowPictureInputRunsOnTheCard encodes a picture through synth-janus's
+// TestAPictureThroughNarrowBlocksRunsOnTheCard encodes a picture through synth-janus's
 // picture input, whose largest grid (16 rows) is narrower than a composed history
 // page, with every block a picture runs through on each card: the rows sit within the
 // reduction-order band of the CPU device's. A pair allocated for its 17
 // positions while its parts wrote keys at a page's stride put them 7e-2 to
 // 1.9e-1 away and corrupted the process's heap.
-func TestANarrowPictureInputRunsOnTheCard(t *testing.T) {
+func TestAPictureThroughNarrowBlocksRunsOnTheCard(t *testing.T) {
 	path, mm := testmodels.Path("synth-janus.gguf"), testmodels.Path("mmproj-synth-janus.gguf")
 	if !sourcePresent(path, mm) {
 		testmodels.Missing(t, "MODEL MISSING: %s and %s (see docs/testing.md) -- this gate proved nothing", path, mm)
@@ -659,7 +659,7 @@ func TestANarrowPictureInputRunsOnTheCard(t *testing.T) {
 			if err := s.SetDevice(g); err != nil {
 				t.Fatal(err)
 			}
-			if n := inputOn(s, inputOf(s, jlm.FrontInputPixels)); n != len(pixelGraphs(m).Blocks) {
+			if n := rangeOn(s, inputOf(s, jlm.FrontInputPixels)); n != len(pixelGraphs(m).Blocks) {
 				t.Fatalf("%d of the picture input's %d blocks placed on %s: %s", n, len(pixelGraphs(m).Blocks), dev, g.Err())
 			}
 			for range 3 {
@@ -677,14 +677,14 @@ func TestANarrowPictureInputRunsOnTheCard(t *testing.T) {
 	}
 }
 
-// TestAPictureInputRunsOnTheCard places an instance of SmolVLM on each device,
+// TestAPictureRunsOnTheCard places an instance of SmolVLM on each device,
 // which offers the card every block a picture runs through: all 12 are placed there, the
 // picture's rows sit within the reduction-order band of the CPU device's
 // (an NMSE of 1e-3 over the 64 rows the head writes), and the description
 // still names the yellow disc where a blank grey picture's does not. A half
 // seam -- the picture input's first 6 blocks on the card, the rest on the CPU device
 // through the prefill -- sits in the band too.
-func TestAPictureInputRunsOnTheCard(t *testing.T) {
+func TestAPictureRunsOnTheCard(t *testing.T) {
 	m, img := openSmolVLM(t)
 	defer m.Close()
 	host := testInstance(t, m, 256)
@@ -708,16 +708,16 @@ func TestAPictureInputRunsOnTheCard(t *testing.T) {
 				t.Fatal(err)
 			}
 			rt := inputOf(s, jlm.FrontInputPixels)
-			if n := inputOn(s, rt); n != len(pixelGraphs(m).Blocks) {
+			if n := rangeOn(s, rt); n != len(pixelGraphs(m).Blocks) {
 				t.Fatalf("%d of the picture input's %d blocks placed on %s: %s", n, len(pixelGraphs(m).Blocks), dev, g.Err())
 			}
 			half := testInstance(t, m, 256)
 			defer half.Close()
 			half.SetDeviceFallback(false)
-			if err := placeInputOn(half, jlm.FrontInputPixels, g, devName(dev), len(pixelGraphs(m).Blocks)/2); err != nil {
+			if err := placeRangeOn(half, jlm.FrontInputPixels, g, devName(dev), len(pixelGraphs(m).Blocks)/2); err != nil {
 				t.Fatal(err)
 			}
-			if n := inputOn(half, inputOf(half, jlm.FrontInputPixels)); n != len(pixelGraphs(m).Blocks)/2 {
+			if n := rangeOn(half, inputOf(half, jlm.FrontInputPixels)); n != len(pixelGraphs(m).Blocks)/2 {
 				t.Fatalf("%d of the picture input's %d blocks placed on %s for a half seam", n, len(pixelGraphs(m).Blocks), dev)
 			}
 			hgot, err := testEncodePicture(half, img)
@@ -788,7 +788,7 @@ func TestAPictureInputRunsOnTheCard(t *testing.T) {
 				grey.Pix[i] = 128
 			}
 			pic, none := ask(img), ask(grey)
-			t.Logf("%s: %d blocks a picture runs through placed; NMSE %.3e from the CPU device's rows", dev, inputOn(s, rt), num/den)
+			t.Logf("%s: %d blocks a picture runs through placed; NMSE %.3e from the CPU device's rows", dev, rangeOn(s, rt), num/den)
 			t.Logf("picture %q", pic)
 			t.Logf("blank   %q", none)
 			if !strings.Contains(pic, "yellow") {
@@ -889,13 +889,13 @@ func TestInternVLPictureInputSeesThePicture(t *testing.T) {
 	}
 }
 
-// TestTinyOpenJevPictureInputRunsOnTheCard places tinyopenjev-for-testing's
+// TestTinyOpenJevPictureRunsOnTheCard places tinyopenjev-for-testing's
 // 144-wide picture input, whose blocks read their rows widened with zeros by
 // matrices stored 160 inputs wide, on each device: both blocks there, then
 // a half seam (the first block on the card, the second on the CPU device);
 // each time the picture's rows sit within the reduction-order band of the
 // CPU device's (an NMSE of 1e-3).
-func TestTinyOpenJevPictureInputRunsOnTheCard(t *testing.T) {
+func TestTinyOpenJevPictureRunsOnTheCard(t *testing.T) {
 	text := testmodels.Path(filepath.Join("openjev", "tinyopenjev-for-testing-Q8_0.gguf"))
 	mm := testmodels.Path(filepath.Join("openjev", "mmproj-tinyopenjev-for-testing-Q8_0.gguf"))
 	if !sourcePresent(text, mm) {
@@ -928,10 +928,10 @@ func TestTinyOpenJevPictureInputRunsOnTheCard(t *testing.T) {
 			for _, on := range []int{n, n / 2} {
 				s := testInstance(t, m, 2048)
 				s.SetDeviceFallback(false)
-				if err := placeInputOn(s, jlm.FrontInputPixels, g, devName(dev), on); err != nil {
+				if err := placeRangeOn(s, jlm.FrontInputPixels, g, devName(dev), on); err != nil {
 					t.Fatal(err)
 				}
-				if got := inputOn(s, inputOf(s, jlm.FrontInputPixels)); got != on {
+				if got := rangeOn(s, inputOf(s, jlm.FrontInputPixels)); got != on {
 					t.Fatalf("%d of the picture input's %d blocks placed on %s, want %d: %s", got, n, dev, on, g.Err())
 				}
 				got, err := testEncodePicture(s, img)

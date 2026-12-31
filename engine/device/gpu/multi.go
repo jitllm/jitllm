@@ -245,7 +245,7 @@ func (g *GPU) firstFor(li int) *devTier {
 }
 
 // from is the first device block li is offered to for session sid: the one
-// holding the highest block below li, where the run of blocks it ends was
+// holding the highest block below li, where the placement run it ends was
 // placed, so a device's blocks stay one contiguous run; the first device
 // where none is placed. Callers hold g.mu.
 func (g *GPU) from(sid uint64, li int) int {
@@ -4026,7 +4026,7 @@ func (g *GPU) Placed() []int {
 
 // Crossings is how many times a token's residual stream has to come back to the
 // host because the next block is on a different DEVICE. A device holds one
-// contiguous run of blocks (prepLayer), so it is (devices holding a block - 1).
+// contiguous placement run (prepLayer), so it is (devices holding a block - 1).
 //
 // It was (runs - 1), and runsInto cuts a run at a change of scratch set as well
 // as at a change of device: on a hybrid attending at one geometry and

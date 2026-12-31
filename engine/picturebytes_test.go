@@ -9,7 +9,7 @@ import (
 	"github.com/jitllm/jitllm/model"
 )
 
-// TestPictureInputBlocksGiveTheCardItsBytesBack holds a chained picture input -- Gemma 3n's
+// TestChainedBlocksGiveTheCardItsBytesBack holds a chained picture input -- Gemma 3n's
 // picture input and d1-omni's clip input -- to the card's bytes: blocks
 // placed on it raise them, blocks moved off give exactly those bytes back,
 // a closed instance leaves the card at the bytes it held before it, and the
@@ -20,14 +20,14 @@ import (
 // back. The violation is the state this fix left: a part held after its
 // placement let it go, which the first moved-off check reads as the bytes
 // that never came back.
-func TestPictureInputBlocksGiveTheCardItsBytesBack(t *testing.T) {
+func TestChainedBlocksGiveTheCardItsBytesBack(t *testing.T) {
 	t.Run("gemma3nv", func(t *testing.T) {
 		m := openGemma3nV(t)
 		defer m.Close()
 		_, img := readG3nv(t)
 		chainGivesItsBytesBack(t, m, len(pixelGraphs(m).Blocks), 64,
 			func(s *Instance, d *gpu.GPU, at string, n int) error {
-				return placeInputOn(s, jlm.FrontInputPixels, d, at, n)
+				return placeRangeOn(s, jlm.FrontInputPixels, d, at, n)
 			},
 			func(s *Instance) ([]float32, error) { return testEncodePicture(s, img) })
 	})
@@ -37,7 +37,7 @@ func TestPictureInputBlocksGiveTheCardItsBytesBack(t *testing.T) {
 		clip, _ := voiceClip(t)
 		chainGivesItsBytesBack(t, m, len(pcmGraphs(m).Blocks), 256,
 			func(s *Instance, d *gpu.GPU, at string, n int) error {
-				return placeInputOn(s, jlm.FrontInputSamples, d, at, n)
+				return placeRangeOn(s, jlm.FrontInputSamples, d, at, n)
 			},
 			func(s *Instance) ([]float32, error) { return testEncodeClip(s, clip) })
 	})

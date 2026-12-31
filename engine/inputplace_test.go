@@ -9,11 +9,11 @@ import (
 )
 
 // placedBlocks is how many of run tr's blocks sit on a device.
-func placedBlocks(s *Instance, tr *inputCall) int {
+func placedBlocks(s *Instance, tr *rowsEntry) int {
 	if tr == nil {
 		return -1
 	}
-	lo, hi := inputBlocks(s, tr)
+	lo, hi := spanRange(s, tr)
 	n := 0
 	for li := lo; li < hi; li++ {
 		if onDevice(s, li) {
@@ -23,16 +23,16 @@ func placedBlocks(s *Instance, tr *inputCall) int {
 	return n
 }
 
-// TestEveryInputsBlocksMoveWithTheInstance places a model's instance on a card
-// (SetDeviceLayers) and counts each of its inputs' blocks on it: every block
+// TestEveryBlockMovesWithTheInstance places a model's instance on a card
+// (SetDeviceLayers) and counts each of the blocks its inputs' rows cross on it: every block
 // the picture, the clip and the denoiser's rows run through moves, like any
 // block that keeps a history.
 //
-// There is no cap of their own to pass: a run's blocks compete for the
+// There is no cap of their own to pass: the blocks compete for the
 // device's budget through the one offer path, so what moves is what the
 // device had room for and nothing else. A cap would have been a second
 // placement knob for one kind of block, which is the shape this removes.
-func TestEveryInputsBlocksMoveWithTheInstance(t *testing.T) {
+func TestEveryBlockMovesWithTheInstance(t *testing.T) {
 	type arm struct {
 		name string
 		open func(*testing.T) (*model.Model, []Option)
@@ -88,7 +88,7 @@ func TestEveryInputsBlocksMoveWithTheInstance(t *testing.T) {
 						}
 						if n := s.GPULayers(); n != own {
 							s.Close()
-							t.Fatalf("the instance counts %d blocks on %s, and %d of its own %d are there: an input's blocks are counted in its call (frame [%d, %d) of %d routes; %v)",
+							t.Fatalf("the instance counts %d blocks on %s, and %d of its own %d are there: the blocks an input's rows cross are counted in its call (frame [%d, %d) of %d routes; %v)",
 								n, dev, own, m.Cfg.NLayer, s.lo, s.hi, len(s.blockRoutes), gd.Err())
 						}
 						if r := inputOf(s, jlm.FrontInputRows); r != nil && r.steps != nil {
@@ -116,9 +116,9 @@ func TestEveryInputsBlocksMoveWithTheInstance(t *testing.T) {
 	}
 }
 
-// TestAnInputReadsItsOwnStatement holds the clip input's instance to the
+// TestAnInputReadsItsOwnProgram holds the clip input's instance to the
 // clip input's sizes, graphs and statement, not the picture input's.
-func TestAnInputReadsItsOwnStatement(t *testing.T) {
+func TestAnInputReadsItsOwnProgram(t *testing.T) {
 	m := d1OmniOpen(t)
 	defer m.Close()
 	s := testInstance(t, m, 64)
@@ -134,22 +134,22 @@ func TestAnInputReadsItsOwnStatement(t *testing.T) {
 	if sg := inputRecOf(m, jlm.FrontInputSamples); sg != nil {
 		af = int(sg.NFFN)
 	}
-	if a.in == nil || a.in != pcmGraphs(m) {
+	if a.entered == nil || a.entered != pcmGraphs(m) {
 		t.Fatal("the input reading samples is not over its own graphs")
 	}
 	if pe == ae && pf == af {
 		t.Fatal("the two runs share their sizes: the arm cannot tell them apart")
 	}
 	if a.c.NEmbd != int(ae) || a.c.NFFN != af || a.c.NLayer != inputOf(s, jlm.FrontInputSamples).base+an {
-		t.Fatalf("the clip run's config is %d wide, %d ffn, %d layers; the run states %d, %d, %d",
+		t.Fatalf("the clip input's config is %d wide, %d ffn, %d layers; the program states %d, %d, %d",
 			a.c.NEmbd, a.c.NFFN, a.c.NLayer, ae, af, inputOf(s, jlm.FrontInputSamples).base+an)
 	}
 }
 
-// TestAnInputsBlocksTurnByTheirOwnRotary gives an instance over blocks of an
+// TestBlocksTurnByTheirOwnRotary gives an instance over blocks of an
 // input that states no rotary and no table, in a model whose picture input
 // states both: it composes none.
-func TestAnInputsBlocksTurnByTheirOwnRotary(t *testing.T) {
+func TestBlocksTurnByTheirOwnRotary(t *testing.T) {
 	m, _, opts := openQVLPictures(t, "synth-qwen2vl")
 	defer m.Close()
 	s := testInstance(t, m, 64, opts...)
@@ -160,7 +160,7 @@ func TestAnInputsBlocksTurnByTheirOwnRotary(t *testing.T) {
 	if len(vis.rotaries()) == 0 || len(vis.tableGraphs()) == 0 || len(vis.gridPlanes()) == 0 || len(vis.tablePlanes(0)) == 0 {
 		t.Fatal("the picture input states no rotary or table: the arm cannot tell the inputs apart")
 	}
-	bare := blockGeom{m: m, c: vis.c, lo: m.HistoryBlocks(), in: &model.InputGraphs{}}
+	bare := blockGeom{m: m, c: vis.c, lo: m.HistoryBlocks(), entered: &model.InputGraphs{}}
 	if got := bare.rotaries(); len(got) != 0 {
 		t.Fatalf("an input that states no rotary turns by %d of the picture input's", len(got))
 	}
@@ -176,7 +176,7 @@ func TestAnInputsBlocksTurnByTheirOwnRotary(t *testing.T) {
 }
 
 // TestEveryEncoderBlockIsWindowless asks every block's window of a model
-// with an clip input, the picture input's blocks and the audio's alike.
+// with an clip input, the blocks a picture's rows cross and the audio's alike.
 func TestEveryEncoderBlockIsWindowless(t *testing.T) {
 	m := d1OmniOpen(t)
 	defer m.Close()

@@ -80,16 +80,16 @@ func pictureInputRunsOnTheCard(t *testing.T, m *model.Model, img image.Image, re
 				if pixelGraphs(m).Chain {
 					// A chain's blocks are forms over their own grids, moved
 					// as any block is (MoveBlocks).
-					if err := placeInputOn(s, jlm.FrontInputPixels, g, devName(dev), blocks); err != nil {
+					if err := placeRangeOn(s, jlm.FrontInputPixels, g, devName(dev), blocks); err != nil {
 						s.Close()
 						t.Fatalf("%d of the chain's %d blocks on %s: %v (%s)", blocks, nb, dev, err, g.Err())
 					}
 				} else {
-					if err := placeInputOn(s, jlm.FrontInputPixels, g, devName(dev), blocks); err != nil {
+					if err := placeRangeOn(s, jlm.FrontInputPixels, g, devName(dev), blocks); err != nil {
 						s.Close()
 						t.Fatal(err)
 					}
-					if n := inputOn(s, inputOf(s, jlm.FrontInputPixels)); n != blocks {
+					if n := rangeOn(s, inputOf(s, jlm.FrontInputPixels)); n != blocks {
 						s.Close()
 						t.Fatalf("%d of the picture input's %d blocks placed on %s, want %d: %s", n, nb, dev, blocks, g.Err())
 					}
@@ -112,7 +112,7 @@ func pictureInputRunsOnTheCard(t *testing.T, m *model.Model, img image.Image, re
 	}
 }
 
-// TestCheckpointPictureInputsRunOnTheCard places Gemma 3's, InternVL3's and llava's
+// TestCheckpointPicturesRunOnTheCard places Gemma 3's, InternVL3's and llava's
 // picture inputs -- SigLIP's 27 blocks and the pooled projector, InternViT's
 // 24 over each tile, CLIP's 23 and the two-layer projector -- on each device,
 // every block and then half of them, and holds the quadrant picture's rows to
@@ -120,7 +120,7 @@ func pictureInputRunsOnTheCard(t *testing.T, m *model.Model, img image.Image, re
 // device's distance from them (pictureInputRunsOnTheCard): over picture inputs this deep the
 // devices' int8 activations part them from each other past the
 // reduction-order band.
-func TestCheckpointPictureInputsRunOnTheCard(t *testing.T) {
+func TestCheckpointPicturesRunOnTheCard(t *testing.T) {
 	for _, c := range []struct{ name, text, mm, gold string }{
 		{"gemma3", "gemma-3-4b-it-Q4_K_M.gguf", "vlm/mmproj-gemma-3-4b-it-f16.gguf", "gemma3"},
 		{"internvl3", "vlm/InternVL3-1B-Instruct-Q8_0.gguf", "vlm/mmproj-InternVL3-1B-Instruct-Q8_0.gguf", "internvl"},

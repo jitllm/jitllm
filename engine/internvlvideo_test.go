@@ -165,7 +165,7 @@ func TestInternVLVideoMatchesTransformers(t *testing.T) {
 		len(g.IDs), g.N, n/D, cpu, worst)
 	// The Q8_0 picture input's distance from transformers' f32 one: the quadrant
 	// picture's rows on the CPU device sit at 6.2e-3
-	// (TestCheckpointPictureInputsRunOnTheCard).
+	// (TestCheckpointPicturesRunOnTheCard).
 	const bound = 2e-2
 	if !(cpu < bound) {
 		t.Fatalf("the frames' rows are NMSE %.3e from transformers' (bound %.0e)", cpu, bound)
@@ -186,10 +186,10 @@ func TestInternVLVideoMatchesTransformers(t *testing.T) {
 			s := testInstance(t, m, 64)
 			defer s.Close()
 			s.SetDeviceFallback(false)
-			if err := placeInputOn(s, jlm.FrontInputPixels, gd, devName(dev), nb); err != nil {
+			if err := placeRangeOn(s, jlm.FrontInputPixels, gd, devName(dev), nb); err != nil {
 				t.Fatal(err)
 			}
-			if p := inputOn(s, inputOf(s, jlm.FrontInputPixels)); p != nb {
+			if p := rangeOn(s, inputOf(s, jlm.FrontInputPixels)); p != nb {
 				t.Fatalf("%d of the picture input's %d blocks placed on %s: %s", p, nb, dev, gd.Err())
 			}
 			rows := encode(s)

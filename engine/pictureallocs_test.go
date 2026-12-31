@@ -131,7 +131,7 @@ func TestWarmImageEncodeDoesNotAllocate(t *testing.T) {
 				t.Fatal(err)
 			}
 			nb := len(pixelGraphs(m).Blocks)
-			if err := placeInputOn(s, jlm.FrontInputPixels, d, devName(dev), nb); err != nil {
+			if err := placeRangeOn(s, jlm.FrontInputPixels, d, devName(dev), nb); err != nil {
 				t.Fatal(err)
 			}
 			e := &inputEncoder{s: s}

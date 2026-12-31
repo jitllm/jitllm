@@ -140,10 +140,10 @@ func TestJanusPictureInputMatchesTransformers(t *testing.T) {
 	t.Logf("violation (a black box): %d pixel values off", off)
 }
 
-// TestJanusPictureInputRunsOnTheCard places Janus-Pro's picture input on each device,
+// TestJanusPictureRunsOnTheCard places Janus-Pro's picture input on each device,
 // every block and then half of them, and holds the letterboxed photo's rows
 // to transformers' at the CPU device's bound.
-func TestJanusPictureInputRunsOnTheCard(t *testing.T) {
+func TestJanusPictureRunsOnTheCard(t *testing.T) {
 	text, proj := testmodels.Path("minicpmv/Janus-Pro-1B-Q4_K_M.gguf"), testmodels.Path("minicpmv/mmproj-Janus-Pro-1B-Q8_0.gguf")
 	if !sourcePresent(text, proj) {
 		testmodels.Missing(t, "MODEL MISSING: %s and its mmproj (set JITLLM_MODELS)", text)

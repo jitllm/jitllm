@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// TestMiniCPMVPictureInputRunsOnTheCard places MiniCPM-V 4's picture input on each device,
+// TestMiniCPMVPictureRunsOnTheCard places MiniCPM-V 4's picture input on each device,
 // every block and half of them, and holds the card's rows to the checkpoint's
 // own (the 384 square, an overview alone: <image>'s marker row, the
 // resampler's 64 rows, </image>'s) at the picture input's bound. The CPU device's
@@ -15,7 +15,7 @@ import (
 // channels make the int8 activations' rounding order-sensitive, so a card
 // and the CPU part by more than the generic band while both sit inside the
 // reference's.
-func TestMiniCPMVPictureInputRunsOnTheCard(t *testing.T) {
+func TestMiniCPMVPictureRunsOnTheCard(t *testing.T) {
 	m := openMiniCPMV(t)
 	defer m.Close()
 	g, dir := readMcv(t, "quad-and-disc")

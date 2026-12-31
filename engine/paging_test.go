@@ -65,6 +65,8 @@ func relocModels() []string {
 // block, so a stale slice reads the wrong weights and produces fluent wrong
 // text rather than a crash.
 func TestPagingDoesNotChangeTheAnswer(t *testing.T) {
+	t.Run("smolvlm", smolVLMPagesItsBlocks)
+	t.Run("pictures", picturesPageWithTheSameRows)
 	for _, name := range principleModels() {
 		t.Run(name, func(t *testing.T) { pagingDoesNotChangeTheAnswer(t, jlmOf(t, testmodels.Path(name))) })
 	}

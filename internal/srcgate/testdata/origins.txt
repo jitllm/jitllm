@@ -1673,10 +1673,10 @@ bug	engine/spanops.go	"model: a picture resized to %dx%d is past what the larges
 bug	engine/spanops.go	"model: picture stage %d resizes to %dx%d, past every stage class"
 context	engine/spanops.go	"model: picture stage %d: %w"
 context	engine/spanops.go	"model: span %d: %w"
-bug	engine/spanops.go	"model: the input's block %d does not run on the CPU: %v"
+bug	engine/spanops.go	"model: block %d of those the input's rows cross does not run on the CPU: %v"
 input	engine/spanops.go	"model: stated block %d reads its rows' windows and the container states none"
-context	engine/spanops.go	"model: running the input's blocks: %w"
-limit	engine/spanops.go	"the input's blocks turn by the picture's grid on a device that holds no grid table"	the grid table does not fit the card
+context	engine/spanops.go	"model: running the blocks the input's rows cross: %w"
+limit	engine/spanops.go	"the blocks the input's rows cross turn by the picture's grid on a device that holds no grid table"	the grid table does not fit the card
 bug	engine/spanops.go	"model: libvips resizes a %dx%d picture to %dx%d, not the square's %dx%d"	the passes end at the size they are asked for
 bug	engine/spanops.go	"model: libvips' pass %d writes %d rows of %d taps, past the class's %d of %d"	the class is formed for the passes of the largest picture
 context	engine/spanops.go	"model: libvips' pass %d: %w"

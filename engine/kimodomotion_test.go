@@ -438,7 +438,7 @@ func TestKimodoMotionRunsOnTheCard(t *testing.T) {
 			defer gd.Close()
 			for _, blocks := range []int{nb, nb / 2} {
 				s := testInstance(t, m, 256)
-				if err := placeInputOn(s, jlm.FrontInputRows, gd, devName(dev), blocks); err != nil {
+				if err := placeRangeOn(s, jlm.FrontInputRows, gd, devName(dev), blocks); err != nil {
 					s.Close()
 					t.Fatalf("%d of %d blocks on %s: %v (%s)", blocks, nb, dev, err, gd.Err())
 				}
@@ -467,7 +467,7 @@ func TestKimodoMotionRunsOnTheCard(t *testing.T) {
 					runKimodoMotion(t, s, c, false, nil, func(k int, x []float32) {
 						if k == half {
 							moved = true
-							if err := placeInputOn(s, jlm.FrontInputRows, gd, devName(dev), 0); err != nil {
+							if err := placeRangeOn(s, jlm.FrontInputRows, gd, devName(dev), 0); err != nil {
 								t.Fatal(err)
 							}
 						}
@@ -481,7 +481,7 @@ func TestKimodoMotionRunsOnTheCard(t *testing.T) {
 				if st := gd.Stats(); st.UnformedAtStep != formed {
 					t.Fatalf("%d of the denoiser's parts formed at a step on %s, not at the placement", st.UnformedAtStep-formed, dev)
 				}
-				if err := placeInputOn(s, jlm.FrontInputRows, gd, devName(dev), 0); err != nil {
+				if err := placeRangeOn(s, jlm.FrontInputRows, gd, devName(dev), 0); err != nil {
 					s.Close()
 					t.Fatal(err)
 				}

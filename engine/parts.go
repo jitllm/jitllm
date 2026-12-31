@@ -139,7 +139,7 @@ func (s *Instance) inputsPlan(p *nn.PartsPlan) {
 	// position row, per-layer inputs) is not theirs, and run over them it
 	// wrote the model's rows in their place.
 	given := fg.Given
-	if g.overInput() {
+	if g.noHistory() {
 		given = nil
 	}
 	if given != nil {
@@ -161,7 +161,7 @@ func (s *Instance) inputsPlan(p *nn.PartsPlan) {
 			continue
 		}
 		rows := cpuRowsCap
-		if g.overInput() {
+		if g.noHistory() {
 			rows = g.maxSeq
 		}
 		p.Tables[i] = nn.TablePlan{One: s.tablePlan(tg, 1), Many: s.tablePlan(tg, rows)}

@@ -41,6 +41,8 @@ func moveDevices(t *testing.T) (string, string) {
 // could be moved. The CPU arm prepares a move to the CPU and one back from it
 // (PrepareMove at both ends), each made at its commit.
 func TestBlocksMoveBetweenDevices(t *testing.T) {
+	t.Run("pictures/every-fixture", picturesMoveWithTheirRows)
+	t.Run("pictures", picturesMoveBetweenDevices)
 	names := append([]string{"Llama-3.2-1B-Instruct-Q4_K_M.gguf"}, relocModels()...)
 	for _, name := range names {
 		path := jlmOf(t, testmodels.Path(name))

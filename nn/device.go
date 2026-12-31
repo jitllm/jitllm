@@ -600,7 +600,7 @@ func RowTableRoles(ts []RowTable) []jlm.Role {
 // its rows were handed (Windowed: its graph states them) or steps a
 // recurrent state in order (Rec) -- or why it is
 // not to be asked (Why), and where that is the statement broken, what broke
-// it (Err). Run is the most rows a run of a block reading both ways holds,
+// it (Err). BidirRows is the most rows a run of a block reading both ways holds,
 // the instance's.
 type BlockSpec struct {
 	Why           Decline
@@ -636,7 +636,7 @@ type BlockSpec struct {
 	KVBF16          bool
 	Bidir, Windowed bool
 	Rec             bool
-	Run             int
+	BidirRows       int
 	// Rows, past 0, is the rows the block's form of several rows is
 	// composed for where its source states them: a split's missed picks, as
 	// many as a selection holds. 0 is the device's chunk.
@@ -761,7 +761,7 @@ type LayerPlan struct {
 	// default (a picture), or the windowed runs on a Windowed
 	// block. Its keys live one call deep -- written, read by the block's own
 	// attention, dead before the next block -- so it keeps no history, and a
-	// call is one whole call, never a chunk of one. An input's blocks
+	// call is one whole call, never a chunk of one. The blocks an input's rows cross
 	// are this; their MLP and rotary are the text kit's fields (UngatedFFN,
 	// NRot over Layers' cs).
 	NonCausal bool
@@ -778,7 +778,7 @@ type LayerPlan struct {
 	// out (the blocks before Trunk of a call whose Head is stated): one call
 	// runs the trunk and its head, so a device that resizes this block's
 	// scratch set moves the head's set with it. Every other non-causal
-	// call -- a plain encoder's, a stated run's -- sizes its sets alone.
+	// call -- a plain encoder's, one entered past the history -- sizes its sets alone.
 	HeadTrunk bool
 	// Enters is the block a NonCausal block's rows entered the model by,
 	// an input's first block (Model.EntersAt), and 0 for a block that keeps

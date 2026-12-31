@@ -153,7 +153,7 @@ func placementModels() []struct {
 // runs as, and the head inside it. A head the device refuses is settled in
 // the same placement, the blocks it displaced offered again there. The
 // violation is a second placement -- the model's own blocks placed first
-// and every block after, as an input's blocks once were placed apart -- which
+// and every block after, as the blocks an input's rows cross once were placed apart -- which
 // the gate must refuse.
 func TestEveryBlockIsPlacedOnce(t *testing.T) {
 	for _, a := range placementModels() {

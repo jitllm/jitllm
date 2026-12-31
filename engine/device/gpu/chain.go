@@ -7,7 +7,7 @@ import (
 	"github.com/jitllm/jitllm/nn"
 )
 
-// A chain is one submission over runs of blocks in several scratch sets of
+// A chain is one submission over placement runs in several scratch sets of
 // one device (geomsets.go). A model whose blocks attend at more than one
 // geometry runs each in its own set, and a token's runs were a submission
 // each: the residual read back after one, uploaded before the next, a

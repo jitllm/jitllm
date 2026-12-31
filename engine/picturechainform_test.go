@@ -8,13 +8,13 @@ import (
 	"github.com/jitllm/jitllm/composer"
 )
 
-// TestPictureInputChainBlocksFormForACard forms every block of Gemma 3n's chained
+// TestChainedBlocksFormForACard forms every block of Gemma 3n's chained
 // picture input at its stated rows for a card, as placement does, and holds the
 // longest kernel to a size a card's compiler takes at once. A chain that
 // computed the pointwise expansion again at every tap of the depthwise
 // convolution after it held 239,445 instructions, 9.2 MB of PTX the V100's
 // driver compiled for over ten minutes.
-func TestPictureInputChainBlocksFormForACard(t *testing.T) {
+func TestChainedBlocksFormForACard(t *testing.T) {
 	m := openGemma3nV(t)
 	defer m.Close()
 	tg, rec := pixelGraphs(m), statedOf(m, jlm.FrontInputPixels)

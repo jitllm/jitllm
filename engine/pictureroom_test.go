@@ -102,10 +102,10 @@ func TestAPictureTheCardCannotHoldRuns(t *testing.T) {
 				if err := readyOf(s, jlm.FrontInputPixels); err != nil {
 					t.Fatal(err)
 				}
-				if err := placeInputOn(s, jlm.FrontInputPixels, d, devName(dev), nb); err != nil {
+				if err := placeRangeOn(s, jlm.FrontInputPixels, d, devName(dev), nb); err != nil {
 					t.Fatal(err)
 				}
-				if n := inputOn(s, inputOf(s, jlm.FrontInputPixels)); n != nb {
+				if n := rangeOn(s, inputOf(s, jlm.FrontInputPixels)); n != nb {
 					t.Fatalf("%d of the picture input's %d blocks placed on %s with a budget of %d: %s", n, nb, dev, budget, d.Err())
 				}
 				return d, s
@@ -190,9 +190,9 @@ func TestAPictureTheCardCannotHoldRuns(t *testing.T) {
 				t.Fatalf("half the set's growth on %s: %v", dev, err)
 			}
 			held("row-chunked", got)
-			if st := d.Stats(); st.ChunkedSets == 0 || st.ChunkedPhases == 0 || inputOn(s, inputOf(s, jlm.FrontInputPixels)) != nb {
+			if st := d.Stats(); st.ChunkedSets == 0 || st.ChunkedPhases == 0 || rangeOn(s, inputOf(s, jlm.FrontInputPixels)) != nb {
 				t.Fatalf("half the set's growth on %s: %d chunked sets, %d phase calls, %d of %d blocks on the card; "+
-					"want the picture row-chunked with every block on the card", dev, st.ChunkedSets, st.ChunkedPhases, inputOn(s, inputOf(s, jlm.FrontInputPixels)), nb)
+					"want the picture row-chunked with every block on the card", dev, st.ChunkedSets, st.ChunkedPhases, rangeOn(s, inputOf(s, jlm.FrontInputPixels)), nb)
 			}
 			s.Close()
 			d.Close()
@@ -218,9 +218,9 @@ func TestAPictureTheCardCannotHoldRuns(t *testing.T) {
 			st = d.Stats()
 			t.Logf("%s: a warm head held %d bytes of call buffers; past it the picture ran in %d chunked sets, the rows calls holding %d after",
 				dev, warm.RowsBytes, st.ChunkedSets, st.RowsBytes)
-			if warm.RowsBytes < blocks || st.ChunkedSets != 0 || inputOn(s, inputOf(s, jlm.FrontInputPixels)) != nb {
+			if warm.RowsBytes < blocks || st.ChunkedSets != 0 || rangeOn(s, inputOf(s, jlm.FrontInputPixels)) != nb {
 				t.Fatalf("a warm head of %d bytes and half the blocks' growth on %s: %d chunked sets, %d of %d blocks on the card; "+
-					"want the head's buffers given to the blocks and the picture whole", warm.RowsBytes, dev, st.ChunkedSets, inputOn(s, inputOf(s, jlm.FrontInputPixels)), nb)
+					"want the head's buffers given to the blocks and the picture whole", warm.RowsBytes, dev, st.ChunkedSets, rangeOn(s, inputOf(s, jlm.FrontInputPixels)), nb)
 			}
 			s.Close()
 			d.Close()
@@ -235,7 +235,7 @@ func TestAPictureTheCardCannotHoldRuns(t *testing.T) {
 			}
 			held("blocks moved to the CPU device", got)
 			rt := inputOf(s, jlm.FrontInputPixels)
-			if on := inputOn(s, rt); on == nb || on == 0 || s.Relocations() == 0 || s.Evacuations().Declined != 0 {
+			if on := rangeOn(s, rt); on == nb || on == 0 || s.Relocations() == 0 || s.Evacuations().Declined != 0 {
 				t.Fatalf("no room for the set's growth on %s: %d of %d blocks on the card, %d relocated, %d declined; "+
 					"want some moved to the CPU device before the picture and none declined", dev, on, nb, s.Relocations(), s.Evacuations().Declined)
 			}
@@ -281,7 +281,7 @@ func kvGivesTheHeadsRoom(t *testing.T, m *model.Model, dev string, img image.Ima
 	if err := readyOf(s, jlm.FrontInputPixels); err != nil {
 		t.Fatal(err)
 	}
-	if err := placeInputOn(s, jlm.FrontInputPixels, d, devName(dev), nb); err != nil {
+	if err := placeRangeOn(s, jlm.FrontInputPixels, d, devName(dev), nb); err != nil {
 		t.Fatal(err)
 	}
 	text := m.HistoryBlocks()
@@ -293,7 +293,7 @@ func kvGivesTheHeadsRoom(t *testing.T, m *model.Model, dev string, img image.Ima
 				k++
 			}
 		}
-		return k + inputOn(s, inputOf(s, jlm.FrontInputPixels))
+		return k + rangeOn(s, inputOf(s, jlm.FrontInputPixels))
 	}
 	if n := on(); n != text+nb {
 		t.Fatalf("%d of the model's %d blocks placed on %s: %s", n, text+nb, dev, d.Err())

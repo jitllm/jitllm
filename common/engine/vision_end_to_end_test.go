@@ -90,10 +90,10 @@ func TestAnAttachedPictureReachesTheModel(t *testing.T) {
 	}
 }
 
-// The memory map draws the model's whole block space. A picture input's blocks
+// The memory map draws the model's whole block space. The blocks a picture's rows cross
 // are blocks of the model, placed and paged like the text blocks, so a map
 // that stopped at the text blocks would hide them.
-func TestTheMemoryMapCoversThePictureInputsBlocks(t *testing.T) {
+func TestTheMemoryMapCoversEveryBlock(t *testing.T) {
 	visionModel := testmodels.Path("SmolVLM-256M-Instruct-Q8_0-vlm.jlm")
 	fresh.Must(t, visionModel)
 	if _, err := os.Stat(visionModel); err != nil {

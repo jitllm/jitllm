@@ -245,9 +245,9 @@ func isPatchRow(g *llama4Golden, id int32) bool {
 	return n > len(g.Rows)/4
 }
 
-// TestLlama4PictureInputRunsOnTheCard places synth-llama4v's picture input on each device,
+// TestLlama4PictureRunsOnTheCard places synth-llama4v's picture input on each device,
 // every block and half of them, within the CPU device's band.
-func TestLlama4PictureInputRunsOnTheCard(t *testing.T) {
+func TestLlama4PictureRunsOnTheCard(t *testing.T) {
 	m, g := openLlama4V(t)
 	defer m.Close()
 	pictureInputRunsOnTheCard(t, m, rgbPicture(g.Image.RGB, g.Image.W, g.Image.H), nil, 0)

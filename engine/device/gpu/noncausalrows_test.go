@@ -8,7 +8,7 @@ import (
 	"github.com/jitllm/jitllm/nn"
 )
 
-// TestAPictureInputIsBuiltForItsPicture places a picture input whose largest grid is 65536
+// TestANonCausalSetIsBuiltForItsPicture places a picture input whose largest grid is 65536
 // rows -- HunyuanOCR's -- on a 256 MB card and encodes pictures of three sizes
 // on it. Its set must be built for the picture, not the grid: placed at
 // setStartRows rows, grown for a larger picture, refused with nothing allocated
@@ -16,7 +16,7 @@ import (
 // whole when the blocks leave. A first block the budget refuses leaves nothing
 // behind either. Built for the grid, as it was, the set is the card several
 // times over and no block is placed.
-func TestAPictureInputIsBuiltForItsPicture(t *testing.T) {
+func TestANonCausalSetIsBuiltForItsPicture(t *testing.T) {
 	p := vitPlan()
 	p.MaxSeq = 65536
 	const budget = 256 << 20

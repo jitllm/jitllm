@@ -82,7 +82,7 @@ func (g *devTier) runUnlocked(f func(backend.Session)) {
 
 // exclusiveRange reports that a submission of blocks [lo, hi) in scratch bs
 // writes what is the device's rather than its session's, and so runs alone:
-// a picture input's block (the set and the k/v pair are one per device), a
+// a block a picture's rows cross (the set and the k/v pair are one per device), a
 // linear block, one attending beside its recurrence among them (the recurrent
 // pools, their "next state" buffer and every session's half flips), a
 // streamed block (the expert cache and its staging), a step over several
@@ -96,7 +96,7 @@ func (g *devTier) exclusiveRange(lo, hi int, rag *ragStep, bs *blockScratch) boo
 
 // heldRange reports that a submission of blocks [lo, hi) in scratch bs
 // writes what is the device's and is changed by what does not quiesce for
-// it: a picture input's block, a streamed block, or a call streaming evicted
+// it: a block a picture's rows cross, a streamed block, or a call streaming evicted
 // history. Callers hold g.mu.
 func (g *devTier) heldRange(lo, hi int, bs *blockScratch) bool {
 	if bs != nil && bs.pkv != nil && bs.pkv.st != nil && bs.pkv.st.evicted > 0 {

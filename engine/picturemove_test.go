@@ -10,7 +10,7 @@ import (
 	"github.com/jitllm/jitllm/nn"
 )
 
-// TestPictureInputBlocksMoveBetweenDevices moves a picture input's blocks between a
+// picturesMoveBetweenDevices, an arm of TestBlocksMoveBetweenDevices, moves the blocks a picture's rows cross between a
 // card and the CPU device between pictures (Instance.MoveBlocks on the
 // picture input's instance): every block on the card, all of them to the CPU, then
 // back. Each picture's rows are its placement's -- on the CPU device the CPU
@@ -20,7 +20,7 @@ import (
 // windowed, Qwen3-VL's tapped and PaddleOCR-VL's raster picture inputs; the card's
 // rows must not be the CPU's to the bit, or the gate could not tell the
 // placements apart.
-func TestPictureInputBlocksMoveBetweenDevices(t *testing.T) {
+func picturesMoveBetweenDevices(t *testing.T) {
 	t.Run("d1-omni-audio", clipInputBlocksMoveBetweenDevices)
 	for _, name := range []string{"synth-qwen2vl", "synth-qwen25vl", "synth-qwen3vl", "synth-paddleocrvl"} {
 		t.Run(name, func(t *testing.T) {
@@ -50,10 +50,10 @@ func TestPictureInputBlocksMoveBetweenDevices(t *testing.T) {
 						t.Fatal(err)
 					}
 					rt := inputOf(s, jlm.FrontInputPixels)
-					if err := placeInputOn(s, jlm.FrontInputPixels, d, devName(dev), nb); err != nil {
+					if err := placeRangeOn(s, jlm.FrontInputPixels, d, devName(dev), nb); err != nil {
 						t.Fatal(err)
 					}
-					if n := inputOn(s, rt); n != nb {
+					if n := rangeOn(s, rt); n != nb {
 						t.Fatalf("%d of the picture input's %d blocks placed on %s: %s", n, nb, dev, d.Err())
 					}
 					at, _ := s.DeviceOf(rt.frame.lo)
@@ -77,8 +77,8 @@ func TestPictureInputBlocksMoveBetweenDevices(t *testing.T) {
 					if _, err := s.MoveBlocks(rt.frame.lo, rt.frame.hi, nn.CPU); err != nil {
 						t.Fatal(err)
 					}
-					if n := inputOn(s, rt); n != 0 {
-						t.Fatalf("%d of the picture input's blocks are left on %s after a move to the CPU", n, dev)
+					if n := rangeOn(s, rt); n != 0 {
+						t.Fatalf("%d of the blocks a picture's rows cross are left on %s after a move to the CPU", n, dev)
 					}
 					cpu, cpuDeep := encode("moved to the CPU")
 					requirePartsOn(t, s, rt, d, false, 0)
@@ -90,7 +90,7 @@ func TestPictureInputBlocksMoveBetweenDevices(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					if n := inputOn(s, rt); n != nb {
+					if n := rangeOn(s, rt); n != nb {
 						t.Fatalf("%d of the picture input's %d blocks came back to %s (declined %v)", n, nb, at, mv.Declined)
 					}
 					served = d.Stats().Steps.Served[nn.PartRows]
@@ -157,17 +157,17 @@ func clipInputBlocksMoveBetweenDevices(t *testing.T) {
 			if slices.Equal(card, want) {
 				t.Fatalf("the audio rows on %s are the CPU device's to the bit: the gate cannot tell them apart", dev)
 			}
-			if err := placeInputOn(s, jlm.FrontInputSamples, d, devName(dev), 0); err != nil {
+			if err := placeRangeOn(s, jlm.FrontInputSamples, d, devName(dev), 0); err != nil {
 				t.Fatal(err)
 			}
 			if n := placedBlocks(s, inputOf(s, jlm.FrontInputSamples)); n != 0 {
-				t.Fatalf("%d of the clip input's blocks are left on %s after a move to the CPU", n, dev)
+				t.Fatalf("%d of the blocks a clip's rows cross are left on %s after a move to the CPU", n, dev)
 			}
 			if cpu := encode("moved to the CPU"); !slices.Equal(cpu, want) {
 				e, _ := nmseOf(cpu, want)
 				t.Fatalf("moved off %s to the CPU device, the rows sit at NMSE %.3e from a CPU instance's", dev, e)
 			}
-			if err := placeInputOn(s, jlm.FrontInputSamples, d, devName(dev), nb); err != nil {
+			if err := placeRangeOn(s, jlm.FrontInputSamples, d, devName(dev), nb); err != nil {
 				t.Fatal(err)
 			}
 			if back := encode("moved back to " + dev); !slices.Equal(back, card) {

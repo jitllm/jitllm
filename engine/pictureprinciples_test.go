@@ -82,7 +82,7 @@ func sameWords(t *testing.T, what string, got, want []float32) {
 	}
 }
 
-// TestPictureInputsPageWithTheirRows is the paging principle for every stated
+// picturesPageWithTheSameRows, an arm of TestPagingDoesNotChangeTheAnswer, is the paging principle for every stated
 // picture input: a picture encoded twice under a page budget of the picture input's largest
 // page -- each block a picture runs through evicting the one before it, and read again by the
 // second encode -- gives the rows the resident picture input gives, bit for bit, and
@@ -90,7 +90,7 @@ func sameWords(t *testing.T, what string, got, want []float32) {
 // none. The violation: a resident block a picture runs through's page overwritten, the next
 // encode's rows are other rows -- the rows are read from the pages the
 // budgeted encodes read again.
-func TestPictureInputsPageWithTheirRows(t *testing.T) {
+func picturesPageWithTheSameRows(t *testing.T) {
 	img := principlePicture()
 	ran := 0
 	for _, src := range pictureFixtures(t) {
@@ -243,15 +243,15 @@ func clipInputPagesWithItsRows(t *testing.T) {
 	t.Logf("%d blocks a clip runs through: the rows bit for bit under one page of %d bytes, %d pages read again", nb, page, read)
 }
 
-// TestPictureInputsMoveWithTheirRows is the relocation principle for every stated
-// picture input whose blocks are the instance's (a chain's are forms placed with the
-// chain, TestAPictureInputRunsOnTheCard): its blocks placed on a card, then
+// picturesMoveWithTheirRows, an arm of TestBlocksMoveBetweenDevices, is the relocation principle for every
+// picture input where the blocks its rows cross are the instance's (a chain's are forms placed with the
+// chain, TestAPictureRunsOnTheCard): its blocks placed on a card, then
 // moved to the CPU (MoveBlocks) and back between encodes. The entry and the
 // head stay where they were placed: on the CPU the blocks' rows are within
 // the band of the CPU device's (RULE 11c), and not the card's; back on the
 // card they are the card's first encode's bit for bit; on the card, within
 // the same band. A grey picture past the band is the violation.
-func TestPictureInputsMoveWithTheirRows(t *testing.T) {
+func picturesMoveWithTheirRows(t *testing.T) {
 	img := principlePicture()
 	ran := 0
 	for _, src := range pictureFixtures(t) {
@@ -262,7 +262,7 @@ func TestPictureInputsMoveWithTheirRows(t *testing.T) {
 			}
 			defer m.Close()
 			if pixelGraphs(m).Chain {
-				t.Skip("a chain's blocks are forms placed with the chain (TestAPictureInputRunsOnTheCard)")
+				t.Skip("a chain's blocks are forms placed with the chain (TestAPictureRunsOnTheCard)")
 			}
 			host := testInstance(t, m, 64)
 			want, err := testEncodePicture(host, img)
@@ -296,10 +296,10 @@ func TestPictureInputsMoveWithTheirRows(t *testing.T) {
 					defer s.Close()
 					s.SetDeviceFallback(false)
 					rt := inputOf(s, jlm.FrontInputPixels)
-					if err := placeInputOn(s, jlm.FrontInputPixels, g, devName(dev), nb); err != nil {
+					if err := placeRangeOn(s, jlm.FrontInputPixels, g, devName(dev), nb); err != nil {
 						t.Fatal(err)
 					}
-					if n := inputOn(s, rt); n != nb {
+					if n := rangeOn(s, rt); n != nb {
 						t.Fatalf("%d of the picture input's %d blocks placed on %s: %s", n, nb, dev, g.Err())
 					}
 					card, err := testEncodePicture(s, img)
@@ -315,15 +315,15 @@ func TestPictureInputsMoveWithTheirRows(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					if len(mv.Moved) != nb || inputOn(s, rt) != 0 {
-						t.Fatalf("%d of the picture input's %d blocks moved to the CPU, %d left on %s", len(mv.Moved), nb, inputOn(s, rt), dev)
+					if len(mv.Moved) != nb || rangeOn(s, rt) != 0 {
+						t.Fatalf("%d of the picture input's %d blocks moved to the CPU, %d left on %s", len(mv.Moved), nb, rangeOn(s, rt), dev)
 					}
 					back, err := testEncodePicture(s, img)
 					if err != nil {
 						t.Fatal(err)
 					}
 					if e, _ := nmseOf(back, want); math.IsNaN(e) || e > bound {
-						t.Fatalf("the picture input's blocks moved to the CPU: NMSE %.3e from the CPU device's rows (bound %.0e)", e, bound)
+						t.Fatalf("the blocks a picture's rows cross moved to the CPU: NMSE %.3e from the CPU device's rows (bound %.0e)", e, bound)
 					}
 					if slices.Equal(back, card) {
 						t.Fatal("the rows after the move to the CPU are the card's bit for bit: no block ran on the CPU")
@@ -331,8 +331,8 @@ func TestPictureInputsMoveWithTheirRows(t *testing.T) {
 					if mv, err = s.MoveBlocks(base, base+nb, dev); err != nil {
 						t.Fatal(err)
 					}
-					if len(mv.Moved) != nb || inputOn(s, rt) != nb {
-						t.Fatalf("%d of the picture input's %d blocks moved back to %s, %d on it", len(mv.Moved), nb, dev, inputOn(s, rt))
+					if len(mv.Moved) != nb || rangeOn(s, rt) != nb {
+						t.Fatalf("%d of the picture input's %d blocks moved back to %s, %d on it", len(mv.Moved), nb, dev, rangeOn(s, rt))
 					}
 					again, err := testEncodePicture(s, img)
 					if err != nil {
@@ -354,14 +354,14 @@ func TestPictureInputsMoveWithTheirRows(t *testing.T) {
 	}
 }
 
-// TestEveryPictureInputRestoresPastThePicture is the prefix cache past a picture for
+// TestAPromptRestoresPastItsPicture is the prefix cache past a picture for
 // every picture input, a hybrid's (synth-qwen35vl) among them: a prompt that
 // extends one carrying a picture restores past the picture's rows from the
 // first's pages -- a hybrid where it sealed its summary, at the first
 // prompt's end -- encodes no picture, and decodes the tokens a cold run does.
 // Against the violations nothing past the picture restores: its rows with no
 // name, and a picture one pixel apart.
-func TestEveryPictureInputRestoresPastThePicture(t *testing.T) {
+func TestAPromptRestoresPastItsPicture(t *testing.T) {
 	img := principlePicture()
 	other := image.NewNRGBA(img.Bounds())
 	draw.Draw(other, other.Bounds(), img, img.Bounds().Min, draw.Src)

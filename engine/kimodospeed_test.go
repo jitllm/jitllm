@@ -54,7 +54,7 @@ func TestKimodoMotionSpeed(t *testing.T) {
 			t.Fatalf("%s: %v", dev, err)
 		}
 		defer gd.Close()
-		if err := placeInputOn(s, jlm.FrontInputRows, gd, devName(dev), len(rowsGraphs(m).Blocks)); err != nil {
+		if err := placeRangeOn(s, jlm.FrontInputRows, gd, devName(dev), len(rowsGraphs(m).Blocks)); err != nil {
 			t.Fatalf("%s: %v (%s)", dev, err, gd.Err())
 		}
 		where = dev

@@ -45,10 +45,10 @@ func TestPictureEntryProfile(t *testing.T) {
 		}
 		defer g.Close()
 		nb := len(pixelGraphs(m).Blocks)
-		if err := placeInputOn(s, jlm.FrontInputPixels, g, devName(dev), nb); err != nil {
+		if err := placeRangeOn(s, jlm.FrontInputPixels, g, devName(dev), nb); err != nil {
 			t.Fatal(err)
 		}
-		if n := inputOn(s, inputOf(s, jlm.FrontInputPixels)); n != nb {
+		if n := rangeOn(s, inputOf(s, jlm.FrontInputPixels)); n != nb {
 			t.Fatalf("%d of the picture's %d blocks placed on %s: %s", n, nb, dev, g.Err())
 		}
 		where = fmt.Sprintf("%s, the picture's %d blocks on %s", where, nb, dev)

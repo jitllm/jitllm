@@ -118,7 +118,7 @@ func TestTheHeadStreams(t *testing.T) {
 			case ss.Slots != slots:
 				t.Errorf("the budget made %d slot(s) on %s, where its stated count is for %d", ss.Slots, kind, slots)
 			case ss.HeadPageIns != head || ss.HeadPageOuts != head || ss.PageIns != blocks:
-				t.Errorf("%d head page-in(s), %d page-out(s) and %d block page-in(s) over %d tokens on %s: the stated run order pages %d, %d and %d",
+				t.Errorf("%d head page-in(s), %d page-out(s) and %d block page-in(s) over %d tokens on %s: the stated block order pages %d, %d and %d",
 					ss.HeadPageIns, ss.HeadPageOuts, ss.PageIns, len(ids), kind, head, head, blocks)
 			}
 			nmse := func(a, b []float32) float64 {
@@ -161,7 +161,7 @@ func TestTheHeadStreams(t *testing.T) {
 // streamCounts is what TestTheHeadStreams' budget pages over its ten
 // tokens on a backend: the slots its page sizes make, the projection's
 // page-ins and the blocks'. The victim is the page read furthest ahead in
-// the stated run order, and the head reads at a token's end, so it goes
+// the stated block order, and the head reads at a token's end, so it goes
 // only at a page-in for the token's first block: a token that starts with
 // that block resident pages in first at the second, where the first block,
 // read again after the head, goes instead. How often a token starts with

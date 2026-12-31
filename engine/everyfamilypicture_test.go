@@ -29,7 +29,7 @@ func everyPictureFamily() []string {
 // TestEveryFamilyEncodesAPicture runs a picture through EVERY family's blocks,
 // end to end, and holds that what comes out depends on the picture.
 //
-// A blank picture is the violation: a picture input whose blocks were wired to nothing,
+// A blank picture is the violation: blocks a picture's rows cross wired to nothing,
 // or whose rows the engine never ran, encodes a coloured picture and a flat
 // grey one to the same rows. The rows are finite, they differ from the blank's,
 // and the difference is a large fraction of their size -- a picture input that merely

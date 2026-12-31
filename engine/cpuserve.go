@@ -79,7 +79,7 @@ func (s *Instance) unmapOwn() {
 // placeLanes composes a new instance's blocks on the CPU: each block of the
 // instance's range no device holds, once, at its placement (cpuCompose).
 func (s *Instance) placeLanes() {
-	// An input's blocks are past the blocks that keep a history.
+	// The blocks an input's rows cross are past the blocks that keep a history.
 	n := max(s.c.NLayer, s.hi, s.heldLo+len(s.layers))
 	var planes [nn.MaxRopeTables][]float32
 	g := s.geomOf(0)
@@ -312,7 +312,7 @@ func (s *Instance) specOf(li int, g *graph.Graph) nn.BlockSpec {
 	k := c.LayerKind(li)
 	p.Bidir = k.Attends() && !s.m.Composing().BlockGraph(li).AttendNoRuns() || k.Recurrent() && c.NonCausal
 	if k.Recurrent() && c.NonCausal {
-		p.Run = geo.maxSeq
+		p.BidirRows = geo.maxSeq
 	}
 	p.Windowed = g.ReadsRowWindows()
 	return p
