@@ -211,20 +211,17 @@ func stateRun(c *jlm.Config, r blockRun, blockOf func(int32) int32) error {
 	switch r.decodes() {
 	case readsPixels:
 		name = jlm.FrontInputPixels
-		in = graph.Op{Kind: graph.OpPicture, Attr: graph.Attrs{Steps: st.Pre, Side: int(st.Side), Geometry: st.Geometry,
-			Video: st.Video}}
+		in = graph.Op{Kind: graph.OpPicture, Attr: graph.Attrs{Input: &graph.Input{Steps: st.Pre, Side: int(st.Side), Geometry: st.Geometry, Video: st.Video}}}
 	case readsSamples:
 		name = jlm.FrontInputSamples
-		in = graph.Op{Kind: graph.OpSound, Attr: graph.Attrs{Rate: int(st.Rate), Hop: int(st.Hop),
-			MostSamples: int(st.MostSamples), EntryDrop: int(st.EntryDrop)}}
+		in = graph.Op{Kind: graph.OpSound, Attr: graph.Attrs{Input: &graph.Input{Rate: int(st.Rate), Hop: int(st.Hop), MostSamples: int(st.MostSamples), EntryDrop: int(st.EntryDrop)}}}
 	case readsRows:
 		name = jlm.FrontInputRows
-		in = graph.Op{Kind: graph.OpRowsIn, Attr: graph.Attrs{Asks: st.Asks, CondWidth: int(st.CondWidth),
-			CondRows: int(st.CondRows)}}
+		in = graph.Op{Kind: graph.OpRowsIn, Attr: graph.Attrs{Input: &graph.Input{Asks: st.Asks, CondWidth: int(st.CondWidth), CondRows: int(st.CondRows)}}}
 	default:
 		return fmt.Errorf("the run of %d blocks reads nothing a request brings", r.Blocks)
 	}
-	add := func(name, stored string, in *graph.Op, w graph.Attrs) error {
+	add := func(name, stored string, in *graph.Op, w graph.Output) error {
 		g, err := program(stored, in, w)
 		if err != nil {
 			return fmt.Errorf("its %s program: %w", name, err)
@@ -236,12 +233,12 @@ func stateRun(c *jlm.Config, r blockRun, blockOf func(int32) int32) error {
 	if gs.Entry() == "" {
 		return fmt.Errorf("the run of %d blocks states no program its input enters by", r.Blocks)
 	}
-	if err := add(name, gs.Entry(), &in, graph.Attrs{To: graph.WriteBlock, Of: int(first), Group: int(st.ChainGroup)}); err != nil {
+	if err := add(name, gs.Entry(), &in, graph.Output{To: graph.WriteBlock, Of: int(first), Group: int(st.ChainGroup)}); err != nil {
 		return err
 	}
 	if v := gs.Video(); v != "" {
-		frames := graph.Op{Kind: graph.OpPicture, Attr: graph.Attrs{Video: st.Video}}
-		if err := add(jlm.FrontInputFrames, v, &frames, graph.Attrs{To: graph.WriteBlock, Of: int(first)}); err != nil {
+		frames := graph.Op{Kind: graph.OpPicture, Attr: graph.Attrs{Input: &graph.Input{Video: st.Video}}}
+		if err := add(jlm.FrontInputFrames, v, &frames, graph.Output{To: graph.WriteBlock, Of: int(first)}); err != nil {
 			return err
 		}
 	}
@@ -251,14 +248,12 @@ func stateRun(c *jlm.Config, r blockRun, blockOf func(int32) int32) error {
 		for _, f := range st.HeadFrom {
 			from = append(from, runSource(f, int32(r.First), blockOf))
 		}
-		if err := add(jlm.FrontRows, h, nil, graph.Attrs{To: graph.WritePrompt, From: from, Prompt: &span,
-			Shape: shape}); err != nil {
+		if err := add(jlm.FrontRows, h, nil, graph.Output{To: graph.WritePrompt, From: from, Prompt: &span, Shape: shape}); err != nil {
 			return err
 		}
 	}
 	if ro := gs.Readout(); ro != "" {
-		if err := add(jlm.FrontReadout, ro, nil, graph.Attrs{To: graph.WriteOut, Of: int(last),
-			ReadoutRows: int(st.ReadoutRows), RowParts: int(st.RowParts)}); err != nil {
+		if err := add(jlm.FrontReadout, ro, nil, graph.Output{To: graph.WriteOut, Of: int(last), ReadoutRows: int(st.ReadoutRows), RowParts: int(st.RowParts)}); err != nil {
 			return err
 		}
 	}
@@ -267,8 +262,7 @@ func stateRun(c *jlm.Config, r blockRun, blockOf func(int32) int32) error {
 		if tap == "" {
 			return fmt.Errorf("the run states tap %d and no program for it", i)
 		}
-		if err := add(jlm.FrontTap, tap, nil, graph.Attrs{To: graph.WriteAdd, Of: i,
-			From: []int32{blockOf(int32(r.First) + tp.Block)}}); err != nil {
+		if err := add(jlm.FrontTap, tap, nil, graph.Output{To: graph.WriteAdd, Of: i, From: []int32{blockOf(int32(r.First) + tp.Block)}}); err != nil {
 			return err
 		}
 	}
@@ -278,7 +272,7 @@ func stateRun(c *jlm.Config, r blockRun, blockOf func(int32) int32) error {
 // program is stored, a staged program, as the front table holds it: its
 // bindings under the block roles, the op stating its input first where in
 // is one, and the op stating where its rows go last.
-func program(stored string, in *graph.Op, w graph.Attrs) (string, error) {
+func program(stored string, in *graph.Op, w graph.Output) (string, error) {
 	g, err := graph.DecodeUnverified([]byte(stored), -1)
 	if err != nil {
 		return "", err
@@ -295,7 +289,7 @@ func program(stored string, in *graph.Op, w graph.Attrs) (string, error) {
 		ops = append(ops, *in)
 	}
 	ops = append(ops, g.Ops...)
-	ops = append(ops, graph.Op{Kind: graph.OpWrite, In: []graph.ValueID{g.Out[0]}, Attr: w})
+	ops = append(ops, graph.Op{Kind: graph.OpWrite, In: []graph.ValueID{g.Out[0]}, Attr: graph.Attrs{Output: &w}})
 	g.Ops = ops
 	if err := graph.ProgramValid(g); err != nil {
 		return "", err

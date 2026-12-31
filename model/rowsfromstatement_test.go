@@ -23,27 +23,27 @@ import (
 // cases. A video is read only by blocks that repeat.
 func TestHowAnInputBecomesRowsIsStated(t *testing.T) {
 	chain := make([]jlm.Geom, 3)
-	pic := func(a graph.Attrs) graph.Attrs {
+	pic := func(a graph.Input) graph.Input {
 		a.Side, a.Geometry = 32, &jlm.PictureGeometry{}
 		return a
 	}
 	video := &jlm.Video{MaxFrames: 4}
 	for _, c := range []struct {
 		name    string
-		in      graph.Attrs
+		in      graph.Input
 		chain   []jlm.Geom
 		readout string
 		refused string
 	}{
-		{"a geometry alone", pic(graph.Attrs{}), nil, "", ""},
-		{"a geometry and blocks over rows of their own, as Gemma 3n states it", pic(graph.Attrs{}), chain, "", ""},
-		{"a framing of the input's own rows", graph.Attrs{Hop: 160, MostSamples: 480000}, chain, "", ""},
-		{"a stepped input whose request names its frames", graph.Attrs{Asks: &jlm.Asks{Steps: 50, DefaultSteps: 50}}, chain, "", ""},
-		{"blocks of their own and no way to say how many rows", graph.Attrs{}, chain, "", "becomes no rows"},
-		{"a framing that bounds nothing", graph.Attrs{Hop: 160}, chain, "", "bounds them at none"},
-		{"a geometry and a readout, which are two answers", pic(graph.Attrs{}), nil, "x", "states both"},
-		{"a video read by repeating blocks", pic(graph.Attrs{Video: video}), nil, "", ""},
-		{"a video read by blocks of their own", pic(graph.Attrs{Video: video}), chain, "", "video"},
+		{"a geometry alone", pic(graph.Input{}), nil, "", ""},
+		{"a geometry and blocks over rows of their own, as Gemma 3n states it", pic(graph.Input{}), chain, "", ""},
+		{"a framing of the input's own rows", graph.Input{Hop: 160, MostSamples: 480000}, chain, "", ""},
+		{"a stepped input whose request names its frames", graph.Input{Asks: &jlm.Asks{Steps: 50, DefaultSteps: 50}}, chain, "", ""},
+		{"blocks of their own and no way to say how many rows", graph.Input{}, chain, "", "becomes no rows"},
+		{"a framing that bounds nothing", graph.Input{Hop: 160}, chain, "", "bounds them at none"},
+		{"a geometry and a readout, which are two answers", pic(graph.Input{}), nil, "x", "states both"},
+		{"a video read by repeating blocks", pic(graph.Input{Video: video}), nil, "", ""},
+		{"a video read by blocks of their own", pic(graph.Input{Video: video}), chain, "", "video"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			err := shortInput(&fed{in: c.in, chain: c.chain, readout: c.readout, first: 4})

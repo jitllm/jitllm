@@ -223,7 +223,7 @@ func qwen2VLPictureInputMatchesTransformers(t *testing.T, name string) {
 	// states too: the engine reads the statement, so it is restated beside
 	// the graph the gate rewrote.
 	head := gsOf.Head()
-	gsOf.SetHead(restatedWrite(head, func(a *graph.Attrs) {
+	gsOf.SetHead(restatedWrite(head, func(a *graph.Output) {
 		a.Shape = &jlm.RowShape{Patch: shape.Patch, Lead: shape.Lead, Tail: shape.Tail, Merge: 1,
 			Window: shape.Window, Marks: shape.Marks, Line: shape.Line, Frame: shape.Frame,
 			Trim: shape.Trim, Ends: shape.Ends, RowsAttend: shape.RowsAttend}

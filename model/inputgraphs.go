@@ -274,8 +274,8 @@ func tapReads(c *jlm.File) []int32 {
 		if name != jlm.FrontTap {
 			continue
 		}
-		if _, w, err := stored(f.Graphs[i]); err == nil && len(w.Attr.From) == 1 {
-			out = append(out, w.Attr.From[0])
+		if _, w, err := stored(f.Graphs[i]); err == nil && len(w.Attr.Out().From) == 1 {
+			out = append(out, w.Attr.Out().From[0])
 		}
 	}
 	return out

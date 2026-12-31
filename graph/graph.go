@@ -1343,14 +1343,22 @@ type Attrs struct {
 	PicBF16   bool
 	Mean, Std [3]float64
 
-	// What a program's input op reads, stated on the program's first op
-	// (Stripped). A picture's (OpPicture): the steps it passes through, the
-	// patches a side of a fixed square is read as, how it becomes squares
-	// and how a video's frames are read. A clip's (OpSound): the rate its
-	// samples are read at, the samples a frame advances, the most samples
-	// read, and the rows the entry leaves out of its live rows. The rows a
-	// request hands in (OpRowsIn): what a request may ask, and the
-	// conditioning's width and the rows of it one window reads.
+	// What a program's input op reads (Input) and where its output op
+	// writes its rows (Output). Only those two ops set them, so an op that
+	// computes carries two nil pointers and no statement.
+	Input  *Input
+	Output *Output
+}
+
+// Input is what a program's input op reads, stated on the program's first
+// op (Stripped). A picture's (OpPicture): the steps it passes through, the
+// patches a side of a fixed square is read as, how it becomes squares and
+// how a video's frames are read. A clip's (OpSound): the rate its samples
+// are read at, the samples a frame advances, the most samples read, and the
+// rows the entry leaves out of its live rows. The rows a request hands in
+// (OpRowsIn): what a request may ask, and the conditioning's width and the
+// rows of it one window reads.
+type Input struct {
 	Steps                  []jlm.PreStep
 	Side                   int
 	Geometry               *jlm.PictureGeometry
@@ -1359,14 +1367,16 @@ type Attrs struct {
 	EntryDrop              int
 	Asks                   *jlm.Asks
 	CondWidth, CondRows    int
+}
 
-	// Where a program's rows go, stated on its last op (OpWrite): To the
-	// place, Of the block it names, From the blocks whose rows its inputs
-	// are, in order (jlm.ChainBounds for the grouping bounds; none for a
-	// program whose input is its input op's), Group the fine rows one
-	// group of the rows' grouping holds; for rows written into a prompt, the
-	// span they stand in and what they are; for rows handed back, the rows
-	// the readout works over and the parts a row is laid out over.
+// Output is where a program's rows go, stated on its last op (OpWrite): To
+// the place, Of the block it names, From the blocks whose rows its inputs
+// are, in order (jlm.ChainBounds for the grouping bounds; none for a
+// program whose input is its input op's), Group the fine rows one group of
+// the rows' grouping holds; for rows written into a prompt, the span they
+// stand in and what they are; for rows handed back, the rows the readout
+// works over and the parts a row is laid out over.
+type Output struct {
 	To          WriteTo
 	Of          int
 	From        []int32
@@ -1375,6 +1385,24 @@ type Attrs struct {
 	Shape       *jlm.RowShape
 	ReadoutRows int
 	RowParts    int
+}
+
+// In is what a's op states its program's input reads, the zero Input where
+// it states none.
+func (a *Attrs) In() Input {
+	if a.Input == nil {
+		return Input{}
+	}
+	return *a.Input
+}
+
+// Out is where a's op states its program's rows go, the zero Output where
+// it states none.
+func (a *Attrs) Out() Output {
+	if a.Output == nil {
+		return Output{}
+	}
+	return *a.Output
 }
 
 // WriteTo is where a program's rows go (OpWrite).

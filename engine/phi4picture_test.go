@@ -98,8 +98,8 @@ func TestPhi4PictureInputMatchesTransformers(t *testing.T) {
 	}
 	var filter *int32
 	if in := eg.InputOp(); in != nil {
-		for i := 0; i < len(in.Attr.Steps) && filter == nil; i++ {
-			switch st := &in.Attr.Steps[i]; st.Kind {
+		for i := 0; i < len(in.Attr.In().Steps) && filter == nil; i++ {
+			switch st := &in.Attr.In().Steps[i]; st.Kind {
 			case jlm.PreResize:
 				filter = &st.Ints[2]
 			case jlm.PreResizeLive:

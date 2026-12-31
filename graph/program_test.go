@@ -34,17 +34,15 @@ func TestAProgramsStatementReadsBack(t *testing.T) {
 		in   *Op
 		out  Attrs
 	}{
-		{"a picture's", &Op{Kind: OpPicture, Attr: Attrs{Steps: steps, Side: 16}},
-			Attrs{To: WriteBlock, Of: 3, Group: 4}},
-		{"a clip's", &Op{Kind: OpSound, Attr: Attrs{Rate: 16000, Hop: 160, MostSamples: 480000, EntryDrop: 1}},
-			Attrs{To: WriteBlock, Of: 9}},
-		{"rows handed in", &Op{Kind: OpRowsIn, Attr: Attrs{Asks: &jlm.Asks{}, CondWidth: 8, CondRows: 2}},
-			Attrs{To: WriteBlock, Of: 12}},
-		{"the rows over blocks'", nil, Attrs{To: WritePrompt, From: []int32{7},
-			Prompt: &jlm.PromptSpan{Before: []int32{5}, Mark: "<image>", GridDiv: 2, Bidir: true},
-			Shape:  &jlm.RowShape{Merge: 2, Marks: 1}}},
-		{"a readout", nil, Attrs{To: WriteOut, Of: 7, From: []int32{7}, ReadoutRows: 3, RowParts: 2}},
-		{"a tap", nil, Attrs{To: WriteAdd, Of: 1, From: []int32{5}}},
+		{"a picture's", &Op{Kind: OpPicture, Attr: Attrs{Input: &Input{Steps: steps, Side: 16}}},
+			Attrs{Output: &Output{To: WriteBlock, Of: 3, Group: 4}}},
+		{"a clip's", &Op{Kind: OpSound, Attr: Attrs{Input: &Input{Rate: 16000, Hop: 160, MostSamples: 480000, EntryDrop: 1}}},
+			Attrs{Output: &Output{To: WriteBlock, Of: 9}}},
+		{"rows handed in", &Op{Kind: OpRowsIn, Attr: Attrs{Input: &Input{Asks: &jlm.Asks{}, CondWidth: 8, CondRows: 2}}},
+			Attrs{Output: &Output{To: WriteBlock, Of: 12}}},
+		{"the rows over blocks'", nil, Attrs{Output: &Output{To: WritePrompt, From: []int32{7}, Prompt: &jlm.PromptSpan{Before: []int32{5}, Mark: "<image>", GridDiv: 2, Bidir: true}, Shape: &jlm.RowShape{Merge: 2, Marks: 1}}}},
+		{"a readout", nil, Attrs{Output: &Output{To: WriteOut, Of: 7, From: []int32{7}, ReadoutRows: 3, RowParts: 2}}},
+		{"a tap", nil, Attrs{Output: &Output{To: WriteAdd, Of: 1, From: []int32{5}}}},
 	} {
 		g := programOf(c.in, c.out)
 		if err := ProgramValid(g); err != nil {
@@ -101,7 +99,7 @@ func TestAStatementOpIsNeverComposed(t *testing.T) {
 		t.Fatalf("%d statement kinds; rows_in %v, write %v, add %v, picture %v",
 			stated, OpRowsIn.Statement(), OpWrite.Statement(), OpAdd.Statement(), OpPicture.Statement())
 	}
-	g := programOf(&Op{Kind: OpRowsIn, Attr: Attrs{Asks: &jlm.Asks{}}}, Attrs{To: WriteBlock, Of: 3})
+	g := programOf(&Op{Kind: OpRowsIn, Attr: Attrs{Input: &Input{Asks: &jlm.Asks{}}}}, Attrs{Output: &Output{To: WriteBlock, Of: 3}})
 	err := Verify(g, Facts{})
 	if err == nil {
 		t.Fatal("a graph holding rows_in and write verified")
@@ -119,8 +117,8 @@ func TestAStatementOpIsNeverComposed(t *testing.T) {
 // TestAProgramStatingWhatItCannotRunIsRefused holds ProgramValid to each
 // statement no reader could run.
 func TestAProgramStatingWhatItCannotRunIsRefused(t *testing.T) {
-	pic := func() *Op { return &Op{Kind: OpPicture, Attr: Attrs{Side: 16}} }
-	block := Attrs{To: WriteBlock, Of: 3}
+	pic := func() *Op { return &Op{Kind: OpPicture, Attr: Attrs{Input: &Input{Side: 16}}} }
+	block := Attrs{Output: &Output{To: WriteBlock, Of: 3}}
 	for _, c := range []struct {
 		name, want string
 		g          func() *Graph
@@ -130,21 +128,21 @@ func TestAProgramStatingWhatItCannotRunIsRefused(t *testing.T) {
 			g.Ops = g.Ops[:1]
 			return g
 		}},
-		{"a place of no kind", "to place", func() *Graph { return programOf(pic(), Attrs{Of: 3}) }},
-		{"a block before the first", "at block -1", func() *Graph { return programOf(pic(), Attrs{To: WriteBlock, Of: -1}) }},
+		{"a place of no kind", "to place", func() *Graph { return programOf(pic(), Attrs{Output: &Output{Of: 3}}) }},
+		{"a block before the first", "at block -1", func() *Graph { return programOf(pic(), Attrs{Output: &Output{To: WriteBlock, Of: -1}}) }},
 		{"blocks' rows beside an input op", "names 1 blocks' rows", func() *Graph {
-			return programOf(pic(), Attrs{To: WriteBlock, Of: 3, From: []int32{2}})
+			return programOf(pic(), Attrs{Output: &Output{To: WriteBlock, Of: 3, From: []int32{2}}})
 		}},
 		{"a block past the bounds", "reads block", func() *Graph {
-			return programOf(nil, Attrs{To: WritePrompt, From: []int32{jlm.ChainBounds - 1}})
+			return programOf(nil, Attrs{Output: &Output{To: WritePrompt, From: []int32{jlm.ChainBounds - 1}}})
 		}},
-		{"a negative grouping", "groups -1 rows", func() *Graph { return programOf(pic(), Attrs{To: WriteBlock, Of: 3, Group: -1}) }},
+		{"a negative grouping", "groups -1 rows", func() *Graph { return programOf(pic(), Attrs{Output: &Output{To: WriteBlock, Of: 3, Group: -1}}) }},
 		{"a grid divided below none", "divided by -1", func() *Graph {
-			return programOf(nil, Attrs{To: WritePrompt, From: []int32{2}, Prompt: &jlm.PromptSpan{GridDiv: -1}})
+			return programOf(nil, Attrs{Output: &Output{To: WritePrompt, From: []int32{2}, Prompt: &jlm.PromptSpan{GridDiv: -1}}})
 		}},
 		{"a statement in the middle", "at op 1 of 3", func() *Graph {
 			g := programOf(pic(), block)
-			g.Ops = append(g.Ops[:1], append([]Op{{Kind: OpSound, In: []ValueID{0}, Out: []ValueID{0}, Attr: Attrs{Rate: 16000}}}, g.Ops[1:]...)...)
+			g.Ops = append(g.Ops[:1], append([]Op{{Kind: OpSound, In: []ValueID{0}, Out: []ValueID{0}, Attr: Attrs{Input: &Input{Rate: 16000}}}}, g.Ops[1:]...)...)
 			return g
 		}},
 		{"rows handed in read as a value", "input op reads 1 values", func() *Graph {
@@ -153,16 +151,16 @@ func TestAProgramStatingWhatItCannotRunIsRefused(t *testing.T) {
 			return g
 		}},
 		{"a clip framed and bounded at none", "bounded at none", func() *Graph {
-			return programOf(&Op{Kind: OpSound, Attr: Attrs{Rate: 16000, Hop: 160}}, block)
+			return programOf(&Op{Kind: OpSound, Attr: Attrs{Input: &Input{Rate: 16000, Hop: 160}}}, block)
 		}},
 		{"a clip read at no rate", "read at 0 Hz", func() *Graph {
-			return programOf(&Op{Kind: OpSound, Attr: Attrs{Hop: 160, MostSamples: 100}}, block)
+			return programOf(&Op{Kind: OpSound, Attr: Attrs{Input: &Input{Hop: 160, MostSamples: 100}}}, block)
 		}},
 		{"rows handed in conditioned below none", "conditioned by", func() *Graph {
-			return programOf(&Op{Kind: OpRowsIn, Attr: Attrs{CondWidth: -1}}, block)
+			return programOf(&Op{Kind: OpRowsIn, Attr: Attrs{Input: &Input{CondWidth: -1}}}, block)
 		}},
 		{"a picture of no grid", "0 patches a side", func() *Graph {
-			return programOf(&Op{Kind: OpPicture, Attr: Attrs{Geometry: &jlm.PictureGeometry{}}}, block)
+			return programOf(&Op{Kind: OpPicture, Attr: Attrs{Input: &Input{Geometry: &jlm.PictureGeometry{}}}}, block)
 		}},
 	} {
 		err := ProgramValid(c.g())

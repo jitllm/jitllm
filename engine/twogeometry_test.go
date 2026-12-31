@@ -160,10 +160,10 @@ func twoGeoRestate(sh twoGeoShape) func(*jlm.Source) {
 		}
 		// The input's grouping, and the rows program reading the new last
 		// block.
-		c.Front.Graphs[in] = restatedWrite(c.Front.Graphs[in], func(a *graph.Attrs) { a.Group = int(group) })
+		c.Front.Graphs[in] = restatedWrite(c.Front.Graphs[in], func(a *graph.Output) { a.Group = int(group) })
 		for i, n := range c.Front.Names {
 			if _, out := storedOps(c.Front.Graphs[i]); n == jlm.FrontRows && len(out.From) > 0 && int(out.From[0]) == lastAt {
-				c.Front.Graphs[i] = restatedWrite(c.Front.Graphs[i], func(a *graph.Attrs) { a.From[0] = int32(len(c.Geoms) - 1) })
+				c.Front.Graphs[i] = restatedWrite(c.Front.Graphs[i], func(a *graph.Output) { a.From[0] = int32(len(c.Geoms) - 1) })
 			}
 		}
 		// Every appended block is a page of its own: its vector, so the
@@ -186,18 +186,18 @@ func twoGeoRestate(sh twoGeoShape) func(*jlm.Source) {
 	}
 }
 
-// restatedWrite is the stored program enc with its output op's attributes
+// restatedWrite is the stored program enc with what its output op states
 // edited.
-func restatedWrite(enc string, edit func(*graph.Attrs)) string {
+func restatedWrite(enc string, edit func(*graph.Output)) string {
 	g, err := graph.DecodeUnverified([]byte(enc), -1)
 	if err != nil {
 		return enc
 	}
 	o := g.WriteOp()
-	if o == nil {
+	if o == nil || o.Attr.Output == nil {
 		return enc
 	}
-	edit(&o.Attr)
+	edit(o.Attr.Output)
 	return mustEncode(g)
 }
 

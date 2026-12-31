@@ -21,18 +21,18 @@ import (
 // its programs' output ops' facts, the programs as stored, the blocks its
 // rows run through and their records.
 type fed struct {
-	name              string
-	in, enter         graph.Attrs
-	rowsAt, readoutAt graph.Attrs
-	entry, frames     string
-	rows, readout     string
-	taps              []string
-	tapFrom, tapInto  []int
-	first, n          int
-	geom              jlm.Geom
-	rope              jlm.StatedRope
-	whole             []int
-	chain             []jlm.Geom
+	name                     string
+	in                       graph.Input
+	enter, rowsAt, readoutAt graph.Output
+	entry, frames            string
+	rows, readout            string
+	taps                     []string
+	tapFrom, tapInto         []int
+	first, n                 int
+	geom                     jlm.Geom
+	rope                     jlm.StatedRope
+	whole                    []int
+	chain                    []jlm.Geom
 }
 
 // stored is a front program's statement ops: the op stating its input, nil
@@ -69,11 +69,12 @@ func feds(c *jlm.File) ([]fed, error) {
 		if err != nil {
 			return nil, fmt.Errorf("model: the %s program: %w", name, err)
 		}
-		if in == nil || w.Attr.To != graph.WriteBlock || w.Attr.Of < hist || w.Attr.Of >= blocks {
+		wo := w.Attr.Out()
+		if in == nil || wo.To != graph.WriteBlock || wo.Of < hist || wo.Of >= blocks {
 			return nil, fmt.Errorf("model: the %s program reads nothing a request brings or enters no block past the %d that keep a history",
 				name, hist)
 		}
-		out = append(out, fed{name: name, in: in.Attr, enter: w.Attr, entry: front.Graphs[i], first: w.Attr.Of})
+		out = append(out, fed{name: name, in: in.Attr.In(), enter: wo, entry: front.Graphs[i], first: wo.Of})
 	}
 	slices.SortFunc(out, func(a, b fed) int { return a.first - b.first })
 	for k := range out {
@@ -120,7 +121,7 @@ func feds(c *jlm.File) ([]fed, error) {
 		if err != nil {
 			return nil, fmt.Errorf("model: the %s program: %w", name, err)
 		}
-		a := w.Attr
+		a := w.Attr.Out()
 		read := a.Of
 		if len(a.From) > 0 {
 			read = int(a.From[0])

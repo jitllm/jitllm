@@ -437,7 +437,7 @@ func cutHead(t *testing.T, stored string, n int, shape *jlm.RowShape) string {
 	}
 	cut := *w
 	cut.In = ops[n-1].Out[:1]
-	cut.Attr.Shape = shape
+	cut.Attr.Output.Shape = shape
 	g.Ops = append(ops[:n:n], cut)
 	raw, err := graph.Encode(g)
 	if err != nil {

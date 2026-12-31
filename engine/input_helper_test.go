@@ -56,16 +56,16 @@ type tapRec struct{ Block int32 }
 
 // storedOps is a stored front program's input op's and output op's
 // attributes.
-func storedOps(enc string) (in, out graph.Attrs) {
+func storedOps(enc string) (in graph.Input, out graph.Output) {
 	g, err := graph.DecodeUnverified([]byte(enc), -1)
 	if err != nil {
 		return in, out
 	}
 	if o := g.InputOp(); o != nil {
-		in = o.Attr
+		in = o.Attr.In()
 	}
 	if o := g.WriteOp(); o != nil {
-		out = o.Attr
+		out = o.Attr.Out()
 	}
 	return in, out
 }

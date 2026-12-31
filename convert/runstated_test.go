@@ -28,16 +28,16 @@ func frontName(r reads) string {
 // frontProgram is the stored program enc's graph with its statement ops
 // taken off, its input op's and its output op's attributes, and the
 // program as it ran in staging, encoded.
-func frontProgram(enc string) (in, out graph.Attrs, stripped string) {
+func frontProgram(enc string) (in graph.Input, out graph.Output, stripped string) {
 	g, err := graph.DecodeUnverified([]byte(enc), -1)
 	if err != nil {
 		return in, out, ""
 	}
 	if o := g.InputOp(); o != nil {
-		in = o.Attr
+		in = o.Attr.In()
 	}
 	if o := g.WriteOp(); o != nil {
-		out = o.Attr
+		out = o.Attr.Out()
 	}
 	b, err := graph.Encode(g.Stripped())
 	if err != nil {

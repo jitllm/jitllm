@@ -38,8 +38,7 @@ func (g *Graph) WriteOp() *Op {
 // statesInput says a picture or a clip op states what a program's input reads
 // rather than being a step of one.
 func (a *Attrs) statesInput() bool {
-	return len(a.Steps) != 0 || a.Side != 0 || a.Geometry != nil || a.Video != nil || a.Rate != 0 ||
-		a.Hop != 0 || a.MostSamples != 0 || a.EntryDrop != 0
+	return a.Input != nil
 }
 
 // Stripped is program g as it runs: without its input op, whose value
@@ -83,7 +82,7 @@ func programValid(g *Graph) error {
 	if w == nil {
 		return fmt.Errorf("graph: a program states no place its rows go")
 	}
-	a := &w.Attr
+	a := w.Attr.Out()
 	switch a.To {
 	case WriteBlock, WriteAdd, WriteOut:
 		if a.Of < 0 {
@@ -120,7 +119,7 @@ func programValid(g *Graph) error {
 	if in == nil {
 		return nil
 	}
-	ia := &in.Attr
+	ia := in.Attr.In()
 	switch in.Kind {
 	case OpPicture:
 		if err := jlm.PicturesValid(ia.Steps, int32(ia.Side), ia.Geometry, ia.Video, false); err != nil {
