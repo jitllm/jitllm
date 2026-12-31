@@ -1112,7 +1112,7 @@ func (s *Instance) formsRows(i int, words []uint32, px uint8, dst []float32, liv
 // prefill (squareBlocks): past the model's own, of an input whose blocks
 // the prefill runs over its rows, not as forms of their own.
 func (s *Instance) spanBlock(li int) bool {
-	if s.inputCount() == 0 || !s.runBlock(li) {
+	if s.inputCount() == 0 || !s.inputBlock(li) {
 		return false
 	}
 	k := s.callOf(li)
@@ -1121,7 +1121,7 @@ func (s *Instance) spanBlock(li int) bool {
 
 // cfgAt is the configuration block li runs at: its geometry's.
 func (s *Instance) cfgAt(li int) *model.Config {
-	if s.runBlock(li) {
+	if s.inputBlock(li) {
 		if k := s.callOf(li); k > 0 {
 			return s.m.Cfg.Inputs[k-1]
 		}
@@ -1132,7 +1132,7 @@ func (s *Instance) cfgAt(li int) *model.Config {
 // kvOf is the k and v block li writes and reads in the bound session: the
 // transient ones of an input's block, the session's history for any other.
 func (s *Instance) kvOf(li int) *kvCache {
-	if s.runBlock(li) {
+	if s.inputBlock(li) {
 		if k := s.callOf(li); k > 0 && s.inputCount() > 0 {
 			return s.transientKV(k)
 		}
@@ -1266,7 +1266,7 @@ func (s *Instance) inputsReady() {
 		if err == nil {
 			err = s.inputPlaced(i)
 		}
-		// What a request may ask is the statement's (jlm.Statement.Asks),
+		// What a request may ask is the statement's (graph.Attrs.Asks),
 		// so an input that takes steps says so itself.
 		if err == nil && r.Asks != nil {
 			s.ops.motion, err = s.newMotionRun(i)

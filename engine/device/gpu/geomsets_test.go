@@ -64,27 +64,27 @@ func TestNonCausalBlocksOfTwoGeometriesRunOnOneCard(t *testing.T) {
 	}
 }
 
-// TestTwoRunsOfOneGeometryHoldTheirOwnSets places the blocks of two
-// stated segments -- the same attention geometry, different segments
-// (nn.LayerPlan.Run) -- on one card. Each segment's call is one whole
-// run and sizes its own scratch set: a picture reserved in one does not
-// resize the other, and each runs. Keyed by the kind of input a segment
-// reads instead, the two carried one flag between them, shared one set, and
-// sized it to whichever call came last.
+// TestTwoCallsOfOneGeometryHoldTheirOwnSets places the blocks two inputs'
+// rows run through -- the same attention geometry, entered by different
+// blocks (nn.LayerPlan.Enters) -- on one card. Each input's call is one
+// whole call and sizes its own scratch set: a picture reserved in one does
+// not resize the other, and each runs. Keyed by the kind of input instead,
+// the two carried one flag between them, shared one set, and sized it to
+// whichever call came last.
 //
-// The violation is in the test: one segment, whose blocks do share a set.
-func TestTwoRunsOfOneGeometryHoldTheirOwnSets(t *testing.T) {
+// The violation is in the test: one input's blocks, which do share a set.
+func TestTwoCallsOfOneGeometryHoldTheirOwnSets(t *testing.T) {
 	a := visionPlan()
-	a.MaxSeq, a.Run = 4096, 24
+	a.MaxSeq, a.Enters = 4096, 24
 	b := visionPlan()
-	b.MaxSeq, b.Run = 4096, 48
-	if geoOf(a) == geoOf(b) || sameRun(geoOf(a), geoOf(b)) {
-		t.Fatalf("two segments at one geometry key one call's set %v", geoOf(a))
+	b.MaxSeq, b.Enters = 4096, 48
+	if geoOf(a) == geoOf(b) || sameCall(geoOf(a), geoOf(b)) {
+		t.Fatalf("two inputs' blocks at one geometry key one call's set %v", geoOf(a))
 	}
 	one := *b
-	one.Run = a.Run
-	if geoOf(a) != geoOf(&one) || !sameRun(geoOf(a), geoOf(&one)) {
-		t.Fatalf("one segment's blocks at one geometry key two sets, %v and %v", geoOf(a), geoOf(&one))
+	one.Enters = a.Enters
+	if geoOf(a) != geoOf(&one) || !sameCall(geoOf(a), geoOf(&one)) {
+		t.Fatalf("one input's blocks at one geometry key two sets, %v and %v", geoOf(a), geoOf(&one))
 	}
 	plans := []*nn.LayerPlan{a, a, b, b}
 	ws := append(visionBlocks(a, 2), visionBlocks(b, 2)...)
@@ -96,12 +96,12 @@ func TestTwoRunsOfOneGeometryHoldTheirOwnSets(t *testing.T) {
 	dt := g.devs[0]
 	for li, p := range plans {
 		if !g.PrepLayer(li, p, ws[li]) {
-			t.Fatalf("segment %d's block %d declined: %s", p.Run, li, g.Err())
+			t.Fatalf("the blocks entered at %d: block %d declined: %s", p.Enters, li, g.Err())
 		}
 	}
 	ka, kb := dt.layers[0].geo, dt.layers[2].geo
 	if ka == kb || dt.layers[1].geo != ka || dt.layers[3].geo != kb {
-		t.Fatalf("two segments' blocks run in sets %v %v %v %v", ka, dt.layers[1].geo, kb, dt.layers[3].geo)
+		t.Fatalf("two inputs' blocks run in sets %v %v %v %v", ka, dt.layers[1].geo, kb, dt.layers[3].geo)
 	}
 	g.prewarmPromptWidths()
 	const n = 3000
@@ -109,16 +109,16 @@ func TestTwoRunsOfOneGeometryHoldTheirOwnSets(t *testing.T) {
 		t.Fatalf("a picture of %d rows refused: %s", n, g.Err())
 	}
 	if c := dt.rowSetOf(ka).cap; c < n {
-		t.Fatalf("the first segment's set holds %d rows for a call of %d", c, n)
+		t.Fatalf("the first input's set holds %d rows for a call of %d", c, n)
 	}
 	if c := dt.rowSetOf(kb).cap; c >= n {
-		t.Fatalf("the second segment's set grew to %d rows with the first's", c)
+		t.Fatalf("the second input's set grew to %d rows with the first's", c)
 	}
 	if !g.ReserveRows(2, n) {
-		t.Fatalf("the second segment's %d rows refused: %s", n, g.Err())
+		t.Fatalf("the second input's %d rows refused: %s", n, g.Err())
 	}
 	if c := dt.rowSetOf(kb).cap; c < n {
-		t.Fatalf("the second segment's set holds %d rows for a call of %d", c, n)
+		t.Fatalf("the second input's set holds %d rows for a call of %d", c, n)
 	}
 	cs := make([]float32, a.NEmbd)
 	for _, r := range [][2]int{{0, 2}, {2, 4}} {

@@ -20,7 +20,7 @@ type ChatMessage struct {
 	Role    string
 	Content string
 	// Images is how many pictures this turn carries, placed before Content.
-	// No model renders one until a tower runs: the render refuses it.
+	// No model renders one until a picture input runs: the render refuses it.
 	Images int
 	// Videos is how many videos it carries, after its pictures.
 	Videos int
@@ -303,7 +303,7 @@ func RenderChatTemplate(src, bos, eos string, clock func() time.Time, msgs []Cha
 // only ChatSpans asks for: everywhere else a picture is refused, since its
 // placeholder's text is not the picture. A template that reads no typed
 // parts is handed mark before the message's text for each image, where the
-// tower states one (jlm.PromptSpan.Mark).
+// input states one (jlm.PromptSpan.Mark).
 func RenderCompiled(c *CompiledChat, src, bos, eos string, clock func() time.Time, msgs []ChatMessage,
 	o ChatOptions, pics bool, mark string) (string, error) {
 	tools, choice := o.Tools, o.Choice
@@ -631,7 +631,7 @@ func contentValue(text string, images, videos int, parts bool) any {
 	return append(out, map[string]any{"type": "text", "text": text})
 }
 
-// ChatSpans is a conversation's prompt as spans, for a model with a tower: the
+// ChatSpans is a conversation's prompt as spans, for a model with a picture input: the
 // chat template's text, and in place of each image of the messages, in order,
 // pics[i] -- a picture the prefill encodes (Model.PictureSpan), or rows
 // already encoded (Instance.Encode), named by their Key where the

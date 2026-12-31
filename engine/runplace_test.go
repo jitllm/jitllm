@@ -134,7 +134,7 @@ func TestARunReadsItsOwnStatement(t *testing.T) {
 	if sg := segOf(m, jlm.FrontInputSamples); sg != nil {
 		af = int(sg.NFFN)
 	}
-	if a.run == nil || a.run != pcmGraphs(m) {
+	if a.in == nil || a.in != pcmGraphs(m) {
 		t.Fatal("the run reading samples is not over its own graphs")
 	}
 	if pe == ae && pf == af {
@@ -160,7 +160,7 @@ func TestARunTurnsByItsOwnRotary(t *testing.T) {
 	if len(vis.rotaries()) == 0 || len(vis.tableGraphs()) == 0 || len(vis.gridPlanes()) == 0 || len(vis.tablePlanes(0)) == 0 {
 		t.Fatal("the vision tower states no rotary or table: the arm cannot tell the segments apart")
 	}
-	bare := blockGeom{m: m, c: vis.c, lo: m.HistoryBlocks(), run: &model.InputGraphs{}}
+	bare := blockGeom{m: m, c: vis.c, lo: m.HistoryBlocks(), in: &model.InputGraphs{}}
 	if got := bare.rotaries(); len(got) != 0 {
 		t.Fatalf("a segment that states no rotary turns by %d of the vision tower's", len(got))
 	}

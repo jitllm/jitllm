@@ -21,7 +21,7 @@ const cpuTablesBlock = -3
 type blockGeom struct {
 	m      *model.Model
 	c      *model.Config
-	run    *model.InputGraphs
+	in     *model.InputGraphs
 	maxSeq int
 	lo, hi int
 	wins   []blockWindow
@@ -52,37 +52,37 @@ func inputGeom(m *model.Model, i int) blockGeom {
 	if r.Chain {
 		hi = lo
 	}
-	return blockGeom{m: m, c: c, run: r, maxSeq: min(r.Rows, c.NCtx), lo: lo, hi: hi, wins: attendWindows(m, lo, hi)}
+	return blockGeom{m: m, c: c, in: r, maxSeq: min(r.Rows, c.NCtx), lo: lo, hi: hi, wins: attendWindows(m, lo, hi)}
 }
 
-// inRun says the geometry's blocks keep no history: they run an input's
-// rows, not the model's own.
-func (v blockGeom) inRun() bool { return runBlockOf(v.m, v.lo) }
+// overInput says the geometry's blocks keep no history: they run an
+// input's rows, not the model's own.
+func (v blockGeom) overInput() bool { return inputBlockOf(v.m, v.lo) }
 
-// runBlock says block li is a block an input's rows run through: past the
-// trunk's block space, whatever that input is.
-func (s *Instance) runBlock(li int) bool { return runBlockOf(s.m, li) }
+// inputBlock says block li is a block an input's rows run through: past the
+// blocks that keep a history, whatever that input is.
+func (s *Instance) inputBlock(li int) bool { return inputBlockOf(s.m, li) }
 
-func runBlockOf(m *model.Model, li int) bool {
+func inputBlockOf(m *model.Model, li int) bool {
 	b := m.HistoryBlocks()
 	return li >= b && b < len(m.Layers)
 }
 
-func (v blockGeom) runGraphs() *model.InputGraphs {
-	if v.run == nil {
+func (v blockGeom) inputGraphs() *model.InputGraphs {
+	if v.in == nil {
 		return nil
 	}
-	return v.run
+	return v.in
 }
 
 // tableGraphs is the rotary tables' graphs the geometry's blocks read: its
 // input's own (runRotary), none for an input whose blocks turn nothing, the
 // model's for the model's own blocks.
 func (v blockGeom) tableGraphs() []*graph.Graph {
-	if !v.inRun() {
+	if !v.overInput() {
 		return v.m.FrontGraphs().Tables
 	}
-	if st := v.runGraphs(); st != nil && st.Table != nil {
+	if st := v.inputGraphs(); st != nil && st.Table != nil {
 		return []*graph.Graph{st.Table}
 	}
 	return nil
@@ -93,7 +93,7 @@ func (v blockGeom) tableGraphs() []*graph.Graph {
 // input's blocks, whose rotary is a grid table (gridPlanes), nor on a rotary
 // of one position.
 func (v blockGeom) axesPlanes() []float32 {
-	if v.inRun() {
+	if v.overInput() {
 		return nil
 	}
 	return model.RopeAxesPlanes(&v.m.Rope)
@@ -103,7 +103,7 @@ func (v blockGeom) axesPlanes() []float32 {
 // (nn.LayerPlan.GridPlanes), each pair's axis after them; nil on the
 // model's own blocks and on an input's that turn nothing.
 func (v blockGeom) gridPlanes() []float32 {
-	if st := v.runGraphs(); v.inRun() && st != nil {
+	if st := v.inputGraphs(); v.overInput() && st != nil {
 		return st.Planes
 	}
 	return nil
@@ -113,11 +113,11 @@ func (v blockGeom) gridPlanes() []float32 {
 // own, none for blocks that turn nothing, the model's for the model's own
 // blocks (composing.Rotaries).
 func (v blockGeom) rotaries() []graph.Rotary {
-	if !v.inRun() {
+	if !v.overInput() {
 		return v.m.Composing().Rotaries()
 	}
-	if v.run != nil && v.run.Rotary.NRot > 0 {
-		return []graph.Rotary{v.run.Rotary}
+	if v.in != nil && v.in.Rotary.NRot > 0 {
+		return []graph.Rotary{v.in.Rotary}
 	}
 	return nil
 }
@@ -127,10 +127,10 @@ func (s *Instance) rotaries() []graph.Rotary { return s.geomOf(0).rotaries() }
 // tablePlanes is rotary table i's planes as the geometry's composed tables
 // read them: its input's, or the model's (cpuTablePlanes).
 func (v blockGeom) tablePlanes(i int) []float32 {
-	if !v.inRun() {
+	if !v.overInput() {
 		return v.m.CpuTablePlanes(i, v.maxSeq)
 	}
-	if st := v.runGraphs(); i == 0 && st != nil {
+	if st := v.inputGraphs(); i == 0 && st != nil {
 		return st.Planes
 	}
 	return nil
@@ -140,7 +140,7 @@ func (v blockGeom) tablePlanes(i int) []float32 {
 // blocks: none on an input's, whose table reads its rows' cells
 // (runRotary), the model's on the model's own blocks (ropeMarksCap).
 func (v blockGeom) marksCap() int {
-	if v.inRun() {
+	if v.overInput() {
 		return 0
 	}
 	return v.m.RopeMarksCap(v.maxSeq)

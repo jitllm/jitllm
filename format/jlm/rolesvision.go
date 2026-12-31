@@ -1,9 +1,9 @@
 package jlm
 
 // The merger group's roles. A deepstack merger is DenseBlock with Index the
-// tower block it taps: the block page would be the right home for it, but at
+// block over an input's rows it taps: the block page would be the right home for it, but at
 // a static page size it would set every vision page's size (a 2x2 merger can
-// be three times a tower block), so it lives with the main merger.
+// be three times a block over an input's rows), so it lives with the main merger.
 const (
 	RoleDownsampleNorm     Role = 700 // [4*NEmbd], over the shuffled row
 	RoleDownsampleNormBias Role = 701
@@ -12,7 +12,7 @@ const (
 	RoleDownsampleDown     Role = 704 // [k=4*NEmbd, rows=ProjDim]
 	RoleDownsampleDownBias Role = 705
 
-	// A merging convolution's tower. RolePatchEmbdNorm is the RMSNorm after the
+	// A merging convolution's input. RolePatchEmbdNorm is the RMSNorm after the
 	// patch embedding (v.norm_embd); RoleMergeConv the 2x2 merging convolution as a
 	// matrix [k=Scale^2*NEmbd over (dy, dx, channel), rows=ProjDim];
 	// RoleProjGate/Up/Down the projector's gated MLP, ProjDim to its

@@ -7,7 +7,7 @@ import (
 
 // blockOrder is the order a prompt runs the instance's blocks in
 // (sched.Order), read from what reads what. A block reads the block before it
-// in its call (model.Model.RunBaseAt names the call), so each call is a
+// in its call (model.Model.EntersAt names the call), so each call is a
 // range; a call past the text's writes rows of the prompt, which the text's
 // first block reads, so it runs first, the calls in block order; and the
 // text's blocks, whose last the output head reads and which every token runs

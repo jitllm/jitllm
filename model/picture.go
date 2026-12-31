@@ -182,7 +182,7 @@ func GeometrySquare(g *jlm.PictureGeometry, w, h, i int) (Square, int, error) {
 	return sq, n, err
 }
 
-// PictureSquares is a picture's squares as its tower's stated geometry
+// PictureSquares is a picture's squares as its input's stated geometry
 // gives them (jlm.PictureGeometry): Of binds a picture, At is each of its
 // squares. Its scratch is reused from one picture to the next, so a warm
 // encode allocates nothing; one goroutine uses it at a time.
@@ -251,7 +251,7 @@ func (ps *PictureSquares) Stages() int { return len(ps.e.g.Stages) }
 
 func (ps *PictureSquares) Stage(i int) (w, h int, err error) { return ps.e.stage(i) }
 
-// Last is the bound picture's last square: a tiled tower's thumbnail, or
+// Last is the bound picture's last square: a tiled input's thumbnail, or
 // its one square.
 func (ps *PictureSquares) Last() (Square, error) { return ps.At(ps.n - 1) }
 

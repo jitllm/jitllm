@@ -210,7 +210,7 @@ type Context struct {
 	// is the rows of the unit's tile (Device.Matrix[0]).
 	matrix   bool
 	tileRows int
-	// Rotaries is the part's segment's rotaries, each a table of the step,
+	// Rotaries is the rotaries of the part's call, each a table of the step,
 	// the first named the model's RotaryBase'th (tableName).
 	Rotaries   []graph.Rotary
 	RotaryBase int

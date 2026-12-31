@@ -66,7 +66,7 @@ const Magic = "JITLLM\x00\x00"
 //	     the regex and its invert flag in the vocab record's last tail
 //	v31  the config record names no architecture: its first two bytes are
 //	     zero, and what a block does is what the record and the tensors state
-//	v30  the audio tower's depthwise bias folded into RoleConvBNShift
+//	v30  the clip input's depthwise bias folded into RoleConvBNShift
 //	v29  a row table (RowTable) after the page arrays, read a row at a time,
 //	     and TypeIQ4NL
 //	v28  multi-token-prediction blocks kept after the trunk, counted in the

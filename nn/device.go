@@ -681,7 +681,7 @@ type LayerPlan struct {
 	Rotaries []graph.Rotary
 	// KPad is the width the block's matrices that read the residual or the
 	// attention's output were packed at, when NEmbd is not a whole number of
-	// 32-element blocks (a tower 144 wide, packed at 160 with zero columns
+	// 32-element blocks (a block 144 wide, packed at 160 with zero columns
 	// past 144); their Weight.K is KPad, and the device quantizes those
 	// activations as rows of KPad with zero tails (kernels.QuantizePadded),
 	// as the host pads them. Zero everywhere else.
@@ -758,7 +758,7 @@ type LayerPlan struct {
 	NFFNShExp int
 	// NonCausal says the block's rows attend over the key runs of the call
 	// that carries them, not over a history: every row of the call by
-	// default (a vision tower's picture), or the windowed runs on a Windowed
+	// default (a picture input's picture), or the windowed runs on a Windowed
 	// block. Its keys live one call deep -- written, read by the block's own
 	// attention, dead before the next block -- so it keeps no history, and a
 	// call is one whole run, never a chunk of one. A stated run's blocks
@@ -780,13 +780,14 @@ type LayerPlan struct {
 	// scratch set moves the head's set with it. Every other non-causal
 	// call -- a plain encoder's, a stated run's -- sizes its sets alone.
 	HeadTrunk bool
-	// Run is the first block of the stated run a NonCausal block is
-	// one of, and 0 for a block of the model's own block space. Each stated
-	// a run's blocks are one call, whose rows the run's entry gives and
-	// whose residual and heads are its own, so a device sizes a scratch set
-	// per run rather than one for two calls that size independently
-	// (d1-omni's encoder beside its vision tower, its audio beside both).
-	Run int32
+	// Enters is the block a NonCausal block's rows entered the model by,
+	// an input's first block (Model.EntersAt), and 0 for a block that keeps
+	// a history. The blocks an input's rows run through are one call, whose
+	// rows the input program gives and whose residual and heads are their
+	// own, so a device sizes a scratch set per block entered rather than one
+	// for two calls that size independently (an encoder beside a picture's
+	// blocks, a clip's beside both).
+	Enters int32
 	// KVLoraRank enables multi-head latent attention; 0 is every other
 	// architecture, and a tier without MLA declines on this field alone.
 	//
@@ -1167,7 +1168,7 @@ type SeqRunsDevice interface {
 
 // RowsReserver is an optional LayerDevice whose NonCausal blocks are built for
 // the rows of the calls they run rather than for their plan's MaxSeq (the
-// tower's largest grid): ReserveRows makes the set block li runs in -- the
+// input's largest grid): ReserveRows makes the set block li runs in -- the
 // call's first block's -- able to take a call of n rows, moving what that
 // costs from outside any call, and reports false -- having kept nothing it
 // allocated -- when the device's budget cannot hold it. The caller moves

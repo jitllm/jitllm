@@ -36,7 +36,7 @@ type embedMode struct {
 	// req is the request words a marker head's readout reads (Instance.req).
 	req []uint32
 	// rowWins is each row's window where the run states them (a windowed
-	// tower's, StatedBlock.Window); nil where the blocks read none.
+	// input's, jlm.Geom.Window); nil where the blocks read none.
 	rowWins []nn.KeyRun
 	// rows keeps every row of the last block's, unnormed, in out (a token
 	// classifier's run: its head reads them), in place of a pooled readout.
@@ -44,7 +44,7 @@ type embedMode struct {
 }
 
 // embedTap is the rows block li leaves in a pass over an input's rows, kept
-// for the input's tap that reads them (jlm.StatedTap): a device's run of
+// for the input's tap that reads them (jlm.FrontTap): a device's run of
 // blocks ends at such a block (tapsAfter).
 type embedTap struct {
 	li   int

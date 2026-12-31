@@ -20,10 +20,10 @@ const kvHalfRow = 256
 // prediction block's own mix where the instance runs one -- the norm, the
 // projection and what follows it; a step's rows' at cpuRowsCap; a label
 // pick's over the picked rows alone; the greedy token's and a top-k draw's),
-// an embedding model's readout at the segment's rows, the entry of the
+// an embedding model's readout at its call's rows, the entry of the
 // prediction block a draft instance starts at, the input rows' (the token
 // rows' and an embedding span's given rows', the streams they expand into
-// among them), each rotary's table (a tower's grid table
+// among them), each rotary's table (a picture's grid table
 // turns a picture's rows in one call) and a binary16 or quantized history's
 // conversions (a binary16 history's halves in rows of kvHalfRow floats, a q8
 // or block history's rows one a head width its layers hold).
@@ -139,7 +139,7 @@ func (s *Instance) inputsPlan(p *nn.PartsPlan) {
 	// position row, per-layer inputs) is not theirs, and run over them it
 	// wrote the model's rows in their place.
 	given := fg.Given
-	if g.inRun() {
+	if g.overInput() {
 		given = nil
 	}
 	if given != nil {
@@ -161,7 +161,7 @@ func (s *Instance) inputsPlan(p *nn.PartsPlan) {
 			continue
 		}
 		rows := cpuRowsCap
-		if g.inRun() {
+		if g.overInput() {
 			rows = g.maxSeq
 		}
 		p.Tables[i] = nn.TablePlan{One: s.tablePlan(tg, 1), Many: s.tablePlan(tg, rows)}

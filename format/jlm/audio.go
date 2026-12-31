@@ -1,8 +1,7 @@
 package jlm
 
-// The roles an audio front's tensors take. Its blocks are a run of the
-// second page array like any other (BlockRun.First names where they begin),
-// and the tables its entry reads sit in the dense region.
+// The roles a clip's input program's tensors take: the tables its entry
+// reads sit in the dense region, and its blocks bind the block roles.
 const (
 	RoleSubsampleOut     Role = 1002 // the linear after the subsampling
 	RoleSubsampleOutBias Role = 1003
@@ -195,7 +194,7 @@ func audioRoleName(r Role) (string, bool) {
 	return "", false
 }
 
-// audioMatrix is the audio roles a tower multiplies by; every other is a
+// audioMatrix is the audio roles an input multiplies by; every other is a
 // vector read once at load (Role.Expanded) or a convolution's taps.
 func audioMatrix(r Role) bool {
 	switch r {
@@ -205,11 +204,11 @@ func audioMatrix(r Role) bool {
 	return false
 }
 
-// AudioMatrix reports whether r is an audio tower matrix (the converter's
+// AudioMatrix reports whether r is a clip input matrix (the converter's
 // quantized set, a reader's bound one).
 func AudioMatrix(r Role) bool { return audioMatrix(r) }
 
-// audioTable is the audio roles a tower multiplies by at F32, never
+// audioTable is the audio roles an input multiplies by at F32, never
 // quantized: the front end's tables, the subsampling's convolutions and the
 // blocks' position tables, whose error every later block carries.
 func audioTable(r Role) bool {
@@ -220,7 +219,7 @@ func audioTable(r Role) bool {
 	return false
 }
 
-// audioRole reports whether r is one of the audio tower's roles.
+// audioRole reports whether r is one of the clip input's roles.
 func audioRole(r Role) bool {
 	_, ok := audioRoleName(r)
 	return ok

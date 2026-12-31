@@ -829,7 +829,7 @@ func (g *devTier) rowsWeight(f *jlm.File, w nn.Weight) (*resident, error) {
 
 // rowsVec names a vector of the model: its block's, its tap's
 // (nn.RowsPart.Tap) and its role, the role alone naming one in every block
-// of a chained tower and every tap of a run.
+// over rows of their own and every tap of an input.
 type rowsVec struct {
 	block, tap int
 	role       jlm.Role

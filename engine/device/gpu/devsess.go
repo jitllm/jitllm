@@ -32,9 +32,9 @@ import (
 // not kept in step with it: laneGen moves when lane0 changes shape, and a
 // clone built at an older generation is dropped rather than run.
 //
-// A vision tower's set is not cloned: it is one per device (noncausalrows.go), as
-// the tower's k/v pair is (transientkv.go), and a call whose lane is a clone
-// runs a tower's range in lane0 (lane0View).
+// A picture input's set is not cloned: it is one per device (noncausalrows.go), as
+// the input's k/v pair is (transientkv.go), and a call whose lane is a clone
+// runs an input's range in lane0 (lane0View).
 
 // devSess is one session's per-call state on one device.
 type devSess struct {
@@ -127,7 +127,7 @@ type devSess struct {
 	// scratch (reserveKV, trimKV): such a call must not cost a clone.
 	bare *devTier
 	// winRuns is the windowed key runs SetKeyRuns gave this session, staged
-	// into the tower's set at each of its calls over a tower (setWindows):
+	// into the input's set at each of its calls over an input (setWindows):
 	// the set is the device's, and another session's picture may have been
 	// staged in it since.
 	winRuns []nn.KeyRun
@@ -135,8 +135,8 @@ type devSess struct {
 	// with the windows at each of its non-causal calls.
 	seqRuns []nn.KeyRun
 	// gridCells and gridReq are the cells and the grid's width SetGridCells
-	// gave this session, staged into the tower's set at each of its calls
-	// over a tower whose set holds a grid table (gridtable.go).
+	// gave this session, staged into the input's set at each of its calls
+	// over an input whose set holds a grid table (gridtable.go).
 	gridCells, gridReq []byte
 	// winPerRow says winRuns is one window a row (SetRowWindows, whose rows'
 	// windows may overlap; none is every row over its call) rather than runs
@@ -409,7 +409,7 @@ func (g *devTier) done() {
 	}
 	ds.cur.held = false
 	// A call may be waiting for a lane (takeLane), or for lane0 to run a
-	// tower's range (borrowLane0).
+	// input's range (borrowLane0).
 	g.idle.Broadcast()
 	ds.cur = nil
 }
@@ -428,7 +428,7 @@ func (g *devTier) bareView(sid uint64) *devTier {
 }
 
 // borrowLane0 is the session's view over lane0 for a range only lane0 runs (a
-// tower's), waiting until no other call holds lane0. The call keeps the lane
+// input's), waiting until no other call holds lane0. The call keeps the lane
 // it holds as well; returnLane0 gives lane0 back. A call holding lane0
 // already gets its own view. Callers hold g.mu, outside any submission.
 func (g *devTier) borrowLane0() *devTier {
@@ -814,7 +814,7 @@ func (g *devTier) tidyLanes() {
 }
 
 // lane0View is the session's view over lane0, for a range only lane0 runs: a
-// vision tower's, whose set is one per device. It is the session's own view
+// picture input's, whose set is one per device. It is the session's own view
 // when its call holds lane0. Callers hold g.mu.
 func (g *devTier) lane0View() *devTier {
 	if g.lane == g.lane0 {
@@ -846,7 +846,7 @@ func homeSet(l *lane) *blockScratch {
 
 // cloneLane builds a lane from lane0's plans: every causal set's decode
 // scratch, the batched widths lane0 holds, the staging at lane0's sizes, and
-// lane0's head shared rather than copied. A vision tower's set is not cloned
+// lane0's head shared rather than copied. A picture input's set is not cloned
 // (lane0View). Everything it allocates is charged as scratch. g is the
 // device's view. Callers hold g.mu.
 func (g *devTier) cloneLane() (*lane, bool) {

@@ -396,7 +396,7 @@ const (
 
 	// A linear-attention block: a causal convolution and a gated delta rule
 	// over a recurrent state. See LayerLinearAttn. The codes start at 96
-	// because 64..95 are the vision tower's; a role code is an on-disk
+	// because 64..95 are the picture input's; a role code is an on-disk
 	// identifier, and two roles sharing one resolve tensors to the wrong node.
 	//
 	// RoleFusedInProj is a source's fused input projection, one matrix whose
@@ -459,11 +459,11 @@ const (
 	RoleProj             Role = 69
 	RoleProjBias         Role = 70
 	// 87-91 are CLIP's, and the range stops at 95 because RoleFusedInProj is
-	// 96. These are the four things a CLIP tower has and an idefics3 one does
+	// 96. These are the four things a CLIP picture input has and an idefics3 one does
 	// not, plus the projector's second matrix.
 	//
 	// RoleClassEmbd is one embedding prepended to the patch sequence, so the
-	// tower's sequence is Patches()+1 rows and its position table has one more
+	// input's sequence is Patches()+1 rows and its position table has one more
 	// row than it has patches.
 	RoleClassEmbd Role = 87
 	// RolePatchInNorm/Bias is a LayerNorm over the whole sequence before block 0.
@@ -517,7 +517,7 @@ const (
 	RolePredictEmbd       Role = 129 // [k=n_embd, rows=n_vocab]
 
 	// MiniCPM-V's resampler projector: a perceiver with one cross-attention
-	// layer whose Queries learned queries attend over the tower's patches. Its
+	// layer whose Queries learned queries attend over the input's patches. Its
 	// own range, far from every other, because three vision families were
 	// added at once and role codes are the container's, forever. Every one is
 	// a dense-block tensor (see Role.Vision).
@@ -1022,7 +1022,7 @@ func (r Role) Expanded() bool {
 		RoleAttnQANorm, RoleAttnKVANorm,
 		// One float per expert, read once at load like every other bias here.
 		RoleExpProbsB,
-		// The tower's per-block vectors too: buildTower reads every norm and
+		// An input's blocks' vectors too: Open reads every norm and
 		// bias at load, so leaving them in the pages forced the whole
 		// container to be read before one LayerNorm.
 		RoleFFNGateBias,

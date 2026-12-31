@@ -323,7 +323,7 @@ const (
 	// rows' W elements): each element its code times its block's scale. A
 	// primitive.
 	OpWidenQ8Rows
-	// OpPicture is the step's picture as a tower reads its pixels: the
+	// OpPicture is the step's picture as an input reads its pixels: the
 	// decoded samples (the step's picture table, in Pixels' format, rows of
 	// the request's stride in bytes, its width and height in pixels the
 	// request's words) resampled to PicW x PicH by Chain and Filter's taps on
@@ -832,7 +832,7 @@ type Value struct {
 // because a strided convolution's rows are ceil(H/stride) * ceil(W/stride) --
 // a ceiling on each side, which no expression in W*H alone can state.
 //
-// Every extent a tower's entry or head derives is of that form: the rows
+// Every extent an input's entry or head derives is of that form: the rows
 // themselves (the identity), a merge's W/S by H/S, a strided convolution's
 // ceilings, a gather's R*S*S, a pair of lines' 2R, an appended row's R+1, a
 // dropped class token's R-1, a frame's R+2, and a count of its own as Mul 0
@@ -1217,7 +1217,7 @@ type Attrs struct {
 	// logit a head in the denominator alone, in place of Weight[0].
 	RowSinks bool
 	// RowWindows makes OpAttend read each row's attended range from the
-	// step's window table, not its history descriptor: a vision tower's
+	// step's window table, not its history descriptor: a picture input's
 	// window attention, a row's keys its window's rows.
 	RowWindows bool
 	// Bound is OpClamp's.

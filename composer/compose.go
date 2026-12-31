@@ -216,7 +216,7 @@ func (r *Registry) Compose(f Model, s Step, p Placement) (*Plan, error) {
 			Words: s.Rows * a.Part.Graph.Values[v].Width})
 	}
 	var errs []error
-	// A run is consecutive parts on one device and of one segment: a
+	// A run is consecutive parts on one device and of one call: a
 	// picture's step and a token's are launched apart.
 	for i := 0; i < len(parts); {
 		j := i + 1
@@ -311,7 +311,7 @@ func boundaries(ks []*Kernel, run []PartPlan, first int) {
 	for i := 1; i < len(run); i++ {
 		a, b := run[i-1].Part.Graph, run[i].Part.Graph
 		// An input a feed names is that feed's, wherever its part runs
-		// (a picture's rows, from the vision segment's run): never the
+		// (a picture's rows, from the picture's blocks' call): never the
 		// part before's output.
 		if len(a.Out) == 0 || len(b.In) == 0 || fed(run[i].Part, 0) {
 			continue

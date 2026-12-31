@@ -686,10 +686,10 @@ const (
 	// this and FlagGELU is refused at conversion.
 	FlagQuickGELU Flags = 1 << 9
 
-	// FlagVisionRope says the tower carries no learned position table and
+	// FlagVisionRope says the input carries no learned position table and
 	// rotates q and k by the patch's (row, column) instead (Qwen2-VL's ViT). It
 	// is a flag rather than inferred from a missing table, so a truncated CLIP
-	// file is not silently accepted as a position-free tower.
+	// file is not silently accepted as a position-free input.
 	FlagVisionRope Flags = 1 << 10
 
 	// FlagSwiGLUOAI makes the gated activation gpt-oss's: with g the gate and u
@@ -795,7 +795,7 @@ const (
 	// weights are per dimension, shared by every head), and the KV cache holds
 	// the unweighted normed key on every tier. See convert.foldPostRopeQKNorm.
 	FlagQKNormPostRope Flags = 1 << 27
-	// FlagVisionBicubic says a tower's pictures are resampled bicubic where
+	// FlagVisionBicubic says an input's pictures are resampled bicubic where
 	// its family's processor class defaults to bilinear: LFM2-VL's
 	// image_resize_algo, which d1's file states and LFM2-VL's older files do
 	// not. A vision-section flag; no text model sets it.

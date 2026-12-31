@@ -1,6 +1,6 @@
 // Package model is a loaded model: a jlm container's weights, its
 // configuration, its tokenizer and chat template, and the graphs it states
-// for its blocks, head and vision tower. It runs nothing; package engine
+// for its blocks, head and picture input. It runs nothing; package engine
 // composes and runs its blocks on the devices an instance places them on.
 package model
 
@@ -736,7 +736,7 @@ type Tensor struct {
 	Rows int // ne1, output features
 	K    int // ne0, input features
 	// kp is the width the weight was packed at when its k is not a whole
-	// number of quantization blocks (a tower 144 wide): the converter pads
+	// number of quantization blocks (a block 144 wide): the converter pads
 	// it with zero columns to kp, and every product quantizes its k-wide
 	// activation as kp with a zero tail (nn's ragged quantizer on the host,
 	// kernels.QuantizePadded on a device). Zero where k is the packed width.
@@ -1278,7 +1278,7 @@ func (m *Model) CPUResidentBlocks(fr *jlm.Frames) int {
 }
 
 // Blocks is the size of the model's block space: its text blocks, any
-// prediction blocks, then its vision tower's, which are blocks like any other
+// prediction blocks, then its picture input's, which are blocks like any other
 // -- placed, paged and relocated the same way.
 func (m *Model) Blocks() int { return len(m.Layers) }
 
@@ -1632,7 +1632,7 @@ func (m *Model) ensureBlock(fr *jlm.Frames, li int) error {
 }
 
 // buildBasePlans fills basePlans with ensureBlockRanges' plan for each block,
-// the vision tower's included. EnsureRanges only reads a plan, so one slice
+// the picture input's included. EnsureRanges only reads a plan, so one slice
 // serves every session.
 func (m *Model) buildBasePlans() {
 	c := m.Container

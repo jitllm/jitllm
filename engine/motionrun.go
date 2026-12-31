@@ -19,7 +19,7 @@ import (
 // container's), the first frame facing Heading radians about the vertical.
 // EveryWindow runs the constraint branch in a window of its own, as a step
 // with a constraint does; with none, its answer is the unconditioned
-// branch's, which a step otherwise runs once (jlm.Statement.Asks.FreeWindows).
+// branch's, which a step otherwise runs once (jlm.Asks.FreeWindows).
 type MotionRequest struct {
 	Text        string
 	Frames      int
@@ -73,10 +73,9 @@ type motionRun struct {
 func (s *Instance) newMotionRun(i int) (*motionRun, error) {
 	// Everything this loop needs of the input is on its own statement: the
 	// rows it writes, the width it writes them at, the parts a row is laid
-	// out over, and what a request may name (jlm.Statement.Asks).
-	run := s.m.Inputs[i]
-	mo := run
-	out := run.Width
+	// out over, and what a request may name (graph.Attrs.Asks).
+	mo := s.m.Inputs[i]
+	out := mo.Width
 	src, ok := s.m.ChatTemplate(jlm.StepPromptTemplate)
 	if !ok {
 		return nil, fmt.Errorf("model: the container states no template for the motion's prompt; convert the model again")
@@ -85,7 +84,7 @@ func (s *Instance) newMotionRun(i int) (*motionRun, error) {
 	if err != nil {
 		return nil, fmt.Errorf("model: the motion's prompt template: %w", err)
 	}
-	tg := run
+	tg := mo
 	n := tg.Classes[0].Rows
 	// The blocks' attention reads each row's key range from request slots
 	// 1 and 2 (OpRowsAttend's Offset).

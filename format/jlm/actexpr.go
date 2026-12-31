@@ -1,12 +1,12 @@
 package jlm
 
-// errVisionActs is a tower whose flags ask for two activations at once.
+// errVisionActs is an input whose flags ask for two activations at once.
 const errVisionActs constError = "jlm: a picture's program asks for GELU and quick-GELU at once"
 
 // ExprBuilder builds an expression term by term; each method is a term's
 // value. The converter states a text block's activation with it
-// (convert.Activation), and a vision tower's is read through it from the
-// tower's flags.
+// (convert.Activation), and a picture input's is read through it from the
+// input's flags.
 type ExprBuilder struct{ T []Term }
 
 // Fn is the term f of args.

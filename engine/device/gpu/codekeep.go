@@ -321,7 +321,7 @@ func (g *devTier) composePlan(li int, p *nn.LayerPlan) string {
 // codeLayer is block li as plan p states it, holding none of its weights:
 // each matrix its graph binds in the format p states, each vector and pool
 // on buffer ph, which nothing launches. nil and why where p states no block
-// formed so here: a tower's, whose set is built for its pictures' rows when
+// formed so here: an input's, whose set is built for its pictures' rows when
 // it is placed. Callers hold g.mu.
 func (g *devTier) codeLayer(li int, p *nn.LayerPlan, ph backend.Buf) (*layer, string) {
 	s := p.Spec

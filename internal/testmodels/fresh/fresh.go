@@ -26,9 +26,9 @@ import (
 // Container makes the container at path one this build reads: a container that
 // does not open and has X.gguf beside it is reconverted from that, and a
 // merged vision container X-vlm.jlm written before the converter stated its
-// projector's tower is reconverted from X.gguf and mmproj-X.gguf, and one
+// projector's input is reconverted from X.gguf and mmproj-X.gguf, and one
 // whose chat template states no tool form is reconverted too, as is one whose
-// tower states its pictures causal beside the layers its text model states
+// input states its pictures causal beside the layers its text model states
 // they see each other on (Gemma 4's, before the converter stated it), as is one
 // that states no graph for some of its blocks (written before the converter
 // stated them, which the front end refuses). An absent
@@ -65,7 +65,7 @@ func reconvert(path string) error {
 			(cfg.NGramBlock == 0 || convert.StatesPre(cfg)) &&
 			(cfg.IdxHeads == 0 || cfg.Selection != nil || len(cfg.CompKinds) != 0)
 		// Fitted temperatures and head blocks are a decision model's, routing
-		// blocks a joint head's, and a head with a tower d1-omni's media
+		// blocks a joint head's, and a head with an input d1-omni's media
 		// prefix: each converted since its readout was stated states it.
 		labels := cfg.Decides() || len(cfg.DecisionTemps) == 0 && cfg.DecisionBlocks == 0
 		joint := cfg.JointHead != nil || cfg.DecisionRouting == 0

@@ -1638,7 +1638,7 @@ func (s *Instance) placeHead() {
 	s.headHome = false
 	// WithHeadPlacement(false) leaves the projection on the host -- the other
 	// arm of the placement comparison, and the way to bisect a divergence to it.
-	// A tower's run has no output head: the projection is the text model's,
+	// An input's blocks have no output head: the projection is the text model's,
 	// placed by the text instance.
 	if s.ld == nil || s.head != nil || !s.opt.headPlace || s.c != s.m.Cfg {
 		return
@@ -2916,9 +2916,9 @@ func (s *Instance) planFor(li int) *nn.LayerPlan {
 	// own.
 	plan.HeadSet = c.Head != nil && li >= c.Trunk
 	plan.HeadTrunk = c.Head != nil && !plan.HeadSet
-	// Which stated segment's call the block runs in: a device sizes a
-	// scratch set per call (geoOf).
-	plan.Run = int32(s.m.EntersAt(li))
+	// The block the rows it runs over entered by: a device sizes a scratch
+	// set per call (geoOf).
+	plan.Enters = int32(s.m.EntersAt(li))
 	if plan.HeadSet {
 		h := c.Head
 		plan.SWAWindow, plan.RMSEps = 0, h.RMSEps
@@ -2945,7 +2945,7 @@ func (s *Instance) planFor(li int) *nn.LayerPlan {
 	}
 	plan.NStreams = c.Streams()
 	if s.runsWhole(li) {
-		// A bidirectional decoder and a tower: their blocks are non-causal
+		// A bidirectional decoder and an input: their blocks are non-causal
 		// blocks, as an encoder's are -- the sequence (a picture's rows) one
 		// call, every row over the call's rows. A window the attention
 		// states with Bidir is the form's own (symmetric about each row); a
@@ -2981,7 +2981,7 @@ func (s *Instance) runsWhole(li int) bool {
 
 // callOnly says no later call reads block li's keys: its rows are a span's,
 // written by the call that encodes the span and read by that call alone.
-func (s *Instance) callOnly(li int) bool { return s.runBlock(li) }
+func (s *Instance) callOnly(li int) bool { return s.inputBlock(li) }
 
 // callKeeps says the call's blocks keep a history a later call reads:
 // they are not blocks whose keys their call alone reads (callOnly), so the

@@ -334,9 +334,9 @@ func (bs *blockScratch) partBytes() int64 {
 // (nn.RowsReserver): it grows to n, or shrinks to it when it has been twice
 // what the calls needed for setShrinkCalls calls in a row, and false -- with
 // the set as it was -- is a budget that cannot hold it. A device not holding
-// block li as a non-causal block has nothing to size. A segment whose blocks
-// attend at more than one geometry runs a set of each in one call, so every
-// one of them is sized. Callers must NOT hold g.mu: a resize drops the
+// block li as a non-causal block has nothing to size. A call whose blocks
+// attend at more than one geometry runs a set of each, so every one of them
+// is sized. Callers must NOT hold g.mu: a resize drops the
 // captured graph and compiles.
 func (g *devTier) ReserveRows(li, n int) bool {
 	g.mu.Lock()
@@ -347,13 +347,13 @@ func (g *devTier) ReserveRows(li, n int) bool {
 	}
 	home := g.geoCur
 	defer g.useGeom(home)
-	// Block li's set, then every other set of its call on this device -- a
-	// stated segment's, or a non-causal text model's, one per geometry its
+	// Block li's set, then every other set of its call on this device -- an
+	// input's blocks', or a non-causal text model's, one per geometry its
 	// blocks attend at.
 	var ks [4]geoKey
 	sets := append(ks[:0], l.geo)
 	for _, o := range g.layers {
-		if o != nil && sameRun(o.geo, l.geo) && !slices.Contains(sets, o.geo) {
+		if o != nil && sameCall(o.geo, l.geo) && !slices.Contains(sets, o.geo) {
 			sets = append(sets, o.geo)
 		}
 	}
@@ -366,11 +366,11 @@ func (g *devTier) ReserveRows(li, n int) bool {
 	return true
 }
 
-// segmentSplit says set k's call runs in more than one set on this device:
+// callSplit says set k's call runs in more than one set on this device:
 // its blocks attend at more than one geometry. Callers hold g.mu.
-func (g *devTier) segmentSplit(k geoKey) bool {
+func (g *devTier) callSplit(k geoKey) bool {
 	for _, l := range g.layers {
-		if l != nil && sameRun(l.geo, k) && l.geo != k {
+		if l != nil && sameCall(l.geo, k) && l.geo != k {
 			return true
 		}
 	}
@@ -457,7 +457,7 @@ func (g *devTier) runWindowed() bool {
 // Callers hold g.mu with the set in use.
 func (g *devTier) chunkRun(n, want int) bool {
 	if g.NoNonCausalChunks || g.runWindowed() || g.geoCur.flags&geoNCTrunk != 0 && g.hasHeadSet() ||
-		g.segmentSplit(g.geoCur) {
+		g.callSplit(g.geoCur) {
 		return false
 	}
 	old := g.bs
@@ -726,7 +726,7 @@ func (g *devTier) hasHeadSet() bool {
 
 // headSetAt moves a decision head's own set to rows rows, as resizeRun
 // moved the trunk's it reads out: one call runs both, so both hold its rows.
-// A set that is no such trunk (a plain encoder's, a stated segment's) moves
+// A set that is no such trunk (a plain encoder's, an input's blocks') moves
 // alone, and a device with no head set has nothing to move. Callers hold
 // g.mu and dropped the graph.
 func (g *devTier) headSetAt(rows int) bool {

@@ -46,8 +46,7 @@ func (o RowArray) Offset(j int) int {
 	return n
 }
 
-// The motion denoiser's roles. A block's are stored at its tower block's
-// index; the seam's (the root stage's output and the body stage's local
+// The motion denoiser's roles. A block's are stored at its block's index; the seam's (the root stage's output and the body stage's local
 // root input) at the body stage's first block's; the rest in the dense
 // region, the root stage's and the body stage's each a role of its own.
 const (

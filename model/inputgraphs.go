@@ -51,9 +51,9 @@ type InputGraphs struct {
 	// out of. Empty for an entry that strides nothing.
 	Convs []StridedConv
 	// classes is every size the entry is formed for, smallest first: a
-	// fixed tower's one, or squares of growing sides for a picture resized
+	// fixed input's one, or squares of growing sides for a picture resized
 	// to a size of its own (jlm.PreResizeLive).
-	Classes []runClass
+	Classes []inputClass
 	Blocks  []*graph.Graph
 	Head    *graph.Graph
 	// ClassHeads is the rows program bound to each class's rows, the
@@ -94,7 +94,7 @@ type InputGraphs struct {
 	// gridDiv is the language model's grid over the patches'
 	// (jlm.PromptSpan.GridDiv); merge the side of the merge windows the patch
 	// rows are ordered in and window that of the windows of them, in merge
-	// windows (towerTiles); full says block i attends the whole picture.
+	// windows; full says block i attends the whole picture.
 	GridDiv, Merge, Window int
 	// Line and Ends are the rows the head adds to the merged grid's: Line
 	// after each of its rows, Ends before and after it; Frame the merge they
@@ -113,24 +113,24 @@ type InputGraphs struct {
 	Marks int
 	// Tail is the class rows after the patches.
 	Tail int
-	// Geometry is how a picture becomes the tower's squares
+	// Geometry is how a picture becomes the input's squares
 	// (jlm.PictureGeometry, PictureSquares).
 	Geometry *jlm.PictureGeometry
-	// Video is how the tower reads a video (jlm.Video), nil for none, and
+	// Video is how the input reads a video (jlm.Video), nil for none, and
 	// Videos its entry's classes over a pair of frames, one for each
 	// picture class's size.
 	Video  *jlm.Video
-	Videos []runClass
+	Videos []inputClass
 	// Stages is the entries of the whole-picture resizes the geometries
 	// state before their squares (jlm.PictureGeometry.Stages), smallest
 	// first, each up to its pixels: the picture's bytes at a stage's size,
 	// which the next stage and the squares read.
-	Stages []runClass
+	Stages []inputClass
 	// Vips is the entry of the passes of libvips' resize
 	// (composer.VipsPasses) that take a picture to its square's size, which
-	// the square's resize then holds, where the tower resizes by libvips'
+	// the square's resize then holds, where the input resizes by libvips'
 	// (jlm.FilterVipsLanczos3); nil where it does not.
-	Vips *runClass
+	Vips *inputClass
 	// table and planes are the blocks' rotary table and its planes, nil for
 	// blocks that turn nothing.
 	Table  *graph.Graph
@@ -140,9 +140,9 @@ type InputGraphs struct {
 	holders sync.Map
 }
 
-// runClass is one size the entry is formed for: its graph for each sample
+// inputClass is one size the entry is formed for: its graph for each sample
 // format, its picture op's attributes and its rows.
-type runClass struct {
+type inputClass struct {
 	Entry map[uint8]*graph.Graph
 	// Band is the class's band graphs, where its resize is Pillow's
 	// (graph.PicBand), by BandKey; BandRuns the band graphs each entry runs
@@ -486,7 +486,7 @@ func (m *Model) buildStatedGraphs(f *fed) (*InputGraphs, error) {
 	default:
 		return nil, fmt.Errorf("model: the input entering block %d states neither a frame's hop nor blocks of their own rows: convert the model again", f.first)
 	}
-	tg := &InputGraphs{Classes: []runClass{{Entry: map[uint8]*graph.Graph{}, Rows: rows}}, Rows: rows}
+	tg := &InputGraphs{Classes: []inputClass{{Entry: map[uint8]*graph.Graph{}, Rows: rows}}, Rows: rows}
 	// The entry the family STATES; the opcode program it was held to at
 	// conversion is not read here.
 	var first *graph.Graph
@@ -521,7 +521,7 @@ func (m *Model) buildStatedGraphs(f *fed) (*InputGraphs, error) {
 	if err := graph.Verify(rb.G, dense); err != nil {
 		return nil, fmt.Errorf("model: the readout: %w", err)
 	}
-	tg.Classes = append(tg.Classes, runClass{Entry: map[uint8]*graph.Graph{0: rb.G}, Rows: f.readoutAt.ReadoutRows})
+	tg.Classes = append(tg.Classes, inputClass{Entry: map[uint8]*graph.Graph{0: rb.G}, Rows: f.readoutAt.ReadoutRows})
 	return tg, nil
 }
 
@@ -582,7 +582,7 @@ func (m *Model) buildPictureGraphs(f *fed) (*InputGraphs, error) {
 		if sd > 0 {
 			grid = min((sd/P)*(sd/P), int(bounds.MaxPatches))
 		}
-		cl := runClass{Entry: map[uint8]*graph.Graph{}, Rows: grid + tg.Lead + tg.Tail}
+		cl := inputClass{Entry: map[uint8]*graph.Graph{}, Rows: grid + tg.Lead + tg.Tail}
 		for px := graph.PixRGBA8; px < graph.PixFormats; px++ {
 			g, band, err := runEntry(f.entry, f.in.Steps, P, px, grid, tg.Lead+tg.Tail, sd, int(bounds.MaxPix), dense)
 			if err != nil {
@@ -604,7 +604,7 @@ func (m *Model) buildPictureGraphs(f *fed) (*InputGraphs, error) {
 		tg.Rows = max(tg.Rows, cl.Rows)
 	}
 	// The stages' classes, the picture's and a video frame's, are one set:
-	// each the tower's resize up to its pixels, smallest first.
+	// each the input's resize up to its pixels, smallest first.
 	var most []int
 	stated := [][]jlm.PictureStage{geom.Stages}
 	if v := f.in.Video; v != nil && v.Frames != nil {
@@ -640,7 +640,7 @@ func (m *Model) buildPictureGraphs(f *fed) (*InputGraphs, error) {
 		// reaches, which may be past the picture's, and the rows they hold.
 		fb := v.Frames.Bounds
 		for _, sd := range classSides(fb) {
-			cl := runClass{Entry: map[uint8]*graph.Graph{}, Rows: min((sd/P)*(sd/P), int(fb.MaxPatches)) + tg.Lead + tg.Tail}
+			cl := inputClass{Entry: map[uint8]*graph.Graph{}, Rows: min((sd/P)*(sd/P), int(fb.MaxPatches)) + tg.Lead + tg.Tail}
 			tg.Rows = max(tg.Rows, cl.Rows)
 			for px0 := graph.PixRGBA8; px0 < graph.PixFormats; px0++ {
 				for px1 := graph.PixRGBA8; px1 < graph.PixFormats; px1++ {
@@ -743,29 +743,29 @@ const StageWidth = 4096
 // sample format: the record's resize filter at any size of at most maxPix
 // pixels, its bytes (graph.Attrs.PicBytes) a word a pixel over rows of
 // StageWidth words, Pillow's band passes first.
-func stageClass(steps []jlm.PreStep, maxPix int, f graph.Facts) (runClass, error) {
+func stageClass(steps []jlm.PreStep, maxPix int, f graph.Facts) (inputClass, error) {
 	var a graph.Attrs
 	for _, s := range steps {
 		switch s.Kind {
 		case jlm.PreResize:
 			if err := resizeChain(&a, jlm.Filter(s.Ints[2])); err != nil {
-				return runClass{}, err
+				return inputClass{}, err
 			}
 			a.PicTorch = jlm.Precision(s.Ints[3]) == jlm.PrecTorch
 		case jlm.PreResizeLive:
 			if err := resizeChain(&a, jlm.Filter(s.Ints[0])); err != nil {
-				return runClass{}, err
+				return inputClass{}, err
 			}
 			a.PicTorch = jlm.Precision(s.Ints[1]) == jlm.PrecTorch
 		}
 	}
 	if a.Chain != graph.ChainPIL {
-		return runClass{}, fmt.Errorf("a stage resized by chain %d: a stage's bytes are a Pillow resize's", a.Chain)
+		return inputClass{}, fmt.Errorf("a stage resized by chain %d: a stage's bytes are a Pillow resize's", a.Chain)
 	}
 	a.Std, a.PicLive, a.PicBytes = [3]float64{1, 1, 1}, true, true
 	a.PicW, a.PicH, a.PicArea = composer.PictureMaxSide, composer.PictureMaxSide, maxPix
 	a.Taps = composer.LiveTaps(a.Filter, int(math.Sqrt(float64(maxPix))))
-	cl := runClass{Entry: map[uint8]*graph.Graph{}, Band: map[uint8]*graph.Graph{}, BandRuns: map[uint8][]uint8{},
+	cl := inputClass{Entry: map[uint8]*graph.Graph{}, Band: map[uint8]*graph.Graph{}, BandRuns: map[uint8][]uint8{},
 		Rows: (maxPix + StageWidth - 1) / StageWidth}
 	for px := graph.PixRGBA8; px < graph.PixFormats; px++ {
 		a.Pixels = px
@@ -774,19 +774,19 @@ func stageClass(steps []jlm.PreStep, maxPix int, f graph.Facts) (runClass, error
 		bb := graph.NewBlock(-1)
 		bb.Out(bb.Emit(graph.OpPicture, nil, []graph.Result{{Name: "stage.band", Width: 3}}, nil, ba, nil, nil)[0])
 		if err := graph.Verify(bb.G, f); err != nil {
-			return runClass{}, err
+			return inputClass{}, err
 		}
 		ea := a
 		ea.PicPass = graph.PicFinish
 		b := graph.NewBlock(-1)
 		b.Out(b.Emit(graph.OpPicture, nil, []graph.Result{{Name: "stage", Width: StageWidth, Elem: graph.ElemU32}}, nil, ea, nil, nil)[0])
 		if err := graph.Verify(b.G, f); err != nil {
-			return runClass{}, err
+			return inputClass{}, err
 		}
 		key := BandKey(0, px)
 		cl.Entry[px], cl.Band[key], cl.BandRuns[px] = b.G, bb.G, []uint8{key}
 		if err := columnBands(cl.Band, key, f); err != nil {
-			return runClass{}, err
+			return inputClass{}, err
 		}
 	}
 	cl.Pic = a
@@ -799,7 +799,7 @@ func stageClass(steps []jlm.PreStep, maxPix int, f graph.Facts) (runClass, error
 // its whole height, laid side by side.
 const VipsStrip = 1024
 
-// vipsResize is the size the tower's resize step takes a picture to by
+// vipsResize is the size the input's resize step takes a picture to by
 // libvips' resize, if it does.
 func vipsResize(steps []jlm.PreStep) (w, h int, ok bool) {
 	for _, s := range steps {
@@ -816,16 +816,16 @@ func vipsResize(steps []jlm.PreStep) (w, h int, ok bool) {
 // square's width and to the tallest a pass writes -- a box's or reduce's
 // under four times the square's side and one, the affine's the square's --
 // its taps the reduce's or the widest box a side of PictureMaxSide takes.
-func vipsClass(w, h int, f graph.Facts) (runClass, error) {
+func vipsClass(w, h int, f graph.Facts) (inputClass, error) {
 	var a graph.Attrs
 	if err := resizeChain(&a, jlm.FilterPILLanczos); err != nil {
-		return runClass{}, err
+		return inputClass{}, err
 	}
 	a.Std, a.PicLive, a.PicBytes, a.PicRaw = [3]float64{1, 1, 1}, true, true, true
 	a.PicW, a.PicH = max(VipsStrip, w), 4*h+1
 	a.PicArea = a.PicW * a.PicH
 	a.Taps = max(composer.VipsReduceTaps, composer.PictureMaxSide/(2*min(w, h))+1)
-	cl := runClass{Entry: map[uint8]*graph.Graph{}, Band: map[uint8]*graph.Graph{}, BandRuns: map[uint8][]uint8{},
+	cl := inputClass{Entry: map[uint8]*graph.Graph{}, Band: map[uint8]*graph.Graph{}, BandRuns: map[uint8][]uint8{},
 		Rows: (a.PicArea + StageWidth - 1) / StageWidth}
 	for px := graph.PixRGBA8; px < graph.PixFormats; px++ {
 		a.Pixels = px
@@ -834,14 +834,14 @@ func vipsClass(w, h int, f graph.Facts) (runClass, error) {
 		bb := graph.NewBlock(-1)
 		bb.Out(bb.Emit(graph.OpPicture, nil, []graph.Result{{Name: "vips.band", Width: 3}}, nil, ba, nil, nil)[0])
 		if err := graph.Verify(bb.G, f); err != nil {
-			return runClass{}, err
+			return inputClass{}, err
 		}
 		ea := a
 		ea.PicPass = graph.PicFinish
 		b := graph.NewBlock(-1)
 		b.Out(b.Emit(graph.OpPicture, nil, []graph.Result{{Name: "vips", Width: StageWidth, Elem: graph.ElemU32}}, nil, ea, nil, nil)[0])
 		if err := graph.Verify(b.G, f); err != nil {
-			return runClass{}, err
+			return inputClass{}, err
 		}
 		key := BandKey(0, px)
 		cl.Entry[px], cl.Band[key], cl.BandRuns[px] = b.G, bb.G, []uint8{key}
@@ -956,7 +956,7 @@ func inputRotaryTable(f *fed) (*graph.Graph, []float32) {
 	return composer.TableGraph(inputRotary(f), 0), append(r.TabPlanes(len(axes)), axes...)
 }
 
-// square is one square of a picture as the tower encodes it: the class its
+// square is one square of a picture as the input encodes it: the class its
 // entry is formed for, the size the picture is resized to and the window of
 // it the square is -- its corner and its size -- and its patch grid.
 type Square struct {
@@ -970,7 +970,7 @@ type Square struct {
 	Mark, Trail, MarkN, TrailN int
 	// Cw x Ch is the canvas the resized picture is laid on and (Cx, Cy) its
 	// corner on it (graph.Attrs.PicCanvas): the resize itself at (0, 0)
-	// where the tower lays it on none.
+	// where the input lays it on none.
 	Cw, Ch, Cx, Cy int
 }
 
@@ -1027,7 +1027,7 @@ func resizeChain(a *graph.Attrs, f jlm.Filter) error {
 }
 
 // Square is square i of a w x h picture and how many the picture has, as
-// the tower's geometry states them (PictureSquares).
+// the input's geometry states them (PictureSquares).
 func (tg *InputGraphs) Square(w, h, i int) (Square, int, error) {
 	var ps PictureSquares
 	n, err := ps.Of(tg, w, h)
@@ -1038,7 +1038,7 @@ func (tg *InputGraphs) Square(w, h, i int) (Square, int, error) {
 	return sq, n, err
 }
 
-// LastSquare is a w x h picture's last square: a tiled tower's thumbnail,
+// LastSquare is a w x h picture's last square: a tiled input's thumbnail,
 // or its one square.
 func (tg *InputGraphs) LastSquare(w, h int) (Square, error) {
 	var ps PictureSquares
@@ -1319,19 +1319,19 @@ func PictureWords(img image.Image, pad *[]uint32, ent *[4 * 256]byte) ([]uint32,
 	return words, l, nil
 }
 
-// SeesPictures reports whether the model carries a tower, so a prompt may hold
+// SeesPictures reports whether the model carries a picture input, so a prompt may hold
 // a picture.
 func (m *Model) SeesPictures() bool { return m.Accepts(jlm.FrontInputPixels) }
 
 // PictureSpan is the span a picture stands in a prompt as, for ChatSpans or
-// PrefillMixed: the picture, which the prefill encodes through the tower,
+// PrefillMixed: the picture, which the prefill encodes through its input,
 // the rows it takes, and the key naming them (pictureKey).
 func (m *Model) PictureSpan(img image.Image) (Span, error) {
-	run := m.InputOf(jlm.FrontInputPixels)
-	if run < 0 {
+	in := m.InputOf(jlm.FrontInputPixels)
+	if in < 0 {
 		return Span{}, fmt.Errorf("model: the model does not accept images")
 	}
-	tg := m.Inputs[run]
+	tg := m.Inputs[in]
 	k, err := pictureKey(img)
 	if err != nil {
 		return Span{}, err
@@ -1345,7 +1345,7 @@ func (m *Model) PictureSpan(img image.Image) (Span, error) {
 	if err != nil {
 		return Span{}, err
 	}
-	return Span{Input: &Input{Of: run, Src: &PictureInput{Img: img}, Rows: rows}, Grid: grid, Key: k}, nil
+	return Span{Input: &Input{Of: in, Src: &PictureInput{Img: img}, Rows: rows}, Grid: grid, Key: k}, nil
 }
 
 // SpanGrid is the grid a w x h picture's rows are for the language model's
@@ -1362,7 +1362,7 @@ func (tg *InputGraphs) SpanGrid(w, h int) (ImageGrid, error) {
 	return ImageGrid{T: 1, H: sq.Gh / tg.GridDiv, W: sq.Gw / tg.GridDiv, Line: tg.Line, Ends: tg.Ends}, nil
 }
 
-// pictureKey names a picture by everything the tower reads of it: its
+// pictureKey names a picture by everything the input reads of it: its
 // layout and its planes as the step's picture table holds them.
 func pictureKey(img image.Image) (*RowsKey, error) {
 	var ent [4 * 256]byte
@@ -1532,7 +1532,7 @@ func (m *Model) storedBlock(li int) (*graph.Graph, error) {
 // stay what they have always been: the call's (graph.Value.Rows of 0).
 func classGrid(patches int, g *graph.Graph) (int, int) {
 	// What the GRAPH divides its sides by, not what the entry patches by: a
-	// tower may patch without merging and merge in its head (Gemma 4 pools by
+	// input may patch without merging and merge in its head (Gemma 4 pools by
 	// three over patches it did not pre-merge), so the divisibility a class
 	// has to honour is the one its own steps state.
 	merge := 1
@@ -1564,7 +1564,7 @@ func lcm(a, b int) int {
 	return a / x * b
 }
 
-// runStored is the graph stored for a tower's entry or head, bound to a
+// runStored is the graph stored for an input's entry or head, bound to a
 // class of patches patches, over the inputs in: the ops the program lowers
 // to, read from the container rather than lowered at load.
 func runStored(b *graph.Builder, stored string, in []graph.ValueID, patches int) (graph.ValueID, error) {

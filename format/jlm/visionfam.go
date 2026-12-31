@@ -17,7 +17,7 @@ const (
 	// RoleProj3 is a projector's third matrix, after RoleProj and
 	// RoleProj2: a projector after an adapter's two matrices.
 	RoleProj3 Role = 65533
-	// A sandwich-normed tower block: the norms after the attention and
+	// A sandwich-normed block over an input's rows: the norms after the attention and
 	// after the MLP, and the per-head q and k norms, one HeadDim vector each.
 	// RoleClamp is a block's clipped linears' bounds, 28 floats: for q, k,
 	// v, the attention output, the MLP's gate, up and down in that order,
@@ -29,7 +29,7 @@ const (
 	RoleStdBias  Role = 65527
 	RoleStdScale Role = 65526
 
-	// A convolutional tower's blocks (Statement.Chain). Each convolution's
+	// A convolutional input's blocks (Geom.Rows). Each convolution's
 	// weight is tap-major: a full or pointwise one a matrix whose k is (ky,
 	// kx, c), a depthwise filter K*K rows of channels. Every norm is an
 	// RMSNorm over a position's channels; a block's layer scale is folded
@@ -72,7 +72,7 @@ const (
 	RoleFusionProj     Role = 65503
 	RoleFusionProjNorm Role = 65502
 	RoleFusionNorm     Role = 65501
-	// RoleMarkerEmbd is the text embedding of a tower's marker tokens (an
+	// RoleMarkerEmbd is the text embedding of an input's marker tokens (an
 	// end-of-image marker and the image placeholder), [128][text width]:
 	// the embedder's own table through its norm, its matrix and its
 	// unweighted norm, which transformers puts in place of the text table's
@@ -175,7 +175,7 @@ func visionFamRoleName(r Role) (string, bool) {
 }
 
 // visionFamRole reports whether r is one of the roles above, every one a
-// tower tensor (Role.Vision).
+// input tensor (Role.Vision).
 func visionFamRole(r Role) bool {
 	_, ok := visionFamRoleName(r)
 	return ok
