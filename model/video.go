@@ -129,7 +129,7 @@ type VideoPlan struct {
 
 // VideoPlan is the plan for a video of n frames of w x h pixels at fps
 // frames a second, 0 where the caller states none.
-func (tg *RunGraphs) VideoPlan(n, w, h int, fps float64) (VideoPlan, error) {
+func (tg *InputGraphs) VideoPlan(n, w, h int, fps float64) (VideoPlan, error) {
 	v := tg.Video
 	if v == nil {
 		return VideoPlan{}, fmt.Errorf("model: the model reads no video")
@@ -300,7 +300,7 @@ func formatValue(f *jlm.ValueFormat, v float64) (string, error) {
 
 // VideoSquare is a video pair's square, its frames resized to ow x oh: the
 // smallest video class whose frame holds it, else the largest.
-func (tg *RunGraphs) VideoSquare(ow, oh int) Square {
+func (tg *InputGraphs) VideoSquare(ow, oh int) Square {
 	c := 0
 	for c < len(tg.Videos)-1 && !tg.Videos[c].Pic.Holds(ow, oh) {
 		c++
@@ -314,8 +314,7 @@ func (tg *RunGraphs) VideoSquare(ow, oh int) Square {
 // frames' rows, grid patch rows and extra rows beside them, for frames at
 // most side pixels a side, sized as the frames' geometry says
 // (jlm.Video.Frames) and tapped as a picture of its own size is.
-func videoEntry(st *jlm.Statement, enc string, px0, px1 uint8, grid, extra, side int, f graph.Facts) (*graph.Graph, error) {
-	v := st.Video
+func videoEntry(v *jlm.Video, P int, enc string, px0, px1 uint8, grid, extra, side int, f graph.Facts) (*graph.Graph, error) {
 	r := v.Pre[0].Ints
 	a := graph.Attrs{Pixels: px0, PicW: composer.PictureMaxSide, PicH: composer.PictureMaxSide, PicArea: side * side, PicLive: true}
 	if err := resizeChain(&a, jlm.Filter(r[0])); err != nil {
@@ -333,10 +332,6 @@ func videoEntry(st *jlm.Statement, enc string, px0, px1 uint8, grid, extra, side
 		// their sums.
 		a.PicPass = graph.PicFinish
 	}
-	if st.Shape == nil {
-		return nil, fmt.Errorf("the container states no shape for its picture rows: convert it again")
-	}
-	P := int(st.Shape.Patch)
 	b := graph.NewBlock(-1)
 	f0 := b.Emit(graph.OpPicture, nil, []graph.Result{{Name: "frame", Width: 3 * P * P}}, nil, a, nil, nil)[0]
 	a.Pixels, a.PicFrame = px1, true
@@ -388,11 +383,11 @@ func (m *Model) VideoSpans(frames []image.Image, fps float64) ([]Span, error) {
 // rows a picture span. The frames are one size, as the reference stacks
 // them.
 func (m *Model) VideoParts(frames []image.Image, fps float64) (VideoParts, error) {
-	run := m.RunOf(jlm.ReadsPixels)
+	run := m.InputOf(jlm.FrontInputPixels)
 	if run < 0 {
 		return VideoParts{}, fmt.Errorf("model: the model reads no video")
 	}
-	tg := m.Runs[run].Graphs
+	tg := m.Inputs[run]
 	if len(frames) == 0 {
 		return VideoParts{}, fmt.Errorf("model: a video of no frames")
 	}
@@ -429,7 +424,7 @@ func (m *Model) VideoParts(frames []image.Image, fps float64) (VideoParts, error
 				return VideoParts{}, err
 			}
 			// A group's rows see each other as a picture's do.
-			sp.Bidir = runStating(m.Container).Span.Bidir
+			sp.Bidir = tg.Prompt.Bidir
 			out.Spans = append(out.Spans, sp)
 		case it.IDs != nil:
 			toks = append(toks, it.IDs...)
@@ -553,7 +548,7 @@ func videoSpan(run int, v *jlm.Video, p VideoPlan, frames []image.Image, j, rows
 		if err != nil {
 			return Span{}, err
 		}
-		return Span{Input: &Input{Seg: run, Src: &PictureInput{Img: f, Last: true}, Rows: rows}, Grid: grid, Key: k}, nil
+		return Span{Input: &Input{Of: run, Src: &PictureInput{Img: f, Last: true}, Rows: rows}, Grid: grid, Key: k}, nil
 	}
 	f0, f1 := frames[p.Frames[j*g]], frames[p.Frames[j*g+g-1]]
 	k, err := videoKey(p.Square, f0, f1)
@@ -563,7 +558,7 @@ func videoSpan(run int, v *jlm.Video, p VideoPlan, frames []image.Image, j, rows
 	if v.Stride != nil && !grid.Zero() {
 		grid.T, grid.Frame, grid.Frames, grid.Stride = len(p.Frames)/g, j, 1, p.Stride
 	}
-	return Span{Input: &Input{Seg: run, Src: &PairInput{First: f0, Second: f1, W: p.Square.Ow, H: p.Square.Oh}, Rows: rows}, Grid: grid, Key: k}, nil
+	return Span{Input: &Input{Of: run, Src: &PairInput{First: f0, Second: f1, W: p.Square.Ow, H: p.Square.Oh}, Rows: rows}, Grid: grid, Key: k}, nil
 }
 
 // encodeText is text's tokens with no specials added and its specials
@@ -644,7 +639,7 @@ type columnBandsRow struct {
 }
 
 // PairKey is the entry a video pair of frames in sample formats px0 and px1
-// takes (RunGraphs.Videos): every ordered pair of formats is an entry of
+// takes (InputGraphs.Videos): every ordered pair of formats is an entry of
 // its own, each frame's picture op reading its own layout.
 func PairKey(px0, px1 uint8) uint8 { return px0<<4 | px1 }
 

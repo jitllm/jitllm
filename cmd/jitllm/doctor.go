@@ -310,9 +310,6 @@ func checkContainer(path string) (*doctorContainer, []doctorProblem, error) {
 	c.Version = v
 	if v != jlm.Version {
 		next := "re-run jitllm convert on the model this container was made from, with this build"
-		if jlm.Upgradable(v) {
-			next = "upgrade it in place: jitllm upgrade " + path
-		}
 		return c, []doctorProblem{{Code: "container-version",
 			Message: fmt.Sprintf("%s is container version %d and this build reads %d", path, v, jlm.Version),
 			Next:    next}}, nil
@@ -323,7 +320,7 @@ func checkContainer(path string) (*doctorContainer, []doctorProblem, error) {
 			Next: "re-run jitllm convert on the model this container was made from; the file is damaged or truncated"}}, nil
 	}
 	defer f.Close()
-	c.Vision = f.StatesAPicture()
+	c.Vision = f.TakesPictures()
 	c.Runs = true
 	return c, nil, nil
 }

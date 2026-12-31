@@ -451,13 +451,13 @@ const (
 	RoleSSMGB Role = 116 // output gate up-projection,   r -> Inner
 
 	// second inventory. Its blocks are a second page array (see Role.Vision).
-	RolePatchEmbd    Role = 64
-	RolePatchBias    Role = 65
-	RolePatchPosEmbd      Role = 66
+	RolePatchEmbd        Role = 64
+	RolePatchBias        Role = 65
+	RolePatchPosEmbd     Role = 66
 	RolePatchOutNorm     Role = 67
 	RolePatchOutNormBias Role = 68
-	RoleProj         Role = 69
-	RoleProjBias     Role = 70
+	RoleProj             Role = 69
+	RoleProjBias         Role = 70
 	// 87-91 are CLIP's, and the range stops at 95 because RoleFusedInProj is
 	// 96. These are the four things a CLIP tower has and an idefics3 one does
 	// not, plus the projector's second matrix.

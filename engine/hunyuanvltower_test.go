@@ -65,7 +65,7 @@ func TestHunyuanVLTowerMatchesTransformers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != len(g.Image.EmbdA8) || len(rows) != want.Rows()*int(outOf(m, jlm.ReadsPixels)) {
+	if len(rows) != len(g.Image.EmbdA8) || len(rows) != want.Rows()*int(outOf(m, jlm.FrontInputPixels)) {
 		t.Fatalf("%d values, transformers' tower %d (%d rows)", len(rows), len(g.Image.EmbdA8), want.Rows())
 	}
 	nmse, worst := nmseOf(rows, g.Image.EmbdA8)
@@ -80,7 +80,7 @@ func TestHunyuanVLTowerMatchesTransformers(t *testing.T) {
 	// RUNS. That is the stored graph where the container carries one, and
 	// perturbing the program beside it would change nothing -- a violation
 	// applied to an artefact nobody reads is not a violation.
-	gsOf := tableOf(m, jlm.ReadsPixels)
+	gsOf := tableOf(m, jlm.FrontInputPixels)
 	restore := gsOf.Head()
 	hg, err := graph.DecodeUnverified([]byte(gsOf.Head()), -1)
 	if err != nil {
@@ -101,7 +101,7 @@ func TestHunyuanVLTowerMatchesTransformers(t *testing.T) {
 		t.Fatal(err)
 	}
 	gsOf.SetHead(string(raw))
-	swapped, err := m.BuildRun(jlm.ReadsPixels, 0)
+	swapped, err := m.BuildInput(jlm.FrontInputPixels)
 	gsOf.SetHead(restore)
 	if err != nil {
 		t.Fatal(err)

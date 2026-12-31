@@ -34,10 +34,10 @@ func (v *promptValue) at(i int) int {
 	return 0
 }
 
-// inputCounts is how many inputs a request carries of each thing a run
-// reads, keyed by what the container calls it: a map, so nothing needs a
-// count of the kinds there are.
-type inputCounts map[jlm.Reads]int
+// inputCounts is how many inputs a request carries for each input program,
+// keyed by the name the container gives it: a map, so nothing needs a count
+// of the kinds there are.
+type inputCounts map[string]int
 
 // markedPrompt evaluates p over question q about state: its ids and the rows
 // of its marked tokens, in order. rows is the context the prompt is bounded
@@ -70,7 +70,7 @@ func markedPrompt(p *jlm.MarkerPrompt, encode func(string) []int32, state jinja.
 		case jlm.PromptContext:
 			v.ints = []int64{int64(rows)}
 		case jlm.PromptInputs:
-			v.ints = []int64{int64(inputs[jlm.Reads(n.Int)])}
+			v.ints = []int64{int64(inputs[n.Text])}
 		case jlm.PromptType:
 			v.texts = []string{q.Type.String()}
 		case jlm.PromptTypeIndex:

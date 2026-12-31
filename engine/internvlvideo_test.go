@@ -114,7 +114,7 @@ func TestInternVLVideoMatchesTransformers(t *testing.T) {
 		t.Fatal("VIOLATION: no line between the frames writes the processor's prompt")
 	}
 
-	D := int(outOf(m, jlm.ReadsPixels))
+	D := int(outOf(m, jlm.FrontInputPixels))
 	frame, err := pixelGraphs(m).LastSquare(g.W, g.H)
 	if err != nil {
 		t.Fatal(err)
@@ -186,10 +186,10 @@ func TestInternVLVideoMatchesTransformers(t *testing.T) {
 			s := testInstance(t, m, 64)
 			defer s.Close()
 			s.SetDeviceFallback(false)
-			if err := placeRunOn(s, jlm.ReadsPixels, gd, devName(dev), nb); err != nil {
+			if err := placeRunOn(s, jlm.FrontInputPixels, gd, devName(dev), nb); err != nil {
 				t.Fatal(err)
 			}
-			if p := runOn(s, runOf(s, jlm.ReadsPixels)); p != nb {
+			if p := runOn(s, runOf(s, jlm.FrontInputPixels)); p != nb {
 				t.Fatalf("%d of the tower's %d blocks placed on %s: %s", p, nb, dev, gd.Err())
 			}
 			rows := encode(s)

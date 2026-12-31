@@ -62,9 +62,9 @@ func TestASquareReservesTheRowsItsHeadWrites(t *testing.T) {
 
 // holdSquareRows encodes a picture of each shape and compares the rows the
 // tower wrote with the rows a reader reserved for its squares.
-func holdSquareRows(t *testing.T, m *model.Model, tg *model.RunGraphs, shapes [][2]int) {
+func holdSquareRows(t *testing.T, m *model.Model, tg *model.InputGraphs, shapes [][2]int) {
 	t.Helper()
-	D := int(outOf(m, jlm.ReadsPixels))
+	D := int(outOf(m, jlm.FrontInputPixels))
 	if D == 0 {
 		D = m.Cfg.NEmbd
 	}

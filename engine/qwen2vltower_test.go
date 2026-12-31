@@ -56,10 +56,10 @@ func towerPixels(t *testing.T, s *Instance, img image.Image) ([]float32, model.S
 // towerPixelsAt is towerPixels of img's square i.
 func towerPixelsAt(t *testing.T, s *Instance, img image.Image, i int) ([]float32, model.Square) {
 	t.Helper()
-	if err := readyOf(s, jlm.ReadsPixels); err != nil {
+	if err := readyOf(s, jlm.FrontInputPixels); err != nil {
 		t.Fatal(err)
 	}
-	tr, m := runOf(s, jlm.ReadsPixels), s.m
+	tr, m := runOf(s, jlm.FrontInputPixels), s.m
 	tg, ts := pixelGraphs(m), s
 	defer inCall(s, tr)()
 	words, pl, err := decodePicture(tr, img)
@@ -91,12 +91,12 @@ func towerPixelsAt(t *testing.T, s *Instance, img image.Image, i int) ([]float32
 		t.Fatal(err)
 	}
 	n := sq.Gw * sq.Gh
-	tr.size(tg.Lead+n, int(embdOf(m, jlm.ReadsPixels)))
+	tr.size(tg.Lead+n, int(embdOf(m, jlm.FrontInputPixels)))
 	out := make([]float32, cl.Rows*3*P*P)
 	bd := new(cpudev.Bound)
 	*bd = cpudev.Bound{Li: -1, Own: execOf(ts).Device().Own(f), N: tg.Lead + n, Req: tr.req, Pos: tr.posTab, Pic: words,
 		IO: make([]unsafe.Pointer, f.Places)}
-	bd.Weights, _ = execOf(ts).Bindings().Bind(f, -1, &ts.dense.RunsDense)
+	bd.Weights, _ = execOf(ts).Bindings().Bind(f, -1, &ts.dense.ProgramDense)
 	bd.IO[0] = unsafe.Pointer(&out[0])
 	execOf(ts).Runner().Run(bd, f)
 	return out[:3*sq.Gw*sq.Gh*P*P], sq
@@ -202,13 +202,13 @@ func qwen2VLTowerMatchesTransformers(t *testing.T, name string) {
 	f32, _ := nmseOf(rows, g.Image.Embd)
 	arith, _ := nmseOf(g.Image.EmbdA8, g.Image.Embd)
 	t.Logf("the tower's %d rows: NMSE %.3e, max|d| %.3g at the engine's arithmetic (%.3e against the f32 tower, "+
-		"where the arithmetic alone moves transformers by %.3e)", len(rows)/int(outOf(m, jlm.ReadsPixels)), nmse, worst, f32, arith)
+		"where the arithmetic alone moves transformers by %.3e)", len(rows)/int(outOf(m, jlm.FrontInputPixels)), nmse, worst, f32, arith)
 	if !(nmse < 2e-3) {
 		t.Fatalf("the tower's rows are NMSE %.3e from transformers' (bound 2e-3)", nmse)
 	}
 	clean := append([]float32(nil), rows...)
 	// The violation: a tower whose patches and rotary lie in raster order.
-	rec, gsOf := statedOf(m, jlm.ReadsPixels), tableOf(m, jlm.ReadsPixels)
+	rec, gsOf := statedOf(m, jlm.FrontInputPixels), tableOf(m, jlm.FrontInputPixels)
 	shape := rec.Shape
 	undo := storedEdit(t, gsOf.Entry, gsOf.SetEntry, func(g *graph.Graph) int {
 		n := 0
@@ -225,7 +225,7 @@ func qwen2VLTowerMatchesTransformers(t *testing.T, name string) {
 	rec.Shape = &jlm.RowShape{Patch: shape.Patch, Lead: shape.Lead, Tail: shape.Tail, Merge: 1,
 		Window: shape.Window, Marks: shape.Marks, Line: shape.Line, Frame: shape.Frame,
 		Trim: shape.Trim, Ends: shape.Ends, RowsAttend: shape.RowsAttend}
-	raster, err := m.BuildRun(jlm.ReadsPixels, 0)
+	raster, err := m.BuildInput(jlm.FrontInputPixels)
 	undo()
 	rec.Shape = shape
 	if err != nil {

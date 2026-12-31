@@ -80,16 +80,16 @@ func towerRunsOnTheCard(t *testing.T, m *model.Model, img image.Image, ref []flo
 				if pixelGraphs(m).Chain {
 					// A chain's blocks are forms over their own grids, moved
 					// as any block is (MoveBlocks).
-					if err := placeRunOn(s, jlm.ReadsPixels, g, devName(dev), blocks); err != nil {
+					if err := placeRunOn(s, jlm.FrontInputPixels, g, devName(dev), blocks); err != nil {
 						s.Close()
 						t.Fatalf("%d of the chain's %d blocks on %s: %v (%s)", blocks, nb, dev, err, g.Err())
 					}
 				} else {
-					if err := placeRunOn(s, jlm.ReadsPixels, g, devName(dev), blocks); err != nil {
+					if err := placeRunOn(s, jlm.FrontInputPixels, g, devName(dev), blocks); err != nil {
 						s.Close()
 						t.Fatal(err)
 					}
-					if n := runOn(s, runOf(s, jlm.ReadsPixels)); n != blocks {
+					if n := runOn(s, runOf(s, jlm.FrontInputPixels)); n != blocks {
 						s.Close()
 						t.Fatalf("%d of the tower's %d blocks placed on %s, want %d: %s", n, nb, dev, blocks, g.Err())
 					}

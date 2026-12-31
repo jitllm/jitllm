@@ -70,7 +70,7 @@ func TestPaddleOCRVLTowerMatchesThePublisher(t *testing.T) {
 		return slices.Clone(rows)
 	}
 	rows := encode()
-	if len(rows) != len(g.Image.EmbdA8) || len(rows) != want.Rows()*int(outOf(m, jlm.ReadsPixels)) {
+	if len(rows) != len(g.Image.EmbdA8) || len(rows) != want.Rows()*int(outOf(m, jlm.FrontInputPixels)) {
 		t.Fatalf("%d values, the publisher's tower %d (%d rows)", len(rows), len(g.Image.EmbdA8), want.Rows())
 	}
 	nmse, worst := nmseOf(rows, g.Image.EmbdA8)
@@ -81,11 +81,11 @@ func TestPaddleOCRVLTowerMatchesThePublisher(t *testing.T) {
 		t.Fatalf("the tower's rows are NMSE %.3e from the publisher's (bound 2e-3)", nmse)
 	}
 
-	rec, gsOf := segOf(m, jlm.ReadsPixels), tableOf(m, jlm.ReadsPixels)
+	rec, gsOf := segOf(m, jlm.FrontInputPixels), tableOf(m, jlm.FrontInputPixels)
 	violate := func(what string, edit, undo func()) {
 		t.Helper()
 		edit()
-		bad, err := m.BuildRun(jlm.ReadsPixels, 0)
+		bad, err := m.BuildInput(jlm.FrontInputPixels)
 		undo()
 		if err != nil {
 			t.Fatalf("%s: %v", what, err)
@@ -130,7 +130,7 @@ func TestPaddleOCRVLTowerMatchesThePublisher(t *testing.T) {
 	}, func() { copy(rec.Rope.Runs, runs) })
 	// The pairing is each stored block graph's rope layout; the run's record
 	// of it feeds only the table's planes.
-	gs := tableOf(m, jlm.ReadsPixels)
+	gs := tableOf(m, jlm.FrontInputPixels)
 	stored := slices.Clone(gs.Graphs)
 	violate("the rotary's halves read as adjacent pairs",
 		func() { adjacentRope(t, gs) }, func() { copy(gs.Graphs, stored) })

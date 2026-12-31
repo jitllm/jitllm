@@ -51,11 +51,11 @@ func TestPhi4RealMatchesTransformers(t *testing.T) {
 		return img
 	}
 	tg := pixelGraphs(m)
-	gsOf := tableOf(m, jlm.ReadsPixels)
+	gsOf := tableOf(m, jlm.FrontInputPixels)
 	if at := storedAttrsOf(t, gsOf.Entry(), graph.OpPosResample); at.Chain != graph.ChainHalfPixel {
 		t.Fatalf("the tower's entry resamples no position table at half-pixel centres: %v", at.Chain)
 	}
-	aligned := func() *model.RunGraphs {
+	aligned := func() *model.InputGraphs {
 		// Plain bilinear: on a grid past the table's side, where antialiasing
 		// changes nothing, the corners alone move it.
 		undo := storedEdit(t, gsOf.Entry, gsOf.SetEntry, func(g *graph.Graph) int {
@@ -68,7 +68,7 @@ func TestPhi4RealMatchesTransformers(t *testing.T) {
 			}
 			return n
 		})
-		bad, err := m.BuildRun(jlm.ReadsPixels, 0)
+		bad, err := m.BuildInput(jlm.FrontInputPixels)
 		undo()
 		if err != nil {
 			t.Fatal(err)

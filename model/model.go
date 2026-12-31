@@ -7,7 +7,6 @@ package model
 import (
 	"crypto/rand"
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -204,8 +203,8 @@ type Config struct {
 	// zero for none.
 	NKVShared, PLEDim int
 	// DeepTaps is how many of the first blocks add a picture's tap rows into
-	// its rows after they run (jlm.StatedTap, Qwen3-VL's deepstack): the
-	// container's tower's taps, tap i after block i.
+	// its rows after they run (the front table's tap programs, Qwen3-VL's
+	// deepstack), tap i after block i.
 	DeepTaps int
 	// sel is how the blocks' attention selects the history it reads, the
 	// container's statement (jlm.Selection); nil for none.
@@ -244,15 +243,16 @@ type Config struct {
 	Trunk int
 	Head  *Config
 
-	// Runs is each of the model's runs' blocks as a Config (RunConfig), in
-	// the order of Model.Runs; Base is the first block a run's config
-	// covers, its blocks [Base, NLayer), and 0 on the model's own.
-	Runs []*Config
-	Base int
+	// Inputs is the config of the blocks over each input's rows
+	// (inputConfig), in the order of Model.Inputs; First is the first block
+	// an input's config covers, its blocks [First, NLayer), and 0 on the
+	// model's own.
+	Inputs []*Config
+	First  int
 }
 
 // at is the config block li runs at: Head for a marker head's block, its
-// run's for a run's block, c otherwise.
+// input's for a block over an input's rows, c otherwise.
 func (c *Config) at(li int) *Config {
 	if c.Head != nil && li >= c.Trunk && li < c.NLayer {
 		return c.Head
@@ -260,11 +260,11 @@ func (c *Config) at(li int) *Config {
 	return c.Call(li)
 }
 
-// Call is the config of the call block li runs in: its run's for a run's
-// block, c for any other, a marker head's block among them.
+// Call is the config of the call block li runs in: its input's for a block
+// over an input's rows, c for any other, a marker head's block among them.
 func (c *Config) Call(li int) *Config {
-	for _, r := range c.Runs {
-		if li >= r.Base && li < r.NLayer {
+	for _, r := range c.Inputs {
+		if li >= r.First && li < r.NLayer {
 			return r
 		}
 	}
@@ -856,15 +856,14 @@ type Model struct {
 	load ModelLoad
 	// front is the model's graphs as the composer reads them (front.go).
 	Front frontState
-	// Runs is every segment the container states (Run), in the
-	// order their blocks follow the text's in the block space, from
-	// runBase on; RunsDense is their entries' and heads' tensors, which no
-	// block holds.
-	Runs      []Run
-	runBase   int
-	RunsDense Layer
-	// towerTaps is each tap's tensors (jlm.StatedTap): the dense region's at
-	// its block's index.
+	// Inputs is every input the front table states (InputGraphs), in the
+	// order their blocks follow the blocks keeping a history, from history
+	// on; ProgramDense is the tensors the programs outside the blocks bind.
+	Inputs       []*InputGraphs
+	history      int
+	ProgramDense Layer
+	// TapTensors is each tap program's tensors: the dense region's at the
+	// index of the block it reads.
 	TapTensors []Layer
 
 	// basePlans is ensureBlock's read plan for every text block -- the block's
@@ -961,9 +960,6 @@ func Open(path string, options ...Option) (*Model, error) {
 	}
 	m, err := openContainer(path, options...)
 	if err != nil {
-		if ue := (*jlm.UpgradeError)(nil); errors.As(err, &ue) {
-			return nil, &UpgradeRequiredError{Path: path, What: ue.What, Reconvert: ue.Reconvert}
-		}
 		return nil, err
 	}
 	if err := m.Unstated(); err != nil {
@@ -975,27 +971,6 @@ func Open(path string, options ...Option) (*Model, error) {
 	// and a test states another model by setting a field of it in place.
 	m.Front.Set = nil
 	return m, nil
-}
-
-// UpgradeRequiredError is a container written before this build states what
-// the composer reads of it. It carries the upgrade command.
-type UpgradeRequiredError struct {
-	Path, What string
-	// Reconvert says an upgrade cannot state it: the model is converted
-	// again from its source.
-	Reconvert bool
-}
-
-// Error names the file, what it does not state and the command that states
-// it: an upgrade in place, or a conversion from the source where an upgrade
-// cannot.
-func (e *UpgradeRequiredError) Error() string {
-	if e.Reconvert {
-		return fmt.Sprintf("jitllm: %s was written before this build states %s, which the composer reads, "+
-			"and an upgrade cannot state it from the container.\n  Convert it again from its source:  jitllm convert", e.Path, e.What)
-	}
-	return fmt.Sprintf("jitllm: %s was written before this build states %s, which the composer reads.\n"+
-		"  Upgrade it once:  jitllm upgrade %s", e.Path, e.What, e.Path)
 }
 
 // NoStatedDrawError is a generate that asks for no draw of a model whose
@@ -1152,23 +1127,14 @@ func openContainer(path string, options ...Option) (*Model, error) {
 	m.Gc, m.chatClock = lo.gc, lo.ChatClock
 	m.ActWindow = m.ActWindowOf()
 	m.Id = newModelID()
-	m.runBase = len(m.Layers)
-	if otherRunBlocks(c) > 0 {
-		if err := m.bindTower(c); err != nil {
-			c.Close()
-			return nil, err
-		}
-	}
-	// A segment is the container's statement of it (jlm.Statement), lowered
-	// into graphs and verified here; an unstated one is refused by its
-	// family's name.
-	if err := m.buildRuns(); err != nil {
+	m.history = len(m.Layers)
+	if err := m.bindInputBlocks(c); err != nil {
 		c.Close()
 		return nil, err
 	}
-	// Read once per run, now that the runs exist: no input decodes a graph to
-	// count its rows.
-	if err := m.readStridedConvs(); err != nil {
+	// Each input is the front table's statement of it, lowered into graphs
+	// and verified here.
+	if err := m.buildInputs(); err != nil {
 		c.Close()
 		return nil, err
 	}
@@ -1323,13 +1289,13 @@ func (m *Model) BlockResident(fr *jlm.Frames, li int) bool {
 	return m.Container != nil && fr != nil && fr.Resident(m.Container.PageOf(li))
 }
 
-// PageSize is one block page's size in bytes, or zero for a model with no
-// container behind it.
+// PageSize is the largest block page's size in bytes, or zero for a model
+// with no container behind it: each block's page is its own size.
 func (m *Model) PageSize() uint64 {
 	if m.Container == nil {
 		return 0
 	}
-	return m.Container.H.PageSize
+	return m.Container.LargestPage()
 }
 
 // blockBytes is what block li's tensors occupy in the container's device
@@ -1526,7 +1492,7 @@ func (m *Model) BindBlock(fr *jlm.Frames, li int, l *Layer) error {
 // The consumer is tier.streamBank.fill. A block that demotes goes back through
 // ensureLayer, the whole-block read.
 func (m *Model) PageInSelected(fr *jlm.Frames, li int, sel []uint32, l *Layer) error {
-	if m.Container == nil || li >= m.Container.TextSpace() {
+	if m.Container == nil || li >= m.history {
 		return nil
 	}
 	// A bank in expert pages reaches the device through Sheet, which holds
@@ -1684,14 +1650,14 @@ func (m *Model) buildBasePlans() {
 // what a part binding only those reads of the page.
 func (m *Model) RolesPlan(li int, roles []jlm.Role) []jlm.Range {
 	c := m.Container
-	if c == nil || li >= c.TextSpace() {
+	if c == nil || li >= m.history {
 		return nil
 	}
 	var rs []jlm.Range
 	pg := int32(c.PageOf(li))
 	for i := range c.Entries() {
 		e := &c.Entries()[i]
-		if e.Owner != jlm.OwnerTokens || e.Block != pg || e.Role.Expanded() || c.ExpertPaged(e) || !slices.Contains(roles, e.Role) {
+		if e.Block != pg || e.Role.Expanded() || c.ExpertPaged(e) || !slices.Contains(roles, e.Role) {
 			continue
 		}
 		switch e.Role {
@@ -1732,16 +1698,10 @@ func (m *Model) ensureBlockRanges(fr *jlm.Frames, li int, experts bool) error {
 func (m *Model) blockPlan(li int, experts bool) []jlm.Range {
 	c := m.Container
 	var rs []jlm.Range
-	// A block of the second inventory names its index THERE; it is block
-	// TextSpace+i of the one block space. A token block's entries name the
-	// page it reads (PageOf).
-	other, bi := li >= c.TextSpace(), int32(c.PageOf(li))
-	if other {
-		bi = int32(li - c.TextSpace())
-	}
+	bi := int32(c.PageOf(li))
 	for i := range c.Entries() {
 		e := &c.Entries()[i]
-		if (e.Owner == jlm.OwnerOther) != other || e.Block != bi || e.Role.Expanded() {
+		if e.Block != bi || e.Role.Expanded() {
 			continue
 		}
 		// A bank in expert pages is not in this page at all: moe() holds the
@@ -1809,14 +1769,14 @@ func (m *Model) SpeculateExperts(fr *jlm.Frames, li int, sel []uint32) {
 // pages.
 func (m *Model) selectedRanges(li int, sel []uint32, base bool) ([]jlm.Range, error) {
 	c := m.Container
-	if c == nil || li >= c.TextSpace() {
+	if c == nil || li >= m.history {
 		return nil, nil
 	}
 	var rs []jlm.Range
 	pg := int32(c.PageOf(li))
 	for i := range c.Entries() {
 		e := &c.Entries()[i]
-		if e.Owner != jlm.OwnerTokens || e.Block != pg || e.Role.Expanded() {
+		if e.Block != pg || e.Role.Expanded() {
 			continue
 		}
 		// A bank in expert pages is not in this block's page: its sheets are
@@ -1877,7 +1837,7 @@ func (m *Model) EnsureExperts(fr *jlm.Frames, li int, sel []int32, h *ExpertHold
 	// another device hands this fewer experts some tokens than others.
 	k := max(len(sel), cfg.NExpertUsed)
 	h.leases = slices.Grow(h.leases, k+1)
-	if li < c.TextSpace() {
+	if li < m.history {
 		// Only when it is in: a block whose base runs on a device gave its
 		// page back, and claiming a frame for it here would hold a block's
 		// worth of host budget empty for the experts' sake. In, however much
@@ -2175,8 +2135,8 @@ func build(c *jlm.File, options ...tok.Option) (*Model, error) {
 		}
 		cfg.mixed = cfg.mixed || h.HeadDim != cfg.HeadDim || h.NKVHead != cfg.NKVHead || h.NRot != cfg.NRot
 	}
-	if t := runStating(c); t != nil && len(t.Taps) > 0 {
-		cfg.DeepTaps = len(t.Taps)
+	if taps := tapReads(c); len(taps) > 0 {
+		cfg.DeepTaps = len(taps)
 		if cfg.DeepTaps > cfg.NLayer {
 			return nil, fmt.Errorf("model: %d tap rows added after the first of %d blocks", cfg.DeepTaps, cfg.NLayer)
 		}
@@ -2255,13 +2215,16 @@ func build(c *jlm.File, options ...tok.Option) (*Model, error) {
 		}
 		return vec(role, block)
 	}
+	// The programs outside the blocks bind their own dense tensors
+	// (ProgramDense): no token block reads them.
+	progs := programRoles(c)
 	var views []Tensor
 	for i := range c.Entries() {
 		e := &c.Entries()[i]
 		// A model-level tensor of one dimension is a vector whatever its
 		// role: a joint head's norms, biases and scales, a scorer stored as
 		// the one row it is.
-		if e.Index != -1 || !(e.Role.Expanded() || e.NDim == 1) || e.Owner != jlm.OwnerTokens || e.Block != jlm.DenseBlock {
+		if e.Index != -1 || !(e.Role.Expanded() || e.NDim == 1) || e.Block != jlm.DenseBlock || progs[e.Role] {
 			continue
 		}
 		v, err := vec(e.Role, e.Block)
@@ -2385,7 +2348,7 @@ func build(c *jlm.File, options ...tok.Option) (*Model, error) {
 	}
 	for i := range c.Entries() {
 		e := &c.Entries()[i]
-		if e.Block != jlm.DenseBlock || e.Index != -1 || e.Role.Expanded() || e.Owner != jlm.OwnerTokens || e.NDim < 2 ||
+		if e.Block != jlm.DenseBlock || e.Index != -1 || e.Role.Expanded() || progs[e.Role] || e.NDim < 2 ||
 			c.RowTable(e) || denseNamed(e.Role) {
 			continue
 		}
@@ -2396,13 +2359,12 @@ func build(c *jlm.File, options ...tok.Option) (*Model, error) {
 		m.DenseMats = append(m.DenseMats, roleTensor{e.Role, &t})
 	}
 
-	// Room for the tower's blocks after the text's (bindTower): a layer's
+	// Room for every block of the block space (bindInputBlocks): a layer's
 	// matrices are recorded by pointers into it (layer.mats), so the slice
 	// is never reallocated once a block is bound.
-	nvis := otherRunBlocks(c)
-	m.Layers = make([]Layer, cfg.NLayer+cfg.NPredict, max(cfg.NLayer+cfg.NPredict, c.TextSpace())+nvis)
-	first = make([]int, c.TextPages())
-	readers := make([][]int, c.TextPages())
+	m.Layers = make([]Layer, cfg.NLayer+cfg.NPredict, max(cfg.NLayer+cfg.NPredict, c.Blocks()))
+	first = make([]int, c.H.NBlocks)
+	readers := make([][]int, c.H.NBlocks)
 	for i := range first {
 		first[i] = -1
 	}
@@ -2416,7 +2378,7 @@ func build(c *jlm.File, options ...tok.Option) (*Model, error) {
 	}
 	for i := range c.Entries() {
 		e := &c.Entries()[i]
-		if e.Index != -1 || !e.Role.Expanded() || e.Owner != jlm.OwnerTokens || e.Block < 0 || int(e.Block) >= len(readers) {
+		if e.Index != -1 || !e.Role.Expanded() || e.Block < 0 || int(e.Block) >= len(readers) {
 			continue
 		}
 		// Read once: every block reading the page holds the same floats.

@@ -72,10 +72,10 @@ func (e *Engine) Decide(ctx context.Context, o DecideOptions) (*DecideResult, er
 	if len(o.Images) > 0 && !lm.m.SeesPictures() {
 		return nil, fmt.Errorf("%w: model %q does not accept images", ErrInvalid, lm.id)
 	}
-	if len(o.Clips) > 0 && !lm.m.Accepts(jlm.ReadsSamples) {
+	if len(o.Clips) > 0 && !lm.m.Accepts(jlm.FrontInputSamples) {
 		return nil, fmt.Errorf("%w: model %q does not accept audio", ErrInvalid, lm.id)
 	}
-	if len(o.Videos) > 0 && !lm.m.Accepts(jlm.ReadsPixels) {
+	if len(o.Videos) > 0 && !lm.m.Accepts(jlm.FrontInputPixels) {
 		return nil, fmt.Errorf("%w: model %q does not accept video", ErrInvalid, lm.id)
 	}
 	videos := make([][]model.Span, len(o.Videos))

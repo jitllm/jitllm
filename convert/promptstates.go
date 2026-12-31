@@ -35,12 +35,12 @@ func promptNullary() map[string]jlm.PromptOp {
 	}
 }
 
-// promptInputKinds are the statement's words for a count of inputs, each the
-// thing a run reads (jlm.PromptInputs). A word here is the library's; the
-// format carries one operation whatever the kind.
-func promptInputKinds() map[string]reads {
-	return map[string]reads{"pictures": readsPixels, "clips": readsSamples,
-		"rows": readsRows}
+// promptInputKinds are the statement's words for a count of inputs, each
+// the input program it counts (jlm.PromptInputs). A word here is the
+// library's; the format carries one operation whatever the kind.
+func promptInputKinds() map[string]string {
+	return map[string]string{"pictures": jlm.FrontInputPixels, "clips": jlm.FrontInputSamples,
+		"rows": jlm.FrontInputRows}
 }
 
 // promptOperands are the prompt operations over values, by name, with how
@@ -170,12 +170,12 @@ func (pl *promptLowering) call(n *exprNode) (uint32, error) {
 		return pl.b.op(op), nil
 	}
 	// A count of inputs is one operation whatever it counts: the word states
-	// which thing a run reads, and the node carries it.
+	// which input program, and the node carries its name.
 	if r, ok := promptInputKinds()[name]; ok {
 		if len(args) != 0 {
 			return 0, fmt.Errorf("%s takes no operand", name)
 		}
-		return pl.b.opInt(jlm.PromptInputs, int64(r)), nil
+		return pl.b.node(jlm.PromptNode{Op: jlm.PromptInputs, Text: r}), nil
 	}
 	if op, ok := promptRendered()[name]; ok {
 		r, err := literal(promptRenders())

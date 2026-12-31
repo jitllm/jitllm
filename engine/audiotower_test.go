@@ -33,8 +33,8 @@ func TestD1OmniStatesItsAudioTower(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	a, gsOf := statedOf(m, jlm.ReadsSamples), tableOf(m, jlm.ReadsSamples)
-	nclip := int(blocksOf(m, jlm.ReadsSamples))
+	a, gsOf := statedOf(m, jlm.FrontInputSamples), tableOf(m, jlm.FrontInputSamples)
+	nclip := int(blocksOf(m, jlm.FrontInputSamples))
 	switch {
 	case pixelGraphs(m) == nil:
 		t.Fatal("Open lowered no run reading pixels")
@@ -51,11 +51,11 @@ func TestD1OmniStatesItsAudioTower(t *testing.T) {
 	e := ag.Classes[0].Entry[1]
 	eo, in := e.Values[e.Out[0]], ag.Blocks[0].Values[ag.Blocks[0].In[0]]
 	ho := ag.Head.Values[ag.Head.Out[0]]
-	if ag.Rows != 3001 || eo.Rows != 376 || eo.Width != int(embdOf(m, jlm.ReadsSamples)) || in.Rows != 376 || ho.Rows != 376 || ho.Width != int(outOf(m, jlm.ReadsSamples)) {
+	if ag.Rows != 3001 || eo.Rows != 376 || eo.Width != int(embdOf(m, jlm.FrontInputSamples)) || in.Rows != 376 || ho.Rows != 376 || ho.Width != int(outOf(m, jlm.FrontInputSamples)) {
 		t.Fatalf("the entry writes %d rows of %d from %d frames, the blocks read %d, the head writes %d of %d",
 			eo.Rows, eo.Width, ag.Rows, in.Rows, ho.Rows, ho.Width)
 	}
-	if got, want := ag.Blocks[0].Block, m.RunBase()+int(blocksOf(m, jlm.ReadsPixels)); got != want {
+	if got, want := ag.Blocks[0].Block, m.HistoryBlocks()+int(blocksOf(m, jlm.FrontInputPixels)); got != want {
 		t.Fatalf("the audio's first block is block %d of the model, want %d (after the vision tower's)", got, want)
 	}
 }
@@ -130,7 +130,7 @@ func TestD1OmniHearsAsItsReference(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		d := int(outOf(m, jlm.ReadsSamples))
+		d := int(outOf(m, jlm.FrontInputSamples))
 		var num, den float64
 		for r, row := range want {
 			for i, w := range row {
@@ -166,7 +166,7 @@ func TestD1OmniHearsOnTheCard(t *testing.T) {
 	m := d1OmniOpen(t)
 	defer m.Close()
 	clip, ref := voiceClip(t)
-	d := int(outOf(m, jlm.ReadsSamples))
+	d := int(outOf(m, jlm.FrontInputSamples))
 	nmse := func(rows []float32) float64 {
 		var num, den float64
 		for r, row := range ref {
@@ -196,7 +196,7 @@ func TestD1OmniHearsOnTheCard(t *testing.T) {
 			defer gd.Close()
 			for _, blocks := range []int{nb, nb / 2} {
 				s := testInstance(t, m, 256)
-				if err := placeRunOn(s, jlm.ReadsSamples, gd, devName(dev), blocks); err != nil {
+				if err := placeRunOn(s, jlm.FrontInputSamples, gd, devName(dev), blocks); err != nil {
 					s.Close()
 					t.Fatalf("%d of %d blocks on %s: %v (%s)", blocks, nb, dev, err, gd.Err())
 				}
@@ -207,7 +207,7 @@ func TestD1OmniHearsOnTheCard(t *testing.T) {
 					t.Fatalf("%v (%s)", err, gd.Err())
 				}
 				got = append([]float32(nil), got...)
-				if err := placeRunOn(s, jlm.ReadsSamples, gd, devName(dev), 0); err != nil {
+				if err := placeRunOn(s, jlm.FrontInputSamples, gd, devName(dev), 0); err != nil {
 					s.Close()
 					t.Fatal(err)
 				}

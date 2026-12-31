@@ -115,7 +115,7 @@ type blockWindow struct {
 func attendWindows(m *model.Model, lo, hi int) []blockWindow {
 	out := make([]blockWindow, max(hi, len(m.Layers)))
 	for li := max(lo, 0); li < hi; li++ {
-		if li >= m.RunBase() {
+		if li >= m.HistoryBlocks() {
 			continue
 		}
 		out[li].w, out[li].chunked = m.Composing().BlockGraph(li).AttendWindow()

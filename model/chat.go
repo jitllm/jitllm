@@ -690,7 +690,7 @@ func (m *Model) ChatSpans(msgs []ChatMessage, pics []Span, videos []VideoParts, 
 		return nil, err
 	}
 	bos, eos := m.SpecialText()
-	mark := runStating(m.Container).Span.Mark
+	mark := tg.Prompt.Mark
 	var ph, vph string
 	if n > 0 {
 		if ph, err = tg.placeholder(tpl, src, bos, eos, mark, false); err != nil {
@@ -762,7 +762,7 @@ func (m *Model) PromptSpansMedia(text, ph, vph string, pics []Span, videos []Vid
 		return nil, fmt.Errorf("model: the template wrote %d image placeholder(s) %q and %d video placeholder(s) %q for %d image(s) and %d video(s)",
 			np, ph, len(holds)-np, vph, len(pics), len(videos))
 	}
-	mk := runStating(m.Container).Span
+	mk := m.promptSpan()
 	var out []Span
 	add := func(ids []int32) {
 		if len(ids) > 0 {

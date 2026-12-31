@@ -18,16 +18,16 @@ func TestAnEntrysBlocksHeatAlone(t *testing.T) {
 	s := testInstance(t, m, 256)
 	defer s.Close()
 
-	blocksOf := func(k jlm.Reads) []int {
-		i := m.RunOf(k)
+	blocksOf := func(k string) []int {
+		i := m.InputOf(k)
 		if i < 0 {
 			t.Fatalf("the fixture states no entry reading %v, so this gate covers nothing", k)
 		}
-		sg := m.Runs[i]
-		if sg.Dims().NLayer == 0 {
+		sg := m.Inputs[i]
+		if sg.NBlocks == 0 {
 			t.Fatalf("the entry reading %v states no blocks", k)
 		}
-		li := make([]int, sg.Dims().NLayer)
+		li := make([]int, sg.NBlocks)
 		for j := range li {
 			li[j] = sg.Base + j
 		}
@@ -40,7 +40,7 @@ func TestAnEntrysBlocksHeatAlone(t *testing.T) {
 		}
 		return h
 	}
-	pcm, pixels := blocksOf(jlm.ReadsSamples), blocksOf(jlm.ReadsPixels)
+	pcm, pixels := blocksOf(jlm.FrontInputSamples), blocksOf(jlm.FrontInputPixels)
 	for _, l := range pcm {
 		for _, p := range pixels {
 			if l == p {

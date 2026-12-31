@@ -55,9 +55,9 @@ func TestGemma3nStatesItsChain(t *testing.T) {
 	defer m.Close()
 	want := gemma3nvShapes(t)
 	tg := pixelGraphs(m)
-	gsOf := tableOf(m, jlm.ReadsPixels)
-	D := int(outOf(m, jlm.ReadsPixels))
-	npix := int(blocksOf(m, jlm.ReadsPixels))
+	gsOf := tableOf(m, jlm.FrontInputPixels)
+	D := int(outOf(m, jlm.FrontInputPixels))
+	npix := int(blocksOf(m, jlm.FrontInputPixels))
 	if !tg.Chain || len(tg.Blocks) != npix || len(tg.Blocks) == 0 {
 		t.Fatalf("a chain of %d blocks (chained %v) for the run's %d", len(tg.Blocks), tg.Chain, npix)
 	}
@@ -123,7 +123,7 @@ func TestGemma3nStatesItsChain(t *testing.T) {
 			}
 			return 0
 		})
-	bad, err := m.BuildRun(jlm.ReadsPixels, 0)
+	bad, err := m.BuildInput(jlm.FrontInputPixels)
 	undo()
 	if err == nil {
 		g := bad.Blocks[0]

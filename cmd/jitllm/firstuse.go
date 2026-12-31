@@ -18,9 +18,8 @@ import (
 // -- NAME.gguf, with mmproj-NAME.gguf beside it if it has one, or a
 // safetensors model NAME -- is converted into the models folder (dirs[0]) by
 // `jitllm convert`, once: the next run finds the container. A container of
-// an older version is upgraded in place where a migration reaches it, as
-// `jitllm upgrade` does, and converted again from the GGUF beside it where
-// none does. Anything else is left for the open to name.
+// an older version is converted again from the GGUF beside it. Anything else
+// is left for the open to name.
 func firstUse(dirs []string, name string, note io.Writer) error {
 	p, _, err := localserver.Find(dirs, name)
 	if err != nil {
@@ -74,9 +73,8 @@ func isFile(p string) bool {
 	return err == nil && !fi.IsDir()
 }
 
-// freshen brings the container at p to this build's version: upgraded in
-// place where a migration reaches its version, else converted again from the
-// GGUF beside it. A container that accepts images is converted again only
+// freshen brings the container at p to this build's version: converted
+// again from the GGUF beside it. A container that accepts images is converted again only
 // with its mmproj beside it, never text-only. A current or newer container, or one with no
 // way forward, is left as it is.
 func freshen(p string, note io.Writer) error {
@@ -90,20 +88,12 @@ func freshen(p string, note io.Writer) error {
 	if !isFile(src) {
 		src = ""
 	}
-	if jlm.Upgradable(v) {
-		fmt.Fprintf(note, "jitllm: %s is version %d and this build reads %d: upgrading it in place once\n", p, v, jlm.Version)
-		err := upgrade(p, note)
-		if err == nil || src == "" {
-			return err
-		}
-		fmt.Fprintf(note, "jitllm: the upgrade stopped (%v)\n", err)
-	}
 	if src == "" {
 		return nil
 	}
 	mmproj := mmprojBeside(dir, stem)
-	if images, _, err := jlm.HasStatedRun(p); err == nil && images && mmproj == "" {
-		return fmt.Errorf("jitllm: %s is version %d, which no migration brings to %d, and it reads more than "+
+	if images, _, err := jlm.TakesPictures(p); err == nil && images && mmproj == "" {
+		return fmt.Errorf("jitllm: %s is version %d, which this build does not read (it reads %d), and it reads more than "+
 			"text, which %s alone does not state: convert it again with its mmproj:  jitllm convert %s MMPROJ.gguf %s",
 			p, v, jlm.Version, filepath.Base(src), src, p)
 	}

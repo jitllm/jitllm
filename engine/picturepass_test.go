@@ -61,7 +61,7 @@ func TestAPictureIsItsSessionsPrefill(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer m.Close()
-			i := m.RunOf(jlm.ReadsPixels)
+			i := m.InputOf(jlm.FrontInputPixels)
 			if i < 0 || pixelGraphs(m).Chain {
 				t.Skip("the fixture's picture runs as forms, not through a pass of the prefill")
 			}
@@ -145,7 +145,7 @@ func TestASessionTakesAClosedOnesPictureKV(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer m.Close()
-			i := m.RunOf(jlm.ReadsPixels)
+			i := m.InputOf(jlm.FrontInputPixels)
 			if i < 0 || pixelGraphs(m).Chain {
 				t.Skip("the fixture's picture runs as forms, not through a pass of the prefill")
 			}
@@ -280,7 +280,7 @@ func TestTwoPicturesAreTwoKeyRuns(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer m.Close()
-			i := m.RunOf(jlm.ReadsPixels)
+			i := m.InputOf(jlm.FrontInputPixels)
 			tg := pixelGraphs(m)
 			if i < 0 || tg.Chain {
 				t.Skip("the fixture's picture runs as forms, not through a pass of the prefill")
@@ -399,7 +399,7 @@ func TestARunsPlansAreTheParents(t *testing.T) {
 				t.Fatal("two contexts plan a text block alike: the arm cannot see a plan taken from the instance")
 			}
 			compared := 0
-			for i := range m.Runs {
+			for i := range m.Inputs {
 				g := inputGeom(m, i)
 				for li := g.lo; li < g.hi; li++ {
 					got, want := *short.planFor(li), *long.planFor(li)
@@ -413,7 +413,7 @@ func TestARunsPlansAreTheParents(t *testing.T) {
 			if compared == 0 {
 				t.Fatal("no input's block was compared: the gate proved nothing")
 			}
-			t.Logf("%d blocks over %d inputs plan alike from two instances", compared, len(m.Runs))
+			t.Logf("%d blocks over %d inputs plan alike from two instances", compared, len(m.Inputs))
 		})
 	}
 }
@@ -458,7 +458,7 @@ func eachPictureOnACard(t *testing.T, f func(*testing.T, pictureAtStep)) {
 				t.Fatal(err)
 			}
 			defer m.Close()
-			if m.RunOf(jlm.ReadsPixels) < 0 {
+			if m.InputOf(jlm.FrontInputPixels) < 0 {
 				t.Skip("the fixture reads no picture")
 			}
 			sp, err := m.PictureSpan(img)
@@ -490,7 +490,7 @@ func (at pictureAtStep) run(arm func(*gpu.GPU), opts ...gpu.Option) error {
 	if err := s.SetDeviceLayers(gd, -1); err != nil {
 		t.Fatalf("%v (%s)", err, gd.Err())
 	}
-	if on := runOn(s, runOf(s, jlm.ReadsPixels)); on != at.nb || s.GPULayers() != m.Cfg.NLayer {
+	if on := runOn(s, runOf(s, jlm.FrontInputPixels)); on != at.nb || s.GPULayers() != m.Cfg.NLayer {
 		t.Fatalf("%d of the picture's %d blocks and %d of %d text blocks on %s: %s", on, at.nb, s.GPULayers(), m.Cfg.NLayer, at.dev, gd.Err())
 	}
 	f0, k0 := gd.Stats().UnformedAtStep, cardComposed(gd)

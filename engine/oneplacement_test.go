@@ -31,8 +31,8 @@ type placeRecorder struct {
 func newPlaceRecorder(m *model.Model) *placeRecorder {
 	d := &placeRecorder{unifiedFake: unifiedFake{held: map[int]bool{}}, forms: map[*graph.Graph]bool{},
 		offers: map[int]int{}, outside: map[int]int{}, parts: map[*graph.Graph]int{}}
-	for i := range m.Runs {
-		if tg := m.Runs[i].Graphs; tg != nil && tg.Chain {
+	for i := range m.Inputs {
+		if tg := m.Inputs[i]; tg != nil && tg.Chain {
 			for _, g := range tg.Blocks {
 				d.forms[g] = true
 			}
@@ -351,7 +351,7 @@ func TestAPartGoesWithTheBlockItReads(t *testing.T) {
 				if err := s.SetDeviceLayers(g, -1); err != nil {
 					t.Fatalf("%v (%s)", err, g.Err())
 				}
-				tr := runOf(s, jlm.ReadsPixels)
+				tr := runOf(s, jlm.FrontInputPixels)
 				if n := placedBlocks(s, tr); n != len(tr.run.Graphs.Blocks) {
 					t.Fatalf("%d of the picture's %d blocks on %s: %s", n, len(tr.run.Graphs.Blocks), dev, g.Err())
 				}

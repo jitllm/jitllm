@@ -77,11 +77,11 @@ func TestPhi4TowerMatchesTransformers(t *testing.T) {
 		t.Fatalf("the rows are NMSE %.3e from transformers' (bound 2e-3)", clean)
 	}
 
-	rec, gsOf := statedOf(m, jlm.ReadsPixels), tableOf(m, jlm.ReadsPixels)
+	rec, gsOf := statedOf(m, jlm.FrontInputPixels), tableOf(m, jlm.FrontInputPixels)
 	rebuilt := func(edit func()) *Instance {
 		t.Helper()
 		edit()
-		bad, err := m.BuildRun(jlm.ReadsPixels, 0)
+		bad, err := m.BuildInput(jlm.FrontInputPixels)
 		edit()
 		if err != nil {
 			t.Fatal(err)
@@ -133,7 +133,7 @@ func TestPhi4TowerMatchesTransformers(t *testing.T) {
 		}
 		return n
 	})
-	flat, err := m.BuildRun(jlm.ReadsPixels, 0)
+	flat, err := m.BuildInput(jlm.FrontInputPixels)
 	undo()
 	if err != nil {
 		t.Fatal(err)

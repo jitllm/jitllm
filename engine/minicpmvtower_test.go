@@ -129,7 +129,7 @@ func miniCPMVPicture(t *testing.T, m *model.Model, name, path string, vitBound, 
 	if n != len(g.Pieces) {
 		t.Fatalf("%d pieces, the processor cut %d", n, len(g.Pieces))
 	}
-	E, D := int(embdOf(m, jlm.ReadsPixels)), int(outOf(m, jlm.ReadsPixels))
+	E, D := int(embdOf(m, jlm.FrontInputPixels)), int(outOf(m, jlm.FrontInputPixels))
 	s := testInstance(t, m, 64, WithKVF16(false))
 	defer s.Close()
 	for i, gp := range g.Pieces {
@@ -164,7 +164,7 @@ func miniCPMVPicture(t *testing.T, m *model.Model, name, path string, vitBound, 
 	// to one op states the rows of THAT head: a shape describing the markers
 	// and the fixed count of a resampler the run no longer reaches shifts
 	// every piece after the first.
-	rec, gsOf := statedOf(m, jlm.ReadsPixels), tableOf(m, jlm.ReadsPixels)
+	rec, gsOf := statedOf(m, jlm.FrontInputPixels), tableOf(m, jlm.FrontInputPixels)
 	stored, shape := gsOf.Head(), rec.Shape
 	gsOf.SetHead(cutHead(t, stored, 1))
 	// What a picture's rows are is STATED beside the head, so a head cut back
@@ -172,7 +172,7 @@ func miniCPMVPicture(t *testing.T, m *model.Model, name, path string, vitBound, 
 	// and the fixed count of a resampler the run no longer reaches shifts
 	// every piece after the first.
 	rec.Shape = &jlm.RowShape{Patch: shape.Patch, Merge: shape.Merge, Window: shape.Window}
-	vt, err := m.BuildRun(jlm.ReadsPixels, 0)
+	vt, err := m.BuildInput(jlm.FrontInputPixels)
 	gsOf.SetHead(stored)
 	rec.Shape = shape
 	if err != nil {
@@ -353,7 +353,7 @@ func miniCPMVPicture(t *testing.T, m *model.Model, name, path string, vitBound, 
 			}
 			continue
 		}
-		bad, err := m.BuildRun(jlm.ReadsPixels, 0)
+		bad, err := m.BuildInput(jlm.FrontInputPixels)
 		undo()
 		if err != nil {
 			t.Fatalf("%s: %v", f.name, err)
@@ -407,7 +407,7 @@ func TestMiniCPMVPicturesAreNumbered(t *testing.T) {
 		}
 	}
 	t.Logf("two pictures, each after its number's ids")
-	span := &statedOf(m, jlm.ReadsPixels).Span
+	span := &statedOf(m, jlm.FrontInputPixels).Span
 	ib, ia := span.IndexBefore, span.IndexAfter
 	span.IndexBefore, span.IndexAfter = "", ""
 	bad := before()

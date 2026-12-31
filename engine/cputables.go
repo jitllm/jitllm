@@ -21,7 +21,7 @@ const cpuTablesBlock = -3
 type blockGeom struct {
 	m      *model.Model
 	c      *model.Config
-	run    *model.Run
+	run    *model.InputGraphs
 	maxSeq int
 	lo, hi int
 	wins   []blockWindow
@@ -34,7 +34,7 @@ func (s *Instance) geomOf(k int) blockGeom {
 		return blockGeom{m: s.m, c: s.c, maxSeq: s.maxSeq, lo: s.lo, hi: s.hi, wins: s.winOf}
 	}
 	if s.geoms == nil {
-		s.geoms = make([]blockGeom, len(s.m.Runs))
+		s.geoms = make([]blockGeom, len(s.m.Inputs))
 		for i := range s.geoms {
 			s.geoms[i] = inputGeom(s.m, i)
 		}
@@ -47,12 +47,12 @@ func (s *Instance) geomAt(li int) blockGeom { return s.geomOf(s.callOf(li)) }
 
 // inputGeom is the geometry of the blocks input i's rows run through.
 func inputGeom(m *model.Model, i int) blockGeom {
-	r, c := &m.Runs[i], m.Cfg.Runs[i]
-	lo, hi := r.Base, r.Base+len(r.Graphs.Blocks)
-	if r.Graphs.Chain {
+	r, c := m.Inputs[i], m.Cfg.Inputs[i]
+	lo, hi := r.First, r.First+len(r.Blocks)
+	if r.Chain {
 		hi = lo
 	}
-	return blockGeom{m: m, c: c, run: r, maxSeq: min(r.Graphs.Rows, c.NCtx), lo: lo, hi: hi, wins: attendWindows(m, lo, hi)}
+	return blockGeom{m: m, c: c, run: r, maxSeq: min(r.Rows, c.NCtx), lo: lo, hi: hi, wins: attendWindows(m, lo, hi)}
 }
 
 // inRun says the geometry's blocks keep no history: they run an input's
@@ -64,15 +64,15 @@ func (v blockGeom) inRun() bool { return runBlockOf(v.m, v.lo) }
 func (s *Instance) runBlock(li int) bool { return runBlockOf(s.m, li) }
 
 func runBlockOf(m *model.Model, li int) bool {
-	b := m.RunBase()
+	b := m.HistoryBlocks()
 	return li >= b && b < len(m.Layers)
 }
 
-func (v blockGeom) runGraphs() *model.RunGraphs {
+func (v blockGeom) runGraphs() *model.InputGraphs {
 	if v.run == nil {
 		return nil
 	}
-	return v.run.Graphs
+	return v.run
 }
 
 // tableGraphs is the rotary tables' graphs the geometry's blocks read: its
@@ -116,8 +116,8 @@ func (v blockGeom) rotaries() []graph.Rotary {
 	if !v.inRun() {
 		return v.m.Composing().Rotaries()
 	}
-	if v.run != nil && len(v.run.Rope.Runs) > 0 {
-		return []graph.Rotary{model.RunRotaryOf(v.run.BlockRun)}
+	if v.run != nil && v.run.Rotary.NRot > 0 {
+		return []graph.Rotary{v.run.Rotary}
 	}
 	return nil
 }
@@ -178,7 +178,7 @@ func (s *Instance) geoC() *model.Config {
 	if s.geo == 0 {
 		return s.c
 	}
-	return s.m.Cfg.Runs[s.geo-1]
+	return s.m.Cfg.Inputs[s.geo-1]
 }
 
 // ropeTables writes the rotary tables of rows rows -- row i at cache

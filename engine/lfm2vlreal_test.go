@@ -104,7 +104,7 @@ func TestLFM2VLRealMatchesTransformers(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := readF32File(t, filepath.Join(dir, "photo.features.f32"))
-	D := int(outOf(m, jlm.ReadsPixels))
+	D := int(outOf(m, jlm.FrontInputPixels))
 	ref := slices.Clone(rows)
 	var got []float32
 	pos, fed := 0, 0

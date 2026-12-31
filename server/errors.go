@@ -37,11 +37,7 @@ func connectErr(err error) error {
 	var ve *jlm.VersionError
 	if errors.As(err, &ve) {
 		ce := connect.NewError(connect.CodeFailedPrecondition, err)
-		fix := "convert"
-		if ve.Upgradable {
-			fix = "upgrade"
-		}
-		ce.Meta().Set("jitllm-container-version", fix)
+		ce.Meta().Set("jitllm-container-version", "convert")
 		return ce
 	}
 	switch {

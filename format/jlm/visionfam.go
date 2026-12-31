@@ -57,8 +57,8 @@ const (
 	// Multi-query attention's key and value downsample, a depthwise filter
 	// and a norm each; its projections are RoleAttnQ/K/V/Out and its block
 	// norm RoleAttnNorm.
-	RoleKeyDown     Role = 65510
-	RoleKeyDownNorm Role = 65509
+	RoleKeyDown       Role = 65510
+	RoleKeyDownNorm   Role = 65509
 	RoleValueDown     Role = 65508
 	RoleValueDownNorm Role = 65507
 	// RoleStagePlace is a block's place, {stage, index in the stage}: the

@@ -233,8 +233,8 @@ type Composing struct {
 func (m *Model) Composing() composer.Model { return Composing{m.Container, m} }
 
 func (c Composing) BlockGraph(li int) *graph.Graph {
-	if sg := c.m.runAt(li); sg != nil {
-		return sg.Graphs.Blocks[li-sg.Base]
+	if in := c.m.inputAt(li); in != nil {
+		return in.Blocks[li-in.First]
 	}
 	f := c.m.FrontGraphs()
 	if i := li - len(f.Blocks); i >= 0 && i < len(f.mtp) {
@@ -384,7 +384,7 @@ func (m *Model) Unstated() error {
 }
 
 func (m *Model) UncoveredAt(li int) (Uncovered, error) {
-	if sg := m.runAt(li); sg != nil && sg.Graphs.Blocks[li-sg.Base] != nil {
+	if in := m.inputAt(li); in != nil && in.Blocks[li-in.First] != nil {
 		return Covered, nil
 	}
 	f := m.FrontGraphs()
@@ -534,7 +534,7 @@ func (m *Model) Inventory(block int32) (graph.Facts, bool) {
 	pg := int32(m.Container.PageOf(int(block)))
 	for i := range m.Container.Entries() {
 		e := &m.Container.Entries()[i]
-		if e.Block != pg || e.Owner != jlm.OwnerTokens || predictRole(e.Role) {
+		if e.Block != pg || predictRole(e.Role) {
 			continue
 		}
 		if e.Index >= 0 {

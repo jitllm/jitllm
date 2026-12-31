@@ -40,8 +40,8 @@ func main() {
 	}
 	defer fr.Close()
 	st, _ := os.Stat(path)
-	fmt.Printf("%s\n  %.2f GiB, page %.1f MiB, %d blocks, %d tensors\n  parse %v\n",
-		path, float64(st.Size())/(1<<30), float64(c.H.PageSize)/(1<<20),
+	fmt.Printf("%s\n  %.2f GiB, largest page %.1f MiB, %d blocks, %d tensors\n  parse %v\n",
+		path, float64(st.Size())/(1<<30), float64(c.LargestPage())/(1<<20),
 		c.H.NBlocks, c.H.NTensors, parse)
 
 	const strategies = 5
@@ -55,7 +55,6 @@ func main() {
 		os.Exit(1)
 	}
 	fmt.Printf("  %d pages per strategy, disjoint ranges\n", n)
-	bytes := float64(n) * float64(c.H.PageSize)
 
 	dropCache := func() {
 		if !*drop {
@@ -80,6 +79,10 @@ func main() {
 		dropCache()
 		base := slot * n
 		slot++
+		bytes := 0.0
+		for i := base; i < base+n; i++ {
+			bytes += float64(c.PageSize(i))
+		}
 		t := time.Now()
 		for i := base; i < base+n; i++ {
 			fn(i)
@@ -95,13 +98,13 @@ func main() {
 		os.Exit(1)
 	}
 	defer f.Close()
-	buf := make([]byte, c.H.PageSize)
+	buf := make([]byte, c.LargestPage())
 
 	// 1. one ReadAt per page: the simplest thing that can work, and the queue
 	//    depth is one, which is what a page fault also gives.
 	run("ReadAt serial", func(i int) {
-		off := int64(c.H.DataOff + uint64(i)*c.H.PageSize)
-		if _, err := f.ReadAt(buf, off); err != nil {
+		off := int64(c.PageOff(i))
+		if _, err := f.ReadAt(buf[:c.PageSize(i)], off); err != nil {
 			fmt.Fprintln(os.Stderr, "read:", err)
 			os.Exit(1)
 		}
@@ -113,12 +116,12 @@ func main() {
 	for _, g := range []int{4, 8, 16} {
 		g := g
 		run(fmt.Sprintf("ReadAt parallel x%d", g), func(i int) {
-			base := int64(c.H.DataOff + uint64(i)*c.H.PageSize)
-			chunk := (int(c.H.PageSize) + g - 1) / g
+			base, size := int64(c.PageOff(i)), int(c.PageSize(i))
+			chunk := (size + g - 1) / g
 			var wg sync.WaitGroup
 			for w := 0; w < g; w++ {
 				lo := w * chunk
-				hi := min(lo+chunk, int(c.H.PageSize))
+				hi := min(lo+chunk, size)
 				if lo >= hi {
 					continue
 				}

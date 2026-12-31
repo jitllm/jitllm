@@ -167,7 +167,7 @@ func statedTowerEndToEnd(t *testing.T, c towerE2E) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mk := statedOf(m, jlm.ReadsPixels).Span
+	mk := statedOf(m, jlm.FrontInputPixels).Span
 	picture.Bidir = mk.Bidir
 	pre, post := c.around(g)
 	// The ids that open and close the picture's run are the ones the
@@ -258,7 +258,7 @@ func (x *e2eArm) run(m *model.Model, sp model.Span) [][]float32 {
 // towerOnCard is how many of the blocks reading s's pictures run on a card:
 // placed there, or formed there as forms over their own rows.
 func towerOnCard(s *Instance) int {
-	return placedBlocks(s, runOf(s, jlm.ReadsPixels))
+	return placedBlocks(s, runOf(s, jlm.FrontInputPixels))
 }
 
 // worstAgainst is the worst row's NMSE against ref's heads and the argmaxes
@@ -551,8 +551,8 @@ func llama4Violations(x *e2eArm) {
 func gemma3nLay(t *testing.T, m *model.Model, _ *towerE2EGolden, rows []float32, _ []int) []float32 {
 	t.Helper()
 	D := m.Cfg.NEmbd
-	at := appendedRow(t, tableOf(m, jlm.ReadsPixels).Head())
-	for _, x := range m.RunsDense.Vecs {
+	at := appendedRow(t, tableOf(m, jlm.FrontInputPixels).Head())
+	for _, x := range m.ProgramDense.Vecs {
 		if x.Role == jlm.RoleMarkerEmbd {
 			return append(slices.Clone(rows), x.V[at*D:(at+1)*D]...)
 		}

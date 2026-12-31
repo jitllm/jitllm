@@ -44,13 +44,13 @@ func TestQwen2VLTowerRunsOnTheCard(t *testing.T) {
 					for _, blocks := range []int{nb, nb / 2} {
 						s := testInstance(t, m, 64, openOpts...)
 						s.SetDeviceFallback(false)
-						if err := readyOf(s, jlm.ReadsPixels); err != nil {
+						if err := readyOf(s, jlm.FrontInputPixels); err != nil {
 							t.Fatal(err)
 						}
-						if err := placeRunOn(s, jlm.ReadsPixels, d, devName(dev), blocks); err != nil {
+						if err := placeRunOn(s, jlm.FrontInputPixels, d, devName(dev), blocks); err != nil {
 							t.Fatal(err)
 						}
-						if n := runOn(s, runOf(s, jlm.ReadsPixels)); n != blocks {
+						if n := runOn(s, runOf(s, jlm.FrontInputPixels)); n != blocks {
 							s.Close()
 							t.Fatalf("%d of the tower's %d blocks placed on %s, want %d: %s", n, nb, dev, blocks, d.Err())
 						}
@@ -60,7 +60,7 @@ func TestQwen2VLTowerRunsOnTheCard(t *testing.T) {
 						deep := slices.Clone(encTaps)
 						if err == nil {
 							// The head and taps run where the last block does.
-							requirePartsOn(t, s, runOf(s, jlm.ReadsPixels), d, blocks == nb, served)
+							requirePartsOn(t, s, runOf(s, jlm.FrontInputPixels), d, blocks == nb, served)
 						}
 						s.Close()
 						if err != nil {

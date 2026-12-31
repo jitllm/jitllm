@@ -883,12 +883,12 @@ func relocLeakTower(t *testing.T, cards int) {
 		}
 		defer s.Close()
 		s.SetDeviceFallback(false)
-		if err := readyOf(s, jlm.ReadsPixels); err != nil {
+		if err := readyOf(s, jlm.FrontInputPixels); err != nil {
 			t.Fatal(err)
 		}
-		rt := runOf(s, jlm.ReadsPixels)
+		rt := runOf(s, jlm.FrontInputPixels)
 		nb := len(pixelGraphs(m).Blocks)
-		if err := placeRunOn(s, jlm.ReadsPixels, g, devName(devs[0]), nb); err != nil {
+		if err := placeRunOn(s, jlm.FrontInputPixels, g, devName(devs[0]), nb); err != nil {
 			t.Fatal(err)
 		}
 		if n := runOn(s, rt); n != nb {

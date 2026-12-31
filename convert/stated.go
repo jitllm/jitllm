@@ -75,8 +75,17 @@ func oneBlockSpace(src *jlm.Source, runs []blockRun) (*jlm.Source, error) {
 	if otherPages > others {
 		return nil, fmt.Errorf("a staged run's tensor is in block %d of %d", otherPages-1, others)
 	}
-	if len(src.Config.WeightsOf) == 0 && tokenPages > tokenBlocks {
-		return nil, fmt.Errorf("%d token blocks read %d pages", tokenBlocks, tokenPages)
+	// The token blocks' pages are theirs whether or not a tensor sits in
+	// each: one a block, or the pages their statement names.
+	if len(src.Config.WeightsOf) == 0 {
+		if tokenPages > tokenBlocks {
+			return nil, fmt.Errorf("%d token blocks read %d pages", tokenBlocks, tokenPages)
+		}
+		tokenPages = tokenBlocks
+	} else {
+		for _, p := range src.Config.WeightsOf {
+			tokenPages = max(tokenPages, int(p)+1)
+		}
 	}
 	pageOf := func(b int32) int32 { return int32(tokenPages) + b }
 	blockOf := func(b int32) int32 { return int32(tokenBlocks) + b }
@@ -119,14 +128,6 @@ func oneBlockSpace(src *jlm.Source, runs []blockRun) (*jlm.Source, error) {
 	// The pages: a run's block j reads the page after the token blocks'.
 	if len(src.Config.WeightsOf) != 0 && others > 0 {
 		c.WeightsOf = slices.Clone(src.Config.WeightsOf)
-		for b := range others {
-			c.WeightsOf = append(c.WeightsOf, uint32(pageOf(int32(b))))
-		}
-	} else if tokenPages != tokenBlocks && others > 0 {
-		c.WeightsOf = make([]uint32, 0, tokenBlocks+others)
-		for b := range tokenBlocks {
-			c.WeightsOf = append(c.WeightsOf, uint32(b))
-		}
 		for b := range others {
 			c.WeightsOf = append(c.WeightsOf, uint32(pageOf(int32(b))))
 		}

@@ -614,6 +614,15 @@ func (f *File) pageSlot(li int) (off, size uint64) {
 func (f *File) PageOff(b int) uint64  { return f.pages[b].off }
 func (f *File) PageSize(b int) uint64 { return f.pages[b].size }
 
+// BlockPageBytes is every block page's slot, padding included.
+func (f *File) BlockPageBytes() uint64 {
+	n := uint64(0)
+	for _, p := range f.pages {
+		n += p.size
+	}
+	return n
+}
+
 // LargestPage is the largest block page's slot, 0 for none.
 func (f *File) LargestPage() uint64 {
 	n := uint64(0)

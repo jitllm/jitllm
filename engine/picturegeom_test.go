@@ -91,7 +91,7 @@ func TestPictureGeometryHoldsItsSweep(t *testing.T) {
 
 // sweepSum is tg's squares over the sweep, summed: each picture's count and
 // every square's fields, or, for frames, each frame's one square.
-func sweepSum(tg *model.RunGraphs, frames bool) (string, error) {
+func sweepSum(tg *model.InputGraphs, frames bool) (string, error) {
 	sides := []int{1, 2, 3, 13, 14, 15, 27, 28, 29, 31, 32, 33, 55, 56, 64, 100, 223, 224, 225, 300, 333, 336, 447,
 		448, 449, 500, 512, 640, 896, 1000, 1023, 1024, 1025, 1280, 1500, 2000, 2048, 3000, 4096}
 	h := sha256.New()
@@ -125,7 +125,7 @@ func sweepSum(tg *model.RunGraphs, frames bool) (string, error) {
 
 // squareOf is square i of a w x h picture and how many the picture has
 // (RunGraphs.Square), the gate failed where the geometry cannot say.
-func squareOf(t *testing.T, tg *model.RunGraphs, w, h, i int) (model.Square, int) {
+func squareOf(t *testing.T, tg *model.InputGraphs, w, h, i int) (model.Square, int) {
 	t.Helper()
 	sq, n, err := tg.Square(w, h, i)
 	if err != nil {
@@ -182,7 +182,7 @@ func restateIfStated(t *testing.T, m *model.Model, name, step string, edit func(
 	defer f.Close()
 	stated := jlm.Statement{}
 	for _, run := range f.BlockRuns() {
-		if run.Use == jlm.UseReads && run.Decodes() == jlm.ReadsPixels && run.Stated != nil {
+		if run.Use == jlm.UseReads && run.Reads == jlm.FrontInputPixels && run.Stated != nil {
 			stated = *run.Stated
 		}
 	}

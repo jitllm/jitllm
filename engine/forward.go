@@ -930,7 +930,7 @@ func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOp
 		s.readsAcross = s.readsAcross || len(r) > 0
 	}
 	s.winOf = attendWindows(m, lo, hi)
-	s.bases = make([]sharedPlan, 1+len(m.Runs))
+	s.bases = make([]sharedPlan, 1+len(m.Inputs))
 	if err := m.BindDense(fr, &s.dense); err != nil {
 		return nil, err
 	}
@@ -938,7 +938,7 @@ func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOp
 	// An instance over the model's own blocks holds its inputs' blocks too:
 	// it places, pages and binds them as its own.
 	held := hi
-	if c == m.Cfg && len(m.Runs) > 0 {
+	if c == m.Cfg && len(m.Inputs) > 0 {
 		held = max(hi, len(m.Layers))
 	}
 	s.layers, s.heldLo = make([]model.Layer, held-lo), lo
@@ -2872,7 +2872,7 @@ func (s *Instance) callBase(k int) nn.LayerPlan {
 // instance's own, 1+i for the blocks input i's rows run through.
 func (s *Instance) callOf(li int) int {
 	c := s.m.Cfg.Call(li)
-	for i, r := range s.m.Cfg.Runs {
+	for i, r := range s.m.Cfg.Inputs {
 		if r == c {
 			return 1 + i
 		}
@@ -2918,7 +2918,7 @@ func (s *Instance) planFor(li int) *nn.LayerPlan {
 	plan.HeadTrunk = c.Head != nil && !plan.HeadSet
 	// Which stated segment's call the block runs in: a device sizes a
 	// scratch set per call (geoOf).
-	plan.Run = int32(s.m.RunBaseAt(li))
+	plan.Run = int32(s.m.EntersAt(li))
 	if plan.HeadSet {
 		h := c.Head
 		plan.SWAWindow, plan.RMSEps = 0, h.RMSEps

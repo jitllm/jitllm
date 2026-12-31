@@ -124,12 +124,12 @@ func TestLlama4TowerMatchesTransformers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	D := int(outOf(m, jlm.ReadsPixels))
+	D := int(outOf(m, jlm.FrontInputPixels))
 	marks := markerTable(t, m, D)
 	per := len(g.Image.EmbdA8) / D / n
 	// The processor's run between <|image_start|> and <|image_end|>: each
 	// marker as its row of the table plus one, a tile's rows as 0.
-	span := statedOf(m, jlm.ReadsPixels).Span
+	span := statedOf(m, jlm.FrontInputPixels).Span
 	if len(g.Rows) < 2 || !slices.Equal(span.Before, g.Rows[:1]) || !slices.Equal(span.After, g.Rows[len(g.Rows)-1:]) {
 		t.Fatalf("the span is %v ... %v, the processor's %v ... %v", span.Before, span.After, g.Rows[:1], g.Rows[len(g.Rows)-1:])
 	}
@@ -194,16 +194,16 @@ func TestLlama4TowerMatchesTransformers(t *testing.T) {
 	// rotary as the instance reads it and in the table its graphs turn by.
 	// BuildRun reads the container's run, which the model's copy does not
 	// reach, so the table is restated from the model's.
-	seg := segOf(m, jlm.ReadsPixels)
+	seg := segOf(m, jlm.FrontInputPixels)
 	if seg.Rope.Origin != 1 {
 		t.Fatalf("VIOLATION: the run counts a cell's positions from %d, not one, so this arm proves nothing", seg.Rope.Origin)
 	}
-	bad, err := m.BuildRun(jlm.ReadsPixels, 0)
+	bad, err := m.BuildInput(jlm.FrontInputPixels)
 	if err != nil {
 		t.Fatal(err)
 	}
 	seg.Rope.Origin = 0
-	bad.Table = composer.TableGraph(model.RunRotaryOf(seg.BlockRun), 0)
+	bad.Table = composer.TableGraph(seg.Rotary, 0)
 	pixelSeg(m).Graphs = bad
 	bs := testInstance(t, m, 64, WithKVF16(false))
 	brows, err := testEncodePicture(bs, img)

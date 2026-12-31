@@ -62,10 +62,10 @@ func g3nvTap(t *testing.T, name string, n int) []float32 {
 // its 768x768 pixels, [y][x][channel].
 func chainPixels(t *testing.T, s *Instance, img image.Image) []float32 {
 	t.Helper()
-	if err := readyOf(s, jlm.ReadsPixels); err != nil {
+	if err := readyOf(s, jlm.FrontInputPixels); err != nil {
 		t.Fatal(err)
 	}
-	tr, tg := runOf(s, jlm.ReadsPixels), pixelGraphs(s.m)
+	tr, tg := runOf(s, jlm.FrontInputPixels), pixelGraphs(s.m)
 	ts := s
 	defer inCall(s, tr)()
 	words, pl, err := decodePicture(tr, img)
@@ -89,7 +89,7 @@ func chainPixels(t *testing.T, s *Instance, img image.Image) []float32 {
 	bd := new(cpudev.Bound)
 	*bd = cpudev.Bound{Li: -1, Own: execOf(ts).Device().Own(f), N: cl.Rows, Req: tr.req, Pos: tr.posTab, Pic: words,
 		IO: make([]unsafe.Pointer, f.Places)}
-	bd.Weights, _ = execOf(ts).Bindings().Bind(f, -1, &ts.dense.RunsDense)
+	bd.Weights, _ = execOf(ts).Bindings().Bind(f, -1, &ts.dense.ProgramDense)
 	bd.IO[0] = unsafe.Pointer(&out[0])
 	execOf(ts).Runner().Run(bd, f)
 	return out
@@ -113,7 +113,7 @@ func TestGemma3nTowerMatchesTransformers(t *testing.T) {
 	g, img := readG3nv(t)
 	shapes := gemma3nvShapes(t)
 	tg := pixelGraphs(m)
-	D := int(outOf(m, jlm.ReadsPixels))
+	D := int(outOf(m, jlm.FrontInputPixels))
 	s := testInstance(t, m, 64, WithKVF16(false))
 	defer s.Close()
 
@@ -132,7 +132,7 @@ func TestGemma3nTowerMatchesTransformers(t *testing.T) {
 		t.Fatal("the preprocessing is not the processor's")
 	}
 
-	tr := runOf(s, jlm.ReadsPixels)
+	tr := runOf(s, jlm.FrontInputPixels)
 	words, pl, err := decodePicture(tr, img)
 	if err != nil {
 		t.Fatal(err)
@@ -159,7 +159,7 @@ func TestGemma3nTowerMatchesTransformers(t *testing.T) {
 	for i := range tg.Blocks {
 		name := fmt.Sprintf("blk%d", i)
 		out := make([]float32, size(name))
-		w, err := tr.lease.Ensure(m.RunBase() + i)
+		w, err := tr.lease.Ensure(m.HistoryBlocks() + i)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -200,13 +200,13 @@ func TestGemma3nTowerMatchesTransformers(t *testing.T) {
 	if math.IsNaN(clean) || clean > 1e-3 {
 		t.Fatalf("the soft rows are NMSE %.3e from the reference (bound 1e-3)", clean)
 	}
-	rec, gsOf := statedOf(m, jlm.ReadsPixels), tableOf(m, jlm.ReadsPixels)
+	rec, gsOf := statedOf(m, jlm.FrontInputPixels), tableOf(m, jlm.FrontInputPixels)
 	// The row the head appends is the hard table's, at the offset its gather
 	// states (graph.AppendRow): the stated graph is the artefact, so the row
 	// the gate reads comes from it.
 	row := appendedRow(t, gsOf.Head())
 	var hard []float32
-	for _, x := range m.RunsDense.Vecs {
+	for _, x := range m.ProgramDense.Vecs {
 		if x.Role == jlm.RoleMarkerEmbd {
 			hard = x.V
 		}
@@ -272,7 +272,7 @@ func TestGemma3nTowerMatchesTransformers(t *testing.T) {
 		}},
 	} {
 		undo := f.edit()
-		bad, err := m.BuildRun(jlm.ReadsPixels, 0)
+		bad, err := m.BuildInput(jlm.FrontInputPixels)
 		undo()
 		if err != nil {
 			t.Fatalf("%s: %v", f.name, err)

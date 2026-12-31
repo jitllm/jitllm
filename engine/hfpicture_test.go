@@ -33,7 +33,7 @@ func TestASafetensorsVisionModelEncodesAPicture(t *testing.T) {
 		t.Fatalf("opening the container converted from safetensors: %v", err)
 	}
 	defer m.Close()
-	if statedOf(m, jlm.ReadsPixels) == nil {
+	if statedOf(m, jlm.FrontInputPixels) == nil {
 		t.Fatal("VIOLATION: the run reading pixels states nothing, so this gate proved nothing")
 	}
 	s := testInstance(t, m, 512)
@@ -112,8 +112,8 @@ func TestASafetensorsVisionModelMatchesTransformers(t *testing.T) {
 		t.Fatalf("opening the container converted from safetensors: %v", err)
 	}
 	defer m.Close()
-	v, gsOf := statedOf(m, jlm.ReadsPixels), tableOf(m, jlm.ReadsPixels)
-	D := int(outOf(m, jlm.ReadsPixels))
+	v, gsOf := statedOf(m, jlm.FrontInputPixels), tableOf(m, jlm.FrontInputPixels)
+	D := int(outOf(m, jlm.FrontInputPixels))
 	if v == nil {
 		t.Fatal("VIOLATION: the run reading pixels states nothing, so this gate proved nothing")
 	}
@@ -178,7 +178,7 @@ func TestASafetensorsVisionModelMatchesTransformers(t *testing.T) {
 		t.Fatal(err)
 	}
 	gsOf.SetEntry(string(enc))
-	raster, err := m.BuildRun(jlm.ReadsPixels, 0)
+	raster, err := m.BuildInput(jlm.FrontInputPixels)
 	gsOf.SetEntry(stored)
 	if err != nil {
 		t.Fatal(err)

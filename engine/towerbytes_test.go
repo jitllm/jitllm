@@ -26,7 +26,9 @@ func TestTowerBlocksGiveTheCardItsBytesBack(t *testing.T) {
 		defer m.Close()
 		_, img := readG3nv(t)
 		chainGivesItsBytesBack(t, m, len(pixelGraphs(m).Blocks), 64,
-			func(s *Instance, d *gpu.GPU, at string, n int) error { return placeRunOn(s, jlm.ReadsPixels, d, at, n) },
+			func(s *Instance, d *gpu.GPU, at string, n int) error {
+				return placeRunOn(s, jlm.FrontInputPixels, d, at, n)
+			},
 			func(s *Instance) ([]float32, error) { return testEncodePicture(s, img) })
 	})
 	t.Run("d1-omni-audio", func(t *testing.T) {
@@ -35,7 +37,7 @@ func TestTowerBlocksGiveTheCardItsBytesBack(t *testing.T) {
 		clip, _ := voiceClip(t)
 		chainGivesItsBytesBack(t, m, len(pcmGraphs(m).Blocks), 256,
 			func(s *Instance, d *gpu.GPU, at string, n int) error {
-				return placeRunOn(s, jlm.ReadsSamples, d, at, n)
+				return placeRunOn(s, jlm.FrontInputSamples, d, at, n)
 			},
 			func(s *Instance) ([]float32, error) { return testEncodeClip(s, clip) })
 	})

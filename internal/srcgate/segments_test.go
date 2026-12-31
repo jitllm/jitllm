@@ -43,7 +43,7 @@ func TestNoPackageNamesAPerModalityModelField(t *testing.T) {
 	planted := map[string]*types.Package{modelPath: plantedModel, plantedStatement.Path(): plantedStatement}
 	files := []*ast.File{parseSrc(t, fset, "package p\n"+
 		"import (\n\"github.com/jitllm/jitllm/model\"\n\"github.com/jitllm/jitllm/format/jlm\"\n)\n"+
-		"func f(m *model.Model, t *jlm.Statement) (*int, *int, int) { return m.Vision, t.Video, len(m.Runs) }\n")}
+		"func f(m *model.Model, t *jlm.Statement) (*int, *int, int) { return m.Vision, t.Video, len(m.Inputs) }\n")}
 	info := &types.Info{Selections: map[*ast.SelectorExpr]*types.Selection{}}
 	conf := types.Config{Importer: importerOf(planted)}
 	if _, err := conf.Check("planted", fset, files, info); err != nil {

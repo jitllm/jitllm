@@ -35,7 +35,7 @@ func TestATowerMovedBackFormsItsWidths(t *testing.T) {
 			img.Set(x, y, color.RGBA{uint8(x * 255 / 299), uint8(y * 255 / 199), uint8((x + y) % 256), 255})
 		}
 	}
-	nb, base := len(pixelGraphs(m).Blocks), m.RunBase()
+	nb, base := len(pixelGraphs(m).Blocks), m.HistoryBlocks()
 	for _, dev := range stepDevices() {
 		t.Run(dev, func(t *testing.T) {
 			g, err := openGPU(t, gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff))
@@ -46,8 +46,8 @@ func TestATowerMovedBackFormsItsWidths(t *testing.T) {
 			s := testInstance(t, m, 64)
 			defer s.Close()
 			s.SetDeviceFallback(false)
-			rt := runOf(s, jlm.ReadsPixels)
-			if err := placeRunOn(s, jlm.ReadsPixels, g, devName(dev), nb); err != nil {
+			rt := runOf(s, jlm.FrontInputPixels)
+			if err := placeRunOn(s, jlm.FrontInputPixels, g, devName(dev), nb); err != nil {
 				t.Fatal(err)
 			}
 			if n := runOn(s, rt); n != nb {

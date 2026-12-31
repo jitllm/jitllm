@@ -46,11 +46,11 @@ func TestTowerBlocksMoveBetweenDevices(t *testing.T) {
 					s := testInstance(t, m, 64, opts...)
 					defer s.Close()
 					s.SetDeviceFallback(false)
-					if err := readyOf(s, jlm.ReadsPixels); err != nil {
+					if err := readyOf(s, jlm.FrontInputPixels); err != nil {
 						t.Fatal(err)
 					}
-					rt := runOf(s, jlm.ReadsPixels)
-					if err := placeRunOn(s, jlm.ReadsPixels, d, devName(dev), nb); err != nil {
+					rt := runOf(s, jlm.FrontInputPixels)
+					if err := placeRunOn(s, jlm.FrontInputPixels, d, devName(dev), nb); err != nil {
 						t.Fatal(err)
 					}
 					if n := runOn(s, rt); n != nb {
@@ -139,7 +139,7 @@ func towerAudioBlocksMoveBetweenDevices(t *testing.T) {
 			if err := s.SetDeviceLayers(d, -1); err != nil {
 				t.Fatalf("%v (%s)", err, d.Err())
 			}
-			if n := placedBlocks(s, runOf(s, jlm.ReadsSamples)); n != nb {
+			if n := placedBlocks(s, runOf(s, jlm.FrontInputSamples)); n != nb {
 				t.Fatalf("%d of the audio tower's %d blocks placed on %s: %s", n, nb, dev, d.Err())
 			}
 			encode := func(where string) []float32 {
@@ -157,17 +157,17 @@ func towerAudioBlocksMoveBetweenDevices(t *testing.T) {
 			if slices.Equal(card, want) {
 				t.Fatalf("the audio rows on %s are the CPU device's to the bit: the gate cannot tell them apart", dev)
 			}
-			if err := placeRunOn(s, jlm.ReadsSamples, d, devName(dev), 0); err != nil {
+			if err := placeRunOn(s, jlm.FrontInputSamples, d, devName(dev), 0); err != nil {
 				t.Fatal(err)
 			}
-			if n := placedBlocks(s, runOf(s, jlm.ReadsSamples)); n != 0 {
+			if n := placedBlocks(s, runOf(s, jlm.FrontInputSamples)); n != 0 {
 				t.Fatalf("%d of the audio tower's blocks are left on %s after a move to the CPU", n, dev)
 			}
 			if cpu := encode("moved to the CPU"); !slices.Equal(cpu, want) {
 				e, _ := nmseOf(cpu, want)
 				t.Fatalf("moved off %s to the CPU device, the rows sit at NMSE %.3e from a CPU instance's", dev, e)
 			}
-			if err := placeRunOn(s, jlm.ReadsSamples, d, devName(dev), nb); err != nil {
+			if err := placeRunOn(s, jlm.FrontInputSamples, d, devName(dev), nb); err != nil {
 				t.Fatal(err)
 			}
 			if back := encode("moved back to " + dev); !slices.Equal(back, card) {

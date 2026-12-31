@@ -84,7 +84,7 @@ func TestAPictureUnderACardBudget(t *testing.T) {
 					t.Fatalf("budget %d: %v (%s)", budget, err, gd.Err())
 				}
 				same(t, spec+" placed", ask(t, s))
-				run, own := placedBlocks(s, runOf(s, jlm.ReadsPixels)), s.GPULayers()
+				run, own := placedBlocks(s, runOf(s, jlm.FrontInputPixels)), s.GPULayers()
 				t.Logf("%s: %d of the picture's blocks and %d of %d others on the card", spec, run, own, nl)
 				below = below || own < nl && run > 0
 				if run > 0 {
@@ -94,7 +94,7 @@ func TestAPictureUnderACardBudget(t *testing.T) {
 					// again.
 					s.SetGPULayers(0)
 					same(t, spec+" seam at 0", ask(t, s))
-					if now := placedBlocks(s, runOf(s, jlm.ReadsPixels)); now != run {
+					if now := placedBlocks(s, runOf(s, jlm.FrontInputPixels)); now != run {
 						t.Fatalf("%s: a seam move changed the picture's blocks on the card from %d to %d", spec, run, now)
 					}
 					if n := s.GPULayers(); n != 0 {

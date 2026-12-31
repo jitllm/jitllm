@@ -214,16 +214,10 @@ func convertCmd(args []string) error {
 		gib(srcBytes), gib(di.Size()),
 		100*(float64(di.Size())/float64(srcBytes)-1), el.Round(time.Millisecond),
 		float64(srcBytes)/el.Seconds()/1e9)
-	fmt.Fprintf(os.Stderr, "         %d blocks in pages of up to %.2f MiB, %d tensors\n",
-		h.NBlocks+h.NRunBlocks, float64(max(h.PageSize, h.RunPageSize))/(1<<20), h.NTensors)
-	fmt.Fprintf(os.Stderr, "         block i < %d is at %d + i*%d\n", h.NBlocks, h.DataOff, h.PageSize)
+	fmt.Fprintf(os.Stderr, "         %d block pages, their table at %d, %d tensors\n", h.NBlocks, h.PagesOff, h.NTensors)
 	if h.NExpPages > 0 {
 		fmt.Fprintf(os.Stderr, "         %d expert pages of %.2f MiB; expert page i is at %d + i*%d\n",
 			h.NExpPages, float64(h.ExpPageSize)/(1<<20), h.ExpDataOff, h.ExpPageSize)
-	}
-	if h.NRunBlocks > 0 {
-		fmt.Fprintf(os.Stderr, "         block i >= %d is at %d + (i-%d)*%d\n",
-			h.NBlocks, h.RunDataOff, h.NBlocks, h.RunPageSize)
 	}
 	// Which build wrote it: a stale converter's container has a current
 	// format version, so only this identifies it.
@@ -252,7 +246,7 @@ func convertCmd(args []string) error {
 	// block-size variance, not an error. A page-in reads its page's extent,
 	// so the padding is in the file alone, and a hole where the filesystem
 	// keeps one.
-	if h.NBlocks > 0 || h.NRunBlocks > 0 {
+	if h.NBlocks > 0 {
 		// SpanLen, not Span: Open reads no page, and Span answers nil for a
 		// block that is out -- which made this report 100% on every model.
 		var used uint64
@@ -268,8 +262,7 @@ func convertCmd(args []string) error {
 		}
 		// Expert pages are pages too: a bank's bytes are counted in `used` and
 		// live in the third array.
-		allPages := uint64(h.NBlocks)*h.PageSize + uint64(h.NRunBlocks)*h.RunPageSize +
-			uint64(h.NExpPages)*h.ExpPageSize
+		allPages := c.BlockPageBytes() + uint64(h.NExpPages)*h.ExpPageSize
 		pad := allPages - min(used, allPages)
 		fmt.Fprintf(os.Stderr, "         padding %.2f MiB of %.2f GiB in pages (%.1f%%), the block-size variance, never read\n",
 			float64(pad)/(1<<20), float64(allPages)/(1<<30),

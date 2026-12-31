@@ -11,14 +11,14 @@ import (
 )
 
 // segOf is the model's segment reading inputs of kind k, nil for none.
-func segOf(m *model.Model, k jlm.Reads) *model.Run {
-	if i := m.RunOf(k); i >= 0 {
-		return &m.Runs[i]
+func segOf(m *model.Model, k string) *model.Run {
+	if i := m.InputOf(k); i >= 0 {
+		return m.Inputs[i]
 	}
 	return nil
 }
 
-func graphsOf(m *model.Model, k jlm.Reads) *model.RunGraphs {
+func graphsOf(m *model.Model, k string) *model.InputGraphs {
 	if sg := segOf(m, k); sg != nil {
 		return sg.Graphs
 	}
@@ -29,28 +29,28 @@ func graphsOf(m *model.Model, k jlm.Reads) *model.RunGraphs {
 // beside it. Until version 36 these came from a record named for one kind of
 // input; a container holds no such record now, and a test that reads one
 // reads nil.
-func statedOf(m *model.Model, k jlm.Reads) *jlm.Statement {
+func statedOf(m *model.Model, k string) *jlm.Statement {
 	if sg := segOf(m, k); sg != nil {
 		return sg.Stated
 	}
 	return nil
 }
 
-func blocksOf(m *model.Model, k jlm.Reads) uint32 {
+func blocksOf(m *model.Model, k string) uint32 {
 	if sg := segOf(m, k); sg != nil {
 		return sg.Blocks
 	}
 	return 0
 }
 
-func embdOf(m *model.Model, k jlm.Reads) uint32 {
+func embdOf(m *model.Model, k string) uint32 {
 	if sg := segOf(m, k); sg != nil {
 		return sg.NEmbd
 	}
 	return 0
 }
 
-func outOf(m *model.Model, k jlm.Reads) uint32 {
+func outOf(m *model.Model, k string) uint32 {
 	if sg := segOf(m, k); sg != nil {
 		return sg.Out
 	}
@@ -68,10 +68,10 @@ func pixelSquare(m *model.Model) uint32 {
 	return uint32(tg.Side * tg.Patch)
 }
 
-func pixelSeg(m *model.Model) *model.Run          { return segOf(m, jlm.ReadsPixels) }
-func pixelGraphs(m *model.Model) *model.RunGraphs { return graphsOf(m, jlm.ReadsPixels) }
-func pcmGraphs(m *model.Model) *model.RunGraphs   { return graphsOf(m, jlm.ReadsSamples) }
-func rowsGraphs(m *model.Model) *model.RunGraphs  { return graphsOf(m, jlm.ReadsRows) }
+func pixelSeg(m *model.Model) *model.Run            { return segOf(m, jlm.FrontInputPixels) }
+func pixelGraphs(m *model.Model) *model.InputGraphs { return graphsOf(m, jlm.FrontInputPixels) }
+func pcmGraphs(m *model.Model) *model.InputGraphs   { return graphsOf(m, jlm.FrontInputSamples) }
+func rowsGraphs(m *model.Model) *model.InputGraphs  { return graphsOf(m, jlm.FrontInputRows) }
 
 // inputRun is the instance's input reading one kind as a test reads it: the
 // input, its blocks' geometry, its parts' indices among the instance's parts
@@ -99,12 +99,12 @@ type inputRun struct {
 
 // runOf is the instance's input reading inputs of kind k, nil where it has
 // none or cannot run it.
-func runOf(s *Instance, k jlm.Reads) *inputRun {
-	i := s.m.RunOf(k)
+func runOf(s *Instance, k string) *inputRun {
+	i := s.m.InputOf(k)
 	if i < 0 || i >= len(s.inputErrs) || s.inputErrs[i] != nil {
 		return nil
 	}
-	r := &s.m.Runs[i]
+	r := s.m.Inputs[i]
 	tr := &inputRun{inputOps: &s.ops, s: s, i: i, run: r, base: r.Base, frame: inputGeom(s.m, i), cpuRows: s.rowsRunner,
 		steps: s.ops.motion, lease: &s.lease, encodes: s.ops.ran, headAt: s.headPart(i)}
 	if tr.frame.hi > tr.frame.lo {
@@ -148,17 +148,17 @@ func (tr *inputRun) squareRequest(pl model.PictureLayout, sq model.Square, a gra
 	tr.s.squareRequest(pl, sq, a, squares)
 }
 
-func (tr *inputRun) stages(_ *model.RunGraphs, ps *model.PictureSquares, words []uint32, pl model.PictureLayout) ([]uint32, model.PictureLayout, error) {
+func (tr *inputRun) stages(_ *model.InputGraphs, ps *model.PictureSquares, words []uint32, pl model.PictureLayout) ([]uint32, model.PictureLayout, error) {
 	return tr.s.stages(tr.i, ps, words, pl)
 }
 
-func (tr *inputRun) resized(_ *model.RunGraphs, words []uint32, pl model.PictureLayout, sq model.Square) ([]uint32, model.PictureLayout, error) {
+func (tr *inputRun) resized(_ *model.InputGraphs, words []uint32, pl model.PictureLayout, sq model.Square) ([]uint32, model.PictureLayout, error) {
 	return tr.s.resized(tr.i, words, pl, sq)
 }
 
 // readyOf is why the instance cannot run the input reading inputs of kind
 // k, nil when it can.
-func readyOf(s *Instance, k jlm.Reads) error {
+func readyOf(s *Instance, k string) error {
 	_, err := s.inputOf(k)
 	return err
 }
@@ -199,13 +199,13 @@ type inputEncoder struct {
 // picture is img's rows and its taps' rows, the encoder's until its next
 // input.
 func (e *inputEncoder) picture(img image.Image) ([]float32, []float32, error) {
-	i, err := e.s.inputOf(jlm.ReadsPixels)
+	i, err := e.s.inputOf(jlm.FrontInputPixels)
 	if err != nil {
 		return nil, nil, err
 	}
 	ps := &e.s.ops.squares
 	b := img.Bounds()
-	if _, err := ps.Of(e.s.m.Runs[i].Graphs, b.Dx(), b.Dy()); err != nil {
+	if _, err := ps.Of(e.s.m.Inputs[i], b.Dx(), b.Dy()); err != nil {
 		return nil, nil, err
 	}
 	rows, err := ps.Rows()
@@ -213,17 +213,17 @@ func (e *inputEncoder) picture(img image.Image) ([]float32, []float32, error) {
 		return nil, nil, err
 	}
 	e.pic = model.PictureInput{Img: img}
-	return e.encode(model.Input{Seg: i, Src: &e.pic, Rows: rows})
+	return e.encode(model.Input{Of: i, Src: &e.pic, Rows: rows})
 }
 
 // encode is in's rows and its taps' rows, the encoder's until its next
 // input: its ops run as a prefill runs them, under the pager.
 func (e *inputEncoder) encode(in model.Input) ([]float32, []float32, error) {
-	if err := e.s.inputErr(in.Seg); err != nil {
+	if err := e.s.inputErr(in.Of); err != nil {
 		return nil, nil, err
 	}
-	run := &e.s.m.Runs[in.Seg]
-	n := in.Rows * run.Dims().Out
+	run := e.s.m.Inputs[in.Of]
+	n := in.Rows * run.Width
 	k := 0
 	if run.Graphs != nil {
 		k = len(run.Graphs.Taps) * n
@@ -295,25 +295,25 @@ func decodePicture(tr *inputRun, img image.Image) ([]uint32, model.PictureLayout
 // restated, nil where it states none; runBlocksSet puts the blocks that run
 // covers back. A restate reaches the runs, since the record it used to reach
 // is not written from version 36 on.
-func statedRun(s *jlm.Source, r jlm.Reads) *jlm.Statement {
+func statedRun(s *jlm.Source, r string) *jlm.Statement {
 	if s.Config == nil {
 		return nil
 	}
 	for i := range s.Config.Runs {
-		if s.Config.Runs[i].Use == jlm.UseReads && s.Config.Runs[i].Decodes() == r {
-			return s.Config.Runs[i].Stated
+		if s.Config.Inputs[i].Use == jlm.UseReads && s.Config.Inputs[i].Reads == r {
+			return s.Config.Inputs[i].Stated
 		}
 	}
 	return nil
 }
 
-func runBlocksSet(s *jlm.Source, r jlm.Reads, n uint32) {
+func runBlocksSet(s *jlm.Source, r string, n uint32) {
 	if s.Config == nil {
 		return
 	}
 	for i := range s.Config.Runs {
-		if s.Config.Runs[i].Use == jlm.UseReads && s.Config.Runs[i].Decodes() == r {
-			s.Config.Runs[i].Blocks = n
+		if s.Config.Inputs[i].Use == jlm.UseReads && s.Config.Inputs[i].Reads == r {
+			s.Config.Inputs[i].Blocks = n
 		}
 	}
 }
@@ -321,7 +321,7 @@ func runBlocksSet(s *jlm.Source, r jlm.Reads, n uint32) {
 // tableOf is the one table of graphs the run reading k carries: every program
 // it runs -- its entry, its head, its readout, a video's own entry, its
 // blocks' graphs and its taps'.
-func tableOf(m *model.Model, k jlm.Reads) *jlm.BlockGraphs {
+func tableOf(m *model.Model, k string) *jlm.BlockGraphs {
 	if sg := segOf(m, k); sg != nil {
 		return sg.BlockRun.Graphs
 	}
@@ -331,13 +331,13 @@ func tableOf(m *model.Model, k jlm.Reads) *jlm.BlockGraphs {
 // runBlockGraphSet states the program the run's jth block runs, in that run's
 // one table: a restatement that builds a block's ops has to put them where a
 // reader looks for them, which is the run's table and not the chain record.
-func runBlockGraphSet(s *jlm.Source, r jlm.Reads, j int, enc string) {
+func runBlockGraphSet(s *jlm.Source, r string, j int, enc string) {
 	if s.Config == nil {
 		return
 	}
 	for i := range s.Config.Runs {
-		run := &s.Config.Runs[i]
-		if run.Use != jlm.UseReads || run.Decodes() != r {
+		run := s.Config.Inputs[i]
+		if run.Use != jlm.UseReads || run.Reads != r {
 			continue
 		}
 		if run.Graphs == nil {
@@ -381,7 +381,7 @@ func runOn(s *Instance, tr *inputRun) int {
 // names name and the rest on the CPU device, the instance attached to d
 // with none of its blocks first where it is not: the blocks move as any
 // block does (MoveBlocks).
-func placeRunOn(s *Instance, k jlm.Reads, d nn.LayerDevice, name string, n int) error {
+func placeRunOn(s *Instance, k string, d nn.LayerDevice, name string, n int) error {
 	if mt, ok := d.(nn.ModelTier); ok {
 		d = mt.ForModel(s.m.Id)
 	}

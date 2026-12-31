@@ -56,7 +56,7 @@ type motionRun struct {
 	seg    int
 	pos    []uint32
 	prompt *jinja.Template
-	mo     *jlm.Statement
+	mo     *model.InputGraphs
 	outw   int
 	in     []float32
 	words  []uint32
@@ -74,9 +74,9 @@ func (s *Instance) newMotionRun(i int) (*motionRun, error) {
 	// Everything this loop needs of the input is on its own statement: the
 	// rows it writes, the width it writes them at, the parts a row is laid
 	// out over, and what a request may name (jlm.Statement.Asks).
-	run := &s.m.Runs[i]
-	mo := run.Stated
-	out := int(run.Out)
+	run := s.m.Inputs[i]
+	mo := run
+	out := run.Width
 	src, ok := s.m.ChatTemplate(jlm.StepPromptTemplate)
 	if !ok {
 		return nil, fmt.Errorf("model: the container states no template for the motion's prompt; convert the model again")
@@ -85,16 +85,16 @@ func (s *Instance) newMotionRun(i int) (*motionRun, error) {
 	if err != nil {
 		return nil, fmt.Errorf("model: the motion's prompt template: %w", err)
 	}
-	tg := run.Graphs
+	tg := run
 	n := tg.Classes[0].Rows
 	// The blocks' attention reads each row's key range from request slots
 	// 1 and 2 (OpRowsAttend's Offset).
 	if len(s.ops.req) < composer.RequestRows+3*n {
 		s.ops.req = append(s.ops.req, make([]uint32, composer.RequestRows+3*n-len(s.ops.req))...)
 	}
-	F, D := int(mo.ReadoutRows), int(uint32(out))
-	mr := &motionRun{s: s, seg: i, pos: make([]uint32, 1+n), prompt: prompt, mo: mo, outw: out, in: make([]float32, F*D+int(mo.CondWidth)+3), out: make([]float32, tg.Out*D),
-		rows: make([]float32, F*jlm.RowArrays.Offset(int(mo.RowParts)))}
+	F, D := mo.ReadoutRows, out
+	mr := &motionRun{s: s, seg: i, pos: make([]uint32, 1+n), prompt: prompt, mo: mo, outw: out, in: make([]float32, F*D+mo.CondWidth+3), out: make([]float32, tg.Out*D),
+		rows: make([]float32, F*jlm.RowArrays.Offset(mo.RowParts))}
 	for k := range n {
 		mr.pos[1+k] = uint32(k)
 	}
@@ -107,11 +107,11 @@ func (s *Instance) newMotionRun(i int) (*motionRun, error) {
 
 // motionRun is the instance's motion run, or why it cannot make a motion.
 func (s *Instance) motionRun() (*motionRun, error) {
-	if _, err := s.inputOf(jlm.ReadsRows); err != nil {
+	if _, err := s.inputOf(jlm.FrontInputRows); err != nil {
 		return nil, err
 	}
 	if s.ops.motion == nil {
-		return nil, fmt.Errorf("model: the input reading %v states no steps a request asks", jlm.ReadsRows)
+		return nil, fmt.Errorf("model: the input reading %v states no steps a request asks", jlm.FrontInputRows)
 	}
 	return s.ops.motion, nil
 }
@@ -165,7 +165,7 @@ func (s *Instance) motionBegin(req *MotionRequest) (*motionRun, error) {
 	case len(req.Noise) != T*D:
 		return nil, fmt.Errorf("model: %d noise values for %d frames of %d features", len(req.Noise), T, D)
 	}
-	feat := mr.in[F*D : F*D+int(mo.CondWidth)]
+	feat := mr.in[F*D : F*D+mo.CondWidth]
 	text, err := mr.promptOf(req.Text)
 	if err != nil {
 		return nil, err
@@ -187,7 +187,7 @@ func (s *Instance) motionBegin(req *MotionRequest) (*motionRun, error) {
 	}
 	clear(mr.in[:F*D])
 	copy(mr.in, req.Noise)
-	at := F*D + int(mo.CondWidth)
+	at := F*D + mo.CondWidth
 	mr.in[at], mr.in[at+1], mr.in[at+2] = req.Heading, cfg[0], cfg[1]
 	mr.windows = int(mo.Asks.FreeWindows)
 	if req.EveryWindow {

@@ -19,7 +19,7 @@ func TestGemma3nTowerRunsOnTheCard(t *testing.T) {
 	m := openGemma3nV(t)
 	defer m.Close()
 	g, img := readG3nv(t)
-	D, soft := int(outOf(m, jlm.ReadsPixels)), g.Image.Soft
+	D, soft := int(outOf(m, jlm.FrontInputPixels)), g.Image.Soft
 	host := testInstance(t, m, 64)
 	want, err := testEncodePicture(host, img)
 	if err != nil {
@@ -40,7 +40,7 @@ func TestGemma3nTowerRunsOnTheCard(t *testing.T) {
 			defer gd.Close()
 			for _, blocks := range []int{nb, nb / 2} {
 				s := testInstance(t, m, 64)
-				if err := placeRunOn(s, jlm.ReadsPixels, gd, devName(dev), blocks); err != nil {
+				if err := placeRunOn(s, jlm.FrontInputPixels, gd, devName(dev), blocks); err != nil {
 					s.Close()
 					t.Fatalf("%d of %d blocks on %s: %v (%s)", blocks, nb, dev, err, gd.Err())
 				}
@@ -51,7 +51,7 @@ func TestGemma3nTowerRunsOnTheCard(t *testing.T) {
 					t.Fatalf("%v (%s)", err, gd.Err())
 				}
 				got = append([]float32(nil), got...)
-				if err := placeRunOn(s, jlm.ReadsPixels, gd, devName(dev), 0); err != nil {
+				if err := placeRunOn(s, jlm.FrontInputPixels, gd, devName(dev), 0); err != nil {
 					s.Close()
 					t.Fatal(err)
 				}

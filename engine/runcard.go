@@ -66,12 +66,12 @@ func (s *Instance) rowsPlans() []nn.RowsPlan {
 		out, s.rowParts = append(out, p), append(s.rowParts, c)
 	}
 	for i := range s.inputCount() {
-		r := &s.m.Runs[i]
-		tg := r.Graphs
+		r := s.m.Inputs[i]
+		tg := r
 		if tg == nil {
 			continue
 		}
-		dense, base, last := &s.dense.RunsDense, r.Base, r.Base+len(tg.Blocks)-1
+		dense, base, last := &s.dense.ProgramDense, r.First, r.First+len(tg.Blocks)-1
 		// The classes in the input ops' order: the parts' class indices.
 		classes := append(append(tg.Classes[:len(tg.Classes):len(tg.Classes)], tg.Videos...), tg.Stages...)
 		if tg.Vips != nil {
@@ -81,11 +81,11 @@ func (s *Instance) rowsPlans() []nn.RowsPlan {
 			sc := bandScratch(cl.Pic, cl.Rows, len(cl.Band) > 0)
 			for _, px := range slices.Sorted(maps.Keys(cl.Entry)) {
 				add(nn.RowsPlan{Part: s.partPlan(cl.Entry[px], cl.Rows, nil), Block: base, Of: dense, Scratch: sc},
-					rowsCard{input: i, of: &s.m.RunsDense, class: c, key: px})
+					rowsCard{input: i, of: &s.m.ProgramDense, class: c, key: px})
 			}
 			for _, key := range slices.Sorted(maps.Keys(cl.Band)) {
 				add(nn.RowsPlan{Part: s.partPlan(cl.Band[key], cl.Rows, nil), Block: base, Of: dense, Scratch: sc},
-					rowsCard{input: i, of: &s.m.RunsDense, class: c, key: key, band: true})
+					rowsCard{input: i, of: &s.m.ProgramDense, class: c, key: key, band: true})
 			}
 		}
 		// A head and taps over the blocks' rows take a picture's rows, from
@@ -102,13 +102,13 @@ func (s *Instance) rowsPlans() []nn.RowsPlan {
 			headN = tg.Head.Values[tg.Head.In[0]].Rows
 			for j, g := range tg.Blocks {
 				li := base + j
-				add(nn.RowsPlan{Part: s.partPlan(g, g.Values[g.In[0]].Rows, s.m.RunFormats(g)), Block: li},
+				add(nn.RowsPlan{Part: s.partPlan(g, g.Values[g.In[0]].Rows, s.m.Formats(g)), Block: li},
 					rowsCard{input: i, self: true, of: &s.m.Layers[li]})
 			}
 		}
-		add(nn.RowsPlan{Part: s.partPlan(tg.Head, headN, nil), Block: last, Of: dense}, rowsCard{input: i, of: &s.m.RunsDense, head: true, first: headFirst})
+		add(nn.RowsPlan{Part: s.partPlan(tg.Head, headN, nil), Block: last, Of: dense}, rowsCard{input: i, of: &s.m.ProgramDense, head: true, first: headFirst})
 		for j, g := range tg.Taps {
-			add(nn.RowsPlan{Part: s.partPlan(g, tg.Rows, s.m.RunTapFormats(int32(tg.TapBlocks[j]), g)),
+			add(nn.RowsPlan{Part: s.partPlan(g, tg.Rows, s.m.TapFormats(int32(tg.First+tg.TapBlocks[j]), g)),
 				Block: base + tg.TapBlocks[j], Of: &s.dense.TapTensors[j]}, rowsCard{input: i, of: &s.m.TapTensors[j], tap: 1 + j, first: first})
 		}
 	}

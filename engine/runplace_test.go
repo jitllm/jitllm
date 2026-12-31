@@ -78,7 +78,7 @@ func TestEveryRunsBlocksMoveWithTheInstance(t *testing.T) {
 							s.Close()
 							t.Fatalf("%v (%s)", err, gd.Err())
 						}
-						got := map[string]int{"tower": placedBlocks(s, runOf(s, jlm.ReadsPixels)), "audio": placedBlocks(s, runOf(s, jlm.ReadsSamples))}
+						got := map[string]int{"tower": placedBlocks(s, runOf(s, jlm.FrontInputPixels)), "audio": placedBlocks(s, runOf(s, jlm.FrontInputSamples))}
 						got["motion"] = -1
 						own := 0
 						for _, r := range s.blockRoutes[:m.Cfg.NLayer] {
@@ -91,7 +91,7 @@ func TestEveryRunsBlocksMoveWithTheInstance(t *testing.T) {
 							t.Fatalf("the instance counts %d blocks on %s, and %d of its own %d are there: a run's blocks are counted in its call (frame [%d, %d) of %d routes; %v)",
 								n, dev, own, m.Cfg.NLayer, s.lo, s.hi, len(s.blockRoutes), gd.Err())
 						}
-						if r := runOf(s, jlm.ReadsRows); r != nil && r.steps != nil {
+						if r := runOf(s, jlm.FrontInputRows); r != nil && r.steps != nil {
 							got["motion"] = placedBlocks(s, r)
 						}
 						s.Close()
@@ -122,16 +122,16 @@ func TestARunReadsItsOwnStatement(t *testing.T) {
 	m := d1OmniOpen(t)
 	defer m.Close()
 	s := testInstance(t, m, 64)
-	if err := readyOf(s, jlm.ReadsSamples); err != nil {
+	if err := readyOf(s, jlm.FrontInputSamples); err != nil {
 		t.Fatal(err)
 	}
-	a := runOf(s, jlm.ReadsSamples).frame
-	pe, pf := embdOf(m, jlm.ReadsPixels), 0
+	a := runOf(s, jlm.FrontInputSamples).frame
+	pe, pf := embdOf(m, jlm.FrontInputPixels), 0
 	if sg := pixelSeg(m); sg != nil {
 		pf = int(sg.NFFN)
 	}
-	ae, af, an := embdOf(m, jlm.ReadsSamples), int(outOf(m, jlm.ReadsSamples)), int(blocksOf(m, jlm.ReadsSamples))
-	if sg := segOf(m, jlm.ReadsSamples); sg != nil {
+	ae, af, an := embdOf(m, jlm.FrontInputSamples), int(outOf(m, jlm.FrontInputSamples)), int(blocksOf(m, jlm.FrontInputSamples))
+	if sg := segOf(m, jlm.FrontInputSamples); sg != nil {
 		af = int(sg.NFFN)
 	}
 	if a.run == nil || a.run.Graphs != pcmGraphs(m) {
@@ -140,9 +140,9 @@ func TestARunReadsItsOwnStatement(t *testing.T) {
 	if pe == ae && pf == af {
 		t.Fatal("the two runs share their sizes: the arm cannot tell them apart")
 	}
-	if a.c.NEmbd != int(ae) || a.c.NFFN != af || a.c.NLayer != runOf(s, jlm.ReadsSamples).base+an {
+	if a.c.NEmbd != int(ae) || a.c.NFFN != af || a.c.NLayer != runOf(s, jlm.FrontInputSamples).base+an {
 		t.Fatalf("the clip run's config is %d wide, %d ffn, %d layers; the run states %d, %d, %d",
-			a.c.NEmbd, a.c.NFFN, a.c.NLayer, ae, af, runOf(s, jlm.ReadsSamples).base+an)
+			a.c.NEmbd, a.c.NFFN, a.c.NLayer, ae, af, runOf(s, jlm.FrontInputSamples).base+an)
 	}
 }
 
@@ -153,14 +153,14 @@ func TestARunTurnsByItsOwnRotary(t *testing.T) {
 	m, _, opts := openQVLTower(t, "synth-qwen2vl")
 	defer m.Close()
 	s := testInstance(t, m, 64, opts...)
-	if err := readyOf(s, jlm.ReadsPixels); err != nil {
+	if err := readyOf(s, jlm.FrontInputPixels); err != nil {
 		t.Fatal(err)
 	}
-	vis := runOf(s, jlm.ReadsPixels).frame
+	vis := runOf(s, jlm.FrontInputPixels).frame
 	if len(vis.rotaries()) == 0 || len(vis.tableGraphs()) == 0 || len(vis.gridPlanes()) == 0 || len(vis.tablePlanes(0)) == 0 {
 		t.Fatal("the vision tower states no rotary or table: the arm cannot tell the segments apart")
 	}
-	bare := blockGeom{m: m, c: vis.c, lo: m.RunBase(), run: &model.Run{Graphs: &model.RunGraphs{}, Stated: &jlm.Statement{}}}
+	bare := blockGeom{m: m, c: vis.c, lo: m.HistoryBlocks(), run: &model.Run{Graphs: &model.InputGraphs{}, Stated: &jlm.Statement{}}}
 	if got := bare.rotaries(); len(got) != 0 {
 		t.Fatalf("a segment that states no rotary turns by %d of the vision tower's", len(got))
 	}
@@ -181,10 +181,10 @@ func TestEveryEncoderBlockIsWindowless(t *testing.T) {
 	m := d1OmniOpen(t)
 	defer m.Close()
 	wins := attendWindows(m, 0, len(m.Layers))
-	if len(m.Layers) <= m.RunBase() {
+	if len(m.Layers) <= m.HistoryBlocks() {
 		t.Fatal("the model has no tower blocks")
 	}
-	for li := m.RunBase(); li < len(m.Layers); li++ {
+	for li := m.HistoryBlocks(); li < len(m.Layers); li++ {
 		if wins[li].w != 0 || wins[li].chunked {
 			t.Fatalf("block %d of a tower has a window of %d (chunked %v)", li, wins[li].w, wins[li].chunked)
 		}

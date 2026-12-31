@@ -17,8 +17,8 @@ func (s *Instance) blockOrder() sched.Order {
 	o := s.order[:0]
 	top, text := s.blockTop(), min(s.c.NLayer, s.blockTop())
 	for li := max(s.heldLo, text); li < top; {
-		base, hi := s.m.RunBaseAt(li), li+1
-		for hi < top && s.m.RunBaseAt(hi) == base {
+		base, hi := s.m.EntersAt(li), li+1
+		for hi < top && s.m.EntersAt(hi) == base {
 			hi++
 		}
 		if base != 0 {

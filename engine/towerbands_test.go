@@ -39,9 +39,9 @@ func TestBandScratchFollowsTheClassThatRan(t *testing.T) {
 	defer m.Close()
 	s := testInstance(t, m, 64, opts...)
 	defer s.Close()
-	tw, ok := runOf(s, jlm.ReadsPixels).cpuRows.(*cpudev.RowParts)
+	tw, ok := runOf(s, jlm.FrontInputPixels).cpuRows.(*cpudev.RowParts)
 	if !ok {
-		t.Fatalf("the tower's parts are %T, not the CPU device's", runOf(s, jlm.ReadsPixels).cpuRows)
+		t.Fatalf("the tower's parts are %T, not the CPU device's", runOf(s, jlm.FrontInputPixels).cpuRows)
 	}
 	if n := tw.ScratchWords(); n != 0 {
 		t.Fatalf("the instance holds %d words of band scratch before a picture runs", n)
@@ -97,8 +97,8 @@ func tallPicture(t *testing.T, s *Instance, w, h int) {
 		}
 	}
 	var ran int
-	if runOf(s, jlm.ReadsPixels) != nil {
-		if tw, ok := runOf(s, jlm.ReadsPixels).cpuRows.(*cpudev.RowParts); ok {
+	if runOf(s, jlm.FrontInputPixels) != nil {
+		if tw, ok := runOf(s, jlm.FrontInputPixels).cpuRows.(*cpudev.RowParts); ok {
 			ran = tw.Bands
 		}
 	}
@@ -107,9 +107,9 @@ func tallPicture(t *testing.T, s *Instance, w, h int) {
 		t.Fatalf("a %dx%d picture: %v", w, h, err)
 	}
 	got = slices.Clone(got)
-	tw, ok := runOf(s, jlm.ReadsPixels).cpuRows.(*cpudev.RowParts)
+	tw, ok := runOf(s, jlm.FrontInputPixels).cpuRows.(*cpudev.RowParts)
 	if !ok {
-		t.Fatalf("the tower's parts are %T, not the CPU device's", runOf(s, jlm.ReadsPixels).cpuRows)
+		t.Fatalf("the tower's parts are %T, not the CPU device's", runOf(s, jlm.FrontInputPixels).cpuRows)
 	}
 	B := composer.PicBandRows(a, sq.Pw)
 	if want := (h + B - 1) / B; tw.Bands-ran != want {

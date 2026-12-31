@@ -86,7 +86,7 @@ func TestACausalPictureBesideBidirectionalLayersIsReconverted(t *testing.T) {
 		t.Fatal(err)
 	}
 	if changed, err := jlm.Restate(dst, func(f *jlm.File, c *jlm.Config) (bool, error) {
-		pix := runStating(f, jlm.ReadsPixels)
+		pix := runStating(f, jlm.FrontInputPixels)
 		if len(c.BidirLayers) == 0 || pix == nil || !pix.Span.Bidir {
 			t.Fatalf("the fixture states %d bidirectional layers and no bidirectional span: it tests nothing", len(c.BidirLayers))
 		}
@@ -102,7 +102,7 @@ func TestACausalPictureBesideBidirectionalLayersIsReconverted(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer c.Close()
-		pix := runStating(c, jlm.ReadsPixels)
+		pix := runStating(c, jlm.FrontInputPixels)
 		if pix == nil {
 			t.Fatal("the container states nothing for the run that reads its pictures")
 		}

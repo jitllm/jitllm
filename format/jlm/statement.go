@@ -486,9 +486,6 @@ func (op *StatedOp) arity() (in int, bind [2]int, ok bool) {
 	return -1, [2]int{0, 0}, false
 }
 
-
-
-
 func encodeProgram(w *wbuf, p *Program) {
 	w.u16(p.NIn)
 	w.u32(uint32(len(p.Ops)))
@@ -521,7 +518,6 @@ func encodeProgram(w *wbuf, p *Program) {
 	}
 	w.u16(p.Out)
 }
-
 
 func decodeProgram(r *rbuf, p *Program) {
 	p.NIn = r.u16()
@@ -567,6 +563,3 @@ func (p *Program) Tail() int {
 	}
 	return st
 }
-
-
-

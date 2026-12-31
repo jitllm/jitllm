@@ -55,39 +55,39 @@ const (
 	// The seam: the root stage's output linear, the global root's stats
 	// (the std with its epsilon), the local root's, and the body stage's
 	// input linear's local root columns.
-	RoleRootOut   Role = 1116
-	RoleRootOutBias  Role = 1117
-	RoleRootMean  Role = 1118
-	RoleRootStd   Role = 1119
-	RoleLocalMean Role = 1120
-	RoleLocalStd  Role = 1121
-	RoleLocalIn   Role = 1122
+	RoleRootOut     Role = 1116
+	RoleRootOutBias Role = 1117
+	RoleRootMean    Role = 1118
+	RoleRootStd     Role = 1119
+	RoleLocalMean   Role = 1120
+	RoleLocalStd    Role = 1121
+	RoleLocalIn     Role = 1122
 
 	// Each stage's entry: the text feature's linear, the timestep's two,
 	// the heading's, and the input linear's motion columns (the body's past
 	// the global root); the body stage's output linear.
-	RoleRootText   Role = 1130
-	RoleRootTextBias  Role = 1131
-	RoleRootTime1  Role = 1132
-	RoleRootTime1Bias Role = 1133
-	RoleRootTime2  Role = 1134
-	RoleRootTime2Bias Role = 1135
-	RoleRootHeading   Role = 1136
-	RoleRootHeadingBias  Role = 1137
-	RoleRootIn     Role = 1138
-	RoleRootInBias    Role = 1139
-	RoleBodyText   Role = 1140
-	RoleBodyTextBias  Role = 1141
-	RoleBodyTime1  Role = 1142
-	RoleBodyTime1Bias Role = 1143
-	RoleBodyTime2  Role = 1144
-	RoleBodyTime2Bias Role = 1145
-	RoleBodyHeading   Role = 1146
-	RoleBodyHeadingBias  Role = 1147
-	RoleBodyIn     Role = 1148
-	RoleBodyInBias    Role = 1149
-	RoleBodyOut    Role = 1150
-	RoleBodyOutBias   Role = 1151
+	RoleRootText        Role = 1130
+	RoleRootTextBias    Role = 1131
+	RoleRootTime1       Role = 1132
+	RoleRootTime1Bias   Role = 1133
+	RoleRootTime2       Role = 1134
+	RoleRootTime2Bias   Role = 1135
+	RoleRootHeading     Role = 1136
+	RoleRootHeadingBias Role = 1137
+	RoleRootIn          Role = 1138
+	RoleRootInBias      Role = 1139
+	RoleBodyText        Role = 1140
+	RoleBodyTextBias    Role = 1141
+	RoleBodyTime1       Role = 1142
+	RoleBodyTime1Bias   Role = 1143
+	RoleBodyTime2       Role = 1144
+	RoleBodyTime2Bias   Role = 1145
+	RoleBodyHeading     Role = 1146
+	RoleBodyHeadingBias Role = 1147
+	RoleBodyIn          Role = 1148
+	RoleBodyInBias      Role = 1149
+	RoleBodyOut         Role = 1150
+	RoleBodyOutBias     Role = 1151
 
 	// The tables, F32: the sinusoidal positions (a row a position), the
 	// schedule (row 0 one, row 1+t the base schedule's cumulative alpha at
@@ -97,7 +97,7 @@ const (
 	RoleNoiseSchedule Role = 1161
 	RoleFrameMean     Role = 1162
 	RoleFrameStd      Role = 1163
-	RoleBones    Role = 1164
+	RoleBones         Role = 1164
 )
 
 func motionRoleName(r Role) (string, bool) {

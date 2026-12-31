@@ -144,13 +144,13 @@ func TestRunPartsShareTheCardsRoom(t *testing.T) {
 			s := testInstance(t, m, 64)
 			defer s.Close()
 			s.SetDeviceFallback(false)
-			if err := readyOf(s, jlm.ReadsPixels); err != nil {
+			if err := readyOf(s, jlm.FrontInputPixels); err != nil {
 				t.Fatal(err)
 			}
-			if err := placeRunOn(s, jlm.ReadsPixels, d, devName(dev), nb); err != nil {
+			if err := placeRunOn(s, jlm.FrontInputPixels, d, devName(dev), nb); err != nil {
 				t.Fatal(err)
 			}
-			tr := runOf(s, jlm.ReadsPixels)
+			tr := runOf(s, jlm.FrontInputPixels)
 			if n := runOn(s, tr); n != nb {
 				t.Fatalf("%d of the run's %d blocks placed on %s: %s", n, nb, dev, d.Err())
 			}

@@ -7,17 +7,17 @@ package jlm
 const (
 	RoleDownsampleNorm     Role = 700 // [4*NEmbd], over the shuffled row
 	RoleDownsampleNormBias Role = 701
-	RoleDownsampleUp      Role = 702 // [k=4*NEmbd, rows=4*NEmbd]
-	RoleDownsampleUpBias  Role = 703
-	RoleDownsampleDown      Role = 704 // [k=4*NEmbd, rows=ProjDim]
-	RoleDownsampleDownBias  Role = 705
+	RoleDownsampleUp       Role = 702 // [k=4*NEmbd, rows=4*NEmbd]
+	RoleDownsampleUpBias   Role = 703
+	RoleDownsampleDown     Role = 704 // [k=4*NEmbd, rows=ProjDim]
+	RoleDownsampleDownBias Role = 705
 
 	// A merging convolution's tower. RolePatchEmbdNorm is the RMSNorm after the
 	// patch embedding (v.norm_embd); RoleMergeConv the 2x2 merging convolution as a
 	// matrix [k=Scale^2*NEmbd over (dy, dx, channel), rows=ProjDim];
 	// RoleProjGate/Up/Down the projector's gated MLP, ProjDim to its
 	// context width and back.
-	RolePatchEmbdNorm      Role = 706
+	RolePatchEmbdNorm Role = 706
 	RoleMergeConv     Role = 707
 	RoleMergeConvBias Role = 708
 	RoleProjGate      Role = 709

@@ -20,7 +20,7 @@ import (
 // buffers grown to the largest picture yet (synth-qwen2vl), and on every
 // stated tower's fixture over a picture of no tower's square, and on
 // moondream2's, whose processor resizes by libvips' passes
-// (model.RunGraphs.Vips) -- a box, a reduce and strips of columns for a
+// (model.InputGraphs.Vips) -- a box, a reduce and strips of columns for a
 // picture this size -- and with every block of a tower with taps
 // (synth-qwen3vl's) on each card, its head and taps there too. The counter
 // must see an allocation where there is one: the first encode, which grows
@@ -127,11 +127,11 @@ func TestWarmImageEncodeDoesNotAllocate(t *testing.T) {
 			s := testInstance(t, m, 64, io...)
 			defer s.Close()
 			s.SetDeviceFallback(false)
-			if err := readyOf(s, jlm.ReadsPixels); err != nil {
+			if err := readyOf(s, jlm.FrontInputPixels); err != nil {
 				t.Fatal(err)
 			}
 			nb := len(pixelGraphs(m).Blocks)
-			if err := placeRunOn(s, jlm.ReadsPixels, d, devName(dev), nb); err != nil {
+			if err := placeRunOn(s, jlm.FrontInputPixels, d, devName(dev), nb); err != nil {
 				t.Fatal(err)
 			}
 			e := &inputEncoder{s: s}
@@ -143,7 +143,7 @@ func TestWarmImageEncodeDoesNotAllocate(t *testing.T) {
 			encode()
 			served := d.Stats().Steps.Served[nn.PartRows]
 			encode()
-			requirePartsOn(t, s, runOf(s, jlm.ReadsPixels), d, true, served)
+			requirePartsOn(t, s, runOf(s, jlm.FrontInputPixels), d, true, served)
 			warm := countAllocs(encode)
 			if warm.engine != 0 {
 				t.Fatalf("a warm encode on %s made %d engine allocations:\n%s", dev, warm.engine, warm.where)

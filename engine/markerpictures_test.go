@@ -67,7 +67,7 @@ func TestMarkerPromptWithPicturesMatchesItsCode(t *testing.T) {
 		if prefix != g.Prefix {
 			t.Fatalf("%s: the pictures take %d rows, the reference's %d", g.ID, prefix, g.Prefix)
 		}
-		ids, marks, err := markedPrompt(d.mp, d.encodePlain, state, &qs[i], in.MaxSeq()-prefix, inputCounts{jlm.ReadsPixels: len(pics)})
+		ids, marks, err := markedPrompt(d.mp, d.encodePlain, state, &qs[i], in.MaxSeq()-prefix, inputCounts{jlm.FrontInputPixels: len(pics)})
 		if err != nil {
 			t.Fatal(err)
 		}

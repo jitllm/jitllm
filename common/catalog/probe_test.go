@@ -121,7 +121,7 @@ func TestHasTowerReadsAStaleContainer(t *testing.T) {
 		if _, err := os.Stat(c.path); err != nil {
 			testmodels.Missing(t, "MODEL MISSING: %v (set JITLLM_MODELS to the model directory) -- this gate proves nothing without it", err)
 		}
-		tower, known, err := HasStatedRun(c.path)
+		tower, known, err := TakesPictures(c.path)
 		if err != nil || !known {
 			t.Fatalf("%s: known=%v err=%v", c.path, known, err)
 		}

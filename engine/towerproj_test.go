@@ -52,18 +52,18 @@ func readF32(t *testing.T, path string) []float32 {
 // CPU device over rows, the head's input grid gw x gh.
 func projectorFrom(t *testing.T, s *Instance, from, to int, rows []float32, gw, gh int) []float32 {
 	t.Helper()
-	if err := readyOf(s, jlm.ReadsPixels); err != nil {
+	if err := readyOf(s, jlm.FrontInputPixels); err != nil {
 		t.Fatal(err)
 	}
-	m, tr := s.m, runOf(s, jlm.ReadsPixels)
+	m, tr := s.m, runOf(s, jlm.FrontInputPixels)
 	ts := s
 	defer inCall(s, tr)()
-	E := int(embdOf(m, jlm.ReadsPixels))
+	E := int(embdOf(m, jlm.FrontInputPixels))
 	n := len(rows) / E
 	// The head the container STORES, bound to this grid and sliced to the ops
 	// asked for: the graph is the artefact, so a gate that runs part of the
 	// head runs part of that.
-	full, err := graph.DecodeUnverified([]byte(tableOf(m, jlm.ReadsPixels).Head()), -1)
+	full, err := graph.DecodeUnverified([]byte(tableOf(m, jlm.FrontInputPixels).Head()), -1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,14 +78,14 @@ func projectorFrom(t *testing.T, s *Instance, from, to int, rows []float32, gw, 
 		t.Fatal(err)
 	}
 	b := &graph.Builder{G: g}
-	if err := graph.Verify(b.G, m.StatementFacts(jlm.DenseBlock)); err != nil {
+	if err := graph.Verify(b.G, m.DenseFacts()); err != nil {
 		t.Fatal(err)
 	}
 	f, err := ts.towerForm(b.G, n, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := execOf(ts).Bindings().Check(f, -1, &ts.dense.RunsDense); err != nil {
+	if err := execOf(ts).Bindings().Check(f, -1, &ts.dense.ProgramDense); err != nil {
 		t.Fatalf("the projector's weights: %v", err)
 	}
 	outRows := b.G.Values[out].Rows
@@ -99,7 +99,7 @@ func projectorFrom(t *testing.T, s *Instance, from, to int, rows []float32, gw, 
 	bd := new(cpudev.Bound)
 	*bd = cpudev.Bound{Li: -1, Own: execOf(ts).Device().Own(f), N: n, Req: tr.req, Pos: tr.posTab,
 		IO: make([]unsafe.Pointer, f.Places)}
-	bd.Weights, _ = execOf(ts).Bindings().Bind(f, -1, &ts.dense.RunsDense)
+	bd.Weights, _ = execOf(ts).Bindings().Bind(f, -1, &ts.dense.ProgramDense)
 	bd.IO[0], bd.IO[1] = unsafe.Pointer(&tr.blk[0]), unsafe.Pointer(&got[0])
 	execOf(ts).Runner().Run(bd, f)
 	return got
@@ -136,7 +136,7 @@ func TestProjectorMatchesTransformers(t *testing.T) {
 			defer m.Close()
 			s := testInstance(t, m, 64)
 			defer s.Close()
-			side, E := pixelGraphs(m).Side, int(embdOf(m, jlm.ReadsPixels))
+			side, E := pixelGraphs(m).Side, int(embdOf(m, jlm.FrontInputPixels))
 			x := projectorRows(side*side, E)
 			run := func(x []float32) []float32 {
 				return projectorFrom(t, s, fam.from, 0, append(make([]float32, fam.lead*E), x...), side, side)

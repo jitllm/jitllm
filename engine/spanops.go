@@ -102,7 +102,7 @@ type inputOps struct {
 	boundsW []uint32
 	formIn  [][]float32
 	// stageOut is a picture's bytes after each whole-picture resize
-	// (model.RunGraphs.Stages), a word a pixel, the stages taking turns.
+	// (model.InputGraphs.Stages), a word a pixel, the stages taking turns.
 	stageOut [2][]float32
 	// passes are a picture's passes of libvips' resize, vipsTile a strip's
 	// bytes as its entry writes them, and vipsOut each pass's picture.
@@ -130,10 +130,10 @@ type inputOps struct {
 // inputCount is how many inputs of the model the instance runs: every one,
 // on an instance that holds their blocks, none on any other.
 func (s *Instance) inputCount() int {
-	if s.c != s.m.Cfg || s.blockTop() <= s.m.RunBase() {
+	if s.c != s.m.Cfg || s.blockTop() <= s.m.HistoryBlocks() {
 		return 0
 	}
-	return len(s.m.Runs)
+	return len(s.m.Inputs)
 }
 
 // sizeInputOps sizes the frame's scratch for the widest of the model's
@@ -143,7 +143,7 @@ func (s *Instance) sizeInputOps() {
 	ops := &s.ops
 	words, stage, vips, taps, most, kept, widest := 0, 0, 0, 0, 0, 0, 1
 	for i := range s.inputCount() {
-		tg := s.m.Runs[i].Graphs
+		tg := s.m.Inputs[i]
 		if tg == nil {
 			continue
 		}
@@ -218,9 +218,9 @@ func (s *Instance) sizeInputOps() {
 // placement left them: the parts of the input that did not compose, or a
 // block of its that runs nowhere.
 func (s *Instance) inputPlaced(i int) error {
-	r := &s.m.Runs[i]
+	r := s.m.Inputs[i]
 	if s.rowsRunner == nil {
-		return fmt.Errorf("model: the input reading %v has no parts placed", r.Decodes())
+		return fmt.Errorf("model: the input reading %v has no parts placed", r.Reads)
 	}
 	for k := range s.rowParts {
 		if c := &s.rowParts[k]; c.input == i && c.err != nil {
@@ -233,7 +233,7 @@ func (s *Instance) inputPlaced(i int) error {
 			continue
 		}
 		if why := s.places[routeLanes].(nn.BlockRows).RowsServed(li); why != nn.DeclineServes {
-			return fmt.Errorf("model: the input's block %d does not run on the CPU: %v", li-r.Base, why)
+			return fmt.Errorf("model: the input's block %d does not run on the CPU: %v", li-r.First, why)
 		}
 	}
 	return nil
@@ -245,15 +245,15 @@ func (s *Instance) inputErr(i int) error {
 		return fmt.Errorf("model: the model has no input %d", i)
 	}
 	if err := s.inputErrs[i]; err != nil {
-		return fmt.Errorf("model: the input reading %v did not compose: %w", s.m.Runs[i].Decodes(), err)
+		return fmt.Errorf("model: the input reading %v did not compose: %w", s.m.Inputs[i].Reads, err)
 	}
 	return nil
 }
 
 // inputOf is the input of the model that reads k and why the instance
 // cannot run it, nil when it can.
-func (s *Instance) inputOf(k jlm.Reads) (int, error) {
-	i := s.m.RunOf(k)
+func (s *Instance) inputOf(k string) (int, error) {
+	i := s.m.InputOf(k)
 	if i < 0 {
 		return i, fmt.Errorf("model: no input of the model reads %v", k)
 	}
@@ -263,11 +263,11 @@ func (s *Instance) inputOf(k jlm.Reads) (int, error) {
 // inputDecoded is the kind of input span sp is, as its statement reads it.
 // A span with no input carries rows the caller made itself, from a
 // picture, so it counts as one.
-func (s *Instance) inputDecoded(sp *model.Span) jlm.Reads {
+func (s *Instance) inputDecoded(sp *model.Span) string {
 	if sp.Input == nil {
-		return jlm.ReadsPixels
+		return jlm.FrontInputPixels
 	}
-	return s.m.Runs[sp.Input.Seg].Decodes()
+	return s.m.Inputs[sp.Input.Of].Reads
 }
 
 // spanRows is spans with every input span's rows in place: written by its
@@ -292,14 +292,14 @@ func (s *Instance) spanRows(spans []model.Span, from int) ([]model.Span, error) 
 		sp := &s.encSpans[i]
 		r := sp.N(s.c.NEmbd)
 		if in := sp.Input; in != nil && sp.Embd == nil {
-			if err := s.inputErr(in.Seg); err != nil {
+			if err := s.inputErr(in.Of); err != nil {
 				return nil, err
 			}
 			if err := s.rowsCheck(in); err != nil {
 				return nil, fmt.Errorf("model: span %d: %w", i, err)
 			}
 			var deep []float32
-			sp.Embd, deep = s.spanBuffers(in.Seg, in.Rows)
+			sp.Embd, deep = s.spanBuffers(in.Of, in.Rows)
 			if len(deep) > 0 {
 				sp.Deep = deep
 			}
@@ -318,8 +318,8 @@ func (s *Instance) spanRows(spans []model.Span, from int) ([]model.Span, error) 
 // and its taps' rows.
 func (s *Instance) spanBuffers(i, rows int) (dst, deep []float32) {
 	ops := &s.ops
-	r := &s.m.Runs[i]
-	k, D, taps := ops.used, r.Dims().Out, len(r.Graphs.Taps)
+	r := s.m.Inputs[i]
+	k, D, taps := ops.used, r.Width, len(r.Taps)
 	ops.used++
 	if k == len(ops.pics) {
 		ops.pics, ops.deeps = append(ops.pics, nil), append(ops.deeps, nil)
@@ -339,12 +339,12 @@ func (s *Instance) spanBuffers(i, rows int) (dst, deep []float32) {
 // block runs. An input run through forms writes rows that follow from what
 // it brought, checked as it runs (formsRows).
 func (s *Instance) rowsCheck(in *model.Input) error {
-	r := &s.m.Runs[in.Seg]
-	if r.Stated == nil || r.Stated.Geometry == nil {
+	r := s.m.Inputs[in.Of]
+	if r.Geometry == nil {
 		return nil
 	}
 	ops := &s.ops
-	tg, sh := r.Graphs, in.Src.Shape()
+	tg, sh := r, in.Src.Shape()
 	var want int
 	var err error
 	switch {
@@ -376,22 +376,17 @@ func (s *Instance) rowsCheck(in *model.Input) error {
 // output op, each on the device its placement put it on. The sequencing is
 // picked by what the INPUT states it carries, here alone.
 func (s *Instance) inputRows(in *model.Input, dst, deep []float32) error {
-	r := &s.m.Runs[in.Seg]
-	st := r.Stated
-	if st == nil {
-		return fmt.Errorf("model: the input of %d blocks at %d states nothing to run it: "+
-			"convert the model again", r.Blocks, r.First)
-	}
+	r := s.m.Inputs[in.Of]
 	ops := &s.ops
 	// The framing the statement states for its input, which an input
 	// stating none leaves zero and a source that does not read samples
 	// ignores.
-	ops.in.Rate, ops.in.MaxSamples = int(st.Rate), int(st.MostSamples)
+	ops.in.Rate, ops.in.MaxSamples = r.Rate, r.MostSamples
 	if err := in.Src.Decode(&ops.in); err != nil {
 		return err
 	}
-	if ops.tapsOf != in.Seg {
-		ops.tapsW, ops.tapsOf = 0, in.Seg
+	if ops.tapsOf != in.Of {
+		ops.tapsW, ops.tapsOf = 0, in.Of
 	}
 	// How the input becomes ROWS is what the statement describes: a geometry
 	// makes a grid of them, known before a block runs, and without one they
@@ -400,16 +395,16 @@ func (s *Instance) inputRows(in *model.Input, dst, deep []float32) error {
 	// as forms over their own rows -- is the graphs' to say, independently:
 	// Gemma 3n's statement gives a geometry AND runs its blocks as forms.
 	switch {
-	case st.Geometry != nil:
+	case r.Geometry != nil:
 		ops.ran++
 		// An input of two sources is a pair of frames and runs as one;
 		// anything else runs on its own.
 		if sh := in.Src.Shape(); sh.Sources == 2 {
-			return s.pairRows(in.Seg, r.Graphs.VideoSquare(sh.W, sh.H), dst, deep)
+			return s.pairRows(in.Of, r.VideoSquare(sh.W, sh.H), dst, deep)
 		}
-		return s.pictureRows(in.Seg, in.Src.Shape().Last, dst, deep)
-	case len(st.Chain) != 0:
-		return s.clipRows(in.Seg, dst)
+		return s.pictureRows(in.Of, in.Src.Shape().Last, dst, deep)
+	case r.Chain:
+		return s.clipRows(in.Of, dst)
 	}
 	return fmt.Errorf("model: the input of %d blocks at %d states neither a grid nor forms "+
 		"over the rows it brings", r.Blocks, r.First)
@@ -421,12 +416,12 @@ func (s *Instance) inputRows(in *model.Input, dst, deep []float32) error {
 // the text model's width for each row the forms read.
 func (s *Instance) clipRows(i int, dst []float32) error {
 	ops := &s.ops
-	r := &s.m.Runs[i]
-	tg := r.Graphs
-	n := s.m.RunLength(r, ops.in.Samples)
+	r := s.m.Inputs[i]
+	tg := r
+	n := r.SampleLength(ops.in.Samples)
 	ops.req[composer.RequestPicW] = uint32(n)
-	frames, rows := s.m.RunRows(r, n)
-	D := r.Dims().Out
+	frames, rows := r.SampleRows(n)
+	D := r.Width
 	if cap(ops.out) < tg.Out*D {
 		ops.out = make([]float32, tg.Out*D)
 	}
@@ -446,14 +441,14 @@ func (s *Instance) clipRows(i int, dst []float32) error {
 // last square alone (model.InputShape.Last).
 func (s *Instance) pictureRows(i int, whole bool, dst, deep []float32) error {
 	ops := &s.ops
-	r := &s.m.Runs[i]
+	r := s.m.Inputs[i]
 	words, pl := ops.in.Words, ops.in.Layout
-	tg := r.Graphs
+	tg := r
 	pl.Request(ops.req)
 	if ops.tapsVideo {
 		ops.tapsW, ops.tapsVideo = 0, false
 	}
-	D := r.Dims().Out
+	D := r.Width
 	ps := &ops.squares
 	var sq model.Square
 	var squares, want int
@@ -527,11 +522,11 @@ func (s *Instance) pictureRows(i int, whole bool, dst, deep []float32) error {
 // then the input's blocks and head as a picture's square runs them.
 func (s *Instance) pairRows(i int, sq model.Square, dst, deep []float32) error {
 	ops := &s.ops
-	r := &s.m.Runs[i]
+	r := s.m.Inputs[i]
 	words, pl, pl1, off := ops.in.Words, ops.in.Layout, ops.in.Second, ops.in.SecondAt
-	tg := r.Graphs
+	tg := r
 	a := tg.Videos[sq.Class].Pic
-	if want := tg.SquareOut(sq) * r.Dims().Out; len(dst) != want {
+	if want := tg.SquareOut(sq) * r.Width; len(dst) != want {
 		return fmt.Errorf("model: %d values for a video pair's %d", len(dst), want)
 	}
 	pl.Request(ops.req)
@@ -553,9 +548,9 @@ func (s *Instance) pairRows(i int, sq model.Square, dst, deep []float32) error {
 // deep's.
 func (s *Instance) squareRows(i int, sq model.Square, class int, px uint8, words []uint32, dst, deep []float32, at int) error {
 	ops := &s.ops
-	r := &s.m.Runs[i]
-	tg := r.Graphs
-	D, E := r.Dims().Out, r.Dims().NEmbd
+	r := s.m.Inputs[i]
+	tg := r
+	D, E := r.Width, r.NEmbd
 	n := tg.Lead + sq.Gw*sq.Gh + tg.Tail
 	s.sizeRows(len(tg.Taps), n, E)
 	if err := s.inputEntry(i, bandRuns(tg, class, px), class, px, words, n, ops.rows); err != nil {
@@ -598,7 +593,7 @@ func (s *Instance) squareRows(i int, sq model.Square, class int, px uint8, words
 // picture.
 func (s *Instance) squareBlocks(i, gw int, wins []nn.KeyRun) error {
 	ops := &s.ops
-	tg := s.m.Runs[i].Graphs
+	tg := s.m.Inputs[i]
 	g := s.geomOf(1 + i)
 	n := len(ops.pos)
 	if t := s.parts[1+i].tables; t != nil {
@@ -631,7 +626,7 @@ func (s *Instance) squareBlocks(i, gw int, wins []nn.KeyRun) error {
 	for k := range ops.tok {
 		ops.tok[k] = -1
 	}
-	E := s.m.Cfg.Runs[i].NEmbd
+	E := s.m.Cfg.Inputs[i].NEmbd
 	ops.given[0] = givenRun{rows: ops.rows[:n*E], n: n}
 	if s.joinPasses {
 		return s.joinedBlocks(g, n, E)
@@ -704,7 +699,7 @@ func (s *Instance) sizeRows(taps, n, e int) {
 // windows is a gw x gh patch grid's windows as runs of its rows in their
 // nested order: the lead rows one run, then window by window; nil for an
 // input whose blocks attend the whole picture.
-func (s *Instance) windows(tg *model.RunGraphs, gw, gh int) []nn.KeyRun {
+func (s *Instance) windows(tg *model.InputGraphs, gw, gh int) []nn.KeyRun {
 	if tg.Window < 1 {
 		return nil
 	}
@@ -849,14 +844,14 @@ func (s *Instance) columnEntry(i int, runs []uint8, class int, px uint8, words [
 // words and layout, the picture's own where it states none.
 func (s *Instance) stages(i int, ps *model.PictureSquares, words []uint32, pl model.PictureLayout) ([]uint32, model.PictureLayout, error) {
 	ops := &s.ops
-	tg := s.m.Runs[i].Graphs
+	tg := s.m.Inputs[i]
 	base := len(tg.Classes) + len(tg.Videos)
 	for k := range ps.Stages() {
 		w, h, err := ps.Stage(k)
 		if err != nil {
 			return nil, pl, err
 		}
-		// The smallest stage class that holds it (model.RunGraphs.Stages).
+		// The smallest stage class that holds it (model.InputGraphs.Stages).
 		c := -1
 		for j := range tg.Stages {
 			if tg.Stages[j].Pic.Holds(w, h) {
@@ -883,7 +878,7 @@ func (s *Instance) stages(i int, ps *model.PictureSquares, words []uint32, pl mo
 // bandRuns is the band forms class class's entry of sample format px runs
 // first: a picture class's, or past them a video class's, a stage's or
 // libvips'.
-func bandRuns(tg *model.RunGraphs, class int, px uint8) []uint8 {
+func bandRuns(tg *model.InputGraphs, class int, px uint8) []uint8 {
 	switch {
 	case class < len(tg.Classes):
 		return tg.Classes[class].BandRuns[px]
@@ -897,11 +892,11 @@ func bandRuns(tg *model.RunGraphs, class int, px uint8) []uint8 {
 }
 
 // resized is the picture as square sq's resize reads it: where input i
-// resizes by libvips' (model.RunGraphs.Vips), its passes' picture at the
+// resizes by libvips' (model.InputGraphs.Vips), its passes' picture at the
 // square's size, the request laid out for it; the picture itself where it
 // does not.
 func (s *Instance) resized(i int, words []uint32, pl model.PictureLayout, sq model.Square) ([]uint32, model.PictureLayout, error) {
-	if s.m.Runs[i].Graphs.Vips == nil {
+	if s.m.Inputs[i].Vips == nil {
 		return words, pl, nil
 	}
 	words, pl, err := s.vips(i, words, pl, sq.Ow, sq.Oh)
@@ -921,7 +916,7 @@ func (s *Instance) resized(i int, words []uint32, pl model.PictureLayout, sq mod
 // words and layout, the picture's own where it is ow x oh already.
 func (s *Instance) vips(i int, words []uint32, pl model.PictureLayout, ow, oh int) ([]uint32, model.PictureLayout, error) {
 	ops := &s.ops
-	tg := s.m.Runs[i].Graphs
+	tg := s.m.Inputs[i]
 	ops.passes = composer.VipsPasses(pl.W, pl.H, ow, oh, ops.passes[:0])
 	if len(ops.passes) == 0 {
 		return words, pl, nil
@@ -990,12 +985,12 @@ func squareFits(sq model.Square, a graph.Attrs) error {
 // liveFine is the live rows of the geometry a grouping groups at live rows:
 // the pass's where the grouping is over the first grid, and the grid's own
 // where it is over an inner one, which a form runs whole.
-func liveFine(tg *model.RunGraphs, live int) int { return min(live, tg.Fine) }
+func liveFine(tg *model.InputGraphs, live int) int { return min(live, tg.Fine) }
 
 // formLive is the live rows a grid of rows form rows holds at live rows of
 // the pass: the groups of the live fine rows where the grid is the coarse
 // geometry's, and the rows the pass states on every other.
-func formLive(tg *model.RunGraphs, rows, live, blockLive int) int {
+func formLive(tg *model.InputGraphs, rows, live, blockLive int) int {
 	if tg.Groups > 0 && rows == tg.Groups {
 		return (liveFine(tg, live) + tg.ChainGroup - 1) / tg.ChainGroup
 	}
@@ -1005,7 +1000,7 @@ func formLive(tg *model.RunGraphs, rows, live, blockLive int) int {
 // formBounds writes the grouping's bounds for the live fine rows: group g
 // starts at row g*ChainGroup, held to the live rows, so the groups past the
 // live ones are empty and the rows past the live ones are in no group.
-func (s *Instance) formBounds(tg *model.RunGraphs, live int) {
+func (s *Instance) formBounds(tg *model.InputGraphs, live int) {
 	n := liveFine(tg, live)
 	for g := range tg.Groups + 1 {
 		s.ops.boundsW[g] = uint32(min(g*tg.ChainGroup, n))
@@ -1015,7 +1010,7 @@ func (s *Instance) formBounds(tg *model.RunGraphs, live int) {
 // formValues is the values form j reads: the rows the block before it left,
 // then each source its graph states -- an earlier form's kept rows, or the
 // grouping's bounds.
-func (s *Instance) formValues(tg *model.RunGraphs, j int, cur []float32) [][]float32 {
+func (s *Instance) formValues(tg *model.InputGraphs, j int, cur []float32) [][]float32 {
 	ops := &s.ops
 	in := append(ops.formIn[:0], cur)
 	if j < len(tg.ChainFrom) {
@@ -1042,8 +1037,8 @@ func (s *Instance) formValues(tg *model.RunGraphs, j int, cur []float32) [][]flo
 // the live fine rows, not over blockLive.
 func (s *Instance) formsRows(i int, words []uint32, px uint8, dst []float32, live, blockLive int) error {
 	ops := &s.ops
-	r := &s.m.Runs[i]
-	tg := r.Graphs
+	r := s.m.Inputs[i]
+	tg := r
 	cl := tg.Classes[0]
 	s.sizeRows(len(tg.Taps), cl.Rows, 0)
 	ops.posTab[0] = uint32(live)
@@ -1076,7 +1071,7 @@ func (s *Instance) formsRows(i int, words []uint32, px uint8, dst []float32, liv
 		}
 	}
 	for j, g := range tg.Blocks {
-		li := r.Base + j
+		li := r.First + j
 		o := g.Values[g.Out[0]]
 		out := ops.act[(j+1)%2][:o.Rows*o.Width]
 		in := s.formValues(tg, j, cur)
@@ -1121,14 +1116,14 @@ func (s *Instance) spanBlock(li int) bool {
 		return false
 	}
 	k := s.callOf(li)
-	return k > 0 && !s.m.Runs[k-1].Graphs.Chain
+	return k > 0 && !s.m.Inputs[k-1].Chain
 }
 
 // cfgAt is the configuration block li runs at: its geometry's.
 func (s *Instance) cfgAt(li int) *model.Config {
 	if s.runBlock(li) {
 		if k := s.callOf(li); k > 0 {
-			return s.m.Cfg.Runs[k-1]
+			return s.m.Cfg.Inputs[k-1]
 		}
 	}
 	return s.c
@@ -1266,14 +1261,14 @@ func (s *Instance) inputsReady() {
 	s.inputErrs = make([]error, n)
 	s.sizeInputOps()
 	for i := range n {
-		r := &s.m.Runs[i]
+		r := s.m.Inputs[i]
 		err := s.prepErr()
 		if err == nil {
 			err = s.inputPlaced(i)
 		}
 		// What a request may ask is the statement's (jlm.Statement.Asks),
 		// so an input that takes steps says so itself.
-		if err == nil && r.Stated != nil && r.Stated.Asks != nil {
+		if err == nil && r.Asks != nil {
 			s.ops.motion, err = s.newMotionRun(i)
 		}
 		s.inputErrs[i] = err
