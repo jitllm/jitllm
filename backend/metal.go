@@ -291,7 +291,11 @@ func (b *mtlBuf) Write(p []byte) error {
 	if err := b.c.Wait(); err != nil {
 		return err
 	}
-	copy(b.b.Bytes(), p)
+	m := b.b.Bytes()
+	if len(p) > len(m) {
+		return fmt.Errorf("metal: writing %d bytes at offset %d of a %d-byte buffer", len(p), 0, len(m))
+	}
+	copy(m, p)
 	return nil
 }
 

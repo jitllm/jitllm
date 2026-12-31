@@ -92,16 +92,28 @@ func TestWriteAtAssemblesAndRefusesAnOverrun(t *testing.T) {
 					}
 				}
 
-				// One byte past the end, and an offset past the end entirely.
-				if err := b.WriteAt(n-3, []byte{1, 2, 3, 4}); err == nil {
-					t.Errorf("WriteAt wrote 4 bytes at offset %d of a %d-byte "+
-						"buffer without refusing", n-3, n)
+				// One byte past the end, an offset past the end entirely, and
+				// a whole write longer than the buffer, through this arm's
+				// entry point: a session's writes are a call's (the rows a
+				// card's part is handed), and refuse as a buffer's do.
+				if err := arm.write(b, n-3, []byte{1, 2, 3, 4}); err == nil {
+					t.Errorf("%s: WriteAt wrote 4 bytes at offset %d of a %d-byte "+
+						"buffer without refusing", arm.name, n-3, n)
 				}
-				if err := b.WriteAt(n+8, []byte{1}); err == nil {
-					t.Errorf("WriteAt accepted an offset past the end of the buffer")
+				if err := arm.write(b, n+8, []byte{1}); err == nil {
+					t.Errorf("%s: WriteAt accepted an offset past the end of the buffer", arm.name)
 				}
-				if err := b.WriteAt(-1, []byte{1}); err == nil {
-					t.Errorf("WriteAt accepted a negative offset")
+				if err := arm.write(b, -1, []byte{1}); err == nil {
+					t.Errorf("%s: WriteAt accepted a negative offset", arm.name)
+				}
+				var whole error
+				if arm.name == "buf" {
+					whole = b.Write(make([]byte, n+4))
+				} else {
+					d.Session(func(s backend.Session) { whole = s.Write(b, make([]byte, n+4)) })
+				}
+				if whole == nil {
+					t.Errorf("%s: Write wrote %d bytes into a %d-byte buffer without refusing", arm.name, n+4, n)
 				}
 				// The refusals must not have written anything.
 				if err := b.Read(got); err != nil {
