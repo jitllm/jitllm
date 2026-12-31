@@ -8,7 +8,9 @@ import (
 )
 
 // TestEveryOpKindDecomposes holds the composer to refusing no op a graph can
-// hold: every named op kind has a decomposition. The violation, a registry
+// hold: every named op kind has a decomposition, but a statement of a
+// program's input or output (graph.OpKind.Statement), which Verify refuses
+// and graph.TestAStatementOpIsNeverComposed holds. The violation, a registry
 // with one decomposition taken out, is seen.
 func TestEveryOpKindDecomposes(t *testing.T) {
 	d := decompositions()
@@ -30,7 +32,7 @@ func TestEveryOpKindDecomposes(t *testing.T) {
 func undecomposed(d map[graph.OpKind]Decomposition) (missing []graph.OpKind, named int) {
 	for i := 1; i < 256; i++ {
 		k := graph.OpKind(i)
-		if k.String() == fmt.Sprintf("op%d", i) {
+		if k.String() == fmt.Sprintf("op%d", i) || k.Statement() {
 			continue
 		}
 		named++

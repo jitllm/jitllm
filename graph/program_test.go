@@ -86,6 +86,36 @@ func TestAProgramsStatementReadsBack(t *testing.T) {
 	}
 }
 
+// TestAStatementOpIsNeverComposed holds the statement kinds to what
+// Statement claims, the claim the composer's TestEveryOpKindDecomposes
+// excuses them on: Verify refuses a graph holding one, and the program it
+// states (Stripped) holds none. A kind that computes is not a statement.
+func TestAStatementOpIsNeverComposed(t *testing.T) {
+	stated := 0
+	for i := 1; i < int(numOps); i++ {
+		if OpKind(i).Statement() {
+			stated++
+		}
+	}
+	if stated != 2 || !OpRowsIn.Statement() || !OpWrite.Statement() || OpAdd.Statement() || OpPicture.Statement() {
+		t.Fatalf("%d statement kinds; rows_in %v, write %v, add %v, picture %v",
+			stated, OpRowsIn.Statement(), OpWrite.Statement(), OpAdd.Statement(), OpPicture.Statement())
+	}
+	g := programOf(&Op{Kind: OpRowsIn, Attr: Attrs{Asks: &jlm.Asks{}}}, Attrs{To: WriteBlock, Of: 3})
+	err := Verify(g, Facts{})
+	if err == nil {
+		t.Fatal("a graph holding rows_in and write verified")
+	}
+	if n := strings.Count(err.Error(), "statement of its input or output"); n != 2 {
+		t.Errorf("Verify named %d of the graph's two statement ops: %v", n, err)
+	}
+	for _, o := range g.Stripped().Ops {
+		if o.Kind.Statement() {
+			t.Errorf("the stripped program holds %s", o.Kind)
+		}
+	}
+}
+
 // TestAProgramStatingWhatItCannotRunIsRefused holds ProgramValid to each
 // statement no reader could run.
 func TestAProgramStatingWhatItCannotRunIsRefused(t *testing.T) {

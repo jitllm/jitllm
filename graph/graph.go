@@ -469,6 +469,13 @@ const (
 	numOps
 )
 
+// Statement is whether k only states a program's input or output: the
+// program runs without it (Stripped), Verify refuses a graph holding one,
+// and the composer never sees one.
+func (k OpKind) Statement() bool {
+	return k == OpRowsIn || k == OpWrite
+}
+
 func (k OpKind) String() string {
 	switch k {
 	case OpInvalid:
