@@ -99,7 +99,7 @@ func (s *Instance) rowsRouted(tokens []int32, seq, pos []int, nlogit, seqs int) 
 	// of the head's graph.
 	if !headOnDev && nlogit > 0 {
 		if why := s.headRows(s.bx, s.blogits, nil, nlogit, s.plane(n)); why != nn.DeclineServes {
-			return nil, s.cpuHeadRefused(why)
+			return nil, s.headRefused(why)
 		}
 	}
 	// The wanted rows' logits, which is one contiguous run of nlogit*NVocab.

@@ -84,12 +84,12 @@ const (
 	// the text table's rows of the tokens that stand before each tile and
 	// before its thumbnail (a marker gather), copied at conversion.
 	RoleTileMarks Role = 65495
-	// RoleResamplerPosAxes is the resampler's key positions as two tables of the
+	// RoleLatentPosAxes is the resampler's key positions as two tables of the
 	// same length, [2*length][D]: row x of the first the column's sin and
 	// cos over the first half, row y of the second the row's over the
 	// second (two axis gathers added), written at conversion (resampler.py's
 	// get_2d_sincos_pos_embed, for any grid a picture's piece reaches).
-	RoleResamplerPosAxes Role = 65494
+	RoleLatentPosAxes Role = 65494
 	// RolePatchEmbd2 is a two-frame patch embedding's second plane, in
 	// RolePatchEmbd's layout, which holds the planes' sum: a video's pair of
 	// frames x0, x1 runs as x0*(W0+W1) + (x1-x0)*W1 (Video.Entry).
@@ -104,7 +104,7 @@ func visionFamRoleName(r Role) (string, bool) {
 		return "v.token_embd.img_break", true
 	case RoleTileMarks:
 		return "v.token_embd.tile_marks", true
-	case RoleResamplerPosAxes:
+	case RoleLatentPosAxes:
 		return "resampler.pos_axes", true
 	case RolePatchEmbd2:
 		return "v.patch_embd.weight.1", true

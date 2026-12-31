@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "container": {
-    "version": 39,
+    "version": 40,
     "note": "the engine reads only .jlm containers of exactly this version; anything else is converted with `jitllm convert`"
   },
   "input_formats": [

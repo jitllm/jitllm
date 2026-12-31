@@ -31,10 +31,10 @@ func TestComposedCPURowsAttend(t *testing.T) {
 	b := graph.NewBlock(-1)
 	in := b.In("x", D)
 	q := b.Emit(graph.OpGatherRows, nil, []graph.Result{{Name: "q", Width: D, Rows: Q}},
-		[]graph.Binding{{Role: jlm.RoleResamplerQuery, K: D, Rows: Q}}, graph.TableRows(), nil, nil)[0]
+		[]graph.Binding{{Role: jlm.RoleLatentQuery, K: D, Rows: Q}}, graph.TableRows(), nil, nil)[0]
 	b.Out(b.Emit(graph.OpRowsAttend, []graph.ValueID{q, in, in}, []graph.Result{{Name: "o", Width: D, Rows: Q}}, nil,
 		graph.Attrs{NHead: H, HeadDim: hd, Scale: scale}, nil, nil)[0])
-	_, codes, err := r.Form(Request{Graph: b.G, Formats: map[jlm.Role]jlm.Type{jlm.RoleResamplerQuery: jlm.TypeF32},
+	_, codes, err := r.Form(Request{Graph: b.G, Formats: map[jlm.Role]jlm.Type{jlm.RoleLatentQuery: jlm.TypeF32},
 		Step: Step{Rows: R, Page: 64, Keys: 1, ActWindow: 32}, Device: dev, Apart: true})
 	if err != nil {
 		t.Fatal(err)
@@ -47,7 +47,7 @@ func TestComposedCPURowsAttend(t *testing.T) {
 	// The queries are value 1, which the harness binds as its output; the
 	// attention's output, value 2, is read from a buffer of the test's own.
 	res := make([]float32, Q*D)
-	if _, err := runCPUBound(hostArm(), codes, x, Q*D, [3][]uint32{}, map[jlm.Role][]float32{jlm.RoleResamplerQuery: query}, func(o Operand) []uint32 {
+	if _, err := runCPUBound(hostArm(), codes, x, Q*D, [3][]uint32{}, map[jlm.Role][]float32{jlm.RoleLatentQuery: query}, func(o Operand) []uint32 {
 		switch {
 		case o.Name == "rope.pos":
 			return pos

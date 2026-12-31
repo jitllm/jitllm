@@ -521,23 +521,23 @@ const (
 	// own range, far from every other, because three vision families were
 	// added at once and role codes are the container's, forever. Every one is
 	// a dense-block tensor (see Role.Vision).
-	RoleResamplerQuery      Role = 600 // [k=D, rows=Queries], read once
-	RoleResamplerKV         Role = 601 // the kv projection, NEmbd -> D, no bias
-	RoleResamplerLnQ        Role = 602
-	RoleResamplerLnQBias    Role = 603
-	RoleResamplerLnKV       Role = 604
-	RoleResamplerLnKVBias   Role = 605
-	RoleResamplerQ          Role = 606
-	RoleResamplerQBias      Role = 607
-	RoleResamplerK          Role = 608
-	RoleResamplerKBias      Role = 609
-	RoleResamplerV          Role = 610
-	RoleResamplerVBias      Role = 611
-	RoleResamplerOut        Role = 612
-	RoleResamplerOutBias    Role = 613
-	RoleResamplerLnPost     Role = 614
-	RoleResamplerLnPostBias Role = 615
-	RoleResamplerProj       Role = 616 // the last matrix, D -> D, no bias
+	RoleLatentQuery      Role = 600 // [k=D, rows=Queries], read once
+	RoleLatentKV         Role = 601 // the kv projection, NEmbd -> D, no bias
+	RoleLatentLnQ        Role = 602
+	RoleLatentLnQBias    Role = 603
+	RoleLatentLnKV       Role = 604
+	RoleLatentLnKVBias   Role = 605
+	RoleLatentQ          Role = 606
+	RoleLatentQBias      Role = 607
+	RoleLatentK          Role = 608
+	RoleLatentKBias      Role = 609
+	RoleLatentV          Role = 610
+	RoleLatentVBias      Role = 611
+	RoleLatentOut        Role = 612
+	RoleLatentOutBias    Role = 613
+	RoleLatentLnPost     Role = 614
+	RoleLatentLnPostBias Role = 615
+	RoleLatentProj       Role = 616 // the last matrix, D -> D, no bias
 	// Mamba-2's two per-block vectors beside the delta rule's (LayerSSD): the
 	// skip D, one per head, and the convolution's bias, one per channel.
 	// Their codes are apart from the run above so a concurrent addition
@@ -778,39 +778,39 @@ func coreRoleName(r Role) (string, bool) {
 		return "predict.head", true
 	case RolePredictEmbd:
 		return "predict.embd", true
-	case RoleResamplerQuery:
+	case RoleLatentQuery:
 		return "v_rs_query", true
-	case RoleResamplerKV:
+	case RoleLatentKV:
 		return "v_rs_kv", true
-	case RoleResamplerLnQ:
+	case RoleLatentLnQ:
 		return "v_rs_ln_q", true
-	case RoleResamplerLnQBias:
+	case RoleLatentLnQBias:
 		return "v_rs_ln_q.bias", true
-	case RoleResamplerLnKV:
+	case RoleLatentLnKV:
 		return "v_rs_ln_kv", true
-	case RoleResamplerLnKVBias:
+	case RoleLatentLnKVBias:
 		return "v_rs_ln_kv.bias", true
-	case RoleResamplerQ:
+	case RoleLatentQ:
 		return "v_rs_q", true
-	case RoleResamplerQBias:
+	case RoleLatentQBias:
 		return "v_rs_q.bias", true
-	case RoleResamplerK:
+	case RoleLatentK:
 		return "v_rs_k", true
-	case RoleResamplerKBias:
+	case RoleLatentKBias:
 		return "v_rs_k.bias", true
-	case RoleResamplerV:
+	case RoleLatentV:
 		return "v_rs_v", true
-	case RoleResamplerVBias:
+	case RoleLatentVBias:
 		return "v_rs_v.bias", true
-	case RoleResamplerOut:
+	case RoleLatentOut:
 		return "v_rs_out", true
-	case RoleResamplerOutBias:
+	case RoleLatentOutBias:
 		return "v_rs_out.bias", true
-	case RoleResamplerLnPost:
+	case RoleLatentLnPost:
 		return "v_rs_ln_post", true
-	case RoleResamplerLnPostBias:
+	case RoleLatentLnPostBias:
 		return "v_rs_ln_post.bias", true
-	case RoleResamplerProj:
+	case RoleLatentProj:
 		return "v_rs_proj", true
 	case RoleSSMD:
 		return "ssm_d", true
@@ -1033,9 +1033,9 @@ func (r Role) Expanded() bool {
 		RoleProjNorm, RoleProjNormBias,
 		// The resampler's learned queries, norms and biases: read once at
 		// load. Its five matrices are weights and stay in place.
-		RoleResamplerQuery, RoleResamplerLnQ, RoleResamplerLnQBias, RoleResamplerLnKV, RoleResamplerLnKVBias,
-		RoleResamplerQBias, RoleResamplerKBias, RoleResamplerVBias, RoleResamplerOutBias,
-		RoleResamplerLnPost, RoleResamplerLnPostBias,
+		RoleLatentQuery, RoleLatentLnQ, RoleLatentLnQBias, RoleLatentLnKV, RoleLatentLnKVBias,
+		RoleLatentQBias, RoleLatentKBias, RoleLatentVBias, RoleLatentOutBias,
+		RoleLatentLnPost, RoleLatentLnPostBias,
 		// An encoder block's post-norms and MLP biases: vectors, read once.
 		RoleAttnOutNorm, RoleAttnOutNormBias, RoleLayerOutNorm, RoleLayerOutNormBias,
 		RoleFFNUpBias, RoleFFNDownBias,

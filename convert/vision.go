@@ -26,7 +26,7 @@ func towerMatrix(r jlm.Role) bool {
 	switch r {
 	case jlm.RoleConvStem, jlm.RoleEdgeExp, jlm.RoleEdgePwl, jlm.RoleInvPwExp,
 		jlm.RoleInvPwProj, jlm.RoleFusionExp, jlm.RoleFusionProj,
-		jlm.RolePatchEmbd, jlm.RolePatchEmbd2, roleVAttnQ, roleVAttnK, roleVAttnV, roleVAttnOut, roleVFC1, roleVFC2, roleVFFNGate, jlm.RoleProj, jlm.RoleProj2, jlm.RoleProj3, jlm.RolePatchMerger, jlm.RoleResamplerKV, jlm.RoleResamplerQ, jlm.RoleResamplerK, jlm.RoleResamplerV, jlm.RoleResamplerOut, jlm.RoleResamplerProj, jlm.RoleDownsampleUp, jlm.RoleDownsampleDown, jlm.RoleMergeConv, jlm.RoleProjGate, jlm.RoleProjUp, jlm.RoleProjDown:
+		jlm.RolePatchEmbd, jlm.RolePatchEmbd2, roleVAttnQ, roleVAttnK, roleVAttnV, roleVAttnOut, roleVFC1, roleVFC2, roleVFFNGate, jlm.RoleProj, jlm.RoleProj2, jlm.RoleProj3, jlm.RolePatchMerger, jlm.RoleLatentKV, jlm.RoleLatentQ, jlm.RoleLatentK, jlm.RoleLatentV, jlm.RoleLatentOut, jlm.RoleLatentProj, jlm.RoleDownsampleUp, jlm.RoleDownsampleDown, jlm.RoleMergeConv, jlm.RoleProjGate, jlm.RoleProjUp, jlm.RoleProjDown:
 		return true
 	}
 	return false

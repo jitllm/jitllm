@@ -282,7 +282,7 @@ func markerIDs(s *source, pieces ...string) ([]int32, error) {
 const widestPicture = 4096
 
 // sincosAxes writes the resampler's key positions as two tables of length
-// rows each (jlm.RoleResamplerPosAxes): row x of the first sin(x*w_i) then
+// rows each (jlm.RoleLatentPosAxes): row x of the first sin(x*w_i) then
 // cos(x*w_i) over the first half, row y of the second the same of y over
 // the second, w_i = 10000^(-i/(d/4)) for i < d/4 -- resampler.py's
 // get_2d_sincos_pos_embed, whose first half is the column's (it meshgrids
@@ -303,7 +303,7 @@ func sincosAxes(s *source, d, length int) error {
 			y[2*q+i], y[3*q+i] = sn, cs
 		}
 	}
-	e := jlm.Tensor{Role: jlm.RoleResamplerPosAxes, Block: jlm.DenseBlock, Index: -1,
+	e := jlm.Tensor{Role: jlm.RoleLatentPosAxes, Block: jlm.DenseBlock, Index: -1,
 		Name: "resampler.pos_axes"}
 	setF32Dims(&e, table, uint64(d), uint64(2*length))
 	s.Tensors = append(s.Tensors, e)
