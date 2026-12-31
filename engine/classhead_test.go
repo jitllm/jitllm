@@ -18,7 +18,7 @@ import (
 // 8194 rows. A picture of the smallest class then encodes through its own
 // class's form.
 func TestARowsProgramStatingAGridIsBoundPerClass(t *testing.T) {
-	m, _, opts := openQVLTower(t, "synth-hunyuanvl")
+	m, _, opts := openQVLPictures(t, "synth-hunyuanvl")
 	defer m.Close()
 	tg := pixelGraphs(m)
 	grid := func(g *graph.Graph) bool {

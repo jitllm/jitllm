@@ -8,14 +8,14 @@ import (
 	"github.com/jitllm/jitllm/engine/device/gpu"
 )
 
-// TestGemma3nTowerRunsOnTheCard places Gemma 3n's chained MobileNet-V5
-// tower on each device, every block and the first half of them, each
+// TestGemma3nPictureInputRunsOnTheCard places Gemma 3n's chained MobileNet-V5
+// picture input on each device, every block and the first half of them, each
 // placed block a form of its own on the card (MoveBlocks), and holds
 // the soft rows to the reference's at the engine's arithmetic within the
 // CPU device's own distance from it, three times over, or 1e-3. No part
 // forms at a picture. The blocks placed back on the CPU device read the CPU
 // device's rows exactly.
-func TestGemma3nTowerRunsOnTheCard(t *testing.T) {
+func TestGemma3nPictureInputRunsOnTheCard(t *testing.T) {
 	m := openGemma3nV(t)
 	defer m.Close()
 	g, img := readG3nv(t)
@@ -61,7 +61,7 @@ func TestGemma3nTowerRunsOnTheCard(t *testing.T) {
 					t.Fatal(err)
 				}
 				if st := gd.Stats(); st.UnformedAtStep != formed {
-					t.Fatalf("%d of the tower's parts formed at a picture on %s, not at the placement", st.UnformedAtStep-formed, dev)
+					t.Fatalf("%d of the picture input's parts formed at a picture on %s, not at the placement", st.UnformedAtStep-formed, dev)
 				}
 				e, _ := nmseOf(got[:soft*D], g.Image.EmbdA8)
 				t.Logf("%s: %d of %d blocks on the card: NMSE %.3e from the reference", dev, blocks, nb, e)

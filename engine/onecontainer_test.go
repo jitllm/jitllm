@@ -28,7 +28,7 @@ func TestOneContainerCarriesTextAndPictures(t *testing.T) {
 	}
 	text, pic := c.PageSize(0), c.PageSize(hist)
 	if text == 0 || pic == 0 || text == pic {
-		t.Fatalf("the first block's page is %d bytes and the first picture block's %d: want two sizes of their own", text, pic)
+		t.Fatalf("the first block's page is %d bytes and that of the first block a picture runs through %d: want two sizes of their own", text, pic)
 	}
 	fr, err := jlm.NewFrames(c)
 	if err != nil {

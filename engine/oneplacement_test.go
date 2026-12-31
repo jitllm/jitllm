@@ -125,7 +125,7 @@ func placementModels() []struct {
 } {
 	qvl := func(name string) func(*testing.T) (*model.Model, []Option) {
 		return func(t *testing.T) (*model.Model, []Option) {
-			m, _, opts := openQVLTower(t, name)
+			m, _, opts := openQVLPictures(t, name)
 			return m, opts
 		}
 	}
@@ -153,7 +153,7 @@ func placementModels() []struct {
 // runs as, and the head inside it. A head the device refuses is settled in
 // the same placement, the blocks it displaced offered again there. The
 // violation is a second placement -- the model's own blocks placed first
-// and every block after, as a run's blocks once were placed apart -- which
+// and every block after, as an input's blocks once were placed apart -- which
 // the gate must refuse.
 func TestEveryBlockIsPlacedOnce(t *testing.T) {
 	for _, a := range placementModels() {
@@ -326,7 +326,7 @@ func TestAPartGoesWithTheBlockItReads(t *testing.T) {
 		})
 	}
 	t.Run("card", func(t *testing.T) {
-		m, gold, opts := openQVLTower(t, "synth-qwen3vl")
+		m, gold, opts := openQVLPictures(t, "synth-qwen3vl")
 		defer m.Close()
 		img := rgbPicture(gold.Image.RGB, gold.Image.W, gold.Image.H)
 		host := testInstance(t, m, 64, opts...)

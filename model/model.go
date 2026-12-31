@@ -1372,7 +1372,7 @@ func (m *Model) PagesFit(fr *jlm.Frames) bool {
 }
 
 // PageBytes is block li's own page size, which differs between a text block
-// and a vision block in the same container.
+// and a block a picture runs through in the same container.
 func (m *Model) PageBytes(li int) uint64 {
 	if m.Container == nil {
 		return 0

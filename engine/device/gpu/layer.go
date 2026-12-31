@@ -1113,7 +1113,7 @@ type kvPair struct {
 	// paged marks history kept in the device's pool (pagedattn.go): kc and vc
 	// are nil, the pages are the sequence's, and the pool carries the charge.
 	paged bool
-	// shared marks the one k/v pair every vision block of the device uses
+	// shared marks the one k/v pair every block of the device a picture runs through uses
 	// (transientkv.go): it is released by reference count, never by one block.
 	shared bool
 }
@@ -1509,7 +1509,7 @@ type blockScratch struct {
 	headInPlanes []backend.Buf
 	sstride      int // the score row stride; padded at rows > 1
 	// arows is how many query rows one pass of the attention kernels takes:
-	// rows, except for a vision block whose score planes would be too large,
+	// rows, except for a block a picture runs through whose score planes would be too large,
 	// which runs its attention in query chunks (noncausalattn.go). qc and xc are a
 	// chunk's queries and output, gathered from and scattered to q and xb at
 	// qoffs[c], by qGather and xScatter.
@@ -4078,7 +4078,7 @@ func (g *devTier) prologue(a *submitArgs, sid uint64, bs *blockScratch, lo, hi, 
 	// it, so the padded rows of a ragged chunk (a short prompt is all ragged)
 	// keep the zeros initRopeTable wrote rather than a real rotation. The
 	// position bound is checked here, where the kernel is launched. NRot is zero
-	// on a vision block, so the division is guarded.
+	// on a block a picture runs through, so the division is guarded.
 	rrows := 0
 	if p.NRot > 0 {
 		rrows = R

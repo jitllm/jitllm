@@ -11,7 +11,7 @@ import (
 	"github.com/jitllm/jitllm/model"
 )
 
-// everyPictureFamily is every family whose picture blocks a fixture pair runs.
+// everyPictureFamily is every family whose blocks a picture runs through a fixture pair runs.
 // A family added to the library is added here.
 //
 // gemma3nv is not here: its blocks come from its chain, not from a run of
@@ -29,10 +29,10 @@ func everyPictureFamily() []string {
 // TestEveryFamilyEncodesAPicture runs a picture through EVERY family's blocks,
 // end to end, and holds that what comes out depends on the picture.
 //
-// A blank picture is the violation: a tower whose blocks were wired to nothing,
+// A blank picture is the violation: a picture input whose blocks were wired to nothing,
 // or whose rows the engine never ran, encodes a coloured picture and a flat
 // grey one to the same rows. The rows are finite, they differ from the blank's,
-// and the difference is a large fraction of their size -- a tower that merely
+// and the difference is a large fraction of their size -- a picture input that merely
 // leaked a little of its input would pass a looser bar.
 //
 // Five families have a gate that asks a real checkpoint to describe a picture.
@@ -96,7 +96,7 @@ func TestEveryFamilyEncodesAPicture(t *testing.T) {
 	t.Logf("%d of %d families encoded a picture through their own blocks", ran, len(everyPictureFamily()))
 }
 
-// quadrants is a picture of four flat colours, so a tower that reads any part
+// quadrants is a picture of four flat colours, so a picture input that reads any part
 // of it reads something different from a flat one.
 func quadrants() image.Image {
 	const n = 64

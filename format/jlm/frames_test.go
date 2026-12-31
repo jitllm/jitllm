@@ -122,7 +122,7 @@ func TestBudgetKeepsResidency(t *testing.T) {
 		}
 	}
 
-	// Widening is free too -- and it is what a tower's Release hands back.
+	// Widening is free too -- and it is what a picture input's Release hands back.
 	f.SetBudget(blocks * page * 2)
 	for i := 0; i < 4; i++ {
 		if !f.Resident(i) {

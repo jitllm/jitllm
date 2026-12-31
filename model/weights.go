@@ -10,7 +10,7 @@ import (
 
 // ropeTabPlanes is one rotary configuration's folded constant planes, or nil
 // where there is no such configuration -- a model with one rotary base has no
-// local one, and a vision block has no rotary at all.
+// local one, and a block a picture runs through has no rotary at all.
 //
 // nil is a real answer: LayerPlan.RopeTabs is an alternative source for a table
 // the tier is handed anyway, so nil means "upload the host's table".

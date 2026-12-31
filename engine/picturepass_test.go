@@ -54,7 +54,7 @@ func pictureSquares(t *testing.T, m *model.Model, img image.Image) int {
 func TestAPictureIsItsSessionsPrefill(t *testing.T) {
 	img := principlePicture()
 	ran := 0
-	for _, src := range towerFixtures(t) {
+	for _, src := range pictureFixtures(t) {
 		t.Run(src.name, func(t *testing.T) {
 			m, err := model.Open(pairContainer(t, src))
 			if err != nil {
@@ -138,7 +138,7 @@ func TestAPictureIsItsSessionsPrefill(t *testing.T) {
 func TestASessionTakesAClosedOnesPictureKV(t *testing.T) {
 	img := principlePicture()
 	ran := 0
-	for _, src := range towerFixtures(t) {
+	for _, src := range pictureFixtures(t) {
 		t.Run(src.name, func(t *testing.T) {
 			m, err := model.Open(pairContainer(t, src))
 			if err != nil {
@@ -273,7 +273,7 @@ func keptBytes(kv *kvCache) uint64 {
 func TestTwoPicturesAreTwoKeyRuns(t *testing.T) {
 	a, b := passPicture(64, 48, 1), passPicture(48, 64, 2)
 	ran, violated := 0, 0
-	for _, src := range towerFixtures(t) {
+	for _, src := range pictureFixtures(t) {
 		t.Run(src.name, func(t *testing.T) {
 			m, err := model.Open(pairContainer(t, src))
 			if err != nil {
@@ -373,19 +373,19 @@ func TestTwoPicturesAreTwoKeyRuns(t *testing.T) {
 	}
 }
 
-// TestARunsPlansAreTheParents holds every block of every input's pass to a
+// TestAnInputsBlockPlansAreTheParents holds every block of every input's pass to a
 // plan made from the model's config and the block's own facts, not from the
 // instance asking: two instances of different contexts plan each such block
 // field for field alike. The history's pool (Spec) is left out. A text
 // block's plan is the control: the two instances' differ, by their
 // contexts, so the comparison sees a plan taken from the instance.
-func TestARunsPlansAreTheParents(t *testing.T) {
+func TestAnInputsBlockPlansAreTheParents(t *testing.T) {
 	type arm struct {
 		name string
 		open func(*testing.T) *model.Model
 	}
 	arms := []arm{
-		{"synth-qwen2vl", func(t *testing.T) *model.Model { m, _, _ := openQVLTower(t, "synth-qwen2vl"); return m }},
+		{"synth-qwen2vl", func(t *testing.T) *model.Model { m, _, _ := openQVLPictures(t, "synth-qwen2vl"); return m }},
 		{"d1-omni", d1OmniOpen},
 	}
 	for _, a := range arms {
@@ -451,7 +451,7 @@ type pictureAtStep struct {
 // eachPictureOnACard calls f for each stated picture fixture on each card.
 func eachPictureOnACard(t *testing.T, f func(*testing.T, pictureAtStep)) {
 	img := principlePicture()
-	for _, src := range towerFixtures(t) {
+	for _, src := range pictureFixtures(t) {
 		t.Run(src.name, func(t *testing.T) {
 			m, err := model.Open(pairContainer(t, src))
 			if err != nil {

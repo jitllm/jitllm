@@ -533,7 +533,7 @@ func TestVerifierHoldsAnAttentionsBiasAndSinks(t *testing.T) {
 // every shape right and every weight present -- it reads a row of d and writes
 // a row of d -- and it leaves the row exactly as it found it. The arithmetic
 // is the only witness, and a picture that encodes to rows which depend on the
-// picture is not that witness: a tower whose rotary turned by nothing still
+// picture is not that witness: a picture input whose rotary turned by nothing still
 // encodes, still differs from a blank, and is still wrong.
 func TestARotaryThatTurnsNothingIsRefused(t *testing.T) {
 	const d = 8

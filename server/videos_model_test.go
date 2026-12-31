@@ -18,7 +18,7 @@ import (
 	"github.com/jitllm/jitllm/model"
 )
 
-// videoModel is the Qwen2-VL fixture, whose tower reads a video
+// videoModel is the Qwen2-VL fixture, whose picture input reads a video
 // (convert.qwen2vlVideo).
 const videoModel = "synth-qwen2vl-vlm.jlm"
 

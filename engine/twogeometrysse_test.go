@@ -28,7 +28,7 @@ func TestTwoGeometryForwardRunsSSE(t *testing.T) {
 		}
 		defer m.Close()
 		if g := pixelGraphs(m); g == nil || g.Groups == 0 {
-			t.Fatal("the restated tower groups no rows: the arm proved nothing")
+			t.Fatal("the restated picture input groups no rows: the arm proved nothing")
 		}
 		s := testInstance(t, m, 64, opts...)
 		defer s.Close()
@@ -55,7 +55,7 @@ func TestTwoGeometryForwardRunsSSE(t *testing.T) {
 	t.Logf("the SSE tier's rows %.3e from the AVX2 tier's", e)
 }
 
-// twoGeoSSEPicture is the gate's picture, of the container's own tower size.
+// twoGeoSSEPicture is the gate's picture, of the container's own picture input size.
 func twoGeoSSEPicture(t *testing.T, path string) image.Image {
 	t.Helper()
 	m, err := model.Open(path)

@@ -23,7 +23,7 @@ func TestLibraryArgsExpandsANameAndNothingElse(t *testing.T) {
 		}
 		got := libraryArgs([]string{v.Name})
 		if tr, _ := v.StatementRef(); len(got) != 2 || got[1] != tr.String() {
-			t.Errorf("a vision model's tower was not passed: %q", got)
+			t.Errorf("a vision model's picture input was not passed: %q", got)
 		}
 		break
 	}

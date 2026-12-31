@@ -758,10 +758,10 @@ type LayerPlan struct {
 	NFFNShExp int
 	// NonCausal says the block's rows attend over the key runs of the call
 	// that carries them, not over a history: every row of the call by
-	// default (a picture input's picture), or the windowed runs on a Windowed
+	// default (a picture), or the windowed runs on a Windowed
 	// block. Its keys live one call deep -- written, read by the block's own
 	// attention, dead before the next block -- so it keeps no history, and a
-	// call is one whole run, never a chunk of one. A stated run's blocks
+	// call is one whole call, never a chunk of one. An input's blocks
 	// are this; their MLP and rotary are the text kit's fields (UngatedFFN,
 	// NRot over Layers' cs).
 	NonCausal bool

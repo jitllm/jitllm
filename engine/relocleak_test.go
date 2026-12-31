@@ -301,7 +301,7 @@ func relocLeakArms() []leakArm {
 // straight between the cards and one cancelled, and a second instance running
 // a block on the other card, closed after its moves. The arms that share a
 // prefix run a cached prompt each cycle whose card pages go home with their
-// blocks and come back. The tower arm moves a tower's blocks between
+// blocks and come back. The picture input arm moves a picture input's blocks between
 // pictures.
 //
 // VIOLATION SIGNATURE: a free skipped on a move path fails the cycle after
@@ -317,7 +317,7 @@ func TestRelocationLeavesNothingBehind(t *testing.T) {
 		}
 	}
 	for _, cards := range []int{1, 2} {
-		t.Run(fmt.Sprintf("tower/%dcard", cards), func(t *testing.T) { relocLeakTower(t, cards) })
+		t.Run(fmt.Sprintf("picture/%dcard", cards), func(t *testing.T) { relocLeakPictureInput(t, cards) })
 	}
 }
 
@@ -868,12 +868,12 @@ func relocLeakPrefix(t *testing.T, px *Instance, prefix []int32, devs []string, 
 	px.Reset()
 }
 
-// relocLeakTower moves a stated tower's blocks between the card and the CPU,
+// relocLeakPictureInput moves a picture input's blocks between the card and the CPU,
 // and between the cards, a picture encoded after each move.
-func relocLeakTower(t *testing.T, cards int) {
+func relocLeakPictureInput(t *testing.T, cards int) {
 	const name = "synth-qwen2vl"
 	relocLeakRounds(t, cards, nil, func(g *gpu.GPU, devs []string, sl relocSlack, watch relocWatch) {
-		m, gold, opts := openQVLTower(t, name)
+		m, gold, opts := openQVLPictures(t, name)
 		defer m.Close()
 		watch("the model", goneOnce(m))
 		img := rgbPicture(gold.Image.RGB, gold.Image.W, gold.Image.H)
@@ -892,7 +892,7 @@ func relocLeakTower(t *testing.T, cards int) {
 			t.Fatal(err)
 		}
 		if n := runOn(s, rt); n != nb {
-			t.Fatalf("%d of the tower's %d blocks placed: %s", n, nb, g.Err())
+			t.Fatalf("%d of the picture input's %d blocks placed: %s", n, nb, g.Err())
 		}
 		at, _ := s.DeviceOf(rt.frame.lo)
 		encode := func(c int, where string) {
@@ -911,18 +911,18 @@ func relocLeakTower(t *testing.T, cards int) {
 		var base relocMem
 		for c := 0; c < relocLeakCycles; c++ {
 			encode(c, "placed")
-			move(c, nn.CPU, "the tower to the CPU")
-			move(c, at, "the tower back")
+			move(c, nn.CPU, "the picture input to the CPU")
+			move(c, at, "the picture input back")
 			if len(devs) == 2 {
 				other := devs[1]
 				if other == at {
 					other = devs[0]
 				}
-				move(c, other, "the tower to the other card")
-				move(c, at, "the tower back to the first card")
+				move(c, other, "the picture input to the other card")
+				move(c, at, "the picture input back to the first card")
 			}
 			if n := runOn(s, rt); n != nb {
-				t.Fatalf("cycle %d ends with %d of the tower's %d blocks on the card", c, n, nb)
+				t.Fatalf("cycle %d ends with %d of the picture input's %d blocks on the card", c, n, nb)
 			}
 			relocLeakCheck(t, g, sl, &base, c)
 		}

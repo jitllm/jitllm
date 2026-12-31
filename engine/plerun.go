@@ -110,7 +110,7 @@ type blockWindow struct {
 }
 
 // attendWindows is each of the model's blocks' window, as its graph states
-// it for one in [lo, hi), none for any other. A run's blocks attend over
+// it for one in [lo, hi), none for any other. An input's blocks attend over
 // their own rows and slide over none.
 func attendWindows(m *model.Model, lo, hi int) []blockWindow {
 	out := make([]blockWindow, max(hi, len(m.Layers)))

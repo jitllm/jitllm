@@ -54,7 +54,7 @@ func imagePathCallees() map[string]string {
 }
 
 // TestImagePathRunsGeneratedCode is the image path's source gate. A picture
-// enters the model as the graph's ops (OpPatchify and the tower's blocks),
+// enters the model as the graph's ops (OpPatchify and the picture input's blocks),
 // so the gate reads every file of model/ and engine/, where any Go of the
 // image path lands, and fails on
 //

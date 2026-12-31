@@ -56,7 +56,7 @@ func requirePartsOn(t *testing.T, s *Instance, tr *inputRun, g *gpu.GPU, on bool
 	want, ran := 1+len(tr.run.Taps), g.Stats().Steps.Served[nn.PartRows]-served
 	switch {
 	case on && partsOnCard(s, tr) != want:
-		t.Fatalf("%d of the run's head and %d taps are parts of the card its last block is on (declined %v)",
+		t.Fatalf("%d of the input's head and %d taps are parts of the card its last block is on (declined %v)",
 			partsOnCard(s, tr), want-1, s.declines)
 	case on && ran < want:
 		t.Fatalf("the card ran %d rows parts over a picture, not its head and %d taps", ran, want-1)
@@ -92,20 +92,20 @@ func declinedPart(s *Instance, k int) bool {
 	return false
 }
 
-// TestRunPartsShareTheCardsRoom places a picture run whose head and taps,
-// each formed at the run's largest picture, would outgrow the card holding
-// buffers apart -- a real Qwen3-VL-30B tower, its head and three taps at
+// TestRowsPartsShareTheCardsRoom places a picture input whose head and taps,
+// each formed at its largest picture, would outgrow the card holding
+// buffers apart -- a real Qwen3-VL-30B picture input, its head and three taps at
 // 65536 rows -- on each device, every block there: every one of them is a
 // part of the card, run there, since they share one arena of passing
 // buffers (they run one after another). The picture's rows and taps are
 // held to the same blocks' with the head and taps on the CPU device, so the
-// parts are held to their own error, not the blocks' (a real tower's
+// parts are held to their own error, not the blocks' (a real picture input's
 // 27 blocks on CUDA's matrix unit sit near 1e-2 from the CPU device, as
 // they did before the parts went to the card). Each part holding its own is
 // the violation: on CUDA its last tap is declined for room. Vulkan's room
 // holds all four apart, so there the violation passes.
 // JITLLM_RUNPARTS_MODEL names the container.
-func TestRunPartsShareTheCardsRoom(t *testing.T) {
+func TestRowsPartsShareTheCardsRoom(t *testing.T) {
 	path := testmodels.Resolve(envOr("JITLLM_RUNPARTS_MODEL", "Qwen3VL-30B-A3B-Instruct-Q4_K_M-vlm.jlm"))
 	if _, err := os.Stat(path); err != nil {
 		testmodels.Missing(t, "MODEL MISSING: %v (JITLLM_RUNPARTS_MODEL names a picture container with taps) -- this gate proved nothing", err)

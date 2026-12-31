@@ -28,11 +28,11 @@ type mtmdOracle struct {
 	Tokens int    `json:"tokens"`
 }
 
-// TestTowerAnswersMatchLlamaMtmd teacher-forces llama-mtmd-cli's greedy
-// answer through the stated tower and the text model on the CPU device: the
-// same prompt chunks and the same picture, already at the tower's size, so
+// TestPictureInputAnswersMatchLlamaMtmd teacher-forces llama-mtmd-cli's greedy
+// answer through the picture input and the text model on the CPU device: the
+// same prompt chunks and the same picture, already at the picture input's size, so
 // neither engine resizes it. The answer reads small print off a newspaper
-// page, and the two towers' rows differ by the precision each runs at
+// page, and the two picture inputs' rows differ by the precision each runs at
 // (int8 activations here, an f16 mmproj there), so the opening tokens must
 // agree up to a near tie (tieMargin) and most of the rest must agree.
 //
@@ -49,7 +49,7 @@ type mtmdOracle struct {
 // to teacher-force it: its own tokenizer.json is asserted over the GGUF
 // (model.WithTokenizer, ownTokenizers), so the answer's digits split as the
 // model's GPT-2 pre-tokenizer splits them and as the model emits them.
-func TestTowerAnswersMatchLlamaMtmd(t *testing.T) {
+func TestPictureInputAnswersMatchLlamaMtmd(t *testing.T) {
 	for _, c := range []struct {
 		name, text, mm string
 		share, lead    int

@@ -64,7 +64,7 @@
       "note": "tokenizers against their references"
     },
     "model-correctness": {
-      "module": ".", "packages": ["./engine"], "run": "TestGreedyMatchesLlamaCpp|TestBatchMatchesForward|TestPrefillMatchesForward|TestEveryModelRunsGenerated|TestSafetensorsMatchTransformers|TestStatedTowerEncodesAPicture", "cap": "16G",
+      "module": ".", "packages": ["./engine"], "run": "TestGreedyMatchesLlamaCpp|TestBatchMatchesForward|TestPrefillMatchesForward|TestEveryModelRunsGenerated|TestSafetensorsMatchTransformers|TestAPictureInputEncodesAPicture", "cap": "16G",
       "needs": {"models": true},
       "note": "the engine against its reference oracles, transformers and its own batched path (RULE 7, RULE 11d); run the same on the arm64 host"
     },
@@ -79,7 +79,7 @@
       "note": "relocation, host <-> device and between devices"
     },
     "device-model": {
-      "module": ".", "packages": ["./engine"], "run": "OnEveryDevice|TestDeviceMatchesHost|TestStatedTowerRunsOnTheCard|TestStreamedExpertsComeFromTheHost|TestPlacementReadsEachPageOnce|TestALoadReadsEachByteOnce|TestASheetReadsItsBankAlone", "cap": "16G",
+      "module": ".", "packages": ["./engine"], "run": "OnEveryDevice|TestDeviceMatchesHost|TestAPictureInputRunsOnTheCard|TestStreamedExpertsComeFromTheHost|TestPlacementReadsEachPageOnce|TestALoadReadsEachByteOnce|TestASheetReadsItsBankAlone", "cap": "16G",
       "needs": {"models": true, "device": true},
       "note": "every graph feature on the device, every block placed against the host (RULE 11c)"
     },

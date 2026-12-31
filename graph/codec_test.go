@@ -178,7 +178,7 @@ func TestStoredFieldsOnlyGrow(t *testing.T) {
 // appended to a graph its reader is building, over inputs the reader made, and
 // that what comes out is ONE graph the verifier reads whole.
 //
-// A tower's entry is stored as ops over a picture's rows, and what makes those
+// A picture input's entry is stored as ops over a picture's rows, and what makes those
 // rows is the picture op -- whose attributes are the class's and the pixel
 // format's, its canvas and its resize's taps, rather than anything a statement
 // says. So the reader builds that op and the stored graph follows it, and the

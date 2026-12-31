@@ -12,7 +12,7 @@ import (
 // carries, binding a class resolves every one of them, and nothing past that
 // reads a graph that still states one.
 func TestAnExtentIsBoundBeforeAnythingReadsIt(t *testing.T) {
-	// Every form the tower's lowering derives from its rows.
+	// Every form the picture input's lowering derives from its rows.
 	for _, c := range []struct {
 		name string
 		e    RowExpr

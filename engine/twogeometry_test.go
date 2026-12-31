@@ -18,7 +18,7 @@ import (
 	"github.com/jitllm/jitllm/sched"
 )
 
-// A two-geometry forward: a chained tower's fine rows pooled into coarse
+// A two-geometry forward: a chained picture input's fine rows pooled into coarse
 // groups, a trunk over the coarse ones, the coarse rows spread back onto the
 // fine ones, and a skip from before the pool added after the spread. The
 // skip's rows live longer than a block and shorter than a request -- the
@@ -26,7 +26,7 @@ import (
 // (runState.kept) -- and the grouping's bounds are the index row the pool
 // and the spread read (jlm.ChainBounds).
 //
-// The gate restates a chained fixture's tower: the family's own blocks are
+// The gate restates a chained fixture's picture input: the family's own blocks are
 // left alone and three blocks are appended after them, so no block's
 // tensors move and the head reads the shapes it did. The appended blocks
 // bind a vector of their own, so each is a weighted op of a real page rather
@@ -201,7 +201,7 @@ func restatedWrite(enc string, edit func(*graph.Attrs)) string {
 	return mustEncode(g)
 }
 
-// twoGeoContainer is the synth-gemma3nv fixture converted with its tower
+// twoGeoContainer is the synth-gemma3nv fixture converted with its picture input
 // restated by sh.
 func twoGeoContainer(t *testing.T, name string, sh twoGeoShape) string {
 	t.Helper()
@@ -228,9 +228,9 @@ func twoGeoModel(t *testing.T, name string, sh twoGeoShape) *model.Model {
 	return m
 }
 
-// twoGeoPicture is the gate's picture: a drawn one of the tower's own size,
+// twoGeoPicture is the gate's picture: a drawn one of the picture input's own size,
 // every pixel its own value, so no channel is constant and no row of the
-// tower's is another's.
+// picture input's is another's.
 func twoGeoPicture(m *model.Model) image.Image {
 	n := int(pixelSquare(m))
 	if n == 0 {
@@ -245,7 +245,7 @@ func twoGeoPicture(m *model.Model) image.Image {
 	return img
 }
 
-// twoGeoRun encodes img through m's tower and hands back the head's rows,
+// twoGeoRun encodes img through m's picture input and hands back the head's rows,
 // the chain's own last rows (the spread's, over the fine geometry), the
 // rows the skip carried (the family's last block's) and the bounds the run
 // wrote.
@@ -289,7 +289,7 @@ func TestTwoGeometryForwardMatchesTheHost(t *testing.T) {
 			defer m.Close()
 			tg := pixelGraphs(m)
 			if tg == nil || !tg.Chain {
-				t.Fatal("the restated tower is not a chain")
+				t.Fatal("the restated picture input is not a chain")
 			}
 			if tg.ChainGroup != int(c.group) || tg.Groups != (tg.Fine+int(c.group)-1)/int(c.group) || tg.Fine == 0 {
 				t.Fatalf("the chain groups %d rows a group over %d fine rows in %d groups, want %d a group",
@@ -429,7 +429,7 @@ func TestTwoGeometryGroupingIsLoadBearing(t *testing.T) {
 	}
 }
 
-// twoGeoHeadRows is img's rows through m's tower on the CPU device.
+// twoGeoHeadRows is img's rows through m's picture input on the CPU device.
 func twoGeoHeadRows(t *testing.T, m *model.Model, img image.Image) []float32 {
 	t.Helper()
 	s := testInstance(t, m, 64)
@@ -577,7 +577,7 @@ func TestTwoGeometryPagesWithTheSameAnswer(t *testing.T) {
 	nb := len(pixelGraphs(m).Blocks)
 	page := m.Container.PageBytes(m.HistoryBlocks())
 	if page == 0 {
-		t.Fatal("the tower's pages are 0 bytes: the budget below cannot bite")
+		t.Fatal("the picture input's pages are 0 bytes: the budget below cannot bite")
 	}
 	budget := sched.Bytes(2 * page)
 	p := testInstance(t, m, 64, WithPageBudget(budget))

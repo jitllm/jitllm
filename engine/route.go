@@ -309,7 +309,7 @@ func (s *Instance) bidirTellOn(r *route, p0, n int) bool {
 }
 
 // embedTellOn is embedTell for route r's device: the rows' windows where the
-// run states them (an input's windowed blocks), none where it does not. A
+// blocks state them (an input's windowed blocks), none where it does not. A
 // device not told the prompt is non-causal (nn.PromptRows) reserves the
 // chunk's rows first and, where the blocks keep a history (runsWhole), is
 // handed the chunk's rows p0..p0+n-1 as one key run, which a block that

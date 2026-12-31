@@ -197,7 +197,7 @@ sweep by name and are never resolved.
 | `JITLLM_PAGES_MODEL` | `engine.TestPagesPlacedByUseRate`'s `real` arm, over every CUDA card in `JITLLM_TEST_DEVICES` | a container path: Ergo's first eight blocks in BF16 | `Ergo-cut8-bf16.jlm` in the model directory |
 | `JITLLM_MLA_MODEL` | `engine.TestMLAPrefillMatchesDecode`, `TestMLABatchMatchesDecode` | a real MLA model (name or path) | the synth-deepseek fixtures |
 | `JITLLM_REPLAY_MODEL` | `composer.TestComposedGPUFormsHoldRealRows` | a GGUF name or path; its captured rows sit beside it as `<name>.rows`, written from its container by `go run ./scripts/replayrows -model M.jlm -out <name>.rows` | `Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf` |
-| `JITLLM_RUNPARTS_MODEL` | `engine.TestRunPartsShareTheCardsRoom` on each card in `JITLLM_TEST_DEVICES` | a picture container with taps whose run's head and taps, holding buffers apart, would outgrow the card (name or path) | `Qwen3VL-30B-A3B-Instruct-Q4_K_M-vlm.jlm` |
+| `JITLLM_RUNPARTS_MODEL` | `engine.TestRowsPartsShareTheCardsRoom` on each card in `JITLLM_TEST_DEVICES` | a picture container with taps whose input's head and taps, holding buffers apart, would outgrow the card (name or path) | `Qwen3VL-30B-A3B-Instruct-Q4_K_M-vlm.jlm` |
 | `JITLLM_FULL_CARD_MODEL` | `server.TestAFullCardKeepsEveryBlock` on the first card in `JITLLM_TEST_DEVICES` | a container name or path whose blocks fill that card (a 16 GB card for the default) | `lfm2/LFM2-24B-A2B-Q4_K_M.jlm` |
 | `JITLLM_DEV_MODEL` | `engine/device/gpu.TestContainerAgreesHostAndDevice` | one file name in the directory | first present of tinyllama, Llama-3.2-1B, Qwen3-MoE, gemma-2b, olmoe |
 | `JITLLM_LABELCOST_MODEL` | `engine.TestRegionLabelCost` | file name in the directory | `tinyllama-1.1b-q3_K_M.gguf` |

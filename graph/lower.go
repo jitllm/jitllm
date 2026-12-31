@@ -1,8 +1,8 @@
 // The stated programs' lowering: a block's statement names a few small
 // programs of its own -- an indexer's key, query and weight, a delta rule's
 // decay and gate, a router's score -- and a container stores each as ops of
-// this one little language (jlm.Program). Everything a TOWER runs is a graph
-// the family states, built at conversion and read back whole.
+// this one little language (jlm.Program). Every program outside the blocks is a graph
+// the container states, built at conversion and read back whole.
 package graph
 
 import (

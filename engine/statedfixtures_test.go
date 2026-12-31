@@ -66,7 +66,7 @@ func statedSource(path string) (src, suffix string, ok bool) {
 }
 
 // censusRestated are the restated fixtures, relative to the model directory,
-// the census converts and the sweeps run, each with its tower where the
+// the census converts and the sweeps run, each with its picture input where the
 // fixture has one: the statements no other model takes.
 func censusRestated() []string {
 	return []string{"synth-qwen3vl.gguf" + sideInputsSuffix}

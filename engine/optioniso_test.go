@@ -49,7 +49,7 @@ func TestTwoInstancesKeepTheirOwnOptions(t *testing.T) {
 }
 
 // TestTwoInstancesKeepTheirOwnUnobservableOptions checks the options whose
-// effect needs a device, a tower or a stopwatch to observe, by reading them
+// effect needs a device, a picture input or a stopwatch to observe, by reading them
 // off each instance. That is weaker than running them: it shows the option
 // landed on this instance and not on its model or the package.
 func TestTwoInstancesKeepTheirOwnUnobservableOptions(t *testing.T) {

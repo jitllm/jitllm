@@ -104,13 +104,13 @@ func TestCacheKeyIsDerivedFromTheFileIdentity(t *testing.T) {
 	}
 }
 
-// A stale container's tower must be readable without opening it.
+// A stale container's picture input must be readable without opening it.
 //
 // Without it, one-click Reconvert rebuilt a vision model text-only.
-func TestHasTowerReadsAStaleContainer(t *testing.T) {
+func TestTakesPicturesReadsAStaleContainer(t *testing.T) {
 	cases := []struct {
 		path  string
-		tower bool
+		picIn bool
 	}{
 		{testmodels.Path("qwen2vl-vlm.jlm"), true},
 		{testmodels.Path("gemma-2b-v13.jlm"), false},
@@ -121,12 +121,12 @@ func TestHasTowerReadsAStaleContainer(t *testing.T) {
 		if _, err := os.Stat(c.path); err != nil {
 			testmodels.Missing(t, "MODEL MISSING: %v (set JITLLM_MODELS to the model directory) -- this gate proves nothing without it", err)
 		}
-		tower, known, err := TakesPictures(c.path)
+		picIn, known, err := TakesPictures(c.path)
 		if err != nil || !known {
 			t.Fatalf("%s: known=%v err=%v", c.path, known, err)
 		}
-		if tower != c.tower {
-			t.Errorf("%s: tower=%v, want %v", c.path, tower, c.tower)
+		if picIn != c.picIn {
+			t.Errorf("%s: picture input=%v, want %v", c.path, picIn, c.picIn)
 		}
 	}
 }
@@ -163,11 +163,11 @@ func TestScanTiesASourceToItsContainer(t *testing.T) {
 			t.Errorf("%s: target %q v%d, want v%d", name, e.Target, e.TargetVersion, want)
 		}
 		if e.Statement {
-			t.Errorf("%s is marked a vision tower", name)
+			t.Errorf("%s is marked a picture input", name)
 		}
 	}
 	if !got["mmproj-c.gguf"].Statement {
-		t.Error("mmproj-c.gguf is not marked a vision tower")
+		t.Error("mmproj-c.gguf is not marked a picture input")
 	}
 	if got["b.jlm"].Target != "" {
 		t.Error("a container row carries a conversion target")

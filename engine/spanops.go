@@ -410,7 +410,7 @@ func (s *Instance) inputRows(in *model.Input, dst, deep []float32) error {
 		"over the rows it brings", r.NBlocks, r.First)
 }
 
-// clipRows writes the rows an input run through forms puts in the prompt
+// clipRows writes the rows an input encoded through forms puts in the prompt
 // into dst: the rows it brought, cut and padded as the statement reads them
 // (Model.RunLength), through its entry, its forms and its head, one row of
 // the text model's width for each row the forms read.

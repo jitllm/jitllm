@@ -63,7 +63,7 @@ type InputGraphs struct {
 	// program states no grid, whose one form takes any class's rows.
 	ClassHeads []*graph.Graph
 	// Chain says the blocks each run a program of their own (jlm.Geom.Rows), each a
-	// graph over a grid of its own run after the one before it; HeadFrom
+	// graph over a grid of its own after the one before it; HeadFrom
 	// the blocks whose rows the head reads beside the last's.
 	Chain    bool
 	HeadFrom []int

@@ -157,7 +157,7 @@ func sweepJLM(t *testing.T, p string) (string, bool) {
 	return dst, dst != ""
 }
 
-// jlmOfPair converts a text model and, when given one, its vision tower into one
+// jlmOfPair converts a text model and, when given one, its picture input into one
 // container. There is no second file on the weight path: see
 // convert.FromGGUFs.
 func jlmOfPair(t testing.TB, path, mmproj string) string {
@@ -382,7 +382,7 @@ func ggufOptions(path string) []convert.Option {
 
 // dirOptions are what a HuggingFace fixture converts with: its matrices in
 // Q8_0 when it is named with q8Suffix, and the text half of a release
-// published with a tower no library file states a picture side for -- which
+// published with a picture input no library file states a picture side for -- which
 // convert refuses by name otherwise, rather than writing a text-only
 // container and calling it the model.
 func dirOptions(q8 bool) []convert.Option {

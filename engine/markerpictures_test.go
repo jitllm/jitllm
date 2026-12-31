@@ -21,7 +21,7 @@ func TestMarkerPromptWithPicturesMatchesItsCode(t *testing.T) {
 	if !ok {
 		testmodels.Missing(t, "MODEL MISSING: %s", testmodels.Path("d1-omni/d1-omni-600M-F16.gguf"))
 	}
-	proj := towerOf(src)
+	proj := pictureInputOf(src)
 	if proj == "" {
 		t.Fatalf("%s has no projector beside it", src)
 	}

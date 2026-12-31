@@ -51,7 +51,7 @@ func TestDeviceBudgetAccounting(t *testing.T) {
 			continue
 		}
 		if int(e.Block) >= len(per) {
-			continue // a vision block; not part of this accounting
+			continue // a block a picture runs through; not part of this accounting
 		}
 		if e.NDim == 3 || e.Index >= 0 {
 			per[e.Block].exp += n

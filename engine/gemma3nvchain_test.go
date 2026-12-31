@@ -13,7 +13,7 @@ import (
 )
 
 // openGemma3nV is the synth-gemma3nv fixture (scripts/gemma3nvisiongold.py)
-// converted, its text model and its MobileNet-V5 tower.
+// converted, its text model and its MobileNet-V5 picture input.
 func openGemma3nV(t *testing.T) *model.Model {
 	t.Helper()
 	text, proj := testmodels.Path("synth-gemma3nv.gguf"), testmodels.Path("mmproj-synth-gemma3nv.gguf")
@@ -41,7 +41,7 @@ func gemma3nvShapes(t *testing.T) map[string][3]int {
 	return s
 }
 
-// TestGemma3nStatesItsChain holds Gemma 3n's stated MobileNet-V5 tower to
+// TestGemma3nStatesItsChain holds Gemma 3n's stated MobileNet-V5 picture input to
 // the reference's own shapes (the golden's taps, transformers' hooks on the
 // stem and every block): the converter states each block as a program of its
 // own (jlm.Statement.Chain) over the grid the block before it left, and the
@@ -104,7 +104,7 @@ func TestGemma3nStatesItsChain(t *testing.T) {
 		t.Fatal("the chain states no edge residual or no attention block")
 	}
 	if c := m.Container; c.Has(jlm.RoleStagePlace, 0, -1) || c.Has(jlm.RoleMarkerOffset, jlm.DenseBlock, -1) {
-		t.Fatal("the container keeps the blocks' places or the hard tokens' offset, which the stated tower holds")
+		t.Fatal("the container keeps the blocks' places or the hard tokens' offset, which the picture input holds")
 	}
 
 	// The violation: the first block stated without its downsample, in the

@@ -21,7 +21,7 @@ import (
 // TestPictureEntryProfile decomposes a warm picture encode with every block
 // on the CPU: the encode's time, then each kernel of the picture's entry,
 // bands and head by its time a picture. A measurement:
-// JITLLM_PICPROF_MODEL names a container with a picture run,
+// JITLLM_PICPROF_MODEL names a container with a picture input,
 // JITLLM_PICPROF_W and JITLLM_PICPROF_H the picture (640x480), and
 // JITLLM_PICPROF_CARD a card to place the picture's blocks on.
 func TestPictureEntryProfile(t *testing.T) {

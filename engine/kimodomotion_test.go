@@ -15,7 +15,7 @@ import (
 )
 
 // kimodoMotion is the one Kimodo container: the encoder, with the
-// SOMA denoiser as its tower.
+// SOMA denoiser as its picture input.
 func kimodoMotion(t *testing.T) string {
 	return kimodoContainer(t, "kimodo-soma-test", "Kimodo-SOMA-RP-v1")
 }
@@ -24,7 +24,7 @@ func kimodoMotion(t *testing.T) string {
 // lowers into a step's graphs -- an entry over the windows of the longest
 // motion's rows, one block for each layer of both stages, a head of a row
 // per window row -- and a readout of a row per frame, each verified
-// against the tensors it binds; the denoiser's blocks are tower blocks
+// against the tensors it binds; the denoiser's blocks are blocks a picture runs through
 // after the text's.
 func TestKimodoMotionLowers(t *testing.T) {
 	m, err := model.Open(kimodoMotion(t))
@@ -35,7 +35,7 @@ func TestKimodoMotionLowers(t *testing.T) {
 	seg, mg := segOf(m, jlm.FrontInputRows), rowsGraphs(m)
 	mo := statedOf(m, jlm.FrontInputRows)
 	if mo == nil || mg == nil || mo.Asks == nil {
-		t.Fatalf("the run reading rows states %v and lowered to %v", mo != nil, mg != nil)
+		t.Fatalf("the input reading rows states %v and lowered to %v", mo != nil, mg != nil)
 	}
 	blocks := int(seg.Blocks)
 	rows := int(mo.Asks.Windows) * (int(mo.CondRows) + 2 + int(mo.ReadoutRows))
