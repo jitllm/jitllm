@@ -24,8 +24,8 @@ import (
 // composer declares -- is the composer reasoning about model structure, which
 // is what put a container check (unread) in the code generator; that check is
 // the converter's now (convert.readsEveryStated). The container's own such
-// predicate is gone: which page array a tensor lives in is jlm.Role.InRun(),
-// a question about the trunk and the runs beside it, not about a modality.
+// predicate is gone: every tensor of a block lives in its block's page, and
+// no role says which kind of input a block serves.
 //
 // What this reads as asking: a call of no arguments whose name is a kind of
 // input's, and a function or interface method of no parameters so named. An

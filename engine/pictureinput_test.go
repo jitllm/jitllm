@@ -27,7 +27,7 @@ import (
 )
 
 // TestAPictureInputComposesOnTheCPU opens SmolVLM-256M's container, whose
-// picture input its converter states (jlm.Statement), and holds what Open lowered it to:
+// picture input its converter states (jlm.FrontInputPixels), and holds what Open lowered it to:
 // an entry for each picture format that reads the picture through
 // graph.OpPicture and writes the picture input's patch rows, one graph a block of
 // the picture input, and a head writing the picture's span of rows -- every one

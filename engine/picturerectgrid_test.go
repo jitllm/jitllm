@@ -14,7 +14,7 @@ import (
 // TestASquareReservesTheRowsItsHeadWrites encodes a picture of every shape a
 // family's geometry admits -- thin each way, rectangular, prime-sided, smaller
 // than one square -- and holds that the rows the picture input WRITES are the rows a
-// reader RESERVED for it (RunGraphs.SquareOut, which the prompt's span and
+// reader RESERVED for it (model.InputGraphs.SquareOut, which the prompt's span and
 // every buffer along the way are sized by).
 //
 // SquareOut scales the head's rows per patch by the square's grid, in integer

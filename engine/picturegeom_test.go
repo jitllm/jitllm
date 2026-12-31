@@ -124,7 +124,7 @@ func sweepSum(tg *model.InputGraphs, frames bool) (string, error) {
 }
 
 // squareOf is square i of a w x h picture and how many the picture has
-// (RunGraphs.Square), the gate failed where the geometry cannot say.
+// (model.InputGraphs.Square), the gate failed where the geometry cannot say.
 func squareOf(t *testing.T, tg *model.InputGraphs, w, h, i int) (model.Square, int) {
 	t.Helper()
 	sq, n, err := tg.Square(w, h, i)

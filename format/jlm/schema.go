@@ -450,7 +450,7 @@ const (
 	RoleSSMGA Role = 115 // output gate down-projection, NEmbd -> r
 	RoleSSMGB Role = 116 // output gate up-projection,   r -> Inner
 
-	// second inventory. Its blocks are a second page array (see Role.Vision).
+	// A picture's patch embedding and the norms and tables its programs read.
 	RolePatchEmbd        Role = 64
 	RolePatchBias        Role = 65
 	RolePatchPosEmbd     Role = 66
