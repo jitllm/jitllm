@@ -122,6 +122,27 @@ func setVersion(t *testing.T, path string, v uint32) {
 	}
 }
 
+// olderText clears the two words where an older header states the blocks a
+// picture runs (jlm.TakesPictures reads them below version 40), as a text
+// container of that version holds them; this version keeps other fields
+// there.
+func olderText(t *testing.T, path string) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	for _, at := range [][2]int64{{128, 8}, {152, 4}} {
+		if _, err := f.WriteAt(make([]byte, at[1]), at[0]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if images, known, err := jlm.TakesPictures(path); err != nil || !known || images {
+		t.Fatalf("the older header reads as taking pictures %v (known %v, %v)", images, known, err)
+	}
+}
+
 // TestRunRemakesAnOlderContainer: a container of an older version, beside the
 // source it was made from, is CONVERTED AGAIN and runs. Nothing is migrated:
 // a version this build does not read is converted again from its source.
@@ -135,6 +156,7 @@ func TestRunRemakesAnOlderContainer(t *testing.T) {
 	// gate does not depend on which version it stood at.
 	old := uint32(jlm.Version - 1)
 	setVersion(t, dst, old)
+	olderText(t, dst)
 	if _, err := jlm.Open(dst); err == nil {
 		t.Fatal("the container under the older word still opens: the gate tests nothing")
 	}
