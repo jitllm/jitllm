@@ -242,10 +242,11 @@ func convertCmd(args []string) error {
 	} else {
 		fmt.Fprintf(os.Stderr, "         no chat template (a base model)\n")
 	}
-	// Padding is the design's only waste, so it is reported: it measures
-	// block-size variance, not an error. A page-in reads its page's extent,
-	// so the padding is in the file alone, and a hole where the filesystem
-	// keeps one.
+	// Padding is the design's only waste, so it is reported: a block page is
+	// its tensors packed, aligned, and the expert pages share one size, so it
+	// measures alignment and the experts' size variance, not an error. A
+	// page-in reads its page's extent, so the padding is in the file alone,
+	// and a hole where the filesystem keeps one.
 	if h.NBlocks > 0 {
 		// SpanLen, not Span: Open reads no page, and Span answers nil for a
 		// block that is out -- which made this report 100% on every model.
@@ -264,7 +265,7 @@ func convertCmd(args []string) error {
 		// live in the third array.
 		allPages := c.BlockPageBytes() + uint64(h.NExpPages)*h.ExpPageSize
 		pad := allPages - min(used, allPages)
-		fmt.Fprintf(os.Stderr, "         padding %.2f MiB of %.2f GiB in pages (%.1f%%), the block-size variance, never read\n",
+		fmt.Fprintf(os.Stderr, "         padding %.2f MiB of %.2f GiB in pages (%.1f%%), alignment and the expert pages' one size, never read\n",
 			float64(pad)/(1<<20), float64(allPages)/(1<<30),
 			100*float64(pad)/float64(allPages))
 	}
