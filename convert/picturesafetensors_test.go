@@ -77,12 +77,7 @@ func TestPictureBlocksConvertFromSafetensors(t *testing.T) {
 	}{{jlm.RolePatchEmbd, false}, {jlm.RolePatchPosEmbd, false}, {roleVAttnQ, true}, {roleVAttnK, true},
 		{roleVAttnV, true}, {roleVAttnOut, true}, {roleVFC1, true}, {roleVFC2, true},
 		{jlm.RolePatchOutNorm, false}, {jlm.RoleProj, false}} {
-		var e *jlm.Entry
-		for i := range f.Entries() {
-			if f.Entries()[i].Role == want.role {
-				e = &f.Entries()[i]
-			}
-		}
+		e := pictureEntry(f, pic, want.role)
 		if e == nil {
 			t.Errorf("VIOLATION: the container holds no %s, which the picture's statement binds", want.role)
 			continue
@@ -125,12 +120,9 @@ func TestTheFusedProjectionIsCutAsTheSourceHoldsIt(t *testing.T) {
 	}
 	defer f.Close()
 
+	pic := runFor(f, readsPixels)
 	held := func(r jlm.Role) []float32 {
-		for i := range f.Entries() {
-			e := &f.Entries()[i]
-			if e.Role != r {
-				continue
-			}
+		if e := pictureEntry(f, &pic, r); e != nil {
 			b, err := f.ReadPayload(e)
 			if err != nil {
 				t.Fatalf("reading %v: %v", r, err)
@@ -275,16 +267,19 @@ func TestThePictureBlocksTakeBlocksOfTheirOwn(t *testing.T) {
 		t.Fatalf("VIOLATION: the picture's %d blocks begin at %d, inside the %d blocks keeping a history",
 			pic.Blocks, pic.First, hist)
 	}
-	tok, ok := f.Find(jlm.RoleAttnQ, 0, -1)
-	if !ok {
-		t.Fatal("block 0 has no query")
+	var tok *jlm.Entry
+	for b := 0; b < hist && tok == nil; b++ {
+		tok, _ = f.Find(jlm.RoleAttnQ, int32(f.PageOf(b)), -1)
 	}
-	own, ok := f.Find(jlm.RoleAttnQ, int32(pic.First), -1)
+	if tok == nil {
+		t.Fatal("no token block has a query")
+	}
+	own, ok := f.Find(jlm.RoleAttnQ, int32(f.PageOf(int(pic.First))), -1)
 	if !ok {
 		t.Fatalf("the picture's first block %d has no query: its weights bind another role", pic.First)
 	}
 	if f.BlockOf(tok) == f.BlockOf(own) {
-		t.Fatalf("VIOLATION: block 0's query and the picture's are both page %d", f.BlockOf(tok))
+		t.Fatalf("VIOLATION: a token block's query and the picture's are both page %d", f.BlockOf(tok))
 	}
 	for i := range f.Entries() {
 		e := &f.Entries()[i]
@@ -352,4 +347,22 @@ func TestThePictureRunCarriesItsBlocksGraphs(t *testing.T) {
 	}
 	t.Logf("the picture's run covers %d blocks and names %d graphs of %d distinct",
 		pic.Blocks, len(pic.Graphs.Of), len(pic.Graphs.Graphs))
+}
+
+// pictureEntry is the tensor of staging role r the picture's blocks hold: a
+// block's role is written as the block role it is (blockRole), on one of
+// the picture's pages; any other is the input's own, on no page.
+func pictureEntry(f *jlm.File, pic *blockRun, r jlm.Role) *jlm.Entry {
+	to := blockRole(r)
+	pages := map[int32]bool{}
+	for j := range pic.Blocks {
+		pages[int32(f.PageOf(int(pic.First+j)))] = true
+	}
+	for i := range f.Entries() {
+		e := &f.Entries()[i]
+		if e.Role == to && (to == r || pages[e.Block]) {
+			return e
+		}
+	}
+	return nil
 }

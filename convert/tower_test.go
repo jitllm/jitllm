@@ -659,8 +659,8 @@ func TestQwen3VLStatesItsTaps(t *testing.T) {
 		}
 		for i := range g.Ops {
 			for _, w := range g.Ops[i].Weight {
-				if !f.Has(w.Role, jlm.DenseBlock, tp.Block) {
-					t.Errorf("tap %d binds %v, which the container does not hold at its index", tp.Block, w.Role)
+				if !f.Has(w.Role, jlm.DenseBlock, int32(runFor(f, readsPixels).First)+tp.Block) {
+					t.Errorf("tap %d binds %v, which the container does not hold at its block's index", tp.Block, w.Role)
 				}
 			}
 		}

@@ -92,7 +92,7 @@ func TestAFusedQKVConvertsAsItsParts(t *testing.T) {
 	if len(raw[0]) != len(raw[1]) {
 		t.Fatalf("the containers are %d and %d bytes", len(raw[0]), len(raw[1]))
 	}
-	ha.TabLen, ha.FPOff, hb.TabLen, hb.FPOff = 0, 0, 0, 0
+	ha.TabLen, ha.PagesOff, ha.FPOff, hb.TabLen, hb.PagesOff, hb.FPOff = 0, 0, 0, 0, 0, 0
 	if ha != hb {
 		t.Fatalf("the headers differ: %+v / %+v", *fs[0].H, *fs[1].H)
 	}
