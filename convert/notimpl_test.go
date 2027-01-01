@@ -43,9 +43,13 @@ func TestScopeRefusalIsDistinguishableFromABreak(t *testing.T) {
 		// list grows (pointing at a real unimplemented projector rotted when it
 		// was implemented). The rename keeps the byte length, so the only thing
 		// the converter can object to is the name.
-		mm := testmodels.Path("mmproj-SmolVLM-256M-Instruct-Q8_0.gguf")
-		if _, err := os.Stat(mm); err != nil {
-			testmodels.Missing(t, "MODEL MISSING: %s (%v) (set JITLLM_MODELS to the model directory) -- this half proved nothing", mm, err)
+		// The projector converts with its model: alone it is refused as a part
+		// before its type is read (ErrPart).
+		text, mm := testmodels.Path("SmolVLM-256M-Instruct-Q8_0.gguf"), testmodels.Path("mmproj-SmolVLM-256M-Instruct-Q8_0.gguf")
+		for _, p := range []string{text, mm} {
+			if _, err := os.Stat(p); err != nil {
+				testmodels.Missing(t, "MODEL MISSING: %s (%v) (set JITLLM_MODELS to the model directory) -- this half proved nothing", p, err)
+			}
 		}
 		raw, err := os.ReadFile(mm)
 		if err != nil {
@@ -67,7 +71,7 @@ func TestScopeRefusalIsDistinguishableFromABreak(t *testing.T) {
 		if err := os.WriteFile(bad, raw, 0o644); err != nil {
 			t.Fatal(err)
 		}
-		_, err = convert.FromGGUF(bad, dst, jlm.Fingerprint{Host: "test"})
+		_, err = convert.FromGGUFs(text, bad, dst, jlm.Fingerprint{Host: "test"})
 		if err == nil {
 			t.Fatalf("projector_type %q converted; this engine implements a LIST", now)
 		}

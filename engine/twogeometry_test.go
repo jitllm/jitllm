@@ -266,8 +266,14 @@ func twoGeoRun(t *testing.T, s *Instance, img image.Image) (head, fine, skip []f
 	fine = tr.act[nb%2][:o.Rows*o.Width]
 	// The skip's source is the block before the three the restatement
 	// appended: the family's last block, whose rows the spread adds.
+	// A kept buffer is sized for the widest value any input keeps: the skip
+	// is its block's rows of it.
 	if at := tr.keepAt[nb-twoGeoBlocks-1]; at >= 0 {
+		sg := tg.Blocks[nb-twoGeoBlocks-1]
 		skip = tr.kept[at]
+		if v := sg.Values[sg.Out[0]]; v.Rows > 0 {
+			skip = skip[:min(len(skip), v.Rows*v.Width)]
+		}
 	}
 	return rows, fine, skip, tr.boundsW
 }

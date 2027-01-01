@@ -466,6 +466,26 @@ func (s *Instance) markPredicting() {
 	}
 }
 
+// markInputPages marks each page only blocks over an input's rows read as
+// counting its own uses (UsePage): a picture heats the blocks it ran and
+// not another input's. A page a text block reads stays counted a token.
+func (s *Instance) markInputPages() {
+	if s.m.Container == nil || len(s.m.Inputs) == 0 {
+		return
+	}
+	text := map[int]bool{}
+	for li := range s.m.Cfg.NLayer {
+		text[s.m.Container.PageOf(li)] = true
+	}
+	for _, in := range s.m.Inputs {
+		for li := in.First; li < in.First+in.NBlocks; li++ {
+			if p := s.m.Container.PageOf(li); !text[p] {
+				s.fr.MarkOwnUses(p, p+1)
+			}
+		}
+	}
+}
+
 // PageCache is the cache the instance pages through.
 func (s *Instance) PageCache() *PageCache { return s.pc }
 

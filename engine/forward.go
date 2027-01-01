@@ -962,6 +962,7 @@ func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOp
 	}
 	s.initHotness()
 	s.markPredicting()
+	s.markInputPages()
 	s.allocRecurrent()
 
 	s.setPlace(routeLanes, g.dev.AttachExecution(nn.ExecutionSetup{Model: m.Id, Frames: fr,
