@@ -70,11 +70,14 @@ func TestEveryMergedRoleIsRefused(t *testing.T) {
 		if _, err := jlm.Write(p, mergedSource(r), jlm.Fingerprint{}); err == nil {
 			t.Errorf("code %d was written", r)
 		}
-		h, err := jlm.Write(p, mergedSource(to), jlm.Fingerprint{})
+		// The planted table is a block's norm rewritten to code r: any block
+		// role will do, and a norm needs no config to agree with it, as q's
+		// and k's do (CheckQKNorm).
+		h, err := jlm.Write(p, mergedSource(jlm.RoleAttnNorm), jlm.Fingerprint{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := plantRole(p, h, to, r); err != nil {
+		if err := plantRole(p, h, jlm.RoleAttnNorm, r); err != nil {
 			t.Fatal(err)
 		}
 		if f, err := jlm.Open(p); err == nil {
@@ -83,7 +86,11 @@ func TestEveryMergedRoleIsRefused(t *testing.T) {
 		} else if !strings.Contains(err.Error(), "role code") {
 			t.Errorf("a table holding code %d is refused as %v, not by its role", r, err)
 		}
-		out, err := oneBlockSpace(mergedSource(r), nil)
+		staged := mergedSource(r)
+		staged.Config.Blocks = jlm.BlockGraphs{Graphs: []string{""}, Of: []uint16{0}}
+		run := blockRun{Blocks: 1, NEmbd: 64, NFFN: 64, NHead: 1, NKVHead: 1, HeadDim: 64,
+			Graphs: &runGraphs{Graphs: []string{""}, Of: []uint16{0}}}
+		out, err := oneBlockSpace(staged, []blockRun{run})
 		if err != nil {
 			t.Fatalf("code %d: %v", r, err)
 		}

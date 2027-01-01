@@ -550,6 +550,16 @@ func layoutOf(src *Source, fp Fingerprint) (*fileLayout, error) {
 	if nExpPages == 0 {
 		h.ExpDataOff, h.ExpPageSize = 0, 0
 	}
+	// A read is never wider than the largest page: the reader refuses a
+	// chunk past it, and a block whose tensors are all resident has a page
+	// of one unit.
+	largest := h.ExpPageSize
+	for _, p := range pages {
+		largest = max(largest, p.size)
+	}
+	for h.Chunk > Align && h.Chunk > largest {
+		h.Chunk >>= 1
+	}
 
 	// One cursor per block page.
 	cursor := make(map[int32]uint64, len(perBlock))
