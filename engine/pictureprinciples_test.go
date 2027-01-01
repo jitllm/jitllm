@@ -55,11 +55,13 @@ func principlePicture() image.Image {
 }
 
 // pictureFixtures are the picture inputs the principle gates run: every
-// fixture's (synth-*), one a projector family.
+// fixture's (synth-*), one a projector family; JITLLM_AUDIT_MODEL names
+// others in their place, real checkpoints among them.
 func pictureFixtures(t *testing.T) []auditModel {
 	var out []auditModel
+	pick := os.Getenv("JITLLM_AUDIT_MODEL")
 	for _, src := range pictureSources(t) {
-		if strings.HasPrefix(filepath.Base(src.name), "synth-") {
+		if pick != "" && strings.Contains(src.name, pick) || pick == "" && strings.HasPrefix(filepath.Base(src.name), "synth-") {
 			out = append(out, src)
 		}
 	}

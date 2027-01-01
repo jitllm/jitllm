@@ -181,7 +181,7 @@ func miniCPMVPicture(t *testing.T, m *model.Model, name, path string, vitBound, 
 		t.Fatal(err)
 	}
 	// The encode lays each piece's rows at the input's width apart: the
-	// cut head's, whose rows are the vision blocks'.
+	// cut head's, whose rows are those the picture's last block writes.
 	at, vw := 0, int(vt.Width)
 	for i, gp := range g.Pieces {
 		k := gp.GW * gp.GH
