@@ -122,29 +122,41 @@ func setVersion(t *testing.T, path string, v uint32) {
 	}
 }
 
+// olderText clears the two words where an older header states the blocks a
+// picture runs (jlm.TakesPictures reads them below version 40), as a text
+// container of that version holds them; this version keeps other fields
+// there.
+func olderText(t *testing.T, path string) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	for _, at := range [][2]int64{{128, 8}, {152, 4}} {
+		if _, err := f.WriteAt(make([]byte, at[1]), at[0]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if images, known, err := jlm.TakesPictures(path); err != nil || !known || images {
+		t.Fatalf("the older header reads as taking pictures %v (known %v, %v)", images, known, err)
+	}
+}
+
 // TestRunRemakesAnOlderContainer: a container of an older version, beside the
-// source it was made from, is CONVERTED AGAIN and runs.
-//
-// It used to assert an upgrade in place, and stood on jlm.Upgradable being
-// true of the version before this build's. There is no chain of migrations
-// any more -- a version no artefact carries is refused and reconverted, never
-// migrated -- so that assertion stranded the gate on its own guard: no
-// migration reaches this version from the one before it, and nothing was
-// tested. What freshen does now, and what this holds, is the second half it
-// always had: convert the container again from the source beside it.
+// source it was made from, is CONVERTED AGAIN and runs. Nothing is migrated:
+// a version this build does not read is converted again from its source.
 func TestRunRemakesAnOlderContainer(t *testing.T) {
 	dir := firstUseFolder(t)
 	dst := filepath.Join(dir, "stories260K.jlm")
 	if _, _, err := capture(t, func() error { return convertCmd([]string{filepath.Join(dir, "stories260K.gguf"), dst}) }); err != nil {
 		t.Fatal(err)
 	}
-	// Any older word will do: what reaches this build is the source, not a
-	// migration, so the gate does not depend on which version it stood at.
+	// Any older word will do: what reaches this build is the source, so the
+	// gate does not depend on which version it stood at.
 	old := uint32(jlm.Version - 1)
-	if jlm.Upgradable(old) {
-		t.Fatalf("a migration reaches %d from %d: this gate holds the reconversion, so aim it again", jlm.Version, old)
-	}
 	setVersion(t, dst, old)
+	olderText(t, dst)
 	if _, err := jlm.Open(dst); err == nil {
 		t.Fatal("the container under the older word still opens: the gate tests nothing")
 	}
@@ -168,17 +180,14 @@ func TestRunRemakesAnOlderContainer(t *testing.T) {
 	}
 }
 
-// TestRunReconvertsAContainerNoMigrationReaches: a container of a version no
-// migration reaches is converted again from the GGUF beside it; one carrying a
-// vision tower with no mmproj beside it is refused, naming the command,
-// rather than rebuilt text-only.
-func TestRunReconvertsAContainerNoMigrationReaches(t *testing.T) {
+// TestRunReconvertsAnAncientContainer: a container of a version this build
+// does not read is converted again from the GGUF beside it; one that reads
+// pictures with no mmproj beside it is refused, naming the command, rather
+// than rebuilt text-only.
+func TestRunReconvertsAnAncientContainer(t *testing.T) {
 	dir := firstUseFolder(t)
 	dst := filepath.Join(dir, "stories260K.jlm")
 	const ancient = 20
-	if jlm.Upgradable(ancient) {
-		t.Fatalf("a migration reaches version %d: pick one none does", ancient)
-	}
 	header := func(nVis uint32) {
 		b := make([]byte, jlm.HeaderBytes)
 		copy(b, jlm.Magic)

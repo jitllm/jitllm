@@ -25,7 +25,7 @@ func TestAPaddedTowerBlockIsNotABlock(t *testing.T) {
 		s := newSource(&jlm.Source{})
 		s.front = &vision{NLayer: 3}
 		for b := range int32(3) {
-			for _, r := range []jlm.Role{jlm.RoleVFC1, jlm.RoleVFC2} {
+			for _, r := range []jlm.Role{roleVFC1, roleVFC2} {
 				d := make([]byte, 8)
 				src := min(b, 1)
 				binary.LittleEndian.PutUint32(d, math.Float32bits(float32(src)+0.5))
@@ -35,7 +35,7 @@ func TestAPaddedTowerBlockIsNotABlock(t *testing.T) {
 				}
 				// A producer says which inventory binds what it builds; these
 				// are the picture blocks'.
-				s.Tensors = append(s.Tensors, jlm.Tensor{Role: r, Block: b, Index: -1, Owner: jlm.OwnerOther, Type: jlm.TypeF32,
+				s.Tensors = append(s.Tensors, jlm.Tensor{Role: r, Block: b, Index: -1, Type: jlm.TypeF32,
 					NDim: 1, Dims: [4]uint64{2}, Data: d})
 			}
 		}

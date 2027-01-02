@@ -17,8 +17,8 @@ import (
 // yields a *model.NotConvertedError carrying the convert command; it becomes
 // FailedPrecondition, with the command repeated in an error detail so a
 // client can show it as an action. A container of another version
-// (*jlm.VersionError) is FailedPrecondition too, its fix -- upgrade or
-// convert -- in the metadata.
+// (*jlm.VersionError) is FailedPrecondition too, its fix -- convert -- in
+// the metadata.
 func connectErr(err error) error {
 	if err == nil {
 		return nil
@@ -37,11 +37,7 @@ func connectErr(err error) error {
 	var ve *jlm.VersionError
 	if errors.As(err, &ve) {
 		ce := connect.NewError(connect.CodeFailedPrecondition, err)
-		fix := "convert"
-		if ve.Upgradable {
-			fix = "upgrade"
-		}
-		ce.Meta().Set("jitllm-container-version", fix)
+		ce.Meta().Set("jitllm-container-version", "convert")
 		return ce
 	}
 	switch {

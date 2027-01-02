@@ -310,6 +310,7 @@ func ssemEmbeds(t *testing.T, path string, ids []int32) bool {
 // prefill against the SSE tier's own decode, and greedy agreement up to the
 // first step whose AVX2 margin is inside twice the observed difference.
 func TestEveryModelRunsSSE(t *testing.T) {
+	t.Run("pictures", picturesRunSSE)
 	// First, before converting or opening anything: on an incomplete tier
 	// every model would be refused, and the conversions would be wasted.
 	models := ssemSmallModels(t)
@@ -473,7 +474,7 @@ func ssemKVF16(fn func(*testing.T, ...Option)) func(*testing.T, ...Option) {
 }
 
 // TestSSEModelGates runs the architecture gates -- the hybrid's four, the
-// batch transcriptions, the GGUF oracle and transformers goldens, the tower --
+// batch transcriptions, the GGUF oracle and transformers goldens, the picture input --
 // with every model they open on the CPU device at the SSE tier. Each is the
 // unchanged gate: what it checks on the AVX2 tier it checks here.
 func TestSSEModelGates(t *testing.T) {

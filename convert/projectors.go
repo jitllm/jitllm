@@ -126,7 +126,7 @@ func textRows(s *source, p *projStates) error {
 		if err != nil {
 			return err
 		}
-		e := jlm.Tensor{Role: r, Block: jlm.DenseBlock, Index: -1, Name: r.String()}
+		e := jlm.Tensor{Role: r, Block: jlm.DenseBlock, Index: -1, Name: roleString(r)}
 		setF32Dims(&e, row, uint64(len(row)))
 		s.Tensors = append(s.Tensors, e)
 	}
@@ -413,7 +413,7 @@ func (p *projStates) check(kinds map[string]jlm.PreKind) error {
 		return fmt.Errorf("activation %q: only \"gelu\" is stated", p.Activation)
 	}
 	for _, tr := range p.TextRows {
-		if r, ok := rolesByName()[tr.Role]; !ok || !r.InRun() || tr.Token == "" {
+		if r, ok := rolesByName()[tr.Role]; !ok || !stagedOther(r) || tr.Token == "" {
 			return fmt.Errorf("text row %q of %q: a tower role and a token", tr.Role, tr.Token)
 		}
 	}

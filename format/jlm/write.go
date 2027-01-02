@@ -2,6 +2,7 @@ package jlm
 
 import (
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"fmt"
 	"os"
@@ -47,11 +48,6 @@ type Tensor struct {
 	// mixture's experts are one tensor of three dimensions.
 	Block int32
 	Index int32
-	// Owner is which of the model's inventories binds it, which the
-	// statement that produced it knows: a tensor read from the file a
-	// picture's blocks are stated in is that inventory's, whatever its role
-	// is called. The writer puts each inventory's pages in its own array.
-	Owner Owner
 	Type  Type
 	NDim  uint8
 	Dims  [4]uint64
@@ -400,6 +396,7 @@ type fileLayout struct {
 	es                 []Entry
 	h                  *Header
 	cfgb, vocb, fpb    []byte
+	pages              []byte
 	expPageSize, total uint64
 }
 
@@ -407,20 +404,12 @@ func layoutOf(src *Source, fp Fingerprint) (*fileLayout, error) {
 	if src == nil || src.Config == nil {
 		return nil, fmt.Errorf("jlm: Write needs a Source with a Config")
 	}
-	// Every container written states its runs of blocks, so a reader asks
-	// rather than subtracting one count from another. A caller that states
-	// them itself is left alone; the rest take the runs its record's pieces
-	// make, which is the same derivation a container written before them is
-	// read by, so the two cannot disagree.
-	src.Config.Runs = RunsRestated(src.Config, src.Config.Runs)
 	// --- pass 1: shapes and sizes, no packing ------------------------------
 	es := make([]Entry, 0, len(src.Tensors))
-	// Two page arrays, one file: a vision block gets its own array only
-	// because one page size is wrong in both directions (see Role.Vision).
-	// Nothing downstream branches on which array a tensor came from.
+	// One page array: each block page takes the bytes its tensors need,
+	// padded to Align, and the page table states where each lies.
 	perBlock := map[int32]uint64{}
-	perVis := map[int32]uint64{}
-	maxBlock, maxVis := int32(-1), int32(-1)
+	maxBlock := int32(-1)
 	for i := range src.Tensors {
 		t := &src.Tensors[i]
 		if t.NDim == 0 || int(t.NDim) > len(t.Dims) {
@@ -432,33 +421,17 @@ func layoutOf(src *Source, fp Fingerprint) (*fileLayout, error) {
 		if !t.Type.Valid() {
 			return nil, fmt.Errorf("jlm: %v has type code %d, which this format does not define", t.Role, t.Type)
 		}
-		e := Entry{Role: t.Role, Block: t.Block, Index: t.Index, Owner: t.Owner, Type: t.Type, NDim: t.NDim, Name: t.Name}
-		// A tensor whose producer stated no inventory takes the one its role
-		// says, here and nowhere else on this side: a caller that forgets
-		// would otherwise have its pages written into another inventory's
-		// array, which is a container that opens and is wrong. The role says
-		// it until a container states it.
-		if e.Owner == OwnerTokens && t.Role.InRun() {
-			e.Owner = OwnerOther
-		}
+		e := Entry{Role: t.Role, Block: t.Block, Index: t.Index, Type: t.Type, NDim: t.NDim, Name: t.Name}
 		e.Dims = t.Dims
 		qs, d, sc, err := spans(t.Type, e.Dims, e.NDim)
 		if err != nil {
 			return nil, fmt.Errorf("jlm: %v: %w", t.Role, err)
 		}
-		if e.Owner == OwnerOther {
-			if e.Block > maxVis {
-				maxVis = e.Block
-			}
-		} else if e.Block > maxBlock {
+		if e.Block > maxBlock {
 			maxBlock = e.Block
 		}
 		if !alwaysResident(&e, t.RowTable) && !expertPaged(&e) && !t.RowTable {
-			if e.Owner == OwnerOther {
-				perVis[e.Block] += qs + d + sc
-			} else {
-				perBlock[e.Block] += qs + d + sc
-			}
+			perBlock[e.Block] += qs + d + sc
 		}
 		es = append(es, e)
 	}
@@ -469,45 +442,20 @@ func layoutOf(src *Source, fp Fingerprint) (*fileLayout, error) {
 	}
 	present := map[roleAt]bool{}
 	for i := range es {
-		if es[i].Owner != OwnerOther {
-			present[roleAt{es[i].Role, es[i].Block}] = true
-		}
+		present[roleAt{es[i].Role, es[i].Block}] = true
 	}
-	blocks := int(maxBlock + 1)
-	if n := len(src.Config.WeightsOf); n != 0 {
-		blocks = n
-	}
-	if err := src.Config.CheckQKNorm(blocks, func(r Role, b int32) bool {
+	if err := src.Config.CheckQKNorm(src.Config.historyBlocks(int(maxBlock+1)), func(r Role, b int32) bool {
 		return present[roleAt{r, int32(src.Config.PageOf(int(b)))}]
 	}); err != nil {
 		return nil, err
 	}
 
-	// P = max block bytes, and the padding is physical: every block occupies
-	// exactly P bytes so the file is the page array (block i at DataOff + i*P).
-	// The waste is only the block-size variance, paid once here rather than as
-	// runtime raggedness every token.
-	var pageSize uint64
-	for _, n := range perBlock {
-		if n > pageSize {
-			pageSize = n
-		}
-	}
-	pageSize = alignUp(pageSize)
+	// Every block page is its tensors' bytes padded to Align; a block of no
+	// paged tensor (all its weights resident) still takes one Align of page.
 	nBlocks := uint32(maxBlock + 1)
-	if len(perBlock) == 0 {
-		nBlocks, pageSize = 0, Align
-	}
-	var visPageSize uint64
-	for _, n := range perVis {
-		if n > visPageSize {
-			visPageSize = n
-		}
-	}
-	visPageSize = alignUp(visPageSize)
-	nVisBlocks := uint32(maxVis + 1)
-	if len(perVis) == 0 {
-		nVisBlocks, visPageSize = 0, Align
+	pages := make([]pageEntry, nBlocks)
+	for b := range pages {
+		pages[b].size = max(alignUp(perBlock[int32(b)]), Align)
 	}
 
 	// The expert pages. Each mixture block contributes NExpert of them, in
@@ -567,21 +515,16 @@ func layoutOf(src *Source, fp Fingerprint) (*fileLayout, error) {
 	// fixed-width -- so it can be encoded once for length and again for content.
 	tabLen := uint64(len(encodeTable(es)))
 
-	h := &Header{PageSize: pageSize, NBlocks: nBlocks, NTensors: uint32(len(es)),
-		RunPageSize: visPageSize, NRunBlocks: nVisBlocks, Chunk: chunkFor(es),
+	h := &Header{NBlocks: nBlocks, NTensors: uint32(len(es)), Chunk: chunkFor(es),
 		StreamGroups: streamGroupsFor(es, int(src.Config.NExpertUsed))}
 	h.CfgOff = HeaderBytes
 	h.CfgLen = uint64(len(cfgb))
-	// No section of its own holds a record of the runs the prompt's inputs go
-	// through: every run carries what it runs. The offsets stay in the header
-	// at this version and name an empty span.
-	h.OldRunsOff = h.CfgOff + h.CfgLen
-	h.OldRunsLen = 0
-	h.VocOff = h.OldRunsOff + h.OldRunsLen
+	h.VocOff = h.CfgOff + h.CfgLen
 	h.VocLen = uint64(len(vocb))
 	h.TabOff = h.VocOff + h.VocLen
 	h.TabLen = tabLen
-	h.FPOff = h.TabOff + h.TabLen
+	h.PagesOff = h.TabOff + h.TabLen
+	h.FPOff = h.PagesOff + pageTableBytes(nBlocks)
 	h.FPLen = uint64(len(fpb))
 	h.DenseOff = alignUp(h.FPOff + h.FPLen)
 
@@ -598,21 +541,28 @@ func layoutOf(src *Source, fp Fingerprint) (*fileLayout, error) {
 	h.DenseLen = dense - h.DenseOff
 	h.DataOff = alignUp(dense)
 
-	h.RunDataOff = alignUp(h.DataOff + uint64(nBlocks)*pageSize)
-	h.ExpDataOff = alignUp(h.RunDataOff + uint64(nVisBlocks)*visPageSize)
+	at := h.DataOff
+	for b := range pages {
+		pages[b].off, at = at, at+pages[b].size
+	}
+	h.ExpDataOff = alignUp(at)
 	h.NExpPages, h.ExpPageSize = uint32(nExpPages), expPageSize
 	if nExpPages == 0 {
 		h.ExpDataOff, h.ExpPageSize = 0, 0
 	}
-
-	// One cursor per (array, block). The array is chosen by the role, the same
-	// way the dense/page split is chosen by alwaysResident -- a tensor's
-	// address is a property of what it is, not of who is reading it.
-	type slot struct {
-		vis   bool
-		block int32
+	// A read is never wider than the largest page: the reader refuses a
+	// chunk past it, and a block whose tensors are all resident has a page
+	// of one unit.
+	largest := h.ExpPageSize
+	for _, p := range pages {
+		largest = max(largest, p.size)
 	}
-	cursor := make(map[slot]uint64, len(perBlock)+len(perVis))
+	for h.Chunk > Align && h.Chunk > largest {
+		h.Chunk >>= 1
+	}
+
+	// One cursor per block page.
+	cursor := make(map[int32]uint64, len(perBlock))
 	for i := range es {
 		// Same predicate as the dense pass above, or this one overwrites the
 		// offsets it just assigned and a norm ends up inside a page again.
@@ -624,14 +574,10 @@ func layoutOf(src *Source, fp Fingerprint) (*fileLayout, error) {
 			es[i].QSOff, es[i].DOff, es[i].SCOff = page0+po.qs, page0+po.d, page0+po.sc
 			continue
 		}
-		k := slot{es[i].Owner == OwnerOther, es[i].Block}
+		k := es[i].Block
 		base, ok := cursor[k]
 		if !ok {
-			if k.vis {
-				base = h.RunDataOff + uint64(k.block)*visPageSize
-			} else {
-				base = h.DataOff + uint64(k.block)*pageSize
-			}
+			base = pages[k].off
 		}
 		qs, d, sc, _ := spans(es[i].Type, es[i].Dims, es[i].NDim)
 		es[i].QSOff, base = base, base+qs
@@ -640,7 +586,7 @@ func layoutOf(src *Source, fp Fingerprint) (*fileLayout, error) {
 		cursor[k] = base
 	}
 
-	total := h.RunDataOff + uint64(nVisBlocks)*visPageSize
+	total := at
 	if nExpPages > 0 {
 		total = h.ExpDataOff + nExpPages*expPageSize
 	}
@@ -660,8 +606,18 @@ func layoutOf(src *Source, fp Fingerprint) (*fileLayout, error) {
 		es[i].DOff, es[i].SCOff = es[i].QSOff+qs, es[i].QSOff+qs
 		total = es[i].QSOff + qs
 	}
-	return &fileLayout{es: es, h: h, cfgb: cfgb, vocb: vocb, fpb: fpb,
+	return &fileLayout{es: es, h: h, cfgb: cfgb, vocb: vocb, fpb: fpb, pages: encodePages(pages),
 		expPageSize: expPageSize, total: total}, nil
+}
+
+// encodePages is the page table's bytes.
+func encodePages(ps []pageEntry) []byte {
+	b := make([]byte, pageTableBytes(uint32(len(ps))))
+	for i, p := range ps {
+		binary.LittleEndian.PutUint64(b[16*i:], p.off)
+		binary.LittleEndian.PutUint64(b[16*i+8:], p.size)
+	}
+	return b
 }
 
 // write is pass 2: the bytes, one tensor at a time.
@@ -697,7 +653,7 @@ func (l *fileLayout) write(dst string, src *Source) (*Header, error) {
 	tmp := PartPath(dst)
 	jn := tmp + journalSuffix
 	journal := src.Origin != ""
-	sum := resumeDigest(src.Origin, hdr, cfgb, vocb, tab, fpb)
+	sum := resumeDigest(src.Origin, hdr, cfgb, vocb, tab, l.pages, fpb)
 	start := 0
 	if journal {
 		start = resumeAt(tmp, jn, sum, total, len(es))
@@ -729,7 +685,7 @@ func (l *fileLayout) write(dst string, src *Source) (*Header, error) {
 		}
 	}
 	for _, w := range []writeRow{{0, hdr}, {h.CfgOff, cfgb}, {h.VocOff, vocb},
-		{h.TabOff, tab}, {h.FPOff, fpb}} {
+		{h.TabOff, tab}, {h.PagesOff, l.pages}, {h.FPOff, fpb}} {
 		if _, err := out.WriteAt(w.b, int64(w.off)); err != nil {
 			return nil, err
 		}

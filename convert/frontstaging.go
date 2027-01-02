@@ -8,15 +8,15 @@ import (
 
 // What a source says about the runs of blocks the prompt's inputs go through,
 // while the conversion is still building them. It is the CONVERTER's record
-// and never reaches a container: what lands there is one run per input, each
-// carrying the statement its blocks run (jlm.BlockRun.Stated), in one block
-// space with the model's own runs.
+// and never reaches a container: what lands there is each run's blocks after
+// the token blocks in the one block space and its programs in the front
+// table (stated).
 //
 // It exists because a source states these numbers in pieces -- a config's
 // key here, a processor's file there, a projector's shape later still -- and
 // the run they make cannot be assembled until the last of them is read. The
 // records below are that staging, and the runs are made from them once
-// (runsOf).
+// (stagedRuns).
 
 // source is the conversion in progress: what the container will hold
 // (jlm.Source) and what the converter is still assembling about the runs the
@@ -28,32 +28,6 @@ type source struct {
 
 // newSource wraps a container's source for the conversion to build on.
 func newSource(s *jlm.Source) *source { return &source{Source: s} }
-
-// stated is the container's source with the conversion's runs assembled onto
-// it: the ONE place a conversion's runs are finished, just before the
-// container is written or planned. Every stage before it states pieces --
-// counts, a tower, a run's block graphs -- and none of them states where a
-// run begins.
-func (s *source) stated() *jlm.Source {
-	if s.Config != nil {
-		// What the stages before this one stated is read BEFORE the runs are
-		// taken afresh: runsOf clears Config.Runs, and Go does not order a
-		// sibling operand against a call beside it, so reading it in the
-		// argument list hands this nil and drops every graph stated so far.
-		prev := s.Config.Runs
-		s.Config.Runs = withGraphsOf(runsOf(s.Config, s.front), prev)
-	}
-	return s.Source
-}
-
-// withGraphsOf is out with the block graphs an earlier stage attached kept: a
-// conversion states a run's graphs before the counts beside them are known.
-// The Nth run of a kind takes the Nth one's graphs, because two runs may read
-// the same thing and the pair alone would give both the first one's.
-func withGraphsOf(out, prev []jlm.BlockRun) []jlm.BlockRun {
-	jlm.CarryRunGraphs(out, prev)
-	return out
-}
 
 // vision is a source's picture front: the blocks a picture's rows run
 // through, the sizes its entry reads, and the tower the family states for
@@ -94,12 +68,12 @@ type vision struct {
 	Audio  *audioFront
 	Motion *denoiser
 	// Blocks is what the picture run states its blocks from, as the run
-	// carries it (jlm.BlockRun's block fields); the zero value for a run
+	// carries it (blockRun's block fields); the zero value for a run
 	// whose statement chains its blocks, each a program of its own.
-	Blocks jlm.BlockRun
-	// Statement is the statement the picture's run carries (jlm.Statement), nil until
+	Blocks blockRun
+	// Statement is the statement the picture's run carries (inputStatement), nil until
 	// it is stated.
-	Statement *jlm.Statement
+	Statement *inputStatement
 }
 
 // audioFront is a source's clip front: the blocks a clip's frames run
@@ -120,11 +94,11 @@ type audioFront struct {
 	// MaxSamples is the longest clip the reference reads; the blocks are
 	// formed for its rows.
 	MaxSamples uint32
-	Statement  *jlm.Statement
+	Statement  *inputStatement
 	// Graphs is the one table of the programs its run runs -- its blocks'
 	// graphs and, beside them, its entry, head and readout. Attached to the
 	// run below.
-	Graphs *jlm.BlockGraphs
+	Graphs *runGraphs
 }
 
 // denoiser is a source's denoising front: the blocks one step runs, the
@@ -145,11 +119,11 @@ type denoiser struct {
 	Windows, FreeWindows uint32
 	// Parents is each joint's parent, the root its own.
 	Parents   []int32
-	Statement *jlm.Statement
+	Statement *inputStatement
 	// Graphs is the one table of the programs its run runs -- its blocks'
 	// graphs and, beside them, its entry, head and readout. Attached to the
 	// run below.
-	Graphs *jlm.BlockGraphs
+	Graphs *runGraphs
 }
 
 // StepBlocks is the blocks one denoising step runs: both stages of each
@@ -188,41 +162,4 @@ func (m *denoiser) Valid() error {
 // Activation is the front's MLP activation its flags state.
 func (v *vision) Activation(gated bool) (jlm.Expr, error) {
 	return jlm.FlaggedActivation(v.Flags, gated)
-}
-
-// runsOf is the runs of blocks a conversion states, in the order their blocks
-// sit in the container's one block space: the model's own first, then one per
-// thing the prompt carries, each beginning where the one before it ended and
-// carrying the statement its blocks run.
-//
-// Where a run begins is computed HERE and nowhere else, as a running sum over
-// the runs before it, so no stage of the conversion can state an offset that
-// the counts beside it disagree with.
-func runsOf(c *jlm.Config, v *vision) []jlm.BlockRun {
-	c.Runs = nil
-	out := jlm.ModelRuns(c)
-	if v == nil {
-		return out
-	}
-	at := uint32(0)
-	// No run is labelled with what it reads: the statement attached here says
-	// it (jlm.BlockRun.Decodes), and writing it twice let the two disagree.
-	// b carries what the run states its blocks from; a chained run states
-	// each block as a program of its own and leaves it zero.
-	add := func(b jlm.BlockRun, blocks, embd, ffn, outw uint32, st *jlm.Statement) {
-		b.Use, b.Owner, b.Stated = jlm.UseReads, jlm.OwnerOther, st
-		b.First, b.Blocks, b.NEmbd, b.NFFN, b.Out = at, blocks, embd, ffn, outw
-		out = append(out, b)
-		at += blocks
-	}
-	if v.NLayer > 0 || v.Statement != nil {
-		add(v.Blocks, v.NLayer, v.NEmbd, v.NFFN, v.ProjDim, v.Statement)
-	}
-	if a := v.Audio; a != nil {
-		add(jlm.BlockRun{Graphs: a.Graphs}, a.NLayer, a.NEmbd, a.NFFN, a.ProjDim, a.Statement)
-	}
-	if mo := v.Motion; mo != nil {
-		add(jlm.BlockRun{Graphs: mo.Graphs}, uint32(mo.StepBlocks()), mo.NEmbd, mo.NFFN, mo.Dim, mo.Statement)
-	}
-	return out
 }

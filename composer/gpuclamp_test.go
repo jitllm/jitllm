@@ -15,7 +15,7 @@ import (
 )
 
 // TestComposedGPUClamp is TestComposedCPUClamp on every device backend: the
-// composer's clamp by a table's pair (jlm.RoleVClamp) at every pair of a
+// composer's clamp by a table's pair (jlm.RoleClamp) at every pair of a
 // block's 28 words and by a symmetric bound, at ragged widths and several
 // rows, exact against the oracle with the words past the result untouched,
 // and the table read one word over seen.
@@ -56,12 +56,12 @@ func TestComposedGPUClamp(t *testing.T) {
 						x0 := b.In("x", w)
 						var bind []graph.Binding
 						if k > 0 {
-							bind = []graph.Binding{{Role: jlm.RoleVClamp, K: k}}
+							bind = []graph.Binding{{Role: jlm.RoleClamp, K: k}}
 						}
 						b.Out(b.Emit(graph.OpClamp, []graph.ValueID{x0}, []graph.Result{{Name: "x.clamp", Width: w}}, bind,
 							graph.Attrs{Offset: at, Bound: bound}, nil, nil)[0])
 						_, codes, err := r.Form(composer.Request{Graph: b.G,
-							Formats: map[jlm.Role]jlm.Type{jlm.RoleVClamp: jlm.TypeF32},
+							Formats: map[jlm.Role]jlm.Type{jlm.RoleClamp: jlm.TypeF32},
 							Step:    composer.Step{Rows: rows, Page: 64, Keys: 1}, Device: dev})
 						if err != nil {
 							t.Errorf("%s: %v", name, err)
@@ -83,7 +83,7 @@ func TestComposedGPUClamp(t *testing.T) {
 						want := make([]float32, len(x))
 						oracle.Clamp32(want, x, lo, hi)
 						run := func(tab []float32) ([]float32, error) {
-							res, tail, err := op.run(x, len(x), guard, map[jlm.Role][]float32{jlm.RoleVClamp: tab})
+							res, tail, err := op.run(x, len(x), guard, map[jlm.Role][]float32{jlm.RoleClamp: tab})
 							if err != nil {
 								return nil, err
 							}

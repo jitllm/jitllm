@@ -3,17 +3,21 @@ package jlm
 import "testing"
 
 // newFake is frames over a File with no file behind it, so these gates need
-// no container on disk. fakeIn is EnsurePage's residency half with the read
-// left out.
-func newFake(text, textPage, vis, visPage uint64) *Frames {
-	f := &Frames{frameCore: &frameCore{file: &File{H: &Header{
-		PageSize: textPage, NBlocks: uint32(text),
-		RunPageSize: visPage, NRunBlocks: uint32(vis),
-		DataOff: 1 << 20,
-	}}}, bit: 1}
+// no container on disk: n pages of page bytes, then m of page2. fakeIn is
+// EnsurePage's residency half with the read left out.
+func newFake(n, page, m, page2 uint64) *Frames {
+	f := &Frames{frameCore: &frameCore{file: &File{H: &Header{NBlocks: uint32(n + m), DataOff: 1 << 20}}}, bit: 1}
 	f.views = []*Frames{f}
-	f.file.H.RunDataOff = f.file.H.DataOff + text*textPage
-	f.pages = make([][]byte, int(text)+int(vis))
+	off := f.file.H.DataOff
+	for i := range n + m {
+		size := page
+		if i >= n {
+			size = page2
+		}
+		f.file.pages = append(f.file.pages, pageEntry{off, size})
+		off += size
+	}
+	f.pages = make([][]byte, int(n)+int(m))
 	f.holders = make([]uint64, len(f.pages))
 	f.free = map[uint64][][]byte{}
 	f.recent = -1
@@ -68,29 +72,29 @@ func TestBudgetReusesItsBuffers(t *testing.T) {
 // And the free list must not hand a vision buffer to a text page: a pool that
 // ignored size would return a short buffer, a bounds panic at best.
 func TestBudgetKeepsTheTwoPageSizesApart(t *testing.T) {
-	const textPage, visPage = 8192, 4096
-	f := newFake(4, textPage, 3, visPage)
-	f.SetBudget(textPage + visPage)
+	const large, small = 8192, 4096
+	f := newFake(4, large, 3, small)
+	f.SetBudget(large + small)
 
-	f.fakeIn(0, 1)                     // a text page
-	f.fakeIn(int(f.file.H.NBlocks), 2) // a vision page
-	if n := len(f.pages[0]); uint64(n) != textPage {
-		t.Fatalf("text block 0 got a %d-byte page, want %d", n, textPage)
+	f.fakeIn(0, 1) // a large page
+	f.fakeIn(4, 2) // a small page
+	if n := len(f.pages[0]); uint64(n) != large {
+		t.Fatalf("block 0 got a %d-byte page, want %d", n, large)
 	}
-	if n := len(f.pages[f.file.H.NBlocks]); uint64(n) != visPage {
-		t.Fatalf("vision block 0 got a %d-byte page, want %d", n, visPage)
+	if n := len(f.pages[4]); uint64(n) != small {
+		t.Fatalf("block 4 got a %d-byte page, want %d", n, small)
 	}
 	// Evict both, then fault them in the opposite order: if the free list were
-	// keyed by anything but size, the text page would come back short.
+	// keyed by anything but size, the large page would come back short.
 	f.ReleasePages()
-	f.fakeIn(int(f.file.H.NBlocks), 3)
+	f.fakeIn(4, 3)
 	f.fakeIn(1, 4)
-	if n := len(f.pages[1]); uint64(n) != textPage {
-		t.Fatalf("text block 1 came back %d bytes, want %d -- the free list handed "+
-			"back a vision buffer", n, textPage)
+	if n := len(f.pages[1]); uint64(n) != large {
+		t.Fatalf("block 1 came back %d bytes, want %d -- the free list handed "+
+			"back a small buffer", n, large)
 	}
-	if n := len(f.pages[f.file.H.NBlocks]); uint64(n) != visPage {
-		t.Fatalf("vision block 0 came back %d bytes, want %d", n, visPage)
+	if n := len(f.pages[4]); uint64(n) != small {
+		t.Fatalf("block 4 came back %d bytes, want %d", n, small)
 	}
 }
 
@@ -118,7 +122,7 @@ func TestBudgetKeepsResidency(t *testing.T) {
 		}
 	}
 
-	// Widening is free too -- and it is what a tower's Release hands back.
+	// Widening is free too -- and it is what a picture input's Release hands back.
 	f.SetBudget(blocks * page * 2)
 	for i := 0; i < 4; i++ {
 		if !f.Resident(i) {

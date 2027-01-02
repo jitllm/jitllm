@@ -3,7 +3,6 @@ package convert
 import (
 	"testing"
 
-	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
@@ -51,7 +50,7 @@ func TestThePictureBlockIsStatedAsABlock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g, unbound, err := blockGraphOf(rc, s, 0, int(s.Config.NLayer), jlm.OwnerOther, run.graph, used, src, names, nil)
+	g, unbound, err := blockGraphOf(rc, s, 0, int(s.Config.NLayer), ownOther, run.graph, used, src, names, nil)
 	if err != nil {
 		t.Fatalf("the picture block's stated graph: %v", err)
 	}

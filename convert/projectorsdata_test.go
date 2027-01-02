@@ -78,16 +78,16 @@ func namingProjector(t *testing.T, name string) []byte {
 
 // statedPictureRun is the run of blocks that reads a picture in the container
 // at path, and the tower it states.
-func statedPictureRun(t *testing.T, path string) jlm.BlockRun {
+func statedPictureRun(t *testing.T, path string) blockRun {
 	t.Helper()
 	f, err := jlm.Open(path)
 	if err != nil {
 		t.Fatalf("opening %s: %v", path, err)
 	}
 	defer f.Close()
-	runs := f.BlockRuns()
+	runs := stagedIn(f)
 	for i := range runs {
-		if runs[i].Decodes() == jlm.ReadsPixels {
+		if runs[i].decodes() == readsPixels {
 			if runs[i].Stated == nil {
 				t.Fatal("VIOLATION: the picture's blocks are held and no statement says what runs them")
 			}
@@ -95,7 +95,7 @@ func statedPictureRun(t *testing.T, path string) jlm.BlockRun {
 		}
 	}
 	t.Fatal("VIOLATION: the container states no run of blocks that reads a picture")
-	return jlm.BlockRun{}
+	return blockRun{}
 }
 
 // TestAProjectorIsSuppliedAsData converts a safetensors model whose statement
@@ -142,7 +142,7 @@ func TestAProjectorIsSuppliedAsData(t *testing.T) {
 
 	// The library's own entry, by the library's own statement: the tower every
 	// arm below is read against.
-	var want jlm.BlockRun
+	var want blockRun
 	t.Run("the library", func(t *testing.T) {
 		dst, err := convert(t, nil)
 		if err != nil {

@@ -119,7 +119,7 @@ const (
 	// graphs, over a span's rows (the card's runserve.go).
 	ComposedNonCausal Parts = 1 << PartNonCausal
 	// ComposedRows serves a span's rows apart from its blocks from their
-	// graphs: a run's entry and head (RowsPart, picrows.go).
+	// graphs: an input's entry and head (RowsPart, picrows.go).
 	ComposedRows Parts = 1 << PartRows
 	// ComposedConv serves convolutional blocks whole from their graphs.
 	ComposedConv Parts = 1 << PartConv

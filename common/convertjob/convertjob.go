@@ -156,12 +156,7 @@ func Summary(h *jlm.Header, dst string, srcBytes, dstBytes int64, el time.Durati
 		filepath.Base(dst), session.Bytes(uint64(srcBytes)), session.Bytes(uint64(dstBytes)),
 		grew, session.Dur(el), rate)
 	if h != nil {
-		size := "of " + session.Bytes(h.PageSize)
-		if h.NRunBlocks > 0 && h.RunPageSize != h.PageSize {
-			size = "of up to " + session.Bytes(max(h.PageSize, h.RunPageSize))
-		}
-		line += fmt.Sprintf("; %d block(s) %s, %d tensors",
-			h.NBlocks+h.NRunBlocks, size, h.NTensors)
+		line += fmt.Sprintf("; %d block page(s), %d tensors", h.NBlocks, h.NTensors)
 	}
 	return line + "; written by " + jlm.WriterID()
 }
@@ -335,7 +330,7 @@ func PlanReconvert(path string, busy bool) Reconvert {
 
 	if _, err := os.Stat(guess); err != nil {
 		r.Note = filepath.Base(guess) + " is not beside this model. Pick the GGUF it was made from, then press Convert."
-		if images, _, _ := catalog.HasStatedRun(path); images {
+		if images, _, _ := catalog.TakesPictures(path); images {
 			r.Note += " That rebuilds it without images: to keep them, run jitllm convert with its mmproj file."
 		}
 		r.Status = "pick the source for " + base
@@ -358,7 +353,7 @@ func PlanReconvert(path string, busy bool) Reconvert {
 	// Nor a model that accepts images rebuilt without them: nothing records
 	// which mmproj a container came from, so a one-step rebuild would be
 	// text-only.
-	switch images, known, _ := catalog.HasStatedRun(path); {
+	switch images, known, _ := catalog.TakesPictures(path); {
 	case !known:
 		r.Note = "If " + base + " accepted images, run jitllm convert with its mmproj file: converting here rebuilds it without them."
 		return r

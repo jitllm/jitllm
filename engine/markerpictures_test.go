@@ -21,7 +21,7 @@ func TestMarkerPromptWithPicturesMatchesItsCode(t *testing.T) {
 	if !ok {
 		testmodels.Missing(t, "MODEL MISSING: %s", testmodels.Path("d1-omni/d1-omni-600M-F16.gguf"))
 	}
-	proj := towerOf(src)
+	proj := pictureInputOf(src)
 	if proj == "" {
 		t.Fatalf("%s has no projector beside it", src)
 	}
@@ -67,7 +67,7 @@ func TestMarkerPromptWithPicturesMatchesItsCode(t *testing.T) {
 		if prefix != g.Prefix {
 			t.Fatalf("%s: the pictures take %d rows, the reference's %d", g.ID, prefix, g.Prefix)
 		}
-		ids, marks, err := markedPrompt(d.mp, d.encodePlain, state, &qs[i], in.MaxSeq()-prefix, inputCounts{jlm.ReadsPixels: len(pics)})
+		ids, marks, err := markedPrompt(d.mp, d.encodePlain, state, &qs[i], in.MaxSeq()-prefix, inputCounts{jlm.FrontInputPixels: len(pics)})
 		if err != nil {
 			t.Fatal(err)
 		}

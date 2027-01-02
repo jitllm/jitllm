@@ -13,7 +13,7 @@ import (
 )
 
 // openGemma3nV is the synth-gemma3nv fixture (scripts/gemma3nvisiongold.py)
-// converted, its text model and its MobileNet-V5 tower.
+// converted, its text model and its MobileNet-V5 picture input.
 func openGemma3nV(t *testing.T) *model.Model {
 	t.Helper()
 	text, proj := testmodels.Path("synth-gemma3nv.gguf"), testmodels.Path("mmproj-synth-gemma3nv.gguf")
@@ -41,10 +41,10 @@ func gemma3nvShapes(t *testing.T) map[string][3]int {
 	return s
 }
 
-// TestGemma3nStatesItsChain holds Gemma 3n's stated MobileNet-V5 tower to
+// TestGemma3nStatesItsChain holds Gemma 3n's stated MobileNet-V5 picture input to
 // the reference's own shapes (the golden's taps, transformers' hooks on the
 // stem and every block): the converter states each block as a program of its
-// own (jlm.Statement.Chain) over the grid the block before it left, and the
+// own (jlm.Geom.Rows) over the grid the block before it left, and the
 // model's graphs write every block's rows and channels as the reference's
 // block does; the head reads the last block and the last of the stage before
 // it, and writes the 256 soft rows and the end-of-image marker's. The first
@@ -55,9 +55,9 @@ func TestGemma3nStatesItsChain(t *testing.T) {
 	defer m.Close()
 	want := gemma3nvShapes(t)
 	tg := pixelGraphs(m)
-	gsOf := tableOf(m, jlm.ReadsPixels)
-	D := int(outOf(m, jlm.ReadsPixels))
-	npix := int(blocksOf(m, jlm.ReadsPixels))
+	gsOf := tableOf(m, jlm.FrontInputPixels)
+	D := int(outOf(m, jlm.FrontInputPixels))
+	npix := int(blocksOf(m, jlm.FrontInputPixels))
 	if !tg.Chain || len(tg.Blocks) != npix || len(tg.Blocks) == 0 {
 		t.Fatalf("a chain of %d blocks (chained %v) for the run's %d", len(tg.Blocks), tg.Chain, npix)
 	}
@@ -76,7 +76,7 @@ func TestGemma3nStatesItsChain(t *testing.T) {
 		if o.Rows != s[1]*s[2] || o.Width != s[0] {
 			t.Fatalf("block %d writes %d rows of %d, the reference %dx%d of %d", i, o.Rows, o.Width, s[1], s[2], s[0])
 		}
-		cg, err := graph.DecodeUnverified([]byte(gsOf.Graph(i)), -1)
+		cg, err := graph.DecodeUnverified([]byte(gsOf.Block(i)), -1)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -103,14 +103,14 @@ func TestGemma3nStatesItsChain(t *testing.T) {
 	if kinds[graph.OpUnfold] == 0 || kinds[graph.OpRowsAttend] == 0 {
 		t.Fatal("the chain states no edge residual or no attention block")
 	}
-	if c := m.Container; c.Has(jlm.RoleVStagePlace, 0, -1) || c.Has(jlm.RoleVMarkerOffset, jlm.DenseBlock, -1) {
-		t.Fatal("the container keeps the blocks' places or the hard tokens' offset, which the stated tower holds")
+	if c := m.Container; c.Has(jlm.RoleStagePlace, 0, -1) || c.Has(jlm.RoleMarkerOffset, jlm.DenseBlock, -1) {
+		t.Fatal("the container keeps the blocks' places or the hard tokens' offset, which the picture input holds")
 	}
 
 	// The violation: the first block stated without its downsample, in the
 	// artefact the engine RUNS -- the stored graph. Perturbing the opcode
 	// program beside it changes nothing.
-	undo := storedEdit(t, func() string { return gsOf.Graph(0) },
+	undo := storedEdit(t, func() string { return gsOf.Block(0) },
 		func(v string) { gsOf.SetBlock(0, v) }, func(g *graph.Graph) int {
 			for i := range g.Ops {
 				o := &g.Ops[i]
@@ -123,7 +123,7 @@ func TestGemma3nStatesItsChain(t *testing.T) {
 			}
 			return 0
 		})
-	bad, err := m.BuildRun(jlm.ReadsPixels, 0)
+	bad, err := m.BuildInput(jlm.FrontInputPixels)
 	undo()
 	if err == nil {
 		g := bad.Blocks[0]

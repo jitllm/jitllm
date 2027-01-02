@@ -143,7 +143,14 @@ func FromShards(meta fs.FS, name string, open []*safetensors.File, dst string, f
 	}
 	s.Origin = originOf(name, open)
 	stateToolForm(s, o.taken)
-	return jlm.Write(dst, s.stated(), fp)
+	st, err := s.stated()
+	if err != nil {
+		return nil, err
+	}
+	if o.writtenSource != nil {
+		o.writtenSource(st)
+	}
+	return jlm.Write(dst, st, fp)
 }
 
 // originOf names a model's shards for a resumed write (jlm.Source.Origin). A
@@ -165,23 +172,24 @@ func originOf(name string, open []*safetensors.File) string {
 type Option func(*options)
 
 type options struct {
-	q8           bool               // WithQ8, safetensors only
-	chatTemplate string             // WithChatTemplate
-	head         string             // WithHead, GGUF only
-	modelConfig  string             // WithModelConfig, GGUF only
-	pictureStep  func(*jlm.PreStep) // WithPictureStep, GGUF only
-	statedSource func(*jlm.Source)  // WithStatedSource
-	longestEdge  int32              // the processor config's size.longest_edge, 0 for none
-	modelJSON    string             // WithModelJSON
-	textOnly     bool               // WithTextOnly, safetensors only
-	projectors   string             // WithProjectors
-	projectorLib []byte             // its bytes, or a projectors.json beside the model (projectorsIn)
-	taken        map[string]bool    // the features a conversion takes (FeaturesOf)
-	adapters     []string           // WithAdapters, safetensors only
-	motion       string             // WithMotion, safetensors only
-	weights      string             // WithWeights, safetensors only
-	sampling     map[string]float64 // WithSampling
-	stopPieces   []string           // WithStopPieces
+	q8            bool               // WithQ8, safetensors only
+	chatTemplate  string             // WithChatTemplate
+	head          string             // WithHead, GGUF only
+	modelConfig   string             // WithModelConfig, GGUF only
+	pictureStep   func(*jlm.PreStep) // WithPictureStep, GGUF only
+	statedSource  func(*jlm.Source)  // WithStatedSource
+	writtenSource func(*jlm.Source)  // WithWrittenSource
+	longestEdge   int32              // the processor config's size.longest_edge, 0 for none
+	modelJSON     string             // WithModelJSON
+	textOnly      bool               // WithTextOnly, safetensors only
+	projectors    string             // WithProjectors
+	projectorLib  []byte             // its bytes, or a projectors.json beside the model (projectorsIn)
+	taken         map[string]bool    // the features a conversion takes (FeaturesOf)
+	adapters      []string           // WithAdapters, safetensors only
+	motion        string             // WithMotion, safetensors only
+	weights       string             // WithWeights, safetensors only
+	sampling      map[string]float64 // WithSampling
+	stopPieces    []string           // WithStopPieces
 }
 
 // WithWeights reads a safetensors model's weights from dir's shards, its
@@ -248,6 +256,14 @@ func WithPictureStep(edit func(*jlm.PreStep)) Option {
 // away, as a gate restates one to see the model it answers for follow it.
 func WithStatedSource(edit func(*jlm.Source)) Option {
 	return func(o *options) { o.statedSource = edit }
+}
+
+// WithWrittenSource edits the source as the container states it, in the
+// one block space, just before it is written: a block added after an
+// input's last, or what an input's programs state restated, as a gate
+// restates one to see the model it answers for follow it.
+func WithWrittenSource(edit func(*jlm.Source)) Option {
+	return func(o *options) { o.writtenSource = edit }
 }
 
 // WithModelConfig reads what a GGUF dropped from the publisher's config.json
@@ -329,7 +345,7 @@ func readAsValues(s *source) (map[pageRole]bool, error) {
 	}
 	values := map[pageRole]bool{}
 	for li := range c.Blocks.Of {
-		g, err := graph.Decode([]byte(c.Blocks.Graph(li)), li, blockFactsOf(c, s, li, jlm.OwnerTokens, names).facts)
+		g, err := graph.Decode([]byte(c.Blocks.Graph(li)), li, blockFactsOf(c, s, li, ownTokens, names).facts)
 		if err != nil {
 			return nil, fmt.Errorf("convert: block %d's stated graph: %w", li, err)
 		}
@@ -670,7 +686,9 @@ func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, textO
 		}
 		e := jlm.Tensor{Role: role, Block: block, Index: -1, Type: ty,
 			NDim: uint8(len(shape)), Name: name}
-		e.Owner = ha.ownerOf(name)
+		if ha.ownerOf(name) != ownerOf(role) {
+			return nil, fmt.Errorf("convert: %s is read by the blocks its statement names it for, and its role %s is the other blocks'", name, roleString(role))
+		}
 		// The shape is reversed and no byte moves: safetensors lists axes
 		// slowest-first, C-contiguous, so a Linear weight is [out, in]; this
 		// container's Dims are ne0-fastest, so the same bytes are [in, out].
@@ -813,7 +831,6 @@ func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, textO
 	if err := StateRevision(cfg); err != nil {
 		return nil, err
 	}
-	ownTensors(s)
 	// The picture blocks' statement is read once their tensors are on the
 	// source: it refuses a source missing one it requires, by name.
 	if s.front != nil {
@@ -836,7 +853,6 @@ func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, textO
 		stated(s.Source)
 	}
 	if g != nil {
-		ownTensors(s)
 		// Each further run of blocks states its own blocks' graphs, at its
 		// place in its own inventory and at its place in the model's block
 		// space. The runs the record states are where they land.
@@ -859,9 +875,7 @@ func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, textO
 				if err != nil {
 					return nil, err
 				}
-				if gs != nil {
-					s.Config.Runs = jlm.WithRunGraphs(runsOf(s.Config, s.front), jlm.ReadsPixels, gs)
-				}
+				runTable(s.front).mergeBlocks(gs)
 			}
 		}
 		if err := stateBlockGraphs(cfg, s, g, cfg.keys, taken); err != nil {

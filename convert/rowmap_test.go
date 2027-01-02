@@ -46,7 +46,7 @@ func TestAStatementNamesItsRowMapAndItsExtent(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		return towerGraphOf(c, s, jlm.OwnerTokens, g, used, jinja.NewDict(), nil, names, [2]int{8, 8}, nil)
+		return towerGraphOf(c, s, ownTokens, g, used, jinja.NewDict(), nil, names, [2]int{8, 8}, nil)
 	}
 
 	// A merge of 2 by 2 patches: the rows it writes are the grid's, each side

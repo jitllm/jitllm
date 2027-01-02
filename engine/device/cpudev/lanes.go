@@ -9,7 +9,7 @@ import (
 	"github.com/jitllm/jitllm/nn"
 )
 
-// Lanes is a session's run of blocks on the CPU device (Layers), as a card's
+// Lanes is a session's placement run on the CPU device (Layers), as a card's
 // view runs a session's blocks there: each block read in through its
 // source, its history readied and committed through the session's History,
 // its recurrent state the session's View's, the run one fused pool region.
@@ -179,7 +179,7 @@ func (l *Lanes) Rows(li int, f *Form, t Tensors, c *RowsCall) error {
 			st = l.h.KeyStart(li, p)
 		}
 		if runs {
-			lo, hi := runOf(l.runs, p)
+			lo, hi := keyRunOf(l.runs, p)
 			e = max(e, hi)
 			if l.windowed && windowed {
 				st = max(st, lo)
@@ -225,8 +225,8 @@ func runsIn(runs []nn.KeyRun, p0, n int) bool {
 	return false
 }
 
-// runOf is the run holding pos, zero for none.
-func runOf(runs []nn.KeyRun, pos int) (lo, hi int) {
+// keyRunOf is the run holding pos, zero for none.
+func keyRunOf(runs []nn.KeyRun, pos int) (lo, hi int) {
 	for _, r := range runs {
 		if pos >= r.Lo && pos < r.Hi {
 			return r.Lo, r.Hi

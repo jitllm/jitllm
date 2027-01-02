@@ -1298,7 +1298,7 @@ func gatherBlocks(env exprEnv, prefix string, steps []hfGatherStep, names []stri
 				return mjVal{shape: []uint64{uint64(len(v))}, typ: jlm.TypeF32, data: f32AsBytes(v)}, nil
 			}
 			src := make([]mjVal, len(g.from))
-			first := g.role.String()
+			first := roleString(g.role)
 			env := env
 			if ns := g.from[0].names(); len(ns) > 0 {
 				first = bp + ns[0]
@@ -1346,9 +1346,9 @@ func gatherBlocks(env exprEnv, prefix string, steps []hfGatherStep, names []stri
 			if err != nil {
 				return fmt.Errorf("convert: %s: %w", first, err)
 			}
-			name := "blk." + itoa(int(block)) + "." + g.role.String()
+			name := "blk." + itoa(int(block)) + "." + roleString(g.role)
 			if g.model {
-				name = g.role.String()
+				name = roleString(g.role)
 			}
 			if g.name != "" {
 				name = strings.ReplaceAll(g.name, "{block}", bp)
@@ -1357,7 +1357,6 @@ func gatherBlocks(env exprEnv, prefix string, steps []hfGatherStep, names []stri
 			// A gather that names a run builds that run's tensor, whether it
 			// builds one per block or one for the whole run.
 			if g.run != "" {
-				e.Owner = jlm.OwnerOther
 			}
 			if err := mjSetShape(&e, v); err != nil {
 				return err

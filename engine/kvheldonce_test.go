@@ -80,6 +80,7 @@ func kvStoreHas(kc *kvCache, key string, li, n, pp int) bool {
 // exception, in flight. The violation is the copying store (MemStore), which
 // the cache was before: the gate must count its copies.
 func TestKVIsHeldOnce(t *testing.T) {
+	t.Run("pictures", picturesHoldOneBlocksHistory)
 	p := testmodels.Path("d1/d1-3B-Q8_0.gguf")
 	if _, err := os.Stat(p); err != nil {
 		testmodels.Missing(t, "MODEL MISSING: %s (set JITLLM_MODELS)", p)

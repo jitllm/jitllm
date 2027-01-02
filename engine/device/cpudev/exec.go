@@ -209,7 +209,7 @@ func (e *Exec) rowsOf(p nn.BlockSpec) int {
 		// the run's rows (a centred convolution), which a call of fewer rows
 		// than the run cuts: its rows run in one call, as many as a run
 		// holds.
-		return max(r, p.Run)
+		return max(r, p.BidirRows)
 	}
 	return r
 }
@@ -308,7 +308,7 @@ func (e *Exec) specOf(li int, p *nn.LayerPlan) (nn.BlockSpec, bool) {
 	return s, true
 }
 
-// Lanes is the execution's run of blocks for the session it is bound to,
+// Lanes is the execution's placement run for the session it is bound to,
 // nil before its first placement.
 func (e *Exec) Lanes() *Lanes { return e.lanes }
 

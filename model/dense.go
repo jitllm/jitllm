@@ -7,13 +7,13 @@ import (
 
 // Dense is a model's tensors outside its blocks -- the embedding, the
 // position table, the output projection, an embedding model's heads, the
-// per-layer and stream tables, a tower's entry and
-// head and its taps -- as one instance binds them at the frames of the
+// per-layer and stream tables, the programs outside the blocks and the
+// taps -- as one instance binds them at the frames of the
 // device running them (Model.BindDense). The model's own are descriptors:
 // shapes and entries, no bytes.
 type Dense struct {
 	Embd, PosEmbd, Output Tensor
-	RunsDense             Layer
+	ProgramDense          Layer
 	// Mats is the model's other dense matrices, by role (Model.DenseMats).
 	Mats       []roleTensor
 	TapTensors []Layer
@@ -38,8 +38,8 @@ func (m *Model) BindDense(fr *jlm.Frames, d *Dense) error {
 		}
 		bindOne(fr, t)
 	}
-	m.RunsDense.CloneTo(&d.RunsDense)
-	if err := bindPacked(fr, m.Cfg, &d.RunsDense); err != nil {
+	m.ProgramDense.CloneTo(&d.ProgramDense)
+	if err := bindPacked(fr, m.Cfg, &d.ProgramDense); err != nil {
 		return err
 	}
 	d.TapTensors = make([]Layer, len(m.TapTensors))

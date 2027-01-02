@@ -32,15 +32,15 @@ func TestComposedCPURelativeAttention(t *testing.T) {
 	b.G.Values[in].Rows = R
 	qv := b.Emit(graph.OpMap, []graph.ValueID{in}, []graph.Result{{Name: "qv", Width: D}}, nil,
 		graph.Attrs{Fn: graph.MapMul, Const: 0.5}, nil, nil)[0]
-	bias := graph.RelativeBias(b, "rel", qv, graph.Binding{Role: jlm.RoleAPos, K: D, Rows: PT}, H, R, R)
+	bias := graph.RelativeBias(b, "rel", qv, graph.Binding{Role: jlm.RoleRelPosTable, K: D, Rows: PT}, H, R, R)
 	b.Out(b.Emit(graph.OpRowsAttend, []graph.ValueID{in, in, in, bias}, []graph.Result{{Name: "o", Width: D}}, nil,
 		graph.Attrs{NHead: H, NKVHead: H, HeadDim: hd, Scale: scale}, nil, nil)[0])
-	if err := graph.Verify(b.G, graph.Facts{Inventory: map[jlm.Role]graph.Shape{jlm.RoleAPos: {K: D, Rows: PT}}}); err != nil {
+	if err := graph.Verify(b.G, graph.Facts{Inventory: map[jlm.Role]graph.Shape{jlm.RoleRelPosTable: {K: D, Rows: PT}}}); err != nil {
 		t.Fatal(err)
 	}
 	r := Default().WithoutInt8(DeviceCPU)
 	dev := Device{Kind: DeviceCPU, Slots: 1, Lanes: 8, ISA: uint64(cpu.Probe().ISA()), ExactDiv: true}
-	_, codes, err := r.Form(Request{Graph: b.G, Formats: map[jlm.Role]jlm.Type{jlm.RoleAPos: jlm.TypeF32},
+	_, codes, err := r.Form(Request{Graph: b.G, Formats: map[jlm.Role]jlm.Type{jlm.RoleRelPosTable: jlm.TypeF32},
 		Step: Step{Rows: R, Page: 64, Keys: 1, ActWindow: 32}, Device: dev, Apart: true})
 	if err != nil {
 		t.Fatal(err)
@@ -52,12 +52,12 @@ func TestComposedCPURelativeAttention(t *testing.T) {
 	}
 	// The values past the input are buffers of the test's own.
 	vals, got := valueWords(b.G, R)
-	_, err = runCPUBound(hostArm(), codes, x, R*D, [3][]uint32{}, map[jlm.Role][]float32{jlm.RoleAPos: pe},
+	_, err = runCPUBound(hostArm(), codes, x, R*D, [3][]uint32{}, map[jlm.Role][]float32{jlm.RoleRelPosTable: pe},
 		func(o Operand) []uint32 {
 			switch {
 			case o.Name == "rope.pos":
 				return pos
-			case o.Kind == OperandWeight && o.Role == jlm.RoleAPos:
+			case o.Kind == OperandWeight && o.Role == jlm.RoleRelPosTable:
 				return f32Words(pe)
 			}
 			return vals(o)

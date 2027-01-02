@@ -77,19 +77,19 @@ func main() {
 	}
 	defer fr.Close()
 	cells := map[key]*stat{}
-	nb, nv := int(f.H.NBlocks), int(f.H.NRunBlocks)
+	nb := int(f.H.NBlocks)
 	np := f.NPages()
 	var blockPages, expertPages []int
 	for li := 0; li < np; li++ {
 		switch {
 		case li < nb:
 			blockPages = append(blockPages, li)
-		case li >= nb+nv:
+		default:
 			expertPages = append(expertPages, li)
 		}
 	}
-	fmt.Printf("%s: %d block pages, %d expert pages, page %d KiB, tile %d KiB\n",
-		flag.Arg(0), len(blockPages), len(expertPages), f.H.PageSize>>10, o.tileSize>>10)
+	fmt.Printf("%s: %d block pages, %d expert pages, largest page %d KiB, tile %d KiB\n",
+		flag.Arg(0), len(blockPages), len(expertPages), f.LargestPage()>>10, o.tileSize>>10)
 
 	// head: the dense region.
 	for i := range f.Entries() {
@@ -124,7 +124,7 @@ func main() {
 			if !f.ExpertPaged(e) {
 				continue
 			}
-			x := li - nb - nv - int((e.QSOff-f.H.ExpDataOff)/f.H.ExpPageSize)
+			x := li - nb - int((e.QSOff-f.H.ExpDataOff)/f.H.ExpPageSize)
 			if x < 0 {
 				continue
 			}

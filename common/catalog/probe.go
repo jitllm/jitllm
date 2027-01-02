@@ -32,11 +32,11 @@ func ReadVersion(path string) (uint32, error) {
 	return binary.LittleEndian.Uint32(b[8:12]), nil
 }
 
-// HasStatedRun reports whether the container at path carries a run beside the
-// trunk, for a stale container too, which jlm.Open refuses: it is
-// jlm.HasStatedRun. One-click reconvert uses it so a model that reads more
-// than tokens does not come back text-only.
-func HasStatedRun(path string) (runs, known bool, err error) { return jlm.HasStatedRun(path) }
+// TakesPictures reports whether the container at path reads pictures, for a
+// stale container too, which jlm.Open refuses: it is jlm.TakesPictures.
+// One-click reconvert uses it so a model that reads more than tokens does
+// not come back text-only.
+func TakesPictures(path string) (pictures, known bool, err error) { return jlm.TakesPictures(path) }
 
 // Probe fills a container entry's description.
 //
@@ -72,8 +72,8 @@ func Probe(e *Entry) {
 	defer f.Close()
 
 	h := f.H
-	e.PageSize, e.NBlocks = max(h.PageSize, h.RunPageSize), h.NBlocks+h.NRunBlocks
-	e.BlockPageBytes = uint64(h.NBlocks)*h.PageSize + uint64(h.NRunBlocks)*h.RunPageSize
+	e.PageSize, e.NBlocks = f.LargestPage(), h.NBlocks
+	e.BlockPageBytes = f.BlockPageBytes()
 	e.DenseBytes = h.DenseLen
 	e.ChunkBytes = f.ChunkBytes()
 	e.StreamGroups = uint32(f.StreamGroups())
@@ -83,7 +83,7 @@ func Probe(e *Entry) {
 		e.NLayer, e.NEmbd, e.NCtx, e.NVocab = c.NLayer, c.NEmbd, c.NCtx, c.NVocab
 		e.NExpert, e.NExpertUsed = c.NExpert, c.NExpertUsed
 	}
-	e.HasVision = f.StatesAPicture()
+	e.HasVision = f.TakesPictures()
 	if e.Quant == "" {
 		e.Quant = QuantFromTensors(f.Entries())
 	}

@@ -396,7 +396,7 @@ const (
 
 	// A linear-attention block: a causal convolution and a gated delta rule
 	// over a recurrent state. See LayerLinearAttn. The codes start at 96
-	// because 64..95 are the vision tower's; a role code is an on-disk
+	// because 64..95 are the picture input's; a role code is an on-disk
 	// identifier, and two roles sharing one resolve tensors to the wrong node.
 	//
 	// RoleFusedInProj is a source's fused input projection, one matrix whose
@@ -450,58 +450,40 @@ const (
 	RoleSSMGA Role = 115 // output gate down-projection, NEmbd -> r
 	RoleSSMGB Role = 116 // output gate up-projection,   r -> Inner
 
-	// second inventory. Its blocks are a second page array (see Role.Vision).
-	RoleVPatchEmbd    Role = 64
-	RoleVPatchBias    Role = 65
-	RoleVPosEmbd      Role = 66
-	RoleVPostNorm     Role = 67
-	RoleVPostNormBias Role = 68
-	RoleVProj         Role = 69
-	RoleVProjBias     Role = 70
-	RoleVAttnNorm     Role = 71
-	RoleVAttnNormBias Role = 72
-	RoleVAttnQ        Role = 73
-	RoleVAttnK        Role = 74
-	RoleVAttnV        Role = 75
-	RoleVAttnOut      Role = 76
-	RoleVAttnQBias    Role = 77
-	RoleVAttnKBias    Role = 78
-	RoleVAttnVBias    Role = 79
-	RoleVAttnOutBias  Role = 80
-	RoleVFFNNorm      Role = 81
-	RoleVFFNNormBias  Role = 82
-	RoleVFC1          Role = 83
-	RoleVFC1Bias      Role = 84
-	RoleVFC2          Role = 85
-	RoleVFC2Bias      Role = 86
+	// A picture's patch embedding and the norms and tables its programs read.
+	RolePatchEmbd        Role = 64
+	RolePatchBias        Role = 65
+	RolePatchPosEmbd     Role = 66
+	RolePatchOutNorm     Role = 67
+	RolePatchOutNormBias Role = 68
+	RoleProj             Role = 69
+	RoleProjBias         Role = 70
 	// 87-91 are CLIP's, and the range stops at 95 because RoleFusedInProj is
-	// 96. These are the four things a CLIP tower has and an idefics3 one does
+	// 96. These are the four things a CLIP picture input has and an idefics3 one does
 	// not, plus the projector's second matrix.
 	//
-	// RoleVClassEmbd is one embedding prepended to the patch sequence, so the
-	// tower's sequence is Patches()+1 rows and its position table has one more
+	// RoleClassEmbd is one embedding prepended to the patch sequence, so the
+	// input's sequence is Patches()+1 rows and its position table has one more
 	// row than it has patches.
-	RoleVClassEmbd Role = 87
-	// RoleVPreNorm/Bias is a LayerNorm over the whole sequence before block 0.
+	RoleClassEmbd Role = 87
+	// RolePatchInNorm/Bias is a LayerNorm over the whole sequence before block 0.
 	// idefics3 has none; CLIP has it and dropping it is a silent wrong answer.
-	RoleVPreNorm     Role = 88
-	RoleVPreNormBias Role = 89
-	// RoleVProj2/Bias is the second matrix of the two-linear MLP projector.
-	// The first is RoleVProj, which idefics3 also uses: llava's projector is
-	// RoleVProj, a GELU, then this.
-	RoleVProj2     Role = 90
-	RoleVProj2Bias Role = 91
-	// RoleVProjNorm/Bias is a norm the projector applies before its first
+	RolePatchInNorm     Role = 88
+	RolePatchInNormBias Role = 89
+	// RoleProj2/Bias is the second matrix of the two-linear MLP projector.
+	// The first is RoleProj, which idefics3 also uses: llava's projector is
+	// RoleProj, a GELU, then this.
+	RoleProj2     Role = 90
+	RoleProj2Bias Role = 91
+	// RoleProjNorm/Bias is a norm the projector applies before its first
 	// matrix: gemma3's soft_emb_norm (an RMSNorm, no bias, with Gemma's +1
 	// already folded in by the GGUF) and InternVL's mlp1.0 (a
 	// LayerNorm with a bias over the pixel-shuffled row).
-	RoleVProjNorm     Role = 92
-	RoleVProjNormBias Role = 93
-	// RoleVFFNGate/Bias is a gated tower MLP's gate (Qwen2.5-VL's SwiGLU):
-	// silu(gate x + b) * (up x + b), then down. Past the text range, since the
-	// tower's own range is full; Role.Vision names both ranges.
-	RoleVFFNGate     Role = 200
-	RoleVFFNGateBias Role = 201
+	RoleProjNorm     Role = 92
+	RoleProjNormBias Role = 93
+	// RoleFFNGateBias is a gated MLP's gate bias (Qwen2.5-VL's SwiGLU):
+	// silu(gate x + b) * (up x + b), then down.
+	RoleFFNGateBias Role = 201
 
 	// The classic block's norm biases and the head's bias (C6). All four
 	// are vectors, read once at load (Expanded).
@@ -535,27 +517,27 @@ const (
 	RolePredictEmbd       Role = 129 // [k=n_embd, rows=n_vocab]
 
 	// MiniCPM-V's resampler projector: a perceiver with one cross-attention
-	// layer whose Queries learned queries attend over the tower's patches. Its
+	// layer whose Queries learned queries attend over the input's patches. Its
 	// own range, far from every other, because three vision families were
 	// added at once and role codes are the container's, forever. Every one is
 	// a dense-block tensor (see Role.Vision).
-	RoleVRsQuery      Role = 600 // [k=D, rows=Queries], read once
-	RoleVRsKV         Role = 601 // the kv projection, NEmbd -> D, no bias
-	RoleVRsLnQ        Role = 602
-	RoleVRsLnQBias    Role = 603
-	RoleVRsLnKV       Role = 604
-	RoleVRsLnKVBias   Role = 605
-	RoleVRsQ          Role = 606
-	RoleVRsQBias      Role = 607
-	RoleVRsK          Role = 608
-	RoleVRsKBias      Role = 609
-	RoleVRsV          Role = 610
-	RoleVRsVBias      Role = 611
-	RoleVRsOut        Role = 612
-	RoleVRsOutBias    Role = 613
-	RoleVRsLnPost     Role = 614
-	RoleVRsLnPostBias Role = 615
-	RoleVRsProj       Role = 616 // the last matrix, D -> D, no bias
+	RoleLatentQuery      Role = 600 // [k=D, rows=Queries], read once
+	RoleLatentKV         Role = 601 // the kv projection, NEmbd -> D, no bias
+	RoleLatentLnQ        Role = 602
+	RoleLatentLnQBias    Role = 603
+	RoleLatentLnKV       Role = 604
+	RoleLatentLnKVBias   Role = 605
+	RoleLatentQ          Role = 606
+	RoleLatentQBias      Role = 607
+	RoleLatentK          Role = 608
+	RoleLatentKBias      Role = 609
+	RoleLatentV          Role = 610
+	RoleLatentVBias      Role = 611
+	RoleLatentOut        Role = 612
+	RoleLatentOutBias    Role = 613
+	RoleLatentLnPost     Role = 614
+	RoleLatentLnPostBias Role = 615
+	RoleLatentProj       Role = 616 // the last matrix, D -> D, no bias
 	// Mamba-2's two per-block vectors beside the delta rule's (LayerSSD): the
 	// skip D, one per head, and the convolution's bias, one per channel.
 	// Their codes are apart from the run above so a concurrent addition
@@ -704,69 +686,35 @@ func coreRoleName(r Role) (string, bool) {
 		return "rope_factors_short", true
 	case RoleRopeFreqs:
 		return "rope_freqs", true
-	case RoleVPatchEmbd:
+	case RolePatchEmbd:
 		return "v_patch_embd", true
-	case RoleVPatchBias:
+	case RolePatchBias:
 		return "v_patch_bias", true
-	case RoleVPosEmbd:
+	case RolePatchPosEmbd:
 		return "v_pos_embd", true
-	case RoleVPostNorm:
+	case RolePatchOutNorm:
 		return "v_post_norm", true
-	case RoleVPostNormBias:
+	case RolePatchOutNormBias:
 		return "v_post_norm.bias", true
-	case RoleVProj:
+	case RoleProj:
 		return "v_proj", true
-	case RoleVProjBias:
+	case RoleProjBias:
 		return "v_proj.bias", true
-	case RoleVAttnNorm:
-		return "v_attn_norm", true
-	case RoleVAttnNormBias:
-		return "v_attn_norm.bias", true
-	case RoleVAttnQ:
-		return "v_attn_q", true
-	case RoleVAttnK:
-		return "v_attn_k", true
-	case RoleVAttnV:
-		return "v_attn_v", true
-	case RoleVAttnOut:
-		return "v_attn_out", true
-	case RoleVAttnQBias:
-		return "v_attn_q.bias", true
-	case RoleVAttnKBias:
-		return "v_attn_k.bias", true
-	case RoleVAttnVBias:
-		return "v_attn_v.bias", true
-	case RoleVAttnOutBias:
-		return "v_attn_out.bias", true
-	case RoleVFFNNorm:
-		return "v_ffn_norm", true
-	case RoleVFFNNormBias:
-		return "v_ffn_norm.bias", true
-	case RoleVFC1:
-		return "v_fc1", true
-	case RoleVFC1Bias:
-		return "v_fc1.bias", true
-	case RoleVFC2:
-		return "v_fc2", true
-	case RoleVFC2Bias:
-		return "v_fc2.bias", true
-	case RoleVClassEmbd:
+	case RoleClassEmbd:
 		return "v_class_embd", true
-	case RoleVPreNorm:
+	case RolePatchInNorm:
 		return "v_pre_norm", true
-	case RoleVPreNormBias:
+	case RolePatchInNormBias:
 		return "v_pre_norm.bias", true
-	case RoleVProj2:
+	case RoleProj2:
 		return "v_proj2", true
-	case RoleVProj2Bias:
+	case RoleProj2Bias:
 		return "v_proj2.bias", true
-	case RoleVProjNorm:
+	case RoleProjNorm:
 		return "v_proj_norm", true
-	case RoleVProjNormBias:
+	case RoleProjNormBias:
 		return "v_proj_norm.bias", true
-	case RoleVFFNGate:
-		return "v_ffn_gate", true
-	case RoleVFFNGateBias:
+	case RoleFFNGateBias:
 		return "v_ffn_gate.bias", true
 	case RoleTokenTypes:
 		return "token_types", true
@@ -830,39 +778,39 @@ func coreRoleName(r Role) (string, bool) {
 		return "predict.head", true
 	case RolePredictEmbd:
 		return "predict.embd", true
-	case RoleVRsQuery:
+	case RoleLatentQuery:
 		return "v_rs_query", true
-	case RoleVRsKV:
+	case RoleLatentKV:
 		return "v_rs_kv", true
-	case RoleVRsLnQ:
+	case RoleLatentLnQ:
 		return "v_rs_ln_q", true
-	case RoleVRsLnQBias:
+	case RoleLatentLnQBias:
 		return "v_rs_ln_q.bias", true
-	case RoleVRsLnKV:
+	case RoleLatentLnKV:
 		return "v_rs_ln_kv", true
-	case RoleVRsLnKVBias:
+	case RoleLatentLnKVBias:
 		return "v_rs_ln_kv.bias", true
-	case RoleVRsQ:
+	case RoleLatentQ:
 		return "v_rs_q", true
-	case RoleVRsQBias:
+	case RoleLatentQBias:
 		return "v_rs_q.bias", true
-	case RoleVRsK:
+	case RoleLatentK:
 		return "v_rs_k", true
-	case RoleVRsKBias:
+	case RoleLatentKBias:
 		return "v_rs_k.bias", true
-	case RoleVRsV:
+	case RoleLatentV:
 		return "v_rs_v", true
-	case RoleVRsVBias:
+	case RoleLatentVBias:
 		return "v_rs_v.bias", true
-	case RoleVRsOut:
+	case RoleLatentOut:
 		return "v_rs_out", true
-	case RoleVRsOutBias:
+	case RoleLatentOutBias:
 		return "v_rs_out.bias", true
-	case RoleVRsLnPost:
+	case RoleLatentLnPost:
 		return "v_rs_ln_post", true
-	case RoleVRsLnPostBias:
+	case RoleLatentLnPostBias:
 		return "v_rs_ln_post.bias", true
-	case RoleVRsProj:
+	case RoleLatentProj:
 		return "v_rs_proj", true
 	case RoleSSMD:
 		return "ssm_d", true
@@ -1049,39 +997,6 @@ func TypeOf(t quant.Type) (Type, bool) {
 	return 0, false
 }
 
-// InRun reports whether this role belongs to the second inventory, which
-// decides which page array the tensor lives in: one container, two arrays.
-// There are two arrays because one page size is wrong in both directions (a
-// run's blocks are twice some trunks'; a 30B's trunk blocks are a hundred
-// times some runs'), and two static sizes keep addressing an index.
-//
-// It asks nothing about what a run reads. The second array holds every block
-// that is not the trunk's, whether its run reads pixels, samples or rows, so
-// the membership is one registration (runRoleGroups) and not a list of the
-// kinds of input a model may take.
-func (r Role) InRun() bool {
-	for _, in := range runRoleGroups() {
-		if in(r) {
-			return true
-		}
-	}
-	return false
-}
-
-// runRoleGroups are the groups of roles that state a run's blocks rather than
-// the trunk's: a group listed here is in the second inventory, and this is the
-// one place that decides it. It is the registration roleGroups() is for the
-// names, so a group reaches both by being written down once.
-func runRoleGroups() []func(Role) bool {
-	return []func(Role) bool{
-		func(r Role) bool {
-			return r >= RoleVPatchEmbd && r <= RoleVProjNormBias || r >= RoleVRsQuery && r <= RoleVRsProj ||
-				r == RoleVFFNGate || r == RoleVFFNGateBias
-		},
-		visionFamRole, visionFamilyRole, audioRole, motionRole,
-	}
-}
-
 // Expanded says a tensor is read once at load and copied out, rather than
 // driven in place as a matrix-vector product. Only these may leave a block's
 // page: a reader dequantizes them into its own slice (model.vec), so where
@@ -1107,22 +1022,20 @@ func (r Role) Expanded() bool {
 		RoleAttnQANorm, RoleAttnKVANorm,
 		// One float per expert, read once at load like every other bias here.
 		RoleExpProbsB,
-		// The tower's per-block vectors too: buildTower reads every norm and
+		// Non-causal blocks' vectors too: Open reads every norm and
 		// bias at load, so leaving them in the pages forced the whole
 		// container to be read before one LayerNorm.
-		RoleVAttnNorm, RoleVAttnNormBias, RoleVFFNNorm, RoleVFFNNormBias,
-		RoleVAttnQBias, RoleVAttnKBias, RoleVAttnVBias, RoleVAttnOutBias,
-		RoleVFC1Bias, RoleVFC2Bias, RoleVFFNGateBias,
+		RoleFFNGateBias,
 		// CLIP's three extra vectors, read once and copied out. All are
 		// DenseBlock anyway; stating their kind keeps the predicate honest.
-		RoleVClassEmbd, RoleVPreNorm, RoleVPreNormBias,
+		RoleClassEmbd, RolePatchInNorm, RolePatchInNormBias,
 		// The projector's norm, a dense-block vector like the three above.
-		RoleVProjNorm, RoleVProjNormBias,
+		RoleProjNorm, RoleProjNormBias,
 		// The resampler's learned queries, norms and biases: read once at
 		// load. Its five matrices are weights and stay in place.
-		RoleVRsQuery, RoleVRsLnQ, RoleVRsLnQBias, RoleVRsLnKV, RoleVRsLnKVBias,
-		RoleVRsQBias, RoleVRsKBias, RoleVRsVBias, RoleVRsOutBias,
-		RoleVRsLnPost, RoleVRsLnPostBias,
+		RoleLatentQuery, RoleLatentLnQ, RoleLatentLnQBias, RoleLatentLnKV, RoleLatentLnKVBias,
+		RoleLatentQBias, RoleLatentKBias, RoleLatentVBias, RoleLatentOutBias,
+		RoleLatentLnPost, RoleLatentLnPostBias,
 		// An encoder block's post-norms and MLP biases: vectors, read once.
 		RoleAttnOutNorm, RoleAttnOutNormBias, RoleLayerOutNorm, RoleLayerOutNormBias,
 		RoleFFNUpBias, RoleFFNDownBias,

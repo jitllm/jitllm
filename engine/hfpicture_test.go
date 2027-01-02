@@ -13,7 +13,7 @@ import (
 	"github.com/jitllm/jitllm/model"
 )
 
-// TestASafetensorsVisionModelEncodesAPicture runs a picture through a tower
+// TestASafetensorsVisionModelEncodesAPicture runs a picture through a picture input
 // converted from SAFETENSORS ALONE -- no GGUF anywhere in the path -- and
 // holds that what comes out depends on the picture.
 //
@@ -33,8 +33,8 @@ func TestASafetensorsVisionModelEncodesAPicture(t *testing.T) {
 		t.Fatalf("opening the container converted from safetensors: %v", err)
 	}
 	defer m.Close()
-	if statedOf(m, jlm.ReadsPixels) == nil {
-		t.Fatal("VIOLATION: the run reading pixels states nothing, so this gate proved nothing")
+	if statedOf(m, jlm.FrontInputPixels) == nil {
+		t.Fatal("VIOLATION: the input reading pixels states nothing, so this gate proved nothing")
 	}
 	s := testInstance(t, m, 512)
 	defer s.Close()
@@ -70,17 +70,17 @@ func TestASafetensorsVisionModelEncodesAPicture(t *testing.T) {
 			"(they differ by %.2e of their size): the picture does not reach the blocks, "+
 			"or the blocks do not move it", rel)
 	}
-	t.Logf("%d rows from a tower converted from safetensors alone", len(seen))
+	t.Logf("%d rows from a picture input converted from safetensors alone", len(seen))
 }
 
-// TestASafetensorsVisionModelMatchesTransformers holds a tower read from
+// TestASafetensorsVisionModelMatchesTransformers holds a picture input read from
 // SAFETENSORS ALONE to the checkpoint's own transformers class: the picture
-// the processor prepares, sample by sample, and the tower's merged rows at
+// the processor prepares, sample by sample, and the picture input's merged rows at
 // the engine's arithmetic (scripts/hfvisiongold.py).
 //
 // This is the gate behind "a vision model converts from a publisher's
 // checkpoint". The gate above it holds only that the picture reaches the
-// blocks and the blocks move it, which a tower reading its grid at the wrong
+// blocks and the blocks move it, which a picture input reading its grid at the wrong
 // side, merging the wrong span or gathering its patches in raster order all
 // pass. The grid here is 3 by 5 merged, so none of those is the identity.
 func TestASafetensorsVisionModelMatchesTransformers(t *testing.T) {
@@ -112,17 +112,17 @@ func TestASafetensorsVisionModelMatchesTransformers(t *testing.T) {
 		t.Fatalf("opening the container converted from safetensors: %v", err)
 	}
 	defer m.Close()
-	v, gsOf := statedOf(m, jlm.ReadsPixels), tableOf(m, jlm.ReadsPixels)
-	D := int(outOf(m, jlm.ReadsPixels))
+	v, gsOf := statedOf(m, jlm.FrontInputPixels), tableOf(m, jlm.FrontInputPixels)
+	D := int(outOf(m, jlm.FrontInputPixels))
 	if v == nil {
-		t.Fatal("VIOLATION: the run reading pixels states nothing, so this gate proved nothing")
+		t.Fatal("VIOLATION: the input reading pixels states nothing, so this gate proved nothing")
 	}
 	tg := pixelGraphs(m)
 	img := rgbPicture(g.Image.RGB, g.Image.W, g.Image.H)
 	s := testInstance(t, m, 64, WithKVF16(false))
 	defer s.Close()
 
-	px, sq := towerPixels(t, s, img)
+	px, sq := inputPixels(t, s, img)
 	if [2]int{sq.Gh, sq.Gw} != g.Image.Grid {
 		t.Fatalf("a %dx%d picture became %dx%d patches, the processor's %v",
 			g.Image.W, g.Image.H, sq.Gh, sq.Gw, g.Image.Grid)
@@ -146,7 +146,7 @@ func TestASafetensorsVisionModelMatchesTransformers(t *testing.T) {
 	}
 	clean, worst := nmseOf(rows, g.Image.EmbdA8)
 	f32, _ := nmseOf(rows, g.Image.Embd)
-	t.Logf("the tower's %d rows: NMSE %.3e, max|d| %.4f at the engine's arithmetic (%.3e against the f32 tower)",
+	t.Logf("the picture input's %d rows: NMSE %.3e, max|d| %.4f at the engine's arithmetic (%.3e against the f32 picture input)",
 		len(rows)/D, clean, worst, f32)
 	if math.IsNaN(clean) || clean > 2e-3 {
 		t.Fatalf("the rows are NMSE %.3e from transformers' (bound 2e-3)", clean)
@@ -178,7 +178,7 @@ func TestASafetensorsVisionModelMatchesTransformers(t *testing.T) {
 		t.Fatal(err)
 	}
 	gsOf.SetEntry(string(enc))
-	raster, err := m.BuildRun(jlm.ReadsPixels, 0)
+	raster, err := m.BuildInput(jlm.FrontInputPixels)
 	gsOf.SetEntry(stored)
 	if err != nil {
 		t.Fatal(err)
@@ -190,7 +190,7 @@ func TestASafetensorsVisionModelMatchesTransformers(t *testing.T) {
 	// which does not print a patchify's merge.
 	now := raster.Classes[0].Entry[graph.PixRGBA8]
 	if now == nil {
-		t.Fatal("the tower states no entry for 8-bit pixels, so this gate proved nothing")
+		t.Fatal("the picture input states no entry for 8-bit pixels, so this gate proved nothing")
 	}
 	merged := 0
 	for i := range now.Ops {
@@ -202,11 +202,11 @@ func TestASafetensorsVisionModelMatchesTransformers(t *testing.T) {
 		t.Fatalf("VIOLATION: the rebuilt entry patches a grid merging by %d, so the stored graph "+
 			"is not what the engine runs", merged)
 	}
-	pixelSeg(m).Graphs = raster
+	setPixelGraphs(m, raster)
 	rs := testInstance(t, m, 64, WithKVF16(false))
 	bad, err := testEncodePicture(rs, img)
 	rs.Close()
-	pixelSeg(m).Graphs = tg
+	setPixelGraphs(m, tg)
 	if err != nil {
 		t.Fatal(err)
 	}

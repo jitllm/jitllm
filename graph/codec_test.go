@@ -178,7 +178,7 @@ func TestStoredFieldsOnlyGrow(t *testing.T) {
 // appended to a graph its reader is building, over inputs the reader made, and
 // that what comes out is ONE graph the verifier reads whole.
 //
-// A tower's entry is stored as ops over a picture's rows, and what makes those
+// A picture input's entry is stored as ops over a picture's rows, and what makes those
 // rows is the picture op -- whose attributes are the class's and the pixel
 // format's, its canvas and its resize's taps, rather than anything a statement
 // says. So the reader builds that op and the stored graph follows it, and the
@@ -188,18 +188,18 @@ func TestAStoredGraphRunsAfterWhatItsReaderBuilt(t *testing.T) {
 	// What was stored: a projection of a row of k into a row of d.
 	sb := NewBlock(-1)
 	x := sb.In("rows", k)
-	sb.Out(sb.MatVec(x, jlm.RoleVProj, d))
+	sb.Out(sb.MatVec(x, jlm.RoleProj, d))
 	raw, err := Encode(sb.G)
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := Facts{Inventory: map[jlm.Role]Shape{jlm.RoleVProj: {K: k, Rows: d}, jlm.RoleVPatchEmbd: {K: 3, Rows: k}}}
+	f := Facts{Inventory: map[jlm.Role]Shape{jlm.RoleProj: {K: k, Rows: d}, jlm.RolePatchEmbd: {K: 3, Rows: k}}}
 
 	// What the reader builds: a row of 3 through the patch matrix, making the
 	// rows the stored graph reads.
 	rb := NewBlock(-1)
 	px := rb.In("pixels", 3)
-	rows := rb.MatVec(px, jlm.RoleVPatchEmbd, k)
+	rows := rb.MatVec(px, jlm.RolePatchEmbd, k)
 	stored, err := DecodeUnverified(raw, -1)
 	if err != nil {
 		t.Fatal(err)

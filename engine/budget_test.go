@@ -51,7 +51,7 @@ func TestDeviceBudgetAccounting(t *testing.T) {
 			continue
 		}
 		if int(e.Block) >= len(per) {
-			continue // a vision block; not part of this accounting
+			continue // a block a picture runs through; not part of this accounting
 		}
 		if e.NDim == 3 || e.Index >= 0 {
 			per[e.Block].exp += n
@@ -140,7 +140,7 @@ func TestDeviceBudgetAccounting(t *testing.T) {
 		baseChunks := map[uint64]bool{}
 		for i := range m.Container.Entries() {
 			e := &m.Container.Entries()[i]
-			if e.Block != 0 || e.Role.InRun() || e.Role.Expanded() {
+			if e.Block != 0 || e.Role.Expanded() {
 				continue
 			}
 			switch e.Role {
@@ -189,7 +189,7 @@ func TestDeviceBudgetAccounting(t *testing.T) {
 		bankStart = ^uint64(0)
 		for i := range m.Container.Entries() {
 			e := &m.Container.Entries()[i]
-			if e.Block != 0 || e.Role.InRun() || e.Role.Expanded() {
+			if e.Block != 0 || e.Role.Expanded() {
 				continue
 			}
 			q, d2, s2 := m.Container.SpanLen(e)

@@ -210,14 +210,14 @@ func sideInputsAnswerAsTheFixture(t *testing.T, both, ref *model.Model, img imag
 		defer s.Close()
 		if d != nil {
 			s.SetDeviceFallback(false)
-			if err := readyOf(s, jlm.ReadsPixels); err != nil {
+			if err := readyOf(s, jlm.FrontInputPixels); err != nil {
 				t.Fatal(err)
 			}
 			if err := s.SetDevice(d); err != nil {
 				t.Fatal(err)
 			}
 			nb := len(pixelGraphs(m).Blocks)
-			if n, pn := s.GPULayers(), runOn(s, runOf(s, jlm.ReadsPixels)); n != m.Cfg.NLayer || pn != nb {
+			if n, pn := s.GPULayers(), rangeOn(s, inputOf(s, jlm.FrontInputPixels)); n != m.Cfg.NLayer || pn != nb {
 				t.Fatalf("%d of %d blocks and %d of the picture's %d placed on the card: %v", n, m.Cfg.NLayer, pn, nb, d.Err())
 			}
 		}

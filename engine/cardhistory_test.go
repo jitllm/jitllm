@@ -199,7 +199,7 @@ func TestACardHoldsTheHistoryOfTheBlocksItRuns(t *testing.T) {
 }
 
 // TestASetChangeIsNotADeviceChange pins what gpu.GPU.Crossings counts. A
-// device holds one contiguous run of blocks (prepLayer), so a token crosses
+// device holds one contiguous placement run (prepLayer), so a token crosses
 // a device boundary at most (devices - 1) times; runsInto cuts a run at a
 // change of SCRATCH SET as well, which a hybrid attending at one geometry
 // and recurring at another does at every other block. Crossings was

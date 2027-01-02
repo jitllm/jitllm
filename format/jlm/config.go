@@ -178,7 +178,7 @@ type Config struct {
 	// YarnBetaFast, YarnBetaSlow and RopeLinear are a scaling stated by its
 	// method, which an older writer kept: the correction range and a linear
 	// factor dividing every angle. A container carrying either is refused
-	// (UpgradeError) and converted again, since the rotary's per-pair
+	// (OlderWriterError) and converted again, since the rotary's per-pair
 	// factors it carries do not include them.
 	YarnFactor   float32
 	YarnOrigCtx  uint32
@@ -294,9 +294,9 @@ type Config struct {
 	// them (DeltaDecaySoftplus and friends); nil on a model with no delta
 	// rule. A tail of their own; see encodeConfig.
 	DeltaDecay, DeltaGate *Program
-	// Geoms is each text block's own geometry where the blocks do not all
-	// attend and feed forward at the model's (NKVHead, HeadDim, NRot and NFFN
-	// above): one per block, or none. A tail of its own; see encodeConfig.
+	// Geoms is every block's record (Geom), one a block of the one block
+	// space, or none for a record that states only the model's widths. A
+	// tail of its own; see encodeConfig.
 	Geoms []Geom
 	// Flags2 are the quirks past the 32 bits of Flags, carried in the same
 	// tail. See Flag2VNorm.
@@ -435,14 +435,10 @@ type Config struct {
 	// removed, between EmbedWrap[0] and EmbedWrap[1]. The thirty-sixth
 	// optional tail.
 	EmbedWrap [2]string
-	// Runs is every run of the model's blocks: what each is run for, which
-	// inventory holds its weights, where its blocks begin in that
-	// inventory's block space and how many it covers. It is what makes
-	// membership a statement rather than a subtraction, and it is the
-	// thirty-seventh optional tail of the record. Empty in a container
-	// written before it, whose runs are derived from the pieces it states
-	// (File.BlockRuns).
-	Runs []BlockRun
+	// Rotaries are the rotaries a block's record names past the model's
+	// own (Geom.Rotary): a grid's, turning q and k by the rows' places on it.
+	// The thirty-seventh optional tail.
+	Rotaries []StatedRope
 
 	// Acts are the FFN activations the blocks apply, each stated in the op
 	// language (Expr), and ActLayers each layer's index into them (none:
@@ -589,12 +585,6 @@ const (
 // Has reports whether every bit of f2 is set.
 func (f Flags2) Has(f2 Flags2) bool { return f&f2 == f2 }
 
-// Geom is one block's shape: its kv heads, their width, the rotary width it
-// turns and its feed-forward width.
-type Geom struct {
-	NKVHead, HeadDim, NRot, NFFN uint32
-}
-
 // QKVAct is the element-wise function q, k and v pass through straight
 // after their projections (and biases), before any norm or rotary: the clamp
 // to [-ClampKQV, ClampKQV] where the container states a bound, nil where it
@@ -608,15 +598,6 @@ func (c *Config) QKVAct() *Expr {
 		{Fn: FnMax, Args: [3]Arg{{Kind: ArgIn}, {Kind: ArgConst, Value: -b}}},
 		{Fn: FnMin, Args: [3]Arg{{Kind: ArgTerm, Index: 0}, {Kind: ArgConst, Value: b}}},
 	}}
-}
-
-// GeomAt is text block b's geometry: its own where Geoms states one, the
-// model's otherwise.
-func (c *Config) GeomAt(b int) Geom {
-	if b >= 0 && b < len(c.Geoms) {
-		return c.Geoms[b]
-	}
-	return Geom{NKVHead: c.NKVHead, HeadDim: c.HeadDim, NRot: c.NRot, NFFN: c.NFFN}
 }
 
 // HeadDimAt, NKVHeadAt and NRotAt are text block b's attention geometry
@@ -656,9 +637,6 @@ func (c *Config) NFFNAt(b int) uint32 { return c.GeomAt(b).NFFN }
 // HeadBlocks is how many blocks after the trunk are the model's blocks
 // (Flag2HeadBlocks's DecisionBlocks), before any prediction block.
 func (c *Config) HeadBlocks() uint32 {
-	if n, ok := c.runBlocks(UseHead); ok {
-		return n
-	}
 	if c.Flags2.Has(Flag2HeadBlocks) {
 		return c.DecisionBlocks
 	}
@@ -708,10 +686,10 @@ const (
 	// this and FlagGELU is refused at conversion.
 	FlagQuickGELU Flags = 1 << 9
 
-	// FlagVisionRope says the tower carries no learned position table and
+	// FlagVisionRope says the input carries no learned position table and
 	// rotates q and k by the patch's (row, column) instead (Qwen2-VL's ViT). It
 	// is a flag rather than inferred from a missing table, so a truncated CLIP
-	// file is not silently accepted as a position-free tower.
+	// file is not silently accepted as a position-free input.
 	FlagVisionRope Flags = 1 << 10
 
 	// FlagSwiGLUOAI makes the gated activation gpt-oss's: with g the gate and u
@@ -817,7 +795,7 @@ const (
 	// weights are per dimension, shared by every head), and the KV cache holds
 	// the unweighted normed key on every tier. See convert.foldPostRopeQKNorm.
 	FlagQKNormPostRope Flags = 1 << 27
-	// FlagVisionBicubic says a tower's pictures are resampled bicubic where
+	// FlagVisionBicubic says an input's pictures are resampled bicubic where
 	// its family's processor class defaults to bilinear: LFM2-VL's
 	// image_resize_algo, which d1's file states and LFM2-VL's older files do
 	// not. A vision-section flag; no text model sets it.
@@ -908,8 +886,8 @@ func (c *Config) GLU() GLU {
 }
 
 // StatementRevision is the revision of what this converter states: a
-// container written at an older one is upgraded (jitllm upgrade) where the
-// later statements matter to it. Revision 4 states a marker head's block
+// container written at an older one is converted again where the later
+// statements matter to it. Revision 4 states a marker head's block
 // activations after the trunk's, revision 5 a period whose global layer is
 // its first, revision 6 a marker head's blocks' graphs (HeadGraphsRevision).
 const StatementRevision = HeadGraphsRevision
@@ -969,12 +947,12 @@ type RopePair struct{ Axis, Freq int }
 // RopePairs is the text rotary's table as the container states it
 // (RopeTable), none for a rotary of one position. A container with rotary
 // sections that states no table was written before the converter stated
-// it: refused, for the upgrade that states it (convert.StateStored).
+// it: refused, for the conversion that states it.
 func (c *Config) RopePairs() ([]RopePair, error) {
 	if c.RopeSections == [4]uint32{} || len(c.RopeTable) != 0 {
 		return c.RopeTable, nil
 	}
-	return nil, &UpgradeError{What: "its rotary table"}
+	return nil, &OlderWriterError{What: "its rotary table"}
 }
 
 // PictureRope is how a picture's grid rows place themselves on the text

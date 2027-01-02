@@ -1,6 +1,9 @@
 package jlm
 
-import "testing"
+import (
+	"encoding/binary"
+	"testing"
+)
 
 // The stored granularity must be the smallest span a reader asks for on its
 // own, and it must be what the pager then uses. It is stored in the header
@@ -75,49 +78,42 @@ func TestTheStoredChunkIsTheSmallestRequestedSpan(t *testing.T) {
 }
 
 // And a header carrying a granularity the pager cannot use is refused rather
-// than repaired. The tower-only case (degenerate PageSize, megabyte vision
-// pages) is here because the first version of the check refused it.
+// than repaired, against the largest page of the page table. Pages of mixed
+// sizes are the case the first version of the check refused: a small page
+// first and the large ones after it.
 func TestABadStoredChunkIsRefused(t *testing.T) {
-	good := &Header{PageSize: 1 << 20, NBlocks: 1, NTensors: 1, Chunk: 16 << 10,
-		CfgOff: HeaderBytes, DataOff: 1 << 20, DenseOff: HeaderBytes,
-		TabOff: HeaderBytes, FPOff: HeaderBytes, VocOff: HeaderBytes,
-		OldRunsOff: HeaderBytes, RunDataOff: 1 << 20, RunPageSize: Align}
+	table := func(sizes ...uint64) []byte {
+		b := make([]byte, 16*len(sizes))
+		off := uint64(1 << 20)
+		for i, s := range sizes {
+			binary.LittleEndian.PutUint64(b[16*i:], off)
+			binary.LittleEndian.PutUint64(b[16*i+8:], s)
+			off += s
+		}
+		return b
+	}
 	for _, tc := range []struct {
 		name  string
+		pages []uint64
 		chunk uint64
 		ok    bool
 	}{
-		{"the converter's value", 16 << 10, true},
-		{"zero -- a header that predates the field", 0, false},
-		{"not a power of two", 3 << 10, false},
-		{"below the alignment", 2048, false},
-		{"larger than the page", 2 << 20, false},
+		{"the converter's value", []uint64{1 << 20}, 16 << 10, true},
+		{"zero -- a header that predates the field", []uint64{1 << 20}, 0, false},
+		{"not a power of two", []uint64{1 << 20}, 3 << 10, false},
+		{"below the alignment", []uint64{1 << 20}, 2048, false},
+		{"larger than the page", []uint64{1 << 20}, 2 << 20, false},
+		{"larger than the small page, inside the large", []uint64{Align, 8 << 20, 8 << 20}, 32 << 10, true},
+		{"larger than every page", []uint64{Align, 8 << 20}, 16 << 20, false},
 	} {
-		h := *good
-		h.Chunk = tc.chunk
-		b := make([]byte, HeaderBytes)
-		h.encode(b)
-		got, err := decodeHeader(b, 4<<20, Version)
+		h := &Header{NBlocks: uint32(len(tc.pages)), Chunk: tc.chunk}
+		_, err := decodePages(table(tc.pages...), h, 128<<20)
 		switch {
 		case tc.ok && err != nil:
 			t.Errorf("%s: %v", tc.name, err)
-		case tc.ok && got.Chunk != tc.chunk:
-			t.Errorf("%s: decoded chunk %d, want %d", tc.name, got.Chunk, tc.chunk)
 		case !tc.ok && err == nil:
 			t.Errorf("%s: chunk %d was accepted", tc.name, tc.chunk)
 		}
-	}
-
-	// A tower-only container: no text blocks, so PageSize is the degenerate
-	// Align and the real pages are the vision array's.
-	tower := *good
-	tower.PageSize, tower.NBlocks = Align, 0
-	tower.RunPageSize, tower.NRunBlocks = 8<<20, 12
-	tower.Chunk = 32 << 10
-	b := make([]byte, HeaderBytes)
-	tower.encode(b)
-	if _, err := decodeHeader(b, 128<<20, Version); err != nil {
-		t.Errorf("a tower-only container was refused: %v", err)
 	}
 }
 

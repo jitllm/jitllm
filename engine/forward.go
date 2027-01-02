@@ -284,7 +284,7 @@ type Instance struct {
 	// CPU device (nn.RowsParts), and encSpans is a prompt's spans with its
 	// inputs' rows in place (spanRows).
 	inputErrs []error
-	// geoms is the geometry of each input's blocks, made at the first ask
+	// geoms is the geometry of the blocks each input's rows cross, made at the first ask
 	// (geomOf).
 	geoms      []blockGeom
 	rowsRunner nn.RowsParts
@@ -930,15 +930,15 @@ func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOp
 		s.readsAcross = s.readsAcross || len(r) > 0
 	}
 	s.winOf = attendWindows(m, lo, hi)
-	s.bases = make([]sharedPlan, 1+len(m.Runs))
+	s.bases = make([]sharedPlan, 1+len(m.Inputs))
 	if err := m.BindDense(fr, &s.dense); err != nil {
 		return nil, err
 	}
 	s.outW = &s.dense.Output
-	// An instance over the model's own blocks holds its inputs' blocks too:
+	// An instance over the model's own blocks holds the blocks its inputs' rows cross too:
 	// it places, pages and binds them as its own.
 	held := hi
-	if c == m.Cfg && len(m.Runs) > 0 {
+	if c == m.Cfg && len(m.Inputs) > 0 {
 		held = max(hi, len(m.Layers))
 	}
 	s.layers, s.heldLo = make([]model.Layer, held-lo), lo
@@ -962,6 +962,7 @@ func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOp
 	}
 	s.initHotness()
 	s.markPredicting()
+	s.markInputPages()
 	s.allocRecurrent()
 
 	s.setPlace(routeLanes, g.dev.AttachExecution(nn.ExecutionSetup{Model: m.Id, Frames: fr,
@@ -993,7 +994,7 @@ func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOp
 	}
 	s.kvFmt = want
 	s.layoutHistory(want)
-	// The transient k and v of each input's blocks, on the instance's own
+	// The transient k and v of the blocks each input's rows cross, on the instance's own
 	// session: the blocks' plans read their pages' geometry.
 	for k := 1; k <= s.inputCount(); k++ {
 		if g := s.geomOf(k); g.hi > g.lo {
@@ -1638,7 +1639,7 @@ func (s *Instance) placeHead() {
 	s.headHome = false
 	// WithHeadPlacement(false) leaves the projection on the host -- the other
 	// arm of the placement comparison, and the way to bisect a divergence to it.
-	// A tower's run has no output head: the projection is the text model's,
+	// The blocks an input's rows cross have no output head: the projection is the text model's,
 	// placed by the text instance.
 	if s.ld == nil || s.head != nil || !s.opt.headPlace || s.c != s.m.Cfg {
 		return
@@ -2872,7 +2873,7 @@ func (s *Instance) callBase(k int) nn.LayerPlan {
 // instance's own, 1+i for the blocks input i's rows run through.
 func (s *Instance) callOf(li int) int {
 	c := s.m.Cfg.Call(li)
-	for i, r := range s.m.Cfg.Runs {
+	for i, r := range s.m.Cfg.Inputs {
 		if r == c {
 			return 1 + i
 		}
@@ -2916,9 +2917,9 @@ func (s *Instance) planFor(li int) *nn.LayerPlan {
 	// own.
 	plan.HeadSet = c.Head != nil && li >= c.Trunk
 	plan.HeadTrunk = c.Head != nil && !plan.HeadSet
-	// Which stated segment's call the block runs in: a device sizes a
-	// scratch set per call (geoOf).
-	plan.Run = int32(s.m.RunBaseAt(li))
+	// The block the rows it runs over entered by: a device sizes a scratch
+	// set per call (geoOf).
+	plan.Enters = int32(s.m.EntersAt(li))
 	if plan.HeadSet {
 		h := c.Head
 		plan.SWAWindow, plan.RMSEps = 0, h.RMSEps
@@ -2945,7 +2946,7 @@ func (s *Instance) planFor(li int) *nn.LayerPlan {
 	}
 	plan.NStreams = c.Streams()
 	if s.runsWhole(li) {
-		// A bidirectional decoder and a tower: their blocks are non-causal
+		// A bidirectional decoder and an input: their blocks are non-causal
 		// blocks, as an encoder's are -- the sequence (a picture's rows) one
 		// call, every row over the call's rows. A window the attention
 		// states with Bidir is the form's own (symmetric about each row); a
@@ -2981,7 +2982,7 @@ func (s *Instance) runsWhole(li int) bool {
 
 // callOnly says no later call reads block li's keys: its rows are a span's,
 // written by the call that encodes the span and read by that call alone.
-func (s *Instance) callOnly(li int) bool { return s.runBlock(li) }
+func (s *Instance) callOnly(li int) bool { return s.noHistory(li) }
 
 // callKeeps says the call's blocks keep a history a later call reads:
 // they are not blocks whose keys their call alone reads (callOnly), so the
@@ -4298,7 +4299,7 @@ func (s *Instance) forward(fill func() error) ([]float32, error) {
 		s.rows.unhide(hidden)
 	}()
 	for li := s.lo; li < s.hi; li++ {
-		// A run of blocks on one device is one call, whichever device: the
+		// A placement run on one device is one call, whichever device: the
 		// residual crosses to it and back once.
 		r := s.routeAt(li)
 		hi := li + 1
@@ -4413,7 +4414,7 @@ func (s *Instance) forward(fill func() error) ([]float32, error) {
 			hidden = s.rows.hidden
 		}
 		if why := s.headRow(s.resid(), s.logits, hidden); why != nn.DeclineServes {
-			return nil, cpuHeadRefused(why)
+			return nil, s.headRefused(why)
 		}
 	}
 	s.closeRuns(nil)

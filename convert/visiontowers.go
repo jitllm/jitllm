@@ -22,7 +22,7 @@ func checkDeepstack(f *meta.File, s *source, p *projStates) error {
 	have := map[int32]int{}
 	for i := range s.Tensors {
 		t := &s.Tensors[i]
-		if t.Role >= jlm.RoleVDsNorm && t.Role <= jlm.RoleVDsFC2Bias {
+		if t.Role >= jlm.RoleDownsampleNorm && t.Role <= jlm.RoleDownsampleDownBias {
 			have[t.Index]++
 		}
 	}

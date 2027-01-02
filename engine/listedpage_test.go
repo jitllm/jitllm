@@ -42,6 +42,7 @@ import (
 // CPU, and the WhereIs check, run on it, must name them; a gate whose check
 // never saw a block on the CPU proves nothing.
 func TestBlocksPageOnTheListedCard(t *testing.T) {
+	t.Run("smolvlm-picture", aPicturePagesOnTheListedCard)
 	for _, name := range []string{"Llama-3.2-1B-Instruct-Q4_K_M.gguf", "synth-hf-ergo"} {
 		t.Run(name, func(t *testing.T) {
 			path := jlmOf(t, testmodels.Path(name))

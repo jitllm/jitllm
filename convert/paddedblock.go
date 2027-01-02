@@ -25,7 +25,7 @@ func dropPaddedBlock(s *source, p *projStates) error {
 	of := func(b int32) map[jlm.Role]*jlm.Tensor {
 		m := map[jlm.Role]*jlm.Tensor{}
 		for i := range s.Tensors {
-			if t := &s.Tensors[i]; t.Owner == jlm.OwnerOther && t.Block == b {
+			if t := &s.Tensors[i]; ownerOf(t.Role) == ownOther && t.Block == b {
 				m[t.Role] = t
 			}
 		}
@@ -54,7 +54,7 @@ func dropPaddedBlock(s *source, p *projStates) error {
 			return nil
 		}
 	}
-	s.Tensors = slices.DeleteFunc(s.Tensors, func(t jlm.Tensor) bool { return t.Owner == jlm.OwnerOther && t.Block == last })
+	s.Tensors = slices.DeleteFunc(s.Tensors, func(t jlm.Tensor) bool { return ownerOf(t.Role) == ownOther && t.Block == last })
 	s.front.NLayer--
 	return nil
 }

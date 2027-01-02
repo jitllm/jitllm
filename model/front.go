@@ -64,7 +64,7 @@ func (u Uncovered) String() string {
 			"and runs once its source is converted again (jitllm convert)"
 	case UncoveredUnstatedPart:
 		return "a part outside the blocks the container states no graph for: it was written before the converter " +
-			"stated them, and runs once jitllm upgrade states them over what it holds"
+			"stated them, and runs once its source is converted again (jitllm convert)"
 	}
 	return fmt.Sprintf("uncovered(%d)", uint8(u))
 }
@@ -233,8 +233,8 @@ type Composing struct {
 func (m *Model) Composing() composer.Model { return Composing{m.Container, m} }
 
 func (c Composing) BlockGraph(li int) *graph.Graph {
-	if sg := c.m.runAt(li); sg != nil {
-		return sg.Graphs.Blocks[li-sg.Base]
+	if in := c.m.inputAt(li); in != nil {
+		return in.Blocks[li-in.First]
 	}
 	f := c.m.FrontGraphs()
 	if i := li - len(f.Blocks); i >= 0 && i < len(f.mtp) {
@@ -384,7 +384,7 @@ func (m *Model) Unstated() error {
 }
 
 func (m *Model) UncoveredAt(li int) (Uncovered, error) {
-	if sg := m.runAt(li); sg != nil && sg.Graphs.Blocks[li-sg.Base] != nil {
+	if in := m.inputAt(li); in != nil && in.Blocks[li-in.First] != nil {
 		return Covered, nil
 	}
 	f := m.FrontGraphs()
@@ -534,7 +534,7 @@ func (m *Model) Inventory(block int32) (graph.Facts, bool) {
 	pg := int32(m.Container.PageOf(int(block)))
 	for i := range m.Container.Entries() {
 		e := &m.Container.Entries()[i]
-		if e.Block != pg || e.Owner != jlm.OwnerTokens || predictRole(e.Role) {
+		if e.Block != pg || predictRole(e.Role) {
 			continue
 		}
 		if e.Index >= 0 {
@@ -606,12 +606,12 @@ func (m *Model) shortVector(li int, g *graph.Graph) error {
 }
 
 // statedPart is the graph the container states for the part named name,
-// decoded as block li's over f, and why it has none: a part a container
-// written before v34 lacks until jitllm upgrade states it.
+// decoded as block li's over f, and why it has none: a part an older
+// writer did not state.
 func (m *Model) statedPart(name string, li int, f graph.Facts) (*graph.Graph, Uncovered, error) {
 	s := m.Container.Config().Front.Graph(name)
 	if s == "" {
-		return nil, UncoveredUnstatedPart, fmt.Errorf("model: the container states no %s: jitllm upgrade states it", name)
+		return nil, UncoveredUnstatedPart, fmt.Errorf("model: the container states no %s: convert the model again (jitllm convert)", name)
 	}
 	g, err := graph.Decode([]byte(s), li, f)
 	if err != nil {

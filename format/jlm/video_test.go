@@ -1,8 +1,6 @@
 package jlm
 
 import (
-	"math"
-	"reflect"
 	"testing"
 )
 
@@ -68,79 +66,6 @@ func testPictureVideo() *Video {
 	}}
 }
 
-// TestVideoRoundTrips writes a stated tower's video record into the vision
-// section's tail and reads the same record back, behind an audio tower's
-// and with none; a section with no video reads back with none. A record of
-// the build before this one's statement, and one of a flag this build does
-// not read, are refused rather than read.
-func TestVideoRoundTrips(t *testing.T) {
-	// A statement carries its video on its run: there is no section beside
-	// the runs for it to ride in.
-	tw := sampleTower(t)
-	tw.Geometry = testGeometry()
-	if got, err := decodeConfig(encodeConfig(statedConfig(tw, &BlockGraphs{}, 12))); err != nil {
-		t.Fatal(err)
-	} else if st := statedOf(got, ReadsPixels); st == nil || st.Video != nil {
-		t.Fatalf("a statement with no video read one back: %+v", st)
-	}
-	for _, name := range []string{"pairs", "grid", "pictures"} {
-		vid := map[string]*Video{"pairs": testVideo(), "grid": testGridVideo(),
-			"pictures": testPictureVideo()}[name]
-		tw := sampleTower(t)
-		tw.Geometry = testGeometry()
-		tw.Video = vid
-		got, err := decodeConfig(encodeConfig(statedConfig(tw, &BlockGraphs{}, 12)))
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		st := statedOf(got, ReadsPixels)
-		if st == nil {
-			t.Fatalf("%s: the run read back no statement", name)
-		}
-		if !reflect.DeepEqual(st.Video, vid) {
-			t.Fatalf("the %s video read back as\n%+v\nnot\n%+v", name, st.Video, vid)
-		}
-		// The frames' geometry is written after the picture's, so a reader
-		// taking them in the wrong order reads one as the other.
-		if !reflect.DeepEqual(st.Geometry, tw.Geometry) {
-			t.Fatalf("the %s video's picture geometry read back as\n%+v\nnot\n%+v",
-				name, st.Geometry, tw.Geometry)
-		}
-	}
-
-	var w wbuf
-	encodeVideo(&w, testGridVideo())
-	b := append([]byte(nil), w.b...)
-	// The build before read a rate where this record's NaN is.
-	b[0], b[1], b[2], b[3] = 0, 0, 0x40, 0x40
-	r := rbuf{b: b}
-	if decodeVideo(&r); r.err == nil {
-		t.Fatal("a record of the statement before this one was read")
-	}
-	// The flags are the byte after the record's revision, rate and count
-	// and index expressions.
-	b = append([]byte(nil), w.b...)
-	r = rbuf{b: b}
-	r.u32()
-	r.u32()
-	r.f32()
-	var e Expr
-	decodeExpr(&r, &e)
-	decodeExpr(&r, &e)
-	// The lowest bit this build does not read. Bit 4 used to serve here and
-	// now states the frames are read as a group, so a violation arm pinned to
-	// a literal bit stops violating the moment that bit means something: it
-	// is taken from the mask the decoder itself refuses by.
-	b[len(b)-len(r.b)] |= videoUnreadFlag
-	r = rbuf{b: b}
-	if decodeVideo(&r); r.err == nil {
-		t.Fatalf("a video of flag %#x, which this build does not read, was read", videoUnreadFlag)
-	}
-	if math.Float32bits(float32(math.NaN())) != 0x7fc00000 {
-		t.Fatal("the marker is not the quiet NaN the record states")
-	}
-}
-
 // TestVideoRefusesWhatItCannotRead holds Valid to each field it bounds: a
 // record broken in one of them is refused.
 func TestVideoRefusesWhatItCannotRead(t *testing.T) {
@@ -156,7 +81,7 @@ func TestVideoRefusesWhatItCannotRead(t *testing.T) {
 		"an index of a group":        func(v *Video) { v.Index = in(VideoGroup) },
 		"a sized count of three":     func(v *Video) { v.Sized = in(2) },
 		"a stride of the count":      func(v *Video) { s := in(VideoK); v.Stride = &s },
-		"a count of a stored vector": func(v *Video) { v.Count.Terms[0].Args[0] = Arg{Kind: ArgStored, Role: RoleVPosEmbd} },
+		"a count of a stored vector": func(v *Video) { v.Count.Terms[0].Args[0] = Arg{Kind: ArgStored, Role: RolePatchPosEmbd} },
 		"a count reduced":            func(v *Video) { v.Count.Terms[0].Reduce = true },
 		"no resize":                  func(v *Video) { v.Pre = v.Pre[1:] },
 		"unknown filter":             func(v *Video) { v.Pre[0].Ints[0] = 99 },
@@ -200,41 +125,42 @@ func TestVideoRefusesWhatItCannotRead(t *testing.T) {
 // TestPictureVideoStatesNoStepsOfItsOwn holds a video read as pictures to
 // the picture's steps: a resize of its frames' own is their geometry
 // (Frames), held to the geometry's check and to the pictures' classes,
-// which it may not reach past, and a step of its own is refused; a chain's
-// pictures read no video.
+// which it may not reach past, and a step of its own is refused; pictures
+// read by blocks each a program of their own read no video.
 func TestPictureVideoStatesNoStepsOfItsOwn(t *testing.T) {
 	for name, c := range map[string]struct {
-		edit func(v *Video, tw *Statement)
-		ok   bool
+		edit    func(v *Video, p *samplePictures)
+		chained bool
+		ok      bool
 	}{
-		"the picture's":         {func(v *Video, tw *Statement) {}, true},
-		"a geometry of its own": {func(v *Video, tw *Statement) { v.Frames = testGeometry() }, true},
-		"a step of its own": {func(v *Video, tw *Statement) {
+		"the picture's":         {func(v *Video, p *samplePictures) {}, false, true},
+		"a geometry of its own": {func(v *Video, p *samplePictures) { v.Frames = testGeometry() }, false, true},
+		"a step of its own": {func(v *Video, p *samplePictures) {
 			v.Pre = []PreStep{{Kind: PreResizeLive, Ints: []int32{int32(FilterPILBicubic), int32(PrecPIL)}}}
-		}, false},
-		"a geometry below a unit": {func(v *Video, tw *Statement) {
+		}, false, false},
+		"a geometry below a unit": {func(v *Video, p *samplePictures) {
 			v.Frames = testGeometry()
 			v.Frames.Bounds.Unit = -1
-		}, false},
-		"frames within the pictures' classes": {func(v *Video, tw *Statement) {
-			tw.Geometry, v.Frames = testGeometry(), testGeometry()
-		}, true},
-		"frames past the pictures' pixels": {func(v *Video, tw *Statement) {
-			tw.Geometry, v.Frames = testGeometry(), testGeometry()
-			v.Frames.Bounds.MaxPix = tw.Geometry.Bounds.MaxPix + 1
-		}, false},
-		"frames past the pictures' patches": {func(v *Video, tw *Statement) {
-			tw.Geometry, v.Frames = testGeometry(), testGeometry()
-			v.Frames.Bounds.MaxPatches = tw.Geometry.Bounds.MaxPatches + 1
-		}, false},
-		"a chain's pictures": {func(v *Video, tw *Statement) { tw.Chain = []ChainBlock{{}} }, false},
+		}, false, false},
+		"frames within the pictures' classes": {func(v *Video, p *samplePictures) {
+			p.geom, v.Frames = testGeometry(), testGeometry()
+		}, false, true},
+		"frames past the pictures' pixels": {func(v *Video, p *samplePictures) {
+			p.geom, v.Frames = testGeometry(), testGeometry()
+			v.Frames.Bounds.MaxPix = p.geom.Bounds.MaxPix + 1
+		}, false, false},
+		"frames past the pictures' patches": {func(v *Video, p *samplePictures) {
+			p.geom, v.Frames = testGeometry(), testGeometry()
+			v.Frames.Bounds.MaxPatches = p.geom.Bounds.MaxPatches + 1
+		}, false, false},
+		"pictures of blocks of their own": {func(v *Video, p *samplePictures) {}, true, false},
 	} {
-		tw := sampleTower(t)
+		p := newSamplePictures()
 		v := testPictureVideo()
-		c.edit(v, tw)
-		tw.Video = v
-		if err := tw.Valid(); (err == nil) != c.ok {
-			t.Errorf("%s: the tower's Valid says %v", name, err)
+		c.edit(v, p)
+		p.video = v
+		if err := p.valid(c.chained); (err == nil) != c.ok {
+			t.Errorf("%s: PicturesValid says %v", name, err)
 		}
 	}
 }

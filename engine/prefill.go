@@ -554,12 +554,13 @@ func (s *Instance) prefillSrc(slot int, src rowSrc, from, to int) ([]float32, er
 		}
 		// Device blocks go as runs, not a prefix (see forward.go), each run as
 		// one batch so the weights are read once for n tokens.
-		// A run of blocks on one device is one call, whichever device: the
+		// A placement run on one device is one call, whichever device: the
 		// chunk's n rows go to it and come back once.
 		for li := from; li < to; li++ {
 			r := s.routeAt(li)
 			hi := li + 1
-			// A tower's run ends where a tap keeps the rows a block leaves.
+			// A route over the blocks an input's rows cross ends where a tap keeps the rows a
+			// block leaves.
 			for hi < to && s.routeAt(hi) == r && !s.tapsAfter(hi-1) {
 				hi++
 			}
@@ -748,7 +749,7 @@ func (s *Instance) prefillSrc(slot int, src rowSrc, from, to int) ([]float32, er
 		why = s.headRow(s.resid(), s.logits, nil)
 	}
 	if why != nn.DeclineServes {
-		return nil, cpuHeadRefused(why)
+		return nil, s.headRefused(why)
 	}
 	// A page the store could not return fails the request. See kvCache.faultIn.
 	if err := s.kvCheck(); err != nil {

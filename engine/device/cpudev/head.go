@@ -245,6 +245,19 @@ func (h *Head) Head(x, logits, hidden []float32) nn.Decline {
 	return nn.DeclineServes
 }
 
+// ComposerErr is the composer's error for the head's rows, where it formed
+// none, or its weights' binding's, where they bind a weight the model does
+// not hold.
+func (h *Head) ComposerErr() error {
+	if h.p.Rows.Err != nil {
+		return h.p.Rows.Err
+	}
+	if bw, ok := h.w.(boundWeights); ok {
+		return bw.b.Err()
+	}
+	return nil
+}
+
 // HeadRows is the head over the first n rows of x, d apart, each plane past
 // the first plane floats on, into the rows of logits, and the norm's rows
 // into hidden where it is given (n rows of it), a call of at most the rows'

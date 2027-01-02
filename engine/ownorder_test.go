@@ -28,7 +28,7 @@ func TestInstancesPageInTheirOwnOrder(t *testing.T) {
 			// Half the model's pages, and the always-resident dense region
 			// beside them: the quota covers that region too, and one inside it
 			// would leave the pages the one-frame floor instead of half.
-			quota := h.DenseLen + uint64(h.PageSize)*uint64(max(h.NBlocks/2, 1))
+			quota := h.DenseLen + m.Container.LargestPage()*uint64(max(h.NBlocks/2, 1))
 			solo := testInstance(t, m, len(ids)+1, WithPageBudget(sched.Bytes(quota)))
 			want := teacherForced(t, solo, ids)
 			solo.Close()

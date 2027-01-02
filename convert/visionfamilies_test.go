@@ -57,8 +57,8 @@ func TestPadFFNIsTheSameFunction(t *testing.T) {
 	s := newSource(&jlm.Source{})
 	s.front = &vision{NEmbd: e, NFFN: f}
 	s.Tensors = []jlm.Tensor{
-		f32Tensor(t, jlm.RoleVFC1, 0, fc1, e, f), f32Tensor(t, jlm.RoleVFC1Bias, 0, b1, f),
-		f32Tensor(t, jlm.RoleVFC2, 0, fc2, f, e), f32Tensor(t, jlm.RoleVFC2Bias, 0, b2, e),
+		f32Tensor(t, roleVFC1, 0, fc1, e, f), f32Tensor(t, roleVFC1Bias, 0, b1, f),
+		f32Tensor(t, roleVFC2, 0, fc2, f, e), f32Tensor(t, roleVFC2Bias, 0, b2, e),
 	}
 	if err := padFFN(s); err != nil {
 		t.Fatal(err)
@@ -102,9 +102,9 @@ func TestFoldLayerScalesScalesTheRowsTheyFollow(t *testing.T) {
 	named := func(n string, x jlm.Tensor) jlm.Tensor { x.Name = "v.blk.0." + n; return x }
 	block := func(scales ...jlm.Tensor) []jlm.Tensor {
 		return append([]jlm.Tensor{
-			named("attn_out.weight", f32Tensor(t, jlm.RoleVAttnOut, 0, wo, e, e)), named("attn_out.bias", f32Tensor(t, jlm.RoleVAttnOutBias, 0, bo, e)),
-			named("ffn_up.weight", f32Tensor(t, jlm.RoleVFC1, 0, up, e, f)), named("ffn_up.bias", f32Tensor(t, jlm.RoleVFC1Bias, 0, bup, f)),
-			named("ffn_down.weight", f32Tensor(t, jlm.RoleVFC2, 0, dn, f, e)), named("ffn_down.bias", f32Tensor(t, jlm.RoleVFC2Bias, 0, bdn, e)),
+			named("attn_out.weight", f32Tensor(t, roleVAttnOut, 0, wo, e, e)), named("attn_out.bias", f32Tensor(t, roleVAttnOutBias, 0, bo, e)),
+			named("ffn_up.weight", f32Tensor(t, roleVFC1, 0, up, e, f)), named("ffn_up.bias", f32Tensor(t, roleVFC1Bias, 0, bup, f)),
+			named("ffn_down.weight", f32Tensor(t, roleVFC2, 0, dn, f, e)), named("ffn_down.bias", f32Tensor(t, roleVFC2Bias, 0, bdn, e)),
 		}, scales...)
 	}
 	scale := func(n string, v []float32) jlm.Tensor {
@@ -135,7 +135,7 @@ func TestFoldLayerScalesScalesTheRowsTheyFollow(t *testing.T) {
 	for i := range out {
 		byRole[out[i].Role] = &out[i]
 	}
-	roles := []jlm.Role{jlm.RoleVAttnOut, jlm.RoleVAttnOutBias, jlm.RoleVFC1, jlm.RoleVFC1Bias, jlm.RoleVFC2, jlm.RoleVFC2Bias}
+	roles := []jlm.Role{roleVAttnOut, roleVAttnOutBias, roleVFC1, roleVFC1Bias, roleVFC2, roleVFC2Bias}
 	if len(out) != len(roles) {
 		t.Fatalf("%d tensors after the gathers, want %d: the scales are consumed", len(out), len(roles))
 	}
@@ -194,7 +194,7 @@ func TestGemma3ProjectionIsTransposed(t *testing.T) {
 	r := rand.New(rand.NewSource(3))
 	const tower, text = 32, 48
 	src := randVals(r, tower*text) // GGUF [text, tower]: tower rows of text values
-	in := f32Tensor(t, jlm.RoleVProj, jlm.DenseBlock, src, text, tower)
+	in := f32Tensor(t, jlm.RoleProj, jlm.DenseBlock, src, text, tower)
 	in.Name = "mm.input_projection.weight"
 	keys := map[string]any{"vision.embedding_length": float64(tower)}
 	out, err := towerTable(t, "gemma3", []jlm.Tensor{in}, keys)
@@ -215,7 +215,7 @@ func TestGemma3ProjectionIsTransposed(t *testing.T) {
 			}
 		}
 	}
-	laid := f32Tensor(t, jlm.RoleVProj, jlm.DenseBlock, src, tower, text)
+	laid := f32Tensor(t, jlm.RoleProj, jlm.DenseBlock, src, tower, text)
 	laid.Name = in.Name
 	if _, err := towerTable(t, "gemma3", []jlm.Tensor{laid}, keys); err == nil {
 		t.Error("a projection already laid out k first was transposed")
@@ -236,7 +236,7 @@ func TestPermuteMergerIsTheSameFunction(t *testing.T) {
 	for _, permute := range []bool{true, false} {
 		pw := w
 		if permute {
-			in := f32Tensor(t, jlm.RoleVMerge, jlm.DenseBlock, w, d*s2, d)
+			in := f32Tensor(t, jlm.RolePatchMerger, jlm.DenseBlock, w, d*s2, d)
 			in.Name = "mm.patch_merger.weight"
 			out, err := towerTable(t, "pixtral", []jlm.Tensor{in}, keys)
 			if err != nil {

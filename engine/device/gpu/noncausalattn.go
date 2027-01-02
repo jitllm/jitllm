@@ -2,18 +2,18 @@ package gpu
 
 // A non-causal block's attention in query chunks.
 //
-// A non-causal block is one submission over every row of its run at once
+// A non-causal block is one submission over every row of its call at once
 // (noncausalrows.go) -- bidirectional attention needs every row's k and v first,
 // whether those rows are a picture's patches, a clip's frames or a motion's
 // -- and its score and probability planes are rows x NHead x stride floats
 // each. For Gemma 3's SigLIP that is 4096 x 16 x 4100 x 4 bytes, 1.07 GB a
 // plane, which no 4 GB card holds beside anything else. The keys are the
-// whole run either way, so the queries are what can be cut: each chunk's rows
+// whole call either way, so the queries are what can be cut: each chunk's rows
 // are gathered into a chunk-sized q, run through the same score, softmax and
 // accumulate kernels built for the chunk's row count, and their output
 // scattered back -- the same arithmetic per row, only fewer rows at a time.
-// Nothing else in the block changes, and a run whose planes fit runs exactly
-// as before. What selects it is nn.LayerPlan.NonCausal, never what the run
+// Nothing else in the block changes, and a call whose planes fit runs exactly
+// as before. What selects it is nn.LayerPlan.NonCausal, never what the call
 // reads.
 
 // maxPlaneBudget is the most the two score planes of one non-causal block may

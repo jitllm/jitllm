@@ -21,7 +21,7 @@ import (
 // TestPictureEntryProfile decomposes a warm picture encode with every block
 // on the CPU: the encode's time, then each kernel of the picture's entry,
 // bands and head by its time a picture. A measurement:
-// JITLLM_PICPROF_MODEL names a container with a picture run,
+// JITLLM_PICPROF_MODEL names a container with a picture input,
 // JITLLM_PICPROF_W and JITLLM_PICPROF_H the picture (640x480), and
 // JITLLM_PICPROF_CARD a card to place the picture's blocks on.
 func TestPictureEntryProfile(t *testing.T) {
@@ -45,10 +45,10 @@ func TestPictureEntryProfile(t *testing.T) {
 		}
 		defer g.Close()
 		nb := len(pixelGraphs(m).Blocks)
-		if err := placeRunOn(s, jlm.ReadsPixels, g, devName(dev), nb); err != nil {
+		if err := placeRangeOn(s, jlm.FrontInputPixels, g, devName(dev), nb); err != nil {
 			t.Fatal(err)
 		}
-		if n := runOn(s, runOf(s, jlm.ReadsPixels)); n != nb {
+		if n := rangeOn(s, inputOf(s, jlm.FrontInputPixels)); n != nb {
 			t.Fatalf("%d of the picture's %d blocks placed on %s: %s", n, nb, dev, g.Err())
 		}
 		where = fmt.Sprintf("%s, the picture's %d blocks on %s", where, nb, dev)
@@ -65,7 +65,7 @@ func TestPictureEntryProfile(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	tr := runOf(s, jlm.ReadsPixels)
+	tr := inputOf(s, jlm.FrontInputPixels)
 	st, ok := tr.cpuRows.(*cpudev.RowParts)
 	if !ok {
 		t.Fatal("the picture's parts are not on the CPU")

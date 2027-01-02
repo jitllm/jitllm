@@ -31,8 +31,8 @@ type placeRecorder struct {
 func newPlaceRecorder(m *model.Model) *placeRecorder {
 	d := &placeRecorder{unifiedFake: unifiedFake{held: map[int]bool{}}, forms: map[*graph.Graph]bool{},
 		offers: map[int]int{}, outside: map[int]int{}, parts: map[*graph.Graph]int{}}
-	for i := range m.Runs {
-		if tg := m.Runs[i].Graphs; tg != nil && tg.Chain {
+	for i := range m.Inputs {
+		if tg := m.Inputs[i]; tg != nil && tg.Chain {
 			for _, g := range tg.Blocks {
 				d.forms[g] = true
 			}
@@ -125,7 +125,7 @@ func placementModels() []struct {
 } {
 	qvl := func(name string) func(*testing.T) (*model.Model, []Option) {
 		return func(t *testing.T) (*model.Model, []Option) {
-			m, _, opts := openQVLTower(t, name)
+			m, _, opts := openQVLPictures(t, name)
 			return m, opts
 		}
 	}
@@ -153,7 +153,7 @@ func placementModels() []struct {
 // runs as, and the head inside it. A head the device refuses is settled in
 // the same placement, the blocks it displaced offered again there. The
 // violation is a second placement -- the model's own blocks placed first
-// and every block after, as a run's blocks once were placed apart -- which
+// and every block after, as the blocks an input's rows cross once were placed apart -- which
 // the gate must refuse.
 func TestEveryBlockIsPlacedOnce(t *testing.T) {
 	for _, a := range placementModels() {
@@ -326,7 +326,7 @@ func TestAPartGoesWithTheBlockItReads(t *testing.T) {
 		})
 	}
 	t.Run("card", func(t *testing.T) {
-		m, gold, opts := openQVLTower(t, "synth-qwen3vl")
+		m, gold, opts := openQVLPictures(t, "synth-qwen3vl")
 		defer m.Close()
 		img := rgbPicture(gold.Image.RGB, gold.Image.W, gold.Image.H)
 		host := testInstance(t, m, 64, opts...)
@@ -351,9 +351,9 @@ func TestAPartGoesWithTheBlockItReads(t *testing.T) {
 				if err := s.SetDeviceLayers(g, -1); err != nil {
 					t.Fatalf("%v (%s)", err, g.Err())
 				}
-				tr := runOf(s, jlm.ReadsPixels)
-				if n := placedBlocks(s, tr); n != len(tr.run.Graphs.Blocks) {
-					t.Fatalf("%d of the picture's %d blocks on %s: %s", n, len(tr.run.Graphs.Blocks), dev, g.Err())
+				tr := inputOf(s, jlm.FrontInputPixels)
+				if n := placedBlocks(s, tr); n != len(tr.graphs.Blocks) {
+					t.Fatalf("%d of the picture's %d blocks on %s: %s", n, len(tr.graphs.Blocks), dev, g.Err())
 				}
 				encode := func(when string, onCard int) {
 					t.Helper()

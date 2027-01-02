@@ -93,7 +93,7 @@ func UnrollSource(from *jlm.Source, order []int) error {
 	for i := range s.Tensors {
 		t := &s.Tensors[i]
 		switch {
-		case t.Block < 0 || t.Owner == jlm.OwnerOther:
+		case t.Block < 0 || ownerOf(t.Role) == ownOther:
 		case int(t.Block) < n:
 			t.Block = int32(page[t.Block])
 		default:

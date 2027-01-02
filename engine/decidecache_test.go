@@ -186,7 +186,7 @@ func decisionRestores(t *testing.T, m *model.Model, g *gpu.GPU, state jinja.Valu
 }
 
 // TestDecisionRestoresPastThePictures is the prefix cache on a label readout
-// asked about pictures: the pictures' rows are named by what the tower reads
+// asked about pictures: the pictures' rows are named by what the picture input reads
 // (model.RowsKey), so a question asked again restores past them and encodes
 // none, and every answer is a fresh instance's with no store. A restore
 // reaches the last chunk a prompt shares with an earlier one, which may end
@@ -197,9 +197,9 @@ func TestDecisionRestoresPastThePictures(t *testing.T) {
 	if !ok {
 		testmodels.Missing(t, "MODEL MISSING: %s (scripts/decisiongold.sh names its source)", testmodels.Path(gguf))
 	}
-	proj := towerOf(src)
+	proj := pictureInputOf(src)
 	if proj == "" {
-		t.Fatalf("%s has no projector beside it: the pictures would reach no tower", src)
+		t.Fatalf("%s has no projector beside it: the pictures would reach no picture input", src)
 	}
 	m, err := model.Open(jlmOfPair(t, src, proj))
 	if err != nil {
@@ -231,7 +231,7 @@ func TestDecisionRestoresPastThePictures(t *testing.T) {
 		t.Fatalf("%d questions sharing a preamble and %d pictures restored nothing", len(qs), len(pics))
 	}
 	first := d.RestoredTokens()
-	before := runOf(in, jlm.ReadsPixels).encodes
+	before := inputOf(in, jlm.FrontInputPixels).encodes
 	got, err = d.Decide(state, qs[:1], pics...)
 	if err != nil {
 		t.Fatal(err)
@@ -241,7 +241,7 @@ func TestDecisionRestoresPastThePictures(t *testing.T) {
 	for i := range pics {
 		rows += pics[i].N(m.Cfg.NEmbd)
 	}
-	if n := runOf(in, jlm.ReadsPixels).encodes - before; n != 0 || d.RestoredTokens() < rows {
+	if n := inputOf(in, jlm.FrontInputPixels).encodes - before; n != 0 || d.RestoredTokens() < rows {
 		t.Fatalf("question %s asked again restored %d of %d rows and encoded %d of its %d pictures (%d rows)",
 			qs[0].ID, d.RestoredTokens(), d.InputTokens(), n, len(pics), rows)
 	}

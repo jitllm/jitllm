@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path/filepath"
 	"sort"
 	"unsafe"
 
@@ -40,7 +41,14 @@ func FromGGUFs(src, mmproj, dst string, fp jlm.Fingerprint, opts ...Option) (*jl
 	}
 	var h *jlm.Header
 	err := withGGUF(src, mmproj, o, func(_ *meta.File, s *source) (err error) {
-		h, err = jlm.Write(dst, s.stated(), fp)
+		st, err := s.stated()
+		if err != nil {
+			return err
+		}
+		if o.writtenSource != nil {
+			o.writtenSource(st)
+		}
+		h, err = jlm.Write(dst, st, fp)
 		return err
 	})
 	return h, err
@@ -102,6 +110,10 @@ func withGGUF(src, mmproj string, o options, use func(*meta.File, *source) error
 func buildGGUF(f, vf *meta.File, src, mmproj string, o options) (*source, error) {
 	if err := headAlone(f, src); err != nil {
 		return nil, err
+	}
+	if vf == nil && f.Arch() == towerArch {
+		return nil, fmt.Errorf("convert: %s is a projector, converted with the model its rows enter "+
+			"(jitllm convert MODEL.gguf %s OUT): %w", src, filepath.Base(src), ErrPart)
 	}
 	// What this file converts by: the statement handed in or the one beside
 	// it, ahead of the library (ggufStatements). A tower reads the library
@@ -179,7 +191,7 @@ func buildGGUF(f, vf *meta.File, src, mmproj string, o options) (*source, error)
 		// was a stand-in for a file with no language model in it.
 		s.front = vs.front
 		for i := range vs.Tensors {
-			if !vs.Tensors[i].Role.InRun() {
+			if !stagedOther(vs.Tensors[i].Role) {
 				return nil, fmt.Errorf("convert: %s carries %q, which is not a tower "+
 					"tensor", mmproj, vs.Tensors[i].Name)
 			}
@@ -212,7 +224,6 @@ func buildGGUF(f, vf *meta.File, src, mmproj string, o options) (*source, error)
 			return nil, fmt.Errorf("convert: %s resizes a picture's longer side to %d pixels", mmproj, edge)
 		}
 		o.longestEdge = int32(edge)
-		ownTensors(s)
 		if err := o.applyProcessorConfig(s.front); err != nil {
 			return nil, err
 		}
@@ -240,7 +251,6 @@ func buildGGUF(f, vf *meta.File, src, mmproj string, o options) (*source, error)
 		if err := stateGGUFRotary(f, s, sup...); err != nil {
 			return nil, err
 		}
-		ownTensors(s)
 		if err := stateBlockGraphs(&Config{Config: s.Config}, s, g, ggufKeys(f), o.taken); err != nil {
 			return nil, err
 		}
@@ -378,7 +388,7 @@ func sourceOf(f *meta.File, taken map[string]bool, supplied []byte, sup ...*mode
 		if err != nil {
 			return nil, err
 		}
-		if !role.InRun() {
+		if !stagedOther(role) {
 			// A second input norm in a block is a layout every block shares.
 			if (role == jlm.RoleAttnNorm2 || role == jlm.RoleAttnNorm2Bias) && !stored("blk.0.attn_norm_2.weight") {
 				return nil, fmt.Errorf("convert: %s: attn_norm_2 in a block when block 0 has none", t.Name)
@@ -422,7 +432,6 @@ func sourceOf(f *meta.File, taken map[string]bool, supplied []byte, sup ...*mode
 		// picture's blocks are stated in their own, whatever their roles
 		// are called.
 		if tower {
-			e.Owner = jlm.OwnerOther
 		}
 		copy(e.Dims[:], t.Dims)
 		// A per-expert matrix (Mixtral-era blk.N.ffn_gate.E.weight) is held back
@@ -668,7 +677,7 @@ func prepareTower(s *source) error {
 	}
 	for i := range s.Tensors {
 		switch s.Tensors[i].Role {
-		case jlm.RoleVPatchEmbd, jlm.RoleVPatchEmbd2:
+		case jlm.RolePatchEmbd, jlm.RolePatchEmbd2:
 			if err := reshapePatchEmbd(&s.Tensors[i], int(v.PatchSize), int(v.NEmbd)); err != nil {
 				return err
 			}

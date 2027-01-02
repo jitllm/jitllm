@@ -28,8 +28,8 @@ func TestComposedCPUPosBuckets(t *testing.T) {
 		b := graph.NewBlock(-1)
 		b.In("x", e)
 		b.Out(b.Emit(graph.OpGatherRows, nil, []graph.Result{{Name: "pos", Width: e}},
-			[]graph.Binding{{Role: jlm.RoleVPosEmbd, K: e, Rows: S * S}}, graph.PosBuckets(S, 0), nil, nil)[0])
-		_, codes, err := r.Form(Request{Graph: b.G, Formats: map[jlm.Role]jlm.Type{jlm.RoleVPosEmbd: jlm.TypeF32},
+			[]graph.Binding{{Role: jlm.RolePatchPosEmbd, K: e, Rows: S * S}}, graph.PosBuckets(S, 0), nil, nil)[0])
+		_, codes, err := r.Form(Request{Graph: b.G, Formats: map[jlm.Role]jlm.Type{jlm.RolePatchPosEmbd: jlm.TypeF32},
 			Step: Step{Rows: n, Page: 64, Keys: 1, ActWindow: 32}, Device: dev, Apart: true})
 		if err != nil {
 			t.Fatalf("%dx%d: %v", gh, gw, err)

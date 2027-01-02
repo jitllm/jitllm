@@ -54,14 +54,14 @@ func TestD1OmniStatesItsAudio(t *testing.T) {
 		block int32
 		dims  [2]uint64
 	}{
-		{jlm.RoleADFTCos, jlm.DenseBlock, [2]uint64{uint64(a.NFFT), bins}},
-		{jlm.RoleADFTSin, jlm.DenseBlock, [2]uint64{uint64(a.NFFT), bins}},
-		{jlm.RoleAMelBank, jlm.DenseBlock, [2]uint64{bins, uint64(a.MelBins)}},
-		{jlm.RoleASub0, jlm.DenseBlock, [2]uint64{9, uint64(a.SubChannels)}},
-		{jlm.RoleASubPW1, jlm.DenseBlock, [2]uint64{uint64(a.SubChannels), uint64(a.SubChannels)}},
-		{jlm.RoleAPos, 12, [2]uint64{d, uint64(2*rows - 1)}},
-		{jlm.RoleAPos, 12 + int32(a.NLayer) - 1, [2]uint64{d, uint64(2*rows - 1)}},
-		{jlm.RoleADW, 12, [2]uint64{uint64(a.ConvKernel), d}},
+		{jlm.RoleDFTCos, jlm.DenseBlock, [2]uint64{uint64(a.NFFT), bins}},
+		{jlm.RoleDFTSin, jlm.DenseBlock, [2]uint64{uint64(a.NFFT), bins}},
+		{jlm.RoleMelBank, jlm.DenseBlock, [2]uint64{bins, uint64(a.MelBins)}},
+		{jlm.RoleSubsampleConv0, jlm.DenseBlock, [2]uint64{9, uint64(a.SubChannels)}},
+		{jlm.RoleSubsamplePW1, jlm.DenseBlock, [2]uint64{uint64(a.SubChannels), uint64(a.SubChannels)}},
+		{jlm.RoleRelPosTable, 12, [2]uint64{d, uint64(2*rows - 1)}},
+		{jlm.RoleRelPosTable, 12 + int32(a.NLayer) - 1, [2]uint64{d, uint64(2*rows - 1)}},
+		{jlm.RoleConvDW, 12, [2]uint64{uint64(a.ConvKernel), d}},
 	} {
 		k := [2]int32{int32(c.role), c.block}
 		if shape[k] != c.dims || typ[k] != jlm.TypeF32 {
@@ -74,7 +74,7 @@ func TestD1OmniStatesItsAudio(t *testing.T) {
 	}
 	stored := []string{gs.Entry(), gs.Head()}
 	for i := range tw.Chain {
-		stored = append(stored, gs.Graph(i))
+		stored = append(stored, gs.Block(i))
 	}
 	for _, raw := range stored {
 		g, err := graph.DecodeUnverified([]byte(raw), -1)

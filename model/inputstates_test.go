@@ -6,8 +6,8 @@ import (
 )
 
 // TestInputsAreToldApartByWhatTheyCarry holds the invariant the encode path
-// rests on: an input states NOTHING about which run reads it. A picture and a
-// pair of frames go to the same run of blocks, and what tells them apart
+// rests on: an input states NOTHING about which program reads it. A picture and a
+// pair of frames go to the same program and blocks, and what tells them apart
 // there is what each states it carries, so a reader that asks anything else
 // sends a picture down the pair's path.
 //
@@ -18,8 +18,8 @@ import (
 // inputs of one run apart is what they carry, which is what this reads.
 func TestInputsAreToldApartByWhatTheyCarry(t *testing.T) {
 	img := image.NewRGBA(image.Rect(0, 0, 8, 8))
-	// The inputs one run of blocks encodes. A clip is not among them: it is
-	// handed to its own run by the caller that builds its span, not chosen by
+	// The inputs one program encodes. A clip is not among them: it is
+	// handed to its own program by the caller that builds its span, not chosen by
 	// reading anything off the source.
 	srcs := []struct {
 		name string

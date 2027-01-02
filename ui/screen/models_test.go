@@ -22,7 +22,7 @@ func writeStaleContainer(t *testing.T, path string, version uint32) {
 }
 
 // writeHeader writes a container header: the magic, the version and, when
-// images is set, the non-zero fields catalog.HasStatedRun reads.
+// images is set, the non-zero fields catalog.TakesPictures reads.
 func writeHeader(t *testing.T, path string, version uint32, images bool) {
 	t.Helper()
 	b := make([]byte, 256)

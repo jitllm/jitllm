@@ -1057,7 +1057,7 @@ func stateConvRuns(o graph.Op, c *Context) ([]Prim, error) {
 	// word is the descriptor's word at a+b*n; the n and run are the step's
 	// live rows and a run clamped to them.
 	type at struct{ n, run, start, count int }
-	runOf := func(x *exprs, j int) at {
+	rowRunOf := func(x *exprs, j int) at {
 		n := x.load(desc, x.u(0))
 		j = x.op(OpMin, U, j, x.op(OpSub, U, x.op(OpMax, U, n, x.u(1)), x.u(1)))
 		word := func(a, b, j int) int {
@@ -1108,7 +1108,7 @@ func stateConvRuns(o graph.Op, c *Context) ([]Prim, error) {
 	word := func(a, b, j int) int {
 		return x.load(desc, x.op(OpAdd, U, x.op(OpAdd, U, x.u(uint32(a)), x.op(OpMul, U, n, x.u(uint32(b)))), j))
 	}
-	a := runOf(&x, word(1, 6, rr))
+	a := rowRunOf(&x, word(1, 6, rr))
 	// The row's entry in the order list; tap t reads the sequence's place
 	// t*D past the entry's own, less H.
 	pos := word(1, 5, rr)
@@ -1134,7 +1134,7 @@ func stateConvRuns(o graph.Op, c *Context) ([]Prim, error) {
 	// times its rows.
 	var w exprs
 	j, wc := w.coord(0), w.coord(1)
-	wa := runOf(&w, j)
+	wa := rowRunOf(&w, j)
 	// The window's row wr after the run: place count+wr of its sequence.
 	wv, to := make([]int, H), make([]int, H)
 	for wr := range H {
@@ -1161,7 +1161,7 @@ func stateConvRuns(o graph.Op, c *Context) ([]Prim, error) {
 		qword := func(a, b, j int) int {
 			return q.load(desc, q.op(OpAdd, U, q.op(OpAdd, U, q.u(uint32(a)), q.op(OpMul, U, qn, q.u(uint32(b)))), j))
 		}
-		qa := runOf(&q, qword(1, 6, qword(1, 4, ee)))
+		qa := rowRunOf(&q, qword(1, 6, qword(1, 4, ee)))
 		local := q.op(OpSub, U, ee, qa.start)
 		qv := value(&q, qa, q.op(OpAdd, U, q.op(OpAdd, U, local, q.u(1)), qr), byEntry(&q, qa, q.op(OpAdd, U, q.op(OpAdd, U, ee, q.u(1)), qr)), qc)
 		qto := q.op(OpAdd, U, q.op(OpAdd, U, q.op(OpMul, U, ee, q.u(uint32(cw.stride))), q.u(uint32(cw.off))),
@@ -1182,7 +1182,7 @@ func stateConvRuns(o graph.Op, c *Context) ([]Prim, error) {
 	}
 	var k exprs
 	kj, kc := k.coord(0), k.coord(1)
-	ka := runOf(&k, kj)
+	ka := rowRunOf(&k, kj)
 	ks := make([]PrimStore, H)
 	for kr := range H {
 		kv := k.load(0, k.op(OpAdd, U, k.op(OpMul, U, k.op(OpAdd, U, k.op(OpMul, U, kj, k.u(uint32(H))), k.u(uint32(kr))), k.u(uint32(C))), kc))

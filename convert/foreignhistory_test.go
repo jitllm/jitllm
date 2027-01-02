@@ -54,7 +54,7 @@ func TestAForeignHistoryIsReadByTheModelsBlockNumber(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g, _, err := blockGraphOf(c, s, local, base+local, jlm.OwnerTokens, recipe, used, jinja.NewDict(), names, nil)
+	g, _, err := blockGraphOf(c, s, local, base+local, ownTokens, recipe, used, jinja.NewDict(), names, nil)
 	if err != nil {
 		t.Fatalf("the run's second block: %v", err)
 	}

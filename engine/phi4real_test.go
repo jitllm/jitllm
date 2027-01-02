@@ -22,7 +22,7 @@ import (
 // IMAGE...): the NaFlex grid the processor's, every sample within one 8-bit
 // step, the projector's rows within 1e-2; then each card, every block and
 // half of them, within twice the CPU device's distance on the photo
-// (towerRunsOnTheCard, whose violation is a grey picture). The violation:
+// (pictureInputRunsOnTheCard, whose violation is a grey picture). The violation:
 // the position table resized with its corners aligned rather than at
 // half-pixel centres. 15B of text: scripts/cap 24G.
 func TestPhi4RealMatchesTransformers(t *testing.T) {
@@ -51,11 +51,11 @@ func TestPhi4RealMatchesTransformers(t *testing.T) {
 		return img
 	}
 	tg := pixelGraphs(m)
-	gsOf := tableOf(m, jlm.ReadsPixels)
+	gsOf := tableOf(m, jlm.FrontInputPixels)
 	if at := storedAttrsOf(t, gsOf.Entry(), graph.OpPosResample); at.Chain != graph.ChainHalfPixel {
-		t.Fatalf("the tower's entry resamples no position table at half-pixel centres: %v", at.Chain)
+		t.Fatalf("the picture input's entry resamples no position table at half-pixel centres: %v", at.Chain)
 	}
-	aligned := func() *model.RunGraphs {
+	aligned := func() *model.InputGraphs {
 		// Plain bilinear: on a grid past the table's side, where antialiasing
 		// changes nothing, the corners alone move it.
 		undo := storedEdit(t, gsOf.Entry, gsOf.SetEntry, func(g *graph.Graph) int {
@@ -68,7 +68,7 @@ func TestPhi4RealMatchesTransformers(t *testing.T) {
 			}
 			return n
 		})
-		bad, err := m.BuildRun(jlm.ReadsPixels, 0)
+		bad, err := m.BuildInput(jlm.FrontInputPixels)
 		undo()
 		if err != nil {
 			t.Fatal(err)
@@ -94,7 +94,7 @@ func TestPhi4RealMatchesTransformers(t *testing.T) {
 			img := readPNG(pic.path)
 			s := testInstance(t, m, 64, opts...)
 			defer s.Close()
-			px, sq := towerPixels(t, s, img)
+			px, sq := inputPixels(t, s, img)
 			if sq.Gw != g.GW || sq.Gh != g.GH {
 				t.Fatalf("a %dx%d grid, the processor's %dx%d", sq.Gw, sq.Gh, g.GW, g.GH)
 			}
@@ -120,11 +120,11 @@ func TestPhi4RealMatchesTransformers(t *testing.T) {
 			if len(rows) != len(emb) || math.IsNaN(ne) || ne > 1e-2 {
 				t.Fatalf("%d values at NMSE %.3e from transformers' %d (bound 1e-2)", len(rows), ne, len(emb))
 			}
-			pixelSeg(m).Graphs = aligned
+			setPixelGraphs(m, aligned)
 			bs := testInstance(t, m, 64, opts...)
 			bad, err := testEncodePicture(bs, img)
 			bs.Close()
-			pixelSeg(m).Graphs = tg
+			setPixelGraphs(m, tg)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -141,7 +141,7 @@ func TestPhi4RealMatchesTransformers(t *testing.T) {
 	if photoEmb == nil {
 		t.Fatal("the photo's arm did not run")
 	}
-	towerRunsOnTheCard(t, m, readPNG(photo), photoEmb, 0, opts...)
+	pictureInputRunsOnTheCard(t, m, readPNG(photo), photoEmb, 0, opts...)
 }
 
 // storedAttrsOf is the attributes of the first op of kind k in a stored

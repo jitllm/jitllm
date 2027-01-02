@@ -18,8 +18,8 @@ func TestOneRangeIsTheCyclicScan(t *testing.T) {
 	}
 }
 
-// TestTheOrderRunsItsRangesThenGoesRound: an input's blocks, then the
-// text's, which repeat. From the input's block 40, its blocks run so far
+// TestTheOrderRunsItsRangesThenGoesRound: the blocks an input's rows cross, then the
+// text's, which repeat. From the block the input's rows cross 40, its blocks run so far
 // are not run again; the text's are reached after the input's rest, the
 // text's last furthest; the head after the text's last block.
 func TestTheOrderRunsItsRangesThenGoesRound(t *testing.T) {
@@ -37,7 +37,7 @@ func TestTheOrderRunsItsRangesThenGoesRound(t *testing.T) {
 		t.Errorf("the head from %v: %d, want 64", at, got)
 	}
 	if got := o.NextUse(36, At{1, 10}); got != Never {
-		t.Errorf("an input's block during the text: %d, want Never", got)
+		t.Errorf("a block an input's rows cross during the text: %d, want Never", got)
 	}
 	if got := o.NextUse(5, At{1, 10}); got != 31 {
 		t.Errorf("a text block behind the text's cursor: %d, want 31 (round the text)", got)

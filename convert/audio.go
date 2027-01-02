@@ -144,19 +144,13 @@ func audioOf(f *meta.File, nVis uint32, taken map[string]bool, supplied []byte) 
 		}
 	}
 	out = append(out, lay.frontTables(a)...)
-	// A clip's blocks are the other blocks' inventory, like a picture's:
-	// which inventory binds a tensor is which file it was read from, and its
-	// graphs are built over that one.
-	for i := range out {
-		out[i].Owner = jlm.OwnerOther
-	}
 	if err := quantizeTower(out); err != nil {
 		return nil, nil, err
 	}
 	// The clip's statement reads no source keys yet: an expression that asks
 	// for one is undefined and refused, never silently zero.
 	took, tookDone := towerTakes(taken, proj)
-	a.Graphs = &jlm.BlockGraphs{}
+	a.Graphs = &runGraphs{}
 	if a.Statement, err = st.Statement.stateOf("convert/projectors.json", newSource(&jlm.Source{Tensors: out}), a.Graphs, a.Projector, audioGeom(a),
 		jinja.NewDict(), took, false, audioRunConfig(a), int(nVis)); err != nil {
 		return nil, nil, fmt.Errorf("convert: the audio tower: %w", err)
@@ -164,7 +158,7 @@ func audioOf(f *meta.File, nVis uint32, taken map[string]bool, supplied []byte) 
 	tookDone()
 	// What the entry needs of the samples themselves goes on the run's own
 	// statement, so a reader asks the run rather than the record this front
-	// is held in (jlm.Statement.Rate).
+	// is held in (inputStatement.Rate).
 	a.Statement.Rate, a.Statement.Hop, a.Statement.MostSamples = a.SampleRate, a.Hop, a.MaxSamples
 	if err := a.Statement.Valid(); err != nil {
 		return nil, nil, fmt.Errorf("convert: the audio tower: %w", err)

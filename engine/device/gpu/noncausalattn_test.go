@@ -2,7 +2,7 @@ package gpu
 
 import "testing"
 
-// TestVisionAttentionAlwaysChunksOverBudget: a vision block whose score planes
+// TestVisionAttentionAlwaysChunksOverBudget: a block a picture runs through whose score planes
 // exceed the budget takes its attention in query chunks whatever its row
 // count factors into -- the chunk a multiple of 16 and of both tiles, its
 // planes inside the budget, and the scratch's rows whole chunks. Kimi-VL's
@@ -59,7 +59,7 @@ func TestVisionAttentionAlwaysChunksOverBudget(t *testing.T) {
 	if ar := old(5108, 16, sstride, 64, 64); check(ar, 5108, 5108, 16, sstride, 64, 64) == "" {
 		t.Fatalf("the earlier rule chunks 5108 rows (%d): the gate cannot see the whole-plane fallback", ar)
 	}
-	// And a tower that fits takes its rows in one pass, unrounded.
+	// And a picture input that fits takes its rows in one pass, unrounded.
 	if ar, cr := planeChunk(1024, 4, 1024+maxKeyTile, 64, 64, maxPlaneBudget); ar != 1024 || cr != 1024 {
 		t.Fatalf("1024 rows that fit the budget took chunks of %d over %d", ar, cr)
 	}

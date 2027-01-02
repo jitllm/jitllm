@@ -12,7 +12,7 @@ import (
 
 // TestComposedCPUPad widens rows of ragged widths with zeros to the next
 // whole block (and a whole block to the next) on the CPU, then reads them by
-// a matrix stored that wide whose padded columns are not zero, as the tower
+// a matrix stored that wide whose padded columns are not zero, as the picture input
 // block reads a row narrower than its matrices: the product is the matrix's
 // first columns' alone, held to the oracle. A pad whose tail repeats the
 // row's last element is the violation.
@@ -28,7 +28,7 @@ func TestComposedCPUPad(t *testing.T) {
 		for _, rows := range []int{1, 5} {
 			b := graph.New()
 			x := b.In("x", w)
-			b.Out(b.MatVec(b.Pad(x, p), jlm.RoleVAttnQ, E))
+			b.Out(b.MatVec(b.Pad(x, p), jlm.RoleAttnQ, E))
 			gr := b.G
 			in := RandRow(rng, rows*w, 1)
 			wt := RandRow(rng, E*p, 1/math.Sqrt(float64(w)))
@@ -42,8 +42,8 @@ func TestComposedCPUPad(t *testing.T) {
 					want[r*E+e] = float32(s)
 				}
 			}
-			roles := map[jlm.Role][]float32{jlm.RoleVAttnQ: wt}
-			formats := map[jlm.Role]jlm.Type{jlm.RoleVAttnQ: jlm.TypeF32}
+			roles := map[jlm.Role][]float32{jlm.RoleAttnQ: wt}
+			formats := map[jlm.Role]jlm.Type{jlm.RoleAttnQ: jlm.TypeF32}
 			step := Step{Rows: rows, Page: 64, Keys: 1, ActWindow: 32}
 			run := func(r *Registry) ([]float32, error) {
 				_, codes, err := r.Form(Request{Graph: gr, Formats: formats, Step: step, Device: dev})

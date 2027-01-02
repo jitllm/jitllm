@@ -15,7 +15,7 @@ import (
 )
 
 // kimodoMotion is the one Kimodo container: the encoder, with the
-// SOMA denoiser as its tower.
+// SOMA denoiser as its picture input.
 func kimodoMotion(t *testing.T) string {
 	return kimodoContainer(t, "kimodo-soma-test", "Kimodo-SOMA-RP-v1")
 }
@@ -24,7 +24,7 @@ func kimodoMotion(t *testing.T) string {
 // lowers into a step's graphs -- an entry over the windows of the longest
 // motion's rows, one block for each layer of both stages, a head of a row
 // per window row -- and a readout of a row per frame, each verified
-// against the tensors it binds; the denoiser's blocks are tower blocks
+// against the tensors it binds; the denoiser's blocks are blocks a picture runs through
 // after the text's.
 func TestKimodoMotionLowers(t *testing.T) {
 	m, err := model.Open(kimodoMotion(t))
@@ -32,10 +32,10 @@ func TestKimodoMotionLowers(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	seg, mg := segOf(m, jlm.ReadsRows), rowsGraphs(m)
-	mo := statedOf(m, jlm.ReadsRows)
+	seg, mg := inputRecOf(m, jlm.FrontInputRows), rowsGraphs(m)
+	mo := statedOf(m, jlm.FrontInputRows)
 	if mo == nil || mg == nil || mo.Asks == nil {
-		t.Fatalf("the run reading rows states %v and lowered to %v", mo != nil, mg != nil)
+		t.Fatalf("the input reading rows states %v and lowered to %v", mo != nil, mg != nil)
 	}
 	blocks := int(seg.Blocks)
 	rows := int(mo.Asks.Windows) * (int(mo.CondRows) + 2 + int(mo.ReadoutRows))
@@ -43,7 +43,7 @@ func TestKimodoMotionLowers(t *testing.T) {
 		t.Fatalf("%d blocks of %d over %d rows (want %d), head %v, readout %v",
 			len(mg.Blocks), blocks, mg.Rows, rows, mg.Head != nil, mg.Classes[model.StatedReadout].Entry[0] != nil)
 	}
-	if got := len(m.Layers) - m.RunBase(); got != blocks {
+	if got := len(m.Layers) - m.HistoryBlocks(); got != blocks {
 		t.Fatalf("%d run layers after the model's, want %d", got, blocks)
 	}
 	out := mg.Classes[model.StatedReadout].Entry[0].Values[mg.Classes[model.StatedReadout].Entry[0].Out[0]]
@@ -126,8 +126,8 @@ func runKimodoMotion(t *testing.T, s *Instance, c *kimodoMotionCase, every bool,
 	if _, err := s.motionBegin(&req); err != nil {
 		t.Fatal(err)
 	}
-	mr := runOf(s, jlm.ReadsRows).steps
-	at := int(mr.mo.ReadoutRows * uint32(mr.outw))
+	mr := inputOf(s, jlm.FrontInputRows).steps
+	at := mr.mo.ReadoutRows * mr.outw
 	copy(mr.in[at:at+int(mr.mo.CondWidth)], c.Feat)
 	for i, ts := range c.Timesteps {
 		if got := mr.timestep(i); got != ts {
@@ -136,14 +136,14 @@ func runKimodoMotion(t *testing.T, s *Instance, c *kimodoMotionCase, every bool,
 	}
 	defer s.fr.Enter()()
 	for i := c.Steps - 1; i >= 0; i-- {
-		if err := runOf(s, jlm.ReadsRows).steps.step(i); err != nil {
+		if err := inputOf(s, jlm.FrontInputRows).steps.step(i); err != nil {
 			t.Fatal(err)
 		}
 		if check != nil {
 			check(c.Steps-1-i, mr.in[:c.Frames*int(uint32(mr.outw))])
 		}
 	}
-	r, err := runOf(s, jlm.ReadsRows).steps.readout()
+	r, err := inputOf(s, jlm.FrontInputRows).steps.readout()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,8 +156,8 @@ func runKimodoMotion(t *testing.T, s *Instance, c *kimodoMotionCase, every bool,
 // blocks run on the CPU device over the step input motionBegin wrote.
 func motionRootStage(t *testing.T, s *Instance, c *kimodoMotionCase) [][]float32 {
 	t.Helper()
-	mr := runOf(s, jlm.ReadsRows).steps
-	tr, tg := runOf(s, jlm.ReadsRows), rowsGraphs(s.m)
+	mr := inputOf(s, jlm.FrontInputRows).steps
+	tr, tg := inputOf(s, jlm.FrontInputRows), rowsGraphs(s.m)
 	mr.stepWords(c.Steps - 1)
 	defer s.fr.Enter()()
 	cl := tg.Classes[0]
@@ -171,7 +171,7 @@ func motionRootStage(t *testing.T, s *Instance, c *kimodoMotionCase) [][]float32
 	// The reference numbers come off the GOLDEN -- the root prediction it
 	// holds is three branches of a frame's root each -- and the counts off
 	// the run. Neither is the engine's own bookkeeping.
-	nl := int(blocksOf(s.m, jlm.ReadsRows)) / 2
+	nl := int(blocksOf(s.m, jlm.FrontInputRows)) / 2
 	width := 0
 	for b := 0; b <= nl; b++ {
 		g := tg.Blocks[b]
@@ -186,7 +186,13 @@ func motionRootStage(t *testing.T, s *Instance, c *kimodoMotionCase) [][]float32
 		}
 		cur, width = out, o.Width
 	}
-	R, E, RD := int(mr.mo.CondRows)+2+c.Frames, int(embdOf(s.m, jlm.ReadsRows)), len(c.RootPred)/(3*c.Frames)
+	// The root stage's last block leaves each row's hidden columns and the
+	// root after them: the root is its last RD columns.
+	R, RD := int(mr.mo.CondRows)+2+c.Frames, len(c.RootPred)/(3*c.Frames)
+	if RD <= 0 || width <= RD {
+		t.Fatalf("the root stage leaves rows of %d columns, the golden's root %d", width, RD)
+	}
+	E := width - RD
 	var wins [][]float32
 	for w := range mr.windows {
 		var p []float32
@@ -274,7 +280,7 @@ func TestKimodoMotionMatchesThePublisher(t *testing.T) {
 	defer m.Close()
 	s := testInstance(t, m, 256)
 	defer s.Close()
-	mo := statedOf(m, jlm.ReadsRows)
+	mo := statedOf(m, jlm.FrontInputRows)
 	for _, name := range []string{"walk", "two", "empty", "long"} {
 		c := cs[name]
 		if c == nil {
@@ -299,13 +305,13 @@ func TestKimodoMotionMatchesThePublisher(t *testing.T) {
 					}
 				}
 			})
-			ex := motionNMSE(runOf(s, jlm.ReadsRows).steps.in[:len(c.X)], c.X)
+			ex := motionNMSE(inputOf(s, jlm.FrontInputRows).steps.in[:len(c.X)], c.X)
 			if !(ex <= kimodoMotionBound) {
 				t.Fatalf("%s: the last x at NMSE %.3e from the publisher's", what, ex)
 			}
 			eo := motionAgainst(t, what, r, c, kimodoMotionBound)
 			t.Logf("%s: %d frames, %d steps, %d windows: x NMSE worst %.3e over its steps, last %.3e; decoded worst %.3e",
-				what, c.Frames, c.Steps, runOf(s, jlm.ReadsRows).steps.windows, worst, ex, eo)
+				what, c.Frames, c.Steps, inputOf(s, jlm.FrontInputRows).steps.windows, worst, ex, eo)
 		}
 		if c.RootPred == nil {
 			continue
@@ -315,7 +321,7 @@ func TestKimodoMotionMatchesThePublisher(t *testing.T) {
 			if _, err := s.motionBegin(&req); err != nil {
 				t.Fatal(err)
 			}
-			copy(runOf(s, jlm.ReadsRows).steps.in[int(mo.ReadoutRows)*int(outOf(m, jlm.ReadsRows)):], c.Feat)
+			copy(inputOf(s, jlm.FrontInputRows).steps.in[int(mo.ReadoutRows)*int(outOf(m, jlm.FrontInputRows)):], c.Feat)
 			wins := motionRootStage(t, s, c)
 			n := len(c.RootPred) / 3
 			branch := []int{0, 2}
@@ -341,7 +347,7 @@ func TestKimodoMotionMatchesThePublisher(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ex := motionNMSE(runOf(s, jlm.ReadsRows).steps.in[:len(c.X)], c.X)
+	ex := motionNMSE(inputOf(s, jlm.FrontInputRows).steps.in[:len(c.X)], c.X)
 	eo := motionAgainst(t, "walk from its text", got, c, 1e-3)
 	t.Logf("walk from its text through the encoder: the last x at NMSE %.3e, decoded worst %.3e", ex, eo)
 	if !(ex <= 1e-3) {
@@ -377,12 +383,12 @@ func TestKimodoPromptMatchesThePublisher(t *testing.T) {
 	defer m.Close()
 	s := testInstance(t, m, 256)
 	defer s.Close()
-	if err := readyOf(s, jlm.ReadsRows); err != nil {
+	if err := readyOf(s, jlm.FrontInputRows); err != nil {
 		t.Fatal(err)
 	}
 	changed, differ := 0, 0
 	for _, c := range g.Prompts {
-		got, err := runOf(s, jlm.ReadsRows).steps.promptOf(c.Text)
+		got, err := inputOf(s, jlm.FrontInputRows).steps.promptOf(c.Text)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -426,7 +432,7 @@ func TestKimodoMotionRunsOnTheCard(t *testing.T) {
 	defer m.Close()
 	host := testInstance(t, m, 256)
 	want := runKimodoMotion(t, host, c, false, nil, nil)
-	bound := max(1e-5, 3*motionNMSE(runOf(host, jlm.ReadsRows).steps.in[:len(c.X)], c.X))
+	bound := max(1e-5, 3*motionNMSE(inputOf(host, jlm.FrontInputRows).steps.in[:len(c.X)], c.X))
 	host.Close()
 	nb := len(rowsGraphs(m).Blocks)
 	for _, dev := range stepDevices() {
@@ -438,14 +444,14 @@ func TestKimodoMotionRunsOnTheCard(t *testing.T) {
 			defer gd.Close()
 			for _, blocks := range []int{nb, nb / 2} {
 				s := testInstance(t, m, 256)
-				if err := placeRunOn(s, jlm.ReadsRows, gd, devName(dev), blocks); err != nil {
+				if err := placeRangeOn(s, jlm.FrontInputRows, gd, devName(dev), blocks); err != nil {
 					s.Close()
 					t.Fatalf("%d of %d blocks on %s: %v (%s)", blocks, nb, dev, err, gd.Err())
 				}
 				formed := gd.Stats().UnformedAtStep
 				if blocks == nb {
 					runKimodoMotion(t, s, long, false, nil, nil)
-					el := motionNMSE(runOf(s, jlm.ReadsRows).steps.in[:len(long.X)], long.X)
+					el := motionNMSE(inputOf(s, jlm.FrontInputRows).steps.in[:len(long.X)], long.X)
 					t.Logf("%s: the longest motion, %d frames over %d steps: the last x at NMSE %.3e", dev, long.Frames, long.Steps, el)
 					if !(el <= kimodoMotionBound) {
 						t.Fatalf("%s: the longest motion's last x at NMSE %.3e from the publisher's (bound %.0e)", dev, el, kimodoMotionBound)
@@ -453,10 +459,10 @@ func TestKimodoMotionRunsOnTheCard(t *testing.T) {
 				}
 				for _, every := range []bool{false, true} {
 					r := runKimodoMotion(t, s, c, every, nil, nil)
-					ex := motionNMSE(runOf(s, jlm.ReadsRows).steps.in[:len(c.X)], c.X)
+					ex := motionNMSE(inputOf(s, jlm.FrontInputRows).steps.in[:len(c.X)], c.X)
 					eo := motionAgainst(t, dev, r, c, bound)
 					t.Logf("%s: %d of %d blocks, %d windows: the last x at NMSE %.3e, decoded worst %.3e (bound %.1e)",
-						dev, blocks, nb, runOf(s, jlm.ReadsRows).steps.windows, ex, eo, bound)
+						dev, blocks, nb, inputOf(s, jlm.FrontInputRows).steps.windows, ex, eo, bound)
 					if !(ex <= bound) {
 						t.Fatalf("%s: %d of %d blocks: the last x at NMSE %.3e from the publisher's (bound %.1e)", dev, blocks, nb, ex, bound)
 					}
@@ -467,12 +473,12 @@ func TestKimodoMotionRunsOnTheCard(t *testing.T) {
 					runKimodoMotion(t, s, c, false, nil, func(k int, x []float32) {
 						if k == half {
 							moved = true
-							if err := placeRunOn(s, jlm.ReadsRows, gd, devName(dev), 0); err != nil {
+							if err := placeRangeOn(s, jlm.FrontInputRows, gd, devName(dev), 0); err != nil {
 								t.Fatal(err)
 							}
 						}
 					})
-					ex := motionNMSE(runOf(s, jlm.ReadsRows).steps.in[:len(c.X)], c.X)
+					ex := motionNMSE(inputOf(s, jlm.FrontInputRows).steps.in[:len(c.X)], c.X)
 					t.Logf("%s: moved to the CPU device after step %d of %d: the last x at NMSE %.3e", dev, half, c.Steps, ex)
 					if !moved || !(ex <= bound) {
 						t.Fatalf("%s: moved to the CPU device mid-motion (%v): the last x at NMSE %.3e (bound %.1e)", dev, moved, ex, bound)
@@ -481,7 +487,7 @@ func TestKimodoMotionRunsOnTheCard(t *testing.T) {
 				if st := gd.Stats(); st.UnformedAtStep != formed {
 					t.Fatalf("%d of the denoiser's parts formed at a step on %s, not at the placement", st.UnformedAtStep-formed, dev)
 				}
-				if err := placeRunOn(s, jlm.ReadsRows, gd, devName(dev), 0); err != nil {
+				if err := placeRangeOn(s, jlm.FrontInputRows, gd, devName(dev), 0); err != nil {
 					s.Close()
 					t.Fatal(err)
 				}
@@ -516,7 +522,7 @@ func TestKimodoMotionPages(t *testing.T) {
 		defer s.Close()
 		first = runKimodoMotion(t, s, c, false, nil, nil).Rows
 		if spoil {
-			l := &m.Layers[m.RunBase()]
+			l := &m.Layers[m.HistoryBlocks()]
 			qs, _, _ := s.fr.Span(l.Mats[0].T.E)
 			if len(qs) == 0 {
 				t.Fatal("the denoiser's first block is not resident after a motion")
@@ -543,7 +549,7 @@ func TestKimodoMotionPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	page := uint64(0)
-	for li := m.RunBase(); li < len(m.Layers); li++ {
+	for li := m.HistoryBlocks(); li < len(m.Layers); li++ {
 		page = max(page, m.Container.PageBytes(li))
 	}
 	m.Close()
@@ -580,7 +586,7 @@ func TestKimodoMotionStepDoesNotAllocate(t *testing.T) {
 		t.Fatal("VIOLATION: the motion's start, which tokenizes its text, counted no allocation")
 	}
 	defer s.fr.Enter()()
-	mr := runOf(s, jlm.ReadsRows).steps
+	mr := inputOf(s, jlm.FrontInputRows).steps
 	step := func() {
 		if err := mr.step(c.Steps - 1); err != nil {
 			t.Fatal(err)

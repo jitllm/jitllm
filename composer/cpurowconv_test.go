@@ -30,20 +30,20 @@ func TestComposedCPURowConv(t *testing.T) {
 			b := graph.NewBlock(-1)
 			in := b.In("x", C)
 			b.Out(b.Emit(graph.OpRowConv, []graph.ValueID{in}, []graph.Result{{Name: "conv", Width: C}},
-				[]graph.Binding{{Role: jlm.RoleADW, K: T, Rows: C}}, graph.Attrs{Taps: T}, nil, nil)[0])
-			_, codes, err := Default().Form(Request{Graph: b.G, Formats: map[jlm.Role]jlm.Type{jlm.RoleADW: jlm.TypeF32},
+				[]graph.Binding{{Role: jlm.RoleConvDW, K: T, Rows: C}}, graph.Attrs{Taps: T}, nil, nil)[0])
+			_, codes, err := Default().Form(Request{Graph: b.G, Formats: map[jlm.Role]jlm.Type{jlm.RoleConvDW: jlm.TypeF32},
 				Step: Step{Rows: R, Page: 64, Keys: 1, ActWindow: 32}, Device: cpuDevice(hostArm()), Apart: true})
 			if err != nil {
 				t.Fatal(err)
 			}
 			pos := make([]uint32, R+1)
 			pos[0] = live
-			got, err := runCPUBound(hostArm(), codes, x, R*C, [3][]uint32{}, map[jlm.Role][]float32{jlm.RoleADW: w},
+			got, err := runCPUBound(hostArm(), codes, x, R*C, [3][]uint32{}, map[jlm.Role][]float32{jlm.RoleConvDW: w},
 				func(o Operand) []uint32 {
 					switch {
 					case o.Name == "rope.pos":
 						return pos
-					case o.Kind == OperandWeight && o.Role == jlm.RoleADW:
+					case o.Kind == OperandWeight && o.Role == jlm.RoleConvDW:
 						return f32Words(w)
 					}
 					return nil
@@ -93,8 +93,8 @@ func TestComposedCPURowConvWindows(t *testing.T) {
 			b := graph.NewBlock(-1)
 			in := b.In("x", C)
 			b.Out(b.Emit(graph.OpRowConv, []graph.ValueID{in}, []graph.Result{{Name: "conv", Width: C}},
-				[]graph.Binding{{Role: jlm.RoleADW, K: T, Rows: C}}, graph.Attrs{Taps: T, RowWindows: true}, nil, nil)[0])
-			_, codes, err := Default().Form(Request{Graph: b.G, Formats: map[jlm.Role]jlm.Type{jlm.RoleADW: jlm.TypeF32},
+				[]graph.Binding{{Role: jlm.RoleConvDW, K: T, Rows: C}}, graph.Attrs{Taps: T, RowWindows: true}, nil, nil)[0])
+			_, codes, err := Default().Form(Request{Graph: b.G, Formats: map[jlm.Role]jlm.Type{jlm.RoleConvDW: jlm.TypeF32},
 				Step: Step{Rows: R, Page: 64, Keys: 1, ActWindow: 32}, Device: cpuDevice(hostArm()), Apart: true})
 			if err != nil {
 				t.Fatal(err)
@@ -112,14 +112,14 @@ func TestComposedCPURowConvWindows(t *testing.T) {
 				lo, hi := win(r)
 				desc[r*RowWords+RowStart], desc[r*RowWords+RowEnd], desc[r*RowWords+RowWrite] = uint32(lo), uint32(hi), uint32(first+r)
 			}
-			got, err := runCPUBound(hostArm(), codes, x, R*C, [3][]uint32{}, map[jlm.Role][]float32{jlm.RoleADW: w},
+			got, err := runCPUBound(hostArm(), codes, x, R*C, [3][]uint32{}, map[jlm.Role][]float32{jlm.RoleConvDW: w},
 				func(o Operand) []uint32 {
 					switch {
 					case o.Name == "rope.pos":
 						return pos
 					case o.Kind == OperandTable && o.Table == TableWindows:
 						return desc
-					case o.Kind == OperandWeight && o.Role == jlm.RoleADW:
+					case o.Kind == OperandWeight && o.Role == jlm.RoleConvDW:
 						return f32Words(w)
 					}
 					return nil

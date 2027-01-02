@@ -51,7 +51,7 @@ func TestExpertFlushTime(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer fr.Close()
-		first := int(m.Container.H.NBlocks) + int(m.Container.H.NRunBlocks)
+		first := int(m.Container.H.NBlocks)
 		var n uint64
 		t0 := time.Now()
 		for i := 0; i < 1500; i++ {

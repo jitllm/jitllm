@@ -15,7 +15,7 @@ import (
 // than skips if the budget does not evict.
 func TestConcurrentDecodeOnAnEvictingContainer(t *testing.T) {
 	probe, _ := hybridModelOpt(t, hyOpt{moe: true, layers: 8, manyExp: true})
-	page := probe.Container.H.PageSize
+	page := probe.Container.LargestPage()
 	probe.Close()
 	m, openOpts2 := hybridModelOpt(t, hyOpt{moe: true, layers: 8, manyExp: true, budget: 3 * page})
 	defer m.Close()

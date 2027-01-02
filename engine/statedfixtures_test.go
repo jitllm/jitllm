@@ -11,7 +11,7 @@ import (
 	"github.com/jitllm/jitllm/format/jlm"
 )
 
-// sideInputsSuffix names a inRun fixture restated with per-layer inputs and
+// sideInputsSuffix names a picture fixture restated with per-layer inputs and
 // an embedding norm (withSideInputs): Qwen3-VL's deepstack taps and Gemma 3n's
 // per-layer inputs in one side input, which front.json states as the taps'
 // zero rows joined to the per-layer rows, and an RMS norm over the token
@@ -66,7 +66,7 @@ func statedSource(path string) (src, suffix string, ok bool) {
 }
 
 // censusRestated are the restated fixtures, relative to the model directory,
-// the census converts and the sweeps run, each with its tower where the
+// the census converts and the sweeps run, each with its picture input where the
 // fixture has one: the statements no other model takes.
 func censusRestated() []string {
 	return []string{"synth-qwen3vl.gguf" + sideInputsSuffix}

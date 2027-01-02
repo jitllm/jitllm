@@ -239,7 +239,7 @@ func picture(c color.RGBA) image.Image {
 // TestPicturePromptsAreRows: chats with a picture each, on sessions with
 // stores of their own, are seeded and asked a follow-up turn; the follow-ups,
 // admitted together, restore through the picture's rows by its key (so no
-// tower block runs for them), feed the rest as rows of the step loop and come
+// block a picture runs through runs for them), feed the rest as rows of the step loop and come
 // out as the same pair does on a model with no step loop.
 func TestPicturePromptsAreRows(t *testing.T) {
 	names := []string{"synth-gemma4v-vlm.jlm", "synth-qwen2vl-vlm.jlm", "synth-qwen3vl-vlm.jlm"}

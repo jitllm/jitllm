@@ -26,9 +26,19 @@ import (
 // over the instance's pool. Every block step on the CPU is counted served or
 // declined by name (CPUBlockSteps), as the tier counts a card's.
 
-// cpuHeadRefused is the composer's decline of the head on the CPU as the
-// step's error, as blockRefusal is a block's.
-func cpuHeadRefused(why nn.Decline) error {
+// headComposerErr is a head device that keeps the composer's error for a
+// head it formed none of.
+type headComposerErr interface {
+	ComposerErr() error
+}
+
+// headRefused is the composer's decline of the head on the CPU as the
+// step's error, as blockRefusal is a block's, with the composer's own error
+// where the head kept one.
+func (s *Instance) headRefused(why nn.Decline) error {
+	if h, ok := s.heads.(headComposerErr); ok && h.ComposerErr() != nil {
+		return fmt.Errorf("model: the composer does not serve the head on the CPU: %s: %w", nn.DeclineName(int(why)), h.ComposerErr())
+	}
 	return fmt.Errorf("model: the composer does not serve the head on the CPU: %s", nn.DeclineName(int(why)))
 }
 
@@ -79,7 +89,7 @@ func (s *Instance) unmapOwn() {
 // placeLanes composes a new instance's blocks on the CPU: each block of the
 // instance's range no device holds, once, at its placement (cpuCompose).
 func (s *Instance) placeLanes() {
-	// A run's blocks are past the text model's in the one block space.
+	// The blocks an input's rows cross are past the blocks that keep a history.
 	n := max(s.c.NLayer, s.hi, s.heldLo+len(s.layers))
 	var planes [nn.MaxRopeTables][]float32
 	g := s.geomOf(0)
@@ -270,11 +280,11 @@ func (s *Instance) specOf(li int, g *graph.Graph) nn.BlockSpec {
 	p.Source, p.Graph, p.SideOff = g, &gr, sideAtBinding(&gr)
 	formats := map[jlm.Role]jlm.Type{}
 	f := s.m.Composing()
-	if li >= s.m.RunBase() {
-		formats = s.m.RunFormats(g)
+	if li >= s.m.HistoryBlocks() {
+		formats = s.m.Formats(g)
 	}
 	for _, o := range g.Ops {
-		if li >= s.m.RunBase() {
+		if li >= s.m.HistoryBlocks() {
 			break
 		}
 		for _, w := range o.Weight {
@@ -312,7 +322,7 @@ func (s *Instance) specOf(li int, g *graph.Graph) nn.BlockSpec {
 	k := c.LayerKind(li)
 	p.Bidir = k.Attends() && !s.m.Composing().BlockGraph(li).AttendNoRuns() || k.Recurrent() && c.NonCausal
 	if k.Recurrent() && c.NonCausal {
-		p.Run = geo.maxSeq
+		p.BidirRows = geo.maxSeq
 	}
 	p.Windowed = g.ReadsRowWindows()
 	return p

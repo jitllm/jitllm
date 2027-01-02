@@ -16,7 +16,7 @@ func denseFactsOf(f *jlm.File) graph.Facts {
 	inv := map[jlm.Role]graph.Shape{}
 	for i := range f.Entries() {
 		e := &f.Entries()[i]
-		if e.Block != jlm.DenseBlock || e.Owner != jlm.OwnerOther || e.Index >= 0 {
+		if e.Block != jlm.DenseBlock || ownerOf(e.Role) != ownOther || e.Index >= 0 {
 			continue
 		}
 		sh := graph.Shape{K: e.K()}
@@ -46,7 +46,7 @@ func sourceOfFile(f *jlm.File) *source {
 	for i := range f.Entries() {
 		e := &f.Entries()[i]
 		s.Tensors = append(s.Tensors, jlm.Tensor{Role: e.Role, Block: e.Block, Index: e.Index,
-			Owner: e.Owner, Type: e.Type, NDim: e.NDim, Dims: e.Dims})
+			Type: e.Type, NDim: e.NDim, Dims: e.Dims})
 	}
 	return s
 }
@@ -125,7 +125,7 @@ func statedTowerGraphs(t *testing.T, name string) bool {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	tw, gs := statedFor(f, jlm.ReadsPixels), tableFor(f, jlm.ReadsPixels)
+	tw, gs := statedFor(f, readsPixels), tableFor(f, readsPixels)
 	if tw == nil || gs == nil {
 		t.Fatal("VIOLATION: the run reading pixels states nothing, so this gate proved nothing")
 	}

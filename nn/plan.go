@@ -7,7 +7,7 @@ import (
 
 // What an instance hands a device to place its blocks and parts on.
 
-// Tensors is where a form's weights are read: a block's copy, a tower's
+// Tensors is where a form's weights are read: a block's copy, an input's
 // tensors or the model's own.
 type Tensors interface {
 	// Bytes is the matrix of role r: its bytes, its planes where it is

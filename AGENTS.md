@@ -437,10 +437,12 @@ Further rules for every entry:
   the converter -- not the container, not `model/`, `engine/`, the devices or
   the composer -- holds one (`srcgate.TestNoFamilyCode` over the trees that
   run a model, `srcgate.TestTheContainerNamesNoFamily` over `format/jlm`,
-  where a name reaches a string literal as well as an identifier). A container written
-  before v31 carries its old code as an opaque number, which the migration
-  reads from a table of numbers (`jlm.Stating`, `convert.LegacyStated`); the
-  numbers must not move, since a pre-v31 container's code is read by number.
+  where a name reaches a string literal as well as an identifier). This build
+  reads v40, the container with one block space, and only v40: every other
+  version is refused with a `jlm.VersionError` naming `jitllm convert`, which
+  makes the container again from its GGUF or safetensors source. There are no
+  migrations and no `jitllm upgrade`: a container is reconverted, never
+  migrated.
 - **A projector is a label, written as data**: the container carries the
   name its `convert/projectors.json` entry is keyed by (`jlm.Projector`), and
   `format/jlm` holds no projector's name or constant
@@ -719,7 +721,7 @@ The SSE tier binds the same way on amd64:
 - **Run the WHOLE suite on the SSE host, not a filtered slice**, natively on the
   Atom:
 
-      model.test -test.run 'TestEveryModelRunsSSE|TestGreedyMatchesLlamaCpp|TestBatchMatchesForward|TestPrefillMatchesForward|TestEveryModelRunsGenerated|TestHybridRuns|TestStatedTowerEncodesAPicture'
+      model.test -test.run 'TestEveryModelRunsSSE|TestGreedyMatchesLlamaCpp|TestBatchMatchesForward|TestPrefillMatchesForward|TestEveryModelRunsGenerated|TestHybridRuns|TestAPictureInputEncodesAPicture'
 
 - **The SSE and AVX2 tiers are two transcriptions, not one**: a comparison
   between them pins the KV width and holds the SSE arm to a same-process control
@@ -1065,65 +1067,78 @@ What is not built, each with what shows it:
 Evidence: `.notes/engineering-history/placement.md` ("Scope as it stood in
 AGENTS.md", 15u); `.notes/design/device-sessions.md`.
 
-## There is one model. Vision is not a second one.
+## There is one model. A picture is an input, not a second model.
 
-**A vision tower is a transformer over patches.** Every way the engine once
-treated it as a separate thing (a second GGUF, loader, container, page budget,
-JIT and state) was llama.cpp's technical debt, not a property of the model.
+**A picture is rows over patches, and the blocks it runs through are the
+model's blocks.** Every way the engine once treated them as a separate thing
+(a second GGUF, loader, container, page budget, JIT and state) was
+llama.cpp's technical debt, not a property of the model. Past the converter
+there is no word for a group of blocks
+(`srcgate.TestNoGroupingWordPastTheConverter`).
 
 - **GGUF is the converter's input, so the two-file contract dies at
   conversion**: `jitllm convert model.gguf mmproj.gguf out.jlm`. `model.Open`
-  builds the tower when the container carries one; there is no `OpenTower`
-  and no `-mmproj`. A projector width that does not match the text model is
-  refused at conversion, where there is a file in front of a person.
-- **The converter states the tower; the engine knows no family.** What a
+  lowers the model's inputs when the container carries them; there is no
+  `OpenTower` and no `-mmproj`. A projector width that does not match the
+  text model is refused at conversion, where there is a file in front of a
+  person.
+- **The converter states an input; the engine knows no family.** What a
   family's reference does -- its preprocessing steps, its entry and head as
-  programs of ops, its block's attributes, its picture's markers -- is written
-  into the container at conversion (`jlm.Tower`), and `model.Open` lowers that
-  record into graphs, never switching on `Projector`. A family the converter
-  does not state yet is refused at Open by name.
-- **Two page arrays, one pager.** Vision block i is at
-  `VisDataOff + i*VisPageSize`, because one page size is wrong in both
-  directions; vision blocks occupy `NBlocks..NBlocks+NVisBlocks-1` of one block
-  space, so residency, eviction and the budget (in bytes, `jlm.File.SetBudget`)
-  are written once. The pager does not know a tower exists.
-- **The tower is a segment of the model, run by the one runner**: its blocks are
-  `Model.layers[NBlocks:]`, run through the text runner's block body on the text
-  State's JIT and pool. Two pools on six P-cores is the worst configuration this
-  engine has. `.notes/design/vision-as-blocks.md` is the design.
+  programs of ops, its blocks' attributes, its picture's markers -- is
+  written into the container at conversion: the input's programs are entries
+  of the one front table (`jlm.FrontInputPixels`, `jlm.FrontRows`), whose
+  input op states what a request brings (`graph.Input`) and whose output op
+  where its rows go (`graph.Output`). Every block has a record of its own.
+  `model.Open` lowers those programs into graphs and never switches on
+  `Projector`. A family the converter does not state yet is refused at
+  conversion, naming the statement it lacks.
+- **One page table, one pager.** Every block, the text's and an input's, is
+  one entry of one page table, at its own size (`jlm.File.PageOff`,
+  `PageSize`): a page is its paged tensors' planes, packed. Residency,
+  eviction and the budget (in bytes, `jlm.File.SetBudget`) are written once.
+  The pager does not know what a block reads.
+- **Every block is in the one block space, run by the one runner**: the
+  blocks a picture's rows cross follow the blocks that keep a history
+  (`Config.HistoryBlocks`), on the instance's JIT and pool. Two pools on six
+  P-cores is the worst configuration this engine has.
+  `.notes/design/vision-as-blocks.md` is the design.
 - **A picture is a span of the prompt, not a stage before it**: the prefill
-  encodes it through the tower's instance wherever its rows are not restored
-  (`encodeSpans`). It is named by a `RowsKey` (sha256 over what the tower
-  reads, known before a block runs), so the prefix cache names the rows after
-  it as it names text, and a restore past the picture runs no tower block
-  (`TestTwoTurnImageChatRestoresPastThePicture`).
+  encodes it through the instance wherever its rows are not restored
+  (`Instance.pictureRows`). It is named by a `RowsKey` (sha256 over what its
+  blocks read, known before a block runs), so the prefix cache names the rows
+  after it as it names text, and a restore past the picture runs none of the
+  blocks its rows cross (`TestTwoTurnImageChatRestoresPastThePicture`).
 - **A picture of a size of its own** (`jlm.PreResizeLive`) is encoded in the
   smallest of the squares the entry is formed for at placement, its rows the
   call's live rows (`composer.TestComposedCPUFoldFollowsTheCall`).
-- **The tower runs on the device** through the one placement path
-  (`Instance.offerRange`); a block the device cannot express is declined by the
-  device, never withheld by the model (RULE 8a). A vision block is one
-  submission: bidirectional attention needs every row's k and v first.
-- Gates: `jlm.TestTowerRefusesWhatItCannotRead`, each stater's
+- **Every block runs on the device it is placed on** through the one
+  placement path (`Instance.offerRange`); a block the device cannot express
+  is declined by the device, never withheld by the model (RULE 8a). A block
+  that attends both ways is one submission: it needs every row's k and v
+  first.
+- Gates: `jlm.TestAPictureInputRefusesWhatItCannotRead`, each stater's
   `convert.Test*StatesItsTower` (SmolVLM, Gemma 3, llava, InternVL, Qwen2-VL,
   Qwen2.5-VL, Qwen3.5-VL) and `convert.TestQwen3VLStatesItsTaps`,
-  `TestStatedTowerComposesOnTheCPU`, `TestStatedTowerBlocksArePagedBlocks`,
-  `TestStatedTowerEncodesAPicture`, `TestWarmImageEncodeDoesNotAllocate`,
-  `TestStatedTowerSeesThePicture` and each family's `Test*TowerSeesThePicture`
-  (a blank picture is the violation), `TestTowerBlocksMoveBetweenDevices` (to the
-  CPU and back between pictures, each picture its placement's rows),
-  `TestTowerBlocksGiveTheCardItsBytesBack` (a chained vision or audio tower's
-  blocks moved off, and their instance closed, leave the card at the bytes it
-  held before them; two instances holding one part, the first to close frees
-  nothing), `TestTowerHoldsOneBlocksHistory`, `TestStatedTowerRunsOnTheCard` (every
-  block and a partial seam, against the CPU), `TestQwen2VLTowerMatchesTransformers`
-  (Qwen2-VL's, Qwen2.5-VL's, Qwen3.5-VL's and Qwen3-VL's: the processor's
-  samples, every one, the tower's rows and Qwen3-VL's taps'),
-  `TestQwen2VLTowerRunsOnTheCard` (their grid rotary from the card's own table,
-  Qwen2.5-VL's windows and Qwen3-VL's taps, every block and a half seam),
-  `TestQwen2VLMatchesTransformers`, the M-RoPE gates (`TestMRope*`, the text
-  side on transformers' own tower rows), the real checkpoints against
-  transformers (`TestRealTowersMatchTransformers`: Gemma 4, Gemma 3n and
+  `TestAPictureInputComposesOnTheCPU`, `TestPagingDoesNotChangeTheAnswer`'s
+  `smolvlm` arm, `TestAPictureInputEncodesAPicture`,
+  `TestWarmImageEncodeDoesNotAllocate`, `TestAPictureInputSeesThePicture` and
+  each family's `Test*PictureInputSeesThePicture` (a blank picture is the
+  violation), `TestBlocksMoveBetweenDevices`'s `pictures` arm (to the CPU and
+  back between pictures, each picture its placement's rows),
+  `TestChainedBlocksGiveTheCardItsBytesBack` (chained blocks a picture's or a
+  sound's rows cross, moved off and their instance closed, leave the card at
+  the bytes it held before them; two instances holding one part, the first to
+  close frees nothing), `TestKVIsHeldOnce`'s `pictures` arm,
+  `TestAPictureRunsOnTheCard` (every block and a partial seam, against the
+  CPU), `TestQwen2VLPictureInputMatchesTransformers` (Qwen2-VL's,
+  Qwen2.5-VL's, Qwen3.5-VL's and Qwen3-VL's: the processor's samples, every
+  one, the picture's rows and Qwen3-VL's taps'),
+  `TestQwen2VLPictureRunsOnTheCard` (their grid rotary from the card's own
+  table, Qwen2.5-VL's windows and Qwen3-VL's taps, every block and a half
+  seam), `TestQwen2VLMatchesTransformers`, the M-RoPE gates (`TestMRope*`,
+  the text side on transformers' own picture rows), the real checkpoints
+  against transformers (`TestRealPictureInputsMatchTransformers`: Gemma 4,
+  Gemma 3n and
   Ministral 3's towers; `TestQwenVLRealMatchesTransformers`: the Qwen family's
   and HunyuanOCR's whole models; `TestLFM2VLRealMatchesTransformers`: LFM2-VL's
   tower converted with its publisher's processor config;
@@ -1136,7 +1151,7 @@ JIT and state) was llama.cpp's technical debt, not a property of the model.
   and `composer.TestComposedCPUPosResampleCubic` (a learned table at the
   picture's grid, fast_pos_embed_interpolate and grid_sample's bicubic);
   through the front ends
-  `server.TestImageRequestsMatchTheEngine`, `cmd/jitllm.TestImageRunsThroughTheTower`
+  `server.TestImageRequestsMatchTheEngine`, `cmd/jitllm.TestRunTakesAnImage`
   (a run restored past the picture answers alike) and
   `common/engine.TestAnAttachedPictureReachesTheModel` (a follow-up turn sees
   the picture in its history).

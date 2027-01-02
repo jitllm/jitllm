@@ -142,10 +142,9 @@ A NAME is converted on first use, before either: when no container answers to
 it and `NAME.gguf` (with `mmproj-NAME.gguf` beside it if it has one) or a
 safetensors model `NAME` is in the models folder, `jitllm convert` writes
 `NAME.jlm` into the folder, reporting its write as it goes, and the next run
-finds it. A container of an older version is upgraded in place where a
-migration reaches it (as `jitllm upgrade` does) and converted again from the
-`.gguf` of the same name beside it where none does; a vision container is
-converted again only with its mmproj beside it.
+finds it. A container of another version is converted again from the
+`.gguf` of the same name beside it; one that reads pictures is converted
+again only with its mmproj beside it.
 
 A service started with an API key is used with `-api-key KEY` (default
 `JITLLM_API_KEY`) and refused by name without it. When nothing answers on

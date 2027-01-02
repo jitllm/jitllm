@@ -442,7 +442,7 @@ func (c *PageCache) relax(avail uint64) {
 
 // useBlocks counts n rows run through the instance's blocks as their
 // pages' heat: a use of every text block page, or of every prediction
-// block page for an instance over prediction blocks. A tower's pages count
+// block page for an instance over prediction blocks. An input's pages count
 // a picture each (encodePicture).
 func (s *Instance) useBlocks(n int) {
 	switch {
@@ -463,6 +463,26 @@ func (s *Instance) markPredicting() {
 	for li := s.lo; li < s.hi; li++ {
 		p := s.m.Container.PageOf(li)
 		s.fr.MarkPredicting(p, p+1)
+	}
+}
+
+// markInputPages marks each page only blocks over an input's rows read as
+// counting its own uses (UsePage): a picture heats the blocks it ran and
+// not another input's. A page a text block reads stays counted a token.
+func (s *Instance) markInputPages() {
+	if s.m.Container == nil || len(s.m.Inputs) == 0 {
+		return
+	}
+	text := map[int]bool{}
+	for li := range s.m.Cfg.NLayer {
+		text[s.m.Container.PageOf(li)] = true
+	}
+	for _, in := range s.m.Inputs {
+		for li := in.First; li < in.First+in.NBlocks; li++ {
+			if p := s.m.Container.PageOf(li); !text[p] {
+				s.fr.MarkOwnUses(p, p+1)
+			}
+		}
 	}
 }
 

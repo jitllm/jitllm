@@ -26,14 +26,14 @@ type Span struct {
 	// nil leaves them unnamed, and nothing from them on is cached.
 	Key *RowsKey
 	// Input is an input whose rows the prefill encodes through its
-	// segment, Input.Rows of them, when Embd is nil (Model.PictureSpan,
-	// VideoSpans, ClipSpan): an input is a span of the prompt, not a stage
-	// before it, and one the prefix cache restores past runs no segment
-	// block.
+	// program and blocks, Input.Rows of them, when Embd is nil
+	// (Model.PictureSpan, VideoSpans, ClipSpan): an input is a span of the
+	// prompt, not a stage before it, and one the prefix cache restores past
+	// runs none of its blocks.
 	Input *Input
-	// Deep is an Embd span's tap rows (jlm.StatedTap, Qwen3-VL's deepstack),
+	// Deep is an Embd span's tap rows (the tap programs' rows, Qwen3-VL's deepstack),
 	// [taps][rows][NEmbd]: text block i adds tap i's rows into the span's
-	// after it runs. A picture span's are its tower's.
+	// after it runs. A picture span's are its input's.
 	Deep []float32
 }
 

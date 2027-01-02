@@ -221,7 +221,7 @@ func attachMotion(s *source, dir string, taken map[string]bool, supplied []byte)
 	roles := rolesByName()
 	roleOf := func(n string) (jlm.Role, error) {
 		r, ok := roles[n]
-		if !ok || !r.InRun() {
+		if !ok || !stagedOther(r) {
 			return 0, fmt.Errorf("convert: %s names %q, which is no motion role", by, n)
 		}
 		return r, nil
@@ -235,13 +235,8 @@ func attachMotion(s *source, dir string, taken map[string]bool, supplied []byte)
 		return err
 	}
 	ts = append(ts, tabs...)
-	// A denoiser's blocks are the other blocks' inventory, like a picture's
-	// and a clip's: which inventory binds a tensor is what runs it.
-	for i := range ts {
-		ts[i].Owner = jlm.OwnerOther
-	}
 	took, tookDone := towerTakes(taken, name)
-	m.Graphs = &jlm.BlockGraphs{}
+	m.Graphs = &runGraphs{}
 	if m.Statement, err = st.Statement.stateOf("convert/projectors.json", newSource(&jlm.Source{Tensors: ts}), m.Graphs, Projector{Name: name}, geom, src, took, true, motionRunConfig(m), 0); err != nil {
 		return fmt.Errorf("convert: the motion denoiser: %w", err)
 	}
@@ -259,7 +254,7 @@ func attachMotion(s *source, dir string, taken map[string]bool, supplied []byte)
 		}
 	}
 	// What a request may name and what its buffers are sized by go on the
-	// run's own statement, so a reader asks the run (jlm.Statement.Asks).
+	// run's own statement, so a reader asks the run (inputStatement.Asks).
 	if m.Statement != nil {
 		m.Statement.CondWidth, m.Statement.CondRows, m.Statement.RowParts = m.TextWidth, m.TextRows, m.RowParts
 		m.Statement.Asks = &jlm.Asks{Steps: m.Steps, DefaultSteps: m.DefaultSteps,

@@ -323,7 +323,7 @@ const (
 	// rows' W elements): each element its code times its block's scale. A
 	// primitive.
 	OpWidenQ8Rows
-	// OpPicture is the step's picture as a tower reads its pixels: the
+	// OpPicture is the step's picture as an input reads its pixels: the
 	// decoded samples (the step's picture table, in Pixels' format, rows of
 	// the request's stride in bytes, its width and height in pixels the
 	// request's words) resampled to PicW x PicH by Chain and Filter's taps on
@@ -455,8 +455,26 @@ const (
 	// the coarse ones. A primitive: a coarse stage's rows back onto the fine
 	// ones.
 	OpRowGroupSpread
+	// OpRowsIn is the rows a request hands a program (a denoiser's step
+	// input), stated as the first op of the program that reads them: what a
+	// request may ask (Attrs.Asks) and the conditioning it brings
+	// (Attrs.CondWidth, Attrs.CondRows). A statement op: a program is
+	// lowered without it (Stripped), and no composed graph holds one.
+	OpRowsIn
+	// OpWrite is where a program's rows go, stated as its last op over the
+	// rows it writes (In[0]): Attrs.To names the place, Attrs.Of the block
+	// and Attrs.From the blocks whose rows the program reads, value j of its
+	// inputs being From[j]'s. A statement op, like OpRowsIn.
+	OpWrite
 	numOps
 )
+
+// Statement is whether k only states a program's input or output: the
+// program runs without it (Stripped), Verify refuses a graph holding one,
+// and the composer never sees one.
+func (k OpKind) Statement() bool {
+	return k == OpRowsIn || k == OpWrite
+}
 
 func (k OpKind) String() string {
 	switch k {
@@ -566,6 +584,10 @@ func (k OpKind) String() string {
 		return "row_group_pool"
 	case OpRowGroupSpread:
 		return "row_group_spread"
+	case OpRowsIn:
+		return "rows_in"
+	case OpWrite:
+		return "write"
 	case OpUniform:
 		return "uniform"
 	case OpPut:
@@ -817,7 +839,7 @@ type Value struct {
 // because a strided convolution's rows are ceil(H/stride) * ceil(W/stride) --
 // a ceiling on each side, which no expression in W*H alone can state.
 //
-// Every extent a tower's entry or head derives is of that form: the rows
+// Every extent an input's entry or head derives is of that form: the rows
 // themselves (the identity), a merge's W/S by H/S, a strided convolution's
 // ceilings, a gather's R*S*S, a pair of lines' 2R, an appended row's R+1, a
 // dropped class token's R-1, a frame's R+2, and a count of its own as Mul 0
@@ -1202,7 +1224,7 @@ type Attrs struct {
 	// logit a head in the denominator alone, in place of Weight[0].
 	RowSinks bool
 	// RowWindows makes OpAttend read each row's attended range from the
-	// step's window table, not its history descriptor: a vision tower's
+	// step's window table, not its history descriptor: a picture input's
 	// window attention, a row's keys its window's rows.
 	RowWindows bool
 	// Bound is OpClamp's.
@@ -1320,7 +1342,85 @@ type Attrs struct {
 	// rounded to bfloat16 (composer's normalized).
 	PicBF16   bool
 	Mean, Std [3]float64
+
+	// What a program's input op reads (Input) and where its output op
+	// writes its rows (Output). Only those two ops set them, so an op that
+	// computes carries two nil pointers and no statement.
+	Input  *Input
+	Output *Output
 }
+
+// Input is what a program's input op reads, stated on the program's first
+// op (Stripped). A picture's (OpPicture): the steps it passes through, the
+// patches a side of a fixed square is read as, how it becomes squares and
+// how a video's frames are read. A clip's (OpSound): the rate its samples
+// are read at, the samples a frame advances, the most samples read, and the
+// rows the entry leaves out of its live rows. The rows a request hands in
+// (OpRowsIn): what a request may ask, and the conditioning's width and the
+// rows of it one window reads.
+type Input struct {
+	Steps                  []jlm.PreStep
+	Side                   int
+	Geometry               *jlm.PictureGeometry
+	Video                  *jlm.Video
+	Rate, Hop, MostSamples int
+	EntryDrop              int
+	Asks                   *jlm.Asks
+	CondWidth, CondRows    int
+}
+
+// Output is where a program's rows go, stated on its last op (OpWrite): To
+// the place, Of the block it names, From the blocks whose rows its inputs
+// are, in order (jlm.ChainBounds for the grouping bounds; none for a
+// program whose input is its input op's), Group the fine rows one group of
+// the rows' grouping holds; for rows written into a prompt, the span they
+// stand in and what they are; for rows handed back, the rows the readout
+// works over and the parts a row is laid out over.
+type Output struct {
+	To          WriteTo
+	Of          int
+	From        []int32
+	Group       int
+	Prompt      *jlm.PromptSpan
+	Shape       *jlm.RowShape
+	ReadoutRows int
+	RowParts    int
+}
+
+// In is what a's op states its program's input reads, the zero Input where
+// it states none.
+func (a *Attrs) In() Input {
+	if a.Input == nil {
+		return Input{}
+	}
+	return *a.Input
+}
+
+// Out is where a's op states its program's rows go, the zero Output where
+// it states none.
+func (a *Attrs) Out() Output {
+	if a.Output == nil {
+		return Output{}
+	}
+	return *a.Output
+}
+
+// WriteTo is where a program's rows go (OpWrite).
+type WriteTo uint8
+
+const (
+	// WriteNone is no place: a program that states none is refused.
+	WriteNone WriteTo = iota
+	// WriteBlock is the rows block Of runs over.
+	WriteBlock
+	// WritePrompt is the prompt's rows at the span of the input that brought
+	// them.
+	WritePrompt
+	// WriteAdd adds them into the rows block Of leaves.
+	WriteAdd
+	// WriteOut hands them back to the caller once block Of has run.
+	WriteOut
+)
 
 // Area is the most pixels a picture op's output holds: PicArea where set,
 // PicW x PicH where not.

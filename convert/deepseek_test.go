@@ -690,7 +690,7 @@ func TestDeepseekYarnIsRead(t *testing.T) {
 func TestDeepseekContainerRoundTrips(t *testing.T) {
 	s, _ := deepseekSource(t)
 	dst := filepath.Join(t.TempDir(), "deepseek.jlm")
-	if _, err := jlm.Write(dst, s.stated(), jlm.Fingerprint{}); err != nil {
+	if _, err := jlm.Write(dst, mustStated(t, s), jlm.Fingerprint{}); err != nil {
 		t.Fatalf("jlm.Write: %v", err)
 	}
 	f, err := jlm.Open(dst)

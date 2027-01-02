@@ -7,10 +7,9 @@
 // and dominated inference on a model too big for the card. Converting once
 // removes the term: a page-in is a write of a slice of the file.
 //
-// One page is one block, and the file is the page array: block i occupies
-// exactly PageSize bytes at DataOff + i*PageSize, physically padded at
-// conversion, so addressing is a multiply and the slot arithmetic has no
-// estimate in it.
+// One page is one block, and the page table states where each lies and how
+// many bytes it takes, padding included, fixed at conversion: addressing is a
+// lookup and the slot arithmetic has no estimate in it.
 //
 // The device layout is backend-independent: PackWeights takes no target, so
 // one container serves CUDA, Vulkan, Metal and the host (scripts/three-way.sh
@@ -37,15 +36,18 @@ const Ext = ".jlm"
 const Magic = "JITLLM\x00\x00"
 
 // Version is the container revision, stored as a u32 at offset 8. Bump it for
-// any layout change, and add the migration from the version before it
-// (migrate.go): the reader opens only this version, and an older container
-// is upgraded by the chain of migrations (jitllm upgrade), since its source
-// may be gone -- the container is self-sufficient. The version covers where bytes live as
+// any layout change: the reader opens only this version, and a container of
+// any other is made again from its source (jitllm convert). The version covers where bytes live as
 // well as what they mean: a structure read with the wrong placement rules finds
 // an empty span, not an error (v8/v9 moved tensors into the dense region).
 //
 // Revisions, newest first, each of which a previous reader would misread:
 //
+//	v40  one block space: a page table of every block page's offset and
+//	     size, a record of every block's facts (Config.Geoms), one graph
+//	     table over every block, one role vocabulary, and every program
+//	     outside the blocks in the front table, what its input and output
+//	     read and write stated by its input and output ops
 //	v38  a run of blocks states what its blocks ARE -- heads, head width,
 //	     norm, epsilon, score scale, activation, rotary, windows -- in its own
 //	     record, as the trunk states the same facts, rather than in a block
@@ -64,7 +66,7 @@ const Magic = "JITLLM\x00\x00"
 //	     the regex and its invert flag in the vocab record's last tail
 //	v31  the config record names no architecture: its first two bytes are
 //	     zero, and what a block does is what the record and the tensors state
-//	v30  the audio tower's depthwise bias folded into RoleABNShift
+//	v30  the clip input's depthwise bias folded into RoleConvBNShift
 //	v29  a row table (RowTable) after the page arrays, read a row at a time,
 //	     and TypeIQ4NL
 //	v28  multi-token-prediction blocks kept after the trunk, counted in the
@@ -89,7 +91,7 @@ const Magic = "JITLLM\x00\x00"
 //	     block, index) identity, a typed config and pre-tokenizer stages
 //	v5   Q6_K's payload is a 4-bit plus a 2-bit plane
 //	v3   no tensor is in GGUF layout
-const Version = 39
+const Version = 40
 
 // HeaderBytes is the fixed header. Everything after it is located by offset.
 // It is 192 because every offset in this header is u64; squeezing offsets
@@ -112,29 +114,26 @@ const DenseBlock = -1
 
 // Header is the fixed prefix. All offsets are absolute file offsets.
 type Header struct {
-	PageSize   uint64 // bytes per block page; block i is at DataOff + i*PageSize
-	NBlocks    uint32
-	NTensors   uint32
-	CfgOff     uint64 // jlm.Config, the typed model description
-	CfgLen     uint64
-	OldRunsOff uint64 // the pre-36 record of the prompt's runs; empty from 36 on
-	OldRunsLen uint64
-	VocOff     uint64 // jlm.Vocab, the tokenizer
-	VocLen     uint64
-	TabOff     uint64 // the tensor table
-	TabLen     uint64
-	DataOff    uint64 // start of the TEXT page array, Align-aligned
-	// A run's blocks are a second page array in the same file: run block i is
-	// at RunDataOff + i*RunPageSize, whatever that run reads. A second array
-	// rather than a second size because one page size is wrong in both
-	// directions; see Role.InRun.
-	RunDataOff  uint64
-	RunPageSize uint64
-	NRunBlocks  uint32
-	DenseOff    uint64 // non-block weights
-	DenseLen    uint64
-	FPOff       uint64 // what this file was tuned against; see Fingerprint
-	FPLen       uint64
+	// NBlocks is the block pages: page b is the page table's entry b, its
+	// offset and size in the file (PageOff, PageSize).
+	NBlocks  uint32
+	NTensors uint32
+	CfgOff   uint64 // jlm.Config, the typed model description
+	CfgLen   uint64
+	VocOff   uint64 // jlm.Vocab, the tokenizer
+	VocLen   uint64
+	TabOff   uint64 // the tensor table
+	TabLen   uint64
+	// PagesOff is the page table: NBlocks entries of an offset and a size,
+	// each Align-aligned. A size is not a kind: the pages are one array
+	// whatever rows reach their blocks, and their sizes differ where their
+	// blocks' do.
+	PagesOff uint64
+	DataOff  uint64 // the first block page, Align-aligned
+	DenseOff uint64 // non-block weights
+	DenseLen uint64
+	FPOff    uint64 // what this file was tuned against; see Fingerprint
+	FPLen    uint64
 	// Chunk is the pager's fill granularity for this container, computed from
 	// its own geometry at conversion. See jlm.chunkFor for why it is a stored
 	// property of the model rather than a package default.
@@ -142,7 +141,7 @@ type Header struct {
 	// StreamGroups is how many pieces a streamed block's routed selection
 	// should be uploaded in. See jlm.streamGroupsFor.
 	StreamGroups uint32
-	// The third page array, one page per (mixture block, expert). Expert
+	// The expert page array, one page per (mixture block, expert). Expert
 	// page p is at ExpDataOff + p*ExpPageSize and holds that expert's sheet of
 	// every bank in its block; a bank entry's offsets address expert 0's page
 	// and expert x is x*ExpPageSize further on. Zero for a dense model.
@@ -150,6 +149,12 @@ type Header struct {
 	ExpDataOff  uint64
 	ExpPageSize uint64
 }
+
+// pageEntry is one block page's place in the file.
+type pageEntry struct{ off, size uint64 }
+
+// pageTableBytes is the bytes the page table of n pages takes.
+func pageTableBytes(n uint32) uint64 { return uint64(n) * 16 }
 
 // Fingerprint records what the conversion was tuned for.
 //
@@ -208,9 +213,8 @@ func WriterID() string {
 type Entry struct {
 	Role Role
 	// Block is the PAGE this tensor is read from, not the block that runs
-	// it: several blocks may read one page (Config.WeightsOf), and the page
-	// is counted within its own array, the array being whichever the role
-	// belongs to. DenseBlock for a tensor of no page.
+	// it: several blocks may read one page (Config.WeightsOf). DenseBlock for
+	// a tensor of no page.
 	Block int32
 	// Index is -1 but for a tensor a role holds several of, each named by
 	// its place: a tap's rows (Model.RunTapFormats). An expert is NOT one
@@ -224,34 +228,6 @@ type Entry struct {
 	DOff  uint64
 	SCOff uint64
 	Name  string // diagnostics only
-	// Owner is which of the model's inventories binds this tensor: the
-	// blocks a token runs, or the blocks something else does. It answers
-	// what the role's number answered before, and it answers it for a
-	// tensor of no page too, which a page cannot -- a projector's matrix
-	// and the vocabulary's rows are both of no page and of different
-	// inventories. Open derives it; a reader asks it rather than asking
-	// what kind of thing the role is.
-	Owner Owner
-}
-
-// Owner is one of a model's inventories of weights.
-type Owner uint8
-
-const (
-	// OwnerTokens is the blocks a token runs, their pages the first array's.
-	OwnerTokens Owner = iota
-	// OwnerOther is the blocks something other than a token runs -- a
-	// picture's, a clip's, a denoiser's -- their pages the second array's.
-	// They share one array and are told apart by what runs them, not by
-	// what their weights are called.
-	OwnerOther
-)
-
-func (o Owner) String() string {
-	if o == OwnerTokens {
-		return "the token blocks'"
-	}
-	return "the other blocks'"
 }
 
 // Rows and K are ne1 and ne0, matching model.tensor.
@@ -274,13 +250,13 @@ func (h *Header) encode(b []byte) {
 	le := binary.LittleEndian
 	le.PutUint32(b[8:], Version)
 	le.PutUint32(b[12:], 0)
-	le.PutUint64(b[16:], h.PageSize)
-	le.PutUint32(b[24:], h.NBlocks)
-	le.PutUint32(b[28:], h.NTensors)
-	le.PutUint64(b[32:], h.CfgOff)
-	le.PutUint64(b[40:], h.CfgLen)
-	le.PutUint64(b[48:], h.TabOff)
-	le.PutUint64(b[56:], h.TabLen)
+	le.PutUint32(b[16:], h.NBlocks)
+	le.PutUint32(b[20:], h.NTensors)
+	le.PutUint64(b[24:], h.CfgOff)
+	le.PutUint64(b[32:], h.CfgLen)
+	le.PutUint64(b[40:], h.TabOff)
+	le.PutUint64(b[48:], h.TabLen)
+	le.PutUint64(b[56:], h.PagesOff)
 	le.PutUint64(b[64:], h.DataOff)
 	le.PutUint64(b[72:], h.DenseOff)
 	le.PutUint64(b[80:], h.DenseLen)
@@ -288,33 +264,24 @@ func (h *Header) encode(b []byte) {
 	le.PutUint64(b[96:], h.FPLen)
 	le.PutUint64(b[104:], h.VocOff)
 	le.PutUint64(b[112:], h.VocLen)
-	le.PutUint64(b[120:], h.OldRunsOff)
-	le.PutUint64(b[128:], h.OldRunsLen)
-	le.PutUint64(b[136:], h.RunDataOff)
-	le.PutUint64(b[144:], h.RunPageSize)
-	le.PutUint32(b[152:], h.NRunBlocks)
-	le.PutUint64(b[160:], h.Chunk)
-	le.PutUint32(b[168:], h.StreamGroups)
-	le.PutUint32(b[172:], h.NExpPages)
-	le.PutUint64(b[176:], h.ExpDataOff)
-	le.PutUint64(b[184:], h.ExpPageSize)
+	le.PutUint64(b[120:], h.Chunk)
+	le.PutUint32(b[128:], h.StreamGroups)
+	le.PutUint32(b[132:], h.NExpPages)
+	le.PutUint64(b[136:], h.ExpDataOff)
+	le.PutUint64(b[144:], h.ExpPageSize)
+	clear(b[152:HeaderBytes])
 }
 
-// VersionError is a container of another version than this build reads:
-// Upgradable where a chain of migrations reaches it in place (jitllm
-// upgrade), else only a conversion from its source does.
+// VersionError is a container of another version than this build reads.
+// No migration reaches this version: a container of any other is made again
+// from its source.
 type VersionError struct {
 	Have, Want uint32
-	Upgradable bool
 }
 
 func (e *VersionError) Error() string {
-	if e.Upgradable {
-		return fmt.Sprintf("jlm: container is version %d and this build reads %d; "+
-			"upgrade it in place: jitllm upgrade <file.jlm>", e.Have, e.Want)
-	}
 	return fmt.Sprintf("jlm: container is version %d and this build reads %d; "+
-		"re-run `jitllm convert` (no migration reaches it)", e.Have, e.Want)
+		"re-run `jitllm convert` on its source", e.Have, e.Want)
 }
 
 // decodeHeader reads and validates the header. A container is untrusted input
@@ -329,48 +296,29 @@ func decodeHeader(b []byte, size uint64, want uint32) (*Header, error) {
 		return nil, fmt.Errorf("jlm: not a jlm container (magic %q)", b[0:8])
 	}
 	if v := binary.LittleEndian.Uint32(b[8:]); v != want {
-		return nil, &VersionError{Have: v, Want: want, Upgradable: want == Version && Upgradable(v)}
+		return nil, &VersionError{Have: v, Want: want}
 	}
 	le := binary.LittleEndian
 	h := &Header{
-		PageSize:   le.Uint64(b[16:]),
-		NBlocks:    le.Uint32(b[24:]),
-		NTensors:   le.Uint32(b[28:]),
-		CfgOff:     le.Uint64(b[32:]),
-		CfgLen:     le.Uint64(b[40:]),
-		TabOff:     le.Uint64(b[48:]),
-		TabLen:     le.Uint64(b[56:]),
-		DataOff:    le.Uint64(b[64:]),
-		DenseOff:   le.Uint64(b[72:]),
-		DenseLen:   le.Uint64(b[80:]),
-		FPOff:      le.Uint64(b[88:]),
-		FPLen:      le.Uint64(b[96:]),
-		VocOff:     le.Uint64(b[104:]),
-		VocLen:     le.Uint64(b[112:]),
-		OldRunsOff: le.Uint64(b[120:]),
-		OldRunsLen: le.Uint64(b[128:]),
-
-		RunDataOff:   le.Uint64(b[136:]),
-		RunPageSize:  le.Uint64(b[144:]),
-		NRunBlocks:   le.Uint32(b[152:]),
-		Chunk:        le.Uint64(b[160:]),
-		StreamGroups: le.Uint32(b[168:]),
-		NExpPages:    le.Uint32(b[172:]),
-		ExpDataOff:   le.Uint64(b[176:]),
-		ExpPageSize:  le.Uint64(b[184:]),
-	}
-	if h.PageSize == 0 || h.PageSize%Align != 0 {
-		return nil, fmt.Errorf("jlm: page size %d is not a non-zero multiple of %d", h.PageSize, Align)
-	}
-	// Refused rather than repaired: a chunk that is not a power of two of at
-	// least Align makes unaligned reads, which O_DIRECT answers with EINVAL. The
-	// ceiling is the largest page array, not PageSize: a run's or an expert's
-	// pages may be larger than a block's.
-	page := h.PageSize
-	page = max(page, h.RunPageSize, h.ExpPageSize)
-	if h.Chunk < Align || h.Chunk&(h.Chunk-1) != 0 || (page > 0 && h.Chunk > page) {
-		return nil, fmt.Errorf("jlm: chunk %d is not a power of two in [%d, %d]",
-			h.Chunk, Align, page)
+		NBlocks:      le.Uint32(b[16:]),
+		NTensors:     le.Uint32(b[20:]),
+		CfgOff:       le.Uint64(b[24:]),
+		CfgLen:       le.Uint64(b[32:]),
+		TabOff:       le.Uint64(b[40:]),
+		TabLen:       le.Uint64(b[48:]),
+		PagesOff:     le.Uint64(b[56:]),
+		DataOff:      le.Uint64(b[64:]),
+		DenseOff:     le.Uint64(b[72:]),
+		DenseLen:     le.Uint64(b[80:]),
+		FPOff:        le.Uint64(b[88:]),
+		FPLen:        le.Uint64(b[96:]),
+		VocOff:       le.Uint64(b[104:]),
+		VocLen:       le.Uint64(b[112:]),
+		Chunk:        le.Uint64(b[120:]),
+		StreamGroups: le.Uint32(b[128:]),
+		NExpPages:    le.Uint32(b[132:]),
+		ExpDataOff:   le.Uint64(b[136:]),
+		ExpPageSize:  le.Uint64(b[144:]),
 	}
 	if h.DataOff%Align != 0 {
 		return nil, fmt.Errorf("jlm: data offset %d is not %d-aligned", h.DataOff, Align)
@@ -378,8 +326,8 @@ func decodeHeader(b []byte, size uint64, want uint32) (*Header, error) {
 	for _, s := range []decodeHeaderRow{
 		{"config", h.CfgOff, h.CfgLen},
 		{"vocab", h.VocOff, h.VocLen},
-		{"old runs", h.OldRunsOff, h.OldRunsLen},
 		{"table", h.TabOff, h.TabLen},
+		{"page table", h.PagesOff, pageTableBytes(h.NBlocks)},
 		{"dense", h.DenseOff, h.DenseLen},
 		{"fingerprint", h.FPOff, h.FPLen},
 	} {
@@ -387,33 +335,48 @@ func decodeHeader(b []byte, size uint64, want uint32) (*Header, error) {
 			return nil, fmt.Errorf("jlm: %s span [%d,%d) runs past the %d-byte file", s.name, s.off, s.off+s.len, size)
 		}
 	}
-	// Each page array is checked as a whole: its size is a product of two
-	// header fields, so it is checked for overflow before it is compared.
-	for _, a := range []decodeHeaderRow2{
-		{"block", uint64(h.NBlocks), h.DataOff, h.PageSize},
-		{"run", uint64(h.NRunBlocks), h.RunDataOff, h.RunPageSize},
-		{"expert", uint64(h.NExpPages), h.ExpDataOff, h.ExpPageSize},
-	} {
-		if a.n == 0 {
-			continue
+	if n := uint64(h.NExpPages); n != 0 {
+		ps, off := h.ExpPageSize, h.ExpDataOff
+		if ps == 0 || ps%Align != 0 || off%Align != 0 {
+			return nil, fmt.Errorf("jlm: expert pages of %d at %d are not %d-aligned", ps, off, Align)
 		}
-		if a.psize == 0 || a.psize%Align != 0 || a.off%Align != 0 {
-			return nil, fmt.Errorf("jlm: %s pages of %d at %d are not %d-aligned", a.name, a.psize, a.off, Align)
+		if ps > (^uint64(0))/n {
+			return nil, fmt.Errorf("jlm: %d expert pages of %d bytes overflows", n, ps)
 		}
-		if a.psize > (^uint64(0))/a.n {
-			return nil, fmt.Errorf("jlm: %d %s pages of %d bytes overflows", a.n, a.name, a.psize)
-		}
-		if end := a.off + a.n*a.psize; end > size || end < a.off {
-			return nil, fmt.Errorf("jlm: %d %s pages of %d from %d run past the %d-byte file", a.n, a.name, a.psize, a.off, size)
+		if end := off + n*ps; end > size || end < off {
+			return nil, fmt.Errorf("jlm: %d expert pages of %d from %d run past the %d-byte file", n, ps, off, size)
 		}
 	}
 	return h, nil
 }
 
-type decodeHeaderRow2 struct {
-	name       string
-	n          uint64
-	off, psize uint64
+// decodePages reads the page table and holds every page to the file: each
+// Align-aligned, inside the file, and none past the chunk's ceiling. Refused
+// rather than repaired: a chunk that is not a power of two of at least Align
+// makes unaligned reads, which O_DIRECT answers with EINVAL. The ceiling is
+// the largest page, a block's or an expert's.
+func decodePages(b []byte, h *Header, size uint64) ([]pageEntry, error) {
+	le := binary.LittleEndian
+	pages := make([]pageEntry, h.NBlocks)
+	largest := h.ExpPageSize
+	for i := range pages {
+		p := pageEntry{off: le.Uint64(b[16*i:]), size: le.Uint64(b[16*i+8:])}
+		if p.size == 0 || p.size%Align != 0 || p.off%Align != 0 {
+			return nil, fmt.Errorf("jlm: block page %d of %d at %d is not %d-aligned", i, p.size, p.off, Align)
+		}
+		if end := p.off + p.size; end > size || end < p.off {
+			return nil, fmt.Errorf("jlm: block page %d of %d from %d runs past the %d-byte file", i, p.size, p.off, size)
+		}
+		pages[i] = p
+		largest = max(largest, p.size)
+	}
+	if largest == 0 {
+		largest = Align
+	}
+	if h.Chunk < Align || h.Chunk&(h.Chunk-1) != 0 || h.Chunk > largest {
+		return nil, fmt.Errorf("jlm: chunk %d is not a power of two in [%d, %d]", h.Chunk, Align, largest)
+	}
+	return pages, nil
 }
 
 type decodeHeaderRow struct {

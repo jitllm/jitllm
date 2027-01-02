@@ -109,8 +109,9 @@ func TestEveryTensorHasARole(t *testing.T) {
 			}
 			// A state-space in_proj is split at conversion (unfuseSSD, unfuseShortConv,
 			// unfuseScan): its role names the source and stays reserved, since
-			// no container carries one.
-			if !role.Valid() && role != jlm.RoleFusedInProj {
+			// no container carries one. A staging role is written as the block
+			// role it is (blockRole).
+			if !blockRole(role).Valid() && role != jlm.RoleFusedInProj {
 				t.Errorf("%s: %q mapped to %v, which the schema does not name", filepath.Base(p), n, role)
 			}
 			seenRole[role]++

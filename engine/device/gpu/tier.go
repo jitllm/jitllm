@@ -651,9 +651,10 @@ type Stats struct {
 	// composer whatever the caller marked the form as: a step, a prompt or
 	// a session that moves it composed.
 	ComposerRuns int
-	// FormedAhead is the composer's forms a placement's prompt walk asked
-	// for side by side before it walked (formAhead), and FormedInWalk those
-	// the walk then formed itself: none where every part was asked ahead.
+	// FormedAhead is the composer's forms a placement asked for side by
+	// side before it formed them: its prompt walk's (formAhead) and its
+	// parts' over rows (askRows). FormedInWalk is those the walk then formed
+	// itself: none where every part was asked ahead.
 	FormedAhead, FormedInWalk int
 	// FormedWarm is the forms of FormedAhead that the placement composed for
 	// every block at once, once its first was placed (warmCodes).

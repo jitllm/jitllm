@@ -107,7 +107,7 @@ func TestConvertedBytesEqualThePacker(t *testing.T) {
 				t.Fatalf("compared %d tensors, %d of them packed -- this gate proved nothing", checked, packed)
 			}
 			t.Logf("%s: %d tensors byte-identical, %d of them packed; page %d bytes, %d blocks",
-				name, checked, packed, c.H.PageSize, c.H.NBlocks)
+				name, checked, packed, c.LargestPage(), c.H.NBlocks)
 		})
 	}
 }
@@ -141,8 +141,8 @@ func TestEveryBlockFitsItsPage(t *testing.T) {
 		// biases, per-head scalars) are in the dense region (alwaysResident),
 		// still found by (role, block); matrices are in the page. The failure
 		// caught is a span in neither: placed by one rule, resolved by another.
-		lo := c.H.DataOff + uint64(e.Block)*c.H.PageSize
-		hi := lo + c.H.PageSize
+		lo := c.PageOff(int(e.Block))
+		hi := lo + c.PageSize(int(e.Block))
 		if e.Role.Expanded() {
 			lo, hi = c.H.DenseOff, c.H.DenseOff+c.H.DenseLen
 			dense++
@@ -173,7 +173,7 @@ func TestEveryBlockFitsItsPage(t *testing.T) {
 	if blocks == 0 {
 		t.Fatal("no block tensors were checked -- this gate proved nothing")
 	}
-	t.Logf("%d block tensors inside their pages, page %d bytes", blocks, c.H.PageSize)
+	t.Logf("%d block tensors inside their pages, the largest %d bytes", blocks, c.LargestPage())
 }
 
 // TestContainerCarriesTheTokenizer: self-sufficiency is a gate, since a user
@@ -343,20 +343,22 @@ func TestPagesArePhysicallyPaddedAndIndexed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := int64(h.DataOff) + int64(h.NBlocks)*int64(h.PageSize)
+	last := int(h.NBlocks) - 1
+	want := int64(c.PageOff(last) + c.PageSize(last))
 	if fi.Size() < want {
 		t.Fatalf("file is %d bytes, but block %d ends at %d: the last page is short and "+
 			"a full read of it runs off the end", fi.Size(), h.NBlocks-1, want)
 	}
 
-	// PageSize is the widest block, so the widest block exactly fills its page.
+	// Each page is its own block's: the block fills it to within an alignment
+	// unit.
 	used := make([]uint64, h.NBlocks)
 	for i := range c.Entries() {
 		e := &c.Entries()[i]
 		if e.Block == jlm.DenseBlock || e.Role.Expanded() {
 			continue
 		}
-		lo := h.DataOff + uint64(e.Block)*h.PageSize
+		lo := c.PageOff(int(e.Block))
 		qs, d, sc := c.SpanLen(e)
 		for _, sp := range []struct{ off, n uint64 }{{e.QSOff, qs}, {e.DOff, d}, {e.SCOff, sc}} {
 			if sp.n == 0 {
@@ -368,25 +370,22 @@ func TestPagesArePhysicallyPaddedAndIndexed(t *testing.T) {
 		}
 	}
 	var widest uint64
-	for _, u := range used {
-		if u > h.PageSize {
-			t.Fatalf("a block uses %d bytes of a %d-byte page", u, h.PageSize)
+	for b, u := range used {
+		ps := c.PageSize(b)
+		if u > ps {
+			t.Fatalf("block %d uses %d bytes of a %d-byte page", b, u, ps)
 		}
-		if u > widest {
-			widest = u
+		// A page far past its block's bytes is sized by something other
+		// than its block.
+		if ps-u >= jlm.Align && ps > jlm.Align {
+			t.Errorf("block %d is %d bytes and its page %d: the page is not its block's", b, u, ps)
 		}
+		widest = max(widest, u)
 	}
 	if widest == 0 {
 		t.Fatal("no block used any of its page; this gate proved nothing")
 	}
-	// The widest block must be within one alignment unit of the page: if it were
-	// far short, PageSize came from somewhere other than the blocks.
-	if h.PageSize-widest >= jlm.Align {
-		t.Errorf("widest block is %d bytes but PageSize is %d: page size is not the "+
-			"maximum block", widest, h.PageSize)
-	}
-	t.Logf("%d pages of %d bytes, widest block %d, file %d = DataOff %d + %d*%d",
-		h.NBlocks, h.PageSize, widest, fi.Size(), h.DataOff, h.NBlocks, h.PageSize)
+	t.Logf("%d pages, the largest %d bytes, widest block %d, file %d", h.NBlocks, c.LargestPage(), widest, fi.Size())
 }
 
 // TestWeightsStayRelocatable is the gate on what may leave a block's page.

@@ -231,12 +231,14 @@ func statedFields() map[string]func(c *jlm.Config, mc *model.Config) {
 		},
 
 		"NRot": func(c *jlm.Config, mc *model.Config) { c.NRot = uint32(mc.NRot) },
-		// The prediction blocks are the runs stated for them, or the blocks
-		// stated past the trunk; the converter states the runs afresh.
+		// The prediction blocks are the blocks stated past the trunk.
 		"NPredict": func(c *jlm.Config, mc *model.Config) {
-			c.Runs = nil
-			if n := mc.NLayer + mc.NPredict; n < len(c.Blocks.Of) {
+			n := mc.NLayer + mc.NPredict
+			if n < len(c.Blocks.Of) {
 				c.Blocks.Of = c.Blocks.Of[:n]
+			}
+			if n < len(c.Geoms) {
+				c.Geoms = c.Geoms[:n]
 			}
 		},
 		"NFFNShExp":        func(c *jlm.Config, mc *model.Config) { c.NFFNShExp = uint32(mc.NFFNShExp) },
@@ -374,7 +376,7 @@ func restatedTensors(s *jlm.Source, restate func(block int32, inv map[jlm.Role]g
 	if restate == nil {
 		return
 	}
-	text := func(t jlm.Tensor) bool { return t.Index < 0 && !t.Role.InRun() }
+	text := func(t jlm.Tensor) bool { return t.Index < 0 && int(t.Block) < s.Config.HistoryBlocks() }
 	invs := map[int32]map[jlm.Role]graph.Shape{}
 	for _, t := range s.Tensors {
 		if !text(t) {

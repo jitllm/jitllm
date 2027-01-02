@@ -204,13 +204,13 @@ func (g *devTier) slotsIfPerm(n uint64) int {
 	return int(avail / g.widest)
 }
 
-// victim is the resident block whose next use in the stated run order is
+// victim is the resident block whose next use in the stated block order is
 // furthest away from at, ties to the highest index, or -1. The order is
-// what a prompt runs (sched.Order): its inputs' blocks, then the text's, which
+// what a prompt runs (sched.Order): the blocks its inputs' rows cross, then the text's, which
 // every token runs again, so on a text model it is the cyclic scan, where
 // this is Belady's optimum and computable: LRU is pessimal there, while this
 // pins a prefix of slots-1 blocks and thrashes only the last slot. A block the
-// rest of the order does not reach -- an input's block already run, a block
+// rest of the order does not reach -- a block an input's rows cross already run, a block
 // of no stated range -- goes first, the highest first: the one run last, which
 // a second pass over its range reads last. Callers hold g.mu.
 //

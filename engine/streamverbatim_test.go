@@ -24,7 +24,7 @@ func TestStreamedVerbatimBankMatchesTheResidentOne(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	page := probe.Container.H.PageSize
+	page := probe.Container.LargestPage()
 	probe.Close()
 	m, err := model.Open(path)
 	if err != nil {

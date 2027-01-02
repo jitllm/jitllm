@@ -83,7 +83,7 @@ func probeContainer(path string) details {
 			}
 		}
 		d.ctx = int32(c.NCtx)
-		d.caps = modelCapabilities(chat, h.RunBlocks() > 0, c.Flags.Pooling() != jlm.PoolNone, c.Flags.Has(jlm.FlagNonCausal), thinking, effort)
+		d.caps = modelCapabilities(chat, h.TakesPictures(), c.Flags.Pooling() != jlm.PoolNone, c.Flags.Has(jlm.FlagNonCausal), thinking, effort)
 		d.embd, d.blocks, d.vocab, d.generation = int(c.NEmbd), int(c.NLayer), int(c.NVocab), c.Generation
 	}
 	if v := h.Vocab(); v != nil {
@@ -335,8 +335,7 @@ func (s *ModelService) Convert(ctx context.Context, req *connect.Request[v1.Conv
 				Done:       true,
 				OutputPath: dst,
 				OutputSize: pbBytes(size),
-				Detail: fmt.Sprintf("container v%d, %d block(s), page %s",
-					jlm.Version, r.h.NBlocks+r.h.NRunBlocks, humanBytes(max(r.h.PageSize, r.h.RunPageSize))),
+				Detail:     fmt.Sprintf("container v%d, %d block page(s)", jlm.Version, r.h.NBlocks),
 			})
 		}
 	}

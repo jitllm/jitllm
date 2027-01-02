@@ -20,7 +20,7 @@ const (
 	PartEmbed
 	// PartSeam is a model-wide graph between two blocks: its residual in
 	// and out, its weights the model's at the index its graph's Block names
-	// (-1 for any) -- a decision head's prologue, a tower's deepstack tap.
+	// (-1 for any) -- a decision head's prologue, an input's deepstack tap.
 	// An output past the residual is a row the head reads.
 	PartSeam
 )

@@ -179,7 +179,7 @@ func embedPagesWithTheSameAnswer(t *testing.T, path string) {
 // embedOpenHonoursAPageBudget is TestOpenHonoursAPageBudget on an embedding
 // model: opening reads no block page, an embedder of one frame binds its
 // budget where the unbudgeted one holds the whole model, the composed CPU
-// serves the paged run's blocks, and the vectors are the resident ones bit
+// serves the paged blocks, and the vectors are the resident ones bit
 // for bit.
 func embedOpenHonoursAPageBudget(t *testing.T, path string) {
 	full := openEmbedding(t, path)

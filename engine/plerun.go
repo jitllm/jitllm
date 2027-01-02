@@ -33,7 +33,7 @@ func (s *Instance) inputSideW() int {
 }
 
 // givenSide says given rows carry the head of each row's side inputs: the
-// rows the tower's taps write (jlm.StatedTap), over the input rows' zeros
+// rows the input's taps write (jlm.FrontTap), over the input rows' zeros
 // (fillGivenSide).
 func (s *Instance) givenSide() bool { return s.geo == 0 && s.c.TapsWidth() != 0 }
 
@@ -110,12 +110,12 @@ type blockWindow struct {
 }
 
 // attendWindows is each of the model's blocks' window, as its graph states
-// it for one in [lo, hi), none for any other. A run's blocks attend over
+// it for one in [lo, hi), none for any other. The blocks an input's rows cross attend over
 // their own rows and slide over none.
 func attendWindows(m *model.Model, lo, hi int) []blockWindow {
 	out := make([]blockWindow, max(hi, len(m.Layers)))
 	for li := max(lo, 0); li < hi; li++ {
-		if li >= m.RunBase() {
+		if li >= m.HistoryBlocks() {
 			continue
 		}
 		out[li].w, out[li].chunked = m.Composing().BlockGraph(li).AttendWindow()

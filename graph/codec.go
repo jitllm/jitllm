@@ -103,7 +103,7 @@ func KindNamed(name string) OpKind {
 // Append adds every op of g to b's graph over the inputs in -- one for each of
 // g's own -- and is g's result, remapped.
 //
-// A stored graph runs after ops its reader built: a tower's entry is stored as
+// A stored graph runs after ops its reader built: an input's entry is stored as
 // ops over a picture's rows, and what makes those rows is the picture op, whose
 // attributes are the CLASS's and the pixel FORMAT's (its canvas, its resize's
 // taps, its bytes) rather than anything the statement says. So the reader

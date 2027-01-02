@@ -54,14 +54,14 @@ func pictureSquares(t *testing.T, m *model.Model, img image.Image) int {
 func TestAPictureIsItsSessionsPrefill(t *testing.T) {
 	img := principlePicture()
 	ran := 0
-	for _, src := range towerFixtures(t) {
+	for _, src := range pictureFixtures(t) {
 		t.Run(src.name, func(t *testing.T) {
 			m, err := model.Open(pairContainer(t, src))
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer m.Close()
-			i := m.RunOf(jlm.ReadsPixels)
+			i := m.InputOf(jlm.FrontInputPixels)
 			if i < 0 || pixelGraphs(m).Chain {
 				t.Skip("the fixture's picture runs as forms, not through a pass of the prefill")
 			}
@@ -138,14 +138,14 @@ func TestAPictureIsItsSessionsPrefill(t *testing.T) {
 func TestASessionTakesAClosedOnesPictureKV(t *testing.T) {
 	img := principlePicture()
 	ran := 0
-	for _, src := range towerFixtures(t) {
+	for _, src := range pictureFixtures(t) {
 		t.Run(src.name, func(t *testing.T) {
 			m, err := model.Open(pairContainer(t, src))
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer m.Close()
-			i := m.RunOf(jlm.ReadsPixels)
+			i := m.InputOf(jlm.FrontInputPixels)
 			if i < 0 || pixelGraphs(m).Chain {
 				t.Skip("the fixture's picture runs as forms, not through a pass of the prefill")
 			}
@@ -273,14 +273,14 @@ func keptBytes(kv *kvCache) uint64 {
 func TestTwoPicturesAreTwoKeyRuns(t *testing.T) {
 	a, b := passPicture(64, 48, 1), passPicture(48, 64, 2)
 	ran, violated := 0, 0
-	for _, src := range towerFixtures(t) {
+	for _, src := range pictureFixtures(t) {
 		t.Run(src.name, func(t *testing.T) {
 			m, err := model.Open(pairContainer(t, src))
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer m.Close()
-			i := m.RunOf(jlm.ReadsPixels)
+			i := m.InputOf(jlm.FrontInputPixels)
 			tg := pixelGraphs(m)
 			if i < 0 || tg.Chain {
 				t.Skip("the fixture's picture runs as forms, not through a pass of the prefill")
@@ -373,19 +373,19 @@ func TestTwoPicturesAreTwoKeyRuns(t *testing.T) {
 	}
 }
 
-// TestARunsPlansAreTheParents holds every block of every input's pass to a
+// TestBlockPlansAreTheModels holds every block of every input's pass to a
 // plan made from the model's config and the block's own facts, not from the
 // instance asking: two instances of different contexts plan each such block
 // field for field alike. The history's pool (Spec) is left out. A text
 // block's plan is the control: the two instances' differ, by their
 // contexts, so the comparison sees a plan taken from the instance.
-func TestARunsPlansAreTheParents(t *testing.T) {
+func TestBlockPlansAreTheModels(t *testing.T) {
 	type arm struct {
 		name string
 		open func(*testing.T) *model.Model
 	}
 	arms := []arm{
-		{"synth-qwen2vl", func(t *testing.T) *model.Model { m, _, _ := openQVLTower(t, "synth-qwen2vl"); return m }},
+		{"synth-qwen2vl", func(t *testing.T) *model.Model { m, _, _ := openQVLPictures(t, "synth-qwen2vl"); return m }},
 		{"d1-omni", d1OmniOpen},
 	}
 	for _, a := range arms {
@@ -399,7 +399,7 @@ func TestARunsPlansAreTheParents(t *testing.T) {
 				t.Fatal("two contexts plan a text block alike: the arm cannot see a plan taken from the instance")
 			}
 			compared := 0
-			for i := range m.Runs {
+			for i := range m.Inputs {
 				g := inputGeom(m, i)
 				for li := g.lo; li < g.hi; li++ {
 					got, want := *short.planFor(li), *long.planFor(li)
@@ -411,9 +411,9 @@ func TestARunsPlansAreTheParents(t *testing.T) {
 				}
 			}
 			if compared == 0 {
-				t.Fatal("no input's block was compared: the gate proved nothing")
+				t.Fatal("no block past the history was compared: the gate proved nothing")
 			}
-			t.Logf("%d blocks over %d inputs plan alike from two instances", compared, len(m.Runs))
+			t.Logf("%d blocks over %d inputs plan alike from two instances", compared, len(m.Inputs))
 		})
 	}
 }
@@ -423,7 +423,8 @@ func TestARunsPlansAreTheParents(t *testing.T) {
 // the prompt's text and the tokens after it form no part on the card at a
 // step (gpu.Stats.UnformedAtStep), compile nothing there, and ask no device
 // the instance runs on for a form; the card formed them when the instance
-// was placed. The violation, in a jitllmfault build, is a part formed again
+// was placed. A rows program bound per class is run in each class, one
+// picture of each: its call makes only memory. The violation, in a jitllmfault build, is a part formed again
 // at a step (TestAPictureFormedAtAStepIsSeen).
 func TestAPictureComposesNothingAtAStepOnACard(t *testing.T) {
 	ran := 0
@@ -440,9 +441,13 @@ func TestAPictureComposesNothingAtAStepOnACard(t *testing.T) {
 
 // pictureAtStep is one fixture's picture prompt with every block on one card.
 type pictureAtStep struct {
-	t     *testing.T
-	m     *model.Model
-	spans []model.Span
+	t *testing.T
+	m *model.Model
+	// prompts are the picture prompts run, one a class where the rows
+	// program is bound per class.
+	prompts [][]model.Span
+	// ctx is the positions the longest prompt and its tokens take.
+	ctx   int
 	nb    int
 	chain bool
 	dev   string
@@ -451,24 +456,36 @@ type pictureAtStep struct {
 // eachPictureOnACard calls f for each stated picture fixture on each card.
 func eachPictureOnACard(t *testing.T, f func(*testing.T, pictureAtStep)) {
 	img := principlePicture()
-	for _, src := range towerFixtures(t) {
+	for _, src := range pictureFixtures(t) {
 		t.Run(src.name, func(t *testing.T) {
 			m, err := model.Open(pairContainer(t, src))
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer m.Close()
-			if m.RunOf(jlm.ReadsPixels) < 0 {
+			if m.InputOf(jlm.FrontInputPixels) < 0 {
 				t.Skip("the fixture reads no picture")
 			}
-			sp, err := m.PictureSpan(img)
-			if err != nil {
-				t.Fatal(err)
+			var prompts [][]model.Span
+			ctx := 1024
+			for i, img := range append([]image.Image{img}, classPictures(pixelGraphs(m))...) {
+				sp, err := m.PictureSpan(img)
+				if err != nil {
+					t.Fatal(err)
+				}
+				// A class whose picture and the words around it are past the
+				// model's context is not prompted: no prompt can hold it.
+				if n, c := len(sp.Tokens)+inputRows(sp)+64, int(m.Cfg.NCtx); i > 0 && c > 0 && n > c {
+					t.Logf("a %v picture needs %d positions and the context is %d: not prompted", img.Bounds().Size(), n, c)
+					continue
+				}
+				t.Logf("a %v picture", img.Bounds().Size())
+				ctx = max(ctx, len(sp.Tokens)+inputRows(sp)+64)
+				prompts = append(prompts, []model.Span{{Tokens: m.Vocab.Encode("Look at this picture:", true)}, sp, {Tokens: m.Vocab.Encode(" What is in it?", false)}})
 			}
-			spans := []model.Span{{Tokens: m.Vocab.Encode("Look at this picture:", true)}, sp, {Tokens: m.Vocab.Encode(" What is in it?", false)}}
 			for _, dev := range stepDevices() {
 				t.Run(dev, func(t *testing.T) {
-					f(t, pictureAtStep{t: t, m: m, spans: spans, nb: len(pixelGraphs(m).Blocks), chain: pixelGraphs(m).Chain, dev: dev})
+					f(t, pictureAtStep{t: t, m: m, prompts: prompts, ctx: ctx, nb: len(pixelGraphs(m).Blocks), chain: pixelGraphs(m).Chain, dev: dev})
 				})
 			}
 		})
@@ -485,12 +502,13 @@ func (at pictureAtStep) run(arm func(*gpu.GPU), opts ...gpu.Option) error {
 		noDevice(t, at.dev, err)
 	}
 	defer gd.Close()
-	s := testInstance(t, m, 1024)
+	// The context holds the longest picture prompt and its tokens.
+	s := testInstance(t, m, at.ctx)
 	defer s.Close()
 	if err := s.SetDeviceLayers(gd, -1); err != nil {
 		t.Fatalf("%v (%s)", err, gd.Err())
 	}
-	if on := runOn(s, runOf(s, jlm.ReadsPixels)); on != at.nb || s.GPULayers() != m.Cfg.NLayer {
+	if on := rangeOn(s, inputOf(s, jlm.FrontInputPixels)); on != at.nb || s.GPULayers() != m.Cfg.NLayer {
 		t.Fatalf("%d of the picture's %d blocks and %d of %d text blocks on %s: %s", on, at.nb, s.GPULayers(), m.Cfg.NLayer, at.dev, gd.Err())
 	}
 	f0, k0 := gd.Stats().UnformedAtStep, cardComposed(gd)
@@ -506,15 +524,17 @@ func (at pictureAtStep) run(arm func(*gpu.GPU), opts ...gpu.Option) error {
 	if arm != nil {
 		arm(gd)
 	}
-	for range 2 {
-		s.Reset()
-		lg, err := s.PrefillMixed(at.spans...)
-		if err != nil {
-			t.Fatalf("%v (%s)", err, gd.Err())
-		}
-		for range 4 {
-			if lg, err = s.Forward(Greedy(lg)); err != nil {
-				t.Fatal(err)
+	for _, spans := range at.prompts {
+		for range 2 {
+			s.Reset()
+			lg, err := s.PrefillMixed(spans...)
+			if err != nil {
+				t.Fatalf("%v (%s)", err, gd.Err())
+			}
+			for range 4 {
+				if lg, err = s.Forward(Greedy(lg)); err != nil {
+					t.Fatal(err)
+				}
 			}
 		}
 	}
@@ -523,11 +543,18 @@ func (at pictureAtStep) run(arm func(*gpu.GPU), opts ...gpu.Option) error {
 	if !at.chain && s.ops.keyRuns == 0 {
 		t.Fatal("no pass ran over the picture's rows: the gate saw no picture")
 	}
+	stepAsks := map[string]int64{}
+	for d, a := range asks {
+		stepAsks[d] = s.Account(d).Asks - a
+	}
+	now := cardComposed(gd)
+	t.Logf("%s: the placement formed %d requests and compiled %d parts; %d picture prompts' steps formed %d parts, %d requests, compiled %d, and asked %v",
+		at.dev, k0[0], k0[1], len(at.prompts), gd.Stats().UnformedAtStep-f0, now[0]-k0[0], now[1]-k0[1], stepAsks)
 	var errs []error
 	if n := gd.Stats().UnformedAtStep - f0; n != 0 {
 		errs = append(errs, fmt.Errorf("the card formed %d parts at a picture prompt's step (%v)", n, gd.Stats().UnformedAtStepParts))
 	}
-	if now := cardComposed(gd); now != k0 {
+	if now != k0 {
 		errs = append(errs, fmt.Errorf("a picture prompt and its tokens: the card's composer formed %d requests and compiled %d parts (%s)", now[0]-k0[0], now[1]-k0[1], gd.Err()))
 	}
 	for d, a := range asks {
@@ -536,4 +563,47 @@ func (at pictureAtStep) run(arm func(*gpu.GPU), opts ...gpu.Option) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// inputRows is the positions span sp's input writes, none for a span of
+// tokens or rows.
+func inputRows(sp model.Span) int {
+	if sp.Input == nil {
+		return 0
+	}
+	return sp.Input.Rows
+}
+
+// classPictures is a picture of each class a rows program bound per class
+// encodes in (model.InputGraphs.ClassHeads), the largest square the class
+// holds, in 32-pixel steps: none where the program is one.
+func classPictures(tg *model.InputGraphs) []image.Image {
+	if len(tg.ClassHeads) == 0 {
+		return nil
+	}
+	var out []image.Image
+	seen := map[int]bool{}
+	for _, cl := range tg.Classes {
+		side := min(cl.Pic.PicW, cl.Pic.PicH, int(math.Sqrt(float64(cl.Pic.Area())))) / 32 * 32
+		if side == 0 {
+			continue
+		}
+		w, h := side, side
+		c := 0
+		for c < len(tg.Classes)-1 && !tg.Classes[c].Pic.Holds(w, h) {
+			c++
+		}
+		if seen[c] {
+			continue
+		}
+		seen[c] = true
+		img := image.NewRGBA(image.Rect(0, 0, w, h))
+		for y := range h {
+			for x := range w {
+				img.Set(x, y, color.RGBA{uint8(x * 255 / w), uint8(y * 255 / h), uint8((x + y) % 256), 255})
+			}
+		}
+		out = append(out, img)
+	}
+	return out
 }

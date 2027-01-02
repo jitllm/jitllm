@@ -33,14 +33,13 @@ func newReal(t *testing.T, nblocks int, page, chunk uint64) *Frames {
 	t.Cleanup(func() { h.Close() })
 	f := &Frames{frameCore: &frameCore{file: &File{
 		Path: p,
-		H: &Header{
-			PageSize: page, NBlocks: uint32(nblocks),
-			RunPageSize: Align, NRunBlocks: 0,
-			DataOff: dataOff, RunDataOff: dataOff + uint64(nblocks)*page,
-		},
-		f: h,
+		H:    &Header{NBlocks: uint32(nblocks), DataOff: dataOff},
+		f:    h,
 	}, chunk: chunk}, bit: 1}
 	f.views = []*Frames{f}
+	for i := range nblocks {
+		f.file.pages = append(f.file.pages, pageEntry{dataOff + uint64(i)*page, page})
+	}
 	f.pages = make([][]byte, nblocks)
 	f.holders = make([]uint64, nblocks)
 	f.free = map[uint64][][]byte{}

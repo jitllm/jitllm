@@ -17,7 +17,7 @@ import (
 )
 
 // TestComposedGPUMatVecNormRows forms a pointwise projection and the row
-// norm over its outputs -- a Gemma 3n tower block's start -- over many rows
+// norm over its outputs -- the start of a Gemma 3n block a picture runs through -- over many rows
 // on every card, its lanes the device's and four, with the card's matrix
 // units and without, and holds the coarsened
 // form to the one formed without the coarsen pass, run on the same card.
@@ -31,13 +31,13 @@ func TestComposedGPUMatVecNormRows(t *testing.T) {
 	}
 	const K, N = 160, 160
 	rng := rand.New(rand.NewSource(16))
-	weights := map[jlm.Role][3][]uint32{jlm.RoleVInvPwExp: packed(t, quant.Q8_0, layout.Q8_0, N, K, rng)}
+	weights := map[jlm.Role][3][]uint32{jlm.RoleInvPwExp: packed(t, quant.Q8_0, layout.Q8_0, N, K, rng)}
 	w := make([]float32, N)
 	for i := range w {
 		w[i] = float32(1 + 0.3*rng.NormFloat64())
 	}
-	vecs := map[jlm.Role][]float32{jlm.RoleVInvPwExpNorm: w}
-	formats := map[jlm.Role]jlm.Type{jlm.RoleVInvPwExp: jlm.TypeQ8, jlm.RoleVInvPwExpNorm: jlm.TypeF32}
+	vecs := map[jlm.Role][]float32{jlm.RoleInvPwExpNorm: w}
+	formats := map[jlm.Role]jlm.Type{jlm.RoleInvPwExp: jlm.TypeQ8, jlm.RoleInvPwExpNorm: jlm.TypeF32}
 	for _, d := range devs {
 		defer d.Close()
 		t.Run(d.API(), func(t *testing.T) {
@@ -50,7 +50,7 @@ func TestComposedGPUMatVecNormRows(t *testing.T) {
 					name := fmt.Sprintf("%d rows/%d lanes/matrix %v", rows, lanes, arm.matrix)
 					b := graph.New()
 					in := b.In("x", K)
-					o := b.Norm(b.MatVec(in, jlm.RoleVInvPwExp, N), jlm.RoleVInvPwExpNorm, 1e-6)
+					o := b.Norm(b.MatVec(in, jlm.RoleInvPwExp, N), jlm.RoleInvPwExpNorm, 1e-6)
 					b.Out(o)
 					dev := gpuDevice(d)
 					if lanes > 0 {

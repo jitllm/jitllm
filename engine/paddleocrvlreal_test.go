@@ -23,14 +23,14 @@ import (
 //     each branch of the publisher's smart_resize (down past the ceiling, up
 //     past the floor, rounded half to even inside both), to every sample;
 //     the violation the first resized without its area bound;
-//   - the tower's rows for the whole picture against the publisher's, the
+//   - the picture input's rows for the whole picture against the publisher's, the
 //     violation the rotary's row and column swapped;
 //   - the text model teacher-forced on the publisher's rows, within 1e-3 and
 //     no argmax flip, the violation the rows at sequential positions, as an
 //     engine without M-RoPE lays them;
 //   - the whole model from the picture, its logits within 2e-2 and one flip,
 //     and its own greedy answer the publisher's, token for token;
-//   - the tower on each card, every block and half of them, against the
+//   - the picture input on each card, every block and half of them, against the
 //     publisher's rows.
 func TestPaddleOCRVLRealMatchesThePublisher(t *testing.T) {
 	const name = "PaddleOCR-VL-1.8-bf16"
@@ -54,7 +54,7 @@ func TestPaddleOCRVLRealMatchesThePublisher(t *testing.T) {
 	for i, p := range g.Preps {
 		restateStep(t, m, name, "smart_resize", func(s *jlm.PreStep) { s.Ints[1], s.Ints[2] = int32(p.Min), int32(p.Max) })
 		piece := rgbPicture(p.RGB, p.W, p.H)
-		px, sq := towerPixels(t, pre, piece)
+		px, sq := inputPixels(t, pre, piece)
 		if sq.Gw*tg.Patch != p.OutW || sq.Gh*tg.Patch != p.OutH {
 			t.Fatalf("piece %d: %dx%d resized to %dx%d, the publisher's %dx%d", i, p.W, p.H,
 				sq.Gw*tg.Patch, sq.Gh*tg.Patch, p.OutW, p.OutH)
@@ -65,7 +65,7 @@ func TestPaddleOCRVLRealMatchesThePublisher(t *testing.T) {
 	}
 	p := g.Preps[0]
 	restateStep(t, m, name, "smart_resize", func(s *jlm.PreStep) { s.Ints[1], s.Ints[2] = int32(p.Min), 1<<30 })
-	if _, bad := towerPixels(t, pre, rgbPicture(p.RGB, p.W, p.H)); bad.Pw == p.OutW && bad.Ph == p.OutH {
+	if _, bad := inputPixels(t, pre, rgbPicture(p.RGB, p.W, p.H)); bad.Pw == p.OutW && bad.Ph == p.OutH {
 		t.Fatal("VIOLATION: a resize with no bound on the area reaches the publisher's size")
 	}
 	pre.Close()
@@ -92,28 +92,28 @@ func TestPaddleOCRVLRealMatchesThePublisher(t *testing.T) {
 	}
 	rows := encode()
 	if len(rows) != len(g.Image.Embd) {
-		t.Fatalf("%d values, the publisher's tower %d", len(rows), len(g.Image.Embd))
+		t.Fatalf("%d values, the publisher's picture input %d", len(rows), len(g.Image.Embd))
 	}
-	tower, worst := nmseOf(rows, g.Image.Embd)
-	t.Logf("the tower's %d rows: NMSE %.3e, max|d| %.3g against the publisher's float32", len(rows)/int(m.Cfg.NEmbd), tower, worst)
-	if math.IsNaN(tower) || tower > 1e-2 {
-		t.Fatalf("the real tower reads %.3e against the publisher's (bound 1e-2)", tower)
+	picIn, worst := nmseOf(rows, g.Image.Embd)
+	t.Logf("the picture input's %d rows: NMSE %.3e, max|d| %.3g against the publisher's float32", len(rows)/int(m.Cfg.NEmbd), picIn, worst)
+	if math.IsNaN(picIn) || picIn > 1e-2 {
+		t.Fatalf("the real picture input reads %.3e against the publisher's (bound 1e-2)", picIn)
 	}
-	rec := segOf(m, jlm.ReadsPixels)
+	rec := inputRecOf(m, jlm.FrontInputPixels)
 	runs := slices.Clone(rec.Rope.Runs)
 	for i := range rec.Rope.Runs {
 		rec.Rope.Runs[i].Axis = 1 - rec.Rope.Runs[i].Axis
 	}
-	swapped, err := m.BuildRun(jlm.ReadsPixels, 0)
+	swapped, err := m.BuildInput(jlm.FrontInputPixels)
 	copy(rec.Rope.Runs, runs)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pixelSeg(m).Graphs = swapped
+	setPixelGraphs(m, swapped)
 	bad := encode()
-	pixelSeg(m).Graphs = tg
-	if nb, _ := nmseOf(bad, g.Image.Embd); !(nb > 10*tower) {
-		t.Fatalf("VIOLATION: the rotary's axes swapped read NMSE %.3e against a clean %.3e", nb, tower)
+	setPixelGraphs(m, tg)
+	if nb, _ := nmseOf(bad, g.Image.Embd); !(nb > 10*picIn) {
+		t.Fatalf("VIOLATION: the rotary's axes swapped read NMSE %.3e against a clean %.3e", nb, picIn)
 	} else {
 		t.Logf("violation (axes swapped): NMSE %.3e", nb)
 	}
@@ -144,10 +144,10 @@ func TestPaddleOCRVLRealMatchesThePublisher(t *testing.T) {
 	after, flips := qvlWorst(g, forced)
 	seq, _ := run(model.Span{Embd: g.Image.Embd}, false)
 	before, bflips := qvlWorst(g, seq)
-	t.Logf("the publisher's tower rows, grid %v, %d rows teacher-forced: worst logit NMSE %.3e, %d argmax flips; "+
+	t.Logf("the publisher's picture input rows, grid %v, %d rows teacher-forced: worst logit NMSE %.3e, %d argmax flips; "+
 		"at sequential positions %.3e, %d flips", g.Image.Grid, len(g.Logits), after, flips, before, bflips)
 	if math.IsNaN(after) || after > 1e-3 || flips > 0 {
-		t.Errorf("the text model on the publisher's tower rows: worst NMSE %.3e, %d flips (bound 1e-3, 0)", after, flips)
+		t.Errorf("the text model on the publisher's picture input rows: worst NMSE %.3e, %d flips (bound 1e-3, 0)", after, flips)
 	}
 	if !(before > 10*after) {
 		t.Errorf("VIOLATION: sequential positions read %.3e against %.3e: the gate cannot see M-RoPE", before, after)
@@ -176,5 +176,5 @@ func TestPaddleOCRVLRealMatchesThePublisher(t *testing.T) {
 		t.Errorf("the engine's answer leaves the publisher's at token %d: %q against %q", same,
 			m.Vocab.Decode(answer), m.Vocab.Decode(g.Cont))
 	}
-	towerRunsOnTheCard(t, m, img, g.Image.Embd, 0, opts...)
+	pictureInputRunsOnTheCard(t, m, img, g.Image.Embd, 0, opts...)
 }
