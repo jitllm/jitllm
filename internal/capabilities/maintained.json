@@ -10,7 +10,7 @@
       "name": "gguf+mmproj",
       "example": "jitllm convert model.gguf mmproj.gguf out.jlm",
       "note": "a text GGUF and its vision projector, joined into one container; the projector must be in projectors",
-      "evidence": ["TestOneContainerCarriesTextAndVision"]
+      "evidence": ["TestOneContainerCarriesTextAndPictures"]
     },
     {
       "name": "safetensors",
