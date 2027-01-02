@@ -5,10 +5,10 @@ import (
 	"testing"
 )
 
-// TestTheAPIShowsPicturesAsVision: the /api format's word for a model that
+// TestTheAPIShowsPicturesInItsOwnWord: the /api format's word for a model that
 // takes pictures is "vision", which its clients read; our "images" is not
 // passed through.
-func TestTheAPIShowsPicturesAsVision(t *testing.T) {
+func TestTheAPIShowsPicturesInItsOwnWord(t *testing.T) {
 	got := apiCaps(ModelCard{Capabilities: modelCapabilities(true, true, false, false, false, false)})
 	if !slices.Contains(got, "vision") || slices.Contains(got, "images") {
 		t.Fatalf("a model that takes pictures shows %v", got)
