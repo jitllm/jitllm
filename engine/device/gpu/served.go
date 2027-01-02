@@ -1647,6 +1647,18 @@ func (g *devTier) dropServed(gr *graph.Graph) {
 	})
 }
 
+// dropKey forgets part sk in every lane, as dropServed does its graph's
+// parts, and leaves the graph's parts at other keys served.
+func (g *devTier) dropKey(sk servedKey) {
+	g.eachLane(func(l *lane) {
+		if sv, ok := l.served[sk]; ok {
+			delete(l.served, sk)
+			delete(l.formErr, sk)
+			g.dropPart(sv)
+		}
+	})
+}
+
 // cloneParts gives lane nl an instance of every part lane0 serves, on the
 // device's forms: a clone's first step forms nothing. Callers hold g.mu.
 func (g *devTier) cloneParts(nl *lane) error { return g.spreadParts(g.lane0, nl, nil) }
@@ -1956,7 +1968,7 @@ func (g *devTier) composerRuns() int {
 func (g *devTier) servedFor(sk servedKey, build func() (composedPart, error)) (*servedPart, error) {
 	forced := false
 	if sv, ok := g.served[sk]; ok && sv != nil && !g.prewarming && !g.capturing && g.stepFormFaulted() {
-		g.dropServed(sk.graph)
+		g.dropKey(sk)
 		forced = true
 	}
 	if sv, ok := g.served[sk]; ok {

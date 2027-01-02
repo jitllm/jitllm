@@ -446,9 +446,11 @@ type pictureAtStep struct {
 	// prompts are the picture prompts run, one a class where the rows
 	// program is bound per class.
 	prompts [][]model.Span
-	nb      int
-	chain   bool
-	dev     string
+	// ctx is the positions the longest prompt and its tokens take.
+	ctx   int
+	nb    int
+	chain bool
+	dev   string
 }
 
 // eachPictureOnACard calls f for each stated picture fixture on each card.
@@ -465,17 +467,25 @@ func eachPictureOnACard(t *testing.T, f func(*testing.T, pictureAtStep)) {
 				t.Skip("the fixture reads no picture")
 			}
 			var prompts [][]model.Span
-			for _, img := range append([]image.Image{img}, classPictures(pixelGraphs(m))...) {
+			ctx := 1024
+			for i, img := range append([]image.Image{img}, classPictures(pixelGraphs(m))...) {
 				sp, err := m.PictureSpan(img)
 				if err != nil {
 					t.Fatal(err)
 				}
+				// A class whose picture and the words around it are past the
+				// model's context is not prompted: no prompt can hold it.
+				if n, c := len(sp.Tokens)+inputRows(sp)+64, int(m.Cfg.NCtx); i > 0 && c > 0 && n > c {
+					t.Logf("a %v picture needs %d positions and the context is %d: not prompted", img.Bounds().Size(), n, c)
+					continue
+				}
 				t.Logf("a %v picture", img.Bounds().Size())
+				ctx = max(ctx, len(sp.Tokens)+inputRows(sp)+64)
 				prompts = append(prompts, []model.Span{{Tokens: m.Vocab.Encode("Look at this picture:", true)}, sp, {Tokens: m.Vocab.Encode(" What is in it?", false)}})
 			}
 			for _, dev := range stepDevices() {
 				t.Run(dev, func(t *testing.T) {
-					f(t, pictureAtStep{t: t, m: m, prompts: prompts, nb: len(pixelGraphs(m).Blocks), chain: pixelGraphs(m).Chain, dev: dev})
+					f(t, pictureAtStep{t: t, m: m, prompts: prompts, ctx: ctx, nb: len(pixelGraphs(m).Blocks), chain: pixelGraphs(m).Chain, dev: dev})
 				})
 			}
 		})
@@ -492,8 +502,8 @@ func (at pictureAtStep) run(arm func(*gpu.GPU), opts ...gpu.Option) error {
 		noDevice(t, at.dev, err)
 	}
 	defer gd.Close()
-	// The context holds the largest class's picture and the words around it.
-	s := testInstance(t, m, max(1024, pixelGraphs(m).Rows+64))
+	// The context holds the longest picture prompt and its tokens.
+	s := testInstance(t, m, at.ctx)
 	defer s.Close()
 	if err := s.SetDeviceLayers(gd, -1); err != nil {
 		t.Fatalf("%v (%s)", err, gd.Err())
@@ -553,6 +563,15 @@ func (at pictureAtStep) run(arm func(*gpu.GPU), opts ...gpu.Option) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// inputRows is the positions span sp's input writes, none for a span of
+// tokens or rows.
+func inputRows(sp model.Span) int {
+	if sp.Input == nil {
+		return 0
+	}
+	return sp.Input.Rows
 }
 
 // classPictures is a picture of each class a rows program bound per class
