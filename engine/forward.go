@@ -2482,28 +2482,31 @@ func (s *Instance) offerRange(lo, hi int) {
 		s.releasePlacedPage(ld, li)
 		if !warmed {
 			warmed = true
-			s.warmCode(adm, li+1, hi)
+			s.warmCode(adm, li, hi)
 		}
 	}
 }
 
-// warmCode has the device compose the code of every block of [lo, hi) side by
-// side (nn.CodeWarmer), once its first block is placed: the blocks offered
-// after it meet their forms made.
-func (s *Instance) warmCode(d nn.LayerDevice, lo, hi int) {
+// warmCode has the device compose the code of every block of (li, hi) side by
+// side (nn.CodeWarmer), once block li is placed, and beside them the forms of
+// the parts over rows that feed, read or follow a block of [li, hi): the
+// blocks offered after it, and the parts placeRows forms once they are
+// placed, meet their forms made.
+func (s *Instance) warmCode(d nn.LayerDevice, li, hi int) {
 	w, ok := d.(nn.CodeWarmer)
-	if !ok || lo >= hi {
+	if !ok || li >= hi {
 		return
 	}
-	lis := make([]int, 0, hi-lo)
-	ps := make([]*nn.LayerPlan, 0, hi-lo)
-	for li := lo; li < hi; li++ {
-		if !s.devAt(li) {
-			lis, ps = append(lis, li), append(ps, s.planFor(li))
+	lis := make([]int, 0, hi-li-1)
+	ps := make([]*nn.LayerPlan, 0, hi-li-1)
+	for b := li + 1; b < hi; b++ {
+		if !s.devAt(b) {
+			lis, ps = append(lis, b), append(ps, s.planFor(b))
 		}
 	}
-	if len(lis) > 0 {
-		w.WarmCode(lis, ps)
+	rows := s.rowsToWarm(li, hi)
+	if len(lis) > 0 || len(rows) > 0 {
+		w.WarmCode(lis, ps, rows)
 	}
 }
 

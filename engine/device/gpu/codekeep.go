@@ -37,10 +37,10 @@ func (s *gpuSession) ComposeCode(lis []int, ps []*nn.LayerPlan) {
 }
 
 // WarmCode is nn.CodeWarmer: every card composes each block of lis from its
-// plan, side by side.
-func (s *gpuSession) WarmCode(lis []int, ps []*nn.LayerPlan) {
+// plan, and the card each part of rows runs on its forms, side by side.
+func (s *gpuSession) WarmCode(lis []int, ps []*nn.LayerPlan, rows []*nn.RowsPart) {
 	defer s.leave(s.enter())
-	s.g.warmCode(lis, ps)
+	s.g.warmCode(s.sid, lis, ps, rows)
 }
 
 // Keeps is nn.CodeKeeper: every card holds block li's code from plan p.
@@ -67,8 +67,9 @@ func (g *GPU) composeCode(lis []int, ps []*nn.LayerPlan) {
 }
 
 // warmCode is composeCode without the walk after: each card forms its own
-// blocks' code, the cards side by side.
-func (g *GPU) warmCode(lis []int, ps []*nn.LayerPlan) {
+// blocks' code and the forms of the parts of rows that run on it (rowsOn),
+// the cards side by side.
+func (g *GPU) warmCode(sid uint64, lis []int, ps []*nn.LayerPlan, rows []*nn.RowsPart) {
 	var own []int
 	var plans []*nn.LayerPlan
 	for i, p := range ps {
@@ -76,12 +77,17 @@ func (g *GPU) warmCode(lis []int, ps []*nn.LayerPlan) {
 			own, plans = append(own, lis[i]), append(plans, p)
 		}
 	}
-	if len(own) == 0 {
+	ds, on := g.rowsOn(sid, rows)
+	if len(own) == 0 && len(ds) == 0 {
 		return
 	}
 	var wg sync.WaitGroup
 	for _, d := range g.devices() {
-		wg.Go(func() { d.warmCodes(own, plans) })
+		var rs []*nn.RowsPart
+		if i := slices.Index(ds, d); i >= 0 {
+			rs = on[i]
+		}
+		wg.Go(func() { d.warmCodes(own, plans, rs) })
 	}
 	wg.Wait()
 }

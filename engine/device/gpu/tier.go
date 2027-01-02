@@ -659,6 +659,13 @@ type Stats struct {
 	// FormedWarm is the forms of FormedAhead that the placement composed for
 	// every block at once, once its first was placed (warmCodes).
 	FormedWarm int
+	// RowsWarmed is the forms of parts over rows the placement asked for
+	// beside its blocks' (warmCodes). RowsFormedLate is the composer's forms
+	// of parts over rows after the blocks were placed (askRows, PrepRows):
+	// none where every part was warmed. RowsForgotten is the forms asked
+	// ahead that no PrepRows bound by the placement's end, let go from the
+	// composer's cache (forgetRowsAhead).
+	RowsWarmed, RowsFormedLate, RowsForgotten int
 	// ReservedRows is the rows of the reserved width a device holds the
 	// composer's prompt and ragged forms at, its buffers in the budget
 	// (fitReserved): its capacity, a call of more rows running in chunks of
@@ -1250,6 +1257,9 @@ func (s *Stats) add(o Stats) {
 	s.FormedAhead += o.FormedAhead
 	s.FormedInWalk += o.FormedInWalk
 	s.FormedWarm += o.FormedWarm
+	s.RowsWarmed += o.RowsWarmed
+	s.RowsFormedLate += o.RowsFormedLate
+	s.RowsForgotten += o.RowsForgotten
 	s.PassesUnheld += o.PassesUnheld
 	s.PartKernels += o.PartKernels
 	s.KernelsShared += o.KernelsShared
@@ -2333,6 +2343,9 @@ type devShared struct {
 	// ahead, where set, is a walk asking the composer for its parts' forms
 	// side by side and holding nothing (formAhead).
 	ahead *formsAhead
+	// rowsAhead is each form of a part over rows a walk ahead asked for that
+	// no PrepRows has bound yet, by its key here and in the composer's cache.
+	rowsAhead map[servedKey]rowsForm
 	// copyGraphs are the copies over x by row width (servedCopy), each one
 	// graph so its part keys alike every step.
 	copyGraphs map[int]*graph.Graph

@@ -146,6 +146,18 @@ func (s *gpuSession) AskRows(ps []*nn.RowsPart) {
 
 // askRows is AskRows in session sid's view of the cards.
 func (g *GPU) askRows(sid uint64, ps []*nn.RowsPart) {
+	ds, on := g.rowsOn(sid, ps)
+	for i, d := range ds {
+		if v := d.as(sid); v != nil {
+			v.askRows(on[i])
+			v.done()
+		}
+	}
+}
+
+// rowsOn is each card a part of ps runs on in session sid's view
+// (rowsDevice), with the parts it runs.
+func (g *GPU) rowsOn(sid uint64, ps []*nn.RowsPart) ([]*devTier, [][]*nn.RowsPart) {
 	var ds []*devTier
 	var on [][]*nn.RowsPart
 	for _, p := range ps {
@@ -159,45 +171,51 @@ func (g *GPU) askRows(sid uint64, ps []*nn.RowsPart) {
 		}
 		on[i] = append(on[i], p)
 	}
-	for i, d := range ds {
-		if v := d.as(sid); v != nil {
-			v.askRows(on[i])
-			v.done()
-		}
-	}
+	return ds, on
 }
 
 // askRows asks the composer for each width of each of ps side by side,
-// holding nothing: their tensors are not on the card yet, so each form is
-// asked by the formats servedRows binds them in (rowsFormats).
+// holding nothing.
 func (g *devTier) askRows(ps []*nn.RowsPart) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	n0 := g.composerRuns()
+	g.askAhead(func() { g.askRowsForms(ps) })
+	g.FormedAhead += g.composerRuns() - n0
+	g.RowsFormedLate += g.composerRuns() - n0
+}
+
+// askRowsForms asks, inside a walk ahead (askAhead), for the form of each
+// width of each of ps the card forms: their tensors are not on the card
+// yet, so each form is asked by the formats servedRows binds them in
+// (rowsFormats). It returns the forms it asked for. Callers hold g.mu.
+func (g *devTier) askRowsForms(ps []*nn.RowsPart) int {
 	was := g.prewarming
 	g.prewarming = true
 	defer func() { g.prewarming = was }()
-	n0 := g.composerRuns()
-	g.askAhead(func() {
-		for _, p := range ps {
-			if rowsRefused(p) != "" {
-				continue
-			}
-			formats, ok := rowsFormats(p)
-			if !ok {
-				continue
-			}
-			for _, w := range rowsWidths(p) {
-				sk := servedKey{kind: p.Kind(), graph: p.Graph, rows: w, onRows: true}
-				if g.served[sk] != nil {
-					continue
-				}
-				g.servedFor(sk, func() (composedPart, error) {
-					return composedPart{kind: sk.kind, graph: p.Graph, formats: formats, apart: true}, nil
-				})
-			}
+	defer func() { g.ahead.rowsAsk = false }()
+	n := 0
+	for _, p := range ps {
+		if rowsRefused(p) != "" {
+			continue
 		}
-	})
-	g.FormedAhead += g.composerRuns() - n0
+		formats, ok := rowsFormats(p)
+		if !ok {
+			continue
+		}
+		for _, w := range rowsWidths(p) {
+			sk := servedKey{kind: p.Kind(), graph: p.Graph, rows: w, onRows: true}
+			if g.served[sk] != nil {
+				continue
+			}
+			g.ahead.rowsKey, g.ahead.rowsAsk = sk, true
+			g.servedFor(sk, func() (composedPart, error) {
+				return composedPart{kind: sk.kind, graph: p.Graph, formats: formats, apart: true}, nil
+			})
+			n++
+		}
+	}
+	return n
 }
 
 // rowsRefused is why a card forms no part p, which PrepRows states; "" for
@@ -287,7 +305,13 @@ func (g *devTier) PrepRows(p *nn.RowsPart) bool {
 			break
 		}
 		var sv *servedPart
-		if sv, err = g.servedRows(p, w); err == nil && p.First == 0 {
+		n0 := g.composerRuns()
+		sv, err = g.servedRows(p, w)
+		g.RowsFormedLate += g.composerRuns() - n0
+		if err == nil {
+			delete(g.rowsAhead, servedKey{kind: p.Kind(), graph: p.Graph, rows: w, onRows: true})
+		}
+		if err == nil && p.First == 0 {
 			_, err = g.rowsInst(sv.f)
 		}
 	}

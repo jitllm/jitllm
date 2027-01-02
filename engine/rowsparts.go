@@ -215,6 +215,30 @@ func (s *Instance) askRows(rd nn.RowsRunner) {
 	}
 }
 
+// rowsToWarm is each part over rows placeRows would form on the card once
+// the blocks of [li, hi) are placed there: those whose block is of them and
+// that the card does not hold already where that block is.
+func (s *Instance) rowsToWarm(li, hi int) []*nn.RowsPart {
+	rd, ok := s.ld.(nn.RowsRunner)
+	if !ok {
+		return nil
+	}
+	var ps []*nn.RowsPart
+	for k := range s.rowParts {
+		c := &s.rowParts[k]
+		if c.self || c.err != nil || c.blockAt >= 0 || c.block < li || c.block >= hi {
+			continue
+		}
+		if at, on := s.cardAt(c); on && c.on == rd && c.at == at {
+			continue
+		}
+		if p, why := s.rowsPartAt(k, ""); why == "" {
+			ps = append(ps, p)
+		}
+	}
+	return ps
+}
+
 // cardAt is where the block part c feeds, reads or is runs on the
 // instance's card: that card's name ("" where the device names none) and
 // true, or false where it runs on the CPU device. A block that runs as one

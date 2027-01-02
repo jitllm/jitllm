@@ -1891,15 +1891,37 @@ const errFormedAhead tierError = "asked for ahead"
 type formsAhead struct {
 	wg   sync.WaitGroup
 	slot chan struct{}
+	// rowsKey, where rowsAsk is set, is the part over rows the walk asks
+	// for next (askRowsForms); rows is each such form made, by that key.
+	rowsKey servedKey
+	rowsAsk bool
+	mu      sync.Mutex
+	rows    map[servedKey]rowsForm
+}
+
+// rowsForm is a part over rows' form in a composer's cache.
+type rowsForm struct {
+	r   *composer.Registry
+	key composer.Key
 }
 
 // form asks r for req's form on a goroutine of its own, once a slot frees.
 // What it forms is r's cache's: the walk after finds it there, or its error.
 func (a *formsAhead) form(r *composer.Registry, req composer.Request) {
+	sk, rows := a.rowsKey, a.rowsAsk
 	a.slot <- struct{}{}
 	a.wg.Go(func() {
 		defer func() { <-a.slot }()
-		r.Form(req)
+		key, _, err := r.Form(req)
+		if !rows || err != nil {
+			return
+		}
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if a.rows == nil {
+			a.rows = map[servedKey]rowsForm{}
+		}
+		a.rows[sk] = rowsForm{r: r, key: key}
 	})
 }
 
@@ -1931,12 +1953,29 @@ func (g *devTier) askAhead(walk func()) {
 	g.LastErr = last
 	fs.setOwn(own)
 	a.wg.Wait()
+	if len(a.rows) > 0 && g.rowsAhead == nil {
+		g.rowsAhead = map[servedKey]rowsForm{}
+	}
+	maps.Copy(g.rowsAhead, a.rows)
 }
 
-// warmCodes asks the composer for each block of lis from its plan in ps side
-// by side, as composeCodes does without the walk after: a block offered later
-// finds its forms made.
-func (g *devTier) warmCodes(lis []int, ps []*nn.LayerPlan) {
+// forgetRowsAhead lets go from the composer's cache each form of a part over
+// rows a walk ahead asked for and no PrepRows bound: a part whose block the
+// card did not take. Callers hold g.mu.
+func (g *devTier) forgetRowsAhead() {
+	for sk, f := range g.rowsAhead {
+		f.r.Forget(f.key)
+		delete(g.rowsAhead, sk)
+		g.RowsForgotten++
+	}
+}
+
+// warmCodes asks the composer for each block of lis from its plan in ps, and
+// for the forms of the parts of rows, side by side, as composeCodes does
+// without the walk after: a block offered later, and the PrepRows after the
+// blocks are placed, find their forms made. The parts go first, so the
+// longest forms start soonest.
+func (g *devTier) warmCodes(lis []int, ps []*nn.LayerPlan, rows []*nn.RowsPart) {
 	if g.kb.noWarm {
 		return
 	}
@@ -1944,6 +1983,7 @@ func (g *devTier) warmCodes(lis []int, ps []*nn.LayerPlan) {
 	defer g.mu.Unlock()
 	n0 := g.composerRuns()
 	g.askAhead(func() {
+		g.RowsWarmed += g.askRowsForms(rows)
 		for i, li := range lis {
 			g.composeCode(li, ps[i])
 		}

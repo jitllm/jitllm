@@ -1143,6 +1143,11 @@ func (g *GPU) endPlacement() {
 	for _, d := range g.devs {
 		d.endSizing(due)
 	}
+	for _, d := range g.devs {
+		d.mu.Lock()
+		d.forgetRowsAhead()
+		d.mu.Unlock()
+	}
 }
 
 // endSizing is endPlacement's sizing of d's page space, for a caller not
