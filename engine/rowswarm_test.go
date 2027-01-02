@@ -117,10 +117,10 @@ func TestRowsPartsFormBesideTheBlocks(t *testing.T) {
 							if a.heads > 0 || a.st.RowsWarmed == 0 {
 								return
 							}
+							tight++
 							if a.st.RowsForgotten == 0 {
 								t.Fatalf("held %d forms asked for parts the card did not take", a.st.RowsWarmed)
 							}
-							tight++
 						})
 						if tight > 0 {
 							break
