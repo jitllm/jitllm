@@ -924,7 +924,7 @@ func finite(t *testing.T, what string, v []float32) {
 
 type auditModel struct {
 	name, path string
-	// mmproj is the catalog's projector for a vision model, converted with
+	// mmproj is the catalog's projector for a model that takes pictures, converted with
 	// it into one container.
 	mmproj string
 	// head is a prediction head published alone, joined to the trunk at
@@ -1266,7 +1266,7 @@ func auditDecision() []string {
 		"clef/fixture/clef-fixture.gguf", "clef/fixture-tied/clef-fixture-tied.gguf"}
 }
 
-// isProjector reads general.architecture, as languageModels does: a vision
+// isProjector reads general.architecture, as languageModels does: an mmproj
 // projector is the wrong input, not missing work.
 func isProjector(p string) bool {
 	f, err := gguf.Open(p)

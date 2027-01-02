@@ -581,7 +581,7 @@ func visionGeom(v *vision, longestEdge int32) jinja.Value {
 	geom.AsDict().Set("longest_edge", jinja.NewInt(int64(longestEdge)))
 	geom.AsDict().Set("eps", jinja.NewFloat(float64(v.Eps)))
 	geom.AsDict().Set("tolerance", jinja.NewFloat(float64(v.Tolerance)))
-	geom.AsDict().Set("bicubic", jinja.NewBool(v.Flags.Has(jlm.FlagVisionBicubic)))
+	geom.AsDict().Set("bicubic", jinja.NewBool(v.Flags.Has(jlm.FlagBicubicResample)))
 	geom.AsDict().Set("mean", list(v.Mean))
 	geom.AsDict().Set("std", list(v.Std))
 	return geom

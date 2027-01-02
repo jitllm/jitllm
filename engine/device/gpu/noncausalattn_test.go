@@ -2,14 +2,14 @@ package gpu
 
 import "testing"
 
-// TestVisionAttentionAlwaysChunksOverBudget: a block a picture runs through whose score planes
+// TestNonCausalAttentionAlwaysChunksOverBudget: a block a picture runs through whose score planes
 // exceed the budget takes its attention in query chunks whatever its row
 // count factors into -- the chunk a multiple of 16 and of both tiles, its
 // planes inside the budget, and the scratch's rows whole chunks. Kimi-VL's
 // capacity, 5108 rows (four times a prime), is the case that had no chunk: the
 // earlier rule searched only halvings that divide the rows, found none and
 // allocated the planes whole. That rule runs here as the violation.
-func TestVisionAttentionAlwaysChunksOverBudget(t *testing.T) {
+func TestNonCausalAttentionAlwaysChunksOverBudget(t *testing.T) {
 	old := func(rows, heads, sstride, qtile, atile int) int {
 		planes := func(r int) int { return 2 * r * heads * sstride * 4 }
 		if planes(rows) <= maxPlaneBudget {

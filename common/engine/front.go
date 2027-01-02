@@ -52,13 +52,13 @@ type State struct {
 	Loads session.Value[[]session.Loading]
 
 	// Revision bumps when a turn's content changes without the count moving.
-	Revision     session.Value[int]
-	ShowThinking session.Value[bool]
-	Stream       session.Value[string]
-	StreamThink  session.Value[string]
-	Vision       session.Value[bool]
-	Chat         session.Value[bool]
-	ChatCapable  session.Value[bool]
+	Revision      session.Value[int]
+	ShowThinking  session.Value[bool]
+	Stream        session.Value[string]
+	StreamThink   session.Value[string]
+	TakesPictures session.Value[bool]
+	Chat          session.Value[bool]
+	ChatCapable   session.Value[bool]
 	// Thinks are the thinking settings the loaded model's template takes
 	// (model.Thinks): "on" and "off", "low", "medium" and "high", or none.
 	Thinks session.Value[[]string]

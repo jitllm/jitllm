@@ -18,12 +18,12 @@ func TestLibraryArgsExpandsANameAndNothingElse(t *testing.T) {
 		t.Fatalf("libraryArgs(%q) = %q", m.Name, got)
 	}
 	for _, v := range library.Models() {
-		if !v.Vision() {
+		if !v.TakesPictures() {
 			continue
 		}
 		got := libraryArgs([]string{v.Name})
 		if tr, _ := v.StatementRef(); len(got) != 2 || got[1] != tr.String() {
-			t.Errorf("a vision model's picture input was not passed: %q", got)
+			t.Errorf("a picture model's input was not passed: %q", got)
 		}
 		break
 	}

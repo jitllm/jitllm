@@ -194,10 +194,10 @@ func render(d lines) ([]byte, error) {
 		return strings.Join(out, ", ")
 	}
 
-	vision := 0
+	pictures := 0
 	for _, m := range library.Models() {
-		if m.Vision() {
-			vision++
+		if m.TakesPictures() {
+			pictures++
 		}
 	}
 
@@ -222,7 +222,7 @@ func render(d lines) ([]byte, error) {
 	p("- **%d** weight types read (`quant.Dequantable`), **%d** of them packed quantizations (`quant.PackedTypes()`)\n",
 		len(read), len(quant.PackedTypes()))
 	p("- **%d** models in the download catalogue (`jitllm library`), **%d** of them with an mmproj file\n\n",
-		len(library.Models()), vision)
+		len(library.Models()), pictures)
 
 	p("## Text architectures\n\n")
 	p("One row per graph: several source names can convert to one graph. The file can refine a graph\n")
@@ -313,7 +313,7 @@ func render(d lines) ([]byte, error) {
 	p("| Name | Model | Architecture | Parameters | Weights | Images |\n|---|---|---|---|---|---|\n")
 	for _, m := range library.Models() {
 		img := ""
-		if m.Vision() {
+		if m.TakesPictures() {
 			img = "yes"
 		}
 		p("| %s | %s | %s | %s | %s | %s |\n", code(m.Name), m.Title, code(m.Arch), m.Params, m.Quant, img)

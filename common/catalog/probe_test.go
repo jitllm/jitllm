@@ -106,7 +106,7 @@ func TestCacheKeyIsDerivedFromTheFileIdentity(t *testing.T) {
 
 // A stale container's picture input must be readable without opening it.
 //
-// Without it, one-click Reconvert rebuilt a vision model text-only.
+// Without it, one-click Reconvert rebuilt a model that takes pictures text-only.
 func TestTakesPicturesReadsAStaleContainer(t *testing.T) {
 	cases := []struct {
 		path  string

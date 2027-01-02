@@ -371,14 +371,14 @@ func (r *Remote) activate(path string) {
 	r.active, r.session, r.window = path, resp.Msg.GetSession().GetSessionId(), window
 	r.publishModels()
 	caps := info.GetCapabilities()
-	chatOK, vision, own := info.GetChatCapable(), slices.Contains(caps, "vision"), info.GetStatedSampling()
+	chatOK, pictures, own := info.GetChatCapable(), slices.Contains(caps, "images"), info.GetStatedSampling()
 	thinks := model.Thinks(slices.Contains(caps, "thinking"), slices.Contains(caps, "reasoning_effort"))
 	r.sh.Post(func() {
 		if !chatOK {
 			r.st.Chat.Set(false)
 		}
 		r.st.ChatCapable.Set(chatOK)
-		r.st.Vision.Set(vision)
+		r.st.TakesPictures.Set(pictures)
 		r.st.Thinks.Set(thinks)
 		r.st.Own.Set(ownOf(own))
 		r.st.ModelPath.Set(path)
@@ -512,7 +512,7 @@ func (r *Remote) Unload(path string) {
 				r.st.Loaded.Set(false)
 				r.st.ModelPath.Set("")
 				r.st.ModelSummary.Set("")
-				r.st.Vision.Set(false)
+				r.st.TakesPictures.Set(false)
 				r.st.Thinks.Set(nil)
 				r.st.Own.Set(session.Sampling{})
 				r.st.BlockMap.Set(nil)

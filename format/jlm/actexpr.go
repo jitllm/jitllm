@@ -1,7 +1,7 @@
 package jlm
 
-// errVisionActs is an input whose flags ask for two activations at once.
-const errVisionActs constError = "jlm: a picture's program asks for GELU and quick-GELU at once"
+// errInputActs is an input whose flags ask for two activations at once.
+const errInputActs constError = "jlm: a picture's program asks for GELU and quick-GELU at once"
 
 // ExprBuilder builds an expression term by term; each method is a term's
 // value. The converter states a text block's activation with it
@@ -62,7 +62,7 @@ func FlaggedActivation(f Flags, gated bool) (Expr, error) {
 	unary := e.SiLU
 	switch {
 	case f.Has(FlagGELU) && f.Has(FlagQuickGELU):
-		return Expr{}, errVisionActs
+		return Expr{}, errInputActs
 	case f.Has(FlagGELU):
 		unary = e.GELUTanh
 	case f.Has(FlagQuickGELU):

@@ -118,7 +118,7 @@ func TestAPictureInputComposesOnTheCPU(t *testing.T) {
 
 // smolVLMPagesItsBlocks, an arm of TestPagingDoesNotChangeTheAnswer: the blocks a picture's rows cross are blocks
 // of the model's space after its text blocks, each paged in from its own page
-// of the container's vision array with its matrices bound to the frame it
+// of the container's page table with its matrices bound to the frame it
 // landed in. Under a budget of one block, paging a second block evicts the
 // first, and paging the first back binds its matrices again. The text half of
 // the container answers a prompt as the text model alone does, bit for bit.

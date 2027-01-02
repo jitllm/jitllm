@@ -40,7 +40,7 @@ const (
 	RoleImgEnd     Role = 719
 )
 
-func visionRoleName(r Role) (string, bool) {
+func pictureRoleName(r Role) (string, bool) {
 	switch r {
 	case RoleDownsampleNorm:
 		return "v_ds_norm", true
@@ -86,9 +86,9 @@ func visionRoleName(r Role) (string, bool) {
 	return "", false
 }
 
-// visionFamilyExpanded is Role.Expanded for the group's roles: the vectors a
+// pictureExpanded is Role.Expanded for the group's roles: the vectors a
 // reader copies out at load.
-func visionFamilyExpanded(r Role) bool {
+func pictureExpanded(r Role) bool {
 	switch r {
 	case RoleDownsampleNorm, RoleDownsampleNormBias, RoleDownsampleUpBias, RoleDownsampleDownBias,
 		RolePatchEmbdNorm, RoleMergeConvBias, RoleProjGateBias, RoleProjUpBias, RoleProjDownBias,

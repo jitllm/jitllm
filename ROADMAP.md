@@ -233,8 +233,8 @@ streamed expert pages (8.2%). In value order:
      share of quantized releases ship as;
    - an Intel AMX emitter for the int8 and bf16 matrix units on recent Xeons;
    - a native ROCm backend for AMD cards beside Vulkan;
-   - audio (Whisper speech-to-text, then TTS) as the next modality after
-     vision.
+   - audio (Whisper speech-to-text, then TTS) as the next input after
+     pictures.
 
 Outside the design: kernels written for one model (RULE 8: every kernel is
 composed for the device in front of it), and a server for one user.

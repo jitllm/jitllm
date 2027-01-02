@@ -277,11 +277,11 @@ type projStatesRange struct {
 }
 
 func projFlags() map[string]jlm.Flags {
-	return map[string]jlm.Flags{"vision_rope": jlm.FlagVisionRope, "gelu": jlm.FlagGELU}
+	return map[string]jlm.Flags{"vision_rope": jlm.FlagGridRope, "gelu": jlm.FlagGELU}
 }
 
 func projResizes() map[string]jlm.Flags {
-	return map[string]jlm.Flags{"": 0, "bilinear": 0, "bicubic": jlm.FlagVisionBicubic}
+	return map[string]jlm.Flags{"": 0, "bilinear": 0, "bicubic": jlm.FlagBicubicResample}
 }
 
 // projectorFile is projectors.json: the vision projectors by

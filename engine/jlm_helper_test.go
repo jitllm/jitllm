@@ -457,7 +457,7 @@ func benchModel(t testing.TB) string {
 }
 
 // languageModels is the glob every whole-box sweep wants: the GGUFs on this box
-// that are language models, with the vision PROJECTORS left out.
+// that are language models, with the mmproj PROJECTORS left out.
 //
 // A projector is the wrong input, not missing work, so it is filtered here
 // rather than reported as a skip. The filter reads general.architecture, as

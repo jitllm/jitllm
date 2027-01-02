@@ -208,7 +208,7 @@ func TestRunReconvertsAnAncientContainer(t *testing.T) {
 
 	header(1)
 	if out, err := target(); err == nil || !strings.Contains(err.Error(), "mmproj") {
-		t.Fatalf("a vision container was not refused: %v\n%s", err, out)
+		t.Fatalf("a container that takes pictures was not refused: %v\n%s", err, out)
 	}
 	if v, _ := jlm.ReadVersion(dst); v != ancient {
 		t.Fatalf("the refused container was rewritten to version %d", v)

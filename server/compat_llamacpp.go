@@ -60,7 +60,7 @@ type LlamaModelInfo struct {
 	ID, Name, Path string
 	NCtx           int
 	ChatTemplate   string
-	Vision         bool
+	TakesPictures  bool
 	Embedding      bool
 	Version        string
 	FIM            *FIMTokens
@@ -591,7 +591,7 @@ func (c *compat) llamaProps(w http.ResponseWriter, r *http.Request) {
 		"model_alias":        info.Name,
 		"chat_template":      info.ChatTemplate,
 		"chat_template_caps": map[string]any{},
-		"modalities":         map[string]any{"vision": info.Vision},
+		"modalities":         map[string]any{"vision": info.TakesPictures}, // the key this endpoint's clients read
 		"build_info":         info.Version,
 		"is_sleeping":        false,
 	})

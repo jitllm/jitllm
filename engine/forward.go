@@ -4052,7 +4052,7 @@ func (s *Instance) Reset() {
 }
 
 // ForwardEmbd is Forward with the token's embedding supplied rather than looked
-// up: the decode half of the embedding seam a vision-language model splices
+// up: the decode half of the embedding seam a model that takes pictures splices
 // image embeddings through.
 //
 // e is the residual stream, not a vocabulary row: EmbdScale is not applied

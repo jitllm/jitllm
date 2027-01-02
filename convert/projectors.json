@@ -260,7 +260,7 @@
     }
    }
   },
-  "mlp": {"describe": "LLaVA and LLaVA-style models (a CLIP tower and a two-matrix MLP), llava-phi-3", 
+  "mlp": {"describe": "LLaVA and LLaVA-style models (a CLIP encoder and a two-matrix MLP), llava-phi-3", 
    "code": 2,
    "blocks": "padded",
    "output": {"tensor": "mm.2.weight", "dim": 1},
@@ -518,7 +518,7 @@
     "span": {"before": "\n\n<start_of_image>", "after": "<end_of_image>\n\n", "bidir": true}
    }
   },
-  "internvl": {"describe": "InternVL 2.5 and 3 (InternViT-300M; the 6B tower is refused)", 
+  "internvl": {"describe": "InternVL 2.5 and 3 (InternViT-300M; InternViT-6B is refused)", 
    "code": 5,
    "when": "'v.blk.0.attn_q_norm.weight' not in shape",
    "states": "InternViT-300M; a q/k norm in the blocks is the 6B tower's",
@@ -1518,7 +1518,7 @@
     "span": {"mark": "<image>", "before_marks": ["<|image_start|>"], "after_marks": ["<|image_end|>"]}
    }
   },
-  "d1omni_v": {"describe": "d1-omni-600M's vision half (LFM2-VL's tower and projector, bilinear tiles; its rows a prefix of the decision prompt)", 
+  "d1omni_v": {"describe": "d1-omni-600M's picture half (LFM2-VL's encoder and projector, bilinear tiles; its rows a prefix of the decision prompt)", 
    "as": "lfm2"
   },
   "gemma3nv": {"describe": "Gemma 3n E2B, E4B (MobileNet-V5)", 

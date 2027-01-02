@@ -103,7 +103,7 @@ func TestAStaleRowSaysWhatItNeeds(t *testing.T) {
 func TestAContainerWithNoVocabularyIsFlaggedAndNotLoadable(t *testing.T) {
 	for _, pictures := range []bool{false, true} {
 		none := catalog.Entry{Kind: catalog.KindContainer, Probed: true, Version: catalog.CurrentVersion,
-			HasVision: pictures}
+			HasPictures: pictures}
 		if got := entryShortStatus(none); got != "no vocabulary" {
 			t.Errorf("pictures %v: shortStatus = %q, want %q", pictures, got, "no vocabulary")
 		}
@@ -273,7 +273,7 @@ func TestRescanPublishesEveryFileAndMarksAStaleContainer(t *testing.T) {
 // the panel's.
 func TestAModelRowSaysWhatAChooserAsks(t *testing.T) {
 	e := catalog.Entry{Kind: catalog.KindContainer, Probed: true, NLayer: 48,
-		Quant: "Q4_K_M", Size: 18 << 30, HasVision: true, PageSize: 1 << 20, ChunkBytes: 1 << 20}
+		Quant: "Q4_K_M", Size: 18 << 30, HasPictures: true, PageSize: 1 << 20, ChunkBytes: 1 << 20}
 	got := entryFacts(e)
 	for _, want := range []string{"48 layers", "Q4_K_M", "18.00 GiB", "sees images"} {
 		if !strings.Contains(got, want) {

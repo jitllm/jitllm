@@ -23,7 +23,7 @@ func chatGoldDate() time.Time {
 // A templateEntry is one row of testdata/templates/manifest.json: a supported
 // model family's chat template, where it was read from, and the BOS and EOS
 // text it interpolates. Three fields say how the family's own shapes differ
-// from the engine's defaults: Image, for a vision template, is "parts" for
+// from the engine's defaults: Image, for a template that takes pictures, is "parts" for
 // typed content parts or the placeholder text a string-content template is
 // handed in the picture's place; Tools "cohere" is Command-R's
 // parameter_definitions schema in place of OpenAI's; Arguments "string" is a
@@ -74,7 +74,7 @@ type conversations struct {
 }
 
 // A chatCase is one conversation. $ARGS in its messages stands for the call's
-// arguments in the family's shape, and Image marks the vision case, built per
+// arguments in the family's shape, and Image marks the picture case, built per
 // template from its manifest row.
 type chatCase struct {
 	Name     string          `json:"name"`
@@ -106,7 +106,7 @@ func jsonString(s string) string {
 	return string(b)
 }
 
-// imageMessages is the vision case in the shape e reads it.
+// imageMessages is the picture case in the shape e reads it.
 func imageMessages(e templateEntry) string {
 	const q = "What is in this picture?"
 	if e.Image == "parts" {

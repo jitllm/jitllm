@@ -50,8 +50,8 @@ type Model struct {
 	Verified string
 }
 
-// Vision reports whether the model sees images.
-func (m Model) Vision() bool { return m.MMProj != "" }
+// TakesPictures reports whether the model sees images.
+func (m Model) TakesPictures() bool { return m.MMProj != "" }
 
 // Ref is the model file's Hugging Face reference.
 func (m Model) Ref() hf.Ref { return hf.Ref{Repo: m.Repo, Rev: m.rev(), File: m.File} }

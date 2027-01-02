@@ -27,13 +27,13 @@ import (
 // Model is one fixture: a catalog entry and what the engine publishes once it
 // is loaded.
 type Model struct {
-	Entry   catalog.Entry
-	Summary string
-	Device  string
-	Blocks  []byte
-	Alloc   app.Allocation
-	Pager   app.PagerStat
-	Vision  bool
+	Entry         catalog.Entry
+	Summary       string
+	Device        string
+	Blocks        []byte
+	Alloc         app.Allocation
+	Pager         app.PagerStat
+	TakesPictures bool
 	// Reply is what every generation streams, a word at a time; Think is the
 	// reasoning streamed before it.
 	Reply, Think string
@@ -308,7 +308,7 @@ func (e *Engine) activate(m *Model) {
 		st.ModelPath.Set(snap.Entry.Path)
 		st.ModelSummary.Set(snap.Summary)
 		st.ChatCapable.Set(true)
-		st.Vision.Set(snap.Vision)
+		st.TakesPictures.Set(snap.TakesPictures)
 		st.Loaded.Set(true)
 		st.DeviceReport.Set(snap.Device)
 		st.BlockMap.Set(snap.Blocks)

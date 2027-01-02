@@ -23,9 +23,9 @@ import (
 // model.TestAPictureInputSeesThePicture does not cover. A blank picture runs
 // beside it, because a picture input wired to nothing still answers fluently.
 func TestAnAttachedPictureReachesTheModel(t *testing.T) {
-	visionModel := testmodels.Path("SmolVLM-256M-Instruct-Q8_0-vlm.jlm")
-	fresh.Must(t, visionModel)
-	if _, err := os.Stat(visionModel); err != nil {
+	pictureModel := testmodels.Path("SmolVLM-256M-Instruct-Q8_0-vlm.jlm")
+	fresh.Must(t, pictureModel)
+	if _, err := os.Stat(pictureModel); err != nil {
 		testmodels.Missing(t, "MODEL MISSING: %v (set JITLLM_MODELS to the model directory) -- this gate proved nothing", err)
 	}
 	pic := filepath.Join("..", "..", "engine", "testdata", "quad-and-disc.png")
@@ -43,10 +43,10 @@ func TestAnAttachedPictureReachesTheModel(t *testing.T) {
 	st := sh.Store
 	e := New(sh, sh.state())
 	defer e.Close()
-	e.Load(visionModel)
+	e.Load(pictureModel)
 	pump(t, sh, 180*time.Second, "the model to load", func() bool { return st.Loaded.Get() })
-	if !st.Vision.Get() {
-		t.Fatal("a VLM loaded and Store.Vision is false: the attach control stays disabled")
+	if !st.TakesPictures.Get() {
+		t.Fatal("a VLM loaded and Store.TakesPictures is false: the attach control stays disabled")
 	}
 
 	ask := func(chat bool, hist []session.Turn, prompt string, imgs ...string) string {
@@ -94,19 +94,19 @@ func TestAnAttachedPictureReachesTheModel(t *testing.T) {
 // are blocks of the model, placed and paged like the text blocks, so a map
 // that stopped at the text blocks would hide them.
 func TestTheMemoryMapCoversEveryBlock(t *testing.T) {
-	visionModel := testmodels.Path("SmolVLM-256M-Instruct-Q8_0-vlm.jlm")
-	fresh.Must(t, visionModel)
-	if _, err := os.Stat(visionModel); err != nil {
+	pictureModel := testmodels.Path("SmolVLM-256M-Instruct-Q8_0-vlm.jlm")
+	fresh.Must(t, pictureModel)
+	if _, err := os.Stat(pictureModel); err != nil {
 		testmodels.Missing(t, "MODEL MISSING: %v (set JITLLM_MODELS to the model directory) -- this gate proved nothing", err)
 	}
 	sh := newTestShell()
 	e := New(sh, sh.state())
 	defer e.Close()
-	e.Load(visionModel)
+	e.Load(pictureModel)
 	pump(t, sh, 180*time.Second, "the model to load", func() bool { return sh.Store.Loaded.Get() })
 	text, all := e.m.Cfg.NLayer, e.m.Blocks()
 	if all <= text {
-		t.Fatalf("%s has %d blocks against %d text blocks: no blocks a picture runs through to draw, so this proves nothing", visionModel, all, text)
+		t.Fatalf("%s has %d blocks against %d text blocks: no blocks a picture runs through to draw, so this proves nothing", pictureModel, all, text)
 	}
 	if got := len(sh.Store.BlockMap.Get()); got != all {
 		t.Fatalf("the memory map draws %d blocks, the model has %d (%d of them text)", got, all, text)

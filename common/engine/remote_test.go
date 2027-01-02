@@ -222,11 +222,11 @@ func TestServiceModeWithNoServiceIsLost(t *testing.T) {
 
 // A model the service says sees pictures enables the app's attach control, as
 // the embedded engine's does, and a text model beside it does not.
-func TestARemoteVisionModelTakesPictures(t *testing.T) {
+func TestARemoteModelTakesPictures(t *testing.T) {
 	needModel(t)
-	visionModel := testmodels.Path("SmolVLM-256M-Instruct-Q8_0-vlm.jlm")
-	fresh.Must(t, visionModel)
-	if _, err := os.Stat(visionModel); err != nil {
+	pictureModel := testmodels.Path("SmolVLM-256M-Instruct-Q8_0-vlm.jlm")
+	fresh.Must(t, pictureModel)
+	if _, err := os.Stat(pictureModel); err != nil {
 		testmodels.Missing(t, "MODEL MISSING: %v (set JITLLM_MODELS to the model directory) -- this gate proved nothing", err)
 	}
 	addr := freeAddr(t)
@@ -251,11 +251,11 @@ func TestARemoteVisionModelTakesPictures(t *testing.T) {
 		})
 	}
 	load(modelPath())
-	if st.Vision.Get() {
-		t.Fatalf("%s is a text model and Store.Vision is true", modelPath())
+	if st.TakesPictures.Get() {
+		t.Fatalf("%s is a text model and Store.TakesPictures is true", modelPath())
 	}
-	load(visionModel)
-	if !st.Vision.Get() {
-		t.Fatalf("%s sees pictures on the service and Store.Vision is false: the attach control stays disabled", visionModel)
+	load(pictureModel)
+	if !st.TakesPictures.Get() {
+		t.Fatalf("%s sees pictures on the service and Store.TakesPictures is false: the attach control stays disabled", pictureModel)
 	}
 }

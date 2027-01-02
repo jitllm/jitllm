@@ -47,7 +47,7 @@ func readF32(t *testing.T, path string) []float32 {
 }
 
 // projectorFrom is the picture input's head's ops from from up to to (0: its end)
-// -- the projector, where the ops before it are the vision model's own
+// -- the projector, where the ops before it are the picture input's own
 // (Gemma 3's post norm) and the ones after it its marker rows -- run on the
 // CPU device over rows, the head's input grid gw x gh.
 func projectorFrom(t *testing.T, s *Instance, from, to int, rows []float32, gw, gh int) []float32 {

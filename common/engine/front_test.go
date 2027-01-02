@@ -74,15 +74,15 @@ type testStore struct {
 	Streaming    *val[bool]
 	Loads        *val[[]session.Loading]
 
-	Revision     *val[int]
-	ShowThinking *val[bool]
-	Stream       *val[string]
-	StreamThink  *val[string]
-	Vision       *val[bool]
-	Thinks       *val[[]string]
-	Chat         *val[bool]
-	ChatCapable  *val[bool]
-	Own          *val[session.Sampling]
+	Revision      *val[int]
+	ShowThinking  *val[bool]
+	Stream        *val[string]
+	StreamThink   *val[string]
+	TakesPictures *val[bool]
+	Thinks        *val[[]string]
+	Chat          *val[bool]
+	ChatCapable   *val[bool]
+	Own           *val[session.Sampling]
 
 	PromptTokS  *val[float64]
 	DecodeTokS  *val[float64]
@@ -105,37 +105,37 @@ type testStore struct {
 
 func newTestStore() *testStore {
 	return &testStore{
-		Status:       newVal("ready"),
-		Problem:      newVal(session.Problem{}),
-		ModelPath:    newVal(""),
-		Models:       newVal([]session.LoadedModel(nil)),
-		Active:       newVal(""),
-		ModelSummary: newVal("no model loaded"),
-		Loaded:       newVal(false),
-		Busy:         newVal(false),
-		Streaming:    newVal(false),
-		Loads:        newVal([]session.Loading(nil)),
-		Revision:     newVal(0),
-		ShowThinking: newVal(false),
-		Stream:       newVal(""),
-		StreamThink:  newVal(""),
-		Vision:       newVal(false),
-		Thinks:       newVal[[]string](nil),
-		Chat:         newVal(false),
-		ChatCapable:  newVal(true),
-		Own:          newVal(session.Sampling{}),
-		PromptTokS:   newVal(0.0),
-		DecodeTokS:   newVal(0.0),
-		BytesPerTok:  newVal(0.0),
-		GBs:          newVal(0.0),
-		DeviceSpec:   newVal("auto"),
-		Placement:    newVal(""),
-		MaxSeq:       newVal(4096),
-		DeviceReport: newVal(""),
-		BlockMap:     newVal([]byte(nil)),
-		Pager:        newVal(session.PagerStat{}),
-		Alloc:        newVal(session.Allocation{}),
-		KVCache:      newVal(true),
+		Status:        newVal("ready"),
+		Problem:       newVal(session.Problem{}),
+		ModelPath:     newVal(""),
+		Models:        newVal([]session.LoadedModel(nil)),
+		Active:        newVal(""),
+		ModelSummary:  newVal("no model loaded"),
+		Loaded:        newVal(false),
+		Busy:          newVal(false),
+		Streaming:     newVal(false),
+		Loads:         newVal([]session.Loading(nil)),
+		Revision:      newVal(0),
+		ShowThinking:  newVal(false),
+		Stream:        newVal(""),
+		StreamThink:   newVal(""),
+		TakesPictures: newVal(false),
+		Thinks:        newVal[[]string](nil),
+		Chat:          newVal(false),
+		ChatCapable:   newVal(true),
+		Own:           newVal(session.Sampling{}),
+		PromptTokS:    newVal(0.0),
+		DecodeTokS:    newVal(0.0),
+		BytesPerTok:   newVal(0.0),
+		GBs:           newVal(0.0),
+		DeviceSpec:    newVal("auto"),
+		Placement:     newVal(""),
+		MaxSeq:        newVal(4096),
+		DeviceReport:  newVal(""),
+		BlockMap:      newVal([]byte(nil)),
+		Pager:         newVal(session.PagerStat{}),
+		Alloc:         newVal(session.Allocation{}),
+		KVCache:       newVal(true),
 	}
 }
 
@@ -214,7 +214,7 @@ func (sh *testShell) state() State {
 		ModelSummary: st.ModelSummary, Loaded: st.Loaded, Busy: st.Busy,
 		Streaming: st.Streaming, Loads: st.Loads,
 		Revision: st.Revision, ShowThinking: st.ShowThinking, Stream: st.Stream,
-		StreamThink: st.StreamThink, Vision: st.Vision, Thinks: st.Thinks, Chat: st.Chat,
+		StreamThink: st.StreamThink, TakesPictures: st.TakesPictures, Thinks: st.Thinks, Chat: st.Chat,
 		ChatCapable: st.ChatCapable, Own: st.Own,
 		PromptTokS: st.PromptTokS, DecodeTokS: st.DecodeTokS,
 		BytesPerTok: st.BytesPerTok, GBs: st.GBs,

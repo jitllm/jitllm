@@ -21,7 +21,7 @@ func TestTheHeaderSaysWhereTheModelIsInWords(t *testing.T) {
 			[]string{"4 of 48 layers on the RTX, the rest on the CPU"}, nil},
 		{header{Name: "stories15M", Layers: 6, Context: 256, Asked: 4096},
 			[]string{"on the CPU", "context 256 (the most it supports)", "completion only"}, []string{"layers"}},
-		{header{Name: "SmolVLM", Layers: 30, OnDevice: 30, Devices: 2, Context: 8192, Asked: 8192, Chat: true, Vision: true},
+		{header{Name: "SmolVLM", Layers: 30, OnDevice: 30, Devices: 2, Context: 8192, Asked: 8192, Chat: true, TakesPictures: true},
 			[]string{"all 30 layers on 2 GPUs", "sees images"}, nil},
 	}
 	for _, c := range cases {

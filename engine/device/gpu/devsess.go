@@ -274,7 +274,7 @@ type lane struct {
 	// noRoom is the batched widths prepBatch built and then refused for the
 	// budget, by geometry set, with the budget as it stood (noRoomFor).
 	noRoom map[noRoomKey]budgetAt
-	// planeCap narrows the vision score planes below planeBudget's when a
+	// planeCap narrows the non-causal score planes below planeBudget's when a
 	// picture's set does not fit the budget at the default (resizeRun);
 	// 0 is no cap.
 	planeCap        int

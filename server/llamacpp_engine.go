@@ -49,7 +49,7 @@ func (e *Engine) LlamaModel(name string) (LlamaModelInfo, error) {
 		return LlamaModelInfo{}, err
 	}
 	info := LlamaModelInfo{ID: lm.id, Name: lm.name, Path: lm.path, NCtx: e.defaultMaxSeq(lm),
-		Embedding: lm.m.IsEmbedding(), Version: e.cfg.Version}
+		TakesPictures: lm.m.SeesPictures(), Embedding: lm.m.IsEmbedding(), Version: e.cfg.Version}
 	info.ChatTemplate, _ = lm.m.ChatTemplate("")
 	if v := lm.m.Vocab; v != nil {
 		fim := fimNames()

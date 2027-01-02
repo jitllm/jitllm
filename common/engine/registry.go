@@ -97,7 +97,7 @@ func (e *Engine) Unload(path string) {
 		if e.active == nil {
 			e.sh.Post(func() {
 				e.st.Loaded.Set(false)
-				e.st.Vision.Set(false)
+				e.st.TakesPictures.Set(false)
 				e.st.Thinks.Set(nil)
 				e.st.Own.Set(session.Sampling{})
 			})

@@ -20,9 +20,9 @@ import (
 // Pictures beside the request features the text path has: tools and a forced
 // call, several choices, and a continued session.
 
-// toolVisionModel is the smallest test model with a picture input whose chat
+// toolPictureModel is the smallest test model with a picture input whose chat
 // template renders tools.
-const toolVisionModel = "Qwen3.5-0.8B-f16-vlm.jlm"
+const toolPictureModel = "Qwen3.5-0.8B-f16-vlm.jlm"
 
 func decodePic(t *testing.T, b []byte) image.Image {
 	t.Helper()
@@ -48,9 +48,9 @@ func spanText(lm *LoadedModel, spans []model.Span) string {
 // list as the text path does, and a named tool_choice forces the call under
 // the tool grammar, through the server.
 func TestImageWithToolsRendersAndForces(t *testing.T) {
-	_, lm, c := loadedEngine(t, toolVisionModel, "m", LoadOptions{})
+	_, lm, c := loadedEngine(t, toolPictureModel, "m", LoadOptions{})
 	if !lm.m.SeesPictures() {
-		t.Fatalf("%s carries no picture input", toolVisionModel)
+		t.Fatalf("%s carries no picture input", toolPictureModel)
 	}
 	quad := readTestdata(t, "quad-and-disc.png")
 	pic, err := lm.m.PictureSpan(decodePic(t, quad))
@@ -115,7 +115,7 @@ func TestImageWithToolsRendersAndForces(t *testing.T) {
 // same request sent alone with that choice's seed, and every choice after the
 // first restores the prompt -- the picture included -- rather than running it.
 func TestImageChoicesPrefillOnce(t *testing.T) {
-	_, _, c := loadedEngine(t, visionModel, "vlm", LoadOptions{})
+	_, _, c := loadedEngine(t, pictureModel, "vlm", LoadOptions{})
 	quad := readTestdata(t, "quad-and-disc.png")
 	body := func(n, seed int) string {
 		return fmt.Sprintf(`{"model":"vlm","temperature":0.9,"seed":%d,"n":%d,"max_tokens":12,"messages":[{"role":"user","content":[
@@ -151,7 +151,7 @@ func TestImageChoicesPrefillOnce(t *testing.T) {
 // the first picture), its own picture changes its answer (the new one was
 // appended), and the session's position grows past the first turn's.
 func TestImageContinuesASession(t *testing.T) {
-	e, lm, _ := loadedEngine(t, visionModel, "vlm", LoadOptions{})
+	e, lm, _ := loadedEngine(t, pictureModel, "vlm", LoadOptions{})
 	quad, pink := readTestdata(t, "quad-and-disc.png"), readTestdata(t, "blue-purple-pink.lossy.webp")
 	turn := func(sid string, cont bool, pic []byte, text string) string {
 		t.Helper()
@@ -213,7 +213,7 @@ func TestImageContinuesASession(t *testing.T) {
 // API give the engine's own image run's tokens; a model with no picture input, a bad
 // picture and ApplyChatTemplate with a picture are each InvalidArgument.
 func TestConnectGenerateTakesPictures(t *testing.T) {
-	e, lm, c := loadedEngine(t, visionModel, "vlm", LoadOptions{})
+	e, lm, c := loadedEngine(t, pictureModel, "vlm", LoadOptions{})
 	quad := readTestdata(t, "quad-and-disc.png")
 	want, _ := engineRun(t, e, lm, quad)
 	chat := func(model string, img *v1.ChatImage) *v1.GenerateRequest {

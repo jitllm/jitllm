@@ -1150,7 +1150,7 @@
       "message": "this server reads no PDF"
     },
     {
-      "id": "image-non-vision",
+      "id": "image-not-accepted",
       "endpoints": [
         "/v1/chat/completions",
         "/v1/messages"

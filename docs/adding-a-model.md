@@ -227,7 +227,7 @@ The feed-forward half follows in the same way: `norm`, the `ffn_gate` and
 per-head norm on q and k, the main thing that separates it from a plain
 pre-norm block, is just the two `head_norm` lines. Three more ops (a second
 `in`, an `emit` and an `add`) are guarded by `layer < deep_taps`. They add
-Qwen3-VL's vision taps to its first blocks, and wherever the guard is false
+Qwen3-VL's picture taps to its first blocks, and wherever the guard is false
 they are not part of the block at all.
 
 The block step names are listed in `graphSteps` (`convert/blockgraph.go`).

@@ -2265,7 +2265,7 @@ func build(c *jlm.File, options ...tok.Option) (*Model, error) {
 			return nil, err
 		}
 		// The table may stop short of the vocabulary: Gemma 3n's ids past
-		// it (its vision and audio tokens) read row 0 (pleInputs).
+		// it (its picture and audio tokens) read row 0 (pleInputs).
 		w := cfg.NLayer * p
 		if tok.K != w || tok.Rows == 0 || tok.Rows > cfg.NVocab || proj.K != cfg.NEmbd ||
 			proj.Rows != w || len(norm) != p {

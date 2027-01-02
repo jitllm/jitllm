@@ -318,11 +318,11 @@ func TestPicturesForABlindModelHoldSendAndSayWhy(t *testing.T) {
 	st.Draft.Set("what colour is it?")
 	st.Attach.Set([]string{"/pic.png"})
 
-	st.Vision.Set(true)
+	st.TakesPictures.Set(true)
 	if sessionSendDisabled(st).Get() {
-		t.Fatal("setup: Send is disabled for a vision model with a picture")
+		t.Fatal("setup: Send is disabled for a model that takes pictures, with a picture")
 	}
-	st.Vision.Set(false)
+	st.TakesPictures.Set(false)
 	if !sessionSendDisabled(st).Get() {
 		t.Error("Send is lit with a picture attached to a model that cannot see it")
 	}

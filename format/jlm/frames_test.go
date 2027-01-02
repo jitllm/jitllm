@@ -69,7 +69,7 @@ func TestBudgetReusesItsBuffers(t *testing.T) {
 	}
 }
 
-// And the free list must not hand a vision buffer to a text page: a pool that
+// And the free list must not hand a small page's buffer to a large page: a pool that
 // ignored size would return a short buffer, a bounds panic at best.
 func TestBudgetKeepsTheTwoPageSizesApart(t *testing.T) {
 	const large, small = 8192, 4096

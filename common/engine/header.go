@@ -24,8 +24,8 @@ type header struct {
 	// Context is the window the session has; Asked is what the user asked
 	// for, which the engine clamps to the model's own before the session is
 	// built -- so the clamp is only visible by comparing the two.
-	Context, Asked int
-	Chat, Vision   bool
+	Context, Asked      int
+	Chat, TakesPictures bool
 }
 
 func (h header) String() string {
@@ -37,7 +37,7 @@ func (h header) String() string {
 	} else {
 		parts = append(parts, "completion only (no chat template)")
 	}
-	if h.Vision {
+	if h.TakesPictures {
 		parts = append(parts, "sees images")
 	}
 

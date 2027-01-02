@@ -44,7 +44,7 @@ func vitBlocks(p *nn.LayerPlan, n int) []*nn.LayerWeights {
 }
 
 // TestNonCausalBlocksReturnEveryDeviceBuffer is the device-memory ledger for the
-// vision path, which the text ledger cannot reach. The blocks a picture's rows cross run in a
+// non-causal path, which the text ledger cannot reach. The blocks a picture's rows cross run in a
 // scratch set of their own (the non-causal geometry's, sized for the whole
 // image because the picture is one run) plus LayerNorm and MLP biases a text
 // block lacks; that scratch is the tier's largest single allocation and once
@@ -68,7 +68,7 @@ func TestNonCausalBlocksReturnEveryDeviceBuffer(t *testing.T) {
 		t.Fatal("no device buffers allocated; this gate proves nothing")
 	}
 
-	// Run the range so the vision scratch is built and used: a ViT goes
+	// Run the range so the non-causal scratch is built and used: a ViT goes
 	// in one submission over every patch.
 	x := make([]float32, p.MaxSeq*p.NEmbd)
 	cs := make([]float32, p.NEmbd)
@@ -89,7 +89,7 @@ func TestNonCausalBlocksReturnEveryDeviceBuffer(t *testing.T) {
 		for k, v := range by {
 			msg += "\n    " + k + ": " + itoaT(v[0]) + " buffers, " + itoaT(v[1]) + " bytes"
 		}
-		t.Fatalf("the vision path did not return its device memory after Close:\n"+
+		t.Fatalf("the non-causal path did not return its device memory after Close:\n"+
 			"  allocated %d buffers / %d bytes\n"+
 			"  freed     %d buffers / %d bytes\n"+
 			"  LEAKED    %d buffers / %d bytes, by allocation site:%s",

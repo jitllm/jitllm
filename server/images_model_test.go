@@ -19,9 +19,9 @@ import (
 	"github.com/jitllm/jitllm/engine"
 )
 
-// visionModel is the smallest container with a picture input in the test
+// pictureModel is the smallest container with a picture input in the test
 // models: SmolVLM-256M, its idefics3 picture input converted in and stated.
-const visionModel = "SmolVLM-256M-Instruct-Q8_0-vlm.jlm"
+const pictureModel = "SmolVLM-256M-Instruct-Q8_0-vlm.jlm"
 
 const askPicture = "What is in this picture? Answer in one sentence."
 
@@ -154,9 +154,9 @@ func replyText(t *testing.T, url, path, body string) string {
 // it; and a different picture with the same text is a different prompt and a
 // different answer, so the picture reached the model.
 func TestImageRequestsMatchTheEngine(t *testing.T) {
-	e, lm, c := loadedEngine(t, visionModel, "vlm", LoadOptions{})
+	e, lm, c := loadedEngine(t, pictureModel, "vlm", LoadOptions{})
 	if !lm.m.SeesPictures() {
-		t.Fatalf("%s carries no picture input", visionModel)
+		t.Fatalf("%s carries no picture input", pictureModel)
 	}
 	quad := readTestdata(t, "quad-and-disc.png")
 	pink := readTestdata(t, "blue-purple-pink.lossy.webp")
@@ -226,9 +226,9 @@ func TestImageRequestsMatchTheEngine(t *testing.T) {
 	}
 }
 
-// TestNonVisionModelRefusesImages: a model with no picture input answers a picture
+// TestATextModelRefusesImages: a model with no picture input answers a picture
 // with a 400 naming the model, through both shims.
-func TestNonVisionModelRefusesImages(t *testing.T) {
+func TestATextModelRefusesImages(t *testing.T) {
 	_, _, c := loadedEngine(t, chatModel, "txt", LoadOptions{})
 	pic := testPNG(t, 4, 4, image.White)
 	for _, x := range []struct{ path, body string }{

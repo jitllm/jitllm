@@ -402,7 +402,7 @@ func (e *Engine) activate(en *entry) error {
 	// is switched off at load rather than failing every turn.
 	summary := e.headerNow().String()
 	chatOK := m.ChatCapable()
-	vision := m.SeesPictures()
+	pictures := m.SeesPictures()
 	thinks := model.Thinks(m.Thinking())
 	own := ownSampling(m.Cfg.Generation, e.sessMax)
 	var blocks []byte
@@ -420,7 +420,7 @@ func (e *Engine) activate(en *entry) error {
 			e.st.Chat.Set(false)
 		}
 		e.st.ChatCapable.Set(chatOK)
-		e.st.Vision.Set(vision)
+		e.st.TakesPictures.Set(pictures)
 		e.st.Thinks.Set(thinks)
 		e.st.Own.Set(own)
 		e.st.ModelPath.Set(path)
@@ -449,7 +449,7 @@ func (e *Engine) unpublish() {
 		e.st.Loaded.Set(false)
 		e.st.ModelPath.Set("")
 		e.st.ModelSummary.Set("")
-		e.st.Vision.Set(false)
+		e.st.TakesPictures.Set(false)
 		e.st.Thinks.Set(nil)
 		e.st.Own.Set(session.Sampling{})
 		e.st.BlockMap.Set(nil)

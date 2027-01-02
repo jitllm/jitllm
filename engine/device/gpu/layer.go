@@ -5303,7 +5303,7 @@ func u32one(v uint32) []byte {
 
 // auxBufs is every per-layer device vector that a page-out and a release both
 // drop. It is one list because separate copies drifted repeatedly, each time
-// leaking a new kind of vector (vision MLP biases, post-norms, a linear block's
+// leaking a new kind of vector (LayerNorm and MLP biases, post-norms, a linear block's
 // five, gpt-oss's sinks and biases). Both callers are full teardowns, so
 // nothing here is re-read without being uploaded again.
 func (l *layer) auxBufs() []backend.Buf {
@@ -6250,7 +6250,7 @@ func (g *devTier) cutsRuns(li, end int) bool {
 // context is larger than the KV cache.
 func (g *devTier) capped(p *nn.LayerPlan) nn.LayerPlan {
 	q := *p
-	// A vision plan's MaxSeq is the largest grid its input takes, which a
+	// A non-causal plan's MaxSeq is the largest grid its input takes, which a
 	// dynamic-resolution input puts far past any picture (65536 patches on
 	// HunyuanOCR): the set is built for the rows ReserveRows last sized it to
 	// (noncausalrows.go), and a call is one submission of at most that many.

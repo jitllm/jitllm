@@ -82,8 +82,8 @@ type Entry struct {
 	NExpert     uint32
 	NExpertUsed uint32
 
-	HasVision bool
-	HasChat   bool
+	HasPictures bool
+	HasChat     bool
 
 	// NBlocks counts every block, PageSize is the largest block page and
 	// BlockPageBytes the block pages' total.

@@ -25,7 +25,7 @@ import (
 
 // Container makes the container at path one this build reads: a container that
 // does not open and has X.gguf beside it is reconverted from that, and a
-// merged vision container X-vlm.jlm written before the converter stated its
+// merged container X-vlm.jlm written before the converter stated its
 // projector's input is reconverted from X.gguf and mmproj-X.gguf, and one
 // whose chat template states no tool form is reconverted too, as is one whose
 // input states its pictures causal beside the layers its text model states

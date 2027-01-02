@@ -447,7 +447,7 @@ func entryFacts(e catalog.Entry) string {
 		parts = append(parts, e.Quant)
 	}
 	parts = append(parts, app.Bytes(uint64(modelsNonNeg(e.Size, 0))))
-	if e.HasVision {
+	if e.HasPictures {
 		parts = append(parts, "sees images")
 	}
 	return strings.Join(parts, " \u00b7 ")
@@ -494,7 +494,7 @@ func (m *modelsScreen) detailSide() widget.Widget {
 			}
 			return "--"
 		})), metric(m.sh, "Images", m.field(func(e catalog.Entry) string {
-			if e.HasVision {
+			if e.HasPictures {
 				return "Sees images"
 			}
 			if entryRead(e) {
@@ -594,8 +594,8 @@ func SortModels(out []catalog.Entry, col string, asc bool) {
 		}
 	case "quant":
 		less = func(i, j int) bool { return out[i].Quant < out[j].Quant }
-	case "vision":
-		less = func(i, j int) bool { return !out[i].HasVision && out[j].HasVision }
+	case "images":
+		less = func(i, j int) bool { return !out[i].HasPictures && out[j].HasPictures }
 	case "fits":
 		less = func(i, j int) bool { return out[i].Size < out[j].Size } // fitting is a size question
 	case "size":

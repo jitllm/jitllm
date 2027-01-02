@@ -239,7 +239,7 @@ func (d *downloadScreen) ranked() widget.Widget {
 				p.Role(primitives.Text("").ContentSignal(text(k, func(m library.Model, _ int) string { return m.Title })).Color(p.Text()), p.Type.BodyLarge).Bold(),
 				primitives.Text("").ContentSignal(text(k, func(m library.Model, i int) string {
 					s := m.Params + " · " + m.Quant + " · " + app.Bytes(uint64(m.Bytes))
-					if m.Vision() {
+					if m.TakesPictures() {
 						s += " · sees images"
 					}
 					if st := d.statusOf(i); st != "" {

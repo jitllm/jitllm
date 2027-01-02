@@ -96,7 +96,7 @@ const (
 	RolePatchEmbd2 Role = 65493
 )
 
-func visionFamRoleName(r Role) (string, bool) {
+func inputRoleName(r Role) (string, bool) {
 	switch r {
 	case RolePatchMerger:
 		return "mm.patch_merger", true
@@ -174,16 +174,9 @@ func visionFamRoleName(r Role) (string, bool) {
 	return "", false
 }
 
-// visionFamRole reports whether r is one of the roles above, every one a
-// input tensor (Role.Vision).
-func visionFamRole(r Role) bool {
-	_, ok := visionFamRoleName(r)
-	return ok
-}
-
-// visionFamExpanded is Role.Expanded for the roles above: the vectors a
+// inputExpanded is Role.Expanded for the roles above: the vectors a
 // reader copies out at load.
-func visionFamExpanded(r Role) bool {
+func inputExpanded(r Role) bool {
 	switch r {
 	case RoleImgBreak, RoleClamp, RoleStdBias, RoleStdScale,
 		RoleConvStemBias, RoleConvStemNorm, RoleEdgeNorm1, RoleEdgeNorm2, RoleInvDwStart, RoleInvDwStartNorm,

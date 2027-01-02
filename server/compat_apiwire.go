@@ -900,13 +900,15 @@ func apiDetailsOf(card ModelCard) apiDetails {
 
 // apiCaps are the card's capabilities in the format's words. Its think takes
 // true or false and a level alike, so a template reading either thinking
-// variable is "thinking", once.
+// variable is "thinking", once, and "images" is the format's "vision".
 func apiCaps(card ModelCard) []string {
 	out := []string{}
 	for _, c := range card.Capabilities {
 		switch c {
-		case "completion", "tools", "vision":
+		case "completion", "tools":
 			out = append(out, c)
+		case "images":
+			out = append(out, "vision")
 		case "embeddings":
 			out = append(out, "embedding")
 		case "thinking", "reasoning_effort":

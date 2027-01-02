@@ -14,7 +14,7 @@ import (
 // the conversation; a dropped model still goes to the catalog.
 func TestDropFilesRoutesPicturesToTheSession(t *testing.T) {
 	sh := dropShell(t)
-	sh.Store.Vision.Set(true)
+	sh.Store.TakesPictures.Set(true)
 	sh.Store.Tab.Set(app.TabSession)
 
 	DropFiles(sh, []string{"/pics/cat.JPG", "/pics/notes.txt"})
@@ -34,9 +34,9 @@ func TestDropFilesRoutesPicturesToTheSession(t *testing.T) {
 
 // For a model that accepts no images a picture is refused by name rather than attached to
 // a message that will then fail.
-func TestDropFilesRefusesAPictureWithoutAVisionModel(t *testing.T) {
+func TestDropFilesRefusesAPictureForATextModel(t *testing.T) {
 	sh := dropShell(t)
-	sh.Store.Vision.Set(false)
+	sh.Store.TakesPictures.Set(false)
 
 	DropFiles(sh, []string{"/pics/cat.png"})
 
@@ -54,7 +54,7 @@ func TestSendCarriesThePicture(t *testing.T) {
 	sh := dropShell(t)
 	st := sh.Store
 	st.Loaded.Set(true)
-	st.Vision.Set(true)
+	st.TakesPictures.Set(true)
 	st.Chat.Set(false)
 	st.Draft.Set("what is this?")
 	st.Attach.Set([]string{"/pics/cat.png"})

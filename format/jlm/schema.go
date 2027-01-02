@@ -518,9 +518,9 @@ const (
 
 	// MiniCPM-V's resampler projector: a perceiver with one cross-attention
 	// layer whose Queries learned queries attend over the input's patches. Its
-	// own range, far from every other, because three vision families were
+	// own range, far from every other, because three picture projectors were
 	// added at once and role codes are the container's, forever. Every one is
-	// a dense-block tensor (see Role.Vision).
+	// a dense-block tensor.
 	RoleLatentQuery      Role = 600 // [k=D, rows=Queries], read once
 	RoleLatentKV         Role = 601 // the kv projection, NEmbd -> D, no bias
 	RoleLatentLnQ        Role = 602
@@ -867,8 +867,8 @@ func roleName(r Role) (string, bool) {
 // walks every code.
 func roleGroups() []func(Role) (string, bool) {
 	return []func(Role) (string, bool){
-		subNormRoleName, visionRoleName, moe2RoleName, flagshipRoleName,
-		decisionRoleName, audioRoleName, visionFamRoleName, loopRoleName, gainRoleName, motionRoleName,
+		subNormRoleName, pictureRoleName, moe2RoleName, flagshipRoleName,
+		decisionRoleName, audioRoleName, inputRoleName, loopRoleName, gainRoleName, motionRoleName,
 	}
 }
 
@@ -1051,6 +1051,6 @@ func (r Role) Expanded() bool {
 		RolePredictTokenNorm, RolePredictHiddenNorm, RolePredictHeadNorm:
 		return true
 	}
-	return r == RoleXIELU || r == RoleAttnSubNorm || r == RoleFFNSubNorm || flagshipExpanded(r) || visionFamExpanded(r) || visionFamilyExpanded(r) ||
+	return r == RoleXIELU || r == RoleAttnSubNorm || r == RoleFFNSubNorm || flagshipExpanded(r) || inputExpanded(r) || pictureExpanded(r) ||
 		audioExpanded(r) || loopExpanded(r) || gainExpanded(r) || motionExpanded(r)
 }

@@ -145,7 +145,7 @@ func sessionSend(sh *app.Shell, o SessionOptions) {
 	if st.Busy.Get() {
 		return
 	}
-	if len(imgs) > 0 && !st.Vision.Get() {
+	if len(imgs) > 0 && !st.TakesPictures.Get() {
 		sh.Alert("This model cannot see pictures",
 			"The loaded model does not accept images. Load one that does, or remove "+
 				"the attached picture.")

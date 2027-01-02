@@ -213,9 +213,9 @@ func (o *options) applyProcessorConfig(v *vision) error {
 	}
 	switch *p.Resample {
 	case 2:
-		v.Flags &^= jlm.FlagVisionBicubic
+		v.Flags &^= jlm.FlagBicubicResample
 	case 3:
-		v.Flags |= jlm.FlagVisionBicubic
+		v.Flags |= jlm.FlagBicubicResample
 	}
 	return nil
 }

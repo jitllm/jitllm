@@ -1597,7 +1597,7 @@ func TestKVBudgetWithoutAStoreIsRefused(t *testing.T) {
 }
 
 // TestPagedKVIsTokenIdenticalOnEveryModel sweeps every container: mixtures,
-// grouped-query geometries, a vision-carrying container and a hybrid reach
+// grouped-query geometries, a container that takes pictures and a hybrid reach
 // cases tinyllama cannot. The control is the same binary at P >= maxSeq (one
 // page, the flat cache) against P = 8, so any difference is the page walk.
 func TestPagedKVIsTokenIdenticalOnEveryModel(t *testing.T) { pagedKVIsTokenIdenticalOnEveryModel(t) }

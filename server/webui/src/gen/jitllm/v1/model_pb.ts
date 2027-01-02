@@ -316,7 +316,7 @@ export type ModelInfo = Message<"jitllm.v1.ModelInfo"> & {
    *                  MEDIUM or HIGH
    *   "json_schema"  response_format / json_schema constrained output
    *   "logprobs"     per-token log-probabilities
-   *   "vision"       chat pictures: the model accepts images
+   *   "images"       chat pictures: the model accepts images
    *   "embeddings"   Embed (the container states a pooling)
    * An encoder has "embeddings" and nothing else.
    *

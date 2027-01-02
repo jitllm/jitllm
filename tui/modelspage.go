@@ -40,7 +40,7 @@ func (r row) Render(w io.Writer, l list.Model, i int, li list.Item) {
 	case it.Kind == catalog.KindSafetensors:
 		tag = lipgloss.NewStyle().Foreground(cMagenta).Render("safetensors · convert")
 	case strings.Contains(it.Name, "vlm") || it.Statement:
-		tag = lipgloss.NewStyle().Foreground(cCyan).Render("vision")
+		tag = lipgloss.NewStyle().Foreground(cCyan).Render("pictures")
 	}
 	for _, lm := range r.env.f.st.Models.Get() {
 		if lm.Path == it.Path {
@@ -259,8 +259,8 @@ func details(e catalog.Entry, probed bool, w int) string {
 		if e.HasChat {
 			caps = append(caps, chip("chat template", cBrand))
 		}
-		if e.HasVision {
-			caps = append(caps, chip("vision", cCyan))
+		if e.HasPictures {
+			caps = append(caps, chip("pictures", cCyan))
 		}
 		if e.Stale {
 			caps = append(caps, chip("outdated container", cRed))

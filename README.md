@@ -91,7 +91,7 @@ mean starting over.
   KV history pages and streams through the card.
 - **Broad coverage, held to the reference.** 57 graphs (65 GGUF architecture names, 30 Hugging Face classes) and 17
   picture projectors: dense, mixture-of-experts, MLA, gated-delta and
-  state-space hybrids, vision-language, embeddings and decision models, each
+  state-space hybrids, picture-and-text, embeddings and decision models, each
   gated against llama.cpp or the model's own transformers class.
 - **No garbage on the hot path.** A warm decode token allocates nothing on the
   Go heap, on the host and every GPU backend; weights and page frames live off
@@ -110,7 +110,7 @@ One binary, `jitllmd`, many models and many sessions at once:
   Llama to gpt-oss Harmony, DeepSeek, Kimi and GLM), with `tool_choice`
   enforced by constrained decoding, and **structured output** from a JSON
   schema.
-- **Pictures** through `image_url` and `image` blocks on vision models,
+- **Pictures** through `image_url` and `image` blocks on models that take pictures,
   log-probabilities, `n` choices from one prefill, and decision answers through
   `/v1/systemone`.
 - **Continuous batching on the CPU and the GPU**, prompts fed in chunks beside
@@ -281,12 +281,12 @@ classes and 17 picture projectors; anything else is refused at conversion, by na
 |---|---|
 | **Text and code** | Llama 2/3, Mistral, Mixtral, SmolLM2/3, Qwen2 to Qwen3.6 (dense, MoE, Next and VL text), Gemma 1 to 4 and 3n, Phi-2/3/4 and Phi-3.5-MoE, DeepSeek V2/V3/R1/V3.2/V4, Kimi-K2, Kimi Linear, Kimi-K3, GLM-4/4.5/4.6/4.7-Flash, gpt-oss, Llama 4, Granite, OLMo 2/3, OLMoE, ERNIE 4.5, Hunyuan, MiniMax-M2/M3, Ling 2.0, dots.llm1, Apertus, EXAONE 4, Seed-OSS, Command-R/A, DBRX, Falcon, StarCoder 1/2, StableLM, Nemotron |
 | **State-space and hybrid** | Mamba, Mamba-2, Jamba, Falcon-H1, Granite 4 hybrid, Nemotron-H, LFM2 |
-| **Vision** | SmolVLM, LLaVA, Qwen2/2.5/3-VL, Qwen3.5, GLM-4.xV, Kimi-VL, HunyuanOCR, Gemma 3/3n/4, InternVL, MiniCPM-V, Janus-Pro, Pixtral/Mistral 3, Phi-4 vision, Llama 4 |
+| **Pictures** | SmolVLM, LLaVA, Qwen2/2.5/3-VL, Qwen3.5, GLM-4.xV, Kimi-VL, HunyuanOCR, Gemma 3/3n/4, InternVL, MiniCPM-V, Janus-Pro, Pixtral/Mistral 3, Phi-4-reasoning-vision, Llama 4 |
 | **Embeddings** | BERT family, nomic-embed-text, Qwen3-Embedding, EmbeddingGemma |
 | **Decision models** | Laya (ModernBERT), d1-3B, Lev 4B, answering one question against fixed labels through `/v1/systemone` |
 
 Weights: F32, F16, BF16, Q4_0, Q5_0, Q5_1, Q8_0, Q3_K-Q6_K and MXFP4. The full list, generated
-from the code, is [docs/models.md](docs/models.md); the [vision guide](docs/vision.md) covers pictures.
+from the code, is [docs/models.md](docs/models.md); [pictures and audio](docs/pictures-and-audio.md) covers those inputs.
 No family is code: each is a statement in the converter's JSON over generic ops, and
 [adding a model](docs/adding-a-model.md) explains how one is stated.
 

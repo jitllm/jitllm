@@ -1297,7 +1297,7 @@ type hfArch struct {
 	// A model whose container holds a second array of blocks -- the ones
 	// whose graphs read a picture -- states them here, so a block is stated
 	// as a block whatever its graphs read. A role says which array it sits
-	// in (jlm.Role.Vision), so the index in the name is the index in its run.
+	// in, so the index in the name is the index in its run.
 	blockRuns []hfBlockRun
 	// expertPrefix is the block suffix before an expert's index, and expert
 	// maps what follows the index onto a bank role: HuggingFace ships one

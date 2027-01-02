@@ -110,8 +110,8 @@ type doctorContainer struct {
 	Reads uint32 `json:"reads"`
 	// Runs says whether this build opens it: the version matches and the
 	// architecture is one it knows.
-	Runs   bool `json:"runs"`
-	Vision bool `json:"vision,omitempty"`
+	Runs          bool `json:"runs"`
+	TakesPictures bool `json:"pictures,omitempty"`
 }
 
 // doctorProblem is one missing requirement and what to do about it.
@@ -320,7 +320,7 @@ func checkContainer(path string) (*doctorContainer, []doctorProblem, error) {
 			Next: "re-run jitllm convert on the model this container was made from; the file is damaged or truncated"}}, nil
 	}
 	defer f.Close()
-	c.Vision = f.TakesPictures()
+	c.TakesPictures = f.TakesPictures()
 	c.Runs = true
 	return c, nil, nil
 }

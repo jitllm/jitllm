@@ -64,10 +64,10 @@ type Store struct {
 	Draft       state.Signal[string]
 	// Attach is the pictures waiting to go with the next message, as paths.
 	Attach state.Signal[[]string]
-	// Vision is true while the loaded model accepts images. Without
+	// TakesPictures is true while the loaded model accepts images. Without
 	// one there is nothing to send a picture to, and the attach control says
 	// so by being disabled rather than by failing at Send.
-	Vision state.Signal[bool]
+	TakesPictures state.Signal[bool]
 	// Chat is true for templated chat turns, false for raw completion.
 	// Completion is the default because every board row and golden is a
 	// completion of a bare prompt.
@@ -201,16 +201,16 @@ func NewStore() *Store {
 		Busy:         state.NewSignal(false),
 		Streaming:    state.NewSignal(false),
 
-		Turns:       state.NewSignal(0),
-		Stream:      state.NewSignal(""),
-		StreamThink: state.NewSignal(""),
-		Draft:       state.NewSignal(""),
-		Attach:      state.NewSignal([]string(nil)),
-		Vision:      state.NewSignal(false),
-		Thinks:      state.NewSignal([]string(nil)),
-		Think:       state.NewSignal(""),
-		Chat:        state.NewSignal(false),
-		System:      state.NewSignal(""),
+		Turns:         state.NewSignal(0),
+		Stream:        state.NewSignal(""),
+		StreamThink:   state.NewSignal(""),
+		Draft:         state.NewSignal(""),
+		Attach:        state.NewSignal([]string(nil)),
+		TakesPictures: state.NewSignal(false),
+		Thinks:        state.NewSignal([]string(nil)),
+		Think:         state.NewSignal(""),
+		Chat:          state.NewSignal(false),
+		System:        state.NewSignal(""),
 
 		PromptTokS:  state.NewSignal(0.0),
 		DecodeTokS:  state.NewSignal(0.0),

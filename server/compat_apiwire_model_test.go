@@ -171,7 +171,7 @@ func TestAPIMatchesTheV1Path(t *testing.T) {
 // images, or generate's, reaches the picture input: the answer is /v1's for the same
 // picture, and differs from another picture's.
 func TestAPIImageMatchesTheV1Path(t *testing.T) {
-	_, _, c := loadedEngine(t, visionModel, "vlm", LoadOptions{})
+	_, _, c := loadedEngine(t, pictureModel, "vlm", LoadOptions{})
 	quad := readTestdata(t, "quad-and-disc.png")
 	replyText(t, c.url, "/v1/chat/completions", oaImageBody(quad, "image/png", false))
 	want := replyText(t, c.url, "/v1/chat/completions", oaImageBody(quad, "image/png", false))

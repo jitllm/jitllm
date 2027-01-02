@@ -22,7 +22,7 @@ import (
 // firstText is the first library entry with no mmproj file.
 func firstText(t *testing.T) (library.Model, int) {
 	for i, m := range library.Models() {
-		if !m.Vision() {
+		if !m.TakesPictures() {
 			return m, i
 		}
 	}

@@ -16,7 +16,7 @@ import (
 // library states: every feature (convert.Features -- each graph's op by what
 // it computes, a graph's residual streams, each field a container statement
 // sets) is taken by a model the census runs (convert.FeaturesOf), and every
-// vision projector is carried by one, so a green census is every statement
+// projector is carried by one, so a green census is every statement
 // the converter can write opening and running. A feature or projector no
 // model takes fails by name; with no models every one is a gap.
 func TestTheCensusCoversEveryFeature(t *testing.T) {

@@ -13,17 +13,17 @@ import (
 	"github.com/jitllm/jitllm/model"
 )
 
-// TestASafetensorsVisionModelEncodesAPicture runs a picture through a picture input
+// TestASafetensorsModelEncodesAPicture runs a picture through a picture input
 // converted from SAFETENSORS ALONE -- no GGUF anywhere in the path -- and
 // holds that what comes out depends on the picture.
 //
-// Every other vision gate converts a GGUF pair, because that is how the
+// Every other picture gate converts a GGUF pair, because that is how the
 // fixtures were built; what the converter reads from a publisher's own
 // checkpoint is a different path through convert/ (the class statement's
 // pictures block, its tensors read out of the safetensors file, the
 // processor's steps from the published config) and no gate ran a model
 // through it.
-func TestASafetensorsVisionModelEncodesAPicture(t *testing.T) {
+func TestASafetensorsModelEncodesAPicture(t *testing.T) {
 	dir := testmodels.Path("synth-hf-qwen35")
 	if _, err := os.Stat(dir); err != nil {
 		testmodels.Missing(t, "MODEL MISSING: %v -- this gate proved nothing", err)
@@ -73,17 +73,17 @@ func TestASafetensorsVisionModelEncodesAPicture(t *testing.T) {
 	t.Logf("%d rows from a picture input converted from safetensors alone", len(seen))
 }
 
-// TestASafetensorsVisionModelMatchesTransformers holds a picture input read from
+// TestASafetensorsPictureInputMatchesTransformers holds a picture input read from
 // SAFETENSORS ALONE to the checkpoint's own transformers class: the picture
 // the processor prepares, sample by sample, and the picture input's merged rows at
 // the engine's arithmetic (scripts/hfvisiongold.py).
 //
-// This is the gate behind "a vision model converts from a publisher's
+// This is the gate behind "a model that takes pictures converts from a publisher's
 // checkpoint". The gate above it holds only that the picture reaches the
 // blocks and the blocks move it, which a picture input reading its grid at the wrong
 // side, merging the wrong span or gathering its patches in raster order all
 // pass. The grid here is 3 by 5 merged, so none of those is the identity.
-func TestASafetensorsVisionModelMatchesTransformers(t *testing.T) {
+func TestASafetensorsPictureInputMatchesTransformers(t *testing.T) {
 	const name = "synth-hf-qwen35"
 	raw, err := os.ReadFile(filepath.Join("..", "testdata", "golden", "hfvision", name+".json"))
 	if err != nil {

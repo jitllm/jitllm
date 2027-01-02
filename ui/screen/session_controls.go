@@ -158,11 +158,11 @@ func sessionComposer(sh *app.Shell, o SessionOptions) widget.Widget {
 		textfield.PainterOpt(sh.P.BareTextField()),
 	)
 
-	image := widgets.NewIconButton(widgets.IconImage(), "Attach a picture for a vision model",
+	image := widgets.NewIconButton(widgets.IconImage(), "Attach a picture",
 		func() { sessionPickImage(sh) }, ic).
 		DisabledSignal(state.NewComputed(func() bool {
-			return st.Busy.Get() || !st.Vision.Get()
-		}, st.Busy.AsReadonly(), st.Vision.AsReadonly()))
+			return st.Busy.Get() || !st.TakesPictures.Get()
+		}, st.Busy.AsReadonly(), st.TakesPictures.AsReadonly()))
 	fromFile := widgets.NewIconButton(widgets.IconFile(), "Send a prompt from a file",
 		func() { sessionPickPrompt(sh) }, ic).DisabledSignal(busy)
 
@@ -268,10 +268,10 @@ func sessionAttachments(sh *app.Shell) widget.Widget {
 		).Gap(8).CrossAlign(primitives.CrossAxisCenter)
 	})
 	// Says why Send is off when the model does not accept images. The pictures
-	// are kept, so switching back to a vision model sends them.
+	// are kept, so switching back to a model that takes pictures sends them.
 	blind := widgets.Hide(
-		state.NewComputed(func() bool { return n.Get() > 0 && !st.Vision.Get() }, n, st.Vision.AsReadonly()),
-		widgets.NewParagraph("This model can't see pictures. Remove them to send, or switch back to a vision model.").
+		state.NewComputed(func() bool { return n.Get() > 0 && !st.TakesPictures.Get() }, n, st.TakesPictures.AsReadonly()),
+		widgets.NewParagraph("This model can't see pictures. Remove them to send, or switch back to a model that takes pictures.").
 			FontSize(sh.P.Type.BodySmall.FontSize).Color(sh.P.Colors.Error).Font(sh.P.Prose()),
 	)
 	return widgets.Hide(state.NewComputed(func() bool { return n.Get() > 0 }, n),
@@ -320,7 +320,7 @@ func sessionPickImage(sh *app.Shell) {
 // the Image button and a drop on the window both come through here.
 func AttachImages(sh *app.Shell, paths []string) {
 	st := sh.Store
-	if !st.Vision.Get() {
+	if !st.TakesPictures.Get() {
 		sh.SetStatus("the loaded model does not accept images")
 		return
 	}
@@ -368,8 +368,8 @@ func sessionSendDisabled(st *app.Store) state.ReadonlySignal[bool] {
 		return st.Busy.Get() || !st.Loaded.Get() ||
 			(strings.TrimSpace(st.Draft.Get()) == "" && len(st.Attach.Get()) == 0) ||
 			// Pictures attached for a model that does not accept images.
-			(len(st.Attach.Get()) > 0 && !st.Vision.Get())
-	}, st.Busy.AsReadonly(), st.Loaded.AsReadonly(), st.Draft.AsReadonly(), st.Attach.AsReadonly(), st.Vision.AsReadonly())
+			(len(st.Attach.Get()) > 0 && !st.TakesPictures.Get())
+	}, st.Busy.AsReadonly(), st.Loaded.AsReadonly(), st.Draft.AsReadonly(), st.Attach.AsReadonly(), st.TakesPictures.AsReadonly())
 }
 
 // sessionNot inverts a boolean signal, for the widgets whose only option is

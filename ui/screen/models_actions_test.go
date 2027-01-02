@@ -116,7 +116,7 @@ func modelsRows(dir string) (ready, stale, mmproj, gguf catalog.Entry) {
 	stale = catalog.Entry{Path: filepath.Join(dir, "old.jlm"), Name: "old.jlm",
 		Kind: catalog.KindContainer, Probed: true, Stale: true, Version: 17, ProbeErr: "container is v17"}
 	mmproj = catalog.Entry{Path: filepath.Join(dir, "mmproj-x.jlm"), Name: "mmproj-x.jlm",
-		Kind: catalog.KindContainer, Probed: true, Version: catalog.CurrentVersion, HasVision: true}
+		Kind: catalog.KindContainer, Probed: true, Version: catalog.CurrentVersion, HasPictures: true}
 	gguf = catalog.Entry{Path: filepath.Join(dir, "weights.gguf"), Name: "weights.gguf", Kind: catalog.KindGGUF}
 	return
 }
@@ -511,7 +511,7 @@ func TestAConversionTheEngineDroppedDoesNotStickTheScreen(t *testing.T) {
 // A stale model that accepts images must not be rebuilt without them in one
 // click: nothing records which mmproj a container came from, so the stale
 // header is what holds the click back.
-func TestReconvertKeepsAVisionModelsPictures(t *testing.T) {
+func TestReconvertKeepsAModelsPictures(t *testing.T) {
 	dir := t.TempDir()
 	_, stale, _, _ := modelsRows(dir)
 	writeHeader(t, stale.Path, 17, true)

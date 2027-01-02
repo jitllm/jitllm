@@ -15,7 +15,7 @@ import (
 )
 
 // TestSmolVLMRealMatchesTransformers holds SmolVLM-256M's picture input to
-// transformers' Idefics3ImageProcessor, vision model and connector in
+// transformers' Idefics3ImageProcessor, image encoder and connector in
 // float32 on the photo (scripts/smolvlmreal.py), the container converted
 // with the publisher's preprocessor_config.json: the photo cut into the
 // processor's 4 x 4 tiles and its global view, in its order, after its two

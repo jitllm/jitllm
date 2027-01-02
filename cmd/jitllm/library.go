@@ -50,11 +50,11 @@ func libraryCmd(args []string) error {
 			fmt.Println(line)
 			continue
 		}
-		vision := ""
-		if m.Vision() {
-			vision = "  sees images"
+		pictures := ""
+		if m.TakesPictures() {
+			pictures = "  sees images"
 		}
-		fmt.Printf("%-30s %-8s %-9s %6.1f GB%s\n", m.Name, m.Params, m.Arch, float64(m.Bytes)/1e9, vision)
+		fmt.Printf("%-30s %-8s %-9s %6.1f GB%s\n", m.Name, m.Params, m.Arch, float64(m.Bytes)/1e9, pictures)
 	}
 	return nil
 }

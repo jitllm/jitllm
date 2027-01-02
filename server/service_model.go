@@ -137,7 +137,7 @@ func (c *detailsCache) get(path string, probe func(string) details) details {
 // generate path, with chat needing the container's template. thinking and
 // effort are the thinking variables the template reads
 // (model.TemplateThinking).
-func modelCapabilities(chat, vision, pooled, encoder, thinking, effort bool) []string {
+func modelCapabilities(chat, pictures, pooled, encoder, thinking, effort bool) []string {
 	var out []string
 	if !encoder {
 		out = append(out, "completion", "json_schema", "logprobs")
@@ -150,8 +150,8 @@ func modelCapabilities(chat, vision, pooled, encoder, thinking, effort bool) []s
 				out = append(out, "reasoning_effort")
 			}
 		}
-		if vision {
-			out = append(out, "vision")
+		if pictures {
+			out = append(out, "images")
 		}
 	}
 	if pooled {
